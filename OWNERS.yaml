@@ -261,6 +261,9 @@ paths:
   - pattern: server/deploy/dev/
     owner: wp0
     note: 本地开发环境的编排归集成值守
+  - pattern: server/deploy/dev/synapse/baseline.yaml
+    owner: wp1
+    note: Synapse 的配置基线，正式部署也从这份出发
 
   # ---- Web (web/) -----------------------------------------------------------
   - pattern: web/

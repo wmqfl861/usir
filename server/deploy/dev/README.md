@@ -33,7 +33,7 @@ USIR_DEV_LIMITS=baseline tools/dev/env.sh up   # 用配置基线的限速，见�
 
 `synapse/` 下的文件按这个顺序加载，后加载的文件整个替换前面同名的顶层键：
 
-1. `baseline.yaml`：配置基线的初版，按计划“技术方案”页的“服务器的配置基线”一节写出。数值归 WP1，WP1 实测后调整，生产配置从这份出发。
+1. `baseline.yaml`：配置基线的初版，按计划“技术方案”页的“服务器的配置基线”一节写出。这个文件归 WP1（`OWNERS.yaml`），WP1 实测后调整数值，正式部署也从这份出发。
 2. `common.yaml`：开发环境共用的设置：监听端口、经入口代理联邦、信任 Caddy 的本地 CA、放行开发网络的出站请求、加载两个模块。
 3. `limits-loose.yaml` 或 `limits-baseline.yaml`：限速。默认是宽松的那份，因为测试会从同一个地址连续登录、建房和发消息。`USIR_DEV_LIMITS=baseline` 时换成空文件，限速完全按基线，WP1 实测限速和检查基线时用它。CI 两种都跑一遍冒烟测试。
 4. `hs1.yaml`、`hs2.yaml`：服务器名、数据库和签名密钥。
@@ -48,7 +48,7 @@ USIR_DEV_LIMITS=baseline tools/dev/env.sh up   # 用配置基线的限速，见�
 - 只在 `/_usir/client/v1/auth/` 和 `/_usir/public/` 两组路径上，把对端地址写进 `X-Usir-Client-Address`，覆盖客户端自带的值；其他路径一律删掉这个头。`X-Forwarded-For`、`X-Forwarded-Proto`、`X-Forwarded-Host`、`Forwarded`、`X-Real-IP` 在所有路径上都删掉。所以 Synapse 永远看不到客户端的地址，也就不会存进 `user_ips` 和访问日志；只有模块从这个头读到地址，只在内存里用。
 - 不写访问日志。
 
-模块那边，WP1 会在 `UsirModule` 的配置里加 `client_address_header` 和 `trusted_proxies`，只信任来自入口代理地址的这个头。WP1 的这一项合并后，`common.yaml` 填上两个入口代理的地址。
+模块那边，`common.yaml` 里 `UsirModule` 的配置写了 `client_address_header: X-Usir-Client-Address` 和 `trusted_proxies`（两个入口代理的固定地址 `10.231.0.10`、`10.231.0.20`），模块只信任来自这两个地址的连接带的这个头。直接连本机 `8008`、`8009` 端口的请求不经代理，按 Docker 给它们的来源地址（开发网络的网关）计。
 
 证书来自 Caddy 自己的本地 CA，三个代理实例共用一个数据卷，所以只有一个 CA。Synapse 启动时把它的根证书复制到自己的数据卷里，联邦时只信任它。本机的客户端用 `server/deploy/dev/.local/ca.crt`（`env.sh ca`）核对证书：连 `127.0.0.1:8443`，服务器名（SNI）写 `hs1.usir.test`；不带服务器名的连接拿到的也是 `hs1.usir.test` 的证书。`tools/dev/smoke.py` 里的 `ingress_get` 是一个例子。
 

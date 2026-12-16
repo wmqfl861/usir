@@ -47,3 +47,10 @@ modules:
   - module: usir_synapse.UsirModule
     config:
       admin_api_base_url: http://127.0.0.1:8008
+      # Rate limits by client address read this header, written by the ingress
+      # proxies on /_usir/client/v1/auth/ and /_usir/public/ only, and trusted
+      # only on connections from their fixed addresses in compose.yaml (hs1-ingress,
+      # hs2-ingress). Requests to the published ports 8008 and 8009 come straight
+      # from the host and count under the address of the dev network's gateway.
+      client_address_header: X-Usir-Client-Address
+      trusted_proxies: ["10.231.0.10", "10.231.0.20"]
