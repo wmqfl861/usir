@@ -10,8 +10,9 @@
 # incorrect username or password", and after a while "toomanyrequests: too many
 # failed login attempts for username or IP address" (as on 2026-12-16 from
 # about 20:20 UTC). The dev environment needs no account, so this logs the
-# runner's Docker out of Docker Hub, and puts the mirror in front of Docker Hub
-# so that anonymous pulls are not rate limited. Every image of the dev
+# runner's Docker out of Docker Hub, for the runner's user and for root (jobs
+# that run Docker through sudo, such as server/deploy/install.sh), and puts the
+# mirror in front of Docker Hub so that anonymous pulls are not rate limited. Every image of the dev
 # environment is pinned by digest, so the mirror serves exactly the same
 # content; Docker falls back to Docker Hub for anything the mirror lacks, and
 # BuildKit pulls the base images of the directory build the same way.
@@ -55,4 +56,5 @@ if ! docker info --format '{{range .RegistryConfig.Mirrors}}{{.}} {{end}}' | gre
   exit 1
 fi
 docker logout >/dev/null
+sudo docker logout >/dev/null
 echo "Docker Hub images now come anonymously and through $MIRROR first"

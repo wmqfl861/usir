@@ -69,7 +69,7 @@ U社首版由多条开发线程并行开发，每条线程负责一个工作包�
 | --- | --- | --- |
 | contracts | 改动 `contracts/`、生成的常量和错误码文件，或相关的脚本 | `tools/ci/contracts.py validate` 的全部检查；生成的常量和错误码与来源一致，四种语言的生成结果能编译；PR 改了约定就要在 `CHANGELOG` 里加一行 |
 | contracts-notify | 合并到主干且改动了 `contracts/` | 按 `OWNERS.yaml` 给每个使用方建一条 issue |
-| server | 改动 `server/` 或 `tools/dev/`（开发环境从源码构建目录服务，所以改动 `server/directory/` 也算） | Synapse 模块的 ruff 和 pytest；拉起开发环境跑冒烟测试 |
+| server | 改动 `server/` 或 `tools/dev/`（开发环境从源码构建目录服务，所以改动 `server/directory/` 也算） | Synapse 模块的 ruff 和 pytest；拉起开发环境跑冒烟测试；在新的 Ubuntu 机器上跑一键安装脚本 `server/deploy/install.sh`，装好且自检全部通过 |
 | directory | 改动 `server/directory/`，或它编进去的常量和错误码、它读的签名测试向量 | 目录服务的 rustfmt、clippy 和连 PostgreSQL 的 cargo test；按 `server/directory/deny.toml` 跑 cargo-deny |
 | core | 改动 `core/` | 空壳，0B 第一步填内容 |
 | app | 改动 `app/` | 空壳，0B 第二步填内容 |
@@ -80,7 +80,7 @@ U社首版由多条开发线程并行开发，每条线程负责一个工作包�
 
 `.github/workflows/` 归集成值守。其他线程要改流水线时提给集成值守，不直接改。第三方的 Action 一律按提交的 SHA 固定版本。
 
-在 CI 里起开发环境的任务（server 的 devserver、e2e-nightly），`tools/dev/env.sh up` 之前先跑 `tools/dev/ci-docker-mirror.sh`。GitHub 的运行器自带 Docker Hub 的凭据，Docker Hub 拒绝它们时所有拉取都失败（`incorrect username or password`，接着是 `toomanyrequests: too many failed login attempts`）。这个脚本让运行器的 Docker 退出 Docker Hub 的登录、匿名拉取，并先经 Google 的 Docker Hub 镜像站 `mirror.gcr.io` 拉。镜像都按摘要固定，内容一样；镜像站没有的照旧从 Docker Hub 拉。新加这样的任务也照做。
+在 CI 里起开发环境或装服务器的任务（server 的 devserver 和 install、e2e-nightly），拉镜像之前先跑 `tools/dev/ci-docker-mirror.sh`。GitHub 的运行器自带 Docker Hub 的凭据，Docker Hub 拒绝它们时所有拉取都失败（`incorrect username or password`，接着是 `toomanyrequests: too many failed login attempts`）。这个脚本让运行器的 Docker 退出 Docker Hub 的登录（运行器的用户和 root 都退出，因为安装脚本经 sudo 用 Docker）、匿名拉取，并先经 Google 的 Docker Hub 镜像站 `mirror.gcr.io` 拉。镜像都按摘要固定，内容一样；镜像站没有的照旧从 Docker Hub 拉。新加这样的任务也照做。
 
 服务容器（`services:`）在任何步骤之前就由运行器带着它自己的凭据拉取，上面的脚本管不到，所以直接写镜像站的地址：`mirror.gcr.io/library/<镜像>:<标签>@sha256:<摘要>`，摘要和 Docker Hub 上的一样（例如 `directory.yml` 的 PostgreSQL）。
 
