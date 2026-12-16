@@ -14,6 +14,9 @@ never keeps users' IP addresses. So far:
 - ``megolm``: checking report evidence with the key the reporter hands over.
 - ``admin`` and ``actions``: the governance admin API (so far the block list) and the
   governance log of who changed what.
+- ``usage``: the usage check installed into ``ctx.usage``: suspended accounts refused,
+  private chat requests and "叫对方上线" counted, the low tier of new key-identity
+  accounts.
 
 ``setup`` returns the ``Governance``. Takes no options yet.
 
@@ -41,6 +44,8 @@ from usir_synapse.governance.servers import (
     ServerPolicy,
     VersionFetcher,
 )
+from usir_synapse.governance.usage import UsageLimits
+from usir_synapse.governance.usage import define_tunables as define_usage_tunables
 from usir_synapse.governance.version import ROUTE as VERSION_ROUTE
 from usir_synapse.governance.version import VersionEndpoint
 
@@ -90,6 +95,8 @@ class Governance:
                 "（兼容性的选择，不是安全边界）"
             ),
         )
+        define_usage_tunables(ctx.tunables)
+        self.usage = UsageLimits(ctx.api, ctx.tunables, ctx.state, ctx.clock_ms)
         self.blocked = BlockedServers(ctx.api)
         self._probe_queue: set[str] = set()
         self.probe = InteropProbe(
@@ -122,6 +129,7 @@ class Governance:
         )
         self.guard.register()
         self.blocked_admin.register(self.ctx.router)
+        self.ctx.usage.install(self.usage, owner=OWNER)
 
     async def start(self) -> None:
         await self.blocked.load()

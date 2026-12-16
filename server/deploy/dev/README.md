@@ -37,8 +37,8 @@ USIR_DEV_LIMITS=baseline tools/dev/env.sh up   # 用配置基线的限速，见�
 `synapse/` 下的文件按这个顺序加载，后加载的文件整个替换前面同名的顶层键：
 
 1. `baseline.yaml`：配置基线的初版，按计划“技术方案”页的“服务器的配置基线”一节写出。这个文件归 WP1（`OWNERS.yaml`），WP1 实测后调整数值，正式部署也从这份出发。
-2. `common.yaml`：开发环境共用的设置：监听端口、经入口代理联邦、信任 Caddy 的本地 CA、放行开发网络的出站请求、加载两个模块，U社 模块的邮箱登录、后台的登录链接和通话中继（见下文）。模块的配置只有一处每台服务器不同：中继地址里 coturn 的端口。`modules` 是一个顶层键，没法按服务器拆开，所以这里写成 `@TURN_PORT@`，Synapse 容器启动时把它换成这台服务器的 `USIR_TURN_PORT`（`compose.yaml`，hs1 是 3478，hs2 是 3479），加载换好的 `/data/common.yaml`。
-3. `limits-loose.yaml` 或 `limits-baseline.yaml`：限速。默认是宽松的那份，因为测试会从同一个地址连续登录、建房和发消息。`USIR_DEV_LIMITS=baseline` 时换成空文件，限速完全按基线，WP1 实测限速和检查基线时用它。CI 两种都跑一遍冒烟测试。
+2. `common.yaml`：开发环境共用的设置：监听端口、经入口代理联邦、信任 Caddy 的本地 CA、放行开发网络的出站请求、加载两个模块，U社 模块的邮箱登录、后台的登录链接和通话中继（见下文）。模块的配置只有一处每台服务器不同：中继地址里 coturn 的端口。`modules` 是一个顶层键，没法按服务器拆开，所以这里写成 `@TURN_PORT@`，Synapse 容器启动时把它换成这台服务器的 `USIR_TURN_PORT`（`compose.yaml`，hs1 是 3478，hs2 是 3479），加载换好的 `/data/common.yaml`。同样的道理，模块的配置也没法按限速模式拆开：行尾注释是 `@limits=loose@` 或 `@limits=baseline@` 的行，只在 `USIR_DEV_LIMITS` 是这种模式时留在 `/data/common.yaml` 里。
+3. `limits-loose.yaml` 或 `limits-baseline.yaml`：限速。默认是宽松的那份，因为测试会从同一个地址连续登录、建房和发消息。`USIR_DEV_LIMITS=baseline` 时换成空文件，限速完全按基线，WP1 实测限速和检查基线时用它。CI 两种都跑一遍冒烟测试。发消息的频率由模块按账号计数（#84，可调数值 `common.messages_per_minute` 和 `common.message_burst`，默认每分钟 12 条、连发 10 条），这两份文件管不到；宽松模式下 `common.yaml` 里标了 `@limits=loose@` 的一行把它设成 0，模块不计数，基线模式按模块的默认值计数。
 4. `hs1.yaml`、`hs2.yaml`：服务器名、数据库和签名密钥。
 
 两台服务器的监听都是 `x_forwarded: false`。签名密钥在第一次启动时由 Synapse 生成，存在数据卷里。
@@ -61,7 +61,7 @@ USIR_DEV_LIMITS=baseline tools/dev/env.sh up   # 用配置基线的限速，见�
 
 - 身份密钥：每台服务器一把。`env.sh up` 生成 `.local/identity_key_hs1` 和 `.local/identity_key_hs2`（32 个随机字节的 base64，只有所有者能读），Synapse 容器启动时以 root 把它复制到数据卷里的 `/data/usir/identity_key`，只有 Synapse 的用户能读。模块只存邮箱、手机号和验证码的带密钥哈希，数据库里的指纹对不上时拒绝服务：有了账号之后换密钥，`/_usir` 一律回 503 `USIR_SERVICE_UNAVAILABLE`。所以密钥和数据要一起删，用 `env.sh reset`，不要单独删 `.local/`。
 - 走一遍邮箱登录：`POST /_usir/client/v1/auth/challenge`（`{"v": 1, "method": "email"}`），把应答里的 `params` 原样交给替身的 `POST /_fake/pow` 解题；`POST /_usir/client/v1/auth/email/start` 带上地址和 `{"challenge_id", "solution"}`；从 Mailpit 取 6 位验证码，`POST /_usir/client/v1/auth/email/verify`；再用返回的 `login_token` 和 `device_id` 做 `m.login.token` 登录。冒烟测试的 `check_email_login` 是一个例子。地址用 `@usir.test` 结尾的就行，邮件都停在 Mailpit 里。
-- 限额：模块按客户端地址计数，直连 `8008`、`8009` 端口的请求都算在开发网络的网关地址下。每个地址先发 10 封验证码，之后每小时 10 封；同一个邮箱每分钟一封。每个地址每小时注册的新账号数（可调数值 `auth.registrations_per_hour`）在 `common.yaml` 里从默认的 5 放宽到 1000，其他可调数值都用模块的默认值，两种限速模式一样。这些计数只在内存里，`docker compose -p usir-dev restart hs1` 就清零。要大量建账号的测试用开发登录。
+- 限额：模块按客户端地址计数，直连 `8008`、`8009` 端口的请求都算在开发网络的网关地址下。每个地址先发 10 封验证码，之后每小时 10 封；同一个邮箱每分钟一封。每个地址每小时注册的新账号数（可调数值 `auth.registrations_per_hour`）在 `common.yaml` 里从默认的 5 放宽到 1000，两种限速模式一样；宽松模式下模块另外不计发消息的次数（`common.messages_per_minute` 是 0，见上文）；其他可调数值都用模块的默认值。这些计数只在内存里，`docker compose -p usir-dev restart hs1` 就清零。要大量建账号的测试用开发登录。
 
 ## 后台的登录
 

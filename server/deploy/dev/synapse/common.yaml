@@ -3,10 +3,13 @@
 # Settings shared by the development homeservers, loaded after baseline.yaml.
 # Per-server settings (server name, database host, signing key) live in
 # hs<N>.yaml, loaded last. A later file replaces whole top-level keys, so the
-# modules cannot be split up: the one value of theirs that differs, the port of
-# the server's own coturn, is written @TURN_PORT@, and the entrypoint in
-# compose.yaml loads a copy of this file (/data/common.yaml) in which it is the
-# server's USIR_TURN_PORT.
+# modules cannot be split up, neither by server nor by rate limit mode. The
+# entrypoint in compose.yaml loads a copy of this file (/data/common.yaml)
+# instead, in which
+# - @TURN_PORT@, the port of the server's own coturn, is the server's
+#   USIR_TURN_PORT;
+# - a line whose comment is @limits=<mode>@ is kept only when USIR_DEV_LIMITS
+#   is that mode (loose, the default, or baseline).
 
 report_stats: false
 pid_file: /data/homeserver.pid
@@ -58,11 +61,16 @@ modules:
       # from the host and count under the address of the dev network's gateway.
       client_address_header: X-Usir-Client-Address
       trusted_proxies: ["10.231.0.10", "10.231.0.20"]
-      # The module's defaults, except that registrations per client address are
-      # raised from 5 an hour (WP1): every request from the host counts under the
-      # gateway's address, and tests register many accounts.
+      # The module's defaults, with two exceptions. Registrations per client
+      # address are raised from 5 an hour (WP1): every request from the host
+      # counts under the gateway's address, and tests register many accounts.
+      # In the loose mode the module does not count messages either (WP1, #84:
+      # 12 a minute per account after a burst of 10), which limits-loose.yaml
+      # cannot turn off, so that tests can send in bursts. The baseline mode
+      # keeps the module's count.
       tunables:
         auth.registrations_per_hour: 1000
+        common.messages_per_minute: 0  # @limits=loose@
       auth:
         # Email addresses and codes are kept only as hashes keyed with it. Each
         # server has its own, made by env.sh up and copied here by the entrypoint

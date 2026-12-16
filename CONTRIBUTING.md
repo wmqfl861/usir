@@ -76,9 +76,11 @@ U社首版由多条开发线程并行开发，每条线程负责一个工作包�
 | web | 改动 `web/` | 空壳，WP10 填内容 |
 | tools | 改动 `tools/`、`OWNERS.yaml`、`.github/` 或需求追踪表 `docs/trace/` | CI 脚本和生成器的测试，需求追踪表的格式检查，actionlint |
 | mobile-build | 合并到主干且改动了 `core/` 或 `app/` | 空壳，0B 第二步填内容：两个平台的安装包和模拟器上的自检 |
-| e2e-nightly | 每晚 | 开发环境的冒烟测试，然后在同一个环境里跑 `tests/e2e/` 下各工作包的套件（目前有 WP1 的登录架构）。失败时自动建一条 issue，由集成值守分诊 |
+| e2e-nightly | 每晚 | 开发环境的冒烟测试，然后在同一个环境里跑 `tests/e2e/` 下各工作包的套件（目前有 WP1 的登录架构，以及换成配置基线的限速后 WP1 的批量批准）。失败时自动建一条 issue，由集成值守分诊 |
 
 `.github/workflows/` 归集成值守。其他线程要改流水线时提给集成值守，不直接改。第三方的 Action 一律按提交的 SHA 固定版本。
+
+在 CI 里起开发环境的任务（server 的 devserver、e2e-nightly），`tools/dev/env.sh up` 之前先跑 `tools/dev/ci-docker-mirror.sh`。GitHub 的运行器自带 Docker Hub 的凭据，Docker Hub 拒绝它们时所有拉取都失败（`incorrect username or password`，接着是 `toomanyrequests: too many failed login attempts`）。这个脚本让运行器的 Docker 退出 Docker Hub 的登录、匿名拉取，并先经 Google 的 Docker Hub 镜像站 `mirror.gcr.io` 拉。镜像都按摘要固定，内容一样；镜像站没有的照旧从 Docker Hub 拉。新加这样的任务也照做。
 
 ## 跨包协作
 

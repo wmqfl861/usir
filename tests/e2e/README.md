@@ -4,8 +4,9 @@
 
 本地运行前先 `tools/dev/env.sh up`。主干上的全量端到端测试每晚由 `e2e-nightly` 流水线运行，失败时自动建 issue，由集成值守分诊。
 
-每晚的流水线先起开发环境、跑冒烟测试，再在同一个环境里依次跑各工作包的套件，每个套件一步，只要环境起来了就跑，冒烟测试失败也不影响。要把新的套件接进去，告诉集成值守怎么运行它、需要什么环境、大约多久，以及它会用掉哪些限额（例如每个地址的验证码数）。现在接入的有：
+每晚的流水线先起开发环境、跑冒烟测试，再在同一个环境里依次跑各工作包的套件，每个套件一步，只要环境起来了就跑，冒烟测试失败也不影响。先跑宽松限速下的套件，然后换成配置基线的限速（`USIR_DEV_LIMITS=baseline tools/dev/env.sh up`，重启两台服务器，模块在内存里的计数随之清零），再跑测量基线的套件。要把新的套件接进去，告诉集成值守怎么运行它、需要什么环境和哪种限速、大约多久，以及它会用掉哪些限额（例如每个地址的验证码数）。现在接入的有：
 
 | 套件 | 运行方式 | 说明 |
 | --- | --- | --- |
 | `wp1/login_architecture.py` | 模块的 Python 环境（`pip install -r server/synapse-modules/requirements-dev.txt`），`PYTHONPATH=server/synapse-modules python tests/e2e/wp1/login_architecture.py --database` | 登录架构，约两分钟。从本机地址发 5 封验证码，hs1 对一个地址先允许 10 封、之后每小时 10 封，所以同一个环境一小时内只跑一遍，或者先 `docker compose -p usir-dev restart hs1` |
+| `wp1/batch_approvals.py` | 配置基线的限速（`USIR_DEV_LIMITS=baseline tools/dev/env.sh up`），只用标准库，`python3 tests/e2e/wp1/batch_approvals.py` | 配置基线的验收标准：审核人连续批准 10 人进 30 个频道，一半新成员在 hs2，约两分钟。每次新建 15 个账号和 31 个房间，只用开发登录，不用验证码。宽松限速下退出 2 |
