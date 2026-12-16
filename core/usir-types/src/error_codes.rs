@@ -47,6 +47,8 @@ pub const USIR_AUTH_KEY_SUPERSEDED: &str = "USIR_AUTH_KEY_SUPERSEDED";
 pub const USIR_AUTH_LOGIN_GUARD_INVALID: &str = "USIR_AUTH_LOGIN_GUARD_INVALID";
 /// auth (owner wp1), HTTP 401
 pub const USIR_AUTH_LOGIN_GUARD_REQUIRED: &str = "USIR_AUTH_LOGIN_GUARD_REQUIRED";
+/// auth (owner wp1), HTTP 403, returned by a Synapse callback
+pub const USIR_AUTH_LOGIN_NOT_ALLOWED: &str = "USIR_AUTH_LOGIN_NOT_ALLOWED";
 /// auth (owner wp1), HTTP 403
 pub const USIR_AUTH_METHOD_DISABLED: &str = "USIR_AUTH_METHOD_DISABLED";
 /// auth (owner wp1), HTTP 401
@@ -239,6 +241,13 @@ pub const ALL: &[ErrorCodeInfo] = &[
         params: &[],
         retry: false,
         via_callback: false,
+    },
+    ErrorCodeInfo {
+        code: USIR_AUTH_LOGIN_NOT_ALLOWED,
+        http: 403,
+        params: &[],
+        retry: false,
+        via_callback: true,
     },
     ErrorCodeInfo {
         code: USIR_AUTH_METHOD_DISABLED,

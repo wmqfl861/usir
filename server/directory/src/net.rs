@@ -1,0 +1,488 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! Outgoing HTTP that cannot be pointed at internal networks.
+//!
+//! Anyone can ask the directory to fetch from a server name, so every request
+//! goes only to public unicast addresses:
+//!
+//! - host names are resolved by our own resolver, which drops every address
+//!   that is not public; with none left the request fails before connecting.
+//!   The connection then goes to an address we checked, so a second DNS
+//!   answer cannot swap in a private one;
+//! - IP literals in URLs are checked before the request;
+//! - redirects are off for listing fetches. The well-known lookup follows a
+//!   few, and every hop is checked the same way;
+//! - no proxy is used, since a proxy would resolve names itself;
+//! - connect and total timeouts, and a size limit on every response body.
+
+use std::future::Future;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::pin::Pin;
+use std::sync::Arc;
+use std::time::Duration;
+
+use bytes::Bytes;
+use reqwest::{StatusCode, redirect};
+use url::Url;
+
+use crate::config::FetchConfig;
+
+pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+/// Whether an address is a public unicast address. Everything in the IANA
+/// special-purpose registries that is not globally reachable is excluded,
+/// and so are the IPv6 forms that embed an IPv4 address unless that address
+/// is public.
+pub fn is_public_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => is_public_v4(v4),
+        IpAddr::V6(v6) => is_public_v6(v6),
+    }
+}
+
+fn is_public_v4(ip: Ipv4Addr) -> bool {
+    let [a, b, c, _] = ip.octets();
+    !(a == 0                                  // "this network"
+        || a == 10                            // private
+        || (a == 100 && (64..=127).contains(&b)) // shared address space (CGNAT)
+        || a == 127                           // loopback
+        || (a == 169 && b == 254)             // link local
+        || (a == 172 && (16..=31).contains(&b)) // private
+        || (a == 192 && b == 0 && c == 0)     // IETF protocol assignments
+        || (a == 192 && b == 0 && c == 2)     // documentation
+        || (a == 192 && b == 88 && c == 99)   // 6to4 relay anycast
+        || (a == 192 && b == 168)             // private
+        || (a == 198 && (18..=19).contains(&b)) // benchmarking
+        || (a == 198 && b == 51 && c == 100)  // documentation
+        || (a == 203 && b == 0 && c == 113)   // documentation
+        || a >= 224) // multicast, reserved, broadcast
+}
+
+fn is_public_v6(ip: Ipv6Addr) -> bool {
+    if let Some(v4) = ip.to_ipv4_mapped() {
+        return is_public_v4(v4);
+    }
+    let s = ip.segments();
+    // NAT64 well-known prefix 64:ff9b::/96 carries an IPv4 address.
+    if s[0] == 0x64 && s[1] == 0xff9b && s[2..6] == [0, 0, 0, 0] {
+        let v4 = Ipv4Addr::new((s[6] >> 8) as u8, s[6] as u8, (s[7] >> 8) as u8, s[7] as u8);
+        return is_public_v4(v4);
+    }
+    // Only global unicast 2000::/3 can be public.
+    if s[0] & 0xe000 != 0x2000 {
+        return false;
+    }
+    !((s[0] == 0x2001 && s[1] < 0x0200)    // IETF protocol assignments, Teredo, ORCHID ...
+        || (s[0] == 0x2001 && s[1] == 0x0db8) // documentation
+        || s[0] == 0x2002                    // 6to4
+        || (s[0] == 0x3fff && s[1] < 0x1000)) // documentation (3fff::/20)
+}
+
+/// DNS lookups the directory needs. Tests replace it with a fixed table.
+pub trait Dns: Send + Sync + 'static {
+    fn lookup_ip<'a>(&'a self, host: &'a str) -> BoxFuture<'a, Result<Vec<IpAddr>, DnsError>>;
+    fn lookup_srv<'a>(&'a self, name: &'a str) -> BoxFuture<'a, Result<Vec<SrvRecord>, DnsError>>;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SrvRecord {
+    pub priority: u16,
+    pub weight: u16,
+    pub port: u16,
+    pub target: String,
+}
+
+#[derive(Debug, Clone, thiserror::Error)]
+pub enum DnsError {
+    #[error("no such name")]
+    NotFound,
+    #[error("DNS lookup failed: {0}")]
+    Failed(String),
+}
+
+/// DNS through hickory with the system configuration.
+pub struct HickoryDns(hickory_resolver::TokioResolver);
+
+impl HickoryDns {
+    pub fn from_system() -> Result<Self, DnsError> {
+        let builder = hickory_resolver::TokioResolver::builder_tokio()
+            .map_err(|e| DnsError::Failed(e.to_string()))?;
+        let resolver = builder
+            .build()
+            .map_err(|e| DnsError::Failed(e.to_string()))?;
+        Ok(HickoryDns(resolver))
+    }
+}
+
+fn map_net_error(e: hickory_resolver::net::NetError) -> DnsError {
+    if e.is_no_records_found() || e.is_nx_domain() {
+        DnsError::NotFound
+    } else {
+        DnsError::Failed(e.to_string())
+    }
+}
+
+impl Dns for HickoryDns {
+    fn lookup_ip<'a>(&'a self, host: &'a str) -> BoxFuture<'a, Result<Vec<IpAddr>, DnsError>> {
+        Box::pin(async move {
+            let found = self.0.lookup_ip(host).await.map_err(map_net_error)?;
+            Ok(found.iter().collect())
+        })
+    }
+
+    fn lookup_srv<'a>(&'a self, name: &'a str) -> BoxFuture<'a, Result<Vec<SrvRecord>, DnsError>> {
+        Box::pin(async move {
+            let found = self.0.srv_lookup(name).await.map_err(map_net_error)?;
+            let mut out = Vec::new();
+            for record in found.answers() {
+                if let hickory_resolver::proto::rr::RData::SRV(srv) = &record.data {
+                    let target = srv.target.to_ascii();
+                    out.push(SrvRecord {
+                        priority: srv.priority,
+                        weight: srv.weight,
+                        port: srv.port,
+                        target: target.trim_end_matches('.').to_owned(),
+                    });
+                }
+            }
+            Ok(out)
+        })
+    }
+}
+
+/// The resolver handed to reqwest: resolves through [`Dns`] and drops every
+/// address that is not public, unless private addresses are allowed.
+struct PublicResolver {
+    dns: Arc<dyn Dns>,
+    allow_private: bool,
+}
+
+impl reqwest::dns::Resolve for PublicResolver {
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        let dns = Arc::clone(&self.dns);
+        let allow_private = self.allow_private;
+        let host = name.as_str().to_owned();
+        Box::pin(async move {
+            type BoxError = Box<dyn std::error::Error + Send + Sync>;
+            let ips = dns
+                .lookup_ip(&host)
+                .await
+                .map_err(|e| Box::new(e) as BoxError)?;
+            let addrs: Vec<SocketAddr> = ips
+                .into_iter()
+                .filter(|ip| allow_private || is_public_ip(*ip))
+                .map(|ip| SocketAddr::new(ip, 0))
+                .collect();
+            if addrs.is_empty() {
+                return Err(Box::new(FetchError::NotPublic) as BoxError);
+            }
+            Ok(Box::new(addrs.into_iter()) as reqwest::dns::Addrs)
+        })
+    }
+}
+
+/// Why a fetch failed. Everything except `Status` means the server could not
+/// be reached or did not answer sensibly.
+#[derive(Debug, thiserror::Error)]
+pub enum FetchError {
+    #[error("the address is not public")]
+    NotPublic,
+    #[error("the request timed out")]
+    Timeout,
+    #[error("connection failed")]
+    Connect,
+    #[error("the response is larger than allowed")]
+    TooLarge,
+    #[error("redirects are not followed here")]
+    Redirect,
+    #[error("request failed: {0}")]
+    Other(String),
+}
+
+/// A response with its body read.
+#[derive(Debug)]
+pub struct Fetched {
+    pub status: StatusCode,
+    pub body: Bytes,
+}
+
+/// HTTP client of the directory.
+#[derive(Clone)]
+pub struct HttpFetcher {
+    dns: Arc<dyn Dns>,
+    allow_private: bool,
+    connect_timeout: Duration,
+    timeout: Duration,
+    max_bytes: usize,
+    no_redirects: reqwest::Client,
+    few_redirects: reqwest::Client,
+}
+
+/// Redirect policy of the well-known lookup: at most five hops, never to an
+/// IP literal that is not public (host names go through the resolver).
+fn checked_redirects(allow_private: bool) -> redirect::Policy {
+    redirect::Policy::custom(move |attempt| {
+        if attempt.previous().len() >= 5 {
+            return attempt.error(FetchError::Redirect);
+        }
+        if !allow_private && url_host_is_non_public_ip(attempt.url()) {
+            return attempt.error(FetchError::NotPublic);
+        }
+        attempt.follow()
+    })
+}
+
+fn url_host_is_non_public_ip(url: &Url) -> bool {
+    match url.host() {
+        Some(url::Host::Ipv4(ip)) => !is_public_ip(IpAddr::V4(ip)),
+        Some(url::Host::Ipv6(ip)) => !is_public_ip(IpAddr::V6(ip)),
+        _ => false,
+    }
+}
+
+impl HttpFetcher {
+    pub fn new(config: &FetchConfig, dns: Arc<dyn Dns>) -> Result<Self, FetchError> {
+        let connect_timeout = Duration::from_millis(config.connect_timeout_ms);
+        let timeout = Duration::from_millis(config.timeout_ms);
+        let allow_private = config.allow_private_addresses;
+        let no_redirects = Self::builder(
+            &dns,
+            allow_private,
+            connect_timeout,
+            timeout,
+            redirect::Policy::none(),
+        )
+        .build()
+        .map_err(|e| FetchError::Other(e.to_string()))?;
+        let few_redirects = Self::builder(
+            &dns,
+            allow_private,
+            connect_timeout,
+            timeout,
+            checked_redirects(allow_private),
+        )
+        .build()
+        .map_err(|e| FetchError::Other(e.to_string()))?;
+        Ok(HttpFetcher {
+            dns,
+            allow_private,
+            connect_timeout,
+            timeout,
+            max_bytes: config.max_response_bytes,
+            no_redirects,
+            few_redirects,
+        })
+    }
+
+    fn builder(
+        dns: &Arc<dyn Dns>,
+        allow_private: bool,
+        connect_timeout: Duration,
+        timeout: Duration,
+        policy: redirect::Policy,
+    ) -> reqwest::ClientBuilder {
+        reqwest::Client::builder()
+            .no_proxy()
+            .http1_only()
+            .connect_timeout(connect_timeout)
+            .timeout(timeout)
+            .redirect(policy)
+            .user_agent(concat!("usir-directory/", env!("CARGO_PKG_VERSION")))
+            .dns_resolver(PublicResolver {
+                dns: Arc::clone(dns),
+                allow_private,
+            })
+    }
+
+    pub fn dns(&self) -> &Arc<dyn Dns> {
+        &self.dns
+    }
+
+    pub fn allow_private(&self) -> bool {
+        self.allow_private
+    }
+
+    /// GET without following redirects. With `connect_to`, the connection for
+    /// the URL's host goes to these (already checked) addresses instead; this
+    /// is how SRV targets are reached while TLS and Host use the server name.
+    pub async fn get(
+        &self,
+        url: &Url,
+        connect_to: Option<&[IpAddr]>,
+    ) -> Result<Fetched, FetchError> {
+        self.check_url(url)?;
+        let client = match connect_to {
+            None => self.no_redirects.clone(),
+            Some(ips) => {
+                let host = url
+                    .host_str()
+                    .ok_or(FetchError::Other("URL without host".into()))?;
+                let addrs: Vec<SocketAddr> = ips
+                    .iter()
+                    .filter(|ip| self.allow_private || is_public_ip(**ip))
+                    .map(|ip| SocketAddr::new(*ip, 0))
+                    .collect();
+                if addrs.is_empty() {
+                    return Err(FetchError::NotPublic);
+                }
+                Self::builder(
+                    &self.dns,
+                    self.allow_private,
+                    self.connect_timeout,
+                    self.timeout,
+                    redirect::Policy::none(),
+                )
+                .resolve_to_addrs(host, &addrs)
+                .build()
+                .map_err(|e| FetchError::Other(e.to_string()))?
+            }
+        };
+        self.send(client, url).await
+    }
+
+    /// GET that follows up to five checked redirects (the well-known lookup).
+    pub async fn get_following_redirects(&self, url: &Url) -> Result<Fetched, FetchError> {
+        self.check_url(url)?;
+        self.send(self.few_redirects.clone(), url).await
+    }
+
+    fn check_url(&self, url: &Url) -> Result<(), FetchError> {
+        if !matches!(url.scheme(), "https" | "http") {
+            return Err(FetchError::Other("unsupported scheme".into()));
+        }
+        if !self.allow_private && url_host_is_non_public_ip(url) {
+            return Err(FetchError::NotPublic);
+        }
+        Ok(())
+    }
+
+    async fn send(&self, client: reqwest::Client, url: &Url) -> Result<Fetched, FetchError> {
+        let mut response = client
+            .get(url.clone())
+            .header(reqwest::header::ACCEPT, "application/json")
+            .send()
+            .await
+            .map_err(classify)?;
+        let status = response.status();
+        if status.is_redirection() {
+            return Err(FetchError::Redirect);
+        }
+        if response
+            .content_length()
+            .is_some_and(|len| len > self.max_bytes as u64)
+        {
+            return Err(FetchError::TooLarge);
+        }
+        let mut body = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(classify)? {
+            if body.len() + chunk.len() > self.max_bytes {
+                return Err(FetchError::TooLarge);
+            }
+            body.extend_from_slice(&chunk);
+        }
+        Ok(Fetched {
+            status,
+            body: Bytes::from(body),
+        })
+    }
+}
+
+fn classify(e: reqwest::Error) -> FetchError {
+    // A resolver or redirect error of ours is wrapped inside reqwest's.
+    let mut source: Option<&(dyn std::error::Error + 'static)> = Some(&e);
+    while let Some(err) = source {
+        if let Some(own) = err.downcast_ref::<FetchError>() {
+            return match own {
+                FetchError::NotPublic => FetchError::NotPublic,
+                FetchError::Redirect => FetchError::Redirect,
+                other => FetchError::Other(other.to_string()),
+            };
+        }
+        source = err.source();
+    }
+    if e.is_timeout() {
+        FetchError::Timeout
+    } else if e.is_connect() {
+        FetchError::Connect
+    } else {
+        FetchError::Other(e.to_string())
+    }
+}
+
+/// A fixed DNS table for tests and the development environment.
+#[derive(Debug, Default, Clone)]
+pub struct StaticDns {
+    pub hosts: std::collections::HashMap<String, Vec<IpAddr>>,
+    pub srv: std::collections::HashMap<String, Vec<SrvRecord>>,
+}
+
+impl Dns for StaticDns {
+    fn lookup_ip<'a>(&'a self, host: &'a str) -> BoxFuture<'a, Result<Vec<IpAddr>, DnsError>> {
+        let found = self.hosts.get(&host.to_ascii_lowercase()).cloned();
+        Box::pin(async move { found.ok_or(DnsError::NotFound) })
+    }
+
+    fn lookup_srv<'a>(&'a self, name: &'a str) -> BoxFuture<'a, Result<Vec<SrvRecord>, DnsError>> {
+        let found = self.srv.get(&name.to_ascii_lowercase()).cloned();
+        Box::pin(async move { found.ok_or(DnsError::NotFound) })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ip(s: &str) -> IpAddr {
+        s.parse().expect("ip")
+    }
+
+    #[test]
+    fn public_addresses() {
+        for public in [
+            "1.1.1.1",
+            "8.8.8.8",
+            "100.63.255.255",
+            "172.32.0.1",
+            "2606:4700::1111",
+            "::ffff:1.1.1.1",
+            "64:ff9b::808:808",
+        ] {
+            assert!(is_public_ip(ip(public)), "{public}");
+        }
+        for private in [
+            "0.0.0.0",
+            "10.0.0.1",
+            "100.64.0.1",
+            "127.0.0.1",
+            "169.254.169.254",
+            "172.16.0.1",
+            "192.0.0.8",
+            "192.0.2.1",
+            "192.168.1.1",
+            "198.18.0.1",
+            "198.51.100.1",
+            "203.0.113.1",
+            "224.0.0.1",
+            "240.0.0.1",
+            "255.255.255.255",
+            "::",
+            "::1",
+            "fe80::1",
+            "fc00::1",
+            "fd12:3456::1",
+            "ff02::1",
+            "2001:db8::1",
+            "2001::1",
+            "2002:c000:0204::1",
+            "::ffff:127.0.0.1",
+            "::ffff:10.0.0.1",
+            "64:ff9b::a00:1",
+            "64:ff9b:1::1",
+            "100::1",
+            "3fff::1",
+            "::127.0.0.1",
+        ] {
+            assert!(!is_public_ip(ip(private)), "{private}");
+        }
+    }
+}

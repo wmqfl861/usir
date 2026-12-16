@@ -1,0 +1,44 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Configuration of the community directory, with every value at its default
+# except the database URL. Put the URL in USIR_DIRECTORY_DATABASE_URL rather
+# than in this file when it carries a password.
+
+[server]
+# The directory listens behind the ingress proxy.
+listen = "127.0.0.1:8090"
+# Reverse proxies in front; with 1 the caller is the last X-Forwarded-For entry.
+trusted_proxy_hops = 1
+# How long a submission waits for its first pull before answering 202.
+submit_wait_ms = 15000
+
+[database]
+url = "postgres://usir_directory@127.0.0.1:5432/usir_directory"
+max_connections = 10
+
+[fetch]
+connect_timeout_ms = 5000
+timeout_ms = 10000
+max_response_bytes = 262144
+# Never true in production: it lets the directory reach internal addresses.
+allow_private_addresses = false
+
+[recheck]
+interval_ms = 86400000              # listed communities are pulled daily
+outage_retry_ms = 3600000           # hourly while their server is unreachable
+unreachable_delist_after_ms = 604800000   # delisted after 7 days unreachable
+unreachable_retry_for_ms = 2592000000     # and listed again if back within 30 days
+pending_attempts = 3
+pending_retry_ms = 600000
+tick_ms = 2000
+concurrency = 8
+lease_ms = 300000
+
+[limits]
+submit_per_server_per_hour = 120
+requests_per_caller_per_minute = 600
+pending_per_server = 200
+page_size = 20
+max_offset = 1000
+# The official server forwards the searches of all its users.
+unlimited_callers = []

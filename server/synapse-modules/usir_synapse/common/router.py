@@ -35,6 +35,7 @@ if start-up failed, they answer 503 ``USIR_SERVICE_UNAVAILABLE``.
 from __future__ import annotations
 
 import enum
+import ipaddress
 import json
 import logging
 import re
@@ -111,11 +112,15 @@ class Call:
     device_id: str | None = None
     admin: AdminSession | None = None
     _body: dict[str, Any] | None = field(default=None, repr=False)
+    #: Set by the router from the trusted proxy's header (``ClientAddressPolicy``).
+    _address: str | None = field(default=None, repr=False)
 
     @property
     def client_address(self) -> str:
         """The caller's address, for rate limits only: never log or store it."""
-        return str(getattr(self.request.getClientAddress(), "host", ""))
+        if self._address is not None:
+            return self._address
+        return peer_address(self.request)
 
     def json(
         self, *, allow_empty: bool = False, max_bytes: int = MAX_JSON_BODY_BYTES
@@ -250,6 +255,8 @@ class Router:
         self.gate: Gate | None = None
         #: Extra origins allowed to make state-changing admin calls (besides same-origin).
         self.admin_origins: set[str] = set()
+        #: Where the caller's address comes from (the connection, or the trusted proxy).
+        self.address_policy = ClientAddressPolicy()
         for group in Group:
             api.register_web_resource(group.value, _GroupResource(self, group))
 
@@ -318,7 +325,7 @@ class Router:
             metrics.name = route.metrics_name
         if self.gate is not None:
             await self.gate.wait()
-        call = Call(request=request, params=params)
+        call = Call(request=request, params=params, _address=self.address_policy.resolve(request))
         if route.access is Access.USER:
             requester = await self._api.get_user_by_req(request)
             call.user_id = requester.user.to_string()
@@ -365,6 +372,49 @@ class Router:
         allowed = {normalize_origin(o) for o in self.admin_origins}
         allowed.add(normalize_origin(self._api.public_baseurl))
         return normalized in allowed
+
+
+def peer_address(request: Any) -> str:
+    """The address of the connection's other end: the client, or the ingress proxy."""
+    return str(getattr(request.getClientAddress(), "host", ""))
+
+
+@dataclass
+class ClientAddressPolicy:
+    """Which address rate limits see.
+
+    The ingress proxy never forwards client addresses to Synapse, so that Synapse's
+    logs and its ``user_ips`` table only ever see the proxy. For the two path groups
+    that are rate limited by address (``/_usir/client/v1/auth/`` and ``/_usir/public/``)
+    it writes the client's address into a header of its own, ``header``, which Synapse
+    does not read; it strips that header on every other path. The module only believes
+    the header on connections from ``trusted_proxies``; without a ``header`` (the
+    development environment, no proxy) the connection's address is the client's.
+    """
+
+    header: str | None = None
+    trusted_proxies: tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...] = ()
+
+    def resolve(self, request: Any) -> str:
+        peer = peer_address(request)
+        if self.header is None or not self._trusted(peer):
+            return peer
+        values = request.requestHeaders.getRawHeaders(self.header.encode("ascii")) or []
+        if not values:
+            return peer
+        try:
+            return str(ipaddress.ip_address(values[-1].decode("ascii").strip()))
+        except (UnicodeDecodeError, ValueError):
+            return peer
+
+    def _trusted(self, peer: str) -> bool:
+        try:
+            ip = ipaddress.ip_address(peer)
+        except ValueError:
+            return False
+        if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+            ip = ip.ipv4_mapped
+        return any(ip in network for network in self.trusted_proxies)
 
 
 def normalize_origin(url: str) -> str | None:

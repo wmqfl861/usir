@@ -1,12 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 #
-# Synapse settings shared by every development homeserver. Per-server settings
-# (server name, database host, signing key) live in hs<N>.yaml, which is loaded
-# after this file and overrides top-level keys.
-#
-# The production baseline (rate limits, room creation rules, retention, ...) is
-# owned by WP1 and lives with the deployment files; this file only mirrors what
-# the development environment needs.
+# Settings shared by the development homeservers, loaded after baseline.yaml.
+# Per-server settings (server name, database host, signing key) live in
+# hs<N>.yaml, loaded last. A later file replaces whole top-level keys.
 
 report_stats: false
 pid_file: /data/homeserver.pid
@@ -17,42 +13,30 @@ listeners:
   - port: 8008
     type: http
     tls: false
+    # The ingress proxy forwards no client address to Synapse (baseline). On
+    # /auth/ and /_usir/public/ it sends X-Usir-Client-Address, which only the
+    # module reads.
     x_forwarded: false
     bind_addresses: ["0.0.0.0"]
     resources:
       - names: [client, federation]
         compress: false
 
-# Accounts are created and logged in only through the U社 modules.
-enable_registration: false
-password_config:
-  enabled: false
-
-# No user directory search and no presence (plan baseline).
-user_directory:
-  enabled: false
-presence:
-  enabled: false
+# Federation goes through the other server's ingress proxy on port 443: Synapse
+# answers /.well-known/matrix/server with "<server name>:443", and the proxies'
+# certificates come from the local CA of Caddy, which is trusted here instead
+# of the system CAs. compose.yaml copies its certificate into the data volume.
+serve_server_wellknown: true
+federation_custom_ca_list:
+  - /data/ingress-ca.crt
+# Synapse refuses outbound requests to private addresses. Allow the dev network,
+# so that federation and pushes to the push fake work.
+ip_range_whitelist:
+  - 10.231.0.0/24
 
 # Never talk to matrix.org or other key servers from the dev environment.
 trusted_key_servers: []
 suppress_key_server_warning: true
-
-# Development rate limits. Tests log in and send in bursts from one address, so
-# these are far looser than the production baseline.
-rc_login:
-  address: {per_second: 1000, burst_count: 1000}
-  account: {per_second: 1000, burst_count: 1000}
-  failed_attempts: {per_second: 1000, burst_count: 1000}
-rc_message: {per_second: 100, burst_count: 1000}
-rc_invites:
-  per_user: {per_second: 10, burst_count: 400}
-  per_issuer: {per_second: 10, burst_count: 400}
-  per_room: {per_second: 10, burst_count: 400}
-rc_joins:
-  local: {per_second: 10, burst_count: 400}
-  remote: {per_second: 10, burst_count: 400}
-rc_joins_per_room: {per_second: 100, burst_count: 400}
 
 modules:
   # Development login: POST /_usir/client/v1/auth/dev/login. Never in a release image.

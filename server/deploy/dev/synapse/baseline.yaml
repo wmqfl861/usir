@@ -1,0 +1,97 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Synapse configuration baseline of U社, initial version written by 0A after the
+# section "服务器的配置基线" of the plan's technical design page. WP1 owns the
+# values and adjusts them after measuring in its first phase; production
+# configurations start from this file. Every development homeserver loads it
+# first, then common.yaml, the rate-limit file of the chosen mode and its own
+# hs<N>.yaml.
+#
+# The module adds what Synapse cannot express: ordinary accounts create only
+# DM-template rooms, the service account is exempt from rate limits, and
+# /auth/ and /_usir/public/ are limited by the real client address.
+
+# ---- Accounts only through the U社 modules ------------------------------------
+enable_registration: false
+password_config:
+  enabled: false
+
+# ---- Finding people: account ID, QR code, link, members of a shared community -
+user_directory:
+  enabled: false
+presence:
+  enabled: false
+
+# ---- No public room directory, no link previews --------------------------------
+enable_room_list_search: false
+room_list_publication_rules:
+  - action: deny
+allow_public_rooms_without_auth: false
+allow_public_rooms_over_federation: false
+url_preview_enabled: false
+
+# ---- Rate limits ---------------------------------------------------------------
+# Synapse's defaults suit an ordinary chat server and break the batch work of
+# communities. Where the baseline loosens a limit, the module's own usage limits
+# take over. The defaults are those of Synapse 1.167.0. Invites are limited on
+# the sending and on the receiving server, so every federating U社 server needs
+# this baseline.
+rc_login:
+  # Default 0.003/s, burst 5. The ingress proxy does not forward client
+  # addresses, so to Synapse every login comes from one address: the sixth
+  # login would be refused. The module limits logins by the real address on
+  # /auth/ instead.
+  address: {per_second: 1000, burst_count: 1000}
+rc_invites:
+  # Default 0.003/s, burst 5. Approving one member sends 31 invites: the space
+  # and 30 channels.
+  per_user: {per_second: 0.1, burst_count: 40}
+  # Default 0.3/s, burst 10. A reviewer approving 10 people in a row sends 310
+  # invites. Spam invites are stopped by "accept only channel invites listed by
+  # the space" and the DM request limits.
+  per_issuer: {per_second: 1, burst_count: 400}
+  # Default 0.3/s, burst 10. Approving several people in a row invites into the
+  # space and every channel back to back.
+  per_room: {per_second: 1, burst_count: 100}
+rc_joins:
+  # Defaults 0.1/s and 0.01/s, burst 10. Members on other servers join 30
+  # channels themselves; the number of communities an account joins is limited
+  # by the module.
+  local: {per_second: 1, burst_count: 100}
+  remote: {per_second: 0.5, burst_count: 100}
+# Default 1/s, burst 10. When a community of 5000 members gets a new channel,
+# everyone joins it: more than 80 minutes at the default.
+rc_joins_per_room: {per_second: 50, burst_count: 100}
+# rc_room_creation and rc_message keep the defaults: ordinary accounts can only
+# create DM rooms, the service account is exempt, and rc_message is the message
+# rate limit of the requirements.
+
+# Default 5. Sending nine pictures at once reserves nine media addresses.
+max_pending_media_uploads: 20
+# Files through the official servers are at most 100 MB.
+max_upload_size: 100M
+
+# ---- Push registrations may ask for no unread counts (MSC4076) -----------------
+experimental_features:
+  msc4076_enabled: true
+
+# ---- Retention: only Synapse's visibility filter -------------------------------
+# The module purges history itself, because only it knows the kind of a room.
+# Synapse's own purge job must match no room: it covers rooms with
+# shortest < max_lifetime <= longest, and (1d, 1d] is empty. Without any purge
+# job Synapse adds a default one that matches every room.
+retention:
+  enabled: true
+  purge_jobs:
+    - interval: 1d
+      shortest_max_lifetime: 1d
+      longest_max_lifetime: 1d
+
+# ---- Invites carry the U社 markers ---------------------------------------------
+# For display and a first judgement only: the kind of a room is decided by its
+# creator and the space's records, never by these markers.
+room_prejoin_state:
+  additional_event_types:
+    - org.usir.community
+    - org.usir.channel
+    - org.usir.dm

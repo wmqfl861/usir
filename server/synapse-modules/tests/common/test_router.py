@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from ipaddress import ip_network
 from typing import Any
 
 import pytest
@@ -16,6 +17,7 @@ from usir_synapse.common.router import (
     Access,
     AdminSession,
     Call,
+    ClientAddressPolicy,
     Gate,
     Group,
     Router,
@@ -187,6 +189,59 @@ def test_client_address_is_the_caller(router: Router) -> None:
         router, Group.PUBLIC, FakeRequest("GET", f"{PUBLIC}/info", client_address="2001:db8::1")
     )
     assert handler.calls[0].client_address == "2001:db8::1"
+
+
+PROXY_HEADER = "X-Usir-Client-Address"
+
+
+def address_seen(router: Router, peer: str, header: str | list[str] | None = None) -> str:
+    """The address a handler sees for a request from ``peer`` carrying ``header``."""
+    if not any(r.template == "/where" for r in router._routes[Group.PUBLIC]):
+        router.add(Group.PUBLIC, "GET", "/where", Recorder(), access=Access.NONE, owner="wp10")
+    handler = next(r.handler for r in router._routes[Group.PUBLIC] if r.template == "/where")
+    request = FakeRequest("GET", f"{PUBLIC}/where", client_address=peer)
+    if header is not None:
+        values = [header] if isinstance(header, str) else header
+        request.requestHeaders.setRawHeaders(
+            PROXY_HEADER.encode(), [v.encode("latin-1") for v in values]
+        )
+    dispatch(router, Group.PUBLIC, request)
+    assert isinstance(handler, Recorder)
+    return handler.calls[-1].client_address
+
+
+def proxied(router: Router, *networks: str) -> Router:
+    router.address_policy = ClientAddressPolicy(
+        PROXY_HEADER, tuple(ip_network(n) for n in networks)
+    )
+    return router
+
+
+def test_without_a_proxy_header_the_header_is_ignored(router: Router) -> None:
+    assert address_seen(router, "203.0.113.7", "198.51.100.1") == "203.0.113.7"
+
+
+def test_the_trusted_proxy_names_the_client(router: Router) -> None:
+    proxied(router, "172.30.0.10/32", "fd00::/8")
+    assert address_seen(router, "172.30.0.10", "198.51.100.1") == "198.51.100.1"
+    assert address_seen(router, "fd00::10", " 2001:db8::5 ") == "2001:db8::5"
+    # A proxy reached over IPv6 with a mapped IPv4 address is still the proxy.
+    assert address_seen(router, "::ffff:172.30.0.10", "198.51.100.2") == "198.51.100.2"
+    # Several copies: the proxy appends its own, last.
+    assert address_seen(router, "172.30.0.10", ["192.0.2.66", "198.51.100.3"]) == "198.51.100.3"
+
+
+def test_other_peers_cannot_name_an_address(router: Router) -> None:
+    proxied(router, "172.30.0.10/32")
+    assert address_seen(router, "172.30.0.11", "198.51.100.1") == "172.30.0.11"
+    assert address_seen(router, "2001:db8::9", "198.51.100.1") == "2001:db8::9"
+
+
+@pytest.mark.parametrize("value", ["", "not-an-address", "198.51.100.1, 192.0.2.1", "\xff", None])
+def test_a_bad_or_missing_header_counts_as_the_proxy(router: Router, value: str | None) -> None:
+    # Fails closed: every such request shares the proxy's address and its limits.
+    proxied(router, "172.30.0.10/32")
+    assert address_seen(router, "172.30.0.10", value) == "172.30.0.10"
 
 
 # -- user access ---------------------------------------------------------------
