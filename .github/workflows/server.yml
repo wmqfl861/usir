@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 #
 # Pipeline for the server side (server/). Called from ci.yml.
-# The skeleton lints and tests the Synapse modules and runs the smoke test
-# against the dev environment; 0A adds the federated two-server environment
-# and the server-side end-to-end tests.
+# Lints and tests the Synapse modules, and runs the smoke test against the
+# federated two-server dev environment, once with loose rate limits and once
+# with those of the configuration baseline.
 
 name: server
 
@@ -39,13 +39,20 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
-      - name: start the dev environment
+      - name: start the dev environment (loose rate limits)
         run: tools/dev/env.sh up
       - name: smoke test
         run: tools/dev/env.sh smoke
+      # The same environment with the rate limits of the configuration baseline.
+      - name: restart the homeservers with the baseline rate limits
+        run: tools/dev/env.sh up
+        env:
+          USIR_DEV_LIMITS: baseline
+      - name: smoke test with the baseline rate limits
+        run: tools/dev/env.sh smoke
       - name: logs
         if: failure()
-        run: docker compose -f server/deploy/dev/compose.yaml logs --no-color
+        run: docker compose -f server/deploy/dev/compose.yaml --profile check logs --no-color
       - name: clean up
         if: always()
         run: tools/dev/env.sh reset

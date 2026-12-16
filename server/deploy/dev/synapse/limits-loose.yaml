@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Loose rate limits, the default of tools/dev/env.sh up: tests log in and send
+# in bursts from one address. Loaded after common.yaml, so these keys replace
+# the baseline's. USIR_DEV_LIMITS=baseline loads limits-baseline.yaml instead
+# and runs the baseline values unchanged.
+
+rc_login:
+  address: {per_second: 1000, burst_count: 1000}
+  account: {per_second: 1000, burst_count: 1000}
+  failed_attempts: {per_second: 1000, burst_count: 1000}
+rc_message: {per_second: 100, burst_count: 1000}
+rc_room_creation: {per_second: 10, burst_count: 400}
+rc_invites:
+  per_user: {per_second: 10, burst_count: 400}
+  per_issuer: {per_second: 10, burst_count: 400}
+  per_room: {per_second: 10, burst_count: 400}
+rc_joins:
+  local: {per_second: 10, burst_count: 400}
+  remote: {per_second: 10, burst_count: 400}
+rc_joins_per_room: {per_second: 100, burst_count: 400}

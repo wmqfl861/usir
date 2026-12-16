@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Development homeserver 1. Loaded after common.yaml.
+# Development homeserver 1, federated with hs2. Loaded last.
 
 server_name: hs1.usir.test
 public_baseurl: http://127.0.0.1:8008/

@@ -1,0 +1,71 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Ingress proxy of a development homeserver. Every homeserver has its own
+# instance; compose sets USIR_SERVER_NAME and USIR_UPSTREAM. Certificates come
+# from Caddy's local CA, which the homeservers trust for federation and which
+# tools/dev/env.sh copies to server/deploy/dev/.local/ca.crt for clients.
+#
+# What the configuration baseline asks of the ingress proxy:
+# - /_synapse/admin is never forwarded. Synapse's admin API is only for the
+#   module and the command line on the server itself.
+# - The client address is passed only on /_usir/client/v1/auth/ and
+#   /_usir/public/, in X-Usir-Client-Address, which overwrites whatever the
+#   client sent. The module reads it from trusted proxies only and keeps it in
+#   memory. Every other request reaches Synapse with no client address at all,
+#   so Synapse never stores one (user_ips, access log); its listener keeps
+#   x_forwarded: false.
+# - No access log.
+#
+# tools/dev/smoke.py checks all of this through an extra instance whose
+# upstream echoes the headers it receives.
+{
+	admin off
+	local_certs
+	skip_install_trust
+	auto_https disable_redirects
+	# Clients that connect to 127.0.0.1 send no SNI and get this server's
+	# certificate: verify it against the server name.
+	default_sni {$USIR_SERVER_NAME}
+	log {
+		level ERROR
+	}
+}
+
+# Caddy adds X-Forwarded-For, -Proto and -Host by default; clients may send
+# Forwarded or X-Real-IP themselves. None of them reaches Synapse.
+(no_forwarding_headers) {
+	header_up -X-Forwarded-For
+	header_up -X-Forwarded-Proto
+	header_up -X-Forwarded-Host
+	header_up -Forwarded
+	header_up -X-Real-IP
+}
+
+# Health check of the container, on the loopback interface only.
+http://127.0.0.1:2080 {
+	bind 127.0.0.1
+	respond /health 200
+}
+
+https://{$USIR_SERVER_NAME}, https://127.0.0.1 {
+	@admin path /_synapse/admin /_synapse/admin/*
+	handle @admin {
+		header Content-Type application/json
+		respond `{"errcode":"M_UNRECOGNIZED","error":"Unrecognized request"}` 404
+	}
+
+	@client_address path /_usir/client/v1/auth/* /_usir/public/*
+	handle @client_address {
+		reverse_proxy {$USIR_UPSTREAM} {
+			header_up X-Usir-Client-Address {remote_host}
+			import no_forwarding_headers
+		}
+	}
+
+	handle {
+		reverse_proxy {$USIR_UPSTREAM} {
+			header_up -X-Usir-Client-Address
+			import no_forwarding_headers
+		}
+	}
+}
