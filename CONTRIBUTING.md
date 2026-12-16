@@ -80,7 +80,7 @@ U社首版由多条开发线程并行开发，每条线程负责一个工作包�
 
 `.github/workflows/` 归集成值守。其他线程要改流水线时提给集成值守，不直接改。第三方的 Action 一律按提交的 SHA 固定版本。
 
-在 CI 里起开发环境的任务（server 的 devserver、e2e-nightly），`tools/dev/env.sh up` 之前先跑 `tools/dev/ci-docker-mirror.sh`：Docker Hub 有时拒绝 GitHub 运行器的共用地址（`toomanyrequests: too many failed login attempts`），这个脚本让运行器的 Docker 先经 Google 的 Docker Hub 镜像站 `mirror.gcr.io` 拉取。镜像都按摘要固定，内容一样；镜像站没有的照旧从 Docker Hub 拉。新加这样的任务也照做。
+在 CI 里起开发环境的任务（server 的 devserver、e2e-nightly），`tools/dev/env.sh up` 之前先跑 `tools/dev/ci-docker-mirror.sh`。GitHub 的运行器自带 Docker Hub 的凭据，Docker Hub 拒绝它们时所有拉取都失败（`incorrect username or password`，接着是 `toomanyrequests: too many failed login attempts`）。这个脚本让运行器的 Docker 退出 Docker Hub 的登录、匿名拉取，并先经 Google 的 Docker Hub 镜像站 `mirror.gcr.io` 拉。镜像都按摘要固定，内容一样；镜像站没有的照旧从 Docker Hub 拉。新加这样的任务也照做。
 
 ## 跨包协作
 
