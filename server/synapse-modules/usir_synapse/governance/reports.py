@@ -1,0 +1,840 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Reports of a community or of harassment in a private chat (R10-04, R10-05).
+
+``POST /_usir/client/v1/reports`` (client-governance.yaml, ``submitReport``) takes a
+report from a user of this server. Before it answers, the module
+
+- checks the target (``Targets``): a community this server knows is a space created
+  on the named server; a community this server has none of is taken as named, and its
+  server decides when the report reaches it. A private chat is a room of exactly the
+  reporter and the other account, outside every community. Otherwise 400
+  ``USIR_GOVERNANCE_TARGET_INVALID``;
+- checks that the cited rooms belong to the target, then every cited event against its
+  own copy (``evidence``); the reporter's session keys serve only that check;
+- keeps the report in ``usir_governance_reports``: the check results in the clear, what
+  they revealed sealed with the evidence key (``evidence.EvidenceKey``). Without a
+  configured key only the results are kept.
+
+The answer lists the recipients: this server always; the community's server or the
+other account's server unless ``forward`` is false, and only when this server deals
+with it (``ctx.policy``); the directory for a listed community, whatever ``forward``
+says. Handing the report over to them comes with the public hand-over API.
+
+Each account may report ``governance.reports_per_day`` times a day (429
+``M_LIMIT_EXCEEDED``); suspended accounts cannot report (``ctx.usage``).
+
+The admin API (admin-governance.yaml) lists reports, shows one without the content of
+its evidence, shows the content (``decrypt``, recorded in ``evidence_viewed_ts`` and in
+the governance log), records an outcome and takes it back. The content of a report
+resolved for ``governance.report_retention_days`` is deleted; the results stay. Logs
+carry report IDs and counts, never accounts, rooms, comments or content.
+"""
+
+from __future__ import annotations
+
+import base64
+import binascii
+import json
+import logging
+import re
+import secrets
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass, replace
+from typing import TYPE_CHECKING, Any, Protocol
+
+from synapse.module_api.errors import Codes, SynapseError
+
+from usir_synapse.common.error_codes import (
+    USIR_GOVERNANCE_REPORT_NOT_FOUND,
+    USIR_GOVERNANCE_TARGET_INVALID,
+)
+from usir_synapse.common.errors import UsirError
+from usir_synapse.common.ratelimit import Limit
+from usir_synapse.common.rooms import RoomClass, RoomKind
+from usir_synapse.common.router import Access, Call, Group
+from usir_synapse.common.signing import b64url
+from usir_synapse.governance.accounts import USER_ID_RE
+from usir_synapse.governance.admin import (
+    OWNER,
+    actor,
+    check_version,
+    invalid,
+    note_in,
+    query_of,
+)
+from usir_synapse.governance.blocked_communities import (
+    CHANNEL_MARKER,
+    SPACE_CHILD,
+    SPACE_PARENT,
+    linked,
+    names_space,
+)
+from usir_synapse.governance.communities import SPACE_TYPE, valid_room_id
+from usir_synapse.governance.evidence import (
+    Checked,
+    DirectSubmission,
+    EventReader,
+    EventsSubmission,
+    EvidenceKey,
+    EvidenceSealError,
+    Submission,
+    check_evidence,
+    evidence_invalid,
+    parse_evidence,
+)
+from usir_synapse.governance.guard import CREATE, MEMBER, server_of
+from usir_synapse.governance.media import SERVER_NAME_RE
+
+if TYPE_CHECKING:
+    from usir_synapse.common.migrations import DatabaseRunner
+    from usir_synapse.common.router import Router
+    from usir_synapse.common.tunables import Tunables
+    from usir_synapse.governance.actions import ActionLog
+
+logger = logging.getLogger(__name__)
+
+DAY_MS = 24 * 60 * 60 * 1000
+REPORTS_PER_DAY = "governance.reports_per_day"
+REPORT_RETENTION_DAYS = "governance.report_retention_days"
+#: The content of resolved reports is deleted by this task, hourly.
+PURGE_TASK = "governance_report_content"
+PURGE_INTERVAL_MS = 60 * 60 * 1000
+
+REPORT_ID_PREFIX = "r_"
+REPORT_ID_BYTES = 16
+REPORT_ID_RE = re.compile(r"r_[A-Za-z0-9_-]{22}")
+REASON_RE = re.compile(r"[a-z][a-z0-9_]{0,31}")
+COMMENT_MAX = 1000
+#: 20 direct messages of 4000 characters, escaped, and the rest.
+BODY_MAX = 512 * 1024
+PAGE_SIZE = 50
+CURSOR_MAX = 400
+OUTCOMES = ("no_action", "action_taken", "invalid")
+STATES = ("open", "resolved")
+ORIGINS = ("local", "inbound")
+
+#: WP2's community state (contracts/events/community/), as the directory's listing reads it.
+SETTINGS = "org.usir.community"
+LISTING = "org.usir.community.listing"
+DISSOLVED = "org.usir.community.dissolved"
+LISTABLE_JOIN_MODES = frozenset({"open", "approval"})
+#: Memberships that make an account one of a private chat's two.
+DM_MEMBERSHIPS = frozenset({"join", "invite", "leave", "ban", "knock"})
+REPORTER_MEMBERSHIPS = frozenset({"join", "leave"})
+
+
+def define_tunables(tunables: Tunables) -> None:
+    tunables.define(
+        REPORTS_PER_DAY,
+        20,
+        doc="每个账号每天能提交的举报数",
+        minimum=1,
+        maximum=1000,
+    )
+    tunables.define(
+        REPORT_RETENTION_DAYS,
+        90,
+        doc="处理完的举报，证据的内容保留多少天，之后删掉内容，只留核对结果",
+        minimum=0,
+        maximum=3650,
+    )
+
+
+def target_invalid(why: str) -> UsirError:
+    return UsirError(USIR_GOVERNANCE_TARGET_INVALID, why)
+
+
+def new_report_id() -> str:
+    return REPORT_ID_PREFIX + b64url(secrets.token_bytes(REPORT_ID_BYTES))
+
+
+def _dumps(value: Any) -> str:
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+
+
+# ---- Targets -------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class CommunityTarget:
+    space_id: str
+    server_name: str
+
+    def body(self) -> dict[str, Any]:
+        return {
+            "kind": "community",
+            "community": {"server_name": self.server_name, "space_id": self.space_id},
+        }
+
+
+@dataclass(frozen=True)
+class DmTarget:
+    room_id: str
+    user_id: str
+
+    def body(self) -> dict[str, Any]:
+        return {"kind": "dm", "room_id": self.room_id, "user_id": self.user_id}
+
+
+Target = CommunityTarget | DmTarget
+
+
+def parse_target(raw: Any) -> Target:
+    """``ReportTarget`` of client-governance.yaml."""
+    if not isinstance(raw, dict):
+        raise invalid("target")
+    kind = raw.get("kind")
+    if kind == "community":
+        community = raw.get("community")
+        if not isinstance(community, dict):
+            raise invalid("target")
+        space_id, server_name = community.get("space_id"), community.get("server_name")
+        if not isinstance(space_id, str) or not valid_room_id(space_id):
+            raise invalid("target")
+        if (
+            not isinstance(server_name, str)
+            or len(server_name) > 255
+            or SERVER_NAME_RE.fullmatch(server_name) is None
+        ):
+            raise invalid("target")
+        return CommunityTarget(space_id, server_name)
+    if kind == "dm":
+        room_id, user_id = raw.get("room_id"), raw.get("user_id")
+        if not isinstance(room_id, str) or not valid_room_id(room_id):
+            raise invalid("target")
+        if not isinstance(user_id, str) or len(user_id) > 255 or not USER_ID_RE.fullmatch(user_id):
+            raise invalid("target")
+        return DmTarget(room_id, user_id)
+    raise invalid("target")
+
+
+class StateReader(Protocol):
+    async def get_room_state(
+        self, room_id: str, event_filter: Iterable[tuple[str, str | None]] | None = None
+    ) -> Mapping[tuple[str, str], Any]: ...
+
+
+class RoomClassifier(Protocol):
+    async def classify(self, room_id: str, *, remote: bool = False) -> RoomClass: ...
+
+
+def _content(state: Mapping[tuple[str, str], Any], event_type: str) -> Mapping[str, Any]:
+    content = getattr(state.get((event_type, "")), "content", None)
+    return content if isinstance(content, Mapping) else {}
+
+
+def is_listed(state: Mapping[tuple[str, str], Any]) -> bool:
+    """Whether the space's state says it is listed in the directory and may be, as
+    ``directory.listing.is_listed`` reads it (the directory itself decides)."""
+    if (DISSOLVED, "") in state:
+        return False
+    if _content(state, LISTING).get("listed") is not True:
+        return False
+    return _content(state, SETTINGS).get("join_mode") in LISTABLE_JOIN_MODES
+
+
+class Targets:
+    """What a report is about, and which rooms belong to it, from this server's copy."""
+
+    def __init__(
+        self,
+        state: StateReader,
+        rooms: RoomClassifier,
+        server_name: str,
+        service_user_id: str,
+    ) -> None:
+        self._state = state
+        self._rooms = rooms
+        self._server_name = server_name
+        self._service = service_user_id
+
+    async def community(self, target: CommunityTarget) -> bool | None:
+        """Whether the community is listed; None when this server has none of it."""
+        local = target.server_name == self._server_name
+        here = await self._rooms.classify(target.space_id)
+        if here.kind is RoomKind.SPACE:
+            if not local:
+                raise target_invalid("the community was created on this server")
+        elif here.kind is not RoomKind.NONE or local:
+            raise target_invalid("no such community")
+        state = await self._state.get_room_state(
+            target.space_id, [(CREATE, ""), (SETTINGS, ""), (LISTING, ""), (DISSOLVED, "")]
+        )
+        create = state.get((CREATE, ""))
+        if create is None:
+            if local:
+                raise target_invalid("no such community")
+            return None  # its server decides when the report reaches it
+        if not local:
+            content = getattr(create, "content", None)
+            space = isinstance(content, Mapping) and content.get("type") == SPACE_TYPE
+            if not space or server_of(str(getattr(create, "sender", ""))) != target.server_name:
+                raise target_invalid("no such community on that server")
+        return is_listed(state)
+
+    async def dm(self, target: DmTarget, reporter: str) -> None:
+        """The room holds the reporter and the other account, nobody else."""
+        if target.user_id == reporter:
+            raise target_invalid("the other account is the reporter")
+        kind = await self._rooms.classify(target.room_id, remote=True)
+        if kind.kind not in (RoomKind.DM, RoomKind.NONE):
+            raise target_invalid("not a private chat")
+        state = await self._state.get_room_state(target.room_id, [(MEMBER, None)])
+        memberships: dict[str, Any] = {}
+        for key, event in state.items():
+            content = getattr(event, "content", None)
+            membership = content.get("membership") if isinstance(content, Mapping) else None
+            if key[0] == MEMBER and membership in DM_MEMBERSHIPS and key[1] != self._service:
+                memberships[key[1]] = membership
+        if set(memberships) != {reporter, target.user_id}:
+            raise target_invalid("not a private chat of the reporter and that account")
+        if memberships[reporter] not in REPORTER_MEMBERSHIPS:
+            raise target_invalid("not a private chat of the reporter and that account")
+
+    async def check_rooms(self, entries: Iterable[Submission], target: Target) -> None:
+        """Evidence comes from the reported chat or from rooms of the reported community
+        that this server has; direct messages only from a private chat."""
+        rooms = sorted({e.room_id for e in entries if isinstance(e, EventsSubmission)})
+        if isinstance(target, DmTarget):
+            if any(room_id != target.room_id for room_id in rooms):
+                raise evidence_invalid("a cited room is not the reported chat")
+            return
+        if any(isinstance(e, DirectSubmission) for e in entries):
+            raise evidence_invalid("direct messages are evidence of private chats only")
+        for room_id in rooms:
+            if not await self._in_community(room_id, target):
+                raise evidence_invalid("a cited room is not part of the reported community")
+
+    async def _in_community(self, room_id: str, target: CommunityTarget) -> bool:
+        state = await self._state.get_room_state(
+            room_id, [(CREATE, ""), (CHANNEL_MARKER, ""), (SPACE_PARENT, target.space_id)]
+        )
+        if (CREATE, "") not in state:
+            return False  # this server has none of the room, so none of its events
+        if room_id == target.space_id:
+            return True
+        if target.server_name == self._server_name:
+            # This server's own communities: WP2's classes decide.
+            return (await self._rooms.classify(room_id)).space_id == target.space_id
+        kind = await self._rooms.classify(room_id, remote=True)
+        if kind.kind is not RoomKind.NONE:
+            return kind.space_id == target.space_id
+        named = ((key[0], key[1], getattr(event, "content", None)) for key, event in state.items())
+        if names_space(named, {target.space_id}):
+            return True
+        children = await self._state.get_room_state(target.space_id, [(SPACE_CHILD, room_id)])
+        return linked(getattr(children.get((SPACE_CHILD, room_id)), "content", None))
+
+
+# ---- Stored reports ----------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Report:
+    """One row of ``usir_governance_reports``."""
+
+    report_id: str
+    origin: str
+    from_server: str
+    created_ts: int
+    received_ts: int
+    target: dict[str, Any]
+    reason: str
+    evidence: list[dict[str, Any]]
+    #: ``recipients`` of the submit answer, this server's own entry left out.
+    recipients: list[dict[str, Any]]
+    source_report_id: str | None = None
+    reporter: str | None = None
+    comment: str | None = None
+    listed: bool | None = None
+    #: What the checks revealed, sealed with the evidence key; None when nothing was
+    #: revealed, no key is configured, or the content was deleted.
+    content: str | None = None
+    evidence_viewed_ts: int | None = None
+    outcome: str | None = None
+    note: str | None = None
+    resolved_ts: int | None = None
+
+    @property
+    def state(self) -> str:
+        return "open" if self.resolved_ts is None else "resolved"
+
+    def summary(self) -> dict[str, Any]:
+        """``ReportSummary`` of admin-governance.yaml."""
+        body: dict[str, Any] = {
+            "report_id": self.report_id,
+            "origin": self.origin,
+            "from_server": self.from_server,
+            "created_ts": self.created_ts,
+            "received_ts": self.received_ts,
+            "target": self.target,
+            "reason": self.reason,
+            "state": self.state,
+            "evidence_count": len(self.evidence),
+            "verified_count": sum(1 for e in self.evidence if e.get("status") == "verified"),
+        }
+        if self.listed is not None:
+            body["listed"] = self.listed
+        return body
+
+    def body(self) -> dict[str, Any]:
+        """``Report`` of admin-governance.yaml: the check results, never their content."""
+        body = self.summary()
+        body["evidence"] = [dict(e) for e in self.evidence]
+        for key in ("source_report_id", "reporter", "comment", "evidence_viewed_ts"):
+            value = getattr(self, key)
+            if value is not None:
+                body[key] = value
+        if self.resolved_ts is not None:
+            resolution: dict[str, Any] = {"outcome": self.outcome, "ts": self.resolved_ts}
+            if self.note is not None:
+                resolution["note"] = self.note
+            body["resolution"] = resolution
+        return body
+
+
+_SELECT = (
+    "SELECT report_id, origin, from_server, source_report_id, reporter, created_ts,"
+    " received_ts, target, reason, comment, listed, evidence, recipients, content,"
+    " evidence_viewed_ts, outcome, resolution_note, resolved_ts FROM usir_governance_reports"
+)
+
+
+def _row(values: tuple[Any, ...]) -> Report:
+    (
+        report_id,
+        origin,
+        from_server,
+        source_report_id,
+        reporter,
+        created_ts,
+        received_ts,
+        target,
+        reason,
+        comment,
+        listed,
+        evidence,
+        recipients,
+        content,
+        viewed_ts,
+        outcome,
+        note,
+        resolved_ts,
+    ) = values
+    return Report(
+        report_id=str(report_id),
+        origin=str(origin),
+        from_server=str(from_server),
+        created_ts=int(created_ts),
+        received_ts=int(received_ts),
+        target=json.loads(target),
+        reason=str(reason),
+        evidence=json.loads(evidence),
+        recipients=json.loads(recipients),
+        source_report_id=source_report_id,
+        reporter=reporter,
+        comment=comment,
+        listed=None if listed is None else bool(listed),
+        content=content,
+        evidence_viewed_ts=None if viewed_ts is None else int(viewed_ts),
+        outcome=outcome,
+        note=note,
+        resolved_ts=None if resolved_ts is None else int(resolved_ts),
+    )
+
+
+class ReportStore:
+    def __init__(self, db: DatabaseRunner) -> None:
+        self._db = db
+
+    async def insert(self, report: Report) -> None:
+        await self._db.run_db_interaction("usir_governance_report_insert", _insert_txn, report)
+
+    async def get(self, report_id: str) -> Report | None:
+        return await self._db.run_db_interaction("usir_governance_report_get", _get_txn, report_id)
+
+    async def page(
+        self,
+        state: str | None,
+        origin: str | None,
+        after: tuple[int, str] | None,
+        limit: int,
+    ) -> list[Report]:
+        return await self._db.run_db_interaction(
+            "usir_governance_report_page", _page_txn, state, origin, after, limit
+        )
+
+    async def viewed(self, report_id: str, ts: int) -> None:
+        await self._db.run_db_interaction(
+            "usir_governance_report_viewed",
+            _execute_txn,
+            "UPDATE usir_governance_reports SET evidence_viewed_ts = ? WHERE report_id = ?",
+            (ts, report_id),
+        )
+
+    async def resolve(
+        self, report_id: str, outcome: str | None, note: str | None, ts: int | None
+    ) -> None:
+        """Records the outcome, or with None takes it back."""
+        await self._db.run_db_interaction(
+            "usir_governance_report_resolve",
+            _execute_txn,
+            "UPDATE usir_governance_reports SET outcome = ?, resolution_note = ?, resolved_ts = ?"
+            " WHERE report_id = ?",
+            (outcome, note, ts, report_id),
+        )
+
+    async def delete_content(self, resolved_before_ts: int) -> int:
+        """Deletes the content of the evidence of reports resolved before the time."""
+        return await self._db.run_db_interaction(
+            "usir_governance_report_content_delete",
+            _execute_txn,
+            "UPDATE usir_governance_reports SET content = NULL"
+            " WHERE content IS NOT NULL AND resolved_ts IS NOT NULL AND resolved_ts < ?",
+            (resolved_before_ts,),
+        )
+
+
+def _insert_txn(txn: Any, r: Report) -> None:
+    txn.execute(
+        "INSERT INTO usir_governance_reports (report_id, origin, from_server,"
+        " source_report_id, reporter, created_ts, received_ts, target, reason, comment,"
+        " listed, evidence, recipients, content, evidence_viewed_ts, outcome,"
+        " resolution_note, resolved_ts)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (
+            r.report_id,
+            r.origin,
+            r.from_server,
+            r.source_report_id,
+            r.reporter,
+            r.created_ts,
+            r.received_ts,
+            _dumps(r.target),
+            r.reason,
+            r.comment,
+            r.listed,
+            _dumps(r.evidence),
+            _dumps(r.recipients),
+            r.content,
+            r.evidence_viewed_ts,
+            r.outcome,
+            r.note,
+            r.resolved_ts,
+        ),
+    )
+
+
+def _get_txn(txn: Any, report_id: str) -> Report | None:
+    txn.execute(_SELECT + " WHERE report_id = ?", (report_id,))
+    found = txn.fetchone()
+    return None if found is None else _row(found)
+
+
+def _page_txn(
+    txn: Any,
+    state: str | None,
+    origin: str | None,
+    after: tuple[int, str] | None,
+    limit: int,
+) -> list[Report]:
+    where: list[str] = []
+    args: list[Any] = []
+    if state == "open":
+        where.append("resolved_ts IS NULL")
+    elif state == "resolved":
+        where.append("resolved_ts IS NOT NULL")
+    if origin is not None:
+        where.append("origin = ?")
+        args.append(origin)
+    if after is not None:
+        where.append("(received_ts < ? OR (received_ts = ? AND report_id < ?))")
+        args.extend([after[0], after[0], after[1]])
+    sql = _SELECT
+    if where:
+        sql += " WHERE " + " AND ".join(where)
+    txn.execute(sql + " ORDER BY received_ts DESC, report_id DESC LIMIT ?", (*args, limit))
+    return [_row(values) for values in txn.fetchall()]
+
+
+def _execute_txn(txn: Any, sql: str, args: tuple[Any, ...]) -> int:
+    txn.execute(sql, args)
+    return int(txn.rowcount or 0)
+
+
+def encode_cursor(report: Report) -> str:
+    raw = f"{report.received_ts}|{report.report_id}".encode("ascii")
+    return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+
+
+def decode_cursor(cursor: str) -> tuple[int, str]:
+    if len(cursor) > CURSOR_MAX:
+        raise invalid("cursor")
+    try:
+        raw = base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4)).decode("ascii")
+    except (binascii.Error, ValueError):
+        raise invalid("cursor") from None
+    received_ts, _, report_id = raw.partition("|")
+    if (
+        not received_ts.isdigit()
+        or not received_ts.isascii()
+        or not REPORT_ID_RE.fullmatch(report_id)
+    ):
+        raise invalid("cursor")
+    return int(received_ts), report_id
+
+
+# ---- Taking reports ------------------------------------------------------------------------
+
+
+class Limiter(Protocol):
+    async def check(self, name: str, address: str, limit: Limit, cost: int = 1) -> None: ...
+
+
+class UsageCheck(Protocol):
+    async def check(self, user_id: str, action: str, **params: Any) -> None: ...
+
+
+class ServerPolicy(Protocol):
+    def server_allowed(self, server_name: str) -> bool: ...
+
+
+class Reports:
+    """``submitReport``, and the reports for the admin API."""
+
+    def __init__(
+        self,
+        server_name: str,
+        store: ReportStore,
+        targets: Targets,
+        events: EventReader,
+        key: EvidenceKey | None,
+        *,
+        limiter: Limiter,
+        usage: UsageCheck,
+        policy: ServerPolicy,
+        tunables: Tunables,
+        clock_ms: Callable[[], int],
+        directory_host: str | None,
+    ) -> None:
+        self._server_name = server_name
+        self.store = store
+        self._targets = targets
+        self._events = events
+        self.key = key
+        self._limiter = limiter
+        self._usage = usage
+        self._policy = policy
+        self._tunables = tunables
+        self._clock_ms = clock_ms
+        self._directory_host = directory_host
+
+    def _limit(self) -> Limit:
+        per_day = int(self._tunables.get(REPORTS_PER_DAY))
+        return Limit(per_second=per_day / (DAY_MS / 1000), burst=per_day)
+
+    async def submit(self, call: Call) -> tuple[int, dict[str, Any]]:
+        reporter = call.user_id
+        if reporter is None:  # the router checked the token: Access.USER
+            raise SynapseError(401, "not logged in", Codes.MISSING_TOKEN)
+        body = call.json(max_bytes=BODY_MAX)
+        check_version(body)
+        target = parse_target(body.get("target"))
+        reason = body.get("reason")
+        if not isinstance(reason, str) or REASON_RE.fullmatch(reason) is None:
+            raise invalid("reason")
+        comment = body.get("comment")
+        if comment is not None and (not isinstance(comment, str) or len(comment) > COMMENT_MAX):
+            raise invalid("comment")
+        forward = body.get("forward", True)
+        if not isinstance(forward, bool):
+            raise invalid("forward")
+        entries = parse_evidence(body.get("evidence"))
+        await self._usage.check(reporter, "governance.report")
+        await self._limiter.check("governance.report", reporter, self._limit())
+        listed = None
+        if isinstance(target, CommunityTarget):
+            listed = await self._targets.community(target)
+        else:
+            await self._targets.dm(target, reporter)
+        await self._targets.check_rooms(entries, target)
+        checked = await check_evidence(
+            entries, self._events, reporter=reporter, server_name=self._server_name
+        )
+        report_id = new_report_id()
+        now = self._clock_ms()
+        recipients = self._recipients(target, listed, forward)
+        report = Report(
+            report_id=report_id,
+            origin="local",
+            from_server=self._server_name,
+            created_ts=now,
+            received_ts=now,
+            target=target.body(),
+            reason=reason,
+            evidence=[c.result for c in checked],
+            recipients=recipients,
+            reporter=reporter,
+            comment=comment,
+            listed=listed,
+            content=self._seal(report_id, checked),
+        )
+        await self.store.insert(report)
+        verified = sum(1 for c in checked if c.status == "verified")
+        logger.info(
+            "report %s taken: %d evidence entries, %d verified, %d recipients elsewhere",
+            report_id,
+            len(checked),
+            verified,
+            len(recipients),
+        )
+        evidence = []
+        for c in checked:
+            item = {"status": c.status}
+            if "event_id" in c.result:
+                item["event_id"] = c.result["event_id"]
+            evidence.append(item)
+        return 200, {
+            "v": 1,
+            "report_id": report_id,
+            "recipients": [{"kind": "this_server"}, *recipients],
+            "evidence": evidence,
+        }
+
+    def _seal(self, report_id: str, checked: list[Checked]) -> str | None:
+        items = [c.sealed for c in checked]
+        if self.key is None or all(item is None for item in items):
+            return None
+        return self.key.seal(report_id, items)
+
+    def _recipients(
+        self, target: Target, listed: bool | None, forward: bool
+    ) -> list[dict[str, Any]]:
+        """Where the report goes besides this server (``recipients`` of the answer)."""
+        recipients: list[dict[str, Any]] = []
+        if isinstance(target, CommunityTarget):
+            other = target.server_name
+            kind = "community_server"
+        else:
+            other = server_of(target.user_id)
+            kind = "peer_server"
+        if forward and other != self._server_name and self._policy.server_allowed(other):
+            recipients.append({"kind": kind, "server_name": other})
+        if listed and self._directory_host is not None:
+            recipients.append({"kind": "directory", "server_name": self._directory_host})
+        return recipients
+
+    async def find(self, report_id: str) -> Report:
+        if REPORT_ID_RE.fullmatch(report_id) is None:
+            raise UsirError(USIR_GOVERNANCE_REPORT_NOT_FOUND)
+        report = await self.store.get(report_id)
+        if report is None:
+            raise UsirError(USIR_GOVERNANCE_REPORT_NOT_FOUND)
+        return report
+
+    def content_of(self, report: Report) -> list[dict[str, Any] | None] | None:
+        """The revealed content, one item per result; None when there is none to show."""
+        if report.content is None or self.key is None:
+            return None
+        try:
+            items = self.key.open(report.report_id, report.content)
+        except EvidenceSealError:
+            logger.warning("the evidence of report %s cannot be opened", report.report_id)
+            return None
+        if len(items) != len(report.evidence):
+            logger.warning("the evidence of report %s does not match", report.report_id)
+            return None
+        return items
+
+    async def purge(self) -> int:
+        """Deletes the content of reports resolved for the retention period."""
+        days = int(self._tunables.get(REPORT_RETENTION_DAYS))
+        deleted = await self.store.delete_content(self._clock_ms() - days * DAY_MS)
+        if deleted:
+            logger.info("deleted the evidence content of %d resolved reports", deleted)
+        return deleted
+
+
+# ---- The admin API ---------------------------------------------------------------------
+
+
+class ReportsApi:
+    """``POST /_usir/client/v1/reports`` and the reports of /_usir/admin/v1."""
+
+    def __init__(self, reports: Reports, log: ActionLog, clock_ms: Callable[[], int]) -> None:
+        self._reports = reports
+        self._log = log
+        self._clock_ms = clock_ms
+
+    def register(self, router: Router) -> None:
+        router.add(
+            Group.CLIENT, "POST", "/reports", self._reports.submit, access=Access.USER, owner=OWNER
+        )
+        for method, path, handler in (
+            ("GET", "/reports", self.list),
+            ("GET", "/reports/{report_id}", self.get),
+            ("POST", "/reports/{report_id}/decrypt", self.decrypt),
+            ("PUT", "/reports/{report_id}/resolution", self.resolve),
+            ("DELETE", "/reports/{report_id}/resolution", self.reopen),
+        ):
+            router.add(Group.ADMIN, method, path, handler, access=Access.ADMIN, owner=OWNER)
+
+    async def list(self, call: Call) -> tuple[int, dict[str, Any]]:
+        state, origin = query_of(call, "state"), query_of(call, "origin")
+        if state is not None and state not in STATES:
+            raise invalid("state")
+        if origin is not None and origin not in ORIGINS:
+            raise invalid("origin")
+        cursor = query_of(call, "cursor")
+        after = decode_cursor(cursor) if cursor is not None else None
+        rows = await self._reports.store.page(state, origin, after, PAGE_SIZE + 1)
+        body: dict[str, Any] = {"v": 1, "items": [r.summary() for r in rows[:PAGE_SIZE]]}
+        if len(rows) > PAGE_SIZE:
+            body["next_cursor"] = encode_cursor(rows[PAGE_SIZE - 1])
+        return 200, body
+
+    async def get(self, call: Call) -> tuple[int, dict[str, Any]]:
+        report = await self._reports.find(call.params["report_id"])
+        return 200, {"v": 1, "report": report.body()}
+
+    async def decrypt(self, call: Call) -> tuple[int, dict[str, Any]]:
+        who = actor(call)
+        report = await self._reports.find(call.params["report_id"])
+        items = self._reports.content_of(report)
+        evidence = []
+        for index, result in enumerate(report.evidence):
+            item = dict(result)
+            revealed = items[index] if items is not None else None
+            if revealed is not None:
+                if "event_type" in revealed:
+                    item["event_type"] = revealed["event_type"]
+                item["content"] = revealed.get("content", {})
+            evidence.append(item)
+        if items is not None:
+            await self._reports.store.viewed(report.report_id, self._clock_ms())
+            await self._log.record(who, "report.view_evidence", report.report_id, None)
+        return 200, {"v": 1, "evidence": evidence}
+
+    async def resolve(self, call: Call) -> tuple[int, dict[str, Any]]:
+        who = actor(call)
+        report = await self._reports.find(call.params["report_id"])
+        body = call.json()
+        check_version(body)
+        outcome = body.get("outcome")
+        if outcome not in OUTCOMES:
+            raise invalid("outcome")
+        note = note_in(body)
+        now = self._clock_ms()
+        await self._reports.store.resolve(report.report_id, outcome, note, now)
+        await self._log.record(who, "report.resolve", report.report_id, note)
+        resolved = replace(report, outcome=outcome, note=note, resolved_ts=now)
+        return 200, {"v": 1, "report": resolved.body()}
+
+    async def reopen(self, call: Call) -> tuple[int, dict[str, Any]]:
+        who = actor(call)
+        report = await self._reports.find(call.params["report_id"])
+        if report.resolved_ts is not None:
+            await self._reports.store.resolve(report.report_id, None, None, None)
+            await self._log.record(who, "report.reopen", report.report_id, None)
+            report = replace(report, outcome=None, note=None, resolved_ts=None)
+        return 200, {"v": 1, "report": report.body()}

@@ -39,7 +39,7 @@ from __future__ import annotations
 import base64
 import binascii
 import logging
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Container, Iterable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Protocol
 
@@ -95,6 +95,25 @@ def linked(content: Any) -> bool:
         return False
     via = content.get("via")
     return isinstance(via, list | tuple) and len(via) > 0
+
+
+def names_space(state: Iterable[tuple[Any, Any, Any]], spaces: Container[str]) -> bool:
+    """Whether (type, state key, content) state of a room names one of ``spaces`` as its
+    own: its channel marker, or an ``m.space.parent`` with ``via``. The types are
+    checked first, so that odd values from other servers cannot raise."""
+    for event_type, state_key, content in state:
+        if event_type == CHANNEL_MARKER and state_key == "" and isinstance(content, Mapping):
+            space_id = content.get("space_id")
+            if isinstance(space_id, str) and space_id in spaces:
+                return True
+        elif (
+            event_type == SPACE_PARENT
+            and isinstance(state_key, str)
+            and state_key in spaces
+            and linked(content)
+        ):
+            return True
+    return False
 
 
 @dataclass(frozen=True)
@@ -171,19 +190,7 @@ class BlockedCommunities:
 
     def names_blocked_space(self, state: Iterable[tuple[Any, Any, Any]]) -> bool:
         """Whether (type, state key, content) state names a blocked space as its own."""
-        for event_type, state_key, content in state:
-            if event_type == CHANNEL_MARKER and state_key == "" and isinstance(content, Mapping):
-                space_id = content.get("space_id")
-                if isinstance(space_id, str) and space_id in self._spaces:
-                    return True
-            elif (
-                event_type == SPACE_PARENT
-                and isinstance(state_key, str)
-                and state_key in self._spaces
-                and linked(content)
-            ):
-                return True
-        return False
+        return names_space(state, self._spaces)
 
     def invite_names_blocked_space(self, event: Any) -> bool:
         """The stripped state another server sent with its invite. Synapse has not
