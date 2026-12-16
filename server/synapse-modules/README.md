@@ -46,16 +46,16 @@ modules:
 | `registry.py` | 同一台 Synapse 上的另一个模块（例如 `usir_synapse_dev`）按名字找到子包提供的对象，例如 `auth` 的登录放行 `LOGIN_ISSUER` |
 | `errors.py` | `UsirError(错误码, **参数)`：HTTP 状态和允许的参数取自 `contracts/errors/` 的登记，带 `retry_in_ms` 时同时给出 `Retry-After`。`/_usir` 的处理函数和 `check_event_allowed` 里抛出它；`user_may_create_room`、`user_may_invite`、`user_may_join_room`、`check_event_for_spam` 里返回 `callback_rejection(错误码, **参数)`，状态码固定是 403。两种写法客户端收到的都是 `USIR_` 码本身，细节和不能用的回调见 `contracts/errors/README.md` |
 | `ratelimit.py`、`state.py` | 按来源地址限速：只在内存里计数，不写日志，不入库，IPv6 按 /64 前缀计，地址经每次启动都不同的密钥散列后才作为键。内存状态集中在可替换的 `StateStore` 接口后面 |
-| `messages.py` | 需求里“发消息的频率上限”：按账号计数本服务器账号发出的、不是状态事件的每一个事件（消息、加密事件、贴纸、表情回应、删除、叫对方上线都算，换个事件类型绕不过去），成员事件和其他状态事件不计，服务账号不计。只在内存里计数，不写日志。在 `check_event_allowed` 里执行，Synapse 还没建立事件就拒绝，应答和 Synapse 自己的限速一样是 429 `M_LIMIT_EXCEEDED` 带 `retry_after_ms`，SDK 会等到时间再发，同一个事务号可以重发。可调数值 `common.messages_per_minute`（默认 12，0 表示模块不计数）和 `common.message_burst`（默认 10），即 Synapse `rc_message` 原来的默认值。配置基线因此把 `rc_message` 放宽到每秒 2 条、突发 400 条，留给成员事件和状态事件，见 `server/deploy/dev/synapse/baseline.yaml` |
+| `messages.py` | 需求里“发消息的频率上限”：按账号计数本服务器账号发出的、不是状态事件的每一个事件（消息、加密事件、贴纸、表情回应、删除、叫对方上线都算，换个事件类型绕不过去），成员事件和其他状态事件不计，服务账号不计。只在内存里计数，不写日志。在 `check_event_allowed` 里执行，Synapse 还没建立事件就拒绝，应答和 Synapse 自己的限速一样是 429 `M_LIMIT_EXCEEDED` 带 `retry_after_ms`，SDK 会等到时间再发，同一个事务号可以重发。可调数值 `common.messages_per_minute`（默认 12，0 表示模块不计数）和 `common.message_burst`（默认 10），即 Synapse `rc_message` 原来的默认值，两个数都经 `ctx.usage.scale` 按账号的等级换算。配置基线因此把 `rc_message` 放宽到每秒 2 条、突发 400 条，留给成员事件和状态事件，见 `server/deploy/dev/synapse/baseline.yaml` |
 | `tunables.py` | 可调数值：子包在 `setup` 里 `define`，部署可在配置里改默认值，管理接口改动后立即生效并存进 `usir_common_tunables` |
-| `usage.py` | 用量检查：各入口放行前调用 `ctx.usage.check(账号, "<子包>.<动作>", …)`。默认不做限制，WP10 装上自己的实现 |
+| `usage.py` | 用量检查：各入口放行前调用 `ctx.usage.check(账号, "<子包>.<动作>", …)`，拒绝时是 `USIR_USAGE_LIMIT_EXCEEDED`，被暂停的账号是 403 `M_USER_SUSPENDED`。`common` 自己计数的上限（发消息的频率）不逐次检查，而是用 `ctx.usage.scale(账号, 正常的上限)` 取这个账号适用的整数上限（低档账号更小，正数上限至少 1），检查器没有 `scale` 或给出的数不合理时用正常的上限并记一条错误日志。默认不做限制，WP10 装上自己的实现 |
 | `rooms.py` | 房间的类别：私聊、社群的空间和三类频道，或者都不是。`dm` 和 `community` 各登记自己的判断，两者结论不一时都不算 |
 | `hooks.py` | 子包之间的钩子：注销账号前的检查、关闭社群（这两个出错会传给调用方）、社群解散、上架资料变化、账号被封停（这三个只通知，出错只记日志） |
-| `service.py` | 服务账号（服务器管理员，不受 Synapse 的限速：每次启动经管理接口写 Synapse 自己的按账号覆盖 `override_ratelimit`，每秒 0 条，所有限速器都先查它；Synapse 加载完模块才开始监听，所以连不上时重试约两分钟，仍然不行就启动失败）和本机 Synapse 管理接口的客户端：清除历史、删除和隔离文件、让设备下线、暂停和停用账号、删除房间、查询其他服务器是否可达。访问令牌存在 `usir_common_service_account`，失效时在同一台设备上换新的 |
+| `service.py` | 服务账号（服务器管理员，不受 Synapse 的限速：每次启动经管理接口写 Synapse 自己的按账号覆盖 `override_ratelimit`，每秒 0 条，所有限速器都先查它；Synapse 加载完模块才开始监听，所以连不上时重试约两分钟，仍然不行就启动失败）和本机 Synapse 管理接口的客户端：清除历史、删除和隔离文件、让设备下线、暂停和停用账号、分页列出本服务器知道的房间（建房者、本服务器的成员数）和房间的成员、删除房间、查询其他服务器是否可达。访问令牌存在 `usir_common_service_account`，失效时在同一台设备上换新的 |
 | `migrations.py` | 数据表的升级脚本和迁移器，规则见下一节 |
 | `tasks.py` | 定时任务只在负责后台任务的那个进程上运行，同一任务不会重叠；延时任务同名的后来者替换先前的 |
 | `context.py` | `ModuleContext`：以上各部分合在一个对象里，交给每个子包 |
-| `testing.py` | 单元测试用的假 `ModuleApi`（SQLite 内存库、手动推进的时钟）、假请求和假的管理接口，各子包的测试都用它。运行时不会用到 |
+| `testing.py` | 单元测试用的假 `ModuleApi`（SQLite 内存库、手动推进的时钟，账号带注册时间和暂停状态）、假请求和假的管理接口（按路径给应答，自己处理设备、暂停、停用和限速覆盖），各子包的测试都用它。运行时不会用到 |
 
 `constants.py` 和 `error_codes.py` 由 `tools/gen_constants.py` 从 `contracts/` 生成，不手改。
 

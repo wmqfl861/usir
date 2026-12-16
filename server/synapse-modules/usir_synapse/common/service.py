@@ -5,8 +5,9 @@ The service account (``@usir-service:<server>`` unless configured otherwise) is 
 server admin created by the module. It creates the community rooms, is exempt from
 Synapse's rate limits, and is the identity under which the module calls the Synapse
 admin API: purge history, delete and quarantine media, log devices out, suspend and
-deactivate accounts, delete rooms, ask whether another server is reachable. The admin
-API is only reachable on the local listener; the ingress proxy never forwards it.
+deactivate accounts, list rooms and their members, delete rooms, ask whether another
+server is reachable. The admin API is only reachable on the local listener; the
+ingress proxy never forwards it.
 
 The exemption is Synapse's own per-user override with 0 messages per second, written
 through the admin API at every start (``exempt_service_account``). Every Synapse rate
@@ -49,6 +50,24 @@ EXEMPT_RETRY_DELAYS_S = (0.5, 1.0, 2.0, 4.0, 8.0, 15.0, 15.0, 15.0, 15.0, 15.0, 
 
 class ServiceAccountError(Exception):
     pass
+
+
+@dataclass(frozen=True)
+class RoomSummary:
+    """A room as ``GET /_synapse/admin/v1/rooms`` lists it."""
+
+    room_id: str
+    #: The sender of the create event. Synapse records it for remote rooms too once
+    #: joined; it is "" for a room this server only holds an invite to.
+    creator: str
+    joined_local_members: int
+
+
+@dataclass(frozen=True)
+class RoomPage:
+    rooms: tuple[RoomSummary, ...]
+    #: ``start`` of the next page; None on the last page.
+    next_start: int | None
 
 
 class ServiceAccount:
@@ -252,6 +271,30 @@ class SynapseAdminClient:
 
     async def deactivate(self, user_id: str, *, erase: bool = False) -> None:
         await self._call("POST", f"/v1/deactivate/{_seg(user_id)}", {"erase": erase})
+
+    async def list_rooms(self, start: int = 0, limit: int = 100) -> RoomPage:
+        """One page of every room this server knows, local or remote, ordered by name
+        and then room ID (Synapse's default). The pages are offsets: a room created or
+        deleted meanwhile shifts the later pages by one, so a sweep over all of them
+        must be safe to run again."""
+        if start < 0 or not 1 <= limit <= 1000:
+            raise ValueError("start must be at least 0 and limit within 1..1000")
+        result = await self._call("GET", f"/v1/rooms?from={start}&limit={limit}")
+        rooms = tuple(
+            RoomSummary(
+                room_id=str(room["room_id"]),
+                creator=str(room.get("creator") or ""),
+                joined_local_members=int(room.get("joined_local_members") or 0),
+            )
+            for room in result.get("rooms", [])
+        )
+        next_batch = result.get("next_batch")
+        return RoomPage(rooms, int(next_batch) if next_batch is not None else None)
+
+    async def room_members(self, room_id: str) -> list[str]:
+        """The joined members of the room, of this server and others."""
+        result = await self._call("GET", f"/v1/rooms/{_seg(room_id)}/members")
+        return [str(member) for member in result.get("members", [])]
 
     async def delete_room(self, room_id: str, *, block: bool = False, purge: bool = True) -> str:
         """Start deleting the room (members are kicked first); returns the delete ID."""
