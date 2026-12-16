@@ -40,7 +40,9 @@ x-synapse: &synapse
   # writable for it first, and copy the CA certificate of the ingress proxies
   # where it can read it (Caddy keeps its CA directory private). The keys of the
   # U社 module (.local/identity_key_hs<N> and admin_link_key_hs<N>, readable by
-  # their owner only) are copied as root to where only Synapse can read them.
+  # their owner only) and the TURN secret of coturn are copied as root to where
+  # only Synapse can read them. common.yaml is loaded from a copy in which
+  # @TURN_PORT@ is this server's USIR_TURN_PORT (the module's relay addresses).
   # Synapse generates the missing signing key itself. USIR_DEV_LIMITS picks the
   # rate limits: loose (default) or baseline.
   entrypoint:
@@ -51,10 +53,12 @@ x-synapse: &synapse
       install -m 0644 /ingress/caddy/pki/authorities/local/root.crt /data/ingress-ca.crt &&
       install -D -m 0400 /run/usir/identity_key /data/usir/identity_key &&
       install -D -m 0400 /run/usir/admin_link_key /data/usir/admin_link_key &&
+      install -D -m 0400 /run/usir/turn_secret /data/usir/turn_secret &&
+      sed "s/@TURN_PORT@/$${USIR_TURN_PORT:?}/g" /config/common.yaml >/data/common.yaml &&
       chown -R 991:991 /data &&
       exec /start.py run
       --config-path /config/baseline.yaml
-      --config-path /config/common.yaml
+      --config-path /data/common.yaml
       --config-path /config/limits-${USIR_DEV_LIMITS:-loose}.yaml
       --config-path /config/$${USIR_HS}.yaml
   healthcheck:
@@ -127,6 +131,8 @@ services:
         condition: service_healthy
     environment:
       USIR_HS: hs1
+      # The host port of hs1-turn, for the relay addresses in common.yaml.
+      USIR_TURN_PORT: "3478"
       # Load the modules straight from the source tree.
       PYTHONPATH: /modules
     volumes:
@@ -136,6 +142,7 @@ services:
       - ingress-data:/ingress:ro
       - ./.local/identity_key_hs1:/run/usir/identity_key:ro
       - ./.local/admin_link_key_hs1:/run/usir/admin_link_key:ro
+      - ./.local/turn_secret:/run/usir/turn_secret:ro
     ports:
       - "127.0.0.1:8008:8008"
     networks: [usir-dev]
@@ -184,6 +191,7 @@ services:
         condition: service_healthy
     environment:
       USIR_HS: hs2
+      USIR_TURN_PORT: "3479"
       PYTHONPATH: /modules
     volumes:
       - ./synapse:/config:ro
@@ -192,6 +200,7 @@ services:
       - ingress-data:/ingress:ro
       - ./.local/identity_key_hs2:/run/usir/identity_key:ro
       - ./.local/admin_link_key_hs2:/run/usir/admin_link_key:ro
+      - ./.local/turn_secret:/run/usir/turn_secret:ro
     ports:
       - "127.0.0.1:8009:8008"
     networks: [usir-dev]
