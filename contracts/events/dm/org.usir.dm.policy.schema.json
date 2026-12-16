@@ -1,6 +1,5 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://schemas.usir.invalid/events/dm/org.usir.dm.policy.schema.json",
   "title": "org.usir.dm.policy",
   "description": "The sender's transport settings for one DM. Resent when the other side changes devices and confirmed again in every direct-connection handshake.",
   "x-usir": {

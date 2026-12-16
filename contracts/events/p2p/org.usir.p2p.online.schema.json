@@ -1,6 +1,5 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://schemas.usir.invalid/events/p2p/org.usir.p2p.online.schema.json",
   "title": "org.usir.p2p.online",
   "description": "Reply to watch when the app comes to the foreground; both sides then start signalling. Signalling messages are only exchanged between the two accounts registered for the DM; messages from any other account are dropped.",
   "x-usir": {

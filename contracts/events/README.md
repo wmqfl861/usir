@@ -19,7 +19,8 @@
 - `x-usir` 注解：`owner` 定义方；`kind` 是 `state`（状态事件）、`room`（房间事件）、`to-device`（端到端加密的设备间消息）、`room-account-data`（房间的账号数据，只下发给自己的设备）、`field`（标准事件上的附加字段）或 `pusher`；`room` 写明放在哪类房间；`state_key` 写明状态键；`writer` 是写入需要的最低身份（`owner` 群主、`admin` 管理员、`service` 只有服务账号、`creator` 建房者）；`encrypted` 是否加密；`status` 目前都是 `draft`。
 - 附加字段的文件名以 `field.` 开头，例如 `field.org.usir.file.schema.json`。
 - 每份 Schema 至少带一个 `examples`，CI 用它自测。封装成密文的记录另在 `$defs/plaintext` 写明明文，在 `x-usir.plaintext_examples` 给出明文的示例，`x-usir.sealed_ctx` 是封装时的用途。
-- `$id` 写成 `https://schemas.usir.invalid/events/<子目录>/<文件名>`，只是标识，不能访问。
+- Schema 不写 `$id`，文件在仓库里的路径就是它的标识。跨文件的 `$ref` 一律写相对路径，例如 `../defs.schema.json#/$defs/v`，不写绝对地址。这样按规范解析引用的现成工具都能直接读：CI 用 Redocly CLI 打包和检查 OpenAPI 文件，用 json-schema-ref-parser 展开每份 Schema（`tools/ci/check_contracts_tools.sh`），Prism 也能直接用 OpenAPI 文件起模拟服务器。
+- `defs.schema.json` 里有格式要求的定义各带一个 `examples`，模拟服务器用它生成合法的值。CI 检查这些例子能通过校验。
 
 ## 房间的类别和邀请附带的状态（WP1）
 

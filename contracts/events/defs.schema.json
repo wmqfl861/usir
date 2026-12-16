@@ -1,6 +1,5 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://schemas.usir.invalid/events/defs.schema.json",
   "title": "Shared definitions for org.usir.* event contents",
   "description": "Building blocks referenced by every event schema. Field rules follow the common rules of the contracts: integer payload version v from 1, millisecond UTC timestamps, UUIDv7 message IDs, unpadded base64url for binary fields.",
   "x-usir": {"owner": "wp0", "status": "draft"},
@@ -24,56 +23,66 @@
     "uuid_v7": {
       "description": "Message or object ID, UUID version 7, lowercase with hyphens.",
       "type": "string",
-      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+      "examples": ["01936f4e-8c2a-7b3d-9e4f-5a6b7c8d9e0f"]
     },
     "b64url": {
       "description": "Binary data, base64url without padding.",
       "type": "string",
-      "pattern": "^[A-Za-z0-9_-]*$"
+      "pattern": "^[A-Za-z0-9_-]*$",
+      "examples": ["AAECAwQFBgcICQoLDA0ODw"]
     },
     "server_name": {
       "description": "Matrix server name: a DNS name or IP literal with an optional port.",
       "type": "string",
       "maxLength": 255,
-      "pattern": "^([A-Za-z0-9.-]+|\\[[0-9A-Fa-f:.]+\\])(:[0-9]{1,5})?$"
+      "pattern": "^([A-Za-z0-9.-]+|\\[[0-9A-Fa-f:.]+\\])(:[0-9]{1,5})?$",
+      "examples": ["hs1.usir.test"]
     },
     "user_id": {
       "description": "Matrix user ID. Accounts created by U社 servers use the formats in contracts/formats/account-id.md; other localparts are accepted for service and development accounts.",
       "type": "string",
       "maxLength": 255,
-      "pattern": "^@[a-z0-9._=/+-]+:([A-Za-z0-9.-]+|\\[[0-9A-Fa-f:.]+\\])(:[0-9]{1,5})?$"
+      "pattern": "^@[a-z0-9._=/+-]+:([A-Za-z0-9.-]+|\\[[0-9A-Fa-f:.]+\\])(:[0-9]{1,5})?$",
+      "examples": ["@alice:hs1.usir.test"]
     },
     "user_id_without_sigil": {
       "description": "A user ID without the leading @, used as a state key because Matrix does not let one user write a state key that starts with @ on behalf of another.",
       "type": "string",
       "maxLength": 254,
-      "pattern": "^[a-z0-9._=/+-]+:([A-Za-z0-9.-]+|\\[[0-9A-Fa-f:.]+\\])(:[0-9]{1,5})?$"
+      "pattern": "^[a-z0-9._=/+-]+:([A-Za-z0-9.-]+|\\[[0-9A-Fa-f:.]+\\])(:[0-9]{1,5})?$",
+      "examples": ["alice:hs1.usir.test"]
     },
     "room_id": {
       "description": "Matrix room ID. In room version 12 it carries no server name, so every reference to a community also carries the server name.",
       "type": "string",
       "maxLength": 255,
-      "pattern": "^![A-Za-z0-9._~+/=:-]+$"
+      "pattern": "^![A-Za-z0-9._~+/=:-]+$",
+      "examples": ["!abcdefghijklmnop:hs1.usir.test"]
     },
     "event_id": {
       "type": "string",
       "maxLength": 255,
-      "pattern": "^\\$[A-Za-z0-9._~+/=:-]+$"
+      "pattern": "^\\$[A-Za-z0-9._~+/=:-]+$",
+      "examples": ["$abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG"]
     },
     "device_id": {
       "type": "string",
       "minLength": 1,
-      "maxLength": 255
+      "maxLength": 255,
+      "examples": ["ABCDEFGHIJ"]
     },
     "mxc_uri": {
       "type": "string",
       "maxLength": 255,
-      "pattern": "^mxc://[^/]+/[A-Za-z0-9_-]+$"
+      "pattern": "^mxc://[^/]+/[A-Za-z0-9_-]+$",
+      "examples": ["mxc://hs1.usir.test/abcdefghijklmnopqrstuvwx"]
     },
     "channel_key": {
       "description": "Stable key of a channel inside one community. Lowercase letters, digits, underscore and hyphen.",
       "type": "string",
-      "pattern": "^[a-z0-9][a-z0-9_-]{0,31}$"
+      "pattern": "^[a-z0-9][a-z0-9_-]{0,31}$",
+      "examples": ["general"]
     },
     "channel_kind": {
       "description": "chat: ordinary channel. announcement: only admins and the owner may post. files: one message per group file.",
@@ -87,7 +96,8 @@
       "description": "BCP 47 language tag.",
       "type": "string",
       "maxLength": 35,
-      "pattern": "^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$"
+      "pattern": "^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$",
+      "examples": ["zh-Hans"]
     },
     "community_ref": {
       "description": "Reference to a community: the server it was created on and the room ID of its space.",

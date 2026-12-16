@@ -49,9 +49,9 @@ export const USIR_AUTH_REAUTH_INVALID = "USIR_AUTH_REAUTH_INVALID";
 export const USIR_AUTH_TAKEOVER_NOT_FOUND = "USIR_AUTH_TAKEOVER_NOT_FOUND";
 /** community (owner wp2), HTTP 410 */
 export const USIR_COMMUNITY_DISSOLVED = "USIR_COMMUNITY_DISSOLVED";
-/** community (owner wp2), HTTP 403, returned in org.usir.errcode */
+/** community (owner wp2), HTTP 403, returned by a Synapse callback */
 export const USIR_COMMUNITY_INVALID_MUTE_TARGET = "USIR_COMMUNITY_INVALID_MUTE_TARGET";
-/** community (owner wp2), HTTP 403, returned in org.usir.errcode */
+/** community (owner wp2), HTTP 403, returned by a Synapse callback */
 export const USIR_COMMUNITY_INVALID_STATE = "USIR_COMMUNITY_INVALID_STATE";
 /** community (owner wp2), HTTP 403 */
 export const USIR_COMMUNITY_LIMIT_EXCEEDED = "USIR_COMMUNITY_LIMIT_EXCEEDED";
@@ -59,7 +59,7 @@ export const USIR_COMMUNITY_LIMIT_EXCEEDED = "USIR_COMMUNITY_LIMIT_EXCEEDED";
 export const USIR_COMMUNITY_NOT_FOUND = "USIR_COMMUNITY_NOT_FOUND";
 /** community (owner wp2), HTTP 502 */
 export const USIR_COMMUNITY_REMOTE_UNREACHABLE = "USIR_COMMUNITY_REMOTE_UNREACHABLE";
-/** community (owner wp2), HTTP 403, returned in org.usir.errcode */
+/** community (owner wp2), HTTP 403, returned by a Synapse callback */
 export const USIR_COMMUNITY_UNSUPPORTED_CHANGE = "USIR_COMMUNITY_UNSUPPORTED_CHANGE";
 /** dev (owner wp1), HTTP 400 */
 export const USIR_DEV_BAD_REQUEST = "USIR_DEV_BAD_REQUEST";
@@ -73,13 +73,13 @@ export const USIR_DIRECTORY_NOT_LISTED = "USIR_DIRECTORY_NOT_LISTED";
 export const USIR_DIRECTORY_REJECTED = "USIR_DIRECTORY_REJECTED";
 /** directory (owner wp10), HTTP 503 */
 export const USIR_DIRECTORY_UNAVAILABLE = "USIR_DIRECTORY_UNAVAILABLE";
-/** dm (owner wp1), HTTP 403, returned in org.usir.errcode */
+/** dm (owner wp1), HTTP 403, returned by a Synapse callback */
 export const USIR_DM_NUDGE_LIMIT_EXCEEDED = "USIR_DM_NUDGE_LIMIT_EXCEEDED";
-/** dm (owner wp1), HTTP 403, returned in org.usir.errcode */
+/** dm (owner wp1), HTTP 403, returned by a Synapse callback */
 export const USIR_DM_REQUEST_LIMIT_EXCEEDED = "USIR_DM_REQUEST_LIMIT_EXCEEDED";
-/** dm (owner wp1), HTTP 403, returned in org.usir.errcode */
+/** dm (owner wp1), HTTP 403, returned by a Synapse callback */
 export const USIR_DM_TEMPLATE_REQUIRED = "USIR_DM_TEMPLATE_REQUIRED";
-/** dm (owner wp1), HTTP 403, returned in org.usir.errcode */
+/** dm (owner wp1), HTTP 403, returned by a Synapse callback */
 export const USIR_DM_THIRD_ACCOUNT = "USIR_DM_THIRD_ACCOUNT";
 /** governance (owner wp10), HTTP 409 */
 export const USIR_GOVERNANCE_APPEAL_PERIOD = "USIR_GOVERNANCE_APPEAL_PERIOD";
@@ -91,6 +91,8 @@ export const USIR_GOVERNANCE_REPORT_NOT_FOUND = "USIR_GOVERNANCE_REPORT_NOT_FOUN
 export const USIR_GOVERNANCE_SERVER_BLOCKED = "USIR_GOVERNANCE_SERVER_BLOCKED";
 /** governance (owner wp10), HTTP 400 */
 export const USIR_GOVERNANCE_TARGET_INVALID = "USIR_GOVERNANCE_TARGET_INVALID";
+/** media (owner wp2), HTTP 400 */
+export const USIR_MEDIA_ADDRESS_INVALID = "USIR_MEDIA_ADDRESS_INVALID";
 /** media (owner wp2), HTTP 410 */
 export const USIR_MEDIA_CLAIM_EXPIRED = "USIR_MEDIA_CLAIM_EXPIRED";
 /** media (owner wp2), HTTP 404 */
@@ -105,7 +107,7 @@ export const USIR_MEDIA_TOO_LARGE = "USIR_MEDIA_TOO_LARGE";
 export const USIR_RELAY_QUOTA_EXCEEDED = "USIR_RELAY_QUOTA_EXCEEDED";
 /** relay (owner wp1), HTTP 404 */
 export const USIR_RELAY_UNAVAILABLE = "USIR_RELAY_UNAVAILABLE";
-/** common (owner wp1), HTTP 403, returned in org.usir.errcode */
+/** common (owner wp1), HTTP 403, returned by a Synapse callback */
 export const USIR_ROOM_NOT_ALLOWED = "USIR_ROOM_NOT_ALLOWED";
 /** common (owner wp1), HTTP 503 */
 export const USIR_SERVICE_UNAVAILABLE = "USIR_SERVICE_UNAVAILABLE";
@@ -158,6 +160,7 @@ export const ERROR_CODES: Readonly<Record<string, { http: number; retry: boolean
   USIR_GOVERNANCE_REPORT_NOT_FOUND: { http: 404, retry: false, viaCallback: false },
   USIR_GOVERNANCE_SERVER_BLOCKED: { http: 403, retry: false, viaCallback: false },
   USIR_GOVERNANCE_TARGET_INVALID: { http: 400, retry: false, viaCallback: false },
+  USIR_MEDIA_ADDRESS_INVALID: { http: 400, retry: false, viaCallback: false },
   USIR_MEDIA_CLAIM_EXPIRED: { http: 410, retry: false, viaCallback: false },
   USIR_MEDIA_CLAIM_NOT_FOUND: { http: 404, retry: false, viaCallback: false },
   USIR_MEDIA_NOT_ALLOWED: { http: 403, retry: false, viaCallback: false },

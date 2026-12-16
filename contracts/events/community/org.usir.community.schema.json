@@ -1,6 +1,5 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://schemas.usir.invalid/events/community/org.usir.community.schema.json",
   "title": "org.usir.community",
   "description": "Community settings, written by the owner into the space. The reconciler applies them to every channel.",
   "x-usir": {

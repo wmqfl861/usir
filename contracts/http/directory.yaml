@@ -4,6 +4,9 @@ openapi: 3.1.0
 info:
   title: U社 community directory
   version: 0.1.0
+  license:
+    name: AGPL-3.0-only
+    identifier: AGPL-3.0-only
   x-usir-owner: wp10
   x-usir-status: draft
   description: >
@@ -243,6 +246,9 @@ components:
                 type: object
                 description: Display names keyed by language tag; at least zh-Hans and en.
                 required: [zh-Hans, en]
+                properties:
+                  zh-Hans: {type: string, maxLength: 64}
+                  en: {type: string, maxLength: 64}
                 additionalProperties: {type: string, maxLength: 64}
     StringList:
       type: object

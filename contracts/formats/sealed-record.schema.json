@@ -1,6 +1,5 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://schemas.usir.invalid/formats/sealed-record.schema.json",
   "title": "usir-sealed-v1",
   "description": "A small record only its owner reads, stored in account data on the server: XChaCha20-Poly1305 under the record key, with the canonical JSON {ctx, room_id, user_id} as additional data. See sealed-record.md.",
   "x-usir": {
@@ -16,7 +15,7 @@
   ],
   "properties": {
     "v": {
-      "$ref": "https://schemas.usir.invalid/events/defs.schema.json#/$defs/v"
+      "$ref": "../events/defs.schema.json#/$defs/v"
     },
     "format": {
       "const": "usir-sealed-v1"

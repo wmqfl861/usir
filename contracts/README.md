@@ -22,7 +22,7 @@ C1（界面与核心库）和 C2（核心库内部接口）在 `core/usir-ffi`�
 python3 tools/ci/contracts.py validate   # 全部静态检查，CI 的 contracts 流水线也跑它
 ```
 
-它检查：JSON Schema 本身合法、`$id` 与路径一致、例子能通过校验（加密记录另查明文的例子）；OpenAPI 合法、路径前缀与文件名一致、`operationId` 不重复、引用的错误码都已登记；错误码不重复、前缀和归属正确；Protobuf 能编译、包名与目录一致；`events/`、`http/`、`errors/` 下的每个文件都在 `OWNERS.yaml` 里有自己的一条；测试向量与生成结果一致；文件里写的定义方与 `OWNERS.yaml` 一致。
+它检查：JSON Schema 本身合法、不写 `$id`、`$ref` 都是能解析的相对路径、例子能通过校验（加密记录另查明文的例子）；OpenAPI 合法、路径前缀与文件名一致、`operationId` 不重复、用到的鉴权方式在本文件声明、引用的错误码都已登记；错误码不重复、前缀和归属正确；Protobuf 能编译、包名与目录一致；`events/`、`http/`、`errors/` 下的每个文件都在 `OWNERS.yaml` 里有自己的一条；测试向量与生成结果一致；文件里写的定义方与 `OWNERS.yaml` 一致。
 
 PR 改动了约定文件（各目录的 README 和 CHANGELOG 本身除外）而 `CHANGELOG.md` 没有新增一行时，CI 失败。
 

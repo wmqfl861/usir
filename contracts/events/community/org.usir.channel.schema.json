@@ -1,6 +1,5 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://schemas.usir.invalid/events/community/org.usir.channel.schema.json",
   "title": "org.usir.channel",
   "description": "Marks a channel room: the space it belongs to, its key and its kind. Written only by the service account. Servers include it in invite stripped state for display; the kind of a room is decided by its creator and the space's reconciler result, never by this marker alone.",
   "x-usir": {

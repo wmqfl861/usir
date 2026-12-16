@@ -1,6 +1,5 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://schemas.usir.invalid/events/identity/org.usir.identity.rotated.schema.json",
   "title": "org.usir.identity.rotated",
   "description": "Sent after a key identity rotates its key to every contact it has had a DM with: the account ID and the new identity declaration. The receiver checks the rotation chain and re-reads the profile when the conversation is opened.",
   "x-usir": {
@@ -23,7 +22,7 @@
       "$ref": "../defs.schema.json#/$defs/user_id"
     },
     "declaration": {
-      "$ref": "https://schemas.usir.invalid/formats/identity-declaration.schema.json"
+      "$ref": "../../formats/identity-declaration.schema.json"
     }
   },
   "examples": [

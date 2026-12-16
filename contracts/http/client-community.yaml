@@ -4,6 +4,9 @@ openapi: 3.1.0
 info:
   title: U社 client API - communities and media
   version: 0.1.0
+  license:
+    name: AGPL-3.0-only
+    identifier: AGPL-3.0-only
   x-usir-owner: wp2
   x-usir-status: draft
   description: >
@@ -73,42 +76,69 @@ paths:
   /_usir/client/v1/media/declare:
     post:
       operationId: declareMedia
-      summary: Declare what a file belongs to before uploading it
+      summary: Declare what a reserved file address will hold, before uploading
       description: >
-        Reserves the file address and charges the quota. The app then uploads with the
-        standard Matrix media API. Claims not confirmed within 24 hours expire.
+        The app first reserves an address with the standard Matrix API
+        (POST /_matrix/media/v1/create), then declares here what the file at that address
+        belongs to and how large it is. The module checks the four limits (file size, the
+        community's file space on this server, the member's usage in the community, the
+        account's total) and charges the quota. The app then uploads to the reserved address
+        (PUT /_matrix/media/v3/upload/{serverName}/{mediaId}); the module's upload check
+        rejects a file whose size differs from the declaration. A claim not confirmed within
+        24 hours expires: the file is deleted and the quota returned. Declaring an address
+        again with the same content returns the same claim.
+
+
+        The five categories of the plan map to kind and channel_key. Channel messages, group
+        files and announcements are kind community with the channel_key of the channel the
+        file is posted in; the channel's kind (chat, files, announcement) decides the
+        category, and only files in chat channels expire with the channel's retention. Direct
+        messages are kind dm, profile pictures kind profile. A community avatar is kind
+        community without channel_key: it counts towards the community's file space and
+        does not expire. Uploads without a declaration fall into the system category, which
+        cannot be declared. Synapse answers every rejected upload with 400 M_UNKNOWN and no
+        USIR_ code, so whatever can be checked is checked here, before the upload.
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [v, kind, size]
+              required: [v, mxc_uri, kind, size]
               properties:
                 v: {$ref: 'common.yaml#/components/schemas/V'}
+                mxc_uri:
+                  $ref: 'common.yaml#/components/schemas/MxcUri'
+                  description: An address this account reserved on this server and has not uploaded to yet.
                 kind:
-                  enum: [community, dm, profile, system]
-                  description: system covers key bundles of encrypted history sharing and similar uploads with their own daily limit.
-                community: {$ref: 'common.yaml#/components/schemas/CommunityRef'}
-                channel_key: {$ref: '../events/defs.schema.json#/$defs/channel_key'}
+                  enum: [community, dm, profile]
+                community:
+                  $ref: 'common.yaml#/components/schemas/CommunityRef'
+                  description: Required with kind community.
+                channel_key:
+                  $ref: '../events/defs.schema.json#/$defs/channel_key'
+                  description: With kind community, the channel the file is posted in. Absent for the community avatar.
                 size: {type: integer, minimum: 1}
                 media_type: {type: string, maxLength: 255}
       responses:
         '200':
-          description: The claim and the reserved address.
+          description: The claim.
           content:
             application/json:
               schema:
                 type: object
-                required: [v, claim_id, mxc_uri, expires_ts]
+                required: [v, claim_id, expires_ts]
                 properties:
                   v: {$ref: 'common.yaml#/components/schemas/V'}
                   claim_id: {type: string}
-                  mxc_uri: {$ref: 'common.yaml#/components/schemas/MxcUri'}
-                  expires_ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
+                  expires_ts:
+                    $ref: 'common.yaml#/components/schemas/TsMs'
+                    description: The claim expires at this time unless it is confirmed.
+        '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
         '403': {$ref: 'common.yaml#/components/responses/Forbidden'}
         '413': {$ref: 'common.yaml#/components/responses/TooLarge'}
-      x-usir-errors: [USIR_MEDIA_QUOTA_EXCEEDED, USIR_MEDIA_TOO_LARGE, USIR_MEDIA_NOT_ALLOWED]
+      x-usir-errors: [USIR_MEDIA_ADDRESS_INVALID, USIR_MEDIA_QUOTA_EXCEEDED, USIR_MEDIA_TOO_LARGE, USIR_MEDIA_NOT_ALLOWED]
   /_usir/client/v1/media/confirm:
     post:
       operationId: confirmMedia
@@ -174,6 +204,7 @@ paths:
                   v: {$ref: 'common.yaml#/components/schemas/V'}
                   account: {$ref: '#/components/schemas/Usage'}
                   community: {$ref: '#/components/schemas/Usage'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
   /_usir/client/v1/media/list:
     get:
       operationId: listCommunityMedia
@@ -234,7 +265,10 @@ paths:
                   reachable: {type: boolean}
                   last_success_ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
                   last_failure_ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
 components:
+  securitySchemes:
+    matrixAccessToken: {$ref: 'common.yaml#/components/securitySchemes/matrixAccessToken'}
   schemas:
     Preview:
       type: object

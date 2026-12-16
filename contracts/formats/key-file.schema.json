@@ -1,6 +1,5 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://schemas.usir.invalid/formats/key-file.schema.json",
   "title": "usir-identity-v1 key file",
   "description": "Password-protected export of a key identity's seed. See key-file.md.",
   "x-usir": {
@@ -45,7 +44,7 @@
           "minimum": 1
         },
         "salt": {
-          "$ref": "https://schemas.usir.invalid/events/defs.schema.json#/$defs/b64url",
+          "$ref": "../events/defs.schema.json#/$defs/b64url",
           "minLength": 22
         }
       }
@@ -62,19 +61,19 @@
           "const": "xchacha20poly1305"
         },
         "nonce": {
-          "$ref": "https://schemas.usir.invalid/events/defs.schema.json#/$defs/b64url",
+          "$ref": "../events/defs.schema.json#/$defs/b64url",
           "minLength": 32,
           "maxLength": 32
         },
         "ciphertext": {
-          "$ref": "https://schemas.usir.invalid/events/defs.schema.json#/$defs/b64url",
+          "$ref": "../events/defs.schema.json#/$defs/b64url",
           "minLength": 43,
           "maxLength": 43
         }
       }
     },
     "server_name": {
-      "$ref": "https://schemas.usir.invalid/events/defs.schema.json#/$defs/server_name"
+      "$ref": "../events/defs.schema.json#/$defs/server_name"
     },
     "key_id": {
       "type": "string",

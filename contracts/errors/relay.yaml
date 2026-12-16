@@ -11,5 +11,5 @@ errors:
   - code: USIR_RELAY_QUOTA_EXCEEDED
     http: 429
     doc: 今天经中继的流量已达上限
-    params: [retry_after_ms]
+    params: [retry_in_ms]
     retry: true

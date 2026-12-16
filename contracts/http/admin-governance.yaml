@@ -5,6 +5,9 @@ openapi: 3.1.0
 info:
   title: U社 admin API - governance
   version: 0.1.0
+  license:
+    name: AGPL-3.0-only
+    identifier: AGPL-3.0-only
   x-usir-owner: wp10
   x-usir-status: draft
   description: >
@@ -190,6 +193,8 @@ paths:
         '404': {$ref: 'common.yaml#/components/responses/NotFound'}
       x-usir-errors: [USIR_ADMIN_SESSION_REQUIRED, USIR_ADMIN_SESSION_INVALID]
 components:
+  securitySchemes:
+    adminSession: {$ref: 'common.yaml#/components/securitySchemes/adminSession'}
   schemas:
     BlockedServers:
       type: object
@@ -208,7 +213,7 @@ components:
             type: object
             properties:
               v: {$ref: 'common.yaml#/components/schemas/V'}
-              note: {type: string, maxLength: 1000, description: Operator's note, kept with the action.}
+              note: {type: string, maxLength: 1000, description: "Operator's note, kept with the action."}
   responses:
     Ok:
       description: Done.

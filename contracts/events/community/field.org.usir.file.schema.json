@@ -1,6 +1,5 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://schemas.usir.invalid/events/community/field.org.usir.file.schema.json",
   "title": "field.org.usir.file",
   "description": "Extra field org.usir.file on a file message in a group-files channel: the media claim it belongs to and its category.",
   "x-usir": {

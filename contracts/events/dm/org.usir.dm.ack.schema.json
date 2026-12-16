@@ -1,6 +1,5 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://schemas.usir.invalid/events/dm/org.usir.dm.ack.schema.json",
   "title": "org.usir.dm.ack",
   "description": "Receipt for messages received in one DM: the cumulative acknowledged sequence number and the gap list.",
   "x-usir": {

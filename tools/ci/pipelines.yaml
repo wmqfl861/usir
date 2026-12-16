@@ -17,6 +17,8 @@ pipelines:
     - OWNERS.yaml
     - tools/gen_constants.py
     - tools/ci/contracts.py
+    - tools/ci/check_contracts_tools.sh
+    - tools/ci/node/
     - tools/testvectors/
     - tools/requirements.txt
     # Generated from contracts/constants.yaml and contracts/errors/; hand edits must fail the check.

@@ -1,6 +1,5 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://schemas.usir.invalid/events/dm/org.usir.dm.recall.schema.json",
   "title": "org.usir.dm.recall",
   "description": "Recall of a message that did not go through the server. Used only when the other side is offline and the recall frame cannot be sent on the channel.",
   "x-usir": {

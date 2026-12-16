@@ -7,12 +7,15 @@ prefix: USIR_MEDIA_
 errors:
   - code: USIR_MEDIA_QUOTA_EXCEEDED
     http: 403
-    doc: 文件额度不够：账号的总量、在这个社群里的占用，或系统类别的每日上限
+    doc: 文件额度不够：账号的总量、这个社群在本服务器上的文件空间，或这名成员在这个社群里的占用
     params: [scope, limit_bytes, used_bytes]
   - code: USIR_MEDIA_TOO_LARGE
     http: 413
     doc: 单个文件超过上限
     params: [max_bytes]
+  - code: USIR_MEDIA_ADDRESS_INVALID
+    http: 400
+    doc: 声明的地址不是这个账号在本服务器上预留、还没有上传的文件地址，或者这个地址已经按别的内容声明过
   - code: USIR_MEDIA_CLAIM_NOT_FOUND
     http: 404
     doc: 声明不存在或不属于这个账号

@@ -1,6 +1,5 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://schemas.usir.invalid/events/identity/field.org.usir.identity.schema.json",
   "title": "field.org.usir.identity",
   "description": "Profile field org.usir.identity of a key-identity account: its identity declaration (contracts/formats/identity.md). Published only after cross-signing is set up; never sent at registration.",
   "x-usir": {
@@ -10,7 +9,7 @@
     "field": "org.usir.identity",
     "status": "draft"
   },
-  "$ref": "https://schemas.usir.invalid/formats/identity-declaration.schema.json",
+  "$ref": "../../formats/identity-declaration.schema.json",
   "examples": [
     {
       "v": 1,

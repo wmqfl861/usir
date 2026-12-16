@@ -158,6 +158,10 @@ paths:
   - pattern: contracts/testvectors/p2p/
     owner: wp5
     consumers: [wp4]
+  - pattern: contracts/testvectors/errors/
+    owner: wp0
+    consumers: [wp1, wp2, wp3]
+    note: 经 Synapse 回调返回的错误应答，约定在 contracts/errors/README.md
 
   # The README files of contracts/ explain the conventions and stay with wp0.
   - pattern: contracts/*/README.md

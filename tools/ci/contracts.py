@@ -23,9 +23,13 @@ import re
 import subprocess
 import sys
 from collections import defaultdict
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote, urlsplit
+
+import yaml
 
 TOOLS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOOLS / "ci"))
@@ -37,7 +41,6 @@ import owners as owners_mod  # noqa: E402
 
 REPO_ROOT = TOOLS.parent
 CONTRACTS = "contracts"
-SCHEMA_BASE = "https://schemas.usir.invalid/"
 CHANGELOG = "contracts/CHANGELOG.md"
 NOTIFY_SKIP = "Contracts-Notify: skip"
 EVENT_KINDS = {"state", "room", "to-device", "room-account-data", "field", "pusher"}
@@ -89,9 +92,10 @@ def check_schemas(root: Path, own: owners_mod.Owners, problems: Problems) -> int
         except json.JSONDecodeError as e:
             problems.add(rel, f"invalid JSON: {e}")
             continue
-        expected_id = SCHEMA_BASE + rel.removeprefix(CONTRACTS + "/")
-        if doc.get("$id") != expected_id:
-            problems.add(rel, f"$id must be {expected_id}")
+        if "$id" in doc:
+            # Without $id the file's own location is the base of its relative $refs, which
+            # every resolver that follows the JSON Schema spec agrees on (events/README.md).
+            problems.add(rel, "remove $id: a schema is identified by its path in the repository")
         if doc.get("$schema") != "https://json-schema.org/draft/2020-12/schema":
             problems.add(rel, "$schema must be draft 2020-12")
         try:
@@ -112,19 +116,28 @@ def check_schemas(root: Path, own: owners_mod.Owners, problems: Problems) -> int
             stem = path.name.removesuffix(".schema.json")
             if doc.get("title") != stem:
                 problems.add(rel, f"title must be the file's event type {stem!r}")
-        docs[expected_id] = (rel, doc)
+        docs[path.resolve().as_uri()] = (rel, doc)
 
+    # Keyed by file URI: nothing is ever fetched, an unknown reference is an error.
     registry: Registry = Registry().with_resources(
         (schema_id, Resource.from_contents(doc)) for schema_id, (_, doc) in docs.items()
     )
+    cache: dict[Path, Any] = {}
     for schema_id, (rel, doc) in docs.items():
+        check_refs(root, root / rel, doc, problems, cache)
+        # Examples of shared definitions are what mock servers send: they must validate too.
+        for name, sub in (doc.get("$defs") or {}).items():
+            if isinstance(sub, dict) and isinstance(sub.get("examples"), list):
+                validator = Draft202012Validator({"$ref": f"{schema_id}#/$defs/{name}"}, registry=registry)
+                _check_examples(rel, f"$defs/{name}/examples", sub["examples"], validator, problems)
         if rel.endswith("/defs.schema.json"):
             continue
         examples = doc.get("examples")
         if not isinstance(examples, list) or not examples:
             problems.add(rel, "needs at least one example")
             continue
-        _check_examples(rel, "examples", examples, Draft202012Validator(doc, registry=registry), problems)
+        root_validator = Draft202012Validator({"$ref": schema_id}, registry=registry)
+        _check_examples(rel, "examples", examples, root_validator, problems)
         # A sealed record also shows its plain text: $defs/plaintext with x-usir.plaintext_examples.
         if "plaintext" in doc.get("$defs", {}):
             plain = doc["x-usir"].get("plaintext_examples")
@@ -134,6 +147,69 @@ def check_schemas(root: Path, own: owners_mod.Owners, problems: Problems) -> int
             validator = Draft202012Validator({"$ref": f"{schema_id}#/$defs/plaintext"}, registry=registry)
             _check_examples(rel, "x-usir.plaintext_examples", plain, validator, problems)
     return len(files)
+
+
+def _iter_refs(node: Any, pointer: str = "") -> Iterator[tuple[str, str]]:
+    """Every $ref with the JSON pointer where it sits; examples and x- annotations are data."""
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if key == "$ref" and isinstance(value, str):
+                yield pointer, value
+            elif key in ("examples", "example") or key.startswith("x-"):
+                continue
+            else:
+                token = str(key).replace("~", "~0").replace("/", "~1")
+                yield from _iter_refs(value, f"{pointer}/{token}")
+    elif isinstance(node, list):
+        for index, value in enumerate(node):
+            yield from _iter_refs(value, f"{pointer}/{index}")
+
+
+def _load_document(path: Path, cache: dict[Path, Any]) -> Any:
+    if path not in cache:
+        text = path.read_text(encoding="utf-8")
+        cache[path] = json.loads(text) if path.suffix == ".json" else yaml.safe_load(text)
+    return cache[path]
+
+
+def _follow_pointer(doc: Any, fragment: str) -> bool:
+    if fragment in ("", "/"):
+        return fragment == "" or isinstance(doc, dict)
+    if not fragment.startswith("/"):
+        return False  # plain-name fragments need $anchor, which the contracts do not use
+    node = doc
+    for raw in fragment[1:].split("/"):
+        token = unquote(raw).replace("~1", "/").replace("~0", "~")
+        if isinstance(node, dict) and token in node:
+            node = node[token]
+        elif isinstance(node, list) and token.isdigit() and int(token) < len(node):
+            node = node[int(token)]
+        else:
+            return False
+    return True
+
+
+def check_refs(root: Path, path: Path, doc: Any, problems: Problems, cache: dict[Path, Any]) -> None:
+    """Every $ref is a relative path inside contracts/ (or a local pointer) that resolves."""
+    rel = _rel(root, path)
+    contracts = (root / CONTRACTS).resolve()
+    for pointer, ref in _iter_refs(doc):
+        where = f"$ref at {pointer or '/'}"
+        parts = urlsplit(ref)
+        if parts.scheme or parts.netloc or parts.path.startswith("/"):
+            problems.add(rel, f"{where}: {ref!r} must be a relative path, never an absolute address")
+            continue
+        target = (path.parent / unquote(parts.path)).resolve() if parts.path else path.resolve()
+        if not target.is_relative_to(contracts) or not target.is_file():
+            problems.add(rel, f"{where}: {ref!r} points to no file inside contracts/")
+            continue
+        try:
+            target_doc = doc if target == path.resolve() else _load_document(target, cache)
+        except (ValueError, yaml.YAMLError) as e:
+            problems.add(rel, f"{where}: {ref!r} points to a file that does not parse: {e}")
+            continue
+        if not _follow_pointer(target_doc, parts.fragment):
+            problems.add(rel, f"{where}: {ref!r}: nothing at #{parts.fragment} in {_rel(root, target)}")
 
 
 def _check_examples(rel: str, where: str, examples: list[Any], validator: Any, problems: Problems) -> None:
@@ -160,14 +236,30 @@ def check_openapi(root: Path, own: owners_mod.Owners, codes: set[str], problems:
 
     files = sorted((root / CONTRACTS / "http").glob("*.yaml"))
     operation_ids: dict[str, str] = {}
+    cache: dict[Path, Any] = {}
     for path in files:
         rel = _rel(root, path)
         spec, _ = read_from_filename(str(path))
+        before = len(problems.items)
+        check_refs(root, path, spec, problems, cache)
+        if len(problems.items) > before:
+            continue  # the validator would try to fetch what does not resolve locally
         try:
             validate(spec, base_uri=path.resolve().as_uri())
         except Exception as e:
             problems.add(rel, f"invalid OpenAPI: {type(e).__name__}: {str(e).splitlines()[0][:300]}")
             continue
+        # OpenAPI only knows the security schemes declared in the same document.
+        declared = set((spec.get("components") or {}).get("securitySchemes") or {})
+        requirements = [("security", req) for req in spec.get("security") or []]
+        requirements += [
+            (f"{method.upper()} {api_path}", req)
+            for api_path, method, op in _iter_operations(spec)
+            for req in op.get("security") or []
+        ]
+        for where, requirement in requirements:
+            for scheme in sorted(set(requirement) - declared):
+                problems.add(rel, f"{where}: security scheme {scheme} is not declared in components.securitySchemes")
         info = spec.get("info", {})
         owner = own.owner_of(rel)
         if info.get("x-usir-owner") != owner:

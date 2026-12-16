@@ -1,6 +1,5 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://schemas.usir.invalid/events/community/org.usir.community.mute_all.schema.json",
   "title": "org.usir.community.mute_all",
   "description": "Mute everyone. While enabled the reconciler raises the send level of every channel to the admin level, so the owner and admins can still post.",
   "x-usir": {

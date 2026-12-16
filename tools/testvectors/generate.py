@@ -219,6 +219,22 @@ def signing_canonical() -> dict[str, Any]:
     )
 
 
+def small_order_r_signature(seed: bytes, message: bytes) -> bytes:
+    """A signature whose R is the identity point, with S = H(R || A || M) * a mod L.
+
+    It satisfies [S]B = R + [k]A without the cofactor, so a verifier that does not reject
+    a small-order R accepts it (OpenSSL); libsodium and ed25519-dalek's verify_strict do
+    not. Only the holder of the private key can make one: no forgery, but it splits
+    verifiers that the format requires to agree (contracts/formats/signing.md).
+    """
+    digest = hashlib.sha512(seed).digest()
+    scalar = int.from_bytes(digest[:32], "little")
+    scalar = (scalar & ((1 << 254) - 8)) | (1 << 254)  # RFC 8032 section 5.1.5 clamping
+    public = ref.public_key(seed)
+    k = int.from_bytes(hashlib.sha512(IDENTITY_POINT + public + message).digest(), "little") % ED25519_L
+    return IDENTITY_POINT + (k * scalar % ED25519_L).to_bytes(32, "little")
+
+
 def signing_ed25519() -> dict[str, Any]:
     seed1, seed2 = RFC8032_TEST1_SEED, RFC8032_TEST2_SEED
     pk1, pk2 = ref.public_key(seed1), ref.public_key(seed2)
@@ -303,6 +319,10 @@ def signing_ed25519() -> dict[str, Any]:
         verify_case("small-order-key", {**good, "sig": ref.b64url(IDENTITY_POINT + bytes(32))}, IDENTITY_POINT,
                     note="Identity point as public key with R = identity and S = 0. Accepted by lax verifiers, "
                     "rejected by strict ones."),
+        verify_case("small-order-r", {**good, "sig": ref.b64url(small_order_r_signature(seed1, ref.signing_input(good)))},
+                    pk1, note="R is the identity point and S = H(R || A || M) * a mod L for the normal key1, so the "
+                    "equation holds without the cofactor. Only the key holder can make it. Accepted by OpenSSL, "
+                    "rejected by libsodium and ed25519-dalek's verify_strict."),
         verify_case("float-field", '{"ctx":"usir:test:v1","f":1.5,"sig":"' + good["sig"] + '"}', pk1),
     ]
     return vector_file(
@@ -354,12 +374,71 @@ def oidc_nonce() -> dict[str, Any]:
     )
 
 
+# ---------------------------------------------------------------------------
+# Error responses of Synapse callbacks (contracts/errors/README.md)
+
+# The "error" texts are what Synapse 1.167.0 itself puts there for the first four
+# callbacks; for check_event_allowed the module chooses the message.
+CALLBACK_CASES = [
+    ("create-room", "user_may_create_room", "POST /_matrix/client/v3/createRoom",
+     "return", "You are not permitted to create rooms", "USIR_DM_TEMPLATE_REQUIRED", {}),
+    ("invite", "user_may_invite", "POST /_matrix/client/v3/rooms/{room_id}/invite",
+     "return", "Invites have been disabled on this server", "USIR_DM_REQUEST_LIMIT_EXCEEDED",
+     {"retry_in_ms": 21_600_000}),
+    ("join", "user_may_join_room", "POST /_matrix/client/v3/join/{room_id}",
+     "return", "Not allowed to join this room", "USIR_ROOM_NOT_ALLOWED", {}),
+    ("send-message", "check_event_for_spam", "PUT /_matrix/client/v3/rooms/{room_id}/send/{type}/{txn_id}",
+     "return", "This message has been rejected as probable spam", "USIR_DM_NUDGE_LIMIT_EXCEEDED",
+     {"retry_in_ms": 3_600_000}),
+    ("send-state", "check_event_allowed", "PUT /_matrix/client/v3/rooms/{room_id}/state/org.usir.community/",
+     "raise", "rejected org.usir.community", "USIR_COMMUNITY_INVALID_STATE",
+     {"event_type": "org.usir.community"}),
+    ("send-state-no-params", "check_event_allowed",
+     "PUT /_matrix/client/v3/rooms/{room_id}/state/org.usir.community.mute/",
+     "raise", "rejected org.usir.community.mute", "USIR_COMMUNITY_INVALID_MUTE_TARGET", {}),
+]
+
+
+def errors_callback() -> dict[str, Any]:
+    cases = []
+    for case_id, callback, request, how, message, code, params in CALLBACK_CASES:
+        if how == "return":
+            # Synapse raises SynapseError(403, its own message, errcode=Codes.FORBIDDEN,
+            # additional_fields=<the dict>), and the "errcode" in the dict wins.
+            module = {"returns": ["M_FORBIDDEN", {"errcode": code, **params}]}
+        else:
+            module = {"raises": {"http": 403, "errcode": code, "error": message, "additional_fields": params}}
+        cases.append(
+            {
+                "id": case_id,
+                "callback": callback,
+                "request": request,
+                "module": module,
+                "status": 403,
+                "response": {"errcode": code, "error": message, **params},
+                "expect": {"errcode": code, "params": params},
+            }
+        )
+    return vector_file(
+        "errors/callback",
+        "contracts/errors/README.md",
+        "What the client receives when a usir_synapse callback rejects a request with a USIR_ "
+        "code: HTTP 403, the USIR_ code as errcode and the registered parameters as top-level "
+        "fields. Server side: an integration test makes the pinned Synapse reject each case and "
+        "asserts the status and every field except error. Core library: parsing each response "
+        "with the ruma types that matrix-sdk uses must give expect.errcode and every parameter.",
+        synapse="1.167.0",
+        cases=cases,
+    )
+
+
 GENERATORS = {
     "account-id/regular.json": account_id_regular,
     "account-id/key.json": account_id_key,
     "signing/canonical-json.json": signing_canonical,
     "signing/ed25519.json": signing_ed25519,
     "oidc-nonce/nonce.json": oidc_nonce,
+    "errors/callback.json": errors_callback,
 }
 
 

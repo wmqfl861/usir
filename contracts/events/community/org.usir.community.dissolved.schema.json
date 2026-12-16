@@ -1,6 +1,5 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://schemas.usir.invalid/events/community/org.usir.community.dissolved.schema.json",
   "title": "org.usir.community.dissolved",
   "description": "Dissolution marker. The reconciler asks the directory to delist, removes every member from every room, then deletes the rooms on its server. Other servers clear their copies when they see it.",
   "x-usir": {

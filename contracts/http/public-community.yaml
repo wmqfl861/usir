@@ -4,6 +4,9 @@ openapi: 3.1.0
 info:
   title: U社 public API - community join info
   version: 0.1.0
+  license:
+    name: AGPL-3.0-only
+    identifier: AGPL-3.0-only
   x-usir-owner: wp2
   x-usir-status: draft
   description: >

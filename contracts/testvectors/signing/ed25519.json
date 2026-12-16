@@ -314,6 +314,19 @@
       "result": "bad_signature"
     },
     {
+      "id": "small-order-r",
+      "expected_ctx": "usir:test:v1",
+      "public_key": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",
+      "object": {
+        "ctx": "usir:test:v1",
+        "n": 1,
+        "text": "你好",
+        "sig": "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADIGzaWyM6AXgsXDjj0hobY2GrgsESBwDaK3cuc9RupBw"
+      },
+      "note": "R is the identity point and S = H(R || A || M) * a mod L for the normal key1, so the equation holds without the cofactor. Only the key holder can make it. Accepted by OpenSSL, rejected by libsodium and ed25519-dalek's verify_strict.",
+      "result": "bad_signature"
+    },
+    {
       "id": "float-field",
       "expected_ctx": "usir:test:v1",
       "public_key": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",

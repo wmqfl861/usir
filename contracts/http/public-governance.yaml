@@ -4,6 +4,9 @@ openapi: 3.1.0
 info:
   title: U社 public API - version, listing and report hand-over
   version: 0.1.0
+  license:
+    name: AGPL-3.0-only
+    identifier: AGPL-3.0-only
   x-usir-owner: wp10
   x-usir-status: draft
   description: >
@@ -33,6 +36,7 @@ paths:
                   features:
                     type: array
                     items: {type: string, pattern: '^[a-z][a-z0-9_.]{0,63}$'}
+        '429': {$ref: 'common.yaml#/components/responses/TooManyRequests'}
   /_usir/public/v1/listing/{space_id}:
     get:
       operationId: getListing

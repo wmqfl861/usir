@@ -63,6 +63,14 @@ def _set_id(doc: dict) -> None:
     doc["$id"] = "https://example.invalid/community.json"
 
 
+def _absolute_ref(doc: dict) -> None:
+    doc["properties"]["v"] = {"$ref": "https://schemas.usir.invalid/events/defs.schema.json#/$defs/v"}
+
+
+def _ref_outside_contracts(doc: dict) -> None:
+    doc["properties"]["v"] = {"$ref": "../../../OWNERS.yaml"}
+
+
 def _set_owner(doc: dict) -> None:
     doc["x-usir"]["owner"] = "wp3"
 
@@ -83,7 +91,10 @@ def _set_kind(doc: dict) -> None:
     ("change", "message"),
     [
         (_set_example_join_mode, "examples[0] does not validate"),
-        (_set_id, "$id must be https://schemas.usir.invalid/events/community/"),
+        (_set_id, "remove $id: a schema is identified by its path in the repository"),
+        (_absolute_ref, ("$ref at /properties/v: 'https://schemas.usir.invalid/events/defs.schema.json#/$defs/v' "
+                        "must be a relative path, never an absolute address")),
+        (_ref_outside_contracts, "$ref at /properties/v: '../../../OWNERS.yaml' points to no file inside contracts/"),
         (_set_owner, "x-usir.owner is 'wp3', OWNERS.yaml says wp2"),
         (_set_title, "title must be the file's event type 'org.usir.community'"),
         (_drop_examples, "needs at least one example"),
@@ -108,7 +119,22 @@ def test_an_example_with_a_broken_reference_is_reported(
     _edit_json(tree / COMMUNITY, change)
     code, output = _validate(tree, capsys)
     assert code == 1
+    assert (
+        f"{COMMUNITY}: $ref at /properties/owner: '../defs.schema.json#/$defs/nope': "
+        "nothing at #/$defs/nope in contracts/events/defs.schema.json"
+    ) in output
     assert f"{COMMUNITY}: examples[0]:" in output
+
+
+def test_references_into_other_files_resolve_from_the_file_location(
+    tree: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # formats/ and events/identity/ refer to each other with relative paths only.
+    target = tree / "contracts/events/identity/field.org.usir.identity.schema.json"
+    _replace(target, '"../../formats/identity-declaration.schema.json"', '"../formats/identity-declaration.schema.json"')
+    code, output = _validate(tree, capsys)
+    assert code == 1
+    assert "'../formats/identity-declaration.schema.json' points to no file inside contracts/" in output
 
 
 PEER = "contracts/events/dm/org.usir.dm.peer.schema.json"
@@ -143,6 +169,9 @@ def test_sealed_record_examples_are_checked(
     assert f"{PEER}: {message}" in output
 
 
+DEV_LOGIN_SCHEMA = "$ref at /paths/~1_usir~1client~1v1~1auth~1dev~1login/post/responses/200/content/application~1json/schema"
+
+
 @pytest.mark.parametrize(
     ("old", "new", "message"),
     [
@@ -163,7 +192,29 @@ def test_sealed_record_examples_are_checked(
         ),
         ("x-usir-owner: wp1", "x-usir-owner: wp2", "info.x-usir-owner is 'wp2', OWNERS.yaml says wp1"),
         ("  x-usir-status: draft\n", "", "info.x-usir-status is missing"),
-        ("{$ref: 'common.yaml#/components/schemas/LoginResult'}", "{$ref: 'common.yaml#/nope'}", "invalid OpenAPI"),
+        (
+            "{$ref: 'common.yaml#/components/schemas/LoginResult'}",
+            "{$ref: 'common.yaml#/nope'}",
+            f"{DEV_LOGIN_SCHEMA}: 'common.yaml#/nope': nothing at #/nope in contracts/http/common.yaml",
+        ),
+        ("      security: []\n", "      security: []\n      deprecated: maybe\n", "invalid OpenAPI"),
+        (
+            "{$ref: 'common.yaml#/components/schemas/LoginResult'}",
+            "{$ref: 'https://schemas.usir.invalid/http/common.yaml#/components/schemas/LoginResult'}",
+            (f"{DEV_LOGIN_SCHEMA}: 'https://schemas.usir.invalid/http/common.yaml#/components/schemas/LoginResult' "
+            "must be a relative path, never an absolute address"),
+        ),
+        (
+            "{$ref: 'common.yaml#/components/schemas/LoginResult'}",
+            "{$ref: 'common.yaml#/components/schemas/LoginResults'}",
+            (f"{DEV_LOGIN_SCHEMA}: 'common.yaml#/components/schemas/LoginResults': "
+            "nothing at #/components/schemas/LoginResults in contracts/http/common.yaml"),
+        ),
+        (
+            "      security: []\n",
+            "      security: [{matrixAccessToken: []}]\n",
+            "POST /_usir/client/v1/auth/dev/login: security scheme matrixAccessToken is not declared",
+        ),
     ],
 )
 def test_openapi_problems_are_reported(
@@ -201,7 +252,6 @@ def test_a_new_event_directory_needs_its_own_owners_rule(
     shutil.copy(tree / COMMUNITY, target)
 
     def change(doc: dict) -> None:
-        doc["$id"] = "https://schemas.usir.invalid/events/newdomain/org.usir.thing.schema.json"
         doc["title"] = "org.usir.thing"
         doc["x-usir"]["owner"] = "wp0"  # what the fallback contracts/ rule says
 

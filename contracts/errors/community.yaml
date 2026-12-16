@@ -1,5 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Error codes of communities (usir_synapse.community). Format: README.md.
+# The via: callback codes come from Synapse callbacks with HTTP 403 and the USIR_
+# code as errcode. Rejected state events are rejected in check_event_allowed,
+# because user_may_send_state_event cannot return a USIR_ code (README.md).
 version: 1
 domain: community
 owner: wp2

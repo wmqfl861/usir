@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 #
 # Pipeline for interface contracts (contracts/). Called from ci.yml.
-# validate: every static check of tools/ci/contracts.py, plus the CHANGELOG
+# validate: every static check of tools/ci/contracts.py, the same files read by
+# off-the-shelf tools (Redocly CLI, json-schema-ref-parser), plus the CHANGELOG
 # check on pull requests. generated: the generated constants and error codes
 # match their sources and compile in all four languages. The issues for the
 # consumers of a changed contract are opened after the merge by
@@ -30,6 +31,12 @@ jobs:
       - run: pip install -r tools/requirements.txt
       - name: schemas, OpenAPI, error codes, Protobuf, ownership, test vectors
         run: python3 tools/ci/contracts.py validate
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+      # Versions pinned with hashes in tools/ci/node/package-lock.json, no install scripts.
+      - name: Redocly bundles and lints the OpenAPI files, json-schema-ref-parser the schemas
+        run: tools/ci/check_contracts_tools.sh
       - name: contract changes come with a CHANGELOG row
         if: github.event_name == 'pull_request'
         env:
