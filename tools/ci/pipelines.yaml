@@ -62,3 +62,5 @@ pipelines:
     - tools/
     - OWNERS.yaml
     - .github/
+    # tools/tests checks the requirements trace table.
+    - docs/trace/
