@@ -19,10 +19,6 @@ version: 1
 # caretaker, which may change them without the cross-wp label. The integration
 # on-call removes a line when the coordinator opens that work package.
 caretakers:
-  wp3: wp0
-  wp4: wp0
-  wp5: wp0
-  wp6: wp0
   wp7: wp0
   wp8: wp0
   wp9: wp0
