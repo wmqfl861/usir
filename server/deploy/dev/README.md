@@ -85,7 +85,7 @@ tools/dev/env.sh admin hs1 call GET /session     # 任何管理接口，经容�
 
 - 只中继 UDP，中继端口 49160 到 49199，不发布到本机。
 - 对端只允许开发网络 `10.231.0.0/24`，其他私有、回环和特殊用途的地址段一律拒绝，生产的中继也必须这样，否则客户端能借中继访问运营者的内网。
-- 不写日志，因为 coturn 的会话日志带客户端地址。排查问题时可以临时去掉配置末尾的 `no-stdout-log`，再 `docker compose -f server/deploy/dev/compose.yaml up -d --force-recreate hs1-turn`，日志就出现在 `tools/dev/env.sh logs hs1-turn` 里。`simple-log` 不能去掉，否则 coturn 打不开 `/dev/null_<日期>.log`，改写到容器里的 `/var/tmp/turn_<进程号>_<日期>.log`。
+- 不写日志，因为 coturn 的会话日志带客户端地址。排查问题时可以临时去掉配置开头的 `no-stdout-log`，再 `docker compose -f server/deploy/dev/compose.yaml up -d --force-recreate hs1-turn`，日志就出现在 `tools/dev/env.sh logs hs1-turn` 里。`simple-log` 不能去掉，否则 coturn 打不开 `/dev/null_<日期>.log`，改写到容器里的 `/var/tmp/turn_<进程号>_<日期>.log`。这三行放在最前面，因为 coturn 一读到不认识的行就记一条警告，那时还没读到这三行的话，它就先打开那个默认的文件。
 
 U社 模块的中继子包按 `common.yaml` 的 `relay` 一节签发临时凭据：`turn_shared_secret_path` 是容器启动时从 `.local/turn_secret` 复制来的 `/data/usir/turn_secret`（只有 Synapse 的用户能读），`uris` 是本机连这台服务器自己的 coturn 的地址，UDP 和 TCP 各一个（hs1 是 `turn:127.0.0.1:3478?transport=udp` 和 `?transport=tcp`，hs2 是 3479）。客户端带访问令牌 `GET /_usir/client/v1/relay/credentials` 取凭据，`server_info` 的 `relay.available` 是 true。有效期和单个文件的上限用模块的默认值（`relay.credential_ttl_minutes` 60 分钟，`relay.max_file_mib` 200）。
 
