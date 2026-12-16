@@ -8,8 +8,8 @@
 //! exactly went wrong and selects the text. C1 mirrors this type for Dart.
 //!
 //! Error codes are strings:
-//! - server codes registered in `contracts/errors/` (generated into the
-//!   `error_codes` module of this crate by `tools/gen_constants.py`), taken
+//! - server codes registered in `contracts/errors/` (generated into
+//!   [`error_codes`](crate::error_codes) by `tools/gen_constants.py`), taken
 //!   over unchanged, also when a Synapse callback returns them in
 //!   `org.usir.errcode`;
 //! - Matrix codes such as `M_FORBIDDEN` or `M_LIMIT_EXCEEDED`;
@@ -204,6 +204,25 @@ mod tests {
         assert_eq!(err.to_string(), "USIR_CLIENT_NOT_FOUND (NotFound): room");
         assert!(!err.is_retryable());
         assert!(UsirError::network("down").is_retryable());
+    }
+
+    #[test]
+    fn client_codes_never_reuse_a_server_code() {
+        let client = [
+            codes::UNSUPPORTED,
+            codes::INTERNAL,
+            codes::INVALID_INPUT,
+            codes::NOT_FOUND,
+            codes::NETWORK,
+            codes::CANCELLED,
+            codes::CLOSED,
+            codes::NO_SESSION,
+            codes::TIMEOUT,
+        ];
+        for info in crate::error_codes::ALL {
+            assert!(!info.code.starts_with("USIR_CLIENT_"), "{}", info.code);
+            assert!(!client.contains(&info.code), "{}", info.code);
+        }
     }
 
     #[test]

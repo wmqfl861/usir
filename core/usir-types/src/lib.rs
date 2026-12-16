@@ -36,6 +36,7 @@ pub mod constants;
 pub mod conversation;
 pub mod crypto;
 pub mod error;
+pub mod error_codes;
 pub mod identity;
 pub mod ids;
 pub mod lifecycle;
