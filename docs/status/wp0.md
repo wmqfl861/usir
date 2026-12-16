@@ -1,6 +1,6 @@
 # WP0 公共基础
 
-- 阶段：骨架和 0A 已完成，本线程转为集成值守；0B 第一步进行中
+- 阶段：骨架和 0A 已完成，本线程转为集成值守；0B 第一步（核心库底座）已完成，第二步开始
 - 更新时间：2026-12-16
 
 WP0 分三段：骨架（本线程）、0A 接口约定和服务器底座（本线程接着做，之后担任集成值守）、0B 客户端底座（另一条线程，分两步）。0A 和 0B 都属于 WP0，PR 标题的范围都写 `wp0`。
@@ -35,6 +35,16 @@ WP0 分三段：骨架（本线程）、0A 接口约定和服务器底座（本�
 - 短信验证码（WP1 的 #123 之后）：开发环境两台服务器的 `auth.sms` 把验证码短信发到替身，冒烟测试经 hs1 的模块走一遍手机号登录；每晚的端到端测试跑验证 13 的到达率脚本，号码每次随机生成，要求 6 个请求全部收下、60 秒内到达。
 - 开发环境的日志（#95，WP1 发现的）：入口代理只留证书管理的日志，失败请求的 `http.log.error` 带客户端地址和请求头，不再记；coturn 加了 `simple-log`，否则它会改写容器里 `/var/tmp` 下的日志文件，会话行带客户端地址；不写日志的三行挪到配置最前面（#98）。
 
+0B 第一步（核心库底座）已合并的部分：
+
+- Rust 工作区 `core/`（#4）：Rust 1.97.0，十二个 crate 的骨架，集中的依赖版本和静态检查规则，`clippy.toml` 禁止模块直接取时间和睡眠。验证原型放在工作区外，写法见 `core/spikes/README.md`。
+- C2 的接口（#4）：`usir-types` 里每个接口一个文件，只有定义方开工必需的方法，其余写在各文件的文档注释里；声明了 0A 生成的 `constants` 和 `error_codes`。
+- 四个基础假实现和两套一致性测试（#4）：`FakeMatrix`（附测试用的控制接口）、`MemoryArchive`、`LoopbackTransport`、`ManualClock`，另有 `SeededRng` 和几个平台接口的假实现。
+- 自检代码（#4）：SQLCipher 存档、带密钥的 SDK 存储、WebRTC 数据通道的提议，由 `usir_ffi::selfcheck::run_selfcheck` 串起来，第二步在两个平台的模拟器上跑。
+- 最小的 Matrix 封装（#134）：`usir_matrix::MatrixClient` 用 matrix-sdk 0.20.0 实现 `MatrixGateway` 和 `CryptoGateway`，连本地 Synapse 跑通 Matrix 一致性测试；开发登录的客户端 `usir_testkit::devlogin`。
+- core 流水线：lint、test、deps（cargo-deny 和 `tools/ci/core_deps.py`）、Android 两种架构的交叉编译、连开发服务器的 devserver；mobile-build 的 ios-core 和主干上失败时建 issue 的 report。
+- 架构决定记录 0006（提议）：三端编译的做法。
+
 ## 下一步
 
 集成值守（本线程）：
@@ -45,7 +55,7 @@ WP0 分三段：骨架（本线程）、0A 接口约定和服务器底座（本�
 - 需求文档改了以后同步需求追踪表（`docs/trace/README.md` 的最后一节）；G1 和 G3 时用 `tools/ci/trace_table.py report --gate` 核对。
 - 第二阶段和 WP10 一起定（[ADR 0004](../adr/0004-server-blocking.md) 的“影响”）：入口代理按联邦请求 `X-Matrix` 头的 origin 拒绝被屏蔽的服务器，WP10 建议 Caddy 用 `forward_auth` 问模块一个只在内网监听的接口；开发环境再加一台不带 U社 模块的 Synapse，测互通的默认设置。
 
-0B（另一条线程）第一步：Rust 工作区和各模块的骨架，C2 的接口和四个基础假实现，最小的 Matrix 封装，核心库的流水线。第二步：C1 的入口对象、Dart 绑定和 Mock 机制，Flutter 空壳 App，三端编译，App 和安装包的流水线。
+0B（另一条线程）第二步：C1 的入口对象、Dart 绑定和 Mock 机制，Flutter 空壳 App，三端编译和两个平台模拟器上的自检，App 和安装包的流水线。完成后交给 WP3、WP7 和 WP9。
 
 ## 给 0B 的交接说明
 
@@ -91,6 +101,17 @@ WP3 到 WP9 开启之前由 wp0 代管（`OWNERS.yaml` 的 `caretakers`）。指
 
 0B 第二步建出 `app/lib/features/messages/` 和 `communities/` 时在 `OWNERS.yaml` 里登记给 wp8，WP8 开启之前同样由 wp0 代管。
 
+## 给 WP3 到 WP6 的交接说明（0B 第一步）
+
+- 归属：`core/` 默认归 WP3；`usir-types` 的 `transport.rs`、`signaling.rs` 和 `usir-testkit` 的 `transport/`、`signaling/` 归 WP5，`identity.rs` 和 `identity/` 归 WP4；`core/Cargo.toml`、`core/deny.toml` 共写，各工作包只加自己的依赖和许可证例外，成员、静态检查和编译配置的改动先问 WP3；`usir-ffi/` 和工具链暂归 wp0，第二步完成后移交 WP3。C2 不冻结，改动由定义方合并，条件是全部使用方的测试在同一个 PR 里通过。
+- 规则由 CI 把关：只有 `usir-matrix` 依赖 matrix-sdk、ruma 和 vodozemac；各模块之间只经 `usir-types`；只有一份 `libsqlite3-sys`；不依赖 ring、native-tls 和 openssl crate；模块取时间和睡眠一律经 `Clock`，测试用 `ManualClock`。
+- 连开发服务器的测试：`tools/dev/env.sh up`，然后在 `core/` 里 `cargo test --workspace --features usir-matrix/devserver --test devserver`。一律用 `usir_testkit::devlogin::DevServer::login()` 新建的随机账号，因为开发环境的数据会留存。`DevServer::get_json` 可以直接读客户端 API，用来检查服务器上存的是什么。第二台服务器用 `DevServer::new("http://127.0.0.1:8009")`，联邦的测试由 WP3 加。
+- 最小封装做了：令牌登录（带同一个登录结果里的 `device_id`，见 C3 的 `LoginResult`；`FakeMatrix` 和登录检查一样只认签发时的设备，开发登录不限设备，测试也照样带上）和恢复会话，一次一个同步、每个订阅者都收到同样的条目；加密的房间（默认加密）、邀请、加入、离开、状态事件、房间消息、房间账号数据；向指定设备发加密的设备间消息，查询设备；交叉签名是单独的一步，账号已有身份时什么也不做。事件内容一律是 JSON，接口上不出现 SDK 的类型。SDK 自己处理的 `m.*` 设备间消息和不加密的设备间消息不交给调用方。不发读回执和输入提示，原因见上面给 WP3 和 WP9 的交接说明。
+- 还没做（WP3）：`usir-types/src/matrix.rs` 文档注释里的清单，其中最要紧的是按房间的密钥接收者规则，由 WP3 在第一阶段定接口并实现；另外是解密时对发送设备的信任要求（现在是 SDK 的默认值，也解密未签名设备的消息）、刷新令牌和令牌变化的通知、媒体。SDK 存储的连接池默认按 CPU 核数放大，通知扩展里要用 `SqliteStoreConfig::pool_max_size` 调小。
+- 密钥只发给本人交叉签名过的设备（`KeyRecipients::CrossSignedDevices`），邀请时不交出以前消息的密钥。所以同一账号的第二台设备在被验证之前，发不出也收不到加密的内容，要靠 WP4 的设备验证解决。
+- 扩充一致性测试：在 `usir-testkit/src/matrix/conformance.rs` 或 `archive/conformance.rs` 加一个 `async fn`，再把名字加进对应的宏。只有真实服务器才能检查的内容放进 `MatrixHarness` 的可选钩子，假实现的一侧不做。`FakeMatrix` 的测试控制接口：服务器擅自把账号加进房间、扣下某个成员的房间密钥、换掉一个账号的交叉签名身份、改动账号数据；它不模拟联邦，也还没有媒体。
+- 验证原型放在 `core/spikes/wp<编号>/<名字>/`，自带工作区和锁文件，用路径依赖引用工作区里的 crate，写法见 `core/spikes/README.md`。
+
 ## 已经达到的验收标准
 
 G0 的六条要等 0A 和 0B 都完成。骨架这一段的交付物都有测试或检查为证：
@@ -106,9 +127,18 @@ G0 的六条要等 0A 和 0B 都完成。骨架这一段的交付物都有测试
 - 服务器底座：`server/synapse-modules/tests/` 的 331 个单元测试和 8 个集成测试（#3 的 CI 记录），开发环境的冒烟测试检查路由、启动和服务账号。
 - 开发环境：`tools/dev/smoke.py` 检查两台服务器的登录、配置基线（不能公开房间、不能搜人、上传上限 100 MB、邀请带标记事件）、私聊模板的房间、推送不带未读数、经入口代理的联邦、入口代理不转发管理接口也不泄露客户端地址、两台 coturn 的凭据、模块签发的中继凭据和两个中继之间的数据、四种替身、邮箱验证码登录、后台的登录链接、经两台服务器的模块访问目录服务。CI 的 server 流水线在宽松和基线两种限速下各跑一遍；发消息的频率改由模块计数（#84）以后，宽松模式经 `common.yaml` 里只在这种模式下保留的一行关掉模块的计数。
 
+0B 第一步：
+
+- G0 第 3 条的 C2 部分：`cargo test --workspace` 通过，`FakeMatrix` 和 `MemoryArchive` 通过各自的一致性测试，`LoopbackTransport` 和 `ManualClock` 有单元测试（CI 的 core / test）。
+- G0 第 4 条：core / devserver 连本地 Synapse 跑 Matrix 一致性测试，两个账号登录、同步、建立交叉签名，一方建加密的房间并邀请另一方，互发加密的房间消息和加密的设备间消息；房间消息从服务器取回时是 `m.room.encrypted` 且找不到明文，设备间消息在接收方同步之前在服务器上只有 `m.room.encrypted`。另有恢复会话、存储密钥和拒绝邀请三个测试。
+- G0 第 2 条的 core 部分：core 流水线的六个任务都由 `ci.yml` 触发并汇总进 `summary`。Android 两种架构的冷编译在 CI 上约 2 到 3 分钟（运行器 4 核、15 GiB 内存，NDK 27.3.13750724）。
+- G0 第 6 条的交叉编译：Android 两种架构每个 PR 都编；iOS 由 mobile-build 的 ios-core 在本分支上手动触发，真机和模拟器两个目标都编过（macOS 15.8 运行器、Xcode 16.4，冷编译分别 3 分 19 秒和 2 分 42 秒）。第一次触发时 GitHub 的 macOS 运行器容量不足，任务没排上，重新触发后通过。两边的 `usir-ffi` 还没有导出函数，链接器会丢掉用不到的代码，所以完整的链接要到第二步接上 C1 的导出函数和自检时才算验证过。
+
 ## 没有解决的问题
 
 - Docker Hub 对匿名拉取限流，开发容器和别人共用出口地址，拉新镜像时可能要等。`env.sh up` 会重试，镜像拉过一次就不用再拉。
+- SDK 锁定的 SQLCipher 4.19.0（SQLite 3.53.4）有一条安全公告 RUSTSEC-2026-0502：打开别人伪造的数据库和 `-wal` 文件时可能读到未初始化的内存。修复要 `libsqlite3-sys` 0.40，matrix-sdk 0.20.0 还没跟上，`core/deny.toml` 里暂时列为例外，复查日期 2027-01-31，跟进见 issue #6。在那之前只打开 App 自己在私有目录里建的数据库，备份的导入不直接打开备份里的数据库文件。
+- macOS 运行器偶尔因为 GitHub 的容量不足排不上（“not acquired by Runner”），mobile-build 的任务这时要重新触发。
 
 ## 正在等什么
 

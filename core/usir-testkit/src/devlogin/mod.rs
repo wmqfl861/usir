@@ -1,0 +1,226 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! The development login of the local development server
+//! (`tools/dev/env.sh up`, contract `contracts/http/dev.yaml`), for tests,
+//! the command-line client and validation spikes. Never in the app: only
+//! development servers (`*.usir.test`) load the module that serves it.
+//!
+//! Every test uses a new account with a random name, because the development
+//! server keeps its data between runs:
+//!
+//! ```no_run
+//! # async fn example() -> usir_types::Result<()> {
+//! let server = usir_testkit::devlogin::DevServer::from_env();
+//! let login = server.login().await?;
+//! // client.login_with_token(&login.login_token, &login.device_id).await?;
+//! # Ok(()) }
+//! ```
+//!
+//! [`DevServer::get_json`] reads the client API directly, for checks of what
+//! the server stores, for example that a message is only ciphertext.
+
+use std::time::Duration;
+
+use serde_json::{Value, json};
+use usir_types::{DeviceId, ErrorKind, Result, UserId, UsirError};
+
+/// The client API of the local development server.
+pub const DEFAULT_HOMESERVER: &str = "http://127.0.0.1:8008";
+
+/// Environment variable that points the tests at another development server.
+pub const HOMESERVER_ENV: &str = "USIR_DEV_HOMESERVER";
+
+const DEV_LOGIN_PATH: &str = "/_usir/client/v1/auth/dev/login";
+const ATTEMPTS: u32 = 5;
+
+/// A login token for one account, from the development login.
+#[derive(Clone, PartialEq, Eq)]
+pub struct DevLogin {
+    /// One-time token for `m.login.token`.
+    pub login_token: String,
+    /// The account.
+    pub user_id: UserId,
+    /// The device ID to log in with. The development login accepts any,
+    /// but the tests use this one, as the app does with a real login.
+    pub device_id: DeviceId,
+    /// The account was created by this login.
+    pub new_account: bool,
+}
+
+impl std::fmt::Debug for DevLogin {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DevLogin")
+            .field("login_token", &"<hidden>")
+            .field("user_id", &self.user_id)
+            .field("device_id", &self.device_id)
+            .field("new_account", &self.new_account)
+            .finish()
+    }
+}
+
+/// The development server, reached over HTTP.
+#[derive(Clone, Debug)]
+pub struct DevServer {
+    homeserver_url: String,
+    http: reqwest::Client,
+}
+
+impl DevServer {
+    /// The server named by `USIR_DEV_HOMESERVER`, or the local one.
+    pub fn from_env() -> Self {
+        Self::new(std::env::var(HOMESERVER_ENV).unwrap_or_else(|_| DEFAULT_HOMESERVER.to_owned()))
+    }
+
+    /// The server with the client API at `homeserver_url`.
+    pub fn new(homeserver_url: impl Into<String>) -> Self {
+        // reqwest uses the process-wide TLS provider; tests in one process
+        // install it again and again, so the result is ignored.
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+        Self {
+            homeserver_url: homeserver_url.into().trim_end_matches('/').to_owned(),
+            http: reqwest::Client::new(),
+        }
+    }
+
+    /// The client API, for building clients.
+    pub fn homeserver_url(&self) -> &str {
+        &self.homeserver_url
+    }
+
+    /// A login token for a new account with a random name.
+    pub async fn login(&self) -> Result<DevLogin> {
+        self.dev_login(json!({ "v": 1 })).await
+    }
+
+    /// A login token for the account `localpart`, created if needed. Only for
+    /// manual work such as the command-line client: tests use [`Self::login`].
+    pub async fn login_as(&self, localpart: &str) -> Result<DevLogin> {
+        self.dev_login(json!({ "v": 1, "localpart": localpart })).await
+    }
+
+    /// `GET` of a client API path such as `/_matrix/client/v3/sync`, with
+    /// the access token of a device; the JSON body of a successful response.
+    pub async fn get_json(&self, path_and_query: &str, access_token: &str) -> Result<Value> {
+        let url = format!("{}{path_and_query}", self.homeserver_url);
+        let response = self
+            .http
+            .get(url)
+            .bearer_auth(access_token)
+            .send()
+            .await
+            .map_err(|e| network(path_and_query, &e))?;
+        read_json(path_and_query, response).await
+    }
+
+    async fn dev_login(&self, body: Value) -> Result<DevLogin> {
+        let url = format!("{}{DEV_LOGIN_PATH}", self.homeserver_url);
+        let mut wait = Duration::from_millis(250);
+        let mut attempt = 1;
+        loop {
+            let request = self
+                .http
+                .post(&url)
+                .header(reqwest::header::CONTENT_TYPE, "application/json")
+                .body(body.to_string());
+            let outcome = match request.send().await {
+                Ok(response) => read_json(DEV_LOGIN_PATH, response).await,
+                Err(e) => Err(network(DEV_LOGIN_PATH, &e)),
+            };
+            match outcome {
+                Ok(json) => return parse_login(&json),
+                // The server is still starting, or limits a burst of logins.
+                Err(e) if e.is_retryable() && attempt < ATTEMPTS => {
+                    let delay = e.retry_after_ms.map(Duration::from_millis).unwrap_or(wait);
+                    pause(delay).await;
+                    wait *= 2;
+                    attempt += 1;
+                }
+                Err(e) => return Err(e),
+            }
+        }
+    }
+}
+
+#[allow(
+    clippy::disallowed_methods,
+    reason = "waits for a real server between retries; tests of modules use the Clock"
+)]
+async fn pause(delay: Duration) {
+    tokio::time::sleep(delay).await;
+}
+
+fn parse_login(json: &Value) -> Result<DevLogin> {
+    let field = |name: &str| {
+        json[name]
+            .as_str()
+            .map(ToOwned::to_owned)
+            .ok_or_else(|| UsirError::internal(format!("development login: the response has no {name}")))
+    };
+    Ok(DevLogin {
+        login_token: field("login_token")?,
+        user_id: UserId::new(field("user_id")?),
+        device_id: DeviceId::new(field("device_id")?),
+        new_account: json["new_account"].as_bool().unwrap_or(false),
+    })
+}
+
+async fn read_json(path: &str, response: reqwest::Response) -> Result<Value> {
+    let status = response.status().as_u16();
+    let bytes = response.bytes().await.map_err(|e| network(path, &e))?;
+    let body: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+    if (200..300).contains(&status) {
+        return Ok(body);
+    }
+    let code = body["errcode"].as_str().unwrap_or("M_UNKNOWN").to_owned();
+    let mut error = UsirError::new(
+        ErrorKind::from_http_status(status),
+        code.clone(),
+        format!("{path}: HTTP {status} {code}"),
+    );
+    if let Some(ms) = body["retry_after_ms"].as_u64() {
+        error = error.with_retry_after_ms(ms);
+    }
+    Err(error)
+}
+
+fn network(path: &str, err: &reqwest::Error) -> UsirError {
+    UsirError::network(format!(
+        "{path}: request failed (timeout: {}, connect: {})",
+        err.is_timeout(),
+        err.is_connect()
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn debug_hides_the_login_token() {
+        let login = DevLogin {
+            login_token: "secret-token".into(),
+            user_id: UserId::new("@u:hs1.usir.test"),
+            device_id: DeviceId::new("ABCDEFGHIJKLMNOP"),
+            new_account: true,
+        };
+        assert!(!format!("{login:?}").contains("secret"));
+    }
+
+    #[test]
+    fn reads_the_login_response() {
+        let login = parse_login(&json!({
+            "v": 1,
+            "login_token": "t",
+            "user_id": "@u:hs1.usir.test",
+            "device_id": "ABCDEFGHIJKLMNOP",
+            "new_account": true,
+            "takeover_required": false,
+            "expires_in_ms": 120000,
+        }))
+        .unwrap();
+        assert_eq!(login.user_id, UserId::new("@u:hs1.usir.test"));
+        assert_eq!(login.device_id, DeviceId::new("ABCDEFGHIJKLMNOP"));
+        assert!(login.new_account);
+        assert!(parse_login(&json!({ "v": 1 })).is_err());
+    }
+}

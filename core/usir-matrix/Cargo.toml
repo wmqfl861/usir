@@ -14,10 +14,20 @@ usir-types.workspace = true
 # (tools/ci/core_deps.py).
 matrix-sdk.workspace = true
 matrix-sdk-base.workspace = true
+async-trait.workspace = true
+futures.workspace = true
+serde_json.workspace = true
 
 [dev-dependencies]
+usir-testkit.workspace = true
+getrandom.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+
+[features]
+# Integration tests against the local development server
+# (tools/dev/env.sh up); off for the plain `cargo test`.
+devserver = ["usir-testkit/devlogin"]
 
 [lints]
 workspace = true

@@ -229,11 +229,14 @@ pub struct ToDeviceReport {
 /// One logged-in device on a Matrix homeserver.
 #[async_trait]
 pub trait MatrixGateway: Send + Sync {
-    /// Logs in with a login token (`m.login.token`) from the U社 login
-    /// interfaces or the development login. Creates a new device.
-    /// Cross-signing is a separate step, see
+    /// Logs in with a login token (`m.login.token`) and the device ID of
+    /// the same login result (C3 `LoginResult`), from the U社 login
+    /// interfaces or the development login. Creates that device. The
+    /// server's login check refuses a token without the device ID it chose
+    /// (`USIR_AUTH_LOGIN_NOT_ALLOWED`); only the development login accepts
+    /// any. Cross-signing is a separate step, see
     /// [`crate::CryptoGateway::bootstrap_cross_signing`].
-    async fn login_with_token(&self, token: &str) -> Result<Session>;
+    async fn login_with_token(&self, token: &str, device_id: &DeviceId) -> Result<Session>;
 
     /// Restores a session saved after an earlier login, without a request to
     /// the server.

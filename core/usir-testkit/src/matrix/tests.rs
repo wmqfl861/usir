@@ -228,16 +228,38 @@ fn sessions_and_errors() {
     let client = server.client();
     let not_logged_in = block_on(client.sync_once(Duration::ZERO)).unwrap_err();
     assert_eq!(not_logged_in.kind, ErrorKind::Unauthorized);
+    let unknown = DeviceId::new("FAKEAAAAAAAAAAAA");
     assert_eq!(
-        block_on(client.login_with_token("bogus")).unwrap_err().kind,
+        block_on(client.login_with_token("bogus", &unknown)).unwrap_err().kind,
         ErrorKind::Forbidden
     );
 
-    let (_, token) = server.login_token("dave");
-    let session = block_on(client.login_with_token(&token)).unwrap();
+    let login = server.login_token("dave");
+    let session = block_on(client.login_with_token(&login.login_token, &login.device_id)).unwrap();
+    assert_eq!(session.user_id, login.user_id);
+    assert_eq!(session.device_id, login.device_id);
     assert_eq!(
-        block_on(server.client().login_with_token(&token)).unwrap_err().kind,
+        block_on(server.client().login_with_token(&login.login_token, &login.device_id))
+            .unwrap_err()
+            .kind,
         ErrorKind::Forbidden
+    );
+
+    // Like the login check: only with the device ID the token was issued
+    // for, and the token is used up either way.
+    let other = server.login_token("dave");
+    let refused = block_on(server.client().login_with_token(&other.login_token, &login.device_id)).unwrap_err();
+    assert_eq!(refused.kind, ErrorKind::Forbidden);
+    assert_eq!(refused.code, usir_types::error_codes::USIR_AUTH_LOGIN_NOT_ALLOWED);
+    assert!(block_on(server.client().login_with_token(&other.login_token, &other.device_id)).is_err());
+    assert!(
+        other
+            .device_id
+            .as_str()
+            .bytes()
+            .all(|b| b.is_ascii_uppercase() || (b'2'..=b'7').contains(&b))
+            && other.device_id.as_str().len() == 16,
+        "device IDs look like the ones the login check hands out"
     );
 
     let restored = server.client();
@@ -270,7 +292,7 @@ fn sessions_and_errors() {
 fn new_devices_start_with_pending_invites() {
     let server = FakeMatrix::new("fake.usir.test");
     let alice = block_on(server.logged_in_client("alice"));
-    let (bob_id, _) = server.login_token("bob");
+    let bob_id = server.login_token("bob").user_id;
     let room = block_on(alice.create_room(CreateRoom {
         invite: vec![bob_id],
         is_direct: true,
