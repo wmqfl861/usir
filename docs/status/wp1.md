@@ -5,13 +5,14 @@
 
 ## 做到哪一步
 
-第一阶段的第二批：邮箱验证码。第一批（登录的骨架）在 #10 合并。
+第一阶段的第二批：邮箱验证码，在 #27 合并。第一批（登录的骨架）在 #10 合并。另修了服务账号的限速豁免（见下）。
 
 - 公共部分：C7 签名的做法（`common/signing.py`，对照 `contracts/testvectors/signing/` 全部通过）；按入口代理的头取客户端地址（`client_address_header`、`trusted_proxies`）；`server_info` 接口和各子包填自己那部分的入口；模块之间找对象的 `registry`。
 - `auth`：Argon2id 的人机验证；登录放行和 Synapse 登录检查，只有模块放行的令牌登录能得到设备；单设备接管（进展续期、完成、超时下线、后来的登录替换）；密钥身份的注册和登录；邀请码的校验和扣次数；按地址的注册限速。
 - 开发登录改走放行，返回值多了 `device_id`，原有工具不带设备 ID 照样能登录。
 - 邮箱验证码：模块自己的 SMTP 客户端（地址不进日志），中英文同在一封邮件里；邮箱只存带密钥的哈希，验证码也只存哈希；身份密钥换了就拒绝服务；开始请求对有没有账号的地址回答一样，注册规则在核对验证码时才用；按客户端地址和按邮箱的发送限额。
 - 接口约定：`LoginResult` 加 `device_id`，写定人机验证的算法和例子，`server_info.registration` 加 `login_methods`，补全密钥登录和接管的规则，新错误码 `USIR_AUTH_LOGIN_NOT_ALLOWED`。
+- 服务账号的限速豁免（WP2 在两台服务器的测试里发现）：原来用模块回调 `get_ratelimit_override_for_user` 返回每秒 0 次、突发 0 次，Synapse 1.167 把它当成“一次都不许”，服务账号一个邀请都发不出；而且这个回调只有邀请的三个限速器会问，发消息、踢人和封禁的 `rc_message` 不问。现在改为每次启动经管理接口写 Synapse 自己的按账号覆盖（`override_ratelimit`，每秒 0 条即完全不限速），所有限速器都先查它。本机监听还没起来时重试约两分钟，仍然不行就启动失败，提示检查 `admin_api_base_url`。证据：`tests/common/test_service.py`，真实 Synapse 上服务账号连发 12 个邀请（超过邀请和消息限速的突发 10 次）的 `tests/integration/test_synapse.py::test_the_service_account_is_exempt_from_rate_limits`，去掉豁免时同一测试得到 429。
 
 ## 下一步
 

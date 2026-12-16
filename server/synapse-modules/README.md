@@ -32,7 +32,7 @@ modules:
 
 客户端地址只用来按地址限速。入口代理不把客户端地址转给 Synapse（监听配置 `x_forwarded: false`，并去掉 `X-Forwarded-*`），所以 Synapse 的日志和 `user_ips` 表里只有代理的地址。代理只在 `/_usir/client/v1/auth/` 和 `/_usir/public/` 两组路径上把客户端地址写进自己的头 `client_address_header`，其他路径一律去掉这个头。模块只相信来自 `trusted_proxies` 的连接带的这个头，头的值不是一个 IP 地址时按代理的地址计。不配置 `client_address_header` 时（没有代理的开发环境），连接的地址就是客户端的地址。配置了头而没有 `trusted_proxies`、或者头名是 `X-Forwarded-For` 这类 Synapse 和代理自己会读的头时，模块拒绝启动。
 
-加载时建立公共部分，依次调用启用的子包的 `setup`。之后的启动在后台进行：主进程上执行升级脚本、建立服务账号，所有进程读取可调数值，再启动各子包（`setup` 返回的对象的 `start()`，或子包自己的 `start(ctx)`）。启动完成之前，`/_usir` 的请求先等待；启动失败时这些请求一律返回 503 `USIR_SERVICE_UNAVAILABLE`，错误写进日志。`UsirModule` 只能配置一次。
+加载时建立公共部分，依次调用启用的子包的 `setup`。之后的启动在后台进行：主进程上执行升级脚本，所有进程读取可调数值，主进程上建立服务账号并让它不受 Synapse 的限速，再启动各子包（`setup` 返回的对象的 `start()`，或子包自己的 `start(ctx)`）。启动完成之前，`/_usir` 的请求先等待；启动失败时这些请求一律返回 503 `USIR_SERVICE_UNAVAILABLE`，错误写进日志。`UsirModule` 只能配置一次。
 
 ## 公共部分（`usir_synapse/common/`）
 
@@ -50,7 +50,7 @@ modules:
 | `usage.py` | 用量检查：各入口放行前调用 `ctx.usage.check(账号, "<子包>.<动作>", …)`。默认不做限制，WP10 装上自己的实现 |
 | `rooms.py` | 房间的类别：私聊、社群的空间和三类频道，或者都不是。`dm` 和 `community` 各登记自己的判断，两者结论不一时都不算 |
 | `hooks.py` | 子包之间的钩子：注销账号前的检查、关闭社群（这两个出错会传给调用方）、社群解散、上架资料变化、账号被封停（这三个只通知，出错只记日志） |
-| `service.py` | 服务账号（服务器管理员，不受 Synapse 的限速）和本机 Synapse 管理接口的客户端：清除历史、删除和隔离文件、让设备下线、暂停和停用账号、删除房间、查询其他服务器是否可达。访问令牌存在 `usir_common_service_account`，失效时在同一台设备上换新的 |
+| `service.py` | 服务账号（服务器管理员，不受 Synapse 的限速：每次启动经管理接口写 Synapse 自己的按账号覆盖 `override_ratelimit`，每秒 0 条，所有限速器都先查它；Synapse 加载完模块才开始监听，所以连不上时重试约两分钟，仍然不行就启动失败）和本机 Synapse 管理接口的客户端：清除历史、删除和隔离文件、让设备下线、暂停和停用账号、删除房间、查询其他服务器是否可达。访问令牌存在 `usir_common_service_account`，失效时在同一台设备上换新的 |
 | `migrations.py` | 数据表的升级脚本和迁移器，规则见下一节 |
 | `tasks.py` | 定时任务只在负责后台任务的那个进程上运行，同一任务不会重叠；延时任务同名的后来者替换先前的 |
 | `context.py` | `ModuleContext`：以上各部分合在一个对象里，交给每个子包 |
@@ -152,6 +152,6 @@ auth:
 ## 测试
 
 - 单元测试（`tests/common/`、`tests/dev/` 等）用 `usir_synapse.common.testing` 里的假实现，全部同步完成，不需要网络和数据库。
-- 集成测试（`tests/integration/`）在子进程里启动真实的 Synapse 1.167.0（SQLite），加载 `UsirModule`、开发登录模块和只供测试的 `probe_module`，经 HTTP 检查访问令牌、后台会话和来源检查、按地址限速、服务账号调用管理接口、格式错误的请求体不进日志，以及回调拒绝请求时的应答与 `contracts/testvectors/errors/callback.json` 完全一致（这依赖 Synapse 没有写进文档的行为，升级 Synapse 时这个测试必须通过）。登录部分跑通密钥身份的注册、令牌登录、接管和完成接管，并确认别的设备 ID、不带设备 ID 和密码登录都被登录检查拒绝。
+- 集成测试（`tests/integration/`）在子进程里启动真实的 Synapse 1.167.0（SQLite），加载 `UsirModule`、开发登录模块和只供测试的 `probe_module`，经 HTTP 检查访问令牌、后台会话和来源检查、按地址限速、服务账号调用管理接口、服务账号连发超过 Synapse 限速的邀请、格式错误的请求体不进日志，以及回调拒绝请求时的应答与 `contracts/testvectors/errors/callback.json` 完全一致（这依赖 Synapse 没有写进文档的行为，升级 Synapse 时这个测试必须通过）。登录部分跑通密钥身份的注册、令牌登录、接管和完成接管，并确认别的设备 ID、不带设备 ID 和密码登录都被登录检查拒绝。
 - `tests/auth/` 是 `auth` 的单元测试，`tests/auth/harness.py` 搭好带 `auth` 的假服务器和登录的帮手函数（`make_server(email=True)` 配好邮箱登录，邮件进 `RecordingMailer`），`tests/auth/smtp_sink.py` 是一个只在内存里收信的 SMTP 服务器，单元测试和集成测试都用它。集成测试经它跑通邮箱验证码的注册和登录，并确认地址和验证码没有进 Synapse 的日志和数据库。
 - PostgreSQL 上的启动由开发环境的冒烟测试（`tools/dev/env.sh smoke`）覆盖。

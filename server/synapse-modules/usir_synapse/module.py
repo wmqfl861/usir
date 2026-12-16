@@ -18,8 +18,10 @@ homeserver.yaml::
             email: {smtp_host: smtp.example.org, from: "U社 <codes@example.org>"}
 
 Loading builds the shared ``ModuleContext`` and calls ``setup(ctx, section)`` of every
-enabled sub-package. Start-up then continues in the background: migrations and the
-service account (main process only), stored tunables, then each sub-package's start:
+enabled sub-package. Start-up then continues in the background: migrations (main
+process only), stored tunables, the service account and its exemption from Synapse's
+rate limits (main process only; the exemption goes through the admin API on the local
+listener, which may take a moment to come up), then each sub-package's start:
 ``start()`` of the object its ``setup`` returned, if it has one, else the sub-package's
 own ``start(ctx)``, if it has one. Until it finishes, /_usir requests wait; if it fails,
 they answer 503 and the error is logged.
@@ -36,7 +38,7 @@ from synapse.module_api import ModuleApi
 
 from usir_synapse.common.context import ModuleContext, UsirConfig, build_context, parse_config
 from usir_synapse.common.migrations import migrate, package_migrations
-from usir_synapse.common.service import HttpSender
+from usir_synapse.common.service import HttpSender, exempt_service_account
 from usir_synapse.common.state import StateStore
 
 logger = logging.getLogger(__name__)
@@ -58,7 +60,6 @@ class UsirModule:
             part = sub.setup(self.ctx, config.sections.get(name, {}))
             self._subpackages.append((name, sub, part))
         self.ctx.tunables.set_config_overrides(config.tunables)
-        self.ctx.service.register_callbacks()
         self.started = api.run_as_background_process("usir_start", self.start)
 
     @staticmethod
@@ -82,6 +83,7 @@ class UsirModule:
             await ctx.tunables.load()
             if ctx.is_main_process:
                 await ctx.service.ensure()
+                await exempt_service_account(ctx.admin, ctx.service, ctx.api.sleep)
             for name, sub, part in self._subpackages:
                 start = getattr(part, "start", None)
                 if start is not None:

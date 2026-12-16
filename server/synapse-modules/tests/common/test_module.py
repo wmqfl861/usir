@@ -141,9 +141,10 @@ def test_start_up_on_the_main_process() -> None:
     assert ctx.gate.is_open and ctx.is_main_process
     assert {"usir_common_tunables", "usir_common_service_account"} <= api.db.tables()
     assert api.users[SERVICE].admin
-    # The admin API token is issued at the first admin call, not at start-up.
-    assert api.db.query("SELECT user_id FROM usir_common_service_account") == []
-    assert len(api.ratelimit_override_callbacks) == 1
+    # Exempt from Synapse's rate limits through the admin API, with a token of its own.
+    assert api.ratelimit_overrides == {SERVICE: (0, 0)}
+    assert api.db.query("SELECT user_id FROM usir_common_service_account") == [(SERVICE,)]
+    assert api.ratelimit_override_callbacks == []
     assert sorted(api.resources) == sorted(
         [constants.HTTP_CLIENT_V1, constants.HTTP_ADMIN_V1, constants.HTTP_PUBLIC_V1]
     )
