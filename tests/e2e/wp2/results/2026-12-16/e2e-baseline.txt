@@ -1,0 +1,7 @@
+# 2026-12-16 20:37（UTC），合并主干之后，配置基线：python3 -m pytest -q -s -p no:cacheprovider .
+.......
+MEASURE restart ban: 8/30 done at the kill, all 30 1.4 s after the server answered again (43 communities on hs1.usir.test)
+.
+MEASURE restart mute_all: 8/28 done at the kill, all 28 1.4 s after the server answered again (44 communities on hs1.usir.test)
+.
+9 passed in 110.98s (0:01:50)

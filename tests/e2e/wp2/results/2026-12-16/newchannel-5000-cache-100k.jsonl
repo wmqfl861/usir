@@ -1,0 +1,12 @@
+{"name": "environment", "scenario": "newchannel", "limits": "baseline", "communities_on_hs1": 29, "started": "2026-12-16T18:56:42Z"}
+{"name": "newchannel.logins", "members": 4999, "seconds": 90.76}
+{"name": "environment", "scenario": "newchannel", "limits": "baseline", "communities_on_hs1": 29, "started": "2026-12-16T19:28:29Z"}
+{"name": "newchannel.logins", "members": 4999, "seconds": 118.02}
+{"name": "environment", "scenario": "newchannel", "limits": "baseline", "communities_on_hs1": 29, "started": "2026-12-16T19:43:20Z"}
+{"name": "newchannel.logins", "members": 34, "seconds": 0.66}
+{"name": "newchannel.space_joins", "members": 5000, "joined_before": 4977, "seconds": 369.27, "rate_limited": 0, "joins_before_the_space_join_arrived": 0, "timed_out": 0}
+{"name": "newchannel.reconciler_caught_up_with_the_joins", "members": 5000, "seconds": 0.19}
+{"name": "newchannel.everyone_in_the_new_channel", "members": 5000, "remote": 50, "room_created_s": 1.01, "local_joined_s": 845.0, "remote_invited_after_s": 10.49, "invited": 50, "status_written_s": 0.49, "progress": [[1, 1.2], [219, 21.0], [423, 40.9], [625, 60.5], [827, 80.2], [1020, 99.9], [1200, 119.5], [1364, 139.2], [1526, 158.9], [1676, 178.6], [1816, 198.3], [1955, 218.0], [2088, 237.7], [2215, 257.3], [2335, 276.9], [2459, 296.6], [2580, 316.3], [2696, 336.1], [2805, 355.7], [2913, 375.4], [3021, 395.0], [3127, 414.7], [3228, 434.3], [3331, 454.0], [3438, 473.7], [3537, 493.4], [3636, 513.0], [3735, 532.6], [3820, 552.4], [3910, 572.0], [3999, 591.7], [4079, 611.6], [4153, 631.6], [4231, 651.4], [4299, 671.5], [4373, 691.4], [4446, 711.2], [4526, 730.9], [4603, 750.7], [4682, 770.3], [4760, 790.0], [4830, 809.8], [4902, 829.7]]}
+{"name": "newchannel.rooms", "owner": "@bigowner7445628682:hs1.usir.test", "member": "@big7445628682x0:hs1.usir.test", "big": "!noaRg4dypUQO3Q4DfJpSZdmbyGJFbUI2UHd7JHl_RD0", "general": "!YgoWcX9bCwP4_s71b7Cr0dKqgfVq_nH4z_VrJLH387U"}
+{"name": "latency.big_room", "members": 4951, "send_median_ms": 499.9, "send_p90_ms": 549.8, "delivered": 20, "delivery_median_ms": 520.0, "delivery_p90_ms": 577.7}
+{"name": "latency.small_room", "members": 3, "send_median_ms": 57.1, "send_p90_ms": 71.5, "delivered": 20, "delivery_median_ms": 69.1, "delivery_p90_ms": 89.4}

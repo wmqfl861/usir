@@ -145,7 +145,9 @@ def write_config(directory: Path, port: int) -> Path:
         "enable_registration": False,
         "rc_login": {"address": loose, "account": loose},
         "rc_message": loose,
-        "rc_joins": {"local": loose, "remote": loose},
+        # Each account may join three rooms at once by itself; the joins and invites
+        # the reconciler makes must not count (rc_invites keeps Synapse's defaults).
+        "rc_joins": {"local": {"per_second": 0.01, "burst_count": 3}, "remote": loose},
         "rc_joins_per_room": loose,
         "modules": [
             {"module": "usir_synapse_dev.DevLoginModule", "config": {}},
@@ -309,6 +311,49 @@ def test_members_follow_the_space_and_a_mute_silences_them(synapse: Synapse) -> 
     wait_for(
         "the reader out of every channel",
         lambda: True if not set(channels.values()) & reader.joined_rooms() else None,
+    )
+
+
+def test_the_reconcilers_joins_and_invites_are_not_rate_limited(synapse: Synapse) -> None:
+    # By approval: the service account invites the owner into the space.
+    owner = login(synapse, "warden")
+    space_id, channels = create(owner, join_mode="approval")
+    space = owner.state(space_id)
+    assert space[("m.room.join_rules", "")]["content"]["join_rule"] == "knock"
+    assert space[("m.room.member", owner.user_id)]["content"]["membership"] == "join"
+    wait_for(
+        "the owner in every channel",
+        lambda: True if set(channels.values()) <= owner.joined_rooms() else None,
+    )
+    assert all(("m.room.encryption", "") in owner.state(r) for r in channels.values())
+
+    # Open, eight channels: a new member is joined to all eight at once.
+    host = login(synapse, "curator")
+    space_id, _ = create(host)
+    listing = host.state(space_id)[(f"{NS}.community.channels", "")]["content"]
+    extra = [
+        {"key": f"room{i}", "name": f"分组{i}", "kind": "chat", "order": 3 + i} for i in range(5)
+    ]
+    status, body = host.put_state(
+        space_id,
+        f"{NS}.community.channels",
+        "",
+        {**listing, "v": 1, "channels": [*listing["channels"], *extra]},
+    )
+    assert status == 200, body
+
+    def eight() -> dict[str, str] | None:
+        found = (status_of(host, space_id) or {}).get("channels", {})
+        return dict(found) if len(found) == 8 else None
+
+    rooms = wait_for("eight channels", eight)
+    guest = login(synapse, "guest")
+    status, body = guest.call("POST", f"/_matrix/client/v3/join/{q(space_id)}", {})
+    assert status == 200, body
+    wait_for(
+        "the guest in all eight",
+        lambda: True if set(rooms.values()) <= guest.joined_rooms() else None,
+        timeout_s=10,
     )
 
 

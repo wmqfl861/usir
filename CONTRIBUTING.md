@@ -82,6 +82,8 @@ U社首版由多条开发线程并行开发，每条线程负责一个工作包�
 
 在 CI 里起开发环境的任务（server 的 devserver、e2e-nightly），`tools/dev/env.sh up` 之前先跑 `tools/dev/ci-docker-mirror.sh`。GitHub 的运行器自带 Docker Hub 的凭据，Docker Hub 拒绝它们时所有拉取都失败（`incorrect username or password`，接着是 `toomanyrequests: too many failed login attempts`）。这个脚本让运行器的 Docker 退出 Docker Hub 的登录、匿名拉取，并先经 Google 的 Docker Hub 镜像站 `mirror.gcr.io` 拉。镜像都按摘要固定，内容一样；镜像站没有的照旧从 Docker Hub 拉。新加这样的任务也照做。
 
+服务容器（`services:`）在任何步骤之前就由运行器带着它自己的凭据拉取，上面的脚本管不到，所以直接写镜像站的地址：`mirror.gcr.io/library/<镜像>:<标签>@sha256:<摘要>`，摘要和 Docker Hub 上的一样（例如 `directory.yml` 的 PostgreSQL）。
+
 ## 跨包协作
 
 - 需要别的工作包配合时，在仓库里建 issue，打上对方工作包的标签，并直接给对方的线程发一条消息。进度页不用来传递跨包的事情。

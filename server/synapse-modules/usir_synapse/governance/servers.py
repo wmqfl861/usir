@@ -97,6 +97,9 @@ class BlockedServers:
         self._exact = frozenset(e for e in valid if not e.startswith("*."))
         self._suffixes = tuple(sorted(e[1:] for e in valid if e.startswith("*.")))
 
+    def has_entries(self) -> bool:
+        return bool(self._exact or self._suffixes)
+
     def blocks(self, server_name: str) -> bool:
         host = host_of(server_name)
         if host is None:

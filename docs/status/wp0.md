@@ -27,6 +27,8 @@ WP0 分三段：骨架（本线程）、0A 接口约定和服务器底座（本�
 - 目录服务的流水线（#11，WP10 提的）：`directory.yml` 跑 rustfmt、clippy 和连 PostgreSQL 的测试，工具链和 `core/` 一样是 1.97.0。服务器流水线不再因目录服务的改动触发。`tools/tests/test_ci_workflow.py` 检查 `pipelines.yaml` 的每条流水线都接进了 `ci.yml`，组件目录下的每个文件都会触发某条流水线。
 - 需求追踪表的初版（#21）：`docs/trace/` 按需求文档“需求”页第 268 版逐条列出 374 行，每行填了范围（首版 233、后续 35、说明 88、待确认 18）和负责的工作包，第一个是牵头方，测试一栏留给各工作包。格式和检查脚本 `tools/ci/trace_table.py` 的用法见 [docs/trace/README.md](../trace/README.md)。
 - 本地检查和生成代码的脚本（#34）：`tools/check.sh` 按改动挑出 CI 会跑的流水线，在本机跑它们的检查；`tools/gen.sh` 重新生成或检查全部生成的代码。
+- CI 拉镜像（#91）：2026-12-16 起 Docker Hub 拒绝 GitHub 运行器自带的登录，起开发环境的任务全部失败。现在这些任务先跑 `tools/dev/ci-docker-mirror.sh`，退出那个登录、匿名经 Google 的镜像站 `mirror.gcr.io` 拉取；以后新加这样的任务也照做（见 `CONTRIBUTING.md`）。
+- 开发环境的日志（#95，WP1 发现的）：入口代理只留证书管理的日志，失败请求的 `http.log.error` 带客户端地址和请求头，不再记；coturn 加了 `simple-log`，否则它会改写容器里 `/var/tmp` 下的日志文件，会话行带客户端地址。
 
 ## 下一步
 
@@ -36,6 +38,8 @@ WP0 分三段：骨架（本线程）、0A 接口约定和服务器底座（本�
 - 新的工作包开启时去掉它在 `OWNERS.yaml` 里的代管，把“代管的工作包”一节里指向它的 issue 交给它。
 - 主干的 CI 和每晚的端到端测试失败时分诊，偶发的失败建 issue 给负责的包。
 - 需求文档改了以后同步需求追踪表（`docs/trace/README.md` 的最后一节）；G1 和 G3 时用 `tools/ci/trace_table.py report --gate` 核对。
+- WP1 的一键安装脚本（#92）合并后，在 server 流水线加一项：在 GitHub 的 Ubuntu 机器上跑 `server/deploy/install.sh`，退出码 0 且自检全部通过。
+- WP10 的管理后台（ADR 0007，已占号）：`web.yml` 跑 npm ci、检查、测试、构建和依赖许可检查；开发环境构建后台、只读挂进 hs1 和 hs2，`governance.admin_ui_dir` 指过去；冒烟测试经入口代理取 `/admin/`。等 WP10 定好脚本名。
 - 第二阶段和 WP10 一起定（[ADR 0004](../adr/0004-server-blocking.md) 的“影响”）：入口代理按联邦请求 `X-Matrix` 头的 origin 拒绝被屏蔽的服务器，WP10 建议 Caddy 用 `forward_auth` 问模块一个只在内网监听的接口；开发环境再加一台不带 U社 模块的 Synapse，测互通的默认设置。
 
 0B（另一条线程）第一步：Rust 工作区和各模块的骨架，C2 的接口和四个基础假实现，最小的 Matrix 封装，核心库的流水线。第二步：C1 的入口对象、Dart 绑定和 Mock 机制，Flutter 空壳 App，三端编译，App 和安装包的流水线。
@@ -105,6 +109,7 @@ G0 的六条要等 0A 和 0B 都完成。骨架这一段的交付物都有测试
 
 ## 正在等什么
 
+- #90（在重新终结 TLS 的代理后面构建目录服务，`USIR_DEV_BUILD_CA`）等 WP10 给 `server/directory/Dockerfile` 加上读 `build_ca` 的几行，之后合并并告诉 0B 用法。0B 的开发容器就在这样的代理后面。
 - 项目方在 GitHub 上给 `main` 开启分支保护：必过检查只选 `summary`（来源是 GitHub Actions），要求经过 PR 合并，不要求审批，不允许强推和删除。开发环境的代理不允许线程修改这项设置。开启之前，各线程照样只在 `summary` 通过后合并。这一项不阻塞任何工作。
 
 ## 需要的真实凭据

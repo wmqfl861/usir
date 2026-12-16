@@ -3,8 +3,8 @@
 
 So far the block list: ``GET /blocked_servers``, ``PUT`` and ``DELETE
 /blocked_servers/{entry}``. A change takes effect at once and is written to the
-governance log with the session's actor. Error messages never repeat what the caller
-sent.
+governance log with the session's actor; a new entry also starts the sweep
+(``sweep``). Error messages never repeat what the caller sent.
 """
 
 from __future__ import annotations
@@ -62,11 +62,13 @@ class BlockedServersAdmin:
         blocked: BlockedServers,
         log: ActionLog,
         clock_ms: Callable[[], int],
+        on_blocked: Callable[[str], None] | None = None,
     ) -> None:
         self._server_name = server_name
         self._blocked = blocked
         self._log = log
         self._clock_ms = clock_ms
+        self._on_blocked = on_blocked
 
     def register(self, router: Router) -> None:
         for method, path, handler in (
@@ -94,6 +96,8 @@ class BlockedServersAdmin:
         note = note_of(call)
         server, added = await self._blocked.put(entry, note, self._clock_ms())
         await self._log.record(who, "server.block" if added else "server.note", entry, note)
+        if added and self._on_blocked is not None:
+            self._on_blocked(entry)
         return 200, {"v": 1, "server": server.body()}
 
     async def delete(self, call: Call) -> tuple[int, dict[str, Any]]:

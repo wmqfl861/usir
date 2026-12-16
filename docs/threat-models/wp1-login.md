@@ -80,6 +80,7 @@
 | T21 | 用人机验证的核对拖垮服务器 | A | 服务器核对一个答案只算一次 Argon2id（约 4 毫秒）；出题和各个接口按地址限速；题目一次性 | `test_service.py::test_challenges_are_limited_per_address`、`test_keys.py::test_key_challenges_are_limited_per_address` |
 | T22 | 控制了邮箱的人登录并接管账号 | C | 已有设备时的登录就是接管，旧设备看得到“另一台设备正在登录”和新设备 ID（应用要醒目提示，WP4）；第三阶段的登录保护口令 | `test_takeover.py::test_a_login_on_an_account_with_a_device_is_a_takeover`；见剩余风险 R1 |
 | T23 | 控制了邮箱的人注销账号 | C | 注销要二次验证，但邮箱方式只要邮箱 | 见剩余风险 R1 |
+| T24 | 被暂停的账号（封停的第一步）自己注销，好让邮箱注册一个不受暂停的新账号 | G | 注销照常进行，但 Synapse 显示账号被暂停时不删身份散列，和运营者停用的账号一样，邮箱（以后还有手机号）注册不了新账号。这个标记在 Synapse 停用之后读（停用不清除它），所以注销过程中才暂停的也算；中断后由清理任务补做时同样判断。暂停解除之后再注销，邮箱照常释放 | `test_deactivate.py::test_a_suspended_account_keeps_its_address_taken`、`test_a_suspension_during_the_deactivation_counts`、`test_a_lifted_suspension_frees_the_address`、`test_the_sweep_keeps_the_address_of_a_suspended_account` |
 
 ## 接受的剩余风险
 
@@ -102,6 +103,7 @@
 
 ## 后续工作
 
+- 暂停期间自己注销的账号，身份散列一直留着（T24）。运营者事后解除暂停（例如申诉成立）时，这些散列不会自动释放；可以由治理部分在解除暂停时通知 WP1 删掉它们，和 WP10 一起在 G1 的安全评审上定。
 - 运营者命令：让服务账号换一个新令牌，并让所有设备下线（怀疑备份泄露、或从备份恢复之后用）。
 - 在 G1 的安全评审上讨论要不要让访问令牌过期（Synapse 的可刷新令牌，要 WP3 的核心库支持刷新），以缩小 R6。
-- 一键安装生成的配置里，发信只允许 STARTTLS 或 TLS（`smtp_security: none` 只给开发环境的 Mailpit 用）。
+- 一键安装生成的配置里，发信只允许 STARTTLS 或 TLS（`smtp_security: none` 只给开发环境的 Mailpit 用）。已做：`server/deploy/install.sh` 的 `--smtp-security` 只接受 `starttls` 和 `tls`。

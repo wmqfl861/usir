@@ -1,0 +1,83 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Ingress proxy of an installed U社 server. compose.yaml sets USIR_DOMAIN (the
+# server name) and USIR_TLS: "acme" gets a certificate from Let's Encrypt
+# (ports 80 and 443 must be reachable and the domain must point here), and
+# "internal" uses Caddy's own CA, for tests only (other servers and the apps do
+# not trust it). Caddy runs in the host's network, so {remote_host} is the real
+# client address, for IPv6 clients too.
+#
+# The rules are those of the dev environment (server/deploy/dev/ingress/), which
+# its smoke test checks header by header:
+# - /_synapse/admin is never forwarded. Synapse's admin API is only for the
+#   module and the command line on the server itself.
+# - The client address is passed only on /_usir/client/v1/auth/ and
+#   /_usir/public/, in X-Usir-Client-Address, which overwrites whatever the
+#   client sent. Every other request reaches Synapse with no client address.
+# - No access log, and no other log line that carries a request: only the
+#   certificate management of Caddy (loggers under "tls") reaches the log, at
+#   ERROR. A failed request would otherwise be logged with the client address.
+{
+	admin off
+	skip_install_trust
+	servers {
+		# No HTTP/3: UDP 443 stays free, and clients are not told to try it.
+		protocols h1 h2
+	}
+	log {
+		level ERROR
+		include tls
+	}
+}
+
+# Let's Encrypt only, not Caddy's default fallback to a second CA.
+(tls_acme) {
+	tls {
+		issuer acme
+	}
+}
+
+(tls_internal) {
+	tls internal
+}
+
+# Caddy adds X-Forwarded-For, -Proto and -Host by default; clients may send
+# Forwarded or X-Real-IP themselves. None of them reaches Synapse.
+(no_forwarding_headers) {
+	header_up -X-Forwarded-For
+	header_up -X-Forwarded-Proto
+	header_up -X-Forwarded-Host
+	header_up -Forwarded
+	header_up -X-Real-IP
+}
+
+# Health check of the container, on the loopback interface only.
+http://127.0.0.1:2080 {
+	bind 127.0.0.1
+	respond /health 200
+}
+
+{$USIR_DOMAIN} {
+	import tls_{$USIR_TLS}
+
+	@admin path /_synapse/admin /_synapse/admin/*
+	handle @admin {
+		header Content-Type application/json
+		respond `{"errcode":"M_UNRECOGNIZED","error":"Unrecognized request"}` 404
+	}
+
+	@client_address path /_usir/client/v1/auth/* /_usir/public/*
+	handle @client_address {
+		reverse_proxy 127.0.0.1:8008 {
+			header_up X-Usir-Client-Address {remote_host}
+			import no_forwarding_headers
+		}
+	}
+
+	handle {
+		reverse_proxy 127.0.0.1:8008 {
+			header_up -X-Usir-Client-Address
+			import no_forwarding_headers
+		}
+	}
+}
