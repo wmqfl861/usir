@@ -36,6 +36,7 @@ jobs:
     outputs:
       contracts: ${{ steps.changes.outputs.contracts }}
       server: ${{ steps.changes.outputs.server }}
+      directory: ${{ steps.changes.outputs.directory }}
       core: ${{ steps.changes.outputs.core }}
       app: ${{ steps.changes.outputs.app }}
       web: ${{ steps.changes.outputs.web }}
@@ -123,6 +124,11 @@ jobs:
     if: needs.plan.outputs.server == 'true'
     uses: ./.github/workflows/server.yml
 
+  directory:
+    needs: plan
+    if: needs.plan.outputs.directory == 'true'
+    uses: ./.github/workflows/directory.yml
+
   core:
     needs: plan
     if: needs.plan.outputs.core == 'true'
@@ -146,7 +152,7 @@ jobs:
   summary:
     name: summary
     if: always()
-    needs: [plan, policy, contracts, server, core, app, web, tools]
+    needs: [plan, policy, contracts, server, directory, core, app, web, tools]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
