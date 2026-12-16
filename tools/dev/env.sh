@@ -19,6 +19,9 @@
 # USIR_DEV_LIMITS=baseline tools/dev/env.sh up runs the rate limits of the
 # configuration baseline instead of the loose ones for tests.
 #
+# Behind a proxy that re-terminates TLS, USIR_DEV_BUILD_CA=<the proxy's CA
+# bundle> lets the directory image download its crates (compose.build-ca.yaml).
+#
 # In the cloud development container the Docker daemon is installed but not
 # running; `up` starts it when run as root. See README.md for the details.
 
@@ -27,11 +30,16 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 DEV_DIR="$ROOT/server/deploy/dev"
 COMPOSE_FILE="$DEV_DIR/compose.yaml"
+BUILD_CA_FILE="$DEV_DIR/compose.build-ca.yaml"
 LOCAL_DIR="$DEV_DIR/.local"
 DOCKERD_LOG="${DOCKERD_LOG:-/tmp/usir-dockerd.log}"
 
 compose() {
-  docker compose -f "$COMPOSE_FILE" "$@"
+  if [ -n "${USIR_DEV_BUILD_CA:-}" ]; then
+    docker compose -f "$COMPOSE_FILE" -f "$BUILD_CA_FILE" "$@"
+  else
+    docker compose -f "$COMPOSE_FILE" "$@"
+  fi
 }
 
 ensure_docker() {
@@ -126,6 +134,13 @@ check_limits() {
   esac
 }
 
+check_build_ca() {
+  if [ -n "${USIR_DEV_BUILD_CA:-}" ] && [ ! -r "$USIR_DEV_BUILD_CA" ]; then
+    echo "error: USIR_DEV_BUILD_CA is not a readable file: '$USIR_DEV_BUILD_CA'" >&2
+    exit 2
+  fi
+}
+
 # The shared secret of the two coturn instances and of the relay sub-package of
 # both homeservers (the Synapse containers copy it, see compose.yaml). It is a
 # development value, but still never committed. coturn runs as an unprivileged
@@ -188,6 +203,7 @@ shift || true
 case "$cmd" in
   up)
     check_limits
+    check_build_ca
     ensure_docker
     ensure_turn_secret
     ensure_module_keys
@@ -195,7 +211,11 @@ case "$cmd" in
       pull_images
     fi
     # The directory, from the working tree; unchanged sources come from the cache.
-    compose build
+    if ! compose build; then
+      echo "error: building the directory image failed. Behind a proxy that re-terminates" >&2
+      echo "TLS, set USIR_DEV_BUILD_CA to its CA bundle (server/deploy/dev/README.md)." >&2
+      exit 1
+    fi
     compose up -d --wait --pull never "$@"
     export_ca
     cat <<EOF

@@ -11,6 +11,7 @@ tools/dev/env.sh down    # 停止，保留数据
 tools/dev/env.sh reset   # 停止并删除全部数据、CA、TURN 密钥和模块的密钥
 tools/dev/env.sh admin hs1 link --name 我   # 后台的一次性登录链接，见下文
 USIR_DEV_LIMITS=baseline tools/dev/env.sh up   # 用配置基线的限速，见下文
+USIR_DEV_BUILD_CA=<代理的 CA 证书包> tools/dev/env.sh up   # 在重新终结 TLS 的代理后面构建，见“目录服务”
 ```
 
 ## 服务和端口
@@ -98,6 +99,8 @@ U社 模块的中继子包按 `common.yaml` 的 `relay` 一节签发临时凭据
 - 数据在 `directory-db`，库和用户都叫 `directory`。表由目录服务启动时自己建。
 - 拉取上架资料时直接连 `hs1:8008`、`hs2:8008`（`static_hosts`，并且允许内网地址，这两项只能在开发和测试里打开），不经入口代理，因为镜像只信任公共的 CA。
 - 以无特权用户运行，文件系统只读；镜像里没有 shell，健康检查是 `usir-directory --health`。
+
+构建要从 crates.io 下载依赖（缓存里没有的时候，比如新的机器或开发容器）。在会重新终结 TLS 的代理后面（公司网络，或者云端开发容器的代理），cargo 不认代理的证书，构建失败，报 `SSL peer certificate ... self-signed certificate in certificate chain`，`env.sh up` 会提示下面的做法：把代理的 CA 证书包交给它，`USIR_DEV_BUILD_CA=<证书包> tools/dev/env.sh up`。这时 `env.sh` 加载 `compose.build-ca.yaml`：构建走本机网络，连得上监听在 `127.0.0.1` 上的代理，带上当前 shell 的 `HTTPS_PROXY` 和 `NO_PROXY`；证书包作为构建密钥 `build_ca` 交给 cargo（`server/directory/Dockerfile`），不进镜像。建成以后，源码不变时直接用缓存，不设这个变量也行。
 
 两台服务器的 `UsirModule` 配置了 `directory.url: http://directory:8090`：`server_info.directory` 是 true，`/_usir/public/v1/version` 带 `listing`，App 的 `GET /_usir/client/v1/directory/categories` 和 `POST /_usir/client/v1/directory/search` 由模块转发给目录。冒烟测试检查这些；完整的上架、收录和搜索由 WP10 的端到端测试覆盖。
 
