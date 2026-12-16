@@ -96,6 +96,8 @@
 
 另用一份手写的到达时间（6 个请求、4 条按时、1 条迟到、1 条没到，外加 2 条对不上请求的）核对统计：结果是 4/6，2 条单独列出，迟到的那条标成“可能是上一轮迟到的短信”，判定不通过，退出码 1。
 
+门槛只按服务器发出了的验证码算：服务器拒绝的请求（例如本机地址的限额用完）不算没到达的短信，单独列出。对着替身的自测要求更严，加 `--strict`：有请求被拒、有一条没在 60 秒内到达、有到达对不上请求，都退出 1，原因写在最后一行和 `--json` 的 `strict_problems` 里。这是 WP0 把脚本接进每晚的流水线时发现的：本机地址的限额用完后 5 个请求里 2 个被拒，没有 `--strict` 时仍判通过、退出 0。用手写的结果核对过：全部按时到达时退出 0；1 个请求被拒、其余按时时，门槛判通过、严格模式退出 1；1 条迟到加 1 条对不上请求时两条原因都列出。
+
 这些只说明脚本和服务器的链路是通的，替身收到就算到达，不代表真实的到达率。
 
 ### 单元测试和集成测试
@@ -126,14 +128,14 @@ usir-admin config set auth.code_sends_per_address_per_hour=10 \
     auth.sms_country_per_hour=60 auth.sms_daily_budget=200
 ```
 
-开发环境里的自测，要等开发环境的 Synapse 配上 `auth.sms`（指向替身），到时这样跑：
+开发环境的两台 Synapse 已经配上 `auth.sms`，发到替身（WP0 的 #131），每晚的流水线用随机生成的号码跑一遍。自己跑：
 
 ```sh
 python3 tests/e2e/wp1/sms_delivery.py send --server http://127.0.0.1:8008 \
     --numbers numbers.csv --rounds 2 --gap 61 --out run.jsonl \
     --pow-helper http://127.0.0.1:8090/_fake/pow
 python3 tests/e2e/wp1/sms_delivery.py report --sent run.jsonl \
-    --numbers numbers.csv --fake http://127.0.0.1:8090
+    --numbers numbers.csv --fake http://127.0.0.1:8090 --strict
 ```
 
 ## 留到 G1 之后补的部分

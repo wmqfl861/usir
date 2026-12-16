@@ -204,6 +204,46 @@ paths:
   - pattern: core/usir-types/src/error_codes.rs
     owner: shared
     note: 由 tools/gen_constants.py 从 contracts/errors/ 生成，改错误码的工作包一并重新生成
+  # Shared root files of the workspace: every work package adds its own
+  # dependencies (and license exceptions), like Cargo.lock.
+  - pattern: core/Cargo.toml
+    owner: shared
+    note: 各工作包只加自己的依赖；成员、静态检查和编译配置的改动先问 WP3
+  - pattern: core/deny.toml
+    owner: shared
+    note: 各工作包只加自己的许可证例外并写明理由；其余改动先问 WP3
+  # Kept by wp0 while 0B step 2 still changes them.
+  - pattern: core/usir-ffi/
+    owner: wp0
+    note: 0B 完成后移交 WP3
+  - pattern: core/rust-toolchain.toml
+    owner: wp0
+    note: 0B 完成后移交 WP3
+  # C2 interfaces in usir-types, one file each, belong to the definer; the
+  # rest of usir-types is WP3's.
+  - pattern: core/usir-types/src/transport.rs
+    owner: wp5
+  - pattern: core/usir-types/src/signaling.rs
+    owner: wp5
+  - pattern: core/usir-types/src/identity.rs
+    owner: wp4
+  # Fakes in usir-testkit, one directory per interface, belong to the work
+  # package of the real implementation.
+  - pattern: core/usir-testkit/src/matrix/
+    owner: wp3
+  - pattern: core/usir-testkit/src/archive/
+    owner: wp3
+  - pattern: core/usir-testkit/src/clock/
+    owner: wp3
+  - pattern: core/usir-testkit/src/platform/
+    owner: wp3
+  - pattern: core/usir-testkit/src/transport/
+    owner: wp5
+  - pattern: core/usir-testkit/src/signaling/
+    owner: wp5
+  - pattern: core/usir-testkit/src/identity/
+    owner: wp4
+    note: WP4 交付假实现时只改这个目录，lib.rs 已经声明好
 
   # ---- App (app/, Flutter) --------------------------------------------------
   # The feature directories under app/lib/features/ are split between WP7 and

@@ -48,6 +48,30 @@ jobs:
         env:
           PYTHONPATH: server/synapse-modules
         run: python tests/e2e/wp1/login_architecture.py --database
+      # WP1: SMS codes through hs1's module to the stand-in (the script of
+      # verification 13), two rounds a minute apart to three numbers made up for
+      # this run; about 70 s. The report passes on the codes the server accepted,
+      # so jq also requires all six accepted and at the stand-in within 60 s. Six
+      # of the ten SMS hs1 sends an hour for one client address, the smoke test
+      # one more. The script prints labels, never the numbers.
+      - name: SMS codes (WP1)
+        if: ${{ !cancelled() && steps.up.outcome == 'success' }}
+        run: |
+          numbers=$RUNNER_TEMP/sms-numbers.csv sent=$RUNNER_TEMP/sms-sent.jsonl
+          python - "$numbers" <<'EOF'
+          import secrets, sys
+          prefixes = {"t01-移动-测试": "138", "t02-联通-测试": "186", "t03-电信-测试": "189"}
+          with open(sys.argv[1], "w", encoding="utf-8") as out:
+              for label, prefix in prefixes.items():
+                  out.write(f"{label},+86{prefix}{secrets.randbelow(10**8):08d}\n")
+          EOF
+          python tests/e2e/wp1/sms_delivery.py send --server http://127.0.0.1:8008 \
+            --numbers "$numbers" --rounds 2 --gap 61 --out "$sent" \
+            --pow-helper http://127.0.0.1:8090/_fake/pow
+          python tests/e2e/wp1/sms_delivery.py report --sent "$sent" \
+            --numbers "$numbers" --fake http://127.0.0.1:8090 --json "$RUNNER_TEMP/sms.json"
+          jq -e '.refused == {} and .unmatched == 0 and .total.sent == 6 and
+            .total.within_60s == 6' "$RUNNER_TEMP/sms.json"
       # Suites that measure the configuration baseline come last: the same
       # environment restarts the homeservers with the baseline's rate limits.
       - name: restart the homeservers with the baseline rate limits

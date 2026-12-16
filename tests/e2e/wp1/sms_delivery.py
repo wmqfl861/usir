@@ -57,7 +57,12 @@ Usage::
         --numbers numbers.csv --rounds 2 --gap 61 --out run.jsonl \\
         --pow-helper http://127.0.0.1:8090/_fake/pow
     python3 tests/e2e/wp1/sms_delivery.py report --sent run.jsonl \\
-        --numbers numbers.csv --fake http://127.0.0.1:8090
+        --numbers numbers.csv --fake http://127.0.0.1:8090 --strict
+
+The pass mark counts only the codes the server sent: a request it refused, a limit used
+up for one, is no SMS that failed to arrive, and the report lists it apart. A self-test
+against the stand-in wants more, and ``--strict`` exits 1 unless every request was
+accepted, every code arrived within 60 s and every arrival belongs to a request.
 """
 
 from __future__ import annotations
@@ -452,6 +457,9 @@ def report(args: argparse.Namespace) -> int:
         print(f"可能是上一轮迟到的短信（上一轮没有到达）：{names}。轮与轮的间隔要更长")
     verdict = "通过" if passed else "未通过"
     print(f"门槛：60 秒内到达不低于 {PASS_SHARE:.0%}。结果：{verdict}")
+    problems = strict_problems(refused, unmatched, summaries["total"])
+    if args.strict and problems:
+        print("严格模式不通过：" + "；".join(problems))
     if args.json:
         result = {
             **summaries,
@@ -460,9 +468,32 @@ def report(args: argparse.Namespace) -> int:
             "possibly_late": len(doubtful),
             "pass_share": PASS_SHARE,
             "passed": passed,
+            "strict_problems": problems,
         }
         args.json.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", "utf-8")
+    if args.strict and problems:
+        return 1
     return 0 if passed else 1
+
+
+def strict_problems(
+    refused: list[dict[str, Any]], unmatched: list[tuple[str, int]], total: dict[str, Any]
+) -> list[str]:
+    """Why a self-test against the stand-in fails, where every code must arrive at once.
+
+    The pass mark counts only the codes the server sent: a request it refused (a limit
+    used up, for one) is no SMS that failed to arrive. A self-test wants every request
+    accepted and every code there within 60 s.
+    """
+    problems = []
+    if refused:
+        problems.append(f"服务器拒绝了 {len(refused)} 个请求")
+    late = total["sent"] - total["within_60s"]
+    if late:
+        problems.append(f"{late} 条没有在 60 秒内到达")
+    if unmatched:
+        problems.append(f"{len(unmatched)} 条到达对不上请求")
+    return problems
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -482,6 +513,12 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--fake", help="base URL of the SMS stand-in")
     r.add_argument("--numbers", type=Path, help="CSV label,number (with --fake)")
     r.add_argument("--json", type=Path, help="also write the tables as JSON")
+    r.add_argument(
+        "--strict",
+        action="store_true",
+        help="exit 1 unless every request was accepted, every code arrived within 60 s"
+        " and every arrival belongs to a request (self-tests against the stand-in)",
+    )
     args = parser.parse_args(argv)
     return send(args) if args.command == "send" else report(args)
 

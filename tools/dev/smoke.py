@@ -8,8 +8,8 @@ ingress checks need. Against the running environment it checks:
 1. both homeservers: the development login issues login tokens and
    ``m.login.token`` turns them into access tokens; bad input gets a ``USIR_``
    code; ``usir_synapse.UsirModule`` started (its router answers for ``/_usir``
-   and its service account exists) and offers email login; password login and
-   registration are off;
+   and its service account exists) and offers email and phone login; password
+   login and registration are off;
 2. the configuration baseline as a client sees it: no room directory and no
    publishing to it, no user search, the 100 MB upload limit, and the U社
    markers in the state that comes with an invite;
@@ -28,9 +28,10 @@ ingress checks need. Against the running environment it checks:
    data from a relay on one server to a relay on the other and back;
 8. the stand-ins: mail through Mailpit, SMS with failures on request, ID tokens
    of both providers (signature checked against the JWKS) and the web flow;
-9. email login on hs1, on PostgreSQL: a challenge solved by the fakes' helper,
-   the code from Mailpit, a wrong code refused, then a new account that logs in
-   with ``m.login.token`` and the device ID the module chose;
+9. email and phone login on hs1, on PostgreSQL: a challenge solved by the
+   fakes' helper, the code from Mailpit or the SMS stand-in, a wrong code refused,
+   then a new account that logs in with ``m.login.token`` and the device ID the
+   module chose;
 10. the back end on hs1: a login link from its command line (``env.sh admin``),
    refused from another origin, exchanged once for a session cookie with the
    contract's attributes, the session's actor, and logging out; then its pages
@@ -285,11 +286,12 @@ def check_homeserver(base_url: str, names: tuple[str, str], suffix: str) -> tupl
     profile = alice.request("GET", f"/_matrix/client/v3/profile/{service}")
     check(profile.get("displayname") == "U社", f"the service account is missing: {profile}")
     registration = anon.request("GET", SERVER_INFO).get("registration", {})
-    check(
-        "email" in registration.get("login_methods", []) and "email" in registration["methods"],
-        f"email login is not offered (identity key and auth.email): {registration}",
-    )
-    print(f"ok   {server_name}: USIR_ errors, usir_synapse router, service account, email login")
+    for method, config in (("email", "auth.email"), ("phone", "auth.sms")):
+        check(
+            method in registration.get("login_methods", []) and method in registration["methods"],
+            f"{method} login is not offered (identity key and {config}): {registration}",
+        )
+    print(f"ok   {server_name}: USIR_ errors, usir_synapse router, service account, email, SMS")
 
     flows = {f["type"] for f in anon.request("GET", "/_matrix/client/v3/login")["flows"]}
     check("m.login.password" not in flows, f"password login must be off, flows: {sorted(flows)}")
@@ -729,7 +731,7 @@ def check_oidc(suffix: str) -> None:
     print("ok   third-party login fakes: discovery, JWKS, signed ID tokens, web flow")
 
 
-# ---- 9. Email login on hs1 ----------------------------------------------------------
+# ---- 9. Email and SMS login on hs1 --------------------------------------------------
 
 
 def solve_challenge(base_url: str, method: str) -> dict[str, str]:
@@ -758,29 +760,44 @@ def mail_code(address: str) -> str:
     return codes.pop()
 
 
-def check_email_login(suffix: str) -> None:
-    address = f"smoke-{suffix}@usir.test"
+def sms_code(number: str) -> str:
+    """The code in the one SMS to the number at the stand-in (kept there until a restart)."""
+
+    def arrived() -> list[dict[str, Any]]:
+        return http_json("GET", f"{FAKES}/_fake/sms?to={quote(number)}")[1]["messages"]
+
+    messages = poll(arrived, 10, "the SMS with the code")
+    check(len(messages) == 1, f"expected one SMS with a code, got {len(messages)}")
+    # Digits next to Chinese text have no word boundary, so no \b here.
+    codes = set(re.findall(r"(?<![0-9])[0-9]{6}(?![0-9])", messages[0]["text"]))
+    check(len(codes) == 1, f"the SMS carries {len(codes)} different 6-digit codes, not one")
+    return codes.pop()
+
+
+def check_code_login(method: str, address: str, code_for: Callable[[str], str]) -> None:
+    """A new account on hs1 with a code sent to the address: email or phone."""
     anon = Client(HS1)
     status, started = http_json(
         "POST",
-        f"{HS1}{AUTH}/email/start",
-        {"v": 1, "address": address, "challenge": solve_challenge(HS1, "email")},
+        f"{HS1}{AUTH}/{method}/start",
+        {"v": 1, "address": address, "challenge": solve_challenge(HS1, method)},
         expect=None,
     )
     if status == 429:
-        # In memory, so a restart of hs1 resets them.
+        # In memory, so a restart of hs1 resets them; the SMS budget of the day is
+        # in the database (server/deploy/dev/README.md).
         raise SmokeError(
-            "hs1 sends 10 codes per client address, then 10 an hour: restart it with "
-            f"`docker compose -p usir-dev restart hs1` and run the smoke test again ({started})"
+            f"hs1 sends 10 codes by {method} per client address, then 10 an hour: restart it "
+            f"with `docker compose -p usir-dev restart hs1` and run the smoke test again ({started})"
         )
-    check(status == 200, f"email/start: expected 200, got {status}: {started}")
-    code = mail_code(address)
+    check(status == 200, f"{method}/start: expected 200, got {status}: {started}")
+    code = code_for(address)
 
     session_id = started["session_id"]
     wrong = f"{(int(code) + 1) % 1_000_000:06d}"
     refused = anon.request(
         "POST",
-        f"{AUTH}/email/verify",
+        f"{AUTH}/{method}/verify",
         {"v": 1, "session_id": session_id, "code": wrong},
         expect=400,
     )
@@ -789,13 +806,13 @@ def check_email_login(suffix: str) -> None:
         f"a wrong code should leave 4 of 5 attempts: {refused}",
     )
     body = {"v": 1, "session_id": session_id, "code": code}
-    status, issued = http_json("POST", f"{HS1}{AUTH}/email/verify", body, expect=None)
+    status, issued = http_json("POST", f"{HS1}{AUTH}/{method}/verify", body, expect=None)
     if status == 429:
         raise SmokeError(
             "hs1 refused to register another account from this client address: restart it with "
             f"`docker compose -p usir-dev restart hs1` and run the smoke test again ({issued})"
         )
-    check(status == 200, f"email/verify: expected 200, got {status}: {issued}")
+    check(status == 200, f"{method}/verify: expected 200, got {status}: {issued}")
     flags = {key: issued.get(key) for key in ("new_account", "takeover_required")}
     check(flags == {"new_account": True, "takeover_required": False}, f"not a new account: {flags}")
     session = anon.request(
@@ -809,7 +826,19 @@ def check_email_login(suffix: str) -> None:
     anon.token = session["access_token"]
     whoami = anon.request("GET", "/_matrix/client/v3/account/whoami")
     check(whoami.get("user_id") == issued["user_id"], f"whoami mismatch: {whoami}")
+
+
+def check_email_login(suffix: str) -> None:
+    check_code_login("email", f"smoke-{suffix}@usir.test", mail_code)
     print("ok   hs1.usir.test: email code via Mailpit, wrong code refused, new account logged in")
+
+
+def check_phone_login() -> None:
+    # A mainland mobile number, new each run (the module sends one SMS a minute to
+    # a number); the SMS goes only to the stand-in.
+    number = "+86138" + "".join(secrets.choice("0123456789") for _ in range(8))
+    check_code_login("phone", number, sms_code)
+    print("ok   hs1.usir.test: SMS code via the fakes, wrong code refused, new account logged in")
 
 
 # ---- 10. The back end on hs1 --------------------------------------------------------
@@ -995,6 +1024,7 @@ def run(local_dir: Path, wait_s: float) -> None:
     check_sms()
     check_oidc(suffix)
     check_email_login(suffix)
+    check_phone_login()
     check_admin_session()
     check_admin_pages(tls)
     check_directory({"hs1.usir.test": alice, "hs2.usir.test": carol}, suffix)

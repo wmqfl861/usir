@@ -1,0 +1,100 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Rust workspace of the U社 core library. Every crate is called usir-* and is
+# picked up by the members glob, so a new crate needs no change here.
+#
+# Shared file (OWNERS.yaml): every work package may add its own dependencies
+# below. Changes to members, lints and profiles are agreed with WP3 first.
+#
+# The validation spikes under spikes/ are not part of this workspace; each one
+# is its own workspace with its own lock file (see spikes/README.md).
+
+[workspace]
+resolver = "3"
+members = ["usir-*"]
+exclude = ["spikes"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.97"
+license = "AGPL-3.0-only"
+publish = false
+
+[workspace.dependencies]
+# Crates of this workspace.
+usir-types = { path = "usir-types" }
+usir-matrix = { path = "usir-matrix" }
+usir-store = { path = "usir-store" }
+usir-security = { path = "usir-security" }
+usir-p2p = { path = "usir-p2p" }
+usir-dm = { path = "usir-dm" }
+usir-community = { path = "usir-community" }
+usir-core = { path = "usir-core" }
+usir-notify = { path = "usir-notify" }
+usir-testkit = { path = "usir-testkit" }
+
+# Matrix. Only usir-matrix may depend on these (tools/ci/core_deps.py).
+matrix-sdk = { version = "=0.20.0", default-features = false, features = [
+    "e2e-encryption",
+    "automatic-room-key-forwarding",
+    "sqlite",
+    "experimental-send-custom-to-device",
+    "rustls-aws-lc-rs",
+] }
+matrix-sdk-base = { version = "=0.20.0", default-features = false, features = ["e2e-encryption"] }
+
+# SQLCipher. The same rusqlite as matrix-sdk-sqlite, so there is exactly one
+# libsqlite3-sys (links = "sqlite3"). Android adds the vendored OpenSSL feature
+# in usir-ffi; see docs/adr/0002.
+rusqlite = { version = "0.41.1", features = ["bundled-sqlcipher"] }
+
+# WebRTC, pinned exactly. The default features would pull in ring, which wins
+# over aws-lc-rs whenever it is enabled.
+webrtc = { version = "=0.21.4", default-features = false, features = ["runtime-tokio", "crypto-aws-lc-rs"] }
+
+# TLS: aws-lc-rs everywhere, installed as the process default provider.
+rustls = { version = "0.23.49", default-features = false, features = ["aws-lc-rs", "std", "tls12"] }
+reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls-no-provider"] }
+
+# Async and utilities.
+async-trait = "0.1.92"
+futures = "0.3.34"
+futures-core = "0.3.34"
+tokio = { version = "1.54.2", default-features = false }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+thiserror = "2.0.21"
+tracing = "0.1.45"
+uuid = "1.29.3"
+zeroize = { version = "1.9.2", features = ["derive"] }
+getrandom = "0.4.4"
+url = "2.5.9"
+
+# Tests only.
+tempfile = "3.27.0"
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+rust_2018_idioms = { level = "warn", priority = -1 }
+# flutter_rust_bridge's code generator compiles the bindings with cfg(frb_expand).
+# Members cannot add their own entries once they use the workspace lints.
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(frb_expand)"] }
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+dbg_macro = "warn"
+todo = "warn"
+disallowed_methods = "deny"
+
+[profile.dev]
+# Keeps the debug build of matrix-sdk and webrtc small enough for CI runners.
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = "debuginfo"
