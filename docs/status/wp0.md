@@ -30,7 +30,6 @@ WP0 分三段：骨架（本线程）、0A 接口约定和服务器底座（本�
 0A（本线程）：
 
 1. 需求追踪表的初版：按需求文档逐条列出，填上负责的工作包。
-2. WP1 的 `trusted_proxies` 合并后，在开发环境的配置里填上两个入口代理的地址。
 
 0A 完成后本线程担任集成值守。
 
@@ -50,8 +49,8 @@ WP0 分三段：骨架（本线程）、0A 接口约定和服务器底座（本�
 - `server/` 除 `server/deploy/dev/` 外归 WP1，包括 `common` 和 `usir_synapse_dev`。别的工作包要改 `common` 时提给 WP1。
 - `usir_synapse_dev` 归 WP1。WP1 的 `auth` 用登录检查回调拒绝一切不是由它放行的登录，两者同时加载时，开发登录要在 `auth` 的放行记录里登记，否则会被拒绝。
 - Synapse 模块的网页资源会挂到每一个 HTTP 监听端口上，包括联邦端口；哪些路径对外暴露由入口代理决定。
-- 经 Synapse 回调拒绝请求时，客户端收到的 `errcode` 就是 `USIR_` 码，这依赖 Synapse 没有写进文档的行为。`tests/integration/` 按 `contracts/testvectors/errors/callback.json` 核对它，升级 Synapse 时这个测试必须通过。
-- 配置基线的初版在 `server/deploy/dev/synapse/baseline.yaml`，数值归 WP1。入口代理的做法（只在 `/auth/` 和 `/_usir/public/` 上带 `X-Usir-Client-Address`，删掉所有转发头，不转发 `/_synapse/admin`）在 `server/deploy/dev/ingress/Caddyfile`，冒烟测试经回显的上游逐条检查，生产的代理配置可以照着写。
+- 经 Synapse 回调拒绝请求时，客户端收到的 `errcode` 就是 `USIR_` 码，这依赖 Synapse 没有写进文档的行为。`tests/integration/` 按 `contracts/testvectors/errors/callback.json` 核对它，升级 Synapse 时这个测试必须通过。WP1 的集成测试另外核对过，1.167.0 的 `check_login_for_spam` 返回（错误码，字段）的元组同样生效。
+- 配置基线的初版在 `server/deploy/dev/synapse/baseline.yaml`，这个文件已登记给 WP1。开发环境的 `UsirModule` 配置填了 `client_address_header` 和两个入口代理的 `trusted_proxies`（#10 之后）。入口代理的做法（只在 `/auth/` 和 `/_usir/public/` 上带 `X-Usir-Client-Address`，删掉所有转发头，不转发 `/_synapse/admin`）在 `server/deploy/dev/ingress/Caddyfile`，冒烟测试经回显的上游逐条检查，生产的代理配置可以照着写。
 - 替身的接口见 `server/deploy/dev/README.md`。TURN 的共享密钥在 `server/deploy/dev/.local/turn_secret`，中继子包签发凭据时用它。
 
 ## 给 WP3 和 WP9 的交接说明（开启时）
