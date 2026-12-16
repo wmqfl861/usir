@@ -55,7 +55,7 @@ WP0 分三段：骨架（本线程）、0A 接口约定和服务器底座（本�
 - Synapse 模块的网页资源会挂到每一个 HTTP 监听端口上，包括联邦端口；哪些路径对外暴露由入口代理决定。
 - 经 Synapse 回调拒绝请求时，客户端收到的 `errcode` 就是 `USIR_` 码，这依赖 Synapse 没有写进文档的行为。`tests/integration/` 按 `contracts/testvectors/errors/callback.json` 核对它，升级 Synapse 时这个测试必须通过。WP1 的集成测试另外核对过，1.167.0 的 `check_login_for_spam` 返回（错误码，字段）的元组同样生效。
 - 配置基线的初版在 `server/deploy/dev/synapse/baseline.yaml`，这个文件已登记给 WP1。开发环境的 `UsirModule` 配置填了 `client_address_header` 和两个入口代理的 `trusted_proxies`（#10 之后）。入口代理的做法（只在 `/auth/` 和 `/_usir/public/` 上带 `X-Usir-Client-Address`，删掉所有转发头，不转发 `/_synapse/admin`）在 `server/deploy/dev/ingress/Caddyfile`，冒烟测试经回显的上游逐条检查，生产的代理配置可以照着写。
-- 替身的接口见 `server/deploy/dev/README.md`。TURN 的共享密钥在 `server/deploy/dev/.local/turn_secret`，中继子包签发凭据时用它。
+- 替身的接口见 `server/deploy/dev/README.md`。TURN 的共享密钥在 `server/deploy/dev/.local/turn_secret`，两台 coturn 和中继子包共用。中继凭据（#54 之后）：开发环境的 `UsirModule` 配置加了 `relay`，密钥由容器入口复制到 `/data/usir/turn_secret`，`uris` 是本机连这台服务器自己的 coturn 的地址（hs1 3478，hs2 3479，UDP 和 TCP），端口在 `common.yaml` 里写成 `@TURN_PORT@`、由容器入口换成 `USIR_TURN_PORT`。冒烟测试取两台服务器的凭据，在各自的 coturn 上分配中继，并在两个中继之间来回发一遍数据。
 - 邮箱验证码（#27 之后）：开发环境的 `UsirModule` 配置加了 `auth.identity_key_path` 和 `auth.email`，验证码发到 Mailpit。两台服务器各有一把身份密钥，`env.sh up` 生成在 `.local/identity_key_hs1`、`.local/identity_key_hs2`，`env.sh reset` 连同数据一起删。冒烟测试在 hs1 上走一遍邮箱验证码的注册和登录（人机验证题由替身的 `POST /_fake/pow` 按接口约定解），也就覆盖了 `auth` 的表在 PostgreSQL 上的读写。可调数值按 WP1 的意见只改了一个：`auth.registrations_per_hour` 放宽到 1000，因为开发环境的请求都算在网关地址下；其他用模块的默认值。后台的登录（#50 之后）：`auth.admin_link_key_path` 指向每台服务器自己的后台链接密钥（`.local/admin_link_key_hs<N>`），`tools/dev/env.sh admin [hs1|hs2] <命令>` 在容器里运行后台的命令行，冒烟测试签一条链接、换会话、核对 Cookie 的属性和退出登录。
 
 ## 给 WP3 和 WP9 的交接说明（开启时）
@@ -68,11 +68,11 @@ WP3 到 WP9 开启之前由 wp0 代管（`OWNERS.yaml` 的 `caretakers`）。指
 
 | 工作包 | issue |
 | --- | --- |
-| WP3 | #13（#10 登录放行和人机验证）、#22（#20 社群事件）、#31（#28 目录、举报和治理）、#35（#27 邮箱验证码）、#46（#43 目录搜索改用 POST） |
-| WP4 | #14（#10）、#36（#27） |
-| WP5 | #15（#10）、#37（#27） |
+| WP3 | #13（#10 登录放行和人机验证）、#22（#20 社群事件）、#31（#28 目录、举报和治理）、#35（#27 邮箱验证码）、#46（#43 目录搜索改用 POST）、#56（#54 中继凭据） |
+| WP4 | #14（#10）、#36（#27）、#57（#54） |
+| WP5 | #15（#10）、#37（#27）、#58（#54） |
 | WP6 | #23（#20）、#32（#28）、#47（#43） |
-| WP7 | #16（#10）、#38（#27） |
+| WP7 | #16（#10）、#38（#27）、#59（#54） |
 | WP8 | #24（#20）、#33（#28） |
 
 另有 RUSTSEC-2026-0502（SQLCipher 内置的 SQLite）：#6，WP3 和 0B。0B 在建核心库的骨架，WP3 的 #13 和 #22 已经转告 0B。
@@ -90,7 +90,7 @@ G0 的六条要等 0A 和 0B 都完成。骨架这一段的交付物都有测试
 - 接口约定：`tools/ci/contracts.py validate` 和 `tools/ci/check_contracts_tools.sh`，CI 的 contracts 流水线；测试在 `tools/tests/test_contracts.py`。
 - 测试向量：`tools/testvectors/generate.py --check`，`tools/tests/test_testvectors.py` 用 PyNaCl 和 OpenSSL 两种实现核对每个签名用例。
 - 服务器底座：`server/synapse-modules/tests/` 的 331 个单元测试和 8 个集成测试（#3 的 CI 记录），开发环境的冒烟测试检查路由、启动和服务账号。
-- 开发环境：`tools/dev/smoke.py` 检查两台服务器的登录、配置基线（不能公开房间、不能搜人、上传上限 100 MB、邀请带标记事件）、私聊模板的房间、推送不带未读数、经入口代理的联邦、入口代理不转发管理接口也不泄露客户端地址、两台 coturn 的凭据、四种替身。CI 的 server 流水线在宽松和基线两种限速下各跑一遍。
+- 开发环境：`tools/dev/smoke.py` 检查两台服务器的登录、配置基线（不能公开房间、不能搜人、上传上限 100 MB、邀请带标记事件）、私聊模板的房间、推送不带未读数、经入口代理的联邦、入口代理不转发管理接口也不泄露客户端地址、两台 coturn 的凭据、模块签发的中继凭据和两个中继之间的数据、四种替身、邮箱验证码登录、后台的登录链接。CI 的 server 流水线在宽松和基线两种限速下各跑一遍。
 
 ## 没有解决的问题
 

@@ -35,7 +35,7 @@ USIR_DEV_LIMITS=baseline tools/dev/env.sh up   # 用配置基线的限速，见�
 `synapse/` 下的文件按这个顺序加载，后加载的文件整个替换前面同名的顶层键：
 
 1. `baseline.yaml`：配置基线的初版，按计划“技术方案”页的“服务器的配置基线”一节写出。这个文件归 WP1（`OWNERS.yaml`），WP1 实测后调整数值，正式部署也从这份出发。
-2. `common.yaml`：开发环境共用的设置：监听端口、经入口代理联邦、信任 Caddy 的本地 CA、放行开发网络的出站请求、加载两个模块，U社 模块的邮箱登录和后台的登录链接（见下文）。
+2. `common.yaml`：开发环境共用的设置：监听端口、经入口代理联邦、信任 Caddy 的本地 CA、放行开发网络的出站请求、加载两个模块，U社 模块的邮箱登录、后台的登录链接和通话中继（见下文）。模块的配置只有一处每台服务器不同：中继地址里 coturn 的端口。`modules` 是一个顶层键，没法按服务器拆开，所以这里写成 `@TURN_PORT@`，Synapse 容器启动时把它换成这台服务器的 `USIR_TURN_PORT`（`compose.yaml`，hs1 是 3478，hs2 是 3479），加载换好的 `/data/common.yaml`。
 3. `limits-loose.yaml` 或 `limits-baseline.yaml`：限速。默认是宽松的那份，因为测试会从同一个地址连续登录、建房和发消息。`USIR_DEV_LIMITS=baseline` 时换成空文件，限速完全按基线，WP1 实测限速和检查基线时用它。CI 两种都跑一遍冒烟测试。
 4. `hs1.yaml`、`hs2.yaml`：服务器名、数据库和签名密钥。
 
@@ -79,13 +79,15 @@ tools/dev/env.sh admin hs1 call GET /session     # 任何管理接口，经容�
 
 ## coturn
 
-`coturn/turnserver.conf`，用 TURN REST 的共享密钥：用户名是 `<过期的 Unix 时间>:<名字>`，口令是 `base64(HMAC-SHA1(密钥, 用户名))`。密钥由 `env.sh up` 随机生成，存在 `.local/turn_secret`，不进仓库；中继子包签发凭据时用同一个密钥。`tools/dev/stun.py` 是一个只会分配和释放中继的最小客户端。
+`coturn/turnserver.conf`，用 TURN REST 的共享密钥：用户名是 `<过期的 Unix 时间>:<名字>`，口令是 `base64(HMAC-SHA1(密钥, 用户名))`。密钥由 `env.sh up` 随机生成，存在 `.local/turn_secret`，不进仓库，两台服务器的 coturn 和 U社 模块共用这一个。`tools/dev/stun.py` 是一个最小的 TURN 客户端，能分配中继、放行对端、经中继收发数据和释放中继。
 
 - 只中继 UDP，中继端口 49160 到 49199，不发布到本机。
 - 对端只允许开发网络 `10.231.0.0/24`，其他私有、回环和特殊用途的地址段一律拒绝，生产的中继也必须这样，否则客户端能借中继访问运营者的内网。
 - 不写日志，因为 coturn 的会话日志带客户端地址。排查问题时可以临时去掉配置末尾的两行。
 
-本机的客户端能用凭据分配中继，但分配到的中继地址是开发网络里的地址，真正经中继收发数据要在开发网络里的容器之间进行。
+U社 模块的中继子包按 `common.yaml` 的 `relay` 一节签发临时凭据：`turn_shared_secret_path` 是容器启动时从 `.local/turn_secret` 复制来的 `/data/usir/turn_secret`（只有 Synapse 的用户能读），`uris` 是本机连这台服务器自己的 coturn 的地址，UDP 和 TCP 各一个（hs1 是 `turn:127.0.0.1:3478?transport=udp` 和 `?transport=tcp`，hs2 是 3479）。客户端带访问令牌 `GET /_usir/client/v1/relay/credentials` 取凭据，`server_info` 的 `relay.available` 是 true。有效期和单个文件的上限用模块的默认值（`relay.credential_ttl_minutes` 60 分钟，`relay.max_file_mib` 200）。
+
+分配到的中继地址在开发网络里（`10.231.0.11`、`10.231.0.21` 的 49160 到 49199 端口）。本机的两个客户端都经中继时，数据能从一端的中继到另一端的中继，同一台或两台 coturn 都行，冒烟测试就这样收发一遍；中继到不了本机或开发网络以外的地址。开发网络里的容器连 coturn 用 `10.231.0.11:3478` 和 `10.231.0.21:3478`，模块给出的地址只适用于本机。中继端口一共 40 个，每个客户端每个地址占一个，测试里同时在线的客户端多时留意。
 
 ## 替身
 
@@ -108,6 +110,6 @@ tools/dev/env.sh admin hs1 call GET /session     # 任何管理接口，经容�
 
 ## 数据和密钥
 
-仓库里没有任何密钥。PostgreSQL 在内部网络上免密码连接；Synapse 的签名密钥、Caddy 的 CA 存在数据卷里；TURN 密钥、两台服务器的身份密钥和后台链接密钥，以及取出来的 CA 证书在 `.local/`，git 忽略这个目录。`env.sh reset` 把它们全部删掉，下次启动重新生成。能读后台链接密钥的人就能以后台的身份操作，所以它和身份密钥一样只有所有者能读。
+仓库里没有任何密钥。PostgreSQL 在内部网络上免密码连接；Synapse 的签名密钥、Caddy 的 CA 存在数据卷里；TURN 密钥、两台服务器的身份密钥和后台链接密钥，以及取出来的 CA 证书在 `.local/`，git 忽略这个目录。Synapse 容器启动时把用得到的密钥复制到数据卷的 `/data/usir/`，只有 Synapse 的用户能读。`env.sh reset` 把它们全部删掉，下次启动重新生成。能读后台链接密钥的人就能以后台的身份操作，所以它和身份密钥一样只有所有者能读。
 
 镜像都按摘要固定在 `compose.yaml` 里。要升级某个镜像，查到新标签的摘要后把标签和摘要一起改掉。
