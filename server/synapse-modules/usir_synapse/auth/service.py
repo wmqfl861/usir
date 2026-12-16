@@ -4,6 +4,8 @@
 Routes (C3, contracts/http/client-auth.yaml), all under /_usir/client/v1:
 
 - ``POST /auth/challenge``: a proof-of-work puzzle for a method (pow.py)
+- ``POST /auth/email/start``, ``POST /auth/email/verify``: email codes (codes.py,
+  mail.py), accounts found by the keyed hash of the address (identities.py)
 - ``POST /auth/key/challenge``, ``POST /auth/key/verify``: key identities (keys.py)
 - ``POST /auth/takeover/progress``, ``POST /auth/takeover/complete``,
   ``GET /auth/takeover/status``: single-device takeover (takeover.py)
@@ -13,34 +15,47 @@ It also fills ``registration`` of ``server_info`` and offers ``Logins`` to
 
 Endpoints before login are limited per client address in memory (common.ratelimit);
 registrations have their own, tunable, limit per address on top.
+
+Whether an address has an account here is told only to whoever proves to hold it:
+starting a code login answers the same for every address, and the registration rules
+(method switched on, invite code, registration limit) are applied when the code is
+verified.
 """
 
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping
+import re
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from synapse.module_api.errors import Codes, SynapseError
 
 from usir_synapse.auth import keys, payload
-from usir_synapse.auth.ids import key_localpart
+from usir_synapse.auth.codes import CODE_DIGITS, CODE_TTL_MS, CodeSessions
+from usir_synapse.auth.identities import Identities, IdentityKey, normalize_email
+from usir_synapse.auth.ids import key_localpart, regular_localpart
 from usir_synapse.auth.invites import InviteCodes
-from usir_synapse.auth.logins import DEFAULT_TOKEN_LIFETIME_MS, Logins
+from usir_synapse.auth.logins import DEFAULT_TOKEN_LIFETIME_MS, LoginResult, Logins
+from usir_synapse.auth.mail import DeliveryFailedError, Mailer, SmtpConfig, SmtpMailer, code_mail
+from usir_synapse.auth.mail import parse_email_config as parse_email
 from usir_synapse.auth.nonces import Nonces
 from usir_synapse.auth.pow import METHODS, PowParams, ProofOfWork
 from usir_synapse.auth.takeover import DEFAULT_IDLE_MINUTES, IDLE_TUNABLE, Takeovers
 from usir_synapse.common import registry
 from usir_synapse.common.error_codes import (
     USIR_AUTH_CHALLENGE_REQUIRED,
+    USIR_AUTH_DELIVERY_FAILED,
+    USIR_AUTH_DELIVERY_LIMIT_EXCEEDED,
     USIR_AUTH_INVITE_CODE_REQUIRED,
     USIR_AUTH_KEY_SIGNATURE_INVALID,
     USIR_AUTH_KEY_SUPERSEDED,
     USIR_AUTH_METHOD_DISABLED,
 )
 from usir_synapse.common.errors import UsirError
-from usir_synapse.common.ratelimit import Limit
+from usir_synapse.common.ratelimit import Limit, RateLimitedError
 from usir_synapse.common.router import Access, Call, Group
 from usir_synapse.common.signing import b64url
 
@@ -55,6 +70,16 @@ SWEEP_INTERVAL_MS = 30 * 1000
 #: Puzzles and key challenges per address: 20 at once, then one every two seconds.
 CHALLENGE_LIMIT = Limit(per_second=0.5, burst=20)
 KEY_LIMIT = Limit(per_second=0.5, burst=20)
+#: Code requests and code attempts per address, before anything else is looked at.
+CODE_REQUEST_LIMIT = Limit(per_second=0.5, burst=20)
+CODE_VERIFY_LIMIT = Limit(per_second=0.2, burst=10)
+#: Codes actually sent: per client address 10, then 10 an hour; per destination one a
+#: minute and 10, then 10 a day. All in memory, the destination by its keyed hash.
+SEND_LIMIT_ADDRESS = Limit(per_second=10 / 3600, burst=10)
+RESEND_AFTER_MS = 60 * 1000
+SEND_SPACING = Limit(per_second=1000 / RESEND_AFTER_MS, burst=1)
+SEND_LIMIT_DESTINATION = Limit(per_second=10 / 86400, burst=10)
+_CODE_RE = re.compile(rf"[0-9]{{{CODE_DIGITS}}}")
 
 INVITE_REQUIRED = "auth.invite_code_required"
 POW_MEMORY = "auth.pow_memory_kib"
@@ -66,7 +91,7 @@ REGISTRATIONS_PER_HOUR = "auth.registrations_per_hour"
 #: To be calibrated on real phones.
 DEFAULT_DIFFICULTY = {"email": 5, "phone": 5, "google": 5, "apple": 5, "key": 8}
 
-_CONFIG_KEYS = frozenset({"login_token_lifetime_ms"})
+_CONFIG_KEYS = frozenset({"login_token_lifetime_ms", "identity_key", "identity_key_path", "email"})
 
 
 def registration_tunable(method: str) -> str:
@@ -80,6 +105,9 @@ def difficulty_tunable(method: str) -> str:
 @dataclass(frozen=True)
 class AuthConfig:
     login_token_lifetime_ms: int = DEFAULT_TOKEN_LIFETIME_MS
+    #: Hashes email addresses, phone numbers, third-party IDs and codes (identities.py).
+    identity_key: IdentityKey | None = None
+    email: SmtpConfig | None = None
 
 
 def parse_config(raw: Mapping[str, Any]) -> AuthConfig:
@@ -93,7 +121,32 @@ def parse_config(raw: Mapping[str, Any]) -> AuthConfig:
         or not (10_000 <= lifetime <= 10 * 60 * 1000)
     ):
         raise ValueError("auth.login_token_lifetime_ms must be between 10000 and 600000")
-    return AuthConfig(login_token_lifetime_ms=lifetime)
+    identity_key = _parse_identity_key(raw)
+    email = parse_email(raw["email"]) if raw.get("email") is not None else None
+    if email is not None and identity_key is None:
+        raise ValueError("auth.email needs identity_key: addresses are kept as keyed hashes")
+    return AuthConfig(login_token_lifetime_ms=lifetime, identity_key=identity_key, email=email)
+
+
+def _parse_identity_key(raw: Mapping[str, Any]) -> IdentityKey | None:
+    inline, path = raw.get("identity_key"), raw.get("identity_key_path")
+    if inline is not None and path is not None:
+        raise ValueError("auth: give identity_key or identity_key_path, not both")
+    if path is not None:
+        if not isinstance(path, str):
+            raise ValueError("auth.identity_key_path must be a path")
+        try:
+            inline = Path(path).read_text(encoding="ascii")
+        except (OSError, UnicodeDecodeError):
+            raise ValueError("auth.identity_key_path cannot be read") from None
+    if inline is None:
+        return None
+    if not isinstance(inline, str):
+        raise ValueError("auth.identity_key must be base64")
+    try:
+        return IdentityKey.parse(inline)
+    except ValueError as e:
+        raise ValueError(f"auth.identity_key: {e}") from None
 
 
 class AuthService:
@@ -105,6 +158,14 @@ class AuthService:
         self.nonces = Nonces(api, ctx.clock_ms)
         self.invites = InviteCodes(api, ctx.clock_ms)
         self.keys = keys.KeyStore(api, ctx.clock_ms)
+        self.identities = Identities(api, ctx.clock_ms)
+        key = config.identity_key
+        self.codes = CodeSessions(api, ctx.clock_ms, key) if key is not None else None
+        self.mailer: Mailer | None = None
+        if config.email is not None:
+            self.mailer = SmtpMailer(
+                config.email, api.server_name, api.defer_to_thread, ctx.clock_ms
+            )
         self.takeovers = Takeovers(api, ctx.admin, ctx.clock_ms, self._idle_ms)
         self.logins = Logins(
             api,
@@ -123,6 +184,8 @@ class AuthService:
         none, user = Access.NONE, Access.USER
         for method, path, handler, access in (
             ("POST", "/auth/challenge", self.create_challenge, none),
+            ("POST", "/auth/email/start", self.start_email, none),
+            ("POST", "/auth/email/verify", self.verify_email, none),
             ("POST", "/auth/key/challenge", self.create_key_challenge, none),
             ("POST", "/auth/key/verify", self.verify_key, none),
             ("POST", "/auth/takeover/progress", self.takeover_progress, user),
@@ -175,12 +238,16 @@ class AuthService:
         )
 
     async def start(self) -> None:
-        """Nothing to load: every table is read when needed."""
+        """Refuse an identity key other than the one the stored identities were made with."""
+        if self.config.identity_key is not None:
+            await self.identities.check_key(self.config.identity_key)
 
     async def sweep(self) -> None:
         await self.logins.sweep()
         await self.nonces.sweep()
         await self.takeovers.sweep()
+        if self.codes is not None:
+            await self.codes.sweep()
 
     # -- what is switched on ----------------------------------------------------
 
@@ -192,7 +259,11 @@ class AuthService:
 
     def available(self, method: str) -> bool:
         """Whether the method works at all here: existing accounts can log in with it."""
-        return method == "key"
+        if method == "key":
+            return True
+        if method == "email":
+            return self.mailer is not None and self.codes is not None
+        return False
 
     def registration_open(self, method: str) -> bool:
         return self.available(method) and bool(self._tunable(registration_tunable(method)))
@@ -254,6 +325,194 @@ class AuthService:
         await self.ctx.limiter.check("auth.challenge", call.client_address, CHALLENGE_LIMIT)
         self._require_available(method)
         return 200, self.pow.issue(method, self.pow_params(method), CHALLENGE_TTL_MS)
+
+    # -- email and SMS codes ----------------------------------------------------------
+
+    async def start_email(self, call: Call) -> tuple[int, dict[str, Any]]:
+        body = call.json()
+        payload.version(body)
+        raw = payload.string(body, "address", required=True, max_length=320)
+        invite_given = payload.string(body, "invite_code", max_length=64)
+        await self.ctx.limiter.check("auth.code", call.client_address, CODE_REQUEST_LIMIT)
+        self._require_available("email")
+        try:
+            address = normalize_email(raw)  # type: ignore[arg-type]
+        except ValueError:
+            raise payload.invalid("address") from None
+        return 200, await self._send_code(
+            call, "email", address, body.get("challenge"), invite_given, self._email
+        )
+
+    async def _email(self, address: str, code: str) -> None:
+        mail = code_mail(
+            address, code, minutes=CODE_TTL_MS // 60_000, server_name=self.ctx.api.server_name
+        )
+        await self._mailer().send(mail)
+
+    async def _send_code(
+        self,
+        call: Call,
+        kind: str,
+        destination: str,
+        answer: Any,
+        invite_given: str | None,
+        deliver: Callable[[str, str], Awaitable[None]],
+    ) -> dict[str, Any]:
+        """Proof of work, sending limits, a new session, the code on its way.
+
+        Answers the same whether ``destination`` has an account or not.
+        """
+        if answer is None:
+            raise UsirError(USIR_AUTH_CHALLENGE_REQUIRED)
+        invite = await self.invites.check(invite_given) if invite_given is not None else None
+        digest = self._key().digest(kind, destination)
+        await self.pow.verify(answer, kind, self.pow_params(kind))
+        await self._take_sending(call, kind, digest)
+        codes = self._codes()
+        session_id, code, expires_ts = await codes.create(kind, digest, invite)
+        try:
+            await deliver(destination, code)
+        except DeliveryFailedError:
+            await codes.discard(session_id)
+            raise UsirError(USIR_AUTH_DELIVERY_FAILED) from None
+        logger.info("sent a code by %s", kind)
+        return {
+            "v": 1,
+            "session_id": session_id,
+            "expires_ts": expires_ts,
+            "resend_after_ms": RESEND_AFTER_MS,
+        }
+
+    async def _take_sending(self, call: Call, kind: str, digest: str) -> None:
+        limiter = self.ctx.limiter
+        try:
+            await limiter.check(f"auth.{kind}_send", call.client_address, SEND_LIMIT_ADDRESS)
+        except RateLimitedError as e:
+            wait_ms = e.retry_after_ms
+            raise UsirError(USIR_AUTH_DELIVERY_LIMIT_EXCEEDED, retry_in_ms=wait_ms) from None
+        now = self.ctx.clock_ms()
+        for window, limit in (("spacing", SEND_SPACING), ("total", SEND_LIMIT_DESTINATION)):
+            wait_ms = await self.ctx.state.take(
+                f"auth.send:{kind}:{window}:{digest}",
+                rate_per_s=limit.per_second,
+                burst=limit.burst,
+                cost=1,
+                now_ms=now,
+            )
+            if wait_ms:
+                raise UsirError(USIR_AUTH_DELIVERY_LIMIT_EXCEEDED, retry_in_ms=wait_ms)
+
+    async def verify_email(self, call: Call) -> tuple[int, dict[str, Any]]:
+        return 200, (await self._verify_code(call, "email")).body()
+
+    async def _verify_code(self, call: Call, kind: str) -> LoginResult:
+        body = call.json()
+        payload.version(body)
+        session_id = payload.string(body, "session_id", required=True, max_length=64)
+        code = payload.string(body, "code", required=True, max_length=CODE_DIGITS)
+        if _CODE_RE.fullmatch(code) is None:  # type: ignore[arg-type]
+            raise payload.invalid("code")
+        await self.ctx.limiter.check("auth.code_verify", call.client_address, CODE_VERIFY_LIMIT)
+        self._require_available(kind)
+        codes = self._codes()
+        session = await codes.attempt(session_id, kind, code)  # type: ignore[arg-type]
+        return await self._log_in_identity(
+            call, kind, session.digest, session.invite_code, lambda: codes.consume(session)
+        )
+
+    # -- identities: email, phone, Google, Apple ------------------------------------------
+
+    async def _log_in_identity(
+        self,
+        call: Call,
+        kind: str,
+        digest: str,
+        invite_given: str | None,
+        consume: Callable[[], Awaitable[None]],
+    ) -> LoginResult:
+        """Log in to the identity's account, or register one; ``consume`` ends the proof.
+
+        ``consume`` runs only once every rule allowed the login, so a refusal (method
+        switched off, invite code, registration limit) leaves the proof usable.
+        """
+        api = self.ctx.api
+        owner = await self.identities.owner(kind, digest)
+        if owner is not None:
+            info = await api.get_userinfo_by_id(owner)
+            if info is not None:
+                if info.is_deactivated:
+                    raise SynapseError(
+                        403, "This account has been deactivated", Codes.USER_DEACTIVATED
+                    )
+                await consume()
+                return await self.logins.issue(owner, kind=kind, new_account=False)
+            # Bound, but the account was never created: an interrupted registration,
+            # finished below under the same ID.
+        if not self.registration_open(kind):
+            raise UsirError(USIR_AUTH_METHOD_DISABLED, method=kind)
+        invite = None
+        if invite_given is not None:
+            invite = await self.invites.check(invite_given)
+        elif self._tunable(INVITE_REQUIRED):
+            raise UsirError(USIR_AUTH_INVITE_CODE_REQUIRED)
+        per_hour = int(self._tunable(REGISTRATIONS_PER_HOUR))
+        await self.ctx.limiter.check(
+            "auth.register", call.client_address, Limit(per_second=per_hour / 3600, burst=per_hour)
+        )
+        await consume()
+        if invite is not None:
+            await self.invites.take(invite)
+        try:
+            user_id, created = await self._create_account(kind, digest, owner)
+        except BaseException:
+            if invite is not None:
+                await self.invites.give_back(invite)
+            raise
+        if not created and invite is not None:
+            await self.invites.give_back(invite)
+        return await self.logins.issue(user_id, kind=kind, new_account=created)
+
+    async def _create_account(self, kind: str, digest: str, owner: str | None) -> tuple[str, bool]:
+        """A random account ID bound to the identity; False when another request won.
+
+        ``owner`` is an ID the identity was bound to by an interrupted registration.
+        """
+        api = self.ctx.api
+        fresh = owner is None
+        if owner is None:
+            user_id = api.get_qualified_user_id(regular_localpart())
+            owner = await self.identities.claim(kind, digest, user_id)
+            if owner != user_id:
+                return owner, False
+        try:
+            await api.register_user(_localpart(owner))
+        except SynapseError as e:
+            # Finishing an interrupted registration, a parallel request may have been
+            # first. A fresh random ID that is taken is someone else's: never log in to it.
+            if e.errcode == Codes.USER_IN_USE and not fresh:
+                return owner, False
+            await self.identities.release(kind, digest, owner)
+            raise
+        except BaseException:
+            await self.identities.release(kind, digest, owner)
+            raise
+        logger.info("registered an account, verified by %s", kind)
+        return owner, True
+
+    def _key(self) -> IdentityKey:
+        if self.config.identity_key is None:  # available() checks this first
+            raise RuntimeError("no identity key configured")
+        return self.config.identity_key
+
+    def _codes(self) -> CodeSessions:
+        if self.codes is None:
+            raise RuntimeError("no identity key configured")
+        return self.codes
+
+    def _mailer(self) -> Mailer:
+        if self.mailer is None:
+            raise RuntimeError("no email configured")
+        return self.mailer
 
     # -- key identities --------------------------------------------------------------
 
@@ -332,6 +591,10 @@ class AuthService:
 
     async def takeover_status(self, call: Call) -> tuple[int, dict[str, Any]]:
         return 200, await self.takeovers.status(_me(call))
+
+
+def _localpart(user_id: str) -> str:
+    return user_id[1:].split(":", 1)[0]
 
 
 def _me(call: Call) -> str:

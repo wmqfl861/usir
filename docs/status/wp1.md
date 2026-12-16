@@ -5,16 +5,17 @@
 
 ## 做到哪一步
 
-第一阶段的第一批：登录的骨架。
+第一阶段的第二批：邮箱验证码。第一批（登录的骨架）在 #10 合并。
 
 - 公共部分：C7 签名的做法（`common/signing.py`，对照 `contracts/testvectors/signing/` 全部通过）；按入口代理的头取客户端地址（`client_address_header`、`trusted_proxies`）；`server_info` 接口和各子包填自己那部分的入口；模块之间找对象的 `registry`。
 - `auth`：Argon2id 的人机验证；登录放行和 Synapse 登录检查，只有模块放行的令牌登录能得到设备；单设备接管（进展续期、完成、超时下线、后来的登录替换）；密钥身份的注册和登录；邀请码的校验和扣次数；按地址的注册限速。
 - 开发登录改走放行，返回值多了 `device_id`，原有工具不带设备 ID 照样能登录。
+- 邮箱验证码：模块自己的 SMTP 客户端（地址不进日志），中英文同在一封邮件里；邮箱只存带密钥的哈希，验证码也只存哈希；身份密钥换了就拒绝服务；开始请求对有没有账号的地址回答一样，注册规则在核对验证码时才用；按客户端地址和按邮箱的发送限额。
 - 接口约定：`LoginResult` 加 `device_id`，写定人机验证的算法和例子，`server_info.registration` 加 `login_methods`，补全密钥登录和接管的规则，新错误码 `USIR_AUTH_LOGIN_NOT_ALLOWED`。
 
 ## 下一步
 
-1. 邮箱验证码（SMTP 适配层，开发环境对着 Mailpit），注册信息只存带密钥的哈希。
+1. 开发环境接上 Mailpit（请 WP0 在开发环境的模块配置里加 `auth.identity_key` 和 `auth.email`），`tests/e2e/wp1/` 对着开发环境跑邮箱注册。
 2. 管理接口：后台会话（命令行签发的一次性链接）、邀请码的发放和撤销、可调数值的读写，以及同样功能的命令行脚本。
 3. 二次验证（`org.usir.reauth`）和注销。
 4. 中继凭据。
@@ -27,12 +28,15 @@
 - 单设备接管：完成后旧设备下线，10 分钟没有进展时新设备下线、续期之后不会，旧设备不参与也能完成。证据：`tests/auth/test_takeover.py`，真实 Synapse 上的 `test_key_identity_registers_logs_in_and_takes_over`。
 - 密钥身份（部分）：用测试向量的密钥注册和登录，账号 ID 与 `account-id/key.json` 一致；签给另一个服务器名的应答失败；同一份应答只能用一次。证据：`tests/auth/test_keys.py`、`tests/auth/test_ids.py`。“更换密钥后旧密钥不能登录”的判断已写好并有测试，更换接口在第三阶段。
 - 人机验证和注册限速（部分）：没有答题的注册被拒绝；同一地址超过上限后被拒绝，IPv6 按 /64；调高难度、关闭注册方式、改为要求邀请码之后不用重启，下一次注册就按新设置执行。证据：`tests/auth/test_pow.py`、`test_keys.py`、`test_service.py`。
-- 要求邀请码时，没有、错误、用完、撤销、过期的邀请码都被拒绝。证据：`tests/auth/test_keys.py::test_invite_codes`、`test_revoked_and_expired_invite_codes`。
+- 要求邀请码时，没有、错误、用完、撤销、过期的邀请码都被拒绝。证据：`tests/auth/test_keys.py::test_invite_codes`、`test_revoked_and_expired_invite_codes`，邮箱的 `tests/auth/test_email.py::test_an_invite_code_is_checked_at_the_start_and_used_at_registration`、`test_an_invite_code_used_up_meanwhile`。
+- 邮箱验证码的注册和登录（五种方式里的第一种）：新地址注册、老地址登录并开始接管、地址按规范形式比较、错的验证码倒数、过期和用过的作废。证据：`tests/auth/test_email.py`、`test_codes.py`，真实 Synapse 和 SMTP 上的 `tests/integration/test_synapse.py::test_email_codes_register_and_log_in`。
+- 自检里“没有明文邮箱”（部分）：数据库和 Synapse 日志里找不到测试用的邮箱地址和验证码。证据：`test_email_codes_register_and_log_in`、`tests/auth/test_identities.py::test_the_table_holds_no_address`、`test_email.py::test_logs_carry_no_address_or_code`。一键部署的自检脚本到时复用同样的检查。
 
 ## 没有解决的问题
 
 - 人机验证的默认难度按估算定（服务器上每次尝试约 4 毫秒，中端手机估计 15 到 30 毫秒），要等 WP3 在真机上测了再调。
 - Synapse 的 `/account/deactivate` 会绕过注销前的检查，计划用 `check_can_deactivate_user` 回调只放行模块自己的注销，随注销一起做。
+- 有人反复给别人的邮箱申请验证码，可以在一天内用完这个邮箱的 10 封限额，让本人当天收不到验证码。每次申请都要答一道人机验证题，所以这种骚扰有成本；限额是在“不让人用邮件轰炸别人”和“不让人把别人锁在门外”之间取的折中，写进威胁模型，实测后再调。
 
 ## 正在等什么
 
