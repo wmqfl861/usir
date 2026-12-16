@@ -1,0 +1,10 @@
+{"name": "environment", "scenario": "latency", "limits": "baseline", "communities_on_hs1": 30, "started": "2026-12-16T20:06:41Z"}
+{"name": "environment", "scenario": "latency", "limits": "baseline", "communities_on_hs1": 31, "started": "2026-12-16T20:07:57Z"}
+{"name": "latency.no_callbacks.big_room", "members": 4951, "send_median_ms": 382.3, "send_p90_ms": 438.7, "delivered": 20, "delivery_median_ms": 397.6, "delivery_p90_ms": 455.8}
+{"name": "latency.no_callbacks.small_room", "members": 3, "send_median_ms": 51.9, "send_p90_ms": 84.9, "delivered": 20, "delivery_median_ms": 62.9, "delivery_p90_ms": 96.9}
+{"name": "environment", "scenario": "latency", "limits": "baseline", "communities_on_hs1": 32, "started": "2026-12-16T20:10:13Z"}
+{"name": "latency.with_callbacks.big_room", "members": 4951, "send_median_ms": 428.2, "send_p90_ms": 451.5, "delivered": 20, "delivery_median_ms": 441.7, "delivery_p90_ms": 467.0}
+{"name": "latency.with_callbacks.small_room", "members": 3, "send_median_ms": 46.8, "send_p90_ms": 66.9, "delivered": 20, "delivery_median_ms": 56.8, "delivery_p90_ms": 79.5}
+{"name": "environment", "scenario": "latency", "limits": "baseline", "communities_on_hs1": 34, "started": "2026-12-16T20:30:02Z"}
+{"name": "latency.default_cache.big_room", "members": 4951, "send_median_ms": 484.2, "send_p90_ms": 535.1, "delivered": 20, "delivery_median_ms": 503.5, "delivery_p90_ms": 548.0}
+{"name": "latency.default_cache.small_room", "members": 3, "send_median_ms": 48.9, "send_p90_ms": 78.2, "delivered": 20, "delivery_median_ms": 60.7, "delivery_p90_ms": 87.5}

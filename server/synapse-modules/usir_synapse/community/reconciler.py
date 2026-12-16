@@ -112,6 +112,11 @@ class _Community:
     synced: bool = False
     #: Members of an encrypted community waiting for invitations: user -> (since, keys).
     pending: dict[str, tuple[int, set[str]]] = field(default_factory=dict)
+    #: What to look at again once a failure has waited long enough, and when.
+    retry: Scope = field(default_factory=Scope)
+    retry_due_ms: int | None = None
+    #: Passes that failed in a row, for the delay of the next try.
+    failures: int = 0
 
 
 @dataclass(frozen=True)
@@ -179,10 +184,16 @@ class Reconciler:
             return
         state.scheduled = True
         delay = self.debounce_ms if delay_ms is None else delay_ms
+        now = self._clock_ms()
+
+        async def mark() -> None:
+            # Remembered across a restart: start-up passes take these first.
+            await self._store.set_pending(space_id, now)
 
         async def run() -> None:
             await self.run(space_id)
 
+        self._later(f"community_pending_{space_id}", 0, mark)
         self._later(f"community_{space_id}", delay, run)
 
     async def run(self, space_id: str) -> None:
@@ -201,12 +212,17 @@ class Reconciler:
                     await self._pass(space_id, scope, state)
                 except Exception:
                     logger.exception("reconciler pass failed for a community; retrying later")
-                    self._retry(space_id, scope, RETRY_MIN_MS)
+                    delay = min(RETRY_MIN_MS * 2**state.failures, RETRY_MAX_MS)
+                    state.failures += 1
+                    self._retry(space_id, scope, delay)
                     break
+                state.failures = 0
         finally:
             state.running = False
         if not state.dirty.empty:
             self.schedule(space_id, Scope())
+        elif state.retry.empty:
+            await self._store.set_pending(space_id, None)
 
     async def run_full(self, space_id: str) -> None:
         """A full pass now (start-up, the periodic pass, tests)."""
@@ -215,10 +231,21 @@ class Reconciler:
         await self.run(space_id)
 
     def _retry(self, space_id: str, scope: Scope, delay_ms: int) -> None:
+        """Look at ``scope`` again in ``delay_ms``, also when called during a pass."""
         state = self._communities.setdefault(space_id, _Community())
-        state.dirty.merge(scope)
-        state.scheduled = False
-        self.schedule(space_id, Scope(), delay_ms=delay_ms)
+        state.retry.merge(scope)
+        due = self._clock_ms() + delay_ms
+        if state.retry_due_ms is not None and state.retry_due_ms <= due:
+            return  # an earlier retry takes this scope along
+
+        state.retry_due_ms = due
+
+        async def fire() -> None:
+            state.retry_due_ms = None
+            scope, state.retry = state.retry, Scope()
+            self.schedule(space_id, scope, delay_ms=0)
+
+        self._later(f"community_retry_{space_id}", delay_ms, fire)
 
     # -- one pass -------------------------------------------------------------
 
@@ -622,13 +649,17 @@ class Reconciler:
             return
         now = self._clock_ms()
         by_room: dict[str, list[_Action]] = {}
+        waiting: set[str] = set()
+        retry_ms = [RETRY_MAX_MS]
         for action in actions:
             backoff = self._backoff.get((action.room_id, action.user_id))
             if backoff is not None and backoff[1] > now:
+                # Failed before: tried again once its delay is over.
+                waiting.add(action.user_id)
+                retry_ms[0] = min(retry_ms[0], backoff[1] - now)
                 continue
             by_room.setdefault(action.room_id, []).append(action)
-        retry_users: set[str] = set()
-        retry_ms = [RETRY_MAX_MS]
+        retry_users: set[str] = set(waiting)
 
         async def room_actions(room_id: str) -> None:
             for action in by_room[room_id]:
@@ -665,10 +696,14 @@ class Reconciler:
                 )
                 return True
             except ActionFailed as e:
-                if e.retry_after_ms is None:
+                # A wait below zero: the limit lets nothing through at all.
+                if e.retry_after_ms is None or e.retry_after_ms < 0:
                     logger.warning("membership action %s failed: %s", membership, e)
                     return False
                 await self._sleep(max(e.retry_after_ms, 100) / 1000)
+        logger.warning(
+            "membership action %s still rate limited after %d tries", membership, RATE_LIMIT_RETRIES
+        )
         return False
 
     # -- 5. status ------------------------------------------------------------

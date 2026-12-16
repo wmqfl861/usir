@@ -92,6 +92,15 @@ class Community:
             maximum=3650,
         )
         t.define(
+            "community.check_other_servers",
+            True,
+            doc=(
+                "Whether this server's users' writes into communities of other servers are"
+                " checked here as well (layer 1). Off emulates a server without these checks;"
+                " the community's own server still ignores invalid writes (layer 2)."
+            ),
+        )
+        t.define(
             "community.full_pass_interval_s",
             1800,
             doc="How often the reconciler checks every community in full, in seconds.",
@@ -118,6 +127,7 @@ class Community:
             is_mine=self.rooms.is_mine,
             limits=self.limits,
             clock_ms=ctx.clock_ms,
+            check_other_servers=lambda: bool(t.get("community.check_other_servers")),
         )
         self.create = CreateCommunity(
             rooms=self.rooms,
@@ -192,13 +202,28 @@ class Community:
             self.ctx.tasks.later("community_start", 0, self.full_passes)
 
     async def full_passes(self) -> None:
-        """A full pass of every local community, one after another."""
-        self._last_full_pass_ms = self.ctx.clock_ms()
-        for space_id in sorted(self.reconciler.spaces):
+        """A full pass of every local community, one after another: first those with
+        unfinished work (a pass stopped by a restart), the longest waiting first."""
+        started = self.ctx.clock_ms()
+        self._last_full_pass_ms = started
+        pending = [s for s in await self.store.pending_spaces() if s in self.reconciler.spaces]
+        rest = sorted(self.reconciler.spaces - set(pending))
+        slowest = 0
+        for space_id in [*pending, *rest]:
+            begin = self.ctx.clock_ms()
             try:
                 await self.reconciler.run_full(space_id)
             except Exception:
                 logger.exception("full reconciler pass failed for a community")
+            slowest = max(slowest, self.ctx.clock_ms() - begin)
+        logger.info(
+            "full reconciler pass of %d communities (%d with unfinished work) took %d ms,"
+            " the slowest %d ms",
+            len(pending) + len(rest),
+            len(pending),
+            self.ctx.clock_ms() - started,
+            slowest,
+        )
 
     async def full_pass_tick(self) -> None:
         interval_ms = int(self.ctx.tunables.get("community.full_pass_interval_s")) * 1000

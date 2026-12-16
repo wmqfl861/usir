@@ -1,0 +1,290 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Communities across the two development servers.
+
+The community lives on hs1; members and an admin come from hs2. Covers the parts of
+WP2's acceptance criteria 3, 4, 7, 12 and 13 that need a second server: members of
+the other server joining, being removed, banned and muted; an admin of the other
+server muting a member here; and invalid writes from a server that does not check
+them, which the community's own server must ignore, record and undo.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+
+from harness import (
+    CHANNELS,
+    MUTE,
+    MUTE_ALL,
+    PL,
+    ROLES,
+    SETTINGS,
+    Homeserver,
+    User,
+    now_ms,
+    wait_for,
+)
+
+# How long a test waits for the reconciler and federation to settle.
+SETTLE_S = 60
+
+
+def community(hs1: Homeserver, stamp: str, **fields: Any) -> tuple[User, str, dict[str, str]]:
+    owner = hs1.login(f"owner{stamp}")
+    space_id = owner.create_community(**fields)
+    return owner, space_id, owner.channels(space_id)
+
+
+def join_everything(user: User, space_id: str, channels: dict[str, str], via: str) -> None:
+    """What the app does for a member of another server in an unencrypted community."""
+    status, body = user.join(space_id, via)
+    assert status == 200, body
+    for room_id in channels.values():
+        status, body = user.join(room_id, via)
+        assert status == 200, body
+
+
+def memberships(viewer: User, rooms: dict[str, str], user_id: str) -> set[str | None]:
+    return {viewer.membership(room_id, user_id) for room_id in rooms.values()}
+
+
+def level(viewer: User, room_id: str, user_id: str) -> int | None:
+    power = viewer.content(room_id, PL) or {}
+    value = power.get("users", {}).get(user_id)
+    return None if value is None else int(value)
+
+
+def appoint(owner: User, space_id: str, *admins: User) -> None:
+    status, body = owner.put_state(
+        space_id, ROLES, "", {"v": 1, "admins": [a.user_id for a in admins]}
+    )
+    assert status == 200, body
+
+
+def rejected(owner: User, space_id: str, event_id: str) -> dict[str, Any] | None:
+    status = owner.status(space_id) or {}
+    for entry in status.get("rejected", []):
+        if entry["event_id"] == event_id:
+            return dict(entry)
+    return None
+
+
+def test_members_of_the_other_server_follow_the_space(
+    hs1: Homeserver, hs2: Homeserver, stamp: str
+) -> None:
+    owner, space_id, channels = community(hs1, stamp)
+    rita = hs2.login(f"rita{stamp}")
+    join_everything(rita, space_id, channels, hs1.name)
+    assert memberships(owner, channels, rita.user_id) == {"join"}
+
+    # Removed from the space: removed from every channel by the service account.
+    assert owner.act(space_id, "kick", rita.user_id)[0] == 200
+    wait_for(
+        "rita out of every channel",
+        lambda: memberships(owner, channels, rita.user_id) == {"leave"},
+        SETTLE_S,
+    )
+    # Back, then banned: banned everywhere; unbanned: free to come back everywhere.
+    join_everything(rita, space_id, channels, hs1.name)
+    assert owner.act(space_id, "ban", rita.user_id)[0] == 200
+    wait_for(
+        "rita banned in every channel",
+        lambda: memberships(owner, channels, rita.user_id) == {"ban"},
+        SETTLE_S,
+    )
+    assert owner.act(space_id, "unban", rita.user_id)[0] == 200
+    wait_for(
+        "rita unbanned in every channel",
+        lambda: memberships(owner, channels, rita.user_id) == {"leave"},
+        SETTLE_S,
+    )
+    join_everything(rita, space_id, channels, hs1.name)
+
+
+def test_an_admin_mutes_a_member_of_the_other_server_until_the_mute_ends(
+    hs1: Homeserver, hs2: Homeserver, stamp: str
+) -> None:
+    owner, space_id, channels = community(hs1, stamp)
+    adam = hs1.login(f"adam{stamp}")
+    assert adam.join(space_id)[0] == 200
+    appoint(owner, space_id, adam)
+    rita = hs2.login(f"rita{stamp}")
+    join_everything(rita, space_id, channels, hs1.name)
+    general = channels["general"]
+    assert rita.send_text(general, "你好")[0] == 200
+
+    until = now_ms() + 20_000
+    status, body = adam.put_state(space_id, MUTE, rita.state_key, {"v": 1, "until_ts": until})
+    assert status == 200, body
+    wait_for(
+        "the mute in every channel",
+        lambda: all(level(owner, r, rita.user_id) == -1 for r in channels.values()),
+        SETTLE_S,
+    )
+    # hs2 refuses rita's messages once the new power levels reached it.
+    wait_for("rita silenced", lambda: rita.send_text(general, "还在吗")[0] == 403, SETTLE_S)
+    # The mute ends by itself.
+    wait_for(
+        "the mute lifted everywhere",
+        lambda: all(level(owner, r, rita.user_id) is None for r in channels.values()),
+        SETTLE_S,
+    )
+    wait_for("rita heard again", lambda: rita.send_text(general, "回来了")[0] == 200, SETTLE_S)
+
+
+def test_muting_everyone_leaves_the_owner_and_admins_their_voice(
+    hs1: Homeserver, hs2: Homeserver, stamp: str
+) -> None:
+    owner, space_id, channels = community(hs1, stamp)
+    rita = hs2.login(f"rita{stamp}")
+    join_everything(rita, space_id, channels, hs1.name)
+    wait_for("the founder in general", lambda: channels["general"] in owner.joined_rooms())
+    general = channels["general"]
+    status, body = owner.put_state(space_id, MUTE_ALL, "", {"v": 1, "enabled": True})
+    assert status == 200, body
+    wait_for("rita silenced", lambda: rita.send_text(general, "大家好")[0] == 403, SETTLE_S)
+    assert owner.send_text(general, "全员禁言中")[0] == 200
+    status, body = owner.put_state(space_id, MUTE_ALL, "", {"v": 1, "enabled": False})
+    assert status == 200, body
+    wait_for("rita heard again", lambda: rita.send_text(general, "解除了")[0] == 200, SETTLE_S)
+
+
+def test_an_admin_of_the_other_server_mutes_a_member_here(
+    hs1: Homeserver, hs2: Homeserver, stamp: str
+) -> None:
+    owner, space_id, channels = community(hs1, stamp)
+    rita = hs2.login(f"rita{stamp}")
+    join_everything(rita, space_id, channels, hs1.name)
+    appoint(owner, space_id, rita)
+    wait_for("rita's admin level on hs2", lambda: level(rita, space_id, rita.user_id) == 50)
+    alice = hs1.login(f"alice{stamp}")
+    assert alice.join(space_id)[0] == 200
+    wait_for("alice in general", lambda: channels["general"] in alice.joined_rooms(), SETTLE_S)
+
+    until = now_ms() + 3_600_000
+    status, body = rita.put_state(space_id, MUTE, alice.state_key, {"v": 1, "until_ts": until})
+    assert status == 200, body
+    wait_for(
+        "alice muted in every channel",
+        lambda: all(level(owner, r, alice.user_id) == -1 for r in channels.values()),
+        SETTLE_S,
+    )
+    assert alice.send_text(channels["general"], "我被禁言了吗")[0] == 403
+
+    # hs2 checks its own users' writes into hs1's community too: a mute of the owner
+    # is refused there, with the code the app shows.
+    status, body = rita.put_state(space_id, MUTE, owner.state_key, {"v": 1, "until_ts": until})
+    assert status == 403, body
+    assert body["errcode"] == "USIR_COMMUNITY_INVALID_MUTE_TARGET"
+
+
+def test_a_new_channel_invites_the_members_of_the_other_server(
+    hs1: Homeserver, hs2: Homeserver, stamp: str
+) -> None:
+    owner, space_id, channels = community(hs1, stamp)
+    rita = hs2.login(f"rita{stamp}")
+    join_everything(rita, space_id, channels, hs1.name)
+    alice = hs1.login(f"alice{stamp}")
+    assert alice.join(space_id)[0] == 200
+    listing = owner.content(space_id, CHANNELS)
+    listing["channels"].append({"key": "events", "name": "活动", "kind": "chat", "order": 3})
+    status, body = owner.put_state(space_id, CHANNELS, "", listing)
+    assert status == 200, body
+    rooms = owner.channels(space_id, count=4, timeout_s=SETTLE_S)
+    events = rooms["events"]
+    # Members here are joined; members of the other server get an invitation.
+    wait_for("alice in the new channel", lambda: events in alice.joined_rooms(), SETTLE_S)
+    wait_for("rita invited", lambda: owner.membership(events, rita.user_id) == "invite", SETTLE_S)
+    assert rita.join(events, hs1.name)[0] == 200
+
+
+def test_approval_encrypts_and_leaves_the_channel_invitations_to_the_app(
+    hs1: Homeserver, hs2: Homeserver, stamp: str
+) -> None:
+    owner, space_id, channels = community(hs1, stamp)
+    settings = owner.content(space_id, SETTINGS)
+    status, body = owner.put_state(space_id, SETTINGS, "", {**settings, "join_mode": "approval"})
+    assert status == 200, body
+    wait_for(
+        "every channel encrypted",
+        lambda: all(owner.content(r, "m.room.encryption") for r in channels.values()),
+        SETTLE_S,
+    )
+    assert owner.content(space_id, "m.room.join_rules")["join_rule"] == "knock"
+    # Back to open is refused: an encrypted community stays encrypted.
+    status, body = owner.put_state(space_id, SETTINGS, "", {**settings, "join_mode": "open"})
+    assert status == 403, body
+    assert body["errcode"] == "USIR_COMMUNITY_UNSUPPORTED_CHANGE"
+
+    rita = hs2.login(f"rita{stamp}")
+    status, body = rita.knock(space_id, hs1.name)
+    assert status == 200, body
+    wait_for("the knock on hs1", lambda: owner.membership(space_id, rita.user_id) == "knock")
+    assert owner.act(space_id, "invite", rita.user_id)[0] == 200  # approved
+    wait_for("the invitation on hs2", lambda: rita.join(space_id, hs1.name)[0] == 200, SETTLE_S)
+
+    def waiting() -> set[str] | None:
+        status = owner.status(space_id) or {}
+        for entry in status.get("pending_invites", []):
+            if entry["user_id"] == rita.user_id:
+                return set(entry["channels"])
+        return None
+
+    assert wait_for("rita on the waiting list", waiting, SETTLE_S) == set(channels)
+    # The app of the approver invites rita to one channel (and hands over the keys).
+    assert owner.act(channels["announcements"], "invite", rita.user_id)[0] == 200
+    wait_for(
+        "the invitation to announcements",
+        lambda: rita.join(channels["announcements"], hs1.name)[0] == 200,
+        SETTLE_S,
+    )
+    wait_for(
+        "announcements off the waiting list",
+        lambda: waiting() == {"general", "files"},
+        SETTLE_S,
+    )
+
+
+@pytest.mark.usefixtures("hs2_without_checks")
+def test_invalid_writes_of_a_server_without_checks_are_ignored_and_undone(
+    hs1: Homeserver, hs2: Homeserver, stamp: str
+) -> None:
+    owner, space_id, channels = community(hs1, stamp)
+    adam = hs1.login(f"adam{stamp}")
+    assert adam.join(space_id)[0] == 200
+    rita = hs2.login(f"rita{stamp}")
+    join_everything(rita, space_id, channels, hs1.name)
+    appoint(owner, space_id, adam, rita)
+    wait_for("rita's admin level on hs2", lambda: level(rita, space_id, rita.user_id) == 50)
+    until = now_ms() + 3_600_000
+
+    cases = [
+        (owner.state_key, {"v": 1, "until_ts": until}, "invalid_mute_target"),
+        (adam.state_key, {"v": 1, "until_ts": until}, "invalid_mute_target"),
+        (f"nobody{stamp}:{hs1.name}", {"v": 1, "until_ts": "soon"}, "invalid_format"),
+    ]
+    for state_key, content, reason in cases:
+        status, body = rita.put_state(space_id, MUTE, state_key, content)
+        assert status == 200, body  # hs2 let it through
+        event_id = body["event_id"]
+        entry = wait_for(
+            f"{reason} recorded", lambda event_id=event_id: rejected(owner, space_id, event_id)
+        )
+        assert entry["reason"] == reason
+        assert entry["state_key"] == state_key
+        # The service account wrote the mute back to no mute.
+        wait_for(
+            "the mute undone",
+            lambda state_key=state_key: owner.content(space_id, MUTE, state_key) == {},
+        )
+    # Nobody lost their voice.
+    for room_id in channels.values():
+        assert level(owner, room_id, owner.user_id) == 90
+        assert level(owner, room_id, adam.user_id) == 50
+    wait_for("the owner in general", lambda: channels["general"] in owner.joined_rooms())
+    assert owner.send_text(channels["general"], "我还能说话")[0] == 200
+    # Owner-only settings stay out of an admin's reach by the Matrix rules alone.
+    status, body = rita.put_state(space_id, ROLES, "", {"v": 1, "admins": []})
+    assert status == 403, body
