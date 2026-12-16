@@ -690,7 +690,9 @@ main() {
   parse_args "$@"
   if [ "$CHECK_ONLY" = 1 ]; then
     [ -x "$HOME_DIR/bin/selfcheck" ] || die "$HOME_DIR 里没有装好的服务器"
-    exec "$HOME_DIR/bin/selfcheck"
+    # Not exec: the trap must still remove a downloaded source.
+    "$HOME_DIR/bin/selfcheck"
+    return
   fi
   load_settings
   check_machine
