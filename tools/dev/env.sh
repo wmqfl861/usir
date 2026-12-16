@@ -163,11 +163,14 @@ ensure_turn_secret() {
 #                   another key (/_usir answers 503), so it is made once and
 #                   deleted only by `reset`, together with the data.
 #   admin_link_key  signs the one-time login links of the back end (`admin link`).
+#   evidence_key    seals the checked content of reports (governance). Content
+#                   sealed with one key cannot be opened with another, so it too
+#                   is deleted only by `reset`, together with the data.
 ensure_module_keys() {
   mkdir -p "$LOCAL_DIR"
   local hs key file
   for hs in hs1 hs2; do
-    for key in identity_key admin_link_key; do
+    for key in identity_key admin_link_key evidence_key; do
       file="$LOCAL_DIR/${key}_$hs"
       if [ ! -s "$file" ]; then
         (umask 077 && python3 -c 'import base64, secrets; print(base64.b64encode(secrets.token_bytes(32)).decode())' >"$file")

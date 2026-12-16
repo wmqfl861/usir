@@ -71,6 +71,8 @@ USIR_DEV_BUILD_CA=<代理的 CA 证书包> tools/dev/env.sh up   # 在重新终�
 
 后台没有密码。部署方在服务器上用命令行签发一次性的登录链接，后台拿它换一个 8 小时的会话 Cookie。`common.yaml` 的 `auth.admin_link_key_path` 指向签链接用的密钥，和身份密钥一样每台服务器一把：`env.sh up` 生成 `.local/admin_link_key_hs1`、`.local/admin_link_key_hs2`，Synapse 容器启动时复制到 `/data/usir/admin_link_key`，只有 Synapse 的用户能读。
 
+举报里核对过的内容用证据密钥封存：`common.yaml` 的 `governance.evidence_key_path`，也是每台服务器一把。`env.sh up` 生成 `.local/evidence_key_hs1`、`.local/evidence_key_hs2`，Synapse 容器启动时复制到 `/data/usir/evidence_key`，只有 Synapse 的用户能读。换了密钥，旧举报的内容就解不开，所以它和身份密钥一样只由 `env.sh reset` 连同数据一起删掉。
+
 `tools/dev/env.sh admin [hs1|hs2] <命令>` 在那台服务器的容器里以 Synapse 的用户运行后台的命令行（`usir_synapse.auth.admin_cli`），带上 Synapse 的配置文件，不写服务器时是 hs1：
 
 ```sh

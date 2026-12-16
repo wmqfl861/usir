@@ -71,6 +71,25 @@ jobs:
           python tests/e2e/wp1/sms_delivery.py report --sent "$sent" --strict \
             --numbers "$numbers" --fake http://127.0.0.1:8090 --json "$RUNNER_TEMP/sms.json"
           jq -e '.total.sent == 6' "$RUNNER_TEMP/sms.json"
+      # WP2: the community service across both servers (tests/e2e/wp2/README.md):
+      # federation, hs1 killed with SIGKILL halfway through a batch, retention
+      # with compressed time; about four minutes. The tests restart hs1 and hs2
+      # and change tunables, which they set back, so nothing runs beside them.
+      # USIR_E2E_REQUIRE_ENV: a dev environment that is down fails the step
+      # instead of skipping every test.
+      - name: community service (WP2)
+        if: ${{ !cancelled() && steps.up.outcome == 'success' }}
+        working-directory: tests/e2e/wp2
+        env:
+          USIR_E2E_REQUIRE_ENV: "1"
+        run: python -m pytest -q -p no:cacheprovider -rs .
+      # WP10: reports through hs1, checked against hs1's own copy of the events,
+      # and what the operator sees (tests/e2e/wp10/README.md); 25 checks, about
+      # 20 s. It restarts hs1 and hs2 first and needs the evidence key that
+      # env.sh up makes. It prints neither the login link nor a session key.
+      - name: reports (WP10)
+        if: ${{ !cancelled() && steps.up.outcome == 'success' }}
+        run: python tests/e2e/wp10/reports.py
       # Suites that measure the configuration baseline come last: the same
       # environment restarts the homeservers with the baseline's rate limits.
       - name: restart the homeservers with the baseline rate limits
