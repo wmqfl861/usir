@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING, Any
 from synapse.api.errors import Codes
 
 from usir_synapse.common.error_codes import USIR_GOVERNANCE_SERVER_BLOCKED
+from usir_synapse.common.errors import callback_rejection
 
 if TYPE_CHECKING:
     from synapse.module_api import ModuleApi
@@ -37,7 +38,7 @@ logger = logging.getLogger(__name__)
 NOT_SPAM = "NOT_SPAM"
 CREATE = "m.room.create"
 MEMBER = "m.room.member"
-REFUSED = (Codes.FORBIDDEN, {"errcode": USIR_GOVERNANCE_SERVER_BLOCKED})
+REFUSED = callback_rejection(USIR_GOVERNANCE_SERVER_BLOCKED)
 JOINS_TASK = "governance_join_checks"
 # Memberships that would bring a blocked server's user (further) into a room.
 ENTERING = frozenset({"join", "invite", "knock"})

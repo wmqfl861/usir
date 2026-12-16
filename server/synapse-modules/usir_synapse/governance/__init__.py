@@ -12,6 +12,8 @@ never keeps users' IP addresses. So far:
 - ``guard``: the Synapse callbacks that keep the others out (their events soft-failed,
   invites and joins refused), see docs/adr/0004-server-blocking.md.
 - ``megolm``: checking report evidence with the key the reporter hands over.
+- ``admin`` and ``actions``: the governance admin API (so far the block list) and the
+  governance log of who changed what.
 
 ``setup`` returns the ``Governance``. Takes no options yet.
 
@@ -28,6 +30,8 @@ from synapse.api.errors import HttpResponseException
 
 from usir_synapse.common.router import Access, Group
 from usir_synapse.common.server_info import module_version
+from usir_synapse.governance.actions import ActionLog
+from usir_synapse.governance.admin import BlockedServersAdmin
 from usir_synapse.governance.guard import ServerGuard
 from usir_synapse.governance.servers import (
     INTEROPERATE_WITH_ALL,
@@ -99,6 +103,10 @@ class Governance:
             self._schedule_probe,
         )
         self.guard = ServerGuard(ctx.api, self.servers, ctx.tasks)
+        self.log = ActionLog(ctx.api, ctx.clock_ms)
+        self.blocked_admin = BlockedServersAdmin(
+            ctx.api.server_name, self.blocked, self.log, ctx.clock_ms
+        )
 
     def _schedule_probe(self, server_name: str) -> None:
         self._probe_queue.add(server_name)
@@ -113,6 +121,7 @@ class Governance:
             Group.PUBLIC, "GET", VERSION_ROUTE, self.version, access=Access.NONE, owner=OWNER
         )
         self.guard.register()
+        self.blocked_admin.register(self.ctx.router)
 
     async def start(self) -> None:
         await self.blocked.load()

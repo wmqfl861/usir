@@ -66,8 +66,26 @@ def matches(entry: str, server_name: str) -> bool:
     return host == entry
 
 
+@dataclass(frozen=True)
+class BlockedServer:
+    """One entry of the list, as ``BlockedServer`` in admin-governance.yaml."""
+
+    entry: str
+    note: str | None
+    blocked_ts: int
+
+    def body(self) -> dict[str, Any]:
+        body: dict[str, Any] = {"entry": self.entry, "blocked_ts": self.blocked_ts}
+        if self.note is not None:
+            body["note"] = self.note
+        return body
+
+
 class BlockedServers:
-    """The block list in memory, from ``usir_governance_blocked_servers``."""
+    """The block list: kept in ``usir_governance_blocked_servers`` and in memory.
+
+    Changes go to the database first and then to memory, so they take effect at once.
+    """
 
     def __init__(self, db: DatabaseRunner | None) -> None:
         self._db = db
@@ -90,13 +108,61 @@ class BlockedServers:
     async def load(self) -> None:
         if self._db is None:
             return
-        rows = await self._db.run_db_interaction("usir_governance_blocked_servers", _entries_txn)
-        self.replace(rows)
+        rows = await self.list()
+        self.replace(row.entry for row in rows)
+
+    async def list(self) -> list[BlockedServer]:
+        """All entries, sorted by entry."""
+        if self._db is None:
+            return []
+        return await self._db.run_db_interaction("usir_governance_blocked_list", _list_txn)
+
+    async def put(self, entry: str, note: str | None, now_ms: int) -> tuple[BlockedServer, bool]:
+        """Adds the entry, or changes only its note; True when it is new."""
+        if self._db is None:
+            raise RuntimeError("no database")
+        result = await self._db.run_db_interaction(
+            "usir_governance_blocked_put", _put_txn, entry, note, now_ms
+        )
+        await self.load()
+        return result
+
+    async def delete(self, entry: str) -> bool:
+        if self._db is None:
+            return False
+        deleted = await self._db.run_db_interaction(
+            "usir_governance_blocked_delete", _delete_txn, entry
+        )
+        await self.load()
+        return deleted
 
 
-def _entries_txn(txn: Any) -> list[str]:
-    txn.execute("SELECT entry FROM usir_governance_blocked_servers")
-    return [row[0] for row in txn.fetchall()]
+def _list_txn(txn: Any) -> list[BlockedServer]:
+    txn.execute(
+        "SELECT entry, note, blocked_ts FROM usir_governance_blocked_servers ORDER BY entry"
+    )
+    return [BlockedServer(entry, note, int(ts)) for entry, note, ts in txn.fetchall()]
+
+
+def _put_txn(txn: Any, entry: str, note: str | None, now_ms: int) -> tuple[BlockedServer, bool]:
+    txn.execute("SELECT blocked_ts FROM usir_governance_blocked_servers WHERE entry = ?", (entry,))
+    row = txn.fetchone()
+    if row is None:
+        txn.execute(
+            "INSERT INTO usir_governance_blocked_servers (entry, note, blocked_ts)"
+            " VALUES (?, ?, ?)",
+            (entry, note, now_ms),
+        )
+        return BlockedServer(entry, note, now_ms), True
+    txn.execute(
+        "UPDATE usir_governance_blocked_servers SET note = ? WHERE entry = ?", (note, entry)
+    )
+    return BlockedServer(entry, note, int(row[0])), False
+
+
+def _delete_txn(txn: Any, entry: str) -> bool:
+    txn.execute("DELETE FROM usir_governance_blocked_servers WHERE entry = ?", (entry,))
+    return bool(txn.rowcount)
 
 
 def shows_module(answer: Any) -> bool:
