@@ -61,6 +61,27 @@ jobs:
       - name: batch approvals (WP1, baseline limits)
         if: ${{ !cancelled() && steps.baseline.outcome == 'success' }}
         run: python tests/e2e/wp1/batch_approvals.py
+      # WP10: the admin console in Chromium against hs1, under the baseline's
+      # limits like a real server: 24 checks of signing in with a one-time link,
+      # the session cookie, logging out and how the pages are served; seconds,
+      # plus about a minute to install the browser. The script issues its own
+      # link and prints neither it nor the cookie (tests/e2e/wp10/README.md).
+      - uses: actions/setup-node@v6
+        if: ${{ !cancelled() && steps.baseline.outcome == 'success' }}
+        with:
+          node-version-file: tests/e2e/wp10/browser/.nvmrc
+      - name: install the browser check (WP10)
+        id: browser
+        if: ${{ !cancelled() && steps.baseline.outcome == 'success' }}
+        working-directory: tests/e2e/wp10/browser
+        run: |
+          npm run licenses
+          npm ci --ignore-scripts --no-audit --no-fund
+          npx playwright install --with-deps chromium
+      - name: admin console in a browser (WP10, baseline limits)
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
+        working-directory: tests/e2e/wp10/browser
+        run: npm test
       - name: logs
         if: failure()
         run: docker compose -f server/deploy/dev/compose.yaml logs --no-color

@@ -31,7 +31,7 @@ WP0 分三段：骨架（本线程）、0A 接口约定和服务器底座（本�
 - 一键安装的检查（WP1 的 #92 之后）：server 流水线的 install 在新的 Ubuntu 运行器上跑 `server/deploy/install.sh`（`--tls internal`、一个邀请码），退出码 0 表示装好且自检全部通过，最后 `docker compose down -v` 清理。偶尔运行器上 TCP 443 已被别的程序占着，安装脚本拒绝开始（#120）；失败时这个任务列出监听端口的程序（#121），查明之前重跑即可。
 - 在重新终结 TLS 的代理后面构建目录服务（#90，WP10 的 #99 配合）：`USIR_DEV_BUILD_CA=<代理的 CA 证书包> tools/dev/env.sh up`，证书包作为构建密钥交给 cargo，不进镜像。0B 的开发容器就在这样的代理后面。
 - CI 的服务容器（#101）：运行器在任何步骤之前就带着自己的凭据拉服务容器，`directory.yml` 的 PostgreSQL 改从 `mirror.gcr.io` 拉，摘要不变。
-- 管理后台的网页（WP10 的 #109 之后，[ADR 0007](../adr/0007-admin-console.md)）：web 流水线查许可、`npm ci`、tsc 和 Biome、Vitest、构建；开发环境的 `admin-ui` 从源码构建网页，拷进卷后由 hs1、hs2 只读挂上、在 `/admin/` 提供，网页更新时两台 Synapse 自动重启；冒烟测试经入口代理核对 `/admin/` 的安全头和缓存。
+- 管理后台的网页（WP10 的 #109 之后，[ADR 0007](../adr/0007-admin-console.md)）：web 流水线查许可、`npm ci`、tsc 和 Biome、Vitest、构建；开发环境的 `admin-ui` 从源码构建网页，拷进卷后由 hs1、hs2 只读挂上、在 `/admin/` 提供，网页更新时两台 Synapse 自动重启；冒烟测试经入口代理核对 `/admin/` 的安全头和缓存。WP10 在浏览器里的检查（#122）每晚跑，排在批量批准之后，用配置基线的限速。
 - 开发环境的日志（#95，WP1 发现的）：入口代理只留证书管理的日志，失败请求的 `http.log.error` 带客户端地址和请求头，不再记；coturn 加了 `simple-log`，否则它会改写容器里 `/var/tmp` 下的日志文件，会话行带客户端地址；不写日志的三行挪到配置最前面（#98）。
 
 ## 下一步
@@ -42,7 +42,6 @@ WP0 分三段：骨架（本线程）、0A 接口约定和服务器底座（本�
 - 新的工作包开启时去掉它在 `OWNERS.yaml` 里的代管，把“代管的工作包”一节里指向它的 issue 交给它。
 - 主干的 CI 和每晚的端到端测试失败时分诊，偶发的失败建 issue 给负责的包。
 - 需求文档改了以后同步需求追踪表（`docs/trace/README.md` 的最后一节）；G1 和 G3 时用 `tools/ci/trace_table.py report --gate` 核对。
-- WP10 的浏览器检查（Playwright 和 Chromium）写好后接进每晚的端到端测试，排在批量批准之后。
 - 第二阶段和 WP10 一起定（[ADR 0004](../adr/0004-server-blocking.md) 的“影响”）：入口代理按联邦请求 `X-Matrix` 头的 origin 拒绝被屏蔽的服务器，WP10 建议 Caddy 用 `forward_auth` 问模块一个只在内网监听的接口；开发环境再加一台不带 U社 模块的 Synapse，测互通的默认设置。
 
 0B（另一条线程）第一步：Rust 工作区和各模块的骨架，C2 的接口和四个基础假实现，最小的 Matrix 封装，核心库的流水线。第二步：C1 的入口对象、Dart 绑定和 Mock 机制，Flutter 空壳 App，三端编译，App 和安装包的流水线。
