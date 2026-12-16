@@ -10,7 +10,7 @@
 - `error`：给开发者看的调试信息。界面不显示它，文案由界面按错误码和语言生成。
 - 参数：错误码登记的参数作为同一层的字段返回，例如 `attempts_left`。参数的命名见下文。
 
-标准的情况用 Matrix 自己的错误码，不另起 `USIR_` 码：`M_MISSING_TOKEN`、`M_UNKNOWN_TOKEN`、`M_FORBIDDEN`、`M_NOT_JSON`、`M_BAD_JSON`、`M_MISSING_PARAM`、`M_INVALID_PARAM`、`M_NOT_FOUND`、`M_UNRECOGNIZED`、`M_LIMIT_EXCEEDED`（带 `retry_after_ms` 和 `Retry-After` 头）、`M_TOO_LARGE`、`M_USER_DEACTIVATED`、`M_UNKNOWN`。
+标准的情况用 Matrix 自己的错误码，不另起 `USIR_` 码：`M_MISSING_TOKEN`、`M_UNKNOWN_TOKEN`、`M_FORBIDDEN`、`M_NOT_JSON`、`M_BAD_JSON`、`M_MISSING_PARAM`、`M_INVALID_PARAM`、`M_NOT_FOUND`、`M_UNRECOGNIZED`、`M_LIMIT_EXCEEDED`（带 `retry_after_ms` 和 `Retry-After` 头）、`M_TOO_LARGE`、`M_USER_DEACTIVATED`、`M_USER_SUSPENDED`（账号被暂停后，Synapse 和模块的受限操作都用它拒绝，见 `http/admin-governance.yaml` 的暂停接口）、`M_UNKNOWN`。
 
 ## 经 Synapse 回调返回的错误码
 
