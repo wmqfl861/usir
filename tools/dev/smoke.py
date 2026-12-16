@@ -33,7 +33,11 @@ ingress checks need. Against the running environment it checks:
    with ``m.login.token`` and the device ID the module chose;
 10. the back end on hs1: a login link from its command line (``env.sh admin``),
    refused from another origin, exchanged once for a session cookie with the
-   contract's attributes, the session's actor, and logging out.
+   contract's attributes, the session's actor, and logging out;
+11. the community directory: healthy, offered by both servers (``server_info``
+   and the ``listing`` feature of ``/version``), its categories through hs1's
+   module and a search through hs2's. Listing a community end to end is WP10's
+   test.
 
 The actual end-to-end encryption is done by clients and tested there.
 
@@ -83,6 +87,7 @@ INGRESS = {"hs1.usir.test": 8443, "hs2.usir.test": 8444}
 ECHO_PORT, ECHO_NAME = 8445, "echo.usir.test"
 TURN = {"hs1.usir.test": 3478, "hs2.usir.test": 3479}
 MAILPIT, FAKES = "http://127.0.0.1:8025", "http://127.0.0.1:8090"
+DIRECTORY = "http://127.0.0.1:8092"
 PUSH_URL = "http://fakes:8090/_matrix/push/v1/notify"
 FORWARDING_HEADERS = ("x-forwarded-for", "x-forwarded-proto", "x-forwarded-host", "forwarded")
 MAX_UPLOAD = 100 * 1024 * 1024
@@ -873,6 +878,42 @@ def check_admin_session() -> None:
     print("ok   hs1.usir.test: back end login link, session cookie, other origins refused, logout")
 
 
+# ---- 11. The community directory ---------------------------------------------------
+
+
+def check_directory(accounts: dict[str, Client], suffix: str) -> None:
+    status, health = http_json("GET", f"{DIRECTORY}/health", expect=None)
+    check(status == 200, f"the directory's /health: {status} {health}")
+    for server_name, account in accounts.items():
+        anon = Client(account.base_url)
+        offered = anon.request("GET", SERVER_INFO).get("directory")
+        check(offered is True, f"{server_name}: server_info.directory is {offered!r}")
+        version = anon.request("GET", "/_usir/public/v1/version")
+        check(
+            "listing" in version.get("features", []),
+            f"{server_name}: /version lacks the listing feature: {version}",
+        )
+    (_, first), (_, second) = accounts.items()
+    categories = first.request("GET", "/_usir/client/v1/directory/categories")
+    entries = categories.get("categories")
+    check(
+        categories.get("v") == 1
+        and isinstance(categories.get("version"), int)
+        and isinstance(entries, list)
+        and len(entries) > 0
+        and all({"zh-Hans", "en"} <= set(entry.get("names", {})) for entry in entries),
+        f"directory categories through {first.user_id}'s server: {categories}",
+    )
+    found = second.request(
+        "POST", "/_usir/client/v1/directory/search", {"v": 1, "q": f"smoke {suffix}"}
+    )
+    check(
+        found == {"v": 1, "items": []},
+        f"a search for nothing through {second.user_id}'s server: {found}",
+    )
+    print("ok   directory: healthy, offered by both servers, categories and search via modules")
+
+
 def run(local_dir: Path, wait_s: float) -> None:
     for base_url in (HS1, HS2):
         wait_until_healthy(base_url, wait_s)
@@ -895,6 +936,7 @@ def run(local_dir: Path, wait_s: float) -> None:
     check_oidc(suffix)
     check_email_login(suffix)
     check_admin_session()
+    check_directory({"hs1.usir.test": alice, "hs2.usir.test": carol}, suffix)
 
 
 def main() -> int:

@@ -6,8 +6,9 @@
 #
 # Start it with `tools/dev/env.sh up` from the repository root, never with
 # `docker compose up` directly: env.sh generates the TURN secret and the keys of
-# the U社 module first and copies the ingress CA out afterwards. README.md next
-# to this file lists the ports. Everything is published on 127.0.0.1 only.
+# the U社 module and builds the community directory first, and copies the
+# ingress CA out afterwards. README.md next to this file lists the ports.
+# Everything is published on 127.0.0.1 only.
 #
 # No credential lives in this file. PostgreSQL trusts connections on the
 # private network, Synapse generates its signing key on first start, Caddy its
@@ -20,7 +21,7 @@
 name: usir-dev
 
 x-db: &db
-  image: postgres:18-alpine@sha256:5a7b763f3942d5a6fb42d1d966db8b86de69dfb6ebe7a95670231bc110622a9d
+  image: &postgres postgres:18-alpine@sha256:5a7b763f3942d5a6fb42d1d966db8b86de69dfb6ebe7a95670231bc110622a9d
   environment:
     POSTGRES_USER: synapse
     POSTGRES_DB: synapse
@@ -216,6 +217,49 @@ services:
       usir-dev:
         ipv4_address: 10.231.0.21
 
+  # ---- The community directory (C6, WP10) -------------------------------------
+  # Built from server/directory/Dockerfile; env.sh up builds it every time, from
+  # the layer cache when nothing changed. Its configuration
+  # (server/directory/config/dev-compose.toml) pulls listings straight from
+  # hs1:8008 and hs2:8008, and the modules reach it at http://directory:8090. It
+  # runs as an unprivileged user and writes nothing to disk; the image has no
+  # shell, so the binary checks its own health.
+  directory-db:
+    image: *postgres
+    environment:
+      POSTGRES_USER: directory
+      POSTGRES_DB: directory
+      POSTGRES_HOST_AUTH_METHOD: trust
+    volumes:
+      - directory-db:/var/lib/postgresql
+    networks: [usir-dev]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U directory -d directory"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  directory:
+    build:
+      # The repository root: the build compiles in core/usir-types.
+      context: ../../..
+      dockerfile: server/directory/Dockerfile
+    read_only: true
+    depends_on:
+      directory-db:
+        condition: service_healthy
+    volumes:
+      - ../../directory/config/dev-compose.toml:/etc/usir-directory/config.toml:ro
+    ports:
+      # 8090 is the fakes'.
+      - "127.0.0.1:8092:8090"
+    networks: [usir-dev]
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/usir-directory", "--health"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
   # ---- Stand-ins for external services ----------------------------------------
   # Mail: SMTP on mail:1025 without TLS or authentication; the inbox through
   # Mailpit's web interface and REST API on port 8025. Chaos lets tests make
@@ -288,6 +332,7 @@ volumes:
   hs2-db: {}
   hs2-data: {}
   ingress-data: {}
+  directory-db: {}
 
 networks:
   usir-dev:
