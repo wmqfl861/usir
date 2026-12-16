@@ -8,10 +8,17 @@
 and answers with the response shape shared by every login endpoint (C3)::
 
     {"v": 1, "login_token": "...", "user_id": "@alice:hs1.usir.test",
-     "new_account": true, "takeover_required": false, "expires_in_ms": 120000}
+     "device_id": "...", "new_account": true, "takeover_required": false,
+     "expires_in_ms": 120000}
 
 The client then logs in with the standard Matrix API:
-``POST /_matrix/client/v3/login`` with ``{"type": "m.login.token", "token": ...}``.
+``POST /_matrix/client/v3/login`` with ``{"type": "m.login.token", "token": ...}``,
+with or without ``"device_id"``: a development login may use any device, and never
+starts a takeover.
+
+With ``usir_synapse.auth`` loaded, every Matrix login needs a grant of its login check,
+so the token comes from auth's ``Logins`` (``registry.LOGIN_ISSUER``). Without it there
+is no login check, and the token comes straight from Synapse.
 
 Without ``localpart`` a new account with a random ID in the shape of a regular
 U社 account (``u`` + 16 base32 characters) is created on every call.
@@ -35,7 +42,7 @@ from typing import Any
 
 from synapse.module_api import ModuleApi, errors
 
-from usir_synapse.common import constants
+from usir_synapse.common import constants, registry
 from usir_synapse.common.error_codes import USIR_DEV_BAD_REQUEST, USIR_DEV_INVALID_LOCALPART
 from usir_synapse.common.errors import UsirError
 from usir_synapse.common.router import Access, Call, Group, router_for
@@ -86,6 +93,11 @@ def is_dev_server_name(server_name: str) -> bool:
 def random_localpart() -> str:
     """A localpart shaped like a regular account ID: ``u`` + 80 random bits in base32."""
     return "u" + base64.b32encode(secrets.token_bytes(10)).decode("ascii").lower()
+
+
+def random_device_id() -> str:
+    """A device ID shaped like the ones ``usir_synapse.auth`` hands out."""
+    return base64.b32encode(secrets.token_bytes(10)).decode("ascii")
 
 
 def parse_request(body: dict[str, Any]) -> DevLoginRequest:
@@ -171,13 +183,22 @@ async def handle_dev_login(
             if err.errcode != errors.Codes.USER_IN_USE:
                 raise
 
-    token = await api.create_login_token(user_id, duration_in_ms=config.token_lifetime_ms)
+    issuer = registry.lookup(api, registry.LOGIN_ISSUER)
+    if issuer is not None:
+        result = await issuer.issue(
+            user_id, kind="dev", new_account=new_account, lifetime_ms=config.token_lifetime_ms
+        )
+        token, device_id = result.login_token, result.device_id
+    else:
+        token = await api.create_login_token(user_id, duration_in_ms=config.token_lifetime_ms)
+        device_id = random_device_id()
     # Never log the token: it is a credential.
     logger.info("dev login issued for %s (new_account=%s)", user_id, new_account)
     return {
         "v": PAYLOAD_VERSION,
         "login_token": token,
         "user_id": user_id,
+        "device_id": device_id,
         "new_account": new_account,
         "takeover_required": False,
         "expires_in_ms": config.token_lifetime_ms,

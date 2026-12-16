@@ -12,11 +12,14 @@ info:
   description: >
     Login in five steps: read server_info; pass the proof-of-work challenge and verify
     the identity with the chosen method; the module creates the account if needed and
-    issues a one-time login token; the app logs in with m.login.token; the module's
-    login check rejects every login it did not allow. Endpoints before login are not
-    authenticated and are rate limited per client address (the entry proxy forwards
-    the address only for /auth/ and /_usir/public/). Request bodies are JSON objects
-    with v = 1. Field-level details are completed by WP1 in phase 1.
+    issues a one-time login token with a device ID; the app logs in with m.login.token
+    and that device ID; the module's login check rejects every login it did not allow
+    (LoginResult in common.yaml). Endpoints before login are not authenticated and are
+    rate limited per client address, IPv6 by /64 (the entry proxy forwards the address
+    only for /auth/ and /_usir/public/): too many requests get the standard 429
+    M_LIMIT_EXCEEDED. Registrations have their own, tunable, limit per address. Request
+    bodies are JSON objects with v = 1. Field-level details are completed by WP1 in
+    phase 1.
 servers:
   - url: /
 paths:
@@ -35,7 +38,12 @@ paths:
     post:
       operationId: createChallenge
       summary: Get a proof-of-work challenge
-      description: Argon2id based. The difficulty is set per registration method and can be changed by the operator at any time.
+      description: >
+        Argon2id based (schema Challenge). The difficulty is set per registration method
+        and can be changed by the operator at any time; an answer counts only if its
+        challenge is at least as hard as the current setting. Needed by every email and
+        phone code request, and by registrations with the other methods. Refused with
+        USIR_AUTH_METHOD_DISABLED when the method is not available on this server at all.
       security: []
       requestBody:
         required: true
@@ -204,6 +212,17 @@ paths:
       description: >
         Registration submits only the root public key and the signed challenge, never an
         identity declaration. The signature object is defined in contracts/formats/identity.md.
+        Without user_id the account is the one the public key derives (account-id.md): a
+        login if it exists and the key is its current key, a registration if it does not.
+        With user_id, public_key must be that account's current key. A registration also
+        needs a solved proof-of-work challenge for the method key, and an invite code
+        when the server requires one; these are checked before the key challenge is used
+        up, so the same signature can be sent again with them. A login needs neither.
+        Signature errors, a used or unknown key challenge, a server_name other than this
+        server's, a ts more than 10 minutes off, or a key that is not the account's all
+        give USIR_AUTH_KEY_SIGNATURE_INVALID; a key that was rotated away gives
+        USIR_AUTH_KEY_SUPERSEDED. A deactivated key identity can never register again
+        (403 M_USER_DEACTIVATED).
       security: []
       requestBody:
         required: true
@@ -304,7 +323,14 @@ paths:
     post:
       operationId: reportTakeoverProgress
       summary: The new device reports progress and renews the takeover
-      description: A takeover times out after 10 minutes without progress; importing a large backup renews it.
+      description: >
+        A takeover times out after 10 minutes without progress (tunable
+        auth.takeover_idle_minutes); importing a large backup renews it. Each call moves
+        expires_ts to now plus that time. Only the new device of a pending takeover can
+        call it: any other device, or a takeover past its deadline, gets
+        USIR_AUTH_TAKEOVER_NOT_FOUND. When the deadline passes, the new device is logged
+        out and the account stays on the old one. A later login replaces a pending
+        takeover; the device of the replaced one is logged out.
       security: [{matrixAccessToken: []}]
       requestBody: {$ref: '#/components/requestBodies/Empty'}
       responses:
@@ -315,7 +341,10 @@ paths:
     post:
       operationId: completeTakeover
       summary: The new device completes the takeover; the old device is logged out
-      description: Can be called at any time, for example when the old phone is lost.
+      description: >
+        Can be called at any time, for example when the old phone is lost: the old
+        device does not take part. Every other device of the account is logged out. Only
+        the new device of a pending takeover can call it.
       security: [{matrixAccessToken: []}]
       requestBody: {$ref: '#/components/requestBodies/Empty'}
       responses:
@@ -330,7 +359,9 @@ paths:
     get:
       operationId: getTakeoverStatus
       summary: Takeover state, for both devices
-      description: The old device shows "another device is logging in" from it.
+      description: >
+        The old device shows "another device is logging in" from it. Any device of the
+        account can ask; state is none when nothing is pending or the deadline passed.
       security: [{matrixAccessToken: []}]
       responses:
         '200': {$ref: '#/components/responses/Takeover'}
@@ -456,16 +487,45 @@ components:
       enum: [email, phone, google, apple, key]
     Challenge:
       type: object
+      description: >
+        A proof-of-work puzzle. The app looks for a solution, 1 to 64 bytes of its own
+        choice (an 8-byte big-endian counter from 0 works), such that the hash
+        Argon2id(password = the 11 ASCII bytes "usir:pow:v1" followed by the solution,
+        salt = params.salt decoded, t = params.iterations, m = params.memory_kib KiB,
+        p = 1, version 0x13, 32 bytes) starts with params.difficulty zero bits, counting
+        from the most significant bit of the first byte. Each try succeeds with
+        probability 2^-difficulty. The app sends {challenge_id, solution} as
+        ChallengeAnswer (common.yaml) before expires_ts. challenge_id is opaque and only
+        valid on the server process that issued it: after a restart, ask again.
       required: [v, challenge_id, alg, params, expires_ts]
       properties:
         v: {$ref: 'common.yaml#/components/schemas/V'}
-        challenge_id: {type: string}
+        challenge_id: {type: string, maxLength: 128}
         alg: {const: argon2id}
         params:
           type: object
-          description: Argon2id parameters, salt and target difficulty. Defined by WP1.
+          required: [memory_kib, iterations, parallelism, hash_bytes, salt, difficulty]
+          properties:
+            memory_kib: {type: integer, minimum: 8}
+            iterations: {type: integer, minimum: 1}
+            parallelism: {const: 1}
+            hash_bytes: {const: 32}
+            salt:
+              $ref: 'common.yaml#/components/schemas/B64url'
+              description: 16 bytes.
+            difficulty: {type: integer, minimum: 0, maximum: 32}
           additionalProperties: true
         expires_ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
+      x-usir-solved-example:
+        - challenge:
+            v: 1
+            challenge_id: not-a-real-challenge-id
+            alg: argon2id
+            params: {memory_kib: 1024, iterations: 1, parallelism: 1, hash_bytes: 32, salt: AAECAwQFBgcICQoLDA0ODw, difficulty: 8}
+            expires_ts: 1797465600000
+          answer: {challenge_id: not-a-real-challenge-id, solution: AAAAAAAAAEg}
+          password_hex: 757369723a706f773a76310000000000000048
+          hash_hex: 004538c1fe3036fa37d3bef56bed5c13bfa1e3fb9fb435c651ab6563df5a9500
     ServerInfo:
       type: object
       required: [v, server_name, module_version, registration, retention, limits, relay, directory, announcements]
@@ -481,11 +541,27 @@ components:
               type: array
               items: {$ref: '#/components/schemas/Method'}
               description: Registration methods that are switched on.
+            login_methods:
+              type: array
+              items: {$ref: '#/components/schemas/Method'}
+              description: >
+                Methods existing accounts can log in with; includes every method in
+                methods. The operator can close registration with a method without
+                locking out the accounts that use it.
             invite_code_required: {type: boolean}
             challenge:
               type: object
-              description: Proof-of-work parameters per method, so the app can show an estimate.
-              additionalProperties: true
+              description: >
+                Current proof-of-work parameters per login method, so the app can show an
+                estimate. The challenge itself may differ if the operator changes them.
+              additionalProperties:
+                type: object
+                required: [alg, memory_kib, iterations, difficulty]
+                properties:
+                  alg: {const: argon2id}
+                  memory_kib: {type: integer, minimum: 8}
+                  iterations: {type: integer, minimum: 1}
+                  difficulty: {type: integer, minimum: 0, maximum: 32}
         retention:
           type: object
           description: Retention limits in days, for example the maximum a community may set. Defined by WP1 and WP2.

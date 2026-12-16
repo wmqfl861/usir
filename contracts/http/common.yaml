@@ -86,25 +86,42 @@ components:
       type: object
       description: >
         Uniform result of every login endpoint. The app then calls the standard Matrix
-        login API with {"type": "m.login.token", "token": login_token}. The module's
-        login check accepts only tokens it issued, each once.
-      required: [v, login_token, user_id, new_account, takeover_required, expires_in_ms]
+        login API with {"type": "m.login.token", "token": login_token, "device_id":
+        device_id} before expires_in_ms runs out. The module's login check accepts only
+        tokens it issued, each once, and only with the device ID it chose; every other
+        Matrix login (another type, a used or expired token, another device ID, a
+        second-verification credential) is answered with HTTP 403 and errcode
+        USIR_AUTH_LOGIN_NOT_ALLOWED.
+      required: [v, login_token, user_id, device_id, new_account, takeover_required, expires_in_ms]
       properties:
         v: {$ref: '#/components/schemas/V'}
         login_token: {type: string}
         user_id: {$ref: '#/components/schemas/UserId'}
+        device_id:
+          type: string
+          pattern: '^[A-Z2-7]{16}$'
+          description: >
+            The device ID to log in with, chosen by the module (80 random bits, upper-case
+            base32). The development login also returns one but accepts any device ID or none.
         new_account: {type: boolean}
         takeover_required:
           type: boolean
-          description: The account already has a device; the new login is marked as a takeover in progress.
+          description: >
+            The account already has a device; logging in starts a takeover
+            (/_usir/client/v1/auth/takeover/*). Always false for the development login.
         expires_in_ms: {type: integer, minimum: 1}
     ChallengeAnswer:
       type: object
-      description: Answer to a proof-of-work challenge from POST /_usir/client/v1/auth/challenge.
+      description: >
+        Answer to a proof-of-work challenge from POST /_usir/client/v1/auth/challenge
+        (algorithm in client-auth.yaml, schema Challenge). Each challenge is answered
+        once: a wrong solution uses it up as well.
       required: [challenge_id, solution]
       properties:
-        challenge_id: {type: string}
-        solution: {$ref: '#/components/schemas/B64url'}
+        challenge_id: {type: string, maxLength: 128}
+        solution:
+          $ref: '#/components/schemas/B64url'
+          description: 1 to 64 bytes chosen by the app, for example an 8-byte counter.
     CommunityCard:
       type: object
       description: The community card used both as listing data and in directory search results (C6).

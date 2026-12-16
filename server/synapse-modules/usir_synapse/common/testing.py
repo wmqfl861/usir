@@ -25,8 +25,9 @@ import sqlite3
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass, field
 from typing import Any, TypeVar
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
+from synapse.module_api import NOT_SPAM
 from synapse.module_api.errors import Codes, SynapseError
 from twisted.internet import defer
 from twisted.internet.address import IPv4Address, IPv6Address
@@ -48,6 +49,7 @@ _SPAM_CHECKER_CALLBACKS = frozenset(
         "user_may_join_room",
         "user_may_invite",
         "federated_user_may_invite",
+        "user_may_send_3pid_invite",
         "user_may_create_room",
         "user_may_create_room_alias",
         "user_may_publish_room",
@@ -80,6 +82,26 @@ _MEDIA_REPOSITORY_CALLBACKS = frozenset(
         "is_user_allowed_to_upload_media_of_size",
         "get_media_upload_limits_for_user",
         "on_media_upload_limit_exceeded",
+    }
+)
+_ACCOUNT_VALIDITY_CALLBACKS = frozenset(
+    {
+        "is_user_expired",
+        "on_user_registration",
+        "on_user_login",
+        "on_legacy_send_mail",
+        "on_legacy_renew",
+        "on_legacy_admin_request",
+    }
+)
+#: Besides ``auth_checkers``, which ``register_password_auth_provider_callbacks`` keeps apart.
+_PASSWORD_AUTH_PROVIDER_CALLBACKS = frozenset(
+    {
+        "on_logged_out",
+        "check_3pid_auth",
+        "get_username_for_registration",
+        "get_displayname_for_registration",
+        "is_3pid_allowed",
     }
 )
 
@@ -205,6 +227,36 @@ class FakeUser:
     admin: bool = False
     displayname: str | None = None
     devices: set[str] = field(default_factory=set)
+    deactivated: bool = False
+
+
+@dataclass(frozen=True)
+class FakeUserInfo:
+    """The fields of Synapse's ``UserInfo`` that module code reads."""
+
+    user_id: FakeUserId
+    is_admin: bool
+    is_deactivated: bool
+    is_guest: bool = False
+    locked: bool = False
+    suspended: bool = False
+
+
+@dataclass
+class FakeLoginToken:
+    user_id: str
+    expires_ms: int
+    auth_provider_id: str | None
+    used: bool = False
+
+
+@dataclass
+class FakeLogin:
+    """What ``FakeModuleApi.matrix_login`` returns: the new device and its access token."""
+
+    user_id: str
+    device_id: str
+    access_token: str
 
 
 class FakeModuleApi:
@@ -237,6 +289,10 @@ class FakeModuleApi:
         self.delayed_calls: list[FakeDelayedCall] = []
         self.background_processes: list[str] = []
         self.register_user_error: Exception | None = None
+        #: login token -> what Synapse's login_tokens table would hold
+        self.login_token_info: dict[str, FakeLoginToken] = {}
+        #: login type -> (fields, checker), from ``register_password_auth_provider_callbacks``
+        self.auth_checkers: dict[str, tuple[tuple[str, ...], Callable[..., Any]]] = {}
         self._serial = 0
         self.http_client = None
 
@@ -269,6 +325,12 @@ class FakeModuleApi:
 
     async def check_user_exists(self, user_id: str) -> str | None:
         return user_id if user_id in self.users else None
+
+    async def get_userinfo_by_id(self, user_id: str) -> FakeUserInfo | None:
+        user = self.users.get(user_id)
+        if user is None:
+            return None
+        return FakeUserInfo(FakeUserId(user_id), user.admin, user.deactivated)
 
     async def is_user_admin(self, user_id: str) -> bool:
         user = self.users.get(user_id)
@@ -326,7 +388,11 @@ class FakeModuleApi:
         auth_provider_session_id: str | None = None,
     ) -> str:
         self.login_tokens.append((user_id, duration_in_ms))
-        return f"login-token-{len(self.login_tokens)}"
+        token = f"login-token-{len(self.login_tokens)}"
+        self.login_token_info[token] = FakeLoginToken(
+            user_id, self.clock.now_ms + duration_in_ms, auth_provider_id
+        )
+        return token
 
     async def get_user_by_req(
         self, req: Any, allow_guest: bool = False, allow_expired: bool = False
@@ -340,11 +406,67 @@ class FakeModuleApi:
         return FakeRequester(FakeUserId(owner[0]), owner[1])
 
     def login(self, localpart: str, *, admin: bool = False) -> str:
-        """Create an account (if needed) with one device; return its access token."""
+        """Create an account (if needed) with one device; return its access token.
+
+        Goes straight to the device, as an admin or a module would: no login check.
+        """
         user_id = self.get_qualified_user_id(localpart)
         self.users.setdefault(user_id, FakeUser(admin=admin))
         _, token, _, _ = resolve(self.register_device(user_id))
         return token
+
+    async def matrix_login(
+        self,
+        token: str | None = None,
+        device_id: str | None = None,
+        *,
+        user_id: str | None = None,
+        auth_provider_id: str | None = None,
+        initial_display_name: str | None = None,
+    ) -> FakeLogin:
+        """``POST /_matrix/client/v3/login`` as Synapse 1.167.0 runs it.
+
+        With ``token``: ``m.login.token`` (the token is used up, even if the login is then
+        refused). Without: any other login type that identified ``user_id`` (a password,
+        an auth checker, a JWT, an application service), with ``auth_provider_id``. Then
+        every ``check_login_for_spam`` callback runs, before the device exists; a refusal
+        is HTTP 403 with the callback's code and fields, as ``LoginRestServlet`` raises it.
+        """
+        if token is not None:
+            info = self.login_token_info.get(token)
+            if info is None or info.used or info.expires_ms <= self.clock.now_ms:
+                raise SynapseError(403, "Invalid login token", Codes.FORBIDDEN)
+            info.used = True
+            user_id, auth_provider_id = info.user_id, info.auth_provider_id
+        if user_id is None:
+            raise ValueError("matrix_login needs a token or a user_id")
+        user = self.users.get(user_id)
+        if user is None:
+            raise SynapseError(403, "Invalid username or password", Codes.FORBIDDEN)
+        if user.deactivated:
+            raise SynapseError(403, "This account has been deactivated", Codes.USER_DEACTIVATED)
+        for callback in self.module_callbacks.get("check_login_for_spam", []):
+            result = await callback(
+                user_id,
+                device_id,
+                initial_display_name,
+                [("fake-agent", "127.0.0.1")],
+                auth_provider_id,
+            )
+            if result is NOT_SPAM:
+                continue
+            code, fields = result if isinstance(result, tuple) else (result, {})
+            raise SynapseError(
+                403, "Login was blocked by the server", errcode=code, additional_fields=fields
+            )
+        device, access_token, _, _ = await self.register_device(
+            user_id, device_id, initial_display_name
+        )
+        return FakeLogin(user_id, device, access_token)
+
+    def devices(self, user_id: str) -> set[str]:
+        user = self.users.get(user_id)
+        return set(user.devices) if user else set()
 
     # -- callbacks ------------------------------------------------------------
 
@@ -363,6 +485,22 @@ class FakeModuleApi:
     def register_media_repository_callbacks(self, **callbacks: Callable[..., Any] | None) -> None:
         self._record_callbacks(_MEDIA_REPOSITORY_CALLBACKS, callbacks)
 
+    def register_account_validity_callbacks(self, **callbacks: Callable[..., Any] | None) -> None:
+        self._record_callbacks(_ACCOUNT_VALIDITY_CALLBACKS, callbacks)
+
+    def register_password_auth_provider_callbacks(
+        self,
+        *,
+        auth_checkers: dict[tuple[str, tuple[str, ...]], Callable[..., Any]] | None = None,
+        **callbacks: Callable[..., Any] | None,
+    ) -> None:
+        """``auth_checkers`` maps (login type, fields) to a checker, as in Synapse."""
+        for (login_type, fields), checker in (auth_checkers or {}).items():
+            if login_type in self.auth_checkers:
+                raise RuntimeError(f"two auth checkers for {login_type}")
+            self.auth_checkers[login_type] = (tuple(fields), checker)
+        self._record_callbacks(_PASSWORD_AUTH_PROVIDER_CALLBACKS, callbacks)
+
     def _record_callbacks(
         self, known: frozenset[str], callbacks: dict[str, Callable[..., Any] | None]
     ) -> None:
@@ -372,6 +510,12 @@ class FakeModuleApi:
         for name, callback in callbacks.items():
             if callback is not None:
                 self.module_callbacks.setdefault(name, []).append(callback)
+
+    # -- threads --------------------------------------------------------------
+
+    async def defer_to_thread(self, f: Callable[..., T], *args: Any, **kwargs: Any) -> T:
+        """Synapse runs ``f`` in its thread pool; here it simply runs."""
+        return f(*args, **kwargs)
 
     # -- database -------------------------------------------------------------
 
@@ -527,6 +671,33 @@ class FakeAdminApi:
         for want_method, regex, status, answer in self.responses:
             if want_method == method and re.fullmatch(regex, path):
                 return _json_response(status, answer)
+        return self._builtin(method, path, json.loads(body) if body else None)
+
+    def _builtin(self, method: str, path: str, body: Any) -> HttpResponse:
+        """The admin endpoints that act on ``FakeModuleApi``'s accounts and devices.
+
+        Listing and deleting devices, and deactivating, for accounts the fake knows;
+        everything else answers ``200 {}``.
+        """
+        api = self._api
+        match = re.fullmatch(r"/v2/users/([^/]+)/(devices|delete_devices)", path)
+        if match and unquote(match.group(1)) in api.users:
+            user_id = unquote(match.group(1))
+            if method == "GET" and match.group(2) == "devices":
+                devices = [{"device_id": d} for d in sorted(api.users[user_id].devices)]
+                return _json_response(200, {"devices": devices, "total": len(devices)})
+            if method == "POST" and match.group(2) == "delete_devices":
+                for device_id in body.get("devices", []):
+                    if device_id in api.users[user_id].devices:
+                        api.delete_device(user_id, device_id)
+                return _json_response(200, {})
+        match = re.fullmatch(r"/v1/deactivate/([^/]+)", path)
+        if match and method == "POST" and unquote(match.group(1)) in api.users:
+            user_id = unquote(match.group(1))
+            for device_id in sorted(api.users[user_id].devices):
+                api.delete_device(user_id, device_id)
+            api.users[user_id].deactivated = True
+            return _json_response(200, {"id_server_unbind_result": "success"})
         return _json_response(200, {})
 
 

@@ -1,6 +1,43 @@
 # WP1 服务器底座与登录
 
-- 阶段：未开启（0A 完成、接口约定初版评审通过后开启）
+- 阶段：第一阶段（到 G1）
 - 更新时间：2026-12-16
 
-开启后由本工作包的线程按 [_template.md](_template.md) 的格式维护这一页。开启之前，本工作包负责的文件由 WP0 代管，见根目录 `OWNERS.yaml` 的 `caretakers`。
+## 做到哪一步
+
+第一阶段的第一批：登录的骨架。
+
+- 公共部分：C7 签名的做法（`common/signing.py`，对照 `contracts/testvectors/signing/` 全部通过）；按入口代理的头取客户端地址（`client_address_header`、`trusted_proxies`）；`server_info` 接口和各子包填自己那部分的入口；模块之间找对象的 `registry`。
+- `auth`：Argon2id 的人机验证；登录放行和 Synapse 登录检查，只有模块放行的令牌登录能得到设备；单设备接管（进展续期、完成、超时下线、后来的登录替换）；密钥身份的注册和登录；邀请码的校验和扣次数；按地址的注册限速。
+- 开发登录改走放行，返回值多了 `device_id`，原有工具不带设备 ID 照样能登录。
+- 接口约定：`LoginResult` 加 `device_id`，写定人机验证的算法和例子，`server_info.registration` 加 `login_methods`，补全密钥登录和接管的规则，新错误码 `USIR_AUTH_LOGIN_NOT_ALLOWED`。
+
+## 下一步
+
+1. 邮箱验证码（SMTP 适配层，开发环境对着 Mailpit），注册信息只存带密钥的哈希。
+2. 管理接口：后台会话（命令行签发的一次性链接）、邀请码的发放和撤销、可调数值的读写，以及同样功能的命令行脚本。
+3. 二次验证（`org.usir.reauth`）和注销。
+4. 中继凭据。
+5. 威胁模型、“登录架构”的验证报告。
+6. 配置基线和限速实测，一键安装脚本，资源压测脚本。
+
+## 已经达到的验收标准
+
+- 没有经过模块放行的登录全部被拒绝（部分）：别的设备 ID、不带设备 ID、重复使用、别处签发的令牌、密码登录、服务账号都得不到设备。证据：`tests/auth/test_logins.py`；真实 Synapse 上的 `tests/integration/test_synapse.py::test_logins_the_module_did_not_grant_are_refused`。二次验证的凭证一项等二次验证做完再补。
+- 单设备接管：完成后旧设备下线，10 分钟没有进展时新设备下线、续期之后不会，旧设备不参与也能完成。证据：`tests/auth/test_takeover.py`，真实 Synapse 上的 `test_key_identity_registers_logs_in_and_takes_over`。
+- 密钥身份（部分）：用测试向量的密钥注册和登录，账号 ID 与 `account-id/key.json` 一致；签给另一个服务器名的应答失败；同一份应答只能用一次。证据：`tests/auth/test_keys.py`、`tests/auth/test_ids.py`。“更换密钥后旧密钥不能登录”的判断已写好并有测试，更换接口在第三阶段。
+- 人机验证和注册限速（部分）：没有答题的注册被拒绝；同一地址超过上限后被拒绝，IPv6 按 /64；调高难度、关闭注册方式、改为要求邀请码之后不用重启，下一次注册就按新设置执行。证据：`tests/auth/test_pow.py`、`test_keys.py`、`test_service.py`。
+- 要求邀请码时，没有、错误、用完、撤销、过期的邀请码都被拒绝。证据：`tests/auth/test_keys.py::test_invite_codes`、`test_revoked_and_expired_invite_codes`。
+
+## 没有解决的问题
+
+- 人机验证的默认难度按估算定（服务器上每次尝试约 4 毫秒，中端手机估计 15 到 30 毫秒），要等 WP3 在真机上测了再调。
+- Synapse 的 `/account/deactivate` 会绕过注销前的检查，计划用 `check_can_deactivate_user` 回调只放行模块自己的注销，随注销一起做。
+
+## 正在等什么
+
+- 公网测试环境：需要 Ak 提供两台服务器和一个测试域名（第一阶段的“公网测试环境”和大陆连接的实测要用）。
+
+## 需要的真实凭据
+
+无。短信服务商、Google 和 Apple 的凭据到第二、三阶段再提。

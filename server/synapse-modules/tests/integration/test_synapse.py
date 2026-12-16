@@ -30,6 +30,8 @@ pytestmark = pytest.mark.integration
 MODULES_ROOT = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
 SECRET = "+64210000000"
+SHARED_SECRET = "integration-test-only"
+CHEAP_POW = {"auth.pow_memory_kib": 1024, "auth.pow_difficulty_key": 2}
 
 
 @dataclass
@@ -112,13 +114,18 @@ def write_config(directory: Path, port: int) -> Path:
         "trusted_key_servers": [],
         "suppress_key_server_warning": True,
         "enable_registration": False,
+        # Only for the password login that the login check must refuse.
+        "registration_shared_secret": SHARED_SECRET,
         "rc_login": {
             "address": {"per_second": 1000, "burst_count": 1000},
             "account": {"per_second": 1000, "burst_count": 1000},
         },
         "modules": [
             {"module": "usir_synapse_dev.DevLoginModule", "config": {}},
-            {"module": "usir_synapse.UsirModule", "config": {"admin_api_base_url": base_url}},
+            {
+                "module": "usir_synapse.UsirModule",
+                "config": {"admin_api_base_url": base_url, "tunables": CHEAP_POW},
+            },
             {
                 "module": "probe_module.ProbeModule",
                 "config": {"service_localpart": "usir-service", "admin_api_base_url": base_url},
@@ -337,3 +344,145 @@ def test_the_callbacks_that_cannot_return_a_usir_code(server: Server) -> None:
         token=alice,
     )
     assert status == 200 and body["content_uri"].startswith("mxc://hs1.usir.test/")
+
+
+# -- login through usir_synapse.auth ---------------------------------------------------
+
+SEEDS = {
+    key["id"]: key["seed"]
+    for key in json.loads(
+        (MODULES_ROOT.parents[1] / "contracts/testvectors/signing/ed25519.json").read_text()
+    )["keys"]
+}
+
+
+def key_login(server: Server, seed_b64: str, *, register: bool) -> dict[str, Any]:
+    """A key identity's login result: proof of work if registering, then the signature."""
+    from usir_synapse.auth.pow import PowParams, solve
+    from usir_synapse.common import signing
+
+    seed = signing.b64url_decode(seed_b64)
+    status, _, challenge = server.request("POST", "/_usir/client/v1/auth/key/challenge", {"v": 1})
+    assert status == 200, challenge
+    signature = signing.sign(
+        {
+            "v": 1,
+            "ctx": "usir:key-login:v1",
+            "server_name": "hs1.usir.test",
+            "challenge": challenge["challenge"],
+            "ts": int(time.time() * 1000),
+        },
+        seed,
+    )
+    body: dict[str, Any] = {
+        "v": 1,
+        "public_key": signing.b64url(signing.public_key_of(seed)),
+        "signature": signature,
+    }
+    if register:
+        status, _, puzzle = server.request(
+            "POST", "/_usir/client/v1/auth/challenge", {"v": 1, "method": "key"}
+        )
+        assert status == 200, puzzle
+        params = puzzle["params"]
+        solution = solve(
+            signing.b64url_decode(params["salt"]),
+            PowParams(params["memory_kib"], params["iterations"], params["difficulty"]),
+        )
+        body["challenge"] = {
+            "challenge_id": puzzle["challenge_id"],
+            "solution": signing.b64url(solution),
+        }
+    status, _, result = server.request("POST", "/_usir/client/v1/auth/key/verify", body)
+    assert status == 200, result
+    return result
+
+
+def token_login(server: Server, result: dict[str, Any], **override: Any) -> tuple[int, Any]:
+    body = {"type": "m.login.token", "token": result["login_token"]}
+    body["device_id"] = result["device_id"]
+    body.update(override)
+    body = {k: v for k, v in body.items() if v is not None}
+    status, _, login = server.request("POST", "/_matrix/client/v3/login", body)
+    return status, login
+
+
+def test_server_info(server: Server) -> None:
+    status, _, info = server.request("GET", "/_usir/client/v1/server_info")
+    assert status == 200
+    assert info["server_name"] == "hs1.usir.test"
+    assert info["registration"]["methods"] == ["key"]
+    assert info["registration"]["challenge"]["key"]["difficulty"] == 2
+
+
+def test_key_identity_registers_logs_in_and_takes_over(server: Server) -> None:
+    first = key_login(server, SEEDS["key1"], register=True)
+    assert first["user_id"] == "@kntpzws6lmootdoeeopwrjolmhcwhysu4:hs1.usir.test"
+    assert first["new_account"] is True and first["takeover_required"] is False
+    status, login = token_login(server, first)
+    assert status == 200, login
+    assert login["user_id"] == first["user_id"] and login["device_id"] == first["device_id"]
+    old_token = login["access_token"]
+    # The same token again: used up.
+    assert token_login(server, first)[0] == 403
+
+    second = key_login(server, SEEDS["key1"], register=False)
+    assert second["new_account"] is False and second["takeover_required"] is True
+    status, login = token_login(server, second)
+    assert status == 200, login
+    new_token = login["access_token"]
+    status, _, seen = server.request(
+        "GET", "/_usir/client/v1/auth/takeover/status", token=old_token
+    )
+    assert status == 200
+    assert (seen["state"], seen["new_device_id"]) == ("pending", second["device_id"])
+    status, _, body = server.request(
+        "POST", "/_usir/client/v1/auth/takeover/complete", {"v": 1}, token=new_token
+    )
+    assert status == 200, body
+    status, _, body = server.request("GET", "/_matrix/client/v3/account/whoami", token=old_token)
+    assert (status, body["errcode"]) == (401, "M_UNKNOWN_TOKEN")
+    status, _, body = server.request("GET", "/_matrix/client/v3/account/whoami", token=new_token)
+    assert status == 200 and body["device_id"] == second["device_id"]
+
+
+def _refusal(body: dict[str, Any]) -> dict[str, Any]:
+    return {key: value for key, value in body.items() if key != "error"}
+
+
+def test_logins_the_module_did_not_grant_are_refused(server: Server) -> None:
+    refused = {"errcode": "USIR_AUTH_LOGIN_NOT_ALLOWED"}
+    granted = key_login(server, SEEDS["key2"], register=True)
+    # Another device ID, or none.
+    status, body = token_login(server, granted, device_id="NOTTHEGRANTEDONE")
+    assert (status, _refusal(body)) == (403, refused)
+    granted = key_login(server, SEEDS["key2"], register=False)
+    status, body = token_login(server, granted, device_id=None)
+    assert (status, _refusal(body)) == (403, refused)
+
+    # A password, on an account that has one (registered with the shared secret).
+    import hashlib
+    import hmac
+
+    _, _, nonce = server.request("GET", "/_synapse/admin/v1/register")
+    mac = hmac.new(
+        SHARED_SECRET.encode(),
+        b"\x00".join([nonce["nonce"].encode(), b"pw-user", b"pw-secret-1", b"notadmin"]),
+        hashlib.sha1,
+    ).hexdigest()
+    status, _, body = server.request(
+        "POST",
+        "/_synapse/admin/v1/register",
+        {"nonce": nonce["nonce"], "username": "pw-user", "password": "pw-secret-1", "mac": mac},
+    )
+    assert status == 200, body
+    status, _, body = server.request(
+        "POST",
+        "/_matrix/client/v3/login",
+        {
+            "type": "m.login.password",
+            "identifier": {"type": "m.id.user", "user": "pw-user"},
+            "password": "pw-secret-1",
+        },
+    )
+    assert (status, _refusal(body)) == (403, refused)

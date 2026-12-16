@@ -72,3 +72,7 @@ errors:
     http: 409
     doc: 账号名下还有社群，注销前要先转让或解散
     params: [count]
+  - code: USIR_AUTH_LOGIN_NOT_ALLOWED
+    http: 403
+    doc: Matrix 登录没有经过模块放行：不是模块签发的登录令牌、放行已用过或已过期、设备 ID 与放行不符，或者用了令牌以外的登录方式
+    via: callback
