@@ -109,7 +109,7 @@ App 登录分五步，接口见 `contracts/http/client-auth.yaml`：
 
 用途 `deactivate`：`POST /auth/deactivate` 带上凭证，不需要登录出一台设备。先经钩子 `before_deactivate` 问其他子包，名下还有社群时 WP2 拒绝（409 `USIR_AUTH_OWNS_COMMUNITIES`），这时凭证不作废，转让或解散之后可以再调用。然后经管理接口让 Synapse 停用账号并抹去资料（`erase`）：所有设备下线，退出所有房间，资料（昵称、头像）清空，没在房间里的人看到它发过的消息是删去内容的；账号 ID 永远不能再注册。最后模块删掉自己存的这个账号的东西：身份的哈希（这个邮箱可以重新注册一个新账号）、密钥（密钥身份的账号 ID 由密钥算出，所以永远不能再注册）、接管、放行和二次验证。调用 Synapse 之前记下一条标记，做完才删；中途出错或进程退出留下的标记，由清理任务在 Synapse 显示账号已停用后补做，一天后仍未停用就丢掉。
 
-Synapse 自带的 `POST /account/deactivate` 会跳过注销前的检查，模块用 `check_can_deactivate_user` 只放行管理接口的停用（模块自己和运营者用的就是它），其余答 403 `M_FORBIDDEN`。运营者停用的账号保留身份的哈希，同一个邮箱不能马上注册回来。
+Synapse 自带的 `POST /account/deactivate` 会跳过注销前的检查，模块用 `check_can_deactivate_user` 只放行管理接口的停用（模块自己和运营者用的就是它），其余答 403 `M_FORBIDDEN`。运营者停用的账号保留身份的哈希，同一个邮箱不能马上注册回来。本人注销时 Synapse 显示账号被暂停（封停的第一步）的，也保留身份的哈希，免得注销后用同一个邮箱注册一个不受暂停的新账号；这个标记在 Synapse 停用之后读（停用不清除它），所以注销过程中才暂停的也算，清理任务补做时同样判断。
 
 ### 邮箱、手机号和第三方账号只存带密钥的哈希
 
@@ -212,7 +212,7 @@ relay:
 ## 测试
 
 - 单元测试（`tests/common/`、`tests/dev/` 等）用 `usir_synapse.common.testing` 里的假实现，全部同步完成，不需要网络和数据库。
-- 集成测试（`tests/integration/`）在子进程里启动真实的 Synapse 1.167.0（SQLite），加载 `UsirModule`、开发登录模块和只供测试的 `probe_module`，经 HTTP 检查访问令牌、后台会话和来源检查、按地址限速、服务账号调用管理接口、服务账号连发超过 Synapse 限速的邀请、格式错误的请求体不进日志，以及回调拒绝请求时的应答与 `contracts/testvectors/errors/callback.json` 完全一致（这依赖 Synapse 没有写进文档的行为，升级 Synapse 时这个测试必须通过）。登录部分跑通密钥身份的注册、令牌登录、接管和完成接管，并确认别的设备 ID、不带设备 ID 和密码登录都被登录检查拒绝。二次验证部分跑通移除设备时 401 里只有 `org.usir.reauth`、凭证通过那一次会话、凭证去 `/login` 被拒，Synapse 自带的注销即使通过了二次验证也被拒，模块的注销不需要设备、注销后密钥身份不能再注册，以及二次验证的邮件写明用途、它的验证码不能登录。
+- 集成测试（`tests/integration/`）在子进程里启动真实的 Synapse 1.167.0（SQLite），加载 `UsirModule`、开发登录模块和只供测试的 `probe_module`，经 HTTP 检查访问令牌、后台会话和来源检查、按地址限速、服务账号调用管理接口、服务账号连发超过 Synapse 限速的邀请、格式错误的请求体不进日志，以及回调拒绝请求时的应答与 `contracts/testvectors/errors/callback.json` 完全一致（这依赖 Synapse 没有写进文档的行为，升级 Synapse 时这个测试必须通过）。登录部分跑通密钥身份的注册、令牌登录、接管和完成接管，并确认别的设备 ID、不带设备 ID 和密码登录都被登录检查拒绝。二次验证部分跑通移除设备时 401 里只有 `org.usir.reauth`、凭证通过那一次会话、凭证去 `/login` 被拒，Synapse 自带的注销即使通过了二次验证也被拒，模块的注销不需要设备、注销后密钥身份不能再注册、被暂停的账号注销后 Synapse 的暂停标记还在，以及二次验证的邮件写明用途、它的验证码不能登录。
 - 配置基线（`tests/integration/test_baseline.py`）：Synapse 先读 `server/deploy/dev/synapse/baseline.yaml`，再读测试自己的配置（除 `rc_login` 外不设限速），审核人连续批准 10 个人进入有 30 个频道的社群（310 个邀请，再 310 次加入）没有一次 429，用时打印出来（`-s`）；第 11 条消息被模块拒绝，表情回应和删除也计数，状态事件不计，被拒的消息可以用同一个事务号重发，服务账号不计数。
 - `tests/auth/` 是 `auth` 的单元测试，`tests/auth/harness.py` 搭好带 `auth` 的假服务器和登录的帮手函数（`make_server(email=True)` 配好邮箱登录，邮件进 `RecordingMailer`），`tests/auth/smtp_sink.py` 是一个只在内存里收信的 SMTP 服务器，单元测试和集成测试都用它。集成测试经它跑通邮箱验证码的注册和登录，并确认地址和验证码没有进 Synapse 的日志和数据库。后台部分在真实 Synapse 上跑通登录链接换会话、Cookie 的属性、链接不能用第二次、邀请码和可调数值的接口，以及命令行脚本的每个命令（`test_admin_command_line`，结束后没有留下会话）。
 - 正式部署（`tests/deploy/`）：一键安装的自检脚本 `server/deploy/selfcheck.py` 的 STUN 和 TURN 报文，对照 RFC 5769 的样例（带长期凭据的 MESSAGE-INTEGRITY）；`server/deploy/` 里各文件的约束：镜像的 Synapse 版本与 `requirements-dev.txt` 一致、只装 `usir_synapse`，四个服务都用宿主网络、镜像按摘要固定，PostgreSQL 和 Synapse 只听 127.0.0.1，密钥只从文件读，入口代理和中继的隐私规则，日志不记请求。安装脚本本身要 Docker，测法见 `server/deploy/README.md`。
