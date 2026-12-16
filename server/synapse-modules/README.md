@@ -207,7 +207,7 @@ relay:
 
 ## 日志
 
-模块的日志不含消息内容、密钥、令牌、IP 地址、手机号和邮箱。Synapse 自己会记下每个请求的方法、路径和错误信息，所以这些数据只能放在请求体里，不能放进路径、查询参数或错误信息。Synapse 的访问日志（`synapse.access`）带客户端地址，正式部署的日志配置要把它关掉或去掉地址，这属于 WP1 的生产配置基线。
+模块的日志不含消息内容、密钥、令牌、IP 地址、手机号和邮箱。Synapse 自己会记下每个请求的方法、路径和错误信息，所以这些数据只能放在请求体里，不能放进路径、查询参数或错误信息。Synapse 的访问日志（`synapse.access`）带客户端地址，正式部署的日志配置（`server/deploy/synapse/log.config`）把它关掉，Synapse 自己的日志从 WARNING 起记。
 
 ## 测试
 
@@ -215,4 +215,5 @@ relay:
 - 集成测试（`tests/integration/`）在子进程里启动真实的 Synapse 1.167.0（SQLite），加载 `UsirModule`、开发登录模块和只供测试的 `probe_module`，经 HTTP 检查访问令牌、后台会话和来源检查、按地址限速、服务账号调用管理接口、服务账号连发超过 Synapse 限速的邀请、格式错误的请求体不进日志，以及回调拒绝请求时的应答与 `contracts/testvectors/errors/callback.json` 完全一致（这依赖 Synapse 没有写进文档的行为，升级 Synapse 时这个测试必须通过）。登录部分跑通密钥身份的注册、令牌登录、接管和完成接管，并确认别的设备 ID、不带设备 ID 和密码登录都被登录检查拒绝。二次验证部分跑通移除设备时 401 里只有 `org.usir.reauth`、凭证通过那一次会话、凭证去 `/login` 被拒，Synapse 自带的注销即使通过了二次验证也被拒，模块的注销不需要设备、注销后密钥身份不能再注册，以及二次验证的邮件写明用途、它的验证码不能登录。
 - 配置基线（`tests/integration/test_baseline.py`）：Synapse 先读 `server/deploy/dev/synapse/baseline.yaml`，再读测试自己的配置（除 `rc_login` 外不设限速），审核人连续批准 10 个人进入有 30 个频道的社群（310 个邀请，再 310 次加入）没有一次 429，用时打印出来（`-s`）；第 11 条消息被模块拒绝，表情回应和删除也计数，状态事件不计，被拒的消息可以用同一个事务号重发，服务账号不计数。
 - `tests/auth/` 是 `auth` 的单元测试，`tests/auth/harness.py` 搭好带 `auth` 的假服务器和登录的帮手函数（`make_server(email=True)` 配好邮箱登录，邮件进 `RecordingMailer`），`tests/auth/smtp_sink.py` 是一个只在内存里收信的 SMTP 服务器，单元测试和集成测试都用它。集成测试经它跑通邮箱验证码的注册和登录，并确认地址和验证码没有进 Synapse 的日志和数据库。后台部分在真实 Synapse 上跑通登录链接换会话、Cookie 的属性、链接不能用第二次、邀请码和可调数值的接口，以及命令行脚本的每个命令（`test_admin_command_line`，结束后没有留下会话）。
+- 正式部署（`tests/deploy/`）：一键安装的自检脚本 `server/deploy/selfcheck.py` 的 STUN 和 TURN 报文，对照 RFC 5769 的样例（带长期凭据的 MESSAGE-INTEGRITY）；`server/deploy/` 里各文件的约束：镜像的 Synapse 版本与 `requirements-dev.txt` 一致、只装 `usir_synapse`，四个服务都用宿主网络、镜像按摘要固定，PostgreSQL 和 Synapse 只听 127.0.0.1，密钥只从文件读，入口代理和中继的隐私规则，日志不记请求。安装脚本本身要 Docker，测法见 `server/deploy/README.md`。
 - PostgreSQL 上的启动由开发环境的冒烟测试（`tools/dev/env.sh smoke`）覆盖。

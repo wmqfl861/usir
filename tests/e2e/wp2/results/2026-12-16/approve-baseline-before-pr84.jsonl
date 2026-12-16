@@ -1,0 +1,4 @@
+{"name": "environment", "scenario": "approve", "limits": "baseline", "communities_on_hs1": 23, "started": "2026-12-16T17:52:27Z"}
+{"name": "approve.reviewer_sent_all_invitations", "people": 10, "invitations": 310, "seconds": 1516.01, "per_person_s": [110.58, 170.65, 150.6, 160.61, 150.58, 160.62, 150.57, 160.63, 150.57, 150.61], "rate_limited": 280, "waited_s": 1338.8}
+{"name": "approve.applicants_joined_everything", "seconds": 106.21, "rate_limited": 122, "waited_s": 529.3}
+{"name": "approve.nothing_pending", "seconds": 0.01}

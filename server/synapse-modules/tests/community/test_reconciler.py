@@ -3,11 +3,17 @@
 
 from __future__ import annotations
 
+import itertools
+from typing import Any
+
+import pytest
+from synapse.module_api.errors import SynapseError
 from wp2_fakes import SERVICE, Server, start_server
 
 from usir_synapse.common.testing import resolve
 from usir_synapse.community import events as ev
 from usir_synapse.community import plan
+from usir_synapse.community.reconciler import RETRY_MIN_MS, Reconciler
 
 OWNER = "@owner:hs1.usir.test"
 
@@ -366,6 +372,90 @@ def test_a_pass_stopped_half_way_is_completed_after_a_restart() -> None:
     room = restarted.api.room(late)
     assert room.members() == {SERVICE, OWNER, *members}
     assert channels(restarted, space_id)["late"] == late
+
+
+def test_a_failed_action_is_tried_again_once_its_delay_is_over() -> None:
+    server = start_server()
+    space_id = server.create_community("owner")
+    general = channels(server, space_id)["general"]
+    alice = "@alice:hs1.usir.test"
+    server.api.membership_failures.append(
+        (
+            lambda _s, target, room_id, membership: (
+                (target, room_id, membership) == (alice, general, "join")
+            ),
+            SynapseError(500, "the database went away"),
+        )
+    )
+    member_join(server, space_id, "alice")
+    before = server.api.clock.now_ms
+    server.settle()  # nothing else happens in the community meanwhile
+    assert server.api.room(general).membership(alice) == "join"
+    assert server.api.clock.now_ms - before >= RETRY_MIN_MS
+
+
+def test_a_failing_pass_is_tried_again_later_and_later(monkeypatch: pytest.MonkeyPatch) -> None:
+    server = start_server()
+    space_id = server.create_community("owner")
+    general = channels(server, space_id)["general"]
+    rooms = server.community.rooms
+    real_state = rooms.state
+    failures = {"left": 3}
+    tries: list[int] = []
+
+    async def flaky_state(room_id: str, event_filter: Any = None) -> Any:
+        if room_id == space_id and failures["left"]:
+            failures["left"] -= 1
+            tries.append(server.api.clock.now_ms)
+            raise RuntimeError("the database went away")
+        return await real_state(room_id, event_filter)
+
+    monkeypatch.setattr(rooms, "state", flaky_state)
+    alice = member_join(server, space_id, "alice")
+    server.settle()
+    assert server.api.room(general).membership(alice) == "join"
+    gaps = [b - a for a, b in itertools.pairwise(tries)]
+    assert gaps == [RETRY_MIN_MS, 2 * RETRY_MIN_MS]
+
+
+def test_after_a_restart_unfinished_communities_come_first(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    server = start_server()
+    quiet = [server.create_community(f"quiet{i}") for i in range(3)]
+    busy = server.create_community("busy")
+    server.settle()
+    assert resolve(server.community.store.pending_spaces()) == []
+
+    class Crash(BaseException):
+        pass
+
+    general = channels(server, busy)["general"]
+    server.api.membership_failures.append(
+        (lambda _s, _t, room_id, membership: (room_id, membership) == (general, "join"), Crash())
+    )
+    member = member_join(server, busy, "late")
+    try:
+        server.settle()
+    except Crash:
+        pass
+    else:
+        raise AssertionError("the pass should have crashed")
+    assert resolve(server.community.store.pending_spaces()) == [busy]
+
+    order: list[str] = []
+    run_full = Reconciler.run_full
+
+    async def recorded(self: Reconciler, space_id: str) -> None:
+        order.append(space_id)
+        await run_full(self, space_id)
+
+    monkeypatch.setattr(Reconciler, "run_full", recorded)
+    restarted = server.restart()
+    restarted.settle()
+    assert order[0] == busy and sorted(order[1:]) == sorted(quiet)
+    assert restarted.api.room(general).membership(member) == "join"
+    assert resolve(restarted.community.store.pending_spaces()) == []
 
 
 def channels_from_db(server: Server, space_id: str) -> dict[str, str]:

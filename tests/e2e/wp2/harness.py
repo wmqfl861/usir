@@ -1,0 +1,278 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""What the WP2 end-to-end tests and measurements share: a small Matrix client for the
+two development homeservers, and control of the containers they run in.
+
+The tests talk to Synapse's client listener directly (hs1 on 127.0.0.1:8008, hs2 on
+127.0.0.1:8009), log in with the development login, and act the way the app will:
+every community change is a Matrix request against the space. Federation between the
+two servers goes through their ingress proxies, as in production.
+"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+ROOT = Path(__file__).resolve().parents[3]
+COMPOSE_FILE = ROOT / "server" / "deploy" / "dev" / "compose.yaml"
+NS = "org.usir"
+SETTINGS = f"{NS}.community"
+ROLES = f"{NS}.community.roles"
+CHANNELS = f"{NS}.community.channels"
+MUTE = f"{NS}.community.mute"
+MUTE_ALL = f"{NS}.community.mute_all"
+STATUS = f"{NS}.community.status"
+PL = "m.room.power_levels"
+MEMBER = "m.room.member"
+DAY_MS = 86_400_000
+
+
+class RequestFailed(AssertionError):
+    def __init__(self, method: str, path: str, status: int, body: Any) -> None:
+        super().__init__(f"{method} {path.split('?')[0]}: {status} {body}")
+        self.status = status
+        self.body = body
+
+
+def q(value: str) -> str:
+    return urllib.parse.quote(value, safe="")
+
+
+@dataclass
+class Homeserver:
+    name: str
+    base: str
+    #: compose services of the server and its database
+    service: str
+    db_service: str
+
+    def request(
+        self, method: str, path: str, body: Any = None, *, token: str | None = None
+    ) -> tuple[int, Any]:
+        data = None if body is None else json.dumps(body).encode()
+        headers = {"Content-Type": "application/json"} if body is not None else {}
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
+        request = urllib.request.Request(  # noqa: S310 - always http://127.0.0.1
+            self.base + path, data=data, method=method, headers=headers
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=60) as response:  # noqa: S310
+                return response.status, json.loads(response.read() or b"{}")
+        except urllib.error.HTTPError as e:
+            raw = e.read()
+            try:
+                return e.code, json.loads(raw or b"{}")
+            except ValueError:
+                return e.code, {"raw": raw[:200].decode(errors="replace")}
+
+    def healthy(self) -> bool:
+        try:
+            with urllib.request.urlopen(self.base + "/health", timeout=2):  # noqa: S310
+                return True
+        except OSError:
+            return False
+
+    def login(self, localpart: str) -> User:
+        """Development login, then the standard Matrix token login."""
+        status, issued = self.request(
+            "POST", "/_usir/client/v1/auth/dev/login", {"localpart": localpart}
+        )
+        if status != 200:
+            raise RequestFailed("POST", "dev/login", status, issued)
+        status, login = self.request(
+            "POST",
+            "/_matrix/client/v3/login",
+            {"type": "m.login.token", "token": issued["login_token"]},
+        )
+        if status != 200:
+            raise RequestFailed("POST", "/login", status, login)
+        return User(self, login["user_id"], login["access_token"])
+
+
+HS1 = Homeserver("hs1.usir.test", "http://127.0.0.1:8008", "hs1", "hs1-db")
+HS2 = Homeserver("hs2.usir.test", "http://127.0.0.1:8009", "hs2", "hs2-db")
+
+
+@dataclass
+class User:
+    server: Homeserver
+    user_id: str
+    token: str
+    _txn: int = field(default=0, repr=False)
+
+    def call(self, method: str, path: str, body: Any = None) -> tuple[int, Any]:
+        return self.server.request(method, path, body, token=self.token)
+
+    def ok(self, method: str, path: str, body: Any = None) -> Any:
+        status, answer = self.call(method, path, body)
+        if status != 200:
+            raise RequestFailed(method, path, status, answer)
+        return answer
+
+    @property
+    def state_key(self) -> str:
+        """The user ID without its sigil: the state key of a mute aimed at this user."""
+        return self.user_id.removeprefix("@")
+
+    # -- rooms ----------------------------------------------------------------
+
+    def state(self, room_id: str) -> dict[tuple[str, str], dict[str, Any]]:
+        events = self.ok("GET", f"/_matrix/client/v3/rooms/{q(room_id)}/state")
+        return {(e["type"], e["state_key"]): e for e in events}
+
+    def content(self, room_id: str, event_type: str, state_key: str = "") -> Any:
+        path = f"/_matrix/client/v3/rooms/{q(room_id)}/state/{q(event_type)}/{q(state_key)}"
+        status, answer = self.call("GET", path)
+        return answer if status == 200 else None
+
+    def put_state(
+        self, room_id: str, event_type: str, state_key: str, content: dict[str, Any]
+    ) -> tuple[int, Any]:
+        path = f"/_matrix/client/v3/rooms/{q(room_id)}/state/{q(event_type)}/{q(state_key)}"
+        return self.call("PUT", path, content)
+
+    def join(self, room_id: str, via: str | None = None) -> tuple[int, Any]:
+        suffix = f"?via={q(via)}" if via else ""
+        return self.call("POST", f"/_matrix/client/v3/join/{q(room_id)}{suffix}", {})
+
+    def knock(self, room_id: str, via: str) -> tuple[int, Any]:
+        return self.call("POST", f"/_matrix/client/v3/knock/{q(room_id)}?via={q(via)}", {})
+
+    def leave(self, room_id: str) -> tuple[int, Any]:
+        return self.call("POST", f"/_matrix/client/v3/rooms/{q(room_id)}/leave", {})
+
+    def act(self, room_id: str, action: str, target: str) -> tuple[int, Any]:
+        """invite, kick, ban or unban ``target``."""
+        return self.call(
+            "POST", f"/_matrix/client/v3/rooms/{q(room_id)}/{action}", {"user_id": target}
+        )
+
+    def send_text(self, room_id: str, text: str) -> tuple[int, Any]:
+        self._txn += 1
+        path = (
+            f"/_matrix/client/v3/rooms/{q(room_id)}/send/m.room.message/"
+            f"e2e{time.monotonic_ns()}-{self._txn}"
+        )
+        return self.call("PUT", path, {"msgtype": "m.text", "body": text})
+
+    def joined_rooms(self) -> set[str]:
+        return set(self.ok("GET", "/_matrix/client/v3/joined_rooms")["joined_rooms"])
+
+    def membership(self, room_id: str, user_id: str) -> str | None:
+        content = self.content(room_id, MEMBER, user_id)
+        return None if content is None else content.get("membership")
+
+    # -- communities ----------------------------------------------------------
+
+    def create_community(self, **fields: Any) -> str:
+        body = {"v": 1, "name": "端到端", "join_mode": "open", **fields}
+        answer = self.ok("POST", "/_usir/client/v1/communities", body)
+        assert answer["server_name"] == self.server.name
+        return str(answer["space_id"])
+
+    def status(self, space_id: str) -> dict[str, Any] | None:
+        content = self.content(space_id, STATUS)
+        return None if content is None else dict(content)
+
+    def channels(self, space_id: str, count: int = 3, timeout_s: float = 60) -> dict[str, str]:
+        """The space's channels, once the reconciler reports at least ``count``."""
+
+        def listed() -> dict[str, str] | None:
+            status = self.status(space_id)
+            if status is None or len(status.get("channels", {})) < count:
+                return None
+            return dict(status["channels"])
+
+        return wait_for(f"{count} channels", listed, timeout_s)
+
+
+def wait_for[T](what: str, probe: Callable[[], T | None], timeout_s: float = 60) -> T:
+    deadline = time.monotonic() + timeout_s
+    while True:
+        value = probe()
+        if value is not None and value is not False:
+            return value
+        if time.monotonic() > deadline:
+            raise AssertionError(f"timed out after {timeout_s} s waiting for {what}")
+        time.sleep(0.2)
+
+
+def timed[T](what: str, probe: Callable[[], T | None], timeout_s: float = 600) -> float:
+    """Seconds until ``probe`` gives a value."""
+    start = time.monotonic()
+    wait_for(what, probe, timeout_s)
+    return time.monotonic() - start
+
+
+def now_ms() -> int:
+    return int(time.time() * 1000)
+
+
+# ---------------------------------------------------------------------------
+# The containers
+
+
+def compose(*args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(  # noqa: S603
+        ["docker", "compose", "-f", str(COMPOSE_FILE), *args],  # noqa: S607
+        check=check,
+        capture_output=True,
+        text=True,
+    )
+
+
+def wait_healthy(server: Homeserver, timeout_s: float = 120) -> None:
+    wait_for(f"{server.name} to answer", server.healthy, timeout_s)
+    # /health answers before the module opened its gate: wait for /_usir as well.
+    wait_for(
+        f"the module of {server.name}",
+        lambda: server.request("GET", "/_usir/client/v1/server_info")[0] == 200,
+        timeout_s,
+    )
+
+
+def restart(server: Homeserver) -> None:
+    compose("restart", server.service)
+    wait_healthy(server)
+
+
+def kill(server: Homeserver) -> None:
+    """SIGKILL: no shutdown, whatever the process was doing stops mid-way."""
+    compose("kill", "-s", "SIGKILL", server.service)
+
+
+def start(server: Homeserver) -> None:
+    compose("start", server.service)
+    wait_healthy(server)
+
+
+def sql(server: Homeserver, statement: str) -> str:
+    done = compose(
+        "exec", "-T", server.db_service, "psql", "-U", "synapse", "-d", "synapse",
+        "-At", "-c", statement,
+    )  # fmt: skip
+    return done.stdout.strip()
+
+
+def set_tunable(server: Homeserver, key: str, value: Any) -> None:
+    """Store a tunable and restart the server so that it reads it (no admin API yet)."""
+    if value is None:
+        sql(server, f"DELETE FROM usir_common_tunables WHERE name = '{key}'")
+    else:
+        encoded = json.dumps(value).replace("'", "''")
+        sql(
+            server,
+            "INSERT INTO usir_common_tunables (name, value, updated_ts)"
+            f" VALUES ('{key}', '{encoded}', {now_ms()})"
+            " ON CONFLICT (name) DO UPDATE SET value = excluded.value",
+        )
+    restart(server)

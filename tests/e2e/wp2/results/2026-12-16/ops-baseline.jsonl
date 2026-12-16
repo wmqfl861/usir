@@ -1,0 +1,23 @@
+{"name": "environment", "scenario": "ops", "limits": "baseline", "communities_on_hs1": 44, "started": "2026-12-16T20:39:16Z"}
+{"name": "ops.channels_created", "seconds": 9.66}
+{"name": "ops.local_member_joined_30_channels", "seconds": 1.73}
+{"name": "ops.remote_member_joined_30_channels_by_app", "seconds": 17.27, "rate_limited": 0, "waited_s": 0.0, "joins_before_the_space_join_arrived": 0}
+{"name": "ops.local.mute", "seconds": 1.47}
+{"name": "ops.local.unmute", "seconds": 1.9}
+{"name": "ops.local.appoint_admin", "seconds": 1.91}
+{"name": "ops.local.dismiss_admin", "seconds": 2.29}
+{"name": "ops.local.kick", "seconds": 1.98}
+{"name": "ops.local.ban", "seconds": 1.86}
+{"name": "ops.local.unban", "seconds": 1.86}
+{"name": "ops.local.admin_rate_limited", "count": 0, "waited_s": 0.0}
+{"name": "ops.mute_all", "seconds": 1.93}
+{"name": "ops.unmute_all", "seconds": 1.97}
+{"name": "ops.remote.mute", "seconds": 1.87}
+{"name": "ops.remote.unmute", "seconds": 1.93}
+{"name": "ops.remote.appoint_admin", "seconds": 2.27}
+{"name": "ops.remote.dismiss_admin", "seconds": 2.19}
+{"name": "ops.remote.kick", "seconds": 1.85}
+{"name": "ops.remote.ban", "seconds": 1.45}
+{"name": "ops.remote.unban", "seconds": 1.37}
+{"name": "ops.remote.admin_rate_limited", "count": 0, "waited_s": 0.0}
+{"name": "ops.join_mode_approval_30_channels", "seconds": 1.7}

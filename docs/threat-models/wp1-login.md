@@ -104,4 +104,4 @@
 
 - 运营者命令：让服务账号换一个新令牌，并让所有设备下线（怀疑备份泄露、或从备份恢复之后用）。
 - 在 G1 的安全评审上讨论要不要让访问令牌过期（Synapse 的可刷新令牌，要 WP3 的核心库支持刷新），以缩小 R6。
-- 一键安装生成的配置里，发信只允许 STARTTLS 或 TLS（`smtp_security: none` 只给开发环境的 Mailpit 用）。
+- 一键安装生成的配置里，发信只允许 STARTTLS 或 TLS（`smtp_security: none` 只给开发环境的 Mailpit 用）。已做：`server/deploy/install.sh` 的 `--smtp-security` 只接受 `starttls` 和 `tls`。

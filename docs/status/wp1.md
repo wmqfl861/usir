@@ -5,7 +5,7 @@
 
 ## 做到哪一步
 
-第一阶段的第八批：给 WP10 的公共部分（管理接口的房间列表和成员、按账号等级换算上限、测试替身的暂停和注册时间）。之前的几批：登录的骨架 #10，邮箱验证码 #27，服务账号的限速豁免 #49，后台的登录、邀请码和可调数值 #50，通话中继的临时凭据 #54，二次验证和注销账号 #64，“登录架构”的端到端检查、验证报告和威胁模型 #75，需求追踪表里 WP1 牵头的 32 行的证据 #78，配置基线第一版 #84，都已合并。登录架构的端到端检查已经接进每晚的流水线（WP0 的 #80）。
+第一阶段的第九批：自建服务器的一键安装脚本第一版（`server/deploy/`）。之前的几批：登录的骨架 #10，邮箱验证码 #27，服务账号的限速豁免 #49，后台的登录、邀请码和可调数值 #50，通话中继的临时凭据 #54，二次验证和注销账号 #64，“登录架构”的端到端检查、验证报告和威胁模型 #75，需求追踪表里 WP1 牵头的 32 行的证据 #78，配置基线第一版 #84，给 WP10 的公共部分 #85，都已合并。登录架构的端到端检查（WP0 的 #80）和连续批准 10 人的实测（WP0 的 #86）已经接进每晚的流水线。
 
 - 公共部分：C7 签名的做法（`common/signing.py`，对照 `contracts/testvectors/signing/` 全部通过）；按入口代理的头取客户端地址（`client_address_header`、`trusted_proxies`）；`server_info` 接口和各子包填自己那部分的入口；模块之间找对象的 `registry`。
 - `auth`：Argon2id 的人机验证；登录放行和 Synapse 登录检查，只有模块放行的令牌登录能得到设备；单设备接管（进展续期、完成、超时下线、后来的登录替换）；密钥身份的注册和登录；邀请码的校验和扣次数；按地址的注册限速。
@@ -22,16 +22,26 @@
 - 配置基线第一版（`server/deploy/dev/synapse/baseline.yaml`）：WP2 在开发环境的基线模式下发现，Synapse 的 `rc_message` 把邀请、加入和状态事件也算作消息，按默认的每秒 0.2 条、突发 10 条，审核人连续批准 10 人进入 30 个频道的社群（310 个邀请）从第 11 个邀请起就被拒，新成员自己加入 31 个房间也一样。基线把 `rc_message` 放宽到每秒 2 条、突发 400 条，只留给成员事件和状态事件；需求里“发消息的频率上限”改由模块计数（`common/messages.py`）：在 `check_event_allowed` 里按账号计数本服务器账号发出的、不是状态事件的每一个事件，消息、加密事件、贴纸、表情回应、删除和叫对方上线都算，换个事件类型绕不过去；服务账号不计。超了答 429 `M_LIMIT_EXCEEDED` 带 `retry_after_ms`，和 Synapse 自己的限速一样，SDK 会等到时间再发，事件没有建立，同一个事务号可以重发。数值是可调数值 `common.messages_per_minute`（默认 12，0 表示模块不计数）和 `common.message_burst`（默认 10），也就是原来的默认值。这改了技术方案“限速基线”表里的一行：`rc_message` 原来是“保持默认，需求里‘发消息的频率上限’由它承担”。基线另外写明 `allow_guest_access`、`login_via_existing_session` 关闭（原本就是默认，登录架构依赖它们），`enable_3pid_changes` 关闭（模块不把邮箱和手机号交给 Synapse），并注明永远不设 `registration_shared_secret`。
 - 测量：真实 Synapse 上加载基线的集成测试 `tests/integration/test_baseline.py`（SQLite，单台）310 个邀请和 310 次加入没有一次 429，各约 12 秒；开发环境的 `tests/e2e/wp1/batch_approvals.py`（PostgreSQL，`USIR_DEV_LIMITS=baseline`，10 个新成员一半在 hs2）在最新主干上跑了两遍，620 个请求全部 200：本机的邀请和加入中位数约 80 毫秒，发往 hs2 的邀请中位数 145 毫秒、95% 在 1.15 秒以内，hs2 成员的加入中位数 90 毫秒、95% 在 0.8 秒以内；10 人连批的邀请共约 73 秒，加入共约 41 秒，即批准一个人 2 到 6 秒。
 - 给 WP10（第二阶段的治理要用）：管理接口的客户端加了 `list_rooms`（分页列出本服务器知道的房间，带建房者和本服务器的成员数；只收到邀请的房间建房者是空串）和 `room_members`；用量检查加了 `ctx.usage.scale(账号, 正常的上限)`，按账号的等级给出整数上限（用整数算，避免小数乘法再向上取整多出 1），发消息的两个数值都经它换算，检查器给出不合理的数时用正常的上限、只记错误不记账号；被暂停的账号由检查器答 403 `M_USER_SUSPENDED`。测试替身的账号带注册时间（秒，和 Synapse 一样）和暂停状态，假的管理接口处理暂停。
+- 一键安装脚本第一版（`server/deploy/install.sh`，说明在 `server/deploy/README.md`）：在全新的 Debian 或 Ubuntu 上装好 Synapse 和 U社 模块、PostgreSQL、入口代理（Caddy，向 Let's Encrypt 申请证书）和中继（coturn），装完自检并打印第一批邀请码；再运行一次就是升级，沿用上次的选项，数据和密钥不变。要点：
+  - Synapse 镜像由官方镜像加上 `usir_synapse` 在本机构建，构建目录里只有这一个包，最后一步再确认没有 `usir_synapse_dev`。
+  - 四个容器都用宿主网络：Docker 的端口转发会把 IPv6 客户端的地址换成它自己的，入口代理按地址限速就会把所有 IPv6 用户算成一个人；中继也要一大段端口。Synapse 和 PostgreSQL 只听 127.0.0.1。
+  - 密钥（数据库口令、模块的身份密钥和后台链接密钥、中继的共享密钥、Synapse 的两个密钥）只生成一次，只放在 `secrets/` 下的文件里，每个文件只有用它的容器读得到，配置文件里没有密钥（Synapse 设了 `allow_secrets_in_config: false`）。身份密钥或数据库口令不见了而数据还在时拒绝继续，不会悄悄换新的。
+  - 自建服务器默认要求邀请码（模块配置里的 `auth.invite_code_required: true`，运营者随时可以用 `usir-admin` 改）。邮件服务器可选，只允许 STARTTLS 或 TLS（威胁模型的后续工作）；不设时只开放密钥身份注册。
+  - 不保留 IP：入口代理的日志只留证书管理的错误。实测发现只把级别设成 ERROR 不够，Synapse 停着时每个失败的请求都会连同客户端地址和请求头记一条，所以只放行 `tls` 下的日志。coturn 的 `log-file=/dev/null` 要配 `simple-log`，否则它想写 `/dev/null_日期.log`。Synapse 的日志从 WARNING 起，访问记录不记。
+  - 云服务器在 1:1 NAT 后面时（公网地址不在网卡上），脚本按域名的 A 记录给 coturn 设 `external-ip`。
+  - 自检（`server/deploy/selfcheck.py`，装在 `<安装目录>/bin/selfcheck`）在 Synapse 容器里只连本机：证书、客户端和联邦接口、签名公钥、`/.well-known/matrix/server`、服务器信息；开发登录 404、镜像里没有开发包、Synapse 的管理接口不对外、自己的注册关闭、没有密码登录；中继的地址探测，用模块签发的凭据在 UDP 和 TCP 上实际分配中继、转发地址是公网地址、拒绝转发到内网和本机地址、可以转发到本服务器的公网地址。
+  - 本机实测（Ubuntu 24.04 的开发容器，`--tls internal`）：第一次安装 24 到 28 秒，自检 20 项全部通过（本机的地址不是公网地址，“可以转发到本服务器的公网地址”这一项不做）；再运行一次（升级）数据、邀请码和账号都在，旧镜像删掉；模拟 1:1 NAT（`--public-ip 203.0.113.7`）时中继给出的转发地址是 203.0.113.7；加上和去掉邮件服务器都生效，密码只在 `secrets/` 里；同一台机器上再装第二台、身份密钥丢失时都拒绝。按真实流程：没有邀请码的密钥身份注册得到 403 `USIR_AUTH_INVITE_CODE_REQUIRED`，错的邀请码得到 `USIR_AUTH_INVITE_CODE_INVALID`，带邀请码注册、令牌登录、同步、从模块接口取中继凭据并在 coturn 上分配都成功；从本机网卡地址（不是 127.0.0.1）发来的这些请求之后，Synapse 的 `user_ips` 里只有 127.0.0.1，所有容器的日志里找不到这个地址、账号 ID 和邀请码。ACME 申请证书要等公网测试环境，本地只核对了 Caddy 把两种模式的配置解析成预期的签发方。
 - 服务账号的限速豁免（WP2 在两台服务器的测试里发现）：原来用模块回调 `get_ratelimit_override_for_user` 返回每秒 0 次、突发 0 次，Synapse 1.167 把它当成“一次都不许”，服务账号一个邀请都发不出；而且这个回调只有邀请的三个限速器会问，发消息、踢人和封禁的 `rc_message` 不问。现在改为每次启动经管理接口写 Synapse 自己的按账号覆盖（`override_ratelimit`，每秒 0 条即完全不限速），所有限速器都先查它。本机监听还没起来时重试约两分钟，仍然不行就启动失败，提示检查 `admin_api_base_url`。证据：`tests/common/test_service.py`，真实 Synapse 上服务账号连发 12 个邀请（超过邀请和消息限速的突发 10 次）的 `tests/integration/test_synapse.py::test_the_service_account_is_exempt_from_rate_limits`，去掉豁免时同一测试得到 429。
 
 ## 下一步
 
-1. 等 WP2 在开发环境的基线模式下用真实的社群流程复测连续批准（审核人的 App 发邀请、对账器拉人进频道），结果引用到这里。WP0 把 `batch_approvals.py` 接进每晚的流水线，宽松模式下模块不计数。
-2. 一键安装脚本，资源压测脚本和初步数值（验证 14）。
+1. 等 WP2 在开发环境的基线模式下用真实的社群流程复测连续批准（审核人的 App 发邀请、对账器拉人进频道），结果引用到这里。WP0 的 #86 已把 `batch_approvals.py` 接进每晚的流水线：基线模式下手动跑 112 秒通过，310 个邀请 63.6 秒、310 次加入 38.6 秒；宽松模式下 `common.messages_per_minute` 是 0，模块不计数。
+2. 公网测试环境：等 Ak 的两台服务器和测试域名（要准备的东西写在项目文件 `wp1/public-test-env.md`），到位后用安装脚本装好，确认 ACME、两台互相联邦、从外网访问。请 WP0 在流水线里加一个在全新的 Ubuntu 上运行 `install.sh --tls internal` 的检查。资源压测脚本和初步数值（验证 14）。
 3. 短信适配器、防刷和到达率统计脚本（验证 13）；大陆连接的测量脚本和报告模板（验证 03）。
-4. 威胁模型的后续工作：服务账号换令牌的运营者命令；G1 安全评审讨论访问令牌要不要过期；安装脚本只允许加密的发信。
-5. 第二阶段：私聊请求和叫对方上线经用量检查，动作名 `dm.request` 和 `dm.nudge`，计数在 WP10；服务器判断的接口 `ctx.servers`（WP10 的 ADR 0004）。
-6. 中继的流量上限在第三阶段。
+4. 威胁模型的后续工作：服务账号换令牌的运营者命令；G1 安全评审讨论访问令牌要不要过期。
+5. 安装脚本的后续：公网测试环境的推送网关（等 Firebase 项目和苹果开发者账号）；中继同时监听 443 端口（TCP 443 被入口代理占用，要加一层按协议分流的转发，做法等“中继”和“从中国大陆连接”两项验证）。
+6. 第二阶段：私聊请求和叫对方上线经用量检查，动作名 `dm.request` 和 `dm.nudge`，计数在 WP10；服务器判断的接口 `ctx.servers`（WP10 的 ADR 0004）。
+7. 中继的流量上限在第三阶段。
 
 ## 已经达到的验收标准
 
@@ -47,6 +57,7 @@
 - 邮箱验证码的注册和登录（五种方式里的第一种）：新地址注册、老地址登录并开始接管、地址按规范形式比较、错的验证码倒数、过期和用过的作废。证据：`tests/auth/test_email.py`、`test_codes.py`，真实 Synapse 和 SMTP 上的 `tests/integration/test_synapse.py::test_email_codes_register_and_log_in`。
 - 后台用命令行签发的一次性链接登录：链接只能用一次，伪造、过期、别的服务器的链接换不到会话，没有会话或会话过期、退出后的请求都被拒绝，别的网站发起的写操作和换会话被拒绝；邀请码能发放、列出和撤销；可调数值改了立即生效，不合法的修改一项都不改；命令行的每个命令在真实 Synapse 上跑通。证据：`tests/auth/test_admin.py`、`tests/auth/test_admin_cli.py`，真实 Synapse 上的 `tests/integration/test_synapse.py::test_admin_session_and_its_checks`、`test_admin_api_invite_codes_and_config`、`test_admin_command_line`。
 - 服务器信息接口和中继凭据：`server_info` 的 `relay` 部分；凭据的口令能按 coturn 的算法核对，标签里没有账号 ID，每天更换，没有登录拿不到。证据：`tests/relay/test_relay.py`，真实 Synapse 上的 `tests/integration/test_synapse.py::test_relay_credentials`。经 coturn 实际中继的一项留给开发环境的冒烟测试和“中继”这项验证。
+- 自建服务器默认不开放注册，由部署者发放和撤销邀请码（一键安装的部分）：安装脚本把 `auth.invite_code_required` 设为打开，第一次安装时发放第一批邀请码，之后用 `usir-admin invite create | list | revoke` 管理；自检报告是否要邀请码。证据：`server/deploy/install.sh`、`server/deploy/selfcheck.py`，本机实测见上面“一键安装脚本第一版”。
 - 自检里“没有明文邮箱”（部分）：数据库和 Synapse 日志里找不到测试用的邮箱地址和验证码。证据：`test_email_codes_register_and_log_in`、`tests/auth/test_identities.py::test_the_table_holds_no_address`、`test_email.py::test_logs_carry_no_address_or_code`。一键部署的自检脚本到时复用同样的检查。
 
 ## 没有解决的问题

@@ -1,0 +1,687 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Measurements for verification report 04: community-wide operations at the scale of
+the verification table, on the two development servers.
+
+    python3 scale.py ops                    # 30 channels: every operation, both servers
+    python3 scale.py approve                # approving 10 people in a row, 30 channels
+    python3 scale.py newchannel --members 5000
+
+Needs ``tools/dev/env.sh up`` (``USIR_DEV_LIMITS=baseline`` for the rate limits of the
+configuration baseline) with the current module code loaded. Every measurement is
+printed as one JSON line and appended to ``--out``. The app's part (a member of the
+other server joining channels, a reviewer sending channel invitations) is played by
+plain Matrix requests that wait out 429 answers the way the app will.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import threading
+import time
+from collections.abc import Callable, Iterable
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from typing import Any
+
+from harness import (
+    CHANNELS,
+    HS1,
+    HS2,
+    MUTE,
+    MUTE_ALL,
+    PL,
+    ROLES,
+    SETTINGS,
+    Homeserver,
+    User,
+    compose,
+    q,
+    sql,
+    wait_for,
+)
+
+CHANNEL_COUNT = 30
+TIMEOUT_S = 600
+RESULTS: list[dict[str, Any]] = []
+#: The owner's own requests count against the owner's rc_message under the baseline.
+OWNER_LIMITS: Limited
+OUT: Path | None = None
+_lock = threading.Lock()
+
+
+def record(name: str, **values: Any) -> None:
+    entry = {"name": name, **values}
+    line = json.dumps(entry, ensure_ascii=False)
+    print(line, flush=True)
+    with _lock:
+        RESULTS.append(entry)
+        if OUT is not None:
+            with OUT.open("a", encoding="utf-8") as fh:
+                fh.write(line + "\n")
+
+
+class Limited:
+    """Counts the 429 answers a client had to wait out, and the channel joins refused
+    because the community's server had not yet seen the member's join of the space."""
+
+    def __init__(self) -> None:
+        self.count = 0
+        self.waited_s = 0.0
+        self.too_early = 0
+        self.timeouts = 0
+        self._lock = threading.Lock()
+
+    def call(self, user: User, method: str, path: str, body: Any = None) -> Any:
+        early = 0
+        timeouts = 0
+        while True:
+            try:
+                status, answer = user.call(method, path, body)
+            except TimeoutError:
+                # A join of a big room can outlast the client's timeout; joins and state
+                # writes are idempotent, so the app sends the request again.
+                timeouts += 1
+                with self._lock:
+                    self.timeouts += 1
+                if timeouts > 5:
+                    raise
+                continue
+            if status == 200:
+                return answer
+            if status == 403 and "required rooms" in str(answer.get("error")) and early < 20:
+                # A restricted join checked by a server that has not received the
+                # space join yet: the app tries again shortly.
+                early += 1
+                with self._lock:
+                    self.too_early += 1
+                time.sleep(0.5)
+                continue
+            if status != 429:
+                raise AssertionError(f"{method} {path.split('?')[0]}: {status} {answer}")
+            wait = max(int(answer.get("retry_after_ms", 1000)), 50) / 1000
+            with self._lock:
+                self.count += 1
+                self.waited_s += wait
+            time.sleep(wait)
+
+
+OWNER_LIMITS = Limited()
+
+
+def seconds(probe: Callable[[], bool], what: str, timeout_s: float = TIMEOUT_S) -> float:
+    start = time.monotonic()
+    wait_for(what, lambda: probe() or None, timeout_s)
+    return round(time.monotonic() - start, 2)
+
+
+def in_list(rooms: Iterable[str]) -> str:
+    return ", ".join(f"'{r}'" for r in rooms)
+
+
+def memberships(server: Homeserver, rooms: Iterable[str], user_id: str) -> dict[str, str]:
+    rows = sql(
+        server,
+        "SELECT room_id, membership FROM current_state_events WHERE type = 'm.room.member'"
+        f" AND state_key = '{user_id}' AND room_id IN ({in_list(rooms)})",
+    )
+    return dict(line.split("|", 1) for line in rows.splitlines() if line)
+
+
+def power(server: Homeserver, rooms: Iterable[str]) -> dict[str, dict[str, Any]]:
+    rows = sql(
+        server,
+        "SELECT c.room_id, j.json FROM current_state_events c JOIN event_json j"
+        f" USING (event_id) WHERE c.type = '{PL}' AND c.room_id IN ({in_list(rooms)})",
+    )
+    found = {}
+    for line in rows.splitlines():
+        room_id, raw = line.split("|", 1)
+        found[room_id] = json.loads(raw)["content"]
+    return found
+
+
+def state_count(server: Homeserver, rooms: Iterable[str], event_type: str) -> int:
+    return int(
+        sql(
+            server,
+            "SELECT count(*) FROM current_state_events WHERE"
+            f" type = '{event_type}' AND room_id IN ({in_list(rooms)})",
+        )
+    )
+
+
+def joined_count(server: Homeserver, room_id: str) -> int:
+    return int(
+        sql(
+            server,
+            "SELECT count(*) FROM current_state_events WHERE type = 'm.room.member'"
+            f" AND room_id = '{room_id}' AND membership = 'join'",
+        )
+    )
+
+
+def communities(server: Homeserver) -> int:
+    return int(sql(server, "SELECT count(*) FROM usir_community_spaces WHERE state <> 'dissolved'"))
+
+
+def limits() -> str:
+    """loose or baseline: the limits file hs1 was started with."""
+    cmdline = compose("exec", "-T", "hs1", "cat", "/proc/1/cmdline").stdout
+    for arg in cmdline.split("\0"):
+        if arg.startswith("/config/limits-"):
+            return arg.removeprefix("/config/limits-").removesuffix(".yaml")
+    return "unknown"
+
+
+# ---------------------------------------------------------------------------
+# A community with 30 channels
+
+
+def thirty_channels(owner: User, space_id: str, **settings: Any) -> dict[str, str]:
+    listing = owner.content(space_id, CHANNELS)
+    extra = [
+        {"key": f"c{i:02d}", "name": f"频道{i:02d}", "kind": "chat", "order": 3 + i}
+        for i in range(CHANNEL_COUNT - len(listing["channels"]))
+    ]
+    OWNER_LIMITS.call(
+        owner,
+        "PUT",
+        f"/_matrix/client/v3/rooms/{q(space_id)}/state/{q(CHANNELS)}/",
+        {**listing, "channels": [*listing["channels"], *extra]},
+    )
+    return owner.channels(space_id, count=CHANNEL_COUNT, timeout_s=TIMEOUT_S)
+
+
+def join_channels(user: User, rooms: Iterable[str], via: str | None, limited: Limited) -> None:
+    """The app of a member joining the channels one after another."""
+    suffix = f"?via={q(via)}" if via else ""
+    for room_id in rooms:
+        limited.call(user, "POST", f"/_matrix/client/v3/join/{q(room_id)}{suffix}", {})
+
+
+def ops(stamp: str) -> None:
+    owner = HS1.login(f"scaleowner{stamp}")
+    space_id = owner.create_community()
+    start = time.monotonic()
+    channels = thirty_channels(owner, space_id)
+    rooms = list(channels.values())
+    chats = [r for k, r in channels.items() if k not in ("announcements", "files")]
+    record("ops.channels_created", seconds=round(time.monotonic() - start, 2))
+
+    local = HS1.login(f"scalelocal{stamp}")
+    local.ok("POST", f"/_matrix/client/v3/join/{q(space_id)}", {})
+    record(
+        "ops.local_member_joined_30_channels",
+        seconds=seconds(
+            lambda: (
+                set(memberships(HS1, rooms, local.user_id).values()) == {"join"}
+                and len(memberships(HS1, rooms, local.user_id)) == CHANNEL_COUNT
+            ),
+            "the local member in every channel",
+        ),
+    )
+
+    remote = HS2.login(f"scaleremote{stamp}")
+    limited = Limited()
+    begin = time.monotonic()
+    limited.call(remote, "POST", f"/_matrix/client/v3/join/{q(space_id)}?via={HS1.name}", {})
+    join_channels(remote, rooms, HS1.name, limited)
+    record(
+        "ops.remote_member_joined_30_channels_by_app",
+        seconds=round(time.monotonic() - begin, 2),
+        rate_limited=limited.count,
+        waited_s=round(limited.waited_s, 1),
+        joins_before_the_space_join_arrived=limited.too_early,
+    )
+
+    for target, server_label in ((local, "local"), (remote, "remote")):
+        operations(owner, space_id, rooms, chats, target, server_label)
+
+    # Last, because it cannot be undone: open -> approval encrypts all 30 channels.
+    settings = owner.content(space_id, SETTINGS)
+    OWNER_LIMITS.call(
+        owner,
+        "PUT",
+        f"/_matrix/client/v3/rooms/{q(space_id)}/state/{q(SETTINGS)}/",
+        {**settings, "join_mode": "approval"},
+    )
+    record(
+        "ops.join_mode_approval_30_channels",
+        seconds=seconds(
+            lambda: state_count(HS1, rooms, "m.room.encryption") == CHANNEL_COUNT,
+            "every channel encrypted",
+        ),
+    )
+
+
+def operations(
+    owner: User,
+    space_id: str,
+    rooms: list[str],
+    chats: list[str],
+    target: User,
+    label: str,
+) -> None:
+    user_id = target.user_id
+    # The admin's own requests count against the admin's rc_message: waited out
+    # before the clock of each measurement starts.
+    admin = Limited()
+
+    def put(event_type: str, state_key: str, content: dict[str, Any]) -> None:
+        admin.call(
+            owner,
+            "PUT",
+            f"/_matrix/client/v3/rooms/{q(space_id)}/state/{q(event_type)}/{q(state_key)}",
+            content,
+        )
+
+    def act(action: str) -> None:
+        admin.call(
+            owner,
+            "POST",
+            f"/_matrix/client/v3/rooms/{q(space_id)}/{action}",
+            {"user_id": user_id},
+        )
+
+    def levels(value: int | None) -> bool:
+        found = power(HS1, rooms)
+        return len(found) == CHANNEL_COUNT and all(
+            pl.get("users", {}).get(user_id) == value for pl in found.values()
+        )
+
+    def everywhere(membership: str) -> bool:
+        found = memberships(HS1, rooms, user_id)
+        return len(found) == CHANNEL_COUNT and set(found.values()) == {membership}
+
+    def measure(name: str, probe: Callable[[], bool]) -> None:
+        record(f"ops.{label}.{name}", seconds=seconds(probe, f"{name} of the {label} member"))
+
+    until = int(time.time() * 1000) + 3_600_000
+    put(MUTE, target.state_key, {"v": 1, "until_ts": until})
+    measure("mute", lambda: levels(-1))
+    put(MUTE, target.state_key, {})
+    measure("unmute", lambda: levels(None))
+    put(ROLES, "", {"v": 1, "admins": [user_id]})
+    measure("appoint_admin", lambda: levels(50))
+    put(ROLES, "", {"v": 1, "admins": []})
+    measure("dismiss_admin", lambda: levels(None))
+    act("kick")
+    measure("kick", lambda: everywhere("leave"))
+    act("ban")
+    measure("ban", lambda: everywhere("ban"))
+    act("unban")
+    measure("unban", lambda: everywhere("leave"))
+    record(f"ops.{label}.admin_rate_limited", count=admin.count, waited_s=round(admin.waited_s, 1))
+    if label == "local":
+        # Everyone muted: the send level of the chat channels goes up.
+        put(MUTE_ALL, "", {"v": 1, "enabled": True})
+        record(
+            "ops.mute_all",
+            seconds=seconds(
+                lambda: all(pl.get("events_default") == 50 for pl in power(HS1, chats).values()),
+                "everyone muted",
+            ),
+        )
+        put(MUTE_ALL, "", {"v": 1, "enabled": False})
+        record(
+            "ops.unmute_all",
+            seconds=seconds(
+                lambda: all(pl.get("events_default") == 0 for pl in power(HS1, chats).values()),
+                "everyone unmuted",
+            ),
+        )
+
+
+# ---------------------------------------------------------------------------
+# Approving 10 people in a row
+
+
+def approve(stamp: str, count: int = 10) -> None:
+    owner = HS1.login(f"reviewer{stamp}")
+    space_id = owner.create_community()
+    channels = thirty_channels(owner, space_id)
+    rooms = list(channels.values())
+    settings = owner.content(space_id, SETTINGS)
+    OWNER_LIMITS.call(
+        owner,
+        "PUT",
+        f"/_matrix/client/v3/rooms/{q(space_id)}/state/{q(SETTINGS)}/",
+        {**settings, "join_mode": "approval"},
+    )
+    seconds(
+        lambda: state_count(HS1, rooms, "m.room.encryption") == CHANNEL_COUNT,
+        "every channel encrypted",
+    )
+    applicants = [(HS1 if i % 2 == 0 else HS2).login(f"applicant{i}x{stamp}") for i in range(count)]
+    for person in applicants:
+        person.ok("POST", f"/_matrix/client/v3/knock/{q(space_id)}?via={HS1.name}", {"reason": ""})
+    seconds(
+        lambda: all(
+            memberships(HS1, [space_id], p.user_id).get(space_id) == "knock" for p in applicants
+        ),
+        "every knock on hs1",
+    )
+
+    reviewer = Limited()
+    begin = time.monotonic()
+    per_person = []
+    for person in applicants:
+        started = time.monotonic()
+        for room_id in [space_id, *rooms]:
+            reviewer.call(
+                owner,
+                "POST",
+                f"/_matrix/client/v3/rooms/{q(room_id)}/invite",
+                {"user_id": person.user_id},
+            )
+        per_person.append(round(time.monotonic() - started, 2))
+    record(
+        "approve.reviewer_sent_all_invitations",
+        people=count,
+        invitations=count * (CHANNEL_COUNT + 1),
+        seconds=round(time.monotonic() - begin, 2),
+        per_person_s=per_person,
+        rate_limited=reviewer.count,
+        waited_s=round(reviewer.waited_s, 1),
+    )
+
+    joiner = Limited()
+    begin = time.monotonic()
+
+    def accept(person: User) -> None:
+        via = None if person.server is HS1 else HS1.name
+        suffix = f"?via={q(via)}" if via else ""
+        joiner.call(person, "POST", f"/_matrix/client/v3/join/{q(space_id)}{suffix}", {})
+        join_channels(person, rooms, via, joiner)
+
+    with ThreadPoolExecutor(max_workers=count) as pool:
+        list(pool.map(accept, applicants))
+    record(
+        "approve.applicants_joined_everything",
+        seconds=round(time.monotonic() - begin, 2),
+        rate_limited=joiner.count,
+        waited_s=round(joiner.waited_s, 1),
+        joins_before_the_space_join_arrived=joiner.too_early,
+    )
+    record(
+        "approve.nothing_pending",
+        seconds=seconds(
+            lambda: not (owner.status(space_id) or {}).get("pending_invites"),
+            "an empty waiting list",
+        ),
+    )
+
+
+# ---------------------------------------------------------------------------
+# A new channel in a large community
+
+
+def logins(server: Homeserver, localparts: list[str], workers: int = 8) -> list[User]:
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        return list(pool.map(server.login, localparts))
+
+
+def joined_members(server: Homeserver, room_id: str) -> set[str]:
+    rows = sql(
+        server,
+        "SELECT state_key FROM current_state_events WHERE type = 'm.room.member'"
+        f" AND room_id = '{room_id}' AND membership = 'join'",
+    )
+    return set(rows.splitlines())
+
+
+def newchannel(
+    stamp: str, members: int, remote: int, space_id: str | None = None, key: str = "new"
+) -> None:
+    """``space_id``: carry on with the community of an earlier run; ``key``: the new channel."""
+    owner = HS1.login(f"bigowner{stamp}")
+    if space_id is None:
+        space_id = owner.create_community()
+    channels = owner.channels(space_id)
+    already = joined_members(HS1, space_id)
+    everywhere = already.intersection(*(joined_members(HS1, r) for r in channels.values()))
+    local = [f"big{stamp}x{i}" for i in range(members - 1 - remote)]
+    far = [f"bigr{stamp}x{i}" for i in range(remote)]
+    begin = time.monotonic()
+    # A carried-on run logs in only the members still to join (and one member for
+    # the latency test): every login adds a device, which the other server fetches.
+    people = logins(
+        HS1, [lp for i, lp in enumerate(local) if i == 0 or f"@{lp}:{HS1.name}" not in already]
+    )
+    others = logins(HS2, [lp for lp in far if f"@{lp}:{HS2.name}" not in everywhere])
+    record(
+        "newchannel.logins",
+        members=len(people) + len(others),
+        seconds=round(time.monotonic() - begin, 2),
+    )
+
+    limited = Limited()
+    begin = time.monotonic()
+
+    def join(user: User) -> None:
+        via = HS1.name if user.server is HS2 else None
+        suffix = f"?via={q(via)}" if via else ""
+        if user.user_id not in already:
+            limited.call(user, "POST", f"/_matrix/client/v3/join/{q(space_id)}{suffix}", {})
+        if via:
+            join_channels(user, channels.values(), via, limited)
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        list(pool.map(join, [*people, *others]))
+    record(
+        "newchannel.space_joins",
+        members=members,
+        joined_before=len(already),
+        seconds=round(time.monotonic() - begin, 2),
+        rate_limited=limited.count,
+        joins_before_the_space_join_arrived=limited.too_early,
+        timed_out=limited.timeouts,
+    )
+    general = channels["general"]
+    record(
+        "newchannel.reconciler_caught_up_with_the_joins",
+        members=members,
+        seconds=seconds(lambda: joined_count(HS1, general) >= members, "everyone in general", 7200),
+    )
+
+    listing = owner.content(space_id, CHANNELS)
+    order = max(channel["order"] for channel in listing["channels"]) + 1
+    added = {"key": key, "name": f"新频道 {key}", "kind": "chat", "order": order}
+    wanted = len(listing["channels"]) + 1
+    OWNER_LIMITS.call(
+        owner,
+        "PUT",
+        f"/_matrix/client/v3/rooms/{q(space_id)}/state/{q(CHANNELS)}/",
+        {**listing, "channels": [*listing["channels"], added]},
+    )
+    begin = time.monotonic()
+
+    def new_room() -> str | None:
+        # The reconciler's own table: the room exists before its members are added
+        # (the status is written at the end of the pass).
+        found = sql(
+            HS1,
+            "SELECT room_id FROM usir_community_channels WHERE space_id ="
+            f" '{space_id}' AND channel_key = '{key}' AND room_id IS NOT NULL",
+        )
+        return found or None
+
+    new = wait_for("the new channel's room", new_room, TIMEOUT_S)
+    created = round(time.monotonic() - begin, 2)
+    progress: list[tuple[int, float]] = []
+    local_members = members - remote
+    while True:
+        joined = joined_count(HS1, new)
+        progress.append((joined, round(time.monotonic() - begin, 1)))
+        if joined >= local_members + 1:  # and the service account
+            break
+        if time.monotonic() - begin > 7200:
+            raise AssertionError(f"only {joined} of {local_members} joined in two hours")
+        time.sleep(2)
+    invited = 0
+    if remote:
+        invited_at = seconds(
+            lambda: (
+                int(
+                    sql(
+                        HS1,
+                        "SELECT count(*) FROM current_state_events WHERE type = 'm.room.member'"
+                        f" AND room_id = '{new}' AND membership = 'invite'",
+                    )
+                )
+                >= remote
+            ),
+            "every remote member invited",
+            7200,
+        )
+        invited = remote
+    else:
+        invited_at = 0.0
+    record(
+        "newchannel.everyone_in_the_new_channel",
+        members=members,
+        remote=remote,
+        room_created_s=created,
+        local_joined_s=progress[-1][1],
+        remote_invited_after_s=invited_at,
+        invited=invited,
+        status_written_s=seconds(
+            lambda: len((owner.status(space_id) or {}).get("channels", {})) == wanted,
+            "the new channel in the status",
+        ),
+        progress=progress[:: max(1, len(progress) // 40)],
+    )
+    record(
+        "newchannel.rooms",
+        owner=owner.user_id,
+        member=people[0].user_id,
+        big=new,
+        general=general,
+    )
+    latency(owner, people[0], new)
+
+
+SYNC_FILTER = json.dumps(
+    {
+        "presence": {"types": []},
+        "account_data": {"types": []},
+        "room": {
+            "state": {"types": []},
+            "ephemeral": {"types": []},
+            "account_data": {"types": []},
+            "timeline": {"limit": 20, "types": ["m.room.message"]},
+        },
+    }
+)
+
+
+def delivery(sender: User, receiver: User, room_id: str, samples: int) -> dict[str, float]:
+    """Milliseconds to send a message, and from sending it to the receiver's sync."""
+    path = f"/_matrix/client/v3/sync?filter={q(SYNC_FILTER)}"
+    since = [receiver.ok("GET", path + "&timeout=0")["next_batch"]]
+
+    def listen(stop: threading.Event, arrived: dict[str, float], wanted: list[str]) -> None:
+        while not stop.is_set():
+            body = receiver.ok("GET", f"{path}&timeout=10000&since={q(since[0])}")
+            since[0] = body["next_batch"]
+            room = body.get("rooms", {}).get("join", {}).get(room_id, {})
+            for event in room.get("timeline", {}).get("events", []):
+                arrived.setdefault(event["event_id"], time.monotonic())
+            if wanted and wanted[0] in arrived:
+                return
+
+    sends, deliveries = [], []
+    for i in range(samples):
+        arrived: dict[str, float] = {}
+        wanted: list[str] = []
+        stop = threading.Event()
+        listener = threading.Thread(target=listen, args=(stop, arrived, wanted))
+        listener.start()
+        time.sleep(0.3)  # the long poll is waiting
+        while True:  # only the attempt that got through is timed
+            began = time.monotonic()
+            status, body = sender.send_text(room_id, f"测量 {i}")
+            if status != 429:
+                break
+            time.sleep(max(int(body.get("retry_after_ms", 1000)), 50) / 1000)
+        assert status == 200, body
+        sends.append(time.monotonic() - began)
+        wanted.append(body["event_id"])
+        listener.join(timeout=30)
+        stop.set()
+        if body["event_id"] in arrived:
+            deliveries.append(arrived[body["event_id"]] - began)
+        listener.join()
+
+    def ms(values: list[float], share: float) -> float:
+        ordered = sorted(values)
+        return round(ordered[min(int(len(ordered) * share), len(ordered) - 1)] * 1000, 1)
+
+    return {
+        "send_median_ms": ms(sends, 0.5),
+        "send_p90_ms": ms(sends, 0.9),
+        "delivered": len(deliveries),
+        "delivery_median_ms": ms(deliveries, 0.5) if deliveries else -1,
+        "delivery_p90_ms": ms(deliveries, 0.9) if deliveries else -1,
+    }
+
+
+def latency(owner: User, member: User, big: str, label: str = "", samples: int = 20) -> None:
+    """Messages in the big room and in a two-member room: the cost of the callbacks."""
+    small_owner = HS1.login(f"smallowner{label}{int(time.time())}")
+    small_space = small_owner.create_community()
+    small = small_owner.channels(small_space)["general"]
+    small_member = HS1.login(f"smallmember{label}{int(time.time())}")
+    small_member.ok("POST", f"/_matrix/client/v3/join/{q(small_space)}", {})
+    # Joins the channel itself, as an app would: with the callbacks switched off for a
+    # comparison, the reconciler does not see the space join.
+    OWNER_LIMITS.call(small_member, "POST", f"/_matrix/client/v3/join/{q(small)}", {})
+    for size, sender, receiver, room_id in (
+        ("big", owner, member, big),
+        ("small", small_owner, small_member, small),
+    ):
+        record(
+            f"latency{label}.{size}_room",
+            members=joined_count(HS1, room_id),
+            **delivery(sender, receiver, room_id, samples),
+        )
+
+
+def main() -> None:
+    global OUT
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("scenario", choices=["ops", "approve", "newchannel", "latency"])
+    parser.add_argument("--room", help="latency: the big room of an earlier newchannel run")
+    parser.add_argument("--owner", help="latency: its owner's localpart")
+    parser.add_argument("--member", help="latency: a member's localpart")
+    parser.add_argument("--label", default="", help="latency: a suffix for the record names")
+    parser.add_argument("--space", help="newchannel: carry on with this community")
+    parser.add_argument("--stamp", help="newchannel: the stamp of the run that made it")
+    parser.add_argument("--key", default="new", help="newchannel: key of the channel to add")
+    parser.add_argument("--members", type=int, default=5000)
+    parser.add_argument("--remote", type=int, default=0, help="members on hs2 (newchannel)")
+    parser.add_argument("--out", type=Path)
+    args = parser.parse_args()
+    OUT = args.out
+    stamp = args.stamp or f"{time.time_ns() // 1_000_000 % 10**10}"
+    record(
+        "environment",
+        scenario=args.scenario,
+        limits=limits(),
+        communities_on_hs1=communities(HS1),
+        started=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+    )
+    if args.scenario == "ops":
+        ops(stamp)
+    elif args.scenario == "approve":
+        approve(stamp)
+    elif args.scenario == "latency":
+        latency(HS1.login(args.owner), HS1.login(args.member), args.room, args.label)
+    else:
+        newchannel(stamp, args.members, args.remote, args.space, args.key)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

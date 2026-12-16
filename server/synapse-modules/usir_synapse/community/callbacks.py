@@ -62,6 +62,7 @@ class Callbacks:
         is_mine: Callable[[str], bool],
         limits: Callable[[], Limits],
         clock_ms: Callable[[], int],
+        check_other_servers: Callable[[], bool] = lambda: True,
     ) -> None:
         self._reconciler = reconciler
         self._store = store
@@ -70,6 +71,7 @@ class Callbacks:
         self._is_mine = is_mine
         self._limits = limits
         self._clock_ms = clock_ms
+        self._check_other_servers = check_other_servers
 
     # -- layer 1 --------------------------------------------------------------
 
@@ -103,6 +105,8 @@ class Callbacks:
                 desired = replace(desired, encrypted=True)
             server_name, limits = self._server_name, self._limits()
         else:
+            if not self._check_other_servers():
+                return
             create = state.get(("m.room.create", ""))
             if create is None or not _created_by_a_service(create, self._service):
                 return

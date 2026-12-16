@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import copy
+
 import pytest
 from synapse.module_api.errors import SynapseError
 from test_reconciler import OWNER, channels, member_join, settings, write
@@ -150,3 +152,24 @@ def test_listing_an_invite_only_community_is_refused(community: tuple[Server, st
         server, OWNER, space_id, ev.SETTINGS, settings(server, space_id, join_mode="invite")
     )
     assert error.errcode == "USIR_COMMUNITY_UNSUPPORTED_CHANGE"
+
+
+@pytest.mark.parametrize("checked", [True, False])
+def test_communities_of_other_servers_are_checked_unless_switched_off(checked: bool) -> None:
+    hs1 = start_server()
+    space_id = hs1.create_community("owner")
+    rita = "@rita:hs2.usir.test"
+    hs1.api.remote(rita, rita, space_id, "join")
+    write(hs1, OWNER, space_id, ev.ROLES, {"v": 1, "admins": [rita]})
+    hs1.settle()
+    # hs2 holds a copy of the space, as federation gives it one.
+    hs2 = start_server("hs2.usir.test", **{"community.check_other_servers": checked})
+    hs2.api.rooms[space_id] = copy.deepcopy(hs1.api.rooms[space_id])
+    hs2.api.login("rita")
+    mute = {"v": 1, "until_ts": hs2.api.clock.now_ms + 60_000}
+    if checked:
+        error = refused(hs2, rita, space_id, ev.MUTE, mute, ev.mute_state_key(OWNER))
+        assert error.errcode == "USIR_COMMUNITY_INVALID_MUTE_TARGET"
+    else:
+        write(hs2, rita, space_id, ev.MUTE, mute, ev.mute_state_key(OWNER))
+        assert hs2.api.room(space_id).content(ev.MUTE, ev.mute_state_key(OWNER)) == mute
