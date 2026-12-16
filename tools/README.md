@@ -4,9 +4,11 @@
 
 | 路径 | 用途 |
 | --- | --- |
+| `check.sh` | 提 PR 之前的本地检查：按改动挑出 CI 会跑的流水线，在本机跑它们的检查；也可以点名流水线或 `--all` |
+| `gen.sh` | 重新生成全部生成的代码，`--check` 只检查是否过期；新的生成器都接到这里 |
 | `gen_constants.py` | 从 `contracts/constants.yaml` 生成 Rust、Python、Dart 和 TypeScript 的常量；`--check` 只检查 |
 | `ci/owners.py` | `OWNERS.yaml` 的校验（`validate`）、查归属（`who <路径>`）和 PR 的归属检查（`check`） |
-| `ci/changes.py` | 按 `ci/pipelines.yaml` 决定一次改动要跑哪几条流水线 |
+| `ci/changes.py` | 按 `ci/pipelines.yaml` 决定一次改动要跑哪几条流水线；`--paths` 读路径清单，`--list` 逐行输出，给 `check.sh` 用 |
 | `ci/spdx.py` | 检查源文件开头的 SPDX 许可标识 |
 | `ci/trace_table.py` | 需求追踪表 `docs/trace/` 的格式检查（`validate`）和按牵头工作包的统计（`report`，闸口时加 `--gate g1` 或 `--gate g3`） |
 | `ci/pathmatch.py` | 上面几个脚本共用的路径模式 |
