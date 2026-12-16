@@ -11,6 +11,7 @@
 | `gen_l10n.sh` | 按功能目录生成 App 的文案类：`app/lib/features/<功能>/l10n/` 里的中文和英文 ARB 文件，各生成一个 `<功能>Localizations` |
 | `ci/app_checks.py` | App 的两项检查：`ffi-calls` 确认生成的 Dart 只在 Mock 拦得住的地方调用核心库，`l10n` 确认每个功能的中英文文案条目和占位符一致 |
 | `ci/app_licenses.py` | App 第三方依赖的许可证：`dart` 读 pub 缓存里的许可证全文，`pods` 和 `gradle` 对照 `app/licenses/` 的名单；GPL、LGPL、AGPL 和认不出的都失败 |
+| `fonts/golden_font.py` | App 截图测试用的字体：从固定版本和校验值的 Ubuntu 软件包 fonts-noto-cjk 取出 Noto Sans CJK SC，做出子集（`app/test/fonts/`），检查提交的字体与之一致、文案里的字都在字体里 |
 | `ci/owners.py` | `OWNERS.yaml` 的校验（`validate`）、查归属（`who <路径>`）和 PR 的归属检查（`check`） |
 | `ci/changes.py` | 按 `ci/pipelines.yaml` 决定一次改动要跑哪几条流水线；`--paths` 读路径清单，`--list` 逐行输出，给 `check.sh` 用 |
 | `ci/spdx.py` | 检查源文件开头的 SPDX 许可标识 |

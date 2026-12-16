@@ -95,6 +95,9 @@ pipelines:
     - tools/ci/install-flutter.sh
     - tools/ci/prune-cargo-target.sh
     - tools/ci/runner-info.sh
+    # The font of the screenshot tests and the fontTools it is built with.
+    - tools/fonts/
+    - tools/requirements.txt
   web:
     - web/
     # The website's tests and its check in a browser read the link vectors (WP10).

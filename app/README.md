@@ -11,7 +11,7 @@ U社的手机 App（Flutter）。Flutter 和 Dart 的版本写在 `.flutter-vers
 | `lib/features/<功能>/` | 一个功能一个目录，`l10n/` 里是它自己的中文和英文文案（`<功能>_zh.arb` 是模板） |
 | `lib/core_api/generated/` | flutter_rust_bridge 生成的绑定，不手改 |
 | `lib/core_api/mock/` | Mock 核心：每个接口对象一个文件，实现生成的抽象类，数据都在内存里 |
-| `test/` | 对着 Mock 核心的组件测试；`scenarios/` 里的场景再对着本机版的核心库跑一遍（`host_core/`） |
+| `test/` | 对着 Mock 核心的组件测试和截图比对（`mock_core/goldens/`，字体在 `fonts/`）；`scenarios/` 里的场景再对着本机版的核心库跑一遍（`host_core/`） |
 | `integration_test/` | 手机上的核心库自检和接 Mock 核心的冒烟测试 |
 | `licenses/` | CocoaPods 和 Gradle 依赖的许可证名单 |
 

@@ -8,13 +8,19 @@
 #             and the text classes (tools/gen_l10n.sh) generated again must
 #             equal the committed ones; both languages have the same texts;
 #             the generated Dart calls the core library only where the mock
-#             core can stand in (tools/ci/app_checks.py)
-#   test      flutter test: the widget tests and the shared scenarios against
-#             the mock core, then the scenarios against the core library
-#             built for Linux (test/host_core/)
+#             core can stand in (tools/ci/app_checks.py); the font of the
+#             screenshot tests has every character of the texts
+#   test      flutter test: the widget tests, the screenshots and the shared
+#             scenarios against the mock core, then the scenarios against
+#             the core library built for Linux (test/host_core/); the
+#             screenshots that differ are kept as the artifact golden-failures
 #   licenses  Dart packages and CocoaPods every time; the Gradle runtime
 #             dependencies when app/android/ or app/pubspec.lock changed
 #             (tools/ci/app_licenses.py)
+#   test font when tools/fonts/ or app/test/fonts/ changed: builds the font
+#             of the screenshot tests again from the pinned Ubuntu package
+#             and compares it with the committed one; the artifact
+#             test-font holds the files built (tools/fonts/golden_font.py)
 #
 # Flutter comes from tools/ci/install-flutter.sh, the Rust of
 # core/rust-toolchain.toml from rustup. Caches are written only on main.
@@ -102,6 +108,11 @@ jobs:
         run: python3 tools/ci/app_checks.py l10n
       - name: every call can be mocked
         run: python3 tools/ci/app_checks.py ffi-calls
+      - name: the test font has every character
+        # Only fontTools, at the version of tools/requirements.txt.
+        run: |
+          pip install "$(grep '^fonttools==' tools/requirements.txt)"
+          python3 tools/fonts/golden_font.py coverage
       - name: prune target
         if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
         run: tools/ci/prune-cargo-target.sh
@@ -148,6 +159,14 @@ jobs:
       - name: against the core library
         working-directory: app
         run: flutter test --tags host-core
+      - name: keep the screenshots that differ
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: golden-failures
+          path: app/test/**/failures/
+          if-no-files-found: ignore
+          retention-days: 14
       - name: prune target
         if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
         run: tools/ci/prune-cargo-target.sh
@@ -207,3 +226,52 @@ jobs:
           (cd android && ./gradlew -q :app:dependencies --configuration releaseRuntimeClasspath \
             -Ptarget-platform=android-arm64,android-x64) > "$RUNNER_TEMP/gradle-deps.txt"
           python3 ../tools/ci/app_licenses.py gradle "$RUNNER_TEMP/gradle-deps.txt"
+
+  test-font:
+    name: test font
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - id: changes
+        name: did the test font change
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          case "$EVENT" in
+            pull_request) base="$PR_BASE" ;;
+            push) base="$PUSH_BEFORE" ;;
+            *) base="" ;;
+          esac
+          if [ -z "$base" ] || ! git cat-file -e "$base^{commit}" 2>/dev/null ||
+             [ -n "$(git diff --name-only "$base" HEAD -- tools/fonts app/test/fonts tools/requirements.txt)" ]; then
+            echo "font=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "font=false" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/setup-python@v6
+        if: steps.changes.outputs.font == 'true'
+        with:
+          python-version: "3.13"
+      - if: steps.changes.outputs.font == 'true'
+        run: pip install -r tools/requirements.txt
+      - name: download the package
+        if: steps.changes.outputs.font == 'true'
+        run: python3 tools/fonts/golden_font.py fetch "$RUNNER_TEMP/font-package"
+      - name: build
+        if: steps.changes.outputs.font == 'true'
+        run: python3 tools/fonts/golden_font.py build "$RUNNER_TEMP/font-package" "$RUNNER_TEMP/test-font"
+      - uses: actions/upload-artifact@v6
+        if: steps.changes.outputs.font == 'true'
+        with:
+          name: test-font
+          path: ${{ runner.temp }}/test-font/
+          if-no-files-found: error
+          retention-days: 14
+      - name: the committed font is the one built
+        if: steps.changes.outputs.font == 'true'
+        run: python3 tools/fonts/golden_font.py check "$RUNNER_TEMP/test-font"

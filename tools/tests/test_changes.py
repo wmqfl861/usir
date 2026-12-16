@@ -127,6 +127,12 @@ def test_the_app_pipeline_covers_the_core_library_and_its_scripts() -> None:
     config = load_config()
     assert "app" in select(config, ["core/usir-ffi/src/api/app.rs"])
     assert "app" in select(config, ["core/Cargo.lock"])
-    for script in ("tools/gen_ffi.sh", "tools/gen_l10n.sh", "tools/ci/app_checks.py", "tools/ci/app_licenses.py"):
+    for script in (
+        "tools/gen_ffi.sh",
+        "tools/gen_l10n.sh",
+        "tools/ci/app_checks.py",
+        "tools/ci/app_licenses.py",
+        "tools/fonts/golden_font.py",
+    ):
         assert set(select(config, [script])) == {"app", "tools"}, script
     assert select(config, ["app/lib/main.dart"]) == ["app"]

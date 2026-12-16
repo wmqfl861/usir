@@ -196,6 +196,11 @@ check_app() {
   step "app text classes" tools/gen_l10n.sh --check
   step "app texts in both languages" python3 tools/ci/app_checks.py l10n
   step "app calls the mock can stand in for" python3 tools/ci/app_checks.py ffi-calls
+  if py_has fontTools; then
+    step "app test font has every character" python3 tools/fonts/golden_font.py coverage
+  else
+    skip "app test font has every character" "pip install -r tools/requirements.txt"
+  fi
   step "app tests on the mock core" bash -c "cd app && flutter test --exclude-tags host-core"
   if have cargo; then
     step "app tests on the core library" bash -c \
@@ -236,7 +241,8 @@ check_web() {
 
 check_tools() {
   local missing
-  missing=$(first_missing pytest "${CONTRACTS_MODULES[@]}")
+  # The tests of tools/fonts/ build fonts with fontTools.
+  missing=$(first_missing pytest "${CONTRACTS_MODULES[@]}" fontTools)
   if [ -n "$missing" ]; then
     skip tools "pip install -r tools/requirements.txt (no module $missing)"
     return
