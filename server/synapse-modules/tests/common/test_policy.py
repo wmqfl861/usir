@@ -69,7 +69,13 @@ def test_server_of_needs_a_server_name(bad: str) -> None:
 
 
 def test_the_module_context_has_one() -> None:
+    # Without governance, which installs its own policy (tests/governance/).
     api = FakeModuleApi()
-    module = UsirModule(UsirModule.parse_config({}), api, http=FakeAdminApi(api))  # type: ignore[arg-type]
+    config = UsirModule.parse_config({"subpackages": ["auth", "relay"]})
+    module = UsirModule(config, api, http=FakeAdminApi(api))  # type: ignore[arg-type]
     assert module.ctx.policy.server_allowed("hs2.usir.test")
-    module.ctx.policy.install(FakePolicy(), owner="wp10")
+    assert module.ctx.policy.community_blocked("!s:hs2.usir.test") is False
+    policy = FakePolicy()
+    policy.blocked_servers.add("hs2.usir.test")
+    module.ctx.policy.install(policy, owner="test")
+    assert module.ctx.policy.server_allowed("hs2.usir.test") is False
