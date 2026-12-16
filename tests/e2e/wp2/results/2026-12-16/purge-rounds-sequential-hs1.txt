@@ -1,0 +1,1 @@
+2026-12-16 21:57:20,320 - usir_synapse.retention - 149 - INFO - usir_retention_round-0 - purge round over 522 rooms took 71625 ms, the slowest 17894 ms, 4 rooms of a second or more 22995 ms together: 381 purged, 0 with nothing to purge, 141 kept, 0 copies deleted, 0 failed; 0 expired events from other servers refused since the last round

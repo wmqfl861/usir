@@ -1,0 +1,15 @@
+2026-12-16 22:48 UTC, commit cab1d68, loose limits
+hs2 purged the 3-day-old messages, after the newest was sent: 8.5 s
+events fetched again by hs2 and stored without their content: 3
+hs1 purged them, after the newest was sent: 33.3 s
+.the chat file was gone on hs2, after it was posted: 4.5 s
+.the power levels of the 4 rooms followed the new owner on both servers: 1.2 s
+.hs1 deleted the 4 rooms, after the dissolution: 2.3 s
+hs2 deleted its 4 copies, after the dissolution: 3.3 s
+hs2 deleted the group file, after the dissolution: 10.9 s
+.
+4 passed in 101.94s (0:01:41)
+
+real	1m42.176s
+user	0m9.315s
+sys	0m3.733s

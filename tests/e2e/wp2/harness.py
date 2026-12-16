@@ -265,14 +265,20 @@ def sql(server: Homeserver, statement: str) -> str:
 
 def set_tunable(server: Homeserver, key: str, value: Any) -> None:
     """Store a tunable and restart the server so that it reads it (no admin API yet)."""
-    if value is None:
-        sql(server, f"DELETE FROM usir_common_tunables WHERE name = '{key}'")
-    else:
-        encoded = json.dumps(value).replace("'", "''")
-        sql(
-            server,
-            "INSERT INTO usir_common_tunables (name, value, updated_ts)"
-            f" VALUES ('{key}', '{encoded}', {now_ms()})"
-            " ON CONFLICT (name) DO UPDATE SET value = excluded.value",
-        )
+    set_tunables(server, {key: value})
+
+
+def set_tunables(server: Homeserver, values: dict[str, Any]) -> None:
+    """Store tunables (None: back to the default) and restart the server once."""
+    for key, value in values.items():
+        if value is None:
+            sql(server, f"DELETE FROM usir_common_tunables WHERE name = '{key}'")
+        else:
+            encoded = json.dumps(value).replace("'", "''")
+            sql(
+                server,
+                "INSERT INTO usir_common_tunables (name, value, updated_ts)"
+                f" VALUES ('{key}', '{encoded}', {now_ms()})"
+                " ON CONFLICT (name) DO UPDATE SET value = excluded.value",
+            )
     restart(server)
