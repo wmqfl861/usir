@@ -47,14 +47,15 @@ curl -s -X POST http://127.0.0.1:8008/_usir/client/v1/auth/dev/login \
 
 ```sh
 pip install -r tools/requirements.txt
-python3 tools/gen_constants.py --check           # 生成的常量与 contracts/constants.yaml 一致
-python3 -m pytest -q tools/tests                 # CI 脚本和生成器的测试
-python3 tools/ci/owners.py who <路径>            # 某个文件归哪个工作包
+pip install -r server/synapse-modules/requirements-dev.txt   # 改服务器模块时需要，包含 Synapse 1.167.0
 
-cd server/synapse-modules
-pip install -r requirements-dev.txt              # 包含 Synapse 1.167.0
-ruff check . && ruff format --check . && python -m pytest
+tools/check.sh                   # 按改动挑出 CI 会跑的流水线，在本机跑它们的检查
+tools/check.sh server tools      # 只跑这几条；--all 跑全部
+tools/gen.sh                     # 重新生成全部生成的代码；--check 只检查是否过期
+python3 tools/ci/owners.py who <路径>            # 某个文件归哪个工作包
 ```
+
+`tools/check.sh` 总是先查 `OWNERS.yaml`、改动文件的 SPDX 标识和需求追踪表。没装的工具对应的检查会跳过并在最后列出；要下载工具或耗时几分钟的检查（Redocly、TypeScript 和 Dart 的编译、开发环境的冒烟测试）只在 CI 里跑。
 
 ## 开发容器的实测结论
 
