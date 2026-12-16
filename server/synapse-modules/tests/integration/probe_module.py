@@ -1,9 +1,11 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """A Synapse module that only the integration test loads: routes that exercise common.
 
-It adds one route per access kind, a rate-limited public route and a route that calls
-the local Synapse admin API as the service account, so that the test sees the router,
-the admin session checks and the admin API client working inside a real Synapse.
+It adds one route per access kind, a rate-limited public route, a route that calls
+the local Synapse admin API as the service account and one that has the service account
+invite more people at once than Synapse's rate limits allow anyone else, so that the
+test sees the router, the admin session checks, the admin API client and the service
+account's exemption working inside a real Synapse.
 
 ``CallbackProbe`` rejects the requests named in ``TRIGGERS`` the way the subpackages
 will, with ``callback_rejection`` and ``UsirError`` and the codes of
@@ -14,6 +16,7 @@ a USIR_ code (contracts/errors/README.md).
 from __future__ import annotations
 
 import json
+import secrets
 from pathlib import Path
 from typing import Any
 
@@ -48,6 +51,8 @@ TRIGGERS = {
 STATE_SPAM_TYPE = "org.usir.probe.state"
 #: check_media_file_for_spam rejects uploads with exactly this content.
 REJECTED_UPLOAD = b"probe: rejected upload"
+#: More than the bursts of rc_invites (per room, per issuer) and rc_message: 10 each.
+SERVICE_INVITES = 12
 
 
 def load_callback_cases() -> dict[str, dict[str, Any]]:
@@ -132,6 +137,7 @@ class ProbeModule:
         clock = api.get_current_time_msec
         self._limiter = AddressRateLimiter(MemoryStateStore(), clock)
         service = ServiceAccount(api, config["service_localpart"], clock)
+        self._service = service
         self._admin = SynapseAdminClient(
             service, config["admin_api_base_url"], SynapseHttpSender(api)
         )
@@ -151,6 +157,14 @@ class ProbeModule:
             "GET",
             "/probe/admin_api",
             self._admin_api,
+            access=Access.USER,
+            owner="probe",
+        )
+        router.add(
+            Group.CLIENT,
+            "POST",
+            "/probe/service_invites",
+            self._service_invites,
             access=Access.USER,
             owner="probe",
         )
@@ -180,3 +194,15 @@ class ProbeModule:
         except AdminApiError as e:
             missing = e.code
         return 200, {"devices": devices, "destination": destination, "missing": missing}
+
+    async def _service_invites(self, call: Call) -> tuple[int, dict[str, Any]]:
+        service = self._service.user_id
+        room_id, _ = await self._api.create_room(
+            user_id=service, config={"preset": "private_chat"}, ratelimit=False
+        )
+        for _ in range(SERVICE_INVITES):
+            invitee = await self._api.register_user(f"probe-guest-{secrets.token_hex(4)}")
+            await self._api.update_room_membership(
+                sender=service, target=invitee, room_id=room_id, new_membership="invite"
+            )
+        return 200, {"invited": SERVICE_INVITES}

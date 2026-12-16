@@ -23,7 +23,13 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from probe_module import REJECTED_UPLOAD, STATE_SPAM_TYPE, TRIGGERS, load_callback_cases
+from probe_module import (
+    REJECTED_UPLOAD,
+    SERVICE_INVITES,
+    STATE_SPAM_TYPE,
+    TRIGGERS,
+    load_callback_cases,
+)
 
 from tests.auth.smtp_sink import SmtpSink
 
@@ -271,6 +277,15 @@ def test_admin_api_as_the_service_account(server: Server) -> None:
     assert me["device_id"] in body["devices"]
     assert body["destination"] is None  # never talked to hs2
     assert body["missing"] == 404
+
+
+def test_the_service_account_is_exempt_from_rate_limits(server: Server) -> None:
+    token = dev_login(server, "rate-probe")
+    status, _, body = server.request(
+        "POST", "/_usir/client/v1/probe/service_invites", {}, token=token
+    )
+    assert status == 200, body
+    assert body == {"invited": SERVICE_INVITES}
 
 
 def test_bodies_stay_out_of_the_log(server: Server) -> None:

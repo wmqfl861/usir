@@ -8,8 +8,10 @@
 # hs<N>.yaml.
 #
 # The module adds what Synapse cannot express: ordinary accounts create only
-# DM-template rooms, the service account is exempt from rate limits, and
-# /auth/ and /_usir/public/ are limited by the real client address.
+# DM-template rooms, the service account is exempt from rate limits (at every
+# start the module writes Synapse's own per-user override for it through the
+# admin API), and /auth/ and /_usir/public/ are limited by the real client
+# address.
 
 # ---- Accounts only through the U社 modules ------------------------------------
 enable_registration: false

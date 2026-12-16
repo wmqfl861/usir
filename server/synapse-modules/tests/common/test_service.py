@@ -6,7 +6,6 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-from synapse.module_api import RatelimitOverride
 
 from usir_synapse.common.migrations import migrate, package_migrations
 from usir_synapse.common.service import (
@@ -16,6 +15,7 @@ from usir_synapse.common.service import (
     ServiceAccount,
     ServiceAccountError,
     SynapseAdminClient,
+    exempt_service_account,
 )
 from usir_synapse.common.testing import FakeAdminApi, FakeModuleApi, resolve
 
@@ -52,13 +52,82 @@ def test_ensure_refuses_an_existing_non_admin_account(api: FakeModuleApi) -> Non
         resolve(service_for(api).ensure())
 
 
-def test_rate_limits_do_not_apply_to_the_service_account(api: FakeModuleApi) -> None:
+class Unreachable:
+    """An ``HttpSender`` that fails like a listener that is not up yet, ``failures`` times."""
+
+    def __init__(self, admin: FakeAdminApi, failures: int) -> None:
+        self.admin = admin
+        self.failures = failures
+
+    async def send(self, method: str, url: str, headers: dict[str, str], body: bytes | None) -> Any:
+        if self.failures:
+            self.failures -= 1
+            raise ConnectionRefusedError("nobody listening")
+        return await self.admin.send(method, url, headers, body)
+
+
+def test_the_service_account_is_exempt_from_rate_limits(api: FakeModuleApi) -> None:
     service = service_for(api)
-    service.register_callbacks()
-    (callback,) = api.ratelimit_override_callbacks
-    override = resolve(callback(SERVICE, "rc_message"))
-    assert override == RatelimitOverride(per_second=0.0, burst_count=0)
-    assert resolve(callback("@alice:hs1.usir.test", "rc_message")) is None
+    resolve(service.ensure())
+    admin = FakeAdminApi(api)
+    sender = Unreachable(admin, failures=2)
+    client = SynapseAdminClient(service, "http://127.0.0.1:8008", sender)
+    before = api.clock.now_ms
+    resolve(exempt_service_account(client, service, api.sleep))
+    # Synapse's own override, with 0 messages per second: every limiter lets it through.
+    assert api.ratelimit_overrides == {SERVICE: (0, 0)}
+    (call,) = admin.calls[-1:]
+    assert (call.method, call.path) == (
+        "POST",
+        "/v1/users/%40usir-service%3Ahs1.usir.test/override_ratelimit",
+    )
+    assert call.body == {"messages_per_second": 0, "burst_count": 0}
+    assert api.clock.now_ms - before == 1500  # waited 0.5 s, then 1 s
+    assert api.ratelimit_override_callbacks == []  # the module callback is not used
+
+
+def test_without_the_admin_api_start_up_gives_up(api: FakeModuleApi) -> None:
+    service = service_for(api)
+    resolve(service.ensure())
+    client = SynapseAdminClient(
+        service, "http://127.0.0.1:8008", Unreachable(FakeAdminApi(api), 99)
+    )
+    with pytest.raises(ServiceAccountError, match="admin_api_base_url"):
+        resolve(exempt_service_account(client, service, api.sleep, delays=(1.0, 2.0)))
+    assert api.ratelimit_overrides == {}
+
+
+@pytest.mark.parametrize(
+    ("status", "body", "error"),
+    [
+        (403, {"errcode": "M_FORBIDDEN"}, AdminApiError),
+        (200, {}, ServiceAccountError),
+        (200, {"messages_per_second": 5, "burst_count": 10}, ServiceAccountError),
+    ],
+)
+def test_refusals_of_the_exemption_fail_at_once(
+    api: FakeModuleApi, status: int, body: dict[str, Any], error: type[Exception]
+) -> None:
+    service = service_for(api)
+    resolve(service.ensure())
+    admin = FakeAdminApi(api)
+    admin.respond("POST", r"/v1/users/.*/override_ratelimit", status, body)
+    client = SynapseAdminClient(service, "http://127.0.0.1:8008", admin)
+    before = api.clock.now_ms
+    with pytest.raises(error):
+        resolve(exempt_service_account(client, service, api.sleep))
+    assert api.clock.now_ms == before  # no retries
+
+
+def test_server_errors_are_tried_again(api: FakeModuleApi) -> None:
+    service = service_for(api)
+    resolve(service.ensure())
+    admin = FakeAdminApi(api)
+    client = SynapseAdminClient(service, "http://127.0.0.1:8008", admin)
+    admin.respond("POST", r"/v1/users/.*/override_ratelimit", 502, {})
+    with pytest.raises(ServiceAccountError, match="502"):
+        resolve(exempt_service_account(client, service, api.sleep, delays=(1.0,)))
+    assert len(admin.calls) == 2
 
 
 def test_the_token_is_kept_across_restarts(api: FakeModuleApi) -> None:
