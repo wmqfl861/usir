@@ -253,7 +253,8 @@ class FakeUserInfo:
 class FakePolicy:
     """A policy (``common/policy.py``) for tests: block servers and communities by hand.
 
-    ``ctx.policy.install(FakePolicy(), owner="test")``, then add to the two sets.
+    ``ctx.policy.install(FakePolicy(), owner="test")``, then add to the two sets. Only on
+    a module without ``governance``, which installs its own policy at set-up.
     """
 
     def __init__(self) -> None:
