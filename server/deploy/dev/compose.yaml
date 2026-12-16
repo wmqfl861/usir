@@ -5,13 +5,14 @@
 # coturn, plus stand-ins for mail, SMS, third-party login and push.
 #
 # Start it with `tools/dev/env.sh up` from the repository root, never with
-# `docker compose up` directly: env.sh generates the TURN secret first and
-# copies the ingress CA out afterwards. README.md next to this file lists the
-# ports. Everything is published on 127.0.0.1 only.
+# `docker compose up` directly: env.sh generates the TURN secret and the identity
+# keys first and copies the ingress CA out afterwards. README.md next to this
+# file lists the ports. Everything is published on 127.0.0.1 only.
 #
 # No credential lives in this file. PostgreSQL trusts connections on the
 # private network, Synapse generates its signing key on first start, Caddy its
-# local CA, and env.sh the TURN secret in .local/ (ignored by git).
+# local CA, and env.sh the TURN secret and the identity keys of the U社 module
+# in .local/ (ignored by git).
 #
 # Images are pinned by digest. To update one, look up the new digest of the tag
 # and change both here.
@@ -37,15 +38,18 @@ x-synapse: &synapse
   image: matrixdotorg/synapse:v1.167.0@sha256:f71842bcef5d2b5e233944500f60ac1e11220425dccb125f8e1212ec25e3138a
   # The image drops to uid 991 before starting Synapse; make the data volume
   # writable for it first, and copy the CA certificate of the ingress proxies
-  # where it can read it (Caddy keeps its CA directory private). Synapse
-  # generates the missing signing key itself. USIR_DEV_LIMITS picks the rate
-  # limits: loose (default) or baseline.
+  # where it can read it (Caddy keeps its CA directory private). The identity
+  # key of the U社 module (.local/identity_key_hs<N>, readable by its owner only)
+  # is copied as root to where only Synapse can read it. Synapse generates the
+  # missing signing key itself. USIR_DEV_LIMITS picks the rate limits: loose
+  # (default) or baseline.
   entrypoint:
     - /bin/sh
     - -c
     - >-
       mkdir -p /data/media_store &&
       install -m 0644 /ingress/caddy/pki/authorities/local/root.crt /data/ingress-ca.crt &&
+      install -D -m 0400 /run/usir/identity_key /data/usir/identity_key &&
       chown -R 991:991 /data &&
       exec /start.py run
       --config-path /config/baseline.yaml
@@ -129,6 +133,7 @@ services:
       - ../../synapse-modules:/modules:ro
       - hs1-data:/data
       - ingress-data:/ingress:ro
+      - ./.local/identity_key_hs1:/run/usir/identity_key:ro
     ports:
       - "127.0.0.1:8008:8008"
     networks: [usir-dev]
@@ -183,6 +188,7 @@ services:
       - ../../synapse-modules:/modules:ro
       - hs2-data:/data
       - ingress-data:/ingress:ro
+      - ./.local/identity_key_hs2:/run/usir/identity_key:ro
     ports:
       - "127.0.0.1:8009:8008"
     networks: [usir-dev]

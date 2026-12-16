@@ -54,3 +54,15 @@ modules:
       # from the host and count under the address of the dev network's gateway.
       client_address_header: X-Usir-Client-Address
       trusted_proxies: ["10.231.0.10", "10.231.0.20"]
+      auth:
+        # Email addresses and codes are kept only as hashes keyed with it. Each
+        # server has its own, made by env.sh up and copied here by the entrypoint
+        # in compose.yaml. Once accounts exist it cannot change (the module would
+        # answer 503 on /_usir); env.sh reset deletes it together with the data.
+        identity_key_path: /data/usir/identity_key
+        # Codes go to Mailpit: inbox http://127.0.0.1:8025.
+        email:
+          smtp_host: mail
+          smtp_port: 1025
+          smtp_security: none
+          from: "U社 开发环境 <codes@usir.test>"

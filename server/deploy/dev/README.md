@@ -1,6 +1,6 @@
 # 本地开发环境
 
-两台互相联邦的 Synapse（`hs1.usir.test`、`hs2.usir.test`），各带 PostgreSQL、入口代理和 coturn，外加邮件、短信、第三方登录和推送的替身。用根目录的 `tools/dev/env.sh` 操作，不要直接调用 `docker compose up`：`env.sh` 会先生成 TURN 的共享密钥，启动后再把入口代理的 CA 证书取出来。
+两台互相联邦的 Synapse（`hs1.usir.test`、`hs2.usir.test`），各带 PostgreSQL、入口代理和 coturn，外加邮件、短信、第三方登录和推送的替身。用根目录的 `tools/dev/env.sh` 操作，不要直接调用 `docker compose up`：`env.sh` 会先生成 TURN 的共享密钥和两台服务器的身份密钥，启动后再把入口代理的 CA 证书取出来。
 
 ```sh
 tools/dev/env.sh up      # 启动并等到全部健康
@@ -8,7 +8,7 @@ tools/dev/env.sh smoke   # 冒烟测试（会先启动只供检查用的 ingress
 tools/dev/env.sh logs hs1
 tools/dev/env.sh ca      # 入口代理的 CA 证书路径
 tools/dev/env.sh down    # 停止，保留数据
-tools/dev/env.sh reset   # 停止并删除全部数据、CA 和 TURN 密钥
+tools/dev/env.sh reset   # 停止并删除全部数据、CA、TURN 密钥和身份密钥
 USIR_DEV_LIMITS=baseline tools/dev/env.sh up   # 用配置基线的限速，见下文
 ```
 
@@ -24,7 +24,7 @@ USIR_DEV_LIMITS=baseline tools/dev/env.sh up   # 用配置基线的限速，见�
 | `hs1-db` | 不发布 | PostgreSQL 18，免密码连接 |
 | `hs2`、`hs2-ingress`、`hs2-turn`、`hs2-db` | `8009`、`8444`、`3479` | 第二台服务器，和第一台一样 |
 | `mail` | SMTP `127.0.0.1:1025`，收件箱 `http://127.0.0.1:8025` | Mailpit 1.35.1 |
-| `fakes` | `http://127.0.0.1:8090` | 短信、第三方登录和推送的替身，代码在 `fakes/fakes.py` |
+| `fakes` | `http://127.0.0.1:8090` | 短信、第三方登录和推送的替身，外加解人机验证题的帮手，代码在 `fakes/fakes.py` |
 | `ingress-echo` | `https://127.0.0.1:8445` | 只在 `env.sh smoke` 时启动：同一份入口代理配置，上游换成原样回显请求头的替身，用来检查代理转发给 Synapse 的内容 |
 
 容器之间的地址：Synapse 是 `hs1:8008`、`hs2:8008`，邮件是 `mail:1025`，替身是 `fakes:8090`。开发网络固定为 `10.231.0.0/24`，入口代理是 `10.231.0.10`（hs1）和 `10.231.0.20`（hs2），coturn 是 `10.231.0.11` 和 `10.231.0.21`，其他容器的地址在 `10.231.0.128/25` 里分配。
@@ -34,7 +34,7 @@ USIR_DEV_LIMITS=baseline tools/dev/env.sh up   # 用配置基线的限速，见�
 `synapse/` 下的文件按这个顺序加载，后加载的文件整个替换前面同名的顶层键：
 
 1. `baseline.yaml`：配置基线的初版，按计划“技术方案”页的“服务器的配置基线”一节写出。这个文件归 WP1（`OWNERS.yaml`），WP1 实测后调整数值，正式部署也从这份出发。
-2. `common.yaml`：开发环境共用的设置：监听端口、经入口代理联邦、信任 Caddy 的本地 CA、放行开发网络的出站请求、加载两个模块。
+2. `common.yaml`：开发环境共用的设置：监听端口、经入口代理联邦、信任 Caddy 的本地 CA、放行开发网络的出站请求、加载两个模块，U社 模块的邮箱登录（见下文）。
 3. `limits-loose.yaml` 或 `limits-baseline.yaml`：限速。默认是宽松的那份，因为测试会从同一个地址连续登录、建房和发消息。`USIR_DEV_LIMITS=baseline` 时换成空文件，限速完全按基线，WP1 实测限速和检查基线时用它。CI 两种都跑一遍冒烟测试。
 4. `hs1.yaml`、`hs2.yaml`：服务器名、数据库和签名密钥。
 
@@ -51,6 +51,14 @@ USIR_DEV_LIMITS=baseline tools/dev/env.sh up   # 用配置基线的限速，见�
 模块那边，`common.yaml` 里 `UsirModule` 的配置写了 `client_address_header: X-Usir-Client-Address` 和 `trusted_proxies`（两个入口代理的固定地址 `10.231.0.10`、`10.231.0.20`），模块只信任来自这两个地址的连接带的这个头。直接连本机 `8008`、`8009` 端口的请求不经代理，按 Docker 给它们的来源地址（开发网络的网关）计。
 
 证书来自 Caddy 自己的本地 CA，三个代理实例共用一个数据卷，所以只有一个 CA。Synapse 启动时把它的根证书复制到自己的数据卷里，联邦时只信任它。本机的客户端用 `server/deploy/dev/.local/ca.crt`（`env.sh ca`）核对证书：连 `127.0.0.1:8443`，服务器名（SNI）写 `hs1.usir.test`；不带服务器名的连接拿到的也是 `hs1.usir.test` 的证书。`tools/dev/smoke.py` 里的 `ingress_get` 是一个例子。
+
+## 邮箱登录
+
+`common.yaml` 里 `UsirModule` 的 `auth:` 配了身份密钥和邮箱验证码，验证码经 `mail:1025` 发到 Mailpit，发件人是 `U社 开发环境 <codes@usir.test>`。
+
+- 身份密钥：每台服务器一把。`env.sh up` 生成 `.local/identity_key_hs1` 和 `.local/identity_key_hs2`（32 个随机字节的 base64，只有所有者能读），Synapse 容器启动时以 root 把它复制到数据卷里的 `/data/usir/identity_key`，只有 Synapse 的用户能读。模块只存邮箱、手机号和验证码的带密钥哈希，数据库里的指纹对不上时拒绝服务：有了账号之后换密钥，`/_usir` 一律回 503 `USIR_SERVICE_UNAVAILABLE`。所以密钥和数据要一起删，用 `env.sh reset`，不要单独删 `.local/`。
+- 走一遍邮箱登录：`POST /_usir/client/v1/auth/challenge`（`{"v": 1, "method": "email"}`），把应答里的 `params` 原样交给替身的 `POST /_fake/pow` 解题；`POST /_usir/client/v1/auth/email/start` 带上地址和 `{"challenge_id", "solution"}`；从 Mailpit 取 6 位验证码，`POST /_usir/client/v1/auth/email/verify`；再用返回的 `login_token` 和 `device_id` 做 `m.login.token` 登录。冒烟测试的 `check_email_login` 是一个例子。地址用 `@usir.test` 结尾的就行，邮件都停在 Mailpit 里。
+- 限额：模块按客户端地址计数，直连 `8008`、`8009` 端口的请求都算在开发网络的网关地址下。每个地址先发 10 封验证码，之后每小时 10 封；每小时注册 5 个新账号（可调数值 `auth.registrations_per_hour`）。同一个邮箱每分钟一封。这些计数只在内存里，`docker compose -p usir-dev restart hs1` 就清零。要大量建账号的测试用开发登录。
 
 ## coturn
 
@@ -69,9 +77,10 @@ USIR_DEV_LIMITS=baseline tools/dev/env.sh up   # 用配置基线的限速，见�
 | 邮件 | SMTP 发到 `mail:1025`（本机 `127.0.0.1:1025`），不加密、不鉴权。收件箱用 Mailpit 自带的 REST 接口 `http://127.0.0.1:8025/api/v1/`：`search?query=to:"地址"`、`message/{ID}`（正文在 `Text`）、`DELETE messages`（请求体 `{"IDs": [...]}`）。开了 Chaos，测试可以用 `PUT /api/v1/chaos` 让 SMTP 出错 |
 | 短信 | `POST /sms/v1/send`，请求体 `{"to": "+8613800138000", "text": "…"}`，成功返回 `{"id": "…"}`，号码不是 E.164 格式时返回 400。`GET /_fake/sms?to=…` 列出收到的，`DELETE /_fake/sms` 清空，`PUT /_fake/sms/fail` 请求体 `{"status": 503, "count": 2}` 让接下来 2 次发送失败 |
 | 第三方登录 | `/oidc/google` 和 `/oidc/apple` 各有 `/.well-known/openid-configuration`、`/jwks` 和网页流程的 `/authorize`（立即跳回 `redirect_uri#id_token=…&state=…`，`login_hint` 是账号）。`POST /_fake/oidc/google/id_token`（或 `apple`），请求体 `{"sub", "aud", "nonce"}`，可选 `"email"` 和 `"expires_in_s"`（负数得到过期的令牌），返回 `{"id_token"}`，RS256 签名。签发方是 `http://fakes:8090/oidc/<提供方>`，服务器的配置要指向它。密钥每次启动重新生成 |
+| 人机验证 | 不是替身，是帮手：`POST /_fake/pow`，请求体是 `POST /_usir/client/v1/auth/challenge` 应答里的 `params`，返回 `{"solution": "…", "tries": n}`，从 0 开始数的第一个可用的 8 字节计数。按接口约定（`contracts/http/client-auth.yaml` 的 `Challenge`）独立实现，不用模块的代码，所以冒烟测试同时核对了两边。难度最多 16，内存和轮数覆盖模块可调数值的全部范围。App 自己解题 |
 | 推送 | 和 Sygnal 一样收 `POST /_matrix/push/v1/notify`，应答 `{"rejected": []}`。App 登记推送时网关地址写 `http://fakes:8090/_matrix/push/v1/notify`。`GET /_fake/push?pushkey=…` 列出收到的通知，`DELETE /_fake/push` 清空，`PUT /_fake/push/reject` 请求体 `{"pushkeys": [...]}` 让网关拒收这些推送标识 |
 
-替身只在内存里保存数据，重启就清空。它的日志每个请求一行，只有方法、不带查询参数的路径和状态码。测试也可以在进程里直接用 `fakes.FakeServices`（需要 `cryptography`，服务器模块的开发依赖里有）。
+替身只在内存里保存数据，重启就清空。它的日志每个请求一行，只有方法、不带查询参数的路径和状态码。测试也可以在进程里直接用 `fakes.FakeServices`（需要 `cryptography`，解题还要 PyNaCl，服务器模块的依赖里都有）。
 
 ## 已经核实的行为
 
@@ -82,6 +91,6 @@ USIR_DEV_LIMITS=baseline tools/dev/env.sh up   # 用配置基线的限速，见�
 
 ## 数据和密钥
 
-仓库里没有任何密钥。PostgreSQL 在内部网络上免密码连接；Synapse 的签名密钥、Caddy 的 CA 存在数据卷里；TURN 密钥和取出来的 CA 证书在 `.local/`，git 忽略这个目录。`env.sh reset` 把它们全部删掉，下次启动重新生成。
+仓库里没有任何密钥。PostgreSQL 在内部网络上免密码连接；Synapse 的签名密钥、Caddy 的 CA 存在数据卷里；TURN 密钥、两台服务器的身份密钥和取出来的 CA 证书在 `.local/`，git 忽略这个目录。`env.sh reset` 把它们全部删掉，下次启动重新生成。
 
 镜像都按摘要固定在 `compose.yaml` 里。要升级某个镜像，查到新标签的摘要后把标签和摘要一起改掉。
