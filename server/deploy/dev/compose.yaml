@@ -134,6 +134,11 @@ services:
       # Synapse reads the CA of the ingress proxies at start-up.
       hs1-ingress:
         condition: service_healthy
+      # The governance sub-package reads the back end's pages at start-up, so
+      # Synapse restarts when a new build of them replaces the old one.
+      admin-ui:
+        condition: service_completed_successfully
+        restart: true
     environment:
       USIR_HS: hs1
       # The host port of hs1-turn, for the relay addresses in common.yaml.
@@ -145,6 +150,7 @@ services:
       - ../../synapse-modules:/modules:ro
       - hs1-data:/data
       - ingress-data:/ingress:ro
+      - admin-ui:/usir/admin-ui:ro
       - ./.local/identity_key_hs1:/run/usir/identity_key:ro
       - ./.local/admin_link_key_hs1:/run/usir/admin_link_key:ro
       - ./.local/turn_secret:/run/usir/turn_secret:ro
@@ -194,6 +200,9 @@ services:
         condition: service_healthy
       hs2-ingress:
         condition: service_healthy
+      admin-ui:
+        condition: service_completed_successfully
+        restart: true
     environment:
       USIR_HS: hs2
       USIR_TURN_PORT: "3479"
@@ -202,6 +211,7 @@ services:
       - ./synapse:/config:ro
       - ../../synapse-modules:/modules:ro
       - hs2-data:/data
+      - admin-ui:/usir/admin-ui:ro
       - ingress-data:/ingress:ro
       - ./.local/identity_key_hs2:/run/usir/identity_key:ro
       - ./.local/admin_link_key_hs2:/run/usir/admin_link_key:ro
@@ -263,6 +273,23 @@ services:
       interval: 2s
       timeout: 3s
       retries: 30
+
+  # ---- The back end's pages -----------------------------------------------------
+  # web/admin (WP10's), built by web/admin/Dockerfile from web/ into /dist of a
+  # busybox image. This one-off container empties the admin-ui volume and copies
+  # the build into it; hs1 and hs2 start after it and mount the volume read-only
+  # at /usir/admin-ui, which governance.admin_ui_dir in common.yaml names. The
+  # module serves the files at /admin/, where the login links of env.sh admin
+  # point. Unchanged sources come from the build cache.
+  admin-ui:
+    build:
+      context: ../../../web
+      dockerfile: admin/Dockerfile
+    command: ["sh", "-c", "find /out -mindepth 1 -delete && cp -R /dist/. /out/"]
+    read_only: true
+    network_mode: none
+    volumes:
+      - admin-ui:/out
 
   # ---- Stand-ins for external services ----------------------------------------
   # Mail: SMTP on mail:1025 without TLS or authentication; the inbox through
@@ -337,6 +364,7 @@ volumes:
   hs2-data: {}
   ingress-data: {}
   directory-db: {}
+  admin-ui: {}
 
 networks:
   usir-dev:

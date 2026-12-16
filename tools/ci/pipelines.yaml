@@ -42,6 +42,10 @@ pipelines:
     # The dev environment builds the directory from these sources, and the smoke
     # test talks to it through the modules.
     - server/directory/
+    # It builds the back end's pages too (web/admin/Dockerfile, which reads the
+    # generated constants of web/shared/), and the smoke test fetches them.
+    - web/admin/
+    - web/shared/
     # The integration test asserts these responses on the pinned Synapse.
     - contracts/testvectors/errors/
     - .github/workflows/server.yml
