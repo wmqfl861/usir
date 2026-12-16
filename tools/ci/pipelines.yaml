@@ -39,6 +39,9 @@ pipelines:
     - server/synapse-modules/
     - server/deploy/
     - tools/dev/
+    # The dev environment builds the directory from these sources, and the smoke
+    # test talks to it through the modules.
+    - server/directory/
     # The integration test asserts these responses on the pinned Synapse.
     - contracts/testvectors/errors/
     - .github/workflows/server.yml

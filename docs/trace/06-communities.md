@@ -11,7 +11,7 @@
 | R06-05 | 服务器：社群建在群主账号所在的服务器上，可以是官方服务器或自建服务器，对隐私要求高的群主可以自建，见“服务器模式”一节。 | 说明 | - |  |
 | R06-06 | 以下规则是补充方案，已默认采纳。 | 说明 | - |  |
 | R06-07 | 兴趣搜索：群主为上架的社群填写名称、简介和 1 到 5 个兴趣标签，用户按兴趣分类浏览，或按标签和关键词搜索。兴趣分类是项目方维护的固定清单，标签由群主自己填写。这些资料不加密，任何人可见。 | 首版 | wp10, wp6, wp8 | `server/directory/tests/directory_loop.rs::listing_loop`（按分类、标签、中文关键词和英文前缀搜到，修改后更新）；`server/directory/src/card.rs` 的单元测试（1 到 5 个标签、分类的写法）；`server/directory/src/text.rs` 的单元测试（中文按相邻两字匹配）；计划：群主填写上架资料和按分类浏览的界面由 WP6、WP8 测 |
-| R06-08 | 目录：公开社群目录由项目方运营，自建服务器上的社群可以选择是否上架。群主的服务器连续 7 天连不上时，目录自动下架它的社群，天数是暂定值。目录服务开源，后续版本允许用户在 App 里添加第三方运营的目录。 | 首版 | wp10 | `server/directory/tests/directory_loop.rs::daily_recheck_404_and_seven_days_unreachable`（用手动时钟压缩时间，7 天连不上下架，恢复后重新收录）；`server/directory/tests/directory_loop.rs::foreign_servers_cannot_list_other_spaces`；`server/directory/tests/directory_loop.rs::only_usir_servers_are_listed`；计划：自建服务器的模块按群主的上架开关提交和撤回（第一阶段，usir_synapse.directory 的测试） |
+| R06-08 | 目录：公开社群目录由项目方运营，自建服务器上的社群可以选择是否上架。群主的服务器连续 7 天连不上时，目录自动下架它的社群，天数是暂定值。目录服务开源，后续版本允许用户在 App 里添加第三方运营的目录。 | 首版 | wp10 | `server/directory/tests/directory_loop.rs::daily_recheck_404_and_seven_days_unreachable`（用手动时钟压缩时间，7 天连不上下架，恢复后重新收录）；`server/directory/tests/directory_loop.rs::foreign_servers_cannot_list_other_spaces`；`server/directory/tests/directory_loop.rs::only_usir_servers_are_listed`；`server/synapse-modules/tests/directory/test_submitter.py`（模块按群主的上架开关提交和撤回，上架的社群每天再提交一次）；`tests/e2e/wp10/directory_loop.py`（开发环境里上架和下架的一遍） |
 | R06-09 | 未上架的社群：不出现在搜索中，只能通过社群的链接、二维码或管理员的邀请找到。 | 首版 | wp6, wp10, wp8 |  |
 | R06-10 | 加入方式：群主三选一，自由加入、申请后审核、仅限邀请。申请后审核时，群主可以设置入群问题。链接和二维码只用来找到社群，能否直接加入仍取决于加入方式。 | 首版 | wp6, wp2, wp8 |  |
 | R06-11 | 入群问题的答案随申请一起发送，不加密，审核人和相关的服务器都能看到，App 要提示申请人。 | 首版 | wp6, wp8 |  |

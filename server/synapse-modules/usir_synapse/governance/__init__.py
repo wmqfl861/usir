@@ -1,8 +1,24 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""usir_synapse.governance (WP10). Empty shell, filled in by WP10.
+"""usir_synapse.governance (WP10): governance of this server.
 
-Governance: reports, suspending accounts and closing communities, blocked servers, usage
-limits; never keeps users' IP addresses.
+Reports, suspending accounts and closing communities, blocked servers, usage limits;
+never keeps users' IP addresses. So far:
+
+- ``version``: ``GET /_usir/public/v1/version``, which other servers and the directory
+  ask to tell whether this server runs the U社 module.
+- ``servers``: which other servers this server deals with: the block list and, unless
+  the tunable ``governance.interoperate_with_all_servers`` is on, only servers that
+  run the U社 module, asked through their ``/version``.
+- ``guard``: the Synapse callbacks that keep the others out (their events soft-failed,
+  invites and joins refused), see docs/adr/0004-server-blocking.md.
+- ``megolm``: checking report evidence with the key the reporter hands over.
+- ``admin`` and ``actions``: the governance admin API (so far the block list) and the
+  governance log of who changed what.
+- ``usage``: the usage check installed into ``ctx.usage``: suspended accounts refused,
+  private chat requests and "叫对方上线" counted, the low tier of new key-identity
+  accounts.
+
+``setup`` returns the ``Governance``. Takes no options yet.
 
 Tables start with ``usir_governance_``; upgrade scripts go in ``migrations/`` (see
 ``usir_synapse.common.migrations``). Talks to other sub-packages only through ``common``.
@@ -13,13 +29,118 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
+from synapse.api.errors import HttpResponseException
+
+from usir_synapse.common.router import Access, Group
+from usir_synapse.common.server_info import module_version
+from usir_synapse.governance.actions import ActionLog
+from usir_synapse.governance.admin import BlockedServersAdmin
+from usir_synapse.governance.guard import ServerGuard
+from usir_synapse.governance.servers import (
+    INTEROPERATE_WITH_ALL,
+    VERSION_PATH,
+    BlockedServers,
+    InteropProbe,
+    ServerPolicy,
+    VersionFetcher,
+)
+from usir_synapse.governance.usage import UsageLimits
+from usir_synapse.governance.usage import define_tunables as define_usage_tunables
+from usir_synapse.governance.version import ROUTE as VERSION_ROUTE
+from usir_synapse.governance.version import VersionEndpoint
+
 if TYPE_CHECKING:
     from usir_synapse.common.context import ModuleContext
 
 OWNER = "wp10"
+BLOCKLIST_REFRESH_MS = 60_000
+PROBE_TIMEOUT_MS = 10_000
+PROBE_TASK = "governance_probe"
 
 
-def setup(ctx: ModuleContext, config: Mapping[str, Any]) -> None:
-    """Define tunables, add routes, register callbacks and hooks. Nothing yet."""
+def federation_version_fetcher(api: Any) -> VersionFetcher:
+    """Asks a server's /version the way Synapse reaches other servers: its discovery
+    (.well-known, SRV), its certificate checks and its ``ip_range_blacklist``, so a
+    server name cannot point the probe at internal addresses. The federation client is
+    not part of the module API; pinned together with Synapse (requirements-dev.txt).
+
+    A server without the module answers the path with an error such as 404
+    M_UNRECOGNIZED: that is an answer (None, so not the module). Only 429, 5xx and no
+    response at all count as unreachable; Synapse raises ``RequestSendFailed`` for those.
+    """
+
+    async def fetch(server_name: str) -> Any:
+        client = api._hs.get_federation_http_client()
+        try:
+            return await client.get_json(
+                server_name, VERSION_PATH, timeout=PROBE_TIMEOUT_MS, ignore_backoff=True
+            )
+        except HttpResponseException as e:
+            if 400 <= e.code < 500 and e.code != 429:
+                return None
+            raise
+
+    return fetch
+
+
+class Governance:
+    def __init__(self, ctx: ModuleContext, *, fetch_version: VersionFetcher | None = None) -> None:
+        self.ctx = ctx
+        self.version = VersionEndpoint(ctx.router, ctx.limiter, module_version)
+        ctx.tunables.define(
+            INTEROPERATE_WITH_ALL,
+            False,
+            doc=(
+                "是否和所有 Matrix 服务器互通；关着时只和运行 U社 模块的服务器互通"
+                "（兼容性的选择，不是安全边界）"
+            ),
+        )
+        define_usage_tunables(ctx.tunables)
+        self.usage = UsageLimits(ctx.api, ctx.tunables, ctx.state, ctx.clock_ms)
+        self.blocked = BlockedServers(ctx.api)
+        self._probe_queue: set[str] = set()
+        self.probe = InteropProbe(
+            fetch_version or federation_version_fetcher(ctx.api), ctx.clock_ms
+        )
+        self.servers = ServerPolicy(
+            ctx.api.server_name,
+            self.blocked,
+            self.probe,
+            lambda: bool(ctx.tunables.get(INTEROPERATE_WITH_ALL)),
+            self._schedule_probe,
+        )
+        self.guard = ServerGuard(ctx.api, self.servers, ctx.tasks)
+        self.log = ActionLog(ctx.api, ctx.clock_ms)
+        self.blocked_admin = BlockedServersAdmin(
+            ctx.api.server_name, self.blocked, self.log, ctx.clock_ms
+        )
+
+    def _schedule_probe(self, server_name: str) -> None:
+        self._probe_queue.add(server_name)
+        self.ctx.tasks.later(PROBE_TASK, 0, self._run_probes)
+
+    async def _run_probes(self) -> None:
+        while self._probe_queue:
+            await self.probe.probe(self._probe_queue.pop())
+
+    def register(self) -> None:
+        self.ctx.router.add(
+            Group.PUBLIC, "GET", VERSION_ROUTE, self.version, access=Access.NONE, owner=OWNER
+        )
+        self.guard.register()
+        self.blocked_admin.register(self.ctx.router)
+        self.ctx.usage.install(self.usage, owner=OWNER)
+
+    async def start(self) -> None:
+        await self.blocked.load()
+        if self.ctx.tasks.runs_periodic_tasks:
+            self.ctx.tasks.every("governance_blocklist", BLOCKLIST_REFRESH_MS, self.blocked.load)
+
+
+def setup(ctx: ModuleContext, config: Mapping[str, Any]) -> Governance:
+    """Add the routes. Takes no options yet."""
     if config:
         raise ValueError(f"usir_synapse.governance takes no options yet: {sorted(config)}")
+    governance = Governance(ctx)
+    governance.register()
+    return governance

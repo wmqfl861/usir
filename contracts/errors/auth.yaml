@@ -65,6 +65,9 @@ errors:
   - code: USIR_AUTH_REAUTH_INVALID
     http: 401
     doc: 二次验证的凭证不对、已用过、已过期，或者用途不符
+  - code: USIR_AUTH_REAUTH_WRONG_ACCOUNT
+    http: 403
+    doc: 二次验证的验证码对了，但这个邮箱或手机号不属于要验证的账号，或者在这台服务器上没有账号
   - code: USIR_AUTH_TAKEOVER_NOT_FOUND
     http: 404
     doc: 没有进行中的接管，或者已经超时

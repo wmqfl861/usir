@@ -7,11 +7,14 @@
 #   tools/dev/env.sh up       start the environment and wait until it is healthy
 #   tools/dev/env.sh down     stop it, keeping accounts and rooms
 #   tools/dev/env.sh reset    stop it and delete all data, the CA, the TURN secret
-#                             and the identity keys
+#                             and the keys of the U社 module
 #   tools/dev/env.sh ps       show the containers
 #   tools/dev/env.sh logs     follow the logs (optionally of one service)
 #   tools/dev/env.sh smoke    run the smoke test against the running environment
 #   tools/dev/env.sh ca       print the path of the ingress CA certificate
+#   tools/dev/env.sh admin [hs1|hs2] <command...>
+#                             the back end's command line on that server (hs1 if
+#                             not given), e.g. `admin link --name me` for a login link
 #
 # USIR_DEV_LIMITS=baseline tools/dev/env.sh up runs the rate limits of the
 # configuration baseline instead of the loose ones for tests.
@@ -57,12 +60,42 @@ ensure_docker() {
   exit 1
 }
 
+# The images that come from registries: those of the services, except the ones
+# built here (the directory), and the base images (FROM) of those builds.
+registry_images() {
+  compose config --format json | python3 -c '
+import json, re, sys
+from pathlib import Path
+
+images = set()
+for service in json.load(sys.stdin)["services"].values():
+    build = service.get("build")
+    if build is None:
+        images.add(service["image"])
+        continue
+    stages = set()
+    dockerfile = Path(build["context"], build.get("dockerfile", "Dockerfile"))
+    for line in dockerfile.read_text().splitlines():
+        found = re.match(r"\s*FROM\s+(?:--\S+\s+)*(\S+)(?:\s+AS\s+(\S+))?", line, re.I)
+        if found:
+            if found.group(1) not in stages:
+                images.add(found.group(1))
+            if found.group(2):
+                stages.add(found.group(2))
+print("\n".join(sorted(images)))
+'
+}
+
 # Docker Hub limits anonymous pulls per address, and the development container
 # shares its address with others, so retry with a growing pause.
 pull_images() {
-  local delay=15
+  local delay=15 image
   for attempt in 1 2 3 4; do
-    if compose pull --quiet --ignore-pull-failures 2>&1 && images_present; then
+    compose pull --quiet --ignore-pull-failures --ignore-buildable 2>&1 || true
+    for image in $(registry_images); do
+      docker image inspect "$image" >/dev/null 2>&1 || docker pull --quiet "$image" >/dev/null 2>&1 || true
+    done
+    if images_present; then
       return
     fi
     if [ "$attempt" -eq 4 ]; then
@@ -78,7 +111,7 @@ pull_images() {
 
 images_present() {
   local image
-  for image in $(compose config --images); do
+  for image in $(registry_images); do
     docker image inspect "$image" >/dev/null 2>&1 || return 1
   done
 }
@@ -93,9 +126,10 @@ check_limits() {
   esac
 }
 
-# The shared secret of the two coturn instances and of the relay sub-package.
-# It is a development value, but still never committed. coturn runs as an
-# unprivileged user, so the file is readable by all.
+# The shared secret of the two coturn instances and of the relay sub-package of
+# both homeservers (the Synapse containers copy it, see compose.yaml). It is a
+# development value, but still never committed. coturn runs as an unprivileged
+# user, so the file is readable by all.
 ensure_turn_secret() {
   mkdir -p "$LOCAL_DIR"
   if [ ! -s "$LOCAL_DIR/turn_secret" ]; then
@@ -104,21 +138,39 @@ ensure_turn_secret() {
   chmod 644 "$LOCAL_DIR/turn_secret"
 }
 
-# The identity key of each homeserver's U社 module: 32 random bytes in base64. The
-# module keeps email addresses, phone numbers and codes only as hashes keyed with
-# it, and once accounts exist it refuses another key (/_usir answers 503), so a
-# key is made once and deleted only by `reset`, together with the data. Readable
-# by its owner only; the Synapse container copies it as root (compose.yaml).
-ensure_identity_keys() {
+# The keys of each homeserver's U社 module, 32 random bytes in base64 each, in
+# .local/<key>_hs<N>. Readable by their owner only; the Synapse container copies
+# them as root to where only Synapse can read them (compose.yaml).
+#   identity_key    email addresses, phone numbers and codes are kept only as
+#                   hashes keyed with it. Once accounts exist the module refuses
+#                   another key (/_usir answers 503), so it is made once and
+#                   deleted only by `reset`, together with the data.
+#   admin_link_key  signs the one-time login links of the back end (`admin link`).
+ensure_module_keys() {
   mkdir -p "$LOCAL_DIR"
-  local hs file
+  local hs key file
   for hs in hs1 hs2; do
-    file="$LOCAL_DIR/identity_key_$hs"
-    if [ ! -s "$file" ]; then
-      (umask 077 && python3 -c 'import base64, secrets; print(base64.b64encode(secrets.token_bytes(32)).decode())' >"$file")
-    fi
-    chmod 600 "$file"
+    for key in identity_key admin_link_key; do
+      file="$LOCAL_DIR/${key}_$hs"
+      if [ ! -s "$file" ]; then
+        (umask 077 && python3 -c 'import base64, secrets; print(base64.b64encode(secrets.token_bytes(32)).decode())' >"$file")
+      fi
+      chmod 600 "$file"
+    done
   done
+}
+
+# admin_cli <hs1|hs2> <command...>: usir_synapse.auth.admin_cli inside that Synapse
+# container, as Synapse's user (only it can read the admin link key), with the
+# config files that carry the server name, public_baseurl and the module config
+# (common.yaml as the entrypoint copied it, see compose.yaml).
+admin_cli() {
+  local hs=$1
+  shift
+  # shellcheck disable=SC2016 # expanded by the container's shell
+  compose exec -T -u 991:991 "$hs" sh -c \
+    'exec python -m usir_synapse.auth.admin_cli -c /config/baseline.yaml -c /data/common.yaml -c "/config/$USIR_HS.yaml" "$@"' \
+    admin_cli "$@"
 }
 
 # Clients on this machine verify the ingress proxies with this certificate.
@@ -138,10 +190,12 @@ case "$cmd" in
     check_limits
     ensure_docker
     ensure_turn_secret
-    ensure_identity_keys
+    ensure_module_keys
     if ! images_present; then
       pull_images
     fi
+    # The directory, from the working tree; unchanged sources come from the cache.
+    compose build
     compose up -d --wait --pull never "$@"
     export_ca
     cat <<EOF
@@ -150,9 +204,11 @@ dev environment is up (rate limits: ${USIR_DEV_LIMITS:-loose})
   hs2.usir.test  client API http://127.0.0.1:8009  ingress https://127.0.0.1:8444  TURN 127.0.0.1:3479
   mail           SMTP 127.0.0.1:1025  inbox http://127.0.0.1:8025
   fakes          SMS, third-party login and push http://127.0.0.1:8090
+  directory      http://127.0.0.1:8092 (the modules use http://directory:8090)
   ingress CA     $LOCAL_DIR/ca.crt
 development login: POST http://127.0.0.1:8008/_usir/client/v1/auth/dev/login
 email login: codes arrive in the Mailpit inbox; POST http://127.0.0.1:8090/_fake/pow solves the challenge
+back end:    tools/dev/env.sh admin hs1 link --name <you> prints a one-time login link
 EOF
     ;;
   down)
@@ -176,11 +232,21 @@ EOF
   ca)
     echo "$LOCAL_DIR/ca.crt"
     ;;
+  admin)
+    hs=hs1
+    case "${1:-}" in
+      hs1 | hs2)
+        hs=$1
+        shift
+        ;;
+    esac
+    admin_cli "$hs" "$@"
+    ;;
   help | -h | --help)
-    sed -n '4,20p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+    sed -n '4,23p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
     ;;
   *)
-    echo "unknown command: $cmd (try: up, down, reset, ps, logs, smoke, ca)" >&2
+    echo "unknown command: $cmd (try: up, down, reset, ps, logs, smoke, ca, admin)" >&2
     exit 2
     ;;
 esac

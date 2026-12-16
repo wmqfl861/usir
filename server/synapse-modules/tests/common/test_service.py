@@ -12,12 +12,14 @@ from usir_synapse.common.service import (
     DEVICE_ID,
     AdminApiError,
     Destination,
+    RoomPage,
+    RoomSummary,
     ServiceAccount,
     ServiceAccountError,
     SynapseAdminClient,
     exempt_service_account,
 )
-from usir_synapse.common.testing import FakeAdminApi, FakeModuleApi, resolve
+from usir_synapse.common.testing import START_MS, FakeAdminApi, FakeModuleApi, resolve
 
 SERVICE = "@usir-service:hs1.usir.test"
 
@@ -210,6 +212,14 @@ def client(api: FakeModuleApi) -> tuple[SynapseAdminClient, FakeAdminApi]:
             {"block": True, "purge": True},
         ),
         (lambda c: c.delete_status("d1"), "GET", "/v2/rooms/delete_status/d1", None),
+        (lambda c: c.list_rooms(), "GET", "/v1/rooms?from=0&limit=100", None),
+        (lambda c: c.list_rooms(200, limit=50), "GET", "/v1/rooms?from=200&limit=50", None),
+        (
+            lambda c: c.room_members("!r:hs2.usir.test"),
+            "GET",
+            "/v1/rooms/%21r%3Ahs2.usir.test/members",
+            None,
+        ),
         (
             lambda c: c.destination("hs2.usir.test"),
             "GET",
@@ -239,6 +249,75 @@ def test_admin_call_results(api: FakeModuleApi) -> None:
     assert resolve(admin_client.purge_history("!r:hs1.usir.test", 5)) == "p1"
     assert resolve(admin_client.purge_status("p1")) == "complete"
     assert resolve(admin_client.list_devices("@a:hs1.usir.test")) == ["A"]
+
+
+def test_rooms_page_by_page(api: FakeModuleApi) -> None:
+    admin_client, admin = client(api)
+    first = {
+        "offset": 0,
+        "total_rooms": 3,
+        "next_batch": 2,
+        "rooms": [
+            {
+                "room_id": "!a:hs2.usir.test",
+                "creator": "@usir-service:hs2.usir.test",
+                "joined_local_members": 4,
+                "name": "x",
+            },
+            # Only invited so far: Synapse does not know the creator yet.
+            {"room_id": "!b:hs2.usir.test", "creator": "", "joined_local_members": 0},
+        ],
+    }
+    last = {
+        "offset": 2,
+        "total_rooms": 3,
+        "prev_batch": 0,
+        "rooms": [
+            {"room_id": "!c:hs1.usir.test", "creator": None, "joined_local_members": None},
+        ],
+    }
+    admin.respond("GET", r"/v1/rooms\?from=0&limit=2", 200, first)
+    admin.respond("GET", r"/v1/rooms\?from=2&limit=2", 200, last)
+    page = resolve(admin_client.list_rooms(0, 2))
+    assert page == RoomPage(
+        (
+            RoomSummary("!a:hs2.usir.test", "@usir-service:hs2.usir.test", 4),
+            RoomSummary("!b:hs2.usir.test", "", 0),
+        ),
+        2,
+    )
+    assert page.next_start is not None
+    page = resolve(admin_client.list_rooms(page.next_start, 2))
+    assert page == RoomPage((RoomSummary("!c:hs1.usir.test", "", 0),), None)
+    for start, limit in ((-1, 10), (0, 0), (0, 1001)):
+        with pytest.raises(ValueError):
+            resolve(admin_client.list_rooms(start, limit))
+
+
+def test_room_members(api: FakeModuleApi) -> None:
+    admin_client, admin = client(api)
+    members = ["@a:hs1.usir.test", "@b:hs2.usir.test"]
+    admin.respond("GET", "/v1/rooms/[^/]+/members", 200, {"members": members, "total": 2})
+    assert resolve(admin_client.room_members("!r:hs1.usir.test")) == members
+    admin.respond("GET", "/v1/rooms/[^/]+/members", 404, {"errcode": "M_NOT_FOUND"})
+    with pytest.raises(AdminApiError) as raised:
+        resolve(admin_client.room_members("!gone:hs1.usir.test"))
+    assert raised.value.code == 404
+
+
+def test_the_fake_admin_api_suspends_accounts(api: FakeModuleApi) -> None:
+    admin_client, _ = client(api)
+    api.clock.advance(5000)
+    user_id = resolve(api.register_user("dora"))
+    info = resolve(api.get_userinfo_by_id(user_id))
+    assert info is not None and not info.suspended
+    assert info.creation_ts == START_MS // 1000 + 5  # seconds, as in Synapse
+    resolve(admin_client.set_suspended(user_id, True))
+    assert api.users[user_id].suspended
+    info = resolve(api.get_userinfo_by_id(user_id))
+    assert info is not None and info.suspended
+    resolve(admin_client.set_suspended(user_id, False))
+    assert not api.users[user_id].suspended
 
 
 def test_logout_of_every_device(api: FakeModuleApi) -> None:

@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Development: the directory as a container of the dev environment
+# (server/deploy/dev/compose.yaml), mounted at /etc/usir-directory/config.toml,
+# with its own PostgreSQL in the container directory-db. The modules of hs1 and
+# hs2 reach it at http://directory:8090 (`directory.url` of UsirModule in
+# synapse/common.yaml).
+#
+# It pulls listings straight from the Synapse containers, not through the ingress
+# proxies: the image trusts only the public CAs, not the local CA of Caddy.
+
+[server]
+listen = "0.0.0.0:8090"
+# The modules connect directly, with no proxy in front.
+trusted_proxy_hops = 0
+
+[database]
+url = "postgres://directory@directory-db:5432/directory"
+
+[fetch]
+allow_private_addresses = true
+
+[fetch.static_hosts]
+"hs1.usir.test" = "http://hs1:8008"
+"hs2.usir.test" = "http://hs2:8008"
+
+[recheck]
+tick_ms = 1000

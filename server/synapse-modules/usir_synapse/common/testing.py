@@ -228,6 +228,12 @@ class FakeUser:
     displayname: str | None = None
     devices: set[str] = field(default_factory=set)
     deactivated: bool = False
+    #: Deactivated with ``erase`` (the admin API's GDPR erasure).
+    erased: bool = False
+    #: When the account was registered, in seconds like Synapse's ``users.creation_ts``.
+    creation_ts: int = 0
+    #: Suspended through the admin API (``PUT /_synapse/admin/v1/suspend/<user>``).
+    suspended: bool = False
 
 
 @dataclass(frozen=True)
@@ -240,6 +246,8 @@ class FakeUserInfo:
     is_guest: bool = False
     locked: bool = False
     suspended: bool = False
+    #: Seconds, as in Synapse.
+    creation_ts: int = 0
 
 
 @dataclass
@@ -333,7 +341,13 @@ class FakeModuleApi:
         user = self.users.get(user_id)
         if user is None:
             return None
-        return FakeUserInfo(FakeUserId(user_id), user.admin, user.deactivated)
+        return FakeUserInfo(
+            FakeUserId(user_id),
+            user.admin,
+            user.deactivated,
+            suspended=user.suspended,
+            creation_ts=user.creation_ts,
+        )
 
     async def is_user_admin(self, user_id: str) -> bool:
         user = self.users.get(user_id)
@@ -351,8 +365,11 @@ class FakeModuleApi:
         user_id = self.get_qualified_user_id(localpart)
         if user_id in self.users:
             raise SynapseError(400, "User ID already taken.", Codes.USER_IN_USE)
-        self.users[user_id] = FakeUser(admin=admin, displayname=displayname)
+        self.users[user_id] = self._new_user(admin=admin, displayname=displayname)
         return user_id
+
+    def _new_user(self, *, admin: bool = False, displayname: str | None = None) -> FakeUser:
+        return FakeUser(admin=admin, displayname=displayname, creation_ts=self.clock.now_ms // 1000)
 
     async def register_device(
         self,
@@ -361,7 +378,9 @@ class FakeModuleApi:
         initial_display_name: str | None = None,
     ) -> tuple[str, str, int | None, str | None]:
         device_id = device_id or self._next("DEVICE")
-        self.users.setdefault(user_id, FakeUser()).devices.add(device_id)
+        if user_id not in self.users:
+            self.users[user_id] = self._new_user()
+        self.users[user_id].devices.add(device_id)
         token = self._next("syt_fake_")
         self.access_tokens[token] = (user_id, device_id)
         return device_id, token, None, None
@@ -414,7 +433,8 @@ class FakeModuleApi:
         Goes straight to the device, as an admin or a module would: no login check.
         """
         user_id = self.get_qualified_user_id(localpart)
-        self.users.setdefault(user_id, FakeUser(admin=admin))
+        if user_id not in self.users:
+            self.users[user_id] = self._new_user(admin=admin)
         _, token, _, _ = resolve(self.register_device(user_id))
         return token
 
@@ -466,6 +486,65 @@ class FakeModuleApi:
             user_id, device_id, initial_display_name
         )
         return FakeLogin(user_id, device, access_token)
+
+    async def module_type_login(
+        self, submission: dict[str, Any], device_id: str | None = None
+    ) -> FakeLogin:
+        """``POST /_matrix/client/v3/login`` with a type a module's auth checker handles.
+
+        The checker runs first, as in Synapse's ``validate_login``; then the login goes on
+        as ``matrix_login`` without a token, with no ``auth_provider_id``.
+        """
+        user_id = await self._run_auth_checker(submission, status_on_failure=403)
+        return await self.matrix_login(user_id=user_id, device_id=device_id)
+
+    async def user_interactive_auth(self, requester: str, auth: dict[str, Any]) -> str:
+        """One stage of Matrix user-interactive auth with a module's auth type, as
+        Synapse's ``validate_user_via_ui_auth`` runs it for an account with an access token.
+
+        The checker gets the declared fields of ``auth``; a failed stage is HTTP 401, and a
+        stage that verified another account than the requester is HTTP 403.
+        """
+        user_id = await self._run_auth_checker(auth, status_on_failure=401)
+        if user_id != requester:
+            raise SynapseError(403, "Invalid auth", Codes.FORBIDDEN)
+        return user_id
+
+    async def _run_auth_checker(self, submission: dict[str, Any], *, status_on_failure: int) -> str:
+        login_type = submission.get("type")
+        if not isinstance(login_type, str) or login_type not in self.auth_checkers:
+            raise SynapseError(400, f"Unknown login type {login_type}")
+        identifier = submission.get("identifier") or {}
+        if submission.get("user"):
+            identifier = {"type": "m.id.user", "user": submission["user"]}
+        if not identifier:
+            raise SynapseError(400, "Missing param: identifier", Codes.MISSING_PARAM)
+        if identifier.get("type") != "m.id.user":
+            raise SynapseError(400, "Unknown login identifier type")
+        username = identifier.get("user")
+        if not username:
+            raise SynapseError(400, "User identifier is missing 'user' key")
+        fields, checker = self.auth_checkers[login_type]
+        missing = [f for f in fields if f not in submission]
+        if missing:
+            raise SynapseError(400, f"Missing parameters for login type {login_type}: {missing}")
+        result = await checker(username, login_type, {f: submission[f] for f in fields})
+        if not result:
+            raise SynapseError(status_on_failure, "Invalid username or password", Codes.FORBIDDEN)
+        return str(result[0])
+
+    async def deactivate_account(self, user_id: str, *, by_admin: bool = False) -> None:
+        """Synapse's ``deactivate_account``: every ``check_can_deactivate_user`` callback
+        first (``POST /account/deactivate`` passes ``by_admin`` False, the admin API True),
+        then the devices go and the account is marked deactivated.
+        """
+        for callback in self.module_callbacks.get("check_can_deactivate_user", []):
+            if not await callback(user_id, by_admin):
+                raise SynapseError(403, "Deactivation of this user is forbidden", Codes.FORBIDDEN)
+        user = self.users[user_id]
+        for device_id in sorted(user.devices):
+            self.delete_device(user_id, device_id)
+        user.deactivated = True
 
     def devices(self, user_id: str) -> set[str]:
         user = self.users.get(user_id)
@@ -686,7 +765,8 @@ class FakeAdminApi:
     def _builtin(self, method: str, path: str, body: Any) -> HttpResponse:
         """The admin endpoints that act on ``FakeModuleApi``'s accounts and devices.
 
-        Listing and deleting devices, deactivating, and the rate limit override, for
+        Listing and deleting devices, suspending, deactivating (with the module's
+        ``check_can_deactivate_user``, and ``erase``), and the rate limit override, for
         accounts the fake knows; everything else answers ``200 {}``.
         """
         api = self._api
@@ -715,12 +795,22 @@ class FakeAdminApi:
                     if device_id in api.users[user_id].devices:
                         api.delete_device(user_id, device_id)
                 return _json_response(200, {})
+        match = re.fullmatch(r"/v1/suspend/([^/]+)", path)
+        if match and method == "PUT" and unquote(match.group(1)) in api.users:
+            user_id = unquote(match.group(1))
+            suspend = (body or {}).get("suspend")
+            if not isinstance(suspend, bool):
+                return _json_response(400, {"errcode": "M_BAD_JSON", "error": "suspend"})
+            api.users[user_id].suspended = suspend
+            return _json_response(200, {f"user_{user_id}_suspended": suspend})
         match = re.fullmatch(r"/v1/deactivate/([^/]+)", path)
         if match and method == "POST" and unquote(match.group(1)) in api.users:
             user_id = unquote(match.group(1))
-            for device_id in sorted(api.users[user_id].devices):
-                api.delete_device(user_id, device_id)
-            api.users[user_id].deactivated = True
+            try:
+                resolve(api.deactivate_account(user_id, by_admin=True))
+            except SynapseError as e:
+                return _json_response(e.code, {"errcode": e.errcode, "error": e.msg})
+            api.users[user_id].erased = bool((body or {}).get("erase"))
             return _json_response(200, {"id_server_unbind_result": "success"})
         return _json_response(200, {})
 

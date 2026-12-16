@@ -3,10 +3,10 @@
 
 The five login methods (so far email codes and key identities), proof of work and
 invite codes before registration, the login grants and the login check that refuses
-every login the module did not allow, single-device takeover; later the second
-verification, the login guard passphrase, key rotation and deactivation. Email
-addresses, phone numbers and third-party IDs are kept as keyed hashes only
-(identities.py). ``service.py`` puts the parts together and reads the options.
+every login the module did not allow, single-device takeover, the second verification
+and deactivation; later the login guard passphrase and key rotation. Email addresses,
+phone numbers and third-party IDs are kept as keyed hashes only (identities.py).
+``service.py`` puts the parts together and reads the options.
 
 Tables start with ``usir_auth_``; upgrade scripts go in ``migrations/`` (see
 ``usir_synapse.common.migrations``). Talks to other sub-packages only through ``common``.

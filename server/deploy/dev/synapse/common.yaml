@@ -2,7 +2,14 @@
 #
 # Settings shared by the development homeservers, loaded after baseline.yaml.
 # Per-server settings (server name, database host, signing key) live in
-# hs<N>.yaml, loaded last. A later file replaces whole top-level keys.
+# hs<N>.yaml, loaded last. A later file replaces whole top-level keys, so the
+# modules cannot be split up, neither by server nor by rate limit mode. The
+# entrypoint in compose.yaml loads a copy of this file (/data/common.yaml)
+# instead, in which
+# - @TURN_PORT@, the port of the server's own coturn, is the server's
+#   USIR_TURN_PORT;
+# - a line whose comment is @limits=<mode>@ is kept only when USIR_DEV_LIMITS
+#   is that mode (loose, the default, or baseline).
 
 report_stats: false
 pid_file: /data/homeserver.pid
@@ -54,20 +61,42 @@ modules:
       # from the host and count under the address of the dev network's gateway.
       client_address_header: X-Usir-Client-Address
       trusted_proxies: ["10.231.0.10", "10.231.0.20"]
-      # The module's defaults, except that registrations per client address are
-      # raised from 5 an hour (WP1): every request from the host counts under the
-      # gateway's address, and tests register many accounts.
+      # The module's defaults, with two exceptions. Registrations per client
+      # address are raised from 5 an hour (WP1): every request from the host
+      # counts under the gateway's address, and tests register many accounts.
+      # In the loose mode the module does not count messages either (WP1, #84:
+      # 12 a minute per account after a burst of 10), which limits-loose.yaml
+      # cannot turn off, so that tests can send in bursts. The baseline mode
+      # keeps the module's count.
       tunables:
         auth.registrations_per_hour: 1000
+        common.messages_per_minute: 0  # @limits=loose@
       auth:
         # Email addresses and codes are kept only as hashes keyed with it. Each
         # server has its own, made by env.sh up and copied here by the entrypoint
         # in compose.yaml. Once accounts exist it cannot change (the module would
         # answer 503 on /_usir); env.sh reset deletes it together with the data.
         identity_key_path: /data/usir/identity_key
+        # Signs the one-time login links of the back end: tools/dev/env.sh admin
+        # hs1 link --name <you>. Each server has its own, made by env.sh up.
+        admin_link_key_path: /data/usir/admin_link_key
         # Codes go to Mailpit: inbox http://127.0.0.1:8025.
         email:
           smtp_host: mail
           smtp_port: 1025
           smtp_security: none
           from: "U社 开发环境 <codes@usir.test>"
+      # Temporary credentials for this server's coturn (TURN REST): the secret is
+      # coturn's (.local/turn_secret), copied here by the entrypoint. The addresses
+      # are those of clients on the host: hs1-turn on 127.0.0.1:3478, hs2-turn on
+      # 3479. In the dev network coturn is 10.231.0.11 and 10.231.0.21, port 3478.
+      relay:
+        turn_shared_secret_path: /data/usir/turn_secret
+        uris:
+          - turn:127.0.0.1:@TURN_PORT@?transport=udp
+          - turn:127.0.0.1:@TURN_PORT@?transport=tcp
+      # The community directory of the dev environment (the directory service in
+      # compose.yaml): this server serves listings and forwards the app's searches
+      # to it. Needs the governance sub-package, which serves /_usir/public/v1/version.
+      directory:
+        url: http://directory:8090

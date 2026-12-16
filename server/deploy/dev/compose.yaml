@@ -5,14 +5,15 @@
 # coturn, plus stand-ins for mail, SMS, third-party login and push.
 #
 # Start it with `tools/dev/env.sh up` from the repository root, never with
-# `docker compose up` directly: env.sh generates the TURN secret and the identity
-# keys first and copies the ingress CA out afterwards. README.md next to this
-# file lists the ports. Everything is published on 127.0.0.1 only.
+# `docker compose up` directly: env.sh generates the TURN secret and the keys of
+# the U社 module and builds the community directory first, and copies the
+# ingress CA out afterwards. README.md next to this file lists the ports.
+# Everything is published on 127.0.0.1 only.
 #
 # No credential lives in this file. PostgreSQL trusts connections on the
 # private network, Synapse generates its signing key on first start, Caddy its
-# local CA, and env.sh the TURN secret and the identity keys of the U社 module
-# in .local/ (ignored by git).
+# local CA, and env.sh the TURN secret and the keys of the U社 module in .local/
+# (ignored by git).
 #
 # Images are pinned by digest. To update one, look up the new digest of the tag
 # and change both here.
@@ -20,7 +21,7 @@
 name: usir-dev
 
 x-db: &db
-  image: postgres:18-alpine@sha256:5a7b763f3942d5a6fb42d1d966db8b86de69dfb6ebe7a95670231bc110622a9d
+  image: &postgres postgres:18-alpine@sha256:5a7b763f3942d5a6fb42d1d966db8b86de69dfb6ebe7a95670231bc110622a9d
   environment:
     POSTGRES_USER: synapse
     POSTGRES_DB: synapse
@@ -38,11 +39,15 @@ x-synapse: &synapse
   image: matrixdotorg/synapse:v1.167.0@sha256:f71842bcef5d2b5e233944500f60ac1e11220425dccb125f8e1212ec25e3138a
   # The image drops to uid 991 before starting Synapse; make the data volume
   # writable for it first, and copy the CA certificate of the ingress proxies
-  # where it can read it (Caddy keeps its CA directory private). The identity
-  # key of the U社 module (.local/identity_key_hs<N>, readable by its owner only)
-  # is copied as root to where only Synapse can read it. Synapse generates the
-  # missing signing key itself. USIR_DEV_LIMITS picks the rate limits: loose
-  # (default) or baseline.
+  # where it can read it (Caddy keeps its CA directory private). The keys of the
+  # U社 module (.local/identity_key_hs<N> and admin_link_key_hs<N>, readable by
+  # their owner only) and the TURN secret of coturn are copied as root to where
+  # only Synapse can read them. common.yaml is loaded from a copy in which
+  # @TURN_PORT@ is this server's USIR_TURN_PORT (the module's relay addresses).
+  # Synapse generates the missing signing key itself. USIR_DEV_LIMITS picks the
+  # rate limits: loose (default) or baseline. It picks Synapse's limits file,
+  # and the copy of common.yaml keeps only the lines tagged for this mode (the
+  # module's tunables, which a limits file cannot reach).
   entrypoint:
     - /bin/sh
     - -c
@@ -50,10 +55,15 @@ x-synapse: &synapse
       mkdir -p /data/media_store &&
       install -m 0644 /ingress/caddy/pki/authorities/local/root.crt /data/ingress-ca.crt &&
       install -D -m 0400 /run/usir/identity_key /data/usir/identity_key &&
+      install -D -m 0400 /run/usir/admin_link_key /data/usir/admin_link_key &&
+      install -D -m 0400 /run/usir/turn_secret /data/usir/turn_secret &&
+      sed -e "s/@TURN_PORT@/$${USIR_TURN_PORT:?}/g"
+      -e "/# @limits=/{/# @limits=${USIR_DEV_LIMITS:-loose}@/!d}"
+      /config/common.yaml >/data/common.yaml &&
       chown -R 991:991 /data &&
       exec /start.py run
       --config-path /config/baseline.yaml
-      --config-path /config/common.yaml
+      --config-path /data/common.yaml
       --config-path /config/limits-${USIR_DEV_LIMITS:-loose}.yaml
       --config-path /config/$${USIR_HS}.yaml
   healthcheck:
@@ -126,6 +136,8 @@ services:
         condition: service_healthy
     environment:
       USIR_HS: hs1
+      # The host port of hs1-turn, for the relay addresses in common.yaml.
+      USIR_TURN_PORT: "3478"
       # Load the modules straight from the source tree.
       PYTHONPATH: /modules
     volumes:
@@ -134,6 +146,8 @@ services:
       - hs1-data:/data
       - ingress-data:/ingress:ro
       - ./.local/identity_key_hs1:/run/usir/identity_key:ro
+      - ./.local/admin_link_key_hs1:/run/usir/admin_link_key:ro
+      - ./.local/turn_secret:/run/usir/turn_secret:ro
     ports:
       - "127.0.0.1:8008:8008"
     networks: [usir-dev]
@@ -182,6 +196,7 @@ services:
         condition: service_healthy
     environment:
       USIR_HS: hs2
+      USIR_TURN_PORT: "3479"
       PYTHONPATH: /modules
     volumes:
       - ./synapse:/config:ro
@@ -189,6 +204,8 @@ services:
       - hs2-data:/data
       - ingress-data:/ingress:ro
       - ./.local/identity_key_hs2:/run/usir/identity_key:ro
+      - ./.local/admin_link_key_hs2:/run/usir/admin_link_key:ro
+      - ./.local/turn_secret:/run/usir/turn_secret:ro
     ports:
       - "127.0.0.1:8009:8008"
     networks: [usir-dev]
@@ -203,6 +220,49 @@ services:
     networks:
       usir-dev:
         ipv4_address: 10.231.0.21
+
+  # ---- The community directory (C6, WP10) -------------------------------------
+  # Built from server/directory/Dockerfile; env.sh up builds it every time, from
+  # the layer cache when nothing changed. Its configuration
+  # (server/directory/config/dev-compose.toml) pulls listings straight from
+  # hs1:8008 and hs2:8008, and the modules reach it at http://directory:8090. It
+  # runs as an unprivileged user and writes nothing to disk; the image has no
+  # shell, so the binary checks its own health.
+  directory-db:
+    image: *postgres
+    environment:
+      POSTGRES_USER: directory
+      POSTGRES_DB: directory
+      POSTGRES_HOST_AUTH_METHOD: trust
+    volumes:
+      - directory-db:/var/lib/postgresql
+    networks: [usir-dev]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U directory -d directory"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  directory:
+    build:
+      # The repository root: the build compiles in core/usir-types.
+      context: ../../..
+      dockerfile: server/directory/Dockerfile
+    read_only: true
+    depends_on:
+      directory-db:
+        condition: service_healthy
+    volumes:
+      - ../../directory/config/dev-compose.toml:/etc/usir-directory/config.toml:ro
+    ports:
+      # 8090 is the fakes'.
+      - "127.0.0.1:8092:8090"
+    networks: [usir-dev]
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/usir-directory", "--health"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
 
   # ---- Stand-ins for external services ----------------------------------------
   # Mail: SMTP on mail:1025 without TLS or authentication; the inbox through
@@ -276,6 +336,7 @@ volumes:
   hs2-db: {}
   hs2-data: {}
   ingress-data: {}
+  directory-db: {}
 
 networks:
   usir-dev:

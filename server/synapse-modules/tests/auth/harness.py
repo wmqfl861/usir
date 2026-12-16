@@ -254,6 +254,64 @@ class Server:
         started = self.email_start(email, address=address, **extra)
         return self.email_verify(started["session_id"], self.mailer.code(email), address=address)
 
+    # -- second verification ------------------------------------------------------
+
+    def reauth_start(
+        self,
+        purpose: str,
+        method: str,
+        *,
+        email: str | None = None,
+        address: str = ADDRESS,
+        **fields: Any,
+    ) -> dict[str, Any]:
+        """reauth/start; ``email`` goes into the body's ``address``, with a solved puzzle."""
+        body: dict[str, Any] = {"v": 1, "purpose": purpose, "method": method, **fields}
+        if email is not None:
+            body["address"] = email
+            body.setdefault("challenge", self.challenge("email", address=address))
+        return self.post("/auth/reauth/start", body, address=address)
+
+    def reauth_email(
+        self, email: str, purpose: str = "deactivate", **fields: Any
+    ) -> dict[str, Any]:
+        """Start, read the code from the outbox, verify: the credential answer."""
+        started = self.reauth_start(purpose, "email", email=email, **fields)
+        body = {"v": 1, "reauth_id": started["reauth_id"], "code": self.mailer.code(email)}
+        return self.post("/auth/reauth/verify", body)
+
+    def reauth_signature(self, seed: bytes, reauth_id: str, **override: Any) -> dict[str, Any]:
+        """``reauth_id`` signed like a key login."""
+        unsigned = {
+            "v": 1,
+            "ctx": "usir:key-login:v1",
+            "server_name": self.api.server_name,
+            "challenge": reauth_id,
+            "ts": self.api.clock.now_ms,
+            **override,
+        }
+        return signing.sign(unsigned, seed)
+
+    def reauth_key(
+        self, seed: bytes, user_id: str, purpose: str = "deactivate", **fields: Any
+    ) -> dict[str, Any]:
+        """Start, sign the reauth ID with ``seed``, verify: the credential answer."""
+        started = self.reauth_start(purpose, "key", user_id=user_id, **fields)
+        signature = self.reauth_signature(seed, started["reauth_id"])
+        body = {"v": 1, "reauth_id": started["reauth_id"], "signature": signature}
+        return self.post("/auth/reauth/verify", body)
+
+    def uia(self, user_id: str, credential: str, session: str, **override: Any) -> str:
+        """One Matrix UIA stage of type org.usir.reauth, as the account ``user_id``."""
+        auth = {
+            "type": "org.usir.reauth",
+            "session": session,
+            "credential": credential,
+            "identifier": {"type": "m.id.user", "user": user_id},
+            **override,
+        }
+        return resolve(self.api.user_interactive_auth(user_id, auth))
+
     # -- Matrix login -----------------------------------------------------------
 
     def matrix_login(self, result: dict[str, Any], *, device_id: Any = "granted") -> str:

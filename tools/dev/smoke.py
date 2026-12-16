@@ -23,12 +23,21 @@ ingress checks need. Against the running environment it checks:
    address only on ``/_usir/client/v1/auth/`` and ``/_usir/public/``, and never a
    forwarding header;
 7. coturn of both servers: an allocation with TURN REST credentials, refused
-   with a wrong password;
+   with a wrong password; then the relay credentials of each server's module,
+   with that server's addresses, on its own coturn (so both use one secret), and
+   data from a relay on one server to a relay on the other and back;
 8. the stand-ins: mail through Mailpit, SMS with failures on request, ID tokens
    of both providers (signature checked against the JWKS) and the web flow;
 9. email login on hs1, on PostgreSQL: a challenge solved by the fakes' helper,
    the code from Mailpit, a wrong code refused, then a new account that logs in
-   with ``m.login.token`` and the device ID the module chose.
+   with ``m.login.token`` and the device ID the module chose;
+10. the back end on hs1: a login link from its command line (``env.sh admin``),
+   refused from another origin, exchanged once for a session cookie with the
+   contract's attributes, the session's actor, and logging out;
+11. the community directory: healthy, offered by both servers (``server_info``
+   and the ``listing`` feature of ``/version``), its categories through hs1's
+   module and a search through hs2's. Listing a community end to end is WP10's
+   test.
 
 The actual end-to-end encryption is done by clients and tested there.
 
@@ -49,6 +58,7 @@ import secrets
 import smtplib
 import socket
 import ssl
+import subprocess
 import sys
 import time
 import urllib.error
@@ -68,11 +78,16 @@ AUTH = "/_usir/client/v1/auth"
 SERVER_INFO = "/_usir/client/v1/server_info"
 #: The sender in server/deploy/dev/synapse/common.yaml.
 CODE_SENDER = "codes@usir.test"
+RELAY_CREDENTIALS = "/_usir/client/v1/relay/credentials"
+RELAY_USERNAME = re.compile(r"^([0-9]+):([A-Za-z0-9_-]{22})$")
+ADMIN_SESSION = "/_usir/admin/v1/session"
+ADMIN_COOKIE = "usir_admin_session"
 HS1, HS2 = "http://127.0.0.1:8008", "http://127.0.0.1:8009"
 INGRESS = {"hs1.usir.test": 8443, "hs2.usir.test": 8444}
 ECHO_PORT, ECHO_NAME = 8445, "echo.usir.test"
 TURN = {"hs1.usir.test": 3478, "hs2.usir.test": 3479}
 MAILPIT, FAKES = "http://127.0.0.1:8025", "http://127.0.0.1:8090"
+DIRECTORY = "http://127.0.0.1:8092"
 PUSH_URL = "http://fakes:8090/_matrix/push/v1/notify"
 FORWARDING_HEADERS = ("x-forwarded-for", "x-forwarded-proto", "x-forwarded-host", "forwarded")
 MAX_UPLOAD = 100 * 1024 * 1024
@@ -517,6 +532,88 @@ def check_turn(secret: str) -> None:
     print("ok   coturn on both servers: TURN REST credentials accepted, wrong ones refused")
 
 
+def relay_uris(port: int) -> list[str]:
+    """The relay addresses of common.yaml, with the server's USIR_TURN_PORT."""
+    return [f"turn:127.0.0.1:{port}?transport={transport}" for transport in ("udp", "tcp")]
+
+
+def relay_credentials(server_name: str, port: int, account: Client) -> tuple[str, str]:
+    """The module's credentials, checked; error messages name fields, never values."""
+    relay = Client(account.base_url).request("GET", SERVER_INFO).get("relay", {})
+    check(relay.get("available") is True, f"{server_name}: server_info has no relay: {relay}")
+    status, _ = http_json("GET", account.base_url + RELAY_CREDENTIALS, expect=None)
+    check(status == 401, f"{server_name}: relay credentials without a token gave {status}")
+
+    day = int(time.time()) // 86_400
+    before_ms = int(time.time() * 1000)
+    first = account.request("GET", RELAY_CREDENTIALS)
+    after_ms = int(time.time() * 1000)
+    again = account.request("GET", RELAY_CREDENTIALS)
+    username, password = str(first.get("username", "")), first.get("password")
+    parts = RELAY_USERNAME.match(username)
+    if first.get("v") != 1 or parts is None or not isinstance(password, str):
+        raise SmokeError(
+            f"{server_name}: the relay credentials do not follow the contract"
+            f" (fields {sorted(first)})"
+        )
+    expiry_ms, label = int(parts.group(1)) * 1000, parts.group(2)
+    ttl_ms = first.get("ttl_ms")
+    check(
+        isinstance(ttl_ms, int)
+        and ttl_ms > 0
+        and before_ms - 1000 <= expiry_ms - ttl_ms <= after_ms + 1000,
+        f"{server_name}: ttl_ms does not match the expiry in the user name",
+    )
+    check(
+        first.get("uris") == relay_uris(port),
+        f"{server_name}: relay addresses {first.get('uris')}, expected {relay_uris(port)}",
+    )
+    check(
+        first.get("max_file_bytes") == relay.get("max_file_bytes"),
+        f"{server_name}: max_file_bytes differs from server_info's",
+    )
+    again_parts = RELAY_USERNAME.match(str(again.get("username", "")))
+    check(
+        day != int(time.time()) // 86_400
+        or (again_parts is not None and again_parts.group(2) == label),
+        f"{server_name}: the label changed within the day",
+    )
+    return username, password
+
+
+def check_relay(accounts: dict[str, Client]) -> None:
+    """Each server's credentials on its own coturn, and data between the two relays."""
+    (name1, port1), (name2, port2) = TURN.items()
+    user1, password1 = relay_credentials(name1, port1, accounts[name1])
+    user2, password2 = relay_credentials(name2, port2, accounts[name2])
+    try:
+        with (
+            stun.Relay("127.0.0.1", port1, user1, password1) as relay1,
+            stun.Relay("127.0.0.1", port2, user2, password2) as relay2,
+        ):
+            one, two = relay1.allocate(), relay2.allocate()
+            relay1.permit(two.relayed[0])
+            relay2.permit(one.relayed[0])
+            relay1.send(two.relayed, b"smoke 1")
+            got = relay2.receive()
+            relay2.send(one.relayed, b"smoke 2")
+            back = relay1.receive()
+            relay1.release()
+            relay2.release()
+    except stun.TurnError as err:
+        raise SmokeError(f"relaying with the module's credentials: {err}") from err
+    check(
+        got == (one.relayed, b"smoke 1") and back == (two.relayed, b"smoke 2"),
+        f"relayed data went astray: {got[0]} and {back[0]}",
+    )
+    dev_network = ipaddress.ip_network("10.231.0.0/24")
+    check(
+        all(ipaddress.ip_address(a.relayed[0]) in dev_network for a in (one, two)),
+        f"relay addresses outside the dev network: {one.relayed}, {two.relayed}",
+    )
+    print("ok   relay credentials from both modules: own coturn, own addresses, data between them")
+
+
 # ---- 8. Stand-ins for external services -------------------------------------------
 
 
@@ -699,6 +796,124 @@ def check_email_login(suffix: str) -> None:
     print("ok   hs1.usir.test: email code via Mailpit, wrong code refused, new account logged in")
 
 
+# ---- 10. The back end on hs1 --------------------------------------------------------
+
+
+def admin_request(
+    method: str, body: Any = None, cookie: str | None = None, origin: str | None = None
+) -> tuple[int, Any, list[str]]:
+    """A call to hs1's admin session endpoint: status, answer and Set-Cookie headers."""
+    data = None if body is None else json.dumps(body).encode()
+    req = urllib.request.Request(HS1 + ADMIN_SESSION, data=data, method=method)
+    if data is not None:
+        req.add_header("Content-Type", "application/json")
+    if cookie is not None:
+        req.add_header("Cookie", f"{ADMIN_COOKIE}={cookie}")
+    if origin is not None:
+        req.add_header("Origin", origin)
+    try:
+        with _OPENER.open(req, timeout=30) as resp:
+            status, raw, cookies = resp.status, resp.read(), resp.headers.get_all("Set-Cookie")
+    except urllib.error.HTTPError as err:
+        status, raw, cookies = err.code, err.read(), err.headers.get_all("Set-Cookie")
+    return status, json.loads(raw) if raw else {}, cookies or []
+
+
+def admin_link() -> str:
+    """A one-time login link from the back end's command line on hs1."""
+    env_sh = ROOT / "tools" / "dev" / "env.sh"
+    command = [str(env_sh), "admin", "hs1", "link", "--name", "smoke"]
+    done = subprocess.run(command, capture_output=True, text=True, timeout=120, check=False)
+    lines = [line for line in done.stdout.splitlines() if "#link=" in line]
+    check(
+        done.returncode == 0 and len(lines) == 1,
+        f"`tools/dev/env.sh admin hs1 link` failed ({done.returncode}): {done.stderr.strip()}",
+    )
+    return lines[0].strip()
+
+
+def check_admin_session() -> None:
+    link = admin_link()
+    base, _, token = link.partition("#link=")
+    check(base == f"{HS1}/admin/", f"the login link points at {base}, not {HS1}/admin/")
+    body = {"v": 1, "link_token": token}
+
+    status, refused, _ = admin_request("POST", body, origin="https://elsewhere.example")
+    check(
+        (status, refused.get("errcode")) == (403, "M_FORBIDDEN"),
+        f"a login from another origin was not refused: {status} {refused}",
+    )
+    status, answer, cookies = admin_request("POST", body)
+    check(status == 200, f"exchanging the login link: {status} {answer}")
+    session = [c for c in cookies if c.startswith(ADMIN_COOKIE + "=")]
+    check(len(session) == 1, f"expected one {ADMIN_COOKIE} cookie, got {len(session)}")
+    value, *attributes = (part.strip() for part in session[0].split(";"))
+    flags = {a.split("=", 1)[0].lower(): a.split("=", 1)[-1] for a in attributes}
+    expected = {"path": "/_usir/admin/", "max-age": "28800", "samesite": "strict"}
+    check(
+        all(flags.get(k, "").lower() == v for k, v in expected.items())
+        and {"secure", "httponly"} <= flags.keys(),
+        f"the session cookie lacks the contract's attributes: {sorted(flags)}",
+    )
+    cookie = value.split("=", 1)[1]
+
+    status, again, _ = admin_request("POST", body)
+    check(
+        (status, again.get("errcode")) == (401, "USIR_ADMIN_SESSION_INVALID"),
+        f"a used login link was accepted again: {status} {again}",
+    )
+    status, who, _ = admin_request("GET", cookie=cookie)
+    check(
+        status == 200 and who.get("actor") == "smoke",
+        f"the session is not the link's: {status} {who}",
+    )
+    status, _, cleared = admin_request("DELETE", cookie=cookie)
+    check(status == 200, f"logging out: {status}")
+    check(any("max-age=0" in c.lower() for c in cleared), "logging out did not clear the cookie")
+    status, gone, _ = admin_request("GET", cookie=cookie)
+    check(
+        (status, gone.get("errcode")) == (401, "USIR_ADMIN_SESSION_INVALID"),
+        f"the session still works after logging out: {status} {gone}",
+    )
+    print("ok   hs1.usir.test: back end login link, session cookie, other origins refused, logout")
+
+
+# ---- 11. The community directory ---------------------------------------------------
+
+
+def check_directory(accounts: dict[str, Client], suffix: str) -> None:
+    status, health = http_json("GET", f"{DIRECTORY}/health", expect=None)
+    check(status == 200, f"the directory's /health: {status} {health}")
+    for server_name, account in accounts.items():
+        anon = Client(account.base_url)
+        offered = anon.request("GET", SERVER_INFO).get("directory")
+        check(offered is True, f"{server_name}: server_info.directory is {offered!r}")
+        version = anon.request("GET", "/_usir/public/v1/version")
+        check(
+            "listing" in version.get("features", []),
+            f"{server_name}: /version lacks the listing feature: {version}",
+        )
+    (_, first), (_, second) = accounts.items()
+    categories = first.request("GET", "/_usir/client/v1/directory/categories")
+    entries = categories.get("categories")
+    check(
+        categories.get("v") == 1
+        and isinstance(categories.get("version"), int)
+        and isinstance(entries, list)
+        and len(entries) > 0
+        and all({"zh-Hans", "en"} <= set(entry.get("names", {})) for entry in entries),
+        f"directory categories through {first.user_id}'s server: {categories}",
+    )
+    found = second.request(
+        "POST", "/_usir/client/v1/directory/search", {"v": 1, "q": f"smoke {suffix}"}
+    )
+    check(
+        found == {"v": 1, "items": []},
+        f"a search for nothing through {second.user_id}'s server: {found}",
+    )
+    print("ok   directory: healthy, offered by both servers, categories and search via modules")
+
+
 def run(local_dir: Path, wait_s: float) -> None:
     for base_url in (HS1, HS2):
         wait_until_healthy(base_url, wait_s)
@@ -715,10 +930,13 @@ def run(local_dir: Path, wait_s: float) -> None:
     secret_file = local_dir / "turn_secret"
     check(secret_file.is_file(), f"{secret_file} is missing; tools/dev/env.sh up makes it")
     check_turn(secret_file.read_text().strip())
+    check_relay({"hs1.usir.test": alice, "hs2.usir.test": carol})
     check_mail(suffix)
     check_sms()
     check_oidc(suffix)
     check_email_login(suffix)
+    check_admin_session()
+    check_directory({"hs1.usir.test": alice, "hs2.usir.test": carol}, suffix)
 
 
 def main() -> int:
