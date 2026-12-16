@@ -1,9 +1,19 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 #
-# Builds the mobile packages after a merge to main: Android store and website
-# builds plus the core self-check on the emulator, and the iOS simulator build
-# with smoke test and self-check. Only the newest commit is built.
-# Empty shell for now: 0B step 2 fills it in.
+# Builds for the phones after a merge to main, and on demand. It is not part
+# of the required summary check; the latest run on main is the evidence for
+# G0, and a failure on main opens an issue for the integration on-call.
+#
+#   ios-core  usir-ffi and its dependencies for iOS devices and the
+#             simulator (0B step 1). Step 2 replaces it with the full iOS
+#             job: simulator and unsigned device builds plus the self-check
+#             on the simulator, and adds the Android package with the
+#             self-check on the emulator.
+#   report    opens the issue
+#
+# Runs are grouped per branch and never cancelled. GitHub keeps only the
+# newest queued run per group, so only the newest commit waits, and a merge to
+# main never cancels a manual run on another branch.
 
 name: mobile-build
 
@@ -15,18 +25,88 @@ on:
       - app/**
       - .github/workflows/mobile-build.yml
   workflow_dispatch:
+    inputs:
+      platform:
+        description: 要编的平台
+        type: choice
+        options: [all, android, ios]
+        default: all
 
 permissions:
   contents: read
 
 concurrency:
-  group: mobile-build
-  cancel-in-progress: true
+  group: mobile-build-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_NET_RETRY: "10"
+  # The iOS version the app supports, as Flutter's default.
+  IPHONEOS_DEPLOYMENT_TARGET: "13.0"
 
 jobs:
-  shell:
-    name: shell
+  ios-core:
+    name: ios-core
+    if: github.event_name == 'push' || inputs.platform != 'android'
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v6
+      - run: tools/ci/runner-info.sh
+      - name: toolchain
+        working-directory: core
+        run: rustup toolchain install && rustc -vV && xcodebuild -version
+      - id: cache
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            core/target
+          key: mobile-ios-core-${{ hashFiles('core/rust-toolchain.toml', 'core/Cargo.lock') }}
+          restore-keys: mobile-ios-core-
+      - name: build usir-ffi
+        working-directory: core
+        # SQLCipher uses CommonCrypto on iOS; nothing may point it at OpenSSL.
+        run: |
+          unset OPENSSL_DIR OPENSSL_LIB_DIR OPENSSL_INCLUDE_DIR
+          for target in aarch64-apple-ios aarch64-apple-ios-sim; do
+            start=$(date +%s)
+            cargo build -p usir-ffi --target "$target" --locked
+            echo "- $target: built in $(( $(date +%s) - start )) s" >> "$GITHUB_STEP_SUMMARY"
+            ls -l "target/$target/debug/"libusir_ffi.*
+          done
+      - name: prune target
+        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        run: tools/ci/prune-cargo-target.sh
+      - uses: actions/cache/save@v6
+        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            core/target
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+
+  report:
+    name: report
+    needs: [ios-core]
+    if: failure() && github.event_name == 'push'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      issues: write
     steps:
-      - run: echo "the mobile-build pipeline is an empty shell; see .github/workflows/mobile-build.yml"
+      - name: open an issue for the integration on-call
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          SHA: ${{ github.sha }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/issues" \
+            -f title="手机编译失败：${SHA:0:7}" \
+            -f body="mobile-build 在 main 的 ${SHA} 上失败，请集成值守分诊，交给引入问题的工作包。运行记录：$RUN_URL" \
+            -f "labels[]=wp0"

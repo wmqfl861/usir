@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[package]
+name = "usir-store"
+description = "The SQLCipher archive of the U社 core library"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+usir-types.workspace = true
+# Platform switches such as the vendored OpenSSL on Android are set in
+# usir-ffi; Cargo features add up, so this crate needs none.
+rusqlite.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

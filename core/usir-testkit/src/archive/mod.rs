@@ -1,0 +1,363 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! The archive in memory (WP3), and the conformance suite it shares with the
+//! SQLCipher archive in `usir-store`.
+
+pub mod conformance;
+
+use std::collections::{BTreeMap, HashMap};
+use std::sync::{Mutex, MutexGuard};
+
+use async_trait::async_trait;
+use futures::stream::BoxStream;
+use serde_json::Value;
+use usir_types::archive::{ArchiveChange, ConversationRecord, MessageRecord, Mutation, Window};
+use usir_types::{Archive, ConversationId, ErrorKind, MessageId, Result, Timestamp, UsirError};
+
+use crate::broadcast::Subscribers;
+
+/// An [`Archive`] in memory. A commit applies to a copy of the data and
+/// replaces the original only when every mutation succeeded, so a failed
+/// commit changes nothing.
+pub struct MemoryArchive {
+    inner: Mutex<Inner>,
+}
+
+struct Inner {
+    data: Data,
+    subscribers: Subscribers<Vec<ArchiveChange>>,
+}
+
+#[derive(Clone, Default)]
+struct Data {
+    conversations: HashMap<ConversationId, Conversation>,
+    settings: HashMap<String, Value>,
+    /// Records by module, then by key.
+    records: HashMap<String, BTreeMap<String, Vec<u8>>>,
+}
+
+#[derive(Clone)]
+struct Conversation {
+    record: ConversationRecord,
+    unread: u32,
+    messages: HashMap<MessageId, MessageRecord>,
+    /// The timeline: (timestamp, id) of every message, in order.
+    order: BTreeMap<(Timestamp, MessageId), ()>,
+}
+
+impl MemoryArchive {
+    /// An empty archive.
+    pub fn new() -> Self {
+        Self {
+            inner: Mutex::new(Inner {
+                data: Data::default(),
+                subscribers: Subscribers::new(),
+            }),
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Inner> {
+        self.inner.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
+impl Default for MemoryArchive {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+fn no_conversation(id: &ConversationId) -> UsirError {
+    UsirError::not_found(format!("no conversation {id}"))
+}
+
+impl Data {
+    fn conversation_mut(&mut self, id: &ConversationId) -> Result<&mut Conversation> {
+        self.conversations.get_mut(id).ok_or_else(|| no_conversation(id))
+    }
+
+    fn apply(&mut self, mutation: Mutation, changes: &mut Vec<ArchiveChange>) -> Result<()> {
+        match mutation {
+            Mutation::PutConversation(record) => {
+                let id = record.id.clone();
+                match self.conversations.get_mut(&id) {
+                    Some(existing) => {
+                        if existing.record == record {
+                            return Ok(());
+                        }
+                        existing.record = record;
+                    }
+                    None => {
+                        self.conversations.insert(
+                            id.clone(),
+                            Conversation {
+                                record,
+                                unread: 0,
+                                messages: HashMap::new(),
+                                order: BTreeMap::new(),
+                            },
+                        );
+                    }
+                }
+                changes.push(ArchiveChange::ConversationPut { id });
+            }
+            Mutation::DeleteConversation(id) => {
+                if self.conversations.remove(&id).is_some() {
+                    changes.push(ArchiveChange::ConversationDeleted { id });
+                }
+            }
+            Mutation::InsertMessage(message) => {
+                let conversation = self.conversation_mut(&message.conversation)?;
+                if !conversation.messages.contains_key(&message.id) {
+                    changes.push(ArchiveChange::MessageAdded {
+                        conversation: message.conversation.clone(),
+                        id: message.id.clone(),
+                    });
+                    conversation.insert(message);
+                }
+            }
+            Mutation::PutMessage(message) => {
+                let conversation = self.conversation_mut(&message.conversation)?;
+                let (conversation_id, id) = (message.conversation.clone(), message.id.clone());
+                match conversation.messages.get(&id) {
+                    Some(existing) if *existing == message => return Ok(()),
+                    Some(_) => {
+                        conversation.remove(&id);
+                        conversation.insert(message);
+                        changes.push(ArchiveChange::MessageUpdated {
+                            conversation: conversation_id,
+                            id,
+                        });
+                    }
+                    None => {
+                        conversation.insert(message);
+                        changes.push(ArchiveChange::MessageAdded {
+                            conversation: conversation_id,
+                            id,
+                        });
+                    }
+                }
+            }
+            Mutation::DeleteMessage {
+                conversation: conversation_id,
+                id,
+            } => {
+                let conversation = self.conversation_mut(&conversation_id)?;
+                if conversation.remove(&id) {
+                    changes.push(ArchiveChange::MessageDeleted {
+                        conversation: conversation_id,
+                        id,
+                    });
+                }
+            }
+            Mutation::SetUnread {
+                conversation: conversation_id,
+                count,
+            } => {
+                let conversation = self.conversation_mut(&conversation_id)?;
+                if conversation.unread != count {
+                    conversation.unread = count;
+                    changes.push(ArchiveChange::UnreadChanged {
+                        conversation: conversation_id,
+                        count,
+                    });
+                }
+            }
+            Mutation::SetSetting { key, value } => {
+                let changed = match value {
+                    Some(value) => self.settings.insert(key.clone(), value.clone()).as_ref() != Some(&value),
+                    None => self.settings.remove(&key).is_some(),
+                };
+                if changed {
+                    changes.push(ArchiveChange::SettingChanged { key });
+                }
+            }
+            Mutation::SetRecord { module, key, value } => {
+                let records = self.records.entry(module.clone()).or_default();
+                let changed = match value {
+                    Some(value) => records.insert(key.clone(), value.clone()).as_ref() != Some(&value),
+                    None => records.remove(&key).is_some(),
+                };
+                if changed {
+                    changes.push(ArchiveChange::RecordChanged { module, key });
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Conversation {
+    fn insert(&mut self, message: MessageRecord) {
+        self.order.insert((message.timestamp, message.id.clone()), ());
+        self.messages.insert(message.id.clone(), message);
+    }
+
+    fn remove(&mut self, id: &MessageId) -> bool {
+        match self.messages.remove(id) {
+            Some(message) => {
+                self.order.remove(&(message.timestamp, message.id));
+                true
+            }
+            None => false,
+        }
+    }
+
+    fn window(&self, window: Window) -> Result<Vec<MessageRecord>> {
+        let pick = |key: &(Timestamp, MessageId)| self.messages[&key.1].clone();
+        let anchor_key = |anchor: &MessageId| {
+            self.messages
+                .get(anchor)
+                .map(|message| (message.timestamp, message.id.clone()))
+                .ok_or_else(|| {
+                    UsirError::new(
+                        ErrorKind::NotFound,
+                        usir_types::error::codes::NOT_FOUND,
+                        "no anchor message",
+                    )
+                })
+        };
+        Ok(match window {
+            Window::Latest { limit } => {
+                let mut newest: Vec<_> = self.order.keys().rev().take(limit).map(pick).collect();
+                newest.reverse();
+                newest
+            }
+            Window::Before { anchor, limit } => {
+                let key = anchor_key(&anchor)?;
+                let mut before: Vec<_> = self
+                    .order
+                    .range(..key)
+                    .rev()
+                    .take(limit)
+                    .map(|(key, _)| pick(key))
+                    .collect();
+                before.reverse();
+                before
+            }
+            Window::After { anchor, limit } => {
+                let key = anchor_key(&anchor)?;
+                self.order
+                    .range(key..)
+                    .skip(1)
+                    .take(limit)
+                    .map(|(key, _)| pick(key))
+                    .collect()
+            }
+        })
+    }
+}
+
+#[async_trait]
+impl Archive for MemoryArchive {
+    async fn commit(&self, mutations: Vec<Mutation>) -> Result<Vec<ArchiveChange>> {
+        let mut inner = self.lock();
+        let mut data = inner.data.clone();
+        let mut changes = Vec::new();
+        for mutation in mutations {
+            data.apply(mutation, &mut changes)?;
+        }
+        inner.data = data;
+        if !changes.is_empty() {
+            inner.subscribers.send(&changes);
+        }
+        Ok(changes)
+    }
+
+    async fn conversation(&self, id: &ConversationId) -> Result<Option<ConversationRecord>> {
+        Ok(self.lock().data.conversations.get(id).map(|c| c.record.clone()))
+    }
+
+    async fn conversations(&self) -> Result<Vec<ConversationRecord>> {
+        let mut all: Vec<_> = self
+            .lock()
+            .data
+            .conversations
+            .values()
+            .map(|c| c.record.clone())
+            .collect();
+        all.sort_by(|a, b| b.last_activity.cmp(&a.last_activity).then_with(|| a.id.cmp(&b.id)));
+        Ok(all)
+    }
+
+    async fn message(&self, conversation: &ConversationId, id: &MessageId) -> Result<Option<MessageRecord>> {
+        Ok(self
+            .lock()
+            .data
+            .conversations
+            .get(conversation)
+            .and_then(|c| c.messages.get(id).cloned()))
+    }
+
+    async fn messages(&self, conversation: &ConversationId, window: Window) -> Result<Vec<MessageRecord>> {
+        let inner = self.lock();
+        inner
+            .data
+            .conversations
+            .get(conversation)
+            .ok_or_else(|| no_conversation(conversation))?
+            .window(window)
+    }
+
+    async fn unread(&self, conversation: &ConversationId) -> Result<u32> {
+        Ok(self.lock().data.conversations.get(conversation).map_or(0, |c| c.unread))
+    }
+
+    async fn total_unread(&self) -> Result<u64> {
+        Ok(self
+            .lock()
+            .data
+            .conversations
+            .values()
+            .map(|c| u64::from(c.unread))
+            .sum())
+    }
+
+    async fn setting(&self, key: &str) -> Result<Option<Value>> {
+        Ok(self.lock().data.settings.get(key).cloned())
+    }
+
+    async fn record(&self, module: &str, key: &str) -> Result<Option<Vec<u8>>> {
+        Ok(self
+            .lock()
+            .data
+            .records
+            .get(module)
+            .and_then(|records| records.get(key).cloned()))
+    }
+
+    async fn records(&self, module: &str, prefix: &str) -> Result<Vec<(String, Vec<u8>)>> {
+        let inner = self.lock();
+        Ok(inner
+            .data
+            .records
+            .get(module)
+            .map(|records| {
+                records
+                    .range(prefix.to_owned()..)
+                    .take_while(|(key, _)| key.starts_with(prefix))
+                    .map(|(key, value)| (key.clone(), value.clone()))
+                    .collect()
+            })
+            .unwrap_or_default())
+    }
+
+    fn changes(&self) -> BoxStream<'static, Vec<ArchiveChange>> {
+        self.lock().subscribers.subscribe([])
+    }
+}
+
+/// The harness that runs the archive conformance suite against
+/// [`MemoryArchive`].
+#[derive(Default)]
+pub struct MemoryArchiveHarness;
+
+#[async_trait]
+impl conformance::ArchiveHarness for MemoryArchiveHarness {
+    async fn open(&self) -> std::sync::Arc<dyn Archive> {
+        std::sync::Arc::new(MemoryArchive::new())
+    }
+}
+
+#[cfg(test)]
+mod tests;

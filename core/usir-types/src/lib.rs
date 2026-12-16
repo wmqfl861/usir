@@ -1,0 +1,69 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! Interfaces between the modules of the U社 core library (contract C2) and the
+//! types they share.
+//!
+//! Every module depends only on this crate, never on another module's
+//! implementation; the real implementations are assembled in `usir-core`, and
+//! every interface has an in-memory fake in `usir-testkit`. Interfaces are
+//! object safe and used as `Arc<dyn Interface>`; subscriptions return a
+//! [`BoxStream`]. No matrix-sdk or ruma type appears here, so that an SDK
+//! upgrade only touches `usir-matrix`.
+//!
+//! One file per interface, changed by the work package that defines it
+//! (`OWNERS.yaml`; C1 and C2 are not frozen, see `CONTRIBUTING.md`):
+//!
+//! | Interface | File | Defined by |
+//! | --- | --- | --- |
+//! | [`MatrixGateway`] | `matrix.rs` | WP3 (minimal version by 0B) |
+//! | [`CryptoGateway`] | `crypto.rs` | WP3 |
+//! | [`ServerApi`] | `server_api.rs` | WP3 |
+//! | [`Archive`] | `archive.rs` | WP3 |
+//! | [`ConversationBackend`] | `conversation.rs` | WP3; WP5 implements direct chats |
+//! | [`Transport`] | `transport.rs` | WP5 |
+//! | [`Signaling`] | `signaling.rs` | WP5 |
+//! | [`IdentityProvider`] | `identity.rs` | WP4 |
+//! | [`SecretStore`] | `secret_store.rs` | WP3 (Linux), WP9 (native) |
+//! | [`Clock`], [`Rng`], [`Connectivity`], [`AppLifecycle`] | `clock.rs`, `rng.rs`, `connectivity.rs`, `lifecycle.rs` | WP3 |
+//!
+//! Each interface only has the methods its definer needs to start; the
+//! documentation of each lists what the definer still adds.
+
+pub mod archive;
+pub mod clock;
+pub mod connectivity;
+pub mod constants;
+pub mod conversation;
+pub mod crypto;
+pub mod error;
+pub mod error_codes;
+pub mod identity;
+pub mod ids;
+pub mod lifecycle;
+pub mod matrix;
+pub mod rng;
+pub mod secret_store;
+pub mod server_api;
+pub mod signaling;
+pub mod time;
+pub mod transport;
+
+/// A boxed stream, the return type of every subscription in C2.
+pub use futures::stream::BoxStream;
+
+pub use archive::Archive;
+pub use clock::Clock;
+pub use connectivity::{Connectivity, NetworkState};
+pub use conversation::ConversationBackend;
+pub use crypto::{CryptoGateway, MasterKey};
+pub use error::{ErrorKind, Result, UsirError};
+pub use identity::IdentityProvider;
+pub use ids::{ConversationId, DeviceId, EventId, MessageId, RoomId, UserId};
+pub use lifecycle::{AppLifecycle, LifecycleState};
+pub use matrix::MatrixGateway;
+pub use rng::Rng;
+pub use secret_store::{SecretBytes, SecretStore};
+pub use server_api::ServerApi;
+pub use signaling::Signaling;
+pub use time::Timestamp;
+pub use transport::{ConnectionKind, Transport};

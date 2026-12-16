@@ -1,9 +1,16 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 #
 # Pipeline for the Rust workspace (core/). Called from ci.yml.
-# Empty shell for now: 0B step 1 fills it in: format, clippy, tests, the
-# dependency license check, the check that only usir-matrix depends on
-# matrix-sdk, and the Android cross-compile.
+#
+#   lint     rustfmt and clippy, including the methods core/clippy.toml forbids
+#   test     cargo test, including both conformance suites against the fakes
+#   deps     cargo-deny (core/deny.toml) and the rules of tools/ci/core_deps.py
+#   android  usir-ffi and its dependencies for both Android ABIs of the app
+#
+# The toolchain comes from core/rust-toolchain.toml through rustup, which
+# checks the SHA-256 of every download. Caches are written only on main and
+# read everywhere, so pull requests never fill the 10 GB cache of the
+# repository; tools/ci/prune-cargo-target.sh keeps only third-party crates.
 
 name: core
 
@@ -13,10 +20,168 @@ on:
 permissions:
   contents: read
 
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_NET_RETRY: "10"
+  RUST_BACKTRACE: short
+  CARGO_DENY_VERSION: "0.22.3"
+
 jobs:
-  shell:
-    name: shell
+  lint:
+    name: lint
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 45
     steps:
-      - run: echo "the core pipeline is an empty shell; see .github/workflows/core.yml"
+      - uses: actions/checkout@v6
+      - run: tools/ci/runner-info.sh
+      - name: toolchain
+        working-directory: core
+        run: rustup toolchain install && rustc -vV
+      - id: cache
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            core/target
+          key: core-lint-${{ hashFiles('core/rust-toolchain.toml', 'core/Cargo.lock') }}
+          restore-keys: core-lint-
+      - name: rustfmt
+        working-directory: core
+        run: cargo fmt --all --check
+      - name: clippy
+        working-directory: core
+        run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+      - name: prune target
+        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        run: tools/ci/prune-cargo-target.sh
+      - uses: actions/cache/save@v6
+        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            core/target
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+
+  test:
+    name: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+      - run: tools/ci/runner-info.sh
+      - name: system libraries
+        # SQLCipher links the system libcrypto on Linux.
+        run: dpkg -s libssl-dev pkg-config >/dev/null 2>&1 || (sudo apt-get update && sudo apt-get install -y libssl-dev pkg-config)
+      - name: toolchain
+        working-directory: core
+        run: rustup toolchain install && rustc -vV
+      - id: cache
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            core/target
+          key: core-test-${{ hashFiles('core/rust-toolchain.toml', 'core/Cargo.lock') }}
+          restore-keys: core-test-
+      - name: build
+        working-directory: core
+        run: cargo test --workspace --locked --no-run
+      - name: test
+        working-directory: core
+        run: cargo test --workspace --locked
+      - name: prune target
+        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        run: tools/ci/prune-cargo-target.sh
+      - uses: actions/cache/save@v6
+        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            core/target
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+
+  deps:
+    name: deps
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: toolchain
+        working-directory: core
+        run: rustup toolchain install && rustc -vV
+      - id: cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cargo/bin/cargo-deny
+          key: cargo-deny-${{ env.CARGO_DENY_VERSION }}-${{ hashFiles('core/rust-toolchain.toml') }}
+      - name: install cargo-deny
+        if: steps.cache.outputs.cache-hit != 'true'
+        # --locked builds it with the dependency versions and checksums of its
+        # own lock file.
+        run: cargo install cargo-deny --version "$CARGO_DENY_VERSION" --locked
+      - uses: actions/cache/save@v6
+        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: ~/.cargo/bin/cargo-deny
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+      - name: dependency rules
+        run: python3 tools/ci/core_deps.py
+      - name: cargo-deny
+        if: success() || failure()
+        run: cargo deny --manifest-path core/Cargo.toml --locked check
+
+  android:
+    name: android (${{ matrix.target }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        # aarch64 for phones, x86_64 for the emulator of the G0 self-check.
+        target: [aarch64-linux-android, x86_64-linux-android]
+    steps:
+      - uses: actions/checkout@v6
+      - run: tools/ci/runner-info.sh
+      - name: toolchain
+        working-directory: core
+        run: rustup toolchain install && rustc -vV
+      - name: NDK
+        run: |
+          tools/ci/android-env.sh "${{ matrix.target }}" >> "$GITHUB_ENV"
+          grep Pkg.Revision "${ANDROID_NDK_ROOT:-${ANDROID_NDK_HOME:-$ANDROID_NDK_LATEST_HOME}}/source.properties"
+      - id: cache
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            core/target
+          key: core-android-${{ matrix.target }}-${{ hashFiles('core/rust-toolchain.toml', 'core/Cargo.lock') }}
+          restore-keys: core-android-${{ matrix.target }}-
+      - name: build usir-ffi
+        working-directory: core
+        run: |
+          start=$(date +%s)
+          cargo build -p usir-ffi --target "${{ matrix.target }}" --locked
+          echo "- ${{ matrix.target }}: built in $(( $(date +%s) - start )) s" >> "$GITHUB_STEP_SUMMARY"
+          ls -l "target/${{ matrix.target }}/debug/libusir_ffi.so"
+      - name: prune target
+        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        run: tools/ci/prune-cargo-target.sh
+      - uses: actions/cache/save@v6
+        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            core/target
+          key: ${{ steps.cache.outputs.cache-primary-key }}
