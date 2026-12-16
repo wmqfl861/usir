@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Sending the email codes over SMTP.
+"""Sending the email codes over SMTP: login codes and second-verification codes.
 
 The module has its own small SMTP client instead of ``ModuleApi.send_mail``, because
 Synapse logs every recipient address (``Sending email to ...``), and addresses must
@@ -132,22 +132,47 @@ def _password(raw: Mapping[str, Any]) -> str | None:
 # -- the email text ----------------------------------------------------------------
 
 
-def _template(language: str) -> tuple[str, string.Template]:
-    path = resources.files("usir_synapse.auth") / "texts" / f"code_email.{language}.txt"
+def _template(name: str, language: str) -> tuple[str, string.Template]:
+    path = resources.files("usir_synapse.auth") / "texts" / f"{name}.{language}.txt"
     text = path.read_text(encoding="utf-8")
     subject, _, body = text.partition("\n\n")
     return subject.strip(), string.Template(body.strip())
 
 
-_TEMPLATES = {language: _template(language) for language in LANGUAGES}
+_TEMPLATES = {
+    (name, language): _template(name, language)
+    for name in ("code_email", "reauth_email")
+    for language in LANGUAGES
+}
+#: What a second-verification code confirms, by purpose (reauth.py), in each language.
+REAUTH_ACTIONS = {
+    "deactivate": {"zh": "注销账号", "en": "delete your account"},
+    "matrix_uia": {
+        "zh": "移除登录设备或重置加密身份",
+        "en": "remove a signed-in device or reset your encryption identity",
+    },
+}
+
+
+def _mail(to: str, name: str, values: Mapping[str, Mapping[str, Any]]) -> Mail:
+    """Template ``name`` in every language, one after another, with each language's values."""
+    subjects = [_TEMPLATES[name, lang][0] for lang in LANGUAGES]
+    bodies = [_TEMPLATES[name, lang][1].substitute(values[lang]) for lang in LANGUAGES]
+    return Mail(to=to, subject=" / ".join(subjects), text="\n\n\n".join(bodies) + "\n")
 
 
 def code_mail(to: str, code: str, *, minutes: int, server_name: str) -> Mail:
-    """The email that carries a code, in Chinese and English."""
+    """The email that carries a login code, in Chinese and English."""
     values = {"code": code, "minutes": minutes, "server_name": server_name}
-    subjects = [_TEMPLATES[lang][0] for lang in LANGUAGES]
-    bodies = [_TEMPLATES[lang][1].substitute(values) for lang in LANGUAGES]
-    return Mail(to=to, subject=" / ".join(subjects), text="\n\n\n".join(bodies) + "\n")
+    return _mail(to, "code_email", dict.fromkeys(LANGUAGES, values))
+
+
+def reauth_mail(to: str, code: str, *, purpose: str, minutes: int, server_name: str) -> Mail:
+    """The email with a second-verification code; it says what the code confirms."""
+    common = {"code": code, "minutes": minutes, "server_name": server_name}
+    actions = REAUTH_ACTIONS[purpose]
+    values = {lang: {**common, "action": actions[lang]} for lang in LANGUAGES}
+    return _mail(to, "reauth_email", values)
 
 
 # -- SMTP ------------------------------------------------------------------------------

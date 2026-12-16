@@ -23,7 +23,9 @@ ingress checks need. Against the running environment it checks:
    address only on ``/_usir/client/v1/auth/`` and ``/_usir/public/``, and never a
    forwarding header;
 7. coturn of both servers: an allocation with TURN REST credentials, refused
-   with a wrong password;
+   with a wrong password; then the relay credentials of each server's module,
+   with that server's addresses, on its own coturn (so both use one secret), and
+   data from a relay on one server to a relay on the other and back;
 8. the stand-ins: mail through Mailpit, SMS with failures on request, ID tokens
    of both providers (signature checked against the JWKS) and the web flow;
 9. email login on hs1, on PostgreSQL: a challenge solved by the fakes' helper,
@@ -72,6 +74,8 @@ AUTH = "/_usir/client/v1/auth"
 SERVER_INFO = "/_usir/client/v1/server_info"
 #: The sender in server/deploy/dev/synapse/common.yaml.
 CODE_SENDER = "codes@usir.test"
+RELAY_CREDENTIALS = "/_usir/client/v1/relay/credentials"
+RELAY_USERNAME = re.compile(r"^([0-9]+):([A-Za-z0-9_-]{22})$")
 ADMIN_SESSION = "/_usir/admin/v1/session"
 ADMIN_COOKIE = "usir_admin_session"
 HS1, HS2 = "http://127.0.0.1:8008", "http://127.0.0.1:8009"
@@ -523,6 +527,88 @@ def check_turn(secret: str) -> None:
     print("ok   coturn on both servers: TURN REST credentials accepted, wrong ones refused")
 
 
+def relay_uris(port: int) -> list[str]:
+    """The relay addresses of common.yaml, with the server's USIR_TURN_PORT."""
+    return [f"turn:127.0.0.1:{port}?transport={transport}" for transport in ("udp", "tcp")]
+
+
+def relay_credentials(server_name: str, port: int, account: Client) -> tuple[str, str]:
+    """The module's credentials, checked; error messages name fields, never values."""
+    relay = Client(account.base_url).request("GET", SERVER_INFO).get("relay", {})
+    check(relay.get("available") is True, f"{server_name}: server_info has no relay: {relay}")
+    status, _ = http_json("GET", account.base_url + RELAY_CREDENTIALS, expect=None)
+    check(status == 401, f"{server_name}: relay credentials without a token gave {status}")
+
+    day = int(time.time()) // 86_400
+    before_ms = int(time.time() * 1000)
+    first = account.request("GET", RELAY_CREDENTIALS)
+    after_ms = int(time.time() * 1000)
+    again = account.request("GET", RELAY_CREDENTIALS)
+    username, password = str(first.get("username", "")), first.get("password")
+    parts = RELAY_USERNAME.match(username)
+    if first.get("v") != 1 or parts is None or not isinstance(password, str):
+        raise SmokeError(
+            f"{server_name}: the relay credentials do not follow the contract"
+            f" (fields {sorted(first)})"
+        )
+    expiry_ms, label = int(parts.group(1)) * 1000, parts.group(2)
+    ttl_ms = first.get("ttl_ms")
+    check(
+        isinstance(ttl_ms, int)
+        and ttl_ms > 0
+        and before_ms - 1000 <= expiry_ms - ttl_ms <= after_ms + 1000,
+        f"{server_name}: ttl_ms does not match the expiry in the user name",
+    )
+    check(
+        first.get("uris") == relay_uris(port),
+        f"{server_name}: relay addresses {first.get('uris')}, expected {relay_uris(port)}",
+    )
+    check(
+        first.get("max_file_bytes") == relay.get("max_file_bytes"),
+        f"{server_name}: max_file_bytes differs from server_info's",
+    )
+    again_parts = RELAY_USERNAME.match(str(again.get("username", "")))
+    check(
+        day != int(time.time()) // 86_400
+        or (again_parts is not None and again_parts.group(2) == label),
+        f"{server_name}: the label changed within the day",
+    )
+    return username, password
+
+
+def check_relay(accounts: dict[str, Client]) -> None:
+    """Each server's credentials on its own coturn, and data between the two relays."""
+    (name1, port1), (name2, port2) = TURN.items()
+    user1, password1 = relay_credentials(name1, port1, accounts[name1])
+    user2, password2 = relay_credentials(name2, port2, accounts[name2])
+    try:
+        with (
+            stun.Relay("127.0.0.1", port1, user1, password1) as relay1,
+            stun.Relay("127.0.0.1", port2, user2, password2) as relay2,
+        ):
+            one, two = relay1.allocate(), relay2.allocate()
+            relay1.permit(two.relayed[0])
+            relay2.permit(one.relayed[0])
+            relay1.send(two.relayed, b"smoke 1")
+            got = relay2.receive()
+            relay2.send(one.relayed, b"smoke 2")
+            back = relay1.receive()
+            relay1.release()
+            relay2.release()
+    except stun.TurnError as err:
+        raise SmokeError(f"relaying with the module's credentials: {err}") from err
+    check(
+        got == (one.relayed, b"smoke 1") and back == (two.relayed, b"smoke 2"),
+        f"relayed data went astray: {got[0]} and {back[0]}",
+    )
+    dev_network = ipaddress.ip_network("10.231.0.0/24")
+    check(
+        all(ipaddress.ip_address(a.relayed[0]) in dev_network for a in (one, two)),
+        f"relay addresses outside the dev network: {one.relayed}, {two.relayed}",
+    )
+    print("ok   relay credentials from both modules: own coturn, own addresses, data between them")
+
+
 # ---- 8. Stand-ins for external services -------------------------------------------
 
 
@@ -803,6 +889,7 @@ def run(local_dir: Path, wait_s: float) -> None:
     secret_file = local_dir / "turn_secret"
     check(secret_file.is_file(), f"{secret_file} is missing; tools/dev/env.sh up makes it")
     check_turn(secret_file.read_text().strip())
+    check_relay({"hs1.usir.test": alice, "hs2.usir.test": carol})
     check_mail(suffix)
     check_sms()
     check_oidc(suffix)

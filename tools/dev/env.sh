@@ -96,9 +96,10 @@ check_limits() {
   esac
 }
 
-# The shared secret of the two coturn instances and of the relay sub-package.
-# It is a development value, but still never committed. coturn runs as an
-# unprivileged user, so the file is readable by all.
+# The shared secret of the two coturn instances and of the relay sub-package of
+# both homeservers (the Synapse containers copy it, see compose.yaml). It is a
+# development value, but still never committed. coturn runs as an unprivileged
+# user, so the file is readable by all.
 ensure_turn_secret() {
   mkdir -p "$LOCAL_DIR"
   if [ ! -s "$LOCAL_DIR/turn_secret" ]; then
@@ -131,13 +132,14 @@ ensure_module_keys() {
 
 # admin_cli <hs1|hs2> <command...>: usir_synapse.auth.admin_cli inside that Synapse
 # container, as Synapse's user (only it can read the admin link key), with the
-# config files that carry the server name, public_baseurl and the module config.
+# config files that carry the server name, public_baseurl and the module config
+# (common.yaml as the entrypoint copied it, see compose.yaml).
 admin_cli() {
   local hs=$1
   shift
   # shellcheck disable=SC2016 # expanded by the container's shell
   compose exec -T -u 991:991 "$hs" sh -c \
-    'exec python -m usir_synapse.auth.admin_cli -c /config/baseline.yaml -c /config/common.yaml -c "/config/$USIR_HS.yaml" "$@"' \
+    'exec python -m usir_synapse.auth.admin_cli -c /config/baseline.yaml -c /data/common.yaml -c "/config/$USIR_HS.yaml" "$@"' \
     admin_cli "$@"
 }
 

@@ -729,3 +729,159 @@ def test_logins_the_module_did_not_grant_are_refused(server: Server) -> None:
         },
     )
     assert (status, _refusal(body)) == (403, refused)
+
+
+# -- second verification and deactivation ----------------------------------------------
+
+#: A key identity of these tests only (not a test vector).
+REAUTH_SEED = bytes(range(40, 72))
+
+
+def key_reauth(server: Server, user_id: str, purpose: str, **fields: Any) -> dict[str, Any]:
+    """reauth/start for a key identity, the reauth ID signed, reauth/verify: the answer."""
+    from usir_synapse.common import signing
+
+    body = {"v": 1, "purpose": purpose, "method": "key", "user_id": user_id, **fields}
+    status, _, started = server.request("POST", "/_usir/client/v1/auth/reauth/start", body)
+    assert status == 200, started
+    unsigned = {
+        "v": 1,
+        "ctx": "usir:key-login:v1",
+        "server_name": "hs1.usir.test",
+        "challenge": started["reauth_id"],
+        "ts": int(time.time() * 1000),
+    }
+    body = {
+        "v": 1,
+        "reauth_id": started["reauth_id"],
+        "signature": signing.sign(unsigned, REAUTH_SEED),
+    }
+    status, _, answer = server.request("POST", "/_usir/client/v1/auth/reauth/verify", body)
+    assert status == 200, answer
+    assert answer["user_id"] == user_id
+    return answer
+
+
+def test_second_verification_and_deactivation(server: Server) -> None:
+    from usir_synapse.common import signing
+
+    seed = signing.b64url(REAUTH_SEED)
+    status, login = token_login(server, key_login(server, seed, register=True))
+    assert status == 200, login
+    user_id, token = login["user_id"], login["access_token"]
+    identifier = {"type": "m.id.user", "user": user_id}
+
+    # Removing a device asks for the second verification, and for nothing else.
+    device_path = f"/_matrix/client/v3/devices/{login['device_id']}"
+    status, _, flows = server.request("DELETE", device_path, {}, token=token)
+    assert status == 401, flows
+    assert flows["flows"] == [{"stages": ["org.usir.reauth"]}]
+    session = flows["session"]
+
+    # The credential does not log in (and that used it up)...
+    credential = key_reauth(server, user_id, "matrix_uia", uia_session=session)["credential"]
+    login_body = {
+        "type": "org.usir.reauth",
+        "credential": credential,
+        "session": session,
+        "identifier": identifier,
+    }
+    status, _, body = server.request("POST", "/_matrix/client/v3/login", login_body)
+    assert (status, _refusal(body)) == (403, {"errcode": "USIR_AUTH_LOGIN_NOT_ALLOWED"})
+    auth = {**login_body}
+    status, _, body = server.request("DELETE", device_path, {"auth": auth}, token=token)
+    assert status == 401, body
+    # ...a fresh one passes the stage of its session.
+    auth["credential"] = key_reauth(server, user_id, "matrix_uia", uia_session=session)[
+        "credential"
+    ]
+    status, _, body = server.request("DELETE", device_path, {"auth": auth}, token=token)
+    assert status == 200, body
+    status, _, body = server.request("GET", "/_matrix/client/v3/account/whoami", token=token)
+    assert status == 401
+
+    # Synapse's own deactivation is refused, even with a verified UIA session.
+    status, login = token_login(server, key_login(server, seed, register=False))
+    assert status == 200, login
+    token = login["access_token"]
+    path = "/_matrix/client/v3/account/deactivate"
+    status, _, flows = server.request("POST", path, {}, token=token)
+    assert status == 401, flows
+    credential = key_reauth(server, user_id, "matrix_uia", uia_session=flows["session"])[
+        "credential"
+    ]
+    auth = {**login_body, "session": flows["session"], "credential": credential}
+    status, _, body = server.request("POST", path, {"auth": auth}, token=token)
+    assert (status, body.get("errcode")) == (403, "M_FORBIDDEN"), body
+
+    # The module's deactivation goes through, without a device.
+    credential = key_reauth(server, user_id, "deactivate")["credential"]
+    status, _, body = server.request(
+        "POST", "/_usir/client/v1/auth/deactivate", {"v": 1, "credential": credential}
+    )
+    assert (status, body) == (200, {"v": 1})
+    status, _, body = server.request("GET", "/_matrix/client/v3/account/whoami", token=token)
+    assert status == 401
+    status, _, body = server.request(
+        "POST", "/_usir/client/v1/auth/deactivate", {"v": 1, "credential": credential}
+    )
+    assert (status, body["errcode"]) == (401, "USIR_AUTH_REAUTH_INVALID")
+
+    # The key identity can never register again.
+    status, _, challenge = server.request("POST", "/_usir/client/v1/auth/key/challenge", {"v": 1})
+    unsigned = {
+        "v": 1,
+        "ctx": "usir:key-login:v1",
+        "server_name": "hs1.usir.test",
+        "challenge": challenge["challenge"],
+        "ts": int(time.time() * 1000),
+    }
+    body = {
+        "v": 1,
+        "public_key": signing.b64url(signing.public_key_of(REAUTH_SEED)),
+        "signature": signing.sign(unsigned, REAUTH_SEED),
+        "challenge": solved(server, "key"),
+    }
+    status, _, body = server.request("POST", "/_usir/client/v1/auth/key/verify", body)
+    assert (status, body["errcode"]) == (403, "M_USER_DEACTIVATED")
+
+
+def test_second_verification_codes_by_email(server: Server, smtp: SmtpSink) -> None:
+    import re
+    from email import message_from_bytes
+    from email.header import decode_header, make_header
+
+    address = "integration.nobody@example.org"
+    before = len(smtp.received)
+    body = {
+        "v": 1,
+        "purpose": "deactivate",
+        "method": "email",
+        "address": address,
+        "challenge": solved(server, "email"),
+    }
+    status, _, started = server.request("POST", "/_usir/client/v1/auth/reauth/start", body)
+    assert status == 200, started
+    assert len(smtp.received) == before + 1
+    assert smtp.received[-1].rcpt_to == [address]
+    message = message_from_bytes(smtp.received[-1].data)
+    subject = str(make_header(decode_header(message["Subject"])))
+    assert "二次验证码" in subject
+    text = message.get_payload(decode=True).decode(message.get_content_charset())
+    assert "注销账号" in text and "delete your account" in text
+    (code,) = set(re.findall(r"\b[0-9]{6}\b", text))
+    # The code does not log in, and verifies nothing: the address has no account here.
+    status, _, body = server.request(
+        "POST",
+        "/_usir/client/v1/auth/email/verify",
+        {"v": 1, "session_id": started["reauth_id"], "code": code},
+    )
+    assert (status, body["errcode"]) == (400, "USIR_AUTH_CODE_EXPIRED")
+    status, _, body = server.request(
+        "POST",
+        "/_usir/client/v1/auth/reauth/verify",
+        {"v": 1, "reauth_id": started["reauth_id"], "code": code},
+    )
+    assert (status, body["errcode"]) == (403, "USIR_AUTH_REAUTH_WRONG_ACCOUNT")
+    log = server.log.read_text(encoding="utf-8", errors="replace")
+    assert address not in log and code not in log

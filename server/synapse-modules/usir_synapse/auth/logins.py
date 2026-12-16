@@ -158,6 +158,10 @@ class Logins:
                 await self._takeovers.forget(user_id)
         return NOT_SPAM
 
+    async def forget(self, user_id: str) -> None:
+        """Drop the unused grants of an account (deactivation)."""
+        await self._api.run_db_interaction("usir_auth_grant_forget", _forget_txn, user_id)
+
     async def sweep(self) -> int:
         return int(
             await self._api.run_db_interaction(
@@ -197,6 +201,10 @@ def _consume_txn(txn: Any, user_id: str, device_id: str | None, now: int) -> Gra
     if int(txn.rowcount) != 1:
         return None
     return Grant(str(row[0]), str(row[1]), None if row[2] is None else str(row[2]), str(row[3]))
+
+
+def _forget_txn(txn: Any, user_id: str) -> None:
+    txn.execute("DELETE FROM usir_auth_login_grants WHERE user_id = ?", (user_id,))
 
 
 def _sweep_txn(txn: Any, now: int) -> int:

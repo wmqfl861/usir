@@ -72,6 +72,9 @@ abstract final class UsirErrorCodes {
   /// auth (owner wp1), HTTP 401
   static const String authReauthInvalid = 'USIR_AUTH_REAUTH_INVALID';
 
+  /// auth (owner wp1), HTTP 403
+  static const String authReauthWrongAccount = 'USIR_AUTH_REAUTH_WRONG_ACCOUNT';
+
   /// auth (owner wp1), HTTP 404
   static const String authTakeoverNotFound = 'USIR_AUTH_TAKEOVER_NOT_FOUND';
 
@@ -223,6 +226,7 @@ abstract final class UsirErrorCodes {
     authOidcTokenInvalid,
     authOwnsCommunities,
     authReauthInvalid,
+    authReauthWrongAccount,
     authTakeoverNotFound,
     communityDissolved,
     communityInvalidMuteTarget,

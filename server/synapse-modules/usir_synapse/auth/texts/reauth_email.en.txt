@@ -1,0 +1,6 @@
+U社 confirmation code
+
+Someone asked to ${action} on ${server_name}, which needs you to confirm it is you. Your confirmation code is ${code}. It is valid for ${minutes} minutes.
+
+Do not share this code with anyone. The operators of the server will never ask for it.
+If this was not you, do not use the code; you can ignore this email.

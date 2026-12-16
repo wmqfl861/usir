@@ -35,7 +35,9 @@ CODE_DIGITS = 6
 CODE_TTL_MS = 10 * 60 * 1000
 MAX_ATTEMPTS = 5
 SESSION_BYTES = 18
-KINDS = ("email", "phone")
+#: Login codes by email and SMS, and the second verification's codes by email (reauth.py),
+#: which the login endpoints never take.
+KINDS = ("email", "phone", "reauth_email")
 
 
 def _session_hash(session_id: str) -> str:

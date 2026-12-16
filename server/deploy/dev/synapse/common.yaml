@@ -2,7 +2,11 @@
 #
 # Settings shared by the development homeservers, loaded after baseline.yaml.
 # Per-server settings (server name, database host, signing key) live in
-# hs<N>.yaml, loaded last. A later file replaces whole top-level keys.
+# hs<N>.yaml, loaded last. A later file replaces whole top-level keys, so the
+# modules cannot be split up: the one value of theirs that differs, the port of
+# the server's own coturn, is written @TURN_PORT@, and the entrypoint in
+# compose.yaml loads a copy of this file (/data/common.yaml) in which it is the
+# server's USIR_TURN_PORT.
 
 report_stats: false
 pid_file: /data/homeserver.pid
@@ -74,3 +78,12 @@ modules:
           smtp_port: 1025
           smtp_security: none
           from: "U社 开发环境 <codes@usir.test>"
+      # Temporary credentials for this server's coturn (TURN REST): the secret is
+      # coturn's (.local/turn_secret), copied here by the entrypoint. The addresses
+      # are those of clients on the host: hs1-turn on 127.0.0.1:3478, hs2-turn on
+      # 3479. In the dev network coturn is 10.231.0.11 and 10.231.0.21, port 3478.
+      relay:
+        turn_shared_secret_path: /data/usir/turn_secret
+        uris:
+          - turn:127.0.0.1:@TURN_PORT@?transport=udp
+          - turn:127.0.0.1:@TURN_PORT@?transport=tcp
