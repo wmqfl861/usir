@@ -2,7 +2,7 @@
 
 //! The Matrix conformance suite: [`FakeMatrix`](super::FakeMatrix) and the
 //! real client in `usir-matrix` must behave the same. The real side runs it
-//! against a local Synapse (`cargo test -p usir-matrix --features devserver`).
+//! against a local Synapse (`cargo test --workspace --features usir-matrix/devserver --test devserver`).
 //!
 //! Run it with [`matrix_conformance_tests!`](crate::matrix_conformance_tests)
 //! and a [`MatrixHarness`]. Every case creates its own accounts, so cases
@@ -65,13 +65,22 @@ pub trait MatrixHarness: Send + Sync {
         10
     }
 
-    /// Optional check that the server stores `event` only as ciphertext.
-    /// The real side fetches it from the server as `reader`.
-    async fn check_room_event_encrypted(&self, _reader: &TestAccount, _room: &RoomId, _event: &EventId) {}
+    /// Optional check that the server stores `event` only as ciphertext:
+    /// `plaintext` appears nowhere in it. The real side fetches it from the
+    /// server as `reader`.
+    async fn check_room_event_encrypted(
+        &self,
+        _reader: &TestAccount,
+        _room: &RoomId,
+        _event: &EventId,
+        _plaintext: &str,
+    ) {
+    }
 
-    /// Optional check that the to-device messages of `event_type` waiting
-    /// for `receiver` are only ciphertext. Called before the receiver syncs.
-    async fn check_to_device_encrypted(&self, _receiver: &TestAccount, _event_type: &str) {}
+    /// Optional check that the to-device messages waiting for `receiver` are
+    /// only ciphertext: neither `event_type` nor `plaintext` appears in them.
+    /// Called before the receiver syncs.
+    async fn check_to_device_encrypted(&self, _receiver: &TestAccount, _event_type: &str, _plaintext: &str) {}
 }
 
 /// Turns every case of the Matrix conformance suite into a `#[test]`.
@@ -253,7 +262,9 @@ pub async fn encrypted_room_messages_both_ways(harness: &dyn MatrixHarness) {
         .send_message(&room, "m.room.message", body.clone())
         .await
         .expect("alice sends");
-    harness.check_room_event_encrypted(&alice, &room, &event).await;
+    harness
+        .check_room_event_encrypted(&alice, &room, &event, "hello from alice")
+        .await;
     let got = sync_until(harness, &bob, "alice's message", |item| timeline_event(item, &event)).await;
     assert_eq!(got.sender, alice.user_id);
     assert_eq!(got.event_type, "m.room.message");
@@ -280,7 +291,9 @@ pub async fn encrypted_room_messages_both_ways(harness: &dyn MatrixHarness) {
         )
         .await
         .expect("bob sends");
-    harness.check_room_event_encrypted(&bob, &room, &reply).await;
+    harness
+        .check_room_event_encrypted(&bob, &room, &reply, "hello from bob")
+        .await;
     let got = sync_until(harness, &alice, "bob's message", |item| timeline_event(item, &reply)).await;
     assert_eq!(got.content["body"], "hello from bob");
     assert!(
@@ -317,13 +330,14 @@ pub async fn encrypted_to_device_messages_both_ways(harness: &dyn MatrixHarness)
             user_id: to.user_id.clone(),
             device_id: to.device_id(),
         };
+        let text = format!("to-device ping number {n}");
         let report = from
             .matrix
-            .send_to_device("org.usir.test.ping", &[target], json!({ "n": n }))
+            .send_to_device("org.usir.test.ping", &[target], json!({ "n": n, "text": text }))
             .await
             .expect("send to-device");
         assert!(report.failed.is_empty(), "{:?}", report.failed);
-        harness.check_to_device_encrypted(to, "org.usir.test.ping").await;
+        harness.check_to_device_encrypted(to, "org.usir.test.ping", &text).await;
 
         let got = sync_until(harness, to, "the to-device message", |item| {
             to_device(item, "org.usir.test.ping")
@@ -331,6 +345,7 @@ pub async fn encrypted_to_device_messages_both_ways(harness: &dyn MatrixHarness)
         .await;
         assert_eq!(got.sender, from.user_id);
         assert_eq!(got.content["n"], n);
+        assert_eq!(got.content["text"], text.as_str());
         assert_eq!(got.sender_device, Some(from.device_id()));
     }
 }

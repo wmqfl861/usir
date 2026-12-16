@@ -78,6 +78,16 @@ cargo deny check                   # 安全公告要从 GitHub 下载，开发�
 python3 ../tools/ci/core_deps.py   # 只有 usir-matrix 用 Matrix SDK、只有一份 SQLite、没有 ring 等规则
 ```
 
+连开发服务器的测试单独编译，平常的 `cargo test` 不需要开发环境。它们跑 Matrix 一致性测试的真实一侧，并检查服务器上存的只有密文；每个测试都用新建的随机账号，因为开发环境的数据会留存：
+
+```sh
+tools/dev/env.sh up
+cd core
+cargo test --workspace --features usir-matrix/devserver --test devserver
+```
+
+`USIR_DEV_HOMESERVER` 可以把测试指向另一台开发服务器，默认是 `http://127.0.0.1:8008`。
+
 第一次编译要下载并编译约 500 个 crate。开发容器（4 核）里实测，从零开始的 `cargo test --workspace --no-run` 用了 2 分 20 秒，`core/target` 占 2.0 GB；clippy 另外再编一遍，总共留出 5 GB 磁盘比较稳妥。
 
 交叉编译到 Android 要有 Android NDK，`tools/ci/android-env.sh` 按 NDK 的位置设好编译器和链接器：
