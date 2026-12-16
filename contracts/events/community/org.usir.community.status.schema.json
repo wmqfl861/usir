@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "org.usir.community.status",
-  "description": "Reconciler result, written only by the service account. Apps show from it which settings took effect, which did not and why, and which channel invitations are still pending in encrypted communities.",
+  "description": "Reconciler result, written only by the service account. Apps show from it which settings took effect, which did not and why, and which channel invitations are still pending in encrypted communities. The reconciler writes the accepted content back over a rejected desired-state event (an empty mute, mute_all disabled, or what was accepted before), so the space's current state always shows what is in effect.",
   "x-usir": {
     "owner": "wp2",
     "kind": "state",
@@ -24,7 +24,7 @@
     },
     "processed_event_id": {
       "$ref": "../defs.schema.json#/$defs/event_id",
-      "description": "The last space event the reconciler has processed."
+      "description": "The newest desired-state event of the space the reconciler has checked, accepted or rejected."
     },
     "channels": {
       "type": "object",
@@ -38,7 +38,7 @@
     },
     "rejected": {
       "type": "array",
-      "description": "Desired-state events that did not take effect.",
+      "description": "Desired-state events that did not take effect, the newest first, at most 20.",
       "items": {
         "type": "object",
         "required": [
@@ -53,6 +53,10 @@
           "type": {
             "type": "string"
           },
+          "state_key": {
+            "type": "string",
+            "description": "State key of the rejected event when it is not empty: for a mute, the muted user's ID without the leading @."
+          },
           "reason": {
             "enum": [
               "invalid_format",
@@ -61,71 +65,93 @@
               "limit_exceeded",
               "unsupported_change"
             ],
-            "description": "unsupported_change covers for example switching an encrypted community back to open."
+            "description": "invalid_format: the content does not match the schema. insufficient_power: the writer is not the owner (or an admin, for mutes). invalid_mute_target: the target is the owner or an admin. limit_exceeded: a server limit, such as the number of channels or the range of retention days. unsupported_change: for example switching an encrypted community back to open, or transferring the community to an account of another server."
           }
         }
       }
     },
     "pending_invites": {
       "type": "array",
-      "description": "Encrypted communities only: new members whose channel invitations are not all sent yet, and since when each channel has been waiting.",
+      "description": "Encrypted communities only: members whose channel invitations are not all sent yet, the longest waiting first, at most 100. Absent when nobody is waiting. Approvers' and admins' apps send the missing invitations, which carry the history keys.",
+      "maxItems": 100,
       "items": {
         "type": "object",
         "required": [
           "user_id",
-          "waiting"
+          "since_ts",
+          "channels"
         ],
         "properties": {
           "user_id": {
             "$ref": "../defs.schema.json#/$defs/user_id"
           },
-          "waiting": {
+          "since_ts": {
+            "$ref": "../defs.schema.json#/$defs/ts_ms",
+            "description": "When the member joined the space: the channels below have been waiting since then."
+          },
+          "channels": {
             "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "description": "Keys of the channels the member has no invitation to, in channel order.",
             "items": {
-              "type": "object",
-              "required": [
-                "channel_key",
-                "since_ts"
-              ],
-              "properties": {
-                "channel_key": {
-                  "$ref": "../defs.schema.json#/$defs/channel_key"
-                },
-                "since_ts": {
-                  "$ref": "../defs.schema.json#/$defs/ts_ms"
-                }
-              }
+              "$ref": "../defs.schema.json#/$defs/channel_key"
             }
           }
         }
       }
+    },
+    "pending_total": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "How many members are waiting in all, also those pending_invites leaves out. Present together with pending_invites."
     }
+  },
+  "dependentRequired": {
+    "pending_invites": [
+      "pending_total"
+    ],
+    "pending_total": [
+      "pending_invites"
+    ]
   },
   "examples": [
     {
       "v": 1,
       "processed_event_id": "$Ab3dEf6hIj9lMn2pQr5tUv8xYz1BcD4fGh7jKl0nOp3",
       "channels": {
+        "announcements": "!aN7tY1uI3oP5aS7dF9gH1jK3lZ5xC7vB9nM1qW3eR5t",
+        "files": "!fL7tY1uI3oP5aS7dF9gH1jK3lZ5xC7vB9nM1qW3eR5t",
         "general": "!pR7tY1uI3oP5aS7dF9gH1jK3lZ5xC7vB9nM1qW3eR5t"
       },
       "rejected": [
         {
           "event_id": "$Ab3dEf6hIj9lMn2pQr5tUv8xYz1BcD4fGh7jKl0nOp3",
           "type": "org.usir.community.mute",
+          "state_key": "u7x3kq2mzab4c5d6e:hs1.usir.test",
           "reason": "invalid_mute_target"
         }
       ],
       "pending_invites": [
         {
           "user_id": "@u2abcdefghijklmno:hs2.usir.test",
-          "waiting": [
-            {
-              "channel_key": "general",
-              "since_ts": 1797465600000
-            }
+          "since_ts": 1797465600000,
+          "channels": [
+            "announcements",
+            "files",
+            "general"
           ]
         }
-      ]
+      ],
+      "pending_total": 1
+    },
+    {
+      "v": 1,
+      "processed_event_id": "$Cd3dEf6hIj9lMn2pQr5tUv8xYz1BcD4fGh7jKl0nOp4",
+      "channels": {
+        "general": "!pR7tY1uI3oP5aS7dF9gH1jK3lZ5xC7vB9nM1qW3eR5t"
+      },
+      "rejected": []
     }
   ]
 }

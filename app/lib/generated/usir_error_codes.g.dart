@@ -85,7 +85,7 @@ abstract final class UsirErrorCodes {
   /// community (owner wp2), HTTP 403, returned by a Synapse callback
   static const String communityInvalidState = 'USIR_COMMUNITY_INVALID_STATE';
 
-  /// community (owner wp2), HTTP 403
+  /// community (owner wp2), HTTP 403, returned by a Synapse callback
   static const String communityLimitExceeded = 'USIR_COMMUNITY_LIMIT_EXCEEDED';
 
   /// community (owner wp2), HTTP 404

@@ -1,0 +1,475 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""A simulated homeserver with rooms, for the community tests.
+
+``RoomServer`` extends common's ``FakeModuleApi`` with the room operations of Synapse's
+``ModuleApi`` that the community package uses, and enough of the Matrix rules to
+matter: power levels (room version 12: the creator has unlimited power and must not
+appear in ``users``), join rules (public, knock, invite, restricted to a space),
+kicks and bans needing a higher level, deduplication of identical state. Like
+Synapse it calls ``check_event_allowed`` before an event of this server exists
+(events of other servers skip it) and ``on_new_event`` after.
+
+Users of other servers act through ``remote_*`` helpers, as if their events came
+over federation. Everything resolves synchronously.
+"""
+
+from __future__ import annotations
+
+import copy
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field
+from typing import Any
+
+from synapse.module_api.errors import Codes, SynapseError
+
+from usir_synapse import UsirModule
+from usir_synapse.common.router import Group
+from usir_synapse.common.testing import FakeAdminApi, FakeModuleApi, FakeRequest, resolve
+from usir_synapse.community import Community
+
+INFINITE = 10**9
+MEMBER = "m.room.member"
+
+
+@dataclass
+class FakeEvent:
+    event_id: str
+    room_id: str
+    type: str
+    sender: str
+    content: dict[str, Any]
+    origin_server_ts: int
+    depth: int
+    state_key: str | None = None
+
+    def get_state_key(self) -> str | None:
+        return self.state_key
+
+    def is_state(self) -> bool:
+        return self.state_key is not None
+
+    @property
+    def membership(self) -> str | None:
+        return self.content.get("membership") if self.type == MEMBER else None
+
+
+@dataclass
+class FakeRoom:
+    room_id: str
+    creator: str
+    state: dict[tuple[str, str], FakeEvent] = field(default_factory=dict)
+    timeline: list[FakeEvent] = field(default_factory=list)
+
+    def content(self, event_type: str, state_key: str = "") -> dict[str, Any] | None:
+        event = self.state.get((event_type, state_key))
+        return event.content if event is not None else None
+
+    def membership(self, user_id: str) -> str | None:
+        event = self.state.get((MEMBER, user_id))
+        return event.membership if event is not None else None
+
+    def members(self, membership: str = "join") -> set[str]:
+        return {
+            key[1]
+            for key, e in self.state.items()
+            if key[0] == MEMBER and e.membership == membership
+        }
+
+    def level(self, user_id: str) -> int:
+        if user_id == self.creator:
+            return INFINITE
+        pl = self.content("m.room.power_levels") or {}
+        return int(pl.get("users", {}).get(user_id, pl.get("users_default", 0)))
+
+    def needed(self, event_type: str, is_state: bool) -> int:
+        pl = self.content("m.room.power_levels") or {}
+        events = pl.get("events", {})
+        if event_type in events:
+            return int(events[event_type])
+        return int(pl.get("state_default", 50) if is_state else pl.get("events_default", 0))
+
+    def action_level(self, name: str, default: int) -> int:
+        pl = self.content("m.room.power_levels") or {}
+        return int(pl.get(name, default))
+
+
+class RoomServer(FakeModuleApi):
+    """``FakeModuleApi`` with rooms."""
+
+    def __init__(self, server_name: str = "hs1.usir.test", **kwargs: Any) -> None:
+        super().__init__(server_name, **kwargs)
+        self.rooms: dict[str, FakeRoom] = {}
+        self._events = 0
+        self._room_serial = 0
+        self.deleted_rooms: list[str] = []
+        #: Exceptions the next membership calls raise, consumed in order, for calls
+        #: matching the predicate (sender, target, room_id, membership).
+        self.membership_failures: list[tuple[Callable[..., bool], Exception]] = []
+        #: Membership calls, in order: (sender, target, room_id, membership).
+        self.membership_calls: list[tuple[str, str, str, str]] = []
+        self.state_calls: list[tuple[str, str, str]] = []
+
+    # -- helpers for tests ----------------------------------------------------
+
+    def room(self, room_id: str) -> FakeRoom:
+        return self.rooms[room_id]
+
+    def _event(
+        self,
+        room: FakeRoom,
+        event_type: str,
+        sender: str,
+        content: dict[str, Any],
+        state_key: str | None,
+    ) -> FakeEvent:
+        self._events += 1
+        return FakeEvent(
+            event_id=f"$e{self._events}",
+            room_id=room.room_id,
+            type=event_type,
+            sender=sender,
+            content=copy.deepcopy(content),
+            origin_server_ts=self.clock.now_ms,
+            depth=len(room.timeline) + 1,
+            state_key=state_key,
+        )
+
+    def _persist(
+        self,
+        room: FakeRoom,
+        event: FakeEvent,
+        *,
+        local: bool,
+        authorize: Callable[[], None] | None = None,
+    ) -> FakeEvent:
+        """Like Synapse: ``check_event_allowed`` (local events only), the Matrix rules,
+        then the event is stored and ``on_new_event`` called."""
+        before = dict(room.state)
+        if local:
+            for callback in self.module_callbacks.get("check_event_allowed", []):
+                allowed, replacement = resolve(callback(event, before))
+                if not allowed:
+                    raise SynapseError(
+                        403, "This event is not allowed in this context", Codes.FORBIDDEN
+                    )
+                assert replacement is None
+        if authorize is not None:
+            authorize()
+        room.timeline.append(event)
+        if event.state_key is not None:
+            room.state[(event.type, event.state_key)] = event
+        after = dict(room.state)
+        for callback in self.module_callbacks.get("on_new_event", []):
+            resolve(callback(event, after))
+        return event
+
+    # -- room operations of ModuleApi -----------------------------------------
+
+    async def create_room(
+        self,
+        user_id: str,
+        config: dict[str, Any],
+        ratelimit: bool = True,
+        creator_join_profile: dict[str, Any] | None = None,
+    ) -> tuple[str, str | None]:
+        assert self.is_mine(user_id)
+        assert config.get("room_version") == "12"
+        self._room_serial += 1
+        room = FakeRoom(f"!room{self._room_serial}", creator=user_id)
+        self.rooms[room.room_id] = room
+        creation = {"room_version": "12", **config.get("creation_content", {})}
+        initial = {
+            (e["type"], e.get("state_key", "")): e["content"]
+            for e in config.get("initial_state", [])
+        }
+        try:
+            self._persist(
+                room, self._event(room, "m.room.create", user_id, creation, ""), local=True
+            )
+            self._persist(
+                room,
+                self._event(room, MEMBER, user_id, {"membership": "join"}, user_id),
+                local=True,
+            )
+            pl = initial.pop(("m.room.power_levels", ""), None) or {"users": {}, "users_default": 0}
+            assert user_id not in pl.get("users", {}), "v12: the creator must not be in users"
+            self._persist(
+                room, self._event(room, "m.room.power_levels", user_id, pl, ""), local=True
+            )
+            presets = {
+                ("m.room.join_rules", ""): {"join_rule": "invite"},
+                ("m.room.history_visibility", ""): {"history_visibility": "shared"},
+                ("m.room.guest_access", ""): {"guest_access": "can_join"},
+            }
+            for key, content in presets.items():
+                if key not in initial:
+                    self._persist(
+                        room, self._event(room, key[0], user_id, content, key[1]), local=True
+                    )
+            for (event_type, state_key), content in initial.items():
+                self._persist(
+                    room, self._event(room, event_type, user_id, content, state_key), local=True
+                )
+            if "name" in config:
+                self._persist(
+                    room,
+                    self._event(room, "m.room.name", user_id, {"name": config["name"]}, ""),
+                    local=True,
+                )
+        except Exception:
+            del self.rooms[room.room_id]  # Synapse persists the batch or nothing
+            raise
+        return room.room_id, None
+
+    async def create_and_send_event_into_room(self, event_dict: dict[str, Any]) -> FakeEvent:
+        room = self.rooms[event_dict["room_id"]]
+        sender = event_dict["sender"]
+        state_key = event_dict.get("state_key")
+        assert event_dict["type"] != MEMBER
+        self.state_calls.append((room.room_id, event_dict["type"], state_key or ""))
+        if room.membership(sender) != "join":
+            raise SynapseError(403, "not in room", Codes.FORBIDDEN)
+        if state_key is not None:
+            current = room.state.get((event_dict["type"], state_key))
+            if (
+                current is not None
+                and current.content == event_dict["content"]
+                and current.sender == sender
+            ):
+                return current  # Synapse deduplicates identical state
+        event = self._event(room, event_dict["type"], sender, event_dict["content"], state_key)
+
+        def authorize() -> None:
+            self._authorize_state(room, sender, event.type, state_key, event.content)
+
+        return self._persist(room, event, local=True, authorize=authorize)
+
+    async def update_room_membership(
+        self,
+        sender: str,
+        target: str,
+        room_id: str,
+        new_membership: str,
+        content: dict[str, Any] | None = None,
+        remote_room_hosts: list[str] | None = None,
+    ) -> FakeEvent:
+        if not self.is_mine(sender):
+            raise RuntimeError(
+                "Tried to send an event as a user that isn't local to this homeserver"
+            )
+        self.membership_calls.append((sender, target, room_id, new_membership))
+        for i, (predicate, error) in enumerate(self.membership_failures):
+            if predicate(sender, target, room_id, new_membership):
+                del self.membership_failures[i]
+                raise error
+        if room_id not in self.rooms:
+            raise SynapseError(404, "unknown room", Codes.NOT_FOUND)
+        return self._membership(
+            self.rooms[room_id], sender, target, new_membership, content or {}, local=True
+        )
+
+    async def get_room_state(
+        self, room_id: str, event_filter: Iterable[tuple[str, str | None]] | None = None
+    ) -> dict[tuple[str, str], FakeEvent]:
+        room = self.rooms.get(room_id)
+        if room is None:
+            return {}
+        if event_filter is None:
+            return dict(room.state)
+        wanted = list(event_filter)
+        return {
+            key: event
+            for key, event in room.state.items()
+            if any(key[0] == t and (sk is None or key[1] == sk) for t, sk in wanted)
+        }
+
+    async def delete_room(self, room_id: str) -> None:
+        self.rooms.pop(room_id, None)
+        self.deleted_rooms.append(room_id)
+
+    # -- Matrix rules, as far as the tests need them --------------------------
+
+    def _authorize_state(
+        self,
+        room: FakeRoom,
+        sender: str,
+        event_type: str,
+        state_key: str | None,
+        content: dict[str, Any],
+    ) -> None:
+        if room.level(sender) < room.needed(event_type, state_key is not None):
+            raise SynapseError(403, f"{sender} may not send {event_type}", Codes.FORBIDDEN)
+        if state_key is not None and state_key.startswith("@") and state_key != sender:
+            raise SynapseError(
+                403, "state keys starting with @ are the user's own", Codes.FORBIDDEN
+            )
+        if event_type == "m.room.power_levels" and room.creator in content.get("users", {}):
+            raise SynapseError(400, "creator in users", Codes.BAD_JSON)
+
+    def _membership(
+        self,
+        room: FakeRoom,
+        sender: str,
+        target: str,
+        action: str,
+        content: dict[str, Any],
+        *,
+        local: bool,
+    ) -> FakeEvent:
+        current = room.membership(target)
+        membership = {"kick": "leave", "unban": "leave"}.get(action, action)
+
+        def authorize() -> None:
+            if action == "join":
+                if sender != target:
+                    raise SynapseError(403, "join for someone else", Codes.FORBIDDEN)
+                rule = (room.content("m.room.join_rules") or {}).get("join_rule", "invite")
+                allowed = current in ("join", "invite") or rule == "public"
+                if rule == "restricted" and not allowed:
+                    for allow in (room.content("m.room.join_rules") or {}).get("allow", []):
+                        space = self.rooms.get(allow.get("room_id", ""))
+                        if space is not None and space.membership(target) == "join":
+                            allowed = True
+                if current == "ban" or not allowed:
+                    raise SynapseError(403, "You are not invited to this room.", Codes.FORBIDDEN)
+            elif action == "invite":
+                if current in ("join", "ban"):
+                    raise SynapseError(
+                        403, f"{target} is already in the room or banned", Codes.FORBIDDEN
+                    )
+                if room.membership(sender) != "join" or room.level(sender) < room.action_level(
+                    "invite", 0
+                ):
+                    raise SynapseError(403, "may not invite", Codes.FORBIDDEN)
+            elif action == "knock":
+                rule = (room.content("m.room.join_rules") or {}).get("join_rule")
+                if sender != target or rule != "knock" or current in ("join", "ban", "invite"):
+                    raise SynapseError(403, "may not knock", Codes.FORBIDDEN)
+            elif action in ("leave", "kick"):
+                if sender == target:
+                    if current not in ("join", "invite", "knock"):
+                        raise SynapseError(403, "not in the room", Codes.FORBIDDEN)
+                else:
+                    if current not in ("join", "invite", "knock"):
+                        raise SynapseError(403, "target is not in the room", Codes.FORBIDDEN)
+                    if room.level(sender) < room.action_level("kick", 50) or room.level(
+                        sender
+                    ) <= room.level(target):
+                        raise SynapseError(403, "may not kick", Codes.FORBIDDEN)
+            elif action == "ban":
+                if room.level(sender) < room.action_level("ban", 50) or room.level(
+                    sender
+                ) <= room.level(target):
+                    raise SynapseError(403, "may not ban", Codes.FORBIDDEN)
+            elif action == "unban":
+                if current != "ban" or room.level(sender) < room.action_level("ban", 50):
+                    raise SynapseError(403, "may not unban", Codes.FORBIDDEN)
+            else:
+                raise SynapseError(400, f"unknown membership {action}", Codes.BAD_JSON)
+
+        event = self._event(room, MEMBER, sender, {**content, "membership": membership}, target)
+        return self._persist(room, event, local=local, authorize=authorize)
+
+    # -- users of other servers -----------------------------------------------
+
+    def remote(
+        self, sender: str, target: str, room_id: str, action: str, **content: Any
+    ) -> FakeEvent:
+        """A membership change made on another server, arriving over federation."""
+        assert not self.is_mine(sender)
+        return self._membership(
+            self.rooms[room_id], sender, target, action, dict(content), local=False
+        )
+
+    def remote_state(
+        self, sender: str, room_id: str, event_type: str, state_key: str, content: dict[str, Any]
+    ) -> FakeEvent:
+        """A state event another server's user wrote (checked by Matrix rules only)."""
+        assert not self.is_mine(sender)
+        room = self.rooms[room_id]
+
+        def authorize() -> None:
+            self._authorize_state(room, sender, event_type, state_key, content)
+
+        event = self._event(room, event_type, sender, content, state_key)
+        return self._persist(room, event, local=False, authorize=authorize)
+
+
+# ---------------------------------------------------------------------------
+
+
+SERVICE = "@usir-service:hs1.usir.test"
+CLIENT = "/_usir/client/v1"
+
+
+@dataclass
+class Server:
+    """One homeserver running only the community package."""
+
+    api: RoomServer
+    module: UsirModule
+
+    @property
+    def community(self) -> Community:
+        community: Community = self.module.part("community")
+        return community
+
+    def post(self, path: str, body: Any, token: str) -> tuple[int, dict[str, Any]]:
+        request = FakeRequest("POST", CLIENT + path, json_body=body, access_token=token)
+        result: tuple[int, dict[str, Any]] = resolve(
+            self.module.ctx.router.dispatch(Group.CLIENT, request)
+        )
+        return result
+
+    def create_community(
+        self, owner_localpart: str, *, join_mode: str = "open", **fields: Any
+    ) -> str:
+        token = self.api.login(owner_localpart)
+        body = {"v": 1, "name": "读书会", "join_mode": join_mode, **fields}
+        status, answer = self.post("/communities", body, token)
+        assert status == 200, answer
+        return str(answer["space_id"])
+
+    def settle(self, rounds: int = 50, horizon_ms: int = 120_000) -> None:
+        """Let the reconciler's pending passes run (debounce, retries), in time order.
+
+        Only calls due within ``horizon_ms`` run: a mute ending in an hour does not."""
+        for _ in range(rounds):
+            limit = self.api.clock.now_ms + horizon_ms
+            pending = [c for c in self.api.delayed_calls if c.active() and c.due_ms <= limit]
+            if not pending:
+                return
+            self.api.advance(max(0, min(c.due_ms for c in pending) - self.api.clock.now_ms))
+        raise AssertionError("the reconciler did not settle")
+
+    def restart(self) -> Server:
+        """A new process on the same database: memory and pending calls are gone."""
+        api = RoomServer(self.api.server_name)
+        api.db = self.api.db
+        api.rooms = self.api.rooms
+        api.users = self.api.users
+        api.access_tokens = self.api.access_tokens
+        api.clock = self.api.clock
+        api._events = self.api._events
+        api._room_serial = self.api._room_serial
+        for call in self.api.delayed_calls:
+            if call.active():
+                call.cancel()
+        return _start(api, {})
+
+
+def start_server(server_name: str = "hs1.usir.test", **tunables: Any) -> Server:
+    """A homeserver with only the community package, started."""
+    return _start(RoomServer(server_name), tunables)
+
+
+def _start(api: RoomServer, tunables: dict[str, Any]) -> Server:
+    module = UsirModule(
+        UsirModule.parse_config({"subpackages": ["community"], "tunables": tunables}),
+        api,  # type: ignore[arg-type]
+        http=FakeAdminApi(api),
+    )
+    assert resolve(module.started)
+    server = Server(api, module)
+    server.settle()  # the start-up full pass
+    return server

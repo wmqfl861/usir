@@ -1,25 +1,243 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""usir_synapse.community (WP2). Empty shell, filled in by WP2.
+"""usir_synapse.community (WP2): communities.
 
-Communities: creating them and the reconciler keeping every channel's members, power
-levels and settings in line with the space; never reads message content.
+A community is a Matrix space and its channel rooms, all created by the service
+account. The space is the only source of truth: owners and admins change members
+there with the Matrix rules and write the desired settings as ``org.usir.*`` state
+events (C4, contracts/events/community/); the reconciler of the community's server
+keeps every channel's members, power levels and settings in line. Never reads
+message content.
 
-Tables start with ``usir_community_``; upgrade scripts go in ``migrations/`` (see
-``usir_synapse.common.migrations``). Talks to other sub-packages only through ``common``.
+- ``events``: the C4 community events and their parsing.
+- ``rules``: which desired-state events take effect (both layers).
+- ``plan``: the target state of every room, computed without I/O.
+- ``reconciler``: the passes that reach it; ``store``: the tables it keeps.
+- ``callbacks``: layer 1 in ``check_event_allowed``, triggers in ``on_new_event``.
+- ``http``: ``POST /_usir/client/v1/communities``.
+
+``setup`` returns the ``Community``; ``UsirModule`` calls its ``start``.
+
+Tables start with ``usir_community_``; upgrade scripts go in ``migrations/``.
 """
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
+
+from usir_synapse.common.error_codes import USIR_AUTH_OWNS_COMMUNITIES
+from usir_synapse.common.errors import UsirError
+from usir_synapse.common.rooms import RoomClass, RoomKind
+from usir_synapse.common.router import Access, Group
+from usir_synapse.community import events as ev
+from usir_synapse.community.callbacks import Callbacks
+from usir_synapse.community.http import CreateCommunity
+from usir_synapse.community.matrix import ModuleRooms
+from usir_synapse.community.reconciler import Reconciler
+from usir_synapse.community.rules import Limits
+from usir_synapse.community.store import Store
 
 if TYPE_CHECKING:
     from usir_synapse.common.context import ModuleContext
 
+logger = logging.getLogger(__name__)
+
 OWNER = "wp2"
+#: The periodic full pass checks every this often whether one is due.
+FULL_PASS_TICK_MS = 60_000
+
+_KINDS = {"chat": RoomKind.CHAT, "announcement": RoomKind.ANNOUNCEMENT, "files": RoomKind.FILES}
 
 
-def setup(ctx: ModuleContext, config: Mapping[str, Any]) -> None:
-    """Define tunables, add routes, register callbacks and hooks. Nothing yet."""
+class Community:
+    """The community package of one homeserver, wired to the module context."""
+
+    def __init__(self, ctx: ModuleContext) -> None:
+        self.ctx = ctx
+        t = ctx.tunables
+        t.define(
+            "community.max_owned",
+            10,
+            doc="Communities an account may own (not counting dissolved ones).",
+            minimum=0,
+            maximum=1000,
+        )
+        t.define(
+            "community.max_channels",
+            30,
+            doc="Channels of a community, announcements and group files included.",
+            minimum=3,
+            maximum=100,
+        )
+        t.define(
+            "community.retention_default_days",
+            90,
+            doc="Retention of chat channel messages of a new community, in days.",
+            minimum=1,
+            maximum=3650,
+        )
+        t.define(
+            "community.retention_min_days",
+            7,
+            doc="Shortest retention an owner may set for chat channel messages, in days.",
+            minimum=1,
+            maximum=3650,
+        )
+        t.define(
+            "community.retention_max_days",
+            365,
+            doc="Longest retention an owner may set for chat channel messages, in days.",
+            minimum=1,
+            maximum=3650,
+        )
+        t.define(
+            "community.full_pass_interval_s",
+            1800,
+            doc="How often the reconciler checks every community in full, in seconds.",
+            minimum=60,
+            maximum=86400,
+        )
+        self.store = Store(ctx.api)
+        self.rooms = ModuleRooms(ctx.api)
+        self.reconciler = Reconciler(
+            self.rooms,
+            self.store,
+            service_user_id=ctx.service.user_id,
+            clock_ms=ctx.clock_ms,
+            limits=self.limits,
+            later=ctx.tasks.later,
+            sleep=ctx.api.sleep,
+            on_dissolved=ctx.hooks.community_dissolved,
+        )
+        self.callbacks = Callbacks(
+            self.reconciler,
+            self.store,
+            service_user_id=ctx.service.user_id,
+            server_name=ctx.api.server_name,
+            is_mine=self.rooms.is_mine,
+            limits=self.limits,
+            clock_ms=ctx.clock_ms,
+        )
+        self.create = CreateCommunity(
+            rooms=self.rooms,
+            store=self.store,
+            reconciler=self.reconciler,
+            usage=ctx.usage,
+            service_user_id=ctx.service.user_id,
+            clock_ms=ctx.clock_ms,
+            max_owned=lambda: int(t.get("community.max_owned")),
+            limits=self.limits,
+            default_retention_days=lambda: self.retention_days()[0],
+        )
+        self._last_full_pass_ms: int | None = None
+
+    def retention_days(self) -> tuple[int, int, int]:
+        """(default, shortest, longest) retention of chat channels, in days.
+
+        Tunables are set one at a time: a range set the wrong way round counts as the
+        shortest value alone, and a default outside the range moves to its nearest end.
+        """
+        t = self.ctx.tunables
+        shortest = int(t.get("community.retention_min_days"))
+        longest = max(shortest, int(t.get("community.retention_max_days")))
+        default = min(max(int(t.get("community.retention_default_days")), shortest), longest)
+        return default, shortest, longest
+
+    def limits(self) -> Limits:
+        _, shortest, longest = self.retention_days()
+        return Limits(
+            max_channels=int(self.ctx.tunables.get("community.max_channels")),
+            min_retention_days=shortest,
+            max_retention_days=longest,
+        )
+
+    # -- server_info: its two parts in client-community.yaml, x-usir-server-info ------
+
+    def server_limits(self) -> dict[str, int]:
+        t = self.ctx.tunables
+        return {
+            "owned_communities": int(t.get("community.max_owned")),
+            "channels": int(t.get("community.max_channels")),
+        }
+
+    def server_retention(self) -> dict[str, int]:
+        default, shortest, longest = self.retention_days()
+        return {
+            "community_days_default": default,
+            "community_days_min": shortest,
+            "community_days_max": longest,
+        }
+
+    def register(self) -> None:
+        ctx = self.ctx
+        ctx.router.add(
+            Group.CLIENT, "POST", "/communities", self.create, access=Access.USER, owner=OWNER
+        )
+        ctx.api.register_third_party_rules_callbacks(
+            check_event_allowed=self.callbacks.check_event_allowed,
+            on_new_event=self.callbacks.on_new_event,
+        )
+        ctx.server_info.provide("limits", self.server_limits, owner=OWNER)
+        ctx.server_info.provide("retention", self.server_retention, owner=OWNER)
+        ctx.hooks.before_deactivate.register(OWNER, self.before_deactivate)
+        ctx.hooks.close_community.register(OWNER, self.close_community)
+        ctx.rooms.register(OWNER, self.classify)
+
+    async def start(self) -> None:
+        await self.reconciler.load()
+        if self.ctx.tasks.runs_periodic_tasks:
+            self.ctx.tasks.every("community_full_pass", FULL_PASS_TICK_MS, self.full_pass_tick)
+            # Right after start-up, outside it: the gate opens without waiting for it.
+            self.ctx.tasks.later("community_start", 0, self.full_passes)
+
+    async def full_passes(self) -> None:
+        """A full pass of every local community, one after another."""
+        self._last_full_pass_ms = self.ctx.clock_ms()
+        for space_id in sorted(self.reconciler.spaces):
+            try:
+                await self.reconciler.run_full(space_id)
+            except Exception:
+                logger.exception("full reconciler pass failed for a community")
+
+    async def full_pass_tick(self) -> None:
+        interval_ms = int(self.ctx.tunables.get("community.full_pass_interval_s")) * 1000
+        last = self._last_full_pass_ms
+        if last is None or self.ctx.clock_ms() - last >= interval_ms:
+            await self.full_passes()
+
+    # -- hooks ----------------------------------------------------------------
+
+    async def before_deactivate(self, user_id: str) -> None:
+        count = await self.store.owned_count(user_id)
+        if count:
+            raise UsirError(USIR_AUTH_OWNS_COMMUNITIES, "transfer or dissolve first", count=count)
+
+    async def close_community(self, space_id: str) -> None:
+        """WP10 closes a community: the service account writes the dissolution marker."""
+        if space_id not in self.reconciler.spaces:
+            return
+        content = ev.Dissolved(self.ctx.clock_ms()).content()
+        await self.rooms.send_state(self.ctx.service.user_id, space_id, ev.DISSOLVED, "", content)
+        await self.reconciler.run_full(space_id)
+
+    async def classify(self, room_id: str) -> RoomClass | None:
+        """Rooms of this server's communities; other servers' communities come later."""
+        if room_id in self.reconciler.spaces:
+            return RoomClass(RoomKind.SPACE, space_id=room_id)
+        space_id = self.reconciler.channel_spaces.get(room_id)
+        if space_id is None:
+            return None
+        for row in await self.store.channels(space_id):
+            if row.room_id == room_id:
+                return RoomClass(_KINDS[row.kind], space_id=space_id, channel_key=row.key)
+        return None
+
+
+def setup(ctx: ModuleContext, config: Mapping[str, Any]) -> Community:
+    """Define tunables, add the route, register callbacks and hooks."""
     if config:
         raise ValueError(f"usir_synapse.community takes no options yet: {sorted(config)}")
+    community = Community(ctx)
+    community.register()
+    return community

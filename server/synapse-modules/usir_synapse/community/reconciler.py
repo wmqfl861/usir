@@ -1,0 +1,786 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""The reconciler: keeps every channel of a community in line with its space.
+
+It runs on the community's server only, as the service account, and never reads
+messages. A pass
+
+1. reads the space and checks the desired-state events that arrived since the last
+   pass (``rules.check``, against the state accepted before). A rejected event takes
+   no effect; its reason goes into the status and the accepted content is written back
+   over it, so the space's state always shows what is in effect;
+2. creates the rooms of new channels and removes those no longer listed;
+3. brings the space's and every channel's settings to the target of ``plan``;
+4. brings every member's membership in every channel to the target of ``plan``;
+5. writes ``org.usir.community.status`` when it changed.
+
+Every step compares the rooms' current state with the target, so actions are never
+repeated and a pass that stopped half-way is completed by the next one. What a pass
+looks at depends on what triggered it: a membership change looks at that member, a
+desired-state event at the settings; the first pass after start-up and the periodic
+full pass look at everything. Passes of one community never overlap; triggers that
+arrive meanwhile are merged into the next pass.
+"""
+
+from __future__ import annotations
+
+import logging
+import uuid
+from collections.abc import Awaitable, Callable, Iterable, Mapping
+from dataclasses import dataclass, field
+from typing import Any
+
+from synapse.util.async_helpers import concurrently_execute
+
+from usir_synapse.community import events as ev
+from usir_synapse.community import plan, rules
+from usir_synapse.community.matrix import ActionFailed, Rooms, StateEvent, plain
+from usir_synapse.community.rules import Desired, Limits, Rejection, Writer
+from usir_synapse.community.store import (
+    ACTIVE,
+    CREATING,
+    DISSOLVED,
+    DISSOLVING,
+    AcceptedRow,
+    ChannelRow,
+    SpaceRow,
+    Store,
+)
+
+logger = logging.getLogger(__name__)
+
+#: Status lists at most this many rejections (the newest) and waiting members (the
+#: longest waiting), to stay far below Matrix's 64 KiB event size.
+STATUS_REJECTED = 20
+STATUS_PENDING = 100
+#: Rooms worked on at the same time within one pass. Synapse handles the events of
+#: one room one after another, so more than this buys nothing.
+ROOM_CONCURRENCY = 8
+#: How often one membership action is retried after Synapse rate-limited it.
+RATE_LIMIT_RETRIES = 30
+#: Retry delays of actions that failed for other reasons.
+RETRY_MIN_MS = 2_000
+RETRY_MAX_MS = 3_600_000
+
+_SPACE_FILTER = [
+    *((t, None) for t in sorted(ev.DESIRED_TYPES)),
+    (plan.PL, ""),
+    (plan.JOIN_RULES, ""),
+    (plan.SPACE_CHILD, None),
+    (ev.STATUS, ""),
+    ("m.room.create", ""),
+]
+_CHANNEL_FILTER = [
+    (plan.PL, ""),
+    (plan.JOIN_RULES, ""),
+    (plan.HISTORY, ""),
+    (plan.NAME, ""),
+    (plan.GUEST_ACCESS, ""),
+    (plan.ENCRYPTION_TYPE, ""),
+    (ev.CHANNEL, ""),
+    (ev.RETENTION, ""),
+    (plan.SPACE_PARENT, None),
+    ("m.room.create", ""),
+]
+
+
+@dataclass
+class Scope:
+    """What a pass looks at."""
+
+    settings: bool = False
+    members: set[str] = field(default_factory=set)
+    everything: bool = False
+
+    def merge(self, other: Scope) -> None:
+        self.settings = self.settings or other.settings
+        self.members |= other.members
+        self.everything = self.everything or other.everything
+
+    @property
+    def empty(self) -> bool:
+        return not (self.settings or self.members or self.everything)
+
+
+@dataclass
+class _Community:
+    """What the reconciler keeps in memory about one community between passes."""
+
+    scheduled: bool = False
+    running: bool = False
+    dirty: Scope = field(default_factory=Scope)
+    #: A full pass ran since start-up; until then every pass is a full one.
+    synced: bool = False
+    #: Members of an encrypted community waiting for invitations: user -> (since, keys).
+    pending: dict[str, tuple[int, set[str]]] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class _Action:
+    room_id: str
+    user_id: str
+    op: plan.Op
+    cause: str
+    profile: Mapping[str, Any]
+
+
+class Reconciler:
+    def __init__(
+        self,
+        rooms: Rooms,
+        store: Store,
+        *,
+        service_user_id: str,
+        clock_ms: Callable[[], int],
+        limits: Callable[[], Limits],
+        later: Callable[[str, int, Callable[[], Awaitable[None]]], None],
+        sleep: Callable[[float], Awaitable[None]],
+        on_dissolved: Callable[[str], Awaitable[None]] | None = None,
+        debounce_ms: int = 500,
+    ) -> None:
+        self._rooms = rooms
+        self._store = store
+        self.service = service_user_id
+        self._clock_ms = clock_ms
+        self._limits = limits
+        self._later = later
+        self._sleep = sleep
+        self._on_dissolved = on_dissolved
+        self.debounce_ms = debounce_ms
+        self._communities: dict[str, _Community] = {}
+        #: (room, user) -> (attempts, not before) of actions that failed.
+        self._backoff: dict[tuple[str, str], tuple[int, int]] = {}
+        #: Room IDs of channels -> space ID, for routing triggers.
+        self.channel_spaces: dict[str, str] = {}
+        self.spaces: set[str] = set()
+
+    # -- index ----------------------------------------------------------------
+
+    async def load(self) -> None:
+        """At start-up: learn which rooms are ours."""
+        for row in await self._store.spaces():
+            if row.state != DISSOLVED:
+                self.spaces.add(row.space_id)
+        for channel in await self._store.all_channels():
+            if channel.space_id in self.spaces and channel.room_id is not None:
+                self.channel_spaces[channel.room_id] = channel.space_id
+
+    def space_of(self, room_id: str) -> str | None:
+        """The local community a room (space or channel) belongs to."""
+        if room_id in self.spaces:
+            return room_id
+        return self.channel_spaces.get(room_id)
+
+    # -- scheduling -----------------------------------------------------------
+
+    def schedule(self, space_id: str, scope: Scope, *, delay_ms: int | None = None) -> None:
+        state = self._communities.setdefault(space_id, _Community())
+        state.dirty.merge(scope)
+        if state.scheduled or state.running:
+            return
+        state.scheduled = True
+        delay = self.debounce_ms if delay_ms is None else delay_ms
+
+        async def run() -> None:
+            await self.run(space_id)
+
+        self._later(f"community_{space_id}", delay, run)
+
+    async def run(self, space_id: str) -> None:
+        """Run passes until no trigger is left; never two at once for one community."""
+        state = self._communities.setdefault(space_id, _Community())
+        state.scheduled = False
+        if state.running:
+            return
+        state.running = True
+        try:
+            while not state.dirty.empty:
+                scope, state.dirty = state.dirty, Scope()
+                if not state.synced:
+                    scope.everything = True
+                try:
+                    await self._pass(space_id, scope, state)
+                except Exception:
+                    logger.exception("reconciler pass failed for a community; retrying later")
+                    self._retry(space_id, scope, RETRY_MIN_MS)
+                    break
+        finally:
+            state.running = False
+        if not state.dirty.empty:
+            self.schedule(space_id, Scope())
+
+    async def run_full(self, space_id: str) -> None:
+        """A full pass now (start-up, the periodic pass, tests)."""
+        state = self._communities.setdefault(space_id, _Community())
+        state.dirty.merge(Scope(everything=True))
+        await self.run(space_id)
+
+    def _retry(self, space_id: str, scope: Scope, delay_ms: int) -> None:
+        state = self._communities.setdefault(space_id, _Community())
+        state.dirty.merge(scope)
+        state.scheduled = False
+        self.schedule(space_id, Scope(), delay_ms=delay_ms)
+
+    # -- one pass -------------------------------------------------------------
+
+    async def _pass(self, space_id: str, scope: Scope, state: _Community) -> None:
+        row = await self._store.space(space_id)
+        if row is None or row.state == DISSOLVED:
+            return
+        now = self._clock_ms()
+        space_state = await self._rooms.state(space_id, _SPACE_FILTER)
+        if ("m.room.create", "") not in space_state:
+            if row.state == CREATING and now - row.created_ts > 60_000:
+                # The space was never created (a crash during the request).
+                await self._store.forget_space(space_id)
+                self.spaces.discard(space_id)
+            return
+        desired, changed = await self._accept(space_id, row, space_state)
+        if desired is None:
+            return
+        if desired.dissolved is not None or row.state == DISSOLVING:
+            await self._dissolve(space_id, row, desired, space_state)
+            return
+        if row.state == CREATING:
+            await self._welcome_owner(space_id, desired)
+            await self._store.update_space(space_id, now, state=ACTIVE)
+        rows = await self._store.channels(space_id)
+        new_rooms: list[plan.ChannelRoom] = []
+        if scope.settings or scope.everything or changed or self._needs_rooms(desired, rows):
+            rows, new_rooms = await self._sync_channels(space_id, desired, rows, space_state)
+            cause = _latest_desired(space_state)
+            await self._apply_settings(space_id, desired, rows, space_state, cause)
+        listed = self._listed(rows)
+        if scope.everything:
+            await self._sync_members(space_id, desired, listed, None, state)
+            state.synced = True
+        else:
+            if scope.members:
+                await self._sync_members(space_id, desired, listed, scope.members, state)
+            if new_rooms:
+                await self._sync_members(space_id, desired, new_rooms, None, state, partial=True)
+        await self._write_status(space_id, desired, listed, space_state, state)
+        self._schedule_mute_expiry(space_id, desired, now)
+
+    # -- 1. desired state -----------------------------------------------------
+
+    async def space_membership(self, space_id: str, user_id: str) -> str | None:
+        found = await self._rooms.state(space_id, [(plan.MEMBER, user_id)])
+        event = found.get((plan.MEMBER, user_id))
+        return event.membership if event else None
+
+    async def desired(self, space_id: str) -> Desired | None:
+        """The accepted desired state, as stored."""
+        row = await self._store.space(space_id)
+        if row is None:
+            return None
+        return self._desired_from_rows(row, await self._store.accepted(space_id))
+
+    def _desired_from_rows(
+        self, row: SpaceRow, accepted: Mapping[tuple[str, str], AcceptedRow]
+    ) -> Desired | None:
+        settings_row = accepted.get((ev.SETTINGS, ""))
+        if settings_row is None:
+            return None
+        desired = Desired(settings=ev.parse_settings(settings_row.content), encrypted=row.encrypted)
+        for (event_type, state_key), accepted_row in sorted(accepted.items()):
+            if event_type == ev.SETTINGS:
+                continue
+            value = ev.PARSERS[event_type](accepted_row.content)
+            desired, _ = desired.apply(event_type, state_key, value)
+        return desired
+
+    async def _accept(
+        self, space_id: str, row: SpaceRow, space_state: Mapping[tuple[str, str], StateEvent]
+    ) -> tuple[Desired | None, bool]:
+        accepted = await self._store.accepted(space_id)
+        candidates = [
+            event
+            for key, event in space_state.items()
+            if key[0] in ev.DESIRED_TYPES
+            and (key not in accepted or accepted[key].event_id != event.event_id)
+        ]
+        rejected = await self._store.rejected_ids(space_id, [e.event_id for e in candidates])
+        candidates = [e for e in candidates if e.event_id not in rejected]
+        candidates.sort(key=lambda e: (e.depth, e.origin_server_ts, e.event_id))
+        desired = self._desired_from_rows(row, accepted)
+        if desired is None:
+            # A space being created: its first settings come from the service account.
+            first = space_state.get((ev.SETTINGS, ""))
+            if first is None or first.sender != self.service:
+                return None, False
+            desired = Desired(settings=ev.parse_settings(first.content))
+        limits = self._limits()
+        now = self._clock_ms()
+        changed = False
+
+        async def membership(user_id: str) -> str | None:
+            return await self.space_membership(space_id, user_id)
+
+        for event in candidates:
+            key = (event.type, event.state_key)
+            try:
+                value = await rules.check(
+                    desired,
+                    event.type,
+                    event.state_key,
+                    plain(event.content),
+                    Writer(event.sender, is_service=event.sender == self.service),
+                    server_name=self._rooms.server_name,
+                    service_user_id=self.service,
+                    limits=limits,
+                    membership=membership,
+                )
+            except Rejection as rejection:
+                logger.info("rejected %s %s: %s", event.type, event.event_id, rejection.reason)
+                await self._store.reject(
+                    space_id, event.event_id, event.type, event.state_key, rejection.reason, now
+                )
+                previous = accepted.get(key)
+                restore = previous.content if previous else rules.neutral_content(event.type)
+                if restore is not None:
+                    await self._send_state(space_id, event.type, event.state_key, restore)
+                changed = True
+                continue
+            desired, voided = desired.apply(event.type, event.state_key, value)
+            await self._store.accept(
+                space_id, event.type, event.state_key, event.event_id, plain(event.content), now
+            )
+            accepted[key] = AcceptedRow(
+                event.type, event.state_key, event.event_id, plain(event.content)
+            )
+            changed = True
+            if event.type == ev.SETTINGS:
+                await self._store.update_space(
+                    space_id, now, owner=value.owner, encrypted=desired.encrypted or None
+                )
+            for user in voided:
+                await self._send_state(space_id, ev.MUTE, ev.mute_state_key(user), {})
+        return desired, changed
+
+    # -- 2. channels ----------------------------------------------------------
+
+    def _needs_rooms(self, desired: Desired, rows: list[ChannelRow]) -> bool:
+        have = {r.key for r in rows if r.listed and r.room_id is not None}
+        return any(spec.key not in have for spec in desired.channels.channels) or any(
+            not r.listed and r.deleted_ts is None for r in rows
+        )
+
+    @staticmethod
+    def _listed(rows: Iterable[ChannelRow]) -> list[plan.ChannelRoom]:
+        return [
+            plan.ChannelRoom(r.room_id, r.key, r.kind, r.created_ts, r.created_by)
+            for r in rows
+            if r.listed and r.room_id is not None
+        ]
+
+    async def _sync_channels(
+        self,
+        space_id: str,
+        desired: Desired,
+        rows: list[ChannelRow],
+        space_state: Mapping[tuple[str, str], StateEvent],
+    ) -> tuple[list[ChannelRow], list[plan.ChannelRoom]]:
+        """Create the rooms of listed channels that have none; remove unlisted ones."""
+        now = self._clock_ms()
+        wanted = desired.channels.by_key()
+        channels_event = space_state.get((ev.CHANNELS, ""))
+        created_by = channels_event.event_id if channels_event else ""
+        current = {r.key: r for r in rows if r.listed}
+        for key, channel_row in current.items():
+            if key not in wanted:
+                await self._store.mark_channel(channel_row.channel_id, removed_ts=now)
+        new_rooms = []
+        for spec in desired.channels.channels:
+            channel_row = current.get(spec.key)
+            if channel_row is None:
+                channel_row = ChannelRow(
+                    channel_id=uuid.uuid4().hex,
+                    space_id=space_id,
+                    key=spec.key,
+                    kind=spec.kind,
+                    room_id=None,
+                    created_by=created_by,
+                    created_ts=now,
+                    removed_ts=None,
+                    deleted_ts=None,
+                )
+                await self._store.add_channel(channel_row)
+            elif channel_row.room_id is not None:
+                if await self._room_exists(channel_row.room_id):
+                    continue
+                # Recorded while Synapse created the room, which then failed.
+                await self._store.set_channel_room(channel_row.channel_id, None)
+            room_id = await self._create_channel(space_id, desired, spec)
+            await self._store.set_channel_room(channel_row.channel_id, room_id)
+            self.channel_spaces[room_id] = space_id
+            new_rooms.append(
+                plan.ChannelRoom(
+                    room_id, spec.key, spec.kind, channel_row.created_ts, channel_row.created_by
+                )
+            )
+        rows = await self._store.channels(space_id)
+        for channel_row in rows:
+            if not channel_row.listed and channel_row.deleted_ts is None:
+                await self._remove_channel(space_id, channel_row, created_by)
+        return await self._store.channels(space_id), new_rooms
+
+    async def _room_exists(self, room_id: str) -> bool:
+        found = await self._rooms.state(room_id, [("m.room.create", "")])
+        return ("m.room.create", "") in found
+
+    async def _create_channel(self, space_id: str, desired: Desired, spec: ev.ChannelSpec) -> str:
+        target = plan.channel_target(
+            desired, space_id, spec, self._rooms.server_name, self._clock_ms()
+        )
+        initial_state = [
+            {"type": t, "state_key": sk, "content": content}
+            for (t, sk), content in target.items()
+            if t != plan.PL
+        ]
+        config = {
+            "room_version": "12",
+            "preset": "private_chat",
+            "visibility": "private",
+            "initial_state": [
+                {"type": plan.PL, "state_key": "", "content": target[(plan.PL, "")]},
+                *initial_state,
+            ],
+        }
+        room_id = await self._rooms.create_room(self.service, config)
+        logger.info("created a channel room of kind %s", spec.kind)
+        return room_id
+
+    async def _remove_channel(self, space_id: str, row: ChannelRow, cause: str) -> None:
+        """Kick everyone from an unlisted channel, then delete its room here."""
+        if row.room_id is not None and await self._room_exists(row.room_id):
+            members = await self._rooms.state(row.room_id, [(plan.MEMBER, None)])
+            actions = [
+                _Action(row.room_id, user, plan.Op.KICK, cause or event.event_id, _profile(event))
+                for (_, user), event in members.items()
+                if user != self.service and event.membership in ("join", "invite", "knock")
+            ]
+            await self._execute(space_id, actions)
+            await self._rooms.delete_room(row.room_id)
+        if row.room_id is not None:
+            self.channel_spaces.pop(row.room_id, None)
+        await self._store.mark_channel(row.channel_id, deleted_ts=self._clock_ms())
+
+    # -- 3. settings ----------------------------------------------------------
+
+    async def _apply_settings(
+        self,
+        space_id: str,
+        desired: Desired,
+        rows: list[ChannelRow],
+        space_state: Mapping[tuple[str, str], StateEvent],
+        cause: StateEvent | None,
+    ) -> None:
+        now = self._clock_ms()
+        server = self._rooms.server_name
+        cause_id = cause.event_id if cause is not None else None
+        listed = {r.key: r.room_id for r in rows if r.listed and r.room_id is not None}
+        removed = [r.room_id for r in rows if not r.listed and r.room_id is not None]
+        await self._apply_target(
+            space_id, plan.space_target(desired, listed, removed, server), space_state, cause_id
+        )
+        specs = desired.channels.by_key()
+
+        async def one(key: str) -> None:
+            room_id = listed[key]
+            current = await self._rooms.state(room_id, _CHANNEL_FILTER)
+            target = plan.channel_target(desired, space_id, specs[key], server, now)
+            await self._apply_target(room_id, target, current, cause_id)
+
+        await concurrently_execute(one, sorted(k for k in listed if k in specs), ROOM_CONCURRENCY)
+
+    async def _apply_target(
+        self,
+        room_id: str,
+        target: Mapping[tuple[str, str], Mapping[str, Any]],
+        current: Mapping[tuple[str, str], StateEvent],
+        cause_id: str | None,
+    ) -> None:
+        for key, content in target.items():
+            event = current.get(key)
+            seen = plain(event.content) if event is not None else None
+            if plan.differs(key, seen, content):
+                if key[0] == plan.PL and cause_id is not None:
+                    content = {**content, ev.CAUSE_FIELD: ev.cause(cause_id)}
+                await self._send_state(room_id, key[0], key[1], content)
+
+    async def _send_state(
+        self, room_id: str, event_type: str, state_key: str, content: Mapping[str, Any]
+    ) -> None:
+        try:
+            await self._rooms.send_state(self.service, room_id, event_type, state_key, content)
+        except ActionFailed as e:
+            # The next pass tries again; nothing here depends on it having worked.
+            logger.warning("could not send %s: %s", event_type, e)
+
+    # -- 4. membership --------------------------------------------------------
+
+    async def _welcome_owner(self, space_id: str, desired: Desired) -> None:
+        """A new community: the owner joins the space before its channels exist."""
+        owner = desired.owner
+        found = await self._rooms.state(space_id, [(plan.MEMBER, owner)])
+        event = found.get((plan.MEMBER, owner))
+        membership = event.membership if event else None
+        if membership == "join":
+            return
+        if membership != "invite" and desired.settings.join_mode != "open":
+            await self._rooms.set_membership(self.service, owner, space_id, "invite", {})
+        await self._rooms.set_membership(owner, owner, space_id, "join", {})
+
+    async def _sync_members(
+        self,
+        space_id: str,
+        desired: Desired,
+        channels: list[plan.ChannelRoom],
+        users: set[str] | None,
+        state: _Community,
+        *,
+        partial: bool = False,
+    ) -> None:
+        """Bring the given users (None: everyone) in the given channels in line.
+
+        ``partial``: only some channels are looked at, so the waiting list keeps the
+        other channels of each member.
+        """
+        if not channels:
+            return
+        if users is None:
+            space_members = await self._rooms.state(space_id, [(plan.MEMBER, None)])
+        else:
+            wanted = sorted(users)
+            space_members = await self._rooms.state(space_id, [(plan.MEMBER, u) for u in wanted])
+        in_space = {user: event for (_, user), event in space_members.items()}
+        actions: list[_Action] = []
+        waiting: dict[str, tuple[int, set[str]]] = {}
+        looked_at: set[str] = set(in_space) if users is None else set(users)
+        for room in channels:
+            if users is None:
+                channel_members = await self._rooms.state(room.room_id, [(plan.MEMBER, None)])
+            else:
+                channel_members = await self._rooms.state(
+                    room.room_id, [(plan.MEMBER, u) for u in sorted(users)]
+                )
+            in_channel = {user: event for (_, user), event in channel_members.items()}
+            people = set(in_space) | set(in_channel) if users is None else set(users)
+            if users is None:
+                looked_at |= set(in_channel)
+            for user in sorted(people):
+                if user == self.service:
+                    continue
+                space_event = in_space.get(user)
+                channel_event = in_channel.get(user)
+                decision = plan.channel_membership(
+                    user,
+                    _member(space_event),
+                    _member(channel_event),
+                    room,
+                    encrypted=desired.encrypted,
+                    local=self._rooms.is_mine(user),
+                )
+                if decision.pending and space_event is not None:
+                    since = space_event.origin_server_ts
+                    waiting.setdefault(user, (since, set()))[1].add(room.key)
+                elif decision.op is not None and decision.cause is not None:
+                    source = channel_event if decision.op is plan.Op.KICK else space_event
+                    actions.append(
+                        _Action(room.room_id, user, decision.op, decision.cause, _profile(source))
+                    )
+        self._update_pending(state, waiting, looked_at, {r.key for r in channels}, partial)
+        await self._execute(space_id, actions)
+
+    def _update_pending(
+        self,
+        state: _Community,
+        waiting: dict[str, tuple[int, set[str]]],
+        looked_at: set[str],
+        keys: set[str],
+        partial: bool,
+    ) -> None:
+        for user in looked_at:
+            before = state.pending.get(user)
+            now_waiting = waiting.get(user)
+            if partial and before is not None:
+                kept = before[1] - keys
+                if now_waiting is not None:
+                    kept |= now_waiting[1]
+                if kept:
+                    state.pending[user] = (before[0], kept)
+                else:
+                    state.pending.pop(user, None)
+            elif now_waiting is not None:
+                state.pending[user] = now_waiting
+            else:
+                state.pending.pop(user, None)
+
+    async def _execute(self, space_id: str, actions: list[_Action]) -> None:
+        """Carry out membership actions, one room after another within a room."""
+        if not actions:
+            return
+        now = self._clock_ms()
+        by_room: dict[str, list[_Action]] = {}
+        for action in actions:
+            backoff = self._backoff.get((action.room_id, action.user_id))
+            if backoff is not None and backoff[1] > now:
+                continue
+            by_room.setdefault(action.room_id, []).append(action)
+        retry_users: set[str] = set()
+        retry_ms = [RETRY_MAX_MS]
+
+        async def room_actions(room_id: str) -> None:
+            for action in by_room[room_id]:
+                if not await self._act(action):
+                    retry_users.add(action.user_id)
+                    attempts, _ = self._backoff.get((action.room_id, action.user_id), (0, 0))
+                    delay = min(RETRY_MIN_MS * 2**attempts, RETRY_MAX_MS)
+                    self._backoff[(action.room_id, action.user_id)] = (
+                        attempts + 1,
+                        self._clock_ms() + delay,
+                    )
+                    retry_ms[0] = min(retry_ms[0], delay)
+                else:
+                    self._backoff.pop((action.room_id, action.user_id), None)
+
+        await concurrently_execute(room_actions, sorted(by_room), ROOM_CONCURRENCY)
+        if retry_users:
+            self._retry(space_id, Scope(members=retry_users), retry_ms[0])
+
+    async def _act(self, action: _Action) -> bool:
+        content: dict[str, Any] = {
+            "displayname": action.profile.get("displayname"),
+            "avatar_url": action.profile.get("avatar_url"),
+            ev.CAUSE_FIELD: ev.cause(action.cause),
+        }
+        if action.op is plan.Op.JOIN:
+            sender, membership = action.user_id, "join"
+        else:
+            sender, membership = self.service, str(action.op)
+        for _ in range(RATE_LIMIT_RETRIES):
+            try:
+                await self._rooms.set_membership(
+                    sender, action.user_id, action.room_id, membership, content
+                )
+                return True
+            except ActionFailed as e:
+                if e.retry_after_ms is None:
+                    logger.warning("membership action %s failed: %s", membership, e)
+                    return False
+                await self._sleep(max(e.retry_after_ms, 100) / 1000)
+        return False
+
+    # -- 5. status ------------------------------------------------------------
+
+    async def _write_status(
+        self,
+        space_id: str,
+        desired: Desired,
+        listed: list[plan.ChannelRoom],
+        space_state: Mapping[tuple[str, str], StateEvent],
+        state: _Community,
+    ) -> None:
+        processed = _latest_desired(space_state)
+        if processed is None:
+            return
+        order = {spec.key: spec.order for spec in desired.channels.channels}
+        pending = sorted(state.pending.items(), key=lambda item: (item[1][0], item[0]))
+        rejected = await self._store.rejected(space_id, STATUS_REJECTED)
+        status = ev.Status(
+            processed_event_id=processed.event_id,
+            channels={room.key: room.room_id for room in listed},
+            rejected=tuple(
+                ev.Rejected(r.event_id, r.event_type, r.reason, r.state_key) for r in rejected
+            ),
+            pending=tuple(
+                ev.Pending(user, since, tuple(sorted(keys, key=lambda k: (order.get(k, 0), k))))
+                for user, (since, keys) in pending[:STATUS_PENDING]
+            ),
+            pending_total=len(pending),
+        )
+        content = status.content()
+        current = space_state.get((ev.STATUS, ""))
+        if current is None or plain(current.content) != content:
+            await self._send_state(space_id, ev.STATUS, "", content)
+
+    def _schedule_mute_expiry(self, space_id: str, desired: Desired, now: int) -> None:
+        ends = [until for until in desired.active_mutes(now).values()]
+        if ends:
+            delay = max(min(ends) - now + 1, 1)
+            self._later(
+                f"community_mutes_{space_id}",
+                delay,
+                lambda: self._expire_mutes(space_id),
+            )
+
+    async def _expire_mutes(self, space_id: str) -> None:
+        self.schedule(space_id, Scope(settings=True), delay_ms=0)
+
+    # -- dissolution ----------------------------------------------------------
+
+    async def _dissolve(
+        self,
+        space_id: str,
+        row: SpaceRow,
+        desired: Desired,
+        space_state: Mapping[tuple[str, str], StateEvent],
+    ) -> None:
+        """Tell the directory, remove every member from every room, delete the rooms."""
+        now = self._clock_ms()
+        if row.state != DISSOLVING:
+            await self._store.update_space(space_id, now, state=DISSOLVING)
+            if self._on_dissolved is not None:
+                await self._on_dissolved(space_id)
+        marker = space_state.get((ev.DISSOLVED, ""))
+        cause = marker.event_id if marker else ""
+        for channel_row in await self._store.channels(space_id):
+            if channel_row.deleted_ts is None:
+                if channel_row.removed_ts is None:
+                    await self._store.mark_channel(channel_row.channel_id, removed_ts=now)
+                await self._remove_channel(space_id, channel_row, cause)
+        members = await self._rooms.state(space_id, [(plan.MEMBER, None)])
+        actions = [
+            _Action(space_id, user, plan.Op.KICK, cause or event.event_id, _profile(event))
+            for (_, user), event in members.items()
+            if user != self.service and event.membership in ("join", "invite", "knock")
+        ]
+        await self._execute(space_id, actions)
+        left = await self._rooms.state(space_id, [(plan.MEMBER, None)])
+        if any(
+            user != self.service and e.membership in ("join", "invite", "knock")
+            for (_, user), e in left.items()
+        ):
+            return  # some kicks failed; the retry pass comes back here
+        await self._rooms.delete_room(space_id)
+        await self._store.update_space(space_id, self._clock_ms(), state=DISSOLVED)
+        self.spaces.discard(space_id)
+        logger.info("dissolved a community")
+
+
+def _latest_desired(space_state: Mapping[tuple[str, str], StateEvent]) -> StateEvent | None:
+    return max(
+        (e for k, e in space_state.items() if k[0] in ev.DESIRED_TYPES),
+        key=lambda e: (e.depth, e.origin_server_ts, e.event_id),
+        default=None,
+    )
+
+
+def _member(event: StateEvent | None) -> plan.Member | None:
+    if event is None or event.membership is None:
+        return None
+    return plan.Member(
+        membership=event.membership,
+        sender=event.sender,
+        ts=event.origin_server_ts,
+        event_id=event.event_id,
+    )
+
+
+def _profile(event: StateEvent | None) -> dict[str, Any]:
+    if event is None:
+        return {}
+    return {
+        "displayname": event.content.get("displayname"),
+        "avatar_url": event.content.get("avatar_url"),
+    }

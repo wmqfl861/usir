@@ -32,11 +32,23 @@ pipelines:
     - web/shared/error_codes.ts
     - .github/workflows/contracts.yml
   server:
-    - server/
+    # Everything under server/ except the directory, which has its own pipeline.
+    # A new directory under server/ needs a line here or a pipeline of its own.
+    - server/*
+    - server/synapse-modules/
+    - server/deploy/
     - tools/dev/
     # The integration test asserts these responses on the pinned Synapse.
     - contracts/testvectors/errors/
     - .github/workflows/server.yml
+  directory:
+    - server/directory/
+    # Compiled into the directory with #[path].
+    - core/usir-types/src/constants.rs
+    - core/usir-types/src/error_codes.rs
+    # Read by its canonical JSON tests.
+    - contracts/testvectors/signing/
+    - .github/workflows/directory.yml
   core:
     - core/
     - .github/workflows/core.yml

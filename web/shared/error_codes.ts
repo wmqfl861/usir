@@ -55,7 +55,7 @@ export const USIR_COMMUNITY_DISSOLVED = "USIR_COMMUNITY_DISSOLVED";
 export const USIR_COMMUNITY_INVALID_MUTE_TARGET = "USIR_COMMUNITY_INVALID_MUTE_TARGET";
 /** community (owner wp2), HTTP 403, returned by a Synapse callback */
 export const USIR_COMMUNITY_INVALID_STATE = "USIR_COMMUNITY_INVALID_STATE";
-/** community (owner wp2), HTTP 403 */
+/** community (owner wp2), HTTP 403, returned by a Synapse callback */
 export const USIR_COMMUNITY_LIMIT_EXCEEDED = "USIR_COMMUNITY_LIMIT_EXCEEDED";
 /** community (owner wp2), HTTP 404 */
 export const USIR_COMMUNITY_NOT_FOUND = "USIR_COMMUNITY_NOT_FOUND";
@@ -144,7 +144,7 @@ export const ERROR_CODES: Readonly<Record<string, { http: number; retry: boolean
   USIR_COMMUNITY_DISSOLVED: { http: 410, retry: false, viaCallback: false },
   USIR_COMMUNITY_INVALID_MUTE_TARGET: { http: 403, retry: false, viaCallback: true },
   USIR_COMMUNITY_INVALID_STATE: { http: 403, retry: false, viaCallback: true },
-  USIR_COMMUNITY_LIMIT_EXCEEDED: { http: 403, retry: false, viaCallback: false },
+  USIR_COMMUNITY_LIMIT_EXCEEDED: { http: 403, retry: false, viaCallback: true },
   USIR_COMMUNITY_NOT_FOUND: { http: 404, retry: false, viaCallback: false },
   USIR_COMMUNITY_REMOTE_UNREACHABLE: { http: 502, retry: true, viaCallback: false },
   USIR_COMMUNITY_UNSUPPORTED_CHANGE: { http: 403, retry: false, viaCallback: true },
