@@ -30,7 +30,15 @@ def test_the_directory_has_its_own_pipeline() -> None:
     assert select(config, ["contracts/testvectors/signing/canonical-json.json"]) == [
         "contracts",
         "directory",
+        "core",
     ]
+
+
+def test_the_core_library_runs_when_its_test_vectors_change() -> None:
+    config = load_config()
+    assert select(config, ["contracts/testvectors/identity/derive.json"]) == ["contracts", "core"]
+    assert select(config, ["contracts/formats/bip39/english.txt"]) == ["contracts", "core"]
+    assert select(config, ["contracts/formats/identity.md"]) == ["contracts"]
 
 
 def test_the_trace_table_is_checked_by_the_tools_pipeline() -> None:
