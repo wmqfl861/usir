@@ -18,6 +18,8 @@ never keeps users' IP addresses. So far:
   governance log of who changed what.
 - ``accounts``: suspending, restoring and deactivating this server's accounts through
   the admin API; a ban is a suspension and, after the appeal period, a deactivation.
+- ``communities``: closing a community created on this server through the admin API,
+  carried out by WP2's reconciler (``hooks.close_community``).
 - ``usage``: the usage check installed into ``ctx.usage``: suspended accounts refused,
   private chat requests and "叫对方上线" counted, the low tier of new key-identity
   accounts.
@@ -41,6 +43,7 @@ from usir_synapse.governance.accounts import Accounts, AccountsAdmin, Sanctions
 from usir_synapse.governance.accounts import define_tunables as define_account_tunables
 from usir_synapse.governance.actions import ActionLog
 from usir_synapse.governance.admin import BlockedServersAdmin
+from usir_synapse.governance.communities import CommunitiesAdmin
 from usir_synapse.governance.guard import ServerGuard
 from usir_synapse.governance.servers import (
     INTEROPERATE_WITH_ALL,
@@ -133,6 +136,7 @@ class Governance:
             ctx.service.user_id,
         )
         self.accounts_admin = AccountsAdmin(self.accounts)
+        self.communities_admin = CommunitiesAdmin(ctx.api, ctx.rooms, ctx.hooks, self.log)
         self.sweep = Sweep(
             ctx.admin,
             self._leave,
@@ -170,6 +174,7 @@ class Governance:
         self.guard.register()
         self.blocked_admin.register(self.ctx.router)
         self.accounts_admin.register(self.ctx.router)
+        self.communities_admin.register(self.ctx.router)
         self.ctx.usage.install(self.usage, owner=OWNER)
 
     async def start(self) -> None:

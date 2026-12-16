@@ -258,7 +258,9 @@ paths:
         Fires the close_community hook of the shared part: WP2's reconciler marks the
         community dissolved, has the directory delist it, stops rebuilding it, removes
         the members and deletes the rooms. Irreversible. A community created on another
-        server cannot be closed here (USIR_GOVERNANCE_NOT_LOCAL): block it instead.
+        server cannot be closed here (USIR_GOVERNANCE_NOT_LOCAL): block it instead. A
+        room that is not a community's space, such as a channel, and a community closed
+        already answer USIR_COMMUNITY_NOT_FOUND.
       parameters:
         - $ref: '#/components/parameters/SpaceId'
       requestBody: {$ref: '#/components/requestBodies/Note'}
