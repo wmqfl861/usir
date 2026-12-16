@@ -216,6 +216,8 @@ def test_a_failing_subpackage_start_fails_the_start(monkeypatch: pytest.MonkeyPa
     async def start(ctx: ModuleContext) -> None:
         raise RuntimeError("boom")
 
+    # A shell, whatever media's own setup returns: its module-level start is the one.
+    monkeypatch.setattr(media, "setup", lambda ctx, config: None)
     monkeypatch.setattr(media, "start", start, raising=False)
     module = load(FakeModuleApi(), {"subpackages": ["media"]})
     assert resolve(module.started) is False

@@ -135,6 +135,25 @@ def test_classify_asks_every_classifier(caplog: pytest.LogCaptureFixture) -> Non
         kinds.register("dm", answer({}))
 
 
+def test_remote_classifiers_answer_only_when_asked(caplog: pytest.LogCaptureFixture) -> None:
+    kinds = RoomKinds()
+    ours = RoomClass(RoomKind.SPACE, space_id="!s")
+    theirs = RoomClass(RoomKind.SPACE, space_id="!r")
+    channel = RoomClass(RoomKind.ANNOUNCEMENT, space_id="!r", channel_key="announcements")
+    kinds.register("community", answer({"!s": ours, "!both": ours}))
+    kinds.register("community", answer({"!r": theirs, "!both": theirs}), remote=True)
+    kinds.register("other", answer({"!a": channel, "!r": channel}), remote=True)
+    assert resolve(kinds.classify("!s")) == resolve(kinds.classify("!s", remote=True)) == ours
+    assert resolve(kinds.classify("!a")) == NOT_OURS  # only this server's rooms by default
+    assert resolve(kinds.classify("!a", remote=True)) == channel
+    assert resolve(kinds.classify("!both", remote=True)) == ours  # this server's answer first
+    assert resolve(kinds.classify("!x", remote=True)) == NOT_OURS
+    assert resolve(kinds.classify("!r", remote=True)) == NOT_OURS  # disagreement
+    assert "disagree" in caplog.text
+    with pytest.raises(RuntimeError, match="remote room classifier twice"):
+        kinds.register("community", answer({}), remote=True)
+
+
 # -- hooks -------------------------------------------------------------------------------
 
 

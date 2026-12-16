@@ -5,6 +5,13 @@ The answer never comes from markers a room writes about itself (``org.usir.dm``,
 ``org.usir.channel``): ``dm`` decides from the DM template, ``community`` from the
 creator (the service account) and the reconciler's record of the space. Each registers
 its classifier here during set-up; ``retention``, ``media`` and ``governance`` ask.
+
+``classify`` answers for this server's own communities only: closing a community and
+listing it rely on that. This server also holds copies of other servers' community
+rooms that its members joined. A classifier registered with ``remote=True`` answers for
+those, and only ``classify(room_id, remote=True)`` asks it, after the others found
+nothing: ``retention`` and ``media`` treat a copy by its kind (an announcement is not
+purged by time, a file posted in a chat channel expires with the channel's messages).
 """
 
 from __future__ import annotations
@@ -57,20 +64,34 @@ Classifier = Callable[[str], Awaitable[RoomClass | None]]
 class RoomKinds:
     def __init__(self) -> None:
         self._classifiers: dict[str, Classifier] = {}
+        #: Classifiers of this server's copies of other servers' rooms.
+        self._remote: dict[str, Classifier] = {}
 
-    def register(self, owner: str, classifier: Classifier) -> None:
-        if owner in self._classifiers:
-            raise RuntimeError(f"{owner} registered a room classifier twice")
-        self._classifiers[owner] = classifier
+    def register(self, owner: str, classifier: Classifier, *, remote: bool = False) -> None:
+        """``remote``: the classifier answers for copies of other servers' rooms."""
+        classifiers = self._remote if remote else self._classifiers
+        if owner in classifiers:
+            which = "remote room classifier" if remote else "room classifier"
+            raise RuntimeError(f"{owner} registered a {which} twice")
+        classifiers[owner] = classifier
 
-    async def classify(self, room_id: str) -> RoomClass:
-        """Ask every classifier. Two different answers for one room are a bug: neither wins."""
+    async def classify(self, room_id: str, *, remote: bool = False) -> RoomClass:
+        """Ask every classifier. Two different answers for one room are a bug: neither wins.
+
+        With ``remote``, a room that none of them knows goes to the classifiers of other
+        servers' rooms, by the same rule."""
+        answer = await self._ask(self._classifiers, room_id)
+        if answer is None and remote:
+            answer = await self._ask(self._remote, room_id)
+        return answer if answer is not None else NOT_OURS
+
+    async def _ask(self, classifiers: dict[str, Classifier], room_id: str) -> RoomClass | None:
         answers = {}
-        for owner, classifier in self._classifiers.items():
+        for owner, classifier in classifiers.items():
             answer = await classifier(room_id)
             if answer is not None:
                 answers[owner] = answer
         if len(set(answers.values())) > 1:
             logger.error("room classifiers disagree about %s: %s", room_id, sorted(answers))
             return NOT_OURS
-        return next(iter(answers.values()), NOT_OURS)
+        return next(iter(answers.values()), None)
