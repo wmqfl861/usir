@@ -4,6 +4,7 @@
 
 | 日期 | 约定 | 改动 | 影响的使用方 | PR |
 | --- | --- | --- | --- | --- |
+| 2026-12-16 | C3 `server_info` 的社群部分 | `http/client-community.yaml`，版本不变：`x-usir-server-info.retention` 加可选的 `dm_days`，这台服务器保留私聊消息的天数（可调数值 `retention.dm_days`，默认 3），私聊里的文件随消息到期；写明每台服务器在自己的范围内保留社群的消息，另一台服务器上的成员可能更早看不到 | wp3、wp6 | #PR |
 | 2026-12-16 | C3 后台会话 | `http/admin-auth.yaml`：`POST /_usir/admin/v1/session` 的说明改成如实的，只改文字：被拒的尝试按客户端地址限速，但标准的入口代理只在 `/_usir/client/v1/auth/` 和 `/_usir/public/` 下带客户端地址，所以在它后面所有被拒的尝试共用一个限额；正确的链接从不受限，限速挡不住部署者 | wp10 | #108 |
 | 2026-12-16 | C3 账号的封停、关闭社群 | `http/admin-governance.yaml`：只改说明，版本不变。`listSanctionedAccounts` 写明按进入这个状态的时间从新到旧排列，用 Synapse 自己的管理接口暂停的账号在本接口第一次查到时接管、申诉期从那时起算，本人注销的账号不列出，一页可能比别的页少；`suspendAccount` 写明申诉期在暂停时定下，之后改 `governance.appeal_period_days` 只影响新的暂停，服务账号不能暂停（`M_INVALID_PARAM`），已停用的账号答 404；`unsuspendAccount` 已停用的账号答 404；`deactivateAccountByOperator` 写明模块保留账号的登录方式，它的地址不能再注册，重复停用答回账号，别的方式停用的（比如本人注销）答 404；`closeCommunity` 写明频道这类不是空间的房间和已经关闭的社群答 `USIR_COMMUNITY_NOT_FOUND` | wp2 | #104 |
 | 2026-12-16 | C3 屏蔽服务器 | `http/admin-governance.yaml`：`GET /_usir/admin/v1/blocked_servers` 的说明按 ADR 0004 的实测改正，只改文字：被屏蔽服务器的用户发的事件不论经哪台服务器来都不显示（Synapse 软失败），它的用户的加入、邀请和敲门不生效，离开、封禁、房间名称和权限这类状态事件照常通过；本服务器的用户不能加入它建的房间（社群和私聊），也不能邀请它的用户；它发来的邀请被拒绝（`USIR_GOVERNANCE_SERVER_BLOCKED`），不是丢弃；新加条目后马上、之后每天一遍，本服务器的用户退出它建的房间和与它的用户的私聊，本服务器建的社群保留成员；挡不住的改为：本服务器的用户在它的用户仍在的房间里发的消息、下载它的文件、发往它的资料和密钥查询、它的用户在有权限的房间里改名称和权限或移除成员、有第三台服务器的房间里成员可能不一致；不互通的服务器同样对待，但不让谁退出 | wp2 | #89 |
