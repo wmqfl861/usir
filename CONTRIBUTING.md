@@ -56,10 +56,12 @@ U社首版由多条开发线程并行开发，每条线程负责一个工作包�
 - 提交说明用约定式提交的格式，范围写工作包编号，说明用中文。
 - 新逻辑带单元测试，跨模块的行为带契约测试或端到端测试。验收标准里的每一条都要有自动化测试，确实只能人工验证的，在进度页里留下验证记录。
 - 不允许用跳过或删除测试的办法让 CI 通过。
-- 生成的代码不手改。Dart 绑定、OpenAPI 客户端、Protobuf 类型和全局常量都由 `tools/` 里的脚本生成，CI 检查生成结果与提交的一致。改了接口签名的 PR 要一并提交重新生成的绑定，并保证 Mock 仍然能编译。
+- 生成的代码不手改。Dart 绑定、OpenAPI 客户端、Protobuf 类型和全局常量都由 `tools/` 里的脚本生成，统一的入口是 `tools/gen.sh`，CI 检查生成结果与提交的一致。新加生成器的工作包把它也接进 `tools/gen.sh`。改了接口签名的 PR 要一并提交重新生成的绑定，并保证 Mock 仍然能编译。
 - `Cargo.lock` 和 `pubspec.lock` 冲突时不手工合并，在最新的主干上重新生成。依赖的版本集中写在工作区的根文件里。
 
 ## CI
+
+提 PR 之前先跑 `tools/check.sh`：它按改动挑出 CI 会跑的流水线，在本机跑这些流水线的检查。
 
 `.github/workflows/ci.yml` 是 PR 和主干的入口。`plan` 按 [tools/ci/pipelines.yaml](tools/ci/pipelines.yaml) 决定本次要跑哪几条流水线，`policy` 检查 PR 标题、文件归属和 SPDX 许可标识，各流水线是同目录下的可复用工作流，`summary` 等它们全部结束后给出唯一的结论。没有被触发的流水线算通过，所以 PR 不会停在等待状态。同一个 PR 有新的提交时，还在跑的旧任务自动取消。
 
@@ -68,11 +70,11 @@ U社首版由多条开发线程并行开发，每条线程负责一个工作包�
 | contracts | 改动 `contracts/`、生成的常量和错误码文件，或相关的脚本 | `tools/ci/contracts.py validate` 的全部检查；生成的常量和错误码与来源一致，四种语言的生成结果能编译；PR 改了约定就要在 `CHANGELOG` 里加一行 |
 | contracts-notify | 合并到主干且改动了 `contracts/` | 按 `OWNERS.yaml` 给每个使用方建一条 issue |
 | server | 改动 `server/`（目录服务除外）或 `tools/dev/` | Synapse 模块的 ruff 和 pytest；拉起开发环境跑冒烟测试 |
-| directory | 改动 `server/directory/`，或它编进去的常量和错误码、它读的签名测试向量 | 目录服务的 rustfmt、clippy 和连 PostgreSQL 的 cargo test |
+| directory | 改动 `server/directory/`，或它编进去的常量和错误码、它读的签名测试向量 | 目录服务的 rustfmt、clippy 和连 PostgreSQL 的 cargo test；按 `server/directory/deny.toml` 跑 cargo-deny |
 | core | 改动 `core/` | 空壳，0B 第一步填内容 |
 | app | 改动 `app/` | 空壳，0B 第二步填内容 |
 | web | 改动 `web/` | 空壳，WP10 填内容 |
-| tools | 改动 `tools/`、`OWNERS.yaml` 或 `.github/` | CI 脚本和生成器的测试，actionlint |
+| tools | 改动 `tools/`、`OWNERS.yaml`、`.github/` 或需求追踪表 `docs/trace/` | CI 脚本和生成器的测试，需求追踪表的格式检查，actionlint |
 | mobile-build | 合并到主干且改动了 `core/` 或 `app/` | 空壳，0B 第二步填内容：两个平台的安装包和模拟器上的自检 |
 | e2e-nightly | 每晚 | 目前跑开发环境的冒烟测试。失败时自动建一条 issue，由集成值守分诊 |
 
@@ -97,7 +99,7 @@ U社首版由多条开发线程并行开发，每条线程负责一个工作包�
 - 第一阶段的验证原型可以放在 `core/spikes/wp<编号>/` 下直接调用 SDK，G1 时删除或并入正式模块。
 - 自研协议在实现的同时写公开文档，放在 `docs/protocol/`，文件名以 `wp<编号>-` 开头。
 - WP1、WP4、WP5 在第一阶段各写一份威胁模型，放在 `docs/threat-models/`，文件名以 `wp<编号>-` 开头。
-- `docs/trace/` 的需求追踪表把需求文档的每一条对应到工作包和测试。各工作包在第一阶段填自己的行，G1 和 G3 各核对一次。
+- `docs/trace/` 的需求追踪表把需求文档的每一条对应到工作包和测试。各工作包在第一阶段填自己牵头的行的测试一栏，G1 和 G3 各核对一次。格式、范围的取值和检查脚本 `tools/ci/trace_table.py` 的用法见 [docs/trace/README.md](docs/trace/README.md)。
 
 ## 安全、隐私和凭据
 

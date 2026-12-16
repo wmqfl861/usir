@@ -3,7 +3,7 @@
 openapi: 3.1.0
 info:
   title: U社 client API - reports and directory
-  version: 0.1.0
+  version: 0.3.0
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -11,7 +11,10 @@ info:
   x-usir-status: draft
   description: >
     The app never talks to the directory directly: the module forwards these requests
-    without the user's account or address.
+    without the user's account or address. Reports of a single member or message inside
+    a community go to the community's owner and admins as org.usir.report events (WP6),
+    not through this API; this API takes reports of a community itself and of harassment
+    in a DM, which go to server operators.
 servers:
   - url: /
 security:
@@ -22,11 +25,18 @@ paths:
       operationId: submitReport
       summary: Submit a report with evidence
       description: >
-        forward (default true): when the target is a community created on another server,
-        the module forwards the report to that server; for harassment in a DM it forwards
-        to the server of the other account. The receiving server sees which server the
-        report came from but not the reporter's account. Listed communities are also
-        reported to the directory, regardless of forward.
+        Recipients, which the app shows before the report is sent: this server always.
+        For a community created on another server, also that server unless forward is
+        false. For a DM with an account on another server, also that account's server
+        unless forward is false. For a listed community, also the directory, whatever
+        forward says. Recipients other than this server get the report through the
+        hand-over of public-governance.yaml: never the reporter's account ID, though they
+        see which server it came from, and for a DM they can tell who reported. The module
+        checks the evidence before it answers: Megolm session keys are used to decrypt and
+        check the cited events on this server, then kept only until the hand-over is
+        picked up (at most 1 hour) and deleted. A check that fails is not an error: the
+        report is kept with the evidence marked failed. Each account may send a limited
+        number of reports per day (M_LIMIT_EXCEEDED).
       requestBody:
         required: true
         content:
@@ -36,20 +46,17 @@ paths:
               required: [v, target, reason]
               properties:
                 v: {$ref: 'common.yaml#/components/schemas/V'}
-                target:
-                  type: object
-                  minProperties: 1
-                  properties:
-                    community: {$ref: 'common.yaml#/components/schemas/CommunityRef'}
-                    room_id: {$ref: 'common.yaml#/components/schemas/RoomId'}
-                    event_id: {$ref: 'common.yaml#/components/schemas/EventId'}
-                    user_id: {$ref: 'common.yaml#/components/schemas/UserId'}
-                reason: {type: string, pattern: '^[a-z][a-z0-9_]{0,31}$'}
-                comment: {type: string, maxLength: 1000}
+                target: {$ref: '#/components/schemas/ReportTarget'}
+                reason: {$ref: '#/components/schemas/ReportReason'}
+                comment:
+                  type: string
+                  maxLength: 1000
+                  description: Free text; it is handed over as written, so the app advises against personal details.
                 evidence:
                   type: array
-                  description: Evidence the reporter chose to attach, encrypted for the operator. Format defined by WP10.
-                  items: {type: object, additionalProperties: true}
+                  description: At most 20 events and direct messages in total.
+                  maxItems: 20
+                  items: {$ref: '#/components/schemas/EvidenceSubmission'}
                 forward: {type: boolean, default: true}
       responses:
         '200':
@@ -58,45 +65,161 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [v, report_id]
+                required: [v, report_id, recipients, evidence]
                 properties:
                   v: {$ref: 'common.yaml#/components/schemas/V'}
-                  report_id: {type: string}
+                  report_id: {$ref: 'public-governance.yaml#/components/schemas/ReportId'}
+                  recipients:
+                    type: array
+                    items:
+                      type: object
+                      required: [kind]
+                      properties:
+                        kind: {enum: [this_server, community_server, peer_server, directory]}
+                        server_name: {$ref: 'common.yaml#/components/schemas/ServerName'}
+                  evidence:
+                    type: array
+                    description: The check result of each evidence entry, in request order, one per cited event or message.
+                    items:
+                      type: object
+                      required: [status]
+                      properties:
+                        event_id: {$ref: 'common.yaml#/components/schemas/EventId'}
+                        status: {enum: [verified, failed, not_found, unverified]}
         '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
-      x-usir-errors: [USIR_GOVERNANCE_TARGET_INVALID]
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+        '429': {$ref: 'common.yaml#/components/responses/TooManyRequests'}
+      x-usir-errors: [USIR_GOVERNANCE_TARGET_INVALID, USIR_GOVERNANCE_EVIDENCE_INVALID]
   /_usir/client/v1/directory/categories:
     get:
       operationId: getDirectoryCategories
       summary: Interest categories, forwarded from the directory and cached
+      description: The module refreshes its copy every hour and serves the last copy while the directory is unreachable; 503 only before it ever got one.
       responses:
         '200':
           description: Categories.
           content:
             application/json:
               schema: {$ref: 'directory.yaml#/components/schemas/Categories'}
-        '503': {$ref: 'common.yaml#/components/responses/Unavailable'}
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+        '503': {$ref: 'common.yaml#/components/responses/Unavailable'}
       x-usir-errors: [USIR_DIRECTORY_UNAVAILABLE]
   /_usir/client/v1/directory/search:
-    get:
+    post:
       operationId: searchDirectory
       summary: Search listed communities, forwarded to the directory
-      description: The module removes communities on servers this server blocks or cannot federate with.
-      parameters:
-        - {name: q, in: query, required: false, schema: {type: string, maxLength: 100}}
-        - {name: category, in: query, required: false, schema: {type: string}}
-        - {name: tag, in: query, required: false, schema: {type: string}}
-        - {name: lang, in: query, required: false, schema: {$ref: 'common.yaml#/components/schemas/Lang'}}
-        - $ref: 'common.yaml#/components/parameters/Cursor'
+      description: >
+        A POST, so that search text never appears in a URL, which Synapse logs together
+        with the account. The module forwards only the fields of SearchQuery, from its own
+        address and without the account, and removes communities on servers this server
+        blocks or does not interoperate with (see GET /_usir/public/v1/version), and
+        communities it blocks. A page can therefore hold fewer items than the directory's
+        page size, even none: keep paging while next_cursor is present. Matching is
+        described in directory.yaml. Each account may search a limited number of times
+        per minute (M_LIMIT_EXCEEDED).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: 'directory.yaml#/components/schemas/SearchQuery'}
       responses:
         '200':
           description: Community cards.
           content:
             application/json:
               schema: {$ref: 'directory.yaml#/components/schemas/SearchResult'}
-        '503': {$ref: 'common.yaml#/components/responses/Unavailable'}
+        '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+        '429': {$ref: 'common.yaml#/components/responses/TooManyRequests'}
+        '503': {$ref: 'common.yaml#/components/responses/Unavailable'}
       x-usir-errors: [USIR_DIRECTORY_UNAVAILABLE]
 components:
   securitySchemes:
     matrixAccessToken: {$ref: 'common.yaml#/components/securitySchemes/matrixAccessToken'}
+  schemas:
+    ReportTarget:
+      description: What is reported.
+      oneOf:
+        - type: object
+          description: A community itself.
+          required: [kind, community]
+          properties:
+            kind: {const: community}
+            community: {$ref: 'common.yaml#/components/schemas/CommunityRef'}
+        - type: object
+          description: Harassment in a DM. user_id is the other account; the reporter must be the second member of the room.
+          required: [kind, room_id, user_id]
+          properties:
+            kind: {const: dm}
+            room_id: {$ref: 'common.yaml#/components/schemas/RoomId'}
+            user_id: {$ref: 'common.yaml#/components/schemas/UserId'}
+    ReportReason:
+      type: string
+      description: >
+        spam, scam, harassment, hate, violence, sexual, minors (anything sexualising or
+        endangering minors), illegal, impersonation, other. New values may be added;
+        servers keep unknown values and show them as other.
+      pattern: '^[a-z][a-z0-9_]{0,31}$'
+      examples: [harassment]
+    EvidenceSubmission:
+      description: One evidence entry the reporter picked. Events sent by the reporter cannot be cited.
+      oneOf:
+        - {$ref: '#/components/schemas/MegolmEvidence'}
+        - {$ref: '#/components/schemas/RoomEvidence'}
+        - {$ref: '#/components/schemas/DirectEvidence'}
+    MegolmEvidence:
+      type: object
+      description: >
+        End-to-end encrypted events of one Megolm session in one room of the target (a
+        channel or the space of the community, or the DM room). session_key is that
+        session exported at the message index of the earliest cited event, so it opens the
+        cited events and later messages of the same session, never earlier ones: 165 bytes
+        in the Megolm session export format (version byte 1, the index as a 4-byte big
+        endian integer, the 128-byte ratchet, the session's 32-byte Ed25519 public key),
+        unpadded base64url. The app says before sending that the operator can read the
+        cited message and what its sender sent later in the same session. The server
+        checks for each event that it is an m.room.encrypted event with algorithm
+        m.megolm.v1.aes-sha2 in room_id, that the key's public key is its session_id, that
+        the Ed25519 signature and the MAC of its ciphertext are valid, and that the room_id
+        inside the plaintext is room_id.
+      required: [type, room_id, event_ids, session_key]
+      properties:
+        type: {const: megolm}
+        room_id: {$ref: 'common.yaml#/components/schemas/RoomId'}
+        event_ids:
+          type: array
+          minItems: 1
+          maxItems: 20
+          uniqueItems: true
+          items: {$ref: 'common.yaml#/components/schemas/EventId'}
+        session_key: {$ref: 'common.yaml#/components/schemas/B64url'}
+    RoomEvidence:
+      type: object
+      description: Events of an unencrypted room of the target (channels of open communities). The server reads its own copy.
+      required: [type, room_id, event_ids]
+      properties:
+        type: {const: room}
+        room_id: {$ref: 'common.yaml#/components/schemas/RoomId'}
+        event_ids:
+          type: array
+          minItems: 1
+          maxItems: 20
+          uniqueItems: true
+          items: {$ref: 'common.yaml#/components/schemas/EventId'}
+    DirectEvidence:
+      type: object
+      description: Messages of the DM that went over a direct connection. No server has them, so they stay unverified, a lead only.
+      required: [type, messages]
+      properties:
+        type: {const: direct}
+        messages:
+          type: array
+          minItems: 1
+          maxItems: 20
+          items:
+            type: object
+            required: [from, ts, body]
+            properties:
+              from: {enum: [reported, reporter]}
+              ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
+              body: {type: string, maxLength: 4000}

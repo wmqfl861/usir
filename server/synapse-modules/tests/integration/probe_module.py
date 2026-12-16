@@ -1,9 +1,11 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """A Synapse module that only the integration test loads: routes that exercise common.
 
-It adds one route per access kind, a rate-limited public route and a route that calls
-the local Synapse admin API as the service account, so that the test sees the router,
-the admin session checks and the admin API client working inside a real Synapse.
+It adds one route per access kind, a rate-limited public route, a route that calls
+the local Synapse admin API as the service account and one that has the service account
+invite more people at once than Synapse's rate limits allow anyone else, so that the
+test sees the router, the admin session checks, the admin API client and the service
+account's exemption working inside a real Synapse.
 
 ``CallbackProbe`` rejects the requests named in ``TRIGGERS`` the way the subpackages
 will, with ``callback_rejection`` and ``UsirError`` and the codes of
@@ -14,6 +16,7 @@ a USIR_ code (contracts/errors/README.md).
 from __future__ import annotations
 
 import json
+import secrets
 from pathlib import Path
 from typing import Any
 
@@ -22,7 +25,7 @@ from synapse.module_api.errors import Codes
 
 from usir_synapse.common.errors import UsirError, callback_rejection
 from usir_synapse.common.ratelimit import AddressRateLimiter, Limit
-from usir_synapse.common.router import Access, AdminSession, Call, Group, router_for
+from usir_synapse.common.router import Access, Call, Group, router_for
 from usir_synapse.common.service import (
     AdminApiError,
     ServiceAccount,
@@ -31,7 +34,6 @@ from usir_synapse.common.service import (
 )
 from usir_synapse.common.state import MemoryStateStore
 
-ADMIN_COOKIE_VALUE = "probe-session"
 CALLBACK_VECTORS = (
     Path(__file__).resolve().parents[4] / "contracts" / "testvectors" / "errors" / "callback.json"
 )
@@ -48,6 +50,8 @@ TRIGGERS = {
 STATE_SPAM_TYPE = "org.usir.probe.state"
 #: check_media_file_for_spam rejects uploads with exactly this content.
 REJECTED_UPLOAD = b"probe: rejected upload"
+#: More than the bursts of rc_invites (per room, per issuer) and rc_message: 10 each.
+SERVICE_INVITES = 12
 
 
 def load_callback_cases() -> dict[str, dict[str, Any]]:
@@ -118,13 +122,6 @@ class CallbackProbe:
         return NOT_SPAM
 
 
-class _Sessions:
-    async def verify(self, token: str) -> AdminSession | None:
-        if token == ADMIN_COOKIE_VALUE:
-            return AdminSession("probe", "probe-operator", 2**53 - 1)
-        return None
-
-
 class ProbeModule:
     def __init__(self, config: dict[str, Any], api: ModuleApi) -> None:
         self._api = api
@@ -132,11 +129,12 @@ class ProbeModule:
         clock = api.get_current_time_msec
         self._limiter = AddressRateLimiter(MemoryStateStore(), clock)
         service = ServiceAccount(api, config["service_localpart"], clock)
+        self._service = service
         self._admin = SynapseAdminClient(
             service, config["admin_api_base_url"], SynapseHttpSender(api)
         )
+        # Admin sessions are the real ones of usir_synapse.auth, loaded before the probe.
         router = router_for(api)
-        router.install_admin_sessions(_Sessions(), owner="probe")
         router.add(
             Group.CLIENT, "GET", "/probe/whoami", self._whoami, access=Access.USER, owner="probe"
         )
@@ -151,6 +149,14 @@ class ProbeModule:
             "GET",
             "/probe/admin_api",
             self._admin_api,
+            access=Access.USER,
+            owner="probe",
+        )
+        router.add(
+            Group.CLIENT,
+            "POST",
+            "/probe/service_invites",
+            self._service_invites,
             access=Access.USER,
             owner="probe",
         )
@@ -180,3 +186,15 @@ class ProbeModule:
         except AdminApiError as e:
             missing = e.code
         return 200, {"devices": devices, "destination": destination, "missing": missing}
+
+    async def _service_invites(self, call: Call) -> tuple[int, dict[str, Any]]:
+        service = self._service.user_id
+        room_id, _ = await self._api.create_room(
+            user_id=service, config={"preset": "private_chat"}, ratelimit=False
+        )
+        for _ in range(SERVICE_INVITES):
+            invitee = await self._api.register_user(f"probe-guest-{secrets.token_hex(4)}")
+            await self._api.update_room_membership(
+                sender=service, target=invitee, room_id=room_id, new_membership="invite"
+            )
+        return 200, {"invited": SERVICE_INVITES}

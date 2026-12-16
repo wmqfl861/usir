@@ -23,7 +23,7 @@ use tokio::task::JoinSet;
 
 use crate::clock::Clock;
 use crate::config::RecheckConfig;
-use crate::fetch::{ListingOutcome, ListingSource};
+use crate::fetch::{ListingOutcome, ListingSource, ServerCheck};
 use crate::store::{self, Claimed, FetchUpdate, Status, Store};
 use crate::text::KeywordFilter;
 
@@ -55,6 +55,9 @@ pub const REASON_NOT_LISTED: &str = "not_listed";
 /// Reason stored when a community is delisted or dropped because its server
 /// stayed unreachable.
 pub const REASON_UNREACHABLE: &str = "unreachable";
+/// Reason of the refusal when `GET /_usir/public/v1/version` does not show a
+/// U社 server that serves listings.
+pub const REASON_NOT_USIR_SERVER: &str = "not_usir_server";
 
 /// Decides what to write for one pull. Pure, so the state machine can be
 /// tested without a database or a network.
@@ -199,16 +202,30 @@ impl Worker {
         Ok(KeywordFilter::new(self.store.keywords().await?))
     }
 
+    /// Pulls a listing. Before the first successful pull of a community the
+    /// server must show that it runs the U社 module and serves listings.
+    async fn pull(&self, claimed: &Claimed) -> ListingOutcome {
+        if !claimed.ever_listed {
+            match self.source.check_server(&claimed.server_name).await {
+                ServerCheck::ServesListings => {}
+                ServerCheck::NotUsirServer => {
+                    return ListingOutcome::Invalid(REASON_NOT_USIR_SERVER);
+                }
+                ServerCheck::Unreachable(reason) => return ListingOutcome::Unreachable(reason),
+            }
+        }
+        self.source
+            .fetch_listing(&claimed.server_name, &claimed.space_id)
+            .await
+    }
+
     /// Pulls one claimed community and writes the result.
     async fn process(
         &self,
         claimed: Claimed,
         filter: &KeywordFilter,
     ) -> Result<Processed, sqlx::Error> {
-        let outcome = self
-            .source
-            .fetch_listing(&claimed.server_name, &claimed.space_id)
-            .await;
+        let outcome = self.pull(&claimed).await;
         let now = self.clock.now_ms();
         let detail = match &outcome {
             ListingOutcome::Invalid(r) => Some((*r).to_owned()),

@@ -31,6 +31,11 @@ def test_the_directory_has_its_own_pipeline() -> None:
     ]
 
 
+def test_the_trace_table_is_checked_by_the_tools_pipeline() -> None:
+    config = load_config()
+    assert select(config, ["docs/trace/04-accounts.md"]) == ["tools"]
+
+
 def test_orchestrator_changes_run_everything() -> None:
     config = load_config()
     assert select(config, [".github/workflows/ci.yml"]) == list(config.pipelines)

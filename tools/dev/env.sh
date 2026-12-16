@@ -6,11 +6,15 @@
 #
 #   tools/dev/env.sh up       start the environment and wait until it is healthy
 #   tools/dev/env.sh down     stop it, keeping accounts and rooms
-#   tools/dev/env.sh reset    stop it and delete all data, the CA and the TURN secret
+#   tools/dev/env.sh reset    stop it and delete all data, the CA, the TURN secret
+#                             and the keys of the U社 module
 #   tools/dev/env.sh ps       show the containers
 #   tools/dev/env.sh logs     follow the logs (optionally of one service)
 #   tools/dev/env.sh smoke    run the smoke test against the running environment
 #   tools/dev/env.sh ca       print the path of the ingress CA certificate
+#   tools/dev/env.sh admin [hs1|hs2] <command...>
+#                             the back end's command line on that server (hs1 if
+#                             not given), e.g. `admin link --name me` for a login link
 #
 # USIR_DEV_LIMITS=baseline tools/dev/env.sh up runs the rate limits of the
 # configuration baseline instead of the loose ones for tests.
@@ -103,6 +107,40 @@ ensure_turn_secret() {
   chmod 644 "$LOCAL_DIR/turn_secret"
 }
 
+# The keys of each homeserver's U社 module, 32 random bytes in base64 each, in
+# .local/<key>_hs<N>. Readable by their owner only; the Synapse container copies
+# them as root to where only Synapse can read them (compose.yaml).
+#   identity_key    email addresses, phone numbers and codes are kept only as
+#                   hashes keyed with it. Once accounts exist the module refuses
+#                   another key (/_usir answers 503), so it is made once and
+#                   deleted only by `reset`, together with the data.
+#   admin_link_key  signs the one-time login links of the back end (`admin link`).
+ensure_module_keys() {
+  mkdir -p "$LOCAL_DIR"
+  local hs key file
+  for hs in hs1 hs2; do
+    for key in identity_key admin_link_key; do
+      file="$LOCAL_DIR/${key}_$hs"
+      if [ ! -s "$file" ]; then
+        (umask 077 && python3 -c 'import base64, secrets; print(base64.b64encode(secrets.token_bytes(32)).decode())' >"$file")
+      fi
+      chmod 600 "$file"
+    done
+  done
+}
+
+# admin_cli <hs1|hs2> <command...>: usir_synapse.auth.admin_cli inside that Synapse
+# container, as Synapse's user (only it can read the admin link key), with the
+# config files that carry the server name, public_baseurl and the module config.
+admin_cli() {
+  local hs=$1
+  shift
+  # shellcheck disable=SC2016 # expanded by the container's shell
+  compose exec -T -u 991:991 "$hs" sh -c \
+    'exec python -m usir_synapse.auth.admin_cli -c /config/baseline.yaml -c /config/common.yaml -c "/config/$USIR_HS.yaml" "$@"' \
+    admin_cli "$@"
+}
+
 # Clients on this machine verify the ingress proxies with this certificate.
 export_ca() {
   local out
@@ -120,6 +158,7 @@ case "$cmd" in
     check_limits
     ensure_docker
     ensure_turn_secret
+    ensure_module_keys
     if ! images_present; then
       pull_images
     fi
@@ -133,6 +172,8 @@ dev environment is up (rate limits: ${USIR_DEV_LIMITS:-loose})
   fakes          SMS, third-party login and push http://127.0.0.1:8090
   ingress CA     $LOCAL_DIR/ca.crt
 development login: POST http://127.0.0.1:8008/_usir/client/v1/auth/dev/login
+email login: codes arrive in the Mailpit inbox; POST http://127.0.0.1:8090/_fake/pow solves the challenge
+back end:    tools/dev/env.sh admin hs1 link --name <you> prints a one-time login link
 EOF
     ;;
   down)
@@ -156,11 +197,21 @@ EOF
   ca)
     echo "$LOCAL_DIR/ca.crt"
     ;;
+  admin)
+    hs=hs1
+    case "${1:-}" in
+      hs1 | hs2)
+        hs=$1
+        shift
+        ;;
+    esac
+    admin_cli "$hs" "$@"
+    ;;
   help | -h | --help)
-    sed -n '4,19p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+    sed -n '4,23p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
     ;;
   *)
-    echo "unknown command: $cmd (try: up, down, reset, ps, logs, smoke, ca)" >&2
+    echo "unknown command: $cmd (try: up, down, reset, ps, logs, smoke, ca, admin)" >&2
     exit 2
     ;;
 esac

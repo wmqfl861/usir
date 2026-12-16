@@ -32,7 +32,7 @@ modules:
 
 客户端地址只用来按地址限速。入口代理不把客户端地址转给 Synapse（监听配置 `x_forwarded: false`，并去掉 `X-Forwarded-*`），所以 Synapse 的日志和 `user_ips` 表里只有代理的地址。代理只在 `/_usir/client/v1/auth/` 和 `/_usir/public/` 两组路径上把客户端地址写进自己的头 `client_address_header`，其他路径一律去掉这个头。模块只相信来自 `trusted_proxies` 的连接带的这个头，头的值不是一个 IP 地址时按代理的地址计。不配置 `client_address_header` 时（没有代理的开发环境），连接的地址就是客户端的地址。配置了头而没有 `trusted_proxies`、或者头名是 `X-Forwarded-For` 这类 Synapse 和代理自己会读的头时，模块拒绝启动。
 
-加载时建立公共部分，依次调用启用的子包的 `setup`。之后的启动在后台进行：主进程上执行升级脚本、建立服务账号，所有进程读取可调数值，再启动各子包（`setup` 返回的对象的 `start()`，或子包自己的 `start(ctx)`）。启动完成之前，`/_usir` 的请求先等待；启动失败时这些请求一律返回 503 `USIR_SERVICE_UNAVAILABLE`，错误写进日志。`UsirModule` 只能配置一次。
+加载时建立公共部分，依次调用启用的子包的 `setup`。之后的启动在后台进行：主进程上执行升级脚本，所有进程读取可调数值，主进程上建立服务账号并让它不受 Synapse 的限速，再启动各子包（`setup` 返回的对象的 `start()`，或子包自己的 `start(ctx)`）。启动完成之前，`/_usir` 的请求先等待；启动失败时这些请求一律返回 503 `USIR_SERVICE_UNAVAILABLE`，错误写进日志。`UsirModule` 只能配置一次。
 
 ## 公共部分（`usir_synapse/common/`）
 
@@ -50,7 +50,7 @@ modules:
 | `usage.py` | 用量检查：各入口放行前调用 `ctx.usage.check(账号, "<子包>.<动作>", …)`。默认不做限制，WP10 装上自己的实现 |
 | `rooms.py` | 房间的类别：私聊、社群的空间和三类频道，或者都不是。`dm` 和 `community` 各登记自己的判断，两者结论不一时都不算 |
 | `hooks.py` | 子包之间的钩子：注销账号前的检查、关闭社群（这两个出错会传给调用方）、社群解散、上架资料变化、账号被封停（这三个只通知，出错只记日志） |
-| `service.py` | 服务账号（服务器管理员，不受 Synapse 的限速）和本机 Synapse 管理接口的客户端：清除历史、删除和隔离文件、让设备下线、暂停和停用账号、删除房间、查询其他服务器是否可达。访问令牌存在 `usir_common_service_account`，失效时在同一台设备上换新的 |
+| `service.py` | 服务账号（服务器管理员，不受 Synapse 的限速：每次启动经管理接口写 Synapse 自己的按账号覆盖 `override_ratelimit`，每秒 0 条，所有限速器都先查它；Synapse 加载完模块才开始监听，所以连不上时重试约两分钟，仍然不行就启动失败）和本机 Synapse 管理接口的客户端：清除历史、删除和隔离文件、让设备下线、暂停和停用账号、删除房间、查询其他服务器是否可达。访问令牌存在 `usir_common_service_account`，失效时在同一台设备上换新的 |
 | `migrations.py` | 数据表的升级脚本和迁移器，规则见下一节 |
 | `tasks.py` | 定时任务只在负责后台任务的那个进程上运行，同一任务不会重叠；延时任务同名的后来者替换先前的 |
 | `context.py` | `ModuleContext`：以上各部分合在一个对象里，交给每个子包 |
@@ -87,13 +87,25 @@ App 登录分五步，接口见 `contracts/http/client-auth.yaml`：
 
 1. `GET /_usir/client/v1/server_info`：开放注册的方式、能登录的方式、是否要邀请码、各方式的人机验证参数。
 2. 注册时先 `POST /auth/challenge` 拿一道 Argon2id 的人机验证题，在手机上算出答案（算法和一个算好的例子在 `Challenge` 的说明里）。邮箱和手机验证码的每次发送也要答题。
-3. 用选定的方式验证身份。现在有密钥身份：`POST /auth/key/challenge` 拿一次性的挑战，用当前密钥签名后 `POST /auth/key/verify`，注册时附上题的答案和邀请码。
+3. 用选定的方式验证身份。现在有两种：
+   - 邮箱验证码：`POST /auth/email/start` 附上地址、题的答案，新账号需要时附上邀请码，模块发出 6 位验证码（10 分钟内有效，最多试 5 次）；`POST /auth/email/verify` 交回会话编号和验证码。
+   - 密钥身份：`POST /auth/key/challenge` 拿一次性的挑战，用当前密钥签名后 `POST /auth/key/verify`，注册时附上题的答案和邀请码。
 4. 模块需要时建账号，记下一条放行（账号、模块选的设备 ID、过期时间），并向 Synapse 要一个一次性的登录令牌，返回 `LoginResult`。
 5. App 用 Matrix 的标准接口登录：`{"type": "m.login.token", "token": …, "device_id": …}`。Synapse 在建设备之前调用 `check_login_for_spam`，模块只放行带着自己签发的令牌、并且有一条没用过的、设备 ID 相符的放行的登录，放行在同一个事务里用掉。其他一切登录（密码、别的登录类型、别处来的令牌、用过的放行、二次验证的凭证）都得到 403 `USIR_AUTH_LOGIN_NOT_ALLOWED`。
 
 账号已有设备时，这次登录开始单设备接管：新设备每次报告进展（`/auth/takeover/progress`）把期限推到 10 分钟以后，完成（`/auth/takeover/complete`）时其他设备全部下线，过期时由每 30 秒一次的清理让新设备下线。后来的登录替换还没完成的接管。
 
 开发登录（`usir_synapse_dev`）在 `auth` 加载时经 `registry.LOGIN_ISSUER` 拿放行，它的放行不限设备、不开始接管，原有的工具不带设备 ID 也能登录。
+
+### 邮箱、手机号和第三方账号只存带密钥的哈希
+
+`identities.py`：模块按 `HMAC-SHA256(身份密钥, 标签 ‖ 方式 ‖ 值)` 找账号，不存邮箱、手机号和第三方账号标识的明文，也不登记成 Matrix 的第三方标识。邮箱先规范化：全部小写，域名换成 ASCII 形式，去掉域名末尾的一个点；带引号或非 ASCII 的本地部分直接拒绝。验证码也用同一把密钥取哈希后存放，所以拿到数据库也读不出还有效的验证码。身份密钥只在配置里，数据库里只存它的指纹：换了密钥启动时模块拒绝服务（`/_usir` 回 503），否则每个地址都会悄悄得到第二个账号。备份服务器时要连同身份密钥一起备份。
+
+开始请求对有没有账号的地址回答完全一样，能不能新建账号（注册开关、邀请码、注册限速）在核对验证码时才判断，所以只有收得到验证码的人才知道这个地址在这台服务器上有没有账号。核对时被这些规则拒绝，验证码在有效期内仍然可用。
+
+发送限额，全部只在内存里，目的地按哈希计数：同一个客户端地址 10 封，之后每小时 10 封；同一个邮箱每分钟 1 封（`resend_after_ms`），10 封之后每天 10 封。超过时回 429 `USIR_AUTH_DELIVERY_LIMIT_EXCEEDED` 和 `retry_in_ms`。每次发送都要先答一道人机验证题。
+
+邮件由模块自己的 SMTP 客户端（`mail.py`）发出，不用 `ModuleApi.send_mail`，因为 Synapse 会把每个收件人地址写进日志。发信失败只记异常的类型和 SMTP 状态码，因为 smtplib 的异常里带着收件人。邮件正文在 `auth/texts/`，中文和英文各一份，同一封邮件里两种语言都有，因为服务器不知道读信人用哪种语言。
 
 | 可调数值 | 默认 | 作用 |
 | --- | --- | --- |
@@ -104,7 +116,70 @@ App 登录分五步，接口见 `contracts/http/client-auth.yaml`：
 | `auth.registrations_per_hour` | 5 | 同一个地址（IPv6 按 /64）每小时最多注册几个账号 |
 | `auth.takeover_idle_minutes` | 10 | 接管中的新设备连续多久没有进展就下线 |
 
-数据表（`auth/migrations/`）：放行、接管、密钥身份的全部密钥、一次性的挑战和随机数（只存散列）、邀请码。这些表里没有地址、邮箱和手机号。配置只有一项 `login_token_lifetime_ms`（登录令牌和放行的有效期，默认 2 分钟）。
+数据表（`auth/migrations/`）：放行、接管、密钥身份的全部密钥、一次性的挑战和随机数（只存散列）、邀请码、身份的哈希和验证码会话（只存哈希）、后台会话（只存散列）。这些表里没有客户端地址、邮箱和手机号。
+
+配置（`UsirModule` 配置里的 `auth:`）：
+
+```yaml
+auth:
+  login_token_lifetime_ms: 120000      # 登录令牌和放行的有效期，默认 2 分钟
+  identity_key_path: /data/usir/identity.key   # 或 identity_key: <base64>，至少 32 字节
+  admin_link_key_path: /data/usir/admin_link.key   # 或 admin_link_key: <base64>；不配就登录不了后台
+  email:                               # 不配就没有邮箱登录
+    smtp_host: smtp.example.org
+    smtp_port: 587                     # 默认按 smtp_security：587、465 或 25
+    smtp_security: starttls            # starttls（默认）、tls，或 none（只用于本机的中继和开发环境）
+    smtp_user: codes@example.org       # 可选，要和口令一起配
+    smtp_password_path: /run/secrets/smtp_password   # 或 smtp_password
+    from: "U社 <codes@example.org>"
+```
+
+配了 `email` 就必须配身份密钥。`starttls` 和 `tls` 按系统的根证书核对邮件服务器的证书和名字。两把密钥都是至少 32 字节的随机数，写成 base64，例如 `python3 -c "import base64, secrets; print(base64.b64encode(secrets.token_bytes(32)).decode())"`；密钥文件只给 Synapse 的账号读。
+
+### 后台的登录、邀请码和可调数值（`admin.py`、`admin_cli.py`）
+
+接口见 `contracts/http/admin-auth.yaml`。后台没有口令：
+
+1. 部署者在服务器上运行 `usir-admin -c /data/homeserver.yaml link --name ak`（也就是 `python -m usir_synapse.auth.admin_cli`，`-c` 和 Synapse 的一样可以写多次，不写时取 `SYNAPSE_CONFIG_PATH`），得到 `<public_baseurl>admin/#link=<令牌>`。令牌由后台链接密钥离线签出，不用连服务器，写明操作人（治理日志记下它），15 分钟内有效（`--minutes` 最多 1440），只能用一次，只对这台服务器有效。令牌在 `#` 后面，服务器和代理的日志都看不到它。
+2. 后台网页取出令牌、从地址栏去掉，交给 `POST /_usir/admin/v1/session`，得到会话 Cookie `usir_admin_session`：随机 32 字节，HttpOnly、Secure、SameSite=Strict，只在 `/_usir/admin/` 下发送，8 小时，不续期。数据库里只存它的 SHA-256。`GET /session` 告诉网页谁登录着、到什么时候。
+3. 之后的请求都带着 Cookie。写操作必须是 JSON，并且不能来自别的网站（`common/router.py`）；交换链接也一样，别的网站不能把浏览器登录进它挑的会话。只有交换失败才按地址限速。
+
+没有配置后台链接密钥时，谁都登录不了后台，所有后台接口都答 401。换掉密钥只让还没用的链接作废，已经登录的会话到期为止。
+
+命令行的其他命令替网页做同样的事，网页后台没做好时用它代替：
+
+```sh
+usir-admin -c /data/homeserver.yaml invite create --max-uses 5 --days 7 --count 10
+usir-admin -c /data/homeserver.yaml invite list
+usir-admin -c /data/homeserver.yaml invite revoke K7QM-2XRA-9WEH
+usir-admin -c /data/homeserver.yaml config get auth.invite_code_required
+usir-admin -c /data/homeserver.yaml config set auth.invite_code_required=true auth.pow_difficulty_email=6
+usir-admin -c /data/homeserver.yaml call GET /reports            # 任何后台接口，包括别的子包的
+```
+
+每个命令先用密钥给自己签一个链接（操作人默认是 `cli`，可用 `--name` 改），在本机监听（模块配置的 `admin_api_base_url`，或 `--url`）上换成会话，做完就退出登录，所以 Synapse 要在运行。`config set` 的值按 JSON 读（`true`、`8`、`0.5`、`"8"`），读不成 JSON 的当作字符串；几个值要么一起改好，要么都不改。`--json` 原样输出接口的应答。脚本不理会代理的环境变量，也不跟随重定向，会话不会离开本机。能读到后台链接密钥的人就能操作后台。
+
+## 通话中继（`usir_synapse/relay/`）
+
+`GET /_usir/client/v1/relay/credentials`（要登录）给出中继 coturn 的临时凭据，按 TURN REST 的约定：用户名是 `<到期的 Unix 秒数>:<标签>`，口令是 `base64(HMAC-SHA1(共享密钥, 用户名))`。coturn 以 `use-auth-secret` 和同一把 `static-auth-secret` 自己核对口令和到期时间，模块从不连 coturn，也碰不到经中继的数据。标签是随机的，每个账号每个 UTC 日一个，不是账号 ID，只有模块知道它属于谁（`usir_relay_labels`，保留 3 天），以后按账号统计流量时用。每个账号 20 次之后每 30 秒一次。`server_info.relay` 写着有没有中继和经中继的单个文件上限。
+
+```yaml
+relay:
+  turn_shared_secret_path: /data/usir/turn_secret   # 或 turn_shared_secret，和 coturn 的 static-auth-secret 相同，至少 16 个字符
+  uris:                                             # 1 到 10 个
+    - turn:turn.example.org:3478?transport=udp
+    - turn:turn.example.org:3478?transport=tcp
+    - turns:turn.example.org:443?transport=tcp
+```
+
+两项都不配就没有中继：`server_info.relay.available` 为假，凭据接口答 404 `USIR_RELAY_UNAVAILABLE`。coturn 不写日志（它的会话日志带客户端地址），并且禁止转发到内网、本机和保留地址段，开发环境的 `server/deploy/dev/coturn/turnserver.conf` 是样板。
+
+| 可调数值 | 默认 | 作用 |
+| --- | --- | --- |
+| `relay.credential_ttl_minutes` | 60 | 凭据的有效期 |
+| `relay.max_file_mib` | 200 | 经中继传送的单个文件的上限 |
+
+每天的流量上限在第三阶段做：模块读 coturn 按用户名的用量，超限的账号当天不再拿到新凭据。
 
 ## 数据表和升级脚本
 
@@ -123,6 +198,6 @@ App 登录分五步，接口见 `contracts/http/client-auth.yaml`：
 ## 测试
 
 - 单元测试（`tests/common/`、`tests/dev/` 等）用 `usir_synapse.common.testing` 里的假实现，全部同步完成，不需要网络和数据库。
-- 集成测试（`tests/integration/`）在子进程里启动真实的 Synapse 1.167.0（SQLite），加载 `UsirModule`、开发登录模块和只供测试的 `probe_module`，经 HTTP 检查访问令牌、后台会话和来源检查、按地址限速、服务账号调用管理接口、格式错误的请求体不进日志，以及回调拒绝请求时的应答与 `contracts/testvectors/errors/callback.json` 完全一致（这依赖 Synapse 没有写进文档的行为，升级 Synapse 时这个测试必须通过）。登录部分跑通密钥身份的注册、令牌登录、接管和完成接管，并确认别的设备 ID、不带设备 ID 和密码登录都被登录检查拒绝。
-- `tests/auth/` 是 `auth` 的单元测试，`tests/auth/harness.py` 搭好带 `auth` 的假服务器和登录的帮手函数。
+- 集成测试（`tests/integration/`）在子进程里启动真实的 Synapse 1.167.0（SQLite），加载 `UsirModule`、开发登录模块和只供测试的 `probe_module`，经 HTTP 检查访问令牌、后台会话和来源检查、按地址限速、服务账号调用管理接口、服务账号连发超过 Synapse 限速的邀请、格式错误的请求体不进日志，以及回调拒绝请求时的应答与 `contracts/testvectors/errors/callback.json` 完全一致（这依赖 Synapse 没有写进文档的行为，升级 Synapse 时这个测试必须通过）。登录部分跑通密钥身份的注册、令牌登录、接管和完成接管，并确认别的设备 ID、不带设备 ID 和密码登录都被登录检查拒绝。
+- `tests/auth/` 是 `auth` 的单元测试，`tests/auth/harness.py` 搭好带 `auth` 的假服务器和登录的帮手函数（`make_server(email=True)` 配好邮箱登录，邮件进 `RecordingMailer`），`tests/auth/smtp_sink.py` 是一个只在内存里收信的 SMTP 服务器，单元测试和集成测试都用它。集成测试经它跑通邮箱验证码的注册和登录，并确认地址和验证码没有进 Synapse 的日志和数据库。后台部分在真实 Synapse 上跑通登录链接换会话、Cookie 的属性、链接不能用第二次、邀请码和可调数值的接口，以及命令行脚本的每个命令（`test_admin_command_line`，结束后没有留下会话）。
 - PostgreSQL 上的启动由开发环境的冒烟测试（`tools/dev/env.sh smoke`）覆盖。

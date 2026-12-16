@@ -73,6 +73,7 @@ async fn internal_addresses_are_never_fetched() {
         assert_eq!(dir.status(server_name, &s.id).await, None, "{server_name}");
     }
     assert_eq!(internal.requests(), 0);
+    assert_eq!(internal.version_requests(), 0);
     dir.finish().await;
 }
 

@@ -3,7 +3,7 @@
 openapi: 3.1.0
 info:
   title: U社 community directory
-  version: 0.1.0
+  version: 0.3.0
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -16,10 +16,18 @@ info:
     GET /_usir/public/v1/listing/{space_id} over TLS, checks the create event (hash
     equals the space ID, creator belongs to that server), filters keywords (matches go
     to manual review, not to the index), and pulls every listed community again daily:
-    404 delists at once, 7 days unreachable delists automatically. Fetches go to public
-    addresses only, with timeouts and response size limits. /admin/v1 is used only by
-    the governance backend, authenticated with a short-lived assertion signed by the
-    official server.
+    404 delists at once; while the server is unreachable it is tried hourly, and after
+    7 days of that the community is delisted, then still tried daily for 30 days and
+    listed again when its server answers. Before the first listing of a community the
+    directory asks GET /_usir/public/v1/version whether the server runs the U社 module
+    and lists the feature `listing`. Fetches go to public addresses only, never follow
+    redirects (except the well-known lookup, at most 5 checked hops), have timeouts and
+    response size limits. The directory stores no account and no address; caller
+    addresses are used for rate limiting in memory only. /admin/v1 is used only by the
+    governance backend, authenticated with a short-lived assertion signed by the
+    official server. The backend calls it from the browser, so /admin/v1 answers CORS
+    requests from the backend origins in the directory's configuration only, with the
+    Authorization header and without cookies. The implementation is server/directory/.
 servers:
   - url: https://directory.usir.example
 paths:
@@ -27,6 +35,7 @@ paths:
     get:
       operationId: getCategories
       summary: Fixed list of interest categories; modules fetch and cache it
+      description: Sent with Cache-Control max-age 300. The version goes up whenever operators change the list; keys never change meaning.
       security: []
       responses:
         '200':
@@ -34,29 +43,52 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Categories'}
+        '429': {$ref: 'common.yaml#/components/responses/TooManyRequests'}
   /v1/search:
-    get:
+    post:
       operationId: search
       summary: Search listed communities
+      description: >
+        A POST, so that search text never appears in a URL, which proxies and servers
+        log. All given filters must match. q matches the name, description and tags:
+        text is NFKC-normalised and lowercased; Chinese, Japanese and Korean text matches
+        by adjacent character pairs (a single character matches by itself), other words
+        match as prefixes of at least 2 characters. category is a key from
+        /v1/categories, tag an exact tag (normalised the same way), lang a language tag
+        that also matches its subtags (zh finds zh-Hans and zh-Hant). Without q,
+        category, tag and lang every listed community matches.
+        Communities whose name matches q come first, then larger ones, then recently
+        updated ones. The directory picks the page size (20); next_cursor is absent on
+        the last page, and results beyond the first 1000 are not served. Unknown fields
+        are ignored.
       security: []
-      parameters:
-        - {name: q, in: query, required: false, schema: {type: string, maxLength: 100}}
-        - {name: category, in: query, required: false, schema: {type: string}}
-        - {name: tag, in: query, required: false, schema: {type: string}}
-        - {name: lang, in: query, required: false, schema: {$ref: 'common.yaml#/components/schemas/Lang'}}
-        - $ref: 'common.yaml#/components/parameters/Cursor'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SearchQuery'}
       responses:
         '200':
           description: Results.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/SearchResult'}
+        '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '429': {$ref: 'common.yaml#/components/responses/TooManyRequests'}
   /v1/submit:
     post:
       operationId: submit
       summary: The community's server reports that listing data changed
-      description: Sent when the owner lists, edits the listing or delists. The body has only the server name and the space ID.
+      description: >
+        Sent when the owner lists, edits the listing or delists, when the community is
+        dissolved or closed, and once a day for every listed community, so that a
+        community delisted while its server was down comes back. The body has only the
+        server name and the space ID; anyone may send it, because the directory only uses
+        what it pulls from that server. The directory pulls at once and waits up to 15
+        seconds for the result: 202 means the listing was taken (indexed, or held for
+        manual review: the answer does not say which, so the keyword list stays private),
+        the community was delisted, or the pull will be retried; 403 means the directory
+        refuses the community, with the reason. Unknown fields are ignored.
       security: []
       requestBody:
         required: true
@@ -68,15 +100,28 @@ paths:
               properties:
                 v: {$ref: 'common.yaml#/components/schemas/V'}
                 server_name: {$ref: 'common.yaml#/components/schemas/ServerName'}
-                space_id: {$ref: 'common.yaml#/components/schemas/RoomId'}
+                space_id:
+                  $ref: '#/components/schemas/SpaceId'
       responses:
         '202':
-          description: Queued for fetching.
+          description: Taken, delisted, or queued for another pull.
           content:
             application/json:
               schema: {$ref: 'common.yaml#/components/schemas/Ok'}
-        '403': {$ref: 'common.yaml#/components/responses/Forbidden'}
-        '429': {$ref: 'common.yaml#/components/responses/TooManyRequests'}
+        '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
+        '403':
+          description: USIR_DIRECTORY_REJECTED with the reason.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Rejected'}
+        '429':
+          description: >
+            M_LIMIT_EXCEEDED with retry_after_ms and Retry-After: too many requests from
+            the caller's address, too many submissions for this server name in the last
+            hour, or too many communities of this server waiting for their first pull.
+          content:
+            application/json:
+              schema: {$ref: 'common.yaml#/components/schemas/Error'}
       x-usir-errors: [USIR_DIRECTORY_REJECTED]
   /v1/reports:
     post:
@@ -85,8 +130,10 @@ paths:
       description: >
         Only the reporting server's name, the report ID on that server and a one-time
         pickup token. The directory fetches the details back from that server
-        (GET /_usir/public/v1/reports/{report_id}) and keeps the report only if that
-        works. The details never contain the reporter's account ID.
+        (GET /_usir/public/v1/reports/{report_id}?token=...) and keeps the report only if
+        that works and the report is about a community the directory knows. The details
+        never contain the reporter's account ID, and the copy for the directory carries no
+        decryption keys (public-governance.yaml). The answer comes before the fetch.
       security: []
       requestBody:
         required: true
@@ -98,34 +145,64 @@ paths:
               properties:
                 v: {$ref: 'common.yaml#/components/schemas/V'}
                 from_server: {$ref: 'common.yaml#/components/schemas/ServerName'}
-                report_id: {type: string}
-                pickup_token: {type: string}
+                report_id: {$ref: 'public-governance.yaml#/components/schemas/ReportId'}
+                pickup_token: {$ref: 'public-governance.yaml#/components/schemas/PickupToken'}
       responses:
         '202':
           description: Queued for fetching.
           content:
             application/json:
               schema: {$ref: 'common.yaml#/components/schemas/Ok'}
+        '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '429': {$ref: 'common.yaml#/components/responses/TooManyRequests'}
+  /admin/v1/session:
+    get:
+      operationId: adminCheckAssertion
+      summary: Check an assertion; returns it as the directory read it
+      description: The backend calls it after getting an assertion, to tell an expired or misconfigured one apart from other failures.
+      security: [{directoryAssertion: []}]
+      responses:
+        '200':
+          description: The assertion is valid.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [v, assertion]
+                properties:
+                  v: {$ref: 'common.yaml#/components/schemas/V'}
+                  assertion: {$ref: '#/components/schemas/DirectoryAssertion'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+      x-usir-errors: [USIR_DIRECTORY_ASSERTION_INVALID]
   /admin/v1/listings:
     get:
       operationId: adminListListings
-      summary: Listed and delisted communities
+      summary: Communities the directory knows, newest status change first
       security: [{directoryAssertion: []}]
       parameters:
+        - name: status
+          in: query
+          required: false
+          description: Comma-separated statuses; all when absent.
+          schema: {type: string}
         - $ref: 'common.yaml#/components/parameters/Cursor'
       responses:
-        '200': {$ref: 'admin-governance.yaml#/components/responses/Page'}
+        '200': {$ref: '#/components/responses/ListingPage'}
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
       x-usir-errors: [USIR_DIRECTORY_ASSERTION_INVALID]
   /admin/v1/listings/{server_name}/{space_id}:
     patch:
       operationId: adminUpdateListing
-      summary: Delist or restore a community
+      summary: Remove, restore or approve a community
+      description: >
+        listed false removes the community from the index and refuses its submissions
+        until it is restored. listed true restores a removed community (it is pulled
+        again) or approves one held for review; the approval covers exactly the current
+        content, and a later change is reviewed again.
       security: [{directoryAssertion: []}]
       parameters:
         - {name: server_name, in: path, required: true, schema: {$ref: 'common.yaml#/components/schemas/ServerName'}}
-        - {name: space_id, in: path, required: true, schema: {$ref: 'common.yaml#/components/schemas/RoomId'}}
+        - {name: space_id, in: path, required: true, schema: {$ref: '#/components/schemas/SpaceId'}}
       requestBody:
         required: true
         content:
@@ -142,7 +219,7 @@ paths:
           description: Updated.
           content:
             application/json:
-              schema: {$ref: 'common.yaml#/components/schemas/Ok'}
+              schema: {$ref: '#/components/schemas/ListingEntry'}
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
         '404': {$ref: 'common.yaml#/components/responses/NotFound'}
       x-usir-errors: [USIR_DIRECTORY_ASSERTION_INVALID, USIR_DIRECTORY_NOT_LISTED]
@@ -158,22 +235,52 @@ paths:
     put:
       operationId: adminSetRejectedServers
       summary: Replace the list of refused server names
+      description: Communities of added servers leave the index at once; those of removed servers are pulled again.
       security: [{directoryAssertion: []}]
       requestBody: {$ref: '#/components/requestBodies/StringList'}
       responses:
         '200': {$ref: '#/components/responses/StringList'}
+        '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
       x-usir-errors: [USIR_DIRECTORY_ASSERTION_INVALID]
   /admin/v1/reports:
     get:
       operationId: adminListReports
-      summary: Report queue
+      summary: Report queue, newest first
       security: [{directoryAssertion: []}]
       parameters:
+        - {name: state, in: query, required: false, schema: {enum: [open, resolved]}}
         - $ref: 'common.yaml#/components/parameters/Cursor'
       responses:
-        '200': {$ref: 'admin-governance.yaml#/components/responses/Page'}
+        '200': {$ref: '#/components/responses/ReportPage'}
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+      x-usir-errors: [USIR_DIRECTORY_ASSERTION_INVALID]
+  /admin/v1/reports/{id}:
+    put:
+      operationId: adminResolveReport
+      summary: Mark a report resolved, with a note
+      security: [{directoryAssertion: []}]
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string, maxLength: 64}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [v, state]
+              properties:
+                v: {$ref: 'common.yaml#/components/schemas/V'}
+                state: {enum: [open, resolved]}
+                note: {type: string, maxLength: 1000}
+      responses:
+        '200':
+          description: Updated.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DirectoryReport'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+        '404': {$ref: 'common.yaml#/components/responses/NotFound'}
       x-usir-errors: [USIR_DIRECTORY_ASSERTION_INVALID]
   /admin/v1/review_queue:
     get:
@@ -183,7 +290,7 @@ paths:
       parameters:
         - $ref: 'common.yaml#/components/parameters/Cursor'
       responses:
-        '200': {$ref: 'admin-governance.yaml#/components/responses/Page'}
+        '200': {$ref: '#/components/responses/ListingPage'}
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
       x-usir-errors: [USIR_DIRECTORY_ASSERTION_INVALID]
   /admin/v1/keywords:
@@ -198,16 +305,23 @@ paths:
     put:
       operationId: adminSetKeywords
       summary: Replace the filter keywords
+      description: >
+        Keywords match after NFKC normalisation and lowercasing, also with spaces and
+        punctuation removed from both sides. Listed communities that match a new keyword
+        move to the review queue at once, unless an operator approved their current
+        content.
       security: [{directoryAssertion: []}]
       requestBody: {$ref: '#/components/requestBodies/StringList'}
       responses:
         '200': {$ref: '#/components/responses/StringList'}
+        '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
       x-usir-errors: [USIR_DIRECTORY_ASSERTION_INVALID]
   /admin/v1/categories:
     put:
       operationId: adminSetCategories
       summary: Replace the interest category list; bumps its version
+      description: The version in the request is ignored. Keys must stay stable; removing a key does not delist communities that use it.
       security: [{directoryAssertion: []}]
       requestBody:
         required: true
@@ -220,6 +334,7 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Categories'}
+        '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
       x-usir-errors: [USIR_DIRECTORY_ASSERTION_INVALID]
 components:
@@ -227,8 +342,21 @@ components:
     directoryAssertion:
       type: http
       scheme: bearer
-      description: Assertion from POST /_usir/admin/v1/directory_assertion on the official server, serialised as defined by WP10.
+      description: >
+        A DirectoryAssertion (see the schema) from POST /_usir/admin/v1/directory_assertion
+        on the official server. The bearer token is the unpadded base64url encoding of the
+        UTF-8 canonical JSON of the signed object, sig included. The directory decodes it,
+        parses it strictly (contracts/formats/signing.md), and accepts it only if ctx is
+        usir:directory-assertion:v1, issuer and audience equal its configuration, key_id
+        names one of the official server's public keys in its configuration, the
+        signature passes the strict Ed25519 check, issued_ts is at most 60 seconds in the
+        future, expires_ts is in the future and at most 10 minutes after issued_ts.
+        Anything else is 401 USIR_DIRECTORY_ASSERTION_INVALID.
   schemas:
+    SpaceId:
+      type: string
+      description: ID of a room version 12 space; "!" and the unpadded base64url SHA-256 reference hash of its create event, 44 characters.
+      pattern: '^![A-Za-z0-9_-]{43}$'
     Categories:
       type: object
       required: [v, version, categories]
@@ -258,6 +386,16 @@ components:
         items:
           type: array
           items: {type: string, maxLength: 255}
+    SearchQuery:
+      type: object
+      required: [v]
+      properties:
+        v: {$ref: 'common.yaml#/components/schemas/V'}
+        q: {type: string, maxLength: 100}
+        category: {type: string, pattern: '^[a-z][a-z0-9_]{0,31}$'}
+        tag: {type: string, maxLength: 32}
+        lang: {$ref: 'common.yaml#/components/schemas/Lang'}
+        cursor: {$ref: 'common.yaml#/components/schemas/Cursor'}
     SearchResult:
       type: object
       required: [v, items]
@@ -267,6 +405,86 @@ components:
           type: array
           items: {$ref: 'common.yaml#/components/schemas/CommunityCard'}
         next_cursor: {$ref: 'common.yaml#/components/schemas/Cursor'}
+    Rejected:
+      description: The Error structure with errcode USIR_DIRECTORY_REJECTED.
+      allOf:
+        - {$ref: 'common.yaml#/components/schemas/Error'}
+        - type: object
+          required: [reason]
+          properties:
+            reason:
+              description: >
+                server_rejected: the server is on the refused list. removed: an operator
+                removed this community. not_usir_server: GET /_usir/public/v1/version did
+                not show the feature listing. creator_not_on_server: the creator or an
+                additional creator is not on the submitting server.
+                create_event_hash_mismatch: the create event's hash is not the space ID.
+                not_create_event, create_event_has_room_id, unsupported_room_version,
+                not_a_space, create_event_not_canonical: not the create event of a room
+                version 12 space. card_for_other_community: the card names another
+                server or space. invite_only: invite-only communities cannot be listed.
+                card_invalid, listing_invalid, listing_invalid_json: malformed card or
+                answer. New values may be added; unknown values mean refused.
+              type: string
+              examples: [creator_not_on_server]
+    ListingStatus:
+      description: >
+        pending: submitted, waiting for the first successful pull. listed: in the index.
+        review: held by the keyword filter. delisted: the server said not listed (404) or
+        served an invalid listing. unreachable: delisted after 7 days unreachable, still
+        checked. removed: removed by an operator. rejected_server: its server is refused.
+      enum: [pending, listed, review, delisted, unreachable, removed, rejected_server]
+    ListingEntry:
+      type: object
+      required: [server_name, space_id, status, submitted_ts, status_ts]
+      properties:
+        server_name: {$ref: 'common.yaml#/components/schemas/ServerName'}
+        space_id: {$ref: '#/components/schemas/SpaceId'}
+        status: {$ref: '#/components/schemas/ListingStatus'}
+        card:
+          description: The card as last pulled; absent before the first successful pull.
+          $ref: 'common.yaml#/components/schemas/CommunityCard'
+        review_reason: {type: string, description: 'The keyword that matched, for review.'}
+        last_error: {type: string, description: 'Why the last pull failed, or why the community was delisted.'}
+        note: {type: string, maxLength: 1000, description: The operators' last note.}
+        approved: {type: boolean, description: An operator approved the current content.}
+        submitted_ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
+        status_ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
+        last_ok_ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
+        unreachable_since_ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
+    DirectoryReport:
+      type: object
+      required: [id, from_server, report, received_ts, state]
+      properties:
+        id: {type: string, maxLength: 64, description: The directory's own ID of the report.}
+        from_server: {$ref: 'common.yaml#/components/schemas/ServerName'}
+        report:
+          description: The details fetched from from_server, without keys.
+          $ref: 'public-governance.yaml#/components/schemas/HandedOverReport'
+        listing:
+          description: The community's entry at the time the queue is read.
+          $ref: '#/components/schemas/ListingEntry'
+        received_ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
+        state: {enum: [open, resolved]}
+        note: {type: string, maxLength: 1000}
+    DirectoryAssertion:
+      type: object
+      description: >
+        Signed with the common method of contracts/formats/signing.md (ctx and sig), by an
+        Ed25519 key of the official server's governance module that is used for nothing
+        else. It names no Matrix account: session_id is an opaque ID of the backend
+        session, for the directory's own log of operator actions.
+      required: [v, ctx, issuer, audience, session_id, key_id, issued_ts, expires_ts, sig]
+      properties:
+        v: {$ref: 'common.yaml#/components/schemas/V'}
+        ctx: {const: 'usir:directory-assertion:v1'}
+        issuer: {$ref: 'common.yaml#/components/schemas/ServerName'}
+        audience: {type: string, maxLength: 255, description: 'Host name of the directory, e.g. directory.usir.example.'}
+        session_id: {type: string, pattern: '^[A-Za-z0-9_-]{22}$', description: '16 random bytes per backend session, unpadded base64url.'}
+        key_id: {type: string, pattern: '^[A-Za-z0-9_.-]{1,32}$'}
+        issued_ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
+        expires_ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
+        sig: {$ref: 'common.yaml#/components/schemas/B64url'}
   requestBodies:
     StringList:
       required: true
@@ -279,3 +497,29 @@ components:
       content:
         application/json:
           schema: {$ref: '#/components/schemas/StringList'}
+    ListingPage:
+      description: One page of listing entries.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [v, items]
+            properties:
+              v: {$ref: 'common.yaml#/components/schemas/V'}
+              items:
+                type: array
+                items: {$ref: '#/components/schemas/ListingEntry'}
+              next_cursor: {$ref: 'common.yaml#/components/schemas/Cursor'}
+    ReportPage:
+      description: One page of reports.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [v, items]
+            properties:
+              v: {$ref: 'common.yaml#/components/schemas/V'}
+              items:
+                type: array
+                items: {$ref: '#/components/schemas/DirectoryReport'}
+              next_cursor: {$ref: 'common.yaml#/components/schemas/Cursor'}

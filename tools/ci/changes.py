@@ -3,7 +3,10 @@
 """Decide which pipelines a change triggers, from tools/ci/pipelines.yaml.
 
     changes.py --base SHA --head SHA   pipelines for the files changed since the merge base
+    changes.py --paths FILE            pipelines for the paths listed in FILE ('-': stdin)
     changes.py --all                   every pipeline
+
+``--list`` prints the selected pipelines one per line instead (tools/check.sh).
 
 Writes ``<pipeline>=true|false`` lines and ``pipelines=<json list>`` to
 $GITHUB_OUTPUT when it is set, and a readable list to stdout.
@@ -60,6 +63,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--base")
     parser.add_argument("--head")
     parser.add_argument("--all", action="store_true")
+    parser.add_argument("--paths", metavar="FILE", help="changed paths, one per line ('-': stdin)")
+    parser.add_argument("--list", action="store_true", help="print one pipeline per line")
     args = parser.parse_args(argv)
 
     config = load_config()
@@ -68,8 +73,13 @@ def main(argv: list[str] | None = None) -> int:
     elif args.base and args.head:
         paths = [p for change in gitdiff.diff(args.base, args.head) for p in change.paths]
         selected = select(config, paths)
+    elif args.paths:
+        source = sys.stdin if args.paths == "-" else open(args.paths, encoding="utf-8")
+        with source:
+            paths = [line.strip() for line in source if line.strip()]
+        selected = select(config, paths)
     else:
-        parser.error("give --base and --head, or --all")
+        parser.error("give --base and --head, --paths, or --all")
 
     lines = [f"{name}={'true' if name in selected else 'false'}" for name in config.pipelines]
     lines.append(f"pipelines={json.dumps(selected)}")
@@ -77,7 +87,10 @@ def main(argv: list[str] | None = None) -> int:
     if output:
         with open(output, "a", encoding="utf-8") as fh:
             fh.write("\n".join(lines) + "\n")
-    print("pipelines to run: " + (", ".join(selected) or "none"))
+    if args.list:
+        print("\n".join(selected))
+    else:
+        print("pipelines to run: " + (", ".join(selected) or "none"))
     return 0
 
 

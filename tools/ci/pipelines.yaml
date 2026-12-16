@@ -15,6 +15,7 @@ pipelines:
   contracts:
     - contracts/
     - OWNERS.yaml
+    - tools/gen.sh
     - tools/gen_constants.py
     - tools/ci/contracts.py
     - tools/ci/check_contracts_tools.sh
@@ -66,3 +67,5 @@ pipelines:
     - tools/
     - OWNERS.yaml
     - .github/
+    # tools/tests checks the requirements trace table.
+    - docs/trace/

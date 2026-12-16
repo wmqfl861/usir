@@ -104,15 +104,36 @@ pub enum Answer {
 #[derive(Default)]
 struct FakeState {
     answers: Mutex<HashMap<String, Answer>>,
+    /// Answer of `/version`; `None` shows the module with the feature listing.
+    version: Mutex<Option<Answer>>,
     down: Mutex<bool>,
     requests: AtomicUsize,
+    version_requests: AtomicUsize,
 }
 
-/// A homeserver that only serves `GET /_usir/public/v1/listing/{space_id}`.
+/// A homeserver that only serves `GET /_usir/public/v1/version` and
+/// `GET /_usir/public/v1/listing/{space_id}`.
 pub struct FakeHomeserver {
     pub server_name: String,
     pub addr: SocketAddr,
     state: Arc<FakeState>,
+}
+
+async fn version(State(state): State<Arc<FakeState>>) -> Response {
+    state.version_requests.fetch_add(1, Ordering::SeqCst);
+    if *state.down.lock().expect("lock") {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    }
+    let answer = state.version.lock().expect("lock").clone();
+    match answer {
+        None => axum::Json(json!({
+            "v": 1,
+            "module_version": "0.1.0",
+            "features": ["listing", "reports", "join_info"],
+        }))
+        .into_response(),
+        Some(answer) => respond(answer).await,
+    }
 }
 
 async fn listing(State(state): State<Arc<FakeState>>, Path(space_id): Path<String>) -> Response {
@@ -127,13 +148,19 @@ async fn listing(State(state): State<Arc<FakeState>>, Path(space_id): Path<Strin
             axum::Json(json!({"errcode": "USIR_DIRECTORY_NOT_LISTED", "error": "not listed"})),
         )
             .into_response(),
-        Some(Answer::Json(v)) => axum::Json(v).into_response(),
-        Some(Answer::Status(code)) => StatusCode::from_u16(code).expect("status").into_response(),
-        Some(Answer::Slow(delay, v)) => {
+        Some(answer) => respond(answer).await,
+    }
+}
+
+async fn respond(answer: Answer) -> Response {
+    match answer {
+        Answer::Json(v) => axum::Json(v).into_response(),
+        Answer::Status(code) => StatusCode::from_u16(code).expect("status").into_response(),
+        Answer::Slow(delay, v) => {
             tokio::time::sleep(delay).await;
             axum::Json(v).into_response()
         }
-        Some(Answer::Bytes(n)) => {
+        Answer::Bytes(n) => {
             let mut body = String::from("{\"v\":1,\"pad\":\"");
             body.push_str(&"x".repeat(n));
             body.push_str("\"}");
@@ -146,6 +173,7 @@ impl FakeHomeserver {
     pub async fn start(server_name: &str) -> FakeHomeserver {
         let state = Arc::new(FakeState::default());
         let app = Router::new()
+            .route("/_usir/public/v1/version", get(version))
             .route("/_usir/public/v1/listing/{space_id}", get(listing))
             .with_state(Arc::clone(&state));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
@@ -182,8 +210,19 @@ impl FakeHomeserver {
         *self.state.down.lock().expect("lock") = down;
     }
 
+    /// Requests of listings.
     pub fn requests(&self) -> usize {
         self.state.requests.load(Ordering::SeqCst)
+    }
+
+    /// Requests of `/version`.
+    pub fn version_requests(&self) -> usize {
+        self.state.version_requests.load(Ordering::SeqCst)
+    }
+
+    /// How `/version` answers from now on; `None` shows the module again.
+    pub fn set_version(&self, answer: Option<Answer>) {
+        *self.state.version.lock().expect("lock") = answer;
     }
 
     /// Lists a community: serves its card and create event.
@@ -309,7 +348,7 @@ impl TestDirectory {
         ));
         let worker = Worker::new(
             store.clone(),
-            Arc::new(ListingFetcher::new(discovery)),
+            Arc::new(ListingFetcher::new(discovery, Arc::clone(&clock_arc))),
             Arc::clone(&clock_arc),
             config.recheck.clone(),
         );
@@ -397,16 +436,14 @@ impl TestDirectory {
     }
 
     /// Searches and returns the space IDs found, in order.
-    pub async fn search(&self, query: &[(&str, &str)]) -> Vec<String> {
-        let mut url = Url::parse(&format!("{}/v1/search", self.base)).expect("url");
-        for (k, v) in query {
-            url.query_pairs_mut().append_pair(k, v);
+    pub async fn search(&self, filters: &[(&str, &str)]) -> Vec<String> {
+        let mut body = json!({"v": 1});
+        for (k, v) in filters {
+            body[*k] = json!(v);
         }
-        let response = self.client.get(url).send().await.expect("request");
-        assert_eq!(response.status().as_u16(), 200, "search {query:?}");
-        let body: Value =
-            serde_json::from_slice(&response.bytes().await.expect("body")).expect("json");
-        body["items"]
+        let (status, got) = self.post("/v1/search", body).await;
+        assert_eq!(status, 200, "search {filters:?}");
+        got["items"]
             .as_array()
             .expect("items")
             .iter()

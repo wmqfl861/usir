@@ -8,6 +8,13 @@ admin API: purge history, delete and quarantine media, log devices out, suspend 
 deactivate accounts, delete rooms, ask whether another server is reachable. The admin
 API is only reachable on the local listener; the ingress proxy never forwards it.
 
+The exemption is Synapse's own per-user override with 0 messages per second, written
+through the admin API at every start (``exempt_service_account``). Every Synapse rate
+limiter looks that override up first and lets the account through. The module callback
+``get_ratelimit_override_for_user`` would not do: in Synapse 1.167 only the three
+invite limiters ask it, and an override of 0 per second with a burst of 0 there means
+that nothing at all is allowed.
+
 The service account's single device ``USIRSERVICE`` never uploads encryption keys.
 Its access token is kept in ``usir_common_service_account`` so that restarts do not
 pile up tokens. When Synapse rejects it (expired, or the device was logged out), a new
@@ -23,18 +30,21 @@ from __future__ import annotations
 
 import json
 import logging
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any, Protocol
 from urllib.parse import quote
 
-from synapse.module_api import ModuleApi, RatelimitOverride
+from synapse.module_api import ModuleApi
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_LOCALPART = "usir-service"
 DEVICE_ID = "USIRSERVICE"
 ADMIN_PREFIX = "/_synapse/admin"
+#: Waits between tries while the local listener is not up yet (Synapse starts listening
+#: after loading the modules): about two minutes in all, then start-up fails.
+EXEMPT_RETRY_DELAYS_S = (0.5, 1.0, 2.0, 4.0, 8.0, 15.0, 15.0, 15.0, 15.0, 15.0, 15.0, 15.0)
 
 
 class ServiceAccountError(Exception):
@@ -51,19 +61,6 @@ class ServiceAccount:
 
     def is_service(self, user_id: str) -> bool:
         return user_id == self.user_id
-
-    def register_callbacks(self) -> None:
-        """Exempt the service account from every Synapse rate limit."""
-        self._api.register_ratelimit_callbacks(
-            get_ratelimit_override_for_user=self._ratelimit_override
-        )
-
-    async def _ratelimit_override(
-        self, user_id: str, limiter_name: str
-    ) -> RatelimitOverride | None:
-        if self.is_service(user_id):
-            return RatelimitOverride(per_second=0.0, burst_count=0)
-        return None
 
     async def ensure(self) -> None:
         """Create the account as a server admin, or check that the existing one is admin."""
@@ -267,6 +264,13 @@ class SynapseAdminClient:
         result = await self._call("GET", f"/v2/rooms/delete_status/{_seg(delete_id)}")
         return str(result["status"])
 
+    async def exempt_from_rate_limits(self, user_id: str) -> None:
+        """Synapse's per-user override with 0 messages per second: no rate limit at all."""
+        body = {"messages_per_second": 0, "burst_count": 0}
+        result = await self._call("POST", f"/v1/users/{_seg(user_id)}/override_ratelimit", body)
+        if not isinstance(result, dict) or result.get("messages_per_second") != 0:
+            raise ServiceAccountError("Synapse did not store the rate limit override")
+
     async def destination(self, server_name: str) -> Destination | None:
         """Federation state of another server; None when this server never talked to it."""
         try:
@@ -281,3 +285,36 @@ class SynapseAdminClient:
             retry_last_ts=result.get("retry_last_ts") or None,
             retry_interval_ms=result.get("retry_interval") or None,
         )
+
+
+async def exempt_service_account(
+    admin: SynapseAdminClient,
+    service: ServiceAccount,
+    sleep: Callable[[float], Awaitable[None]],
+    delays: tuple[float, ...] = EXEMPT_RETRY_DELAYS_S,
+) -> None:
+    """Exempt the service account from Synapse's rate limits; part of start-up.
+
+    Tries again while the admin API cannot be reached or answers 5xx, then gives up
+    with ``ServiceAccountError``: start-up fails, which says loudly that
+    ``admin_api_base_url`` is not the local listener. Any other refusal fails at once.
+    """
+    for delay in (*delays, None):
+        try:
+            await admin.exempt_from_rate_limits(service.user_id)
+            return
+        except AdminApiError as e:
+            if e.code < 500:
+                raise
+            reason: str = str(e)
+        except ServiceAccountError:
+            raise
+        except Exception as e:  # nobody listening yet, or the connection failed
+            reason = type(e).__name__
+        if delay is None:
+            raise ServiceAccountError(
+                f"could not exempt {service.user_id} from rate limits ({reason}):"
+                " is admin_api_base_url the local listener?"
+            )
+        logger.info("the Synapse admin API is not ready (%s); trying again in %ss", reason, delay)
+        await sleep(delay)

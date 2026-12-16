@@ -91,6 +91,13 @@ def test_a_wrong_solution_uses_the_puzzle_up(pow_: ProofOfWork) -> None:
     assert code_of(pow_, answer_for(puzzle)) == "USIR_AUTH_CHALLENGE_INVALID"
 
 
+def _tampered(challenge_id: str) -> str:
+    """The same ID with one bit of its MAC flipped (editing the text could leave it as it was)."""
+    raw = bytearray(b64url_decode(challenge_id))
+    raw[-1] ^= 1
+    return b64url(bytes(raw))
+
+
 def test_no_answer_and_malformed_answers(pow_: ProofOfWork) -> None:
     good = answer_for(pow_.issue("email", CHEAP, 60_000))
     assert code_of(pow_, None) == "USIR_AUTH_CHALLENGE_REQUIRED"
@@ -103,7 +110,7 @@ def test_no_answer_and_malformed_answers(pow_: ProofOfWork) -> None:
         {"challenge_id": good["challenge_id"], "solution": "a+b/"},
         {"challenge_id": good["challenge_id"], "solution": b64url(b"x" * 65)},
         {"challenge_id": "AAAA", "solution": good["solution"]},
-        {"challenge_id": good["challenge_id"][:-2] + "AA", "solution": good["solution"]},
+        {"challenge_id": _tampered(good["challenge_id"]), "solution": good["solution"]},
         {"challenge_id": 5, "solution": good["solution"]},
     ):
         assert code_of(pow_, bad) == "USIR_AUTH_CHALLENGE_INVALID", bad

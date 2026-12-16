@@ -54,8 +54,8 @@ jobs:
         with:
           python-version: "3.13"
       - run: pip install -r tools/requirements.txt
-      - name: generated files match contracts/constants.yaml and contracts/errors/
-        run: python3 tools/gen_constants.py --check
+      - name: generated files match their sources (tools/gen.sh runs every generator)
+        run: tools/gen.sh --check
       - name: generated Rust compiles
         run: |
           for f in constants error_codes; do

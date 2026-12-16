@@ -1,0 +1,77 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# cargo-deny for the directory service, run by the directory pipeline:
+#   cargo deny --manifest-path server/directory/Cargo.toml --locked check
+#
+# Owned by WP10, like the rest of server/directory/. The rules follow
+# core/deny.toml so that both Rust parts of the repository are held to the same
+# standard, although the directory is a server and not part of the app.
+
+[graph]
+# The directory runs on Linux servers only.
+targets = [
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+]
+all-features = false
+
+[output]
+feature-depth = 1
+
+[advisories]
+# Security advisories from the RustSec database fail the check anywhere in the
+# graph. "Unmaintained" and "unsound" notices fail only for our direct
+# dependencies, the ones we can replace. An ignored advisory needs its reason
+# and the date to look at it again.
+unmaintained = "workspace"
+unsound = "workspace"
+yanked = "warn"
+ignore = []
+
+[licenses]
+# Permissive licenses only, from the list of the core library: the ones the
+# graph has today, so that cargo-deny warns about none. Add another one from
+# that list when a dependency needs it. The crate itself is AGPL-3.0-only and
+# not published, so it is skipped.
+allow = [
+    "Apache-2.0",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "CC0-1.0",
+    "ISC",
+    "MIT",
+    "MIT-0",
+    "Unicode-3.0",
+    "Unlicense",
+    "Zlib",
+]
+confidence-threshold = 0.9
+exceptions = []
+
+[licenses.private]
+ignore = true
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+highlight = "all"
+deny = [
+    # TLS uses rustls with aws-lc-rs, as in the core library.
+    { crate = "ring", reason = "TLS 统一用 rustls 加 aws-lc-rs，与核心库一致" },
+    { crate = "native-tls", reason = "TLS 统一用 rustls 加 aws-lc-rs" },
+    { crate = "openssl", reason = "TLS 统一用 rustls 加 aws-lc-rs，不链接 OpenSSL" },
+    { crate = "openssl-sys", reason = "TLS 统一用 rustls 加 aws-lc-rs，不链接 OpenSSL" },
+]
+
+# aws-lc-sys must use its pregenerated bindings: the builds have neither bindgen
+# nor a FIPS toolchain.
+[[bans.features]]
+crate = "aws-lc-sys"
+deny = ["bindgen", "all-bindings", "fips"]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

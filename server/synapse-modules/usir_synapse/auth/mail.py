@@ -1,0 +1,227 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Sending the email codes over SMTP.
+
+The module has its own small SMTP client instead of ``ModuleApi.send_mail``, because
+Synapse logs every recipient address (``Sending email to ...``), and addresses must
+never reach a log. Nothing here logs an address or a code: a failure is logged by its
+exception type and SMTP status only, since smtplib's exceptions carry the recipients.
+
+Configuration, under ``auth.email`` of the module configuration::
+
+    email:
+      smtp_host: smtp.example.org
+      smtp_port: 587                # default: 587 for starttls, 465 for tls, 25 for none
+      smtp_security: starttls       # starttls (default), tls, or none (local relays only)
+      smtp_user: codes@example.org  # optional, then also a password
+      smtp_password_path: /run/secrets/smtp_password   # or smtp_password
+      from: "U社 <codes@example.org>"
+
+``starttls`` and ``tls`` check the server's certificate against the system CAs and its
+name. The text of the email is in texts/ (Chinese and English, both in one email: the
+server does not know the reader's language).
+"""
+
+from __future__ import annotations
+
+import email.utils
+import logging
+import smtplib
+import ssl
+import string
+from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass
+from email.message import EmailMessage
+from importlib import resources
+from pathlib import Path
+from typing import Any, Protocol
+
+logger = logging.getLogger(__name__)
+
+SECURITY = ("starttls", "tls", "none")
+DEFAULT_PORTS = {"starttls": 587, "tls": 465, "none": 25}
+TIMEOUT_S = 15.0
+LANGUAGES = ("zh", "en")
+_KEYS = frozenset(
+    {
+        "smtp_host",
+        "smtp_port",
+        "smtp_security",
+        "smtp_user",
+        "smtp_password",
+        "smtp_password_path",
+        "from",
+    }
+)
+
+
+class DeliveryFailedError(Exception):
+    """The mail server did not take the email. Carries no address."""
+
+
+@dataclass(frozen=True)
+class Mail:
+    to: str
+    subject: str
+    text: str
+
+
+class Mailer(Protocol):
+    async def send(self, mail: Mail) -> None:
+        """Deliver ``mail`` or raise ``DeliveryFailedError``."""
+
+
+@dataclass(frozen=True)
+class SmtpConfig:
+    host: str
+    port: int
+    security: str
+    sender: str
+    username: str | None = None
+    password: str | None = None
+
+    def __repr__(self) -> str:  # never show the password
+        return f"SmtpConfig(host={self.host!r}, port={self.port}, security={self.security!r})"
+
+
+def parse_email_config(raw: Any) -> SmtpConfig:
+    if not isinstance(raw, Mapping):
+        raise ValueError("auth.email must be a mapping")
+    unknown = sorted(set(raw) - _KEYS)
+    if unknown:
+        raise ValueError(f"auth.email: unknown options {unknown}")
+    host = raw.get("smtp_host")
+    if not isinstance(host, str) or not host or any(c.isspace() for c in host):
+        raise ValueError("auth.email.smtp_host must be a host name")
+    security = raw.get("smtp_security", "starttls")
+    if security not in SECURITY:
+        raise ValueError(f"auth.email.smtp_security must be one of {list(SECURITY)}")
+    port = raw.get("smtp_port", DEFAULT_PORTS[security])
+    if not isinstance(port, int) or isinstance(port, bool) or not 1 <= port <= 65535:
+        raise ValueError("auth.email.smtp_port must be a port number")
+    sender = raw.get("from")
+    if isinstance(sender, str) and ("\n" in sender or "\r" in sender):
+        raise ValueError("auth.email.from must be one line")
+    if not isinstance(sender, str) or "@" not in email.utils.parseaddr(sender)[1]:
+        raise ValueError('auth.email.from must be an address, e.g. "U社 <codes@example.org>"')
+    username = raw.get("smtp_user")
+    if username is not None and (not isinstance(username, str) or not username):
+        raise ValueError("auth.email.smtp_user must be a string")
+    password = _password(raw)
+    if (username is None) != (password is None):
+        raise ValueError("auth.email: smtp_user and a password go together")
+    return SmtpConfig(host, port, security, sender, username, password)
+
+
+def _password(raw: Mapping[str, Any]) -> str | None:
+    inline, path = raw.get("smtp_password"), raw.get("smtp_password_path")
+    if inline is not None and path is not None:
+        raise ValueError("auth.email: give smtp_password or smtp_password_path, not both")
+    if path is not None:
+        if not isinstance(path, str):
+            raise ValueError("auth.email.smtp_password_path must be a path")
+        try:
+            inline = Path(path).read_text(encoding="utf-8").strip()
+        except OSError as e:
+            reason = e.strerror or type(e).__name__
+            raise ValueError(f"auth.email.smtp_password_path cannot be read: {reason}") from None
+    if inline is not None and (not isinstance(inline, str) or not inline):
+        raise ValueError("auth.email.smtp_password must be a string")
+    return inline
+
+
+# -- the email text ----------------------------------------------------------------
+
+
+def _template(language: str) -> tuple[str, string.Template]:
+    path = resources.files("usir_synapse.auth") / "texts" / f"code_email.{language}.txt"
+    text = path.read_text(encoding="utf-8")
+    subject, _, body = text.partition("\n\n")
+    return subject.strip(), string.Template(body.strip())
+
+
+_TEMPLATES = {language: _template(language) for language in LANGUAGES}
+
+
+def code_mail(to: str, code: str, *, minutes: int, server_name: str) -> Mail:
+    """The email that carries a code, in Chinese and English."""
+    values = {"code": code, "minutes": minutes, "server_name": server_name}
+    subjects = [_TEMPLATES[lang][0] for lang in LANGUAGES]
+    bodies = [_TEMPLATES[lang][1].substitute(values) for lang in LANGUAGES]
+    return Mail(to=to, subject=" / ".join(subjects), text="\n\n\n".join(bodies) + "\n")
+
+
+# -- SMTP ------------------------------------------------------------------------------
+
+
+class SmtpMailer:
+    """``Mailer`` over SMTP; the blocking client runs on Synapse's thread pool."""
+
+    def __init__(
+        self,
+        config: SmtpConfig,
+        server_name: str,
+        run_in_thread: Callable[..., Awaitable[Any]],
+        clock_ms: Callable[[], int],
+    ) -> None:
+        self._config = config
+        self._server_name = server_name
+        self._run_in_thread = run_in_thread
+        self._clock_ms = clock_ms
+
+    def message(self, mail: Mail) -> EmailMessage:
+        message = EmailMessage()
+        message["From"] = self._config.sender
+        message["To"] = mail.to
+        message["Subject"] = mail.subject
+        message["Date"] = email.utils.formatdate(self._clock_ms() / 1000, usegmt=True)
+        message["Message-ID"] = email.utils.make_msgid(domain=self._server_name)
+        # RFC 3834: an automatic message, so that out-of-office replies stay away.
+        message["Auto-Submitted"] = "auto-generated"
+        message.set_content(mail.text)
+        return message
+
+    async def send(self, mail: Mail) -> None:
+        message = self.message(mail)
+        try:
+            await self._run_in_thread(self._deliver, message)
+        except DeliveryFailedError:
+            raise
+        except Exception as e:  # anything from the thread: refuse without details
+            logger.warning("email delivery failed: %s", type(e).__name__)
+            raise DeliveryFailedError() from None
+
+    def _deliver(self, message: EmailMessage) -> None:
+        """Blocking: one connection per email (codes are rare and must not queue)."""
+        config = self._config
+        context = ssl.create_default_context()
+        try:
+            client: smtplib.SMTP
+            if config.security == "tls":
+                client = smtplib.SMTP_SSL(
+                    config.host,
+                    config.port,
+                    local_hostname=self._server_name,
+                    timeout=TIMEOUT_S,
+                    context=context,
+                )
+            else:
+                client = smtplib.SMTP(
+                    config.host, config.port, local_hostname=self._server_name, timeout=TIMEOUT_S
+                )
+            with client:
+                client.ehlo()
+                if config.security == "starttls":
+                    client.starttls(context=context)
+                    client.ehlo()
+                if config.username is not None:
+                    client.login(config.username, config.password or "")
+                client.send_message(message)
+        except (smtplib.SMTPException, OSError, ssl.SSLError) as e:
+            status = getattr(e, "smtp_code", None)
+            # smtplib's exceptions name the recipients: log the type and status only.
+            logger.warning(
+                "email delivery failed: %s%s",
+                type(e).__name__,
+                f" (SMTP {status})" if isinstance(status, int) else "",
+            )
+            raise DeliveryFailedError() from None

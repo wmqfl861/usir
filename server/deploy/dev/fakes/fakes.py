@@ -19,6 +19,13 @@ One process serves, on port 8090:
   clears them, ``PUT /_fake/push/reject`` with ``{"pushkeys": [...]}`` makes the
   gateway reject those push keys, as for an app that was uninstalled.
 
+A helper, not a stand-in: ``POST /_fake/pow`` solves a proof-of-work challenge of
+``POST /_usir/client/v1/auth/challenge``. The body is the challenge's ``params``;
+the answer is ``{"solution": ..., "tries": n}``, the first 8-byte counter that works.
+It follows the algorithm of the contract (schema ``Challenge`` in
+``contracts/http/client-auth.yaml``), not the module's code, so that the smoke test
+checks one against the other. The app solves its challenges itself.
+
 Port 8091 is an echo upstream for checking the ingress proxy configuration: it
 answers every request with its method, path and headers.
 
@@ -26,9 +33,9 @@ Everything is kept in memory and lost on restart. The log has one line per
 request with the method, the path without the query string and the status, and
 nothing else: no addresses, phone numbers, mail addresses or message text.
 
-Run it with ``python fakes.py`` (Python 3.11+ and ``cryptography``; the dev
-environment uses the Python of the Synapse image). Tests can also import
-``FakeServices`` and serve it in-process.
+Run it with ``python fakes.py`` (Python 3.11+ and ``cryptography``, and PyNaCl for
+the proof of work; the dev environment uses the Python of the Synapse image, which
+has both). Tests can also import ``FakeServices`` and serve it in-process.
 """
 
 from __future__ import annotations
@@ -56,10 +63,23 @@ MAX_KEPT = 1000
 MAX_BODY = 1 << 20
 E164 = re.compile(r"^\+[1-9][0-9]{6,14}$")
 ID_TOKEN_LIFETIME_S = 600
+#: Proof of work, as in the contract: the password is this label and the solution.
+POW_LABEL = b"usir:pow:v1"
+POW_SALT_BYTES = 16
+#: What the helper agrees to solve: the module's range of memory and passes
+#: (auth.pow_memory_kib, auth.pow_iterations), and difficulties up to 2^16 tries,
+#: so that one request cannot hold the fakes for long.
+POW_MAX_DIFFICULTY = 16
+POW_MAX_MEMORY_KIB = 256 * 1024
+POW_MAX_ITERATIONS = 16
 
 
 def b64url(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
+
+
+def b64url_decode(text: str) -> bytes:
+    return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
 
 
 def _int_bytes(value: int) -> bytes:
@@ -249,6 +269,52 @@ class FakeServices:
         return {"pushkeys": sorted(keys)}
 
 
+# ---- Proof of work (a helper) ------------------------------------------------------
+
+
+def _leading_zero_bits(data: bytes) -> int:
+    bits = 0
+    for byte in data:
+        if byte:
+            return bits + 8 - byte.bit_length()
+        bits += 8
+    return bits
+
+
+def _pow_int(body: dict[str, Any], name: str, low: int, high: int) -> int:
+    value = body.get(name)
+    if not isinstance(value, int) or isinstance(value, bool) or not low <= value <= high:
+        raise BadRequest(f"'{name}' must be an integer from {low} to {high}")
+    return value
+
+
+def pow_solve(body: dict[str, Any]) -> dict[str, Any]:
+    """Solve the ``params`` of a challenge by counting up from 0 (8-byte big-endian)."""
+    memory_kib = _pow_int(body, "memory_kib", 8, POW_MAX_MEMORY_KIB)
+    iterations = _pow_int(body, "iterations", 1, POW_MAX_ITERATIONS)
+    difficulty = _pow_int(body, "difficulty", 0, POW_MAX_DIFFICULTY)
+    if body.get("parallelism", 1) != 1 or body.get("hash_bytes", 32) != 32:
+        raise BadRequest("only 'parallelism' 1 and 'hash_bytes' 32 are defined")
+    salt_text = body.get("salt")
+    try:
+        salt = b64url_decode(salt_text) if isinstance(salt_text, str) else b""
+    except ValueError:
+        salt = b""
+    if len(salt) != POW_SALT_BYTES:
+        raise BadRequest(f"'salt' must be {POW_SALT_BYTES} bytes in base64url")
+
+    from nacl.pwhash import argon2id  # PyNaCl: only this helper needs it
+
+    for tries in range(1, (1 << difficulty) * 64 + 1):
+        solution = (tries - 1).to_bytes(8, "big")
+        digest = argon2id.kdf(
+            32, POW_LABEL + solution, salt, opslimit=iterations, memlimit=memory_kib * 1024
+        )
+        if _leading_zero_bits(digest) >= difficulty:
+            return {"solution": b64url(solution), "tries": tries}
+    raise BadRequest("no solution found")  # 64 times the expected work: practically never
+
+
 def _now_ms() -> int:
     return int(time.time() * 1000)
 
@@ -319,6 +385,8 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._send_json(200, fakes.push_clear())
         if (method, path) == ("PUT", "/_fake/push/reject"):
             return self._send_json(200, fakes.push_set_rejected(self._json_body()))
+        if (method, path) == ("POST", "/_fake/pow"):
+            return self._send_json(200, pow_solve(self._json_body()))
         for provider in PROVIDERS:
             base = f"/oidc/{provider}"
             if method == "GET" and path == f"{base}/.well-known/openid-configuration":

@@ -68,6 +68,17 @@ paths:
     post:
       operationId: startEmail
       summary: Send a verification code to an email address
+      description: >
+        Sends a 6-digit code to the address and opens a session for it. The answer is the
+        same whether or not the address has an account here, so that nobody learns it
+        without the code: whether a new account may be created (method switched on,
+        invite code, registration limit) is decided at verify. Every request needs a
+        solved challenge for the method email. An invite_code given here must be usable;
+        it is used up only when verify creates an account. Sending limits, all
+        USIR_AUTH_DELIVERY_LIMIT_EXCEEDED with retry_in_ms: per client address 10, then 10
+        an hour; per email address one a minute (resend_after_ms) and 10, then 10 a day.
+        USIR_AUTH_METHOD_DISABLED means the server cannot send email at all. Earlier
+        codes stay valid after a resend.
       security: []
       requestBody: {$ref: '#/components/requestBodies/StartCode'}
       responses:
@@ -76,24 +87,37 @@ paths:
         '403': {$ref: 'common.yaml#/components/responses/Forbidden'}
         '429': {$ref: 'common.yaml#/components/responses/TooManyRequests'}
         '502': {$ref: 'common.yaml#/components/responses/Unavailable'}
-      x-usir-errors: [USIR_AUTH_METHOD_DISABLED, USIR_AUTH_INVITE_CODE_REQUIRED, USIR_AUTH_INVITE_CODE_INVALID, USIR_AUTH_CHALLENGE_REQUIRED, USIR_AUTH_CHALLENGE_INVALID, USIR_AUTH_DELIVERY_LIMIT_EXCEEDED, USIR_AUTH_DELIVERY_FAILED]
+      x-usir-errors: [USIR_AUTH_METHOD_DISABLED, USIR_AUTH_INVITE_CODE_INVALID, USIR_AUTH_CHALLENGE_REQUIRED, USIR_AUTH_CHALLENGE_INVALID, USIR_AUTH_DELIVERY_LIMIT_EXCEEDED, USIR_AUTH_DELIVERY_FAILED]
   /_usir/client/v1/auth/email/verify:
     post:
       operationId: verifyEmail
       summary: Check the email code and get a login token
+      description: >
+        A right code logs in to the account of the address, or creates one (new_account).
+        Creating one follows the registration rules: USIR_AUTH_METHOD_DISABLED when email
+        registration is switched off, USIR_AUTH_INVITE_CODE_REQUIRED when the server
+        requires an invite code and the start request had none (start again with one),
+        USIR_AUTH_INVITE_CODE_INVALID when it was used up meanwhile, 429 M_LIMIT_EXCEEDED
+        over the registration limit of the client address. Such a refusal leaves the
+        code usable until it expires. A wrong code gives USIR_AUTH_CODE_INVALID with the
+        attempts left; after 5 wrong codes, after 10 minutes, or once used, the session
+        gives USIR_AUTH_CODE_EXPIRED. A deactivated account gives 403 M_USER_DEACTIVATED.
       security: []
       requestBody: {$ref: '#/components/requestBodies/VerifyCode'}
       responses:
         '200': {$ref: '#/components/responses/Login'}
         '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+        '403': {$ref: 'common.yaml#/components/responses/Forbidden'}
         '429': {$ref: 'common.yaml#/components/responses/TooManyRequests'}
-      x-usir-errors: [USIR_AUTH_CODE_INVALID, USIR_AUTH_CODE_EXPIRED, USIR_AUTH_LOGIN_GUARD_REQUIRED, USIR_AUTH_LOGIN_GUARD_INVALID]
+      x-usir-errors: [USIR_AUTH_METHOD_DISABLED, USIR_AUTH_INVITE_CODE_REQUIRED, USIR_AUTH_INVITE_CODE_INVALID, USIR_AUTH_CODE_INVALID, USIR_AUTH_CODE_EXPIRED, USIR_AUTH_LOGIN_GUARD_REQUIRED, USIR_AUTH_LOGIN_GUARD_INVALID]
   /_usir/client/v1/auth/phone/start:
     post:
       operationId: startPhone
       summary: Send a verification code by SMS
-      description: Limited per number, per address and per country, with a daily total budget set by the operator.
+      description: >
+        As email/start, for a phone number in E.164 form. Limited per number, per address
+        and per country, with a daily total budget set by the operator.
       security: []
       requestBody: {$ref: '#/components/requestBodies/StartCode'}
       responses:
@@ -102,19 +126,21 @@ paths:
         '403': {$ref: 'common.yaml#/components/responses/Forbidden'}
         '429': {$ref: 'common.yaml#/components/responses/TooManyRequests'}
         '502': {$ref: 'common.yaml#/components/responses/Unavailable'}
-      x-usir-errors: [USIR_AUTH_METHOD_DISABLED, USIR_AUTH_INVITE_CODE_REQUIRED, USIR_AUTH_INVITE_CODE_INVALID, USIR_AUTH_CHALLENGE_REQUIRED, USIR_AUTH_CHALLENGE_INVALID, USIR_AUTH_DELIVERY_LIMIT_EXCEEDED, USIR_AUTH_DELIVERY_FAILED]
+      x-usir-errors: [USIR_AUTH_METHOD_DISABLED, USIR_AUTH_INVITE_CODE_INVALID, USIR_AUTH_CHALLENGE_REQUIRED, USIR_AUTH_CHALLENGE_INVALID, USIR_AUTH_DELIVERY_LIMIT_EXCEEDED, USIR_AUTH_DELIVERY_FAILED]
   /_usir/client/v1/auth/phone/verify:
     post:
       operationId: verifyPhone
       summary: Check the SMS code and get a login token
+      description: As email/verify.
       security: []
       requestBody: {$ref: '#/components/requestBodies/VerifyCode'}
       responses:
         '200': {$ref: '#/components/responses/Login'}
         '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+        '403': {$ref: 'common.yaml#/components/responses/Forbidden'}
         '429': {$ref: 'common.yaml#/components/responses/TooManyRequests'}
-      x-usir-errors: [USIR_AUTH_CODE_INVALID, USIR_AUTH_CODE_EXPIRED, USIR_AUTH_LOGIN_GUARD_REQUIRED, USIR_AUTH_LOGIN_GUARD_INVALID]
+      x-usir-errors: [USIR_AUTH_METHOD_DISABLED, USIR_AUTH_INVITE_CODE_REQUIRED, USIR_AUTH_INVITE_CODE_INVALID, USIR_AUTH_CODE_INVALID, USIR_AUTH_CODE_EXPIRED, USIR_AUTH_LOGIN_GUARD_REQUIRED, USIR_AUTH_LOGIN_GUARD_INVALID]
   /_usir/client/v1/auth/oidc/nonce:
     post:
       operationId: createOidcNonce
@@ -458,10 +484,19 @@ paths:
     get:
       operationId: getRelayCredentials
       summary: Temporary relay (TURN) credentials and addresses
+      description: >
+        Credentials of the TURN REST convention, which the relay (coturn with
+        use-auth-secret) checks on its own: username is "<expiry unix seconds>:<label>",
+        password is base64(HMAC-SHA1(shared secret, username)). The label is random, one
+        per account and UTC day; it is not the account ID and only the module knows
+        whose it is. Ask only the relay of the account's own server, and ask again
+        before ttl_ms has passed. A server without a relay answers 404
+        USIR_RELAY_UNAVAILABLE (server_info.relay.available is false). Per account, 20
+        requests at once and then one every 30 seconds (429 M_LIMIT_EXCEEDED).
       security: [{matrixAccessToken: []}]
       responses:
         '200':
-          description: Credentials valid for about one hour.
+          description: Credentials, valid for one hour by default (tunable relay.credential_ttl_minutes).
           content:
             application/json:
               schema:
@@ -469,16 +504,26 @@ paths:
                 required: [v, username, password, ttl_ms, uris, max_file_bytes]
                 properties:
                   v: {$ref: 'common.yaml#/components/schemas/V'}
-                  username: {type: string}
-                  password: {type: string}
-                  ttl_ms: {type: integer, minimum: 1}
+                  username:
+                    type: string
+                    pattern: '^[0-9]+:[A-Za-z0-9_-]{22}$'
+                  password: {type: string, description: Standard base64 of the 20-byte HMAC-SHA1.}
+                  ttl_ms: {type: integer, minimum: 1, description: Until the expiry in the username.}
                   uris:
                     type: array
+                    minItems: 1
+                    maxItems: 10
+                    description: For example turn:turn.example.org:3478?transport=udp and turns:turn.example.org:443?transport=tcp.
                     items: {type: string, pattern: '^turns?:'}
-                  max_file_bytes: {type: integer, minimum: 0, description: Largest single file this relay forwards.}
+                  max_file_bytes:
+                    type: integer
+                    minimum: 0
+                    description: Largest single file this relay forwards (tunable relay.max_file_mib, 200 MiB by default); the same as server_info.relay.max_file_bytes.
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+        '403': {$ref: 'common.yaml#/components/responses/Forbidden'}
         '404': {$ref: 'common.yaml#/components/responses/NotFound'}
         '429': {$ref: 'common.yaml#/components/responses/TooManyRequests'}
-      x-usir-errors: [USIR_RELAY_UNAVAILABLE, USIR_RELAY_QUOTA_EXCEEDED]
+      x-usir-errors: [USIR_RELAY_UNAVAILABLE, USIR_RELAY_QUOTA_EXCEEDED, USIR_USAGE_LIMIT_EXCEEDED]
 components:
   securitySchemes:
     matrixAccessToken: {$ref: 'common.yaml#/components/securitySchemes/matrixAccessToken'}
@@ -610,9 +655,16 @@ components:
               address:
                 type: string
                 maxLength: 320
-                description: The email address, or the phone number in E.164 form. The server stores only a keyed hash.
+                description: >
+                  The email address, or the phone number in E.164 form. The server stores
+                  only a keyed hash. Email addresses are compared in lower case, with the
+                  domain in its ASCII form; quoted or non-ASCII local parts are refused.
               challenge: {$ref: 'common.yaml#/components/schemas/ChallengeAnswer'}
-              invite_code: {type: string}
+              invite_code:
+                type: string
+                description: >
+                  Only for a new account on a server that requires invite codes. Checked
+                  here, used up when verify creates the account.
     VerifyCode:
       required: true
       content:
@@ -622,7 +674,7 @@ components:
             required: [v, session_id, code]
             properties:
               v: {$ref: 'common.yaml#/components/schemas/V'}
-              session_id: {type: string}
+              session_id: {type: string, maxLength: 64}
               code: {type: string, pattern: '^[0-9]{6}$'}
               login_guard: {type: string}
     Oidc:
@@ -641,7 +693,9 @@ components:
               login_guard: {type: string}
   responses:
     CodeSent:
-      description: Code sent. Valid for 10 minutes, at most 5 attempts.
+      description: >
+        Code sent. Valid for 10 minutes, at most 5 attempts. resend_after_ms is how long
+        to wait before asking for another code to the same destination.
       content:
         application/json:
           schema:

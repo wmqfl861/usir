@@ -83,7 +83,7 @@ async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         static_hosts,
         Arc::clone(&clock),
     ));
-    let source = Arc::new(ListingFetcher::new(discovery));
+    let source = Arc::new(ListingFetcher::new(discovery, Arc::clone(&clock)));
     let worker = Worker::new(
         store.clone(),
         source,

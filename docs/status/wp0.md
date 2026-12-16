@@ -1,6 +1,6 @@
 # WP0 公共基础
 
-- 阶段：骨架完成；0A 的接口约定、服务器底座和开发环境已完成，需求追踪表在做；0B 第一步进行中
+- 阶段：骨架和 0A 已完成，本线程转为集成值守；0B 第一步进行中
 - 更新时间：2026-12-16
 
 WP0 分三段：骨架（本线程）、0A 接口约定和服务器底座（本线程接着做，之后担任集成值守）、0B 客户端底座（另一条线程，分两步）。0A 和 0B 都属于 WP0，PR 标题的范围都写 `wp0`。
@@ -25,14 +25,17 @@ WP0 分三段：骨架（本线程）、0A 接口约定和服务器底座（本�
 - WP1、WP2、WP10 开启后，去掉了它们在 `OWNERS.yaml` 里由 wp0 代管的行（#5）。
 - 本地开发环境（#7）：两台互相联邦的 Synapse（`hs1.usir.test`、`hs2.usir.test`），各带 PostgreSQL、入口代理（Caddy）和 coturn，外加邮件（Mailpit）、短信、第三方登录和推送的替身。Synapse 的配置基线初版在 `server/deploy/dev/synapse/baseline.yaml`。用法见 [server/deploy/dev/README.md](../../server/deploy/dev/README.md)。
 - 目录服务的流水线（#11，WP10 提的）：`directory.yml` 跑 rustfmt、clippy 和连 PostgreSQL 的测试，工具链和 `core/` 一样是 1.97.0。服务器流水线不再因目录服务的改动触发。`tools/tests/test_ci_workflow.py` 检查 `pipelines.yaml` 的每条流水线都接进了 `ci.yml`，组件目录下的每个文件都会触发某条流水线。
+- 需求追踪表的初版（#21）：`docs/trace/` 按需求文档“需求”页第 268 版逐条列出 374 行，每行填了范围（首版 233、后续 35、说明 88、待确认 18）和负责的工作包，第一个是牵头方，测试一栏留给各工作包。格式和检查脚本 `tools/ci/trace_table.py` 的用法见 [docs/trace/README.md](../trace/README.md)。
+- 本地检查和生成代码的脚本（#34）：`tools/check.sh` 按改动挑出 CI 会跑的流水线，在本机跑它们的检查；`tools/gen.sh` 重新生成或检查全部生成的代码。
 
 ## 下一步
 
-0A（本线程）：
+集成值守（本线程）：
 
-1. 需求追踪表的初版：按需求文档逐条列出，填上负责的工作包。
-
-0A 完成后本线程担任集成值守。
+- 维护 `.github/workflows/`、`tools/`、`OWNERS.yaml` 和开发环境，按各包的请求加流水线和配置。
+- 新的工作包开启时去掉它在 `OWNERS.yaml` 里的代管，把“代管的工作包”一节里指向它的 issue 交给它。
+- 主干的 CI 和每晚的端到端测试失败时分诊，偶发的失败建 issue 给负责的包。
+- 需求文档改了以后同步需求追踪表（`docs/trace/README.md` 的最后一节）；G1 和 G3 时用 `tools/ci/trace_table.py report --gate` 核对。
 
 0B（另一条线程）第一步：Rust 工作区和各模块的骨架，C2 的接口和四个基础假实现，最小的 Matrix 封装，核心库的流水线。第二步：C1 的入口对象、Dart 绑定和 Mock 机制，Flutter 空壳 App，三端编译，App 和安装包的流水线。
 
@@ -53,10 +56,26 @@ WP0 分三段：骨架（本线程）、0A 接口约定和服务器底座（本�
 - 经 Synapse 回调拒绝请求时，客户端收到的 `errcode` 就是 `USIR_` 码，这依赖 Synapse 没有写进文档的行为。`tests/integration/` 按 `contracts/testvectors/errors/callback.json` 核对它，升级 Synapse 时这个测试必须通过。WP1 的集成测试另外核对过，1.167.0 的 `check_login_for_spam` 返回（错误码，字段）的元组同样生效。
 - 配置基线的初版在 `server/deploy/dev/synapse/baseline.yaml`，这个文件已登记给 WP1。开发环境的 `UsirModule` 配置填了 `client_address_header` 和两个入口代理的 `trusted_proxies`（#10 之后）。入口代理的做法（只在 `/auth/` 和 `/_usir/public/` 上带 `X-Usir-Client-Address`，删掉所有转发头，不转发 `/_synapse/admin`）在 `server/deploy/dev/ingress/Caddyfile`，冒烟测试经回显的上游逐条检查，生产的代理配置可以照着写。
 - 替身的接口见 `server/deploy/dev/README.md`。TURN 的共享密钥在 `server/deploy/dev/.local/turn_secret`，中继子包签发凭据时用它。
+- 邮箱验证码（#27 之后）：开发环境的 `UsirModule` 配置加了 `auth.identity_key_path` 和 `auth.email`，验证码发到 Mailpit。两台服务器各有一把身份密钥，`env.sh up` 生成在 `.local/identity_key_hs1`、`.local/identity_key_hs2`，`env.sh reset` 连同数据一起删。冒烟测试在 hs1 上走一遍邮箱验证码的注册和登录（人机验证题由替身的 `POST /_fake/pow` 按接口约定解），也就覆盖了 `auth` 的表在 PostgreSQL 上的读写。可调数值按 WP1 的意见只改了一个：`auth.registrations_per_hour` 放宽到 1000，因为开发环境的请求都算在网关地址下；其他用模块的默认值。后台的登录（#50 之后）：`auth.admin_link_key_path` 指向每台服务器自己的后台链接密钥（`.local/admin_link_key_hs<N>`），`tools/dev/env.sh admin [hs1|hs2] <命令>` 在容器里运行后台的命令行，冒烟测试签一条链接、换会话、核对 Cookie 的属性和退出登录。
 
 ## 给 WP3 和 WP9 的交接说明（开启时）
 
 - 推送：App 登记推送时带 `"format": "event_id_only"` 和 `"org.matrix.msc4076.disable_badge_count": true`，网关只收到事件编号、房间编号和优先级。但 Synapse 1.167.0 在读回执让未读的房间数变化时，会另发一条只带未读数的推送，公开和私有的读回执都会，不受这个标志约束。App 不发送任何读回执，网关才看不到未读数。开发环境的推送替身可以复现，见 `server/deploy/dev/README.md`。
+
+## 代管的工作包
+
+WP3 到 WP9 开启之前由 wp0 代管（`OWNERS.yaml` 的 `caretakers`）。指向它们的约定变更 issue 都带 `contracts` 和包的标签，留给各包开工时先处理，在 GitHub 上用 `is:issue is:open label:contracts label:wp3` 这样的条件就能列出。截至 2026-12-16：
+
+| 工作包 | issue |
+| --- | --- |
+| WP3 | #13（#10 登录放行和人机验证）、#22（#20 社群事件）、#31（#28 目录、举报和治理）、#35（#27 邮箱验证码）、#46（#43 目录搜索改用 POST） |
+| WP4 | #14（#10）、#36（#27） |
+| WP5 | #15（#10）、#37（#27） |
+| WP6 | #23（#20）、#32（#28）、#47（#43） |
+| WP7 | #16（#10）、#38（#27） |
+| WP8 | #24（#20）、#33（#28） |
+
+另有 RUSTSEC-2026-0502（SQLCipher 内置的 SQLite）：#6，WP3 和 0B。0B 在建核心库的骨架，WP3 的 #13 和 #22 已经转告 0B。
 
 ## 已经达到的验收标准
 

@@ -8,9 +8,13 @@ and ``probe_module.ProbeModule``, then talks HTTP to it. Takes about ten seconds
 
 from __future__ import annotations
 
+import base64
+import hashlib
+import hmac
 import json
 import os
 import socket
+import sqlite3
 import subprocess
 import sys
 import time
@@ -23,7 +27,15 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from probe_module import REJECTED_UPLOAD, STATE_SPAM_TYPE, TRIGGERS, load_callback_cases
+from probe_module import (
+    REJECTED_UPLOAD,
+    SERVICE_INVITES,
+    STATE_SPAM_TYPE,
+    TRIGGERS,
+    load_callback_cases,
+)
+
+from tests.auth.smtp_sink import SmtpSink
 
 pytestmark = pytest.mark.integration
 
@@ -31,7 +43,17 @@ MODULES_ROOT = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
 SECRET = "+64210000000"
 SHARED_SECRET = "integration-test-only"
-CHEAP_POW = {"auth.pow_memory_kib": 1024, "auth.pow_difficulty_key": 2}
+CHEAP_POW = {
+    "auth.pow_memory_kib": 1024,
+    "auth.pow_difficulty_key": 2,
+    "auth.pow_difficulty_email": 2,
+}
+#: Test-only identity key (32 bytes of 0x2a) and admin link key (32 bytes of 0x2b).
+IDENTITY_KEY = "KioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKio="
+ADMIN_LINK_KEY = "KysrKysrKysrKysrKysrKysrKysrKysrKysrKysrKys="
+EMAIL = "integration.alice@example.org"
+TURN_SECRET = "integration-turn-secret-0123"
+TURN_URIS = ["turn:127.0.0.1:3478?transport=udp", "turns:127.0.0.1:443?transport=tcp"]
 
 
 @dataclass
@@ -71,7 +93,7 @@ def free_port() -> int:
         return int(s.getsockname()[1])
 
 
-def write_config(directory: Path, port: int) -> Path:
+def write_config(directory: Path, port: int, smtp_port: int) -> Path:
     from signedjson.key import generate_signing_key, write_signing_keys
 
     with open(directory / "signing.key", "w") as fh:
@@ -124,7 +146,21 @@ def write_config(directory: Path, port: int) -> Path:
             {"module": "usir_synapse_dev.DevLoginModule", "config": {}},
             {
                 "module": "usir_synapse.UsirModule",
-                "config": {"admin_api_base_url": base_url, "tunables": CHEAP_POW},
+                "config": {
+                    "admin_api_base_url": base_url,
+                    "tunables": CHEAP_POW,
+                    "relay": {"turn_shared_secret": TURN_SECRET, "uris": TURN_URIS},
+                    "auth": {
+                        "identity_key": IDENTITY_KEY,
+                        "admin_link_key": ADMIN_LINK_KEY,
+                        "email": {
+                            "smtp_host": "127.0.0.1",
+                            "smtp_port": smtp_port,
+                            "smtp_security": "none",
+                            "from": "U社 <codes@hs1.usir.test>",
+                        },
+                    },
+                },
             },
             {
                 "module": "probe_module.ProbeModule",
@@ -138,10 +174,16 @@ def write_config(directory: Path, port: int) -> Path:
 
 
 @pytest.fixture(scope="module")
-def server(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Server]:
+def smtp() -> Iterator[SmtpSink]:
+    with SmtpSink() as sink:
+        yield sink
+
+
+@pytest.fixture(scope="module")
+def server(tmp_path_factory: pytest.TempPathFactory, smtp: SmtpSink) -> Iterator[Server]:
     directory = tmp_path_factory.mktemp("synapse")
     port = free_port()
-    config = write_config(directory, port)
+    config = write_config(directory, port, smtp.port)
     env = dict(os.environ, PYTHONPATH=os.pathsep.join([str(MODULES_ROOT), str(HERE)]))
     output = open(directory / "stdout.txt", "w")  # noqa: SIM115
     process = subprocess.Popen(  # noqa: S603
@@ -208,11 +250,33 @@ def test_unknown_routes(server: Server) -> None:
     assert (status, body["errcode"]) == (405, "M_UNRECOGNIZED")
 
 
+def admin_cookie(server: Server, actor: str = "probe-operator") -> dict[str, str]:
+    """A real admin session: a login link made with the link key, exchanged once."""
+    from usir_synapse.auth.admin import AdminLinkKey, make_link_token
+
+    token = make_link_token(
+        AdminLinkKey.parse(ADMIN_LINK_KEY), "hs1.usir.test", actor, int(time.time() * 1000)
+    )
+    status, headers, body = server.request(
+        "POST", "/_usir/admin/v1/session", {"v": 1, "link_token": token}
+    )
+    assert status == 200, body
+    cookie = headers["Set-Cookie"]
+    assert "HttpOnly" in cookie and "Secure" in cookie and "SameSite=strict" in cookie
+    assert "Path=/_usir/admin/" in cookie
+    # The same link again: used up.
+    status, _, body = server.request(
+        "POST", "/_usir/admin/v1/session", {"v": 1, "link_token": token}
+    )
+    assert (status, body["errcode"]) == (401, "USIR_ADMIN_SESSION_INVALID")
+    return {"Cookie": cookie.split(";", 1)[0]}
+
+
 def test_admin_session_and_its_checks(server: Server) -> None:
     path = "/_usir/admin/v1/probe/echo"
     status, _, body = server.request("POST", path, {"a": 1})
     assert (status, body["errcode"]) == (401, "USIR_ADMIN_SESSION_REQUIRED")
-    cookie = {"Cookie": "usir_admin_session=probe-session"}
+    cookie = admin_cookie(server)
     status, _, body = server.request("POST", path, {"a": 1}, headers=cookie)
     assert status == 200 and body == {"actor": "probe-operator", "body": {"a": 1}}
     status, _, body = server.request(
@@ -244,6 +308,31 @@ def test_admin_api_as_the_service_account(server: Server) -> None:
     assert me["device_id"] in body["devices"]
     assert body["destination"] is None  # never talked to hs2
     assert body["missing"] == 404
+
+
+def test_relay_credentials(server: Server) -> None:
+    status, _, info = server.request("GET", "/_usir/client/v1/server_info")
+    assert info["relay"] == {"available": True, "max_file_bytes": 200 * 1024 * 1024}
+    status, _, body = server.request("GET", "/_usir/client/v1/relay/credentials")
+    assert (status, body["errcode"]) == (401, "M_MISSING_TOKEN")
+    token = dev_login(server, "relay-user")
+    status, _, body = server.request("GET", "/_usir/client/v1/relay/credentials", token=token)
+    assert status == 200, body
+    expiry, label = body["username"].split(":")
+    assert abs(int(expiry) - time.time() - 3600) < 60
+    assert "relay-user" not in label
+    mac = hmac.new(TURN_SECRET.encode(), body["username"].encode(), hashlib.sha1).digest()
+    assert body["password"] == base64.b64encode(mac).decode()
+    assert body["uris"] == TURN_URIS
+
+
+def test_the_service_account_is_exempt_from_rate_limits(server: Server) -> None:
+    token = dev_login(server, "rate-probe")
+    status, _, body = server.request(
+        "POST", "/_usir/client/v1/probe/service_invites", {}, token=token
+    )
+    assert status == 200, body
+    assert body == {"invited": SERVICE_INVITES}
 
 
 def test_bodies_stay_out_of_the_log(server: Server) -> None:
@@ -398,6 +487,43 @@ def key_login(server: Server, seed_b64: str, *, register: bool) -> dict[str, Any
     return result
 
 
+def solved(server: Server, method: str) -> dict[str, str]:
+    from usir_synapse.auth.pow import PowParams, solve
+    from usir_synapse.common import signing
+
+    status, _, puzzle = server.request(
+        "POST", "/_usir/client/v1/auth/challenge", {"v": 1, "method": method}
+    )
+    assert status == 200, puzzle
+    params = puzzle["params"]
+    solution = solve(
+        signing.b64url_decode(params["salt"]),
+        PowParams(params["memory_kib"], params["iterations"], params["difficulty"]),
+    )
+    return {"challenge_id": puzzle["challenge_id"], "solution": signing.b64url(solution)}
+
+
+def email_login(server: Server, smtp: SmtpSink, address: str) -> dict[str, Any]:
+    """Start, take the code from the SMTP sink, verify: a login result."""
+    import re
+    from email import message_from_bytes
+
+    before = len(smtp.received)
+    body = {"v": 1, "address": address, "challenge": solved(server, "email")}
+    status, _, started = server.request("POST", "/_usir/client/v1/auth/email/start", body)
+    assert status == 200, started
+    assert len(smtp.received) == before + 1  # sent before the answer
+    envelope = smtp.received[-1]
+    assert envelope.rcpt_to == [address]
+    message = message_from_bytes(envelope.data)
+    text = message.get_payload(decode=True).decode(message.get_content_charset())
+    (code,) = set(re.findall(r"\b[0-9]{6}\b", text))
+    body = {"v": 1, "session_id": started["session_id"], "code": code}
+    status, _, result = server.request("POST", "/_usir/client/v1/auth/email/verify", body)
+    assert status == 200, result
+    return {**result, "_code": code}
+
+
 def token_login(server: Server, result: dict[str, Any], **override: Any) -> tuple[int, Any]:
     body = {"type": "m.login.token", "token": result["login_token"]}
     body["device_id"] = result["device_id"]
@@ -411,7 +537,8 @@ def test_server_info(server: Server) -> None:
     status, _, info = server.request("GET", "/_usir/client/v1/server_info")
     assert status == 200
     assert info["server_name"] == "hs1.usir.test"
-    assert info["registration"]["methods"] == ["key"]
+    assert info["registration"]["methods"] == ["email", "key"]
+    assert info["registration"]["login_methods"] == ["email", "key"]
     assert info["registration"]["challenge"]["key"]["difficulty"] == 2
 
 
@@ -444,6 +571,122 @@ def test_key_identity_registers_logs_in_and_takes_over(server: Server) -> None:
     assert (status, body["errcode"]) == (401, "M_UNKNOWN_TOKEN")
     status, _, body = server.request("GET", "/_matrix/client/v3/account/whoami", token=new_token)
     assert status == 200 and body["device_id"] == second["device_id"]
+
+
+def test_email_codes_register_and_log_in(server: Server, smtp: SmtpSink) -> None:
+    first = email_login(server, smtp, EMAIL)
+    assert first["new_account"] is True and first["takeover_required"] is False
+    status, login = token_login(server, first)
+    assert status == 200, login
+    assert login["user_id"] == first["user_id"]
+
+    other = email_login(server, smtp, "integration.bob@example.org")
+    assert other["user_id"] != first["user_id"]
+
+    # Neither the addresses nor the codes reach Synapse's log or the database file.
+    log = server.log.read_text(encoding="utf-8", errors="replace")
+    for secret in (EMAIL, "integration.bob", "example.org", first["_code"], other["_code"]):
+        assert secret not in log, secret
+    for path in server.log.parent.glob("homeserver.db*"):  # with -wal and -journal files
+        database = path.read_bytes()
+        assert b"example.org" not in database, path
+        assert b"integration.alice" not in database, path
+
+
+def test_admin_api_invite_codes_and_config(server: Server) -> None:
+    cookie = admin_cookie(server, "ak")
+    status, _, invite = server.request(
+        "POST", "/_usir/admin/v1/invite_codes", {"v": 1, "max_uses": 2}, headers=cookie
+    )
+    assert status == 200, invite
+    assert invite["uses"] == 0 and invite["max_uses"] == 2
+    status, _, page = server.request("GET", "/_usir/admin/v1/invite_codes", headers=cookie)
+    assert status == 200 and invite["code"] in [item["code"] for item in page["items"]]
+    status, _, config = server.request("GET", "/_usir/admin/v1/config", headers=cookie)
+    assert status == 200
+    required = config["values"]["auth.invite_code_required"]
+    assert (required["value"], required["default"], required["type"]) == (False, False, "boolean")
+    status, _, config = server.request(
+        "PATCH",
+        "/_usir/admin/v1/config",
+        {"v": 1, "values": {"auth.pow_difficulty_email": 3}},
+        headers=cookie,
+    )
+    assert status == 200 and config["values"]["auth.pow_difficulty_email"]["value"] == 3
+    status, _, info = server.request("GET", "/_usir/client/v1/server_info")
+    assert info["registration"]["challenge"]["email"]["difficulty"] == 3  # at once
+    status, _, config = server.request(
+        "PATCH",
+        "/_usir/admin/v1/config",
+        {"v": 1, "values": {"auth.pow_difficulty_email": 2}},
+        headers=cookie,
+    )
+    assert status == 200
+    status, _, body = server.request(
+        "DELETE", f"/_usir/admin/v1/invite_codes/{invite['code']}", headers=cookie
+    )
+    assert status == 200, body
+    status, _, body = server.request("DELETE", "/_usir/admin/v1/session", headers=cookie)
+    assert status == 200
+    status, _, body = server.request("GET", "/_usir/admin/v1/config", headers=cookie)
+    assert (status, body["errcode"]) == (401, "USIR_ADMIN_SESSION_INVALID")
+
+
+def admin_cli(server: Server, *argv: str) -> subprocess.CompletedProcess[str]:
+    """``usir-admin -c homeserver.yaml ...``, as the deployer runs it on the server."""
+    config = server.log.parent / "homeserver.yaml"
+    return subprocess.run(  # noqa: S603
+        [sys.executable, "-m", "usir_synapse.auth.admin_cli", "-c", str(config), *argv],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        cwd=MODULES_ROOT,
+        check=False,
+    )
+
+
+def test_admin_command_line(server: Server) -> None:
+    result = admin_cli(server, "link", "--name", "ak")
+    assert result.returncode == 0, result.stderr
+    url = result.stdout.strip()
+    assert url.startswith(server.base + "/admin/#link=")
+    link = {"v": 1, "link_token": url.split("#link=", 1)[1]}
+    status, _, body = server.request("POST", "/_usir/admin/v1/session", link)
+    assert status == 200, body
+
+    result = admin_cli(server, "invite", "create", "--max-uses", "2", "--days", "1", "--json")
+    assert result.returncode == 0, result.stderr
+    invite = json.loads(result.stdout)
+    assert (invite["uses"], invite["max_uses"]) == (0, 2)
+    result = admin_cli(server, "invite", "list")
+    assert f"{invite['code']}  已用 0/2  到期 " in result.stdout, result.stderr
+
+    result = admin_cli(server, "config", "set", "auth.pow_difficulty_email=3")
+    assert result.stdout.startswith("auth.pow_difficulty_email = 3"), result.stderr
+    _, _, info = server.request("GET", "/_usir/client/v1/server_info")
+    assert info["registration"]["challenge"]["email"]["difficulty"] == 3
+    result = admin_cli(server, "config", "set", "auth.pow_difficulty_email=99")
+    assert result.returncode == 1 and "400 M_INVALID_PARAM" in result.stderr
+    result = admin_cli(server, "config", "set", "auth.pow_difficulty_email=2")
+    assert result.returncode == 0, result.stderr
+    result = admin_cli(server, "config", "get", "auth.pow_difficulty_email", "--json")
+    assert json.loads(result.stdout)["auth.pow_difficulty_email"]["value"] == 2
+
+    result = admin_cli(server, "call", "GET", "/session", "--name", "ops")
+    assert json.loads(result.stdout)["actor"] == "ops", result.stderr
+    result = admin_cli(server, "invite", "revoke", invite["code"])
+    assert result.returncode == 0, result.stderr
+    assert "已撤销" in admin_cli(server, "invite", "list").stdout
+
+    # Every command logged out again.
+    database = sqlite3.connect(server.log.parent / "homeserver.db")
+    try:
+        rows = database.execute(
+            "SELECT COUNT(*) FROM usir_auth_admin_sessions WHERE actor IN ('cli', 'ops')"
+        ).fetchall()
+    finally:
+        database.close()
+    assert rows == [(0,)]
 
 
 def _refusal(body: dict[str, Any]) -> dict[str, Any]:

@@ -97,11 +97,21 @@ pub const USIR_DM_TEMPLATE_REQUIRED: &str = "USIR_DM_TEMPLATE_REQUIRED";
 pub const USIR_DM_THIRD_ACCOUNT: &str = "USIR_DM_THIRD_ACCOUNT";
 /// governance (owner wp10), HTTP 409
 pub const USIR_GOVERNANCE_APPEAL_PERIOD: &str = "USIR_GOVERNANCE_APPEAL_PERIOD";
+/// governance (owner wp10), HTTP 403, returned by a Synapse callback
+pub const USIR_GOVERNANCE_COMMUNITY_BLOCKED: &str = "USIR_GOVERNANCE_COMMUNITY_BLOCKED";
+/// governance (owner wp10), HTTP 400
+pub const USIR_GOVERNANCE_EVIDENCE_INVALID: &str = "USIR_GOVERNANCE_EVIDENCE_INVALID";
+/// governance (owner wp10), HTTP 409
+pub const USIR_GOVERNANCE_IS_LOCAL: &str = "USIR_GOVERNANCE_IS_LOCAL";
+/// governance (owner wp10), HTTP 409
+pub const USIR_GOVERNANCE_NOT_LOCAL: &str = "USIR_GOVERNANCE_NOT_LOCAL";
+/// governance (owner wp10), HTTP 409
+pub const USIR_GOVERNANCE_NOT_SUSPENDED: &str = "USIR_GOVERNANCE_NOT_SUSPENDED";
 /// governance (owner wp10), HTTP 403
 pub const USIR_GOVERNANCE_PICKUP_TOKEN_INVALID: &str = "USIR_GOVERNANCE_PICKUP_TOKEN_INVALID";
 /// governance (owner wp10), HTTP 404
 pub const USIR_GOVERNANCE_REPORT_NOT_FOUND: &str = "USIR_GOVERNANCE_REPORT_NOT_FOUND";
-/// governance (owner wp10), HTTP 403
+/// governance (owner wp10), HTTP 403, returned by a Synapse callback
 pub const USIR_GOVERNANCE_SERVER_BLOCKED: &str = "USIR_GOVERNANCE_SERVER_BLOCKED";
 /// governance (owner wp10), HTTP 400
 pub const USIR_GOVERNANCE_TARGET_INVALID: &str = "USIR_GOVERNANCE_TARGET_INVALID";
@@ -413,6 +423,41 @@ pub const ALL: &[ErrorCodeInfo] = &[
     ErrorCodeInfo {
         code: USIR_GOVERNANCE_APPEAL_PERIOD,
         http: 409,
+        params: &["appeal_until_ts"],
+        retry: false,
+        via_callback: false,
+    },
+    ErrorCodeInfo {
+        code: USIR_GOVERNANCE_COMMUNITY_BLOCKED,
+        http: 403,
+        params: &[],
+        retry: false,
+        via_callback: true,
+    },
+    ErrorCodeInfo {
+        code: USIR_GOVERNANCE_EVIDENCE_INVALID,
+        http: 400,
+        params: &[],
+        retry: false,
+        via_callback: false,
+    },
+    ErrorCodeInfo {
+        code: USIR_GOVERNANCE_IS_LOCAL,
+        http: 409,
+        params: &[],
+        retry: false,
+        via_callback: false,
+    },
+    ErrorCodeInfo {
+        code: USIR_GOVERNANCE_NOT_LOCAL,
+        http: 409,
+        params: &[],
+        retry: false,
+        via_callback: false,
+    },
+    ErrorCodeInfo {
+        code: USIR_GOVERNANCE_NOT_SUSPENDED,
+        http: 409,
         params: &[],
         retry: false,
         via_callback: false,
@@ -436,7 +481,7 @@ pub const ALL: &[ErrorCodeInfo] = &[
         http: 403,
         params: &[],
         retry: false,
-        via_callback: false,
+        via_callback: true,
     },
     ErrorCodeInfo {
         code: USIR_GOVERNANCE_TARGET_INVALID,

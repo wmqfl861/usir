@@ -282,6 +282,9 @@ class FakeModuleApi:
         self.access_tokens: dict[str, tuple[str, str | None]] = {}
         self.login_tokens: list[tuple[str, int]] = []
         self.ratelimit_override_callbacks: list[Callable[..., Any]] = []
+        #: user ID -> (messages_per_second, burst_count): Synapse's ratelimit_override
+        #: table, written through the fake admin API
+        self.ratelimit_overrides: dict[str, tuple[int, int]] = {}
         #: Module callbacks by name (check_event_allowed, user_may_join_room, ...), in
         #: the order they were registered, as Synapse calls them.
         self.module_callbacks: dict[str, list[Callable[..., Any]]] = {}
@@ -618,9 +621,16 @@ class FakeRequest:
         self.content = io.BytesIO(body or b"")
         self._cookies = {k.encode(): v.encode() for k, v in (cookies or {}).items()}
         self._client_address = client_address
+        #: Cookies the handler set: name -> value and attributes, as ``addCookie`` got them.
+        self.set_cookies: dict[str, dict[str, Any]] = {}
 
     def getCookie(self, name: bytes) -> bytes | None:
         return self._cookies.get(name)
+
+    def addCookie(self, k: str | bytes, v: str | bytes, **attributes: Any) -> None:
+        name = k.decode() if isinstance(k, bytes) else k
+        value = v.decode() if isinstance(v, bytes) else v
+        self.set_cookies[name] = {"value": value, **attributes}
 
     def getClientAddress(self) -> IPv4Address | IPv6Address:
         if ":" in self._client_address:
@@ -676,10 +686,24 @@ class FakeAdminApi:
     def _builtin(self, method: str, path: str, body: Any) -> HttpResponse:
         """The admin endpoints that act on ``FakeModuleApi``'s accounts and devices.
 
-        Listing and deleting devices, and deactivating, for accounts the fake knows;
-        everything else answers ``200 {}``.
+        Listing and deleting devices, deactivating, and the rate limit override, for
+        accounts the fake knows; everything else answers ``200 {}``.
         """
         api = self._api
+        match = re.fullmatch(r"/v1/users/([^/]+)/override_ratelimit", path)
+        if match and unquote(match.group(1)) in api.users:
+            user_id = unquote(match.group(1))
+            if method == "POST":
+                body = body or {}
+                values = (body.get("messages_per_second", 0), body.get("burst_count", 0))
+                api.ratelimit_overrides[user_id] = values
+            elif method == "DELETE":
+                api.ratelimit_overrides.pop(user_id, None)
+                return _json_response(200, {})
+            stored = api.ratelimit_overrides.get(user_id)
+            if stored is None:
+                return _json_response(200, {})
+            return _json_response(200, {"messages_per_second": stored[0], "burst_count": stored[1]})
         match = re.fullmatch(r"/v2/users/([^/]+)/(devices|delete_devices)", path)
         if match and unquote(match.group(1)) in api.users:
             user_id = unquote(match.group(1))
