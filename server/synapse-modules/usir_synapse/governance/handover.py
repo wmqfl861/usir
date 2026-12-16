@@ -1,0 +1,955 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Handing reports over to other servers and the directory, and taking the reports
+other servers hand over (R10-04, AC7; contracts/http/public-governance.yaml).
+
+Outbound (``Handovers``). A report of this server's user goes to the recipients of the
+submit answer (``reports.Reports._recipients``): the community's server or the other
+account's server, and the directory for a listed community. ``plan`` makes a pickup
+token (32 random bytes) for each; the database keeps its SHA-256 in
+``usir_governance_handovers``, written with the report. The token itself, and the
+reporter's Megolm session keys for the server holding the room, stay in memory only.
+The task ``governance_handover`` announces the report (``receiveReport``: the other
+server's ``/_usir/public/v1/reports/inbound`` through Synapse's federation client, or
+the directory's ``/v1/reports`` at its configured URL), again with backoff while the
+token is valid (1 hour); a recipient that answers another 4xx than 429 is not asked
+again. The recipient fetches the details back with the token (``fetchReport``, the
+token in the body): once only. The copy never names the reporter; it carries the
+content when the evidence key sealed it, and the session keys only for the server
+holding the room, while this server has them: they go after that server's pickup or
+when the hour is over, and a restart loses them, so the recipient then keeps this
+server's results. After a restart the announcements that did not get through get new
+tokens, with the same end.
+
+Inbound (``Inbound``). ``receiveReport`` answers at once and queues the fetch; the task
+``governance_inbound_reports`` fetches from the named server through Synapse's
+federation client, which finds it with the Matrix discovery rules, so a forged
+announcement gets no details and is dropped. So is a report that does not concern
+this server: a community created here, or a private chat with an account here. The
+evidence is checked again against this server's copy (``evidence.check_evidence``,
+without a reporter: the reporting server checked that), the session keys serve only
+that check, and the report is kept with origin ``inbound``, once.
+
+Logs carry report IDs, the kinds of recipient and counts: never server names, tokens,
+accounts or content.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import re
+import secrets
+from collections import OrderedDict
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any, Protocol, TypeGuard
+
+from synapse.api.errors import HttpResponseException
+from synapse.module_api.errors import SynapseError
+
+from usir_synapse.common import constants
+from usir_synapse.common.error_codes import (
+    USIR_GOVERNANCE_PICKUP_TOKEN_INVALID,
+    USIR_GOVERNANCE_SERVER_BLOCKED,
+)
+from usir_synapse.common.errors import UsirError
+from usir_synapse.common.ratelimit import Limit, RateLimitedError
+from usir_synapse.common.rooms import RoomKind
+from usir_synapse.common.service import HttpSender
+from usir_synapse.common.signing import b64url
+from usir_synapse.governance.accounts import USER_ID_RE
+from usir_synapse.governance.admin import check_version, invalid
+from usir_synapse.governance.communities import valid_room_id
+from usir_synapse.governance.evidence import (
+    DIRECT_SENDERS,
+    EVENT_ID_RE,
+    MAX_BODY,
+    MAX_TS,
+    UNVERIFIED,
+    Checked,
+    EventReader,
+    EventsSubmission,
+    Sealed,
+    check_evidence,
+)
+from usir_synapse.governance.guard import MEMBER
+from usir_synapse.governance.media import SERVER_NAME_RE
+from usir_synapse.governance.megolm import ExportedSession, MegolmError
+from usir_synapse.governance.reports import (
+    COMMENT_MAX,
+    DM_MEMBERSHIPS,
+    REASON_RE,
+    REPORT_ID_RE,
+    CommunityTarget,
+    Report,
+    Reports,
+    RoomClassifier,
+    StateReader,
+    Target,
+    new_report_id,
+    parse_target,
+)
+
+if TYPE_CHECKING:
+    from usir_synapse.common.migrations import DatabaseRunner
+    from usir_synapse.common.router import Call
+    from usir_synapse.common.tasks import Tasks
+
+logger = logging.getLogger(__name__)
+
+ANNOUNCE_ROUTE = "/reports/inbound"
+PICKUP_ROUTE = "/reports/{report_id}/pickup"
+ANNOUNCE_PATH = constants.HTTP_PUBLIC_V1 + ANNOUNCE_ROUTE
+DIRECTORY_PATH = "/v1/reports"
+TOKEN_BYTES = 32
+TOKEN_RE = re.compile(r"[A-Za-z0-9_-]{43}")
+#: public-governance.yaml: a token works once and for 1 hour.
+TTL_MS = 60 * 60 * 1000
+FIRST_RETRY_MS = 30_000
+MAX_RETRY_MS = 10 * 60 * 1000
+TASK = "governance_handover"
+TASK_INTERVAL_MS = 30_000
+INBOUND_TASK = "governance_inbound_reports"
+#: Announcements waiting for their fetch; more are answered 429.
+INBOUND_QUEUE_MAX = 100
+INBOUND_RETRY_MS = 60_000
+ANNOUNCE_TIMEOUT_MS = 10_000
+FETCH_TIMEOUT_MS = 20_000
+#: Reports whose tokens and session keys are in memory; past this the oldest go.
+MAX_PENDING = 10_000
+DUE_BATCH = 100
+#: Recipients that hold the reported room: they get the session keys.
+HOLDERS = frozenset({"community_server", "peer_server"})
+REQUEST_MAX = 4096
+MAX_RESULTS = 20
+#: Synapse's largest event is 64 KiB, so its content is no larger.
+CONTENT_MAX = 65536
+STATUSES = frozenset({"verified", "failed", "not_found", "unverified"})
+FAILURE_RE = re.compile(r"[a-z][a-z0-9_]{0,31}")
+#: The fields of an ``EvidenceResult`` kept as the reporting server gave them.
+RESULT_KEYS = (
+    "type",
+    "status",
+    "verified_by",
+    "room_id",
+    "event_id",
+    "sender",
+    "origin_server_ts",
+    "failure",
+    "from",
+    "ts",
+)
+PICKUP_LIMIT = Limit(per_second=1.0, burst=30)
+INBOUND_LIMIT = Limit(per_second=1.0, burst=30)
+INBOUND_SERVER_LIMIT = Limit(per_second=100 / 3600, burst=100)
+
+
+def new_token() -> str:
+    return b64url(secrets.token_bytes(TOKEN_BYTES))
+
+
+def token_hash(token: str) -> str:
+    return hashlib.sha256(token.encode("ascii")).hexdigest()
+
+
+def pickup_path(report_id: str) -> str:
+    return constants.HTTP_PUBLIC_V1 + f"/reports/{report_id}/pickup"
+
+
+def token_invalid() -> UsirError:
+    return UsirError(USIR_GOVERNANCE_PICKUP_TOKEN_INVALID)
+
+
+def valid_server_name(value: object) -> TypeGuard[str]:
+    return (
+        isinstance(value, str) and len(value) <= 255 and SERVER_NAME_RE.fullmatch(value) is not None
+    )
+
+
+def _ts(value: object) -> TypeGuard[int]:
+    return isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= MAX_TS
+
+
+# ---- Talking to the others ----------------------------------------------------------------
+
+
+class PeerError(Exception):
+    """The other side did not take a request: ``code`` is the HTTP status of its answer,
+    None when there was no answer."""
+
+    def __init__(self, code: int | None) -> None:
+        super().__init__(code)
+        self.code = code
+
+    @property
+    def final(self) -> bool:
+        """An answer that asking again will not change: 4xx other than 429."""
+        return self.code is not None and 400 <= self.code < 500 and self.code != 429
+
+    def __str__(self) -> str:
+        return "no answer" if self.code is None else f"answer {self.code}"
+
+
+class Federation(Protocol):
+    async def post_json(
+        self, destination: str, path: str, body: dict[str, Any], timeout_ms: int
+    ) -> Any: ...
+
+
+class SynapseFederation:
+    """Other homeservers the way Synapse reaches them: its discovery (.well-known, SRV),
+    its certificate checks and its ``ip_range_blacklist``. The federation client is not
+    part of the module API (see ``federation_version_fetcher``). Synapse logs the URL
+    of each request it sends, so nothing secret goes into one."""
+
+    def __init__(self, api: Any) -> None:
+        self._api = api
+
+    async def post_json(
+        self, destination: str, path: str, body: dict[str, Any], timeout_ms: int
+    ) -> Any:
+        try:
+            client = self._api._hs.get_federation_http_client()
+            return await client.post_json(
+                destination, path, data=body, timeout=timeout_ms, ignore_backoff=True
+            )
+        except HttpResponseException as e:
+            raise PeerError(e.code) from None
+        except Exception:
+            # RequestSendFailed and the like: no answer.
+            raise PeerError(None) from None
+
+
+class DirectoryAnnouncer:
+    """``POST <directory>/v1/reports`` (directory.yaml, ``report``)."""
+
+    def __init__(self, sender: HttpSender, url: str) -> None:
+        self._sender = sender
+        self._url = url.rstrip("/") + DIRECTORY_PATH
+
+    async def announce(self, body: dict[str, Any]) -> None:
+        try:
+            answer = await self._sender.send(
+                "POST",
+                self._url,
+                {"Content-Type": "application/json"},
+                json.dumps(body).encode("utf-8"),
+            )
+        except Exception:
+            raise PeerError(None) from None
+        if answer.code not in (200, 202):
+            raise PeerError(answer.code)
+
+
+# ---- The hand-overs in the database -------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Handover:
+    """One row of ``usir_governance_handovers``."""
+
+    report_id: str
+    ordinal: int
+    kind: str
+    server_name: str
+    created_ts: int
+    expires_ts: int
+    announced_ts: int | None
+    attempts: int
+    next_try_ts: int | None
+    picked_up_ts: int | None
+
+    def state(self, now_ms: int) -> str:
+        """``handed_over[].state`` of admin-governance.yaml."""
+        if self.picked_up_ts is not None:
+            return "picked_up"
+        return "expired" if self.expires_ts <= now_ms else "pending"
+
+
+_SELECT = (
+    "SELECT report_id, ordinal, kind, server_name, created_ts, expires_ts, announced_ts,"
+    " attempts, next_try_ts, picked_up_ts FROM usir_governance_handovers"
+)
+
+
+def _handover(values: tuple[Any, ...]) -> Handover:
+    (
+        report_id,
+        ordinal,
+        kind,
+        server_name,
+        created,
+        expires,
+        announced,
+        attempts,
+        next_try,
+        picked,
+    ) = values
+    return Handover(
+        report_id=str(report_id),
+        ordinal=int(ordinal),
+        kind=str(kind),
+        server_name=str(server_name),
+        created_ts=int(created),
+        expires_ts=int(expires),
+        announced_ts=None if announced is None else int(announced),
+        attempts=int(attempts),
+        next_try_ts=None if next_try is None else int(next_try),
+        picked_up_ts=None if picked is None else int(picked),
+    )
+
+
+class HandoverStore:
+    def __init__(self, db: DatabaseRunner) -> None:
+        self._db = db
+
+    async def of_report(self, report_id: str) -> list[Handover]:
+        return await self._db.run_db_interaction(
+            "usir_governance_handovers_of_report", _of_report_txn, report_id
+        )
+
+    async def due(self, now_ms: int, limit: int) -> list[Handover]:
+        """Announcements to make now: not picked up, not expired, due."""
+        return await self._db.run_db_interaction(
+            "usir_governance_handovers_due", _due_txn, now_ms, limit
+        )
+
+    async def announced(self, report_id: str, kind: str, now_ms: int) -> None:
+        await self._update(
+            "UPDATE usir_governance_handovers SET announced_ts = ?, next_try_ts = NULL"
+            " WHERE report_id = ? AND kind = ?",
+            (now_ms, report_id, kind),
+        )
+
+    async def failed(
+        self, report_id: str, kind: str, attempts: int, next_try_ts: int | None
+    ) -> None:
+        """An announcement that did not get through; ``next_try_ts`` None: not again.
+        A recipient that picked the report up while its answer got lost is done."""
+        await self._update(
+            "UPDATE usir_governance_handovers SET attempts = ?, next_try_ts = ?"
+            " WHERE report_id = ? AND kind = ? AND picked_up_ts IS NULL",
+            (attempts, next_try_ts, report_id, kind),
+        )
+
+    async def retoken(self, report_id: str, kind: str, hashed: str) -> None:
+        await self._update(
+            "UPDATE usir_governance_handovers SET token_hash = ?"
+            " WHERE report_id = ? AND kind = ? AND picked_up_ts IS NULL",
+            (hashed, report_id, kind),
+        )
+
+    async def pick_up(self, report_id: str, hashed: str, now_ms: int) -> str | None:
+        """The kind of recipient whose valid token this is, now used; None otherwise."""
+        return await self._db.run_db_interaction(
+            "usir_governance_handover_pick_up", _pick_up_txn, report_id, hashed, now_ms
+        )
+
+    async def expire(self, now_ms: int) -> list[tuple[str, str]]:
+        """Forgets the tokens whose hour is over: (report ID, kind) of each."""
+        return await self._db.run_db_interaction(
+            "usir_governance_handovers_expire", _expire_txn, now_ms
+        )
+
+    async def _update(self, sql: str, args: tuple[Any, ...]) -> None:
+        await self._db.run_db_interaction(
+            "usir_governance_handover_update", _execute_txn, sql, args
+        )
+
+
+def _of_report_txn(txn: Any, report_id: str) -> list[Handover]:
+    txn.execute(_SELECT + " WHERE report_id = ? ORDER BY ordinal", (report_id,))
+    return [_handover(values) for values in txn.fetchall()]
+
+
+def _due_txn(txn: Any, now_ms: int, limit: int) -> list[Handover]:
+    txn.execute(
+        _SELECT + " WHERE next_try_ts IS NOT NULL AND next_try_ts <= ?"
+        " AND picked_up_ts IS NULL AND expires_ts > ? ORDER BY next_try_ts LIMIT ?",
+        (now_ms, now_ms, limit),
+    )
+    return [_handover(values) for values in txn.fetchall()]
+
+
+def _pick_up_txn(txn: Any, report_id: str, hashed: str, now_ms: int) -> str | None:
+    txn.execute(
+        "SELECT kind FROM usir_governance_handovers WHERE report_id = ? AND token_hash = ?"
+        " AND picked_up_ts IS NULL AND expires_ts > ?",
+        (report_id, hashed, now_ms),
+    )
+    found = txn.fetchone()
+    if found is None:
+        return None
+    # Two pickups with the same token: the second finds the row taken.
+    txn.execute(
+        "UPDATE usir_governance_handovers SET picked_up_ts = ?, token_hash = NULL,"
+        " next_try_ts = NULL WHERE report_id = ? AND kind = ? AND picked_up_ts IS NULL",
+        (now_ms, report_id, found[0]),
+    )
+    return str(found[0]) if txn.rowcount == 1 else None
+
+
+def _expire_txn(txn: Any, now_ms: int) -> list[tuple[str, str]]:
+    txn.execute(
+        "SELECT report_id, kind FROM usir_governance_handovers"
+        " WHERE token_hash IS NOT NULL AND expires_ts <= ?",
+        (now_ms,),
+    )
+    rows = [(str(r), str(k)) for r, k in txn.fetchall()]
+    txn.execute(
+        "UPDATE usir_governance_handovers SET token_hash = NULL, next_try_ts = NULL"
+        " WHERE token_hash IS NOT NULL AND expires_ts <= ?",
+        (now_ms,),
+    )
+    return rows
+
+
+def _execute_txn(txn: Any, sql: str, args: tuple[Any, ...]) -> None:
+    txn.execute(sql, args)
+
+
+# ---- Outbound ---------------------------------------------------------------------------
+
+
+class Limiter(Protocol):
+    async def check(self, name: str, address: str, limit: Limit, cost: int = 1) -> None: ...
+
+
+@dataclass
+class _Pending:
+    """What the database never holds of a report's hand-overs."""
+
+    expires_ms: int
+    #: Pickup tokens by kind of recipient, until it took the announcement.
+    tokens: dict[str, str] = field(default_factory=dict)
+    #: The session key behind each result, for the copy of the server holding the room.
+    keys: list[str | None] = field(default_factory=list)
+
+
+class _Once:
+    """Runs a task, never twice at once: a call while it runs makes it run again."""
+
+    def __init__(self, task: Callable[[], Awaitable[None]]) -> None:
+        self._task = task
+        self._running = False
+        self._again = False
+
+    async def __call__(self) -> None:
+        if self._running:
+            self._again = True
+            return
+        self._running = True
+        try:
+            while True:
+                self._again = False
+                await self._task()
+                if not self._again:
+                    break
+        finally:
+            self._running = False
+
+
+class Handovers:
+    """This server's reports to their recipients: ``plan``, the announcing task and
+    ``fetchReport``."""
+
+    def __init__(
+        self,
+        server_name: str,
+        store: HandoverStore,
+        reports: Reports,
+        federation: Federation,
+        directory: DirectoryAnnouncer | None,
+        *,
+        allowed: Callable[[str], bool],
+        limiter: Limiter,
+        tasks: Tasks,
+        clock_ms: Callable[[], int],
+    ) -> None:
+        self._server_name = server_name
+        self.store = store
+        self._reports = reports
+        self.federation = federation
+        self.directory = directory
+        self._allowed = allowed
+        self._limiter = limiter
+        self._tasks = tasks
+        self._clock_ms = clock_ms
+        self._pending: OrderedDict[str, _Pending] = OrderedDict()
+        self.run = _Once(self._run)
+
+    # -- a new report --------------------------------------------------------------------
+
+    def plan(
+        self, report: Report, sessions: Sequence[ExportedSession | None]
+    ) -> list[tuple[Any, ...]]:
+        """The rows of ``usir_governance_handovers`` for the report's recipients, due at
+        once; the tokens and session keys go into memory."""
+        now = report.created_ts
+        pending = _Pending(now + TTL_MS)
+        rows: list[tuple[Any, ...]] = []
+        for ordinal, recipient in enumerate(report.recipients):
+            token = new_token()
+            pending.tokens[recipient["kind"]] = token
+            rows.append(
+                (
+                    report.report_id,
+                    ordinal,
+                    recipient["kind"],
+                    recipient["server_name"],
+                    token_hash(token),
+                    now,
+                    now + TTL_MS,
+                    now,
+                )
+            )
+        holder = any(r["kind"] in HOLDERS for r in report.recipients)
+        if holder and any(s is not None for s in sessions):
+            pending.keys = [None if s is None else s.to_b64url() for s in sessions]
+        self._remember(report.report_id, pending)
+        return rows
+
+    def kick(self) -> None:
+        self._tasks.later(TASK, 0, self.run)
+
+    def _remember(self, report_id: str, pending: _Pending) -> _Pending:
+        self._pending[report_id] = pending
+        self._pending.move_to_end(report_id)
+        while len(self._pending) > MAX_PENDING:
+            self._pending.popitem(last=False)
+        return pending
+
+    def holds_keys(self, report_id: str) -> bool:
+        pending = self._pending.get(report_id)
+        return pending is not None and any(k is not None for k in pending.keys)
+
+    # -- announcing ----------------------------------------------------------------------
+
+    async def _run(self) -> None:
+        now = self._clock_ms()
+        for report_id in [r for r, p in self._pending.items() if p.expires_ms <= now]:
+            del self._pending[report_id]
+        for report_id, kind in await self.store.expire(now):
+            logger.info("report %s: the %s did not pick it up within the hour", report_id, kind)
+        for handover in await self.store.due(now, DUE_BATCH):
+            await self._announce(handover, now)
+
+    async def _announce(self, h: Handover, now: int) -> None:
+        pending = self._pending.get(h.report_id) or self._remember(
+            h.report_id, _Pending(h.expires_ts)
+        )
+        send = self._sender(h)
+        if send is None:
+            await self.store.failed(h.report_id, h.kind, h.attempts, None)
+            pending.tokens.pop(h.kind, None)
+            logger.info(
+                "report %s: not handed over to the %s, which is out of reach", h.report_id, h.kind
+            )
+            return
+        token = pending.tokens.get(h.kind)
+        if token is None:
+            # After a restart: the announcement never got through, so nobody has the old
+            # token. A new one, with the same end.
+            token = new_token()
+            await self.store.retoken(h.report_id, h.kind, token_hash(token))
+            pending.tokens[h.kind] = token
+        body = {
+            "v": 1,
+            "report_id": h.report_id,
+            "from_server": self._server_name,
+            "pickup_token": token,
+        }
+        try:
+            await send(body)
+        except PeerError as e:
+            attempts = h.attempts + 1
+            retry: int | None = now + min(FIRST_RETRY_MS << min(attempts - 1, 20), MAX_RETRY_MS)
+            if e.final or (retry is not None and retry >= h.expires_ts):
+                retry = None
+                pending.tokens.pop(h.kind, None)
+            await self.store.failed(h.report_id, h.kind, attempts, retry)
+            logger.info(
+                "report %s: the %s did not take the announcement (%s)%s",
+                h.report_id,
+                h.kind,
+                e,
+                "" if retry is not None else ", not asking again",
+            )
+            return
+        await self.store.announced(h.report_id, h.kind, now)
+        pending.tokens.pop(h.kind, None)
+        logger.info("report %s announced to the %s", h.report_id, h.kind)
+
+    def _sender(self, h: Handover) -> Callable[[dict[str, Any]], Awaitable[Any]] | None:
+        """How to announce to the recipient; None when it is out of reach now: this
+        server left the directory, or blocked the server or stopped dealing with it."""
+        if h.kind == "directory":
+            return None if self.directory is None else self.directory.announce
+        if not self._allowed(h.server_name):
+            return None
+        federation, server = self.federation, h.server_name
+
+        async def send(body: dict[str, Any]) -> Any:
+            return await federation.post_json(server, ANNOUNCE_PATH, body, ANNOUNCE_TIMEOUT_MS)
+
+        return send
+
+    # -- fetchReport ---------------------------------------------------------------------
+
+    async def pickup(self, call: Call) -> tuple[int, dict[str, Any]]:
+        await self._limiter.check("governance.report_pickup", call.client_address, PICKUP_LIMIT)
+        body = call.json(max_bytes=REQUEST_MAX)
+        check_version(body)
+        token = body.get("pickup_token")
+        if not isinstance(token, str) or TOKEN_RE.fullmatch(token) is None:
+            raise invalid("pickup_token")
+        report_id = call.params["report_id"]
+        if REPORT_ID_RE.fullmatch(report_id) is None:
+            raise token_invalid()
+        kind = await self.store.pick_up(report_id, token_hash(token), self._clock_ms())
+        report = None if kind is None else await self._reports.store.get(report_id)
+        if kind is None or report is None:
+            raise token_invalid()
+        copy = self.copy(report, kind)
+        pending = self._pending.get(report_id)
+        if pending is not None and kind in HOLDERS:
+            pending.keys = []  # the server holding the room has them now
+        logger.info("report %s picked up by the %s", report_id, kind)
+        return 200, {"v": 1, "report": copy}
+
+    def copy(self, report: Report, kind: str) -> dict[str, Any]:
+        """``HandedOverReport`` for a kind of recipient: never the reporter."""
+        contents = self._reports.content_of(report)
+        pending = self._pending.get(report.report_id)
+        keys = pending.keys if pending is not None and kind in HOLDERS else []
+        evidence = []
+        for index, result in enumerate(report.evidence):
+            item = dict(result)
+            revealed = contents[index] if contents is not None else None
+            if revealed is not None:
+                item.update(revealed)
+            key = keys[index] if index < len(keys) else None
+            if key is not None and item.get("type") == "megolm":
+                item["session_key"] = key
+            evidence.append(item)
+        copy: dict[str, Any] = {
+            "report_id": report.report_id,
+            "from_server": report.from_server,
+            "created_ts": report.created_ts,
+            "target": report.target,
+            "reason": report.reason,
+            "evidence": evidence,
+        }
+        if report.comment is not None:
+            copy["comment"] = report.comment
+        if report.listed is not None:
+            copy["listed"] = report.listed
+        return copy
+
+    # -- the admin API -------------------------------------------------------------------
+
+    async def handed_over(self, report_id: str) -> list[dict[str, Any]]:
+        """``handed_over`` of the report's details."""
+        now = self._clock_ms()
+        return [
+            {"kind": h.kind, "server_name": h.server_name, "state": h.state(now)}
+            for h in await self.store.of_report(report_id)
+        ]
+
+
+# ---- Inbound ----------------------------------------------------------------------------
+
+
+class CopyInvalid(Exception):
+    """What another server handed over is no ``HandedOverReport``; the message is a
+    fixed description, never a value of it."""
+
+
+@dataclass(frozen=True)
+class HandedOver:
+    """A ``HandedOverReport`` as read: results without their session keys, which are
+    in ``sessions``, one per result."""
+
+    created_ts: int
+    target: Target
+    reason: str
+    comment: str | None
+    listed: bool | None
+    evidence: list[dict[str, Any]]
+    sessions: list[ExportedSession | None]
+
+
+def parse_copy(answer: Any, *, report_id: str, from_server: str) -> HandedOver:
+    """fetchReport's answer, checked field by field."""
+    report = answer.get("report") if isinstance(answer, dict) and answer.get("v") == 1 else None
+    if not isinstance(report, dict):
+        raise CopyInvalid("not a report")
+    if report.get("report_id") != report_id or report.get("from_server") != from_server:
+        raise CopyInvalid("another report")
+    created_ts = report.get("created_ts")
+    if not _ts(created_ts):
+        raise CopyInvalid("created_ts")
+    try:
+        target = parse_target(report.get("target"))
+    except SynapseError:
+        raise CopyInvalid("target") from None
+    reason = report.get("reason")
+    if not isinstance(reason, str) or REASON_RE.fullmatch(reason) is None:
+        raise CopyInvalid("reason")
+    comment = report.get("comment")
+    if comment is not None and (not isinstance(comment, str) or len(comment) > COMMENT_MAX):
+        raise CopyInvalid("comment")
+    listed = report.get("listed")
+    if listed is not None and not isinstance(listed, bool):
+        raise CopyInvalid("listed")
+    raw = report.get("evidence")
+    if not isinstance(raw, list) or len(raw) > MAX_RESULTS:
+        raise CopyInvalid("evidence")
+    evidence: list[dict[str, Any]] = []
+    sessions: list[ExportedSession | None] = []
+    for item in raw:
+        result, session = _parse_result(item)
+        evidence.append(result)
+        sessions.append(session)
+    return HandedOver(created_ts, target, reason, comment, listed, evidence, sessions)
+
+
+def _parse_result(item: Any) -> tuple[dict[str, Any], ExportedSession | None]:
+    if not isinstance(item, dict):
+        raise CopyInvalid("evidence")
+    kind, status = item.get("type"), item.get("status")
+    if kind not in ("megolm", "room", "direct") or status not in STATUSES:
+        raise CopyInvalid("evidence")
+    result: dict[str, Any] = {"type": kind, "status": status}
+    content = item.get("content")
+    if kind == "direct":
+        sender, ts = item.get("from"), item.get("ts")
+        if status != UNVERIFIED or sender not in DIRECT_SENDERS or not _ts(ts):
+            raise CopyInvalid("evidence")
+        result.update({"from": sender, "ts": ts})
+        if content is not None:
+            body = content.get("body") if isinstance(content, dict) else None
+            if not isinstance(body, str) or len(body) > MAX_BODY:
+                raise CopyInvalid("evidence")
+            result["content"] = {"body": body}
+        return result, None
+    room_id, event_id = item.get("room_id"), item.get("event_id")
+    if status == UNVERIFIED or not isinstance(room_id, str) or not valid_room_id(room_id):
+        raise CopyInvalid("evidence")
+    if not isinstance(event_id, str) or len(event_id) > 255 or not EVENT_ID_RE.fullmatch(event_id):
+        raise CopyInvalid("evidence")
+    result.update({"room_id": room_id, "event_id": event_id})
+    sender, ts, failure = item.get("sender"), item.get("origin_server_ts"), item.get("failure")
+    if sender is not None:
+        if not isinstance(sender, str) or len(sender) > 255 or not USER_ID_RE.fullmatch(sender):
+            raise CopyInvalid("evidence")
+        result["sender"] = sender
+    if ts is not None:
+        if not _ts(ts):
+            raise CopyInvalid("evidence")
+        result["origin_server_ts"] = ts
+    if failure is not None:
+        if not isinstance(failure, str) or FAILURE_RE.fullmatch(failure) is None:
+            raise CopyInvalid("evidence")
+        result["failure"] = failure
+    event_type = item.get("event_type")
+    if event_type is not None:
+        if not isinstance(event_type, str) or len(event_type) > 255:
+            raise CopyInvalid("evidence")
+        result["event_type"] = event_type
+    if content is not None:
+        if not isinstance(content, dict) or len(json.dumps(content)) > CONTENT_MAX:
+            raise CopyInvalid("evidence")
+        result["content"] = content
+    session = None
+    if "session_key" in item:
+        if kind != "megolm":
+            raise CopyInvalid("evidence")
+        try:
+            session = ExportedSession.from_b64url(item["session_key"])
+        except MegolmError:
+            raise CopyInvalid("session_key") from None
+    return result, session
+
+
+def kept(item: Mapping[str, Any], from_server: str) -> Checked:
+    """A result this server cannot check itself, as the reporting server gave it."""
+    result = {key: item[key] for key in RESULT_KEYS if key in item}
+    if result["type"] != "direct":
+        result["verified_by"] = from_server
+    content = item.get("content")
+    sealed = None
+    if isinstance(content, dict) and result["status"] in ("verified", UNVERIFIED):
+        event_type = item.get("event_type")
+        sealed = Sealed(event_type if isinstance(event_type, str) else None, content)
+    return Checked(result, sealed)
+
+
+class ServerPolicy(Protocol):
+    def allowed(self, server_name: str) -> bool: ...
+
+    async def allowed_now(self, server_name: str) -> bool: ...
+
+
+class Inbound:
+    """``receiveReport`` and the fetches it queues."""
+
+    def __init__(
+        self,
+        server_name: str,
+        reports: Reports,
+        federation: Federation,
+        servers: ServerPolicy,
+        rooms: RoomClassifier,
+        state: StateReader,
+        events: EventReader,
+        *,
+        is_mine: Callable[[str], bool],
+        limiter: Limiter,
+        tasks: Tasks,
+        clock_ms: Callable[[], int],
+    ) -> None:
+        self._server_name = server_name
+        self._reports = reports
+        self.federation = federation
+        self._servers = servers
+        self._rooms = rooms
+        self._state = state
+        self._events = events
+        self._is_mine = is_mine
+        self._limiter = limiter
+        self._tasks = tasks
+        self._clock_ms = clock_ms
+        #: (from_server, report ID) -> the latest pickup token announced for it.
+        self._queue: OrderedDict[tuple[str, str], str] = OrderedDict()
+        self.drain = _Once(self._drain)
+
+    async def receive(self, call: Call) -> tuple[int, dict[str, Any]]:
+        await self._limiter.check("governance.report_inbound", call.client_address, INBOUND_LIMIT)
+        body = call.json(max_bytes=REQUEST_MAX)
+        check_version(body)
+        report_id = body.get("report_id")
+        if not isinstance(report_id, str) or REPORT_ID_RE.fullmatch(report_id) is None:
+            raise invalid("report_id")
+        from_server = body.get("from_server")
+        if not valid_server_name(from_server) or from_server == self._server_name:
+            raise invalid("from_server")
+        token = body.get("pickup_token")
+        if not isinstance(token, str) or TOKEN_RE.fullmatch(token) is None:
+            raise invalid("pickup_token")
+        if not self._servers.allowed(from_server):
+            raise UsirError(USIR_GOVERNANCE_SERVER_BLOCKED)
+        await self._limiter.check(
+            "governance.report_inbound_server", from_server, INBOUND_SERVER_LIMIT
+        )
+        key = (from_server, report_id)
+        if key not in self._queue:
+            if await self._reports.store.has_source(from_server, report_id):
+                return 200, {"v": 1}
+            if len(self._queue) >= INBOUND_QUEUE_MAX:
+                raise RateLimitedError(INBOUND_RETRY_MS, "Too many reports waiting to be fetched")
+        # A newer announcement of a waiting one brings the token that works now.
+        self._queue[key] = token
+        self._tasks.later(INBOUND_TASK, 0, self.drain)
+        return 200, {"v": 1}
+
+    async def _drain(self) -> None:
+        while self._queue:
+            (from_server, report_id), token = self._queue.popitem(last=False)
+            try:
+                await self.take(from_server, report_id, token)
+            except Exception:
+                logger.exception("taking a handed-over report failed")
+
+    async def take(self, from_server: str, report_id: str, token: str) -> Report | None:
+        """Fetches, checks and keeps one announced report; None when it is dropped."""
+        if not await self._servers.allowed_now(from_server):
+            logger.info("a report announcement was dropped: its server is out of reach")
+            return None
+        try:
+            answer = await self.federation.post_json(
+                from_server,
+                pickup_path(report_id),
+                {"v": 1, "pickup_token": token},
+                FETCH_TIMEOUT_MS,
+            )
+        except PeerError as e:
+            logger.info(
+                "a report announcement was dropped: its server did not hand it over (%s)", e
+            )
+            return None
+        try:
+            copy = parse_copy(answer, report_id=report_id, from_server=from_server)
+        except CopyInvalid as e:
+            logger.info("a handed-over report was dropped: its details are not valid (%s)", e)
+            return None
+        if not await self._concerns_this_server(copy.target):
+            logger.info("a handed-over report was dropped: it does not concern this server")
+            return None
+        checked = await self._check(copy, from_server)
+        new_id = new_report_id()
+        report = Report(
+            report_id=new_id,
+            origin="inbound",
+            from_server=from_server,
+            created_ts=copy.created_ts,
+            received_ts=self._clock_ms(),
+            target=copy.target.body(),
+            reason=copy.reason,
+            evidence=[c.result for c in checked],
+            recipients=[],
+            source_report_id=report_id,
+            comment=copy.comment,
+            listed=copy.listed,
+            content=self._reports.seal(new_id, checked),
+        )
+        if not await self._reports.store.insert_inbound(report):
+            return None
+        here = sum(
+            1
+            for c in checked
+            if c.status == "verified" and c.result.get("verified_by") == self._server_name
+        )
+        logger.info(
+            "report %s handed over by another server: %d evidence entries, %d verified here",
+            new_id,
+            len(checked),
+            here,
+        )
+        return report
+
+    async def _concerns_this_server(self, target: Target) -> bool:
+        """A community created here, or a private chat with an account here."""
+        if isinstance(target, CommunityTarget):
+            if target.server_name != self._server_name:
+                return False
+            return (await self._rooms.classify(target.space_id)).kind is RoomKind.SPACE
+        if not self._is_mine(target.user_id):
+            return False
+        state = await self._state.get_room_state(target.room_id, [(MEMBER, target.user_id)])
+        content = getattr(state.get((MEMBER, target.user_id)), "content", None)
+        return isinstance(content, Mapping) and content.get("membership") in DM_MEMBERSHIPS
+
+    async def _check(self, copy: HandedOver, from_server: str) -> list[Checked]:
+        """This server's own check where it can: room evidence, and megolm evidence with
+        a session key. The rest as the reporting server gave it."""
+
+        def own(item: Mapping[str, Any], session: ExportedSession | None) -> bool:
+            return item["type"] == "room" or (item["type"] == "megolm" and session is not None)
+
+        pairs = list(zip(copy.evidence, copy.sessions, strict=True))
+        entries = [
+            EventsSubmission(item["type"], item["room_id"], (item["event_id"],), session)
+            for item, session in pairs
+            if own(item, session)
+        ]
+        checked = iter(
+            await check_evidence(
+                entries, self._events, reporter=None, server_name=self._server_name
+            )
+        )
+        return [
+            next(checked) if own(item, session) else kept(item, from_server)
+            for item, session in pairs
+        ]

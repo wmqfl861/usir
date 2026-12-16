@@ -3,6 +3,8 @@
 
 The encrypted channel ``CHANNEL`` holds the messages of fixtures/megolm.json (made by
 vodozemac), sent by ``CAROL`` of hs2; ``SPACE`` is her server's listed community.
+``World(server_name=THERE)`` is hs2 with the same rooms and events, its own
+communities classed as WP2 would (wp10_handover_fakes.py connects the two).
 """
 
 from __future__ import annotations
@@ -79,8 +81,8 @@ class Event:
 class Api(FakeModuleApi):
     """The rooms this server has, as their current state, and the events it stores."""
 
-    def __init__(self) -> None:
-        super().__init__(HERE)
+    def __init__(self, server_name: str = HERE) -> None:
+        super().__init__(server_name)
         self.state: dict[str, dict[tuple[str, str], Event]] = {}
 
     def put(
@@ -223,14 +225,32 @@ class Sessions:
         return None
 
 
+#: WP2's classes of each server's own communities.
+CLASSES: dict[str, dict[str, RoomClass]] = {
+    HERE: {
+        LOCAL_SPACE: RoomClass(RoomKind.SPACE, space_id=LOCAL_SPACE),
+        LOCAL_CHAT: RoomClass(RoomKind.CHAT, space_id=LOCAL_SPACE, channel_key="general"),
+    },
+    THERE: {
+        SPACE: RoomClass(RoomKind.SPACE, space_id=SPACE),
+        CHANNEL: RoomClass(RoomKind.CHAT, space_id=SPACE, channel_key="general"),
+        OPEN: RoomClass(RoomKind.CHAT, space_id=SPACE, channel_key="open"),
+        OTHER_SPACE: RoomClass(RoomKind.SPACE, space_id=OTHER_SPACE),
+        OTHER_ROOM: RoomClass(RoomKind.CHAT, space_id=OTHER_SPACE, channel_key="general"),
+    },
+}
+
+
 class World:
     def __init__(
         self,
         *,
         evidence_key: str | None = EVIDENCE_KEY,
         directory_url: str | None = DIRECTORY_URL,
+        server_name: str = HERE,
     ) -> None:
-        self.api = Api()
+        self.server_name = server_name
+        self.api = Api(server_name)
         build(self.api)
         self.http = FakeAdminApi(self.api)
         governance: dict[str, Any] = {}
@@ -247,15 +267,15 @@ class World:
         ctx.router.install_admin_sessions(Sessions(), owner="test")
         ctx.rooms.register("test", self._classify)
         assert resolve(self.module.started)
-        self.tokens = {user_id: self.api.login(user_id) for user_id in (ALICE, BOB, DAVE)}
+        self.tokens = {
+            user_id: self.api.login(user_id)
+            for user_id in (ALICE, BOB, DAVE, CAROL)
+            if self.api.is_mine(user_id)
+        }
 
     async def _classify(self, room_id: str) -> RoomClass | None:
         # As WP2 answers: only the rooms of this server's communities.
-        if room_id == LOCAL_SPACE:
-            return RoomClass(RoomKind.SPACE, space_id=LOCAL_SPACE)
-        if room_id == LOCAL_CHAT:
-            return RoomClass(RoomKind.CHAT, space_id=LOCAL_SPACE, channel_key="general")
-        return None
+        return CLASSES[self.server_name].get(room_id)
 
     @property
     def governance(self) -> Governance:

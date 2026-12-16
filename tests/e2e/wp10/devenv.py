@@ -206,3 +206,64 @@ def admin_session(server, base):
         if name.strip() == ADMIN_COOKIE:
             return rest.split(";", 1)[0]
     raise SystemExit("set-up step failed: admin session: no cookie")
+
+
+def megolm_session(room_id, bodies, export_at):
+    """A new Megolm session with one message per body, made in the hs1 container
+    (megolm_sender.py; the container has ``cryptography``). Its exports are session
+    keys: never print them."""
+    request = {
+        "events": [
+            {
+                "type": "m.room.message",
+                "content": {"msgtype": "m.text", "body": b},
+                "room_id": room_id,
+            }
+            for b in bodies
+        ],
+        "export_at": export_at,
+    }
+    out = subprocess.run(
+        [
+            *COMPOSE,
+            "exec",
+            "-T",
+            "hs1",
+            "python3",
+            "-c",
+            (ROOT / "tests/e2e/wp10/megolm_sender.py").read_text(encoding="utf-8"),
+        ],
+        input=json.dumps(request),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if out.returncode != 0:
+        raise SystemExit("set-up step failed: the Megolm messages could not be made")
+    return json.loads(out.stdout)
+
+
+def send_encrypted(base, token, room, session, index):
+    content = {
+        "algorithm": "m.megolm.v1.aes-sha2",
+        "ciphertext": session["ciphertexts"][index],
+        "session_id": session["session_id"],
+        "device_id": "BOBPHONE",
+        "sender_key": "Ym9iJ3MgY3VydmUga2V5IGZvciB0ZXN0aW5n",
+    }
+    path = f"/_matrix/client/v3/rooms/{q(room)}/send/m.room.encrypted/t{time.time_ns()}"
+    st, res = req(base, "PUT", path, content, token)
+    need("send an encrypted message", st, res)
+    return res["event_id"]
+
+
+def arrives(base, token, room, event_id, tries=60):
+    """Waits until the server of ``base`` has the event (over federation)."""
+    for _ in range(tries):
+        st, _ = req(
+            base, "GET", f"/_matrix/client/v3/rooms/{q(room)}/event/{q(event_id)}", token=token
+        )
+        if st == 200:
+            return True
+        time.sleep(0.5)
+    return False

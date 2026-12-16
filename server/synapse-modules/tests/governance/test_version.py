@@ -27,10 +27,10 @@ def version(module: UsirModule, address: str = "203.0.113.7") -> tuple[int, Any]
         return e.code, e.error_dict(None)  # type: ignore[attr-defined]
 
 
-def test_version_without_public_features() -> None:
+def test_governance_alone_has_the_report_hand_over() -> None:
     status, body = version(load({"subpackages": ["governance"]}))
     assert status == 200
-    assert body == {"v": 1, "module_version": module_version(), "features": []}
+    assert body == {"v": 1, "module_version": module_version(), "features": ["reports"]}
 
 
 def test_features_are_the_public_routes_of_the_enabled_subpackages() -> None:
@@ -40,7 +40,7 @@ def test_features_are_the_public_routes_of_the_enabled_subpackages() -> None:
             "directory": {"url": "https://directory.usir.test"},
         }
     )
-    assert version(module)[1]["features"] == ["listing"]
+    assert version(module)[1]["features"] == ["listing", "reports"]
 
     async def handler(call: Call) -> tuple[int, dict[str, Any]]:
         return 200, {}
@@ -48,8 +48,9 @@ def test_features_are_the_public_routes_of_the_enabled_subpackages() -> None:
     # Added later, by sub-packages that set up after governance.
     router = module.ctx.router
     router.add(Group.PUBLIC, "GET", "/join_info/{space_id}", handler, access=Access.NONE, owner="x")
-    router.add(Group.PUBLIC, "POST", "/reports/inbound", handler, access=Access.NONE, owner="x")
-    router.add(Group.PUBLIC, "GET", "/reports/{report_id}", handler, access=Access.NONE, owner="x")
+    router.add(
+        Group.PUBLIC, "GET", "/join_info/{space_id}/x", handler, access=Access.NONE, owner="x"
+    )
     router.add(Group.PUBLIC, "GET", "/Odd", handler, access=Access.NONE, owner="x")
     router.add(Group.CLIENT, "GET", "/private_thing", handler, access=Access.USER, owner="x")
     assert version(module)[1]["features"] == ["join_info", "listing", "reports"]
@@ -57,7 +58,7 @@ def test_features_are_the_public_routes_of_the_enabled_subpackages() -> None:
 
 def test_no_listing_feature_without_a_directory() -> None:
     module = load({"subpackages": ["governance", "directory"]})
-    assert version(module)[1]["features"] == []
+    assert version(module)[1]["features"] == ["reports"]
 
 
 def test_version_is_rate_limited_by_address() -> None:

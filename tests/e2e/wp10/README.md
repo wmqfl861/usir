@@ -10,7 +10,8 @@
 | `closure.py` | 两台服务器的运营者经管理接口关闭社群：hs1 关不了建在 hs2 上的社群，关闭本服务器的社群以后 hs2 上的成员被移出、不能再关一次，群主随后可以停用；日志里没有备注。共 15 项 | 验收标准第 12 条 |
 | `media.py` | 两台服务器的运营者经管理接口隔离和删除文件：隔离只影响本服务器，另一台的副本照常；只能删本服务器的文件，删后再删答 404，另一台已有的副本仍在（挡不住）；没有后台会话什么都改不了；日志里没有备注。共 25 项 | 验收标准第 12 条 |
 | `community_blocking.py` | hs1 的运营者经管理接口屏蔽建在 hs2 上的社群：hs1 的用户退出它的空间和频道、不能再加入，hs2 邀请 hs1 的用户进去被拒，经 hs1 的搜索找不到它；hs2 不受影响，经 hs2 照常搜到；hs1 的社群和别处的频道屏蔽不了；解除后退出的不拉回，但能重新加入；日志里没有备注，清扫只记数目。共 29 项 | 验收标准第 12 条，R10-07，[ADR 0004](../../../docs/adr/0004-server-blocking.md) 第 5 条 |
-| `reports.py` | hs1 的用户举报建在 hs2 上的已上架社群和私聊里的骚扰：被举报的加密消息在 hs1 上用她交的会话密钥解开核对，导出位置之前的和另一批会话的消息核对失败，明文消息对照 hs1 自己的副本；引用自己的消息被拒，社群的频道不能当私聊举报；直连消息标为未经核实；举报的去向（社群所在的服务器、对方账号所在的服务器、目录）和选择不转交时的去向；运营者看得到举报和核对结果，内容只在解密时给出并留下记录，处理、按状态列出和重新打开；hs1 的数据库和日志里没有会话密钥和内容，日志里也没有说明和备注。共 25 项 | 验收标准第 6 条，第 7 条的去向（转交还没做），R10-04，R10-05，[ADR 0003](../../../docs/adr/0003-report-evidence-decryption.md) |
+| `reports.py` | hs1 的用户举报建在 hs2 上的已上架社群和私聊里的骚扰：被举报的加密消息在 hs1 上用她交的会话密钥解开核对，导出位置之前的和另一批会话的消息核对失败，明文消息对照 hs1 自己的副本；引用自己的消息被拒，社群的频道不能当私聊举报；直连消息标为未经核实；举报的去向（社群所在的服务器、对方账号所在的服务器、目录）和选择不转交时的去向；运营者看得到举报和核对结果，内容只在解密时给出并留下记录，处理、按状态列出和重新打开；hs1 的数据库和日志里没有会话密钥和内容，日志里也没有说明和备注。共 25 项 | 验收标准第 6 条，第 7 条的去向，R10-04，R10-05，[ADR 0003](../../../docs/adr/0003-report-evidence-decryption.md) |
+| `handover.py` | hs2 扮演官方服务器，举报从 hs1 转交过去：hs1 的用户举报建在 hs2 上、没有上架的社群，带三条加密消息和一条明文消息，hs2 的后台收到举报和证据，来源是 hs1，有举报人的说明、没有她的账号；证据由 hs2 对照自己的副本重新核对，加密消息用转交过来的会话密钥解开，hs2 的运营者解密看到原文；hs1 记下 hs2 取走了。她举报 hs2 上的账号在私聊里骚扰，hs2 的后台也收到。选择不转交时 hs2 两条都收不到。冒用 hs1 名义的转交通知因为在 hs1 取不到详情被丢弃。hs2 的数据库里没有举报人的账号、会话密钥和内容，两台的日志里没有会话密钥、内容和说明。取件口令只能用一次由模块的测试 `tests/governance/test_handover.py` 检查。共 18 项 | 验收标准第 7 条（目录的举报队列除外），R10-04，[ADR 0003](../../../docs/adr/0003-report-evidence-decryption.md) |
 
 ## 浏览器里的检查
 
@@ -26,7 +27,7 @@ node console.mjs
 
 依赖只有 `playwright`（Apache-2.0），版本写死在 `package.json` 和 `package-lock.json` 里，Node 的版本在 `.nvmrc`，和 `web/admin` 一样。`npm run licenses` 用 `web/admin/tools/check-licenses.ts` 检查 lockfile 里的许可。已经装好别的 Chromium 时，`USIR_E2E_CHROMIUM=<可执行文件>` 让脚本用它，不用 Playwright 下载的。
 
-`devenv.py` 是几个脚本共用的部分：两台开发服务器和目录服务的地址、开发环境的登录、后台会话、请求、`docker compose` 和结果的输出。
+`devenv.py` 是几个脚本共用的部分：两台开发服务器和目录服务的地址、开发环境的登录、后台会话、请求、加密消息的生成和发送、`docker compose` 和结果的输出。
 
 运行：
 
@@ -39,9 +40,10 @@ python3 tests/e2e/wp10/closure.py
 python3 tests/e2e/wp10/media.py
 python3 tests/e2e/wp10/community_blocking.py
 python3 tests/e2e/wp10/reports.py
+python3 tests/e2e/wp10/handover.py
 ```
 
-全部通过时打印 `ALL PASS`，退出码为 0。本机分别约 20 秒、30 秒、10 秒、20 秒、12 秒、16 秒和 15 秒。
+全部通过时打印 `ALL PASS`，退出码为 0。本机分别约 20 秒、30 秒、10 秒、20 秒、12 秒、16 秒、15 秒和 26 秒。
 
 - `server_blocking.py` 开始时重启一次 hs1，让它重新探测 hs2（探测结果记 1 天），也让它跑这份代码里的模块。屏蔽和解除都经 hs1 的管理接口，后台会话用 `tools/dev/env.sh admin hs1 link` 签发的一次性链接换来，脚本不打印链接和 Cookie；结束时不论成败都移除这条屏蔽，开始时也先清掉上次没清的。
 - 每次运行都建新的账号，账号名带时间戳，不用真实的个人信息。社群的简介里带一个每次不同的字母串，搜索只找这一次建的社群；结束时不论成败都下架。
@@ -49,5 +51,6 @@ python3 tests/e2e/wp10/reports.py
 - `closure.py` 开始时重启 hs1 和 hs2，hs1 的申诉期在最后设为 0，结束时改回原值。
 - `media.py` 开始时重启 hs1 和 hs2。每次上传一个新的 1×1 像素的图片，最后在 hs1 上删掉，hs2 留着它的副本。
 - `community_blocking.py` 开始时重启 hs1 和 hs2。社群甲上架目录，结束时不论成败都下架、解除屏蔽。紧接着它运行 `directory_loop.py` 时，有一次 hs1 的第一次搜索在 30 秒里没等到目录收录，重跑通过。
-- `reports.py` 开始时重启 hs1 和 hs2。它要 hs1 的模块配置里有证据密钥（`governance` 的 `evidence_key_path`），没有时 hs1 只留核对结果、不留内容，解密那几项不通过。开发环境还没有配这个密钥，配上之前在本地的 `server/deploy/dev/synapse/common.yaml` 的 `governance` 下临时加一行 `evidence_key: <32 字节的随机值，base64>`，不提交。加密消息在 hs1 的容器里用 `megolm_sender.py` 生成（容器里有 `cryptography`），脚本不打印会话密钥。被举报的社群结束时不论成败都下架。
-- `server_blocking.py`、`accounts.py`、`closure.py`、`media.py`、`community_blocking.py` 和 `reports.py` 要重启服务器，几个脚本都还没有加进每晚的端到端流水线，现在手动运行。`browser/console.mjs` 由 WP0 接进每晚的流水线。
+- `reports.py` 开始时重启 hs1 和 hs2。它要 hs1 的证据密钥（模块配置 `governance.evidence_key_path`），`tools/dev/env.sh up` 给 hs1 和 hs2 各生成一把（#145）；没有时 hs1 只留核对结果、不留内容，解密那几项不通过。加密消息在 hs1 的容器里用 `megolm_sender.py` 生成（容器里有 `cryptography`），脚本不打印会话密钥。被举报的社群结束时不论成败都下架。
+- `handover.py` 开始时重启 hs1 和 hs2。它和 `reports.py` 一样要证据密钥，hs1 和 hs2 各用自己的那把；没有时 hs2 收到的只有核对结果，看原文那一项不通过。被举报的社群一开始就设为不上架，结束时不用清理。加密消息同样在 hs1 的容器里生成，会话密钥不打印。
+- `server_blocking.py`、`accounts.py`、`closure.py`、`media.py`、`community_blocking.py`、`reports.py` 和 `handover.py` 要重启服务器。其中 `reports.py` 和 `browser/console.mjs` 由 WP0 接进了每晚的端到端流水线（#145、#124），别的现在手动运行。
