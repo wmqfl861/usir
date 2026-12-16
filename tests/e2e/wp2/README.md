@@ -17,7 +17,7 @@ python3 -m pytest -q -p no:cacheprovider .
 docker compose -f server/deploy/dev/compose.yaml restart hs1 hs2
 ```
 
-开发环境没有起来时，全部测试跳过。
+开发环境没有起来时，全部测试跳过；设了 `USIR_E2E_REQUIRE_ENV=1`（每晚的流水线）时改为立即以退出码 1 结束，不会因为全部跳过而算通过。
 
 | 文件 | 内容 |
 | --- | --- |
