@@ -6,11 +6,15 @@
 #   test     cargo test, including both conformance suites against the fakes
 #   deps     cargo-deny (core/deny.toml) and the rules of tools/ci/core_deps.py
 #   android  usir-ffi and its dependencies for both Android ABIs of the app
+#   devserver the Matrix conformance suite against the development server
+#             (tools/dev/env.sh up), with the ciphertext checks of G0 item 4
 #
 # The toolchain comes from core/rust-toolchain.toml through rustup, which
 # checks the SHA-256 of every download. Caches are written only on main and
 # read everywhere, so pull requests never fill the 10 GB cache of the
 # repository; tools/ci/prune-cargo-target.sh keeps only third-party crates.
+# devserver builds the same third-party crates with the same features as
+# test, so it only reads test's cache.
 
 name: core
 
@@ -185,3 +189,38 @@ jobs:
             ~/.cargo/registry/cache
             core/target
           key: ${{ steps.cache.outputs.cache-primary-key }}
+
+  devserver:
+    name: devserver
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+      - run: tools/ci/runner-info.sh
+      - name: system libraries
+        run: dpkg -s libssl-dev pkg-config >/dev/null 2>&1 || (sudo apt-get update && sudo apt-get install -y libssl-dev pkg-config)
+      - name: toolchain
+        working-directory: core
+        run: rustup toolchain install && rustc -vV
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            core/target
+          key: core-test-${{ hashFiles('core/rust-toolchain.toml', 'core/Cargo.lock') }}
+          restore-keys: core-test-
+      - name: build
+        working-directory: core
+        run: cargo test --workspace --locked --features usir-matrix/devserver --test devserver --no-run
+      - name: start the dev environment
+        run: tools/dev/env.sh up
+      - name: test against the development server
+        working-directory: core
+        run: cargo test --workspace --locked --features usir-matrix/devserver --test devserver
+      - name: server logs
+        if: failure()
+        run: docker compose -f server/deploy/dev/compose.yaml --profile check logs --no-color
+      - name: clean up
+        if: always()
+        run: tools/dev/env.sh reset

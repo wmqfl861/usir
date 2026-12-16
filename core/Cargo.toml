@@ -46,7 +46,7 @@ matrix-sdk-base = { version = "=0.20.0", default-features = false, features = ["
 
 # SQLCipher. The same rusqlite as matrix-sdk-sqlite, so there is exactly one
 # libsqlite3-sys (links = "sqlite3"). Android adds the vendored OpenSSL feature
-# in usir-ffi; see docs/adr/0002.
+# in usir-ffi; see docs/adr/0006.
 rusqlite = { version = "0.41.1", features = ["bundled-sqlcipher"] }
 
 # WebRTC, pinned exactly. The default features would pull in ring, which wins
@@ -55,7 +55,9 @@ webrtc = { version = "=0.21.4", default-features = false, features = ["runtime-t
 
 # TLS: aws-lc-rs everywhere, installed as the process default provider.
 rustls = { version = "0.23.49", default-features = false, features = ["aws-lc-rs", "std", "tls12"] }
-reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls-no-provider"] }
+# Only features matrix-sdk enables anyway: one more feature would rebuild
+# matrix-sdk and everything above it. Bodies go through serde_json.
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider"] }
 
 # Async and utilities.
 async-trait = "0.1.92"

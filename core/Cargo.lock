@@ -4583,10 +4583,15 @@ dependencies = [
 name = "usir-matrix"
 version = "0.0.0"
 dependencies = [
+ "async-trait",
+ "futures",
+ "getrandom 0.4.4",
  "matrix-sdk",
  "matrix-sdk-base",
+ "serde_json",
  "tempfile",
  "tokio",
+ "usir-testkit",
  "usir-types",
 ]
 
@@ -4628,6 +4633,8 @@ version = "0.0.0"
 dependencies = [
  "async-trait",
  "futures",
+ "reqwest",
+ "rustls",
  "serde_json",
  "tokio",
  "usir-types",

@@ -1,0 +1,216 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! The Matrix conformance suite against the local development server, with
+//! the checks that the server keeps encrypted messages only as ciphertext
+//! (G0 item 4), plus what only a real server can show.
+//!
+//! Needs the development environment: `tools/dev/env.sh up`, then
+//! `cargo test --workspace --features usir-matrix/devserver --test devserver`. `USIR_DEV_HOMESERVER`
+//! points the tests at another development server. Every test uses new
+//! accounts with random names, because the server keeps its data.
+
+#![cfg(feature = "devserver")]
+
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
+
+use async_trait::async_trait;
+use usir_matrix::{MatrixClient, MatrixConfig};
+use usir_testkit::devlogin::DevServer;
+use usir_testkit::matrix::conformance::{MatrixHarness, TestAccount, sync_until};
+use usir_types::matrix::SyncItem;
+use usir_types::{CryptoGateway, EventId, MatrixGateway, RoomId};
+
+struct SynapseHarness {
+    server: DevServer,
+    dir: tempfile::TempDir,
+    next: AtomicU64,
+}
+
+impl SynapseHarness {
+    fn new() -> Self {
+        Self {
+            server: DevServer::from_env(),
+            dir: tempfile::tempdir().expect("temporary directory"),
+            next: AtomicU64::new(0),
+        }
+    }
+
+    /// A client whose stores live in a new directory, with a random key.
+    async fn client_in(&self, store_dir: &Path, store_key: &[u8; 32]) -> MatrixClient {
+        let config = MatrixConfig::new(self.server.homeserver_url(), store_dir);
+        MatrixClient::new(config, store_key).await.expect("open the client")
+    }
+
+    fn new_store(&self) -> (std::path::PathBuf, [u8; 32]) {
+        let n = self.next.fetch_add(1, Ordering::SeqCst);
+        let mut key = [0u8; 32];
+        getrandom::fill(&mut key).expect("random store key");
+        (self.dir.path().join(format!("device{n}")), key)
+    }
+}
+
+#[async_trait]
+impl MatrixHarness for SynapseHarness {
+    async fn new_account(&self) -> TestAccount {
+        let login = self
+            .server
+            .login()
+            .await
+            .expect("development login; is the development server up (tools/dev/env.sh up)?");
+        let (dir, key) = self.new_store();
+        let client = self.client_in(&dir, &key).await;
+        let session = client
+            .login_with_token(&login.login_token, &login.device_id)
+            .await
+            .expect("log in");
+        assert_eq!(session.device_id, login.device_id, "the device of the login result");
+        TestAccount::new(Arc::new(client))
+    }
+
+    fn sync_timeout(&self) -> Duration {
+        Duration::from_millis(500)
+    }
+
+    fn max_syncs(&self) -> usize {
+        20
+    }
+
+    async fn check_room_event_encrypted(&self, reader: &TestAccount, room: &RoomId, event: &EventId, plaintext: &str) {
+        let token = reader.matrix.session().expect("session").access_token;
+        let path = format!(
+            "/_matrix/client/v3/rooms/{}/event/{}",
+            encode(room.as_str()),
+            encode(event.as_str())
+        );
+        let stored = self
+            .server
+            .get_json(&path, &token)
+            .await
+            .expect("fetch the event from the server");
+        assert_eq!(
+            stored["type"], "m.room.encrypted",
+            "the server stores the event in the clear"
+        );
+        assert_eq!(stored["content"]["algorithm"], "m.megolm.v1.aes-sha2");
+        assert!(stored["content"]["ciphertext"].is_string());
+        assert!(!stored.to_string().contains(plaintext), "the server has the plaintext");
+    }
+
+    async fn check_to_device_encrypted(&self, receiver: &TestAccount, event_type: &str, plaintext: &str) {
+        let token = receiver.matrix.session().expect("session").access_token;
+        // A sync without `since` acknowledges nothing, so the messages stay
+        // for the receiver's own sync. The filter leaves out the rooms.
+        let filter = r#"{"room":{"rooms":[]},"presence":{"types":[]},"account_data":{"types":[]}}"#;
+        let path = format!("/_matrix/client/v3/sync?timeout=0&filter={}", encode(filter));
+        let sync = self.server.get_json(&path, &token).await.expect("raw sync");
+        let events = sync["to_device"]["events"].as_array().cloned().unwrap_or_default();
+        assert!(!events.is_empty(), "no to-device message is waiting for the receiver");
+        for event in &events {
+            assert_eq!(event["type"], "m.room.encrypted", "a to-device message in the clear");
+        }
+        let waiting = sync["to_device"].to_string();
+        assert!(!waiting.contains(event_type), "the server sees the event type");
+        assert!(!waiting.contains(plaintext), "the server has the plaintext");
+    }
+}
+
+/// Percent-encodes everything but the unreserved characters.
+fn encode(text: &str) -> String {
+    text.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => (b as char).to_string(),
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+usir_testkit::matrix_conformance_tests!(SynapseHarness::new());
+
+/// A restart: the saved session and the same store key bring back the same
+/// device, with its keys and its cross-signing, without a new login.
+#[test]
+fn restored_session_keeps_the_device() {
+    usir_testkit::block_on(async {
+        let harness = SynapseHarness::new();
+        let login = harness.server.login().await.expect("development login");
+        let (dir, key) = harness.new_store();
+        let session = {
+            let client = harness.client_in(&dir, &key).await;
+            let session = client
+                .login_with_token(&login.login_token, &login.device_id)
+                .await
+                .expect("log in");
+            client.sync_once(Duration::ZERO).await.expect("first sync");
+            client.bootstrap_cross_signing().await.expect("set up cross-signing");
+            session
+        };
+
+        let client = harness.client_in(&dir, &key).await;
+        assert_eq!(client.session(), None);
+        client.restore_session(session.clone()).await.expect("restore");
+        assert_eq!(client.session(), Some(session));
+        client.sync_once(Duration::ZERO).await.expect("sync after restore");
+        let own = client.own_cross_signing().await.expect("cross-signing state");
+        assert!(own.master_key.is_some());
+        assert!(own.has_private_keys, "the private keys stayed in the store");
+        assert!(own.device_signed);
+    });
+}
+
+/// The store key is checked: another key cannot open the stores.
+#[test]
+fn stores_need_their_key() {
+    usir_testkit::block_on(async {
+        let harness = SynapseHarness::new();
+        let login = harness.server.login().await.expect("development login");
+        let (dir, key) = harness.new_store();
+        {
+            let client = harness.client_in(&dir, &key).await;
+            client
+                .login_with_token(&login.login_token, &login.device_id)
+                .await
+                .expect("log in");
+            client.sync_once(Duration::ZERO).await.expect("sync");
+        }
+        let config = MatrixConfig::new(harness.server.homeserver_url(), &dir);
+        assert!(MatrixClient::new(config, &[7u8; 32]).await.is_err());
+    });
+}
+
+/// Declining an invite: the room shows up as invited, and leaving it is
+/// the account's own last event there.
+#[test]
+fn declining_an_invite() {
+    usir_testkit::block_on(async {
+        let harness = SynapseHarness::new();
+        let alice = harness.new_account().await;
+        let bob = harness.new_account().await;
+        let request = usir_types::matrix::CreateRoom {
+            invite: vec![bob.user_id.clone()],
+            ..Default::default()
+        };
+        let room = alice.matrix.create_room(request).await.expect("create room");
+        let inviter = sync_until(&harness, &bob, "the invite", |item| match item {
+            SyncItem::Invited { room_id, inviter } if *room_id == room => Some(inviter.clone()),
+            _ => None,
+        })
+        .await;
+        assert_eq!(inviter, Some(alice.user_id.clone()));
+        bob.matrix.leave(&room).await.expect("decline");
+        sync_until(&harness, &bob, "the own leave", |item| match item {
+            SyncItem::Timeline(event)
+                if event.room_id == room
+                    && event.event_type == "m.room.member"
+                    && event.state_key.as_deref() == Some(bob.user_id.as_str())
+                    && event.content["membership"] == "leave" =>
+            {
+                Some(())
+            }
+            _ => None,
+        })
+        .await;
+    });
+}

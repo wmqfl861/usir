@@ -64,6 +64,10 @@ pipelines:
     - tools/ci/core_deps.py
     - tools/ci/android-env.sh
     - tools/ci/prune-cargo-target.sh
+    - tools/ci/runner-info.sh
+    # The development server the devserver job tests against.
+    - tools/dev/
+    - server/deploy/dev/
   app:
     - app/
     - .github/workflows/app.yml
