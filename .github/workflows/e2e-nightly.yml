@@ -32,6 +32,10 @@ jobs:
           cache: pip
           cache-dependency-path: server/synapse-modules/requirements-dev.txt
       - run: pip install -r server/synapse-modules/requirements-dev.txt
+      # Docker Hub at times refuses GitHub's runners; its images come through
+      # Google's mirror of it first (see the script).
+      - name: pull Docker Hub images through mirror.gcr.io
+        run: tools/dev/ci-docker-mirror.sh
       - id: up
         run: tools/dev/env.sh up
       - run: tools/dev/env.sh smoke

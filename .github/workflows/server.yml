@@ -39,6 +39,10 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
+      # Docker Hub at times refuses GitHub's runners; its images come through
+      # Google's mirror of it first (see the script).
+      - name: pull Docker Hub images through mirror.gcr.io
+        run: tools/dev/ci-docker-mirror.sh
       - name: start the dev environment (loose rate limits)
         run: tools/dev/env.sh up
       - name: smoke test
