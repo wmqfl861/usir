@@ -9,6 +9,7 @@
 | `ci/changes.py` | 按 `ci/pipelines.yaml` 决定一次改动要跑哪几条流水线 |
 | `ci/spdx.py` | 检查源文件开头的 SPDX 许可标识 |
 | `ci/pathmatch.py` | 上面几个脚本共用的路径模式 |
-| `dev/env.sh` | 本地开发环境：`up`、`down`、`reset`、`ps`、`logs`、`smoke` |
+| `dev/env.sh` | 本地开发环境：`up`、`down`、`reset`、`ps`、`logs`、`smoke`、`ca` |
 | `dev/smoke.py` | 开发环境的冒烟测试，只用标准库 |
+| `dev/stun.py` | 冒烟测试用的最小 TURN 客户端：用 TURN REST 凭据分配并释放中继 |
 | `dev/probe.sh` | 实测开发容器里 Docker 和容器网络能做什么，结论写在根目录的 README |

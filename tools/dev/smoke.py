@@ -1,76 +1,135 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Smoke test of the local development homeserver (standard library only).
+"""Smoke test of the local development environment (standard library only).
 
-Checks, against a running dev environment (``tools/dev/env.sh up``):
+Run it with ``tools/dev/env.sh smoke``, which also starts the echo proxy that the
+ingress checks need. Against the running environment it checks:
 
-1. the development login issues login tokens, and ``m.login.token`` turns them
-   into access tokens for two accounts;
-2. bad input to the development login gets a ``USIR_`` error code;
-3. ``usir_synapse.UsirModule`` started: its router answers for ``/_usir`` (the
-   development login waits for the start-up and would answer 503 after a failed
-   one) and its service account exists;
-4. password login and open registration are disabled;
-5. one account can invite the other into an encrypted room, the other joins,
-   and both a room event and a to-device message reach the other account.
+1. both homeservers: the development login issues login tokens and
+   ``m.login.token`` turns them into access tokens; bad input gets a ``USIR_``
+   code; ``usir_synapse.UsirModule`` started (its router answers for ``/_usir``
+   and its service account exists); password login and registration are off;
+2. the configuration baseline as a client sees it: no room directory and no
+   publishing to it, no user search, the 100 MB upload limit, and the U社
+   markers in the state that comes with an invite;
+3. on hs1: an encrypted room of the DM template, invite, join, a room event and
+   a to-device message;
+4. push from hs1 to the push fake: event and room IDs only, no unread count;
+5. federation: an account on hs1 invites one on hs2, which joins through the
+   ingress proxies, and messages go both ways;
+6. the ingress proxies: TLS with the dev CA, ``/.well-known/matrix/server``, no
+   ``/_synapse/admin`` however it is spelt; through the echo proxy, the client
+   address only on ``/_usir/client/v1/auth/`` and ``/_usir/public/``, and never a
+   forwarding header;
+7. coturn of both servers: an allocation with TURN REST credentials, refused
+   with a wrong password;
+8. the stand-ins: mail through Mailpit, SMS with failures on request, ID tokens
+   of both providers (signature checked against the JWKS) and the web flow.
 
-This covers the server side of what the minimal Matrix wrapper (0B) needs.
 The actual end-to-end encryption is done by clients and tested there.
 
-Usage: python3 tools/dev/smoke.py [--base-url http://127.0.0.1:8008]
+Usage: python3 tools/dev/smoke.py [--local-dir server/deploy/dev/.local]
 """
 
 from __future__ import annotations
 
 import argparse
+import base64
+import hashlib
+import hmac
+import http.client
+import ipaddress
 import json
 import secrets
+import smtplib
+import socket
+import ssl
 import sys
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Callable
+from email.message import EmailMessage
+from pathlib import Path
 from typing import Any
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import stun
+
+ROOT = Path(__file__).resolve().parents[2]
 DEV_LOGIN = "/_usir/client/v1/auth/dev/login"
+HS1, HS2 = "http://127.0.0.1:8008", "http://127.0.0.1:8009"
+INGRESS = {"hs1.usir.test": 8443, "hs2.usir.test": 8444}
+ECHO_PORT, ECHO_NAME = 8445, "echo.usir.test"
+TURN = {"hs1.usir.test": 3478, "hs2.usir.test": 3479}
+MAILPIT, FAKES = "http://127.0.0.1:8025", "http://127.0.0.1:8090"
+PUSH_URL = "http://fakes:8090/_matrix/push/v1/notify"
+FORWARDING_HEADERS = ("x-forwarded-for", "x-forwarded-proto", "x-forwarded-host", "forwarded")
+MAX_UPLOAD = 100 * 1024 * 1024
+#: DigestInfo prefix of SHA-256 in PKCS #1 v1.5 signatures.
+SHA256_DIGEST_INFO = bytes.fromhex("3031300d060960864801650304020105000420")
 
 
 class SmokeError(Exception):
     pass
 
 
+def check(condition: bool, message: str) -> None:
+    if not condition:
+        raise SmokeError(message)
+
+
+# Talk to the local services directly even when a proxy is configured.
+_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+def http_json(
+    method: str,
+    url: str,
+    body: Any = None,
+    token: str | None = None,
+    expect: int | None = 200,
+) -> tuple[int, Any]:
+    data = None if body is None else json.dumps(body).encode()
+    req = urllib.request.Request(url, data=data, method=method)
+    req.add_header("Content-Type", "application/json")
+    if token:
+        req.add_header("Authorization", f"Bearer {token}")
+    try:
+        with _OPENER.open(req, timeout=30) as resp:
+            status, raw = resp.status, resp.read()
+    except urllib.error.HTTPError as err:
+        status, raw = err.code, err.read()
+    try:
+        payload = json.loads(raw) if raw else {}
+    except ValueError:
+        payload = raw.decode(errors="replace")
+    if expect is not None and status != expect:
+        raise SmokeError(f"{method} {url}: expected {expect}, got {status}: {payload}")
+    return status, payload
+
+
 class Client:
+    """A Matrix account on one homeserver."""
+
     def __init__(self, base_url: str) -> None:
         self.base_url = base_url.rstrip("/")
         self.token: str | None = None
-        # Talk to the local server directly even when a proxy is configured.
-        self._opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        self.user_id = ""
+        self.device_id = ""
 
     def request(
         self, method: str, path: str, body: dict[str, Any] | None = None, expect: int = 200
     ) -> dict[str, Any]:
-        data = None if body is None else json.dumps(body).encode()
-        req = urllib.request.Request(self.base_url + path, data=data, method=method)
-        req.add_header("Content-Type", "application/json")
-        if self.token:
-            req.add_header("Authorization", f"Bearer {self.token}")
-        try:
-            with self._opener.open(req, timeout=30) as resp:
-                status, raw = resp.status, resp.read()
-        except urllib.error.HTTPError as err:
-            status, raw = err.code, err.read()
-        payload = json.loads(raw) if raw else {}
-        if status != expect:
-            raise SmokeError(f"{method} {path}: expected {expect}, got {status}: {payload}")
-        return payload
+        return http_json(method, self.base_url + path, body, self.token, expect)[1]
 
 
 def wait_until_healthy(base_url: str, timeout_s: float) -> None:
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     deadline = time.monotonic() + timeout_s
     while True:
         try:
-            with opener.open(base_url.rstrip("/") + "/health", timeout=5) as resp:
+            with _OPENER.open(base_url.rstrip("/") + "/health", timeout=5) as resp:
                 if resp.status == 200:
                     return
         except (urllib.error.URLError, ConnectionError, TimeoutError):
@@ -84,25 +143,27 @@ def dev_login(base_url: str, localpart: str) -> Client:
     client = Client(base_url)
     issued = client.request("POST", DEV_LOGIN, {"v": 1, "localpart": localpart})
     for key in ("login_token", "user_id", "new_account", "takeover_required", "expires_in_ms"):
-        if key not in issued:
-            raise SmokeError(f"dev login response lacks {key!r}: {issued}")
+        check(key in issued, f"dev login response lacks {key!r}: {issued}")
     session = client.request(
         "POST",
         "/_matrix/client/v3/login",
         {"type": "m.login.token", "token": issued["login_token"]},
     )
-    if session["user_id"] != issued["user_id"]:
-        raise SmokeError(f"logged in as {session['user_id']}, expected {issued['user_id']}")
+    check(
+        session["user_id"] == issued["user_id"],
+        f"logged in as {session['user_id']}, expected {issued['user_id']}",
+    )
     client.token = session["access_token"]
-    client.user_id = session["user_id"]  # type: ignore[attr-defined]
-    client.device_id = session["device_id"]  # type: ignore[attr-defined]
+    client.user_id = session["user_id"]
+    client.device_id = session["device_id"]
     whoami = client.request("GET", "/_matrix/client/v3/account/whoami")
-    if whoami["user_id"] != session["user_id"]:
-        raise SmokeError(f"whoami mismatch: {whoami}")
+    check(whoami["user_id"] == session["user_id"], f"whoami mismatch: {whoami}")
     return client
 
 
-def sync_until(client: Client, predicate: Any, timeout_s: float = 20) -> dict[str, Any]:
+def sync_until(
+    client: Client, predicate: Callable[[dict[str, Any]], bool], timeout_s: float = 20
+) -> dict[str, Any]:
     since = None
     deadline = time.monotonic() + timeout_s
     while time.monotonic() < deadline:
@@ -113,99 +174,467 @@ def sync_until(client: Client, predicate: Any, timeout_s: float = 20) -> dict[st
         if predicate(result):
             return result
         since = result.get("next_batch")
-    raise SmokeError("expected data did not arrive via /sync")
+    raise SmokeError(f"expected data did not arrive via /sync for {client.user_id}")
 
 
-def run(base_url: str) -> None:
-    suffix = secrets.token_hex(4)
-    alice = dev_login(base_url, f"smoke-alice-{suffix}")
-    bob = dev_login(base_url, f"smoke-bob-{suffix}")
-    print(f"ok   dev login + m.login.token for {alice.user_id} and {bob.user_id}")  # type: ignore[attr-defined]
+def poll(fetch: Callable[[], Any], timeout_s: float, what: str) -> Any:
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        found = fetch()
+        if found:
+            return found
+        time.sleep(0.5)
+    raise SmokeError(f"{what} did not arrive within {timeout_s:.0f}s")
+
+
+def quote(value: str) -> str:
+    return urllib.parse.quote(value, safe="")
+
+
+def create_dm_room(creator: Client, invitee: Client) -> str:
+    """An encrypted one-to-one room with the org.usir.dm marker (the DM template)."""
+    return creator.request(
+        "POST",
+        "/_matrix/client/v3/createRoom",
+        {
+            "preset": "trusted_private_chat",
+            "is_direct": True,
+            "invite": [invitee.user_id],
+            "initial_state": [
+                {
+                    "type": "m.room.encryption",
+                    "state_key": "",
+                    "content": {"algorithm": "m.megolm.v1.aes-sha2"},
+                },
+                {"type": "org.usir.dm", "state_key": "", "content": {"v": 1}},
+            ],
+        },
+    )["room_id"]
+
+
+def send_encrypted(client: Client, room: str) -> str:
+    # The server never looks inside m.room.encrypted; a placeholder is enough here.
+    txn = secrets.token_hex(8)
+    return client.request(
+        "PUT",
+        f"/_matrix/client/v3/rooms/{quote(room)}/send/m.room.encrypted/{txn}",
+        {"algorithm": "m.megolm.v1.aes-sha2", "ciphertext": "smoke", "session_id": "smoke"},
+    )["event_id"]
+
+
+def has_timeline_event(room: str, event_id: str) -> Callable[[dict[str, Any]], bool]:
+    def predicate(result: dict[str, Any]) -> bool:
+        timeline = result.get("rooms", {}).get("join", {}).get(room, {}).get("timeline", {})
+        return any(e.get("event_id") == event_id for e in timeline.get("events", []))
+
+    return predicate
+
+
+def has_invite(room: str) -> Callable[[dict[str, Any]], bool]:
+    return lambda result: room in result.get("rooms", {}).get("invite", {})
+
+
+# ---- 1. Both homeservers ---------------------------------------------------------
+
+
+def check_homeserver(base_url: str, names: tuple[str, str], suffix: str) -> tuple[Client, Client]:
+    alice = dev_login(base_url, f"smoke-{names[0]}-{suffix}")
+    bob = dev_login(base_url, f"smoke-{names[1]}-{suffix}")
+    server_name = alice.user_id.split(":", 1)[1]
+    print(f"ok   {server_name}: dev login + m.login.token for two accounts")
 
     anon = Client(base_url)
     bad = anon.request("POST", DEV_LOGIN, {"localpart": "Not Valid"}, expect=400)
-    if bad.get("errcode") != "USIR_DEV_INVALID_LOCALPART":
-        raise SmokeError(f"unexpected error for a bad localpart: {bad}")
-    print("ok   bad localpart rejected with USIR_DEV_INVALID_LOCALPART")
-
+    check(
+        bad.get("errcode") == "USIR_DEV_INVALID_LOCALPART",
+        f"unexpected error for a bad localpart: {bad}",
+    )
     missing = anon.request("GET", "/_usir/public/v1/smoke-missing", expect=404)
-    if missing.get("errcode") != "M_UNRECOGNIZED":
-        raise SmokeError(f"/_usir is not served by the usir_synapse router: {missing}")
-    server_name = alice.user_id.split(":", 1)[1]  # type: ignore[attr-defined]
-    service = urllib.parse.quote(f"@usir-service:{server_name}")
+    check(
+        missing.get("errcode") == "M_UNRECOGNIZED",
+        f"/_usir is not served by the usir_synapse router: {missing}",
+    )
+    service = quote(f"@usir-service:{server_name}")
     profile = alice.request("GET", f"/_matrix/client/v3/profile/{service}")
-    if profile.get("displayname") != "U社":
-        raise SmokeError(f"the usir_synapse service account is missing: {profile}")
-    print("ok   usir_synapse started: router, migrations, service account")
+    check(profile.get("displayname") == "U社", f"the service account is missing: {profile}")
+    print(f"ok   {server_name}: USIR_ errors, usir_synapse router and service account")
 
     flows = {f["type"] for f in anon.request("GET", "/_matrix/client/v3/login")["flows"]}
-    if "m.login.password" in flows:
-        raise SmokeError(f"password login must be disabled, flows: {sorted(flows)}")
+    check("m.login.password" not in flows, f"password login must be off, flows: {sorted(flows)}")
     anon.request(
         "POST",
         "/_matrix/client/v3/register",
         {"username": f"smoke-{suffix}", "password": secrets.token_hex(8)},
         expect=403,
     )
-    print("ok   password login and open registration are disabled")
+    print(f"ok   {server_name}: password login and registration are off")
+    return alice, bob
 
-    room = alice.request(
-        "POST",
-        "/_matrix/client/v3/createRoom",
-        {
-            "preset": "private_chat",
-            "is_direct": True,
-            "invite": [bob.user_id],  # type: ignore[attr-defined]
-            "initial_state": [
-                {
-                    "type": "m.room.encryption",
-                    "state_key": "",
-                    "content": {"algorithm": "m.megolm.v1.aes-sha2"},
-                }
-            ],
-        },
-    )["room_id"]
-    sync_until(bob, lambda r: room in r.get("rooms", {}).get("invite", {}))
-    bob.request("POST", f"/_matrix/client/v3/join/{urllib.parse.quote(room)}", {})
-    print(f"ok   {room} created encrypted, invite delivered, joined")
 
-    txn = secrets.token_hex(8)
-    # The server never looks inside m.room.encrypted; a placeholder payload is enough here.
+# ---- 2. and 3. The baseline and a DM room on hs1 ------------------------------------
+
+
+def check_baseline_and_dm(alice: Client, bob: Client) -> str:
+    config = alice.request("GET", "/_matrix/client/v1/media/config")
+    check(config.get("m.upload.size") == MAX_UPLOAD, f"upload limit is not 100 MB: {config}")
+    public = alice.request("GET", "/_matrix/client/v3/publicRooms")
+    check(public.get("chunk") == [], f"the room directory must be empty: {public}")
+    found = alice.request(
+        "POST", "/_matrix/client/v3/user_directory/search", {"search_term": bob.user_id[1:]}
+    )
+    check(found.get("results") == [], f"user search must find nobody: {found}")
+
+    room = create_dm_room(alice, bob)
     alice.request(
         "PUT",
-        f"/_matrix/client/v3/rooms/{urllib.parse.quote(room)}/send/m.room.encrypted/{txn}",
-        {"algorithm": "m.megolm.v1.aes-sha2", "ciphertext": "smoke", "session_id": "smoke"},
+        f"/_matrix/client/v3/directory/list/room/{quote(room)}",
+        {"visibility": "public"},
+        expect=403,
     )
+    invited = sync_until(bob, has_invite(room))
+    stripped = invited["rooms"]["invite"][room]["invite_state"]["events"]
+    check(
+        any(e.get("type") == "org.usir.dm" for e in stripped),
+        f"the invite does not carry org.usir.dm: {[e.get('type') for e in stripped]}",
+    )
+    print("ok   baseline: no room directory, no user search, 100 MB uploads, markers in invites")
 
-    def has_event(r: dict[str, Any]) -> bool:
-        events = r.get("rooms", {}).get("join", {}).get(room, {}).get("timeline", {})
-        return any(e.get("type") == "m.room.encrypted" for e in events.get("events", []))
+    bob.request("POST", f"/_matrix/client/v3/join/{quote(room)}", {})
+    event_id = send_encrypted(alice, room)
+    sync_until(bob, has_timeline_event(room, event_id))
+    print(f"ok   {room}: DM template, invite, join, room event delivered")
 
-    sync_until(bob, has_event)
-    print("ok   room event delivered")
-
+    txn = secrets.token_hex(8)
     alice.request(
         "PUT",
         f"/_matrix/client/v3/sendToDevice/org.usir.smoke/{txn}",
-        {"messages": {bob.user_id: {bob.device_id: {"nonce": txn}}}},  # type: ignore[attr-defined]
+        {"messages": {bob.user_id: {bob.device_id: {"nonce": txn}}}},
     )
 
-    def has_to_device(r: dict[str, Any]) -> bool:
-        events = r.get("to_device", {}).get("events", [])
+    def has_to_device(result: dict[str, Any]) -> bool:
+        events = result.get("to_device", {}).get("events", [])
         return any(e.get("content", {}).get("nonce") == txn for e in events)
 
     sync_until(bob, has_to_device)
     print("ok   to-device message delivered")
+    return room
+
+
+# ---- 4. Push -------------------------------------------------------------------------
+
+
+def check_push(alice: Client, bob: Client, room: str, suffix: str) -> None:
+    pushkey = f"smoke-{suffix}"
+    bob.request(
+        "POST",
+        "/_matrix/client/v3/pushers/set",
+        {
+            "kind": "http",
+            "app_id": "org.usir.smoke",
+            "pushkey": pushkey,
+            "app_display_name": "smoke",
+            "device_display_name": "smoke",
+            "lang": "zh-Hans",
+            "data": {
+                "url": PUSH_URL,
+                "format": "event_id_only",
+                "org.matrix.msc4076.disable_badge_count": True,
+            },
+        },
+    )
+    event_id = send_encrypted(alice, room)
+
+    def pushed() -> dict[str, Any] | None:
+        listed = http_json("GET", f"{FAKES}/_fake/push?pushkey={quote(pushkey)}")[1]
+        for entry in listed["notifications"]:
+            if entry["notification"].get("event_id") == event_id:
+                return entry["notification"]
+        return None
+
+    notification = poll(pushed, 30, "the push for the new event")
+    extra = set(notification) - {"event_id", "room_id", "prio", "devices"}
+    check(not extra, f"the push carries more than IDs: {sorted(extra)}")
+    check(notification["room_id"] == room, f"push for the wrong room: {notification}")
+
+    # Without read receipts the gateway never learns an unread count. (Any read
+    # receipt, public or private, makes Synapse 1.167.0 send a badge-only push
+    # with counts despite disable_badge_count: see server/deploy/dev/README.md.)
+    event_id = send_encrypted(alice, room)
+    poll(pushed, 30, "the push for the second event")
+    listed = http_json("GET", f"{FAKES}/_fake/push?pushkey={quote(pushkey)}")[1]
+    counts = [e["notification"] for e in listed["notifications"] if "counts" in e["notification"]]
+    check(not counts, f"the gateway received unread counts: {counts}")
+    print("ok   push to the fake gateway: event and room ID only, no unread count")
+
+
+# ---- 5. Federation -------------------------------------------------------------------
+
+
+def check_federation(alice: Client, carol: Client) -> None:
+    room = create_dm_room(alice, carol)
+    sync_until(carol, has_invite(room), timeout_s=60)
+    carol.request("POST", f"/_matrix/client/v3/join/{quote(room)}", {})
+    from_alice = send_encrypted(alice, room)
+    sync_until(carol, has_timeline_event(room, from_alice), timeout_s=60)
+    from_carol = send_encrypted(carol, room)
+    sync_until(alice, has_timeline_event(room, from_carol), timeout_s=60)
+    print(f"ok   federation: {alice.user_id} and {carol.user_id} in one room, both ways")
+
+
+# ---- 6. Ingress proxies --------------------------------------------------------------
+
+
+class _SniConnection(http.client.HTTPSConnection):
+    """HTTPS to 127.0.0.1 that presents and verifies a server name."""
+
+    def __init__(self, port: int, server_name: str, context: ssl.SSLContext) -> None:
+        super().__init__("127.0.0.1", port, context=context, timeout=10)
+        self._server_name = server_name
+        self._tls = context
+
+    def connect(self) -> None:
+        sock = socket.create_connection((self.host, self.port), self.timeout)
+        self.sock = self._tls.wrap_socket(sock, server_hostname=self._server_name)
+
+
+def ingress_get(
+    tls: ssl.SSLContext, port: int, server_name: str, path: str, headers: dict[str, str]
+) -> tuple[int, Any]:
+    conn = _SniConnection(port, server_name, tls)
+    try:
+        # http.client sends the path exactly as given, without normalising it.
+        conn.request("GET", path, headers={"Host": server_name, **headers})
+        resp = conn.getresponse()
+        raw = resp.read()
+    finally:
+        conn.close()
+    try:
+        return resp.status, json.loads(raw) if raw else {}
+    except ValueError:
+        return resp.status, raw.decode(errors="replace")
+
+
+ADMIN_SPELLINGS = (
+    "/_synapse/admin/v1/server_version",
+    "/_synapse/%61dmin/v1/server_version",
+    "/_synapse//admin/v1/server_version",
+    "/_SYNAPSE/admin/v1/server_version",
+    "/_synapse/./admin/v1/server_version",
+    "/_synapse/x/../admin/v1/server_version",
+    "/_synapse%2fadmin/v1/server_version",
+    "//_synapse/admin/v1/server_version",
+)
+
+
+def check_ingress(tls: ssl.SSLContext) -> None:
+    status, _ = http_json("GET", f"{HS1}/_synapse/admin/v1/server_version", expect=None)
+    check(status == 200, "the admin API should answer on the direct port, to compare with")
+    for server_name, port in INGRESS.items():
+        status, versions = ingress_get(tls, port, server_name, "/_matrix/client/versions", {})
+        check(status == 200 and "versions" in versions, f"{server_name}: {status} {versions}")
+        _, wellknown = ingress_get(tls, port, server_name, "/.well-known/matrix/server", {})
+        check(
+            wellknown == {"m.server": f"{server_name}:443"},
+            f"{server_name}: unexpected /.well-known/matrix/server {wellknown}",
+        )
+        for path in ADMIN_SPELLINGS:
+            status, body = ingress_get(tls, port, server_name, path, {})
+            check(status == 404, f"{server_name}{path} must be 404, got {status}: {body}")
+    print("ok   ingress: TLS with the dev CA, well-known, no /_synapse/admin however spelt")
+
+    spoofed = {
+        "X-Usir-Client-Address": "203.0.113.7",
+        "X-Forwarded-For": "203.0.113.8",
+        "X-Forwarded-Proto": "http",
+        "X-Forwarded-Host": "spoofed.example",
+        "Forwarded": "for=203.0.113.9",
+        "X-Real-IP": "203.0.113.10",
+    }
+
+    def echoed(path: str) -> dict[str, str]:
+        try:
+            status, body = ingress_get(tls, ECHO_PORT, ECHO_NAME, path, spoofed)
+        except OSError as err:
+            raise SmokeError(
+                f"echo proxy unreachable ({err}); run the smoke test with tools/dev/env.sh smoke"
+            ) from err
+        check(status == 200 and body.get("path") == path, f"echo of {path}: {status} {body}")
+        headers = body["headers"]
+        leaked = [name for name in (*FORWARDING_HEADERS, "x-real-ip") if name in headers]
+        check(not leaked, f"{path}: the proxy forwards {leaked}")
+        return headers
+
+    for path in ("/_usir/client/v1/auth/x", "/_usir/public/v1/x"):
+        address = echoed(path).get("x-usir-client-address", "")
+        check(address != spoofed["X-Usir-Client-Address"], f"{path}: client could set the address")
+        try:
+            ipaddress.ip_address(address)
+        except ValueError as err:
+            raise SmokeError(
+                f"{path}: X-Usir-Client-Address is not an address: {address!r}"
+            ) from err
+    for path in (
+        "/_matrix/client/v3/sync",
+        "/_matrix/client/v3/%73ync",
+        "/_matrix/federation/v1/version",
+        "/_usir/client/v1/community/x",
+        "/_usir/client/v1/authx",
+        "/_usir/admin/v1/x",
+        "/.well-known/matrix/server",
+    ):
+        check("x-usir-client-address" not in echoed(path), f"{path}: carries the client address")
+    print("ok   ingress: client address only on /auth/ and /_usir/public/, no forwarding headers")
+
+
+# ---- 7. coturn -----------------------------------------------------------------------
+
+
+def check_turn(secret: str) -> None:
+    for server_name, port in TURN.items():
+        username, password = stun.turn_rest_credentials(secret, "smoke")
+        allocation = stun.allocate_and_release("127.0.0.1", port, username, password)
+        check(allocation.lifetime_s > 0, f"{server_name}: odd allocation {allocation}")
+        try:
+            stun.allocate_and_release("127.0.0.1", port, username, password + "x")
+        except stun.TurnError as err:
+            check(err.code == 401, f"{server_name}: wrong password gave {err}")
+        else:
+            raise SmokeError(f"{server_name}: coturn accepted a wrong password")
+    print("ok   coturn on both servers: TURN REST credentials accepted, wrong ones refused")
+
+
+# ---- 8. Stand-ins for external services -------------------------------------------
+
+
+def check_mail(suffix: str) -> None:
+    address = f"smoke-{suffix}@example.test"
+    message = EmailMessage()
+    message["From"] = "noreply@hs1.usir.test"
+    message["To"] = address
+    message["Subject"] = f"smoke {suffix}"
+    message.set_content(f"code {suffix}")
+    with smtplib.SMTP("127.0.0.1", 1025, timeout=10) as smtp:
+        smtp.send_message(message)
+
+    def arrived() -> list[dict[str, Any]]:
+        query = urllib.parse.quote(f'to:"{address}"')
+        return http_json("GET", f"{MAILPIT}/api/v1/search?query={query}")[1]["messages"]
+
+    messages = poll(arrived, 10, "the mail in Mailpit")
+    check(messages[0]["Subject"] == f"smoke {suffix}", f"unexpected mail: {messages[0]}")
+    http_json("DELETE", f"{MAILPIT}/api/v1/messages", {"IDs": [m["ID"] for m in messages]})
+    print("ok   mail: SMTP to Mailpit, found through its API")
+
+
+def check_sms() -> None:
+    number = "+86138" + "".join(secrets.choice("0123456789") for _ in range(8))
+    sent = http_json("POST", f"{FAKES}/sms/v1/send", {"to": number, "text": "smoke 1"})[1]
+    listed = http_json("GET", f"{FAKES}/_fake/sms?to={quote(number)}")[1]["messages"]
+    check([m["id"] for m in listed] == [sent["id"]], f"SMS not listed: {listed}")
+    http_json("PUT", f"{FAKES}/_fake/sms/fail", {"status": 503, "count": 1})
+    http_json("POST", f"{FAKES}/sms/v1/send", {"to": number, "text": "smoke 2"}, expect=503)
+    http_json("POST", f"{FAKES}/sms/v1/send", {"to": number, "text": "smoke 3"})
+    http_json("POST", f"{FAKES}/sms/v1/send", {"to": "13800138000", "text": "x"}, expect=400)
+    print("ok   SMS fake: send, list, failure on request, number check")
+
+
+def _b64url_decode(text: str) -> bytes:
+    return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
+
+
+def verify_rs256(token: str, jwks: dict[str, Any]) -> dict[str, Any]:
+    """The claims of a JWT whose RS256 signature matches a key of the JWKS."""
+    header_b64, claims_b64, signature_b64 = token.split(".")
+    header = json.loads(_b64url_decode(header_b64))
+    check(header.get("alg") == "RS256", f"unexpected JWT header {header}")
+    keys = [k for k in jwks["keys"] if k.get("kid") == header.get("kid")]
+    check(len(keys) == 1, f"no key {header.get('kid')} in the JWKS")
+    n = int.from_bytes(_b64url_decode(keys[0]["n"]), "big")
+    e = int.from_bytes(_b64url_decode(keys[0]["e"]), "big")
+    size = (n.bit_length() + 7) // 8
+    signature = int.from_bytes(_b64url_decode(signature_b64), "big")
+    digest = hashlib.sha256(f"{header_b64}.{claims_b64}".encode()).digest()
+    expected = SHA256_DIGEST_INFO + digest
+    expected = b"\x00\x01" + b"\xff" * (size - len(expected) - 3) + b"\x00" + expected
+    check(
+        hmac.compare_digest(pow(signature, e, n).to_bytes(size, "big"), expected),
+        "the ID token signature does not verify",
+    )
+    return json.loads(_b64url_decode(claims_b64))
+
+
+def check_oidc(suffix: str) -> None:
+    for provider in ("google", "apple"):
+        base = f"{FAKES}/oidc/{provider}"
+        discovery = http_json("GET", f"{base}/.well-known/openid-configuration")[1]
+        issuer = f"http://fakes:8090/oidc/{provider}"
+        check(discovery.get("issuer") == issuer, f"{provider}: unexpected issuer {discovery}")
+        jwks = http_json("GET", f"{base}/jwks")[1]
+        nonce = secrets.token_urlsafe(16)
+        request = {"sub": f"smoke-{suffix}", "aud": "org.usir.smoke", "nonce": nonce}
+        token = http_json("POST", f"{FAKES}/_fake/oidc/{provider}/id_token", request)[1]
+        claims = verify_rs256(token["id_token"], jwks)
+        for name, value in {**request, "iss": issuer}.items():
+            check(claims.get(name) == value, f"{provider}: claim {name} is {claims.get(name)!r}")
+        check(claims["exp"] > time.time(), f"{provider}: the token has expired already")
+
+        query = urllib.parse.urlencode(
+            {
+                "client_id": "org.usir.smoke",
+                "redirect_uri": "org.usir.smoke:/callback",
+                "response_type": "id_token",
+                "nonce": nonce,
+                "state": suffix,
+            }
+        )
+        conn = http.client.HTTPConnection("127.0.0.1", 8090, timeout=10)
+        try:
+            conn.request("GET", f"/oidc/{provider}/authorize?{query}")
+            resp = conn.getresponse()
+            resp.read()
+        finally:
+            conn.close()
+        check(resp.status == 302, f"{provider}: authorize answered {resp.status}")
+        location = urllib.parse.urlsplit(resp.headers["Location"])
+        fragment = dict(urllib.parse.parse_qsl(location.fragment))
+        check(fragment.get("state") == suffix, f"{provider}: state lost in {fragment}")
+        check(verify_rs256(fragment["id_token"], jwks)["nonce"] == nonce, f"{provider}: nonce")
+    print("ok   third-party login fakes: discovery, JWKS, signed ID tokens, web flow")
+
+
+def run(local_dir: Path, wait_s: float) -> None:
+    for base_url in (HS1, HS2):
+        wait_until_healthy(base_url, wait_s)
+    suffix = secrets.token_hex(4)
+    alice, bob = check_homeserver(HS1, ("alice", "bob"), suffix)
+    carol, _ = check_homeserver(HS2, ("carol", "dave"), suffix)
+    room = check_baseline_and_dm(alice, bob)
+    check_push(alice, bob, room, suffix)
+    check_federation(alice, carol)
+
+    ca = local_dir / "ca.crt"
+    check(ca.is_file(), f"{ca} is missing; start the environment with tools/dev/env.sh up")
+    check_ingress(ssl.create_default_context(cafile=str(ca)))
+    secret_file = local_dir / "turn_secret"
+    check(secret_file.is_file(), f"{secret_file} is missing; tools/dev/env.sh up makes it")
+    check_turn(secret_file.read_text().strip())
+    check_mail(suffix)
+    check_sms()
+    check_oidc(suffix)
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--base-url", default="http://127.0.0.1:8008")
+    parser.add_argument(
+        "--local-dir",
+        type=Path,
+        default=ROOT / "server" / "deploy" / "dev" / ".local",
+        help="where tools/dev/env.sh keeps the ingress CA and the TURN secret",
+    )
     parser.add_argument("--wait", type=float, default=60, help="seconds to wait for /health")
     args = parser.parse_args()
     try:
-        wait_until_healthy(args.base_url, args.wait)
-        run(args.base_url)
+        run(args.local_dir, args.wait)
     except SmokeError as err:
         print(f"FAIL {err}", file=sys.stderr)
         return 1

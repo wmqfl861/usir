@@ -1,6 +1,6 @@
 # WP0 公共基础
 
-- 阶段：骨架完成；0A 的接口约定和服务器底座已合并，开发环境和需求追踪表在做；0B 第一步进行中
+- 阶段：骨架完成；0A 的接口约定、服务器底座和开发环境已完成，需求追踪表在做；0B 第一步进行中
 - 更新时间：2026-12-16
 
 WP0 分三段：骨架（本线程）、0A 接口约定和服务器底座（本线程接着做，之后担任集成值守）、0B 客户端底座（另一条线程，分两步）。0A 和 0B 都属于 WP0，PR 标题的范围都写 `wp0`。
@@ -22,14 +22,15 @@ WP0 分三段：骨架（本线程）、0A 接口约定和服务器底座（本�
 - 第一批测试向量（#2）：账号 ID 的推导、签名的通用做法（含 Ed25519 严格核对的反例）、第三方登录的随机数，以及 Synapse 回调返回的错误应答。
 - 接口约定的流水线（#2）：Schema 和 OpenAPI 的格式校验、引用检查、Redocly 和 json-schema-ref-parser 的复核、错误码和常量的生成结果一致、测试向量可重新生成；合并后按 `OWNERS.yaml` 给使用方建 issue。
 - 服务器底座（#3）：`usir_synapse` 的唯一入口 `UsirModule`、公共部分 `common`、九个子包的空壳和各自的升级脚本目录；服务器流水线跑单元测试和在真实 Synapse 1.167.0 上的集成测试。
-- WP1、WP2、WP10 开启后，去掉了它们在 `OWNERS.yaml` 里由 wp0 代管的行。
+- WP1、WP2、WP10 开启后，去掉了它们在 `OWNERS.yaml` 里由 wp0 代管的行（#5）。
+- 本地开发环境（#6）：两台互相联邦的 Synapse（`hs1.usir.test`、`hs2.usir.test`），各带 PostgreSQL、入口代理（Caddy）和 coturn，外加邮件（Mailpit）、短信、第三方登录和推送的替身。Synapse 的配置基线初版在 `server/deploy/dev/synapse/baseline.yaml`。用法见 [server/deploy/dev/README.md](../../server/deploy/dev/README.md)。
 
 ## 下一步
 
 0A（本线程）：
 
-1. 本地开发环境扩成两台互相联邦的 Synapse，各带 PostgreSQL、coturn 和入口代理，外加邮件、短信、第三方登录和推送的替身。Synapse 配置按技术方案的配置基线写初版。替身的形式已告诉 WP1：邮件用 Mailpit，短信、第三方登录和推送是一个 Python 替身服务。
-2. 需求追踪表的初版：按需求文档逐条列出，填上负责的工作包。
+1. 需求追踪表的初版：按需求文档逐条列出，填上负责的工作包。
+2. WP1 的 `trusted_proxies` 合并后，在开发环境的配置里填上两个入口代理的地址。
 
 0A 完成后本线程担任集成值守。
 
@@ -37,8 +38,8 @@ WP0 分三段：骨架（本线程）、0A 接口约定和服务器底座（本�
 
 ## 给 0B 的交接说明
 
-- 开发服务器：`tools/dev/env.sh up`，地址 `http://127.0.0.1:8008`。登录先 `POST /_usir/client/v1/auth/dev/login`（body 可以是 `{"localpart": "alice"}`，也可以为空），拿到 `login_token` 后用 matrix-sdk 的令牌登录（`m.login.token`）。服务器名是 `hs1.usir.test`，客户端直接用上面的地址，不需要服务器发现。冒烟测试 `tools/dev/smoke.py` 演示了完整的流程。
-- 开发环境的限速已经放得很宽，测试可以连续登录和发消息。
+- 开发服务器：`tools/dev/env.sh up`，地址 `http://127.0.0.1:8008`（第二台 `hs2.usir.test` 在 `8009`，两台互相联邦）。登录先 `POST /_usir/client/v1/auth/dev/login`（body 可以是 `{"localpart": "alice"}`，也可以为空），拿到 `login_token` 后用 matrix-sdk 的令牌登录（`m.login.token`）。服务器名是 `hs1.usir.test`，客户端直接用上面的地址，不需要服务器发现。冒烟测试 `tools/dev/smoke.py` 演示了完整的流程。
+- 开发环境默认的限速放得很宽，测试可以连续登录、建房和发消息。`USIR_DEV_LIMITS=baseline tools/dev/env.sh up` 换成配置基线的限速。
 - 生成的 Rust 常量在 `core/usir-types/src/constants.rs`，建 `usir-types` 时在 `lib.rs` 里声明 `pub mod constants;`。生成的 Dart 常量在 `app/lib/generated/usir_constants.g.dart`。这两个文件归 wp0，不要手改。
 - `OWNERS.yaml`：建出 `usir-ffi` 的接口对象文件、`usir-testkit` 的各接口目录、`app/lib/features/` 下的功能目录时，把它们登记给各自的负责方（功能目录分属 WP7 和 WP8）。`core/` 的其余部分默认归 WP3，`app/` 默认归 WP7。
 - 流水线：`.github/workflows/core.yml`、`app.yml`、`mobile-build.yml` 是留给 0B 的空壳。它们由 `ci.yml` 按 `tools/ci/pipelines.yaml` 的路径触发，作为可复用工作流被调用，所以文件里保留 `on: workflow_call`。
@@ -50,6 +51,12 @@ WP0 分三段：骨架（本线程）、0A 接口约定和服务器底座（本�
 - `usir_synapse_dev` 归 WP1。WP1 的 `auth` 用登录检查回调拒绝一切不是由它放行的登录，两者同时加载时，开发登录要在 `auth` 的放行记录里登记，否则会被拒绝。
 - Synapse 模块的网页资源会挂到每一个 HTTP 监听端口上，包括联邦端口；哪些路径对外暴露由入口代理决定。
 - 经 Synapse 回调拒绝请求时，客户端收到的 `errcode` 就是 `USIR_` 码，这依赖 Synapse 没有写进文档的行为。`tests/integration/` 按 `contracts/testvectors/errors/callback.json` 核对它，升级 Synapse 时这个测试必须通过。
+- 配置基线的初版在 `server/deploy/dev/synapse/baseline.yaml`，数值归 WP1。入口代理的做法（只在 `/auth/` 和 `/_usir/public/` 上带 `X-Usir-Client-Address`，删掉所有转发头，不转发 `/_synapse/admin`）在 `server/deploy/dev/ingress/Caddyfile`，冒烟测试经回显的上游逐条检查，生产的代理配置可以照着写。
+- 替身的接口见 `server/deploy/dev/README.md`。TURN 的共享密钥在 `server/deploy/dev/.local/turn_secret`，中继子包签发凭据时用它。
+
+## 给 WP3 和 WP9 的交接说明（开启时）
+
+- 推送：App 登记推送时带 `"format": "event_id_only"` 和 `"org.matrix.msc4076.disable_badge_count": true`，网关只收到事件编号、房间编号和优先级。但 Synapse 1.167.0 在读回执让未读的房间数变化时，会另发一条只带未读数的推送，公开和私有的读回执都会，不受这个标志约束。App 不发送任何读回执，网关才看不到未读数。开发环境的推送替身可以复现，见 `server/deploy/dev/README.md`。
 
 ## 已经达到的验收标准
 
@@ -64,6 +71,7 @@ G0 的六条要等 0A 和 0B 都完成。骨架这一段的交付物都有测试
 - 接口约定：`tools/ci/contracts.py validate` 和 `tools/ci/check_contracts_tools.sh`，CI 的 contracts 流水线；测试在 `tools/tests/test_contracts.py`。
 - 测试向量：`tools/testvectors/generate.py --check`，`tools/tests/test_testvectors.py` 用 PyNaCl 和 OpenSSL 两种实现核对每个签名用例。
 - 服务器底座：`server/synapse-modules/tests/` 的 331 个单元测试和 8 个集成测试（#3 的 CI 记录），开发环境的冒烟测试检查路由、启动和服务账号。
+- 开发环境：`tools/dev/smoke.py` 检查两台服务器的登录、配置基线（不能公开房间、不能搜人、上传上限 100 MB、邀请带标记事件）、私聊模板的房间、推送不带未读数、经入口代理的联邦、入口代理不转发管理接口也不泄露客户端地址、两台 coturn 的凭据、四种替身。CI 的 server 流水线在宽松和基线两种限速下各跑一遍。
 
 ## 没有解决的问题
 

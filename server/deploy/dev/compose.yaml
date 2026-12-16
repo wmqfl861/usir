@@ -1,73 +1,284 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 #
-# Minimal local development environment of U社: one Synapse homeserver
-# (hs1.usir.test) with PostgreSQL and the development login module.
+# Local development environment of U社: two federated Synapse homeservers
+# (hs1.usir.test, hs2.usir.test), each with PostgreSQL, an ingress proxy and
+# coturn, plus stand-ins for mail, SMS, third-party login and push.
 #
-# Start it with `tools/dev/env.sh up` from the repository root. The client API
-# is published on http://127.0.0.1:8008 only. 0A extends this file with a
-# second, federated homeserver, coturn, the ingress proxy and the fakes for
-# mail, SMS, third-party login and push.
+# Start it with `tools/dev/env.sh up` from the repository root, never with
+# `docker compose up` directly: env.sh generates the TURN secret first and
+# copies the ingress CA out afterwards. README.md next to this file lists the
+# ports. Everything is published on 127.0.0.1 only.
 #
-# No credential lives in this file: PostgreSQL trusts connections on the
-# private compose network, and Synapse generates its signing key on first start.
+# No credential lives in this file. PostgreSQL trusts connections on the
+# private network, Synapse generates its signing key on first start, Caddy its
+# local CA, and env.sh the TURN secret in .local/ (ignored by git).
+#
+# Images are pinned by digest. To update one, look up the new digest of the tag
+# and change both here.
 
 name: usir-dev
 
+x-db: &db
+  image: postgres:18-alpine@sha256:5a7b763f3942d5a6fb42d1d966db8b86de69dfb6ebe7a95670231bc110622a9d
+  environment:
+    POSTGRES_USER: synapse
+    POSTGRES_DB: synapse
+    POSTGRES_HOST_AUTH_METHOD: trust
+    # Synapse requires the C collation.
+    POSTGRES_INITDB_ARGS: --encoding=UTF8 --lc-collate=C --lc-ctype=C
+  networks: [usir-dev]
+  healthcheck:
+    test: ["CMD-SHELL", "pg_isready -U synapse -d synapse"]
+    interval: 2s
+    timeout: 3s
+    retries: 30
+
+x-synapse: &synapse
+  image: matrixdotorg/synapse:v1.167.0@sha256:f71842bcef5d2b5e233944500f60ac1e11220425dccb125f8e1212ec25e3138a
+  # The image drops to uid 991 before starting Synapse; make the data volume
+  # writable for it first, and copy the CA certificate of the ingress proxies
+  # where it can read it (Caddy keeps its CA directory private). Synapse
+  # generates the missing signing key itself. USIR_DEV_LIMITS picks the rate
+  # limits: loose (default) or baseline.
+  entrypoint:
+    - /bin/sh
+    - -c
+    - >-
+      mkdir -p /data/media_store &&
+      install -m 0644 /ingress/caddy/pki/authorities/local/root.crt /data/ingress-ca.crt &&
+      chown -R 991:991 /data &&
+      exec /start.py run
+      --config-path /config/baseline.yaml
+      --config-path /config/common.yaml
+      --config-path /config/limits-${USIR_DEV_LIMITS:-loose}.yaml
+      --config-path /config/$${USIR_HS}.yaml
+  healthcheck:
+    test: ["CMD-SHELL", "curl -fsS http://localhost:8008/health || exit 1"]
+    interval: 2s
+    timeout: 3s
+    retries: 60
+    start_period: 5s
+
+x-ingress: &ingress
+  image: caddy:2.11.9@sha256:ba5419d52b77fc3e52d78418342ed27f009d9d36dbae790d12a5dfbbde1b4ab7
+  healthcheck:
+    test:
+      - CMD-SHELL
+      - test -f /data/caddy/pki/authorities/local/root.crt && wget -q -O /dev/null http://127.0.0.1:2080/health
+    interval: 2s
+    timeout: 3s
+    retries: 30
+
+x-turn: &turn
+  image: coturn/coturn:4.19.2@sha256:ccdbc51e6f072130b0fc9eebda21f8d026d0a25581746c52557e887818011a3f
+  entrypoint:
+    - /bin/sh
+    - -c
+    - >-
+      exec turnserver -c /etc/coturn/turnserver.conf
+      --realm="$${USIR_SERVER_NAME}"
+      --static-auth-secret="$$(cat /run/usir/turn_secret)"
+  volumes:
+    - ./coturn/turnserver.conf:/etc/coturn/turnserver.conf:ro
+    - ./.local/turn_secret:/run/usir/turn_secret:ro
+  healthcheck:
+    test: ["CMD", "turnutils_stunclient", "-p", "3478", "127.0.0.1"]
+    interval: 2s
+    timeout: 3s
+    retries: 30
+
 services:
+  # ---- hs1.usir.test ----------------------------------------------------------
   hs1-db:
-    image: postgres:18-alpine
-    environment:
-      POSTGRES_USER: synapse
-      POSTGRES_DB: synapse
-      POSTGRES_HOST_AUTH_METHOD: trust
-      # Synapse requires the C collation.
-      POSTGRES_INITDB_ARGS: --encoding=UTF8 --lc-collate=C --lc-ctype=C
+    <<: *db
     volumes:
       - hs1-db:/var/lib/postgresql
-    networks: [usir-dev]
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U synapse -d synapse"]
-      interval: 2s
-      timeout: 3s
-      retries: 30
+
+  hs1-ingress:
+    <<: *ingress
+    environment:
+      USIR_SERVER_NAME: hs1.usir.test
+      USIR_UPSTREAM: hs1:8008
+    volumes:
+      - ./ingress/Caddyfile:/etc/caddy/Caddyfile:ro
+      # Shared by all ingress proxies, so that they use one local CA. hs1-ingress
+      # creates it; the others start after it.
+      - ingress-data:/data
+    ports:
+      - "127.0.0.1:8443:443"
+    networks:
+      usir-dev:
+        ipv4_address: 10.231.0.10
+        # Other servers reach hs1 through this proxy.
+        aliases: [hs1.usir.test]
 
   hs1:
-    image: matrixdotorg/synapse:v1.167.0
+    <<: *synapse
     depends_on:
       hs1-db:
         condition: service_healthy
-    # The image drops to uid 991 before starting Synapse; make the data volume
-    # writable for it first. Synapse generates the missing signing key itself.
-    entrypoint:
-      - /bin/sh
-      - -c
-      - >-
-        mkdir -p /data/media_store && chown -R 991:991 /data &&
-        exec /start.py run
-        --config-path /config/common.yaml
-        --config-path /config/hs1.yaml
+      # Synapse reads the CA of the ingress proxies at start-up.
+      hs1-ingress:
+        condition: service_healthy
     environment:
+      USIR_HS: hs1
       # Load the modules straight from the source tree.
       PYTHONPATH: /modules
     volumes:
       - ./synapse:/config:ro
       - ../../synapse-modules:/modules:ro
       - hs1-data:/data
+      - ingress-data:/ingress:ro
     ports:
       - "127.0.0.1:8008:8008"
+    networks: [usir-dev]
+
+  hs1-turn:
+    <<: *turn
+    environment:
+      USIR_SERVER_NAME: hs1.usir.test
+    ports:
+      - "127.0.0.1:3478:3478/udp"
+      - "127.0.0.1:3478:3478/tcp"
     networks:
       usir-dev:
-        aliases: [hs1.usir.test]
+        ipv4_address: 10.231.0.11
+
+  # ---- hs2.usir.test ----------------------------------------------------------
+  hs2-db:
+    <<: *db
+    volumes:
+      - hs2-db:/var/lib/postgresql
+
+  hs2-ingress:
+    <<: *ingress
+    depends_on:
+      hs1-ingress:
+        condition: service_healthy
+    environment:
+      USIR_SERVER_NAME: hs2.usir.test
+      USIR_UPSTREAM: hs2:8008
+    volumes:
+      - ./ingress/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ingress-data:/data
+    ports:
+      - "127.0.0.1:8444:443"
+    networks:
+      usir-dev:
+        ipv4_address: 10.231.0.20
+        aliases: [hs2.usir.test]
+
+  hs2:
+    <<: *synapse
+    depends_on:
+      hs2-db:
+        condition: service_healthy
+      hs2-ingress:
+        condition: service_healthy
+    environment:
+      USIR_HS: hs2
+      PYTHONPATH: /modules
+    volumes:
+      - ./synapse:/config:ro
+      - ../../synapse-modules:/modules:ro
+      - hs2-data:/data
+      - ingress-data:/ingress:ro
+    ports:
+      - "127.0.0.1:8009:8008"
+    networks: [usir-dev]
+
+  hs2-turn:
+    <<: *turn
+    environment:
+      USIR_SERVER_NAME: hs2.usir.test
+    ports:
+      - "127.0.0.1:3479:3478/udp"
+      - "127.0.0.1:3479:3478/tcp"
+    networks:
+      usir-dev:
+        ipv4_address: 10.231.0.21
+
+  # ---- Stand-ins for external services ----------------------------------------
+  # Mail: SMTP on mail:1025 without TLS or authentication; the inbox through
+  # Mailpit's web interface and REST API on port 8025. Chaos lets tests make
+  # SMTP fail (PUT /api/v1/chaos).
+  mail:
+    image: axllent/mailpit:v1.35.1@sha256:1f1a10999bb1ff72519f4d2693b1e08d878dd90f3beeb6abb5ecf1889f960721
+    environment:
+      MP_DISABLE_VERSION_CHECK: "true"
+      MP_SMTP_DISABLE_RDNS: "true"
+      MP_ENABLE_CHAOS: "true"
+    ports:
+      - "127.0.0.1:1025:1025"
+      - "127.0.0.1:8025:8025"
+    networks: [usir-dev]
     healthcheck:
-      test: ["CMD-SHELL", "curl -fsS http://localhost:8008/health || exit 1"]
+      test: ["CMD", "/mailpit", "readyz"]
       interval: 2s
       timeout: 3s
-      retries: 60
-      start_period: 5s
+      retries: 30
+
+  # SMS, third-party login and push: fakes/fakes.py, run with the Python of the
+  # Synapse image (it has the cryptography package), so no extra image is needed.
+  fakes:
+    image: matrixdotorg/synapse:v1.167.0@sha256:f71842bcef5d2b5e233944500f60ac1e11220425dccb125f8e1212ec25e3138a
+    entrypoint: ["python", "-u", "/fakes/fakes.py"]
+    user: "991:991"
+    environment:
+      FAKES_BASE_URL: http://fakes:8090
+    volumes:
+      - ./fakes:/fakes:ro
+    ports:
+      - "127.0.0.1:8090:8090"
+    networks: [usir-dev]
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/_fake/health', timeout=2)"
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  # ---- Checks (profile "check", started by tools/dev/env.sh smoke) --------------
+  # The ingress configuration of hs1/hs2 in front of an upstream that echoes the
+  # headers it receives, so the smoke test sees what Synapse would see.
+  ingress-echo:
+    <<: *ingress
+    profiles: [check]
+    depends_on:
+      hs1-ingress:
+        condition: service_healthy
+      fakes:
+        condition: service_healthy
+    environment:
+      USIR_SERVER_NAME: echo.usir.test
+      USIR_UPSTREAM: fakes:8091
+    volumes:
+      - ./ingress/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ingress-data:/data
+    ports:
+      - "127.0.0.1:8445:443"
+    networks:
+      usir-dev:
+        ipv4_address: 10.231.0.30
 
 volumes:
   hs1-db: {}
   hs1-data: {}
+  hs2-db: {}
+  hs2-data: {}
+  ingress-data: {}
 
 networks:
-  usir-dev: {}
+  usir-dev:
+    ipam:
+      config:
+        # Fixed, so that the proxies have known addresses (the module trusts
+        # X-Usir-Client-Address from them only) and Synapse and coturn can allow
+        # exactly this network. Containers without a fixed address get one from
+        # the upper half.
+        - subnet: 10.231.0.0/24
+          ip_range: 10.231.0.128/25
+          gateway: 10.231.0.1

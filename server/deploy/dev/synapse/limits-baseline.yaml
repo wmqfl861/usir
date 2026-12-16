@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# USIR_DEV_LIMITS=baseline: keep every rate limit of baseline.yaml. Synapse
+# needs a mapping here, so the file holds an empty one.
+{}

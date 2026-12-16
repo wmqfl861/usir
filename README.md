@@ -26,12 +26,12 @@ U社是一个基于 Matrix 的社群管理系统：手机 App（iOS 和 Android�
 需要 Docker（带 Compose 插件）和 Python 3.13。
 
 ```sh
-tools/dev/env.sh up      # 拉起本地开发环境：一台 Synapse（hs1.usir.test）加 PostgreSQL
-tools/dev/env.sh smoke   # 冒烟测试：开发登录、令牌登录、邀请、加入、收发房间消息和设备间消息
+tools/dev/env.sh up      # 拉起本地开发环境：两台互相联邦的 Synapse，各带 PostgreSQL、入口代理和 coturn，外加邮件、短信、第三方登录和推送的替身
+tools/dev/env.sh smoke   # 冒烟测试：登录、配置基线、私聊房间、推送、联邦、入口代理、coturn 和各个替身
 tools/dev/env.sh down    # 停止，保留数据；reset 会连数据一起删掉
 ```
 
-客户端 API 只监听在 `http://127.0.0.1:8008`。开发登录接口直接签发 Matrix 的登录令牌，不做任何验证：
+两台服务器是 `hs1.usir.test` 和 `hs2.usir.test`，客户端 API 直连在 `http://127.0.0.1:8008` 和 `http://127.0.0.1:8009`，经入口代理是 `https://127.0.0.1:8443` 和 `8444`。全部端口和替身的用法见 [server/deploy/dev/README.md](server/deploy/dev/README.md)。开发登录接口直接签发 Matrix 的登录令牌，不做任何验证：
 
 ```sh
 curl -s -X POST http://127.0.0.1:8008/_usir/client/v1/auth/dev/login \

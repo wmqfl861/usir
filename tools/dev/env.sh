@@ -1,14 +1,19 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
 #
-# Local development environment of U社.
+# Local development environment of U社: two federated homeservers with their
+# databases, ingress proxies and coturn, and the stand-ins for external services.
 #
 #   tools/dev/env.sh up       start the environment and wait until it is healthy
 #   tools/dev/env.sh down     stop it, keeping accounts and rooms
-#   tools/dev/env.sh reset    stop it and delete all data
+#   tools/dev/env.sh reset    stop it and delete all data, the CA and the TURN secret
 #   tools/dev/env.sh ps       show the containers
 #   tools/dev/env.sh logs     follow the logs (optionally of one service)
 #   tools/dev/env.sh smoke    run the smoke test against the running environment
+#   tools/dev/env.sh ca       print the path of the ingress CA certificate
+#
+# USIR_DEV_LIMITS=baseline tools/dev/env.sh up runs the rate limits of the
+# configuration baseline instead of the loose ones for tests.
 #
 # In the cloud development container the Docker daemon is installed but not
 # running; `up` starts it when run as root. See README.md for the details.
@@ -16,7 +21,9 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-COMPOSE_FILE="$ROOT/server/deploy/dev/compose.yaml"
+DEV_DIR="$ROOT/server/deploy/dev"
+COMPOSE_FILE="$DEV_DIR/compose.yaml"
+LOCAL_DIR="$DEV_DIR/.local"
 DOCKERD_LOG="${DOCKERD_LOG:-/tmp/usir-dockerd.log}"
 
 compose() {
@@ -75,39 +82,85 @@ images_present() {
   done
 }
 
+check_limits() {
+  case "${USIR_DEV_LIMITS:-loose}" in
+    loose | baseline) ;;
+    *)
+      echo "error: USIR_DEV_LIMITS must be loose or baseline, not '$USIR_DEV_LIMITS'" >&2
+      exit 2
+      ;;
+  esac
+}
+
+# The shared secret of the two coturn instances and of the relay sub-package.
+# It is a development value, but still never committed. coturn runs as an
+# unprivileged user, so the file is readable by all.
+ensure_turn_secret() {
+  mkdir -p "$LOCAL_DIR"
+  if [ ! -s "$LOCAL_DIR/turn_secret" ]; then
+    python3 -c 'import secrets; print(secrets.token_urlsafe(32))' >"$LOCAL_DIR/turn_secret"
+  fi
+  chmod 644 "$LOCAL_DIR/turn_secret"
+}
+
+# Clients on this machine verify the ingress proxies with this certificate.
+export_ca() {
+  local out
+  if ! out=$(compose cp hs1-ingress:/data/caddy/pki/authorities/local/root.crt "$LOCAL_DIR/ca.crt" 2>&1); then
+    echo "$out" >&2
+    return 1
+  fi
+}
+
 cmd="${1:-help}"
 shift || true
 
 case "$cmd" in
   up)
+    check_limits
     ensure_docker
+    ensure_turn_secret
     if ! images_present; then
       pull_images
     fi
     compose up -d --wait --pull never "$@"
-    echo "dev homeserver hs1.usir.test is up: http://127.0.0.1:8008"
-    echo "development login: POST http://127.0.0.1:8008/_usir/client/v1/auth/dev/login"
+    export_ca
+    cat <<EOF
+dev environment is up (rate limits: ${USIR_DEV_LIMITS:-loose})
+  hs1.usir.test  client API http://127.0.0.1:8008  ingress https://127.0.0.1:8443  TURN 127.0.0.1:3478
+  hs2.usir.test  client API http://127.0.0.1:8009  ingress https://127.0.0.1:8444  TURN 127.0.0.1:3479
+  mail           SMTP 127.0.0.1:1025  inbox http://127.0.0.1:8025
+  fakes          SMS, third-party login and push http://127.0.0.1:8090
+  ingress CA     $LOCAL_DIR/ca.crt
+development login: POST http://127.0.0.1:8008/_usir/client/v1/auth/dev/login
+EOF
     ;;
   down)
-    compose down "$@"
+    compose --profile check down "$@"
     ;;
   reset)
-    compose down --volumes "$@"
+    compose --profile check down --volumes "$@"
+    rm -rf "$LOCAL_DIR"
     ;;
   ps)
-    compose ps "$@"
+    compose --profile check ps "$@"
     ;;
   logs)
-    compose logs --follow "$@"
+    compose --profile check logs --follow "$@"
     ;;
   smoke)
-    python3 "$ROOT/tools/dev/smoke.py" "$@"
+    # The echo proxy shows the smoke test what the ingress forwards to Synapse.
+    compose --profile check up -d --wait --pull never ingress-echo
+    python3 "$ROOT/tools/dev/smoke.py" --local-dir "$LOCAL_DIR" "$@"
+    ;;
+  ca)
+    echo "$LOCAL_DIR/ca.crt"
     ;;
   help | -h | --help)
-    sed -n '4,15p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+    sed -n '4,19p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
     ;;
   *)
-    echo "unknown command: $cmd (try: up, down, reset, ps, logs, smoke)" >&2
+    echo "unknown command: $cmd (try: up, down, reset, ps, logs, smoke, ca)" >&2
     exit 2
     ;;
 esac
