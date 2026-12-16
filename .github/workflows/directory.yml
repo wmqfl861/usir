@@ -1,0 +1,98 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Pipeline for the community directory service (server/directory/, owned by
+# WP10). Called from ci.yml.
+#
+#   rustfmt, clippy with warnings as errors, then cargo test against a
+#   PostgreSQL service. The integration tests create and drop one database per
+#   test, so the service user must be allowed to create databases: the image's
+#   POSTGRES_USER is a superuser.
+#
+# The toolchain is the one of core/rust-toolchain.toml; rustup checks the
+# SHA-256 of every download. As in core.yml, caches are written only on main
+# and read everywhere, so pull requests never fill the cache of the repository,
+# and only the compiled third-party crates are kept.
+
+name: directory
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  CARGO_NET_RETRY: "10"
+  RUST_BACKTRACE: short
+  # Same as core/rust-toolchain.toml; server/directory/Cargo.toml asks for 1.97.
+  RUSTUP_TOOLCHAIN: "1.97.0"
+
+jobs:
+  rust:
+    name: rust
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    services:
+      postgres:
+        # Same image and digest as the dev environment (server/deploy/dev/compose.yaml).
+        image: postgres:18-alpine@sha256:5a7b763f3942d5a6fb42d1d966db8b86de69dfb6ebe7a95670231bc110622a9d
+        env:
+          POSTGRES_USER: directory
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --health-cmd "pg_isready -U directory"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 30
+    defaults:
+      run:
+        working-directory: server/directory
+    env:
+      USIR_DIRECTORY_TEST_DATABASE_URL: postgres://directory@127.0.0.1:5432/directory
+    steps:
+      - uses: actions/checkout@v6
+      - name: toolchain
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt --component clippy
+          rustc -vV
+      - id: cache
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            server/directory/target
+          key: directory-${{ env.RUSTUP_TOOLCHAIN }}-${{ hashFiles('server/directory/Cargo.lock') }}
+          restore-keys: directory-${{ env.RUSTUP_TOOLCHAIN }}-
+      - name: rustfmt
+        run: cargo fmt --check
+      - name: clippy
+        run: cargo clippy --all-targets --locked -- -D warnings
+      - name: build
+        run: cargo test --locked --no-run
+      - name: test
+        run: cargo test --locked
+      - name: prune target
+        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        # Keeps the third-party crates, which take most of the build time;
+        # drops the directory's own crate, its test binaries and incremental data.
+        run: |
+          find target -type d -name incremental -prune -exec rm -rf {} +
+          find target \( -name 'usir_*' -o -name 'libusir_*' -o -name 'usir-*' \) -prune -exec rm -rf {} +
+          for test in tests/*.rs; do
+            name=$(basename "$test" .rs)
+            find target -path '*/deps/*' \( -name "$name-*" -o -name "lib$name-*" \) -delete
+          done
+          du -sh target
+      - uses: actions/cache/save@v6
+        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            server/directory/target
+          key: ${{ steps.cache.outputs.cache-primary-key }}

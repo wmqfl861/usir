@@ -24,6 +24,7 @@ WP0 分三段：骨架（本线程）、0A 接口约定和服务器底座（本�
 - 服务器底座（#3）：`usir_synapse` 的唯一入口 `UsirModule`、公共部分 `common`、九个子包的空壳和各自的升级脚本目录；服务器流水线跑单元测试和在真实 Synapse 1.167.0 上的集成测试。
 - WP1、WP2、WP10 开启后，去掉了它们在 `OWNERS.yaml` 里由 wp0 代管的行（#5）。
 - 本地开发环境（#7）：两台互相联邦的 Synapse（`hs1.usir.test`、`hs2.usir.test`），各带 PostgreSQL、入口代理（Caddy）和 coturn，外加邮件（Mailpit）、短信、第三方登录和推送的替身。Synapse 的配置基线初版在 `server/deploy/dev/synapse/baseline.yaml`。用法见 [server/deploy/dev/README.md](../../server/deploy/dev/README.md)。
+- 目录服务的流水线（#11，WP10 提的）：`directory.yml` 跑 rustfmt、clippy 和连 PostgreSQL 的测试，工具链和 `core/` 一样是 1.97.0。服务器流水线不再因目录服务的改动触发。`tools/tests/test_ci_workflow.py` 检查 `pipelines.yaml` 的每条流水线都接进了 `ci.yml`，组件目录下的每个文件都会触发某条流水线。
 
 ## 下一步
 
@@ -46,7 +47,7 @@ WP0 分三段：骨架（本线程）、0A 接口约定和服务器底座（本�
 
 ## 给 WP1 的交接说明
 
-- `server/` 除 `server/deploy/dev/` 外归 WP1，包括 `common` 和 `usir_synapse_dev`。别的工作包要改 `common` 时提给 WP1。
+- `server/` 除 `server/deploy/dev/` 和目录服务 `server/directory/`（WP10）外归 WP1，包括 `common` 和 `usir_synapse_dev`。别的工作包要改 `common` 时提给 WP1。
 - `usir_synapse_dev` 归 WP1。WP1 的 `auth` 用登录检查回调拒绝一切不是由它放行的登录，两者同时加载时，开发登录要在 `auth` 的放行记录里登记，否则会被拒绝。
 - Synapse 模块的网页资源会挂到每一个 HTTP 监听端口上，包括联邦端口；哪些路径对外暴露由入口代理决定。
 - 经 Synapse 回调拒绝请求时，客户端收到的 `errcode` 就是 `USIR_` 码，这依赖 Synapse 没有写进文档的行为。`tests/integration/` 按 `contracts/testvectors/errors/callback.json` 核对它，升级 Synapse 时这个测试必须通过。WP1 的集成测试另外核对过，1.167.0 的 `check_login_for_spam` 返回（错误码，字段）的元组同样生效。
