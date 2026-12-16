@@ -109,6 +109,10 @@ modules:
         url: http://directory:8090
       # The back end's pages (web/admin), built by the admin-ui service of
       # compose.yaml into a volume mounted here read-only and served at /admin/,
-      # where the login links of tools/dev/env.sh admin point.
+      # where the login links of tools/dev/env.sh admin point. The evidence key
+      # seals the checked content of reports; each server has its own, made by
+      # env.sh up and copied here by the entrypoint, deleted with the data by
+      # env.sh reset.
       governance:
         admin_ui_dir: /usir/admin-ui
+        evidence_key_path: /data/usir/evidence_key
