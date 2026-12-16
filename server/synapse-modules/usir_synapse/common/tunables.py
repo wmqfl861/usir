@@ -1,0 +1,179 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Tunable values: retention, limits, registration switches, captcha difficulty, ...
+
+Each sub-package defines its tunables at set-up with a key ``<sub>.<name>``, a type, a
+default and optional bounds. A deployment can override defaults in the module config
+(``tunables:``); the admin API (``PATCH /_usir/admin/v1/config``, WP1) changes them at
+run time. A change is validated as a whole, stored in ``usir_common_tunables`` and takes
+effect at once, without a restart: readers call ``get`` every time instead of caching,
+or subscribe with ``on_change``.
+
+The first version runs in one process, so the in-memory copy is the truth after
+start-up. A multi-process deployment needs to re-read on change (a later step).
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass
+from typing import Any
+
+from usir_synapse.common.migrations import DatabaseRunner
+
+logger = logging.getLogger(__name__)
+
+KEY_RE = re.compile(r"^(?P<sub>[a-z]+)\.[a-z][a-z0-9_]*$")
+Value = bool | int | float | str
+ChangeListener = Callable[[str, Value], Awaitable[None] | None]
+
+
+class TunableError(ValueError):
+    pass
+
+
+@dataclass(frozen=True)
+class Tunable:
+    key: str
+    default: Value
+    doc: str
+    minimum: int | float | None = None
+    maximum: int | float | None = None
+    choices: tuple[str, ...] | None = None
+
+    @property
+    def kind(self) -> type:
+        return type(self.default)
+
+    def validate(self, value: Any) -> Value:
+        """The value if it fits this tunable, else ``TunableError``."""
+        kind = self.kind
+        ok = isinstance(value, kind) and not (kind is not bool and isinstance(value, bool))
+        if kind is float and isinstance(value, int) and not isinstance(value, bool):
+            value, ok = float(value), True
+        if not ok:
+            raise TunableError(f"{self.key} must be a {kind.__name__}")
+        if self.minimum is not None and value < self.minimum:
+            raise TunableError(f"{self.key} must be at least {self.minimum}")
+        if self.maximum is not None and value > self.maximum:
+            raise TunableError(f"{self.key} must be at most {self.maximum}")
+        if self.choices is not None and value not in self.choices:
+            raise TunableError(f"{self.key} must be one of {list(self.choices)}")
+        return value
+
+
+class Tunables:
+    def __init__(self, db: DatabaseRunner, clock_ms: Callable[[], int]) -> None:
+        self._db = db
+        self._clock_ms = clock_ms
+        self._defined: dict[str, Tunable] = {}
+        self._values: dict[str, Value] = {}
+        self._overrides: dict[str, Any] = {}
+        self._listeners: dict[str, list[ChangeListener]] = {}
+        self._loaded = False
+
+    def define(
+        self,
+        key: str,
+        default: Value,
+        *,
+        doc: str,
+        minimum: int | float | None = None,
+        maximum: int | float | None = None,
+        choices: tuple[str, ...] | None = None,
+    ) -> Tunable:
+        """Declare a tunable. Called by the owning sub-package during set-up."""
+        if not KEY_RE.match(key):
+            raise TunableError(f"tunable key {key!r} must look like '<sub>.<name>'")
+        if key in self._defined:
+            raise TunableError(f"tunable {key} is defined twice")
+        if self._loaded:
+            raise TunableError(f"tunable {key} defined after start-up")
+        if not isinstance(default, bool | int | float | str):
+            raise TunableError(f"{key}: default must be a bool, int, float or str")
+        tunable = Tunable(key, default, doc, minimum, maximum, choices)
+        tunable.validate(default)
+        self._defined[key] = tunable
+        self._values[key] = default
+        return tunable
+
+    def set_config_overrides(self, overrides: Mapping[str, Any]) -> None:
+        """Defaults from the module config, applied (and checked) by ``load``."""
+        self._overrides = dict(overrides)
+
+    def get(self, key: str) -> Value:
+        try:
+            return self._values[key]
+        except KeyError:
+            raise TunableError(f"tunable {key} is not defined") from None
+
+    def definitions(self) -> list[Tunable]:
+        return sorted(self._defined.values(), key=lambda t: t.key)
+
+    def snapshot(self) -> dict[str, Value]:
+        return dict(sorted(self._values.items()))
+
+    def on_change(self, key: str, listener: ChangeListener) -> None:
+        if key not in self._defined:
+            raise TunableError(f"tunable {key} is not defined")
+        self._listeners.setdefault(key, []).append(listener)
+
+    async def load(self) -> None:
+        """At start-up, after every sub-package defined its tunables: config, then stored values."""
+        for key, value in self._overrides.items():
+            if key not in self._defined:
+                raise TunableError(f"module config sets unknown tunable {key}")
+            self._values[key] = self._defined[key].validate(value)
+        rows = await self._db.run_db_interaction("usir_tunables_load", _load_txn)
+        for key, raw in rows:
+            tunable = self._defined.get(key)
+            if tunable is None:
+                logger.warning("ignoring stored value of unknown tunable %s", key)
+                continue
+            try:
+                self._values[key] = tunable.validate(json.loads(raw))
+            except (TunableError, ValueError):
+                logger.error(
+                    "stored value of tunable %s is invalid, keeping %r", key, self._values[key]
+                )
+        self._loaded = True
+
+    async def update(self, changes: Mapping[str, Any]) -> dict[str, Value]:
+        """Validate every change first, then store and apply them all. Returns the new values."""
+        checked: dict[str, Value] = {}
+        for key, value in changes.items():
+            tunable = self._defined.get(key)
+            if tunable is None:
+                raise TunableError(f"tunable {key} is not defined")
+            checked[key] = tunable.validate(value)
+        now = self._clock_ms()
+        rows = [(key, json.dumps(value), now) for key, value in checked.items()]
+        await self._db.run_db_interaction("usir_tunables_update", _update_txn, rows)
+        for key, value in checked.items():
+            self._values[key] = value
+        for key, value in checked.items():
+            for listener in self._listeners.get(key, []):
+                try:
+                    result = listener(key, value)
+                    if result is not None:
+                        await result
+                except Exception:
+                    logger.exception("listener of tunable %s failed", key)
+        return {key: self._values[key] for key in checked}
+
+
+def _load_txn(txn: Any) -> list[tuple[str, str]]:
+    txn.execute("SELECT name, value FROM usir_common_tunables")
+    return [(str(name), str(value)) for name, value in txn.fetchall()]
+
+
+def _update_txn(txn: Any, rows: list[tuple[str, str, int]]) -> None:
+    for key, value, now in rows:
+        txn.execute(
+            "INSERT INTO usir_common_tunables (name, value, updated_ts) VALUES (?, ?, ?)"
+            " ON CONFLICT (name) DO UPDATE SET value = excluded.value,"
+            " updated_ts = excluded.updated_ts",
+            (key, value, now),
+        )

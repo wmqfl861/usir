@@ -18,6 +18,10 @@ U社 account (``u`` + 16 base32 characters) is created on every call.
 
 This lets anyone log in as anyone, so the module refuses to load unless the
 server name is under the reserved development domain (see ``is_dev_server_name``).
+
+The endpoint is added to the shared router of ``usir_synapse.common`` (one leaf
+resource per API group), so it works next to ``usir_synapse.UsirModule`` and waits,
+like every /_usir request, until that module finished starting.
 """
 
 from __future__ import annotations
@@ -29,26 +33,21 @@ import secrets
 from dataclasses import dataclass
 from typing import Any
 
-from synapse.module_api import (
-    DirectServeJsonResource,
-    ModuleApi,
-    SynapseRequest,
-    errors,
-    parse_json_object_from_request,
-)
+from synapse.module_api import ModuleApi, errors
 
 from usir_synapse.common import constants
+from usir_synapse.common.error_codes import USIR_DEV_BAD_REQUEST, USIR_DEV_INVALID_LOCALPART
+from usir_synapse.common.errors import UsirError
+from usir_synapse.common.router import Access, Call, Group, router_for
 
 logger = logging.getLogger(__name__)
 
-DEV_LOGIN_PATH = constants.HTTP_CLIENT_V1 + "/auth/dev/login"
+DEV_LOGIN_ROUTE = "/auth/dev/login"
+DEV_LOGIN_PATH = constants.HTTP_CLIENT_V1 + DEV_LOGIN_ROUTE
 PAYLOAD_VERSION = 1
 DEFAULT_TOKEN_LIFETIME_MS = 2 * 60 * 1000
 MIN_TOKEN_LIFETIME_MS = 1000
 MAX_TOKEN_LIFETIME_MS = 10 * 60 * 1000
-
-ERRCODE_BAD_REQUEST = "USIR_DEV_BAD_REQUEST"
-ERRCODE_INVALID_LOCALPART = "USIR_DEV_INVALID_LOCALPART"
 
 # Matrix user ID localpart grammar (lowercase only), capped well below the
 # 255-byte limit on the full user ID.
@@ -90,29 +89,24 @@ def random_localpart() -> str:
 
 
 def parse_request(body: dict[str, Any]) -> DevLoginRequest:
-    """Validate the request body. Raises ``SynapseError`` with a USIR_ error code."""
+    """Validate the request body. Raises ``UsirError`` with a USIR_DEV_ error code."""
     version = body.get("v", PAYLOAD_VERSION)
     if not isinstance(version, int) or isinstance(version, bool) or version < 1:
-        raise errors.SynapseError(400, "'v' must be a positive integer", ERRCODE_BAD_REQUEST)
+        raise UsirError(USIR_DEV_BAD_REQUEST, "'v' must be a positive integer")
 
     localpart = body.get("localpart")
     if localpart is not None and (
         not isinstance(localpart, str) or not _LOCALPART_RE.match(localpart)
     ):
-        raise errors.SynapseError(
-            400,
-            "'localpart' must match [a-z0-9._=/+-]{1,64}",
-            ERRCODE_INVALID_LOCALPART,
-        )
+        raise UsirError(USIR_DEV_INVALID_LOCALPART, "'localpart' must match [a-z0-9._=/+-]{1,64}")
 
     displayname = body.get("displayname")
     if displayname is not None and (
         not isinstance(displayname, str) or len(displayname) > _MAX_DISPLAYNAME_LENGTH
     ):
-        raise errors.SynapseError(
-            400,
+        raise UsirError(
+            USIR_DEV_BAD_REQUEST,
             f"'displayname' must be a string of at most {_MAX_DISPLAYNAME_LENGTH} characters",
-            ERRCODE_BAD_REQUEST,
         )
 
     return DevLoginRequest(localpart=localpart, displayname=displayname)
@@ -129,11 +123,17 @@ class DevLoginModule:
             )
         self._api = api
         self._config = config
-        api.register_web_resource(DEV_LOGIN_PATH, DevLoginResource(api, config))
+        router_for(api).add(
+            Group.CLIENT, "POST", DEV_LOGIN_ROUTE, self._login, access=Access.NONE, owner="dev"
+        )
         logger.warning(
             "usir_synapse_dev loaded: %s lets anyone log in as any account",
             DEV_LOGIN_PATH,
         )
+
+    async def _login(self, call: Call) -> tuple[int, dict[str, Any]]:
+        request = parse_request(call.json(allow_empty=True))
+        return 200, await handle_dev_login(self._api, self._config, request)
 
     @staticmethod
     def parse_config(config: dict[str, Any] | None) -> DevLoginConfig:
@@ -152,17 +152,6 @@ class DevLoginModule:
                 f"{MIN_TOKEN_LIFETIME_MS} and {MAX_TOKEN_LIFETIME_MS}"
             )
         return DevLoginConfig(token_lifetime_ms=lifetime)
-
-
-class DevLoginResource(DirectServeJsonResource):
-    def __init__(self, api: ModuleApi, config: DevLoginConfig) -> None:
-        super().__init__()
-        self._api = api
-        self._config = config
-
-    async def _async_render_POST(self, request: SynapseRequest) -> tuple[int, dict[str, Any]]:
-        body = parse_json_object_from_request(request, allow_empty_body=True)
-        return 200, await handle_dev_login(self._api, self._config, parse_request(body))
 
 
 async def handle_dev_login(

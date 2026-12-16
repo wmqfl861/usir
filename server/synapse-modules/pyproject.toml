@@ -21,6 +21,10 @@ dependencies = []
 [tool.setuptools.packages.find]
 include = ["usir_synapse", "usir_synapse.*"]
 
+[tool.setuptools.package-data]
+# The upgrade scripts of every sub-package (usir_synapse/<sub>/migrations/*.sql).
+usir_synapse = ["*/migrations/*.sql"]
+
 [tool.ruff]
 line-length = 100
 target-version = "py313"
@@ -49,4 +53,5 @@ testpaths = ["tests"]
 pythonpath = ["."]
 # importlib mode lets sub-packages use the same test file names.
 addopts = "-q --import-mode=importlib"
+markers = ["integration: starts a real Synapse in a subprocess (about ten seconds)"]
 filterwarnings = ["ignore::DeprecationWarning:synapse.*", "ignore::DeprecationWarning:twisted.*"]

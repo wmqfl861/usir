@@ -1,0 +1,144 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Usage check, room kinds and hooks: the points where sub-packages meet."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+
+from usir_synapse.common.errors import UsirError
+from usir_synapse.common.hooks import Hooks
+from usir_synapse.common.rooms import NOT_OURS, RoomClass, RoomKind, RoomKinds
+from usir_synapse.common.testing import resolve
+from usir_synapse.common.usage import Usage, refuse
+
+# -- usage -------------------------------------------------------------------------
+
+
+def test_usage_allows_everything_by_default() -> None:
+    resolve(Usage().check("@a:hs1.usir.test", "dm.request", target="@b:hs1.usir.test"))
+
+
+def test_usage_checker_can_refuse() -> None:
+    seen: list[tuple[str, str, dict[str, Any]]] = []
+
+    class Tiers:
+        async def check(self, user_id: str, action: str, params: dict[str, Any]) -> None:
+            seen.append((user_id, action, params))
+            if action == "community.create":
+                refuse(action)
+
+    usage = Usage()
+    usage.install(Tiers(), owner="wp10")
+    resolve(usage.check("@a:hs1.usir.test", "media.upload", size=10))
+    with pytest.raises(UsirError) as raised:
+        resolve(usage.check("@a:hs1.usir.test", "community.create"))
+    assert (raised.value.code, raised.value.errcode) == (403, "USIR_USAGE_LIMIT_EXCEEDED")
+    assert raised.value.error_dict(None)["action"] == "community.create"
+    assert seen[0] == ("@a:hs1.usir.test", "media.upload", {"size": 10})
+    with pytest.raises(RuntimeError, match="wp10"):
+        usage.install(Tiers(), owner="wp1")
+
+
+@pytest.mark.parametrize("action", ["upload", "Media.upload", "media.", "media.Upload", "a.b.c"])
+def test_usage_action_names(action: str) -> None:
+    with pytest.raises(ValueError):
+        resolve(Usage().check("@a:hs1.usir.test", action))
+
+
+# -- room kinds ----------------------------------------------------------------------
+
+
+def test_room_class_invariants() -> None:
+    RoomClass(RoomKind.DM)
+    RoomClass(RoomKind.SPACE, space_id="!s")
+    channel = RoomClass(RoomKind.CHAT, space_id="!s", channel_key="general")
+    assert channel.is_channel and not RoomClass(RoomKind.SPACE, space_id="!s").is_channel
+    for kwargs in (
+        {"kind": RoomKind.DM, "space_id": "!s"},
+        {"kind": RoomKind.SPACE},
+        {"kind": RoomKind.CHAT, "space_id": "!s"},
+        {"kind": RoomKind.FILES, "channel_key": "files"},
+        {"kind": RoomKind.SPACE, "space_id": "!s", "channel_key": "x"},
+    ):
+        with pytest.raises(ValueError):
+            RoomClass(**kwargs)  # type: ignore[arg-type]
+
+
+def answer(table: dict[str, RoomClass]) -> Any:
+    async def classify(room_id: str) -> RoomClass | None:
+        return table.get(room_id)
+
+    return classify
+
+
+def test_classify_asks_every_classifier(caplog: pytest.LogCaptureFixture) -> None:
+    kinds = RoomKinds()
+    assert resolve(kinds.classify("!x")) == NOT_OURS
+    dm = RoomClass(RoomKind.DM)
+    space = RoomClass(RoomKind.SPACE, space_id="!s")
+    kinds.register("dm", answer({"!d": dm, "!both": dm}))
+    kinds.register("community", answer({"!s": space, "!both": space}))
+    assert resolve(kinds.classify("!d")) == dm
+    assert resolve(kinds.classify("!s")) == space
+    assert resolve(kinds.classify("!other")) == NOT_OURS
+    assert resolve(kinds.classify("!both")) == NOT_OURS  # disagreement: neither wins
+    assert "disagree" in caplog.text
+    with pytest.raises(RuntimeError):
+        kinds.register("dm", answer({}))
+
+
+# -- hooks -------------------------------------------------------------------------------
+
+
+def test_hooks_stop_at_the_first_refusal() -> None:
+    hooks = Hooks()
+    ran: list[str] = []
+
+    async def first(user_id: str) -> None:
+        ran.append("first")
+
+    async def refuses(user_id: str) -> None:
+        ran.append("refuses")
+        raise UsirError("USIR_AUTH_OWNS_COMMUNITIES")
+
+    async def never(user_id: str) -> None:
+        ran.append("never")
+
+    hooks.before_deactivate.register("wp1", first)
+    hooks.before_deactivate.register("wp2", refuses)
+    hooks.before_deactivate.register("wp10", never)
+    with pytest.raises(UsirError):
+        resolve(hooks.before_deactivate("@a:hs1.usir.test"))
+    assert ran == ["first", "refuses"]
+    assert hooks.before_deactivate.owners == ["wp1", "wp2", "wp10"]
+
+
+def test_notifications_reach_everyone(caplog: pytest.LogCaptureFixture) -> None:
+    hooks = Hooks()
+    ran: list[str] = []
+
+    async def broken(space_id: str) -> None:
+        raise RuntimeError("bug")
+
+    async def fine(space_id: str) -> None:
+        ran.append(space_id)
+
+    hooks.community_dissolved.register("wp10", broken)
+    hooks.community_dissolved.register("wp2", fine)
+    resolve(hooks.community_dissolved("!s"))
+    assert ran == ["!s"]
+    assert "wp10 handler of community_dissolved failed" in caplog.text
+
+
+def test_all_hook_points_exist() -> None:
+    hooks = Hooks()
+    for name in (
+        "before_deactivate",
+        "close_community",
+        "community_dissolved",
+        "listing_changed",
+        "account_suspended",
+    ):
+        assert getattr(hooks, name).name == name

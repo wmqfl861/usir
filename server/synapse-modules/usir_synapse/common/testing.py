@@ -1,0 +1,462 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Test doubles for the unit tests of ``usir_synapse`` and its sub-packages.
+
+Never used by the module at run time. Sub-package tests build their context with
+``FakeModuleApi`` and drive coroutines with ``resolve``::
+
+    api = FakeModuleApi()
+    module = UsirModule(UsirModule.parse_config({"subpackages": ["dm"]}), api,
+                        http=FakeAdminApi(api))
+    assert resolve(module.started)
+    status, body = resolve(module.ctx.router.dispatch(Group.CLIENT, FakeRequest("GET", path)))
+
+``FakeModuleApi`` implements the parts of Synapse's ``ModuleApi`` that ``common`` uses,
+on an in-memory SQLite database (``run_db_interaction`` runs each call in one
+transaction, like Synapse) and a clock that only moves when a test moves it.
+Everything resolves synchronously, so ``resolve`` fails a test that would wait forever.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import re
+import sqlite3
+from collections.abc import Awaitable, Callable, Iterable
+from dataclasses import dataclass, field
+from typing import Any, TypeVar
+from urllib.parse import quote
+
+from synapse.module_api.errors import Codes, SynapseError
+from twisted.internet import defer
+from twisted.internet.address import IPv4Address, IPv6Address
+from twisted.python.failure import Failure
+from twisted.web.http_headers import Headers
+
+from usir_synapse.common.service import HttpResponse
+
+T = TypeVar("T")
+
+#: Fixed start of the fake clock: 2026-01-01T00:00:00Z.
+START_MS = 1_767_225_600_000
+
+
+def resolve[T](awaitable: Awaitable[T]) -> T:
+    """Run a coroutine (or take a Deferred) to its end, which must come synchronously."""
+    deferred = defer.ensureDeferred(awaitable)  # type: ignore[arg-type]
+    outcome: list[Any] = []
+    deferred.addBoth(outcome.append)
+    if not outcome:
+        raise AssertionError("still waiting: the awaitable did not finish synchronously")
+    result = outcome[0]
+    if isinstance(result, Failure):
+        result.raiseException()
+    return result  # type: ignore[no-any-return]
+
+
+def started[T](awaitable: Awaitable[T]) -> defer.Deferred[T]:
+    """Start a coroutine that is expected to wait; check ``.called`` later."""
+    return defer.ensureDeferred(awaitable)  # type: ignore[arg-type]
+
+
+class FakeClock:
+    def __init__(self, now_ms: int = START_MS) -> None:
+        self.now_ms = now_ms
+
+    def advance(self, ms: int) -> None:
+        self.now_ms += ms
+
+
+class _Transaction:
+    """The part of Synapse's ``LoggingTransaction`` that module code may use."""
+
+    def __init__(self, cursor: sqlite3.Cursor) -> None:
+        self._cursor = cursor
+
+    def execute(self, sql: str, args: Iterable[Any] = ()) -> None:
+        self._cursor.execute(sql, tuple(args))
+
+    def executemany(self, sql: str, rows: Iterable[Iterable[Any]]) -> None:
+        self._cursor.executemany(sql, [tuple(row) for row in rows])
+
+    def fetchone(self) -> tuple[Any, ...] | None:
+        return self._cursor.fetchone()  # type: ignore[no-any-return]
+
+    def fetchall(self) -> list[tuple[Any, ...]]:
+        return self._cursor.fetchall()
+
+    @property
+    def rowcount(self) -> int:
+        return self._cursor.rowcount
+
+
+class SqliteDatabase:
+    """An in-memory database; each ``run`` is one transaction, rolled back on error."""
+
+    def __init__(self) -> None:
+        self.conn = sqlite3.connect(":memory:", isolation_level=None)
+        self.interactions: list[str] = []
+
+    def run(self, desc: str, func: Callable[..., T], *args: Any) -> T:
+        self.interactions.append(desc)
+        cursor = self.conn.cursor()
+        cursor.execute("BEGIN")
+        try:
+            result = func(_Transaction(cursor), *args)
+        except BaseException:
+            cursor.execute("ROLLBACK")
+            raise
+        cursor.execute("COMMIT")
+        return result
+
+    def query(self, sql: str, args: Iterable[Any] = ()) -> list[tuple[Any, ...]]:
+        return self.conn.execute(sql, tuple(args)).fetchall()
+
+    def tables(self) -> set[str]:
+        rows = self.query("SELECT name FROM sqlite_master WHERE type = 'table'")
+        return {str(name) for (name,) in rows}
+
+
+@dataclass
+class FakeUserId:
+    value: str
+
+    def to_string(self) -> str:
+        return self.value
+
+
+@dataclass
+class FakeRequester:
+    user: FakeUserId
+    device_id: str | None
+
+
+@dataclass
+class FakeDelayedCall:
+    due_ms: int
+    func: Callable[..., Any]
+    args: tuple[Any, ...]
+    desc: str | None
+    cancelled: bool = False
+    called: bool = False
+
+    def active(self) -> bool:
+        return not (self.cancelled or self.called)
+
+    def cancel(self) -> None:
+        if not self.active():
+            raise RuntimeError("cancelling a call that is not active")
+        self.cancelled = True
+
+
+@dataclass
+class FakeLoopingCall:
+    func: Callable[..., Any]
+    msec: float
+    args: tuple[Any, ...]
+    desc: str | None
+
+
+@dataclass
+class FakeUser:
+    admin: bool = False
+    displayname: str | None = None
+    devices: set[str] = field(default_factory=set)
+
+
+class FakeModuleApi:
+    """Synapse's ``ModuleApi``, as far as ``usir_synapse`` uses it."""
+
+    def __init__(
+        self,
+        server_name: str = "hs1.usir.test",
+        *,
+        worker_name: str | None = None,
+        public_baseurl: str | None = None,
+        run_background_tasks: bool = True,
+    ) -> None:
+        self.server_name = server_name
+        self.worker_name = worker_name
+        self.public_baseurl = public_baseurl or f"https://{server_name}/"
+        self.run_background_tasks = run_background_tasks
+        self.clock = FakeClock()
+        self.db = SqliteDatabase()
+        self.resources: dict[str, Any] = {}
+        self.users: dict[str, FakeUser] = {}
+        #: access token -> (user ID, device ID)
+        self.access_tokens: dict[str, tuple[str, str | None]] = {}
+        self.login_tokens: list[tuple[str, int]] = []
+        self.ratelimit_override_callbacks: list[Callable[..., Any]] = []
+        self.looping_calls: list[FakeLoopingCall] = []
+        self.delayed_calls: list[FakeDelayedCall] = []
+        self.background_processes: list[str] = []
+        self.register_user_error: Exception | None = None
+        self._serial = 0
+        self.http_client = None
+
+    def _next(self, prefix: str) -> str:
+        self._serial += 1
+        return f"{prefix}{self._serial}"
+
+    # -- identity -------------------------------------------------------------
+
+    def get_qualified_user_id(self, localpart: str) -> str:
+        return localpart if localpart.startswith("@") else f"@{localpart}:{self.server_name}"
+
+    def get_current_time_msec(self) -> int:
+        return self.clock.now_ms
+
+    # -- web resources --------------------------------------------------------
+
+    def register_web_resource(self, path: str, resource: Any) -> None:
+        # Synapse keeps the first module's resource for a path; so do we.
+        self.resources.setdefault(path, resource)
+
+    # -- accounts and tokens --------------------------------------------------
+
+    async def check_user_exists(self, user_id: str) -> str | None:
+        return user_id if user_id in self.users else None
+
+    async def is_user_admin(self, user_id: str) -> bool:
+        user = self.users.get(user_id)
+        return bool(user and user.admin)
+
+    async def register_user(
+        self,
+        localpart: str,
+        displayname: str | None = None,
+        emails: list[str] | None = None,
+        admin: bool = False,
+    ) -> str:
+        if self.register_user_error is not None:
+            raise self.register_user_error
+        user_id = self.get_qualified_user_id(localpart)
+        if user_id in self.users:
+            raise SynapseError(400, "User ID already taken.", Codes.USER_IN_USE)
+        self.users[user_id] = FakeUser(admin=admin, displayname=displayname)
+        return user_id
+
+    async def register_device(
+        self,
+        user_id: str,
+        device_id: str | None = None,
+        initial_display_name: str | None = None,
+    ) -> tuple[str, str, int | None, str | None]:
+        device_id = device_id or self._next("DEVICE")
+        self.users.setdefault(user_id, FakeUser()).devices.add(device_id)
+        token = self._next("syt_fake_")
+        self.access_tokens[token] = (user_id, device_id)
+        return device_id, token, None, None
+
+    def delete_device(self, user_id: str, device_id: str) -> None:
+        """What logging a device out does: the device and all its tokens go."""
+        self.users[user_id].devices.discard(device_id)
+        for token, owner in list(self.access_tokens.items()):
+            if owner == (user_id, device_id):
+                del self.access_tokens[token]
+
+    async def invalidate_access_token(self, access_token: str) -> None:
+        owner = self.access_tokens.get(access_token)
+        if owner is None:
+            raise SynapseError(401, "Unrecognised access token", Codes.UNKNOWN_TOKEN)
+        user_id, device_id = owner
+        if device_id is not None:
+            self.delete_device(user_id, device_id)  # as Synapse does
+        else:
+            del self.access_tokens[access_token]
+
+    async def create_login_token(
+        self,
+        user_id: str,
+        duration_in_ms: int = 2 * 60 * 1000,
+        auth_provider_id: str | None = None,
+        auth_provider_session_id: str | None = None,
+    ) -> str:
+        self.login_tokens.append((user_id, duration_in_ms))
+        return f"login-token-{len(self.login_tokens)}"
+
+    async def get_user_by_req(
+        self, req: Any, allow_guest: bool = False, allow_expired: bool = False
+    ) -> FakeRequester:
+        header = req.requestHeaders.getRawHeaders(b"Authorization") or []
+        if not header or not header[0].startswith(b"Bearer "):
+            raise SynapseError(401, "Missing access token.", Codes.MISSING_TOKEN)
+        owner = self.access_tokens.get(header[0][len(b"Bearer ") :].decode("ascii"))
+        if owner is None:
+            raise SynapseError(401, "Unrecognised access token.", Codes.UNKNOWN_TOKEN)
+        return FakeRequester(FakeUserId(owner[0]), owner[1])
+
+    def login(self, localpart: str, *, admin: bool = False) -> str:
+        """Create an account (if needed) with one device; return its access token."""
+        user_id = self.get_qualified_user_id(localpart)
+        self.users.setdefault(user_id, FakeUser(admin=admin))
+        _, token, _, _ = resolve(self.register_device(user_id))
+        return token
+
+    # -- callbacks ------------------------------------------------------------
+
+    def register_ratelimit_callbacks(
+        self, *, get_ratelimit_override_for_user: Callable[..., Any] | None = None
+    ) -> None:
+        if get_ratelimit_override_for_user is not None:
+            self.ratelimit_override_callbacks.append(get_ratelimit_override_for_user)
+
+    # -- database -------------------------------------------------------------
+
+    async def run_db_interaction(self, desc: str, func: Callable[..., T], *args: Any) -> T:
+        return self.db.run(desc, func, *args)
+
+    # -- background work ------------------------------------------------------
+
+    def run_as_background_process(
+        self, desc: str, func: Callable[..., Awaitable[T | None]], *args: Any, **kwargs: Any
+    ) -> defer.Deferred[T | None]:
+        self.background_processes.append(desc)
+
+        async def run() -> T | None:
+            try:
+                return await func(*args, **kwargs)
+            except Exception:  # Synapse logs it and resolves to None
+                return None
+
+        return defer.ensureDeferred(run())
+
+    def looping_background_call(
+        self,
+        f: Callable[..., Any],
+        msec: float,
+        *args: Any,
+        desc: str | None = None,
+        run_on_all_instances: bool = False,
+        **kwargs: Any,
+    ) -> None:
+        if self.run_background_tasks or run_on_all_instances:
+            self.looping_calls.append(FakeLoopingCall(f, msec, args, desc))
+
+    def should_run_background_tasks(self) -> bool:
+        return self.run_background_tasks
+
+    def delayed_background_call(
+        self, msec: float, f: Callable[..., Any], *args: Any, desc: str | None = None
+    ) -> FakeDelayedCall:
+        call = FakeDelayedCall(self.clock.now_ms + int(msec), f, args, desc)
+        self.delayed_calls.append(call)
+        return call
+
+    def run_looping_call(self, desc: str) -> Any:
+        """Run the looping call with this description once, as its timer would."""
+        for call in self.looping_calls:
+            if call.desc == desc:
+                return resolve(_maybe_awaitable(call.func(*call.args)))
+        raise KeyError(desc)
+
+    def advance(self, ms: int) -> None:
+        """Move the clock and run the delayed calls that became due, in order."""
+        self.clock.advance(ms)
+        due = sorted(
+            (c for c in self.delayed_calls if c.active() and c.due_ms <= self.clock.now_ms),
+            key=lambda c: c.due_ms,
+        )
+        for call in due:
+            if call.active():
+                call.called = True
+                resolve(_maybe_awaitable(call.func(*call.args)))
+
+
+async def _maybe_awaitable(value: Any) -> Any:
+    if isinstance(value, Awaitable):
+        return await value
+    return value
+
+
+class FakeRequest:
+    """Enough of a ``SynapseRequest`` for ``Router.dispatch``."""
+
+    def __init__(
+        self,
+        method: str,
+        path: str,
+        *,
+        body: bytes | None = None,
+        json_body: Any = None,
+        headers: dict[str, str] | None = None,
+        cookies: dict[str, str] | None = None,
+        query: dict[str, str] | None = None,
+        access_token: str | None = None,
+        client_address: str = "203.0.113.7",
+    ) -> None:
+        if json_body is not None:
+            body = json.dumps(json_body).encode()
+            headers = {"Content-Type": "application/json", **(headers or {})}
+        all_headers = dict(headers or {})
+        if access_token is not None:
+            all_headers["Authorization"] = f"Bearer {access_token}"
+        self.method = method.encode("ascii")
+        self.path = path.encode("utf-8")
+        query = query or {}
+        self.args = {k.encode(): [v.encode()] for k, v in query.items()}
+        self.uri = self.path + (
+            b"?" + "&".join(f"{k}={quote(v)}" for k, v in query.items()).encode() if query else b""
+        )
+        self.requestHeaders = Headers({k.encode(): [v.encode()] for k, v in all_headers.items()})
+        self.content = io.BytesIO(body or b"")
+        self._cookies = {k.encode(): v.encode() for k, v in (cookies or {}).items()}
+        self._client_address = client_address
+
+    def getCookie(self, name: bytes) -> bytes | None:
+        return self._cookies.get(name)
+
+    def getClientAddress(self) -> IPv4Address | IPv6Address:
+        if ":" in self._client_address:
+            return IPv6Address("TCP", self._client_address, 50000)
+        return IPv4Address("TCP", self._client_address, 50000)
+
+
+@dataclass
+class AdminCall:
+    method: str
+    path: str
+    body: Any
+    token: str
+
+
+class FakeAdminApi:
+    """An ``HttpSender`` that plays the local Synapse admin API.
+
+    Checks the bearer token against ``FakeModuleApi`` (401 for unknown tokens, 403 for
+    non-admins), records every call and answers from ``responses``: a list of
+    ``(method, path regex, status, body)``; unmatched calls answer ``200 {}``.
+    """
+
+    def __init__(self, api: FakeModuleApi, base_url: str = "http://127.0.0.1:8008") -> None:
+        self._api = api
+        self._prefix = base_url.rstrip("/") + "/_synapse/admin"
+        self.calls: list[AdminCall] = []
+        self.responses: list[tuple[str, str, int, Any]] = []
+
+    def respond(self, method: str, path_regex: str, status: int, body: Any) -> None:
+        self.responses.insert(0, (method, path_regex, status, body))
+
+    async def send(
+        self, method: str, url: str, headers: dict[str, str], body: bytes | None
+    ) -> HttpResponse:
+        if not url.startswith(self._prefix):
+            raise AssertionError(f"admin call outside the admin API: {url}")
+        path = url[len(self._prefix) :]
+        token = headers.get("Authorization", "").removeprefix("Bearer ")
+        if body is not None and headers.get("Content-Type") != "application/json":
+            raise AssertionError("admin call with a body that is not JSON")
+        self.calls.append(AdminCall(method, path, json.loads(body) if body else None, token))
+        owner = self._api.access_tokens.get(token)
+        if owner is None:
+            return _json_response(401, {"errcode": "M_UNKNOWN_TOKEN", "error": "unknown"})
+        if not resolve(self._api.is_user_admin(owner[0])):
+            return _json_response(403, {"errcode": "M_FORBIDDEN", "error": "not admin"})
+        for want_method, regex, status, answer in self.responses:
+            if want_method == method and re.fullmatch(regex, path):
+                return _json_response(status, answer)
+        return _json_response(200, {})
+
+
+def _json_response(status: int, body: Any) -> HttpResponse:
+    return HttpResponse(status, json.dumps(body).encode())
