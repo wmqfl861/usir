@@ -1,0 +1,172 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Entry point of CI for pull requests and pushes to main.
+#
+#   plan     decides which pipelines the change needs (tools/ci/pipelines.yaml)
+#   policy   PR title / work package, file ownership (OWNERS.yaml), SPDX headers
+#   <name>   one reusable workflow per pipeline, run only when triggered
+#   summary  waits for all of the above and gives one verdict; it is the only
+#            required status check of main, so pipelines that did not need to
+#            run never leave a PR waiting
+#
+# This file belongs to the integration on-call; see CONTRIBUTING.md.
+
+name: ci
+
+on:
+  pull_request:
+    # labeled/unlabeled: adding the cross-wp label re-runs the ownership check.
+    types: [opened, synchronize, reopened, labeled, unlabeled, ready_for_review]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  plan:
+    name: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      contracts: ${{ steps.changes.outputs.contracts }}
+      server: ${{ steps.changes.outputs.server }}
+      core: ${{ steps.changes.outputs.core }}
+      app: ${{ steps.changes.outputs.app }}
+      web: ${{ steps.changes.outputs.web }}
+      tools: ${{ steps.changes.outputs.tools }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - run: pip install -r tools/requirements.txt
+      - id: changes
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          zero=0000000000000000000000000000000000000000
+          case "$EVENT" in
+            pull_request)
+              python3 tools/ci/changes.py --base "$PR_BASE" --head "$PR_HEAD" ;;
+            push)
+              if [ -n "$PUSH_BEFORE" ] && [ "$PUSH_BEFORE" != "$zero" ] \
+                && git cat-file -e "$PUSH_BEFORE^{commit}" 2>/dev/null; then
+                python3 tools/ci/changes.py --base "$PUSH_BEFORE" --head "$GITHUB_SHA"
+              else
+                python3 tools/ci/changes.py --all
+              fi ;;
+            *)
+              python3 tools/ci/changes.py --all ;;
+          esac
+
+  policy:
+    name: policy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - run: pip install -r tools/requirements.txt
+      - name: PR title and file ownership
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          # Read title and labels live, so a re-run sees the current ones.
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" > "$RUNNER_TEMP/pr.json"
+          python3 tools/ci/owners.py check --base "$PR_BASE" --head "$PR_HEAD" \
+            --pr-json "$RUNNER_TEMP/pr.json"
+      - name: OWNERS.yaml is valid
+        if: success() || failure()
+        run: python3 tools/ci/owners.py validate
+      - name: SPDX license identifiers
+        if: success() || failure()
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ "$EVENT" = pull_request ]; then
+            python3 tools/ci/spdx.py --base "$PR_BASE" --head "$PR_HEAD"
+          else
+            git ls-files -z | xargs -0 python3 tools/ci/spdx.py
+          fi
+
+  contracts:
+    needs: plan
+    if: needs.plan.outputs.contracts == 'true'
+    uses: ./.github/workflows/contracts.yml
+
+  server:
+    needs: plan
+    if: needs.plan.outputs.server == 'true'
+    uses: ./.github/workflows/server.yml
+
+  core:
+    needs: plan
+    if: needs.plan.outputs.core == 'true'
+    uses: ./.github/workflows/core.yml
+
+  app:
+    needs: plan
+    if: needs.plan.outputs.app == 'true'
+    uses: ./.github/workflows/app.yml
+
+  web:
+    needs: plan
+    if: needs.plan.outputs.web == 'true'
+    uses: ./.github/workflows/web.yml
+
+  tools:
+    needs: plan
+    if: needs.plan.outputs.tools == 'true'
+    uses: ./.github/workflows/tools.yml
+
+  summary:
+    name: summary
+    if: always()
+    needs: [plan, policy, contracts, server, core, app, web, tools]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: verdict
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          python3 - <<'PY'
+          import json, os, sys
+          needs = json.loads(os.environ["NEEDS"])
+          failed = []
+          for job, info in needs.items():
+              result = info["result"]
+              print(f"{job:10} {result}")
+              # plan and policy must pass; a pipeline may be skipped when not triggered.
+              allowed = ("success",) if job in ("plan", "policy") else ("success", "skipped")
+              if result not in allowed:
+                  failed.append(f"{job}: {result}")
+          if failed:
+              print("::error title=汇总检查::未通过：" + "，".join(failed))
+              sys.exit(1)
+          print("all triggered pipelines passed")
+          PY

@@ -1,0 +1,51 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Pipeline for the server side (server/). Called from ci.yml.
+# The skeleton lints and tests the Synapse modules and runs the smoke test
+# against the dev environment; 0A adds the federated two-server environment
+# and the server-side end-to-end tests.
+
+name: server
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  modules:
+    name: modules
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: server/synapse-modules
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: server/synapse-modules/requirements-dev.txt
+      - run: pip install -r requirements-dev.txt
+      - run: ruff check .
+      - run: ruff format --check .
+      - run: python -m pytest
+
+  devserver:
+    name: devserver
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - name: start the dev environment
+        run: tools/dev/env.sh up
+      - name: smoke test
+        run: tools/dev/env.sh smoke
+      - name: logs
+        if: failure()
+        run: docker compose -f server/deploy/dev/compose.yaml logs --no-color
+      - name: clean up
+        if: always()
+        run: tools/dev/env.sh reset

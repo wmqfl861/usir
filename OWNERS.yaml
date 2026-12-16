@@ -1,0 +1,257 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Who is responsible for which files. CI (tools/ci/owners.py) checks every pull
+# request against this file as it is on the target branch: a PR that changes
+# files of another work package needs the `cross-wp` label and is merged by that
+# work package's thread. See CONTRIBUTING.md and docs/adr/0001.
+#
+# Rules: the LAST matching pattern wins, as in GitHub CODEOWNERS, so general
+# patterns come first. Pattern syntax is in tools/ci/pathmatch.py: `dir/` is a
+# directory, `*` stays within one path segment, `**` crosses segments.
+# Owners are wp0 .. wp10, or `shared` for files every work package may change.
+# wp0 is the skeleton work package, and after it the integration on-call.
+#
+# Show who is responsible for a path: python3 tools/ci/owners.py who <path>
+
+version: 1
+
+# Work packages that have not started yet. Their files are looked after by the
+# caretaker, which may change them without the cross-wp label. The integration
+# on-call removes a line when the coordinator opens that work package.
+caretakers:
+  wp1: wp0
+  wp2: wp0
+  wp3: wp0
+  wp4: wp0
+  wp5: wp0
+  wp6: wp0
+  wp7: wp0
+  wp8: wp0
+  wp9: wp0
+  wp10: wp0
+
+paths:
+  # Everything not listed below: repository basics (README, LICENSE, CONTRIBUTING,
+  # CLA, this file), .github/, tools/ and the dev environment belong to the
+  # integration on-call.
+  - pattern: "**"
+    owner: wp0
+    note: 没有明确归属的文件归集成值守
+
+  # ---- Interface contracts (contracts/) ------------------------------------
+  # 0A splits events/, http/ and errors/ into one file per defining work package
+  # and registers each file here.
+  - pattern: contracts/
+    owner: wp0
+  - pattern: contracts/CHANGELOG.md
+    owner: shared
+    note: 每次改动约定加一行，各定义方都会写
+  - pattern: contracts/proto/
+    owner: wp5
+  - pattern: contracts/formats/
+    owner: wp4
+  - pattern: contracts/testvectors/
+    owner: wp4
+  - pattern: contracts/testvectors/p2p/
+    owner: wp5
+
+  # ---- Core library (core/, Rust workspace) ---------------------------------
+  # usir-ffi and usir-testkit are split per interface object / interface; 0B
+  # registers those files when it creates them.
+  - pattern: core/
+    owner: wp3
+    note: 工作区的根文件和没有单独列出的 crate 归 WP3
+  - pattern: core/Cargo.lock
+    owner: shared
+    note: 冲突时在最新的主干上重新生成，不手工合并
+  - pattern: core/usir-security/
+    owner: wp4
+  - pattern: core/usir-p2p/
+    owner: wp5
+  - pattern: core/usir-dm/
+    owner: wp5
+  - pattern: core/usir-community/
+    owner: wp6
+  - pattern: core/usir-notify/
+    owner: wp9
+  - pattern: core/spikes/
+    owner: shared
+    note: 第一阶段的验证原型，每个工作包用自己的子目录，G1 时清理
+  - pattern: core/spikes/wp3/
+    owner: wp3
+  - pattern: core/spikes/wp4/
+    owner: wp4
+  - pattern: core/spikes/wp5/
+    owner: wp5
+  - pattern: core/spikes/wp6/
+    owner: wp6
+  - pattern: core/spikes/wp9/
+    owner: wp9
+  - pattern: core/usir-types/src/constants.rs
+    owner: wp0
+    note: 由 tools/gen_constants.py 生成
+
+  # ---- App (app/, Flutter) --------------------------------------------------
+  # The feature directories under app/lib/features/ are split between WP7 and
+  # WP8; they are registered when the app skeleton creates them.
+  - pattern: app/
+    owner: wp7
+  - pattern: app/pubspec.lock
+    owner: shared
+    note: 冲突时在最新的主干上重新生成，不手工合并
+  - pattern: app/lib/platform/
+    owner: wp9
+  - pattern: app/android/
+    owner: wp9
+  - pattern: app/ios/
+    owner: wp9
+  - pattern: app/lib/generated/usir_constants.g.dart
+    owner: wp0
+    note: 由 tools/gen_constants.py 生成
+
+  # ---- Server (server/) -----------------------------------------------------
+  - pattern: server/
+    owner: wp1
+    note: 包括 usir_synapse 的 common、auth、relay、dm，usir_synapse_dev 和 server/deploy
+  - pattern: server/synapse-modules/usir_synapse/community/
+    owner: wp2
+  - pattern: server/synapse-modules/usir_synapse/retention/
+    owner: wp2
+  - pattern: server/synapse-modules/usir_synapse/media/
+    owner: wp2
+  - pattern: server/synapse-modules/usir_synapse/governance/
+    owner: wp10
+  - pattern: server/synapse-modules/usir_synapse/directory/
+    owner: wp10
+  - pattern: server/synapse-modules/tests/community/
+    owner: wp2
+  - pattern: server/synapse-modules/tests/retention/
+    owner: wp2
+  - pattern: server/synapse-modules/tests/media/
+    owner: wp2
+  - pattern: server/synapse-modules/tests/governance/
+    owner: wp10
+  - pattern: server/synapse-modules/tests/directory/
+    owner: wp10
+  - pattern: server/synapse-modules/usir_synapse/common/constants.py
+    owner: wp0
+    note: 由 tools/gen_constants.py 生成
+  - pattern: server/directory/
+    owner: wp10
+  - pattern: server/deploy/dev/
+    owner: wp0
+    note: 本地开发环境的编排归集成值守
+
+  # ---- Web (web/) -----------------------------------------------------------
+  - pattern: web/
+    owner: wp10
+  - pattern: web/shared/constants.ts
+    owner: wp0
+    note: 由 tools/gen_constants.py 生成
+
+  # ---- End-to-end tests (tests/e2e/) ----------------------------------------
+  - pattern: tests/e2e/g2/
+    owner: wp3
+    note: 贯通测试的框架归 WP3，各工作包的步骤文件由 WP3 建好后在这里登记
+  - pattern: tests/e2e/wp1/
+    owner: wp1
+  - pattern: tests/e2e/wp2/
+    owner: wp2
+  - pattern: tests/e2e/wp3/
+    owner: wp3
+  - pattern: tests/e2e/wp4/
+    owner: wp4
+  - pattern: tests/e2e/wp5/
+    owner: wp5
+  - pattern: tests/e2e/wp6/
+    owner: wp6
+  - pattern: tests/e2e/wp7/
+    owner: wp7
+  - pattern: tests/e2e/wp8/
+    owner: wp8
+  - pattern: tests/e2e/wp9/
+    owner: wp9
+  - pattern: tests/e2e/wp10/
+    owner: wp10
+
+  # ---- Documents (docs/) ----------------------------------------------------
+  - pattern: docs/adr/
+    owner: shared
+    note: 任何工作包都可以新增架构决定记录，一项决定一个文件
+  - pattern: docs/adr/README.md
+    owner: wp0
+  - pattern: docs/adr/0000-template.md
+    owner: wp0
+  - pattern: docs/trace/
+    owner: shared
+    note: 需求追踪表由 0A 建立，各工作包填自己的行
+  - pattern: docs/trace/README.md
+    owner: wp0
+
+  # Protocol documents and threat models: one file per work package, named wpN-*.
+  - pattern: docs/protocol/wp4-*
+    owner: wp4
+  - pattern: docs/protocol/wp5-*
+    owner: wp5
+  - pattern: docs/threat-models/wp1-*
+    owner: wp1
+  - pattern: docs/threat-models/wp4-*
+    owner: wp4
+  - pattern: docs/threat-models/wp5-*
+    owner: wp5
+
+  # Verification reports, named by the item number of the verification table.
+  - pattern: docs/verification/01-*
+    owner: wp1
+  - pattern: docs/verification/02-*
+    owner: wp5
+  - pattern: docs/verification/03-*
+    owner: wp1
+  - pattern: docs/verification/04-*
+    owner: wp2
+  - pattern: docs/verification/05-*
+    owner: wp6
+  - pattern: docs/verification/06-*
+    owner: wp2
+  - pattern: docs/verification/07-*
+    owner: wp2
+  - pattern: docs/verification/08-*
+    owner: wp3
+  - pattern: docs/verification/09-*
+    owner: wp4
+  - pattern: docs/verification/10-*
+    owner: wp5
+  - pattern: docs/verification/11-*
+    owner: wp5
+  - pattern: docs/verification/12-*
+    owner: wp9
+  - pattern: docs/verification/13-*
+    owner: wp1
+  - pattern: docs/verification/14-*
+    owner: wp1
+  - pattern: docs/verification/15-*
+    owner: wp9
+  - pattern: docs/verification/16-*
+    owner: wp5
+
+  # Progress pages: each work package keeps its own.
+  - pattern: docs/status/wp1.md
+    owner: wp1
+  - pattern: docs/status/wp2.md
+    owner: wp2
+  - pattern: docs/status/wp3.md
+    owner: wp3
+  - pattern: docs/status/wp4.md
+    owner: wp4
+  - pattern: docs/status/wp5.md
+    owner: wp5
+  - pattern: docs/status/wp6.md
+    owner: wp6
+  - pattern: docs/status/wp7.md
+    owner: wp7
+  - pattern: docs/status/wp8.md
+    owner: wp8
+  - pattern: docs/status/wp9.md
+    owner: wp9
+  - pattern: docs/status/wp10.md
+    owner: wp10

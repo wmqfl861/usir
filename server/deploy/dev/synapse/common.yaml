@@ -1,0 +1,59 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Synapse settings shared by every development homeserver. Per-server settings
+# (server name, database host, signing key) live in hs<N>.yaml, which is loaded
+# after this file and overrides top-level keys.
+#
+# The production baseline (rate limits, room creation rules, retention, ...) is
+# owned by WP1 and lives with the deployment files; this file only mirrors what
+# the development environment needs.
+
+report_stats: false
+pid_file: /data/homeserver.pid
+media_store_path: /data/media_store
+log_config: /config/log.config
+
+listeners:
+  - port: 8008
+    type: http
+    tls: false
+    x_forwarded: false
+    bind_addresses: ["0.0.0.0"]
+    resources:
+      - names: [client, federation]
+        compress: false
+
+# Accounts are created and logged in only through the U社 modules.
+enable_registration: false
+password_config:
+  enabled: false
+
+# No user directory search and no presence (plan baseline).
+user_directory:
+  enabled: false
+presence:
+  enabled: false
+
+# Never talk to matrix.org or other key servers from the dev environment.
+trusted_key_servers: []
+suppress_key_server_warning: true
+
+# Development rate limits. Tests log in and send in bursts from one address, so
+# these are far looser than the production baseline.
+rc_login:
+  address: {per_second: 1000, burst_count: 1000}
+  account: {per_second: 1000, burst_count: 1000}
+  failed_attempts: {per_second: 1000, burst_count: 1000}
+rc_message: {per_second: 100, burst_count: 1000}
+rc_invites:
+  per_user: {per_second: 10, burst_count: 400}
+  per_issuer: {per_second: 10, burst_count: 400}
+  per_room: {per_second: 10, burst_count: 400}
+rc_joins:
+  local: {per_second: 10, burst_count: 400}
+  remote: {per_second: 10, burst_count: 400}
+rc_joins_per_room: {per_second: 100, burst_count: 400}
+
+modules:
+  - module: usir_synapse_dev.DevLoginModule
+    config: {}

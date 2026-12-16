@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Pipeline for the Flutter app (app/). Called from ci.yml.
+# Empty shell for now: 0B step 2 fills it in: analysis, widget tests, screenshot
+# comparison, scenario tests shared by the mock and the real core, and the
+# Dart/Gradle/CocoaPods license checks.
+
+name: app
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  shell:
+    name: shell
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - run: echo "the app pipeline is an empty shell; see .github/workflows/app.yml"

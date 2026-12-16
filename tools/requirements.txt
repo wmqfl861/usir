@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Dependencies of the scripts in tools/ (CI helpers and code generators).
+pyyaml==6.0.5
+pytest==9.2.0

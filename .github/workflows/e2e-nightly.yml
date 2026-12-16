@@ -1,0 +1,51 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Nightly end-to-end run on main. A failure opens an issue for the integration
+# on-call to triage. For now it runs the dev environment smoke test; 0A and the
+# work packages add the full end-to-end suites, the Android emulator
+# integration tests and the 5000-member community simulation.
+
+name: e2e-nightly
+
+on:
+  schedule:
+    - cron: "17 18 * * *" # 02:17 China Standard Time
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  devserver:
+    name: devserver
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - run: tools/dev/env.sh up
+      - run: tools/dev/env.sh smoke
+      - name: logs
+        if: failure()
+        run: docker compose -f server/deploy/dev/compose.yaml logs --no-color
+      - name: clean up
+        if: always()
+        run: tools/dev/env.sh reset
+
+  report:
+    name: report
+    needs: [devserver]
+    if: failure() && github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: open an issue for the integration on-call
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/issues" \
+            -f title="每晚端到端测试失败：$(date -u +%Y-%m-%d)" \
+            -f body="每晚的端到端测试在 main 上失败，请集成值守分诊，交给引入问题的工作包。运行记录：$RUN_URL" \
+            -f "labels[]=wp0"
