@@ -1,22 +1,33 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 #
-# Synapse configuration baseline of U社, initial version written by 0A after the
-# section "服务器的配置基线" of the plan's technical design page. WP1 owns the
-# values and adjusts them after measuring in its first phase; production
-# configurations start from this file. Every development homeserver loads it
-# first, then common.yaml, the rate-limit file of the chosen mode and its own
-# hs<N>.yaml.
+# Synapse configuration baseline of U社. The initial version was written by 0A
+# after the section "服务器的配置基线" of the plan's technical design page;
+# WP1 owns the values. Version 1 (WP1, first phase) raises rc_message after
+# measuring the approval of ten members into a community of 30 channels: the
+# message rate limit of the requirements is counted by the module instead.
+# Production configurations start from this file. Every development homeserver
+# loads it first, then common.yaml, the rate-limit file of the chosen mode and
+# its own hs<N>.yaml.
 #
 # The module adds what Synapse cannot express: ordinary accounts create only
 # DM-template rooms, the service account is exempt from rate limits (at every
 # start the module writes Synapse's own per-user override for it through the
-# admin API), and /auth/ and /_usir/public/ are limited by the real client
-# address.
+# admin API), messages are limited per account by content events only, and
+# /auth/ and /_usir/public/ are limited by the real client address.
 
 # ---- Accounts only through the U社 modules ------------------------------------
 enable_registration: false
 password_config:
   enabled: false
+# Off by default as well; written out because the login architecture relies on
+# them (docs/verification/01-login-architecture.md). Never set
+# registration_shared_secret: it registers accounts past the module.
+allow_guest_access: false
+login_via_existing_session:
+  enabled: false
+# The module keeps e-mail addresses and phone numbers only as keyed hashes and
+# never gives them to Synapse; no one adds them to an account as a 3PID.
+enable_3pid_changes: false
 
 # ---- Finding people: account ID, QR code, link, members of a shared community -
 user_directory:
@@ -64,9 +75,17 @@ rc_joins:
 # Default 1/s, burst 10. When a community of 5000 members gets a new channel,
 # everyone joins it: more than 80 minutes at the default.
 rc_joins_per_room: {per_second: 50, burst_count: 100}
-# rc_room_creation and rc_message keep the defaults: ordinary accounts can only
-# create DM rooms, the service account is exempt, and rc_message is the message
-# rate limit of the requirements.
+# Default 0.2/s, burst 10. Synapse counts every event an account sends here,
+# each invite, join and state event as well as the messages: a reviewer
+# approving ten people into a community of 30 channels was refused from the
+# eleventh of the 310 invites, and each new member's 31 joins went the same way.
+# The message rate limit of the requirements is counted by the module instead,
+# per account, over the events that are not state events (tunables
+# common.messages_per_minute, default 12, and common.message_burst, default
+# 10). What is left here bounds the membership and state events.
+rc_message: {per_second: 2, burst_count: 400}
+# rc_room_creation keeps the default: ordinary accounts can only create DM
+# rooms, and the service account is exempt.
 
 # Default 5. Sending nine pictures at once reserves nine media addresses.
 max_pending_media_uploads: 20

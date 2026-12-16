@@ -36,10 +36,12 @@ class Limit:
 class RateLimitedError(SynapseError):
     """HTTP 429 M_LIMIT_EXCEEDED with ``retry_after_ms``, the standard Matrix shape."""
 
-    def __init__(self, retry_after_ms: int) -> None:
+    def __init__(
+        self, retry_after_ms: int, msg: str = "Too many requests from this address"
+    ) -> None:
         super().__init__(
             429,
-            "Too many requests from this address",
+            msg,
             errcode=Codes.LIMIT_EXCEEDED,
             additional_fields={"retry_after_ms": retry_after_ms},
             headers=retry_after_header(retry_after_ms),
