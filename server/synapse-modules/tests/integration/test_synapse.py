@@ -8,6 +8,9 @@ and ``probe_module.ProbeModule``, then talks HTTP to it. Takes about ten seconds
 
 from __future__ import annotations
 
+import base64
+import hashlib
+import hmac
 import json
 import os
 import socket
@@ -49,6 +52,8 @@ CHEAP_POW = {
 IDENTITY_KEY = "KioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKio="
 ADMIN_LINK_KEY = "KysrKysrKysrKysrKysrKysrKysrKysrKysrKysrKys="
 EMAIL = "integration.alice@example.org"
+TURN_SECRET = "integration-turn-secret-0123"
+TURN_URIS = ["turn:127.0.0.1:3478?transport=udp", "turns:127.0.0.1:443?transport=tcp"]
 
 
 @dataclass
@@ -144,6 +149,7 @@ def write_config(directory: Path, port: int, smtp_port: int) -> Path:
                 "config": {
                     "admin_api_base_url": base_url,
                     "tunables": CHEAP_POW,
+                    "relay": {"turn_shared_secret": TURN_SECRET, "uris": TURN_URIS},
                     "auth": {
                         "identity_key": IDENTITY_KEY,
                         "admin_link_key": ADMIN_LINK_KEY,
@@ -302,6 +308,22 @@ def test_admin_api_as_the_service_account(server: Server) -> None:
     assert me["device_id"] in body["devices"]
     assert body["destination"] is None  # never talked to hs2
     assert body["missing"] == 404
+
+
+def test_relay_credentials(server: Server) -> None:
+    status, _, info = server.request("GET", "/_usir/client/v1/server_info")
+    assert info["relay"] == {"available": True, "max_file_bytes": 200 * 1024 * 1024}
+    status, _, body = server.request("GET", "/_usir/client/v1/relay/credentials")
+    assert (status, body["errcode"]) == (401, "M_MISSING_TOKEN")
+    token = dev_login(server, "relay-user")
+    status, _, body = server.request("GET", "/_usir/client/v1/relay/credentials", token=token)
+    assert status == 200, body
+    expiry, label = body["username"].split(":")
+    assert abs(int(expiry) - time.time() - 3600) < 60
+    assert "relay-user" not in label
+    mac = hmac.new(TURN_SECRET.encode(), body["username"].encode(), hashlib.sha1).digest()
+    assert body["password"] == base64.b64encode(mac).decode()
+    assert body["uris"] == TURN_URIS
 
 
 def test_the_service_account_is_exempt_from_rate_limits(server: Server) -> None:
