@@ -1,0 +1,152 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Layer 1: check_event_allowed refuses invalid writes of this server's users."""
+
+from __future__ import annotations
+
+import pytest
+from synapse.module_api.errors import SynapseError
+from test_reconciler import OWNER, channels, member_join, settings, write
+from wp2_fakes import Server, start_server
+
+from usir_synapse.common.testing import resolve
+from usir_synapse.community import events as ev
+from usir_synapse.community import plan
+
+
+def refused(
+    server: Server, sender: str, space_id: str, event_type: str, content: dict, state_key: str = ""
+) -> SynapseError:
+    with pytest.raises(SynapseError) as raised:
+        write(server, sender, space_id, event_type, content, state_key)
+    return raised.value
+
+
+@pytest.fixture
+def community() -> tuple[Server, str]:
+    server = start_server()
+    return server, server.create_community("owner")
+
+
+def test_malformed_content_is_refused_with_the_event_type(community: tuple[Server, str]) -> None:
+    server, space_id = community
+    error = refused(server, OWNER, space_id, ev.ROLES, {"v": 1, "admins": ["nobody"]})
+    assert error.code == 403 and error.errcode == "USIR_COMMUNITY_INVALID_STATE"
+    assert error.error_dict(None)["event_type"] == ev.ROLES
+
+
+def test_admins_cannot_write_owner_settings(community: tuple[Server, str]) -> None:
+    server, space_id = community
+    admin = member_join(server, space_id, "admin")
+    write(server, OWNER, space_id, ev.ROLES, {"v": 1, "admins": [admin]})
+    error = refused(server, admin, space_id, ev.CHANNELS, {"v": 1, "channels": []})
+    assert error.errcode == "USIR_COMMUNITY_INVALID_STATE"
+
+
+def test_mutes_of_the_owner_or_an_admin_are_refused(community: tuple[Server, str]) -> None:
+    server, space_id = community
+    admin = member_join(server, space_id, "admin")
+    write(server, OWNER, space_id, ev.ROLES, {"v": 1, "admins": [admin]})
+    until = server.api.clock.now_ms + 60_000
+    for target in (OWNER, admin):
+        error = refused(
+            server,
+            admin if target == OWNER else OWNER,
+            space_id,
+            ev.MUTE,
+            {"v": 1, "until_ts": until},
+            ev.mute_state_key(target),
+        )
+        assert error.errcode == "USIR_COMMUNITY_INVALID_MUTE_TARGET"
+
+
+def test_an_encrypted_community_cannot_become_open_again(community: tuple[Server, str]) -> None:
+    server, space_id = community
+    write(server, OWNER, space_id, ev.SETTINGS, settings(server, space_id, join_mode="approval"))
+    server.settle()
+    error = refused(
+        server, OWNER, space_id, ev.SETTINGS, settings(server, space_id, join_mode="open")
+    )
+    assert error.errcode == "USIR_COMMUNITY_UNSUPPORTED_CHANGE"
+    # Even straight after the switch, before the reconciler ran (the space shows it).
+    server2 = start_server()
+    space2 = server2.create_community("owner")
+    write(server2, OWNER, space2, ev.SETTINGS, settings(server2, space2, join_mode="invite"))
+    error = refused(
+        server2, OWNER, space2, ev.SETTINGS, settings(server2, space2, join_mode="open")
+    )
+    assert error.errcode == "USIR_COMMUNITY_UNSUPPORTED_CHANGE"
+
+
+def test_ownership_goes_only_to_members_of_this_server(community: tuple[Server, str]) -> None:
+    server, space_id = community
+    remote = "@rita:hs2.usir.test"
+    server.api.remote(remote, remote, space_id, "join")
+    for target in (remote, "@stranger:hs1.usir.test"):
+        error = refused(
+            server, OWNER, space_id, ev.SETTINGS, settings(server, space_id, owner=target)
+        )
+        assert error.errcode == "USIR_COMMUNITY_UNSUPPORTED_CHANGE"
+
+
+def test_too_many_channels_and_a_retention_out_of_range_exceed_limits(
+    community: tuple[Server, str],
+) -> None:
+    server, space_id = community
+    current = server.api.room(space_id).content(ev.CHANNELS)["channels"]
+    extra = [
+        {"key": f"c{i}", "name": f"频道{i}", "kind": "chat", "order": 10 + i} for i in range(28)
+    ]
+    error = refused(server, OWNER, space_id, ev.CHANNELS, {"v": 1, "channels": [*current, *extra]})
+    assert error.errcode == "USIR_COMMUNITY_LIMIT_EXCEEDED"
+    assert error.error_dict(None)["max"] == 30
+    error = refused(
+        server, OWNER, space_id, ev.SETTINGS, settings(server, space_id, retention_days=3)
+    )
+    assert error.errcode == "USIR_COMMUNITY_LIMIT_EXCEEDED"
+
+
+def test_the_fixed_channels_stay(community: tuple[Server, str]) -> None:
+    server, space_id = community
+    current = server.api.room(space_id).content(ev.CHANNELS)["channels"]
+    without_files = [c for c in current if c["kind"] != "files"]
+    error = refused(server, OWNER, space_id, ev.CHANNELS, {"v": 1, "channels": without_files})
+    assert error.errcode == "USIR_COMMUNITY_UNSUPPORTED_CHANGE"
+    retyped = [{**c, "kind": "announcement"} if c["key"] == "general" else c for c in current]
+    error = refused(server, OWNER, space_id, ev.CHANNELS, {"v": 1, "channels": retyped})
+    assert error.errcode == "USIR_COMMUNITY_UNSUPPORTED_CHANGE"
+    renamed = [{**c, "name": "公告栏"} if c["kind"] == "announcement" else c for c in current]
+    write(server, OWNER, space_id, ev.CHANNELS, {"v": 1, "channels": renamed})
+    server.settle()
+    room = server.api.room(channels(server, space_id)["announcements"])
+    assert room.content(plan.NAME) == {"name": "公告栏"}
+
+
+def test_the_owner_cannot_leave_but_members_can(community: tuple[Server, str]) -> None:
+    server, space_id = community
+    with pytest.raises(SynapseError) as raised:
+        resolve(server.api.update_room_membership(OWNER, OWNER, space_id, "leave"))
+    assert raised.value.errcode == "USIR_COMMUNITY_UNSUPPORTED_CHANGE"
+    alice = member_join(server, space_id, "alice")
+    resolve(server.api.update_room_membership(alice, alice, space_id, "leave"))
+
+
+def test_channel_invitations_only_for_people_the_space_has(community: tuple[Server, str]) -> None:
+    server, space_id = community
+    general = channels(server, space_id)["general"]
+    with pytest.raises(SynapseError) as raised:
+        resolve(
+            server.api.update_room_membership(OWNER, "@outsider:hs2.usir.test", general, "invite")
+        )
+    assert raised.value.errcode == "M_FORBIDDEN"
+    resolve(server.api.update_room_membership(OWNER, "@guest:hs2.usir.test", space_id, "invite"))
+    resolve(server.api.update_room_membership(OWNER, "@guest:hs2.usir.test", general, "invite"))
+
+
+def test_listing_an_invite_only_community_is_refused(community: tuple[Server, str]) -> None:
+    server, space_id = community
+    listing = {"v": 1, "listed": True, "category": "books", "tags": ["读书"], "lang": "zh"}
+    write(server, OWNER, space_id, ev.LISTING, listing)
+    error = refused(
+        server, OWNER, space_id, ev.SETTINGS, settings(server, space_id, join_mode="invite")
+    )
+    assert error.errcode == "USIR_COMMUNITY_UNSUPPORTED_CHANGE"
