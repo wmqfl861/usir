@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Static analysis of the app: the recommended lints of Flutter. The generated
+# bindings and the copied cargokit are not ours to restyle.
+include: package:flutter_lints/flutter.yaml
+
+analyzer:
+  exclude:
+    - build/**
+    - android/**
+    - ios/**
+    - lib/core_api/generated/**
+    - lib/generated/**
+    - rust_builder/cargokit/**

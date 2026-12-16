@@ -216,6 +216,9 @@ paths:
   - pattern: core/usir-ffi/
     owner: wp0
     note: 0B 完成后移交 WP3
+  - pattern: core/usir-ffi/src/frb_generated.rs
+    owner: shared
+    note: 由 tools/gen_ffi.sh 生成，不手改；改 C1 接口的工作包一并重新生成
   - pattern: core/rust-toolchain.toml
     owner: wp0
     note: 0B 完成后移交 WP3
@@ -259,6 +262,18 @@ paths:
     owner: wp9
   - pattern: app/ios/
     owner: wp9
+  - pattern: app/rust_builder/
+    owner: wp9
+    note: cargokit 拷自 flutter_rust_bridge 的模板，改动的清单在 docs/adr/0006
+  - pattern: app/lib/core_api/generated/
+    owner: shared
+    note: 由 tools/gen_ffi.sh 生成，不手改；改 C1 接口的工作包一并重新生成
+  - pattern: app/flutter_rust_bridge.yaml
+    owner: wp0
+    note: 0B 完成后移交 WP3
+  - pattern: app/.flutter-version
+    owner: wp0
+    note: 0B 完成后移交 WP7；升级 Flutter 时一并更新 tools/ci/install-flutter.sh 里的校验值
   - pattern: app/lib/generated/usir_constants.g.dart
     owner: wp0
     note: 由 tools/gen_constants.py 生成

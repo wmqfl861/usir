@@ -1,0 +1,53 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//
+// Android side of the plugin: cargokit compiles core/usir-ffi for the ABIs
+// Flutter asks for (arm64-v8a, x86_64) with the NDK of the app and adds
+// libusir_ffi.so to the APK.
+
+group = "org.usir.rust_builder"
+version = "1.0"
+
+buildscript {
+    repositories {
+        google()
+        mavenCentral()
+    }
+
+    dependencies {
+        classpath("com.android.tools.build:gradle:9.3.1")
+    }
+}
+
+rootProject.allprojects {
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+
+apply plugin: "com.android.library"
+
+android {
+    namespace = "org.usir.rust_builder"
+
+    compileSdk = 36
+
+    // The NDK of the app (android/app/build.gradle.kts).
+    ndkVersion = android.ndkVersion
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    defaultConfig {
+        minSdk = 24
+    }
+}
+
+apply from: "../cargokit/gradle/plugin.gradle"
+cargokit {
+    // core/usir-ffi, relative to this file.
+    manifestDir = "../../../core/usir-ffi"
+    libname = "usir_ffi"
+}
