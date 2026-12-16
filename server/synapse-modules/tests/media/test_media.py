@@ -279,6 +279,23 @@ def test_files_are_released_by_their_uploader_or_the_communitys_admins(
     assert usage(c, BOB) == (0, 0)
 
 
+def test_a_full_community_takes_files_again_once_the_owner_deletes_one(
+    community: Community, tmp_path: Path
+) -> None:
+    c = community
+    old = c.reserve(BOB)
+    claim = c.declare(BOB, old, 1000, channel_key="files")["claim_id"]
+    upload(c.server, BOB, old, 1000, tmp_path)
+    c.declare(ANN, c.reserve(ANN), 1000)
+    c.declare(ANN, c.reserve(ANN), 1000)
+    full = c.refused(BOB, c.reserve(BOB), 500)
+    assert full.params == {"scope": "community", "limit_bytes": 3000, "used_bytes": 3000}
+    c.post("/media/release", ANN, claim_id=claim)  # the owner deletes an old group file
+    assert (HS1, old) not in c.server.api.media
+    c.declare(BOB, c.reserve(BOB), 500)
+    assert usage(c, BOB) == (500, 2500)
+
+
 def test_the_owner_lists_the_communitys_files(community: Community) -> None:
     c = community
     c.declare(BOB, c.reserve(BOB), 100)
