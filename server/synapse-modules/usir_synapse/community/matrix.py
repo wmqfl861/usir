@@ -13,8 +13,9 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any, Protocol
 
-from synapse.module_api import ModuleApi
+from synapse.module_api import ModuleApi, UserID
 from synapse.module_api.errors import SynapseError
+from synapse.types import create_requester
 
 logger = logging.getLogger(__name__)
 
@@ -115,6 +116,18 @@ class ModuleRooms:
     def __init__(self, api: ModuleApi) -> None:
         self._api = api
         self.server_name = api.server_name
+        # Membership changes of the reconciler follow from an action that Synapse
+        # already allowed and rate limited when someone made it: an admin's kick, a
+        # member's join of the space. Counted again against the sender's own limits
+        # (rc_message, rc_joins, rc_invites), a new member of 30 channels would wait
+        # minutes for the joins. ModuleApi.update_room_membership cannot say so, so
+        # these go to the member handler under it, without rate limits, as Synapse's
+        # own automatic joins do. Pinned to Synapse 1.167; tests/community runs it on
+        # the real server with tight join limits.
+        hs = getattr(api, "_hs", None)
+        self._members = hs.get_room_member_handler() if hs is not None else None
+        if self._members is None:
+            logger.warning("no room member handler: membership changes are rate limited")
 
     def is_mine(self, user_id: str) -> bool:
         return bool(self._api.is_mine(user_id))
@@ -151,13 +164,25 @@ class ModuleRooms:
         action: str,
         content: Mapping[str, Any],
     ) -> str:
+        # Without a display name or avatar, Synapse adds the profile itself.
+        body = {k: v for k, v in content.items() if v is not None}
         try:
-            event = await self._api.update_room_membership(
-                sender, target, room_id, action, dict(content)
+            if self._members is None:  # a test double of ModuleApi
+                event = await self._api.update_room_membership(
+                    sender, target, room_id, action, body
+                )
+                return str(event.event_id)
+            event_id, _ = await self._members.update_membership(
+                requester=create_requester(sender),
+                target=UserID.from_string(target),
+                room_id=room_id,
+                action=action,
+                content=body,
+                ratelimit=False,
             )
         except Exception as e:
             raise _failed(action, e) from e
-        return str(event.event_id)
+        return str(event_id)
 
     async def create_room(self, creator: str, config: Mapping[str, Any]) -> str:
         try:

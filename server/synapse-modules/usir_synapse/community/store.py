@@ -153,6 +153,40 @@ class Store:
 
         await self._db.run_db_interaction("usir_community_update_space", txn)
 
+    async def set_pending(self, space_id: str, since: int | None) -> None:
+        """Mark a community as having unfinished work (a mark keeps its first time),
+        or clear the mark (``None``)."""
+
+        def txn(t: Any) -> None:
+            if since is None:
+                t.execute(
+                    "UPDATE usir_community_spaces SET pending_since = NULL"
+                    " WHERE space_id = ? AND pending_since IS NOT NULL",
+                    (space_id,),
+                )
+            else:
+                t.execute(
+                    "UPDATE usir_community_spaces SET pending_since = ?"
+                    " WHERE space_id = ? AND pending_since IS NULL",
+                    (since, space_id),
+                )
+
+        await self._db.run_db_interaction("usir_community_set_pending", txn)
+
+    async def pending_spaces(self) -> list[str]:
+        """Communities with unfinished work, the longest waiting first."""
+
+        def txn(t: Any) -> list[str]:
+            t.execute(
+                "SELECT space_id FROM usir_community_spaces"
+                " WHERE pending_since IS NOT NULL AND state <> ?"
+                " ORDER BY pending_since, space_id",
+                (DISSOLVED,),
+            )
+            return [str(row[0]) for row in t.fetchall()]
+
+        return await self._db.run_db_interaction("usir_community_pending_spaces", txn)
+
     async def forget_space(self, space_id: str) -> None:
         """A community whose space was never created: drop every row of it."""
 

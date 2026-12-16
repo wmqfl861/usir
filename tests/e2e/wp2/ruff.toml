@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# The lint settings of the Synapse modules, plus what tests against the development
+# environment need: asserts, and SQL on its throwaway databases.
+extend = "../../../server/synapse-modules/pyproject.toml"
+
+[lint.extend-per-file-ignores]
+"*.py" = ["S101", "S608"]
+
+[lint.isort]
+known-first-party = ["harness"]
