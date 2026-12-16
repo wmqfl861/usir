@@ -130,10 +130,12 @@ paths:
       description: >
         Only the reporting server's name, the report ID on that server and a one-time
         pickup token. The directory fetches the details back from that server
-        (GET /_usir/public/v1/reports/{report_id}?token=...) and keeps the report only if
-        that works and the report is about a community the directory knows. The details
-        never contain the reporter's account ID, and the copy for the directory carries no
-        decryption keys (public-governance.yaml). The answer comes before the fetch.
+        (fetchReport of public-governance.yaml: POST
+        /_usir/public/v1/reports/{report_id}/pickup, the token in the body) and keeps the
+        report only if that works and the report is about a community the directory
+        knows. The details never contain the reporter's account ID, and the copy for the
+        directory carries no decryption keys (public-governance.yaml). The answer comes
+        before the fetch.
       security: []
       requestBody:
         required: true

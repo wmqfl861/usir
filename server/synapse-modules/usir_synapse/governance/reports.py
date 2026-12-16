@@ -18,7 +18,8 @@ report from a user of this server. Before it answers, the module
 The answer lists the recipients: this server always; the community's server or the
 other account's server unless ``forward`` is false, and only when this server deals
 with it (``ctx.policy``); the directory for a listed community, whatever ``forward``
-says. Handing the report over to them comes with the public hand-over API.
+says. ``handover`` hands the report over to them (public-governance.yaml) and takes
+the reports other servers hand over to this one (origin ``inbound``).
 
 Each account may report ``governance.reports_per_day`` times a day (429
 ``M_LIMIT_EXCEEDED``); suspended accounts cannot report (``ctx.usage``).
@@ -38,7 +39,7 @@ import json
 import logging
 import re
 import secrets
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Protocol
 
@@ -90,6 +91,7 @@ if TYPE_CHECKING:
     from usir_synapse.common.router import Router
     from usir_synapse.common.tunables import Tunables
     from usir_synapse.governance.actions import ActionLog
+    from usir_synapse.governance.megolm import ExportedSession
 
 logger = logging.getLogger(__name__)
 
@@ -447,8 +449,25 @@ class ReportStore:
     def __init__(self, db: DatabaseRunner) -> None:
         self._db = db
 
-    async def insert(self, report: Report) -> None:
-        await self._db.run_db_interaction("usir_governance_report_insert", _insert_txn, report)
+    async def insert(self, report: Report, handovers: Sequence[tuple[Any, ...]] = ()) -> None:
+        """The report, and the rows of its hand-overs (``handover.Handovers.plan``) in the
+        same transaction."""
+        await self._db.run_db_interaction(
+            "usir_governance_report_insert", _insert_txn, report, handovers
+        )
+
+    async def insert_inbound(self, report: Report) -> bool:
+        """A report another server handed over; False when it is here already."""
+        inserted = await self._db.run_db_interaction(
+            "usir_governance_report_insert_inbound", _insert_inbound_txn, report
+        )
+        return bool(inserted)
+
+    async def has_source(self, from_server: str, source_report_id: str) -> bool:
+        """Whether this server has the report ``from_server`` handed over as that ID."""
+        return await self._db.run_db_interaction(
+            "usir_governance_report_has_source", _has_source_txn, from_server, source_report_id
+        )
 
     async def get(self, report_id: str) -> Report | None:
         return await self._db.run_db_interaction("usir_governance_report_get", _get_txn, report_id)
@@ -495,33 +514,60 @@ class ReportStore:
         )
 
 
-def _insert_txn(txn: Any, r: Report) -> None:
+_INSERT = (
+    "INSERT INTO usir_governance_reports (report_id, origin, from_server,"
+    " source_report_id, reporter, created_ts, received_ts, target, reason, comment,"
+    " listed, evidence, recipients, content, evidence_viewed_ts, outcome,"
+    " resolution_note, resolved_ts)"
+    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+)
+_INSERT_HANDOVER = (
+    "INSERT INTO usir_governance_handovers (report_id, ordinal, kind, server_name,"
+    " token_hash, created_ts, expires_ts, announced_ts, attempts, next_try_ts, picked_up_ts)"
+    " VALUES (?, ?, ?, ?, ?, ?, ?, NULL, 0, ?, NULL)"
+)
+
+
+def _insert_txn(txn: Any, r: Report, handovers: Sequence[tuple[Any, ...]] = ()) -> None:
+    txn.execute(_INSERT, _values(r))
+    if handovers:
+        txn.executemany(_INSERT_HANDOVER, handovers)
+
+
+def _insert_inbound_txn(txn: Any, r: Report) -> int:
+    # The unique index on (from_server, source_report_id) keeps one copy of a report.
+    txn.execute(_INSERT + " ON CONFLICT DO NOTHING", _values(r))
+    return int(txn.rowcount or 0)
+
+
+def _has_source_txn(txn: Any, from_server: str, source_report_id: str) -> bool:
     txn.execute(
-        "INSERT INTO usir_governance_reports (report_id, origin, from_server,"
-        " source_report_id, reporter, created_ts, received_ts, target, reason, comment,"
-        " listed, evidence, recipients, content, evidence_viewed_ts, outcome,"
-        " resolution_note, resolved_ts)"
-        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        (
-            r.report_id,
-            r.origin,
-            r.from_server,
-            r.source_report_id,
-            r.reporter,
-            r.created_ts,
-            r.received_ts,
-            _dumps(r.target),
-            r.reason,
-            r.comment,
-            r.listed,
-            _dumps(r.evidence),
-            _dumps(r.recipients),
-            r.content,
-            r.evidence_viewed_ts,
-            r.outcome,
-            r.note,
-            r.resolved_ts,
-        ),
+        "SELECT 1 FROM usir_governance_reports WHERE from_server = ? AND source_report_id = ?",
+        (from_server, source_report_id),
+    )
+    return txn.fetchone() is not None
+
+
+def _values(r: Report) -> tuple[Any, ...]:
+    return (
+        r.report_id,
+        r.origin,
+        r.from_server,
+        r.source_report_id,
+        r.reporter,
+        r.created_ts,
+        r.received_ts,
+        _dumps(r.target),
+        r.reason,
+        r.comment,
+        r.listed,
+        _dumps(r.evidence),
+        _dumps(r.recipients),
+        r.content,
+        r.evidence_viewed_ts,
+        r.outcome,
+        r.note,
+        r.resolved_ts,
     )
 
 
@@ -599,6 +645,29 @@ class ServerPolicy(Protocol):
     def server_allowed(self, server_name: str) -> bool: ...
 
 
+class HandoverPlanner(Protocol):
+    """``handover.Handovers``: the hand-overs of a new report."""
+
+    def plan(
+        self, report: Report, sessions: Sequence[ExportedSession | None]
+    ) -> list[tuple[Any, ...]]:
+        """The rows to write with the report; ``sessions`` has one entry per result."""
+
+    def kick(self) -> None:
+        """Announce what is due, soon."""
+
+
+def sessions_of(entries: Iterable[Submission]) -> list[ExportedSession | None]:
+    """The session key behind each result of ``check_evidence``, in its order."""
+    sessions: list[ExportedSession | None] = []
+    for entry in entries:
+        if isinstance(entry, EventsSubmission):
+            sessions.extend(entry.session for _ in entry.event_ids)
+        else:
+            sessions.extend(None for _ in entry.messages)
+    return sessions
+
+
 class Reports:
     """``submitReport``, and the reports for the admin API."""
 
@@ -616,6 +685,7 @@ class Reports:
         tunables: Tunables,
         clock_ms: Callable[[], int],
         directory_host: str | None,
+        handovers: HandoverPlanner | None = None,
     ) -> None:
         self._server_name = server_name
         self.store = store
@@ -628,6 +698,7 @@ class Reports:
         self._tunables = tunables
         self._clock_ms = clock_ms
         self._directory_host = directory_host
+        self.handovers = handovers
 
     def _limit(self) -> Limit:
         per_day = int(self._tunables.get(REPORTS_PER_DAY))
@@ -677,9 +748,15 @@ class Reports:
             reporter=reporter,
             comment=comment,
             listed=listed,
-            content=self._seal(report_id, checked),
+            content=self.seal(report_id, checked),
         )
-        await self.store.insert(report)
+        rows: list[tuple[Any, ...]] = []
+        if recipients and self.handovers is not None:
+            # The session keys go on, in memory only, to the server holding the room.
+            rows = self.handovers.plan(report, sessions_of(entries))
+        await self.store.insert(report, rows)
+        if rows and self.handovers is not None:
+            self.handovers.kick()
         verified = sum(1 for c in checked if c.status == "verified")
         logger.info(
             "report %s taken: %d evidence entries, %d verified, %d recipients elsewhere",
@@ -701,7 +778,8 @@ class Reports:
             "evidence": evidence,
         }
 
-    def _seal(self, report_id: str, checked: list[Checked]) -> str | None:
+    def seal(self, report_id: str, checked: list[Checked]) -> str | None:
+        """What the checks revealed, sealed with the evidence key; None without one."""
         items = [c.sealed for c in checked]
         if self.key is None or all(item is None for item in items):
             return None
@@ -761,10 +839,24 @@ class Reports:
 class ReportsApi:
     """``POST /_usir/client/v1/reports`` and the reports of /_usir/admin/v1."""
 
-    def __init__(self, reports: Reports, log: ActionLog, clock_ms: Callable[[], int]) -> None:
+    def __init__(
+        self,
+        reports: Reports,
+        log: ActionLog,
+        clock_ms: Callable[[], int],
+        handed_over: Callable[[str], Awaitable[list[dict[str, Any]]]] | None = None,
+    ) -> None:
         self._reports = reports
         self._log = log
         self._clock_ms = clock_ms
+        self._handed_over = handed_over
+
+    async def _body(self, report: Report) -> dict[str, Any]:
+        """``Report`` with ``handed_over`` for this server's own reports."""
+        body = report.body()
+        if report.origin == "local" and self._handed_over is not None:
+            body["handed_over"] = await self._handed_over(report.report_id)
+        return body
 
     def register(self, router: Router) -> None:
         router.add(
@@ -795,7 +887,7 @@ class ReportsApi:
 
     async def get(self, call: Call) -> tuple[int, dict[str, Any]]:
         report = await self._reports.find(call.params["report_id"])
-        return 200, {"v": 1, "report": report.body()}
+        return 200, {"v": 1, "report": await self._body(report)}
 
     async def decrypt(self, call: Call) -> tuple[int, dict[str, Any]]:
         who = actor(call)
@@ -828,7 +920,7 @@ class ReportsApi:
         await self._reports.store.resolve(report.report_id, outcome, note, now)
         await self._log.record(who, "report.resolve", report.report_id, note)
         resolved = replace(report, outcome=outcome, note=note, resolved_ts=now)
-        return 200, {"v": 1, "report": resolved.body()}
+        return 200, {"v": 1, "report": await self._body(resolved)}
 
     async def reopen(self, call: Call) -> tuple[int, dict[str, Any]]:
         who = actor(call)
@@ -837,4 +929,4 @@ class ReportsApi:
             await self._reports.store.resolve(report.report_id, None, None, None)
             await self._log.record(who, "report.reopen", report.report_id, None)
             report = replace(report, outcome=None, note=None, resolved_ts=None)
-        return 200, {"v": 1, "report": report.body()}
+        return 200, {"v": 1, "report": await self._body(report)}
