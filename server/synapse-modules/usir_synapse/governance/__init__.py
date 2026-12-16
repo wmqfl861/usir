@@ -6,6 +6,12 @@ never keeps users' IP addresses. So far:
 
 - ``version``: ``GET /_usir/public/v1/version``, which other servers and the directory
   ask to tell whether this server runs the U社 module.
+- ``servers``: which other servers this server deals with: the block list and, unless
+  the tunable ``governance.interoperate_with_all_servers`` is on, only servers that
+  run the U社 module, asked through their ``/version``.
+- ``guard``: the Synapse callbacks that keep the others out (their events soft-failed,
+  invites and joins refused), see docs/adr/0004-server-blocking.md.
+- ``megolm``: checking report evidence with the key the reporter hands over.
 
 ``setup`` returns the ``Governance``. Takes no options yet.
 
@@ -18,8 +24,19 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
+from synapse.api.errors import HttpResponseException
+
 from usir_synapse.common.router import Access, Group
 from usir_synapse.common.server_info import module_version
+from usir_synapse.governance.guard import ServerGuard
+from usir_synapse.governance.servers import (
+    INTEROPERATE_WITH_ALL,
+    VERSION_PATH,
+    BlockedServers,
+    InteropProbe,
+    ServerPolicy,
+    VersionFetcher,
+)
 from usir_synapse.governance.version import ROUTE as VERSION_ROUTE
 from usir_synapse.governance.version import VersionEndpoint
 
@@ -27,17 +44,80 @@ if TYPE_CHECKING:
     from usir_synapse.common.context import ModuleContext
 
 OWNER = "wp10"
+BLOCKLIST_REFRESH_MS = 60_000
+PROBE_TIMEOUT_MS = 10_000
+PROBE_TASK = "governance_probe"
+
+
+def federation_version_fetcher(api: Any) -> VersionFetcher:
+    """Asks a server's /version the way Synapse reaches other servers: its discovery
+    (.well-known, SRV), its certificate checks and its ``ip_range_blacklist``, so a
+    server name cannot point the probe at internal addresses. The federation client is
+    not part of the module API; pinned together with Synapse (requirements-dev.txt).
+
+    A server without the module answers the path with an error such as 404
+    M_UNRECOGNIZED: that is an answer (None, so not the module). Only 429, 5xx and no
+    response at all count as unreachable; Synapse raises ``RequestSendFailed`` for those.
+    """
+
+    async def fetch(server_name: str) -> Any:
+        client = api._hs.get_federation_http_client()
+        try:
+            return await client.get_json(
+                server_name, VERSION_PATH, timeout=PROBE_TIMEOUT_MS, ignore_backoff=True
+            )
+        except HttpResponseException as e:
+            if 400 <= e.code < 500 and e.code != 429:
+                return None
+            raise
+
+    return fetch
 
 
 class Governance:
-    def __init__(self, ctx: ModuleContext) -> None:
+    def __init__(self, ctx: ModuleContext, *, fetch_version: VersionFetcher | None = None) -> None:
         self.ctx = ctx
         self.version = VersionEndpoint(ctx.router, ctx.limiter, module_version)
+        ctx.tunables.define(
+            INTEROPERATE_WITH_ALL,
+            False,
+            doc=(
+                "是否和所有 Matrix 服务器互通；关着时只和运行 U社 模块的服务器互通"
+                "（兼容性的选择，不是安全边界）"
+            ),
+        )
+        self.blocked = BlockedServers(ctx.api)
+        self._probe_queue: set[str] = set()
+        self.probe = InteropProbe(
+            fetch_version or federation_version_fetcher(ctx.api), ctx.clock_ms
+        )
+        self.servers = ServerPolicy(
+            ctx.api.server_name,
+            self.blocked,
+            self.probe,
+            lambda: bool(ctx.tunables.get(INTEROPERATE_WITH_ALL)),
+            self._schedule_probe,
+        )
+        self.guard = ServerGuard(ctx.api, self.servers, ctx.tasks)
+
+    def _schedule_probe(self, server_name: str) -> None:
+        self._probe_queue.add(server_name)
+        self.ctx.tasks.later(PROBE_TASK, 0, self._run_probes)
+
+    async def _run_probes(self) -> None:
+        while self._probe_queue:
+            await self.probe.probe(self._probe_queue.pop())
 
     def register(self) -> None:
         self.ctx.router.add(
             Group.PUBLIC, "GET", VERSION_ROUTE, self.version, access=Access.NONE, owner=OWNER
         )
+        self.guard.register()
+
+    async def start(self) -> None:
+        await self.blocked.load()
+        if self.ctx.tasks.runs_periodic_tasks:
+            self.ctx.tasks.every("governance_blocklist", BLOCKLIST_REFRESH_MS, self.blocked.load)
 
 
 def setup(ctx: ModuleContext, config: Mapping[str, Any]) -> Governance:
