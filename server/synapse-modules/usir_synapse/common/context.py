@@ -9,6 +9,8 @@
         # optional, after migrations and tunables are loaded: start periodic tasks
 
 Sub-packages talk to each other only through the context (hooks, room kinds, usage).
+``build_context`` also registers what ``common`` itself enforces: the message rate
+limit (``messages.py``) and ``GET /_usir/client/v1/server_info``.
 """
 
 from __future__ import annotations
@@ -23,6 +25,7 @@ from urllib.parse import urlsplit
 from synapse.module_api import ModuleApi
 
 from usir_synapse.common.hooks import Hooks
+from usir_synapse.common.messages import MessageLimiter
 from usir_synapse.common.ratelimit import AddressRateLimiter
 from usir_synapse.common.rooms import RoomKinds
 from usir_synapse.common.router import (
@@ -179,6 +182,8 @@ class ModuleContext:
     tasks: Tasks
     #: Parts of ``GET /_usir/client/v1/server_info``, contributed by the sub-packages.
     server_info: ServerInfo
+    #: The message rate limit; registered with Synapse by ``build_context``.
+    messages: MessageLimiter
 
     @property
     def is_main_process(self) -> bool:
@@ -211,6 +216,11 @@ def build_context(
     router.add(
         Group.CLIENT, "GET", SERVER_INFO_ROUTE, server_info.handle, access=Access.NONE, owner="wp1"
     )
+    tunables = Tunables(api, clock_ms)
+    messages = MessageLimiter(
+        state, tunables, clock_ms, is_mine=api.is_mine, is_exempt=service.is_service
+    )
+    api.register_third_party_rules_callbacks(check_event_allowed=messages.check_event_allowed)
     return ModuleContext(
         api=api,
         config=config,
@@ -219,7 +229,7 @@ def build_context(
         gate=gate,
         state=state,
         limiter=AddressRateLimiter(state, clock_ms),
-        tunables=Tunables(api, clock_ms),
+        tunables=tunables,
         usage=Usage(),
         rooms=RoomKinds(),
         hooks=Hooks(),
@@ -229,4 +239,5 @@ def build_context(
         ),
         tasks=Tasks(api),
         server_info=server_info,
+        messages=messages,
     )

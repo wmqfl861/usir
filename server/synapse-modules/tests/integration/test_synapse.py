@@ -22,6 +22,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -179,15 +180,16 @@ def smtp() -> Iterator[SmtpSink]:
         yield sink
 
 
-@pytest.fixture(scope="module")
-def server(tmp_path_factory: pytest.TempPathFactory, smtp: SmtpSink) -> Iterator[Server]:
-    directory = tmp_path_factory.mktemp("synapse")
-    port = free_port()
-    config = write_config(directory, port, smtp.port)
+@contextmanager
+def run_synapse(directory: Path, port: int, configs: list[Path]) -> Iterator[Server]:
+    """Synapse in a subprocess with these configuration files; later files win per key."""
     env = dict(os.environ, PYTHONPATH=os.pathsep.join([str(MODULES_ROOT), str(HERE)]))
     output = open(directory / "stdout.txt", "w")  # noqa: SIM115
+    args = [sys.executable, "-m", "synapse.app.homeserver"]
+    for config in configs:
+        args += ["-c", str(config)]
     process = subprocess.Popen(  # noqa: S603
-        [sys.executable, "-m", "synapse.app.homeserver", "-c", str(config)],
+        args,
         cwd=directory,
         env=env,
         stdout=output,
@@ -216,6 +218,14 @@ def server(tmp_path_factory: pytest.TempPathFactory, smtp: SmtpSink) -> Iterator
         except subprocess.TimeoutExpired:
             process.kill()
         output.close()
+
+
+@pytest.fixture(scope="module")
+def server(tmp_path_factory: pytest.TempPathFactory, smtp: SmtpSink) -> Iterator[Server]:
+    directory = tmp_path_factory.mktemp("synapse")
+    port = free_port()
+    with run_synapse(directory, port, [write_config(directory, port, smtp.port)]) as srv:
+        yield srv
 
 
 def dev_login(server: Server, localpart: str) -> str:

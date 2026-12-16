@@ -5,7 +5,7 @@
 
 ## 做到哪一步
 
-第一阶段的第六批：“登录架构”的端到端检查、验证报告和威胁模型。之前的几批：登录的骨架 #10，邮箱验证码 #27，服务账号的限速豁免 #49，后台的登录、邀请码和可调数值 #50，通话中继的临时凭据 #54，二次验证和注销账号 #64，都已合并。
+第一阶段的第七批：配置基线第一版。之前的几批：登录的骨架 #10，邮箱验证码 #27，服务账号的限速豁免 #49，后台的登录、邀请码和可调数值 #50，通话中继的临时凭据 #54，二次验证和注销账号 #64，“登录架构”的端到端检查、验证报告和威胁模型 #75，需求追踪表里 WP1 牵头的 32 行的证据 #78，都已合并。登录架构的端到端检查已经接进每晚的流水线（WP0 的 #80）。
 
 - 公共部分：C7 签名的做法（`common/signing.py`，对照 `contracts/testvectors/signing/` 全部通过）；按入口代理的头取客户端地址（`client_address_header`、`trusted_proxies`）；`server_info` 接口和各子包填自己那部分的入口；模块之间找对象的 `registry`。
 - `auth`：Argon2id 的人机验证；登录放行和 Synapse 登录检查，只有模块放行的令牌登录能得到设备；单设备接管（进展续期、完成、超时下线、后来的登录替换）；密钥身份的注册和登录；邀请码的校验和扣次数；按地址的注册限速。
@@ -19,18 +19,22 @@
 - 端到端检查 `tests/e2e/wp1/login_architecture.py`：对着开发环境的 hs1（PostgreSQL、Mailpit）走完密钥身份注册和登录、登录检查、Synapse 的其他登录途径、二次验证、邮箱注册和接管、两种注销，加上 `--database` 时再查数据库导出和日志里有没有地址和验证码，约 2 分钟。`usir-cli` 能登录之前它直接发 HTTP。
 - 验证报告 [01 登录架构](../verification/01-login-architecture.md)：G1 之前要拿到的部分结论为通过，主方案可行，不改用备选方案。顺带发现 `GET /login` 不列 `m.login.token`（应用不要按这个列表判断），列出了 `org.usir.reauth`（无害）。
 - 威胁模型 [wp1-login](../threat-models/wp1-login.md)：资产、信任边界、八类攻击者、23 条威胁各自的应对和测试、9 条接受的剩余风险和后续工作。
+- 配置基线第一版（`server/deploy/dev/synapse/baseline.yaml`）：WP2 在开发环境的基线模式下发现，Synapse 的 `rc_message` 把邀请、加入和状态事件也算作消息，按默认的每秒 0.2 条、突发 10 条，审核人连续批准 10 人进入 30 个频道的社群（310 个邀请）从第 11 个邀请起就被拒，新成员自己加入 31 个房间也一样。基线把 `rc_message` 放宽到每秒 2 条、突发 400 条，只留给成员事件和状态事件；需求里“发消息的频率上限”改由模块计数（`common/messages.py`）：在 `check_event_allowed` 里按账号计数本服务器账号发出的、不是状态事件的每一个事件，消息、加密事件、贴纸、表情回应、删除和叫对方上线都算，换个事件类型绕不过去；服务账号不计。超了答 429 `M_LIMIT_EXCEEDED` 带 `retry_after_ms`，和 Synapse 自己的限速一样，SDK 会等到时间再发，事件没有建立，同一个事务号可以重发。数值是可调数值 `common.messages_per_minute`（默认 12，0 表示模块不计数）和 `common.message_burst`（默认 10），也就是原来的默认值。这改了技术方案“限速基线”表里的一行：`rc_message` 原来是“保持默认，需求里‘发消息的频率上限’由它承担”。基线另外写明 `allow_guest_access`、`login_via_existing_session` 关闭（原本就是默认，登录架构依赖它们），`enable_3pid_changes` 关闭（模块不把邮箱和手机号交给 Synapse），并注明永远不设 `registration_shared_secret`。
+- 测量：真实 Synapse 上加载基线的集成测试 `tests/integration/test_baseline.py`（SQLite，单台）310 个邀请和 310 次加入没有一次 429，各约 12 秒；开发环境的 `tests/e2e/wp1/batch_approvals.py`（PostgreSQL，`USIR_DEV_LIMITS=baseline`，10 个新成员一半在 hs2）在最新主干上跑了两遍，620 个请求全部 200：本机的邀请和加入中位数约 80 毫秒，发往 hs2 的邀请中位数 145 毫秒、95% 在 1.15 秒以内，hs2 成员的加入中位数 90 毫秒、95% 在 0.8 秒以内；10 人连批的邀请共约 73 秒，加入共约 41 秒，即批准一个人 2 到 6 秒。
 - 服务账号的限速豁免（WP2 在两台服务器的测试里发现）：原来用模块回调 `get_ratelimit_override_for_user` 返回每秒 0 次、突发 0 次，Synapse 1.167 把它当成“一次都不许”，服务账号一个邀请都发不出；而且这个回调只有邀请的三个限速器会问，发消息、踢人和封禁的 `rc_message` 不问。现在改为每次启动经管理接口写 Synapse 自己的按账号覆盖（`override_ratelimit`，每秒 0 条即完全不限速），所有限速器都先查它。本机监听还没起来时重试约两分钟，仍然不行就启动失败，提示检查 `admin_api_base_url`。证据：`tests/common/test_service.py`，真实 Synapse 上服务账号连发 12 个邀请（超过邀请和消息限速的突发 10 次）的 `tests/integration/test_synapse.py::test_the_service_account_is_exempt_from_rate_limits`，去掉豁免时同一测试得到 429。
 
 ## 下一步
 
-1. 请 WP0 把端到端检查接进每晚的流水线（要先装 `server/synapse-modules/requirements-dev.txt`）。
-2. 配置基线第一版，按 30 个频道、连续批准 10 人实测限速。
-3. 一键安装脚本，资源压测脚本。
-4. 威胁模型的后续工作：服务账号换令牌的运营者命令；G1 安全评审讨论访问令牌要不要过期；安装脚本只允许加密的发信。
-5. 中继的流量上限在第三阶段。
+1. 请 WP2 在开发环境的基线模式下用真实的社群流程复测连续批准（审核人的 App 发邀请、对账器拉人进频道），WP10 的用量检查接入发消息时一起定按账号分级的做法（要把 `USIR_USAGE_LIMIT_EXCEEDED` 标成 `via: callback`）。
+2. 给 WP10 在管理接口的客户端加 `list_rooms` 和 `room_members`（屏蔽服务器后的清扫要用）。
+3. 一键安装脚本，资源压测脚本和初步数值（验证 14）。
+4. 短信适配器、防刷和到达率统计脚本（验证 13）；大陆连接的测量脚本和报告模板（验证 03）。
+5. 威胁模型的后续工作：服务账号换令牌的运营者命令；G1 安全评审讨论访问令牌要不要过期；安装脚本只允许加密的发信。
+6. 中继的流量上限在第三阶段。
 
 ## 已经达到的验收标准
 
+- 配置基线下，审核人连续批准 10 名新成员进入有 30 个频道的社群，不触发限速；服务账号的批量操作不受限速。证据：真实 Synapse 上加载基线的 `tests/integration/test_baseline.py::test_ten_approvals_into_thirty_channels_are_not_rate_limited`（310 个邀请和 310 次加入全部 200），开发环境两台服务器上的 `tests/e2e/wp1/batch_approvals.py`（一半新成员在 hs2，全部 200）；服务账号连发超过限速的邀请和消息：`tests/integration/test_synapse.py::test_the_service_account_is_exempt_from_rate_limits`、`test_baseline.py::test_the_service_account_is_not_counted`。发消息的频率上限由模块执行：`tests/common/test_messages.py`，真实 Synapse 上的 `test_baseline.py::test_messages_are_limited_by_the_module`。
 - “登录架构”验证（G1 之前的部分）：邮箱验证码和密钥身份、令牌登录、登录的放行、二次验证和单设备接管在开发环境跑通；Synapse 1.167.0 的其他登录途径逐条被拒。证据：[验证报告 01](../verification/01-login-architecture.md)，`tests/e2e/wp1/login_architecture.py`。
 - 没有经过模块放行的登录全部被拒绝：别的设备 ID、不带设备 ID、重复使用、别处签发的令牌、密码登录、服务账号、二次验证的凭证都得不到设备。证据：`tests/auth/test_logins.py`、`tests/auth/test_reauth.py::test_a_credential_never_logs_in`；真实 Synapse 上的 `tests/integration/test_synapse.py::test_logins_the_module_did_not_grant_are_refused`、`test_second_verification_and_deactivation`。
 - 二次验证（“登录架构”验证的一项）：凭证绑定用途、账号和 Matrix 会话，只能用一次，过期作废；邮箱和密钥两种方式。证据：`tests/auth/test_reauth.py`，真实 Synapse 上移除设备的 `test_second_verification_and_deactivation` 和邮件的 `test_second_verification_codes_by_email`。
@@ -46,6 +50,8 @@
 
 ## 没有解决的问题
 
+- 发往另一台服务器的邀请比本机慢（中位数 145 毫秒对 80 毫秒，95% 在 1.15 秒以内），可能是对方 `rc_federation` 的排队。10 人连批共 73 秒，不影响验收，暂不调 `rc_federation`，等真实社群流程的复测和公网测试环境的数据。
+- 删除也计入发消息的频率（不计的话改造过的客户端可以用删除事件刷屏），所以管理员连续删除超过 10 条消息时每 5 秒才能删一条。治理后台的批量处理走服务账号，不受影响。以后如果需要，可以给删除别人的消息另设一档。
 - 人机验证的默认难度按估算定（服务器上每次尝试约 4 毫秒，中端手机估计 15 到 30 毫秒），要等 WP3 在真机上测了再调。
 - 注销前的检查和停用之间有很短的空档：检查通过后、Synapse 停用前，同一账号的另一台设备如果正好新建社群，这个社群就没有群主了。要同一个人用两台设备同时操作，写进威胁模型，不另加锁。
 - 官网的注销入口用邮箱时也要答人机验证题（与登录相同，否则二次验证会成为不用答题就能发邮件的口子），WP10 的网页要能算 Argon2id。
