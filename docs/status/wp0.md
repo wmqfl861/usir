@@ -11,7 +11,7 @@ WP0 分三段：骨架（本线程）、0A 接口约定和服务器底座（本�
 
 - 开发容器实测：Docker 能运行，能从 Docker Hub 拉镜像（会遇到限流），容器网络能模拟锥形和对称型 NAT。结论和做法写在 [README.md](../../README.md)，复现命令是 `tools/dev/probe.sh`。
 - 仓库的基础文件：README、AGPL-3.0 的 LICENSE、CONTRIBUTING、CLA 占位、OWNERS.yaml、PR 模板，`wp0` 到 `wp10`、`contracts`、`cross-wp`、`security-review` 标签。
-- CI 外壳：`ci.yml` 的 plan、policy、各流水线和唯一的必过检查 `summary`；PR 标题和文件归属的检查、SPDX 检查；contracts、server、tools 三条流水线有内容，core、app、web、mobile-build 是空壳，e2e-nightly 先跑冒烟测试。`main` 的分支保护要由项目方在 GitHub 的设置里开启，见“正在等什么”。
+- CI 外壳：`ci.yml` 的 plan、policy、各流水线和唯一的必过检查 `summary`；PR 标题和文件归属的检查、SPDX 检查；contracts、server、tools 三条流水线有内容，core、app、web、mobile-build 是空壳，e2e-nightly 跑冒烟测试和 `tests/e2e/` 下各工作包的套件（WP1 的登录架构，以及配置基线限速下的批量批准）。`main` 的分支保护要由项目方在 GitHub 的设置里开启，见“正在等什么”。
 - 常量文件 `contracts/constants.yaml`，生成到 Rust、Python、Dart 和 TypeScript，CI 检查一致并编译四种生成结果。
 - 最小的开发服务器：`tools/dev/env.sh up` 拉起一台 Synapse 1.167.0（`hs1.usir.test`）加 PostgreSQL 18 和开发登录模块 `usir_synapse_dev`，`tools/dev/env.sh smoke` 走通开发登录、令牌登录、加密房间的邀请和加入、房间消息和设备间消息。
 - 进度页模板和 `docs/` 各目录的说明，架构决定记录 0001。
@@ -97,7 +97,7 @@ G0 的六条要等 0A 和 0B 都完成。骨架这一段的交付物都有测试
 - 接口约定：`tools/ci/contracts.py validate` 和 `tools/ci/check_contracts_tools.sh`，CI 的 contracts 流水线；测试在 `tools/tests/test_contracts.py`。
 - 测试向量：`tools/testvectors/generate.py --check`，`tools/tests/test_testvectors.py` 用 PyNaCl 和 OpenSSL 两种实现核对每个签名用例。
 - 服务器底座：`server/synapse-modules/tests/` 的 331 个单元测试和 8 个集成测试（#3 的 CI 记录），开发环境的冒烟测试检查路由、启动和服务账号。
-- 开发环境：`tools/dev/smoke.py` 检查两台服务器的登录、配置基线（不能公开房间、不能搜人、上传上限 100 MB、邀请带标记事件）、私聊模板的房间、推送不带未读数、经入口代理的联邦、入口代理不转发管理接口也不泄露客户端地址、两台 coturn 的凭据、模块签发的中继凭据和两个中继之间的数据、四种替身、邮箱验证码登录、后台的登录链接、经两台服务器的模块访问目录服务。CI 的 server 流水线在宽松和基线两种限速下各跑一遍。
+- 开发环境：`tools/dev/smoke.py` 检查两台服务器的登录、配置基线（不能公开房间、不能搜人、上传上限 100 MB、邀请带标记事件）、私聊模板的房间、推送不带未读数、经入口代理的联邦、入口代理不转发管理接口也不泄露客户端地址、两台 coturn 的凭据、模块签发的中继凭据和两个中继之间的数据、四种替身、邮箱验证码登录、后台的登录链接、经两台服务器的模块访问目录服务。CI 的 server 流水线在宽松和基线两种限速下各跑一遍；发消息的频率改由模块计数（#84）以后，宽松模式经 `common.yaml` 里只在这种模式下保留的一行关掉模块的计数。
 
 ## 没有解决的问题
 
