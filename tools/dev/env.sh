@@ -231,6 +231,7 @@ dev environment is up (rate limits: ${USIR_DEV_LIMITS:-loose})
   ingress CA     $LOCAL_DIR/ca.crt
 development login: POST http://127.0.0.1:8008/_usir/client/v1/auth/dev/login
 email login: codes arrive in the Mailpit inbox; POST http://127.0.0.1:8090/_fake/pow solves the challenge
+phone login: codes arrive at the SMS stand-in, GET http://127.0.0.1:8090/_fake/sms?to=<number>
 back end:    tools/dev/env.sh admin hs1 link --name <you> prints a one-time login link
 EOF
     ;;
