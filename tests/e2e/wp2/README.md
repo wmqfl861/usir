@@ -33,10 +33,23 @@ docker compose -f server/deploy/dev/compose.yaml restart hs1 hs2
 ```sh
 python3 scale.py ops --out ops.jsonl            # 30 个频道上的各项操作，本服务器和另一台服务器的成员各一遍
 python3 scale.py approve --out approve.jsonl    # 有 30 个频道的加密社群里连续批准 10 人
-python3 scale.py newchannel --members 5000 --out big.jsonl   # 5000 人的社群新建频道
+python3 scale.py newchannel --members 5000 --remote 50 --out big.jsonl   # 5000 人的社群新建频道，其中 50 人在 hs2
+python3 scale.py latency --room <房间> --owner <群主> --member <成员>      # 大房间和小房间里发消息的耗时
 ```
 
-每项测量输出一行 JSON，同时追加到 `--out`。App 的那部分（另一台服务器的成员自己加入频道、审核人发频道邀请）由普通的 Matrix 请求代替，遇到 429 按 `retry_after_ms` 等待后重试，等待的次数和总时长记在结果里。结果和结论见 [验证报告 04](../../../docs/verification/04-community-consistency.md)。
+搭建 5000 人的社群要一个小时左右。`newchannel` 停在半路时，用 `--space <空间 ID> --stamp <上次的编号>` 接着跑：已经加入的成员不再登录（每次登录都多一个设备，另一台服务器会来补取设备列表），只补还没加入的；再加 `--key new2` 可以在同一个社群里再新建一个频道。
+
+每项测量输出一行 JSON，同时追加到 `--out`。App 的那部分（另一台服务器的成员自己加入频道、审核人发频道邀请）由普通的 Matrix 请求代替，遇到 429 按 `retry_after_ms` 等待后重试，等待的次数和总时长记在结果里。结果和结论见 [验证报告 04](../../../docs/verification/04-community-consistency.md)，报告用到的原始数据在 `results/<日期>/`：
+
+| 文件 | 内容 |
+| --- | --- |
+| `ops-loose.jsonl`、`ops-baseline.jsonl` | `scale.py ops`，宽松限速和配置基线 |
+| `approve-baseline.jsonl`、`approve-baseline-before-pr84.jsonl` | `scale.py approve`，WP1 调整 `rc_message`（PR 84）之后和之前 |
+| `e2e-baseline.txt` | 配置基线下跑本目录的测试，含杀进程测试的测量行 |
+| `newchannel-5000-default-cache.jsonl`、`newchannel-5000-cache-100k.jsonl` | 5000 人的社群新建频道，默认事件缓存和 `event_cache_size: 100K`。后者接着前面停下的运行跑过三次，每次以一行 `environment` 开头 |
+| `latency-5000.jsonl` | 发消息的耗时：注册和不注册两个回调，两种事件缓存 |
+| `setup-join-rate.jsonl` | 搭建 5000 人的社群时空间成员数的变化 |
+| `pyspy-joins-2600-members.txt` | 搭建到约 2600 人时 hs1 主线程的采样 |
 
 ## 代码检查
 

@@ -36,7 +36,7 @@
 
 - 第 1 条（单台服务器）：空间和三个默认频道的权限等级、加入规则、标记事件和保留期事件。证据：`tests/community/test_reconciler.py::test_creating_a_community_sets_up_the_space_and_three_channels`；真实 Synapse 上的 `tests/community/test_synapse_community.py::test_a_new_community_has_its_space_and_three_channels`。
 
-- 第 2 条：30 个频道上的移出、拉黑、禁言、任命管理员、全员禁言和更改加入方式，宽松限速和配置基线下都在 2.3 秒内全部一致；执行到一半用 SIGKILL 杀掉进程，重启后 1.3 秒补齐。证据：[验证报告 04](../verification/04-community-consistency.md)、`tests/e2e/wp2/test_restart.py`、`test_reconciler.py::test_a_pass_stopped_half_way_is_completed_after_a_restart`、`test_reconciler.py::test_after_a_restart_unfinished_communities_come_first`。
+- 第 2 条：30 个频道上的移出、拉黑、禁言、任命管理员、全员禁言和更改加入方式，宽松限速和配置基线下都在 2.5 秒内全部一致；执行到一半用 SIGKILL 杀掉进程，重启后 1.4 秒补齐。证据：[验证报告 04](../verification/04-community-consistency.md)、`tests/e2e/wp2/test_restart.py`、`test_reconciler.py::test_a_pass_stopped_half_way_is_completed_after_a_restart`、`test_reconciler.py::test_after_a_restart_unfinished_communities_come_first`。
 - 第 3 条：越权和格式不对的写入被拒绝；另一台服务器关掉检查后写入的对群主和管理员的禁言、格式不对的禁言，对账器不执行、写明原因并改回；群主不能直接改频道的权限和名称。证据：`tests/community/test_layer1.py`、`tests/e2e/wp2/test_federation.py::test_invalid_writes_of_a_server_without_checks_are_ignored_and_undone`、`test_synapse_community.py::test_layer_one_refuses_with_the_contract_codes`。
 - 第 4 条：禁言在全部频道生效、到期恢复，对象在另一台服务器上时一样；对群主和管理员的禁言无效，另一台服务器的管理员写入的也一样；全员禁言时群主和管理员仍可发言。证据：`test_reconciler.py` 里的四个禁言测试、`tests/e2e/wp2/test_federation.py` 的禁言测试。
 - 第 12 条：新建频道后本服务器的成员直接加入，其他服务器的成员收到邀请。5000 人的社群新建频道，本服务器的 4949 人 13 分钟内全部进入，另一台服务器的 50 人随后 11.4 秒内收到邀请。证据：`test_reconciler.py::test_a_new_channel_takes_in_everyone_at_once`、`tests/e2e/wp2/test_federation.py::test_a_new_channel_invites_the_members_of_the_other_server`、验证报告 04 的“5000 人的社群新建频道”。
@@ -53,13 +53,12 @@
 - 另一台服务器的成员在大社群里每加入一个频道都要经社群的服务器远程加入，4500 人时每次 10 到 24 秒；大量设备变化引起的补取请求会被 `rc_federation` 限速，连带加入失败。见验证报告 04 的发现 9 和 10。
 - Synapse 1.167.0 只要有模块注册了 `on_new_event`，每条新事件都会在 `synapse.logging.context` 里打出几条“Re-starting finished log context”警告。用一个什么都不做的 `on_new_event` 模块就能复现，是上游的问题，不影响功能，但日志量大（批量加人时每分钟 4000 多行）。社群包的 `on_new_event` 不等待任何操作，不再额外增加。可以在部署的日志配置里把这个日志器调到 ERROR。
 - 对账器的成员操作用到 Synapse 的内部对象（成员处理器），升级 Synapse 时要由 `test_synapse_community.py::test_the_reconcilers_joins_and_invites_are_not_rate_limited` 把关。
-- 配置基线下，审核人的频道邀请和成员接受邀请受 `rc_message` 限制，连续批准 10 人要 25 分钟。WP1 已决定调整配置基线，调整后重测。
 - 另一台服务器的成员刚加入空间就加入频道时可能被受限规则拒绝，App 要稍等重试，见 issue #76（WP6）。
 - 每个账号加入的社群数、每个社群的成员数这两项上限还没有接入，随第三阶段的用量上限一起做。
 
 ## 正在等什么
 
-WP1 调整配置基线的 `rc_message`，不阻塞本包。
+无。WP1 的 `rc_message` 调整（PR 84）已合并，连续批准 10 人复测 72 秒发完邀请、没有 429。
 
 ## 需要的真实凭据
 
