@@ -1,0 +1,11 @@
+{
+  "@@locale": "en",
+  "meTab": "Me",
+  "meTitle": "Me",
+  "meSessionLoading": "Reading the account state",
+  "meSignedOut": "Not signed in",
+  "meSignedIn": "Signed in as {userId}",
+  "meTakeoverPending": "Taking over, waiting for the old device",
+  "meReadOnly": "Read-only: this device can no longer send",
+  "meCoreVersion": "Core library {version}"
+}

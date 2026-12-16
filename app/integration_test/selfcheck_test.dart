@@ -15,6 +15,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/generated/api/selfcheck.dart';
 import 'package:usir_app/core_api/library.dart';
+import 'package:usir_app/main.dart' show openCore;
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
@@ -42,10 +43,13 @@ void main() {
     expect(Directory('${dir.path}/usir-selfcheck').existsSync(), isFalse);
   });
 
-  test('the entry object opens on the data directory', () async {
-    final dir = await getApplicationSupportDirectory();
-    final app = await UsirApp.open(config: AppConfig(dataDir: dir.path));
-    expect(app.dataDir(), dir.path);
-    expect(app.coreVersion(), isNotEmpty);
+  test('the app opens the core library the way it starts', () async {
+    final core = await openCore();
+    expect(core.coreVersion(), isNotEmpty);
+    expect(
+      await core.sessionState().first,
+      const SessionState(phase: SessionPhase.signedOut),
+    );
+    core.dispose();
   });
 }

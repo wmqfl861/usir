@@ -4,11 +4,14 @@
 # of the required summary check; the latest run on main is the evidence for
 # G0, and a failure on main opens an issue for the integration on-call.
 #
-#   android  the self-check (app/integration_test/) on an x86_64 emulator
-#            with KVM, then release packages for arm64-v8a and x86_64
-#   ios      the self-check on an Apple silicon simulator of the selected
-#            Xcode's iOS version (tools/ci/ios_simulator.py), the simulator
-#            package, then an unsigned release build for devices
+#   android  on an x86_64 emulator with KVM the self-check of the core
+#            library and the smoke test of the app on the mock core
+#            (app/integration_test/), then release packages for arm64-v8a
+#            and x86_64
+#   ios      the self-check and the smoke test on an Apple silicon simulator
+#            of the selected Xcode's iOS version (tools/ci/ios_simulator.py),
+#            the simulator package, then an unsigned release build for
+#            devices and the license check of its pods
 #   report   opens the issue
 #
 # Both build the core library from source through cargokit
@@ -38,6 +41,7 @@ on:
       - tools/ci/ios_simulator.py
       - tools/ci/device-test.sh
       - tools/ci/device-test-log.sh
+      - tools/ci/app_licenses.py
   workflow_dispatch:
     inputs:
       platform:
@@ -103,9 +107,13 @@ jobs:
           ../tools/ci/device-test.sh emulator-5554 integration_test/selfcheck_test.dart "$RUNNER_TEMP/selfcheck.log"
           echo "- self-check on the emulator, build included: $(( $(date +%s) - start )) s" >> "$GITHUB_STEP_SUMMARY"
           grep -o 'USIR_SELFCHECK .*' "$RUNNER_TEMP/selfcheck.log" | sed 's/^/- /' >> "$GITHUB_STEP_SUMMARY"
+      - name: smoke test on the emulator
+        timeout-minutes: 45
+        working-directory: app
+        run: ../tools/ci/device-test.sh emulator-5554 integration_test/smoke_test.dart "$RUNNER_TEMP/smoke.log"
       - name: test logs
         if: always()
-        run: tools/ci/device-test-log.sh "${{ job.status }}" "$RUNNER_TEMP/selfcheck.log"
+        run: tools/ci/device-test-log.sh "${{ job.status }}" "$RUNNER_TEMP/selfcheck.log" "$RUNNER_TEMP/smoke.log"
       - name: emulator log
         if: failure() || cancelled()
         run: tail -n 200 "$RUNNER_TEMP/emulator.log" || true
@@ -115,6 +123,7 @@ jobs:
           name: android-logs
           path: |
             ${{ runner.temp }}/selfcheck.log
+            ${{ runner.temp }}/smoke.log
             ${{ runner.temp }}/emulator.log
           if-no-files-found: ignore
           retention-days: 7
@@ -205,9 +214,15 @@ jobs:
           ../tools/ci/device-test.sh "$SIMULATOR" integration_test/selfcheck_test.dart "$RUNNER_TEMP/selfcheck.log"
           echo "- self-check on the simulator, build included: $(( $(date +%s) - start )) s" >> "$GITHUB_STEP_SUMMARY"
           grep -o 'USIR_SELFCHECK .*' "$RUNNER_TEMP/selfcheck.log" | sed 's/^/- /' >> "$GITHUB_STEP_SUMMARY"
+      - name: smoke test on the simulator
+        timeout-minutes: 45
+        working-directory: app
+        run: |
+          unset OPENSSL_DIR OPENSSL_LIB_DIR OPENSSL_INCLUDE_DIR
+          ../tools/ci/device-test.sh "$SIMULATOR" integration_test/smoke_test.dart "$RUNNER_TEMP/smoke.log"
       - name: test logs
         if: always()
-        run: tools/ci/device-test-log.sh "${{ job.status }}" "$RUNNER_TEMP/selfcheck.log"
+        run: tools/ci/device-test-log.sh "${{ job.status }}" "$RUNNER_TEMP/selfcheck.log" "$RUNNER_TEMP/smoke.log"
       - name: simulator log
         if: (failure() || cancelled()) && env.SIMULATOR != ''
         run: |
@@ -227,6 +242,7 @@ jobs:
           name: ios-logs
           path: |
             ${{ runner.temp }}/selfcheck.log
+            ${{ runner.temp }}/smoke.log
             ${{ runner.temp }}/simulator.log
           if-no-files-found: ignore
           retention-days: 7
@@ -243,6 +259,20 @@ jobs:
           start=$(date +%s)
           flutter build ios --release --no-codesign
           echo "- unsigned device build: $(( $(date +%s) - start )) s" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: licenses of the pods
+        # The build wrote app/ios/Podfile.lock; it is kept as an artifact.
+        run: |
+          pip install -r tools/requirements.txt
+          python3 tools/ci/app_licenses.py pods app/ios/Podfile.lock
+      - uses: actions/upload-artifact@v6
+        with:
+          name: ios-podfile-lock
+          path: app/ios/Podfile.lock
+          if-no-files-found: ignore
+          retention-days: 14
       - uses: actions/upload-artifact@v6
         with:
           name: ios-simulator-package

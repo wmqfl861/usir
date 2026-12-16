@@ -1,0 +1,15 @@
+{
+  "@@locale": "zh",
+  "communitiesTab": "社群",
+  "@communitiesTab": {
+    "description": "Label of the Communities tab in the bottom navigation bar."
+  },
+  "communitiesTitle": "社群",
+  "@communitiesTitle": {
+    "description": "Title of the Communities page."
+  },
+  "communitiesEmpty": "还没有加入社群",
+  "@communitiesEmpty": {
+    "description": "Shown on the Communities page while the account belongs to no community."
+  }
+}

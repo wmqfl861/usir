@@ -26,7 +26,7 @@ usir-core.workspace = true
 usir-store.workspace = true
 usir-matrix.workspace = true
 usir-p2p.workspace = true
-tokio = { workspace = true, features = ["rt-multi-thread", "time", "net"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "sync", "time", "net"] }
 flutter_rust_bridge.workspace = true
 
 # Android has no system OpenSSL for SQLCipher: build OpenSSL 3 from source and
@@ -35,6 +35,7 @@ flutter_rust_bridge.workspace = true
 rusqlite = { workspace = true, features = ["bundled-sqlcipher-vendored-openssl"] }
 
 [dev-dependencies]
+futures.workspace = true
 tempfile.workspace = true
 
 [lints]

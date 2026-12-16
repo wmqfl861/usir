@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Test tags of the app.
+tags:
+  host-core:
+    # Against the core library built for this machine; build it first with
+    # `cargo build -p usir-ffi` in core/. `flutter test --exclude-tags
+    # host-core` runs everything else, against the mock core.
