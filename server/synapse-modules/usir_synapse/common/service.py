@@ -1,0 +1,283 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""The service account and the client of the local Synapse admin API.
+
+The service account (``@usir-service:<server>`` unless configured otherwise) is a
+server admin created by the module. It creates the community rooms, is exempt from
+Synapse's rate limits, and is the identity under which the module calls the Synapse
+admin API: purge history, delete and quarantine media, log devices out, suspend and
+deactivate accounts, delete rooms, ask whether another server is reachable. The admin
+API is only reachable on the local listener; the ingress proxy never forwards it.
+
+The service account's single device ``USIRSERVICE`` never uploads encryption keys.
+Its access token is kept in ``usir_common_service_account`` so that restarts do not
+pile up tokens. When Synapse rejects it (expired, or the device was logged out), a new
+token on the same device replaces it; the rejected one is already invalid, and revoking
+it through ``ModuleApi.invalidate_access_token`` would delete the whole device, the new
+token included. The token is a credential: it is never logged.
+
+``auth`` (WP1) must let the service account through its registration and login checks:
+``ensure`` registers it through the module API, with no address and no auth provider.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any, Protocol
+from urllib.parse import quote
+
+from synapse.module_api import ModuleApi, RatelimitOverride
+
+logger = logging.getLogger(__name__)
+
+DEFAULT_LOCALPART = "usir-service"
+DEVICE_ID = "USIRSERVICE"
+ADMIN_PREFIX = "/_synapse/admin"
+
+
+class ServiceAccountError(Exception):
+    pass
+
+
+class ServiceAccount:
+    def __init__(self, api: ModuleApi, localpart: str, clock_ms: Callable[[], int]) -> None:
+        self._api = api
+        self._localpart = localpart
+        self._clock_ms = clock_ms
+        self.user_id = api.get_qualified_user_id(localpart)
+        self._token: str | None = None
+
+    def is_service(self, user_id: str) -> bool:
+        return user_id == self.user_id
+
+    def register_callbacks(self) -> None:
+        """Exempt the service account from every Synapse rate limit."""
+        self._api.register_ratelimit_callbacks(
+            get_ratelimit_override_for_user=self._ratelimit_override
+        )
+
+    async def _ratelimit_override(
+        self, user_id: str, limiter_name: str
+    ) -> RatelimitOverride | None:
+        if self.is_service(user_id):
+            return RatelimitOverride(per_second=0.0, burst_count=0)
+        return None
+
+    async def ensure(self) -> None:
+        """Create the account as a server admin, or check that the existing one is admin."""
+        if await self._api.check_user_exists(self.user_id) is None:
+            await self._api.register_user(self._localpart, displayname="U社", admin=True)
+            logger.info("created the service account %s", self.user_id)
+        elif not await self._api.is_user_admin(self.user_id):
+            raise ServiceAccountError(
+                f"{self.user_id} exists but is not a server admin; choose another "
+                "service_localpart or make that account an admin yourself"
+            )
+
+    async def access_token(self) -> str:
+        if self._token is None:
+            stored = await self._api.run_db_interaction(
+                "usir_service_token_load", _load_token_txn, self.user_id
+            )
+            self._token = stored or await self._new_token()
+        return self._token
+
+    async def renew(self, rejected: str) -> str:
+        """Called when Synapse rejected ``rejected``: issue a new token on the same device.
+
+        Calls that were rejected at the same moment may each issue one; the last one is
+        kept, the others stay valid on the same device until it is logged out.
+        """
+        if self._token is not None and self._token != rejected:
+            return self._token  # another caller renewed it already
+        self._token = await self._new_token()
+        return self._token
+
+    async def _new_token(self) -> str:
+        _, token, _, _ = await self._api.register_device(
+            self.user_id, DEVICE_ID, initial_display_name="U社 module"
+        )
+        await self._api.run_db_interaction(
+            "usir_service_token_store",
+            _store_token_txn,
+            self.user_id,
+            DEVICE_ID,
+            token,
+            self._clock_ms(),
+        )
+        logger.info("issued a new access token for the service account")
+        return token
+
+
+def _load_token_txn(txn: Any, user_id: str) -> str | None:
+    txn.execute(
+        "SELECT access_token FROM usir_common_service_account WHERE user_id = ?", (user_id,)
+    )
+    row = txn.fetchone()
+    return str(row[0]) if row else None
+
+
+def _store_token_txn(txn: Any, user_id: str, device_id: str, token: str, now: int) -> None:
+    txn.execute(
+        "INSERT INTO usir_common_service_account"
+        " (user_id, device_id, access_token, created_ts) VALUES (?, ?, ?, ?)"
+        " ON CONFLICT (user_id) DO UPDATE SET device_id = excluded.device_id,"
+        " access_token = excluded.access_token, created_ts = excluded.created_ts",
+        (user_id, device_id, token, now),
+    )
+
+
+# ---------------------------------------------------------------------------
+# Admin API client
+
+
+@dataclass(frozen=True)
+class HttpResponse:
+    code: int
+    body: bytes
+
+
+class HttpSender(Protocol):
+    async def send(
+        self, method: str, url: str, headers: dict[str, str], body: bytes | None
+    ) -> HttpResponse: ...
+
+
+class SynapseHttpSender:
+    """``HttpSender`` on top of Synapse's own HTTP client (``ModuleApi.http_client``)."""
+
+    def __init__(self, api: ModuleApi) -> None:
+        self._client = api.http_client
+
+    async def send(
+        self, method: str, url: str, headers: dict[str, str], body: bytes | None
+    ) -> HttpResponse:
+        from synapse.module_api import make_deferred_yieldable
+        from twisted.web.client import readBody
+        from twisted.web.http_headers import Headers
+
+        response = await self._client.request(
+            method,
+            url,
+            data=body,
+            headers=Headers({k.encode(): [v.encode()] for k, v in headers.items()}),
+        )
+        data = await make_deferred_yieldable(readBody(response))
+        return HttpResponse(response.code, data)
+
+
+class AdminApiError(Exception):
+    def __init__(self, code: int, errcode: str | None, path: str) -> None:
+        super().__init__(f"Synapse admin API {path} answered {code} {errcode or ''}".strip())
+        self.code = code
+        self.errcode = errcode
+
+
+@dataclass(frozen=True)
+class Destination:
+    """What Synapse knows about federation with another server."""
+
+    server_name: str
+    #: Synapse is currently backing off after failures to reach it.
+    failing: bool
+    retry_last_ts: int | None
+    retry_interval_ms: int | None
+
+
+def _seg(value: str) -> str:
+    return quote(value, safe="")
+
+
+class SynapseAdminClient:
+    def __init__(self, service: ServiceAccount, base_url: str, sender: HttpSender) -> None:
+        self._service = service
+        self._base_url = base_url.rstrip("/")
+        self._sender = sender
+
+    async def _call(self, method: str, path: str, body: dict[str, Any] | None = None) -> Any:
+        data = None if body is None else json.dumps(body).encode()
+        url = self._base_url + ADMIN_PREFIX + path
+        token = await self._service.access_token()
+        response = await self._send(method, url, token, data)
+        if response.code == 401:
+            token = await self._service.renew(token)
+            response = await self._send(method, url, token, data)
+        try:
+            parsed = json.loads(response.body) if response.body else {}
+        except ValueError:
+            parsed = {}
+        if response.code >= 400:
+            errcode = parsed.get("errcode") if isinstance(parsed, dict) else None
+            raise AdminApiError(response.code, errcode, path.split("?", 1)[0])
+        return parsed
+
+    async def _send(self, method: str, url: str, token: str, data: bytes | None) -> HttpResponse:
+        headers = {"Authorization": f"Bearer {token}"}
+        if data is not None:
+            headers["Content-Type"] = "application/json"
+        return await self._sender.send(method, url, headers, data)
+
+    async def purge_history(
+        self, room_id: str, before_ts: int, *, delete_local_events: bool = True
+    ) -> str:
+        """Start purging the room's events before ``before_ts``; returns the purge ID."""
+        body = {"delete_local_events": delete_local_events, "purge_up_to_ts": before_ts}
+        result = await self._call("POST", f"/v1/purge_history/{_seg(room_id)}", body)
+        return str(result["purge_id"])
+
+    async def purge_status(self, purge_id: str) -> str:
+        """``active``, ``complete`` or ``failed``."""
+        result = await self._call("GET", f"/v1/purge_history_status/{_seg(purge_id)}")
+        return str(result["status"])
+
+    async def delete_media(self, server_name: str, media_id: str) -> None:
+        await self._call("DELETE", f"/v1/media/{_seg(server_name)}/{_seg(media_id)}")
+
+    async def quarantine_media(self, server_name: str, media_id: str) -> None:
+        await self._call("POST", f"/v1/media/quarantine/{_seg(server_name)}/{_seg(media_id)}", {})
+
+    async def list_devices(self, user_id: str) -> list[str]:
+        result = await self._call("GET", f"/v2/users/{_seg(user_id)}/devices")
+        return [str(d["device_id"]) for d in result.get("devices", [])]
+
+    async def logout_devices(self, user_id: str, device_ids: list[str] | None = None) -> None:
+        """Delete the given devices, or every device of the account, logging them out."""
+        if device_ids is None:
+            device_ids = await self.list_devices(user_id)
+        if device_ids:
+            body = {"devices": device_ids}
+            await self._call("POST", f"/v2/users/{_seg(user_id)}/delete_devices", body)
+
+    async def set_suspended(self, user_id: str, suspended: bool) -> None:
+        await self._call("PUT", f"/v1/suspend/{_seg(user_id)}", {"suspend": suspended})
+
+    async def deactivate(self, user_id: str, *, erase: bool = False) -> None:
+        await self._call("POST", f"/v1/deactivate/{_seg(user_id)}", {"erase": erase})
+
+    async def delete_room(self, room_id: str, *, block: bool = False, purge: bool = True) -> str:
+        """Start deleting the room (members are kicked first); returns the delete ID."""
+        body = {"block": block, "purge": purge}
+        result = await self._call("DELETE", f"/v2/rooms/{_seg(room_id)}", body)
+        return str(result["delete_id"])
+
+    async def delete_status(self, delete_id: str) -> str:
+        """``scheduled``, ``active``, ``complete`` or ``failed``."""
+        result = await self._call("GET", f"/v2/rooms/delete_status/{_seg(delete_id)}")
+        return str(result["status"])
+
+    async def destination(self, server_name: str) -> Destination | None:
+        """Federation state of another server; None when this server never talked to it."""
+        try:
+            result = await self._call("GET", f"/v1/federation/destinations/{_seg(server_name)}")
+        except AdminApiError as e:
+            if e.code == 404:
+                return None
+            raise
+        return Destination(
+            server_name=server_name,
+            failing=bool(result.get("failure_ts")),
+            retry_last_ts=result.get("retry_last_ts") or None,
+            retry_interval_ms=result.get("retry_interval") or None,
+        )

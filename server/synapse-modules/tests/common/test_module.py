@@ -1,0 +1,207 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""The module entry: configuration, start-up, and the sub-package shells."""
+
+from __future__ import annotations
+
+import importlib
+from typing import Any
+
+import pytest
+from synapse.module_api.errors import SynapseError
+
+import usir_synapse
+from usir_synapse import UsirModule
+from usir_synapse.common import constants
+from usir_synapse.common.context import (
+    DEFAULT_ADMIN_API_BASE_URL,
+    FEATURE_SUBPACKAGES,
+    ModuleContext,
+    UsirConfig,
+    parse_config,
+)
+from usir_synapse.common.router import Access, Call, Group
+from usir_synapse.common.testing import FakeAdminApi, FakeModuleApi, FakeRequest, resolve
+
+SERVICE = "@usir-service:hs1.usir.test"
+OWNERS = {
+    "auth": "wp1",
+    "relay": "wp1",
+    "dm": "wp1",
+    "community": "wp2",
+    "retention": "wp2",
+    "media": "wp2",
+    "governance": "wp10",
+    "directory": "wp10",
+}
+
+
+def load(api: FakeModuleApi, raw: dict[str, Any] | None = None) -> UsirModule:
+    return UsirModule(UsirModule.parse_config(raw), api, http=FakeAdminApi(api))  # type: ignore[arg-type]
+
+
+# -- configuration ---------------------------------------------------------------
+
+
+def test_default_config() -> None:
+    config = parse_config(None)
+    assert config == parse_config({})
+    assert config.service_localpart == UsirConfig().service_localpart == "usir-service"
+    assert config.subpackages == FEATURE_SUBPACKAGES
+    assert config.admin_api_base_url == DEFAULT_ADMIN_API_BASE_URL
+    assert config.sections == {sub: {} for sub in FEATURE_SUBPACKAGES}
+
+
+def test_config_values() -> None:
+    config = parse_config(
+        {
+            "service_localpart": "svc",
+            "admin_api_base_url": "http://127.0.0.1:9000",
+            "subpackages": ["dm", "auth"],
+            "tunables": {"auth.captcha": "high"},
+            "admin_origins": ["https://Admin.usir.test:443/"],
+            "dm": {"option": 1},
+        }
+    )
+    assert config.service_localpart == "svc"
+    assert config.subpackages == ("auth", "dm")  # always in package order
+    assert config.tunables == {"auth.captcha": "high"}
+    assert config.admin_origins == ("https://admin.usir.test",)
+    assert config.sections["dm"] == {"option": 1}
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        {"unknown": 1},
+        {"service_localpart": ""},
+        {"service_localpart": "Service"},
+        {"service_localpart": "a:b"},
+        {"service_localpart": 3},
+        {"admin_api_base_url": "127.0.0.1:8008"},
+        {"subpackages": "auth"},
+        {"subpackages": ["common"]},
+        {"subpackages": [["auth"]]},
+        {"tunables": []},
+        {"admin_origins": "https://a.example"},
+        {"admin_origins": ["https://a.example/admin"]},
+        {"admin_origins": ["null"]},
+        {"admin_origins": [1]},
+        {"auth": []},
+    ],
+)
+def test_bad_config(raw: dict[str, Any]) -> None:
+    with pytest.raises(ValueError):
+        parse_config(raw)
+
+
+# -- start-up ------------------------------------------------------------------------
+
+
+def test_start_up_on_the_main_process() -> None:
+    api = FakeModuleApi()
+    module = load(api)
+    assert resolve(module.started) is True
+    ctx = module.ctx
+    assert ctx.gate.is_open and ctx.is_main_process
+    assert {"usir_common_tunables", "usir_common_service_account"} <= api.db.tables()
+    assert api.users[SERVICE].admin
+    # The admin API token is issued at the first admin call, not at start-up.
+    assert api.db.query("SELECT user_id FROM usir_common_service_account") == []
+    assert len(api.ratelimit_override_callbacks) == 1
+    assert sorted(api.resources) == sorted(
+        [constants.HTTP_CLIENT_V1, constants.HTTP_ADMIN_V1, constants.HTTP_PUBLIC_V1]
+    )
+    assert api.background_processes == ["usir_start"]
+
+
+def test_workers_skip_migrations_and_the_service_account() -> None:
+    main = FakeModuleApi()
+    assert resolve(load(main).started)
+    worker = FakeModuleApi(worker_name="client1", run_background_tasks=False)
+    worker.db = main.db  # the same database
+    worker.users = main.users
+    interactions = len(main.db.interactions)
+    module = load(worker)
+    assert resolve(module.started) is True
+    assert "usir_migrate" not in main.db.interactions[interactions:]
+    assert not module.ctx.is_main_process
+
+
+def test_failed_start_up_answers_503(caplog: pytest.LogCaptureFixture) -> None:
+    api = FakeModuleApi()
+    api.login("usir-service")  # exists, but not as an admin
+    module = load(api)
+    assert resolve(module.started) is False
+    assert module.ctx.gate.is_open
+    assert "usir_synapse failed to start" in caplog.text
+
+    async def handler(call: Call) -> tuple[int, dict[str, Any]]:
+        return 200, {}
+
+    module.ctx.router.add(Group.PUBLIC, "GET", "/info", handler, access=Access.NONE, owner="wp10")
+    request = FakeRequest("GET", f"{constants.HTTP_PUBLIC_V1}/info")
+    with pytest.raises(SynapseError) as raised:
+        resolve(module.ctx.router.dispatch(Group.PUBLIC, request))  # type: ignore[arg-type]
+    assert (raised.value.code, raised.value.errcode) == (503, "USIR_SERVICE_UNAVAILABLE")
+
+
+def test_loading_twice_is_refused() -> None:
+    api = FakeModuleApi()
+    load(api)
+    with pytest.raises(RuntimeError, match="configured twice"):
+        load(api)
+
+
+def test_subpackages_get_setup_and_start(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[tuple[str, Any]] = []
+    dm = importlib.import_module("usir_synapse.dm")
+    auth = importlib.import_module("usir_synapse.auth")
+
+    def setup(ctx: ModuleContext, config: dict[str, Any]) -> None:
+        calls.append(("setup", dict(config)))
+        ctx.tunables.define("dm.request_limit", 5, doc="requests per day", minimum=0)
+
+    async def start(ctx: ModuleContext) -> None:
+        calls.append(("start", ctx.tunables.get("dm.request_limit")))
+
+    monkeypatch.setattr(dm, "setup", setup)
+    monkeypatch.setattr(dm, "start", start, raising=False)
+    monkeypatch.setattr(auth, "setup", lambda ctx, config: calls.append(("auth", config)))
+    api = FakeModuleApi()
+    module = load(api, {"subpackages": ["dm"], "dm": {"x": 1}, "tunables": {"dm.request_limit": 9}})
+    assert resolve(module.started) is True
+    assert calls == [("setup", {"x": 1}), ("start", 9)]  # auth is not enabled
+
+
+def test_a_failing_subpackage_start_fails_the_start(monkeypatch: pytest.MonkeyPatch) -> None:
+    media = importlib.import_module("usir_synapse.media")
+
+    async def start(ctx: ModuleContext) -> None:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(media, "start", start, raising=False)
+    module = load(FakeModuleApi(), {"subpackages": ["media"]})
+    assert resolve(module.started) is False
+
+
+def test_unknown_tunables_in_the_config_fail_the_start() -> None:
+    module = load(FakeModuleApi(), {"tunables": {"auth.nothing": 1}})
+    assert resolve(module.started) is False
+
+
+# -- the shells ----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("name", FEATURE_SUBPACKAGES)
+def test_subpackage_shells(name: str) -> None:
+    sub = importlib.import_module(f"usir_synapse.{name}")
+    assert OWNERS[name] == sub.OWNER
+    assert sub.__doc__ and f"({OWNERS[name].upper()})" in sub.__doc__
+    sub.setup(None, {})  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="no options"):
+        sub.setup(None, {"option": 1})  # type: ignore[arg-type]
+
+
+def test_package_exports_the_module() -> None:
+    assert usir_synapse.__all__ == ["UsirModule"]
+    assert set(OWNERS) == set(FEATURE_SUBPACKAGES)

@@ -1,0 +1,70 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Hook points through which sub-packages tell each other about events.
+
+Sub-packages never import each other; they register handlers on these hooks during
+set-up and fire them when the event happens.
+
+- ``before_deactivate(user_id)``: every handler runs before an account is deactivated
+  (``auth``); a handler refuses by raising ``UsirError``, e.g. WP2 while the account
+  still owns communities (``USIR_AUTH_OWNS_COMMUNITIES``).
+- ``close_community(space_id)``: WP10 closes a community; WP2's reconciler marks it
+  dissolved, has the directory delist it, stops rebuilding it, removes the members and
+  deletes the rooms. Errors reach the caller.
+- ``community_dissolved(space_id)``: a community was dissolved by its owner or closed.
+- ``listing_changed(space_id)``: the listing data of a community changed.
+- ``account_suspended(user_id)``: an account was suspended (``governance``).
+
+``Hook`` handlers run one after another and the first error stops the call;
+``Notification`` handlers all run and their errors are logged, not raised.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Awaitable, Callable
+from typing import Any
+
+logger = logging.getLogger(__name__)
+
+Handler = Callable[..., Awaitable[None]]
+
+
+class _Point:
+    def __init__(self, name: str) -> None:
+        self.name = name
+        self._handlers: list[tuple[str, Handler]] = []
+
+    def register(self, owner: str, handler: Handler) -> None:
+        self._handlers.append((owner, handler))
+
+    @property
+    def owners(self) -> list[str]:
+        return [owner for owner, _ in self._handlers]
+
+
+class Hook(_Point):
+    """Every handler must succeed; the first error is raised to the caller."""
+
+    async def __call__(self, *args: Any) -> None:
+        for _owner, handler in self._handlers:
+            await handler(*args)
+
+
+class Notification(_Point):
+    """Tell every handler; a failing handler does not stop the others."""
+
+    async def __call__(self, *args: Any) -> None:
+        for owner, handler in self._handlers:
+            try:
+                await handler(*args)
+            except Exception:
+                logger.exception("%s handler of %s failed", owner, self.name)
+
+
+class Hooks:
+    def __init__(self) -> None:
+        self.before_deactivate = Hook("before_deactivate")
+        self.close_community = Hook("close_community")
+        self.community_dissolved = Notification("community_dissolved")
+        self.listing_changed = Notification("listing_changed")
+        self.account_suspended = Notification("account_suspended")
