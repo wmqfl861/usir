@@ -159,6 +159,15 @@ paths:
     owner: wp0
     consumers: [wp1, wp2, wp3]
     note: 经 Synapse 回调返回的错误应答，约定在 contracts/errors/README.md
+  # The generator (tools/testvectors/generate.py), the reference implementation
+  # of the first batch and its independent checks stay with wp0. A work package
+  # that defines more formats keeps its reference implementation and case lists
+  # in tools/testvectors/<wpN>/ (generate.py picks up its generators.py) and its
+  # independent checks in tools/tests/test_testvectors_<wpN>.py.
+  - pattern: tools/testvectors/wp4/
+    owner: wp4
+  - pattern: tools/tests/test_testvectors_wp4.py
+    owner: wp4
 
   # The README files of contracts/ explain the conventions and stay with wp0.
   - pattern: contracts/*/README.md

@@ -8,6 +8,11 @@ The cases are listed here; the expected outputs come from usir_ref.py. A vector
 file must never be edited by hand: change the case list or the reference
 implementation and regenerate, and treat any change of an existing expected
 value as a breaking change of the format.
+
+Work packages that define more formats add their files from their own package
+next to this file, tools/testvectors/<wpN>/ (OWNERS.yaml gives it to them): its
+generators.py has a GENERATORS mapping like the one below, and this script
+picks it up. Their independent checks are tools/tests/test_testvectors_<wpN>.py.
 """
 
 from __future__ import annotations
@@ -15,9 +20,11 @@ from __future__ import annotations
 import argparse
 import difflib
 import hashlib
+import importlib
 import json
 import pathlib
 import sys
+from collections.abc import Callable
 from typing import Any
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
@@ -432,7 +439,7 @@ def errors_callback() -> dict[str, Any]:
     )
 
 
-GENERATORS = {
+GENERATORS: dict[str, Callable[[], dict[str, Any]]] = {
     "account-id/regular.json": account_id_regular,
     "account-id/key.json": account_id_key,
     "signing/canonical-json.json": signing_canonical,
@@ -440,6 +447,24 @@ GENERATORS = {
     "oidc-nonce/nonce.json": oidc_nonce,
     "errors/callback.json": errors_callback,
 }
+
+
+def work_package_generators(base: pathlib.Path) -> dict[str, Callable[[], dict[str, Any]]]:
+    """The GENERATORS of every tools/testvectors/<wpN>/generators.py, in name order."""
+    found: dict[str, Callable[[], dict[str, Any]]] = {}
+    for path in sorted(base.glob("wp*/generators.py")):
+        module = importlib.import_module(f"{path.parent.name}.generators")
+        for rel, make in module.GENERATORS.items():
+            if rel in found:
+                raise ValueError(f"{path}: {rel} is generated twice")
+            found[rel] = make
+    return found
+
+
+for _rel, _make in work_package_generators(pathlib.Path(__file__).resolve().parent).items():
+    if _rel in GENERATORS:
+        raise ValueError(f"{_rel} is generated twice")
+    GENERATORS[_rel] = _make
 
 
 def render(data: dict[str, Any]) -> str:

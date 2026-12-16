@@ -5,10 +5,15 @@ tools/testvectors/ produces the vectors with PyNaCl (libsodium) and canonicaljso
 These tests recompute what they can with the standard library and `cryptography`
 (OpenSSL), so a bug in the reference implementation does not go unnoticed just
 because the vectors agree with it.
+
+The files of work packages that define more formats are checked the same way in
+their own test_testvectors_<wpN>.py next to this file, which lists them in
+CHECKED_FILES.
 """
 
 import base64
 import hashlib
+import importlib
 import json
 from pathlib import Path
 
@@ -42,16 +47,29 @@ def _canonical(value: object) -> str:
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
 
 
-def test_every_vector_file_is_checked_here() -> None:
+FIRST_BATCH = {
+    "account-id/regular.json",
+    "account-id/key.json",
+    "oidc-nonce/nonce.json",
+    "signing/canonical-json.json",
+    "signing/ed25519.json",
+    "errors/callback.json",
+}
+
+
+def _checked_by_work_packages() -> dict[str, str]:
+    """Vector file -> the test_testvectors_<wpN>.py that checks it."""
+    checked: dict[str, str] = {}
+    for path in sorted(Path(__file__).parent.glob("test_testvectors_wp*.py")):
+        for rel in importlib.import_module(path.stem).CHECKED_FILES:
+            assert rel not in FIRST_BATCH and rel not in checked, f"{path.name}: {rel} is checked twice"
+            checked[rel] = path.name
+    return checked
+
+
+def test_every_vector_file_is_checked() -> None:
     files = {p.relative_to(VECTORS).as_posix() for p in VECTORS.rglob("*.json")}
-    assert files == {
-        "account-id/regular.json",
-        "account-id/key.json",
-        "oidc-nonce/nonce.json",
-        "signing/canonical-json.json",
-        "signing/ed25519.json",
-        "errors/callback.json",
-    }
+    assert files == FIRST_BATCH | set(_checked_by_work_packages())
 
 
 def test_regular_account_ids() -> None:
