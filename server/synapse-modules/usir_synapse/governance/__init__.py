@@ -14,8 +14,10 @@ never keeps users' IP addresses. So far:
 - ``sweep``: after a block, this server's users leave the rooms created on blocked
   servers and their private chats with users there.
 - ``megolm``: checking report evidence with the key the reporter hands over.
-- ``admin`` and ``actions``: the governance admin API (so far the block list) and the
+- ``admin`` and ``actions``: the governance admin API of the block list and the
   governance log of who changed what.
+- ``accounts``: suspending, restoring and deactivating this server's accounts through
+  the admin API; a ban is a suspension and, after the appeal period, a deactivation.
 - ``usage``: the usage check installed into ``ctx.usage``: suspended accounts refused,
   private chat requests and "叫对方上线" counted, the low tier of new key-identity
   accounts.
@@ -35,6 +37,8 @@ from synapse.api.errors import HttpResponseException
 
 from usir_synapse.common.router import Access, Group
 from usir_synapse.common.server_info import module_version
+from usir_synapse.governance.accounts import Accounts, AccountsAdmin, Sanctions
+from usir_synapse.governance.accounts import define_tunables as define_account_tunables
 from usir_synapse.governance.actions import ActionLog
 from usir_synapse.governance.admin import BlockedServersAdmin
 from usir_synapse.governance.guard import ServerGuard
@@ -101,6 +105,7 @@ class Governance:
             ),
         )
         define_usage_tunables(ctx.tunables)
+        define_account_tunables(ctx.tunables)
         self.usage = UsageLimits(ctx.api, ctx.tunables, ctx.state, ctx.clock_ms)
         self.blocked = BlockedServers(ctx.api)
         self._probe_queue: set[str] = set()
@@ -116,6 +121,18 @@ class Governance:
         )
         self.guard = ServerGuard(ctx.api, self.servers, ctx.tasks)
         self.log = ActionLog(ctx.api, ctx.clock_ms)
+        self.accounts = Accounts(
+            ctx.api,
+            ctx.admin,
+            ctx.hooks,
+            ctx.tunables,
+            self.usage.tier_of,
+            Sanctions(ctx.api),
+            self.log,
+            ctx.clock_ms,
+            ctx.service.user_id,
+        )
+        self.accounts_admin = AccountsAdmin(self.accounts)
         self.sweep = Sweep(
             ctx.admin,
             self._leave,
@@ -152,6 +169,7 @@ class Governance:
         )
         self.guard.register()
         self.blocked_admin.register(self.ctx.router)
+        self.accounts_admin.register(self.ctx.router)
         self.ctx.usage.install(self.usage, owner=OWNER)
 
     async def start(self) -> None:
