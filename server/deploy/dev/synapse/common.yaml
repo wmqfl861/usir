@@ -65,6 +65,9 @@ modules:
         # in compose.yaml. Once accounts exist it cannot change (the module would
         # answer 503 on /_usir); env.sh reset deletes it together with the data.
         identity_key_path: /data/usir/identity_key
+        # Signs the one-time login links of the back end: tools/dev/env.sh admin
+        # hs1 link --name <you>. Each server has its own, made by env.sh up.
+        admin_link_key_path: /data/usir/admin_link_key
         # Codes go to Mailpit: inbox http://127.0.0.1:8025.
         email:
           smtp_host: mail
