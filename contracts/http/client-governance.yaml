@@ -3,7 +3,7 @@
 openapi: 3.1.0
 info:
   title: U社 client API - reports and directory
-  version: 0.2.0
+  version: 0.3.0
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -105,21 +105,23 @@ paths:
         '503': {$ref: 'common.yaml#/components/responses/Unavailable'}
       x-usir-errors: [USIR_DIRECTORY_UNAVAILABLE]
   /_usir/client/v1/directory/search:
-    get:
+    post:
       operationId: searchDirectory
       summary: Search listed communities, forwarded to the directory
       description: >
-        The module forwards only these parameters, from its own address, and removes
-        communities on servers this server blocks or does not interoperate with (see
-        GET /_usir/public/v1/version), and communities it blocks. A page can therefore
-        hold fewer items than the directory's page size, even none: keep paging while
-        next_cursor is present. Matching is described in directory.yaml.
-      parameters:
-        - {name: q, in: query, required: false, schema: {type: string, maxLength: 100}}
-        - {name: category, in: query, required: false, schema: {type: string, pattern: '^[a-z][a-z0-9_]{0,31}$'}}
-        - {name: tag, in: query, required: false, schema: {type: string, maxLength: 32}}
-        - {name: lang, in: query, required: false, schema: {$ref: 'common.yaml#/components/schemas/Lang'}}
-        - $ref: 'common.yaml#/components/parameters/Cursor'
+        A POST, so that search text never appears in a URL, which Synapse logs together
+        with the account. The module forwards only the fields of SearchQuery, from its own
+        address and without the account, and removes communities on servers this server
+        blocks or does not interoperate with (see GET /_usir/public/v1/version), and
+        communities it blocks. A page can therefore hold fewer items than the directory's
+        page size, even none: keep paging while next_cursor is present. Matching is
+        described in directory.yaml. Each account may search a limited number of times
+        per minute (M_LIMIT_EXCEEDED).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: 'directory.yaml#/components/schemas/SearchQuery'}
       responses:
         '200':
           description: Community cards.
