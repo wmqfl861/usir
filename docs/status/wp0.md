@@ -36,6 +36,7 @@ WP0 分三段：骨架（本线程）、0A 接口约定和服务器底座（本�
 - 新的工作包开启时去掉它在 `OWNERS.yaml` 里的代管，把“代管的工作包”一节里指向它的 issue 交给它。
 - 主干的 CI 和每晚的端到端测试失败时分诊，偶发的失败建 issue 给负责的包。
 - 需求文档改了以后同步需求追踪表（`docs/trace/README.md` 的最后一节）；G1 和 G3 时用 `tools/ci/trace_table.py report --gate` 核对。
+- 第二阶段和 WP10 一起定（[ADR 0004](../adr/0004-server-blocking.md) 的“影响”）：入口代理按联邦请求 `X-Matrix` 头的 origin 拒绝被屏蔽的服务器，WP10 建议 Caddy 用 `forward_auth` 问模块一个只在内网监听的接口；开发环境再加一台不带 U社 模块的 Synapse，测互通的默认设置。
 
 0B（另一条线程）第一步：Rust 工作区和各模块的骨架，C2 的接口和四个基础假实现，最小的 Matrix 封装，核心库的流水线。第二步：C1 的入口对象、Dart 绑定和 Mock 机制，Flutter 空壳 App，三端编译，App 和安装包的流水线。
 
@@ -75,7 +76,13 @@ WP3 到 WP9 开启之前由 wp0 代管（`OWNERS.yaml` 的 `caretakers`）。指
 | WP7 | #16（#10）、#38（#27）、#59（#54）、#69（#64） |
 | WP8 | #24（#20）、#33（#28） |
 
-另有 RUSTSEC-2026-0502（SQLCipher 内置的 SQLite）：#6，WP3 和 0B。0B 在建核心库的骨架，WP3 的 #13 和 #22 已经转告 0B。
+另有几条不是约定变更的 issue，同样留给各包：
+
+- #6 RUSTSEC-2026-0502（SQLCipher 内置的 SQLite），WP3 和 0B。0B 在建核心库的骨架，WP3 的 #13 和 #22 已经转告 0B。
+- #74 Android 上连 HTTPS 服务器之前要初始化证书校验（0B 提的），WP3 和 WP9。
+- #76 频道加入被受限规则拒绝时稍等重试，批准和接受邀请按 429 退避（WP2 做验证 04 时发现的），WP6。
+
+0B 第二步建出 `app/lib/features/messages/` 和 `communities/` 时在 `OWNERS.yaml` 里登记给 wp8，WP8 开启之前同样由 wp0 代管。
 
 ## 已经达到的验收标准
 
