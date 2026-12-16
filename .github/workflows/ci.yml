@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+name: ci
+on:
+  workflow_dispatch:
+jobs:
+  placeholder:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "skeleton placeholder"
