@@ -5,7 +5,7 @@
 
 ## 做到哪一步
 
-第一阶段的第三批：后台的登录、邀请码和可调数值的管理接口，以及同样功能的命令行脚本。第一批（登录的骨架）在 #10、第二批（邮箱验证码）在 #27 合并，服务账号的限速豁免在 #49 修好。
+第一阶段的第四批：通话中继的临时凭据。之前的几批：登录的骨架 #10，邮箱验证码 #27，服务账号的限速豁免 #49，后台的登录、邀请码和可调数值 #50，都已合并。
 
 - 公共部分：C7 签名的做法（`common/signing.py`，对照 `contracts/testvectors/signing/` 全部通过）；按入口代理的头取客户端地址（`client_address_header`、`trusted_proxies`）；`server_info` 接口和各子包填自己那部分的入口；模块之间找对象的 `registry`。
 - `auth`：Argon2id 的人机验证；登录放行和 Synapse 登录检查，只有模块放行的令牌登录能得到设备；单设备接管（进展续期、完成、超时下线、后来的登录替换）；密钥身份的注册和登录；邀请码的校验和扣次数；按地址的注册限速。
@@ -13,15 +13,16 @@
 - 邮箱验证码：模块自己的 SMTP 客户端（地址不进日志），中英文同在一封邮件里；邮箱只存带密钥的哈希，验证码也只存哈希；身份密钥换了就拒绝服务；开始请求对有没有账号的地址回答一样，注册规则在核对验证码时才用；按客户端地址和按邮箱的发送限额。
 - 接口约定：`LoginResult` 加 `device_id`，写定人机验证的算法和例子，`server_info.registration` 加 `login_methods`，补全密钥登录和接管的规则，新错误码 `USIR_AUTH_LOGIN_NOT_ALLOWED`。
 - 后台：命令行 `usir-admin link --name <谁>` 离线签发一次性的登录链接（15 分钟、只能用一次、只对本服务器有效，令牌在 `#` 后面不进日志），后台网页拿它换 8 小时的会话 Cookie（HttpOnly、Secure、SameSite=Strict、只在 `/_usir/admin/` 下发送，库里只存散列）；邀请码的发放、列表、撤销；可调数值的读取和修改（立即生效，要么全改要么不改）。同一个命令行还能发邀请码、改可调数值、调用任何后台接口，网页后台没做好时用它代替。
+- 中继凭据：按 TURN REST 的约定签发，coturn 自己核对；用户名里是每个账号每天换一次的随机标签，不是账号 ID，对应关系只在模块里；没有配置中继时 `server_info.relay.available` 为假、凭据接口答 404；有效期和经中继的单个文件上限是可调数值。
 - 服务账号的限速豁免（WP2 在两台服务器的测试里发现）：原来用模块回调 `get_ratelimit_override_for_user` 返回每秒 0 次、突发 0 次，Synapse 1.167 把它当成“一次都不许”，服务账号一个邀请都发不出；而且这个回调只有邀请的三个限速器会问，发消息、踢人和封禁的 `rc_message` 不问。现在改为每次启动经管理接口写 Synapse 自己的按账号覆盖（`override_ratelimit`，每秒 0 条即完全不限速），所有限速器都先查它。本机监听还没起来时重试约两分钟，仍然不行就启动失败，提示检查 `admin_api_base_url`。证据：`tests/common/test_service.py`，真实 Synapse 上服务账号连发 12 个邀请（超过邀请和消息限速的突发 10 次）的 `tests/integration/test_synapse.py::test_the_service_account_is_exempt_from_rate_limits`，去掉豁免时同一测试得到 429。
 
 ## 下一步
 
 1. 开发环境接上 Mailpit 和身份密钥（WP0 的 #48）之后，`tests/e2e/wp1/` 对着开发环境跑邮箱注册；后台合并之后请 WP0 再加 `auth.admin_link_key_path`。
 2. 二次验证（`org.usir.reauth`）和注销。
-3. 中继凭据。
-4. 威胁模型、“登录架构”的验证报告。
-5. 配置基线和限速实测，一键安装脚本，资源压测脚本。
+3. 威胁模型、“登录架构”的验证报告。
+4. 配置基线和限速实测，一键安装脚本，资源压测脚本。
+5. 开发环境的模块配置加上 `relay` 一节（请 WP0），中继的流量上限在第三阶段。
 
 ## 已经达到的验收标准
 
@@ -32,6 +33,7 @@
 - 要求邀请码时，没有、错误、用完、撤销、过期的邀请码都被拒绝。证据：`tests/auth/test_keys.py::test_invite_codes`、`test_revoked_and_expired_invite_codes`，邮箱的 `tests/auth/test_email.py::test_an_invite_code_is_checked_at_the_start_and_used_at_registration`、`test_an_invite_code_used_up_meanwhile`。
 - 邮箱验证码的注册和登录（五种方式里的第一种）：新地址注册、老地址登录并开始接管、地址按规范形式比较、错的验证码倒数、过期和用过的作废。证据：`tests/auth/test_email.py`、`test_codes.py`，真实 Synapse 和 SMTP 上的 `tests/integration/test_synapse.py::test_email_codes_register_and_log_in`。
 - 后台用命令行签发的一次性链接登录：链接只能用一次，伪造、过期、别的服务器的链接换不到会话，没有会话或会话过期、退出后的请求都被拒绝，别的网站发起的写操作和换会话被拒绝；邀请码能发放、列出和撤销；可调数值改了立即生效，不合法的修改一项都不改；命令行的每个命令在真实 Synapse 上跑通。证据：`tests/auth/test_admin.py`、`tests/auth/test_admin_cli.py`，真实 Synapse 上的 `tests/integration/test_synapse.py::test_admin_session_and_its_checks`、`test_admin_api_invite_codes_and_config`、`test_admin_command_line`。
+- 服务器信息接口和中继凭据：`server_info` 的 `relay` 部分；凭据的口令能按 coturn 的算法核对，标签里没有账号 ID，每天更换，没有登录拿不到。证据：`tests/relay/test_relay.py`，真实 Synapse 上的 `tests/integration/test_synapse.py::test_relay_credentials`。经 coturn 实际中继的一项留给开发环境的冒烟测试和“中继”这项验证。
 - 自检里“没有明文邮箱”（部分）：数据库和 Synapse 日志里找不到测试用的邮箱地址和验证码。证据：`test_email_codes_register_and_log_in`、`tests/auth/test_identities.py::test_the_table_holds_no_address`、`test_email.py::test_logs_carry_no_address_or_code`。一键部署的自检脚本到时复用同样的检查。
 
 ## 没有解决的问题

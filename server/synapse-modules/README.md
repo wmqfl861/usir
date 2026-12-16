@@ -159,6 +159,28 @@ usir-admin -c /data/homeserver.yaml call GET /reports            # 任何后台�
 
 每个命令先用密钥给自己签一个链接（操作人默认是 `cli`，可用 `--name` 改），在本机监听（模块配置的 `admin_api_base_url`，或 `--url`）上换成会话，做完就退出登录，所以 Synapse 要在运行。`config set` 的值按 JSON 读（`true`、`8`、`0.5`、`"8"`），读不成 JSON 的当作字符串；几个值要么一起改好，要么都不改。`--json` 原样输出接口的应答。脚本不理会代理的环境变量，也不跟随重定向，会话不会离开本机。能读到后台链接密钥的人就能操作后台。
 
+## 通话中继（`usir_synapse/relay/`）
+
+`GET /_usir/client/v1/relay/credentials`（要登录）给出中继 coturn 的临时凭据，按 TURN REST 的约定：用户名是 `<到期的 Unix 秒数>:<标签>`，口令是 `base64(HMAC-SHA1(共享密钥, 用户名))`。coturn 以 `use-auth-secret` 和同一把 `static-auth-secret` 自己核对口令和到期时间，模块从不连 coturn，也碰不到经中继的数据。标签是随机的，每个账号每个 UTC 日一个，不是账号 ID，只有模块知道它属于谁（`usir_relay_labels`，保留 3 天），以后按账号统计流量时用。每个账号 20 次之后每 30 秒一次。`server_info.relay` 写着有没有中继和经中继的单个文件上限。
+
+```yaml
+relay:
+  turn_shared_secret_path: /data/usir/turn_secret   # 或 turn_shared_secret，和 coturn 的 static-auth-secret 相同，至少 16 个字符
+  uris:                                             # 1 到 10 个
+    - turn:turn.example.org:3478?transport=udp
+    - turn:turn.example.org:3478?transport=tcp
+    - turns:turn.example.org:443?transport=tcp
+```
+
+两项都不配就没有中继：`server_info.relay.available` 为假，凭据接口答 404 `USIR_RELAY_UNAVAILABLE`。coturn 不写日志（它的会话日志带客户端地址），并且禁止转发到内网、本机和保留地址段，开发环境的 `server/deploy/dev/coturn/turnserver.conf` 是样板。
+
+| 可调数值 | 默认 | 作用 |
+| --- | --- | --- |
+| `relay.credential_ttl_minutes` | 60 | 凭据的有效期 |
+| `relay.max_file_mib` | 200 | 经中继传送的单个文件的上限 |
+
+每天的流量上限在第三阶段做：模块读 coturn 按用户名的用量，超限的账号当天不再拿到新凭据。
+
 ## 数据表和升级脚本
 
 - 每个子包的脚本放在 `usir_synapse/<子包>/migrations/`，文件名是 `NNN_说明.sql`，从 001 起连续编号。合并之后的脚本不再修改，改动写成新脚本。

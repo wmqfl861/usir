@@ -230,7 +230,7 @@ def test_unknown_tunables_in_the_config_fail_the_start() -> None:
 
 
 #: Sub-packages that are filled in; the others are still empty shells.
-FILLED = ("auth",)
+FILLED = ("auth", "relay")
 
 
 @pytest.mark.parametrize("name", FEATURE_SUBPACKAGES)

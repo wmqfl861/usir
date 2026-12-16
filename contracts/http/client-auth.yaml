@@ -484,10 +484,19 @@ paths:
     get:
       operationId: getRelayCredentials
       summary: Temporary relay (TURN) credentials and addresses
+      description: >
+        Credentials of the TURN REST convention, which the relay (coturn with
+        use-auth-secret) checks on its own: username is "<expiry unix seconds>:<label>",
+        password is base64(HMAC-SHA1(shared secret, username)). The label is random, one
+        per account and UTC day; it is not the account ID and only the module knows
+        whose it is. Ask only the relay of the account's own server, and ask again
+        before ttl_ms has passed. A server without a relay answers 404
+        USIR_RELAY_UNAVAILABLE (server_info.relay.available is false). Per account, 20
+        requests at once and then one every 30 seconds (429 M_LIMIT_EXCEEDED).
       security: [{matrixAccessToken: []}]
       responses:
         '200':
-          description: Credentials valid for about one hour.
+          description: Credentials, valid for one hour by default (tunable relay.credential_ttl_minutes).
           content:
             application/json:
               schema:
@@ -495,16 +504,26 @@ paths:
                 required: [v, username, password, ttl_ms, uris, max_file_bytes]
                 properties:
                   v: {$ref: 'common.yaml#/components/schemas/V'}
-                  username: {type: string}
-                  password: {type: string}
-                  ttl_ms: {type: integer, minimum: 1}
+                  username:
+                    type: string
+                    pattern: '^[0-9]+:[A-Za-z0-9_-]{22}$'
+                  password: {type: string, description: Standard base64 of the 20-byte HMAC-SHA1.}
+                  ttl_ms: {type: integer, minimum: 1, description: Until the expiry in the username.}
                   uris:
                     type: array
+                    minItems: 1
+                    maxItems: 10
+                    description: For example turn:turn.example.org:3478?transport=udp and turns:turn.example.org:443?transport=tcp.
                     items: {type: string, pattern: '^turns?:'}
-                  max_file_bytes: {type: integer, minimum: 0, description: Largest single file this relay forwards.}
+                  max_file_bytes:
+                    type: integer
+                    minimum: 0
+                    description: Largest single file this relay forwards (tunable relay.max_file_mib, 200 MiB by default); the same as server_info.relay.max_file_bytes.
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+        '403': {$ref: 'common.yaml#/components/responses/Forbidden'}
         '404': {$ref: 'common.yaml#/components/responses/NotFound'}
         '429': {$ref: 'common.yaml#/components/responses/TooManyRequests'}
-      x-usir-errors: [USIR_RELAY_UNAVAILABLE, USIR_RELAY_QUOTA_EXCEEDED]
+      x-usir-errors: [USIR_RELAY_UNAVAILABLE, USIR_RELAY_QUOTA_EXCEEDED, USIR_USAGE_LIMIT_EXCEEDED]
 components:
   securitySchemes:
     matrixAccessToken: {$ref: 'common.yaml#/components/securitySchemes/matrixAccessToken'}
