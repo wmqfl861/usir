@@ -362,7 +362,13 @@ paths:
     post:
       operationId: quarantineMedia
       summary: Quarantine a file; this server no longer serves it
-      description: Works for this server's files and for its copies of other servers' files. Quarantining a quarantined file changes nothing.
+      description: >
+        Works for this server's files and for its copies of other servers' files; from
+        then on this server answers 404 for the file. Quarantining a quarantined file
+        changes nothing. A file this server does not hold, one never uploaded here or
+        another server's that nobody here fetched, answers 404, so another server's file
+        can only be quarantined once this server keeps a copy. Copies other servers keep
+        are not affected.
       parameters:
         - $ref: '#/components/parameters/MediaServerName'
         - $ref: '#/components/parameters/MediaId'
@@ -376,6 +382,9 @@ paths:
     delete:
       operationId: unquarantineMedia
       summary: Lift the quarantine of a file
+      description: >
+        This server serves the file again. Lifting the quarantine of a file that has none
+        changes nothing; a file this server does not hold answers 404.
       parameters:
         - $ref: '#/components/parameters/MediaServerName'
         - $ref: '#/components/parameters/MediaId'
@@ -389,9 +398,11 @@ paths:
       operationId: deleteMedia
       summary: Delete a file of this server; irreversible
       description: >
-        WP2's media package then releases the file's claim and gives the quota back.
-        Other servers' files cannot be deleted here (USIR_GOVERNANCE_NOT_LOCAL):
-        quarantine them instead.
+        WP2's media package then releases the file's claim and gives the quota back
+        (the media_deleted notification of the shared part). Other servers' files cannot
+        be deleted here (USIR_GOVERNANCE_NOT_LOCAL): quarantine them instead. Copies that
+        other servers keep are not affected; a file this server no longer holds answers
+        404.
       parameters:
         - $ref: '#/components/parameters/MediaServerName'
         - $ref: '#/components/parameters/MediaId'

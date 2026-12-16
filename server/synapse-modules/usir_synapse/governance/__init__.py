@@ -20,6 +20,8 @@ never keeps users' IP addresses. So far:
   the admin API; a ban is a suspension and, after the appeal period, a deactivation.
 - ``communities``: closing a community created on this server through the admin API,
   carried out by WP2's reconciler (``hooks.close_community``).
+- ``media``: quarantining files, this server's and its copies of other servers', and
+  deleting this server's, through the admin API (``hooks.media_deleted`` tells WP2).
 - ``console``: the pages of the governance backend (web/admin) at ``/admin/``, from the
   directory of the option ``admin_ui_dir``.
 - ``usage``: the usage check installed into ``ctx.usage``: suspended accounts refused,
@@ -48,6 +50,7 @@ from usir_synapse.governance.admin import BlockedServersAdmin
 from usir_synapse.governance.communities import CommunitiesAdmin
 from usir_synapse.governance.console import ConsoleResource, register_console
 from usir_synapse.governance.guard import ServerGuard
+from usir_synapse.governance.media import MediaAdmin
 from usir_synapse.governance.servers import (
     INTEROPERATE_WITH_ALL,
     VERSION_PATH,
@@ -148,6 +151,7 @@ class Governance:
         )
         self.accounts_admin = AccountsAdmin(self.accounts)
         self.communities_admin = CommunitiesAdmin(ctx.api, ctx.rooms, ctx.hooks, self.log)
+        self.media_admin = MediaAdmin(ctx.admin, ctx.hooks, self.log, ctx.api.server_name)
         self.sweep = Sweep(
             ctx.admin,
             self._leave,
@@ -186,6 +190,7 @@ class Governance:
         self.blocked_admin.register(self.ctx.router)
         self.accounts_admin.register(self.ctx.router)
         self.communities_admin.register(self.ctx.router)
+        self.media_admin.register(self.ctx.router)
         if self.admin_ui_dir is not None:
             self.console = register_console(self.ctx.api, self.admin_ui_dir)
         self.ctx.usage.install(self.usage, owner=OWNER)
