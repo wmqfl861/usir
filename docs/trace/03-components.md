@@ -10,7 +10,7 @@
 | R03-04 | 组成部分：手机 App；作用：所有人使用社群和私聊的统一入口，首版只有一个版本；由谁运营：项目方发布 | 首版 | wp9, wp7 |  |
 | R03-05 | 组成部分：官方服务器；作用：默认承载账号、社群和直连不成时的私聊，首版部署在中国大陆以外；由谁运营：项目方 | 首版 | wp1 |  |
 | R03-06 | 组成部分：自建服务器；作用：群主或个人自己部署，承载建在它上面的账号和这些账号建立的社群，与官方服务器互通；由谁运营：群主或个人 | 首版 | wp1 |  |
-| R03-07 | 组成部分：公开社群目录；作用：收录上架社群的名称、简介和兴趣标签，供 App 内搜索；由谁运营：项目方 | 首版 | wp10, wp6 | `server/directory/tests/directory_loop.rs::listing_loop`；`server/directory/tests/fetch_safety.rs`；计划：模块转发分类和搜索的测试（第一阶段，usir_synapse.directory），App 内搜索的界面测试由 WP6 写 |
+| R03-07 | 组成部分：公开社群目录；作用：收录上架社群的名称、简介和兴趣标签，供 App 内搜索；由谁运营：项目方 | 首版 | wp10, wp6 | `server/directory/tests/directory_loop.rs::listing_loop`；`server/directory/tests/fetch_safety.rs`；`server/synapse-modules/tests/directory/test_listing.py`（上架资料）、`test_submitter.py`（变更时通知目录）、`test_forwarder.py`（转发分类和搜索）；计划：App 内搜索的界面测试由 WP6 写 |
 | R03-08 | 组成部分：推送网关；作用：把“有新消息”的信号送到手机，不含消息内容；由谁运营：项目方 | 首版 | wp9, wp1 |  |
 | R03-09 | 组成部分：中继服务器；作用：实时转发私聊的加密数据，不保存消息。用户开启“隐藏 IP”时使用，直连打不通时也用它兜底；由谁运营：项目方运营官方中继，自建服务器的一键部署自带中继 | 首版 | wp1, wp5 |  |
 | R03-10 | 私聊双方同时在线时直连，直连的消息不在以上任何服务器上存放，只在建立连接时由双方账号所在的服务器“牵线”。 | 首版 | wp5 |  |

@@ -48,5 +48,5 @@
 | R07-42 | IP 地址无法对所连接的服务器加密，因为服务器要靠它把数据送回手机。能做到的是不让其他任何一方看到，并且服务器软件默认不保留用户的 IP 记录、不在管理界面显示。“不保留”指不写入长期保存的记录，范围包括服务器软件的用户 IP 记录、网页代理的访问日志、登录服务的会话记录和中继的日志。防滥用的限速只在内存里短时间使用 IP。服务器的所有者仍然可以在自己的机器上查到连接者的 IP，隐私说明要如实写明。 | 首版 | wp1, wp10 |  |
 | R07-43 | 中继只转发不保存，所以选了“绝不使用服务器”的用户仍然可以和开启“隐藏 IP”的用户私聊，App 标明这段私聊经过中继。 | 首版 | wp5, wp8 |  |
 | R07-44 | 中继要转发全部流量，大文件会占用中继的带宽。中继的运营者可以设置每个账号每天的流量上限和单个文件的大小上限，官方中继的数值待定。 | 首版 | wp1 |  |
-| R07-45 | 搜索目录时，App 经自己账号所在的服务器转发请求，目录服务看不到用户的 IP。 | 首版 | wp10, wp6 | `server/directory/tests/privacy.rs::no_accounts_or_addresses_in_database_or_log`（目录的库和日志里没有账号和地址）；计划：模块转发的测试断言发给目录的请求只带 q、category、tag、lang 和 cursor，没有账号、访问令牌和客户端地址（第一阶段，usir_synapse.directory） |
+| R07-45 | 搜索目录时，App 经自己账号所在的服务器转发请求，目录服务看不到用户的 IP。 | 首版 | wp10, wp6 | `server/directory/tests/privacy.rs::no_accounts_or_addresses_in_database_or_log`（目录的库和日志里没有账号和地址）；`server/synapse-modules/tests/directory/test_forwarder.py::test_search_forwards_only_the_search_fields`（发给目录的请求只带 q、category、tag、lang 和 cursor，没有账号、访问令牌和客户端地址）、`test_search_text_stays_out_of_the_url`（搜索词不进网址） |
 | R07-46 | 语音和视频通话放到第二版。一对一通话如果采用点对点的方案，可以复用首版的中继服务器。多人通话和社群语音频道需要另一类媒体服务器，新的 Matrix 客户端已经改用这类方案（[关于 Matrix 通话与 LiveKit 的说明](https://sspaeth.de/2026/04/matrix-voip-and-livekit/)）。 | 后续 | - |  |
