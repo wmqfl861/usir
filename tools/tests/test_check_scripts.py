@@ -41,8 +41,8 @@ def test_changes_reads_paths_and_lists_pipelines(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     paths = tmp_path / "paths.txt"
-    paths.write_text("server/directory/src/api.rs\n\ndocs/status/wp3.md\n", encoding="utf-8")
+    paths.write_text("app/lib/main.dart\n\ndocs/status/wp3.md\n", encoding="utf-8")
     assert changes.main(["--paths", str(paths), "--list"]) == 0
-    assert capsys.readouterr().out.split() == ["directory"]
+    assert capsys.readouterr().out.split() == ["app"]
     assert changes.main(["--all", "--list"]) == 0
     assert capsys.readouterr().out.split() == list(load_config().pipelines)

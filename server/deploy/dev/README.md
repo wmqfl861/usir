@@ -1,6 +1,6 @@
 # 本地开发环境
 
-两台互相联邦的 Synapse（`hs1.usir.test`、`hs2.usir.test`），各带 PostgreSQL、入口代理和 coturn，外加邮件、短信、第三方登录和推送的替身。用根目录的 `tools/dev/env.sh` 操作，不要直接调用 `docker compose up`：`env.sh` 会先生成 TURN 的共享密钥和两台服务器上 U社 模块的密钥，启动后再把入口代理的 CA 证书取出来。
+两台互相联邦的 Synapse（`hs1.usir.test`、`hs2.usir.test`），各带 PostgreSQL、入口代理和 coturn，外加社群目录服务，以及邮件、短信、第三方登录和推送的替身。用根目录的 `tools/dev/env.sh` 操作，不要直接调用 `docker compose up`：`env.sh` 会先生成 TURN 的共享密钥和两台服务器上 U社 模块的密钥、从源码构建目录服务的镜像，启动后再把入口代理的 CA 证书取出来。
 
 ```sh
 tools/dev/env.sh up      # 启动并等到全部健康
@@ -26,9 +26,11 @@ USIR_DEV_LIMITS=baseline tools/dev/env.sh up   # 用配置基线的限速，见�
 | `hs2`、`hs2-ingress`、`hs2-turn`、`hs2-db` | `8009`、`8444`、`3479` | 第二台服务器，和第一台一样 |
 | `mail` | SMTP `127.0.0.1:1025`，收件箱 `http://127.0.0.1:8025` | Mailpit 1.35.1 |
 | `fakes` | `http://127.0.0.1:8090` | 短信、第三方登录和推送的替身，外加解人机验证题的帮手，代码在 `fakes/fakes.py` |
+| `directory` | `http://127.0.0.1:8092` | 社群目录服务（C6，WP10），从 `server/directory/` 的源码构建，见下文 |
+| `directory-db` | 不发布 | 目录服务的 PostgreSQL 18，免密码连接 |
 | `ingress-echo` | `https://127.0.0.1:8445` | 只在 `env.sh smoke` 时启动：同一份入口代理配置，上游换成原样回显请求头的替身，用来检查代理转发给 Synapse 的内容 |
 
-容器之间的地址：Synapse 是 `hs1:8008`、`hs2:8008`，邮件是 `mail:1025`，替身是 `fakes:8090`。开发网络固定为 `10.231.0.0/24`，入口代理是 `10.231.0.10`（hs1）和 `10.231.0.20`（hs2），coturn 是 `10.231.0.11` 和 `10.231.0.21`，其他容器的地址在 `10.231.0.128/25` 里分配。
+容器之间的地址：Synapse 是 `hs1:8008`、`hs2:8008`，邮件是 `mail:1025`，替身是 `fakes:8090`，目录服务是 `directory:8090`。开发网络固定为 `10.231.0.0/24`，入口代理是 `10.231.0.10`（hs1）和 `10.231.0.20`（hs2），coturn 是 `10.231.0.11` 和 `10.231.0.21`，其他容器的地址在 `10.231.0.128/25` 里分配。
 
 ## Synapse 的配置
 
@@ -89,6 +91,16 @@ U社 模块的中继子包按 `common.yaml` 的 `relay` 一节签发临时凭据
 
 分配到的中继地址在开发网络里（`10.231.0.11`、`10.231.0.21` 的 49160 到 49199 端口）。本机的两个客户端都经中继时，数据能从一端的中继到另一端的中继，同一台或两台 coturn 都行，冒烟测试就这样收发一遍；中继到不了本机或开发网络以外的地址。开发网络里的容器连 coturn 用 `10.231.0.11:3478` 和 `10.231.0.21:3478`，模块给出的地址只适用于本机。中继端口一共 40 个，每个客户端每个地址占一个，测试里同时在线的客户端多时留意。
 
+## 目录服务
+
+`directory` 从 `server/directory/Dockerfile` 构建，构建上下文是仓库根目录（它要编进 `core/usir-types` 生成的错误码和常量）。`env.sh up` 每次都先构建一遍，源码没变时直接用缓存，几秒钟；第一次大约两分钟。配置是 `server/directory/config/dev-compose.toml`，归 WP10，只读挂到 `/etc/usir-directory/config.toml`：
+
+- 数据在 `directory-db`，库和用户都叫 `directory`。表由目录服务启动时自己建。
+- 拉取上架资料时直接连 `hs1:8008`、`hs2:8008`（`static_hosts`，并且允许内网地址，这两项只能在开发和测试里打开），不经入口代理，因为镜像只信任公共的 CA。
+- 以无特权用户运行，文件系统只读；镜像里没有 shell，健康检查是 `usir-directory --health`。
+
+两台服务器的 `UsirModule` 配置了 `directory.url: http://directory:8090`：`server_info.directory` 是 true，`/_usir/public/v1/version` 带 `listing`，App 的 `GET /_usir/client/v1/directory/categories` 和 `POST /_usir/client/v1/directory/search` 由模块转发给目录。冒烟测试检查这些；完整的上架、收录和搜索由 WP10 的端到端测试覆盖。
+
 ## 替身
 
 | 替身 | 用法 |
@@ -110,6 +122,6 @@ U社 模块的中继子包按 `common.yaml` 的 `relay` 一节签发临时凭据
 
 ## 数据和密钥
 
-仓库里没有任何密钥。PostgreSQL 在内部网络上免密码连接；Synapse 的签名密钥、Caddy 的 CA 存在数据卷里；TURN 密钥、两台服务器的身份密钥和后台链接密钥，以及取出来的 CA 证书在 `.local/`，git 忽略这个目录。Synapse 容器启动时把用得到的密钥复制到数据卷的 `/data/usir/`，只有 Synapse 的用户能读。`env.sh reset` 把它们全部删掉，下次启动重新生成。能读后台链接密钥的人就能以后台的身份操作，所以它和身份密钥一样只有所有者能读。
+仓库里没有任何密钥。三个 PostgreSQL 都在内部网络上免密码连接；Synapse 的签名密钥、Caddy 的 CA 存在数据卷里；TURN 密钥、两台服务器的身份密钥和后台链接密钥，以及取出来的 CA 证书在 `.local/`，git 忽略这个目录。Synapse 容器启动时把用得到的密钥复制到数据卷的 `/data/usir/`，只有 Synapse 的用户能读。`env.sh reset` 把它们全部删掉，下次启动重新生成。能读后台链接密钥的人就能以后台的身份操作，所以它和身份密钥一样只有所有者能读。
 
 镜像都按摘要固定在 `compose.yaml` 里。要升级某个镜像，查到新标签的摘要后把标签和摘要一起改掉。

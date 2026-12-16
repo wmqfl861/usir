@@ -87,3 +87,8 @@ modules:
         uris:
           - turn:127.0.0.1:@TURN_PORT@?transport=udp
           - turn:127.0.0.1:@TURN_PORT@?transport=tcp
+      # The community directory of the dev environment (the directory service in
+      # compose.yaml): this server serves listings and forwards the app's searches
+      # to it. Needs the governance sub-package, which serves /_usir/public/v1/version.
+      directory:
+        url: http://directory:8090

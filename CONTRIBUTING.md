@@ -69,7 +69,7 @@ U社首版由多条开发线程并行开发，每条线程负责一个工作包�
 | --- | --- | --- |
 | contracts | 改动 `contracts/`、生成的常量和错误码文件，或相关的脚本 | `tools/ci/contracts.py validate` 的全部检查；生成的常量和错误码与来源一致，四种语言的生成结果能编译；PR 改了约定就要在 `CHANGELOG` 里加一行 |
 | contracts-notify | 合并到主干且改动了 `contracts/` | 按 `OWNERS.yaml` 给每个使用方建一条 issue |
-| server | 改动 `server/`（目录服务除外）或 `tools/dev/` | Synapse 模块的 ruff 和 pytest；拉起开发环境跑冒烟测试 |
+| server | 改动 `server/` 或 `tools/dev/`（开发环境从源码构建目录服务，所以改动 `server/directory/` 也算） | Synapse 模块的 ruff 和 pytest；拉起开发环境跑冒烟测试 |
 | directory | 改动 `server/directory/`，或它编进去的常量和错误码、它读的签名测试向量 | 目录服务的 rustfmt、clippy 和连 PostgreSQL 的 cargo test；按 `server/directory/deny.toml` 跑 cargo-deny |
 | core | 改动 `core/` | 空壳，0B 第一步填内容 |
 | app | 改动 `app/` | 空壳，0B 第二步填内容 |
