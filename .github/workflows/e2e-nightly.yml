@@ -3,8 +3,9 @@
 # Nightly end-to-end run on main. A failure opens an issue for the integration
 # on-call to triage. It runs the dev environment smoke test, then the end-to-end
 # suites of the work packages in tests/e2e/, one step each, in the same
-# environment. The work packages add the rest: the Android emulator integration
-# tests and the 5000-member community simulation.
+# environment: first with the loose rate limits, then with those of the
+# configuration baseline. The work packages add the rest: the Android emulator
+# integration tests and the 5000-member community simulation.
 
 name: e2e-nightly
 
@@ -43,6 +44,19 @@ jobs:
         env:
           PYTHONPATH: server/synapse-modules
         run: python tests/e2e/wp1/login_architecture.py --database
+      # Suites that measure the configuration baseline come last: the same
+      # environment restarts the homeservers with the baseline's rate limits.
+      - name: restart the homeservers with the baseline rate limits
+        id: baseline
+        if: ${{ !cancelled() && steps.up.outcome == 'success' }}
+        env:
+          USIR_DEV_LIMITS: baseline
+        run: tools/dev/env.sh up
+      # WP1: a reviewer approves ten members in a row into 30 channels, five of
+      # them on hs2; about two minutes. It exits 2 without the baseline limits.
+      - name: batch approvals (WP1, baseline limits)
+        if: ${{ !cancelled() && steps.baseline.outcome == 'success' }}
+        run: python tests/e2e/wp1/batch_approvals.py
       - name: logs
         if: failure()
         run: docker compose -f server/deploy/dev/compose.yaml logs --no-color

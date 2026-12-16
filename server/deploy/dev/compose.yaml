@@ -45,7 +45,9 @@ x-synapse: &synapse
   # only Synapse can read them. common.yaml is loaded from a copy in which
   # @TURN_PORT@ is this server's USIR_TURN_PORT (the module's relay addresses).
   # Synapse generates the missing signing key itself. USIR_DEV_LIMITS picks the
-  # rate limits: loose (default) or baseline.
+  # rate limits: loose (default) or baseline. It picks Synapse's limits file,
+  # and the copy of common.yaml keeps only the lines tagged for this mode (the
+  # module's tunables, which a limits file cannot reach).
   entrypoint:
     - /bin/sh
     - -c
@@ -55,7 +57,9 @@ x-synapse: &synapse
       install -D -m 0400 /run/usir/identity_key /data/usir/identity_key &&
       install -D -m 0400 /run/usir/admin_link_key /data/usir/admin_link_key &&
       install -D -m 0400 /run/usir/turn_secret /data/usir/turn_secret &&
-      sed "s/@TURN_PORT@/$${USIR_TURN_PORT:?}/g" /config/common.yaml >/data/common.yaml &&
+      sed -e "s/@TURN_PORT@/$${USIR_TURN_PORT:?}/g"
+      -e "/# @limits=/{/# @limits=${USIR_DEV_LIMITS:-loose}@/!d}"
+      /config/common.yaml >/data/common.yaml &&
       chown -R 991:991 /data &&
       exec /start.py run
       --config-path /config/baseline.yaml
