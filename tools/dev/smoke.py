@@ -28,7 +28,10 @@ ingress checks need. Against the running environment it checks:
    of both providers (signature checked against the JWKS) and the web flow;
 9. email login on hs1, on PostgreSQL: a challenge solved by the fakes' helper,
    the code from Mailpit, a wrong code refused, then a new account that logs in
-   with ``m.login.token`` and the device ID the module chose.
+   with ``m.login.token`` and the device ID the module chose;
+10. the back end on hs1: a login link from its command line (``env.sh admin``),
+   refused from another origin, exchanged once for a session cookie with the
+   contract's attributes, the session's actor, and logging out.
 
 The actual end-to-end encryption is done by clients and tested there.
 
@@ -49,6 +52,7 @@ import secrets
 import smtplib
 import socket
 import ssl
+import subprocess
 import sys
 import time
 import urllib.error
@@ -68,6 +72,8 @@ AUTH = "/_usir/client/v1/auth"
 SERVER_INFO = "/_usir/client/v1/server_info"
 #: The sender in server/deploy/dev/synapse/common.yaml.
 CODE_SENDER = "codes@usir.test"
+ADMIN_SESSION = "/_usir/admin/v1/session"
+ADMIN_COOKIE = "usir_admin_session"
 HS1, HS2 = "http://127.0.0.1:8008", "http://127.0.0.1:8009"
 INGRESS = {"hs1.usir.test": 8443, "hs2.usir.test": 8444}
 ECHO_PORT, ECHO_NAME = 8445, "echo.usir.test"
@@ -699,6 +705,88 @@ def check_email_login(suffix: str) -> None:
     print("ok   hs1.usir.test: email code via Mailpit, wrong code refused, new account logged in")
 
 
+# ---- 10. The back end on hs1 --------------------------------------------------------
+
+
+def admin_request(
+    method: str, body: Any = None, cookie: str | None = None, origin: str | None = None
+) -> tuple[int, Any, list[str]]:
+    """A call to hs1's admin session endpoint: status, answer and Set-Cookie headers."""
+    data = None if body is None else json.dumps(body).encode()
+    req = urllib.request.Request(HS1 + ADMIN_SESSION, data=data, method=method)
+    if data is not None:
+        req.add_header("Content-Type", "application/json")
+    if cookie is not None:
+        req.add_header("Cookie", f"{ADMIN_COOKIE}={cookie}")
+    if origin is not None:
+        req.add_header("Origin", origin)
+    try:
+        with _OPENER.open(req, timeout=30) as resp:
+            status, raw, cookies = resp.status, resp.read(), resp.headers.get_all("Set-Cookie")
+    except urllib.error.HTTPError as err:
+        status, raw, cookies = err.code, err.read(), err.headers.get_all("Set-Cookie")
+    return status, json.loads(raw) if raw else {}, cookies or []
+
+
+def admin_link() -> str:
+    """A one-time login link from the back end's command line on hs1."""
+    env_sh = ROOT / "tools" / "dev" / "env.sh"
+    command = [str(env_sh), "admin", "hs1", "link", "--name", "smoke"]
+    done = subprocess.run(command, capture_output=True, text=True, timeout=120, check=False)
+    lines = [line for line in done.stdout.splitlines() if "#link=" in line]
+    check(
+        done.returncode == 0 and len(lines) == 1,
+        f"`tools/dev/env.sh admin hs1 link` failed ({done.returncode}): {done.stderr.strip()}",
+    )
+    return lines[0].strip()
+
+
+def check_admin_session() -> None:
+    link = admin_link()
+    base, _, token = link.partition("#link=")
+    check(base == f"{HS1}/admin/", f"the login link points at {base}, not {HS1}/admin/")
+    body = {"v": 1, "link_token": token}
+
+    status, refused, _ = admin_request("POST", body, origin="https://elsewhere.example")
+    check(
+        (status, refused.get("errcode")) == (403, "M_FORBIDDEN"),
+        f"a login from another origin was not refused: {status} {refused}",
+    )
+    status, answer, cookies = admin_request("POST", body)
+    check(status == 200, f"exchanging the login link: {status} {answer}")
+    session = [c for c in cookies if c.startswith(ADMIN_COOKIE + "=")]
+    check(len(session) == 1, f"expected one {ADMIN_COOKIE} cookie, got {len(session)}")
+    value, *attributes = (part.strip() for part in session[0].split(";"))
+    flags = {a.split("=", 1)[0].lower(): a.split("=", 1)[-1] for a in attributes}
+    expected = {"path": "/_usir/admin/", "max-age": "28800", "samesite": "strict"}
+    check(
+        all(flags.get(k, "").lower() == v for k, v in expected.items())
+        and {"secure", "httponly"} <= flags.keys(),
+        f"the session cookie lacks the contract's attributes: {sorted(flags)}",
+    )
+    cookie = value.split("=", 1)[1]
+
+    status, again, _ = admin_request("POST", body)
+    check(
+        (status, again.get("errcode")) == (401, "USIR_ADMIN_SESSION_INVALID"),
+        f"a used login link was accepted again: {status} {again}",
+    )
+    status, who, _ = admin_request("GET", cookie=cookie)
+    check(
+        status == 200 and who.get("actor") == "smoke",
+        f"the session is not the link's: {status} {who}",
+    )
+    status, _, cleared = admin_request("DELETE", cookie=cookie)
+    check(status == 200, f"logging out: {status}")
+    check(any("max-age=0" in c.lower() for c in cleared), "logging out did not clear the cookie")
+    status, gone, _ = admin_request("GET", cookie=cookie)
+    check(
+        (status, gone.get("errcode")) == (401, "USIR_ADMIN_SESSION_INVALID"),
+        f"the session still works after logging out: {status} {gone}",
+    )
+    print("ok   hs1.usir.test: back end login link, session cookie, other origins refused, logout")
+
+
 def run(local_dir: Path, wait_s: float) -> None:
     for base_url in (HS1, HS2):
         wait_until_healthy(base_url, wait_s)
@@ -719,6 +807,7 @@ def run(local_dir: Path, wait_s: float) -> None:
     check_sms()
     check_oidc(suffix)
     check_email_login(suffix)
+    check_admin_session()
 
 
 def main() -> int:
