@@ -56,6 +56,38 @@ pip install -r requirements-dev.txt              # 包含 Synapse 1.167.0
 ruff check . && ruff format --check . && python -m pytest
 ```
 
+## 核心库（Rust）
+
+`core/` 是一个 Rust 工作区，crate 的职责和归属写在各自 `lib.rs` 的文档注释里，接口在 `usir-types`，假实现和一致性测试在 `usir-testkit`。
+
+要装的工具：
+
+- Rust：装好 [rustup](https://rustup.rs) 即可。`core/rust-toolchain.toml` 固定了 1.97.0、rustfmt、clippy 和手机的编译目标，第一次在 `core/` 里运行 `cargo` 时 rustup 会自动下载并校验。
+- 系统软件包：C 编译器、`make`、`perl`、`pkg-config` 和 `libssl-dev`。SQLCipher 在 Linux 上链接系统的 libcrypto，aws-lc 和 SQLCipher 用 C 编译器编译，Android 上从源码编译 OpenSSL 要用 perl 和 make。Ubuntu 上是 `sudo apt-get install build-essential perl pkg-config libssl-dev`。
+- cargo-deny 0.22.3，检查依赖的许可证和安全公告：`cargo install cargo-deny --version 0.22.3 --locked`。
+
+本地检查，与 CI 的 core 流水线相同：
+
+```sh
+cd core
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --all-features -- -D warnings
+cargo test --workspace
+cargo deny check                   # 安全公告要从 GitHub 下载，开发容器里只能跑 bans licenses sources
+python3 ../tools/ci/core_deps.py   # 只有 usir-matrix 用 Matrix SDK、只有一份 SQLite、没有 ring 等规则
+```
+
+第一次编译要下载并编译约 500 个 crate。开发容器（4 核）里实测，从零开始的 `cargo test --workspace --no-run` 用了 2 分 20 秒，`core/target` 占 2.0 GB；clippy 另外再编一遍，总共留出 5 GB 磁盘比较稳妥。
+
+交叉编译到 Android 要有 Android NDK，`tools/ci/android-env.sh` 按 NDK 的位置设好编译器和链接器：
+
+```sh
+set -a; eval "$(tools/ci/android-env.sh aarch64-linux-android)"; set +a
+cargo build --manifest-path core/Cargo.toml -p usir-ffi --target aarch64-linux-android
+```
+
+iOS 只能在 macOS 上编译，CI 里由 mobile-build 流水线的 ios-core 任务完成，可以在 GitHub 上手动触发。验证原型不在工作区里，写法见 [core/spikes/README.md](core/spikes/README.md)。
+
 ## 开发容器的实测结论
 
 开发线程在云端的 Linux 容器里工作。下面是 2026-12-16 在开发容器里实测的结果，复现命令是 `tools/dev/probe.sh`（以 root 运行）。CI 在 GitHub 的 Linux 运行器上跑，那里 Docker 默认已经启动，也没有下面这些网络限制。

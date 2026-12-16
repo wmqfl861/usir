@@ -1,0 +1,91 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# cargo-deny for the core library, run by the deps job of the core pipeline:
+#   cargo deny --manifest-path core/Cargo.toml check
+#
+# Shared file (OWNERS.yaml): a work package that adds a dependency may add the
+# license exceptions it needs, each with its reason. Other changes are agreed
+# with WP3 first. The spikes under spikes/ are not checked.
+
+[graph]
+# Every platform the core library is built for.
+targets = [
+    "x86_64-unknown-linux-gnu",
+    "aarch64-linux-android",
+    "x86_64-linux-android",
+    "aarch64-apple-ios",
+    "aarch64-apple-ios-sim",
+]
+all-features = false
+
+[output]
+feature-depth = 1
+
+[advisories]
+# Security advisories from the RustSec database fail the check anywhere in the
+# graph. "Unmaintained" and "unsound" notices fail only for our direct
+# dependencies, the ones we can replace. An ignored advisory needs its reason
+# and the date to look at it again.
+unmaintained = "workspace"
+unsound = "workspace"
+yanked = "warn"
+ignore = []
+
+[licenses]
+# The app and the core library use only permissive licenses, plus MPL-2.0,
+# which applies per file (plan, WP0). Our own crates are AGPL-3.0-only and not
+# published, so they are skipped.
+allow = [
+    "0BSD",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BlueOak-1.0.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "CC0-1.0",
+    "ISC",
+    "MIT",
+    "MIT-0",
+    "MPL-2.0",
+    "Unicode-3.0",
+    "Unlicense",
+    "Zlib",
+]
+confidence-threshold = 0.9
+exceptions = [
+    # SQLCipher's amalgamation: SQLCipher (BSD-3-Clause), SQLite (public
+    # domain, "blessing"), libtomcrypt (public domain or WTFPL), the crate's
+    # own code (MIT). All of them are permissive; only this crate may use
+    # blessing and WTFPL.
+    { crate = "sqlcipher-src", allow = ["MIT", "BSD-3-Clause", "blessing", "WTFPL"] },
+]
+
+[licenses.private]
+ignore = true
+
+[bans]
+# Duplicates only warn: matrix-sdk and webrtc bring many on their own.
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+highlight = "all"
+deny = [
+    # TLS and WebRTC both use aws-lc-rs. Whenever ring is enabled, rustls and
+    # webrtc prefer it, and rustls marks its ring provider as outdated.
+    { crate = "ring", reason = "TLS 和 WebRTC 统一用 aws-lc-rs（见 core/Cargo.toml 和 docs/adr）" },
+    { crate = "native-tls", reason = "TLS 统一用 rustls 加 aws-lc-rs" },
+    { crate = "openssl", reason = "只允许 SQLCipher 经 openssl-sys 链接 libcrypto，不允许 Rust 代码直接用 OpenSSL" },
+]
+
+# aws-lc-sys must use its pregenerated bindings: the app builds have neither
+# bindgen nor a FIPS toolchain.
+[[bans.features]]
+crate = "aws-lc-sys"
+deny = ["bindgen", "all-bindings", "fips"]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

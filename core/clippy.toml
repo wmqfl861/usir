@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Time only through usir_types::Clock, so that tests drive it with ManualClock.
+# The one real implementation (usir_core::SystemClock) allows these locally.
+
+disallowed-methods = [
+    { path = "std::time::Instant::now", reason = "时间一律经 usir_types::Clock，测试才能用 ManualClock 控制" },
+    { path = "std::time::SystemTime::now", reason = "时间一律经 usir_types::Clock，测试才能用 ManualClock 控制" },
+    { path = "tokio::time::sleep", reason = "等待一律经 usir_types::Clock::sleep" },
+    { path = "tokio::time::sleep_until", reason = "等待一律经 usir_types::Clock::sleep" },
+    { path = "tokio::time::timeout", reason = "超时一律经 usir_types::clock::timeout" },
+    { path = "tokio::time::interval", reason = "定时一律经 usir_types::Clock" },
+]

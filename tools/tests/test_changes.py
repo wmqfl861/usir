@@ -27,3 +27,9 @@ def test_orchestrator_changes_run_everything() -> None:
 def test_workflow_files_run_their_own_pipeline() -> None:
     config = load_config()
     assert set(select(config, [".github/workflows/server.yml"])) == {"server", "tools"}
+
+
+def test_core_scripts_run_the_core_pipeline() -> None:
+    config = load_config()
+    assert set(select(config, ["tools/ci/core_deps.py"])) == {"core", "tools"}
+    assert set(select(config, ["tools/ci/android-env.sh"])) == {"core", "tools"}

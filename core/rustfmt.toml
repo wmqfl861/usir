@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Formatting of the Rust workspace; `cargo fmt --check` runs in the core pipeline.
+
+max_width = 120

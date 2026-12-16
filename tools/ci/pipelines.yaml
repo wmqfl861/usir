@@ -28,6 +28,10 @@ pipelines:
   core:
     - core/
     - .github/workflows/core.yml
+    # Scripts the core pipeline runs.
+    - tools/ci/core_deps.py
+    - tools/ci/android-env.sh
+    - tools/ci/prune-cargo-target.sh
   app:
     - app/
     - .github/workflows/app.yml
