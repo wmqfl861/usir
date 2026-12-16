@@ -164,6 +164,54 @@ def test_the_operator_s_deactivation_keeps_the_address_taken(server: Server) -> 
     assert (error.code, errcode(error)) == (403, "M_USER_DEACTIVATED")
 
 
+def test_a_suspended_account_keeps_its_address_taken(server: Server) -> None:
+    # A ban starts with a suspension; deactivating must not free the address for a new
+    # account that would be outside the suspension.
+    user_id = email_account(server)
+    resolve(server.module.ctx.admin.set_suspended(user_id, True))
+    credential = server.reauth_email(ALICE)["credential"]
+    assert deactivate(server, credential) == {"v": 1}
+    user = server.api.users[user_id]
+    assert user.deactivated and user.erased and user.suspended
+    db = server.api.db
+    assert db.query("SELECT COUNT(*) FROM usir_auth_identities") == [(1,)]
+    for table in (
+        "usir_auth_login_grants",
+        "usir_auth_reauth_credentials",
+        "usir_auth_deactivations",
+    ):
+        assert db.query(f"SELECT COUNT(*) FROM {table}") == [(0,)], table  # noqa: S608
+    server.api.clock.advance(RESEND_AFTER_MS)
+    started = server.email_start(ALICE)
+    body = {"v": 1, "session_id": started["session_id"], "code": server.mailer.code(ALICE)}
+    error = server.fails("POST", "/auth/email/verify", body)
+    assert (error.code, errcode(error)) == (403, "M_USER_DEACTIVATED")
+
+
+def test_a_suspension_during_the_deactivation_counts(server: Server) -> None:
+    # The flag is read after Synapse's deactivation, which leaves it in place.
+    user_id = email_account(server)
+
+    async def suspend_meanwhile(account: str) -> None:
+        await server.module.ctx.admin.set_suspended(account, True)
+
+    server.module.ctx.hooks.before_deactivate.register("test", suspend_meanwhile)
+    deactivate(server, server.reauth_email(ALICE)["credential"])
+    assert server.api.users[user_id].deactivated
+    assert server.api.db.query("SELECT COUNT(*) FROM usir_auth_identities") == [(1,)]
+
+
+def test_a_lifted_suspension_frees_the_address(server: Server) -> None:
+    user_id = email_account(server)
+    admin = server.module.ctx.admin
+    resolve(admin.set_suspended(user_id, True))
+    resolve(admin.set_suspended(user_id, False))
+    deactivate(server, server.reauth_email(ALICE)["credential"])
+    assert server.api.db.query("SELECT COUNT(*) FROM usir_auth_identities") == [(0,)]
+    server.api.clock.advance(RESEND_AFTER_MS)
+    assert server.email_login(ALICE)["new_account"] is True
+
+
 def test_a_failed_synapse_call_gives_the_credential_back(server: Server) -> None:
     user_id = key_account(server)
     credential = server.reauth_key(seed_of("key1"), user_id)["credential"]
@@ -190,6 +238,20 @@ def test_the_sweep_finishes_an_interrupted_deactivation(server: Server) -> None:
     server.run_sweep()
     assert server.api.db.query("SELECT COUNT(*) FROM usir_auth_identities") == [(0,)]
     assert server.api.db.query("SELECT COUNT(*) FROM usir_auth_deactivations") == [(0,)]
+
+
+def test_the_sweep_keeps_the_address_of_a_suspended_account(server: Server) -> None:
+    auth = server.auth
+    assert isinstance(auth, AuthService)
+    user_id = email_account(server)
+    admin = server.module.ctx.admin
+    resolve(admin.set_suspended(user_id, True))
+    resolve(auth.deactivation.marks.mark(user_id))
+    resolve(admin.deactivate(user_id, erase=True))
+    server.api.clock.advance(SWEEP_AFTER_MS)
+    server.run_sweep()
+    assert server.api.db.query("SELECT COUNT(*) FROM usir_auth_deactivations") == [(0,)]
+    assert server.api.db.query("SELECT COUNT(*) FROM usir_auth_identities") == [(1,)]
 
 
 def test_the_sweep_drops_a_mark_synapse_never_followed(server: Server) -> None:

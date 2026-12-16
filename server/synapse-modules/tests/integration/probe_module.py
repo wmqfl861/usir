@@ -152,6 +152,17 @@ class ProbeModule:
             Group.PUBLIC, "GET", "/probe/limited", self._limited, access=Access.NONE, owner="probe"
         )
         router.add(
+            Group.ADMIN, "POST", "/probe/suspend", self._suspend, access=Access.ADMIN, owner="probe"
+        )
+        router.add(
+            Group.ADMIN,
+            "POST",
+            "/probe/user_state",
+            self._user_state,
+            access=Access.ADMIN,
+            owner="probe",
+        )
+        router.add(
             Group.CLIENT,
             "GET",
             "/probe/admin_api",
@@ -194,6 +205,16 @@ class ProbeModule:
     async def _echo(self, call: Call) -> tuple[int, dict[str, Any]]:
         assert call.admin is not None
         return 200, {"actor": call.admin.actor, "body": call.json()}
+
+    async def _suspend(self, call: Call) -> tuple[int, dict[str, Any]]:
+        body = call.json()
+        await self._admin.set_suspended(body["user_id"], bool(body["suspend"]))
+        return 200, {}
+
+    async def _user_state(self, call: Call) -> tuple[int, dict[str, Any]]:
+        info = await self._api.get_userinfo_by_id(call.json()["user_id"])
+        assert info is not None
+        return 200, {"deactivated": info.is_deactivated, "suspended": info.suspended}
 
     async def _limited(self, call: Call) -> tuple[int, dict[str, Any]]:
         await self._limiter.check("probe.limited", call.client_address, Limit(0.01, 2))
