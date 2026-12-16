@@ -10,3 +10,4 @@
 | 编号 | 标题 | 状态 |
 | --- | --- | --- |
 | [0001](0001-ci-work-package-and-ownership.md) | CI 怎样判断 PR 属于哪个工作包，以及文件归属的规则 | 已采纳 |
+| [0002](0002-community-space-is-the-source-of-truth.md) | 社群的空间是唯一的事实来源：两层校验，被拒的设置改回 | 提议 |

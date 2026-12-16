@@ -58,6 +58,16 @@ WP0 分三段：骨架（本线程）、0A 接口约定和服务器底座（本�
 
 - 推送：App 登记推送时带 `"format": "event_id_only"` 和 `"org.matrix.msc4076.disable_badge_count": true`，网关只收到事件编号、房间编号和优先级。但 Synapse 1.167.0 在读回执让未读的房间数变化时，会另发一条只带未读数的推送，公开和私有的读回执都会，不受这个标志约束。App 不发送任何读回执，网关才看不到未读数。开发环境的推送替身可以复现，见 `server/deploy/dev/README.md`。
 
+## 代管的工作包
+
+WP3 到 WP9 开启之前由 wp0 代管（`OWNERS.yaml` 的 `caretakers`）。指向它们的约定变更 issue 留给各包开工时先处理：
+
+- #10 的登录约定（`LoginResult` 必带 `device_id`，Argon2id 人机验证等）：WP3 #13、WP4 #14、WP5 #15、WP7 #16。
+- #20 的社群事件和 `server_info` 的社群部分：WP3 #22、WP6 #23、WP8 #24。
+- RUSTSEC-2026-0502（SQLCipher 内置的 SQLite）：#6，WP3 和 0B。
+
+0B 在建核心库的骨架，WP3 的两条已经转告 0B。
+
 ## 已经达到的验收标准
 
 G0 的六条要等 0A 和 0B 都完成。骨架这一段的交付物都有测试或检查为证：
