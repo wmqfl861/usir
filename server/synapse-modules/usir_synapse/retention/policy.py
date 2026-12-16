@@ -10,9 +10,10 @@ The rule of the technical design page, by the kind of the room (``common.rooms``
   ``community.retention_max_days``. A channel without that event yet counts with
   ``community.retention_default_days``.
 - Announcements, group files and the space: not purged; they go when the community is
-  dissolved, or when no member of this server is left in it.
+  dissolved (``copies``).
 - Any other room: ``retention.other_days``. By the baseline this server's users cannot
-  enter such rooms; DM rooms count here until the DM package classifies them.
+  enter such rooms; DM rooms count here until the DM package classifies them, and so
+  do copies that no user of this server is in any more, as Synapse dropped their state.
 
 ``m.room.retention`` holds milliseconds of real days (C4). The module counts in days of
 ``retention.day_ms``, which only tests shorten, to compress time.
