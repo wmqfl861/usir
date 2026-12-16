@@ -8,7 +8,8 @@ ingress checks need. Against the running environment it checks:
 1. both homeservers: the development login issues login tokens and
    ``m.login.token`` turns them into access tokens; bad input gets a ``USIR_``
    code; ``usir_synapse.UsirModule`` started (its router answers for ``/_usir``
-   and its service account exists); password login and registration are off;
+   and its service account exists) and offers email login; password login and
+   registration are off;
 2. the configuration baseline as a client sees it: no room directory and no
    publishing to it, no user search, the 100 MB upload limit, and the U社
    markers in the state that comes with an invite;
@@ -24,7 +25,10 @@ ingress checks need. Against the running environment it checks:
 7. coturn of both servers: an allocation with TURN REST credentials, refused
    with a wrong password;
 8. the stand-ins: mail through Mailpit, SMS with failures on request, ID tokens
-   of both providers (signature checked against the JWKS) and the web flow.
+   of both providers (signature checked against the JWKS) and the web flow;
+9. email login on hs1, on PostgreSQL: a challenge solved by the fakes' helper,
+   the code from Mailpit, a wrong code refused, then a new account that logs in
+   with ``m.login.token`` and the device ID the module chose.
 
 The actual end-to-end encryption is done by clients and tested there.
 
@@ -40,6 +44,7 @@ import hmac
 import http.client
 import ipaddress
 import json
+import re
 import secrets
 import smtplib
 import socket
@@ -59,6 +64,10 @@ import stun
 
 ROOT = Path(__file__).resolve().parents[2]
 DEV_LOGIN = "/_usir/client/v1/auth/dev/login"
+AUTH = "/_usir/client/v1/auth"
+SERVER_INFO = "/_usir/client/v1/server_info"
+#: The sender in server/deploy/dev/synapse/common.yaml.
+CODE_SENDER = "codes@usir.test"
 HS1, HS2 = "http://127.0.0.1:8008", "http://127.0.0.1:8009"
 INGRESS = {"hs1.usir.test": 8443, "hs2.usir.test": 8444}
 ECHO_PORT, ECHO_NAME = 8445, "echo.usir.test"
@@ -257,7 +266,12 @@ def check_homeserver(base_url: str, names: tuple[str, str], suffix: str) -> tupl
     service = quote(f"@usir-service:{server_name}")
     profile = alice.request("GET", f"/_matrix/client/v3/profile/{service}")
     check(profile.get("displayname") == "U社", f"the service account is missing: {profile}")
-    print(f"ok   {server_name}: USIR_ errors, usir_synapse router and service account")
+    registration = anon.request("GET", SERVER_INFO).get("registration", {})
+    check(
+        "email" in registration.get("login_methods", []) and "email" in registration["methods"],
+        f"email login is not offered (identity key and auth.email): {registration}",
+    )
+    print(f"ok   {server_name}: USIR_ errors, usir_synapse router, service account, email login")
 
     flows = {f["type"] for f in anon.request("GET", "/_matrix/client/v3/login")["flows"]}
     check("m.login.password" not in flows, f"password login must be off, flows: {sorted(flows)}")
@@ -602,6 +616,89 @@ def check_oidc(suffix: str) -> None:
     print("ok   third-party login fakes: discovery, JWKS, signed ID tokens, web flow")
 
 
+# ---- 9. Email login on hs1 ----------------------------------------------------------
+
+
+def solve_challenge(base_url: str, method: str) -> dict[str, str]:
+    """A ChallengeAnswer: a challenge of the module, solved by the fakes' helper."""
+    challenge = http_json("POST", f"{base_url}{AUTH}/challenge", {"v": 1, "method": method})[1]
+    check(challenge.get("alg") == "argon2id", f"unexpected challenge: {challenge}")
+    solved = http_json("POST", f"{FAKES}/_fake/pow", challenge["params"])[1]
+    return {"challenge_id": challenge["challenge_id"], "solution": solved["solution"]}
+
+
+def mail_code(address: str) -> str:
+    """The code in the one email to the address, which is deleted afterwards."""
+
+    def arrived() -> list[dict[str, Any]]:
+        query = urllib.parse.quote(f'to:"{address}"')
+        return http_json("GET", f"{MAILPIT}/api/v1/search?query={query}")[1]["messages"]
+
+    messages = poll(arrived, 10, "the email with the code")
+    check(len(messages) == 1, f"expected one email with a code, got {len(messages)}")
+    sender = messages[0]["From"]["Address"]
+    check(sender == CODE_SENDER, f"the code came from {sender}, not {CODE_SENDER}")
+    text = http_json("GET", f"{MAILPIT}/api/v1/message/{messages[0]['ID']}")[1]["Text"]
+    http_json("DELETE", f"{MAILPIT}/api/v1/messages", {"IDs": [messages[0]["ID"]]})
+    codes = set(re.findall(r"\b[0-9]{6}\b", text))
+    check(len(codes) == 1, f"the email carries {len(codes)} different 6-digit codes, not one")
+    return codes.pop()
+
+
+def check_email_login(suffix: str) -> None:
+    address = f"smoke-{suffix}@usir.test"
+    anon = Client(HS1)
+    status, started = http_json(
+        "POST",
+        f"{HS1}{AUTH}/email/start",
+        {"v": 1, "address": address, "challenge": solve_challenge(HS1, "email")},
+        expect=None,
+    )
+    if status == 429:
+        # In memory, so a restart of hs1 resets them.
+        raise SmokeError(
+            "hs1 sends 10 codes per client address, then 10 an hour: restart it with "
+            f"`docker compose -p usir-dev restart hs1` and run the smoke test again ({started})"
+        )
+    check(status == 200, f"email/start: expected 200, got {status}: {started}")
+    code = mail_code(address)
+
+    session_id = started["session_id"]
+    wrong = f"{(int(code) + 1) % 1_000_000:06d}"
+    refused = anon.request(
+        "POST",
+        f"{AUTH}/email/verify",
+        {"v": 1, "session_id": session_id, "code": wrong},
+        expect=400,
+    )
+    check(
+        refused.get("errcode") == "USIR_AUTH_CODE_INVALID" and refused.get("attempts_left") == 4,
+        f"a wrong code should leave 4 of 5 attempts: {refused}",
+    )
+    body = {"v": 1, "session_id": session_id, "code": code}
+    status, issued = http_json("POST", f"{HS1}{AUTH}/email/verify", body, expect=None)
+    if status == 429:
+        raise SmokeError(
+            "hs1 refused to register another account from this client address: restart it with "
+            f"`docker compose -p usir-dev restart hs1` and run the smoke test again ({issued})"
+        )
+    check(status == 200, f"email/verify: expected 200, got {status}: {issued}")
+    flags = {key: issued.get(key) for key in ("new_account", "takeover_required")}
+    check(flags == {"new_account": True, "takeover_required": False}, f"not a new account: {flags}")
+    session = anon.request(
+        "POST",
+        "/_matrix/client/v3/login",
+        {"type": "m.login.token", "token": issued["login_token"], "device_id": issued["device_id"]},
+    )
+    expected = (issued["user_id"], issued["device_id"])
+    got = (session["user_id"], session["device_id"])
+    check(got == expected, f"logged in as {got}, expected {expected}")
+    anon.token = session["access_token"]
+    whoami = anon.request("GET", "/_matrix/client/v3/account/whoami")
+    check(whoami.get("user_id") == issued["user_id"], f"whoami mismatch: {whoami}")
+    print("ok   hs1.usir.test: email code via Mailpit, wrong code refused, new account logged in")
+
+
 def run(local_dir: Path, wait_s: float) -> None:
     for base_url in (HS1, HS2):
         wait_until_healthy(base_url, wait_s)
@@ -621,6 +718,7 @@ def run(local_dir: Path, wait_s: float) -> None:
     check_mail(suffix)
     check_sms()
     check_oidc(suffix)
+    check_email_login(suffix)
 
 
 def main() -> int:

@@ -6,7 +6,8 @@
 #
 #   tools/dev/env.sh up       start the environment and wait until it is healthy
 #   tools/dev/env.sh down     stop it, keeping accounts and rooms
-#   tools/dev/env.sh reset    stop it and delete all data, the CA and the TURN secret
+#   tools/dev/env.sh reset    stop it and delete all data, the CA, the TURN secret
+#                             and the identity keys
 #   tools/dev/env.sh ps       show the containers
 #   tools/dev/env.sh logs     follow the logs (optionally of one service)
 #   tools/dev/env.sh smoke    run the smoke test against the running environment
@@ -103,6 +104,23 @@ ensure_turn_secret() {
   chmod 644 "$LOCAL_DIR/turn_secret"
 }
 
+# The identity key of each homeserver's U社 module: 32 random bytes in base64. The
+# module keeps email addresses, phone numbers and codes only as hashes keyed with
+# it, and once accounts exist it refuses another key (/_usir answers 503), so a
+# key is made once and deleted only by `reset`, together with the data. Readable
+# by its owner only; the Synapse container copies it as root (compose.yaml).
+ensure_identity_keys() {
+  mkdir -p "$LOCAL_DIR"
+  local hs file
+  for hs in hs1 hs2; do
+    file="$LOCAL_DIR/identity_key_$hs"
+    if [ ! -s "$file" ]; then
+      (umask 077 && python3 -c 'import base64, secrets; print(base64.b64encode(secrets.token_bytes(32)).decode())' >"$file")
+    fi
+    chmod 600 "$file"
+  done
+}
+
 # Clients on this machine verify the ingress proxies with this certificate.
 export_ca() {
   local out
@@ -120,6 +138,7 @@ case "$cmd" in
     check_limits
     ensure_docker
     ensure_turn_secret
+    ensure_identity_keys
     if ! images_present; then
       pull_images
     fi
@@ -133,6 +152,7 @@ dev environment is up (rate limits: ${USIR_DEV_LIMITS:-loose})
   fakes          SMS, third-party login and push http://127.0.0.1:8090
   ingress CA     $LOCAL_DIR/ca.crt
 development login: POST http://127.0.0.1:8008/_usir/client/v1/auth/dev/login
+email login: codes arrive in the Mailpit inbox; POST http://127.0.0.1:8090/_fake/pow solves the challenge
 EOF
     ;;
   down)
@@ -157,7 +177,7 @@ EOF
     echo "$LOCAL_DIR/ca.crt"
     ;;
   help | -h | --help)
-    sed -n '4,19p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+    sed -n '4,20p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
     ;;
   *)
     echo "unknown command: $cmd (try: up, down, reset, ps, logs, smoke, ca)" >&2
