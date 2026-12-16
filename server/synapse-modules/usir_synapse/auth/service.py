@@ -6,6 +6,8 @@ Routes (C3, contracts/http/client-auth.yaml), all under /_usir/client/v1:
 - ``POST /auth/challenge``: a proof-of-work puzzle for a method (pow.py)
 - ``POST /auth/email/start``, ``POST /auth/email/verify``: email codes (codes.py,
   mail.py), accounts found by the keyed hash of the address (identities.py)
+- ``POST /auth/phone/start``, ``POST /auth/phone/verify``: SMS codes (codes.py, sms.py),
+  the same way by the keyed hash of the number
 - ``POST /auth/key/challenge``, ``POST /auth/key/verify``: key identities (keys.py)
 - ``POST /auth/takeover/progress``, ``POST /auth/takeover/complete``,
   ``GET /auth/takeover/status``: single-device takeover (takeover.py)
@@ -18,7 +20,9 @@ It also fills ``registration`` of ``server_info`` and offers ``Logins`` to
 ``usir_synapse_dev`` (``registry.LOGIN_ISSUER``).
 
 Endpoints before login are limited per client address in memory (common.ratelimit);
-registrations have their own, tunable, limit per address on top.
+registrations have their own, tunable, limit per address on top. Codes actually sent
+are limited per client address and per destination; SMS also per country and hour, and
+by a daily budget (sms.py), both set by the operator.
 
 Whether an address has an account here is told only to whoever proves to hold it:
 starting a code login answers the same for every address, and the registration rules
@@ -57,6 +61,17 @@ from usir_synapse.auth.mail import parse_email_config as parse_email
 from usir_synapse.auth.nonces import Nonces
 from usir_synapse.auth.pow import METHODS, PowParams, ProofOfWork
 from usir_synapse.auth.reauth import ReauthFlow
+from usir_synapse.auth.sms import (
+    PhoneNumber,
+    Sms,
+    SmsBudget,
+    SmsConfig,
+    SmsSender,
+    code_sms,
+    make_sender,
+    parse_phone,
+    parse_sms_config,
+)
 from usir_synapse.auth.takeover import DEFAULT_IDLE_MINUTES, IDLE_TUNABLE, Takeovers
 from usir_synapse.common import registry
 from usir_synapse.common.error_codes import (
@@ -71,6 +86,7 @@ from usir_synapse.common.error_codes import (
 from usir_synapse.common.errors import UsirError
 from usir_synapse.common.ratelimit import Limit, RateLimitedError
 from usir_synapse.common.router import Access, Call, Group
+from usir_synapse.common.service import SynapseHttpSender
 from usir_synapse.common.signing import b64url
 
 if TYPE_CHECKING:
@@ -87,18 +103,26 @@ KEY_LIMIT = Limit(per_second=0.5, burst=20)
 #: Code requests and code attempts per address, before anything else is looked at.
 CODE_REQUEST_LIMIT = Limit(per_second=0.5, burst=20)
 CODE_VERIFY_LIMIT = Limit(per_second=0.2, burst=10)
-#: Codes actually sent: per client address 10, then 10 an hour; per destination one a
+#: Codes actually sent: per client address 10, then 10 an hour (tunable, for networks
+#: where many people share one address, and for measurements); per destination one a
 #: minute and 10, then 10 a day. All in memory, the destination by its keyed hash.
-SEND_LIMIT_ADDRESS = Limit(per_second=10 / 3600, burst=10)
+DEFAULT_SENDS_PER_ADDRESS = 10
 RESEND_AFTER_MS = 60 * 1000
 SEND_SPACING = Limit(per_second=1000 / RESEND_AFTER_MS, burst=1)
 SEND_LIMIT_DESTINATION = Limit(per_second=10 / 86400, burst=10)
+#: SMS to one number on top of that: five an hour (technical plan, "短信的限额").
+SEND_LIMIT_NUMBER_HOURLY = Limit(per_second=5 / 3600, burst=5)
+#: A country's hourly limit reached is logged at most once an hour per country.
+COUNTRY_ALERT_MS = 60 * 60 * 1000
 _CODE_RE = re.compile(rf"[0-9]{{{CODE_DIGITS}}}")
 
 INVITE_REQUIRED = "auth.invite_code_required"
 POW_MEMORY = "auth.pow_memory_kib"
 POW_ITERATIONS = "auth.pow_iterations"
 REGISTRATIONS_PER_HOUR = "auth.registrations_per_hour"
+SENDS_PER_ADDRESS = "auth.code_sends_per_address_per_hour"
+SMS_DAILY_BUDGET = "auth.sms_daily_budget"
+SMS_COUNTRY_PER_HOUR = "auth.sms_country_per_hour"
 #: Default proof-of-work difficulty per method, aiming at about 1 s on a mid-range phone
 #: and 5 s for a key identity (technical plan): 8 MiB and one pass per try take about
 #: 4 ms on a server core, an estimated 15 to 30 ms on such a phone, so 2^5 and 2^8 tries.
@@ -113,6 +137,7 @@ _CONFIG_KEYS = frozenset(
         "admin_link_key",
         "admin_link_key_path",
         "email",
+        "sms",
     }
 )
 
@@ -133,6 +158,7 @@ class AuthConfig:
     #: Signs the one-time login links of the admin back end (admin.py).
     admin_link_key: AdminLinkKey | None = None
     email: SmtpConfig | None = None
+    sms: SmsConfig | None = None
 
 
 def parse_config(raw: Mapping[str, Any]) -> AuthConfig:
@@ -151,11 +177,15 @@ def parse_config(raw: Mapping[str, Any]) -> AuthConfig:
     email = parse_email(raw["email"]) if raw.get("email") is not None else None
     if email is not None and identity_key is None:
         raise ValueError("auth.email needs identity_key: addresses are kept as keyed hashes")
+    sms = parse_sms_config(raw["sms"]) if raw.get("sms") is not None else None
+    if sms is not None and identity_key is None:
+        raise ValueError("auth.sms needs identity_key: numbers are kept as keyed hashes")
     return AuthConfig(
         login_token_lifetime_ms=lifetime,
         identity_key=identity_key,
         admin_link_key=admin_link_key,
         email=email,
+        sms=sms,
     )
 
 
@@ -203,6 +233,11 @@ class AuthService:
             self.mailer = SmtpMailer(
                 config.email, api.server_name, api.defer_to_thread, ctx.clock_ms
             )
+        self.sms: SmsSender | None = None
+        if config.sms is not None:
+            self.sms = make_sender(config.sms, SynapseHttpSender(api))
+        self.sms_budget = SmsBudget(api, ctx.clock_ms)
+        self._country_alerts: dict[str, int] = {}
         self.takeovers = Takeovers(api, ctx.admin, ctx.clock_ms, self._idle_ms)
         self.logins = Logins(
             api,
@@ -237,6 +272,8 @@ class AuthService:
             ("POST", "/auth/challenge", self.create_challenge, none),
             ("POST", "/auth/email/start", self.start_email, none),
             ("POST", "/auth/email/verify", self.verify_email, none),
+            ("POST", "/auth/phone/start", self.start_phone, none),
+            ("POST", "/auth/phone/verify", self.verify_phone, none),
             ("POST", "/auth/key/challenge", self.create_key_challenge, none),
             ("POST", "/auth/key/verify", self.verify_key, none),
             ("POST", "/auth/takeover/progress", self.takeover_progress, user),
@@ -284,6 +321,28 @@ class AuthService:
             maximum=10000,
         )
         define(
+            SENDS_PER_ADDRESS,
+            DEFAULT_SENDS_PER_ADDRESS,
+            doc="同一个地址（IPv6 按 /64）每小时最多能让服务器发出的验证码条数，邮件和短信分开计",
+            minimum=1,
+            maximum=100_000,
+        )
+        define(
+            SMS_DAILY_BUDGET,
+            200,
+            doc="每天（按 UTC 计）最多发出的短信验证码条数。用完后停发并记一条错误日志，"
+            "0 点（UTC）恢复",
+            minimum=0,
+            maximum=10_000_000,
+        )
+        define(
+            SMS_COUNTRY_PER_HOUR,
+            60,
+            doc="发往同一个国家或地区的短信验证码每小时最多的条数。全部停发请把每日预算设为 0",
+            minimum=1,
+            maximum=1_000_000,
+        )
+        define(
             IDLE_TUNABLE,
             DEFAULT_IDLE_MINUTES,
             doc="接管中的新设备连续这么多分钟没有报告进展就被下线",
@@ -295,6 +354,7 @@ class AuthService:
         """Refuse an identity key other than the one the stored identities were made with."""
         if self.config.identity_key is not None:
             await self.identities.check_key(self.config.identity_key)
+        await self.sms_budget.load()
 
     async def sweep(self) -> None:
         await self.logins.sweep()
@@ -305,6 +365,7 @@ class AuthService:
         await self.deactivation.sweep()
         if self.codes is not None:
             await self.codes.sweep()
+        await self.sms_budget.sweep()
 
     # -- what is switched on ----------------------------------------------------
 
@@ -320,6 +381,8 @@ class AuthService:
             return True
         if method == "email":
             return self.mailer is not None and self.codes is not None
+        if method == "phone":
+            return self.sms is not None and self.codes is not None
         return False
 
     def registration_open(self, method: str) -> bool:
@@ -409,6 +472,45 @@ class AuthService:
     async def send_mail(self, mail: Mail) -> None:
         await self._mailer().send(mail)
 
+    async def start_phone(self, call: Call) -> tuple[int, dict[str, Any]]:
+        body = call.json()
+        payload.version(body)
+        raw = payload.string(body, "address", required=True, max_length=320)
+        invite_given = payload.string(body, "invite_code", max_length=64)
+        await self.ctx.limiter.check("auth.code", call.client_address, CODE_REQUEST_LIMIT)
+        self.require_available("phone")
+        number = self.phone_number(raw)  # type: ignore[arg-type]
+
+        async def deliver(to: str, code: str) -> None:
+            await self.send_sms(
+                code_sms(
+                    number, code, minutes=CODE_TTL_MS // 60_000, signature=self.sms_signature()
+                )
+            )
+
+        return 200, await self.send_code(
+            call, "phone", number.e164, body.get("challenge"), invite_given, deliver, number=number
+        )
+
+    def phone_number(self, raw: str) -> PhoneNumber:
+        try:
+            return parse_phone(raw)
+        except ValueError:
+            raise payload.invalid("address") from None
+
+    def sms_signature(self) -> str:
+        if self.config.sms is None:  # available() checks this first
+            raise RuntimeError("no SMS configured")
+        return self.config.sms.signature
+
+    async def send_sms(self, sms: Sms) -> None:
+        if self.sms is None:  # available() checks this first
+            raise RuntimeError("no SMS configured")
+        await self.sms.send(sms)
+
+    async def verify_phone(self, call: Call) -> tuple[int, dict[str, Any]]:
+        return 200, (await self._verify_code(call, "phone")).body()
+
     async def send_code(
         self,
         call: Call,
@@ -420,12 +522,14 @@ class AuthService:
         *,
         session_kind: str | None = None,
         on_session: Callable[[str, int], Awaitable[None]] | None = None,
+        number: PhoneNumber | None = None,
     ) -> dict[str, Any]:
         """Proof of work, sending limits, a new session, the code on its way.
 
         Answers the same whether ``destination`` has an account or not. The session is
         of ``session_kind`` (default ``kind``); ``on_session`` gets its ID and expiry
-        before the code goes out. The second verification uses both (reauth.py).
+        before the code goes out. The second verification uses both (reauth.py). An SMS
+        names its ``number``, for the limits per country and the daily budget.
         """
         if answer is None:
             raise UsirError(USIR_AUTH_CHALLENGE_REQUIRED)
@@ -433,6 +537,8 @@ class AuthService:
         digest = self._key().digest(kind, destination)
         await self.pow.verify(answer, kind, self.pow_params(kind))
         await self._take_sending(call, kind, digest)
+        if number is not None:
+            await self._take_sms(number)
         codes = self.code_sessions()
         session_id, code, expires_ts = await codes.create(session_kind or kind, digest, invite)
         if on_session is not None:
@@ -453,7 +559,9 @@ class AuthService:
     async def _take_sending(self, call: Call, kind: str, digest: str) -> None:
         limiter = self.ctx.limiter
         try:
-            await limiter.check(f"auth.{kind}_send", call.client_address, SEND_LIMIT_ADDRESS)
+            per_hour = int(self._tunable(SENDS_PER_ADDRESS))
+            limit = Limit(per_second=per_hour / 3600, burst=per_hour)
+            await limiter.check(f"auth.{kind}_send", call.client_address, limit)
         except RateLimitedError as e:
             wait_ms = e.retry_after_ms
             raise UsirError(USIR_AUTH_DELIVERY_LIMIT_EXCEEDED, retry_in_ms=wait_ms) from None
@@ -468,6 +576,38 @@ class AuthService:
             )
             if wait_ms:
                 raise UsirError(USIR_AUTH_DELIVERY_LIMIT_EXCEEDED, retry_in_ms=wait_ms)
+        if kind == "phone":
+            wait_ms = await self.ctx.state.take(
+                f"auth.send:{kind}:hourly:{digest}",
+                rate_per_s=SEND_LIMIT_NUMBER_HOURLY.per_second,
+                burst=SEND_LIMIT_NUMBER_HOURLY.burst,
+                cost=1,
+                now_ms=now,
+            )
+            if wait_ms:
+                raise UsirError(USIR_AUTH_DELIVERY_LIMIT_EXCEEDED, retry_in_ms=wait_ms)
+
+    async def _take_sms(self, number: PhoneNumber) -> None:
+        """The limit of the number's country, then the daily budget: what an SMS costs."""
+        per_hour = int(self._tunable(SMS_COUNTRY_PER_HOUR))
+        now = self.ctx.clock_ms()
+        wait_ms = await self.ctx.state.take(
+            f"auth.send:phone:country:{number.region}",
+            rate_per_s=per_hour / 3600,
+            burst=per_hour,
+            cost=1,
+            now_ms=now,
+        )
+        if wait_ms:
+            if now >= self._country_alerts.get(number.region, 0):
+                self._country_alerts[number.region] = now + COUNTRY_ALERT_MS
+                logger.warning(
+                    "SMS codes to %s reached the limit of %d an hour", number.region, per_hour
+                )
+            raise UsirError(USIR_AUTH_DELIVERY_LIMIT_EXCEEDED, retry_in_ms=wait_ms)
+        wait_ms = await self.sms_budget.take(int(self._tunable(SMS_DAILY_BUDGET)))
+        if wait_ms is not None:
+            raise UsirError(USIR_AUTH_DELIVERY_LIMIT_EXCEEDED, retry_in_ms=wait_ms)
 
     async def verify_email(self, call: Call) -> tuple[int, dict[str, Any]]:
         return 200, (await self._verify_code(call, "email")).body()

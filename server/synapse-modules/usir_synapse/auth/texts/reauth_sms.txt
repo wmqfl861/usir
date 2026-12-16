@@ -1,0 +1,2 @@
+【${signature}】验证码 ${code}，用于${action}，${minutes} 分钟内有效。请勿告诉他人。
+${signature} code ${code} for ${action}, valid for ${minutes} minutes. Do not share it.

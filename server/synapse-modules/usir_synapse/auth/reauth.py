@@ -5,8 +5,8 @@ Deactivating the account, removing a device and resetting the encryption identit
 the owner to verify once more with a login method (C3, contracts/http/client-auth.yaml):
 
 - ``POST /auth/reauth/start`` names the purpose and the method, and as they need, the
-  account, the Matrix UIA session, the email address and a solved puzzle. It answers a
-  ``reauth_id``.
+  account, the Matrix UIA session, the email address or phone number and a solved
+  puzzle. It answers a ``reauth_id``.
 - ``POST /auth/reauth/verify`` takes the code or the key signature and answers the
   credential: 32 random bytes, valid for 10 minutes, usable once, for one account and
   one purpose, and for ``matrix_uia`` for one UIA session.
@@ -22,15 +22,17 @@ The purposes:
 - ``deactivate``: ``POST /auth/deactivate`` (deactivate.py), which needs no device, so
   the website can call it too.
 
-Email: the start request carries the address, because the server keeps only its keyed
-hash and could not write to the account otherwise. It needs a solved puzzle for the
-method email, and the sending limits of login codes apply, counted together with them.
-As at login, a code goes to whatever address is given, so the answer tells nobody
-which account an address belongs to; verify then checks that the address belongs to
-the account named at the start, or for deactivation without one, finds the account by
-it (``USIR_AUTH_REAUTH_WRONG_ACCOUNT`` otherwise). The email says what the code
-confirms. The code lives in the code sessions with the kind ``reauth_email``, which the
-login endpoints never take, so a second-verification code cannot log in.
+Email and phone: the start request carries the address or the number, because the
+server keeps only its keyed hash and could not write to the account otherwise. It needs
+a solved puzzle for that method, and the sending limits of login codes apply, counted
+together with them (for SMS also the limit per country and the daily budget). As at
+login, a code goes to whatever address or number is given, so the answer tells nobody
+which account it belongs to; verify then checks that it belongs to the account named
+at the start, or for deactivation without one, finds the account by it
+(``USIR_AUTH_REAUTH_WRONG_ACCOUNT`` otherwise). The email or SMS says what the code
+confirms. The code lives in the code sessions with the kind ``reauth_email`` or
+``reauth_phone``, which the login endpoints never take, so a second-verification code
+cannot log in.
 
 Key: the start request names the account, and ``reauth_id`` is the challenge to sign,
 in the format of a key login (``usir:key-login:v1``) with the account's current key.
@@ -61,6 +63,7 @@ from usir_synapse.auth.codes import CODE_DIGITS, CODE_TTL_MS
 from usir_synapse.auth.identities import normalize_email
 from usir_synapse.auth.mail import reauth_mail
 from usir_synapse.auth.pow import METHODS as ALL_METHODS
+from usir_synapse.auth.sms import reauth_sms
 from usir_synapse.common.error_codes import (
     USIR_AUTH_CODE_EXPIRED,
     USIR_AUTH_KEY_SIGNATURE_INVALID,
@@ -83,16 +86,16 @@ OWNER = "wp1"
 UIA_TYPE = "org.usir.reauth"
 UIA_FIELDS = ("credential", "session")
 PURPOSES = ("matrix_uia", "deactivate")
-#: The methods that can verify again so far; phone, Google and Apple come with their logins.
-METHODS = ("email", "key")
+#: The methods that can verify again so far; Google and Apple come with their logins.
+METHODS = ("email", "phone", "key")
 #: Kind of the code sessions of a second verification (codes.py).
-CODE_KINDS = {"email": "reauth_email"}
+CODE_KINDS = {"email": "reauth_email", "phone": "reauth_phone"}
 ID_BYTES = 32
 CREDENTIAL_BYTES = 32
 KEY_TTL_MS = keys.CHALLENGE_TTL_MS
 CREDENTIAL_TTL_MS = 10 * 60 * 1000
-#: Per client address. Starting costs a puzzle as well for an email; verifying is also
-#: limited to five codes per session.
+#: Per client address. Starting costs a puzzle as well for an email or SMS; verifying is
+#: also limited to five codes per session.
 START_LIMIT = Limit(per_second=0.5, burst=20)
 VERIFY_LIMIT = Limit(per_second=0.2, burst=10)
 _CODE_RE = re.compile(rf"[0-9]{{{CODE_DIGITS}}}")
@@ -269,33 +272,42 @@ class ReauthFlow:
             await self.store.begin(reauth_id, method, purpose, user_id, uia_session, expires_ts)
             return 200, {"v": 1, "reauth_id": reauth_id, "method": method, "expires_ts": expires_ts}
         raw = payload.string(body, "address", required=True, max_length=320)
-        try:
-            address = normalize_email(raw)  # type: ignore[arg-type]
-        except ValueError:
-            raise payload.invalid("address") from None
+        number = self.service.phone_number(raw) if method == "phone" else None  # type: ignore[arg-type]
+        if number is not None:
+            destination = number.e164
+        else:
+            try:
+                destination = normalize_email(raw)  # type: ignore[arg-type]
+            except ValueError:
+                raise payload.invalid("address") from None
+        minutes = CODE_TTL_MS // 60_000
 
         async def begin(session_id: str, expires_ts: int) -> None:
             await self.store.begin(session_id, method, purpose, user_id, uia_session, expires_ts)
 
         async def deliver(to: str, code: str) -> None:
+            if number is not None:
+                signature = self.service.sms_signature()
+                sms = reauth_sms(
+                    number, code, purpose=purpose, minutes=minutes, signature=signature
+                )
+                await self.service.send_sms(sms)
+                return
             mail = reauth_mail(
-                to,
-                code,
-                purpose=purpose,
-                minutes=CODE_TTL_MS // 60_000,
-                server_name=self.ctx.api.server_name,
+                to, code, purpose=purpose, minutes=minutes, server_name=self.ctx.api.server_name
             )
             await self.service.send_mail(mail)
 
         sent = await self.service.send_code(
             call,
             method,
-            address,
+            destination,
             body.get("challenge"),
             None,
             deliver,
             session_kind=CODE_KINDS[method],
             on_session=begin,
+            number=number,
         )
         return 200, {
             "v": 1,

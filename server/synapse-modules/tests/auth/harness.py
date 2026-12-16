@@ -22,6 +22,7 @@ from usir_synapse.auth.identities import normalize_email
 from usir_synapse.auth.mail import DeliveryFailedError, Mail
 from usir_synapse.auth.pow import PowParams, solve
 from usir_synapse.auth.service import AuthService
+from usir_synapse.auth.sms import Sms
 from usir_synapse.common import constants, signing
 from usir_synapse.common.router import ADMIN_SESSION_COOKIE, Group
 from usir_synapse.common.testing import FakeAdminApi, FakeModuleApi, FakeRequest, resolve
@@ -42,6 +43,8 @@ CHEAP_POW = {
 IDENTITY_KEY = base64.b64encode(bytes(range(32))).decode("ascii")
 EMAIL = {"smtp_host": "mail.invalid", "smtp_security": "none", "from": "U社 <codes@hs1.usir.test>"}
 WITH_EMAIL = {"auth": {"identity_key": IDENTITY_KEY, "email": EMAIL}}
+#: SMS settings; the sender is replaced by RecordingSms.
+SMS = {"provider": "webhook", "url": "http://sms.invalid/send"}
 ADMIN_LINK_KEY = base64.b64encode(bytes(range(100, 132))).decode("ascii")
 
 
@@ -70,6 +73,32 @@ class RecordingMailer:
         codes = set(re.findall(r"\b[0-9]{6}\b", mails[-1].text))
         assert len(codes) == 1, mails[-1].text
         return codes.pop()
+
+
+@dataclass
+class RecordingSms:
+    """Keeps the SMS instead of sending them; ``fail`` makes the next sends fail."""
+
+    sent: list[Sms] = field(default_factory=list)
+    fail: int = 0
+
+    async def send(self, sms: Sms) -> None:
+        if self.fail:
+            self.fail -= 1
+            raise DeliveryFailedError()
+        self.sent.append(sms)
+
+    def to(self, number: str) -> list[Sms]:
+        return [sms for sms in self.sent if sms.to == number]
+
+    def code(self, number: str) -> str:
+        """The code of the last SMS to ``number`` (in E.164 form)."""
+        messages = self.to(number)
+        assert messages, f"no SMS to {number}"
+        last = messages[-1]
+        # The text carries the same code that a template-based sender would send.
+        assert set(re.findall(r"\b[0-9]{6}\b", last.text)) == {last.code}, last.text
+        return last.code
 
 
 def load_vectors(name: str) -> dict[str, Any]:
@@ -106,6 +135,12 @@ class Server:
         mailer = self.auth.mailer
         assert isinstance(mailer, RecordingMailer), "make_server(..., email=True)"
         return mailer
+
+    @property
+    def sms(self) -> RecordingSms:
+        sender = self.auth.sms
+        assert isinstance(sender, RecordingSms), "make_server(..., sms=True)"
+        return sender
 
     def request(
         self,
@@ -254,6 +289,22 @@ class Server:
         started = self.email_start(email, address=address, **extra)
         return self.email_verify(started["session_id"], self.mailer.code(email), address=address)
 
+    # -- SMS codes --------------------------------------------------------------
+
+    def phone_start(self, number: str, *, address: str = ADDRESS, **extra: Any) -> dict[str, Any]:
+        body = {"v": 1, "address": number, "challenge": self.challenge("phone", address=address)}
+        body.update(extra)
+        return self.post("/auth/phone/start", body, address=address)
+
+    def phone_verify(self, session_id: str, code: str, *, address: str = ADDRESS) -> dict[str, Any]:
+        body = {"v": 1, "session_id": session_id, "code": code}
+        return self.post("/auth/phone/verify", body, address=address)
+
+    def phone_login(self, number: str, *, address: str = ADDRESS, **extra: Any) -> dict[str, Any]:
+        """Start, read the code from the SMS, verify: a LoginResult."""
+        started = self.phone_start(number, address=address, **extra)
+        return self.phone_verify(started["session_id"], self.sms.code(number), address=address)
+
     # -- second verification ------------------------------------------------------
 
     def reauth_start(
@@ -330,12 +381,13 @@ def make_server(
     tunables: dict[str, Any] | None = None,
     server_name: str = SERVER,
     email: bool = False,
+    sms: bool = False,
     admin: bool = False,
     restart_of: Server | None = None,
     expect_start: bool = True,
 ) -> Server:
     """A started module; ``email`` configures email codes with a ``RecordingMailer``,
-    ``admin`` the admin link key.
+    ``sms`` SMS codes with a ``RecordingSms``, ``admin`` the admin link key.
 
     ``restart_of`` starts a new process on the database and accounts of an earlier server.
     """
@@ -346,6 +398,8 @@ def make_server(
     auth: dict[str, Any] = {}
     if email:
         auth.update(WITH_EMAIL["auth"])
+    if sms:
+        auth.update({"identity_key": IDENTITY_KEY, "sms": SMS})
     if admin:
         auth["admin_link_key"] = ADMIN_LINK_KEY
     config = {**({"auth": auth} if auth else {}), **(raw or {})}
@@ -354,5 +408,7 @@ def make_server(
     part = module.part("auth")
     if email and isinstance(part, AuthService):
         part.mailer = RecordingMailer()
+    if sms and isinstance(part, AuthService):
+        part.sms = RecordingSms()
     assert resolve(module.started) is expect_start
     return Server(api, module, admin_api)
