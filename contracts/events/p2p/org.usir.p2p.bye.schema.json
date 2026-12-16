@@ -1,6 +1,5 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://schemas.usir.invalid/events/p2p/org.usir.p2p.bye.schema.json",
   "title": "org.usir.p2p.bye",
   "description": "Ends a signalling session. Signalling messages are only exchanged between the two accounts registered for the DM; messages from any other account are dropped.",
   "x-usir": {

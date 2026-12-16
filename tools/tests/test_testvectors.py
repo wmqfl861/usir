@@ -50,6 +50,7 @@ def test_every_vector_file_is_checked_here() -> None:
         "oidc-nonce/nonce.json",
         "signing/canonical-json.json",
         "signing/ed25519.json",
+        "errors/callback.json",
     }
 
 
@@ -192,11 +193,166 @@ def test_non_canonical_s_is_a_valid_signature_plus_the_group_order(ed25519: dict
 
 
 def test_small_order_key_uses_the_identity_point(ed25519: dict) -> None:
-    # OpenSSL's Ed25519, and with it `cryptography`, accepts this case: a verifier built on
-    # it has to reject small-order public keys itself (contracts/formats/signing.md).
     case = next(c for c in ed25519["verify"] if c["id"] == "small-order-key")
     assert case["result"] == "bad_signature"
     assert _unb64url(case["public_key"]) == IDENTITY_POINT
     sig = _unb64url(case["object"]["sig"])
     assert sig[:32] == IDENTITY_POINT
     assert int.from_bytes(sig[32:], "little") == 0
+
+
+# Edwards25519 in affine coordinates, only to tell small-order points apart: the
+# verifier below must not trust OpenSSL for the check that OpenSSL does not make.
+FIELD_P = 2**255 - 19
+CURVE_D = -121665 * pow(121666, -1, FIELD_P) % FIELD_P
+SQRT_MINUS_ONE = pow(2, (FIELD_P - 1) // 4, FIELD_P)
+
+
+def _decode_point(encoded: bytes) -> tuple[int, int] | None:
+    # Non-canonical y (>= p) is reduced, so that its point is judged like any other.
+    y = (int.from_bytes(encoded, "little") & ((1 << 255) - 1)) % FIELD_P
+    x2 = (y * y - 1) * pow(CURVE_D * y * y + 1, -1, FIELD_P) % FIELD_P
+    x = pow(x2, (FIELD_P + 3) // 8, FIELD_P)
+    if (x * x - x2) % FIELD_P:
+        x = x * SQRT_MINUS_ONE % FIELD_P
+    if (x * x - x2) % FIELD_P:
+        return None
+    if x & 1 != encoded[31] >> 7:
+        x = (FIELD_P - x) % FIELD_P
+    return x, y
+
+
+def _add(p: tuple[int, int], q: tuple[int, int]) -> tuple[int, int]:
+    (x1, y1), (x2, y2) = p, q
+    t = CURVE_D * x1 * x2 * y1 * y2 % FIELD_P
+    x3 = (x1 * y2 + y1 * x2) * pow(1 + t, -1, FIELD_P) % FIELD_P
+    y3 = (y1 * y2 + x1 * x2) * pow(1 - t, -1, FIELD_P) % FIELD_P
+    return x3, y3
+
+
+def _is_small_order(encoded: bytes) -> bool:
+    point = _decode_point(encoded)
+    if point is None:
+        return False  # not a point at all; the signature check itself fails
+    for _ in range(3):
+        point = _add(point, point)
+    return point == (0, 1)
+
+
+def _encode(point: tuple[int, int]) -> bytes:
+    x, y = point
+    return (y | (x & 1) << 255).to_bytes(32, "little")
+
+
+def _multiply(point: tuple[int, int], n: int) -> tuple[int, int]:
+    result = (0, 1)
+    while n:
+        if n & 1:
+            result = _add(result, point)
+        point = _add(point, point)
+        n >>= 1
+    return result
+
+
+def test_the_small_order_check_finds_the_eight_torsion_points() -> None:
+    # [L]Q lies in the 8-torsion for every curve point Q: find one of order 8, take its multiples.
+    generator = None
+    for y in range(2, 200):
+        q = _decode_point(y.to_bytes(32, "little"))
+        if q is not None and _multiply(t := _multiply(q, ED25519_ORDER), 4) != (0, 1):
+            generator = t
+            break
+    assert generator is not None
+    torsion = {_multiply(generator, i) for i in range(8)}
+    assert len(torsion) == 8
+    assert all(_is_small_order(_encode(point)) for point in torsion)
+    assert _is_small_order((FIELD_P + 1).to_bytes(32, "little"))  # the identity, y written as p + 1
+    assert _is_small_order(bytes(32))  # y = 0, order 4
+    assert not _is_small_order(_unb64url("11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo"))
+    assert not _is_small_order(_encode(_add(q, generator)))  # a mixed-order point is not small
+
+
+def _strict_openssl(public: bytes, sig: bytes, message: bytes) -> bool:
+    """signing.md step 4 on top of OpenSSL: S < L, A and R not small-order, then verify."""
+    if len(sig) != 64 or int.from_bytes(sig[32:], "little") >= ED25519_ORDER:
+        return False
+    if _is_small_order(public) or _is_small_order(sig[:32]):
+        return False
+    try:
+        Ed25519PublicKey.from_public_bytes(public).verify(sig, message)
+    except (InvalidSignature, ValueError):
+        return False
+    return True
+
+
+def _signature_cases(ed25519: dict) -> list[tuple[dict, bytes, bytes, bytes]]:
+    cases = []
+    for case in ed25519["verify"]:
+        if case["result"] not in ("valid", "bad_signature"):
+            continue
+        body = _received(case)
+        sig = _unb64url(body.pop("sig"))
+        cases.append((case, _unb64url(case["public_key"]), sig, _canonical(body).encode("utf-8")))
+    return cases
+
+
+def test_every_signature_case_with_openssl_and_the_small_order_precheck(ed25519: dict) -> None:
+    cases = _signature_cases(ed25519)
+    assert {c["id"] for c, *_ in cases} >= {"valid", "non-canonical-s", "small-order-key", "small-order-r"}
+    for case, public, sig, message in cases:
+        assert _strict_openssl(public, sig, message) == (case["result"] == "valid"), case["id"]
+
+
+@pytest.mark.parametrize("case_id", ["small-order-key", "small-order-r"])
+def test_openssl_alone_accepts_the_small_order_cases(ed25519: dict, case_id: str) -> None:
+    # Why signing.md tells verifiers built on OpenSSL to reject small-order A and R first.
+    case, public, sig, message = next(c for c in _signature_cases(ed25519) if c[0]["id"] == case_id)
+    assert case["result"] == "bad_signature"
+    Ed25519PublicKey.from_public_bytes(public).verify(sig, message)
+
+
+def test_small_order_r_is_made_with_the_normal_key1(ed25519: dict) -> None:
+    _case, public, sig, message = next(c for c in _signature_cases(ed25519) if c[0]["id"] == "small-order-r")
+    assert sig[:32] == IDENTITY_POINT
+    assert not _is_small_order(public)
+    assert public == _unb64url(ed25519["keys"][0]["public_key"])
+    # [S]B = R + [k]A with R the identity means S = k * a mod L for key1's scalar a.
+    digest = hashlib.sha512(_unb64url(ed25519["keys"][0]["seed"])).digest()
+    scalar = (int.from_bytes(digest[:32], "little") & ((1 << 254) - 8)) | (1 << 254)
+    k = int.from_bytes(hashlib.sha512(sig[:32] + public + message).digest(), "little") % ED25519_ORDER
+    assert int.from_bytes(sig[32:], "little") == k * scalar % ED25519_ORDER
+
+
+# ---------------------------------------------------------------------------
+# errors/callback.json against the registry in contracts/errors/
+
+
+def test_callback_error_vectors_match_the_registry() -> None:
+    import gen_constants
+
+    registry = {e.code: e for e in gen_constants.load_errors(VECTORS.parent / "errors")}
+    data = _load("errors/callback.json")
+    assert data["synapse"] == "1.167.0"
+    callbacks = set()
+    for case in data["cases"]:
+        code, params = case["expect"]["errcode"], case["expect"]["params"]
+        info = registry[code]
+        assert info.via_callback and info.http == case["status"] == 403, case["id"]
+        assert set(params) == set(info.params), case["id"]
+        assert case["response"] == {"errcode": code, "error": case["response"]["error"], **params}
+        assert isinstance(case["response"]["error"], str) and case["response"]["error"]
+        if "returns" in case["module"]:
+            standard, fields = case["module"]["returns"]
+            assert standard == "M_FORBIDDEN" and fields == {"errcode": code, **params}, case["id"]
+        else:
+            raised = case["module"]["raises"]
+            assert raised == {"http": 403, "errcode": code, "error": case["response"]["error"],
+                              "additional_fields": params}, case["id"]
+        callbacks.add(case["callback"])
+    assert callbacks == {
+        "user_may_create_room",
+        "user_may_invite",
+        "user_may_join_room",
+        "check_event_for_spam",
+        "check_event_allowed",
+    }

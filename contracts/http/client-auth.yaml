@@ -4,6 +4,9 @@ openapi: 3.1.0
 info:
   title: U社 client API - auth and relay
   version: 0.1.0
+  license:
+    name: AGPL-3.0-only
+    identifier: AGPL-3.0-only
   x-usir-owner: wp1
   x-usir-status: draft
   description: >
@@ -331,6 +334,7 @@ paths:
       security: [{matrixAccessToken: []}]
       responses:
         '200': {$ref: '#/components/responses/Takeover'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
   /_usir/client/v1/auth/deactivate:
     post:
       operationId: deactivateAccount
@@ -381,6 +385,8 @@ paths:
           content:
             application/json:
               schema: {$ref: 'common.yaml#/components/schemas/Ok'}
+        '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
     delete:
       operationId: deleteLoginGuard
       summary: Remove the login protection passphrase
@@ -391,6 +397,7 @@ paths:
           content:
             application/json:
               schema: {$ref: 'common.yaml#/components/schemas/Ok'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
   /_usir/client/v1/auth/key/rotate:
     post:
       operationId: rotateKey
@@ -442,6 +449,8 @@ paths:
         '429': {$ref: 'common.yaml#/components/responses/TooManyRequests'}
       x-usir-errors: [USIR_RELAY_UNAVAILABLE, USIR_RELAY_QUOTA_EXCEEDED]
 components:
+  securitySchemes:
+    matrixAccessToken: {$ref: 'common.yaml#/components/securitySchemes/matrixAccessToken'}
   schemas:
     Method:
       enum: [email, phone, google, apple, key]

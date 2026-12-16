@@ -1,6 +1,5 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://schemas.usir.invalid/events/community/org.usir.community.status.schema.json",
   "title": "org.usir.community.status",
   "description": "Reconciler result, written only by the service account. Apps show from it which settings took effect, which did not and why, and which channel invitations are still pending in encrypted communities.",
   "x-usir": {

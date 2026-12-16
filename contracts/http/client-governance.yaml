@@ -4,6 +4,9 @@ openapi: 3.1.0
 info:
   title: U社 client API - reports and directory
   version: 0.1.0
+  license:
+    name: AGPL-3.0-only
+    identifier: AGPL-3.0-only
   x-usir-owner: wp10
   x-usir-status: draft
   description: >
@@ -72,6 +75,7 @@ paths:
             application/json:
               schema: {$ref: 'directory.yaml#/components/schemas/Categories'}
         '503': {$ref: 'common.yaml#/components/responses/Unavailable'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
       x-usir-errors: [USIR_DIRECTORY_UNAVAILABLE]
   /_usir/client/v1/directory/search:
     get:
@@ -91,4 +95,8 @@ paths:
             application/json:
               schema: {$ref: 'directory.yaml#/components/schemas/SearchResult'}
         '503': {$ref: 'common.yaml#/components/responses/Unavailable'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
       x-usir-errors: [USIR_DIRECTORY_UNAVAILABLE]
+components:
+  securitySchemes:
+    matrixAccessToken: {$ref: 'common.yaml#/components/securitySchemes/matrixAccessToken'}

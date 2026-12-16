@@ -1,6 +1,5 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://schemas.usir.invalid/events/report/org.usir.report.schema.json",
   "title": "org.usir.report",
   "description": "Report sent to the community's admins. The reporter's app keeps it and resends it periodically until it receives an ack.",
   "x-usir": {

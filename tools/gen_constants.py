@@ -175,6 +175,25 @@ DOMAIN_RE = re.compile(r"^[a-z][a-z0-9]*$")
 PARAM_RE = re.compile(r"^[a-z][a-z0-9]*(_[a-z0-9]+)*$")
 OWNER_RE = re.compile(r"^wp(10|[0-9])$")
 ERROR_KEYS = {"code", "http", "doc", "params", "retry", "via"}
+# Field names that ruma (what matrix-sdk parses errors with) reads as standard fields and
+# drops for any other error code (ruma-common 0.21.0, src/api/error/kind_serde.rs).
+# A parameter with one of these names would never reach the core library.
+RESERVED_PARAMS = frozenset(
+    {
+        "errcode",
+        "error",
+        "retry_after_ms",
+        "soft_logout",
+        "admin_contact",
+        "room_version",
+        "current_version",
+        "status",
+        "body",
+        "info_uri",
+        "can_upgrade",
+        "sender",
+    }
+)
 FILE_KEYS = {"version", "domain", "owner", "prefix", "errors"}
 
 
@@ -231,6 +250,14 @@ def load_errors(directory: Path) -> list[ErrorCode]:
             params = entry.get("params", [])
             if not isinstance(params, list) or not all(isinstance(x, str) and PARAM_RE.match(x) for x in params):
                 raise ConstantsError(f"{where}: params must be a list of snake_case names")
+            reserved = sorted(set(params) & RESERVED_PARAMS)
+            if reserved:
+                raise ConstantsError(
+                    f"{where}: ruma drops the parameter(s) {', '.join(reserved)} of USIR_ codes;"
+                    " use another name (retry_in_ms for the retry time)"
+                )
+            if len(set(params)) != len(params):
+                raise ConstantsError(f"{where}: params must not repeat")
             retry = entry.get("retry", False)
             if not isinstance(retry, bool):
                 raise ConstantsError(f"{where}: retry must be true or false")
@@ -255,7 +282,7 @@ def load_errors(directory: Path) -> list[ErrorCode]:
 def _doc(err: ErrorCode) -> str:
     # Keep generated comments ASCII-safe for every language: the Chinese doc stays in the source.
     return f"{err.domain} (owner {err.owner}), HTTP {err.http}" + (
-        ", returned in org.usir.errcode" if err.via_callback else ""
+        ", returned by a Synapse callback" if err.via_callback else ""
     )
 
 
@@ -274,7 +301,7 @@ def render_errors_rust(errors: list[ErrorCode]) -> str:
         "    pub params: &'static [&'static str],",
         "    /// Retrying later can succeed.",
         "    pub retry: bool,",
-        "    /// Returned by a Synapse callback in the field `org.usir.errcode`.",
+        "    /// Returned by a Synapse callback (always HTTP 403), with the code as errcode.",
         "    pub via_callback: bool,",
         "}",
         "",

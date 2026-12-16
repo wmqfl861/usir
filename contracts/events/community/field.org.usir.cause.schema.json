@@ -1,6 +1,5 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://schemas.usir.invalid/events/community/field.org.usir.cause.schema.json",
   "title": "field.org.usir.cause",
   "description": "Extra field org.usir.cause on membership and power-level events sent by the reconciler: the event that caused the action. Apps mark membership changes without an admin cause as done by the server operator. An operator acting in the name of an owner or admin produces a cause that this marker cannot tell apart.",
   "x-usir": {

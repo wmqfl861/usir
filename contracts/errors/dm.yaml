@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Error codes of the server-side DM rules (usir_synapse.dm). Format: README.md.
-# These are returned from Synapse callbacks, which always answer HTTP 403:
-# errcode is M_FORBIDDEN, or M_LIMIT_EXCEEDED for the codes with retry: true,
-# and the code below is in the field org.usir.errcode.
+# These are returned from Synapse callbacks, which always answer HTTP 403. The
+# USIR_ code itself is the errcode, the same as on the /_usir APIs; README.md
+# says how the module returns it and which callbacks cannot.
 version: 1
 domain: dm
 owner: wp1
@@ -19,12 +19,12 @@ errors:
   - code: USIR_DM_REQUEST_LIMIT_EXCEEDED
     http: 403
     doc: 今天发起的私聊请求已达上限
-    params: [retry_after_ms]
+    params: [retry_in_ms]
     retry: true
     via: callback
   - code: USIR_DM_NUDGE_LIMIT_EXCEEDED
     http: 403
     doc: 对同一个人“叫对方上线”的次数已达上限
-    params: [retry_after_ms]
+    params: [retry_in_ms]
     retry: true
     via: callback

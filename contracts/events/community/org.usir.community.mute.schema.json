@@ -1,6 +1,5 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://schemas.usir.invalid/events/community/org.usir.community.mute.schema.json",
   "title": "org.usir.community.mute",
   "description": "Mute of one member. The state key is the muted user's ID without the leading @. Only ordinary members can be muted: the module and the reconciler treat a mute whose target is the owner or an admin as invalid, including a member who becomes an admin later. Writing an empty content lifts the mute.",
   "x-usir": {

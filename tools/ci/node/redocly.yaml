@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Redocly CLI rules for contracts/http/ (tools/ci/check_contracts_tools.sh).
+# Every rule of the recommended set is an error; the exceptions below say why.
+extends:
+  - recommended-strict
+apis:
+  common:
+    root: ../../../contracts/http/common.yaml
+    rules:
+      # Shared components for the other files, so nothing in this file uses them.
+      no-unused-components: off

@@ -1,6 +1,5 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://schemas.usir.invalid/formats/key-rotation.schema.json",
   "title": "Key rotation statement",
   "description": "Signed by prev_key with ctx usir:key-rotation:v1. See identity.md.",
   "x-usir": {
@@ -18,7 +17,7 @@
   ],
   "properties": {
     "v": {
-      "$ref": "https://schemas.usir.invalid/events/defs.schema.json#/$defs/v"
+      "$ref": "../events/defs.schema.json#/$defs/v"
     },
     "ctx": {
       "const": "usir:key-rotation:v1"
@@ -34,7 +33,7 @@
       "pattern": "^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$"
     },
     "ts": {
-      "$ref": "https://schemas.usir.invalid/events/defs.schema.json#/$defs/ts_ms"
+      "$ref": "../events/defs.schema.json#/$defs/ts_ms"
     },
     "sig": {
       "description": "Ed25519 signature, 64 bytes, base64url without padding.",

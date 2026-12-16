@@ -1,6 +1,5 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://schemas.usir.invalid/events/community/org.usir.community.listing.schema.json",
   "title": "org.usir.community.listing",
   "description": "Directory listing data. The community's server tells the directory that it changed; the directory pulls it (C6).",
   "x-usir": {

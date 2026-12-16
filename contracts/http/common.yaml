@@ -5,6 +5,9 @@ openapi: 3.1.0
 info:
   title: U社 shared HTTP components
   version: 0.1.0
+  license:
+    name: AGPL-3.0-only
+    identifier: AGPL-3.0-only
   x-usir-owner: wp1
   x-usir-status: draft
   description: >
@@ -12,6 +15,8 @@ info:
     Errors use the Matrix error structure; U社 codes start with USIR_ and are registered
     in contracts/errors/. Timestamps are UTC milliseconds, binary fields are base64url
     without padding, every payload carries an integer field v starting at 1.
+servers:
+  - url: /
 paths: {}
 components:
   securitySchemes:
@@ -63,9 +68,13 @@ components:
         retry_after_ms:
           type: integer
           minimum: 0
-        org.usir.errcode:
-          type: string
-          description: Set when a Synapse callback rejected the request and errcode is a standard code.
+          description: Only with M_LIMIT_EXCEEDED, as in the Matrix spec.
+        retry_in_ms:
+          type: integer
+          minimum: 0
+          description: >
+            Milliseconds until a retry can succeed, for the USIR_ codes that register it.
+            Not retry_after_ms, which ruma drops for every code except M_LIMIT_EXCEEDED.
       additionalProperties: true
       description: Matrix error structure. Parameters registered with the error code are extra top-level fields.
     Ok:
@@ -159,7 +168,7 @@ components:
         application/json:
           schema: {$ref: '#/components/schemas/Error'}
     TooManyRequests:
-      description: Rate limited (M_LIMIT_EXCEEDED with retry_after_ms) or a USIR_ limit code.
+      description: Rate limited (M_LIMIT_EXCEEDED with retry_after_ms and Retry-After) or a USIR_ limit code with retry_in_ms.
       content:
         application/json:
           schema: {$ref: '#/components/schemas/Error'}

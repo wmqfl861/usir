@@ -1,6 +1,5 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://schemas.usir.invalid/events/dm/org.usir.dm.request.schema.json",
   "title": "org.usir.dm.request",
   "description": "DM request, an encrypted to-device message sent with every request, with or without a note. The receiver only shows requests that match a room invite and registers the sender as the counterpart of that DM. Resent when the other side changes devices before accepting.",
   "x-usir": {

@@ -1,6 +1,5 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://schemas.usir.invalid/events/dm/org.usir.dm.peer.schema.json",
   "title": "org.usir.dm.peer",
   "description": "Peer record: the sealed copy of this device's registration of the DM counterpart, in the DM room's account data. Only the account's own devices receive it; the counterpart never sees it. Written when the DM is created and rewritten after every change of the local registration (identity change confirmed, longer rotation chain seen, registration taken from the members). After a restore from the server only, a record that opens registers the counterpart; one that is missing or does not open falls back to the room members. Whether peer records are made at all is decided by the G1 security review.",
   "x-usir": {
@@ -33,7 +32,7 @@
       }
     ]
   },
-  "$ref": "https://schemas.usir.invalid/formats/sealed-record.schema.json",
+  "$ref": "../../formats/sealed-record.schema.json",
   "$defs": {
     "plaintext": {
       "type": "object",

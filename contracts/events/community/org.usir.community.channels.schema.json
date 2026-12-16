@@ -1,6 +1,5 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://schemas.usir.invalid/events/community/org.usir.community.channels.schema.json",
   "title": "org.usir.community.channels",
   "description": "The channel list. Each entry has a key, a name, a kind and an order. Removing an entry deletes the channel. The reconciler creates, updates and removes channel rooms to match.",
   "x-usir": {

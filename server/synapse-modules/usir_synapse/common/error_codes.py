@@ -59,9 +59,9 @@ USIR_AUTH_REAUTH_INVALID: Final = "USIR_AUTH_REAUTH_INVALID"
 USIR_AUTH_TAKEOVER_NOT_FOUND: Final = "USIR_AUTH_TAKEOVER_NOT_FOUND"
 #: community (owner wp2), HTTP 410
 USIR_COMMUNITY_DISSOLVED: Final = "USIR_COMMUNITY_DISSOLVED"
-#: community (owner wp2), HTTP 403, returned in org.usir.errcode
+#: community (owner wp2), HTTP 403, returned by a Synapse callback
 USIR_COMMUNITY_INVALID_MUTE_TARGET: Final = "USIR_COMMUNITY_INVALID_MUTE_TARGET"
-#: community (owner wp2), HTTP 403, returned in org.usir.errcode
+#: community (owner wp2), HTTP 403, returned by a Synapse callback
 USIR_COMMUNITY_INVALID_STATE: Final = "USIR_COMMUNITY_INVALID_STATE"
 #: community (owner wp2), HTTP 403
 USIR_COMMUNITY_LIMIT_EXCEEDED: Final = "USIR_COMMUNITY_LIMIT_EXCEEDED"
@@ -69,7 +69,7 @@ USIR_COMMUNITY_LIMIT_EXCEEDED: Final = "USIR_COMMUNITY_LIMIT_EXCEEDED"
 USIR_COMMUNITY_NOT_FOUND: Final = "USIR_COMMUNITY_NOT_FOUND"
 #: community (owner wp2), HTTP 502
 USIR_COMMUNITY_REMOTE_UNREACHABLE: Final = "USIR_COMMUNITY_REMOTE_UNREACHABLE"
-#: community (owner wp2), HTTP 403, returned in org.usir.errcode
+#: community (owner wp2), HTTP 403, returned by a Synapse callback
 USIR_COMMUNITY_UNSUPPORTED_CHANGE: Final = "USIR_COMMUNITY_UNSUPPORTED_CHANGE"
 #: dev (owner wp1), HTTP 400
 USIR_DEV_BAD_REQUEST: Final = "USIR_DEV_BAD_REQUEST"
@@ -83,13 +83,13 @@ USIR_DIRECTORY_NOT_LISTED: Final = "USIR_DIRECTORY_NOT_LISTED"
 USIR_DIRECTORY_REJECTED: Final = "USIR_DIRECTORY_REJECTED"
 #: directory (owner wp10), HTTP 503
 USIR_DIRECTORY_UNAVAILABLE: Final = "USIR_DIRECTORY_UNAVAILABLE"
-#: dm (owner wp1), HTTP 403, returned in org.usir.errcode
+#: dm (owner wp1), HTTP 403, returned by a Synapse callback
 USIR_DM_NUDGE_LIMIT_EXCEEDED: Final = "USIR_DM_NUDGE_LIMIT_EXCEEDED"
-#: dm (owner wp1), HTTP 403, returned in org.usir.errcode
+#: dm (owner wp1), HTTP 403, returned by a Synapse callback
 USIR_DM_REQUEST_LIMIT_EXCEEDED: Final = "USIR_DM_REQUEST_LIMIT_EXCEEDED"
-#: dm (owner wp1), HTTP 403, returned in org.usir.errcode
+#: dm (owner wp1), HTTP 403, returned by a Synapse callback
 USIR_DM_TEMPLATE_REQUIRED: Final = "USIR_DM_TEMPLATE_REQUIRED"
-#: dm (owner wp1), HTTP 403, returned in org.usir.errcode
+#: dm (owner wp1), HTTP 403, returned by a Synapse callback
 USIR_DM_THIRD_ACCOUNT: Final = "USIR_DM_THIRD_ACCOUNT"
 #: governance (owner wp10), HTTP 409
 USIR_GOVERNANCE_APPEAL_PERIOD: Final = "USIR_GOVERNANCE_APPEAL_PERIOD"
@@ -101,6 +101,8 @@ USIR_GOVERNANCE_REPORT_NOT_FOUND: Final = "USIR_GOVERNANCE_REPORT_NOT_FOUND"
 USIR_GOVERNANCE_SERVER_BLOCKED: Final = "USIR_GOVERNANCE_SERVER_BLOCKED"
 #: governance (owner wp10), HTTP 400
 USIR_GOVERNANCE_TARGET_INVALID: Final = "USIR_GOVERNANCE_TARGET_INVALID"
+#: media (owner wp2), HTTP 400
+USIR_MEDIA_ADDRESS_INVALID: Final = "USIR_MEDIA_ADDRESS_INVALID"
 #: media (owner wp2), HTTP 410
 USIR_MEDIA_CLAIM_EXPIRED: Final = "USIR_MEDIA_CLAIM_EXPIRED"
 #: media (owner wp2), HTTP 404
@@ -115,7 +117,7 @@ USIR_MEDIA_TOO_LARGE: Final = "USIR_MEDIA_TOO_LARGE"
 USIR_RELAY_QUOTA_EXCEEDED: Final = "USIR_RELAY_QUOTA_EXCEEDED"
 #: relay (owner wp1), HTTP 404
 USIR_RELAY_UNAVAILABLE: Final = "USIR_RELAY_UNAVAILABLE"
-#: common (owner wp1), HTTP 403, returned in org.usir.errcode
+#: common (owner wp1), HTTP 403, returned by a Synapse callback
 USIR_ROOM_NOT_ALLOWED: Final = "USIR_ROOM_NOT_ALLOWED"
 #: common (owner wp1), HTTP 503
 USIR_SERVICE_UNAVAILABLE: Final = "USIR_SERVICE_UNAVAILABLE"
@@ -131,14 +133,14 @@ ERROR_CODES: Final[dict[str, ErrorCodeInfo]] = {
     USIR_AUTH_CODE_EXPIRED: ErrorCodeInfo(USIR_AUTH_CODE_EXPIRED, 400, (), False, False),
     USIR_AUTH_CODE_INVALID: ErrorCodeInfo(USIR_AUTH_CODE_INVALID, 400, ("attempts_left",), False, False),
     USIR_AUTH_DELIVERY_FAILED: ErrorCodeInfo(USIR_AUTH_DELIVERY_FAILED, 502, (), True, False),
-    USIR_AUTH_DELIVERY_LIMIT_EXCEEDED: ErrorCodeInfo(USIR_AUTH_DELIVERY_LIMIT_EXCEEDED, 429, ("retry_after_ms",), True, False),
+    USIR_AUTH_DELIVERY_LIMIT_EXCEEDED: ErrorCodeInfo(USIR_AUTH_DELIVERY_LIMIT_EXCEEDED, 429, ("retry_in_ms",), True, False),
     USIR_AUTH_INVITE_CODE_INVALID: ErrorCodeInfo(USIR_AUTH_INVITE_CODE_INVALID, 403, (), False, False),
     USIR_AUTH_INVITE_CODE_REQUIRED: ErrorCodeInfo(USIR_AUTH_INVITE_CODE_REQUIRED, 403, (), False, False),
     USIR_AUTH_KEY_ROTATION_CONFLICT: ErrorCodeInfo(USIR_AUTH_KEY_ROTATION_CONFLICT, 409, (), False, False),
     USIR_AUTH_KEY_ROTATION_INVALID: ErrorCodeInfo(USIR_AUTH_KEY_ROTATION_INVALID, 400, (), False, False),
     USIR_AUTH_KEY_SIGNATURE_INVALID: ErrorCodeInfo(USIR_AUTH_KEY_SIGNATURE_INVALID, 401, (), False, False),
     USIR_AUTH_KEY_SUPERSEDED: ErrorCodeInfo(USIR_AUTH_KEY_SUPERSEDED, 401, (), False, False),
-    USIR_AUTH_LOGIN_GUARD_INVALID: ErrorCodeInfo(USIR_AUTH_LOGIN_GUARD_INVALID, 401, ("retry_after_ms",), False, False),
+    USIR_AUTH_LOGIN_GUARD_INVALID: ErrorCodeInfo(USIR_AUTH_LOGIN_GUARD_INVALID, 401, ("retry_in_ms",), False, False),
     USIR_AUTH_LOGIN_GUARD_REQUIRED: ErrorCodeInfo(USIR_AUTH_LOGIN_GUARD_REQUIRED, 401, (), False, False),
     USIR_AUTH_METHOD_DISABLED: ErrorCodeInfo(USIR_AUTH_METHOD_DISABLED, 403, ("method",), False, False),
     USIR_AUTH_OIDC_NONCE_MISMATCH: ErrorCodeInfo(USIR_AUTH_OIDC_NONCE_MISMATCH, 401, (), False, False),
@@ -159,8 +161,8 @@ ERROR_CODES: Final[dict[str, ErrorCodeInfo]] = {
     USIR_DIRECTORY_NOT_LISTED: ErrorCodeInfo(USIR_DIRECTORY_NOT_LISTED, 404, (), False, False),
     USIR_DIRECTORY_REJECTED: ErrorCodeInfo(USIR_DIRECTORY_REJECTED, 403, ("reason",), False, False),
     USIR_DIRECTORY_UNAVAILABLE: ErrorCodeInfo(USIR_DIRECTORY_UNAVAILABLE, 503, (), True, False),
-    USIR_DM_NUDGE_LIMIT_EXCEEDED: ErrorCodeInfo(USIR_DM_NUDGE_LIMIT_EXCEEDED, 403, ("retry_after_ms",), True, True),
-    USIR_DM_REQUEST_LIMIT_EXCEEDED: ErrorCodeInfo(USIR_DM_REQUEST_LIMIT_EXCEEDED, 403, ("retry_after_ms",), True, True),
+    USIR_DM_NUDGE_LIMIT_EXCEEDED: ErrorCodeInfo(USIR_DM_NUDGE_LIMIT_EXCEEDED, 403, ("retry_in_ms",), True, True),
+    USIR_DM_REQUEST_LIMIT_EXCEEDED: ErrorCodeInfo(USIR_DM_REQUEST_LIMIT_EXCEEDED, 403, ("retry_in_ms",), True, True),
     USIR_DM_TEMPLATE_REQUIRED: ErrorCodeInfo(USIR_DM_TEMPLATE_REQUIRED, 403, (), False, True),
     USIR_DM_THIRD_ACCOUNT: ErrorCodeInfo(USIR_DM_THIRD_ACCOUNT, 403, (), False, True),
     USIR_GOVERNANCE_APPEAL_PERIOD: ErrorCodeInfo(USIR_GOVERNANCE_APPEAL_PERIOD, 409, (), False, False),
@@ -168,14 +170,15 @@ ERROR_CODES: Final[dict[str, ErrorCodeInfo]] = {
     USIR_GOVERNANCE_REPORT_NOT_FOUND: ErrorCodeInfo(USIR_GOVERNANCE_REPORT_NOT_FOUND, 404, (), False, False),
     USIR_GOVERNANCE_SERVER_BLOCKED: ErrorCodeInfo(USIR_GOVERNANCE_SERVER_BLOCKED, 403, (), False, False),
     USIR_GOVERNANCE_TARGET_INVALID: ErrorCodeInfo(USIR_GOVERNANCE_TARGET_INVALID, 400, (), False, False),
+    USIR_MEDIA_ADDRESS_INVALID: ErrorCodeInfo(USIR_MEDIA_ADDRESS_INVALID, 400, (), False, False),
     USIR_MEDIA_CLAIM_EXPIRED: ErrorCodeInfo(USIR_MEDIA_CLAIM_EXPIRED, 410, (), False, False),
     USIR_MEDIA_CLAIM_NOT_FOUND: ErrorCodeInfo(USIR_MEDIA_CLAIM_NOT_FOUND, 404, (), False, False),
     USIR_MEDIA_NOT_ALLOWED: ErrorCodeInfo(USIR_MEDIA_NOT_ALLOWED, 403, (), False, False),
     USIR_MEDIA_QUOTA_EXCEEDED: ErrorCodeInfo(USIR_MEDIA_QUOTA_EXCEEDED, 403, ("scope", "limit_bytes", "used_bytes",), False, False),
     USIR_MEDIA_TOO_LARGE: ErrorCodeInfo(USIR_MEDIA_TOO_LARGE, 413, ("max_bytes",), False, False),
-    USIR_RELAY_QUOTA_EXCEEDED: ErrorCodeInfo(USIR_RELAY_QUOTA_EXCEEDED, 429, ("retry_after_ms",), True, False),
+    USIR_RELAY_QUOTA_EXCEEDED: ErrorCodeInfo(USIR_RELAY_QUOTA_EXCEEDED, 429, ("retry_in_ms",), True, False),
     USIR_RELAY_UNAVAILABLE: ErrorCodeInfo(USIR_RELAY_UNAVAILABLE, 404, (), False, False),
     USIR_ROOM_NOT_ALLOWED: ErrorCodeInfo(USIR_ROOM_NOT_ALLOWED, 403, (), False, True),
-    USIR_SERVICE_UNAVAILABLE: ErrorCodeInfo(USIR_SERVICE_UNAVAILABLE, 503, ("retry_after_ms",), True, False),
+    USIR_SERVICE_UNAVAILABLE: ErrorCodeInfo(USIR_SERVICE_UNAVAILABLE, 503, ("retry_in_ms",), True, False),
     USIR_USAGE_LIMIT_EXCEEDED: ErrorCodeInfo(USIR_USAGE_LIMIT_EXCEEDED, 403, ("action",), False, False),
 }

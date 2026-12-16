@@ -1,6 +1,5 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://schemas.usir.invalid/events/push/pusher-data.schema.json",
   "title": "pusher-data",
   "description": "The data object an app sends when it registers an HTTP pusher (POST /_matrix/client/v3/pushers/set). The format is event_id_only and the app asks the server not to send unread counts (MSC4076).",
   "x-usir": {

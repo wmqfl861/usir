@@ -1,6 +1,5 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://schemas.usir.invalid/events/community/org.usir.community.roles.schema.json",
   "title": "org.usir.community.roles",
   "description": "The list of admins. Only the owner may write it.",
   "x-usir": {

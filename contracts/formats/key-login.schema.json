@@ -1,6 +1,5 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://schemas.usir.invalid/formats/key-login.schema.json",
   "title": "Key login signature",
   "description": "Signed by the identity key with ctx usir:key-login:v1 and submitted to POST /_usir/client/v1/auth/key/verify. See identity.md.",
   "x-usir": {
@@ -18,19 +17,19 @@
   ],
   "properties": {
     "v": {
-      "$ref": "https://schemas.usir.invalid/events/defs.schema.json#/$defs/v"
+      "$ref": "../events/defs.schema.json#/$defs/v"
     },
     "ctx": {
       "const": "usir:key-login:v1"
     },
     "server_name": {
-      "$ref": "https://schemas.usir.invalid/events/defs.schema.json#/$defs/server_name"
+      "$ref": "../events/defs.schema.json#/$defs/server_name"
     },
     "challenge": {
-      "$ref": "https://schemas.usir.invalid/events/defs.schema.json#/$defs/b64url"
+      "$ref": "../events/defs.schema.json#/$defs/b64url"
     },
     "ts": {
-      "$ref": "https://schemas.usir.invalid/events/defs.schema.json#/$defs/ts_ms"
+      "$ref": "../events/defs.schema.json#/$defs/ts_ms"
     },
     "sig": {
       "description": "Ed25519 signature, 64 bytes, base64url without padding.",

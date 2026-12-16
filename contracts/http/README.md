@@ -23,5 +23,6 @@ OpenAPI 3.1，每个定义方一组一个文件。服务器模块在 `/_usir/` �
 - `operationId` 在所有文件里唯一，代码生成用它命名。
 - `info.x-usir-owner` 是定义方，与 `OWNERS.yaml` 一致；`info.x-usir-status` 是 `draft` 或 `frozen`。
 - 跨文件的引用用相对路径，例如 `common.yaml#/components/schemas/LoginResult`、`../formats/key-login.schema.json`。
+- 每份文件在自己的 `components.securitySchemes` 里声明用到的鉴权方式，引用 `common.yaml` 里的定义，例如 `matrixAccessToken: {$ref: 'common.yaml#/components/securitySchemes/matrixAccessToken'}`。OpenAPI 只认同一份文档里声明的鉴权方式，不声明的话生成的客户端和模拟服务器不知道这些接口要带令牌。
 
 这一版是初版：接口清单、鉴权、主要字段和错误码按开发计划写出，标着“defined by WPn”的字段由定义方在第一阶段补齐。按 OpenAPI 生成的模拟服务器（C3 和 C6 的假实现）由实现真实版本的工作包维护。

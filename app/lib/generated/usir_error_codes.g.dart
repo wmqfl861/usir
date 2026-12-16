@@ -75,11 +75,11 @@ abstract final class UsirErrorCodes {
   /// community (owner wp2), HTTP 410
   static const String communityDissolved = 'USIR_COMMUNITY_DISSOLVED';
 
-  /// community (owner wp2), HTTP 403, returned in org.usir.errcode
+  /// community (owner wp2), HTTP 403, returned by a Synapse callback
   static const String communityInvalidMuteTarget =
       'USIR_COMMUNITY_INVALID_MUTE_TARGET';
 
-  /// community (owner wp2), HTTP 403, returned in org.usir.errcode
+  /// community (owner wp2), HTTP 403, returned by a Synapse callback
   static const String communityInvalidState = 'USIR_COMMUNITY_INVALID_STATE';
 
   /// community (owner wp2), HTTP 403
@@ -92,7 +92,7 @@ abstract final class UsirErrorCodes {
   static const String communityRemoteUnreachable =
       'USIR_COMMUNITY_REMOTE_UNREACHABLE';
 
-  /// community (owner wp2), HTTP 403, returned in org.usir.errcode
+  /// community (owner wp2), HTTP 403, returned by a Synapse callback
   static const String communityUnsupportedChange =
       'USIR_COMMUNITY_UNSUPPORTED_CHANGE';
 
@@ -115,16 +115,16 @@ abstract final class UsirErrorCodes {
   /// directory (owner wp10), HTTP 503
   static const String directoryUnavailable = 'USIR_DIRECTORY_UNAVAILABLE';
 
-  /// dm (owner wp1), HTTP 403, returned in org.usir.errcode
+  /// dm (owner wp1), HTTP 403, returned by a Synapse callback
   static const String dmNudgeLimitExceeded = 'USIR_DM_NUDGE_LIMIT_EXCEEDED';
 
-  /// dm (owner wp1), HTTP 403, returned in org.usir.errcode
+  /// dm (owner wp1), HTTP 403, returned by a Synapse callback
   static const String dmRequestLimitExceeded = 'USIR_DM_REQUEST_LIMIT_EXCEEDED';
 
-  /// dm (owner wp1), HTTP 403, returned in org.usir.errcode
+  /// dm (owner wp1), HTTP 403, returned by a Synapse callback
   static const String dmTemplateRequired = 'USIR_DM_TEMPLATE_REQUIRED';
 
-  /// dm (owner wp1), HTTP 403, returned in org.usir.errcode
+  /// dm (owner wp1), HTTP 403, returned by a Synapse callback
   static const String dmThirdAccount = 'USIR_DM_THIRD_ACCOUNT';
 
   /// governance (owner wp10), HTTP 409
@@ -145,6 +145,9 @@ abstract final class UsirErrorCodes {
   /// governance (owner wp10), HTTP 400
   static const String governanceTargetInvalid =
       'USIR_GOVERNANCE_TARGET_INVALID';
+
+  /// media (owner wp2), HTTP 400
+  static const String mediaAddressInvalid = 'USIR_MEDIA_ADDRESS_INVALID';
 
   /// media (owner wp2), HTTP 410
   static const String mediaClaimExpired = 'USIR_MEDIA_CLAIM_EXPIRED';
@@ -167,7 +170,7 @@ abstract final class UsirErrorCodes {
   /// relay (owner wp1), HTTP 404
   static const String relayUnavailable = 'USIR_RELAY_UNAVAILABLE';
 
-  /// common (owner wp1), HTTP 403, returned in org.usir.errcode
+  /// common (owner wp1), HTTP 403, returned by a Synapse callback
   static const String roomNotAllowed = 'USIR_ROOM_NOT_ALLOWED';
 
   /// common (owner wp1), HTTP 503
@@ -222,6 +225,7 @@ abstract final class UsirErrorCodes {
     governanceReportNotFound,
     governanceServerBlocked,
     governanceTargetInvalid,
+    mediaAddressInvalid,
     mediaClaimExpired,
     mediaClaimNotFound,
     mediaNotAllowed,

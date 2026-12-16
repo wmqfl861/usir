@@ -1,0 +1,156 @@
+{
+  "format": "usir-testvectors-v1",
+  "generated_by": "tools/testvectors/generate.py",
+  "license": "AGPL-3.0-only",
+  "name": "errors/callback",
+  "spec": "contracts/errors/README.md",
+  "description": "What the client receives when a usir_synapse callback rejects a request with a USIR_ code: HTTP 403, the USIR_ code as errcode and the registered parameters as top-level fields. Server side: an integration test makes the pinned Synapse reject each case and asserts the status and every field except error. Core library: parsing each response with the ruma types that matrix-sdk uses must give expect.errcode and every parameter.",
+  "synapse": "1.167.0",
+  "cases": [
+    {
+      "id": "create-room",
+      "callback": "user_may_create_room",
+      "request": "POST /_matrix/client/v3/createRoom",
+      "module": {
+        "returns": [
+          "M_FORBIDDEN",
+          {
+            "errcode": "USIR_DM_TEMPLATE_REQUIRED"
+          }
+        ]
+      },
+      "status": 403,
+      "response": {
+        "errcode": "USIR_DM_TEMPLATE_REQUIRED",
+        "error": "You are not permitted to create rooms"
+      },
+      "expect": {
+        "errcode": "USIR_DM_TEMPLATE_REQUIRED",
+        "params": {}
+      }
+    },
+    {
+      "id": "invite",
+      "callback": "user_may_invite",
+      "request": "POST /_matrix/client/v3/rooms/{room_id}/invite",
+      "module": {
+        "returns": [
+          "M_FORBIDDEN",
+          {
+            "errcode": "USIR_DM_REQUEST_LIMIT_EXCEEDED",
+            "retry_in_ms": 21600000
+          }
+        ]
+      },
+      "status": 403,
+      "response": {
+        "errcode": "USIR_DM_REQUEST_LIMIT_EXCEEDED",
+        "error": "Invites have been disabled on this server",
+        "retry_in_ms": 21600000
+      },
+      "expect": {
+        "errcode": "USIR_DM_REQUEST_LIMIT_EXCEEDED",
+        "params": {
+          "retry_in_ms": 21600000
+        }
+      }
+    },
+    {
+      "id": "join",
+      "callback": "user_may_join_room",
+      "request": "POST /_matrix/client/v3/join/{room_id}",
+      "module": {
+        "returns": [
+          "M_FORBIDDEN",
+          {
+            "errcode": "USIR_ROOM_NOT_ALLOWED"
+          }
+        ]
+      },
+      "status": 403,
+      "response": {
+        "errcode": "USIR_ROOM_NOT_ALLOWED",
+        "error": "Not allowed to join this room"
+      },
+      "expect": {
+        "errcode": "USIR_ROOM_NOT_ALLOWED",
+        "params": {}
+      }
+    },
+    {
+      "id": "send-message",
+      "callback": "check_event_for_spam",
+      "request": "PUT /_matrix/client/v3/rooms/{room_id}/send/{type}/{txn_id}",
+      "module": {
+        "returns": [
+          "M_FORBIDDEN",
+          {
+            "errcode": "USIR_DM_NUDGE_LIMIT_EXCEEDED",
+            "retry_in_ms": 3600000
+          }
+        ]
+      },
+      "status": 403,
+      "response": {
+        "errcode": "USIR_DM_NUDGE_LIMIT_EXCEEDED",
+        "error": "This message has been rejected as probable spam",
+        "retry_in_ms": 3600000
+      },
+      "expect": {
+        "errcode": "USIR_DM_NUDGE_LIMIT_EXCEEDED",
+        "params": {
+          "retry_in_ms": 3600000
+        }
+      }
+    },
+    {
+      "id": "send-state",
+      "callback": "check_event_allowed",
+      "request": "PUT /_matrix/client/v3/rooms/{room_id}/state/org.usir.community/",
+      "module": {
+        "raises": {
+          "http": 403,
+          "errcode": "USIR_COMMUNITY_INVALID_STATE",
+          "error": "rejected org.usir.community",
+          "additional_fields": {
+            "event_type": "org.usir.community"
+          }
+        }
+      },
+      "status": 403,
+      "response": {
+        "errcode": "USIR_COMMUNITY_INVALID_STATE",
+        "error": "rejected org.usir.community",
+        "event_type": "org.usir.community"
+      },
+      "expect": {
+        "errcode": "USIR_COMMUNITY_INVALID_STATE",
+        "params": {
+          "event_type": "org.usir.community"
+        }
+      }
+    },
+    {
+      "id": "send-state-no-params",
+      "callback": "check_event_allowed",
+      "request": "PUT /_matrix/client/v3/rooms/{room_id}/state/org.usir.community.mute/",
+      "module": {
+        "raises": {
+          "http": 403,
+          "errcode": "USIR_COMMUNITY_INVALID_MUTE_TARGET",
+          "error": "rejected org.usir.community.mute",
+          "additional_fields": {}
+        }
+      },
+      "status": 403,
+      "response": {
+        "errcode": "USIR_COMMUNITY_INVALID_MUTE_TARGET",
+        "error": "rejected org.usir.community.mute"
+      },
+      "expect": {
+        "errcode": "USIR_COMMUNITY_INVALID_MUTE_TARGET",
+        "params": {}
+      }
+    }
+  ]
+}

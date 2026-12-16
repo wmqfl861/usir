@@ -22,5 +22,5 @@ errors:
   - code: USIR_SERVICE_UNAVAILABLE
     http: 503
     doc: 模块依赖的服务暂时不可用
-    params: [retry_after_ms]
+    params: [retry_in_ms]
     retry: true

@@ -11,7 +11,7 @@ pub struct ErrorCodeInfo {
     pub params: &'static [&'static str],
     /// Retrying later can succeed.
     pub retry: bool,
-    /// Returned by a Synapse callback in the field `org.usir.errcode`.
+    /// Returned by a Synapse callback (always HTTP 403), with the code as errcode.
     pub via_callback: bool,
 }
 
@@ -61,9 +61,9 @@ pub const USIR_AUTH_REAUTH_INVALID: &str = "USIR_AUTH_REAUTH_INVALID";
 pub const USIR_AUTH_TAKEOVER_NOT_FOUND: &str = "USIR_AUTH_TAKEOVER_NOT_FOUND";
 /// community (owner wp2), HTTP 410
 pub const USIR_COMMUNITY_DISSOLVED: &str = "USIR_COMMUNITY_DISSOLVED";
-/// community (owner wp2), HTTP 403, returned in org.usir.errcode
+/// community (owner wp2), HTTP 403, returned by a Synapse callback
 pub const USIR_COMMUNITY_INVALID_MUTE_TARGET: &str = "USIR_COMMUNITY_INVALID_MUTE_TARGET";
-/// community (owner wp2), HTTP 403, returned in org.usir.errcode
+/// community (owner wp2), HTTP 403, returned by a Synapse callback
 pub const USIR_COMMUNITY_INVALID_STATE: &str = "USIR_COMMUNITY_INVALID_STATE";
 /// community (owner wp2), HTTP 403
 pub const USIR_COMMUNITY_LIMIT_EXCEEDED: &str = "USIR_COMMUNITY_LIMIT_EXCEEDED";
@@ -71,7 +71,7 @@ pub const USIR_COMMUNITY_LIMIT_EXCEEDED: &str = "USIR_COMMUNITY_LIMIT_EXCEEDED";
 pub const USIR_COMMUNITY_NOT_FOUND: &str = "USIR_COMMUNITY_NOT_FOUND";
 /// community (owner wp2), HTTP 502
 pub const USIR_COMMUNITY_REMOTE_UNREACHABLE: &str = "USIR_COMMUNITY_REMOTE_UNREACHABLE";
-/// community (owner wp2), HTTP 403, returned in org.usir.errcode
+/// community (owner wp2), HTTP 403, returned by a Synapse callback
 pub const USIR_COMMUNITY_UNSUPPORTED_CHANGE: &str = "USIR_COMMUNITY_UNSUPPORTED_CHANGE";
 /// dev (owner wp1), HTTP 400
 pub const USIR_DEV_BAD_REQUEST: &str = "USIR_DEV_BAD_REQUEST";
@@ -85,13 +85,13 @@ pub const USIR_DIRECTORY_NOT_LISTED: &str = "USIR_DIRECTORY_NOT_LISTED";
 pub const USIR_DIRECTORY_REJECTED: &str = "USIR_DIRECTORY_REJECTED";
 /// directory (owner wp10), HTTP 503
 pub const USIR_DIRECTORY_UNAVAILABLE: &str = "USIR_DIRECTORY_UNAVAILABLE";
-/// dm (owner wp1), HTTP 403, returned in org.usir.errcode
+/// dm (owner wp1), HTTP 403, returned by a Synapse callback
 pub const USIR_DM_NUDGE_LIMIT_EXCEEDED: &str = "USIR_DM_NUDGE_LIMIT_EXCEEDED";
-/// dm (owner wp1), HTTP 403, returned in org.usir.errcode
+/// dm (owner wp1), HTTP 403, returned by a Synapse callback
 pub const USIR_DM_REQUEST_LIMIT_EXCEEDED: &str = "USIR_DM_REQUEST_LIMIT_EXCEEDED";
-/// dm (owner wp1), HTTP 403, returned in org.usir.errcode
+/// dm (owner wp1), HTTP 403, returned by a Synapse callback
 pub const USIR_DM_TEMPLATE_REQUIRED: &str = "USIR_DM_TEMPLATE_REQUIRED";
-/// dm (owner wp1), HTTP 403, returned in org.usir.errcode
+/// dm (owner wp1), HTTP 403, returned by a Synapse callback
 pub const USIR_DM_THIRD_ACCOUNT: &str = "USIR_DM_THIRD_ACCOUNT";
 /// governance (owner wp10), HTTP 409
 pub const USIR_GOVERNANCE_APPEAL_PERIOD: &str = "USIR_GOVERNANCE_APPEAL_PERIOD";
@@ -103,6 +103,8 @@ pub const USIR_GOVERNANCE_REPORT_NOT_FOUND: &str = "USIR_GOVERNANCE_REPORT_NOT_F
 pub const USIR_GOVERNANCE_SERVER_BLOCKED: &str = "USIR_GOVERNANCE_SERVER_BLOCKED";
 /// governance (owner wp10), HTTP 400
 pub const USIR_GOVERNANCE_TARGET_INVALID: &str = "USIR_GOVERNANCE_TARGET_INVALID";
+/// media (owner wp2), HTTP 400
+pub const USIR_MEDIA_ADDRESS_INVALID: &str = "USIR_MEDIA_ADDRESS_INVALID";
 /// media (owner wp2), HTTP 410
 pub const USIR_MEDIA_CLAIM_EXPIRED: &str = "USIR_MEDIA_CLAIM_EXPIRED";
 /// media (owner wp2), HTTP 404
@@ -117,7 +119,7 @@ pub const USIR_MEDIA_TOO_LARGE: &str = "USIR_MEDIA_TOO_LARGE";
 pub const USIR_RELAY_QUOTA_EXCEEDED: &str = "USIR_RELAY_QUOTA_EXCEEDED";
 /// relay (owner wp1), HTTP 404
 pub const USIR_RELAY_UNAVAILABLE: &str = "USIR_RELAY_UNAVAILABLE";
-/// common (owner wp1), HTTP 403, returned in org.usir.errcode
+/// common (owner wp1), HTTP 403, returned by a Synapse callback
 pub const USIR_ROOM_NOT_ALLOWED: &str = "USIR_ROOM_NOT_ALLOWED";
 /// common (owner wp1), HTTP 503
 pub const USIR_SERVICE_UNAVAILABLE: &str = "USIR_SERVICE_UNAVAILABLE";
@@ -178,7 +180,7 @@ pub const ALL: &[ErrorCodeInfo] = &[
     ErrorCodeInfo {
         code: USIR_AUTH_DELIVERY_LIMIT_EXCEEDED,
         http: 429,
-        params: &["retry_after_ms"],
+        params: &["retry_in_ms"],
         retry: true,
         via_callback: false,
     },
@@ -227,7 +229,7 @@ pub const ALL: &[ErrorCodeInfo] = &[
     ErrorCodeInfo {
         code: USIR_AUTH_LOGIN_GUARD_INVALID,
         http: 401,
-        params: &["retry_after_ms"],
+        params: &["retry_in_ms"],
         retry: false,
         via_callback: false,
     },
@@ -374,14 +376,14 @@ pub const ALL: &[ErrorCodeInfo] = &[
     ErrorCodeInfo {
         code: USIR_DM_NUDGE_LIMIT_EXCEEDED,
         http: 403,
-        params: &["retry_after_ms"],
+        params: &["retry_in_ms"],
         retry: true,
         via_callback: true,
     },
     ErrorCodeInfo {
         code: USIR_DM_REQUEST_LIMIT_EXCEEDED,
         http: 403,
-        params: &["retry_after_ms"],
+        params: &["retry_in_ms"],
         retry: true,
         via_callback: true,
     },
@@ -435,6 +437,13 @@ pub const ALL: &[ErrorCodeInfo] = &[
         via_callback: false,
     },
     ErrorCodeInfo {
+        code: USIR_MEDIA_ADDRESS_INVALID,
+        http: 400,
+        params: &[],
+        retry: false,
+        via_callback: false,
+    },
+    ErrorCodeInfo {
         code: USIR_MEDIA_CLAIM_EXPIRED,
         http: 410,
         params: &[],
@@ -472,7 +481,7 @@ pub const ALL: &[ErrorCodeInfo] = &[
     ErrorCodeInfo {
         code: USIR_RELAY_QUOTA_EXCEEDED,
         http: 429,
-        params: &["retry_after_ms"],
+        params: &["retry_in_ms"],
         retry: true,
         via_callback: false,
     },
@@ -493,7 +502,7 @@ pub const ALL: &[ErrorCodeInfo] = &[
     ErrorCodeInfo {
         code: USIR_SERVICE_UNAVAILABLE,
         http: 503,
-        params: &["retry_after_ms"],
+        params: &["retry_in_ms"],
         retry: true,
         via_callback: false,
     },

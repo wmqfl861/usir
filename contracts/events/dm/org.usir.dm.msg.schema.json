@@ -1,6 +1,5 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://schemas.usir.invalid/events/dm/org.usir.dm.msg.schema.json",
   "title": "org.usir.dm.msg",
   "description": "Decrypted content of a DM message sent through the server (outer type m.room.encrypted). The content is a standard Matrix message content (text, image, voice and file use the standard msgtypes) plus the org.usir.dm field. Recalls use the standard redaction event.",
   "x-usir": {

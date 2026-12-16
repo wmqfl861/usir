@@ -1,6 +1,5 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://schemas.usir.invalid/events/identity/org.usir.device.record_key.schema.json",
   "title": "org.usir.device.record_key",
   "description": "Hands the record key from an old device to a new one after the old device verified it, because the SDK does not forward custom secrets. Sent only to cross-signed devices of the sender's own account; the receiver only accepts it from such a device.",
   "x-usir": {

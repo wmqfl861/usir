@@ -1,6 +1,5 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://schemas.usir.invalid/events/p2p/org.usir.p2p.offer.schema.json",
   "title": "org.usir.p2p.offer",
   "description": "Connection invitation, the first signalling message. When both sides send an offer at the same time, the offer of the account whose user ID sorts first wins. An offer is valid for about 10 seconds. Signalling messages are only exchanged between the two accounts registered for the DM; messages from any other account are dropped.",
   "x-usir": {

@@ -1,6 +1,5 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://schemas.usir.invalid/events/report/org.usir.report.ack.schema.json",
   "title": "org.usir.report.ack",
   "description": "An admin's app confirms it received a report.",
   "x-usir": {

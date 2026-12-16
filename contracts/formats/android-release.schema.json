@@ -1,6 +1,5 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://schemas.usir.invalid/formats/android-release.schema.json",
   "title": "Android release manifest",
   "description": "Signed with the release key, ctx usir:android-release:v1. See android-release.md.",
   "x-usir": {
@@ -23,7 +22,7 @@
   ],
   "properties": {
     "v": {
-      "$ref": "https://schemas.usir.invalid/events/defs.schema.json#/$defs/v"
+      "$ref": "../events/defs.schema.json#/$defs/v"
     },
     "ctx": {
       "const": "usir:android-release:v1"
@@ -55,7 +54,7 @@
     "notes": {
       "type": "object",
       "propertyNames": {
-        "$ref": "https://schemas.usir.invalid/events/defs.schema.json#/$defs/lang"
+        "$ref": "../events/defs.schema.json#/$defs/lang"
       },
       "additionalProperties": {
         "type": "string",
@@ -63,7 +62,7 @@
       }
     },
     "ts": {
-      "$ref": "https://schemas.usir.invalid/events/defs.schema.json#/$defs/ts_ms"
+      "$ref": "../events/defs.schema.json#/$defs/ts_ms"
     },
     "next_key": {
       "type": "object",
@@ -76,7 +75,7 @@
       ],
       "properties": {
         "v": {
-          "$ref": "https://schemas.usir.invalid/events/defs.schema.json#/$defs/v"
+          "$ref": "../events/defs.schema.json#/$defs/v"
         },
         "ctx": {
           "const": "usir:release-key-rotation:v1"
@@ -86,7 +85,7 @@
           "pattern": "^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$"
         },
         "ts": {
-          "$ref": "https://schemas.usir.invalid/events/defs.schema.json#/$defs/ts_ms"
+          "$ref": "../events/defs.schema.json#/$defs/ts_ms"
         },
         "sig": {
           "type": "string",

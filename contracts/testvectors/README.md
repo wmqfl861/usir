@@ -1,6 +1,6 @@
 # 测试向量
 
-跨语言的约定用同一批样例对齐：Rust、Python 和网页端的测试读这里的文件，不各写各的预期值。定义方是 WP4，直连协议的样例（`p2p/`）归 WP5。
+跨语言的约定用同一批样例对齐：Rust、Python 和网页端的测试读这里的文件，不各写各的预期值。定义方是 WP4，直连协议的样例（`p2p/`）归 WP5，错误应答的样例（`errors/`）归 WP0。
 
 | 文件 | 内容 | 格式说明 |
 | --- | --- | --- |
@@ -9,6 +9,7 @@
 | `signing/canonical-json.json` | 规范 JSON，包括应当拒绝的输入 | [signing.md](../formats/signing.md) |
 | `signing/ed25519.json` | 签名和核对，包括应当拒绝的签名 | [signing.md](../formats/signing.md) |
 | `oidc-nonce/nonce.json` | 第三方登录的随机数 | [oidc-nonce.md](../formats/oidc-nonce.md) |
+| `errors/callback.json` | 模块经 Synapse 回调拒绝请求时客户端收到的应答，服务器和核心库各有一个测试钉住它 | [errors/README.md](../errors/README.md) |
 
 ## 文件的写法
 

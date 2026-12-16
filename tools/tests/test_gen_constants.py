@@ -75,7 +75,7 @@ errors:
   - code: USIR_SAMPLE_SECOND
     http: 403
     doc: second
-    params: [retry_after_ms]
+    params: [retry_in_ms]
     retry: true
     via: callback
 """
@@ -118,7 +118,7 @@ def test_error_codes_load(tmp_path: Path) -> None:
     assert (first.http, first.params, first.retry, first.via_callback) == (400, (), False, False)
     assert (second.http, second.params, second.retry, second.via_callback) == (
         403,
-        ("retry_after_ms",),
+        ("retry_in_ms",),
         True,
         True,
     )
@@ -139,7 +139,8 @@ def test_error_codes_load(tmp_path: Path) -> None:
         {"sample.yaml": ERRORS_OK.replace("http: 400", "http: 200")},
         {"sample.yaml": ERRORS_OK.replace("http: 400", "http: true")},
         {"sample.yaml": ERRORS_OK.replace("doc: first", "doc: ''")},
-        {"sample.yaml": ERRORS_OK.replace("[retry_after_ms]", "[RetryAfter]")},
+        {"sample.yaml": ERRORS_OK.replace("[retry_in_ms]", "[RetryAfter]")},
+        {"sample.yaml": ERRORS_OK.replace("[retry_in_ms]", "[retry_in_ms, retry_in_ms]")},
         {"sample.yaml": ERRORS_OK.replace("retry: true", "retry: later")},
         {"sample.yaml": ERRORS_OK.replace("via: callback", "via: header")},
         {"sample.yaml": ERRORS_OK.replace("http: 403", "http: 429")},
@@ -152,6 +153,22 @@ def test_error_codes_load(tmp_path: Path) -> None:
 def test_malformed_error_files_are_rejected(tmp_path: Path, files: dict[str, str]) -> None:
     with pytest.raises(ConstantsError):
         gen_constants.load_errors(_errors_dir(tmp_path, files))
+
+
+@pytest.mark.parametrize("name", sorted(gen_constants.RESERVED_PARAMS))
+def test_parameters_that_ruma_drops_are_refused(tmp_path: Path, name: str) -> None:
+    # ruma parses these names as standard fields and drops them for USIR_ codes
+    # (contracts/errors/README.md), so the core library would never see them.
+    body = ERRORS_OK.replace("[retry_in_ms]", f"[{name}]")
+    with pytest.raises(ConstantsError, match="ruma drops"):
+        gen_constants.load_errors(_errors_dir(tmp_path, {"sample.yaml": body}))
+
+
+def test_registered_parameters_avoid_the_names_ruma_drops() -> None:
+    errors = gen_constants.load_errors(ROOT / gen_constants.ERRORS_DIR)
+    assert all(not set(e.params) & gen_constants.RESERVED_PARAMS for e in errors)
+    retrying = [e for e in errors if "retry_in_ms" in e.params]
+    assert {"USIR_DM_REQUEST_LIMIT_EXCEEDED", "USIR_SERVICE_UNAVAILABLE"} <= {e.code for e in retrying}
 
 
 def test_every_language_gets_every_error_code() -> None:
@@ -176,4 +193,4 @@ def test_generated_python_error_table_is_importable() -> None:
     table = namespace["ERROR_CODES"]
     assert table["USIR_ROOM_NOT_ALLOWED"].via_callback is True
     assert table["USIR_SERVICE_UNAVAILABLE"].retry is True
-    assert table["USIR_SERVICE_UNAVAILABLE"].params == ("retry_after_ms",)
+    assert table["USIR_SERVICE_UNAVAILABLE"].params == ("retry_in_ms",)

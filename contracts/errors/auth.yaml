@@ -31,7 +31,7 @@ errors:
   - code: USIR_AUTH_DELIVERY_LIMIT_EXCEEDED
     http: 429
     doc: 同一个号码、邮箱、地址或国家的发送次数超过限额，或者全天的总预算用完
-    params: [retry_after_ms]
+    params: [retry_in_ms]
     retry: true
   - code: USIR_AUTH_DELIVERY_FAILED
     http: 502
@@ -61,7 +61,7 @@ errors:
   - code: USIR_AUTH_LOGIN_GUARD_INVALID
     http: 401
     doc: 登录保护口令不对
-    params: [retry_after_ms]
+    params: [retry_in_ms]
   - code: USIR_AUTH_REAUTH_INVALID
     http: 401
     doc: 二次验证的凭证不对、已用过、已过期，或者用途不符
