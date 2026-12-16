@@ -1,0 +1,40 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Which pipeline runs for which changed paths (see tools/ci/changes.py).
+# Patterns use the same syntax as OWNERS.yaml (tools/ci/pathmatch.py).
+# A change matching `all` runs every pipeline. Pushes to main and manual runs
+# use the same rules; scheduled runs live in their own workflows.
+
+version: 1
+
+all:
+  - .github/workflows/ci.yml
+  - tools/ci/pipelines.yaml
+
+pipelines:
+  contracts:
+    - contracts/
+    - tools/gen_constants.py
+    # Generated from contracts/constants.yaml; hand edits must fail the check.
+    - core/usir-types/src/constants.rs
+    - server/synapse-modules/usir_synapse/common/constants.py
+    - app/lib/generated/usir_constants.g.dart
+    - web/shared/constants.ts
+    - .github/workflows/contracts.yml
+  server:
+    - server/
+    - tools/dev/
+    - .github/workflows/server.yml
+  core:
+    - core/
+    - .github/workflows/core.yml
+  app:
+    - app/
+    - .github/workflows/app.yml
+  web:
+    - web/
+    - .github/workflows/web.yml
+  tools:
+    - tools/
+    - OWNERS.yaml
+    - .github/

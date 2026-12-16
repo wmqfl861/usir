@@ -1,0 +1,73 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Minimal local development environment of U社: one Synapse homeserver
+# (hs1.usir.test) with PostgreSQL and the development login module.
+#
+# Start it with `tools/dev/env.sh up` from the repository root. The client API
+# is published on http://127.0.0.1:8008 only. 0A extends this file with a
+# second, federated homeserver, coturn, the ingress proxy and the fakes for
+# mail, SMS, third-party login and push.
+#
+# No credential lives in this file: PostgreSQL trusts connections on the
+# private compose network, and Synapse generates its signing key on first start.
+
+name: usir-dev
+
+services:
+  hs1-db:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: synapse
+      POSTGRES_DB: synapse
+      POSTGRES_HOST_AUTH_METHOD: trust
+      # Synapse requires the C collation.
+      POSTGRES_INITDB_ARGS: --encoding=UTF8 --lc-collate=C --lc-ctype=C
+    volumes:
+      - hs1-db:/var/lib/postgresql
+    networks: [usir-dev]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U synapse -d synapse"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  hs1:
+    image: matrixdotorg/synapse:v1.167.0
+    depends_on:
+      hs1-db:
+        condition: service_healthy
+    # The image drops to uid 991 before starting Synapse; make the data volume
+    # writable for it first. Synapse generates the missing signing key itself.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - >-
+        mkdir -p /data/media_store && chown -R 991:991 /data &&
+        exec /start.py run
+        --config-path /config/common.yaml
+        --config-path /config/hs1.yaml
+    environment:
+      # Load the modules straight from the source tree.
+      PYTHONPATH: /modules
+    volumes:
+      - ./synapse:/config:ro
+      - ../../synapse-modules:/modules:ro
+      - hs1-data:/data
+    ports:
+      - "127.0.0.1:8008:8008"
+    networks:
+      usir-dev:
+        aliases: [hs1.usir.test]
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8008/health || exit 1"]
+      interval: 2s
+      timeout: 3s
+      retries: 60
+      start_period: 5s
+
+volumes:
+  hs1-db: {}
+  hs1-data: {}
+
+networks:
+  usir-dev: {}

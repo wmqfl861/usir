@@ -1,0 +1,195 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Development login: issue a Matrix login token for any account, no questions asked.
+
+``POST /_usir/client/v1/auth/dev/login`` takes an optional JSON body::
+
+    {"v": 1, "localpart": "alice", "displayname": "Alice"}
+
+and answers with the response shape shared by every login endpoint (C3)::
+
+    {"v": 1, "login_token": "...", "user_id": "@alice:hs1.usir.test",
+     "new_account": true, "takeover_required": false, "expires_in_ms": 120000}
+
+The client then logs in with the standard Matrix API:
+``POST /_matrix/client/v3/login`` with ``{"type": "m.login.token", "token": ...}``.
+
+Without ``localpart`` a new account with a random ID in the shape of a regular
+U社 account (``u`` + 16 base32 characters) is created on every call.
+
+This lets anyone log in as anyone, so the module refuses to load unless the
+server name is under the reserved development domain (see ``is_dev_server_name``).
+"""
+
+from __future__ import annotations
+
+import base64
+import logging
+import re
+import secrets
+from dataclasses import dataclass
+from typing import Any
+
+from synapse.module_api import (
+    DirectServeJsonResource,
+    ModuleApi,
+    SynapseRequest,
+    errors,
+    parse_json_object_from_request,
+)
+
+from usir_synapse.common import constants
+
+logger = logging.getLogger(__name__)
+
+DEV_LOGIN_PATH = constants.HTTP_CLIENT_V1 + "/auth/dev/login"
+PAYLOAD_VERSION = 1
+DEFAULT_TOKEN_LIFETIME_MS = 2 * 60 * 1000
+MIN_TOKEN_LIFETIME_MS = 1000
+MAX_TOKEN_LIFETIME_MS = 10 * 60 * 1000
+
+ERRCODE_BAD_REQUEST = "USIR_DEV_BAD_REQUEST"
+ERRCODE_INVALID_LOCALPART = "USIR_DEV_INVALID_LOCALPART"
+
+# Matrix user ID localpart grammar (lowercase only), capped well below the
+# 255-byte limit on the full user ID.
+_LOCALPART_RE = re.compile(r"^[a-z0-9._=/+\-]{1,64}$")
+_MAX_DISPLAYNAME_LENGTH = 256
+
+
+class NotADevServerError(Exception):
+    """Raised at load time when the homeserver is not a development server."""
+
+
+@dataclass(frozen=True)
+class DevLoginConfig:
+    token_lifetime_ms: int = DEFAULT_TOKEN_LIFETIME_MS
+
+
+@dataclass(frozen=True)
+class DevLoginRequest:
+    localpart: str | None
+    displayname: str | None
+
+
+def is_dev_server_name(server_name: str) -> bool:
+    """True if ``server_name`` (optionally with a port) is under the dev domain."""
+    host = server_name.strip().lower()
+    if host.startswith("["):  # IPv6 literal: never a development name
+        return False
+    name, sep, port = host.rpartition(":")
+    if sep and port.isdigit():
+        host = name
+    host = host.rstrip(".")
+    dev = constants.DEV_DOMAIN
+    return host == dev or host.endswith("." + dev)
+
+
+def random_localpart() -> str:
+    """A localpart shaped like a regular account ID: ``u`` + 80 random bits in base32."""
+    return "u" + base64.b32encode(secrets.token_bytes(10)).decode("ascii").lower()
+
+
+def parse_request(body: dict[str, Any]) -> DevLoginRequest:
+    """Validate the request body. Raises ``SynapseError`` with a USIR_ error code."""
+    version = body.get("v", PAYLOAD_VERSION)
+    if not isinstance(version, int) or isinstance(version, bool) or version < 1:
+        raise errors.SynapseError(400, "'v' must be a positive integer", ERRCODE_BAD_REQUEST)
+
+    localpart = body.get("localpart")
+    if localpart is not None and (
+        not isinstance(localpart, str) or not _LOCALPART_RE.match(localpart)
+    ):
+        raise errors.SynapseError(
+            400,
+            "'localpart' must match [a-z0-9._=/+-]{1,64}",
+            ERRCODE_INVALID_LOCALPART,
+        )
+
+    displayname = body.get("displayname")
+    if displayname is not None and (
+        not isinstance(displayname, str) or len(displayname) > _MAX_DISPLAYNAME_LENGTH
+    ):
+        raise errors.SynapseError(
+            400,
+            f"'displayname' must be a string of at most {_MAX_DISPLAYNAME_LENGTH} characters",
+            ERRCODE_BAD_REQUEST,
+        )
+
+    return DevLoginRequest(localpart=localpart, displayname=displayname)
+
+
+class DevLoginModule:
+    """Synapse module registering the development login endpoint."""
+
+    def __init__(self, config: DevLoginConfig, api: ModuleApi) -> None:
+        if not is_dev_server_name(api.server_name):
+            raise NotADevServerError(
+                f"usir_synapse_dev must only run on development servers "
+                f"(*.{constants.DEV_DOMAIN}); refusing to load on {api.server_name!r}"
+            )
+        self._api = api
+        self._config = config
+        api.register_web_resource(DEV_LOGIN_PATH, DevLoginResource(api, config))
+        logger.warning(
+            "usir_synapse_dev loaded: %s lets anyone log in as any account",
+            DEV_LOGIN_PATH,
+        )
+
+    @staticmethod
+    def parse_config(config: dict[str, Any] | None) -> DevLoginConfig:
+        config = config or {}
+        unknown = set(config) - {"token_lifetime_ms"}
+        if unknown:
+            raise ValueError(f"unknown usir_synapse_dev options: {sorted(unknown)}")
+        lifetime = config.get("token_lifetime_ms", DEFAULT_TOKEN_LIFETIME_MS)
+        if (
+            not isinstance(lifetime, int)
+            or isinstance(lifetime, bool)
+            or not MIN_TOKEN_LIFETIME_MS <= lifetime <= MAX_TOKEN_LIFETIME_MS
+        ):
+            raise ValueError(
+                f"token_lifetime_ms must be an integer between "
+                f"{MIN_TOKEN_LIFETIME_MS} and {MAX_TOKEN_LIFETIME_MS}"
+            )
+        return DevLoginConfig(token_lifetime_ms=lifetime)
+
+
+class DevLoginResource(DirectServeJsonResource):
+    def __init__(self, api: ModuleApi, config: DevLoginConfig) -> None:
+        super().__init__()
+        self._api = api
+        self._config = config
+
+    async def _async_render_POST(self, request: SynapseRequest) -> tuple[int, dict[str, Any]]:
+        body = parse_json_object_from_request(request, allow_empty_body=True)
+        return 200, await handle_dev_login(self._api, self._config, parse_request(body))
+
+
+async def handle_dev_login(
+    api: ModuleApi, config: DevLoginConfig, req: DevLoginRequest
+) -> dict[str, Any]:
+    """Create the account if needed and issue a one-time login token for it."""
+    localpart = req.localpart or random_localpart()
+    user_id = api.get_qualified_user_id(localpart)
+
+    new_account = False
+    if await api.check_user_exists(user_id) is None:
+        try:
+            user_id = await api.register_user(localpart, displayname=req.displayname)
+            new_account = True
+        except errors.SynapseError as err:
+            # Lost a race with a concurrent request for the same localpart.
+            if err.errcode != errors.Codes.USER_IN_USE:
+                raise
+
+    token = await api.create_login_token(user_id, duration_in_ms=config.token_lifetime_ms)
+    # Never log the token: it is a credential.
+    logger.info("dev login issued for %s (new_account=%s)", user_id, new_account)
+    return {
+        "v": PAYLOAD_VERSION,
+        "login_token": token,
+        "user_id": user_id,
+        "new_account": new_account,
+        "takeover_required": False,
+        "expires_in_ms": config.token_lifetime_ms,
+    }

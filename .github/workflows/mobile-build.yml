@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Builds the mobile packages after a merge to main: Android store and website
+# builds plus the core self-check on the emulator, and the iOS simulator build
+# with smoke test and self-check. Only the newest commit is built.
+# Empty shell for now: 0B step 2 fills it in.
+
+name: mobile-build
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - core/**
+      - app/**
+      - .github/workflows/mobile-build.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mobile-build
+  cancel-in-progress: true
+
+jobs:
+  shell:
+    name: shell
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - run: echo "the mobile-build pipeline is an empty shell; see .github/workflows/mobile-build.yml"

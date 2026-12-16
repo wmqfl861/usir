@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Pipeline for the Rust workspace (core/). Called from ci.yml.
+# Empty shell for now: 0B step 1 fills it in: format, clippy, tests, the
+# dependency license check, the check that only usir-matrix depends on
+# matrix-sdk, and the Android cross-compile.
+
+name: core
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  shell:
+    name: shell
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - run: echo "the core pipeline is an empty shell; see .github/workflows/core.yml"

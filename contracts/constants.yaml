@@ -1,0 +1,74 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Global constants of U社 (usir): namespace, domains and package names.
+#
+# This file is the single source of truth. After editing it, run
+#     python3 tools/gen_constants.py
+# and commit the regenerated files together with this one. CI fails when the
+# generated files do not match (`python3 tools/gen_constants.py --check`).
+#
+# Most values are placeholders until the official ones are decided: the event
+# namespace and the app id before G1, the domain and the official server name
+# before G2. The server name cannot change after launch, and the namespace is
+# hard to change once events with it exist in rooms.
+#
+# Changing this file is a change to an interface contract: label the PR
+# `contracts` and add a line to contracts/CHANGELOG.md.
+#
+# Each entry has:
+#   name:  snake_case identifier; generators convert it to each language's style
+#   value: a string or a list of strings (printable ASCII, no quotes or backslashes)
+#   doc:   one English sentence, emitted as a doc comment in every language
+
+version: 1
+
+constants:
+  - name: namespace
+    value: org.usir
+    doc: >-
+      Namespace prefix of custom Matrix event types, auth types and profile
+      fields, used as "<namespace>.<name>".
+
+  - name: http_prefix
+    value: /_usir
+    doc: Root path of every U社 HTTP API served by the server modules.
+
+  - name: http_client_v1
+    value: /_usir/client/v1
+    doc: Path prefix of the v1 client API (Matrix access token, except before login).
+
+  - name: http_admin_v1
+    value: /_usir/admin/v1
+    doc: Path prefix of the v1 admin API (governance console session).
+
+  - name: http_public_v1
+    value: /_usir/public/v1
+    doc: Path prefix of the v1 public API (no auth, rate limited by source address).
+
+  - name: website_domain
+    value: usir.example
+    doc: Domain of the official website, used in user and community links (placeholder).
+
+  - name: official_server_name
+    value: usir.example
+    doc: Matrix server name of the official homeserver (placeholder, immutable after launch).
+
+  - name: link_scheme
+    value: usir
+    doc: Custom URL scheme registered by the app for in-app links, as in "usir://".
+
+  - name: app_id
+    value: org.usir.app
+    doc: Android application id and iOS bundle identifier of the app (placeholder).
+
+  - name: dev_domain
+    value: usir.test
+    doc: >-
+      Parent domain of development homeservers, under the reserved .test TLD;
+      usir_synapse_dev refuses to load on any other server name.
+
+  - name: dev_server_names
+    value:
+      - hs1.usir.test
+      - hs2.usir.test
+    doc: Server names of the two local development homeservers.

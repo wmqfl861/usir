@@ -1,0 +1,48 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# The `usir-synapse` distribution ships only the `usir_synapse` package.
+# `usir_synapse_dev` is deliberately excluded: development environments load it
+# from source via PYTHONPATH, and it must never reach a release image.
+
+[build-system]
+requires = ["setuptools>=80"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "usir-synapse"
+version = "0.0.0"
+description = "Synapse modules of U社"
+license = "AGPL-3.0-only"
+requires-python = ">=3.13"
+# Synapse itself is provided by the homeserver environment; it is pinned for
+# development in requirements-dev.txt.
+dependencies = []
+
+[tool.setuptools.packages.find]
+include = ["usir_synapse", "usir_synapse.*"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+extend-exclude = ["usir_synapse/common/constants.py"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "S", "SIM", "RUF"]
+ignore = [
+    "RUF001",  # ambiguous unicode in strings: Chinese text is intended
+    "RUF002",
+    "RUF003",
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "S105", "S106"]  # asserts and fake tokens are fine in tests
+
+[tool.ruff.lint.isort]
+known-first-party = ["usir_synapse", "usir_synapse_dev"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+# importlib mode lets sub-packages use the same test file names.
+addopts = "-q --import-mode=importlib"
+filterwarnings = ["ignore::DeprecationWarning:synapse.*", "ignore::DeprecationWarning:twisted.*"]

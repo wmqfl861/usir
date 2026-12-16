@@ -1,0 +1,14 @@
+# tools
+
+脚本和代码生成，归集成值守。依赖装在 `pip install -r tools/requirements.txt`，测试是 `python3 -m pytest -q tools/tests`。
+
+| 路径 | 用途 |
+| --- | --- |
+| `gen_constants.py` | 从 `contracts/constants.yaml` 生成 Rust、Python、Dart 和 TypeScript 的常量；`--check` 只检查 |
+| `ci/owners.py` | `OWNERS.yaml` 的校验（`validate`）、查归属（`who <路径>`）和 PR 的归属检查（`check`） |
+| `ci/changes.py` | 按 `ci/pipelines.yaml` 决定一次改动要跑哪几条流水线 |
+| `ci/spdx.py` | 检查源文件开头的 SPDX 许可标识 |
+| `ci/pathmatch.py` | 上面几个脚本共用的路径模式 |
+| `dev/env.sh` | 本地开发环境：`up`、`down`、`reset`、`ps`、`logs`、`smoke` |
+| `dev/smoke.py` | 开发环境的冒烟测试，只用标准库 |
+| `dev/probe.sh` | 实测开发容器里 Docker 和容器网络能做什么，结论写在根目录的 README |

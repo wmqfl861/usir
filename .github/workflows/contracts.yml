@@ -1,0 +1,42 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Pipeline for interface contracts (contracts/). Called from ci.yml.
+# The skeleton checks the generated constants; 0A adds schema validation,
+# generated-code consistency for OpenAPI and Protobuf, the CHANGELOG check and
+# the automatic issues for users of a changed contract.
+
+name: contracts
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  constants:
+    name: constants
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - run: pip install -r tools/requirements.txt
+      - name: generated files match contracts/constants.yaml
+        run: python3 tools/gen_constants.py --check
+      - name: generated Rust compiles
+        run: >-
+          rustc --edition 2021 --crate-type lib --crate-name usir_constants
+          --out-dir "$RUNNER_TEMP" core/usir-types/src/constants.rs
+      - name: generated Python compiles
+        run: python3 -m py_compile server/synapse-modules/usir_synapse/common/constants.py
+      - name: generated TypeScript compiles
+        run: >-
+          npx --yes -p typescript@7.0.2 tsc --noEmit --strict --target es2022
+          web/shared/constants.ts
+      - name: generated Dart analyzes
+        run: >-
+          docker run --rm -v "$PWD:/w" -w /w dart:3.14
+          dart analyze --fatal-infos app/lib/generated/usir_constants.g.dart

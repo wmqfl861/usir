@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Development and CI dependencies of the Synapse modules. Synapse is pinned to
+# the version the plan targets; upgrade it together with the dev environment
+# image in server/deploy/dev/compose.yaml.
+matrix-synapse==1.167.0
+pytest==9.2.0
+ruff==0.17.7

@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Development homeserver 1. Loaded after common.yaml.
+
+server_name: hs1.usir.test
+public_baseurl: http://127.0.0.1:8008/
+signing_key_path: /data/hs1.usir.test.signing.key
+
+database:
+  name: psycopg2
+  args:
+    user: synapse
+    database: synapse
+    host: hs1-db
+    cp_min: 2
+    cp_max: 10
