@@ -59,6 +59,8 @@ pub const USIR_AUTH_OIDC_TOKEN_INVALID: &str = "USIR_AUTH_OIDC_TOKEN_INVALID";
 pub const USIR_AUTH_OWNS_COMMUNITIES: &str = "USIR_AUTH_OWNS_COMMUNITIES";
 /// auth (owner wp1), HTTP 401
 pub const USIR_AUTH_REAUTH_INVALID: &str = "USIR_AUTH_REAUTH_INVALID";
+/// auth (owner wp1), HTTP 403
+pub const USIR_AUTH_REAUTH_WRONG_ACCOUNT: &str = "USIR_AUTH_REAUTH_WRONG_ACCOUNT";
 /// auth (owner wp1), HTTP 404
 pub const USIR_AUTH_TAKEOVER_NOT_FOUND: &str = "USIR_AUTH_TAKEOVER_NOT_FOUND";
 /// community (owner wp2), HTTP 410
@@ -290,6 +292,13 @@ pub const ALL: &[ErrorCodeInfo] = &[
     ErrorCodeInfo {
         code: USIR_AUTH_REAUTH_INVALID,
         http: 401,
+        params: &[],
+        retry: false,
+        via_callback: false,
+    },
+    ErrorCodeInfo {
+        code: USIR_AUTH_REAUTH_WRONG_ACCOUNT,
+        http: 403,
         params: &[],
         retry: false,
         via_callback: false,

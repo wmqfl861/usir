@@ -97,6 +97,19 @@ App 登录分五步，接口见 `contracts/http/client-auth.yaml`：
 
 开发登录（`usir_synapse_dev`）在 `auth` 加载时经 `registry.LOGIN_ISSUER` 拿放行，它的放行不限设备、不开始接管，原有的工具不带设备 ID 也能登录。
 
+### 二次验证和注销（`reauth.py`、`deactivate.py`）
+
+注销账号、移除设备和重置加密身份之前，本人要用登录方式再验证一次，换一个凭证：10 分钟内有效，只能用一次，只对一个账号、一种用途有效。现在有邮箱和密钥两种方式，手机号和第三方账号随各自的登录一起做。
+
+1. `POST /auth/reauth/start`：写明用途（`matrix_uia` 或 `deactivate`）和方式。邮箱要附上地址和人机验证题的答案，发送限额与登录验证码合计；验证码发给任何给出的地址，回答都一样，邮件里写明这个验证码用来确认什么（注销账号，或移除登录设备、重置加密身份）。注销时可以不写账号 ID，按邮箱找账号，官网的注销入口就这样用。密钥身份要写账号 ID，返回的 `reauth_id` 就是要签的挑战，按密钥登录的格式用当前密钥签名。
+2. `POST /auth/reauth/verify`：交回验证码或签名，得到凭证和它所属的账号。邮箱不属于指定的账号或者没有账号时答 403 `USIR_AUTH_REAUTH_WRONG_ACCOUNT`。
+
+用途 `matrix_uia`：模块向 Synapse 注册了自定义的验证类型 `org.usir.reauth`（字段 `credential` 和 `session`）。Synapse 在 `DELETE /devices/{id}`、`POST /delete_devices`、`POST /keys/device_signing/upload` 之前要求二次验证，401 里只列出这一种流程；App 用那次的 `session` 开始二次验证，再带着 `{"type": "org.usir.reauth", "session": …, "credential": …, "identifier": {"type": "m.id.user", "user": …}}` 重发请求。凭证只对那一次会话有效。拿凭证去 `/login` 会被登录检查拒绝，凭证也作废了。
+
+用途 `deactivate`：`POST /auth/deactivate` 带上凭证，不需要登录出一台设备。先经钩子 `before_deactivate` 问其他子包，名下还有社群时 WP2 拒绝（409 `USIR_AUTH_OWNS_COMMUNITIES`），这时凭证不作废，转让或解散之后可以再调用。然后经管理接口让 Synapse 停用账号并抹去资料（`erase`）：所有设备下线，退出所有房间，资料（昵称、头像）清空，没在房间里的人看到它发过的消息是删去内容的；账号 ID 永远不能再注册。最后模块删掉自己存的这个账号的东西：身份的哈希（这个邮箱可以重新注册一个新账号）、密钥（密钥身份的账号 ID 由密钥算出，所以永远不能再注册）、接管、放行和二次验证。调用 Synapse 之前记下一条标记，做完才删；中途出错或进程退出留下的标记，由清理任务在 Synapse 显示账号已停用后补做，一天后仍未停用就丢掉。
+
+Synapse 自带的 `POST /account/deactivate` 会跳过注销前的检查，模块用 `check_can_deactivate_user` 只放行管理接口的停用（模块自己和运营者用的就是它），其余答 403 `M_FORBIDDEN`。运营者停用的账号保留身份的哈希，同一个邮箱不能马上注册回来。
+
 ### 邮箱、手机号和第三方账号只存带密钥的哈希
 
 `identities.py`：模块按 `HMAC-SHA256(身份密钥, 标签 ‖ 方式 ‖ 值)` 找账号，不存邮箱、手机号和第三方账号标识的明文，也不登记成 Matrix 的第三方标识。邮箱先规范化：全部小写，域名换成 ASCII 形式，去掉域名末尾的一个点；带引号或非 ASCII 的本地部分直接拒绝。验证码也用同一把密钥取哈希后存放，所以拿到数据库也读不出还有效的验证码。身份密钥只在配置里，数据库里只存它的指纹：换了密钥启动时模块拒绝服务（`/_usir` 回 503），否则每个地址都会悄悄得到第二个账号。备份服务器时要连同身份密钥一起备份。
@@ -116,7 +129,7 @@ App 登录分五步，接口见 `contracts/http/client-auth.yaml`：
 | `auth.registrations_per_hour` | 5 | 同一个地址（IPv6 按 /64）每小时最多注册几个账号 |
 | `auth.takeover_idle_minutes` | 10 | 接管中的新设备连续多久没有进展就下线 |
 
-数据表（`auth/migrations/`）：放行、接管、密钥身份的全部密钥、一次性的挑战和随机数（只存散列）、邀请码、身份的哈希和验证码会话（只存哈希）、后台会话（只存散列）。这些表里没有客户端地址、邮箱和手机号。
+数据表（`auth/migrations/`）：放行、接管、密钥身份的全部密钥、一次性的挑战和随机数（只存散列）、邀请码、身份的哈希和验证码会话（只存哈希）、后台会话（只存散列）、二次验证和它的凭证（编号、凭证和 Matrix 会话编号都只存散列）、进行中的注销。这些表里没有客户端地址、邮箱和手机号。
 
 配置（`UsirModule` 配置里的 `auth:`）：
 
@@ -198,6 +211,6 @@ relay:
 ## 测试
 
 - 单元测试（`tests/common/`、`tests/dev/` 等）用 `usir_synapse.common.testing` 里的假实现，全部同步完成，不需要网络和数据库。
-- 集成测试（`tests/integration/`）在子进程里启动真实的 Synapse 1.167.0（SQLite），加载 `UsirModule`、开发登录模块和只供测试的 `probe_module`，经 HTTP 检查访问令牌、后台会话和来源检查、按地址限速、服务账号调用管理接口、服务账号连发超过 Synapse 限速的邀请、格式错误的请求体不进日志，以及回调拒绝请求时的应答与 `contracts/testvectors/errors/callback.json` 完全一致（这依赖 Synapse 没有写进文档的行为，升级 Synapse 时这个测试必须通过）。登录部分跑通密钥身份的注册、令牌登录、接管和完成接管，并确认别的设备 ID、不带设备 ID 和密码登录都被登录检查拒绝。
+- 集成测试（`tests/integration/`）在子进程里启动真实的 Synapse 1.167.0（SQLite），加载 `UsirModule`、开发登录模块和只供测试的 `probe_module`，经 HTTP 检查访问令牌、后台会话和来源检查、按地址限速、服务账号调用管理接口、服务账号连发超过 Synapse 限速的邀请、格式错误的请求体不进日志，以及回调拒绝请求时的应答与 `contracts/testvectors/errors/callback.json` 完全一致（这依赖 Synapse 没有写进文档的行为，升级 Synapse 时这个测试必须通过）。登录部分跑通密钥身份的注册、令牌登录、接管和完成接管，并确认别的设备 ID、不带设备 ID 和密码登录都被登录检查拒绝。二次验证部分跑通移除设备时 401 里只有 `org.usir.reauth`、凭证通过那一次会话、凭证去 `/login` 被拒，Synapse 自带的注销即使通过了二次验证也被拒，模块的注销不需要设备、注销后密钥身份不能再注册，以及二次验证的邮件写明用途、它的验证码不能登录。
 - `tests/auth/` 是 `auth` 的单元测试，`tests/auth/harness.py` 搭好带 `auth` 的假服务器和登录的帮手函数（`make_server(email=True)` 配好邮箱登录，邮件进 `RecordingMailer`），`tests/auth/smtp_sink.py` 是一个只在内存里收信的 SMTP 服务器，单元测试和集成测试都用它。集成测试经它跑通邮箱验证码的注册和登录，并确认地址和验证码没有进 Synapse 的日志和数据库。后台部分在真实 Synapse 上跑通登录链接换会话、Cookie 的属性、链接不能用第二次、邀请码和可调数值的接口，以及命令行脚本的每个命令（`test_admin_command_line`，结束后没有留下会话）。
 - PostgreSQL 上的启动由开发环境的冒烟测试（`tools/dev/env.sh smoke`）覆盖。

@@ -9,6 +9,9 @@ Routes (C3, contracts/http/client-auth.yaml), all under /_usir/client/v1:
 - ``POST /auth/key/challenge``, ``POST /auth/key/verify``: key identities (keys.py)
 - ``POST /auth/takeover/progress``, ``POST /auth/takeover/complete``,
   ``GET /auth/takeover/status``: single-device takeover (takeover.py)
+- ``POST /auth/reauth/start``, ``POST /auth/reauth/verify``: the second verification,
+  and the Matrix auth type ``org.usir.reauth`` (reauth.py)
+- ``POST /auth/deactivate``: deactivation with a credential of it (deactivate.py)
 - under /_usir/admin/v1: the back end's session, invite codes and tunables (admin.py)
 
 It also fills ``registration`` of ``server_info`` and offers ``Logins`` to
@@ -37,14 +40,23 @@ from synapse.module_api.errors import Codes, SynapseError
 from usir_synapse.auth import keys, payload
 from usir_synapse.auth.admin import AdminApi, AdminLinkKey, AdminSessionStore
 from usir_synapse.auth.codes import CODE_DIGITS, CODE_TTL_MS, CodeSessions
+from usir_synapse.auth.deactivate import Deactivation
 from usir_synapse.auth.identities import Identities, IdentityKey, SecretKey, normalize_email
 from usir_synapse.auth.ids import key_localpart, regular_localpart
 from usir_synapse.auth.invites import InviteCodes
 from usir_synapse.auth.logins import DEFAULT_TOKEN_LIFETIME_MS, LoginResult, Logins
-from usir_synapse.auth.mail import DeliveryFailedError, Mailer, SmtpConfig, SmtpMailer, code_mail
+from usir_synapse.auth.mail import (
+    DeliveryFailedError,
+    Mail,
+    Mailer,
+    SmtpConfig,
+    SmtpMailer,
+    code_mail,
+)
 from usir_synapse.auth.mail import parse_email_config as parse_email
 from usir_synapse.auth.nonces import Nonces
 from usir_synapse.auth.pow import METHODS, PowParams, ProofOfWork
+from usir_synapse.auth.reauth import ReauthFlow
 from usir_synapse.auth.takeover import DEFAULT_IDLE_MINUTES, IDLE_TUNABLE, Takeovers
 from usir_synapse.common import registry
 from usir_synapse.common.error_codes import (
@@ -212,6 +224,8 @@ class AuthService:
             clock_ms=ctx.clock_ms,
             limit=ctx.limiter.check,
         )
+        self.reauth = ReauthFlow(self)
+        self.deactivation = Deactivation(self, self.reauth.store)
 
     # -- set-up --------------------------------------------------------------
 
@@ -231,6 +245,8 @@ class AuthService:
         ):
             router.add(Group.CLIENT, method, path, handler, access=access, owner=OWNER)
         self.admin_api.setup()
+        self.reauth.setup()
+        self.deactivation.setup()
         self.logins.register_callbacks()
         registry.provide(ctx.api, registry.LOGIN_ISSUER, self.logins)
         ctx.server_info.provide("registration", self.registration_info, owner=OWNER)
@@ -285,6 +301,8 @@ class AuthService:
         await self.nonces.sweep()
         await self.takeovers.sweep()
         await self.admin_sessions.sweep()
+        await self.reauth.store.sweep()
+        await self.deactivation.sweep()
         if self.codes is not None:
             await self.codes.sweep()
 
@@ -323,7 +341,7 @@ class AuthService:
             "challenge": {m: self.pow_params(m).public() for m in login_methods},
         }
 
-    def _require_available(self, method: str) -> None:
+    def require_available(self, method: str) -> None:
         if not self.available(method):
             raise UsirError(USIR_AUTH_METHOD_DISABLED, method=method)
 
@@ -362,7 +380,7 @@ class AuthService:
         payload.version(body)
         method = payload.choice(body, "method", METHODS)
         await self.ctx.limiter.check("auth.challenge", call.client_address, CHALLENGE_LIMIT)
-        self._require_available(method)
+        self.require_available(method)
         return 200, self.pow.issue(method, self.pow_params(method), CHALLENGE_TTL_MS)
 
     # -- email and SMS codes ----------------------------------------------------------
@@ -373,12 +391,12 @@ class AuthService:
         raw = payload.string(body, "address", required=True, max_length=320)
         invite_given = payload.string(body, "invite_code", max_length=64)
         await self.ctx.limiter.check("auth.code", call.client_address, CODE_REQUEST_LIMIT)
-        self._require_available("email")
+        self.require_available("email")
         try:
             address = normalize_email(raw)  # type: ignore[arg-type]
         except ValueError:
             raise payload.invalid("address") from None
-        return 200, await self._send_code(
+        return 200, await self.send_code(
             call, "email", address, body.get("challenge"), invite_given, self._email
         )
 
@@ -386,9 +404,12 @@ class AuthService:
         mail = code_mail(
             address, code, minutes=CODE_TTL_MS // 60_000, server_name=self.ctx.api.server_name
         )
+        await self.send_mail(mail)
+
+    async def send_mail(self, mail: Mail) -> None:
         await self._mailer().send(mail)
 
-    async def _send_code(
+    async def send_code(
         self,
         call: Call,
         kind: str,
@@ -396,10 +417,15 @@ class AuthService:
         answer: Any,
         invite_given: str | None,
         deliver: Callable[[str, str], Awaitable[None]],
+        *,
+        session_kind: str | None = None,
+        on_session: Callable[[str, int], Awaitable[None]] | None = None,
     ) -> dict[str, Any]:
         """Proof of work, sending limits, a new session, the code on its way.
 
-        Answers the same whether ``destination`` has an account or not.
+        Answers the same whether ``destination`` has an account or not. The session is
+        of ``session_kind`` (default ``kind``); ``on_session`` gets its ID and expiry
+        before the code goes out. The second verification uses both (reauth.py).
         """
         if answer is None:
             raise UsirError(USIR_AUTH_CHALLENGE_REQUIRED)
@@ -407,8 +433,10 @@ class AuthService:
         digest = self._key().digest(kind, destination)
         await self.pow.verify(answer, kind, self.pow_params(kind))
         await self._take_sending(call, kind, digest)
-        codes = self._codes()
-        session_id, code, expires_ts = await codes.create(kind, digest, invite)
+        codes = self.code_sessions()
+        session_id, code, expires_ts = await codes.create(session_kind or kind, digest, invite)
+        if on_session is not None:
+            await on_session(session_id, expires_ts)
         try:
             await deliver(destination, code)
         except DeliveryFailedError:
@@ -452,8 +480,8 @@ class AuthService:
         if _CODE_RE.fullmatch(code) is None:  # type: ignore[arg-type]
             raise payload.invalid("code")
         await self.ctx.limiter.check("auth.code_verify", call.client_address, CODE_VERIFY_LIMIT)
-        self._require_available(kind)
-        codes = self._codes()
+        self.require_available(kind)
+        codes = self.code_sessions()
         session = await codes.attempt(session_id, kind, code)  # type: ignore[arg-type]
         return await self._log_in_identity(
             call, kind, session.digest, session.invite_code, lambda: codes.consume(session)
@@ -543,7 +571,7 @@ class AuthService:
             raise RuntimeError("no identity key configured")
         return self.config.identity_key
 
-    def _codes(self) -> CodeSessions:
+    def code_sessions(self) -> CodeSessions:
         if self.codes is None:
             raise RuntimeError("no identity key configured")
         return self.codes
@@ -560,7 +588,7 @@ class AuthService:
         payload.version(body)
         payload.user_id(body)
         await self.ctx.limiter.check("auth.key", call.client_address, KEY_LIMIT)
-        self._require_available("key")
+        self.require_available("key")
         nonce, expires_ts = await self.nonces.issue(keys.CHALLENGE_PURPOSE, keys.CHALLENGE_TTL_MS)
         return 200, {"v": 1, "challenge": b64url(nonce), "expires_ts": expires_ts}
 
@@ -568,7 +596,7 @@ class AuthService:
         body = call.json()
         payload.version(body)
         await self.ctx.limiter.check("auth.key", call.client_address, KEY_LIMIT)
-        self._require_available("key")
+        self.require_available("key")
         public_key = payload.b64url_field(body, "public_key", length=32)
         claimed = payload.user_id(body)
         api = self.ctx.api
@@ -597,6 +625,11 @@ class AuthService:
             if owner is not None and owner[0] == user_id:
                 raise UsirError(USIR_AUTH_KEY_SUPERSEDED)
             raise UsirError(USIR_AUTH_KEY_SIGNATURE_INVALID, "not this account's key")
+        else:
+            # Deactivation drops the keys; an operator's deactivation leaves them.
+            info = await api.get_userinfo_by_id(user_id)
+            if info is not None and info.is_deactivated:
+                raise SynapseError(403, "This account has been deactivated", Codes.USER_DEACTIVATED)
         invite = await self.check_registration("key", body) if registering else None
         if not await self.nonces.consume(keys.CHALLENGE_PURPOSE, login.challenge):
             raise UsirError(USIR_AUTH_KEY_SIGNATURE_INVALID, "challenge unknown, used or expired")

@@ -47,6 +47,8 @@ export const USIR_AUTH_OIDC_TOKEN_INVALID = "USIR_AUTH_OIDC_TOKEN_INVALID";
 export const USIR_AUTH_OWNS_COMMUNITIES = "USIR_AUTH_OWNS_COMMUNITIES";
 /** auth (owner wp1), HTTP 401 */
 export const USIR_AUTH_REAUTH_INVALID = "USIR_AUTH_REAUTH_INVALID";
+/** auth (owner wp1), HTTP 403 */
+export const USIR_AUTH_REAUTH_WRONG_ACCOUNT = "USIR_AUTH_REAUTH_WRONG_ACCOUNT";
 /** auth (owner wp1), HTTP 404 */
 export const USIR_AUTH_TAKEOVER_NOT_FOUND = "USIR_AUTH_TAKEOVER_NOT_FOUND";
 /** community (owner wp2), HTTP 410 */
@@ -150,6 +152,7 @@ export const ERROR_CODES: Readonly<Record<string, { http: number; retry: boolean
   USIR_AUTH_OIDC_TOKEN_INVALID: { http: 401, retry: false, viaCallback: false },
   USIR_AUTH_OWNS_COMMUNITIES: { http: 409, retry: false, viaCallback: false },
   USIR_AUTH_REAUTH_INVALID: { http: 401, retry: false, viaCallback: false },
+  USIR_AUTH_REAUTH_WRONG_ACCOUNT: { http: 403, retry: false, viaCallback: false },
   USIR_AUTH_TAKEOVER_NOT_FOUND: { http: 404, retry: false, viaCallback: false },
   USIR_COMMUNITY_DISSOLVED: { http: 410, retry: false, viaCallback: false },
   USIR_COMMUNITY_INVALID_MUTE_TARGET: { http: 403, retry: false, viaCallback: true },
