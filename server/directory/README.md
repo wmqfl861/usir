@@ -9,7 +9,7 @@
 ## 工作方式
 
 1. 群主上架、修改上架资料或下架时，社群所在服务器的模块调用 `POST /v1/submit`，正文里只有服务器名和空间编号。
-2. 目录按 Matrix 的服务器发现规则找到这台服务器，拉取 `GET /_usir/public/v1/listing/{space_id}`，拿到社群名片和空间的建房事件。
+2. 目录按 Matrix 的服务器发现规则找到这台服务器，拉取 `GET /_usir/public/v1/listing/{space_id}`，拿到社群名片和空间的建房事件。一个社群第一次拉取成功之前，先问 `GET /_usir/public/v1/version`，对方要显示运行着 U社 的模块并且有 `listing` 这项功能，否则拒收。显示了的回答记一天，其他回答记一小时，连不上的不记，跟着拉取的重试走。这个回答可以伪造，所以它只是兼容性的判断，真正的核对是下一步。
 3. 核对建房事件：房间版本 12，类型是空间，按第 12 版的规则算出的哈希等于空间编号，建房者和附加的建房者都属于这台服务器。再核对名片：是这个社群的、格式合法、不是仅限邀请。核对不过的拒收，提交方收到 403 `USIR_DIRECTORY_REJECTED` 和原因。建房事件只用来核对，不保存。
 4. 名称、简介和标签命中过滤关键词的，进入人工审核队列，不进索引。提交方得到的回答和正常收录一样，不透露关键词。
 5. 收录后每天复查一次。返回 404 立即下架。连不上时改为每小时试一次，从第一次失败算起连续 7 天连不上就下架，之后每天再试，30 天内恢复的重新收录。
@@ -36,6 +36,7 @@
 | --- | --- |
 | `server_rejected` | 服务器在拒收名单上 |
 | `removed` | 这个社群被运营者下架了 |
+| `not_usir_server` | `GET /_usir/public/v1/version` 没有显示 U社 的模块和 `listing` 这项功能 |
 | `creator_not_on_server` | 建房者或附加的建房者不属于提交的服务器 |
 | `create_event_hash_mismatch` | 建房事件的哈希不等于空间编号 |
 | `not_create_event`、`create_event_has_room_id`、`unsupported_room_version`、`not_a_space`、`create_event_not_canonical` | 拿到的不是房间版本 12 的空间的建房事件 |
@@ -67,7 +68,7 @@ PostgreSQL 自带的功能就够用，不装扩展：每张名片拆成一组词
 - 中日韩文字按单字和相邻两字建词元，查询按相邻两字匹配，“俱乐部”能找到“上海桌游俱乐部”。
 - 其他文字按词建前 2 到 20 个字符的前缀，“scien”能找到“science”。
 - 分类、标签和语言是带前缀的过滤词元，例如 `#c:games`、`#t:桌游`、`#l:zh`。
-- 名称里包含查询词的排在前面，其余按成员数排序。
+- 名称里包含查询词的排在前面，其余按成员数排序，成员数相同的较新的在前。
 
 关键词过滤也先做同样的规范化，并且在去掉空格和标点之后再比一次，“赌 博”也会命中“赌博”。
 
@@ -92,11 +93,14 @@ export USIR_DIRECTORY_TEST_DATABASE_URL=postgres://directory@127.0.0.1:55432/dir
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo test
+cargo deny --locked check
 ```
+
+工具链固定在 [rust-toolchain.toml](rust-toolchain.toml)，与核心库同一个版本。[deny.toml](deny.toml) 规定依赖的许可、漏洞公告和来源：只用宽松许可，不用 OpenSSL 和 ring，TLS 统一走 rustls 加 aws-lc-rs。流水线是 `.github/workflows/directory.yml`，归集成值守。
 
 集成测试每个用例新建一个数据库，用完删除，所以测试用的账号要有建库的权限。没有设置 `USIR_DIRECTORY_TEST_DATABASE_URL` 时集成测试直接失败，不会跳过。
 
-- `tests/directory_loop.rs`：上架的闭环、别的服务器冒名提交、404 和 7 天连不上（用手动时钟压缩时间）、关键词审核、运营者的下架和拒收名单、请求校验、翻页和限速。
+- `tests/directory_loop.rs`：上架的闭环、别的服务器冒名提交、没有 U社 模块的服务器被拒收、404 和 7 天连不上（用手动时钟压缩时间）、关键词审核、运营者的下架和拒收名单、请求校验、翻页和限速。
 - `tests/fetch_safety.rs`：内网地址一次都不连，慢的、过大的和重定向的应答被中止。
 - `tests/privacy.rs`：库和日志里没有账号和地址。
 - `tests/create_event_fixtures.rs`：建房事件的哈希算法和 Synapse 算出的房间编号一致。`tests/fixtures/create_events.json` 由同目录下的脚本用 Synapse 生成。

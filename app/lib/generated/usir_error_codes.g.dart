@@ -133,6 +133,23 @@ abstract final class UsirErrorCodes {
   /// governance (owner wp10), HTTP 409
   static const String governanceAppealPeriod = 'USIR_GOVERNANCE_APPEAL_PERIOD';
 
+  /// governance (owner wp10), HTTP 403, returned by a Synapse callback
+  static const String governanceCommunityBlocked =
+      'USIR_GOVERNANCE_COMMUNITY_BLOCKED';
+
+  /// governance (owner wp10), HTTP 400
+  static const String governanceEvidenceInvalid =
+      'USIR_GOVERNANCE_EVIDENCE_INVALID';
+
+  /// governance (owner wp10), HTTP 409
+  static const String governanceIsLocal = 'USIR_GOVERNANCE_IS_LOCAL';
+
+  /// governance (owner wp10), HTTP 409
+  static const String governanceNotLocal = 'USIR_GOVERNANCE_NOT_LOCAL';
+
+  /// governance (owner wp10), HTTP 409
+  static const String governanceNotSuspended = 'USIR_GOVERNANCE_NOT_SUSPENDED';
+
   /// governance (owner wp10), HTTP 403
   static const String governancePickupTokenInvalid =
       'USIR_GOVERNANCE_PICKUP_TOKEN_INVALID';
@@ -141,7 +158,7 @@ abstract final class UsirErrorCodes {
   static const String governanceReportNotFound =
       'USIR_GOVERNANCE_REPORT_NOT_FOUND';
 
-  /// governance (owner wp10), HTTP 403
+  /// governance (owner wp10), HTTP 403, returned by a Synapse callback
   static const String governanceServerBlocked =
       'USIR_GOVERNANCE_SERVER_BLOCKED';
 
@@ -225,6 +242,11 @@ abstract final class UsirErrorCodes {
     dmTemplateRequired,
     dmThirdAccount,
     governanceAppealPeriod,
+    governanceCommunityBlocked,
+    governanceEvidenceInvalid,
+    governanceIsLocal,
+    governanceNotLocal,
+    governanceNotSuspended,
     governancePickupTokenInvalid,
     governanceReportNotFound,
     governanceServerBlocked,

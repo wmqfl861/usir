@@ -3,7 +3,7 @@
 openapi: 3.1.0
 info:
   title: U社 public API - version, listing and report hand-over
-  version: 0.1.0
+  version: 0.2.0
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -12,7 +12,8 @@ info:
   description: >
     Called by other servers' modules and by the directory, after finding this server
     with the Matrix server discovery rules, over TLS. Not authenticated: returns only
-    public data, or hands over data against a one-time pickup token.
+    public data, or hands over data against a one-time pickup token. Rate limited per
+    client address (usir_synapse.common).
 servers:
   - url: /
 paths:
@@ -20,7 +21,17 @@ paths:
     get:
       operationId: getVersion
       summary: Shows that this server runs the U社 module and which features it supports
-      description: Used for compatibility decisions only; the answer can be forged, so it is not a security boundary.
+      description: >
+        Used for compatibility decisions only; the answer can be forged, so it is not a
+        security boundary. Other modules ask it before letting their users join a
+        community on this server or start a DM with one of its users (by default only
+        U社 servers interoperate), and the directory asks it before the first listing of
+        a community. Callers may remember an answer that shows the module for up to 24
+        hours, and any other answer for up to 1 hour; an unreachable server is better
+        not remembered. Features, each registered here by the work package that serves it:
+        listing (WP10, GET /_usir/public/v1/listing/{space_id}), reports (WP10, the
+        report hand-over below), join_info (WP2, GET /_usir/public/v1/join_info/{space_id}).
+        Unknown features are ignored.
       security: []
       responses:
         '200':
@@ -32,10 +43,17 @@ paths:
                 required: [v, module_version, features]
                 properties:
                   v: {$ref: 'common.yaml#/components/schemas/V'}
-                  module_version: {type: string}
+                  module_version:
+                    type: string
+                    maxLength: 64
+                    description: Version of the usir_synapse package, e.g. 0.1.0.
                   features:
                     type: array
+                    maxItems: 64
                     items: {type: string, pattern: '^[a-z][a-z0-9_.]{0,63}$'}
+              examples:
+                default:
+                  value: {v: 1, module_version: 0.1.0, features: [listing, reports, join_info]}
         '429': {$ref: 'common.yaml#/components/responses/TooManyRequests'}
   /_usir/public/v1/listing/{space_id}:
     get:
@@ -43,7 +61,13 @@ paths:
       summary: Listing data and the space's create event, pulled by the directory
       description: >
         The directory checks that the hash of the create event equals the space ID and
-        that its sender belongs to this server. 404 when the community is not listed.
+        that its sender and additional creators belong to this server. The card is built
+        from the space's state: name, topic and avatar from m.room.name, m.room.topic and
+        m.room.avatar, category, tags and lang from org.usir.community.listing, join_mode
+        from org.usir.community, member_count from the joined members of the space, and
+        updated_ts from the newest of these events. 404 USIR_DIRECTORY_NOT_LISTED when
+        the space is not a community of this server, is not listed, is invite-only, or
+        was dissolved or closed.
       security: []
       parameters:
         - {name: space_id, in: path, required: true, schema: {$ref: 'common.yaml#/components/schemas/RoomId'}}
@@ -60,15 +84,24 @@ paths:
                   card: {$ref: 'common.yaml#/components/schemas/CommunityCard'}
                   create_event:
                     type: object
-                    description: The m.room.create event of the space in federation format.
+                    description: >
+                      The m.room.create event of the space in federation format, exactly
+                      as stored, with hashes and signatures (Synapse's get_pdu_json).
                     additionalProperties: true
         '404': {$ref: 'common.yaml#/components/responses/NotFound'}
+        '429': {$ref: 'common.yaml#/components/responses/TooManyRequests'}
       x-usir-errors: [USIR_DIRECTORY_NOT_LISTED]
   /_usir/public/v1/reports/inbound:
     post:
       operationId: receiveReport
       summary: Another server announces a report for this server
-      description: Only the report ID, the reporting server's name and a one-time pickup token.
+      description: >
+        Only the report ID, the reporting server's name and a one-time pickup token. The
+        answer comes at once; this server then fetches the details from from_server
+        (GET /_usir/public/v1/reports/{report_id}?token=...) with the Matrix discovery
+        rules, and keeps the report only if that works. So a forged announcement is
+        dropped: the named server does not know the token. The sender retries the
+        announcement with backoff while the token is valid if it got no 200.
       security: []
       requestBody:
         required: true
@@ -79,15 +112,16 @@ paths:
               required: [v, report_id, from_server, pickup_token]
               properties:
                 v: {$ref: 'common.yaml#/components/schemas/V'}
-                report_id: {type: string}
+                report_id: {$ref: '#/components/schemas/ReportId'}
                 from_server: {$ref: 'common.yaml#/components/schemas/ServerName'}
-                pickup_token: {type: string}
+                pickup_token: {$ref: '#/components/schemas/PickupToken'}
       responses:
         '200':
           description: Accepted. This server then fetches the details from from_server.
           content:
             application/json:
               schema: {$ref: 'common.yaml#/components/schemas/Ok'}
+        '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '403': {$ref: 'common.yaml#/components/responses/Forbidden'}
         '429': {$ref: 'common.yaml#/components/responses/TooManyRequests'}
       x-usir-errors: [USIR_GOVERNANCE_SERVER_BLOCKED]
@@ -95,11 +129,20 @@ paths:
     get:
       operationId: fetchReport
       summary: Fetch the details and evidence of a handed-over report
-      description: The token works once and only for a short time. The details do not contain the reporter's account.
+      description: >
+        Each recipient gets its own token. A token works once and for 1 hour; after a
+        successful fetch it is gone. The details never contain the reporter's account ID;
+        the recipient sees which server the report came from. For a DM the recipient can
+        still tell who reported, because a DM has two members; the app says so before the
+        report is sent. Megolm session keys are in the copy for the community's server or
+        the other account's server, which hold the room and check the evidence against
+        their own copy, then discard the keys; never in the copy for the directory. The
+        reporting server deletes the keys after the last pickup or when the last token
+        expires.
       security: []
       parameters:
-        - {name: report_id, in: path, required: true, schema: {type: string}}
-        - {name: token, in: query, required: true, schema: {type: string}}
+        - {name: report_id, in: path, required: true, schema: {$ref: '#/components/schemas/ReportId'}}
+        - {name: token, in: query, required: true, schema: {$ref: '#/components/schemas/PickupToken'}}
       responses:
         '200':
           description: Report details.
@@ -110,7 +153,79 @@ paths:
                 required: [v, report]
                 properties:
                   v: {$ref: 'common.yaml#/components/schemas/V'}
-                  report: {type: object, additionalProperties: true, description: Format defined by WP10.}
+                  report: {$ref: '#/components/schemas/HandedOverReport'}
         '403': {$ref: 'common.yaml#/components/responses/Forbidden'}
         '404': {$ref: 'common.yaml#/components/responses/NotFound'}
+        '429': {$ref: 'common.yaml#/components/responses/TooManyRequests'}
       x-usir-errors: [USIR_GOVERNANCE_PICKUP_TOKEN_INVALID, USIR_GOVERNANCE_REPORT_NOT_FOUND]
+components:
+  schemas:
+    ReportId:
+      type: string
+      description: Report ID on the reporting server, "r_" and 16 random bytes in unpadded base64url.
+      pattern: '^r_[A-Za-z0-9_-]{22}$'
+    PickupToken:
+      type: string
+      description: 32 random bytes in unpadded base64url, one per recipient.
+      pattern: '^[A-Za-z0-9_-]{43}$'
+    HandedOverReport:
+      type: object
+      description: A report as handed over to another server or the directory. Never contains the reporter's account ID.
+      required: [report_id, from_server, created_ts, target, reason, evidence]
+      properties:
+        report_id: {$ref: '#/components/schemas/ReportId'}
+        from_server: {$ref: 'common.yaml#/components/schemas/ServerName'}
+        created_ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
+        target: {$ref: 'client-governance.yaml#/components/schemas/ReportTarget'}
+        reason: {$ref: 'client-governance.yaml#/components/schemas/ReportReason'}
+        comment: {type: string, maxLength: 1000}
+        listed:
+          type: boolean
+          description: The community was listed in the directory when the report was made.
+        evidence:
+          type: array
+          maxItems: 20
+          items: {$ref: '#/components/schemas/EvidenceResult'}
+    EvidenceResult:
+      type: object
+      description: >
+        One reported event or direct message after checking. megolm: decrypted with the
+        reporter's session key and checked (key matches the event's session_id, Ed25519
+        signature and MAC of the stored ciphertext, room_id inside the plaintext).
+        room: read from the server's own copy of an unencrypted room. direct: a message
+        that went over a direct connection, which no server has, so it is only a lead.
+      required: [type, status]
+      properties:
+        type: {enum: [megolm, room, direct]}
+        status:
+          description: >
+            verified: the content is what the sender sent. failed: the key does not fit the
+            ciphertext or a check failed. not_found: the server does not have the event
+            (never had it, or retention removed it). unverified: direct messages.
+          enum: [verified, failed, not_found, unverified]
+        verified_by:
+          description: The server that checked it; absent for direct messages.
+          $ref: 'common.yaml#/components/schemas/ServerName'
+        room_id: {$ref: 'common.yaml#/components/schemas/RoomId'}
+        event_id: {$ref: 'common.yaml#/components/schemas/EventId'}
+        sender:
+          description: Sender of the event. Never the reporter; reports cannot cite the reporter's own events.
+          $ref: 'common.yaml#/components/schemas/UserId'
+        origin_server_ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
+        content:
+          type: object
+          description: >
+            The event content: decrypted for megolm, as stored for room. For direct, an
+            object with body only. Absent when the status is failed or not_found.
+          additionalProperties: true
+        from:
+          description: direct only. Who wrote the message.
+          enum: [reported, reporter]
+        ts:
+          description: direct only. When the reporter's app received or sent it.
+          $ref: 'common.yaml#/components/schemas/TsMs'
+        session_key:
+          description: >
+            megolm only, and only in the copy for a homeserver that holds the room: the
+            reporter's exported session key (client-governance.yaml, MegolmEvidence).
+          $ref: 'common.yaml#/components/schemas/B64url'

@@ -72,7 +72,7 @@ U社首版由多条开发线程并行开发，每条线程负责一个工作包�
 | core | 改动 `core/` | 空壳，0B 第一步填内容 |
 | app | 改动 `app/` | 空壳，0B 第二步填内容 |
 | web | 改动 `web/` | 空壳，WP10 填内容 |
-| tools | 改动 `tools/`、`OWNERS.yaml` 或 `.github/` | CI 脚本和生成器的测试，actionlint |
+| tools | 改动 `tools/`、`OWNERS.yaml`、`.github/` 或需求追踪表 `docs/trace/` | CI 脚本和生成器的测试，需求追踪表的格式检查，actionlint |
 | mobile-build | 合并到主干且改动了 `core/` 或 `app/` | 空壳，0B 第二步填内容：两个平台的安装包和模拟器上的自检 |
 | e2e-nightly | 每晚 | 目前跑开发环境的冒烟测试。失败时自动建一条 issue，由集成值守分诊 |
 
@@ -97,7 +97,7 @@ U社首版由多条开发线程并行开发，每条线程负责一个工作包�
 - 第一阶段的验证原型可以放在 `core/spikes/wp<编号>/` 下直接调用 SDK，G1 时删除或并入正式模块。
 - 自研协议在实现的同时写公开文档，放在 `docs/protocol/`，文件名以 `wp<编号>-` 开头。
 - WP1、WP4、WP5 在第一阶段各写一份威胁模型，放在 `docs/threat-models/`，文件名以 `wp<编号>-` 开头。
-- `docs/trace/` 的需求追踪表把需求文档的每一条对应到工作包和测试。各工作包在第一阶段填自己的行，G1 和 G3 各核对一次。
+- `docs/trace/` 的需求追踪表把需求文档的每一条对应到工作包和测试。各工作包在第一阶段填自己牵头的行的测试一栏，G1 和 G3 各核对一次。格式、范围的取值和检查脚本 `tools/ci/trace_table.py` 的用法见 [docs/trace/README.md](docs/trace/README.md)。
 
 ## 安全、隐私和凭据
 
