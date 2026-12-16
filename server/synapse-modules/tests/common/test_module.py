@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import importlib
+from ipaddress import ip_network
 from typing import Any
 
 import pytest
@@ -20,7 +21,7 @@ from usir_synapse.common.context import (
     build_context,
     parse_config,
 )
-from usir_synapse.common.router import Access, Call, Group
+from usir_synapse.common.router import Access, Call, Group, router_for
 from usir_synapse.common.testing import (
     START_MS,
     FakeAdminApi,
@@ -74,6 +75,27 @@ def test_config_values() -> None:
     assert config.tunables == {"auth.captcha": "high"}
     assert config.admin_origins == ("https://admin.usir.test",)
     assert config.sections["dm"] == {"option": 1}
+    assert config.client_address_header is None and config.trusted_proxies == ()
+
+
+def test_client_address_config() -> None:
+    config = parse_config(
+        {
+            "client_address_header": "X-Usir-Client-Address",
+            "trusted_proxies": ["172.30.0.10", "fd00::/8", "10.1.2.3/24"],
+        }
+    )
+    assert config.client_address_header == "X-Usir-Client-Address"
+    assert config.trusted_proxies == (
+        ip_network("172.30.0.10/32"),
+        ip_network("fd00::/8"),
+        ip_network("10.1.2.0/24"),
+    )
+    api = FakeModuleApi()
+    load(api, {"client_address_header": "X-Usir-Client-Address", "trusted_proxies": ["::1"]})
+    policy = router_for(api).address_policy  # type: ignore[arg-type]
+    assert policy.header == "X-Usir-Client-Address"
+    assert policy.trusted_proxies == (ip_network("::1/128"),)
 
 
 @pytest.mark.parametrize(
@@ -94,6 +116,13 @@ def test_config_values() -> None:
         {"admin_origins": ["null"]},
         {"admin_origins": [1]},
         {"auth": []},
+        {"client_address_header": "X-Usir-Client-Address"},
+        {"client_address_header": "X-Forwarded-For", "trusted_proxies": ["127.0.0.1"]},
+        {"client_address_header": "Forwarded", "trusted_proxies": ["127.0.0.1"]},
+        {"client_address_header": "X Usir", "trusted_proxies": ["127.0.0.1"]},
+        {"client_address_header": 1, "trusted_proxies": ["127.0.0.1"]},
+        {"trusted_proxies": "127.0.0.1"},
+        {"trusted_proxies": ["proxy.internal"]},
     ],
 )
 def test_bad_config(raw: dict[str, Any]) -> None:
@@ -199,13 +228,21 @@ def test_unknown_tunables_in_the_config_fail_the_start() -> None:
 # -- the shells ----------------------------------------------------------------------
 
 
+#: Sub-packages that are filled in; the others are still empty shells.
+FILLED = ("auth",)
+
+
 @pytest.mark.parametrize("name", FEATURE_SUBPACKAGES)
-def test_subpackage_shells(name: str) -> None:
-    """Every sub-package names its owner and sets up on a context of its own; the shells
-    and the packages filled in so far take no options."""
+def test_subpackage_owners(name: str) -> None:
     sub = importlib.import_module(f"usir_synapse.{name}")
     assert OWNERS[name] == sub.OWNER
     assert sub.__doc__ and f"({OWNERS[name].upper()})" in sub.__doc__
+
+
+@pytest.mark.parametrize("name", [n for n in FEATURE_SUBPACKAGES if n not in FILLED])
+def test_subpackage_shells(name: str) -> None:
+    """The shells set up on a context of their own and take no options."""
+    sub = importlib.import_module(f"usir_synapse.{name}")
     sub.setup(build_context(FakeModuleApi(), parse_config({})), {})  # type: ignore[arg-type]
     with pytest.raises(ValueError, match="no options"):
         sub.setup(build_context(FakeModuleApi(), parse_config({})), {"option": 1})  # type: ignore[arg-type]
@@ -227,9 +264,24 @@ def test_the_fake_module_api_records_module_callbacks() -> None:
     }
     with pytest.raises(TypeError, match="no such callbacks"):
         api.register_spam_checker_callbacks(check_event_allowed=callback)
+    api.register_spam_checker_callbacks(user_may_send_3pid_invite=callback)
+    api.register_account_validity_callbacks(on_user_login=callback)
+    api.register_password_auth_provider_callbacks(
+        auth_checkers={("org.example.login", ("token",)): callback}, on_logged_out=callback
+    )
+    assert api.auth_checkers == {"org.example.login": (("token",), callback)}
+    assert api.module_callbacks["on_logged_out"] == [callback]
+    with pytest.raises(TypeError, match="no such callbacks"):
+        api.register_password_auth_provider_callbacks(check_auth=callback)
     assert api.is_mine("@a:hs1.usir.test") and not api.is_mine("@a:hs2.usir.test")
     resolve(api.sleep(1.5))
     assert api.clock.now_ms == START_MS + 1500
+
+
+@pytest.mark.parametrize("name", FILLED)
+def test_filled_subpackages_refuse_unknown_options(name: str) -> None:
+    with pytest.raises(ValueError, match="unknown options"):
+        load(FakeModuleApi(), {"subpackages": [name], name: {"option": 1}})
 
 
 def test_package_exports_the_module() -> None:

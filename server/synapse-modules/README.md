@@ -25,10 +25,14 @@ modules:
       subpackages: [auth, relay, dm, community, retention, media, governance, directory]
       tunables: {}                               # 可调数值的部署默认值，键是 <子包>.<名称>
       admin_origins: []                          # 治理后台另外的来源，例如 https://admin.example
+      client_address_header: X-Usir-Client-Address  # 只在入口代理后面配置
+      trusted_proxies: [172.30.0.10]             # 入口代理的地址或网段
       auth: {}                                   # 每个子包一节自己的配置
 ```
 
-加载时建立公共部分，依次调用启用的子包的 `setup`。之后的启动在后台进行：主进程上执行升级脚本、建立服务账号，所有进程读取可调数值，再调用各子包的 `start`。启动完成之前，`/_usir` 的请求先等待；启动失败时这些请求一律返回 503 `USIR_SERVICE_UNAVAILABLE`，错误写进日志。`UsirModule` 只能配置一次。
+客户端地址只用来按地址限速。入口代理不把客户端地址转给 Synapse（监听配置 `x_forwarded: false`，并去掉 `X-Forwarded-*`），所以 Synapse 的日志和 `user_ips` 表里只有代理的地址。代理只在 `/_usir/client/v1/auth/` 和 `/_usir/public/` 两组路径上把客户端地址写进自己的头 `client_address_header`，其他路径一律去掉这个头。模块只相信来自 `trusted_proxies` 的连接带的这个头，头的值不是一个 IP 地址时按代理的地址计。不配置 `client_address_header` 时（没有代理的开发环境），连接的地址就是客户端的地址。配置了头而没有 `trusted_proxies`、或者头名是 `X-Forwarded-For` 这类 Synapse 和代理自己会读的头时，模块拒绝启动。
+
+加载时建立公共部分，依次调用启用的子包的 `setup`。之后的启动在后台进行：主进程上执行升级脚本、建立服务账号，所有进程读取可调数值，再启动各子包（`setup` 返回的对象的 `start()`，或子包自己的 `start(ctx)`）。启动完成之前，`/_usir` 的请求先等待；启动失败时这些请求一律返回 503 `USIR_SERVICE_UNAVAILABLE`，错误写进日志。`UsirModule` 只能配置一次。
 
 ## 公共部分（`usir_synapse/common/`）
 
@@ -36,7 +40,10 @@ modules:
 
 | 文件 | 内容 |
 | --- | --- |
-| `router.py` | `/_usir` 的统一入口。三组接口各注册一个资源，子包用 `ctx.router.add(Group, 方法, 路径模板, 处理函数, access=…, owner=…)` 登记路由。`Access.NONE` 不鉴权，`Access.USER` 校验 Matrix 访问令牌，`Access.ADMIN` 校验治理后台的会话 cookie（核验器由 WP1 用 `install_admin_sessions` 装上）。后台的写操作必须是 JSON，并且不能来自其他站点。请求体由 `Call.json()` 严格解析，超过 64 KiB 返回 413，格式错误时不把内容写进日志 |
+| `router.py` | `/_usir` 的统一入口。三组接口各注册一个资源，子包用 `ctx.router.add(Group, 方法, 路径模板, 处理函数, access=…, owner=…)` 登记路由。`Access.NONE` 不鉴权，`Access.USER` 校验 Matrix 访问令牌，`Access.ADMIN` 校验治理后台的会话 cookie（核验器由 WP1 用 `install_admin_sessions` 装上）。后台的写操作必须是 JSON，并且不能来自其他站点。请求体由 `Call.json()` 严格解析，超过 64 KiB 返回 413，格式错误时不把内容写进日志。`Call.client_address` 按上文的 `ClientAddressPolicy` 取客户端地址，只能用于限速 |
+| `server_info.py` | `GET /_usir/client/v1/server_info`。各子包在 `setup` 里用 `ctx.server_info.provide(部分, 提供函数, owner=…)` 填自己的部分：`registration`、`relay`、`directory`、`announcements` 各一个提供方，`retention` 和 `limits` 由几个子包各填自己的键，重名算错误。提供函数每次请求都调用，可以是异步的 |
+| `signing.py` | C7 的签名做法：规范 JSON、严格的 base64url、严格的 Ed25519 核对，对照 `contracts/testvectors/signing/` |
+| `registry.py` | 同一台 Synapse 上的另一个模块（例如 `usir_synapse_dev`）按名字找到子包提供的对象，例如 `auth` 的登录放行 `LOGIN_ISSUER` |
 | `errors.py` | `UsirError(错误码, **参数)`：HTTP 状态和允许的参数取自 `contracts/errors/` 的登记，带 `retry_in_ms` 时同时给出 `Retry-After`。`/_usir` 的处理函数和 `check_event_allowed` 里抛出它；`user_may_create_room`、`user_may_invite`、`user_may_join_room`、`check_event_for_spam` 里返回 `callback_rejection(错误码, **参数)`，状态码固定是 403。两种写法客户端收到的都是 `USIR_` 码本身，细节和不能用的回调见 `contracts/errors/README.md` |
 | `ratelimit.py`、`state.py` | 按来源地址限速：只在内存里计数，不写日志，不入库，IPv6 按 /64 前缀计，地址经每次启动都不同的密钥散列后才作为键。内存状态集中在可替换的 `StateStore` 接口后面 |
 | `tunables.py` | 可调数值：子包在 `setup` 里 `define`，部署可在配置里改默认值，管理接口改动后立即生效并存进 `usir_common_tunables` |
@@ -59,17 +66,45 @@ modules:
 OWNER = "wp2"
 
 
-def setup(ctx: ModuleContext, config: Mapping[str, Any]) -> None:
-    """同步执行：定义可调数值、登记路由、注册 Synapse 回调和钩子"""
+def setup(ctx: ModuleContext, config: Mapping[str, Any]) -> Any:
+    """同步执行：定义可调数值、登记路由、注册 Synapse 回调和钩子。
+    可以返回一个对象；它有 async start() 时，启动时调用它"""
 
 
-async def start(ctx: ModuleContext) -> None:  # 可选
+async def start(ctx: ModuleContext) -> None:  # 可选，setup 没有返回带 start() 的对象时调用
     """升级脚本执行完、可调数值读好之后：启动定时任务等"""
 ```
 
+`UsirModule.part(名字)` 取回 `setup` 返回的对象，测试里用。
+
 子包之间不互相导入，只通过 `ctx` 里的钩子、房间类别和用量检查协作。测试放在 `tests/<子包名>/` 下，归对应子包的负责方。
 
-WP1 的注册和登录检查要放行服务账号：它由模块经模块接口注册，不带来源地址，也不带第三方身份。
+服务账号由模块经模块接口注册，它的设备也由模块直接建立，不经过 Matrix 的登录接口，所以 `auth` 的登录检查拒绝它的任何登录。
+
+## 注册和登录（`usir_synapse/auth/`）
+
+App 登录分五步，接口见 `contracts/http/client-auth.yaml`：
+
+1. `GET /_usir/client/v1/server_info`：开放注册的方式、能登录的方式、是否要邀请码、各方式的人机验证参数。
+2. 注册时先 `POST /auth/challenge` 拿一道 Argon2id 的人机验证题，在手机上算出答案（算法和一个算好的例子在 `Challenge` 的说明里）。邮箱和手机验证码的每次发送也要答题。
+3. 用选定的方式验证身份。现在有密钥身份：`POST /auth/key/challenge` 拿一次性的挑战，用当前密钥签名后 `POST /auth/key/verify`，注册时附上题的答案和邀请码。
+4. 模块需要时建账号，记下一条放行（账号、模块选的设备 ID、过期时间），并向 Synapse 要一个一次性的登录令牌，返回 `LoginResult`。
+5. App 用 Matrix 的标准接口登录：`{"type": "m.login.token", "token": …, "device_id": …}`。Synapse 在建设备之前调用 `check_login_for_spam`，模块只放行带着自己签发的令牌、并且有一条没用过的、设备 ID 相符的放行的登录，放行在同一个事务里用掉。其他一切登录（密码、别的登录类型、别处来的令牌、用过的放行、二次验证的凭证）都得到 403 `USIR_AUTH_LOGIN_NOT_ALLOWED`。
+
+账号已有设备时，这次登录开始单设备接管：新设备每次报告进展（`/auth/takeover/progress`）把期限推到 10 分钟以后，完成（`/auth/takeover/complete`）时其他设备全部下线，过期时由每 30 秒一次的清理让新设备下线。后来的登录替换还没完成的接管。
+
+开发登录（`usir_synapse_dev`）在 `auth` 加载时经 `registry.LOGIN_ISSUER` 拿放行，它的放行不限设备、不开始接管，原有的工具不带设备 ID 也能登录。
+
+| 可调数值 | 默认 | 作用 |
+| --- | --- | --- |
+| `auth.registration_<方式>` | 开 | 这种方式能否注册新账号，已有账号的登录不受影响 |
+| `auth.invite_code_required` | 关 | 注册必须有邀请码 |
+| `auth.pow_memory_kib`、`auth.pow_iterations` | 8192、1 | 每次尝试的 Argon2id 内存和轮数 |
+| `auth.pow_difficulty_<方式>` | 5，密钥身份 8 | 答案的前导零位数，每加 1 工作量翻倍 |
+| `auth.registrations_per_hour` | 5 | 同一个地址（IPv6 按 /64）每小时最多注册几个账号 |
+| `auth.takeover_idle_minutes` | 10 | 接管中的新设备连续多久没有进展就下线 |
+
+数据表（`auth/migrations/`）：放行、接管、密钥身份的全部密钥、一次性的挑战和随机数（只存散列）、邀请码。这些表里没有地址、邮箱和手机号。配置只有一项 `login_token_lifetime_ms`（登录令牌和放行的有效期，默认 2 分钟）。
 
 ## 数据表和升级脚本
 
@@ -88,5 +123,6 @@ WP1 的注册和登录检查要放行服务账号：它由模块经模块接口�
 ## 测试
 
 - 单元测试（`tests/common/`、`tests/dev/` 等）用 `usir_synapse.common.testing` 里的假实现，全部同步完成，不需要网络和数据库。
-- 集成测试（`tests/integration/`）在子进程里启动真实的 Synapse 1.167.0（SQLite），加载 `UsirModule`、开发登录模块和只供测试的 `probe_module`，经 HTTP 检查访问令牌、后台会话和来源检查、按地址限速、服务账号调用管理接口、格式错误的请求体不进日志，以及回调拒绝请求时的应答与 `contracts/testvectors/errors/callback.json` 完全一致（这依赖 Synapse 没有写进文档的行为，升级 Synapse 时这个测试必须通过）。
+- 集成测试（`tests/integration/`）在子进程里启动真实的 Synapse 1.167.0（SQLite），加载 `UsirModule`、开发登录模块和只供测试的 `probe_module`，经 HTTP 检查访问令牌、后台会话和来源检查、按地址限速、服务账号调用管理接口、格式错误的请求体不进日志，以及回调拒绝请求时的应答与 `contracts/testvectors/errors/callback.json` 完全一致（这依赖 Synapse 没有写进文档的行为，升级 Synapse 时这个测试必须通过）。登录部分跑通密钥身份的注册、令牌登录、接管和完成接管，并确认别的设备 ID、不带设备 ID 和密码登录都被登录检查拒绝。
+- `tests/auth/` 是 `auth` 的单元测试，`tests/auth/harness.py` 搭好带 `auth` 的假服务器和登录的帮手函数。
 - PostgreSQL 上的启动由开发环境的冒烟测试（`tools/dev/env.sh smoke`）覆盖。

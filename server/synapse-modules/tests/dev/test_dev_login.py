@@ -147,6 +147,7 @@ def test_parse_request_rejects_bad_fields(body: dict[str, Any]) -> None:
 def test_first_login_creates_the_account() -> None:
     api = FakeModuleApi()
     response = login(api, DevLoginRequest("alice", None), lifetime=60_000)
+    assert re.fullmatch(r"[A-Z2-7]{16}", response.pop("device_id"))
     assert response == {
         "v": 1,
         "login_token": "login-token-1",
@@ -156,6 +157,36 @@ def test_first_login_creates_the_account() -> None:
         "expires_in_ms": 60_000,
     }
     assert api.login_tokens == [("@alice:hs1.usir.test", 60_000)]
+
+
+def with_auth() -> FakeModuleApi:
+    api = FakeModuleApi()
+    DevLoginModule(DevLoginConfig(), api)  # type: ignore[arg-type]
+    main = UsirModule(UsirModule.parse_config({}), api, http=FakeAdminApi(api))  # type: ignore[arg-type]
+    assert resolve(main.started)
+    return api
+
+
+def test_with_auth_the_token_comes_with_a_grant() -> None:
+    api = with_auth()
+    first = post(api, b'{"localpart": "alice"}')[1]
+    # Any device, or none: a development login leaves the device open ...
+    resolve(api.matrix_login(first["login_token"]))
+    second = post(api, b'{"localpart": "alice"}')[1]
+    resolve(api.matrix_login(second["login_token"], second["device_id"]))
+    assert len(api.devices("@alice:hs1.usir.test")) == 2
+    # ... and never starts a takeover.
+    assert second["takeover_required"] is False
+    assert api.login_token_info[second["login_token"]].auth_provider_id == "usir"
+
+
+def test_with_auth_other_logins_are_still_refused() -> None:
+    api = with_auth()
+    post(api, b'{"localpart": "alice"}')
+    with pytest.raises(errors.SynapseError) as raised:
+        resolve(api.matrix_login(user_id="@alice:hs1.usir.test"))  # e.g. a password
+    # As Synapse answers it: the code of the login check replaces M_FORBIDDEN.
+    assert raised.value.error_dict(None)["errcode"] == "USIR_AUTH_LOGIN_NOT_ALLOWED"
 
 
 def test_later_logins_reuse_the_account() -> None:

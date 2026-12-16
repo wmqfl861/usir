@@ -1,8 +1,10 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""usir_synapse.auth (WP1). Empty shell, filled in by WP1.
+"""usir_synapse.auth (WP1): registration and login.
 
-Registration and login: the five login methods, two-step verification, single-device
-takeover, invite codes, captcha; and the module's check that lets every login through.
+The five login methods, proof of work and invite codes before registration, the login
+grants and the login check that refuses every login the module did not allow, single-
+device takeover; later the second verification, the login guard passphrase, key
+rotation and deactivation. ``service.py`` puts the parts together.
 
 Tables start with ``usir_auth_``; upgrade scripts go in ``migrations/`` (see
 ``usir_synapse.common.migrations``). Talks to other sub-packages only through ``common``.
@@ -13,13 +15,16 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
+from usir_synapse.auth.service import AuthService, parse_config
+
 if TYPE_CHECKING:
     from usir_synapse.common.context import ModuleContext
 
 OWNER = "wp1"
 
 
-def setup(ctx: ModuleContext, config: Mapping[str, Any]) -> None:
-    """Define tunables, add routes, register callbacks and hooks. Nothing yet."""
-    if config:
-        raise ValueError(f"usir_synapse.auth takes no options yet: {sorted(config)}")
+def setup(ctx: ModuleContext, config: Mapping[str, Any]) -> AuthService:
+    """Define tunables, add routes, register the login check; ``start`` comes later."""
+    service = AuthService(ctx, parse_config(config))
+    service.setup()
+    return service
