@@ -5,23 +5,38 @@
     python3 tests/e2e/wp10/server_blocking.py
 
 Uses only the standard library and talks to the Matrix client APIs of the two dev
-servers directly, until usir-cli can drive these steps. The block list has no admin
-API yet (phase 2), so the entry goes straight into hs1's database and hs1 restarts to
-read it. Every account it makes is new (a timestamp in the name); the entry is
-removed again at the end. The findings are in docs/adr/0004-server-blocking.md.
+servers directly, until usir-cli can drive these steps. hs1 restarts once at the
+start, so that it probes hs2 afresh (answers are kept a day) and runs the module code
+of this checkout. The block and the unblock go through hs1's admin API, with a
+session from a one-time login link, and take effect without a restart. Every account
+it makes is new (a timestamp in the name); the entry is removed again however the run
+ends. The findings are in docs/adr/0004-server-blocking.md.
 """
 
-# A script against the local dev servers: fixed values in SQL.
-# ruff: noqa: S608
-
 import atexit
+import datetime
 import sys
 import time
 
-from devenv import HS1, HS2, Results, compose, login, logs, need, psql, q, req, send, wait_healthy
+from devenv import (
+    ADMIN,
+    HS1,
+    HS2,
+    Results,
+    admin_session,
+    compose,
+    login,
+    logs,
+    need,
+    q,
+    req,
+    send,
+    wait_healthy,
+)
 
 results = Results()
 check = results.check
+started = datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def event(base, token, room, event_id, tries=20):
@@ -45,13 +60,25 @@ def membership(base, token, room, user):
     return ev.get("membership") if st == 200 else f"http {st} {ev.get('errcode')}"
 
 
-def sql(statement):
-    psql("hs1-db", "synapse", "synapse", statement)
-
-
-sql("DELETE FROM usir_governance_blocked_servers")
 compose("restart", "hs1")
 wait_healthy(HS1)
+cookie = admin_session("hs1", HS1)
+BLOCKED = ADMIN + "/blocked_servers"
+
+
+def blocked_entries():
+    st, res = req(HS1, "GET", BLOCKED, cookie=cookie)
+    need("list the blocked servers", st, res)
+    return [item["entry"] for item in res["items"]]
+
+
+def unblock(entry):
+    return req(HS1, "DELETE", f"{BLOCKED}/{q(entry)}", cookie=cookie)
+
+
+# Left over from an earlier run that could not clean up.
+for entry in blocked_entries():
+    unblock(entry)
 
 tag = str(int(time.time()))
 alice, alice_id = login(HS1, f"alice{tag}")
@@ -85,16 +112,28 @@ check(
     ev,
 )
 
-# Block hs2 on hs1.
-sql(
-    "INSERT INTO usir_governance_blocked_servers (entry, note, blocked_ts)"
-    f" VALUES ('hs2.usir.test', 'test', {int(time.time() * 1000)})"
+# Block hs2 on hs1 through the admin API: effective at once, no restart.
+st, res = req(HS1, "PUT", f"{BLOCKED}/hs2.usir.test", {"v": 1, "note": "e2e"}, cookie=cookie)
+# Removed again however the run ends.
+atexit.register(unblock, "hs2.usir.test")
+check(
+    "admin: hs1's operator blocks hs2",
+    st == 200 and res.get("server", {}).get("entry") == "hs2.usir.test",
+    (st, res.get("errcode")),
 )
-# Removed again however the run ends; hs1 re-reads the list within a minute.
-atexit.register(sql, "DELETE FROM usir_governance_blocked_servers")
-compose("restart", "hs1")
-wait_healthy(HS1)
-time.sleep(3)
+check("admin: the block list shows hs2", blocked_entries() == ["hs2.usir.test"], "")
+st, res = req(HS1, "PUT", f"{BLOCKED}/hs1.usir.test", {"v": 1}, cookie=cookie)
+check(
+    "admin: hs1 cannot block itself",
+    st == 400 and res.get("errcode") == "M_INVALID_PARAM",
+    (st, res.get("errcode")),
+)
+st, res = req(HS1, "PUT", f"{BLOCKED}/hs3.usir.test", {"v": 1})
+check(
+    "admin: the block list cannot be changed without a session",
+    st == 401 and res.get("errcode") == "USIR_ADMIN_SESSION_REQUIRED",
+    (st, res.get("errcode")),
+)
 
 
 # a. Messages from hs2 are not shown at all: Synapse soft-fails events its spam checker refuses.
@@ -203,11 +242,36 @@ check(
 st, res = req(HS1, "GET", f"/_matrix/client/v3/profile/{q(bob_id)}", token=alice)
 check("cannot stop: alice can still look up bob's profile", st == 200, st)
 
-log = logs("hs1", "5m")
+# Unblocking: effective at once; what was refused meanwhile stays refused.
+st, res = unblock("hs2.usir.test")
+check("admin: hs1's operator unblocks hs2", st == 200, (st, res.get("errcode")))
+check("admin: the block list is empty again", blocked_entries() == [], "")
+e6 = send(HS2, bob, r2, "after the unblock")
+ev = event(HS1, alice, r2, e6)
+check(
+    "unblocked: bob's new message reaches alice again",
+    ev is not None and ev.get("content", {}).get("body") == "after the unblock",
+    ev,
+)
+st, shown = visible(HS1, alice, r2, e2, "after the block, room on hs2")
+check(
+    "unblocked: bob's message from the blocked time is still not shown",
+    st == 404 and not shown,
+    (st, shown),
+)
+st, res = req(HS1, "POST", f"/_matrix/client/v3/rooms/{q(r4)}/invite", {"user_id": bob_id}, alice)
+check("unblocked: alice can invite bob again", st == 200, (st, res.get("errcode")))
+
+log = logs("hs1", started)
 check("hs1 logs the soft-failed events", "Event contains spam, soft-failing" in log, "")
 check(
     "hs1 asked hs2's /version through federation",
     "matrix-federation://hs2.usir.test/_usir/public/v1/version" in log,
+    "",
+)
+check(
+    "hs1 logs the block and the unblock",
+    "server.block hs2.usir.test" in log and "server.unblock hs2.usir.test" in log,
     "",
 )
 check(

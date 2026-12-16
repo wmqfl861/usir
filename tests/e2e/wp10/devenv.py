@@ -17,6 +17,8 @@ import urllib.parse
 import urllib.request
 
 HS1, HS2 = "http://127.0.0.1:8008", "http://127.0.0.1:8009"
+ADMIN = "/_usir/admin/v1"
+ADMIN_COOKIE = "usir_admin_session"
 DIRECTORY = "http://127.0.0.1:8092"
 ROOT = pathlib.Path(__file__).resolve().parents[3]
 COMPOSE = ["docker", "compose", "-f", str(ROOT / "server/deploy/dev/compose.yaml")]
@@ -37,13 +39,15 @@ class Results:
         return 0 if self.ok else 1
 
 
-def req(base, method, path, body=None, token=None, raw=False):
+def req(base, method, path, body=None, token=None, raw=False, cookie=None):
     data = None if body is None else json.dumps(body).encode()
     r = urllib.request.Request(base + path, data=data, method=method)
-    if body is not None:
+    if body is not None or cookie is not None:
         r.add_header("Content-Type", "application/json")
     if token:
         r.add_header("Authorization", f"Bearer {token}")
+    if cookie:
+        r.add_header("Cookie", f"{ADMIN_COOKIE}={cookie}")
     try:
         with urllib.request.urlopen(r, timeout=60) as resp:
             content = resp.read()
@@ -127,3 +131,33 @@ def unique_word():
     """Letters only, so the directory indexes it as one word: a search finds this run's
     community and nothing older."""
     return "zq" + "".join(chr(ord("a") + int(d)) for d in str(time.time_ns())[-10:])
+
+
+def admin_session(server, base):
+    """An admin session on hs1 or hs2: a login link from the dev env's command line,
+    exchanged for the session cookie. Neither the link nor the cookie is printed."""
+    out = subprocess.run(
+        [str(ROOT / "tools/dev/env.sh"), "admin", server, "link", "--name", "e2e"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+    token = out.split("#link=", 1)[1].split()[0] if "#link=" in out else ""
+    if not token:
+        raise SystemExit(f"set-up step failed: no admin login link from {server}")
+    r = urllib.request.Request(
+        base + ADMIN + "/session",
+        data=json.dumps({"v": 1, "link_token": token}).encode(),
+        method="POST",
+        headers={"Content-Type": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(r, timeout=30) as resp:
+            cookies = resp.headers.get_all("Set-Cookie") or []
+    except urllib.error.HTTPError as e:
+        raise SystemExit(f"set-up step failed: admin session: http {e.code}") from None
+    for cookie in cookies:
+        name, _, rest = cookie.partition("=")
+        if name.strip() == ADMIN_COOKIE:
+            return rest.split(";", 1)[0]
+    raise SystemExit("set-up step failed: admin session: no cookie")
