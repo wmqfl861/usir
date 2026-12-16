@@ -73,9 +73,9 @@ export const USIR_DIRECTORY_NOT_LISTED = "USIR_DIRECTORY_NOT_LISTED";
 export const USIR_DIRECTORY_REJECTED = "USIR_DIRECTORY_REJECTED";
 /** directory (owner wp10), HTTP 503 */
 export const USIR_DIRECTORY_UNAVAILABLE = "USIR_DIRECTORY_UNAVAILABLE";
-/** dm (owner wp1), HTTP 429, returned in org.usir.errcode */
+/** dm (owner wp1), HTTP 403, returned in org.usir.errcode */
 export const USIR_DM_NUDGE_LIMIT_EXCEEDED = "USIR_DM_NUDGE_LIMIT_EXCEEDED";
-/** dm (owner wp1), HTTP 429, returned in org.usir.errcode */
+/** dm (owner wp1), HTTP 403, returned in org.usir.errcode */
 export const USIR_DM_REQUEST_LIMIT_EXCEEDED = "USIR_DM_REQUEST_LIMIT_EXCEEDED";
 /** dm (owner wp1), HTTP 403, returned in org.usir.errcode */
 export const USIR_DM_TEMPLATE_REQUIRED = "USIR_DM_TEMPLATE_REQUIRED";
@@ -149,8 +149,8 @@ export const ERROR_CODES: Readonly<Record<string, { http: number; retry: boolean
   USIR_DIRECTORY_NOT_LISTED: { http: 404, retry: false, viaCallback: false },
   USIR_DIRECTORY_REJECTED: { http: 403, retry: false, viaCallback: false },
   USIR_DIRECTORY_UNAVAILABLE: { http: 503, retry: true, viaCallback: false },
-  USIR_DM_NUDGE_LIMIT_EXCEEDED: { http: 429, retry: true, viaCallback: true },
-  USIR_DM_REQUEST_LIMIT_EXCEEDED: { http: 429, retry: true, viaCallback: true },
+  USIR_DM_NUDGE_LIMIT_EXCEEDED: { http: 403, retry: true, viaCallback: true },
+  USIR_DM_REQUEST_LIMIT_EXCEEDED: { http: 403, retry: true, viaCallback: true },
   USIR_DM_TEMPLATE_REQUIRED: { http: 403, retry: false, viaCallback: true },
   USIR_DM_THIRD_ACCOUNT: { http: 403, retry: false, viaCallback: true },
   USIR_GOVERNANCE_APPEAL_PERIOD: { http: 409, retry: false, viaCallback: false },

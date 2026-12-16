@@ -73,7 +73,7 @@ errors:
     http: 400
     doc: first
   - code: USIR_SAMPLE_SECOND
-    http: 429
+    http: 403
     doc: second
     params: [retry_after_ms]
     retry: true
@@ -117,7 +117,7 @@ def test_error_codes_load(tmp_path: Path) -> None:
     first, second = errors
     assert (first.http, first.params, first.retry, first.via_callback) == (400, (), False, False)
     assert (second.http, second.params, second.retry, second.via_callback) == (
-        429,
+        403,
         ("retry_after_ms",),
         True,
         True,
@@ -142,6 +142,7 @@ def test_error_codes_load(tmp_path: Path) -> None:
         {"sample.yaml": ERRORS_OK.replace("[retry_after_ms]", "[RetryAfter]")},
         {"sample.yaml": ERRORS_OK.replace("retry: true", "retry: later")},
         {"sample.yaml": ERRORS_OK.replace("via: callback", "via: header")},
+        {"sample.yaml": ERRORS_OK.replace("http: 403", "http: 429")},
         {"sample.yaml": ERRORS_OK.replace("    doc: first\n", "    doc: first\n    extra: 1\n")},
         {"sample.yaml": ERRORS_OK.replace("errors:\n", "extra: 1\nerrors:\n")},
         {"sample.yaml": ERRORS_OK, "copy.yaml": SECOND_FILE_SAME_PREFIX},

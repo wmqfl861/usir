@@ -83,9 +83,9 @@ USIR_DIRECTORY_NOT_LISTED: Final = "USIR_DIRECTORY_NOT_LISTED"
 USIR_DIRECTORY_REJECTED: Final = "USIR_DIRECTORY_REJECTED"
 #: directory (owner wp10), HTTP 503
 USIR_DIRECTORY_UNAVAILABLE: Final = "USIR_DIRECTORY_UNAVAILABLE"
-#: dm (owner wp1), HTTP 429, returned in org.usir.errcode
+#: dm (owner wp1), HTTP 403, returned in org.usir.errcode
 USIR_DM_NUDGE_LIMIT_EXCEEDED: Final = "USIR_DM_NUDGE_LIMIT_EXCEEDED"
-#: dm (owner wp1), HTTP 429, returned in org.usir.errcode
+#: dm (owner wp1), HTTP 403, returned in org.usir.errcode
 USIR_DM_REQUEST_LIMIT_EXCEEDED: Final = "USIR_DM_REQUEST_LIMIT_EXCEEDED"
 #: dm (owner wp1), HTTP 403, returned in org.usir.errcode
 USIR_DM_TEMPLATE_REQUIRED: Final = "USIR_DM_TEMPLATE_REQUIRED"
@@ -159,8 +159,8 @@ ERROR_CODES: Final[dict[str, ErrorCodeInfo]] = {
     USIR_DIRECTORY_NOT_LISTED: ErrorCodeInfo(USIR_DIRECTORY_NOT_LISTED, 404, (), False, False),
     USIR_DIRECTORY_REJECTED: ErrorCodeInfo(USIR_DIRECTORY_REJECTED, 403, ("reason",), False, False),
     USIR_DIRECTORY_UNAVAILABLE: ErrorCodeInfo(USIR_DIRECTORY_UNAVAILABLE, 503, (), True, False),
-    USIR_DM_NUDGE_LIMIT_EXCEEDED: ErrorCodeInfo(USIR_DM_NUDGE_LIMIT_EXCEEDED, 429, ("retry_after_ms",), True, True),
-    USIR_DM_REQUEST_LIMIT_EXCEEDED: ErrorCodeInfo(USIR_DM_REQUEST_LIMIT_EXCEEDED, 429, ("retry_after_ms",), True, True),
+    USIR_DM_NUDGE_LIMIT_EXCEEDED: ErrorCodeInfo(USIR_DM_NUDGE_LIMIT_EXCEEDED, 403, ("retry_after_ms",), True, True),
+    USIR_DM_REQUEST_LIMIT_EXCEEDED: ErrorCodeInfo(USIR_DM_REQUEST_LIMIT_EXCEEDED, 403, ("retry_after_ms",), True, True),
     USIR_DM_TEMPLATE_REQUIRED: ErrorCodeInfo(USIR_DM_TEMPLATE_REQUIRED, 403, (), False, True),
     USIR_DM_THIRD_ACCOUNT: ErrorCodeInfo(USIR_DM_THIRD_ACCOUNT, 403, (), False, True),
     USIR_GOVERNANCE_APPEAL_PERIOD: ErrorCodeInfo(USIR_GOVERNANCE_APPEAL_PERIOD, 409, (), False, False),

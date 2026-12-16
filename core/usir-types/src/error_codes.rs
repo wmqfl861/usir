@@ -85,9 +85,9 @@ pub const USIR_DIRECTORY_NOT_LISTED: &str = "USIR_DIRECTORY_NOT_LISTED";
 pub const USIR_DIRECTORY_REJECTED: &str = "USIR_DIRECTORY_REJECTED";
 /// directory (owner wp10), HTTP 503
 pub const USIR_DIRECTORY_UNAVAILABLE: &str = "USIR_DIRECTORY_UNAVAILABLE";
-/// dm (owner wp1), HTTP 429, returned in org.usir.errcode
+/// dm (owner wp1), HTTP 403, returned in org.usir.errcode
 pub const USIR_DM_NUDGE_LIMIT_EXCEEDED: &str = "USIR_DM_NUDGE_LIMIT_EXCEEDED";
-/// dm (owner wp1), HTTP 429, returned in org.usir.errcode
+/// dm (owner wp1), HTTP 403, returned in org.usir.errcode
 pub const USIR_DM_REQUEST_LIMIT_EXCEEDED: &str = "USIR_DM_REQUEST_LIMIT_EXCEEDED";
 /// dm (owner wp1), HTTP 403, returned in org.usir.errcode
 pub const USIR_DM_TEMPLATE_REQUIRED: &str = "USIR_DM_TEMPLATE_REQUIRED";
@@ -373,14 +373,14 @@ pub const ALL: &[ErrorCodeInfo] = &[
     },
     ErrorCodeInfo {
         code: USIR_DM_NUDGE_LIMIT_EXCEEDED,
-        http: 429,
+        http: 403,
         params: &["retry_after_ms"],
         retry: true,
         via_callback: true,
     },
     ErrorCodeInfo {
         code: USIR_DM_REQUEST_LIMIT_EXCEEDED,
-        http: 429,
+        http: 403,
         params: &["retry_after_ms"],
         retry: true,
         via_callback: true,

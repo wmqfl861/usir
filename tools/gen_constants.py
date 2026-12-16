@@ -237,6 +237,8 @@ def load_errors(directory: Path) -> list[ErrorCode]:
             via = entry.get("via")
             if via not in (None, "callback"):
                 raise ConstantsError(f"{where}: via must be callback when present")
+            if via == "callback" and http != 403:
+                raise ConstantsError(f"{where}: Synapse answers callback rejections with 403, so http must be 403")
             result.append(
                 ErrorCode(code, http, doc.strip(), tuple(params), retry, via == "callback", domain, owner)
             )

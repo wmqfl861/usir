@@ -115,10 +115,10 @@ abstract final class UsirErrorCodes {
   /// directory (owner wp10), HTTP 503
   static const String directoryUnavailable = 'USIR_DIRECTORY_UNAVAILABLE';
 
-  /// dm (owner wp1), HTTP 429, returned in org.usir.errcode
+  /// dm (owner wp1), HTTP 403, returned in org.usir.errcode
   static const String dmNudgeLimitExceeded = 'USIR_DM_NUDGE_LIMIT_EXCEEDED';
 
-  /// dm (owner wp1), HTTP 429, returned in org.usir.errcode
+  /// dm (owner wp1), HTTP 403, returned in org.usir.errcode
   static const String dmRequestLimitExceeded = 'USIR_DM_REQUEST_LIMIT_EXCEEDED';
 
   /// dm (owner wp1), HTTP 403, returned in org.usir.errcode
