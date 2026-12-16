@@ -3,15 +3,17 @@
 # Pipeline for the community directory service (server/directory/, owned by
 # WP10). Called from ci.yml.
 #
-#   rustfmt, clippy with warnings as errors, then cargo test against a
-#   PostgreSQL service. The integration tests create and drop one database per
-#   test, so the service user must be allowed to create databases: the image's
-#   POSTGRES_USER is a superuser.
+#   rust  rustfmt, clippy with warnings as errors, then cargo test against a
+#         PostgreSQL service. The integration tests create and drop one database
+#         per test, so the service user must be allowed to create databases: the
+#         image's POSTGRES_USER is a superuser.
+#   deps  cargo-deny with server/directory/deny.toml: advisories, licenses,
+#         banned crates and sources
 #
-# The toolchain is the one of core/rust-toolchain.toml; rustup checks the
-# SHA-256 of every download. As in core.yml, caches are written only on main
-# and read everywhere, so pull requests never fill the cache of the repository,
-# and only the compiled third-party crates are kept.
+# The toolchain comes from server/directory/rust-toolchain.toml through rustup,
+# which checks the SHA-256 of every download. As in core.yml, caches are written
+# only on main and read everywhere, so pull requests never fill the cache of the
+# repository, and only the compiled third-party crates are kept.
 
 name: directory
 
@@ -26,8 +28,8 @@ env:
   CARGO_INCREMENTAL: "0"
   CARGO_NET_RETRY: "10"
   RUST_BACKTRACE: short
-  # Same as core/rust-toolchain.toml; server/directory/Cargo.toml asks for 1.97.
-  RUSTUP_TOOLCHAIN: "1.97.0"
+  # The same cargo-deny as the core pipeline.
+  CARGO_DENY_VERSION: "0.22.3"
 
 jobs:
   rust:
@@ -56,9 +58,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - name: toolchain
-        run: |
-          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt --component clippy
-          rustc -vV
+        run: rustup toolchain install && rustc -vV
       - id: cache
         uses: actions/cache/restore@v6
         with:
@@ -66,8 +66,8 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             server/directory/target
-          key: directory-${{ env.RUSTUP_TOOLCHAIN }}-${{ hashFiles('server/directory/Cargo.lock') }}
-          restore-keys: directory-${{ env.RUSTUP_TOOLCHAIN }}-
+          key: directory-${{ hashFiles('server/directory/rust-toolchain.toml', 'server/directory/Cargo.lock') }}
+          restore-keys: directory-
       - name: rustfmt
         run: cargo fmt --check
       - name: clippy
@@ -96,3 +96,36 @@ jobs:
             ~/.cargo/registry/cache
             server/directory/target
           key: ${{ steps.cache.outputs.cache-primary-key }}
+
+  deps:
+    name: deps
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    # In the directory of the service, so that rustup takes its toolchain file
+    # for every step and cargo-deny finds its deny.toml.
+    defaults:
+      run:
+        working-directory: server/directory
+    steps:
+      - uses: actions/checkout@v6
+      - name: toolchain
+        run: rustup toolchain install && rustc -vV
+      - id: cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cargo/bin/cargo-deny
+          key: cargo-deny-${{ env.CARGO_DENY_VERSION }}-${{ hashFiles('server/directory/rust-toolchain.toml') }}
+      - name: install cargo-deny
+        if: steps.cache.outputs.cache-hit != 'true'
+        # --locked builds it with the dependency versions and checksums of its
+        # own lock file.
+        run: cargo install cargo-deny --version "$CARGO_DENY_VERSION" --locked
+      - uses: actions/cache/save@v6
+        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: ~/.cargo/bin/cargo-deny
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+      - name: cargo-deny
+        # The same check as cargo deny --manifest-path server/directory/Cargo.toml
+        # --locked check from the top of the repository.
+        run: cargo deny --locked check
