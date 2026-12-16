@@ -156,7 +156,7 @@ auth:
 
 1. 部署者在服务器上运行 `usir-admin -c /data/homeserver.yaml link --name ak`（也就是 `python -m usir_synapse.auth.admin_cli`，`-c` 和 Synapse 的一样可以写多次，不写时取 `SYNAPSE_CONFIG_PATH`），得到 `<public_baseurl>admin/#link=<令牌>`。令牌由后台链接密钥离线签出，不用连服务器，写明操作人（治理日志记下它），15 分钟内有效（`--minutes` 最多 1440），只能用一次，只对这台服务器有效。令牌在 `#` 后面，服务器和代理的日志都看不到它。
 2. 后台网页取出令牌、从地址栏去掉，交给 `POST /_usir/admin/v1/session`，得到会话 Cookie `usir_admin_session`：随机 32 字节，HttpOnly、Secure、SameSite=Strict，只在 `/_usir/admin/` 下发送，8 小时，不续期。数据库里只存它的 SHA-256。`GET /session` 告诉网页谁登录着、到什么时候。
-3. 之后的请求都带着 Cookie。写操作必须是 JSON，并且不能来自别的网站（`common/router.py`）；交换链接也一样，别的网站不能把浏览器登录进它挑的会话。只有交换失败才按地址限速。
+3. 之后的请求都带着 Cookie。写操作必须是 JSON，并且不能来自别的网站（`common/router.py`）；交换链接也一样，别的网站不能把浏览器登录进它挑的会话。只有交换失败才限速，正确的链接从不受限，所以限速挡不住部署者。限速按客户端地址计数，但标准的入口代理只在 `/_usir/client/v1/auth/` 和 `/_usir/public/` 下带客户端地址，所以它后面所有失败的交换共用一个限额。
 
 没有配置后台链接密钥时，谁都登录不了后台，所有后台接口都答 401。换掉密钥只让还没用的链接作废，已经登录的会话到期为止。
 
