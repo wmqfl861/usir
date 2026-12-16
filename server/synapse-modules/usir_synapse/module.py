@@ -13,7 +13,9 @@ homeserver.yaml::
           admin_origins: []                         # extra origins of the admin UI
           client_address_header: X-Usir-Client-Address  # behind the ingress proxy only
           trusted_proxies: [172.30.0.10]            # the proxy's addresses or networks
-          auth: {}                                  # one section per sub-package
+          auth:                                     # one section per sub-package
+            identity_key_path: /data/usir/identity.key   # see usir_synapse.auth.service
+            email: {smtp_host: smtp.example.org, from: "U社 <codes@example.org>"}
 
 Loading builds the shared ``ModuleContext`` and calls ``setup(ctx, section)`` of every
 enabled sub-package. Start-up then continues in the background: migrations and the

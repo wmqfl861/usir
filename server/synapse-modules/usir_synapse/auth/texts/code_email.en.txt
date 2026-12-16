@@ -1,0 +1,6 @@
+U社 verification code
+
+Your U社 verification code is ${code}. It is valid for ${minutes} minutes.
+
+Do not share this code with anyone. The operators of the server will never ask for it.
+If you did not try to sign in to ${server_name}, you can ignore this email.

@@ -25,13 +25,22 @@ from typing import Any
 import pytest
 from probe_module import REJECTED_UPLOAD, STATE_SPAM_TYPE, TRIGGERS, load_callback_cases
 
+from tests.auth.smtp_sink import SmtpSink
+
 pytestmark = pytest.mark.integration
 
 MODULES_ROOT = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
 SECRET = "+64210000000"
 SHARED_SECRET = "integration-test-only"
-CHEAP_POW = {"auth.pow_memory_kib": 1024, "auth.pow_difficulty_key": 2}
+CHEAP_POW = {
+    "auth.pow_memory_kib": 1024,
+    "auth.pow_difficulty_key": 2,
+    "auth.pow_difficulty_email": 2,
+}
+#: Test-only identity key (32 bytes of 0x2a).
+IDENTITY_KEY = "KioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKio="
+EMAIL = "integration.alice@example.org"
 
 
 @dataclass
@@ -71,7 +80,7 @@ def free_port() -> int:
         return int(s.getsockname()[1])
 
 
-def write_config(directory: Path, port: int) -> Path:
+def write_config(directory: Path, port: int, smtp_port: int) -> Path:
     from signedjson.key import generate_signing_key, write_signing_keys
 
     with open(directory / "signing.key", "w") as fh:
@@ -124,7 +133,19 @@ def write_config(directory: Path, port: int) -> Path:
             {"module": "usir_synapse_dev.DevLoginModule", "config": {}},
             {
                 "module": "usir_synapse.UsirModule",
-                "config": {"admin_api_base_url": base_url, "tunables": CHEAP_POW},
+                "config": {
+                    "admin_api_base_url": base_url,
+                    "tunables": CHEAP_POW,
+                    "auth": {
+                        "identity_key": IDENTITY_KEY,
+                        "email": {
+                            "smtp_host": "127.0.0.1",
+                            "smtp_port": smtp_port,
+                            "smtp_security": "none",
+                            "from": "U社 <codes@hs1.usir.test>",
+                        },
+                    },
+                },
             },
             {
                 "module": "probe_module.ProbeModule",
@@ -138,10 +159,16 @@ def write_config(directory: Path, port: int) -> Path:
 
 
 @pytest.fixture(scope="module")
-def server(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Server]:
+def smtp() -> Iterator[SmtpSink]:
+    with SmtpSink() as sink:
+        yield sink
+
+
+@pytest.fixture(scope="module")
+def server(tmp_path_factory: pytest.TempPathFactory, smtp: SmtpSink) -> Iterator[Server]:
     directory = tmp_path_factory.mktemp("synapse")
     port = free_port()
-    config = write_config(directory, port)
+    config = write_config(directory, port, smtp.port)
     env = dict(os.environ, PYTHONPATH=os.pathsep.join([str(MODULES_ROOT), str(HERE)]))
     output = open(directory / "stdout.txt", "w")  # noqa: SIM115
     process = subprocess.Popen(  # noqa: S603
@@ -398,6 +425,43 @@ def key_login(server: Server, seed_b64: str, *, register: bool) -> dict[str, Any
     return result
 
 
+def solved(server: Server, method: str) -> dict[str, str]:
+    from usir_synapse.auth.pow import PowParams, solve
+    from usir_synapse.common import signing
+
+    status, _, puzzle = server.request(
+        "POST", "/_usir/client/v1/auth/challenge", {"v": 1, "method": method}
+    )
+    assert status == 200, puzzle
+    params = puzzle["params"]
+    solution = solve(
+        signing.b64url_decode(params["salt"]),
+        PowParams(params["memory_kib"], params["iterations"], params["difficulty"]),
+    )
+    return {"challenge_id": puzzle["challenge_id"], "solution": signing.b64url(solution)}
+
+
+def email_login(server: Server, smtp: SmtpSink, address: str) -> dict[str, Any]:
+    """Start, take the code from the SMTP sink, verify: a login result."""
+    import re
+    from email import message_from_bytes
+
+    before = len(smtp.received)
+    body = {"v": 1, "address": address, "challenge": solved(server, "email")}
+    status, _, started = server.request("POST", "/_usir/client/v1/auth/email/start", body)
+    assert status == 200, started
+    assert len(smtp.received) == before + 1  # sent before the answer
+    envelope = smtp.received[-1]
+    assert envelope.rcpt_to == [address]
+    message = message_from_bytes(envelope.data)
+    text = message.get_payload(decode=True).decode(message.get_content_charset())
+    (code,) = set(re.findall(r"\b[0-9]{6}\b", text))
+    body = {"v": 1, "session_id": started["session_id"], "code": code}
+    status, _, result = server.request("POST", "/_usir/client/v1/auth/email/verify", body)
+    assert status == 200, result
+    return {**result, "_code": code}
+
+
 def token_login(server: Server, result: dict[str, Any], **override: Any) -> tuple[int, Any]:
     body = {"type": "m.login.token", "token": result["login_token"]}
     body["device_id"] = result["device_id"]
@@ -411,7 +475,8 @@ def test_server_info(server: Server) -> None:
     status, _, info = server.request("GET", "/_usir/client/v1/server_info")
     assert status == 200
     assert info["server_name"] == "hs1.usir.test"
-    assert info["registration"]["methods"] == ["key"]
+    assert info["registration"]["methods"] == ["email", "key"]
+    assert info["registration"]["login_methods"] == ["email", "key"]
     assert info["registration"]["challenge"]["key"]["difficulty"] == 2
 
 
@@ -444,6 +509,26 @@ def test_key_identity_registers_logs_in_and_takes_over(server: Server) -> None:
     assert (status, body["errcode"]) == (401, "M_UNKNOWN_TOKEN")
     status, _, body = server.request("GET", "/_matrix/client/v3/account/whoami", token=new_token)
     assert status == 200 and body["device_id"] == second["device_id"]
+
+
+def test_email_codes_register_and_log_in(server: Server, smtp: SmtpSink) -> None:
+    first = email_login(server, smtp, EMAIL)
+    assert first["new_account"] is True and first["takeover_required"] is False
+    status, login = token_login(server, first)
+    assert status == 200, login
+    assert login["user_id"] == first["user_id"]
+
+    other = email_login(server, smtp, "integration.bob@example.org")
+    assert other["user_id"] != first["user_id"]
+
+    # Neither the addresses nor the codes reach Synapse's log or the database file.
+    log = server.log.read_text(encoding="utf-8", errors="replace")
+    for secret in (EMAIL, "integration.bob", "example.org", first["_code"], other["_code"]):
+        assert secret not in log, secret
+    for path in server.log.parent.glob("homeserver.db*"):  # with -wal and -journal files
+        database = path.read_bytes()
+        assert b"example.org" not in database, path
+        assert b"integration.alice" not in database, path
 
 
 def _refusal(body: dict[str, Any]) -> dict[str, Any]:

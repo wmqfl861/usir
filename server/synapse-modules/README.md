@@ -87,13 +87,25 @@ App 登录分五步，接口见 `contracts/http/client-auth.yaml`：
 
 1. `GET /_usir/client/v1/server_info`：开放注册的方式、能登录的方式、是否要邀请码、各方式的人机验证参数。
 2. 注册时先 `POST /auth/challenge` 拿一道 Argon2id 的人机验证题，在手机上算出答案（算法和一个算好的例子在 `Challenge` 的说明里）。邮箱和手机验证码的每次发送也要答题。
-3. 用选定的方式验证身份。现在有密钥身份：`POST /auth/key/challenge` 拿一次性的挑战，用当前密钥签名后 `POST /auth/key/verify`，注册时附上题的答案和邀请码。
+3. 用选定的方式验证身份。现在有两种：
+   - 邮箱验证码：`POST /auth/email/start` 附上地址、题的答案，新账号需要时附上邀请码，模块发出 6 位验证码（10 分钟内有效，最多试 5 次）；`POST /auth/email/verify` 交回会话编号和验证码。
+   - 密钥身份：`POST /auth/key/challenge` 拿一次性的挑战，用当前密钥签名后 `POST /auth/key/verify`，注册时附上题的答案和邀请码。
 4. 模块需要时建账号，记下一条放行（账号、模块选的设备 ID、过期时间），并向 Synapse 要一个一次性的登录令牌，返回 `LoginResult`。
 5. App 用 Matrix 的标准接口登录：`{"type": "m.login.token", "token": …, "device_id": …}`。Synapse 在建设备之前调用 `check_login_for_spam`，模块只放行带着自己签发的令牌、并且有一条没用过的、设备 ID 相符的放行的登录，放行在同一个事务里用掉。其他一切登录（密码、别的登录类型、别处来的令牌、用过的放行、二次验证的凭证）都得到 403 `USIR_AUTH_LOGIN_NOT_ALLOWED`。
 
 账号已有设备时，这次登录开始单设备接管：新设备每次报告进展（`/auth/takeover/progress`）把期限推到 10 分钟以后，完成（`/auth/takeover/complete`）时其他设备全部下线，过期时由每 30 秒一次的清理让新设备下线。后来的登录替换还没完成的接管。
 
 开发登录（`usir_synapse_dev`）在 `auth` 加载时经 `registry.LOGIN_ISSUER` 拿放行，它的放行不限设备、不开始接管，原有的工具不带设备 ID 也能登录。
+
+### 邮箱、手机号和第三方账号只存带密钥的哈希
+
+`identities.py`：模块按 `HMAC-SHA256(身份密钥, 标签 ‖ 方式 ‖ 值)` 找账号，不存邮箱、手机号和第三方账号标识的明文，也不登记成 Matrix 的第三方标识。邮箱先规范化：全部小写，域名换成 ASCII 形式，去掉域名末尾的一个点；带引号或非 ASCII 的本地部分直接拒绝。验证码也用同一把密钥取哈希后存放，所以拿到数据库也读不出还有效的验证码。身份密钥只在配置里，数据库里只存它的指纹：换了密钥启动时模块拒绝服务（`/_usir` 回 503），否则每个地址都会悄悄得到第二个账号。备份服务器时要连同身份密钥一起备份。
+
+开始请求对有没有账号的地址回答完全一样，能不能新建账号（注册开关、邀请码、注册限速）在核对验证码时才判断，所以只有收得到验证码的人才知道这个地址在这台服务器上有没有账号。核对时被这些规则拒绝，验证码在有效期内仍然可用。
+
+发送限额，全部只在内存里，目的地按哈希计数：同一个客户端地址 10 封，之后每小时 10 封；同一个邮箱每分钟 1 封（`resend_after_ms`），10 封之后每天 10 封。超过时回 429 `USIR_AUTH_DELIVERY_LIMIT_EXCEEDED` 和 `retry_in_ms`。每次发送都要先答一道人机验证题。
+
+邮件由模块自己的 SMTP 客户端（`mail.py`）发出，不用 `ModuleApi.send_mail`，因为 Synapse 会把每个收件人地址写进日志。发信失败只记异常的类型和 SMTP 状态码，因为 smtplib 的异常里带着收件人。邮件正文在 `auth/texts/`，中文和英文各一份，同一封邮件里两种语言都有，因为服务器不知道读信人用哪种语言。
 
 | 可调数值 | 默认 | 作用 |
 | --- | --- | --- |
@@ -104,7 +116,24 @@ App 登录分五步，接口见 `contracts/http/client-auth.yaml`：
 | `auth.registrations_per_hour` | 5 | 同一个地址（IPv6 按 /64）每小时最多注册几个账号 |
 | `auth.takeover_idle_minutes` | 10 | 接管中的新设备连续多久没有进展就下线 |
 
-数据表（`auth/migrations/`）：放行、接管、密钥身份的全部密钥、一次性的挑战和随机数（只存散列）、邀请码。这些表里没有地址、邮箱和手机号。配置只有一项 `login_token_lifetime_ms`（登录令牌和放行的有效期，默认 2 分钟）。
+数据表（`auth/migrations/`）：放行、接管、密钥身份的全部密钥、一次性的挑战和随机数（只存散列）、邀请码、身份的哈希和验证码会话（只存哈希）。这些表里没有客户端地址、邮箱和手机号。
+
+配置（`UsirModule` 配置里的 `auth:`）：
+
+```yaml
+auth:
+  login_token_lifetime_ms: 120000      # 登录令牌和放行的有效期，默认 2 分钟
+  identity_key_path: /data/usir/identity.key   # 或 identity_key: <base64>，至少 32 字节
+  email:                               # 不配就没有邮箱登录
+    smtp_host: smtp.example.org
+    smtp_port: 587                     # 默认按 smtp_security：587、465 或 25
+    smtp_security: starttls            # starttls（默认）、tls，或 none（只用于本机的中继和开发环境）
+    smtp_user: codes@example.org       # 可选，要和口令一起配
+    smtp_password_path: /run/secrets/smtp_password   # 或 smtp_password
+    from: "U社 <codes@example.org>"
+```
+
+配了 `email` 就必须配身份密钥。`starttls` 和 `tls` 按系统的根证书核对邮件服务器的证书和名字。
 
 ## 数据表和升级脚本
 
@@ -124,5 +153,5 @@ App 登录分五步，接口见 `contracts/http/client-auth.yaml`：
 
 - 单元测试（`tests/common/`、`tests/dev/` 等）用 `usir_synapse.common.testing` 里的假实现，全部同步完成，不需要网络和数据库。
 - 集成测试（`tests/integration/`）在子进程里启动真实的 Synapse 1.167.0（SQLite），加载 `UsirModule`、开发登录模块和只供测试的 `probe_module`，经 HTTP 检查访问令牌、后台会话和来源检查、按地址限速、服务账号调用管理接口、格式错误的请求体不进日志，以及回调拒绝请求时的应答与 `contracts/testvectors/errors/callback.json` 完全一致（这依赖 Synapse 没有写进文档的行为，升级 Synapse 时这个测试必须通过）。登录部分跑通密钥身份的注册、令牌登录、接管和完成接管，并确认别的设备 ID、不带设备 ID 和密码登录都被登录检查拒绝。
-- `tests/auth/` 是 `auth` 的单元测试，`tests/auth/harness.py` 搭好带 `auth` 的假服务器和登录的帮手函数。
+- `tests/auth/` 是 `auth` 的单元测试，`tests/auth/harness.py` 搭好带 `auth` 的假服务器和登录的帮手函数（`make_server(email=True)` 配好邮箱登录，邮件进 `RecordingMailer`），`tests/auth/smtp_sink.py` 是一个只在内存里收信的 SMTP 服务器，单元测试和集成测试都用它。集成测试经它跑通邮箱验证码的注册和登录，并确认地址和验证码没有进 Synapse 的日志和数据库。
 - PostgreSQL 上的启动由开发环境的冒烟测试（`tools/dev/env.sh smoke`）覆盖。

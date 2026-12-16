@@ -6,8 +6,10 @@ Imported by the tests as ``tests.auth.harness``; ``conftest.py`` makes ``server`
 
 from __future__ import annotations
 
+import base64
 import json
-from dataclasses import dataclass
+import re
+from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
 from typing import Any
@@ -16,6 +18,8 @@ import pytest
 from synapse.module_api.errors import SynapseError
 
 from usir_synapse import UsirModule
+from usir_synapse.auth.identities import normalize_email
+from usir_synapse.auth.mail import DeliveryFailedError, Mail
 from usir_synapse.auth.pow import PowParams, solve
 from usir_synapse.auth.service import AuthService
 from usir_synapse.common import constants, signing
@@ -32,6 +36,39 @@ CHEAP_POW = {
     "auth.pow_iterations": 1,
     **{f"auth.pow_difficulty_{m}": 2 for m in ("email", "phone", "google", "apple", "key")},
 }
+
+
+#: Test-only identity key and email settings; the mailer is replaced by RecordingMailer.
+IDENTITY_KEY = base64.b64encode(bytes(range(32))).decode("ascii")
+EMAIL = {"smtp_host": "mail.invalid", "smtp_security": "none", "from": "U社 <codes@hs1.usir.test>"}
+WITH_EMAIL = {"auth": {"identity_key": IDENTITY_KEY, "email": EMAIL}}
+
+
+@dataclass
+class RecordingMailer:
+    """Keeps the emails instead of sending them; ``fail`` makes the next sends fail."""
+
+    sent: list[Mail] = field(default_factory=list)
+    fail: int = 0
+
+    async def send(self, mail: Mail) -> None:
+        if self.fail:
+            self.fail -= 1
+            raise DeliveryFailedError()
+        self.sent.append(mail)
+
+    def to(self, address: str) -> list[Mail]:
+        """The emails sent to ``address``, written in any form."""
+        normal = normalize_email(address)
+        return [mail for mail in self.sent if mail.to == normal]
+
+    def code(self, address: str) -> str:
+        """The code of the last email to ``address``."""
+        mails = self.to(address)
+        assert mails, f"no email to {address}"
+        codes = set(re.findall(r"\b[0-9]{6}\b", mails[-1].text))
+        assert len(codes) == 1, mails[-1].text
+        return codes.pop()
 
 
 def load_vectors(name: str) -> dict[str, Any]:
@@ -62,6 +99,12 @@ class Server:
         part = self.module.part("auth")
         assert isinstance(part, AuthService)
         return part
+
+    @property
+    def mailer(self) -> RecordingMailer:
+        mailer = self.auth.mailer
+        assert isinstance(mailer, RecordingMailer), "make_server(..., email=True)"
+        return mailer
 
     def request(
         self,
@@ -149,6 +192,22 @@ class Server:
         body = self.key_body(seed, address=address, **kwargs)
         return self.post("/auth/key/verify", body, address=address)
 
+    # -- email codes ------------------------------------------------------------
+
+    def email_start(self, email: str, *, address: str = ADDRESS, **extra: Any) -> dict[str, Any]:
+        body = {"v": 1, "address": email, "challenge": self.challenge("email", address=address)}
+        body.update(extra)
+        return self.post("/auth/email/start", body, address=address)
+
+    def email_verify(self, session_id: str, code: str, *, address: str = ADDRESS) -> dict[str, Any]:
+        body = {"v": 1, "session_id": session_id, "code": code}
+        return self.post("/auth/email/verify", body, address=address)
+
+    def email_login(self, email: str, *, address: str = ADDRESS, **extra: Any) -> dict[str, Any]:
+        """Start, read the code from the outbox, verify: a LoginResult."""
+        started = self.email_start(email, address=address, **extra)
+        return self.email_verify(started["session_id"], self.mailer.code(email), address=address)
+
     # -- Matrix login -----------------------------------------------------------
 
     def matrix_login(self, result: dict[str, Any], *, device_id: Any = "granted") -> str:
@@ -166,11 +225,23 @@ def make_server(
     *,
     tunables: dict[str, Any] | None = None,
     server_name: str = SERVER,
+    email: bool = False,
+    restart_of: Server | None = None,
+    expect_start: bool = True,
 ) -> Server:
+    """A started module; ``email`` configures email codes with a ``RecordingMailer``.
+
+    ``restart_of`` starts a new process on the database and accounts of an earlier server.
+    """
     api = FakeModuleApi(server_name=server_name)
+    if restart_of is not None:
+        api.db, api.users, api.clock = restart_of.api.db, restart_of.api.users, restart_of.api.clock
     admin = FakeAdminApi(api)
-    config = dict(raw or {})
+    config = {**(WITH_EMAIL if email else {}), **(raw or {})}
     config["tunables"] = {**CHEAP_POW, **(tunables or {}), **config.get("tunables", {})}
     module = UsirModule(UsirModule.parse_config(config), api, http=admin)  # type: ignore[arg-type]
-    assert resolve(module.started)
+    part = module.part("auth")
+    if email and isinstance(part, AuthService):
+        part.mailer = RecordingMailer()
+    assert resolve(module.started) is expect_start
     return Server(api, module, admin)
