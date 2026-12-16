@@ -621,9 +621,16 @@ class FakeRequest:
         self.content = io.BytesIO(body or b"")
         self._cookies = {k.encode(): v.encode() for k, v in (cookies or {}).items()}
         self._client_address = client_address
+        #: Cookies the handler set: name -> value and attributes, as ``addCookie`` got them.
+        self.set_cookies: dict[str, dict[str, Any]] = {}
 
     def getCookie(self, name: bytes) -> bytes | None:
         return self._cookies.get(name)
+
+    def addCookie(self, k: str | bytes, v: str | bytes, **attributes: Any) -> None:
+        name = k.decode() if isinstance(k, bytes) else k
+        value = v.decode() if isinstance(v, bytes) else v
+        self.set_cookies[name] = {"value": value, **attributes}
 
     def getClientAddress(self) -> IPv4Address | IPv6Address:
         if ":" in self._client_address:

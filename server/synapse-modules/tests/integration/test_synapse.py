@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import os
 import socket
+import sqlite3
 import subprocess
 import sys
 import time
@@ -44,8 +45,9 @@ CHEAP_POW = {
     "auth.pow_difficulty_key": 2,
     "auth.pow_difficulty_email": 2,
 }
-#: Test-only identity key (32 bytes of 0x2a).
+#: Test-only identity key (32 bytes of 0x2a) and admin link key (32 bytes of 0x2b).
 IDENTITY_KEY = "KioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKio="
+ADMIN_LINK_KEY = "KysrKysrKysrKysrKysrKysrKysrKysrKysrKysrKys="
 EMAIL = "integration.alice@example.org"
 
 
@@ -144,6 +146,7 @@ def write_config(directory: Path, port: int, smtp_port: int) -> Path:
                     "tunables": CHEAP_POW,
                     "auth": {
                         "identity_key": IDENTITY_KEY,
+                        "admin_link_key": ADMIN_LINK_KEY,
                         "email": {
                             "smtp_host": "127.0.0.1",
                             "smtp_port": smtp_port,
@@ -241,11 +244,33 @@ def test_unknown_routes(server: Server) -> None:
     assert (status, body["errcode"]) == (405, "M_UNRECOGNIZED")
 
 
+def admin_cookie(server: Server, actor: str = "probe-operator") -> dict[str, str]:
+    """A real admin session: a login link made with the link key, exchanged once."""
+    from usir_synapse.auth.admin import AdminLinkKey, make_link_token
+
+    token = make_link_token(
+        AdminLinkKey.parse(ADMIN_LINK_KEY), "hs1.usir.test", actor, int(time.time() * 1000)
+    )
+    status, headers, body = server.request(
+        "POST", "/_usir/admin/v1/session", {"v": 1, "link_token": token}
+    )
+    assert status == 200, body
+    cookie = headers["Set-Cookie"]
+    assert "HttpOnly" in cookie and "Secure" in cookie and "SameSite=strict" in cookie
+    assert "Path=/_usir/admin/" in cookie
+    # The same link again: used up.
+    status, _, body = server.request(
+        "POST", "/_usir/admin/v1/session", {"v": 1, "link_token": token}
+    )
+    assert (status, body["errcode"]) == (401, "USIR_ADMIN_SESSION_INVALID")
+    return {"Cookie": cookie.split(";", 1)[0]}
+
+
 def test_admin_session_and_its_checks(server: Server) -> None:
     path = "/_usir/admin/v1/probe/echo"
     status, _, body = server.request("POST", path, {"a": 1})
     assert (status, body["errcode"]) == (401, "USIR_ADMIN_SESSION_REQUIRED")
-    cookie = {"Cookie": "usir_admin_session=probe-session"}
+    cookie = admin_cookie(server)
     status, _, body = server.request("POST", path, {"a": 1}, headers=cookie)
     assert status == 200 and body == {"actor": "probe-operator", "body": {"a": 1}}
     status, _, body = server.request(
@@ -544,6 +569,102 @@ def test_email_codes_register_and_log_in(server: Server, smtp: SmtpSink) -> None
         database = path.read_bytes()
         assert b"example.org" not in database, path
         assert b"integration.alice" not in database, path
+
+
+def test_admin_api_invite_codes_and_config(server: Server) -> None:
+    cookie = admin_cookie(server, "ak")
+    status, _, invite = server.request(
+        "POST", "/_usir/admin/v1/invite_codes", {"v": 1, "max_uses": 2}, headers=cookie
+    )
+    assert status == 200, invite
+    assert invite["uses"] == 0 and invite["max_uses"] == 2
+    status, _, page = server.request("GET", "/_usir/admin/v1/invite_codes", headers=cookie)
+    assert status == 200 and invite["code"] in [item["code"] for item in page["items"]]
+    status, _, config = server.request("GET", "/_usir/admin/v1/config", headers=cookie)
+    assert status == 200
+    required = config["values"]["auth.invite_code_required"]
+    assert (required["value"], required["default"], required["type"]) == (False, False, "boolean")
+    status, _, config = server.request(
+        "PATCH",
+        "/_usir/admin/v1/config",
+        {"v": 1, "values": {"auth.pow_difficulty_email": 3}},
+        headers=cookie,
+    )
+    assert status == 200 and config["values"]["auth.pow_difficulty_email"]["value"] == 3
+    status, _, info = server.request("GET", "/_usir/client/v1/server_info")
+    assert info["registration"]["challenge"]["email"]["difficulty"] == 3  # at once
+    status, _, config = server.request(
+        "PATCH",
+        "/_usir/admin/v1/config",
+        {"v": 1, "values": {"auth.pow_difficulty_email": 2}},
+        headers=cookie,
+    )
+    assert status == 200
+    status, _, body = server.request(
+        "DELETE", f"/_usir/admin/v1/invite_codes/{invite['code']}", headers=cookie
+    )
+    assert status == 200, body
+    status, _, body = server.request("DELETE", "/_usir/admin/v1/session", headers=cookie)
+    assert status == 200
+    status, _, body = server.request("GET", "/_usir/admin/v1/config", headers=cookie)
+    assert (status, body["errcode"]) == (401, "USIR_ADMIN_SESSION_INVALID")
+
+
+def admin_cli(server: Server, *argv: str) -> subprocess.CompletedProcess[str]:
+    """``usir-admin -c homeserver.yaml ...``, as the deployer runs it on the server."""
+    config = server.log.parent / "homeserver.yaml"
+    return subprocess.run(  # noqa: S603
+        [sys.executable, "-m", "usir_synapse.auth.admin_cli", "-c", str(config), *argv],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        cwd=MODULES_ROOT,
+        check=False,
+    )
+
+
+def test_admin_command_line(server: Server) -> None:
+    result = admin_cli(server, "link", "--name", "ak")
+    assert result.returncode == 0, result.stderr
+    url = result.stdout.strip()
+    assert url.startswith(server.base + "/admin/#link=")
+    link = {"v": 1, "link_token": url.split("#link=", 1)[1]}
+    status, _, body = server.request("POST", "/_usir/admin/v1/session", link)
+    assert status == 200, body
+
+    result = admin_cli(server, "invite", "create", "--max-uses", "2", "--days", "1", "--json")
+    assert result.returncode == 0, result.stderr
+    invite = json.loads(result.stdout)
+    assert (invite["uses"], invite["max_uses"]) == (0, 2)
+    result = admin_cli(server, "invite", "list")
+    assert f"{invite['code']}  已用 0/2  到期 " in result.stdout, result.stderr
+
+    result = admin_cli(server, "config", "set", "auth.pow_difficulty_email=3")
+    assert result.stdout.startswith("auth.pow_difficulty_email = 3"), result.stderr
+    _, _, info = server.request("GET", "/_usir/client/v1/server_info")
+    assert info["registration"]["challenge"]["email"]["difficulty"] == 3
+    result = admin_cli(server, "config", "set", "auth.pow_difficulty_email=99")
+    assert result.returncode == 1 and "400 M_INVALID_PARAM" in result.stderr
+    result = admin_cli(server, "config", "set", "auth.pow_difficulty_email=2")
+    assert result.returncode == 0, result.stderr
+    result = admin_cli(server, "config", "get", "auth.pow_difficulty_email", "--json")
+    assert json.loads(result.stdout)["auth.pow_difficulty_email"]["value"] == 2
+
+    result = admin_cli(server, "call", "GET", "/session", "--name", "ops")
+    assert json.loads(result.stdout)["actor"] == "ops", result.stderr
+    result = admin_cli(server, "invite", "revoke", invite["code"])
+    assert result.returncode == 0, result.stderr
+    assert "已撤销" in admin_cli(server, "invite", "list").stdout
+
+    # Every command logged out again.
+    database = sqlite3.connect(server.log.parent / "homeserver.db")
+    try:
+        rows = database.execute(
+            "SELECT COUNT(*) FROM usir_auth_admin_sessions WHERE actor IN ('cli', 'ops')"
+        ).fetchall()
+    finally:
+        database.close()
+    assert rows == [(0,)]
 
 
 def _refusal(body: dict[str, Any]) -> dict[str, Any]:

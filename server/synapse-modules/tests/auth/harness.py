@@ -23,7 +23,7 @@ from usir_synapse.auth.mail import DeliveryFailedError, Mail
 from usir_synapse.auth.pow import PowParams, solve
 from usir_synapse.auth.service import AuthService
 from usir_synapse.common import constants, signing
-from usir_synapse.common.router import Group
+from usir_synapse.common.router import ADMIN_SESSION_COOKIE, Group
 from usir_synapse.common.testing import FakeAdminApi, FakeModuleApi, FakeRequest, resolve
 
 VECTORS = Path(__file__).resolve().parents[4] / "contracts" / "testvectors"
@@ -42,6 +42,7 @@ CHEAP_POW = {
 IDENTITY_KEY = base64.b64encode(bytes(range(32))).decode("ascii")
 EMAIL = {"smtp_host": "mail.invalid", "smtp_security": "none", "from": "U社 <codes@hs1.usir.test>"}
 WITH_EMAIL = {"auth": {"identity_key": IDENTITY_KEY, "email": EMAIL}}
+ADMIN_LINK_KEY = base64.b64encode(bytes(range(100, 132))).decode("ascii")
 
 
 @dataclass
@@ -123,6 +124,51 @@ class Server:
             client_address=address,
         )
         return resolve(self.module.ctx.router.dispatch(Group.CLIENT, request))  # type: ignore[arg-type]
+
+    def admin_request(
+        self,
+        method: str,
+        path: str,
+        body: Any = None,
+        *,
+        cookie: str | None = None,
+        headers: dict[str, str] | None = None,
+        query: dict[str, str] | None = None,
+        address: str = ADDRESS,
+    ) -> tuple[int, dict[str, Any], FakeRequest]:
+        """A call under /_usir/admin/v1; also returns the request, for its cookies.
+
+        Unlike :meth:`request`, a refusal comes back as its status and body.
+        """
+        request = FakeRequest(
+            method,
+            constants.HTTP_ADMIN_V1 + path,
+            json_body=body,
+            headers=headers,
+            cookies={ADMIN_SESSION_COOKIE: cookie} if cookie is not None else None,
+            query=query,
+            client_address=address,
+        )
+        try:
+            status, answer = resolve(self.module.ctx.router.dispatch(Group.ADMIN, request))  # type: ignore[arg-type]
+        except SynapseError as e:
+            answer = e.error_dict(None)
+            answer["errcode"] = errcode(e)
+            return e.code, answer, request
+        return status, answer, request
+
+    def admin_login(self, actor: str = "ak") -> str:
+        """A session cookie value, from a fresh login link."""
+        from usir_synapse.auth.admin import make_link_token
+
+        key = self.auth.config.admin_link_key
+        assert key is not None, "make_server(..., admin=True)"
+        token = make_link_token(key, self.api.server_name, actor, self.api.clock.now_ms)
+        status, answer, request = self.admin_request(
+            "POST", "/session", {"v": 1, "link_token": token}
+        )
+        assert status == 200, answer
+        return str(request.set_cookies[ADMIN_SESSION_COOKIE]["value"])
 
     def post(self, path: str, body: Any = None, **kwargs: Any) -> dict[str, Any]:
         status, answer = self.request("POST", path, body, **kwargs)
@@ -226,22 +272,29 @@ def make_server(
     tunables: dict[str, Any] | None = None,
     server_name: str = SERVER,
     email: bool = False,
+    admin: bool = False,
     restart_of: Server | None = None,
     expect_start: bool = True,
 ) -> Server:
-    """A started module; ``email`` configures email codes with a ``RecordingMailer``.
+    """A started module; ``email`` configures email codes with a ``RecordingMailer``,
+    ``admin`` the admin link key.
 
     ``restart_of`` starts a new process on the database and accounts of an earlier server.
     """
     api = FakeModuleApi(server_name=server_name)
     if restart_of is not None:
         api.db, api.users, api.clock = restart_of.api.db, restart_of.api.users, restart_of.api.clock
-    admin = FakeAdminApi(api)
-    config = {**(WITH_EMAIL if email else {}), **(raw or {})}
+    admin_api = FakeAdminApi(api)
+    auth: dict[str, Any] = {}
+    if email:
+        auth.update(WITH_EMAIL["auth"])
+    if admin:
+        auth["admin_link_key"] = ADMIN_LINK_KEY
+    config = {**({"auth": auth} if auth else {}), **(raw or {})}
     config["tunables"] = {**CHEAP_POW, **(tunables or {}), **config.get("tunables", {})}
-    module = UsirModule(UsirModule.parse_config(config), api, http=admin)  # type: ignore[arg-type]
+    module = UsirModule(UsirModule.parse_config(config), api, http=admin_api)  # type: ignore[arg-type]
     part = module.part("auth")
     if email and isinstance(part, AuthService):
         part.mailer = RecordingMailer()
     assert resolve(module.started) is expect_start
-    return Server(api, module, admin)
+    return Server(api, module, admin_api)

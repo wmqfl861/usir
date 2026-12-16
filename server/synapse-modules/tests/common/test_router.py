@@ -98,6 +98,8 @@ def test_router_for_shares_one_router_per_api() -> None:
         (Group.ADMIN, Access.NONE),
         (Group.ADMIN, Access.USER),
         (Group.CLIENT, Access.ADMIN),
+        (Group.CLIENT, Access.ADMIN_LOGIN),
+        (Group.PUBLIC, Access.ADMIN_LOGIN),
     ],
 )
 def test_group_and_access_must_fit(router: Router, group: Group, access: Access) -> None:

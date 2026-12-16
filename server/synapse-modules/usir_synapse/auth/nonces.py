@@ -61,6 +61,22 @@ class Nonces:
             )
         )
 
+    async def use_once(self, purpose: str, nonce: bytes, expires_ts: int) -> bool:
+        """Remember a value the server did not issue (a signed login link) as used.
+
+        True the first time; the row stays until ``expires_ts``, when the value would
+        be refused anyway.
+        """
+        return bool(
+            await self._db.run_db_interaction(
+                "usir_auth_nonce_use_once",
+                _use_once_txn,
+                _digest(purpose, nonce),
+                purpose,
+                expires_ts,
+            )
+        )
+
     async def sweep(self) -> int:
         return int(
             await self._db.run_db_interaction("usir_auth_nonce_sweep", _sweep_txn, self._clock_ms())
@@ -86,6 +102,15 @@ def _consume_txn(txn: Any, digest: str, purpose: str, now: int) -> bool:
     txn.execute(
         "DELETE FROM usir_auth_nonces WHERE nonce_hash = ? AND purpose = ? AND expires_ts > ?",
         (digest, purpose, now),
+    )
+    return int(txn.rowcount) == 1
+
+
+def _use_once_txn(txn: Any, digest: str, purpose: str, expires_ts: int) -> bool:
+    txn.execute(
+        "INSERT INTO usir_auth_nonces (nonce_hash, purpose, expires_ts) VALUES (?, ?, ?)"
+        " ON CONFLICT (nonce_hash) DO NOTHING",
+        (digest, purpose, expires_ts),
     )
     return int(txn.rowcount) == 1
 

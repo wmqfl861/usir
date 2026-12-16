@@ -9,6 +9,7 @@ Routes (C3, contracts/http/client-auth.yaml), all under /_usir/client/v1:
 - ``POST /auth/key/challenge``, ``POST /auth/key/verify``: key identities (keys.py)
 - ``POST /auth/takeover/progress``, ``POST /auth/takeover/complete``,
   ``GET /auth/takeover/status``: single-device takeover (takeover.py)
+- under /_usir/admin/v1: the back end's session, invite codes and tunables (admin.py)
 
 It also fills ``registration`` of ``server_info`` and offers ``Logins`` to
 ``usir_synapse_dev`` (``registry.LOGIN_ISSUER``).
@@ -34,8 +35,9 @@ from typing import TYPE_CHECKING, Any
 from synapse.module_api.errors import Codes, SynapseError
 
 from usir_synapse.auth import keys, payload
+from usir_synapse.auth.admin import AdminApi, AdminLinkKey, AdminSessionStore
 from usir_synapse.auth.codes import CODE_DIGITS, CODE_TTL_MS, CodeSessions
-from usir_synapse.auth.identities import Identities, IdentityKey, normalize_email
+from usir_synapse.auth.identities import Identities, IdentityKey, SecretKey, normalize_email
 from usir_synapse.auth.ids import key_localpart, regular_localpart
 from usir_synapse.auth.invites import InviteCodes
 from usir_synapse.auth.logins import DEFAULT_TOKEN_LIFETIME_MS, LoginResult, Logins
@@ -91,7 +93,16 @@ REGISTRATIONS_PER_HOUR = "auth.registrations_per_hour"
 #: To be calibrated on real phones.
 DEFAULT_DIFFICULTY = {"email": 5, "phone": 5, "google": 5, "apple": 5, "key": 8}
 
-_CONFIG_KEYS = frozenset({"login_token_lifetime_ms", "identity_key", "identity_key_path", "email"})
+_CONFIG_KEYS = frozenset(
+    {
+        "login_token_lifetime_ms",
+        "identity_key",
+        "identity_key_path",
+        "admin_link_key",
+        "admin_link_key_path",
+        "email",
+    }
+)
 
 
 def registration_tunable(method: str) -> str:
@@ -107,6 +118,8 @@ class AuthConfig:
     login_token_lifetime_ms: int = DEFAULT_TOKEN_LIFETIME_MS
     #: Hashes email addresses, phone numbers, third-party IDs and codes (identities.py).
     identity_key: IdentityKey | None = None
+    #: Signs the one-time login links of the admin back end (admin.py).
+    admin_link_key: AdminLinkKey | None = None
     email: SmtpConfig | None = None
 
 
@@ -121,32 +134,44 @@ def parse_config(raw: Mapping[str, Any]) -> AuthConfig:
         or not (10_000 <= lifetime <= 10 * 60 * 1000)
     ):
         raise ValueError("auth.login_token_lifetime_ms must be between 10000 and 600000")
-    identity_key = _parse_identity_key(raw)
+    identity_key = _parse_key(raw, "identity_key", IdentityKey)
+    admin_link_key = _parse_key(raw, "admin_link_key", AdminLinkKey)
     email = parse_email(raw["email"]) if raw.get("email") is not None else None
     if email is not None and identity_key is None:
         raise ValueError("auth.email needs identity_key: addresses are kept as keyed hashes")
-    return AuthConfig(login_token_lifetime_ms=lifetime, identity_key=identity_key, email=email)
+    return AuthConfig(
+        login_token_lifetime_ms=lifetime,
+        identity_key=identity_key,
+        admin_link_key=admin_link_key,
+        email=email,
+    )
 
 
-def _parse_identity_key(raw: Mapping[str, Any]) -> IdentityKey | None:
-    inline, path = raw.get("identity_key"), raw.get("identity_key_path")
+def parse_admin_link_key(raw: Mapping[str, Any]) -> AdminLinkKey | None:
+    """Only the admin link key of an ``auth`` section, for the command line (admin_cli)."""
+    return _parse_key(raw, "admin_link_key", AdminLinkKey)
+
+
+def _parse_key[K: SecretKey](raw: Mapping[str, Any], name: str, kind: type[K]) -> K | None:
+    """``<name>`` (base64) or ``<name>_path`` (a file holding it), or neither."""
+    inline, path = raw.get(name), raw.get(f"{name}_path")
     if inline is not None and path is not None:
-        raise ValueError("auth: give identity_key or identity_key_path, not both")
+        raise ValueError(f"auth: give {name} or {name}_path, not both")
     if path is not None:
         if not isinstance(path, str):
-            raise ValueError("auth.identity_key_path must be a path")
+            raise ValueError(f"auth.{name}_path must be a path")
         try:
             inline = Path(path).read_text(encoding="ascii")
         except (OSError, UnicodeDecodeError):
-            raise ValueError("auth.identity_key_path cannot be read") from None
+            raise ValueError(f"auth.{name}_path cannot be read") from None
     if inline is None:
         return None
     if not isinstance(inline, str):
-        raise ValueError("auth.identity_key must be base64")
+        raise ValueError(f"auth.{name} must be base64")
     try:
-        return IdentityKey.parse(inline)
+        return kind.parse(inline)
     except ValueError as e:
-        raise ValueError(f"auth.identity_key: {e}") from None
+        raise ValueError(f"auth.{name}: {e}") from None
 
 
 class AuthService:
@@ -175,6 +200,18 @@ class AuthService:
             ctx.clock_ms,
             config.login_token_lifetime_ms,
         )
+        self.admin_sessions = AdminSessionStore(api, ctx.clock_ms)
+        self.admin_api = AdminApi(
+            router=ctx.router,
+            sessions=self.admin_sessions,
+            nonces=self.nonces,
+            invites=self.invites,
+            tunables=ctx.tunables,
+            link_key=config.admin_link_key,
+            server_name=api.server_name,
+            clock_ms=ctx.clock_ms,
+            limit=ctx.limiter.check,
+        )
 
     # -- set-up --------------------------------------------------------------
 
@@ -193,6 +230,7 @@ class AuthService:
             ("GET", "/auth/takeover/status", self.takeover_status, user),
         ):
             router.add(Group.CLIENT, method, path, handler, access=access, owner=OWNER)
+        self.admin_api.setup()
         self.logins.register_callbacks()
         registry.provide(ctx.api, registry.LOGIN_ISSUER, self.logins)
         ctx.server_info.provide("registration", self.registration_info, owner=OWNER)
@@ -246,6 +284,7 @@ class AuthService:
         await self.logins.sweep()
         await self.nonces.sweep()
         await self.takeovers.sweep()
+        await self.admin_sessions.sweep()
         if self.codes is not None:
             await self.codes.sweep()
 
