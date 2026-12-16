@@ -49,7 +49,7 @@ G1 之前要拿到的结论：主方案（模块按房间类别清除；App 先�
 
 ### 检查
 
-1. 单元测试，模拟的 Synapse：`server/synapse-modules/tests/retention/`（29 个）和 `tests/media/`（20 个），其中 7 个在真实的 Synapse 1.167.0 里运行（`test_synapse_retention.py`、`test_synapse_media.py`）。
+1. 单元测试，模拟的 Synapse：`server/synapse-modules/tests/retention/`（29 个）和 `tests/media/`（21 个），其中 7 个在真实的 Synapse 1.167.0 里运行（`test_synapse_retention.py`、`test_synapse_media.py`）。
 2. 两台服务器上的测试 `tests/e2e/wp2/test_retention.py`。环境和验证 04 相同：开发容器里 `tools/dev/env.sh up` 起的两台 Synapse 1.167.0，各用一个 PostgreSQL 18，经各自的入口代理互相联邦，模块从源码加载，宽松限速。压缩时间：两台服务器的 `retention.day_ms` 都设为 1000（保留期的一天是一秒），清除每 5 秒一轮，文件的到期检查每 5 秒一次；hs2 的 `community.retention_max_days` 设为 3。社群建在 hs1，设置的保留期是 20 天，所以同一个聊天频道 hs2 保留 3 秒、hs1 保留 20 秒。测试在提交 cab1d68 上跑，之后这两个子包只改了一处注释。
 3. 清除一轮的耗时，`tests/e2e/wp2/purge_scale.py`：同样压缩时间，读两台服务器各三轮的日志行，并记下大房间清除前后的事件数。环境里有验证 04 留下的 5000 人的社群：空间、3 个聊天频道、群公告和群文件，hs1 上 4949 人、hs2 上 50 人。hs1 共 522 个房间，hs2 有 355 个（大多是前面测试留下的社群）。时间压缩以后第一轮就把聊天频道里 90 秒以前的消息清掉，大社群里全部成员的加入事件都在这条线以前，所以第一轮就是这些大房间的第一次清除。
 

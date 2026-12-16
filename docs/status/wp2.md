@@ -14,7 +14,7 @@
 - 文件：预留之后声明（四项上限）、上传时核对大小、发出后确认，24 小时没有确认的删除；聊天频道和私聊的文件随消息到期，群文件和群公告的不到期；没有声明的上传归入系统类别（20 MB、每天 1 GB、30 天）；按社群、成员和账号统计的占用；释放、按声明列出，以及给 WP10 后台的 `GET /_usir/admin/v1/communities/{space_id}/media`。文件被治理后台删除时经 `media_deleted` 归还额度。
 - 对账器：解散时对方的服务器已经删了副本、成员已经退出，踢人被拒算作完成。
 - 接口约定：`server_info.retention` 加可选的 `dm_days`。
-- 测试：`tests/retention/` 29 个、`tests/media/` 20 个、`tests/community/` 73 个，其中 13 个在真实的 Synapse 1.167.0 里运行；`tests/e2e/wp2/test_retention.py` 在两台服务器上压缩时间测清除、清除后翻页、文件到期、转让和解散，`purge_scale.py` 测一轮清除的耗时。
+- 测试：`tests/retention/` 29 个、`tests/media/` 21 个、`tests/community/` 73 个，其中 13 个在真实的 Synapse 1.167.0 里运行；`tests/e2e/wp2/test_retention.py` 在两台服务器上压缩时间测清除、清除后翻页、文件到期、转让和解散，`purge_scale.py` 测一轮清除的耗时。
 
 第二批：两台服务器上的测试和[验证报告 04（社群级操作的一致性）](../verification/04-community-consistency.md)，结论是通过。验证中发现并修好的问题：
 
