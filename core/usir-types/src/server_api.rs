@@ -7,7 +7,7 @@
 //! Errors keep the server's error codes from `contracts/errors/`.
 //!
 //! 0B only declares the interface. Until WP3 adds the methods, tests log in
-//! through the development login client in `usir_testkit` (from PR-B on).
+//! through the development login client, `usir_testkit::devlogin`.
 
 /// Typed client for `/_usir/client/v1`.
 pub trait ServerApi: Send + Sync {}

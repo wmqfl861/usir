@@ -23,7 +23,8 @@ def test_the_directory_has_its_own_pipeline() -> None:
     config = load_config()
     # And the dev environment's smoke test, which builds the directory's image.
     assert select(config, ["server/directory/src/api.rs"]) == ["server", "directory"]
-    assert select(config, ["server/deploy/dev/compose.yaml"]) == ["server"]
+    # core runs too: its devserver job tests the Matrix client against the dev environment.
+    assert select(config, ["server/deploy/dev/compose.yaml"]) == ["server", "core"]
     assert select(config, ["server/README.md"]) == ["server"]
     assert set(select(config, ["core/usir-types/src/error_codes.rs"])) >= {"contracts", "directory"}
     assert select(config, ["contracts/testvectors/signing/canonical-json.json"]) == [
@@ -51,3 +52,11 @@ def test_core_scripts_run_the_core_pipeline() -> None:
     config = load_config()
     assert set(select(config, ["tools/ci/core_deps.py"])) == {"core", "tools"}
     assert set(select(config, ["tools/ci/android-env.sh"])) == {"core", "tools"}
+
+
+def test_dev_environment_changes_run_the_core_pipeline() -> None:
+    # core's devserver job tests the Matrix client against the dev server.
+    config = load_config()
+    assert "core" in set(select(config, ["tools/dev/env.sh"]))
+    assert "core" in set(select(config, ["server/deploy/dev/compose.yaml"]))
+    assert "core" not in set(select(config, ["server/synapse-modules/usir_synapse/module.py"]))

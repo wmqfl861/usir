@@ -31,6 +31,7 @@ use futures::stream::BoxStream;
 use serde_json::{Value, json};
 use usir_types::crypto::{OwnCrossSigning, PeerCrossSigning};
 use usir_types::error::codes;
+use usir_types::error_codes::USIR_AUTH_LOGIN_NOT_ALLOWED;
 use usir_types::matrix::{
     CreateRoom, DeviceInfo, DeviceTarget, EventEncryption, RoomEvent, Session, StateEvent, SyncItem, ToDeviceEvent,
     ToDeviceReport,
@@ -56,6 +57,18 @@ fn unknown_token() -> UsirError {
     UsirError::new(ErrorKind::Unauthorized, codes::M_UNKNOWN_TOKEN, "unknown access token")
 }
 
+/// A login token from [`FakeMatrix::login_token`], with the device ID to
+/// log in with: the part of a C3 `LoginResult` that the Matrix login needs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FakeLogin {
+    /// The account.
+    pub user_id: UserId,
+    /// One-time token for [`MatrixGateway::login_with_token`].
+    pub login_token: String,
+    /// The device ID the token was issued for.
+    pub device_id: DeviceId,
+}
+
 /// A Matrix homeserver in memory. Clones share the same server.
 #[derive(Clone)]
 pub struct FakeMatrix {
@@ -67,7 +80,8 @@ struct Server {
     clock: Arc<dyn Clock>,
     next: u64,
     accounts: BTreeMap<UserId, Account>,
-    login_tokens: HashMap<String, UserId>,
+    /// Login token to the account and the device ID issued with it.
+    login_tokens: HashMap<String, (UserId, DeviceId)>,
     access_tokens: HashMap<String, (UserId, DeviceId)>,
     rooms: BTreeMap<RoomId, Room>,
 }
@@ -178,9 +192,22 @@ impl Server {
         })
     }
 
-    fn new_device(&mut self, user: &UserId) -> Session {
+    /// A device ID in the shape the login check hands out: 16 characters
+    /// of upper-case base32.
+    fn new_device_id(&mut self) -> DeviceId {
+        const BASE32: &[u8; 32] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+        let mut n = self.next();
+        let mut id = [b'A'; 16];
+        id[..4].copy_from_slice(b"FAKE");
+        for slot in id[4..].iter_mut().rev() {
+            *slot = BASE32[(n % 32) as usize];
+            n /= 32;
+        }
+        DeviceId::new(String::from_utf8_lossy(&id).into_owned())
+    }
+
+    fn new_device(&mut self, user: &UserId, device_id: DeviceId) -> Session {
         let n = self.next();
-        let device_id = DeviceId::new(format!("FAKEDEVICE{n}"));
         let access_token = format!("fake_access_{n}");
         self.access_tokens
             .insert(access_token.clone(), (user.clone(), device_id.clone()));
@@ -370,15 +397,24 @@ impl FakeMatrix {
         self.server.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    /// Creates the account `localpart` if needed and returns its user ID and
-    /// a one-time login token, like the development login.
-    pub fn login_token(&self, localpart: &str) -> (UserId, String) {
+    /// Creates the account `localpart` if needed and returns a one-time
+    /// login token with the device ID to log in with, like a U社 login.
+    /// Unlike the development login, logging in with another device ID
+    /// fails, as the server's login check does.
+    pub fn login_token(&self, localpart: &str) -> FakeLogin {
         let mut server = self.lock();
-        let user = server.user_id(localpart);
-        server.accounts.entry(user.clone()).or_default();
-        let token = format!("fake_login_{}", server.next());
-        server.login_tokens.insert(token.clone(), user.clone());
-        (user, token)
+        let user_id = server.user_id(localpart);
+        server.accounts.entry(user_id.clone()).or_default();
+        let login_token = format!("fake_login_{}", server.next());
+        let device_id = server.new_device_id();
+        server
+            .login_tokens
+            .insert(login_token.clone(), (user_id.clone(), device_id.clone()));
+        FakeLogin {
+            user_id,
+            login_token,
+            device_id,
+        }
     }
 
     /// A client for one device, not logged in yet.
@@ -395,9 +431,12 @@ impl FakeMatrix {
     /// A new device of `localpart`, logged in, creating the account if
     /// needed.
     pub async fn logged_in_client(&self, localpart: &str) -> FakeMatrixClient {
-        let (_, token) = self.login_token(localpart);
+        let login = self.login_token(localpart);
         let client = self.client();
-        client.login_with_token(&token).await.expect("log in to FakeMatrix");
+        client
+            .login_with_token(&login.login_token, &login.device_id)
+            .await
+            .expect("log in to FakeMatrix");
         client
     }
 
@@ -426,7 +465,8 @@ impl FakeMatrix {
             let mut server = self.lock();
             server.account(user)?;
             let n = server.next();
-            let session = server.new_device(user);
+            let device_id = server.new_device_id();
+            let session = server.new_device(user, device_id);
             let account = server.accounts.get_mut(user).expect("account exists");
             for (device_id, device) in &mut account.devices {
                 let impostor = *device_id == session.device_id;
@@ -490,7 +530,7 @@ impl FakeMatrixClient {
 
 #[async_trait]
 impl MatrixGateway for FakeMatrixClient {
-    async fn login_with_token(&self, token: &str) -> Result<Session> {
+    async fn login_with_token(&self, token: &str, device_id: &DeviceId) -> Result<Session> {
         if self.lock().session.is_some() {
             return Err(UsirError::new(
                 ErrorKind::Conflict,
@@ -500,11 +540,18 @@ impl MatrixGateway for FakeMatrixClient {
         }
         let session = {
             let mut server = self.server.lock();
-            let user = server
+            let (user, issued) = server
                 .login_tokens
                 .remove(token)
                 .ok_or_else(|| forbidden("invalid login token"))?;
-            server.new_device(&user)
+            if issued != *device_id {
+                return Err(UsirError::new(
+                    ErrorKind::Forbidden,
+                    USIR_AUTH_LOGIN_NOT_ALLOWED,
+                    "the login token was issued for another device",
+                ));
+            }
+            server.new_device(&user, issued)
         };
         self.lock().session = Some(session.clone());
         Ok(session)

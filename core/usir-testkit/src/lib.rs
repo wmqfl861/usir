@@ -15,6 +15,7 @@
 //! | [`transport`] | `LoopbackTransport` | WP5 |
 //! | [`signaling`] | the fake `Signaling`, added by WP5 | WP5 |
 //! | [`identity`] | the fake `IdentityProvider`, added by WP4 | WP4 |
+//! | `devlogin` | the development login of the local development server, with the `devlogin` feature | WP3 |
 //!
 //! Only tests, the command-line client and validation spikes use this crate;
 //! it never ships in the app.
@@ -26,6 +27,8 @@
 
 pub mod archive;
 pub mod clock;
+#[cfg(feature = "devlogin")]
+pub mod devlogin;
 pub mod identity;
 pub mod matrix;
 pub mod platform;
