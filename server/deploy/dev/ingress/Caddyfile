@@ -14,7 +14,10 @@
 #   memory. Every other request reaches Synapse with no client address at all,
 #   so Synapse never stores one (user_ips, access log); its listener keeps
 #   x_forwarded: false.
-# - No access log.
+# - No access log, and no other log that carries client addresses or request
+#   headers: only the errors of certificate management (the tls loggers). The
+#   http.log.error lines of failed requests, e.g. while Synapse starts, name
+#   the client's address and headers.
 #
 # tools/dev/smoke.py checks all of this through an extra instance whose
 # upstream echoes the headers it receives.
@@ -28,6 +31,7 @@
 	default_sni {$USIR_SERVER_NAME}
 	log {
 		level ERROR
+		include tls
 	}
 }
 
