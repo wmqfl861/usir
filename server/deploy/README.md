@@ -108,7 +108,7 @@ usir-admin --help
 | `/opt/usir/.env` | 安装的设置，下次运行时沿用。没有密钥 |
 | `/opt/usir/compose.yaml` | 四个容器的编排，在 `/opt/usir` 里可以直接用 `docker compose ps`、`logs`、`restart` |
 | `/opt/usir/config/` | 配置：配置基线、正式部署的共用配置、这台服务器自己的 `server.yaml`、日志和入口代理的配置。每次运行都会重写，要改请改安装选项 |
-| `/opt/usir/secrets/` | 密钥：数据库口令、模块的身份密钥和后台链接密钥、中继的共享密钥、Synapse 的两个密钥。每个文件只有用它的容器读得到 |
+| `/opt/usir/secrets/` | 密钥：数据库口令、模块的身份密钥、后台链接密钥和举报内容的密钥、中继的共享密钥、Synapse 的两个密钥。每个文件只有用它的容器读得到 |
 | `/opt/usir/data/` | 数据：数据库、Synapse 的文件和签名密钥、证书 |
 | `/opt/usir/bin/` | `usir-admin`、`selfcheck`。`/usr/local/bin/usir-admin` 指向这里 |
 
@@ -118,7 +118,7 @@ usir-admin --help
 
 ### 备份
 
-`/opt/usir/secrets/` 和 `/opt/usir/data/` 要一起备份。其中 `secrets/synapse/identity_key` 最重要：邮箱和手机号只以用它算出的散列保存，丢了它，用邮箱和手机号注册的账号就再也登录不了。数据库最好在停机时备份，或者用 `docker compose exec db pg_dump -U synapse synapse` 导出。专用的备份脚本在第三阶段提供。
+`/opt/usir/secrets/` 和 `/opt/usir/data/` 要一起备份。其中 `secrets/synapse/identity_key` 最重要：邮箱和手机号只以用它算出的散列保存，丢了它，用邮箱和手机号注册的账号就再也登录不了。`secrets/synapse/evidence_key` 加密保存核对过的举报内容（WP10 的治理部分，模块配置 `governance.evidence_key_path`），丢了它，以前的举报内容就打不开：脚本发现它不见了会停下，确实找不回来时从 `.env` 删掉 `USIR_EVIDENCE_KEY` 一行再运行，生成一个新的。这个密钥是后来加的，之前装的服务器升级时自动生成。数据库最好在停机时备份，或者用 `docker compose exec db pg_dump -U synapse synapse` 导出。专用的备份脚本在第三阶段提供。
 
 ### 卸载
 

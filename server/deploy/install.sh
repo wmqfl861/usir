@@ -428,6 +428,14 @@ ensure_secrets() {
   # Email addresses and phone numbers are kept only as hashes keyed with it.
   ensure_secret "$synapse/identity_key" new_base64_key "$u" "$u" "$HOME_DIR/data/synapse"
   ensure_secret "$synapse/admin_link_key" new_base64_key "$u" "$u"
+  # The content a report was checked against is sealed with this key (WP10's
+  # governance): with another key the earlier reports cannot be opened. Servers
+  # installed before it existed get one now; once made (USIR_EVIDENCE_KEY in
+  # .env), losing it is an error, like the identity key.
+  if [ "$(stored USIR_EVIDENCE_KEY)" = 1 ] && [ ! -s "$synapse/evidence_key" ]; then
+    die "$synapse/evidence_key 不见了。请从备份里恢复它再运行：换一个新的，以前的举报内容就打不开了。确实找不回来时，从 $HOME_DIR/.env 删掉 USIR_EVIDENCE_KEY 这一行再运行，会生成一个新的"
+  fi
+  ensure_secret "$synapse/evidence_key" new_base64_key "$u" "$u"
   ensure_secret "$synapse/turn_secret" new_token "$u" "$u"
   ensure_secret "$synapse/macaroon_secret_key" new_token "$u" "$u"
   ensure_secret "$synapse/form_secret" new_token "$u" "$u"
@@ -525,6 +533,8 @@ modules:
       # Log in with a link from usir-admin link --name <who>.
       governance:
         admin_ui_dir: /usr/local/share/usir/admin
+        # Seals the content of checked reports, which the backend opens.
+        evidence_key_path: /run/usir/evidence_key
 EOF
   mv "$file.new" "$file"
 }
@@ -562,6 +572,7 @@ write_env() {
     printf "USIR_SMTP_SECURITY='%s'\n" "$SMTP_SECURITY"
     printf "USIR_SMTP_USER='%s'\n" "$SMTP_USER"
     printf "USIR_MAIL_FROM='%s'\n" "$MAIL_FROM"
+    echo "USIR_EVIDENCE_KEY='1'"
   } >"$file.new"
   chmod 0644 "$file.new"
   mv "$file.new" "$file"
@@ -719,7 +730,7 @@ summary() {
   echo "管理：usir-admin invite create | list | revoke，usir-admin config get | set（usir-admin --help）"
   echo "自检：$HOME_DIR/bin/selfcheck。升级：用新版本的 install.sh 再运行一次"
   echo "备份：$HOME_DIR/secrets 和 $HOME_DIR/data 要一起备份。secrets/synapse/identity_key"
-  echo "  丢了，用邮箱和手机号注册的账号就再也登录不了"
+  echo "  丢了，用邮箱和手机号注册的账号就再也登录不了；evidence_key 丢了，举报的内容就打不开"
   echo "防火墙要放行：TCP 80、443，UDP 和 TCP 3478，UDP 49152-49999"
 }
 
