@@ -3,7 +3,7 @@
 openapi: 3.1.0
 info:
   title: U社 client API - auth and relay
-  version: 0.1.0
+  version: 0.2.0
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -280,10 +280,35 @@ paths:
       summary: Start a second verification for a sensitive action
       description: >
         Deactivating the account, removing a device and resetting the encryption
-        identity need a second verification. The app verifies again with the original
-        login method and gets a short-lived credential bound to one purpose and usable
-        once. For Matrix user-interactive auth the credential is used with the custom
-        auth type org.usir.reauth and is bound to that UIA session.
+        identity need a second verification: the owner verifies once more with a login
+        method and gets a credential for one account and one purpose, valid for 10
+        minutes and usable once. Methods so far: email and key; phone, google and apple
+        come with their logins (USIR_AUTH_METHOD_DISABLED until then, and whenever the
+        method is not available on this server).
+        Purposes. matrix_uia: Matrix user-interactive auth, which Synapse asks for before
+        DELETE /_matrix/client/v3/devices/{deviceId}, POST /_matrix/client/v3/delete_devices
+        and POST /_matrix/client/v3/keys/device_signing/upload; the 401 answer lists the
+        single flow [org.usir.reauth] and a session. The app starts with that session in
+        uia_session and the account in user_id, verifies, and sends the request again
+        with auth = {type: org.usir.reauth, session, credential, identifier: {type:
+        m.id.user, user: <user_id>}}. The credential passes the stage of that UIA session
+        only. deactivate: POST /_usir/client/v1/auth/deactivate, from the app or the
+        website.
+        Email: address is required, and a solved challenge for the method email; the
+        sending limits of email/start apply, counted together with login codes to the
+        same address and from the same client address. A code is sent to any address
+        given, and the answer is the same whether or not it belongs to an account here or
+        to user_id; reauth/verify tells it to whoever has the code. user_id may be left
+        out for deactivate: the account is then the one of the address (the website does
+        not know the account ID). The email says what the code confirms.
+        Key: user_id is required. reauth_id is also the challenge: sign it like a login,
+        contracts/formats/key-login.schema.json with ctx usir:key-login:v1 and this
+        server's name, using the account's current key, and send the signature to
+        reauth/verify before expires_ts (5 minutes). Login challenges and reauth IDs are
+        not interchangeable.
+        A credential never logs in: POST /_matrix/client/v3/login with type
+        org.usir.reauth is refused with USIR_AUTH_LOGIN_NOT_ALLOWED, and the credential is
+        used up.
       security: []
       requestBody:
         required: true
@@ -291,31 +316,66 @@ paths:
           application/json:
             schema:
               type: object
-              required: [v, purpose, user_id]
+              required: [v, purpose, method]
               properties:
                 v: {$ref: 'common.yaml#/components/schemas/V'}
                 purpose: {enum: [matrix_uia, deactivate]}
-                uia_session: {type: string, description: Matrix UIA session ID when purpose is matrix_uia.}
-                user_id: {$ref: 'common.yaml#/components/schemas/UserId'}
+                method: {$ref: '#/components/schemas/Method'}
+                user_id:
+                  $ref: 'common.yaml#/components/schemas/UserId'
+                  description: >
+                    The account, on this server. Required for matrix_uia and for the
+                    method key; optional for deactivate by email.
+                uia_session:
+                  type: string
+                  maxLength: 255
+                  description: The Matrix UIA session; required for matrix_uia, absent otherwise.
+                address:
+                  type: string
+                  maxLength: 320
+                  description: Method email. Compared in its normal form, as in email/start.
+                challenge:
+                  $ref: 'common.yaml#/components/schemas/ChallengeAnswer'
+                  description: Method email, a solved challenge for the method email.
       responses:
         '200':
           description: >
-            How to verify. The app then runs the same method as at login (email or phone
-            code, identity token, key signature) against reauth/verify. Details by WP1.
+            The verification has started. Email: the code is on its way, valid for 10
+            minutes, at most 5 attempts; resend_after_ms as in email/start. Key:
+            reauth_id is the challenge to sign.
           content:
             application/json:
               schema:
                 type: object
-                required: [v, reauth_id, method]
+                required: [v, reauth_id, method, expires_ts]
                 properties:
                   v: {$ref: 'common.yaml#/components/schemas/V'}
-                  reauth_id: {type: string}
+                  reauth_id: {type: string, maxLength: 64}
                   method: {$ref: '#/components/schemas/Method'}
+                  expires_ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
+                  resend_after_ms: {type: integer, minimum: 0}
+        '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
+        '403': {$ref: 'common.yaml#/components/responses/Forbidden'}
         '429': {$ref: 'common.yaml#/components/responses/TooManyRequests'}
+        '502': {$ref: 'common.yaml#/components/responses/Unavailable'}
+      x-usir-errors: [USIR_AUTH_METHOD_DISABLED, USIR_AUTH_CHALLENGE_REQUIRED, USIR_AUTH_CHALLENGE_INVALID, USIR_AUTH_DELIVERY_LIMIT_EXCEEDED, USIR_AUTH_DELIVERY_FAILED]
   /_usir/client/v1/auth/reauth/verify:
     post:
       operationId: verifyReauth
       summary: Finish the second verification and get the credential
+      description: >
+        Email: code, with the rules of email/verify: a wrong code gives
+        USIR_AUTH_CODE_INVALID with the attempts left; after 5 wrong codes, after 10
+        minutes, once used, or for a reauth_id that is unknown, the answer is
+        USIR_AUTH_CODE_EXPIRED. A right code for an address that does not belong to
+        user_id, or that has no account here, gives USIR_AUTH_REAUTH_WRONG_ACCOUNT and
+        ends the verification. Key: signature; a signature that does not verify with the
+        account's current key, over another challenge, for another server, with a ts more
+        than 10 minutes off, or for an unknown, used or expired reauth_id gives
+        USIR_AUTH_KEY_SIGNATURE_INVALID, and the verification stays open until it
+        expires. A deactivated account gives 403 M_USER_DEACTIVATED. The credential is
+        valid for 10 minutes, for user_id and the purpose (and UIA session) given at the
+        start, once.
       security: []
       requestBody:
         required: true
@@ -326,25 +386,28 @@ paths:
               required: [v, reauth_id]
               properties:
                 v: {$ref: 'common.yaml#/components/schemas/V'}
-                reauth_id: {type: string}
+                reauth_id: {type: string, maxLength: 64}
                 code: {type: string, pattern: '^[0-9]{6}$'}
-                id_token: {type: string}
+                id_token: {type: string, description: Methods google and apple (later).}
                 signature: {$ref: '../formats/key-login.schema.json'}
       responses:
         '200':
-          description: The credential.
+          description: The credential, and the account it is for.
           content:
             application/json:
               schema:
                 type: object
-                required: [v, credential, expires_ts]
+                required: [v, credential, expires_ts, user_id]
                 properties:
                   v: {$ref: 'common.yaml#/components/schemas/V'}
-                  credential: {type: string}
+                  credential: {type: string, maxLength: 64}
                   expires_ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
+                  user_id: {$ref: 'common.yaml#/components/schemas/UserId'}
         '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
-      x-usir-errors: [USIR_AUTH_CODE_INVALID, USIR_AUTH_CODE_EXPIRED, USIR_AUTH_OIDC_TOKEN_INVALID, USIR_AUTH_OIDC_NONCE_MISMATCH, USIR_AUTH_KEY_SIGNATURE_INVALID]
+        '403': {$ref: 'common.yaml#/components/responses/Forbidden'}
+        '429': {$ref: 'common.yaml#/components/responses/TooManyRequests'}
+      x-usir-errors: [USIR_AUTH_METHOD_DISABLED, USIR_AUTH_CODE_INVALID, USIR_AUTH_CODE_EXPIRED, USIR_AUTH_REAUTH_WRONG_ACCOUNT, USIR_AUTH_OIDC_TOKEN_INVALID, USIR_AUTH_OIDC_NONCE_MISMATCH, USIR_AUTH_KEY_SIGNATURE_INVALID]
   /_usir/client/v1/auth/takeover/progress:
     post:
       operationId: reportTakeoverProgress
@@ -397,9 +460,19 @@ paths:
       operationId: deactivateAccount
       summary: Deactivate the account with a second-verification credential
       description: >
-        Does not need a logged-in device; the app and the website both call it. Refused
-        while the account still owns communities. After Synapse deactivates the account
-        its ID can never be registered again.
+        Does not need a logged-in device; the app and the website both call it, with a
+        credential of purpose deactivate. Refused with USIR_AUTH_OWNS_COMMUNITIES while
+        the account still owns communities; the credential is not used up by that
+        refusal, so the owner can transfer or dissolve them and call again before it
+        expires. Then Synapse deactivates the account with erase: every device is logged
+        out, the account leaves its rooms and drops pending invites, its profile (display
+        name, avatar) is cleared, and users who were not in a room when one of its
+        messages was sent see that message redacted; copies on other servers stay. The
+        account ID can never be registered again. The
+        server forgets the account's email address and other identities, so the address
+        can register a new account; a key identity can never register again (its account
+        ID comes from the key). Synapse's own POST /_matrix/client/v3/account/deactivate is
+        refused with 403 M_FORBIDDEN.
       security: []
       requestBody:
         required: true
@@ -410,15 +483,20 @@ paths:
               required: [v, credential]
               properties:
                 v: {$ref: 'common.yaml#/components/schemas/V'}
-                credential: {type: string, description: Credential from reauth/verify with purpose deactivate.}
+                credential:
+                  type: string
+                  maxLength: 64
+                  description: Credential from reauth/verify with purpose deactivate.
       responses:
         '200':
           description: Deactivated.
           content:
             application/json:
               schema: {$ref: 'common.yaml#/components/schemas/Ok'}
+        '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
         '409': {$ref: 'common.yaml#/components/responses/Conflict'}
+        '429': {$ref: 'common.yaml#/components/responses/TooManyRequests'}
       x-usir-errors: [USIR_AUTH_REAUTH_INVALID, USIR_AUTH_OWNS_COMMUNITIES]
   /_usir/client/v1/auth/login_guard:
     put:
