@@ -217,8 +217,9 @@ def build_context(
         Group.CLIENT, "GET", SERVER_INFO_ROUTE, server_info.handle, access=Access.NONE, owner="wp1"
     )
     tunables = Tunables(api, clock_ms)
+    usage = Usage()
     messages = MessageLimiter(
-        state, tunables, clock_ms, is_mine=api.is_mine, is_exempt=service.is_service
+        state, tunables, usage, clock_ms, is_mine=api.is_mine, is_exempt=service.is_service
     )
     api.register_third_party_rules_callbacks(check_event_allowed=messages.check_event_allowed)
     return ModuleContext(
@@ -230,7 +231,7 @@ def build_context(
         state=state,
         limiter=AddressRateLimiter(state, clock_ms),
         tunables=tunables,
-        usage=Usage(),
+        usage=usage,
         rooms=RoomKinds(),
         hooks=Hooks(),
         service=service,

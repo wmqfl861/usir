@@ -17,6 +17,7 @@ from usir_synapse.common.ratelimit import RateLimitedError
 from usir_synapse.common.state import MemoryStateStore
 from usir_synapse.common.testing import FakeAdminApi, FakeModuleApi, resolve
 from usir_synapse.common.tunables import TunableError, Tunables
+from usir_synapse.common.usage import Usage
 
 ALICE = "@alice:hs1.usir.test"
 BOB = "@bob:hs1.usir.test"
@@ -57,10 +58,16 @@ def tunables(api: FakeModuleApi) -> Tunables:
 
 
 @pytest.fixture
-def limiter(api: FakeModuleApi, tunables: Tunables) -> MessageLimiter:
+def usage() -> Usage:
+    return Usage()
+
+
+@pytest.fixture
+def limiter(api: FakeModuleApi, tunables: Tunables, usage: Usage) -> MessageLimiter:
     limiter = MessageLimiter(
         MemoryStateStore(),
         tunables,
+        usage,
         api.get_current_time_msec,
         is_mine=api.is_mine,
         is_exempt=lambda user_id: user_id == SERVICE,
@@ -177,6 +184,33 @@ def test_the_tunables_have_bounds(
 ) -> None:
     with pytest.raises(TunableError):
         resolve(tunables.update(changes))
+
+
+def test_the_usage_checker_scales_the_limits_per_account(
+    api: FakeModuleApi, usage: Usage, limiter: MessageLimiter
+) -> None:
+    seen: list[tuple[str, int]] = []
+
+    class Tiers:  # WP10's low tier: a fifth, rounded up
+        async def check(self, user_id: str, action: str, params: dict[str, Any]) -> None:
+            raise AssertionError("messages are not checked action by action")
+
+        async def scale(self, user_id: str, limit: int) -> int:
+            seen.append((user_id, limit))
+            return -(-limit // 5) if user_id == BOB else limit
+
+    usage.install(Tiers(), owner="wp10")
+    assert [send(limiter, message(BOB)) for _ in range(2)] == [(True, None)] * 2
+    assert refused(limiter, message(BOB)).retry_after_ms == 20_000  # 3 a minute
+    assert seen[:2] == [(BOB, 12), (BOB, 10)]
+    assert [send(limiter, message(ALICE)) for _ in range(10)] == [(True, None)] * 10
+    refused(limiter, message(ALICE))
+    api.clock.advance(20_000)
+    send(limiter, message(BOB))
+    seen.clear()
+    send(limiter, message(REMOTE))
+    send(limiter, message(SERVICE))
+    assert seen == []  # not counted, not scaled
 
 
 def test_nothing_is_logged(limiter: MessageLimiter, caplog: pytest.LogCaptureFixture) -> None:

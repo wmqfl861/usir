@@ -20,7 +20,9 @@ same transaction ID. The answer is 429 ``M_LIMIT_EXCEEDED`` with ``retry_after_m
 as from Synapse's own limit, which the Matrix SDKs handle by waiting and sending again.
 
 Tunables: ``common.messages_per_minute`` (0 turns the count off and leaves only
-Synapse's ``rc_message``) and ``common.message_burst``.
+Synapse's ``rc_message``) and ``common.message_burst``. Both are the normal values: the
+usage checker (WP10) scales them for each account with ``Usage.scale``, for example
+down to a fifth for new key identities.
 """
 
 from __future__ import annotations
@@ -31,6 +33,7 @@ from typing import Any
 from usir_synapse.common.ratelimit import RateLimitedError
 from usir_synapse.common.state import StateStore
 from usir_synapse.common.tunables import Tunables
+from usir_synapse.common.usage import Usage
 
 PER_MINUTE = "common.messages_per_minute"
 BURST = "common.message_burst"
@@ -45,6 +48,7 @@ class MessageLimiter:
         self,
         state: StateStore,
         tunables: Tunables,
+        usage: Usage,
         clock_ms: Callable[[], int],
         *,
         is_mine: Callable[[str], bool],
@@ -52,6 +56,7 @@ class MessageLimiter:
     ) -> None:
         self._state = state
         self._tunables = tunables
+        self._usage = usage
         self._clock_ms = clock_ms
         self._is_mine = is_mine
         self._is_exempt = is_exempt
@@ -82,10 +87,12 @@ class MessageLimiter:
         per_minute = int(self._tunables.get(PER_MINUTE))
         if per_minute == 0:
             return True, None
+        per_minute = await self._usage.scale(sender, per_minute)
+        burst = await self._usage.scale(sender, int(self._tunables.get(BURST)))
         wait_ms = await self._state.take(
             f"messages:{sender}",
             rate_per_s=per_minute / 60,
-            burst=int(self._tunables.get(BURST)),
+            burst=burst,
             cost=1,
             now_ms=self._clock_ms(),
         )
