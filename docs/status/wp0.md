@@ -22,7 +22,7 @@ WP0 分三段：骨架（本线程）、0A 接口约定和服务器底座（本�
 - 第一批测试向量（#2）：账号 ID 的推导、签名的通用做法（含 Ed25519 严格核对的反例）、第三方登录的随机数，以及 Synapse 回调返回的错误应答。
 - 接口约定的流水线（#2）：Schema 和 OpenAPI 的格式校验、引用检查、Redocly 和 json-schema-ref-parser 的复核、错误码和常量的生成结果一致、测试向量可重新生成；合并后按 `OWNERS.yaml` 给使用方建 issue。
 - 服务器底座（#3）：`usir_synapse` 的唯一入口 `UsirModule`、公共部分 `common`、九个子包的空壳和各自的升级脚本目录；服务器流水线跑单元测试和在真实 Synapse 1.167.0 上的集成测试。
-- WP1、WP2、WP10 开启后，去掉了它们在 `OWNERS.yaml` 里由 wp0 代管的行（#5）。
+- WP1、WP2、WP10 开启后，去掉了它们在 `OWNERS.yaml` 里由 wp0 代管的行（#5）。WP3 到 WP6 在 2026-12-16 同时开启，四行一起去掉（#150），指向它们的 issue 交给了各包。
 - 本地开发环境（#7）：两台互相联邦的 Synapse（`hs1.usir.test`、`hs2.usir.test`），各带 PostgreSQL、入口代理（Caddy）和 coturn，外加社群目录服务（WP10 的镜像，从源码构建），以及邮件（Mailpit）、短信、第三方登录和推送的替身。Synapse 的配置基线初版在 `server/deploy/dev/synapse/baseline.yaml`。用法见 [server/deploy/dev/README.md](../../server/deploy/dev/README.md)。
 - 目录服务的流水线（#11，WP10 提的）：`directory.yml` 跑 rustfmt、clippy 和连 PostgreSQL 的测试，工具链和 `core/` 一样是 1.97.0。服务器流水线不再因目录服务的改动触发。`tools/tests/test_ci_workflow.py` 检查 `pipelines.yaml` 的每条流水线都接进了 `ci.yml`，组件目录下的每个文件都会触发某条流水线。
 - 需求追踪表的初版（#21）：`docs/trace/` 按需求文档“需求”页第 268 版逐条列出 374 行，每行填了范围（首版 233、后续 35、说明 88、待确认 18）和负责的工作包，第一个是牵头方，测试一栏留给各工作包。格式和检查脚本 `tools/ci/trace_table.py` 的用法见 [docs/trace/README.md](../trace/README.md)。
@@ -51,6 +51,7 @@ WP0 分三段：骨架（本线程）、0A 接口约定和服务器底座（本�
 
 - 维护 `.github/workflows/`、`tools/`、`OWNERS.yaml` 和开发环境，按各包的请求加流水线和配置。
 - 新的工作包开启时去掉它在 `OWNERS.yaml` 里的代管，把“代管的工作包”一节里指向它的 issue 交给它。
+- 0B 第二步完成、交给 WP3 时，把 `OWNERS.yaml` 里 `core/usir-ffi/` 和 `core/rust-toolchain.toml` 的负责方改成 wp3（WP3 提的）。
 - 主干的 CI 和每晚的端到端测试失败时分诊，偶发的失败建 issue 给负责的包。
 - 需求文档改了以后同步需求追踪表（`docs/trace/README.md` 的最后一节）；G1 和 G3 时用 `tools/ci/trace_table.py report --gate` 核对。
 - 第二阶段和 WP10 一起定（[ADR 0004](../adr/0004-server-blocking.md) 的“影响”）：入口代理按联邦请求 `X-Matrix` 头的 origin 拒绝被屏蔽的服务器，WP10 建议 Caddy 用 `forward_auth` 问模块一个只在内网监听的接口；开发环境再加一台不带 U社 模块的 Synapse，测互通的默认设置。
@@ -82,22 +83,19 @@ WP0 分三段：骨架（本线程）、0A 接口约定和服务器底座（本�
 
 ## 代管的工作包
 
-WP3 到 WP9 开启之前由 wp0 代管（`OWNERS.yaml` 的 `caretakers`）。指向它们的约定变更 issue 都带 `contracts` 和包的标签，留给各包开工时先处理，在 GitHub 上用 `is:issue is:open label:contracts label:wp3` 这样的条件就能列出。截至 2026-12-16：
+WP7 到 WP9 开启之前由 wp0 代管（`OWNERS.yaml` 的 `caretakers`）。指向它们的约定变更 issue 都带 `contracts` 和包的标签，留给各包开工时先处理，在 GitHub 上用 `is:issue is:open label:contracts label:wp7` 这样的条件就能列出。截至 2026-12-16：
 
 | 工作包 | issue |
 | --- | --- |
-| WP3 | #13（#10 登录放行和人机验证）、#22（#20 社群事件）、#31（#28 目录、举报和治理）、#35（#27 邮箱验证码）、#46（#43 目录搜索改用 POST）、#56（#54 中继凭据）、#66（#64 二次验证和注销账号） |
-| WP4 | #14（#10）、#36（#27）、#57（#54）、#67（#64） |
-| WP5 | #15（#10）、#37（#27）、#58（#54）、#68（#64） |
-| WP6 | #23（#20）、#32（#28）、#47（#43） |
-| WP7 | #16（#10）、#38（#27）、#59（#54）、#69（#64） |
-| WP8 | #24（#20）、#33（#28） |
+| WP7 | #16（#10 登录放行和人机验证）、#38（#27 邮箱验证码）、#59（#54 中继凭据）、#69（#64 二次验证和注销账号）、#128（#123 短信验证码） |
+| WP8 | #24（#20 社群事件）、#33（#28 目录、举报和治理） |
 
-另有几条不是约定变更的 issue，同样留给各包：
+另有两条不是约定变更的 issue，同样留给各包：
 
-- #6 RUSTSEC-2026-0502（SQLCipher 内置的 SQLite），WP3 和 0B。0B 在建核心库的骨架，WP3 的 #13 和 #22 已经转告 0B。
 - #74 Android 上连 HTTPS 服务器之前要初始化证书校验（0B 提的），WP3 和 WP9。
-- #76 频道加入被受限规则拒绝时稍等重试，批准和接受邀请按 429 退避（WP2 做验证 04 时发现的），WP6。
+- #133 测量 App 的结果写成和 `mainland_probe.py` 一样的 JSON 行（验证 03），WP1 和 WP9。
+
+WP3 到 WP6 已在 2026-12-16 开启，原来列在这里指向它们的 issue 交给了各包，包括不是约定变更的 #6（RUSTSEC-2026-0502，WP3 和 0B）和 #76（频道加入被拒时的重试，WP6）。
 
 0B 第二步建出 `app/lib/features/messages/` 和 `communities/` 时在 `OWNERS.yaml` 里登记给 wp8，WP8 开启之前同样由 wp0 代管。
 
