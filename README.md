@@ -72,6 +72,7 @@ ruff check . && ruff format --check . && python -m pytest
 | 自带的工具 | Rust 1.97、Python 3.13、Node 22、Go 1.24、uv。有 PostgreSQL 16 的客户端，没有服务端。没有 Flutter 和 Dart | Flutter 和 Dart 的 SDK 要自己下载，`storage.googleapis.com` 可以访问。注意用 Python 解压 zip 不保留可执行权限，解压后要对 `bin/` 下的文件 `chmod +x` |
 | 机器资源 | 4 核、15 GB 内存 | |
 | 编译手机安装包、运行模拟器 | 不能。Android SDK 的下载地址被网络策略拦截，容器没有硬件虚拟化，iOS 需要 macOS | 在 CI 里做，用 `gh api` 读取 CI 的结果 |
+| GitHub 的操作 | 只能用 `gh api` 调 REST 接口，只限本仓库。建分支、推送（包括工作流文件）、开 PR、建标签和 issue、合并都可以；修改分支保护的接口被代理拒绝 | 分支保护由项目方在 GitHub 的设置里开启 |
 
 ## 文档
 

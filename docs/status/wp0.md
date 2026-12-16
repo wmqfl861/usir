@@ -11,7 +11,7 @@ WP0 分三段：骨架（本线程）、0A 接口约定和服务器底座（本�
 
 - 开发容器实测：Docker 能运行，能从 Docker Hub 拉镜像（会遇到限流），容器网络能模拟锥形和对称型 NAT。结论和做法写在 [README.md](../../README.md)，复现命令是 `tools/dev/probe.sh`。
 - 仓库的基础文件：README、AGPL-3.0 的 LICENSE、CONTRIBUTING、CLA 占位、OWNERS.yaml、PR 模板，`wp0` 到 `wp10`、`contracts`、`cross-wp`、`security-review` 标签。
-- CI 外壳：`ci.yml` 的 plan、policy、各流水线和唯一的必过检查 `summary`；PR 标题和文件归属的检查、SPDX 检查；contracts、server、tools 三条流水线有内容，core、app、web、mobile-build 是空壳，e2e-nightly 先跑冒烟测试。`main` 的分支保护只要求 `summary`。
+- CI 外壳：`ci.yml` 的 plan、policy、各流水线和唯一的必过检查 `summary`；PR 标题和文件归属的检查、SPDX 检查；contracts、server、tools 三条流水线有内容，core、app、web、mobile-build 是空壳，e2e-nightly 先跑冒烟测试。`main` 的分支保护要由项目方在 GitHub 的设置里开启，见“正在等什么”。
 - 常量文件 `contracts/constants.yaml`，生成到 Rust、Python、Dart 和 TypeScript，CI 检查一致并编译四种生成结果。
 - 最小的开发服务器：`tools/dev/env.sh up` 拉起一台 Synapse 1.167.0（`hs1.usir.test`）加 PostgreSQL 18 和开发登录模块 `usir_synapse_dev`，`tools/dev/env.sh smoke` 走通开发登录、令牌登录、加密房间的邀请和加入、房间消息和设备间消息。
 - 进度页模板和 `docs/` 各目录的说明，架构决定记录 0001。
@@ -57,7 +57,7 @@ G0 的六条要等 0A 和 0B 都完成。骨架这一段的交付物都有测试
 
 ## 正在等什么
 
-无。
+- 项目方在 GitHub 上给 `main` 开启分支保护：必过检查只选 `summary`（来源是 GitHub Actions），要求经过 PR 合并，不要求审批，不允许强推和删除。开发环境的代理不允许线程修改这项设置。开启之前，各线程照样只在 `summary` 通过后合并。这一项不阻塞任何工作。
 
 ## 需要的真实凭据
 
