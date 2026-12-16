@@ -50,7 +50,8 @@ known-first-party = ["usir_synapse", "usir_synapse_dev"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["."]
+# tests/integration: the test imports the probe module that Synapse loads.
+pythonpath = [".", "tests/integration"]
 # importlib mode lets sub-packages use the same test file names.
 addopts = "-q --import-mode=importlib"
 markers = ["integration: starts a real Synapse in a subprocess (about ten seconds)"]

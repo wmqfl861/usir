@@ -237,7 +237,7 @@ class Gate:
             raise UsirError(
                 USIR_SERVICE_UNAVAILABLE,
                 "module failed to start",
-                retry_after_ms=UNAVAILABLE_RETRY_MS,
+                retry_in_ms=UNAVAILABLE_RETRY_MS,
             )
 
 

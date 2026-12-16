@@ -456,5 +456,5 @@ def test_failed_start_answers_503(router: Router) -> None:
             resolve(outcome)
         e = raised.value
         assert (e.code, e.errcode) == (503, "USIR_SERVICE_UNAVAILABLE")
-        assert e.error_dict(None)["retry_after_ms"] == UNAVAILABLE_RETRY_MS
+        assert e.error_dict(None)["retry_in_ms"] == UNAVAILABLE_RETRY_MS
         assert e.headers == {"Retry-After": str(UNAVAILABLE_RETRY_MS // 1000)}

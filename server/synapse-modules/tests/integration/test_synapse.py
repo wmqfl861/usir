@@ -15,6 +15,7 @@ import subprocess
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -22,6 +23,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from probe_module import REJECTED_UPLOAD, STATE_SPAM_TYPE, TRIGGERS, load_callback_cases
 
 pytestmark = pytest.mark.integration
 
@@ -252,3 +254,86 @@ def test_bodies_stay_out_of_the_log(server: Server) -> None:
     assert SECRET not in log
     for token_line in (line for line in log.splitlines() if "access token" in line.lower()):
         assert "syt_" not in token_line
+
+
+def _without_error(body: dict[str, Any]) -> dict[str, Any]:
+    return {key: value for key, value in body.items() if key != "error"}
+
+
+def test_callback_rejections_answer_as_the_vectors_say(server: Server) -> None:
+    """contracts/testvectors/errors/callback.json on the pinned Synapse.
+
+    The response shape relies on Synapse behaviour that is not documented
+    (contracts/errors/README.md): if this fails after a Synapse upgrade, change the
+    contract and the vectors first.
+    """
+    cases = load_callback_cases()
+    alice = dev_login(server, "callback-alice")
+    dev_login(server, TRIGGERS["invite"])
+    joiner = dev_login(server, TRIGGERS["join"])
+    status, _, room = server.request(
+        "POST", "/_matrix/client/v3/createRoom", {"preset": "public_chat"}, token=alice
+    )
+    assert status == 200, room
+    rooms = f"/_matrix/client/v3/rooms/{urllib.parse.quote(room['room_id'])}"
+    responses = {
+        "create-room": server.request(
+            "POST", "/_matrix/client/v3/createRoom", {"name": TRIGGERS["create-room"]}, token=alice
+        ),
+        "invite": server.request(
+            "POST",
+            f"{rooms}/invite",
+            {"user_id": f"@{TRIGGERS['invite']}:hs1.usir.test"},
+            token=alice,
+        ),
+        "join": server.request(
+            "POST",
+            f"/_matrix/client/v3/join/{urllib.parse.quote(room['room_id'])}",
+            {},
+            token=joiner,
+        ),
+        "send-message": server.request(
+            "PUT", f"{rooms}/send/{TRIGGERS['send-message']}/txn1", {"a": 1}, token=alice
+        ),
+        "send-state": server.request(
+            "PUT", f"{rooms}/state/{TRIGGERS['send-state']}/", {"a": 1}, token=alice
+        ),
+        "send-state-no-params": server.request(
+            "PUT", f"{rooms}/state/{TRIGGERS['send-state-no-params']}/", {"a": 1}, token=alice
+        ),
+    }
+    assert set(responses) == set(cases)
+    for case_id, (status, _, body) in responses.items():
+        case = cases[case_id]
+        assert status == case["status"], (case_id, body)
+        assert _without_error(body) == _without_error(case["response"]), case_id
+        assert isinstance(body.get("error"), str), case_id
+
+
+def test_the_callbacks_that_cannot_return_a_usir_code(server: Server) -> None:
+    """The two exceptions contracts/errors/README.md names, so that a change shows."""
+    alice = dev_login(server, "callback-bob")
+    _, _, room = server.request("POST", "/_matrix/client/v3/createRoom", {}, token=alice)
+    rooms = f"/_matrix/client/v3/rooms/{urllib.parse.quote(room['room_id'])}"
+    # user_may_send_state_event: the USIR_ code and its parameter are dropped.
+    status, _, body = server.request(
+        "PUT", f"{rooms}/state/{STATE_SPAM_TYPE}/", {"a": 1}, token=alice
+    )
+    assert (status, _without_error(body)) == (403, {"errcode": "M_FORBIDDEN"})
+    # check_media_file_for_spam: any rejection becomes 400 M_UNKNOWN.
+    status, _, body = server.request(
+        "POST",
+        "/_matrix/media/v3/upload",
+        raw=REJECTED_UPLOAD,
+        headers={"Content-Type": "application/octet-stream"},
+        token=alice,
+    )
+    assert (status, _without_error(body)) == (400, {"errcode": "M_UNKNOWN"})
+    status, _, body = server.request(
+        "POST",
+        "/_matrix/media/v3/upload",
+        raw=b"probe: accepted upload",
+        headers={"Content-Type": "application/octet-stream"},
+        token=alice,
+    )
+    assert status == 200 and body["content_uri"].startswith("mxc://hs1.usir.test/")
