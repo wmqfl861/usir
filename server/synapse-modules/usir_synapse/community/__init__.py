@@ -35,6 +35,7 @@ from usir_synapse.community.callbacks import Callbacks
 from usir_synapse.community.http import CreateCommunity
 from usir_synapse.community.matrix import ModuleRooms
 from usir_synapse.community.reconciler import Reconciler
+from usir_synapse.community.remote import RemoteRooms
 from usir_synapse.community.rules import Limits
 from usir_synapse.community.store import Store
 
@@ -109,6 +110,7 @@ class Community:
         )
         self.store = Store(ctx.api)
         self.rooms = ModuleRooms(ctx.api)
+        self.remote = RemoteRooms(ctx.api, ctx.api.server_name, ctx.clock_ms)
         self.reconciler = Reconciler(
             self.rooms,
             self.store,
@@ -141,6 +143,8 @@ class Community:
             default_retention_days=lambda: self.retention_days()[0],
         )
         self._last_full_pass_ms: int | None = None
+        #: Channel room ID -> (kind, key) of this server's channels; neither changes.
+        self._channels: dict[str, tuple[str, str]] = {}
 
     def retention_days(self) -> tuple[int, int, int]:
         """(default, shortest, longest) retention of chat channels, in days.
@@ -193,6 +197,7 @@ class Community:
         ctx.hooks.before_deactivate.register(OWNER, self.before_deactivate)
         ctx.hooks.close_community.register(OWNER, self.close_community)
         ctx.rooms.register(OWNER, self.classify)
+        ctx.rooms.register(OWNER, self.remote.classify, remote=True)
 
     async def start(self) -> None:
         await self.reconciler.load()
@@ -247,16 +252,22 @@ class Community:
         await self.reconciler.run_full(space_id)
 
     async def classify(self, room_id: str) -> RoomClass | None:
-        """Rooms of this server's communities; other servers' communities come later."""
+        """Rooms of this server's communities, from the reconciler's records. Copies of
+        other servers' community rooms are ``remote``'s, the remote classifier."""
         if room_id in self.reconciler.spaces:
             return RoomClass(RoomKind.SPACE, space_id=room_id)
         space_id = self.reconciler.channel_spaces.get(room_id)
         if space_id is None:
             return None
-        for row in await self.store.channels(space_id):
-            if row.room_id == room_id:
-                return RoomClass(_KINDS[row.kind], space_id=space_id, channel_key=row.key)
-        return None
+        channel = self._channels.get(room_id)
+        if channel is None:
+            for row in await self.store.channels(space_id):
+                if row.room_id is not None:
+                    self._channels[row.room_id] = (row.kind, row.key)
+            channel = self._channels.get(room_id)
+        if channel is None:
+            return None
+        return RoomClass(_KINDS[channel[0]], space_id=space_id, channel_key=channel[1])
 
 
 def setup(ctx: ModuleContext, config: Mapping[str, Any]) -> Community:

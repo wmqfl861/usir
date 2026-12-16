@@ -698,6 +698,8 @@ class Reconciler:
             except ActionFailed as e:
                 # A wait below zero: the limit lets nothing through at all.
                 if e.retry_after_ms is None or e.retry_after_ms < 0:
+                    if action.op is plan.Op.KICK and e.code == 403 and await self._out(action):
+                        return True  # left meanwhile, e.g. its server deleted its copy
                     logger.warning("membership action %s failed: %s", membership, e)
                     return False
                 await self._sleep(max(e.retry_after_ms, 100) / 1000)
@@ -705,6 +707,12 @@ class Reconciler:
             "membership action %s still rate limited after %d tries", membership, RATE_LIMIT_RETRIES
         )
         return False
+
+    async def _out(self, action: _Action) -> bool:
+        """Whether the user of a refused kick is no longer in the room anyway."""
+        state = await self._rooms.state(action.room_id, [(plan.MEMBER, action.user_id)])
+        event = state.get((plan.MEMBER, action.user_id))
+        return event is None or event.membership not in ("join", "invite", "knock")
 
     # -- 5. status ------------------------------------------------------------
 
