@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { describe, expect, it } from "vitest";
+import { AdminApi, ApiError, segment } from "../src/api.ts";
+import { FakeServer } from "./fake.ts";
+
+describe("AdminApi", () => {
+  it("reads with the session cookie and without a body", async () => {
+    const server = new FakeServer();
+    server.answer("GET", "/_usir/admin/v1/session", 200, { v: 1, actor: "ak", expires_ts: 1 });
+    const body = await new AdminApi(server.fetch).call("GET", "/session");
+    expect(body).toEqual({ v: 1, actor: "ak", expires_ts: 1 });
+    const [call] = server.calls;
+    expect(call?.init.credentials).toBe("same-origin");
+    expect(call?.init.body).toBeUndefined();
+    expect(call?.init.headers).not.toHaveProperty("Content-Type");
+  });
+
+  it("writes JSON, with a body of {v: 1} when none is given", async () => {
+    const server = new FakeServer();
+    server.answer("PUT", "/_usir/admin/v1/blocked_servers/spam.example", 200, { v: 1 });
+    await new AdminApi(server.fetch).call("PUT", "/blocked_servers/spam.example");
+    const [call] = server.calls;
+    expect(call?.init.headers).toHaveProperty("Content-Type", "application/json");
+    expect(call?.body).toEqual({ v: 1 });
+  });
+
+  it("deletes without a body, as the module allows", async () => {
+    const server = new FakeServer();
+    server.answer("DELETE", "/_usir/admin/v1/session", 200, { v: 1 });
+    await new AdminApi(server.fetch).call("DELETE", "/session");
+    expect(server.calls[0]?.init.body).toBeUndefined();
+  });
+
+  it("turns errors into ApiError with the code and its parameters", async () => {
+    const server = new FakeServer();
+    server.answer("POST", "/_usir/admin/v1/accounts/x/deactivation", 409, {
+      errcode: "USIR_GOVERNANCE_APPEAL_PERIOD",
+      error: "for developers only",
+      appeal_until_ts: 42,
+    });
+    const error = await new AdminApi(server.fetch)
+      .call("POST", "/accounts/x/deactivation", { v: 1 })
+      .catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ApiError);
+    expect(error).toMatchObject({
+      status: 409,
+      errcode: "USIR_GOVERNANCE_APPEAL_PERIOD",
+      params: { appeal_until_ts: 42 },
+    });
+    expect((error as ApiError).params).not.toHaveProperty("error");
+  });
+
+  it("reports a network failure as status 0", async () => {
+    const server = new FakeServer();
+    server.failNetwork("GET", "/_usir/admin/v1/session");
+    const error = await new AdminApi(server.fetch).call("GET", "/session").catch((e) => e);
+    expect(error).toMatchObject({ status: 0, errcode: "NETWORK" });
+  });
+
+  it("does not trust a body that is not a JSON object", async () => {
+    const server = new FakeServer();
+    server.answer("GET", "/_usir/admin/v1/session", 502, ["not", "an", "object"]);
+    const error = await new AdminApi(server.fetch).call("GET", "/session").catch((e) => e);
+    expect(error).toMatchObject({ status: 502, errcode: "M_UNKNOWN", params: {} });
+  });
+
+  it("encodes path segments", () => {
+    expect(segment("@u:hs1.usir.test")).toBe("%40u%3Ahs1.usir.test");
+    expect(segment("!room/x")).toBe("!room%2Fx");
+  });
+});

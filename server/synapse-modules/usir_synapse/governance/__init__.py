@@ -20,11 +20,13 @@ never keeps users' IP addresses. So far:
   the admin API; a ban is a suspension and, after the appeal period, a deactivation.
 - ``communities``: closing a community created on this server through the admin API,
   carried out by WP2's reconciler (``hooks.close_community``).
+- ``console``: the pages of the governance backend (web/admin) at ``/admin/``, from the
+  directory of the option ``admin_ui_dir``.
 - ``usage``: the usage check installed into ``ctx.usage``: suspended accounts refused,
   private chat requests and "叫对方上线" counted, the low tier of new key-identity
   accounts.
 
-``setup`` returns the ``Governance``. Takes no options yet.
+``setup`` returns the ``Governance``. The one option is ``admin_ui_dir``.
 
 Tables start with ``usir_governance_``; upgrade scripts go in ``migrations/`` (see
 ``usir_synapse.common.migrations``). Talks to other sub-packages only through ``common``.
@@ -44,6 +46,7 @@ from usir_synapse.governance.accounts import define_tunables as define_account_t
 from usir_synapse.governance.actions import ActionLog
 from usir_synapse.governance.admin import BlockedServersAdmin
 from usir_synapse.governance.communities import CommunitiesAdmin
+from usir_synapse.governance.console import ConsoleResource, register_console
 from usir_synapse.governance.guard import ServerGuard
 from usir_synapse.governance.servers import (
     INTEROPERATE_WITH_ALL,
@@ -96,8 +99,16 @@ def federation_version_fetcher(api: Any) -> VersionFetcher:
 
 
 class Governance:
-    def __init__(self, ctx: ModuleContext, *, fetch_version: VersionFetcher | None = None) -> None:
+    def __init__(
+        self,
+        ctx: ModuleContext,
+        *,
+        fetch_version: VersionFetcher | None = None,
+        admin_ui_dir: str | None = None,
+    ) -> None:
         self.ctx = ctx
+        self.admin_ui_dir = admin_ui_dir
+        self.console: ConsoleResource | None = None
         self.version = VersionEndpoint(ctx.router, ctx.limiter, module_version)
         ctx.tunables.define(
             INTEROPERATE_WITH_ALL,
@@ -175,6 +186,8 @@ class Governance:
         self.blocked_admin.register(self.ctx.router)
         self.accounts_admin.register(self.ctx.router)
         self.communities_admin.register(self.ctx.router)
+        if self.admin_ui_dir is not None:
+            self.console = register_console(self.ctx.api, self.admin_ui_dir)
         self.ctx.usage.install(self.usage, owner=OWNER)
 
     async def start(self) -> None:
@@ -184,10 +197,19 @@ class Governance:
             self.ctx.tasks.every(SWEEP_TASK, SWEEP_INTERVAL_MS, self._run_sweep)
 
 
+OPTIONS = frozenset({"admin_ui_dir"})
+
+
 def setup(ctx: ModuleContext, config: Mapping[str, Any]) -> Governance:
-    """Add the routes. Takes no options yet."""
-    if config:
-        raise ValueError(f"usir_synapse.governance takes no options yet: {sorted(config)}")
-    governance = Governance(ctx)
+    """Add the routes, and the backend's pages when ``admin_ui_dir`` names their build."""
+    unknown = sorted(set(config) - OPTIONS)
+    if unknown:
+        raise ValueError(
+            f"usir_synapse.governance has no options {unknown}; it takes: admin_ui_dir"
+        )
+    admin_ui_dir = config.get("admin_ui_dir")
+    if admin_ui_dir is not None and not isinstance(admin_ui_dir, str):
+        raise ValueError("governance.admin_ui_dir must be the path of a directory")
+    governance = Governance(ctx, admin_ui_dir=admin_ui_dir)
     governance.register()
     return governance

@@ -1,0 +1,28 @@
+{
+  "name": "usir-admin",
+  "private": true,
+  "description": "U社 governance backend: the pages at <public_baseurl>admin/, served by the server module (usir_synapse.governance.console). See README.md and docs/adr/0007-admin-console.md.",
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "engines": {
+    "node": "^26.15.0"
+  },
+  "scripts": {
+    "build": "vite build",
+    "check": "tsc -p . && tsc -p tools && biome check .",
+    "format": "biome check --write .",
+    "test": "vitest run",
+    "licenses": "node tools/check-licenses.ts"
+  },
+  "dependencies": {
+    "preact": "11.3.0"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.11",
+    "@types/node": "26.6.12",
+    "happy-dom": "21.0.4",
+    "typescript": "7.0.2",
+    "vite": "8.4.4",
+    "vitest": "5.1.2"
+  }
+}
