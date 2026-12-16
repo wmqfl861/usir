@@ -100,3 +100,8 @@ modules:
       # to it. Needs the governance sub-package, which serves /_usir/public/v1/version.
       directory:
         url: http://directory:8090
+      # The back end's pages (web/admin), built by the admin-ui service of
+      # compose.yaml into a volume mounted here read-only and served at /admin/,
+      # where the login links of tools/dev/env.sh admin point.
+      governance:
+        admin_ui_dir: /usir/admin-ui

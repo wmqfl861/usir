@@ -69,11 +69,11 @@ U社首版由多条开发线程并行开发，每条线程负责一个工作包�
 | --- | --- | --- |
 | contracts | 改动 `contracts/`、生成的常量和错误码文件，或相关的脚本 | `tools/ci/contracts.py validate` 的全部检查；生成的常量和错误码与来源一致，四种语言的生成结果能编译；PR 改了约定就要在 `CHANGELOG` 里加一行 |
 | contracts-notify | 合并到主干且改动了 `contracts/` | 按 `OWNERS.yaml` 给每个使用方建一条 issue |
-| server | 改动 `server/` 或 `tools/dev/`（开发环境从源码构建目录服务，所以改动 `server/directory/` 也算） | Synapse 模块的 ruff 和 pytest；拉起开发环境跑冒烟测试；在新的 Ubuntu 机器上跑一键安装脚本 `server/deploy/install.sh`，装好且自检全部通过 |
+| server | 改动 `server/` 或 `tools/dev/`（开发环境从源码构建目录服务和后台的网页，所以改动 `server/directory/`、`web/admin/` 和 `web/shared/` 也算） | Synapse 模块的 ruff 和 pytest；拉起开发环境跑冒烟测试；在新的 Ubuntu 机器上跑一键安装脚本 `server/deploy/install.sh`，装好且自检全部通过 |
 | directory | 改动 `server/directory/`，或它编进去的常量和错误码、它读的签名测试向量 | 目录服务的 rustfmt、clippy 和连 PostgreSQL 的 cargo test；按 `server/directory/deny.toml` 跑 cargo-deny |
 | core | 改动 `core/` | 空壳，0B 第一步填内容 |
 | app | 改动 `app/` | 空壳，0B 第二步填内容 |
-| web | 改动 `web/` | 空壳，WP10 填内容 |
+| web | 改动 `web/` | 管理后台的网页（`web/admin/`）：先查 lockfile 里所有包的许可，再 `npm ci`（不运行安装脚本）、tsc 和 Biome、Vitest、构建。Node 的版本取 `web/admin/.nvmrc` |
 | tools | 改动 `tools/`、`OWNERS.yaml`、`.github/` 或需求追踪表 `docs/trace/` | CI 脚本和生成器的测试，需求追踪表的格式检查，actionlint |
 | mobile-build | 合并到主干且改动了 `core/` 或 `app/` | 空壳，0B 第二步填内容：两个平台的安装包和模拟器上的自检 |
 | e2e-nightly | 每晚 | 开发环境的冒烟测试，然后在同一个环境里跑 `tests/e2e/` 下各工作包的套件（目前有 WP1 的登录架构，以及换成配置基线的限速后 WP1 的批量批准）。失败时自动建一条 issue，由集成值守分诊 |

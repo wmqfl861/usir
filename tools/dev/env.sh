@@ -20,7 +20,8 @@
 # configuration baseline instead of the loose ones for tests.
 #
 # Behind a proxy that re-terminates TLS, USIR_DEV_BUILD_CA=<the proxy's CA
-# bundle> lets the directory image download its crates (compose.build-ca.yaml).
+# bundle> lets the builds of the directory and of the back end's pages download
+# their crates and npm packages (compose.build-ca.yaml).
 #
 # In the cloud development container the Docker daemon is installed but not
 # running; `up` starts it when run as root. See README.md for the details.
@@ -69,7 +70,8 @@ ensure_docker() {
 }
 
 # The images that come from registries: those of the services, except the ones
-# built here (the directory), and the base images (FROM) of those builds.
+# built here (the directory, the back end's pages), and the base images (FROM)
+# of those builds.
 registry_images() {
   compose config --format json | python3 -c '
 import json, re, sys
@@ -210,10 +212,11 @@ case "$cmd" in
     if ! images_present; then
       pull_images
     fi
-    # The directory, from the working tree; unchanged sources come from the cache.
+    # The directory and the back end's pages, from the working tree; unchanged
+    # sources come from the cache.
     if ! compose build; then
-      echo "error: building the directory image failed. Behind a proxy that re-terminates" >&2
-      echo "TLS, set USIR_DEV_BUILD_CA to its CA bundle (server/deploy/dev/README.md)." >&2
+      echo "error: building the images failed. Behind a proxy that re-terminates TLS," >&2
+      echo "set USIR_DEV_BUILD_CA to its CA bundle (server/deploy/dev/README.md)." >&2
       exit 1
     fi
     compose up -d --wait --pull never "$@"

@@ -1,24 +1,30 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 #
-# Building the directory image behind a proxy that re-terminates TLS, such as a
-# corporate proxy or the one of a cloud development container. tools/dev/env.sh
-# adds this file to compose.yaml when USIR_DEV_BUILD_CA names the proxy's CA
-# bundle. The build then runs on the host's network, so that it reaches a proxy
-# listening on 127.0.0.1, gets this shell's proxy settings (the build arguments
-# Docker predefines for proxies) and has cargo trust the bundle, which
-# server/directory/Dockerfile reads as the build secret build_ca. Nothing of it
-# ends up in the image. Without USIR_DEV_BUILD_CA the build is unchanged.
+# Building the images of the dev environment (the directory and the back end's
+# pages) behind a proxy that re-terminates TLS, such as a corporate proxy or the
+# one of a cloud development container. tools/dev/env.sh adds this file to
+# compose.yaml when USIR_DEV_BUILD_CA names the proxy's CA bundle. The builds
+# then run on the host's network, so that they reach a proxy listening on
+# 127.0.0.1, get this shell's proxy settings (the build arguments Docker
+# predefines for proxies) and have cargo and npm trust the bundle, which
+# server/directory/Dockerfile and web/admin/Dockerfile read as the build secret
+# build_ca. Nothing of it ends up in the images. Without USIR_DEV_BUILD_CA the
+# builds are unchanged.
+
+x-build-ca: &build-ca
+  network: host
+  args:
+    HTTPS_PROXY: ${HTTPS_PROXY:-}
+    https_proxy: ${HTTPS_PROXY:-}
+    NO_PROXY: ${NO_PROXY:-}
+    no_proxy: ${NO_PROXY:-}
+  secrets: [build_ca]
 
 services:
   directory:
-    build:
-      network: host
-      args:
-        HTTPS_PROXY: ${HTTPS_PROXY:-}
-        https_proxy: ${HTTPS_PROXY:-}
-        NO_PROXY: ${NO_PROXY:-}
-        no_proxy: ${NO_PROXY:-}
-      secrets: [build_ca]
+    build: *build-ca
+  admin-ui:
+    build: *build-ca
 
 secrets:
   build_ca:
