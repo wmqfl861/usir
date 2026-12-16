@@ -167,6 +167,9 @@ class ProbeModule:
             Group.ADMIN, "POST", "/probe/media", self._media, access=Access.ADMIN, owner="probe"
         )
         router.add(
+            Group.ADMIN, "POST", "/probe/event", self._event, access=Access.ADMIN, owner="probe"
+        )
+        router.add(
             Group.CLIENT,
             "GET",
             "/probe/admin_api",
@@ -232,6 +235,11 @@ class ProbeModule:
             await self._admin.delete_media(server_name, media_id)
         info = await self._admin.media_info(server_name, media_id)
         return 200, {"info": None if info is None else dataclasses.asdict(info)}
+
+    async def _event(self, call: Call) -> tuple[int, dict[str, Any]]:
+        """What the admin client's ``event`` reads for a room and an event ID."""
+        body = call.json()
+        return 200, {"event": await self._admin.event(body["room_id"], body["event_id"])}
 
     async def _limited(self, call: Call) -> tuple[int, dict[str, Any]]:
         await self._limiter.check("probe.limited", call.client_address, Limit(0.01, 2))
