@@ -29,7 +29,17 @@ feature-depth = 1
 unmaintained = "workspace"
 unsound = "workspace"
 yanked = "warn"
-ignore = []
+ignore = [
+    # SQLCipher 4.19.0 on SQLite 3.53.4 (sqlcipher-src 419.0.6) can return
+    # uninitialized page-cache memory when a database is opened together with
+    # a crafted -wal file. matrix-sdk-sqlite 0.20.0 requires rusqlite 0.41,
+    # which pins this sqlcipher-src; the fix needs libsqlite3-sys 0.40. The app
+    # only opens databases it created itself in its private storage, never
+    # one from someone else (backups are imported through their own format).
+    # Look again on 2027-01-31 or when matrix-sdk moves to rusqlite 0.42 or
+    # later: https://github.com/wmqfl861/usir/issues/6
+    { id = "RUSTSEC-2026-0502", reason = "sqlcipher-src pinned by matrix-sdk-sqlite 0.20.0; only our own private databases are opened; issue #6, look again 2027-01-31" },
+]
 
 [licenses]
 # The app and the core library use only permissive licenses, plus MPL-2.0,
