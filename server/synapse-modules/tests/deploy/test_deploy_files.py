@@ -19,6 +19,8 @@ from typing import Any
 import pytest
 import yaml
 
+from usir_synapse.governance.evidence import EvidenceKey
+
 DEPLOY = Path(__file__).resolve().parents[3] / "deploy"
 MODULES = Path(__file__).resolve().parents[2]
 
@@ -79,7 +81,28 @@ def test_the_backend_pages_are_in_the_image_where_governance_reads_them(
     assert '-f "$root/web/admin/Dockerfile"' in install
     (module,) = server_yaml(tmp_path)["modules"]
     assert module["module"] == "usir_synapse.UsirModule"
-    assert module["config"]["governance"] == {"admin_ui_dir": ADMIN_UI_DIR}
+    assert module["config"]["governance"] == {
+        "admin_ui_dir": ADMIN_UI_DIR,
+        "evidence_key_path": "/run/usir/evidence_key",
+    }
+
+
+def test_the_evidence_key_is_one_governance_reads() -> None:
+    """The key that seals the content of checked reports (WP10), made like the identity
+    key: once, readable by Synapse's account only."""
+    script = (DEPLOY / "install.sh").read_text(encoding="utf-8")
+    assert 'ensure_secret "$synapse/evidence_key" new_base64_key "$u" "$u"' in script
+    generator = re.search(r"^new_base64_key\(\) \{.*\}$", script, re.M)
+    assert generator is not None
+    bash = shutil.which("bash")
+    assert bash is not None
+    made = subprocess.run(  # noqa: S603 - a fixed script
+        [bash, "-euc", f"{generator.group(0)}\nnew_base64_key"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    EvidenceKey.parse(made)  # raises unless it is base64 of at least 32 bytes
 
 
 def test_every_service_uses_the_hosts_network_and_pinned_images() -> None:
