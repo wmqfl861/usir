@@ -324,6 +324,33 @@ def test_work_package_generators_are_picked_up(tmp_path: Path, monkeypatch: pyte
             del sys.modules[name]
 
 
+def test_work_package_generators_may_import_helpers_while_generate_runs_as_a_script(
+    tmp_path: Path,
+) -> None:
+    # generate.py collects the work packages' GENERATORS only when it needs them,
+    # so a generators.py that imports vector_file from it gets no circular import.
+    scripts = tmp_path / "tools" / "testvectors"
+    (scripts / "wp97").mkdir(parents=True)
+    for name in ("generate.py", "usir_ref.py"):
+        shutil.copy(ROOT / "tools" / "testvectors" / name, scripts / name)
+    (scripts / "wp97" / "generators.py").write_text(
+        "from generate import vector_file\n\n\n"
+        "def make():\n"
+        "    return vector_file('demo', 'none', 'only a test', cases=[])\n\n\n"
+        "GENERATORS = {'wp97/demo.json': make}\n",
+        encoding="utf-8",
+    )
+    script = str(scripts / "generate.py")
+    wrote = subprocess.run([sys.executable, script], capture_output=True, text=True)
+    assert wrote.returncode == 0, wrote.stderr
+    demo_file = tmp_path / "contracts" / "testvectors" / "wp97" / "demo.json"
+    demo = json.loads(demo_file.read_text(encoding="utf-8"))
+    assert (demo["generated_by"], demo["name"]) == ("tools/testvectors/generate.py", "demo")
+    checked = subprocess.run([sys.executable, script, "--check"], capture_output=True, text=True)
+    assert checked.returncode == 0, checked.stdout + checked.stderr
+    assert "up to date (7 files)" in checked.stdout
+
+
 def test_contract_files_exclude_readmes_and_the_changelog() -> None:
     assert contracts.is_contract_file(COMMUNITY)
     assert contracts.is_contract_file("contracts/constants.yaml")

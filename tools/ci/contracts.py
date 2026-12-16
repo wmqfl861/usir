@@ -335,7 +335,7 @@ def check_testvectors(root: Path, problems: Problems) -> None:
     import generate
 
     out = root / CONTRACTS / "testvectors"
-    for rel, make in generate.GENERATORS.items():
+    for rel, make in generate.all_generators().items():
         path = out / rel
         if not path.exists() or path.read_text(encoding="utf-8") != generate.render(make()):
             problems.add(f"contracts/testvectors/{rel}", "out of date: run python3 tools/testvectors/generate.py")
