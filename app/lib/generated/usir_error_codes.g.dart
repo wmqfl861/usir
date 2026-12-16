@@ -54,6 +54,9 @@ abstract final class UsirErrorCodes {
   /// auth (owner wp1), HTTP 401
   static const String authLoginGuardRequired = 'USIR_AUTH_LOGIN_GUARD_REQUIRED';
 
+  /// auth (owner wp1), HTTP 403, returned by a Synapse callback
+  static const String authLoginNotAllowed = 'USIR_AUTH_LOGIN_NOT_ALLOWED';
+
   /// auth (owner wp1), HTTP 403
   static const String authMethodDisabled = 'USIR_AUTH_METHOD_DISABLED';
 
@@ -197,6 +200,7 @@ abstract final class UsirErrorCodes {
     authKeySuperseded,
     authLoginGuardInvalid,
     authLoginGuardRequired,
+    authLoginNotAllowed,
     authMethodDisabled,
     authOidcNonceMismatch,
     authOidcTokenInvalid,

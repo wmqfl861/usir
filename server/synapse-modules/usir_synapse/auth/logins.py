@@ -1,0 +1,204 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Login grants: the module decides who logs in, Synapse only carries it out.
+
+After a login method verified someone, ``Logins.issue`` records a grant and asks
+Synapse for a one-time login token. The grant names the account, the device ID the app
+must log in with, and whether the login is a takeover. The app logs in with the
+standard Matrix API::
+
+    POST /_matrix/client/v3/login
+    {"type": "m.login.token", "token": <login_token>, "device_id": <device_id>}
+
+Every Matrix login, whatever its type, reaches Synapse's ``check_login_for_spam`` before
+a device is created; ``check_login`` refuses all of them except a token this module
+issued (``auth_provider_id`` "usir") together with an unused grant for that account and
+device. The grant is used up in the same transaction that finds it, so a grant logs in
+one device once. Passwords, other login types, tokens from anywhere else, credentials
+of the second verification (``org.usir.reauth``), and replays all end with HTTP 403
+``USIR_AUTH_LOGIN_NOT_ALLOWED``. So does the service account, which never logs in
+through the API.
+
+Grants of the development login (``usir_synapse_dev``) leave the device open, so that
+existing tools can log in without a device ID, and never start a takeover.
+"""
+
+from __future__ import annotations
+
+import logging
+import secrets
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any, Literal
+
+from synapse.module_api import NOT_SPAM, ModuleApi
+from synapse.module_api.errors import Codes
+
+from usir_synapse.auth.ids import new_device_id
+from usir_synapse.auth.takeover import Takeovers
+from usir_synapse.common.error_codes import USIR_AUTH_LOGIN_NOT_ALLOWED
+from usir_synapse.common.errors import callback_rejection
+from usir_synapse.common.service import ServiceAccount, SynapseAdminClient
+
+logger = logging.getLogger(__name__)
+
+#: ``auth_provider_id`` of the login tokens this module issues. Synapse uses it as a
+#: metrics label, so it never carries anything per login.
+AUTH_PROVIDER_ID = "usir"
+DEFAULT_TOKEN_LIFETIME_MS = 2 * 60 * 1000
+#: How the account was verified. Stored with the grant; only ``dev`` changes the rules.
+KINDS = ("email", "phone", "google", "apple", "key", "dev")
+
+
+@dataclass(frozen=True)
+class LoginResult:
+    login_token: str
+    user_id: str
+    device_id: str
+    new_account: bool
+    takeover_required: bool
+    expires_in_ms: int
+
+    def body(self) -> dict[str, Any]:
+        """The ``LoginResult`` of C3 (contracts/http/common.yaml)."""
+        return {
+            "v": 1,
+            "login_token": self.login_token,
+            "user_id": self.user_id,
+            "device_id": self.device_id,
+            "new_account": self.new_account,
+            "takeover_required": self.takeover_required,
+            "expires_in_ms": self.expires_in_ms,
+        }
+
+
+@dataclass(frozen=True)
+class Grant:
+    grant_id: str
+    user_id: str
+    device_id: str | None
+    kind: str
+
+
+class Logins:
+    """Issues login grants and checks every Matrix login against them.
+
+    ``usir_synapse_dev`` finds it through ``registry.LOGIN_ISSUER``.
+    """
+
+    def __init__(
+        self,
+        api: ModuleApi,
+        service: ServiceAccount,
+        admin: SynapseAdminClient,
+        takeovers: Takeovers,
+        clock_ms: Callable[[], int],
+        token_lifetime_ms: int = DEFAULT_TOKEN_LIFETIME_MS,
+    ) -> None:
+        self._api = api
+        self._service = service
+        self._admin = admin
+        self._takeovers = takeovers
+        self._clock_ms = clock_ms
+        self.token_lifetime_ms = token_lifetime_ms
+
+    def register_callbacks(self) -> None:
+        self._api.register_spam_checker_callbacks(check_login_for_spam=self.check_login)
+
+    async def issue(
+        self,
+        user_id: str,
+        *,
+        kind: str,
+        new_account: bool,
+        lifetime_ms: int | None = None,
+    ) -> LoginResult:
+        """Record a grant and get the login token for it. ``kind`` "dev" leaves the device open."""
+        if kind not in KINDS:
+            raise ValueError(f"unknown login kind {kind!r}")
+        lifetime_ms = lifetime_ms or self.token_lifetime_ms
+        device_id = new_device_id()
+        takeover = False
+        if not new_account and kind != "dev":
+            takeover = bool(await self._admin.list_devices(user_id))
+        grant = Grant(secrets.token_hex(16), user_id, None if kind == "dev" else device_id, kind)
+        await self._api.run_db_interaction(
+            "usir_auth_grant_issue", _issue_txn, grant, self._clock_ms() + lifetime_ms
+        )
+        token = await self._api.create_login_token(
+            user_id, duration_in_ms=lifetime_ms, auth_provider_id=AUTH_PROVIDER_ID
+        )
+        return LoginResult(token, user_id, device_id, new_account, takeover, lifetime_ms)
+
+    async def check_login(
+        self,
+        user_id: str,
+        device_id: str | None,
+        initial_display_name: str | None,
+        request_info: Any,
+        auth_provider_id: str | None = None,
+    ) -> Literal["NOT_SPAM"] | tuple[Codes, dict[str, Any]]:
+        """Synapse's ``check_login_for_spam``: only logins this module granted get a device.
+
+        ``request_info`` holds the client's user agent and address: never read here.
+        """
+        if auth_provider_id != AUTH_PROVIDER_ID or self._service.is_service(user_id):
+            logger.info("refused a login that the module did not grant")
+            return callback_rejection(USIR_AUTH_LOGIN_NOT_ALLOWED)
+        grant = await self._api.run_db_interaction(
+            "usir_auth_grant_consume", _consume_txn, user_id, device_id, self._clock_ms()
+        )
+        if grant is None:
+            logger.info("refused a login token without an unused grant")
+            return callback_rejection(USIR_AUTH_LOGIN_NOT_ALLOWED)
+        if grant.kind != "dev" and device_id is not None:
+            others = [d for d in await self._admin.list_devices(user_id) if d != device_id]
+            if others:
+                await self._takeovers.begin(user_id, device_id)
+            else:
+                await self._takeovers.forget(user_id)
+        return NOT_SPAM
+
+    async def sweep(self) -> int:
+        return int(
+            await self._api.run_db_interaction(
+                "usir_auth_grant_sweep", _sweep_txn, self._clock_ms()
+            )
+        )
+
+
+def _issue_txn(txn: Any, grant: Grant, expires_ts: int) -> None:
+    txn.execute(
+        "INSERT INTO usir_auth_login_grants (grant_id, user_id, device_id, kind, expires_ts)"
+        " VALUES (?, ?, ?, ?, ?)",
+        (grant.grant_id, grant.user_id, grant.device_id, grant.kind, expires_ts),
+    )
+
+
+def _consume_txn(txn: Any, user_id: str, device_id: str | None, now: int) -> Grant | None:
+    if device_id is None:
+        txn.execute(
+            "SELECT grant_id, user_id, device_id, kind FROM usir_auth_login_grants"
+            " WHERE user_id = ? AND device_id IS NULL AND expires_ts > ?"
+            " ORDER BY expires_ts LIMIT 1",
+            (user_id, now),
+        )
+    else:
+        # A grant for exactly this device first; an open (development) grant otherwise.
+        txn.execute(
+            "SELECT grant_id, user_id, device_id, kind FROM usir_auth_login_grants"
+            " WHERE user_id = ? AND (device_id = ? OR device_id IS NULL) AND expires_ts > ?"
+            " ORDER BY CASE WHEN device_id IS NULL THEN 1 ELSE 0 END, expires_ts LIMIT 1",
+            (user_id, device_id, now),
+        )
+    row = txn.fetchone()
+    if row is None:
+        return None
+    txn.execute("DELETE FROM usir_auth_login_grants WHERE grant_id = ?", (row[0],))
+    if int(txn.rowcount) != 1:
+        return None
+    return Grant(str(row[0]), str(row[1]), None if row[2] is None else str(row[2]), str(row[3]))
+
+
+def _sweep_txn(txn: Any, now: int) -> int:
+    txn.execute("DELETE FROM usir_auth_login_grants WHERE expires_ts <= ?", (now,))
+    return int(txn.rowcount)

@@ -35,6 +35,8 @@ export const USIR_AUTH_KEY_SUPERSEDED = "USIR_AUTH_KEY_SUPERSEDED";
 export const USIR_AUTH_LOGIN_GUARD_INVALID = "USIR_AUTH_LOGIN_GUARD_INVALID";
 /** auth (owner wp1), HTTP 401 */
 export const USIR_AUTH_LOGIN_GUARD_REQUIRED = "USIR_AUTH_LOGIN_GUARD_REQUIRED";
+/** auth (owner wp1), HTTP 403, returned by a Synapse callback */
+export const USIR_AUTH_LOGIN_NOT_ALLOWED = "USIR_AUTH_LOGIN_NOT_ALLOWED";
 /** auth (owner wp1), HTTP 403 */
 export const USIR_AUTH_METHOD_DISABLED = "USIR_AUTH_METHOD_DISABLED";
 /** auth (owner wp1), HTTP 401 */
@@ -132,6 +134,7 @@ export const ERROR_CODES: Readonly<Record<string, { http: number; retry: boolean
   USIR_AUTH_KEY_SUPERSEDED: { http: 401, retry: false, viaCallback: false },
   USIR_AUTH_LOGIN_GUARD_INVALID: { http: 401, retry: false, viaCallback: false },
   USIR_AUTH_LOGIN_GUARD_REQUIRED: { http: 401, retry: false, viaCallback: false },
+  USIR_AUTH_LOGIN_NOT_ALLOWED: { http: 403, retry: false, viaCallback: true },
   USIR_AUTH_METHOD_DISABLED: { http: 403, retry: false, viaCallback: false },
   USIR_AUTH_OIDC_NONCE_MISMATCH: { http: 401, retry: false, viaCallback: false },
   USIR_AUTH_OIDC_TOKEN_INVALID: { http: 401, retry: false, viaCallback: false },

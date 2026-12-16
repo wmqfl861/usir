@@ -1,0 +1,69 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Reading the fields of request bodies. Error messages name the field, never its value."""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from typing import Any
+
+from synapse.module_api.errors import Codes, SynapseError
+
+from usir_synapse.common.signing import b64url_decode
+
+PAYLOAD_VERSION = 1
+MAX_STRING = 4096
+
+
+def missing(name: str) -> SynapseError:
+    return SynapseError(400, f"{name} is missing", Codes.MISSING_PARAM)
+
+
+def invalid(name: str) -> SynapseError:
+    return SynapseError(400, f"{name} is invalid", Codes.INVALID_PARAM)
+
+
+def version(body: dict[str, Any]) -> None:
+    """Every body carries ``v``; this server speaks version 1."""
+    if "v" not in body:
+        raise missing("v")
+    value = body["v"]
+    if not isinstance(value, int) or isinstance(value, bool) or value != PAYLOAD_VERSION:
+        raise invalid("v")
+
+
+def string(
+    body: dict[str, Any], name: str, *, required: bool = False, max_length: int = MAX_STRING
+) -> str | None:
+    if name not in body or body[name] is None:
+        if required:
+            raise missing(name)
+        return None
+    value = body[name]
+    if not isinstance(value, str) or not value or len(value) > max_length:
+        raise invalid(name)
+    return value
+
+
+def choice(body: dict[str, Any], name: str, choices: Iterable[str]) -> str:
+    value = string(body, name, required=True, max_length=64)
+    if value not in tuple(choices):
+        raise invalid(name)
+    return value  # type: ignore[return-value]
+
+
+def b64url_field(body: dict[str, Any], name: str, *, length: int) -> bytes:
+    text = string(body, name, required=True, max_length=4 * length)
+    try:
+        raw = b64url_decode(text)  # type: ignore[arg-type]
+    except ValueError:
+        raise invalid(name) from None
+    if len(raw) != length:
+        raise invalid(name)
+    return raw
+
+
+def user_id(body: dict[str, Any], name: str = "user_id") -> str | None:
+    value = string(body, name, max_length=255)
+    if value is not None and (not value.startswith("@") or ":" not in value):
+        raise invalid(name)
+    return value

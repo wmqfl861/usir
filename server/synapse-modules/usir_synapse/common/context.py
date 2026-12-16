@@ -13,6 +13,7 @@ Sub-packages talk to each other only through the context (hooks, room kinds, usa
 
 from __future__ import annotations
 
+import ipaddress
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -24,7 +25,16 @@ from synapse.module_api import ModuleApi
 from usir_synapse.common.hooks import Hooks
 from usir_synapse.common.ratelimit import AddressRateLimiter
 from usir_synapse.common.rooms import RoomKinds
-from usir_synapse.common.router import Gate, Router, normalize_origin, router_for
+from usir_synapse.common.router import (
+    Access,
+    ClientAddressPolicy,
+    Gate,
+    Group,
+    Router,
+    normalize_origin,
+    router_for,
+)
+from usir_synapse.common.server_info import ServerInfo
 from usir_synapse.common.service import (
     DEFAULT_LOCALPART,
     HttpSender,
@@ -49,9 +59,21 @@ FEATURE_SUBPACKAGES: tuple[str, ...] = (
     "directory",
 )
 DEFAULT_ADMIN_API_BASE_URL = "http://127.0.0.1:8008"
+SERVER_INFO_ROUTE = "/server_info"
 _TOP_LEVEL_KEYS = frozenset(
-    {"service_localpart", "admin_api_base_url", "subpackages", "tunables", "admin_origins"}
+    {
+        "service_localpart",
+        "admin_api_base_url",
+        "subpackages",
+        "tunables",
+        "admin_origins",
+        "client_address_header",
+        "trusted_proxies",
+    }
 )
+_HEADER_RE = re.compile(r"^[A-Za-z0-9-]{1,64}$")
+#: Headers Synapse or the proxies themselves interpret; never a source of the address.
+_RESERVED_HEADERS = frozenset({"x-forwarded-for", "forwarded", "x-real-ip", "host", "cookie"})
 _LOCALPART_RE = re.compile(r"^[a-z0-9._=/+\-]{1,64}$")
 
 
@@ -62,6 +84,9 @@ class UsirConfig:
     subpackages: tuple[str, ...] = FEATURE_SUBPACKAGES
     tunables: dict[str, Any] = field(default_factory=dict)
     admin_origins: tuple[str, ...] = ()
+    #: Header in which the ingress proxy passes the client's address (router.py).
+    client_address_header: str | None = None
+    trusted_proxies: tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...] = ()
     #: Each sub-package's own section of the module config, unparsed.
     sections: dict[str, dict[str, Any]] = field(default_factory=dict)
 
@@ -96,6 +121,27 @@ def parse_config(raw: dict[str, Any] | None) -> UsirConfig:
                 f"admin_origins: {value!r} is not an origin like https://admin.example"
             )
         origins.append(origin)
+    header = raw.get("client_address_header")
+    if header is not None and (
+        not isinstance(header, str)
+        or not _HEADER_RE.match(header)
+        or header.lower() in _RESERVED_HEADERS
+    ):
+        raise ValueError(
+            "client_address_header must be a header name of the proxy's own,"
+            " like X-Usir-Client-Address (not X-Forwarded-For)"
+        )
+    raw_proxies = raw.get("trusted_proxies", [])
+    if not isinstance(raw_proxies, list):
+        raise ValueError("trusted_proxies must be a list of addresses or networks")
+    proxies = []
+    for value in raw_proxies:
+        try:
+            proxies.append(ipaddress.ip_network(str(value), strict=False))
+        except ValueError:
+            raise ValueError(f"trusted_proxies: {value!r} is not an address or network") from None
+    if header is not None and not proxies:
+        raise ValueError("client_address_header needs trusted_proxies: the proxy's addresses")
     sections = {}
     for sub in FEATURE_SUBPACKAGES:
         section = raw.get(sub, {})
@@ -103,7 +149,16 @@ def parse_config(raw: dict[str, Any] | None) -> UsirConfig:
             raise ValueError(f"the {sub} section must be a mapping")
         sections[sub] = section
     ordered = tuple(sub for sub in FEATURE_SUBPACKAGES if sub in subpackages)
-    return UsirConfig(localpart, base_url, ordered, dict(tunables), tuple(origins), sections)
+    return UsirConfig(
+        service_localpart=localpart,
+        admin_api_base_url=base_url,
+        subpackages=ordered,
+        tunables=dict(tunables),
+        admin_origins=tuple(origins),
+        client_address_header=header,
+        trusted_proxies=tuple(proxies),
+        sections=sections,
+    )
 
 
 @dataclass
@@ -122,6 +177,8 @@ class ModuleContext:
     service: ServiceAccount
     admin: SynapseAdminClient
     tasks: Tasks
+    #: Parts of ``GET /_usir/client/v1/server_info``, contributed by the sub-packages.
+    server_info: ServerInfo
 
     @property
     def is_main_process(self) -> bool:
@@ -143,10 +200,17 @@ def build_context(
     if router.gate is not None:
         raise RuntimeError("usir_synapse.UsirModule is configured twice")
     router.admin_origins.update(config.admin_origins)
+    router.address_policy = ClientAddressPolicy(
+        config.client_address_header, config.trusted_proxies
+    )
     gate = Gate()
     router.gate = gate
     state = state if state is not None else MemoryStateStore()
     service = ServiceAccount(api, config.service_localpart, clock_ms)
+    server_info = ServerInfo(api.server_name)
+    router.add(
+        Group.CLIENT, "GET", SERVER_INFO_ROUTE, server_info.handle, access=Access.NONE, owner="wp1"
+    )
     return ModuleContext(
         api=api,
         config=config,
@@ -164,4 +228,5 @@ def build_context(
             service, config.admin_api_base_url, http if http is not None else SynapseHttpSender(api)
         ),
         tasks=Tasks(api),
+        server_info=server_info,
     )
