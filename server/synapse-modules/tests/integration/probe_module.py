@@ -18,6 +18,7 @@ a USIR_ code (contracts/errors/README.md).
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import secrets
 from pathlib import Path
@@ -163,6 +164,9 @@ class ProbeModule:
             owner="probe",
         )
         router.add(
+            Group.ADMIN, "POST", "/probe/media", self._media, access=Access.ADMIN, owner="probe"
+        )
+        router.add(
             Group.CLIENT,
             "GET",
             "/probe/admin_api",
@@ -215,6 +219,19 @@ class ProbeModule:
         info = await self._api.get_userinfo_by_id(call.json()["user_id"])
         assert info is not None
         return 200, {"deactivated": info.is_deactivated, "suspended": info.suspended}
+
+    async def _media(self, call: Call) -> tuple[int, dict[str, Any]]:
+        """An admin client call on a piece of media, then what ``media_info`` shows."""
+        body = call.json()
+        server_name, media_id, action = body["server_name"], body["media_id"], body["action"]
+        if action == "quarantine":
+            await self._admin.quarantine_media(server_name, media_id)
+        elif action == "unquarantine":
+            await self._admin.unquarantine_media(server_name, media_id)
+        elif action == "delete":
+            await self._admin.delete_media(server_name, media_id)
+        info = await self._admin.media_info(server_name, media_id)
+        return 200, {"info": None if info is None else dataclasses.asdict(info)}
 
     async def _limited(self, call: Call) -> tuple[int, dict[str, Any]]:
         await self._limiter.check("probe.limited", call.client_address, Limit(0.01, 2))

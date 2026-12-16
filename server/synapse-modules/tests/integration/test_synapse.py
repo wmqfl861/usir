@@ -446,6 +446,37 @@ def test_the_callbacks_that_cannot_return_a_usir_code(server: Server) -> None:
     assert status == 200 and body["content_uri"].startswith("mxc://hs1.usir.test/")
 
 
+def test_media_through_the_admin_api(server: Server) -> None:
+    content = b"probe: accepted upload"
+    token = dev_login(server, "media-owner")
+    status, _, body = server.request(
+        "POST",
+        "/_matrix/media/v3/upload",
+        raw=content,
+        headers={"Content-Type": "application/octet-stream"},
+        token=token,
+    )
+    assert status == 200, body
+    server_name, media_id = body["content_uri"].removeprefix("mxc://").split("/")
+    cookie = admin_cookie(server, "probe-media")
+
+    def media(action: str | None) -> Any:
+        body = {"server_name": server_name, "media_id": media_id, "action": action}
+        status, _, answer = server.request(
+            "POST", "/_usir/admin/v1/probe/media", body, headers=cookie
+        )
+        assert status == 200, answer
+        return answer["info"]
+
+    info = media(None)
+    assert info["user_id"] == "@media-owner:hs1.usir.test"
+    assert (info["media_type"], info["media_length"]) == ("application/octet-stream", len(content))
+    assert abs(info["created_ts"] - time.time() * 1000) < 60_000 and not info["quarantined"]
+    assert media("quarantine")["quarantined"] is True
+    assert media("unquarantine")["quarantined"] is False
+    assert media("delete") is None  # Synapse's 404 M_NOT_FOUND for unknown media
+
+
 # -- login through usir_synapse.auth ---------------------------------------------------
 
 SEEDS = {
