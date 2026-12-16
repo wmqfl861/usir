@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Error codes of media claims and quotas (usir_synapse.media). Format: README.md.
+version: 1
+domain: media
+owner: wp2
+prefix: USIR_MEDIA_
+errors:
+  - code: USIR_MEDIA_QUOTA_EXCEEDED
+    http: 403
+    doc: 文件额度不够：账号的总量、在这个社群里的占用，或系统类别的每日上限
+    params: [scope, limit_bytes, used_bytes]
+  - code: USIR_MEDIA_TOO_LARGE
+    http: 413
+    doc: 单个文件超过上限
+    params: [max_bytes]
+  - code: USIR_MEDIA_CLAIM_NOT_FOUND
+    http: 404
+    doc: 声明不存在或不属于这个账号
+  - code: USIR_MEDIA_CLAIM_EXPIRED
+    http: 410
+    doc: 声明超过确认期限，已作废
+  - code: USIR_MEDIA_NOT_ALLOWED
+    http: 403
+    doc: 这个账号不能往这里上传，例如社群只允许管理员上传群文件

@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.usir.invalid/events/identity/field.org.usir.identity.schema.json",
+  "title": "field.org.usir.identity",
+  "description": "Profile field org.usir.identity of a key-identity account: its identity declaration (contracts/formats/identity.md). Published only after cross-signing is set up; never sent at registration.",
+  "x-usir": {
+    "owner": "wp4",
+    "kind": "field",
+    "on": "the account's public profile",
+    "field": "org.usir.identity",
+    "status": "draft"
+  },
+  "$ref": "https://schemas.usir.invalid/formats/identity-declaration.schema.json",
+  "examples": [
+    {
+      "v": 1,
+      "ctx": "usir:identity-declaration:v1",
+      "root_key": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",
+      "current_key": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",
+      "chain": [],
+      "user_id": "@kntpzws6lmootdoeeopwrjolmhcwhysu4:hs1.usir.test",
+      "cross_signing_master_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "ts": 1797465600000,
+      "sig": "AULfoTxT-eUmVV3uVl5W_MSwh0WA9qU3m9vfVESW8UoxgPxvMGyTW9IycsEUHjFoY7UIdXzHjtwcPtSgs12wBw"
+    }
+  ]
+}

@@ -1,0 +1,120 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.usir.invalid/formats/android-release.schema.json",
+  "title": "Android release manifest",
+  "description": "Signed with the release key, ctx usir:android-release:v1. See android-release.md.",
+  "x-usir": {
+    "owner": "wp9",
+    "status": "draft"
+  },
+  "type": "object",
+  "required": [
+    "v",
+    "ctx",
+    "version_code",
+    "version_name",
+    "url",
+    "sha256",
+    "size",
+    "min_version_code",
+    "notes",
+    "ts",
+    "sig"
+  ],
+  "properties": {
+    "v": {
+      "$ref": "https://schemas.usir.invalid/events/defs.schema.json#/$defs/v"
+    },
+    "ctx": {
+      "const": "usir:android-release:v1"
+    },
+    "version_code": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "version_name": {
+      "type": "string",
+      "maxLength": 64
+    },
+    "url": {
+      "type": "string",
+      "pattern": "^https://"
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "size": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "min_version_code": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "notes": {
+      "type": "object",
+      "propertyNames": {
+        "$ref": "https://schemas.usir.invalid/events/defs.schema.json#/$defs/lang"
+      },
+      "additionalProperties": {
+        "type": "string",
+        "maxLength": 4000
+      }
+    },
+    "ts": {
+      "$ref": "https://schemas.usir.invalid/events/defs.schema.json#/$defs/ts_ms"
+    },
+    "next_key": {
+      "type": "object",
+      "required": [
+        "v",
+        "ctx",
+        "public_key",
+        "ts",
+        "sig"
+      ],
+      "properties": {
+        "v": {
+          "$ref": "https://schemas.usir.invalid/events/defs.schema.json#/$defs/v"
+        },
+        "ctx": {
+          "const": "usir:release-key-rotation:v1"
+        },
+        "public_key": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$"
+        },
+        "ts": {
+          "$ref": "https://schemas.usir.invalid/events/defs.schema.json#/$defs/ts_ms"
+        },
+        "sig": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{85}[AQgw]$"
+        }
+      }
+    },
+    "sig": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{85}[AQgw]$"
+    }
+  },
+  "examples": [
+    {
+      "v": 1,
+      "ctx": "usir:android-release:v1",
+      "version_code": 1,
+      "version_name": "0.1.0",
+      "url": "https://usir.example/download/usir-0.1.0.apk",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "size": 52428800,
+      "min_version_code": 1,
+      "notes": {
+        "zh-Hans": "第一个版本",
+        "en": "First release"
+      },
+      "ts": 1797465600000,
+      "sig": "_wB1szJeYKmRygfAUDvHZ4WJuOKcydkrwO8ylV0k-YhSnrw4rnv7buJKX8q01O9-axUTHw187FCghPNxEeKyAw"
+    }
+  ]
+}

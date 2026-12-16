@@ -1,0 +1,105 @@
+{
+  "format": "usir-testvectors-v1",
+  "generated_by": "tools/testvectors/generate.py",
+  "license": "AGPL-3.0-only",
+  "name": "account-id/regular",
+  "spec": "contracts/formats/account-id.md",
+  "description": "Regular account IDs: @u + lowercase base32 of 10 random bytes + : + server name.",
+  "derive": [
+    {
+      "id": "regular-1",
+      "random_hex": "00000000000000000000",
+      "server_name": "hs1.usir.test",
+      "localpart": "uaaaaaaaaaaaaaaaa",
+      "user_id": "@uaaaaaaaaaaaaaaaa:hs1.usir.test"
+    },
+    {
+      "id": "regular-2",
+      "random_hex": "ffffffffffffffffffff",
+      "server_name": "hs2.usir.test",
+      "localpart": "u7777777777777777",
+      "user_id": "@u7777777777777777:hs2.usir.test"
+    },
+    {
+      "id": "regular-3",
+      "random_hex": "0123456789abcdef0123",
+      "server_name": "usir.example",
+      "localpart": "uaerukz4jvpg66ajd",
+      "user_id": "@uaerukz4jvpg66ajd:usir.example"
+    },
+    {
+      "id": "regular-4",
+      "random_hex": "d5125d48ac68cd7a8e7f",
+      "server_name": "hs1.usir.test",
+      "localpart": "u2ujf2sfmndgxvdt7",
+      "user_id": "@u2ujf2sfmndgxvdt7:hs1.usir.test"
+    },
+    {
+      "id": "regular-port",
+      "random_hex": "0123456789abcdef0123",
+      "server_name": "hs1.usir.test:8448",
+      "localpart": "uaerukz4jvpg66ajd",
+      "user_id": "@uaerukz4jvpg66ajd:hs1.usir.test:8448"
+    }
+  ],
+  "parse": [
+    {
+      "id": "valid",
+      "input": "@uaaaaaaaaaaaaaaaa:hs1.usir.test",
+      "result": {
+        "kind": "regular",
+        "id_part": "aaaaaaaaaaaaaaaa",
+        "server_name": "hs1.usir.test"
+      }
+    },
+    {
+      "id": "valid-port",
+      "input": "@uaerukz4jvpg66ajd:hs1.usir.test:8448",
+      "result": {
+        "kind": "regular",
+        "id_part": "aerukz4jvpg66ajd",
+        "server_name": "hs1.usir.test:8448"
+      }
+    },
+    {
+      "id": "uppercase",
+      "input": "@uAAAAAAAAAAAAAAAA:hs1.usir.test",
+      "error": "not_a_usir_account_id"
+    },
+    {
+      "id": "short",
+      "input": "@uaaaaaaaaaaaaaaa:hs1.usir.test",
+      "error": "not_a_usir_account_id"
+    },
+    {
+      "id": "long",
+      "input": "@uaaaaaaaaaaaaaaaaa:hs1.usir.test",
+      "error": "not_a_usir_account_id"
+    },
+    {
+      "id": "digit-outside-alphabet",
+      "input": "@uaaaaaaaaaaaaaaa1:hs1.usir.test",
+      "error": "not_a_usir_account_id"
+    },
+    {
+      "id": "no-server",
+      "input": "@uaaaaaaaaaaaaaaaa",
+      "error": "not_a_usir_account_id"
+    },
+    {
+      "id": "empty-server",
+      "input": "@uaaaaaaaaaaaaaaaa:",
+      "error": "not_a_usir_account_id"
+    },
+    {
+      "id": "bad-server",
+      "input": "@uaaaaaaaaaaaaaaaa:bad_server",
+      "error": "invalid_server_name"
+    },
+    {
+      "id": "other-prefix",
+      "input": "@xaaaaaaaaaaaaaaaa:hs1.usir.test",
+      "error": "not_a_usir_account_id"
+    }
+  ]
+}

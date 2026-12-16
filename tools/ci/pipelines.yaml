@@ -14,12 +14,20 @@ all:
 pipelines:
   contracts:
     - contracts/
+    - OWNERS.yaml
     - tools/gen_constants.py
-    # Generated from contracts/constants.yaml; hand edits must fail the check.
+    - tools/ci/contracts.py
+    - tools/testvectors/
+    - tools/requirements.txt
+    # Generated from contracts/constants.yaml and contracts/errors/; hand edits must fail the check.
     - core/usir-types/src/constants.rs
+    - core/usir-types/src/error_codes.rs
     - server/synapse-modules/usir_synapse/common/constants.py
+    - server/synapse-modules/usir_synapse/common/error_codes.py
     - app/lib/generated/usir_constants.g.dart
+    - app/lib/generated/usir_error_codes.g.dart
     - web/shared/constants.ts
+    - web/shared/error_codes.ts
     - .github/workflows/contracts.yml
   server:
     - server/

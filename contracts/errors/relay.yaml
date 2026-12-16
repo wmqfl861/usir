@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Error codes of relay credentials (usir_synapse.relay). Format: README.md.
+version: 1
+domain: relay
+owner: wp1
+prefix: USIR_RELAY_
+errors:
+  - code: USIR_RELAY_UNAVAILABLE
+    http: 404
+    doc: 这台服务器没有中继
+  - code: USIR_RELAY_QUOTA_EXCEEDED
+    http: 429
+    doc: 今天经中继的流量已达上限
+    params: [retry_after_ms]
+    retry: true

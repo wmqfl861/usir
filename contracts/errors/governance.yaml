@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Error codes of reports and governance (usir_synapse.governance). Format: README.md.
+version: 1
+domain: governance
+owner: wp10
+prefix: USIR_GOVERNANCE_
+errors:
+  - code: USIR_GOVERNANCE_REPORT_NOT_FOUND
+    http: 404
+    doc: 举报不存在
+  - code: USIR_GOVERNANCE_PICKUP_TOKEN_INVALID
+    http: 403
+    doc: 取件口令不对、已用过或已过期
+  - code: USIR_GOVERNANCE_TARGET_INVALID
+    http: 400
+    doc: 举报的对象不存在，或者不能举报
+  - code: USIR_GOVERNANCE_APPEAL_PERIOD
+    http: 409
+    doc: 账号还在申诉期内，不能停用，只能保持暂停
+  - code: USIR_GOVERNANCE_SERVER_BLOCKED
+    http: 403
+    doc: 对方的服务器已被本服务器屏蔽，或者不互通

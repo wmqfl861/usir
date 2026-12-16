@@ -1,0 +1,189 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# C3: /_usir/admin/v1 endpoints owned by WP1 (session, invite codes, tunables).
+openapi: 3.1.0
+info:
+  title: U社 admin API - session, invite codes and configuration
+  version: 0.1.0
+  x-usir-owner: wp1
+  x-usir-status: draft
+  description: >
+    Used by the governance backend and the self-hosted server's admin UI. The backend
+    never calls the Synapse admin API itself and the browser never holds a Matrix access
+    token: actions are carried out by the module as the service account.
+servers:
+  - url: /
+paths:
+  /_usir/admin/v1/session:
+    post:
+      operationId: createAdminSession
+      summary: Exchange a one-time login link for a short-lived session
+      description: The deployer issues the link on the server's command line. Sets the session cookie.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [v, link_token]
+              properties:
+                v: {$ref: 'common.yaml#/components/schemas/V'}
+                link_token: {type: string}
+      responses:
+        '200':
+          description: Session created.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [v, expires_ts]
+                properties:
+                  v: {$ref: 'common.yaml#/components/schemas/V'}
+                  expires_ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+        '429': {$ref: 'common.yaml#/components/responses/TooManyRequests'}
+      x-usir-errors: [USIR_ADMIN_SESSION_INVALID]
+    delete:
+      operationId: deleteAdminSession
+      summary: Log out of the backend
+      security: [{adminSession: []}]
+      responses:
+        '200':
+          description: Logged out.
+          content:
+            application/json:
+              schema: {$ref: 'common.yaml#/components/schemas/Ok'}
+  /_usir/admin/v1/invite_codes:
+    get:
+      operationId: listInviteCodes
+      summary: List invite codes
+      security: [{adminSession: []}]
+      parameters:
+        - $ref: 'common.yaml#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Invite codes.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [v, items]
+                properties:
+                  v: {$ref: 'common.yaml#/components/schemas/V'}
+                  items:
+                    type: array
+                    items: {$ref: '#/components/schemas/InviteCode'}
+                  next_cursor: {$ref: 'common.yaml#/components/schemas/Cursor'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+      x-usir-errors: [USIR_ADMIN_SESSION_REQUIRED, USIR_ADMIN_SESSION_INVALID]
+    post:
+      operationId: createInviteCode
+      summary: Issue an invite code with optional use count and expiry
+      security: [{adminSession: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [v]
+              properties:
+                v: {$ref: 'common.yaml#/components/schemas/V'}
+                max_uses: {type: integer, minimum: 1}
+                expires_ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
+      responses:
+        '200':
+          description: The new code.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/InviteCode'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+      x-usir-errors: [USIR_ADMIN_SESSION_REQUIRED, USIR_ADMIN_SESSION_INVALID]
+  /_usir/admin/v1/invite_codes/{code}:
+    delete:
+      operationId: revokeInviteCode
+      summary: Revoke an invite code
+      security: [{adminSession: []}]
+      parameters:
+        - {name: code, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: Revoked.
+          content:
+            application/json:
+              schema: {$ref: 'common.yaml#/components/schemas/Ok'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+        '404': {$ref: 'common.yaml#/components/responses/NotFound'}
+      x-usir-errors: [USIR_ADMIN_SESSION_REQUIRED, USIR_ADMIN_SESSION_INVALID]
+  /_usir/admin/v1/config:
+    get:
+      operationId: getConfig
+      summary: Read the tunable values
+      description: >
+        Retention periods, limits and other tunables, including the switch and the
+        proof-of-work difficulty of each registration method and whether an invite
+        code is required.
+      security: [{adminSession: []}]
+      responses:
+        '200':
+          description: Current values with their defaults and bounds.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Config'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+      x-usir-errors: [USIR_ADMIN_SESSION_REQUIRED, USIR_ADMIN_SESSION_INVALID]
+    patch:
+      operationId: updateConfig
+      summary: Change tunable values; effective immediately without a restart
+      security: [{adminSession: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [v, values]
+              properties:
+                v: {$ref: 'common.yaml#/components/schemas/V'}
+                values:
+                  type: object
+                  description: Keys to change. Keys are namespaced by subpackage, for example auth.invite_code_required.
+                  additionalProperties: true
+      responses:
+        '200':
+          description: The values after the change.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Config'}
+        '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+      x-usir-errors: [USIR_ADMIN_SESSION_REQUIRED, USIR_ADMIN_SESSION_INVALID]
+components:
+  schemas:
+    InviteCode:
+      type: object
+      required: [v, code, uses, created_ts]
+      properties:
+        v: {$ref: 'common.yaml#/components/schemas/V'}
+        code: {type: string}
+        uses: {type: integer, minimum: 0}
+        max_uses: {type: integer, minimum: 1}
+        expires_ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
+        created_ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
+        revoked: {type: boolean}
+    Config:
+      type: object
+      required: [v, values]
+      properties:
+        v: {$ref: 'common.yaml#/components/schemas/V'}
+        values:
+          type: object
+          description: Key to {value, default, min, max}. The key list comes from the subpackages' registrations.
+          additionalProperties:
+            type: object
+            required: [value, default]
+            properties:
+              value: {}
+              default: {}
+              min: {type: number}
+              max: {type: number}

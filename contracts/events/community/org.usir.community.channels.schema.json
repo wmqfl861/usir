@@ -1,0 +1,80 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.usir.invalid/events/community/org.usir.community.channels.schema.json",
+  "title": "org.usir.community.channels",
+  "description": "The channel list. Each entry has a key, a name, a kind and an order. Removing an entry deletes the channel. The reconciler creates, updates and removes channel rooms to match.",
+  "x-usir": {
+    "owner": "wp2",
+    "kind": "state",
+    "room": "space",
+    "state_key": "",
+    "writer": "owner",
+    "encrypted": false,
+    "status": "draft"
+  },
+  "type": "object",
+  "required": [
+    "v",
+    "channels"
+  ],
+  "properties": {
+    "v": {
+      "$ref": "../defs.schema.json#/$defs/v"
+    },
+    "channels": {
+      "type": "array",
+      "description": "The number of channels is limited by the server (30 by default).",
+      "items": {
+        "type": "object",
+        "required": [
+          "key",
+          "name",
+          "kind",
+          "order"
+        ],
+        "properties": {
+          "key": {
+            "$ref": "../defs.schema.json#/$defs/channel_key"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "kind": {
+            "$ref": "../defs.schema.json#/$defs/channel_kind"
+          },
+          "order": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      }
+    }
+  },
+  "examples": [
+    {
+      "v": 1,
+      "channels": [
+        {
+          "key": "announcements",
+          "name": "群公告",
+          "kind": "announcement",
+          "order": 0
+        },
+        {
+          "key": "files",
+          "name": "群文件",
+          "kind": "files",
+          "order": 1
+        },
+        {
+          "key": "general",
+          "name": "闲聊",
+          "kind": "chat",
+          "order": 2
+        }
+      ]
+    }
+  ]
+}

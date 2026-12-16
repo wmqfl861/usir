@@ -39,21 +39,131 @@ paths:
     note: 没有明确归属的文件归集成值守
 
   # ---- Interface contracts (contracts/) ------------------------------------
-  # 0A splits events/, http/ and errors/ into one file per defining work package
-  # and registers each file here.
+  # Every contract file has one defining work package (owner) and a list of
+  # consumers. After a contract change is merged, CI opens one issue per
+  # consumer (tools/ci/contracts.py notify). Files under events/, http/ and
+  # errors/ must have their own rule here; CI fails otherwise.
   - pattern: contracts/
     owner: wp0
   - pattern: contracts/CHANGELOG.md
     owner: shared
     note: 每次改动约定加一行，各定义方都会写
+  - pattern: contracts/constants.yaml
+    owner: wp0
+    consumers: [wp1, wp2, wp3, wp4, wp5, wp6, wp7, wp8, wp9, wp10]
+
+  # C4: custom Matrix events (JSON Schema), one directory per defining work package.
+  - pattern: contracts/events/defs.schema.json
+    owner: wp0
+    consumers: [wp1, wp2, wp3, wp4, wp5, wp6, wp7, wp8, wp9, wp10]
+  - pattern: contracts/events/community/
+    owner: wp2
+    consumers: [wp3, wp6, wp8, wp10]
+  - pattern: contracts/events/dm/
+    owner: wp5
+    consumers: [wp1, wp3, wp8]
+  - pattern: contracts/events/dm/org.usir.dm.peer.schema.json
+    owner: wp5
+    consumers: [wp3, wp4, wp8]
+    note: 对方记录用 WP4 的加密记录封装，从服务器恢复时由 WP4 触发读取
+  - pattern: contracts/events/p2p/
+    owner: wp5
+    consumers: [wp3, wp9]
+  - pattern: contracts/events/report/
+    owner: wp6
+    consumers: [wp8, wp10]
+  - pattern: contracts/events/identity/
+    owner: wp4
+    consumers: [wp3, wp5, wp8]
+  - pattern: contracts/events/push/
+    owner: wp9
+    consumers: [wp1, wp3]
+
+  # C3 and C6: HTTP APIs (OpenAPI), one file per defining work package and group.
+  - pattern: contracts/http/common.yaml
+    owner: wp1
+    consumers: [wp2, wp3, wp10]
+  - pattern: contracts/http/client-auth.yaml
+    owner: wp1
+    consumers: [wp3, wp4, wp5, wp7, wp10]
+  - pattern: contracts/http/admin-auth.yaml
+    owner: wp1
+    consumers: [wp10]
+  - pattern: contracts/http/dev.yaml
+    owner: wp1
+    consumers: [wp3]
+  - pattern: contracts/http/client-community.yaml
+    owner: wp2
+    consumers: [wp3, wp6]
+  - pattern: contracts/http/public-community.yaml
+    owner: wp2
+    consumers: []
+  - pattern: contracts/http/client-governance.yaml
+    owner: wp10
+    consumers: [wp3, wp6]
+  - pattern: contracts/http/public-governance.yaml
+    owner: wp10
+    consumers: [wp2]
+  - pattern: contracts/http/admin-governance.yaml
+    owner: wp10
+    consumers: [wp2]
+  - pattern: contracts/http/directory.yaml
+    owner: wp10
+    consumers: [wp1, wp2]
+
+  # Error codes, one file per domain, owned by the work package of that API group.
+  - pattern: contracts/errors/common.yaml
+    owner: wp1
+    consumers: [wp2, wp3, wp7, wp8, wp10]
+  - pattern: contracts/errors/auth.yaml
+    owner: wp1
+    consumers: [wp3, wp7, wp10]
+  - pattern: contracts/errors/relay.yaml
+    owner: wp1
+    consumers: [wp3, wp5]
+  - pattern: contracts/errors/dm.yaml
+    owner: wp1
+    consumers: [wp3, wp5, wp8]
+  - pattern: contracts/errors/dev.yaml
+    owner: wp1
+    consumers: [wp3]
+  - pattern: contracts/errors/community.yaml
+    owner: wp2
+    consumers: [wp3, wp6, wp8]
+  - pattern: contracts/errors/media.yaml
+    owner: wp2
+    consumers: [wp3, wp6, wp8]
+  - pattern: contracts/errors/governance.yaml
+    owner: wp10
+    consumers: [wp3, wp6, wp8]
+  - pattern: contracts/errors/directory.yaml
+    owner: wp10
+    consumers: [wp3, wp8]
+
+  # C5: direct-connection protocol (Protobuf).
   - pattern: contracts/proto/
     owner: wp5
+    consumers: [wp4]
+
+  # C7: data formats and test vectors.
   - pattern: contracts/formats/
     owner: wp4
+    consumers: [wp1, wp3, wp5, wp7, wp9, wp10]
+  - pattern: contracts/formats/android-release*
+    owner: wp9
+    consumers: [wp10]
   - pattern: contracts/testvectors/
     owner: wp4
+    consumers: [wp1, wp3, wp10]
   - pattern: contracts/testvectors/p2p/
     owner: wp5
+    consumers: [wp4]
+
+  # The README files of contracts/ explain the conventions and stay with wp0.
+  - pattern: contracts/*/README.md
+    owner: wp0
+  - pattern: contracts/README.md
+    owner: wp0
 
   # ---- Core library (core/, Rust workspace) ---------------------------------
   # usir-ffi and usir-testkit are split per interface object / interface; 0B
@@ -90,6 +200,9 @@ paths:
   - pattern: core/usir-types/src/constants.rs
     owner: wp0
     note: 由 tools/gen_constants.py 生成
+  - pattern: core/usir-types/src/error_codes.rs
+    owner: shared
+    note: 由 tools/gen_constants.py 从 contracts/errors/ 生成，改错误码的工作包一并重新生成
 
   # ---- App (app/, Flutter) --------------------------------------------------
   # The feature directories under app/lib/features/ are split between WP7 and
@@ -108,6 +221,9 @@ paths:
   - pattern: app/lib/generated/usir_constants.g.dart
     owner: wp0
     note: 由 tools/gen_constants.py 生成
+  - pattern: app/lib/generated/usir_error_codes.g.dart
+    owner: shared
+    note: 由 tools/gen_constants.py 从 contracts/errors/ 生成，改错误码的工作包一并重新生成
 
   # ---- Server (server/) -----------------------------------------------------
   - pattern: server/
@@ -136,6 +252,9 @@ paths:
   - pattern: server/synapse-modules/usir_synapse/common/constants.py
     owner: wp0
     note: 由 tools/gen_constants.py 生成
+  - pattern: server/synapse-modules/usir_synapse/common/error_codes.py
+    owner: shared
+    note: 由 tools/gen_constants.py 从 contracts/errors/ 生成，改错误码的工作包一并重新生成
   - pattern: server/directory/
     owner: wp10
   - pattern: server/deploy/dev/
@@ -148,6 +267,9 @@ paths:
   - pattern: web/shared/constants.ts
     owner: wp0
     note: 由 tools/gen_constants.py 生成
+  - pattern: web/shared/error_codes.ts
+    owner: shared
+    note: 由 tools/gen_constants.py 从 contracts/errors/ 生成，改错误码的工作包一并重新生成
 
   # ---- End-to-end tests (tests/e2e/) ----------------------------------------
   - pattern: tests/e2e/g2/

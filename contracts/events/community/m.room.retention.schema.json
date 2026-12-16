@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.usir.invalid/events/community/m.room.retention.schema.json",
+  "title": "m.room.retention",
+  "description": "Standard Matrix retention event, used only for Synapse's visibility filter. Written by the service account into chat channels; max_lifetime equals the community's retention_days in milliseconds. Purging is done by the module, not by Synapse's purge jobs. Standard event, so it has no v field.",
+  "x-usir": {
+    "owner": "wp2",
+    "kind": "state",
+    "room": "channel",
+    "state_key": "",
+    "writer": "service",
+    "encrypted": false,
+    "status": "draft"
+  },
+  "type": "object",
+  "required": [
+    "max_lifetime"
+  ],
+  "properties": {
+    "max_lifetime": {
+      "type": "integer",
+      "minimum": 86400000,
+      "multipleOf": 86400000
+    }
+  },
+  "not": {
+    "required": [
+      "min_lifetime"
+    ]
+  },
+  "examples": [
+    {
+      "max_lifetime": 7776000000
+    }
+  ]
+}

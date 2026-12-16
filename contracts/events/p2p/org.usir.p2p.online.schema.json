@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.usir.invalid/events/p2p/org.usir.p2p.online.schema.json",
+  "title": "org.usir.p2p.online",
+  "description": "Reply to watch when the app comes to the foreground; both sides then start signalling. Signalling messages are only exchanged between the two accounts registered for the DM; messages from any other account are dropped.",
+  "x-usir": {
+    "owner": "wp5",
+    "kind": "to-device",
+    "encrypted": true,
+    "status": "draft"
+  },
+  "type": "object",
+  "required": [
+    "v",
+    "room_id",
+    "sent_ts",
+    "expires_ts"
+  ],
+  "properties": {
+    "v": {
+      "$ref": "../defs.schema.json#/$defs/v"
+    },
+    "room_id": {
+      "$ref": "../defs.schema.json#/$defs/room_id"
+    },
+    "sent_ts": {
+      "$ref": "../defs.schema.json#/$defs/ts_ms"
+    },
+    "expires_ts": {
+      "$ref": "../defs.schema.json#/$defs/ts_ms",
+      "description": "Receivers drop the message after this time."
+    }
+  },
+  "examples": [
+    {
+      "v": 1,
+      "room_id": "!pR7tY1uI3oP5aS7dF9gH1jK3lZ5xC7vB9nM1qW3eR5t",
+      "sent_ts": 1797465600000,
+      "expires_ts": 1797465610000
+    }
+  ]
+}

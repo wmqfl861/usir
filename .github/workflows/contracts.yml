@@ -1,9 +1,11 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 #
 # Pipeline for interface contracts (contracts/). Called from ci.yml.
-# The skeleton checks the generated constants; 0A adds schema validation,
-# generated-code consistency for OpenAPI and Protobuf, the CHANGELOG check and
-# the automatic issues for users of a changed contract.
+# validate: every static check of tools/ci/contracts.py, plus the CHANGELOG
+# check on pull requests. generated: the generated constants and error codes
+# match their sources and compile in all four languages. The issues for the
+# consumers of a changed contract are opened after the merge by
+# contracts-notify.yml.
 
 name: contracts
 
@@ -14,8 +16,29 @@ permissions:
   contents: read
 
 jobs:
-  constants:
-    name: constants
+  validate:
+    name: validate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - run: pip install -r tools/requirements.txt
+      - name: schemas, OpenAPI, error codes, Protobuf, ownership, test vectors
+        run: python3 tools/ci/contracts.py validate
+      - name: contract changes come with a CHANGELOG row
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python3 tools/ci/contracts.py changelog --base "$BASE_SHA" --head "$HEAD_SHA"
+
+  generated:
+    name: generated code
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -24,19 +47,27 @@ jobs:
         with:
           python-version: "3.13"
       - run: pip install -r tools/requirements.txt
-      - name: generated files match contracts/constants.yaml
+      - name: generated files match contracts/constants.yaml and contracts/errors/
         run: python3 tools/gen_constants.py --check
       - name: generated Rust compiles
-        run: >-
-          rustc --edition 2021 --crate-type lib --crate-name usir_constants
-          --out-dir "$RUNNER_TEMP" core/usir-types/src/constants.rs
+        run: |
+          for f in constants error_codes; do
+            rustc --edition 2021 --crate-type lib --crate-name "usir_$f" \
+              --out-dir "$RUNNER_TEMP" "core/usir-types/src/$f.rs"
+          done
       - name: generated Python compiles
-        run: python3 -m py_compile server/synapse-modules/usir_synapse/common/constants.py
+        run: >-
+          python3 -m py_compile
+          server/synapse-modules/usir_synapse/common/constants.py
+          server/synapse-modules/usir_synapse/common/error_codes.py
       - name: generated TypeScript compiles
         run: >-
           npx --yes -p typescript@7.0.2 tsc --noEmit --strict --target es2022
-          web/shared/constants.ts
+          web/shared/constants.ts web/shared/error_codes.ts
+      - uses: dart-lang/setup-dart@v1
+        with:
+          sdk: 3.14.4
       - name: generated Dart analyzes
         run: >-
-          docker run --rm -v "$PWD:/w" -w /w dart:3.14
-          dart analyze --fatal-infos app/lib/generated/usir_constants.g.dart
+          dart analyze --fatal-infos
+          app/lib/generated/usir_constants.g.dart app/lib/generated/usir_error_codes.g.dart

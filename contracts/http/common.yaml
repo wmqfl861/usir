@@ -1,0 +1,170 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Shared components of the /_usir HTTP APIs (C3). Owner: WP1.
+# Other files reference these components with relative $refs.
+openapi: 3.1.0
+info:
+  title: U社 shared HTTP components
+  version: 0.1.0
+  x-usir-owner: wp1
+  x-usir-status: draft
+  description: >
+    Error format, security schemes and shared schemas of the three /_usir API groups.
+    Errors use the Matrix error structure; U社 codes start with USIR_ and are registered
+    in contracts/errors/. Timestamps are UTC milliseconds, binary fields are base64url
+    without padding, every payload carries an integer field v starting at 1.
+paths: {}
+components:
+  securitySchemes:
+    matrixAccessToken:
+      type: http
+      scheme: bearer
+      description: Matrix access token of the account, used by /_usir/client/v1 except the endpoints before login.
+    adminSession:
+      type: apiKey
+      in: cookie
+      name: usir_admin_session
+      description: >
+        Short-lived governance session, obtained from a one-time login link issued on the
+        server's command line (POST /_usir/admin/v1/session). The cookie name and the CSRF
+        protection are to be finalised by WP1.
+  schemas:
+    V:
+      $ref: '../events/defs.schema.json#/$defs/v'
+    TsMs:
+      $ref: '../events/defs.schema.json#/$defs/ts_ms'
+    B64url:
+      $ref: '../events/defs.schema.json#/$defs/b64url'
+    UserId:
+      $ref: '../events/defs.schema.json#/$defs/user_id'
+    ServerName:
+      $ref: '../events/defs.schema.json#/$defs/server_name'
+    RoomId:
+      $ref: '../events/defs.schema.json#/$defs/room_id'
+    EventId:
+      $ref: '../events/defs.schema.json#/$defs/event_id'
+    MxcUri:
+      $ref: '../events/defs.schema.json#/$defs/mxc_uri'
+    Lang:
+      $ref: '../events/defs.schema.json#/$defs/lang'
+    JoinMode:
+      $ref: '../events/defs.schema.json#/$defs/join_mode'
+    CommunityRef:
+      $ref: '../events/defs.schema.json#/$defs/community_ref'
+    Error:
+      type: object
+      required: [errcode, error]
+      properties:
+        errcode:
+          type: string
+          description: USIR_ code from contracts/errors/ or a standard Matrix code.
+        error:
+          type: string
+          description: Debug message for developers. Never shown to users.
+        retry_after_ms:
+          type: integer
+          minimum: 0
+        org.usir.errcode:
+          type: string
+          description: Set when a Synapse callback rejected the request and errcode is a standard code.
+      additionalProperties: true
+      description: Matrix error structure. Parameters registered with the error code are extra top-level fields.
+    Ok:
+      type: object
+      required: [v]
+      properties:
+        v: {$ref: '#/components/schemas/V'}
+    LoginResult:
+      type: object
+      description: >
+        Uniform result of every login endpoint. The app then calls the standard Matrix
+        login API with {"type": "m.login.token", "token": login_token}. The module's
+        login check accepts only tokens it issued, each once.
+      required: [v, login_token, user_id, new_account, takeover_required, expires_in_ms]
+      properties:
+        v: {$ref: '#/components/schemas/V'}
+        login_token: {type: string}
+        user_id: {$ref: '#/components/schemas/UserId'}
+        new_account: {type: boolean}
+        takeover_required:
+          type: boolean
+          description: The account already has a device; the new login is marked as a takeover in progress.
+        expires_in_ms: {type: integer, minimum: 1}
+    ChallengeAnswer:
+      type: object
+      description: Answer to a proof-of-work challenge from POST /_usir/client/v1/auth/challenge.
+      required: [challenge_id, solution]
+      properties:
+        challenge_id: {type: string}
+        solution: {$ref: '#/components/schemas/B64url'}
+    CommunityCard:
+      type: object
+      description: The community card used both as listing data and in directory search results (C6).
+      required: [server_name, space_id, name, category, tags, lang, join_mode, member_count, updated_ts]
+      properties:
+        server_name: {$ref: '#/components/schemas/ServerName'}
+        space_id: {$ref: '#/components/schemas/RoomId'}
+        name: {type: string, maxLength: 64}
+        description: {type: string, maxLength: 1000}
+        avatar: {$ref: '#/components/schemas/MxcUri'}
+        category: {type: string, maxLength: 64}
+        tags:
+          type: array
+          minItems: 1
+          maxItems: 5
+          items: {type: string, maxLength: 32}
+        lang: {$ref: '#/components/schemas/Lang'}
+        join_mode:
+          description: Invite-only communities cannot be listed.
+          enum: [open, approval]
+        member_count: {type: integer, minimum: 0}
+        updated_ts: {$ref: '#/components/schemas/TsMs'}
+    Cursor:
+      type: string
+      description: Opaque pagination cursor.
+  parameters:
+    Cursor:
+      name: cursor
+      in: query
+      required: false
+      schema: {$ref: '#/components/schemas/Cursor'}
+  responses:
+    BadRequest:
+      description: Malformed request (M_BAD_JSON, M_NOT_JSON, M_MISSING_PARAM, M_INVALID_PARAM) or a USIR_ code.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    Unauthorized:
+      description: Missing or invalid credentials (M_MISSING_TOKEN, M_UNKNOWN_TOKEN) or a USIR_ code.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    Forbidden:
+      description: Not allowed (M_FORBIDDEN) or a USIR_ code.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    NotFound:
+      description: Not found (M_NOT_FOUND) or a USIR_ code.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    Conflict:
+      description: Conflicts with the current state; see the USIR_ code.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    TooLarge:
+      description: Too large (M_TOO_LARGE) or a USIR_ code.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    TooManyRequests:
+      description: Rate limited (M_LIMIT_EXCEEDED with retry_after_ms) or a USIR_ limit code.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    Unavailable:
+      description: A dependency is unavailable; retry later.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}

@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Error codes of the shared module parts (usir_synapse.common). Format: README.md.
+version: 1
+domain: common
+owner: wp1
+prefix: USIR_
+errors:
+  - code: USIR_ADMIN_SESSION_REQUIRED
+    http: 401
+    doc: /_usir/admin/v1 的请求没有带治理后台的会话
+  - code: USIR_ADMIN_SESSION_INVALID
+    http: 401
+    doc: 后台会话已过期、已退出或不存在
+  - code: USIR_USAGE_LIMIT_EXCEEDED
+    http: 403
+    doc: 用量检查不放行，例如账号的额度或分级不允许这个动作
+    params: [action]
+  - code: USIR_ROOM_NOT_ALLOWED
+    http: 403
+    doc: 房间既不是私聊也不是社群的频道，本服务器的用户不能加入
+    via: callback
+  - code: USIR_SERVICE_UNAVAILABLE
+    http: 503
+    doc: 模块依赖的服务暂时不可用
+    params: [retry_after_ms]
+    retry: true

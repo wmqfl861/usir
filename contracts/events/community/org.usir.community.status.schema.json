@@ -1,0 +1,132 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.usir.invalid/events/community/org.usir.community.status.schema.json",
+  "title": "org.usir.community.status",
+  "description": "Reconciler result, written only by the service account. Apps show from it which settings took effect, which did not and why, and which channel invitations are still pending in encrypted communities.",
+  "x-usir": {
+    "owner": "wp2",
+    "kind": "state",
+    "room": "space",
+    "state_key": "",
+    "writer": "service",
+    "encrypted": false,
+    "status": "draft"
+  },
+  "type": "object",
+  "required": [
+    "v",
+    "processed_event_id",
+    "channels",
+    "rejected"
+  ],
+  "properties": {
+    "v": {
+      "$ref": "../defs.schema.json#/$defs/v"
+    },
+    "processed_event_id": {
+      "$ref": "../defs.schema.json#/$defs/event_id",
+      "description": "The last space event the reconciler has processed."
+    },
+    "channels": {
+      "type": "object",
+      "description": "Channel key to channel room ID.",
+      "propertyNames": {
+        "$ref": "../defs.schema.json#/$defs/channel_key"
+      },
+      "additionalProperties": {
+        "$ref": "../defs.schema.json#/$defs/room_id"
+      }
+    },
+    "rejected": {
+      "type": "array",
+      "description": "Desired-state events that did not take effect.",
+      "items": {
+        "type": "object",
+        "required": [
+          "event_id",
+          "type",
+          "reason"
+        ],
+        "properties": {
+          "event_id": {
+            "$ref": "../defs.schema.json#/$defs/event_id"
+          },
+          "type": {
+            "type": "string"
+          },
+          "reason": {
+            "enum": [
+              "invalid_format",
+              "insufficient_power",
+              "invalid_mute_target",
+              "limit_exceeded",
+              "unsupported_change"
+            ],
+            "description": "unsupported_change covers for example switching an encrypted community back to open."
+          }
+        }
+      }
+    },
+    "pending_invites": {
+      "type": "array",
+      "description": "Encrypted communities only: new members whose channel invitations are not all sent yet, and since when each channel has been waiting.",
+      "items": {
+        "type": "object",
+        "required": [
+          "user_id",
+          "waiting"
+        ],
+        "properties": {
+          "user_id": {
+            "$ref": "../defs.schema.json#/$defs/user_id"
+          },
+          "waiting": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "channel_key",
+                "since_ts"
+              ],
+              "properties": {
+                "channel_key": {
+                  "$ref": "../defs.schema.json#/$defs/channel_key"
+                },
+                "since_ts": {
+                  "$ref": "../defs.schema.json#/$defs/ts_ms"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "examples": [
+    {
+      "v": 1,
+      "processed_event_id": "$Ab3dEf6hIj9lMn2pQr5tUv8xYz1BcD4fGh7jKl0nOp3",
+      "channels": {
+        "general": "!pR7tY1uI3oP5aS7dF9gH1jK3lZ5xC7vB9nM1qW3eR5t"
+      },
+      "rejected": [
+        {
+          "event_id": "$Ab3dEf6hIj9lMn2pQr5tUv8xYz1BcD4fGh7jKl0nOp3",
+          "type": "org.usir.community.mute",
+          "reason": "invalid_mute_target"
+        }
+      ],
+      "pending_invites": [
+        {
+          "user_id": "@u2abcdefghijklmno:hs2.usir.test",
+          "waiting": [
+            {
+              "channel_key": "general",
+              "since_ts": 1797465600000
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

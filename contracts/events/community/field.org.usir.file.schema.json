@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.usir.invalid/events/community/field.org.usir.file.schema.json",
+  "title": "field.org.usir.file",
+  "description": "Extra field org.usir.file on a file message in a group-files channel: the media claim it belongs to and its category.",
+  "x-usir": {
+    "owner": "wp2",
+    "kind": "field",
+    "on": "m.room.message with msgtype m.file, m.image, m.video or m.audio in a files channel",
+    "field": "org.usir.file",
+    "status": "draft"
+  },
+  "type": "object",
+  "required": [
+    "v",
+    "claim_id",
+    "category"
+  ],
+  "properties": {
+    "v": {
+      "$ref": "../defs.schema.json#/$defs/v"
+    },
+    "claim_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "description": "ID returned by POST /_usir/client/v1/media/declare."
+    },
+    "category": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]{0,31}$",
+      "description": "File category. The list is defined by WP2."
+    }
+  },
+  "examples": [
+    {
+      "v": 1,
+      "claim_id": "mc_01JAPX4K2M9",
+      "category": "document"
+    }
+  ]
+}

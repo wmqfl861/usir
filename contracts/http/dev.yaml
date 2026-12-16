@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# C3: development login, only on development servers (*.usir.test). Owner: WP1.
+openapi: 3.1.0
+info:
+  title: U社 development login
+  version: 0.1.0
+  x-usir-owner: wp1
+  x-usir-status: draft
+  description: >
+    Issues a login token directly, so client work packages can log in before WP1's
+    login methods exist. The usir_synapse_dev package refuses to load on servers whose
+    name is not a development name, is not in the release image, and the deployment
+    self-check confirms this path returns 404.
+servers:
+  - url: http://127.0.0.1:8008
+paths:
+  /_usir/client/v1/auth/dev/login:
+    post:
+      operationId: devLogin
+      summary: Create or reuse an account and issue a login token
+      security: []
+      requestBody:
+        required: false
+        description: An empty body creates a new account with a random regular localpart.
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                v: {$ref: 'common.yaml#/components/schemas/V'}
+                localpart:
+                  type: string
+                  pattern: '^[a-z0-9._=/+-]{1,64}$'
+                  description: Reuse or create this account.
+                displayname: {type: string, maxLength: 256}
+      responses:
+        '200':
+          description: Login token; takeover_required is always false.
+          content:
+            application/json:
+              schema: {$ref: 'common.yaml#/components/schemas/LoginResult'}
+        '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
+      x-usir-errors: [USIR_DEV_BAD_REQUEST, USIR_DEV_INVALID_LOCALPART]

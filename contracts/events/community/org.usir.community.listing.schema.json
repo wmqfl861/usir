@@ -1,0 +1,77 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.usir.invalid/events/community/org.usir.community.listing.schema.json",
+  "title": "org.usir.community.listing",
+  "description": "Directory listing data. The community's server tells the directory that it changed; the directory pulls it (C6).",
+  "x-usir": {
+    "owner": "wp2",
+    "kind": "state",
+    "room": "space",
+    "state_key": "",
+    "writer": "owner",
+    "encrypted": false,
+    "status": "draft"
+  },
+  "type": "object",
+  "required": [
+    "v",
+    "listed"
+  ],
+  "properties": {
+    "v": {
+      "$ref": "../defs.schema.json#/$defs/v"
+    },
+    "listed": {
+      "type": "boolean"
+    },
+    "category": {
+      "type": "string",
+      "maxLength": 64,
+      "description": "Key of an interest category from GET /v1/categories of the directory."
+    },
+    "tags": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 5,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 32
+      }
+    },
+    "lang": {
+      "$ref": "../defs.schema.json#/$defs/lang"
+    }
+  },
+  "if": {
+    "properties": {
+      "listed": {
+        "const": true
+      }
+    }
+  },
+  "then": {
+    "required": [
+      "category",
+      "tags",
+      "lang"
+    ]
+  },
+  "examples": [
+    {
+      "v": 1,
+      "listed": true,
+      "category": "games",
+      "tags": [
+        "桌游",
+        "周末"
+      ],
+      "lang": "zh-Hans"
+    },
+    {
+      "v": 1,
+      "listed": false
+    }
+  ]
+}

@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.usir.invalid/events/dm/org.usir.dm.request.schema.json",
+  "title": "org.usir.dm.request",
+  "description": "DM request, an encrypted to-device message sent with every request, with or without a note. The receiver only shows requests that match a room invite and registers the sender as the counterpart of that DM. Resent when the other side changes devices before accepting.",
+  "x-usir": {
+    "owner": "wp5",
+    "kind": "to-device",
+    "encrypted": true,
+    "status": "draft"
+  },
+  "type": "object",
+  "required": [
+    "v",
+    "room_id"
+  ],
+  "properties": {
+    "v": {
+      "$ref": "../defs.schema.json#/$defs/v"
+    },
+    "room_id": {
+      "$ref": "../defs.schema.json#/$defs/room_id"
+    },
+    "note": {
+      "type": "string",
+      "maxLength": 500,
+      "description": "Optional request note. A user with never-use-server on must confirm before a request with a note is sent."
+    },
+    "source": {
+      "$ref": "../defs.schema.json#/$defs/community_ref",
+      "description": "The community through which the sender found the receiver."
+    }
+  },
+  "examples": [
+    {
+      "v": 1,
+      "room_id": "!pR7tY1uI3oP5aS7dF9gH1jK3lZ5xC7vB9nM1qW3eR5t",
+      "note": "群里认识的，想私聊几句",
+      "source": {
+        "server_name": "hs1.usir.test",
+        "space_id": "!Hq3G0XlWb2N8pT1vYcR5kE7aJ9sD4fZ6mL0nB2xC8wQ"
+      }
+    },
+    {
+      "v": 1,
+      "room_id": "!pR7tY1uI3oP5aS7dF9gH1jK3lZ5xC7vB9nM1qW3eR5t"
+    }
+  ]
+}

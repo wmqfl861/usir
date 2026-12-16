@@ -58,3 +58,121 @@ def test_check_detects_stale_files(tmp_path: Path) -> None:
     assert gen_constants.main(["--root", str(tmp_path), "--check"]) == 1
     assert gen_constants.main(["--root", str(tmp_path)]) == 0
     assert gen_constants.main(["--root", str(tmp_path), "--check"]) == 0
+
+
+# ---------------------------------------------------------------------------
+# Error codes (contracts/errors/)
+
+ERRORS_OK = """\
+version: 1
+domain: sample
+owner: wp1
+prefix: USIR_SAMPLE_
+errors:
+  - code: USIR_SAMPLE_FIRST
+    http: 400
+    doc: first
+  - code: USIR_SAMPLE_SECOND
+    http: 429
+    doc: second
+    params: [retry_after_ms]
+    retry: true
+    via: callback
+"""
+
+SHARED_TAKES_SAMPLE_CODE = """\
+version: 1
+domain: shared
+owner: wp1
+prefix: USIR_
+errors:
+  - code: USIR_SAMPLE_THIRD
+    http: 400
+    doc: third
+"""
+
+SECOND_FILE_SAME_PREFIX = """\
+version: 1
+domain: copy
+owner: wp1
+prefix: USIR_SAMPLE_
+errors:
+  - code: USIR_SAMPLE_THIRD
+    http: 400
+    doc: third
+"""
+
+
+def _errors_dir(tmp_path: Path, files: dict[str, str]) -> Path:
+    directory = tmp_path / "errors"
+    directory.mkdir()
+    for name, body in files.items():
+        (directory / name).write_text(body)
+    return directory
+
+
+def test_error_codes_load(tmp_path: Path) -> None:
+    errors = gen_constants.load_errors(_errors_dir(tmp_path, {"sample.yaml": ERRORS_OK}))
+    assert [e.code for e in errors] == ["USIR_SAMPLE_FIRST", "USIR_SAMPLE_SECOND"]
+    first, second = errors
+    assert (first.http, first.params, first.retry, first.via_callback) == (400, (), False, False)
+    assert (second.http, second.params, second.retry, second.via_callback) == (
+        429,
+        ("retry_after_ms",),
+        True,
+        True,
+    )
+    assert (second.domain, second.owner) == ("sample", "wp1")
+
+
+@pytest.mark.parametrize(
+    "files",
+    [
+        {},
+        {"other.yaml": ERRORS_OK},
+        {"sample.yaml": ERRORS_OK.replace("version: 1", "version: 2")},
+        {"sample.yaml": ERRORS_OK.replace("owner: wp1", "owner: wp11")},
+        {"sample.yaml": ERRORS_OK.replace("prefix: USIR_SAMPLE_", "prefix: SAMPLE_")},
+        {"sample.yaml": ERRORS_OK.replace("USIR_SAMPLE_FIRST", "USIR_OTHER_FIRST")},
+        {"sample.yaml": ERRORS_OK.replace("USIR_SAMPLE_FIRST", "USIR_SAMPLE_first")},
+        {"sample.yaml": ERRORS_OK.replace("USIR_SAMPLE_SECOND", "USIR_SAMPLE_FIRST")},
+        {"sample.yaml": ERRORS_OK.replace("http: 400", "http: 200")},
+        {"sample.yaml": ERRORS_OK.replace("http: 400", "http: true")},
+        {"sample.yaml": ERRORS_OK.replace("doc: first", "doc: ''")},
+        {"sample.yaml": ERRORS_OK.replace("[retry_after_ms]", "[RetryAfter]")},
+        {"sample.yaml": ERRORS_OK.replace("retry: true", "retry: later")},
+        {"sample.yaml": ERRORS_OK.replace("via: callback", "via: header")},
+        {"sample.yaml": ERRORS_OK.replace("    doc: first\n", "    doc: first\n    extra: 1\n")},
+        {"sample.yaml": ERRORS_OK.replace("errors:\n", "extra: 1\nerrors:\n")},
+        {"sample.yaml": ERRORS_OK, "copy.yaml": SECOND_FILE_SAME_PREFIX},
+        {"sample.yaml": ERRORS_OK, "shared.yaml": SHARED_TAKES_SAMPLE_CODE},
+    ],
+)
+def test_malformed_error_files_are_rejected(tmp_path: Path, files: dict[str, str]) -> None:
+    with pytest.raises(ConstantsError):
+        gen_constants.load_errors(_errors_dir(tmp_path, files))
+
+
+def test_every_language_gets_every_error_code() -> None:
+    errors = gen_constants.load_errors(ROOT / gen_constants.ERRORS_DIR)
+    outputs = generate(ROOT)
+    rust, python, dart, ts = (outputs[p] for p in gen_constants.ERROR_TARGETS)
+    for e in errors:
+        assert f'pub const {e.code}: &str = "{e.code}";' in rust
+        assert f'{e.code}: Final = "{e.code}"' in python
+        assert f"'{e.code}'" in dart
+        assert f'export const {e.code} = "{e.code}";' in ts
+    assert rust.count("    ErrorCodeInfo {") == len(errors)
+    assert python.count(": ErrorCodeInfo(") == len(errors)
+    # The development login codes the dev module returns are registered.
+    assert {"USIR_DEV_BAD_REQUEST", "USIR_DEV_INVALID_LOCALPART"} <= {e.code for e in errors}
+
+
+def test_generated_python_error_table_is_importable() -> None:
+    path = next(p for p in gen_constants.ERROR_TARGETS if p.suffix == ".py")
+    namespace: dict[str, object] = {}
+    exec(compile(generate(ROOT)[path], str(path), "exec"), namespace)  # noqa: S102
+    table = namespace["ERROR_CODES"]
+    assert table["USIR_ROOM_NOT_ALLOWED"].via_callback is True
+    assert table["USIR_SERVICE_UNAVAILABLE"].retry is True
+    assert table["USIR_SERVICE_UNAVAILABLE"].params == ("retry_after_ms",)

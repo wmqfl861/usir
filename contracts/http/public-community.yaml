@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# C3: /_usir/public/v1 endpoints owned by WP2.
+openapi: 3.1.0
+info:
+  title: U社 public API - community join info
+  version: 0.1.0
+  x-usir-owner: wp2
+  x-usir-status: draft
+  description: >
+    Called by other servers on behalf of their users, after finding this server with the
+    Matrix server discovery rules, over TLS. Not authenticated: returns only data that is
+    public anyway, and is rate limited per client address.
+servers:
+  - url: /
+paths:
+  /_usir/public/v1/join_info/{space_id}:
+    get:
+      operationId: getJoinInfo
+      summary: Preview data of a community
+      description: >
+        Name, avatar, member count, join mode and join question. Invite-only communities
+        also return their data, without a join question. Space IDs cannot be guessed, so
+        only someone with the link gets it.
+      security: []
+      parameters:
+        - {name: space_id, in: path, required: true, schema: {$ref: 'common.yaml#/components/schemas/RoomId'}}
+      responses:
+        '200':
+          description: Preview data.
+          content:
+            application/json:
+              schema: {$ref: 'client-community.yaml#/components/schemas/Preview'}
+        '404': {$ref: 'common.yaml#/components/responses/NotFound'}
+        '429': {$ref: 'common.yaml#/components/responses/TooManyRequests'}
+      x-usir-errors: [USIR_COMMUNITY_NOT_FOUND, USIR_COMMUNITY_DISSOLVED]

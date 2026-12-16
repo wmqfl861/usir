@@ -1,0 +1,77 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.usir.invalid/events/report/org.usir.report.schema.json",
+  "title": "org.usir.report",
+  "description": "Report sent to the community's admins. The reporter's app keeps it and resends it periodically until it receives an ack.",
+  "x-usir": {
+    "owner": "wp6",
+    "kind": "to-device",
+    "encrypted": true,
+    "status": "draft"
+  },
+  "type": "object",
+  "required": [
+    "v",
+    "report_id",
+    "community",
+    "target",
+    "reason",
+    "sent_ts"
+  ],
+  "properties": {
+    "v": {
+      "$ref": "../defs.schema.json#/$defs/v"
+    },
+    "report_id": {
+      "$ref": "../defs.schema.json#/$defs/uuid_v7"
+    },
+    "community": {
+      "$ref": "../defs.schema.json#/$defs/community_ref"
+    },
+    "channel_key": {
+      "$ref": "../defs.schema.json#/$defs/channel_key"
+    },
+    "target": {
+      "type": "object",
+      "minProperties": 1,
+      "properties": {
+        "event_id": {
+          "$ref": "../defs.schema.json#/$defs/event_id"
+        },
+        "user_id": {
+          "$ref": "../defs.schema.json#/$defs/user_id"
+        }
+      },
+      "description": "The reported message, member, or both."
+    },
+    "reason": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]{0,31}$",
+      "description": "Reason code; the list is shared with POST /_usir/client/v1/reports."
+    },
+    "comment": {
+      "type": "string",
+      "maxLength": 1000
+    },
+    "sent_ts": {
+      "$ref": "../defs.schema.json#/$defs/ts_ms"
+    }
+  },
+  "examples": [
+    {
+      "v": 1,
+      "report_id": "019b2a4e-8d2e-7b4c-a03f-6e5d4c3b2a1f",
+      "community": {
+        "server_name": "hs1.usir.test",
+        "space_id": "!Hq3G0XlWb2N8pT1vYcR5kE7aJ9sD4fZ6mL0nB2xC8wQ"
+      },
+      "channel_key": "general",
+      "target": {
+        "event_id": "$Ab3dEf6hIj9lMn2pQr5tUv8xYz1BcD4fGh7jKl0nOp3",
+        "user_id": "@u2abcdefghijklmno:hs2.usir.test"
+      },
+      "reason": "spam",
+      "sent_ts": 1797465600000
+    }
+  ]
+}

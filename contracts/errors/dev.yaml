@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Error codes of the development login (usir_synapse_dev). Format: README.md.
+# Only development servers (*.usir.test) load the module that returns them.
+version: 1
+domain: dev
+owner: wp1
+prefix: USIR_DEV_
+errors:
+  - code: USIR_DEV_BAD_REQUEST
+    http: 400
+    doc: 请求体不对：v 不是正整数，或者 displayname 太长
+  - code: USIR_DEV_INVALID_LOCALPART
+    http: 400
+    doc: localpart 不符合 Matrix 的写法或超过 64 个字符
