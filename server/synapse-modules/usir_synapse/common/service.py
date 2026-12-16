@@ -34,7 +34,7 @@ import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any, Protocol
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 from synapse.module_api import ModuleApi
 
@@ -223,6 +223,13 @@ def _seg(value: str) -> str:
     return quote(value, safe="")
 
 
+#: The room context API's filter for ``event``: no state but the sender's membership,
+#: and that is filtered out too (no event has this type).
+_NO_CONTEXT = json.dumps(
+    {"lazy_load_members": True, "types": ["org.usir.none"]}, separators=(",", ":")
+)
+
+
 class SynapseAdminClient:
     def __init__(self, service: ServiceAccount, base_url: str, sender: HttpSender) -> None:
         self._service = service
@@ -296,6 +303,32 @@ class SynapseAdminClient:
             created_ts=int(info.get("created_ts") or 0),
             quarantined=bool(info.get("quarantined_by")),
         )
+
+    async def event(self, room_id: str, event_id: str) -> dict[str, Any] | None:
+        """The event as this server holds it, in the client format, or None when this
+        server has no such event in ``room_id``.
+
+        Through the room context API (``GET /v1/rooms/<room>/context/<event>``) with no
+        events around it and almost no state: the answer is what a member sees, so a
+        redacted event comes with its content pruned and ``unsigned.redacted_because``.
+        Synapse answers 404 ``M_NOT_FOUND`` for an event it does not know (and for an
+        out-of-band membership of the service account), and 404 ``M_UNKNOWN`` (its "no
+        row found") for an event of another room. An out-of-band membership of another
+        account, such as an invite from another server, has no state on this server and
+        Synapse answers 500: that stays an ``AdminApiError``.
+        """
+        query = urlencode({"limit": 0, "filter": _NO_CONTEXT})
+        path = f"/v1/rooms/{_seg(room_id)}/context/{_seg(event_id)}?{query}"
+        try:
+            result = await self._call("GET", path)
+        except AdminApiError as e:
+            if e.code == 404 and e.errcode in ("M_NOT_FOUND", "M_UNKNOWN"):
+                return None
+            raise
+        event = result.get("event") if isinstance(result, dict) else None
+        if not isinstance(event, dict) or event.get("room_id") != room_id:
+            return None
+        return event
 
     async def list_devices(self, user_id: str) -> list[str]:
         result = await self._call("GET", f"/v2/users/{_seg(user_id)}/devices")

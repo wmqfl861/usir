@@ -466,6 +466,48 @@ def test_the_callbacks_that_cannot_return_a_usir_code(server: Server) -> None:
     assert status == 200 and body["content_uri"].startswith("mxc://hs1.usir.test/")
 
 
+def test_an_event_through_the_admin_api(server: Server) -> None:
+    alice = dev_login(server, "event-reader")
+
+    def create_room() -> str:
+        status, _, body = server.request("POST", "/_matrix/client/v3/createRoom", {}, token=alice)
+        assert status == 200, body
+        return str(body["room_id"])
+
+    def send(room_id: str, text: str) -> str:
+        path = f"/_matrix/client/v3/rooms/{urllib.parse.quote(room_id)}/send/m.room.message/{text}"
+        status, _, body = server.request(
+            "PUT", path, {"msgtype": "m.text", "body": text}, token=alice
+        )
+        assert status == 200, body
+        return str(body["event_id"])
+
+    room, other_room = create_room(), create_room()
+    kept, redacted = send(room, "kept"), send(room, "taken-back")
+    rooms = f"/_matrix/client/v3/rooms/{urllib.parse.quote(room)}"
+    path = f"{rooms}/redact/{urllib.parse.quote(redacted)}/r1"
+    status, _, body = server.request("PUT", path, {"reason": "oops"}, token=alice)
+    assert status == 200, body
+    cookie = admin_cookie(server, "probe-event")
+
+    def event(room_id: str, event_id: str) -> Any:
+        body = {"room_id": room_id, "event_id": event_id}
+        status, _, answer = server.request(
+            "POST", "/_usir/admin/v1/probe/event", body, headers=cookie
+        )
+        assert status == 200, answer
+        return answer["event"]
+
+    found = event(room, kept)
+    assert (found["event_id"], found["room_id"]) == (kept, room)
+    assert (found["sender"], found["content"]["body"]) == ("@event-reader:hs1.usir.test", "kept")
+    gone = event(room, redacted)
+    assert gone["content"] == {}  # pruned, as members see it
+    assert gone["unsigned"]["redacted_because"]["content"]["reason"] == "oops"
+    assert event(other_room, kept) is None  # Synapse's 404 M_UNKNOWN: not in that room
+    assert event(room, "$unknown-event") is None  # Synapse's 404 M_NOT_FOUND
+
+
 def test_media_through_the_admin_api(server: Server) -> None:
     content = b"probe: accepted upload"
     token = dev_login(server, "media-owner")
