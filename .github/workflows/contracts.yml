@@ -64,9 +64,20 @@ jobs:
         run: >-
           npx --yes -p typescript@7.0.2 tsc --noEmit --strict --target es2022
           web/shared/constants.ts web/shared/error_codes.ts
-      - uses: dart-lang/setup-dart@v1
-        with:
-          sdk: 3.14.4
+      # The Dart SDK that Flutter 3.50.3 (the app's pinned Flutter) ships, straight
+      # from the Dart release archive and checked against a pinned SHA-256, so no
+      # third-party Action is involved.
+      - name: Dart SDK 3.14.3
+        env:
+          DART_VERSION: 3.14.3
+          DART_SHA256: 648ebde962aab334099dcb5f9bbbce7c58e7b89a343ae8b28290c9723bfabe02
+        run: |
+          base="https://storage.googleapis.com/dart-archive/channels/stable/release"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/dart.zip" \
+            "$base/$DART_VERSION/sdk/dartsdk-linux-x64-release.zip"
+          echo "$DART_SHA256  $RUNNER_TEMP/dart.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/dart.zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/dart-sdk/bin" >> "$GITHUB_PATH"
       - name: generated Dart analyzes
         run: >-
           dart analyze --fatal-infos
