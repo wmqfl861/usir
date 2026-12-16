@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Error codes of reports and governance (usir_synapse.governance). Format: README.md.
+# The via: callback codes come from Synapse callbacks (joins, invites, room creation)
+# with HTTP 403; the /_usir endpoints return them with the same status.
 version: 1
 domain: governance
 owner: wp10
@@ -13,10 +15,28 @@ errors:
     doc: 取件口令不对、已用过或已过期
   - code: USIR_GOVERNANCE_TARGET_INVALID
     http: 400
-    doc: 举报的对象不存在，或者不能举报
+    doc: 举报的对象不存在或不能举报：社群不存在，或者房间不是举报人与对方两个人的私聊
+  - code: USIR_GOVERNANCE_EVIDENCE_INVALID
+    http: 400
+    doc: 证据的格式不对：会话密钥不是约定的导出格式，引用的房间不属于举报的对象，或者引用了举报人自己发的消息
+  - code: USIR_GOVERNANCE_NOT_SUSPENDED
+    http: 409
+    doc: 账号没有处于暂停状态，不能恢复，也不能停用
   - code: USIR_GOVERNANCE_APPEAL_PERIOD
     http: 409
     doc: 账号还在申诉期内，不能停用，只能保持暂停
+    params: [appeal_until_ts]
+  - code: USIR_GOVERNANCE_NOT_LOCAL
+    http: 409
+    doc: 对象不在本服务器上：只能处理本服务器的账号、建在本服务器上的社群和本服务器的文件，别处的要屏蔽或举报给对方
+  - code: USIR_GOVERNANCE_IS_LOCAL
+    http: 409
+    doc: 社群建在本服务器上，不能屏蔽，要用关闭社群
   - code: USIR_GOVERNANCE_SERVER_BLOCKED
     http: 403
-    doc: 对方的服务器已被本服务器屏蔽，或者不互通
+    doc: 对方的服务器已被本服务器屏蔽，或者与本服务器不互通
+    via: callback
+  - code: USIR_GOVERNANCE_COMMUNITY_BLOCKED
+    http: 403
+    doc: 这个社群已被本服务器屏蔽
+    via: callback

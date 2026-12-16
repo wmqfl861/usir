@@ -2,7 +2,8 @@
 
 //! Pulling listings from the community's server.
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 
 use reqwest::StatusCode;
 use serde_json::Value;
@@ -10,12 +11,26 @@ use url::Url;
 
 use crate::canonical;
 use crate::card::Card;
+use crate::clock::{Clock, DAY_MS};
 use crate::discovery::{Discovery, Endpoint};
 use crate::event;
 use crate::net::{BoxFuture, FetchError};
 
 /// Path prefix of the public API of U社 servers.
 const PUBLIC_V1: &str = crate::constants::HTTP_PUBLIC_V1;
+
+/// Feature of `GET /_usir/public/v1/version` that says the server serves
+/// `GET /_usir/public/v1/listing/{space_id}`.
+pub const FEATURE_LISTING: &str = "listing";
+
+/// How long an answer of `/version` is trusted (contracts/http/public-governance.yaml):
+/// one that shows the module for a day, any other answer for an hour. Network
+/// failures are not remembered; they follow the retries of the pull.
+const SERVES_TTL_MS: i64 = DAY_MS;
+const NOT_USIR_TTL_MS: i64 = DAY_MS / 24;
+
+/// Above this many remembered servers, expired answers are dropped.
+const MAX_REMEMBERED: usize = 10_000;
 
 /// Result of pulling one listing. Short-lived, one per pull, so the size of
 /// the card variant does not matter.
@@ -33,9 +48,26 @@ pub enum ListingOutcome {
     Unreachable(String),
 }
 
+/// What `GET /_usir/public/v1/version` says about a server.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ServerCheck {
+    /// It runs the U社 module and lists the feature `listing`.
+    ServesListings,
+    /// It answered, but not as a U社 server that serves listings: another
+    /// status than 200, a body that is not the version object, or no
+    /// `listing` among the features.
+    NotUsirServer,
+    /// No usable answer: unreachable, too slow, redirected or a 5xx.
+    Unreachable(String),
+}
+
 /// Where listings come from: [`ListingFetcher`] in production, a fake in
 /// tests of the worker's decisions.
 pub trait ListingSource: Send + Sync + 'static {
+    /// Asks the server whether it runs the U社 module and serves listings.
+    /// The worker asks before the first successful pull of a community.
+    fn check_server<'a>(&'a self, server_name: &'a str) -> BoxFuture<'a, ServerCheck>;
+
     fn fetch_listing<'a>(
         &'a self,
         server_name: &'a str,
@@ -45,6 +77,9 @@ pub trait ListingSource: Send + Sync + 'static {
 
 pub struct ListingFetcher {
     discovery: Arc<Discovery>,
+    clock: Arc<dyn Clock>,
+    /// Server name to (serves listings, remembered until).
+    checks: Mutex<HashMap<String, (bool, i64)>>,
 }
 
 fn endpoint_url(endpoint: &Endpoint, segments: &[&str]) -> Option<Url> {
@@ -74,8 +109,61 @@ fn describe(e: &FetchError) -> String {
 }
 
 impl ListingFetcher {
-    pub fn new(discovery: Arc<Discovery>) -> Self {
-        ListingFetcher { discovery }
+    pub fn new(discovery: Arc<Discovery>, clock: Arc<dyn Clock>) -> Self {
+        ListingFetcher {
+            discovery,
+            clock,
+            checks: Mutex::new(HashMap::new()),
+        }
+    }
+
+    fn remembered(&self, server_name: &str, now: i64) -> Option<ServerCheck> {
+        let checks = self.checks.lock().unwrap_or_else(|e| e.into_inner());
+        match checks.get(server_name) {
+            Some(&(serves, until)) if until > now => Some(if serves {
+                ServerCheck::ServesListings
+            } else {
+                ServerCheck::NotUsirServer
+            }),
+            _ => None,
+        }
+    }
+
+    fn remember(&self, server_name: &str, serves: bool, now: i64) {
+        let ttl = if serves {
+            SERVES_TTL_MS
+        } else {
+            NOT_USIR_TTL_MS
+        };
+        let mut checks = self.checks.lock().unwrap_or_else(|e| e.into_inner());
+        if checks.len() >= MAX_REMEMBERED {
+            checks.retain(|_, &mut (_, until)| until > now);
+            if checks.len() >= MAX_REMEMBERED {
+                checks.clear();
+            }
+        }
+        checks.insert(server_name.to_owned(), (serves, now + ttl));
+    }
+
+    /// Asks `GET /_usir/public/v1/version`, or answers from memory.
+    pub async fn check(&self, server_name: &str) -> ServerCheck {
+        if let Some(known) = self.remembered(server_name, self.clock.now_ms()) {
+            return known;
+        }
+        let fetched = match self.get(server_name, &["version"]).await {
+            Ok(f) => f,
+            Err(reason) => return ServerCheck::Unreachable(reason),
+        };
+        if fetched.status.is_server_error() {
+            return ServerCheck::Unreachable(format!("status_{}", fetched.status.as_u16()));
+        }
+        let serves = fetched.status == StatusCode::OK && serves_listings(&fetched.body);
+        self.remember(server_name, serves, self.clock.now_ms());
+        if serves {
+            ServerCheck::ServesListings
+        } else {
+            ServerCheck::NotUsirServer
+        }
     }
 
     async fn get(
@@ -115,6 +203,10 @@ impl ListingFetcher {
 }
 
 impl ListingSource for ListingFetcher {
+    fn check_server<'a>(&'a self, server_name: &'a str) -> BoxFuture<'a, ServerCheck> {
+        Box::pin(self.check(server_name))
+    }
+
     fn fetch_listing<'a>(
         &'a self,
         server_name: &'a str,
@@ -122,6 +214,15 @@ impl ListingSource for ListingFetcher {
     ) -> BoxFuture<'a, ListingOutcome> {
         Box::pin(self.pull(server_name, space_id))
     }
+}
+
+/// Whether a `/version` body lists the feature `listing`.
+pub fn serves_listings(body: &[u8]) -> bool {
+    serde_json::from_slice::<Value>(body).is_ok_and(|v| {
+        v.get("features")
+            .and_then(Value::as_array)
+            .is_some_and(|f| f.iter().any(|x| x.as_str() == Some(FEATURE_LISTING)))
+    })
 }
 
 /// Checks a listing response body: `{v, card, create_event}`.
@@ -145,5 +246,25 @@ pub fn check_listing(body: &Value, server_name: &str, space_id: &str) -> Listing
     match Card::from_listing(card, server_name, space_id) {
         Ok(card) => ListingOutcome::Listed(card),
         Err(e) => ListingOutcome::Invalid(e.reason()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn version_bodies() {
+        assert!(serves_listings(
+            br#"{"v":1,"module_version":"0.1.0","features":["reports","listing"]}"#
+        ));
+        assert!(!serves_listings(
+            br#"{"v":1,"module_version":"0.1.0","features":["reports"]}"#
+        ));
+        assert!(!serves_listings(br#"{"v":1,"features":"listing"}"#));
+        assert!(!serves_listings(
+            br#"{"errcode":"M_UNRECOGNIZED","error":"Unrecognized request"}"#
+        ));
+        assert!(!serves_listings(b"<html>not json</html>"));
     }
 }
