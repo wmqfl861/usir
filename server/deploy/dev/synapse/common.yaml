@@ -72,20 +72,27 @@ modules:
         auth.registrations_per_hour: 1000
         common.messages_per_minute: 0  # @limits=loose@
       auth:
-        # Email addresses and codes are kept only as hashes keyed with it. Each
-        # server has its own, made by env.sh up and copied here by the entrypoint
-        # in compose.yaml. Once accounts exist it cannot change (the module would
-        # answer 503 on /_usir); env.sh reset deletes it together with the data.
+        # Email addresses, phone numbers and codes are kept only as hashes keyed
+        # with it. Each server has its own, made by env.sh up and copied here by
+        # the entrypoint in compose.yaml. Once accounts exist it cannot change (the
+        # module would answer 503 on /_usir); env.sh reset deletes it together
+        # with the data.
         identity_key_path: /data/usir/identity_key
         # Signs the one-time login links of the back end: tools/dev/env.sh admin
         # hs1 link --name <you>. Each server has its own, made by env.sh up.
         admin_link_key_path: /data/usir/admin_link_key
-        # Codes go to Mailpit: inbox http://127.0.0.1:8025.
+        # Email codes go to Mailpit: inbox http://127.0.0.1:8025.
         email:
           smtp_host: mail
           smtp_port: 1025
           smtp_security: none
           from: "U社 开发环境 <codes@usir.test>"
+        # SMS codes go to the stand-in (fakes), which takes them the way a
+        # provider's webhook would, with no token: GET
+        # http://127.0.0.1:8090/_fake/sms?to=<number> lists what arrived.
+        sms:
+          provider: webhook
+          url: http://fakes:8090/sms/v1/send
       # Temporary credentials for this server's coturn (TURN REST): the secret is
       # coturn's (.local/turn_secret), copied here by the entrypoint. The addresses
       # are those of clients on the host: hs1-turn on 127.0.0.1:3478, hs2-turn on
@@ -100,3 +107,8 @@ modules:
       # to it. Needs the governance sub-package, which serves /_usir/public/v1/version.
       directory:
         url: http://directory:8090
+      # The back end's pages (web/admin), built by the admin-ui service of
+      # compose.yaml into a volume mounted here read-only and served at /admin/,
+      # where the login links of tools/dev/env.sh admin point.
+      governance:
+        admin_ui_dir: /usir/admin-ui

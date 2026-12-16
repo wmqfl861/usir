@@ -1,7 +1,15 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 #
 # Pipeline for the admin console and the website (web/). Called from ci.yml.
-# Empty shell for now: WP10 fills it in: lint, tests and build.
+#
+#   admin  the back end's pages (web/admin/, owned by WP10): the license check of
+#          every package in the lockfile (it reads package-lock.json only, so it
+#          runs before anything is installed), npm ci without install scripts,
+#          then tsc and Biome, the Vitest tests and the Vite build.
+#
+# Node is the version of web/admin/.nvmrc, which the image build of the dev
+# environment (web/admin/Dockerfile) insists on too. No cache: npm ci fetches
+# the packages of the lockfile, each checked against its sha512.
 
 name: web
 
@@ -12,9 +20,25 @@ permissions:
   contents: read
 
 jobs:
-  shell:
-    name: shell
+  admin:
+    name: admin
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: web/admin
     steps:
-      - run: echo "the web pipeline is an empty shell; see .github/workflows/web.yml"
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: web/admin/.nvmrc
+      - name: licenses
+        run: npm run licenses
+      - name: install
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: check (tsc, Biome)
+        run: npm run check
+      - name: test
+        run: npm test
+      - name: build
+        run: npm run build

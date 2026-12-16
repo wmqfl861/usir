@@ -91,6 +91,8 @@ class BlockedServers:
         self._db = db
         self._exact: frozenset[str] = frozenset()
         self._suffixes: tuple[str, ...] = ()
+        #: Counts changes, so that a load which began before one does not undo it.
+        self._changes = 0
 
     def replace(self, entries: Iterable[str]) -> None:
         valid = [e for e in entries if valid_entry(e)]
@@ -111,8 +113,10 @@ class BlockedServers:
     async def load(self) -> None:
         if self._db is None:
             return
+        changes = self._changes
         rows = await self.list()
-        self.replace(row.entry for row in rows)
+        if changes == self._changes:  # otherwise the change loads again
+            self.replace(row.entry for row in rows)
 
     async def list(self) -> list[BlockedServer]:
         """All entries, sorted by entry."""
@@ -127,6 +131,7 @@ class BlockedServers:
         result = await self._db.run_db_interaction(
             "usir_governance_blocked_put", _put_txn, entry, note, now_ms
         )
+        self._changes += 1
         await self.load()
         return result
 
@@ -136,6 +141,7 @@ class BlockedServers:
         deleted = await self._db.run_db_interaction(
             "usir_governance_blocked_delete", _delete_txn, entry
         )
+        self._changes += 1
         await self.load()
         return deleted
 

@@ -6,7 +6,8 @@
 - ``submitter``: tells the directory when a community's listing data changes, and once
   a day for every listed community (``POST /v1/submit``).
 - ``forwarder``: ``/_usir/client/v1/directory/categories`` and ``/search`` for the app,
-  forwarded without the account and the address.
+  forwarded without the account and the address; search results leave out what
+  ``ctx.policy`` refuses.
 - ``client`` and ``http``: the directory's /v1 API, with time and size limits.
 
 Configuration, the ``directory`` section of the module config::
@@ -128,7 +129,9 @@ class Directory:
                 tasks=ctx.tasks,
                 clock_ms=ctx.clock_ms,
             )
-        self.forwarder = Forwarder(self.client, ctx.limiter, ctx.tasks, ctx.clock_ms)
+        self.forwarder = Forwarder(
+            self.client, ctx.limiter, ctx.tasks, ctx.clock_ms, policy=ctx.policy
+        )
 
     @property
     def enabled(self) -> bool:

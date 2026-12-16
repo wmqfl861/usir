@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[package]
+name = "usir-cli"
+description = "Command-line client of the U社 core library, for scripts and end-to-end tests"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "usir"
+path = "src/main.rs"
+
+[dependencies]
+usir-types.workspace = true
+
+[lints]
+workspace = true

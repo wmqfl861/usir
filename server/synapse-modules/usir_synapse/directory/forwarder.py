@@ -8,9 +8,11 @@ learns neither who searches nor from where (contracts/http/client-governance.yam
 - ``categories``: a copy refreshed every hour, in the background once there is one;
   the last copy is served while the directory is unreachable, 503 only before the first.
 - ``search``: the fields of SearchQuery are checked here and forwarded, nothing else.
-  Each account may search ``SEARCH_LIMIT``. Communities of servers this server blocks,
-  and communities it blocks, are to be removed here once governance blocks them
-  (phase 2); until then every card the directory returns is passed on.
+  Each account may search ``SEARCH_LIMIT``. Cards of communities on servers this
+  server blocks or does not interoperate with, and of communities it blocks, are left
+  out, as ``ctx.policy`` answers (governance installs it): so a page can hold fewer
+  cards than the directory sent, even none, and the app keeps paging while there is a
+  ``next_cursor``.
 """
 
 from __future__ import annotations
@@ -24,6 +26,7 @@ from synapse.module_api.errors import Codes, SynapseError
 
 from usir_synapse.common.error_codes import USIR_DIRECTORY_UNAVAILABLE
 from usir_synapse.common.errors import UsirError
+from usir_synapse.common.policy import PolicyDecider
 from usir_synapse.common.ratelimit import AddressRateLimiter, Limit, RateLimitedError
 from usir_synapse.common.router import Call
 from usir_synapse.common.tasks import Tasks
@@ -112,8 +115,9 @@ def _categories_body(body: dict[str, Any]) -> dict[str, Any] | None:
     return {"v": 1, "version": version, "categories": categories}
 
 
-def _search_body(body: dict[str, Any]) -> dict[str, Any] | None:
-    """The SearchResult answer with the cards that name a community, or None."""
+def _search_body(body: dict[str, Any], policy: PolicyDecider) -> dict[str, Any] | None:
+    """The SearchResult answer with the cards that name a community this server deals
+    with, or None."""
     items = body.get("items")
     cursor = body.get("next_cursor")
     if not isinstance(items, list) or (cursor is not None and not isinstance(cursor, str)):
@@ -124,6 +128,8 @@ def _search_body(body: dict[str, Any]) -> dict[str, Any] | None:
         if isinstance(card, dict)
         and isinstance(card.get("server_name"), str)
         and isinstance(card.get("space_id"), str)
+        and policy.server_allowed(card["server_name"])
+        and not policy.community_blocked(card["space_id"])
     ]
     result: dict[str, Any] = {"v": 1, "items": cards}
     if cursor is not None:
@@ -140,11 +146,13 @@ class Forwarder:
         limiter: AddressRateLimiter,
         tasks: Tasks,
         clock_ms: Callable[[], int],
+        policy: PolicyDecider,
     ) -> None:
         self._client = client
         self._limiter = limiter
         self._tasks = tasks
         self._clock_ms = clock_ms
+        self._policy = policy
         self._categories: dict[str, Any] | None = None
         self._fetched_ms = 0
         self._failed_ms: int | None = None
@@ -210,7 +218,7 @@ class Forwarder:
 
     def _search_result(self, answer: Answer) -> dict[str, Any]:
         if answer.status == 200:
-            body = _search_body(answer.body)
+            body = _search_body(answer.body, self._policy)
             if body is not None:
                 return body
             logger.warning("the directory answered a search without SearchResult")

@@ -11,8 +11,11 @@ never keeps users' IP addresses. So far:
   run the U社 module, asked through their ``/version``.
 - ``guard``: the Synapse callbacks that keep the others out (their events soft-failed,
   invites and joins refused), see docs/adr/0004-server-blocking.md.
+- ``blocked_communities``: blocking communities created on other servers: this
+  server's users cannot join or be invited into their rooms, and directory search
+  through this server leaves them out (``ctx.policy``).
 - ``sweep``: after a block, this server's users leave the rooms created on blocked
-  servers and their private chats with users there.
+  servers, their private chats with users there, and the rooms of blocked communities.
 - ``megolm``: checking report evidence with the key the reporter hands over.
 - ``admin`` and ``actions``: the governance admin API of the block list and the
   governance log of who changed what.
@@ -20,11 +23,15 @@ never keeps users' IP addresses. So far:
   the admin API; a ban is a suspension and, after the appeal period, a deactivation.
 - ``communities``: closing a community created on this server through the admin API,
   carried out by WP2's reconciler (``hooks.close_community``).
+- ``media``: quarantining files, this server's and its copies of other servers', and
+  deleting this server's, through the admin API (``hooks.media_deleted`` tells WP2).
 - ``console``: the pages of the governance backend (web/admin) at ``/admin/``, from the
   directory of the option ``admin_ui_dir``.
 - ``usage``: the usage check installed into ``ctx.usage``: suspended accounts refused,
   private chat requests and "叫对方上线" counted, the low tier of new key-identity
   accounts.
+- ``GovernancePolicy``: installed into ``ctx.policy``, from memory: whether this server
+  deals with another server (``servers``) and whether a community is blocked.
 
 ``setup`` returns the ``Governance``. The one option is ``admin_ui_dir``.
 
@@ -45,9 +52,15 @@ from usir_synapse.governance.accounts import Accounts, AccountsAdmin, Sanctions
 from usir_synapse.governance.accounts import define_tunables as define_account_tunables
 from usir_synapse.governance.actions import ActionLog
 from usir_synapse.governance.admin import BlockedServersAdmin
+from usir_synapse.governance.blocked_communities import (
+    BlockedCommunities,
+    BlockedCommunitiesAdmin,
+    CommunityGuard,
+)
 from usir_synapse.governance.communities import CommunitiesAdmin
 from usir_synapse.governance.console import ConsoleResource, register_console
 from usir_synapse.governance.guard import ServerGuard
+from usir_synapse.governance.media import MediaAdmin
 from usir_synapse.governance.servers import (
     INTEROPERATE_WITH_ALL,
     VERSION_PATH,
@@ -68,6 +81,7 @@ if TYPE_CHECKING:
 
 OWNER = "wp10"
 BLOCKLIST_REFRESH_MS = 60_000
+BLOCKED_COMMUNITIES_TASK = "governance_blocked_communities"
 SWEEP_INTERVAL_MS = 24 * 60 * 60 * 1000
 PROBE_TIMEOUT_MS = 10_000
 PROBE_TASK = "governance_probe"
@@ -96,6 +110,20 @@ def federation_version_fetcher(api: Any) -> VersionFetcher:
             raise
 
     return fetch
+
+
+class GovernancePolicy:
+    """``ctx.policy`` (common/policy.py) as governance answers it: from memory only."""
+
+    def __init__(self, servers: ServerPolicy, communities: BlockedCommunities) -> None:
+        self._servers = servers
+        self._communities = communities
+
+    def server_allowed(self, server_name: str) -> bool:
+        return self._servers.allowed(server_name)
+
+    def community_blocked(self, space_id: str) -> bool:
+        return self._communities.is_blocked(space_id)
 
 
 class Governance:
@@ -134,6 +162,9 @@ class Governance:
             self._schedule_probe,
         )
         self.guard = ServerGuard(ctx.api, self.servers, ctx.tasks)
+        self.blocked_communities = BlockedCommunities(ctx.api, ctx.api, ctx.rooms)
+        self.community_guard = CommunityGuard(ctx.api, self.blocked_communities, ctx.tasks)
+        self.policy = GovernancePolicy(self.servers, self.blocked_communities)
         self.log = ActionLog(ctx.api, ctx.clock_ms)
         self.accounts = Accounts(
             ctx.api,
@@ -148,6 +179,7 @@ class Governance:
         )
         self.accounts_admin = AccountsAdmin(self.accounts)
         self.communities_admin = CommunitiesAdmin(ctx.api, ctx.rooms, ctx.hooks, self.log)
+        self.media_admin = MediaAdmin(ctx.admin, ctx.hooks, self.log, ctx.api.server_name)
         self.sweep = Sweep(
             ctx.admin,
             self._leave,
@@ -155,18 +187,30 @@ class Governance:
             self.servers.is_blocked,
             self.blocked.has_entries,
             ctx.service.user_id,
+            communities=self.blocked_communities,
         )
         self.blocked_admin = BlockedServersAdmin(
             ctx.api.server_name,
             self.blocked,
             self.log,
             ctx.clock_ms,
-            on_blocked=lambda _entry: self.ctx.tasks.later(SWEEP_TASK, 0, self._run_sweep),
+            on_blocked=self._start_sweep,
+        )
+        self.blocked_communities_admin = BlockedCommunitiesAdmin(
+            ctx.api,
+            ctx.rooms,
+            self.blocked_communities,
+            self.log,
+            ctx.clock_ms,
+            on_blocked=self._start_sweep,
         )
 
     def _schedule_probe(self, server_name: str) -> None:
         self._probe_queue.add(server_name)
         self.ctx.tasks.later(PROBE_TASK, 0, self._run_probes)
+
+    def _start_sweep(self, _entry: str) -> None:
+        self.ctx.tasks.later(SWEEP_TASK, 0, self._run_sweep)
 
     async def _leave(self, user_id: str, room_id: str) -> None:
         await self.ctx.api.update_room_membership(user_id, user_id, room_id, "leave")
@@ -183,17 +227,25 @@ class Governance:
             Group.PUBLIC, "GET", VERSION_ROUTE, self.version, access=Access.NONE, owner=OWNER
         )
         self.guard.register()
+        self.community_guard.register()
         self.blocked_admin.register(self.ctx.router)
+        self.blocked_communities_admin.register(self.ctx.router)
         self.accounts_admin.register(self.ctx.router)
         self.communities_admin.register(self.ctx.router)
+        self.media_admin.register(self.ctx.router)
         if self.admin_ui_dir is not None:
             self.console = register_console(self.ctx.api, self.admin_ui_dir)
         self.ctx.usage.install(self.usage, owner=OWNER)
+        self.ctx.policy.install(self.policy, owner=OWNER)
 
     async def start(self) -> None:
         await self.blocked.load()
+        await self.blocked_communities.load()
         if self.ctx.tasks.runs_periodic_tasks:
             self.ctx.tasks.every("governance_blocklist", BLOCKLIST_REFRESH_MS, self.blocked.load)
+            self.ctx.tasks.every(
+                BLOCKED_COMMUNITIES_TASK, BLOCKLIST_REFRESH_MS, self.blocked_communities.load
+            )
             self.ctx.tasks.every(SWEEP_TASK, SWEEP_INTERVAL_MS, self._run_sweep)
 
 

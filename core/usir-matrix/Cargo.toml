@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[package]
+name = "usir-matrix"
+description = "The Matrix client of the U社 core library, built on matrix-sdk"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+usir-types.workspace = true
+# The only crate that may depend on matrix-sdk, ruma and vodozemac
+# (tools/ci/core_deps.py).
+matrix-sdk.workspace = true
+matrix-sdk-base.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+
+[lints]
+workspace = true

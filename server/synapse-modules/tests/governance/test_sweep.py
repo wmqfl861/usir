@@ -66,7 +66,24 @@ class Rooms:
         self.left.append((user_id, room))
 
 
-def sweep(entries: list[str]) -> tuple[Sweep, Rooms, BlockedServers]:
+class Communities:
+    """Blocked communities as the sweep sees them: which rooms belong to one."""
+
+    def __init__(self, rooms: set[str] | None = None) -> None:
+        self.rooms = rooms or set()
+        self.asked: list[str] = []
+
+    def has_entries(self) -> bool:
+        return bool(self.rooms)
+
+    async def blocks_now(self, room_id: str) -> bool:
+        self.asked.append(room_id)
+        return room_id in self.rooms
+
+
+def sweep(
+    entries: list[str], communities: Communities | None = None
+) -> tuple[Sweep, Rooms, BlockedServers]:
     rooms, blocked = Rooms(), BlockedServers(None)
     blocked.replace(entries)
     s = Sweep(
@@ -76,6 +93,7 @@ def sweep(entries: list[str]) -> tuple[Sweep, Rooms, BlockedServers]:
         lambda server: server != HERE and blocked.blocks(server),
         blocked.has_entries,
         SERVICE,
+        communities=communities,
     )
     return s, rooms, blocked
 
@@ -187,10 +205,38 @@ def test_a_request_during_a_sweep_makes_it_go_round_again() -> None:
 
 
 def test_nothing_is_asked_without_entries() -> None:
-    s, rooms, _ = sweep([])
+    communities = Communities()
+    s, rooms, _ = sweep([], communities)
     rooms.add(room_id(1), SPAMMER, ALICE)
     resolve(s.run())
-    assert rooms.pages == []
+    assert rooms.pages == [] and communities.asked == []
+
+
+def test_local_members_leave_the_rooms_of_blocked_communities() -> None:
+    space, channel = room_id(1), room_id(2)
+    communities = Communities({space, channel})
+    s, rooms, _ = sweep([], communities)
+    rooms.add(space, "@usir-service:hs2.usir.test", ALICE, BOB, OTHER)
+    rooms.add(channel, "@usir-service:hs2.usir.test", ALICE, OTHER)
+    other = rooms.add(room_id(3), "@usir-service:hs2.usir.test", ALICE, OTHER)
+    ours = rooms.add(room_id(4), SERVICE, SERVICE, ALICE)
+    elsewhere = rooms.add(room_id(5), "@usir-service:hs2.usir.test", OTHER)
+    result = resolve(s.run())
+    assert rooms.members(space) == {OTHER} and rooms.members(channel) == {OTHER}
+    assert rooms.members(other) == {ALICE, OTHER} and rooms.members(ours) == {SERVICE, ALICE}
+    # Only rooms with members of this server are asked about, and no creator is needed.
+    assert elsewhere not in communities.asked
+    assert result is not None and (result.left, result.failed) == (3, 0)
+
+
+def test_both_lists_are_swept_together() -> None:
+    community_room = room_id(1)
+    s, rooms, _ = sweep(["spam.example"], Communities({community_room}))
+    rooms.add(community_room, "", ALICE)  # Synapse does not know the creator
+    of_spammer = rooms.add(room_id(2), SPAMMER, BOB)
+    result = resolve(s.run())
+    assert rooms.members(community_room) == set() and rooms.members(of_spammer) == set()
+    assert result is not None and result.left == 2
 
 
 # -- through the module: the admin API starts the sweep ----------------------------------

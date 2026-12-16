@@ -1,6 +1,6 @@
 # 本地开发环境
 
-两台互相联邦的 Synapse（`hs1.usir.test`、`hs2.usir.test`），各带 PostgreSQL、入口代理和 coturn，外加社群目录服务，以及邮件、短信、第三方登录和推送的替身。用根目录的 `tools/dev/env.sh` 操作，不要直接调用 `docker compose up`：`env.sh` 会先生成 TURN 的共享密钥和两台服务器上 U社 模块的密钥、从源码构建目录服务的镜像，启动后再把入口代理的 CA 证书取出来。
+两台互相联邦的 Synapse（`hs1.usir.test`、`hs2.usir.test`），各带 PostgreSQL、入口代理和 coturn，外加社群目录服务，以及邮件、短信、第三方登录和推送的替身。用根目录的 `tools/dev/env.sh` 操作，不要直接调用 `docker compose up`：`env.sh` 会先生成 TURN 的共享密钥和两台服务器上 U社 模块的密钥、从源码构建目录服务和后台网页的镜像，启动后再把入口代理的 CA 证书取出来。
 
 ```sh
 tools/dev/env.sh up      # 启动并等到全部健康
@@ -29,6 +29,7 @@ USIR_DEV_BUILD_CA=<代理的 CA 证书包> tools/dev/env.sh up   # 在重新终�
 | `fakes` | `http://127.0.0.1:8090` | 短信、第三方登录和推送的替身，外加解人机验证题的帮手，代码在 `fakes/fakes.py` |
 | `directory` | `http://127.0.0.1:8092` | 社群目录服务（C6，WP10），从 `server/directory/` 的源码构建，见下文 |
 | `directory-db` | 不发布 | 目录服务的 PostgreSQL 18，免密码连接 |
+| `admin-ui` | 不发布 | 后台的网页（WP10 的 `web/admin`），从源码构建，拷进卷 `admin-ui` 就退出，见“后台的网页” |
 | `ingress-echo` | `https://127.0.0.1:8445` | 只在 `env.sh smoke` 时启动：同一份入口代理配置，上游换成原样回显请求头的替身，用来检查代理转发给 Synapse 的内容 |
 
 容器之间的地址：Synapse 是 `hs1:8008`、`hs2:8008`，邮件是 `mail:1025`，替身是 `fakes:8090`，目录服务是 `directory:8090`。开发网络固定为 `10.231.0.0/24`，入口代理是 `10.231.0.10`（hs1）和 `10.231.0.20`（hs2），coturn 是 `10.231.0.11` 和 `10.231.0.21`，其他容器的地址在 `10.231.0.128/25` 里分配。
@@ -56,13 +57,15 @@ USIR_DEV_BUILD_CA=<代理的 CA 证书包> tools/dev/env.sh up   # 在重新终�
 
 证书来自 Caddy 自己的本地 CA，三个代理实例共用一个数据卷，所以只有一个 CA。Synapse 启动时把它的根证书复制到自己的数据卷里，联邦时只信任它。本机的客户端用 `server/deploy/dev/.local/ca.crt`（`env.sh ca`）核对证书：连 `127.0.0.1:8443`，服务器名（SNI）写 `hs1.usir.test`；不带服务器名的连接拿到的也是 `hs1.usir.test` 的证书。`tools/dev/smoke.py` 里的 `ingress_get` 是一个例子。
 
-## 邮箱登录
+## 邮箱和手机号登录
 
-`common.yaml` 里 `UsirModule` 的 `auth:` 配了身份密钥和邮箱验证码，验证码经 `mail:1025` 发到 Mailpit，发件人是 `U社 开发环境 <codes@usir.test>`。
+`common.yaml` 里 `UsirModule` 的 `auth:` 配了身份密钥、邮箱验证码和短信验证码。邮件经 `mail:1025` 发到 Mailpit，发件人是 `U社 开发环境 <codes@usir.test>`；短信经 `auth.sms` 的 webhook 发到替身 `http://fakes:8090/sms/v1/send`，不带令牌，不会发出真的短信。
 
 - 身份密钥：每台服务器一把。`env.sh up` 生成 `.local/identity_key_hs1` 和 `.local/identity_key_hs2`（32 个随机字节的 base64，只有所有者能读），Synapse 容器启动时以 root 把它复制到数据卷里的 `/data/usir/identity_key`，只有 Synapse 的用户能读。模块只存邮箱、手机号和验证码的带密钥哈希，数据库里的指纹对不上时拒绝服务：有了账号之后换密钥，`/_usir` 一律回 503 `USIR_SERVICE_UNAVAILABLE`。所以密钥和数据要一起删，用 `env.sh reset`，不要单独删 `.local/`。
 - 走一遍邮箱登录：`POST /_usir/client/v1/auth/challenge`（`{"v": 1, "method": "email"}`），把应答里的 `params` 原样交给替身的 `POST /_fake/pow` 解题；`POST /_usir/client/v1/auth/email/start` 带上地址和 `{"challenge_id", "solution"}`；从 Mailpit 取 6 位验证码，`POST /_usir/client/v1/auth/email/verify`；再用返回的 `login_token` 和 `device_id` 做 `m.login.token` 登录。冒烟测试的 `check_email_login` 是一个例子。地址用 `@usir.test` 结尾的就行，邮件都停在 Mailpit 里。
+- 走一遍手机号登录：和邮箱一样，只是 `challenge` 的 `method` 写 `phone`，`POST /_usir/client/v1/auth/phone/start` 的 `address` 是 E.164 形式的手机号码（例如 `+86138` 加 8 位数字；固定电话等收不了短信的号码答 400），验证码从替身的 `GET http://127.0.0.1:8090/_fake/sms?to=<号码>` 取（`+` 写成 `%2B`），再 `POST /_usir/client/v1/auth/phone/verify`。冒烟测试的 `check_phone_login` 是一个例子。
 - 限额：模块按客户端地址计数，直连 `8008`、`8009` 端口的请求都算在开发网络的网关地址下。每个地址先发 10 封验证码，之后每小时 10 封；同一个邮箱每分钟一封。每个地址每小时注册的新账号数（可调数值 `auth.registrations_per_hour`）在 `common.yaml` 里从默认的 5 放宽到 1000，两种限速模式一样；宽松模式下模块另外不计发消息的次数（`common.messages_per_minute` 是 0，见上文）；其他可调数值都用模块的默认值。这些计数只在内存里，`docker compose -p usir-dev restart hs1` 就清零。要大量建账号的测试用开发登录。
+- 短信的限额另算：每个地址每小时 10 条（和邮件分开计）；同一个号码每分钟 1 条、每小时 5 条、每天 10 条；发往同一个国家每小时 60 条；全天一共 200 条。前几项也只在内存里，重启就清零。全天的条数存在数据库里，重启不清零，用完了等到 0 点（UTC），或者用 `tools/dev/env.sh admin hs1 config set auth.sms_daily_budget=1000` 调高；`env.sh reset` 连同数据一起清掉。
 
 ## 后台的登录
 
@@ -78,7 +81,15 @@ tools/dev/env.sh admin hs2 config set auth.invite_code_required=true
 tools/dev/env.sh admin hs1 call GET /session     # 任何管理接口，经容器里的 http://127.0.0.1:8008
 ```
 
-除 `link` 外，每条命令都先给自己签一条链接、换成会话（身份是 `cli`），做完就退出登录。拿到链接后要自己调接口时：`POST /_usir/admin/v1/session`，请求体 `{"v": 1, "link_token": "<#link= 后面的部分>"}`，应答的 `Set-Cookie` 是 `usir_admin_session`，之后的请求带上它。写操作要 `Content-Type: application/json`，带了 `Origin` 就必须是服务器的 `public_baseurl`（开发环境是 `http://127.0.0.1:8008`）或模块配置的 `admin_origins`。冒烟测试的 `check_admin_session` 是一个例子。后台的网页还没有接进开发环境，链接里的 `/admin/` 现在打不开。
+除 `link` 外，每条命令都先给自己签一条链接、换成会话（身份是 `cli`），做完就退出登录。拿到链接后要自己调接口时：`POST /_usir/admin/v1/session`，请求体 `{"v": 1, "link_token": "<#link= 后面的部分>"}`，应答的 `Set-Cookie` 是 `usir_admin_session`，之后的请求带上它。写操作要 `Content-Type: application/json`，带了 `Origin` 就必须是服务器的 `public_baseurl`（开发环境是 `http://127.0.0.1:8008`）或模块配置的 `admin_origins`。冒烟测试的 `check_admin_session` 是一个例子。链接里的 `/admin/` 是后台的网页，见下一节。
+
+## 后台的网页
+
+`admin-ui` 从 `web/admin/Dockerfile` 构建（WP10 的；构建上下文是 `web/`，因为网页要用 `web/shared/` 里生成的常量），构建结果在镜像的 `/dist`。这个一次性的容器先清空卷 `admin-ui`，再把构建结果拷进去，然后退出。hs1 和 hs2 等它成功结束才启动，把卷只读挂在 `/usir/admin-ui`，`common.yaml` 的 `governance.admin_ui_dir` 指向那里。模块启动时把文件读进内存，在 `/admin/` 提供：经入口代理是 `https://hs1.usir.test:8443/admin/`，直连是登录链接里的 `http://127.0.0.1:8008/admin/`，hs2 同样。
+
+- 改了 `web/admin` 的源码再 `env.sh up`：镜像重新构建，`admin-ui` 换上新的构建结果，hs1 和 hs2 随后重启，读到新的文件（`depends_on` 的 `restart: true`）。源码没变时直接用缓存，Synapse 不重启。
+- 构建要从 npm 下载依赖。在会重新终结 TLS 的代理后面同样设 `USIR_DEV_BUILD_CA`（见“目录服务”），证书包作为构建密钥交给 npm，不进镜像。
+- 冒烟测试经两台服务器的入口代理取 `/admin/`，核对内容安全策略等安全头、`index.html` 不缓存、`assets/` 下带哈希的文件长期缓存，以及 `/admin` 用 308 转到 `/admin/`。登录流程在浏览器里的检查是 WP10 的（`tests/e2e/wp10/browser/`），每晚的端到端测试跑它。
 
 ## coturn
 
@@ -100,7 +111,7 @@ U社 模块的中继子包按 `common.yaml` 的 `relay` 一节签发临时凭据
 - 拉取上架资料时直接连 `hs1:8008`、`hs2:8008`（`static_hosts`，并且允许内网地址，这两项只能在开发和测试里打开），不经入口代理，因为镜像只信任公共的 CA。
 - 以无特权用户运行，文件系统只读；镜像里没有 shell，健康检查是 `usir-directory --health`。
 
-构建要从 crates.io 下载依赖（缓存里没有的时候，比如新的机器或开发容器）。在会重新终结 TLS 的代理后面（公司网络，或者云端开发容器的代理），cargo 不认代理的证书，构建失败，报 `SSL peer certificate ... self-signed certificate in certificate chain`，`env.sh up` 会提示下面的做法：把代理的 CA 证书包交给它，`USIR_DEV_BUILD_CA=<证书包> tools/dev/env.sh up`。这时 `env.sh` 加载 `compose.build-ca.yaml`：构建走本机网络，连得上监听在 `127.0.0.1` 上的代理，带上当前 shell 的 `HTTPS_PROXY` 和 `NO_PROXY`；证书包作为构建密钥 `build_ca` 交给 cargo（`server/directory/Dockerfile`），不进镜像。建成以后，源码不变时直接用缓存，不设这个变量也行。
+构建要从 crates.io 下载依赖（缓存里没有的时候，比如新的机器或开发容器）。在会重新终结 TLS 的代理后面（公司网络，或者云端开发容器的代理），cargo 不认代理的证书，构建失败，报 `SSL peer certificate ... self-signed certificate in certificate chain`，`env.sh up` 会提示下面的做法：把代理的 CA 证书包交给它，`USIR_DEV_BUILD_CA=<证书包> tools/dev/env.sh up`。这时 `env.sh` 加载 `compose.build-ca.yaml`：构建走本机网络，连得上监听在 `127.0.0.1` 上的代理，带上当前 shell 的 `HTTPS_PROXY` 和 `NO_PROXY`；证书包作为构建密钥 `build_ca` 交给 cargo（`server/directory/Dockerfile`）和 npm（`web/admin/Dockerfile`），不进镜像。建成以后，源码不变时直接用缓存，不设这个变量也行。
 
 两台服务器的 `UsirModule` 配置了 `directory.url: http://directory:8090`：`server_info.directory` 是 true，`/_usir/public/v1/version` 带 `listing`，App 的 `GET /_usir/client/v1/directory/categories` 和 `POST /_usir/client/v1/directory/search` 由模块转发给目录。冒烟测试检查这些；完整的上架、收录和搜索由 WP10 的端到端测试覆盖。
 
@@ -109,7 +120,7 @@ U社 模块的中继子包按 `common.yaml` 的 `relay` 一节签发临时凭据
 | 替身 | 用法 |
 | --- | --- |
 | 邮件 | SMTP 发到 `mail:1025`（本机 `127.0.0.1:1025`），不加密、不鉴权。收件箱用 Mailpit 自带的 REST 接口 `http://127.0.0.1:8025/api/v1/`：`search?query=to:"地址"`、`message/{ID}`（正文在 `Text`）、`DELETE messages`（请求体 `{"IDs": [...]}`）。开了 Chaos，测试可以用 `PUT /api/v1/chaos` 让 SMTP 出错 |
-| 短信 | `POST /sms/v1/send`，请求体 `{"to": "+8613800138000", "text": "…"}`，成功返回 `{"id": "…"}`，号码不是 E.164 格式时返回 400。`GET /_fake/sms?to=…` 列出收到的，`DELETE /_fake/sms` 清空，`PUT /_fake/sms/fail` 请求体 `{"status": 503, "count": 2}` 让接下来 2 次发送失败 |
+| 短信 | 两台服务器的模块把验证码短信发到这里（`common.yaml` 的 `auth.sms`）。`POST /sms/v1/send`，请求体 `{"to": "+8613800138000", "text": "…"}`，成功返回 `{"id": "…"}`，号码不是 E.164 格式时返回 400。`GET /_fake/sms?to=…` 列出收到的，`DELETE /_fake/sms` 清空，`PUT /_fake/sms/fail` 请求体 `{"status": 503, "count": 2}` 让接下来 2 次发送失败 |
 | 第三方登录 | `/oidc/google` 和 `/oidc/apple` 各有 `/.well-known/openid-configuration`、`/jwks` 和网页流程的 `/authorize`（立即跳回 `redirect_uri#id_token=…&state=…`，`login_hint` 是账号）。`POST /_fake/oidc/google/id_token`（或 `apple`），请求体 `{"sub", "aud", "nonce"}`，可选 `"email"` 和 `"expires_in_s"`（负数得到过期的令牌），返回 `{"id_token"}`，RS256 签名。签发方是 `http://fakes:8090/oidc/<提供方>`，服务器的配置要指向它。密钥每次启动重新生成 |
 | 人机验证 | 不是替身，是帮手：`POST /_fake/pow`，请求体是 `POST /_usir/client/v1/auth/challenge` 应答里的 `params`，返回 `{"solution": "…", "tries": n}`，从 0 开始数的第一个可用的 8 字节计数。按接口约定（`contracts/http/client-auth.yaml` 的 `Challenge`）独立实现，不用模块的代码，所以冒烟测试同时核对了两边。难度最多 16，内存和轮数覆盖模块可调数值的全部范围。App 自己解题 |
 | 推送 | 和 Sygnal 一样收 `POST /_matrix/push/v1/notify`，应答 `{"rejected": []}`。App 登记推送时网关地址写 `http://fakes:8090/_matrix/push/v1/notify`。`GET /_fake/push?pushkey=…` 列出收到的通知，`DELETE /_fake/push` 清空，`PUT /_fake/push/reject` 请求体 `{"pushkeys": [...]}` 让网关拒收这些推送标识 |

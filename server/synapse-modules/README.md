@@ -48,14 +48,15 @@ modules:
 | `ratelimit.py`、`state.py` | 按来源地址限速：只在内存里计数，不写日志，不入库，IPv6 按 /64 前缀计，地址经每次启动都不同的密钥散列后才作为键。内存状态集中在可替换的 `StateStore` 接口后面 |
 | `messages.py` | 需求里“发消息的频率上限”：按账号计数本服务器账号发出的、不是状态事件的每一个事件（消息、加密事件、贴纸、表情回应、删除、叫对方上线都算，换个事件类型绕不过去），成员事件和其他状态事件不计，服务账号不计。只在内存里计数，不写日志。在 `check_event_allowed` 里执行，Synapse 还没建立事件就拒绝，应答和 Synapse 自己的限速一样是 429 `M_LIMIT_EXCEEDED` 带 `retry_after_ms`，SDK 会等到时间再发，同一个事务号可以重发。可调数值 `common.messages_per_minute`（默认 12，0 表示模块不计数）和 `common.message_burst`（默认 10），即 Synapse `rc_message` 原来的默认值，两个数都经 `ctx.usage.scale` 按账号的等级换算。配置基线因此把 `rc_message` 放宽到每秒 2 条、突发 400 条，留给成员事件和状态事件，见 `server/deploy/dev/synapse/baseline.yaml` |
 | `tunables.py` | 可调数值：子包在 `setup` 里 `define`，部署可在配置里改默认值，管理接口改动后立即生效并存进 `usir_common_tunables` |
+| `policy.py` | 是否和某台服务器、某个社群打交道：`ctx.policy.server_allowed(服务器名)`（被屏蔽或不互通的答假）和 `ctx.policy.community_blocked(空间 ID)`，只读内存、不做 I/O，目录结果、社群预览、经模块的加入和私聊请求放行前各问一次；`server_of(ID)` 取出服务器名（带端口）。默认全部放行，WP10 装上自己的实现（ADR 0004）；加入和邀请本身由 WP10 经 Synapse 的回调拦 |
 | `usage.py` | 用量检查：各入口放行前调用 `ctx.usage.check(账号, "<子包>.<动作>", …)`，拒绝时是 `USIR_USAGE_LIMIT_EXCEEDED`，被暂停的账号是 403 `M_USER_SUSPENDED`。`common` 自己计数的上限（发消息的频率）不逐次检查，而是用 `ctx.usage.scale(账号, 正常的上限)` 取这个账号适用的整数上限（低档账号更小，正数上限至少 1），检查器没有 `scale` 或给出的数不合理时用正常的上限并记一条错误日志。默认不做限制，WP10 装上自己的实现 |
 | `rooms.py` | 房间的类别：私聊、社群的空间和三类频道，或者都不是。`dm` 和 `community` 各登记自己的判断，两者结论不一时都不算。`classify` 只认本服务器的社群；本服务器上还有别的服务器社群的副本，`community` 为它们另登记一个判断（`remote=True`），只有 `classify(房间, remote=True)` 在前面的判断都不认识时才问它，保留期和文件按副本的类别处理 |
 | `hooks.py` | 子包之间的钩子：注销账号前的检查、关闭社群（这两个出错会传给调用方）、社群解散、上架资料变化、账号被封停、治理部分删除了本服务器的文件（这四个只通知，出错只记日志） |
-| `service.py` | 服务账号（服务器管理员，不受 Synapse 的限速：每次启动经管理接口写 Synapse 自己的按账号覆盖 `override_ratelimit`，每秒 0 条，所有限速器都先查它；Synapse 加载完模块才开始监听，所以连不上时重试约两分钟，仍然不行就启动失败）和本机 Synapse 管理接口的客户端：清除历史、查询文件的信息（上传者、类型、大小、上传时间、是否隔离；没有这个文件时为 `None`）、删除、隔离和解除隔离文件、让设备下线、暂停和停用账号、分页列出本服务器知道的房间（建房者、本服务器的成员数）和房间的成员、删除房间、查询其他服务器是否可达。访问令牌存在 `usir_common_service_account`，失效时在同一台设备上换新的 |
+| `service.py` | 服务账号（服务器管理员，不受 Synapse 的限速：每次启动经管理接口写 Synapse 自己的按账号覆盖 `override_ratelimit`，每秒 0 条，所有限速器都先查它；Synapse 加载完模块才开始监听，所以连不上时重试约两分钟，仍然不行就启动失败）和本机 Synapse 管理接口的客户端：清除历史、查询文件的信息（上传者、类型、大小、上传时间、是否隔离；没有这个文件时为 `None`）、删除、隔离和解除隔离文件、让设备下线、暂停和停用账号、分页列出本服务器知道的房间（建房者、本服务器的成员数）和房间的成员、删除房间、查询其他服务器是否可达、按编号读本服务器保存的事件（`event`：经房间的上下文接口，不带前后的事件、几乎不读房间状态，得到成员看到的客户端格式，撤回的事件是裁掉内容、带 `unsigned.redacted_because` 的那份；本服务器没有这个事件、或者它不在给出的房间里时为 `None`）。访问令牌存在 `usir_common_service_account`，失效时在同一台设备上换新的 |
 | `migrations.py` | 数据表的升级脚本和迁移器，规则见下一节 |
 | `tasks.py` | 定时任务只在负责后台任务的那个进程上运行，同一任务不会重叠；延时任务同名的后来者替换先前的 |
 | `context.py` | `ModuleContext`：以上各部分合在一个对象里，交给每个子包 |
-| `testing.py` | 单元测试用的假 `ModuleApi`（SQLite 内存库、手动推进的时钟，账号带注册时间和暂停状态）、假请求和假的管理接口（按路径给应答，自己处理设备、暂停、停用、限速覆盖，以及 `add_media` 放进去的文件的查询、删除和隔离），各子包的测试都用它。运行时不会用到 |
+| `testing.py` | 单元测试用的假 `ModuleApi`（SQLite 内存库、手动推进的时钟，账号带注册时间和暂停状态）、假请求和假的管理接口（按路径给应答，自己处理设备、暂停、停用、限速覆盖，`add_media` 放进去的文件的查询、删除和隔离，以及 `events` 里的事件的上下文），可以手动屏蔽服务器和社群的 `FakePolicy`，各子包的测试都用它。运行时不会用到 |
 
 `constants.py` 和 `error_codes.py` 由 `tools/gen_constants.py` 从 `contracts/` 生成，不手改。
 
@@ -88,8 +89,9 @@ App 登录分五步，接口见 `contracts/http/client-auth.yaml`：
 
 1. `GET /_usir/client/v1/server_info`：开放注册的方式、能登录的方式、是否要邀请码、各方式的人机验证参数。
 2. 注册时先 `POST /auth/challenge` 拿一道 Argon2id 的人机验证题，在手机上算出答案（算法和一个算好的例子在 `Challenge` 的说明里）。邮箱和手机验证码的每次发送也要答题。
-3. 用选定的方式验证身份。现在有两种：
+3. 用选定的方式验证身份。现在有三种：
    - 邮箱验证码：`POST /auth/email/start` 附上地址、题的答案，新账号需要时附上邀请码，模块发出 6 位验证码（10 分钟内有效，最多试 5 次）；`POST /auth/email/verify` 交回会话编号和验证码。
+   - 手机验证码：`POST /auth/phone/start` 和 `POST /auth/phone/verify`，和邮箱一样，号码只收 E.164 形式（`+8613800138000`），见下面的“手机验证码”。
    - 密钥身份：`POST /auth/key/challenge` 拿一次性的挑战，用当前密钥签名后 `POST /auth/key/verify`，注册时附上题的答案和邀请码。
 4. 模块需要时建账号，记下一条放行（账号、模块选的设备 ID、过期时间），并向 Synapse 要一个一次性的登录令牌，返回 `LoginResult`。
 5. App 用 Matrix 的标准接口登录：`{"type": "m.login.token", "token": …, "device_id": …}`。Synapse 在建设备之前调用 `check_login_for_spam`，模块只放行带着自己签发的令牌、并且有一条没用过的、设备 ID 相符的放行的登录，放行在同一个事务里用掉。其他一切登录（密码、别的登录类型、别处来的令牌、用过的放行、二次验证的凭证）都得到 403 `USIR_AUTH_LOGIN_NOT_ALLOWED`。
@@ -100,10 +102,10 @@ App 登录分五步，接口见 `contracts/http/client-auth.yaml`：
 
 ### 二次验证和注销（`reauth.py`、`deactivate.py`）
 
-注销账号、移除设备和重置加密身份之前，本人要用登录方式再验证一次，换一个凭证：10 分钟内有效，只能用一次，只对一个账号、一种用途有效。现在有邮箱和密钥两种方式，手机号和第三方账号随各自的登录一起做。
+注销账号、移除设备和重置加密身份之前，本人要用登录方式再验证一次，换一个凭证：10 分钟内有效，只能用一次，只对一个账号、一种用途有效。现在有邮箱、手机号和密钥三种方式，第三方账号随它的登录一起做。
 
-1. `POST /auth/reauth/start`：写明用途（`matrix_uia` 或 `deactivate`）和方式。邮箱要附上地址和人机验证题的答案，发送限额与登录验证码合计；验证码发给任何给出的地址，回答都一样，邮件里写明这个验证码用来确认什么（注销账号，或移除登录设备、重置加密身份）。注销时可以不写账号 ID，按邮箱找账号，官网的注销入口就这样用。密钥身份要写账号 ID，返回的 `reauth_id` 就是要签的挑战，按密钥登录的格式用当前密钥签名。
-2. `POST /auth/reauth/verify`：交回验证码或签名，得到凭证和它所属的账号。邮箱不属于指定的账号或者没有账号时答 403 `USIR_AUTH_REAUTH_WRONG_ACCOUNT`。
+1. `POST /auth/reauth/start`：写明用途（`matrix_uia` 或 `deactivate`）和方式。邮箱和手机号要附上地址或号码和人机验证题的答案，发送限额与登录验证码合计；验证码发给任何给出的地址或号码，回答都一样，邮件和短信里写明这个验证码用来确认什么（注销账号，或移除登录设备、重置加密身份）。注销时可以不写账号 ID，按邮箱或手机号找账号，官网的注销入口就这样用。密钥身份要写账号 ID，返回的 `reauth_id` 就是要签的挑战，按密钥登录的格式用当前密钥签名。
+2. `POST /auth/reauth/verify`：交回验证码或签名，得到凭证和它所属的账号。邮箱或手机号不属于指定的账号或者没有账号时答 403 `USIR_AUTH_REAUTH_WRONG_ACCOUNT`。
 
 用途 `matrix_uia`：模块向 Synapse 注册了自定义的验证类型 `org.usir.reauth`（字段 `credential` 和 `session`）。Synapse 在 `DELETE /devices/{id}`、`POST /delete_devices`、`POST /keys/device_signing/upload` 之前要求二次验证，401 里只列出这一种流程；App 用那次的 `session` 开始二次验证，再带着 `{"type": "org.usir.reauth", "session": …, "credential": …, "identifier": {"type": "m.id.user", "user": …}}` 重发请求。凭证只对那一次会话有效。拿凭证去 `/login` 会被登录检查拒绝，凭证也作废了。
 
@@ -117,9 +119,26 @@ Synapse 自带的 `POST /account/deactivate` 会跳过注销前的检查，模�
 
 开始请求对有没有账号的地址回答完全一样，能不能新建账号（注册开关、邀请码、注册限速）在核对验证码时才判断，所以只有收得到验证码的人才知道这个地址在这台服务器上有没有账号。核对时被这些规则拒绝，验证码在有效期内仍然可用。
 
-发送限额，全部只在内存里，目的地按哈希计数：同一个客户端地址 10 封，之后每小时 10 封；同一个邮箱每分钟 1 封（`resend_after_ms`），10 封之后每天 10 封。超过时回 429 `USIR_AUTH_DELIVERY_LIMIT_EXCEEDED` 和 `retry_in_ms`。每次发送都要先答一道人机验证题。
+发送限额，全部只在内存里，目的地按哈希计数：同一个客户端地址 10 封，之后每小时 10 封（可调数值 `auth.code_sends_per_address_per_hour`，邮件和短信分开计）；同一个邮箱每分钟 1 封（`resend_after_ms`），10 封之后每天 10 封。超过时回 429 `USIR_AUTH_DELIVERY_LIMIT_EXCEEDED` 和 `retry_in_ms`。每次发送都要先答一道人机验证题。
 
 邮件由模块自己的 SMTP 客户端（`mail.py`）发出，不用 `ModuleApi.send_mail`，因为 Synapse 会把每个收件人地址写进日志。发信失败只记异常的类型和 SMTP 状态码，因为 smtplib 的异常里带着收件人。邮件正文在 `auth/texts/`，中文和英文各一份，同一封邮件里两种语言都有，因为服务器不知道读信人用哪种语言。
+
+### 手机验证码（`sms.py`）
+
+号码只收 E.164 形式。`phonenumbers`（Synapse 本来就依赖它）核对号码在它所属国家的号码规划里存在、是手机号码（美国这样不区分手机和固定电话的国家也算），固定电话、增值号码和编出来的号码都答 400 `M_INVALID_PARAM`，不发短信，错误里不带号码。号码和邮箱一样只存带密钥的哈希。
+
+短信经服务商发出。现在只有 `webhook` 一种：把 `{"to": "+86…", "text": "…"}` 以 JSON 发到一个地址，配了令牌就带 `Authorization: Bearer`，任何 2xx 都算服务商收下了。开发环境的替身就是这样收的，部署者也可以在任何服务商前面放一个小网关。能发大陆号码的服务商要等项目方选定并开好账号再写；大陆的服务商只发报备过的模板，签名（公司名或商标名，服务商自己加【】）也要报备，验证码模板只能有验证码一个变量，所以每条短信还带着它是哪个模板（`TEMPLATES`）和验证码本身，那样的适配器把模板名对到服务商的模板编号。要报备的文字列在验证报告 13 里。发送失败答 502 `USIR_AUTH_DELIVERY_FAILED`，日志只记 HTTP 状态或异常的类型。
+
+短信正文在 `auth/texts/code_sms.txt` 和 `reauth_sms.txt`：发往中国大陆、香港、澳门和台湾的号码只有中文一行，发往其他地方的再加一行英文。签名默认是“U社”，在 `【】` 里放在最前面。
+
+发送限额，按检查的先后：
+
+1. 同一个客户端地址每小时 10 条（和邮件分开计，可调）。
+2. 同一个号码每分钟 1 条、每小时 5 条、每天 10 条。
+3. 发往同一个国家或地区的每小时 60 条（可调），到了上限每小时记一条警告，写明国家。
+4. 全天的总预算 200 条（按 UTC 计，可调），用完后停发，当天记一条错误日志，0 点（UTC）恢复；设为 0 就全部停发。预算按天计数存在数据库里（`usir_auth_sms_sent`，只有日期和条数，留 30 天），重启不清零。
+
+前两项用的是共享的计数，所以只在要真的发出时才动后两项：被国家上限或预算拒绝的请求仍然算进地址和号码的次数。超过时都回 429 `USIR_AUTH_DELIVERY_LIMIT_EXCEEDED` 和 `retry_in_ms`。告警只进日志，运营者在日志里看到 ERROR 时去后台调预算。
 
 | 可调数值 | 默认 | 作用 |
 | --- | --- | --- |
@@ -129,8 +148,11 @@ Synapse 自带的 `POST /account/deactivate` 会跳过注销前的检查，模�
 | `auth.pow_difficulty_<方式>` | 5，密钥身份 8 | 答案的前导零位数，每加 1 工作量翻倍 |
 | `auth.registrations_per_hour` | 5 | 同一个地址（IPv6 按 /64）每小时最多注册几个账号 |
 | `auth.takeover_idle_minutes` | 10 | 接管中的新设备连续多久没有进展就下线 |
+| `auth.code_sends_per_address_per_hour` | 10 | 同一个地址（IPv6 按 /64）每小时最多能让服务器发出的验证码条数，邮件和短信分开计 |
+| `auth.sms_country_per_hour` | 60 | 发往同一个国家或地区的短信验证码每小时最多的条数 |
+| `auth.sms_daily_budget` | 200 | 每天（UTC）最多发出的短信验证码条数，0 表示全部停发 |
 
-数据表（`auth/migrations/`）：放行、接管、密钥身份的全部密钥、一次性的挑战和随机数（只存散列）、邀请码、身份的哈希和验证码会话（只存哈希）、后台会话（只存散列）、二次验证和它的凭证（编号、凭证和 Matrix 会话编号都只存散列）、进行中的注销。这些表里没有客户端地址、邮箱和手机号。
+数据表（`auth/migrations/`）：放行、接管、密钥身份的全部密钥、一次性的挑战和随机数（只存散列）、邀请码、身份的哈希和验证码会话（只存哈希）、后台会话（只存散列）、二次验证和它的凭证（编号、凭证和 Matrix 会话编号都只存散列）、进行中的注销、每天发出的短信条数。这些表里没有客户端地址、邮箱和手机号。
 
 配置（`UsirModule` 配置里的 `auth:`）：
 
@@ -146,9 +168,14 @@ auth:
     smtp_user: codes@example.org       # 可选，要和口令一起配
     smtp_password_path: /run/secrets/smtp_password   # 或 smtp_password
     from: "U社 <codes@example.org>"
+  sms:                                 # 不配就没有手机号登录
+    provider: webhook
+    url: https://sms-gateway.example/send
+    token_path: /run/secrets/sms_token # 可选，或 token
+    signature: U社                     # 可选，2 到 18 个字，不带空格和括号
 ```
 
-配了 `email` 就必须配身份密钥。`starttls` 和 `tls` 按系统的根证书核对邮件服务器的证书和名字。两把密钥都是至少 32 字节的随机数，写成 base64，例如 `python3 -c "import base64, secrets; print(base64.b64encode(secrets.token_bytes(32)).decode())"`；密钥文件只给 Synapse 的账号读。
+配了 `email` 或 `sms` 就必须配身份密钥。`starttls` 和 `tls` 按系统的根证书核对邮件服务器的证书和名字。两把密钥都是至少 32 字节的随机数，写成 base64，例如 `python3 -c "import base64, secrets; print(base64.b64encode(secrets.token_bytes(32)).decode())"`；密钥文件只给 Synapse 的账号读。
 
 ### 后台的登录、邀请码和可调数值（`admin.py`、`admin_cli.py`）
 
@@ -212,8 +239,8 @@ relay:
 ## 测试
 
 - 单元测试（`tests/common/`、`tests/dev/` 等）用 `usir_synapse.common.testing` 里的假实现，全部同步完成，不需要网络和数据库。
-- 集成测试（`tests/integration/`）在子进程里启动真实的 Synapse 1.167.0（SQLite），加载 `UsirModule`、开发登录模块和只供测试的 `probe_module`，经 HTTP 检查访问令牌、后台会话和来源检查、按地址限速、服务账号调用管理接口（包括查询、隔离、解除隔离和删除上传的文件）、服务账号连发超过 Synapse 限速的邀请、格式错误的请求体不进日志，以及回调拒绝请求时的应答与 `contracts/testvectors/errors/callback.json` 完全一致（这依赖 Synapse 没有写进文档的行为，升级 Synapse 时这个测试必须通过）。登录部分跑通密钥身份的注册、令牌登录、接管和完成接管，并确认别的设备 ID、不带设备 ID 和密码登录都被登录检查拒绝。二次验证部分跑通移除设备时 401 里只有 `org.usir.reauth`、凭证通过那一次会话、凭证去 `/login` 被拒，Synapse 自带的注销即使通过了二次验证也被拒，模块的注销不需要设备、注销后密钥身份不能再注册、被暂停的账号注销后 Synapse 的暂停标记还在，以及二次验证的邮件写明用途、它的验证码不能登录。
+- 集成测试（`tests/integration/`）在子进程里启动真实的 Synapse 1.167.0（SQLite），加载 `UsirModule`、开发登录模块和只供测试的 `probe_module`，经 HTTP 检查访问令牌、后台会话和来源检查、按地址限速、服务账号调用管理接口（包括查询、隔离、解除隔离和删除上传的文件，按编号读消息和撤回的消息）、服务账号连发超过 Synapse 限速的邀请、格式错误的请求体不进日志，以及回调拒绝请求时的应答与 `contracts/testvectors/errors/callback.json` 完全一致（这依赖 Synapse 没有写进文档的行为，升级 Synapse 时这个测试必须通过）。登录部分跑通密钥身份的注册、令牌登录、接管和完成接管，并确认别的设备 ID、不带设备 ID 和密码登录都被登录检查拒绝。二次验证部分跑通移除设备时 401 里只有 `org.usir.reauth`、凭证通过那一次会话、凭证去 `/login` 被拒，Synapse 自带的注销即使通过了二次验证也被拒，模块的注销不需要设备、注销后密钥身份不能再注册、被暂停的账号注销后 Synapse 的暂停标记还在，以及二次验证的邮件写明用途、它的验证码不能登录。
 - 配置基线（`tests/integration/test_baseline.py`）：Synapse 先读 `server/deploy/dev/synapse/baseline.yaml`，再读测试自己的配置（除 `rc_login` 外不设限速），审核人连续批准 10 个人进入有 30 个频道的社群（310 个邀请，再 310 次加入）没有一次 429，用时打印出来（`-s`）；第 11 条消息被模块拒绝，表情回应和删除也计数，状态事件不计，被拒的消息可以用同一个事务号重发，服务账号不计数。
-- `tests/auth/` 是 `auth` 的单元测试，`tests/auth/harness.py` 搭好带 `auth` 的假服务器和登录的帮手函数（`make_server(email=True)` 配好邮箱登录，邮件进 `RecordingMailer`），`tests/auth/smtp_sink.py` 是一个只在内存里收信的 SMTP 服务器，单元测试和集成测试都用它。集成测试经它跑通邮箱验证码的注册和登录，并确认地址和验证码没有进 Synapse 的日志和数据库。后台部分在真实 Synapse 上跑通登录链接换会话、Cookie 的属性、链接不能用第二次、邀请码和可调数值的接口，以及命令行脚本的每个命令（`test_admin_command_line`，结束后没有留下会话）。
+- `tests/auth/` 是 `auth` 的单元测试，`tests/auth/harness.py` 搭好带 `auth` 的假服务器和登录的帮手函数（`make_server(email=True)` 配好邮箱登录，邮件进 `RecordingMailer`），`tests/auth/smtp_sink.py` 是一个只在内存里收信的 SMTP 服务器，单元测试和集成测试都用它。集成测试经它跑通邮箱验证码的注册和登录，并确认地址和验证码没有进 Synapse 的日志和数据库。短信同样：`make_server(sms=True)` 的短信进 `RecordingSms`，`tests/auth/sms_sink.py` 是只在内存里收请求的 HTTP 服务器，集成测试经它跑通手机验证码的注册和登录、服务商出错时的 502，并确认号码、验证码和令牌没有进日志。后台部分在真实 Synapse 上跑通登录链接换会话、Cookie 的属性、链接不能用第二次、邀请码和可调数值的接口，以及命令行脚本的每个命令（`test_admin_command_line`，结束后没有留下会话）。
 - 正式部署（`tests/deploy/`）：一键安装的自检脚本 `server/deploy/selfcheck.py` 的 STUN 和 TURN 报文，对照 RFC 5769 的样例（带长期凭据的 MESSAGE-INTEGRITY）；`server/deploy/` 里各文件的约束：镜像的 Synapse 版本与 `requirements-dev.txt` 一致、只装 `usir_synapse`，四个服务都用宿主网络、镜像按摘要固定，PostgreSQL 和 Synapse 只听 127.0.0.1，密钥只从文件读，入口代理和中继的隐私规则，日志不记请求。安装脚本本身要 Docker，测法见 `server/deploy/README.md`。
 - PostgreSQL 上的启动由开发环境的冒烟测试（`tools/dev/env.sh smoke`）覆盖。
