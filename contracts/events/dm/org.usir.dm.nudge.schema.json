@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "org.usir.dm.nudge",
+  "description": "Unencrypted room event with no payload besides v. It only triggers a push for the other side.",
+  "x-usir": {
+    "owner": "wp5",
+    "kind": "room",
+    "room": "dm",
+    "encrypted": false,
+    "status": "draft"
+  },
+  "type": "object",
+  "required": [
+    "v"
+  ],
+  "properties": {
+    "v": {
+      "$ref": "../defs.schema.json#/$defs/v"
+    }
+  },
+  "maxProperties": 1,
+  "examples": [
+    {
+      "v": 1
+    }
+  ]
+}

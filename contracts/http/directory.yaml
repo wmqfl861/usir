@@ -1,0 +1,281 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# C6: the community directory service operated by the project. Owner: WP10.
+openapi: 3.1.0
+info:
+  title: U社 community directory
+  version: 0.1.0
+  license:
+    name: AGPL-3.0-only
+    identifier: AGPL-3.0-only
+  x-usir-owner: wp10
+  x-usir-status: draft
+  description: >
+    Callers of /v1 are the modules of the servers, never the app. Listing uses pull:
+    the community's server only says that something changed (submit); the directory
+    resolves the server name with the Matrix discovery rules, fetches
+    GET /_usir/public/v1/listing/{space_id} over TLS, checks the create event (hash
+    equals the space ID, creator belongs to that server), filters keywords (matches go
+    to manual review, not to the index), and pulls every listed community again daily:
+    404 delists at once, 7 days unreachable delists automatically. Fetches go to public
+    addresses only, with timeouts and response size limits. /admin/v1 is used only by
+    the governance backend, authenticated with a short-lived assertion signed by the
+    official server.
+servers:
+  - url: https://directory.usir.example
+paths:
+  /v1/categories:
+    get:
+      operationId: getCategories
+      summary: Fixed list of interest categories; modules fetch and cache it
+      security: []
+      responses:
+        '200':
+          description: Categories.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Categories'}
+  /v1/search:
+    get:
+      operationId: search
+      summary: Search listed communities
+      security: []
+      parameters:
+        - {name: q, in: query, required: false, schema: {type: string, maxLength: 100}}
+        - {name: category, in: query, required: false, schema: {type: string}}
+        - {name: tag, in: query, required: false, schema: {type: string}}
+        - {name: lang, in: query, required: false, schema: {$ref: 'common.yaml#/components/schemas/Lang'}}
+        - $ref: 'common.yaml#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Results.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SearchResult'}
+        '429': {$ref: 'common.yaml#/components/responses/TooManyRequests'}
+  /v1/submit:
+    post:
+      operationId: submit
+      summary: The community's server reports that listing data changed
+      description: Sent when the owner lists, edits the listing or delists. The body has only the server name and the space ID.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [v, server_name, space_id]
+              properties:
+                v: {$ref: 'common.yaml#/components/schemas/V'}
+                server_name: {$ref: 'common.yaml#/components/schemas/ServerName'}
+                space_id: {$ref: 'common.yaml#/components/schemas/RoomId'}
+      responses:
+        '202':
+          description: Queued for fetching.
+          content:
+            application/json:
+              schema: {$ref: 'common.yaml#/components/schemas/Ok'}
+        '403': {$ref: 'common.yaml#/components/responses/Forbidden'}
+        '429': {$ref: 'common.yaml#/components/responses/TooManyRequests'}
+      x-usir-errors: [USIR_DIRECTORY_REJECTED]
+  /v1/reports:
+    post:
+      operationId: report
+      summary: A server announces a report about a listed community
+      description: >
+        Only the reporting server's name, the report ID on that server and a one-time
+        pickup token. The directory fetches the details back from that server
+        (GET /_usir/public/v1/reports/{report_id}) and keeps the report only if that
+        works. The details never contain the reporter's account ID.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [v, from_server, report_id, pickup_token]
+              properties:
+                v: {$ref: 'common.yaml#/components/schemas/V'}
+                from_server: {$ref: 'common.yaml#/components/schemas/ServerName'}
+                report_id: {type: string}
+                pickup_token: {type: string}
+      responses:
+        '202':
+          description: Queued for fetching.
+          content:
+            application/json:
+              schema: {$ref: 'common.yaml#/components/schemas/Ok'}
+        '429': {$ref: 'common.yaml#/components/responses/TooManyRequests'}
+  /admin/v1/listings:
+    get:
+      operationId: adminListListings
+      summary: Listed and delisted communities
+      security: [{directoryAssertion: []}]
+      parameters:
+        - $ref: 'common.yaml#/components/parameters/Cursor'
+      responses:
+        '200': {$ref: 'admin-governance.yaml#/components/responses/Page'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+      x-usir-errors: [USIR_DIRECTORY_ASSERTION_INVALID]
+  /admin/v1/listings/{server_name}/{space_id}:
+    patch:
+      operationId: adminUpdateListing
+      summary: Delist or restore a community
+      security: [{directoryAssertion: []}]
+      parameters:
+        - {name: server_name, in: path, required: true, schema: {$ref: 'common.yaml#/components/schemas/ServerName'}}
+        - {name: space_id, in: path, required: true, schema: {$ref: 'common.yaml#/components/schemas/RoomId'}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [v, listed]
+              properties:
+                v: {$ref: 'common.yaml#/components/schemas/V'}
+                listed: {type: boolean}
+                note: {type: string, maxLength: 1000}
+      responses:
+        '200':
+          description: Updated.
+          content:
+            application/json:
+              schema: {$ref: 'common.yaml#/components/schemas/Ok'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+        '404': {$ref: 'common.yaml#/components/responses/NotFound'}
+      x-usir-errors: [USIR_DIRECTORY_ASSERTION_INVALID, USIR_DIRECTORY_NOT_LISTED]
+  /admin/v1/rejected_servers:
+    get:
+      operationId: adminGetRejectedServers
+      summary: Server names whose submissions are refused
+      security: [{directoryAssertion: []}]
+      responses:
+        '200': {$ref: '#/components/responses/StringList'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+      x-usir-errors: [USIR_DIRECTORY_ASSERTION_INVALID]
+    put:
+      operationId: adminSetRejectedServers
+      summary: Replace the list of refused server names
+      security: [{directoryAssertion: []}]
+      requestBody: {$ref: '#/components/requestBodies/StringList'}
+      responses:
+        '200': {$ref: '#/components/responses/StringList'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+      x-usir-errors: [USIR_DIRECTORY_ASSERTION_INVALID]
+  /admin/v1/reports:
+    get:
+      operationId: adminListReports
+      summary: Report queue
+      security: [{directoryAssertion: []}]
+      parameters:
+        - $ref: 'common.yaml#/components/parameters/Cursor'
+      responses:
+        '200': {$ref: 'admin-governance.yaml#/components/responses/Page'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+      x-usir-errors: [USIR_DIRECTORY_ASSERTION_INVALID]
+  /admin/v1/review_queue:
+    get:
+      operationId: adminListReviewQueue
+      summary: Listings held back by the keyword filter for manual review
+      security: [{directoryAssertion: []}]
+      parameters:
+        - $ref: 'common.yaml#/components/parameters/Cursor'
+      responses:
+        '200': {$ref: 'admin-governance.yaml#/components/responses/Page'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+      x-usir-errors: [USIR_DIRECTORY_ASSERTION_INVALID]
+  /admin/v1/keywords:
+    get:
+      operationId: adminGetKeywords
+      summary: Filter keywords
+      security: [{directoryAssertion: []}]
+      responses:
+        '200': {$ref: '#/components/responses/StringList'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+      x-usir-errors: [USIR_DIRECTORY_ASSERTION_INVALID]
+    put:
+      operationId: adminSetKeywords
+      summary: Replace the filter keywords
+      security: [{directoryAssertion: []}]
+      requestBody: {$ref: '#/components/requestBodies/StringList'}
+      responses:
+        '200': {$ref: '#/components/responses/StringList'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+      x-usir-errors: [USIR_DIRECTORY_ASSERTION_INVALID]
+  /admin/v1/categories:
+    put:
+      operationId: adminSetCategories
+      summary: Replace the interest category list; bumps its version
+      security: [{directoryAssertion: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Categories'}
+      responses:
+        '200':
+          description: The new list.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Categories'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+      x-usir-errors: [USIR_DIRECTORY_ASSERTION_INVALID]
+components:
+  securitySchemes:
+    directoryAssertion:
+      type: http
+      scheme: bearer
+      description: Assertion from POST /_usir/admin/v1/directory_assertion on the official server, serialised as defined by WP10.
+  schemas:
+    Categories:
+      type: object
+      required: [v, version, categories]
+      properties:
+        v: {$ref: 'common.yaml#/components/schemas/V'}
+        version: {type: integer, minimum: 1}
+        categories:
+          type: array
+          items:
+            type: object
+            required: [key, names]
+            properties:
+              key: {type: string, pattern: '^[a-z][a-z0-9_]{0,31}$'}
+              names:
+                type: object
+                description: Display names keyed by language tag; at least zh-Hans and en.
+                required: [zh-Hans, en]
+                properties:
+                  zh-Hans: {type: string, maxLength: 64}
+                  en: {type: string, maxLength: 64}
+                additionalProperties: {type: string, maxLength: 64}
+    StringList:
+      type: object
+      required: [v, items]
+      properties:
+        v: {$ref: 'common.yaml#/components/schemas/V'}
+        items:
+          type: array
+          items: {type: string, maxLength: 255}
+    SearchResult:
+      type: object
+      required: [v, items]
+      properties:
+        v: {$ref: 'common.yaml#/components/schemas/V'}
+        items:
+          type: array
+          items: {$ref: 'common.yaml#/components/schemas/CommunityCard'}
+        next_cursor: {$ref: 'common.yaml#/components/schemas/Cursor'}
+  requestBodies:
+    StringList:
+      required: true
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/StringList'}
+  responses:
+    StringList:
+      description: The list.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/StringList'}

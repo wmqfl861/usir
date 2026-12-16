@@ -1,0 +1,288 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# C3: community, media and reachability endpoints of /_usir/client/v1. Owner: WP2.
+openapi: 3.1.0
+info:
+  title: U社 client API - communities and media
+  version: 0.1.0
+  license:
+    name: AGPL-3.0-only
+    identifier: AGPL-3.0-only
+  x-usir-owner: wp2
+  x-usir-status: draft
+  description: >
+    Creating a community needs the service account to create the space, so it is an
+    HTTP endpoint; everything else about communities goes through Matrix (C4 events in
+    the space). Every reference to a community carries the server name, because room
+    IDs of room version 12 contain none.
+servers:
+  - url: /
+security:
+  - matrixAccessToken: []
+paths:
+  /_usir/client/v1/communities:
+    post:
+      operationId: createCommunity
+      summary: Create a community; returns the room ID of its space
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [v, name, join_mode]
+              properties:
+                v: {$ref: 'common.yaml#/components/schemas/V'}
+                name: {type: string, minLength: 1, maxLength: 64}
+                description: {type: string, maxLength: 1000}
+                avatar: {$ref: 'common.yaml#/components/schemas/MxcUri'}
+                join_mode: {$ref: 'common.yaml#/components/schemas/JoinMode'}
+                retention_days: {type: integer, minimum: 1}
+      responses:
+        '200':
+          description: Created. The reconciler sets up the default channels.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [v, space_id, server_name]
+                properties:
+                  v: {$ref: 'common.yaml#/components/schemas/V'}
+                  space_id: {$ref: 'common.yaml#/components/schemas/RoomId'}
+                  server_name: {$ref: 'common.yaml#/components/schemas/ServerName'}
+        '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
+        '403': {$ref: 'common.yaml#/components/responses/Forbidden'}
+      x-usir-errors: [USIR_COMMUNITY_LIMIT_EXCEEDED, USIR_USAGE_LIMIT_EXCEEDED]
+  /_usir/client/v1/communities/preview:
+    get:
+      operationId: previewCommunity
+      summary: Community preview for a link or QR code
+      description: >
+        When the community is on another server, this server fetches
+        GET /_usir/public/v1/join_info/{space_id} from it. Invite-only communities also
+        return their data, without a join question. Falls back to the standard Matrix room
+        summary only when the other server does not run the U社 module.
+      parameters:
+        - {name: server_name, in: query, required: true, schema: {$ref: 'common.yaml#/components/schemas/ServerName'}}
+        - {name: space_id, in: query, required: true, schema: {$ref: 'common.yaml#/components/schemas/RoomId'}}
+      responses:
+        '200':
+          description: Preview.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Preview'}
+        '404': {$ref: 'common.yaml#/components/responses/NotFound'}
+        '502': {$ref: 'common.yaml#/components/responses/Unavailable'}
+      x-usir-errors: [USIR_COMMUNITY_NOT_FOUND, USIR_COMMUNITY_DISSOLVED, USIR_COMMUNITY_REMOTE_UNREACHABLE, USIR_GOVERNANCE_SERVER_BLOCKED]
+  /_usir/client/v1/media/declare:
+    post:
+      operationId: declareMedia
+      summary: Declare what a reserved file address will hold, before uploading
+      description: >
+        The app first reserves an address with the standard Matrix API
+        (POST /_matrix/media/v1/create), then declares here what the file at that address
+        belongs to and how large it is. The module checks the four limits (file size, the
+        community's file space on this server, the member's usage in the community, the
+        account's total) and charges the quota. The app then uploads to the reserved address
+        (PUT /_matrix/media/v3/upload/{serverName}/{mediaId}); the module's upload check
+        rejects a file whose size differs from the declaration. A claim not confirmed within
+        24 hours expires: the file is deleted and the quota returned. Declaring an address
+        again with the same content returns the same claim.
+
+
+        The five categories of the plan map to kind and channel_key. Channel messages, group
+        files and announcements are kind community with the channel_key of the channel the
+        file is posted in; the channel's kind (chat, files, announcement) decides the
+        category, and only files in chat channels expire with the channel's retention. Direct
+        messages are kind dm, profile pictures kind profile. A community avatar is kind
+        community without channel_key: it counts towards the community's file space and
+        does not expire. Uploads without a declaration fall into the system category, which
+        cannot be declared. Synapse answers every rejected upload with 400 M_UNKNOWN and no
+        USIR_ code, so whatever can be checked is checked here, before the upload.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [v, mxc_uri, kind, size]
+              properties:
+                v: {$ref: 'common.yaml#/components/schemas/V'}
+                mxc_uri:
+                  $ref: 'common.yaml#/components/schemas/MxcUri'
+                  description: An address this account reserved on this server and has not uploaded to yet.
+                kind:
+                  enum: [community, dm, profile]
+                community:
+                  $ref: 'common.yaml#/components/schemas/CommunityRef'
+                  description: Required with kind community.
+                channel_key:
+                  $ref: '../events/defs.schema.json#/$defs/channel_key'
+                  description: With kind community, the channel the file is posted in. Absent for the community avatar.
+                size: {type: integer, minimum: 1}
+                media_type: {type: string, maxLength: 255}
+      responses:
+        '200':
+          description: The claim.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [v, claim_id, expires_ts]
+                properties:
+                  v: {$ref: 'common.yaml#/components/schemas/V'}
+                  claim_id: {type: string}
+                  expires_ts:
+                    $ref: 'common.yaml#/components/schemas/TsMs'
+                    description: The claim expires at this time unless it is confirmed.
+        '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+        '403': {$ref: 'common.yaml#/components/responses/Forbidden'}
+        '413': {$ref: 'common.yaml#/components/responses/TooLarge'}
+      x-usir-errors: [USIR_MEDIA_ADDRESS_INVALID, USIR_MEDIA_QUOTA_EXCEEDED, USIR_MEDIA_TOO_LARGE, USIR_MEDIA_NOT_ALLOWED]
+  /_usir/client/v1/media/confirm:
+    post:
+      operationId: confirmMedia
+      summary: Bind a claim to the event that was sent with the file
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [v, claim_id, room_id, event_id]
+              properties:
+                v: {$ref: 'common.yaml#/components/schemas/V'}
+                claim_id: {type: string}
+                room_id: {$ref: 'common.yaml#/components/schemas/RoomId'}
+                event_id: {$ref: 'common.yaml#/components/schemas/EventId'}
+      responses:
+        '200':
+          description: Confirmed.
+          content:
+            application/json:
+              schema: {$ref: 'common.yaml#/components/schemas/Ok'}
+        '404': {$ref: 'common.yaml#/components/responses/NotFound'}
+      x-usir-errors: [USIR_MEDIA_CLAIM_NOT_FOUND, USIR_MEDIA_CLAIM_EXPIRED]
+  /_usir/client/v1/media/release:
+    post:
+      operationId: releaseMedia
+      summary: Release a claim after a group file is deleted
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [v, claim_id]
+              properties:
+                v: {$ref: 'common.yaml#/components/schemas/V'}
+                claim_id: {type: string}
+      responses:
+        '200':
+          description: Released.
+          content:
+            application/json:
+              schema: {$ref: 'common.yaml#/components/schemas/Ok'}
+        '404': {$ref: 'common.yaml#/components/responses/NotFound'}
+      x-usir-errors: [USIR_MEDIA_CLAIM_NOT_FOUND]
+  /_usir/client/v1/media/usage:
+    get:
+      operationId: getMediaUsage
+      summary: File space used by this account and, optionally, in one community
+      parameters:
+        - {name: server_name, in: query, required: false, schema: {$ref: 'common.yaml#/components/schemas/ServerName'}}
+        - {name: space_id, in: query, required: false, schema: {$ref: 'common.yaml#/components/schemas/RoomId'}}
+      responses:
+        '200':
+          description: Usage.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [v, account]
+                properties:
+                  v: {$ref: 'common.yaml#/components/schemas/V'}
+                  account: {$ref: '#/components/schemas/Usage'}
+                  community: {$ref: '#/components/schemas/Usage'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+  /_usir/client/v1/media/list:
+    get:
+      operationId: listCommunityMedia
+      summary: Owner and admins list the community's files and each member's usage
+      parameters:
+        - {name: server_name, in: query, required: true, schema: {$ref: 'common.yaml#/components/schemas/ServerName'}}
+        - {name: space_id, in: query, required: true, schema: {$ref: 'common.yaml#/components/schemas/RoomId'}}
+        - $ref: 'common.yaml#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Files and per-member usage.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [v, files, members]
+                properties:
+                  v: {$ref: 'common.yaml#/components/schemas/V'}
+                  files:
+                    type: array
+                    items:
+                      type: object
+                      required: [claim_id, mxc_uri, size, user_id, ts]
+                      properties:
+                        claim_id: {type: string}
+                        mxc_uri: {$ref: 'common.yaml#/components/schemas/MxcUri'}
+                        size: {type: integer, minimum: 0}
+                        user_id: {$ref: 'common.yaml#/components/schemas/UserId'}
+                        ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
+                        event_id: {$ref: 'common.yaml#/components/schemas/EventId'}
+                  members:
+                    type: array
+                    items:
+                      type: object
+                      required: [user_id, used_bytes]
+                      properties:
+                        user_id: {$ref: 'common.yaml#/components/schemas/UserId'}
+                        used_bytes: {type: integer, minimum: 0}
+                  next_cursor: {$ref: 'common.yaml#/components/schemas/Cursor'}
+        '403': {$ref: 'common.yaml#/components/responses/Forbidden'}
+  /_usir/client/v1/servers/{server_name}/reachability:
+    get:
+      operationId: getServerReachability
+      summary: Whether this server could reach another server recently
+      description: The app tells members when the owner's server cannot be reached.
+      parameters:
+        - {name: server_name, in: path, required: true, schema: {$ref: 'common.yaml#/components/schemas/ServerName'}}
+      responses:
+        '200':
+          description: Reachability.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [v, reachable]
+                properties:
+                  v: {$ref: 'common.yaml#/components/schemas/V'}
+                  reachable: {type: boolean}
+                  last_success_ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
+                  last_failure_ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+components:
+  securitySchemes:
+    matrixAccessToken: {$ref: 'common.yaml#/components/securitySchemes/matrixAccessToken'}
+  schemas:
+    Preview:
+      type: object
+      required: [v, name, member_count, join_mode]
+      properties:
+        v: {$ref: 'common.yaml#/components/schemas/V'}
+        name: {type: string, maxLength: 64}
+        avatar: {$ref: 'common.yaml#/components/schemas/MxcUri'}
+        member_count: {type: integer, minimum: 0}
+        join_mode: {$ref: 'common.yaml#/components/schemas/JoinMode'}
+        join_question: {type: string, maxLength: 500, description: Absent for invite-only communities.}
+    Usage:
+      type: object
+      required: [used_bytes, limit_bytes]
+      properties:
+        used_bytes: {type: integer, minimum: 0}
+        limit_bytes: {type: integer, minimum: 0}

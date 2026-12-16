@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "org.usir.community.dissolved",
+  "description": "Dissolution marker. The reconciler asks the directory to delist, removes every member from every room, then deletes the rooms on its server. Other servers clear their copies when they see it.",
+  "x-usir": {
+    "owner": "wp2",
+    "kind": "state",
+    "room": "space",
+    "state_key": "",
+    "writer": "owner",
+    "encrypted": false,
+    "status": "draft"
+  },
+  "type": "object",
+  "required": [
+    "v",
+    "dissolved_ts"
+  ],
+  "properties": {
+    "v": {
+      "$ref": "../defs.schema.json#/$defs/v"
+    },
+    "dissolved_ts": {
+      "$ref": "../defs.schema.json#/$defs/ts_ms"
+    }
+  },
+  "examples": [
+    {
+      "v": 1,
+      "dissolved_ts": 1797465600000
+    }
+  ]
+}

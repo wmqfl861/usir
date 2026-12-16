@@ -1,9 +1,12 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 #
 # Pipeline for interface contracts (contracts/). Called from ci.yml.
-# The skeleton checks the generated constants; 0A adds schema validation,
-# generated-code consistency for OpenAPI and Protobuf, the CHANGELOG check and
-# the automatic issues for users of a changed contract.
+# validate: every static check of tools/ci/contracts.py, the same files read by
+# off-the-shelf tools (Redocly CLI, json-schema-ref-parser), plus the CHANGELOG
+# check on pull requests. generated: the generated constants and error codes
+# match their sources and compile in all four languages. The issues for the
+# consumers of a changed contract are opened after the merge by
+# contracts-notify.yml.
 
 name: contracts
 
@@ -14,8 +17,35 @@ permissions:
   contents: read
 
 jobs:
-  constants:
-    name: constants
+  validate:
+    name: validate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - run: pip install -r tools/requirements.txt
+      - name: schemas, OpenAPI, error codes, Protobuf, ownership, test vectors
+        run: python3 tools/ci/contracts.py validate
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+      # Versions pinned with hashes in tools/ci/node/package-lock.json, no install scripts.
+      - name: Redocly bundles and lints the OpenAPI files, json-schema-ref-parser the schemas
+        run: tools/ci/check_contracts_tools.sh
+      - name: contract changes come with a CHANGELOG row
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python3 tools/ci/contracts.py changelog --base "$BASE_SHA" --head "$HEAD_SHA"
+
+  generated:
+    name: generated code
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -24,19 +54,38 @@ jobs:
         with:
           python-version: "3.13"
       - run: pip install -r tools/requirements.txt
-      - name: generated files match contracts/constants.yaml
+      - name: generated files match contracts/constants.yaml and contracts/errors/
         run: python3 tools/gen_constants.py --check
       - name: generated Rust compiles
-        run: >-
-          rustc --edition 2021 --crate-type lib --crate-name usir_constants
-          --out-dir "$RUNNER_TEMP" core/usir-types/src/constants.rs
+        run: |
+          for f in constants error_codes; do
+            rustc --edition 2021 --crate-type lib --crate-name "usir_$f" \
+              --out-dir "$RUNNER_TEMP" "core/usir-types/src/$f.rs"
+          done
       - name: generated Python compiles
-        run: python3 -m py_compile server/synapse-modules/usir_synapse/common/constants.py
+        run: >-
+          python3 -m py_compile
+          server/synapse-modules/usir_synapse/common/constants.py
+          server/synapse-modules/usir_synapse/common/error_codes.py
       - name: generated TypeScript compiles
         run: >-
           npx --yes -p typescript@7.0.2 tsc --noEmit --strict --target es2022
-          web/shared/constants.ts
+          web/shared/constants.ts web/shared/error_codes.ts
+      # The Dart SDK that Flutter 3.50.3 (the app's pinned Flutter) ships, straight
+      # from the Dart release archive and checked against a pinned SHA-256, so no
+      # third-party Action is involved.
+      - name: Dart SDK 3.14.3
+        env:
+          DART_VERSION: 3.14.3
+          DART_SHA256: 648ebde962aab334099dcb5f9bbbce7c58e7b89a343ae8b28290c9723bfabe02
+        run: |
+          base="https://storage.googleapis.com/dart-archive/channels/stable/release"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/dart.zip" \
+            "$base/$DART_VERSION/sdk/dartsdk-linux-x64-release.zip"
+          echo "$DART_SHA256  $RUNNER_TEMP/dart.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/dart.zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/dart-sdk/bin" >> "$GITHUB_PATH"
       - name: generated Dart analyzes
         run: >-
-          docker run --rm -v "$PWD:/w" -w /w dart:3.14
-          dart analyze --fatal-infos app/lib/generated/usir_constants.g.dart
+          dart analyze --fatal-infos
+          app/lib/generated/usir_constants.g.dart app/lib/generated/usir_error_codes.g.dart

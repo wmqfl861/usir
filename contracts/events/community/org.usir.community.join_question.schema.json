@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "org.usir.community.join_question",
+  "description": "The question applicants answer. Non-members cannot read space state, so applicants get it through the community preview API. The answer goes in the reason field of the knock, unencrypted.",
+  "x-usir": {
+    "owner": "wp2",
+    "kind": "state",
+    "room": "space",
+    "state_key": "",
+    "writer": "owner",
+    "encrypted": false,
+    "status": "draft"
+  },
+  "type": "object",
+  "required": [
+    "v",
+    "question"
+  ],
+  "properties": {
+    "v": {
+      "$ref": "../defs.schema.json#/$defs/v"
+    },
+    "question": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 500
+    }
+  },
+  "examples": [
+    {
+      "v": 1,
+      "question": "你是怎么知道这个社群的？"
+    }
+  ]
+}

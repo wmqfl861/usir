@@ -1,0 +1,95 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Identity declaration",
+  "description": "Signed by current_key with ctx usir:identity-declaration:v1. See identity.md.",
+  "x-usir": {
+    "owner": "wp4",
+    "status": "draft"
+  },
+  "type": "object",
+  "required": [
+    "v",
+    "ctx",
+    "root_key",
+    "current_key",
+    "chain",
+    "user_id",
+    "cross_signing_master_key",
+    "ts",
+    "sig"
+  ],
+  "properties": {
+    "v": {
+      "$ref": "../events/defs.schema.json#/$defs/v"
+    },
+    "ctx": {
+      "const": "usir:identity-declaration:v1"
+    },
+    "root_key": {
+      "description": "Ed25519 public key, 32 bytes, base64url without padding.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$"
+    },
+    "current_key": {
+      "description": "Ed25519 public key, 32 bytes, base64url without padding.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$"
+    },
+    "chain": {
+      "type": "array",
+      "items": {
+        "$ref": "key-rotation.schema.json"
+      }
+    },
+    "user_id": {
+      "type": "string",
+      "pattern": "^@k[a-z2-7]{32}:.+$"
+    },
+    "cross_signing_master_key": {
+      "description": "Ed25519 public key, 32 bytes, base64url without padding.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$"
+    },
+    "ts": {
+      "$ref": "../events/defs.schema.json#/$defs/ts_ms"
+    },
+    "sig": {
+      "description": "Ed25519 signature, 64 bytes, base64url without padding.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{85}[AQgw]$"
+    }
+  },
+  "examples": [
+    {
+      "v": 1,
+      "ctx": "usir:identity-declaration:v1",
+      "root_key": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",
+      "current_key": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",
+      "chain": [],
+      "user_id": "@kntpzws6lmootdoeeopwrjolmhcwhysu4:hs1.usir.test",
+      "cross_signing_master_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "ts": 1797465600000,
+      "sig": "AULfoTxT-eUmVV3uVl5W_MSwh0WA9qU3m9vfVESW8UoxgPxvMGyTW9IycsEUHjFoY7UIdXzHjtwcPtSgs12wBw"
+    },
+    {
+      "v": 1,
+      "ctx": "usir:identity-declaration:v1",
+      "root_key": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",
+      "current_key": "PUAXw-hDiVqStwqnTRt-vJyYLM8uxJaMwM1V8Sr0Zgw",
+      "chain": [
+        {
+          "v": 1,
+          "ctx": "usir:key-rotation:v1",
+          "prev_key": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",
+          "new_key": "PUAXw-hDiVqStwqnTRt-vJyYLM8uxJaMwM1V8Sr0Zgw",
+          "ts": 1797465600000,
+          "sig": "8cwQcxVuOHpSJQvSB0jPAJQOD1yZdTzrYAvGKf4F1p7FBV0PIct_a64T351g0l7tAhBn23prnOW7IQYFMZvOCA"
+        }
+      ],
+      "user_id": "@kntpzws6lmootdoeeopwrjolmhcwhysu4:hs1.usir.test",
+      "cross_signing_master_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "ts": 1797552000000,
+      "sig": "X2YRmCzLrJobNuJ_dQyQf9ZQQqVDqi4ajW0EwsKMQNOqtl7m4mkTSn4iE0nuIZhNW7EqjUs8Q_HDZ-d2Z8wlBA"
+    }
+  ]
+}

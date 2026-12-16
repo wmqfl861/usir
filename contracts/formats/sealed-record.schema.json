@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "usir-sealed-v1",
+  "description": "A small record only its owner reads, stored in account data on the server: XChaCha20-Poly1305 under the record key, with the canonical JSON {ctx, room_id, user_id} as additional data. See sealed-record.md.",
+  "x-usir": {
+    "owner": "wp4",
+    "status": "draft"
+  },
+  "type": "object",
+  "required": [
+    "v",
+    "format",
+    "nonce",
+    "ciphertext"
+  ],
+  "properties": {
+    "v": {
+      "$ref": "../events/defs.schema.json#/$defs/v"
+    },
+    "format": {
+      "const": "usir-sealed-v1"
+    },
+    "nonce": {
+      "description": "24 random bytes, base64url without padding. New for every write.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{32}$"
+    },
+    "ciphertext": {
+      "description": "Ciphertext followed by the 16-byte tag, base64url without padding.",
+      "type": "string",
+      "minLength": 22,
+      "pattern": "^[A-Za-z0-9_-]+$"
+    }
+  },
+  "examples": [
+    {
+      "v": 1,
+      "format": "usir-sealed-v1",
+      "nonce": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYX",
+      "ciphertext": "5eBsF_G74_FWKkLs8SmKgy4-Cp_f5yyaJltm_UXuhz8IVenTFR5eNZ3ayW6nQiUyEMqLFCsGjFBm-sNex7IWm5AM3d9t9wPxRH0c8SZJK9I8ZW64iSd98jjkTQ3GYkUgA2saOHN_Fa6KfUqlWW4xMVhcuJOfKA5Q8xktHkn8qoBgixYouMNp9qDoUjZ07pDihTAM8lX_SniEiC87yKKMoVfgylDLfoq2xhYUBxWRyl2s67q6O8AKcV2KKOlPVjCVghbx5ZUjP85RcfF9SZTVb5hJ_0ndhx3LQZ8UWDWAqAn6WujxQSlnUzLyT5VjcGr_4mruS6YwvfsuvouzP9Dl8K77Tq9KYWp9UeyM-iCh864uW36NxTy2EKeP9qRGTpQ0pQH8ZhWN-wut9qu1L5OhvwWoQn_c43b9mTfB0iMgTqAqkw_T5Cve"
+    }
+  ]
+}

@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "org.usir.device.record_key",
+  "description": "Hands the record key from an old device to a new one after the old device verified it, because the SDK does not forward custom secrets. Sent only to cross-signed devices of the sender's own account; the receiver only accepts it from such a device.",
+  "x-usir": {
+    "owner": "wp4",
+    "kind": "to-device",
+    "encrypted": true,
+    "status": "draft"
+  },
+  "type": "object",
+  "required": [
+    "v",
+    "record_key"
+  ],
+  "properties": {
+    "v": {
+      "$ref": "../defs.schema.json#/$defs/v"
+    },
+    "record_key": {
+      "description": "The 32-byte record key, base64url without padding. The same value as the secret org.usir.record_key in secret storage.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$"
+    }
+  },
+  "examples": [
+    {
+      "v": 1,
+      "record_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+    }
+  ]
+}

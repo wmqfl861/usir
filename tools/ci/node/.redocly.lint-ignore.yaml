@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Problems Redocly reports that are not problems (tools/ci/node/redocly.yaml).
+# Public read-only endpoints without parameters: there is no client error to declare.
+../../../contracts/http/client-auth.yaml:
+  operation-4xx-response:
+    - '#/paths/~1_usir~1client~1v1~1server_info/get/responses'
+../../../contracts/http/directory.yaml:
+  operation-4xx-response:
+    - '#/paths/~1v1~1categories/get/responses'

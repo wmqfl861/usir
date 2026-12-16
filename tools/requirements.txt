@@ -1,4 +1,12 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Dependencies of the scripts in tools/ (CI helpers and code generators).
+# Dependencies of the scripts in tools/ (CI helpers, code generators, contract checks).
 pyyaml==6.0.5
 pytest==9.2.0
+# tools/ci/contracts.py validate
+jsonschema==4.26.0
+openapi-spec-validator==0.9.0
+grpcio-tools==1.86.1
+# tools/testvectors/ (reference implementation of the first test vectors)
+pynacl==1.6.2
+canonicaljson==2.0.0
+cryptography==51.0.1

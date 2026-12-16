@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "org.usir.dm.policy",
+  "description": "The sender's transport settings for one DM. Resent when the other side changes devices and confirmed again in every direct-connection handshake.",
+  "x-usir": {
+    "owner": "wp5",
+    "kind": "to-device",
+    "encrypted": true,
+    "status": "draft"
+  },
+  "type": "object",
+  "required": [
+    "v",
+    "room_id",
+    "never_server",
+    "hide_ip",
+    "clock"
+  ],
+  "properties": {
+    "v": {
+      "$ref": "../defs.schema.json#/$defs/v"
+    },
+    "room_id": {
+      "$ref": "../defs.schema.json#/$defs/room_id"
+    },
+    "never_server": {
+      "type": "boolean",
+      "description": "Never use the server for messages of this DM."
+    },
+    "hide_ip": {
+      "type": "boolean",
+      "description": "Hide the IP address: relay only, no direct connection."
+    },
+    "clock": {
+      "$ref": "../defs.schema.json#/$defs/ts_ms"
+    }
+  },
+  "examples": [
+    {
+      "v": 1,
+      "room_id": "!pR7tY1uI3oP5aS7dF9gH1jK3lZ5xC7vB9nM1qW3eR5t",
+      "never_server": false,
+      "hide_ip": true,
+      "clock": 1797465600000
+    }
+  ]
+}

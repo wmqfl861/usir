@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# After a change to contracts/ reaches main, open one issue per consumer of the
+# changed contract files, as listed in OWNERS.yaml (tools/ci/contracts.py
+# notify). A squash commit whose message contains "Contracts-Notify: skip" opens
+# none; that is only for the initial version and pure formatting changes.
+
+name: contracts-notify
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "contracts/**"
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: contracts-notify
+  cancel-in-progress: false
+
+jobs:
+  notify:
+    name: notify consumers
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - run: pip install pyyaml==6.0.5
+      - name: open issues
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.sha }}
+          REPO: ${{ github.repository }}
+        run: python3 tools/ci/contracts.py notify --base "$BEFORE" --head "$AFTER" --repo "$REPO" --create

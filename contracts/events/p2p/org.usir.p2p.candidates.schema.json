@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "org.usir.p2p.candidates",
+  "description": "One batch of candidate addresses. Signalling messages are only exchanged between the two accounts registered for the DM; messages from any other account are dropped.",
+  "x-usir": {
+    "owner": "wp5",
+    "kind": "to-device",
+    "encrypted": true,
+    "status": "draft"
+  },
+  "type": "object",
+  "required": [
+    "v",
+    "room_id",
+    "session_id",
+    "candidates",
+    "sent_ts",
+    "expires_ts"
+  ],
+  "properties": {
+    "v": {
+      "$ref": "../defs.schema.json#/$defs/v"
+    },
+    "room_id": {
+      "$ref": "../defs.schema.json#/$defs/room_id"
+    },
+    "session_id": {
+      "$ref": "../defs.schema.json#/$defs/uuid_v7"
+    },
+    "candidates": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "maxLength": 1024
+      }
+    },
+    "end": {
+      "type": "boolean",
+      "description": "No more candidates will follow."
+    },
+    "sent_ts": {
+      "$ref": "../defs.schema.json#/$defs/ts_ms"
+    },
+    "expires_ts": {
+      "$ref": "../defs.schema.json#/$defs/ts_ms",
+      "description": "Receivers drop the message after this time."
+    }
+  },
+  "examples": [
+    {
+      "v": 1,
+      "room_id": "!pR7tY1uI3oP5aS7dF9gH1jK3lZ5xC7vB9nM1qW3eR5t",
+      "session_id": "019b2a4e-7c1d-7a3b-9f2e-5d4c3b2a1f0e",
+      "candidates": [
+        "candidate:1 1 udp 2122260223 192.0.2.10 54321 typ host"
+      ],
+      "sent_ts": 1797465601000,
+      "expires_ts": 1797465611000
+    }
+  ]
+}

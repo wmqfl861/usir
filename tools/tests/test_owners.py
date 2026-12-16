@@ -54,6 +54,30 @@ def test_shared_files_may_be_changed_by_anyone() -> None:
     assert all(owners.may_change(f"wp{n}", "core/Cargo.lock") for n in range(11))
 
 
+CONSUMERS = """
+version: 1
+paths:
+  - pattern: "**"
+    owner: wp0
+  - pattern: contracts/events/dm/
+    owner: wp5
+    consumers: [wp1, wp3]
+  - pattern: contracts/events/dm/org.usir.dm.nudge.schema.json
+    owner: wp5
+  - pattern: contracts/events/*/README.md
+    owner: wp0
+"""
+
+
+def test_consumers_come_from_the_rule_that_decides_the_owner() -> None:
+    owners = parse_owners(CONSUMERS)
+    assert owners.consumers_of("contracts/events/dm/org.usir.dm.schema.json") == ("wp1", "wp3")
+    # A later rule without consumers does not inherit those of an earlier one.
+    assert owners.consumers_of("contracts/events/dm/org.usir.dm.nudge.schema.json") == ()
+    assert owners.consumers_of("contracts/events/dm/README.md") == ()
+    assert owners.consumers_of("README.md") == ()
+
+
 @pytest.mark.parametrize(
     "text",
     [
@@ -66,6 +90,11 @@ def test_shared_files_may_be_changed_by_anyone() -> None:
         "version: 1\ncaretakers: {wp1: wp2, wp2: wp0}\npaths: [{pattern: '**', owner: wp0}]",
         "version: 1\npaths: [{pattern: '**', owner: wp0, extra: 1}]",
         "version: 1\nextra: 1\npaths: [{pattern: '**', owner: wp0}]",
+        "version: 1\npaths: [{pattern: '**', owner: wp0, consumers: wp1}]",
+        "version: 1\npaths: [{pattern: '**', owner: wp0, consumers: [wp11]}]",
+        "version: 1\npaths: [{pattern: '**', owner: wp0, consumers: [shared]}]",
+        "version: 1\npaths: [{pattern: '**', owner: wp0, consumers: [wp1, wp1]}]",
+        "version: 1\npaths: [{pattern: '**', owner: wp0, consumers: [wp1, wp0]}]",
     ],
 )
 def test_invalid_owners_files(text: str) -> None:
@@ -75,6 +104,11 @@ def test_invalid_owners_files(text: str) -> None:
 
 def test_the_repository_owners_file_is_valid() -> None:
     owners = load_owners(REPO_OWNERS)
+    assert owners.owner_of("contracts/events/dm/org.usir.dm.schema.json") == "wp5"
+    assert "wp3" in owners.consumers_of("contracts/events/dm/org.usir.dm.schema.json")
+    assert owners.owner_of("contracts/errors/dev.yaml") == "wp1"
+    assert owners.owner_of("contracts/http/README.md") == "wp0"
+    assert owners.owner_of("server/synapse-modules/usir_synapse/common/error_codes.py") == "shared"
     assert owners.owner_of("README.md") == "wp0"
     assert owners.owner_of("core/usir-types/src/constants.rs") == "wp0"
     assert owners.owner_of("core/usir-types/src/lib.rs") == "wp3"

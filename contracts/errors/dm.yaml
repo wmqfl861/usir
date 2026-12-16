@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Error codes of the server-side DM rules (usir_synapse.dm). Format: README.md.
+# These are returned from Synapse callbacks, which always answer HTTP 403. The
+# USIR_ code itself is the errcode, the same as on the /_usir APIs; README.md
+# says how the module returns it and which callbacks cannot.
+version: 1
+domain: dm
+owner: wp1
+prefix: USIR_DM_
+errors:
+  - code: USIR_DM_TEMPLATE_REQUIRED
+    http: 403
+    doc: 普通账号只能创建私聊模板的房间：一对一、开启加密、带 org.usir.dm 标记
+    via: callback
+  - code: USIR_DM_THIRD_ACCOUNT
+    http: 403
+    doc: 私聊房间只能有两个账号，拒绝邀请或加入第三个账号
+    via: callback
+  - code: USIR_DM_REQUEST_LIMIT_EXCEEDED
+    http: 403
+    doc: 今天发起的私聊请求已达上限
+    params: [retry_in_ms]
+    retry: true
+    via: callback
+  - code: USIR_DM_NUDGE_LIMIT_EXCEEDED
+    http: 403
+    doc: 对同一个人“叫对方上线”的次数已达上限
+    params: [retry_in_ms]
+    retry: true
+    via: callback

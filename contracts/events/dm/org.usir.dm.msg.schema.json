@@ -1,0 +1,81 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "org.usir.dm.msg",
+  "description": "Decrypted content of a DM message sent through the server (outer type m.room.encrypted). The content is a standard Matrix message content (text, image, voice and file use the standard msgtypes) plus the org.usir.dm field. Recalls use the standard redaction event.",
+  "x-usir": {
+    "owner": "wp5",
+    "kind": "room",
+    "room": "dm",
+    "encrypted": true,
+    "status": "draft"
+  },
+  "type": "object",
+  "required": [
+    "msgtype",
+    "body",
+    "org.usir.dm"
+  ],
+  "properties": {
+    "msgtype": {
+      "enum": [
+        "m.text",
+        "m.image",
+        "m.audio",
+        "m.file",
+        "m.video"
+      ]
+    },
+    "body": {
+      "type": "string"
+    },
+    "org.usir.dm": {
+      "type": "object",
+      "required": [
+        "v",
+        "id",
+        "seq",
+        "epoch",
+        "clock"
+      ],
+      "properties": {
+        "v": {
+          "$ref": "../defs.schema.json#/$defs/v"
+        },
+        "id": {
+          "$ref": "../defs.schema.json#/$defs/uuid_v7",
+          "description": "Globally unique message ID; receivers deduplicate on it across the direct, relay and server paths."
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Sender's sequence number in the current epoch, without gaps."
+        },
+        "epoch": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "clock": {
+          "$ref": "../defs.schema.json#/$defs/ts_ms",
+          "description": "Sender clock value used for display order (clock, sender, seq)."
+        },
+        "reply_to": {
+          "$ref": "../defs.schema.json#/$defs/uuid_v7",
+          "description": "ID of the quoted message."
+        }
+      }
+    }
+  },
+  "examples": [
+    {
+      "msgtype": "m.text",
+      "body": "你好",
+      "org.usir.dm": {
+        "v": 1,
+        "id": "019b2a4e-7c1d-7a3b-9f2e-5d4c3b2a1f0e",
+        "seq": 1,
+        "epoch": 0,
+        "clock": 1797465600000
+      }
+    }
+  ]
+}

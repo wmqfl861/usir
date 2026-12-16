@@ -65,6 +65,8 @@ class Rule:
     pattern: str
     owner: str
     note: str | None = None
+    # Users of a contract file, notified when it changes (contracts.py notify).
+    consumers: tuple[str, ...] = ()
 
 
 @dataclass
@@ -86,6 +88,10 @@ class Owners:
         """The owner, or its caretaker while the owner's work package has not started."""
         owner = self.owner_of(path)
         return self.caretakers.get(owner, owner)
+
+    def consumers_of(self, path: str) -> tuple[str, ...]:
+        """Consumers listed on the rule that decides the owner of ``path``."""
+        return self.rule_for(path).consumers
 
     def may_change(self, wp: str, path: str) -> bool:
         owner = self.owner_of(path)
@@ -122,8 +128,11 @@ def parse_owners(text: str, source: str = OWNERS_FILE) -> Owners:
             "pattern",
             "owner",
             "note",
+            "consumers",
         }:
-            raise OwnersError(f"{where}: needs 'pattern' and 'owner', optionally 'note'")
+            raise OwnersError(
+                f"{where}: needs 'pattern' and 'owner', optionally 'note' and 'consumers'"
+            )
         pattern, owner = entry["pattern"], entry["owner"]
         if not isinstance(pattern, str):
             raise OwnersError(f"{where}: pattern must be a string")
@@ -136,7 +145,18 @@ def parse_owners(text: str, source: str = OWNERS_FILE) -> Owners:
         seen.add(pattern)
         if owner != SHARED and not WP_RE.match(str(owner)):
             raise OwnersError(f"{where}: owner {owner!r} must be wp0..wp10 or '{SHARED}'")
-        rules.append(Rule(pattern=pattern, owner=owner, note=entry.get("note")))
+        consumers = entry.get("consumers", [])
+        if not isinstance(consumers, list) or not all(
+            isinstance(c, str) and WP_RE.match(c) for c in consumers
+        ):
+            raise OwnersError(f"{where}: consumers must be a list of wp0..wp10")
+        if len(set(consumers)) != len(consumers):
+            raise OwnersError(f"{where}: consumers lists a work package twice")
+        if owner in consumers:
+            raise OwnersError(f"{where}: the owner {owner} cannot be its own consumer")
+        rules.append(
+            Rule(pattern=pattern, owner=owner, note=entry.get("note"), consumers=tuple(consumers))
+        )
     if rules[0].pattern != "**":
         raise OwnersError(f"{source}: the first rule must be the catch-all pattern '**'")
     return Owners(rules=rules, caretakers=dict(caretakers))

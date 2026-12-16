@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "org.usir.dm.recall",
+  "description": "Recall of a message that did not go through the server. Used only when the other side is offline and the recall frame cannot be sent on the channel.",
+  "x-usir": {
+    "owner": "wp5",
+    "kind": "to-device",
+    "encrypted": true,
+    "status": "draft"
+  },
+  "type": "object",
+  "required": [
+    "v",
+    "room_id",
+    "message_id"
+  ],
+  "properties": {
+    "v": {
+      "$ref": "../defs.schema.json#/$defs/v"
+    },
+    "room_id": {
+      "$ref": "../defs.schema.json#/$defs/room_id"
+    },
+    "message_id": {
+      "$ref": "../defs.schema.json#/$defs/uuid_v7"
+    }
+  },
+  "examples": [
+    {
+      "v": 1,
+      "room_id": "!pR7tY1uI3oP5aS7dF9gH1jK3lZ5xC7vB9nM1qW3eR5t",
+      "message_id": "019b2a4e-7c1d-7a3b-9f2e-5d4c3b2a1f0e"
+    }
+  ]
+}

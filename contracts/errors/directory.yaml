@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Error codes of the directory and of the module's directory forwarding. Format: README.md.
+version: 1
+domain: directory
+owner: wp10
+prefix: USIR_DIRECTORY_
+errors:
+  - code: USIR_DIRECTORY_UNAVAILABLE
+    http: 503
+    doc: 目录服务连不上，或者这台服务器没有配置目录
+    retry: true
+  - code: USIR_DIRECTORY_NOT_LISTED
+    http: 404
+    doc: 社群没有上架
+  - code: USIR_DIRECTORY_REJECTED
+    http: 403
+    doc: 目录拒收：建房事件与空间编号不符、建房者不属于这台服务器，或者服务器在拒收名单上
+    params: [reason]
+  - code: USIR_DIRECTORY_ASSERTION_INVALID
+    http: 401
+    doc: 治理后台的身份断言签名不对或已过期

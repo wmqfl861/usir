@@ -1,0 +1,144 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//
+// C5: frames of the U社 direct-connection protocol, version 1.
+// Owner: WP5. Status: draft (0A initial version; WP5 completes the fields in phase 1).
+//
+// Layers: signalling (C4 to-device messages org.usir.p2p.*), channel (one reliable,
+// ordered control channel plus one file channel per file in transfer) and frames.
+// After the channel is up both sides run a Noise handshake (pattern suggested NNpsk0,
+// chosen by WP5 and frozen after the G1 security review). The pre-shared key comes
+// from the nonces exchanged in signalling; the prologue binds both user IDs, both
+// device IDs, both DTLS certificate fingerprints and the protocol version. Every
+// frame is then encrypted with the session keys. The public protocol description
+// lives in docs/protocol/.
+//
+// Reliability rules shared by the direct, relay and server paths:
+// - message_id (UUIDv7) is globally unique; receivers deduplicate on it.
+// - seq grows by one per message in the sender's current epoch, without gaps. A
+//   recalled message that was never delivered keeps its seq as a placeholder.
+// - Display order is (clock, sender, seq). A clock more than 5 minutes ahead of the
+//   local time is replaced by the receive time for ordering.
+// - Receipts are a cumulative ack plus a gap list.
+// - Only messages the other side never acknowledged are resent, from the position
+//   after its last ack, on whatever path is available, respecting both transport
+//   settings.
+// - The epoch increments when the peer changes device or identity, when this side
+//   changes device, or when this side restores an older backup. seq restarts.
+// - Relayed file transfers use the smaller of the two relay limits from Hello.
+
+syntax = "proto3";
+
+package usir.p2p.v1;
+
+message Frame {
+  oneof body {
+    Hello hello = 1;
+    Msg msg = 2;
+    Ack ack = 3;
+    Summary summary = 4;
+    Recall recall = 5;
+    Policy policy = 6;
+    FileOffer file_offer = 7;
+    FileAccept file_accept = 8;
+    FileDone file_done = 9;
+    FileCancel file_cancel = 10;
+    Ping ping = 11;
+    Pong pong = 12;
+    Bye bye = 13;
+  }
+}
+
+// Sent by both sides right after the handshake.
+message Hello {
+  uint32 protocol_version = 1;
+  string session_id = 2;          // UUIDv7 from signalling
+  uint64 epoch = 3;
+  Policy policy = 4;              // the sender's transport settings for this DM
+  uint64 relay_file_limit = 5;    // bytes the sender's relay accepts per file, 0 = no relay
+  Summary summary = 6;            // what the sender has received
+}
+
+message Msg {
+  string message_id = 1;          // UUIDv7
+  uint64 seq = 2;
+  uint64 epoch = 3;
+  uint64 clock = 4;               // milliseconds
+  MsgKind kind = 5;
+  bytes body = 6;                 // Matrix-style message content as JSON, UTF-8
+  string reply_to = 7;            // UUIDv7 of the quoted message, empty if none
+}
+
+enum MsgKind {
+  MSG_KIND_UNSPECIFIED = 0;
+  MSG_KIND_TEXT = 1;
+  MSG_KIND_IMAGE = 2;
+  MSG_KIND_AUDIO = 3;
+  MSG_KIND_FILE = 4;
+  MSG_KIND_VIDEO = 5;
+}
+
+// Inclusive range of missing sequence numbers.
+message Gap {
+  uint64 first = 1;
+  uint64 last = 2;
+}
+
+message Ack {
+  uint64 epoch = 1;
+  uint64 acked_seq = 2;           // cumulative: everything up to here is received
+  repeated Gap gaps = 3;          // missing after acked_seq
+}
+
+// Compared on every channel set-up and whenever a receipt arrives through the server.
+message Summary {
+  uint64 epoch = 1;
+  uint64 sent_max_seq = 2;        // highest seq this side has sent
+  uint64 received_seq = 3;        // contiguous seq received from the peer
+  repeated Gap received_gaps = 4;
+}
+
+message Recall {
+  string message_id = 1;
+}
+
+message Policy {
+  bool never_server = 1;
+  bool hide_ip = 2;
+  uint64 clock = 3;
+}
+
+message FileOffer {
+  string file_id = 1;             // UUIDv7
+  string message_id = 2;          // the message the file belongs to
+  string name = 3;
+  uint64 size = 4;
+  string media_type = 5;
+  bytes sha256 = 6;
+  bytes thumbnail = 7;            // optional, small
+}
+
+message FileAccept {
+  string file_id = 1;
+  uint64 offset = 2;              // resume from this byte
+}
+
+message FileDone {
+  string file_id = 1;
+}
+
+message FileCancel {
+  string file_id = 1;
+  string reason = 2;
+}
+
+message Ping {
+  uint64 nonce = 1;
+}
+
+message Pong {
+  uint64 nonce = 1;
+}
+
+message Bye {
+  string reason = 1;
+}

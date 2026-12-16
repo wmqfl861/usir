@@ -1,0 +1,82 @@
+{
+  "format": "usir-testvectors-v1",
+  "generated_by": "tools/testvectors/generate.py",
+  "license": "AGPL-3.0-only",
+  "name": "oidc-nonce/nonce",
+  "spec": "contracts/formats/oidc-nonce.md",
+  "description": "Nonce the app gives to Google or Apple: base64url(SHA-256('usir:oidc-nonce:v1' || server nonce (32 bytes) || server name (UTF-8))). The same server nonce gives a different nonce for every server name.",
+  "cases": [
+    {
+      "id": "zeros@hs1.usir.test",
+      "server_nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "server_name": "hs1.usir.test",
+      "preimage_hex": "757369723a6f6964632d6e6f6e63653a763100000000000000000000000000000000000000000000000000000000000000006873312e757369722e74657374",
+      "sha256_hex": "344a5e04fc7f99a2ac9f76c484f8a6e41c3fed46fd31d548973b7ad4abbf3c74",
+      "nonce": "NEpeBPx_maKsn3bEhPim5Bw_7Ub9MdVIlzt61Ku_PHQ"
+    },
+    {
+      "id": "zeros@hs2.usir.test",
+      "server_nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "server_name": "hs2.usir.test",
+      "preimage_hex": "757369723a6f6964632d6e6f6e63653a763100000000000000000000000000000000000000000000000000000000000000006873322e757369722e74657374",
+      "sha256_hex": "b08224c75d1d48821d123775ee2559f3df9ae09d97ee9a88749cff797039c6d1",
+      "nonce": "sIIkx10dSIIdEjd17iVZ89-a4J2X7pqIdJz_eXA5xtE"
+    },
+    {
+      "id": "zeros@usir.example",
+      "server_nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "server_name": "usir.example",
+      "preimage_hex": "757369723a6f6964632d6e6f6e63653a76310000000000000000000000000000000000000000000000000000000000000000757369722e6578616d706c65",
+      "sha256_hex": "270fa1d20499b4a484e702e3b88272b023050a9c92e70b2f514983d5879daf32",
+      "nonce": "Jw-h0gSZtKSE5wLjuIJysCMFCpyS5wsvUUmD1YedrzI"
+    },
+    {
+      "id": "ones@hs1.usir.test",
+      "server_nonce": "__________________________________________8",
+      "server_name": "hs1.usir.test",
+      "preimage_hex": "757369723a6f6964632d6e6f6e63653a7631ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff6873312e757369722e74657374",
+      "sha256_hex": "37acd4516c847b98526775e78f96aca303129dbf27b4c32dc9b1f674eca375c2",
+      "nonce": "N6zUUWyEe5hSZ3Xnj5asowMSnb8ntMMtybH2dOyjdcI"
+    },
+    {
+      "id": "ones@hs2.usir.test",
+      "server_nonce": "__________________________________________8",
+      "server_name": "hs2.usir.test",
+      "preimage_hex": "757369723a6f6964632d6e6f6e63653a7631ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff6873322e757369722e74657374",
+      "sha256_hex": "503c55f02631ef5e92fbd4f2f1027564d8d23c94c64e82cc2cc4cf887a39049c",
+      "nonce": "UDxV8CYx716S-9Ty8QJ1ZNjSPJTGToLMLMTPiHo5BJw"
+    },
+    {
+      "id": "ones@usir.example",
+      "server_nonce": "__________________________________________8",
+      "server_name": "usir.example",
+      "preimage_hex": "757369723a6f6964632d6e6f6e63653a7631ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff757369722e6578616d706c65",
+      "sha256_hex": "966d2c7733eef756df05b74dacdd53d8ab3fe5a5fd49a7f525d6adaf1efe0ad5",
+      "nonce": "lm0sdzPu91bfBbdNrN1T2Ks_5aX9Saf1Jdatrx7-CtU"
+    },
+    {
+      "id": "counting@hs1.usir.test",
+      "server_nonce": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "server_name": "hs1.usir.test",
+      "preimage_hex": "757369723a6f6964632d6e6f6e63653a7631000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f6873312e757369722e74657374",
+      "sha256_hex": "acc5344cda6781de0227e4e093d6216405b808d3ba88aec25d5422788ce3a80e",
+      "nonce": "rMU0TNpngd4CJ-Tgk9YhZAW4CNO6iK7CXVQieIzjqA4"
+    },
+    {
+      "id": "counting@hs2.usir.test",
+      "server_nonce": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "server_name": "hs2.usir.test",
+      "preimage_hex": "757369723a6f6964632d6e6f6e63653a7631000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f6873322e757369722e74657374",
+      "sha256_hex": "4eeecdf5afd5a1fdb357420ca83b7c01d7cd3ebe918c5ebd051dea89bc825d82",
+      "nonce": "Tu7N9a_Vof2zV0IMqDt8AdfNPr6RjF69BR3qibyCXYI"
+    },
+    {
+      "id": "counting@usir.example",
+      "server_nonce": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "server_name": "usir.example",
+      "preimage_hex": "757369723a6f6964632d6e6f6e63653a7631000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f757369722e6578616d706c65",
+      "sha256_hex": "44e58bb2aaaed1bb1ec2463dd2a871ed1febcfe277dfbd57631d86ddd966ca91",
+      "nonce": "ROWLsqqu0bsewkY90qhx7R_rz-J3371XYx2G3dlmypE"
+    }
+  ]
+}

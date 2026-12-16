@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "org.usir.dm",
+  "description": "Marks a U社 direct-message room. Servers decide the kind of a room from the DM template (one-to-one, encrypted, created by an ordinary account with this marker), not from the marker alone. A DM room has exactly two accounts.",
+  "x-usir": {
+    "owner": "wp5",
+    "kind": "state",
+    "room": "dm",
+    "state_key": "",
+    "writer": "creator",
+    "encrypted": false,
+    "status": "draft"
+  },
+  "type": "object",
+  "required": [
+    "v"
+  ],
+  "properties": {
+    "v": {
+      "$ref": "../defs.schema.json#/$defs/v"
+    }
+  },
+  "examples": [
+    {
+      "v": 1
+    }
+  ]
+}

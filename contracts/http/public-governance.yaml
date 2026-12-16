@@ -1,0 +1,116 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# C3 and C6: /_usir/public/v1 endpoints owned by WP10.
+openapi: 3.1.0
+info:
+  title: U社 public API - version, listing and report hand-over
+  version: 0.1.0
+  license:
+    name: AGPL-3.0-only
+    identifier: AGPL-3.0-only
+  x-usir-owner: wp10
+  x-usir-status: draft
+  description: >
+    Called by other servers' modules and by the directory, after finding this server
+    with the Matrix server discovery rules, over TLS. Not authenticated: returns only
+    public data, or hands over data against a one-time pickup token.
+servers:
+  - url: /
+paths:
+  /_usir/public/v1/version:
+    get:
+      operationId: getVersion
+      summary: Shows that this server runs the U社 module and which features it supports
+      description: Used for compatibility decisions only; the answer can be forged, so it is not a security boundary.
+      security: []
+      responses:
+        '200':
+          description: Module version and features.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [v, module_version, features]
+                properties:
+                  v: {$ref: 'common.yaml#/components/schemas/V'}
+                  module_version: {type: string}
+                  features:
+                    type: array
+                    items: {type: string, pattern: '^[a-z][a-z0-9_.]{0,63}$'}
+        '429': {$ref: 'common.yaml#/components/responses/TooManyRequests'}
+  /_usir/public/v1/listing/{space_id}:
+    get:
+      operationId: getListing
+      summary: Listing data and the space's create event, pulled by the directory
+      description: >
+        The directory checks that the hash of the create event equals the space ID and
+        that its sender belongs to this server. 404 when the community is not listed.
+      security: []
+      parameters:
+        - {name: space_id, in: path, required: true, schema: {$ref: 'common.yaml#/components/schemas/RoomId'}}
+      responses:
+        '200':
+          description: Listing.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [v, card, create_event]
+                properties:
+                  v: {$ref: 'common.yaml#/components/schemas/V'}
+                  card: {$ref: 'common.yaml#/components/schemas/CommunityCard'}
+                  create_event:
+                    type: object
+                    description: The m.room.create event of the space in federation format.
+                    additionalProperties: true
+        '404': {$ref: 'common.yaml#/components/responses/NotFound'}
+      x-usir-errors: [USIR_DIRECTORY_NOT_LISTED]
+  /_usir/public/v1/reports/inbound:
+    post:
+      operationId: receiveReport
+      summary: Another server announces a report for this server
+      description: Only the report ID, the reporting server's name and a one-time pickup token.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [v, report_id, from_server, pickup_token]
+              properties:
+                v: {$ref: 'common.yaml#/components/schemas/V'}
+                report_id: {type: string}
+                from_server: {$ref: 'common.yaml#/components/schemas/ServerName'}
+                pickup_token: {type: string}
+      responses:
+        '200':
+          description: Accepted. This server then fetches the details from from_server.
+          content:
+            application/json:
+              schema: {$ref: 'common.yaml#/components/schemas/Ok'}
+        '403': {$ref: 'common.yaml#/components/responses/Forbidden'}
+        '429': {$ref: 'common.yaml#/components/responses/TooManyRequests'}
+      x-usir-errors: [USIR_GOVERNANCE_SERVER_BLOCKED]
+  /_usir/public/v1/reports/{report_id}:
+    get:
+      operationId: fetchReport
+      summary: Fetch the details and evidence of a handed-over report
+      description: The token works once and only for a short time. The details do not contain the reporter's account.
+      security: []
+      parameters:
+        - {name: report_id, in: path, required: true, schema: {type: string}}
+        - {name: token, in: query, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: Report details.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [v, report]
+                properties:
+                  v: {$ref: 'common.yaml#/components/schemas/V'}
+                  report: {type: object, additionalProperties: true, description: Format defined by WP10.}
+        '403': {$ref: 'common.yaml#/components/responses/Forbidden'}
+        '404': {$ref: 'common.yaml#/components/responses/NotFound'}
+      x-usir-errors: [USIR_GOVERNANCE_PICKUP_TOKEN_INVALID, USIR_GOVERNANCE_REPORT_NOT_FOUND]

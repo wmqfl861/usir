@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "org.usir.community.roles",
+  "description": "The list of admins. Only the owner may write it.",
+  "x-usir": {
+    "owner": "wp2",
+    "kind": "state",
+    "room": "space",
+    "state_key": "",
+    "writer": "owner",
+    "encrypted": false,
+    "status": "draft"
+  },
+  "type": "object",
+  "required": [
+    "v",
+    "admins"
+  ],
+  "properties": {
+    "v": {
+      "$ref": "../defs.schema.json#/$defs/v"
+    },
+    "admins": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "$ref": "../defs.schema.json#/$defs/user_id"
+      }
+    }
+  },
+  "examples": [
+    {
+      "v": 1,
+      "admins": [
+        "@u2abcdefghijklmno:hs2.usir.test"
+      ]
+    }
+  ]
+}

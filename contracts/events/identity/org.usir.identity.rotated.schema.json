@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "org.usir.identity.rotated",
+  "description": "Sent after a key identity rotates its key to every contact it has had a DM with: the account ID and the new identity declaration. The receiver checks the rotation chain and re-reads the profile when the conversation is opened.",
+  "x-usir": {
+    "owner": "wp4",
+    "kind": "to-device",
+    "encrypted": true,
+    "status": "draft"
+  },
+  "type": "object",
+  "required": [
+    "v",
+    "user_id",
+    "declaration"
+  ],
+  "properties": {
+    "v": {
+      "$ref": "../defs.schema.json#/$defs/v"
+    },
+    "user_id": {
+      "$ref": "../defs.schema.json#/$defs/user_id"
+    },
+    "declaration": {
+      "$ref": "../../formats/identity-declaration.schema.json"
+    }
+  },
+  "examples": [
+    {
+      "v": 1,
+      "user_id": "@kntpzws6lmootdoeeopwrjolmhcwhysu4:hs1.usir.test",
+      "declaration": {
+        "v": 1,
+        "ctx": "usir:identity-declaration:v1",
+        "root_key": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",
+        "current_key": "PUAXw-hDiVqStwqnTRt-vJyYLM8uxJaMwM1V8Sr0Zgw",
+        "chain": [
+          {
+            "v": 1,
+            "ctx": "usir:key-rotation:v1",
+            "prev_key": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",
+            "new_key": "PUAXw-hDiVqStwqnTRt-vJyYLM8uxJaMwM1V8Sr0Zgw",
+            "ts": 1797465600000,
+            "sig": "8cwQcxVuOHpSJQvSB0jPAJQOD1yZdTzrYAvGKf4F1p7FBV0PIct_a64T351g0l7tAhBn23prnOW7IQYFMZvOCA"
+          }
+        ],
+        "user_id": "@kntpzws6lmootdoeeopwrjolmhcwhysu4:hs1.usir.test",
+        "cross_signing_master_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+        "ts": 1797552000000,
+        "sig": "X2YRmCzLrJobNuJ_dQyQf9ZQQqVDqi4ajW0EwsKMQNOqtl7m4mkTSn4iE0nuIZhNW7EqjUs8Q_HDZ-d2Z8wlBA"
+      }
+    }
+  ]
+}

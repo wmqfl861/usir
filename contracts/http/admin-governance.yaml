@@ -1,0 +1,245 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# C3: /_usir/admin/v1 endpoints owned by WP10 (reports, accounts, communities, media,
+# blocked servers, directory assertion).
+openapi: 3.1.0
+info:
+  title: U社 admin API - governance
+  version: 0.1.0
+  license:
+    name: AGPL-3.0-only
+    identifier: AGPL-3.0-only
+  x-usir-owner: wp10
+  x-usir-status: draft
+  description: >
+    Suspending accounts, closing communities and quarantining files are carried out by
+    the module as the service account through the local Synapse admin API, which is
+    never exposed to the internet. Field-level details are completed by WP10 in phase 1.
+servers:
+  - url: /
+security:
+  - adminSession: []
+paths:
+  /_usir/admin/v1/reports:
+    get:
+      operationId: listReports
+      summary: List reports
+      parameters:
+        - {name: state, in: query, required: false, schema: {enum: [open, resolved]}}
+        - $ref: 'common.yaml#/components/parameters/Cursor'
+      responses:
+        '200': {$ref: '#/components/responses/Page'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+      x-usir-errors: [USIR_ADMIN_SESSION_REQUIRED, USIR_ADMIN_SESSION_INVALID]
+  /_usir/admin/v1/reports/{report_id}:
+    get:
+      operationId: getReport
+      summary: Report details; evidence stays encrypted until decrypt is called
+      parameters:
+        - {name: report_id, in: path, required: true, schema: {type: string}}
+      responses:
+        '200': {$ref: '#/components/responses/Object'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+        '404': {$ref: 'common.yaml#/components/responses/NotFound'}
+      x-usir-errors: [USIR_ADMIN_SESSION_REQUIRED, USIR_ADMIN_SESSION_INVALID, USIR_GOVERNANCE_REPORT_NOT_FOUND]
+  /_usir/admin/v1/reports/{report_id}/decrypt:
+    post:
+      operationId: decryptReportEvidence
+      summary: Decrypt the evidence of a report
+      parameters:
+        - {name: report_id, in: path, required: true, schema: {type: string}}
+      responses:
+        '200': {$ref: '#/components/responses/Object'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+        '404': {$ref: 'common.yaml#/components/responses/NotFound'}
+      x-usir-errors: [USIR_ADMIN_SESSION_REQUIRED, USIR_ADMIN_SESSION_INVALID, USIR_GOVERNANCE_REPORT_NOT_FOUND]
+  /_usir/admin/v1/reports/{report_id}/resolution:
+    put:
+      operationId: resolveReport
+      summary: Record the outcome of a report
+      parameters:
+        - {name: report_id, in: path, required: true, schema: {type: string}}
+      requestBody: {$ref: '#/components/requestBodies/Action'}
+      responses:
+        '200': {$ref: '#/components/responses/Ok'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+        '404': {$ref: 'common.yaml#/components/responses/NotFound'}
+      x-usir-errors: [USIR_ADMIN_SESSION_REQUIRED, USIR_ADMIN_SESSION_INVALID, USIR_GOVERNANCE_REPORT_NOT_FOUND]
+  /_usir/admin/v1/accounts/{user_id}/suspension:
+    put:
+      operationId: suspendAccount
+      summary: Suspend an account (first step of a ban)
+      parameters:
+        - {name: user_id, in: path, required: true, schema: {$ref: 'common.yaml#/components/schemas/UserId'}}
+      requestBody: {$ref: '#/components/requestBodies/Action'}
+      responses:
+        '200': {$ref: '#/components/responses/Ok'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+      x-usir-errors: [USIR_ADMIN_SESSION_REQUIRED, USIR_ADMIN_SESSION_INVALID]
+    delete:
+      operationId: unsuspendAccount
+      summary: Lift a suspension
+      parameters:
+        - {name: user_id, in: path, required: true, schema: {$ref: 'common.yaml#/components/schemas/UserId'}}
+      responses:
+        '200': {$ref: '#/components/responses/Ok'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+      x-usir-errors: [USIR_ADMIN_SESSION_REQUIRED, USIR_ADMIN_SESSION_INVALID]
+  /_usir/admin/v1/accounts/{user_id}/deactivation:
+    post:
+      operationId: deactivateAccountByOperator
+      summary: Deactivate a suspended account after the appeal period; irreversible
+      parameters:
+        - {name: user_id, in: path, required: true, schema: {$ref: 'common.yaml#/components/schemas/UserId'}}
+      requestBody: {$ref: '#/components/requestBodies/Action'}
+      responses:
+        '200': {$ref: '#/components/responses/Ok'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+        '409': {$ref: 'common.yaml#/components/responses/Conflict'}
+      x-usir-errors: [USIR_ADMIN_SESSION_REQUIRED, USIR_ADMIN_SESSION_INVALID, USIR_GOVERNANCE_APPEAL_PERIOD]
+  /_usir/admin/v1/communities/{space_id}/closure:
+    post:
+      operationId: closeCommunity
+      summary: Close a community
+      description: >
+        Marks it dissolved, asks the directory to delist, stops the reconciler from
+        rebuilding it, removes the members and deletes the rooms. Executed by WP2's
+        reconciler through the hooks of the shared part.
+      parameters:
+        - {name: space_id, in: path, required: true, schema: {$ref: 'common.yaml#/components/schemas/RoomId'}}
+      requestBody: {$ref: '#/components/requestBodies/Action'}
+      responses:
+        '200': {$ref: '#/components/responses/Ok'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+        '404': {$ref: 'common.yaml#/components/responses/NotFound'}
+      x-usir-errors: [USIR_ADMIN_SESSION_REQUIRED, USIR_ADMIN_SESSION_INVALID, USIR_COMMUNITY_NOT_FOUND]
+  /_usir/admin/v1/communities/{space_id}/media:
+    get:
+      operationId: listCommunityMediaByOperator
+      summary: List a community's files by claim (list provided by WP2)
+      parameters:
+        - {name: space_id, in: path, required: true, schema: {$ref: 'common.yaml#/components/schemas/RoomId'}}
+        - $ref: 'common.yaml#/components/parameters/Cursor'
+      responses:
+        '200': {$ref: '#/components/responses/Page'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+      x-usir-errors: [USIR_ADMIN_SESSION_REQUIRED, USIR_ADMIN_SESSION_INVALID]
+  /_usir/admin/v1/media/{server_name}/{media_id}/quarantine:
+    post:
+      operationId: quarantineMedia
+      summary: Quarantine a file
+      parameters:
+        - {name: server_name, in: path, required: true, schema: {$ref: 'common.yaml#/components/schemas/ServerName'}}
+        - {name: media_id, in: path, required: true, schema: {type: string}}
+      requestBody: {$ref: '#/components/requestBodies/Action'}
+      responses:
+        '200': {$ref: '#/components/responses/Ok'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+      x-usir-errors: [USIR_ADMIN_SESSION_REQUIRED, USIR_ADMIN_SESSION_INVALID]
+  /_usir/admin/v1/media/{server_name}/{media_id}:
+    delete:
+      operationId: deleteMedia
+      summary: Delete a file
+      parameters:
+        - {name: server_name, in: path, required: true, schema: {$ref: 'common.yaml#/components/schemas/ServerName'}}
+        - {name: media_id, in: path, required: true, schema: {type: string}}
+      responses:
+        '200': {$ref: '#/components/responses/Ok'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+      x-usir-errors: [USIR_ADMIN_SESSION_REQUIRED, USIR_ADMIN_SESSION_INVALID]
+  /_usir/admin/v1/blocked_servers:
+    get:
+      operationId: getBlockedServers
+      summary: Read the list of blocked servers
+      responses:
+        '200':
+          description: The list.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/BlockedServers'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+      x-usir-errors: [USIR_ADMIN_SESSION_REQUIRED, USIR_ADMIN_SESSION_INVALID]
+    put:
+      operationId: setBlockedServers
+      summary: Replace the list of blocked servers
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/BlockedServers'}
+      responses:
+        '200': {$ref: '#/components/responses/Ok'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+      x-usir-errors: [USIR_ADMIN_SESSION_REQUIRED, USIR_ADMIN_SESSION_INVALID]
+  /_usir/admin/v1/directory_assertion:
+    post:
+      operationId: createDirectoryAssertion
+      summary: Short-lived signed identity assertion for the directory's admin API
+      description: >
+        Only on the official server. Signed with ctx usir:directory-assertion:v1
+        (contracts/formats/signing.md); the directory checks it with the official
+        server's public key from its configuration.
+      responses:
+        '200':
+          description: The assertion.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [v, assertion]
+                properties:
+                  v: {$ref: 'common.yaml#/components/schemas/V'}
+                  assertion: {type: object, additionalProperties: true, description: Fields defined by WP10.}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+        '404': {$ref: 'common.yaml#/components/responses/NotFound'}
+      x-usir-errors: [USIR_ADMIN_SESSION_REQUIRED, USIR_ADMIN_SESSION_INVALID]
+components:
+  securitySchemes:
+    adminSession: {$ref: 'common.yaml#/components/securitySchemes/adminSession'}
+  schemas:
+    BlockedServers:
+      type: object
+      required: [v, servers]
+      properties:
+        v: {$ref: 'common.yaml#/components/schemas/V'}
+        servers:
+          type: array
+          items: {$ref: 'common.yaml#/components/schemas/ServerName'}
+  requestBodies:
+    Action:
+      required: false
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              v: {$ref: 'common.yaml#/components/schemas/V'}
+              note: {type: string, maxLength: 1000, description: "Operator's note, kept with the action."}
+  responses:
+    Ok:
+      description: Done.
+      content:
+        application/json:
+          schema: {$ref: 'common.yaml#/components/schemas/Ok'}
+    Object:
+      description: The object. Fields defined by WP10.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [v]
+            properties:
+              v: {$ref: 'common.yaml#/components/schemas/V'}
+            additionalProperties: true
+    Page:
+      description: One page of items. Item fields defined by WP10.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [v, items]
+            properties:
+              v: {$ref: 'common.yaml#/components/schemas/V'}
+              items:
+                type: array
+                items: {type: object, additionalProperties: true}
+              next_cursor: {$ref: 'common.yaml#/components/schemas/Cursor'}
