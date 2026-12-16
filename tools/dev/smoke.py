@@ -7,8 +7,11 @@ Checks, against a running dev environment (``tools/dev/env.sh up``):
 1. the development login issues login tokens, and ``m.login.token`` turns them
    into access tokens for two accounts;
 2. bad input to the development login gets a ``USIR_`` error code;
-3. password login and open registration are disabled;
-4. one account can invite the other into an encrypted room, the other joins,
+3. ``usir_synapse.UsirModule`` started: its router answers for ``/_usir`` (the
+   development login waits for the start-up and would answer 503 after a failed
+   one) and its service account exists;
+4. password login and open registration are disabled;
+5. one account can invite the other into an encrypted room, the other joins,
    and both a room event and a to-device message reach the other account.
 
 This covers the server side of what the minimal Matrix wrapper (0B) needs.
@@ -124,6 +127,16 @@ def run(base_url: str) -> None:
     if bad.get("errcode") != "USIR_DEV_INVALID_LOCALPART":
         raise SmokeError(f"unexpected error for a bad localpart: {bad}")
     print("ok   bad localpart rejected with USIR_DEV_INVALID_LOCALPART")
+
+    missing = anon.request("GET", "/_usir/public/v1/smoke-missing", expect=404)
+    if missing.get("errcode") != "M_UNRECOGNIZED":
+        raise SmokeError(f"/_usir is not served by the usir_synapse router: {missing}")
+    server_name = alice.user_id.split(":", 1)[1]  # type: ignore[attr-defined]
+    service = urllib.parse.quote(f"@usir-service:{server_name}")
+    profile = alice.request("GET", f"/_matrix/client/v3/profile/{service}")
+    if profile.get("displayname") != "U社":
+        raise SmokeError(f"the usir_synapse service account is missing: {profile}")
+    print("ok   usir_synapse started: router, migrations, service account")
 
     flows = {f["type"] for f in anon.request("GET", "/_matrix/client/v3/login")["flows"]}
     if "m.login.password" in flows:

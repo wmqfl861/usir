@@ -34,6 +34,8 @@ pipelines:
   server:
     - server/
     - tools/dev/
+    # The integration test asserts these responses on the pinned Synapse.
+    - contracts/testvectors/errors/
     - .github/workflows/server.yml
   core:
     - core/

@@ -1,0 +1,182 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""A Synapse module that only the integration test loads: routes that exercise common.
+
+It adds one route per access kind, a rate-limited public route and a route that calls
+the local Synapse admin API as the service account, so that the test sees the router,
+the admin session checks and the admin API client working inside a real Synapse.
+
+``CallbackProbe`` rejects the requests named in ``TRIGGERS`` the way the subpackages
+will, with ``callback_rejection`` and ``UsirError`` and the codes of
+contracts/testvectors/errors/callback.json, plus the two callbacks that cannot carry
+a USIR_ code (contracts/errors/README.md).
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+from synapse.module_api import NOT_SPAM, ModuleApi
+from synapse.module_api.errors import Codes
+
+from usir_synapse.common.errors import UsirError, callback_rejection
+from usir_synapse.common.ratelimit import AddressRateLimiter, Limit
+from usir_synapse.common.router import Access, AdminSession, Call, Group, router_for
+from usir_synapse.common.service import (
+    AdminApiError,
+    ServiceAccount,
+    SynapseAdminClient,
+    SynapseHttpSender,
+)
+from usir_synapse.common.state import MemoryStateStore
+
+ADMIN_COOKIE_VALUE = "probe-session"
+CALLBACK_VECTORS = (
+    Path(__file__).resolve().parents[4] / "contracts" / "testvectors" / "errors" / "callback.json"
+)
+#: What makes the probe reject a request with each case of the vectors.
+TRIGGERS = {
+    "create-room": "probe:create-room",  # room name
+    "invite": "probe-invitee",  # localpart of the invitee
+    "join": "probe-joiner",  # localpart of the user who joins
+    "send-message": "org.usir.probe.message",  # event type
+    "send-state": "org.usir.community",  # state event type
+    "send-state-no-params": "org.usir.community.mute",  # state event type
+}
+#: user_may_send_state_event rejects this state event type with a USIR_ code that Synapse drops.
+STATE_SPAM_TYPE = "org.usir.probe.state"
+#: check_media_file_for_spam rejects uploads with exactly this content.
+REJECTED_UPLOAD = b"probe: rejected upload"
+
+
+def load_callback_cases() -> dict[str, dict[str, Any]]:
+    data = json.loads(CALLBACK_VECTORS.read_text(encoding="utf-8"))
+    return {case["id"]: case for case in data["cases"]}
+
+
+class CallbackProbe:
+    def __init__(self, api: ModuleApi) -> None:
+        self._cases = load_callback_cases()
+        assert set(self._cases) == set(TRIGGERS), "every case of the vectors needs a trigger"
+        api.register_spam_checker_callbacks(
+            user_may_create_room=self.user_may_create_room,
+            user_may_invite=self.user_may_invite,
+            user_may_join_room=self.user_may_join_room,
+            check_event_for_spam=self.check_event_for_spam,
+            user_may_send_state_event=self.user_may_send_state_event,
+            check_media_file_for_spam=self.check_media_file_for_spam,
+        )
+        api.register_third_party_rules_callbacks(check_event_allowed=self.check_event_allowed)
+
+    def _rejection(self, case_id: str) -> tuple[Codes, dict[str, Any]]:
+        expect = self._cases[case_id]["expect"]
+        return callback_rejection(expect["errcode"], **expect["params"])
+
+    def _error(self, case_id: str) -> UsirError:
+        raised = self._cases[case_id]["module"]["raises"]
+        return UsirError(raised["errcode"], raised["error"], **raised["additional_fields"])
+
+    async def user_may_create_room(self, user_id: str, room_config: dict[str, Any]) -> Any:
+        if room_config.get("name") == TRIGGERS["create-room"]:
+            return self._rejection("create-room")
+        return NOT_SPAM
+
+    async def user_may_invite(self, inviter: str, invitee: str, room_id: str) -> Any:
+        if invitee.startswith(f"@{TRIGGERS['invite']}:"):
+            return self._rejection("invite")
+        return NOT_SPAM
+
+    async def user_may_join_room(self, user_id: str, room_id: str, is_invited: bool) -> Any:
+        if user_id.startswith(f"@{TRIGGERS['join']}:"):
+            return self._rejection("join")
+        return NOT_SPAM
+
+    async def check_event_for_spam(self, event: Any) -> Any:
+        if event.type == TRIGGERS["send-message"]:
+            return self._rejection("send-message")
+        return NOT_SPAM
+
+    async def check_event_allowed(self, event: Any, state_events: Any) -> tuple[bool, None]:
+        for case_id in ("send-state", "send-state-no-params"):
+            if event.type == TRIGGERS[case_id] and event.get_state_key() == "":
+                raise self._error(case_id)
+        return True, None
+
+    async def user_may_send_state_event(
+        self, user_id: str, room_id: str, event_type: str, state_key: str, content: Any
+    ) -> Any:
+        if event_type == STATE_SPAM_TYPE:
+            return callback_rejection("USIR_COMMUNITY_INVALID_STATE", event_type=event_type)
+        return NOT_SPAM
+
+    async def check_media_file_for_spam(self, file: Any, file_info: Any) -> Any:
+        chunks: list[bytes] = []
+        await file.write_chunks_to(chunks.append)
+        if b"".join(chunks) == REJECTED_UPLOAD:
+            return Codes.FORBIDDEN, {"errcode": "USIR_MEDIA_TOO_LARGE", "max_bytes": 1}
+        return NOT_SPAM
+
+
+class _Sessions:
+    async def verify(self, token: str) -> AdminSession | None:
+        if token == ADMIN_COOKIE_VALUE:
+            return AdminSession("probe", "probe-operator", 2**53 - 1)
+        return None
+
+
+class ProbeModule:
+    def __init__(self, config: dict[str, Any], api: ModuleApi) -> None:
+        self._api = api
+        self._callbacks = CallbackProbe(api)
+        clock = api.get_current_time_msec
+        self._limiter = AddressRateLimiter(MemoryStateStore(), clock)
+        service = ServiceAccount(api, config["service_localpart"], clock)
+        self._admin = SynapseAdminClient(
+            service, config["admin_api_base_url"], SynapseHttpSender(api)
+        )
+        router = router_for(api)
+        router.install_admin_sessions(_Sessions(), owner="probe")
+        router.add(
+            Group.CLIENT, "GET", "/probe/whoami", self._whoami, access=Access.USER, owner="probe"
+        )
+        router.add(
+            Group.ADMIN, "POST", "/probe/echo", self._echo, access=Access.ADMIN, owner="probe"
+        )
+        router.add(
+            Group.PUBLIC, "GET", "/probe/limited", self._limited, access=Access.NONE, owner="probe"
+        )
+        router.add(
+            Group.CLIENT,
+            "GET",
+            "/probe/admin_api",
+            self._admin_api,
+            access=Access.USER,
+            owner="probe",
+        )
+
+    @staticmethod
+    def parse_config(config: dict[str, Any]) -> dict[str, Any]:
+        return config
+
+    async def _whoami(self, call: Call) -> tuple[int, dict[str, Any]]:
+        return 200, {"user_id": call.user_id, "device_id": call.device_id}
+
+    async def _echo(self, call: Call) -> tuple[int, dict[str, Any]]:
+        assert call.admin is not None
+        return 200, {"actor": call.admin.actor, "body": call.json()}
+
+    async def _limited(self, call: Call) -> tuple[int, dict[str, Any]]:
+        await self._limiter.check("probe.limited", call.client_address, Limit(0.01, 2))
+        return 200, {}
+
+    async def _admin_api(self, call: Call) -> tuple[int, dict[str, Any]]:
+        assert call.user_id is not None
+        devices = await self._admin.list_devices(call.user_id)
+        destination = await self._admin.destination("hs2.usir.test")
+        try:
+            await self._admin.purge_status("no-such-purge")
+            missing = None
+        except AdminApiError as e:
+            missing = e.code
+        return 200, {"devices": devices, "destination": destination, "missing": missing}

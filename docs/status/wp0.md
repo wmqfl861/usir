@@ -1,6 +1,6 @@
 # WP0 公共基础
 
-- 阶段：骨架完成；0A 和 0B 第一步并行进行
+- 阶段：骨架完成；0A 的接口约定和服务器底座已合并，开发环境和需求追踪表在做；0B 第一步进行中
 - 更新时间：2026-12-16
 
 WP0 分三段：骨架（本线程）、0A 接口约定和服务器底座（本线程接着做，之后担任集成值守）、0B 客户端底座（另一条线程，分两步）。0A 和 0B 都属于 WP0，PR 标题的范围都写 `wp0`。
@@ -16,16 +16,22 @@ WP0 分三段：骨架（本线程）、0A 接口约定和服务器底座（本�
 - 最小的开发服务器：`tools/dev/env.sh up` 拉起一台 Synapse 1.167.0（`hs1.usir.test`）加 PostgreSQL 18 和开发登录模块 `usir_synapse_dev`，`tools/dev/env.sh smoke` 走通开发登录、令牌登录、加密房间的邀请和加入、房间消息和设备间消息。
 - 进度页模板和 `docs/` 各目录的说明，架构决定记录 0001。
 
+0A 已合并的部分：
+
+- 接口约定 C3 到 C7 的初版（#2）：事件的 JSON Schema，三组 `/_usir` 接口和目录接口的 OpenAPI，直连协议的 Protobuf，数据格式的说明，按领域分文件的 55 个错误码，按定义方登记进 `OWNERS.yaml`。经审核线程评审一次，按评审改了四处后合并，改动记在 `contracts/CHANGELOG.md`。
+- 第一批测试向量（#2）：账号 ID 的推导、签名的通用做法（含 Ed25519 严格核对的反例）、第三方登录的随机数，以及 Synapse 回调返回的错误应答。
+- 接口约定的流水线（#2）：Schema 和 OpenAPI 的格式校验、引用检查、Redocly 和 json-schema-ref-parser 的复核、错误码和常量的生成结果一致、测试向量可重新生成；合并后按 `OWNERS.yaml` 给使用方建 issue。
+- 服务器底座（#3）：`usir_synapse` 的唯一入口 `UsirModule`、公共部分 `common`、九个子包的空壳和各自的升级脚本目录；服务器流水线跑单元测试和在真实 Synapse 1.167.0 上的集成测试。
+- WP1、WP2、WP10 开启后，去掉了它们在 `OWNERS.yaml` 里由 wp0 代管的行。
+
 ## 下一步
 
 0A（本线程）：
 
-1. C3 到 C7 的初版：事件的 JSON Schema，三组 `/_usir` 接口和目录接口的 OpenAPI，直连协议的 Protobuf，数据格式的说明，按领域分文件的错误码表。按定义方拆分文件并登记进 `OWNERS.yaml`。开发登录的两个错误码 `USIR_DEV_BAD_REQUEST`、`USIR_DEV_INVALID_LOCALPART` 也登记进去。写完在线程里报告，由协调者开启审核线程评审。
-2. 第一批测试向量：账号 ID 的推导、签名的通用做法、第三方登录的随机数。
-3. `usir_synapse` 的骨架和公共部分 `common`，九个子包的空壳和各自的升级脚本目录。
-4. 本地开发环境扩成两台互相联邦的 Synapse，各带 PostgreSQL、coturn 和入口代理，外加邮件、短信、第三方登录和推送的替身。Synapse 配置按技术方案的配置基线写初版。
-5. 接口约定和服务器两条流水线：约定文件的格式校验、生成代码的一致性检查、改动约定时给使用方建 issue。
-6. 需求追踪表的初版。
+1. 本地开发环境扩成两台互相联邦的 Synapse，各带 PostgreSQL、coturn 和入口代理，外加邮件、短信、第三方登录和推送的替身。Synapse 配置按技术方案的配置基线写初版。替身的形式已告诉 WP1：邮件用 Mailpit，短信、第三方登录和推送是一个 Python 替身服务。
+2. 需求追踪表的初版：按需求文档逐条列出，填上负责的工作包。
+
+0A 完成后本线程担任集成值守。
 
 0B（另一条线程）第一步：Rust 工作区和各模块的骨架，C2 的接口和四个基础假实现，最小的 Matrix 封装，核心库的流水线。第二步：C1 的入口对象、Dart 绑定和 Mock 机制，Flutter 空壳 App，三端编译，App 和安装包的流水线。
 
@@ -38,10 +44,12 @@ WP0 分三段：骨架（本线程）、0A 接口约定和服务器底座（本�
 - 流水线：`.github/workflows/core.yml`、`app.yml`、`mobile-build.yml` 是留给 0B 的空壳。它们由 `ci.yml` 按 `tools/ci/pipelines.yaml` 的路径触发，作为可复用工作流被调用，所以文件里保留 `on: workflow_call`。
 - `CONTRIBUTING.md` 末尾留了一处，写在测试里加载主机版核心库的做法。三端编译的问题和解决办法写成一份架构决定记录。
 
-## 给 WP1 的交接说明（WP1 开启时）
+## 给 WP1 的交接说明
 
+- `server/` 除 `server/deploy/dev/` 外归 WP1，包括 `common` 和 `usir_synapse_dev`。别的工作包要改 `common` 时提给 WP1。
 - `usir_synapse_dev` 归 WP1。WP1 的 `auth` 用登录检查回调拒绝一切不是由它放行的登录，两者同时加载时，开发登录要在 `auth` 的放行记录里登记，否则会被拒绝。
 - Synapse 模块的网页资源会挂到每一个 HTTP 监听端口上，包括联邦端口；哪些路径对外暴露由入口代理决定。
+- 经 Synapse 回调拒绝请求时，客户端收到的 `errcode` 就是 `USIR_` 码，这依赖 Synapse 没有写进文档的行为。`tests/integration/` 按 `contracts/testvectors/errors/callback.json` 核对它，升级 Synapse 时这个测试必须通过。
 
 ## 已经达到的验收标准
 
@@ -49,7 +57,13 @@ G0 的六条要等 0A 和 0B 都完成。骨架这一段的交付物都有测试
 
 - 常量：`tools/tests/test_gen_constants.py`，CI 的 contracts 流水线编译四种生成结果。
 - 归属、分流、SPDX：`tools/tests/` 下的测试，CI 的 tools 流水线。
-- 开发登录：`server/synapse-modules/tests/dev/` 的 34 个单元测试；CI 的 server 流水线拉起开发环境跑 `tools/dev/smoke.py`；手工确认过在非开发域名的服务器上 Synapse 拒绝加载这个模块。
+- 开发登录：`server/synapse-modules/tests/dev/` 的单元测试；CI 的 server 流水线拉起开发环境跑 `tools/dev/smoke.py`；手工确认过在非开发域名的服务器上 Synapse 拒绝加载这个模块。
+
+0A 已合并的部分：
+
+- 接口约定：`tools/ci/contracts.py validate` 和 `tools/ci/check_contracts_tools.sh`，CI 的 contracts 流水线；测试在 `tools/tests/test_contracts.py`。
+- 测试向量：`tools/testvectors/generate.py --check`，`tools/tests/test_testvectors.py` 用 PyNaCl 和 OpenSSL 两种实现核对每个签名用例。
+- 服务器底座：`server/synapse-modules/tests/` 的 331 个单元测试和 8 个集成测试（#3 的 CI 记录），开发环境的冒烟测试检查路由、启动和服务账号。
 
 ## 没有解决的问题
 
