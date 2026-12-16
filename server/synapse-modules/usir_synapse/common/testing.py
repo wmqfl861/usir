@@ -40,6 +40,49 @@ T = TypeVar("T")
 #: Fixed start of the fake clock: 2026-01-01T00:00:00Z.
 START_MS = 1_767_225_600_000
 
+#: The callbacks Synapse 1.167.0 accepts from modules, by registration method.
+_SPAM_CHECKER_CALLBACKS = frozenset(
+    {
+        "check_event_for_spam",
+        "should_drop_federated_event",
+        "user_may_join_room",
+        "user_may_invite",
+        "federated_user_may_invite",
+        "user_may_create_room",
+        "user_may_create_room_alias",
+        "user_may_publish_room",
+        "user_may_send_state_event",
+        "check_username_for_spam",
+        "check_registration_for_spam",
+        "check_media_file_for_spam",
+        "check_login_for_spam",
+    }
+)
+_THIRD_PARTY_RULES_CALLBACKS = frozenset(
+    {
+        "check_event_allowed",
+        "on_create_room",
+        "check_threepid_can_be_invited",
+        "check_visibility_can_be_modified",
+        "on_new_event",
+        "check_can_shutdown_room",
+        "check_can_deactivate_user",
+        "on_profile_update",
+        "on_user_deactivation_status_changed",
+        "on_threepid_bind",
+        "on_add_user_third_party_identifier",
+        "on_remove_user_third_party_identifier",
+    }
+)
+_MEDIA_REPOSITORY_CALLBACKS = frozenset(
+    {
+        "get_media_config_for_user",
+        "is_user_allowed_to_upload_media_of_size",
+        "get_media_upload_limits_for_user",
+        "on_media_upload_limit_exceeded",
+    }
+)
+
 
 def resolve[T](awaitable: Awaitable[T]) -> T:
     """Run a coroutine (or take a Deferred) to its end, which must come synchronously."""
@@ -187,6 +230,9 @@ class FakeModuleApi:
         self.access_tokens: dict[str, tuple[str, str | None]] = {}
         self.login_tokens: list[tuple[str, int]] = []
         self.ratelimit_override_callbacks: list[Callable[..., Any]] = []
+        #: Module callbacks by name (check_event_allowed, user_may_join_room, ...), in
+        #: the order they were registered, as Synapse calls them.
+        self.module_callbacks: dict[str, list[Callable[..., Any]]] = {}
         self.looping_calls: list[FakeLoopingCall] = []
         self.delayed_calls: list[FakeDelayedCall] = []
         self.background_processes: list[str] = []
@@ -205,6 +251,13 @@ class FakeModuleApi:
 
     def get_current_time_msec(self) -> int:
         return self.clock.now_ms
+
+    def is_mine(self, user_id: str) -> bool:
+        return user_id.split(":", 1)[-1] == self.server_name
+
+    async def sleep(self, seconds: float) -> None:
+        """Moves the clock instead of waiting; runs no delayed calls."""
+        self.clock.advance(int(seconds * 1000))
 
     # -- web resources --------------------------------------------------------
 
@@ -300,6 +353,25 @@ class FakeModuleApi:
     ) -> None:
         if get_ratelimit_override_for_user is not None:
             self.ratelimit_override_callbacks.append(get_ratelimit_override_for_user)
+
+    def register_spam_checker_callbacks(self, **callbacks: Callable[..., Any] | None) -> None:
+        self._record_callbacks(_SPAM_CHECKER_CALLBACKS, callbacks)
+
+    def register_third_party_rules_callbacks(self, **callbacks: Callable[..., Any] | None) -> None:
+        self._record_callbacks(_THIRD_PARTY_RULES_CALLBACKS, callbacks)
+
+    def register_media_repository_callbacks(self, **callbacks: Callable[..., Any] | None) -> None:
+        self._record_callbacks(_MEDIA_REPOSITORY_CALLBACKS, callbacks)
+
+    def _record_callbacks(
+        self, known: frozenset[str], callbacks: dict[str, Callable[..., Any] | None]
+    ) -> None:
+        unknown = sorted(set(callbacks) - known)
+        if unknown:
+            raise TypeError(f"Synapse 1.167.0 has no such callbacks: {unknown}")
+        for name, callback in callbacks.items():
+            if callback is not None:
+                self.module_callbacks.setdefault(name, []).append(callback)
 
     # -- database -------------------------------------------------------------
 

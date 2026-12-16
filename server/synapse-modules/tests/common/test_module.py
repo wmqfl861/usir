@@ -17,10 +17,17 @@ from usir_synapse.common.context import (
     FEATURE_SUBPACKAGES,
     ModuleContext,
     UsirConfig,
+    build_context,
     parse_config,
 )
 from usir_synapse.common.router import Access, Call, Group
-from usir_synapse.common.testing import FakeAdminApi, FakeModuleApi, FakeRequest, resolve
+from usir_synapse.common.testing import (
+    START_MS,
+    FakeAdminApi,
+    FakeModuleApi,
+    FakeRequest,
+    resolve,
+)
 
 SERVICE = "@usir-service:hs1.usir.test"
 OWNERS = {
@@ -194,12 +201,35 @@ def test_unknown_tunables_in_the_config_fail_the_start() -> None:
 
 @pytest.mark.parametrize("name", FEATURE_SUBPACKAGES)
 def test_subpackage_shells(name: str) -> None:
+    """Every sub-package names its owner and sets up on a context of its own; the shells
+    and the packages filled in so far take no options."""
     sub = importlib.import_module(f"usir_synapse.{name}")
     assert OWNERS[name] == sub.OWNER
     assert sub.__doc__ and f"({OWNERS[name].upper()})" in sub.__doc__
-    sub.setup(None, {})  # type: ignore[arg-type]
+    sub.setup(build_context(FakeModuleApi(), parse_config({})), {})  # type: ignore[arg-type]
     with pytest.raises(ValueError, match="no options"):
-        sub.setup(None, {"option": 1})  # type: ignore[arg-type]
+        sub.setup(build_context(FakeModuleApi(), parse_config({})), {"option": 1})  # type: ignore[arg-type]
+
+
+def test_the_fake_module_api_records_module_callbacks() -> None:
+    api = FakeModuleApi()
+
+    async def callback(*args: Any) -> None:
+        return None
+
+    api.register_third_party_rules_callbacks(check_event_allowed=callback, on_new_event=None)
+    api.register_spam_checker_callbacks(user_may_join_room=callback)
+    api.register_media_repository_callbacks(get_media_upload_limits_for_user=callback)
+    assert api.module_callbacks == {
+        "check_event_allowed": [callback],
+        "user_may_join_room": [callback],
+        "get_media_upload_limits_for_user": [callback],
+    }
+    with pytest.raises(TypeError, match="no such callbacks"):
+        api.register_spam_checker_callbacks(check_event_allowed=callback)
+    assert api.is_mine("@a:hs1.usir.test") and not api.is_mine("@a:hs2.usir.test")
+    resolve(api.sleep(1.5))
+    assert api.clock.now_ms == START_MS + 1500
 
 
 def test_package_exports_the_module() -> None:
