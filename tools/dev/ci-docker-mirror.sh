@@ -49,3 +49,35 @@ if ! docker info --format '{{range .RegistryConfig.Mirrors}}{{.}} {{end}}' | gre
   exit 1
 fi
 echo "Docker Hub images now come through $MIRROR first"
+
+# Diagnostics while Docker Hub refuses the runners (temporary): the client's
+# registry settings, names only, and one pull by digest with and without them.
+echo "docker $(docker version --format '{{.Server.Version}}'), $(docker info --format '{{.Driver}}')"
+python3 - <<'PY'
+import json
+import os
+import pathlib
+
+path = pathlib.Path(os.environ.get("DOCKER_CONFIG", pathlib.Path.home() / ".docker")) / "config.json"
+if not path.exists():
+    print(f"{path}: none")
+else:
+    config = json.loads(path.read_text() or "{}")
+    print(f"{path}: keys {sorted(config)}")
+    print("  auths for:", sorted(config.get("auths", {})))
+    print("  credsStore:", config.get("credsStore"), "credHelpers for:", sorted(config.get("credHelpers", {})))
+PY
+probe="axllent/mailpit:v1.35.1@sha256:1f1a10999bb1ff72519f4d2693b1e08d878dd90f3beeb6abb5ecf1889f960721"
+if docker pull -q "$probe" >/dev/null 2>/tmp/probe.err; then
+  echo "probe pull with the runner's Docker config: ok"
+  docker image rm -f "$probe" >/dev/null
+else
+  echo "probe pull with the runner's Docker config: $(tail -1 /tmp/probe.err)"
+  empty="$(mktemp -d)"
+  if DOCKER_CONFIG="$empty" docker pull -q "$probe" >/dev/null 2>/tmp/probe.err; then
+    echo "probe pull without credentials: ok"
+    docker image rm -f "$probe" >/dev/null
+  else
+    echo "probe pull without credentials: $(tail -1 /tmp/probe.err)"
+  fi
+fi
