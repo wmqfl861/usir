@@ -123,15 +123,12 @@ def membership_becomes(base, token, room, user, want, tries=20):
     return seen
 
 
-def community(base, token, name):
+def community(base, token, name, description=None):
     """An open community through the module; its space and its chat channel."""
-    st, res = req(
-        base,
-        "POST",
-        "/_usir/client/v1/communities",
-        {"v": 1, "name": name, "join_mode": "open"},
-        token,
-    )
+    body = {"v": 1, "name": name, "join_mode": "open"}
+    if description is not None:
+        body["description"] = description
+    st, res = req(base, "POST", "/_usir/client/v1/communities", body, token)
     need("create a community", st, res)
     space = res["space_id"]
     for _ in range(60):

@@ -48,6 +48,42 @@ def test_search_forwards_only_the_search_fields() -> None:
     assert request.headers == {"Content-Type": "application/json"}
 
 
+def test_search_leaves_out_what_this_server_does_not_deal_with() -> None:
+    server = Server()
+    token = server.api.login("alice")
+    governance = server.module.part("governance")
+    blocked_space = card(3)["space_id"]
+    resolve(governance.blocked.put("spam.example", None, server.api.clock.now_ms))
+    resolve(
+        governance.blocked_communities.put(
+            blocked_space, "hs3.usir.test", None, None, server.api.clock.now_ms
+        )
+    )
+    cards = [
+        card(1),
+        {**card(2), "server_name": "spam.example"},
+        {**card(3), "server_name": "hs3.usir.test"},
+        {**card(4), "server_name": "hs2.usir.test:8448"},
+        {**card(5), "server_name": "a.spam.example"},
+    ]
+    server.directory_service.answer(
+        "/v1/search", (200, {"v": 1, "items": cards, "next_cursor": "b2"})
+    )
+    status, body = search(server, {"v": 1, "q": "桌游"}, token)
+    assert status == 200
+    # This server's own, and a server not probed yet (allowed until its answer comes).
+    assert body == {"v": 1, "items": [cards[0], cards[3], cards[4]], "next_cursor": "b2"}
+
+    # A page can end up empty: the app keeps paging while there is a cursor.
+    server.directory_service.answer(
+        "/v1/search", (200, {"v": 1, "items": [cards[1], cards[2]], "next_cursor": "b3"})
+    )
+    assert search(server, {"v": 1, "q": "桌游"}, token) == (
+        200,
+        {"v": 1, "items": [], "next_cursor": "b3"},
+    )
+
+
 @pytest.mark.parametrize(
     ("body", "errcode"),
     [
