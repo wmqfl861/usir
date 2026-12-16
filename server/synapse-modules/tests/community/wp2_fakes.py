@@ -16,14 +16,18 @@ over federation. Everything resolves synchronously.
 from __future__ import annotations
 
 import copy
+import json
+import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from typing import Any
+from urllib.parse import unquote
 
 from synapse.module_api.errors import Codes, SynapseError
 
 from usir_synapse import UsirModule
 from usir_synapse.common.router import Group
+from usir_synapse.common.service import HttpResponse
 from usir_synapse.common.testing import FakeAdminApi, FakeModuleApi, FakeRequest, resolve
 from usir_synapse.community import Community
 
@@ -178,7 +182,13 @@ class RoomServer(FakeModuleApi):
         authorize: Callable[[], None] | None = None,
     ) -> FakeEvent:
         """Like Synapse: ``check_event_allowed`` (local events only), the Matrix rules,
-        then the event is stored and ``on_new_event`` called."""
+        then the event is stored and ``on_new_event`` called.
+
+        A state event from another server first goes through ``check_event_for_spam``,
+        as everything Synapse receives over federation does (old messages of the tests
+        stand for history received earlier, so they do not). When no user of this
+        server is joined any more afterwards, the room's current state is dropped, as
+        Synapse does once it is no longer in a room (the creator stays known)."""
         before = dict(room.state)
         if local:
             for callback in self.module_callbacks.get("check_event_allowed", []):
@@ -188,11 +198,16 @@ class RoomServer(FakeModuleApi):
                         403, "This event is not allowed in this context", Codes.FORBIDDEN
                     )
                 assert replacement is None
+        elif event.state_key is not None:
+            for spam_check in self.module_callbacks.get("check_event_for_spam", []):
+                resolve(spam_check(event))
         if authorize is not None:
             authorize()
         room.timeline.append(event)
         if event.state_key is not None:
             room.state[(event.type, event.state_key)] = event
+            if event.type == MEMBER and not any(self.is_mine(u) for u in room.members()):
+                room.state.clear()
         after = dict(room.state)
         for callback in self.module_callbacks.get("on_new_event", []):
             resolve(callback(event, after))
@@ -210,7 +225,8 @@ class RoomServer(FakeModuleApi):
         assert self.is_mine(user_id)
         assert config.get("room_version") == "12"
         self._room_serial += 1
-        room = FakeRoom(f"!room{self._room_serial}", creator=user_id)
+        # Room version 12 IDs have no server part; the suffix keeps two fakes apart.
+        room = FakeRoom(f"!room{self._room_serial}-{self.server_name.split('.')[0]}", user_id)
         self.rooms[room.room_id] = room
         creation = {"room_version": "12", **config.get("creation_content", {})}
         initial = {
@@ -405,6 +421,34 @@ class RoomServer(FakeModuleApi):
         event = self._event(room, MEMBER, sender, {**content, "membership": membership}, target)
         return self._persist(room, event, local=local, authorize=authorize)
 
+    # -- messages and copies of other servers' rooms ---------------------------
+
+    def message(self, sender: str, room_id: str, *, ts: int | None = None) -> FakeEvent:
+        """An encrypted message, sent here or (another server's user) arriving over
+        federation; ``ts`` is its ``origin_server_ts``, now by default."""
+        room = self.rooms[room_id]
+        event = self._event(room, "m.room.encrypted", sender, {"ciphertext": "x"}, None)
+        if ts is not None:
+            event.origin_server_ts = ts
+        return self._persist(room, event, local=self.is_mine(sender))
+
+    def copy_rooms(self, source: RoomServer, room_ids: Iterable[str]) -> None:
+        """This server gets a copy of another server's rooms, as federation gives it
+        once one of its users joins (``join_copy``)."""
+        for room_id in room_ids:
+            self.rooms[room_id] = copy.deepcopy(source.rooms[room_id])
+
+    def join_copy(self, user_id: str, room_id: str) -> FakeEvent:
+        """One of this server's users joins a copied room (the Matrix rules are the
+        other server's to check)."""
+        assert self.is_mine(user_id)
+        room = self.rooms[room_id]
+        event = self._event(room, MEMBER, user_id, {"membership": "join"}, user_id)
+        return self._persist(room, event, local=False)
+
+    def joined_local(self, room_id: str) -> int:
+        return sum(1 for user in self.rooms[room_id].members() if self.is_mine(user))
+
     # -- users of other servers -----------------------------------------------
 
     def remote(
@@ -433,16 +477,110 @@ class RoomServer(FakeModuleApi):
 # ---------------------------------------------------------------------------
 
 
+def _answer(status: int, body: Any) -> HttpResponse:
+    return HttpResponse(status, json.dumps(body).encode())
+
+
+class RoomAdminApi(FakeAdminApi):
+    """``FakeAdminApi`` with the room endpoints of retention, on ``RoomServer``'s rooms.
+
+    - ``GET /v1/rooms``: every room by room ID, with its creator and the number of this
+      server's joined members, in pages of offsets.
+    - ``POST /v1/purge_history``: like Synapse with ``purge_up_to_ts`` (the fake uses
+      ``origin_server_ts`` for the time Synapse received an event): the last event
+      before the time is the cut and stays, every message before it goes (this
+      server's only with ``delete_local_events``), state stays; 404 ``M_NOT_FOUND``
+      when nothing lies before the time.
+    - ``DELETE /v2/rooms``: the room is gone.
+    - ``GET /v1/rooms/<room>/members``: the joined members; 404 for a room that is gone,
+      but not for one that this server is no longer in.
+
+    Purges and deletions end at once with ``purge_status`` and ``delete_status``.
+    """
+
+    def __init__(self, api: RoomServer) -> None:
+        super().__init__(api)
+        self.room_api = api
+        #: (room ID, purge_up_to_ts) of every purge started.
+        self.purges: list[tuple[str, int]] = []
+        self.purge_status = "complete"
+        #: Rooms deleted through the admin API, in order.
+        self.deleted: list[str] = []
+        self.delete_status = "complete"
+
+    def _builtin(self, method: str, path: str, body: Any, admin: str) -> HttpResponse:
+        api = self.room_api
+        match = re.fullmatch(r"/v1/rooms\?from=(\d+)&limit=(\d+)", path)
+        if match and method == "GET":
+            start, limit = int(match.group(1)), int(match.group(2))
+            ids = sorted(api.rooms)
+            rooms = []
+            for room_id in ids[start : start + limit]:
+                rooms.append(
+                    {
+                        "room_id": room_id,
+                        "creator": api.rooms[room_id].creator,
+                        "joined_local_members": api.joined_local(room_id),
+                    }
+                )
+            answer: dict[str, Any] = {"rooms": rooms, "offset": start, "total_rooms": len(ids)}
+            if start + limit < len(ids):
+                answer["next_batch"] = start + limit
+            return _answer(200, answer)
+        match = re.fullmatch(r"/v1/purge_history/([^/]+)", path)
+        if match and method == "POST":
+            room = api.rooms.get(unquote(match.group(1)))
+            before = int(body["purge_up_to_ts"])
+            timeline = room.timeline if room is not None else []
+            older = [e for e in timeline if e.origin_server_ts < before]
+            if room is None or not older:
+                return _answer(404, {"errcode": "M_NOT_FOUND", "error": "nothing to purge"})
+            self.purges.append((room.room_id, before))
+            cut = room.timeline.index(older[-1])
+            room.timeline = [
+                e
+                for i, e in enumerate(room.timeline)
+                if i >= cut
+                or e.state_key is not None
+                or (api.is_mine(e.sender) and not body.get("delete_local_events"))
+            ]
+            return _answer(200, {"purge_id": f"purge{len(self.purges)}"})
+        if re.fullmatch(r"/v1/purge_history_status/[^/]+", path) and method == "GET":
+            return _answer(200, {"status": self.purge_status})
+        match = re.fullmatch(r"/v2/rooms/([^/?]+)", path)
+        if match and method == "DELETE":
+            room_id = unquote(match.group(1))
+            api.rooms.pop(room_id, None)
+            self.deleted.append(room_id)
+            return _answer(200, {"delete_id": f"delete{len(self.deleted)}"})
+        if re.fullmatch(r"/v2/rooms/delete_status/[^/]+", path) and method == "GET":
+            return _answer(200, {"status": self.delete_status})
+        match = re.fullmatch(r"/v1/rooms/([^/?]+)/members", path)
+        if match and method == "GET":
+            room = api.rooms.get(unquote(match.group(1)))
+            if room is None:
+                return _answer(404, {"errcode": "M_NOT_FOUND", "error": "Room not found"})
+            members = sorted(room.members())
+            return _answer(200, {"members": members, "total": len(members)})
+        return super()._builtin(method, path, body, admin)
+
+
 SERVICE = "@usir-service:hs1.usir.test"
 CLIENT = "/_usir/client/v1"
 
 
 @dataclass
 class Server:
-    """One homeserver running only the community package."""
+    """One homeserver running the community package (and others, if asked)."""
 
     api: RoomServer
     module: UsirModule
+    admin: RoomAdminApi
+    subpackages: tuple[str, ...] = ("community",)
+    tunables: dict[str, Any] = field(default_factory=dict)
+
+    def part(self, name: str) -> Any:
+        return self.module.part(name)
 
     @property
     def community(self) -> Community:
@@ -487,24 +625,32 @@ class Server:
         api.clock = self.api.clock
         api._events = self.api._events
         api._room_serial = self.api._room_serial
+        api.media = self.api.media
         for call in self.api.delayed_calls:
             if call.active():
                 call.cancel()
-        return _start(api, {})
+        return _start(api, self.tunables, self.subpackages)
 
 
-def start_server(server_name: str = "hs1.usir.test", **tunables: Any) -> Server:
-    """A homeserver with only the community package, started."""
-    return _start(RoomServer(server_name), tunables)
+def start_server(
+    server_name: str = "hs1.usir.test",
+    *,
+    subpackages: Iterable[str] = ("community",),
+    **tunables: Any,
+) -> Server:
+    """A homeserver with the community package (by default only that one), started."""
+    return _start(RoomServer(server_name), tunables, tuple(subpackages))
 
 
-def _start(api: RoomServer, tunables: dict[str, Any]) -> Server:
+def _start(api: RoomServer, tunables: dict[str, Any], subpackages: tuple[str, ...]) -> Server:
+    admin = RoomAdminApi(api)
+    config = {"subpackages": list(subpackages), "tunables": tunables}
     module = UsirModule(
-        UsirModule.parse_config({"subpackages": ["community"], "tunables": tunables}),
+        UsirModule.parse_config(config),
         api,  # type: ignore[arg-type]
-        http=FakeAdminApi(api),
+        http=admin,
     )
     assert resolve(module.started)
-    server = Server(api, module)
+    server = Server(api, module, admin, subpackages, dict(tunables))
     server.settle()  # the start-up full pass
     return server

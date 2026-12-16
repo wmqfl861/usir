@@ -312,8 +312,17 @@ x-usir-server-info:
       community on this server are kept, in days. The owner chooses within
       [community_days_min, community_days_max]; a new community starts with
       community_days_default. Announcements and group files are kept until deleted.
+      Each server keeps a community's messages within its own range, so a member on
+      another server may lose them sooner.
     required: [community_days_default, community_days_min, community_days_max]
     properties:
       community_days_default: {type: integer, minimum: 1}
       community_days_min: {type: integer, minimum: 1}
       community_days_max: {type: integer, minimum: 1}
+      dm_days:
+        type: integer
+        minimum: 1
+        description: >
+          How long this server keeps the messages of direct-message rooms, in days (the
+          tunable retention.dm_days, 3 by default). Files sent in them expire with them.
+          Absent on a server without WP2's retention.

@@ -17,16 +17,18 @@ python3 -m pytest -q -p no:cacheprovider .
 docker compose -f server/deploy/dev/compose.yaml restart hs1 hs2
 ```
 
-开发环境没有起来时，全部测试跳过。
+开发环境没有起来时，全部测试跳过；设了 `USIR_E2E_REQUIRE_ENV=1`（每晚的流水线）时改为立即以退出码 1 结束，不会因为全部跳过而算通过。
 
 | 文件 | 内容 |
 | --- | --- |
 | `harness.py` | 两台服务器的小客户端（登录、读写状态、加入、敲门、踢出和封禁、发消息），以及容器的控制：重启、用 SIGKILL 杀掉、在数据库里执行 SQL、改可调数值后重启 |
 | `test_federation.py` | 验收标准 3、4、7、12、13 里需要第二台服务器的部分：hs2 的成员跟着空间进出频道、被禁言到期恢复、全员禁言时群主和管理员照常发言、hs2 的管理员禁言 hs1 的成员、新建频道时邀请 hs2 的成员、改为申请后审核、hs2 关掉检查后写入不合法的设置 |
 | `test_restart.py` | 验收标准 2 的后半句：30 个频道的拉黑或全员禁言执行到一半时用 SIGKILL 杀掉 hs1，重启后自动补齐。杀早了或杀晚了就撤销重来，直到数据库显示正好做到一半 |
+| `test_retention.py` | 验证报告 06 和 07，验收标准 5、6、8、9、10 里需要第二台服务器的部分。时间压缩（保留期的一天是一秒，清除每 5 秒一轮），hs2 的聊天频道最多保留 3 天，比社群定的 20 天短：hs2 先清除同一个频道，hs2 的成员往前翻页时 hs1 补回来的旧消息被存成没有内容的事件、看不到，群公告不清除，hs1 到 20 天再清除；hs2 的成员在聊天频道里发的文件随消息到期，群文件留着，额度按社群统计；转让群主后原群主改设置、任命管理员、改频道、解散、移出、发群公告和删消息都被拒绝，新群主都能做，新建的频道也跟着新群主；解散后 hs1 删除房间，hs2 删除副本、文件和额度。每一步的耗时打印出来 |
 | `scale.py` | 验证报告 04 的测量，见下文 |
+| `purge_scale.py` | 验证报告 06 的测量：时间压缩后读三轮清除的日志，见下文 |
 
-`test_restart.py` 会杀掉并重启 hs1，`test_federation.py` 的最后一个测试会改 hs2 的可调数值并重启 hs2，结束后复原。两者都不适合和别人的测试同时跑。
+`test_restart.py` 会杀掉并重启 hs1，`test_federation.py` 的最后一个测试会改 hs2 的可调数值并重启 hs2，`test_retention.py` 开始时改两台服务器的可调数值、各重启一次，结束后复原（约两分钟），`purge_scale.py` 也一样。它们都不适合和别人的测试同时跑。
 
 ## 测量
 
@@ -50,6 +52,22 @@ python3 scale.py latency --room <房间> --owner <群主> --member <成员>     
 | `latency-5000.jsonl` | 发消息的耗时：注册和不注册两个回调，两种事件缓存 |
 | `setup-join-rate.jsonl` | 搭建 5000 人的社群时空间成员数的变化 |
 | `pyspy-joins-2600-members.txt` | 搭建到约 2600 人时 hs1 主线程的采样 |
+
+清除的测量：
+
+```sh
+python3 purge_scale.py --out purge.jsonl                 # 两台服务器各读三轮，结束后复原
+python3 purge_scale.py --server hs1 --keep --out purge.jsonl   # 只测 hs1，留着压缩的时间
+```
+
+时间压缩后，第一轮把聊天频道里 90 秒以前、其他房间里 3 秒以前的消息都清掉，报告 04 那个 5000 人的社群里全部成员的加入事件都在这条线以前，所以第一轮就是这些大房间的第一次清除。每轮的数字取自模块自己的日志行，清除前后另记大房间的事件数。结果和结论见 [验证报告 06](../../../docs/verification/06-retention-and-quota.md) 和 [验证报告 07](../../../docs/verification/07-transfer-and-dissolve.md)：
+
+| 文件 | 内容 |
+| --- | --- |
+| `purge-loose.jsonl` | `purge_scale.py`，两路并行的清除，hs1 和 hs2 各三轮，以及清除前后的大房间 |
+| `purge-rounds-sequential-hs1.txt` | 改成两路并行之前，一次一个房间时 hs1 的第一轮 |
+| `purge-first-hs1-tasks.jsonl` | 同一次的第一轮里 Synapse 自己记下的每个清除任务的耗时，以及第二轮任务调度的停顿，从 hs1 的日志整理 |
+| `e2e-retention-loose.txt` | 宽松限速下跑 `test_retention.py`，带每一步的耗时 |
 
 ## 代码检查
 
