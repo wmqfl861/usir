@@ -49,6 +49,21 @@ have() { command -v "$1" >/dev/null 2>&1; }
 
 py_has() { python3 -c "import $1" >/dev/null 2>&1; }
 
+# The modules of tools/requirements.txt that the contracts checks import; the
+# tools tests run those checks too.
+CONTRACTS_MODULES=(yaml jsonschema openapi_spec_validator grpc_tools nacl canonicaljson cryptography)
+
+# first_missing <module...>: print the first module that python3 cannot import.
+first_missing() {
+  local m
+  for m in "$@"; do
+    if ! py_has "$m"; then
+      echo "$m"
+      return
+    fi
+  done
+}
+
 ruff_cmd() {
   if have ruff; then
     echo ruff
@@ -83,13 +98,12 @@ check_policy() {
 }
 
 check_contracts() {
-  local m
-  for m in yaml jsonschema openapi_spec_validator grpc_tools nacl canonicaljson cryptography; do
-    if ! py_has "$m"; then
-      skip contracts "pip install -r tools/requirements.txt (no module $m)"
-      return
-    fi
-  done
+  local missing
+  missing=$(first_missing "${CONTRACTS_MODULES[@]}")
+  if [ -n "$missing" ]; then
+    skip contracts "pip install -r tools/requirements.txt (no module $missing)"
+    return
+  fi
   step "contracts validate" python3 tools/ci/contracts.py validate
   step "generated files" tools/gen.sh --check
   if have rustc; then
@@ -170,8 +184,10 @@ check_web() {
 }
 
 check_tools() {
-  if ! py_has pytest || ! py_has yaml; then
-    skip tools "pip install -r tools/requirements.txt"
+  local missing
+  missing=$(first_missing pytest "${CONTRACTS_MODULES[@]}")
+  if [ -n "$missing" ]; then
+    skip tools "pip install -r tools/requirements.txt (no module $missing)"
     return
   fi
   step "tools tests" python3 -m pytest -q -p no:cacheprovider tools/tests
