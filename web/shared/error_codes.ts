@@ -85,11 +85,21 @@ export const USIR_DM_TEMPLATE_REQUIRED = "USIR_DM_TEMPLATE_REQUIRED";
 export const USIR_DM_THIRD_ACCOUNT = "USIR_DM_THIRD_ACCOUNT";
 /** governance (owner wp10), HTTP 409 */
 export const USIR_GOVERNANCE_APPEAL_PERIOD = "USIR_GOVERNANCE_APPEAL_PERIOD";
+/** governance (owner wp10), HTTP 403, returned by a Synapse callback */
+export const USIR_GOVERNANCE_COMMUNITY_BLOCKED = "USIR_GOVERNANCE_COMMUNITY_BLOCKED";
+/** governance (owner wp10), HTTP 400 */
+export const USIR_GOVERNANCE_EVIDENCE_INVALID = "USIR_GOVERNANCE_EVIDENCE_INVALID";
+/** governance (owner wp10), HTTP 409 */
+export const USIR_GOVERNANCE_IS_LOCAL = "USIR_GOVERNANCE_IS_LOCAL";
+/** governance (owner wp10), HTTP 409 */
+export const USIR_GOVERNANCE_NOT_LOCAL = "USIR_GOVERNANCE_NOT_LOCAL";
+/** governance (owner wp10), HTTP 409 */
+export const USIR_GOVERNANCE_NOT_SUSPENDED = "USIR_GOVERNANCE_NOT_SUSPENDED";
 /** governance (owner wp10), HTTP 403 */
 export const USIR_GOVERNANCE_PICKUP_TOKEN_INVALID = "USIR_GOVERNANCE_PICKUP_TOKEN_INVALID";
 /** governance (owner wp10), HTTP 404 */
 export const USIR_GOVERNANCE_REPORT_NOT_FOUND = "USIR_GOVERNANCE_REPORT_NOT_FOUND";
-/** governance (owner wp10), HTTP 403 */
+/** governance (owner wp10), HTTP 403, returned by a Synapse callback */
 export const USIR_GOVERNANCE_SERVER_BLOCKED = "USIR_GOVERNANCE_SERVER_BLOCKED";
 /** governance (owner wp10), HTTP 400 */
 export const USIR_GOVERNANCE_TARGET_INVALID = "USIR_GOVERNANCE_TARGET_INVALID";
@@ -159,9 +169,14 @@ export const ERROR_CODES: Readonly<Record<string, { http: number; retry: boolean
   USIR_DM_TEMPLATE_REQUIRED: { http: 403, retry: false, viaCallback: true },
   USIR_DM_THIRD_ACCOUNT: { http: 403, retry: false, viaCallback: true },
   USIR_GOVERNANCE_APPEAL_PERIOD: { http: 409, retry: false, viaCallback: false },
+  USIR_GOVERNANCE_COMMUNITY_BLOCKED: { http: 403, retry: false, viaCallback: true },
+  USIR_GOVERNANCE_EVIDENCE_INVALID: { http: 400, retry: false, viaCallback: false },
+  USIR_GOVERNANCE_IS_LOCAL: { http: 409, retry: false, viaCallback: false },
+  USIR_GOVERNANCE_NOT_LOCAL: { http: 409, retry: false, viaCallback: false },
+  USIR_GOVERNANCE_NOT_SUSPENDED: { http: 409, retry: false, viaCallback: false },
   USIR_GOVERNANCE_PICKUP_TOKEN_INVALID: { http: 403, retry: false, viaCallback: false },
   USIR_GOVERNANCE_REPORT_NOT_FOUND: { http: 404, retry: false, viaCallback: false },
-  USIR_GOVERNANCE_SERVER_BLOCKED: { http: 403, retry: false, viaCallback: false },
+  USIR_GOVERNANCE_SERVER_BLOCKED: { http: 403, retry: false, viaCallback: true },
   USIR_GOVERNANCE_TARGET_INVALID: { http: 400, retry: false, viaCallback: false },
   USIR_MEDIA_ADDRESS_INVALID: { http: 400, retry: false, viaCallback: false },
   USIR_MEDIA_CLAIM_EXPIRED: { http: 410, retry: false, viaCallback: false },

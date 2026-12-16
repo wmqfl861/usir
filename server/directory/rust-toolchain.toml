@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Toolchain of the directory service, for the dev container and the directory
+# pipeline. Kept on the same release as core/rust-toolchain.toml; the directory
+# moves when the core library does.
+
+[toolchain]
+channel = "1.97.0"
+profile = "minimal"
+components = ["rustfmt", "clippy"]

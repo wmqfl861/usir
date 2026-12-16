@@ -196,6 +196,74 @@ async fn foreign_servers_cannot_list_other_spaces() {
     dir.finish().await;
 }
 
+/// Acceptance 2, with C6: before the first listing the directory asks
+/// `/_usir/public/v1/version`, and refuses servers that do not show the U社
+/// module with the feature listing. An answer that shows it is remembered for
+/// a day, any other answer for an hour; an unreachable server is not.
+#[tokio::test]
+async fn only_usir_servers_are_listed() {
+    let hs1 = FakeHomeserver::start(HS1).await;
+    let hs2 = FakeHomeserver::start(HS2).await;
+    let dir = TestDirectory::with_homeservers(&[&hs1, &hs2], "").await;
+    let a = space(HS1, 30);
+    hs1.list(&a, card(&a, "围棋社", "", "games", &["围棋"], 3));
+
+    // A Matrix server without the module does not know the path.
+    hs1.set_version(Some(Answer::Status(404)));
+    let (status, body) = dir.submit(HS1, &a.id).await;
+    assert_eq!(status, 403);
+    assert_eq!(body["errcode"], "USIR_DIRECTORY_REJECTED");
+    assert_eq!(body["reason"], "not_usir_server");
+    assert_eq!(dir.status(HS1, &a.id).await, None);
+    assert_eq!(hs1.requests(), 0, "the listing itself was not fetched");
+
+    // The module is installed now, but the answer is remembered for an hour.
+    hs1.set_version(None);
+    assert_eq!(dir.submit(HS1, &a.id).await.1["reason"], "not_usir_server");
+    assert_eq!(hs1.version_requests(), 1);
+    dir.advance(HOUR_MS).await;
+    assert_eq!(dir.submit(HS1, &a.id).await.0, 202);
+    assert_eq!(dir.status(HS1, &a.id).await.as_deref(), Some("listed"));
+    assert_eq!(hs1.version_requests(), 2);
+
+    // A module without the feature listing.
+    hs2.set_version(Some(Answer::Json(
+        json!({"v": 1, "module_version": "0.1.0", "features": ["reports"]}),
+    )));
+    let b = space(HS2, 31);
+    hs2.list(&b, card(&b, "象棋社", "", "games", &["象棋"], 3));
+    assert_eq!(dir.submit(HS2, &b.id).await.1["reason"], "not_usir_server");
+
+    // The answer that showed the module serves every community of the server
+    // for a day, and listed communities are not asked about again.
+    let c = space(HS1, 32);
+    hs1.list(&c, card(&c, "围棋二社", "", "games", &["围棋"], 2));
+    assert_eq!(dir.submit(HS1, &c.id).await.0, 202);
+    assert_eq!(hs1.version_requests(), 2);
+    dir.advance(DAY_MS).await;
+    assert_eq!(dir.search(&[("tag", "围棋")]).await.len(), 2);
+    assert_eq!(hs1.version_requests(), 2);
+
+    // An unreachable server is not remembered: the pending pull is retried.
+    hs2.set_version(None);
+    hs2.set_down(true);
+    let d = space(HS2, 33);
+    hs2.list(&d, card(&d, "象棋二社", "", "games", &["象棋"], 2));
+    assert_eq!(dir.submit(HS2, &d.id).await.0, 202);
+    let entry = dir
+        .store
+        .entry(HS2, &d.id)
+        .await
+        .expect("entry")
+        .expect("pending");
+    assert_eq!(entry.status.as_str(), "pending");
+    assert_eq!(entry.last_error.as_deref(), Some("status_503"));
+    hs2.set_down(false);
+    dir.advance(10 * 60 * 1000).await;
+    assert_eq!(dir.status(HS2, &d.id).await.as_deref(), Some("listed"));
+    dir.finish().await;
+}
+
 /// Acceptance 3: a 404 delists at once; seven days unreachable delists
 /// automatically, and the community is listed again when its server is back.
 /// Time is compressed with the manual clock.
