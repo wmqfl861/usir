@@ -3,13 +3,16 @@
 
 install.sh itself runs against Docker (see server/deploy/README.md); these checks keep
 the properties that the install relies on from slipping in an edit: the Synapse version
-the modules are tested with, no development package, the privacy rules of the ingress
-proxy, the relay and the logs, and where each service listens.
+the modules are tested with, no development package, the pages of the backend, the
+privacy rules of the ingress proxy, the relay and the logs, and where each service listens.
 """
 
 from __future__ import annotations
 
+import os
 import re
+import shutil
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -35,10 +38,48 @@ def test_the_image_is_the_synapse_the_modules_are_tested_with() -> None:
     base = re.search(r"^FROM matrixdotorg/synapse:v(\S+)@sha256:[0-9a-f]{64}$", dockerfile, re.M)
     assert base is not None, "the base image is pinned by tag and digest"
     assert base.group(1) == pinned.group(1)
-    # Only the release package goes in, and the build proves the dev one is absent.
+    # Only the built pages and the release package go in, and the build proves the dev
+    # package is absent.
     copies = [line for line in dockerfile.splitlines() if line.startswith("COPY")]
-    assert copies == ["COPY usir_synapse /usr/local/lib/usir/usir_synapse"]
+    assert copies == [
+        f"COPY admin-ui {ADMIN_UI_DIR}",
+        "COPY usir_synapse /usr/local/lib/usir/usir_synapse",
+    ]
     assert "find_spec('usir_synapse_dev') is None" in dockerfile
+
+
+ADMIN_UI_DIR = "/usr/local/share/usir/admin"
+
+
+def server_yaml(home: Path, **variables: str) -> Any:
+    """config/server.yaml as install.sh writes it, by its own function."""
+    script = (DEPLOY / "install.sh").read_text(encoding="utf-8")
+    function = re.search(r"^write_server_yaml\(\) \{$.*?^\}$", script, re.M | re.S)
+    assert function is not None
+    (home / "config").mkdir()
+    env = {"HOME_DIR": str(home), "DOMAIN": "hs1.example.org", "SMTP_HOST": "", **variables}
+    bash = shutil.which("bash")
+    assert bash is not None
+    subprocess.run(  # noqa: S603 - a fixed script with test values
+        [bash, "-euc", f"{function.group(0)}\nwrite_server_yaml"],
+        env={**env, "PATH": os.environ.get("PATH", "")},
+        check=True,
+    )
+    return yaml.safe_load((home / "config" / "server.yaml").read_text(encoding="utf-8"))
+
+
+def test_the_backend_pages_are_in_the_image_where_governance_reads_them(
+    tmp_path: Path,
+) -> None:
+    dockerfile = (DEPLOY / "synapse" / "Dockerfile").read_text(encoding="utf-8")
+    # governance does not start without index.html, so the build stops first.
+    assert f"RUN test -f {ADMIN_UI_DIR}/index.html" in dockerfile
+    install = (DEPLOY / "install.sh").read_text(encoding="utf-8")
+    assert 'build_admin_ui "$context/admin-ui"' in install
+    assert '-f "$root/web/admin/Dockerfile"' in install
+    (module,) = server_yaml(tmp_path)["modules"]
+    assert module["module"] == "usir_synapse.UsirModule"
+    assert module["config"]["governance"] == {"admin_ui_dir": ADMIN_UI_DIR}
 
 
 def test_every_service_uses_the_hosts_network_and_pinned_images() -> None:

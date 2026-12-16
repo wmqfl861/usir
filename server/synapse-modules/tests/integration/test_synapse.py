@@ -36,6 +36,7 @@ from probe_module import (
     load_callback_cases,
 )
 
+from tests.auth.sms_sink import SmsSink
 from tests.auth.smtp_sink import SmtpSink
 
 pytestmark = pytest.mark.integration
@@ -54,6 +55,9 @@ IDENTITY_KEY = "KioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKio="
 ADMIN_LINK_KEY = "KysrKysrKysrKysrKysrKysrKysrKysrKysrKysrKys="
 EMAIL = "integration.alice@example.org"
 TURN_SECRET = "integration-turn-secret-0123"
+SMS_TOKEN = "integration-sms-token"
+#: China Mobile's service number, the usual example; the SMS goes to the test's webhook.
+PHONE = "+8613800138000"
 TURN_URIS = ["turn:127.0.0.1:3478?transport=udp", "turns:127.0.0.1:443?transport=tcp"]
 
 
@@ -94,7 +98,7 @@ def free_port() -> int:
         return int(s.getsockname()[1])
 
 
-def write_config(directory: Path, port: int, smtp_port: int) -> Path:
+def write_config(directory: Path, port: int, smtp_port: int, sms_port: int | None = None) -> Path:
     from signedjson.key import generate_signing_key, write_signing_keys
 
     with open(directory / "signing.key", "w") as fh:
@@ -170,6 +174,13 @@ def write_config(directory: Path, port: int, smtp_port: int) -> Path:
             },
         ],
     }
+    if sms_port is not None:
+        usir = next(m for m in config["modules"] if m["module"] == "usir_synapse.UsirModule")
+        usir["config"]["auth"]["sms"] = {
+            "provider": "webhook",
+            "url": f"http://127.0.0.1:{sms_port}/send",
+            "token": SMS_TOKEN,
+        }
     path = directory / "homeserver.yaml"
     path.write_text(json.dumps(config))  # JSON is YAML
     return path
@@ -222,10 +233,19 @@ def run_synapse(directory: Path, port: int, configs: list[Path]) -> Iterator[Ser
 
 
 @pytest.fixture(scope="module")
-def server(tmp_path_factory: pytest.TempPathFactory, smtp: SmtpSink) -> Iterator[Server]:
+def sms() -> Iterator[SmsSink]:
+    with SmsSink() as sink:
+        yield sink
+
+
+@pytest.fixture(scope="module")
+def server(
+    tmp_path_factory: pytest.TempPathFactory, smtp: SmtpSink, sms: SmsSink
+) -> Iterator[Server]:
     directory = tmp_path_factory.mktemp("synapse")
     port = free_port()
-    with run_synapse(directory, port, [write_config(directory, port, smtp.port)]) as srv:
+    config = write_config(directory, port, smtp.port, sms.port)
+    with run_synapse(directory, port, [config]) as srv:
         yield srv
 
 
@@ -446,6 +466,48 @@ def test_the_callbacks_that_cannot_return_a_usir_code(server: Server) -> None:
     assert status == 200 and body["content_uri"].startswith("mxc://hs1.usir.test/")
 
 
+def test_an_event_through_the_admin_api(server: Server) -> None:
+    alice = dev_login(server, "event-reader")
+
+    def create_room() -> str:
+        status, _, body = server.request("POST", "/_matrix/client/v3/createRoom", {}, token=alice)
+        assert status == 200, body
+        return str(body["room_id"])
+
+    def send(room_id: str, text: str) -> str:
+        path = f"/_matrix/client/v3/rooms/{urllib.parse.quote(room_id)}/send/m.room.message/{text}"
+        status, _, body = server.request(
+            "PUT", path, {"msgtype": "m.text", "body": text}, token=alice
+        )
+        assert status == 200, body
+        return str(body["event_id"])
+
+    room, other_room = create_room(), create_room()
+    kept, redacted = send(room, "kept"), send(room, "taken-back")
+    rooms = f"/_matrix/client/v3/rooms/{urllib.parse.quote(room)}"
+    path = f"{rooms}/redact/{urllib.parse.quote(redacted)}/r1"
+    status, _, body = server.request("PUT", path, {"reason": "oops"}, token=alice)
+    assert status == 200, body
+    cookie = admin_cookie(server, "probe-event")
+
+    def event(room_id: str, event_id: str) -> Any:
+        body = {"room_id": room_id, "event_id": event_id}
+        status, _, answer = server.request(
+            "POST", "/_usir/admin/v1/probe/event", body, headers=cookie
+        )
+        assert status == 200, answer
+        return answer["event"]
+
+    found = event(room, kept)
+    assert (found["event_id"], found["room_id"]) == (kept, room)
+    assert (found["sender"], found["content"]["body"]) == ("@event-reader:hs1.usir.test", "kept")
+    gone = event(room, redacted)
+    assert gone["content"] == {}  # pruned, as members see it
+    assert gone["unsigned"]["redacted_because"]["content"]["reason"] == "oops"
+    assert event(other_room, kept) is None  # Synapse's 404 M_UNKNOWN: not in that room
+    assert event(room, "$unknown-event") is None  # Synapse's 404 M_NOT_FOUND
+
+
 def test_media_through_the_admin_api(server: Server) -> None:
     content = b"probe: accepted upload"
     token = dev_login(server, "media-owner")
@@ -579,8 +641,8 @@ def test_server_info(server: Server) -> None:
     status, _, info = server.request("GET", "/_usir/client/v1/server_info")
     assert status == 200
     assert info["server_name"] == "hs1.usir.test"
-    assert info["registration"]["methods"] == ["email", "key"]
-    assert info["registration"]["login_methods"] == ["email", "key"]
+    assert info["registration"]["methods"] == ["email", "phone", "key"]
+    assert info["registration"]["login_methods"] == ["email", "phone", "key"]
     assert info["registration"]["challenge"]["key"]["difficulty"] == 2
 
 
@@ -633,6 +695,47 @@ def test_email_codes_register_and_log_in(server: Server, smtp: SmtpSink) -> None
         database = path.read_bytes()
         assert b"example.org" not in database, path
         assert b"integration.alice" not in database, path
+
+
+def phone_login(server: Server, sms: SmsSink, number: str) -> dict[str, Any]:
+    """Start, take the code from the SMS webhook, verify: a login result."""
+    import re
+
+    before = len(sms.received)
+    body = {"v": 1, "address": number, "challenge": solved(server, "phone")}
+    status, _, started = server.request("POST", "/_usir/client/v1/auth/phone/start", body)
+    assert status == 200, started
+    assert len(sms.received) == before + 1  # sent before the answer
+    posted = sms.received[-1]
+    assert posted.path == "/send"
+    assert posted.headers["authorization"] == f"Bearer {SMS_TOKEN}"
+    assert posted.headers["content-type"] == "application/json"
+    assert posted.body["to"] == number
+    (code,) = set(re.findall(r"\b[0-9]{6}\b", posted.body["text"]))
+    assert posted.body["text"].startswith("【U社】验证码 ")
+    body = {"v": 1, "session_id": started["session_id"], "code": code}
+    status, _, result = server.request("POST", "/_usir/client/v1/auth/phone/verify", body)
+    assert status == 200, result
+    return {**result, "_code": code}
+
+
+def test_sms_codes_register_and_log_in(server: Server, sms: SmsSink) -> None:
+    status, _, info = server.request("GET", "/_usir/client/v1/server_info")
+    assert "phone" in info["registration"]["methods"]
+    first = phone_login(server, sms, PHONE)
+    assert first["new_account"] is True
+    # A provider that does not take the message: 502. (The number waits its minute.)
+    sms.fail_count = 1
+    other = "+8613800138001"
+    body = {"v": 1, "address": other, "challenge": solved(server, "phone")}
+    status, _, failed = server.request("POST", "/_usir/client/v1/auth/phone/start", body)
+    assert (status, failed["errcode"]) == (502, "USIR_AUTH_DELIVERY_FAILED")
+    assert phone_login(server, sms, "+8613800138002")["user_id"] != first["user_id"]
+    time.sleep(0.2)
+    log = server.log.read_text()
+    assert "sent a code by phone" in log
+    for secret in (PHONE, PHONE[3:], other[3:], "13800138002", first["_code"], SMS_TOKEN):
+        assert secret not in log
 
 
 def test_admin_api_invite_codes_and_config(server: Server) -> None:

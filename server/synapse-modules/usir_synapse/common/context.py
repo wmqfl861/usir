@@ -8,7 +8,8 @@
     async def start(ctx: ModuleContext) -> None:
         # optional, after migrations and tunables are loaded: start periodic tasks
 
-Sub-packages talk to each other only through the context (hooks, room kinds, usage).
+Sub-packages talk to each other only through the context (hooks, room kinds, usage,
+policy).
 ``build_context`` also registers what ``common`` itself enforces: the message rate
 limit (``messages.py``) and ``GET /_usir/client/v1/server_info``.
 """
@@ -26,6 +27,7 @@ from synapse.module_api import ModuleApi
 
 from usir_synapse.common.hooks import Hooks
 from usir_synapse.common.messages import MessageLimiter
+from usir_synapse.common.policy import Policy
 from usir_synapse.common.ratelimit import AddressRateLimiter
 from usir_synapse.common.rooms import RoomKinds
 from usir_synapse.common.router import (
@@ -175,6 +177,8 @@ class ModuleContext:
     limiter: AddressRateLimiter
     tunables: Tunables
     usage: Usage
+    #: Whether this server deals with another server or a community (``governance``).
+    policy: Policy
     rooms: RoomKinds
     hooks: Hooks
     service: ServiceAccount
@@ -232,6 +236,7 @@ def build_context(
         limiter=AddressRateLimiter(state, clock_ms),
         tunables=tunables,
         usage=usage,
+        policy=Policy(),
         rooms=RoomKinds(),
         hooks=Hooks(),
         service=service,

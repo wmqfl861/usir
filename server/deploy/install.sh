@@ -73,7 +73,8 @@ root=$(cd "$here/../.." && pwd)
 in_source_tree() {
   [ -f "$here/compose.yaml" ] &&
     [ -f "$root/server/synapse-modules/usir_synapse/__init__.py" ] &&
-    [ -f "$root/server/deploy/dev/synapse/baseline.yaml" ]
+    [ -f "$root/server/deploy/dev/synapse/baseline.yaml" ] &&
+    [ -f "$root/web/admin/Dockerfile" ]
 }
 
 bootstrap() {
@@ -520,6 +521,10 @@ modules:
         uris:
           - "turn:$DOMAIN:3478?transport=udp"
           - "turn:$DOMAIN:3478?transport=tcp"
+      # The pages of the backend at https://$DOMAIN/admin/, built into the image.
+      # Log in with a link from usir-admin link --name <who>.
+      governance:
+        admin_ui_dir: /usr/local/share/usir/admin
 EOF
   mv "$file.new" "$file"
 }
@@ -588,13 +593,43 @@ source_revision() {
   local git=(git -c "safe.directory=$root" -C "$root") revision
   if command -v git >/dev/null && "${git[@]}" rev-parse --git-dir >/dev/null 2>&1; then
     revision=$("${git[@]}" rev-parse HEAD)
-    if [ -n "$("${git[@]}" status --porcelain -- server/deploy server/synapse-modules/usir_synapse)" ]; then
+    if [ -n "$("${git[@]}" status --porcelain -- server/deploy server/synapse-modules/usir_synapse web/admin web/shared)" ]; then
       revision+=-modified
     fi
     echo "$revision"
     return
   fi
   echo unknown
+}
+
+# The pages of the backend: web/admin/Dockerfile builds them with Node from the
+# npm lockfile into /dist of a small image, whose files are copied to $1. The
+# image is removed again; Docker's build cache keeps the next build short.
+# Behind a proxy that re-terminates TLS, USIR_BUILD_CA names the proxy's CA
+# bundle: the build then runs on the host's network with this shell's proxy
+# settings, and npm trusts the bundle (the build secret build_ca, which stays
+# out of the image).
+build_admin_ui() {
+  local dest=$1 image=usir-admin-ui:build-$$ container name
+  local -a options=(--quiet -f "$root/web/admin/Dockerfile" -t "$image")
+  if [ -n "${USIR_BUILD_CA:-}" ]; then
+    [ -f "$USIR_BUILD_CA" ] || die "USIR_BUILD_CA 指的文件不存在：$USIR_BUILD_CA"
+    options+=(--network host --secret "id=build_ca,src=$USIR_BUILD_CA")
+    for name in HTTPS_PROXY https_proxy NO_PROXY no_proxy; do
+      if [ -n "${!name:-}" ]; then
+        options+=(--build-arg "$name=${!name}")
+      fi
+    done
+  fi
+  say "构建后台的网页"
+  docker build "${options[@]}" "$root/web" >/dev/null || die "后台网页的构建失败"
+  container=$(docker create "$image") || die "后台网页的镜像打不开"
+  if ! docker cp "$container:/dist" "$dest" >/dev/null; then
+    docker rm "$container" >/dev/null || true
+    die "后台网页的文件取不出来"
+  fi
+  docker rm "$container" >/dev/null
+  docker image rm "$image" >/dev/null
 }
 
 build_image() {
@@ -610,6 +645,7 @@ build_image() {
   cp "$here/synapse/Dockerfile" "$context/Dockerfile"
   tar -C "$root/server/synapse-modules" --exclude=__pycache__ --exclude='*.pyc' -cf - usir_synapse |
     tar -C "$context" -xf -
+  build_admin_ui "$context/admin-ui"
   if ! docker build --quiet --build-arg "USIR_REVISION=$REVISION" -t "$IMAGE" "$context" >/dev/null; then
     rm -rf "$context"
     die "Synapse 镜像构建失败"
@@ -679,6 +715,7 @@ summary() {
     done <<<"$FIRST_INVITES"
   fi
   echo
+  echo "后台：https://$DOMAIN/admin/。登录链接用 usir-admin link --name <你的名字> 签发，一次有效"
   echo "管理：usir-admin invite create | list | revoke，usir-admin config get | set（usir-admin --help）"
   echo "自检：$HOME_DIR/bin/selfcheck。升级：用新版本的 install.sh 再运行一次"
   echo "备份：$HOME_DIR/secrets 和 $HOME_DIR/data 要一起备份。secrets/synapse/identity_key"

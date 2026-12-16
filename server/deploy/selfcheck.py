@@ -73,24 +73,28 @@ class LocalHTTPS(http.client.HTTPSConnection):
         self.sock = self._context.wrap_socket(sock, server_hostname=DOMAIN)
 
 
-def request(method: str, path: str, body: Any = None) -> tuple[int, Any]:
+def fetch(method: str, path: str, data: str | None = None) -> tuple[int, dict[str, str], bytes]:
+    """Status, headers (lower-case names) and body of one request through the ingress."""
     conn = LocalHTTPS(DOMAIN, 443, timeout=15, context=tls_context())
     headers = {"Host": DOMAIN}
-    data = None
-    if body is not None:
+    if data is not None:
         headers["Content-Type"] = "application/json"
-        data = json.dumps(body)
     try:
         conn.request(method, path, body=data, headers=headers)
         response = conn.getresponse()
         raw = response.read()
     finally:
         conn.close()
+    return response.status, {k.lower(): v for k, v in response.getheaders()}, raw
+
+
+def request(method: str, path: str, body: Any = None) -> tuple[int, Any]:
+    status, _, raw = fetch(method, path, None if body is None else json.dumps(body))
     try:
         answer = json.loads(raw) if raw else None
     except ValueError:
         answer = None
-    return response.status, answer
+    return status, answer
 
 
 def wait_for_certificate() -> bool:
@@ -132,6 +136,15 @@ def http_checks() -> None:
     print(f"      注册{'要' if required else '不要'}邀请码（可调数值 auth.invite_code_required）")
     relay = info.get("relay") or {}
     report(relay.get("available") is True, "服务器信息里有中继")
+
+    status, headers, body = fetch("GET", "/admin/")
+    page = (
+        status == 200
+        and headers.get("content-type", "").startswith("text/html")
+        and "frame-ancestors 'none'" in headers.get("content-security-policy", "")
+        and b"<html" in body.lower()
+    )
+    report(page, f"后台的网页可以打开（/admin/，{status}）")
 
     status, _ = request("POST", "/_usir/client/v1/auth/dev/login", {"v": 1})
     report(status == 404, f"开发登录的路径不存在（{status}）")

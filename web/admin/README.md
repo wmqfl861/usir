@@ -1,0 +1,71 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+
+# 治理后台的网页
+
+每台 U社 服务器的运营者用它处理举报、封停账号、关闭社群、隔离文件和屏蔽服务器，归 WP10。做法和理由见 [docs/adr/0007](../../docs/adr/0007-admin-console.md)。
+
+网页是静态的单页应用，由服务器上的模块在 `<public_baseurl>admin/` 提供（`usir_synapse/governance/console.py`），和后台接口 `/_usir/admin/v1` 同源。接口见 [admin-auth.yaml](../../contracts/http/admin-auth.yaml)（会话、邀请码、可调数值，WP1）和 [admin-governance.yaml](../../contracts/http/admin-governance.yaml)（治理，WP10）。
+
+现在有登录、退出、会话到期和各页的框架，各页的内容接着做。
+
+## 登录
+
+后台没有密码。部署方在服务器上运行 `usir-admin link --name <名字>`，打开它打印的 `<public_baseurl>admin/#link=<令牌>`：
+
+1. 网页先用 `history.replaceState` 把 `#link=` 从地址栏和历史记录里去掉，不论令牌格式对不对；格式不对的不发请求，直接提示链接无效。
+2. 令牌交给 `POST /_usir/admin/v1/session`，服务器设置会话的 Cookie（HttpOnly，网页读不到），再用 `GET /session` 显示操作人和到期时间。
+3. 会话 8 小时，不延长。到期时网页自己回到登录提示，接口答 401 时也一样。“退出登录”调 `DELETE /session`。
+
+链接 15 分钟内有效，只能用一次。网页不往 `localStorage` 或别处保存任何东西，不打印接口的应答。
+
+## 开发
+
+需要 `.nvmrc` 写的 Node 版本（26.15.0）。
+
+```sh
+cd web/admin
+npm ci                # 按 package-lock.json 安装
+npm run check         # tsc 类型检查（网页和 tools/ 各一遍）和 Biome
+npm test              # Vitest，happy-dom 里跑页面
+npm run build         # 构建到 dist/
+npm run licenses      # 依赖的许可都要在宽松名单里
+npm run format        # Biome 改格式
+```
+
+依赖都写死版本。运行时只有 Preact，其余是构建工具。新加依赖要是宽松许可（Apache-2.0、MIT、BSD 这类，外加按文件生效的 MPL-2.0），`npm run licenses` 读 lockfile 里所有平台的包，不在名单里的就失败；名单在 `tools/licenses.ts`，只放现在用到的几种，需要时再加。
+
+`src/` 里：
+
+| 文件 | 内容 |
+| --- | --- |
+| `api.ts` | 调后台接口：只带同源的 Cookie，写操作带 `Content-Type: application/json`，非 2xx 的应答变成 `ApiError`（状态、错误码和参数） |
+| `session.ts` | 从地址里取出登录令牌、换取会话、读会话、退出 |
+| `app.tsx` | 页面框架：登录状态、导航、各页 |
+| `routes.ts` | `/admin/` 下的路径和页面 |
+| `strings.ts` | 页面上的全部文字和提示，先写中文 |
+
+测试在 `test/`，`fake.ts` 是按方法和路径应答、记下每次调用的假服务器。
+
+## 本机预览
+
+开发环境里由 WP0 的 `admin-ui` 服务构建网页，挂给 hs1 和 hs2，打开 `tools/dev/env.sh admin hs1 link --name 你` 打印的链接即可。
+
+不经开发环境时，在模块的配置里写上构建结果的目录：
+
+```yaml
+modules:
+  - module: usir_synapse.UsirModule
+    config:
+      governance:
+        admin_ui_dir: /path/to/web/admin/dist
+```
+
+模块启动时把文件读进内存，重新构建以后要重启 Synapse。没有 `index.html` 时模块不启动，提示先构建。
+
+## 容器镜像
+
+```sh
+docker build -f web/admin/Dockerfile -t usir-admin-ui web
+```
+
+构建上下文是 `web/`，`Dockerfile.dockerignore` 只放进构建要读的文件。构建镜像的 Node 版本必须和 `.nvmrc` 一致；结果在 busybox 镜像的 `/dist`，开发环境和一键安装从这里拷走。两个基础镜像都按摘要固定，要升级时同时改标签和摘要；升级 Node 时 `.nvmrc`、`package.json` 的 `engines` 和 Dockerfile 一起改。

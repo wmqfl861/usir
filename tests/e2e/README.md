@@ -10,3 +10,4 @@
 | --- | --- | --- |
 | `wp1/login_architecture.py` | 模块的 Python 环境（`pip install -r server/synapse-modules/requirements-dev.txt`），`PYTHONPATH=server/synapse-modules python tests/e2e/wp1/login_architecture.py --database` | 登录架构，约两分钟。从本机地址发 5 封验证码，hs1 对一个地址先允许 10 封、之后每小时 10 封，所以同一个环境一小时内只跑一遍，或者先 `docker compose -p usir-dev restart hs1` |
 | `wp1/batch_approvals.py` | 配置基线的限速（`USIR_DEV_LIMITS=baseline tools/dev/env.sh up`），只用标准库，`python3 tests/e2e/wp1/batch_approvals.py` | 配置基线的验收标准：审核人连续批准 10 人进 30 个频道，一半新成员在 hs2，约两分钟。每次新建 15 个账号和 31 个房间，只用开发登录，不用验证码。宽松限速下退出 2 |
+| `wp10/browser/console.mjs` | 排在批量批准之后，配置基线的限速，和真正的服务器一样。Node 的版本在 `tests/e2e/wp10/browser/.nvmrc`；在这个目录里 `npm run licenses`、`npm ci`、`npx playwright install --with-deps chromium`，然后 `npm test` | 管理后台在 Chromium 里的检查，24 项，约 6 秒，装浏览器另要约一分钟。自己用 `tools/dev/env.sh admin hs1 link` 签一次性链接，不打印链接和 Cookie，不重启服务器。用过的链接再兑换一次，算一次被拒的兑换，不用验证码 |

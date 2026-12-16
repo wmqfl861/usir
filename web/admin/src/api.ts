@@ -1,0 +1,89 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Calls to /_usir/admin/v1 with the session cookie (contracts/http/admin-auth.yaml and
+// admin-governance.yaml). The browser holds nothing else: no Matrix access token, no
+// copy of the cookie, which is HttpOnly. Writes carry Content-Type application/json,
+// which the module requires of every POST, PUT and PATCH. Nothing here logs a response.
+
+import { HTTP_ADMIN_V1 } from "../../shared/constants.ts";
+
+export type Fetch = (input: string, init: RequestInit) => Promise<Response>;
+
+/** An answer other than 2xx: the Matrix error format, with the USIR_ code's parameters. */
+export class ApiError extends Error {
+  readonly status: number;
+  readonly errcode: string;
+  readonly params: Readonly<Record<string, unknown>>;
+
+  constructor(status: number, errcode: string, params: Record<string, unknown> = {}) {
+    super(`${status} ${errcode}`);
+    this.name = "ApiError";
+    this.status = status;
+    this.errcode = errcode;
+    this.params = params;
+  }
+
+  /** The session is missing, expired or ended: a new login link is needed. */
+  get needsLogin(): boolean {
+    return this.status === 401;
+  }
+}
+
+type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+
+export class AdminApi {
+  readonly #fetch: Fetch;
+
+  constructor(fetcher: Fetch) {
+    this.#fetch = fetcher;
+  }
+
+  async call<T>(method: Method, path: string, body?: unknown): Promise<T> {
+    const init: RequestInit = {
+      method,
+      credentials: "same-origin",
+      cache: "no-store",
+      redirect: "error",
+      headers: { Accept: "application/json" },
+    };
+    if (body !== undefined || (method !== "GET" && method !== "DELETE")) {
+      init.headers = { Accept: "application/json", "Content-Type": "application/json" };
+      init.body = JSON.stringify(body ?? { v: 1 });
+    }
+    let response: Response;
+    try {
+      response = await this.#fetch(HTTP_ADMIN_V1 + path, init);
+    } catch {
+      throw new ApiError(0, "NETWORK");
+    }
+    const data = await readJson(response);
+    if (!response.ok) {
+      const { errcode, error: _message, ...params } = data;
+      throw new ApiError(
+        response.status,
+        typeof errcode === "string" ? errcode : "M_UNKNOWN",
+        params,
+      );
+    }
+    return data as T;
+  }
+}
+
+async function readJson(response: Response): Promise<Record<string, unknown>> {
+  const text = await response.text();
+  if (!text) {
+    return {};
+  }
+  try {
+    const parsed: unknown = JSON.parse(text);
+    return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+/** A path segment: user IDs, room IDs and entries carry characters such as "@", ":" and "!". */
+export function segment(value: string): string {
+  return encodeURIComponent(value);
+}

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from typing import Any
+from urllib.parse import parse_qs
 
 import pytest
 
@@ -463,6 +464,57 @@ def test_a_rejected_token_is_renewed_once(api: FakeModuleApi) -> None:
     first, second = admin.calls
     assert first.token == old and second.token != old
     assert api.access_tokens[second.token] == (SERVICE, DEVICE_ID)
+
+
+ROOM = "!room:hs1.usir.test"
+MESSAGE = {
+    "type": "m.room.message",
+    "room_id": ROOM,
+    "sender": "@a:hs1.usir.test",
+    "event_id": "$message",
+    "origin_server_ts": 1700000000000,
+    "content": {"msgtype": "m.text", "body": "reported"},
+    "unsigned": {"age": 5},
+}
+
+
+def test_an_event_by_its_id(api: FakeModuleApi) -> None:
+    admin_client, admin = client(api)
+    api.events["$message"] = MESSAGE
+    assert resolve(admin_client.event(ROOM, "$message")) == MESSAGE
+    call = admin.calls[-1]
+    path, query = call.path.split("?", 1)
+    assert (call.method, path) == ("GET", "/v1/rooms/%21room%3Ahs1.usir.test/context/%24message")
+    # Nothing around the event, and of the state only the sender's membership, which the
+    # filter drops as well.
+    assert parse_qs(query) == {
+        "limit": ["0"],
+        "filter": ['{"lazy_load_members":true,"types":["org.usir.none"]}'],
+    }
+
+
+def test_an_event_this_server_does_not_have_in_the_room_is_none(api: FakeModuleApi) -> None:
+    admin_client, admin = client(api)
+    api.events["$message"] = MESSAGE
+    assert resolve(admin_client.event(ROOM, "$unknown")) is None  # 404 M_NOT_FOUND
+    assert resolve(admin_client.event("!other:hs1.usir.test", "$message")) is None  # M_UNKNOWN
+    # An answer for another room than asked for is not taken either.
+    admin.respond("GET", "/v1/rooms/.*/context/.*", 200, {"event": MESSAGE})
+    assert resolve(admin_client.event("!other:hs1.usir.test", "$message")) is None
+
+
+@pytest.mark.parametrize(
+    ("status", "errcode"), [(404, "M_UNRECOGNIZED"), (500, "M_UNKNOWN"), (403, "M_FORBIDDEN")]
+)
+def test_other_failures_to_read_an_event_are_errors(
+    api: FakeModuleApi, status: int, errcode: str
+) -> None:
+    admin_client, admin = client(api)
+    admin.respond("GET", "/v1/rooms/.*/context/.*", status, {"errcode": errcode})
+    with pytest.raises(AdminApiError) as raised:
+        resolve(admin_client.event(ROOM, "$message"))
+    assert (raised.value.code, raised.value.errcode) == (status, errcode)
+    assert "filter" not in str(raised.value)  # the query stays out of the message
 
 
 def test_errors(api: FakeModuleApi) -> None:

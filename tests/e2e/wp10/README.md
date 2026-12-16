@@ -8,6 +8,22 @@
 | `server_blocking.py` | hs1 的运营者经管理接口屏蔽 hs2 以后挡得住和挡不住的情形：本服务器的用户退出 hs2 的房间和与它的私聊、留在自己的社群；解除后恢复，退出的不拉回。共 33 项 | 验收标准第 8 条，[ADR 0004](../../../docs/adr/0004-server-blocking.md) |
 | `accounts.py` | hs1 的运营者经管理接口暂停、恢复和停用账号：暂停后 Synapse 和模块都拒绝她的操作，她仍能阅读和撤回自己的消息，申诉期内不能停用，名下有社群的不能停用，停用后令牌失效、不能再暂停或恢复，日志里没有备注。共 25 项 | 验收标准第 12 条 |
 | `closure.py` | 两台服务器的运营者经管理接口关闭社群：hs1 关不了建在 hs2 上的社群，关闭本服务器的社群以后 hs2 上的成员被移出、不能再关一次，群主随后可以停用；日志里没有备注。共 15 项 | 验收标准第 12 条 |
+| `media.py` | 两台服务器的运营者经管理接口隔离和删除文件：隔离只影响本服务器，另一台的副本照常；只能删本服务器的文件，删后再删答 404，另一台已有的副本仍在（挡不住）；没有后台会话什么都改不了；日志里没有备注。共 25 项 | 验收标准第 12 条 |
+| `community_blocking.py` | hs1 的运营者经管理接口屏蔽建在 hs2 上的社群：hs1 的用户退出它的空间和频道、不能再加入，hs2 邀请 hs1 的用户进去被拒，经 hs1 的搜索找不到它；hs2 不受影响，经 hs2 照常搜到；hs1 的社群和别处的频道屏蔽不了；解除后退出的不拉回，但能重新加入；日志里没有备注，清扫只记数目。共 29 项 | 验收标准第 12 条，R10-07，[ADR 0004](../../../docs/adr/0004-server-blocking.md) 第 5 条 |
+
+## 浏览器里的检查
+
+`browser/console.mjs` 用真的浏览器（Playwright 驱动的 Chromium）对开发环境的 hs1 走一遍管理后台的登录（验收标准第 11 条）：用 `tools/dev/env.sh admin hs1 link` 为这一次签发的一次性链接登录，链接马上从地址栏和历史里去掉；脚本读不到会话的 Cookie（HttpOnly、SameSite Strict、只对 `/_usir/admin/`），网页不往存储里放东西，请求里没有令牌，只调后台接口的 `session`；在后台里换页、刷新都保持登录；用过的链接和格式不对的链接被拒，后者不发请求；别的页面嵌不进后台；退出后会话结束；没有违反内容安全策略、控制台里没有错误；另外查文件的缓存头、找不到的文件答 404、`/admin` 308 到 `/admin/`。共 24 项，本机约 6 秒。不打印链接和 Cookie，不重启服务器。
+
+```sh
+tools/dev/env.sh up
+cd tests/e2e/wp10/browser
+npm ci
+npx playwright install chromium    # 流水线里加 --with-deps
+node console.mjs
+```
+
+依赖只有 `playwright`（Apache-2.0），版本写死在 `package.json` 和 `package-lock.json` 里，Node 的版本在 `.nvmrc`，和 `web/admin` 一样。`npm run licenses` 用 `web/admin/tools/check-licenses.ts` 检查 lockfile 里的许可。已经装好别的 Chromium 时，`USIR_E2E_CHROMIUM=<可执行文件>` 让脚本用它，不用 Playwright 下载的。
 
 `devenv.py` 是几个脚本共用的部分：两台开发服务器和目录服务的地址、开发环境的登录、后台会话、请求、`docker compose` 和结果的输出。
 
@@ -19,12 +35,16 @@ python3 tests/e2e/wp10/directory_loop.py
 python3 tests/e2e/wp10/server_blocking.py
 python3 tests/e2e/wp10/accounts.py
 python3 tests/e2e/wp10/closure.py
+python3 tests/e2e/wp10/media.py
+python3 tests/e2e/wp10/community_blocking.py
 ```
 
-全部通过时打印 `ALL PASS`，退出码为 0。本机分别约 20 秒、30 秒、10 秒和 20 秒。
+全部通过时打印 `ALL PASS`，退出码为 0。本机分别约 20 秒、30 秒、10 秒、20 秒、12 秒和 16 秒。
 
 - `server_blocking.py` 开始时重启一次 hs1，让它重新探测 hs2（探测结果记 1 天），也让它跑这份代码里的模块。屏蔽和解除都经 hs1 的管理接口，后台会话用 `tools/dev/env.sh admin hs1 link` 签发的一次性链接换来，脚本不打印链接和 Cookie；结束时不论成败都移除这条屏蔽，开始时也先清掉上次没清的。
 - 每次运行都建新的账号，账号名带时间戳，不用真实的个人信息。社群的简介里带一个每次不同的字母串，搜索只找这一次建的社群；结束时不论成败都下架。
 - `accounts.py` 开始时也重启一次 hs1。后半段把申诉期设为 0，结束时不论成败都改回原值，carol 也恢复；dave 被停用，这不能撤销，所以每次都是新账号。
 - `closure.py` 开始时重启 hs1 和 hs2，hs1 的申诉期在最后设为 0，结束时改回原值。
-- `server_blocking.py`、`accounts.py` 和 `closure.py` 要重启服务器，几个脚本都还没有加进每晚的端到端流水线，现在手动运行。
+- `media.py` 开始时重启 hs1 和 hs2。每次上传一个新的 1×1 像素的图片，最后在 hs1 上删掉，hs2 留着它的副本。
+- `community_blocking.py` 开始时重启 hs1 和 hs2。社群甲上架目录，结束时不论成败都下架、解除屏蔽。紧接着它运行 `directory_loop.py` 时，有一次 hs1 的第一次搜索在 30 秒里没等到目录收录，重跑通过。
+- `server_blocking.py`、`accounts.py`、`closure.py`、`media.py` 和 `community_blocking.py` 要重启服务器，几个脚本都还没有加进每晚的端到端流水线，现在手动运行。`browser/console.mjs` 由 WP0 接进每晚的流水线。

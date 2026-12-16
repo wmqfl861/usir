@@ -33,7 +33,10 @@ ingress checks need. Against the running environment it checks:
    with ``m.login.token`` and the device ID the module chose;
 10. the back end on hs1: a login link from its command line (``env.sh admin``),
    refused from another origin, exchanged once for a session cookie with the
-   contract's attributes, the session's actor, and logging out;
+   contract's attributes, the session's actor, and logging out; then its pages
+   (web/admin) at ``/admin/`` through both ingress proxies: the security
+   headers, ``index.html`` never cached, the hashed files of ``assets/`` cached
+   for good, and ``/admin`` redirected to ``/admin/``;
 11. the community directory: healthy, offered by both servers (``server_info``
    and the ``listing`` feature of ``/version``), its categories through hs1's
    module and a search through hs2's. Listing a community end to end is WP10's
@@ -424,6 +427,19 @@ class _SniConnection(http.client.HTTPSConnection):
     def connect(self) -> None:
         sock = socket.create_connection((self.host, self.port), self.timeout)
         self.sock = self._tls.wrap_socket(sock, server_hostname=self._server_name)
+
+
+def ingress_page(
+    tls: ssl.SSLContext, port: int, server_name: str, path: str
+) -> tuple[int, dict[str, str], bytes]:
+    """A GET through an ingress proxy: status, headers (lower-case names) and body."""
+    conn = _SniConnection(port, server_name, tls)
+    try:
+        conn.request("GET", path, headers={"Host": server_name})
+        resp = conn.getresponse()
+        return resp.status, {k.lower(): v for k, v in resp.getheaders()}, resp.read()
+    finally:
+        conn.close()
 
 
 def ingress_get(
@@ -878,6 +894,49 @@ def check_admin_session() -> None:
     print("ok   hs1.usir.test: back end login link, session cookie, other origins refused, logout")
 
 
+# What usir_synapse.governance.console sends with every page (docs/adr/0007).
+ADMIN_PAGE_HEADERS = {
+    "x-content-type-options": "nosniff",
+    "x-frame-options": "DENY",
+    "referrer-policy": "no-referrer",
+    "cross-origin-opener-policy": "same-origin",
+    "cross-origin-resource-policy": "same-origin",
+}
+ADMIN_PAGE_CSP = ("default-src 'none'", "script-src 'self'", "frame-ancestors 'none'")
+
+
+def check_admin_pages(tls: ssl.SSLContext) -> None:
+    for server_name, port in INGRESS.items():
+        where = f"{server_name}/admin/"
+        status, headers, body = ingress_page(tls, port, server_name, "/admin/")
+        check(
+            status == 200 and headers.get("content-type", "").startswith("text/html"),
+            f"{where}: {status} {headers.get('content-type')}; is the admin-ui volume empty?",
+        )
+        csp = headers.get("content-security-policy", "")
+        missing = [part for part in ADMIN_PAGE_CSP if part not in csp]
+        check(not missing, f"{where}: Content-Security-Policy lacks {missing}: {csp!r}")
+        wrong = {k: headers.get(k) for k, v in ADMIN_PAGE_HEADERS.items() if headers.get(k) != v}
+        check(not wrong, f"{where}: unexpected security headers {wrong}")
+        check(
+            headers.get("cache-control") == "no-store",
+            f"{where}: index.html may be cached: {headers.get('cache-control')}",
+        )
+        assets = re.findall(rb'(?:src|href)="(/admin/assets/[^"]+)"', body)
+        check(bool(assets), f"{where}: the page names no file below /admin/assets/")
+        status, headers, _ = ingress_page(tls, port, server_name, assets[0].decode())
+        check(
+            status == 200 and "immutable" in headers.get("cache-control", ""),
+            f"{server_name}{assets[0].decode()}: {status} {headers.get('cache-control')}",
+        )
+        status, headers, _ = ingress_page(tls, port, server_name, "/admin")
+        check(
+            status == 308 and headers.get("location") == "/admin/",
+            f"{server_name}/admin: {status} to {headers.get('location')}, not 308 to /admin/",
+        )
+    print("ok   ingress: the back end's pages at /admin/ on both servers, security headers")
+
+
 # ---- 11. The community directory ---------------------------------------------------
 
 
@@ -926,7 +985,8 @@ def run(local_dir: Path, wait_s: float) -> None:
 
     ca = local_dir / "ca.crt"
     check(ca.is_file(), f"{ca} is missing; start the environment with tools/dev/env.sh up")
-    check_ingress(ssl.create_default_context(cafile=str(ca)))
+    tls = ssl.create_default_context(cafile=str(ca))
+    check_ingress(tls)
     secret_file = local_dir / "turn_secret"
     check(secret_file.is_file(), f"{secret_file} is missing; tools/dev/env.sh up makes it")
     check_turn(secret_file.read_text().strip())
@@ -936,6 +996,7 @@ def run(local_dir: Path, wait_s: float) -> None:
     check_oidc(suffix)
     check_email_login(suffix)
     check_admin_session()
+    check_admin_pages(tls)
     check_directory({"hs1.usir.test": alice, "hs2.usir.test": carol}, suffix)
 
 

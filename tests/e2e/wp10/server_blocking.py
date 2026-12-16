@@ -283,10 +283,10 @@ check(
     "",
 )
 # Earlier runs leave rooms behind, so the count is at least this run's two.
-sweeps = re.findall(r"server block sweep: left (\d+) rooms.*", log)
+sweeps = re.findall(r"block sweep: left (\d+) rooms.*", log)
 check(
     "hs1 logs the sweep with counts only",
-    sweeps and int(sweeps[-1]) >= 2 and not re.search(r"server block sweep:.*[!@]", log),
+    sweeps and int(sweeps[-1]) >= 2 and not re.search(r"block sweep:.*[!@]", log),
     sweeps,
 )
 check(

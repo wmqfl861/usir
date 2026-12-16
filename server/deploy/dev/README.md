@@ -1,6 +1,6 @@
 # 本地开发环境
 
-两台互相联邦的 Synapse（`hs1.usir.test`、`hs2.usir.test`），各带 PostgreSQL、入口代理和 coturn，外加社群目录服务，以及邮件、短信、第三方登录和推送的替身。用根目录的 `tools/dev/env.sh` 操作，不要直接调用 `docker compose up`：`env.sh` 会先生成 TURN 的共享密钥和两台服务器上 U社 模块的密钥、从源码构建目录服务的镜像，启动后再把入口代理的 CA 证书取出来。
+两台互相联邦的 Synapse（`hs1.usir.test`、`hs2.usir.test`），各带 PostgreSQL、入口代理和 coturn，外加社群目录服务，以及邮件、短信、第三方登录和推送的替身。用根目录的 `tools/dev/env.sh` 操作，不要直接调用 `docker compose up`：`env.sh` 会先生成 TURN 的共享密钥和两台服务器上 U社 模块的密钥、从源码构建目录服务和后台网页的镜像，启动后再把入口代理的 CA 证书取出来。
 
 ```sh
 tools/dev/env.sh up      # 启动并等到全部健康
@@ -29,6 +29,7 @@ USIR_DEV_BUILD_CA=<代理的 CA 证书包> tools/dev/env.sh up   # 在重新终�
 | `fakes` | `http://127.0.0.1:8090` | 短信、第三方登录和推送的替身，外加解人机验证题的帮手，代码在 `fakes/fakes.py` |
 | `directory` | `http://127.0.0.1:8092` | 社群目录服务（C6，WP10），从 `server/directory/` 的源码构建，见下文 |
 | `directory-db` | 不发布 | 目录服务的 PostgreSQL 18，免密码连接 |
+| `admin-ui` | 不发布 | 后台的网页（WP10 的 `web/admin`），从源码构建，拷进卷 `admin-ui` 就退出，见“后台的网页” |
 | `ingress-echo` | `https://127.0.0.1:8445` | 只在 `env.sh smoke` 时启动：同一份入口代理配置，上游换成原样回显请求头的替身，用来检查代理转发给 Synapse 的内容 |
 
 容器之间的地址：Synapse 是 `hs1:8008`、`hs2:8008`，邮件是 `mail:1025`，替身是 `fakes:8090`，目录服务是 `directory:8090`。开发网络固定为 `10.231.0.0/24`，入口代理是 `10.231.0.10`（hs1）和 `10.231.0.20`（hs2），coturn 是 `10.231.0.11` 和 `10.231.0.21`，其他容器的地址在 `10.231.0.128/25` 里分配。
@@ -78,7 +79,15 @@ tools/dev/env.sh admin hs2 config set auth.invite_code_required=true
 tools/dev/env.sh admin hs1 call GET /session     # 任何管理接口，经容器里的 http://127.0.0.1:8008
 ```
 
-除 `link` 外，每条命令都先给自己签一条链接、换成会话（身份是 `cli`），做完就退出登录。拿到链接后要自己调接口时：`POST /_usir/admin/v1/session`，请求体 `{"v": 1, "link_token": "<#link= 后面的部分>"}`，应答的 `Set-Cookie` 是 `usir_admin_session`，之后的请求带上它。写操作要 `Content-Type: application/json`，带了 `Origin` 就必须是服务器的 `public_baseurl`（开发环境是 `http://127.0.0.1:8008`）或模块配置的 `admin_origins`。冒烟测试的 `check_admin_session` 是一个例子。后台的网页还没有接进开发环境，链接里的 `/admin/` 现在打不开。
+除 `link` 外，每条命令都先给自己签一条链接、换成会话（身份是 `cli`），做完就退出登录。拿到链接后要自己调接口时：`POST /_usir/admin/v1/session`，请求体 `{"v": 1, "link_token": "<#link= 后面的部分>"}`，应答的 `Set-Cookie` 是 `usir_admin_session`，之后的请求带上它。写操作要 `Content-Type: application/json`，带了 `Origin` 就必须是服务器的 `public_baseurl`（开发环境是 `http://127.0.0.1:8008`）或模块配置的 `admin_origins`。冒烟测试的 `check_admin_session` 是一个例子。链接里的 `/admin/` 是后台的网页，见下一节。
+
+## 后台的网页
+
+`admin-ui` 从 `web/admin/Dockerfile` 构建（WP10 的；构建上下文是 `web/`，因为网页要用 `web/shared/` 里生成的常量），构建结果在镜像的 `/dist`。这个一次性的容器先清空卷 `admin-ui`，再把构建结果拷进去，然后退出。hs1 和 hs2 等它成功结束才启动，把卷只读挂在 `/usir/admin-ui`，`common.yaml` 的 `governance.admin_ui_dir` 指向那里。模块启动时把文件读进内存，在 `/admin/` 提供：经入口代理是 `https://hs1.usir.test:8443/admin/`，直连是登录链接里的 `http://127.0.0.1:8008/admin/`，hs2 同样。
+
+- 改了 `web/admin` 的源码再 `env.sh up`：镜像重新构建，`admin-ui` 换上新的构建结果，hs1 和 hs2 随后重启，读到新的文件（`depends_on` 的 `restart: true`）。源码没变时直接用缓存，Synapse 不重启。
+- 构建要从 npm 下载依赖。在会重新终结 TLS 的代理后面同样设 `USIR_DEV_BUILD_CA`（见“目录服务”），证书包作为构建密钥交给 npm，不进镜像。
+- 冒烟测试经两台服务器的入口代理取 `/admin/`，核对内容安全策略等安全头、`index.html` 不缓存、`assets/` 下带哈希的文件长期缓存，以及 `/admin` 用 308 转到 `/admin/`。登录流程在浏览器里的检查是 WP10 的（`tests/e2e/wp10/browser/`），每晚的端到端测试跑它。
 
 ## coturn
 
@@ -100,7 +109,7 @@ U社 模块的中继子包按 `common.yaml` 的 `relay` 一节签发临时凭据
 - 拉取上架资料时直接连 `hs1:8008`、`hs2:8008`（`static_hosts`，并且允许内网地址，这两项只能在开发和测试里打开），不经入口代理，因为镜像只信任公共的 CA。
 - 以无特权用户运行，文件系统只读；镜像里没有 shell，健康检查是 `usir-directory --health`。
 
-构建要从 crates.io 下载依赖（缓存里没有的时候，比如新的机器或开发容器）。在会重新终结 TLS 的代理后面（公司网络，或者云端开发容器的代理），cargo 不认代理的证书，构建失败，报 `SSL peer certificate ... self-signed certificate in certificate chain`，`env.sh up` 会提示下面的做法：把代理的 CA 证书包交给它，`USIR_DEV_BUILD_CA=<证书包> tools/dev/env.sh up`。这时 `env.sh` 加载 `compose.build-ca.yaml`：构建走本机网络，连得上监听在 `127.0.0.1` 上的代理，带上当前 shell 的 `HTTPS_PROXY` 和 `NO_PROXY`；证书包作为构建密钥 `build_ca` 交给 cargo（`server/directory/Dockerfile`），不进镜像。建成以后，源码不变时直接用缓存，不设这个变量也行。
+构建要从 crates.io 下载依赖（缓存里没有的时候，比如新的机器或开发容器）。在会重新终结 TLS 的代理后面（公司网络，或者云端开发容器的代理），cargo 不认代理的证书，构建失败，报 `SSL peer certificate ... self-signed certificate in certificate chain`，`env.sh up` 会提示下面的做法：把代理的 CA 证书包交给它，`USIR_DEV_BUILD_CA=<证书包> tools/dev/env.sh up`。这时 `env.sh` 加载 `compose.build-ca.yaml`：构建走本机网络，连得上监听在 `127.0.0.1` 上的代理，带上当前 shell 的 `HTTPS_PROXY` 和 `NO_PROXY`；证书包作为构建密钥 `build_ca` 交给 cargo（`server/directory/Dockerfile`）和 npm（`web/admin/Dockerfile`），不进镜像。建成以后，源码不变时直接用缓存，不设这个变量也行。
 
 两台服务器的 `UsirModule` 配置了 `directory.url: http://directory:8090`：`server_info.directory` 是 true，`/_usir/public/v1/version` 带 `listing`，App 的 `GET /_usir/client/v1/directory/categories` 和 `POST /_usir/client/v1/directory/search` 由模块转发给目录。冒烟测试检查这些；完整的上架、收录和搜索由 WP10 的端到端测试覆盖。
 

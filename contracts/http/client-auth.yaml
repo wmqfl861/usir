@@ -76,7 +76,9 @@ paths:
         solved challenge for the method email. An invite_code given here must be usable;
         it is used up only when verify creates an account. Sending limits, all
         USIR_AUTH_DELIVERY_LIMIT_EXCEEDED with retry_in_ms: per client address 10, then 10
-        an hour; per email address one a minute (resend_after_ms) and 10, then 10 a day.
+        an hour (the operator's tunable auth.code_sends_per_address_per_hour, counted
+        apart from SMS); per email address one a minute (resend_after_ms) and 10, then 10
+        a day.
         USIR_AUTH_METHOD_DISABLED means the server cannot send email at all. Earlier
         codes stay valid after a resend.
       security: []
@@ -116,8 +118,21 @@ paths:
       operationId: startPhone
       summary: Send a verification code by SMS
       description: >
-        As email/start, for a phone number in E.164 form. Limited per number, per address
-        and per country, with a daily total budget set by the operator.
+        As email/start, for a phone number in E.164 form (+ and the digits, nothing
+        else), with a solved challenge for the method phone. A number that cannot
+        receive SMS (not in its country's numbering plan, a fixed line, a premium-rate,
+        toll-free, shared-cost, VoIP or international service number) is refused with
+        M_INVALID_PARAM on address. Sending limits, all
+        USIR_AUTH_DELIVERY_LIMIT_EXCEEDED with retry_in_ms: per client address 10, then
+        10 an hour (tunable as for email, counted apart from email); per number one a
+        minute (resend_after_ms), 5 an hour and 10, then 10 a day; per country or region
+        an hourly number, and in all a daily budget, both set by the operator (tunables
+        auth.sms_country_per_hour, auth.sms_daily_budget; the budget counts from 00:00
+        UTC, and retry_in_ms says how long until then). An attempt refused by a limit
+        still counts against the limits before it in this list.
+        USIR_AUTH_METHOD_DISABLED means the server cannot send SMS at all. The SMS is in
+        Chinese, with an English line for numbers outside mainland China, Hong Kong,
+        Macao and Taiwan.
       security: []
       requestBody: {$ref: '#/components/requestBodies/StartCode'}
       responses:
@@ -282,7 +297,7 @@ paths:
         Deactivating the account, removing a device and resetting the encryption
         identity need a second verification: the owner verifies once more with a login
         method and gets a credential for one account and one purpose, valid for 10
-        minutes and usable once. Methods so far: email and key; phone, google and apple
+        minutes and usable once. Methods so far: email, phone and key; google and apple
         come with their logins (USIR_AUTH_METHOD_DISABLED until then, and whenever the
         method is not available on this server).
         Purposes. matrix_uia: Matrix user-interactive auth, which Synapse asks for before
@@ -294,13 +309,15 @@ paths:
         m.id.user, user: <user_id>}}. The credential passes the stage of that UIA session
         only. deactivate: POST /_usir/client/v1/auth/deactivate, from the app or the
         website.
-        Email: address is required, and a solved challenge for the method email; the
-        sending limits of email/start apply, counted together with login codes to the
-        same address and from the same client address. A code is sent to any address
+        Email and phone: address is required (for phone the number in E.164 form), and a
+        solved challenge for that method; the sending limits of email/start or
+        phone/start apply, counted together with login codes to the same address or
+        number and from the same client address. A code is sent to any address or number
         given, and the answer is the same whether or not it belongs to an account here or
         to user_id; reauth/verify tells it to whoever has the code. user_id may be left
-        out for deactivate: the account is then the one of the address (the website does
-        not know the account ID). The email says what the code confirms.
+        out for deactivate: the account is then the one of the address or number (the
+        website does not know the account ID). The email or SMS says what the code
+        confirms.
         Key: user_id is required. reauth_id is also the challenge: sign it like a login,
         contracts/formats/key-login.schema.json with ctx usir:key-login:v1 and this
         server's name, using the account's current key, and send the signature to
@@ -333,15 +350,17 @@ paths:
                 address:
                   type: string
                   maxLength: 320
-                  description: Method email. Compared in its normal form, as in email/start.
+                  description: >
+                    Methods email and phone: the email address, compared in its normal
+                    form as in email/start, or the phone number in E.164 form.
                 challenge:
                   $ref: 'common.yaml#/components/schemas/ChallengeAnswer'
-                  description: Method email, a solved challenge for the method email.
+                  description: Methods email and phone, a solved challenge for that method.
       responses:
         '200':
           description: >
-            The verification has started. Email: the code is on its way, valid for 10
-            minutes, at most 5 attempts; resend_after_ms as in email/start. Key:
+            The verification has started. Email and phone: the code is on its way, valid
+            for 10 minutes, at most 5 attempts; resend_after_ms as in email/start. Key:
             reauth_id is the challenge to sign.
           content:
             application/json:
@@ -364,14 +383,15 @@ paths:
       operationId: verifyReauth
       summary: Finish the second verification and get the credential
       description: >
-        Email: code, with the rules of email/verify: a wrong code gives
+        Email and phone: code, with the rules of email/verify: a wrong code gives
         USIR_AUTH_CODE_INVALID with the attempts left; after 5 wrong codes, after 10
         minutes, once used, or for a reauth_id that is unknown, the answer is
-        USIR_AUTH_CODE_EXPIRED. A right code for an address that does not belong to
-        user_id, or that has no account here, gives USIR_AUTH_REAUTH_WRONG_ACCOUNT and
-        ends the verification. Key: signature; a signature that does not verify with the
-        account's current key, over another challenge, for another server, with a ts more
-        than 10 minutes off, or for an unknown, used or expired reauth_id gives
+        USIR_AUTH_CODE_EXPIRED. A right code for an address or number that does not
+        belong to user_id, or that has no account here, gives
+        USIR_AUTH_REAUTH_WRONG_ACCOUNT and ends the verification. Key: signature; a
+        signature that does not verify with the account's current key, over another
+        challenge, for another server, with a ts more than 10 minutes off, or for an
+        unknown, used or expired reauth_id gives
         USIR_AUTH_KEY_SIGNATURE_INVALID, and the verification stays open until it
         expires. A deactivated account gives 403 M_USER_DEACTIVATED. The credential is
         valid for 10 minutes, for user_id and the purpose (and UIA session) given at the

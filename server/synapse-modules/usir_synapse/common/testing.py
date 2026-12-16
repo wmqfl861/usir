@@ -250,6 +250,24 @@ class FakeUserInfo:
     creation_ts: int = 0
 
 
+class FakePolicy:
+    """A policy (``common/policy.py``) for tests: block servers and communities by hand.
+
+    ``ctx.policy.install(FakePolicy(), owner="test")``, then add to the two sets. Only on
+    a module without ``governance``, which installs its own policy at set-up.
+    """
+
+    def __init__(self) -> None:
+        self.blocked_servers: set[str] = set()
+        self.blocked_communities: set[str] = set()
+
+    def server_allowed(self, server_name: str) -> bool:
+        return server_name not in self.blocked_servers
+
+    def community_blocked(self, space_id: str) -> bool:
+        return space_id in self.blocked_communities
+
+
 @dataclass
 class FakeMedia:
     """A piece of media in Synapse's media repository, as the admin API sees it."""
@@ -311,6 +329,9 @@ class FakeModuleApi:
         #: (server name, media ID) -> media this server holds, uploaded here or cached
         #: from another server; read and changed through the fake admin API.
         self.media: dict[tuple[str, str], FakeMedia] = {}
+        #: event ID -> the event in the client format, as this server holds it (a
+        #: redacted one pruned): read through the fake admin API's room context.
+        self.events: dict[str, dict[str, Any]] = {}
         #: Module callbacks by name (check_event_allowed, user_may_join_room, ...), in
         #: the order they were registered, as Synapse calls them.
         self.module_callbacks: dict[str, list[Callable[..., Any]]] = {}
@@ -795,7 +816,8 @@ class FakeAdminApi:
         Listing and deleting devices, suspending, deactivating (with the module's
         ``check_can_deactivate_user``, and ``erase``), and the rate limit override, for
         accounts the fake knows; looking up, deleting, quarantining and releasing media
-        as Synapse does (``_media``); everything else answers ``200 {}``.
+        as Synapse does (``_media``); an event's room context (``_context``); everything
+        else answers ``200 {}``.
         """
         api = self._api
         match = re.fullmatch(r"/v1/users/([^/]+)/override_ratelimit", path)
@@ -834,6 +856,9 @@ class FakeAdminApi:
         media = self._media(method, path, admin)
         if media is not None:
             return media
+        match = re.fullmatch(r"/v1/rooms/([^/]+)/context/([^/?]+)(\?.*)?", path)
+        if match and method == "GET":
+            return self._context(unquote(match.group(1)), unquote(match.group(2)))
         match = re.fullmatch(r"/v1/deactivate/([^/]+)", path)
         if match and method == "POST" and unquote(match.group(1)) in api.users:
             user_id = unquote(match.group(1))
@@ -844,6 +869,18 @@ class FakeAdminApi:
             api.users[user_id].erased = bool((body or {}).get("erase"))
             return _json_response(200, {"id_server_unbind_result": "success"})
         return _json_response(200, {})
+
+    def _context(self, room_id: str, event_id: str) -> HttpResponse:
+        """Synapse's room context for ``FakeModuleApi.events``, with nothing around the
+        event: 404 ``M_NOT_FOUND`` for an unknown event, 404 ``M_UNKNOWN`` for an event of
+        another room."""
+        event = self._api.events.get(event_id)
+        if event is None:
+            return _json_response(404, {"errcode": "M_NOT_FOUND", "error": "Event not found."})
+        if event.get("room_id") != room_id:
+            return _json_response(404, {"errcode": "M_UNKNOWN", "error": "No row found (events)"})
+        answer = {"events_before": [], "event": event, "events_after": [], "state": []}
+        return _json_response(200, {**answer, "start": "t1-1_0", "end": "t1-1_0"})
 
     def _media(self, method: str, path: str, admin: str) -> HttpResponse | None:
         """Synapse's answers for media, from ``FakeModuleApi.media``: unknown media is

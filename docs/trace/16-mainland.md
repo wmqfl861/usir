@@ -8,7 +8,7 @@
 | R16-02 | 大陆用户使用首版有五点限制，这是补充的说明。 | 说明 | - |  |
 | R16-03 | 获取：首版不做 App 备案，不能在中国大陆的应用商店上架，原因见下一节。大陆用户要通过其他地区的应用商店，或官网提供的安卓安装包获取。使用鸿蒙 NEXT 的华为手机不能直接安装安卓应用（[GSMArena 的报道](https://m.gsmarena.com/harmonyos_next_wont_have_android_app_support-news-60561.php)），用不了这个安装包。 | 首版 | wp9, wp10 |  |
 | R16-04 | 连接：官方服务器在境外，从大陆访问可能不稳定，也可能被阻断，项目方无法保证可用。 | 说明 | - |  |
-| R16-05 | 验证码：手机号注册要能向中国大陆的号码发送短信验证码。以 Twilio 为例，国际短信服务商对大陆号码只承诺尽力送达（[Twilio 的中国大陆短信指南](https://www.twilio.com/en-us/guidelines/cn/sms)），到达情况列入技术验证。 | 首版 | wp1 | 见 R15-30；计划：短信适配器至少接一家能发大陆号码的服务商 |
+| R16-05 | 验证码：手机号注册要能向中国大陆的号码发送短信验证码。以 Twilio 为例，国际短信服务商对大陆号码只承诺尽力送达（[Twilio 的中国大陆短信指南](https://www.twilio.com/en-us/guidelines/cn/sms)），到达情况列入技术验证。 | 首版 | wp1 | 见 R15-30；`docs/verification/13-sms-mainland.md` 的“服务商的报备要求”；计划：第三阶段至少接一家能发大陆号码的服务商 |
 | R16-06 | 消息提醒：国内的安卓手机通常没有谷歌服务，收不到谷歌通道的推送。国内厂商的推送通道大多要求企业开发者账号，小米、OPPO 和 vivo 还要求应用已经上架（[EngageLab 对厂商通道申请条件的整理](https://www.engagelab.com/zh_CN/docs/app-push/client-sdk-reference/android-sdk/application-guide-for-manufacturer-channel-parameters)），首版不上架就很难接入。所以首版在这些手机上的提醒只能尽力而为：App 自己保持连接，容易被手机的后台管理关掉。替代办法列入技术验证，候选之一是不依赖谷歌服务的开源推送方案 UnifiedPush（[F-Droid 的介绍](https://f-droid.org/2026/01/08/unifiedpush-5-years.html)），它同样要靠手机上一个常驻的应用保持连接。 | 首版 | wp9 |  |
 | R16-07 | 实名：中国大陆的手机号在运营商处是实名登记的。用大陆手机号注册时，App 提示这一点，重视匿名的用户可以改用邮箱或密钥身份。 | 首版 | wp7 |  |
 | R16-08 | 大陆版与首版的差别如下。 | 说明 | - |  |
