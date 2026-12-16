@@ -1,0 +1,107 @@
+# WP1 威胁模型：登录、注册、二次验证和接管
+
+- 负责方：wp1
+- 范围：注册和登录（邮箱验证码、密钥身份；第二阶段的手机号、Google、Apple 只写到设计）、登录的放行、单设备接管、二次验证和注销、按地址限速、后台的登录链接、登录保护口令（第三阶段，只写设计）。密钥身份本身（私钥的保管、身份声明和更换链）、设备验证、恢复、备份文件和迁移见 WP4 的威胁模型，私聊协议见 WP5 的。
+- 依据：C3（`contracts/http/client-auth.yaml`、`contracts/http/admin-auth.yaml`），`server/synapse-modules/README.md`，验证报告 [01 登录架构](../verification/01-login-architecture.md)
+- 日期：2026-12-17
+
+## 要保护的资产
+
+| 编号 | 资产 | 为什么要紧 |
+| --- | --- | --- |
+| S1 | 账号的控制权：以这个账号的身份得到一台设备 | 能收到之后的私聊和社群消息，能以这个账号的名义发言 |
+| S2 | 单设备规则 | 同一个账号同时只有一台设备；旧设备被悄悄替换就是被盗号 |
+| S3 | 敏感操作：移除设备、重置加密身份、注销账号 | 影响别人对这个账号的信任；注销抹去资料，不能恢复 |
+| S4 | 登录身份：邮箱地址，以后还有手机号和第三方账号 ID | 个人数据，需求要求服务器不存明文 |
+| S5 | 短期凭据：验证码、人机验证题、登录令牌和放行、密钥登录的挑战、二次验证的编号和凭证、后台的链接和会话 | 拿到就能登录、过二次验证或进后台 |
+| S6 | 服务器上的长期秘密：身份哈希密钥 `identity_key`、后台链接密钥 `admin_link_key`、服务账号的访问令牌 | 身份哈希密钥泄露后能离线试出地址；链接密钥能伪造后台登录；服务账号是 Synapse 的管理员，也是社群房间的创建者 |
+| S7 | 客户端的网络地址 | 需求承诺不保留 IP |
+| S8 | 注册和发信的可用性 | 不能被刷爆，也不能被人借去给别人的邮箱发垃圾邮件 |
+
+## 参与方和信任边界
+
+```text
+应用 / 官网 ──TLS──> 入口代理 ──> Synapse（同一进程里跑 U社 模块）──> PostgreSQL
+                       │              │
+                       │              ├──SMTP（STARTTLS 或 TLS）──> 邮件服务商 ──> 用户的邮箱
+                       │              └──（第二阶段）短信服务商、Google、Apple
+                       └─ 只在 /auth/ 和 /_usir/public/ 带上真实客户端地址，不转发 /_synapse/admin
+运营者 ──shell──> 服务器上的 usir-admin ──> 一次性后台链接 ──> 浏览器里的后台
+其他 Matrix 服务器 ──联邦──> Synapse（不参与登录）
+```
+
+- 用户和应用：持有邮箱（以后是手机号、第三方账号）或密钥身份的私钥，按 C3 调用。
+- 入口代理：可信，终止 TLS。只有它能给出客户端地址：模块只相信 `trusted_proxies` 里的地址发来的 `X-Usir-Client-Address`，入口代理每次都覆盖这个头。Synapse 自己只看到入口代理的地址。
+- Synapse 和模块：同一个进程，互相完全信任。模块只用模块接口和本机监听上的管理接口。
+- 数据库：在线时和 Synapse 同样可信；数据库的备份另算（攻击者 E）。
+- 邮件服务商和用户的邮箱：看得到验证码。邮箱本身就是凭据。
+- 服务器运营者：对这台服务器上账号的控制权完全可信（攻击者 D）。消息内容靠端到端加密，不在本文范围。
+- 其他服务器：不可信。签给它们的应答不能在这里登录。
+
+## 攻击者和他们的能力
+
+| 编号 | 攻击者 | 能做什么 | 假设做不到的 |
+| --- | --- | --- | --- |
+| A | 远程的匿名攻击者 | 任意发 HTTP 请求；手里有很多 IPv4 地址和 IPv6 /64（代理、僵尸网络）；全自动 | 读服务器的内存和数据库，读别人的邮箱 |
+| B | 网络上的攻击者 | 窃听、篡改应用到服务器、服务器到邮件服务商之间的流量 | 破解 TLS |
+| C | 控制了受害者邮箱的人（以后还有手机号），包括邮箱被服务商回收后的新主人 | 收到发往这个地址的所有验证码 | 拿到受害者的设备和私钥 |
+| D | 服务器运营者 | 读写数据库和配置，读密钥文件，改代码，签发令牌 | 没有假设：对账号控制权完全可信 |
+| E | 拿到数据库备份的人，包括很久以前的备份 | 离线读所有表在备份那一刻的内容 | 拿到密钥文件：`identity_key`、`admin_link_key` 存在数据库之外 |
+| F | 拿到旧密钥的人 | 持有一个已经被更换掉的密钥身份私钥（更换在第三阶段） | — |
+| G | 同一台服务器上的其他用户，或者拿到受害者已解锁手机的人 | 有自己的账号和设备，或者能在受害者的设备上操作 | — |
+| H | 其他服务器的运营者 | 拿得到用户签给它那台服务器的登录应答 | — |
+
+## 威胁、应对和测试
+
+测试路径都相对于 `server/synapse-modules/`；“端到端”指 `tests/e2e/wp1/login_architecture.py`，“冒烟”指 `tools/dev/env.sh smoke`。
+
+| 编号 | 威胁 | 攻击者 | 应对 | 测试 |
+| --- | --- | --- | --- | --- |
+| T1 | 不经放行拿到设备：密码、别处签发的令牌、JWT、CAS、单点登录、应用服务、模块注册的其他类型、服务账号 | A、G | 每次登录建设备前 Synapse 都调用 `check_login_for_spam`，模块只放过自己签发、有未用放行、账号和设备 ID 都对得上的令牌；配置基线再关掉其余途径 | `tests/auth/test_logins.py`（`test_every_other_login_is_refused`、`test_tokens_issued_by_others_are_refused`、`test_the_service_account_never_logs_in`）；集成 `test_logins_the_module_did_not_grant_are_refused`；端到端的登录检查和其他途径 |
+| T2 | 绕过模块注册账号：`/register`、访客、共享密钥注册、管理接口 | A | `enable_registration: false`；不配置 `registration_shared_secret`；入口代理不转发 `/_synapse/admin`；服务器上唯一的管理员是服务账号 | 端到端的其他途径；冒烟的入口一项 |
+| T3 | 重放：登录令牌、放行、人机验证的答案、密钥应答、验证码、二次验证的凭证 | A、B | 全部一次性；放行在找到它的同一个事务里用掉；令牌 2 分钟，验证码 10 分钟、最多错 5 次，密钥挑战 5 分钟，凭证 10 分钟 | `test_logins.py::test_the_granted_device_logs_in_once`、`test_pow.py::test_a_solved_puzzle_is_accepted_once`、`test_keys.py::test_an_answer_works_once`、`test_codes.py::test_a_right_code_works_once`、`test_reauth.py::test_a_code_works_once`；端到端的用过的令牌 |
+| T4 | 绕过单设备：用别的设备 ID 或不带设备 ID 登录，同时发起多次登录 | A、C、G | 放行绑定设备 ID；已有设备时的登录一律是接管；后来的登录替换等待中的接管 | `test_logins.py::test_the_device_id_must_be_the_granted_one`、`test_takeover.py::test_a_newer_login_replaces_a_pending_takeover`；端到端的登录检查 |
+| T5 | 猜验证码 | A | 6 位数字；每个会话最多错 5 次、10 分钟；核对按客户端地址限速（每秒 0.2 次，突发 10 次）；同一个邮箱一天最多 10 封。所以一个邮箱一天最多被猜 50 次，猜中的概率约 5×10⁻⁵ | `test_codes.py::test_wrong_codes_count_down_then_void_the_session`、`test_email.py::test_ten_codes_a_day_per_address` |
+| T6 | 探测某个邮箱在这台服务器上有没有账号 | A | `email/start` 和 `reauth/start` 的回答不分有没有账号；只有拿到验证码的人才知道 | `test_email.py::test_starting_looks_the_same_with_and_without_an_account`、`test_reauth.py::test_a_code_goes_to_any_address_and_the_answer_looks_the_same` |
+| T7 | 批量注册 | A | Argon2id 人机验证（每次尝试 8 MiB、1 轮；邮箱平均 2⁵ 次尝试，密钥身份 2⁸ 次；可调，改了立即生效）；同一地址每小时最多注册 5 个账号，IPv6 按 /64；紧急时改为要求邀请码或关掉某种方式，不用重启 | `tests/auth/test_pow.py`、`test_keys.py::test_registrations_per_address_are_limited`、`test_closed_registration`、`test_invite_codes`；集成 `test_rate_limit_by_address` |
+| T8 | 借服务器给别人的邮箱发信 | A | 每封都要先答一道人机验证题；同一个邮箱一分钟一封、一天 10 封；同一客户端地址先发 10 封、之后每小时 10 封；二次验证的发信和登录合并计数 | `test_email.py::test_every_code_request_needs_a_solved_puzzle`、`test_resending_waits_a_minute`、`test_ten_codes_an_hour_per_client_address`、`test_reauth.py::test_starting_needs_a_puzzle_and_shares_the_sending_limits` |
+| T9 | 伪造客户端地址躲过限速 | A | 只相信 `trusted_proxies` 发来的 `X-Usir-Client-Address`；入口代理覆盖这个头，只在 `/auth/` 和 `/_usir/public/` 带上它 | 集成 `test_rate_limit_by_address`；冒烟的入口一项 |
+| T10 | 伪造或转用密钥登录的应答 | A、H | Ed25519 签名覆盖 `ctx`、服务器名、挑战和时间；挑战一次性、5 分钟有效；时间误差不超过 10 分钟；账号 ID 由公钥算出，冒充不了别人的账号 | `test_keys.py` 的 `test_an_answer_for_another_server_fails`、`test_the_signature_time_must_be_close`、`test_tampered_signatures_fail`、`test_a_signature_by_another_key_fails`、`test_another_accounts_key_fails`，`test_ids.py`；端到端签给 hs2 的应答 |
+| T11 | 用更换前的旧密钥登录 | F | 更换之后旧密钥被取代，不能再登录（判断已写好，更换接口在第三阶段）；二次验证只认账号当前的密钥 | `test_keys.py::test_a_rotated_key_is_superseded` |
+| T12 | 截获登录令牌 | B | TLS；令牌 2 分钟有效、只能用一次、只对放行的设备 ID 有效；邮件里只有验证码，没有链接 | `test_logins.py::test_grants_expire_with_their_token` |
+| T13 | 挪用二次验证的凭证：用在别的账号、别的用途、别的 UIA 会话上，或者拿去登录 | A、G | 凭证绑定账号、用途和 UIA 会话（存的是会话的哈希），只能用一次；拿去登录被拒，并随即作废；登录的验证码和挑战不能用于二次验证，反过来也不行 | `test_reauth.py` 的 `test_a_credential_is_bound_to_its_session_account_and_purpose`、`test_a_credential_never_logs_in`、`test_codes_of_login_and_of_the_second_verification_do_not_mix`、`test_a_reauth_signature_is_no_login_answer`；集成 `test_second_verification_and_deactivation`；端到端的二次验证 |
+| T14 | 不经二次验证做敏感操作：移除设备、重置加密身份、注销 | G | 密码关闭后，Synapse 的 UIA 只列 `org.usir.reauth`；Synapse 自带的注销被 `check_can_deactivate_user` 挡住，只有管理接口能停用账号 | `test_reauth.py::test_the_auth_type_is_registered`、`test_deactivate.py::test_synapse_deactivates_only_through_the_admin_api`；端到端的二次验证 |
+| T15 | 注销绕过“名下有社群不能注销”的检查 | G | 只有 `/auth/deactivate` 能注销，它先调 WP2 的钩子 | `test_deactivate.py::test_an_owner_of_communities_is_refused_and_keeps_the_credential` |
+| T16 | 注销后接手原来的身份 | A、C | 密钥身份永远不能再注册；邮箱只能注册一个新账号（新的账号 ID，看不到旧账号的任何东西）；旧账号 ID 不会再分配 | `test_deactivate.py::test_a_key_identity_can_never_register_again`、`test_an_email_account_is_deactivated_and_its_address_is_free`、`test_email.py::test_a_fresh_account_id_that_is_taken_is_never_logged_in_to`；端到端的两种注销 |
+| T17 | 地址和验证码留在服务器上 | D（无意）、E | 地址只存带密钥的哈希（HMAC-SHA-256，密钥在数据库之外）；验证码、会话编号、凭证、后台会话只存哈希；日志里没有地址、验证码和令牌 | `test_identities.py::test_the_table_holds_no_address`、`test_codes.py::test_the_table_holds_neither_code_nor_session_id`、`test_reauth.py::test_only_hashes_are_stored`、`test_email.py::test_logs_carry_no_address_or_code`、`test_reauth.py::test_logs_carry_no_code_or_credential`、`test_admin.py::test_the_database_holds_no_cookie`；端到端的 `--database` |
+| T18 | 换错身份哈希密钥，已存的身份全部对不上，等于让所有人重新注册 | D（失误） | 存下密钥的指纹，对不上就拒绝服务 | `test_identities.py::test_the_identity_key_cannot_change_under_stored_identities` |
+| T19 | 保留客户端地址 | D（无意）、E | 地址只在内存里用来限速，计数的键是每次启动都换的带密钥哈希；不写数据库、不进日志；Synapse 只看到入口代理的地址 | `test_email.py::test_the_client_address_is_not_kept`；冒烟的入口一项；第二阶段的“不留 IP”自检 |
+| T20 | 冒充运营者进后台 | A、B | 链接由服务器上的命令行离线签发（要有 shell 权限），HMAC-SHA-256 签名、15 分钟、只能用一次、只对本服务器有效，令牌在 `#` 后面不进日志；会话 Cookie 是 HttpOnly、Secure、SameSite=Strict，只在 `/_usir/admin/` 下发送，库里只存散列；别的网站发起的写操作被拒 | `tests/auth/test_admin.py`；集成 `test_admin_session_and_its_checks` |
+| T21 | 用人机验证的核对拖垮服务器 | A | 服务器核对一个答案只算一次 Argon2id（约 4 毫秒）；出题和各个接口按地址限速；题目一次性 | `test_service.py::test_challenges_are_limited_per_address`、`test_keys.py::test_key_challenges_are_limited_per_address` |
+| T22 | 控制了邮箱的人登录并接管账号 | C | 已有设备时的登录就是接管，旧设备看得到“另一台设备正在登录”和新设备 ID（应用要醒目提示，WP4）；第三阶段的登录保护口令 | `test_takeover.py::test_a_login_on_an_account_with_a_device_is_a_takeover`；见剩余风险 R1 |
+| T23 | 控制了邮箱的人注销账号 | C | 注销要二次验证，但邮箱方式只要邮箱 | 见剩余风险 R1 |
+
+## 接受的剩余风险
+
+- R1 邮箱（以后还有手机号）就是凭据。控制了邮箱的人能登录、接管，甚至注销账号，包括邮箱被服务商回收后的新主人；邮件服务商也看得到验证码。现在的缓解：接管对旧设备可见，密钥身份不受影响。第三阶段的登录保护口令是主要的应对；建议那时让开了口令的账号在二次验证时也要口令，到时按需求确认。手机号被运营商回收更常见，第二阶段写手机号时再细化。
+- R2 锁门骚扰：有人每天给受害者的邮箱申请 10 封验证码，本人当天就收不到。每封都要答一道人机验证题，所以有成本。这个限额是在“不让人借服务器轰炸别人”和“不让人把别人锁在门外”之间的折中，实测后再调。
+- R3 注销检查和停用之间有很短的空档：检查通过后、Synapse 停用前，同一个人如果正好在手机上新建社群，这个社群就没有群主了。要本人在官网注销的同一刻在手机上建社群，不另加锁。
+- R4 `GET /login` 列出 `org.usir.reauth`、不列 `m.login.token`。只影响别的 Matrix 客户端怎样显示；用凭证登录会让凭证作废，只伤到持有者自己。
+- R5 运营者完全可信：能签发令牌、以任何账号登录，也能用身份哈希密钥逐个试出地址。用户选服务器，就是选择信任它的运营者。
+- R6 数据库备份里有 Synapse 的访问令牌，Synapse 按原样存它们；也有服务账号的令牌。拿到备份的人（攻击者 E）在这些令牌失效之前能冒用会话，服务账号的令牌还能以管理员和社群房间创建者的身份调用接口；令牌默认不过期，单设备规则下一个人常年用同一个令牌。应对：备份要和密钥文件一样保护，第三阶段的备份脚本加密备份。后续工作见下一节。
+- R7 限速的计数在内存里，Synapse 重启就清零，最多存 20 万个计数，满了丢掉最久没有更新的。攻击者没法让服务器重启；现在是单进程部署，以后拆分 worker 要改成共享计数。
+- R8 手里有大量地址的攻击者能绕过按地址的限速。人机验证让每个账号、每封邮件都有成本；紧急时改为要求邀请码，或关掉某种方式。反过来，运营商级 NAT 后面很多正常用户共用一个 IPv4 地址，可能碰到每小时 5 个注册的上限；这个数可调，在公网测试环境实测后再定。
+- R9 放行依赖 Synapse 在每次登录建设备之前调用 `check_login_for_spam`。升级 Synapse 时用集成测试和端到端检查确认。
+
+## 第二、三阶段补进来的部分
+
+- 手机号：短信费用欺诈（借注册接口给高价号码段发短信），按号码、号段和地址限额，加上人机验证；号码回收。
+- Google、Apple：核对 ID 令牌的签名、签发方、受众和 nonce（`USIR_AUTH_OIDC_TOKEN_INVALID`、`USIR_AUTH_OIDC_NONCE_MISMATCH`）；第三方账号被停用或转移。
+- 登录保护口令：只存慢哈希（C3 已写定），在线猜测按账号和地址限次数，忘记口令时怎样处理按需求确认。
+- 更换密钥：旧密钥失效的时机，更换链和 WP4 的威胁模型对齐。
+
+## 后续工作
+
+- 运营者命令：让服务账号换一个新令牌，并让所有设备下线（怀疑备份泄露、或从备份恢复之后用）。
+- 在 G1 的安全评审上讨论要不要让访问令牌过期（Synapse 的可刷新令牌，要 WP3 的核心库支持刷新），以缩小 R6。
+- 一键安装生成的配置里，发信只允许 STARTTLS 或 TLS（`smtp_security: none` 只给开发环境的 Mailpit 用）。
