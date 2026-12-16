@@ -76,7 +76,7 @@ PostgreSQL 自带的功能就够用，不装扩展：每张名片拆成一组词
 
 ## 配置
 
-配置是一个 TOML 文件，各项和默认值见 [config/example.toml](config/example.toml)，开发用的是 [config/dev.toml](config/dev.toml)。
+配置是一个 TOML 文件，各项和默认值见 [config/example.toml](config/example.toml)。开发用的有两份：在开发环境旁边直接运行时用 [config/dev.toml](config/dev.toml)，作为开发环境里的容器运行时用 [config/dev-compose.toml](config/dev-compose.toml)。
 
 | 环境变量 | 作用 |
 | --- | --- |
@@ -85,6 +85,24 @@ PostgreSQL 自带的功能就够用，不装扩展：每张名片拆成一组词
 | `USIR_DIRECTORY_LOG` | 日志过滤，写法同 `RUST_LOG` |
 
 数据表的迁移在启动时自动执行，脚本在 [migrations/](migrations/)，发布过的脚本不再修改，只追加新的。
+
+`usir-directory --health` 用同一份配置，向正在运行的服务的监听地址（`0.0.0.0` 换成本机回环）请求 `GET /health`，200 时退出码为 0，否则为 1。服务连得上数据库时才回 200。容器的健康检查用它，因为镜像里没有 shell 和 curl。
+
+## 容器镜像
+
+[Dockerfile](Dockerfile) 在仓库根目录构建，因为服务把 `core/usir-types` 里生成的错误码和常量编译进自己：
+
+```sh
+docker build -f server/directory/Dockerfile -t usir-directory .
+docker run --read-only -v ./config.toml:/etc/usir-directory/config.toml:ro usir-directory
+```
+
+- 构建用和 [rust-toolchain.toml](rust-toolchain.toml) 同一版本的官方 Rust 镜像，版本对不上时构建直接失败。运行用 distroless 的 `cc-debian13:nonroot`，只有 glibc、libgcc 和 CA 证书，没有 shell 和包管理器，以 uid 65532 运行，不写磁盘，所以可以用只读的根文件系统。
+- 两个基础镜像都按摘要固定。升级时查到新标签的摘要，把标签和摘要一起改掉，Rust 镜像随 `rust-toolchain.toml` 一起升级。
+- [Dockerfile.dockerignore](Dockerfile.dockerignore) 只放进构建读的文件，`target/` 和仓库的其他部分都不进构建上下文。
+- 监听 `8090` 端口（配置里写 `0.0.0.0:8090`），日志写到标准输出，不带颜色。
+
+开发环境里的目录用 [config/dev-compose.toml](config/dev-compose.toml)：数据库是容器 `directory-db`，直接从 `hs1:8008` 和 `hs2:8008` 拉取上架资料，不经过入口代理。
 
 ## 开发和测试
 

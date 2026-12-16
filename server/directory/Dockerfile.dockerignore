@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Build context of Dockerfile, which is built from the repository root: only the
+# files the build reads, so that target/, the app and the rest stay out.
+*
+!core/usir-types/src/error_codes.rs
+!core/usir-types/src/constants.rs
+!server/directory/rust-toolchain.toml
+!server/directory/Cargo.toml
+!server/directory/Cargo.lock
+!server/directory/migrations
+!server/directory/src

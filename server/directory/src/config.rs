@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Configuration, read from a TOML file. Every value has a default except the
-//! database URL; `config/dev.toml` is the development configuration.
+//! database URL. `config/example.toml` lists them all; `config/dev.toml` and
+//! `config/dev-compose.toml` are the development configurations, next to the dev
+//! environment and inside it.
 
 use std::collections::BTreeMap;
 use std::net::{IpAddr, SocketAddr};
@@ -278,5 +280,18 @@ mod tests {
     #[test]
     fn unknown_keys_are_errors() {
         assert!(Config::from_toml("[database]\nurl = \"x\"\nbogus = 1\n").is_err());
+    }
+
+    #[test]
+    fn shipped_configurations_are_valid() {
+        let example = Config::from_toml(include_str!("../config/example.toml")).expect("example");
+        assert!(!example.fetch.allow_private_addresses);
+        assert!(example.fetch.static_hosts.is_empty());
+        Config::from_toml(include_str!("../config/dev.toml")).expect("dev");
+        let compose =
+            Config::from_toml(include_str!("../config/dev-compose.toml")).expect("dev-compose");
+        assert!(compose.server.listen.ip().is_unspecified());
+        assert_eq!(compose.server.trusted_proxy_hops, 0);
+        assert_eq!(compose.fetch.static_hosts.len(), 2);
     }
 }
