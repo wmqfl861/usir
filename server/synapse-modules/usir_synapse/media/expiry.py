@@ -9,8 +9,11 @@
   the same rule as ``retention.policy``). A DM file goes after ``retention.dm_days``.
   Files of group files, announcements, community pictures and profiles do not expire.
 - A system-category file goes ``media.system_days`` after its upload.
-- Every claim of a community this server no longer holds (dissolved, or its copy here
-  deleted because none of this server's members is left) is released.
+- Every claim of a community this server no longer holds is released: one dissolved
+  here, or another server's whose copy here was deleted after its dissolution
+  (``retention``). A community that this server's users merely left keeps its files,
+  as group files stay until the community deletes them; Synapse then keeps the copy of
+  the space without its state.
 
 Days are days of ``retention.day_ms``, which only tests shorten. Files are deleted
 through the local admin API; one this server no longer has counts as deleted.
@@ -45,6 +48,8 @@ class _Api(Protocol):
 
 class _Admin(Protocol):
     async def delete_media(self, server_name: str, media_id: str) -> None: ...
+
+    async def room_members(self, room_id: str) -> list[str]: ...
 
 
 @dataclass(frozen=True)
@@ -167,13 +172,22 @@ class Expiry:
 
     async def _gone_communities(self, stats: ExpiryStats) -> None:
         for space_id in await self._store.spaces():
-            # A space this server no longer has (dissolved here, or the copy of another
-            # server's deleted) has no state; what is known about other servers' rooms
-            # is kept a while, so the state is asked first.
-            here = (CREATE, "") in await self._api.get_room_state(space_id, [(CREATE, "")])
-            if here and (await self._kinds.classify(space_id, remote=True)).kind is RoomKind.SPACE:
-                continue
-            await self.release_community(space_id, stats)
+            if not await self._holds(space_id):
+                await self.release_community(space_id, stats)
+
+    async def _holds(self, space_id: str) -> bool:
+        """Whether this server still holds the community's space."""
+        # What is known about other servers' rooms is kept a while: the state first.
+        if (CREATE, "") in await self._api.get_room_state(space_id, [(CREATE, "")]):
+            return (await self._kinds.classify(space_id, remote=True)).kind is RoomKind.SPACE
+        # No state: deleted, or a copy that no user of this server is in any more.
+        try:
+            await self._admin.room_members(space_id)
+        except AdminApiError as e:
+            if e.code == 404:
+                return False
+            raise
+        return True
 
     async def release_community(self, space_id: str, stats: ExpiryStats | None = None) -> int:
         """Release every claim of a community; returns how many."""

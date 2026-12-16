@@ -1,12 +1,14 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """The purge round: every room this server holds, through the local admin API.
 
-For each room listed by ``GET /_synapse/admin/v1/rooms``, one after another:
+For each room listed by ``GET /_synapse/admin/v1/rooms``:
 
 - A room of another server's community (the space or a channel) whose community was
-  dissolved, or in which no member of this server is joined any more: the whole copy
-  is deleted (``DELETE /_synapse/admin/v2/rooms``, with purge). Its announcements and
-  group files go too; ``media`` releases the files once the space is gone.
+  dissolved: the whole copy is deleted (``DELETE /_synapse/admin/v2/rooms``, with
+  purge), announcements and group files included; ``media`` releases the files once
+  the space is gone. A copy names its community by its state while a user of this
+  server is in it, and afterwards by what ``copies`` wrote down; the dissolution is
+  known from the space's state, or from ``copies`` once that is gone.
 - Otherwise, when the room's messages are purged by time (``policy``): history before
   ``now - keep`` is purged (``POST /_synapse/admin/v1/purge_history``) together with the
   messages of this server's own users (``delete_local_events``).
@@ -14,23 +16,35 @@ For each room listed by ``GET /_synapse/admin/v1/rooms``, one after another:
 Synapse picks the cut by the time this server received the events, like its own
 retention jobs, and keeps the last event before the cut and all room state (a
 limitation the requirements state). Events backfilled from other servers lie before
-the cut by their place in the room, so they go as well. Purges are tasks in Synapse;
-the round waits for each before the next, so that one round never loads Synapse with
-more than one purge at a time, and records how long it took.
+the cut by their place in the room, so they go as well.
 
-The log has numbers only: no rooms, no accounts.
+Purges are tasks in Synapse. The round runs ``PARALLEL`` rooms at a time and waits for
+each task, so a round never loads Synapse with more than that many purges. Two, not
+one: Synapse sometimes misses a task scheduled while it is launching another and then
+starts it only at its next minute; the next room's task makes it look again.
+
+A failed room is retried by the next round. Each kind of failure is logged once a
+round (the round's own line counts them all) without naming the room: an answer of the
+admin API by its code alone, since its message carries the room's path, and an admin
+API that could not be reached (as while Synapse stops for a restart) by the error's
+type. Anything else is a fault of the module and logged with its traceback.
 """
 
 from __future__ import annotations
 
 import logging
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Protocol
+
+from synapse.http import RequestTimedOutError
+from synapse.module_api import make_deferred_yieldable, run_in_background
+from twisted.internet import defer
 
 from usir_synapse.common.service import AdminApiError, RoomSummary
 from usir_synapse.retention.policy import COMMUNITY_KINDS
 from usir_synapse.retention.rooms import RoomPolicies
+from usir_synapse.retention.store import Store
 
 logger = logging.getLogger(__name__)
 
@@ -38,8 +52,11 @@ PAGE = 500
 DISSOLVED = "org.usir.community.dissolved"
 #: A room whose purge or deletion takes this long counts as heavy in the round's log.
 HEAVY_MS = 1000
-#: Waits between status checks of a purge or a deletion, growing to the last one.
-POLL_S = (0.1, 0.2, 0.5, 1.0, 2.0)
+#: Rooms handled at the same time.
+PARALLEL = 2
+#: Waits between status checks of a purge or a deletion, growing to the last one. Most
+#: purges have nothing to do and end within a few milliseconds.
+POLL_S = (0.02, 0.05, 0.1, 0.2, 0.5, 1.0, 2.0)
 DONE = frozenset({"complete", "failed"})
 
 
@@ -89,12 +106,54 @@ def server_of(user_id: str) -> str:
     return user_id.split(":", 1)[1] if ":" in user_id else ""
 
 
+@dataclass
+class _Round:
+    """What one round knows besides its numbers."""
+
+    #: Room ID -> space ID of the copies written down (as the round started, and those
+    #: the round wrote).
+    copies: dict[str, str]
+    #: Dissolved communities of other servers (as the round started, and those found).
+    dissolved: set[str]
+    #: Spaces whose state the round already looked at for the marker.
+    looked: set[str] = field(default_factory=set)
+    #: Copies the round deleted.
+    deleted: set[str] = field(default_factory=set)
+    #: Kinds of failure already logged.
+    failures: set[str] = field(default_factory=set)
+
+
+class TaskFailed(Exception):
+    """A purge or a deletion that Synapse took on but did not finish."""
+
+
+def unreachable(e: Exception) -> bool:
+    """The admin API could not be reached or did not answer."""
+    return (
+        isinstance(e, (ConnectionError, TimeoutError, RequestTimedOutError))
+        or type(e).__module__.split(".", 1)[0] == "twisted"
+    )
+
+
+def failure_of(e: Exception) -> tuple[str, bool]:
+    """What went wrong, without the room, and whether it is a fault of the module
+    (logged with its traceback) rather than of Synapse."""
+    if isinstance(e, TaskFailed):
+        return str(e), False
+    if isinstance(e, AdminApiError):
+        return f"the admin API answered {e.code} {e.errcode or ''}".strip(), False
+    if unreachable(e):
+        return f"the admin API could not be reached: {type(e).__name__}", False
+    return type(e).__name__, True
+
+
 class Purger:
     def __init__(
         self,
         api: _Api,
         admin: _Admin,
         policies: RoomPolicies,
+        store: Store,
         *,
         clock_ms: Callable[[], int],
         sleep: Callable[[float], Awaitable[None]],
@@ -103,6 +162,7 @@ class Purger:
         self._api = api
         self._admin = admin
         self._policies = policies
+        self._store = store
         self._clock_ms = clock_ms
         self._sleep = sleep
         self._timeout_s = timeout_s
@@ -111,48 +171,84 @@ class Purger:
     async def round(self) -> RoundStats:
         stats = RoundStats()
         started = self._clock_ms()
-        dissolved: dict[str, bool] = {}
-        start: int | None = 0
-        seen: set[str] = set()
-        while start is not None:
-            page = await self._admin.list_rooms(start, PAGE)
-            for summary in page.rooms:
-                # Pages are offsets: a deletion shifts the later ones, so a room may
-                # come twice. It is only handled once.
-                if summary.room_id in seen:
-                    continue
-                seen.add(summary.room_id)
+        listed = await self._all_rooms()
+        copies = await self._store.copies()
+        dissolved = await self._store.dissolved()
+        state = _Round(dict(copies), set(dissolved))
+        rooms = iter(listed)
+
+        async def lane() -> None:
+            for summary in rooms:  # shared: each room goes to one lane
                 stats.rooms += 1
                 began = self._clock_ms()
                 try:
-                    await self._room(summary, stats, dissolved)
-                except Exception:
+                    await self._room(summary, stats, state)
+                except Exception as e:
                     stats.failed += 1
-                    logger.exception("retention failed for a room")
+                    failure, fault = failure_of(e)
+                    if failure not in state.failures:
+                        state.failures.add(failure)
+                        logger.log(
+                            logging.ERROR if fault else logging.WARNING,
+                            "retention failed for a room (%s); the next round tries again",
+                            failure,
+                            exc_info=fault,
+                        )
                 took = self._clock_ms() - began
                 stats.slowest_ms = max(stats.slowest_ms, took)
                 if took >= HEAVY_MS:
                     stats.heavy += 1
                     stats.heavy_ms += took
-            start = page.next_start
+
+        lanes = [run_in_background(lane) for _ in range(PARALLEL)]
+        await make_deferred_yieldable(defer.gatherResults(lanes, consumeErrors=True))
+        await self._tidy(listed, copies, dissolved, state)
         stats.took_ms = self._clock_ms() - started
         return stats
 
-    async def _room(
-        self, summary: RoomSummary, stats: RoundStats, dissolved: dict[str, bool]
+    async def _tidy(
+        self,
+        listed: list[RoomSummary],
+        copies: dict[str, str],
+        dissolved: set[str],
+        state: _Round,
     ) -> None:
-        room, keep = await self._policies.keep_ms(summary.room_id)
-        foreign = summary.creator != "" and server_of(summary.creator) != self._server
-        if (
-            room.kind in COMMUNITY_KINDS
-            and foreign
-            and room.space_id is not None
-            and (
-                summary.joined_local_members == 0
-                or await self._is_dissolved(room.space_id, dissolved)
-            )
-        ):
-            await self._delete_copy(summary.room_id, stats)
+        """Forget copies that are gone, and dissolutions with no copy left. Only rows
+        that were there when the round started: ``copies`` may write new ones meanwhile."""
+        here = {summary.room_id for summary in listed} - state.deleted
+        await self._store.forget_copies(room for room in copies if room not in here)
+        left = {state.copies[room] for room in here if room in state.copies}
+        await self._store.forget_dissolved(
+            space for space in dissolved if space not in left and space not in here
+        )
+
+    async def _all_rooms(self) -> list[RoomSummary]:
+        """Every room, listed before any is handled: the pages are offsets, which a
+        deletion would shift."""
+        rooms: dict[str, RoomSummary] = {}
+        start: int | None = 0
+        while start is not None:
+            page = await self._admin.list_rooms(start, PAGE)
+            for summary in page.rooms:
+                rooms.setdefault(summary.room_id, summary)
+            start = page.next_start
+        return list(rooms.values())
+
+    async def _room(self, summary: RoomSummary, stats: RoundStats, state: _Round) -> None:
+        room_id = summary.room_id
+        room, keep = await self._policies.keep_ms(room_id)
+        space_id: str | None = None
+        if summary.creator != "" and server_of(summary.creator) != self._server:
+            if room.kind in COMMUNITY_KINDS and room.space_id is not None:
+                space_id = room.space_id
+                if state.copies.get(room_id) != space_id:
+                    await self._store.add_copy(room_id, space_id, self._clock_ms())
+                    state.copies[room_id] = space_id
+            else:  # no user of this server is in it any more: Synapse dropped its state
+                space_id = state.copies.get(room_id)
+        if space_id is not None and await self._is_dissolved(space_id, state):
+            await self._delete_copy(room_id, stats)
+            state.deleted.add(room_id)
             return
         if keep is None:
             stats.kept += 1
@@ -168,27 +264,26 @@ class Purger:
                 return
             raise
         status = await self._wait(self._admin.purge_status, purge_id)
-        if status == "complete":
-            stats.purged += 1
-        else:
-            stats.failed += 1
-            logger.warning("a purge ended as %s", status)
+        if status != "complete":
+            raise TaskFailed(f"a purge ended as {status}")
+        stats.purged += 1
 
-    async def _is_dissolved(self, space_id: str, cache: dict[str, bool]) -> bool:
-        if space_id not in cache:
-            state = await self._api.get_room_state(space_id, [(DISSOLVED, "")])
-            cache[space_id] = (DISSOLVED, "") in state
-        return cache[space_id]
+    async def _is_dissolved(self, space_id: str, state: _Round) -> bool:
+        if space_id not in state.dissolved and space_id not in state.looked:
+            state.looked.add(space_id)
+            if (DISSOLVED, "") in await self._api.get_room_state(space_id, [(DISSOLVED, "")]):
+                await self._store.add_dissolved(space_id, self._clock_ms())
+                state.dissolved.add(space_id)
+        return space_id in state.dissolved
 
     async def _delete_copy(self, room_id: str, stats: RoundStats) -> None:
         delete_id = await self._admin.delete_room(room_id, block=False, purge=True)
         status = await self._wait(self._admin.delete_status, delete_id)
-        if status == "complete":
-            stats.deleted += 1
-            self._policies.forget(room_id)
-        else:
-            stats.failed += 1
-            logger.warning("deleting a copy of a community room ended as %s", status)
+        if status != "complete":
+            raise TaskFailed(f"deleting a copy ended as {status}")
+        stats.deleted += 1
+        self._policies.forget(room_id)
+        await self._store.forget_copies([room_id])
 
     async def _wait(self, status_of: Callable[[str], Awaitable[str]], task_id: str) -> str:
         """Poll until the task is done or the timeout passed ("timeout")."""

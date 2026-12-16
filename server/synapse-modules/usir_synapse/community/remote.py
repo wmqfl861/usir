@@ -21,7 +21,9 @@ category the files posted there count in) is no more than any server in a federa
 can make another one store.
 
 Answers are kept for ``KNOWN_MS`` and ``UNKNOWN_MS``: a room becomes known when one of
-this server's users joins it, and is unknown again once its copy here is deleted.
+this server's users joins it, and is unknown again once none of them is in it, since
+Synapse then drops the room's current state (``retention`` writes down what it needs
+before), or once its copy here is deleted.
 """
 
 from __future__ import annotations

@@ -4,6 +4,8 @@ servers' communities, on the simulated servers of ``wp2_fakes`` with compressed 
 
 from __future__ import annotations
 
+import logging
+from collections.abc import Iterable
 from typing import Any
 
 import pytest
@@ -11,7 +13,7 @@ from synapse.api.errors import Codes
 from synapse.module_api import NOT_SPAM
 from wp2_fakes import FakeEvent, Server, start_server
 
-from usir_synapse.common.rooms import RoomKind
+from usir_synapse.common.rooms import RoomClass, RoomKind
 from usir_synapse.common.testing import resolve
 from usir_synapse.retention import FIRST_ROUND_MS, Retention
 
@@ -20,6 +22,7 @@ HS1 = "hs1.usir.test"
 HS2 = "hs2.usir.test"
 ANN = f"@ann:{HS1}"
 CAT = f"@cat:{HS2}"
+DISSOLVED = "org.usir.community.dissolved"
 
 
 def start(server_name: str = HS1, **tunables: Any) -> Server:
@@ -103,6 +106,23 @@ def test_rooms_that_are_not_community_rooms_keep_the_operators_default() -> None
     assert (stats.rooms, stats.purged) == (1, 1)
 
 
+def test_dm_rooms_keep_their_own_days_once_they_are_classified_as_such() -> None:
+    server = start(**{"retention.other_days": 5, "retention.dm_days": 2})
+    bob = f"@bob:{HS1}"
+    server.api.login("bob")
+    dm, _ = resolve(server.api.create_room(bob, {"room_version": "12"}))
+    other, _ = resolve(server.api.create_room(bob, {"room_version": "12"}))
+
+    async def dm_rooms(room_id: str) -> RoomClass | None:  # WP1's dm package, later
+        return RoomClass(RoomKind.DM) if room_id == dm else None
+
+    server.module.ctx.rooms.register("wp1", dm_rooms)
+    fill(server, [dm, other], bob, [6])
+    now = server.api.clock.now_ms
+    resolve(retention(server).round())
+    assert sorted(server.admin.purges) == sorted([(dm, now - 2 * DAY), (other, now - 5 * DAY)])
+
+
 def test_nothing_to_purge_and_failed_purges_are_counted() -> None:
     server = start(**{"retention.purge_timeout_s": 10})
     space = server.create_community("ann")
@@ -119,6 +139,67 @@ def test_nothing_to_purge_and_failed_purges_are_counted() -> None:
     assert stats.failed == 1 and stats.kept == 3
     assert server.api.clock.now_ms - started >= 10_000
     assert stats.heavy == 1 and stats.heavy_ms >= 10_000  # numbers for the round's log
+
+
+def purger_logs(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
+    records = [r for r in caplog.records if r.name == "usir_synapse.retention.purger"]
+    caplog.clear()
+    return records
+
+
+def test_failures_are_logged_once_a_round_for_each_kind_and_without_the_room(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    server = start()
+    chats = []
+    for owner in ("ann", "bob"):
+        space = server.create_community(owner)
+        chats.append(rooms_by_kind(server, community_rooms(server, space))[RoomKind.CHAT])
+    caplog.set_level(logging.INFO)
+
+    fill(server, chats, ANN, [100])
+    server.admin.purge_status = "failed"
+    assert resolve(retention(server).round()).failed == 2
+    [record] = purger_logs(caplog)
+    assert record.levelno == logging.WARNING and not record.exc_info
+    assert "a purge ended as failed" in record.getMessage()
+
+    fill(server, chats, ANN, [99])
+    server.admin.respond("POST", r"/v1/purge_history/.*", 500, {"errcode": "M_UNKNOWN"})
+    assert resolve(retention(server).round()).failed == 2
+    [record] = purger_logs(caplog)
+    assert record.levelno == logging.WARNING and not record.exc_info
+    assert "the admin API answered 500 M_UNKNOWN" in record.getMessage()
+
+    # Synapse stopping while a round runs (a restart): the requests in flight fail.
+    send = server.admin.send
+    raised: list[Exception] = []
+
+    async def failing(method: str, url: str, headers: dict[str, str], body: Any) -> Any:
+        if "/purge_history/" in url and raised:
+            raise raised[0]
+        return await send(method, url, headers, body)
+
+    server.admin.send = failing  # type: ignore[method-assign]
+    raised.append(ConnectionError("Connection to the other side was lost"))
+    assert resolve(retention(server).round()).failed == 2
+    [record] = purger_logs(caplog)
+    assert record.levelno == logging.WARNING and not record.exc_info
+    assert "(the admin API could not be reached: ConnectionError)" in record.getMessage()
+
+    # Anything else is a fault of the module: logged with its traceback.
+    raised[0] = KeyError("none of the above")
+    assert resolve(retention(server).round()).failed == 2
+    [record] = purger_logs(caplog)
+    assert record.levelno == logging.ERROR and record.exc_info
+    assert "(KeyError)" in record.getMessage()
+
+    server.admin.send = send  # type: ignore[method-assign]
+    server.admin.responses.clear()
+    server.admin.purge_status = "complete"
+    assert resolve(retention(server).round()).purged == 2  # the next round tries again
+    for record in caplog.records:
+        assert "!" not in record.getMessage() and "@" not in record.getMessage()
 
 
 def test_the_round_runs_a_while_after_the_start_and_then_every_interval() -> None:
@@ -176,23 +257,74 @@ def test_copies_are_purged_by_their_kind_with_this_servers_range() -> None:
     assert len(messages(hs2, rooms[RoomKind.ANNOUNCEMENT])) == 3
 
 
-def test_copies_go_when_no_member_of_this_server_is_left() -> None:
-    _, hs2, rooms = copied_community()
-    chat = rooms[RoomKind.CHAT]
-    hs2.api.room(chat).state[("m.room.member", CAT)].content["membership"] = "leave"
+def arrive(server: Server, room_id: str, sender: str, event_type: str, content: Any) -> None:
+    """A state event from another server, as federation brings it."""
+    room = server.api.room(room_id)
+    server.api._persist(room, server.api._event(room, event_type, sender, content, ""), local=False)
+
+
+def removed_by_the_community(hs1: Server, hs2: Server, room_ids: Iterable[str]) -> None:
+    """The community's server removes this server's user from the rooms; Synapse then
+    drops their state here."""
+    service = hs1.module.ctx.service.user_id
+    for room_id in room_ids:
+        hs2.api.remote(service, CAT, room_id, "kick")
+        assert resolve(hs2.api.get_room_state(room_id)) == {}
+
+
+def test_copies_that_this_servers_users_left_stay_and_lose_their_messages_by_time() -> None:
+    hs1, hs2, rooms = copied_community()
+    left = [rooms[RoomKind.CHAT], rooms[RoomKind.ANNOUNCEMENT]]
+    fill(hs2, left, ANN, [100, 10])
+    removed_by_the_community(hs1, hs2, left)
+    hs2 = hs2.restart()  # nothing of it is left in memory
+    now = hs2.api.clock.now_ms
     stats = resolve(retention(hs2).round())
-    assert hs2.admin.deleted == [chat]
-    assert (stats.deleted, stats.kept) == (1, 3)
-    assert chat not in hs2.api.rooms
+    assert (stats.deleted, hs2.admin.deleted) == (0, [])
+    # They can no longer be classified: their messages go like those of other rooms.
+    assert sorted(hs2.admin.purges) == sorted((room_id, now - 3 * DAY) for room_id in left)
+    copies = resolve(retention(hs2).store.copies())
+    assert {room_id: copies[room_id] for room_id in left} == dict.fromkeys(
+        left, rooms[RoomKind.SPACE]
+    )
+    # A copy that is gone (deleted some other way) is no longer written down.
+    hs2.api.rooms.pop(left[0])
+    resolve(retention(hs2).round())
+    assert left[0] not in resolve(retention(hs2).store.copies())
+
+
+def test_after_a_dissolution_every_copy_goes_even_once_its_state_is_gone() -> None:
+    hs1, hs2, rooms = copied_community()
+    space = rooms[RoomKind.SPACE]
+    # As the community's server dissolves it: the owner's marker, then everyone removed.
+    arrive(hs2, space, ANN, DISSOLVED, {"v": 1, "dissolved_ts": hs2.api.clock.now_ms})
+    removed_by_the_community(hs1, hs2, rooms.values())
+    hs2 = hs2.restart()
+    stats = resolve(retention(hs2).round())
+    assert stats.deleted == 4
+    assert sorted(hs2.admin.deleted) == sorted(rooms.values())
+    store = retention(hs2).store
+    assert (resolve(store.copies()), resolve(store.dissolved())) == ({}, set())
+
+
+def test_a_marker_from_someone_who_may_not_write_it_dissolves_nothing() -> None:
+    hs1, hs2, rooms = copied_community()
+    space = rooms[RoomKind.SPACE]
+    member = f"@bob:{HS1}"
+    hs2.api.remote(member, member, space, "join")
+    now = hs2.api.clock.now_ms
+    arrive(hs2, space, member, DISSOLVED, {"v": 1, "dissolved_ts": now})  # no owner
+    arrive(hs2, space, f"@eve:{HS1}", DISSOLVED, {"v": 1, "dissolved_ts": now})  # not in it
+    removed_by_the_community(hs1, hs2, rooms.values())
+    stats = resolve(retention(hs2).round())
+    assert (stats.deleted, hs2.admin.deleted) == (0, [])
+    assert resolve(retention(hs2).store.dissolved()) == set()
 
 
 def test_copies_go_when_the_community_was_dissolved() -> None:
     hs1, hs2, rooms = copied_community()
     space = rooms[RoomKind.SPACE]
-    marker = hs2.api._event(
-        hs2.api.room(space), "org.usir.community.dissolved", hs1.module.ctx.service.user_id, {}, ""
-    )
-    hs2.api._persist(hs2.api.room(space), marker, local=False)
+    arrive(hs2, space, hs1.module.ctx.service.user_id, DISSOLVED, {})  # its users still in
     stats = resolve(retention(hs2).round())
     assert stats.deleted == 4
     assert sorted(hs2.admin.deleted) == sorted(rooms.values())

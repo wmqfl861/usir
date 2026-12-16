@@ -182,7 +182,13 @@ class RoomServer(FakeModuleApi):
         authorize: Callable[[], None] | None = None,
     ) -> FakeEvent:
         """Like Synapse: ``check_event_allowed`` (local events only), the Matrix rules,
-        then the event is stored and ``on_new_event`` called."""
+        then the event is stored and ``on_new_event`` called.
+
+        A state event from another server first goes through ``check_event_for_spam``,
+        as everything Synapse receives over federation does (old messages of the tests
+        stand for history received earlier, so they do not). When no user of this
+        server is joined any more afterwards, the room's current state is dropped, as
+        Synapse does once it is no longer in a room (the creator stays known)."""
         before = dict(room.state)
         if local:
             for callback in self.module_callbacks.get("check_event_allowed", []):
@@ -192,11 +198,16 @@ class RoomServer(FakeModuleApi):
                         403, "This event is not allowed in this context", Codes.FORBIDDEN
                     )
                 assert replacement is None
+        elif event.state_key is not None:
+            for spam_check in self.module_callbacks.get("check_event_for_spam", []):
+                resolve(spam_check(event))
         if authorize is not None:
             authorize()
         room.timeline.append(event)
         if event.state_key is not None:
             room.state[(event.type, event.state_key)] = event
+            if event.type == MEMBER and not any(self.is_mine(u) for u in room.members()):
+                room.state.clear()
         after = dict(room.state)
         for callback in self.module_callbacks.get("on_new_event", []):
             resolve(callback(event, after))
@@ -481,6 +492,8 @@ class RoomAdminApi(FakeAdminApi):
       server's only with ``delete_local_events``), state stays; 404 ``M_NOT_FOUND``
       when nothing lies before the time.
     - ``DELETE /v2/rooms``: the room is gone.
+    - ``GET /v1/rooms/<room>/members``: the joined members; 404 for a room that is gone,
+      but not for one that this server is no longer in.
 
     Purges and deletions end at once with ``purge_status`` and ``delete_status``.
     """
@@ -503,11 +516,10 @@ class RoomAdminApi(FakeAdminApi):
             ids = sorted(api.rooms)
             rooms = []
             for room_id in ids[start : start + limit]:
-                create = api.rooms[room_id].state.get(("m.room.create", ""))
                 rooms.append(
                     {
                         "room_id": room_id,
-                        "creator": create.sender if create is not None else None,
+                        "creator": api.rooms[room_id].creator,
                         "joined_local_members": api.joined_local(room_id),
                     }
                 )
@@ -543,6 +555,13 @@ class RoomAdminApi(FakeAdminApi):
             return _answer(200, {"delete_id": f"delete{len(self.deleted)}"})
         if re.fullmatch(r"/v2/rooms/delete_status/[^/]+", path) and method == "GET":
             return _answer(200, {"status": self.delete_status})
+        match = re.fullmatch(r"/v1/rooms/([^/?]+)/members", path)
+        if match and method == "GET":
+            room = api.rooms.get(unquote(match.group(1)))
+            if room is None:
+                return _answer(404, {"errcode": "M_NOT_FOUND", "error": "Room not found"})
+            members = sorted(room.members())
+            return _answer(200, {"members": members, "total": len(members)})
         return super()._builtin(method, path, body, admin)
 
 

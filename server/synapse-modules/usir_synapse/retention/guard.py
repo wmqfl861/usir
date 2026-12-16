@@ -14,7 +14,8 @@ the channel's messages for less, and DM rooms have no such event at all.
 
 State events always pass (retention never applies to them), and so does everything
 younger than one day, which is never expired here: that keeps the check out of the
-way of events being sent now, including this server's own.
+way of events being sent now, including this server's own. State events are shown to
+``copies`` first, since the room's state is still the one before them.
 """
 
 from __future__ import annotations
@@ -25,18 +26,21 @@ from typing import Any
 from synapse.api.errors import Codes
 from synapse.module_api import NOT_SPAM
 
+from usir_synapse.retention.copies import Copies
 from usir_synapse.retention.rooms import RoomPolicies
 
 
 class ExpiredEvents:
-    def __init__(self, policies: RoomPolicies, clock_ms: Callable[[], int]) -> None:
+    def __init__(self, policies: RoomPolicies, copies: Copies, clock_ms: Callable[[], int]) -> None:
         self._policies = policies
+        self._copies = copies
         self._clock_ms = clock_ms
         #: Events refused since the last purge round, for its log line.
         self.refused = 0
 
     async def check_event_for_spam(self, event: Any) -> Any:
         if event.is_state():
+            await self._copies.seen(event)
             return NOT_SPAM
         age = self._clock_ms() - int(event.origin_server_ts)
         if age < self._policies.days().day_ms:

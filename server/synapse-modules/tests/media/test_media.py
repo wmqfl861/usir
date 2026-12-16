@@ -477,7 +477,11 @@ def test_files_in_another_servers_community_count_and_go_with_its_copy(tmp_path:
     kinds = {resolve(hs2.module.ctx.rooms.classify(r, remote=True)).kind for r in room_ids}
     assert RoomKind.FILES in kinds
     assert run(hs2).released == 0
-    for room_id in room_ids:  # the copies are deleted (dissolved, or nobody left here)
+    service = hs1.module.ctx.service.user_id
+    for room_id in room_ids:  # removed from the community: Synapse drops the state here
+        hs2.api.remote(service, CAT, room_id, "kick")
+    assert run(hs2).released == 0  # group files stay until the community deletes them
+    for room_id in room_ids:  # the copies are deleted after the community's dissolution
         hs2.api.rooms.pop(room_id)
     assert run(hs2).released == 1
     assert (HS2, "c1") not in hs2.api.media

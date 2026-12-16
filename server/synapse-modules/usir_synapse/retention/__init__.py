@@ -7,10 +7,12 @@ retention support only filters what clients get. Never decrypts anything.
 - ``policy``: how long a room's messages stay here, by its kind.
 - ``rooms``: that answer for one room, with what its channel states.
 - ``purger``: the round over every room, each ``retention.interval_s`` (an hour), and
-  the deletion of copies of other servers' communities that this server no longer
-  needs (dissolved, or no member of this server left in them).
+  the deletion of this server's copies of communities dissolved on their server.
+- ``copies``: which community each such copy belongs to and which communities were
+  dissolved, written down while the rooms' state is there (``store``, ``migrations/``).
 - ``guard``: expired events that other servers send again are stored pruned and shown
-  to no one (``check_event_for_spam``).
+  to no one (``check_event_for_spam``), and it tells ``copies`` about the events it
+  needs.
 
 ``setup`` returns the ``Retention``; ``UsirModule`` calls its ``start``.
 """
@@ -22,10 +24,12 @@ from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
 from usir_synapse.common.tunables import TunableError
+from usir_synapse.retention.copies import Copies
 from usir_synapse.retention.guard import ExpiredEvents
 from usir_synapse.retention.policy import DAY_MS, Days
 from usir_synapse.retention.purger import Purger, RoundStats
 from usir_synapse.retention.rooms import RoomPolicies
+from usir_synapse.retention.store import Store
 
 if TYPE_CHECKING:
     from usir_synapse.common.context import ModuleContext
@@ -86,11 +90,14 @@ class Retention:
             maximum=86400,
         )
         self.policies = RoomPolicies(ctx.api, ctx.rooms, self.days, ctx.clock_ms)
-        self.guard = ExpiredEvents(self.policies, ctx.clock_ms)
+        self.store = Store(ctx.api)
+        self.copies = Copies(ctx.api, ctx.rooms, self.store, ctx.api.server_name, ctx.clock_ms)
+        self.guard = ExpiredEvents(self.policies, self.copies, ctx.clock_ms)
         self.purger = Purger(
             ctx.api,
             ctx.admin,
             self.policies,
+            self.store,
             clock_ms=ctx.clock_ms,
             sleep=ctx.api.sleep,
             timeout_s=lambda: int(t.get("retention.purge_timeout_s")),
