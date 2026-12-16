@@ -1,0 +1,282 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! Configuration, read from a TOML file. Every value has a default except the
+//! database URL; `config/dev.toml` is the development configuration.
+
+use std::collections::BTreeMap;
+use std::net::{IpAddr, SocketAddr};
+use std::path::Path;
+
+use serde::Deserialize;
+
+use crate::clock::DAY_MS;
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Config {
+    #[serde(default)]
+    pub server: ServerConfig,
+    pub database: DatabaseConfig,
+    #[serde(default)]
+    pub fetch: FetchConfig,
+    #[serde(default)]
+    pub recheck: RecheckConfig,
+    #[serde(default)]
+    pub limits: LimitsConfig,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct ServerConfig {
+    /// Address the HTTP API listens on.
+    pub listen: SocketAddr,
+    /// Number of reverse proxies in front of the service. With 1, the caller
+    /// address used for rate limiting is the last entry of X-Forwarded-For.
+    /// The address is only used in memory and never logged or stored.
+    pub trusted_proxy_hops: usize,
+    /// A submission is pulled right away; the caller waits this long for the
+    /// result, so that a refused community gets its 403 at once. Pulls that
+    /// take longer finish in the background and the caller gets 202.
+    pub submit_wait_ms: u64,
+}
+
+impl Default for ServerConfig {
+    fn default() -> Self {
+        ServerConfig {
+            listen: SocketAddr::from(([127, 0, 0, 1], 8090)),
+            trusted_proxy_hops: 0,
+            submit_wait_ms: 15_000,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DatabaseConfig {
+    /// PostgreSQL connection URL. Can be overridden with
+    /// USIR_DIRECTORY_DATABASE_URL so that no credential needs to be in a file.
+    pub url: String,
+    #[serde(default = "default_max_connections")]
+    pub max_connections: u32,
+}
+
+fn default_max_connections() -> u32 {
+    10
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct FetchConfig {
+    pub connect_timeout_ms: u64,
+    /// Upper bound of one whole request, including the body.
+    pub timeout_ms: u64,
+    /// Responses larger than this are aborted.
+    pub max_response_bytes: usize,
+    /// Allow fetching from loopback, private and other non-public addresses.
+    /// Only for development and tests: in production the directory must not
+    /// be usable to probe internal networks.
+    pub allow_private_addresses: bool,
+    /// Fixed base URLs for server names, bypassing Matrix server discovery.
+    /// Only for development and tests (e.g. `"hs1.usir.test" =
+    /// "http://hs1.usir.test:8008"`); requires `allow_private_addresses`.
+    pub static_hosts: BTreeMap<String, String>,
+}
+
+impl Default for FetchConfig {
+    fn default() -> Self {
+        FetchConfig {
+            connect_timeout_ms: 5_000,
+            timeout_ms: 10_000,
+            max_response_bytes: 256 * 1024,
+            allow_private_addresses: false,
+            static_hosts: BTreeMap::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct RecheckConfig {
+    /// How often a listed community is pulled again.
+    pub interval_ms: i64,
+    /// While the server of a listed community is unreachable, it is tried
+    /// this often, so that the outage is measured closely.
+    pub outage_retry_ms: i64,
+    /// A listed community whose server stays unreachable this long is delisted.
+    pub unreachable_delist_after_ms: i64,
+    /// Communities delisted for being unreachable are still checked (and
+    /// listed again when their server is back) for this long.
+    pub unreachable_retry_for_ms: i64,
+    /// A new submission whose server cannot be reached is retried this many
+    /// times before it is dropped.
+    pub pending_attempts: i32,
+    /// Pause between attempts of a new submission.
+    pub pending_retry_ms: i64,
+    /// How often the worker looks for due fetches.
+    pub tick_ms: u64,
+    /// Fetches running at the same time.
+    pub concurrency: usize,
+    /// A claimed fetch that is not finished after this long is retried.
+    pub lease_ms: i64,
+}
+
+impl Default for RecheckConfig {
+    fn default() -> Self {
+        RecheckConfig {
+            interval_ms: DAY_MS,
+            outage_retry_ms: 60 * 60 * 1000,
+            unreachable_delist_after_ms: 7 * DAY_MS,
+            unreachable_retry_for_ms: 30 * DAY_MS,
+            pending_attempts: 3,
+            pending_retry_ms: 10 * 60 * 1000,
+            tick_ms: 2_000,
+            concurrency: 8,
+            lease_ms: 5 * 60 * 1000,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct LimitsConfig {
+    /// Submissions accepted per server name per hour.
+    pub submit_per_server_per_hour: u32,
+    /// Requests per caller address per minute, over all public endpoints.
+    pub requests_per_caller_per_minute: u32,
+    /// Communities of one server waiting for their first fetch.
+    pub pending_per_server: i64,
+    /// Search results per page.
+    pub page_size: i64,
+    /// Results beyond this offset are not served.
+    pub max_offset: i64,
+    /// Caller addresses without the per-caller limit, such as the official
+    /// server, whose module forwards the searches of all its users.
+    pub unlimited_callers: Vec<IpAddr>,
+}
+
+impl Default for LimitsConfig {
+    fn default() -> Self {
+        LimitsConfig {
+            submit_per_server_per_hour: 120,
+            requests_per_caller_per_minute: 600,
+            pending_per_server: 200,
+            page_size: 20,
+            max_offset: 1_000,
+            unlimited_callers: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum ConfigError {
+    #[error("cannot read {path}: {source}")]
+    Read {
+        path: String,
+        source: std::io::Error,
+    },
+    #[error("invalid configuration: {0}")]
+    Parse(#[from] toml::de::Error),
+    #[error("invalid configuration: {0}")]
+    Invalid(String),
+}
+
+impl Config {
+    pub fn load(path: &Path) -> Result<Config, ConfigError> {
+        let text = std::fs::read_to_string(path).map_err(|source| ConfigError::Read {
+            path: path.display().to_string(),
+            source,
+        })?;
+        let mut config = Config::from_toml(&text)?;
+        if let Ok(url) = std::env::var("USIR_DIRECTORY_DATABASE_URL") {
+            config.database.url = url;
+        }
+        Ok(config)
+    }
+
+    pub fn from_toml(text: &str) -> Result<Config, ConfigError> {
+        let config: Config = toml::from_str(text)?;
+        config.validate()?;
+        Ok(config)
+    }
+
+    fn validate(&self) -> Result<(), ConfigError> {
+        if !self.fetch.static_hosts.is_empty() && !self.fetch.allow_private_addresses {
+            return Err(ConfigError::Invalid(
+                "fetch.static_hosts is only for development and requires \
+                 fetch.allow_private_addresses"
+                    .into(),
+            ));
+        }
+        for (name, base) in &self.fetch.static_hosts {
+            let url = url::Url::parse(base)
+                .map_err(|e| ConfigError::Invalid(format!("static host {name}: {e}")))?;
+            if !matches!(url.scheme(), "http" | "https") || url.host().is_none() {
+                return Err(ConfigError::Invalid(format!(
+                    "static host {name}: not an HTTP URL"
+                )));
+            }
+        }
+        let r = &self.recheck;
+        let positive = [
+            r.interval_ms,
+            r.outage_retry_ms,
+            r.unreachable_delist_after_ms,
+            r.pending_retry_ms,
+            r.lease_ms,
+        ];
+        if positive.iter().any(|v| *v <= 0)
+            || r.concurrency == 0
+            || r.tick_ms == 0
+            || r.pending_attempts <= 0
+        {
+            return Err(ConfigError::Invalid(
+                "recheck values must be positive".into(),
+            ));
+        }
+        if r.unreachable_retry_for_ms < r.unreachable_delist_after_ms {
+            return Err(ConfigError::Invalid(
+                "recheck.unreachable_retry_for_ms must not be shorter than unreachable_delist_after_ms".into(),
+            ));
+        }
+        if self.fetch.timeout_ms == 0
+            || self.fetch.connect_timeout_ms == 0
+            || self.fetch.max_response_bytes == 0
+        {
+            return Err(ConfigError::Invalid("fetch limits must be positive".into()));
+        }
+        if self.limits.page_size <= 0 || self.limits.page_size > 100 {
+            return Err(ConfigError::Invalid(
+                "limits.page_size must be 1 to 100".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn minimal_config_uses_defaults() {
+        let c = Config::from_toml("[database]\nurl = \"postgres://x\"\n").expect("valid");
+        assert_eq!(c.recheck.unreachable_delist_after_ms, 7 * DAY_MS);
+        assert!(!c.fetch.allow_private_addresses);
+    }
+
+    #[test]
+    fn static_hosts_need_private_addresses() {
+        let text = "[database]\nurl = \"postgres://x\"\n[fetch.static_hosts]\n\"a.test\" = \"http://a.test\"\n";
+        assert!(Config::from_toml(text).is_err());
+        let text = text.replace(
+            "[fetch.static_hosts]",
+            "[fetch]\nallow_private_addresses = true\n[fetch.static_hosts]",
+        );
+        assert!(Config::from_toml(&text).is_ok());
+    }
+
+    #[test]
+    fn unknown_keys_are_errors() {
+        assert!(Config::from_toml("[database]\nurl = \"x\"\nbogus = 1\n").is_err());
+    }
+}

@@ -1,0 +1,145 @@
+{
+  "generated_by": "server/directory/tests/fixtures/generate_create_events.py",
+  "synapse_version": "1.167.0",
+  "cases": [
+    {
+      "id": "plain",
+      "server_name": "hs1.usir.test",
+      "event": {
+        "auth_events": [],
+        "prev_events": [],
+        "type": "m.room.create",
+        "state_key": "",
+        "sender": "@usir-service:hs1.usir.test",
+        "content": {
+          "room_version": "12",
+          "type": "m.space"
+        },
+        "depth": 1,
+        "origin_server_ts": 1765900000000,
+        "hashes": {
+          "sha256": "NAsrkOYSr2kF4X3ESi1Ea5oOFw4pR3GYtMeXEoqgbtg"
+        },
+        "signatures": {
+          "hs1.usir.test": {
+            "ed25519:a_abcd": "c2lnbmF0dXJl"
+          }
+        }
+      },
+      "room_id": "!aKRpQnmpLwVVu0chNx_wTdjlIUG6fyNDS8ijCpjjnv0"
+    },
+    {
+      "id": "unsigned-and-origin-are-dropped",
+      "server_name": "hs1.usir.test",
+      "event": {
+        "auth_events": [],
+        "prev_events": [],
+        "type": "m.room.create",
+        "state_key": "",
+        "sender": "@usir-service:hs1.usir.test",
+        "content": {
+          "room_version": "12",
+          "type": "m.space"
+        },
+        "depth": 1,
+        "origin_server_ts": 1765900000000,
+        "hashes": {
+          "sha256": "NAsrkOYSr2kF4X3ESi1Ea5oOFw4pR3GYtMeXEoqgbtg"
+        },
+        "signatures": {
+          "hs1.usir.test": {
+            "ed25519:a_abcd": "c2lnbmF0dXJl"
+          }
+        },
+        "unsigned": {
+          "age_ts": 1
+        },
+        "origin": "x"
+      },
+      "room_id": "!aKRpQnmpLwVVu0chNx_wTdjlIUG6fyNDS8ijCpjjnv0"
+    },
+    {
+      "id": "unicode-content",
+      "server_name": "hs2.usir.test",
+      "event": {
+        "auth_events": [],
+        "prev_events": [],
+        "type": "m.room.create",
+        "state_key": "",
+        "sender": "@usir-service:hs2.usir.test",
+        "content": {
+          "room_version": "12",
+          "type": "m.space",
+          "org.usir.note": "中文 😀  "
+        },
+        "depth": 1,
+        "origin_server_ts": 1765900000000,
+        "hashes": {
+          "sha256": "NAsrkOYSr2kF4X3ESi1Ea5oOFw4pR3GYtMeXEoqgbtg"
+        },
+        "signatures": {
+          "hs1.usir.test": {
+            "ed25519:a_abcd": "c2lnbmF0dXJl"
+          }
+        }
+      },
+      "room_id": "!muStQ5VrMbU2n_P3TTT_7PhdXLWKl34RgLZiCxDcVIM"
+    },
+    {
+      "id": "port-in-server-name",
+      "server_name": "hs1.usir.test:8448",
+      "event": {
+        "auth_events": [],
+        "prev_events": [],
+        "type": "m.room.create",
+        "state_key": "",
+        "sender": "@usir-service:hs1.usir.test:8448",
+        "content": {
+          "room_version": "12",
+          "type": "m.space",
+          "m.federate": true
+        },
+        "depth": 1,
+        "origin_server_ts": 1765900000000,
+        "hashes": {
+          "sha256": "NAsrkOYSr2kF4X3ESi1Ea5oOFw4pR3GYtMeXEoqgbtg"
+        },
+        "signatures": {
+          "hs1.usir.test": {
+            "ed25519:a_abcd": "c2lnbmF0dXJl"
+          }
+        }
+      },
+      "room_id": "!2Zeg6WfWUzOheSEIbIU-ybmHsOhoPiWEb_SlloliuW4"
+    },
+    {
+      "id": "additional-creators",
+      "server_name": "hs1.usir.test",
+      "event": {
+        "auth_events": [],
+        "prev_events": [],
+        "type": "m.room.create",
+        "state_key": "",
+        "sender": "@usir-service:hs1.usir.test",
+        "content": {
+          "room_version": "12",
+          "type": "m.space",
+          "additional_creators": [
+            "@owner:hs1.usir.test"
+          ]
+        },
+        "depth": 1,
+        "origin_server_ts": 1765900000000,
+        "hashes": {
+          "sha256": "NAsrkOYSr2kF4X3ESi1Ea5oOFw4pR3GYtMeXEoqgbtg"
+        },
+        "signatures": {
+          "hs1.usir.test": {
+            "ed25519:a_abcd": "c2lnbmF0dXJl"
+          }
+        }
+      },
+      "room_id": "!qobTR2Tk_4QP7DoOVnt5538MZzRywlCRAQCG_d_l9Q4"
+    }
+  ]
+}

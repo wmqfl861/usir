@@ -1,0 +1,54 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# The community directory (C6), operated by the project. A small standalone
+# service, deliberately outside the client workspace in core/: it shares the
+# generated constants and error codes with it, nothing else.
+
+[package]
+name = "usir-directory"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97"
+license = "AGPL-3.0-only"
+description = "U社 community directory service"
+publish = false
+
+[[bin]]
+name = "usir-directory"
+path = "src/main.rs"
+
+[dependencies]
+axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio", "query", "json"] }
+base64 = "0.23.1"
+bytes = "1"
+ed25519-dalek = "3.0.0"
+hickory-resolver = { version = "0.26.4", default-features = false, features = ["tokio", "system-config"] }
+hmac = "0.13"
+rand = "0.10.5"
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1.0.157"
+sha2 = "0.11.3"
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "postgres", "json"] }
+thiserror = "2.0.21"
+tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "net", "time", "signal", "sync"] }
+toml = { version = "1.2.3", default-features = false, features = ["parse", "serde"] }
+tracing = "0.1.45"
+tracing-subscriber = { version = "0.3.24", default-features = false, features = ["fmt", "env-filter", "ansi"] }
+unicode-normalization = "0.1.26"
+url = "2.5.9"
+
+[dev-dependencies]
+tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "net", "time", "test-util"] }
+
+[profile.dev]
+# Keep incremental builds of the dependencies fast in CI and the dev container.
+debug = "line-tables-only"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
+unwrap_used = "warn"

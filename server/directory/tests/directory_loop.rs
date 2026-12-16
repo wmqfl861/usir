@@ -1,0 +1,534 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! The listing loop against fake homeservers and a real PostgreSQL. Each test
+//! names the WP10 acceptance criterion it covers.
+
+mod common;
+
+use common::*;
+use serde_json::json;
+
+const HS1: &str = "hs1.usir.test";
+const HS2: &str = "hs2.usir.test";
+
+/// Acceptance 1: listed communities are found by category, tag and Chinese
+/// keywords; edits update the directory; delisting and dissolving remove it.
+#[tokio::test]
+async fn listing_loop() {
+    let hs1 = FakeHomeserver::start(HS1).await;
+    let dir = TestDirectory::with_homeservers(&[&hs1], "").await;
+
+    let games = space(HS1, 1);
+    hs1.list(
+        &games,
+        card(
+            &games,
+            "上海桌游俱乐部",
+            "每周六下午在徐汇见面，欢迎新手。",
+            "games",
+            &["桌游", "狼人杀"],
+            120,
+        ),
+    );
+    let books = space(HS1, 2);
+    hs1.list(
+        &books,
+        card(
+            &books,
+            "Reading Circle",
+            "We read science fiction together.",
+            "books",
+            &["sci-fi"],
+            30,
+        ),
+    );
+
+    assert_eq!(dir.submit(HS1, &games.id).await.0, 202);
+    assert_eq!(dir.submit(HS1, &books.id).await.0, 202);
+    assert_eq!(dir.status(HS1, &games.id).await.as_deref(), Some("listed"));
+
+    assert_eq!(
+        dir.search(&[("category", "games")]).await,
+        vec![games.id.clone()]
+    );
+    assert_eq!(dir.search(&[("tag", "桌游")]).await, vec![games.id.clone()]);
+    assert_eq!(dir.search(&[("q", "桌游")]).await, vec![games.id.clone()]);
+    assert_eq!(dir.search(&[("q", "俱乐部")]).await, vec![games.id.clone()]);
+    assert_eq!(
+        dir.search(&[("q", "徐汇 新手")]).await,
+        vec![games.id.clone()]
+    );
+    assert_eq!(dir.search(&[("q", "狼人")]).await, vec![games.id.clone()]);
+    assert_eq!(dir.search(&[("q", "scien")]).await, vec![books.id.clone()]);
+    assert_eq!(
+        dir.search(&[("q", "READING")]).await,
+        vec![books.id.clone()]
+    );
+    assert!(
+        dir.search(&[("q", "桌游"), ("category", "books")])
+            .await
+            .is_empty()
+    );
+    assert!(dir.search(&[("q", "北京")]).await.is_empty());
+    // Without filters: everything, the larger community first.
+    assert_eq!(
+        dir.search(&[]).await,
+        vec![games.id.clone(), books.id.clone()]
+    );
+    // A word in the name ranks above the same word in a description.
+    let other = space(HS1, 3);
+    hs1.list(
+        &other,
+        card(
+            &other,
+            "周末徒步",
+            "偶尔也玩桌游",
+            "outdoors",
+            &["徒步"],
+            500,
+        ),
+    );
+    assert_eq!(dir.submit(HS1, &other.id).await.0, 202);
+    assert_eq!(
+        dir.search(&[("q", "桌游")]).await,
+        vec![games.id.clone(), other.id.clone()]
+    );
+
+    // The owner edits the listing: the server submits again.
+    hs1.list(
+        &games,
+        card(
+            &games,
+            "徐汇棋牌社",
+            "每周六下午见面。",
+            "games",
+            &["棋牌"],
+            121,
+        ),
+    );
+    assert_eq!(dir.submit(HS1, &games.id).await.0, 202);
+    assert!(dir.search(&[("q", "俱乐部")]).await.is_empty());
+    assert!(dir.search(&[("tag", "桌游")]).await.is_empty());
+    assert_eq!(dir.search(&[("q", "棋牌")]).await, vec![games.id.clone()]);
+
+    // The owner delists, or dissolves the community: the server answers 404.
+    hs1.unlist(&games.id);
+    assert_eq!(dir.submit(HS1, &games.id).await.0, 202);
+    assert!(dir.search(&[("q", "棋牌")]).await.is_empty());
+    assert_eq!(
+        dir.status(HS1, &games.id).await.as_deref(),
+        Some("delisted")
+    );
+    // Listing it again works.
+    hs1.list(
+        &games,
+        card(
+            &games,
+            "徐汇棋牌社",
+            "每周六下午见面。",
+            "games",
+            &["棋牌"],
+            121,
+        ),
+    );
+    assert_eq!(dir.submit(HS1, &games.id).await.0, 202);
+    assert_eq!(dir.search(&[("q", "棋牌")]).await, vec![games.id.clone()]);
+
+    // A submission for a community that was never listed is forgotten.
+    let never = space(HS1, 4);
+    assert_eq!(dir.submit(HS1, &never.id).await.0, 202);
+    assert_eq!(dir.status(HS1, &never.id).await, None);
+    dir.finish().await;
+}
+
+/// Acceptance 2: the directory only uses what it pulls from the community's
+/// server, and a server cannot list a space created on another server.
+#[tokio::test]
+async fn foreign_servers_cannot_list_other_spaces() {
+    let hs1 = FakeHomeserver::start(HS1).await;
+    let hs2 = FakeHomeserver::start(HS2).await;
+    let dir = TestDirectory::with_homeservers(&[&hs1, &hs2], "").await;
+
+    let real = space(HS1, 10);
+    hs1.list(&real, card(&real, "真正的社群", "", "games", &["桌游"], 10));
+
+    // hs2 has members in the community and serves its real create event.
+    let stolen = json!({"v": 1, "card": card(&Space { server_name: HS2.into(), ..real.clone() }, "冒名的社群", "", "games", &["桌游"], 10), "create_event": real.create_event});
+    hs2.answer(&real.id, Answer::Json(stolen));
+    let (status, body) = dir.submit(HS2, &real.id).await;
+    assert_eq!(status, 403);
+    assert_eq!(body["errcode"], "USIR_DIRECTORY_REJECTED");
+    assert_eq!(body["reason"], "creator_not_on_server");
+
+    // hs2 makes up a create event of its own for the same space ID.
+    let mut forged = real.create_event.clone();
+    forged["sender"] = json!(format!("@usir-service:{HS2}"));
+    forged["content"]["additional_creators"] = json!([]);
+    let forged_listing = json!({"v": 1, "card": card(&Space { server_name: HS2.into(), ..real.clone() }, "冒名的社群", "", "games", &["桌游"], 10), "create_event": forged});
+    hs2.answer(&real.id, Answer::Json(forged_listing));
+    let (status, body) = dir.submit(HS2, &real.id).await;
+    assert_eq!(status, 403);
+    assert_eq!(body["reason"], "create_event_hash_mismatch");
+    assert!(dir.search(&[("q", "冒名")]).await.is_empty());
+    assert_eq!(dir.status(HS2, &real.id).await, None);
+
+    // Anyone may tell the directory about hs1's community; what gets listed
+    // is what hs1 serves, and extra fields of the submission are ignored.
+    let (status, _) = dir
+        .post("/v1/submit", json!({"v": 1, "server_name": HS1, "space_id": real.id, "card": {"name": "改过的名字"}}))
+        .await;
+    assert_eq!(status, 202);
+    assert_eq!(dir.search(&[("q", "真正")]).await, vec![real.id.clone()]);
+    assert!(dir.search(&[("q", "改过")]).await.is_empty());
+
+    // A card that names another community, or an invite-only community, is refused.
+    let wrong = space(HS1, 11);
+    hs1.answer(&wrong.id, Answer::Json(json!({"v": 1, "card": card(&real, "x", "", "games", &["a"], 1), "create_event": wrong.create_event})));
+    assert_eq!(
+        dir.submit(HS1, &wrong.id).await.1["reason"],
+        "card_for_other_community"
+    );
+    let invite = space(HS1, 12);
+    let mut invite_card = card(&invite, "私密社群", "", "games", &["a"], 1);
+    invite_card["join_mode"] = json!("invite");
+    hs1.list(&invite, invite_card);
+    assert_eq!(dir.submit(HS1, &invite.id).await.1["reason"], "invite_only");
+    dir.finish().await;
+}
+
+/// Acceptance 3: a 404 delists at once; seven days unreachable delists
+/// automatically, and the community is listed again when its server is back.
+/// Time is compressed with the manual clock.
+#[tokio::test]
+async fn daily_recheck_404_and_seven_days_unreachable() {
+    let hs1 = FakeHomeserver::start(HS1).await;
+    let dir = TestDirectory::with_homeservers(&[&hs1], "").await;
+    let a = space(HS1, 20);
+    let b = space(HS1, 21);
+    hs1.list(&a, card(&a, "社群甲", "", "music", &["民谣"], 5));
+    hs1.list(&b, card(&b, "社群乙", "", "music", &["民谣"], 4));
+    assert_eq!(dir.submit(HS1, &a.id).await.0, 202);
+    assert_eq!(dir.submit(HS1, &b.id).await.0, 202);
+    assert_eq!(dir.search(&[("tag", "民谣")]).await.len(), 2);
+
+    // The daily recheck notices a 404 without any submission.
+    hs1.unlist(&b.id);
+    let before = hs1.requests();
+    dir.advance(DAY_MS).await;
+    assert!(
+        hs1.requests() >= before + 2,
+        "both communities were pulled again"
+    );
+    assert_eq!(dir.search(&[("tag", "民谣")]).await, vec![a.id.clone()]);
+    assert_eq!(dir.status(HS1, &b.id).await.as_deref(), Some("delisted"));
+
+    // The server goes away. Still listed for just under seven days.
+    hs1.set_down(true);
+    dir.advance(DAY_MS).await;
+    for _ in 0..(7 * 24 - 2) {
+        dir.advance(HOUR_MS).await;
+    }
+    assert_eq!(dir.search(&[("tag", "民谣")]).await, vec![a.id.clone()]);
+    // Seven days after the first failed pull: delisted.
+    dir.advance(HOUR_MS).await;
+    dir.advance(HOUR_MS).await;
+    assert!(dir.search(&[("tag", "民谣")]).await.is_empty());
+    assert_eq!(dir.status(HS1, &a.id).await.as_deref(), Some("unreachable"));
+
+    // Back after ten days: listed again at the next daily check.
+    dir.advance(3 * DAY_MS).await;
+    hs1.set_down(false);
+    dir.advance(DAY_MS).await;
+    assert_eq!(dir.search(&[("tag", "民谣")]).await, vec![a.id.clone()]);
+    assert_eq!(dir.status(HS1, &a.id).await.as_deref(), Some("listed"));
+
+    // A short outage does not count towards the next one.
+    hs1.set_down(true);
+    dir.advance(DAY_MS).await;
+    dir.advance(HOUR_MS).await;
+    hs1.set_down(false);
+    dir.advance(HOUR_MS).await;
+    let entry = dir
+        .store
+        .entry(HS1, &a.id)
+        .await
+        .expect("entry")
+        .expect("exists");
+    assert_eq!(entry.unreachable_since_ts, None);
+    assert_eq!(entry.status.as_str(), "listed");
+    dir.finish().await;
+}
+
+/// Acceptance 4: listings that match a filter keyword go to manual review and
+/// stay out of the index until an operator approves them.
+#[tokio::test]
+async fn keyword_hits_go_to_review() {
+    let hs1 = FakeHomeserver::start(HS1).await;
+    let dir = TestDirectory::with_homeservers(&[&hs1], "").await;
+    dir.store
+        .set_keywords(&["赌博".to_owned(), "casino".to_owned()], START_MS)
+        .await
+        .expect("keywords");
+
+    let bad = space(HS1, 30);
+    hs1.list(
+        &bad,
+        card(&bad, "好运来", "线上 赌 博 交流", "games", &["棋牌"], 9),
+    );
+    // The submitter is not told that the listing is held.
+    assert_eq!(dir.submit(HS1, &bad.id).await.0, 202);
+    assert_eq!(dir.status(HS1, &bad.id).await.as_deref(), Some("review"));
+    assert!(dir.search(&[("q", "好运")]).await.is_empty());
+    assert!(dir.search(&[("tag", "棋牌")]).await.is_empty());
+    let queue = dir
+        .store
+        .list_entries(&[usir_directory::store::Status::Review], 10, 0)
+        .await
+        .expect("queue");
+    assert_eq!(queue.len(), 1);
+    assert_eq!(queue[0].review_reason.as_deref(), Some("赌博"));
+
+    // An operator approves it: listed, and it stays listed on recheck.
+    assert!(
+        dir.store
+            .set_listed(HS1, &bad.id, true, None, START_MS)
+            .await
+            .expect("approve")
+    );
+    assert_eq!(dir.search(&[("q", "好运")]).await, vec![bad.id.clone()]);
+    dir.advance(DAY_MS).await;
+    assert_eq!(dir.search(&[("q", "好运")]).await, vec![bad.id.clone()]);
+    // Changed content needs a new approval.
+    hs1.list(
+        &bad,
+        card(
+            &bad,
+            "好运来 casino",
+            "线上 赌 博 交流",
+            "games",
+            &["棋牌"],
+            9,
+        ),
+    );
+    assert_eq!(dir.submit(HS1, &bad.id).await.0, 202);
+    assert!(dir.search(&[("q", "好运")]).await.is_empty());
+
+    // A new keyword moves listed communities that match it to review.
+    let fine = space(HS1, 31);
+    hs1.list(
+        &fine,
+        card(&fine, "钓鱼爱好者", "周末去水库", "outdoors", &["钓鱼"], 3),
+    );
+    assert_eq!(dir.submit(HS1, &fine.id).await.0, 202);
+    assert_eq!(dir.search(&[("q", "钓鱼")]).await, vec![fine.id.clone()]);
+    dir.store
+        .set_keywords(&["水库".to_owned()], START_MS)
+        .await
+        .expect("keywords");
+    assert!(dir.search(&[("q", "钓鱼")]).await.is_empty());
+    assert_eq!(dir.status(HS1, &fine.id).await.as_deref(), Some("review"));
+    dir.finish().await;
+}
+
+/// Operator decisions: removed communities and refused servers stay out.
+#[tokio::test]
+async fn removed_communities_and_refused_servers() {
+    let hs1 = FakeHomeserver::start(HS1).await;
+    let hs2 = FakeHomeserver::start(HS2).await;
+    let dir = TestDirectory::with_homeservers(&[&hs1, &hs2], "").await;
+    let a = space(HS1, 40);
+    hs1.list(&a, card(&a, "摄影小组", "", "photography", &["胶片"], 7));
+    assert_eq!(dir.submit(HS1, &a.id).await.0, 202);
+    assert!(
+        dir.store
+            .set_listed(HS1, &a.id, false, Some("举报核实"), START_MS)
+            .await
+            .expect("remove")
+    );
+    assert!(dir.search(&[("q", "摄影")]).await.is_empty());
+    let (status, body) = dir.submit(HS1, &a.id).await;
+    assert_eq!((status, body["reason"].as_str()), (403, Some("removed")));
+    // The daily recheck does not bring it back.
+    dir.advance(2 * DAY_MS).await;
+    assert!(dir.search(&[("q", "摄影")]).await.is_empty());
+    // Restored by an operator: pulled again and listed.
+    assert!(
+        dir.store
+            .set_listed(HS1, &a.id, true, None, START_MS)
+            .await
+            .expect("restore")
+    );
+    dir.advance(1).await;
+    assert_eq!(dir.search(&[("q", "摄影")]).await, vec![a.id.clone()]);
+
+    let b = space(HS2, 41);
+    hs2.list(&b, card(&b, "摄影交流", "", "photography", &["数码"], 70));
+    assert_eq!(dir.submit(HS2, &b.id).await.0, 202);
+    dir.store
+        .set_rejected_servers(&[HS2.to_owned()], START_MS)
+        .await
+        .expect("refuse");
+    assert_eq!(dir.search(&[("q", "摄影")]).await, vec![a.id.clone()]);
+    let (status, body) = dir.submit(HS2, &b.id).await;
+    assert_eq!(
+        (status, body["reason"].as_str()),
+        (403, Some("server_rejected"))
+    );
+    let c = space(HS2, 42);
+    hs2.list(&c, card(&c, "摄影新群", "", "photography", &["数码"], 70));
+    assert_eq!(dir.submit(HS2, &c.id).await.1["reason"], "server_rejected");
+    // Taken off the list: its communities are pulled again.
+    dir.store
+        .set_rejected_servers(&[], START_MS)
+        .await
+        .expect("unrefuse");
+    dir.advance(1).await;
+    assert_eq!(
+        dir.search(&[("q", "摄影")]).await,
+        vec![b.id.clone(), a.id.clone()]
+    );
+    dir.finish().await;
+}
+
+/// Request validation, the categories list, paging and rate limits.
+#[tokio::test]
+async fn api_details() {
+    let hs1 = FakeHomeserver::start(HS1).await;
+    let dir = TestDirectory::with_homeservers(
+        &[&hs1],
+        "[limits]\npage_size = 2\nsubmit_per_server_per_hour = 8\nrequests_per_caller_per_minute = 1000\n",
+    )
+    .await;
+
+    let (status, body, headers) = dir.get("/v1/categories").await;
+    assert_eq!(status, 200);
+    assert_eq!(body["v"], 1);
+    assert_eq!(body["version"], 1);
+    let keys: Vec<&str> = body["categories"]
+        .as_array()
+        .expect("list")
+        .iter()
+        .filter_map(|c| c["key"].as_str())
+        .collect();
+    assert!(keys.contains(&"games") && keys.contains(&"other"));
+    assert!(body["categories"][0]["names"]["zh-Hans"].is_string());
+    assert!(headers.get("cache-control").is_some());
+
+    for (body, errcode) in [
+        (
+            json!({"server_name": HS1, "space_id": space(HS1, 1).id}),
+            "M_MISSING_PARAM",
+        ),
+        (
+            json!({"v": 0, "server_name": HS1, "space_id": space(HS1, 1).id}),
+            "M_INVALID_PARAM",
+        ),
+        (
+            json!({"v": 1, "server_name": "not a name", "space_id": space(HS1, 1).id}),
+            "M_INVALID_PARAM",
+        ),
+        (
+            json!({"v": 1, "server_name": HS1, "space_id": "!short:hs1.usir.test"}),
+            "M_INVALID_PARAM",
+        ),
+        (json!([1, 2]), "M_BAD_JSON"),
+    ] {
+        let (status, got) = dir.post("/v1/submit", body).await;
+        assert_eq!((status, got["errcode"].as_str()), (400, Some(errcode)));
+    }
+    let (status, got, _) = dir.get("/v1/nothing").await;
+    assert_eq!(
+        (status, got["errcode"].as_str()),
+        (404, Some("M_UNRECOGNIZED"))
+    );
+    let (status, got, _) = dir.get("/v1/search?category=Not%20A%20Key").await;
+    assert_eq!(
+        (status, got["errcode"].as_str()),
+        (400, Some("M_INVALID_PARAM"))
+    );
+    let long = "长".repeat(101);
+    let (status, _, _) = dir.get(&format!("/v1/search?q={long}")).await;
+    assert_eq!(status, 400);
+
+    // Paging.
+    let mut ids = Vec::new();
+    for seed in 50..55 {
+        let s = space(HS1, seed);
+        hs1.list(
+            &s,
+            card(
+                &s,
+                &format!("跑步团 {seed}"),
+                "",
+                "sports",
+                &["跑步"],
+                100 - seed,
+            ),
+        );
+        assert_eq!(dir.submit(HS1, &s.id).await.0, 202);
+        ids.push(s.id);
+    }
+    let (_, page1, _) = dir.get("/v1/search?tag=%E8%B7%91%E6%AD%A5").await;
+    assert_eq!(page1["items"].as_array().expect("items").len(), 2);
+    let cursor = page1["next_cursor"].as_str().expect("cursor").to_owned();
+    let (_, page2, _) = dir
+        .get(&format!(
+            "/v1/search?tag=%E8%B7%91%E6%AD%A5&cursor={cursor}"
+        ))
+        .await;
+    let cursor = page2["next_cursor"].as_str().expect("cursor").to_owned();
+    let (_, page3, _) = dir
+        .get(&format!(
+            "/v1/search?tag=%E8%B7%91%E6%AD%A5&cursor={cursor}"
+        ))
+        .await;
+    assert!(page3.get("next_cursor").is_none());
+    let found: Vec<String> = [&page1, &page2, &page3]
+        .iter()
+        .flat_map(|p| {
+            p["items"]
+                .as_array()
+                .expect("items")
+                .iter()
+                .map(|c| c["space_id"].as_str().expect("id").to_owned())
+        })
+        .collect();
+    assert_eq!(found, ids);
+
+    // Submissions per server are limited.
+    let s = space(HS1, 60);
+    hs1.list(&s, card(&s, "限速", "", "other", &["x"], 1));
+    let mut limited = None;
+    for _ in 0..5 {
+        let (status, body) = dir.submit(HS1, &s.id).await;
+        if status == 429 {
+            limited = Some(body);
+            break;
+        }
+    }
+    let body = limited.expect("rate limited");
+    assert_eq!(body["errcode"], "M_LIMIT_EXCEEDED");
+    assert!(body["retry_after_ms"].as_u64().is_some_and(|ms| ms > 0));
+    dir.finish().await;
+}
+
+#[tokio::test]
+async fn callers_are_rate_limited() {
+    let dir = TestDirectory::start(Options {
+        config: "[limits]\nrequests_per_caller_per_minute = 3\n".into(),
+        ..Options::default()
+    })
+    .await;
+    for _ in 0..3 {
+        assert_eq!(dir.get("/v1/categories").await.0, 200);
+    }
+    let (status, body, headers) = dir.get("/v1/categories").await;
+    assert_eq!(status, 429);
+    assert_eq!(body["errcode"], "M_LIMIT_EXCEEDED");
+    assert!(headers.get("retry-after").is_some());
+    // The health check is not limited.
+    assert_eq!(dir.get("/health").await.0, 200);
+    dir.clock.advance(60_000);
+    assert_eq!(dir.get("/v1/categories").await.0, 200);
+    dir.finish().await;
+}
