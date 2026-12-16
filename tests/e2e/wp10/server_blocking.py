@@ -11,87 +11,17 @@ read it. Every account it makes is new (a timestamp in the name); the entry is
 removed again at the end. The findings are in docs/adr/0004-server-blocking.md.
 """
 
-# A script against the local dev servers: fixed URLs, commands and values.
-# ruff: noqa: S310, S603, S608
+# A script against the local dev servers: fixed values in SQL.
+# ruff: noqa: S608
 
 import atexit
-import json
-import pathlib
-import subprocess
 import sys
 import time
-import urllib.error
-import urllib.parse
-import urllib.request
 
-HS1, HS2 = "http://127.0.0.1:8008", "http://127.0.0.1:8009"
-ROOT = pathlib.Path(__file__).resolve().parents[3]
-COMPOSE = ["docker", "compose", "-f", str(ROOT / "server/deploy/dev/compose.yaml")]
-ok = True
+from devenv import HS1, HS2, Results, compose, login, logs, need, psql, q, req, send, wait_healthy
 
-
-def check(name, cond, detail=""):
-    global ok
-    print(("PASS " if cond else "FAIL ") + name + ("" if cond else f"  -> {detail}"), flush=True)
-    ok = ok and bool(cond)
-
-
-def req(base, method, path, body=None, token=None, raw=False):
-    data = None if body is None else json.dumps(body).encode()
-    r = urllib.request.Request(base + path, data=data, method=method)
-    if body is not None:
-        r.add_header("Content-Type", "application/json")
-    if token:
-        r.add_header("Authorization", f"Bearer {token}")
-    try:
-        with urllib.request.urlopen(r, timeout=60) as resp:
-            content = resp.read()
-            return resp.status, (content if raw else json.loads(content or b"{}"))
-    except urllib.error.HTTPError as e:
-        content = e.read()
-        try:
-            return e.code, json.loads(content or b"{}")
-        except ValueError:
-            return e.code, {"raw": content[:200].decode(errors="replace")}
-
-
-def need(step, st, res):
-    """Stops the run when a set-up step fails; prints the status and the error code only,
-    never the body (it can hold tokens)."""
-    if st != 200:
-        errcode = res.get("errcode") if isinstance(res, dict) else None
-        raise SystemExit(f"set-up step failed: {step}: http {st} {errcode}")
-
-
-def login(base, localpart):
-    st, issued = req(
-        base, "POST", "/_usir/client/v1/auth/dev/login", {"v": 1, "localpart": localpart}
-    )
-    need("dev login", st, issued)
-    st, session = req(
-        base,
-        "POST",
-        "/_matrix/client/v3/login",
-        {"type": "m.login.token", "token": issued["login_token"]},
-    )
-    need("token login", st, session)
-    return session["access_token"], session["user_id"]
-
-
-def q(room):
-    return urllib.parse.quote(room, safe="")
-
-
-def send(base, token, room, body):
-    st, res = req(
-        base,
-        "PUT",
-        f"/_matrix/client/v3/rooms/{q(room)}/send/m.room.message/t{time.time_ns()}",
-        {"msgtype": "m.text", "body": body},
-        token,
-    )
-    need("send", st, res)
-    return res["event_id"]
+results = Results()
+check = results.check
 
 
 def event(base, token, room, event_id, tries=20):
@@ -115,38 +45,12 @@ def membership(base, token, room, user):
     return ev.get("membership") if st == 200 else f"http {st} {ev.get('errcode')}"
 
 
-def wait_healthy(base):
-    for _ in range(120):
-        try:
-            urllib.request.urlopen(base + "/health", timeout=2)
-            return
-        except OSError:
-            time.sleep(1)
-    raise RuntimeError(base + " not healthy")
-
-
 def sql(statement):
-    subprocess.run(
-        [
-            *COMPOSE,
-            "exec",
-            "-T",
-            "hs1-db",
-            "psql",
-            "-U",
-            "synapse",
-            "-d",
-            "synapse",
-            "-c",
-            statement,
-        ],
-        check=True,
-        capture_output=True,
-    )
+    psql("hs1-db", "synapse", "synapse", statement)
 
 
 sql("DELETE FROM usir_governance_blocked_servers")
-subprocess.run([*COMPOSE, "restart", "hs1"], check=True, capture_output=True)
+compose("restart", "hs1")
 wait_healthy(HS1)
 
 tag = str(int(time.time()))
@@ -188,7 +92,7 @@ sql(
 )
 # Removed again however the run ends; hs1 re-reads the list within a minute.
 atexit.register(sql, "DELETE FROM usir_governance_blocked_servers")
-subprocess.run([*COMPOSE, "restart", "hs1"], check=True, capture_output=True)
+compose("restart", "hs1")
 wait_healthy(HS1)
 time.sleep(3)
 
@@ -299,9 +203,7 @@ check(
 st, res = req(HS1, "GET", f"/_matrix/client/v3/profile/{q(bob_id)}", token=alice)
 check("cannot stop: alice can still look up bob's profile", st == 200, st)
 
-log = subprocess.run(
-    [*COMPOSE, "logs", "--no-color", "--since", "5m", "hs1"], capture_output=True, text=True
-).stdout
+log = logs("hs1", "5m")
 check("hs1 logs the soft-failed events", "Event contains spam, soft-failing" in log, "")
 check(
     "hs1 asked hs2's /version through federation",
@@ -313,5 +215,4 @@ check(
     "Traceback" not in log,
     [line for line in log.splitlines() if "Error" in line][:5],
 )
-print("ALL PASS" if ok else "SOME FAILED")
-sys.exit(0 if ok else 1)
+sys.exit(results.finish())

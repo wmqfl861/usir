@@ -1,0 +1,129 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""What the WP10 checks share: the two dev servers, accounts, HTTP, compose and results.
+
+Only the standard library. The checks print one PASS or FAIL line each and never
+print a response body that can hold a token.
+"""
+
+# A helper for scripts against the local dev servers: fixed URLs, commands and values.
+# ruff: noqa: S310, S603
+
+import json
+import pathlib
+import subprocess
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+HS1, HS2 = "http://127.0.0.1:8008", "http://127.0.0.1:8009"
+DIRECTORY = "http://127.0.0.1:8092"
+ROOT = pathlib.Path(__file__).resolve().parents[3]
+COMPOSE = ["docker", "compose", "-f", str(ROOT / "server/deploy/dev/compose.yaml")]
+
+
+class Results:
+    def __init__(self):
+        self.ok = True
+
+    def check(self, name, cond, detail=""):
+        print(
+            ("PASS " if cond else "FAIL ") + name + ("" if cond else f"  -> {detail}"), flush=True
+        )
+        self.ok = self.ok and bool(cond)
+
+    def finish(self):
+        print("ALL PASS" if self.ok else "SOME FAILED", flush=True)
+        return 0 if self.ok else 1
+
+
+def req(base, method, path, body=None, token=None, raw=False):
+    data = None if body is None else json.dumps(body).encode()
+    r = urllib.request.Request(base + path, data=data, method=method)
+    if body is not None:
+        r.add_header("Content-Type", "application/json")
+    if token:
+        r.add_header("Authorization", f"Bearer {token}")
+    try:
+        with urllib.request.urlopen(r, timeout=60) as resp:
+            content = resp.read()
+            return resp.status, (content if raw else json.loads(content or b"{}"))
+    except urllib.error.HTTPError as e:
+        content = e.read()
+        try:
+            return e.code, json.loads(content or b"{}")
+        except ValueError:
+            return e.code, {"raw": content[:200].decode(errors="replace")}
+
+
+def need(step, st, res):
+    """Stops the run when a set-up step fails; prints the status and the error code only,
+    never the body (it can hold tokens)."""
+    if st != 200:
+        errcode = res.get("errcode") if isinstance(res, dict) else None
+        raise SystemExit(f"set-up step failed: {step}: http {st} {errcode}")
+
+
+def login(base, localpart):
+    st, issued = req(
+        base, "POST", "/_usir/client/v1/auth/dev/login", {"v": 1, "localpart": localpart}
+    )
+    need("dev login", st, issued)
+    st, session = req(
+        base,
+        "POST",
+        "/_matrix/client/v3/login",
+        {"type": "m.login.token", "token": issued["login_token"]},
+    )
+    need("token login", st, session)
+    return session["access_token"], session["user_id"]
+
+
+def q(value):
+    return urllib.parse.quote(value, safe="")
+
+
+def send(base, token, room, body):
+    st, res = req(
+        base,
+        "PUT",
+        f"/_matrix/client/v3/rooms/{q(room)}/send/m.room.message/t{time.time_ns()}",
+        {"msgtype": "m.text", "body": body},
+        token,
+    )
+    need("send", st, res)
+    return res["event_id"]
+
+
+def put_state(base, token, room, event_type, content, state_key=""):
+    path = f"/_matrix/client/v3/rooms/{q(room)}/state/{q(event_type)}/{q(state_key)}"
+    return req(base, "PUT", path, content, token)
+
+
+def wait_healthy(base):
+    for _ in range(120):
+        try:
+            urllib.request.urlopen(base + "/health", timeout=2)
+            return
+        except OSError:
+            time.sleep(1)
+    raise RuntimeError(base + " not healthy")
+
+
+def compose(*args, check=True):
+    return subprocess.run([*COMPOSE, *args], check=check, capture_output=True, text=True).stdout
+
+
+def psql(db_service, user, database, statement):
+    return compose("exec", "-T", db_service, "psql", "-U", user, "-d", database, "-c", statement)
+
+
+def logs(service, since):
+    """The service's log since a time (RFC 3339 or a duration such as 5m)."""
+    return compose("logs", "--no-color", "--since", since, service)
+
+
+def unique_word():
+    """Letters only, so the directory indexes it as one word: a search finds this run's
+    community and nothing older."""
+    return "zq" + "".join(chr(ord("a") + int(d)) for d in str(time.time_ns())[-10:])
