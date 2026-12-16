@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Development: the directory next to the dev environment (tools/dev/env.sh up),
+# whose homeserver hs1.usir.test is published on http://127.0.0.1:8008.
+#
+#   docker run -d --name usir-dir-pg -p 127.0.0.1:55432:5432 \
+#     -e POSTGRES_USER=directory -e POSTGRES_HOST_AUTH_METHOD=trust postgres:18-alpine
+#   cargo run -- --config config/dev.toml
+
+[server]
+listen = "127.0.0.1:8090"
+
+[database]
+url = "postgres://directory@127.0.0.1:55432/directory"
+
+[fetch]
+allow_private_addresses = true
+
+[fetch.static_hosts]
+"hs1.usir.test" = "http://127.0.0.1:8008"
+
+[recheck]
+tick_ms = 1000

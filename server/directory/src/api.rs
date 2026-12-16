@@ -1,0 +1,366 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! The HTTP API (contracts/http/directory.yaml).
+//!
+//! Callers are the modules of servers, never apps. Caller addresses are used
+//! for rate limiting in memory only (see [`crate::ratelimit`]); nothing here
+//! logs a request.
+
+use std::net::{IpAddr, SocketAddr};
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::body::Bytes;
+use axum::extract::rejection::BytesRejection;
+use axum::extract::{ConnectInfo, DefaultBodyLimit, RawQuery, Request, State};
+use axum::http::{HeaderValue, StatusCode, header};
+use axum::middleware::{self, Next};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use serde_json::{Map, Value, json};
+
+use crate::card;
+use crate::clock::Clock;
+use crate::config::{Config, LimitsConfig, ServerConfig};
+use crate::error::ApiError;
+use crate::ids;
+use crate::ratelimit::RateLimiter;
+use crate::store::{Store, SubmitResult};
+use crate::text;
+use crate::worker::{Processed, Worker};
+
+/// Request bodies are a few hundred bytes.
+const MAX_BODY_BYTES: usize = 16 * 1024;
+/// Longest search string, in characters.
+const MAX_QUERY_CHARS: usize = 100;
+const HOUR_MS: i64 = 60 * 60 * 1000;
+const MINUTE_MS: i64 = 60 * 1000;
+
+/// Refusal reasons of `POST /v1/submit` that come from the directory's own
+/// lists rather than from the pull.
+pub const REASON_SERVER_REJECTED: &str = "server_rejected";
+pub const REASON_REMOVED: &str = "removed";
+
+#[derive(Clone)]
+pub struct AppState {
+    pub store: Store,
+    pub worker: Worker,
+    pub clock: Arc<dyn Clock>,
+    server: Arc<ServerConfig>,
+    limits: Arc<LimitsConfig>,
+    pending_retry_ms: i64,
+    callers: Arc<RateLimiter>,
+    submissions: Arc<RateLimiter>,
+}
+
+impl AppState {
+    pub fn new(config: &Config, store: Store, worker: Worker, clock: Arc<dyn Clock>) -> Self {
+        let callers = RateLimiter::new(
+            config.limits.requests_per_caller_per_minute,
+            MINUTE_MS,
+            Arc::clone(&clock),
+        );
+        let submissions = RateLimiter::new(
+            config.limits.submit_per_server_per_hour,
+            HOUR_MS,
+            Arc::clone(&clock),
+        );
+        AppState {
+            store,
+            worker,
+            clock,
+            server: Arc::new(config.server.clone()),
+            limits: Arc::new(config.limits.clone()),
+            pending_retry_ms: config.recheck.pending_retry_ms,
+            callers: Arc::new(callers),
+            submissions: Arc::new(submissions),
+        }
+    }
+}
+
+pub fn router(state: AppState) -> Router {
+    Router::new()
+        .route("/v1/categories", get(categories))
+        .route("/v1/search", get(search))
+        .route("/v1/submit", post(submit))
+        .layer(middleware::from_fn_with_state(state.clone(), limit_callers))
+        .route("/health", get(health))
+        .fallback(unrecognized)
+        .method_not_allowed_fallback(method_not_allowed)
+        .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
+        .with_state(state)
+}
+
+async fn unrecognized() -> ApiError {
+    ApiError::unrecognized()
+}
+
+async fn method_not_allowed() -> ApiError {
+    ApiError::method_not_allowed()
+}
+
+/// The caller's address: the peer, or with `hops` trusted reverse proxies in
+/// front, the entry that the outermost proxy appended to X-Forwarded-For.
+fn caller_ip(request: &Request, hops: usize) -> Option<IpAddr> {
+    let peer = request
+        .extensions()
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|c| c.0.ip());
+    if hops == 0 {
+        return peer;
+    }
+    let forwarded: Vec<&str> = request
+        .headers()
+        .get_all("x-forwarded-for")
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(','))
+        .map(str::trim)
+        .collect();
+    match forwarded
+        .len()
+        .checked_sub(hops)
+        .and_then(|i| forwarded.get(i))
+    {
+        Some(entry) => entry.parse().ok().or(peer),
+        None => peer,
+    }
+}
+
+async fn limit_callers(State(state): State<AppState>, request: Request, next: Next) -> Response {
+    if let Some(ip) = caller_ip(&request, state.server.trusted_proxy_hops)
+        && !state.limits.unlimited_callers.contains(&ip)
+        && let Err(retry_after_ms) = state.callers.check_ip(ip)
+    {
+        return ApiError::limit_exceeded(retry_after_ms).into_response();
+    }
+    next.run(request).await
+}
+
+async fn health(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
+    sqlx::query("SELECT 1").execute(state.store.pool()).await?;
+    Ok(Json(json!({"v": 1})))
+}
+
+async fn categories(State(state): State<AppState>) -> Result<Response, ApiError> {
+    let (version, list) = state.store.categories().await?;
+    let mut response =
+        Json(json!({"v": 1, "version": version, "categories": list})).into_response();
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("public, max-age=300"),
+    );
+    Ok(response)
+}
+
+/// Query parameters; the first occurrence of a name counts.
+fn query_params(raw: Option<&str>) -> Map<String, Value> {
+    let mut params = Map::new();
+    if let Some(raw) = raw {
+        for (k, v) in url::form_urlencoded::parse(raw.as_bytes()) {
+            params
+                .entry(k.into_owned())
+                .or_insert(Value::String(v.into_owned()));
+        }
+    }
+    params
+}
+
+fn param<'a>(params: &'a Map<String, Value>, name: &str) -> Option<&'a str> {
+    params
+        .get(name)
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+}
+
+fn encode_cursor(offset: i64) -> String {
+    URL_SAFE_NO_PAD.encode(format!("o{offset}"))
+}
+
+fn decode_cursor(cursor: &str) -> Option<i64> {
+    let bytes = URL_SAFE_NO_PAD.decode(cursor).ok()?;
+    let text = std::str::from_utf8(&bytes).ok()?;
+    let offset: i64 = text.strip_prefix('o')?.parse().ok()?;
+    (offset >= 0).then_some(offset)
+}
+
+async fn search(
+    State(state): State<AppState>,
+    RawQuery(raw): RawQuery,
+) -> Result<Json<Value>, ApiError> {
+    let params = query_params(raw.as_deref());
+    let mut required = Vec::new();
+    if let Some(q) = param(&params, "q") {
+        if q.chars().count() > MAX_QUERY_CHARS {
+            return Err(ApiError::invalid_param("q is too long"));
+        }
+        required = text::query_tokens(q);
+    }
+    let name_tokens = required.clone();
+    if let Some(category) = param(&params, "category") {
+        if !card::is_category_key(category) {
+            return Err(ApiError::invalid_param("category is not a category key"));
+        }
+        required.push(text::category_token(category));
+    }
+    if let Some(tag) = param(&params, "tag") {
+        let normalized = text::normalize_tag(tag);
+        if normalized.is_empty() || normalized.chars().count() > card::MAX_TAG_CHARS {
+            return Err(ApiError::invalid_param("tag is empty or too long"));
+        }
+        required.push(text::tag_token(tag));
+    }
+    if let Some(lang) = param(&params, "lang") {
+        if !card::is_lang(lang) {
+            return Err(ApiError::invalid_param("lang is not a language tag"));
+        }
+        required.push(text::lang_query_token(lang));
+    }
+    let offset = match param(&params, "cursor") {
+        Some(c) => {
+            decode_cursor(c).ok_or_else(|| ApiError::invalid_param("cursor is not valid"))?
+        }
+        None => 0,
+    };
+    let page = state.limits.page_size;
+    if offset > state.limits.max_offset {
+        return Ok(Json(json!({"v": 1, "items": []})));
+    }
+    let mut items = state
+        .store
+        .search(&required, &name_tokens, page + 1, offset)
+        .await?;
+    let more = items.len() as i64 > page;
+    items.truncate(usize::try_from(page).unwrap_or(0));
+    let mut body = json!({"v": 1, "items": items});
+    let next = offset + page;
+    if more && next <= state.limits.max_offset {
+        body["next_cursor"] = Value::String(encode_cursor(next));
+    }
+    Ok(Json(body))
+}
+
+/// A JSON object body, with the Matrix error codes for what is wrong with it.
+fn json_object(body: Result<Bytes, BytesRejection>) -> Result<Map<String, Value>, ApiError> {
+    let body = body.map_err(|e| {
+        if e.status() == StatusCode::PAYLOAD_TOO_LARGE {
+            ApiError::too_large()
+        } else {
+            ApiError::bad_json("unreadable body")
+        }
+    })?;
+    match serde_json::from_slice::<Value>(&body) {
+        Ok(Value::Object(map)) => Ok(map),
+        Ok(_) => Err(ApiError::bad_json("the body must be a JSON object")),
+        Err(_) => Err(ApiError::not_json()),
+    }
+}
+
+fn check_v(body: &Map<String, Value>) -> Result<(), ApiError> {
+    match body.get("v") {
+        None => Err(ApiError::missing_param("v is missing")),
+        Some(v) if v.as_i64().is_some_and(|v| v >= 1) => Ok(()),
+        Some(_) => Err(ApiError::invalid_param(
+            "v must be an integer of at least 1",
+        )),
+    }
+}
+
+fn string_field<'a>(body: &'a Map<String, Value>, name: &str) -> Result<&'a str, ApiError> {
+    match body.get(name) {
+        None => Err(ApiError::missing_param("a required field is missing")),
+        Some(Value::String(s)) => Ok(s),
+        Some(_) => Err(ApiError::invalid_param("a field has the wrong type")),
+    }
+}
+
+async fn submit(
+    State(state): State<AppState>,
+    body: Result<Bytes, BytesRejection>,
+) -> Result<Response, ApiError> {
+    let body = json_object(body)?;
+    check_v(&body)?;
+    let server_name = string_field(&body, "server_name")?;
+    let space_id = string_field(&body, "space_id")?;
+    if !ids::is_server_name(server_name) {
+        return Err(ApiError::invalid_param("server_name is not a server name"));
+    }
+    if !ids::is_hashed_room_id(space_id) {
+        return Err(ApiError::invalid_param(
+            "space_id is not the ID of a room version 12 space",
+        ));
+    }
+    state
+        .submissions
+        .check_name(server_name)
+        .map_err(ApiError::limit_exceeded)?;
+    let now = state.clock.now_ms();
+    match state
+        .store
+        .submit(server_name, space_id, now, state.limits.pending_per_server)
+        .await?
+    {
+        SubmitResult::Queued => {}
+        SubmitResult::Removed => return Err(ApiError::rejected(REASON_REMOVED)),
+        SubmitResult::ServerRejected => return Err(ApiError::rejected(REASON_SERVER_REJECTED)),
+        SubmitResult::TooManyPending => {
+            return Err(ApiError::limit_exceeded(
+                u64::try_from(state.pending_retry_ms).unwrap_or(0),
+            ));
+        }
+    }
+    // Pull right away so that a refusal reaches the caller; a slow pull
+    // finishes in the background.
+    let worker = state.worker.clone();
+    let (s, r) = (server_name.to_owned(), space_id.to_owned());
+    let pull = tokio::spawn(async move { worker.process_now(&s, &r).await });
+    let wait = Duration::from_millis(state.server.submit_wait_ms);
+    match tokio::time::timeout(wait, pull).await {
+        Ok(Ok(Ok(Some(Processed::Rejected(reason))))) => return Err(ApiError::rejected(reason)),
+        Ok(Ok(Err(e))) => tracing::warn!(error = %e, "pulling a submission failed"),
+        _ => {}
+    }
+    Ok((StatusCode::ACCEPTED, Json(json!({"v": 1}))).into_response())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cursors_round_trip() {
+        assert_eq!(decode_cursor(&encode_cursor(40)), Some(40));
+        assert_eq!(decode_cursor("not a cursor"), None);
+        assert_eq!(decode_cursor(&URL_SAFE_NO_PAD.encode("o-1")), None);
+    }
+
+    #[test]
+    fn caller_behind_proxies() {
+        let request = |xff: &str| {
+            let mut r = Request::new(axum::body::Body::empty());
+            r.extensions_mut()
+                .insert(ConnectInfo(SocketAddr::from(([10, 0, 0, 1], 4000))));
+            if !xff.is_empty() {
+                r.headers_mut().insert(
+                    "x-forwarded-for",
+                    HeaderValue::from_str(xff).expect("header"),
+                );
+            }
+            r
+        };
+        let peer: IpAddr = "10.0.0.1".parse().expect("ip");
+        assert_eq!(caller_ip(&request("198.51.100.9"), 0), Some(peer));
+        assert_eq!(
+            caller_ip(&request("1.1.1.1, 198.51.100.9"), 1),
+            "198.51.100.9".parse().ok()
+        );
+        assert_eq!(
+            caller_ip(&request("1.1.1.1, 198.51.100.9, 10.0.0.2"), 2),
+            "198.51.100.9".parse().ok()
+        );
+        assert_eq!(caller_ip(&request(""), 1), Some(peer));
+    }
+}
