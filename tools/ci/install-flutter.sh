@@ -41,10 +41,16 @@ else
   tmp="$(mktemp -d)"
   file="$tmp/$(basename "$ARCHIVE")"
   curl --fail --silent --show-error --location --retry 5 --output "$file" "$BASE/$ARCHIVE"
-  if command -v sha256sum >/dev/null; then
-    echo "$SHA256  $file" | sha256sum --check --quiet
-  else
-    echo "$SHA256  $file" | shasum -a 256 --check --quiet
+  # GNU sha256sum on Linux, the Perl shasum on macOS: macOS 15 also has a
+  # BSD sha256sum without the GNU options.
+  case "$(uname -s)" in
+    Darwin) actual="$(shasum -a 256 "$file")" ;;
+    *) actual="$(sha256sum "$file")" ;;
+  esac
+  actual="${actual%% *}"
+  if [ "$actual" != "$SHA256" ]; then
+    echo "error: $(basename "$file") has SHA-256 $actual, expected $SHA256" >&2
+    exit 1
   fi
   rm -rf "$FLUTTER_HOME"
   mkdir -p "$(dirname "$FLUTTER_HOME")"
