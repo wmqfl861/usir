@@ -1,11 +1,14 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""After a block: this server's users leave what they share with blocked servers (AC8).
+"""After a block: this server's users leave what they share with blocked servers (AC8)
+and the rooms of blocked communities (R10-07).
 
-Blocking keeps new joins, invites and events out (``guard``), but memberships from
-before the block stay (docs/adr/0004-server-blocking.md). The sweep goes through every
-room this server knows, a page at a time through the local admin API, and has this
-server's members leave
+Blocking keeps new joins, invites and events out (``guard``, ``blocked_communities``),
+but memberships from before the block stay (docs/adr/0004-server-blocking.md). The
+sweep goes through every room this server knows, a page at a time through the local
+admin API, and has this server's members leave
 
+- every room of a blocked community: the space and the rooms that belong to it, as
+  ``blocked_communities`` recognises them;
 - every room created on a blocked server: the spaces and channels of its communities,
   and private chats one of its users started;
 - private chats started here with a user of a blocked server. Accounts other than the
@@ -16,13 +19,13 @@ server's members leave
 Communities created here keep their members; what members from a blocked server send
 is not shown here anyway. Invites held from before the block are left alone: Synapse
 does not know who created a room it only has an invite to, and accepting one is checked
-by the guard.
+by the guards.
 
-The sweep runs in the background after an entry is added and once a day. It is safe to
-run again: the pages are offsets, so a room created meanwhile can be seen twice, or
-missed until the next run. A request while it runs makes it go round once more. It logs
-counts only, never rooms or accounts. Users who left are not brought back when the
-entry is removed.
+The sweep runs in the background after an entry is added to either list and once a
+day. It is safe to run again: the pages are offsets, so a room created meanwhile can be
+seen twice, or missed until the next run. A request while it runs makes it go round once
+more. It logs counts only, never rooms or accounts. Users who left are not brought back
+when the entry is removed.
 """
 
 from __future__ import annotations
@@ -47,6 +50,14 @@ class RoomAdmin(Protocol):
     async def room_members(self, room_id: str) -> list[str]: ...
 
 
+class CommunityRooms(Protocol):
+    """``BlockedCommunities`` as the sweep sees it."""
+
+    def has_entries(self) -> bool: ...
+
+    async def blocks_now(self, room_id: str) -> bool: ...
+
+
 @dataclass
 class SweepResult:
     rooms: int = 0
@@ -63,6 +74,7 @@ class Sweep:
         is_blocked: Callable[[str], bool],
         has_entries: Callable[[], bool],
         service_user_id: str,
+        communities: CommunityRooms | None = None,
     ) -> None:
         self._admin = admin
         self._leave = leave
@@ -70,6 +82,7 @@ class Sweep:
         self._is_blocked = is_blocked
         self._has_entries = has_entries
         self._service_user_id = service_user_id
+        self._communities = communities
         self._running = False
         self._again = False
 
@@ -93,20 +106,28 @@ class Sweep:
             self._running = False
         if total.left or total.failed:
             logger.info(
-                "server block sweep: left %d rooms, %d could not be left", total.left, total.failed
+                "block sweep: left %d rooms, %d could not be left", total.left, total.failed
             )
         return total
 
     async def _sweep(self) -> SweepResult:
         result = SweepResult()
-        if not self._has_entries():
+        servers = self._has_entries()
+        communities = self._communities
+        if communities is not None and not communities.has_entries():
+            communities = None
+        if not servers and communities is None:
             return result
         start: int | None = 0
         while start is not None:
             page = await self._admin.list_rooms(start=start, limit=PAGE_SIZE)
             for room in page.rooms:
                 result.rooms += 1
-                if room.joined_local_members > 0 and room.creator:
+                if room.joined_local_members <= 0:
+                    continue
+                if communities is not None and await communities.blocks_now(room.room_id):
+                    await self._leave_all(room.room_id, None, result)
+                elif servers and room.creator:
                     await self._room(room.room_id, room.creator, result)
             start = page.next_start
         return result
@@ -120,6 +141,14 @@ class Sweep:
                 return
         else:
             return
+        await self._leave_all(room_id, members, result)
+
+    async def _leave_all(
+        self, room_id: str, members: list[str] | None, result: SweepResult
+    ) -> None:
+        """This server's members leave; ``members`` are asked for when not given."""
+        if members is None:
+            members = await self._admin.room_members(room_id)
         for user_id in members:
             if not self._is_mine(user_id):
                 continue
@@ -127,6 +156,6 @@ class Sweep:
                 await self._leave(user_id, room_id)
             except Exception as e:  # one room that cannot be left must not stop the rest
                 result.failed += 1
-                logger.warning("could not leave a room after a server block (%s)", type(e).__name__)
+                logger.warning("could not leave a room after a block (%s)", type(e).__name__)
             else:
                 result.left += 1
