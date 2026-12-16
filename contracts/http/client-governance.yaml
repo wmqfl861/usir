@@ -1,0 +1,102 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# C3: report and directory endpoints of /_usir/client/v1. Owner: WP10.
+openapi: 3.1.0
+info:
+  title: U社 client API - reports and directory
+  version: 0.1.0
+  license:
+    name: AGPL-3.0-only
+    identifier: AGPL-3.0-only
+  x-usir-owner: wp10
+  x-usir-status: draft
+  description: >
+    The app never talks to the directory directly: the module forwards these requests
+    without the user's account or address.
+servers:
+  - url: /
+security:
+  - matrixAccessToken: []
+paths:
+  /_usir/client/v1/reports:
+    post:
+      operationId: submitReport
+      summary: Submit a report with evidence
+      description: >
+        forward (default true): when the target is a community created on another server,
+        the module forwards the report to that server; for harassment in a DM it forwards
+        to the server of the other account. The receiving server sees which server the
+        report came from but not the reporter's account. Listed communities are also
+        reported to the directory, regardless of forward.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [v, target, reason]
+              properties:
+                v: {$ref: 'common.yaml#/components/schemas/V'}
+                target:
+                  type: object
+                  minProperties: 1
+                  properties:
+                    community: {$ref: 'common.yaml#/components/schemas/CommunityRef'}
+                    room_id: {$ref: 'common.yaml#/components/schemas/RoomId'}
+                    event_id: {$ref: 'common.yaml#/components/schemas/EventId'}
+                    user_id: {$ref: 'common.yaml#/components/schemas/UserId'}
+                reason: {type: string, pattern: '^[a-z][a-z0-9_]{0,31}$'}
+                comment: {type: string, maxLength: 1000}
+                evidence:
+                  type: array
+                  description: Evidence the reporter chose to attach, encrypted for the operator. Format defined by WP10.
+                  items: {type: object, additionalProperties: true}
+                forward: {type: boolean, default: true}
+      responses:
+        '200':
+          description: Accepted.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [v, report_id]
+                properties:
+                  v: {$ref: 'common.yaml#/components/schemas/V'}
+                  report_id: {type: string}
+        '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
+      x-usir-errors: [USIR_GOVERNANCE_TARGET_INVALID]
+  /_usir/client/v1/directory/categories:
+    get:
+      operationId: getDirectoryCategories
+      summary: Interest categories, forwarded from the directory and cached
+      responses:
+        '200':
+          description: Categories.
+          content:
+            application/json:
+              schema: {$ref: 'directory.yaml#/components/schemas/Categories'}
+        '503': {$ref: 'common.yaml#/components/responses/Unavailable'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+      x-usir-errors: [USIR_DIRECTORY_UNAVAILABLE]
+  /_usir/client/v1/directory/search:
+    get:
+      operationId: searchDirectory
+      summary: Search listed communities, forwarded to the directory
+      description: The module removes communities on servers this server blocks or cannot federate with.
+      parameters:
+        - {name: q, in: query, required: false, schema: {type: string, maxLength: 100}}
+        - {name: category, in: query, required: false, schema: {type: string}}
+        - {name: tag, in: query, required: false, schema: {type: string}}
+        - {name: lang, in: query, required: false, schema: {$ref: 'common.yaml#/components/schemas/Lang'}}
+        - $ref: 'common.yaml#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Community cards.
+          content:
+            application/json:
+              schema: {$ref: 'directory.yaml#/components/schemas/SearchResult'}
+        '503': {$ref: 'common.yaml#/components/responses/Unavailable'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+      x-usir-errors: [USIR_DIRECTORY_UNAVAILABLE]
+components:
+  securitySchemes:
+    matrixAccessToken: {$ref: 'common.yaml#/components/securitySchemes/matrixAccessToken'}

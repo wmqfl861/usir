@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "org.usir.channel",
+  "description": "Marks a channel room: the space it belongs to, its key and its kind. Written only by the service account. Servers include it in invite stripped state for display; the kind of a room is decided by its creator and the space's reconciler result, never by this marker alone.",
+  "x-usir": {
+    "owner": "wp2",
+    "kind": "state",
+    "room": "channel",
+    "state_key": "",
+    "writer": "service",
+    "encrypted": false,
+    "status": "draft"
+  },
+  "type": "object",
+  "required": [
+    "v",
+    "space_id",
+    "key",
+    "kind"
+  ],
+  "properties": {
+    "v": {
+      "$ref": "../defs.schema.json#/$defs/v"
+    },
+    "space_id": {
+      "$ref": "../defs.schema.json#/$defs/room_id"
+    },
+    "key": {
+      "$ref": "../defs.schema.json#/$defs/channel_key"
+    },
+    "kind": {
+      "$ref": "../defs.schema.json#/$defs/channel_kind"
+    }
+  },
+  "examples": [
+    {
+      "v": 1,
+      "space_id": "!Hq3G0XlWb2N8pT1vYcR5kE7aJ9sD4fZ6mL0nB2xC8wQ",
+      "key": "general",
+      "kind": "chat"
+    }
+  ]
+}

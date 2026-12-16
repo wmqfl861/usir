@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "org.usir.report.ack",
+  "description": "An admin's app confirms it received a report.",
+  "x-usir": {
+    "owner": "wp6",
+    "kind": "to-device",
+    "encrypted": true,
+    "status": "draft"
+  },
+  "type": "object",
+  "required": [
+    "v",
+    "report_id"
+  ],
+  "properties": {
+    "v": {
+      "$ref": "../defs.schema.json#/$defs/v"
+    },
+    "report_id": {
+      "$ref": "../defs.schema.json#/$defs/uuid_v7"
+    }
+  },
+  "examples": [
+    {
+      "v": 1,
+      "report_id": "019b2a4e-8d2e-7b4c-a03f-6e5d4c3b2a1f"
+    }
+  ]
+}

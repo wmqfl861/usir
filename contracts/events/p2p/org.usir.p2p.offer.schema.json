@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "org.usir.p2p.offer",
+  "description": "Connection invitation, the first signalling message. When both sides send an offer at the same time, the offer of the account whose user ID sorts first wins. An offer is valid for about 10 seconds. Signalling messages are only exchanged between the two accounts registered for the DM; messages from any other account are dropped.",
+  "x-usir": {
+    "owner": "wp5",
+    "kind": "to-device",
+    "encrypted": true,
+    "status": "draft"
+  },
+  "type": "object",
+  "required": [
+    "v",
+    "room_id",
+    "session_id",
+    "sdp",
+    "nonce",
+    "relay_only",
+    "sent_ts",
+    "expires_ts"
+  ],
+  "properties": {
+    "v": {
+      "$ref": "../defs.schema.json#/$defs/v"
+    },
+    "room_id": {
+      "$ref": "../defs.schema.json#/$defs/room_id"
+    },
+    "session_id": {
+      "$ref": "../defs.schema.json#/$defs/uuid_v7"
+    },
+    "sdp": {
+      "type": "string",
+      "maxLength": 65536,
+      "description": "Connection description."
+    },
+    "nonce": {
+      "$ref": "../defs.schema.json#/$defs/b64url",
+      "description": "Random value for the handshake pre-shared key, 32 bytes."
+    },
+    "relay_only": {
+      "type": "boolean"
+    },
+    "sent_ts": {
+      "$ref": "../defs.schema.json#/$defs/ts_ms"
+    },
+    "expires_ts": {
+      "$ref": "../defs.schema.json#/$defs/ts_ms",
+      "description": "Receivers drop the message after this time."
+    }
+  },
+  "examples": [
+    {
+      "v": 1,
+      "room_id": "!pR7tY1uI3oP5aS7dF9gH1jK3lZ5xC7vB9nM1qW3eR5t",
+      "session_id": "019b2a4e-7c1d-7a3b-9f2e-5d4c3b2a1f0e",
+      "sdp": "v=0...",
+      "nonce": "q83vEjRWeJq83vEjRWeJq83vEjRWeJq83vEjRWeJq8M",
+      "relay_only": false,
+      "sent_ts": 1797465600000,
+      "expires_ts": 1797465610000
+    }
+  ]
+}

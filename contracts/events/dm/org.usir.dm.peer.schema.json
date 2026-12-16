@@ -1,0 +1,105 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "org.usir.dm.peer",
+  "description": "Peer record: the sealed copy of this device's registration of the DM counterpart, in the DM room's account data. Only the account's own devices receive it; the counterpart never sees it. Written when the DM is created and rewritten after every change of the local registration (identity change confirmed, longer rotation chain seen, registration taken from the members). After a restore from the server only, a record that opens registers the counterpart; one that is missing or does not open falls back to the room members. Whether peer records are made at all is decided by the G1 security review.",
+  "x-usir": {
+    "owner": "wp5",
+    "kind": "room-account-data",
+    "room": "dm",
+    "encrypted": true,
+    "sealed_ctx": "usir:dm-peer:v1",
+    "status": "draft",
+    "plaintext_examples": [
+      {
+        "v": 1,
+        "room_id": "!pR7tY1uI3oP5aS7dF9gH1jK3lZ5xC7vB9nM1qW3eR5t",
+        "peer": "@kntpzws6lmootdoeeopwrjolmhcwhysu4:hs1.usir.test",
+        "peer_master_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+        "chain_end": {
+          "length": 0,
+          "key": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo"
+        },
+        "source": "confirmed",
+        "updated_ts": 1797465600000
+      },
+      {
+        "v": 1,
+        "room_id": "!pR7tY1uI3oP5aS7dF9gH1jK3lZ5xC7vB9nM1qW3eR5t",
+        "peer": "@uaerukz4jvpg66ajd:hs2.usir.test",
+        "peer_master_key": "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8",
+        "source": "membership",
+        "updated_ts": 1797469200000
+      }
+    ]
+  },
+  "$ref": "../../formats/sealed-record.schema.json",
+  "$defs": {
+    "plaintext": {
+      "type": "object",
+      "description": "The record before sealing. Never sent anywhere in plain text.",
+      "required": [
+        "v",
+        "room_id",
+        "peer",
+        "peer_master_key",
+        "source",
+        "updated_ts"
+      ],
+      "properties": {
+        "v": {
+          "$ref": "../defs.schema.json#/$defs/v"
+        },
+        "room_id": {
+          "$ref": "../defs.schema.json#/$defs/room_id",
+          "description": "Must equal the room the record is stored in."
+        },
+        "peer": {
+          "$ref": "../defs.schema.json#/$defs/user_id",
+          "description": "The registered counterpart of this DM."
+        },
+        "peer_master_key": {
+          "description": "The counterpart's cross-signing master public key when it was registered, 32 bytes, base64url without padding.",
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$"
+        },
+        "chain_end": {
+          "description": "Only for a key identity: the end of the longest rotation chain seen. length is the number of rotations (0 = root key only), key the last key of the chain.",
+          "type": "object",
+          "required": [
+            "length",
+            "key"
+          ],
+          "properties": {
+            "length": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "key": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$"
+            }
+          }
+        },
+        "source": {
+          "description": "confirmed: registered when the DM was created, or confirmed by the user after a restore. membership: taken from the room members after a restore from the server only, not yet confirmed.",
+          "enum": [
+            "confirmed",
+            "membership"
+          ]
+        },
+        "updated_ts": {
+          "$ref": "../defs.schema.json#/$defs/ts_ms"
+        }
+      }
+    }
+  },
+  "examples": [
+    {
+      "v": 1,
+      "format": "usir-sealed-v1",
+      "nonce": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYX",
+      "ciphertext": "5eBsF_G74_FWKkLs8SmKgy4-Cp_f5yyaJltm_UXuhz8IVenTFR5eNZ3ayW6nQiUyEMqLFCsGjFBm-sNex7IWm5AM3d9t9wPxRH0c8SZJK9I8ZW64iSd98jjkTQ3GYkUgA2saOHN_Fa6KfUqlWW4xMVhcuJOfKA5Q8xktHkn8qoBgixYouMNp9qDoUjZ07pDihTAM8lX_SniEiC87yKKMoVfgylDLfoq2xhYUBxWRyl2s67q6O8AKcV2KKOlPVjCVghbx5ZUjP85RcfF9SZTVb5hJ_0ndhx3LQZ8UWDWAqAn6WujxQSlnUzLyT5VjcGr_4mruS6YwvfsuvouzP9Dl8K77Tq9KYWp9UeyM-iCh864uW36NxTy2EKeP9qRGTpQ0pQH8ZhWN-wut9qu1L5OhvwWoQn_c43b9mTfB0iMgTqAqkw_T5Cve"
+    }
+  ]
+}

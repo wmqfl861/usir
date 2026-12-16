@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "pusher-data",
+  "description": "The data object an app sends when it registers an HTTP pusher (POST /_matrix/client/v3/pushers/set). The format is event_id_only and the app asks the server not to send unread counts (MSC4076).",
+  "x-usir": {
+    "owner": "wp9",
+    "kind": "pusher",
+    "status": "draft"
+  },
+  "type": "object",
+  "required": [
+    "url",
+    "format",
+    "org.matrix.msc4076.disable_badge_count"
+  ],
+  "properties": {
+    "url": {
+      "type": "string",
+      "pattern": "^https?://[^ ]+/_matrix/push/v1/notify$"
+    },
+    "format": {
+      "const": "event_id_only"
+    },
+    "org.matrix.msc4076.disable_badge_count": {
+      "const": true
+    }
+  },
+  "examples": [
+    {
+      "url": "https://push.usir.example/_matrix/push/v1/notify",
+      "format": "event_id_only",
+      "org.matrix.msc4076.disable_badge_count": true
+    }
+  ]
+}

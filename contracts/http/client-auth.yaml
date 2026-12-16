@@ -1,0 +1,595 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# C3: registration, login and account endpoints of /_usir/client/v1. Owner: WP1.
+openapi: 3.1.0
+info:
+  title: U社 client API - auth and relay
+  version: 0.1.0
+  license:
+    name: AGPL-3.0-only
+    identifier: AGPL-3.0-only
+  x-usir-owner: wp1
+  x-usir-status: draft
+  description: >
+    Login in five steps: read server_info; pass the proof-of-work challenge and verify
+    the identity with the chosen method; the module creates the account if needed and
+    issues a one-time login token; the app logs in with m.login.token; the module's
+    login check rejects every login it did not allow. Endpoints before login are not
+    authenticated and are rate limited per client address (the entry proxy forwards
+    the address only for /auth/ and /_usir/public/). Request bodies are JSON objects
+    with v = 1. Field-level details are completed by WP1 in phase 1.
+servers:
+  - url: /
+paths:
+  /_usir/client/v1/server_info:
+    get:
+      operationId: getServerInfo
+      summary: Server information shown before login
+      security: []
+      responses:
+        '200':
+          description: Server information.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ServerInfo'}
+  /_usir/client/v1/auth/challenge:
+    post:
+      operationId: createChallenge
+      summary: Get a proof-of-work challenge
+      description: Argon2id based. The difficulty is set per registration method and can be changed by the operator at any time.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [v, method]
+              properties:
+                v: {$ref: 'common.yaml#/components/schemas/V'}
+                method: {$ref: '#/components/schemas/Method'}
+      responses:
+        '200':
+          description: The challenge.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Challenge'}
+        '403': {$ref: 'common.yaml#/components/responses/Forbidden'}
+        '429': {$ref: 'common.yaml#/components/responses/TooManyRequests'}
+      x-usir-errors: [USIR_AUTH_METHOD_DISABLED]
+  /_usir/client/v1/auth/email/start:
+    post:
+      operationId: startEmail
+      summary: Send a verification code to an email address
+      security: []
+      requestBody: {$ref: '#/components/requestBodies/StartCode'}
+      responses:
+        '200': {$ref: '#/components/responses/CodeSent'}
+        '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
+        '403': {$ref: 'common.yaml#/components/responses/Forbidden'}
+        '429': {$ref: 'common.yaml#/components/responses/TooManyRequests'}
+        '502': {$ref: 'common.yaml#/components/responses/Unavailable'}
+      x-usir-errors: [USIR_AUTH_METHOD_DISABLED, USIR_AUTH_INVITE_CODE_REQUIRED, USIR_AUTH_INVITE_CODE_INVALID, USIR_AUTH_CHALLENGE_REQUIRED, USIR_AUTH_CHALLENGE_INVALID, USIR_AUTH_DELIVERY_LIMIT_EXCEEDED, USIR_AUTH_DELIVERY_FAILED]
+  /_usir/client/v1/auth/email/verify:
+    post:
+      operationId: verifyEmail
+      summary: Check the email code and get a login token
+      security: []
+      requestBody: {$ref: '#/components/requestBodies/VerifyCode'}
+      responses:
+        '200': {$ref: '#/components/responses/Login'}
+        '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+        '429': {$ref: 'common.yaml#/components/responses/TooManyRequests'}
+      x-usir-errors: [USIR_AUTH_CODE_INVALID, USIR_AUTH_CODE_EXPIRED, USIR_AUTH_LOGIN_GUARD_REQUIRED, USIR_AUTH_LOGIN_GUARD_INVALID]
+  /_usir/client/v1/auth/phone/start:
+    post:
+      operationId: startPhone
+      summary: Send a verification code by SMS
+      description: Limited per number, per address and per country, with a daily total budget set by the operator.
+      security: []
+      requestBody: {$ref: '#/components/requestBodies/StartCode'}
+      responses:
+        '200': {$ref: '#/components/responses/CodeSent'}
+        '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
+        '403': {$ref: 'common.yaml#/components/responses/Forbidden'}
+        '429': {$ref: 'common.yaml#/components/responses/TooManyRequests'}
+        '502': {$ref: 'common.yaml#/components/responses/Unavailable'}
+      x-usir-errors: [USIR_AUTH_METHOD_DISABLED, USIR_AUTH_INVITE_CODE_REQUIRED, USIR_AUTH_INVITE_CODE_INVALID, USIR_AUTH_CHALLENGE_REQUIRED, USIR_AUTH_CHALLENGE_INVALID, USIR_AUTH_DELIVERY_LIMIT_EXCEEDED, USIR_AUTH_DELIVERY_FAILED]
+  /_usir/client/v1/auth/phone/verify:
+    post:
+      operationId: verifyPhone
+      summary: Check the SMS code and get a login token
+      security: []
+      requestBody: {$ref: '#/components/requestBodies/VerifyCode'}
+      responses:
+        '200': {$ref: '#/components/responses/Login'}
+        '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+        '429': {$ref: 'common.yaml#/components/responses/TooManyRequests'}
+      x-usir-errors: [USIR_AUTH_CODE_INVALID, USIR_AUTH_CODE_EXPIRED, USIR_AUTH_LOGIN_GUARD_REQUIRED, USIR_AUTH_LOGIN_GUARD_INVALID]
+  /_usir/client/v1/auth/oidc/nonce:
+    post:
+      operationId: createOidcNonce
+      summary: Get the server nonce for a Google or Apple login
+      description: The app turns it into the nonce for the identity provider with the algorithm in contracts/formats/oidc-nonce.md.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [v, provider]
+              properties:
+                v: {$ref: 'common.yaml#/components/schemas/V'}
+                provider: {enum: [google, apple]}
+      responses:
+        '200':
+          description: The server nonce, 32 bytes, single use.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [v, server_nonce, expires_ts]
+                properties:
+                  v: {$ref: 'common.yaml#/components/schemas/V'}
+                  server_nonce: {$ref: 'common.yaml#/components/schemas/B64url'}
+                  expires_ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
+        '403': {$ref: 'common.yaml#/components/responses/Forbidden'}
+        '429': {$ref: 'common.yaml#/components/responses/TooManyRequests'}
+      x-usir-errors: [USIR_AUTH_METHOD_DISABLED]
+  /_usir/client/v1/auth/oidc/google:
+    post:
+      operationId: loginGoogle
+      summary: Log in or register with a Google identity token
+      description: Tokens issued to the system sign-in component and to the web flow have different audiences; both are accepted.
+      security: []
+      requestBody: {$ref: '#/components/requestBodies/Oidc'}
+      responses:
+        '200': {$ref: '#/components/responses/Login'}
+        '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+        '403': {$ref: 'common.yaml#/components/responses/Forbidden'}
+        '429': {$ref: 'common.yaml#/components/responses/TooManyRequests'}
+      x-usir-errors: [USIR_AUTH_METHOD_DISABLED, USIR_AUTH_INVITE_CODE_REQUIRED, USIR_AUTH_INVITE_CODE_INVALID, USIR_AUTH_CHALLENGE_REQUIRED, USIR_AUTH_CHALLENGE_INVALID, USIR_AUTH_OIDC_TOKEN_INVALID, USIR_AUTH_OIDC_NONCE_MISMATCH, USIR_AUTH_LOGIN_GUARD_REQUIRED, USIR_AUTH_LOGIN_GUARD_INVALID]
+  /_usir/client/v1/auth/oidc/apple:
+    post:
+      operationId: loginApple
+      summary: Log in or register with an Apple identity token
+      security: []
+      requestBody: {$ref: '#/components/requestBodies/Oidc'}
+      responses:
+        '200': {$ref: '#/components/responses/Login'}
+        '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+        '403': {$ref: 'common.yaml#/components/responses/Forbidden'}
+        '429': {$ref: 'common.yaml#/components/responses/TooManyRequests'}
+      x-usir-errors: [USIR_AUTH_METHOD_DISABLED, USIR_AUTH_INVITE_CODE_REQUIRED, USIR_AUTH_INVITE_CODE_INVALID, USIR_AUTH_CHALLENGE_REQUIRED, USIR_AUTH_CHALLENGE_INVALID, USIR_AUTH_OIDC_TOKEN_INVALID, USIR_AUTH_OIDC_NONCE_MISMATCH, USIR_AUTH_LOGIN_GUARD_REQUIRED, USIR_AUTH_LOGIN_GUARD_INVALID]
+  /_usir/client/v1/auth/key/challenge:
+    post:
+      operationId: createKeyChallenge
+      summary: Get a challenge for a key-identity login or registration
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [v]
+              properties:
+                v: {$ref: 'common.yaml#/components/schemas/V'}
+                user_id:
+                  $ref: 'common.yaml#/components/schemas/UserId'
+                  description: Set when logging in to an existing key identity.
+      responses:
+        '200':
+          description: The challenge, single use.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [v, challenge, expires_ts]
+                properties:
+                  v: {$ref: 'common.yaml#/components/schemas/V'}
+                  challenge: {$ref: 'common.yaml#/components/schemas/B64url'}
+                  expires_ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
+        '403': {$ref: 'common.yaml#/components/responses/Forbidden'}
+        '429': {$ref: 'common.yaml#/components/responses/TooManyRequests'}
+      x-usir-errors: [USIR_AUTH_METHOD_DISABLED]
+  /_usir/client/v1/auth/key/verify:
+    post:
+      operationId: verifyKey
+      summary: Answer the key challenge and get a login token
+      description: >
+        Registration submits only the root public key and the signed challenge, never an
+        identity declaration. The signature object is defined in contracts/formats/identity.md.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [v, public_key, signature]
+              properties:
+                v: {$ref: 'common.yaml#/components/schemas/V'}
+                public_key:
+                  $ref: 'common.yaml#/components/schemas/B64url'
+                  description: The root public key at registration, the current key at login.
+                user_id: {$ref: 'common.yaml#/components/schemas/UserId'}
+                signature: {$ref: '../formats/key-login.schema.json'}
+                challenge: {$ref: 'common.yaml#/components/schemas/ChallengeAnswer'}
+                invite_code: {type: string}
+                login_guard: {type: string}
+      responses:
+        '200': {$ref: '#/components/responses/Login'}
+        '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+        '403': {$ref: 'common.yaml#/components/responses/Forbidden'}
+        '429': {$ref: 'common.yaml#/components/responses/TooManyRequests'}
+      x-usir-errors: [USIR_AUTH_METHOD_DISABLED, USIR_AUTH_INVITE_CODE_REQUIRED, USIR_AUTH_INVITE_CODE_INVALID, USIR_AUTH_CHALLENGE_REQUIRED, USIR_AUTH_CHALLENGE_INVALID, USIR_AUTH_KEY_SIGNATURE_INVALID, USIR_AUTH_KEY_SUPERSEDED, USIR_AUTH_LOGIN_GUARD_REQUIRED, USIR_AUTH_LOGIN_GUARD_INVALID]
+  /_usir/client/v1/auth/reauth/start:
+    post:
+      operationId: startReauth
+      summary: Start a second verification for a sensitive action
+      description: >
+        Deactivating the account, removing a device and resetting the encryption
+        identity need a second verification. The app verifies again with the original
+        login method and gets a short-lived credential bound to one purpose and usable
+        once. For Matrix user-interactive auth the credential is used with the custom
+        auth type org.usir.reauth and is bound to that UIA session.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [v, purpose, user_id]
+              properties:
+                v: {$ref: 'common.yaml#/components/schemas/V'}
+                purpose: {enum: [matrix_uia, deactivate]}
+                uia_session: {type: string, description: Matrix UIA session ID when purpose is matrix_uia.}
+                user_id: {$ref: 'common.yaml#/components/schemas/UserId'}
+      responses:
+        '200':
+          description: >
+            How to verify. The app then runs the same method as at login (email or phone
+            code, identity token, key signature) against reauth/verify. Details by WP1.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [v, reauth_id, method]
+                properties:
+                  v: {$ref: 'common.yaml#/components/schemas/V'}
+                  reauth_id: {type: string}
+                  method: {$ref: '#/components/schemas/Method'}
+        '429': {$ref: 'common.yaml#/components/responses/TooManyRequests'}
+  /_usir/client/v1/auth/reauth/verify:
+    post:
+      operationId: verifyReauth
+      summary: Finish the second verification and get the credential
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [v, reauth_id]
+              properties:
+                v: {$ref: 'common.yaml#/components/schemas/V'}
+                reauth_id: {type: string}
+                code: {type: string, pattern: '^[0-9]{6}$'}
+                id_token: {type: string}
+                signature: {$ref: '../formats/key-login.schema.json'}
+      responses:
+        '200':
+          description: The credential.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [v, credential, expires_ts]
+                properties:
+                  v: {$ref: 'common.yaml#/components/schemas/V'}
+                  credential: {type: string}
+                  expires_ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
+        '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+      x-usir-errors: [USIR_AUTH_CODE_INVALID, USIR_AUTH_CODE_EXPIRED, USIR_AUTH_OIDC_TOKEN_INVALID, USIR_AUTH_OIDC_NONCE_MISMATCH, USIR_AUTH_KEY_SIGNATURE_INVALID]
+  /_usir/client/v1/auth/takeover/progress:
+    post:
+      operationId: reportTakeoverProgress
+      summary: The new device reports progress and renews the takeover
+      description: A takeover times out after 10 minutes without progress; importing a large backup renews it.
+      security: [{matrixAccessToken: []}]
+      requestBody: {$ref: '#/components/requestBodies/Empty'}
+      responses:
+        '200': {$ref: '#/components/responses/Takeover'}
+        '404': {$ref: 'common.yaml#/components/responses/NotFound'}
+      x-usir-errors: [USIR_AUTH_TAKEOVER_NOT_FOUND]
+  /_usir/client/v1/auth/takeover/complete:
+    post:
+      operationId: completeTakeover
+      summary: The new device completes the takeover; the old device is logged out
+      description: Can be called at any time, for example when the old phone is lost.
+      security: [{matrixAccessToken: []}]
+      requestBody: {$ref: '#/components/requestBodies/Empty'}
+      responses:
+        '200':
+          description: Done.
+          content:
+            application/json:
+              schema: {$ref: 'common.yaml#/components/schemas/Ok'}
+        '404': {$ref: 'common.yaml#/components/responses/NotFound'}
+      x-usir-errors: [USIR_AUTH_TAKEOVER_NOT_FOUND]
+  /_usir/client/v1/auth/takeover/status:
+    get:
+      operationId: getTakeoverStatus
+      summary: Takeover state, for both devices
+      description: The old device shows "another device is logging in" from it.
+      security: [{matrixAccessToken: []}]
+      responses:
+        '200': {$ref: '#/components/responses/Takeover'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+  /_usir/client/v1/auth/deactivate:
+    post:
+      operationId: deactivateAccount
+      summary: Deactivate the account with a second-verification credential
+      description: >
+        Does not need a logged-in device; the app and the website both call it. Refused
+        while the account still owns communities. After Synapse deactivates the account
+        its ID can never be registered again.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [v, credential]
+              properties:
+                v: {$ref: 'common.yaml#/components/schemas/V'}
+                credential: {type: string, description: Credential from reauth/verify with purpose deactivate.}
+      responses:
+        '200':
+          description: Deactivated.
+          content:
+            application/json:
+              schema: {$ref: 'common.yaml#/components/schemas/Ok'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+        '409': {$ref: 'common.yaml#/components/responses/Conflict'}
+      x-usir-errors: [USIR_AUTH_REAUTH_INVALID, USIR_AUTH_OWNS_COMMUNITIES]
+  /_usir/client/v1/auth/login_guard:
+    put:
+      operationId: setLoginGuard
+      summary: Set the login protection passphrase
+      description: Only a slow hash of the passphrase is stored.
+      security: [{matrixAccessToken: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [v, passphrase]
+              properties:
+                v: {$ref: 'common.yaml#/components/schemas/V'}
+                passphrase: {type: string, minLength: 1, maxLength: 256}
+      responses:
+        '200':
+          description: Set.
+          content:
+            application/json:
+              schema: {$ref: 'common.yaml#/components/schemas/Ok'}
+        '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+    delete:
+      operationId: deleteLoginGuard
+      summary: Remove the login protection passphrase
+      security: [{matrixAccessToken: []}]
+      responses:
+        '200':
+          description: Removed.
+          content:
+            application/json:
+              schema: {$ref: 'common.yaml#/components/schemas/Ok'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+  /_usir/client/v1/auth/key/rotate:
+    post:
+      operationId: rotateKey
+      summary: Submit a key rotation statement signed by the current key
+      description: The module updates the login key; the old key stops working at once. Only the first statement from a key is accepted.
+      security: [{matrixAccessToken: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [v, statement]
+              properties:
+                v: {$ref: 'common.yaml#/components/schemas/V'}
+                statement: {$ref: '../formats/key-rotation.schema.json'}
+      responses:
+        '200':
+          description: Accepted.
+          content:
+            application/json:
+              schema: {$ref: 'common.yaml#/components/schemas/Ok'}
+        '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
+        '409': {$ref: 'common.yaml#/components/responses/Conflict'}
+      x-usir-errors: [USIR_AUTH_KEY_ROTATION_INVALID, USIR_AUTH_KEY_ROTATION_CONFLICT]
+  /_usir/client/v1/relay/credentials:
+    get:
+      operationId: getRelayCredentials
+      summary: Temporary relay (TURN) credentials and addresses
+      security: [{matrixAccessToken: []}]
+      responses:
+        '200':
+          description: Credentials valid for about one hour.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [v, username, password, ttl_ms, uris, max_file_bytes]
+                properties:
+                  v: {$ref: 'common.yaml#/components/schemas/V'}
+                  username: {type: string}
+                  password: {type: string}
+                  ttl_ms: {type: integer, minimum: 1}
+                  uris:
+                    type: array
+                    items: {type: string, pattern: '^turns?:'}
+                  max_file_bytes: {type: integer, minimum: 0, description: Largest single file this relay forwards.}
+        '404': {$ref: 'common.yaml#/components/responses/NotFound'}
+        '429': {$ref: 'common.yaml#/components/responses/TooManyRequests'}
+      x-usir-errors: [USIR_RELAY_UNAVAILABLE, USIR_RELAY_QUOTA_EXCEEDED]
+components:
+  securitySchemes:
+    matrixAccessToken: {$ref: 'common.yaml#/components/securitySchemes/matrixAccessToken'}
+  schemas:
+    Method:
+      enum: [email, phone, google, apple, key]
+    Challenge:
+      type: object
+      required: [v, challenge_id, alg, params, expires_ts]
+      properties:
+        v: {$ref: 'common.yaml#/components/schemas/V'}
+        challenge_id: {type: string}
+        alg: {const: argon2id}
+        params:
+          type: object
+          description: Argon2id parameters, salt and target difficulty. Defined by WP1.
+          additionalProperties: true
+        expires_ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
+    ServerInfo:
+      type: object
+      required: [v, server_name, module_version, registration, retention, limits, relay, directory, announcements]
+      properties:
+        v: {$ref: 'common.yaml#/components/schemas/V'}
+        server_name: {$ref: 'common.yaml#/components/schemas/ServerName'}
+        module_version: {type: string}
+        registration:
+          type: object
+          required: [methods, invite_code_required]
+          properties:
+            methods:
+              type: array
+              items: {$ref: '#/components/schemas/Method'}
+              description: Registration methods that are switched on.
+            invite_code_required: {type: boolean}
+            challenge:
+              type: object
+              description: Proof-of-work parameters per method, so the app can show an estimate.
+              additionalProperties: true
+        retention:
+          type: object
+          description: Retention limits in days, for example the maximum a community may set. Defined by WP1 and WP2.
+          additionalProperties: true
+        limits:
+          type: object
+          description: Tunable limits the app needs to know, for example communities per account, channels per community, file sizes.
+          additionalProperties: true
+        relay:
+          type: object
+          required: [available]
+          properties:
+            available: {type: boolean}
+            max_file_bytes: {type: integer, minimum: 0}
+        directory: {type: boolean, description: Whether this server forwards directory requests.}
+        announcements:
+          type: array
+          description: Operator announcements. The server cannot email or text users, so announcements are shown in the app.
+          items:
+            type: object
+            required: [id, ts, body]
+            properties:
+              id: {type: string}
+              ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
+              title: {type: string, maxLength: 200}
+              body: {type: string, maxLength: 10000}
+              lang: {$ref: 'common.yaml#/components/schemas/Lang'}
+  requestBodies:
+    Empty:
+      required: false
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              v: {$ref: 'common.yaml#/components/schemas/V'}
+    StartCode:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [v, address, challenge]
+            properties:
+              v: {$ref: 'common.yaml#/components/schemas/V'}
+              address:
+                type: string
+                maxLength: 320
+                description: The email address, or the phone number in E.164 form. The server stores only a keyed hash.
+              challenge: {$ref: 'common.yaml#/components/schemas/ChallengeAnswer'}
+              invite_code: {type: string}
+    VerifyCode:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [v, session_id, code]
+            properties:
+              v: {$ref: 'common.yaml#/components/schemas/V'}
+              session_id: {type: string}
+              code: {type: string, pattern: '^[0-9]{6}$'}
+              login_guard: {type: string}
+    Oidc:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [v, id_token, server_nonce]
+            properties:
+              v: {$ref: 'common.yaml#/components/schemas/V'}
+              id_token: {type: string}
+              server_nonce: {$ref: 'common.yaml#/components/schemas/B64url'}
+              challenge: {$ref: 'common.yaml#/components/schemas/ChallengeAnswer'}
+              invite_code: {type: string}
+              login_guard: {type: string}
+  responses:
+    CodeSent:
+      description: Code sent. Valid for 10 minutes, at most 5 attempts.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [v, session_id, expires_ts]
+            properties:
+              v: {$ref: 'common.yaml#/components/schemas/V'}
+              session_id: {type: string}
+              expires_ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
+              resend_after_ms: {type: integer, minimum: 0}
+    Login:
+      description: Login token.
+      content:
+        application/json:
+          schema: {$ref: 'common.yaml#/components/schemas/LoginResult'}
+    Takeover:
+      description: Takeover state.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [v, state]
+            properties:
+              v: {$ref: 'common.yaml#/components/schemas/V'}
+              state: {enum: [none, pending]}
+              new_device_id: {type: string}
+              expires_ts: {$ref: 'common.yaml#/components/schemas/TsMs'}

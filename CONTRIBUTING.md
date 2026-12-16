@@ -45,7 +45,11 @@ U社首版由多条开发线程并行开发，每条线程负责一个工作包�
 3. 冻结分两步。G1 冻结有长期后果的格式：账号 ID、密钥推导、签名的通用做法、身份声明和更换链、链接和二维码的写法、事件的类型名和命名空间、直连协议的握手。G2 之后冻结 C3 到 C7 的其余部分。冻结之后只允许向后兼容的增补；破坏兼容的改动要先写架构决定记录，经审核线程同意，并由定义方给出使用方的改动清单。
 4. C1 和 C2 不冻结。改动由定义方合并，条件是全部使用方的测试在同一个 PR 里通过。
 
-全局常量（命名空间、域名、包名的占位值）集中在 `contracts/constants.yaml`，改它也按接口约定的规则走。改完运行 `python3 tools/gen_constants.py`，把生成的 Rust、Python、Dart 和 TypeScript 文件一起提交。
+全局常量（命名空间、域名、包名的占位值）集中在 `contracts/constants.yaml`，错误码登记在 `contracts/errors/`，改它们也按接口约定的规则走。改完运行 `python3 tools/gen_constants.py`，把生成的 Rust、Python、Dart 和 TypeScript 文件一起提交。错误码的生成文件谁都可以重新生成，不算改别人的文件。
+
+每个约定文件的使用方写在 `OWNERS.yaml` 那一条的 `consumers` 里。约定的改动合并到主干后，`contracts-notify` 流水线给每个使用方建一条 issue，打上 `contracts` 和使用方的标签。只有一种情况不建：squash 提交的说明里有一行 `Contracts-Notify: skip`，这只用于初版和纯粹的排版修改。
+
+提 PR 之前在本地跑一遍 `python3 tools/ci/contracts.py validate`，它和 CI 做同样的检查。新加的约定文件要先在 `OWNERS.yaml` 里登记定义方和使用方，否则检查不通过。
 
 ## 提交、测试和生成的代码
 
@@ -61,7 +65,8 @@ U社首版由多条开发线程并行开发，每条线程负责一个工作包�
 
 | 流水线 | 触发 | 内容 |
 | --- | --- | --- |
-| contracts | 改动 `contracts/` 或生成的常量文件 | 生成的常量与来源一致，四种语言的生成结果能编译。0A 加上约定文件的校验、生成代码的一致性检查、`CHANGELOG` 检查和给使用方建 issue |
+| contracts | 改动 `contracts/`、生成的常量和错误码文件，或相关的脚本 | `tools/ci/contracts.py validate` 的全部检查；生成的常量和错误码与来源一致，四种语言的生成结果能编译；PR 改了约定就要在 `CHANGELOG` 里加一行 |
+| contracts-notify | 合并到主干且改动了 `contracts/` | 按 `OWNERS.yaml` 给每个使用方建一条 issue |
 | server | 改动 `server/` 或 `tools/dev/` | Synapse 模块的 ruff 和 pytest；拉起开发环境跑冒烟测试 |
 | core | 改动 `core/` | 空壳，0B 第一步填内容 |
 | app | 改动 `app/` | 空壳，0B 第二步填内容 |

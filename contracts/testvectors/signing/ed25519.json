@@ -1,0 +1,337 @@
+{
+  "format": "usir-testvectors-v1",
+  "generated_by": "tools/testvectors/generate.py",
+  "license": "AGPL-3.0-only",
+  "name": "signing/ed25519",
+  "spec": "contracts/formats/signing.md",
+  "description": "Signatures over JSON objects: Ed25519 over the canonical JSON of the object without its sig field. Every signed object carries a ctx field naming its purpose; verifiers check ctx against the purpose they expect before anything else.",
+  "keys": [
+    {
+      "id": "key1",
+      "source": "RFC 8032 section 7.1 TEST 1",
+      "seed": "nWGxne_9WmC6hEr0kuwsxERJxWl7MmkZcDusAxyuf2A",
+      "public_key": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo"
+    },
+    {
+      "id": "key2",
+      "source": "RFC 8032 section 7.1 TEST 2",
+      "seed": "TM0Imyj_ltqdtsNG7BFOD1uKMZ81q6Yk2oz27U-4pvs",
+      "public_key": "PUAXw-hDiVqStwqnTRt-vJyYLM8uxJaMwM1V8Sr0Zgw"
+    }
+  ],
+  "ed25519_known_answer": [
+    {
+      "id": "rfc8032-test1-empty",
+      "key": "key1",
+      "message_hex": "",
+      "signature_hex": "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b"
+    }
+  ],
+  "sign": [
+    {
+      "id": "basic/key1",
+      "key": "key1",
+      "object": {
+        "ctx": "usir:test:v1",
+        "n": 1,
+        "text": "你好"
+      },
+      "signing_input": "{\"ctx\":\"usir:test:v1\",\"n\":1,\"text\":\"你好\"}",
+      "signed": {
+        "ctx": "usir:test:v1",
+        "n": 1,
+        "text": "你好",
+        "sig": "8MOfkjt_kJU3XmK1mEJWwE0KsCtuxA4xXSoWn-uFg2kmmeA1JBx89Yyr62z1E0pdKdDuuD2pGAiCquSkYch1Bg"
+      }
+    },
+    {
+      "id": "basic/key2",
+      "key": "key2",
+      "object": {
+        "ctx": "usir:test:v1",
+        "n": 1,
+        "text": "你好"
+      },
+      "signing_input": "{\"ctx\":\"usir:test:v1\",\"n\":1,\"text\":\"你好\"}",
+      "signed": {
+        "ctx": "usir:test:v1",
+        "n": 1,
+        "text": "你好",
+        "sig": "aYqywUKmORz1QtlU_ZPzzHRa9EnuMKGXUjap7qjFHb8qEP1CY_T_Fm3RCDR_8uiIY5KMOXlfCSXjwYRd4h7oBw"
+      }
+    },
+    {
+      "id": "nested/key1",
+      "key": "key1",
+      "object": {
+        "ctx": "usir:test:v1",
+        "list": [
+          3,
+          1,
+          2
+        ],
+        "obj": {
+          "b": true,
+          "a": null
+        }
+      },
+      "signing_input": "{\"ctx\":\"usir:test:v1\",\"list\":[3,1,2],\"obj\":{\"a\":null,\"b\":true}}",
+      "signed": {
+        "ctx": "usir:test:v1",
+        "list": [
+          3,
+          1,
+          2
+        ],
+        "obj": {
+          "b": true,
+          "a": null
+        },
+        "sig": "PZ3o1w1rKi5YmIimqdDrFRBgQb1Akt1iOL53jqmR9r8LSE1dhb-pGLuP-aVC9GMO1OZ1clRNbN5taxsW89BrDg"
+      }
+    },
+    {
+      "id": "nested/key2",
+      "key": "key2",
+      "object": {
+        "ctx": "usir:test:v1",
+        "list": [
+          3,
+          1,
+          2
+        ],
+        "obj": {
+          "b": true,
+          "a": null
+        }
+      },
+      "signing_input": "{\"ctx\":\"usir:test:v1\",\"list\":[3,1,2],\"obj\":{\"a\":null,\"b\":true}}",
+      "signed": {
+        "ctx": "usir:test:v1",
+        "list": [
+          3,
+          1,
+          2
+        ],
+        "obj": {
+          "b": true,
+          "a": null
+        },
+        "sig": "ezc4hx5kx93yyVKuSrKwyC5FIV5skwOcZGijkZI5_1BTtpSYM3TF8TLRDL63UOOXoC-FPQOPJlh4scieH_RTAQ"
+      }
+    },
+    {
+      "id": "basic/key1/replaces-existing-sig",
+      "key": "key1",
+      "object": {
+        "ctx": "usir:test:v1",
+        "n": 1,
+        "text": "你好",
+        "sig": "AAAA"
+      },
+      "signing_input": "{\"ctx\":\"usir:test:v1\",\"n\":1,\"text\":\"你好\"}",
+      "signed": {
+        "ctx": "usir:test:v1",
+        "n": 1,
+        "text": "你好",
+        "sig": "8MOfkjt_kJU3XmK1mEJWwE0KsCtuxA4xXSoWn-uFg2kmmeA1JBx89Yyr62z1E0pdKdDuuD2pGAiCquSkYch1Bg"
+      }
+    }
+  ],
+  "verify": [
+    {
+      "id": "valid",
+      "expected_ctx": "usir:test:v1",
+      "public_key": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",
+      "object": {
+        "ctx": "usir:test:v1",
+        "n": 1,
+        "text": "你好",
+        "sig": "8MOfkjt_kJU3XmK1mEJWwE0KsCtuxA4xXSoWn-uFg2kmmeA1JBx89Yyr62z1E0pdKdDuuD2pGAiCquSkYch1Bg"
+      },
+      "result": "valid"
+    },
+    {
+      "id": "valid-reordered-text",
+      "expected_ctx": "usir:test:v1",
+      "public_key": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",
+      "input": "{\n \"sig\": \"8MOfkjt_kJU3XmK1mEJWwE0KsCtuxA4xXSoWn-uFg2kmmeA1JBx89Yyr62z1E0pdKdDuuD2pGAiCquSkYch1Bg\",\n \"text\": \"\\u4f60\\u597d\",\n \"n\": 1,\n \"ctx\": \"usir:test:v1\"\n}",
+      "note": "Field order, whitespace and escapes in transit do not matter.",
+      "result": "valid"
+    },
+    {
+      "id": "valid-key2",
+      "expected_ctx": "usir:test:v1",
+      "public_key": "PUAXw-hDiVqStwqnTRt-vJyYLM8uxJaMwM1V8Sr0Zgw",
+      "object": {
+        "ctx": "usir:test:v1",
+        "list": [
+          3,
+          1,
+          2
+        ],
+        "obj": {
+          "b": true,
+          "a": null
+        },
+        "sig": "ezc4hx5kx93yyVKuSrKwyC5FIV5skwOcZGijkZI5_1BTtpSYM3TF8TLRDL63UOOXoC-FPQOPJlh4scieH_RTAQ"
+      },
+      "result": "valid"
+    },
+    {
+      "id": "wrong-key",
+      "expected_ctx": "usir:test:v1",
+      "public_key": "PUAXw-hDiVqStwqnTRt-vJyYLM8uxJaMwM1V8Sr0Zgw",
+      "object": {
+        "ctx": "usir:test:v1",
+        "n": 1,
+        "text": "你好",
+        "sig": "8MOfkjt_kJU3XmK1mEJWwE0KsCtuxA4xXSoWn-uFg2kmmeA1JBx89Yyr62z1E0pdKdDuuD2pGAiCquSkYch1Bg"
+      },
+      "result": "bad_signature"
+    },
+    {
+      "id": "wrong-ctx",
+      "expected_ctx": "usir:other:v1",
+      "public_key": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",
+      "object": {
+        "ctx": "usir:test:v1",
+        "n": 1,
+        "text": "你好",
+        "sig": "8MOfkjt_kJU3XmK1mEJWwE0KsCtuxA4xXSoWn-uFg2kmmeA1JBx89Yyr62z1E0pdKdDuuD2pGAiCquSkYch1Bg"
+      },
+      "note": "A signature made for one purpose is never accepted for another.",
+      "result": "wrong_ctx"
+    },
+    {
+      "id": "tampered-field",
+      "expected_ctx": "usir:test:v1",
+      "public_key": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",
+      "object": {
+        "ctx": "usir:test:v1",
+        "n": 2,
+        "text": "你好",
+        "sig": "8MOfkjt_kJU3XmK1mEJWwE0KsCtuxA4xXSoWn-uFg2kmmeA1JBx89Yyr62z1E0pdKdDuuD2pGAiCquSkYch1Bg"
+      },
+      "result": "bad_signature"
+    },
+    {
+      "id": "added-field",
+      "expected_ctx": "usir:test:v1",
+      "public_key": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",
+      "object": {
+        "ctx": "usir:test:v1",
+        "n": 1,
+        "text": "你好",
+        "sig": "8MOfkjt_kJU3XmK1mEJWwE0KsCtuxA4xXSoWn-uFg2kmmeA1JBx89Yyr62z1E0pdKdDuuD2pGAiCquSkYch1Bg",
+        "extra": 1
+      },
+      "result": "bad_signature"
+    },
+    {
+      "id": "missing-sig",
+      "expected_ctx": "usir:test:v1",
+      "public_key": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",
+      "object": {
+        "ctx": "usir:test:v1",
+        "n": 1,
+        "text": "你好"
+      },
+      "result": "missing_sig"
+    },
+    {
+      "id": "missing-ctx",
+      "expected_ctx": "usir:test:v1",
+      "public_key": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",
+      "object": {
+        "n": 1,
+        "text": "你好",
+        "sig": "8MOfkjt_kJU3XmK1mEJWwE0KsCtuxA4xXSoWn-uFg2kmmeA1JBx89Yyr62z1E0pdKdDuuD2pGAiCquSkYch1Bg"
+      },
+      "result": "wrong_ctx"
+    },
+    {
+      "id": "sig-with-padding",
+      "expected_ctx": "usir:test:v1",
+      "public_key": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",
+      "object": {
+        "ctx": "usir:test:v1",
+        "n": 1,
+        "text": "你好",
+        "sig": "8MOfkjt_kJU3XmK1mEJWwE0KsCtuxA4xXSoWn-uFg2kmmeA1JBx89Yyr62z1E0pdKdDuuD2pGAiCquSkYch1Bg=="
+      },
+      "result": "bad_sig_encoding"
+    },
+    {
+      "id": "sig-standard-base64",
+      "expected_ctx": "usir:test:v1",
+      "public_key": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",
+      "object": {
+        "ctx": "usir:test:v1",
+        "n": 1,
+        "text": "你好",
+        "sig": "8MOfkjt/kJU3XmK1mEJWwE0KsCtuxA4xXSoWn+uFg2kmmeA1JBx89Yyr62z1E0pdKdDuuD2pGAiCquSkYch1Bg"
+      },
+      "note": "The standard base64 alphabet (+ and /) is rejected.",
+      "result": "bad_sig_encoding"
+    },
+    {
+      "id": "sig-truncated",
+      "expected_ctx": "usir:test:v1",
+      "public_key": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",
+      "object": {
+        "ctx": "usir:test:v1",
+        "n": 1,
+        "text": "你好",
+        "sig": "8MOfkjt_kJU3XmK1mEJWwE0KsCtuxA4xXSoWn-uFg2kmmeA1JBx89Yyr62z1E0pdKdDuuD2pGAiCquSkYch1"
+      },
+      "result": "bad_sig_encoding"
+    },
+    {
+      "id": "non-canonical-s",
+      "expected_ctx": "usir:test:v1",
+      "public_key": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",
+      "object": {
+        "ctx": "usir:test:v1",
+        "n": 1,
+        "text": "你好",
+        "sig": "8MOfkjt_kJU3XmK1mEJWwE0KsCtuxA4xXSoWn-uFg2kTbdaSPn-OTWNI4w_UDSlyKdDuuD2pGAiCquSkYch1Fg"
+      },
+      "note": "S + L must be rejected (strict verification).",
+      "result": "bad_signature"
+    },
+    {
+      "id": "small-order-key",
+      "expected_ctx": "usir:test:v1",
+      "public_key": "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "object": {
+        "ctx": "usir:test:v1",
+        "n": 1,
+        "text": "你好",
+        "sig": "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+      },
+      "note": "Identity point as public key with R = identity and S = 0. Accepted by lax verifiers, rejected by strict ones.",
+      "result": "bad_signature"
+    },
+    {
+      "id": "small-order-r",
+      "expected_ctx": "usir:test:v1",
+      "public_key": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",
+      "object": {
+        "ctx": "usir:test:v1",
+        "n": 1,
+        "text": "你好",
+        "sig": "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADIGzaWyM6AXgsXDjj0hobY2GrgsESBwDaK3cuc9RupBw"
+      },
+      "note": "R is the identity point and S = H(R || A || M) * a mod L for the normal key1, so the equation holds without the cofactor. Only the key holder can make it. Accepted by OpenSSL, rejected by libsodium and ed25519-dalek's verify_strict.",
+      "result": "bad_signature"
+    },
+    {
+      "id": "float-field",
+      "expected_ctx": "usir:test:v1",
+      "public_key": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",
+      "input": "{\"ctx\":\"usir:test:v1\",\"f\":1.5,\"sig\":\"8MOfkjt_kJU3XmK1mEJWwE0KsCtuxA4xXSoWn-uFg2kmmeA1JBx89Yyr62z1E0pdKdDuuD2pGAiCquSkYch1Bg\"}",
+      "result": "float_not_allowed"
+    }
+  ]
+}

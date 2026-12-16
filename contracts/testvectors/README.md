@@ -1,0 +1,29 @@
+# 测试向量
+
+跨语言的约定用同一批样例对齐：Rust、Python 和网页端的测试读这里的文件，不各写各的预期值。定义方是 WP4，直连协议的样例（`p2p/`）归 WP5，错误应答的样例（`errors/`）归 WP0。
+
+| 文件 | 内容 | 格式说明 |
+| --- | --- | --- |
+| `account-id/regular.json` | 常规账号 ID 的生成和解析 | [account-id.md](../formats/account-id.md) |
+| `account-id/key.json` | 密钥身份 ID 的推导和解析 | [account-id.md](../formats/account-id.md) |
+| `signing/canonical-json.json` | 规范 JSON，包括应当拒绝的输入 | [signing.md](../formats/signing.md) |
+| `signing/ed25519.json` | 签名和核对，包括应当拒绝的签名 | [signing.md](../formats/signing.md) |
+| `oidc-nonce/nonce.json` | 第三方登录的随机数 | [oidc-nonce.md](../formats/oidc-nonce.md) |
+| `errors/callback.json` | 模块经 Synapse 回调拒绝请求时客户端收到的应答，服务器和核心库各有一个测试钉住它 | [errors/README.md](../errors/README.md) |
+
+## 文件的写法
+
+每个文件是一个 JSON 对象：`format` 固定为 `usir-testvectors-v1`，`name`、`spec`（对应的格式说明）、`description`，再加若干组样例。每个样例有 `id`。会成功的样例给出中间结果和最终结果；应当失败的样例给出 `error` 或 `result` 里的原因码，实现方至少要做到“该拒绝的拒绝”，原因码对得上更好。
+
+## 生成和检查
+
+第一批样例由 [`tools/testvectors/generate.py`](../../tools/testvectors/generate.py) 按参考实现 `usir_ref.py` 生成，不手改。CI 检查文件与生成结果一致：
+
+```sh
+python3 tools/testvectors/generate.py          # 改了样例清单或参考实现之后重新生成
+python3 tools/testvectors/generate.py --check
+```
+
+已有样例的预期值变了，就是格式发生了不兼容的改动，按约定的变更流程处理。签名用的密钥是 RFC 8032 第 7.1 节公开的测试密钥，不能用于任何真实的用途。
+
+WP4、WP5、WP9 在第一阶段补其余的样例：密钥推导、身份声明和更换链、密钥文件、备份文件、链接、加密记录的封装、直连协议的帧和握手、安卓版本清单。

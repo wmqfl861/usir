@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Error codes of communities (usir_synapse.community). Format: README.md.
+# The via: callback codes come from Synapse callbacks with HTTP 403 and the USIR_
+# code as errcode. Rejected state events are rejected in check_event_allowed,
+# because user_may_send_state_event cannot return a USIR_ code (README.md).
+version: 1
+domain: community
+owner: wp2
+prefix: USIR_COMMUNITY_
+errors:
+  - code: USIR_COMMUNITY_NOT_FOUND
+    http: 404
+    doc: 社群不存在，或者这台服务器不知道它
+  - code: USIR_COMMUNITY_DISSOLVED
+    http: 410
+    doc: 社群已经解散
+  - code: USIR_COMMUNITY_LIMIT_EXCEEDED
+    http: 403
+    doc: 超过上限：每个账号建立的社群数、加入的社群数、每个社群的成员数或频道数
+    params: [limit, max]
+  - code: USIR_COMMUNITY_INVALID_STATE
+    http: 403
+    doc: 写入的 org.usir.* 事件格式不合法，或写入者的身份不够
+    params: [event_type]
+    via: callback
+  - code: USIR_COMMUNITY_INVALID_MUTE_TARGET
+    http: 403
+    doc: 禁言的对象是群主或管理员
+    via: callback
+  - code: USIR_COMMUNITY_UNSUPPORTED_CHANGE
+    http: 403
+    doc: 不允许的改动，例如把已加密的社群改回自由加入
+    via: callback
+  - code: USIR_COMMUNITY_REMOTE_UNREACHABLE
+    http: 502
+    doc: 社群所在的服务器连不上
+    retry: true

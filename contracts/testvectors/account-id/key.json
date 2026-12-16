@@ -1,0 +1,90 @@
+{
+  "format": "usir-testvectors-v1",
+  "generated_by": "tools/testvectors/generate.py",
+  "license": "AGPL-3.0-only",
+  "name": "account-id/key",
+  "spec": "contracts/formats/account-id.md",
+  "description": "Key-identity account IDs: @k + lowercase base32 of the first 20 bytes of SHA-256('usir:key-id:v1' || root public key) + : + server name. The same root key gives the same 32 characters on every server.",
+  "derive": [
+    {
+      "id": "rfc8032-test1@hs1.usir.test",
+      "root_public_key": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",
+      "preimage_hex": "757369723a6b65792d69643a7631d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+      "digest20_hex": "6cdf9b4bcb639d31b88473ed14b96c38ac7c4a9c",
+      "localpart": "kntpzws6lmootdoeeopwrjolmhcwhysu4",
+      "server_name": "hs1.usir.test",
+      "user_id": "@kntpzws6lmootdoeeopwrjolmhcwhysu4:hs1.usir.test"
+    },
+    {
+      "id": "rfc8032-test1@hs2.usir.test",
+      "root_public_key": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",
+      "preimage_hex": "757369723a6b65792d69643a7631d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+      "digest20_hex": "6cdf9b4bcb639d31b88473ed14b96c38ac7c4a9c",
+      "localpart": "kntpzws6lmootdoeeopwrjolmhcwhysu4",
+      "server_name": "hs2.usir.test",
+      "user_id": "@kntpzws6lmootdoeeopwrjolmhcwhysu4:hs2.usir.test"
+    },
+    {
+      "id": "rfc8032-test2@hs1.usir.test",
+      "root_public_key": "PUAXw-hDiVqStwqnTRt-vJyYLM8uxJaMwM1V8Sr0Zgw",
+      "preimage_hex": "757369723a6b65792d69643a76313d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c",
+      "digest20_hex": "7e5a5071085a4279c2405587f9d110c8e0cee4e0",
+      "localpart": "kpznfa4iiljbhtqsakwd7tuiqzdqm5zha",
+      "server_name": "hs1.usir.test",
+      "user_id": "@kpznfa4iiljbhtqsakwd7tuiqzdqm5zha:hs1.usir.test"
+    },
+    {
+      "id": "rfc8032-test2@hs2.usir.test",
+      "root_public_key": "PUAXw-hDiVqStwqnTRt-vJyYLM8uxJaMwM1V8Sr0Zgw",
+      "preimage_hex": "757369723a6b65792d69643a76313d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c",
+      "digest20_hex": "7e5a5071085a4279c2405587f9d110c8e0cee4e0",
+      "localpart": "kpznfa4iiljbhtqsakwd7tuiqzdqm5zha",
+      "server_name": "hs2.usir.test",
+      "user_id": "@kpznfa4iiljbhtqsakwd7tuiqzdqm5zha:hs2.usir.test"
+    },
+    {
+      "id": "zero-bytes@hs1.usir.test",
+      "root_public_key": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "preimage_hex": "757369723a6b65792d69643a76310000000000000000000000000000000000000000000000000000000000000000",
+      "digest20_hex": "38afef4d593231ea2ae5e8124df612abc1969ec2",
+      "localpart": "khcx66tkzgiy6ukxf5aje35qsvpaznhwc",
+      "server_name": "hs1.usir.test",
+      "user_id": "@khcx66tkzgiy6ukxf5aje35qsvpaznhwc:hs1.usir.test"
+    },
+    {
+      "id": "zero-bytes@hs2.usir.test",
+      "root_public_key": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "preimage_hex": "757369723a6b65792d69643a76310000000000000000000000000000000000000000000000000000000000000000",
+      "digest20_hex": "38afef4d593231ea2ae5e8124df612abc1969ec2",
+      "localpart": "khcx66tkzgiy6ukxf5aje35qsvpaznhwc",
+      "server_name": "hs2.usir.test",
+      "user_id": "@khcx66tkzgiy6ukxf5aje35qsvpaznhwc:hs2.usir.test"
+    }
+  ],
+  "parse": [
+    {
+      "id": "valid",
+      "input": "@kntpzws6lmootdoeeopwrjolmhcwhysu4:hs1.usir.test",
+      "result": {
+        "kind": "key",
+        "id_part": "ntpzws6lmootdoeeopwrjolmhcwhysu4",
+        "server_name": "hs1.usir.test"
+      }
+    },
+    {
+      "id": "short",
+      "input": "@kaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:hs1.usir.test",
+      "error": "not_a_usir_account_id"
+    },
+    {
+      "id": "regular-length",
+      "input": "@kaaaaaaaaaaaaaaaa:hs1.usir.test",
+      "error": "not_a_usir_account_id"
+    },
+    {
+      "id": "uppercase",
+      "input": "@Kaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:hs1.usir.test",
+      "error": "not_a_usir_account_id"
+    }
+  ]
+}

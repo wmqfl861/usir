@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "org.usir.p2p.bye",
+  "description": "Ends a signalling session. Signalling messages are only exchanged between the two accounts registered for the DM; messages from any other account are dropped.",
+  "x-usir": {
+    "owner": "wp5",
+    "kind": "to-device",
+    "encrypted": true,
+    "status": "draft"
+  },
+  "type": "object",
+  "required": [
+    "v",
+    "room_id",
+    "session_id",
+    "reason",
+    "sent_ts",
+    "expires_ts"
+  ],
+  "properties": {
+    "v": {
+      "$ref": "../defs.schema.json#/$defs/v"
+    },
+    "room_id": {
+      "$ref": "../defs.schema.json#/$defs/room_id"
+    },
+    "session_id": {
+      "$ref": "../defs.schema.json#/$defs/uuid_v7"
+    },
+    "reason": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]{0,31}$",
+      "description": "Reason code, defined by WP5."
+    },
+    "sent_ts": {
+      "$ref": "../defs.schema.json#/$defs/ts_ms"
+    },
+    "expires_ts": {
+      "$ref": "../defs.schema.json#/$defs/ts_ms",
+      "description": "Receivers drop the message after this time."
+    }
+  },
+  "examples": [
+    {
+      "v": 1,
+      "room_id": "!pR7tY1uI3oP5aS7dF9gH1jK3lZ5xC7vB9nM1qW3eR5t",
+      "session_id": "019b2a4e-7c1d-7a3b-9f2e-5d4c3b2a1f0e",
+      "reason": "timeout",
+      "sent_ts": 1797465603000,
+      "expires_ts": 1797465613000
+    }
+  ]
+}

@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "org.usir.community",
+  "description": "Community settings, written by the owner into the space. The reconciler applies them to every channel.",
+  "x-usir": {
+    "owner": "wp2",
+    "kind": "state",
+    "room": "space",
+    "state_key": "",
+    "writer": "owner",
+    "encrypted": false,
+    "status": "draft"
+  },
+  "type": "object",
+  "required": [
+    "v",
+    "owner",
+    "join_mode",
+    "retention_days",
+    "history_visible",
+    "file_uploaders"
+  ],
+  "properties": {
+    "v": {
+      "$ref": "../defs.schema.json#/$defs/v"
+    },
+    "owner": {
+      "$ref": "../defs.schema.json#/$defs/user_id",
+      "description": "The owner. Transferring ownership is writing another member here; the reconciler swaps the two power levels."
+    },
+    "join_mode": {
+      "$ref": "../defs.schema.json#/$defs/join_mode"
+    },
+    "retention_days": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Retention of chat channel messages in days. The upper bound is the server's limit, published in GET /_usir/client/v1/server_info."
+    },
+    "history_visible": {
+      "type": "boolean",
+      "description": "Whether new members may see chat channel messages sent before they joined. Announcements and group files stay visible."
+    },
+    "file_uploaders": {
+      "enum": [
+        "admins",
+        "members"
+      ],
+      "description": "Who may upload group files: the owner and admins, or every member."
+    }
+  },
+  "examples": [
+    {
+      "v": 1,
+      "owner": "@u7x3kq2mzab4c5d6e:hs1.usir.test",
+      "join_mode": "approval",
+      "retention_days": 90,
+      "history_visible": true,
+      "file_uploaders": "admins"
+    }
+  ]
+}

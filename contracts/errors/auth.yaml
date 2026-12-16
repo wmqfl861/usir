@@ -1,0 +1,74 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Error codes of registration and login (usir_synapse.auth). Format: README.md.
+version: 1
+domain: auth
+owner: wp1
+prefix: USIR_AUTH_
+errors:
+  - code: USIR_AUTH_METHOD_DISABLED
+    http: 403
+    doc: 运营者关闭了这种注册或登录方式
+    params: [method]
+  - code: USIR_AUTH_INVITE_CODE_REQUIRED
+    http: 403
+    doc: 这台服务器要求邀请码，请求里没有
+  - code: USIR_AUTH_INVITE_CODE_INVALID
+    http: 403
+    doc: 邀请码不存在、已撤销、已过期或次数用完
+  - code: USIR_AUTH_CHALLENGE_REQUIRED
+    http: 400
+    doc: 没有附上人机验证的答案
+  - code: USIR_AUTH_CHALLENGE_INVALID
+    http: 400
+    doc: 人机验证的答案不对，或者题目已过期、已用过
+  - code: USIR_AUTH_CODE_INVALID
+    http: 400
+    doc: 邮箱或短信验证码不对
+    params: [attempts_left]
+  - code: USIR_AUTH_CODE_EXPIRED
+    http: 400
+    doc: 验证码已过期，或者错误次数用完后已作废，要重新获取
+  - code: USIR_AUTH_DELIVERY_LIMIT_EXCEEDED
+    http: 429
+    doc: 同一个号码、邮箱、地址或国家的发送次数超过限额，或者全天的总预算用完
+    params: [retry_in_ms]
+    retry: true
+  - code: USIR_AUTH_DELIVERY_FAILED
+    http: 502
+    doc: 邮件或短信服务商发送失败
+    retry: true
+  - code: USIR_AUTH_OIDC_TOKEN_INVALID
+    http: 401
+    doc: 第三方登录的身份令牌签名、签发方、受众或有效期不对
+  - code: USIR_AUTH_OIDC_NONCE_MISMATCH
+    http: 401
+    doc: 身份令牌里的随机数与本服务器下发的随机数和服务器名算出的值不符，或随机数已用过
+  - code: USIR_AUTH_KEY_SIGNATURE_INVALID
+    http: 401
+    doc: 密钥登录的签名不对，或者服务器名、挑战、时间不符
+  - code: USIR_AUTH_KEY_SUPERSEDED
+    http: 401
+    doc: 这把密钥已经被更换，不能再用来登录
+  - code: USIR_AUTH_KEY_ROTATION_INVALID
+    http: 400
+    doc: 更换密钥的声明格式或签名不对，或者没有接在当前密钥后面
+  - code: USIR_AUTH_KEY_ROTATION_CONFLICT
+    http: 409
+    doc: 已经接受了另一份从同一把密钥出发的更换声明，服务器只接受最先到达的那一份
+  - code: USIR_AUTH_LOGIN_GUARD_REQUIRED
+    http: 401
+    doc: 账号开启了登录保护口令，请求里没有
+  - code: USIR_AUTH_LOGIN_GUARD_INVALID
+    http: 401
+    doc: 登录保护口令不对
+    params: [retry_in_ms]
+  - code: USIR_AUTH_REAUTH_INVALID
+    http: 401
+    doc: 二次验证的凭证不对、已用过、已过期，或者用途不符
+  - code: USIR_AUTH_TAKEOVER_NOT_FOUND
+    http: 404
+    doc: 没有进行中的接管，或者已经超时
+  - code: USIR_AUTH_OWNS_COMMUNITIES
+    http: 409
+    doc: 账号名下还有社群，注销前要先转让或解散
+    params: [count]
