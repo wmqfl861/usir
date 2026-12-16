@@ -1,6 +1,6 @@
 # WP0 公共基础
 
-- 阶段：骨架和 0A 已完成，本线程转为集成值守；0B 第一步（核心库底座）已完成，第二步开始
+- 阶段：骨架和 0A 已完成，本线程转为集成值守；0B（客户端底座）两步都已完成，交给 WP3、WP7 和 WP9
 - 更新时间：2026-12-17
 
 WP0 分三段：骨架（本线程）、0A 接口约定和服务器底座（本线程接着做，之后担任集成值守）、0B 客户端底座（另一条线程，分两步）。0A 和 0B 都属于 WP0，PR 标题的范围都写 `wp0`。
@@ -56,6 +56,14 @@ WP0 分三段：骨架（本线程）、0A 接口约定和服务器底座（本�
 - core 流水线：lint、test、deps（cargo-deny 和 `tools/ci/core_deps.py`）、Android 两种架构的交叉编译、连开发服务器的 devserver；mobile-build 的 ios-core 和主干上失败时建 issue 的 report。
 - 架构决定记录 0006（提议）：三端编译的做法。
 
+0B 第二步（App 底座）已合并的部分：
+
+- 三端打包（PR-C）：`app/` 是只有 Android 和 iOS 的 Flutter 工程（Flutter 3.50.3），`app/rust_builder/` 用 cargokit 在打包时从源码编译核心库；`usir-ffi` 接入 flutter_rust_bridge 2.13.0，`tools/gen_ffi.sh` 生成两侧的绑定。mobile-build 的 ios-core 换成 android 和 ios 两个任务，编出安装包，在模拟器上跑核心库的自检。
+- C1 的入口对象和 Mock 机制（PR-D）：`UsirApp`、它给出的九个子接口对象，以及从私聊和社群打开的 `Conversation`、`Community`，一个对象一个文件，另有长操作的任务对象；Mock 核心也是一个对象一个文件，实现生成的抽象类。
+- 空壳 App（PR-D）：消息、社群、我的三个底部页面，每个功能目录自带中英文文案，“我的”页显示 `session_state`。场景测试对着 Mock 核心和本机版的核心库各跑一遍，截图比对用测试自带的字体。
+- app 流水线（PR-D）：格式、静态检查、绑定和文案类与提交的一致、两种语言的文案一致、生成的 Dart 没有 Mock 拦不住的调用、测试字体包含全部文案的字、对着两种核心的测试和截图比对、Dart、CocoaPods 和 Gradle 依赖的许可证名单。
+- 架构决定记录 0006 改为已采纳（PR-D），补上了 App 的打包。
+
 ## 下一步
 
 集成值守（本线程）：
@@ -67,7 +75,7 @@ WP0 分三段：骨架（本线程）、0A 接口约定和服务器底座（本�
 - 需求文档改了以后同步需求追踪表（`docs/trace/README.md` 的最后一节）；G1 和 G3 时用 `tools/ci/trace_table.py report --gate` 核对。
 - 第二阶段和 WP10 一起定（[ADR 0004](../adr/0004-server-blocking.md) 的“影响”）：入口代理按联邦请求 `X-Matrix` 头的 origin 拒绝被屏蔽的服务器，WP10 建议 Caddy 用 `forward_auth` 问模块一个只在内网监听的接口；开发环境再加一台不带 U社 模块的 Synapse，测互通的默认设置。
 
-0B（另一条线程）第二步：C1 的入口对象、Dart 绑定和 Mock 机制，Flutter 空壳 App，三端编译和两个平台模拟器上的自检，App 和安装包的流水线。完成后交给 WP3、WP7 和 WP9。
+0B 已完成，`usir-ffi` 和工具链等已移交 WP3 和 WP7，见“给 WP3 到 WP9 的交接说明（0B 第二步）”。`app/lib/features/messages/` 和 `communities/` 归 WP8，开启之前和 WP8 的其他文件一样由集成值守代管。
 
 ## 给 0B 的交接说明
 
@@ -123,6 +131,19 @@ WP3 到 WP6 已在 2026-12-16 开启，原来列在这里指向它们的 issue �
 - 扩充一致性测试：在 `usir-testkit/src/matrix/conformance.rs` 或 `archive/conformance.rs` 加一个 `async fn`，再把名字加进对应的宏。只有真实服务器才能检查的内容放进 `MatrixHarness` 的可选钩子，假实现的一侧不做。`FakeMatrix` 的测试控制接口：服务器擅自把账号加进房间、扣下某个成员的房间密钥、换掉一个账号的交叉签名身份、改动账号数据；它不模拟联邦，也还没有媒体。
 - 验证原型放在 `core/spikes/wp<编号>/<名字>/`，自带工作区和锁文件，用路径依赖引用工作区里的 crate，写法见 `core/spikes/README.md`。
 
+## 给 WP3 到 WP9 的交接说明（0B 第二步）
+
+- 归属：`core/usir-ffi/`、`core/rust-toolchain.toml`、`app/flutter_rust_bridge.yaml` 和 Mock 核心的共用部分移交 WP3，`app/.flutter-version` 移交 WP7。C1 的接口对象（`core/usir-ffi/src/api/` 下一个对象一个文件）和它的 Mock（`app/lib/core_api/mock/mock_<对象>.dart`）归定义方：`auth`、`settings`、`diagnostics`、`conversation` 归 WP3，`chats` 归 WP5，`communities`、`community`、`directory` 归 WP6，`security`、`backup` 归 WP4，`push` 归 WP9。`app/rust_builder/`、`app/android/`、`app/ios/`、`app/licenses/` 和 `app/lib/platform/` 归 WP9，`app/lib/features/messages/` 和 `communities/` 归 WP8（开启之前由集成值守代管），`app/` 的其余部分归 WP7。生成的绑定（`core/usir-ffi/src/frb_generated.rs`、`app/lib/core_api/generated/`）是共用的，改 C1 的工作包一并重新生成。
+- C1 的写法：规则写在 `core/usir-ffi/src/api/mod.rs` 的开头，三条限制都是为了让 Mock 核心能代替真实的核心库。除了 `UsirApp::open` 和 `run_selfcheck`，不写自由函数和静态方法，CI 的 `tools/ci/app_checks.py ffi-calls` 检查生成的 Dart 有没有在别处直接调用核心库；接口对象都是 opaque 的，只从 `UsirApp` 或别的接口对象的方法拿到；数据类型是没有方法的结构体和枚举。`crate::api` 里也不要有 `#[derive(Default)]` 这类会变成 Dart 静态方法的东西，内部的部分放在 `api/` 外面，例如 `src/task.rs`。改完运行 `tools/gen_ffi.sh`，CI 用 `--check` 核对。
+- 流是 `StreamSink<T>` 参数，先给当前值，再给每一次变化。列表按 C1 的 `Vec<Diff<T>>`，绑定里没有泛型，所以每个列表有自己的变化枚举，都是 `Reset`、`Insert`、`Update`、`Remove` 四种。长操作立即返回任务对象，带进度流、`cancel` 和 `wait`：没有结果值的用 `TaskHandle::start` 得到句柄和 `TaskReporter`，有结果值的在定义方的文件里另建一个有同样三个方法的对象。
+- Mock：给 Rust 的接口对象加了方法，对应的 Mock 不补就编译不过，在同一个 PR 里用内存里的假数据补上。共用的工具在 `app/lib/core_api/mock/mock_support.dart`（`MockValue` 像真实核心库一样先推当前值、再推变化；`MockErrors` 是带核心库错误码的常见错误）和 `mock_task.dart`（`MockTaskHandle`，由测试推进度、结束任务）。对着 Mock 的测试先调用 `installThrowingCore()`，绕过 Mock 的调用会报出函数名。
+- 文案：每个功能目录有自己的 ARB 文件，`l10n/<功能>_zh.arb` 是模板，另有 `_en`，改完运行 `tools/gen_l10n.sh`。新功能的文案类要加进 `lib/shell/usir_shell.dart` 的 `localizationsDelegates`。CI 检查两种语言的键一致，测试字体包含全部文案里的字，缺字时按 `app/test/fonts/README.md` 加。
+- 截图比对：`app/test/mock_core/goldens_test.dart`，只在 Linux 上生成和比对。改了布局用 `--update-goldens` 重新生成，逐张看过再提交；CI 上比对失败时，不同的截图和差异图在产物 `golden-failures` 里。
+- 宿主服务：`HostServices` 是打开时的一份数据，有数据和缓存目录、是否在前台和网络的种类；之后的变化由界面调用 `UsirApp` 的 `set_foreground` 和 `set_network` 推给核心库。外壳已经接上前后台的切换；网络在 WP9 的平台层接上之前一直是 `unknown`。核心库现在只把它们记下来，WP3 把它们转成 C2 的 `AppLifecycle` 和 `Connectivity`。
+- 测试要对着两种核心：`app/test/scenarios/` 里的场景对着 Mock 核心和本机版的核心库各跑一遍，后者打 `host-core` 标签、用 `loadHostCore()`；`integration_test/smoke_test.dart` 在两个平台的模拟器上再跑一遍接 Mock 核心的。做法见 `CONTRIBUTING.md` 的“App 的界面测试”。
+- 三端编译和打包：见架构决定记录 0006，包括 cargokit 的改动清单（代码里标了 `U社:`，升级时照着重做）、NDK 27.3.13750724、Android 只出 `android-arm64` 和 `android-x64`（构建命令都要带 `--target-platform`），以及升级 Flutter 和 flutter_rust_bridge 时要一起改的文件。mobile-build 在主干上合并后运行，失败时建 issue；PR 改了打包相关的文件时，合并前在自己的分支上手动触发一次。
+- 待办：Android 连 HTTPS 服务器之前，要在原生层初始化证书校验，并把它的 Android 组件加进 Gradle（#74，WP9 和 WP3）。RUSTSEC-2026-0502 的跟进（#6）在“没有解决的问题”里。
+
 ## 已经达到的验收标准
 
 G0 的六条要等 0A 和 0B 都完成。骨架这一段的交付物都有测试或检查为证：
@@ -145,11 +166,17 @@ G0 的六条要等 0A 和 0B 都完成。骨架这一段的交付物都有测试
 - G0 第 2 条的 core 部分：core 流水线的六个任务都由 `ci.yml` 触发并汇总进 `summary`。Android 两种架构的冷编译在 CI 上约 2 到 3 分钟（运行器 4 核、15 GiB 内存，NDK 27.3.13750724）。
 - G0 第 6 条的交叉编译：Android 两种架构每个 PR 都编；iOS 由 mobile-build 的 ios-core 在本分支上手动触发，真机和模拟器两个目标都编过（macOS 15.8 运行器、Xcode 16.4，冷编译分别 3 分 19 秒和 2 分 42 秒）。第一次触发时 GitHub 的 macOS 运行器容量不足，任务没排上，重新触发后通过。两边的 `usir-ffi` 还没有导出函数，链接器会丢掉用不到的代码，所以完整的链接要到第二步接上 C1 的导出函数和自检时才算验证过。
 
+0B 第二步：
+
+- G0 第 3 条的 C1 部分：`UsirApp` 和十一个接口对象编进 `usir-ffi`，`tools/gen_ffi.sh --check` 核对提交的 Dart 绑定和生成的一致，`tools/ci/app_checks.py ffi-calls` 确认生成的 Dart 只在 `UsirApp.open` 和自检里直接调用核心库（CI 的 app / analyze）；Mock 核心实现了全部生成的抽象类，否则编译不过。
+- G0 第 5 条：场景“启动并切换三个底部页面”（`app/test/scenarios/three_tabs.dart`）对着 Mock 核心和本机编出的核心库各跑一遍（CI 的 app / test），断言“我的”页显示出 `session_state` 的第一份快照“未登录”和核心库报告的版本：Mock 核心报告 `mock`，真实的核心库报告 crate 的版本，测试确认两者不同。
+
 ## 没有解决的问题
 
 - Docker Hub 对匿名拉取限流，开发容器和别人共用出口地址，拉新镜像时可能要等。`env.sh up` 会重试，镜像拉过一次就不用再拉。
 - SDK 锁定的 SQLCipher 4.19.0（SQLite 3.53.4）有一条安全公告 RUSTSEC-2026-0502：打开别人伪造的数据库和 `-wal` 文件时可能读到未初始化的内存。修复要 `libsqlite3-sys` 0.40，matrix-sdk 0.20.0 还没跟上，`core/deny.toml` 里暂时列为例外，复查日期 2027-01-31，跟进见 issue #6。在那之前只打开 App 自己在私有目录里建的数据库，备份的导入不直接打开备份里的数据库文件。
 - macOS 运行器偶尔因为 GitHub 的容量不足排不上（“not acquired by Runner”），mobile-build 的任务这时要重新触发。
+- Android 上的核心库还连不了 HTTPS 的服务器：reqwest 用的 `rustls-platform-verifier` 要在原生层初始化，见 #74，由 WP9 和 WP3 在第一次连真实服务器之前解决。自检不联网，不受影响。
 
 ## 正在等什么
 

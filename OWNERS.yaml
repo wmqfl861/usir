@@ -221,10 +221,10 @@ paths:
   - pattern: core/deny.toml
     owner: shared
     note: 各工作包只加自己的许可证例外并写明理由；其余改动先问 WP3
-  # Kept by wp0 while 0B step 2 still changes them.
+  # The bindings crate: written by 0B (wp0), handed over to WP3.
   - pattern: core/usir-ffi/
-    owner: wp0
-    note: 0B 完成后移交 WP3
+    owner: wp3
+    note: C1 的入口对象、错误、长操作和自检；接口对象的文件归各自的定义方，见下面
   - pattern: core/usir-ffi/src/frb_generated.rs
     owner: shared
     note: 由 tools/gen_ffi.sh 生成，不手改；改 C1 接口的工作包一并重新生成
@@ -257,8 +257,8 @@ paths:
   - pattern: core/usir-ffi/src/api/push.rs
     owner: wp9
   - pattern: core/rust-toolchain.toml
-    owner: wp0
-    note: 0B 完成后移交 WP3
+    owner: wp3
+    note: 升级 Rust 时，core 流水线的 Android 编译和 mobile-build 的两个平台都要编过
   # C2 interfaces in usir-types, one file each, belong to the definer; the
   # rest of usir-types is WP3's.
   - pattern: core/usir-types/src/transport.rs
@@ -302,8 +302,8 @@ paths:
   # The mock core: one file per interface object, owned like the Rust file
   # of that object (core/usir-ffi/src/api/). The rest stays with usir-ffi.
   - pattern: app/lib/core_api/mock/
-    owner: wp0
-    note: 0B 完成后移交 WP3
+    owner: wp3
+    note: Mock 的入口对象、任务和共用的工具；各接口对象的 Mock 归定义方
   - pattern: app/lib/core_api/mock/mock_auth.dart
     owner: wp3
   - pattern: app/lib/core_api/mock/mock_settings.dart
@@ -342,11 +342,11 @@ paths:
     owner: shared
     note: 由 tools/gen_ffi.sh 生成，不手改；改 C1 接口的工作包一并重新生成
   - pattern: app/flutter_rust_bridge.yaml
-    owner: wp0
-    note: 0B 完成后移交 WP3
+    owner: wp3
+    note: 绑定的生成配置，和 core/usir-ffi 一起改
   - pattern: app/.flutter-version
-    owner: wp0
-    note: 0B 完成后移交 WP7；升级 Flutter 时一并更新 tools/ci/install-flutter.sh 里的校验值
+    owner: wp7
+    note: 升级 Flutter 时一并更新 tools/ci/install-flutter.sh 里的校验值（集成值守的文件），步骤见 docs/adr/0006
   - pattern: app/lib/generated/usir_constants.g.dart
     owner: wp0
     note: 由 tools/gen_constants.py 生成
