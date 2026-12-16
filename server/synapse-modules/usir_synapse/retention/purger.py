@@ -36,6 +36,8 @@ logger = logging.getLogger(__name__)
 
 PAGE = 500
 DISSOLVED = "org.usir.community.dissolved"
+#: A room whose purge or deletion takes this long counts as heavy in the round's log.
+HEAVY_MS = 1000
 #: Waits between status checks of a purge or a deletion, growing to the last one.
 POLL_S = (0.1, 0.2, 0.5, 1.0, 2.0)
 DONE = frozenset({"complete", "failed"})
@@ -77,6 +79,10 @@ class RoundStats:
     failed: int = 0
     took_ms: int = 0
     slowest_ms: int = 0
+    #: Rooms that took at least HEAVY_MS (a first purge of a big room), and how long
+    #: they took together.
+    heavy: int = 0
+    heavy_ms: int = 0
 
 
 def server_of(user_id: str) -> str:
@@ -123,7 +129,11 @@ class Purger:
                 except Exception:
                     stats.failed += 1
                     logger.exception("retention failed for a room")
-                stats.slowest_ms = max(stats.slowest_ms, self._clock_ms() - began)
+                took = self._clock_ms() - began
+                stats.slowest_ms = max(stats.slowest_ms, took)
+                if took >= HEAVY_MS:
+                    stats.heavy += 1
+                    stats.heavy_ms += took
             start = page.next_start
         stats.took_ms = self._clock_ms() - started
         return stats

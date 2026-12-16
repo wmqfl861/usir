@@ -167,7 +167,11 @@ class Expiry:
 
     async def _gone_communities(self, stats: ExpiryStats) -> None:
         for space_id in await self._store.spaces():
-            if (await self._kinds.classify(space_id, remote=True)).kind is RoomKind.SPACE:
+            # A space this server no longer has (dissolved here, or the copy of another
+            # server's deleted) has no state; what is known about other servers' rooms
+            # is kept a while, so the state is asked first.
+            here = (CREATE, "") in await self._api.get_room_state(space_id, [(CREATE, "")])
+            if here and (await self._kinds.classify(space_id, remote=True)).kind is RoomKind.SPACE:
                 continue
             await self.release_community(space_id, stats)
 

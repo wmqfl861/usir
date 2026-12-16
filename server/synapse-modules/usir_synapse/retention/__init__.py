@@ -147,12 +147,15 @@ class Retention:
         stats = await self.purger.round()
         self.last_round = stats
         logger.info(
-            "purge round over %d rooms took %d ms, the slowest %d ms: %d purged, %d with"
-            " nothing to purge, %d kept, %d copies deleted, %d failed; %d expired events"
-            " from other servers refused since the last round",
+            "purge round over %d rooms took %d ms, the slowest %d ms, %d rooms of a second"
+            " or more %d ms together: %d purged, %d with nothing to purge, %d kept, %d"
+            " copies deleted, %d failed; %d expired events from other servers refused"
+            " since the last round",
             stats.rooms,
             stats.took_ms,
             stats.slowest_ms,
+            stats.heavy,
+            stats.heavy_ms,
             stats.purged,
             stats.empty,
             stats.kept,

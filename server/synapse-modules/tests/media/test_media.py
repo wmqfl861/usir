@@ -479,6 +479,5 @@ def test_files_in_another_servers_community_count_and_go_with_its_copy(tmp_path:
     assert run(hs2).released == 0
     for room_id in room_ids:  # the copies are deleted (dissolved, or nobody left here)
         hs2.api.rooms.pop(room_id)
-    hs2.api.clock.advance(600_000)  # what is known about other servers' rooms is kept a while
     assert run(hs2).released == 1
     assert (HS2, "c1") not in hs2.api.media

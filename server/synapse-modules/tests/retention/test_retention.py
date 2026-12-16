@@ -118,6 +118,7 @@ def test_nothing_to_purge_and_failed_purges_are_counted() -> None:
     stats = resolve(retention(server).round())
     assert stats.failed == 1 and stats.kept == 3
     assert server.api.clock.now_ms - started >= 10_000
+    assert stats.heavy == 1 and stats.heavy_ms >= 10_000  # numbers for the round's log
 
 
 def test_the_round_runs_a_while_after_the_start_and_then_every_interval() -> None:
