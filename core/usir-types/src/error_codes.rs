@@ -67,7 +67,7 @@ pub const USIR_COMMUNITY_DISSOLVED: &str = "USIR_COMMUNITY_DISSOLVED";
 pub const USIR_COMMUNITY_INVALID_MUTE_TARGET: &str = "USIR_COMMUNITY_INVALID_MUTE_TARGET";
 /// community (owner wp2), HTTP 403, returned by a Synapse callback
 pub const USIR_COMMUNITY_INVALID_STATE: &str = "USIR_COMMUNITY_INVALID_STATE";
-/// community (owner wp2), HTTP 403
+/// community (owner wp2), HTTP 403, returned by a Synapse callback
 pub const USIR_COMMUNITY_LIMIT_EXCEEDED: &str = "USIR_COMMUNITY_LIMIT_EXCEEDED";
 /// community (owner wp2), HTTP 404
 pub const USIR_COMMUNITY_NOT_FOUND: &str = "USIR_COMMUNITY_NOT_FOUND";
@@ -317,7 +317,7 @@ pub const ALL: &[ErrorCodeInfo] = &[
         http: 403,
         params: &["limit", "max"],
         retry: false,
-        via_callback: false,
+        via_callback: true,
     },
     ErrorCodeInfo {
         code: USIR_COMMUNITY_NOT_FOUND,

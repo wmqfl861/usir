@@ -286,3 +286,34 @@ components:
       properties:
         used_bytes: {type: integer, minimum: 0}
         limit_bytes: {type: integer, minimum: 0}
+# The parts of GET /_usir/client/v1/server_info (ServerInfo, client-auth.yaml) that WP2
+# fills. An extension rather than components: no operation of this file returns them.
+x-usir-server-info:
+  limits:
+    type: object
+    description: >
+      The keys WP2 puts into ServerInfo.limits. They are named like the `limit` values of
+      USIR_COMMUNITY_LIMIT_EXCEEDED and hold the server's current maximum, which the
+      operator can change without a restart.
+    required: [owned_communities, channels]
+    properties:
+      owned_communities:
+        type: integer
+        minimum: 0
+        description: Communities one account may own on this server; dissolved ones do not count.
+      channels:
+        type: integer
+        minimum: 3
+        description: Channels of one community, the announcements and group files channels included.
+  retention:
+    type: object
+    description: >
+      The keys WP2 puts into ServerInfo.retention: how long chat-channel messages of a
+      community on this server are kept, in days. The owner chooses within
+      [community_days_min, community_days_max]; a new community starts with
+      community_days_default. Announcements and group files are kept until deleted.
+    required: [community_days_default, community_days_min, community_days_max]
+    properties:
+      community_days_default: {type: integer, minimum: 1}
+      community_days_min: {type: integer, minimum: 1}
+      community_days_max: {type: integer, minimum: 1}

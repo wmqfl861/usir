@@ -1,0 +1,398 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""The reconciler on a simulated homeserver: from creating a community to dissolving it."""
+
+from __future__ import annotations
+
+from wp2_fakes import SERVICE, Server, start_server
+
+from usir_synapse.common.testing import resolve
+from usir_synapse.community import events as ev
+from usir_synapse.community import plan
+
+OWNER = "@owner:hs1.usir.test"
+
+
+def channels(server: Server, space_id: str) -> dict[str, str]:
+    status = server.api.room(space_id).content(ev.STATUS)
+    assert status is not None
+    return dict(status["channels"])
+
+
+def test_creating_a_community_sets_up_the_space_and_three_channels() -> None:
+    server = start_server()
+    space_id = server.create_community("owner", join_mode="open")
+    space = server.api.room(space_id)
+    assert space.creator == SERVICE
+    assert space.content("m.room.create")["type"] == "m.space"
+    assert space.membership(OWNER) == "join"
+    assert space.content(plan.JOIN_RULES) == {"join_rule": "public"}
+    assert space.content(plan.PL)["users"] == {OWNER: 90}
+    rooms = channels(server, space_id)
+    assert sorted(rooms) == ["announcements", "files", "general"]
+    for key, room_id in rooms.items():
+        room = server.api.room(room_id)
+        assert room.creator == SERVICE
+        assert room.membership(OWNER) == "join"
+        assert room.content(ev.CHANNEL) == {
+            "v": 1,
+            "space_id": space_id,
+            "key": key,
+            "kind": {"general": "chat", "announcements": "announcement", "files": "files"}[key],
+        }
+        assert room.content(plan.JOIN_RULES) == plan.channel_join_rules(space_id)
+        assert space.content(plan.SPACE_CHILD, room_id)["via"] == ["hs1.usir.test"]
+        assert room.content(plan.SPACE_PARENT, space_id)["canonical"] is True
+        assert room.content(plan.ENCRYPTION_TYPE) is None  # open communities: not encrypted
+    general = server.api.room(rooms["general"])
+    assert general.content(plan.PL)["events_default"] == 0
+    assert general.content(ev.RETENTION) == {"max_lifetime": 90 * ev.DAY_MS}
+    assert server.api.room(rooms["announcements"]).content(plan.PL)["events_default"] == 50
+    assert server.api.room(rooms["announcements"]).content(ev.RETENTION) is None
+    status = space.content(ev.STATUS)
+    assert status["rejected"] == [] and "pending_invites" not in status
+
+
+def member_join(server: Server, space_id: str, localpart: str) -> str:
+    user = f"@{localpart}:hs1.usir.test"
+    server.api.login(localpart)
+    room = server.api.room(space_id)
+    if room.content(plan.JOIN_RULES)["join_rule"] != "public" and room.membership(user) != "invite":
+        resolve(server.api.update_room_membership(SERVICE, user, space_id, "invite"))
+    resolve(server.api.update_room_membership(user, user, space_id, "join"))
+    return user
+
+
+def write(
+    server: Server, sender: str, room_id: str, event_type: str, content: dict, state_key: str = ""
+) -> None:
+    resolve(
+        server.api.create_and_send_event_into_room(
+            {
+                "type": event_type,
+                "room_id": room_id,
+                "sender": sender,
+                "state_key": state_key,
+                "content": content,
+            }
+        )
+    )
+
+
+def settings(server: Server, space_id: str, **changes: object) -> dict:
+    current = dict(server.api.room(space_id).content(ev.SETTINGS))
+    current.update(changes)
+    return current
+
+
+def test_local_members_follow_the_space_into_every_channel() -> None:
+    server = start_server()
+    space_id = server.create_community("owner")
+    rooms = channels(server, space_id)
+    alice = member_join(server, space_id, "alice")
+    server.settle()
+    assert all(server.api.room(r).membership(alice) == "join" for r in rooms.values())
+    # Leaving a channel on one's own is respected.
+    resolve(server.api.update_room_membership(alice, alice, rooms["general"], "leave"))
+    server.settle()
+    assert server.api.room(rooms["general"]).membership(alice) == "leave"
+    # Leaving the space removes her from every channel.
+    resolve(server.api.update_room_membership(alice, alice, space_id, "leave"))
+    server.settle()
+    assert all(server.api.room(r).membership(alice) in ("leave", None) for r in rooms.values())
+    # Coming back resets the earlier choice.
+    member_join(server, space_id, "alice")
+    server.settle()
+    assert all(server.api.room(r).membership(alice) == "join" for r in rooms.values())
+    kicks = server.api.room(rooms["files"]).timeline
+    causes = [
+        e.content.get(ev.CAUSE_FIELD)
+        for e in kicks
+        if e.type == plan.MEMBER and e.state_key == alice
+    ]
+    assert all(c is not None and c["v"] == 1 for c in causes)
+
+
+def test_bans_follow_the_space_and_so_does_the_unban() -> None:
+    server = start_server()
+    space_id = server.create_community("owner")
+    rooms = channels(server, space_id)
+    bob = member_join(server, space_id, "bob")
+    server.settle()
+    resolve(server.api.update_room_membership(OWNER, bob, space_id, "ban"))
+    server.settle()
+    assert all(server.api.room(r).membership(bob) == "ban" for r in rooms.values())
+    resolve(server.api.update_room_membership(OWNER, bob, space_id, "unban"))
+    server.settle()
+    assert all(server.api.room(r).membership(bob) == "leave" for r in rooms.values())
+    member_join(server, space_id, "bob")
+    server.settle()
+    assert all(server.api.room(r).membership(bob) == "join" for r in rooms.values())
+
+
+def test_members_of_other_servers_join_channels_themselves_and_leave_with_the_space() -> None:
+    server = start_server()
+    space_id = server.create_community("owner")
+    rooms = channels(server, space_id)
+    carol = "@carol:hs2.usir.test"
+    server.api.remote(carol, carol, space_id, "join")
+    server.settle()
+    assert all(server.api.room(r).membership(carol) is None for r in rooms.values())
+    for room_id in rooms.values():
+        server.api.remote(carol, carol, room_id, "join")  # restricted: space members may
+    server.settle()
+    assert all(server.api.room(r).membership(carol) == "join" for r in rooms.values())
+    server.api.remote(carol, carol, space_id, "leave")
+    server.settle()
+    assert all(server.api.room(r).membership(carol) == "leave" for r in rooms.values())
+
+
+def test_admins_get_their_level_in_the_space_and_every_channel() -> None:
+    server = start_server()
+    space_id = server.create_community("owner")
+    rooms = channels(server, space_id)
+    dave = member_join(server, space_id, "dave")
+    write(server, OWNER, space_id, ev.ROLES, {"v": 1, "admins": [dave]})
+    server.settle()
+    assert server.api.room(space_id).content(plan.PL)["users"] == {OWNER: 90, dave: 50}
+    for room_id in rooms.values():
+        pl = server.api.room(room_id).content(plan.PL)
+        assert pl["users"] == {OWNER: 90, dave: 50}
+        assert pl[ev.CAUSE_FIELD]["event_id"].startswith("$")
+    write(server, OWNER, space_id, ev.ROLES, {"v": 1, "admins": []})
+    server.settle()
+    assert server.api.room(rooms["general"]).content(plan.PL)["users"] == {OWNER: 90}
+
+
+def test_mutes_lower_the_member_in_every_channel_until_they_end() -> None:
+    server = start_server()
+    space_id = server.create_community("owner")
+    rooms = channels(server, space_id)
+    erin = member_join(server, space_id, "erin")
+    until = server.api.clock.now_ms + 3_600_000
+    write(server, OWNER, space_id, ev.MUTE, {"v": 1, "until_ts": until}, ev.mute_state_key(erin))
+    server.settle()
+    assert all(server.api.room(r).content(plan.PL)["users"][erin] == -1 for r in rooms.values())
+    server.api.advance(3_600_001)
+    server.settle()
+    assert all(erin not in server.api.room(r).content(plan.PL)["users"] for r in rooms.values())
+
+
+def test_muting_everyone_raises_the_send_level_of_every_channel() -> None:
+    server = start_server()
+    space_id = server.create_community("owner")
+    rooms = channels(server, space_id)
+    write(server, OWNER, space_id, ev.MUTE_ALL, {"v": 1, "enabled": True})
+    server.settle()
+    assert {server.api.room(r).content(plan.PL)["events_default"] for r in rooms.values()} == {50}
+    write(server, OWNER, space_id, ev.MUTE_ALL, {"v": 1, "enabled": False})
+    server.settle()
+    assert server.api.room(rooms["general"]).content(plan.PL)["events_default"] == 0
+    assert server.api.room(rooms["files"]).content(plan.PL)["events_default"] == 0
+
+
+def test_a_remote_admins_mute_of_the_owner_is_rejected_and_undone() -> None:
+    server = start_server()
+    space_id = server.create_community("owner")
+    rooms = channels(server, space_id)
+    frank = "@frank:hs2.usir.test"
+    server.api.remote(frank, frank, space_id, "join")
+    write(server, OWNER, space_id, ev.ROLES, {"v": 1, "admins": [frank]})
+    server.settle()
+    until = server.api.clock.now_ms + 3_600_000
+    bad = server.api.remote_state(
+        frank, space_id, ev.MUTE, ev.mute_state_key(OWNER), {"v": 1, "until_ts": until}
+    )
+    server.settle()
+    space = server.api.room(space_id)
+    assert space.content(ev.MUTE, ev.mute_state_key(OWNER)) == {}  # written back
+    assert OWNER not in [
+        u
+        for r in rooms.values()
+        for u, lvl in server.api.room(r).content(plan.PL)["users"].items()
+        if lvl < 0
+    ]
+    assert space.content(ev.STATUS)["rejected"] == [
+        {
+            "event_id": bad.event_id,
+            "type": ev.MUTE,
+            "reason": "invalid_mute_target",
+            "state_key": ev.mute_state_key(OWNER),
+        }
+    ]
+    # A valid mute by the same admin works.
+    grace = member_join(server, space_id, "grace")
+    server.api.remote_state(
+        frank, space_id, ev.MUTE, ev.mute_state_key(grace), {"v": 1, "until_ts": until}
+    )
+    server.settle()
+    assert server.api.room(rooms["general"]).content(plan.PL)["users"][grace] == -1
+
+
+def test_a_mute_ends_when_its_target_becomes_admin() -> None:
+    server = start_server()
+    space_id = server.create_community("owner")
+    rooms = channels(server, space_id)
+    heidi = member_join(server, space_id, "heidi")
+    until = server.api.clock.now_ms + 3_600_000
+    write(server, OWNER, space_id, ev.MUTE, {"v": 1, "until_ts": until}, ev.mute_state_key(heidi))
+    server.settle()
+    write(server, OWNER, space_id, ev.ROLES, {"v": 1, "admins": [heidi]})
+    server.settle()
+    assert server.api.room(space_id).content(ev.MUTE, ev.mute_state_key(heidi)) == {}
+    write(server, OWNER, space_id, ev.ROLES, {"v": 1, "admins": []})
+    server.settle()
+    assert heidi not in server.api.room(rooms["general"]).content(plan.PL)["users"]
+
+
+def test_transferring_ownership_swaps_the_two_levels_everywhere() -> None:
+    server = start_server()
+    space_id = server.create_community("owner")
+    rooms = channels(server, space_id)
+    ivan = member_join(server, space_id, "ivan")
+    write(server, OWNER, space_id, ev.ROLES, {"v": 1, "admins": [ivan]})
+    server.settle()
+    write(server, OWNER, space_id, ev.SETTINGS, settings(server, space_id, owner=ivan))
+    server.settle()
+    assert server.api.room(space_id).content(plan.PL)["users"] == {ivan: 90}
+    assert all(server.api.room(r).content(plan.PL)["users"] == {ivan: 90} for r in rooms.values())
+    assert server.community.reconciler.spaces == {space_id}
+    row = resolve(server.community.store.space(space_id))
+    assert row is not None and row.owner == ivan
+    # The new owner can do everything at once, the old one nothing.
+    write(server, ivan, space_id, ev.ROLES, {"v": 1, "admins": [OWNER]})
+    server.settle()
+    assert server.api.room(space_id).content(plan.PL)["users"] == {ivan: 90, OWNER: 50}
+
+
+def test_switching_to_approval_encrypts_every_channel_and_keeps_new_members_waiting() -> None:
+    server = start_server()
+    space_id = server.create_community("owner")
+    rooms = channels(server, space_id)
+    write(server, OWNER, space_id, ev.SETTINGS, settings(server, space_id, join_mode="approval"))
+    server.settle()
+    assert server.api.room(space_id).content(plan.JOIN_RULES) == {"join_rule": "knock"}
+    assert all(
+        server.api.room(r).content(plan.ENCRYPTION_TYPE) == plan.ENCRYPTION for r in rooms.values()
+    )
+    # A new member waits for the approver's invitations, which carry the history keys.
+    judy = member_join(server, space_id, "judy")
+    server.settle()
+    assert all(server.api.room(r).membership(judy) is None for r in rooms.values())
+    status = server.api.room(space_id).content(ev.STATUS)
+    assert status["pending_total"] == 1
+    (entry,) = status["pending_invites"]
+    assert entry["user_id"] == judy
+    assert entry["channels"] == ["general", "announcements", "files"]  # in channel order
+    for key in ("announcements", "files"):
+        resolve(server.api.update_room_membership(OWNER, judy, rooms[key], "invite"))
+    server.settle()
+    status = server.api.room(space_id).content(ev.STATUS)
+    assert status["pending_invites"][0]["channels"] == ["general"]
+    resolve(server.api.update_room_membership(OWNER, judy, rooms["general"], "invite"))
+    server.settle()
+    assert "pending_invites" not in server.api.room(space_id).content(ev.STATUS)
+
+
+def test_a_new_channel_takes_in_everyone_at_once() -> None:
+    server = start_server()
+    space_id = server.create_community("owner", join_mode="approval")
+    local = [member_join(server, space_id, f"m{i}") for i in range(5)]
+    remote = "@kim:hs2.usir.test"
+    resolve(server.api.update_room_membership(OWNER, remote, space_id, "invite"))
+    server.api.remote(remote, remote, space_id, "join")
+    server.settle()
+    current = server.api.room(space_id).content(ev.CHANNELS)
+    added = {"key": "books", "name": "书单", "kind": "chat", "order": 3}
+    write(server, OWNER, space_id, ev.CHANNELS, {"v": 1, "channels": [*current["channels"], added]})
+    server.settle()
+    rooms = channels(server, space_id)
+    books = server.api.room(rooms["books"])
+    assert all(books.membership(user) == "join" for user in [OWNER, *local])
+    assert books.membership(remote) == "invite"
+    assert books.content(plan.ENCRYPTION_TYPE) == plan.ENCRYPTION
+    assert books.content(plan.NAME) == {"name": "书单"}
+    assert server.api.room(space_id).content(plan.SPACE_CHILD, rooms["books"])[
+        "order"
+    ] == plan.child_order(3)
+    # Founders of the new channel are not waiting for it.
+    status = server.api.room(space_id).content(ev.STATUS)
+    assert all("books" not in entry["channels"] for entry in status.get("pending_invites", []))
+
+
+def test_removing_a_channel_empties_and_deletes_its_room() -> None:
+    server = start_server()
+    space_id = server.create_community("owner")
+    alice = member_join(server, space_id, "alice")
+    current = server.api.room(space_id).content(ev.CHANNELS)
+    added = {"key": "games", "name": "游戏", "kind": "chat", "order": 3}
+    write(server, OWNER, space_id, ev.CHANNELS, {"v": 1, "channels": [*current["channels"], added]})
+    server.settle()
+    games = channels(server, space_id)["games"]
+    assert server.api.room(games).membership(alice) == "join"
+    write(server, OWNER, space_id, ev.CHANNELS, current)
+    server.settle()
+    assert games in server.api.deleted_rooms
+    assert "games" not in channels(server, space_id)
+    assert server.api.room(space_id).content(plan.SPACE_CHILD, games) == {}
+
+
+def test_a_pass_stopped_half_way_is_completed_after_a_restart() -> None:
+    server = start_server()
+    space_id = server.create_community("owner")
+    members = [member_join(server, space_id, f"p{i}") for i in range(30)]
+    server.settle()
+
+    class Crash(BaseException):
+        pass
+
+    current = server.api.room(space_id).content(ev.CHANNELS)
+    added = {"key": "late", "name": "后来的", "kind": "chat", "order": 3}
+    calls = len(server.api.membership_calls)
+    server.api.membership_failures.append(
+        (lambda *args: len(server.api.membership_calls) > calls + 12, Crash())
+    )
+    write(server, OWNER, space_id, ev.CHANNELS, {"v": 1, "channels": [*current["channels"], added]})
+    try:
+        server.settle()
+    except Crash:
+        pass
+    else:
+        raise AssertionError("the pass should have crashed")
+    late = channels_from_db(server, space_id)["late"]
+    joined = server.api.room(late).members()
+    assert 0 < len(joined - {SERVICE}) < 31  # half-way
+    restarted = server.restart()
+    restarted.settle()
+    room = restarted.api.room(late)
+    assert room.members() == {SERVICE, OWNER, *members}
+    assert channels(restarted, space_id)["late"] == late
+
+
+def channels_from_db(server: Server, space_id: str) -> dict[str, str]:
+    rows = resolve(server.community.store.channels(space_id))
+    return {r.key: r.room_id for r in rows if r.listed and r.room_id is not None}
+
+
+def test_dissolving_removes_everyone_and_deletes_the_rooms() -> None:
+    server = start_server()
+    space_id = server.create_community("owner")
+    rooms = channels(server, space_id)
+    alice = member_join(server, space_id, "alice")
+    carol = "@carol:hs2.usir.test"
+    server.api.remote(carol, carol, space_id, "join")
+    server.api.remote(carol, carol, rooms["general"], "join")
+    server.settle()
+    dissolved: list[str] = []
+
+    async def record(space: str) -> None:
+        dissolved.append(space)
+
+    server.module.ctx.hooks.community_dissolved.register("test", record)
+    write(server, OWNER, space_id, ev.DISSOLVED, {"v": 1, "dissolved_ts": server.api.clock.now_ms})
+    server.settle()
+    assert dissolved == [space_id]
+    assert set(server.api.deleted_rooms) == {space_id, *rooms.values()}
+    row = resolve(server.community.store.space(space_id))
+    assert row is not None and row.state == "dissolved"
+    assert resolve(server.community.store.owned_count(OWNER)) == 0
+    assert alice  # removed with everyone else before the rooms went

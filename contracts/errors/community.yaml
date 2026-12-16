@@ -16,8 +16,9 @@ errors:
     doc: 社群已经解散
   - code: USIR_COMMUNITY_LIMIT_EXCEEDED
     http: 403
-    doc: 超过上限：每个账号建立的社群数、加入的社群数、每个社群的成员数或频道数
+    doc: 超过上限，limit 写明是哪一项：每个账号建立的社群数 owned_communities、加入的社群数 joined_communities、每个社群的成员数 members、频道数 channels，或者保留天数超出服务器允许的范围 retention_days
     params: [limit, max]
+    via: callback
   - code: USIR_COMMUNITY_INVALID_STATE
     http: 403
     doc: 写入的 org.usir.* 事件格式不合法，或写入者的身份不够
@@ -29,7 +30,7 @@ errors:
     via: callback
   - code: USIR_COMMUNITY_UNSUPPORTED_CHANGE
     http: 403
-    doc: 不允许的改动，例如把已加密的社群改回自由加入
+    doc: 不允许的改动，例如把已加密的社群改回自由加入、把群主转给其他服务器上的账号或非成员、删除群公告或群文件频道、改变频道的类别、群主退出自己的社群
     via: callback
   - code: USIR_COMMUNITY_REMOTE_UNREACHABLE
     http: 502
