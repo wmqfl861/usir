@@ -30,9 +30,13 @@ from devenv import (
     HS2,
     Results,
     admin_session,
+    community,
     compose,
+    join,
     login,
     logs,
+    membership,
+    membership_becomes,
     need,
     q,
     req,
@@ -54,26 +58,6 @@ def event(base, token, room, event_id, tries=20):
             return ev
         time.sleep(0.5)
     return None
-
-
-def membership(base, token, room, user):
-    st, ev = req(
-        base,
-        "GET",
-        f"/_matrix/client/v3/rooms/{q(room)}/state/m.room.member/{q(user)}",
-        token=token,
-    )
-    return ev.get("membership") if st == 200 else f"http {st} {ev.get('errcode')}"
-
-
-def membership_becomes(base, token, room, user, want, tries=20):
-    seen = None
-    for _ in range(tries):
-        seen = membership(base, token, room, user)
-        if seen == want:
-            break
-        time.sleep(0.5)
-    return seen
 
 
 compose("restart", "hs1")
@@ -109,36 +93,8 @@ def create(base, token, **extra):
     return res["room_id"]
 
 
-def join(base, token, room, via):
-    return req(base, "POST", f"/_matrix/client/v3/join/{q(room)}?server_name={via}", {}, token)
-
-
-def community(base, token):
-    """An open community through the module; its space and its chat channel."""
-    st, res = req(
-        base,
-        "POST",
-        "/_usir/client/v1/communities",
-        {"v": 1, "name": "屏蔽测试", "join_mode": "open"},
-        token,
-    )
-    need("create a community", st, res)
-    space = res["space_id"]
-    for _ in range(60):
-        st, status = req(
-            base,
-            "GET",
-            f"/_matrix/client/v3/rooms/{q(space)}/state/org.usir.community.status",
-            token=token,
-        )
-        if st == 200 and "general" in status.get("channels", {}):
-            return space, status["channels"]["general"]
-        time.sleep(0.5)
-    raise SystemExit("set-up step failed: the community got no chat channel")
-
-
 # Before the block.
-space, r1 = community(HS1, alice)
+space, r1 = community(HS1, alice, "屏蔽测试")
 st, res = join(HS2, bob, space, "hs1.usir.test")
 st2, res2 = join(HS2, bob, r1, "hs1.usir.test")
 check(

@@ -1,10 +1,12 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """The governance admin API (admin-governance.yaml), behind the admin session.
 
-So far the block list: ``GET /blocked_servers``, ``PUT`` and ``DELETE
-/blocked_servers/{entry}``. A change takes effect at once and is written to the
-governance log with the session's actor; a new entry also starts the sweep
-(``sweep``). Error messages never repeat what the caller sent.
+Here the block list, ``GET /blocked_servers``, ``PUT`` and ``DELETE
+/blocked_servers/{entry}``, and what every route shares (the ``Note`` body, the
+session's actor); the accounts are in ``accounts``. A change takes effect at once and
+is written to the governance log with the session's actor; a new entry of the block
+list also starts the sweep (``sweep``). Error messages never repeat what the caller
+sent.
 """
 
 from __future__ import annotations
@@ -37,22 +39,31 @@ def actor(call: Call) -> str:
     return call.admin.actor
 
 
-def note_of(call: Call) -> str | None:
-    """The optional ``Note`` body: ``{"v": 1, "note": "..."}``, or no body at all."""
-    body = call.json(allow_empty=True)
-    if not body:
-        return None
+def check_version(body: dict[str, Any]) -> None:
     if "v" not in body:
         raise SynapseError(400, "v is missing", Codes.MISSING_PARAM)
     v = body["v"]
     if not isinstance(v, int) or isinstance(v, bool) or v != 1:
         raise invalid("v")
+
+
+def note_in(body: dict[str, Any]) -> str | None:
+    """The optional ``note`` of a request body (``Note`` in admin-governance.yaml)."""
     note = body.get("note")
     if note is None:
         return None
     if not isinstance(note, str) or len(note) > NOTE_MAX:
         raise invalid("note")
     return note
+
+
+def note_of(call: Call) -> str | None:
+    """The optional ``Note`` body: ``{"v": 1, "note": "..."}``, or no body at all."""
+    body = call.json(allow_empty=True)
+    if not body:
+        return None
+    check_version(body)
+    return note_in(body)
 
 
 class BlockedServersAdmin:
