@@ -78,6 +78,7 @@ USIR_DEV_LIMITS=baseline tools/dev/env.sh up   # 用配置基线的限速，见�
 - 推送不带未读数：App 登记推送时带 `"format": "event_id_only"` 和 `"org.matrix.msc4076.disable_badge_count": true`，网关收到的只有事件编号、房间编号和优先级，冒烟测试检查这一条。但是只要读回执让有未读消息的房间数变了，Synapse 1.167.0 就会另发一条只带未读数的推送（`{"counts": {"unread": 0}, ...}`），不管登记时有没有要求不带未读数；公开的 `m.read` 和私有的 `m.read.private` 都会触发。所以 App 不能发送任何读回执，否则网关会看到未读数。
 - 联邦经过入口代理：Synapse 用 `/.well-known/matrix/server` 得到 `<服务器名>:443`，再经对方的入口代理连过去，证书按 Caddy 的 CA 核对。
 - 经入口代理来的请求，Synapse 看到的地址都是入口代理自己的地址。
+- 日志里的 “Re-starting finished log context” 警告（WP2 查明）：只要有模块注册了 `on_new_event`，Synapse 1.167.0 就会对每条新事件在 `synapse.logging.context` 打出几条这样的警告，因为它在请求结束后仍在请求的日志上下文里发通知、等数据库。社群子包默认开启，所以开发环境的日志里会有这些警告，不影响功能，用一个什么都不做的 `on_new_event` 模块也能复现。
 
 ## 数据和密钥
 
