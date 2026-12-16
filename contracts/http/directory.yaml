@@ -3,7 +3,7 @@
 openapi: 3.1.0
 info:
   title: U社 community directory
-  version: 0.2.0
+  version: 0.3.0
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -45,27 +45,28 @@ paths:
               schema: {$ref: '#/components/schemas/Categories'}
         '429': {$ref: 'common.yaml#/components/responses/TooManyRequests'}
   /v1/search:
-    get:
+    post:
       operationId: search
       summary: Search listed communities
       description: >
-        All given filters must match. q matches the name, description and tags: text is
-        NFKC-normalised and lowercased; Chinese, Japanese and Korean text matches by
-        adjacent character pairs (a single character matches by itself), other words
+        A POST, so that search text never appears in a URL, which proxies and servers
+        log. All given filters must match. q matches the name, description and tags:
+        text is NFKC-normalised and lowercased; Chinese, Japanese and Korean text matches
+        by adjacent character pairs (a single character matches by itself), other words
         match as prefixes of at least 2 characters. category is a key from
         /v1/categories, tag an exact tag (normalised the same way), lang a language tag
         that also matches its subtags (zh finds zh-Hans and zh-Hant). Without q,
-        category, tag and lang every listed community matches. Communities whose name
-        matches q come first, then larger ones, then recently updated ones. The directory picks the
-        page size (20); next_cursor is absent on the last page, and results beyond the
-        first 1000 are not served.
+        category, tag and lang every listed community matches.
+        Communities whose name matches q come first, then larger ones, then recently
+        updated ones. The directory picks the page size (20); next_cursor is absent on
+        the last page, and results beyond the first 1000 are not served. Unknown fields
+        are ignored.
       security: []
-      parameters:
-        - {name: q, in: query, required: false, schema: {type: string, maxLength: 100}}
-        - {name: category, in: query, required: false, schema: {type: string, pattern: '^[a-z][a-z0-9_]{0,31}$'}}
-        - {name: tag, in: query, required: false, schema: {type: string, maxLength: 32}}
-        - {name: lang, in: query, required: false, schema: {$ref: 'common.yaml#/components/schemas/Lang'}}
-        - $ref: 'common.yaml#/components/parameters/Cursor'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SearchQuery'}
       responses:
         '200':
           description: Results.
@@ -385,6 +386,16 @@ components:
         items:
           type: array
           items: {type: string, maxLength: 255}
+    SearchQuery:
+      type: object
+      required: [v]
+      properties:
+        v: {$ref: 'common.yaml#/components/schemas/V'}
+        q: {type: string, maxLength: 100}
+        category: {type: string, pattern: '^[a-z][a-z0-9_]{0,31}$'}
+        tag: {type: string, maxLength: 32}
+        lang: {$ref: 'common.yaml#/components/schemas/Lang'}
+        cursor: {$ref: 'common.yaml#/components/schemas/Cursor'}
     SearchResult:
       type: object
       required: [v, items]

@@ -509,14 +509,22 @@ async fn api_details() {
         (status, got["errcode"].as_str()),
         (404, Some("M_UNRECOGNIZED"))
     );
-    let (status, got, _) = dir.get("/v1/search?category=Not%20A%20Key").await;
+    for (body, errcode) in [
+        (json!({"v": 1, "category": "Not A Key"}), "M_INVALID_PARAM"),
+        (json!({"v": 1, "q": "长".repeat(101)}), "M_INVALID_PARAM"),
+        (json!({"v": 1, "tag": 7}), "M_INVALID_PARAM"),
+        (json!({"q": "跑步"}), "M_MISSING_PARAM"),
+        (json!("跑步"), "M_BAD_JSON"),
+    ] {
+        let (status, got) = dir.post("/v1/search", body).await;
+        assert_eq!((status, got["errcode"].as_str()), (400, Some(errcode)));
+    }
+    // Search text never goes into a URL.
+    let (status, got, _) = dir.get("/v1/search?q=%E8%B7%91%E6%AD%A5").await;
     assert_eq!(
         (status, got["errcode"].as_str()),
-        (400, Some("M_INVALID_PARAM"))
+        (405, Some("M_UNRECOGNIZED"))
     );
-    let long = "长".repeat(101);
-    let (status, _, _) = dir.get(&format!("/v1/search?q={long}")).await;
-    assert_eq!(status, 400);
 
     // Paging.
     let mut ids = Vec::new();
@@ -536,20 +544,19 @@ async fn api_details() {
         assert_eq!(dir.submit(HS1, &s.id).await.0, 202);
         ids.push(s.id);
     }
-    let (_, page1, _) = dir.get("/v1/search?tag=%E8%B7%91%E6%AD%A5").await;
+    let page = |cursor: Option<&str>| {
+        let mut body = json!({"v": 1, "tag": "跑步"});
+        if let Some(c) = cursor {
+            body["cursor"] = json!(c);
+        }
+        dir.post("/v1/search", body)
+    };
+    let (_, page1) = page(None).await;
     assert_eq!(page1["items"].as_array().expect("items").len(), 2);
     let cursor = page1["next_cursor"].as_str().expect("cursor").to_owned();
-    let (_, page2, _) = dir
-        .get(&format!(
-            "/v1/search?tag=%E8%B7%91%E6%AD%A5&cursor={cursor}"
-        ))
-        .await;
+    let (_, page2) = page(Some(&cursor)).await;
     let cursor = page2["next_cursor"].as_str().expect("cursor").to_owned();
-    let (_, page3, _) = dir
-        .get(&format!(
-            "/v1/search?tag=%E8%B7%91%E6%AD%A5&cursor={cursor}"
-        ))
-        .await;
+    let (_, page3) = page(Some(&cursor)).await;
     assert!(page3.get("next_cursor").is_none());
     let found: Vec<String> = [&page1, &page2, &page3]
         .iter()

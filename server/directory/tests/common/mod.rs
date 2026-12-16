@@ -436,16 +436,14 @@ impl TestDirectory {
     }
 
     /// Searches and returns the space IDs found, in order.
-    pub async fn search(&self, query: &[(&str, &str)]) -> Vec<String> {
-        let mut url = Url::parse(&format!("{}/v1/search", self.base)).expect("url");
-        for (k, v) in query {
-            url.query_pairs_mut().append_pair(k, v);
+    pub async fn search(&self, filters: &[(&str, &str)]) -> Vec<String> {
+        let mut body = json!({"v": 1});
+        for (k, v) in filters {
+            body[*k] = json!(v);
         }
-        let response = self.client.get(url).send().await.expect("request");
-        assert_eq!(response.status().as_u16(), 200, "search {query:?}");
-        let body: Value =
-            serde_json::from_slice(&response.bytes().await.expect("body")).expect("json");
-        body["items"]
+        let (status, got) = self.post("/v1/search", body).await;
+        assert_eq!(status, 200, "search {filters:?}");
+        got["items"]
             .as_array()
             .expect("items")
             .iter()

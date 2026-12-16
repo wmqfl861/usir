@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use axum::body::Bytes;
 use axum::extract::rejection::BytesRejection;
-use axum::extract::{ConnectInfo, DefaultBodyLimit, RawQuery, Request, State};
+use axum::extract::{ConnectInfo, DefaultBodyLimit, Request, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
@@ -84,7 +84,7 @@ impl AppState {
 pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/v1/categories", get(categories))
-        .route("/v1/search", get(search))
+        .route("/v1/search", post(search))
         .route("/v1/submit", post(submit))
         .layer(middleware::from_fn_with_state(state.clone(), limit_callers))
         .route("/health", get(health))
@@ -156,26 +156,6 @@ async fn categories(State(state): State<AppState>) -> Result<Response, ApiError>
     Ok(response)
 }
 
-/// Query parameters; the first occurrence of a name counts.
-fn query_params(raw: Option<&str>) -> Map<String, Value> {
-    let mut params = Map::new();
-    if let Some(raw) = raw {
-        for (k, v) in url::form_urlencoded::parse(raw.as_bytes()) {
-            params
-                .entry(k.into_owned())
-                .or_insert(Value::String(v.into_owned()));
-        }
-    }
-    params
-}
-
-fn param<'a>(params: &'a Map<String, Value>, name: &str) -> Option<&'a str> {
-    params
-        .get(name)
-        .and_then(Value::as_str)
-        .filter(|s| !s.trim().is_empty())
-}
-
 fn encode_cursor(offset: i64) -> String {
     URL_SAFE_NO_PAD.encode(format!("o{offset}"))
 }
@@ -187,39 +167,42 @@ fn decode_cursor(cursor: &str) -> Option<i64> {
     (offset >= 0).then_some(offset)
 }
 
+/// The search text and filters come in the body, so that they never appear in
+/// a URL, which proxies and servers log.
 async fn search(
     State(state): State<AppState>,
-    RawQuery(raw): RawQuery,
+    body: Result<Bytes, BytesRejection>,
 ) -> Result<Json<Value>, ApiError> {
-    let params = query_params(raw.as_deref());
+    let body = json_object(body)?;
+    check_v(&body)?;
     let mut required = Vec::new();
-    if let Some(q) = param(&params, "q") {
+    if let Some(q) = filter_field(&body, "q")? {
         if q.chars().count() > MAX_QUERY_CHARS {
             return Err(ApiError::invalid_param("q is too long"));
         }
         required = text::query_tokens(q);
     }
     let name_tokens = required.clone();
-    if let Some(category) = param(&params, "category") {
+    if let Some(category) = filter_field(&body, "category")? {
         if !card::is_category_key(category) {
             return Err(ApiError::invalid_param("category is not a category key"));
         }
         required.push(text::category_token(category));
     }
-    if let Some(tag) = param(&params, "tag") {
+    if let Some(tag) = filter_field(&body, "tag")? {
         let normalized = text::normalize_tag(tag);
         if normalized.is_empty() || normalized.chars().count() > card::MAX_TAG_CHARS {
             return Err(ApiError::invalid_param("tag is empty or too long"));
         }
         required.push(text::tag_token(tag));
     }
-    if let Some(lang) = param(&params, "lang") {
+    if let Some(lang) = filter_field(&body, "lang")? {
         if !card::is_lang(lang) {
             return Err(ApiError::invalid_param("lang is not a language tag"));
         }
         required.push(text::lang_query_token(lang));
     }
-    let offset = match param(&params, "cursor") {
+    let offset = match filter_field(&body, "cursor")? {
         Some(c) => {
             decode_cursor(c).ok_or_else(|| ApiError::invalid_param("cursor is not valid"))?
         }
@@ -273,6 +256,15 @@ fn string_field<'a>(body: &'a Map<String, Value>, name: &str) -> Result<&'a str,
     match body.get(name) {
         None => Err(ApiError::missing_param("a required field is missing")),
         Some(Value::String(s)) => Ok(s),
+        Some(_) => Err(ApiError::invalid_param("a field has the wrong type")),
+    }
+}
+
+/// An optional string field of a search; blank text counts as absent.
+fn filter_field<'a>(body: &'a Map<String, Value>, name: &str) -> Result<Option<&'a str>, ApiError> {
+    match body.get(name) {
+        None => Ok(None),
+        Some(Value::String(s)) => Ok(Some(s.as_str()).filter(|s| !s.trim().is_empty())),
         Some(_) => Err(ApiError::invalid_param("a field has the wrong type")),
     }
 }
