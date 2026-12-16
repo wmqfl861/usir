@@ -29,7 +29,9 @@ WP0 分三段：骨架（本线程）、0A 接口约定和服务器底座（本�
 - 本地检查和生成代码的脚本（#34）：`tools/check.sh` 按改动挑出 CI 会跑的流水线，在本机跑它们的检查；`tools/gen.sh` 重新生成或检查全部生成的代码。
 - CI 拉镜像（#91）：2026-12-16 起 Docker Hub 拒绝 GitHub 运行器自带的登录，起开发环境的任务全部失败。现在这些任务先跑 `tools/dev/ci-docker-mirror.sh`，退出那个登录、匿名经 Google 的镜像站 `mirror.gcr.io` 拉取；以后新加这样的任务也照做（见 `CONTRIBUTING.md`）。
 - 一键安装的检查（WP1 的 #92 之后）：server 流水线的 install 在新的 Ubuntu 运行器上跑 `server/deploy/install.sh`（`--tls internal`、一个邀请码），退出码 0 表示装好且自检全部通过，最后 `docker compose down -v` 清理。
-- 开发环境的日志（#95，WP1 发现的）：入口代理只留证书管理的日志，失败请求的 `http.log.error` 带客户端地址和请求头，不再记；coturn 加了 `simple-log`，否则它会改写容器里 `/var/tmp` 下的日志文件，会话行带客户端地址。
+- 在重新终结 TLS 的代理后面构建目录服务（#90，WP10 的 #99 配合）：`USIR_DEV_BUILD_CA=<代理的 CA 证书包> tools/dev/env.sh up`，证书包作为构建密钥交给 cargo，不进镜像。0B 的开发容器就在这样的代理后面。
+- CI 的服务容器（#101）：运行器在任何步骤之前就带着自己的凭据拉服务容器，`directory.yml` 的 PostgreSQL 改从 `mirror.gcr.io` 拉，摘要不变。
+- 开发环境的日志（#95，WP1 发现的）：入口代理只留证书管理的日志，失败请求的 `http.log.error` 带客户端地址和请求头，不再记；coturn 加了 `simple-log`，否则它会改写容器里 `/var/tmp` 下的日志文件，会话行带客户端地址；不写日志的三行挪到配置最前面（#98）。
 
 ## 下一步
 
@@ -109,7 +111,6 @@ G0 的六条要等 0A 和 0B 都完成。骨架这一段的交付物都有测试
 
 ## 正在等什么
 
-- #90（在重新终结 TLS 的代理后面构建目录服务，`USIR_DEV_BUILD_CA`）等 WP10 给 `server/directory/Dockerfile` 加上读 `build_ca` 的几行，之后合并并告诉 0B 用法。0B 的开发容器就在这样的代理后面。
 - 项目方在 GitHub 上给 `main` 开启分支保护：必过检查只选 `summary`（来源是 GitHub Actions），要求经过 PR 合并，不要求审批，不允许强推和删除。开发环境的代理不允许线程修改这项设置。开启之前，各线程照样只在 `summary` 通过后合并。这一项不阻塞任何工作。
 
 ## 需要的真实凭据
