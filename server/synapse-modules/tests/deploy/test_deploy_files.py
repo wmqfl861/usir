@@ -140,6 +140,14 @@ def test_the_relay_keeps_the_rules(line: str) -> None:
     assert line in TURN
 
 
+def test_the_relay_turns_its_log_off_before_anything_else() -> None:
+    text = (DEPLOY / "coturn" / "turnserver.conf").read_text(encoding="utf-8")
+    options = [line for line in text.splitlines() if line.strip() and not line.startswith("#")]
+    # Before any other line: a warning about a later line would open a default log file.
+    assert options[:3] == ["no-stdout-log", "simple-log", "log-file=/dev/null"]
+    assert "no-dtls" not in options  # not an option of coturn 4.19: only a warning
+
+
 def test_the_relay_allows_no_private_range_and_holds_no_secret() -> None:
     assert not any(line.startswith("allowed-peer-ip") for line in TURN)
     # install.sh appends realm, the secret and external-ip per server.
