@@ -51,8 +51,11 @@ paths:
         cookie `usir_admin_session` (HttpOnly, Secure, SameSite=Strict, Path=/_usir/admin/,
         Max-Age 8 hours). A link that is forged, made for another server, expired, used
         already, or reaches a server without an admin link key answers 401
-        USIR_ADMIN_SESSION_INVALID and sets no cookie. Refusals are rate limited per
-        client address (429 M_LIMIT_EXCEEDED); good links never are. The same checks
+        USIR_ADMIN_SESSION_INVALID and sets no cookie. Refusals are rate limited (429
+        M_LIMIT_EXCEEDED); good links never are, so the limit cannot lock the deployer
+        out. The limit counts per client address where the ingress passes one; the
+        standard ingress passes client addresses only under /_usir/client/v1/auth/ and
+        /_usir/public/, so behind it all refusals share one limit. The same checks
         against other sites as for the other admin calls apply, so that no other site
         can log a browser into a session of its choosing.
       security: []

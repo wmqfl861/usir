@@ -60,7 +60,8 @@ MAX_LINK_TTL_MS = 24 * 60 * 60 * 1000
 SESSION_TTL_MS = 8 * 60 * 60 * 1000
 COOKIE_PATH = "/_usir/admin/"
 ACTOR_RE = re.compile(r"[a-z0-9][a-z0-9_.-]{0,31}")
-#: Refused link exchanges per address.
+#: Refused link exchanges per client address; behind the standard ingress, which passes
+#: no address under /_usir/admin/, one limit for all of them. Good links are never counted.
 LINK_LIMIT = Limit(per_second=0.2, burst=10)
 INVITE_PAGE = 100
 MAX_INVITE_USES = 1_000_000
