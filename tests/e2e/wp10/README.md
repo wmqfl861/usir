@@ -10,6 +10,7 @@
 | `closure.py` | 两台服务器的运营者经管理接口关闭社群：hs1 关不了建在 hs2 上的社群，关闭本服务器的社群以后 hs2 上的成员被移出、不能再关一次，群主随后可以停用；日志里没有备注。共 15 项 | 验收标准第 12 条 |
 | `media.py` | 两台服务器的运营者经管理接口隔离和删除文件：隔离只影响本服务器，另一台的副本照常；只能删本服务器的文件，删后再删答 404，另一台已有的副本仍在（挡不住）；没有后台会话什么都改不了；日志里没有备注。共 25 项 | 验收标准第 12 条 |
 | `community_blocking.py` | hs1 的运营者经管理接口屏蔽建在 hs2 上的社群：hs1 的用户退出它的空间和频道、不能再加入，hs2 邀请 hs1 的用户进去被拒，经 hs1 的搜索找不到它；hs2 不受影响，经 hs2 照常搜到；hs1 的社群和别处的频道屏蔽不了；解除后退出的不拉回，但能重新加入；日志里没有备注，清扫只记数目。共 29 项 | 验收标准第 12 条，R10-07，[ADR 0004](../../../docs/adr/0004-server-blocking.md) 第 5 条 |
+| `reports.py` | hs1 的用户举报建在 hs2 上的已上架社群和私聊里的骚扰：被举报的加密消息在 hs1 上用她交的会话密钥解开核对，导出位置之前的和另一批会话的消息核对失败，明文消息对照 hs1 自己的副本；引用自己的消息被拒，社群的频道不能当私聊举报；直连消息标为未经核实；举报的去向（社群所在的服务器、对方账号所在的服务器、目录）和选择不转交时的去向；运营者看得到举报和核对结果，内容只在解密时给出并留下记录，处理、按状态列出和重新打开；hs1 的数据库和日志里没有会话密钥和内容，日志里也没有说明和备注。共 25 项 | 验收标准第 6 条，第 7 条的去向（转交还没做），R10-04，R10-05，[ADR 0003](../../../docs/adr/0003-report-evidence-decryption.md) |
 
 ## 浏览器里的检查
 
@@ -37,9 +38,10 @@ python3 tests/e2e/wp10/accounts.py
 python3 tests/e2e/wp10/closure.py
 python3 tests/e2e/wp10/media.py
 python3 tests/e2e/wp10/community_blocking.py
+python3 tests/e2e/wp10/reports.py
 ```
 
-全部通过时打印 `ALL PASS`，退出码为 0。本机分别约 20 秒、30 秒、10 秒、20 秒、12 秒和 16 秒。
+全部通过时打印 `ALL PASS`，退出码为 0。本机分别约 20 秒、30 秒、10 秒、20 秒、12 秒、16 秒和 15 秒。
 
 - `server_blocking.py` 开始时重启一次 hs1，让它重新探测 hs2（探测结果记 1 天），也让它跑这份代码里的模块。屏蔽和解除都经 hs1 的管理接口，后台会话用 `tools/dev/env.sh admin hs1 link` 签发的一次性链接换来，脚本不打印链接和 Cookie；结束时不论成败都移除这条屏蔽，开始时也先清掉上次没清的。
 - 每次运行都建新的账号，账号名带时间戳，不用真实的个人信息。社群的简介里带一个每次不同的字母串，搜索只找这一次建的社群；结束时不论成败都下架。
@@ -47,4 +49,5 @@ python3 tests/e2e/wp10/community_blocking.py
 - `closure.py` 开始时重启 hs1 和 hs2，hs1 的申诉期在最后设为 0，结束时改回原值。
 - `media.py` 开始时重启 hs1 和 hs2。每次上传一个新的 1×1 像素的图片，最后在 hs1 上删掉，hs2 留着它的副本。
 - `community_blocking.py` 开始时重启 hs1 和 hs2。社群甲上架目录，结束时不论成败都下架、解除屏蔽。紧接着它运行 `directory_loop.py` 时，有一次 hs1 的第一次搜索在 30 秒里没等到目录收录，重跑通过。
-- `server_blocking.py`、`accounts.py`、`closure.py`、`media.py` 和 `community_blocking.py` 要重启服务器，几个脚本都还没有加进每晚的端到端流水线，现在手动运行。`browser/console.mjs` 由 WP0 接进每晚的流水线。
+- `reports.py` 开始时重启 hs1 和 hs2。它要 hs1 的模块配置里有证据密钥（`governance` 的 `evidence_key_path`），没有时 hs1 只留核对结果、不留内容，解密那几项不通过。开发环境还没有配这个密钥，配上之前在本地的 `server/deploy/dev/synapse/common.yaml` 的 `governance` 下临时加一行 `evidence_key: <32 字节的随机值，base64>`，不提交。加密消息在 hs1 的容器里用 `megolm_sender.py` 生成（容器里有 `cryptography`），脚本不打印会话密钥。被举报的社群结束时不论成败都下架。
+- `server_blocking.py`、`accounts.py`、`closure.py`、`media.py`、`community_blocking.py` 和 `reports.py` 要重启服务器，几个脚本都还没有加进每晚的端到端流水线，现在手动运行。`browser/console.mjs` 由 WP0 接进每晚的流水线。

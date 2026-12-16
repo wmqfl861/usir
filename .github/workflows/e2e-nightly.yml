@@ -50,10 +50,10 @@ jobs:
         run: python tests/e2e/wp1/login_architecture.py --database
       # WP1: SMS codes through hs1's module to the stand-in (the script of
       # verification 13), two rounds a minute apart to three numbers made up for
-      # this run; about 70 s. The report passes on the codes the server accepted,
-      # so jq also requires all six accepted and at the stand-in within 60 s. Six
-      # of the ten SMS hs1 sends an hour for one client address, the smoke test
-      # one more. The script prints labels, never the numbers.
+      # this run; about 70 s. --strict fails on a refused request, a code later
+      # than 60 s or an arrival that matches no request; jq checks that all six
+      # were sent. Six of the ten SMS hs1 sends an hour for one client address,
+      # the smoke test one more. The script prints labels, never the numbers.
       - name: SMS codes (WP1)
         if: ${{ !cancelled() && steps.up.outcome == 'success' }}
         run: |
@@ -68,10 +68,9 @@ jobs:
           python tests/e2e/wp1/sms_delivery.py send --server http://127.0.0.1:8008 \
             --numbers "$numbers" --rounds 2 --gap 61 --out "$sent" \
             --pow-helper http://127.0.0.1:8090/_fake/pow
-          python tests/e2e/wp1/sms_delivery.py report --sent "$sent" \
+          python tests/e2e/wp1/sms_delivery.py report --sent "$sent" --strict \
             --numbers "$numbers" --fake http://127.0.0.1:8090 --json "$RUNNER_TEMP/sms.json"
-          jq -e '.refused == {} and .unmatched == 0 and .total.sent == 6 and
-            .total.within_60s == 6' "$RUNNER_TEMP/sms.json"
+          jq -e '.total.sent == 6' "$RUNNER_TEMP/sms.json"
       # Suites that measure the configuration baseline come last: the same
       # environment restarts the homeservers with the baseline's rate limits.
       - name: restart the homeservers with the baseline rate limits
