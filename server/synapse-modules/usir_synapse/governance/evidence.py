@@ -1,0 +1,422 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Report evidence: what the reporter hands over, and this server's checks of it.
+
+The three kinds of ``EvidenceSubmission`` (contracts/http/client-governance.yaml):
+
+- ``megolm``: end-to-end encrypted events and the reporter's export of their Megolm
+  session. Each cited event is read from this server's own copy and checked as
+  docs/adr/0003-report-evidence-decryption.md says (``megolm.check_event``). The
+  session key serves only that check and is never stored or logged.
+- ``room``: events of an unencrypted room, read from this server's own copy.
+- ``direct``: messages that went over a direct connection. No server has them, so
+  they stay ``unverified``, a lead only.
+
+The checks give one ``EvidenceResult`` (contracts/http/public-governance.yaml) per
+cited event or message, in request order. A check that fails is no error: the result
+says ``failed`` and why, in a fixed word (``failure``). Events the reported person
+redacted are ``failed`` with ``redacted``: Synapse serves them without their content,
+so there is nothing to check. What the reporter got wrong is an error, 400
+``USIR_GOVERNANCE_EVIDENCE_INVALID``: a session key that is not an export, an event of
+the reporter's own (checked here), a room outside what is reported (checked by the
+caller, ``reports``).
+
+What a check reveals of an event, its type and content, is kept apart from the results
+(``Sealed``): ``EvidenceKey`` encrypts it for the database, and only the admin API's
+``decryptReportEvidence`` shows it. Nothing here logs keys, ciphertexts or content.
+"""
+
+from __future__ import annotations
+
+import base64
+import binascii
+import json
+import logging
+import re
+import secrets
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Protocol
+
+from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+from synapse.module_api.errors import Codes, SynapseError
+
+from usir_synapse.common.error_codes import USIR_GOVERNANCE_EVIDENCE_INVALID
+from usir_synapse.common.errors import UsirError
+from usir_synapse.common.service import AdminApiError
+from usir_synapse.governance.communities import valid_room_id
+from usir_synapse.governance.megolm import (
+    ENCRYPTED,
+    ExportedSession,
+    MegolmError,
+    Status,
+    check_event,
+)
+
+#: client-governance.yaml: at most 20 entries, and 20 events and messages in total.
+MAX_ENTRIES = 20
+MAX_CITED = 20
+MAX_BODY = 4000
+MAX_TS = 2**53 - 1
+EVENT_ID_RE = re.compile(r"\$[A-Za-z0-9._~+/=:-]+")
+DIRECT_SENDERS = ("reported", "reporter")
+UNVERIFIED = "unverified"
+#: ``failure`` of an event the reported person redacted, and of an encrypted event
+#: cited as ``room`` evidence.
+REDACTED = "redacted"
+ENCRYPTED_EVENT = "encrypted"
+
+logger = logging.getLogger(__name__)
+
+KEY_LABEL = b"usir:report-evidence:v1"
+MIN_KEY_BYTES = 32
+NONCE_BYTES = 12
+SEALED_PREFIX = "1."
+
+
+def invalid(name: str) -> SynapseError:
+    return SynapseError(400, f"{name} is not valid", Codes.INVALID_PARAM)
+
+
+def evidence_invalid(why: str) -> UsirError:
+    return UsirError(USIR_GOVERNANCE_EVIDENCE_INVALID, why)
+
+
+def valid_event_id(value: Any) -> bool:
+    return isinstance(value, str) and len(value) <= 255 and EVENT_ID_RE.fullmatch(value) is not None
+
+
+# ---- What the reporter hands over -----------------------------------------------------
+
+
+@dataclass(frozen=True)
+class EventsSubmission:
+    """``megolm`` (with ``session``) or ``room`` (without) evidence: events of one room."""
+
+    kind: str
+    room_id: str
+    event_ids: tuple[str, ...]
+    session: ExportedSession | None = None
+
+
+@dataclass(frozen=True)
+class DirectMessage:
+    #: ``from``: who wrote it, ``reported`` or ``reporter``.
+    sender: str
+    ts: int
+    body: str
+
+
+@dataclass(frozen=True)
+class DirectSubmission:
+    messages: tuple[DirectMessage, ...]
+
+    kind = "direct"
+
+
+Submission = EventsSubmission | DirectSubmission
+
+
+def _event_ids(raw: Any, seen: set[str]) -> tuple[str, ...]:
+    if not isinstance(raw, list) or not 1 <= len(raw) <= MAX_CITED:
+        raise invalid("event_ids")
+    for event_id in raw:
+        if not valid_event_id(event_id):
+            raise invalid("event_ids")
+        if event_id in seen:
+            raise SynapseError(400, "an event is cited twice", Codes.INVALID_PARAM)
+        seen.add(event_id)
+    return tuple(raw)
+
+
+def _direct_messages(raw: Any) -> tuple[DirectMessage, ...]:
+    if not isinstance(raw, list) or not 1 <= len(raw) <= MAX_CITED:
+        raise invalid("messages")
+    messages = []
+    for item in raw:
+        if not isinstance(item, dict):
+            raise invalid("messages")
+        sender, ts, body = item.get("from"), item.get("ts"), item.get("body")
+        if (
+            sender not in DIRECT_SENDERS
+            or not isinstance(ts, int)
+            or isinstance(ts, bool)
+            or not 0 <= ts <= MAX_TS
+            or not isinstance(body, str)
+            or len(body) > MAX_BODY
+        ):
+            raise invalid("messages")
+        messages.append(DirectMessage(sender, ts, body))
+    return tuple(messages)
+
+
+def parse_evidence(raw: Any) -> list[Submission]:
+    """The ``evidence`` of a report request; 400 for anything the contract does not allow.
+
+    A session key that is not a Megolm session export is
+    ``USIR_GOVERNANCE_EVIDENCE_INVALID``; the message never names the key.
+    """
+    if raw is None:
+        return []
+    if not isinstance(raw, list) or len(raw) > MAX_ENTRIES:
+        raise invalid("evidence")
+    entries: list[Submission] = []
+    seen: set[str] = set()
+    cited = 0
+    for item in raw:
+        if not isinstance(item, dict):
+            raise invalid("evidence")
+        kind = item.get("type")
+        if kind in ("megolm", "room"):
+            room_id = item.get("room_id")
+            if not isinstance(room_id, str) or not valid_room_id(room_id):
+                raise invalid("room_id")
+            event_ids = _event_ids(item.get("event_ids"), seen)
+            session = None
+            if kind == "megolm":
+                try:
+                    session = ExportedSession.from_b64url(item.get("session_key"))
+                except MegolmError:
+                    raise evidence_invalid("session_key is not a Megolm session export") from None
+            entries.append(EventsSubmission(kind, room_id, event_ids, session))
+            cited += len(event_ids)
+        elif kind == "direct":
+            messages = _direct_messages(item.get("messages"))
+            entries.append(DirectSubmission(messages))
+            cited += len(messages)
+        else:
+            raise invalid("evidence")
+    if cited > MAX_CITED:
+        raise SynapseError(400, f"at most {MAX_CITED} events and messages", Codes.INVALID_PARAM)
+    return entries
+
+
+# ---- The checks --------------------------------------------------------------------------
+
+
+class EventReader(Protocol):
+    """``ctx.admin.event``: an event as this server stores it, in the client format;
+    None when this server does not have it in that room."""
+
+    async def event(self, room_id: str, event_id: str) -> Mapping[str, Any] | None: ...
+
+
+@dataclass(frozen=True)
+class Sealed:
+    """What a check reveals of one event or message: shown only by ``decrypt``."""
+
+    event_type: str | None
+    content: Mapping[str, Any]
+
+    def body(self) -> dict[str, Any]:
+        body: dict[str, Any] = {"content": _plain(self.content)}
+        if self.event_type is not None:
+            body["event_type"] = self.event_type
+        return body
+
+
+@dataclass(frozen=True)
+class Checked:
+    """One ``EvidenceResult`` without its content, and the content apart."""
+
+    result: dict[str, Any]
+    sealed: Sealed | None
+
+    @property
+    def status(self) -> str:
+        return str(self.result["status"])
+
+
+def _plain(value: Any) -> Any:
+    """Synapse's frozen event content (immutable mappings, tuples) as plain JSON values."""
+    if isinstance(value, Mapping):
+        return {str(k): _plain(v) for k, v in value.items()}
+    if isinstance(value, list | tuple):
+        return [_plain(v) for v in value]
+    return value
+
+
+def redacted(event: Mapping[str, Any]) -> bool:
+    unsigned = event.get("unsigned")
+    return isinstance(unsigned, Mapping) and "redacted_because" in unsigned
+
+
+def _found(base: dict[str, Any], event: Mapping[str, Any]) -> dict[str, Any]:
+    sender, ts = event.get("sender"), event.get("origin_server_ts")
+    if isinstance(sender, str):
+        base["sender"] = sender
+    if isinstance(ts, int) and not isinstance(ts, bool) and 0 <= ts <= MAX_TS:
+        base["origin_server_ts"] = ts
+    return base
+
+
+def _check_event(
+    entry: EventsSubmission,
+    event_id: str,
+    event: Mapping[str, Any] | None,
+    reporter: str,
+    server_name: str,
+) -> Checked:
+    base: dict[str, Any] = {
+        "type": entry.kind,
+        "status": Status.NOT_FOUND.value,
+        "verified_by": server_name,
+        "room_id": entry.room_id,
+        "event_id": event_id,
+    }
+    if event is None or event.get("room_id") != entry.room_id:
+        return Checked(base, None)
+    base = _found(base, event)
+    if redacted(event):
+        return Checked({**base, "status": Status.FAILED.value, "failure": REDACTED}, None)
+    if entry.session is not None:
+        checked = check_event(entry.session, event, room_id=entry.room_id, reporter=reporter)
+        if checked.status is not Status.VERIFIED or checked.event is None:
+            return Checked(
+                {**base, "status": checked.status.value, "failure": checked.reason}, None
+            )
+        content = checked.event.get("content")
+        sealed = Sealed(str(checked.event["type"]), content if isinstance(content, Mapping) else {})
+        return Checked({**base, "status": Status.VERIFIED.value}, sealed)
+    event_type, content = event.get("type"), event.get("content")
+    if event_type == ENCRYPTED:
+        return Checked({**base, "status": Status.FAILED.value, "failure": ENCRYPTED_EVENT}, None)
+    sealed = Sealed(
+        str(event_type) if isinstance(event_type, str) else None,
+        content if isinstance(content, Mapping) else {},
+    )
+    return Checked({**base, "status": Status.VERIFIED.value}, sealed)
+
+
+async def check_evidence(
+    entries: Iterable[Submission],
+    events: EventReader,
+    *,
+    reporter: str,
+    server_name: str,
+) -> list[Checked]:
+    """Every cited event read from this server's copy and checked; direct messages as
+    leads. An event of the reporter's own is an error of the request: it is found
+    before anything is kept or answered."""
+    entries = list(entries)
+    stored: dict[tuple[str, str], Mapping[str, Any] | None] = {}
+    for entry in entries:
+        if isinstance(entry, EventsSubmission):
+            for event_id in entry.event_ids:
+                try:
+                    event = await events.event(entry.room_id, event_id)
+                except AdminApiError as e:
+                    # Synapse cannot serve some events, such as another server's invite
+                    # of an account here: they count as not found.
+                    logger.warning("could not read a cited event (%d)", e.code)
+                    event = None
+                if event is not None and event.get("room_id") != entry.room_id:
+                    event = None
+                if event is not None and event.get("sender") == reporter:
+                    raise evidence_invalid("reports cannot cite the reporter's own events")
+                stored[(entry.room_id, event_id)] = event
+    results: list[Checked] = []
+    for entry in entries:
+        if isinstance(entry, EventsSubmission):
+            for event_id in entry.event_ids:
+                event = stored[(entry.room_id, event_id)]
+                results.append(_check_event(entry, event_id, event, reporter, server_name))
+        else:
+            for message in entry.messages:
+                result = {
+                    "type": "direct",
+                    "status": UNVERIFIED,
+                    "from": message.sender,
+                    "ts": message.ts,
+                }
+                results.append(Checked(result, Sealed(None, {"body": message.body})))
+    return results
+
+
+# ---- The evidence key --------------------------------------------------------------------
+
+
+class EvidenceSealError(Exception):
+    """Sealed evidence that this key cannot open: another key, or damaged."""
+
+
+class EvidenceKey:
+    """The module's own key for the content of checked evidence: AES-256-GCM, with a key
+    derived from the configured secret (``governance.evidence_key`` or
+    ``evidence_key_path``) and the report ID as associated data, so that sealed content
+    cannot be moved to another report. The secret never goes into the database or a log.
+    """
+
+    def __init__(self, secret: bytes) -> None:
+        if len(secret) < MIN_KEY_BYTES:
+            raise ValueError(f"the evidence key needs at least {MIN_KEY_BYTES} bytes")
+        key = HKDF(algorithm=hashes.SHA256(), length=32, salt=None, info=KEY_LABEL).derive(secret)
+        self._aead = AESGCM(key)
+
+    def __repr__(self) -> str:
+        return "EvidenceKey(...)"
+
+    @classmethod
+    def parse(cls, text: str) -> EvidenceKey:
+        """Base64, standard or URL-safe, padding optional; whitespace is ignored."""
+        compact = "".join(text.split()).replace("-", "+").replace("_", "/")
+        compact += "=" * (-len(compact) % 4)
+        try:
+            secret = base64.b64decode(compact, validate=True)
+        except (binascii.Error, ValueError):
+            raise ValueError("the evidence key must be base64") from None
+        return cls(secret)
+
+    @classmethod
+    def from_config(cls, section: Mapping[str, Any]) -> EvidenceKey | None:
+        """``evidence_key`` (base64) or ``evidence_key_path`` (a file holding it)."""
+        inline, path = section.get("evidence_key"), section.get("evidence_key_path")
+        if inline is not None and path is not None:
+            raise ValueError("governance: give evidence_key or evidence_key_path, not both")
+        if path is not None:
+            if not isinstance(path, str):
+                raise ValueError("governance.evidence_key_path must be a path")
+            try:
+                inline = Path(path).read_text(encoding="ascii")
+            except (OSError, UnicodeDecodeError):
+                raise ValueError("governance.evidence_key_path cannot be read") from None
+        if inline is None:
+            return None
+        if not isinstance(inline, str):
+            raise ValueError("governance.evidence_key must be base64")
+        try:
+            return cls.parse(inline)
+        except ValueError as e:
+            raise ValueError(f"governance.evidence_key: {e}") from None
+
+    @staticmethod
+    def _aad(report_id: str) -> bytes:
+        return KEY_LABEL + b"\x00" + report_id.encode("ascii")
+
+    def seal(self, report_id: str, items: list[Sealed | None]) -> str:
+        """The content of a report's evidence, one item (or None) per result."""
+        plain = json.dumps(
+            [None if item is None else item.body() for item in items],
+            ensure_ascii=False,
+            separators=(",", ":"),
+        ).encode("utf-8")
+        nonce = secrets.token_bytes(NONCE_BYTES)
+        sealed = nonce + self._aead.encrypt(nonce, plain, self._aad(report_id))
+        return SEALED_PREFIX + base64.urlsafe_b64encode(sealed).decode("ascii").rstrip("=")
+
+    def open(self, report_id: str, sealed: str) -> list[dict[str, Any] | None]:
+        if not sealed.startswith(SEALED_PREFIX):
+            raise EvidenceSealError("unknown format")
+        text = sealed[len(SEALED_PREFIX) :]
+        try:
+            raw = base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
+            plain = self._aead.decrypt(raw[:NONCE_BYTES], raw[NONCE_BYTES:], self._aad(report_id))
+            items = json.loads(plain.decode("utf-8"))
+        except (binascii.Error, ValueError, InvalidTag):
+            raise EvidenceSealError("cannot be opened with this key") from None
+        if not isinstance(items, list) or not all(i is None or isinstance(i, dict) for i in items):
+            raise EvidenceSealError("unknown format")
+        return items

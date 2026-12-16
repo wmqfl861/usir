@@ -28,15 +28,35 @@ paths:
         Recipients, which the app shows before the report is sent: this server always.
         For a community created on another server, also that server unless forward is
         false. For a DM with an account on another server, also that account's server
-        unless forward is false. For a listed community, also the directory, whatever
-        forward says. Recipients other than this server get the report through the
-        hand-over of public-governance.yaml: never the reporter's account ID, though they
-        see which server it came from, and for a DM they can tell who reported. The module
-        checks the evidence before it answers: Megolm session keys are used to decrypt and
-        check the cited events on this server, then kept only until the hand-over is
-        picked up (at most 1 hour) and deleted. A check that fails is not an error: the
-        report is kept with the evidence marked failed. Each account may send a limited
-        number of reports per day (M_LIMIT_EXCEEDED).
+        unless forward is false. Either only when this server deals with that server
+        (not blocked, and interoperating, see GET /_usir/public/v1/version). For a listed
+        community, also the directory, whatever forward says, when this server takes part
+        in one; listed is read from this server's copy of the space. Recipients other than
+        this server get the report through the hand-over of public-governance.yaml: never
+        the reporter's account ID, though they see which server it came from, and for a
+        DM they can tell who reported.
+
+        The target: a community this server has a copy of must be a space created on
+        server_name (this server's own communities as their reconciler classes them); one
+        it has none of is taken as named, and its server decides when the report reaches
+        it. A DM is a room of exactly the reporter (joined now or before) and user_id,
+        outside every community. Otherwise USIR_GOVERNANCE_TARGET_INVALID.
+
+        The module checks the evidence before it answers. megolm and room evidence must
+        come from rooms of the target that this server has (the DM's room; the community's
+        space, the rooms its m.space.child events list and the rooms whose org.usir.channel
+        or m.space.parent names it), direct evidence only from a DM, and events the
+        reporter sent cannot be cited: otherwise USIR_GOVERNANCE_EVIDENCE_INVALID, as for
+        a session key that is not a session export. Megolm session keys are used to
+        decrypt and check the cited events against this server's copy, then kept only
+        until the hand-over is picked up (at most 1 hour) and deleted; never stored or
+        logged. A check that fails is not an error: the report is kept with the evidence
+        marked failed and why (failure in EvidenceResult). An event its sender redacted
+        is failed with failure redacted: this server holds it without its content. What
+        the checks reveal is kept encrypted with a key of the module (admin-governance.yaml,
+        decryptReportEvidence). Each account may send governance.reports_per_day reports a
+        day (a tunable, 20 by default; 429 M_LIMIT_EXCEEDED); suspended accounts get 403
+        M_USER_SUSPENDED. The body may be up to 512 KiB.
       requestBody:
         required: true
         content:
@@ -88,6 +108,7 @@ paths:
                         status: {enum: [verified, failed, not_found, unverified]}
         '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+        '403': {$ref: 'common.yaml#/components/responses/Forbidden'}
         '429': {$ref: 'common.yaml#/components/responses/TooManyRequests'}
       x-usir-errors: [USIR_GOVERNANCE_TARGET_INVALID, USIR_GOVERNANCE_EVIDENCE_INVALID]
   /_usir/client/v1/directory/categories:

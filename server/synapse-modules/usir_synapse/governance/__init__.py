@@ -17,6 +17,9 @@ never keeps users' IP addresses. So far:
 - ``sweep``: after a block, this server's users leave the rooms created on blocked
   servers, their private chats with users there, and the rooms of blocked communities.
 - ``megolm``: checking report evidence with the key the reporter hands over.
+- ``reports`` and ``evidence``: reports of a community or of harassment in a private
+  chat, their evidence checked against this server's copy and kept sealed with the
+  evidence key; the reports of the admin API.
 - ``admin`` and ``actions``: the governance admin API of the block list and the
   governance log of who changed what.
 - ``accounts``: suspending, restoring and deactivating this server's accounts through
@@ -33,7 +36,9 @@ never keeps users' IP addresses. So far:
 - ``GovernancePolicy``: installed into ``ctx.policy``, from memory: whether this server
   deals with another server (``servers``) and whether a community is blocked.
 
-``setup`` returns the ``Governance``. The one option is ``admin_ui_dir``.
+``setup`` returns the ``Governance``. Options: ``admin_ui_dir``, and ``evidence_key`` or
+``evidence_key_path`` (base64, at least 32 bytes), the key that seals the content of
+report evidence. Without it reports keep only the check results of their evidence.
 
 Tables start with ``usir_governance_``; upgrade scripts go in ``migrations/`` (see
 ``usir_synapse.common.migrations``). Talks to other sub-packages only through ``common``.
@@ -41,8 +46,10 @@ Tables start with ``usir_governance_``; upgrade scripts go in ``migrations/`` (s
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlsplit
 
 from synapse.api.errors import HttpResponseException
 
@@ -59,8 +66,13 @@ from usir_synapse.governance.blocked_communities import (
 )
 from usir_synapse.governance.communities import CommunitiesAdmin
 from usir_synapse.governance.console import ConsoleResource, register_console
+from usir_synapse.governance.evidence import EvidenceKey
 from usir_synapse.governance.guard import ServerGuard
 from usir_synapse.governance.media import MediaAdmin
+from usir_synapse.governance.reports import PURGE_INTERVAL_MS as REPORT_PURGE_INTERVAL_MS
+from usir_synapse.governance.reports import PURGE_TASK as REPORT_PURGE_TASK
+from usir_synapse.governance.reports import Reports, ReportsApi, ReportStore, Targets
+from usir_synapse.governance.reports import define_tunables as define_report_tunables
 from usir_synapse.governance.servers import (
     INTEROPERATE_WITH_ALL,
     VERSION_PATH,
@@ -78,6 +90,8 @@ from usir_synapse.governance.version import VersionEndpoint
 
 if TYPE_CHECKING:
     from usir_synapse.common.context import ModuleContext
+
+logger = logging.getLogger(__name__)
 
 OWNER = "wp10"
 BLOCKLIST_REFRESH_MS = 60_000
@@ -126,6 +140,19 @@ class GovernancePolicy:
         return self._communities.is_blocked(space_id)
 
 
+def directory_host(ctx: ModuleContext) -> str | None:
+    """The host of the directory this server lists its communities in, from the
+    ``directory`` section of the module config: reports of listed communities go there."""
+    if "directory" not in ctx.config.subpackages:
+        return None
+    url = ctx.config.sections.get("directory", {}).get("url")
+    try:
+        host = urlsplit(url).hostname if isinstance(url, str) else None
+    except ValueError:
+        host = None
+    return host or None
+
+
 class Governance:
     def __init__(
         self,
@@ -133,6 +160,7 @@ class Governance:
         *,
         fetch_version: VersionFetcher | None = None,
         admin_ui_dir: str | None = None,
+        evidence_key: EvidenceKey | None = None,
     ) -> None:
         self.ctx = ctx
         self.admin_ui_dir = admin_ui_dir
@@ -148,6 +176,7 @@ class Governance:
         )
         define_usage_tunables(ctx.tunables)
         define_account_tunables(ctx.tunables)
+        define_report_tunables(ctx.tunables)
         self.usage = UsageLimits(ctx.api, ctx.tunables, ctx.state, ctx.clock_ms)
         self.blocked = BlockedServers(ctx.api)
         self._probe_queue: set[str] = set()
@@ -204,6 +233,20 @@ class Governance:
             ctx.clock_ms,
             on_blocked=self._start_sweep,
         )
+        self.reports = Reports(
+            ctx.api.server_name,
+            ReportStore(ctx.api),
+            Targets(ctx.api, ctx.rooms, ctx.api.server_name, ctx.service.user_id),
+            ctx.admin,
+            evidence_key,
+            limiter=ctx.limiter,
+            usage=ctx.usage,
+            policy=ctx.policy,
+            tunables=ctx.tunables,
+            clock_ms=ctx.clock_ms,
+            directory_host=directory_host(ctx),
+        )
+        self.reports_api = ReportsApi(self.reports, self.log, ctx.clock_ms)
 
     def _schedule_probe(self, server_name: str) -> None:
         self._probe_queue.add(server_name)
@@ -233,6 +276,7 @@ class Governance:
         self.accounts_admin.register(self.ctx.router)
         self.communities_admin.register(self.ctx.router)
         self.media_admin.register(self.ctx.router)
+        self.reports_api.register(self.ctx.router)
         if self.admin_ui_dir is not None:
             self.console = register_console(self.ctx.api, self.admin_ui_dir)
         self.ctx.usage.install(self.usage, owner=OWNER)
@@ -241,15 +285,26 @@ class Governance:
     async def start(self) -> None:
         await self.blocked.load()
         await self.blocked_communities.load()
+        if self.reports.key is None:
+            logger.warning(
+                "governance has no evidence_key_path: reports keep the check results of"
+                " their evidence, not its content"
+            )
         if self.ctx.tasks.runs_periodic_tasks:
             self.ctx.tasks.every("governance_blocklist", BLOCKLIST_REFRESH_MS, self.blocked.load)
             self.ctx.tasks.every(
                 BLOCKED_COMMUNITIES_TASK, BLOCKLIST_REFRESH_MS, self.blocked_communities.load
             )
             self.ctx.tasks.every(SWEEP_TASK, SWEEP_INTERVAL_MS, self._run_sweep)
+            self.ctx.tasks.every(
+                REPORT_PURGE_TASK, REPORT_PURGE_INTERVAL_MS, self._purge_report_content
+            )
+
+    async def _purge_report_content(self) -> None:
+        await self.reports.purge()
 
 
-OPTIONS = frozenset({"admin_ui_dir"})
+OPTIONS = frozenset({"admin_ui_dir", "evidence_key", "evidence_key_path"})
 
 
 def setup(ctx: ModuleContext, config: Mapping[str, Any]) -> Governance:
@@ -257,11 +312,13 @@ def setup(ctx: ModuleContext, config: Mapping[str, Any]) -> Governance:
     unknown = sorted(set(config) - OPTIONS)
     if unknown:
         raise ValueError(
-            f"usir_synapse.governance has no options {unknown}; it takes: admin_ui_dir"
+            f"usir_synapse.governance has no options {unknown}; it takes:"
+            " admin_ui_dir, evidence_key_path (or evidence_key)"
         )
     admin_ui_dir = config.get("admin_ui_dir")
     if admin_ui_dir is not None and not isinstance(admin_ui_dir, str):
         raise ValueError("governance.admin_ui_dir must be the path of a directory")
-    governance = Governance(ctx, admin_ui_dir=admin_ui_dir)
+    evidence_key = EvidenceKey.from_config(config)
+    governance = Governance(ctx, admin_ui_dir=admin_ui_dir, evidence_key=evidence_key)
     governance.register()
     return governance

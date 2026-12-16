@@ -212,12 +212,32 @@ components:
           description: Sender of the event. Never the reporter; reports cannot cite the reporter's own events.
           $ref: 'common.yaml#/components/schemas/UserId'
         origin_server_ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
+        event_type:
+          type: string
+          maxLength: 255
+          description: The event's type, decrypted for megolm; given with content.
         content:
           type: object
           description: >
             The event content: decrypted for megolm, as stored for room. For direct, an
-            object with body only. Absent when the status is failed or not_found.
+            object with body only. Absent when the status is failed or not_found, and in
+            the reporting server's own report details, where only decryptReportEvidence
+            (admin-governance.yaml) shows it.
           additionalProperties: true
+        failure:
+          type: string
+          pattern: '^[a-z][a-z0-9_]{0,31}$'
+          description: >
+            failed only: which check failed, a fixed word. redacted: the sender redacted
+            the event, so the server holds it without content. encrypted: an encrypted
+            event cited as room evidence. not_encrypted, not_megolm, other_session: the
+            event is not of the key's Megolm session. before_export: the key starts after
+            the event's message index. bad_signature, bad_mac: the ciphertext was not made
+            by the session or does not fit the key. bad_ciphertext, bad_padding,
+            plaintext_not_json, plaintext_not_event, other_room: the decrypted message is
+            broken or names another room. not_base64, index_out_of_range and the words
+            starting with message_: the stored message is not in the Megolm format. New
+            words may be added.
         from:
           description: direct only. Who wrote the message.
           enum: [reported, reporter]
