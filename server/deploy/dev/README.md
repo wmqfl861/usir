@@ -58,7 +58,7 @@ USIR_DEV_LIMITS=baseline tools/dev/env.sh up   # 用配置基线的限速，见�
 
 - 身份密钥：每台服务器一把。`env.sh up` 生成 `.local/identity_key_hs1` 和 `.local/identity_key_hs2`（32 个随机字节的 base64，只有所有者能读），Synapse 容器启动时以 root 把它复制到数据卷里的 `/data/usir/identity_key`，只有 Synapse 的用户能读。模块只存邮箱、手机号和验证码的带密钥哈希，数据库里的指纹对不上时拒绝服务：有了账号之后换密钥，`/_usir` 一律回 503 `USIR_SERVICE_UNAVAILABLE`。所以密钥和数据要一起删，用 `env.sh reset`，不要单独删 `.local/`。
 - 走一遍邮箱登录：`POST /_usir/client/v1/auth/challenge`（`{"v": 1, "method": "email"}`），把应答里的 `params` 原样交给替身的 `POST /_fake/pow` 解题；`POST /_usir/client/v1/auth/email/start` 带上地址和 `{"challenge_id", "solution"}`；从 Mailpit 取 6 位验证码，`POST /_usir/client/v1/auth/email/verify`；再用返回的 `login_token` 和 `device_id` 做 `m.login.token` 登录。冒烟测试的 `check_email_login` 是一个例子。地址用 `@usir.test` 结尾的就行，邮件都停在 Mailpit 里。
-- 限额：模块按客户端地址计数，直连 `8008`、`8009` 端口的请求都算在开发网络的网关地址下。每个地址先发 10 封验证码，之后每小时 10 封；每小时注册 5 个新账号（可调数值 `auth.registrations_per_hour`）。同一个邮箱每分钟一封。这些计数只在内存里，`docker compose -p usir-dev restart hs1` 就清零。要大量建账号的测试用开发登录。
+- 限额：模块按客户端地址计数，直连 `8008`、`8009` 端口的请求都算在开发网络的网关地址下。每个地址先发 10 封验证码，之后每小时 10 封；同一个邮箱每分钟一封。每个地址每小时注册的新账号数（可调数值 `auth.registrations_per_hour`）在 `common.yaml` 里从默认的 5 放宽到 1000，其他可调数值都用模块的默认值，两种限速模式一样。这些计数只在内存里，`docker compose -p usir-dev restart hs1` 就清零。要大量建账号的测试用开发登录。
 
 ## coturn
 

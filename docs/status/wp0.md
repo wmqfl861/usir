@@ -56,7 +56,7 @@ WP0 分三段：骨架（本线程）、0A 接口约定和服务器底座（本�
 - 经 Synapse 回调拒绝请求时，客户端收到的 `errcode` 就是 `USIR_` 码，这依赖 Synapse 没有写进文档的行为。`tests/integration/` 按 `contracts/testvectors/errors/callback.json` 核对它，升级 Synapse 时这个测试必须通过。WP1 的集成测试另外核对过，1.167.0 的 `check_login_for_spam` 返回（错误码，字段）的元组同样生效。
 - 配置基线的初版在 `server/deploy/dev/synapse/baseline.yaml`，这个文件已登记给 WP1。开发环境的 `UsirModule` 配置填了 `client_address_header` 和两个入口代理的 `trusted_proxies`（#10 之后）。入口代理的做法（只在 `/auth/` 和 `/_usir/public/` 上带 `X-Usir-Client-Address`，删掉所有转发头，不转发 `/_synapse/admin`）在 `server/deploy/dev/ingress/Caddyfile`，冒烟测试经回显的上游逐条检查，生产的代理配置可以照着写。
 - 替身的接口见 `server/deploy/dev/README.md`。TURN 的共享密钥在 `server/deploy/dev/.local/turn_secret`，中继子包签发凭据时用它。
-- 邮箱验证码（#27 之后）：开发环境的 `UsirModule` 配置加了 `auth.identity_key_path` 和 `auth.email`，验证码发到 Mailpit。两台服务器各有一把身份密钥，`env.sh up` 生成在 `.local/identity_key_hs1`、`.local/identity_key_hs2`，`env.sh reset` 连同数据一起删。冒烟测试在 hs1 上走一遍邮箱验证码的注册和登录（人机验证题由替身的 `POST /_fake/pow` 按接口约定解），也就覆盖了 `auth` 的表在 PostgreSQL 上的读写。开发环境沿用模块默认的可调数值，同一个地址每小时只能注册 5 个账号；要放宽时在 `common.yaml` 的 `UsirModule` 配置里加 `tunables:`。`auth.admin_link_key_path` 等 WP1 引入它的 PR 合并后再加，未知的键会让模块启动失败。
+- 邮箱验证码（#27 之后）：开发环境的 `UsirModule` 配置加了 `auth.identity_key_path` 和 `auth.email`，验证码发到 Mailpit。两台服务器各有一把身份密钥，`env.sh up` 生成在 `.local/identity_key_hs1`、`.local/identity_key_hs2`，`env.sh reset` 连同数据一起删。冒烟测试在 hs1 上走一遍邮箱验证码的注册和登录（人机验证题由替身的 `POST /_fake/pow` 按接口约定解），也就覆盖了 `auth` 的表在 PostgreSQL 上的读写。可调数值按 WP1 的意见只改了一个：`auth.registrations_per_hour` 放宽到 1000，因为开发环境的请求都算在网关地址下；其他用模块的默认值。`auth.admin_link_key_path` 等 WP1 引入它的 PR 合并后再加，未知的键会让模块启动失败。
 
 ## 给 WP3 和 WP9 的交接说明（开启时）
 

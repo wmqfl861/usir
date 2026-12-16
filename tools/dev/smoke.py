@@ -679,7 +679,7 @@ def check_email_login(suffix: str) -> None:
     status, issued = http_json("POST", f"{HS1}{AUTH}/email/verify", body, expect=None)
     if status == 429:
         raise SmokeError(
-            "hs1 registers 5 accounts per client address an hour: restart it with "
+            "hs1 refused to register another account from this client address: restart it with "
             f"`docker compose -p usir-dev restart hs1` and run the smoke test again ({issued})"
         )
     check(status == 200, f"email/verify: expected 200, got {status}: {issued}")

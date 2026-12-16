@@ -54,6 +54,11 @@ modules:
       # from the host and count under the address of the dev network's gateway.
       client_address_header: X-Usir-Client-Address
       trusted_proxies: ["10.231.0.10", "10.231.0.20"]
+      # The module's defaults, except that registrations per client address are
+      # raised from 5 an hour (WP1): every request from the host counts under the
+      # gateway's address, and tests register many accounts.
+      tunables:
+        auth.registrations_per_hour: 1000
       auth:
         # Email addresses and codes are kept only as hashes keyed with it. Each
         # server has its own, made by env.sh up and copied here by the entrypoint
