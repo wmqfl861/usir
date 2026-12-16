@@ -34,7 +34,7 @@ sudo bash install.sh --domain hs1.example.org
 2. 没有 Docker 时，从 Docker 官方的软件源安装 Docker 和 compose 插件。
 3. 不在仓库里运行时，从 GitHub 下载 `--ref` 指定的版本，默认 `main`。
 4. 生成密钥，写进 `/opt/usir/secrets/`。已经有的不再重新生成。
-5. 用官方的 Synapse 镜像加上 `usir_synapse` 构建本机的 Synapse 镜像。开发登录的包 `usir_synapse_dev` 不会进镜像。
+5. 构建本机的 Synapse 镜像：官方的 Synapse 镜像加上 `usir_synapse` 和网页后台。网页后台先在一个 Node 容器里按 `web/admin/Dockerfile` 构建，要从 npm 下载依赖，镜像里只放构建好的文件。开发登录的包 `usir_synapse_dev` 不会进镜像。
 6. 写好配置，启动四个容器，等它们都正常运行。
 7. 自检，见下面“自检”一节。
 8. 第一次安装时发放第一批邀请码，默认 5 个，每个能用 1 次，30 天内有效，只打印这一次。
@@ -59,11 +59,17 @@ sudo bash install.sh --domain hs1.example.org
 
 服务器在云服务商的 1:1 NAT 后面时（公网地址不在本机网卡上，很多云服务器都是这样），脚本会自动告诉中继它的公网地址。
 
+服务器经一个会重新签发 TLS 的代理上网时（比如公司的代理），构建网页后台时 npm 不认代理的证书。这时用环境变量 `USIR_BUILD_CA` 指出代理的 CA 证书，构建就在宿主网络上进行，并带上这个 shell 的代理设置。证书只在构建时用，不进镜像：
+
+```sh
+sudo USIR_BUILD_CA=/root/proxy-ca.pem HTTPS_PROXY=http://proxy.example:3128 bash install.sh --domain hs1.example.org
+```
+
 ## 装好之后
 
 ### 注册和邀请码
 
-自建服务器默认不开放注册，新用户要凭部署者发的邀请码注册。管理用命令行 `usir-admin`，网页后台做好之前由它代替：
+自建服务器默认不开放注册，新用户要凭部署者发的邀请码注册。网页后台的功能还在陆续加上，现在管理用命令行 `usir-admin`：
 
 ```sh
 usir-admin invite create --count 10 --max-uses 1 --days 30   # 发放
@@ -74,7 +80,9 @@ usir-admin config set auth.invite_code_required=false          # 开放注册，
 usir-admin --help
 ```
 
-`usir-admin link --name <你的名字>` 签发网页后台的一次性登录链接，15 分钟内有效。网页后台还在开发中。
+### 网页后台
+
+网页后台在 `https://<服务器名>/admin/`。用 `usir-admin link --name <你的名字>` 签发一次性的登录链接，15 分钟内有效，在浏览器里打开它就登录了。名字记进治理日志。
 
 ### 自检
 
@@ -86,6 +94,7 @@ usir-admin --help
 
 - 证书有效，客户端接口、联邦接口和服务器的签名公钥可以访问，联邦走 443 端口。
 - 服务器信息接口可以访问，列出开放的注册方式、是否要邀请码、有没有中继。
+- 网页后台可以打开。
 - 开发登录的路径返回 404，镜像里没有开发登录的包。
 - Synapse 自己的管理接口不对外，自己的注册接口关闭，没有密码登录。
 - 中继：地址探测有应答；用模块签发的凭据能在 UDP 和 TCP 上分配到中继，转发地址是公网地址；拒绝转发到内网和本机的地址；可以转发到本服务器自己的公网地址。
@@ -148,4 +157,3 @@ cd /opt/usir && docker compose down
 - 中继同时监听 443 端口。TCP 443 已经被入口代理占用，要和中继共用就得在前面加一层按协议分流的转发。第一版只用 3478，做法由“中继”和“从中国大陆连接”两项验证的结果决定。经 TLS 的中继同样等这两项验证。
 - 升级和备份的专用脚本（第三阶段）。现在升级就是再运行一次 `install.sh`。
 - “不保留 IP”的自检（第二阶段）。
-- 网页后台（WP10）。
