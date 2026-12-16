@@ -135,6 +135,11 @@ check_directory() {
   else
     skip "directory tests" "set USIR_DIRECTORY_TEST_DATABASE_URL (server/directory/README.md)"
   fi
+  if have cargo-deny; then
+    step "directory cargo-deny" bash -c "cd server/directory && cargo deny --locked check"
+  else
+    skip "directory cargo-deny" "cargo install cargo-deny --version 0.22.3 --locked"
+  fi
 }
 
 check_core() {
