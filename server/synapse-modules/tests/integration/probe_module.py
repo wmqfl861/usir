@@ -25,7 +25,7 @@ from synapse.module_api.errors import Codes
 
 from usir_synapse.common.errors import UsirError, callback_rejection
 from usir_synapse.common.ratelimit import AddressRateLimiter, Limit
-from usir_synapse.common.router import Access, AdminSession, Call, Group, router_for
+from usir_synapse.common.router import Access, Call, Group, router_for
 from usir_synapse.common.service import (
     AdminApiError,
     ServiceAccount,
@@ -34,7 +34,6 @@ from usir_synapse.common.service import (
 )
 from usir_synapse.common.state import MemoryStateStore
 
-ADMIN_COOKIE_VALUE = "probe-session"
 CALLBACK_VECTORS = (
     Path(__file__).resolve().parents[4] / "contracts" / "testvectors" / "errors" / "callback.json"
 )
@@ -123,13 +122,6 @@ class CallbackProbe:
         return NOT_SPAM
 
 
-class _Sessions:
-    async def verify(self, token: str) -> AdminSession | None:
-        if token == ADMIN_COOKIE_VALUE:
-            return AdminSession("probe", "probe-operator", 2**53 - 1)
-        return None
-
-
 class ProbeModule:
     def __init__(self, config: dict[str, Any], api: ModuleApi) -> None:
         self._api = api
@@ -141,8 +133,8 @@ class ProbeModule:
         self._admin = SynapseAdminClient(
             service, config["admin_api_base_url"], SynapseHttpSender(api)
         )
+        # Admin sessions are the real ones of usir_synapse.auth, loaded before the probe.
         router = router_for(api)
-        router.install_admin_sessions(_Sessions(), owner="probe")
         router.add(
             Group.CLIENT, "GET", "/probe/whoami", self._whoami, access=Access.USER, owner="probe"
         )

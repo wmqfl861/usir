@@ -21,7 +21,7 @@ import hmac
 import re
 import unicodedata
 from collections.abc import Callable
-from typing import Any
+from typing import Any, TypeVar
 
 from usir_synapse.common.migrations import DatabaseRunner
 
@@ -42,24 +42,31 @@ class IdentityKeyMismatchError(RuntimeError):
     """The configured identity key is not the one the stored identities were made with."""
 
 
-class IdentityKey:
-    """The secret behind every identity hash and code hash."""
+class SecretKey:
+    """A secret of at least 32 bytes from the configuration, never shown in a repr."""
 
     def __init__(self, key: bytes) -> None:
         if len(key) < MIN_KEY_BYTES:
-            raise ValueError(f"the identity key needs at least {MIN_KEY_BYTES} bytes")
+            raise ValueError(f"the key needs at least {MIN_KEY_BYTES} bytes")
         self._key = bytes(key)
 
     @classmethod
-    def parse(cls, text: str) -> IdentityKey:
+    def parse(cls: type[_K], text: str) -> _K:
         """Base64, standard or URL-safe, padding optional; whitespace is ignored."""
         compact = "".join(text.split()).replace("-", "+").replace("_", "/")
         compact += "=" * (-len(compact) % 4)
         try:
             raw = base64.b64decode(compact, validate=True)
         except (binascii.Error, ValueError):
-            raise ValueError("the identity key must be base64") from None
+            raise ValueError("the key must be base64") from None
         return cls(raw)
+
+
+_K = TypeVar("_K", bound=SecretKey)
+
+
+class IdentityKey(SecretKey):
+    """The secret behind every identity hash and code hash."""
 
     def _mac(self, *parts: bytes) -> str:
         return hmac.new(self._key, b"\x00".join(parts), hashlib.sha256).hexdigest()

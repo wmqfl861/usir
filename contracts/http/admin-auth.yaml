@@ -3,7 +3,7 @@
 openapi: 3.1.0
 info:
   title: U社 admin API - session, invite codes and configuration
-  version: 0.1.0
+  version: 0.2.0
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -13,6 +13,32 @@ info:
     Used by the governance backend and the self-hosted server's admin UI. The backend
     never calls the Synapse admin API itself and the browser never holds a Matrix access
     token: actions are carried out by the module as the service account.
+
+
+    Logging in. There are no passwords. The deployer runs the command line on the server
+    (`usir-admin -c homeserver.yaml link --name <who>`, usir_synapse.auth.admin_cli),
+    which prints `<public_baseurl>admin/#link=<link_token>`. The token is made offline
+    with the server's admin link key and names who acts (1 to 32 of a-z, 0-9, `_`, `.`,
+    `-`, starting with a letter or digit), which the governance log records. It is
+    valid for 15 minutes (the command line allows up to 24 hours), works once and only
+    on the server it was made for. It sits after `#` so that no server or proxy log
+    sees it: the UI reads it from the fragment, removes it from the address bar
+    (history.replaceState) and posts it to POST /_usir/admin/v1/session, which sets the
+    session cookie. The session lasts 8 hours and is not extended; after that, or after
+    logging out, a new link is needed. A server without an admin link key starts no
+    session: every call answers 401.
+
+
+    The same command line can stand in for the UI: `invite create|list|revoke`,
+    `config get|set` and `call <METHOD> <path> [body]` for any /_usir/admin/v1 endpoint
+    log in with a link of their own, make their calls on the local listener and log out.
+
+
+    Requests from other sites are refused (see the adminSession scheme in common.yaml):
+    POST, PUT, PATCH and DELETE answer 403 M_FORBIDDEN when Sec-Fetch-Site is cross-site
+    or Origin is neither the server's public_baseurl nor one of the module's
+    admin_origins, and 415 M_NOT_JSON unless POST, PUT, PATCH and a DELETE with a body
+    carry Content-Type application/json.
 servers:
   - url: /
 paths:
@@ -20,7 +46,15 @@ paths:
     post:
       operationId: createAdminSession
       summary: Exchange a one-time login link for a short-lived session
-      description: The deployer issues the link on the server's command line. Sets the session cookie.
+      description: >
+        The deployer issues the link on the server's command line. Sets the session
+        cookie `usir_admin_session` (HttpOnly, Secure, SameSite=Strict, Path=/_usir/admin/,
+        Max-Age 8 hours). A link that is forged, made for another server, expired, used
+        already, or reaches a server without an admin link key answers 401
+        USIR_ADMIN_SESSION_INVALID and sets no cookie. Refusals are rate limited per
+        client address (429 M_LIMIT_EXCEEDED); good links never are. The same checks
+        against other sites as for the other admin calls apply, so that no other site
+        can log a browser into a session of its choosing.
       security: []
       requestBody:
         required: true
@@ -31,10 +65,17 @@ paths:
               required: [v, link_token]
               properties:
                 v: {$ref: 'common.yaml#/components/schemas/V'}
-                link_token: {type: string}
+                link_token:
+                  type: string
+                  description: Opaque; the part after `#link=` of the login link.
+                  maxLength: 512
       responses:
         '200':
           description: Session created.
+          headers:
+            Set-Cookie:
+              description: usir_admin_session=<value>; Path=/_usir/admin/; Max-Age=28800; Secure; HttpOnly; SameSite=strict
+              schema: {type: string}
           content:
             application/json:
               schema:
@@ -43,12 +84,38 @@ paths:
                 properties:
                   v: {$ref: 'common.yaml#/components/schemas/V'}
                   expires_ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
+        '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+        '403': {$ref: 'common.yaml#/components/responses/Forbidden'}
+        '415': {$ref: '#/components/responses/NotJson'}
         '429': {$ref: 'common.yaml#/components/responses/TooManyRequests'}
       x-usir-errors: [USIR_ADMIN_SESSION_INVALID]
+    get:
+      operationId: getAdminSession
+      summary: Who is logged in, and until when
+      description: The UI cannot read the HttpOnly cookie; it asks here, for example after a reload.
+      security: [{adminSession: []}]
+      responses:
+        '200':
+          description: The session.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [v, actor, expires_ts]
+                properties:
+                  v: {$ref: 'common.yaml#/components/schemas/V'}
+                  actor:
+                    type: string
+                    description: The name the login link was issued for.
+                    pattern: '^[a-z0-9][a-z0-9_.-]{0,31}$'
+                  expires_ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+      x-usir-errors: [USIR_ADMIN_SESSION_REQUIRED, USIR_ADMIN_SESSION_INVALID]
     delete:
       operationId: deleteAdminSession
       summary: Log out of the backend
+      description: Ends the session on the server and clears the cookie (Max-Age=0).
       security: [{adminSession: []}]
       responses:
         '200':
@@ -57,10 +124,16 @@ paths:
             application/json:
               schema: {$ref: 'common.yaml#/components/schemas/Ok'}
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+        '403': {$ref: 'common.yaml#/components/responses/Forbidden'}
+      x-usir-errors: [USIR_ADMIN_SESSION_REQUIRED, USIR_ADMIN_SESSION_INVALID]
   /_usir/admin/v1/invite_codes:
     get:
       operationId: listInviteCodes
       summary: List invite codes
+      description: >
+        All codes, revoked, expired and used-up ones included, ordered by code, at most
+        100 per page. next_cursor is present when the page is full; the page after it
+        may be empty. A cursor that this server did not give answers 400 M_INVALID_PARAM.
       security: [{adminSession: []}]
       parameters:
         - $ref: 'common.yaml#/components/parameters/Cursor'
@@ -78,11 +151,17 @@ paths:
                     type: array
                     items: {$ref: '#/components/schemas/InviteCode'}
                   next_cursor: {$ref: 'common.yaml#/components/schemas/Cursor'}
+        '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
       x-usir-errors: [USIR_ADMIN_SESSION_REQUIRED, USIR_ADMIN_SESSION_INVALID]
     post:
       operationId: createInviteCode
       summary: Issue an invite code with optional use count and expiry
+      description: >
+        Without max_uses the code can be used any number of times; without expires_ts it
+        does not expire. A registration uses the code up only when the account is
+        created. 400 M_INVALID_PARAM for max_uses outside 1 to 1000000 or expires_ts not
+        in the future.
       security: [{adminSession: []}]
       requestBody:
         required: true
@@ -93,7 +172,7 @@ paths:
               required: [v]
               properties:
                 v: {$ref: 'common.yaml#/components/schemas/V'}
-                max_uses: {type: integer, minimum: 1}
+                max_uses: {type: integer, minimum: 1, maximum: 1000000}
                 expires_ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
       responses:
         '200':
@@ -101,15 +180,22 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/InviteCode'}
+        '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+        '403': {$ref: 'common.yaml#/components/responses/Forbidden'}
+        '415': {$ref: '#/components/responses/NotJson'}
       x-usir-errors: [USIR_ADMIN_SESSION_REQUIRED, USIR_ADMIN_SESSION_INVALID]
   /_usir/admin/v1/invite_codes/{code}:
     delete:
       operationId: revokeInviteCode
       summary: Revoke an invite code
+      description: >
+        The code may be written in any case, with or without hyphens. Revoking a revoked
+        code again is fine; an unknown code answers 404 M_NOT_FOUND. Registrations
+        already made with the code stay.
       security: [{adminSession: []}]
       parameters:
-        - {name: code, in: path, required: true, schema: {type: string}}
+        - {name: code, in: path, required: true, schema: {type: string, maxLength: 64}}
       responses:
         '200':
           description: Revoked.
@@ -117,6 +203,7 @@ paths:
             application/json:
               schema: {$ref: 'common.yaml#/components/schemas/Ok'}
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+        '403': {$ref: 'common.yaml#/components/responses/Forbidden'}
         '404': {$ref: 'common.yaml#/components/responses/NotFound'}
       x-usir-errors: [USIR_ADMIN_SESSION_REQUIRED, USIR_ADMIN_SESSION_INVALID]
   /_usir/admin/v1/config:
@@ -126,7 +213,7 @@ paths:
       description: >
         Retention periods, limits and other tunables, including the switch and the
         proof-of-work difficulty of each registration method and whether an invite
-        code is required.
+        code is required. Every tunable that the sub-packages define is listed.
       security: [{adminSession: []}]
       responses:
         '200':
@@ -139,6 +226,11 @@ paths:
     patch:
       operationId: updateConfig
       summary: Change tunable values; effective immediately without a restart
+      description: >
+        All or nothing: when one value is unknown, of the wrong type, out of bounds or
+        not among the choices, the answer is 400 M_INVALID_PARAM naming the key and no
+        value changes. An integer is accepted for a number. Changed values are kept
+        across restarts and win over the deployment's defaults in the module config.
       security: [{adminSession: []}]
       requestBody:
         required: true
@@ -161,19 +253,31 @@ paths:
               schema: {$ref: '#/components/schemas/Config'}
         '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+        '403': {$ref: 'common.yaml#/components/responses/Forbidden'}
+        '415': {$ref: '#/components/responses/NotJson'}
       x-usir-errors: [USIR_ADMIN_SESSION_REQUIRED, USIR_ADMIN_SESSION_INVALID]
 components:
   securitySchemes:
     adminSession: {$ref: 'common.yaml#/components/securitySchemes/adminSession'}
+  responses:
+    NotJson:
+      description: A POST, PUT or PATCH (or a DELETE with a body) without Content-Type application/json (M_NOT_JSON).
+      content:
+        application/json:
+          schema: {$ref: 'common.yaml#/components/schemas/Error'}
   schemas:
     InviteCode:
       type: object
       required: [v, code, uses, created_ts]
       properties:
         v: {$ref: 'common.yaml#/components/schemas/V'}
-        code: {type: string}
+        code:
+          type: string
+          description: 12 characters without look-alikes, shown in groups of four.
+          pattern: '^[2-9A-HJ-NP-Z]{4}-[2-9A-HJ-NP-Z]{4}-[2-9A-HJ-NP-Z]{4}$'
+          examples: [K7QM-2XRA-9WEH]
         uses: {type: integer, minimum: 0}
-        max_uses: {type: integer, minimum: 1}
+        max_uses: {type: integer, minimum: 1, maximum: 1000000}
         expires_ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
         created_ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
         revoked: {type: boolean}
@@ -184,12 +288,31 @@ components:
         v: {$ref: 'common.yaml#/components/schemas/V'}
         values:
           type: object
-          description: Key to {value, default, min, max}. The key list comes from the subpackages' registrations.
+          description: >
+            Tunable key (`<sub-package>.<name>`, for example auth.invite_code_required) to
+            its entry. The key list comes from the sub-packages' definitions.
           additionalProperties:
             type: object
-            required: [value, default]
+            required: [value, default, type, description]
             properties:
-              value: {}
-              default: {}
+              value:
+                description: The value in effect, of the entry's type.
+                type: [boolean, integer, number, string]
+              default:
+                description: The value without a change made here, of the entry's type.
+                type: [boolean, integer, number, string]
+              type:
+                description: The JSON type of the value, for the UI's input field.
+                enum: [boolean, integer, number, string]
+              description:
+                type: string
+                description: >
+                  A short note from the defining sub-package, in the language it was
+                  written in (Chinese or English); the UI may show its own text per key
+                  instead.
               min: {type: number}
               max: {type: number}
+              choices:
+                description: For strings, the allowed values.
+                type: array
+                items: {type: string}

@@ -18,6 +18,10 @@ requires-python = ">=3.13"
 # development in requirements-dev.txt.
 dependencies = []
 
+[project.scripts]
+# The back end on the command line (usir_synapse/auth/admin_cli.py).
+usir-admin = "usir_synapse.auth.admin_cli:main"
+
 [tool.setuptools.packages.find]
 include = ["usir_synapse", "usir_synapse.*"]
 

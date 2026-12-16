@@ -26,7 +26,11 @@ Access:
   verifier that ``auth`` installs (WP1). Until one is installed every admin call fails.
   State-changing admin calls must carry ``Content-Type: application/json`` and must not
   come from another site (``Sec-Fetch-Site``, ``Origin``), which keeps forms on other
-  sites from using the cookie. WP1 finalises the session and its CSRF protection.
+  sites from using the cookie. The cookie is ``HttpOnly``, ``Secure`` and
+  ``SameSite=Strict`` on the path ``/_usir/admin/`` (usir_synapse.auth.admin).
+- ``Access.ADMIN_LOGIN``: the one admin route without a session, the exchange of a login
+  link for one. The same checks against other sites apply, so that no other site can
+  log a browser into a session of its choosing.
 
 Until the module finished starting (migrations, tunables), requests wait at the gate;
 if start-up failed, they answer 503 ``USIR_SERVICE_UNAVAILABLE``.
@@ -87,6 +91,7 @@ class Access(enum.Enum):
     NONE = "none"
     USER = "user"
     ADMIN = "admin"
+    ADMIN_LOGIN = "admin_login"
 
 
 @dataclass(frozen=True)
@@ -275,10 +280,10 @@ class Router:
             raise ValueError(f"unsupported method {method}")
         if group is Group.PUBLIC and access is not Access.NONE:
             raise ValueError("the public group has no authentication")
-        if group is Group.ADMIN and access is not Access.ADMIN:
+        if group is Group.ADMIN and access not in (Access.ADMIN, Access.ADMIN_LOGIN):
             raise ValueError("every admin route needs the admin session")
-        if group is Group.CLIENT and access is Access.ADMIN:
-            raise ValueError("the client group cannot use the admin session")
+        if group is not Group.ADMIN and access in (Access.ADMIN, Access.ADMIN_LOGIN):
+            raise ValueError("only the admin group uses the admin session")
         route = Route(group, method, template, compile_template(template), handler, access, owner)
         for existing in self._routes[group]:
             if existing.method == method and existing.template == template:
@@ -333,6 +338,8 @@ class Router:
         elif route.access is Access.ADMIN:
             self._check_admin_request(request, method)
             call.admin = await self._admin_session(request)
+        elif route.access is Access.ADMIN_LOGIN:
+            self._check_admin_request(request, method)
         return await route.handler(call)
 
     async def _admin_session(self, request: SynapseRequest) -> AdminSession:

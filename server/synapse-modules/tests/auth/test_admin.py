@@ -1,0 +1,357 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""The admin back end: login links, the session cookie, invite codes, tunables."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+
+from tests.auth.harness import ADMIN_LINK_KEY, Server, make_server
+from usir_synapse.auth.admin import (
+    LINK_LIMIT,
+    LINK_TTL_MS,
+    SESSION_TTL_MS,
+    AdminLinkKey,
+    config_body,
+    make_link_token,
+    read_link_token,
+)
+from usir_synapse.common.signing import b64url, b64url_decode
+from usir_synapse.common.testing import resolve
+from usir_synapse.common.tunables import Tunables
+
+KEY = AdminLinkKey.parse(ADMIN_LINK_KEY)
+OTHER = AdminLinkKey(b"\x09" * 32)
+NOW = 1_800_000_000_000
+SERVER = "hs1.usir.test"
+
+
+@pytest.fixture
+def server() -> Server:
+    return make_server(admin=True)
+
+
+def errcode(answer: dict[str, Any]) -> str:
+    return str(answer.get("errcode"))
+
+
+def exchange(server: Server, token: str, **kwargs: Any) -> tuple[int, dict[str, Any], Any]:
+    return server.admin_request("POST", "/session", {"v": 1, "link_token": token}, **kwargs)
+
+
+def link(server: Server, actor: str = "ak", **kwargs: Any) -> str:
+    return make_link_token(KEY, SERVER, actor, server.api.clock.now_ms, **kwargs)
+
+
+# -- login links ------------------------------------------------------------------------
+
+
+def test_links_round_trip() -> None:
+    token = make_link_token(KEY, SERVER, "ak", NOW)
+    found = read_link_token(KEY, SERVER, token, NOW + LINK_TTL_MS - 1)
+    assert (found.actor, found.expires_ts) == ("ak", NOW + LINK_TTL_MS)
+    assert len(found.nonce) == 16
+    assert make_link_token(KEY, SERVER, "ak", NOW) != token  # a new nonce each time
+
+
+@pytest.mark.parametrize(
+    ("key", "server_name", "at"),
+    [
+        (OTHER, SERVER, NOW),  # another key
+        (KEY, "hs2.usir.test", NOW),  # another server
+        (KEY, SERVER, NOW + LINK_TTL_MS),  # expired
+    ],
+)
+def test_links_check_key_server_and_time(key: AdminLinkKey, server_name: str, at: int) -> None:
+    token = make_link_token(KEY, SERVER, "ak", NOW)
+    with pytest.raises(ValueError):
+        read_link_token(key, server_name, token, at)
+
+
+def test_tampered_links_fail() -> None:
+    raw = bytearray(b64url_decode(make_link_token(KEY, SERVER, "ak", NOW)))
+    for i in (0, 5, 20, len(raw) - 1):
+        changed = bytearray(raw)
+        changed[i] ^= 1
+        with pytest.raises(ValueError):
+            read_link_token(KEY, SERVER, b64url(bytes(changed)), NOW)
+    for broken in ("", "x", "a+b/", b64url(b"\x01" * 20)):
+        with pytest.raises(ValueError):
+            read_link_token(KEY, SERVER, broken, NOW)
+
+
+@pytest.mark.parametrize("actor", ["", "Ak", "-ak", "a" * 33, "a b", "ä"])
+def test_actor_names(actor: str) -> None:
+    with pytest.raises(ValueError):
+        make_link_token(KEY, SERVER, actor, NOW)
+
+
+def test_link_lifetimes() -> None:
+    make_link_token(KEY, SERVER, "ak", NOW, ttl_ms=24 * 3600 * 1000)
+    for ttl in (0, 24 * 3600 * 1000 + 1):
+        with pytest.raises(ValueError):
+            make_link_token(KEY, SERVER, "ak", NOW, ttl_ms=ttl)
+
+
+# -- the session ------------------------------------------------------------------------
+
+
+def test_a_link_gives_a_session_once(server: Server) -> None:
+    token = link(server)
+    status, answer, request = exchange(server, token)
+    assert status == 200
+    assert answer == {"v": 1, "expires_ts": server.api.clock.now_ms + SESSION_TTL_MS}
+    cookie = request.set_cookies["usir_admin_session"]
+    assert cookie["path"] == "/_usir/admin/"
+    assert (cookie["secure"], cookie["httpOnly"], cookie["sameSite"]) == (True, True, "strict")
+    assert cookie["max_age"] == str(SESSION_TTL_MS // 1000)
+    status, answer, _ = exchange(server, token)
+    assert (status, errcode(answer)) == (401, "USIR_ADMIN_SESSION_INVALID")
+    status, answer, _ = server.admin_request("GET", "/config", cookie=cookie["value"])
+    assert status == 200
+
+
+def test_bad_links_are_refused(server: Server) -> None:
+    for token in ("nonsense", make_link_token(OTHER, SERVER, "ak", server.api.clock.now_ms)):
+        status, answer, request = exchange(server, token)
+        assert (status, errcode(answer)) == (401, "USIR_ADMIN_SESSION_INVALID")
+        assert request.set_cookies == {}
+    expired = link(server)
+    server.api.clock.advance(LINK_TTL_MS)
+    assert exchange(server, expired)[0] == 401
+
+
+def test_only_refusals_are_rate_limited(server: Server) -> None:
+    for _ in range(LINK_LIMIT.burst):
+        assert exchange(server, "nonsense")[0] == 401
+    status, answer, _ = exchange(server, "nonsense")
+    assert (status, errcode(answer)) == (429, "M_LIMIT_EXCEEDED")
+    assert answer["retry_after_ms"] > 0
+    assert exchange(server, link(server))[0] == 200  # a good link still works
+    assert exchange(server, "nonsense", address="198.51.100.9")[0] == 401  # per address
+
+
+def test_other_sites_cannot_log_a_browser_in(server: Server) -> None:
+    for headers in ({"Origin": "https://evil.example"}, {"Sec-Fetch-Site": "cross-site"}):
+        status, answer, request = exchange(server, link(server), headers=headers)
+        assert (status, errcode(answer)) == (403, "M_FORBIDDEN")
+        assert request.set_cookies == {}
+    status, _, _ = exchange(server, link(server), headers={"Origin": "https://hs1.usir.test"})
+    assert status == 200
+
+
+def test_without_a_link_key_no_session_starts() -> None:
+    server = make_server()
+    token = make_link_token(KEY, SERVER, "ak", server.api.clock.now_ms)
+    status, answer, _ = exchange(server, token)
+    assert (status, errcode(answer)) == (401, "USIR_ADMIN_SESSION_INVALID")
+
+
+def test_sessions_end(server: Server) -> None:
+    cookie = server.admin_login()
+    server.api.clock.advance(SESSION_TTL_MS - 1)
+    assert server.admin_request("GET", "/config", cookie=cookie)[0] == 200
+    server.api.clock.advance(1)
+    status, answer, _ = server.admin_request("GET", "/config", cookie=cookie)
+    assert (status, errcode(answer)) == (401, "USIR_ADMIN_SESSION_INVALID")
+    server.run_sweep()
+    assert server.api.db.query("SELECT COUNT(*) FROM usir_auth_admin_sessions") == [(0,)]
+
+
+def test_who_is_logged_in(server: Server) -> None:
+    cookie = server.admin_login("ak")
+    status, answer, _ = server.admin_request("GET", "/session", cookie=cookie)
+    assert status == 200
+    assert answer == {
+        "v": 1,
+        "actor": "ak",
+        "expires_ts": server.api.clock.now_ms + SESSION_TTL_MS,
+    }
+
+
+def test_logging_out(server: Server) -> None:
+    cookie = server.admin_login()
+    other = server.admin_login("someone-else")
+    status, _, request = server.admin_request("DELETE", "/session", cookie=cookie)
+    assert status == 200
+    assert request.set_cookies["usir_admin_session"]["max_age"] == "0"
+    assert server.admin_request("GET", "/config", cookie=cookie)[0] == 401
+    assert server.admin_request("GET", "/config", cookie=other)[0] == 200
+
+
+def test_the_database_holds_no_cookie(server: Server) -> None:
+    cookie = server.admin_login()
+    dump = "\n".join(server.api.db.conn.iterdump())
+    assert cookie not in dump
+
+
+# -- invite codes -------------------------------------------------------------------------
+
+
+def test_issuing_listing_and_revoking_invite_codes(server: Server) -> None:
+    cookie = server.admin_login()
+    expires_ts = server.api.clock.now_ms + 86_400_000
+    status, invite, _ = server.admin_request(
+        "POST", "/invite_codes", {"v": 1, "max_uses": 3, "expires_ts": expires_ts}, cookie=cookie
+    )
+    assert status == 200
+    assert (invite["uses"], invite["max_uses"], invite["expires_ts"]) == (0, 3, expires_ts)
+    assert invite["revoked"] is False
+    status, page, _ = server.admin_request("GET", "/invite_codes", cookie=cookie)
+    assert [item["code"] for item in page["items"]] == [invite["code"]]
+    assert "next_cursor" not in page
+    status, _, _ = server.admin_request("DELETE", f"/invite_codes/{invite['code']}", cookie=cookie)
+    assert status == 200
+    status, page, _ = server.admin_request("GET", "/invite_codes", cookie=cookie)
+    assert page["items"][0]["revoked"] is True
+    status, answer, _ = server.admin_request(
+        "DELETE", "/invite_codes/ZZZZ-ZZZZ-ZZZZ", cookie=cookie
+    )
+    assert (status, errcode(answer)) == (404, "M_NOT_FOUND")
+
+
+def test_invite_pages(server: Server) -> None:
+    cookie = server.admin_login()
+    for _ in range(101):
+        resolve(server.auth.invites.create())
+    status, first, _ = server.admin_request("GET", "/invite_codes", cookie=cookie)
+    assert len(first["items"]) == 100 and first["next_cursor"]
+    status, second, _ = server.admin_request(
+        "GET", "/invite_codes", cookie=cookie, query={"cursor": first["next_cursor"]}
+    )
+    assert len(second["items"]) == 1
+    codes = {item["code"] for item in first["items"] + second["items"]}
+    assert len(codes) == 101
+    status, answer, _ = server.admin_request(
+        "GET", "/invite_codes", cookie=cookie, query={"cursor": "a/b"}
+    )
+    assert (status, errcode(answer)) == (400, "M_INVALID_PARAM")
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"v": 1, "max_uses": 0},
+        {"v": 1, "max_uses": "3"},
+        {"v": 1, "max_uses": True},
+        {"v": 1, "expires_ts": 5},
+        {"v": 2},
+    ],
+)
+def test_bad_invite_requests(server: Server, body: dict[str, Any]) -> None:
+    cookie = server.admin_login()
+    status, answer, _ = server.admin_request("POST", "/invite_codes", body, cookie=cookie)
+    assert (status, errcode(answer)) == (400, "M_INVALID_PARAM")
+
+
+def test_admin_calls_need_the_session(server: Server) -> None:
+    for method, path in (
+        ("GET", "/invite_codes"),
+        ("POST", "/invite_codes"),
+        ("DELETE", "/invite_codes/AAAA-AAAA-AAAA"),
+        ("GET", "/config"),
+        ("PATCH", "/config"),
+        ("GET", "/session"),
+        ("DELETE", "/session"),
+    ):
+        body = {"v": 1} if method in ("POST", "PATCH") else None
+        status, answer, _ = server.admin_request(method, path, body)
+        assert (status, errcode(answer)) == (401, "USIR_ADMIN_SESSION_REQUIRED"), path
+        status, answer, _ = server.admin_request(method, path, body, cookie="made-up")
+        assert (status, errcode(answer)) == (401, "USIR_ADMIN_SESSION_INVALID"), path
+
+
+# -- tunables ---------------------------------------------------------------------------
+
+
+def test_reading_the_tunables(server: Server) -> None:
+    cookie = server.admin_login()
+    status, config, _ = server.admin_request("GET", "/config", cookie=cookie)
+    assert status == 200
+    values = config["values"]
+    required = values["auth.invite_code_required"]
+    assert (required["value"], required["default"], required["type"]) == (False, False, "boolean")
+    assert required["description"]
+    difficulty = values["auth.pow_difficulty_key"]
+    assert {k: v for k, v in difficulty.items() if k != "description"} == {
+        "value": 2,
+        "default": 8,
+        "type": "integer",
+        "min": 0,
+        "max": 24,
+    }
+    assert set(values) == {t.key for t in server.module.ctx.tunables.definitions()}
+    kinds = {entry["type"] for entry in values.values()}
+    assert kinds <= {"boolean", "integer", "number", "string"}
+
+
+def test_the_config_body_describes_each_kind() -> None:
+    tunables = Tunables(None, lambda: NOW)  # type: ignore[arg-type]  # define() needs no db
+    tunables.define("demo.mode", "slow", doc="How fast.", choices=("slow", "fast"))
+    tunables.define("demo.share", 0.5, doc="A share.", minimum=0.0, maximum=1.0)
+    tunables.define("demo.on", True, doc="A switch.")
+    assert config_body(tunables) == {
+        "v": 1,
+        "values": {
+            "demo.mode": {
+                "value": "slow",
+                "default": "slow",
+                "type": "string",
+                "description": "How fast.",
+                "choices": ["slow", "fast"],
+            },
+            "demo.on": {
+                "value": True,
+                "default": True,
+                "type": "boolean",
+                "description": "A switch.",
+            },
+            "demo.share": {
+                "value": 0.5,
+                "default": 0.5,
+                "type": "number",
+                "description": "A share.",
+                "min": 0.0,
+                "max": 1.0,
+            },
+        },
+    }
+
+
+def test_changing_tunables_takes_effect_at_once(server: Server) -> None:
+    cookie = server.admin_login()
+    status, config, _ = server.admin_request(
+        "PATCH",
+        "/config",
+        {"v": 1, "values": {"auth.registration_key": False, "auth.pow_difficulty_key": 3}},
+        cookie=cookie,
+    )
+    assert status == 200
+    assert config["values"]["auth.registration_key"]["value"] is False
+    registration = server.request("GET", "/server_info")[1]["registration"]
+    assert registration["methods"] == []
+    assert registration["challenge"]["key"]["difficulty"] == 3
+
+
+@pytest.mark.parametrize(
+    ("values", "expected"),
+    [
+        (None, "M_MISSING_PARAM"),
+        ([], "M_INVALID_PARAM"),
+        ({"auth.no_such_thing": 1}, "M_INVALID_PARAM"),
+        ({"auth.pow_difficulty_key": 99}, "M_INVALID_PARAM"),
+        ({"auth.registration_key": "no"}, "M_INVALID_PARAM"),
+    ],
+)
+def test_bad_changes_change_nothing(server: Server, values: Any, expected: str) -> None:
+    cookie = server.admin_login()
+    before = server.module.ctx.tunables.snapshot()
+    body: dict[str, Any] = {"v": 1}
+    if values is not None:
+        body["values"] = values
+    if isinstance(values, dict):
+        body["values"] = {"auth.invite_code_required": True, **values}
+    status, answer, _ = server.admin_request("PATCH", "/config", body, cookie=cookie)
+    assert (status, errcode(answer)) == (400, expected)
+    assert server.module.ctx.tunables.snapshot() == before
