@@ -11,6 +11,8 @@ never keeps users' IP addresses. So far:
   run the U社 module, asked through their ``/version``.
 - ``guard``: the Synapse callbacks that keep the others out (their events soft-failed,
   invites and joins refused), see docs/adr/0004-server-blocking.md.
+- ``sweep``: after a block, this server's users leave the rooms created on blocked
+  servers and their private chats with users there.
 - ``megolm``: checking report evidence with the key the reporter hands over.
 - ``admin`` and ``actions``: the governance admin API (so far the block list) and the
   governance log of who changed what.
@@ -44,6 +46,8 @@ from usir_synapse.governance.servers import (
     ServerPolicy,
     VersionFetcher,
 )
+from usir_synapse.governance.sweep import TASK as SWEEP_TASK
+from usir_synapse.governance.sweep import Sweep
 from usir_synapse.governance.usage import UsageLimits
 from usir_synapse.governance.usage import define_tunables as define_usage_tunables
 from usir_synapse.governance.version import ROUTE as VERSION_ROUTE
@@ -54,6 +58,7 @@ if TYPE_CHECKING:
 
 OWNER = "wp10"
 BLOCKLIST_REFRESH_MS = 60_000
+SWEEP_INTERVAL_MS = 24 * 60 * 60 * 1000
 PROBE_TIMEOUT_MS = 10_000
 PROBE_TASK = "governance_probe"
 
@@ -111,13 +116,31 @@ class Governance:
         )
         self.guard = ServerGuard(ctx.api, self.servers, ctx.tasks)
         self.log = ActionLog(ctx.api, ctx.clock_ms)
+        self.sweep = Sweep(
+            ctx.admin,
+            self._leave,
+            ctx.api.is_mine,
+            self.servers.is_blocked,
+            self.blocked.has_entries,
+            ctx.service.user_id,
+        )
         self.blocked_admin = BlockedServersAdmin(
-            ctx.api.server_name, self.blocked, self.log, ctx.clock_ms
+            ctx.api.server_name,
+            self.blocked,
+            self.log,
+            ctx.clock_ms,
+            on_blocked=lambda _entry: self.ctx.tasks.later(SWEEP_TASK, 0, self._run_sweep),
         )
 
     def _schedule_probe(self, server_name: str) -> None:
         self._probe_queue.add(server_name)
         self.ctx.tasks.later(PROBE_TASK, 0, self._run_probes)
+
+    async def _leave(self, user_id: str, room_id: str) -> None:
+        await self.ctx.api.update_room_membership(user_id, user_id, room_id, "leave")
+
+    async def _run_sweep(self) -> None:
+        await self.sweep.run()
 
     async def _run_probes(self) -> None:
         while self._probe_queue:
@@ -135,6 +158,7 @@ class Governance:
         await self.blocked.load()
         if self.ctx.tasks.runs_periodic_tasks:
             self.ctx.tasks.every("governance_blocklist", BLOCKLIST_REFRESH_MS, self.blocked.load)
+            self.ctx.tasks.every(SWEEP_TASK, SWEEP_INTERVAL_MS, self._run_sweep)
 
 
 def setup(ctx: ModuleContext, config: Mapping[str, Any]) -> Governance:
