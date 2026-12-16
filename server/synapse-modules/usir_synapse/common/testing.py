@@ -251,6 +251,21 @@ class FakeUserInfo:
 
 
 @dataclass
+class FakeMedia:
+    """A piece of media in Synapse's media repository, as the admin API sees it."""
+
+    #: The uploader, for media of this server; None for another server's media.
+    user_id: str | None = None
+    media_type: str = "image/png"
+    #: None for an upload created ahead of its content.
+    media_length: int | None = 1024
+    #: Milliseconds.
+    created_ts: int = 0
+    #: The admin who quarantined it.
+    quarantined_by: str | None = None
+
+
+@dataclass
 class FakeLoginToken:
     user_id: str
     expires_ms: int
@@ -293,6 +308,9 @@ class FakeModuleApi:
         #: user ID -> (messages_per_second, burst_count): Synapse's ratelimit_override
         #: table, written through the fake admin API
         self.ratelimit_overrides: dict[str, tuple[int, int]] = {}
+        #: (server name, media ID) -> media this server holds, uploaded here or cached
+        #: from another server; read and changed through the fake admin API.
+        self.media: dict[tuple[str, str], FakeMedia] = {}
         #: Module callbacks by name (check_event_allowed, user_may_join_room, ...), in
         #: the order they were registered, as Synapse calls them.
         self.module_callbacks: dict[str, list[Callable[..., Any]]] = {}
@@ -391,6 +409,15 @@ class FakeModuleApi:
         for token, owner in list(self.access_tokens.items()):
             if owner == (user_id, device_id):
                 del self.access_tokens[token]
+
+    def add_media(
+        self, media_id: str, *, server_name: str | None = None, **fields: Any
+    ) -> FakeMedia:
+        """Media in the repository: uploaded here by ``user_id``, or, with another
+        ``server_name``, a copy of that server's media."""
+        media = FakeMedia(created_ts=self.clock.now_ms, **fields)
+        self.media[(server_name or self.server_name, media_id)] = media
+        return media
 
     async def invalidate_access_token(self, access_token: str) -> None:
         owner = self.access_tokens.get(access_token)
@@ -760,14 +787,15 @@ class FakeAdminApi:
         for want_method, regex, status, answer in self.responses:
             if want_method == method and re.fullmatch(regex, path):
                 return _json_response(status, answer)
-        return self._builtin(method, path, json.loads(body) if body else None)
+        return self._builtin(method, path, json.loads(body) if body else None, owner[0])
 
-    def _builtin(self, method: str, path: str, body: Any) -> HttpResponse:
-        """The admin endpoints that act on ``FakeModuleApi``'s accounts and devices.
+    def _builtin(self, method: str, path: str, body: Any, admin: str) -> HttpResponse:
+        """The admin endpoints that act on ``FakeModuleApi``'s accounts, devices and media.
 
         Listing and deleting devices, suspending, deactivating (with the module's
         ``check_can_deactivate_user``, and ``erase``), and the rate limit override, for
-        accounts the fake knows; everything else answers ``200 {}``.
+        accounts the fake knows; looking up, deleting, quarantining and releasing media
+        as Synapse does (``_media``); everything else answers ``200 {}``.
         """
         api = self._api
         match = re.fullmatch(r"/v1/users/([^/]+)/override_ratelimit", path)
@@ -803,6 +831,9 @@ class FakeAdminApi:
                 return _json_response(400, {"errcode": "M_BAD_JSON", "error": "suspend"})
             api.users[user_id].suspended = suspend
             return _json_response(200, {f"user_{user_id}_suspended": suspend})
+        media = self._media(method, path, admin)
+        if media is not None:
+            return media
         match = re.fullmatch(r"/v1/deactivate/([^/]+)", path)
         if match and method == "POST" and unquote(match.group(1)) in api.users:
             user_id = unquote(match.group(1))
@@ -813,6 +844,41 @@ class FakeAdminApi:
             api.users[user_id].erased = bool((body or {}).get("erase"))
             return _json_response(200, {"id_server_unbind_result": "success"})
         return _json_response(200, {})
+
+    def _media(self, method: str, path: str, admin: str) -> HttpResponse | None:
+        """Synapse's answers for media, from ``FakeModuleApi.media``: unknown media is
+        404 ``M_NOT_FOUND`` to look up and to delete; only this server's media can be
+        deleted (400 otherwise); quarantining unknown media changes nothing."""
+        api = self._api
+        match = re.fullmatch(r"/v1/media/(quarantine|unquarantine)/([^/]+)/([^/]+)", path)
+        if match and method == "POST":
+            media = api.media.get((unquote(match.group(2)), unquote(match.group(3))))
+            if media is not None:
+                media.quarantined_by = admin if match.group(1) == "quarantine" else None
+            return _json_response(200, {})
+        match = re.fullmatch(r"/v1/media/([^/]+)/([^/]+)", path)
+        if not match or method not in ("GET", "DELETE"):
+            return None
+        server_name, media_id = unquote(match.group(1)), unquote(match.group(2))
+        local = server_name == api.server_name
+        if method == "DELETE" and not local:
+            return _json_response(400, {"errcode": "M_UNKNOWN", "error": "local media only"})
+        media = api.media.get((server_name, media_id))
+        if media is None:
+            return _json_response(404, {"errcode": "M_NOT_FOUND", "error": "Unknown media"})
+        if method == "DELETE":
+            del api.media[(server_name, media_id)]
+            return _json_response(200, {"deleted_media": [media_id], "total": 1})
+        info = {
+            "media_origin": None if local else server_name,
+            "user_id": media.user_id if local else None,
+            "media_id": media_id,
+            "media_type": media.media_type,
+            "media_length": media.media_length,
+            "created_ts": media.created_ts,
+            "quarantined_by": media.quarantined_by,
+        }
+        return _json_response(200, {"media_info": info})
 
 
 def _json_response(status: int, body: Any) -> HttpResponse:

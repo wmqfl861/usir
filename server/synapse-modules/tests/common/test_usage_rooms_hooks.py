@@ -186,5 +186,6 @@ def test_all_hook_points_exist() -> None:
         "community_dissolved",
         "listing_changed",
         "account_suspended",
+        "media_deleted",
     ):
         assert getattr(hooks, name).name == name
