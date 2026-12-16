@@ -37,9 +37,15 @@ COPY core/usir-types/src/error_codes.rs core/usir-types/src/constants.rs /src/co
 COPY server/directory/Cargo.toml server/directory/Cargo.lock ./
 COPY server/directory/migrations migrations
 COPY server/directory/src src
+# Behind a proxy that re-terminates TLS, the dev environment passes the proxy's
+# CA bundle as the build secret build_ca (server/deploy/dev/compose.build-ca.yaml),
+# and cargo trusts it instead of the system CAs; it stays out of the image.
+# Without the secret the build is unchanged.
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/server/directory/target \
-    cargo build --release --locked \
+    --mount=type=secret,id=build_ca \
+    if [ -f /run/secrets/build_ca ]; then export CARGO_HTTP_CAINFO=/run/secrets/build_ca; fi \
+    && cargo build --release --locked \
     && install -D -m 0755 target/release/usir-directory /out/usir-directory
 
 # Debian 13 with glibc, libgcc and the CA certificates, which the platform
