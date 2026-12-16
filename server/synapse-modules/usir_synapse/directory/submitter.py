@@ -54,6 +54,7 @@ WATCHED_TYPES = frozenset({NAME, TOPIC, AVATAR, LISTING, SETTINGS, DISSOLVED})
 DEBOUNCE_MS = 5_000
 SUBMIT_TICK_MS = MINUTE_MS
 FLUSH_TASK = "directory_submit"
+CHANGES_TASK = "directory_changes"
 #: Submissions per flush; a full batch schedules the next flush.
 MAX_PER_FLUSH = 20
 RESUBMIT_MS = DAY_MS
@@ -225,6 +226,7 @@ class Submitter:
         self._scheduled = False
         self._flushing = False
         self._again = False
+        self._changed_rooms: set[str] = set()
         self._paused_until = 0
 
     # -- triggers -------------------------------------------------------------
@@ -237,17 +239,19 @@ class Submitter:
         """
         if event.type not in WATCHED_TYPES or event.get_state_key() != "":
             return
-        room_id = str(event.room_id)
+        self._changed_rooms.add(str(event.room_id))
+        # One task for all rooms: task names end up in Synapse's metrics labels, so
+        # they must not carry room IDs.
+        self._tasks.later(CHANGES_TASK, 0, self._note_changes)
 
-        async def note() -> None:
+    async def _note_changes(self) -> None:
+        while self._changed_rooms:
+            room_id = self._changed_rooms.pop()
             try:
                 if await self._listings.is_local_space(room_id):
                     await self.changed(room_id)
             except Exception:
                 logger.exception("could not note a change of listing data")
-
-        # One pending task per room; a second change of the same room replaces it.
-        self._tasks.later(f"directory_change_{room_id}", 0, note)
 
     async def changed(self, space_id: str) -> None:
         """The listing data of a local community may have changed; also its dissolution."""
