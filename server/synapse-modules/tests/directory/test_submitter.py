@@ -64,9 +64,11 @@ def test_on_new_event_leaves_the_work_to_a_task() -> None:
     """Synapse waits for on_new_event before it tells clients about the event."""
     server = Server()
     sid = server.community(1)
-    [callback] = server.api.module_callbacks["on_new_event"]
+    callbacks = server.api.module_callbacks["on_new_event"]
+    assert server.directory.submitter.on_new_event in callbacks
     before = len(server.api.db.interactions)
-    resolve(callback(FakeEvent(NAME, sid, {"name": "新名字"}), {}))
+    for callback in callbacks:
+        resolve(callback(FakeEvent(NAME, sid, {"name": "新名字"}), {}))
     assert len(server.api.db.interactions) == before
     server.api.advance(0)
     assert server.submission(sid) is not None

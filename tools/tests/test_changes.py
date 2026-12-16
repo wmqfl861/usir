@@ -21,7 +21,8 @@ def test_generated_constants_trigger_the_contracts_pipeline() -> None:
 
 def test_the_directory_has_its_own_pipeline() -> None:
     config = load_config()
-    assert select(config, ["server/directory/src/api.rs"]) == ["directory"]
+    # And the dev environment's smoke test, which builds the directory's image.
+    assert select(config, ["server/directory/src/api.rs"]) == ["server", "directory"]
     assert select(config, ["server/deploy/dev/compose.yaml"]) == ["server"]
     assert select(config, ["server/README.md"]) == ["server"]
     assert set(select(config, ["core/usir-types/src/error_codes.rs"])) >= {"contracts", "directory"}

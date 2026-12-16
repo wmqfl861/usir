@@ -11,7 +11,7 @@ WP0 分三段：骨架（本线程）、0A 接口约定和服务器底座（本�
 
 - 开发容器实测：Docker 能运行，能从 Docker Hub 拉镜像（会遇到限流），容器网络能模拟锥形和对称型 NAT。结论和做法写在 [README.md](../../README.md)，复现命令是 `tools/dev/probe.sh`。
 - 仓库的基础文件：README、AGPL-3.0 的 LICENSE、CONTRIBUTING、CLA 占位、OWNERS.yaml、PR 模板，`wp0` 到 `wp10`、`contracts`、`cross-wp`、`security-review` 标签。
-- CI 外壳：`ci.yml` 的 plan、policy、各流水线和唯一的必过检查 `summary`；PR 标题和文件归属的检查、SPDX 检查；contracts、server、tools 三条流水线有内容，core、app、web、mobile-build 是空壳，e2e-nightly 先跑冒烟测试。`main` 的分支保护要由项目方在 GitHub 的设置里开启，见“正在等什么”。
+- CI 外壳：`ci.yml` 的 plan、policy、各流水线和唯一的必过检查 `summary`；PR 标题和文件归属的检查、SPDX 检查；contracts、server、tools 三条流水线有内容，core、app、web、mobile-build 是空壳，e2e-nightly 跑冒烟测试和 `tests/e2e/` 下各工作包的套件（WP1 的登录架构，以及配置基线限速下的批量批准）。`main` 的分支保护要由项目方在 GitHub 的设置里开启，见“正在等什么”。
 - 常量文件 `contracts/constants.yaml`，生成到 Rust、Python、Dart 和 TypeScript，CI 检查一致并编译四种生成结果。
 - 最小的开发服务器：`tools/dev/env.sh up` 拉起一台 Synapse 1.167.0（`hs1.usir.test`）加 PostgreSQL 18 和开发登录模块 `usir_synapse_dev`，`tools/dev/env.sh smoke` 走通开发登录、令牌登录、加密房间的邀请和加入、房间消息和设备间消息。
 - 进度页模板和 `docs/` 各目录的说明，架构决定记录 0001。
@@ -23,10 +23,13 @@ WP0 分三段：骨架（本线程）、0A 接口约定和服务器底座（本�
 - 接口约定的流水线（#2）：Schema 和 OpenAPI 的格式校验、引用检查、Redocly 和 json-schema-ref-parser 的复核、错误码和常量的生成结果一致、测试向量可重新生成；合并后按 `OWNERS.yaml` 给使用方建 issue。
 - 服务器底座（#3）：`usir_synapse` 的唯一入口 `UsirModule`、公共部分 `common`、九个子包的空壳和各自的升级脚本目录；服务器流水线跑单元测试和在真实 Synapse 1.167.0 上的集成测试。
 - WP1、WP2、WP10 开启后，去掉了它们在 `OWNERS.yaml` 里由 wp0 代管的行（#5）。
-- 本地开发环境（#7）：两台互相联邦的 Synapse（`hs1.usir.test`、`hs2.usir.test`），各带 PostgreSQL、入口代理（Caddy）和 coturn，外加邮件（Mailpit）、短信、第三方登录和推送的替身。Synapse 的配置基线初版在 `server/deploy/dev/synapse/baseline.yaml`。用法见 [server/deploy/dev/README.md](../../server/deploy/dev/README.md)。
+- 本地开发环境（#7）：两台互相联邦的 Synapse（`hs1.usir.test`、`hs2.usir.test`），各带 PostgreSQL、入口代理（Caddy）和 coturn，外加社群目录服务（WP10 的镜像，从源码构建），以及邮件（Mailpit）、短信、第三方登录和推送的替身。Synapse 的配置基线初版在 `server/deploy/dev/synapse/baseline.yaml`。用法见 [server/deploy/dev/README.md](../../server/deploy/dev/README.md)。
 - 目录服务的流水线（#11，WP10 提的）：`directory.yml` 跑 rustfmt、clippy 和连 PostgreSQL 的测试，工具链和 `core/` 一样是 1.97.0。服务器流水线不再因目录服务的改动触发。`tools/tests/test_ci_workflow.py` 检查 `pipelines.yaml` 的每条流水线都接进了 `ci.yml`，组件目录下的每个文件都会触发某条流水线。
 - 需求追踪表的初版（#21）：`docs/trace/` 按需求文档“需求”页第 268 版逐条列出 374 行，每行填了范围（首版 233、后续 35、说明 88、待确认 18）和负责的工作包，第一个是牵头方，测试一栏留给各工作包。格式和检查脚本 `tools/ci/trace_table.py` 的用法见 [docs/trace/README.md](../trace/README.md)。
 - 本地检查和生成代码的脚本（#34）：`tools/check.sh` 按改动挑出 CI 会跑的流水线，在本机跑它们的检查；`tools/gen.sh` 重新生成或检查全部生成的代码。
+- CI 拉镜像（#91）：2026-12-16 起 Docker Hub 拒绝 GitHub 运行器自带的登录，起开发环境的任务全部失败。现在这些任务先跑 `tools/dev/ci-docker-mirror.sh`，退出那个登录、匿名经 Google 的镜像站 `mirror.gcr.io` 拉取；以后新加这样的任务也照做（见 `CONTRIBUTING.md`）。
+- 一键安装的检查（WP1 的 #92 之后）：server 流水线的 install 在新的 Ubuntu 运行器上跑 `server/deploy/install.sh`（`--tls internal`、一个邀请码），退出码 0 表示装好且自检全部通过，最后 `docker compose down -v` 清理。
+- 开发环境的日志（#95，WP1 发现的）：入口代理只留证书管理的日志，失败请求的 `http.log.error` 带客户端地址和请求头，不再记；coturn 加了 `simple-log`，否则它会改写容器里 `/var/tmp` 下的日志文件，会话行带客户端地址。
 
 ## 下一步
 
@@ -36,6 +39,8 @@ WP0 分三段：骨架（本线程）、0A 接口约定和服务器底座（本�
 - 新的工作包开启时去掉它在 `OWNERS.yaml` 里的代管，把“代管的工作包”一节里指向它的 issue 交给它。
 - 主干的 CI 和每晚的端到端测试失败时分诊，偶发的失败建 issue 给负责的包。
 - 需求文档改了以后同步需求追踪表（`docs/trace/README.md` 的最后一节）；G1 和 G3 时用 `tools/ci/trace_table.py report --gate` 核对。
+- WP10 的管理后台（ADR 0007，已占号）：`web.yml` 跑 npm ci、检查、测试、构建和依赖许可检查；开发环境构建后台、只读挂进 hs1 和 hs2，`governance.admin_ui_dir` 指过去；冒烟测试经入口代理取 `/admin/`。等 WP10 定好脚本名。
+- 第二阶段和 WP10 一起定（[ADR 0004](../adr/0004-server-blocking.md) 的“影响”）：入口代理按联邦请求 `X-Matrix` 头的 origin 拒绝被屏蔽的服务器，WP10 建议 Caddy 用 `forward_auth` 问模块一个只在内网监听的接口；开发环境再加一台不带 U社 模块的 Synapse，测互通的默认设置。
 
 0B（另一条线程）第一步：Rust 工作区和各模块的骨架，C2 的接口和四个基础假实现，最小的 Matrix 封装，核心库的流水线。第二步：C1 的入口对象、Dart 绑定和 Mock 机制，Flutter 空壳 App，三端编译，App 和安装包的流水线。
 
@@ -68,14 +73,20 @@ WP3 到 WP9 开启之前由 wp0 代管（`OWNERS.yaml` 的 `caretakers`）。指
 
 | 工作包 | issue |
 | --- | --- |
-| WP3 | #13（#10 登录放行和人机验证）、#22（#20 社群事件）、#31（#28 目录、举报和治理）、#35（#27 邮箱验证码）、#46（#43 目录搜索改用 POST）、#56（#54 中继凭据） |
-| WP4 | #14（#10）、#36（#27）、#57（#54） |
-| WP5 | #15（#10）、#37（#27）、#58（#54） |
+| WP3 | #13（#10 登录放行和人机验证）、#22（#20 社群事件）、#31（#28 目录、举报和治理）、#35（#27 邮箱验证码）、#46（#43 目录搜索改用 POST）、#56（#54 中继凭据）、#66（#64 二次验证和注销账号） |
+| WP4 | #14（#10）、#36（#27）、#57（#54）、#67（#64） |
+| WP5 | #15（#10）、#37（#27）、#58（#54）、#68（#64） |
 | WP6 | #23（#20）、#32（#28）、#47（#43） |
-| WP7 | #16（#10）、#38（#27）、#59（#54） |
+| WP7 | #16（#10）、#38（#27）、#59（#54）、#69（#64） |
 | WP8 | #24（#20）、#33（#28） |
 
-另有 RUSTSEC-2026-0502（SQLCipher 内置的 SQLite）：#6，WP3 和 0B。0B 在建核心库的骨架，WP3 的 #13 和 #22 已经转告 0B。
+另有几条不是约定变更的 issue，同样留给各包：
+
+- #6 RUSTSEC-2026-0502（SQLCipher 内置的 SQLite），WP3 和 0B。0B 在建核心库的骨架，WP3 的 #13 和 #22 已经转告 0B。
+- #74 Android 上连 HTTPS 服务器之前要初始化证书校验（0B 提的），WP3 和 WP9。
+- #76 频道加入被受限规则拒绝时稍等重试，批准和接受邀请按 429 退避（WP2 做验证 04 时发现的），WP6。
+
+0B 第二步建出 `app/lib/features/messages/` 和 `communities/` 时在 `OWNERS.yaml` 里登记给 wp8，WP8 开启之前同样由 wp0 代管。
 
 ## 已经达到的验收标准
 
@@ -90,7 +101,7 @@ G0 的六条要等 0A 和 0B 都完成。骨架这一段的交付物都有测试
 - 接口约定：`tools/ci/contracts.py validate` 和 `tools/ci/check_contracts_tools.sh`，CI 的 contracts 流水线；测试在 `tools/tests/test_contracts.py`。
 - 测试向量：`tools/testvectors/generate.py --check`，`tools/tests/test_testvectors.py` 用 PyNaCl 和 OpenSSL 两种实现核对每个签名用例。
 - 服务器底座：`server/synapse-modules/tests/` 的 331 个单元测试和 8 个集成测试（#3 的 CI 记录），开发环境的冒烟测试检查路由、启动和服务账号。
-- 开发环境：`tools/dev/smoke.py` 检查两台服务器的登录、配置基线（不能公开房间、不能搜人、上传上限 100 MB、邀请带标记事件）、私聊模板的房间、推送不带未读数、经入口代理的联邦、入口代理不转发管理接口也不泄露客户端地址、两台 coturn 的凭据、模块签发的中继凭据和两个中继之间的数据、四种替身、邮箱验证码登录、后台的登录链接。CI 的 server 流水线在宽松和基线两种限速下各跑一遍。
+- 开发环境：`tools/dev/smoke.py` 检查两台服务器的登录、配置基线（不能公开房间、不能搜人、上传上限 100 MB、邀请带标记事件）、私聊模板的房间、推送不带未读数、经入口代理的联邦、入口代理不转发管理接口也不泄露客户端地址、两台 coturn 的凭据、模块签发的中继凭据和两个中继之间的数据、四种替身、邮箱验证码登录、后台的登录链接、经两台服务器的模块访问目录服务。CI 的 server 流水线在宽松和基线两种限速下各跑一遍；发消息的频率改由模块计数（#84）以后，宽松模式经 `common.yaml` 里只在这种模式下保留的一行关掉模块的计数。
 
 ## 没有解决的问题
 
@@ -98,6 +109,7 @@ G0 的六条要等 0A 和 0B 都完成。骨架这一段的交付物都有测试
 
 ## 正在等什么
 
+- #90（在重新终结 TLS 的代理后面构建目录服务，`USIR_DEV_BUILD_CA`）等 WP10 给 `server/directory/Dockerfile` 加上读 `build_ca` 的几行，之后合并并告诉 0B 用法。0B 的开发容器就在这样的代理后面。
 - 项目方在 GitHub 上给 `main` 开启分支保护：必过检查只选 `summary`（来源是 GitHub Actions），要求经过 PR 合并，不要求审批，不允许强推和删除。开发环境的代理不允许线程修改这项设置。开启之前，各线程照样只在 `summary` 通过后合并。这一项不阻塞任何工作。
 
 ## 需要的真实凭据

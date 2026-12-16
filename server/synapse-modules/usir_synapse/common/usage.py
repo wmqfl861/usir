@@ -4,19 +4,30 @@
 The interface is WP1's; counting and account tiers are WP10's (``governance``), which
 installs its checker during set-up. Until then the default lets everything through.
 A checker that refuses raises ``UsirError(USIR_USAGE_LIMIT_EXCEEDED, action=...)``,
-usually through ``refuse``.
+usually through ``refuse``, or 403 ``M_USER_SUSPENDED`` for a suspended account. What
+a suspended account may still do (log in, read, leave rooms) does not go through
+the check.
 
 Actions are named ``<sub>.<verb>`` by the sub-package that performs them, for example
 ``auth.register``, ``dm.request``, ``community.create`` or ``media.upload``.
+
+Limits that ``common`` counts itself, like the message rate (``messages.py``), are not
+checked action by action: they ask the checker for the account's own value of each
+limit with ``scale`` (a lower tier gets a smaller number). It works on whole numbers,
+so that no rounding of a fraction gets in the way, and runs for every message: keep
+it cheap.
 """
 
 from __future__ import annotations
 
+import logging
 import re
 from typing import Any, NoReturn, Protocol
 
 from usir_synapse.common.error_codes import USIR_USAGE_LIMIT_EXCEEDED
 from usir_synapse.common.errors import UsirError
+
+logger = logging.getLogger(__name__)
 
 ACTION_RE = re.compile(r"^[a-z]+\.[a-z][a-z0-9_]*$")
 
@@ -25,10 +36,17 @@ class UsageChecker(Protocol):
     async def check(self, user_id: str, action: str, params: dict[str, Any]) -> None:
         """Return to allow; raise ``UsirError`` (normally via ``refuse``) to refuse."""
 
+    async def scale(self, user_id: str, limit: int) -> int:
+        """The account's value of a limit whose normal value is ``limit`` (at least 1
+        when ``limit`` is positive)."""
+
 
 class AllowAll:
     async def check(self, user_id: str, action: str, params: dict[str, Any]) -> None:
         return None
+
+    async def scale(self, user_id: str, limit: int) -> int:
+        return limit
 
 
 def refuse(action: str) -> NoReturn:
@@ -51,3 +69,20 @@ class Usage:
         if not ACTION_RE.match(action):
             raise ValueError(f"action {action!r} must look like '<sub>.<verb>'")
         await self._checker.check(user_id, action, params)
+
+    async def scale(self, user_id: str, limit: int) -> int:
+        """The checker's value of the limit for the account; ``limit`` itself when the
+        checker has no ``scale`` or gives a value that makes no sense.
+
+        A broken checker must not stop people from sending messages, so it falls back to
+        the normal limit and says so in the log (without the account).
+        """
+        scale = getattr(self._checker, "scale", None)
+        if scale is None:  # a checker written before scale existed
+            return limit
+        value = await scale(user_id, limit)
+        minimum = 1 if limit > 0 else 0
+        if isinstance(value, bool) or not isinstance(value, int) or value < minimum:
+            logger.error("the usage checker of %s gave an invalid limit", self._owner)
+            return limit
+        return value

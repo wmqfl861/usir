@@ -1,0 +1,125 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# An installed U社 server: Synapse with the U社 module, PostgreSQL, the ingress
+# proxy (Caddy) and the relay (coturn). install.sh copies this file to
+# USIR_HOME (default /opt/usir) next to the .env file and the config/,
+# secrets/ and data/ directories it writes, and starts it there; after that
+# `docker compose` works in that directory (ps, logs, restart). README.md next
+# to this file describes the layout.
+#
+# Every container uses the host's network. The ingress proxy then sees the real
+# address of IPv4 and IPv6 clients (Docker's port publishing hides IPv6 clients
+# behind an address of its own), and the relay needs a large port range.
+# Synapse and PostgreSQL listen on 127.0.0.1 only; from outside, only the
+# ingress proxy (TCP 80 and 443) and the relay (UDP and TCP 3478, UDP
+# 49152-49999) can be reached.
+#
+# No secret is in this file, in .env or under config/: they are files under
+# secrets/, made by install.sh and readable only by the container that needs
+# them. Images are
+# pinned by digest, the same as in the dev environment; the Synapse image is
+# built by install.sh (synapse/Dockerfile) and named in .env.
+
+name: usir
+
+x-logging: &logging
+  # Docker keeps the console output in a few rotated files. Nothing in it
+  # carries client addresses (see the log settings of each service).
+  driver: local
+  options:
+    max-size: 10m
+    max-file: "3"
+
+services:
+  db:
+    image: postgres:18-alpine@sha256:5a7b763f3942d5a6fb42d1d966db8b86de69dfb6ebe7a95670231bc110622a9d
+    network_mode: host
+    command: ["postgres", "-c", "listen_addresses=127.0.0.1", "-c", "port=5432"]
+    environment:
+      POSTGRES_USER: synapse
+      POSTGRES_DB: synapse
+      POSTGRES_PASSWORD_FILE: /run/usir/postgres_password
+      # Synapse requires the C collation.
+      POSTGRES_INITDB_ARGS: --encoding=UTF8 --lc-collate=C --lc-ctype=C
+    volumes:
+      - ./data/postgres:/var/lib/postgresql
+      - ./secrets/postgres_password:/run/usir/postgres_password:ro
+    restart: unless-stopped
+    stop_grace_period: 1m
+    logging: *logging
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -p 5432 -U synapse -d synapse"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  synapse:
+    image: ${USIR_SYNAPSE_IMAGE:?run install.sh}
+    network_mode: host
+    depends_on:
+      db:
+        condition: service_healthy
+    # /start.py drops to uid 991 before starting Synapse; data/synapse and
+    # secrets/synapse belong to it. The configuration baseline comes first, the
+    # server's own file last.
+    command:
+      - run
+      - --config-path
+      - /config/baseline.yaml
+      - --config-path
+      - /config/production.yaml
+      - --config-path
+      - /config/server.yaml
+    volumes:
+      - ./config/baseline.yaml:/config/baseline.yaml:ro
+      - ./config/production.yaml:/config/production.yaml:ro
+      - ./config/log.config:/config/log.config:ro
+      - ./config/server.yaml:/config/server.yaml:ro
+      - ./secrets/synapse:/run/usir:ro
+      - ./data/synapse:/data
+    restart: unless-stopped
+    stop_grace_period: 1m
+    logging: *logging
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8008/health || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 60
+      start_period: 10s
+
+  ingress:
+    image: caddy:2.11.9@sha256:ba5419d52b77fc3e52d78418342ed27f009d9d36dbae790d12a5dfbbde1b4ab7
+    network_mode: host
+    environment:
+      USIR_DOMAIN: ${USIR_DOMAIN:?run install.sh}
+      USIR_TLS: ${USIR_TLS:-acme}
+    volumes:
+      - ./config/Caddyfile:/etc/caddy/Caddyfile:ro
+      # Certificates and the ACME account.
+      - ./data/caddy:/data
+      - ./data/caddy-config:/config
+    restart: unless-stopped
+    logging: *logging
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:2080/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  turn:
+    image: coturn/coturn:4.19.2@sha256:ccdbc51e6f072130b0fc9eebda21f8d026d0a25581746c52557e887818011a3f
+    network_mode: host
+    # Not the image's default command: it looks up the external address on the
+    # internet. install.sh writes external-ip into the config when it is needed.
+    entrypoint: ["turnserver"]
+    command: ["-c", "/etc/coturn/turnserver.conf"]
+    volumes:
+      # The config with this server's realm and the shared secret (install.sh).
+      - ./secrets/turnserver.conf:/etc/coturn/turnserver.conf:ro
+    restart: unless-stopped
+    logging: *logging
+    healthcheck:
+      test: ["CMD", "turnutils_stunclient", "-p", "3478", "127.0.0.1"]
+      interval: 5s
+      timeout: 3s
+      retries: 30

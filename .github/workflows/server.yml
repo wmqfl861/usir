@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 #
 # Pipeline for the server side (server/). Called from ci.yml.
-# Lints and tests the Synapse modules, and runs the smoke test against the
+# Lints and tests the Synapse modules, runs the smoke test against the
 # federated two-server dev environment, once with loose rate limits and once
-# with those of the configuration baseline.
+# with those of the configuration baseline, and installs a server on a fresh
+# runner with WP1's one-step install script.
 
 name: server
 
@@ -39,6 +40,10 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
+      # Docker Hub rejects the runners' own credentials at times; its images
+      # come anonymously and through Google's mirror of it (see the script).
+      - name: pull Docker Hub images anonymously through mirror.gcr.io
+        run: tools/dev/ci-docker-mirror.sh
       - name: start the dev environment (loose rate limits)
         run: tools/dev/env.sh up
       - name: smoke test
@@ -56,3 +61,37 @@ jobs:
       - name: clean up
         if: always()
         run: tools/dev/env.sh reset
+
+  # server/deploy/install.sh as a server operator runs it, on a fresh Ubuntu
+  # machine: it builds the Synapse image with the modules, starts PostgreSQL,
+  # Synapse, Caddy and coturn with host networking, runs its self-check (which
+  # talks to this machine only) and hands out one invite code. Exit status 0
+  # means installed and every check passed. The domain has no DNS record, so it
+  # takes the runner's own address; --tls internal has Caddy sign the
+  # certificate itself.
+  install:
+    name: install
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      # Docker Hub rejects the runners' own credentials at times; its images
+      # come anonymously and through Google's mirror of it (see the script).
+      - name: pull Docker Hub images anonymously through mirror.gcr.io
+        run: tools/dev/ci-docker-mirror.sh
+      - name: install a server with the one-step script
+        run: >-
+          sudo bash server/deploy/install.sh --domain usir-install.test
+          --tls internal --home /tmp/usir-install --invites 1
+      - name: logs
+        if: failure()
+        run: |
+          if [ -f /tmp/usir-install/compose.yaml ]; then
+            cd /tmp/usir-install && sudo docker compose logs --no-color
+          fi
+      - name: clean up
+        if: always()
+        run: |
+          if [ -f /tmp/usir-install/compose.yaml ]; then
+            cd /tmp/usir-install && sudo docker compose down -v
+          fi

@@ -19,6 +19,9 @@
 # USIR_DEV_LIMITS=baseline tools/dev/env.sh up runs the rate limits of the
 # configuration baseline instead of the loose ones for tests.
 #
+# Behind a proxy that re-terminates TLS, USIR_DEV_BUILD_CA=<the proxy's CA
+# bundle> lets the directory image download its crates (compose.build-ca.yaml).
+#
 # In the cloud development container the Docker daemon is installed but not
 # running; `up` starts it when run as root. See README.md for the details.
 
@@ -27,11 +30,16 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 DEV_DIR="$ROOT/server/deploy/dev"
 COMPOSE_FILE="$DEV_DIR/compose.yaml"
+BUILD_CA_FILE="$DEV_DIR/compose.build-ca.yaml"
 LOCAL_DIR="$DEV_DIR/.local"
 DOCKERD_LOG="${DOCKERD_LOG:-/tmp/usir-dockerd.log}"
 
 compose() {
-  docker compose -f "$COMPOSE_FILE" "$@"
+  if [ -n "${USIR_DEV_BUILD_CA:-}" ]; then
+    docker compose -f "$COMPOSE_FILE" -f "$BUILD_CA_FILE" "$@"
+  else
+    docker compose -f "$COMPOSE_FILE" "$@"
+  fi
 }
 
 ensure_docker() {
@@ -60,12 +68,42 @@ ensure_docker() {
   exit 1
 }
 
+# The images that come from registries: those of the services, except the ones
+# built here (the directory), and the base images (FROM) of those builds.
+registry_images() {
+  compose config --format json | python3 -c '
+import json, re, sys
+from pathlib import Path
+
+images = set()
+for service in json.load(sys.stdin)["services"].values():
+    build = service.get("build")
+    if build is None:
+        images.add(service["image"])
+        continue
+    stages = set()
+    dockerfile = Path(build["context"], build.get("dockerfile", "Dockerfile"))
+    for line in dockerfile.read_text().splitlines():
+        found = re.match(r"\s*FROM\s+(?:--\S+\s+)*(\S+)(?:\s+AS\s+(\S+))?", line, re.I)
+        if found:
+            if found.group(1) not in stages:
+                images.add(found.group(1))
+            if found.group(2):
+                stages.add(found.group(2))
+print("\n".join(sorted(images)))
+'
+}
+
 # Docker Hub limits anonymous pulls per address, and the development container
 # shares its address with others, so retry with a growing pause.
 pull_images() {
-  local delay=15
+  local delay=15 image
   for attempt in 1 2 3 4; do
-    if compose pull --quiet --ignore-pull-failures 2>&1 && images_present; then
+    compose pull --quiet --ignore-pull-failures --ignore-buildable 2>&1 || true
+    for image in $(registry_images); do
+      docker image inspect "$image" >/dev/null 2>&1 || docker pull --quiet "$image" >/dev/null 2>&1 || true
+    done
+    if images_present; then
       return
     fi
     if [ "$attempt" -eq 4 ]; then
@@ -81,7 +119,7 @@ pull_images() {
 
 images_present() {
   local image
-  for image in $(compose config --images); do
+  for image in $(registry_images); do
     docker image inspect "$image" >/dev/null 2>&1 || return 1
   done
 }
@@ -94,6 +132,13 @@ check_limits() {
       exit 2
       ;;
   esac
+}
+
+check_build_ca() {
+  if [ -n "${USIR_DEV_BUILD_CA:-}" ] && [ ! -r "$USIR_DEV_BUILD_CA" ]; then
+    echo "error: USIR_DEV_BUILD_CA is not a readable file: '$USIR_DEV_BUILD_CA'" >&2
+    exit 2
+  fi
 }
 
 # The shared secret of the two coturn instances and of the relay sub-package of
@@ -158,11 +203,18 @@ shift || true
 case "$cmd" in
   up)
     check_limits
+    check_build_ca
     ensure_docker
     ensure_turn_secret
     ensure_module_keys
     if ! images_present; then
       pull_images
+    fi
+    # The directory, from the working tree; unchanged sources come from the cache.
+    if ! compose build; then
+      echo "error: building the directory image failed. Behind a proxy that re-terminates" >&2
+      echo "TLS, set USIR_DEV_BUILD_CA to its CA bundle (server/deploy/dev/README.md)." >&2
+      exit 1
     fi
     compose up -d --wait --pull never "$@"
     export_ca
@@ -172,6 +224,7 @@ dev environment is up (rate limits: ${USIR_DEV_LIMITS:-loose})
   hs2.usir.test  client API http://127.0.0.1:8009  ingress https://127.0.0.1:8444  TURN 127.0.0.1:3479
   mail           SMTP 127.0.0.1:1025  inbox http://127.0.0.1:8025
   fakes          SMS, third-party login and push http://127.0.0.1:8090
+  directory      http://127.0.0.1:8092 (the modules use http://directory:8090)
   ingress CA     $LOCAL_DIR/ca.crt
 development login: POST http://127.0.0.1:8008/_usir/client/v1/auth/dev/login
 email login: codes arrive in the Mailpit inbox; POST http://127.0.0.1:8090/_fake/pow solves the challenge

@@ -230,6 +230,10 @@ class FakeUser:
     deactivated: bool = False
     #: Deactivated with ``erase`` (the admin API's GDPR erasure).
     erased: bool = False
+    #: When the account was registered, in seconds like Synapse's ``users.creation_ts``.
+    creation_ts: int = 0
+    #: Suspended through the admin API (``PUT /_synapse/admin/v1/suspend/<user>``).
+    suspended: bool = False
 
 
 @dataclass(frozen=True)
@@ -242,6 +246,8 @@ class FakeUserInfo:
     is_guest: bool = False
     locked: bool = False
     suspended: bool = False
+    #: Seconds, as in Synapse.
+    creation_ts: int = 0
 
 
 @dataclass
@@ -335,7 +341,13 @@ class FakeModuleApi:
         user = self.users.get(user_id)
         if user is None:
             return None
-        return FakeUserInfo(FakeUserId(user_id), user.admin, user.deactivated)
+        return FakeUserInfo(
+            FakeUserId(user_id),
+            user.admin,
+            user.deactivated,
+            suspended=user.suspended,
+            creation_ts=user.creation_ts,
+        )
 
     async def is_user_admin(self, user_id: str) -> bool:
         user = self.users.get(user_id)
@@ -353,8 +365,11 @@ class FakeModuleApi:
         user_id = self.get_qualified_user_id(localpart)
         if user_id in self.users:
             raise SynapseError(400, "User ID already taken.", Codes.USER_IN_USE)
-        self.users[user_id] = FakeUser(admin=admin, displayname=displayname)
+        self.users[user_id] = self._new_user(admin=admin, displayname=displayname)
         return user_id
+
+    def _new_user(self, *, admin: bool = False, displayname: str | None = None) -> FakeUser:
+        return FakeUser(admin=admin, displayname=displayname, creation_ts=self.clock.now_ms // 1000)
 
     async def register_device(
         self,
@@ -363,7 +378,9 @@ class FakeModuleApi:
         initial_display_name: str | None = None,
     ) -> tuple[str, str, int | None, str | None]:
         device_id = device_id or self._next("DEVICE")
-        self.users.setdefault(user_id, FakeUser()).devices.add(device_id)
+        if user_id not in self.users:
+            self.users[user_id] = self._new_user()
+        self.users[user_id].devices.add(device_id)
         token = self._next("syt_fake_")
         self.access_tokens[token] = (user_id, device_id)
         return device_id, token, None, None
@@ -416,7 +433,8 @@ class FakeModuleApi:
         Goes straight to the device, as an admin or a module would: no login check.
         """
         user_id = self.get_qualified_user_id(localpart)
-        self.users.setdefault(user_id, FakeUser(admin=admin))
+        if user_id not in self.users:
+            self.users[user_id] = self._new_user(admin=admin)
         _, token, _, _ = resolve(self.register_device(user_id))
         return token
 
@@ -747,7 +765,7 @@ class FakeAdminApi:
     def _builtin(self, method: str, path: str, body: Any) -> HttpResponse:
         """The admin endpoints that act on ``FakeModuleApi``'s accounts and devices.
 
-        Listing and deleting devices, deactivating (with the module's
+        Listing and deleting devices, suspending, deactivating (with the module's
         ``check_can_deactivate_user``, and ``erase``), and the rate limit override, for
         accounts the fake knows; everything else answers ``200 {}``.
         """
@@ -777,6 +795,14 @@ class FakeAdminApi:
                     if device_id in api.users[user_id].devices:
                         api.delete_device(user_id, device_id)
                 return _json_response(200, {})
+        match = re.fullmatch(r"/v1/suspend/([^/]+)", path)
+        if match and method == "PUT" and unquote(match.group(1)) in api.users:
+            user_id = unquote(match.group(1))
+            suspend = (body or {}).get("suspend")
+            if not isinstance(suspend, bool):
+                return _json_response(400, {"errcode": "M_BAD_JSON", "error": "suspend"})
+            api.users[user_id].suspended = suspend
+            return _json_response(200, {f"user_{user_id}_suspended": suspend})
         match = re.fullmatch(r"/v1/deactivate/([^/]+)", path)
         if match and method == "POST" and unquote(match.group(1)) in api.users:
             user_id = unquote(match.group(1))

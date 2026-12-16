@@ -47,6 +47,52 @@ def test_usage_action_names(action: str) -> None:
         resolve(Usage().check("@a:hs1.usir.test", action))
 
 
+def test_limits_stay_as_they_are_until_a_checker_scales_them() -> None:
+    assert resolve(Usage().scale("@a:hs1.usir.test", 12)) == 12
+
+    class Old:  # written before scale existed
+        async def check(self, user_id: str, action: str, params: dict[str, Any]) -> None:
+            return None
+
+    usage = Usage()
+    usage.install(Old(), owner="wp10")
+    assert resolve(usage.scale("@a:hs1.usir.test", 12)) == 12
+
+
+@pytest.mark.parametrize(
+    ("limit", "given", "expected"),
+    [
+        (10, 2, 2),
+        (12, 3, 3),
+        (10, 30, 30),
+        (0, 0, 0),
+        (10, 0, 10),  # a positive limit stays at least 1: invalid, the normal one
+        (10, -1, 10),
+        (10, 2.0, 10),
+        (10, True, 10),
+        (10, "2", 10),
+        (10, None, 10),
+    ],
+)
+def test_the_checker_scales_limits(
+    limit: int, given: Any, expected: int, caplog: pytest.LogCaptureFixture
+) -> None:
+    class Tiers:
+        async def check(self, user_id: str, action: str, params: dict[str, Any]) -> None:
+            return None
+
+        async def scale(self, user_id: str, limit: int) -> Any:
+            return given if user_id == "@new:hs1.usir.test" else limit
+
+    usage = Usage()
+    usage.install(Tiers(), owner="wp10")
+    assert resolve(usage.scale("@new:hs1.usir.test", limit)) == expected
+    assert resolve(usage.scale("@old:hs1.usir.test", limit)) == limit
+    invalid = expected != given or isinstance(given, bool | float)
+    assert ("invalid limit" in caplog.text) is invalid
+    assert "@new" not in caplog.text
+
+
 # -- room kinds ----------------------------------------------------------------------
 
 

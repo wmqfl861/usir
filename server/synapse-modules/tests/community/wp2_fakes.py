@@ -93,11 +93,46 @@ class FakeRoom:
         return int(pl.get(name, default))
 
 
+class FakeMemberHandler:
+    """Synapse's ``RoomMemberHandler.update_membership``, which ``ModuleRooms`` calls
+    instead of ``ModuleApi.update_room_membership`` to skip the rate limits."""
+
+    def __init__(self, server: RoomServer) -> None:
+        self._server = server
+        #: The ``ratelimit`` argument of every call.
+        self.ratelimits: list[bool] = []
+
+    async def update_membership(
+        self,
+        requester: Any,
+        target: Any,
+        room_id: str,
+        action: str,
+        *,
+        content: dict[str, Any] | None = None,
+        ratelimit: bool = True,
+    ) -> tuple[str, int]:
+        self.ratelimits.append(ratelimit)
+        event = await self._server.update_room_membership(
+            requester.user.to_string(), target.to_string(), room_id, action, content
+        )
+        return event.event_id, 0
+
+
+class FakeHomeServer:
+    def __init__(self, server: RoomServer) -> None:
+        self.member_handler = FakeMemberHandler(server)
+
+    def get_room_member_handler(self) -> FakeMemberHandler:
+        return self.member_handler
+
+
 class RoomServer(FakeModuleApi):
     """``FakeModuleApi`` with rooms."""
 
     def __init__(self, server_name: str = "hs1.usir.test", **kwargs: Any) -> None:
         super().__init__(server_name, **kwargs)
+        self._hs = FakeHomeServer(self)
         self.rooms: dict[str, FakeRoom] = {}
         self._events = 0
         self._room_serial = 0

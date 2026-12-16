@@ -5,7 +5,10 @@ It adds one route per access kind, a rate-limited public route, a route that cal
 the local Synapse admin API as the service account and one that has the service account
 invite more people at once than Synapse's rate limits allow anyone else, so that the
 test sees the router, the admin session checks, the admin API client and the service
-account's exemption working inside a real Synapse.
+account's exemption working inside a real Synapse. For the configuration baseline
+(test_baseline.py), one route builds a community of a space and channels made by the
+service account with the caller joined to every room, and one has the service account
+send more messages at once than the module's message limit allows anyone else.
 
 ``CallbackProbe`` rejects the requests named in ``TRIGGERS`` the way the subpackages
 will, with ``callback_rejection`` and ``UsirError`` and the codes of
@@ -52,6 +55,10 @@ STATE_SPAM_TYPE = "org.usir.probe.state"
 REJECTED_UPLOAD = b"probe: rejected upload"
 #: More than the bursts of rc_invites (per room, per issuer) and rc_message: 10 each.
 SERVICE_INVITES = 12
+#: Channels of a community made by ``/probe/community`` unless the request says otherwise.
+COMMUNITY_CHANNELS = 30
+#: More than the burst of the module's message limit (common.message_burst, 10).
+SERVICE_MESSAGES = 20
 
 
 def load_callback_cases() -> dict[str, dict[str, Any]]:
@@ -145,6 +152,17 @@ class ProbeModule:
             Group.PUBLIC, "GET", "/probe/limited", self._limited, access=Access.NONE, owner="probe"
         )
         router.add(
+            Group.ADMIN, "POST", "/probe/suspend", self._suspend, access=Access.ADMIN, owner="probe"
+        )
+        router.add(
+            Group.ADMIN,
+            "POST",
+            "/probe/user_state",
+            self._user_state,
+            access=Access.ADMIN,
+            owner="probe",
+        )
+        router.add(
             Group.CLIENT,
             "GET",
             "/probe/admin_api",
@@ -160,6 +178,22 @@ class ProbeModule:
             access=Access.USER,
             owner="probe",
         )
+        router.add(
+            Group.CLIENT,
+            "POST",
+            "/probe/community",
+            self._community,
+            access=Access.USER,
+            owner="probe",
+        )
+        router.add(
+            Group.CLIENT,
+            "POST",
+            "/probe/service_messages",
+            self._service_messages,
+            access=Access.USER,
+            owner="probe",
+        )
 
     @staticmethod
     def parse_config(config: dict[str, Any]) -> dict[str, Any]:
@@ -171,6 +205,16 @@ class ProbeModule:
     async def _echo(self, call: Call) -> tuple[int, dict[str, Any]]:
         assert call.admin is not None
         return 200, {"actor": call.admin.actor, "body": call.json()}
+
+    async def _suspend(self, call: Call) -> tuple[int, dict[str, Any]]:
+        body = call.json()
+        await self._admin.set_suspended(body["user_id"], bool(body["suspend"]))
+        return 200, {}
+
+    async def _user_state(self, call: Call) -> tuple[int, dict[str, Any]]:
+        info = await self._api.get_userinfo_by_id(call.json()["user_id"])
+        assert info is not None
+        return 200, {"deactivated": info.is_deactivated, "suspended": info.suspended}
 
     async def _limited(self, call: Call) -> tuple[int, dict[str, Any]]:
         await self._limiter.check("probe.limited", call.client_address, Limit(0.01, 2))
@@ -198,3 +242,39 @@ class ProbeModule:
                 sender=service, target=invitee, room_id=room_id, new_membership="invite"
             )
         return 200, {"invited": SERVICE_INVITES}
+
+    async def _community(self, call: Call) -> tuple[int, dict[str, Any]]:
+        """A space and its channels, made by the service account, the caller joined to
+        each room: where a reviewer of a community stands before approving anyone."""
+        assert call.user_id is not None
+        channels = int(call.json().get("channels", COMMUNITY_CHANNELS))
+        service = self._service.user_id
+        rooms = []
+        for i in range(channels + 1):
+            config: dict[str, Any] = {"preset": "private_chat", "name": f"probe room {i}"}
+            if i == 0:
+                config["creation_content"] = {"type": "m.space"}
+            room_id, _ = await self._api.create_room(
+                user_id=service, config=config, ratelimit=False
+            )
+            await self._api.update_room_membership(
+                sender=service, target=call.user_id, room_id=room_id, new_membership="invite"
+            )
+            await self._api.update_room_membership(
+                sender=call.user_id, target=call.user_id, room_id=room_id, new_membership="join"
+            )
+            rooms.append(room_id)
+        return 200, {"rooms": rooms}
+
+    async def _service_messages(self, call: Call) -> tuple[int, dict[str, Any]]:
+        room_id = str(call.json()["room_id"])
+        for i in range(SERVICE_MESSAGES):
+            await self._api.create_and_send_event_into_room(
+                {
+                    "type": "m.room.message",
+                    "room_id": room_id,
+                    "sender": self._service.user_id,
+                    "content": {"msgtype": "m.notice", "body": f"probe notice {i}"},
+                }
+            )
+        return 200, {"sent": SERVICE_MESSAGES}

@@ -22,6 +22,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -148,7 +149,8 @@ def write_config(directory: Path, port: int, smtp_port: int) -> Path:
                 "module": "usir_synapse.UsirModule",
                 "config": {
                     "admin_api_base_url": base_url,
-                    "tunables": CHEAP_POW,
+                    # Every test registers from 127.0.0.1.
+                    "tunables": {**CHEAP_POW, "auth.registrations_per_hour": 50},
                     "relay": {"turn_shared_secret": TURN_SECRET, "uris": TURN_URIS},
                     "auth": {
                         "identity_key": IDENTITY_KEY,
@@ -179,15 +181,16 @@ def smtp() -> Iterator[SmtpSink]:
         yield sink
 
 
-@pytest.fixture(scope="module")
-def server(tmp_path_factory: pytest.TempPathFactory, smtp: SmtpSink) -> Iterator[Server]:
-    directory = tmp_path_factory.mktemp("synapse")
-    port = free_port()
-    config = write_config(directory, port, smtp.port)
+@contextmanager
+def run_synapse(directory: Path, port: int, configs: list[Path]) -> Iterator[Server]:
+    """Synapse in a subprocess with these configuration files; later files win per key."""
     env = dict(os.environ, PYTHONPATH=os.pathsep.join([str(MODULES_ROOT), str(HERE)]))
     output = open(directory / "stdout.txt", "w")  # noqa: SIM115
+    args = [sys.executable, "-m", "synapse.app.homeserver"]
+    for config in configs:
+        args += ["-c", str(config)]
     process = subprocess.Popen(  # noqa: S603
-        [sys.executable, "-m", "synapse.app.homeserver", "-c", str(config)],
+        args,
         cwd=directory,
         env=env,
         stdout=output,
@@ -216,6 +219,14 @@ def server(tmp_path_factory: pytest.TempPathFactory, smtp: SmtpSink) -> Iterator
         except subprocess.TimeoutExpired:
             process.kill()
         output.close()
+
+
+@pytest.fixture(scope="module")
+def server(tmp_path_factory: pytest.TempPathFactory, smtp: SmtpSink) -> Iterator[Server]:
+    directory = tmp_path_factory.mktemp("synapse")
+    port = free_port()
+    with run_synapse(directory, port, [write_config(directory, port, smtp.port)]) as srv:
+        yield srv
 
 
 def dev_login(server: Server, localpart: str) -> str:
@@ -737,7 +748,9 @@ def test_logins_the_module_did_not_grant_are_refused(server: Server) -> None:
 REAUTH_SEED = bytes(range(40, 72))
 
 
-def key_reauth(server: Server, user_id: str, purpose: str, **fields: Any) -> dict[str, Any]:
+def key_reauth(
+    server: Server, user_id: str, purpose: str, *, seed: bytes = REAUTH_SEED, **fields: Any
+) -> dict[str, Any]:
     """reauth/start for a key identity, the reauth ID signed, reauth/verify: the answer."""
     from usir_synapse.common import signing
 
@@ -754,7 +767,7 @@ def key_reauth(server: Server, user_id: str, purpose: str, **fields: Any) -> dic
     body = {
         "v": 1,
         "reauth_id": started["reauth_id"],
-        "signature": signing.sign(unsigned, REAUTH_SEED),
+        "signature": signing.sign(unsigned, seed),
     }
     status, _, answer = server.request("POST", "/_usir/client/v1/auth/reauth/verify", body)
     assert status == 200, answer
@@ -844,6 +857,36 @@ def test_second_verification_and_deactivation(server: Server) -> None:
     }
     status, _, body = server.request("POST", "/_usir/client/v1/auth/key/verify", body)
     assert (status, body["errcode"]) == (403, "M_USER_DEACTIVATED")
+
+
+def test_a_suspended_account_stays_suspended_after_deactivation(server: Server) -> None:
+    """The module keeps a suspended account's identities, reading the flag after
+    Synapse's deactivation; this checks that Synapse's deactivation leaves it."""
+    from usir_synapse.common import signing
+
+    seed = bytes(range(80, 112))
+    status, login = token_login(server, key_login(server, signing.b64url(seed), register=True))
+    assert status == 200, login
+    user_id = login["user_id"]
+    cookie = admin_cookie(server, "probe-suspender")
+    status, _, body = server.request(
+        "POST",
+        "/_usir/admin/v1/probe/suspend",
+        {"user_id": user_id, "suspend": True},
+        headers=cookie,
+    )
+    assert status == 200, body
+    credential = key_reauth(server, user_id, "deactivate", seed=seed)["credential"]
+    status, _, body = server.request(
+        "POST", "/_usir/client/v1/auth/deactivate", {"v": 1, "credential": credential}
+    )
+    assert (status, body) == (200, {"v": 1})
+    status, _, state = server.request(
+        "POST", "/_usir/admin/v1/probe/user_state", {"user_id": user_id}, headers=cookie
+    )
+    assert (status, state) == (200, {"deactivated": True, "suspended": True})
+    log = server.log.read_text(encoding="utf-8", errors="replace")
+    assert "deactivated a suspended account at its owner's request" in log
 
 
 def test_second_verification_codes_by_email(server: Server, smtp: SmtpSink) -> None:

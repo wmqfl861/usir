@@ -16,15 +16,20 @@ In order:
    redacted. The account ID can never be registered again. If the call fails, the
    credential is given back.
 4. The module drops what it kept of the account: identities (an address can register a
-   new account), keys (a key identity can never register again: its ID is taken),
-   a pending takeover, login grants, second verifications. The mark goes last. A mark
-   left behind, by a crash or a failed call, is finished by the sweep once Synapse shows
-   the account deactivated, and dropped after a day if it never does.
+   new account; not for a suspended account, below), keys (a key identity can never
+   register again: its ID is taken), a pending takeover, login grants, second
+   verifications. The mark goes last. A mark left behind, by a crash or a failed call,
+   is finished by the sweep once Synapse shows the account deactivated, and dropped
+   after a day if it never does.
 
 Synapse's own ``POST /_matrix/client/v3/account/deactivate`` would skip step 2:
 ``check_can_deactivate_user`` lets only the admin API through (403 M_FORBIDDEN), which
 is how this module, and operators, deactivate. Accounts the operator deactivates keep
-their identities, so a banned address cannot simply register again.
+their identities, so a banned address cannot simply register again. So does an account
+that Synapse shows suspended when its owner deactivates it: a ban starts with a
+suspension (governance), and deactivating would otherwise free its addresses for a new
+account. Synapse's deactivation leaves the suspension in place, so the flag is read
+after it, and again by the sweep.
 """
 
 from __future__ import annotations
@@ -121,14 +126,27 @@ class Deactivation:
             # finishes too. The credential works again until it expires.
             await self.reauths.restore(held)
             raise
-        await self.finish(user_id)
-        logger.info("deactivated an account at its owner's request")
+        suspended = await self.suspended(user_id)
+        await self.finish(user_id, keep_identities=suspended)
+        if suspended:
+            logger.info("deactivated a suspended account at its owner's request")
+        else:
+            logger.info("deactivated an account at its owner's request")
         return 200, {"v": 1}
 
-    async def finish(self, user_id: str) -> None:
-        """Drop what the module kept of a deactivated account; the mark last."""
+    async def suspended(self, user_id: str) -> bool:
+        """Whether Synapse shows the account suspended; deactivation leaves the flag."""
+        info = await self.ctx.api.get_userinfo_by_id(user_id)
+        return info is not None and bool(info.suspended)
+
+    async def finish(self, user_id: str, *, keep_identities: bool) -> None:
+        """Drop what the module kept of a deactivated account; the mark last.
+
+        ``keep_identities`` for a suspended account: its addresses stay taken.
+        """
         service = self.service
-        await service.identities.forget_user(user_id)
+        if not keep_identities:
+            await service.identities.forget_user(user_id)
         await service.keys.forget(user_id)
         await service.takeovers.forget(user_id)
         await service.logins.forget(user_id)
@@ -141,7 +159,7 @@ class Deactivation:
         for user_id, requested_ts in await self.marks.older_than(now - SWEEP_AFTER_MS):
             info = await self.ctx.api.get_userinfo_by_id(user_id)
             if info is not None and info.is_deactivated:
-                await self.finish(user_id)
+                await self.finish(user_id, keep_identities=bool(info.suspended))
                 logger.info("finished an interrupted deactivation")
             elif requested_ts <= now - GIVE_UP_MS:
                 await self.marks.unmark(user_id)

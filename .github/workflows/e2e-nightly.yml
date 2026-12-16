@@ -1,8 +1,10 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 #
 # Nightly end-to-end run on main. A failure opens an issue for the integration
-# on-call to triage. For now it runs the dev environment smoke test; 0A and the
-# work packages add the full end-to-end suites, the Android emulator
+# on-call to triage. It runs the dev environment smoke test, then the end-to-end
+# suites of the work packages in tests/e2e/, one step each, in the same
+# environment: first with the loose rate limits, then with those of the
+# configuration baseline. The work packages add the rest: the Android emulator
 # integration tests and the 5000-member community simulation.
 
 name: e2e-nightly
@@ -22,8 +24,43 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v6
-      - run: tools/dev/env.sh up
+      # Suites that import usir_synapse (and so Synapse) run in the modules'
+      # Python environment.
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: server/synapse-modules/requirements-dev.txt
+      - run: pip install -r server/synapse-modules/requirements-dev.txt
+      # Docker Hub rejects the runners' own credentials at times; its images
+      # come anonymously and through Google's mirror of it (see the script).
+      - name: pull Docker Hub images anonymously through mirror.gcr.io
+        run: tools/dev/ci-docker-mirror.sh
+      - id: up
+        run: tools/dev/env.sh up
       - run: tools/dev/env.sh smoke
+      # The suites run whenever the environment came up, so that a smoke test
+      # failure does not hide their results.
+      # WP1: about two minutes. It sends five codes from the host's address, and
+      # hs1 allows ten, then ten an hour, so it runs once per environment.
+      - name: login architecture (WP1)
+        if: ${{ !cancelled() && steps.up.outcome == 'success' }}
+        env:
+          PYTHONPATH: server/synapse-modules
+        run: python tests/e2e/wp1/login_architecture.py --database
+      # Suites that measure the configuration baseline come last: the same
+      # environment restarts the homeservers with the baseline's rate limits.
+      - name: restart the homeservers with the baseline rate limits
+        id: baseline
+        if: ${{ !cancelled() && steps.up.outcome == 'success' }}
+        env:
+          USIR_DEV_LIMITS: baseline
+        run: tools/dev/env.sh up
+      # WP1: a reviewer approves ten members in a row into 30 channels, five of
+      # them on hs2; about two minutes. It exits 2 without the baseline limits.
+      - name: batch approvals (WP1, baseline limits)
+        if: ${{ !cancelled() && steps.baseline.outcome == 'success' }}
+        run: python tests/e2e/wp1/batch_approvals.py
       - name: logs
         if: failure()
         run: docker compose -f server/deploy/dev/compose.yaml logs --no-color

@@ -1,6 +1,6 @@
 # 本地开发环境
 
-两台互相联邦的 Synapse（`hs1.usir.test`、`hs2.usir.test`），各带 PostgreSQL、入口代理和 coturn，外加邮件、短信、第三方登录和推送的替身。用根目录的 `tools/dev/env.sh` 操作，不要直接调用 `docker compose up`：`env.sh` 会先生成 TURN 的共享密钥和两台服务器上 U社 模块的密钥，启动后再把入口代理的 CA 证书取出来。
+两台互相联邦的 Synapse（`hs1.usir.test`、`hs2.usir.test`），各带 PostgreSQL、入口代理和 coturn，外加社群目录服务，以及邮件、短信、第三方登录和推送的替身。用根目录的 `tools/dev/env.sh` 操作，不要直接调用 `docker compose up`：`env.sh` 会先生成 TURN 的共享密钥和两台服务器上 U社 模块的密钥、从源码构建目录服务的镜像，启动后再把入口代理的 CA 证书取出来。
 
 ```sh
 tools/dev/env.sh up      # 启动并等到全部健康
@@ -11,6 +11,7 @@ tools/dev/env.sh down    # 停止，保留数据
 tools/dev/env.sh reset   # 停止并删除全部数据、CA、TURN 密钥和模块的密钥
 tools/dev/env.sh admin hs1 link --name 我   # 后台的一次性登录链接，见下文
 USIR_DEV_LIMITS=baseline tools/dev/env.sh up   # 用配置基线的限速，见下文
+USIR_DEV_BUILD_CA=<代理的 CA 证书包> tools/dev/env.sh up   # 在重新终结 TLS 的代理后面构建，见“目录服务”
 ```
 
 ## 服务和端口
@@ -26,17 +27,19 @@ USIR_DEV_LIMITS=baseline tools/dev/env.sh up   # 用配置基线的限速，见�
 | `hs2`、`hs2-ingress`、`hs2-turn`、`hs2-db` | `8009`、`8444`、`3479` | 第二台服务器，和第一台一样 |
 | `mail` | SMTP `127.0.0.1:1025`，收件箱 `http://127.0.0.1:8025` | Mailpit 1.35.1 |
 | `fakes` | `http://127.0.0.1:8090` | 短信、第三方登录和推送的替身，外加解人机验证题的帮手，代码在 `fakes/fakes.py` |
+| `directory` | `http://127.0.0.1:8092` | 社群目录服务（C6，WP10），从 `server/directory/` 的源码构建，见下文 |
+| `directory-db` | 不发布 | 目录服务的 PostgreSQL 18，免密码连接 |
 | `ingress-echo` | `https://127.0.0.1:8445` | 只在 `env.sh smoke` 时启动：同一份入口代理配置，上游换成原样回显请求头的替身，用来检查代理转发给 Synapse 的内容 |
 
-容器之间的地址：Synapse 是 `hs1:8008`、`hs2:8008`，邮件是 `mail:1025`，替身是 `fakes:8090`。开发网络固定为 `10.231.0.0/24`，入口代理是 `10.231.0.10`（hs1）和 `10.231.0.20`（hs2），coturn 是 `10.231.0.11` 和 `10.231.0.21`，其他容器的地址在 `10.231.0.128/25` 里分配。
+容器之间的地址：Synapse 是 `hs1:8008`、`hs2:8008`，邮件是 `mail:1025`，替身是 `fakes:8090`，目录服务是 `directory:8090`。开发网络固定为 `10.231.0.0/24`，入口代理是 `10.231.0.10`（hs1）和 `10.231.0.20`（hs2），coturn 是 `10.231.0.11` 和 `10.231.0.21`，其他容器的地址在 `10.231.0.128/25` 里分配。
 
 ## Synapse 的配置
 
 `synapse/` 下的文件按这个顺序加载，后加载的文件整个替换前面同名的顶层键：
 
 1. `baseline.yaml`：配置基线的初版，按计划“技术方案”页的“服务器的配置基线”一节写出。这个文件归 WP1（`OWNERS.yaml`），WP1 实测后调整数值，正式部署也从这份出发。
-2. `common.yaml`：开发环境共用的设置：监听端口、经入口代理联邦、信任 Caddy 的本地 CA、放行开发网络的出站请求、加载两个模块，U社 模块的邮箱登录、后台的登录链接和通话中继（见下文）。模块的配置只有一处每台服务器不同：中继地址里 coturn 的端口。`modules` 是一个顶层键，没法按服务器拆开，所以这里写成 `@TURN_PORT@`，Synapse 容器启动时把它换成这台服务器的 `USIR_TURN_PORT`（`compose.yaml`，hs1 是 3478，hs2 是 3479），加载换好的 `/data/common.yaml`。
-3. `limits-loose.yaml` 或 `limits-baseline.yaml`：限速。默认是宽松的那份，因为测试会从同一个地址连续登录、建房和发消息。`USIR_DEV_LIMITS=baseline` 时换成空文件，限速完全按基线，WP1 实测限速和检查基线时用它。CI 两种都跑一遍冒烟测试。
+2. `common.yaml`：开发环境共用的设置：监听端口、经入口代理联邦、信任 Caddy 的本地 CA、放行开发网络的出站请求、加载两个模块，U社 模块的邮箱登录、后台的登录链接和通话中继（见下文）。模块的配置只有一处每台服务器不同：中继地址里 coturn 的端口。`modules` 是一个顶层键，没法按服务器拆开，所以这里写成 `@TURN_PORT@`，Synapse 容器启动时把它换成这台服务器的 `USIR_TURN_PORT`（`compose.yaml`，hs1 是 3478，hs2 是 3479），加载换好的 `/data/common.yaml`。同样的道理，模块的配置也没法按限速模式拆开：行尾注释是 `@limits=loose@` 或 `@limits=baseline@` 的行，只在 `USIR_DEV_LIMITS` 是这种模式时留在 `/data/common.yaml` 里。
+3. `limits-loose.yaml` 或 `limits-baseline.yaml`：限速。默认是宽松的那份，因为测试会从同一个地址连续登录、建房和发消息。`USIR_DEV_LIMITS=baseline` 时换成空文件，限速完全按基线，WP1 实测限速和检查基线时用它。CI 两种都跑一遍冒烟测试。发消息的频率由模块按账号计数（#84，可调数值 `common.messages_per_minute` 和 `common.message_burst`，默认每分钟 12 条、连发 10 条），这两份文件管不到；宽松模式下 `common.yaml` 里标了 `@limits=loose@` 的一行把它设成 0，模块不计数，基线模式按模块的默认值计数。
 4. `hs1.yaml`、`hs2.yaml`：服务器名、数据库和签名密钥。
 
 两台服务器的监听都是 `x_forwarded: false`。签名密钥在第一次启动时由 Synapse 生成，存在数据卷里。
@@ -47,7 +50,7 @@ USIR_DEV_LIMITS=baseline tools/dev/env.sh up   # 用配置基线的限速，见�
 
 - 不转发 `/_synapse/admin`，换大小写、百分号编码、多余的斜杠或 `..` 也一样，一律返回 404。管理接口只给本机的模块和命令行用。
 - 只在 `/_usir/client/v1/auth/` 和 `/_usir/public/` 两组路径上，把对端地址写进 `X-Usir-Client-Address`，覆盖客户端自带的值；其他路径一律删掉这个头。`X-Forwarded-For`、`X-Forwarded-Proto`、`X-Forwarded-Host`、`Forwarded`、`X-Real-IP` 在所有路径上都删掉。所以 Synapse 永远看不到客户端的地址，也就不会存进 `user_ips` 和访问日志；只有模块从这个头读到地址，只在内存里用。
-- 不写访问日志。
+- 不写访问日志，也不写别的带客户端地址或请求头的日志，只留证书管理的错误（`tls` 开头的日志）。上游答不了的请求（例如 Synapse 刚启动的那几秒）本来会各记一条 `http.log.error`，里面有客户端地址和全部请求头。
 
 模块那边，`common.yaml` 里 `UsirModule` 的配置写了 `client_address_header: X-Usir-Client-Address` 和 `trusted_proxies`（两个入口代理的固定地址 `10.231.0.10`、`10.231.0.20`），模块只信任来自这两个地址的连接带的这个头。直接连本机 `8008`、`8009` 端口的请求不经代理，按 Docker 给它们的来源地址（开发网络的网关）计。
 
@@ -59,7 +62,7 @@ USIR_DEV_LIMITS=baseline tools/dev/env.sh up   # 用配置基线的限速，见�
 
 - 身份密钥：每台服务器一把。`env.sh up` 生成 `.local/identity_key_hs1` 和 `.local/identity_key_hs2`（32 个随机字节的 base64，只有所有者能读），Synapse 容器启动时以 root 把它复制到数据卷里的 `/data/usir/identity_key`，只有 Synapse 的用户能读。模块只存邮箱、手机号和验证码的带密钥哈希，数据库里的指纹对不上时拒绝服务：有了账号之后换密钥，`/_usir` 一律回 503 `USIR_SERVICE_UNAVAILABLE`。所以密钥和数据要一起删，用 `env.sh reset`，不要单独删 `.local/`。
 - 走一遍邮箱登录：`POST /_usir/client/v1/auth/challenge`（`{"v": 1, "method": "email"}`），把应答里的 `params` 原样交给替身的 `POST /_fake/pow` 解题；`POST /_usir/client/v1/auth/email/start` 带上地址和 `{"challenge_id", "solution"}`；从 Mailpit 取 6 位验证码，`POST /_usir/client/v1/auth/email/verify`；再用返回的 `login_token` 和 `device_id` 做 `m.login.token` 登录。冒烟测试的 `check_email_login` 是一个例子。地址用 `@usir.test` 结尾的就行，邮件都停在 Mailpit 里。
-- 限额：模块按客户端地址计数，直连 `8008`、`8009` 端口的请求都算在开发网络的网关地址下。每个地址先发 10 封验证码，之后每小时 10 封；同一个邮箱每分钟一封。每个地址每小时注册的新账号数（可调数值 `auth.registrations_per_hour`）在 `common.yaml` 里从默认的 5 放宽到 1000，其他可调数值都用模块的默认值，两种限速模式一样。这些计数只在内存里，`docker compose -p usir-dev restart hs1` 就清零。要大量建账号的测试用开发登录。
+- 限额：模块按客户端地址计数，直连 `8008`、`8009` 端口的请求都算在开发网络的网关地址下。每个地址先发 10 封验证码，之后每小时 10 封；同一个邮箱每分钟一封。每个地址每小时注册的新账号数（可调数值 `auth.registrations_per_hour`）在 `common.yaml` 里从默认的 5 放宽到 1000，两种限速模式一样；宽松模式下模块另外不计发消息的次数（`common.messages_per_minute` 是 0，见上文）；其他可调数值都用模块的默认值。这些计数只在内存里，`docker compose -p usir-dev restart hs1` 就清零。要大量建账号的测试用开发登录。
 
 ## 后台的登录
 
@@ -83,11 +86,23 @@ tools/dev/env.sh admin hs1 call GET /session     # 任何管理接口，经容�
 
 - 只中继 UDP，中继端口 49160 到 49199，不发布到本机。
 - 对端只允许开发网络 `10.231.0.0/24`，其他私有、回环和特殊用途的地址段一律拒绝，生产的中继也必须这样，否则客户端能借中继访问运营者的内网。
-- 不写日志，因为 coturn 的会话日志带客户端地址。排查问题时可以临时去掉配置末尾的两行。
+- 不写日志，因为 coturn 的会话日志带客户端地址。排查问题时可以临时去掉配置开头的 `no-stdout-log`，再 `docker compose -f server/deploy/dev/compose.yaml up -d --force-recreate hs1-turn`，日志就出现在 `tools/dev/env.sh logs hs1-turn` 里。`simple-log` 不能去掉，否则 coturn 打不开 `/dev/null_<日期>.log`，改写到容器里的 `/var/tmp/turn_<进程号>_<日期>.log`。这三行放在最前面，因为 coturn 一读到不认识的行就记一条警告，那时还没读到这三行的话，它就先打开那个默认的文件。
 
 U社 模块的中继子包按 `common.yaml` 的 `relay` 一节签发临时凭据：`turn_shared_secret_path` 是容器启动时从 `.local/turn_secret` 复制来的 `/data/usir/turn_secret`（只有 Synapse 的用户能读），`uris` 是本机连这台服务器自己的 coturn 的地址，UDP 和 TCP 各一个（hs1 是 `turn:127.0.0.1:3478?transport=udp` 和 `?transport=tcp`，hs2 是 3479）。客户端带访问令牌 `GET /_usir/client/v1/relay/credentials` 取凭据，`server_info` 的 `relay.available` 是 true。有效期和单个文件的上限用模块的默认值（`relay.credential_ttl_minutes` 60 分钟，`relay.max_file_mib` 200）。
 
 分配到的中继地址在开发网络里（`10.231.0.11`、`10.231.0.21` 的 49160 到 49199 端口）。本机的两个客户端都经中继时，数据能从一端的中继到另一端的中继，同一台或两台 coturn 都行，冒烟测试就这样收发一遍；中继到不了本机或开发网络以外的地址。开发网络里的容器连 coturn 用 `10.231.0.11:3478` 和 `10.231.0.21:3478`，模块给出的地址只适用于本机。中继端口一共 40 个，每个客户端每个地址占一个，测试里同时在线的客户端多时留意。
+
+## 目录服务
+
+`directory` 从 `server/directory/Dockerfile` 构建，构建上下文是仓库根目录（它要编进 `core/usir-types` 生成的错误码和常量）。`env.sh up` 每次都先构建一遍，源码没变时直接用缓存，几秒钟；第一次大约两分钟。配置是 `server/directory/config/dev-compose.toml`，归 WP10，只读挂到 `/etc/usir-directory/config.toml`：
+
+- 数据在 `directory-db`，库和用户都叫 `directory`。表由目录服务启动时自己建。
+- 拉取上架资料时直接连 `hs1:8008`、`hs2:8008`（`static_hosts`，并且允许内网地址，这两项只能在开发和测试里打开），不经入口代理，因为镜像只信任公共的 CA。
+- 以无特权用户运行，文件系统只读；镜像里没有 shell，健康检查是 `usir-directory --health`。
+
+构建要从 crates.io 下载依赖（缓存里没有的时候，比如新的机器或开发容器）。在会重新终结 TLS 的代理后面（公司网络，或者云端开发容器的代理），cargo 不认代理的证书，构建失败，报 `SSL peer certificate ... self-signed certificate in certificate chain`，`env.sh up` 会提示下面的做法：把代理的 CA 证书包交给它，`USIR_DEV_BUILD_CA=<证书包> tools/dev/env.sh up`。这时 `env.sh` 加载 `compose.build-ca.yaml`：构建走本机网络，连得上监听在 `127.0.0.1` 上的代理，带上当前 shell 的 `HTTPS_PROXY` 和 `NO_PROXY`；证书包作为构建密钥 `build_ca` 交给 cargo（`server/directory/Dockerfile`），不进镜像。建成以后，源码不变时直接用缓存，不设这个变量也行。
+
+两台服务器的 `UsirModule` 配置了 `directory.url: http://directory:8090`：`server_info.directory` 是 true，`/_usir/public/v1/version` 带 `listing`，App 的 `GET /_usir/client/v1/directory/categories` 和 `POST /_usir/client/v1/directory/search` 由模块转发给目录。冒烟测试检查这些；完整的上架、收录和搜索由 WP10 的端到端测试覆盖。
 
 ## 替身
 
@@ -110,6 +125,6 @@ U社 模块的中继子包按 `common.yaml` 的 `relay` 一节签发临时凭据
 
 ## 数据和密钥
 
-仓库里没有任何密钥。PostgreSQL 在内部网络上免密码连接；Synapse 的签名密钥、Caddy 的 CA 存在数据卷里；TURN 密钥、两台服务器的身份密钥和后台链接密钥，以及取出来的 CA 证书在 `.local/`，git 忽略这个目录。Synapse 容器启动时把用得到的密钥复制到数据卷的 `/data/usir/`，只有 Synapse 的用户能读。`env.sh reset` 把它们全部删掉，下次启动重新生成。能读后台链接密钥的人就能以后台的身份操作，所以它和身份密钥一样只有所有者能读。
+仓库里没有任何密钥。三个 PostgreSQL 都在内部网络上免密码连接；Synapse 的签名密钥、Caddy 的 CA 存在数据卷里；TURN 密钥、两台服务器的身份密钥和后台链接密钥，以及取出来的 CA 证书在 `.local/`，git 忽略这个目录。Synapse 容器启动时把用得到的密钥复制到数据卷的 `/data/usir/`，只有 Synapse 的用户能读。`env.sh reset` 把它们全部删掉，下次启动重新生成。能读后台链接密钥的人就能以后台的身份操作，所以它和身份密钥一样只有所有者能读。
 
 镜像都按摘要固定在 `compose.yaml` 里。要升级某个镜像，查到新标签的摘要后把标签和摘要一起改掉。

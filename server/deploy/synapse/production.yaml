@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Settings shared by every installed U社 server, loaded after the configuration
+# baseline (server/deploy/dev/synapse/baseline.yaml) and before the server's own
+# server.yaml, which install.sh writes (server name, database, module config).
+# install.sh copies this file to <USIR_HOME>/config/ on every run; change it
+# here, not there.
+
+report_stats: false
+pid_file: /data/homeserver.pid
+media_store_path: /data/media_store
+log_config: /config/log.config
+
+# Synapse listens on the loopback interface only. The ingress proxy on the same
+# host (compose.yaml: every container uses the host's network) forwards to it
+# and passes no client address (baseline): Synapse sees 127.0.0.1 on every
+# request and stores no other address. On /_usir/client/v1/auth/ and
+# /_usir/public/ the proxy sends X-Usir-Client-Address, which only the module
+# reads (server.yaml: client_address_header, trusted_proxies).
+listeners:
+  - port: 8008
+    type: http
+    tls: false
+    x_forwarded: false
+    bind_addresses: ["127.0.0.1"]
+    resources:
+      - names: [client, federation]
+        compress: false
+
+# Federation goes through the ingress proxy on port 443: Synapse answers
+# /.well-known/matrix/server with "<server name>:443".
+serve_server_wellknown: true
+
+# Signing keys of other servers are fetched from those servers themselves. A
+# notary such as matrix.org would learn which servers this one talks to.
+trusted_key_servers: []
+suppress_key_server_warning: true
+
+# Secrets come from files under /run/usir only (server.yaml names them), never
+# from a configuration file.
+allow_secrets_in_config: false
