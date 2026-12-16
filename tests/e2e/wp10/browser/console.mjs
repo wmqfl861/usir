@@ -1,0 +1,218 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// The admin console in a real browser, against hs1 of the dev environment (AC11).
+//
+//   tools/dev/env.sh up
+//   cd tests/e2e/wp10/browser && npm ci && npx playwright install chromium
+//   node console.mjs
+//
+// Signs in with a one-time login link that `tools/dev/env.sh admin hs1 link` issues
+// for this run; neither the link nor the session cookie is ever printed. Checks that
+// the link leaves the address bar and the history before anything else, that the page
+// keeps no credentials (the cookie is HttpOnly, web storage stays empty, no request
+// carries a token) and talks only to /_usir/admin/v1, that a used or malformed link is refused (the malformed one
+// without a request), that logging out ends the session, that the page cannot be
+// framed and the content security policy is never violated, and how the files are
+// served. USIR_E2E_CHROMIUM names a Chromium to use instead of Playwright's own.
+// Prints PASS or FAIL per check and ALL PASS at the end; exits 1 on any failure.
+
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { chromium } from "playwright";
+
+const ROOT = fileURLToPath(new URL("../../../../", import.meta.url));
+const HS1 = "http://127.0.0.1:8008";
+const CONSOLE = `${HS1}/admin/`;
+const API = "/_usir/admin/v1/";
+const SESSION_COOKIE = "usir_admin_session";
+const WAIT_MS = 15_000;
+
+const results = [];
+function check(name, ok) {
+  results.push(ok);
+  console.log(`${ok ? "PASS" : "FAIL"} ${name}`);
+}
+
+/** A fresh one-time login link for hs1; kept in memory only. */
+function newLink() {
+  const out = execFileSync(`${ROOT}tools/dev/env.sh`, ["admin", "hs1", "link", "--name", "e2e"], {
+    cwd: ROOT,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "ignore"],
+  });
+  const found = out.match(/https?:\/\/\S+#link=\S+/);
+  if (!found) {
+    throw new Error("set-up step failed: no admin login link from hs1");
+  }
+  return found[0];
+}
+
+/** Paths of the requests a page makes, never their query or fragment. */
+function recordRequests(page) {
+  const seen = [];
+  page.on("request", (r) => seen.push(`${r.method()} ${new URL(r.url()).pathname}`));
+  return seen;
+}
+
+/** Whether any request of the page carried an Authorization header (a Matrix token). */
+function watchTokens(page) {
+  const carried = { any: false };
+  page.on("request", (r) => {
+    if (r.headers().authorization !== undefined) carried.any = true;
+  });
+  return carried;
+}
+
+const browser = await chromium.launch(
+  process.env.USIR_E2E_CHROMIUM ? { executablePath: process.env.USIR_E2E_CHROMIUM } : {},
+);
+try {
+  const context = await browser.newContext();
+  await context.addInitScript(() => {
+    window.__csp = [];
+    document.addEventListener("securitypolicyviolation", (e) =>
+      window.__csp.push(e.violatedDirective),
+    );
+  });
+  const page = await context.newPage();
+  const errors = [];
+  page.on("console", (m) => {
+    if (m.type() === "error") errors.push(m.text());
+  });
+  page.on("pageerror", (e) => errors.push(`pageerror ${e.message}`));
+  const requests = recordRequests(page);
+  const tokens = watchTokens(page);
+
+  // Signing in.
+  const link = newLink();
+  const main = await page.goto(link);
+  await page.getByText("e2e 已登录").waitFor({ timeout: WAIT_MS });
+  check("signs in with the one-time link and shows the operator", true);
+  check("the link is gone from the address bar", !page.url().includes("#"));
+  await page.goBack();
+  await page.goForward();
+  await page.getByText("e2e 已登录").waitFor({ timeout: WAIT_MS });
+  check("going back and forth finds no link in the history", !page.url().includes("#"));
+  const csp = main.headers()["content-security-policy"] ?? "";
+  check(
+    "the page has its content security policy",
+    csp.includes("default-src 'none'") && csp.includes("frame-ancestors 'none'"),
+  );
+  check(
+    "the page itself is not cached",
+    (main.headers()["cache-control"] ?? "").includes("no-store"),
+  );
+  check(
+    "scripts cannot read the session cookie",
+    (await page.evaluate(() => document.cookie)) === "",
+  );
+  const cookies = await context.cookies();
+  const session = cookies.find((c) => c.name === SESSION_COOKIE);
+  check(
+    "the session cookie is HttpOnly, SameSite Strict, for /_usir/admin/ only",
+    Boolean(session) &&
+      session.httpOnly &&
+      session.sameSite === "Strict" &&
+      session.path === "/_usir/admin/",
+  );
+  check("there is no other cookie", cookies.length === 1);
+  check(
+    "nothing is kept in web storage",
+    (await page.evaluate(() => localStorage.length + sessionStorage.length)) === 0,
+  );
+  const calls = requests.filter((r) => !r.includes(" /admin/"));
+  check(
+    "the page calls nothing but the admin API's session",
+    calls.length > 0 && calls.every((r) => r.endsWith(`${API}session`)),
+  );
+  check("no request carries a token (no Matrix access token in the browser)", !tokens.any);
+
+  // Moving around.
+  await page.getByRole("link", { name: "账号" }).click();
+  await page.waitForURL("**/admin/accounts", { timeout: WAIT_MS });
+  check(
+    "the navigation moves to /admin/accounts",
+    (await page.locator("main h2").textContent()) === "账号",
+  );
+  await page.reload();
+  await page.getByText("e2e 已登录").waitFor({ timeout: WAIT_MS });
+  check(
+    "a reload keeps the session and the page",
+    page.url() === `${CONSOLE}accounts` && (await page.locator("main h2").textContent()) === "账号",
+  );
+
+  // The same link again, in another tab: used already.
+  const second = await context.newPage();
+  await second.goto(link);
+  await second.getByText("这个登录链接无效").waitFor({ timeout: WAIT_MS });
+  check("a link that was used is refused", !second.url().includes("#"));
+  await second.close();
+
+  // A malformed link: refused without a request to the API.
+  const third = await context.newPage();
+  const thirdRequests = recordRequests(third);
+  await third.goto(`${CONSOLE}#link=not%20a%20token`);
+  await third.getByText("这个登录链接无效").waitFor({ timeout: WAIT_MS });
+  check(
+    "a malformed link sends nothing to the API",
+    thirdRequests.every((r) => !r.includes(API)),
+  );
+  check("a malformed link is taken out of the address too", !third.url().includes("#"));
+  await third.close();
+
+  // Another page cannot frame the console.
+  const framing = await context.newPage();
+  await framing.setContent(`<iframe src="${CONSOLE}" width="400" height="300"></iframe>`);
+  await framing.waitForTimeout(1500);
+  const framed = framing.frames().find((f) => f !== framing.mainFrame());
+  const framedText = framed
+    ? await framed.evaluate(() => document.body?.textContent ?? "").catch(() => "")
+    : "";
+  check(
+    "another page cannot frame the console",
+    !framedText.includes("请用登录链接进入") && !framedText.includes("已登录"),
+  );
+  await framing.close();
+
+  // Logging out.
+  await page.getByRole("button", { name: "退出登录" }).click();
+  await page.getByText("已经退出登录。").waitFor({ timeout: WAIT_MS });
+  check(
+    "logging out ends the session",
+    (await context.cookies()).every((c) => c.name !== SESSION_COOKIE || !c.value),
+  );
+  await page.reload();
+  await page.getByText("请用登录链接进入").waitFor({ timeout: WAIT_MS });
+  check(
+    "after a reload the console asks for a link again",
+    !(await page.getByText("e2e 已登录").count()),
+  );
+
+  const violations = await page.evaluate(() => window.__csp);
+  check(`no content security policy violations (${violations.length})`, violations.length === 0);
+  // Answers of 401 are expected: the session is asked for once it has ended.
+  const unexpected = errors.filter((e) => !e.includes("401"));
+  check(`no errors in the console (${unexpected.length})`, unexpected.length === 0);
+
+  // How the files are served.
+  const asset = requests
+    .map((r) => r.split(" ")[1])
+    .find((p) => /^\/admin\/assets\/.+\.js$/.test(p));
+  const assetAnswer = asset ? await page.request.get(`${HS1}${asset}`) : null;
+  check(
+    "files with a hash in their name are cached for good",
+    Boolean(assetAnswer) && (assetAnswer.headers()["cache-control"] ?? "").includes("immutable"),
+  );
+  const missing = await page.request.get(`${CONSOLE}assets/missing.js`);
+  check("a missing file under assets/ answers 404", missing.status() === 404);
+  const redirect = await page.request.get(`${HS1}/admin`, { maxRedirects: 0 });
+  check(
+    "/admin answers 308 to /admin/",
+    redirect.status() === 308 && redirect.headers().location === "/admin/",
+  );
+} finally {
+  await browser.close();
+}
+
+const ok = results.length > 0 && results.every(Boolean);
+console.log(ok ? "ALL PASS" : "SOME FAILED");
+process.exitCode = ok ? 0 : 1;

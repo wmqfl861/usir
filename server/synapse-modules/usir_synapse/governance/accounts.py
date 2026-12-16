@@ -47,7 +47,15 @@ from usir_synapse.common.error_codes import (
 )
 from usir_synapse.common.errors import UsirError
 from usir_synapse.common.router import Access, Call, Group
-from usir_synapse.governance.admin import OWNER, actor, check_version, invalid, note_in, note_of
+from usir_synapse.governance.admin import (
+    OWNER,
+    actor,
+    check_version,
+    invalid,
+    note_in,
+    note_of,
+    query_of,
+)
 
 if TYPE_CHECKING:
     from synapse.module_api import ModuleApi
@@ -377,13 +385,6 @@ class Accounts:
         return await self._fresh_body(user_id, row)
 
 
-def _query(call: Call, name: str) -> str | None:
-    try:
-        return call.query(name)
-    except UnicodeDecodeError:
-        raise invalid(name) from None
-
-
 class AccountsAdmin:
     """The routes: ``GET /accounts``, ``GET /accounts/{user_id}``, ``PUT`` and ``DELETE
     /accounts/{user_id}/suspension``, ``POST /accounts/{user_id}/deactivation``."""
@@ -402,12 +403,12 @@ class AccountsAdmin:
             router.add(Group.ADMIN, method, path, handler, access=Access.ADMIN, owner=OWNER)
 
     async def list(self, call: Call) -> tuple[int, dict[str, Any]]:
-        state = _query(call, "state")
+        state = query_of(call, "state")
         if state is None:
             raise SynapseError(400, "state is missing", Codes.MISSING_PARAM)
         if state not in (SUSPENDED, DEACTIVATED):
             raise invalid("state")
-        return 200, await self._accounts.page(state, _query(call, "cursor"))
+        return 200, await self._accounts.page(state, query_of(call, "cursor"))
 
     async def get(self, call: Call) -> tuple[int, dict[str, Any]]:
         account = await self._accounts.get(call.params["user_id"])

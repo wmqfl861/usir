@@ -300,6 +300,7 @@ paths:
     get:
       operationId: listBlockedCommunities
       summary: List the communities of other servers that this server blocks
+      description: Newest block first, 50 to a page.
       parameters:
         - $ref: 'common.yaml#/components/parameters/Cursor'
       responses:
@@ -323,13 +324,19 @@ paths:
       operationId: blockCommunity
       summary: Block a community created on another server
       description: >
-        This server's users leave the space and its channels and cannot join them again
-        (USIR_GOVERNANCE_COMMUNITY_BLOCKED); invites to them are dropped, and directory
-        search through this server leaves the community out. Copies of the community on
-        other servers are not affected. On the official server the backend also offers to
-        delist it in the directory, which is a separate call (directory.yaml). A
-        community created on this server is closed instead (USIR_GOVERNANCE_IS_LOCAL).
-        Blocking a blocked community changes only the note.
+        This server's users leave the space and the rooms that belong to it and cannot
+        join them again (USIR_GOVERNANCE_COMMUNITY_BLOCKED); invites into them are
+        refused both ways, and directory search through this server leaves the community
+        out. A room belongs to the community when the space lists it as a child or when
+        it names the space as its own (its channel marker, its m.space.parent): the
+        community's server decides what its rooms say, and a room that does neither is
+        not recognised. Copies of the community on other servers are not affected. On the
+        official server the backend also offers to delist it in the directory, which is a
+        separate call (directory.yaml). A space this server does not have yet can be
+        blocked ahead of time; server_name and name are then left out. A room created on
+        this server cannot be blocked, a community is closed instead
+        (USIR_GOVERNANCE_IS_LOCAL), and a known room of another server that is not a
+        space answers 400. Blocking a blocked community changes only the note.
       parameters:
         - $ref: '#/components/parameters/SpaceId'
       requestBody: {$ref: '#/components/requestBodies/Note'}

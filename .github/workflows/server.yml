@@ -83,6 +83,12 @@ jobs:
         run: >-
           sudo bash server/deploy/install.sh --domain usir-install.test
           --tls internal --home /tmp/usir-install --invites 1
+      # install.sh stops when another program holds one of its ports; on one
+      # fresh runner something held TCP 443 (issue #120). This names the
+      # listening programs and their ports, not the addresses.
+      - name: programs listening on the runner
+        if: failure()
+        run: sudo ss -Hlntup | awk '{sub(/.*[:.]/, "", $5); print $1, $5, $7}'
       - name: logs
         if: failure()
         run: |
