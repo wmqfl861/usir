@@ -87,7 +87,7 @@ tools/dev/env.sh admin hs1 call GET /session     # 任何管理接口，经容�
 
 - 改了 `web/admin` 的源码再 `env.sh up`：镜像重新构建，`admin-ui` 换上新的构建结果，hs1 和 hs2 随后重启，读到新的文件（`depends_on` 的 `restart: true`）。源码没变时直接用缓存，Synapse 不重启。
 - 构建要从 npm 下载依赖。在会重新终结 TLS 的代理后面同样设 `USIR_DEV_BUILD_CA`（见“目录服务”），证书包作为构建密钥交给 npm，不进镜像。
-- 冒烟测试经两台服务器的入口代理取 `/admin/`，核对内容安全策略等安全头、`index.html` 不缓存、`assets/` 下带哈希的文件长期缓存，以及 `/admin` 用 308 转到 `/admin/`。登录流程在浏览器里的检查是 WP10 的，放在每晚的端到端测试里。
+- 冒烟测试经两台服务器的入口代理取 `/admin/`，核对内容安全策略等安全头、`index.html` 不缓存、`assets/` 下带哈希的文件长期缓存，以及 `/admin` 用 308 转到 `/admin/`。登录流程在浏览器里的检查是 WP10 的（`tests/e2e/wp10/browser/`），每晚的端到端测试跑它。
 
 ## coturn
 
