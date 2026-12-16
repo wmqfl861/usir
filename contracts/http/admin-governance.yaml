@@ -135,7 +135,13 @@ paths:
     get:
       operationId: listSanctionedAccounts
       summary: List the suspended or the deactivated accounts of this server
-      description: Accounts in good standing are not listed; look one up by its ID instead.
+      description: >
+        Accounts in good standing are not listed; look one up by its ID instead. Lists
+        the suspensions and deactivations made through this API, newest first by when
+        the account entered the state. An account suspended with Synapse's own admin API
+        is listed once this API has looked it up, which also starts its appeal period;
+        accounts their owners deleted are not listed. A page may hold fewer items than
+        others when an entry no longer matches what Synapse shows.
       parameters:
         - {name: state, in: query, required: true, schema: {enum: [suspended, deactivated]}}
         - $ref: 'common.yaml#/components/parameters/Cursor'
@@ -177,9 +183,11 @@ paths:
         Synapse refuses everything else it would send, join, invite or change with 403
         M_USER_SUSPENDED, and the module's usage check refuses the module's limited
         actions with the same code. The appeal period (tunable
-        governance.appeal_period_days) starts now; the account can be deactivated only
-        after it ends. Suspending a suspended account changes only the note. Fires the
-        account_suspended notification of the shared part.
+        governance.appeal_period_days) starts now and is fixed now: a later change of
+        the tunable applies to later suspensions only. The account can be deactivated
+        only after it ends. Suspending a suspended account changes only the note. Fires
+        the account_suspended notification of the shared part. The service account
+        cannot be suspended (M_INVALID_PARAM), and a deactivated account answers 404.
       parameters:
         - $ref: '#/components/parameters/UserId'
       requestBody: {$ref: '#/components/requestBodies/Note'}
@@ -193,6 +201,7 @@ paths:
     delete:
       operationId: unsuspendAccount
       summary: Lift a suspension; the account works as before
+      description: A deactivated account answers 404.
       parameters:
         - $ref: '#/components/parameters/UserId'
       responses:
@@ -211,7 +220,10 @@ paths:
         The account is then deactivated as when its owner deletes it (auth): the
         before_deactivate hook runs first, so an account that still owns communities is
         refused with USIR_AUTH_OWNS_COMMUNITIES until they are closed. The account ID
-        can never be registered again.
+        can never be registered again, and the module keeps the account's identities,
+        so its address cannot register a new one. Deactivating an account this API
+        deactivated already answers with the account again; one deactivated otherwise,
+        for example by its owner, answers 404.
       parameters:
         - $ref: '#/components/parameters/UserId'
       requestBody:
@@ -246,7 +258,9 @@ paths:
         Fires the close_community hook of the shared part: WP2's reconciler marks the
         community dissolved, has the directory delist it, stops rebuilding it, removes
         the members and deletes the rooms. Irreversible. A community created on another
-        server cannot be closed here (USIR_GOVERNANCE_NOT_LOCAL): block it instead.
+        server cannot be closed here (USIR_GOVERNANCE_NOT_LOCAL): block it instead. A
+        room that is not a community's space, such as a channel, and a community closed
+        already answer USIR_COMMUNITY_NOT_FOUND.
       parameters:
         - $ref: '#/components/parameters/SpaceId'
       requestBody: {$ref: '#/components/requestBodies/Note'}

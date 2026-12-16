@@ -136,7 +136,8 @@ class UsageLimits:
         self._state = state
         self._clock_ms = clock_ms
 
-    def _tier_of(self, user_id: str, info: Any) -> Tier:
+    def tier_of(self, user_id: str, info: Any) -> Tier:
+        """The tier, from Synapse's user info of the account (None: standard)."""
         if info is None or not is_key_identity(user_id) or info.creation_ts is None:
             return STANDARD
         days = int(self._tunables.get(LOW_TIER_DAYS))
@@ -153,7 +154,7 @@ class UsageLimits:
     async def tier(self, user_id: str) -> Tier:
         if not is_key_identity(user_id):  # no lookup for most accounts
             return STANDARD
-        return self._tier_of(user_id, await self._api.get_userinfo_by_id(user_id))
+        return self.tier_of(user_id, await self._api.get_userinfo_by_id(user_id))
 
     async def scale(self, user_id: str, limit: int) -> int:
         """The limit that applies to this account, for a limit of the standard tier."""
@@ -172,7 +173,7 @@ class UsageLimits:
             if not isinstance(target, str) or not target:
                 raise ValueError(f"the usage check of {action} needs target")
             key += "|" + target
-        limit = self._scale(self._tier_of(user_id, info), int(self._tunables.get(rate.tunable)))
+        limit = self._scale(self.tier_of(user_id, info), int(self._tunables.get(rate.tunable)))
         now = self._clock_ms()
         if await self._state.get(key, now_ms=now) >= limit:
             refuse(action)

@@ -4,10 +4,10 @@
 The service account (``@usir-service:<server>`` unless configured otherwise) is a
 server admin created by the module. It creates the community rooms, is exempt from
 Synapse's rate limits, and is the identity under which the module calls the Synapse
-admin API: purge history, delete and quarantine media, log devices out, suspend and
-deactivate accounts, list rooms and their members, delete rooms, ask whether another
-server is reachable. The admin API is only reachable on the local listener; the
-ingress proxy never forwards it.
+admin API: purge history, look up, delete, quarantine and release media, log devices
+out, suspend and deactivate accounts, list rooms and their members, delete rooms, ask
+whether another server is reachable. The admin API is only reachable on the local
+listener; the ingress proxy never forwards it.
 
 The exemption is Synapse's own per-user override with 0 messages per second, written
 through the admin API at every start (``exempt_service_account``). Every Synapse rate
@@ -202,6 +202,23 @@ class Destination:
     retry_interval_ms: int | None
 
 
+@dataclass(frozen=True)
+class MediaInfo:
+    """A piece of media as ``GET /_synapse/admin/v1/media/<server>/<id>`` shows it: one
+    uploaded to this server, or a copy this server keeps of another server's."""
+
+    server_name: str
+    media_id: str
+    #: Who uploaded it, for media of this server; None for another server's media.
+    user_id: str | None
+    media_type: str
+    #: None while an upload created ahead of its content (``/media/v1/create``) waits.
+    media_length: int | None
+    #: Milliseconds.
+    created_ts: int
+    quarantined: bool
+
+
 def _seg(value: str) -> str:
     return quote(value, safe="")
 
@@ -253,6 +270,32 @@ class SynapseAdminClient:
 
     async def quarantine_media(self, server_name: str, media_id: str) -> None:
         await self._call("POST", f"/v1/media/quarantine/{_seg(server_name)}/{_seg(media_id)}", {})
+
+    async def unquarantine_media(self, server_name: str, media_id: str) -> None:
+        path = f"/v1/media/unquarantine/{_seg(server_name)}/{_seg(media_id)}"
+        await self._call("POST", path, {})
+
+    async def media_info(self, server_name: str, media_id: str) -> MediaInfo | None:
+        """None when this server has no such media: never uploaded here, or another
+        server's that was never fetched (or was deleted)."""
+        try:
+            result = await self._call("GET", f"/v1/media/{_seg(server_name)}/{_seg(media_id)}")
+        except AdminApiError as e:
+            # Only Synapse's "Unknown media": a 404 for an unknown route is an error.
+            if e.code == 404 and e.errcode == "M_NOT_FOUND":
+                return None
+            raise
+        info = result.get("media_info") or {}
+        length = info.get("media_length")
+        return MediaInfo(
+            server_name=server_name,
+            media_id=media_id,
+            user_id=str(info["user_id"]) if info.get("user_id") else None,
+            media_type=str(info.get("media_type") or ""),
+            media_length=int(length) if length is not None else None,
+            created_ts=int(info.get("created_ts") or 0),
+            quarantined=bool(info.get("quarantined_by")),
+        )
 
     async def list_devices(self, user_id: str) -> list[str]:
         result = await self._call("GET", f"/v2/users/{_seg(user_id)}/devices")

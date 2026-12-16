@@ -99,6 +99,54 @@ def send(base, token, room, body):
     return res["event_id"]
 
 
+def join(base, token, room, via):
+    return req(base, "POST", f"/_matrix/client/v3/join/{q(room)}?server_name={via}", {}, token)
+
+
+def membership(base, token, room, user):
+    st, ev = req(
+        base,
+        "GET",
+        f"/_matrix/client/v3/rooms/{q(room)}/state/m.room.member/{q(user)}",
+        token=token,
+    )
+    return ev.get("membership") if st == 200 else f"http {st} {ev.get('errcode')}"
+
+
+def membership_becomes(base, token, room, user, want, tries=20):
+    seen = None
+    for _ in range(tries):
+        seen = membership(base, token, room, user)
+        if seen == want:
+            break
+        time.sleep(0.5)
+    return seen
+
+
+def community(base, token, name):
+    """An open community through the module; its space and its chat channel."""
+    st, res = req(
+        base,
+        "POST",
+        "/_usir/client/v1/communities",
+        {"v": 1, "name": name, "join_mode": "open"},
+        token,
+    )
+    need("create a community", st, res)
+    space = res["space_id"]
+    for _ in range(60):
+        st, status = req(
+            base,
+            "GET",
+            f"/_matrix/client/v3/rooms/{q(space)}/state/org.usir.community.status",
+            token=token,
+        )
+        if st == 200 and "general" in status.get("channels", {}):
+            return space, status["channels"]["general"]
+        time.sleep(0.5)
+    raise SystemExit("set-up step failed: the community got no chat channel")
+
+
 def put_state(base, token, room, event_type, content, state_key=""):
     path = f"/_matrix/client/v3/rooms/{q(room)}/state/{q(event_type)}/{q(state_key)}"
     return req(base, "PUT", path, content, token)

@@ -1,0 +1,231 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Suspending, restoring and deactivating accounts on hs1 through its admin API (AC12).
+
+    tools/dev/env.sh up
+    python3 tests/e2e/wp10/accounts.py
+
+Uses only the standard library. hs1 restarts once at the start, so that it runs the
+module code of this checkout. The admin session comes from a one-time login link;
+neither is printed. Every account is new (a timestamp in the name). The appeal period
+is set to 0 for the second half and put back however the run ends; carol is restored
+however it ends, dave stays deactivated (that cannot be undone).
+
+carol is suspended and restored; while suspended, Synapse refuses her messages and the
+module her new community, and she can still read and redact her own message. Once she
+owns a community she cannot be deactivated. dave is deactivated after a zero appeal
+period. The operator's note never reaches hs1's log.
+"""
+
+import atexit
+import datetime
+import sys
+import time
+
+from devenv import (
+    ADMIN,
+    HS1,
+    Results,
+    admin_session,
+    compose,
+    login,
+    logs,
+    need,
+    q,
+    req,
+    send,
+    unique_word,
+    wait_healthy,
+)
+
+APPEAL = "governance.appeal_period_days"
+
+results = Results()
+check = results.check
+started = datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+compose("restart", "hs1")
+wait_healthy(HS1)
+cookie = admin_session("hs1", HS1)
+
+
+def admin(method, path, body=None):
+    return req(HS1, method, ADMIN + path, body, cookie=cookie)
+
+
+def account(user):
+    st, res = admin("GET", f"/accounts/{q(user)}")
+    return res.get("account", {}) if st == 200 else {"http": st, "errcode": res.get("errcode")}
+
+
+def suspension(user, note=None):
+    body = {"v": 1} if note is None else {"v": 1, "note": note}
+    return admin("PUT", f"/accounts/{q(user)}/suspension", body)
+
+
+def restore(user):
+    return admin("DELETE", f"/accounts/{q(user)}/suspension")
+
+
+def deactivation(user, confirm):
+    return admin("POST", f"/accounts/{q(user)}/deactivation", {"v": 1, "confirm_user_id": confirm})
+
+
+def listed(state):
+    st, res = admin("GET", f"/accounts?state={state}")
+    return [item["user_id"] for item in res.get("items", [])] if st == 200 else []
+
+
+def set_appeal(days):
+    st, res = admin("PATCH", "/config", {"v": 1, "values": {APPEAL: days}})
+    need("appeal period", st, res)
+
+
+def message(token, room, body):
+    path = f"/_matrix/client/v3/rooms/{q(room)}/send/m.room.message/t{time.time_ns()}"
+    return req(HS1, "PUT", path, {"msgtype": "m.text", "body": body}, token)
+
+
+def new_community(token):
+    body = {"v": 1, "name": "封停检查", "join_mode": "open"}
+    return req(HS1, "POST", "/_usir/client/v1/communities", body, token)
+
+
+def got(st, res):
+    return f"http {st} {res.get('errcode')}"
+
+
+st, config = admin("GET", "/config")
+need("config", st, config)
+appeal_days = config["values"][APPEAL]["value"]
+atexit.register(set_appeal, appeal_days)
+
+stamp = time.time_ns()
+carol_token, carol = login(HS1, f"banc{stamp}")
+dave_token, dave = login(HS1, f"band{stamp}")
+atexit.register(restore, carol)
+note = unique_word()
+
+st, created = req(
+    HS1, "POST", "/_matrix/client/v3/createRoom", {"preset": "private_chat"}, carol_token
+)
+need("create room", st, created)
+room = created["room_id"]
+first = send(HS1, carol_token, room, "before the suspension")
+
+before = account(carol)
+check(
+    "carol is active, in the standard tier",
+    before.get("state") == "active" and before.get("tier") == "standard",
+    before,
+)
+
+# -- suspension ----------------------------------------------------------------------
+st, res = suspension(carol, note)
+suspended = res.get("account", {})
+check(
+    "the operator suspends carol; the appeal period starts",
+    st == 200
+    and suspended.get("state") == "suspended"
+    and suspended.get("appeal_until_ts", 0) > suspended.get("suspended_ts", 0) > 0,
+    got(st, res),
+)
+st, res = message(carol_token, room, "during the suspension")
+check(
+    "Synapse refuses carol's messages: 403 M_USER_SUSPENDED",
+    (st, res.get("errcode")) == (403, "M_USER_SUSPENDED"),
+    got(st, res),
+)
+st, res = new_community(carol_token)
+check(
+    "the module refuses carol's new community: 403 M_USER_SUSPENDED",
+    (st, res.get("errcode")) == (403, "M_USER_SUSPENDED"),
+    got(st, res),
+)
+path = f"/_matrix/client/v3/rooms/{q(room)}/messages?dir=b&limit=5"
+st, res = req(HS1, "GET", path, token=carol_token)
+check("carol can still read her room", st == 200, got(st, res))
+path = f"/_matrix/client/v3/rooms/{q(room)}/redact/{q(first)}/r{time.time_ns()}"
+st, res = req(HS1, "PUT", path, {}, carol_token)
+check("carol can still redact her own message", st == 200, got(st, res))
+check("carol is on the list of suspended accounts", carol in listed("suspended"))
+st, res = deactivation(carol, carol)
+check(
+    "deactivation is refused during the appeal period: 409 USIR_GOVERNANCE_APPEAL_PERIOD",
+    (st, res.get("errcode")) == (409, "USIR_GOVERNANCE_APPEAL_PERIOD")
+    and res.get("appeal_until_ts") == suspended.get("appeal_until_ts"),
+    got(st, res),
+)
+
+# -- restoring -----------------------------------------------------------------------
+st, res = restore(carol)
+check(
+    "the operator lifts the suspension",
+    st == 200 and res.get("account", {}).get("state") == "active",
+    got(st, res),
+)
+st, res = message(carol_token, room, "after the suspension")
+check("carol can send again", st == 200, got(st, res))
+st, res = new_community(carol_token)
+check("carol can create a community again", st == 200, got(st, res))
+check("carol is off the list of suspended accounts", carol not in listed("suspended"))
+st, res = restore(carol)
+check(
+    "lifting it twice: 409 USIR_GOVERNANCE_NOT_SUSPENDED",
+    (st, res.get("errcode")) == (409, "USIR_GOVERNANCE_NOT_SUSPENDED"),
+    got(st, res),
+)
+
+# -- deactivation, with an appeal period of 0 ------------------------------------------
+set_appeal(0)
+st, res = suspension(carol)
+need("suspend carol again", st, res)
+st, res = deactivation(carol, carol)
+check(
+    "an account that owns a community is not deactivated: 409 USIR_AUTH_OWNS_COMMUNITIES",
+    (st, res.get("errcode")) == (409, "USIR_AUTH_OWNS_COMMUNITIES"),
+    got(st, res),
+)
+check("carol stays suspended", account(carol).get("state") == "suspended")
+st, res = restore(carol)
+need("restore carol", st, res)
+
+st, res = suspension(dave, note)
+need("suspend dave", st, res)
+st, res = deactivation(dave, carol)
+check(
+    "deactivation must repeat the account ID: 400 M_INVALID_PARAM",
+    (st, res.get("errcode")) == (400, "M_INVALID_PARAM"),
+    got(st, res),
+)
+st, res = deactivation(dave, dave)
+done = res.get("account", {})
+check(
+    "the operator deactivates dave once the appeal period is over",
+    st == 200 and done.get("state") == "deactivated" and done.get("deactivated_ts", 0) > 0,
+    got(st, res),
+)
+st, res = req(HS1, "GET", "/_matrix/client/v3/account/whoami", token=dave_token)
+check("dave's access token no longer works", st == 401, got(st, res))
+st, res = suspension(dave)
+check("a deactivated account cannot be suspended again: 404", st == 404, got(st, res))
+st, res = restore(dave)
+check("nor restored: 404", st == 404, got(st, res))
+check("dave is on the list of deactivated accounts", dave in listed("deactivated"))
+check("dave's account shows the deactivation", account(dave) == done)
+set_appeal(appeal_days)
+
+st, res = admin("GET", f"/accounts/{q('@someone:hs2.usir.test')}")
+check(
+    "hs2's accounts are not handled on hs1: 409 USIR_GOVERNANCE_NOT_LOCAL",
+    (st, res.get("errcode")) == (409, "USIR_GOVERNANCE_NOT_LOCAL"),
+    got(st, res),
+)
+
+out = logs("hs1", started)
+check(
+    "hs1's log has the actions",
+    f"account.suspend {carol}" in out and f"account.deactivate {dave}" in out,
+)
+check("hs1's log never has the operator's note", note not in out)
+
+sys.exit(results.finish())

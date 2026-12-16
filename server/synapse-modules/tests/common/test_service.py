@@ -12,6 +12,7 @@ from usir_synapse.common.service import (
     DEVICE_ID,
     AdminApiError,
     Destination,
+    MediaInfo,
     RoomPage,
     RoomSummary,
     ServiceAccount,
@@ -188,6 +189,18 @@ def client(api: FakeModuleApi) -> tuple[SynapseAdminClient, FakeAdminApi]:
             {},
         ),
         (
+            lambda c: c.unquarantine_media("hs2.usir.test", "x/y"),
+            "POST",
+            "/v1/media/unquarantine/hs2.usir.test/x%2Fy",
+            {},
+        ),
+        (
+            lambda c: c.media_info("hs1.usir.test", "abc"),
+            "GET",
+            "/v1/media/hs1.usir.test/abc",
+            None,
+        ),
+        (
             lambda c: c.logout_devices("@a:hs1.usir.test", ["D1"]),
             "POST",
             "/v2/users/%40a%3Ahs1.usir.test/delete_devices",
@@ -235,6 +248,7 @@ def test_admin_calls(api: FakeModuleApi, call: Any, method: str, path: str, body
     admin.respond("DELETE", "/v2/rooms/[^/]+", 200, {"delete_id": "d1"})
     admin.respond("GET", "/v2/rooms/delete_status/.*", 200, {"status": "active"})
     admin.respond("GET", "/v1/federation/destinations/.*", 200, {"destination": "hs2.usir.test"})
+    api.add_media("abc")
     resolve(call(admin_client))
     (sent,) = admin.calls
     assert (sent.method, sent.path, sent.body) == (method, path, body)
@@ -318,6 +332,94 @@ def test_the_fake_admin_api_suspends_accounts(api: FakeModuleApi) -> None:
     assert info is not None and info.suspended
     resolve(admin_client.set_suspended(user_id, False))
     assert not api.users[user_id].suspended
+
+
+#: Synapse 1.167's answer for media uploaded here, field for field.
+LOCAL_MEDIA_INFO = {
+    "media_origin": None,
+    "user_id": "@a:hs1.usir.test",
+    "media_id": "abc",
+    "media_type": "image/jpeg",
+    "media_length": 2048,
+    "upload_name": "holiday.jpg",
+    "created_ts": 1700000000000,
+    "filesystem_id": None,
+    "url_cache": None,
+    "last_access_ts": 1700000001000,
+    "quarantined_by": None,
+    "authenticated": True,
+    "safe_from_quarantine": False,
+    "sha256": "00" * 32,
+}
+
+
+def test_media_info(api: FakeModuleApi) -> None:
+    admin_client, admin = client(api)
+    admin.respond("GET", "/v1/media/hs1.usir.test/abc", 200, {"media_info": LOCAL_MEDIA_INFO})
+    assert resolve(admin_client.media_info("hs1.usir.test", "abc")) == MediaInfo(
+        server_name="hs1.usir.test",
+        media_id="abc",
+        user_id="@a:hs1.usir.test",
+        media_type="image/jpeg",
+        media_length=2048,
+        created_ts=1700000000000,
+        quarantined=False,
+    )
+    remote = {
+        **LOCAL_MEDIA_INFO,
+        "media_origin": "hs2.usir.test",
+        "user_id": None,
+        "filesystem_id": "f1",
+        "quarantined_by": "@admin:hs1.usir.test",
+    }
+    admin.respond("GET", "/v1/media/hs2.usir.test/abc", 200, {"media_info": remote})
+    info = resolve(admin_client.media_info("hs2.usir.test", "abc"))
+    assert info is not None and info.user_id is None and info.quarantined
+    # An upload created ahead of its content has no length yet.
+    pending = {**LOCAL_MEDIA_INFO, "media_id": "new", "media_length": None}
+    admin.respond("GET", "/v1/media/hs1.usir.test/new", 200, {"media_info": pending})
+    info = resolve(admin_client.media_info("hs1.usir.test", "new"))
+    assert info is not None and info.media_length is None
+
+
+def test_unknown_media_is_none_but_an_unknown_route_is_an_error(api: FakeModuleApi) -> None:
+    admin_client, admin = client(api)
+    assert resolve(admin_client.media_info("hs1.usir.test", "gone")) is None
+    admin.respond("GET", "/v1/media/.*", 404, {"errcode": "M_UNRECOGNIZED"})
+    with pytest.raises(AdminApiError) as raised:
+        resolve(admin_client.media_info("hs1.usir.test", "gone"))
+    assert raised.value.code == 404
+
+
+def test_the_fake_admin_api_keeps_media(api: FakeModuleApi) -> None:
+    admin_client, _ = client(api)
+    api.clock.advance(5000)
+    api.add_media("abc", user_id="@a:hs1.usir.test", media_type="video/mp4", media_length=9)
+    api.add_media("xyz", server_name="hs2.usir.test", user_id="@b:hs2.usir.test")
+    local = resolve(admin_client.media_info("hs1.usir.test", "abc"))
+    assert local == MediaInfo(
+        "hs1.usir.test", "abc", "@a:hs1.usir.test", "video/mp4", 9, START_MS + 5000, False
+    )
+    remote = resolve(admin_client.media_info("hs2.usir.test", "xyz"))
+    assert remote is not None and remote.user_id is None  # as Synapse shows remote media
+
+    resolve(admin_client.quarantine_media("hs2.usir.test", "xyz"))
+    assert api.media[("hs2.usir.test", "xyz")].quarantined_by == SERVICE
+    remote = resolve(admin_client.media_info("hs2.usir.test", "xyz"))
+    assert remote is not None and remote.quarantined
+    resolve(admin_client.unquarantine_media("hs2.usir.test", "xyz"))
+    assert api.media[("hs2.usir.test", "xyz")].quarantined_by is None
+    resolve(admin_client.quarantine_media("hs1.usir.test", "unknown"))  # no-op, like Synapse
+
+    with pytest.raises(AdminApiError) as raised:
+        resolve(admin_client.delete_media("hs2.usir.test", "xyz"))
+    assert raised.value.code == 400  # only this server's media
+    resolve(admin_client.delete_media("hs1.usir.test", "abc"))
+    assert ("hs1.usir.test", "abc") not in api.media
+    assert resolve(admin_client.media_info("hs1.usir.test", "abc")) is None
+    with pytest.raises(AdminApiError) as raised:
+        resolve(admin_client.delete_media("hs1.usir.test", "abc"))
+    assert raised.value.code == 404
 
 
 def test_logout_of_every_device(api: FakeModuleApi) -> None:
