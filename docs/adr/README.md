@@ -21,4 +21,4 @@
 | [0008](0008-key-recipient-rules.md) | 密钥接收者的规则：包装 matrix-sdk 的两个存储来执行，不改 SDK | 提议 |
 | [0009](0009-history-key-bundles.md) | 历史密钥包只放保留期内用过的会话：在加密存储里筛选，不改 SDK | 提议 |
 | [0010](0010-secret-storage-account-data.md) | 密钥存储自己读写账号数据，用 SDK 的密码学；恢复先比对公钥 | 提议 |
-| 0011 | 中继的流量上限：coturn 的流量报告经本机的 Valkey 送到模块，超过上限的会话从 coturn 的本机命令行切断（WP1） | 占号 |
+| [0011](0011-relay-traffic-cap.md) | 中继的流量上限：coturn 的流量报告经本机的 Valkey 送到模块，超过上限的会话从 coturn 的本机命令行切断 | 提议 |
