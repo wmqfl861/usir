@@ -9,6 +9,8 @@ privacy rules of the ingress proxy, the relay and the logs, and where each servi
 
 from __future__ import annotations
 
+import logging
+import logging.config
 import os
 import re
 import shutil
@@ -137,6 +139,17 @@ def test_synapse_logs_no_requests() -> None:
     config = load("synapse/log.config")
     assert config["loggers"]["synapse.access"]["level"] == "ERROR"
     assert config["root"]["level"] == "WARNING"
+
+
+def test_synapse_logs_no_addresses() -> None:
+    config = load("synapse/log.config")
+    assert config["handlers"]["console"]["filters"] == ["redact_addresses"]
+    # What dictConfig makes of the filter, without changing the logging of the tests.
+    made = logging.config.DictConfigurator({}).configure_filter(
+        config["filters"]["redact_addresses"]
+    )
+    record = logging.LogRecord("synapse.x", logging.WARNING, "x", 1, "to %s", ("192.0.2.1",), None)
+    assert made.filter(record) and record.getMessage() == "to <address>"
 
 
 CADDYFILE = (DEPLOY / "ingress" / "Caddyfile").read_text(encoding="utf-8")
