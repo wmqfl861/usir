@@ -14,14 +14,12 @@ import 'package:integration_test/integration_test.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/generated/api/selfcheck.dart';
-import 'package:usir_app/core_api/generated/frb_generated.dart';
+import 'package:usir_app/core_api/library.dart';
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
-  setUpAll(() async {
-    await RustLib.init();
-  });
+  setUpAll(loadCoreLibrary);
 
   test('the core library passes its self-check', () async {
     final dir = await getApplicationSupportDirectory();
