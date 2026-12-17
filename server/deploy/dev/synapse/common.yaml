@@ -103,6 +103,20 @@ modules:
         sms:
           provider: webhook
           url: http://fakes:8090/sms/v1/send
+        # Google and Apple login against the stand-ins (fakes), which sign ID
+        # tokens for any audience: POST http://127.0.0.1:8090/_fake/oidc/<provider>/id_token.
+        # Made-up client IDs, one for the system's sign-in and one for the web
+        # flow each. Accounts are keyed by the token's sub, hashed with the
+        # identity key, so these need identity_key_path; an http jwks_uri is
+        # accepted only for server names under usir.test.
+        google:
+          client_ids: [dev-android.apps.googleusercontent.com, dev-web.apps.googleusercontent.com]
+          issuer: http://fakes:8090/oidc/google
+          jwks_uri: http://fakes:8090/oidc/google/jwks
+        apple:
+          client_ids: [org.usir.dev, org.usir.dev.web]
+          issuer: http://fakes:8090/oidc/apple
+          jwks_uri: http://fakes:8090/oidc/apple/jwks
       # Temporary credentials for this server's coturn (TURN REST): the secret is
       # coturn's (.local/turn_secret), copied here by the entrypoint. The addresses
       # are those of clients on the host: hs1-turn on 127.0.0.1:3478, hs2-turn on
