@@ -11,7 +11,7 @@ from usir_synapse.common.errors import UsirError
 from usir_synapse.common.hooks import Hooks
 from usir_synapse.common.rooms import NOT_OURS, RoomClass, RoomKind, RoomKinds
 from usir_synapse.common.testing import resolve
-from usir_synapse.common.usage import Usage, refuse
+from usir_synapse.common.usage import Usage, UsageLimitExceeded, refuse
 
 # -- usage -------------------------------------------------------------------------
 
@@ -39,6 +39,20 @@ def test_usage_checker_can_refuse() -> None:
     assert seen[0] == ("@a:hs1.usir.test", "media.upload", {"size": 10})
     with pytest.raises(RuntimeError, match="wp10"):
         usage.install(Tiers(), owner="wp1")
+
+
+def test_a_refusal_can_say_when_to_try_again() -> None:
+    with pytest.raises(UsageLimitExceeded) as raised:
+        refuse("dm.request", retry_in_ms=1500)
+    assert (raised.value.action, raised.value.retry_in_ms) == ("dm.request", 1500)
+    # The answer of USIR_USAGE_LIMIT_EXCEEDED itself only carries the action.
+    assert raised.value.params == {"action": "dm.request"}
+    with pytest.raises(UsageLimitExceeded) as raised:
+        refuse("dm.nudge")
+    assert raised.value.retry_in_ms is None
+    for bad in (-1, 1.5, True, "1"):
+        with pytest.raises(ValueError):
+            refuse("dm.nudge", retry_in_ms=bad)  # type: ignore[arg-type]
 
 
 @pytest.mark.parametrize(

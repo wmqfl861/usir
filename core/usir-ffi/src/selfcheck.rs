@@ -7,22 +7,10 @@
 use std::fs;
 use std::path::Path;
 
-use usir_core::{OsRng, install_tls_provider};
-use usir_types::{Result, Rng, UsirError};
+use usir_core::{OsRng, SystemClock, install_tls_provider};
+use usir_types::{Clock, Result, Rng, Timestamp, UsirError};
 
-/// What the self-check found.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SelfcheckReport {
-    /// SQLCipher's version.
-    pub sqlcipher_version: String,
-    /// SQLCipher's crypto provider: `openssl` on Android and Linux,
-    /// `commoncrypto` on iOS.
-    pub sqlcipher_provider: String,
-    /// The public Ed25519 key of the made-up device in the SDK's stores.
-    pub matrix_device_key: String,
-    /// Length of the WebRTC offer in bytes.
-    pub webrtc_offer_len: usize,
-}
+pub use crate::api::selfcheck::SelfcheckReport;
 
 /// Runs all three checks in a scratch directory under `dir`, with fresh
 /// random keys. Blocks the calling thread; call it off the UI thread.
@@ -43,7 +31,10 @@ fn run(scratch: &Path) -> Result<SelfcheckReport> {
     OsRng.fill_bytes(&mut store_key);
     OsRng.fill_bytes(&mut matrix_key);
 
+    let clock = SystemClock;
+    let start = clock.now();
     let store = usir_store::selfcheck::selfcheck(scratch, &store_key)?;
+    let sqlcipher_ms = millis_since(&clock, start);
 
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
@@ -51,19 +42,30 @@ fn run(scratch: &Path) -> Result<SelfcheckReport> {
         .build()
         .map_err(|e| io("start runtime", e))?;
     let matrix_dir = scratch.join("matrix");
-    let (matrix, p2p) = runtime.block_on(async {
+    let ((matrix, matrix_ms), (p2p, webrtc_ms)) = runtime.block_on(async {
+        let start = clock.now();
         let matrix = usir_matrix::selfcheck::selfcheck(&matrix_dir, &matrix_key).await;
+        let matrix_ms = millis_since(&clock, start);
+        let start = clock.now();
         let p2p = usir_p2p::selfcheck::selfcheck().await;
-        (matrix, p2p)
+        ((matrix, matrix_ms), (p2p, millis_since(&clock, start)))
     });
     let (matrix, p2p) = (matrix?, p2p?);
 
     Ok(SelfcheckReport {
+        core_version: env!("CARGO_PKG_VERSION").to_owned(),
         sqlcipher_version: store.cipher_version,
         sqlcipher_provider: store.cipher_provider,
         matrix_device_key: matrix.device_ed25519,
         webrtc_offer_len: p2p.offer_len,
+        sqlcipher_ms,
+        matrix_ms,
+        webrtc_ms,
     })
+}
+
+fn millis_since(clock: &SystemClock, start: Timestamp) -> u64 {
+    u64::try_from(clock.now().as_millis() - start.as_millis()).unwrap_or(0)
 }
 
 fn reset(scratch: &Path) -> Result<()> {
@@ -86,6 +88,7 @@ mod tests {
     fn selfcheck_passes_on_the_host() {
         let dir = tempfile::tempdir().unwrap();
         let report = run_selfcheck(dir.path()).unwrap();
+        assert_eq!(report.core_version, env!("CARGO_PKG_VERSION"));
         assert!(!report.sqlcipher_version.is_empty());
         assert!(!report.matrix_device_key.is_empty());
         assert!(report.webrtc_offer_len > 0);

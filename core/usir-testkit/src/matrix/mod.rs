@@ -44,14 +44,22 @@
 //! `set_profile_field`, with Synapse's limits; `displayname` and
 //! `avatar_url` are not simulated.
 //!
+//! Secret storage keeps the real client's account data and steps, with
+//! made-up cryptography (`secrets.rs`): a device holds the private
+//! cross-signing keys of the identity it set up or restored, and a key
+//! backup is only a version and its key. [`FakeMatrix::account_data`] and
+//! [`FakeMatrix::set_account_data`] read and change the account data as a
+//! dishonest server could.
+//!
 //! Events fetched by ID follow the history visibility as Synapse applies
 //! it. Not simulated: federation (test that with the local development
 //! environment), media, earlier messages in the sync of a member who just
-//! joined (fetch them by ID), key bundles that arrive after joining, key
-//! backups, push. A new device starts with the invites of its account,
-//! nothing else.
+//! joined (fetch them by ID), key bundles that arrive after joining, room
+//! keys in the key backup, push. A new device starts with the invites of
+//! its account, nothing else.
 
 pub mod conformance;
+mod secrets;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -61,7 +69,9 @@ use std::time::Duration;
 use async_trait::async_trait;
 use futures::stream::BoxStream;
 use serde_json::{Value, json};
-use usir_types::crypto::{OwnCrossSigning, PeerCrossSigning, RoomKeyExport};
+use usir_types::crypto::{
+    OwnCrossSigning, PeerCrossSigning, RecoveryKey, RecoveryOutcome, RecoverySecret, RecoveryState, RoomKeyExport,
+};
 use usir_types::error::codes;
 use usir_types::error_codes::USIR_AUTH_LOGIN_NOT_ALLOWED;
 use usir_types::matrix::{
@@ -69,8 +79,8 @@ use usir_types::matrix::{
     Session, StateEvent, SyncItem, ToDeviceEvent, ToDeviceReport, codes as matrix_codes,
 };
 use usir_types::{
-    Clock, CryptoGateway, DeviceId, ErrorKind, EventId, MasterKey, MatrixGateway, Result, RoomId, Timestamp, UserId,
-    UsirError,
+    Clock, CryptoGateway, DeviceId, ErrorKind, EventId, MasterKey, MatrixGateway, Result, RoomId, SecretBytes,
+    Timestamp, UserId, UsirError,
 };
 
 use crate::broadcast::Subscribers;
@@ -168,14 +178,16 @@ struct Account {
     devices: BTreeMap<DeviceId, Device>,
     identity: Option<Identity>,
     room_account_data: BTreeMap<(RoomId, String), Value>,
+    /// Global account data by type: secret storage (`secrets.rs`).
+    account_data: BTreeMap<String, Value>,
+    /// The current version of the key backup.
+    key_backup: Option<secrets::KeyBackup>,
     /// The profile fields written with `set_profile_field`.
     profile: BTreeMap<String, Value>,
 }
 
 struct Identity {
     master_key: MasterKey,
-    /// The device that holds the private keys.
-    holder: Option<DeviceId>,
 }
 
 #[derive(Default)]
@@ -187,6 +199,11 @@ struct Device {
     hidden: bool,
     /// What the next sync returns.
     inbox: Vec<SyncItem>,
+    /// The master key whose private cross-signing keys the device holds:
+    /// it set them up, or restored them from secret storage.
+    private_keys: Option<MasterKey>,
+    /// The key backup version the device backs up to, with its key.
+    backup_key: Option<secrets::BackupKey>,
 }
 
 struct Room {
@@ -1108,15 +1125,16 @@ impl FakeMatrix {
             let device_id = server.new_device_id();
             let session = server.new_device(user, device_id);
             let account = server.accounts.get_mut(user).expect("account exists");
+            let master_key = MasterKey::new(format!("fakemasterkey{n}"));
             for (device_id, device) in &mut account.devices {
                 let impostor = *device_id == session.device_id;
                 device.signed = impostor;
                 device.hidden = !impostor;
+                if impostor {
+                    device.private_keys = Some(master_key.clone());
+                }
             }
-            account.identity = Some(Identity {
-                master_key: MasterKey::new(format!("fakemasterkey{n}")),
-                holder: Some(session.device_id.clone()),
-            });
+            account.identity = Some(Identity { master_key });
             session
         };
         let client = self.client();
@@ -1136,6 +1154,21 @@ impl FakeMatrix {
     ) -> Result<()> {
         self.lock()
             .set_account_data(user, room, event_type, content.unwrap_or_else(|| json!({})))
+    }
+
+    /// Global account data `event_type` of `user` as the server keeps it:
+    /// secret storage, for one.
+    pub fn account_data(&self, user: &UserId, event_type: &str) -> Option<Value> {
+        self.lock().global_account_data(user, event_type).cloned()
+    }
+
+    /// Test control: the server changes global account data of `user`, or
+    /// deletes it with `None`.
+    pub fn set_account_data(&self, user: &UserId, event_type: &str, content: Option<Value>) -> Result<()> {
+        let mut server = self.lock();
+        server.account(user)?;
+        server.set_global_account_data(user, event_type, content);
+        Ok(())
     }
 }
 
@@ -1701,14 +1734,13 @@ impl CryptoGateway for FakeMatrixClient {
             return Ok(());
         }
         let n = server.next();
+        let master_key = MasterKey::new(format!("fakemasterkey{n}"));
         let account = server.accounts.get_mut(&me).expect("account exists");
-        account.identity = Some(Identity {
-            master_key: MasterKey::new(format!("fakemasterkey{n}")),
-            holder: Some(device.clone()),
-        });
         if let Some(device) = account.devices.get_mut(&device) {
             device.signed = true;
+            device.private_keys = Some(master_key.clone());
         }
+        account.identity = Some(Identity { master_key });
         Ok(())
     }
 
@@ -1716,10 +1748,11 @@ impl CryptoGateway for FakeMatrixClient {
         let server = self.server.lock();
         let (me, device) = self.me(&server)?;
         let account = server.account(&me)?;
-        let identity = account.identity.as_ref();
+        let master_key = account.identity.as_ref().map(|i| i.master_key.clone());
+        let held = account.devices.get(&device).and_then(|d| d.private_keys.as_ref());
         Ok(OwnCrossSigning {
-            master_key: identity.map(|i| i.master_key.clone()),
-            has_private_keys: identity.is_some_and(|i| i.holder.as_ref() == Some(&device)),
+            has_private_keys: master_key.is_some() && held == master_key.as_ref(),
+            master_key,
             device_signed: server.cross_signed(&me, &device),
         })
     }
@@ -1784,6 +1817,56 @@ impl CryptoGateway for FakeMatrixClient {
             verified: false,
         })
     }
+
+    async fn fetch_peer_cross_signing(&self, user: &UserId) -> Result<PeerCrossSigning> {
+        self.peer_cross_signing(user).await
+    }
+
+    fn generate_recovery_key(&self) -> Result<RecoveryKey> {
+        Ok(self.server.lock().generate_recovery_key())
+    }
+
+    async fn recovery_state(&self) -> Result<RecoveryState> {
+        let server = self.server.lock();
+        let (me, _) = self.me(&server)?;
+        Ok(server.recovery_state(&me))
+    }
+
+    async fn enable_recovery(&self, secret: &RecoverySecret) -> Result<()> {
+        let mut server = self.server.lock();
+        let (me, device) = self.me(&server)?;
+        server.enable_recovery(&me, &device, secret)
+    }
+
+    async fn recover(&self, secret: &RecoverySecret) -> Result<RecoveryOutcome> {
+        let mut server = self.server.lock();
+        let (me, device) = self.me(&server)?;
+        server.recover(&me, &device, secret)
+    }
+
+    async fn change_recovery_secret(&self, current: &RecoverySecret, new: &RecoverySecret) -> Result<()> {
+        let mut server = self.server.lock();
+        let (me, device) = self.me(&server)?;
+        server.change_recovery_secret(&me, &device, current, new)
+    }
+
+    async fn reset_key_backup(&self, recovery: &RecoverySecret) -> Result<()> {
+        let mut server = self.server.lock();
+        let (me, device) = self.me(&server)?;
+        server.reset_key_backup(&me, &device, recovery)
+    }
+
+    async fn secret(&self, recovery: &RecoverySecret, name: &str) -> Result<Option<SecretBytes>> {
+        let server = self.server.lock();
+        let (me, _) = self.me(&server)?;
+        server.app_secret(&me, recovery, name)
+    }
+
+    async fn set_secret(&self, recovery: &RecoverySecret, name: &str, value: &SecretBytes) -> Result<()> {
+        let mut server = self.server.lock();
+        let (me, _) = self.me(&server)?;
+        server.set_app_secret(&me, recovery, name, value)
+    }
 }
 
 /// The room an alert is about.
@@ -1847,6 +1930,27 @@ impl conformance::MatrixHarness for FakeMatrixHarness {
         let n = self.next.fetch_add(1, Ordering::SeqCst);
         let client = self.server.logged_in_client(&format!("user{n}")).await;
         conformance::TestAccount::new(Arc::new(client))
+    }
+
+    async fn new_device(&self, account: &conformance::TestAccount) -> conformance::TestAccount {
+        let localpart = account
+            .user_id
+            .as_str()
+            .strip_prefix('@')
+            .and_then(|rest| rest.split(':').next())
+            .expect("a user ID");
+        let client = self.server.logged_in_client(localpart).await;
+        conformance::TestAccount::new(Arc::new(client))
+    }
+
+    async fn account_data(&self, account: &conformance::TestAccount, event_type: &str) -> Option<Value> {
+        self.server.account_data(&account.user_id, event_type)
+    }
+
+    async fn put_account_data(&self, account: &conformance::TestAccount, event_type: &str, content: Value) {
+        self.server
+            .set_account_data(&account.user_id, event_type, Some(content))
+            .expect("the account exists");
     }
 }
 

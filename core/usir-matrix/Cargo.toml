@@ -19,6 +19,9 @@ futures.workspace = true
 serde_json.workspace = true
 # The secrets the crypto store wrapper passes through (stores.rs).
 zeroize.workspace = true
+# PBKDF2 of secret storage on a blocking thread (recovery.rs); matrix-sdk
+# runs on Tokio anyway.
+tokio = { workspace = true, features = ["rt"] }
 
 [dev-dependencies]
 usir-testkit.workspace = true
