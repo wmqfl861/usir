@@ -22,7 +22,7 @@ use usir_types::{Clock, ConnectionKind, ErrorKind, Result, Rng, RoomId, Timestam
 use webrtc::peer_connection::RTCPeerConnectionState;
 
 use super::channel::{RawChannel, watch};
-use super::peer::{Peer, PeerEvent, fingerprint, remote_candidate_allowed};
+use super::peer::{Peer, PeerEvent, fingerprint, hiding_related_address, remote_candidate_allowed};
 use super::{MAX_REMOTE_CANDIDATES, SESSION_MEMORY, Sessions, connect_failed, lock, unreachable};
 use crate::session::{self, Binding, Endpoint};
 
@@ -528,8 +528,10 @@ pub(super) async fn connect(attempt: Arc<Attempt>, mut running: Running, rng: Ar
             // The channel is closed: the peer sees it and fails too.
             Step::Up(Err(err)) => return attempt.fail(err, None, None).await,
             Step::Event(Some(PeerEvent::Candidate { line, relay })) => {
-                if relay || !running.relay_only {
+                if !running.relay_only {
                     outgoing.push(line);
+                } else if relay {
+                    outgoing.push(hiding_related_address(&line));
                 }
             }
             Step::Event(Some(PeerEvent::GatheringComplete)) => {

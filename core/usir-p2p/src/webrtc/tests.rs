@@ -18,7 +18,7 @@ use usir_types::signaling::{Candidates, SignalingConfig};
 use usir_types::transport::MAX_FRAME_LEN;
 use usir_types::{ConnectionKind, DeviceId, UserId};
 
-use super::peer::{remote_candidate_allowed, without_candidates};
+use super::peer::{hiding_related_address, remote_candidate_allowed, without_candidates};
 use super::*;
 use crate::session::Fingerprint;
 
@@ -604,6 +604,20 @@ fn only_udp_candidates_with_plain_addresses_are_used() {
     ));
     let long = format!("candidate:1 1 udp 1 192.0.2.10 50000 typ host {}", "x".repeat(1024));
     assert!(!remote_candidate_allowed(&long, false));
+}
+
+#[test]
+fn relay_candidates_do_not_tell_where_they_were_gathered() {
+    assert_eq!(
+        hiding_related_address("candidate:1 1 udp 16777215 203.0.113.7 49160 typ relay raddr 198.51.100.2 rport 50000"),
+        "candidate:1 1 udp 16777215 203.0.113.7 49160 typ relay raddr 0.0.0.0 rport 9"
+    );
+    assert_eq!(
+        hiding_related_address("candidate:2 1 udp 16777215 2001:db8::7 49161 typ relay raddr 2001:db8::2 rport 50001"),
+        "candidate:2 1 udp 16777215 2001:db8::7 49161 typ relay raddr :: rport 9"
+    );
+    let plain = "candidate:3 1 udp 16777215 203.0.113.7 49162 typ relay";
+    assert_eq!(hiding_related_address(plain), plain);
 }
 
 #[test]

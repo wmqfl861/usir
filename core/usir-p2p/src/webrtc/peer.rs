@@ -352,6 +352,28 @@ pub(super) fn has_relay(servers: &[IceServer]) -> bool {
     })
 }
 
+/// A candidate line of this device without the address it was gathered
+/// from. A relay candidate names the host or reflexive address of this
+/// device as its related address, which a peer that may see relay
+/// addresses only must not learn. The related address becomes `0.0.0.0` or
+/// `::`, port 9, as webrtc-rs and JSEP do when gathering relays only.
+pub(super) fn hiding_related_address(line: &str) -> String {
+    let mut fields: Vec<&str> = line.split(' ').collect();
+    let unspecified = if fields.get(4).is_some_and(|address| address.contains(':')) {
+        "::"
+    } else {
+        "0.0.0.0"
+    };
+    for i in 1..fields.len() {
+        match fields[i - 1] {
+            "raddr" => fields[i] = unspecified,
+            "rport" => fields[i] = "9",
+            _ => {}
+        }
+    }
+    fields.join(" ")
+}
+
 /// The description without candidate lines: candidates travel in their own
 /// signals, and only after the peer agreed.
 pub(super) fn without_candidates(sdp: &str) -> String {
