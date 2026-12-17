@@ -11,12 +11,27 @@ from __future__ import annotations
 import contextlib
 import socket
 import threading
+import time
+from collections.abc import Callable
 from typing import Any
 
 STATS_PASSWORD = "stats-password-0123456789"
 CLI_PASSWORD = "cli-password-0123456789"
 PATTERN = "turn/realm/*/user/*/allocation/*/traffic"
 BANNER = b"TURN Server\r\nCoturn-4.19.2 'Gorst'\r\n\r\nType '?' for help\r\nEnter password: \r\n"
+
+
+def wait_until(what: str, check: Callable[[], bool], timeout_s: float = 5.0) -> None:
+    """Wait for what a fake records in its own thread, after the client has gone on.
+
+    The module sends ``quit`` to the command line and closes without waiting for an
+    answer, so the fake may record it only after the call under test returned.
+    """
+    deadline = time.monotonic() + timeout_s
+    while not check():
+        if time.monotonic() > deadline:
+            raise AssertionError(f"timed out waiting for {what}")
+        time.sleep(0.01)
 
 
 def bulk(value: str | bytes) -> bytes:

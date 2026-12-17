@@ -138,6 +138,26 @@ def test_secrets_come_from_files_only() -> None:
     assert "POSTGRES_PASSWORD_FILE" in compose and "POSTGRES_PASSWORD:" not in compose
 
 
+def test_the_database_wants_the_password_over_tcp() -> None:
+    """initdb's own pg_hba.conf lets anyone on 127.0.0.1 in without a password; on the
+    host's network that is every program on the machine, the relay's included."""
+    db = load("compose.yaml")["services"]["db"]
+    assert "hba_file=/etc/usir/pg_hba.conf" in db["command"]
+    assert "./config/pg_hba.conf:/etc/usir/pg_hba.conf:ro" in db["volumes"]
+    rules = [
+        line.split()
+        for line in (DEPLOY / "postgres" / "pg_hba.conf").read_text(encoding="utf-8").splitlines()
+        if line.strip() and not line.startswith("#")
+    ]
+    # Without the password only the socket inside the container, that is docker exec.
+    assert rules == [
+        ["local", "all", "all", "trust"],
+        ["host", "all", "all", "127.0.0.1/32", "scram-sha-256"],
+    ]
+    install = (DEPLOY / "install.sh").read_text(encoding="utf-8")
+    assert 'install -m 0644 "$here/postgres/pg_hba.conf" "$HOME_DIR/config/pg_hba.conf"' in install
+
+
 def test_synapse_logs_no_requests() -> None:
     config = load("synapse/log.config")
     assert config["loggers"]["synapse.access"]["level"] == "ERROR"
