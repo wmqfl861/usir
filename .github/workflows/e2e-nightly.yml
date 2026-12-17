@@ -161,6 +161,17 @@ jobs:
         if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         working-directory: tests/e2e/wp10/browser
         run: npm test
+      # WP10: the back end's directory pages in Chromium against hs2, the official
+      # server: 21 checks of the six pages, a keyword made up for the run added
+      # and removed again, the browser calling the directory with the assertion
+      # and nothing else, and the directory's log holding none of hs1's
+      # assertions; about 10 s with the browser installed above. It changes the
+      # directory, so it never runs beside directory_admin.py. No restart; it
+      # prints neither links nor assertions (tests/e2e/wp10/README.md).
+      - name: directory pages in a browser (WP10, baseline limits)
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
+        working-directory: tests/e2e/wp10/browser
+        run: npm run directory
       - name: logs
         if: failure()
         run: docker compose -f server/deploy/dev/compose.yaml logs --no-color
