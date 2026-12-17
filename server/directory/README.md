@@ -68,6 +68,8 @@
 
 配置里可以同时放两把公钥，更换断言密钥时用。官方服务器的模块配上 `directory_assertion_key_path` 以后，`python -m usir_synapse.governance.assertions <密钥文件>` 打出 `[admin.keys]` 要的那一行；`audience` 填模块配置里目录网址的主机名。
 
+后台的浏览器按断言答复里的 `directory_url` 访问目录：模块选项 `governance.directory_console_url`，默认是模块配置里目录的 `url`，后台的内容安全策略只多放行它的来源。`origins` 写后台所在的来源，也就是官方服务器 `public_baseurl` 的协议、主机和端口。
+
 跨域只对配置里的 `origins` 开放：只有这些来源能读到应答，预检答 204，允许 `GET`、`PUT`、`PATCH` 和 `Authorization`、`Content-Type` 两个请求头，预检的结果缓存 10 分钟，从不允许带 Cookie。`/v1` 不答跨域。
 
 | 接口 | 作用 | 记下的动作 |
@@ -77,7 +79,7 @@
 | `PATCH /admin/v1/listings/{server_name}/{space_id}` | `listed: false` 下架并拒收它的提交；`listed: true` 恢复下架的（重新拉取）或通过审核的（只对当前的内容）；可以带备注 | `listing.remove`、`listing.restore`、`listing.approve`，只改了备注的是 `listing.note` |
 | `GET`、`PUT /admin/v1/rejected_servers` | 拒收名单，整份替换 | 增删的每一项：`rejected_server.add`、`rejected_server.remove` |
 | `GET`、`PUT /admin/v1/keywords` | 过滤关键词，整份替换 | `keywords.set`，对象记条数 |
-| `PUT /admin/v1/categories` | 兴趣分类，整份替换，版本加一 | `categories.set`，对象记新的版本 |
+| `GET`、`PUT /admin/v1/categories` | 兴趣分类：读出和公开的 `/v1/categories` 一样的内容，但不带缓存头（后台读不了不答跨域的 `/v1`）；整份替换，版本加一 | 读出不记；替换记 `categories.set`，对象记新的版本 |
 | `GET /admin/v1/reports` | 举报队列（可以按 `open`、`resolved` 筛选），新的在前，每页 50 条，附上社群现在的条目 | 不记 |
 | `PUT /admin/v1/reports/{id}` | 处理完或重新打开一条举报，可以带备注 | `report.resolve`、`report.reopen`，只改了备注的是 `report.note` |
 

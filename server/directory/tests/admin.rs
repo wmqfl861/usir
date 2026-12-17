@@ -48,6 +48,7 @@ fn routes(space_id: &str) -> Vec<(&'static str, String, Option<Value>)> {
             "/admin/v1/keywords".into(),
             Some(json!({"v": 1, "items": ["x"]})),
         ),
+        ("GET", "/admin/v1/categories".into(), None),
         (
             "PUT",
             "/admin/v1/categories".into(),
@@ -528,8 +529,20 @@ async fn refused_servers_keywords_and_categories() {
     assert_eq!((status, list["items"].clone()), (200, json!(["扫街"])));
     assert_eq!(dir.status(HS1, &other.id).await.as_deref(), Some("review"));
 
-    // Categories: replaced, the version goes up, the public list follows.
+    // Categories: replaced, the version goes up, the public list follows. The
+    // backend reads them through the admin API, which is not cached.
     let (_, before, _) = dir.get("/v1/categories").await;
+    let token = format!("Bearer {}", assertion(ADMIN_SESSION, dir.clock.now_ms()));
+    let (status, read, headers) = dir
+        .request(
+            "GET",
+            "/admin/v1/categories",
+            &[("authorization", &token)],
+            None,
+        )
+        .await;
+    assert_eq!((status, &read), (200, &before));
+    assert!(headers.get("cache-control").is_none());
     let categories = json!([
         {"key": "games", "names": {"zh-Hans": "游戏", "en": "Games"}},
         {"key": "boardgames", "names": {"zh-Hans": "桌游", "en": "Board games", "ja": "ボードゲーム"}},
@@ -550,6 +563,10 @@ async fn refused_servers_keywords_and_categories() {
     let (_, after, _) = dir.get("/v1/categories").await;
     assert_eq!(after["categories"], categories);
     assert_eq!(after["version"], set["version"]);
+    assert_eq!(
+        dir.admin("GET", "/admin/v1/categories", None).await,
+        (200, set.clone())
+    );
     let (status, _) = dir
         .admin(
             "PUT",

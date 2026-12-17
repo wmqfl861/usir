@@ -45,7 +45,9 @@ never keeps users' IP addresses. So far:
 ``evidence_key_path`` (base64, at least 32 bytes), the key that seals the content of
 report evidence, without which reports keep only the check results of their evidence;
 ``directory_assertion_key`` or ``directory_assertion_key_path`` (base64, an Ed25519
-seed of 32 bytes), only on the official server, which needs the ``directory`` section.
+seed of 32 bytes), only on the official server, which needs the ``directory`` section;
+with it ``directory_console_url``, the directory's address as the backend's browser
+reaches it, by default the ``url`` of the ``directory`` section.
 
 Tables start with ``usir_governance_``; upgrade scripts go in ``migrations/`` (see
 ``usir_synapse.common.migrations``). Talks to other sub-packages only through ``common``.
@@ -67,7 +69,11 @@ from usir_synapse.governance.accounts import Accounts, AccountsAdmin, Sanctions
 from usir_synapse.governance.accounts import define_tunables as define_account_tunables
 from usir_synapse.governance.actions import ActionLog
 from usir_synapse.governance.admin import BlockedServersAdmin
-from usir_synapse.governance.assertions import AssertionKey, DirectoryAssertions
+from usir_synapse.governance.assertions import (
+    AssertionKey,
+    DirectoryAssertions,
+    parse_console_url,
+)
 from usir_synapse.governance.blocked_communities import (
     BlockedCommunities,
     BlockedCommunitiesAdmin,
@@ -188,6 +194,7 @@ class Governance:
         admin_ui_dir: str | None = None,
         evidence_key: EvidenceKey | None = None,
         assertion_key: AssertionKey | None = None,
+        directory_console_url: str | None = None,
     ) -> None:
         self.ctx = ctx
         self.admin_ui_dir = admin_ui_dir
@@ -307,6 +314,11 @@ class Governance:
             self.reports, self.log, ctx.clock_ms, self.handovers.handed_over
         )
         self.assertions: DirectoryAssertions | None = None
+        if assertion_key is None and directory_console_url is not None:
+            raise ValueError(
+                "governance.directory_console_url needs directory_assertion_key_path:"
+                " only the official server's backend calls the directory"
+            )
         if assertion_key is not None:
             audience = directory_host(ctx)
             if audience is None:
@@ -314,8 +326,23 @@ class Governance:
                     "governance.directory_assertion_key needs the directory section:"
                     " the host of its url is the audience of the assertions"
                 )
+            console_url = directory_console_url
+            if console_url is None:
+                console_url = directory_url(ctx) or ""
+                try:
+                    parse_console_url(console_url)
+                except ValueError:
+                    raise ValueError(
+                        "governance.directory_console_url is needed: the url of the"
+                        " directory section is no address for the backend's browser"
+                    ) from None
             self.assertions = DirectoryAssertions(
-                assertion_key, ctx.api.server_name, audience, self.log, ctx.clock_ms
+                assertion_key,
+                ctx.api.server_name,
+                audience,
+                self.log,
+                ctx.clock_ms,
+                console_url=console_url,
             )
 
     def _schedule_probe(self, server_name: str) -> None:
@@ -355,7 +382,8 @@ class Governance:
                 Group.PUBLIC, "POST", route, handler, access=Access.NONE, owner=OWNER
             )
         if self.admin_ui_dir is not None:
-            self.console = register_console(self.ctx.api, self.admin_ui_dir)
+            connect = () if self.assertions is None else (self.assertions.console_origin,)
+            self.console = register_console(self.ctx.api, self.admin_ui_dir, connect)
         if self.assertions is not None:
             self.assertions.register(self.ctx.router)
         self.ctx.usage.install(self.usage, owner=OWNER)
@@ -400,6 +428,7 @@ OPTIONS = frozenset(
         "evidence_key_path",
         "directory_assertion_key",
         "directory_assertion_key_path",
+        "directory_console_url",
     }
 )
 
@@ -411,7 +440,8 @@ def setup(ctx: ModuleContext, config: Mapping[str, Any]) -> Governance:
         raise ValueError(
             f"usir_synapse.governance has no options {unknown}; it takes:"
             " admin_ui_dir, evidence_key_path (or evidence_key),"
-            " directory_assertion_key_path (or directory_assertion_key)"
+            " directory_assertion_key_path (or directory_assertion_key),"
+            " directory_console_url"
         )
     admin_ui_dir = config.get("admin_ui_dir")
     if admin_ui_dir is not None and not isinstance(admin_ui_dir, str):
@@ -419,7 +449,11 @@ def setup(ctx: ModuleContext, config: Mapping[str, Any]) -> Governance:
     evidence_key = EvidenceKey.from_config(config)
     assertion_key = AssertionKey.from_config(config)
     governance = Governance(
-        ctx, admin_ui_dir=admin_ui_dir, evidence_key=evidence_key, assertion_key=assertion_key
+        ctx,
+        admin_ui_dir=admin_ui_dir,
+        evidence_key=evidence_key,
+        assertion_key=assertion_key,
+        directory_console_url=config.get("directory_console_url"),
     )
     governance.register()
     return governance
