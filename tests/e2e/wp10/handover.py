@@ -17,9 +17,10 @@ alice's account. carol of hs2 harasses alice in a private chat: hs2's backend ge
 report too. Not forwarded, hs2 gets neither. A forged announcement in hs1's name is
 dropped: hs1 knows no such report. bob's second community is listed: alice's reports of
 it go into the directory's queue too, forwarded or not, fetched back from hs1, and a
-forged announcement to the directory is dropped as well. (That a pickup token works
-once is checked by the module's tests, tests/governance/test_handover.py, and the
-directory's, server/directory/tests/reports.rs.)
+forged announcement to the directory is dropped as well. Before sending, the app's
+preview of the recipients lists the same servers the reports went to. (That a pickup
+token works once is checked by the module's tests, tests/governance/test_handover.py,
+and the directory's, server/directory/tests/reports.rs.)
 """
 
 import atexit
@@ -75,6 +76,13 @@ def got(st, res):
 
 def report(body, token):
     return req(HS1, "POST", "/_usir/client/v1/reports", body, token)
+
+
+def preview(target, token, forward=True):
+    """The recipients the app shows before sending (previewReportRecipients)."""
+    body = {"v": 1, "target": target, "forward": forward}
+    st, res = req(HS1, "POST", "/_usir/client/v1/reports/recipients", body, token)
+    return res.get("recipients") if st == 200 else got(st, res)
 
 
 def handed_to_hs2(source_report_id, tries=60):
@@ -373,6 +381,30 @@ check(
     and st2 == 200
     and res.get("recipients") == res2.get("recipients") == [{"kind": "this_server"}],
     (got(st, res), got(st2, res2)),
+)
+# What the app shows before sending: the servers each of the reports above went to.
+this, there = {"kind": "this_server"}, {"kind": "community_server", "server_name": TWO}
+in_directory = {"kind": "directory", "server_name": "directory"}
+shown = [
+    preview(target, alice),
+    preview(dm_target, alice),
+    preview(listed_target, alice),
+    preview(listed_target, alice, forward=False),
+    preview(dm_target, alice, forward=False),
+    preview(target, alice, forward=False),
+]
+check(
+    "the preview lists the recipients the reports got",
+    shown
+    == [
+        [this, there],
+        [this, {"kind": "peer_server", "server_name": TWO}],
+        [this, there, in_directory],
+        [this, in_directory],
+        [this],
+        [this],
+    ],
+    shown,
 )
 time.sleep(5)
 check(
