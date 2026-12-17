@@ -310,8 +310,37 @@ impl HttpFetcher {
         url: &Url,
         connect_to: Option<&[IpAddr]>,
     ) -> Result<Fetched, FetchError> {
+        let client = self.client_for(url, connect_to)?;
+        self.send(client.get(url.clone()), self.max_bytes).await
+    }
+
+    /// POST of a JSON body, like [`HttpFetcher::get`] without following
+    /// redirects, reading at most `max_bytes` of the answer. Secrets go in the
+    /// body, never in the URL.
+    pub async fn post_json(
+        &self,
+        url: &Url,
+        connect_to: Option<&[IpAddr]>,
+        body: Vec<u8>,
+        max_bytes: usize,
+    ) -> Result<Fetched, FetchError> {
+        let client = self.client_for(url, connect_to)?;
+        let request = client
+            .post(url.clone())
+            .header(reqwest::header::CONTENT_TYPE, "application/json")
+            .body(body);
+        self.send(request, max_bytes).await
+    }
+
+    /// The client that does not follow redirects, for `url` and its SRV
+    /// target addresses if any.
+    fn client_for(
+        &self,
+        url: &Url,
+        connect_to: Option<&[IpAddr]>,
+    ) -> Result<reqwest::Client, FetchError> {
         self.check_url(url)?;
-        let client = match connect_to {
+        Ok(match connect_to {
             None => self.no_redirects.clone(),
             Some(ips) => {
                 let host = url
@@ -336,14 +365,14 @@ impl HttpFetcher {
                 .build()
                 .map_err(|e| FetchError::Other(e.to_string()))?
             }
-        };
-        self.send(client, url).await
+        })
     }
 
     /// GET that follows up to five checked redirects (the well-known lookup).
     pub async fn get_following_redirects(&self, url: &Url) -> Result<Fetched, FetchError> {
         self.check_url(url)?;
-        self.send(self.few_redirects.clone(), url).await
+        self.send(self.few_redirects.get(url.clone()), self.max_bytes)
+            .await
     }
 
     fn check_url(&self, url: &Url) -> Result<(), FetchError> {
@@ -356,9 +385,12 @@ impl HttpFetcher {
         Ok(())
     }
 
-    async fn send(&self, client: reqwest::Client, url: &Url) -> Result<Fetched, FetchError> {
-        let mut response = client
-            .get(url.clone())
+    async fn send(
+        &self,
+        request: reqwest::RequestBuilder,
+        max_bytes: usize,
+    ) -> Result<Fetched, FetchError> {
+        let mut response = request
             .header(reqwest::header::ACCEPT, "application/json")
             .send()
             .await
@@ -369,13 +401,13 @@ impl HttpFetcher {
         }
         if response
             .content_length()
-            .is_some_and(|len| len > self.max_bytes as u64)
+            .is_some_and(|len| len > max_bytes as u64)
         {
             return Err(FetchError::TooLarge);
         }
         let mut body = Vec::new();
         while let Some(chunk) = response.chunk().await.map_err(classify)? {
-            if body.len() + chunk.len() > self.max_bytes {
+            if body.len() + chunk.len() > max_bytes {
                 return Err(FetchError::TooLarge);
             }
             body.extend_from_slice(&chunk);

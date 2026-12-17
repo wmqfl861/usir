@@ -9,6 +9,10 @@
 //! and was sent from that server, filters keywords, and indexes the card for
 //! search. Every listed community is pulled again daily: a 404 delists it at
 //! once, and seven days of being unreachable delist it automatically.
+//!
+//! Servers also announce reports of listed communities (`POST /v1/reports`):
+//! the directory fetches each one back from the announcing server and keeps it
+//! in its report queue.
 
 pub mod api;
 pub mod canonical;
@@ -22,6 +26,7 @@ pub mod fetch;
 pub mod ids;
 pub mod net;
 pub mod ratelimit;
+pub mod reports;
 pub mod store;
 pub mod text;
 pub mod worker;
