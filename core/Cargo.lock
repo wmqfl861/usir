@@ -4615,7 +4615,14 @@ dependencies = [
 name = "usir-security"
 version = "0.0.0"
 dependencies = [
+ "base64 0.23.1",
+ "ed25519-dalek",
+ "hkdf",
+ "serde_json",
+ "sha2 0.11.3",
+ "unicode-normalization",
  "usir-types",
+ "zeroize",
 ]
 
 [[package]]
