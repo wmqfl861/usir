@@ -9,5 +9,26 @@
 //! the recovery key and recovery password; backup files (`usir-backup-v1`)
 //! and face-to-face migration.
 //!
+//! So far it has the C7 formats of `contracts/formats/` that freeze at G1:
+//!
+//! - [`canonical_json`] and [`signing`]: canonical JSON and signatures with a
+//!   purpose (`signing.md`);
+//! - [`account_id`]: regular and key-identity account IDs (`account-id.md`);
+//! - [`seed`] and [`mnemonic`]: identity seeds, their 12-word mnemonics and
+//!   the keys they derive (`identity.md`);
+//! - [`declaration`]: identity declarations, rotation statements and the
+//!   rotation chain (`identity.md`);
+//! - [`key_login`]: key-login signatures (`identity.md`).
+//!
+//! `tests/vectors.rs` checks all of them against `contracts/testvectors/`.
+//!
 //! Like every module it depends only on `usir-types`; `usir-core` assembles it.
-//! Skeleton by WP0 (0B).
+
+pub mod account_id;
+pub mod b64;
+pub mod canonical_json;
+pub mod declaration;
+pub mod key_login;
+pub mod mnemonic;
+pub mod seed;
+pub mod signing;

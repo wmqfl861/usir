@@ -23,8 +23,9 @@ def test_the_directory_has_its_own_pipeline() -> None:
     config = load_config()
     # And the dev environment's smoke test, which builds the directory's image.
     assert select(config, ["server/directory/src/api.rs"]) == ["server", "directory"]
-    # core runs too: its devserver job tests the Matrix client against the dev environment.
-    assert select(config, ["server/deploy/dev/compose.yaml"]) == ["server", "core"]
+    # core runs too: its devserver job tests the Matrix client against the dev environment;
+    # and tools, whose tests check that the dev servers keep the configuration baseline.
+    assert select(config, ["server/deploy/dev/compose.yaml"]) == ["server", "core", "tools"]
     assert select(config, ["server/README.md"]) == ["server"]
     assert set(select(config, ["core/usir-types/src/error_codes.rs"])) >= {"contracts", "directory"}
     assert select(config, ["contracts/testvectors/signing/canonical-json.json"]) == [
@@ -68,3 +69,11 @@ def test_dev_environment_changes_run_the_core_pipeline() -> None:
     assert "core" in set(select(config, ["tools/dev/env.sh"]))
     assert "core" in set(select(config, ["server/deploy/dev/compose.yaml"]))
     assert "core" not in set(select(config, ["server/synapse-modules/usir_synapse/module.py"]))
+
+
+def test_the_dev_configs_are_checked_against_the_baseline() -> None:
+    # tools/tests/test_dev_config.py: no later file replaces a key of baseline.yaml.
+    config = load_config()
+    assert "tools" in set(select(config, ["server/deploy/dev/synapse/baseline.yaml"]))
+    assert "tools" in set(select(config, ["server/deploy/dev/synapse/common.yaml"]))
+    assert "tools" not in set(select(config, ["server/deploy/dev/ingress/Caddyfile"]))

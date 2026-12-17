@@ -1,0 +1,518 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Independent checks of WP4's C7 test vectors (contracts/testvectors/identity/).
+
+tools/testvectors/wp4/identity_ref.py produces these vectors with PyNaCl and the
+standard library. The tests here work them out another way: HKDF and Ed25519
+from `cryptography` (OpenSSL), BIP-39 from the bit string, the known answers of
+the BIP-39 reference implementation, and a second verifier written from
+contracts/formats/identity.md without looking at the first.
+"""
+
+import base64
+import hashlib
+import hmac
+import json
+import re
+import unicodedata
+from pathlib import Path
+from typing import Any
+
+import pytest
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+
+ROOT = Path(__file__).resolve().parents[2]
+VECTORS = ROOT / "contracts" / "testvectors"
+
+CHECKED_FILES = [
+    "identity/mnemonic.json",
+    "identity/derive.json",
+    "identity/declarations.json",
+    "identity/chain-limit.json",
+    "identity/key-login.json",
+]
+
+WORDLISTS = {
+    "english": ("contracts/formats/bip39/english.txt", "2f5eed53a4727b4bf8880d8f3f199efc90e58503646d9ff8eff3a2ed3b24dbda"),
+    "chinese_simplified": (
+        "contracts/formats/bip39/chinese_simplified.txt",
+        "5c5942792bd8340cb8b27cd592f1015edf56a8c5b26276ee18a482428e7c5726",
+    ),
+}
+
+# What the BIP-39 reference implementation (python-mnemonic 0.21) answers.
+BIP39_KNOWN = {
+    "00000000000000000000000000000000": (
+        "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
+        "的 的 的 的 的 的 的 的 的 的 的 在",
+    ),
+    "7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f": (
+        "legal winner thank year wave sausage worth useful legal winner thank yellow",
+        "枪 疫 霉 尝 俩 闹 饿 贤 枪 疫 霉 卿",
+    ),
+    "80808080808080808080808080808080": (
+        "letter advice cage absurd amount doctor acoustic avoid letter advice cage above",
+        "壤 对 据 人 三 谈 我 表 壤 对 据 不",
+    ),
+    "ffffffffffffffffffffffffffffffff": (
+        "zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo wrong",
+        "歇 歇 歇 歇 歇 歇 歇 歇 歇 歇 歇 逻",
+    ),
+}
+
+
+def _load(rel: str) -> dict:
+    data = json.loads((VECTORS / rel).read_text(encoding="utf-8"))
+    assert data["format"] == "usir-testvectors-v1"
+    assert data["spec"] == "contracts/formats/identity.md"
+    return data
+
+
+def _words(language: str) -> list[str]:
+    path, _ = WORDLISTS[language]
+    return (ROOT / path).read_text(encoding="utf-8").splitlines()
+
+
+def _b64url(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
+
+
+def _unb64url(text: Any) -> bytes | None:
+    """Strict: the URL alphabet only, no padding, and it must encode back to itself."""
+    if not isinstance(text, str) or not re.fullmatch(r"[A-Za-z0-9_-]*", text) or len(text) % 4 == 1:
+        return None
+    data = base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
+    return data if _b64url(data) == text else None
+
+
+def _public_key(private_key: bytes) -> bytes:
+    key = Ed25519PrivateKey.from_private_bytes(private_key)
+    return key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+
+
+def _hkdf(seed: bytes, label: str) -> bytes:
+    return HKDF(algorithm=hashes.SHA256(), length=32, salt=None, info=label.encode("ascii")).derive(seed)
+
+
+def _key_id(public_key: bytes) -> str:
+    digest = hashlib.sha256(b"usir:key-id:v1" + public_key).digest()[:20]
+    return base64.b32encode(digest).decode("ascii").lower()
+
+
+def _signed_bytes(obj: dict) -> bytes:
+    unsigned = {k: v for k, v in obj.items() if k != "sig"}
+    return json.dumps(unsigned, ensure_ascii=False, separators=(",", ":"), sort_keys=True).encode("utf-8")
+
+
+def _signature_ok(obj: dict, public_key: bytes) -> bool:
+    sig = _unb64url(obj["sig"])
+    if sig is None or len(sig) != 64:
+        return False
+    try:
+        Ed25519PublicKey.from_public_bytes(public_key).verify(sig, _signed_bytes(obj))
+    except InvalidSignature:
+        return False
+    return True
+
+
+# ---------------------------------------------------------------------------
+# Word lists and mnemonics
+
+
+def test_every_file_here_names_the_identity_spec() -> None:
+    for rel in CHECKED_FILES:
+        _load(rel)
+
+
+@pytest.mark.parametrize("language", sorted(WORDLISTS))
+def test_word_lists_are_the_bip39_ones(language: str) -> None:
+    path, digest = WORDLISTS[language]
+    data = (ROOT / path).read_bytes()
+    assert hashlib.sha256(data).hexdigest() == digest
+    assert b"\r" not in data and data.endswith(b"\n")
+    words = data.decode("utf-8").splitlines()
+    assert len(words) == len(set(words)) == 2048
+    if language == "english":
+        assert all(re.fullmatch(r"[a-z]{3,8}", w) for w in words)
+        assert len({w[:4] for w in words}) == 2048  # BIP-39: the first four letters tell words apart
+    else:
+        assert all(len(w) == 1 and unicodedata.category(w) == "Lo" for w in words)
+
+
+def test_the_vector_file_lists_the_same_word_lists() -> None:
+    listed = {w["language"]: (w["file"], w["sha256"]) for w in _load("identity/mnemonic.json")["wordlists"]}
+    assert listed == WORDLISTS
+
+
+def _encode(seed: bytes, language: str) -> str:
+    bits = "".join(f"{b:08b}" for b in seed) + f"{hashlib.sha256(seed).digest()[0]:08b}"[:4]
+    words = _words(language)
+    return " ".join(words[int(bits[i : i + 11], 2)] for i in range(0, 132, 11))
+
+
+def test_mnemonics_match_the_bip39_reference_implementation() -> None:
+    cases = {c["seed_hex"]: c for c in _load("identity/mnemonic.json")["encode"]}
+    assert set(BIP39_KNOWN) <= set(cases)
+    for seed_hex, (english, chinese) in BIP39_KNOWN.items():
+        assert (cases[seed_hex]["english"], cases[seed_hex]["chinese_simplified"]) == (english, chinese)
+
+
+def test_mnemonics_follow_from_the_bit_string() -> None:
+    for case in _load("identity/mnemonic.json")["encode"]:
+        seed = bytes.fromhex(case["seed_hex"])
+        assert case["english"] == _encode(seed, "english")
+        assert case["chinese_simplified"] == _encode(seed, "chinese_simplified")
+
+
+_SEPARATORS = re.compile("[\t\n\x0b\x0c\r \x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+")
+
+
+def _read_mnemonic(text: str) -> tuple[str, bytes] | str:
+    words: list[str] = []
+    for token in _SEPARATORS.split(unicodedata.normalize("NFKC", text)):
+        if not token:
+            continue
+        words.extend([token.lower()] if all(ord(c) < 128 for c in token) else list(token))
+    if len(words) != 12:
+        return "wrong_word_count"
+    language = "english" if ord(words[0][0]) < 128 else "chinese_simplified"
+    index = {w: i for i, w in enumerate(_words(language))}
+    if any(w not in index for w in words):
+        return "unknown_word"
+    bits = "".join(f"{index[w]:011b}" for w in words)
+    seed = int(bits[:128], 2).to_bytes(16, "big")
+    if bits[128:] != f"{hashlib.sha256(seed).digest()[0]:08b}"[:4]:
+        return "bad_checksum"
+    return language, seed
+
+
+def test_typed_mnemonics_read_back() -> None:
+    cases = _load("identity/mnemonic.json")["parse"]
+    assert {c.get("error") for c in cases} == {None, "wrong_word_count", "unknown_word", "bad_checksum"}
+    for case in cases:
+        expected = case["error"] if "error" in case else (case["language"], bytes.fromhex(case["seed_hex"]))
+        assert _read_mnemonic(case["input"]) == expected, case["id"]
+
+
+# ---------------------------------------------------------------------------
+# Key derivation
+
+
+def test_derivation_with_openssl() -> None:
+    data = _load("identity/derive.json")
+    assert data["labels"] == {"identity": "usir:identity:v1", "recovery": "usir:recovery:v1"}
+    for case in data["derive"]:
+        seed = bytes.fromhex(case["seed_hex"])
+        assert case["english"] == _encode(seed, "english")
+        assert case["prk_hex"] == hmac.new(bytes(32), seed, hashlib.sha256).hexdigest()
+        private_key = _hkdf(seed, "usir:identity:v1")
+        assert case["identity_private_key_hex"] == private_key.hex()
+        public_key = _public_key(private_key)
+        assert case["identity_public_key"] == _b64url(public_key)
+        assert case["user_id"] == f"@k{_key_id(public_key)}:hs1.usir.test"
+        recovery = _hkdf(seed, "usir:recovery:v1")
+        assert case["recovery_hex"] == recovery.hex()
+        assert case["recovery_passphrase"] == _b64url(recovery)
+        assert re.fullmatch(r"[A-Za-z0-9_-]{43}", case["recovery_passphrase"])
+
+
+# ---------------------------------------------------------------------------
+# Declarations, rotations and chains: a second verifier
+
+_SERVER_NAME = re.compile(r"(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(?::[0-9]{1,5})?")
+_KEY_USER = re.compile(r"@k([a-z2-7]{32}):(.+)")
+ROTATION = ("usir:key-rotation:v1", {"v", "ctx", "prev_key", "new_key", "ts", "sig"})
+DECLARATION = (
+    "usir:identity-declaration:v1",
+    {"v", "ctx", "root_key", "current_key", "chain", "user_id", "cross_signing_master_key", "ts", "sig"},
+)
+LOGIN = ("usir:key-login:v1", {"v", "ctx", "server_name", "challenge", "ts", "sig"})
+
+
+def _is_ts(value: Any) -> bool:
+    return type(value) is int and 0 <= value < 2**53
+
+
+def _key(value: Any) -> bytes | None:
+    key = _unb64url(value)
+    return key if key is not None and len(key) == 32 else None
+
+
+def _sig_encoded(value: Any) -> bool:
+    return isinstance(value, str) and len(value) == 86 and _unb64url(value) is not None
+
+
+def _rotation_well_formed(item: Any) -> bool:
+    return (
+        isinstance(item, dict)
+        and set(item) == ROTATION[1]
+        and type(item["v"]) is int
+        and item["v"] == 1
+        and isinstance(item["ctx"], str)
+        and _key(item["prev_key"]) is not None
+        and _key(item["new_key"]) is not None
+        and item["prev_key"] != item["new_key"]
+        and _is_ts(item["ts"])
+        and isinstance(item["sig"], str)
+    )
+
+
+def _check_rotation(item: Any) -> str:
+    if not isinstance(item, dict):
+        return "malformed"
+    if item.get("ctx") != ROTATION[0]:
+        return "wrong_ctx"
+    if not _rotation_well_formed(item):
+        return "malformed"
+    if not _sig_encoded(item["sig"]):
+        return "bad_sig_encoding"
+    return "valid" if _signature_ok(item, _key(item["prev_key"]) or b"") else "bad_signature"
+
+
+def _check_declaration(decl: Any, expected_user_id: str, master_key: bytes) -> str:
+    if not isinstance(decl, dict):
+        return "malformed"
+    if decl.get("ctx") != DECLARATION[0]:
+        return "wrong_ctx"
+    if set(decl) != DECLARATION[1]:
+        return "malformed"
+    user = _KEY_USER.fullmatch(decl["user_id"]) if isinstance(decl["user_id"], str) else None
+    well_formed = (
+        type(decl["v"]) is int
+        and decl["v"] == 1
+        and all(_key(decl[f]) is not None for f in ("root_key", "current_key", "cross_signing_master_key"))
+        and user is not None
+        and _SERVER_NAME.fullmatch(user.group(2)) is not None
+        and len(decl["user_id"]) <= 255
+        and _is_ts(decl["ts"])
+        and isinstance(decl["sig"], str)
+        and isinstance(decl["chain"], list)
+    )
+    if not well_formed:
+        return "malformed"
+    if len(decl["chain"]) > 64:
+        return "chain_too_long"
+    if not all(_rotation_well_formed(item) for item in decl["chain"]):
+        return "malformed"
+    if not _sig_encoded(decl["sig"]):
+        return "bad_sig_encoding"
+    if decl["user_id"] != expected_user_id:
+        return "user_id_mismatch"
+    assert user is not None
+    if user.group(1) != _key_id(_key(decl["root_key"]) or b""):
+        return "root_key_mismatch"
+    seen = [decl["root_key"]]
+    for item in decl["chain"]:
+        if item["prev_key"] != seen[-1]:
+            return "chain_broken"
+        if item["new_key"] in seen:
+            return "chain_repeats_key"
+        if item["ctx"] != ROTATION[0] or not _sig_encoded(item["sig"]):
+            return "chain_bad_signature"
+        if not _signature_ok(item, _key(item["prev_key"]) or b""):
+            return "chain_bad_signature"
+        seen.append(item["new_key"])
+    if seen[-1] != decl["current_key"]:
+        return "chain_broken"
+    if not _signature_ok(decl, _key(decl["current_key"]) or b""):
+        return "bad_signature"
+    if _key(decl["cross_signing_master_key"]) != master_key:
+        return "master_key_mismatch"
+    return "valid"
+
+
+def _verify_cases() -> list[dict]:
+    return _load("identity/declarations.json")["verify"] + _load("identity/chain-limit.json")["verify"]
+
+
+def test_the_listed_keys_derive_from_their_seeds() -> None:
+    for key in _load("identity/declarations.json")["keys"]:
+        seed = bytes.fromhex(key["seed_hex"])
+        assert key["seed_hex"] == hashlib.sha256(f"usir test vector: {key['id']}".encode()).hexdigest()[:32]
+        assert key["english"] == _encode(seed, "english")
+        assert key["public_key"] == _b64url(_public_key(_hkdf(seed, "usir:identity:v1")))
+
+
+def test_declaration_results_agree_with_a_second_verifier() -> None:
+    cases = _verify_cases()
+    reasons = {c["result"] for c in cases}
+    assert reasons == {
+        "valid",
+        "malformed",
+        "wrong_ctx",
+        "chain_too_long",
+        "bad_sig_encoding",
+        "user_id_mismatch",
+        "root_key_mismatch",
+        "chain_broken",
+        "chain_repeats_key",
+        "chain_bad_signature",
+        "bad_signature",
+        "master_key_mismatch",
+    }
+    for case in cases:
+        master = _unb64url(case["actual_master_key"])
+        assert master is not None
+        assert _check_declaration(case["declaration"], case["expected_user_id"], master) == case["result"], case["id"]
+
+
+def test_valid_declarations_are_signed_by_their_current_key() -> None:
+    for case in _verify_cases():
+        if case["result"] == "valid":
+            decl = case["declaration"]
+            assert _signature_ok(decl, _key(decl["current_key"]) or b"")
+            assert all(_signature_ok(item, _key(item["prev_key"]) or b"") for item in decl["chain"])
+
+
+def test_every_field_of_a_declaration_is_covered() -> None:
+    cases = {c["id"]: c for c in _load("identity/declarations.json")["verify"]}
+    base = cases["one-rotation"]["declaration"]
+    assert cases["one-rotation"]["result"] == "valid"
+    for field in DECLARATION[1]:
+        case = cases[f"changed-{field.replace('_', '-')}"]
+        changed = case["declaration"]
+        assert set(changed) == set(base)
+        assert [f for f in base if base[f] != changed[f]] == [field]
+        assert case["result"] != "valid"
+
+
+def test_chain_limit_cases_sit_on_the_limit() -> None:
+    cases = {c["id"]: c for c in _load("identity/chain-limit.json")["verify"]}
+    assert len(cases["chain-64"]["declaration"]["chain"]) == 64
+    assert len(cases["chain-65"]["declaration"]["chain"]) == 65
+    assert (cases["chain-64"]["result"], cases["chain-65"]["result"]) == ("valid", "chain_too_long")
+
+
+def test_rotation_statements_agree_with_a_second_verifier() -> None:
+    for case in _load("identity/declarations.json")["rotations"]:
+        assert _check_rotation(case["statement"]) == case["result"], case["id"]
+
+
+def _compare(known: list[str] | None, seen: list[str]) -> str:
+    if known is None:
+        return "new"
+    common = 0
+    while common < min(len(known), len(seen)) and known[common] == seen[common]:
+        common += 1
+    if common == len(known) == len(seen):
+        return "same"
+    if common == len(known):
+        return "extended"
+    if common == len(seen):
+        return "shorter"
+    return "forked"
+
+
+def test_chain_comparisons() -> None:
+    cases = _load("identity/declarations.json")["chain_compare"]
+    assert {c["result"] for c in cases} == {"new", "same", "extended", "shorter", "forked"}
+    for case in cases:
+        assert _compare(case["known"], case["seen"]) == case["result"], case["id"]
+
+
+# ---------------------------------------------------------------------------
+# Key-login signatures
+
+
+def _check_login(sig: Any, public_key: bytes, server_name: str, challenge: bytes, now_ms: int) -> str:
+    if not isinstance(sig, dict):
+        return "malformed"
+    if sig.get("ctx") != LOGIN[0]:
+        return "wrong_ctx"
+    signed_challenge = _unb64url(sig.get("challenge"))
+    if (
+        set(sig) != LOGIN[1]
+        or type(sig["v"]) is not int
+        or sig["v"] != 1
+        or not isinstance(sig["server_name"], str)
+        or signed_challenge is None
+        or len(signed_challenge) != 32
+        or not _is_ts(sig["ts"])
+        or not isinstance(sig["sig"], str)
+    ):
+        return "malformed"
+    if not _sig_encoded(sig["sig"]):
+        return "bad_sig_encoding"
+    if not _signature_ok(sig, public_key):
+        return "bad_signature"
+    if sig["server_name"] != server_name:
+        return "wrong_server"
+    if signed_challenge != challenge:
+        return "wrong_challenge"
+    if abs(sig["ts"] - now_ms) > 600_000:
+        return "ts_out_of_range"
+    return "valid"
+
+
+def test_key_login_results_agree_with_a_second_verifier() -> None:
+    data = _load("identity/key-login.json")
+    assert data["key"]["public_key"] == _b64url(
+        _public_key(_hkdf(bytes.fromhex(data["key"]["seed_hex"]), "usir:identity:v1"))
+    )
+    reasons = set()
+    for case in data["cases"]:
+        public_key, challenge = _key(case["public_key"]), _unb64url(case["challenge"])
+        assert public_key is not None and challenge is not None
+        result = _check_login(case["signature"], public_key, case["server_name"], challenge, case["now_ms"])
+        assert result == case["result"], case["id"]
+        reasons.add(result)
+    assert reasons == {
+        "valid",
+        "malformed",
+        "wrong_ctx",
+        "bad_sig_encoding",
+        "bad_signature",
+        "wrong_server",
+        "wrong_challenge",
+        "ts_out_of_range",
+    }
+
+
+# ---------------------------------------------------------------------------
+# The JSON Schemas in contracts/formats/ say the same about the shape
+
+# The results about the shape of an object, which a schema can see.
+SHAPE_RESULTS = {"malformed", "wrong_ctx", "bad_sig_encoding", "chain_too_long"}
+# What a JSON Schema cannot say: that the two keys of a rotation statement differ.
+SCHEMA_BLIND = {("formats/key-rotation.schema.json", "same-key")}
+
+
+def _schema_validator(rel: str) -> Any:
+    from jsonschema import Draft202012Validator
+    from referencing import Registry, Resource
+
+    contracts = ROOT / "contracts"
+    docs = {p.resolve().as_uri(): json.loads(p.read_text(encoding="utf-8")) for p in contracts.rglob("*.schema.json")}
+    registry: Registry = Registry().with_resources((uri, Resource.from_contents(doc)) for uri, doc in docs.items())
+    return Draft202012Validator({"$ref": (contracts / rel).resolve().as_uri()}, registry=registry)
+
+
+def _schema_cases() -> list[tuple[str, str, Any, str]]:
+    declarations = _load("identity/declarations.json")
+    verify = declarations["verify"] + _load("identity/chain-limit.json")["verify"]
+    return (
+        [("formats/identity-declaration.schema.json", c["id"], c["declaration"], c["result"]) for c in verify]
+        + [("formats/key-rotation.schema.json", c["id"], c["statement"], c["result"]) for c in declarations["rotations"]]
+        + [("formats/key-login.schema.json", c["id"], c["signature"], c["result"]) for c in _load("identity/key-login.json")["cases"]]
+    )
+
+
+def test_the_schemas_agree_with_the_order_of_checks() -> None:
+    """What passes the checks passes the schema, and what fails on its shape fails the schema.
+
+    The schema may also reject an object that fails a later check: a chain item with
+    another ctx fails the schema of a rotation statement, and the checks call it
+    chain_bad_signature.
+    """
+    validators: dict[str, Any] = {}
+    for rel, case_id, obj, result in _schema_cases():
+        validator = validators.setdefault(rel, _schema_validator(rel))
+        if result == "valid":
+            assert validator.is_valid(obj), (rel, case_id)
+        elif result in SHAPE_RESULTS and (rel, case_id) not in SCHEMA_BLIND:
+            assert not validator.is_valid(obj), (rel, case_id, result)
+        elif (rel, case_id) in SCHEMA_BLIND:
+            assert validator.is_valid(obj), (rel, case_id)
