@@ -72,7 +72,6 @@ WP0 分三段：骨架（本线程）、0A 接口约定和服务器底座（本�
 
 - 维护 `.github/workflows/`、`tools/`、`OWNERS.yaml` 和开发环境，按各包的请求加流水线和配置。
 - 新的工作包开启时去掉它在 `OWNERS.yaml` 里的代管，把“代管的工作包”一节里指向它的 issue 交给它。
-- 0B 第二步完成、交给 WP3 时，把 `OWNERS.yaml` 里 `core/usir-ffi/` 和 `core/rust-toolchain.toml` 的负责方改成 wp3（WP3 提的）。
 - 主干的 CI 和每晚的端到端测试失败时分诊，偶发的失败建 issue 给负责的包。
 - 需求文档改了以后同步需求追踪表（`docs/trace/README.md` 的最后一节）；G1 和 G3 时用 `tools/ci/trace_table.py report --gate` 核对。
 - 第二阶段和 WP10 一起定（[ADR 0004](../adr/0004-server-blocking.md) 的“影响”）：入口代理按联邦请求 `X-Matrix` 头的 origin 拒绝被屏蔽的服务器，WP10 建议 Caddy 用 `forward_auth` 问模块一个只在内网监听的接口；开发环境再加一台不带 U社 模块的 Synapse，测互通的默认设置。
@@ -120,11 +119,11 @@ WP7 到 WP9 开启之前由 wp0 代管（`OWNERS.yaml` 的 `caretakers`）。指
 
 WP3 到 WP6 已在 2026-12-16 开启，原来列在这里指向它们的 issue 交给了各包，包括不是约定变更的 #6（RUSTSEC-2026-0502，WP3 和 0B）和 #76（频道加入被拒时的重试，WP6）。
 
-0B 第二步建出 `app/lib/features/messages/` 和 `communities/` 时在 `OWNERS.yaml` 里登记给 wp8，WP8 开启之前同样由 wp0 代管。
+0B 的 #309 在 `OWNERS.yaml` 里把 `app/lib/features/messages/` 和 `communities/` 登记给 wp8，`app/lib/features/me/` 和 `app/.flutter-version` 登记给 wp7（`app/` 本来默认归 wp7），`app/licenses/` 和推送的接口对象（`core/usir-ffi/src/api/push.rs`、`app/lib/core_api/mock/mock_push.dart`）登记给 wp9。这些在各包开启之前同样由 wp0 代管。
 
 ## 给 WP3 到 WP6 的交接说明（0B 第一步）
 
-- 归属：`core/` 默认归 WP3；`usir-types` 的 `transport.rs`、`signaling.rs` 和 `usir-testkit` 的 `transport/`、`signaling/` 归 WP5，`identity.rs` 和 `identity/` 归 WP4；`core/Cargo.toml`、`core/deny.toml` 共写，各工作包只加自己的依赖和许可证例外，成员、静态检查和编译配置的改动先问 WP3；`usir-ffi/` 和工具链暂归 wp0，第二步完成后移交 WP3。C2 不冻结，改动由定义方合并，条件是全部使用方的测试在同一个 PR 里通过。
+- 归属：`core/` 默认归 WP3；`usir-types` 的 `transport.rs`、`signaling.rs` 和 `usir-testkit` 的 `transport/`、`signaling/` 归 WP5，`identity.rs` 和 `identity/` 归 WP4；`core/Cargo.toml`、`core/deny.toml` 共写，各工作包只加自己的依赖和许可证例外，成员、静态检查和编译配置的改动先问 WP3；`usir-ffi/` 和工具链暂归 wp0，第二步完成后移交 WP3（#309 已移交）。C2 不冻结，改动由定义方合并，条件是全部使用方的测试在同一个 PR 里通过。
 - 规则由 CI 把关：只有 `usir-matrix` 依赖 matrix-sdk、ruma 和 vodozemac；各模块之间只经 `usir-types`；只有一份 `libsqlite3-sys`；不依赖 ring、native-tls 和 openssl crate；模块取时间和睡眠一律经 `Clock`，测试用 `ManualClock`。
 - 连开发服务器的测试：`tools/dev/env.sh up`，然后在 `core/` 里 `cargo test --workspace --features usir-matrix/devserver --test devserver`。一律用 `usir_testkit::devlogin::DevServer::login()` 新建的随机账号，因为开发环境的数据会留存。`DevServer::get_json` 可以直接读客户端 API，用来检查服务器上存的是什么。第二台服务器用 `DevServer::new("http://127.0.0.1:8009")`，联邦的测试由 WP3 加。
 - 最小封装做了：令牌登录（带同一个登录结果里的 `device_id`，见 C3 的 `LoginResult`；`FakeMatrix` 和登录检查一样只认签发时的设备，开发登录不限设备，测试也照样带上）和恢复会话，一次一个同步、每个订阅者都收到同样的条目；加密的房间（默认加密）、邀请、加入、离开、状态事件、房间消息、房间账号数据；向指定设备发加密的设备间消息，查询设备；交叉签名是单独的一步，账号已有身份时什么也不做。事件内容一律是 JSON，接口上不出现 SDK 的类型。SDK 自己处理的 `m.*` 设备间消息和不加密的设备间消息不交给调用方。不发读回执和输入提示，原因见上面给 WP3 和 WP9 的交接说明。
