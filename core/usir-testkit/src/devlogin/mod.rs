@@ -18,11 +18,14 @@
 //!
 //! [`DevServer::get_json`] reads the client API directly, for checks of what
 //! the server stores, for example that a message is only ciphertext.
+//! [`DevClock`] is the real clock for clients under test against the
+//! server, which stamps their events with its own real time.
 
 use std::time::Duration;
 
+use async_trait::async_trait;
 use serde_json::{Value, json};
-use usir_types::{DeviceId, ErrorKind, Result, UserId, UsirError};
+use usir_types::{Clock, DeviceId, ErrorKind, Result, Timestamp, UserId, UsirError};
 
 /// The client API of the local development server.
 pub const DEFAULT_HOMESERVER: &str = "http://127.0.0.1:8008";
@@ -161,6 +164,31 @@ impl DevServer {
 )]
 async fn pause(delay: Duration) {
     tokio::time::sleep(delay).await;
+}
+
+/// The real clock, for clients tested against a development server. The
+/// server stamps events with its real time, so a client that compares its
+/// own times with those of events (history invites, for one) needs the
+/// real time too. Tests of modules use the `ManualClock`.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct DevClock;
+
+#[async_trait]
+impl Clock for DevClock {
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "clients tested against a real server compare their times with the server's"
+    )]
+    fn now(&self) -> Timestamp {
+        let since_epoch = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default();
+        Timestamp::from_millis(i64::try_from(since_epoch.as_millis()).unwrap_or(i64::MAX))
+    }
+
+    async fn sleep(&self, duration: Duration) {
+        pause(duration).await;
+    }
 }
 
 fn parse_login(json: &Value) -> Result<DevLogin> {

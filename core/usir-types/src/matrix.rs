@@ -29,8 +29,7 @@
 //!
 //! Still to add by WP3:
 //! - media: reserved upload addresses, streaming upload and download;
-//! - push registration and push rules; fetching one event by its ID;
-//! - inviting without handing over the keys of earlier messages;
+//! - push registration and push rules;
 //! - transaction IDs for sending exactly once, logout;
 //! - the display name and avatar of the account, which the server also
 //!   writes into the member event of every room.
@@ -43,7 +42,7 @@ use futures::stream::BoxStream;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::{DeviceId, EventId, MasterKey, Result, RoomId, Timestamp, UserId};
+use crate::{DeviceId, EventId, MasterKey, Result, RoomId, Timestamp, UserId, UsirError};
 
 /// Error codes of [`MatrixGateway`], returned by the real client and the
 /// fake alike. Client codes, never sent by a server.
@@ -62,8 +61,18 @@ pub mod codes {
     /// `M_FORBIDDEN` for a ban.
     pub const RESTRICTED_JOIN_DENIED: &str = "USIR_MATRIX_RESTRICTED_JOIN_DENIED";
 
+    /// This device knows the Megolm session of an event only from a later
+    /// message index than the event's, so it cannot export the session at
+    /// that event ([`crate::CryptoGateway::export_room_keys`]).
+    pub const ROOM_KEY_INDEX_UNAVAILABLE: &str = "USIR_MATRIX_ROOM_KEY_INDEX_UNAVAILABLE";
+
     /// Every code of this module.
-    pub const ALL: &[&str] = &[KEY_RULE_MISSING, PEER_KEY_CHANGED, RESTRICTED_JOIN_DENIED];
+    pub const ALL: &[&str] = &[
+        KEY_RULE_MISSING,
+        PEER_KEY_CHANGED,
+        RESTRICTED_JOIN_DENIED,
+        ROOM_KEY_INDEX_UNAVAILABLE,
+    ];
 }
 
 /// Who gets the room keys of one encrypted room.
@@ -395,6 +404,13 @@ pub struct ToDeviceReport {
 /// No request is retried inside: a failure comes back at once, with
 /// `retry_after_ms` when the server asked to wait (`M_LIMIT_EXCEEDED`), and
 /// the caller decides when to try again. Errors keep the server's code.
+///
+/// Methods added after the first ones have a default that fails with
+/// `Unsupported` ([`crate::error::codes::UNSUPPORTED`]), so the test
+/// doubles of other work packages keep compiling as the interface grows; a
+/// double that passes calls on to a real one delegates the new methods it
+/// needs. The real client and `FakeMatrixClient` implement every method,
+/// which the conformance suite checks.
 #[async_trait]
 pub trait MatrixGateway: Send + Sync {
     /// Logs in with a login token (`m.login.token`) and the device ID of
@@ -423,8 +439,42 @@ pub trait MatrixGateway: Send + Sync {
     /// Creates a room with this account as its creator.
     async fn create_room(&self, request: CreateRoom) -> Result<RoomId>;
 
-    /// Invites `user` to `room`.
+    /// Invites `user` to `room`, without handing over the keys of earlier
+    /// messages. This device's next message in the room starts a new
+    /// Megolm session (matrix-sdk reloads the member list and starts one as
+    /// a precaution); the same after joining.
     async fn invite(&self, room: &RoomId, user: &UserId) -> Result<()>;
+
+    /// Invites `user` to `room` and first hands over to the user's
+    /// cross-signed devices the room keys of earlier messages (a key
+    /// bundle, MSC4268): the Megolm sessions that this device has seen used
+    /// in a message sent at or after `since`, for example the room's
+    /// retention period back from now, so the bundle stays small in an old
+    /// room. A device has seen a session used in the messages it got in a
+    /// sync or from [`Self::event`] and in the messages it sent itself; a
+    /// session it took from a key bundle when it joined counts as used
+    /// then. Sessions it has from elsewhere, such as a key backup, stay out
+    /// until it sees them used. A session runs for up to a week or 100
+    /// messages, so some older messages of a session that is handed over
+    /// can be read as well. As after [`Self::invite`], this device's next
+    /// message starts a new session.
+    ///
+    /// Only in a room whose key rule is [`KeyRule::Community`], and never
+    /// to a creator of the room: fails with [`codes::KEY_RULE_MISSING`]
+    /// without a rule and with `InvalidInput` in a direct chat or for a
+    /// creator.
+    ///
+    /// Hands over nothing, and still invites, while the room's history
+    /// visibility is `joined` or `invited` or before this account has set
+    /// up cross-signing. When storing the keys on the server fails, for
+    /// example with `M_TOO_LARGE` because the account's file quota is used
+    /// up, the error keeps the server's code and no invite goes out. The
+    /// invitee's device takes the keys when it joins after a sync showed
+    /// the invite, or within a day of joining when they arrive later.
+    async fn invite_with_history(&self, room: &RoomId, user: &UserId, since: Timestamp) -> Result<()> {
+        let _ = (room, user, since);
+        Err(UsirError::unsupported("invite_with_history"))
+    }
 
     /// Joins `room`, which the account was invited to.
     async fn join(&self, room: &RoomId) -> Result<()>;
@@ -461,6 +511,20 @@ pub trait MatrixGateway: Send + Sync {
     /// The content of a state event as of the last sync; `None` if there is
     /// none.
     async fn state(&self, room: &RoomId, event_type: &str, state_key: &str) -> Result<Option<Value>>;
+
+    /// One event of `room`, asked of the server and decrypted on this
+    /// device if it can: [`EventEncryption::UnableToDecrypt`] when it has no
+    /// key for it. The server shows an event as the room's history
+    /// visibility allows: with `shared` (the default) every event to the
+    /// current members, with `joined` only those since the account joined.
+    /// Fails with `NotFound` (`M_NOT_FOUND`) when the server does not show
+    /// the event to this account, also when the account is not in the room.
+    /// Events of third accounts in a direct chat are `NotFound` as well, as
+    /// in a sync.
+    async fn event(&self, room: &RoomId, event: &EventId) -> Result<RoomEvent> {
+        let _ = (room, event);
+        Err(UsirError::unsupported("event"))
+    }
 
     /// Every current state event of `room`, asked of the server: one
     /// request, so a view that needs all of a community's state reads it at
