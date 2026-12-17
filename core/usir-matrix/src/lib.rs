@@ -28,7 +28,20 @@
 //! - encrypted to-device messages to chosen devices, the devices of an
 //!   account;
 //! - cross-signing as a separate step that never resets an existing
-//!   identity, and the cross-signing state of this and other accounts.
+//!   identity, and the cross-signing state of this and other accounts;
+//! - secret storage and recovery (`m.secret_storage`): setting it up with a
+//!   passphrase or recovery key, restoring the cross-signing keys and the
+//!   backup key on a new device, changing the secret, a new key backup
+//!   version, and the app's own secrets such as the record key of C7.
+//!
+//! Secret storage is read and written in its account data directly, with
+//! the SDK's cryptography, rather than through the SDK's `SecretStore`
+//! (`src/recovery.rs` gives the reasons): every key description is checked
+//! for parameters that keep the key derivation short before anything is
+//! derived from a secret, and keys are restored only when they are the
+//! account's current ones on the server. The SDK derives a passphrase key
+//! in 2 seconds in a debug build, so `core/Cargo.toml` builds the hash
+//! crates optimized also there.
 //!
 //! No request is retried inside the SDK (`RequestConfig::disable_retry`):
 //! its own retries wait up to 15 minutes on the real clock, while the
@@ -71,6 +84,7 @@ mod convert;
 mod error;
 mod history;
 mod key_rules;
+mod recovery;
 pub mod selfcheck;
 mod stores;
 
