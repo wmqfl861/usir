@@ -2,9 +2,10 @@
 """What the reference implementation answers where the test vectors cannot say.
 
 Every published case has a single fault, so the vectors do not show which fault is
-reported first. The reference answers in the order of the core library's parser:
-syntax first, then the order in the text. The review thread's differential tests
-compare the two on inputs with several faults.
+reported first. The reference answers like the core library's parser: syntax faults
+and the 129th level of nesting where they occur in the text, before the faults after
+them, the others in the order of the text. WP4's differential tests compare the two
+on inputs with several faults.
 """
 
 import pytest
@@ -39,6 +40,11 @@ def _arrays(levels: int) -> str:
         (_arrays(100_000), "invalid_json"),
         ('{"a":1.5,"b":' + _arrays(128) + "}", "invalid_json"),
         ('{"a":1.5,"b":' + _arrays(127) + "}", "float_not_allowed"),
+        # The 129th level is reported where it opens, before the faults after it.
+        ("[" * 129 + "]" * 128 + ",NaN]", "invalid_json"),
+        ('{"a":1,"b":' + _arrays(128) + ',"a":2}', "invalid_json"),
+        ('{"a":1,"b":' + _arrays(127) + ',"a":2}', "duplicate_key"),
+        ("[NaN," + _arrays(129) + "]", "float_not_allowed"),
     ],
 )
 def test_the_first_fault_in_the_order_of_the_core_parser(text: str, reason: str) -> None:
