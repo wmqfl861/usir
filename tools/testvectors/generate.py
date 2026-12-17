@@ -12,7 +12,8 @@ value as a breaking change of the format.
 Work packages that define more formats add their files from their own package
 next to this file, tools/testvectors/<wpN>/ (OWNERS.yaml gives it to them): its
 generators.py has a GENERATORS mapping like the one below, and this script
-picks it up. Their independent checks are tools/tests/test_testvectors_<wpN>.py.
+picks it up. It may import helpers such as vector_file from this module. Their
+independent checks are tools/tests/test_testvectors_<wpN>.py.
 """
 
 from __future__ import annotations
@@ -439,6 +440,7 @@ def errors_callback() -> dict[str, Any]:
     )
 
 
+# The first batch; all_generators() adds the files of the work packages.
 GENERATORS: dict[str, Callable[[], dict[str, Any]]] = {
     "account-id/regular.json": account_id_regular,
     "account-id/key.json": account_id_key,
@@ -461,10 +463,19 @@ def work_package_generators(base: pathlib.Path) -> dict[str, Callable[[], dict[s
     return found
 
 
-for _rel, _make in work_package_generators(pathlib.Path(__file__).resolve().parent).items():
-    if _rel in GENERATORS:
-        raise ValueError(f"{_rel} is generated twice")
-    GENERATORS[_rel] = _make
+def all_generators() -> dict[str, Callable[[], dict[str, Any]]]:
+    """The first batch and the files of every work package.
+
+    Collected when called, not on import: a generators.py that imports helpers
+    from this module would otherwise run into a circular import when this file
+    runs as a script.
+    """
+    found = dict(GENERATORS)
+    for rel, make in work_package_generators(pathlib.Path(__file__).resolve().parent).items():
+        if rel in found:
+            raise ValueError(f"{rel} is generated twice")
+        found[rel] = make
+    return found
 
 
 def render(data: dict[str, Any]) -> str:
@@ -477,9 +488,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", type=pathlib.Path, default=OUT, help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     failed = False
-    for rel, generate in GENERATORS.items():
+    generators = all_generators()
+    for rel, make in generators.items():
         path = args.out / rel
-        text = render(generate())
+        text = render(make())
         current = path.read_text(encoding="utf-8") if path.exists() else ""
         if args.check:
             if current != text:
@@ -493,7 +505,7 @@ def main(argv: list[str] | None = None) -> int:
             path.write_text(text, encoding="utf-8")
             print(f"wrote {path.relative_to(ROOT) if path.is_relative_to(ROOT) else path}")
     if args.check and not failed:
-        print(f"test vectors are up to date ({len(GENERATORS)} files)")
+        print(f"test vectors are up to date ({len(generators)} files)")
     return 1 if failed else 0
 
 
