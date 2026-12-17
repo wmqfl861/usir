@@ -125,6 +125,18 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 debug = false
 
+# Secret storage derives its key with 500000 rounds of PBKDF2-HMAC-SHA-512
+# (usir-matrix/src/recovery.rs): 8 s unoptimized, 2 s with these three (the
+# generic parts are built with matrix-sdk-crypto, which stays unoptimized).
+[profile.dev.package.sha2]
+opt-level = 3
+
+[profile.dev.package.hmac]
+opt-level = 3
+
+[profile.dev.package.pbkdf2]
+opt-level = 3
+
 [profile.release]
 lto = "thin"
 codegen-units = 4
