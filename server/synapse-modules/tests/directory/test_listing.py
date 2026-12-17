@@ -103,10 +103,28 @@ def test_a_space_without_a_name_is_served_with_an_empty_one() -> None:
     assert card is not None and card["name"] == ""
 
 
-def test_category_is_passed_on_for_the_directory_to_check() -> None:
-    s = listed_state(listing={**listing(True), "category": "Not A Key"})
+def test_a_category_key_is_passed_on_for_the_directory_to_check() -> None:
+    """Whether the key is one of its categories is for the directory to say."""
+    key = "not_one_of_the_directory_s"
+    s = listed_state(listing={**listing(True), "category": key})
     card = build_card(SERVER, space_id(1), s, member_count=1)
-    assert card is not None and card["category"] == "Not A Key"
+    assert card is not None and card["category"] == key
+
+
+@pytest.mark.parametrize(
+    "category",
+    ["Not A Key", "Games", "1games", "_games", "games-night", "games\n", "桌游", "a" * 33],
+)
+def test_a_category_that_is_not_a_key_is_not_listed(category: str) -> None:
+    """org.usir.community.listing allows only the directory's key format (#187)."""
+    s = listed_state(listing={**listing(True), "category": category})
+    assert not is_listed(s)
+    assert build_card(SERVER, space_id(1), s, member_count=1) is None
+
+
+def test_the_longest_category_key_is_listed() -> None:
+    s = listed_state(listing={**listing(True), "category": "a" * 32})
+    assert is_listed(s)
 
 
 @pytest.mark.parametrize(

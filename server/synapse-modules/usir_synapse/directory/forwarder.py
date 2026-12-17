@@ -31,6 +31,7 @@ from usir_synapse.common.ratelimit import AddressRateLimiter, Limit, RateLimited
 from usir_synapse.common.router import Call
 from usir_synapse.common.tasks import Tasks
 from usir_synapse.directory.client import Answer, DirectoryClient, DirectoryUnavailable
+from usir_synapse.directory.listing import CATEGORY_KEY_RE
 
 logger = logging.getLogger(__name__)
 
@@ -48,7 +49,6 @@ MAX_TAG = 32
 MAX_LANG = 35
 MAX_CURSOR = 512
 MAX_CATEGORY_NAME = 64
-_CATEGORY_RE = re.compile(r"[a-z][a-z0-9_]{0,31}")
 _LANG_RE = re.compile(r"[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*")
 
 
@@ -81,7 +81,7 @@ def parse_query(body: dict[str, Any]) -> dict[str, str]:
             query[name] = value
     if len(query.get("q", "")) > MAX_Q:
         raise _invalid("q is longer than 100 characters")
-    if "category" in query and not _CATEGORY_RE.fullmatch(query["category"]):
+    if "category" in query and not CATEGORY_KEY_RE.fullmatch(query["category"]):
         raise _invalid("category is not a category key")
     if len(query.get("tag", "")) > MAX_TAG:
         raise _invalid("tag is longer than 32 characters")
@@ -104,7 +104,7 @@ def _categories_body(body: dict[str, Any]) -> dict[str, Any] | None:
         if not isinstance(entry, dict):
             return None
         key, names = entry.get("key"), entry.get("names")
-        if not isinstance(key, str) or not _CATEGORY_RE.fullmatch(key):
+        if not isinstance(key, str) or not CATEGORY_KEY_RE.fullmatch(key):
             return None
         if not isinstance(names, dict):
             return None
