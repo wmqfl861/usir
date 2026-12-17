@@ -95,9 +95,10 @@ pub mod codes {
     /// no valid declaration binding it (`Conflict`).
     pub const IN_PERSON_MISMATCH: &str = "USIR_SECURITY_IN_PERSON_MISMATCH";
     /// The account has a record key, but this device has not received it
-    /// yet: it comes with the recovery key, the recovery password or the
-    /// identity backup, or from the old device after verification. Wait for
-    /// it; do not fall back (`NotFound`).
+    /// yet and cannot open the secret storage: it comes with the recovery
+    /// key, the recovery password or the identity backup, or from the old
+    /// device after verification. Wait for it; do not fall back
+    /// (`NotFound`).
     pub const RECORD_KEY_PENDING: &str = "USIR_SECURITY_RECORD_KEY_PENDING";
     /// The account has no record key at all: none was set up
     /// ([`IdentityProvider::set_up_record_key`]) (`NotFound`).
@@ -582,17 +583,21 @@ pub enum RecordOutcome {
 pub enum Unsealed {
     /// The record.
     Record(Value),
-    /// Not a record this device can read: changed, moved to another room or
-    /// account, sealed for another purpose, or not a sealed record at all.
-    /// Treat it like no record; it may be rewritten.
+    /// Not a record anyone can read: changed, moved to another room or
+    /// account, sealed for another purpose, sealed with an earlier record
+    /// key of the account (this device used the one in the account's
+    /// current secret storage), or not a sealed record at all. Treat it like
+    /// no record; it may be rewritten.
     Unreadable,
     /// A format or version this app does not know: written by a newer app
     /// on another device of the account. Treat it like no record, but never
     /// rewrite it.
     NewerFormat,
-    /// Sealed with another record key than this device's, for example
-    /// before or after a rotation of the record key. Treat it like no
-    /// record, but never rewrite it with this device's key.
+    /// Sealed with another record key than the one this device kept, while
+    /// it cannot open the account's current secret storage: its key may be
+    /// out of date, for example after a rotation or a reset of secret
+    /// storage on another device. Treat it like no record, but never
+    /// rewrite it with this device's key.
     OtherRecordKey,
 }
 
@@ -814,23 +819,25 @@ pub trait IdentityProvider: Send + Sync {
     /// chain end is longer than [`MAX_ROTATIONS`].
     async fn remember_peer_record(&self, user: &UserId, record: &RecordedIdentity) -> Result<RecordOutcome>;
 
-    /// Creates the record key in the account's secret storage when it has
-    /// none. Only here: call it where secret storage is set up (the key
-    /// backup after registration, or a reset of secret storage); nothing
-    /// else creates a record key, so that two devices never make two. Does
-    /// nothing when the account has one already, also when this device has
-    /// not received it yet.
+    /// Writes the record key into the account's secret storage when it has
+    /// none: the one this device kept, else a new one. Only here: call it
+    /// where secret storage is set up (the key backup after registration,
+    /// or a reset of secret storage); nothing else creates a record key, so
+    /// that two devices never make two. Does nothing when the account has
+    /// one already, also when this device has not received it yet. A new
+    /// key is sent to the account's other cross-signed devices.
     async fn set_up_record_key(&self) -> Result<()>;
 
     /// Seals `record` in the `usir-sealed-v1` format (`sealed-record.md`) for
     /// the account data of `room`, with the purpose `ctx` (for example
     /// `usir:dm-peer:v1`). The result is the content to store.
     ///
-    /// `record` must be a JSON object whose `room_id` is `room`, within the
-    /// limits of canonical JSON, else `InvalidInput`. Fails with `NotFound`:
-    /// [`codes::RECORD_KEY_PENDING`] while this device has not received the
-    /// account's record key, [`codes::NO_RECORD_KEY`] when the account has
-    /// none.
+    /// Uses the record key in the account's current secret storage when
+    /// this device can open it, else the one it kept. `record` must be a
+    /// JSON object whose `room_id` is `room`, within the limits of canonical
+    /// JSON, else `InvalidInput`. Fails with `NotFound`:
+    /// [`codes::RECORD_KEY_PENDING`] while this device has neither,
+    /// [`codes::NO_RECORD_KEY`] when the account has none.
     async fn seal(&self, ctx: &str, room: &RoomId, record: &Value) -> Result<Value>;
 
     /// Opens what [`seal`](IdentityProvider::seal) made. Anything that is

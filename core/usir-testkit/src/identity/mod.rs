@@ -46,8 +46,8 @@
 //!
 //! Besides the interface, the fakes have controls only tests use: a device
 //! rotates its key ([`FakeIdentity::rotate_key`]), devices change
-//! ([`FakeIdentity::devices_changed`]), this device has not received the
-//! record key yet ([`FakeIdentity::set_record_key_available`]); and what a
+//! ([`FakeIdentity::devices_changed`]), this device cannot open the
+//! account's secret storage ([`FakeIdentity::set_record_key_available`]); and what a
 //! dishonest or unreachable server could do: replace, remove or show again a
 //! declaration ([`FakeIdentityNetwork::set_declaration`]), not keep one that
 //! was written ([`FakeIdentityNetwork::keep_declarations`]), not answer
@@ -194,7 +194,8 @@ impl FakeIdentityNetwork {
         }
     }
 
-    /// Replaces the record key in the secret storage of `user`, so that the
+    /// Replaces the record key in the secret storage of `user`, as a
+    /// rotation or a reset of secret storage on another device does: the
     /// records sealed before are sealed with another key.
     pub fn reset_record_key(&self, user: &UserId, rng: &dyn Rng) {
         let mut key = [0u8; KEY_BYTES];
@@ -234,11 +235,14 @@ impl FakeIdentityNetwork {
         self.lock().record_keys.get(user).copied()
     }
 
-    fn create_record_key(&self, user: &UserId, rng: &dyn Rng) {
+    /// Writes `kept`, else a new key, when the account has none.
+    fn create_record_key(&self, user: &UserId, kept: Option<[u8; KEY_BYTES]>, rng: &dyn Rng) {
         self.lock().record_keys.entry(user.clone()).or_insert_with(|| {
-            let mut key = [0u8; KEY_BYTES];
-            rng.fill_bytes(&mut key);
-            key
+            kept.unwrap_or_else(|| {
+                let mut key = [0u8; KEY_BYTES];
+                rng.fill_bytes(&mut key);
+                key
+            })
         });
     }
 }
@@ -262,7 +266,10 @@ struct Device {
     /// The master key of every account the user verified in person, while
     /// the account uses it.
     in_person: HashMap<UserId, MasterKey>,
+    /// Whether this device can open the account's current secret storage.
     record_key_available: bool,
+    /// The record key this device kept, from the last time it could.
+    kept_record_key: Option<[u8; KEY_BYTES]>,
     subscribers: Subscribers<IdentityEvent>,
 }
 
@@ -662,6 +669,7 @@ impl FakeIdentity {
                 last_checks: HashMap::new(),
                 in_person: HashMap::new(),
                 record_key_available: true,
+                kept_record_key: None,
                 subscribers: Subscribers::new(),
             }),
         }
@@ -736,9 +744,12 @@ impl FakeIdentity {
         self.lock().subscribers.send(&event);
     }
 
-    /// Whether this device has received the account's record key; it has by
-    /// default, as after a recovery. Without it, sealing and unsealing fail
-    /// with [`codes::RECORD_KEY_PENDING`] while the account has one.
+    /// Whether this device can open the account's current secret storage,
+    /// and so has its record key; it can by default, as after a recovery.
+    /// Without it, a device that kept no record key fails to seal and
+    /// unseal with [`codes::RECORD_KEY_PENDING`] while the account has one;
+    /// one that kept a record key uses it, and reads a record of another
+    /// key as [`Unsealed::OtherRecordKey`].
     pub fn set_record_key_available(&self, available: bool) {
         self.lock().record_key_available = available;
     }
@@ -749,23 +760,31 @@ impl FakeIdentity {
         self.lock().roots.get(root).map(|memory| memory.chain.end())
     }
 
-    fn record_key(&self) -> Result<(UserId, [u8; KEY_BYTES])> {
+    /// The record key to use (`sealed-record.md`): the one in the account's
+    /// secret storage when this device can open it, which it then keeps
+    /// (`true`); else the one it kept, which may be out of date (`false`).
+    fn record_key(&self) -> Result<(UserId, [u8; KEY_BYTES], bool)> {
         let user = self.session_user()?;
-        let key = self.network.record_key(&user).ok_or_else(|| {
+        let current = self.network.record_key(&user).ok_or_else(|| {
             UsirError::new(
                 ErrorKind::NotFound,
                 codes::NO_RECORD_KEY,
                 "the account has no record key",
             )
         })?;
-        if !self.lock().record_key_available {
-            return Err(UsirError::new(
+        let mut device = self.lock();
+        if device.record_key_available {
+            device.kept_record_key = Some(current);
+            return Ok((user, current, true));
+        }
+        let kept = device.kept_record_key.ok_or_else(|| {
+            UsirError::new(
                 ErrorKind::NotFound,
                 codes::RECORD_KEY_PENDING,
                 "this device has not received the record key yet",
-            ));
-        }
-        Ok((user, key))
+            )
+        })?;
+        Ok((user, kept, false))
     }
 
     /// Fetches what a check of `user` needs.
@@ -1248,7 +1267,8 @@ impl IdentityProvider for FakeIdentity {
 
     async fn set_up_record_key(&self) -> Result<()> {
         let user = self.session_user()?;
-        self.network.create_record_key(&user, self.rng.as_ref());
+        let kept = self.lock().kept_record_key;
+        self.network.create_record_key(&user, kept, self.rng.as_ref());
         Ok(())
     }
 
@@ -1260,7 +1280,7 @@ impl IdentityProvider for FakeIdentity {
                 "a record is an object with the room's room_id, in canonical JSON",
             ));
         }
-        let (user, key) = self.record_key()?;
+        let (user, key, _) = self.record_key()?;
         let mut nonce = [0u8; NONCE_BYTES];
         self.rng.fill_bytes(&mut nonce);
         let payload = serde_json::to_vec(&json!({
@@ -1280,8 +1300,13 @@ impl IdentityProvider for FakeIdentity {
     }
 
     async fn unseal(&self, ctx: &str, room: &RoomId, sealed: &Value) -> Result<Unsealed> {
-        let (user, key) = self.record_key()?;
-        Ok(open(&key, &user, ctx, room, sealed))
+        let (user, key, current) = self.record_key()?;
+        Ok(match open(&key, &user, ctx, room, sealed) {
+            // Step 5 with the key of the current secret storage: a record of
+            // another key is one nobody can read.
+            Unsealed::OtherRecordKey if current => Unsealed::Unreadable,
+            unsealed => unsealed,
+        })
     }
 
     fn subscribe(&self) -> BoxStream<'static, IdentityEvent> {

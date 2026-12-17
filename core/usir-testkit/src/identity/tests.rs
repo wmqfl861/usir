@@ -1759,28 +1759,45 @@ fn sealed_records_open_only_for_the_same_account_room_purpose_and_key() {
                 Unsealed::NewerFormat
             );
         }
-        // Another record key, of another account or from before the
-        // account's was replaced: never rewritten with this one.
+        // Another account's record, moved here: with the key of the current
+        // secret storage nobody can read it, so it may be rewritten.
         assert_eq!(
             bob.identity.unseal(CTX, &room, &sealed).await.unwrap(),
-            Unsealed::OtherRecordKey
-        );
-        // The key ID is looked at before the nonce.
-        let mut bad_nonce = sealed.clone();
-        bad_nonce["nonce"] = json!(b64url(&[0; 23]));
-        assert_eq!(
-            bob.identity.unseal(CTX, &room, &bad_nonce).await.unwrap(),
-            Unsealed::OtherRecordKey
-        );
-        assert_eq!(
-            alice.identity.unseal(CTX, &room, &bad_nonce).await.unwrap(),
             Unsealed::Unreadable
         );
+
+        // The account's record key replaced on another device. A phone that
+        // cannot open the new secret storage still uses the key it kept, and
+        // never rewrites a record of the new key with it; the key ID is
+        // looked at before the nonce.
         setup.network.reset_record_key(&alice.user_id(), &SeededRng::new(153));
-        assert_eq!(
-            alice.identity.unseal(CTX, &room, &sealed).await.unwrap(),
-            Unsealed::OtherRecordKey
-        );
+        second.set_record_key_available(false);
+        let resealed = alice.identity.seal(CTX, &room, &record).await.unwrap();
+        assert_ne!(resealed["kid"], sealed["kid"]);
+        let mut bad_nonce = resealed.clone();
+        bad_nonce["nonce"] = json!(b64url(&[0; 23]));
+        for sealed in [&resealed, &bad_nonce] {
+            assert_eq!(
+                second.unseal(CTX, &room, sealed).await.unwrap(),
+                Unsealed::OtherRecordKey
+            );
+        }
+        assert_eq!(second.unseal(CTX, &room, &sealed).await.unwrap(), opened);
+        let stale = second.seal(CTX, &room, &record).await.unwrap();
+        assert_eq!(stale["kid"], sealed["kid"]);
+        // With the key of the current secret storage, the records of the
+        // earlier key are left over: nobody can read them any more, and they
+        // may be rewritten.
+        for sealed in [&sealed, &stale, &bad_nonce] {
+            assert_eq!(
+                alice.identity.unseal(CTX, &room, sealed).await.unwrap(),
+                Unsealed::Unreadable
+            );
+        }
+        // Once the phone can open the secret storage again, it moves on.
+        second.set_record_key_available(true);
+        assert_eq!(second.unseal(CTX, &room, &resealed).await.unwrap(), opened);
+        assert_eq!(second.unseal(CTX, &room, &stale).await.unwrap(), Unsealed::Unreadable);
 
         for bad in [
             json!({ "v": 1 }),
@@ -1793,15 +1810,17 @@ fn sealed_records_open_only_for_the_same_account_room_purpose_and_key() {
             assert_eq!(error.kind, ErrorKind::InvalidInput, "{bad}");
         }
 
-        // This phone has not received the record key yet.
-        alice.identity.set_record_key_available(false);
+        // A new phone that has not received the record key and cannot open
+        // the secret storage yet: it waits.
+        let third = setup.server.logged_in_client(&regular("alice")).await;
+        let third = setup.provider(&third, 155);
+        third.set_record_key_available(false);
         for error in [
-            alice.identity.seal(CTX, &room, &record).await.unwrap_err(),
-            alice.identity.unseal(CTX, &room, &sealed).await.unwrap_err(),
+            third.seal(CTX, &room, &record).await.unwrap_err(),
+            third.unseal(CTX, &room, &sealed).await.unwrap_err(),
         ] {
             assert_eq!(code(error), (ErrorKind::NotFound, codes::RECORD_KEY_PENDING.into()));
         }
-        alice.identity.set_record_key_available(true);
 
         let logged_out = setup.phone(154);
         for error in [
