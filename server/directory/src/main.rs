@@ -24,7 +24,7 @@ use usir_directory::config::Config;
 use usir_directory::discovery::{Discovery, HttpsWellKnown};
 use usir_directory::fetch::ListingFetcher;
 use usir_directory::net::{HickoryDns, HttpFetcher};
-use usir_directory::reports::{Inbox, ReportFetcher};
+use usir_directory::reports::{self, Inbox, ReportFetcher};
 use usir_directory::store::Store;
 use usir_directory::worker::Worker;
 
@@ -148,7 +148,13 @@ async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
 
     let (stop, stopped) = watch::channel(false);
     let background = tokio::spawn(worker.clone().run(stopped.clone()));
-    let pickups = tokio::spawn(inbox.clone().run(stopped));
+    let pickups = tokio::spawn(inbox.clone().run(stopped.clone()));
+    let purge = tokio::spawn(reports::purge_resolved(
+        store.clone(),
+        Arc::clone(&clock),
+        config.reports.resolved_keep_days,
+        stopped,
+    ));
 
     let state = AppState::new(&config, store, worker, inbox, clock);
     let app = api::router(state).into_make_service_with_connect_info::<SocketAddr>();
@@ -161,6 +167,7 @@ async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     let _ = stop.send(true);
     let _ = background.await;
     let _ = pickups.await;
+    let _ = purge.await;
     tracing::info!("directory stopped");
     Ok(())
 }

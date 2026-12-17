@@ -29,7 +29,11 @@ info:
     governance backend, authenticated with a short-lived assertion signed by the
     official server. The backend calls it from the browser, so /admin/v1 answers CORS
     requests from the backend origins in the directory's configuration only, with the
-    Authorization header and without cookies. The implementation is server/directory/.
+    Authorization header and without cookies. Its pages of listings and reports hold
+    50 items, and the directory records every change made through it with the
+    session_id of the assertion, what was done and to what, never the note. Request
+    bodies are at most 16 KiB on /v1 and 1 MiB on /admin/v1 (413). The implementation
+    is server/directory/.
 servers:
   - url: https://directory.usir.example
 paths:
@@ -76,6 +80,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/SearchResult'}
         '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
+        '413': {$ref: 'common.yaml#/components/responses/TooLarge'}
         '429': {$ref: 'common.yaml#/components/responses/TooManyRequests'}
   /v1/submit:
     post:
@@ -116,6 +121,7 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Rejected'}
+        '413': {$ref: 'common.yaml#/components/responses/TooLarge'}
         '429':
           description: >
             M_LIMIT_EXCEEDED with retry_after_ms and Retry-After: too many requests from
@@ -168,6 +174,7 @@ paths:
             application/json:
               schema: {$ref: 'common.yaml#/components/schemas/Ok'}
         '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
+        '413': {$ref: 'common.yaml#/components/responses/TooLarge'}
         '429': {$ref: 'common.yaml#/components/responses/TooManyRequests'}
   /admin/v1/session:
     get:
@@ -202,6 +209,7 @@ paths:
         - $ref: 'common.yaml#/components/parameters/Cursor'
       responses:
         '200': {$ref: '#/components/responses/ListingPage'}
+        '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
       x-usir-errors: [USIR_DIRECTORY_ASSERTION_INVALID]
   /admin/v1/listings/{server_name}/{space_id}:
@@ -212,7 +220,11 @@ paths:
         listed false removes the community from the index and refuses its submissions
         until it is restored. listed true restores a removed community (it is pulled
         again) or approves one held for review; the approval covers exactly the current
-        content, and a later change is reviewed again.
+        content, and a later change is reviewed again. listed true on a community in
+        another status changes only the note. A note replaces the previous one, which
+        stays when the request has none; status_ts changes only with the status. A
+        community the directory has no entry for, or a malformed server name or space ID,
+        is 404 USIR_DIRECTORY_NOT_LISTED.
       security: [{directoryAssertion: []}]
       parameters:
         - {name: server_name, in: path, required: true, schema: {$ref: 'common.yaml#/components/schemas/ServerName'}}
@@ -234,8 +246,10 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/ListingEntry'}
+        '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
         '404': {$ref: 'common.yaml#/components/responses/NotFound'}
+        '413': {$ref: 'common.yaml#/components/responses/TooLarge'}
       x-usir-errors: [USIR_DIRECTORY_ASSERTION_INVALID, USIR_DIRECTORY_NOT_LISTED]
   /admin/v1/rejected_servers:
     get:
@@ -256,23 +270,32 @@ paths:
         '200': {$ref: '#/components/responses/StringList'}
         '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+        '413': {$ref: 'common.yaml#/components/responses/TooLarge'}
       x-usir-errors: [USIR_DIRECTORY_ASSERTION_INVALID]
   /admin/v1/reports:
     get:
       operationId: adminListReports
       summary: Report queue, newest first
+      description: >
+        A resolved report leaves the queue reports.resolved_keep_days (in the
+        directory's configuration, 90 by default) after it was resolved.
       security: [{directoryAssertion: []}]
       parameters:
         - {name: state, in: query, required: false, schema: {enum: [open, resolved]}}
         - $ref: 'common.yaml#/components/parameters/Cursor'
       responses:
         '200': {$ref: '#/components/responses/ReportPage'}
+        '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
       x-usir-errors: [USIR_DIRECTORY_ASSERTION_INVALID]
   /admin/v1/reports/{id}:
     put:
       operationId: adminResolveReport
-      summary: Mark a report resolved, with a note
+      summary: Resolve or reopen a report, with a note
+      description: >
+        A note replaces the previous one, which stays when the request has none;
+        state_ts changes only with the state. An ID the queue does not have is 404
+        M_NOT_FOUND.
       security: [{directoryAssertion: []}]
       parameters:
         - {name: id, in: path, required: true, schema: {type: string, maxLength: 64}}
@@ -293,8 +316,10 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/DirectoryReport'}
+        '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
         '404': {$ref: 'common.yaml#/components/responses/NotFound'}
+        '413': {$ref: 'common.yaml#/components/responses/TooLarge'}
       x-usir-errors: [USIR_DIRECTORY_ASSERTION_INVALID]
   /admin/v1/review_queue:
     get:
@@ -305,6 +330,7 @@ paths:
         - $ref: 'common.yaml#/components/parameters/Cursor'
       responses:
         '200': {$ref: '#/components/responses/ListingPage'}
+        '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
       x-usir-errors: [USIR_DIRECTORY_ASSERTION_INVALID]
   /admin/v1/keywords:
@@ -330,6 +356,7 @@ paths:
         '200': {$ref: '#/components/responses/StringList'}
         '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+        '413': {$ref: 'common.yaml#/components/responses/TooLarge'}
       x-usir-errors: [USIR_DIRECTORY_ASSERTION_INVALID]
   /admin/v1/categories:
     put:
@@ -350,6 +377,7 @@ paths:
               schema: {$ref: '#/components/schemas/Categories'}
         '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+        '413': {$ref: 'common.yaml#/components/responses/TooLarge'}
       x-usir-errors: [USIR_DIRECTORY_ASSERTION_INVALID]
 components:
   securitySchemes:

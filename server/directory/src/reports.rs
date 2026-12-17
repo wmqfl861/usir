@@ -111,6 +111,55 @@ pub fn new_report_id() -> String {
     format!("dr_{}", URL_SAFE_NO_PAD.encode(bytes))
 }
 
+/// Whether `s` has the shape of [`new_report_id`].
+pub fn is_directory_report_id(s: &str) -> bool {
+    s.strip_prefix("dr_").is_some_and(|rest| {
+        rest.len() == 22
+            && rest
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    })
+}
+
+/// Resolved reports leave the queue `keep_days` after they were resolved.
+pub async fn purge_resolved_once(
+    store: &Store,
+    now_ms: i64,
+    keep_days: i64,
+) -> Result<u64, sqlx::Error> {
+    let before = now_ms.saturating_sub(keep_days.saturating_mul(crate::clock::DAY_MS));
+    let deleted = store.delete_resolved_reports(before).await?;
+    if deleted > 0 {
+        tracing::info!(reports = deleted, "resolved reports left the queue");
+    }
+    Ok(deleted)
+}
+
+/// [`purge_resolved_once`] every hour until shutdown.
+pub async fn purge_resolved(
+    store: Store,
+    clock: Arc<dyn Clock>,
+    keep_days: i64,
+    mut shutdown: watch::Receiver<bool>,
+) {
+    let interval = std::time::Duration::from_millis(PURGE_INTERVAL_MS);
+    loop {
+        if *shutdown.borrow() {
+            return;
+        }
+        if let Err(e) = purge_resolved_once(&store, clock.now_ms(), keep_days).await {
+            tracing::warn!(error = %e, "deleting resolved reports failed");
+        }
+        tokio::select! {
+            _ = tokio::time::sleep(interval) => {}
+            _ = shutdown.changed() => {}
+        }
+    }
+}
+
+/// How often resolved reports are looked for.
+const PURGE_INTERVAL_MS: u64 = 60 * 60 * 1000;
+
 /// An announcement of `POST /v1/reports`, with checked fields.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Announcement {
