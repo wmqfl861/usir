@@ -73,12 +73,14 @@ describe("logging in with a link", () => {
     await asked(server);
     expect(window.location.pathname).toBe("/admin/accounts");
     expect(window.location.hash).toBe("");
-    expect(hashes).toEqual(["", "", ""]);
-    expect(server.calls.map((c) => `${c.method} ${c.url}`)).toEqual([
-      `POST ${SESSION}`,
-      `GET ${SESSION}`,
-      `POST ${ASSERTION}`,
-    ]);
+    await vi.waitFor(() => expect(server.calls).toHaveLength(4));
+    expect(hashes).toEqual(["", "", "", ""]);
+    const calls = server.calls.map((c) => `${c.method} ${c.url}`);
+    expect(calls.slice(0, 2)).toEqual([`POST ${SESSION}`, `GET ${SESSION}`]);
+    // Then, in either order, the directory question and the accounts page's list.
+    expect(calls.slice(2).sort()).toEqual(
+      [`POST ${ASSERTION}`, "GET /_usir/admin/v1/accounts?state=suspended"].sort(),
+    );
     expect(server.calls[0]?.body).toEqual({ v: 1, link_token: "AbC-_9" });
     expect(root.querySelector("h2")?.textContent).toBe("账号");
   });
@@ -162,17 +164,36 @@ describe("signed in", () => {
     pushState.mockRestore();
   });
 
-  it("reads this server's reports on the reports page", async () => {
+  it.each([
+    ["reports", "举报", "/_usir/admin/v1/reports?state=open"],
+    ["accounts", "账号", "/_usir/admin/v1/accounts?state=suspended"],
+    ["communities", "社群", "/_usir/admin/v1/blocked_communities"],
+    ["servers", "屏蔽的服务器", "/_usir/admin/v1/blocked_servers"],
+  ])("reads what the %s page lists", async (path, title, list) => {
     const server = new FakeServer();
     signedIn(server);
-    server.answer("GET", "/_usir/admin/v1/reports?state=open", 200, { v: 1, items: [] });
-    open("/admin/reports", server);
+    server.answer("GET", list, 200, { v: 1, items: [] });
+    open(`/admin/${path}`, server);
 
     await shows("ak 已登录");
-    await vi.waitFor(() =>
-      expect(server.callsTo("GET", "/_usir/admin/v1/reports?state=open")).toHaveLength(1),
-    );
-    expect(root.querySelector("h2")?.textContent).toBe("举报");
+    await vi.waitFor(() => expect(server.callsTo("GET", list)).toHaveLength(1));
+    expect(root.querySelector("h2")?.textContent).toBe(title);
+    expect(root.textContent).not.toContain(TEXT.pending);
+  });
+
+  it("asks for nothing on the files page until the operator names a file or a community", async () => {
+    const server = new FakeServer();
+    signedIn(server);
+    open("/admin/media", server);
+
+    await shows("ak 已登录");
+    await asked(server);
+    expect(root.querySelector("h2")?.textContent).toBe("文件");
+    expect(root.querySelectorAll("main form")).toHaveLength(2);
+    expect(server.calls.map((c) => `${c.method} ${c.url}`)).toEqual([
+      `GET ${SESSION}`,
+      `POST ${ASSERTION}`,
+    ]);
     expect(root.textContent).not.toContain(TEXT.pending);
   });
 

@@ -12,6 +12,7 @@
     "test": "node console.mjs",
     "site": "node site.mjs",
     "directory": "node directory.mjs",
+    "governance": "node governance.mjs",
     "licenses": "node ../../../../web/admin/tools/check-licenses.ts package-lock.json"
   },
   "devDependencies": {
