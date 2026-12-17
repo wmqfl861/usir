@@ -17,12 +17,19 @@
 //! - login with a login token and the device ID of the same login result,
 //!   restoring a saved session, one sync at a time with the items passed to
 //!   every subscriber;
-//! - encrypted rooms (on by default), invites, joining, leaving, state
-//!   events, room messages, room account data;
+//! - encrypted rooms (on by default), invites, joining (also by a public or
+//!   restricted join rule), knocking, leaving, kicks and bans, state events
+//!   and the whole current state of a room, room messages, room account
+//!   data;
 //! - encrypted to-device messages to chosen devices, the devices of an
 //!   account;
 //! - cross-signing as a separate step that never resets an existing
 //!   identity, and the cross-signing state of this and other accounts.
+//!
+//! No request is retried inside the SDK (`RequestConfig::disable_retry`):
+//! its own retries wait up to 15 minutes on the real clock, while the
+//! caller retries with its [`usir_types::Clock`] and can show what is
+//! pending.
 //!
 //! It never sends read receipts or typing notices. Synapse 1.167.0 sends an
 //! extra push with the unread count whenever a receipt changes the number of

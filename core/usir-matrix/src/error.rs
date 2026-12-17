@@ -10,7 +10,13 @@
 
 use matrix_sdk::ruma::api::error::{ErrorBody, ErrorKind as RumaErrorKind, RetryAfter};
 use matrix_sdk::{Error, HttpError};
+use usir_types::matrix::codes as matrix_codes;
 use usir_types::{ErrorKind, UsirError};
+
+/// The start of Synapse's text when a restricted join rule refuses a join
+/// (`synapse/handlers/event_auth.py`, 403 `M_FORBIDDEN`). Only compared,
+/// never passed on.
+const RESTRICTED_JOIN_TEXT: &str = "You do not belong to any of the required rooms";
 
 /// An error from a call into the SDK during `step`.
 pub(crate) fn sdk(step: &str, err: Error) -> UsirError {
@@ -19,6 +25,32 @@ pub(crate) fn sdk(step: &str, err: Error) -> UsirError {
         Error::AuthenticationRequired => UsirError::no_session(),
         other => UsirError::internal(format!("{step}: {other}")),
     }
+}
+
+/// An error of joining a room during `step`: a refusal by a restricted join
+/// rule gets [`matrix_codes::RESTRICTED_JOIN_DENIED`], anything else is
+/// [`sdk`]'s.
+pub(crate) fn join_error(step: &str, err: Error) -> UsirError {
+    if restricted_join_denied(&err) {
+        return UsirError::new(
+            ErrorKind::Forbidden,
+            matrix_codes::RESTRICTED_JOIN_DENIED,
+            format!("{step}: the account is in none of the rooms the join rule names"),
+        );
+    }
+    sdk(step, err)
+}
+
+fn restricted_join_denied(err: &Error) -> bool {
+    let Error::Http(http) = err else {
+        return false;
+    };
+    let Some(api) = http.as_client_api_error() else {
+        return false;
+    };
+    api.status_code.as_u16() == 403
+        && matches!(&api.body, ErrorBody::Standard(body)
+            if body.kind.errcode().as_str() == "M_FORBIDDEN" && body.message.starts_with(RESTRICTED_JOIN_TEXT))
 }
 
 /// An error from a request the SDK sent during `step`.
