@@ -29,7 +29,7 @@ CTX_FIELD = "ctx"
 PUBLIC_KEY_BYTES = 32
 SIGNATURE_BYTES = 64
 
-_B64URL_RE = re.compile(r"^[A-Za-z0-9_-]*$")
+_B64URL_RE = re.compile(r"[A-Za-z0-9_-]*")
 
 
 class SignatureError(ValueError):
@@ -47,7 +47,7 @@ def b64url(data: bytes) -> str:
 
 def b64url_decode(text: str) -> bytes:
     """Strict decoding: no padding, no other alphabet, no non-zero trailing bits."""
-    if not isinstance(text, str) or not _B64URL_RE.match(text) or len(text) % 4 == 1:
+    if not isinstance(text, str) or not _B64URL_RE.fullmatch(text) or len(text) % 4 == 1:
         raise ValueError("invalid base64url")
     data = base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
     if b64url(data) != text:

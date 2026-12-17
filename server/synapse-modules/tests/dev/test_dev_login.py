@@ -127,7 +127,7 @@ def test_parse_request_accepts_empty_and_valid_bodies() -> None:
     )
 
 
-@pytest.mark.parametrize("localpart", ["", "Alice", "a b", "a:b", "x" * 65, 42, ["a"]])
+@pytest.mark.parametrize("localpart", ["", "Alice", "a b", "a:b", "alice\n", "x" * 65, 42, ["a"]])
 def test_parse_request_rejects_bad_localparts(localpart: object) -> None:
     with pytest.raises(errors.SynapseError) as raised:
         parse_request({"localpart": localpart})

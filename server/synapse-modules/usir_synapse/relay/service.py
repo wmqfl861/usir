@@ -53,7 +53,7 @@ KEEP_DAYS = 3
 SWEEP_INTERVAL_MS = 3_600_000
 #: Per account: calls and reconnections fetch credentials, nothing needs more.
 CREDENTIALS_LIMIT = Limit(per_second=1 / 30, burst=20)
-URI_RE = re.compile(r"^turns?:[^\s?#]+(\?transport=(udp|tcp))?$")
+URI_RE = re.compile(r"turns?:[^\s?#]+(\?transport=(udp|tcp))?")
 MAX_URIS = 10
 MIN_SECRET_LENGTH = 16
 _CONFIG_KEYS = frozenset({"turn_shared_secret", "turn_shared_secret_path", "uris"})
@@ -96,7 +96,7 @@ def parse_config(raw: Mapping[str, Any]) -> RelayConfig:
     if (
         not isinstance(uris, list)
         or not 1 <= len(uris) <= MAX_URIS
-        or not all(isinstance(u, str) and len(u) <= 256 and URI_RE.match(u) for u in uris)
+        or not all(isinstance(u, str) and len(u) <= 256 and URI_RE.fullmatch(u) for u in uris)
     ):
         raise ValueError(
             f"relay.uris must be 1 to {MAX_URIS} TURN URIs like"

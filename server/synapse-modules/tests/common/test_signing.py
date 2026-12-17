@@ -75,7 +75,8 @@ def test_known_answers() -> None:
 
 
 @pytest.mark.parametrize(
-    "text", ["AAA=", "AA+A", "A", "AB", "A B", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB"]
+    "text",
+    ["AAA=", "AA+A", "A", "AB", "A B", "AAA\n", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB"],
 )
 def test_b64url_is_strict(text: str) -> None:
     with pytest.raises(ValueError):
