@@ -42,6 +42,12 @@ WHITE_SPACE = frozenset(
     chr(c)
     for c in [*range(0x09, 0x0E), 0x20, 0x85, 0xA0, 0x1680, *range(0x2000, 0x200B), 0x2028, 0x2029, 0x202F, 0x205F, 0x3000]
 )
+# Words are also separated by the zero width space.
+SEPARATORS = WHITE_SPACE | {"\u200b"}
+# Invisible format characters that pasted text may carry; dropped before reading.
+INVISIBLE = frozenset(
+    chr(c) for c in [0xAD, *range(0x200C, 0x2010), *range(0x202A, 0x202F), *range(0x2060, 0x2065), *range(0x2066, 0x206A), 0xFEFF]
+)
 
 _wordlists: dict[str, list[str]] = {}
 
@@ -82,11 +88,12 @@ def mnemonic_text(seed: bytes, language: str) -> str:
 
 
 def _words_of(text: str) -> list[str]:
+    text = "".join(ch for ch in text if ch not in INVISIBLE)
     text = unicodedata.normalize("NFKC", text)
     tokens: list[str] = []
     current = ""
     for ch in text:
-        if ch in WHITE_SPACE:
+        if ch in SEPARATORS:
             if current:
                 tokens.append(current)
             current = ""
@@ -168,24 +175,80 @@ def recovery_passphrase(seed: bytes) -> str:
 
 DECLARATION_CTX = "usir:identity-declaration:v1"
 ROTATION_CTX = "usir:key-rotation:v1"
+PROOF_CTX = "usir:key-rotation-proof:v1"
 LOGIN_CTX = "usir:key-login:v1"
+REAUTH_CTX = "usir:key-reauth:v1"
 MAX_CHAIN = 64
 MAX_TS = 2**53 - 1
+MAX_DEPTH = 128
+DAY_MS = 86_400_000
 
 DECLARATION_FIELDS = frozenset(
     {"v", "ctx", "root_key", "current_key", "chain", "user_id", "cross_signing_master_key", "ts", "sig"}
 )
+DECLARATION_OPTIONAL = frozenset({"ext"})
 ROTATION_FIELDS = frozenset({"v", "ctx", "prev_key", "new_key", "ts", "sig"})
+PROOF_FIELDS = frozenset({"v", "ctx", "server_name", "rotation", "ts", "sig"})
 LOGIN_FIELDS = frozenset({"v", "ctx", "server_name", "challenge", "ts", "sig"})
+REAUTH_FIELDS = frozenset({"v", "ctx", "server_name", "reauth_id", "purpose", "ts", "sig"})
+
+
+class _NotJson:
+    """What parse_text gives for text that does not parse within the limits."""
+
+    def __repr__(self) -> str:
+        return "NOT_JSON"
+
+
+NOT_JSON = _NotJson()
+
+
+def _depth_ok(value: Any, level: int = 1) -> bool:
+    """Objects and arrays nest at most MAX_DEPTH levels, the outermost being level 1."""
+    if isinstance(value, dict):
+        return level <= MAX_DEPTH and all(_depth_ok(item, level + 1) for item in value.values())
+    if isinstance(value, list):
+        return level <= MAX_DEPTH and all(_depth_ok(item, level + 1) for item in value)
+    return True
+
+
+def within_limits(value: Any) -> bool:
+    """Whether canonical JSON can encode value (signing.md): no floats, safe integers,
+    valid Unicode, at most 128 levels of nesting."""
+    try:
+        ref._check(value)
+    except ref.CanonicalJsonError:
+        return False
+    return _depth_ok(value)
+
+
+def parse_text(text: str) -> Any:
+    """JSON text read strictly (signing.md), or NOT_JSON."""
+    try:
+        value = ref.parse_json(text)
+    except (ValueError, RecursionError):
+        # Also Python's limit on the digits of an integer, which is out of range anyway.
+        return NOT_JSON
+    return value if within_limits(value) else NOT_JSON
+
+
+def _newer_version(value: Any) -> bool:
+    return _is_int(value) and value > 1
+
+
+def rotation_day(ts: int) -> int:
+    """The ts of a rotation statement: midnight UTC of the day of ts."""
+    return ts - ts % DAY_MS
 
 
 def rotation_statement(prev_signing_seed: bytes, new_key: bytes, ts: int) -> dict[str, Any]:
+    """ts is written as midnight UTC of its day, as identity.md asks."""
     statement = {
         "v": 1,
         "ctx": ROTATION_CTX,
         "prev_key": ref.b64url(ref.public_key(prev_signing_seed)),
         "new_key": ref.b64url(new_key),
-        "ts": ts,
+        "ts": rotation_day(ts),
     }
     return ref.sign(statement, prev_signing_seed)
 
@@ -258,10 +321,12 @@ def _rotation_shape_ok(obj: Any) -> bool:
 
 def verify_rotation(obj: Any) -> str:
     """"valid" or the reason code why a single rotation statement is rejected."""
-    if not isinstance(obj, dict):
+    if not isinstance(obj, dict) or not within_limits(obj):
         return "malformed"
     if obj.get("ctx") != ROTATION_CTX:
         return "wrong_ctx"
+    if _newer_version(obj.get("v")):
+        return "unsupported_version"
     if not _rotation_shape_ok(obj):
         return "malformed"
     if not _sig_ok(obj["sig"]):
@@ -275,7 +340,9 @@ def verify_rotation(obj: Any) -> str:
 
 def _declaration_shape(obj: dict[str, Any]) -> str | None:
     """None when the shape is right, else the reason code."""
-    if set(obj) != DECLARATION_FIELDS:
+    if not DECLARATION_FIELDS <= set(obj) <= DECLARATION_FIELDS | DECLARATION_OPTIONAL:
+        return "malformed"
+    if "ext" in obj and not isinstance(obj["ext"], dict):
         return "malformed"
     if not (_is_int(obj["v"]) and obj["v"] == 1):
         return "malformed"
@@ -298,8 +365,13 @@ def _declaration_shape(obj: dict[str, Any]) -> str | None:
         return "malformed"
     if len(obj["chain"]) > MAX_CHAIN:
         return "chain_too_long"
-    if not all(_rotation_shape_ok(item) for item in obj["chain"]):
-        return "malformed"
+    for item in obj["chain"]:
+        if not isinstance(item, dict):
+            return "malformed"
+        if _newer_version(item.get("v")):
+            return "unsupported_version"
+        if not _rotation_shape_ok(item):
+            return "malformed"
     return None
 
 
@@ -312,10 +384,12 @@ def declaration_keys(obj: dict[str, Any]) -> list[bytes]:
 
 def verify_declaration(obj: Any, expected_user_id: str, actual_master_key: bytes) -> str:
     """"valid" or the reason code, in the order of identity.md."""
-    if not isinstance(obj, dict):
+    if not isinstance(obj, dict) or not within_limits(obj):
         return "malformed"
     if obj.get("ctx") != DECLARATION_CTX:
         return "wrong_ctx"
+    if _newer_version(obj.get("v")):
+        return "unsupported_version"
     shape = _declaration_shape(obj)
     if shape is not None:
         return shape
@@ -348,6 +422,14 @@ def verify_declaration(obj: Any, expected_user_id: str, actual_master_key: bytes
     return "valid"
 
 
+def verify_declaration_text(text: str, expected_user_id: str, actual_master_key: bytes) -> str:
+    """verify_declaration for JSON text: a text that does not parse within the limits is malformed."""
+    obj = parse_text(text)
+    if obj is NOT_JSON:
+        return "malformed"
+    return verify_declaration(obj, expected_user_id, actual_master_key)
+
+
 def compare_chains(known: list[bytes] | None, seen: list[bytes]) -> str:
     """How a verified declaration's chain relates to the longest one known for its root ID."""
     if known is None:
@@ -375,10 +457,12 @@ def key_login(signing_seed: bytes, server_name: str, challenge: bytes, ts: int) 
 
 def verify_key_login(obj: Any, public_key: bytes, server_name: str, challenge: bytes, now_ms: int) -> str:
     """"valid" or the reason code; the server answers every reason with one error code."""
-    if not isinstance(obj, dict):
+    if not isinstance(obj, dict) or not within_limits(obj):
         return "malformed"
     if obj.get("ctx") != LOGIN_CTX:
         return "wrong_ctx"
+    if _newer_version(obj.get("v")):
+        return "unsupported_version"
     if set(obj) != LOGIN_FIELDS or not (_is_int(obj["v"]) and obj["v"] == 1):
         return "malformed"
     if not isinstance(obj["server_name"], str) or not _ts_ok(obj["ts"]) or not isinstance(obj["sig"], str):
@@ -402,3 +486,128 @@ def verify_key_login(obj: Any, public_key: bytes, server_name: str, challenge: b
     if abs(obj["ts"] - now_ms) > MAX_SKEW_MS:
         return "ts_out_of_range"
     return "valid"
+
+
+def _bytes32(value: Any) -> bytes | None:
+    """32 bytes in strict base64url, or None."""
+    if not isinstance(value, str):
+        return None
+    try:
+        decoded = ref.b64url_decode(value)
+    except ValueError:
+        return None
+    return decoded if len(decoded) == CHALLENGE_BYTES else None
+
+
+# ---------------------------------------------------------------------------
+# Second verifications
+
+REAUTH_PURPOSES = ("matrix_uia", "deactivate")
+
+
+def key_reauth(signing_seed: bytes, server_name: str, reauth_id: bytes, purpose: str, ts: int) -> dict[str, Any]:
+    obj = {
+        "v": 1,
+        "ctx": REAUTH_CTX,
+        "server_name": server_name,
+        "reauth_id": ref.b64url(reauth_id),
+        "purpose": purpose,
+        "ts": ts,
+    }
+    return ref.sign(obj, signing_seed)
+
+
+def verify_key_reauth(
+    obj: Any, public_key: bytes, server_name: str, reauth_id: bytes, purpose: str, now_ms: int
+) -> str:
+    """"valid" or the reason code, in the order of identity.md."""
+    if not isinstance(obj, dict) or not within_limits(obj):
+        return "malformed"
+    if obj.get("ctx") != REAUTH_CTX:
+        return "wrong_ctx"
+    if _newer_version(obj.get("v")):
+        return "unsupported_version"
+    if set(obj) != REAUTH_FIELDS or not (_is_int(obj["v"]) and obj["v"] == 1):
+        return "malformed"
+    signed_id = _bytes32(obj["reauth_id"])
+    if (
+        not isinstance(obj["server_name"], str)
+        or signed_id is None
+        or not isinstance(obj["purpose"], str)
+        or not _ts_ok(obj["ts"])
+        or not isinstance(obj["sig"], str)
+    ):
+        return "malformed"
+    if not _sig_ok(obj["sig"]):
+        return "bad_sig_encoding"
+    if ref.verify(obj, REAUTH_CTX, public_key) != "valid":
+        return "bad_signature"
+    if obj["server_name"] != server_name:
+        return "wrong_server"
+    if signed_id != reauth_id:
+        return "wrong_reauth_id"
+    if obj["purpose"] != purpose:
+        return "wrong_purpose"
+    if abs(obj["ts"] - now_ms) > MAX_SKEW_MS:
+        return "ts_out_of_range"
+    return "valid"
+
+
+# ---------------------------------------------------------------------------
+# Proof of possession of a new key
+
+def rotation_proof(new_signing_seed: bytes, rotation: dict[str, Any], server_name: str, ts: int) -> dict[str, Any]:
+    obj = {"v": 1, "ctx": PROOF_CTX, "server_name": server_name, "rotation": rotation, "ts": ts}
+    return ref.sign(obj, new_signing_seed)
+
+
+def verify_rotation_proof(obj: Any, server_name: str, current_key: bytes, now_ms: int) -> str:
+    """"valid" or the reason code, in the order of identity.md. The server's own
+    bookkeeping (keys it knows, a full chain) comes after these checks."""
+    if not isinstance(obj, dict) or not within_limits(obj):
+        return "malformed"
+    if obj.get("ctx") != PROOF_CTX:
+        return "wrong_ctx"
+    if _newer_version(obj.get("v")):
+        return "unsupported_version"
+    if set(obj) != PROOF_FIELDS or not (_is_int(obj["v"]) and obj["v"] == 1):
+        return "malformed"
+    if (
+        not isinstance(obj["server_name"], str)
+        or not isinstance(obj["rotation"], dict)
+        or not _ts_ok(obj["ts"])
+        or not isinstance(obj["sig"], str)
+    ):
+        return "malformed"
+    rotation = obj["rotation"]
+    if verify_rotation(rotation) != "valid":
+        return "bad_rotation"
+    if not _sig_ok(obj["sig"]):
+        return "bad_sig_encoding"
+    new_key = _key(rotation["new_key"])
+    assert new_key is not None
+    if ref.verify(obj, PROOF_CTX, new_key) != "valid":
+        return "bad_signature"
+    if obj["server_name"] != server_name:
+        return "wrong_server"
+    if _key(rotation["prev_key"]) != current_key:
+        return "wrong_prev_key"
+    if abs(obj["ts"] - now_ms) > MAX_SKEW_MS:
+        return "ts_out_of_range"
+    return "valid"
+
+
+# ---------------------------------------------------------------------------
+# Third-party second verifications (contracts/formats/oidc-nonce.md)
+
+OIDC_REAUTH_LABEL = b"usir:oidc-reauth:v1"
+
+
+def oidc_reauth_nonce_preimage(reauth_id: bytes, server_name: str) -> bytes:
+    if len(reauth_id) != CHALLENGE_BYTES:
+        raise ValueError("a reauth_id has 32 bytes")
+    return OIDC_REAUTH_LABEL + reauth_id + server_name.encode("utf-8")
+
+
+def oidc_reauth_nonce(reauth_id: bytes, server_name: str) -> str:
+    return ref.b64url(hashlib.sha256(oidc_reauth_nonce_preimage(reauth_id, server_name)).digest())

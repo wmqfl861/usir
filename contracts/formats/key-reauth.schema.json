@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Second verification signature",
+  "description": "Signed by the account's current identity key with ctx usir:key-reauth:v1 and submitted to POST /_usir/client/v1/auth/reauth/verify for the method key. Never a login signature, and a login signature is never this. Exactly these fields, no others. See identity.md.",
+  "x-usir": {
+    "owner": "wp4",
+    "status": "draft"
+  },
+  "type": "object",
+  "required": [
+    "v",
+    "ctx",
+    "server_name",
+    "reauth_id",
+    "purpose",
+    "ts",
+    "sig"
+  ],
+  "properties": {
+    "v": {
+      "description": "Version 1. A verifier answers unsupported_version, not malformed, for a larger integer, so the app can ask the user to update.",
+      "const": 1
+    },
+    "ctx": {
+      "const": "usir:key-reauth:v1"
+    },
+    "server_name": {
+      "description": "The server name the app determined itself (identity.md), in lower case.",
+      "$ref": "../events/defs.schema.json#/$defs/server_name"
+    },
+    "reauth_id": {
+      "description": "The reauth_id of POST /_usir/client/v1/auth/reauth/start: 32 random bytes, base64url without padding.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$"
+    },
+    "purpose": {
+      "description": "The purpose given to reauth/start; the server compares the two. The app shows the user what it confirms before signing.",
+      "enum": [
+        "matrix_uia",
+        "deactivate"
+      ]
+    },
+    "ts": {
+      "$ref": "../events/defs.schema.json#/$defs/ts_ms"
+    },
+    "sig": {
+      "description": "Ed25519 signature, 64 bytes, base64url without padding.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{85}[AQgw]$"
+    }
+  },
+  "additionalProperties": false,
+  "examples": [
+    {
+      "v": 1,
+      "ctx": "usir:key-reauth:v1",
+      "server_name": "hs1.usir.test",
+      "reauth_id": "sYYL-aCaZ-VXZcuq1IuNyEZoFRWdo88vLGSgWDoMb-s",
+      "purpose": "deactivate",
+      "ts": 1797465600000,
+      "sig": "ax7MEX9kzGnpOZlFKyDGQgiLnPGkVzhvgXZuYcRihijEXth7t5DFacrzHWpLlpySCmJsmdG3U7QPPBES8yk2Cg"
+    }
+  ]
+}

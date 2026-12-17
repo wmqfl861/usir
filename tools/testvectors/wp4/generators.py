@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import json
 from typing import Any
 
 import usir_ref as ref
@@ -112,6 +113,35 @@ def identity_mnemonic() -> dict[str, Any]:
         _parse_case("bad-checksum", " ".join(["abandon"] * 12)),
         _parse_case("chinese-bad-checksum", " ".join([zh[0]] * 12)),
         _parse_case("bad-checksum-last-word", " ".join([*en[:11], "zoo"])),
+        _parse_case(
+            "english-invisible-characters",
+            "\ufeff" + " ".join(w[:2] + "\u00ad" + w[2:] if i == 3 else w for i, w in enumerate(en)) + "\u200e",
+            "A byte order mark, a soft hyphen inside a word and a direction mark, as pasted text may carry; "
+            "they are dropped.",
+        ),
+        _parse_case(
+            "english-zero-width-space",
+            "\u200b".join(en),
+            "U+200B separates words like a space.",
+        ),
+        _parse_case(
+            "chinese-bidi-and-joiners",
+            "\u202b" + "\u200d".join(zh) + "\u202c",
+            "Direction embedding and zero width joiners are dropped.",
+        ),
+        _parse_case(
+            "english-word-joiner-inside",
+            " ".join(w[:2] + "\u2060" + w[2:] if i == 0 else w for i, w in enumerate(en)),
+            "U+2060 inside a word is dropped, so the word reads whole.",
+        ),
+        _parse_case(
+            "english-every-invisible-character",
+            " ".join(
+                w[:1] + "".join(ch for j, ch in enumerate(sorted(idref.INVISIBLE)) if j % len(en) == i) + w[1:]
+                for i, w in enumerate(en)
+            ),
+            "Every character that step 1 drops, each inside a word.",
+        ),
     ]
     return vector_file(
         "identity/mnemonic",
@@ -245,6 +275,7 @@ def identity_declarations() -> dict[str, Any]:
     r2 = idref.rotation_statement(SECOND.private, THIRD.public, T0 + 2 * DAY)
     fork = idref.rotation_statement(ROOT.private, MALLORY.public, T0 + 3 * DAY)
     back = idref.rotation_statement(SECOND.private, ROOT.public, T0 + 2 * DAY)
+    back_to_second = idref.rotation_statement(THIRD.private, SECOND.public, T0 + 3 * DAY)
 
     d0 = idref.declaration(ROOT.private, ROOT.public, [], SERVER, MASTER_KEY, T0)
     d1 = idref.declaration(SECOND.private, ROOT.public, [r1], SERVER, MASTER_KEY, T0 + DAY)
@@ -303,6 +334,32 @@ def identity_declarations() -> dict[str, Any]:
         ("signed-by-root-after-rotation", ref.sign({k: v for k, v in d1.items() if k != "sig"}, ROOT.private),
          alice, MASTER_KEY, "After a rotation only current_key signs."),
         ("master-key-mismatch", d0, alice, OTHER_MASTER_KEY, "The account uses another cross-signing master key."),
+        ("version-0", _resign(d0, ROOT, v=0), alice, MASTER_KEY, None),
+        ("version-true", _resign(d0, ROOT, v=True), alice, MASTER_KEY, "true is not the integer 1."),
+        ("version-string", _resign(d0, ROOT, v="2"), alice, MASTER_KEY, None),
+        ("version-2-other-fields", ref.sign({"v": 2, "ctx": idref.DECLARATION_CTX, "later": "x"}, ROOT.private),
+         alice, MASTER_KEY, "A later version may have other fields; the app asks the user to update."),
+        ("ext-empty", _resign(d0, ROOT, ext={}), alice, MASTER_KEY, "The optional extension field."),
+        ("ext-unknown-keys", _resign(d1, SECOND, ext={"later": {"nested": [1, "x"]}}), alice, MASTER_KEY,
+         "Keys of ext that this version does not know are ignored."),
+        ("ext-not-object", _resign(d0, ROOT, ext=[1]), alice, MASTER_KEY, None),
+        ("ext-null", _resign(d0, ROOT, ext=None), alice, MASTER_KEY, None),
+        ("ext-tampered", _changed(_resign(d0, ROOT, ext={"a": 1}), ext={"a": 2}), alice, MASTER_KEY,
+         "ext is signed like every other field."),
+        ("ext-added", _changed(d0, ext={}), alice, MASTER_KEY, "Adding ext breaks the signature."),
+        ("chain-item-version-2", _resign(d1, SECOND, chain=[_resign(r1, ROOT, v=2)]), alice, MASTER_KEY,
+         "A rotation statement of a later version inside the chain."),
+        ("chain-item-not-object", _resign(d1, SECOND, chain=["x"]), alice, MASTER_KEY, None),
+        ("chain-repeats-later-key", idref.declaration(SECOND.private, ROOT.public, [r1, r2, back_to_second],
+                                                      SERVER, MASTER_KEY, T0 + 3 * DAY),
+         alice, MASTER_KEY, "Rotated back to a key of the chain that is not the root key."),
+        ("ts-zero", _resign(d0, ROOT, ts=0), alice, MASTER_KEY, None),
+        ("ts-max", _resign(d0, ROOT, ts=idref.MAX_TS), alice, MASTER_KEY, None),
+        ("ts-negative", _resign(d0, ROOT, ts=-1), alice, MASTER_KEY, None),
+        ("ts-out-of-range", _changed(d0, ts=idref.MAX_TS + 1), alice, MASTER_KEY,
+         "Outside the integers of canonical JSON, so malformed before any other check."),
+        ("ts-string", _resign(d0, ROOT, ts=str(T0)), alice, MASTER_KEY, None),
+        ("chain-ts-out-of-range", _changed(d1, chain=[_changed(r1, ts=idref.MAX_TS + 1)]), alice, MASTER_KEY, None),
     ]
     changes = {
         "v": 2,
@@ -322,6 +379,48 @@ def identity_declarations() -> dict[str, Any]:
 
     verify = [_verify_case(*case) for case in cases]
 
+    # Declarations as JSON text, as a module or the app may read them.
+    d0_text = json.dumps(d0)
+    def text_with(old: str, replacement: str) -> str:
+        assert old in d0_text, old
+        return d0_text.replace(old, replacement, 1)
+
+    deep_ok = _resign(d0, ROOT, ext={"deep": _nested(idref.MAX_DEPTH - 2)})
+    deep_too = _resign(d0, ROOT, ext={"deep": _nested(idref.MAX_DEPTH - 1)})
+    text_cases: list[tuple[str, str, str | None]] = [
+        ("valid-text", d0_text, "Whitespace between tokens is allowed in the text."),
+        ("v-float", text_with('"v": 1', '"v": 1.0'), "1.0 is not an integer of canonical JSON."),
+        ("ts-float", text_with(f'"ts": {T0}', f'"ts": {T0}.0'), None),
+        ("ts-exponent", text_with(f'"ts": {T0}', '"ts": 1.7974656e12'), None),
+        ("ts-nan", text_with(f'"ts": {T0}', '"ts": NaN'), None),
+        ("ts-huge-integer", text_with(f'"ts": {T0}', '"ts": 1' + "0" * 4400),
+         "Longer than some parsers read; out of range anyway."),
+        ("duplicate-user-id", text_with('"user_id": ', f'"user_id": "{_user(BOB)}", "user_id": '),
+         "A parser that keeps either value would see a valid or a mismatched declaration."),
+        ("duplicate-in-ext", d0_text[:-1] + ', "ext": {"a": 1, "a": 1}}', None),
+        ("lone-surrogate", d0_text[:-1] + ', "ext": {"a": "\\ud800"}}', None),
+        ("lone-surrogate-keys", d0_text[:-1] + ', "ext": {"\\ud800": 1, "\\udc00": 2}}',
+         "Two different lone surrogates: not a duplicate key, but invalid Unicode."),
+        ("depth-128", json.dumps(deep_ok), "Objects and arrays nested 128 levels deep, the declaration being level 1."),
+        ("depth-129", json.dumps(deep_too), None),
+        ("not-json", d0_text[:-1], None),
+        ("trailing-text", d0_text + " x", None),
+    ]
+    texts = []
+    for case_id, text, note in text_cases:
+        case = {"id": case_id}
+        if note:
+            case["note"] = note
+        case.update(
+            {
+                "text": text,
+                "expected_user_id": alice,
+                "actual_master_key": ref.b64url(MASTER_KEY),
+                "result": idref.verify_declaration_text(text, alice, MASTER_KEY),
+            }
+        )
+        texts.append(case)
+
     rotation_cases: list[tuple[str, Any]] = [
         ("valid", r1),
         ("second", r2),
@@ -332,6 +431,12 @@ def identity_declarations() -> dict[str, Any]:
         ("tampered-new-key", _changed(r1, new_key=MALLORY.b64)),
         ("signed-by-new-key", r1_by_new_key),
         ("short-sig", _changed(r1, sig=r1["sig"][:-1])),
+        ("not-an-object", [r1]),
+        ("padded-prev-key", _resign(r1, ROOT, prev_key=ROOT.b64 + "=")),
+        ("short-new-key", _resign(r1, ROOT, new_key=SECOND.b64[:-2])),
+        ("ts-negative", _resign(r1, ROOT, ts=-1)),
+        ("ts-out-of-range", _changed(r1, ts=idref.MAX_TS + 1)),
+        ("version-0", _resign(r1, ROOT, v=0)),
     ]
     rotations = [
         {"id": case_id, "statement": statement, "result": idref.verify_rotation(statement)}
@@ -373,12 +478,23 @@ def identity_declarations() -> dict[str, Any]:
         "identity/declarations",
         SPEC,
         "Identity declarations, key rotation statements and how a chain compares with the longest one "
-        "known for its root ID. Keys derive from the listed seeds as in identity/derive.json.",
+        "known for its root ID. Keys derive from the listed seeds as in identity/derive.json. texts holds "
+        "declarations as JSON text, checked after a strict parse: a parse that fails, or a value outside "
+        "the limits of canonical JSON, is malformed.",
         keys=[k.section() for k in (ROOT, SECOND, THIRD, MALLORY, BOB)],
         verify=verify,
+        texts=texts,
         rotations=rotations,
         chain_compare=chain_compare,
     )
+
+
+def _nested(levels: int) -> Any:
+    """Arrays nested `levels` deep around an integer."""
+    value: Any = 1
+    for _ in range(levels):
+        value = [value]
+    return value
 
 
 def identity_chain_limit() -> dict[str, Any]:
@@ -406,7 +522,6 @@ def identity_chain_limit() -> dict[str, Any]:
 
 def identity_key_login() -> dict[str, Any]:
     challenge = hashlib.sha256(b"usir test vector: key login challenge").digest()
-    reauth_id = hashlib.sha256(b"usir test vector: reauth id").digest()
     other = hashlib.sha256(b"usir test vector: another challenge").digest()
     login = idref.key_login(ROOT.private, SERVER, challenge, T0)
 
@@ -418,26 +533,35 @@ def identity_key_login() -> dict[str, Any]:
         return obj
 
     skew = idref.MAX_SKEW_MS
-    # (id, signature, expected challenge, now, note)
-    cases: list[tuple[str, Any, bytes, int, str | None]] = [
-        ("login", login, challenge, T0, None),
-        ("reauth", signed(chal=reauth_id), reauth_id, T0, "A second verification signs its reauth_id the same way."),
-        ("ts-limit-past", signed(ts=T0 - skew), challenge, T0, "Exactly 10 minutes off is still accepted."),
-        ("ts-limit-future", signed(ts=T0 + skew), challenge, T0, None),
-        ("ts-too-old", signed(ts=T0 - skew - 1), challenge, T0, None),
-        ("ts-too-new", signed(ts=T0 + skew + 1), challenge, T0, None),
-        ("other-server", signed(server=OTHER_SERVER), challenge, T0, None),
-        ("other-challenge", signed(chal=other), challenge, T0, None),
-        ("wrong-ctx", signed(ctx=idref.DECLARATION_CTX), challenge, T0, None),
-        ("extra-field", signed(user_id=_user(ROOT)), challenge, T0, None),
-        ("version-2", signed(v=2), challenge, T0, None),
-        ("short-challenge", signed(challenge=ref.b64url(challenge[:16])), challenge, T0, None),
-        ("other-key", signed(key=MALLORY), challenge, T0, "Signed by another key than the account's current key."),
-        ("tampered-ts", _changed(login, ts=T0 + 1), challenge, T0, None),
-        ("padded-sig", _changed(login, sig=login["sig"] + "=="), challenge, T0, None),
+    # (id, signature, now, note)
+    cases: list[tuple[str, Any, int, str | None]] = [
+        ("login", login, T0, None),
+        ("ts-limit-past", signed(ts=T0 - skew), T0, "Exactly 10 minutes off is still accepted."),
+        ("ts-limit-future", signed(ts=T0 + skew), T0, None),
+        ("ts-too-old", signed(ts=T0 - skew - 1), T0, None),
+        ("ts-too-new", signed(ts=T0 + skew + 1), T0, None),
+        ("other-server", signed(server=OTHER_SERVER), T0, None),
+        ("other-challenge", signed(chal=other), T0, None),
+        ("wrong-ctx", signed(ctx=idref.DECLARATION_CTX), T0, None),
+        ("reauth-signature", idref.key_reauth(ROOT.private, SERVER, challenge, "matrix_uia", T0), T0,
+         "A second verification's signature over the same 32 bytes is never a login."),
+        ("extra-field", signed(user_id=_user(ROOT)), T0, None),
+        ("version-2", signed(v=2), T0, "A later version: the server cannot read it."),
+        ("version-0", signed(v=0), T0, None),
+        ("short-challenge", signed(challenge=ref.b64url(challenge[:16])), T0, None),
+        ("padded-challenge", signed(challenge=ref.b64url(challenge) + "="), T0, None),
+        ("challenge-not-string", signed(challenge=1), T0, None),
+        ("server-name-not-string", signed(server_name=["hs1.usir.test"]), T0, None),
+        ("ts-string", signed(ts=str(T0)), T0, None),
+        ("ts-negative", signed(ts=-1), T0, None),
+        ("ts-out-of-range", _changed(login, ts=idref.MAX_TS + 1), T0, None),
+        ("sig-not-string", _changed(login, sig=1), T0, None),
+        ("other-key", signed(key=MALLORY), T0, "Signed by another key than the account's current key."),
+        ("tampered-ts", _changed(login, ts=T0 + 1), T0, None),
+        ("padded-sig", _changed(login, sig=login["sig"] + "=="), T0, None),
     ]
     out = []
-    for case_id, signature, expected_challenge, now, note in cases:
+    for case_id, signature, now, note in cases:
         case: dict[str, Any] = {"id": case_id}
         if note:
             case["note"] = note
@@ -446,21 +570,257 @@ def identity_key_login() -> dict[str, Any]:
                 "signature": signature,
                 "public_key": ROOT.b64,
                 "server_name": SERVER,
-                "challenge": ref.b64url(expected_challenge),
+                "challenge": ref.b64url(challenge),
                 "now_ms": now,
-                "result": idref.verify_key_login(signature, ROOT.public, SERVER, expected_challenge, now),
+                "result": idref.verify_key_login(signature, ROOT.public, SERVER, challenge, now),
             }
         )
         out.append(case)
+
+    login_text = json.dumps(login)
+    text_cases = [
+        ("valid-text", login_text, None),
+        ("v-float", login_text.replace('"v": 1', '"v": 1.0', 1), None),
+        ("ts-float", login_text.replace(f'"ts": {T0}', f'"ts": {T0}.0', 1), None),
+        ("duplicate-challenge", login_text.replace('"challenge": ', f'"challenge": "{ref.b64url(other)}", "challenge": ', 1),
+         "A parser that keeps either value would see a valid or a wrong challenge."),
+        ("lone-surrogate", login_text.replace(f'"server_name": "{SERVER}"', '"server_name": "\\ud800"', 1), None),
+        ("not-json", login_text[:-1], None),
+    ]
+    texts = []
+    for case_id, text, note in text_cases:
+        case = {"id": case_id}
+        if note:
+            case["note"] = note
+        obj = idref.parse_text(text)
+        result = "malformed" if obj is idref.NOT_JSON else idref.verify_key_login(obj, ROOT.public, SERVER, challenge, T0)
+        case.update(
+            {
+                "text": text,
+                "public_key": ROOT.b64,
+                "server_name": SERVER,
+                "challenge": ref.b64url(challenge),
+                "now_ms": T0,
+                "result": result,
+            }
+        )
+        texts.append(case)
     return vector_file(
         "identity/key-login",
         SPEC,
         "Key-login signatures (usir:key-login:v1) as the server checks them: its own server_name, the "
-        "challenge it issued (or the reauth_id of a second verification), ts at most 10 minutes off. "
-        "The server answers every rejection with USIR_AUTH_KEY_SIGNATURE_INVALID; the reason codes are "
-        "for the tests.",
+        "challenge it issued, ts at most 10 minutes off. The server answers every rejection with "
+        "USIR_AUTH_KEY_SIGNATURE_INVALID; the reason codes are for the tests. texts holds request bodies "
+        "as JSON text, checked after a strict parse. A second verification signs with its own ctx: see "
+        "identity/key-reauth.json.",
         key=ROOT.section(),
         cases=out,
+        texts=texts,
+    )
+
+
+# ---------------------------------------------------------------------------
+# identity/key-reauth.json
+
+
+def identity_key_reauth() -> dict[str, Any]:
+    reauth_id = hashlib.sha256(b"usir test vector: reauth id").digest()
+    other = hashlib.sha256(b"usir test vector: another reauth id").digest()
+    purpose = "deactivate"
+    reauth = idref.key_reauth(ROOT.private, SERVER, reauth_id, purpose, T0)
+
+    def signed(key: Key = ROOT, server: str = SERVER, rid: bytes = reauth_id, what: str = purpose, ts: int = T0,
+               **extra: Any) -> dict[str, Any]:
+        obj = idref.key_reauth(key.private, server, rid, what, ts)
+        if extra:
+            obj = ref.sign({**{k: v for k, v in obj.items() if k != "sig"}, **extra}, key.private)
+        return obj
+
+    skew = idref.MAX_SKEW_MS
+    # (id, signature, purpose started, note)
+    cases: list[tuple[str, Any, str, str | None]] = [
+        ("deactivate", reauth, purpose, None),
+        ("matrix-uia", signed(what="matrix_uia"), "matrix_uia", None),
+        ("ts-limit-past", signed(ts=T0 - skew), purpose, "Exactly 10 minutes off is still accepted."),
+        ("ts-too-new", signed(ts=T0 + skew + 1), purpose, None),
+        ("other-server", signed(server=OTHER_SERVER), purpose, None),
+        ("other-reauth-id", signed(rid=other), purpose, "Not the reauth_id this server issued for the account."),
+        ("other-purpose", signed(what="matrix_uia"), purpose,
+         "Signed to confirm a device removal, presented to deactivate the account."),
+        ("unknown-purpose", signed(what="login"), purpose, None),
+        ("login-signature", idref.key_login(ROOT.private, SERVER, reauth_id, T0), purpose,
+         "A login signature over the reauth_id is never a second verification."),
+        ("wrong-ctx", signed(ctx=idref.DECLARATION_CTX), purpose, None),
+        ("version-2", signed(v=2), purpose, None),
+        ("missing-purpose", ref.sign({k: v for k, v in reauth.items() if k not in ("sig", "purpose")}, ROOT.private),
+         purpose, None),
+        ("extra-field", signed(user_id=_user(ROOT)), purpose, None),
+        ("purpose-not-string", signed(what=1), purpose, None),  # type: ignore[arg-type]
+        ("short-reauth-id", signed(reauth_id=ref.b64url(reauth_id[:16])), purpose, None),
+        ("ts-out-of-range", _changed(reauth, ts=idref.MAX_TS + 1), purpose, None),
+        ("other-key", signed(key=MALLORY), purpose, "Signed by another key than the account's current key."),
+        ("tampered-purpose", _changed(reauth, purpose="matrix_uia"), "matrix_uia", None),
+        ("padded-sig", _changed(reauth, sig=reauth["sig"] + "=="), purpose, None),
+    ]
+    out = []
+    for case_id, signature, started, note in cases:
+        case: dict[str, Any] = {"id": case_id}
+        if note:
+            case["note"] = note
+        case.update(
+            {
+                "signature": signature,
+                "public_key": ROOT.b64,
+                "server_name": SERVER,
+                "reauth_id": ref.b64url(reauth_id),
+                "purpose": started,
+                "now_ms": T0,
+                "result": idref.verify_key_reauth(signature, ROOT.public, SERVER, reauth_id, started, T0),
+            }
+        )
+        out.append(case)
+
+    reauth_text = json.dumps(reauth)
+    text_cases = [
+        ("valid-text", reauth_text, None),
+        ("duplicate-purpose", reauth_text.replace('"purpose": ', '"purpose": "matrix_uia", "purpose": ', 1),
+         "A parser that keeps either value would see a valid signature or another purpose."),
+        ("ts-float", reauth_text.replace(f'"ts": {T0}', f'"ts": {T0}.0', 1), None),
+    ]
+    texts = []
+    for case_id, text, note in text_cases:
+        case = {"id": case_id}
+        if note:
+            case["note"] = note
+        obj = idref.parse_text(text)
+        result = (
+            "malformed"
+            if obj is idref.NOT_JSON
+            else idref.verify_key_reauth(obj, ROOT.public, SERVER, reauth_id, purpose, T0)
+        )
+        case.update(
+            {
+                "text": text,
+                "public_key": ROOT.b64,
+                "server_name": SERVER,
+                "reauth_id": ref.b64url(reauth_id),
+                "purpose": purpose,
+                "now_ms": T0,
+                "result": result,
+            }
+        )
+        texts.append(case)
+    return vector_file(
+        "identity/key-reauth",
+        SPEC,
+        "Second-verification signatures (usir:key-reauth:v1) as the server checks them: its own "
+        "server_name, the reauth_id it issued for the account, the purpose given to reauth/start, ts at "
+        "most 10 minutes off. Every rejection is USIR_AUTH_KEY_SIGNATURE_INVALID; the reason codes are "
+        "for the tests. texts holds request bodies as JSON text.",
+        key=ROOT.section(),
+        cases=out,
+        texts=texts,
+    )
+
+
+# ---------------------------------------------------------------------------
+# identity/rotation-proof.json
+
+
+def identity_rotation_proof() -> dict[str, Any]:
+    r1 = idref.rotation_statement(ROOT.private, SECOND.public, T0 + DAY)
+    r2 = idref.rotation_statement(SECOND.private, THIRD.public, T0 + 2 * DAY)
+    now = T0 + DAY + 3_600_000
+    proof = idref.rotation_proof(SECOND.private, r1, SERVER, now)
+
+    def proved(key: Key = SECOND, rotation: Any = r1, server: str = SERVER, ts: int = now,
+               **extra: Any) -> dict[str, Any]:
+        obj = idref.rotation_proof(key.private, rotation, server, ts)
+        if extra:
+            obj = ref.sign({**{k: v for k, v in obj.items() if k != "sig"}, **extra}, key.private)
+        return obj
+
+    skew = idref.MAX_SKEW_MS
+    # (id, proof, the account's current key, note)
+    cases: list[tuple[str, Any, Key, str | None]] = [
+        ("first-rotation", proof, ROOT, "The root key rotated to the second key."),
+        ("second-rotation", proved(key=THIRD, rotation=r2), SECOND, None),
+        ("ts-limit", proved(ts=now - skew), ROOT, None),
+        ("ts-too-old", proved(ts=now - skew - 1), ROOT, None),
+        ("signed-by-prev-key", proved(key=ROOT), ROOT,
+         "Signed by the key that rotates away: proves nothing about the new key."),
+        ("signed-by-another-key", proved(key=MALLORY), ROOT, None),
+        ("other-server", proved(server=OTHER_SERVER), ROOT, None),
+        ("not-the-current-key", proof, SECOND, "The account's current key is no longer the rotation's prev_key."),
+        ("bad-rotation-signature", proved(rotation=_changed(r1, ts=r1["ts"] + DAY)), ROOT, None),
+        ("rotation-version-2", proved(rotation=_resign(r1, ROOT, v=2)), ROOT,
+         "Any fault of the rotation statement is bad_rotation."),
+        ("rotation-same-key", proved(rotation=ref.sign({**{k: v for k, v in r1.items() if k != "sig"},
+                                                        "new_key": ROOT.b64}, ROOT.private)), ROOT, None),
+        ("rotation-not-object", proved(rotation=[r1]), ROOT, None),
+        ("wrong-ctx", proved(ctx=idref.ROTATION_CTX), ROOT, None),
+        ("version-2", proved(v=2), ROOT, None),
+        ("extra-field", proved(note="x"), ROOT, None),
+        ("missing-server-name", ref.sign({k: v for k, v in proof.items() if k not in ("sig", "server_name")},
+                                         SECOND.private), ROOT, None),
+        ("tampered-rotation", _changed(proof, rotation=r2), SECOND,
+         "Another valid rotation statement put in after signing."),
+        ("padded-sig", _changed(proof, sig=proof["sig"] + "=="), ROOT, None),
+    ]
+    out = []
+    for case_id, obj, current, note in cases:
+        case: dict[str, Any] = {"id": case_id}
+        if note:
+            case["note"] = note
+        case.update(
+            {
+                "proof": obj,
+                "server_name": SERVER,
+                "current_key": current.b64,
+                "now_ms": now,
+                "result": idref.verify_rotation_proof(obj, SERVER, current.public, now),
+            }
+        )
+        out.append(case)
+    return vector_file(
+        "identity/rotation-proof",
+        SPEC,
+        "Proofs of possession (usir:key-rotation-proof:v1) that come with a key rotation, as the server "
+        "checks them: signed by the rotation's new_key, for this server, from the account's current key. "
+        "The server's own bookkeeping (keys it already knows, a full chain) is not covered.",
+        keys=[k.section() for k in (ROOT, SECOND, THIRD, MALLORY)],
+        cases=out,
+    )
+
+
+# ---------------------------------------------------------------------------
+# oidc-nonce/reauth.json
+
+
+def oidc_reauth() -> dict[str, Any]:
+    ids = [("zeros", bytes(32)), ("ones", bytes([0xFF] * 32)), ("counting", bytes(range(32)))]
+    cases = []
+    for id_name, reauth_id in ids:
+        for server in (SERVER, OTHER_SERVER, "usir.example"):
+            preimage = idref.oidc_reauth_nonce_preimage(reauth_id, server)
+            cases.append(
+                {
+                    "id": f"{id_name}@{server}",
+                    "reauth_id": ref.b64url(reauth_id),
+                    "server_name": server,
+                    "preimage_hex": preimage.hex(),
+                    "sha256_hex": hashlib.sha256(preimage).hexdigest(),
+                    "nonce": idref.oidc_reauth_nonce(reauth_id, server),
+                    "login_nonce": ref.oidc_nonce(reauth_id, server),
+                }
+            )
+    return vector_file(
+        "oidc-nonce/reauth",
+        "contracts/formats/oidc-nonce.md",
+        "Nonce of a second verification with Google or Apple: base64url(SHA-256('usir:oidc-reauth:v1' || "
+        "reauth_id (32 bytes) || server name (UTF-8))). login_nonce is what the same 32 bytes give as a "
+        "login nonce: always different, so a token of one never passes for the other.",
+        cases=cases,
     )
 
 
@@ -739,5 +1099,8 @@ GENERATORS = {
     "identity/declarations.json": identity_declarations,
     "identity/chain-limit.json": identity_chain_limit,
     "identity/key-login.json": identity_key_login,
+    "identity/key-reauth.json": identity_key_reauth,
+    "identity/rotation-proof.json": identity_rotation_proof,
+    "oidc-nonce/reauth.json": oidc_reauth,
     "links/links.json": links_links,
 }

@@ -1,17 +1,20 @@
 # 签名的通用做法
 
-U社 自己签名的对象都是 JSON 对象，用同一种做法签名和核对：身份声明、更换密钥的声明、密钥登录的签名、安卓版本清单、目录的身份断言。
+U社 自己签名的对象都是 JSON 对象，用同一种做法签名和核对：身份声明、更换密钥的声明和持有证明、密钥登录和二次验证的签名、安卓版本清单、目录的身份断言。
 
 ## 规范 JSON
 
 规范化的规则与 Matrix 相同（Matrix 规范附录的 Canonical JSON）：UTF-8 编码，没有多余的空白，对象的键按 Unicode 码位排序，字符串里非 ASCII 的字符直接写成 UTF-8，只转义引号、反斜杠和 U+0020 以下的控制字符，有两字符转义的控制字符（`\b` `\f` `\n` `\r` `\t`）用它，其余写成小写十六进制的 `\u00XX`。
 
-另有四条限制，签名方和核对方都要执行。前两条本来就是 Matrix 规范 JSON 的规则（Matrix 规范 v1.18 的附录），后两条是 U社 另加的：
+另有五条限制，签名方和核对方都要执行。前两条本来就是 Matrix 规范 JSON 的规则（Matrix 规范 v1.18 的附录），后三条是 U社 另加的：
 
 - 不允许小数，包括 `1.0` 和指数写法 `1e2`。需要小数的值写成整数或字符串。
 - 整数在 ±(2^53−1) 以内。`-0` 就是整数 0。
-- 同一个对象里不允许重复的键。核对方解析收到的 JSON 时遇到重复的键直接拒绝。
-- 字符串必须是合法的 Unicode，不允许单独的代理项。
+- 同一个对象里不允许重复的键。核对方解析收到的 JSON 时遇到重复的键直接拒绝。键里有落单的代理项时，按原样的码位比较是否重复，不先换成替换字符。
+- 字符串（包括键）必须是合法的 Unicode，不允许单独的代理项。
+- 对象和数组最多嵌套 128 层，最外层的对象或数组算第 1 层。更深的按不是 JSON 处理（测试向量的原因码 `invalid_json`）。
+
+重复的键只有拿到 JSON 原文时才查得到：读请求体、文件和二维码的一方必须查；经 Matrix SDK 或 Synapse 拿到的对象已经被解析过一遍（重复的键在那里通常是后一个覆盖前一个），只能查其余四条。所以凡是要核对签名的对象，能拿到原文的地方都按原文核对。
 
 注意排序按码位而不是 UTF-16 码元。JavaScript 默认的字符串比较是按 UTF-16 码元的，键里有 U+FFFF 以上的字符时会排错，测试向量 `signing/canonical-json.json` 的 `key-order-code-points` 专门测这一点。
 
@@ -48,7 +51,9 @@ U社 自己签名的对象都是 JSON 对象，用同一种做法签名和核对
 | --- | --- | --- |
 | `usir:identity-declaration:v1` | 身份声明，见 [identity.md](identity.md) | WP4 |
 | `usir:key-rotation:v1` | 更换密钥的声明，见 [identity.md](identity.md) | WP4 |
+| `usir:key-rotation-proof:v1` | 更换密钥时新密钥的持有证明，见 [identity.md](identity.md) | WP4 |
 | `usir:key-login:v1` | 密钥登录对挑战的签名，见 [identity.md](identity.md) | WP4 |
+| `usir:key-reauth:v1` | 二次验证时对 `reauth_id` 和用途的签名，见 [identity.md](identity.md) | WP4 |
 | `usir:android-release:v1` | 安卓版本清单，见 [android-release.md](android-release.md) | WP9 |
 | `usir:release-key-rotation:v1` | 安卓发布密钥的更换，见 [android-release.md](android-release.md) | WP9 |
 | `usir:directory-assertion:v1` | 官方服务器签给治理后台、用于登录目录管理接口的身份断言 | WP10 |

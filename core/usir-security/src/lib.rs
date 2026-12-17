@@ -18,9 +18,19 @@
 //!   the keys they derive (`identity.md`);
 //! - [`declaration`]: identity declarations, rotation statements and the
 //!   rotation chain (`identity.md`);
-//! - [`key_login`]: key-login signatures (`identity.md`);
+//! - [`rotation_proof`]: the proof of possession of a new key that goes with
+//!   a rotation to the server (`identity.md`);
+//! - [`key_login`] and [`key_reauth`]: the signatures of a key login and of a
+//!   second verification, which never pass for each other (`identity.md`);
+//! - [`oidc_nonce`]: the nonces of Google and Apple logins and second
+//!   verifications (`oidc-nonce.md`);
 //! - [`links`]: user links, community links, the migration code and the
 //!   hand-back of a third-party login (`links.md`).
+//!
+//! Every signed object is checked in the order its format gives, starting
+//! with the same three steps: an object within the limits of canonical JSON,
+//! its `ctx`, and `unsupported_version` for a later version. Where the JSON
+//! text is at hand, the `*_text` functions read it strictly first.
 //!
 //! `tests/vectors.rs` checks all of them against `contracts/testvectors/`.
 //!
@@ -31,7 +41,11 @@ pub mod b64;
 pub mod canonical_json;
 pub mod declaration;
 pub mod key_login;
+pub mod key_reauth;
 pub mod links;
 pub mod mnemonic;
+pub mod oidc_nonce;
+pub mod rotation_proof;
 pub mod seed;
+mod signed;
 pub mod signing;

@@ -1,12 +1,14 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Independent checks of WP4's C7 test vectors (contracts/testvectors/identity/ and links/).
+"""Independent checks of WP4's C7 test vectors (contracts/testvectors/identity/, links/
+and oidc-nonce/reauth.json).
 
 tools/testvectors/wp4/identity_ref.py and links_ref.py produce these vectors with
 PyNaCl and the standard library. The tests here work them out another way: HKDF
 and Ed25519 from `cryptography` (OpenSSL), BIP-39 from the bit string, the known
-answers of the BIP-39 reference implementation, a second verifier written from
-contracts/formats/identity.md, and a second link reader built on urllib.parse and
-regular expressions from contracts/formats/links.md.
+answers of the BIP-39 reference implementation, a strict JSON reader built on the
+hooks of the json module, a second verifier written from contracts/formats/identity.md,
+and a second link reader built on urllib.parse and regular expressions from
+contracts/formats/links.md.
 """
 
 import base64
@@ -36,9 +38,16 @@ CHECKED_FILES = [
     "identity/declarations.json",
     "identity/chain-limit.json",
     "identity/key-login.json",
+    "identity/key-reauth.json",
+    "identity/rotation-proof.json",
     "links/links.json",
+    "oidc-nonce/reauth.json",
 ]
-SPECS = {"identity": "contracts/formats/identity.md", "links": "contracts/formats/links.md"}
+SPECS = {
+    "identity": "contracts/formats/identity.md",
+    "links": "contracts/formats/links.md",
+    "oidc-nonce": "contracts/formats/oidc-nonce.md",
+}
 
 WORDLISTS = {
     "english": ("contracts/formats/bip39/english.txt", "2f5eed53a4727b4bf8880d8f3f199efc90e58503646d9ff8eff3a2ed3b24dbda"),
@@ -172,12 +181,14 @@ def test_mnemonics_follow_from_the_bit_string() -> None:
         assert case["chinese_simplified"] == _encode(seed, "chinese_simplified")
 
 
-_SEPARATORS = re.compile("[\t\n\x0b\x0c\r \x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+")
+# Step 1 of reading a typed mnemonic drops these; step 3 splits on White_Space and U+200B.
+_INVISIBLE = re.compile("[\u00ad\u200c-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]")
+_SEPARATORS = re.compile("[\t\n\x0b\x0c\r \x85\xa0\u1680\u2000-\u200b\u2028\u2029\u202f\u205f\u3000]+")
 
 
 def _read_mnemonic(text: str) -> tuple[str, bytes] | str:
     words: list[str] = []
-    for token in _SEPARATORS.split(unicodedata.normalize("NFKC", text)):
+    for token in _SEPARATORS.split(unicodedata.normalize("NFKC", _INVISIBLE.sub("", text))):
         if not token:
             continue
         words.extend([token.lower()] if all(ord(c) < 128 for c in token) else list(token))
@@ -200,6 +211,14 @@ def test_typed_mnemonics_read_back() -> None:
     for case in cases:
         expected = case["error"] if "error" in case else (case["language"], bytes.fromhex(case["seed_hex"]))
         assert _read_mnemonic(case["input"]) == expected, case["id"]
+
+
+def test_every_invisible_character_and_separator_is_typed_somewhere() -> None:
+    typed = "".join(c["input"] for c in _load("identity/mnemonic.json")["parse"] if "error" not in c)
+    invisible = {chr(c) for c in range(0x110000) if _INVISIBLE.fullmatch(chr(c))}
+    assert len(invisible) == 20
+    assert invisible <= set(typed)
+    assert {"\u200b", "\u3000", "\u00a0", "\t", "\n"} <= set(typed)
 
 
 # ---------------------------------------------------------------------------
@@ -225,6 +244,79 @@ def test_derivation_with_openssl() -> None:
 
 
 # ---------------------------------------------------------------------------
+# JSON text, read strictly a second time: the hooks of the json module
+# (signing.md: no duplicate keys, then the limits of canonical JSON).
+
+MAX_SAFE_INTEGER = 2**53 - 1
+MAX_DEPTH = 128
+NOT_JSON = object()
+
+
+class _NotAccepted(ValueError):
+    pass
+
+
+def _pairs(pairs: list[tuple[str, Any]]) -> dict:
+    if len({k for k, _ in pairs}) != len(pairs):
+        raise _NotAccepted("duplicate key")
+    return dict(pairs)
+
+
+def _integer(text: str) -> int:
+    if len(text.lstrip("-")) > 16 or abs(int(text)) > MAX_SAFE_INTEGER:
+        raise _NotAccepted("integer out of range")
+    return int(text)
+
+
+def _refuse(text: str) -> Any:
+    raise _NotAccepted(f"not an integer: {text}")
+
+
+def _strict_json(text: str) -> Any:
+    try:
+        return json.loads(text, object_pairs_hook=_pairs, parse_int=_integer, parse_float=_refuse, parse_constant=_refuse)
+    except (ValueError, RecursionError):
+        return NOT_JSON
+
+
+def _within_limits(value: Any, level: int = 0) -> bool:
+    """Integers only and within ±(2^53−1), no lone surrogates, at most 128 nested containers.
+
+    `level` is how many containers hold `value`; the outermost container is level 1.
+    """
+    if value is None or isinstance(value, bool):
+        return True
+    if isinstance(value, int):
+        return abs(value) <= MAX_SAFE_INTEGER
+    if isinstance(value, str):
+        return not any(0xD800 <= ord(c) <= 0xDFFF for c in value)
+    if isinstance(value, list):
+        return level < MAX_DEPTH and all(_within_limits(v, level + 1) for v in value)
+    if isinstance(value, dict):
+        return level < MAX_DEPTH and all(_within_limits(k) and _within_limits(v, level + 1) for k, v in value.items())
+    return False  # a float
+
+
+def _depth(value: Any) -> int:
+    if isinstance(value, list):
+        return 1 + max((_depth(v) for v in value), default=0)
+    if isinstance(value, dict):
+        return 1 + max((_depth(v) for v in value.values()), default=0)
+    return 0
+
+
+def test_the_strict_reader_refuses_what_signing_md_refuses() -> None:
+    nested = lambda n: "[" * n + "]" * n  # noqa: E731
+    assert _within_limits(_strict_json(nested(128)))
+    assert not _within_limits(_strict_json(nested(129)))
+    for text in ['{"a":1,"a":1}', '{"a":{"b":1,"b":2}}', "1.0", "1e3", "NaN", "-Infinity", "9007199254740992", "[1]x", ""]:
+        assert _strict_json(text) is NOT_JSON or not _within_limits(_strict_json(text)), text
+    assert not _within_limits(_strict_json('"\\ud800"'))
+    assert not _within_limits(_strict_json('{"\\udc00":1}'))
+    assert _within_limits(_strict_json('["\\ud83d\\ude00", -9007199254740991, 9007199254740991]'))
+
+
+# ---------------------------------------------------------------------------
 # Declarations, rotations and chains: a second verifier
 
 _SERVER_NAME = re.compile(r"(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(?::[0-9]{1,5})?")
@@ -234,7 +326,11 @@ DECLARATION = (
     "usir:identity-declaration:v1",
     {"v", "ctx", "root_key", "current_key", "chain", "user_id", "cross_signing_master_key", "ts", "sig"},
 )
+DECLARATION_OPTIONAL = {"ext"}
 LOGIN = ("usir:key-login:v1", {"v", "ctx", "server_name", "challenge", "ts", "sig"})
+REAUTH = ("usir:key-reauth:v1", {"v", "ctx", "server_name", "reauth_id", "purpose", "ts", "sig"})
+PROOF = ("usir:key-rotation-proof:v1", {"v", "ctx", "server_name", "rotation", "ts", "sig"})
+TEN_MINUTES_MS = 600_000
 
 
 def _is_ts(value: Any) -> bool:
@@ -250,12 +346,25 @@ def _sig_encoded(value: Any) -> bool:
     return isinstance(value, str) and len(value) == 86 and _unb64url(value) is not None
 
 
-def _rotation_well_formed(item: Any) -> bool:
+def _is_v1(value: Any) -> bool:
+    return type(value) is int and value == 1
+
+
+def _first_checks(obj: Any, ctx: str) -> str | None:
+    """The common first steps: an object within the limits, its ctx, then its version."""
+    if not isinstance(obj, dict) or not _within_limits(obj):
+        return "malformed"
+    if obj.get("ctx") != ctx:
+        return "wrong_ctx"
+    if type(obj.get("v")) is int and obj["v"] > 1:
+        return "unsupported_version"
+    return None
+
+
+def _rotation_well_formed(item: dict) -> bool:
     return (
-        isinstance(item, dict)
-        and set(item) == ROTATION[1]
-        and type(item["v"]) is int
-        and item["v"] == 1
+        set(item) == ROTATION[1]
+        and _is_v1(item["v"])
         and isinstance(item["ctx"], str)
         and _key(item["prev_key"]) is not None
         and _key(item["new_key"]) is not None
@@ -266,10 +375,9 @@ def _rotation_well_formed(item: Any) -> bool:
 
 
 def _check_rotation(item: Any) -> str:
-    if not isinstance(item, dict):
-        return "malformed"
-    if item.get("ctx") != ROTATION[0]:
-        return "wrong_ctx"
+    first = _first_checks(item, ROTATION[0])
+    if first is not None:
+        return first
     if not _rotation_well_formed(item):
         return "malformed"
     if not _sig_encoded(item["sig"]):
@@ -278,16 +386,14 @@ def _check_rotation(item: Any) -> str:
 
 
 def _check_declaration(decl: Any, expected_user_id: str, master_key: bytes) -> str:
-    if not isinstance(decl, dict):
-        return "malformed"
-    if decl.get("ctx") != DECLARATION[0]:
-        return "wrong_ctx"
-    if set(decl) != DECLARATION[1]:
+    first = _first_checks(decl, DECLARATION[0])
+    if first is not None:
+        return first
+    if not DECLARATION[1] <= set(decl) <= DECLARATION[1] | DECLARATION_OPTIONAL:
         return "malformed"
     user = _KEY_USER.fullmatch(decl["user_id"]) if isinstance(decl["user_id"], str) else None
     well_formed = (
-        type(decl["v"]) is int
-        and decl["v"] == 1
+        _is_v1(decl["v"])
         and all(_key(decl[f]) is not None for f in ("root_key", "current_key", "cross_signing_master_key"))
         and user is not None
         and _SERVER_NAME.fullmatch(user.group(2)) is not None
@@ -295,13 +401,19 @@ def _check_declaration(decl: Any, expected_user_id: str, master_key: bytes) -> s
         and _is_ts(decl["ts"])
         and isinstance(decl["sig"], str)
         and isinstance(decl["chain"], list)
+        and isinstance(decl.get("ext", {}), dict)
     )
     if not well_formed:
         return "malformed"
     if len(decl["chain"]) > 64:
         return "chain_too_long"
-    if not all(_rotation_well_formed(item) for item in decl["chain"]):
-        return "malformed"
+    for item in decl["chain"]:
+        if not isinstance(item, dict):
+            return "malformed"
+        if type(item.get("v")) is int and item["v"] > 1:
+            return "unsupported_version"
+        if not _rotation_well_formed(item):
+            return "malformed"
     if not _sig_encoded(decl["sig"]):
         return "bad_sig_encoding"
     if decl["user_id"] != expected_user_id:
@@ -333,8 +445,16 @@ def _verify_cases() -> list[dict]:
     return _load("identity/declarations.json")["verify"] + _load("identity/chain-limit.json")["verify"]
 
 
+def _listed_keys() -> list[dict]:
+    return (
+        _load("identity/declarations.json")["keys"]
+        + _load("identity/rotation-proof.json")["keys"]
+        + [_load("identity/key-login.json")["key"], _load("identity/key-reauth.json")["key"]]
+    )
+
+
 def test_the_listed_keys_derive_from_their_seeds() -> None:
-    for key in _load("identity/declarations.json")["keys"]:
+    for key in _listed_keys():
         seed = bytes.fromhex(key["seed_hex"])
         assert key["seed_hex"] == hashlib.sha256(f"usir test vector: {key['id']}".encode()).hexdigest()[:32]
         assert key["english"] == _encode(seed, "english")
@@ -348,6 +468,7 @@ def test_declaration_results_agree_with_a_second_verifier() -> None:
         "valid",
         "malformed",
         "wrong_ctx",
+        "unsupported_version",
         "chain_too_long",
         "bad_sig_encoding",
         "user_id_mismatch",
@@ -364,12 +485,32 @@ def test_declaration_results_agree_with_a_second_verifier() -> None:
         assert _check_declaration(case["declaration"], case["expected_user_id"], master) == case["result"], case["id"]
 
 
+def test_declaration_texts_agree_with_a_second_verifier() -> None:
+    cases = {c["id"]: c for c in _load("identity/declarations.json")["texts"]}
+    for case in cases.values():
+        master = _unb64url(case["actual_master_key"])
+        assert master is not None
+        result = _check_declaration(_strict_json(case["text"]), case["expected_user_id"], master)
+        assert result == case["result"], case["id"]
+    # The two cases on the depth limit: the same declaration, ext nested to 128 and 129 levels.
+    assert [_depth(json.loads(cases[i]["text"])) for i in ("depth-128", "depth-129")] == [128, 129]
+    assert (cases["depth-128"]["result"], cases["depth-129"]["result"]) == ("valid", "malformed")
+
+
 def test_valid_declarations_are_signed_by_their_current_key() -> None:
     for case in _verify_cases():
         if case["result"] == "valid":
             decl = case["declaration"]
             assert _signature_ok(decl, _key(decl["current_key"]) or b"")
             assert all(_signature_ok(item, _key(item["prev_key"]) or b"") for item in decl["chain"])
+
+
+def test_rotation_statements_are_dated_to_the_day() -> None:
+    """identity.md: a rotation statement's ts is midnight UTC of the day it was made."""
+    valid = [case["declaration"]["chain"] for case in _verify_cases() if case["result"] == "valid"]
+    valid += [[case["statement"]] for case in _load("identity/declarations.json")["rotations"] if case["result"] == "valid"]
+    valid += [[c["proof"]["rotation"]] for c in _load("identity/rotation-proof.json")["cases"] if c["result"] == "valid"]
+    assert all(item["ts"] % 86_400_000 == 0 for chain in valid for item in chain)
 
 
 def test_every_field_of_a_declaration_is_covered() -> None:
@@ -392,8 +533,11 @@ def test_chain_limit_cases_sit_on_the_limit() -> None:
 
 
 def test_rotation_statements_agree_with_a_second_verifier() -> None:
+    reasons = set()
     for case in _load("identity/declarations.json")["rotations"]:
         assert _check_rotation(case["statement"]) == case["result"], case["id"]
+        reasons.add(case["result"])
+    assert reasons == {"valid", "malformed", "wrong_ctx", "unsupported_version", "bad_sig_encoding", "bad_signature"}
 
 
 def _compare(known: list[str] | None, seen: list[str]) -> str:
@@ -419,19 +563,71 @@ def test_chain_comparisons() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Key-login signatures
+# Proofs of possession of a new key
+
+
+def _check_proof(proof: Any, server_name: str, current_key: bytes, now_ms: int) -> str:
+    first = _first_checks(proof, PROOF[0])
+    if first is not None:
+        return first
+    if (
+        set(proof) != PROOF[1]
+        or not _is_v1(proof["v"])
+        or not isinstance(proof["server_name"], str)
+        or not isinstance(proof["rotation"], dict)
+        or not _is_ts(proof["ts"])
+        or not isinstance(proof["sig"], str)
+    ):
+        return "malformed"
+    if _check_rotation(proof["rotation"]) != "valid":
+        return "bad_rotation"
+    if not _sig_encoded(proof["sig"]):
+        return "bad_sig_encoding"
+    if not _signature_ok(proof, _key(proof["rotation"]["new_key"]) or b""):
+        return "bad_signature"
+    if proof["server_name"] != server_name:
+        return "wrong_server"
+    if _key(proof["rotation"]["prev_key"]) != current_key:
+        return "wrong_prev_key"
+    if abs(proof["ts"] - now_ms) > TEN_MINUTES_MS:
+        return "ts_out_of_range"
+    return "valid"
+
+
+def test_rotation_proofs_agree_with_a_second_verifier() -> None:
+    reasons = set()
+    for case in _load("identity/rotation-proof.json")["cases"]:
+        current_key = _key(case["current_key"])
+        assert current_key is not None
+        result = _check_proof(case["proof"], case["server_name"], current_key, case["now_ms"])
+        assert result == case["result"], case["id"]
+        reasons.add(result)
+    assert reasons == {
+        "valid",
+        "malformed",
+        "wrong_ctx",
+        "unsupported_version",
+        "bad_rotation",
+        "bad_sig_encoding",
+        "bad_signature",
+        "wrong_server",
+        "wrong_prev_key",
+        "ts_out_of_range",
+    }
+
+
+# ---------------------------------------------------------------------------
+# Key-login and second-verification signatures
 
 
 def _check_login(sig: Any, public_key: bytes, server_name: str, challenge: bytes, now_ms: int) -> str:
-    if not isinstance(sig, dict):
-        return "malformed"
-    if sig.get("ctx") != LOGIN[0]:
-        return "wrong_ctx"
+    first = _first_checks(sig, LOGIN[0])
+    if first is not None:
+        return first
     signed_challenge = _unb64url(sig.get("challenge"))
     if (
         set(sig) != LOGIN[1]
-        or type(sig["v"]) is not int
-        or sig["v"] != 1
+        or not _is_v1(sig["v"])
         or not isinstance(sig["server_name"], str)
         or signed_challenge is None
         or len(signed_challenge) != 32
@@ -447,27 +643,68 @@ def _check_login(sig: Any, public_key: bytes, server_name: str, challenge: bytes
         return "wrong_server"
     if signed_challenge != challenge:
         return "wrong_challenge"
-    if abs(sig["ts"] - now_ms) > 600_000:
+    if abs(sig["ts"] - now_ms) > TEN_MINUTES_MS:
         return "ts_out_of_range"
     return "valid"
 
 
+def _check_reauth(sig: Any, public_key: bytes, server_name: str, reauth_id: bytes, purpose: str, now_ms: int) -> str:
+    first = _first_checks(sig, REAUTH[0])
+    if first is not None:
+        return first
+    signed_id = _unb64url(sig.get("reauth_id"))
+    if (
+        set(sig) != REAUTH[1]
+        or not _is_v1(sig["v"])
+        or not isinstance(sig["server_name"], str)
+        or signed_id is None
+        or len(signed_id) != 32
+        or not isinstance(sig["purpose"], str)
+        or not _is_ts(sig["ts"])
+        or not isinstance(sig["sig"], str)
+    ):
+        return "malformed"
+    if not _sig_encoded(sig["sig"]):
+        return "bad_sig_encoding"
+    if not _signature_ok(sig, public_key):
+        return "bad_signature"
+    if sig["server_name"] != server_name:
+        return "wrong_server"
+    if signed_id != reauth_id:
+        return "wrong_reauth_id"
+    if sig["purpose"] != purpose:
+        return "wrong_purpose"
+    if abs(sig["ts"] - now_ms) > TEN_MINUTES_MS:
+        return "ts_out_of_range"
+    return "valid"
+
+
+def _login_result(case: dict, signature: Any) -> str:
+    public_key, challenge = _key(case["public_key"]), _unb64url(case["challenge"])
+    assert public_key is not None and challenge is not None
+    return _check_login(signature, public_key, case["server_name"], challenge, case["now_ms"])
+
+
+def _reauth_result(case: dict, signature: Any) -> str:
+    public_key, reauth_id = _key(case["public_key"]), _unb64url(case["reauth_id"])
+    assert public_key is not None and reauth_id is not None and len(reauth_id) == 32
+    return _check_reauth(signature, public_key, case["server_name"], reauth_id, case["purpose"], case["now_ms"])
+
+
 def test_key_login_results_agree_with_a_second_verifier() -> None:
     data = _load("identity/key-login.json")
-    assert data["key"]["public_key"] == _b64url(
-        _public_key(_hkdf(bytes.fromhex(data["key"]["seed_hex"]), "usir:identity:v1"))
-    )
     reasons = set()
     for case in data["cases"]:
-        public_key, challenge = _key(case["public_key"]), _unb64url(case["challenge"])
-        assert public_key is not None and challenge is not None
-        result = _check_login(case["signature"], public_key, case["server_name"], challenge, case["now_ms"])
+        result = _login_result(case, case["signature"])
         assert result == case["result"], case["id"]
         reasons.add(result)
+    for case in data["texts"]:
+        assert _login_result(case, _strict_json(case["text"])) == case["result"], case["id"]
     assert reasons == {
         "valid",
         "malformed",
         "wrong_ctx",
+        "unsupported_version",
         "bad_sig_encoding",
         "bad_signature",
         "wrong_server",
@@ -476,11 +713,69 @@ def test_key_login_results_agree_with_a_second_verifier() -> None:
     }
 
 
+def test_key_reauth_results_agree_with_a_second_verifier() -> None:
+    data = _load("identity/key-reauth.json")
+    reasons = set()
+    for case in data["cases"]:
+        result = _reauth_result(case, case["signature"])
+        assert result == case["result"], case["id"]
+        reasons.add(result)
+    for case in data["texts"]:
+        assert _reauth_result(case, _strict_json(case["text"])) == case["result"], case["id"]
+    assert reasons == {
+        "valid",
+        "malformed",
+        "wrong_ctx",
+        "unsupported_version",
+        "bad_sig_encoding",
+        "bad_signature",
+        "wrong_server",
+        "wrong_reauth_id",
+        "wrong_purpose",
+        "ts_out_of_range",
+    }
+    assert {c["purpose"] for c in data["cases"] if c["result"] == "valid"} == {"matrix_uia", "deactivate"}
+
+
+def test_logins_and_second_verifications_do_not_pass_for_each_other() -> None:
+    """A valid signature of either kind, checked as the other kind, fails on its ctx."""
+    login = _load("identity/key-login.json")["cases"]
+    reauth = _load("identity/key-reauth.json")["cases"]
+    for case in reauth:
+        if case["result"] == "valid":
+            assert _login_result(login[0], case["signature"]) == "wrong_ctx"
+    for case in login:
+        if case["result"] == "valid":
+            assert _reauth_result(reauth[0], case["signature"]) == "wrong_ctx"
+
+
+# ---------------------------------------------------------------------------
+# The nonce of a second verification with Google or Apple (oidc-nonce.md)
+
+
+def test_oidc_reauth_nonces() -> None:
+    label = b"usir:oidc-reauth:v1"
+    assert len(label) == 19
+    cases = _load("oidc-nonce/reauth.json")["cases"]
+    assert len({c["reauth_id"] for c in cases}) == 3 and len({c["server_name"] for c in cases}) == 3
+    for case in cases:
+        reauth_id = _unb64url(case["reauth_id"])
+        assert reauth_id is not None and len(reauth_id) == 32
+        server_name = case["server_name"].encode("utf-8")
+        preimage = label + reauth_id + server_name
+        assert case["preimage_hex"] == preimage.hex()
+        digest = hashlib.sha256(preimage).digest()
+        assert case["sha256_hex"] == digest.hex()
+        assert case["nonce"] == _b64url(digest)
+        login_nonce = _b64url(hashlib.sha256(b"usir:oidc-nonce:v1" + reauth_id + server_name).digest())
+        assert case["login_nonce"] == login_nonce != case["nonce"]
+
+
 # ---------------------------------------------------------------------------
 # The JSON Schemas in contracts/formats/ say the same about the shape
 
 # The results about the shape of an object, which a schema can see.
-SHAPE_RESULTS = {"malformed", "wrong_ctx", "bad_sig_encoding", "chain_too_long"}
+SHAPE_RESULTS = {"malformed", "wrong_ctx", "unsupported_version", "bad_sig_encoding", "chain_too_long"}
 # What a JSON Schema cannot say: that the two keys of a rotation statement differ.
 SCHEMA_BLIND = {("formats/key-rotation.schema.json", "same-key")}
 
@@ -502,6 +797,8 @@ def _schema_cases() -> list[tuple[str, str, Any, str]]:
         [("formats/identity-declaration.schema.json", c["id"], c["declaration"], c["result"]) for c in verify]
         + [("formats/key-rotation.schema.json", c["id"], c["statement"], c["result"]) for c in declarations["rotations"]]
         + [("formats/key-login.schema.json", c["id"], c["signature"], c["result"]) for c in _load("identity/key-login.json")["cases"]]
+        + [("formats/key-reauth.schema.json", c["id"], c["signature"], c["result"]) for c in _load("identity/key-reauth.json")["cases"]]
+        + [("formats/key-rotation-proof.schema.json", c["id"], c["proof"], c["result"]) for c in _load("identity/rotation-proof.json")["cases"]]
     )
 
 
@@ -521,7 +818,16 @@ def test_the_schemas_agree_with_the_order_of_checks() -> None:
             assert not validator.is_valid(obj), (rel, case_id, result)
         elif (rel, case_id) in SCHEMA_BLIND:
             assert validator.is_valid(obj), (rel, case_id)
+    assert len(validators) == 5
 
+
+def test_the_schema_examples_are_valid_vectors() -> None:
+    """The example of each new schema is a valid case of its vector file, so it stays signed."""
+    reauth = [c["signature"] for c in _load("identity/key-reauth.json")["cases"] if c["result"] == "valid"]
+    proofs = [c["proof"] for c in _load("identity/rotation-proof.json")["cases"] if c["result"] == "valid"]
+    for rel, valid in (("formats/key-reauth.schema.json", reauth), ("formats/key-rotation-proof.schema.json", proofs)):
+        examples = json.loads((ROOT / "contracts" / rel).read_text(encoding="utf-8"))["examples"]
+        assert examples and all(example in valid for example in examples), rel
 
 
 # ---------------------------------------------------------------------------

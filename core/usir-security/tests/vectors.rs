@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! The C7 test vectors of `contracts/testvectors/`: account IDs, canonical
-//! JSON, signatures, and WP4's identity formats and links. Every case of
-//! every file these formats cover runs here, so Rust gives the same answers
-//! as the Python reference implementation, the server modules and the
-//! website.
+//! JSON, signatures, OIDC nonces, and WP4's identity formats and links. Every
+//! case of every file these formats cover runs here, so Rust gives the same
+//! answers as the Python reference implementation, the server modules and
+//! the website.
 
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
@@ -15,11 +15,11 @@ use sha2::{Digest as _, Sha256};
 use usir_security::account_id::{self, AccountKind};
 use usir_security::canonical_json::{self, Value};
 use usir_security::declaration::{self, ChainComparison};
-use usir_security::key_login;
+use usir_security::key_reauth::{self, ReauthPurpose};
 use usir_security::links::{Link, MigrationCode, OidcOutcome, Site};
 use usir_security::mnemonic::{self, Language};
 use usir_security::seed::IdentitySeed;
-use usir_security::{b64, signing};
+use usir_security::{b64, key_login, oidc_nonce, rotation_proof, signing};
 use usir_types::time::Timestamp;
 
 fn load(rel: &str) -> Json {
@@ -70,6 +70,24 @@ fn seed(case: &Json) -> IdentitySeed {
 /// A JSON value of a vector file as our own value, through its text.
 fn value(json: &Json) -> Value {
     canonical_json::parse(&serde_json::to_string(json).unwrap()).unwrap()
+}
+
+/// A JSON value of a vector file as our own value, built directly: integers
+/// out of range stay in it, so the verifiers see them. Vectors with floats
+/// are JSON text (`texts`), never values.
+fn built(json: &Json) -> Value {
+    match json {
+        Json::Null => Value::Null,
+        Json::Bool(b) => Value::Bool(*b),
+        Json::Number(n) => Value::Integer(n.as_i64().unwrap_or_else(|| panic!("not an i64: {n}"))),
+        Json::String(s) => Value::String(s.clone()),
+        Json::Array(items) => Value::Array(items.iter().map(built).collect()),
+        Json::Object(map) => Value::Object(map.iter().map(|(k, v)| (k.clone(), built(v))).collect()),
+    }
+}
+
+fn result_of<E>(got: Result<impl Sized, E>, code: impl Fn(E) -> &'static str) -> &'static str {
+    got.err().map_or("valid", code)
 }
 
 // ---------------------------------------------------------------------------
@@ -249,13 +267,15 @@ fn mnemonic_encoding() {
     for case in cases(&data, "encode") {
         let seed = seed(case);
         assert_eq!(
-            mnemonic::to_text(&seed, Language::English),
+            mnemonic::to_text(&seed, Language::English).as_str(),
             text(case, "english"),
             "{}",
             id(case)
         );
         let chinese = mnemonic::to_text(&seed, Language::ChineseSimplified);
-        assert_eq!(chinese, text(case, "chinese_simplified"), "{}", id(case));
+        assert_eq!(chinese.as_str(), text(case, "chinese_simplified"), "{}", id(case));
+        let words = mnemonic::words(&seed, Language::English);
+        assert_eq!(words.join(" "), text(case, "english"), "{}", id(case));
     }
 }
 
@@ -289,20 +309,29 @@ fn key_derivation() {
     for case in cases(&data, "derive") {
         let seed = seed(case);
         assert_eq!(
-            mnemonic::to_text(&seed, Language::English),
+            mnemonic::to_text(&seed, Language::English).as_str(),
             text(case, "english"),
             "{}",
             id(case)
         );
-        let (prk, _) = Hkdf::<Sha256>::extract(None, seed.expose());
+        let (prk, hkdf) = Hkdf::<Sha256>::extract(None, seed.expose());
         assert_eq!(to_hex(&prk), text(case, "prk_hex"), "{}", id(case));
-        let key = seed.identity_key();
+        // The private key stays inside the crate: check the derived bytes here,
+        // then that the crate's key is the one they make.
+        let mut private_key = [0u8; 32];
+        hkdf.expand(usir_security::seed::IDENTITY_LABEL, &mut private_key)
+            .unwrap();
         assert_eq!(
-            to_hex(key.private_key_bytes().as_ref()),
+            to_hex(&private_key),
             text(case, "identity_private_key_hex"),
             "{}",
             id(case)
         );
+        let key = seed.identity_key();
+        let public_key = ed25519_dalek::SigningKey::from_bytes(&private_key)
+            .verifying_key()
+            .to_bytes();
+        assert_eq!(key.public_key(), public_key, "{}", id(case));
         assert_eq!(
             b64::encode(&key.public_key()),
             text(case, "identity_public_key"),
@@ -327,7 +356,10 @@ fn declaration_keys_derive_from_their_seeds() {
     let data = load("identity/declarations.json");
     for key in cases(&data, "keys") {
         let seed = seed(key);
-        assert_eq!(mnemonic::to_text(&seed, Language::English), text(key, "english"));
+        assert_eq!(
+            mnemonic::to_text(&seed, Language::English).as_str(),
+            text(key, "english")
+        );
         assert_eq!(b64::encode(&seed.identity_key().public_key()), text(key, "public_key"));
     }
 }
@@ -337,7 +369,7 @@ fn declaration_verification() {
     for file in ["identity/declarations.json", "identity/chain-limit.json"] {
         let data = load(file);
         for case in cases(&data, "verify") {
-            let decl = value(&case["declaration"]);
+            let decl = built(&case["declaration"]);
             let got = declaration::verify_declaration(
                 &decl,
                 text(case, "expected_user_id"),
@@ -359,12 +391,23 @@ fn declaration_verification() {
 }
 
 #[test]
+fn declarations_read_from_their_text() {
+    let data = load("identity/declarations.json");
+    for case in cases(&data, "texts") {
+        let got = declaration::verify_declaration_text(
+            text(case, "text"),
+            text(case, "expected_user_id"),
+            &key32(text(case, "actual_master_key")),
+        );
+        assert_eq!(result_of(got, |e| e.code()), text(case, "result"), "{}", id(case));
+    }
+}
+
+#[test]
 fn rotation_verification() {
     let data = load("identity/declarations.json");
     for case in cases(&data, "rotations") {
-        let result = declaration::verify_rotation(&value(&case["statement"]))
-            .err()
-            .map_or("valid", |e| e.code());
+        let result = result_of(declaration::verify_rotation(&built(&case["statement"])), |e| e.code());
         assert_eq!(result, text(case, "result"), "{}", id(case));
     }
 }
@@ -400,7 +443,9 @@ fn rotations_and_declarations_are_signed_like_the_vectors() {
     let object = expected.as_object().unwrap();
     let chain = object["chain"].as_array().unwrap();
     let ts = |v: &Value| Timestamp::from_millis(v.as_object().unwrap()["ts"].as_integer().unwrap());
-    let rotation = declaration::rotation_statement(&root, &second.public_key(), ts(&chain[0]));
+    // Any time of the day gives its midnight.
+    let later = Timestamp::from_millis(ts(&chain[0]).as_millis() + 86_399_999);
+    let rotation = declaration::rotation_statement(&root, &second.public_key(), later).unwrap();
     assert_eq!(rotation, chain[0]);
     let master = key32(object["cross_signing_master_key"].as_str().unwrap());
     let built = declaration::declaration(
@@ -423,7 +468,7 @@ fn key_login_signatures() {
     for case in cases(&data, "cases") {
         let challenge = key32(text(case, "challenge"));
         let now = Timestamp::from_millis(case["now_ms"].as_i64().unwrap());
-        let signature = value(&case["signature"]);
+        let signature = built(&case["signature"]);
         let result = key_login::verify_key_login(
             &signature,
             &key32(text(case, "public_key")),
@@ -431,18 +476,146 @@ fn key_login_signatures() {
             &challenge,
             now,
         );
-        assert_eq!(
-            result.err().map_or("valid", |e| e.code()),
-            text(case, "result"),
-            "{}",
-            id(case)
-        );
+        assert_eq!(result_of(result, |e| e.code()), text(case, "result"), "{}", id(case));
         if id(case) == "login" {
             assert_eq!(
-                key_login::key_login(&key, text(case, "server_name"), &challenge, now),
+                key_login::key_login(&key, text(case, "server_name"), &challenge, now).unwrap(),
                 signature
             );
         }
+    }
+    for case in cases(&data, "texts") {
+        let result = key_login::verify_key_login_text(
+            text(case, "text"),
+            &key32(text(case, "public_key")),
+            text(case, "server_name"),
+            &key32(text(case, "challenge")),
+            Timestamp::from_millis(case["now_ms"].as_i64().unwrap()),
+        );
+        assert_eq!(result_of(result, |e| e.code()), text(case, "result"), "{}", id(case));
+    }
+}
+
+fn purpose(name: &str) -> ReauthPurpose {
+    ReauthPurpose::parse(name).unwrap_or_else(|| panic!("unknown purpose {name}"))
+}
+
+#[test]
+fn key_reauth_signatures() {
+    let data = load("identity/key-reauth.json");
+    let key = seed(&data["key"]).identity_key();
+    assert_eq!(b64::encode(&key.public_key()), text(&data["key"], "public_key"));
+    let mut built_valid = 0;
+    for case in cases(&data, "cases") {
+        let reauth_id = key32(text(case, "reauth_id"));
+        let now = Timestamp::from_millis(case["now_ms"].as_i64().unwrap());
+        let signature = built(&case["signature"]);
+        let expected = purpose(text(case, "purpose"));
+        let result = key_reauth::verify_key_reauth(
+            &signature,
+            &key32(text(case, "public_key")),
+            text(case, "server_name"),
+            &reauth_id,
+            expected,
+            now,
+        );
+        assert_eq!(result_of(result, |e| e.code()), text(case, "result"), "{}", id(case));
+        if ["deactivate", "matrix-uia"].contains(&id(case)) {
+            let ts = Timestamp::from_millis(signature.as_object().unwrap()["ts"].as_integer().unwrap());
+            let made = key_reauth::key_reauth(&key, text(case, "server_name"), &reauth_id, expected, ts).unwrap();
+            assert_eq!(made, signature, "{}", id(case));
+            built_valid += 1;
+        }
+    }
+    assert_eq!(built_valid, 2);
+    for case in cases(&data, "texts") {
+        let result = key_reauth::verify_key_reauth_text(
+            text(case, "text"),
+            &key32(text(case, "public_key")),
+            text(case, "server_name"),
+            &key32(text(case, "reauth_id")),
+            purpose(text(case, "purpose")),
+            Timestamp::from_millis(case["now_ms"].as_i64().unwrap()),
+        );
+        assert_eq!(result_of(result, |e| e.code()), text(case, "result"), "{}", id(case));
+    }
+}
+
+#[test]
+fn rotation_proofs() {
+    let data = load("identity/rotation-proof.json");
+    let named = |name: &str| {
+        let key = cases(&data, "keys").iter().find(|k| id(k) == name).unwrap();
+        assert_eq!(
+            b64::encode(&seed(key).identity_key().public_key()),
+            text(key, "public_key")
+        );
+        seed(key).identity_key()
+    };
+    for case in cases(&data, "cases") {
+        let proof = built(&case["proof"]);
+        let result = rotation_proof::verify_rotation_proof(
+            &proof,
+            text(case, "server_name"),
+            &key32(text(case, "current_key")),
+            Timestamp::from_millis(case["now_ms"].as_i64().unwrap()),
+        );
+        assert_eq!(result_of(result, |e| e.code()), text(case, "result"), "{}", id(case));
+    }
+    // The first case, built again: the root key rotates to the second key.
+    let case = cases(&data, "cases")
+        .iter()
+        .find(|c| id(c) == "first-rotation")
+        .unwrap();
+    let expected = built(&case["proof"]);
+    let object = expected.as_object().unwrap();
+    let (root, second) = (named("alice root"), named("alice second"));
+    let rotation_ts = object["rotation"].as_object().unwrap()["ts"].as_integer().unwrap();
+    let rotation =
+        declaration::rotation_statement(&root, &second.public_key(), Timestamp::from_millis(rotation_ts)).unwrap();
+    assert_eq!(rotation, object["rotation"]);
+    let ts = Timestamp::from_millis(object["ts"].as_integer().unwrap());
+    let made = rotation_proof::rotation_proof(&second, text(case, "server_name"), &rotation, ts).unwrap();
+    assert_eq!(made, expected);
+}
+
+// ---------------------------------------------------------------------------
+// oidc-nonce/
+
+#[test]
+fn oidc_nonces() {
+    let data = load("oidc-nonce/nonce.json");
+    for case in cases(&data, "cases") {
+        let server_nonce = key32(text(case, "server_nonce"));
+        assert_eq!(
+            oidc_nonce::login_nonce(&server_nonce, text(case, "server_name")),
+            text(case, "nonce"),
+            "{}",
+            id(case)
+        );
+    }
+    let data = load("oidc-nonce/reauth.json");
+    for case in cases(&data, "cases") {
+        let reauth_id = key32(text(case, "reauth_id"));
+        let preimage = [
+            oidc_nonce::REAUTH_LABEL,
+            &reauth_id,
+            text(case, "server_name").as_bytes(),
+        ]
+        .concat();
+        assert_eq!(to_hex(&preimage), text(case, "preimage_hex"), "{}", id(case));
+        assert_eq!(
+            oidc_nonce::reauth_nonce(&reauth_id, text(case, "server_name")),
+            text(case, "nonce"),
+            "{}",
+            id(case)
+        );
+        assert_eq!(
+            oidc_nonce::login_nonce(&reauth_id, text(case, "server_name")),
+            text(case, "login_nonce"),
+            "{}",
+            id(case)
+        );
     }
 }
 

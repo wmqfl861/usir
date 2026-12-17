@@ -90,8 +90,11 @@ impl IdentityKey {
         signing::sign(object, &self.0)
     }
 
-    /// The 32-byte private key (RFC 8032). Only for the test vectors.
-    pub fn private_key_bytes(&self) -> Zeroizing<[u8; 32]> {
+    /// The 32-byte private key (RFC 8032), for the tests of this crate. Nothing
+    /// outside it gets the private key; `tests/vectors.rs` checks the derived
+    /// bytes through the public key.
+    #[cfg(test)]
+    pub(crate) fn private_key_bytes(&self) -> Zeroizing<[u8; 32]> {
         Zeroizing::new(self.0.to_bytes())
     }
 }

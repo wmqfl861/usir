@@ -17,7 +17,7 @@
   ],
   "properties": {
     "v": {
-      "description": "Version. Only 1 exists: a verifier rejects any other value, because it cannot know what a signed field it does not understand would mean.",
+      "description": "Version 1. A verifier answers unsupported_version, not malformed, for a larger integer, so the app can ask the user to update.",
       "const": 1
     },
     "ctx": {
@@ -34,6 +34,7 @@
       "pattern": "^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$"
     },
     "ts": {
+      "description": "When it was made, written as midnight UTC of that day; only for display.",
       "$ref": "../events/defs.schema.json#/$defs/ts_ms"
     },
     "sig": {

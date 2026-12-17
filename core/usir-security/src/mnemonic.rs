@@ -6,6 +6,9 @@
 //! 12 indices of 11 bits into the English or the Simplified Chinese word list.
 //! The word lists are compiled in from `contracts/formats/bip39/`, whose
 //! SHA-256 identity.md pins.
+//!
+//! A mnemonic is the seed in other words, so what this module hands out is
+//! wiped when dropped, and so is what it builds while reading one.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -13,6 +16,7 @@ use std::sync::OnceLock;
 
 use sha2::{Digest as _, Sha256};
 use unicode_normalization::UnicodeNormalization as _;
+use zeroize::Zeroizing;
 
 use crate::seed::{IdentitySeed, SEED_BYTES};
 
@@ -101,34 +105,50 @@ fn checksum(seed: &[u8; SEED_BYTES]) -> u16 {
 }
 
 /// The 12 words of `seed`.
-pub fn words(seed: &IdentitySeed, language: Language) -> Vec<&'static str> {
-    let seed_bits = u128::from_be_bytes(*seed.expose());
+pub fn words(seed: &IdentitySeed, language: Language) -> Zeroizing<Vec<String>> {
+    let seed_bits = Zeroizing::new(u128::from_be_bytes(*seed.expose()));
     let check = checksum(seed.expose());
     let list = language.words();
-    (0..WORDS)
+    let words = (0..WORDS)
         .map(|i| {
             // The 132 bits are the seed and then the checksum. The first 11
             // words take only seed bits; the last takes 7 seed bits and the
             // 4 checksum bits.
             let index = if i < WORDS - 1 {
-                (seed_bits >> (128 - 11 * (i + 1))) & 0x7ff
+                (*seed_bits >> (128 - 11 * (i + 1))) & 0x7ff
             } else {
-                ((seed_bits & 0x7f) << 4) | u128::from(check)
+                ((*seed_bits & 0x7f) << 4) | u128::from(check)
             };
-            list[index as usize]
+            list[index as usize].to_owned()
         })
-        .collect()
+        .collect();
+    Zeroizing::new(words)
 }
 
 /// The mnemonic as the app shows it: the words separated by one space.
-pub fn to_text(seed: &IdentitySeed, language: Language) -> String {
-    words(seed, language).join(" ")
+pub fn to_text(seed: &IdentitySeed, language: Language) -> Zeroizing<String> {
+    Zeroizing::new(words(seed, language).join(" "))
 }
 
-fn typed_words(text: &str) -> Vec<String> {
-    let normalized: String = text.nfkc().collect();
-    let mut words = Vec::new();
-    for token in normalized.split(char::is_whitespace).filter(|t| !t.is_empty()) {
+/// Step 1 of reading: invisible format characters that pasted text may
+/// carry. U+200B is not among them; it separates words.
+fn is_invisible(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{ad}' | '\u{200c}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{2069}' | '\u{feff}'
+    )
+}
+
+/// Step 3: Unicode White_Space, and the zero width space.
+fn is_separator(ch: char) -> bool {
+    ch.is_whitespace() || ch == '\u{200b}'
+}
+
+fn typed_words(text: &str) -> Zeroizing<Vec<String>> {
+    let visible = Zeroizing::new(text.chars().filter(|c| !is_invisible(*c)).collect::<String>());
+    let normalized = Zeroizing::new(visible.nfkc().collect::<String>());
+    let mut words = Zeroizing::new(Vec::new());
+    for token in normalized.split(is_separator).filter(|t| !t.is_empty()) {
         if token.is_ascii() {
             words.push(token.to_ascii_lowercase());
         } else {
@@ -150,23 +170,23 @@ pub fn parse(text: &str) -> Result<(Language, IdentitySeed), MnemonicError> {
         Language::ChineseSimplified
     };
     let index = &language.list().index;
-    let mut bits = 0u128;
-    let mut last = 0u16;
+    let mut bits = Zeroizing::new(0u128);
+    let mut last = Zeroizing::new(0u16);
     for (i, word) in words.iter().enumerate() {
         let value = *index.get(word.as_str()).ok_or(MnemonicError::UnknownWord)?;
         if i < WORDS - 1 {
-            bits = (bits << 11) | u128::from(value);
+            *bits = (*bits << 11) | u128::from(value);
         } else {
-            last = value;
+            *last = value;
         }
     }
     // 121 bits so far; the last word adds 7 seed bits and the 4 checksum bits.
-    let seed_bits = (bits << 7) | u128::from(last >> 4);
-    let seed = seed_bits.to_be_bytes();
-    if last & 0xf != checksum(&seed) {
+    let seed_bits = Zeroizing::new((*bits << 7) | u128::from(*last >> 4));
+    let seed = Zeroizing::new(seed_bits.to_be_bytes());
+    if *last & 0xf != checksum(&seed) {
         return Err(MnemonicError::BadChecksum);
     }
-    Ok((language, IdentitySeed::from_bytes(seed)))
+    Ok((language, IdentitySeed::from_bytes(*seed)))
 }
 
 #[cfg(test)]
@@ -200,7 +220,7 @@ mod tests {
     fn bip39_known_answers() {
         let seed = IdentitySeed::from_bytes([0x7f; 16]);
         assert_eq!(
-            to_text(&seed, Language::English),
+            to_text(&seed, Language::English).as_str(),
             "legal winner thank year wave sausage worth useful legal winner thank yellow"
         );
         assert_eq!(
@@ -209,6 +229,22 @@ mod tests {
                 .next_back(),
             Some("about")
         );
+    }
+
+    #[test]
+    fn invisible_characters_are_dropped_and_zero_width_spaces_separate() {
+        let seed = IdentitySeed::from_bytes([0x7f; 16]);
+        let text = to_text(&seed, Language::English);
+        let with_marks: String = text
+            .split(' ')
+            .map(|w| format!("\u{feff}{}\u{ad}{}", &w[..1], &w[1..]))
+            .collect::<Vec<_>>()
+            .join("\u{200b}");
+        let (_, read) = parse(&with_marks).unwrap();
+        assert_eq!(read.expose(), seed.expose());
+        // A zero width space inside a word splits it.
+        let split = text.replacen("legal", "le\u{200b}gal", 1);
+        assert_eq!(parse(&split).err(), Some(MnemonicError::WrongWordCount));
     }
 
     #[test]

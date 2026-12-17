@@ -165,6 +165,41 @@
       "id": "bad-checksum-last-word",
       "input": "legal winner thank year wave sausage worth useful legal winner thank zoo",
       "error": "bad_checksum"
+    },
+    {
+      "id": "english-invisible-characters",
+      "input": "﻿legal winner thank ye­ar wave sausage worth useful legal winner thank yellow‎",
+      "note": "A byte order mark, a soft hyphen inside a word and a direction mark, as pasted text may carry; they are dropped.",
+      "language": "english",
+      "seed_hex": "7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f"
+    },
+    {
+      "id": "english-zero-width-space",
+      "input": "legal​winner​thank​year​wave​sausage​worth​useful​legal​winner​thank​yellow",
+      "note": "U+200B separates words like a space.",
+      "language": "english",
+      "seed_hex": "7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f"
+    },
+    {
+      "id": "chinese-bidi-and-joiners",
+      "input": "‫枪‍疫‍霉‍尝‍俩‍闹‍饿‍贤‍枪‍疫‍霉‍卿‬",
+      "note": "Direction embedding and zero width joiners are dropped.",
+      "language": "chinese_simplified",
+      "seed_hex": "7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f"
+    },
+    {
+      "id": "english-word-joiner-inside",
+      "input": "le⁠gal winner thank year wave sausage worth useful legal winner thank yellow",
+      "note": "U+2060 inside a word is dropped, so the word reads whole.",
+      "language": "english",
+      "seed_hex": "7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f"
+    },
+    {
+      "id": "english-every-invisible-character",
+      "input": "l­⁢egal w‌⁣inner t‍⁤hank y‎⁦ear w‏⁧ave s‪⁨ausage w‫⁩orth u‬﻿seful l‭egal w‮inner t⁠hank y⁡ellow",
+      "note": "Every character that step 1 drops, each inside a word.",
+      "language": "english",
+      "seed_hex": "7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f"
     }
   ]
 }
