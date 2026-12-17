@@ -34,6 +34,12 @@ abstract final class UsirErrorCodes {
   /// auth (owner wp1), HTTP 403
   static const String authInviteCodeRequired = 'USIR_AUTH_INVITE_CODE_REQUIRED';
 
+  /// auth (owner wp1), HTTP 403
+  static const String authKeyChainFull = 'USIR_AUTH_KEY_CHAIN_FULL';
+
+  /// auth (owner wp1), HTTP 404
+  static const String authKeyNotRegistered = 'USIR_AUTH_KEY_NOT_REGISTERED';
+
   /// auth (owner wp1), HTTP 409
   static const String authKeyRotationConflict =
       'USIR_AUTH_KEY_ROTATION_CONFLICT';
@@ -214,6 +220,8 @@ abstract final class UsirErrorCodes {
     authDeliveryLimitExceeded,
     authInviteCodeInvalid,
     authInviteCodeRequired,
+    authKeyChainFull,
+    authKeyNotRegistered,
     authKeyRotationConflict,
     authKeyRotationInvalid,
     authKeySignatureInvalid,

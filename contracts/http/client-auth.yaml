@@ -3,7 +3,7 @@
 openapi: 3.1.0
 info:
   title: U社 client API - auth and relay
-  version: 0.3.0
+  version: 0.4.0
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -300,8 +300,13 @@ paths:
         Signature errors, a used or unknown key challenge, a server_name other than this
         server's, a ts more than 10 minutes off, or a key that is not the account's all
         give USIR_AUTH_KEY_SIGNATURE_INVALID; a key that was rotated away gives
-        USIR_AUTH_KEY_SUPERSEDED. A deactivated key identity can never register again
-        (403 M_USER_DEACTIVATED).
+        USIR_AUTH_KEY_SUPERSEDED, also when the rotation happened while the login was
+        under way. A deactivated key identity can never register again
+        (403 M_USER_DEACTIVATED). With login_only true the server never registers:
+        where it would, it uses the key challenge up and answers 404
+        USIR_AUTH_KEY_NOT_REGISTERED, without asking for the proof of work or an invite
+        code. Recovery from the mnemonic sends it (identity.md "恢复"); everything else
+        about a login stays the same.
       security: []
       requestBody:
         required: true
@@ -320,13 +325,17 @@ paths:
                 challenge: {$ref: 'common.yaml#/components/schemas/ChallengeAnswer'}
                 invite_code: {type: string}
                 login_guard: {type: string}
+                login_only:
+                  type: boolean
+                  description: Never register; false when left out.
       responses:
         '200': {$ref: '#/components/responses/Login'}
         '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
         '403': {$ref: 'common.yaml#/components/responses/Forbidden'}
+        '404': {$ref: 'common.yaml#/components/responses/NotFound'}
         '429': {$ref: 'common.yaml#/components/responses/TooManyRequests'}
-      x-usir-errors: [USIR_AUTH_METHOD_DISABLED, USIR_AUTH_INVITE_CODE_REQUIRED, USIR_AUTH_INVITE_CODE_INVALID, USIR_AUTH_CHALLENGE_REQUIRED, USIR_AUTH_CHALLENGE_INVALID, USIR_AUTH_KEY_SIGNATURE_INVALID, USIR_AUTH_KEY_SUPERSEDED, USIR_AUTH_LOGIN_GUARD_REQUIRED, USIR_AUTH_LOGIN_GUARD_INVALID]
+      x-usir-errors: [USIR_AUTH_METHOD_DISABLED, USIR_AUTH_INVITE_CODE_REQUIRED, USIR_AUTH_INVITE_CODE_INVALID, USIR_AUTH_CHALLENGE_REQUIRED, USIR_AUTH_CHALLENGE_INVALID, USIR_AUTH_KEY_SIGNATURE_INVALID, USIR_AUTH_KEY_SUPERSEDED, USIR_AUTH_KEY_NOT_REGISTERED, USIR_AUTH_LOGIN_GUARD_REQUIRED, USIR_AUTH_LOGIN_GUARD_INVALID]
   /_usir/client/v1/auth/reauth/start:
     post:
       operationId: startReauth
@@ -445,7 +454,8 @@ paths:
         signed by the account's current key, a login signature, another server,
         reauth_id or purpose, a ts more than 10 minutes off, or an unknown, used or
         expired reauth_id) gives USIR_AUTH_KEY_SIGNATURE_INVALID, and the verification
-        stays open until it expires. Google and apple: id_token, checked as in
+        stays open until it expires; a key rotated while the verification was under way
+        gives USIR_AUTH_KEY_SUPERSEDED and ends it. Google and apple: id_token, checked as in
         loginGoogle and loginApple (USIR_AUTH_OIDC_TOKEN_INVALID); a nonce that is not
         the one of this reauth_id and server, or an unknown, used or expired reauth_id,
         gives USIR_AUTH_OIDC_NONCE_MISMATCH; both leave the verification open. A token of
@@ -493,7 +503,7 @@ paths:
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
         '403': {$ref: 'common.yaml#/components/responses/Forbidden'}
         '429': {$ref: 'common.yaml#/components/responses/TooManyRequests'}
-      x-usir-errors: [USIR_AUTH_METHOD_DISABLED, USIR_AUTH_CODE_INVALID, USIR_AUTH_CODE_EXPIRED, USIR_AUTH_REAUTH_WRONG_ACCOUNT, USIR_AUTH_OIDC_TOKEN_INVALID, USIR_AUTH_OIDC_NONCE_MISMATCH, USIR_AUTH_KEY_SIGNATURE_INVALID]
+      x-usir-errors: [USIR_AUTH_METHOD_DISABLED, USIR_AUTH_CODE_INVALID, USIR_AUTH_CODE_EXPIRED, USIR_AUTH_REAUTH_WRONG_ACCOUNT, USIR_AUTH_OIDC_TOKEN_INVALID, USIR_AUTH_OIDC_NONCE_MISMATCH, USIR_AUTH_KEY_SIGNATURE_INVALID, USIR_AUTH_KEY_SUPERSEDED]
   /_usir/client/v1/auth/takeover/progress:
     post:
       operationId: reportTakeoverProgress
@@ -622,8 +632,27 @@ paths:
   /_usir/client/v1/auth/key/rotate:
     post:
       operationId: rotateKey
-      summary: Submit a key rotation statement signed by the current key
-      description: The module updates the login key; the old key stops working at once. Only the first statement from a key is accepted.
+      summary: Rotate a key identity's key, from a logged-in device of the account
+      description: >
+        The body carries the proof of possession (key-rotation-proof.schema.json, signed
+        by the new key), which carries the rotation statement (signed by the current
+        key) exactly as signed: formats/identity.md "更换密钥的做法" and "持有证明". The
+        server checks the proof in its 7 steps; step 6, a rotation that does not start
+        at the account's current key, is 409 USIR_AUTH_KEY_ROTATION_CONFLICT, every
+        other step 400 USIR_AUTH_KEY_ROTATION_INVALID with the reason code at the end of
+        the message. Then: a new key this server has recorded for any account (a root,
+        current or replaced key) is USIR_AUTH_KEY_ROTATION_INVALID, a chain that holds
+        64 statements is 403 USIR_AUTH_KEY_CHAIN_FULL, and an account that is not a key
+        identity is USIR_AUTH_KEY_ROTATION_INVALID. Only the first statement from a key
+        is accepted. On acceptance, at once: the old key logs in no more
+        (USIR_AUTH_KEY_SUPERSEDED), login tokens it got and second verifications of the
+        account, started or finished, stop working, every other device of the account
+        is logged out and a takeover in progress is cancelled; the device that asked
+        stays logged in. A device that logs in with the new key afterwards is not
+        affected. A retry of an accepted rotation gets USIR_AUTH_KEY_ROTATION_CONFLICT:
+        the app then logs in with the new key once to see that it went through. Per
+        account 10 requests at once and then one every 10 seconds (429
+        M_LIMIT_EXCEEDED).
       security: [{matrixAccessToken: []}]
       requestBody:
         required: true
@@ -631,10 +660,10 @@ paths:
           application/json:
             schema:
               type: object
-              required: [v, statement]
+              required: [v, proof]
               properties:
                 v: {$ref: 'common.yaml#/components/schemas/V'}
-                statement: {$ref: '../formats/key-rotation.schema.json'}
+                proof: {$ref: '../formats/key-rotation-proof.schema.json'}
       responses:
         '200':
           description: Accepted.
@@ -642,8 +671,11 @@ paths:
             application/json:
               schema: {$ref: 'common.yaml#/components/schemas/Ok'}
         '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+        '403': {$ref: 'common.yaml#/components/responses/Forbidden'}
         '409': {$ref: 'common.yaml#/components/responses/Conflict'}
-      x-usir-errors: [USIR_AUTH_KEY_ROTATION_INVALID, USIR_AUTH_KEY_ROTATION_CONFLICT]
+        '429': {$ref: 'common.yaml#/components/responses/TooManyRequests'}
+      x-usir-errors: [USIR_AUTH_KEY_ROTATION_INVALID, USIR_AUTH_KEY_ROTATION_CONFLICT, USIR_AUTH_KEY_CHAIN_FULL]
   /_usir/client/v1/relay/credentials:
     get:
       operationId: getRelayCredentials
@@ -794,16 +826,28 @@ components:
         directory: {type: boolean, description: Whether this server forwards directory requests.}
         announcements:
           type: array
-          description: Operator announcements. The server cannot email or text users, so announcements are shown in the app.
+          maxItems: 10
+          description: >
+            Operator announcements (provided by the governance part, WP10). The server
+            cannot email or text users, so announcements are shown in the app. Newest
+            first by ts, the same millisecond by id; at most 10, and the whole list at
+            most 65536 bytes as compact UTF-8 JSON. Editing an announcement sets its ts
+            to the time of the edit, so the app tells an edited one by id and ts
+            together.
           items:
             type: object
             required: [id, ts, body]
             properties:
-              id: {type: string}
+              id:
+                type: string
+                pattern: '^[A-Za-z0-9_-]{22}$'
+                description: Made by the server, 22 base64url characters; stays the same when the announcement is edited.
               ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
               title: {type: string, maxLength: 200}
               body: {type: string, maxLength: 10000}
-              lang: {$ref: 'common.yaml#/components/schemas/Lang'}
+              lang:
+                $ref: 'common.yaml#/components/schemas/Lang'
+                description: Optional; the admin pages offer zh and en, other BCP 47 tags may appear.
   requestBodies:
     Empty:
       required: false
