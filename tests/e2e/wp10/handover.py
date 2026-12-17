@@ -15,11 +15,14 @@ reports it, with three encrypted messages of bob's and a plain one: hs2's backen
 the report and its evidence, checked again by hs2 against its own copy, and never sees
 alice's account. carol of hs2 harasses alice in a private chat: hs2's backend gets that
 report too. Not forwarded, hs2 gets neither. A forged announcement in hs1's name is
-dropped: hs1 knows no such report. (That a pickup token works once is checked by the
-module's tests, tests/governance/test_handover.py; the directory's queue comes with
-the directory's part of the hand-over.)
+dropped: hs1 knows no such report. bob's second community is listed: alice's reports of
+it go into the directory's queue too, forwarded or not, fetched back from hs1, and a
+forged announcement to the directory is dropped as well. (That a pickup token works
+once is checked by the module's tests, tests/governance/test_handover.py, and the
+directory's, server/directory/tests/reports.rs.)
 """
 
+import atexit
 import datetime
 import json
 import secrets
@@ -28,6 +31,7 @@ import time
 
 from devenv import (
     ADMIN,
+    DIRECTORY,
     HS1,
     HS2,
     Results,
@@ -83,6 +87,42 @@ def handed_to_hs2(source_report_id, tries=60):
                 return res2["report"]
         time.sleep(0.5)
     return None
+
+
+def directory_rows(table):
+    """The rows of a table of the directory's database, one JSON object a line."""
+    return psql(
+        "directory-db",
+        "directory",
+        "directory",
+        f"SELECT row_to_json(t)::text FROM {table} t",  # noqa: S608
+    )
+
+
+def directory_lists(space_id, tries=60):
+    """Whether the directory has the community, waiting for its pull."""
+    for _ in range(tries):
+        if f'"space_id":"{space_id}","status":"listed"' in directory_rows("entries"):
+            return True
+        time.sleep(0.5)
+    return False
+
+
+def in_directory_queue(source_report_ids, tries=60):
+    """The directory's queued reports of hs1 with these IDs, once all are there."""
+    found = {}
+    for _ in range(tries):
+        found = {}
+        for line in directory_rows("reports").splitlines():
+            line = line.strip()
+            if line.startswith("{"):
+                row = json.loads(line)
+                if row["source_report_id"] in source_report_ids:
+                    found[row["source_report_id"]] = row
+        if len(found) == len(source_report_ids):
+            break
+        time.sleep(0.5)
+    return found
 
 
 def handed_over(report_id, want, tries=30):
@@ -215,6 +255,113 @@ check(
     "",
 )
 
+# AC7: a listed community's reports also go into the directory's queue, forwarded or
+# not; the directory fetches them back from hs1.
+listed, listed_chat = community(HS2, bob, "目录举报检查")
+listing = {"v": 1, "listed": True, "category": "games", "tags": ["检查"], "lang": "zh-Hans"}
+st, res = put_state(HS2, bob, listed, LISTING, listing)
+need("list bob's second community", st, res)
+atexit.register(put_state, HS2, bob, listed, LISTING, {"v": 1, "listed": False})
+for room in (listed, listed_chat):
+    st, res = join(HS1, alice, room, TWO)
+    need("alice joins bob's second community", st, res)
+need("the directory lists it", 200 if directory_lists(listed) else 0, {})
+spam = send(HS2, bob, listed_chat, f"目录里的广告 {tag}")
+need("bob's message reaches hs1", 200 if arrives(HS1, alice, listed_chat, spam) else 0, {})
+listed_target = {"kind": "community", "community": {"server_name": TWO, "space_id": listed}}
+listed_comment = f"上架的社群发广告 {tag}"
+st, res = report(
+    {
+        "v": 1,
+        "target": listed_target,
+        "reason": "spam",
+        "comment": listed_comment,
+        "evidence": [{"type": "room", "room_id": listed_chat, "event_ids": [spam]}],
+    },
+    alice,
+)
+listed_report = res.get("report_id", "")
+st2, res2 = report({"v": 1, "target": listed_target, "reason": "scam", "forward": False}, alice)
+listed_kept = res2.get("report_id", "")
+check(
+    "the reports of the listed community go to the directory, forwarded or not",
+    st == 200
+    and st2 == 200
+    and res.get("recipients")
+    == [
+        {"kind": "this_server"},
+        {"kind": "community_server", "server_name": TWO},
+        {"kind": "directory", "server_name": "directory"},
+    ]
+    and res2.get("recipients")
+    == [{"kind": "this_server"}, {"kind": "directory", "server_name": "directory"}],
+    (got(st, res), got(st2, res2)),
+)
+queued = in_directory_queue([listed_report, listed_kept])
+check(
+    "the directory's queue has both, from hs1, open",
+    sorted(queued) == sorted([listed_report, listed_kept])
+    and all(
+        r["from_server"] == ONE
+        and r["server_name"] == TWO
+        and r["space_id"] == listed
+        and r["state"] == "open"
+        for r in queued.values()
+    ),
+    sorted(queued),
+)
+queued_report = queued.get(listed_report, {}).get("report", {})
+check(
+    "with the comment and the evidence as hs1 checked it, without alice's account",
+    queued_report.get("comment") == listed_comment
+    and [
+        (e.get("event_id"), e.get("status"), e.get("verified_by"), e.get("content", {}).get("body"))
+        for e in queued_report.get("evidence", [])
+    ]
+    == [(spam, "verified", ONE, f"目录里的广告 {tag}")]
+    and alice_id not in json.dumps(queued),
+    "",
+)
+check(
+    "hs1 records the pickups of hs2 and the directory",
+    handed_over(
+        listed_report,
+        [
+            {"kind": "community_server", "server_name": TWO, "state": "picked_up"},
+            {"kind": "directory", "server_name": "directory", "state": "picked_up"},
+        ],
+    )
+    == [
+        {"kind": "community_server", "server_name": TWO, "state": "picked_up"},
+        {"kind": "directory", "server_name": "directory", "state": "picked_up"},
+    ],
+    "",
+)
+check(
+    "hs2 has the forwarded one only",
+    handed_to_hs2(listed_report) is not None and handed_to_hs2(listed_kept, tries=1) is None,
+    "",
+)
+forged_listed = "r_" + secrets.token_urlsafe(16)[:22]
+st, res = req(
+    DIRECTORY,
+    "POST",
+    "/v1/reports",
+    {
+        "v": 1,
+        "from_server": ONE,
+        "report_id": forged_listed,
+        "pickup_token": secrets.token_urlsafe(32)[:43],
+    },
+)
+check("the directory answers a forged announcement at once", (st, res) == (202, {"v": 1}), "")
+time.sleep(3)
+check(
+    "and keeps nothing of it",
+    in_directory_queue([forged_listed], tries=1) == {},
+    "",
+)
+
 # Not forwarded: neither server gets it.
 st, res = report({"v": 1, "target": dm_target, "reason": "spam", "forward": False}, alice)
 kept = res.get("report_id", "")
@@ -275,13 +422,27 @@ check(
     and f"report {dm_report} picked up by the peer_server" in log1,
     "",
 )
+log3 = logs("directory", started)
 check(
-    "neither log has the key, the content or the comment",
+    "the directory's log shows the queued reports and the dropped forgery",
+    log3.count("report received") >= 2 and "report announcement dropped: not handed over" in log3,
+    "",
+)
+check(
+    "no log has the key, the contents or the comments, the directory's no account",
     not any(
         s in log
-        for log in (log1, log2)
-        for s in [session["exports"]["0"], *bodies, comment, f"你给我等着 {tag}"]
-    ),
+        for log in (log1, log2, log3)
+        for s in [
+            session["exports"]["0"],
+            *bodies,
+            comment,
+            f"你给我等着 {tag}",
+            f"目录里的广告 {tag}",
+            listed_comment,
+        ]
+    )
+    and alice_id not in log3,
     "",
 )
 sys.exit(results.finish())
