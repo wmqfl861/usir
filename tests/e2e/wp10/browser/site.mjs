@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // The website in a real browser (AC: 官网的跳转页不加载第三方资源，页面里的脚本不把井号后面的内容发出去，
-// 由自动化测试检查页面发出的请求; 第三方登录的回调页只在浏览器本地取出身份令牌并交还给 App).
+// 由自动化测试检查页面发出的请求; 第三方登录的回调页只在浏览器本地取出身份令牌并交还给 App; R10-09:
+// 使用规则、封号理由和申诉途径的页面可以打开、中英文齐全).
 //
 //   cd web/site && npm ci && npm run build
 //   cd tests/e2e/wp10/browser && npm ci && npx playwright install chromium
@@ -9,7 +10,8 @@
 // Serves web/site/dist with web/site/tools/serve.ts (the rules a production server must
 // follow too) on a free local port; needs no dev environment. Opens every page and
 // checks that the only request a page makes is the page itself (and, on /oidc, the
-// hand-back to usir://oidc), that no request carries what was after "#", that nothing
+// hand-back to usir://oidc), that every text page is there in both languages with the
+// same sections, linked from every page, that no request carries what was after "#", that nothing
 // breaks the pages' content security policy, sets a cookie or fills web storage, that
 // no page can be framed, and that /u and /c read all 46 web vectors of
 // contracts/testvectors/links/links.json the way the core library does. USIR_SITE_DIST
@@ -20,6 +22,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
+import { TEXT_PAGES } from "../../../../web/site/tools/pages.ts";
 import { createSiteServer } from "../../../../web/site/tools/serve.ts";
 
 const ROOT = fileURLToPath(new URL("../../../../", import.meta.url));
@@ -106,6 +109,16 @@ try {
     ["/en/", "U社"],
     ["/download", "下载 U社"],
     ["/en/download", "Get U社"],
+    ["/announcements", "公告 · U社"],
+    ["/en/announcements", "Announcements · U社"],
+    ["/rules", "使用规则 · U社"],
+    ["/en/rules", "Rules · U社"],
+    ["/privacy", "隐私说明 · U社"],
+    ["/en/privacy", "Privacy · U社"],
+    ["/appeals", "封号的理由和申诉 · U社"],
+    ["/en/appeals", "Suspensions and appeals · U社"],
+    ["/self-host", "自建 U社 服务器 · U社"],
+    ["/en/self-host", "Run your own U社 server · U社"],
     [`/u#${USER}/${KEY}`, "U社 联系人链接"],
     [`/c#hs1.usir.test/${SPACE}`, "U社 社群链接"],
     ["/u#nothing", "链接不完整"],
@@ -122,6 +135,64 @@ try {
     check(`${path}: cannot be framed`, csp.includes("frame-ancestors 'none'"));
     check(`${path}: sends no referrer`, response.headers()["referrer-policy"] === "no-referrer");
     check(`${path}: nothing breaks its content security policy`, await quiet(address));
+  }
+
+  // The text pages: linked from every ordinary page, in both languages with the same
+  // sections, each a click away from the other; a draft says so and stays out of search.
+  for (const prefix of ["", "/en"]) {
+    const expected = TEXT_PAGES.map((name) => `${prefix}/${name}`);
+    const linked = [];
+    for (const from of [`${prefix}/`, `${prefix}/download`, ...expected]) {
+      await visit(from);
+      const hrefs = await page.$$eval("footer a", (links) =>
+        links.map((a) => a.getAttribute("href")),
+      );
+      linked.push(JSON.stringify(hrefs) === JSON.stringify(expected));
+    }
+    check(
+      `every page under ${prefix || "/"} links to all text pages in its language`,
+      linked.every(Boolean),
+    );
+  }
+  const sections = () =>
+    page.evaluate(() =>
+      [...document.querySelectorAll("main [id]")].map((e) => `${e.tagName} ${e.id}`),
+    );
+  for (const name of TEXT_PAGES) {
+    const shown = {};
+    for (const [prefix, lang, other] of [
+      ["", "zh-CN", "/en"],
+      ["/en", "en", ""],
+    ]) {
+      const path = `${prefix}/${name}`;
+      await visit(path);
+      shown[lang] = {
+        sections: await sections(),
+        draft: await page.isVisible("p.draft"),
+        noindex: (await page.locator('meta[name="robots"][content="noindex"]').count()) === 1,
+        html: await page.getAttribute("html", "lang"),
+      };
+      await Promise.all([
+        page.waitForURL(`${BASE}${other}/${name}`),
+        page.click("header a[hreflang]"),
+      ]);
+      check(
+        `${path}: its language link opens the same page in the other language`,
+        (await page.getAttribute("html", "lang")) !== lang,
+      );
+    }
+    check(
+      `/${name}: Chinese and English have the same sections`,
+      shown["zh-CN"].html === "zh-CN" &&
+        shown.en.html === "en" &&
+        JSON.stringify(shown["zh-CN"].sections) === JSON.stringify(shown.en.sections),
+    );
+    check(
+      `/${name}: a draft in both or neither, and a draft is kept out of search engines`,
+      shown["zh-CN"].draft === shown.en.draft &&
+        shown["zh-CN"].noindex === shown["zh-CN"].draft &&
+        shown.en.noindex === shown.en.draft,
+    );
   }
 
   // /u and /c.

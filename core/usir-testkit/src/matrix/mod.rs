@@ -40,7 +40,13 @@
 //! Besides the interfaces, [`FakeMatrix`] has controls only tests use, for
 //! what a dishonest or broken server could do: put an account into a room on
 //! its own, keep the room keys from a member, replace an account's
-//! cross-signing identity and devices, change or delete account data.
+//! cross-signing identity and devices, change or delete account data. It
+//! also delivers unencrypted to-device messages
+//! ([`FakeMatrix::send_plain_to_device`]), as from an account without
+//! device keys; clients take them only for the types in
+//! [`PLAIN_TO_DEVICE_TYPES`], and those types only unencrypted.
+//!
+//! [`PLAIN_TO_DEVICE_TYPES`]: usir_types::matrix::PLAIN_TO_DEVICE_TYPES
 //!
 //! Each account has a profile of the fields written with
 //! `set_profile_field`, with Synapse's limits; `displayname` and
@@ -78,7 +84,7 @@ use usir_types::error::codes;
 use usir_types::error_codes::USIR_AUTH_LOGIN_NOT_ALLOWED;
 use usir_types::matrix::{
     CreateRoom, DeviceInfo, DeviceTarget, EventEncryption, KeyRule, KeyRuleAlert, Member, Membership, RoomEvent,
-    Session, StateEvent, SyncItem, ToDeviceEvent, ToDeviceReport, codes as matrix_codes,
+    Session, StateEvent, SyncItem, ToDeviceEvent, ToDeviceReport, codes as matrix_codes, is_plain_to_device_type,
 };
 use usir_types::{
     Clock, CryptoGateway, DeviceId, ErrorKind, EventId, MasterKey, MatrixGateway, Result, RoomId, SecretBytes,
@@ -1172,6 +1178,39 @@ impl FakeMatrix {
         server.set_global_account_data(user, event_type, content);
         Ok(())
     }
+
+    /// Test control: the server delivers an unencrypted to-device message
+    /// from `sender` to `device` of `user`, or to all its devices with
+    /// `None`, as for one sent through the client API. `sender` is any
+    /// account, also one that does not exist here, such as the service
+    /// account of a community's server. The devices take it only if
+    /// `event_type` is one of [`usir_types::matrix::PLAIN_TO_DEVICE_TYPES`],
+    /// as the real client does. Fails for an unknown `user`.
+    pub fn send_plain_to_device(
+        &self,
+        sender: &UserId,
+        user: &UserId,
+        device: Option<&DeviceId>,
+        event_type: &str,
+        content: Value,
+    ) -> Result<()> {
+        let mut server = self.lock();
+        server.account(user)?;
+        if !is_plain_to_device_type(event_type) {
+            return Ok(());
+        }
+        let item = SyncItem::ToDevice(ToDeviceEvent {
+            sender: sender.clone(),
+            sender_device: None,
+            event_type: event_type.to_owned(),
+            content,
+        });
+        match device {
+            Some(device) => server.push(user, device, item),
+            None => server.push_to_account(user, &item),
+        }
+        Ok(())
+    }
 }
 
 /// One device on a [`FakeMatrix`]. Clones are the same device.
@@ -1521,6 +1560,23 @@ impl MatrixGateway for FakeMatrixClient {
         Ok(server.room(room)?.state.get(&key).map(|entry| entry.content.clone()))
     }
 
+    async fn room_creator(&self, room: &RoomId) -> Result<Option<UserId>> {
+        let server = self.server.lock();
+        let (me, _) = self.me(&server)?;
+        // Every membership comes with the creation event: the state of a
+        // room joined, and the stripped state of an invite or a knock.
+        let Some(known) = server.rooms.get(room) else {
+            return Ok(None);
+        };
+        if !known.members.contains_key(&me) {
+            return Ok(None);
+        }
+        Ok(known
+            .state
+            .get(&("m.room.create".to_owned(), String::new()))
+            .map(|entry| entry.sender.clone()))
+    }
+
     async fn members(&self, room: &RoomId) -> Result<Vec<Member>> {
         let server = self.server.lock();
         let (me, _) = self.me(&server)?;
@@ -1645,6 +1701,10 @@ impl MatrixGateway for FakeMatrixClient {
         let mut report = ToDeviceReport::default();
         for target in targets {
             if server.cross_signed(&target.user_id, &target.device_id) {
+                // The receiving client takes these types only unencrypted.
+                if is_plain_to_device_type(event_type) {
+                    continue;
+                }
                 let item = SyncItem::ToDevice(ToDeviceEvent {
                     sender: me.clone(),
                     sender_device: Some(device.clone()),
@@ -1953,6 +2013,18 @@ impl conformance::MatrixHarness for FakeMatrixHarness {
         self.server
             .set_account_data(&account.user_id, event_type, Some(content))
             .expect("the account exists");
+    }
+
+    async fn send_plain_to_device(
+        &self,
+        sender: &conformance::TestAccount,
+        receiver: &conformance::TestAccount,
+        event_type: &str,
+        content: Value,
+    ) {
+        self.server
+            .send_plain_to_device(&sender.user_id, &receiver.user_id, None, event_type, content)
+            .expect("the receiver exists");
     }
 }
 

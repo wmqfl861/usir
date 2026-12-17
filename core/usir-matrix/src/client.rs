@@ -916,6 +916,19 @@ impl MatrixGateway for MatrixClient {
         self.member_list(&room).await
     }
 
+    async fn room_creator(&self, room: &RoomId) -> Result<Option<UserId>> {
+        self.own_user()?;
+        let room_id = parse_room(room)?;
+        // The SDK keeps the creation event in the room's info, from the
+        // state or the stripped state, also after the stripped state is
+        // dropped when an invited or knocked room is left.
+        Ok(self
+            .client
+            .get_room(&room_id)
+            .and_then(|room| room.create_content())
+            .map(|create| UserId::new(create.creator.as_str())))
+    }
+
     async fn set_key_rule(&self, room: &RoomId, rule: KeyRule) -> Result<()> {
         let own_user = self.own_user()?;
         let sdk_room = self.room(room)?;

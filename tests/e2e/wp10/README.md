@@ -57,7 +57,7 @@ npx playwright install chromium
 npm run settings
 ```
 
-`browser/site.mjs` 用同一个浏览器检查官网（验收标准第 13、15 条），不需要开发环境：它用 `web/site/tools/serve.ts`（上线的服务器也要照它的规则）在本机一个空闲端口上提供 `web/site/dist`，逐页打开。每个页面只发出对自己的一次请求，`/oidc` 另外只有交还 App 的 `usir://oidc`；没有一个请求带着井号后面的内容；没有页面违反内容安全策略、设置 Cookie 或往存储里放东西；别的网站嵌不进 `/u`；`/u` 和 `/c` 读 `contracts/testvectors/links/links.json` 里 46 条网页链接的结果和核心库一致，井号后面单独变了也重新读；`/oidc` 先从地址栏去掉登录结果，按钮原样交还全部内容，页面上看不到令牌；`/u/`、`/u.html` 不跳转、答 404。共 54 项，本机约 5 秒。`USIR_SITE_DIST=<目录>` 检查别处的构建。
+`browser/site.mjs` 用同一个浏览器检查官网（验收标准第 13、15 条，R10-09），不需要开发环境：它用 `web/site/tools/serve.ts`（上线的服务器也要照它的规则）在本机一个空闲端口上提供 `web/site/dist`，逐页打开。每个页面只发出对自己的一次请求，`/oidc` 另外只有交还 App 的 `usir://oidc`；没有一个请求带着井号后面的内容；没有页面违反内容安全策略、设置 Cookie 或往存储里放东西；别的网站嵌不进 `/u`；`/u` 和 `/c` 读 `contracts/testvectors/links/links.json` 里 46 条网页链接的结果和核心库一致，井号后面单独变了也重新读；`/oidc` 先从地址栏去掉登录结果，按钮原样交还全部内容，页面上看不到令牌；`/u/`、`/u.html` 不跳转、答 404。五个文字页（公告、使用规则、隐私说明、封号的理由和申诉、自建服务器）中英文都打得开，每个普通页面的页脚都链接到同一语言的全部五页，页头的语言链接打开另一种语言的同一页，两种语言的小节一样，草稿在两种语言里都注明、都不让搜索引擎收录。共 126 项，本机约 13 秒。`USIR_SITE_DIST=<目录>` 检查别处的构建。
 
 ```sh
 (cd web/site && npm ci && npm run build)
