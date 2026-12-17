@@ -134,6 +134,7 @@ cd /opt/usir && docker compose down
 
 - 入口代理不记访问日志。它的日志只保留证书管理的错误，否则一次失败的请求会连同客户端地址一起记下。
 - 入口代理只在 `/_usir/client/v1/auth/` 和 `/_usir/public/` 两组路径上，把客户端地址放在 `X-Usir-Client-Address` 里交给模块，模块只在内存里用它限速。其他请求不带客户端地址，Synapse 记下的地址只有本机的 127.0.0.1。
+- 联邦只走 443 端口，不开 8448。`/.well-known/matrix/server` 由入口代理自己回答 `{"m.server": "<服务器名>:443"}`，不转给 Synapse：Synapse 重启的那几秒里转过去会答 502，而对方刚启动的 Synapse 会把这次失败记 1 小时，其间改连 8448，就一小时连不上这台服务器。
 - 中继不写日志，凭据里的用户名每天更换，不是账号 ID。
 - Synapse 的日志从 WARNING 起记，访问记录不记。容器的输出由 Docker 保留在几个轮换的文件里。
 

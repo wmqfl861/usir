@@ -17,6 +17,8 @@
 # - No access log, and no other log line that carries a request: only the
 #   certificate management of Caddy (loggers under "tls") reaches the log, at
 #   ERROR. A failed request would otherwise be logged with the client address.
+# - /.well-known/matrix/server is answered by the proxy itself, so that other
+#   servers can always find port 443, even while Synapse restarts.
 {
 	admin off
 	skip_install_trust
@@ -59,6 +61,16 @@ http://127.0.0.1:2080 {
 
 {$USIR_DOMAIN} {
 	import tls_{$USIR_TLS}
+
+	# Federation goes to port 443. The proxy says so itself rather than passing
+	# the request on to Synapse: while Synapse starts or restarts that would be a
+	# 502, and a Synapse that has just started keeps such a failure for an hour
+	# (WELL_KNOWN_INVALID_CACHE_PERIOD) and meanwhile tries port 8448, which is
+	# not open. Synapse's own answer (serve_server_wellknown) is the same.
+	handle /.well-known/matrix/server {
+		header Content-Type application/json
+		respond `{"m.server":"{$USIR_DOMAIN}:443"}` 200
+	}
 
 	@admin path /_synapse/admin /_synapse/admin/*
 	handle @admin {
