@@ -8,8 +8,8 @@
 | --- | --- | --- | --- |
 | [account-id.md](account-id.md) | 常规账号和密钥身份的账号 ID | G1 | `account-id/` |
 | [signing.md](signing.md) | 规范 JSON、签名的通用做法、`ctx` 的登记表 | G1 | `signing/` |
-| [identity.md](identity.md) | 身份种子和助记词、密钥推导、身份声明、更换密钥的声明和更换链、密钥登录的签名 | G1 | `identity/` |
-| [oidc-nonce.md](oidc-nonce.md) | 第三方登录的随机数 | G1 | `oidc-nonce/` |
+| [identity.md](identity.md) | 身份种子和助记词、密钥推导、身份声明、更换密钥的声明和更换链、更换密钥的持有证明、密钥登录的签名、二次验证的签名 | G1 | `identity/` |
+| [oidc-nonce.md](oidc-nonce.md) | 第三方登录和二次验证的随机数 | G1 | `oidc-nonce/` |
 | [links.md](links.md) | 用户链接、社群链接、迁移二维码，第三方登录的回调页 | G1 | `links/` |
 | [key-file.md](key-file.md) | 密钥文件 `usir-identity-v1` | G2 之后 | WP4 第一阶段补 |
 | [backup.md](backup.md) | 备份文件 `usir-backup-v1` | G2 之后 | WP4 第一阶段补 |

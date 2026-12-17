@@ -39,6 +39,7 @@ def test_the_directory_has_its_own_pipeline() -> None:
     assert set(select(config, ["core/usir-types/src/error_codes.rs"])) >= {"contracts", "directory"}
     assert select(config, ["contracts/testvectors/signing/canonical-json.json"]) == [
         "contracts",
+        "server",
         "directory",
         "core",
     ]
@@ -46,7 +47,11 @@ def test_the_directory_has_its_own_pipeline() -> None:
 
 def test_the_core_library_runs_when_its_test_vectors_change() -> None:
     config = load_config()
-    assert select(config, ["contracts/testvectors/identity/derive.json"]) == ["contracts", "core"]
+    assert select(config, ["contracts/testvectors/identity/derive.json"]) == [
+        "contracts",
+        "server",
+        "core",
+    ]
     assert select(config, ["contracts/formats/bip39/english.txt"]) == ["contracts", "core"]
     assert select(config, ["contracts/formats/identity.md"]) == ["contracts"]
 
@@ -56,11 +61,27 @@ def test_the_website_runs_when_its_link_vectors_or_browser_check_change() -> Non
     config = load_config()
     assert set(select(config, ["contracts/testvectors/links/links.json"])) == {
         "contracts",
+        "server",
         "core",
         "web",
     }
     assert select(config, ["tests/e2e/wp10/browser/site.mjs"]) == ["web"]
     assert "web" not in select(config, ["contracts/testvectors/identity/derive.json"])
+
+
+def test_the_server_runs_when_a_contract_its_tests_read_changes() -> None:
+    # The module tests read the OpenAPI files, the event schemas and the test vectors;
+    # a contract change that breaks them must not wait for the next server PR.
+    config = load_config()
+    for path in [
+        "contracts/http/client-auth.yaml",
+        "contracts/events/defs.schema.json",
+        "contracts/testvectors/identity/key-login.json",
+        "contracts/testvectors/oidc-nonce/reauth.json",
+    ]:
+        assert "server" in select(config, [path]), path
+    assert "server" not in select(config, ["contracts/formats/identity.md"])
+    assert "server" not in select(config, ["contracts/proto/usir/p2p/v1/frame.proto"])
 
 
 def test_the_trace_table_is_checked_by_the_tools_pipeline() -> None:

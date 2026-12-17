@@ -50,8 +50,13 @@ pipelines:
     # generated constants of web/shared/), and the smoke test fetches them.
     - web/admin/
     - web/shared/
-    # The integration test asserts these responses on the pinned Synapse.
-    - contracts/testvectors/errors/
+    # The module tests read the contracts they implement: the C3 OpenAPI files,
+    # the C4 event schemas and the C7 test vectors (signing, account IDs, key
+    # login, the third-party login nonces; the integration test asserts the
+    # errors/ responses on the pinned Synapse).
+    - contracts/http/
+    - contracts/events/
+    - contracts/testvectors/
     - .github/workflows/server.yml
   directory:
     - server/directory/
