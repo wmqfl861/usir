@@ -519,6 +519,16 @@ async fn api_details() {
         let (status, got) = dir.post("/v1/search", body).await;
         assert_eq!((status, got["errcode"].as_str()), (400, Some(errcode)));
     }
+    // Bodies are at most 16 KiB.
+    let padding = "x".repeat(16 * 1024);
+    for path in ["/v1/submit", "/v1/search", "/v1/reports"] {
+        let (status, got) = dir.post(path, json!({"v": 1, "padding": padding})).await;
+        assert_eq!(
+            (status, got["errcode"].as_str()),
+            (413, Some("M_TOO_LARGE")),
+            "{path}"
+        );
+    }
     // Search text never goes into a URL.
     let (status, got, _) = dir.get("/v1/search?q=%E8%B7%91%E6%AD%A5").await;
     assert_eq!(

@@ -1,0 +1,138 @@
+{
+  "channels": 30,
+  "checks": [
+    {
+      "detail": {},
+      "name": "scale: the new member reads all 100 sessions",
+      "ok": true
+    },
+    {
+      "detail": {},
+      "name": "scale: the new member reads all 1000 sessions",
+      "ok": true
+    },
+    {
+      "detail": {},
+      "name": "scale: the new member reads all 5000 sessions",
+      "ok": true
+    },
+    {
+      "detail": {},
+      "name": "scale: the new member reads all 10000 sessions",
+      "ok": true
+    }
+  ],
+  "data": {
+    "run_s": 674.548,
+    "scale.level0": {
+      "admin_ready_s": 1.234,
+      "bundle_bytes": 52929,
+      "bytes_per_key": 529.0,
+      "invite_s": 0.199,
+      "join_with_import_s": 0.155,
+      "keys": 100,
+      "read": 100,
+      "readable_after_s": 0.126,
+      "send_s": 4.419,
+      "sessions": 100,
+      "withheld": 0
+    },
+    "scale.level1": {
+      "admin_ready_s": 1.25,
+      "bundle_bytes": 529029,
+      "bytes_per_key": 529.0,
+      "invite_s": 0.189,
+      "join_with_import_s": 0.371,
+      "keys": 1000,
+      "read": 1000,
+      "readable_after_s": 0.666,
+      "send_s": 45.398,
+      "sessions": 1000,
+      "withheld": 0
+    },
+    "scale.level2": {
+      "admin_ready_s": 2.293,
+      "bundle_bytes": 2645029,
+      "bytes_per_key": 529.0,
+      "invite_s": 0.431,
+      "join_with_import_s": 1.159,
+      "keys": 5000,
+      "read": 5000,
+      "readable_after_s": 3.998,
+      "send_s": 239.186,
+      "sessions": 5000,
+      "withheld": 0
+    },
+    "scale.level3": {
+      "admin_ready_s": 16.588,
+      "bundle_bytes": 5290029,
+      "bytes_per_key": 529.0,
+      "invite_s": 0.916,
+      "join_with_import_s": 3.553,
+      "keys": 10000,
+      "read": 10000,
+      "readable_after_s": 11.893,
+      "send_s": 316.356,
+      "sessions": 10000,
+      "withheld": 0
+    },
+    "scale.levels": [
+      {
+        "admin_ready_s": 1.234,
+        "bundle_bytes": 52929,
+        "bytes_per_key": 529.0,
+        "invite_s": 0.199,
+        "join_with_import_s": 0.155,
+        "keys": 100,
+        "read": 100,
+        "readable_after_s": 0.126,
+        "send_s": 4.419,
+        "sessions": 100,
+        "withheld": 0
+      },
+      {
+        "admin_ready_s": 1.25,
+        "bundle_bytes": 529029,
+        "bytes_per_key": 529.0,
+        "invite_s": 0.189,
+        "join_with_import_s": 0.371,
+        "keys": 1000,
+        "read": 1000,
+        "readable_after_s": 0.666,
+        "send_s": 45.398,
+        "sessions": 1000,
+        "withheld": 0
+      },
+      {
+        "admin_ready_s": 2.293,
+        "bundle_bytes": 2645029,
+        "bytes_per_key": 529.0,
+        "invite_s": 0.431,
+        "join_with_import_s": 1.159,
+        "keys": 5000,
+        "read": 5000,
+        "readable_after_s": 3.998,
+        "send_s": 239.186,
+        "sessions": 5000,
+        "withheld": 0
+      },
+      {
+        "admin_ready_s": 16.588,
+        "bundle_bytes": 5290029,
+        "bytes_per_key": 529.0,
+        "invite_s": 0.916,
+        "join_with_import_s": 3.553,
+        "keys": 10000,
+        "read": 10000,
+        "readable_after_s": 11.893,
+        "send_s": 316.356,
+        "sessions": 10000,
+        "withheld": 0
+      }
+    ]
+  },
+  "scenario": "scale",
+  "sessions_per_chat": 20,
+  "sessions_per_other": 6,
+  "started_ms": 1797469427826
+}

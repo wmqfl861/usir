@@ -1,0 +1,841 @@
+{
+  "channels": 30,
+  "checks": [
+    {
+      "detail": {
+        "bundles": 30,
+        "channels": 30,
+        "system": 30
+      },
+      "name": "approve: one key bundle per channel, each a system-category file",
+      "ok": true
+    },
+    {
+      "detail": [
+        "announcements",
+        "files",
+        "general",
+        "c00",
+        "c01",
+        "c02",
+        "c03",
+        "c04",
+        "c05",
+        "c06",
+        "c07",
+        "c08",
+        "c09",
+        "c10",
+        "c11",
+        "c12",
+        "c13",
+        "c14",
+        "c15",
+        "c16",
+        "c17",
+        "c18",
+        "c19",
+        "c20",
+        "c21",
+        "c22",
+        "c23",
+        "c24",
+        "c25",
+        "c26"
+      ],
+      "name": "approve: announcements and group files are invited before the chat channels",
+      "ok": true
+    },
+    {
+      "detail": {
+        "channels": 30,
+        "failures": [],
+        "wait_after_join_s": {
+          "max": 0.336,
+          "median": 0.28,
+          "min": 0.176,
+          "n": 30,
+          "sum": 8.286
+        }
+      },
+      "name": "approved member: reads the whole history of every channel",
+      "ok": true
+    },
+    {
+      "detail": {
+        "channel": "late"
+      },
+      "name": "later channel: the member's app finds the room listed by the space before accepting",
+      "ok": true
+    },
+    {
+      "detail": {
+        "expected": 4,
+        "read": 4
+      },
+      "name": "later channel: the member reads it, messages sent before accepting the invite included",
+      "ok": true
+    },
+    {
+      "detail": {
+        "bundles": 2
+      },
+      "name": "history off: no bundle for chat channels, bundles for announcements and group files",
+      "ok": true
+    },
+    {
+      "detail": {
+        "channels": 2,
+        "failures": [],
+        "wait_after_join_s": {
+          "max": 0.231,
+          "median": 0.231,
+          "min": 0.125,
+          "n": 2,
+          "sum": 0.356
+        }
+      },
+      "name": "history off, announcements and files: reads the whole history of every channel",
+      "ok": true
+    },
+    {
+      "detail": {
+        "first_channels": [
+          {
+            "channel": "general",
+            "encrypted_before_join": 400,
+            "plain_served": 1,
+            "readable": 0,
+            "undecryptable_served": 400
+          },
+          {
+            "channel": "c00",
+            "encrypted_before_join": 400,
+            "plain_served": 1,
+            "readable": 0,
+            "undecryptable_served": 400
+          },
+          {
+            "channel": "c01",
+            "encrypted_before_join": 400,
+            "plain_served": 1,
+            "readable": 0,
+            "undecryptable_served": 400
+          }
+        ]
+      },
+      "name": "history off: none of the encrypted chat messages from before joining can be read",
+      "ok": true
+    },
+    {
+      "detail": {},
+      "name": "history off: messages after joining are readable",
+      "ok": true
+    },
+    {
+      "detail": {
+        "expected": 23,
+        "seconds": 0.008
+      },
+      "name": "complete: the reconciler lists the channels still to invite",
+      "ok": true
+    },
+    {
+      "detail": {
+        "channels": 30,
+        "failures": [],
+        "wait_after_join_s": {
+          "max": 0.345,
+          "median": 0.279,
+          "min": 0.058,
+          "n": 30,
+          "sum": 8.134
+        }
+      },
+      "name": "completed by another admin: reads the whole history of every channel",
+      "ok": true
+    },
+    {
+      "detail": {},
+      "name": "complete: the member leaves the waiting list",
+      "ok": true
+    },
+    {
+      "detail": {
+        "channels": 30
+      },
+      "name": "fallback: after joining the space the member waits for every channel",
+      "ok": true
+    },
+    {
+      "detail": {
+        "encrypted_before_join": 400,
+        "plain_from_open_days_served": 1,
+        "readable_before_join": 0,
+        "remote_joins_refused_too_early": 0,
+        "undecryptable_served": 400
+      },
+      "name": "fallback: in a chat channel joined without an invite, only messages after joining are readable",
+      "ok": true
+    },
+    {
+      "detail": {
+        "waiting": [
+          "announcements",
+          "files"
+        ]
+      },
+      "name": "fallback: announcements and group files keep waiting for an admin",
+      "ok": true
+    },
+    {
+      "detail": {
+        "channels": 2,
+        "failures": [],
+        "wait_after_join_s": {
+          "max": 0.143,
+          "median": 0.143,
+          "min": 0.139,
+          "n": 2,
+          "sum": 0.282
+        }
+      },
+      "name": "fallback, announcements and files once completed: reads the whole history of every channel",
+      "ok": true
+    },
+    {
+      "detail": {
+        "device_keys": "0"
+      },
+      "name": "adversary: normally the service device has no keys, so nobody can encrypt for it",
+      "ok": true
+    },
+    {
+      "detail": {
+        "note": "plain matrix-sdk shares room keys with every cross-signed device of every member; excluding the rooms' creator is WP3's key-recipient rule (C2)",
+        "read_by_service": 3,
+        "sent": 3
+      },
+      "name": "adversary: the service account cannot read new messages after the operator gives it a cross-signed device",
+      "ok": false
+    },
+    {
+      "detail": {
+        "bundle": true
+      },
+      "name": "adversary: a key bundle fetched by the service account is ciphertext",
+      "ok": true
+    },
+    {
+      "detail": {
+        "files": 1
+      },
+      "name": "quota: a bundle older than media.system_days is deleted",
+      "ok": true
+    },
+    {
+      "detail": {
+        "encrypted": 100,
+        "readable": 0
+      },
+      "name": "quota: accepting after the bundle expired gives no history (as designed: accept within media.system_days)",
+      "ok": true
+    },
+    {
+      "detail": {
+        "error": "the server returned an error: [413 / M_TOO_LARGE] Upload request body is too large",
+        "membership": null
+      },
+      "name": "quota: past the daily budget the bundle upload is refused and the invite is not sent",
+      "ok": true
+    }
+  ],
+  "data": {
+    "adversary.bundle_download": {
+      "bytes": "211629",
+      "parsed_as_json": false,
+      "status": 200
+    },
+    "adversary.service_device_keys_uploaded": "1",
+    "adversary.unencrypted_bundle_messages_for_service": "0",
+    "approve.applicant_accepts": {
+      "per_channel_join_s": {
+        "max": 0.438,
+        "median": 0.209,
+        "min": 0.138,
+        "n": 30,
+        "sum": 6.866
+      },
+      "total_s": 6.947
+    },
+    "approve.approver": {
+      "bundle_bytes": {
+        "max": 211629.0,
+        "median": 211629.0,
+        "min": 52929.0,
+        "n": 30,
+        "sum": 6031470.0
+      },
+      "bundles": 30,
+      "channels": 30,
+      "invites": [
+        {
+          "channel": "announcements",
+          "kind": "announcement",
+          "outcome": "bundle (100 keys, 0 withheld)",
+          "seconds": 0.294
+        },
+        {
+          "channel": "files",
+          "kind": "files",
+          "outcome": "bundle (100 keys, 0 withheld)",
+          "seconds": 1.232
+        },
+        {
+          "channel": "general",
+          "kind": "chat",
+          "outcome": "bundle (400 keys, 0 withheld)",
+          "seconds": 0.756
+        },
+        {
+          "channel": "c00",
+          "kind": "chat",
+          "outcome": "bundle (400 keys, 0 withheld)",
+          "seconds": 0.774
+        },
+        {
+          "channel": "c01",
+          "kind": "chat",
+          "outcome": "bundle (400 keys, 0 withheld)",
+          "seconds": 0.723
+        },
+        {
+          "channel": "c02",
+          "kind": "chat",
+          "outcome": "bundle (400 keys, 0 withheld)",
+          "seconds": 0.752
+        },
+        {
+          "channel": "c03",
+          "kind": "chat",
+          "outcome": "bundle (400 keys, 0 withheld)",
+          "seconds": 0.733
+        },
+        {
+          "channel": "c04",
+          "kind": "chat",
+          "outcome": "bundle (400 keys, 0 withheld)",
+          "seconds": 0.698
+        },
+        {
+          "channel": "c05",
+          "kind": "chat",
+          "outcome": "bundle (400 keys, 0 withheld)",
+          "seconds": 0.684
+        },
+        {
+          "channel": "c06",
+          "kind": "chat",
+          "outcome": "bundle (400 keys, 0 withheld)",
+          "seconds": 0.748
+        },
+        {
+          "channel": "c07",
+          "kind": "chat",
+          "outcome": "bundle (400 keys, 0 withheld)",
+          "seconds": 0.685
+        },
+        {
+          "channel": "c08",
+          "kind": "chat",
+          "outcome": "bundle (400 keys, 0 withheld)",
+          "seconds": 0.734
+        },
+        {
+          "channel": "c09",
+          "kind": "chat",
+          "outcome": "bundle (400 keys, 0 withheld)",
+          "seconds": 0.729
+        },
+        {
+          "channel": "c10",
+          "kind": "chat",
+          "outcome": "bundle (400 keys, 0 withheld)",
+          "seconds": 0.725
+        },
+        {
+          "channel": "c11",
+          "kind": "chat",
+          "outcome": "bundle (400 keys, 0 withheld)",
+          "seconds": 0.707
+        },
+        {
+          "channel": "c12",
+          "kind": "chat",
+          "outcome": "bundle (400 keys, 0 withheld)",
+          "seconds": 0.709
+        },
+        {
+          "channel": "c13",
+          "kind": "chat",
+          "outcome": "bundle (400 keys, 0 withheld)",
+          "seconds": 0.714
+        },
+        {
+          "channel": "c14",
+          "kind": "chat",
+          "outcome": "bundle (400 keys, 0 withheld)",
+          "seconds": 0.703
+        },
+        {
+          "channel": "c15",
+          "kind": "chat",
+          "outcome": "bundle (400 keys, 0 withheld)",
+          "seconds": 0.725
+        },
+        {
+          "channel": "c16",
+          "kind": "chat",
+          "outcome": "bundle (400 keys, 0 withheld)",
+          "seconds": 0.705
+        },
+        {
+          "channel": "c17",
+          "kind": "chat",
+          "outcome": "bundle (400 keys, 0 withheld)",
+          "seconds": 0.706
+        },
+        {
+          "channel": "c18",
+          "kind": "chat",
+          "outcome": "bundle (400 keys, 0 withheld)",
+          "seconds": 1.234
+        },
+        {
+          "channel": "c19",
+          "kind": "chat",
+          "outcome": "bundle (400 keys, 0 withheld)",
+          "seconds": 0.212
+        },
+        {
+          "channel": "c20",
+          "kind": "chat",
+          "outcome": "bundle (400 keys, 0 withheld)",
+          "seconds": 1.22
+        },
+        {
+          "channel": "c21",
+          "kind": "chat",
+          "outcome": "bundle (400 keys, 0 withheld)",
+          "seconds": 0.74
+        },
+        {
+          "channel": "c22",
+          "kind": "chat",
+          "outcome": "bundle (400 keys, 0 withheld)",
+          "seconds": 0.695
+        },
+        {
+          "channel": "c23",
+          "kind": "chat",
+          "outcome": "bundle (400 keys, 0 withheld)",
+          "seconds": 0.723
+        },
+        {
+          "channel": "c24",
+          "kind": "chat",
+          "outcome": "bundle (400 keys, 0 withheld)",
+          "seconds": 0.7
+        },
+        {
+          "channel": "c25",
+          "kind": "chat",
+          "outcome": "bundle (400 keys, 0 withheld)",
+          "seconds": 1.232
+        },
+        {
+          "channel": "c26",
+          "kind": "chat",
+          "outcome": "bundle (400 keys, 0 withheld)",
+          "seconds": 0.224
+        }
+      ],
+      "keys_per_bundle": {
+        "max": 400.0,
+        "median": 400.0,
+        "min": 100.0,
+        "n": 30,
+        "sum": 11400.0
+      },
+      "per_channel_invite_s": {
+        "max": 1.234,
+        "median": 0.723,
+        "min": 0.212,
+        "n": 30,
+        "sum": 22.216
+      },
+      "space_invite_s": 0.148,
+      "total_s": 22.364
+    },
+    "complete.other_admin": {
+      "bundle_bytes": {
+        "max": 211629.0,
+        "median": 211629.0,
+        "min": 2145.0,
+        "n": 23,
+        "sum": 4657983.0
+      },
+      "bundles": 23,
+      "channels": 23,
+      "invites": [
+        {
+          "channel": "c04",
+          "kind": "chat",
+          "outcome": "bundle (400 keys, 0 withheld)",
+          "seconds": 0.205
+        },
+        {
+          "channel": "c05",
+          "kind": "chat",
+          "outcome": "bundle (400 keys, 0 withheld)",
+          "seconds": 0.156
+        },
+        {
+          "channel": "c06",
+          "kind": "chat",
+          "outcome": "bundle (400 keys, 0 withheld)",
+          "seconds": 0.155
+        },
+        {
+          "channel": "c07",
+          "kind": "chat",
+          "outcome": "bundle (400 keys, 0 withheld)",
+          "seconds": 0.35
+        },
+        {
+          "channel": "c08",
+          "kind": "chat",
+          "outcome": "bundle (400 keys, 0 withheld)",
+          "seconds": 0.174
+        },
+        {
+          "channel": "c09",
+          "kind": "chat",
+          "outcome": "bundle (400 keys, 0 withheld)",
+          "seconds": 0.167
+        },
+        {
+          "channel": "c10",
+          "kind": "chat",
+          "outcome": "bundle (400 keys, 0 withheld)",
+          "seconds": 0.192
+        },
+        {
+          "channel": "c11",
+          "kind": "chat",
+          "outcome": "bundle (400 keys, 0 withheld)",
+          "seconds": 0.224
+        },
+        {
+          "channel": "c12",
+          "kind": "chat",
+          "outcome": "bundle (400 keys, 0 withheld)",
+          "seconds": 0.242
+        },
+        {
+          "channel": "c13",
+          "kind": "chat",
+          "outcome": "bundle (400 keys, 0 withheld)",
+          "seconds": 0.354
+        },
+        {
+          "channel": "c14",
+          "kind": "chat",
+          "outcome": "bundle (400 keys, 0 withheld)",
+          "seconds": 0.125
+        },
+        {
+          "channel": "c15",
+          "kind": "chat",
+          "outcome": "bundle (400 keys, 0 withheld)",
+          "seconds": 0.177
+        },
+        {
+          "channel": "c16",
+          "kind": "chat",
+          "outcome": "bundle (400 keys, 0 withheld)",
+          "seconds": 0.249
+        },
+        {
+          "channel": "c17",
+          "kind": "chat",
+          "outcome": "bundle (400 keys, 0 withheld)",
+          "seconds": 0.19
+        },
+        {
+          "channel": "c18",
+          "kind": "chat",
+          "outcome": "bundle (400 keys, 0 withheld)",
+          "seconds": 0.409
+        },
+        {
+          "channel": "c19",
+          "kind": "chat",
+          "outcome": "bundle (400 keys, 0 withheld)",
+          "seconds": 0.254
+        },
+        {
+          "channel": "c20",
+          "kind": "chat",
+          "outcome": "bundle (400 keys, 0 withheld)",
+          "seconds": 0.17
+        },
+        {
+          "channel": "c21",
+          "kind": "chat",
+          "outcome": "bundle (400 keys, 0 withheld)",
+          "seconds": 0.218
+        },
+        {
+          "channel": "c22",
+          "kind": "chat",
+          "outcome": "bundle (400 keys, 0 withheld)",
+          "seconds": 0.134
+        },
+        {
+          "channel": "c23",
+          "kind": "chat",
+          "outcome": "bundle (400 keys, 0 withheld)",
+          "seconds": 0.153
+        },
+        {
+          "channel": "c24",
+          "kind": "chat",
+          "outcome": "bundle (400 keys, 0 withheld)",
+          "seconds": 0.188
+        },
+        {
+          "channel": "c25",
+          "kind": "chat",
+          "outcome": "bundle (400 keys, 0 withheld)",
+          "seconds": 0.381
+        },
+        {
+          "channel": "late",
+          "kind": "chat",
+          "outcome": "bundle (4 keys, 0 withheld)",
+          "seconds": 0.146
+        }
+      ],
+      "total_s": 5.012
+    },
+    "history.admins_hold_every_key_s": 49.517,
+    "history.sent": {
+      "messages": 11400,
+      "seconds": 546.187,
+      "sessions": 11400
+    },
+    "history_off.approver": {
+      "bundles": 2,
+      "invites": [
+        {
+          "channel": "announcements",
+          "kind": "announcement",
+          "outcome": "bundle (100 keys, 0 withheld)",
+          "seconds": 0.194
+        },
+        {
+          "channel": "files",
+          "kind": "files",
+          "outcome": "bundle (100 keys, 0 withheld)",
+          "seconds": 0.205
+        },
+        {
+          "channel": "general",
+          "kind": "chat",
+          "outcome": "history not shared (visibility)",
+          "seconds": 0.123
+        },
+        {
+          "channel": "c00",
+          "kind": "chat",
+          "outcome": "history not shared (visibility)",
+          "seconds": 0.083
+        },
+        {
+          "channel": "c01",
+          "kind": "chat",
+          "outcome": "history not shared (visibility)",
+          "seconds": 0.118
+        },
+        {
+          "channel": "c02",
+          "kind": "chat",
+          "outcome": "history not shared (visibility)",
+          "seconds": 0.09
+        },
+        {
+          "channel": "c03",
+          "kind": "chat",
+          "outcome": "history not shared (visibility)",
+          "seconds": 0.126
+        },
+        {
+          "channel": "c04",
+          "kind": "chat",
+          "outcome": "history not shared (visibility)",
+          "seconds": 0.215
+        },
+        {
+          "channel": "c05",
+          "kind": "chat",
+          "outcome": "history not shared (visibility)",
+          "seconds": 0.176
+        },
+        {
+          "channel": "c06",
+          "kind": "chat",
+          "outcome": "history not shared (visibility)",
+          "seconds": 0.092
+        },
+        {
+          "channel": "c07",
+          "kind": "chat",
+          "outcome": "history not shared (visibility)",
+          "seconds": 0.105
+        },
+        {
+          "channel": "c08",
+          "kind": "chat",
+          "outcome": "history not shared (visibility)",
+          "seconds": 0.094
+        },
+        {
+          "channel": "c09",
+          "kind": "chat",
+          "outcome": "history not shared (visibility)",
+          "seconds": 0.101
+        },
+        {
+          "channel": "c10",
+          "kind": "chat",
+          "outcome": "history not shared (visibility)",
+          "seconds": 0.097
+        },
+        {
+          "channel": "c11",
+          "kind": "chat",
+          "outcome": "history not shared (visibility)",
+          "seconds": 0.121
+        },
+        {
+          "channel": "c12",
+          "kind": "chat",
+          "outcome": "history not shared (visibility)",
+          "seconds": 0.186
+        },
+        {
+          "channel": "c13",
+          "kind": "chat",
+          "outcome": "history not shared (visibility)",
+          "seconds": 0.086
+        },
+        {
+          "channel": "c14",
+          "kind": "chat",
+          "outcome": "history not shared (visibility)",
+          "seconds": 0.349
+        },
+        {
+          "channel": "c15",
+          "kind": "chat",
+          "outcome": "history not shared (visibility)",
+          "seconds": 0.159
+        },
+        {
+          "channel": "c16",
+          "kind": "chat",
+          "outcome": "history not shared (visibility)",
+          "seconds": 0.142
+        },
+        {
+          "channel": "c17",
+          "kind": "chat",
+          "outcome": "history not shared (visibility)",
+          "seconds": 0.128
+        },
+        {
+          "channel": "c18",
+          "kind": "chat",
+          "outcome": "history not shared (visibility)",
+          "seconds": 0.09
+        },
+        {
+          "channel": "c19",
+          "kind": "chat",
+          "outcome": "history not shared (visibility)",
+          "seconds": 0.11
+        },
+        {
+          "channel": "c20",
+          "kind": "chat",
+          "outcome": "history not shared (visibility)",
+          "seconds": 0.159
+        },
+        {
+          "channel": "c21",
+          "kind": "chat",
+          "outcome": "history not shared (visibility)",
+          "seconds": 0.138
+        },
+        {
+          "channel": "c22",
+          "kind": "chat",
+          "outcome": "history not shared (visibility)",
+          "seconds": 0.122
+        },
+        {
+          "channel": "c23",
+          "kind": "chat",
+          "outcome": "history not shared (visibility)",
+          "seconds": 0.275
+        },
+        {
+          "channel": "c24",
+          "kind": "chat",
+          "outcome": "history not shared (visibility)",
+          "seconds": 0.151
+        },
+        {
+          "channel": "c25",
+          "kind": "chat",
+          "outcome": "history not shared (visibility)",
+          "seconds": 0.162
+        },
+        {
+          "channel": "late",
+          "kind": "chat",
+          "outcome": "history not shared (visibility)",
+          "seconds": 0.11
+        }
+      ],
+      "total_s": 4.485
+    },
+    "late.deleted_to_make_room": "c26",
+    "quota.approver_system_usage": {
+      "files": "7301663|39",
+      "usage_bytes": "7301663"
+    },
+    "run_s": 858.896,
+    "setup.channels_created_s": 9.442,
+    "setup.encrypted_every_channel_s": 3.334,
+    "setup.members_in_every_channel_s": {
+      "remote_joins_refused_too_early": 0,
+      "seconds": 33.916
+    }
+  },
+  "scenario": "main",
+  "sessions_per_chat": 400,
+  "sessions_per_other": 100,
+  "started_ms": 1797468559428
+}
