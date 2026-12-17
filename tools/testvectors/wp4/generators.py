@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""WP4's test vector files: contracts/testvectors/identity/.
+"""WP4's test vector files: contracts/testvectors/identity/ and links/.
 
 generate.py picks up GENERATORS from here. The expected outputs come from
-identity_ref.py; the cases are listed below. All seeds are public test values,
-never to be used for anything real.
+identity_ref.py and links_ref.py; the cases are listed below. All seeds, keys and
+addresses are public test values, never to be used for anything real.
 """
 
 from __future__ import annotations
@@ -15,6 +15,7 @@ from typing import Any
 import usir_ref as ref
 from generate import vector_file
 from wp4 import identity_ref as idref
+from wp4 import links_ref as lref
 
 SPEC = "contracts/formats/identity.md"
 T0 = 1797465600000  # 2026-12-17T00:00:00Z
@@ -463,10 +464,280 @@ def identity_key_login() -> dict[str, Any]:
     )
 
 
+# ---------------------------------------------------------------------------
+# links/links.json
+
+LINKS_SPEC = "contracts/formats/links.md"
+
+
+def _test_bytes(label: str, size: int = 32) -> bytes:
+    return hashlib.sha256(f"usir test vector: {label}".encode()).digest()[:size]
+
+
+def _space_id(label: str) -> str:
+    return "!" + ref.b64url(_test_bytes(label))
+
+
+def _addresses_b64(entries: list[tuple[int, bytes, int]]) -> str:
+    """Raw address entries, also ones the format forbids: (family byte, address bytes, port)."""
+    return ref.b64url(b"".join(bytes([family]) + raw + port.to_bytes(2, "big") for family, raw, port in entries))
+
+
+def links_links() -> dict[str, Any]:
+    consts = lref.constants()
+    domain, scheme = consts["website_domain"], consts["link_scheme"]
+    web = f"https://{domain}"
+
+    key_account = ref.user_id(ref.key_localpart(ROOT.public), SERVER)
+    regular_account = ref.user_id(ref.regular_localpart(_test_bytes("regular account", 10)), OTHER_SERVER)
+    master = _test_bytes("cross-signing master key alice")
+    master_b64 = ref.b64url(master)
+    space = _space_id("space 1")
+    device = "ABCDEFGHIJKLMNOP"
+    one_time = _test_bytes("migration key")
+    one_time_b64 = ref.b64url(one_time)
+    lan = [("192.168.1.20", 40123), ("fd00::20", 40123)]
+    lan_b64 = lref.encode_addresses(lan)
+    state = ref.b64url(_test_bytes("oidc state"))
+    # Not a real token: three base64url parts, as an ID token looks.
+    id_token = ".".join(ref.b64url(_test_bytes(f"id token part {i}", 24)) for i in range(3))
+
+    # -- build: links written from their parts ------------------------------------------
+    users = [
+        ("user-key-identity", key_account, master, None),
+        ("user-regular", regular_account, master, None),
+        ("user-other-server", "@alice:matrix.example", master, "An account of a server U社 does not run."),
+        ("user-port", ref.user_id(ref.key_localpart(ROOT.public), "hs1.usir.test:8448"), master, None),
+        ("user-ipv6-server", "@alice:[2001:db8::1]:8448", master, "The brackets of an IPv6 literal are encoded."),
+        ("user-needs-encoding", "@a/b+c=d:other.example", master, "/, + and = in a localpart are encoded."),
+    ]
+    communities = [
+        ("community", SERVER, space, None),
+        ("community-port", "hs2.usir.test:8448", _space_id("space 2"), None),
+        ("community-ipv6-server", "[2001:db8::2]", _space_id("space 3"), None),
+    ]
+    migrations = [
+        ("migration-two-addresses", key_account, device, one_time, lan, None),
+        ("migration-one-address", regular_account, "ZYXWVUTSRQPONMLK", _test_bytes("migration key 2"),
+         [("10.0.0.7", 51000)], None),
+        ("migration-four-addresses", key_account, device, _test_bytes("migration key 3"),
+         [("192.168.1.20", 40123), ("10.0.0.7", 40124), ("fd00::20", 40123), ("2001:db8::20", 65535)],
+         "The most addresses a code holds."),
+    ]
+    build: list[dict[str, Any]] = []
+    for case_id, user_id, key, note in users:
+        case: dict[str, Any] = {"id": case_id, "kind": "user"}
+        if note:
+            case["note"] = note
+        case["fields"] = {"user_id": user_id, "master_key": ref.b64url(key)}
+        case["web_link"] = lref.user_link(domain, user_id, key)
+        case["app_link"] = lref.user_link(domain, user_id, key, scheme)
+        build.append(case)
+    for case_id, server_name, space_id, note in communities:
+        case = {"id": case_id, "kind": "community"}
+        if note:
+            case["note"] = note
+        case["fields"] = {"server_name": server_name, "space_id": space_id}
+        case["web_link"] = lref.community_link(domain, server_name, space_id)
+        case["app_link"] = lref.community_link(domain, server_name, space_id, scheme)
+        build.append(case)
+    for case_id, user_id, device_id, key, addresses, note in migrations:
+        case = {"id": case_id, "kind": "migration"}
+        if note:
+            case["note"] = note
+        case["fields"] = {
+            "version": lref.MIGRATION_VERSION,
+            "user_id": user_id,
+            "device_id": device_id,
+            "key": ref.b64url(key),
+            "addresses": [{"ip": ip, "port": port} for ip, port in addresses],
+        }
+        case["app_link"] = lref.migration_link(scheme, user_id, device_id, key, addresses)
+        build.append(case)
+
+    # -- parse ----------------------------------------------------------------------------
+    user_fragment = f"{key_account}/{master_b64}"
+    community_fragment = f"{SERVER}/{space}"
+    migration_fragment = f"1/{key_account}/{device}/{one_time_b64}/{lan_b64}"
+    oidc = f"state={state}&id_token={id_token}"
+    long_key = ref.b64url(_test_bytes("thirty-one bytes", 31))
+    padded_key = master_b64 + "="
+    standard_key = ref.b64url(bytes([0xFB] * 32)).replace("-", "+").replace("_", "/")
+    alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+    odd_key = master_b64[:-1] + alphabet[(alphabet.index(master_b64[-1]) & ~0xF) | 1]
+    ipv4 = bytes([192, 168, 1, 20])
+    ipv6 = ipaddress_bytes("fd00::20")
+
+    cases: list[tuple[str, str, str | None]] = []
+    for b in build:
+        for field in ("web_link", "app_link"):
+            if field in b:
+                cases.append((f"{b['id']}-{'web' if field == 'web_link' else 'app'}", b[field], None))
+    cases += [
+        # Recognising the kind
+        ("upper-case-scheme-and-host", f"HTTPS://{domain.upper()}/u#{user_fragment}", "Scheme and host ignore case."),
+        ("upper-case-app-link", f"{scheme.upper()}://U#{user_fragment}", None),
+        ("query-on-web-link", f"{web}/u?from=singlemessage&isappinstalled=0#{user_fragment}",
+         "Chat apps add query parameters; they are not read."),
+        ("query-on-app-link", f"{scheme}://c?x=1#{community_fragment}", None),
+        ("oidc-web-link", f"{web}/oidc#{oidc}", "The callback address itself, when the system hands it to the app."),
+        ("other-domain", f"https://other.example/u#{user_fragment}", None),
+        ("subdomain", f"https://www.{domain}/u#{user_fragment}", None),
+        ("port", f"https://{domain}:443/u#{user_fragment}", None),
+        ("user-info", f"https://someone@{domain}/u#{user_fragment}", None),
+        ("http", f"http://{domain}/u#{user_fragment}", None),
+        ("upper-case-path", f"{web}/U#{user_fragment}", "The path is case-sensitive."),
+        ("trailing-slash", f"{web}/u/#{user_fragment}", None),
+        ("longer-path", f"{web}/user#{user_fragment}", None),
+        ("prefix-path", f"{web}/updates#{user_fragment}", "Paths are whole, not prefixes."),
+        ("migration-on-web", f"{web}/m#{migration_fragment}", "A migration code has no web link."),
+        ("root-path", f"{web}#{user_fragment}", None),
+        ("unknown-app-kind", f"{scheme}://x#{user_fragment}", None),
+        ("app-link-with-path", f"{scheme}://u/#{user_fragment}", None),
+        ("app-link-without-slashes", f"{scheme}:u#{user_fragment}", None),
+        ("full-width-scheme", f"\uff55\uff53\uff49\uff52://u#{user_fragment}",
+         "Only ASCII letters ignore case; nothing is folded or normalised."),
+        ("not-a-link", "hello", None),
+        ("empty", "", None),
+        ("too-long", f"{web}/u#{'a' * (lref.MAX_LINK_BYTES - len(web) - 3 + 1)}", "One byte over 8192."),
+        ("longest", f"{web}/u#{'a' * (lref.MAX_LINK_BYTES - len(web) - 3)}", "Exactly 8192 bytes: read, then malformed."),
+        # Fragment and encoding
+        ("no-fragment", f"{web}/u", None),
+        ("empty-fragment", f"{web}/u#", None),
+        ("encoded-at-and-colon", f"{web}/u#%40{key_account[1:].replace(':', '%3a', 1)}/{master_b64}",
+         "Encoding does not change what is read; hex digits in either case."),
+        ("encoded-key", f"{web}/u#{key_account}/%{ord(master_b64[0]):02X}{master_b64[1:]}", None),
+        ("encoded-slash-in-segment", f"{web}/u#{key_account}%2F{master_b64}", "%2F is part of the segment, not a separator."),
+        ("bad-percent", f"{web}/u#{key_account}/{master_b64}%4", None),
+        ("bad-percent-hex", f"{web}/u#%zz{key_account[1:]}/{master_b64}", None),
+        ("raw-space", f"{web}/u#{key_account} /{master_b64}", None),
+        ("raw-bracket", f"{web}/u#@alice:[2001:db8::1]:8448/{master_b64}", "Brackets must be encoded."),
+        ("second-hash", f"{web}/u#{key_account}/{master_b64}#x", None),
+        ("query-after-hash", f"{web}/u#{key_account}/{master_b64}?x=1", "A ? after the # belongs to the fragment."),
+        ("non-ascii", f"{web}/u#{key_account}\u00e9/{master_b64}", None),
+        ("bad-utf8", f"{web}/u#{key_account}%FF/{master_b64}", None),
+        # User links
+        ("user-one-segment", f"{web}/u#{key_account}", None),
+        ("user-three-segments", f"{web}/u#{user_fragment}/x", None),
+        ("user-trailing-slash", f"{web}/u#{user_fragment}/", None),
+        ("user-no-at", f"{web}/u#{key_account[1:]}/{master_b64}", None),
+        ("user-upper-case-localpart", f"{web}/u#@Alice:matrix.example/{master_b64}", None),
+        ("user-empty-localpart", f"{web}/u#@:matrix.example/{master_b64}", None),
+        ("user-bad-server-name", f"{web}/u#@alice:bad_name.example/{master_b64}", None),
+        ("user-no-server-name", f"{web}/u#@alice/{master_b64}", None),
+        ("user-id-256", f"{web}/u#@{'a' * (255 - len(':matrix.example'))}:matrix.example/{master_b64}",
+         "256 characters, one too many."),
+        ("user-id-255", f"{web}/u#@{'a' * (254 - len(':matrix.example'))}:matrix.example/{master_b64}", None),
+        ("user-key-31-bytes", f"{web}/u#{key_account}/{long_key}", None),
+        ("user-key-padded", f"{web}/u#{key_account}/{padded_key}", None),
+        ("user-key-standard-alphabet", f"{web}/u#{key_account}/{standard_key}", None),
+        ("user-key-trailing-bits", f"{web}/u#{key_account}/{odd_key}", "Non-zero trailing bits."),
+        # Community links
+        ("community-one-segment", f"{web}/c#{SERVER}", None),
+        ("community-no-bang", f"{web}/c#{SERVER}/{space[1:]}", None),
+        ("community-short-space-id", f"{web}/c#{SERVER}/{space[:-1]}", None),
+        ("community-old-room-id", f"{web}/c#{SERVER}/!abcdefghijklmnop:{SERVER}", "Only room version 12 spaces."),
+        ("community-bad-server-name", f"{web}/c#bad_name.example/{space}", None),
+        ("community-encoded-bang", f"{web}/c#{SERVER}/%21{space[1:]}", None),
+        # Migration codes
+        ("migration-version-2", f"{scheme}://m#2/{key_account}", "The rest is not looked at."),
+        ("migration-version-0", f"{scheme}://m#0/{key_account}/{device}/{one_time_b64}/{lan_b64}", None),
+        ("migration-version-leading-zero", f"{scheme}://m#01/{key_account}/{device}/{one_time_b64}/{lan_b64}", None),
+        ("migration-version-not-a-number", f"{scheme}://m#v1/{key_account}/{device}/{one_time_b64}/{lan_b64}", None),
+        ("migration-version-ten-digits", f"{scheme}://m#1000000000/{key_account}", None),
+        ("migration-version-only", f"{scheme}://m#1", None),
+        ("migration-four-segments", f"{scheme}://m#1/{key_account}/{device}/{one_time_b64}", None),
+        ("migration-six-segments", f"{scheme}://m#{migration_fragment}/x", None),
+        ("migration-lower-case-device", f"{scheme}://m#1/{key_account}/{device.lower()}/{one_time_b64}/{lan_b64}", None),
+        ("migration-short-device", f"{scheme}://m#1/{key_account}/{device[:-1]}/{one_time_b64}/{lan_b64}", None),
+        ("migration-short-key", f"{scheme}://m#1/{key_account}/{device}/{ref.b64url(one_time[:16])}/{lan_b64}", None),
+        ("migration-no-addresses", f"{scheme}://m#1/{key_account}/{device}/{one_time_b64}/", None),
+        ("migration-five-addresses", f"{scheme}://m#1/{key_account}/{device}/{one_time_b64}/"
+         + _addresses_b64([(4, bytes([10, 0, 0, i]), 40000) for i in range(1, 6)]), None),
+        ("migration-unknown-family", f"{scheme}://m#1/{key_account}/{device}/{one_time_b64}/"
+         + _addresses_b64([(5, ipv4, 40123)]), None),
+        ("migration-truncated-address", f"{scheme}://m#1/{key_account}/{device}/{one_time_b64}/"
+         + ref.b64url(bytes([4]) + ipv4 + bytes([0x9C])), None),
+        ("migration-port-0", f"{scheme}://m#1/{key_account}/{device}/{one_time_b64}/"
+         + _addresses_b64([(4, ipv4, 0)]), None),
+        ("migration-zero-ipv4", f"{scheme}://m#1/{key_account}/{device}/{one_time_b64}/"
+         + _addresses_b64([(4, bytes(4), 40123)]), None),
+        ("migration-zero-ipv6", f"{scheme}://m#1/{key_account}/{device}/{one_time_b64}/"
+         + _addresses_b64([(6, bytes(16), 40123)]), None),
+        ("migration-ipv4-mapped", f"{scheme}://m#1/{key_account}/{device}/{one_time_b64}/"
+         + _addresses_b64([(6, bytes(10) + b"\xff\xff" + ipv4, 40123)]), None),
+        ("migration-duplicate-address", f"{scheme}://m#1/{key_account}/{device}/{one_time_b64}/"
+         + _addresses_b64([(4, ipv4, 40123), (4, ipv4, 40123)]), None),
+        ("migration-same-address-other-port", f"{scheme}://m#1/{key_account}/{device}/{one_time_b64}/"
+         + _addresses_b64([(4, ipv4, 40123), (4, ipv4, 40124), (6, ipv6, 40123)]), "Same address, two ports: allowed."),
+        # Third-party login
+        ("oidc-token", f"{scheme}://oidc#{oidc}", None),
+        ("oidc-apple", f"{scheme}://oidc#code=c0de&id_token={id_token}&state={state}",
+         "Apple adds code, which is not read."),
+        ("oidc-extra-items", f"{scheme}://oidc#state={state}&&id_token={id_token}&authuser=0&prompt=none", None),
+        ("oidc-cancelled", f"{scheme}://oidc#error=user_cancelled_authorize&state={state}", None),
+        ("oidc-error-with-space", f"{scheme}://oidc#error=access+denied&error_description=x&state={state}",
+         "+ is a space."),
+        ("oidc-encoded-state", f"{scheme}://oidc#state=%{ord(state[0]):02x}{state[1:]}&id_token={id_token}", None),
+        ("oidc-empty", f"{scheme}://oidc#", None),
+        ("oidc-no-state", f"{scheme}://oidc#id_token={id_token}", None),
+        ("oidc-two-states", f"{scheme}://oidc#{oidc}&state={state}", None),
+        ("oidc-short-state", f"{scheme}://oidc#state={state[:-1]}&id_token={id_token}", None),
+        ("oidc-token-and-error", f"{scheme}://oidc#{oidc}&error=access_denied", None),
+        ("oidc-neither", f"{scheme}://oidc#state={state}", None),
+        ("oidc-two-tokens", f"{scheme}://oidc#{oidc}&id_token={id_token}", None),
+        ("oidc-token-two-parts", f"{scheme}://oidc#state={state}&id_token={id_token.rsplit('.', 1)[0]}", None),
+        ("oidc-error-quote", f"{scheme}://oidc#state={state}&error=%22", "The quote is not an error-code character."),
+        ("oidc-error-128", f"{scheme}://oidc#state={state}&error={'e' * 128}", None),
+        ("oidc-error-129", f"{scheme}://oidc#state={state}&error={'e' * 129}", None),
+        ("oidc-bad-percent", f"{scheme}://oidc#state={state}&id_token={id_token}%", None),
+        ("oidc-raw-space", f"{scheme}://oidc#state={state}&id_token= {id_token}", None),
+    ]
+    parse: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for case_id, link, note in cases:
+        assert case_id not in seen, case_id
+        seen.add(case_id)
+        case = {"id": case_id}
+        if note:
+            case["note"] = note
+        case["link"] = link
+        found = lref._kind(link, domain, scheme)
+        case["web"] = bool(
+            found and found[0] in ("user", "community") and lref._lower(link).startswith("https://")
+        )
+        result = lref.parse(link, domain, scheme)
+        if isinstance(result, str):
+            case["result"] = result
+        else:
+            case["result"] = "valid"
+            case["kind"] = result.pop("kind")
+            case["fields"] = result
+        parse.append(case)
+    return vector_file(
+        "links/links",
+        LINKS_SPEC,
+        "User links, community links, migration codes and the hand-back of a third-party login. build gives "
+        "the links written from their parts; parse gives what reading a link yields, or the reason code. "
+        "web marks the cases the website's redirect page reads too.",
+        website_domain=domain,
+        link_scheme=scheme,
+        build=build,
+        parse=parse,
+    )
+
+
+def ipaddress_bytes(text: str) -> bytes:
+    import ipaddress
+
+    return ipaddress.ip_address(text).packed
+
+
 GENERATORS = {
     "identity/mnemonic.json": identity_mnemonic,
     "identity/derive.json": identity_derive,
     "identity/declarations.json": identity_declarations,
     "identity/chain-limit.json": identity_chain_limit,
     "identity/key-login.json": identity_key_login,
+    "links/links.json": links_links,
 }

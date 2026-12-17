@@ -1,19 +1,22 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Independent checks of WP4's C7 test vectors (contracts/testvectors/identity/).
+"""Independent checks of WP4's C7 test vectors (contracts/testvectors/identity/ and links/).
 
-tools/testvectors/wp4/identity_ref.py produces these vectors with PyNaCl and the
-standard library. The tests here work them out another way: HKDF and Ed25519
-from `cryptography` (OpenSSL), BIP-39 from the bit string, the known answers of
-the BIP-39 reference implementation, and a second verifier written from
-contracts/formats/identity.md without looking at the first.
+tools/testvectors/wp4/identity_ref.py and links_ref.py produce these vectors with
+PyNaCl and the standard library. The tests here work them out another way: HKDF
+and Ed25519 from `cryptography` (OpenSSL), BIP-39 from the bit string, the known
+answers of the BIP-39 reference implementation, a second verifier written from
+contracts/formats/identity.md, and a second link reader built on urllib.parse and
+regular expressions from contracts/formats/links.md.
 """
 
 import base64
 import hashlib
 import hmac
+import ipaddress
 import json
 import re
 import unicodedata
+import urllib.parse
 from pathlib import Path
 from typing import Any
 
@@ -33,7 +36,9 @@ CHECKED_FILES = [
     "identity/declarations.json",
     "identity/chain-limit.json",
     "identity/key-login.json",
+    "links/links.json",
 ]
+SPECS = {"identity": "contracts/formats/identity.md", "links": "contracts/formats/links.md"}
 
 WORDLISTS = {
     "english": ("contracts/formats/bip39/english.txt", "2f5eed53a4727b4bf8880d8f3f199efc90e58503646d9ff8eff3a2ed3b24dbda"),
@@ -67,7 +72,7 @@ BIP39_KNOWN = {
 def _load(rel: str) -> dict:
     data = json.loads((VECTORS / rel).read_text(encoding="utf-8"))
     assert data["format"] == "usir-testvectors-v1"
-    assert data["spec"] == "contracts/formats/identity.md"
+    assert data["spec"] == SPECS[rel.split("/")[0]]
     return data
 
 
@@ -122,7 +127,7 @@ def _signature_ok(obj: dict, public_key: bytes) -> bool:
 # Word lists and mnemonics
 
 
-def test_every_file_here_names_the_identity_spec() -> None:
+def test_every_file_here_names_its_spec() -> None:
     for rel in CHECKED_FILES:
         _load(rel)
 
@@ -516,3 +521,206 @@ def test_the_schemas_agree_with_the_order_of_checks() -> None:
             assert not validator.is_valid(obj), (rel, case_id, result)
         elif (rel, case_id) in SCHEMA_BLIND:
             assert validator.is_valid(obj), (rel, case_id)
+
+
+
+# ---------------------------------------------------------------------------
+# Links (contracts/formats/links.md), read a second way: a regex for the parts of
+# the link, urllib.parse for percent-decoding and the form of the login callback.
+
+_URL_RE = re.compile(r"(?P<scheme>[^:/?#]*)://(?P<rest>[^?#]*)(?:\?[^#]*)?(?:#(?P<fragment>.*))?", re.DOTALL)
+_RAW_FRAGMENT_RE = re.compile(r"(?:[A-Za-z0-9\-._~!$&'()*+,;=:@/?]|%[0-9A-Fa-f]{2})*")
+_USER_ID_RE = re.compile(r"@[a-z0-9._=/+-]+:(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(?::[0-9]{1,5})?")
+_SERVER_NAME_RE = re.compile(r"(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(?::[0-9]{1,5})?")
+_SPACE_ID_RE = re.compile(r"![A-Za-z0-9_-]{43}")
+_DEVICE_ID_RE = re.compile(r"[A-Z2-7]{16}")
+_JWT_RE = re.compile(r"(?:[A-Za-z0-9_-]+\.){2}[A-Za-z0-9_-]+")
+_OAUTH_ERROR_RE = re.compile(r"[ !#-\[\]-~]{1,128}")
+
+
+def _ascii_lower(text: str) -> str:
+    return "".join(chr(ord(c) + 32) if "A" <= c <= "Z" else c for c in text)
+
+
+def _link_kind(link: str, domain: str, scheme: str) -> tuple[str, str | None] | None:
+    match = _URL_RE.match(link)
+    if match is None:
+        return None
+    rest = match["rest"]
+    if _ascii_lower(match["scheme"]) == "https":
+        host, slash, path = rest.partition("/")
+        kinds = {"u": "user", "c": "community", "oidc": "oidc"}
+        if _ascii_lower(host) != _ascii_lower(domain) or not slash or path not in kinds:
+            return None
+        return kinds[path], match["fragment"]
+    if _ascii_lower(match["scheme"]) == _ascii_lower(scheme):
+        kinds = {"u": "user", "c": "community", "m": "migration", "oidc": "oidc"}
+        if _ascii_lower(rest) not in kinds:
+            return None
+        return kinds[_ascii_lower(rest)], match["fragment"]
+    return None
+
+
+def _unquote(segment: str) -> str | None:
+    if _RAW_FRAGMENT_RE.fullmatch(segment) is None:
+        return None
+    try:
+        return urllib.parse.unquote_to_bytes(segment).decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+
+
+def _user_id_ok(text: str) -> bool:
+    return len(text) <= 255 and _USER_ID_RE.fullmatch(text) is not None
+
+
+def _key_ok(text: str, size: int = 32) -> bool:
+    data = _unb64url(text)
+    return data is not None and len(data) == size
+
+
+def _addresses(text: str) -> list[dict[str, Any]] | None:
+    data = _unb64url(text)
+    if data is None:
+        return None
+    out: list[dict[str, Any]] = []
+    rest = data
+    while rest:
+        size = {4: 4, 6: 16}.get(rest[0])
+        if size is None or len(rest) < 3 + size:
+            return None
+        address = ipaddress.ip_address(rest[1 : 1 + size])
+        port = int.from_bytes(rest[1 + size : 3 + size], "big")
+        rest = rest[3 + size :]
+        if port == 0 or int(address) == 0:
+            return None
+        if address.version == 6 and address in ipaddress.ip_network("::ffff:0:0/96"):
+            return None
+        entry = {"ip": str(address), "port": port}
+        if entry in out:
+            return None
+        out.append(entry)
+    return out if 1 <= len(out) <= 4 else None
+
+
+def _read_oidc(fragment: str) -> tuple[str, dict[str, Any]] | str:
+    if _RAW_FRAGMENT_RE.fullmatch(fragment) is None:
+        return "malformed"
+    try:
+        items = urllib.parse.parse_qsl(fragment, keep_blank_values=True, errors="strict")
+    except UnicodeDecodeError:
+        return "malformed"
+    wanted = [(name, value) for name, value in items if name in ("state", "id_token", "error")]
+    fields = dict(wanted)
+    if len(fields) != len(wanted) or not _key_ok(fields.get("state", "")):
+        return "malformed"
+    if ("id_token" in fields) == ("error" in fields):
+        return "malformed"
+    if "error" in fields:
+        return ("oidc", fields) if _OAUTH_ERROR_RE.fullmatch(fields["error"]) else "malformed"
+    return ("oidc", fields) if _JWT_RE.fullmatch(fields["id_token"]) else "malformed"
+
+
+def _read_link(link: str, domain: str, scheme: str) -> tuple[str, dict[str, Any]] | str:
+    if len(link.encode("utf-8")) > 8192:
+        return "too_long"
+    found = _link_kind(link, domain, scheme)
+    if found is None:
+        return "not_a_usir_link"
+    kind, fragment = found
+    if not fragment:
+        return "malformed"
+    if kind == "oidc":
+        return _read_oidc(fragment)
+    raw = fragment.split("/")
+    if kind == "migration":
+        version = _unquote(raw[0])
+        if version is None or not re.fullmatch(r"0|[1-9][0-9]{0,8}", version):
+            return "malformed"
+        if version != "1":
+            return "unsupported_version"
+    parts = [_unquote(s) for s in raw]
+    if None in parts:
+        return "malformed"
+    if kind == "user" and len(parts) == 2 and _user_id_ok(parts[0]) and _key_ok(parts[1]):
+        return "user", {"user_id": parts[0], "master_key": parts[1]}
+    if kind == "community" and len(parts) == 2:
+        if len(parts[0]) <= 255 and _SERVER_NAME_RE.fullmatch(parts[0]) and _SPACE_ID_RE.fullmatch(parts[1]):
+            return "community", {"server_name": parts[0], "space_id": parts[1]}
+    if kind == "migration" and len(parts) == 5:
+        _, user_id, device_id, key, addresses = parts
+        entries = _addresses(addresses)
+        if _user_id_ok(user_id) and _DEVICE_ID_RE.fullmatch(device_id) and _key_ok(key) and entries:
+            return "migration", {"version": 1, "user_id": user_id, "device_id": device_id, "key": key,
+                                 "addresses": entries}
+    return "malformed"
+
+
+def _quote(text: str) -> str:
+    return urllib.parse.quote(text, safe="@:!")
+
+
+def test_link_results_agree_with_a_second_reader() -> None:
+    data = _load("links/links.json")
+    domain, scheme = data["website_domain"], data["link_scheme"]
+    results = set()
+    for case in data["parse"]:
+        got = _read_link(case["link"], domain, scheme)
+        if isinstance(got, str):
+            assert case["result"] == got, case["id"]
+        else:
+            assert (case["result"], case["kind"], case["fields"]) == ("valid", got[0], _oidc_view(got)), case["id"]
+        results.add(case["result"] if case["result"] != "valid" else f"valid {case['kind']}")
+        found = _link_kind(case["link"], domain, scheme)
+        web = found is not None and found[0] in ("user", "community") and _ascii_lower(case["link"]).startswith("https://")
+        assert case["web"] == web, case["id"]
+    assert results == {
+        "valid user", "valid community", "valid migration", "valid oidc",
+        "not_a_usir_link", "too_long", "malformed", "unsupported_version",
+    }
+
+
+def _oidc_view(got: tuple[str, dict[str, Any]]) -> dict[str, Any]:
+    kind, fields = got
+    if kind != "oidc":
+        return fields
+    return {k: fields[k] for k in ("state", "id_token", "error") if k in fields}
+
+
+def test_links_are_written_with_the_encoding_rules() -> None:
+    data = _load("links/links.json")
+    domain, scheme = data["website_domain"], data["link_scheme"]
+    kinds = set()
+    for case in data["build"]:
+        fields = case["fields"]
+        kinds.add(case["kind"])
+        if case["kind"] == "user":
+            fragment = f"{_quote(fields['user_id'])}/{fields['master_key']}"
+        elif case["kind"] == "community":
+            fragment = f"{_quote(fields['server_name'])}/{_quote(fields['space_id'])}"
+        else:
+            packed = b"".join(
+                bytes([ipaddress.ip_address(a["ip"]).version]) + ipaddress.ip_address(a["ip"]).packed
+                + a["port"].to_bytes(2, "big")
+                for a in fields["addresses"]
+            )
+            fragment = "/".join(
+                [str(fields["version"]), _quote(fields["user_id"]), fields["device_id"], fields["key"], _b64url(packed)]
+            )
+        short = {"user": "u", "community": "c", "migration": "m"}[case["kind"]]
+        assert case["app_link"] == f"{scheme}://{short}#{fragment}", case["id"]
+        if case["kind"] == "migration":
+            assert "web_link" not in case
+        else:
+            assert case["web_link"] == f"https://{domain}/{short}#{fragment}", case["id"]
+        for link in (case["app_link"], case.get("web_link")):
+            if link:
+                assert _read_link(link, domain, scheme) == (case["kind"], fields), case["id"]
+    assert kinds == {"user", "community", "migration"}
+
+
+def test_link_vectors_use_the_constants() -> None:
+    constants = (ROOT / "contracts" / "constants.yaml").read_text(encoding="utf-8")
+    data = _load("links/links.json")
+    assert re.search(rf"name: website_domain\n\s+value: {re.escape(data['website_domain'])}\n", constants)
+    assert re.search(rf"name: link_scheme\n\s+value: {re.escape(data['link_scheme'])}\n", constants)
