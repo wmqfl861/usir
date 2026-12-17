@@ -3,16 +3,18 @@
 //! Canonical JSON (contracts/formats/signing.md).
 //!
 //! The Matrix rules (no whitespace, keys sorted by code point, non-ASCII as
-//! UTF-8, only the necessary escapes) with four limits that signers and
+//! UTF-8, only the necessary escapes) with five limits that signers and
 //! verifiers both apply: no floats, integers within ±(2^53−1), no duplicate
-//! keys, and valid Unicode.
+//! keys, valid Unicode, and at most 128 levels of objects and arrays.
 //!
-//! [`parse`] reads JSON text the way a verifier must. Syntax errors, duplicate
-//! keys and `NaN`/`Infinity` are reported where they occur; floats, integers
-//! out of range and lone surrogates are reported once the text has parsed, the
-//! first of them in document order, which is what the Python reference
-//! implementation does. [`Value::to_canonical`] writes the bytes that are
-//! signed.
+//! [`parse`] reads JSON text the way a verifier must. Syntax errors, nesting
+//! too deep, duplicate keys and `NaN`/`Infinity` are reported where they
+//! occur; floats, integers out of range and lone surrogates are reported once
+//! the text has parsed, the first of them in document order, which is what the
+//! Python reference implementation does. Keys are compared as the text wrote
+//! them, so two keys with different lone surrogates are not duplicates.
+//! [`Value::to_canonical`] writes the bytes that are signed and applies the
+//! same limits to a value built in code.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -21,8 +23,9 @@ use std::fmt::Write as _;
 /// The largest integer allowed, 2^53 − 1.
 pub const MAX_SAFE_INTEGER: i64 = (1 << 53) - 1;
 
-/// Nesting deeper than this is rejected as invalid JSON.
-const MAX_DEPTH: usize = 128;
+/// The most levels of objects and arrays; the outermost one is level 1.
+/// Deeper nesting is rejected as invalid JSON.
+pub const MAX_DEPTH: usize = 128;
 
 /// A JSON object. The keys are kept in code point order: the byte order of
 /// UTF-8, which is how `String` compares.
@@ -49,7 +52,7 @@ pub enum Value {
 /// reason code of the test vectors.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CanonicalJsonError {
-    /// Not JSON, or nested too deeply.
+    /// Not JSON, or objects and arrays nested more than 128 levels deep.
     InvalidJson,
     /// A number with a fraction or an exponent, or `NaN` or `Infinity`.
     FloatNotAllowed,
@@ -116,10 +119,17 @@ impl Value {
     }
 
     /// The canonical form, as text. Its UTF-8 bytes are what is signed.
+    /// Refuses integers outside ±(2^53−1) and nesting deeper than
+    /// [`MAX_DEPTH`], which a value built in code can have.
     pub fn to_canonical(&self) -> Result<String, CanonicalJsonError> {
         let mut out = String::new();
-        write_value(self, &mut out)?;
+        write_value(self, 0, &mut out)?;
         Ok(out)
+    }
+
+    /// Whether the value is within the limits of canonical JSON.
+    pub fn is_canonical(&self) -> bool {
+        self.to_canonical().is_ok()
     }
 }
 
@@ -153,7 +163,11 @@ impl From<Vec<Value>> for Value {
     }
 }
 
-fn write_value(value: &Value, out: &mut String) -> Result<(), CanonicalJsonError> {
+/// `level` is how many objects and arrays hold `value`.
+fn write_value(value: &Value, level: usize, out: &mut String) -> Result<(), CanonicalJsonError> {
+    if matches!(value, Value::Array(_) | Value::Object(_)) && level >= MAX_DEPTH {
+        return Err(CanonicalJsonError::InvalidJson);
+    }
     match value {
         Value::Null => out.push_str("null"),
         Value::Bool(true) => out.push_str("true"),
@@ -171,7 +185,7 @@ fn write_value(value: &Value, out: &mut String) -> Result<(), CanonicalJsonError
                 if i > 0 {
                     out.push(',');
                 }
-                write_value(item, out)?;
+                write_value(item, level + 1, out)?;
             }
             out.push(']');
         }
@@ -183,7 +197,7 @@ fn write_value(value: &Value, out: &mut String) -> Result<(), CanonicalJsonError
                 }
                 write_string(key, out);
                 out.push(':');
-                write_value(item, out)?;
+                write_value(item, level + 1, out)?;
             }
             out.push('}');
         }
@@ -274,14 +288,13 @@ impl Parser<'_> {
         }
     }
 
-    fn value(&mut self, depth: usize) -> Result<Value, CanonicalJsonError> {
-        if depth > MAX_DEPTH {
-            return Err(CanonicalJsonError::InvalidJson);
-        }
+    /// `level` is how many objects and arrays hold the value.
+    fn value(&mut self, level: usize) -> Result<Value, CanonicalJsonError> {
         match self.peek() {
-            Some(b'{') => self.object(depth),
-            Some(b'[') => self.array(depth),
-            Some(b'"') => self.string().map(Value::String),
+            Some(b'{' | b'[') if level >= MAX_DEPTH => Err(CanonicalJsonError::InvalidJson),
+            Some(b'{') => self.object(level),
+            Some(b'[') => self.array(level),
+            Some(b'"') => self.string_into(None).map(Value::String),
             Some(b't') => self.literal("true", Value::Bool(true)),
             Some(b'f') => self.literal("false", Value::Bool(false)),
             Some(b'n') => self.literal("null", Value::Null),
@@ -292,7 +305,7 @@ impl Parser<'_> {
         }
     }
 
-    fn object(&mut self, depth: usize) -> Result<Value, CanonicalJsonError> {
+    fn object(&mut self, level: usize) -> Result<Value, CanonicalJsonError> {
         self.expect(b'{')?;
         let mut pairs = Vec::new();
         self.skip_whitespace();
@@ -305,12 +318,13 @@ impl Parser<'_> {
             if self.peek() != Some(b'"') {
                 return Err(CanonicalJsonError::InvalidJson);
             }
-            let key = self.string()?;
+            let mut raw = Vec::new();
+            let key = self.string_into(Some(&mut raw))?;
             self.skip_whitespace();
             self.expect(b':')?;
             self.skip_whitespace();
-            let item = self.value(depth + 1)?;
-            pairs.push((key, item));
+            let item = self.value(level + 1)?;
+            pairs.push((raw, key, item));
             self.skip_whitespace();
             match self.peek() {
                 Some(b',') => self.pos += 1,
@@ -321,17 +335,21 @@ impl Parser<'_> {
                 _ => return Err(CanonicalJsonError::InvalidJson),
             }
         }
-        // Like the reference, which checks when the object is complete.
+        // Like the reference, which checks when the object is complete. The
+        // keys are compared as written: a lone surrogate became U+FFFD in
+        // `key`, but not in `raw`, and the parse fails on it anyway.
+        let mut seen = std::collections::BTreeSet::new();
         let mut object = Object::new();
-        for (key, item) in pairs {
-            if object.insert(key, item).is_some() {
+        for (raw, key, item) in pairs {
+            if !seen.insert(raw) {
                 return Err(CanonicalJsonError::DuplicateKey);
             }
+            object.insert(key, item);
         }
         Ok(Value::Object(object))
     }
 
-    fn array(&mut self, depth: usize) -> Result<Value, CanonicalJsonError> {
+    fn array(&mut self, level: usize) -> Result<Value, CanonicalJsonError> {
         self.expect(b'[')?;
         let mut items = Vec::new();
         self.skip_whitespace();
@@ -341,7 +359,7 @@ impl Parser<'_> {
         }
         loop {
             self.skip_whitespace();
-            items.push(self.value(depth + 1)?);
+            items.push(self.value(level + 1)?);
             self.skip_whitespace();
             match self.peek() {
                 Some(b',') => self.pos += 1,
@@ -429,9 +447,17 @@ impl Parser<'_> {
         u32::from_str_radix(hex, 16).map_err(|_| CanonicalJsonError::InvalidJson)
     }
 
-    fn string(&mut self) -> Result<String, CanonicalJsonError> {
+    /// Reads a string. With `raw`, also pushes its code points there as the
+    /// text wrote them, lone surrogates included.
+    fn string_into(&mut self, mut raw: Option<&mut Vec<u32>>) -> Result<String, CanonicalJsonError> {
         self.expect(b'"')?;
         let mut out = String::new();
+        let mut push = |out: &mut String, ch: char, code: u32| {
+            out.push(ch);
+            if let Some(raw) = raw.as_deref_mut() {
+                raw.push(code);
+            }
+        };
         loop {
             let Some(byte) = self.peek() else {
                 return Err(CanonicalJsonError::InvalidJson);
@@ -447,56 +473,53 @@ impl Parser<'_> {
                         return Err(CanonicalJsonError::InvalidJson);
                     };
                     self.pos += 1;
-                    match escape {
-                        b'"' => out.push('"'),
-                        b'\\' => out.push('\\'),
-                        b'/' => out.push('/'),
-                        b'b' => out.push('\u{8}'),
-                        b'f' => out.push('\u{c}'),
-                        b'n' => out.push('\n'),
-                        b'r' => out.push('\r'),
-                        b't' => out.push('\t'),
-                        b'u' => self.unicode_escape(&mut out)?,
+                    let ch = match escape {
+                        b'"' => '"',
+                        b'\\' => '\\',
+                        b'/' => '/',
+                        b'b' => '\u{8}',
+                        b'f' => '\u{c}',
+                        b'n' => '\n',
+                        b'r' => '\r',
+                        b't' => '\t',
+                        b'u' => {
+                            let code = self.unicode_escape()?;
+                            let ch = char::from_u32(code).unwrap_or_else(|| {
+                                self.defer(CanonicalJsonError::InvalidUnicode);
+                                char::REPLACEMENT_CHARACTER
+                            });
+                            push(&mut out, ch, code);
+                            continue;
+                        }
                         _ => return Err(CanonicalJsonError::InvalidJson),
-                    }
+                    };
+                    push(&mut out, ch, u32::from(ch));
                 }
                 0x00..=0x1f => return Err(CanonicalJsonError::InvalidJson),
                 _ => {
                     let ch = self.rest().chars().next().ok_or(CanonicalJsonError::InvalidJson)?;
-                    out.push(ch);
+                    push(&mut out, ch, u32::from(ch));
                     self.pos += ch.len_utf8();
                 }
             }
         }
     }
 
-    /// After `\u`: one code point, or a surrogate pair written as two escapes.
-    fn unicode_escape(&mut self, out: &mut String) -> Result<(), CanonicalJsonError> {
+    /// After `\u`: one code point, a surrogate pair written as two escapes,
+    /// or a lone surrogate, which is not a `char`.
+    fn unicode_escape(&mut self) -> Result<u32, CanonicalJsonError> {
         let first = self.hex4()?;
-        let code = match first {
-            0xd800..=0xdbff if self.rest().starts_with("\\u") => {
-                let save = self.pos;
-                self.pos += 2;
-                let second = self.hex4()?;
-                if (0xdc00..=0xdfff).contains(&second) {
-                    Some(0x10000 + ((first - 0xd800) << 10) + (second - 0xdc00))
-                } else {
-                    // A lone high surrogate; the second escape is read on its own.
-                    self.pos = save;
-                    None
-                }
+        if (0xd800..=0xdbff).contains(&first) && self.rest().starts_with("\\u") {
+            let save = self.pos;
+            self.pos += 2;
+            let second = self.hex4()?;
+            if (0xdc00..=0xdfff).contains(&second) {
+                return Ok(0x10000 + ((first - 0xd800) << 10) + (second - 0xdc00));
             }
-            0xd800..=0xdfff => None,
-            _ => Some(first),
-        };
-        match code.and_then(char::from_u32) {
-            Some(ch) => out.push(ch),
-            None => {
-                self.defer(CanonicalJsonError::InvalidUnicode);
-                out.push(char::REPLACEMENT_CHARACTER);
-            }
+            // A lone high surrogate; the second escape is read on its own.
+            self.pos = save;
         }
-        Ok(())
+        Ok(first)
     }
 }
 
@@ -553,10 +576,37 @@ mod tests {
 
     #[test]
     fn deep_nesting_is_refused() {
-        let deep = "[".repeat(200) + &"]".repeat(200);
-        assert_eq!(canonical(&deep), Err("invalid_json"));
-        let ok = "[".repeat(100) + &"]".repeat(100);
-        assert!(canonical(&ok).is_ok());
+        let nested = |n: usize| "[".repeat(n) + &"]".repeat(n);
+        assert!(canonical(&nested(MAX_DEPTH)).is_ok());
+        assert_eq!(canonical(&nested(MAX_DEPTH + 1)), Err("invalid_json"));
+        assert_eq!(canonical(&nested(200)), Err("invalid_json"));
+        // Scalars do not count: 128 levels of arrays around a number are fine.
+        let around = "[".repeat(MAX_DEPTH) + "1" + &"]".repeat(MAX_DEPTH);
+        assert!(canonical(&around).is_ok());
+        let objects = "{\"a\":".repeat(MAX_DEPTH) + "{}" + &"}".repeat(MAX_DEPTH);
+        assert_eq!(canonical(&objects), Err("invalid_json"));
+    }
+
+    #[test]
+    fn values_built_in_code_are_held_to_the_depth_limit() {
+        let mut value = Value::Array(Vec::new());
+        for _ in 1..MAX_DEPTH {
+            value = Value::Array(vec![value]);
+        }
+        assert!(value.is_canonical());
+        let deeper = Value::Array(vec![value]);
+        assert_eq!(deeper.to_canonical(), Err(CanonicalJsonError::InvalidJson));
+    }
+
+    #[test]
+    fn keys_are_compared_as_written() {
+        // Two different lone surrogates are two keys; the text is still refused for them.
+        assert_eq!(canonical(r#"{"\ud800":1,"\udc00":2}"#), Err("invalid_unicode"));
+        assert_eq!(canonical(r#"{"\ud800":1,"\ufffd":2}"#), Err("invalid_unicode"));
+        assert_eq!(canonical(r#"{"\ud800":1,"\ud800":2}"#), Err("duplicate_key"));
+        // A pair written as escapes is the same key as the character itself.
+        assert_eq!(canonical("{\"\\ud83d\\ude00\":1,\"😀\":2}"), Err("duplicate_key"));
+        assert_eq!(canonical(r#"{"\u0061":1,"a":2}"#), Err("duplicate_key"));
     }
 
     #[test]

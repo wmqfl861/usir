@@ -1,0 +1,439 @@
+{
+  "format": "usir-testvectors-v1",
+  "generated_by": "tools/testvectors/generate.py",
+  "license": "AGPL-3.0-only",
+  "name": "identity/rotation-proof",
+  "spec": "contracts/formats/identity.md",
+  "description": "Proofs of possession (usir:key-rotation-proof:v1) that come with a key rotation, as the server checks them: signed by the rotation's new_key, for this server, from the account's current key. The server's own bookkeeping (keys it already knows, a full chain) is not covered.",
+  "keys": [
+    {
+      "id": "alice root",
+      "seed_hex": "f2a4c8f6d400d14a7e784b73d10c1f0a",
+      "english": "verify chaos diet pool artist pioneer wheat annual inherit mask amazing better",
+      "public_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc"
+    },
+    {
+      "id": "alice second",
+      "seed_hex": "533265c4da35eb6c6d258aa1431263bc",
+      "english": "farm nasty illness refuse gadget renew region rally pattern blush ocean ketchup",
+      "public_key": "PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY"
+    },
+    {
+      "id": "alice third",
+      "seed_hex": "7862f5932e948b5b1ea4517591b92a62",
+      "english": "journey bless gospel frog emerge pulse kind mechanic intact miss enhance setup",
+      "public_key": "eGManpcQ6OZ2YwQzGZi1jcy0irfeQT2aV17S8_JX0Hs"
+    },
+    {
+      "id": "mallory",
+      "seed_hex": "e9b350f5924055d00bf5d27e8b8ffb76",
+      "english": "trust once dice cause aim trend cool ripple leader fragile yard uniform",
+      "public_key": "iHbV8NaHoYXHDdsydkkWwcXvoyMeO3eZvMq1lhVHEGc"
+    }
+  ],
+  "cases": [
+    {
+      "id": "first-rotation",
+      "note": "The root key rotated to the second key.",
+      "proof": {
+        "v": 1,
+        "ctx": "usir:key-rotation-proof:v1",
+        "server_name": "hs1.usir.test",
+        "rotation": {
+          "v": 1,
+          "ctx": "usir:key-rotation:v1",
+          "prev_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+          "new_key": "PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY",
+          "ts": 1797552000000,
+          "sig": "Q0bGO5udB9RNh1-XFuHFdd7bW3r54vRsQyComM1weOIj3PEuwEGLcwCGYMdH-SIhm9jWqOOO2n5UUUwT8_lJDw"
+        },
+        "ts": 1797555600000,
+        "sig": "h_2FYFKWfL_p2byfnFjgudUA5Qs7aGSMAwSiNoSk4GdOVR1SQ28MtGQL-A8uH6M2BjHiW7AO3onUKAj3lpR4Dw"
+      },
+      "server_name": "hs1.usir.test",
+      "current_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+      "now_ms": 1797555600000,
+      "result": "valid"
+    },
+    {
+      "id": "second-rotation",
+      "proof": {
+        "v": 1,
+        "ctx": "usir:key-rotation-proof:v1",
+        "server_name": "hs1.usir.test",
+        "rotation": {
+          "v": 1,
+          "ctx": "usir:key-rotation:v1",
+          "prev_key": "PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY",
+          "new_key": "eGManpcQ6OZ2YwQzGZi1jcy0irfeQT2aV17S8_JX0Hs",
+          "ts": 1797638400000,
+          "sig": "b1mdjqWmn-ua8KZrlOyuNK0cnXxlbgQKqt1NDBMxYzJ_WoEKCAR24HkjvJM3PeaPtjKsly_mEhy_sLLiFpOQAw"
+        },
+        "ts": 1797555600000,
+        "sig": "sDosEMNNfBBsXsuvko1obpH4maql-Us-3scMqPMiu1nMqBEAh57RFyc3RDopVhIM5s6kfUM7b7hGYgtiZjphCw"
+      },
+      "server_name": "hs1.usir.test",
+      "current_key": "PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY",
+      "now_ms": 1797555600000,
+      "result": "valid"
+    },
+    {
+      "id": "ts-limit",
+      "proof": {
+        "v": 1,
+        "ctx": "usir:key-rotation-proof:v1",
+        "server_name": "hs1.usir.test",
+        "rotation": {
+          "v": 1,
+          "ctx": "usir:key-rotation:v1",
+          "prev_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+          "new_key": "PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY",
+          "ts": 1797552000000,
+          "sig": "Q0bGO5udB9RNh1-XFuHFdd7bW3r54vRsQyComM1weOIj3PEuwEGLcwCGYMdH-SIhm9jWqOOO2n5UUUwT8_lJDw"
+        },
+        "ts": 1797555000000,
+        "sig": "Q0_9-WCAr8L-musXhQDwG5bTR0LPelmKvya2U8mCOvY6znRbj1Ow5dXLiWerwnUh6B3vwaRKktHcuaexbntoDQ"
+      },
+      "server_name": "hs1.usir.test",
+      "current_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+      "now_ms": 1797555600000,
+      "result": "valid"
+    },
+    {
+      "id": "ts-too-old",
+      "proof": {
+        "v": 1,
+        "ctx": "usir:key-rotation-proof:v1",
+        "server_name": "hs1.usir.test",
+        "rotation": {
+          "v": 1,
+          "ctx": "usir:key-rotation:v1",
+          "prev_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+          "new_key": "PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY",
+          "ts": 1797552000000,
+          "sig": "Q0bGO5udB9RNh1-XFuHFdd7bW3r54vRsQyComM1weOIj3PEuwEGLcwCGYMdH-SIhm9jWqOOO2n5UUUwT8_lJDw"
+        },
+        "ts": 1797554999999,
+        "sig": "W-B6leZ3w-ox5P_su7x2159R0mEDCT4x1ayUSXURk9s3tUTCM8xHBQxlMRhIV2czmODFUsAo85zTAkex4rCvDA"
+      },
+      "server_name": "hs1.usir.test",
+      "current_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+      "now_ms": 1797555600000,
+      "result": "ts_out_of_range"
+    },
+    {
+      "id": "signed-by-prev-key",
+      "note": "Signed by the key that rotates away: proves nothing about the new key.",
+      "proof": {
+        "v": 1,
+        "ctx": "usir:key-rotation-proof:v1",
+        "server_name": "hs1.usir.test",
+        "rotation": {
+          "v": 1,
+          "ctx": "usir:key-rotation:v1",
+          "prev_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+          "new_key": "PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY",
+          "ts": 1797552000000,
+          "sig": "Q0bGO5udB9RNh1-XFuHFdd7bW3r54vRsQyComM1weOIj3PEuwEGLcwCGYMdH-SIhm9jWqOOO2n5UUUwT8_lJDw"
+        },
+        "ts": 1797555600000,
+        "sig": "hEzsoOUR1KzhmcLT4KxMLVfZ5OjBr5cTShDf4iyW9vgkiYx0w4XMIpiq-9UVqqeHfBoXDm5rzGa9qgEHBxkLBA"
+      },
+      "server_name": "hs1.usir.test",
+      "current_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+      "now_ms": 1797555600000,
+      "result": "bad_signature"
+    },
+    {
+      "id": "signed-by-another-key",
+      "proof": {
+        "v": 1,
+        "ctx": "usir:key-rotation-proof:v1",
+        "server_name": "hs1.usir.test",
+        "rotation": {
+          "v": 1,
+          "ctx": "usir:key-rotation:v1",
+          "prev_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+          "new_key": "PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY",
+          "ts": 1797552000000,
+          "sig": "Q0bGO5udB9RNh1-XFuHFdd7bW3r54vRsQyComM1weOIj3PEuwEGLcwCGYMdH-SIhm9jWqOOO2n5UUUwT8_lJDw"
+        },
+        "ts": 1797555600000,
+        "sig": "k1Ea02RLhWwLjunmgaE2lV8e469a0xTufJH-pucHWu1mhD3gw6OadZlI9ggsbof_XVpFgOHOQNWImvlOSz9NAw"
+      },
+      "server_name": "hs1.usir.test",
+      "current_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+      "now_ms": 1797555600000,
+      "result": "bad_signature"
+    },
+    {
+      "id": "other-server",
+      "proof": {
+        "v": 1,
+        "ctx": "usir:key-rotation-proof:v1",
+        "server_name": "hs2.usir.test",
+        "rotation": {
+          "v": 1,
+          "ctx": "usir:key-rotation:v1",
+          "prev_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+          "new_key": "PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY",
+          "ts": 1797552000000,
+          "sig": "Q0bGO5udB9RNh1-XFuHFdd7bW3r54vRsQyComM1weOIj3PEuwEGLcwCGYMdH-SIhm9jWqOOO2n5UUUwT8_lJDw"
+        },
+        "ts": 1797555600000,
+        "sig": "gzs_6XWglXoBVJkMZ3zZjafUQQvaQEhny_7JoYe5HpkQxiZg2Ib9yWaeFGGZ2pgxBBEdUx-dBagzNrR-UdYQBw"
+      },
+      "server_name": "hs1.usir.test",
+      "current_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+      "now_ms": 1797555600000,
+      "result": "wrong_server"
+    },
+    {
+      "id": "not-the-current-key",
+      "note": "The account's current key is no longer the rotation's prev_key.",
+      "proof": {
+        "v": 1,
+        "ctx": "usir:key-rotation-proof:v1",
+        "server_name": "hs1.usir.test",
+        "rotation": {
+          "v": 1,
+          "ctx": "usir:key-rotation:v1",
+          "prev_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+          "new_key": "PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY",
+          "ts": 1797552000000,
+          "sig": "Q0bGO5udB9RNh1-XFuHFdd7bW3r54vRsQyComM1weOIj3PEuwEGLcwCGYMdH-SIhm9jWqOOO2n5UUUwT8_lJDw"
+        },
+        "ts": 1797555600000,
+        "sig": "h_2FYFKWfL_p2byfnFjgudUA5Qs7aGSMAwSiNoSk4GdOVR1SQ28MtGQL-A8uH6M2BjHiW7AO3onUKAj3lpR4Dw"
+      },
+      "server_name": "hs1.usir.test",
+      "current_key": "PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY",
+      "now_ms": 1797555600000,
+      "result": "wrong_prev_key"
+    },
+    {
+      "id": "bad-rotation-signature",
+      "proof": {
+        "v": 1,
+        "ctx": "usir:key-rotation-proof:v1",
+        "server_name": "hs1.usir.test",
+        "rotation": {
+          "v": 1,
+          "ctx": "usir:key-rotation:v1",
+          "prev_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+          "new_key": "PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY",
+          "ts": 1797638400000,
+          "sig": "Q0bGO5udB9RNh1-XFuHFdd7bW3r54vRsQyComM1weOIj3PEuwEGLcwCGYMdH-SIhm9jWqOOO2n5UUUwT8_lJDw"
+        },
+        "ts": 1797555600000,
+        "sig": "lLnpjFL8qod8id9-BCF6drB35Jt_mhccE5ZWa9aELshVLJOOKQIg-V8Sm27mArdk59CkMmtHUlGgFrr03kV5Dg"
+      },
+      "server_name": "hs1.usir.test",
+      "current_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+      "now_ms": 1797555600000,
+      "result": "bad_rotation"
+    },
+    {
+      "id": "rotation-version-2",
+      "note": "Any fault of the rotation statement is bad_rotation.",
+      "proof": {
+        "v": 1,
+        "ctx": "usir:key-rotation-proof:v1",
+        "server_name": "hs1.usir.test",
+        "rotation": {
+          "v": 2,
+          "ctx": "usir:key-rotation:v1",
+          "prev_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+          "new_key": "PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY",
+          "ts": 1797552000000,
+          "sig": "GvVg3g0milX6ojJawPfrKuGmd1E6iwve74Y6T1MyezCS69pR-CazfXnyFfsOuIgUImU47vf1T56mi2Horp1_DQ"
+        },
+        "ts": 1797555600000,
+        "sig": "uqRodJM5Ie7r3bmQrcFJQ3_uTItVJ_qmiiC5vXBA2nRrfXg8gVGIUM28EE6roPv2QhY7BB_zs7Kj30cZqswkDg"
+      },
+      "server_name": "hs1.usir.test",
+      "current_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+      "now_ms": 1797555600000,
+      "result": "bad_rotation"
+    },
+    {
+      "id": "rotation-same-key",
+      "proof": {
+        "v": 1,
+        "ctx": "usir:key-rotation-proof:v1",
+        "server_name": "hs1.usir.test",
+        "rotation": {
+          "v": 1,
+          "ctx": "usir:key-rotation:v1",
+          "prev_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+          "new_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+          "ts": 1797552000000,
+          "sig": "aqNpc8UkXb57mrpBDkvmzvli5Td3O8HivTBx-QwYAx94STcupsKvKdjsuUDH2-1C3gmdo1iWX4s5ELrcW4w7BA"
+        },
+        "ts": 1797555600000,
+        "sig": "zrzegIJs3cvAc9I8sRuNuzlPw6Pn6KXt46I7AkJ5nPLrBn_KysZdQm1yfy-eKnk7CxK-GAeobh1uQ5ufNmZcAA"
+      },
+      "server_name": "hs1.usir.test",
+      "current_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+      "now_ms": 1797555600000,
+      "result": "bad_rotation"
+    },
+    {
+      "id": "rotation-not-object",
+      "proof": {
+        "v": 1,
+        "ctx": "usir:key-rotation-proof:v1",
+        "server_name": "hs1.usir.test",
+        "rotation": [
+          {
+            "v": 1,
+            "ctx": "usir:key-rotation:v1",
+            "prev_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+            "new_key": "PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY",
+            "ts": 1797552000000,
+            "sig": "Q0bGO5udB9RNh1-XFuHFdd7bW3r54vRsQyComM1weOIj3PEuwEGLcwCGYMdH-SIhm9jWqOOO2n5UUUwT8_lJDw"
+          }
+        ],
+        "ts": 1797555600000,
+        "sig": "jM23f0pYR3r1_O3P3uVUo9BYmYkj-9hj6x7RHxKIgfpMwL9yw0bh77Fx2Lp0Mwax0MeCyz8dEjR8e0bnniSfBw"
+      },
+      "server_name": "hs1.usir.test",
+      "current_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+      "now_ms": 1797555600000,
+      "result": "malformed"
+    },
+    {
+      "id": "wrong-ctx",
+      "proof": {
+        "v": 1,
+        "ctx": "usir:key-rotation:v1",
+        "server_name": "hs1.usir.test",
+        "rotation": {
+          "v": 1,
+          "ctx": "usir:key-rotation:v1",
+          "prev_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+          "new_key": "PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY",
+          "ts": 1797552000000,
+          "sig": "Q0bGO5udB9RNh1-XFuHFdd7bW3r54vRsQyComM1weOIj3PEuwEGLcwCGYMdH-SIhm9jWqOOO2n5UUUwT8_lJDw"
+        },
+        "ts": 1797555600000,
+        "sig": "awBp_NNfTe4PmnEvah6QDLxptVVIiIJ4dWeCq87qYLDuTPPiQJ5wttdAmcv13IbvirS620g6JAFFK4jUZGo-AA"
+      },
+      "server_name": "hs1.usir.test",
+      "current_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+      "now_ms": 1797555600000,
+      "result": "wrong_ctx"
+    },
+    {
+      "id": "version-2",
+      "proof": {
+        "v": 2,
+        "ctx": "usir:key-rotation-proof:v1",
+        "server_name": "hs1.usir.test",
+        "rotation": {
+          "v": 1,
+          "ctx": "usir:key-rotation:v1",
+          "prev_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+          "new_key": "PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY",
+          "ts": 1797552000000,
+          "sig": "Q0bGO5udB9RNh1-XFuHFdd7bW3r54vRsQyComM1weOIj3PEuwEGLcwCGYMdH-SIhm9jWqOOO2n5UUUwT8_lJDw"
+        },
+        "ts": 1797555600000,
+        "sig": "_breJ5NafH0DRAWP7SZKwi-i0UR0E3KjWO9L_U9aCdOk2WShoE7il_7eq3UgZl8hEZh0XSAhBF1q-PjFdqF0Dw"
+      },
+      "server_name": "hs1.usir.test",
+      "current_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+      "now_ms": 1797555600000,
+      "result": "unsupported_version"
+    },
+    {
+      "id": "extra-field",
+      "proof": {
+        "v": 1,
+        "ctx": "usir:key-rotation-proof:v1",
+        "server_name": "hs1.usir.test",
+        "rotation": {
+          "v": 1,
+          "ctx": "usir:key-rotation:v1",
+          "prev_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+          "new_key": "PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY",
+          "ts": 1797552000000,
+          "sig": "Q0bGO5udB9RNh1-XFuHFdd7bW3r54vRsQyComM1weOIj3PEuwEGLcwCGYMdH-SIhm9jWqOOO2n5UUUwT8_lJDw"
+        },
+        "ts": 1797555600000,
+        "note": "x",
+        "sig": "1uJin4Dj-blhfNnwjZMzwui0fybphxIYbHgXsIcQ67p_RT78KsjeouLYPYWmenXCiQKge0gUsM-qjp4smEhzDA"
+      },
+      "server_name": "hs1.usir.test",
+      "current_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+      "now_ms": 1797555600000,
+      "result": "malformed"
+    },
+    {
+      "id": "missing-server-name",
+      "proof": {
+        "v": 1,
+        "ctx": "usir:key-rotation-proof:v1",
+        "rotation": {
+          "v": 1,
+          "ctx": "usir:key-rotation:v1",
+          "prev_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+          "new_key": "PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY",
+          "ts": 1797552000000,
+          "sig": "Q0bGO5udB9RNh1-XFuHFdd7bW3r54vRsQyComM1weOIj3PEuwEGLcwCGYMdH-SIhm9jWqOOO2n5UUUwT8_lJDw"
+        },
+        "ts": 1797555600000,
+        "sig": "cI_yAEzNa-0uWe3HY0sPfqYkgi1pBAw-NQYwsBWbavIC7T8p2lbnUWdHob19FzrEn0UEwG9BPwEbDmHuxo6FDQ"
+      },
+      "server_name": "hs1.usir.test",
+      "current_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+      "now_ms": 1797555600000,
+      "result": "malformed"
+    },
+    {
+      "id": "tampered-rotation",
+      "note": "Another valid rotation statement put in after signing.",
+      "proof": {
+        "v": 1,
+        "ctx": "usir:key-rotation-proof:v1",
+        "server_name": "hs1.usir.test",
+        "rotation": {
+          "v": 1,
+          "ctx": "usir:key-rotation:v1",
+          "prev_key": "PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY",
+          "new_key": "eGManpcQ6OZ2YwQzGZi1jcy0irfeQT2aV17S8_JX0Hs",
+          "ts": 1797638400000,
+          "sig": "b1mdjqWmn-ua8KZrlOyuNK0cnXxlbgQKqt1NDBMxYzJ_WoEKCAR24HkjvJM3PeaPtjKsly_mEhy_sLLiFpOQAw"
+        },
+        "ts": 1797555600000,
+        "sig": "h_2FYFKWfL_p2byfnFjgudUA5Qs7aGSMAwSiNoSk4GdOVR1SQ28MtGQL-A8uH6M2BjHiW7AO3onUKAj3lpR4Dw"
+      },
+      "server_name": "hs1.usir.test",
+      "current_key": "PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY",
+      "now_ms": 1797555600000,
+      "result": "bad_signature"
+    },
+    {
+      "id": "padded-sig",
+      "proof": {
+        "v": 1,
+        "ctx": "usir:key-rotation-proof:v1",
+        "server_name": "hs1.usir.test",
+        "rotation": {
+          "v": 1,
+          "ctx": "usir:key-rotation:v1",
+          "prev_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+          "new_key": "PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY",
+          "ts": 1797552000000,
+          "sig": "Q0bGO5udB9RNh1-XFuHFdd7bW3r54vRsQyComM1weOIj3PEuwEGLcwCGYMdH-SIhm9jWqOOO2n5UUUwT8_lJDw"
+        },
+        "ts": 1797555600000,
+        "sig": "h_2FYFKWfL_p2byfnFjgudUA5Qs7aGSMAwSiNoSk4GdOVR1SQ28MtGQL-A8uH6M2BjHiW7AO3onUKAj3lpR4Dw=="
+      },
+      "server_name": "hs1.usir.test",
+      "current_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+      "now_ms": 1797555600000,
+      "result": "bad_sig_encoding"
+    }
+  ]
+}
