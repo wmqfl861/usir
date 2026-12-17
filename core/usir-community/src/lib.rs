@@ -35,5 +35,6 @@ pub use flows::{Joined, Progress, Sent, join_channels, send_invites};
 pub use invites::{InviteDecision, ListedChannel, Membership, PlannedInvite, Waiting};
 pub use roles::{Action, MemberAction, Role};
 pub use view::{
-    ChannelAccess, ChannelView, CommunityRef, CommunityState, CommunityView, HistoryAccess, MemberEntry, SpaceState,
+    Application, ChannelAccess, ChannelView, CommunityRef, CommunityState, CommunityView, HistoryAccess, MemberEntry,
+    SpaceState,
 };

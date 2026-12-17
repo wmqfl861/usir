@@ -14,6 +14,7 @@ CARGO_TARGET_DIR=$(git rev-parse --show-toplevel)/core/target cargo build --rele
 ../../../target/release/spike-wp6-history-sharing scale --levels 100,1000,5000,10000 --out scale.json
 tools/dev/env.sh reset && tools/dev/env.sh up
 ../../../target/release/spike-wp6-history-sharing keyrule --out keyrule.json
+../../../target/release/spike-wp6-history-sharing cutoff --old 8250 --new 2700 --out cutoff.json
 ```
 
 `main` 的对抗测试和 `keyrule` 都会让服务账号的设备上传密钥，这一步改不回来；再跑其中任何一个之前先 `tools/dev/env.sh reset` 再 `up`，否则 `main` 的对抗测试会跳过，`keyrule` 会直接停下。`main` 结尾的额度测试会两次修改 hs1 的可调数值并重启 hs1，结束时改回默认值。
@@ -35,6 +36,8 @@ tools/dev/env.sh reset && tools/dev/env.sh up
 9. 与验证 06 合测：密钥包计入系统类别和当天的用量；密钥包上传超过 `media.system_days` 被删除后再接受邀请，读不到历史；当天的系统类别额度用完时，SDK 的邀请整个失败，对方没有收到邀请。
 
 `keyrule`：服务账号的对抗测试换成核心库的 Matrix 客户端（`usir-matrix`，WP3 的 #177 加上了密钥接收者的规则）。hs1 上一个社群，两个成员用 `usir-matrix`，给频道设 `KeyRule::Community`；hs2 上一个成员用现成的 matrix-sdk 读消息。运营者让服务账号的设备上传密钥并建立交叉签名之后，两个成员发的消息服务账号一条也读不到，别的成员照常读到；作为对照，群主用现成的 matrix-sdk 发一条，服务账号读得到，说明这个测试看得出泄露。另查没设规则时加密消息发不出去，以及成员的 App 收到“建房者有设备”的告警。
+
+`cutoff`：#214 的重测，用核心库的客户端（`usir-matrix`，WP3 的 #266 带历史的邀请，配了真实的时钟），全部在 hs1。运营者建一个频道（`rotation_period_msgs: 1`，一条消息一个会话），`--senders` 个成员先发 `--old` 条，记下截止时间，再发 `--new` 条。管理员 A 的手机一直同步，同步漏掉的消息再按 ID 取一次，所以它见过每个会话；管理员 B 的手机在这期间离线，之后再同步。A 按截止时间邀请新成员 1、不设截止邀请新成员 2，B 按截止时间邀请新成员 3；记录每个包的字节数、邀请和加入的耗时、新成员读得到哪些消息、A 的同步漏掉了几条、B 看到了几条。
 
 `scale`：一个社群只用 `general` 一个频道，`--senders` 个人轮流发消息，会话数逐级增加到 `--levels` 的每一级；每一级批准一个新成员，记录密钥包的字节数、每个密钥的字节数、邀请耗时、新成员加入并导入的耗时。
 
