@@ -87,6 +87,8 @@
 
 结果不是 `valid` 时，App 不把这份声明当作本人的，并按原因显示。
 
+三份 JSON Schema（声明、更换声明、登录签名）写的是结构，可以先拿来筛一遍：通过了 Schema 不等于有效；Schema 不收的一定无效，但原因码仍按上表的顺序判断，比如更换链里 `ctx` 不对的一份，Schema 不收，原因码是 `chain_bad_signature`。Schema 写不出两个字段不相同，`prev_key` 和 `new_key` 相同要另外检查。
+
 ## 更换密钥的声明
 
 由上一把密钥签名，`ctx` 是 `usir:key-rotation:v1`，结构见 [key-rotation.schema.json](key-rotation.schema.json)：`v`、`prev_key`、`new_key`、`ts`、`sig`，不能多也不能少。`v` 是 1，`prev_key` 和 `new_key` 是不同的两把公钥。`ts` 是生成时间，只用于显示：更换的先后由链的顺序决定，核对时不看 `ts`。声明不绑定服务器，换服务器之后联系人仍然可以顺着链核对。

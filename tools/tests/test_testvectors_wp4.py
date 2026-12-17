@@ -469,3 +469,50 @@ def test_key_login_results_agree_with_a_second_verifier() -> None:
         "wrong_challenge",
         "ts_out_of_range",
     }
+
+
+# ---------------------------------------------------------------------------
+# The JSON Schemas in contracts/formats/ say the same about the shape
+
+# The results about the shape of an object, which a schema can see.
+SHAPE_RESULTS = {"malformed", "wrong_ctx", "bad_sig_encoding", "chain_too_long"}
+# What a JSON Schema cannot say: that the two keys of a rotation statement differ.
+SCHEMA_BLIND = {("formats/key-rotation.schema.json", "same-key")}
+
+
+def _schema_validator(rel: str) -> Any:
+    from jsonschema import Draft202012Validator
+    from referencing import Registry, Resource
+
+    contracts = ROOT / "contracts"
+    docs = {p.resolve().as_uri(): json.loads(p.read_text(encoding="utf-8")) for p in contracts.rglob("*.schema.json")}
+    registry: Registry = Registry().with_resources((uri, Resource.from_contents(doc)) for uri, doc in docs.items())
+    return Draft202012Validator({"$ref": (contracts / rel).resolve().as_uri()}, registry=registry)
+
+
+def _schema_cases() -> list[tuple[str, str, Any, str]]:
+    declarations = _load("identity/declarations.json")
+    verify = declarations["verify"] + _load("identity/chain-limit.json")["verify"]
+    return (
+        [("formats/identity-declaration.schema.json", c["id"], c["declaration"], c["result"]) for c in verify]
+        + [("formats/key-rotation.schema.json", c["id"], c["statement"], c["result"]) for c in declarations["rotations"]]
+        + [("formats/key-login.schema.json", c["id"], c["signature"], c["result"]) for c in _load("identity/key-login.json")["cases"]]
+    )
+
+
+def test_the_schemas_agree_with_the_order_of_checks() -> None:
+    """What passes the checks passes the schema, and what fails on its shape fails the schema.
+
+    The schema may also reject an object that fails a later check: a chain item with
+    another ctx fails the schema of a rotation statement, and the checks call it
+    chain_bad_signature.
+    """
+    validators: dict[str, Any] = {}
+    for rel, case_id, obj, result in _schema_cases():
+        validator = validators.setdefault(rel, _schema_validator(rel))
+        if result == "valid":
+            assert validator.is_valid(obj), (rel, case_id)
+        elif result in SHAPE_RESULTS and (rel, case_id) not in SCHEMA_BLIND:
+            assert not validator.is_valid(obj), (rel, case_id, result)
+        elif (rel, case_id) in SCHEMA_BLIND:
+            assert validator.is_valid(obj), (rel, case_id)
