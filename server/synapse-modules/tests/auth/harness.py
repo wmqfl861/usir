@@ -9,9 +9,12 @@ from __future__ import annotations
 import base64
 import json
 import re
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
+from types import ModuleType, SimpleNamespace
 from typing import Any
 
 import pytest
@@ -144,6 +147,26 @@ def errcode(error: SynapseError) -> str:
     return code.value if isinstance(code, Enum) else str(code)
 
 
+def reason(error: SynapseError) -> str:
+    """The reason code at the end of a refused key signature's message (keys.refuse)."""
+    message = str(getattr(error, "msg", ""))
+    assert message.startswith("signature: "), message
+    return message.removeprefix("signature: ")
+
+
+@contextmanager
+def drawing(module: ModuleType, value: bytes) -> Iterator[None]:
+    """``module`` draws ``value`` as its random bytes: the challenge or ID of a vector."""
+
+    def token_bytes(n: int) -> bytes:
+        assert n == len(value)
+        return value
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(module, "secrets", SimpleNamespace(token_bytes=token_bytes))
+        yield
+
+
 @dataclass
 class Server:
     api: FakeModuleApi
@@ -242,6 +265,17 @@ class Server:
         with pytest.raises(SynapseError) as raised:
             self.request(method, path, body, **kwargs)
         return raised.value
+
+    def post_text(self, path: str, text: str) -> tuple[int, dict[str, Any]]:
+        """POST a body exactly as written, as the router reads it from the wire. A refusal
+        comes back as its status, ``errcode`` and message (``msg``)."""
+        request = FakeRequest(
+            "POST", CLIENT + path, body=text.encode("utf-8"), client_address=ADDRESS
+        )
+        try:
+            return resolve(self.module.ctx.router.dispatch(Group.CLIENT, request))  # type: ignore[no-any-return]
+        except SynapseError as e:
+            return e.code, {"errcode": errcode(e), "msg": getattr(e, "msg", "")}
 
     # -- proof of work ------------------------------------------------------
 
@@ -412,13 +446,16 @@ class Server:
         body = {"v": 1, "reauth_id": started["reauth_id"], "code": self.mailer.code(email)}
         return self.post("/auth/reauth/verify", body)
 
-    def reauth_signature(self, seed: bytes, reauth_id: str, **override: Any) -> dict[str, Any]:
-        """``reauth_id`` signed like a key login."""
+    def reauth_signature(
+        self, seed: bytes, reauth_id: str, purpose: str = "deactivate", **override: Any
+    ) -> dict[str, Any]:
+        """A second-verification signature (``usir:key-reauth:v1``) over ``reauth_id``."""
         unsigned = {
             "v": 1,
-            "ctx": "usir:key-login:v1",
+            "ctx": "usir:key-reauth:v1",
             "server_name": self.api.server_name,
-            "challenge": reauth_id,
+            "reauth_id": reauth_id,
+            "purpose": purpose,
             "ts": self.api.clock.now_ms,
             **override,
         }
@@ -429,8 +466,32 @@ class Server:
     ) -> dict[str, Any]:
         """Start, sign the reauth ID with ``seed``, verify: the credential answer."""
         started = self.reauth_start(purpose, "key", user_id=user_id, **fields)
-        signature = self.reauth_signature(seed, started["reauth_id"])
+        signature = self.reauth_signature(seed, started["reauth_id"], purpose)
         body = {"v": 1, "reauth_id": started["reauth_id"], "signature": signature}
+        return self.post("/auth/reauth/verify", body)
+
+    def reauth_token(
+        self,
+        provider: str,
+        reauth_id: str,
+        *,
+        sub: str = "108345762298516433777",
+        server_name: str | None = None,
+        **claims: Any,
+    ) -> str:
+        """A token from the stand-in, its nonce made for a second verification."""
+        nonce = oidc.reauth_nonce(
+            signing.b64url_decode(reauth_id), server_name or self.api.server_name
+        )
+        return self.providers[provider].token(self.now_s(), sub=sub, nonce=nonce, **claims)
+
+    def reauth_oidc(
+        self, provider: str, purpose: str = "deactivate", *, sub: str, **fields: Any
+    ) -> dict[str, Any]:
+        """Start, get a token for the reauth ID, verify: the credential answer."""
+        started = self.reauth_start(purpose, provider, **fields)
+        token = self.reauth_token(provider, started["reauth_id"], sub=sub)
+        body = {"v": 1, "reauth_id": started["reauth_id"], "id_token": token}
         return self.post("/auth/reauth/verify", body)
 
     def uia(self, user_id: str, credential: str, session: str, **override: Any) -> str:

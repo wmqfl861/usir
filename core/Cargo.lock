@@ -4736,9 +4736,12 @@ version = "0.0.0"
 dependencies = [
  "async-trait",
  "futures",
+ "reqwest",
  "serde",
  "serde_json",
+ "tempfile",
  "tokio",
+ "usir-matrix",
  "usir-testkit",
  "usir-types",
 ]
@@ -4813,6 +4816,7 @@ dependencies = [
  "async-trait",
  "futures",
  "hkdf",
+ "rtc-shared",
  "serde_json",
  "sha2 0.11.3",
  "snow",

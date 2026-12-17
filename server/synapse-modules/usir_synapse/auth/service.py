@@ -569,7 +569,7 @@ class AuthService:
         if answer is None:
             raise UsirError(USIR_AUTH_CHALLENGE_REQUIRED)
         invite = await self.invites.check(invite_given) if invite_given is not None else None
-        digest = self._key().digest(kind, destination)
+        digest = self.identity_key().digest(kind, destination)
         await self.pow.verify(answer, kind, self.pow_params(kind))
         await self._take_sending(call, kind, digest)
         if number is not None:
@@ -750,7 +750,7 @@ class AuthService:
         logger.info("registered an account, verified by %s", kind)
         return owner, True
 
-    def _key(self) -> IdentityKey:
+    def identity_key(self) -> IdentityKey:
         if self.config.identity_key is None:  # available() checks this first
             raise RuntimeError("no identity key configured")
         return self.config.identity_key
@@ -808,7 +808,7 @@ class AuthService:
         return await self._log_in_identity(
             call,
             provider,
-            self._key().digest(provider, token.subject),
+            self.identity_key().digest(provider, token.subject),
             body.get("invite_code"),
             consume,
             needs_challenge=True,
@@ -883,7 +883,7 @@ class AuthService:
                 raise SynapseError(403, "This account has been deactivated", Codes.USER_DEACTIVATED)
         invite = await self.check_registration("key", body) if registering else None
         if not await self.nonces.consume(keys.CHALLENGE_PURPOSE, login.challenge):
-            raise UsirError(USIR_AUTH_KEY_SIGNATURE_INVALID, "challenge unknown, used or expired")
+            keys.refuse("wrong_challenge")  # unknown, used or expired
         if registering:
             await self.admit_registration(call, "key", body, invite)
             try:

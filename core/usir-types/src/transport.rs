@@ -46,14 +46,16 @@ pub const MAX_FRAME_LEN: usize = 65_535 - 16;
 /// `USIR_CLIENT_CANCELLED` after [`ConnectAttempt::cancel`]).
 pub mod codes {
     /// The peer answered, but no path between the two devices worked, or the
-    /// handshake failed. Kind `Network`.
+    /// handshake failed; on face-to-face channels also: no address of the
+    /// invite answered. Kind `Network`.
     pub const CONNECT_FAILED: &str = "USIR_P2P_CONNECT_FAILED";
     /// The peer ended the session with a bye before the channel was up. Kind
     /// `Unavailable`; the message names the reason.
     pub const PEER_LEFT: &str = "USIR_P2P_PEER_LEFT";
     /// Signaling could not reach the peer's device: the server refused it,
     /// for example because the device is not cross-signed. Kind
-    /// `Unavailable`.
+    /// `Unavailable`. On face-to-face channels: the two phones are not on
+    /// one local network ([`super::LocalConnector`]). Kind `Network`.
     pub const UNREACHABLE: &str = "USIR_P2P_UNREACHABLE";
 }
 
@@ -182,6 +184,33 @@ pub const LOCAL_PROTOCOL_VERSION: u32 = 1;
 /// The most addresses in one [`LocalInvite`].
 pub const MAX_LOCAL_ADDRESSES: usize = 4;
 
+/// Whether `address` may be in a [`LocalInvite`]: a unicast address that
+/// needs no zone, on a port other than 0. Not allowed are the unspecified
+/// addresses, loopback, multicast, the IPv4 broadcast address, IPv6
+/// link-local addresses (`fe80::/10`, which only work with a zone),
+/// IPv4-mapped IPv6 addresses (the invite has the IPv4 address instead)
+/// and IPv6 addresses with a zone.
+pub fn local_address_allowed(address: &SocketAddr) -> bool {
+    if address.port() == 0 {
+        return false;
+    }
+    match address {
+        SocketAddr::V4(v4) => {
+            let ip = v4.ip();
+            !(ip.is_unspecified() || ip.is_loopback() || ip.is_multicast() || ip.is_broadcast())
+        }
+        SocketAddr::V6(v6) => {
+            let ip = v6.ip();
+            v6.scope_id() == 0
+                && !(ip.is_unspecified()
+                    || ip.is_loopback()
+                    || ip.is_multicast()
+                    || ip.is_unicast_link_local()
+                    || ip.to_ipv4_mapped().is_some())
+        }
+    }
+}
+
 /// The one-time key of a face-to-face channel, the pre-shared key of its
 /// handshake. Secret: `Debug` hides it and it is zeroized when dropped.
 #[derive(Clone, PartialEq, Eq, Zeroize, ZeroizeOnDrop)]
@@ -304,8 +333,11 @@ impl fmt::Debug for LocalChannel {
 #[async_trait]
 pub trait LocalConnector: Send + Sync {
     /// Starts listening as device `me`: a new key pair and one-time key,
-    /// and the addresses of this phone's network interfaces that the
-    /// format allows. The invite of the result goes into the QR code.
+    /// and the addresses of this phone's network interfaces that
+    /// [`local_address_allowed`] allows, on local networks only (not mobile
+    /// data or a VPN). The invite of the result goes into the QR code.
+    /// Fails with [`codes::UNREACHABLE`] when there is no such address:
+    /// the phone is on no local network.
     async fn listen(&self, me: DeviceTarget) -> Result<Arc<dyn LocalListening>>;
 
     /// Connects to `peer`, the listening device named in the QR code, with
@@ -315,7 +347,8 @@ pub trait LocalConnector: Send + Sync {
     /// [`codes::CONNECT_FAILED`] when none answers or the handshake fails
     /// (the QR code is not this device's, or not the current one), with
     /// `USIR_CLIENT_INVALID_INPUT` for an invite without addresses, with
-    /// more than [`MAX_LOCAL_ADDRESSES`] or with a zone, and with
+    /// more than [`MAX_LOCAL_ADDRESSES`] or with an address that
+    /// [`local_address_allowed`] refuses, and with
     /// `USIR_CLIENT_UNSUPPORTED` for a version this side does not speak.
     async fn dial(&self, peer: DeviceTarget, invite: &LocalInvite) -> Result<LocalChannel>;
 }
@@ -330,12 +363,68 @@ pub trait LocalListening: Send + Sync {
     /// succeeded. An invite takes one handshake: after a connection whose
     /// first message fails the handshake, listening stops and this fails
     /// with [`codes::CONNECT_FAILED`]; show a new invite then. Connections
-    /// that close before sending anything do not count. May be awaited
-    /// again, from several places. Fails with `USIR_CLIENT_CANCELLED` after
-    /// [`LocalListening::cancel`].
+    /// that close or fall silent before sending a whole message do not
+    /// count, nor do connections from outside this phone's local networks.
+    /// May be awaited again, from several places. Fails with
+    /// `USIR_CLIENT_CANCELLED` after [`LocalListening::cancel`].
     async fn accepted(&self) -> Result<LocalChannel>;
 
-    /// Stops listening; the invite is spent. Does nothing once a channel was
-    /// accepted; close it with [`Transport::close`] instead.
+    /// Stops listening; the invite is spent. Dropping the last handle does
+    /// the same. Does nothing once a channel was accepted; close it with
+    /// [`Transport::close`] instead.
     async fn cancel(&self);
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::{Ipv4Addr, Ipv6Addr, SocketAddrV6};
+
+    use super::*;
+
+    fn v4(a: u8, b: u8, c: u8, d: u8) -> SocketAddr {
+        SocketAddr::from((Ipv4Addr::new(a, b, c, d), 40_001))
+    }
+
+    fn v6(text: &str) -> SocketAddr {
+        SocketAddr::from((text.parse::<Ipv6Addr>().expect("an IPv6 address"), 40_001))
+    }
+
+    #[test]
+    fn invites_take_unicast_addresses_without_a_zone() {
+        for allowed in [
+            v4(192, 168, 1, 23),
+            v4(10, 0, 0, 5),
+            v4(172, 16, 4, 1),
+            v4(169, 254, 3, 4),
+            v4(100, 64, 1, 2),
+            v4(203, 0, 113, 9),
+            v6("fd00:1234::23"),
+            v6("2001:db8::23"),
+        ] {
+            assert!(local_address_allowed(&allowed), "{allowed} is allowed");
+        }
+        let zoned = SocketAddr::V6(SocketAddrV6::new(
+            "fd00:1234::23".parse().expect("an address"),
+            40_001,
+            0,
+            3,
+        ));
+        let port_zero = SocketAddr::from((Ipv4Addr::new(192, 168, 1, 23), 0));
+        for refused in [
+            v4(0, 0, 0, 0),
+            v4(127, 0, 0, 1),
+            v4(224, 0, 0, 251),
+            v4(255, 255, 255, 255),
+            v6("::"),
+            v6("::1"),
+            v6("ff02::1"),
+            v6("fe80::1"),
+            v6("febf::1"),
+            v6("::ffff:192.168.1.23"),
+            zoned,
+            port_zero,
+        ] {
+            assert!(!local_address_allowed(&refused), "{refused} is refused");
+        }
+    }
 }

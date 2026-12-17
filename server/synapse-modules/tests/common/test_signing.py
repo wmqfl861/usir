@@ -110,3 +110,44 @@ def test_rejects_what_cannot_be_canonical() -> None:
     with pytest.raises(signing.SignatureError) as e:
         signing.parse_json("{nope")
     assert e.value.reason == "invalid_json"
+
+
+def nested(depth: int) -> Any:
+    """``depth`` levels: an object holding arrays, the outermost counting as 1."""
+    value: Any = 0
+    for _ in range(depth - 1):
+        value = [value]
+    return {"ctx": "x", "n": value} if depth > 1 else {"ctx": "x"}
+
+
+def test_at_most_128_levels() -> None:
+    """signing.md: objects and arrays nest at most 128 levels, the outermost one is 1."""
+    assert signing.MAX_DEPTH == 128
+    signing.check_limits(nested(128))
+    signing.canonical_json(nested(128))
+    for value in (nested(129), nested(200)):
+        with pytest.raises(signing.SignatureError) as e:
+            signing.check_limits(value)
+        assert e.value.reason == "invalid_json"
+    # Keys count at their object's level: an object at level 128 may still have keys.
+    deepest: Any = {"k": 1}
+    for _ in range(127):
+        deepest = [deepest]
+    signing.check_limits(deepest)
+    with pytest.raises(signing.SignatureError):
+        signing.check_limits([deepest])
+
+
+def test_deep_text_is_no_json() -> None:
+    """Text nested past what Python's parser can follow is invalid_json, not a
+    RecursionError, and so is text deeper than 128 levels once checked."""
+    for depth in (129, 5000, 100_000):
+        text = "[" * depth + "]" * depth
+        try:
+            value = signing.parse_json(text)
+        except signing.SignatureError as e:
+            assert e.reason == "invalid_json"
+            continue
+        with pytest.raises(signing.SignatureError) as raised:
+            signing.check_limits(value)
+        assert raised.value.reason == "invalid_json"
