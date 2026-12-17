@@ -135,6 +135,107 @@ h2 {
   margin-top: 2rem;
 }
 
+.foot nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
+}
+
+/* The text pages (content/). */
+
+h3 {
+  font-size: 1.05rem;
+  margin: 1.25rem 0 0.4rem;
+}
+
+main ul,
+main ol {
+  padding-left: 1.5rem;
+}
+
+main li + li {
+  margin-top: 0.3rem;
+}
+
+main li > p {
+  margin: 0.4rem 0;
+}
+
+code,
+pre {
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 0.9em;
+}
+
+code {
+  padding: 0.1em 0.3em;
+  border-radius: 0.25rem;
+  background: var(--panel);
+  overflow-wrap: anywhere;
+}
+
+pre {
+  padding: 0.75rem 1rem;
+  border-radius: 0.5rem;
+  background: var(--panel);
+  overflow-x: auto;
+  line-height: 1.5;
+}
+
+pre code {
+  padding: 0;
+  background: none;
+  overflow-wrap: normal;
+}
+
+blockquote {
+  margin: 1rem 0;
+  padding: 0 1rem;
+  border-left: 3px solid var(--line);
+  color: var(--muted);
+}
+
+.table {
+  overflow-x: auto;
+}
+
+table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 0.95rem;
+}
+
+th,
+td {
+  padding: 0.45rem 0.6rem;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+
+.draft {
+  padding: 0.6rem 1rem;
+  border-radius: 0.5rem;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  font-weight: 600;
+}
+
+.contents {
+  padding: 0.25rem 1rem;
+  border-radius: 0.5rem;
+  background: var(--panel);
+}
+
+.contents p {
+  margin: 0.5rem 0 0;
+  font-weight: 600;
+}
+
+.contents ol {
+  margin: 0.25rem 0 0.75rem;
+}
+
 /* Last, so that it wins over .button and the like, which have the same specificity. */
 [hidden] {
   display: none;
