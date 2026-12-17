@@ -52,7 +52,7 @@ Rust 的测试在 `core/usir-security`（`tests/vectors.rs` 和各模块的单�
 
 | 编号 | 威胁 | 攻击者 | 应对 | 测试 |
 | --- | --- | --- | --- | --- |
-| T1 | 伪造一个账号的声明，或者改动声明的任何一个字段 | A、E | 声明由当前密钥签名，`ctx` 在签名之内；账号 ID 的 32 个字符由根公钥算出，更换链首尾相接、每份由上一把密钥签名；按 13 步的顺序核对 | `declarations.json` 的 `changed-*`、`chain-*`；Rust `declaration_verification`；Python `test_declaration_results_agree_with_a_second_verifier`、`test_every_field_of_a_declaration_is_covered` |
+| T1 | 伪造一个账号的声明，或者改动声明的任何一个字段 | A、E | 声明由交叉签名主密钥（`master_sig`）和当前密钥先后签名，`ctx` 在签名之内；账号 ID 的 32 个字符由根公钥算出，更换链首尾相接、每份由上一把密钥签名；按 14 步的顺序核对 | `declarations.json` 的 `changed-*`、`chain-*`；Rust `declaration_verification`；Python `test_declaration_results_agree_with_a_second_verifier`、`test_every_field_of_a_declaration_is_covered` |
 | T2 | 把一个账号的声明搬到别的账号上 | A、E | `user_id` 在签名之内，必须等于取到声明的账号 | `declarations.json` 的 `other-account`、`other-server`、`claims-another-account` |
 | T3 | 服务器换掉账号的交叉签名主公钥 | A | 声明绑定主公钥，和实际的不一致是 `master_key_mismatch`；主公钥按账号记，链相同而主公钥变了一律要用户确认；本人的 App 自查，账号的主公钥不是本机持有私钥的那一把时是 `not_held`：警告，绝不为它发布声明，当面核对的二维码里也不放它 | `declarations.json` 的 `master-key-mismatch`；替身 `a_new_master_key_needs_a_confirmation_and_an_old_one_warns`、`only_a_device_holding_the_cross_signing_keys_publishes`、`the_own_declaration_is_checked_against_the_chain_and_cross_signing` |
 | T4 | 服务器扣下声明，再换上自己的主公钥 | A | 没有声明而根 ID 没有记忆是“没有绑定”：界面上和已绑定的分开，不当作按账号 ID 核对过，不能私聊，不能邀请，当面核对过它现在的主公钥之后才可以（Ak 决定），只对那一把主公钥有效；根 ID 有记忆时，声明没了或无效一律警告，当面核对代替不了；取不到资料是错误，不当作没有声明；链接扫进来的 `@k` 账号没有有效声明不标为已核对 | 替身 `a_missing_declaration_warns_only_when_the_root_id_is_known`、`a_profile_that_cannot_be_fetched_is_not_a_missing_declaration`；`usir-types` 的 `verdicts_and_actions` |

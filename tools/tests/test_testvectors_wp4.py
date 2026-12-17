@@ -89,6 +89,10 @@ def _load(rel: str) -> dict:
     return data
 
 
+def _load_schema(rel: str) -> dict:
+    return json.loads((ROOT / "contracts" / rel).read_text(encoding="utf-8"))
+
+
 def _words(language: str) -> list[str]:
     path, _ = WORDLISTS[language]
     return (ROOT / path).read_text(encoding="utf-8").splitlines()
@@ -329,7 +333,7 @@ _KEY_USER = re.compile(r"@k([a-z2-7]{32}):(.+)")
 ROTATION = ("usir:key-rotation:v1", {"v", "ctx", "prev_key", "new_key", "ts", "sig"})
 DECLARATION = (
     "usir:identity-declaration:v1",
-    {"v", "ctx", "root_key", "current_key", "chain", "user_id", "cross_signing_master_key", "ts", "sig"},
+    {"v", "ctx", "root_key", "current_key", "chain", "user_id", "cross_signing_master_key", "ts", "master_sig", "sig"},
 )
 DECLARATION_OPTIONAL = {"ext"}
 LOGIN = ("usir:key-login:v1", {"v", "ctx", "server_name", "challenge", "ts", "sig"})
@@ -390,6 +394,18 @@ def _check_rotation(item: Any) -> str:
     return "valid" if _signature_ok(item, _key(item["prev_key"]) or b"") else "bad_signature"
 
 
+def _master_sig_ok(decl: dict, public_key: bytes) -> bool:
+    """The cross-signing master key's signature: of the declaration without sig and master_sig."""
+    sig = _unb64url(decl["master_sig"])
+    unsigned = {k: v for k, v in decl.items() if k not in ("sig", "master_sig")}
+    message = json.dumps(unsigned, ensure_ascii=False, separators=(",", ":"), sort_keys=True).encode("utf-8")
+    try:
+        Ed25519PublicKey.from_public_bytes(public_key).verify(sig or b"", message)
+    except (InvalidSignature, ValueError):
+        return False
+    return True
+
+
 def _check_declaration(decl: Any, expected_user_id: str, master_key: bytes) -> str:
     first = _first_checks(decl, DECLARATION[0])
     if first is not None:
@@ -405,6 +421,7 @@ def _check_declaration(decl: Any, expected_user_id: str, master_key: bytes) -> s
         and len(decl["user_id"]) <= 255
         and _is_ts(decl["ts"])
         and isinstance(decl["sig"], str)
+        and isinstance(decl["master_sig"], str)
         and isinstance(decl["chain"], list)
         and isinstance(decl.get("ext", {}), dict)
     )
@@ -419,7 +436,7 @@ def _check_declaration(decl: Any, expected_user_id: str, master_key: bytes) -> s
             return "unsupported_version"
         if not _rotation_well_formed(item):
             return "malformed"
-    if not _sig_encoded(decl["sig"]):
+    if not _sig_encoded(decl["sig"]) or not _sig_encoded(decl["master_sig"]):
         return "bad_sig_encoding"
     if decl["user_id"] != expected_user_id:
         return "user_id_mismatch"
@@ -441,6 +458,8 @@ def _check_declaration(decl: Any, expected_user_id: str, master_key: bytes) -> s
         return "chain_broken"
     if not _signature_ok(decl, _key(decl["current_key"]) or b""):
         return "bad_signature"
+    if not _master_sig_ok(decl, _key(decl["cross_signing_master_key"]) or b""):
+        return "bad_master_sig"
     if _key(decl["cross_signing_master_key"]) != master_key:
         return "master_key_mismatch"
     return "valid"
@@ -466,6 +485,19 @@ def test_the_listed_keys_derive_from_their_seeds() -> None:
         assert key["public_key"] == _b64url(_public_key(_hkdf(seed, "usir:identity:v1")))
 
 
+def test_the_master_keys_are_secrets_of_matrix_secret_storage() -> None:
+    """A cross-signing master key as secret storage holds it: the 32-byte private key in
+    standard base64 without padding (here the SHA-256 of its id), and its public key."""
+    master_keys = _load("identity/declarations.json")["master_keys"]
+    assert len(master_keys) == 2
+    for key in master_keys:
+        assert re.fullmatch(r"[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]", key["secret"]), key["id"]
+        private = base64.b64decode(key["secret"] + "=", validate=True)
+        assert private == hashlib.sha256(f"usir test vector: {key['id']}".encode()).digest()
+        public = Ed25519PrivateKey.from_private_bytes(private).public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+        assert key["public_key"] == _b64url(public)
+
+
 def test_declaration_results_agree_with_a_second_verifier() -> None:
     cases = _verify_cases()
     reasons = {c["result"] for c in cases}
@@ -482,6 +514,7 @@ def test_declaration_results_agree_with_a_second_verifier() -> None:
         "chain_repeats_key",
         "chain_bad_signature",
         "bad_signature",
+        "bad_master_sig",
         "master_key_mismatch",
     }
     for case in cases:
@@ -842,6 +875,23 @@ def test_the_schema_examples_are_valid_vectors() -> None:
     for rel, valid in (("formats/key-reauth.schema.json", reauth), ("formats/key-rotation-proof.schema.json", proofs)):
         examples = json.loads((ROOT / "contracts" / rel).read_text(encoding="utf-8"))["examples"]
         assert examples and all(example in valid for example in examples), rel
+
+
+def test_the_declaration_examples_pass_every_check() -> None:
+    """The declarations in the schema examples pass the second verifier, master_sig included.
+
+    tools/tests/test_examples.py checks their sig and chain; this also checks master_sig
+    with the declared cross-signing master key (RFC 8032 TEST 3 in the examples).
+    """
+    examples = _load_schema("formats/identity-declaration.schema.json")["examples"]
+    examples += _load_schema("events/identity/field.org.usir.identity.schema.json")["examples"]
+    examples += [e["declaration"] for e in _load_schema("events/identity/org.usir.identity.rotated.schema.json")["examples"]]
+    assert len(examples) == 4
+    for decl in examples:
+        master = _unb64url(decl["cross_signing_master_key"])
+        assert master is not None
+        assert _check_declaration(decl, decl["user_id"], master) == "valid", decl["sig"]
+        assert _check_declaration(dict(decl, master_sig=decl["sig"]), decl["user_id"], master) == "bad_signature"
 
 
 # ---------------------------------------------------------------------------

@@ -4,10 +4,12 @@
 //! (contracts/formats/identity.md).
 //!
 //! A declaration binds a key identity to the account's Matrix cross-signing
-//! master key and is signed by the current identity key. Its chain holds every
-//! rotation statement from the root key on, each signed by the key it
-//! replaces. Contacts keep, per root ID, the longest chain they have seen and
-//! compare every new one with it ([`compare_chains`]).
+//! master key. It is signed twice: by that master key (`master_sig`), so only
+//! whoever holds it can bind it, and then by the current identity key
+//! (`sig`, which covers `master_sig`). Its chain holds every rotation
+//! statement from the root key on, each signed by the key it replaces.
+//! Contacts keep, per root ID, the longest chain they have seen and compare
+//! every new one with it ([`compare_chains`]).
 //!
 //! The writers here check what they write: a rotation to the same key, a time
 //! out of range or a declaration that would not pass its own checks is an
@@ -15,7 +17,11 @@
 
 use std::fmt;
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD_NO_PAD_INDIFFERENT;
+use ed25519_dalek::{Signature, Signer as _, SigningKey};
 use usir_types::time::Timestamp;
+use zeroize::Zeroizing;
 
 use crate::account_id::{self, AccountIdError, AccountKind};
 use crate::b64;
@@ -33,11 +39,15 @@ pub const MAX_CHAIN: usize = 64;
 /// A rotation statement's `ts` is midnight UTC of the day it was made.
 pub const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 
-const DECLARATION_FIELDS: [&str; 9] = [
+/// The cross-signing master key's signature of a declaration.
+pub const MASTER_SIG: &str = "master_sig";
+
+const DECLARATION_FIELDS: [&str; 10] = [
     "chain",
     "cross_signing_master_key",
     "ctx",
     "current_key",
+    MASTER_SIG,
     "root_key",
     "sig",
     "ts",
@@ -194,19 +204,73 @@ pub fn verify_rotation(value: &Value) -> Result<Rotation, RotationError> {
 }
 
 // ---------------------------------------------------------------------------
+// The cross-signing master key
+
+/// The account's Matrix cross-signing master key, which signs `master_sig`.
+/// Read it from secret storage (`m.cross_signing.master`) only to sign a
+/// declaration and drop it right after. Wiped when dropped (by
+/// `ed25519_dalek`); `Debug` shows only the public key.
+#[derive(Clone)]
+pub struct MasterSigningKey(SigningKey);
+
+impl MasterSigningKey {
+    /// The key from its 32-byte Ed25519 private key.
+    pub fn from_bytes(private_key: &[u8; 32]) -> Self {
+        Self(SigningKey::from_bytes(private_key))
+    }
+
+    /// The key from the secret `m.cross_signing.master` of Matrix secret
+    /// storage: the 32-byte private key in standard base64, which Matrix
+    /// writes without padding and reads with or without. `None` for anything
+    /// else, such as another length or other characters.
+    pub fn from_secret(secret: &str) -> Option<Self> {
+        let mut bytes = Zeroizing::new([0u8; 48]);
+        let len = STANDARD_NO_PAD_INDIFFERENT.decode_slice(secret, bytes.as_mut()).ok()?;
+        let private_key: &[u8; 32] = bytes.get(..len)?.try_into().ok()?;
+        Some(Self::from_bytes(private_key))
+    }
+
+    /// The public key, to compare with the account's cross-signing master key
+    /// before signing.
+    pub fn public_key(&self) -> PublicKey {
+        self.0.verifying_key().to_bytes()
+    }
+}
+
+impl fmt::Debug for MasterSigningKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "MasterSigningKey({})", b64::encode(&self.public_key()))
+    }
+}
+
+/// What `master_sig` signs: the canonical JSON of the declaration without
+/// `sig` and `master_sig`.
+fn master_signing_input(object: &Object) -> Option<Vec<u8>> {
+    let mut unsigned = object.clone();
+    unsigned.remove(signing::SIG);
+    unsigned.remove(MASTER_SIG);
+    Value::Object(unsigned).to_canonical().ok().map(String::into_bytes)
+}
+
+// ---------------------------------------------------------------------------
 // Declarations
 
-/// An identity declaration signed by `current`. `chain` holds the rotation
-/// statements from `root_key` to `current`, oldest first. `ts` must be later
-/// than that of the declaration it replaces (identity.md); the caller keeps
-/// track of that one. The result passes [`verify_declaration`] for its own
-/// account and `master_key`, or is an error.
+/// An identity declaration signed by `master`, then by `current`. `chain`
+/// holds the rotation statements from `root_key` to `current`, oldest first.
+/// `account_master_key` is the cross-signing master key the account
+/// publishes, as the server returns it and the SDK reports holding it: a
+/// `master` with another public key is refused before anything is signed.
+/// `ts` must be later than that of the declaration it replaces (identity.md);
+/// the caller keeps track of that one. The result passes
+/// [`verify_declaration`] for its own account and `account_master_key`, or
+/// is an error.
 pub fn declaration(
     current: &IdentityKey,
     root_key: &PublicKey,
     chain: Vec<Value>,
     server_name: &str,
-    master_key: &PublicKey,
+    master: &MasterSigningKey,
+    account_master_key: &PublicKey,
     ts: Timestamp,
 ) -> Result<Value, WriteError> {
     let user_id =
@@ -217,6 +281,9 @@ pub fn declaration(
     if chain.len() > MAX_CHAIN {
         return Err(WriteError::ChainTooLong);
     }
+    if master.public_key() != *account_master_key {
+        return Err(WriteError::Invalid(DeclarationError::MasterKeyMismatch));
+    }
     let mut object = object_with(
         DECLARATION_CTX,
         vec![
@@ -224,15 +291,18 @@ pub fn declaration(
             ("current_key", b64::encode(&current.public_key()).into()),
             ("chain", Value::Array(chain)),
             ("user_id", user_id.as_str().into()),
-            ("cross_signing_master_key", b64::encode(master_key).into()),
+            ("cross_signing_master_key", b64::encode(account_master_key).into()),
             ("ts", ts.as_millis().into()),
         ],
     );
+    let message = master_signing_input(&object).ok_or(WriteError::Invalid(DeclarationError::Malformed))?;
+    let master_sig = master.0.sign(&message);
+    object.insert(MASTER_SIG.to_owned(), b64::encode(&master_sig.to_bytes()).into());
     current
         .sign(&mut object)
         .map_err(|_| WriteError::Invalid(DeclarationError::Malformed))?;
     let value = Value::Object(object);
-    verify_declaration(&value, &user_id, master_key).map_err(WriteError::Invalid)?;
+    verify_declaration(&value, &user_id, account_master_key).map_err(WriteError::Invalid)?;
     Ok(value)
 }
 
@@ -280,7 +350,7 @@ pub enum DeclarationError {
     UnsupportedVersion,
     /// More than 64 rotation statements.
     ChainTooLong,
-    /// `sig` is not 64 bytes of strict base64url.
+    /// `sig` or `master_sig` is not 64 bytes of strict base64url.
     BadSigEncoding,
     /// Not the account it was fetched for.
     UserIdMismatch,
@@ -294,6 +364,9 @@ pub enum DeclarationError {
     ChainBadSignature,
     /// The declaration's signature does not verify with `current_key`.
     BadSignature,
+    /// `master_sig` does not verify with `cross_signing_master_key`: the
+    /// declaration names a master key that did not sign it.
+    BadMasterSig,
     /// The account uses another cross-signing master key.
     MasterKeyMismatch,
 }
@@ -313,6 +386,7 @@ impl DeclarationError {
             Self::ChainRepeatsKey => "chain_repeats_key",
             Self::ChainBadSignature => "chain_bad_signature",
             Self::BadSignature => "bad_signature",
+            Self::BadMasterSig => "bad_master_sig",
             Self::MasterKeyMismatch => "master_key_mismatch",
         }
     }
@@ -362,6 +436,7 @@ fn declaration_shape(object: &Object) -> Result<Shape<'_>, DeclarationError> {
     }
     let ts = ts_of(object.get("ts")).ok_or(Malformed)?;
     object.get("sig").and_then(Value::as_str).ok_or(Malformed)?;
+    object.get(MASTER_SIG).and_then(Value::as_str).ok_or(Malformed)?;
     let items = object.get("chain").and_then(Value::as_array).ok_or(Malformed)?;
     if object.get("ext").is_some_and(|ext| ext.as_object().is_none()) {
         return Err(Malformed);
@@ -400,9 +475,13 @@ pub fn verify_declaration(
 ) -> Result<VerifiedDeclaration, DeclarationError> {
     let object = signed::first_checks(value, DECLARATION_CTX)?;
     let shape = declaration_shape(object)?;
-    if !sig_encoding_ok(shape.object) {
+    let master_sig = object
+        .get(MASTER_SIG)
+        .and_then(Value::as_str)
+        .and_then(b64::decode_array::<64>);
+    let Some(master_sig) = master_sig.filter(|_| sig_encoding_ok(shape.object)) else {
         return Err(DeclarationError::BadSigEncoding);
-    }
+    };
     if shape.user_id != expected_user_id {
         return Err(DeclarationError::UserIdMismatch);
     }
@@ -425,6 +504,12 @@ pub fn verify_declaration(
         return Err(DeclarationError::ChainBroken);
     }
     signing::verify(value, DECLARATION_CTX, &shape.current_key).map_err(|_| DeclarationError::BadSignature)?;
+    let master_ok = signing::verifying_key(&shape.master_key)
+        .zip(master_signing_input(object))
+        .is_some_and(|(key, message)| key.verify_strict(&message, &Signature::from_bytes(&master_sig)).is_ok());
+    if !master_ok {
+        return Err(DeclarationError::BadMasterSig);
+    }
     if shape.master_key != *actual_master_key {
         return Err(DeclarationError::MasterKeyMismatch);
     }
@@ -510,22 +595,122 @@ mod tests {
         IdentitySeed::from_bytes([byte; 16]).identity_key()
     }
 
+    fn master(byte: u8) -> MasterSigningKey {
+        MasterSigningKey::from_bytes(&[byte; 32])
+    }
+
     #[test]
     fn create_rotate_and_verify() {
         let (root, next) = (key(1), key(2));
-        let master = [9u8; 32];
+        let master = master(9);
         let t = Timestamp::from_millis(1_797_465_600_000);
         let rotation = rotation_statement(&root, &next.public_key(), t).unwrap();
         assert_eq!(verify_rotation(&rotation).map(|r| r.new_key), Ok(next.public_key()));
-        let decl = declaration(&next, &root.public_key(), vec![rotation], "hs1.usir.test", &master, t).unwrap();
+        let decl = declaration(
+            &next,
+            &root.public_key(),
+            vec![rotation],
+            "hs1.usir.test",
+            &master,
+            &master.public_key(),
+            t,
+        )
+        .unwrap();
         let user_id = account_id::user_id(&account_id::key_localpart(&root.public_key()), "hs1.usir.test").unwrap();
-        let verified = verify_declaration(&decl, &user_id, &master).unwrap();
+        let verified = verify_declaration(&decl, &user_id, &master.public_key()).unwrap();
         assert_eq!(verified.keys, vec![root.public_key(), next.public_key()]);
         assert_eq!(verified.current_key(), next.public_key());
+        assert_eq!(verified.cross_signing_master_key, master.public_key());
         assert_eq!(
             verify_declaration(&decl, &user_id, &[8; 32]),
             Err(DeclarationError::MasterKeyMismatch)
         );
+    }
+
+    #[test]
+    fn only_the_named_master_key_binds_it() {
+        let (root, mallory) = (key(1), key(3));
+        let (alice_master, mallory_master) = (master(9), master(10));
+        let t = Timestamp::from_millis(1_797_465_600_000);
+        let user_id = account_id::user_id(&account_id::key_localpart(&root.public_key()), "hs1.usir.test").unwrap();
+        let decl = declaration(
+            &root,
+            &root.public_key(),
+            vec![],
+            "hs1.usir.test",
+            &alice_master,
+            &alice_master.public_key(),
+            t,
+        )
+        .unwrap();
+        let resigned = |master_sig: &str, by: &IdentityKey| {
+            let mut object = decl.as_object().unwrap().clone();
+            object.insert(MASTER_SIG.to_owned(), master_sig.into());
+            by.sign(&mut object).unwrap();
+            Value::Object(object)
+        };
+        // Signed by the root key, but master_sig is another key's: the name is not enough.
+        let other = MasterSigningKey::from_bytes(&[10; 32])
+            .0
+            .sign(&master_signing_input(decl.as_object().unwrap()).unwrap());
+        let other = b64::encode(&other.to_bytes());
+        assert_eq!(
+            verify_declaration(&resigned(&other, &root), &user_id, &alice_master.public_key()),
+            Err(DeclarationError::BadMasterSig)
+        );
+        // A master_sig that is the declaration's own sig: valid encoding, wrong key.
+        let own_sig = decl.as_object().unwrap()["sig"].as_str().unwrap().to_owned();
+        assert_eq!(
+            verify_declaration(&resigned(&own_sig, &root), &user_id, &alice_master.public_key()),
+            Err(DeclarationError::BadMasterSig)
+        );
+        // Changing master_sig without signing again breaks sig, which comes first.
+        let mut object = decl.as_object().unwrap().clone();
+        object.insert(MASTER_SIG.to_owned(), other.as_str().into());
+        assert_eq!(
+            verify_declaration(&Value::Object(object), &user_id, &alice_master.public_key()),
+            Err(DeclarationError::BadSignature)
+        );
+        // Nobody else's key signs for Alice's account; the writer refuses a master key
+        // that is not the account's before it signs.
+        assert_eq!(
+            declaration(
+                &mallory,
+                &root.public_key(),
+                vec![],
+                "hs1.usir.test",
+                &mallory_master,
+                &alice_master.public_key(),
+                t
+            ),
+            Err(WriteError::Invalid(DeclarationError::MasterKeyMismatch))
+        );
+    }
+
+    #[test]
+    fn master_keys_from_secret_storage() {
+        let private = [7u8; 32];
+        let public = MasterSigningKey::from_bytes(&private).public_key();
+        let standard = base64::engine::general_purpose::STANDARD.encode(private);
+        assert!(standard.ends_with('='));
+        let unpadded = standard.trim_end_matches('=');
+        for secret in [unpadded, standard.as_str()] {
+            assert_eq!(
+                MasterSigningKey::from_secret(secret).map(|k| k.public_key()),
+                Some(public)
+            );
+        }
+        let short = base64::engine::general_purpose::STANDARD_NO_PAD.encode([7u8; 31]);
+        let long = base64::engine::general_purpose::STANDARD_NO_PAD.encode([7u8; 33]);
+        let url_safe = b64::encode(&[0xfb; 32]);
+        assert!(url_safe.contains('-') || url_safe.contains('_'));
+        for secret in [short.as_str(), long.as_str(), url_safe.as_str(), "", " "] {
+            assert!(MasterSigningKey::from_secret(secret).is_none(), "{secret:?}");
+        }
+        let with_space = format!("{unpadded} ");
+        assert!(MasterSigningKey::from_secret(&with_space).is_none());
+        let shown = format!("{:?}", MasterSigningKey::from_bytes(&private));
+        assert_eq!(shown, format!("MasterSigningKey({})", b64::encode(&public)));
     }
 
     #[test]
@@ -543,13 +728,31 @@ mod tests {
         let late = Timestamp::from_millis(1_797_465_600_000 + 13 * 3_600_000 + 1);
         let rotation = rotation_statement(&root, &next.public_key(), late).unwrap();
         assert_eq!(verify_rotation(&rotation).unwrap().ts, t);
+        let master = master(9);
+        let account_master = master.public_key();
         // The chain does not lead to the key that signs.
         assert_eq!(
-            declaration(&next, &root.public_key(), vec![], "hs1.usir.test", &[9; 32], t),
+            declaration(
+                &next,
+                &root.public_key(),
+                vec![],
+                "hs1.usir.test",
+                &master,
+                &account_master,
+                t
+            ),
             Err(WriteError::Invalid(DeclarationError::ChainBroken))
         );
         assert!(matches!(
-            declaration(&root, &root.public_key(), vec![], "bad server", &[9; 32], t),
+            declaration(
+                &root,
+                &root.public_key(),
+                vec![],
+                "bad server",
+                &master,
+                &account_master,
+                t
+            ),
             Err(WriteError::AccountId(_))
         ));
         assert_eq!(
@@ -558,7 +761,8 @@ mod tests {
                 &root.public_key(),
                 vec![],
                 "hs1.usir.test",
-                &[9; 32],
+                &master,
+                &account_master,
                 Timestamp::from_millis(1 << 53)
             ),
             Err(WriteError::TsOutOfRange)
@@ -568,15 +772,25 @@ mod tests {
     #[test]
     fn versions_and_limits_come_first() {
         let root = key(1);
+        let master = master(9);
         let t = Timestamp::from_millis(1_797_465_600_000);
-        let decl = declaration(&root, &root.public_key(), vec![], "hs1.usir.test", &[9; 32], t).unwrap();
+        let decl = declaration(
+            &root,
+            &root.public_key(),
+            vec![],
+            "hs1.usir.test",
+            &master,
+            &master.public_key(),
+            t,
+        )
+        .unwrap();
         let user_id = account_id::user_id(&account_id::key_localpart(&root.public_key()), "hs1.usir.test").unwrap();
         let with = |field: &str, value: Value| {
             let mut object = decl.as_object().unwrap().clone();
             object.insert(field.to_owned(), value);
             Value::Object(object)
         };
-        let check = |value: &Value| verify_declaration(value, &user_id, &[9; 32]).err();
+        let check = |value: &Value| verify_declaration(value, &user_id, &master.public_key()).err();
         assert_eq!(check(&with("v", 2.into())), Some(DeclarationError::UnsupportedVersion));
         assert_eq!(check(&with("v", 0.into())), Some(DeclarationError::Malformed));
         // Out of range anywhere, even where no check looks, is malformed and comes first.

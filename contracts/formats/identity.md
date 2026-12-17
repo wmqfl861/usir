@@ -65,7 +65,7 @@ App 设置密钥存储时用的参数：算法 `m.pbkdf2`（PBKDF2-HMAC-SHA-512�
 
 ## 身份声明
 
-身份声明把身份公钥和这个账号的 Matrix 交叉签名主公钥绑在一起，由当前的身份密钥签名，`ctx` 是 `usir:identity-declaration:v1`。结构见 [identity-declaration.schema.json](identity-declaration.schema.json)。
+身份声明把身份公钥和这个账号的 Matrix 交叉签名主公钥绑在一起，`ctx` 是 `usir:identity-declaration:v1`。绑定是双向的：先由交叉签名主密钥签名（`master_sig`），再由当前的身份密钥签名（`sig`，它的输入里有 `master_sig`）。结构见 [identity-declaration.schema.json](identity-declaration.schema.json)。
 
 | 字段 | 内容 |
 | --- | --- |
@@ -75,19 +75,23 @@ App 设置密钥存储时用的参数：算法 `m.pbkdf2`（PBKDF2-HMAC-SHA-512�
 | `chain` | 更换链：从根公钥开始的全部更换声明，按先后排列，最多 64 份。没有更换过时是空数组 |
 | `user_id` | 账号 ID，必须是密钥身份的账号 ID |
 | `cross_signing_master_key` | Matrix 交叉签名主公钥，32 字节，不带填充的 base64url |
+| `master_sig` | 交叉签名主密钥的签名，64 字节，不带填充的 base64url。签的是去掉 `sig` 和 `master_sig` 之后的规范 JSON 的 UTF-8 字节，`ctx` 在内，严格核对的规则和 `sig` 相同（[signing.md](signing.md)） |
 | `ts` | 生成时间，毫秒，0 到 2^53−1 的整数，取到 UTC 当天的零点。链相同的两份声明按它分新旧（见“更换链的记忆”），所以一份比一份大，取法见“发布身份声明” |
 | `ext` | 可有可无。扩展字段，JSON 对象，和别的字段一样在签名之内。这一版没有定义任何键：写的一方不写它，读的一方不认识的键一律忽略。以后的版本在这里登记新的键。旧版本会忽略它们，所以这里只放忽略了也安全的内容；旧版本不能忽略的东西（撤销、限制、有效期）要升 `v` |
 
 声明只有这些字段加上 `ctx` 和 `sig`，不能多也不能少（`ext` 可有可无）。
 
+`master_sig` 的用处：更换链由链上的身份密钥签名，主公钥只是声明里的一个字段。只有 `sig` 的话，拿着链上任何一把密钥的人（包括已经换掉的）都签得出一份把本人**真实的**主公钥绑在自己那条分叉链上的声明。有了 `master_sig`，绑定一把主公钥要有它的私钥：拿着旧密钥的人只能绑自己的主公钥，那就得让服务器把账号的主公钥换掉，当面核对时和本人手机上的对不上。它只证明签名时有人持有主密钥的私钥：更换密钥做到一半（见“更换密钥的做法”第 3 步之后、第 5 步之前），拿着旧种子的人也打得开旧的密钥存储、持有旧的主密钥，所以当面核对还要核对链的末端（见“当面核对”）。
+
 声明放在账号公开资料的 `org.usir.identity` 字段里（C4），由这个密钥身份自己的设备发布，见“发布身份声明”。注册时不提交。
 
-联系人的 App 核对四点，都不依赖服务器诚实：
+联系人的 App 核对五点，都不依赖服务器诚实：
 
 1. `user_id` 里的 32 个字符等于按 `root_key` 算出的值；
 2. 更换链首尾相接：第一份的 `prev_key` 是 `root_key`，每一份的 `prev_key` 是上一份的 `new_key`，最后一份的 `new_key` 是 `current_key`，每一份的签名都由它的 `prev_key` 核对通过；
 3. 声明的签名用 `current_key` 核对通过；
-4. `cross_signing_master_key` 与对方实际使用的交叉签名主密钥一致。
+4. `master_sig` 用 `cross_signing_master_key` 核对通过；
+5. `cross_signing_master_key` 与对方实际使用的交叉签名主密钥一致。
 
 核对的输入有三样：声明本身、从哪个账号的资料里取到它（期望的账号 ID），以及这个账号实际使用的交叉签名主公钥。Matrix 把公钥写成不带填充的标准 base64，比较之前都换成字节。按下表的顺序检查，第一项不通过的原因码就是结果：
 
@@ -96,16 +100,19 @@ App 设置密钥存储时用的参数：算法 `m.pbkdf2`（PBKDF2-HMAC-SHA-512�
 | 1 | 是 JSON 对象，而且在规范 JSON 的限制之内（见“对象的通用规则”） | `malformed` |
 | 2 | `ctx` 是 `usir:identity-declaration:v1` | `wrong_ctx` |
 | 3 | `v` 不是大于 1 的整数 | `unsupported_version` |
-| 4 | 字段不多不少（`ext` 可有可无）；`v` 是 1；`root_key`、`current_key`、`cross_signing_master_key` 能解码成 32 字节；`user_id` 是密钥身份的账号 ID（[account-id.md](account-id.md)）；`ts` 合法；`sig` 是字符串；`chain` 是数组；`ext` 有的话是对象 | `malformed` |
+| 4 | 字段不多不少（`ext` 可有可无）；`v` 是 1；`root_key`、`current_key`、`cross_signing_master_key` 能解码成 32 字节；`user_id` 是密钥身份的账号 ID（[account-id.md](account-id.md)）；`ts` 合法；`sig` 和 `master_sig` 是字符串；`chain` 是数组；`ext` 有的话是对象 | `malformed` |
 | 5 | `chain` 不超过 64 份 | `chain_too_long` |
 | 6 | `chain` 从第一份起逐份：是对象，否则 `malformed`；`v` 是大于 1 的整数时 `unsupported_version`；符合下一节的结构（字段不多不少，`v` 是 1，`ctx` 是字符串，两把公钥合法且不相同，`ts` 合法，`sig` 是字符串），否则 `malformed` | 见左 |
-| 7 | `sig` 是 86 个字符的 base64url，解码成 64 字节 | `bad_sig_encoding` |
+| 7 | `sig` 和 `master_sig` 都是 86 个字符的 base64url，解码成 64 字节 | `bad_sig_encoding` |
 | 8 | `user_id` 就是期望的账号 ID | `user_id_mismatch` |
 | 9 | `user_id` 的 32 个字符等于按 `root_key` 算出的值 | `root_key_mismatch` |
 | 10 | 从 `root_key` 开始逐份核对更换链。每一份：`prev_key` 是前一把密钥（第一份是 `root_key`），否则 `chain_broken`；`new_key` 不是链上已经出现过的密钥，否则 `chain_repeats_key`；签名由 `prev_key` 按 `usir:key-rotation:v1` 核对通过，否则 `chain_bad_signature` | 见左 |
 | 11 | 链上最后一把密钥（没有更换过时是 `root_key`）等于 `current_key` | `chain_broken` |
 | 12 | 声明的签名由 `current_key` 核对通过 | `bad_signature` |
-| 13 | `cross_signing_master_key` 等于期望的交叉签名主公钥 | `master_key_mismatch` |
+| 13 | `master_sig` 由 `cross_signing_master_key` 核对通过 | `bad_master_sig` |
+| 14 | `cross_signing_master_key` 等于期望的交叉签名主公钥 | `master_key_mismatch` |
+
+第 13 步在第 14 步之前，所以 `master_key_mismatch` 只出现在两把签名都对、只是绑定了另一把主公钥的声明上：本人重置交叉签名之后、发布新声明之前，资料里的旧声明就是这样（见“更换密钥的做法”）。
 
 结果不是 `valid` 时，App 不把这份声明当作本人的，按“核对的结论”警告，并按原因显示。
 
@@ -131,6 +138,8 @@ App 设置密钥存储时用的参数：算法 `m.pbkdf2`（PBKDF2-HMAC-SHA-512�
 1. 登录的是这个密钥身份的账号；
 2. 账号已经有交叉签名；
 3. 本机持有账号主密钥的私钥（连同另两把交叉签名密钥），而且本机的设备由它签过。
+
+`master_sig` 用的主密钥私钥从密钥存储的秘密 `m.cross_signing.master` 读出（标准 base64，Matrix 写的时候不带填充，读的时候带不带都收），只在签名时读，用完清零，不写进日志，不离开本机。签名之前由私钥推出公钥，和账号现在的主公钥（服务器给的）以及 SDK 报告本机持有的那一把逐字节比较，三者相同才签。先签 `master_sig`，再用当前密钥签 `sig`，发布之前按上面的顺序自己核对一遍。
 
 `ts` 取 UTC 当天的零点和“上一份加 1”里较大的一个。“上一份”是这个密钥身份以前发布过的最大的 `ts`，只从两处取：本机记下的，和资料里现有的那份声明，而且要它的链和本机当前的链相同、签名核对通过。这两处都只有当前密钥签得出来，所以服务器和拿着旧密钥的人都推不动它；任意对象里的 `ts` 不算。`ts` 到了 2^53−1 就发不出新声明了，只能更换密钥。`ts` 只取到天，是为了不透露更换的确切时间：更换之后紧接着发布的那份也只到天。
 

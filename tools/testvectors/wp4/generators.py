@@ -8,6 +8,7 @@ addresses are public test values, never to be used for anything real.
 
 from __future__ import annotations
 
+import base64
 import copy
 import hashlib
 import json
@@ -24,8 +25,6 @@ T0 = 1797465600000  # 2026-12-17T00:00:00Z
 DAY = 86_400_000
 SERVER = "hs1.usir.test"
 OTHER_SERVER = "hs2.usir.test"
-MASTER_KEY = bytes(range(32))
-OTHER_MASTER_KEY = bytes(range(32, 64))
 
 
 def test_seed(label: str) -> bytes:
@@ -216,9 +215,39 @@ MALLORY = Key("mallory")
 BOB = Key("bob")
 
 
-def _resign(obj: dict[str, Any], key: Key, **changes: Any) -> dict[str, Any]:
+class MasterKey:
+    """A Matrix cross-signing master key: a random Ed25519 private key, here the SHA-256 of
+    its name. `secret` is how Matrix secret storage holds it (m.cross_signing.master):
+    the private key in standard base64 without padding."""
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+        self.private = hashlib.sha256(f"usir test vector: {name}".encode()).digest()
+        self.public = ref.public_key(self.private)
+        self.b64 = ref.b64url(self.public)
+
+    def section(self) -> dict[str, str]:
+        return {
+            "id": self.name,
+            "secret": base64.b64encode(self.private).decode().rstrip("="),
+            "public_key": self.b64,
+        }
+
+
+# The accounts' Matrix cross-signing master keys.
+MASTER = MasterKey("alice cross-signing master")
+OTHER_MASTER = MasterKey("other cross-signing master")
+MASTER_KEY = MASTER.public
+OTHER_MASTER_KEY = OTHER_MASTER.public
+
+
+def _resign(obj: dict[str, Any], key: Key, master: MasterKey = MASTER, **changes: Any) -> dict[str, Any]:
+    """A copy with fields changed and signed again; a declaration also by the master key,
+    unless master_sig is one of the changes."""
     changed = copy.deepcopy(obj)
     changed.update(changes)
+    if isinstance(obj, dict) and idref.MASTER_SIG_FIELD in obj and idref.MASTER_SIG_FIELD not in changes:
+        changed = idref.sign_master(changed, master.private)
     return ref.sign(changed, key.private)
 
 
@@ -231,6 +260,8 @@ def _changed(obj: dict[str, Any], **changes: Any) -> dict[str, Any]:
 
 def _without(obj: dict[str, Any], field: str, key: Key) -> dict[str, Any]:
     changed = {k: v for k, v in copy.deepcopy(obj).items() if k != field}
+    if idref.MASTER_SIG_FIELD in changed:
+        changed = idref.sign_master(changed, MASTER.private)
     return ref.sign(changed, key.private)
 
 
@@ -278,25 +309,47 @@ def identity_declarations() -> dict[str, Any]:
     back = idref.rotation_statement(SECOND.private, ROOT.public, T0 + 2 * DAY)
     back_to_second = idref.rotation_statement(THIRD.private, SECOND.public, T0 + 3 * DAY)
 
-    d0 = idref.declaration(ROOT.private, ROOT.public, [], SERVER, MASTER_KEY, T0)
-    d1 = idref.declaration(SECOND.private, ROOT.public, [r1], SERVER, MASTER_KEY, T0 + DAY)
-    d2 = idref.declaration(THIRD.private, ROOT.public, [r1, r2], SERVER, MASTER_KEY, T0 + 2 * DAY)
-    d2_moved = idref.declaration(THIRD.private, ROOT.public, [r1, r2], OTHER_SERVER, MASTER_KEY, T0 + 3 * DAY)
+    d0 = idref.declaration(ROOT.private, ROOT.public, [], SERVER, MASTER.private, T0)
+    d1 = idref.declaration(SECOND.private, ROOT.public, [r1], SERVER, MASTER.private, T0 + DAY)
+    d2 = idref.declaration(THIRD.private, ROOT.public, [r1, r2], SERVER, MASTER.private, T0 + 2 * DAY)
+    d2_moved = idref.declaration(THIRD.private, ROOT.public, [r1, r2], OTHER_SERVER, MASTER.private, T0 + 3 * DAY)
 
     alice, alice2 = _user(ROOT), _user(ROOT, OTHER_SERVER)
     mallory_claims_alice = ref.sign(
-        {
-            "v": 1,
-            "ctx": idref.DECLARATION_CTX,
-            "root_key": MALLORY.b64,
-            "current_key": MALLORY.b64,
-            "chain": [],
-            "user_id": alice,
-            "cross_signing_master_key": ref.b64url(OTHER_MASTER_KEY),
-            "ts": T0,
-        },
+        idref.sign_master(
+            {
+                "v": 1,
+                "ctx": idref.DECLARATION_CTX,
+                "root_key": MALLORY.b64,
+                "current_key": MALLORY.b64,
+                "chain": [],
+                "user_id": alice,
+                "cross_signing_master_key": OTHER_MASTER.b64,
+                "ts": T0,
+            },
+            OTHER_MASTER.private,
+        ),
         MALLORY.private,
     )
+    # Mallory holds Alice's retired root key, not her master key's private key: a fork of
+    # Alice's chain that binds her real master key, as in the review of #294 (important 1).
+    forked_with_real_master = ref.sign(
+        idref.sign_master(
+            {
+                "v": 1,
+                "ctx": idref.DECLARATION_CTX,
+                "root_key": ROOT.b64,
+                "current_key": MALLORY.b64,
+                "chain": [fork],
+                "user_id": alice,
+                "cross_signing_master_key": MASTER.b64,
+                "ts": T0 + 3 * DAY,
+            },
+            MALLORY.private,
+        ),
+        MALLORY.private,
+    )
+    unsigned_d0 = {k: v for k, v in d0.items() if k not in ("sig", idref.MASTER_SIG_FIELD)}
     r1_by_new_key = ref.sign({k: v for k, v in r1.items() if k != "sig"}, SECOND.private)
     r1_other_ctx = ref.sign({**{k: v for k, v in r1.items() if k != "sig"}, "ctx": idref.LOGIN_CTX}, ROOT.private)
 
@@ -328,7 +381,7 @@ def identity_declarations() -> dict[str, Any]:
         ("chain-out-of-order", _resign(d2, THIRD, chain=[r2, r1]), alice, MASTER_KEY, None),
         ("chain-ends-elsewhere", _resign(d2, SECOND, current_key=SECOND.b64), alice, MASTER_KEY,
          "The last new_key is not current_key."),
-        ("chain-repeats-key", idref.declaration(ROOT.private, ROOT.public, [r1, back], SERVER, MASTER_KEY, T0),
+        ("chain-repeats-key", idref.declaration(ROOT.private, ROOT.public, [r1, back], SERVER, MASTER.private, T0),
          alice, MASTER_KEY, "Rotated back to the root key."),
         ("chain-tampered", _resign(d1, SECOND, chain=[_changed(r1, ts=r1["ts"] + 1)]), alice, MASTER_KEY, None),
         ("chain-signed-by-new-key", _resign(d1, SECOND, chain=[r1_by_new_key]), alice, MASTER_KEY,
@@ -337,6 +390,19 @@ def identity_declarations() -> dict[str, Any]:
         ("signed-by-root-after-rotation", ref.sign({k: v for k, v in d1.items() if k != "sig"}, ROOT.private),
          alice, MASTER_KEY, "After a rotation only current_key signs."),
         ("master-key-mismatch", d0, alice, OTHER_MASTER_KEY, "The account uses another cross-signing master key."),
+        ("bound-to-another-master-key", idref.declaration(ROOT.private, ROOT.public, [], SERVER, OTHER_MASTER.private, T0),
+         alice, MASTER_KEY, "Signed by that master key too, but the account uses another one."),
+        ("missing-master-sig", _without(d0, idref.MASTER_SIG_FIELD, ROOT), alice, MASTER_KEY, None),
+        ("master-sig-not-string", _resign(d0, ROOT, master_sig=1), alice, MASTER_KEY, None),
+        ("padded-master-sig", _resign(d0, ROOT, master_sig=d0[idref.MASTER_SIG_FIELD] + "=="), alice, MASTER_KEY, None),
+        ("master-sig-by-current-key", ref.sign(idref.sign_master(unsigned_d0, ROOT.private), ROOT.private),
+         alice, MASTER_KEY, "The identity key cannot stand in for the master key."),
+        ("master-sig-of-another-declaration", _resign(d0, ROOT, master_sig=d1[idref.MASTER_SIG_FIELD]),
+         alice, MASTER_KEY, "The master key signed d1, not this one."),
+        ("master-sig-swapped", _changed(d0, master_sig=d1[idref.MASTER_SIG_FIELD]), alice, MASTER_KEY,
+         "sig covers master_sig, so a swapped master_sig breaks sig first."),
+        ("forked-with-the-real-master-key", forked_with_real_master, alice, MASTER_KEY,
+         "A fork signed with a retired key, binding the account's real master key without its private key."),
         ("version-0", _resign(d0, ROOT, v=0), alice, MASTER_KEY, None),
         ("version-true", _resign(d0, ROOT, v=True), alice, MASTER_KEY, "true is not the integer 1."),
         ("version-string", _resign(d0, ROOT, v="2"), alice, MASTER_KEY, None),
@@ -354,7 +420,7 @@ def identity_declarations() -> dict[str, Any]:
          "A rotation statement of a later version inside the chain."),
         ("chain-item-not-object", _resign(d1, SECOND, chain=["x"]), alice, MASTER_KEY, None),
         ("chain-repeats-later-key", idref.declaration(SECOND.private, ROOT.public, [r1, r2, back_to_second],
-                                                      SERVER, MASTER_KEY, T0 + 3 * DAY),
+                                                      SERVER, MASTER.private, T0 + 3 * DAY),
          alice, MASTER_KEY, "Rotated back to a key of the chain that is not the root key."),
         ("ts-zero", _resign(d0, ROOT, ts=0), alice, MASTER_KEY, None),
         ("ts-max", _resign(d0, ROOT, ts=idref.MAX_TS), alice, MASTER_KEY, None),
@@ -373,6 +439,7 @@ def identity_declarations() -> dict[str, Any]:
         "user_id": _user(ROOT, OTHER_SERVER),
         "cross_signing_master_key": ref.b64url(OTHER_MASTER_KEY),
         "ts": d1["ts"] + 1,
+        "master_sig": _flip_sig(d1[idref.MASTER_SIG_FIELD]),
         "sig": _flip_sig(d1["sig"]),
     }
     for field, value in changes.items():
@@ -481,10 +548,13 @@ def identity_declarations() -> dict[str, Any]:
         "identity/declarations",
         SPEC,
         "Identity declarations, key rotation statements and how a chain compares with the longest one "
-        "known for its root ID. Keys derive from the listed seeds as in identity/derive.json. texts holds "
+        "known for its root ID. Keys derive from the listed seeds as in identity/derive.json. master_keys are "
+        "the accounts' cross-signing master keys, which sign master_sig; secret is the private key as Matrix "
+        "secret storage holds it (m.cross_signing.master, standard base64 without padding). texts holds "
         "declarations as JSON text, checked after a strict parse: a parse that fails, or a value outside "
         "the limits of canonical JSON, is malformed.",
         keys=[k.section() for k in (ROOT, SECOND, THIRD, MALLORY, BOB)],
+        master_keys=[k.section() for k in (MASTER, OTHER_MASTER)],
         verify=verify,
         texts=texts,
         rotations=rotations,
@@ -503,8 +573,8 @@ def _nested(levels: int) -> Any:
 def identity_chain_limit() -> dict[str, Any]:
     chain64, last64 = _long_chain(idref.MAX_CHAIN)
     chain65, last65 = _long_chain(idref.MAX_CHAIN + 1)
-    d64 = idref.declaration(last64.private, ROOT.public, chain64, SERVER, MASTER_KEY, T0 + 70 * DAY)
-    d65 = idref.declaration(last65.private, ROOT.public, chain65, SERVER, MASTER_KEY, T0 + 70 * DAY)
+    d64 = idref.declaration(last64.private, ROOT.public, chain64, SERVER, MASTER.private, T0 + 70 * DAY)
+    d65 = idref.declaration(last65.private, ROOT.public, chain65, SERVER, MASTER.private, T0 + 70 * DAY)
     alice = _user(ROOT)
     return vector_file(
         "identity/chain-limit",

@@ -447,17 +447,55 @@ fn rotations_and_declarations_are_signed_like_the_vectors() {
     let later = Timestamp::from_millis(ts(&chain[0]).as_millis() + 86_399_999);
     let rotation = declaration::rotation_statement(&root, &second.public_key(), later).unwrap();
     assert_eq!(rotation, chain[0]);
-    let master = key32(object["cross_signing_master_key"].as_str().unwrap());
+    let master_key = key32(object["cross_signing_master_key"].as_str().unwrap());
+    let master = master_signing_key(&data, "alice cross-signing master");
     let built = declaration::declaration(
         &second,
         &root.public_key(),
-        vec![rotation],
+        vec![rotation.clone()],
         "hs1.usir.test",
         &master,
+        &master_key,
         ts(&expected),
     )
     .unwrap();
     assert_eq!(built, expected);
+    // Another master key than the account's is refused before anything is signed.
+    let other = master_signing_key(&data, "other cross-signing master");
+    assert_eq!(
+        declaration::declaration(
+            &second,
+            &root.public_key(),
+            vec![rotation],
+            "hs1.usir.test",
+            &other,
+            &master_key,
+            ts(&expected)
+        ),
+        Err(declaration::WriteError::Invalid(
+            declaration::DeclarationError::MasterKeyMismatch
+        ))
+    );
+}
+
+fn master_signing_key(data: &Json, name: &str) -> declaration::MasterSigningKey {
+    let key = cases(data, "master_keys").iter().find(|k| id(k) == name).unwrap();
+    declaration::MasterSigningKey::from_secret(text(key, "secret")).unwrap()
+}
+
+#[test]
+fn master_keys_read_from_secret_storage() {
+    let data = load("identity/declarations.json");
+    assert_eq!(cases(&data, "master_keys").len(), 2);
+    for key in cases(&data, "master_keys") {
+        let master = master_signing_key(&data, id(key));
+        assert_eq!(
+            b64::encode(&master.public_key()),
+            text(key, "public_key"),
+            "{}",
+            id(key)
+        );
+    }
 }
 
 #[test]

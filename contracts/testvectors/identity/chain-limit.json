@@ -529,12 +529,13 @@
           }
         ],
         "user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test",
-        "cross_signing_master_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+        "cross_signing_master_key": "_wg3ohbk_D4qUffqaJXCzjkB8QSRSPJxBcq9AtVO6cc",
         "ts": 1803513600000,
-        "sig": "6VEcNNIqCsvMs0ePzRBkNVcrbVtuYbRrcv_WlzDc_DImne9-neUkszpQzAg2Md9GcvPsrUrk296zYkyuJ3tqAQ"
+        "master_sig": "Y6XZYER0oHVN1Zfto4-sWs0Vb_1JtQZqW91xTT1Hy0L26ak-o55ZHzBoZNDkSlihYxlCepCy_NyrDyHhWADrDw",
+        "sig": "Vv7hr-RvPsX9VhAnGMFNcggd3I-JDn2iVMR9KgpqqLdB7r5Xnnfw8SCBfNKRvntCu-DIlGlmnHSGeQoyrl30BA"
       },
       "expected_user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test",
-      "actual_master_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "actual_master_key": "_wg3ohbk_D4qUffqaJXCzjkB8QSRSPJxBcq9AtVO6cc",
       "result": "valid"
     },
     {
@@ -1068,12 +1069,13 @@
           }
         ],
         "user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test",
-        "cross_signing_master_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+        "cross_signing_master_key": "_wg3ohbk_D4qUffqaJXCzjkB8QSRSPJxBcq9AtVO6cc",
         "ts": 1803513600000,
-        "sig": "QuZwO1bJDPuvM8Tp9ExLC1Ye10ZkKUP29lrnXEVbaB8M2pUc4AZe1anNZ71V3PNsw-bLoUKvxyRvBLNIv-tLCA"
+        "master_sig": "sf0aITJgqVHOgOUu-DgS5RVPBcOZ_rwbqfVzJjoI22R0T3Dv3X4nmh7mgcgXVZjmNBnz7IfQxhZoNEG4IWahDw",
+        "sig": "J6f2ZP6841Z5JjuiG18GIc7VdZwOcRPoswsIER3DBYO7MpCKQwEvsqS-s0GECTBUve8P8ut33zfVHjC88y2qAQ"
       },
       "expected_user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test",
-      "actual_master_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "actual_master_key": "_wg3ohbk_D4qUffqaJXCzjkB8QSRSPJxBcq9AtVO6cc",
       "result": "chain_too_long"
     }
   ]
