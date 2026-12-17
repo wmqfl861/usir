@@ -25,6 +25,16 @@ npx playwright install chromium    # 流水线里加 --with-deps
 node console.mjs
 ```
 
+`browser/site.mjs` 用同一个浏览器检查官网（验收标准第 13、15 条），不需要开发环境：它用 `web/site/tools/serve.ts`（上线的服务器也要照它的规则）在本机一个空闲端口上提供 `web/site/dist`，逐页打开。每个页面只发出对自己的一次请求，`/oidc` 另外只有交还 App 的 `usir://oidc`；没有一个请求带着井号后面的内容；没有页面违反内容安全策略、设置 Cookie 或往存储里放东西；别的网站嵌不进 `/u`；`/u` 和 `/c` 读 `contracts/testvectors/links/links.json` 里 46 条网页链接的结果和核心库一致，井号后面单独变了也重新读；`/oidc` 先从地址栏去掉登录结果，按钮原样交还全部内容，页面上看不到令牌；`/u/`、`/u.html` 不跳转、答 404。共 54 项，本机约 5 秒。`USIR_SITE_DIST=<目录>` 检查别处的构建。
+
+```sh
+(cd web/site && npm ci && npm run build)
+cd tests/e2e/wp10/browser
+npm ci
+npx playwright install chromium
+node site.mjs
+```
+
 依赖只有 `playwright`（Apache-2.0），版本写死在 `package.json` 和 `package-lock.json` 里，Node 的版本在 `.nvmrc`，和 `web/admin` 一样。`npm run licenses` 用 `web/admin/tools/check-licenses.ts` 检查 lockfile 里的许可。已经装好别的 Chromium 时，`USIR_E2E_CHROMIUM=<可执行文件>` 让脚本用它，不用 Playwright 下载的。
 
 `devenv.py` 是几个脚本共用的部分：两台开发服务器和目录服务的地址、开发环境的登录、后台会话、请求、加密消息的生成和发送、`docker compose` 和结果的输出。
