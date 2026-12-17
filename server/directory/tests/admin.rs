@@ -674,6 +674,14 @@ async fn operators_work_through_the_report_queue() {
         .await;
     assert_eq!(status, 400);
 
+    // One resolved and reopened is open again.
+    let second = items[1]["id"].as_str().expect("id").to_owned();
+    let path2 = format!("/admin/v1/reports/{second}");
+    for state in ["resolved", "open"] {
+        let change = json!({"v": 1, "state": state});
+        assert_eq!(dir.admin("PUT", &path2, Some(change)).await.0, 200);
+    }
+
     // Resolved reports leave the queue after resolved_keep_days (90 by default).
     dir.clock.advance(89 * DAY_MS);
     assert_eq!(
@@ -690,11 +698,14 @@ async fn operators_work_through_the_report_queue() {
         1
     );
     let (_, page) = dir.admin("GET", "/admin/v1/reports", None).await;
-    assert_eq!(
-        page["items"].as_array().map(Vec::len),
-        Some(2),
-        "open ones stay"
-    );
+    let left: Vec<&str> = page["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .filter_map(|r| r["id"].as_str())
+        .collect();
+    assert_eq!(left.len(), 2, "open ones stay");
+    assert!(left.contains(&second.as_str()), "the reopened one stays");
 
     assert_eq!(
         actions(&dir).await,
@@ -703,6 +714,8 @@ async fn operators_work_through_the_report_queue() {
             pair("report.reopen", &id),
             pair("report.resolve", &id),
             pair("report.note", &id),
+            pair("report.resolve", &second),
+            pair("report.reopen", &second),
         ]
     );
     dir.finish().await;
