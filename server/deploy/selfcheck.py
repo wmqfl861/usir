@@ -14,6 +14,12 @@ Every request goes to the ingress proxy on this host (127.0.0.1:443, with the se
 name for SNI and the certificate check) or to the relay on USIR_CHECK_RELAY_IP, so
 the check needs no DNS and leaves this host only through its own addresses. It
 prints one line per check and exits 1 if any failed. It prints no secret.
+
+It runs twice. ``plant`` first sends requests with made-up client addresses in every
+forwarding header through the ingress proxy. The checks follow, with the logs of every
+container on standard input (``USIR_CHECK_LOGS=stdin``): the database and the logs
+must hold no address other than this host's and no email address or phone number in
+plain text (技术方案“不保留 IP”). Findings are counted, never printed.
 """
 
 from __future__ import annotations
@@ -25,13 +31,15 @@ import importlib.util
 import ipaddress
 import json
 import os
+import re
 import secrets
 import socket
 import ssl
 import struct
 import sys
 import time
-from collections.abc import Callable
+from collections import Counter
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -73,10 +81,12 @@ class LocalHTTPS(http.client.HTTPSConnection):
         self.sock = self._context.wrap_socket(sock, server_hostname=DOMAIN)
 
 
-def fetch(method: str, path: str, data: str | None = None) -> tuple[int, dict[str, str], bytes]:
+def fetch(
+    method: str, path: str, data: str | None = None, extra: dict[str, str] | None = None
+) -> tuple[int, dict[str, str], bytes]:
     """Status, headers (lower-case names) and body of one request through the ingress."""
     conn = LocalHTTPS(DOMAIN, 443, timeout=15, context=tls_context())
-    headers = {"Host": DOMAIN}
+    headers = {"Host": DOMAIN, **(extra or {})}
     if data is not None:
         headers["Content-Type"] = "application/json"
     try:
@@ -167,6 +177,255 @@ def http_checks() -> None:
 def image_checks() -> None:
     absent = importlib.util.find_spec("usir_synapse_dev") is None
     report(absent, "镜像里没有开发登录的包 usir_synapse_dev")
+
+
+# ---- nothing that identifies a client ---------------------------------------------
+
+#: Documentation addresses (RFC 5737, RFC 3849), nobody's. ``plant`` sends them as the
+#: client address in every forwarding header; neither may turn up anywhere.
+PLANTED = ("203.0.113.7", "2001:db8::7")
+FORWARDING_HEADERS = (
+    "X-Forwarded-For",
+    "X-Real-IP",
+    "X-Usir-Client-Address",
+    "X-Client-IP",
+    "Client-IP",
+    "True-Client-IP",
+    "CF-Connecting-IP",
+    "X-Cluster-Client-IP",
+)
+PLANTED_REQUESTS: tuple[tuple[str, str, Any], ...] = (
+    ("GET", "/_matrix/client/versions", None),
+    ("GET", "/_usir/client/v1/server_info", None),
+    # The two path groups on which the proxy hands the module the client address.
+    ("POST", "/_usir/client/v1/auth/challenge", {"v": 1, "method": "key"}),
+    ("POST", "/_usir/client/v1/auth/key/verify", {"v": 1}),
+    ("GET", "/_usir/public/v1/version", None),
+    ("POST", "/_matrix/client/v3/login", {"type": "m.login.token", "token": "selfcheck"}),
+    ("GET", "/_matrix/client/v3/account/whoami", None),
+    ("GET", "/_matrix/federation/v1/version", None),
+    ("GET", "/_synapse/admin/v1/server_version", None),
+)
+#: Where Synapse 1.167 keeps the addresses of clients.
+ADDRESS_COLUMNS = (("user_ips", "ip"), ("devices", "ip"), ("ui_auth_sessions_ips", "ip"))
+#: Synapse's own email addresses and phone numbers, which U社 does not use.
+THREEPID_TABLES = (
+    "user_threepids",
+    "user_threepid_id_server",
+    "threepid_validation_session",
+    "threepid_validation_token",
+)
+#: The tables of the login, relay, DM and shared parts, which keep email addresses,
+#: phone numbers and third-party accounts only as keyed hashes. The other parts' tables
+#: hold what users and operators wrote (community descriptions, reports, notes).
+OWN_TABLES = ("usir\\_auth\\_%", "usir\\_common\\_%", "usir\\_relay\\_%", "usir\\_dm\\_%")
+DATABASE = {
+    "host": "127.0.0.1",
+    "port": 5432,
+    "dbname": "synapse",
+    "user": "synapse",
+    "passfile": "/run/usir/pgpass",
+}
+
+_IPV4 = re.compile(r"(?<![\w.])\d{1,3}(?:\.\d{1,3}){3}(?!\.?\d)(?![\w])")
+_IPV6 = re.compile(
+    r"(?<![\w:.])[0-9A-Fa-f]{0,4}(?::[0-9A-Fa-f]{0,4}){2,7}(?:%[\w.-]+)?(?![\w:]|\.\d)"
+)
+_EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}(?![\w-])")
+_PHONE = re.compile(r"(?<![\w+])\+[1-9][0-9]{6,14}(?![\w])")
+#: A line of ``docker compose logs --no-color``: "synapse-1  | ...".
+_LOG_LINE = re.compile(r"([a-z0-9_.-]+?)(?:-[0-9]+)?\s+\| ?(.*)")
+
+Address = ipaddress.IPv4Address | ipaddress.IPv6Address
+
+
+def host_addresses(
+    fib_trie: str = "/proc/net/fib_trie", if_inet6: str = "/proc/net/if_inet6"
+) -> set[Address]:
+    """The addresses of this host's interfaces (the container shares its network)."""
+    found: set[Address] = set()
+    try:
+        with open(fib_trie, encoding="ascii") as lines:
+            last = None
+            for line in lines:
+                text = line.strip()
+                if text.startswith("|-- "):
+                    last = text[4:]
+                elif text == "/32 host LOCAL" and last:
+                    found.add(ipaddress.IPv4Address(last))
+    except (OSError, ValueError):
+        pass
+    try:
+        with open(if_inet6, encoding="ascii") as lines:
+            for line in lines:
+                raw = line.split()[0] if line.strip() else ""
+                if len(raw) == 32:
+                    found.add(ipaddress.IPv6Address(int(raw, 16)))
+    except (OSError, ValueError):
+        pass
+    return found
+
+
+def _address(text: str) -> Address | None:
+    try:
+        address = ipaddress.ip_address(text)
+    except ValueError:
+        return None
+    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
+        return address.ipv4_mapped
+    return address
+
+
+def is_local(address: Address, own: set[Address]) -> bool:
+    return address.is_loopback or address.is_unspecified or address in own
+
+
+def identifying(text: str, own: set[Address]) -> Counter[str]:
+    """Counts of what in ``text`` could identify a client: an address other than this
+    host's, an email address, a phone number in international form."""
+    counts: Counter[str] = Counter()
+    if "." in text or ":" in text:
+        for pattern in (_IPV4, _IPV6):
+            for match in pattern.finditer(text):
+                address = _address(match.group())
+                if address is not None and not is_local(address, own):
+                    counts["本机以外的地址"] += 1
+    if "@" in text:
+        counts["邮箱"] += len(_EMAIL.findall(text))
+    if "+" in text:
+        counts["手机号"] += len(_PHONE.findall(text))
+    return +counts
+
+
+def _planted(text: str) -> bool:
+    return any(address in text for address in PLANTED) or "2001:DB8::7" in text.upper()
+
+
+def plant() -> int:
+    """Requests whose every forwarding header names a made-up client."""
+    deadline = time.monotonic() + CERTIFICATE_WAIT_S
+    while True:
+        try:
+            request("GET", "/_matrix/client/versions")
+            break
+        except (OSError, http.client.HTTPException):
+            if time.monotonic() > deadline:
+                return 0  # the checks that follow report it
+            time.sleep(5)
+    sent = 0
+    for address in PLANTED:
+        name = f'"[{address}]"' if ":" in address else address
+        headers = {header: address for header in FORWARDING_HEADERS}
+        headers["Forwarded"] = f"for={name}"
+        for method, path, body in PLANTED_REQUESTS:
+            data = None if body is None else json.dumps(body)
+            try:
+                fetch(method, path, data, headers)
+                sent += 1
+            except (OSError, http.client.HTTPException):
+                pass
+    print(f"      发出 {sent} 个带编造的客户端地址的请求（{'、'.join(PLANTED)}）", flush=True)
+    return 0
+
+
+def _summary(counts: dict[str, Counter[str]]) -> str:
+    parts = []
+    for kind in ("本机以外的地址", "邮箱", "手机号"):
+        where = sorted(place for place, found in counts.items() if found[kind])
+        if where:
+            total = sum(found[kind] for found in counts.values())
+            parts.append(f"{kind} {total} 处（{'、'.join(where)}）")
+    return "；".join(parts)
+
+
+def database_checks(own: set[Address]) -> None:
+    try:
+        import psycopg2  # in Synapse's image
+    except ImportError:
+        report(False, "检查数据库要用 psycopg2，Synapse 的镜像里没有")
+        return
+    try:
+        conn = psycopg2.connect(connect_timeout=10, **DATABASE)
+    except psycopg2.Error as e:
+        report(False, f"连不上数据库：{type(e).__name__}")
+        return
+    try:
+        with conn.cursor() as cur:
+            planted = False
+            seen: set[str] = set()
+            for table, column in ADDRESS_COLUMNS:
+                cur.execute(f"SELECT DISTINCT {column} FROM {table} WHERE {column} IS NOT NULL")  # noqa: S608
+                seen.update(str(value) for (value,) in cur.fetchall())
+            outside = 0
+            for value in seen:
+                address = _address(value)
+                planted = planted or _planted(value)
+                if address is None or not is_local(address, own):
+                    outside += 1
+            report(
+                outside == 0,
+                f"Synapse 记下的客户端地址都是本机的（{len(seen)} 个不同的地址，"
+                f"本机以外的 {outside} 个）",
+            )
+            kept = 0
+            for table in THREEPID_TABLES:
+                cur.execute("SELECT to_regclass(%s)", (table,))
+                if cur.fetchone()[0] is None:
+                    continue
+                cur.execute(f"SELECT count(*) FROM {table}")  # noqa: S608
+                kept += cur.fetchone()[0]
+            report(kept == 0, f"Synapse 自己没有存邮箱和手机号（第三方标识的表里有 {kept} 行）")
+            cur.execute(
+                "SELECT table_name, column_name FROM information_schema.columns"
+                " WHERE table_schema = current_schema() AND table_name LIKE ANY (%s)"
+                " AND data_type IN ('text', 'character varying', 'json', 'jsonb')"
+                " ORDER BY table_name, column_name",
+                (list(OWN_TABLES),),
+            )
+            columns = cur.fetchall()
+            counts: dict[str, Counter[str]] = {}
+            for table, column in columns:
+                cur.execute(f'SELECT "{column}"::text FROM "{table}" WHERE "{column}" IS NOT NULL')  # noqa: S608
+                for (value,) in cur.fetchall():
+                    counts.setdefault(table, Counter()).update(identifying(value, own))
+                    planted = planted or _planted(value)
+            tables = len({table for table, _ in columns})
+            found = _summary(counts)
+            report(
+                not found,
+                f"登录、中继和私聊的表里没有地址、明文邮箱和手机号（{tables} 张表）"
+                + (f"：{found}" if found else ""),
+            )
+            report(not planted, f"数据库里没有编造的客户端地址（{'、'.join(PLANTED)}）")
+    except psycopg2.Error as e:
+        report(False, f"检查数据库时出错：{type(e).__name__}")
+    finally:
+        conn.close()
+
+
+def log_checks(lines: Iterable[str], own: set[Address]) -> None:
+    counts: dict[str, Counter[str]] = {}
+    planted: set[str] = set()
+    total = 0
+    for raw in lines:
+        total += 1
+        match = _LOG_LINE.fullmatch(raw.rstrip("\n"))
+        service, text = (match.group(1), match.group(2)) if match else ("?", raw)
+        counts.setdefault(service, Counter()).update(identifying(text, own))
+        if _planted(text):
+            planted.add(service)
+    services = "、".join(sorted(counts)) or "没有"
+    found = _summary(counts)
+    report(
+        total > 0 and not found,
+        f"各容器的日志里没有本机以外的地址、邮箱和手机号（{services}，共 {total} 行）"
+        + (f"：{found}" if found else ""),
+    )
+    report(
+        not planted,
+        f"日志里没有编造的客户端地址（{'、'.join(PLANTED)}）"
+        + (f"：出现在 {'、'.join(sorted(planted))}" if planted else ""),
+    )
 
 
 # ---- STUN and TURN (RFC 8489, RFC 8656) -------------------------------------------
@@ -360,7 +619,7 @@ def turn_check(name: str, connect: Callable[[], Udp | Tcp], check_peers: bool) -
         link.close()
 
 
-def main() -> int:
+def main(argv: list[str]) -> int:
     missing = [
         name
         for name in ("USIR_CHECK_DOMAIN", "USIR_CHECK_RELAY_IP", "USIR_CHECK_PUBLIC_IP")
@@ -369,6 +628,8 @@ def main() -> int:
     if missing:
         print(f"缺少环境变量 {'、'.join(missing)}：请用 selfcheck.sh 运行", file=sys.stderr)
         return 2
+    if argv[1:] == ["plant"]:
+        return plant()
     print(f"自检 {DOMAIN}", flush=True)
     image_checks()
     if wait_for_certificate():
@@ -379,6 +640,12 @@ def main() -> int:
     stun_check()
     turn_check("UDP", lambda: Udp((RELAY_IP, TURN_PORT)), check_peers=True)
     turn_check("TCP", lambda: Tcp((RELAY_IP, TURN_PORT)), check_peers=False)
+    own = host_addresses() | {a for a in map(_address, (RELAY_IP, PUBLIC_IP)) if a is not None}
+    database_checks(own)
+    if os.environ.get("USIR_CHECK_LOGS") == "stdin":
+        log_checks((raw.decode("utf-8", "replace") for raw in sys.stdin.buffer), own)
+    else:
+        report(False, "没有拿到各容器的日志：请用 selfcheck.sh 运行")
     if failures:
         print(f"{len(failures)} 项没通过。", flush=True)
         return 1
@@ -387,4 +654,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(sys.argv))
