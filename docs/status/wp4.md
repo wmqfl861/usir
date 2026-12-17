@@ -36,7 +36,7 @@
   - 助记词读入先去掉看不见的格式字符；助记词的文字和中间结果用完清零，身份私钥不出 `usir-security`；写出的签名对象先自查。
   - 样例：新增 `identity/key-reauth.json`、`identity/rotation-proof.json`、`oidc-nonce/reauth.json`，声明和登录签名加了按原文核对的情形；新增 `key-reauth`、`key-rotation-proof` 两份 Schema。审核线程的差分测试在声明、更换声明、登录签名、助记词、链的比较上各跑 8000 例，Rust 和 Python 0 条差别。
   - 威胁模型 `docs/threat-models/wp4-identity.md` 写了密钥身份这一部分。
-  - 以上在 #PRNUM。
+  - 以上在 #250。
 
 ## 下一步
 
@@ -60,7 +60,7 @@
 
 ## 正在等什么
 
-- 审核线程对 #PRNUM（#165 的修改）的复核；#205 和 #181 的修改改完之后再请它复核。
+- 审核线程对 #250（#165 的修改）的复核；#205 和 #181 的修改改完之后再请它复核。
 - Ak 对“没有绑定”时能不能私聊和邀请的决定。
 - WP3 的 `export_room_keys`（放在它带历史的邀请那个 PR 里），以及上面第 1 条要它补的方法。
 
