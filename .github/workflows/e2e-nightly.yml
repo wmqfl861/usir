@@ -172,6 +172,18 @@ jobs:
         if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         working-directory: tests/e2e/wp10/browser
         run: npm run directory
+      # WP10: the back end's governance pages in Chromium against hs1: 24 checks of
+      # suspending, resuming and deactivating accounts, quarantining and deleting a
+      # file, closing a community and blocking a space and a domain made up for the
+      # run, each checked with the account's own calls; about 8 s. It sets hs1's
+      # governance.appeal_period_days to 0 for the run and back afterwards, also
+      # when it fails, so it never runs beside WP10's accounts.py or closure.py. No
+      # restart; it needs the pages built from this checkout, which env.sh up builds
+      # (tests/e2e/wp10/README.md).
+      - name: governance pages in a browser (WP10, baseline limits)
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
+        working-directory: tests/e2e/wp10/browser
+        run: npm run governance
       - name: logs
         if: failure()
         run: docker compose -f server/deploy/dev/compose.yaml logs --no-color
