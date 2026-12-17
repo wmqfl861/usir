@@ -2,7 +2,7 @@
 
 Anyone can run U社 on their own server. The server an account is created on is the one that keeps the account; a community lives on the server of its owner's account. A self-hosted server is run by whoever sets it up: sign-ups, invite codes, retention, storage limits, reports and suspensions.
 
-The one-step installer sets up a U社 server on a fresh Linux server: Synapse with the U社 modules, PostgreSQL, the ingress proxy and the relay, and checks the result. This is its first version; what is still missing is under [Not there yet](#not-yet).
+The one-step installer sets up a U社 server on a fresh Linux server: Synapse with the U社 modules, PostgreSQL, the ingress proxy, the relay and its traffic counts, and checks the result. This is its first version; what is still missing is under [Not there yet](#not-yet).
 
 ## What you need {#requirements}
 
@@ -16,6 +16,8 @@ The one-step installer sets up a U社 server on a fresh Linux server: Synapse wi
   | TCP 80, 443 | Certificates, and phones and other servers reaching the server |
   | UDP and TCP 3478 | The relay and address discovery |
   | UDP 49152 to 49999 | Data passed on by the relay |
+
+  The other ports are only on the server itself (127.0.0.1) and need no opening, but no other program may use them: TCP 2080 (the ingress proxy's health check), 5432 (PostgreSQL), 8008 (Synapse), 6390 (the relay's traffic counts) and 5766 (the relay's command line).
 
 - On a server in mainland China, set up a Docker registry mirror first; otherwise the images cannot be pulled from Docker Hub.
 
@@ -69,13 +71,24 @@ usir-admin config set auth.invite_code_required=false
 
 The last line opens sign-up without invite codes, at once. `usir-admin --help` lists every command.
 
+### Relay traffic {#relay}
+
+When two phones cannot connect directly, or one of them has chosen to hide its IP address, the data between them goes through the relay on the server. By default each account can pass at most 2 GiB a day through the relay, counted by UTC day, both directions between the phone and the relay together; new key-identity accounts get the low tier in their first 7 days, a fifth by default. Once an account reaches the limit, it cannot use the relay until the next UTC day, and its sessions through the relay are cut. A single file sent through the relay is at most 200 MiB by default. Both are settings, which you change on the console's settings page or on the command line, at once:
+
+```sh
+usir-admin config set relay.daily_mib=4096
+usir-admin config set relay.max_file_mib=500
+```
+
+Both are in MiB. Setting `relay.daily_mib` to 0 lets nobody use the relay.
+
 ### Checking the server {#selfcheck}
 
 ```sh
 /opt/usir/bin/selfcheck
 ```
 
-It also runs at the end of every installation. It checks the certificate, the client and federation APIs, the web console and the relay, and makes sure that no address of anyone connecting is left in the database or the logs. It connects only to the server itself, so once it is installed, connect with a phone, or open `https://<server name>/_matrix/client/versions` from another machine, to make sure the firewall and DNS are right.
+It also runs at the end of every installation. It checks the certificate, the client and federation APIs, the web console, the relay and its traffic limit, makes sure that the services meant only for the server itself cannot be reached on its other addresses, and makes sure that no address of anyone connecting is left in the database or the logs. It connects only to the server itself, so once it is installed, connect with a phone, or open `https://<server name>/_matrix/client/versions` from another machine, to make sure the firewall and DNS are right.
 
 ## Upgrading {#upgrade}
 
@@ -95,7 +108,7 @@ Then delete `/opt/usir` and `/usr/local/bin/usir-admin`. Make a backup first: on
 
 ## No IP addresses kept {#ip}
 
-By default the server software writes no address of anyone connecting into records it keeps: the ingress proxy keeps no access log, Synapse records only the server's own address, the relay keeps no log, and rate limits use addresses only briefly, in memory. Whoever owns the server can still see the addresses of those connecting on their own machine.
+By default the server software writes no address of anyone connecting into records it keeps: the ingress proxy keeps no access log, Synapse records only the server's own address, the relay keeps no log, and rate limits use addresses only briefly, in memory. The relay's traffic counts are kept only in memory, only on the server itself, and hold only credential user names and byte counts; when the module cuts the sessions of an account over its limit, the session list it reads holds phone addresses, of which it takes only the session numbers and user names, and it keeps nothing. Whoever owns the server can still see the addresses of those connecting on their own machine.
 
 ## Not there yet {#not-yet}
 
