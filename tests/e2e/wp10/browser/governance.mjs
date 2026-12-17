@@ -1,0 +1,465 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// The governance pages of the backend in a real browser, against hs1 of the dev
+// environment (AC12: banning, closing, quarantining and blocking each work once through
+// the backend; R10-06, R10-07, R03-15).
+//
+//   tools/dev/env.sh up
+//   cd tests/e2e/wp10/browser && npm ci && npx playwright install chromium
+//   node governance.mjs
+//
+// Two new accounts on hs1 for this run (the dev login): one is suspended, restored and
+// then deactivated, the other owns a community that is closed and uploads a file that is
+// quarantined, released and deleted. The operator signs in with a one-time link and
+// works only in the pages; beside them the accounts' own Matrix calls show what each
+// step did: the suspended account's message is refused and the restored one's goes
+// through, the deactivated account's token no longer works, the closed community's
+// owner is removed, the quarantined file is not served, the released one is and the
+// deleted one is gone. A domain made up for this run is blocked and unblocked, and a
+// space made up for it blocked ahead of time and unblocked, so no real server is
+// affected. The appeal period is set to 0 before the deactivation through a second admin
+// session, and put back however the run ends.
+// Checks that the page talks only to hs1's admin API, without tokens, keeps nothing in
+// web storage, never violates its content security policy, and that hs1's log has none
+// of the operator's notes. Never prints tokens, links or cookies. USIR_E2E_CHROMIUM names
+// a Chromium to use instead of Playwright's own. Prints PASS or FAIL per check and ALL
+// PASS at the end; exits 1 on any failure.
+
+import { execFileSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { fileURLToPath } from "node:url";
+import { chromium } from "playwright";
+
+const ROOT = fileURLToPath(new URL("../../../../", import.meta.url));
+const HS1 = "http://127.0.0.1:8008";
+const ADMIN = "/_usir/admin/v1";
+const COOKIE = "usir_admin_session";
+const APPEAL = "governance.appeal_period_days";
+const WAIT_MS = 15_000;
+/** A 1x1 PNG, as tests/e2e/wp10/media.py uploads. */
+const PNG = Buffer.from(
+  "89504e470d0a1a0a0000000d4948445200000001000000010806000000" +
+    "1f15c4890000000d49444154789c6360000002000154a24f5d0000000049454e44ae426082",
+  "hex",
+);
+
+const results = [];
+function check(name, ok) {
+  results.push(Boolean(ok));
+  console.log(`${ok ? "PASS" : "FAIL"} ${name}`);
+}
+
+const q = encodeURIComponent;
+
+/** Letters only: a word no log, account or entry has before this run. */
+function uniqueWord() {
+  return `zq${[...randomBytes(10)].map((b) => String.fromCharCode(97 + (b % 26))).join("")}`;
+}
+
+/** A fresh one-time login link for hs1; kept in memory only. */
+function newLink() {
+  const out = execFileSync(`${ROOT}tools/dev/env.sh`, ["admin", "hs1", "link", "--name", "e2e"], {
+    cwd: ROOT,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "ignore"],
+  });
+  const found = out.match(/https?:\/\/\S+#link=\S+/);
+  if (!found) {
+    throw new Error("set-up step failed: no admin login link from hs1");
+  }
+  return found[0];
+}
+
+/** A call to hs1; the answer's body is never printed, it can hold tokens. */
+async function call(method, path, { body, token, cookie, raw } = {}) {
+  const headers = { Accept: "application/json" };
+  if (body !== undefined && !raw) headers["Content-Type"] = "application/json";
+  if (raw) headers["Content-Type"] = "image/png";
+  if (token) headers.Authorization = `Bearer ${token}`;
+  if (cookie) headers.Cookie = `${COOKIE}=${cookie}`;
+  const answer = await fetch(HS1 + path, {
+    method,
+    headers,
+    body: raw ? body : body === undefined ? undefined : JSON.stringify(body),
+  });
+  const text = await answer.text();
+  let json = {};
+  try {
+    json = text ? JSON.parse(text) : {};
+  } catch {
+    json = {};
+  }
+  return { status: answer.status, json };
+}
+
+function need(step, answer) {
+  if (answer.status !== 200) {
+    throw new Error(
+      `set-up step failed: ${step}: http ${answer.status} ${answer.json.errcode ?? ""}`,
+    );
+  }
+  return answer.json;
+}
+
+/** A new account of this run through the dev login: its token and ID. */
+async function account(localpart) {
+  const issued = need(
+    "dev login",
+    await call("POST", "/_usir/client/v1/auth/dev/login", { body: { v: 1, localpart } }),
+  );
+  const session = need(
+    "token login",
+    await call("POST", "/_matrix/client/v3/login", {
+      body: { type: "m.login.token", token: issued.login_token },
+    }),
+  );
+  return { token: session.access_token, userId: session.user_id };
+}
+
+/** An admin session of hs1 for what the pages do not do yet (the appeal period). */
+async function adminCookie() {
+  const token = newLink().split("#link=")[1];
+  const answer = await fetch(`${HS1}${ADMIN}/session`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    body: JSON.stringify({ v: 1, link_token: token }),
+  });
+  for (const cookie of answer.headers.getSetCookie()) {
+    const pair = cookie.split(";", 1)[0];
+    if (pair.slice(0, pair.indexOf("=")).trim() === COOKIE) {
+      return pair.slice(pair.indexOf("=") + 1);
+    }
+  }
+  throw new Error(`set-up step failed: admin session: http ${answer.status}`);
+}
+
+function message(user, room) {
+  return call("PUT", `/_matrix/client/v3/rooms/${q(room)}/send/m.room.message/t${Date.now()}`, {
+    body: { msgtype: "m.text", body: "governance check" },
+    token: user.token,
+  });
+}
+
+async function download(user, mxc) {
+  const [server, mediaId] = mxc.slice("mxc://".length).split("/");
+  const answer = await fetch(`${HS1}/_matrix/client/v1/media/download/${server}/${mediaId}`, {
+    headers: { Authorization: `Bearer ${user.token}` },
+  });
+  const bytes = Buffer.from(await answer.arrayBuffer());
+  return answer.status === 200 && !bytes.equals(PNG) ? "other bytes" : answer.status;
+}
+
+/** Whether a room is among the rooms a user has joined, or the status of the call. */
+async function joined(user, room) {
+  const answer = await call("GET", "/_matrix/client/v3/joined_rooms", { token: user.token });
+  if (answer.status !== 200) {
+    return `http ${answer.status}`;
+  }
+  return answer.json.joined_rooms.includes(room) ? "joined" : "not joined";
+}
+
+async function eventually(probe, want, tries = 60) {
+  let seen;
+  for (let i = 0; i < tries; i += 1) {
+    seen = await probe();
+    if (seen === want) break;
+    await new Promise((done) => setTimeout(done, 500));
+  }
+  return seen;
+}
+
+function logsSince(since) {
+  return execFileSync(
+    "docker",
+    [
+      "compose",
+      "-f",
+      `${ROOT}server/deploy/dev/compose.yaml`,
+      "logs",
+      "--no-color",
+      "--since",
+      since,
+      "hs1",
+    ],
+    { cwd: ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], maxBuffer: 1 << 28 },
+  );
+}
+
+async function open(page, name) {
+  await page.locator("nav").getByRole("link", { name, exact: true }).click();
+  await page.locator("main h2", { hasText: name }).waitFor({ timeout: WAIT_MS });
+}
+
+/** No notice on the page (role=alert) once it has read what it reads. */
+async function quiet(page) {
+  await page.waitForLoadState("networkidle");
+  return (await page.locator("main [role=alert]").count()) === 0;
+}
+
+const since = new Date().toISOString();
+const run = uniqueWord();
+const notes = { suspend: uniqueWord(), quarantine: uniqueWord(), block: uniqueWord() };
+const domain = `*.${uniqueWord()}.example`;
+const aheadSpace = `!${uniqueWord()}${"x".repeat(20)}`;
+
+const cookie = await adminCookie();
+const config = need("config", await call("GET", `${ADMIN}/config`, { cookie }));
+const appealDays = config.values[APPEAL].value;
+const setAppeal = async (days) =>
+  need(
+    "appeal period",
+    await call("PATCH", `${ADMIN}/config`, { body: { v: 1, values: { [APPEAL]: days } }, cookie }),
+  );
+
+const banned = await account(`gova${run}`);
+const owner = await account(`govb${run}`);
+const room = need(
+  "create a room",
+  await call("POST", "/_matrix/client/v3/createRoom", {
+    body: { preset: "private_chat" },
+    token: banned.token,
+  }),
+).room_id;
+need("first message", await message(banned, room));
+const space = need(
+  "create a community",
+  await call("POST", "/_usir/client/v1/communities", {
+    body: { v: 1, name: "治理后台检查", join_mode: "open" },
+    token: owner.token,
+  }),
+).space_id;
+const mxc = need(
+  "upload",
+  await call("POST", "/_matrix/media/v3/upload?filename=dot.png", {
+    body: PNG,
+    raw: true,
+    token: owner.token,
+  }),
+).content_uri;
+
+const browser = await chromium.launch(
+  process.env.USIR_E2E_CHROMIUM ? { executablePath: process.env.USIR_E2E_CHROMIUM } : {},
+);
+try {
+  const context = await browser.newContext();
+  await context.addInitScript(() => {
+    window.__csp = [];
+    document.addEventListener("securitypolicyviolation", (e) =>
+      window.__csp.push(e.violatedDirective),
+    );
+  });
+  const page = await context.newPage();
+  const errors = [];
+  page.on("console", (m) => {
+    if (m.type() === "error") errors.push(m.text());
+  });
+  page.on("pageerror", (e) => errors.push(`pageerror ${e.message}`));
+  const requests = [];
+  page.on("request", async (r) => {
+    const url = new URL(r.url());
+    const entry = { method: r.method(), origin: url.origin, path: url.pathname };
+    requests.push(entry);
+    entry.authorization = (await r.allHeaders()).authorization ?? null;
+  });
+  await page.goto(newLink());
+  await page.getByText("e2e 已登录").waitFor({ timeout: WAIT_MS });
+
+  // -- the account: suspended, restored, deactivated ---------------------------------
+  await open(page, "账号");
+  await page.locator("main form.add input").fill(banned.userId);
+  await page.getByRole("button", { name: "查找", exact: true }).click();
+  const found = page.locator("main .found article.entry");
+  const state = (text) =>
+    found.locator(".meta strong", { hasText: text }).waitFor({ timeout: WAIT_MS });
+  await state("正常");
+  await found.getByRole("button", { name: "暂停", exact: true }).click();
+  await found.locator("textarea").fill(notes.suspend);
+  await found.getByRole("button", { name: "暂停", exact: true }).click();
+  await state("暂停中");
+  check("the operator suspends an account in the accounts page", await quiet(page));
+  let answer = await message(banned, room);
+  check(
+    "Synapse refuses the suspended account's message: 403 M_USER_SUSPENDED",
+    answer.status === 403 && answer.json.errcode === "M_USER_SUSPENDED",
+  );
+  check(
+    "the page offers no deactivation during the appeal period",
+    await found.getByRole("button", { name: "停用", exact: true }).isDisabled(),
+  );
+  await found.getByRole("button", { name: "恢复", exact: true }).click();
+  await state("正常");
+  answer = await message(banned, room);
+  check(
+    "restored in the page, the account sends again",
+    answer.status === 200 && (await quiet(page)),
+  );
+
+  await setAppeal(0);
+  await found.getByRole("button", { name: "暂停", exact: true }).click();
+  await found.getByRole("button", { name: "暂停", exact: true }).click();
+  await state("暂停中");
+  await found.getByRole("button", { name: "停用", exact: true }).click();
+  const deactivate = found.getByRole("button", { name: "停用", exact: true });
+  check("deactivating waits for the account ID typed again", await deactivate.isDisabled());
+  await found.locator("input.confirm-input").fill(banned.userId);
+  await deactivate.click();
+  await state("已停用");
+  answer = await call("GET", "/_matrix/client/v3/account/whoami", { token: banned.token });
+  check(
+    "deactivated in the page once the appeal period is over, its token no longer works",
+    answer.status === 401 && (await quiet(page)),
+  );
+  await setAppeal(appealDays);
+
+  // -- the file: quarantined, released, deleted; the community's files -----------------
+  await open(page, "文件");
+  // The page is one section with a section of its own for each part.
+  const parts = page.locator("main > section > section");
+  const [byAddress, ofCommunity] = [parts.nth(0), parts.nth(1)];
+  await ofCommunity.locator("form.add input").fill(space);
+  await ofCommunity.getByRole("button", { name: "列出", exact: true }).click();
+  await ofCommunity.getByText("没有。").or(ofCommunity.locator("article.entry").first()).waitFor({
+    timeout: WAIT_MS,
+  });
+  check("the files of the community on hs1 are listed", await quiet(page));
+  check("the file is served before the operator acts", (await download(owner, mxc)) === 200);
+  await byAddress.locator("form.add input").fill(mxc);
+  await byAddress.getByRole("button", { name: "确定", exact: true }).click();
+  const file = byAddress.locator("article.entry");
+  await file.getByRole("button", { name: "隔离", exact: true }).click();
+  await file.locator("textarea").fill(notes.quarantine);
+  await file.getByRole("button", { name: "隔离", exact: true }).click();
+  await file.getByText("已经隔离。").waitFor({ timeout: WAIT_MS });
+  check(
+    "quarantined in the files page, hs1 no longer serves the file",
+    (await download(owner, mxc)) === 404,
+  );
+  await file.getByRole("button", { name: "解除隔离", exact: true }).click();
+  await file.getByText("已经解除隔离。").waitFor({ timeout: WAIT_MS });
+  check("released, hs1 serves it again", (await download(owner, mxc)) === 200);
+  await file.getByRole("button", { name: "删除", exact: true }).click();
+  await file.getByRole("button", { name: "确认删除", exact: true }).click();
+  await file.getByText("已经删除。").waitFor({ timeout: WAIT_MS });
+  check(
+    "deleted after a confirmation, the file is gone",
+    (await download(owner, mxc)) === 404 && (await quiet(page)),
+  );
+
+  // -- the community: closed; a community of nowhere blocked ahead of time -------------
+  await open(page, "社群");
+  const pick = async (spaceId) => {
+    await page.locator("main form.add input").fill(spaceId);
+    await page.getByRole("button", { name: "确定", exact: true }).click();
+  };
+  const panel = page.locator("main > section > section").nth(0).locator("article.entry");
+  check(
+    "the owner is in the community before it is closed",
+    (await joined(owner, space)) === "joined",
+  );
+  await pick(space);
+  await panel.getByRole("button", { name: "关闭社群", exact: true }).click();
+  const close = panel.getByRole("button", { name: "关闭社群", exact: true });
+  check("closing waits for the space ID typed again", await close.isDisabled());
+  await panel.locator("input.confirm-input").fill(space);
+  await close.click();
+  await panel.getByText("已经关闭").waitFor({ timeout: WAIT_MS });
+  // hs1 removes the members and deletes the rooms: the owner is no longer in the space.
+  const left = await eventually(() => joined(owner, space), "not joined");
+  check(
+    `closed in the communities page, its owner is removed (${left})`,
+    left === "not joined" && (await quiet(page)),
+  );
+
+  await pick(aheadSpace);
+  await panel.getByRole("button", { name: "屏蔽", exact: true }).click();
+  await panel.locator("textarea").fill(notes.block);
+  await panel.getByRole("button", { name: "屏蔽", exact: true }).click();
+  await panel.getByText("已经屏蔽").waitFor({ timeout: WAIT_MS });
+  const blockedEntry = page.locator("main ul.entries article.entry", { hasText: aheadSpace });
+  await blockedEntry.waitFor({ timeout: WAIT_MS });
+  let listed = need(
+    "blocked communities",
+    await call("GET", `${ADMIN}/blocked_communities`, { cookie }),
+  );
+  check(
+    "a community blocked ahead of time in the page is on hs1's list",
+    listed.items.some((c) => c.space_id === aheadSpace && c.server_name === undefined),
+  );
+  await blockedEntry.getByRole("button", { name: "解除屏蔽", exact: true }).click();
+  await blockedEntry.getByRole("button", { name: "解除屏蔽", exact: true }).click();
+  await blockedEntry.waitFor({ state: "detached", timeout: WAIT_MS });
+  listed = need(
+    "blocked communities",
+    await call("GET", `${ADMIN}/blocked_communities`, { cookie }),
+  );
+  check(
+    "and off it once unblocked after a confirmation",
+    !listed.items.some((c) => c.space_id === aheadSpace) && (await quiet(page)),
+  );
+
+  // -- a domain made up for this run: blocked, noted, unblocked ------------------------
+  await open(page, "屏蔽的服务器");
+  const addForm = page.locator("main section form").first();
+  await addForm.locator("input").fill(domain.toUpperCase());
+  await addForm.locator("textarea").fill(notes.block);
+  await addForm.getByRole("button", { name: "屏蔽", exact: true }).click();
+  const serverEntry = page.locator("main ul.entries article.entry", { hasText: domain });
+  await serverEntry.waitFor({ timeout: WAIT_MS });
+  let servers = need("blocked servers", await call("GET", `${ADMIN}/blocked_servers`, { cookie }));
+  check(
+    "a domain blocked in the page, in lower case, is on hs1's list with its note",
+    servers.items.some((s) => s.entry === domain && s.note === notes.block),
+  );
+  await serverEntry.getByRole("button", { name: "改备注", exact: true }).click();
+  await serverEntry.locator("textarea").fill(`${notes.block} ${notes.suspend}`);
+  await serverEntry.getByRole("button", { name: "确定", exact: true }).click();
+  await serverEntry
+    .getByText(`备注：${notes.block} ${notes.suspend}`)
+    .waitFor({ timeout: WAIT_MS });
+  await serverEntry.getByRole("button", { name: "解除屏蔽", exact: true }).click();
+  await serverEntry.getByRole("button", { name: "解除屏蔽", exact: true }).click();
+  await serverEntry.waitFor({ state: "detached", timeout: WAIT_MS });
+  servers = need("blocked servers", await call("GET", `${ADMIN}/blocked_servers`, { cookie }));
+  check(
+    "its note changes in the page, and it is off the list once unblocked",
+    !servers.items.some((s) => s.entry === domain) && (await quiet(page)),
+  );
+
+  // -- what the page did not do ------------------------------------------------------
+  const elsewhere = requests.filter(
+    (r) => r.origin !== HS1 || !(r.path.startsWith("/admin/") || r.path.startsWith(`${ADMIN}/`)),
+  );
+  check(
+    `the page talks only to hs1's admin API (${requests.length} requests)`,
+    elsewhere.length === 0,
+  );
+  check(
+    "no request carries a bearer token",
+    requests.every((r) => r.authorization === null),
+  );
+  check(
+    "nothing is kept in web storage",
+    (await page.evaluate(() => localStorage.length + sessionStorage.length)) === 0,
+  );
+  const violations = await page.evaluate(() => window.__csp);
+  check(`no content security policy violations (${violations.length})`, violations.length === 0);
+  check(`no errors in the console (${errors.length})`, errors.length === 0);
+  const log = logsSince(since);
+  check(
+    "hs1's log has none of the operator's notes",
+    log.length > 0 && Object.values(notes).every((note) => !log.includes(note)),
+  );
+} finally {
+  await browser.close();
+  // Put back what the run changed, whatever happened.
+  await call("PATCH", `${ADMIN}/config`, {
+    body: { v: 1, values: { [APPEAL]: appealDays } },
+    cookie,
+  });
+  await call("DELETE", `${ADMIN}/blocked_servers/${q(domain)}`, { cookie });
+  await call("DELETE", `${ADMIN}/blocked_communities/${q(aheadSpace)}`, { cookie });
+  await call("DELETE", `${ADMIN}/session`, { cookie });
+}
+
+const ok = results.length > 0 && results.every(Boolean);
+console.log(ok ? "ALL PASS" : "SOME FAILED");
+process.exitCode = ok ? 0 : 1;

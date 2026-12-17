@@ -35,18 +35,23 @@ export function Failure({ text }: { text: string | null }) {
   );
 }
 
-/** A note of at most MAX_NOTE characters, trimmed; ``children`` go before it. */
+/**
+ * A note of at most MAX_NOTE characters, trimmed; ``children`` go before it. The button
+ * works only while ``ready``.
+ */
 export function NoteForm({
   label,
   initial,
   onSubmit,
   onCancel,
+  ready = true,
   children,
 }: {
   label: string;
   initial: string;
   onSubmit: (note: string) => Promise<void>;
   onCancel: () => void;
+  ready?: boolean;
   children?: ComponentChildren;
 }) {
   const [note, setNote] = useState(initial);
@@ -56,6 +61,9 @@ export function NoteForm({
       class="note-form"
       onSubmit={async (event) => {
         event.preventDefault();
+        if (!ready) {
+          return;
+        }
         setBusy(true);
         try {
           await onSubmit(note.trim());
@@ -74,7 +82,7 @@ export function NoteForm({
         />
       </label>
       <p class="actions">
-        <button type="submit" disabled={busy}>
+        <button type="submit" disabled={busy || !ready}>
           {label}
         </button>
         <button type="button" onClick={onCancel} disabled={busy}>
@@ -82,6 +90,90 @@ export function NoteForm({
         </button>
       </p>
     </form>
+  );
+}
+
+/**
+ * An action that cannot be undone: the warning comes first, and with ``expected`` the
+ * operator has to type it again (an account or space ID) before the button works.
+ */
+export function ConfirmForm({
+  warning,
+  expected,
+  prompt,
+  label,
+  onSubmit,
+  onCancel,
+}: {
+  warning: string;
+  expected?: string;
+  prompt?: string;
+  label: string;
+  onSubmit: (note: string) => Promise<void>;
+  onCancel: () => void;
+}) {
+  const [typed, setTyped] = useState("");
+  return (
+    <NoteForm
+      label={label}
+      initial=""
+      onSubmit={onSubmit}
+      onCancel={onCancel}
+      ready={expected === undefined || typed.trim() === expected}
+    >
+      <p class="confirm">{warning}</p>
+      {expected !== undefined && (
+        <label>
+          {prompt}
+          <input
+            class="confirm-input"
+            autocomplete="off"
+            spellcheck={false}
+            value={typed}
+            onInput={(event) => setTyped((event.currentTarget as HTMLInputElement).value)}
+          />
+        </label>
+      )}
+    </NoteForm>
+  );
+}
+
+/** A step without a note, such as lifting a block, taken once the operator read ``warning``. */
+export function Confirm({
+  warning,
+  label,
+  onConfirm,
+  onCancel,
+}: {
+  warning: string;
+  label: string;
+  onConfirm: () => Promise<void>;
+  onCancel: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  return (
+    <div class="note-form">
+      <p class="confirm">{warning}</p>
+      <p class="actions">
+        <button
+          type="button"
+          disabled={busy}
+          onClick={async () => {
+            setBusy(true);
+            try {
+              await onConfirm();
+            } finally {
+              setBusy(false);
+            }
+          }}
+        >
+          {label}
+        </button>
+        <button type="button" onClick={onCancel} disabled={busy}>
+          {C.cancel}
+        </button>
+      </p>
+    </div>
   );
 }
 
