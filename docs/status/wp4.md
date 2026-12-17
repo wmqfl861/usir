@@ -31,7 +31,7 @@
 - C2 的 `IdentityProvider`（`core/usir-types/src/identity.rs`）有了方法，替身是 `usir_testkit::identity::FakeIdentity`，先交给 WP3、WP5、WP6：
   - 本机的密钥身份：新建（返回推导出的账号 ID 和只显示一次的助记词）、凭助记词恢复（两种语言）、查看、删除，以及密钥登录的签名和二次验证的签名（单独的 `usir:key-reauth:v1`，带上用途，两种签名互不通用）；签名里的服务器名必须是 App 自己定的，不取服务器自报的。交叉签名建好之后发布身份声明，每份的 `ts` 都晚于它替换的那份。
   - 联系人的身份：`check_contact` 给出对方现在的主公钥、是否已核对，密钥身份再给出声明的核对结果、更换链的比较、主公钥和接受过的比较，以及根 ID 是从哪些账号认识的。`IdentityCheck::verdict` 把结果归成四种：没有异议、没有绑定、要用户确认、警告；`IdentityCheck::action` 再结合私聊登记的主公钥给出做法（继续、先问、拒绝）。记忆的规则见下面 #205 评审之后的一条。
-  - 加密记录：`set_up_record_key` 只在建立秘密存储的地方生成记录密钥；`seal` 和 `unseal` 在本机还没收到它时报 `USIR_SECURITY_RECORD_KEY_PENDING`，账号没有时报 `USIR_SECURITY_NO_RECORD_KEY`；读不到的记录分三种（`Unreadable`、`NewerFormat`、`OtherRecordKey`），只有第一种可以改写（#294 之后）。
+  - 加密记录：`set_up_record_key` 只在建立秘密存储的地方生成记录密钥；`seal` 和 `unseal` 在本机还没收到它时报 `USIR_SECURITY_RECORD_KEY_PENDING`，账号没有时报 `USIR_SECURITY_NO_RECORD_KEY`；读不到的记录分三种（`Unreadable`、`NewerFormat`、`OtherRecordKey`），只有第一种可以改写（#294 之后）；已有历史的私聊读不到对方记录时，`IdentityCheck::action` 收 `Registration::Lost`，核对的结论再好也先问用户（审核线程对 #294 的复核）。
   - 事件：联系人的核对结果变了、用户确认了对方的新身份、账号的设备变了。
   - 替身和真实实现行为一致，但不做密码学，也不按 C7 的格式：密钥是随机字节，根 ID 只是形状对，签名和封装用 SipHash，助记词用 BIP-39 的词表但校验位更简单。它另有测试用的控制：更换密钥、确认联系人、设备变化、没有记录密钥，以及服务器能做的替换、删除和重放声明。
   - 接口按审核线程对 #165 的意见（第 3、4、5、7 条）改过，在 #205 合并。

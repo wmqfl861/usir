@@ -442,6 +442,24 @@ pub enum IdentityVerdict {
     Warning,
 }
 
+/// What a direct chat registered for an account (WP5), for
+/// [`IdentityCheck::action`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Registration<'a> {
+    /// No direct chat with the account.
+    None,
+    /// The master key that the peer record of the direct chat registered
+    /// (`peer_master_key`).
+    Key(&'a MasterKey),
+    /// A direct chat with history whose peer record cannot be read: missing,
+    /// or [`Unsealed::Unreadable`], [`Unsealed::NewerFormat`] or
+    /// [`Unsealed::OtherRecordKey`]. The app knew the account before, so what
+    /// the server shows now is no first sight: a server that deleted or
+    /// spoiled the record and then put in another master key looks just like
+    /// this (`identity.md`, "对方记录").
+    Lost,
+}
+
 /// What a module does with a contact after a check (`identity.md`, "核对的结论").
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ContactAction {
@@ -509,20 +527,23 @@ impl IdentityCheck {
         }
     }
 
-    /// What to do, given the master key that a direct chat registered for the
-    /// account (WP5), if any: the table "核对的结论" of `identity.md`.
+    /// What to do, given what a direct chat registered for the account (WP5):
+    /// the table "核对的结论" of `identity.md`.
     ///
     /// `Warning` refuses and `Changed` asks whatever was registered. An
     /// `Unbound` key identity refuses until its master key was verified in
     /// person (`identity.md`, "没有声明的密钥身份"). Otherwise a master key
-    /// other than the registered one asks, and the rest proceeds.
-    pub fn action(&self, registered: Option<&MasterKey>) -> ContactAction {
+    /// other than the registered one asks, and so does a direct chat whose
+    /// peer record is lost, unless the master key is verified; the rest
+    /// proceeds.
+    pub fn action(&self, registered: Registration<'_>) -> ContactAction {
         match self.verdict() {
             IdentityVerdict::Warning => ContactAction::Refuse,
             IdentityVerdict::Unbound if !self.verified => ContactAction::Refuse,
             IdentityVerdict::Changed => ContactAction::Ask,
             IdentityVerdict::NoObjection | IdentityVerdict::Unbound => match registered {
-                Some(registered) if self.master_key.as_ref() != Some(registered) => ContactAction::Ask,
+                Registration::Key(registered) if self.master_key.as_ref() != Some(registered) => ContactAction::Ask,
+                Registration::Lost if !self.verified => ContactAction::Ask,
                 _ => ContactAction::Proceed,
             },
         }
@@ -578,7 +599,9 @@ pub enum RecordOutcome {
     Kept,
 }
 
-/// What [`IdentityProvider::unseal`] found.
+/// What [`IdentityProvider::unseal`] found. A direct chat with history whose
+/// record is anything but [`Unsealed::Record`] passes [`Registration::Lost`]
+/// to [`IdentityCheck::action`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Unsealed {
     /// The record.
@@ -1013,11 +1036,26 @@ mod tests {
                     V::Changed => A::Ask,
                     V::Unbound | V::Warning => A::Refuse,
                 };
-                assert_eq!(check.action(None), action, "{check:?}");
-                assert_eq!(check.action(Some(&MasterKey::new("master"))), action, "{check:?}");
+                assert_eq!(check.action(Registration::None), action, "{check:?}");
+                assert_eq!(
+                    check.action(Registration::Key(&MasterKey::new("master"))),
+                    action,
+                    "{check:?}"
+                );
                 let other = MasterKey::new("other");
                 let registered_elsewhere = if action == A::Proceed { A::Ask } else { action };
-                assert_eq!(check.action(Some(&other)), registered_elsewhere, "{check:?}");
+                assert_eq!(
+                    check.action(Registration::Key(&other)),
+                    registered_elsewhere,
+                    "{check:?}"
+                );
+                // A lost peer record asks, unless the master key is verified.
+                let lost = if action == A::Proceed && !verified {
+                    A::Ask
+                } else {
+                    action
+                };
+                assert_eq!(check.action(Registration::Lost), lost, "{check:?}");
             }
         }
     }
@@ -1033,9 +1071,21 @@ mod tests {
                 key_identity: None,
             };
             assert_eq!(check.verdict(), IdentityVerdict::NoObjection);
-            assert_eq!(check.action(None), ContactAction::Proceed);
-            assert_eq!(check.action(Some(&MasterKey::new("master"))), ContactAction::Proceed);
-            assert_eq!(check.action(Some(&MasterKey::new("other"))), ContactAction::Ask);
+            assert_eq!(check.action(Registration::None), ContactAction::Proceed);
+            assert_eq!(
+                check.action(Registration::Key(&MasterKey::new("master"))),
+                ContactAction::Proceed
+            );
+            assert_eq!(
+                check.action(Registration::Key(&MasterKey::new("other"))),
+                ContactAction::Ask
+            );
+            assert_eq!(check.action(Registration::Lost), ContactAction::Ask);
+            let verified = IdentityCheck {
+                verified: true,
+                ..check.clone()
+            };
+            assert_eq!(verified.action(Registration::Lost), ContactAction::Proceed);
             assert_eq!(
                 check.shown(),
                 Some(ShownIdentity {
@@ -1052,7 +1102,11 @@ mod tests {
             key_identity: None,
         };
         assert_eq!(without.shown(), None);
-        assert_eq!(without.action(Some(&MasterKey::new("master"))), ContactAction::Ask);
+        assert_eq!(
+            without.action(Registration::Key(&MasterKey::new("master"))),
+            ContactAction::Ask
+        );
+        assert_eq!(without.action(Registration::Lost), ContactAction::Ask);
     }
 
     #[test]
