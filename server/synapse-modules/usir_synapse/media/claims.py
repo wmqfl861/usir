@@ -22,16 +22,21 @@ able to post there: joined to the channel and with the power level its messages 
 the community's picture, the level to change it.
 
 ``confirm`` binds an uploaded file's claim to the event the file was sent with, which
-ends the 24 hours in which an unconfirmed claim expires. ``release`` gives a claim up
+ends the 24 hours in which an unconfirmed claim expires. The event is read through
+Synapse's admin API: it must be in the claim's room (its channel, or the space for the
+community's picture), sent by the claim's account and not deleted; unless it is
+encrypted, it must also point at the file (``url``, ``file.url`` or a thumbnail), and a
+community picture must be the space's ``m.room.avatar``. A profile picture has no event:
+the account's profile must show it. ``release`` gives a claim up
 and deletes its file: the account that made it, or an admin or the owner of its
 community. ``usage`` and ``list`` show what the claims hold; ``operator_list`` is the
 operator's list of a community's files on this server
 (``GET /_usir/admin/v1/communities/{space_id}/media``, contracts/http/admin-governance.yaml).
 
-What the module cannot check: that the confirmed event exists (no module API reads an
-event). A claim confirmed with a made-up event keeps a file of a category that does not
-expire until it is released, within the account's limits; files of chat channels and
-DMs expire by upload time whether confirmed or not.
+What the module cannot check: what an encrypted event holds. A member can confirm a
+claim with any encrypted message of theirs in the claim's channel, keeping a file of a
+category that does not expire until it is released, within the account's limits; files
+of chat channels and DMs expire by upload time whether confirmed or not.
 """
 
 from __future__ import annotations
@@ -74,6 +79,7 @@ _MXC_RE = re.compile(r"^mxc://([^/]+)/([A-Za-z0-9_-]+)$")
 _ROOM_ID_RE = re.compile(r"^![A-Za-z0-9._~+/=:-]+$")
 _KEY_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
 _CLAIM_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+_EVENT_ID_RE = re.compile(r"^\$[A-Za-z0-9._~+/=:-]+$")
 _KIND_CATEGORY = {
     RoomKind.CHAT: st.CHAT,
     RoomKind.FILES: st.FILES,
@@ -88,6 +94,8 @@ class _Api(Protocol):
         self, room_id: str, event_filter: Iterable[tuple[str, str | None]] | None = None
     ) -> Mapping[tuple[str, str], Any]: ...
 
+    async def get_profile_for_user(self, localpart: str) -> Any: ...
+
 
 class _MediaInfo(Protocol):
     user_id: str | None
@@ -98,6 +106,8 @@ class _MediaInfo(Protocol):
 
 class _Admin(Protocol):
     async def media_info(self, server_name: str, media_id: str) -> _MediaInfo | None: ...
+
+    async def event(self, room_id: str, event_id: str) -> dict[str, Any] | None: ...
 
 
 @dataclass(frozen=True)
@@ -135,6 +145,26 @@ def can_send(levels: Mapping[str, Any], user_id: str, event_type: str, *, state:
     default = levels.get("state_default" if state else "events_default")
     needed = _level(events.get(event_type), _level(default, 50 if state else 0))
     return has >= needed
+
+
+def file_urls(content: Any) -> set[str]:
+    """The addresses an unencrypted message points at: its file and its thumbnail, each
+    plain (``url``) or encrypted (``file.url``), as the Matrix message types carry them."""
+    urls: set[str] = set()
+
+    def add(holder: Any, key: str) -> None:
+        if isinstance(holder, Mapping) and isinstance(holder.get(key), str):
+            urls.add(holder[key])
+
+    if not isinstance(content, Mapping):
+        return urls
+    add(content, "url")
+    add(content.get("file"), "url")
+    info = content.get("info")
+    add(info, "thumbnail_url")
+    if isinstance(info, Mapping):
+        add(info.get("thumbnail_file"), "url")
+    return urls
 
 
 def _version(body: Mapping[str, Any]) -> None:
@@ -338,8 +368,10 @@ class Claims:
     async def confirm(self, call: Call) -> tuple[int, dict[str, Any]]:
         user_id, claim = await self._own_claim(call)
         body = call.json()
-        room_id = _string(body, "room_id", _ROOM_ID_RE)
-        event_id = _string(body, "event_id", re.compile(r"^\$[A-Za-z0-9._~+/=:-]+$"))
+        room_id = event_id = None
+        if claim.category != st.PROFILE or "room_id" in body or "event_id" in body:
+            room_id = _string(body, "room_id", _ROOM_ID_RE)
+            event_id = _string(body, "event_id", _EVENT_ID_RE)
         if claim.user_id != user_id:
             raise UsirError(USIR_MEDIA_CLAIM_NOT_FOUND, "no such claim")
         if claim.state == st.CONFIRMED:
@@ -348,10 +380,49 @@ class Claims:
             raise UsirError(USIR_MEDIA_CLAIM_EXPIRED, "the claim expired")
         if claim.state != st.UPLOADED:
             raise UsirError(USIR_MEDIA_CLAIM_NOT_FOUND, "no file arrived for the claim yet")
-        if claim.channel_room_id is not None and room_id != claim.channel_room_id:
-            raise _invalid("the event is not in the claim's channel")
+        mxc = f"mxc://{self._api.server_name}/{claim.media_id}"
+        if claim.category == st.PROFILE:
+            await self._check_profile(user_id, mxc)
+            event_id = None
+        else:
+            assert room_id is not None and event_id is not None  # noqa: S101 - parsed above
+            await self._check_event(claim, user_id, room_id, event_id, mxc)
         await self._store.confirm(claim.claim_id, event_id, self._clock_ms())
         return 200, {"v": 1}
+
+    async def _check_event(
+        self, claim: st.Claim, user_id: str, room_id: str, event_id: str, mxc: str
+    ) -> None:
+        """The event the file was sent with: in the claim's room, by its account, not
+        deleted and, unless encrypted, pointing at the file."""
+        wanted_room = claim.space_id if claim.category == st.AVATAR else claim.channel_room_id
+        if wanted_room is not None and room_id != wanted_room:
+            raise _invalid("the event is not in the claim's room")
+        event = await self._admin.event(room_id, event_id)
+        if event is None:
+            raise _invalid("no such event in that room")
+        if event.get("sender") != user_id:
+            raise _invalid("the event was sent by another account")
+        unsigned = event.get("unsigned")
+        if isinstance(unsigned, Mapping) and unsigned.get("redacted_because") is not None:
+            raise _invalid("the event was deleted")
+        content = event.get("content")
+        if claim.category == st.AVATAR:
+            if (
+                event.get("type") != AVATAR_TYPE
+                or event.get("state_key") != ""
+                or not isinstance(content, Mapping)
+                or content.get("url") != mxc
+            ):
+                raise _invalid("the event does not make the file the community's picture")
+        elif event.get("type") != ENCRYPTED and mxc not in file_urls(content):
+            raise _invalid("the event does not carry the file")
+
+    async def _check_profile(self, user_id: str, mxc: str) -> None:
+        localpart = user_id[1:].split(":", 1)[0]
+        profile = await self._api.get_profile_for_user(localpart)
+        if getattr(profile, "avatar_url", None) != mxc:
+            raise _invalid("the account's profile does not show the file")
 
     async def release(self, call: Call) -> tuple[int, dict[str, Any]]:
         user_id, claim = await self._own_claim(call)
