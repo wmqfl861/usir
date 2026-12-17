@@ -29,7 +29,7 @@ from usir_synapse.common.errors import UsirError
 
 logger = logging.getLogger(__name__)
 
-ACTION_RE = re.compile(r"^[a-z]+\.[a-z][a-z0-9_]*$")
+ACTION_RE = re.compile(r"[a-z]+\.[a-z][a-z0-9_]*")
 
 
 class UsageChecker(Protocol):
@@ -66,7 +66,7 @@ class Usage:
         self._owner = owner
 
     async def check(self, user_id: str, action: str, **params: Any) -> None:
-        if not ACTION_RE.match(action):
+        if not ACTION_RE.fullmatch(action):
             raise ValueError(f"action {action!r} must look like '<sub>.<verb>'")
         await self._checker.check(user_id, action, params)
 

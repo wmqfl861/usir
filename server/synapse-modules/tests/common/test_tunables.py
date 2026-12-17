@@ -40,6 +40,7 @@ def stored(api: FakeModuleApi) -> dict[str, Any]:
         ({"key": "days", "default": 1}, "must look like"),
         ({"key": "Retention.days", "default": 1}, "must look like"),
         ({"key": "retention.Days", "default": 1}, "must look like"),
+        ({"key": "retention.days\n", "default": 1}, "must look like"),
         ({"key": "retention.days", "default": [1]}, "default must be"),
         ({"key": "retention.days", "default": 0, "minimum": 1}, "at least 1"),
         ({"key": "retention.days", "default": "x", "choices": ("a",)}, "one of"),

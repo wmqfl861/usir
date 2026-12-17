@@ -849,7 +849,13 @@ class AuthService:
             body.get("signature"), public_key, api.server_name, self.ctx.clock_ms()
         )
         derived = api.get_qualified_user_id(key_localpart(public_key))
-        user_id = claimed or derived
+        if claimed is not None:
+            user_id = claimed
+        else:
+            # A key the server has recorded stays with its account: after a rotation the
+            # current key no longer derives the account ID, and an old key never registers.
+            owner = await self.keys.owner_of(public_key)
+            user_id = derived if owner is None else owner[0]
         account = await self.keys.account(user_id)
         registering = False
         if account is None:

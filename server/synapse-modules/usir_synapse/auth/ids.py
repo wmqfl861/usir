@@ -19,9 +19,9 @@ PUBLIC_KEY_BYTES = 32
 REGULAR_RANDOM_BYTES = 10
 KEY_DIGEST_BYTES = 20
 
-REGULAR_LOCALPART_RE = re.compile(r"^u[a-z2-7]{16}$")
-KEY_LOCALPART_RE = re.compile(r"^k[a-z2-7]{32}$")
-DEVICE_ID_RE = re.compile(r"^[A-Z2-7]{16}$")
+REGULAR_LOCALPART_RE = re.compile(r"u[a-z2-7]{16}")
+KEY_LOCALPART_RE = re.compile(r"k[a-z2-7]{32}")
+DEVICE_ID_RE = re.compile(r"[A-Z2-7]{16}")
 
 
 def base32_lower(data: bytes) -> str:
@@ -45,7 +45,7 @@ def key_localpart(root_public_key: bytes) -> str:
 
 
 def is_key_localpart(localpart: str) -> bool:
-    return KEY_LOCALPART_RE.match(localpart) is not None
+    return KEY_LOCALPART_RE.fullmatch(localpart) is not None
 
 
 def new_device_id() -> str:
