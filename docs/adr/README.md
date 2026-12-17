@@ -18,3 +18,4 @@
 | [0006](0006-three-target-build.md) | 核心库在三端的编译：aws-lc、一份 SQLCipher、各平台的 libcrypto | 提议 |
 | [0007](0007-admin-console.md) | 管理后台的前端和部署：Preact 写的静态网页，由模块在 /admin/ 提供 | 提议 |
 | [0008](0008-key-recipient-rules.md) | 密钥接收者的规则：包装 matrix-sdk 的两个存储来执行，不改 SDK | 提议 |
+| 0009 | 历史密钥包只放保留期内用过的会话：在加密存储里筛选，不改 SDK（WP3） | 占号 |

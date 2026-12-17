@@ -979,6 +979,13 @@ def check_admin_pages(tls: ssl.SSLContext) -> None:
         csp = headers.get("content-security-policy", "")
         missing = [part for part in ADMIN_PAGE_CSP if part not in csp]
         check(not missing, f"{where}: Content-Security-Policy lacks {missing}: {csp!r}")
+        # governance.directory_console_url: the pages may call the directory's admin API
+        # at the address the browser reaches, and nothing else besides their own origin.
+        connect = re.search(r"(?:^|;)\s*connect-src ([^;]*)", csp)
+        check(
+            connect is not None and connect.group(1).split() == ["'self'", DIRECTORY],
+            f"{where}: connect-src is not 'self' {DIRECTORY}: {csp!r}",
+        )
         wrong = {k: headers.get(k) for k, v in ADMIN_PAGE_HEADERS.items() if headers.get(k) != v}
         check(not wrong, f"{where}: unexpected security headers {wrong}")
         check(
@@ -997,7 +1004,10 @@ def check_admin_pages(tls: ssl.SSLContext) -> None:
             status == 308 and headers.get("location") == "/admin/",
             f"{server_name}/admin: {status} to {headers.get('location')}, not 308 to /admin/",
         )
-    print("ok   ingress: the back end's pages at /admin/ on both servers, security headers")
+    print(
+        "ok   ingress: the back end's pages at /admin/ on both servers, security headers,"
+        " connect-src allows the directory"
+    )
 
 
 # ---- 11. The community directory ---------------------------------------------------

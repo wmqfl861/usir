@@ -4,7 +4,7 @@
   "license": "AGPL-3.0-only",
   "name": "identity/key-login",
   "spec": "contracts/formats/identity.md",
-  "description": "Key-login signatures (usir:key-login:v1) as the server checks them: its own server_name, the challenge it issued (or the reauth_id of a second verification), ts at most 10 minutes off. The server answers every rejection with USIR_AUTH_KEY_SIGNATURE_INVALID; the reason codes are for the tests.",
+  "description": "Key-login signatures (usir:key-login:v1) as the server checks them: its own server_name, the challenge it issued, ts at most 10 minutes off. The server answers every rejection with USIR_AUTH_KEY_SIGNATURE_INVALID; the reason codes are for the tests. texts holds request bodies as JSON text, checked after a strict parse. A second verification signs with its own ctx: see identity/key-reauth.json.",
   "key": {
     "id": "alice root",
     "seed_hex": "f2a4c8f6d400d14a7e784b73d10c1f0a",
@@ -25,23 +25,6 @@
       "public_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
       "server_name": "hs1.usir.test",
       "challenge": "rBiyQL0zmDKx6h7JQ-zzlxs6jQHmhSzUR79N8GG1kEE",
-      "now_ms": 1797465600000,
-      "result": "valid"
-    },
-    {
-      "id": "reauth",
-      "note": "A second verification signs its reauth_id the same way.",
-      "signature": {
-        "v": 1,
-        "ctx": "usir:key-login:v1",
-        "server_name": "hs1.usir.test",
-        "challenge": "sYYL-aCaZ-VXZcuq1IuNyEZoFRWdo88vLGSgWDoMb-s",
-        "ts": 1797465600000,
-        "sig": "-JQpnbYIQBIv8xNodkzAjVRYDE18rgsExMfaUiMw_4XFS5qrnS5pFwvlZCLp5K1kiTgvRvfr0dFNIHaU74mCCw"
-      },
-      "public_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
-      "server_name": "hs1.usir.test",
-      "challenge": "sYYL-aCaZ-VXZcuq1IuNyEZoFRWdo88vLGSgWDoMb-s",
       "now_ms": 1797465600000,
       "result": "valid"
     },
@@ -159,6 +142,24 @@
       "result": "wrong_ctx"
     },
     {
+      "id": "reauth-signature",
+      "note": "A second verification's signature over the same 32 bytes is never a login.",
+      "signature": {
+        "v": 1,
+        "ctx": "usir:key-reauth:v1",
+        "server_name": "hs1.usir.test",
+        "reauth_id": "rBiyQL0zmDKx6h7JQ-zzlxs6jQHmhSzUR79N8GG1kEE",
+        "purpose": "matrix_uia",
+        "ts": 1797465600000,
+        "sig": "YYyOmgjacfP8iGSBS96rc2v02OgkojdE4oMQ-03sEG5dtjogQZ6-KMF2Vdfee2qR1i9CENnbxWSyMbj45HEXCQ"
+      },
+      "public_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+      "server_name": "hs1.usir.test",
+      "challenge": "rBiyQL0zmDKx6h7JQ-zzlxs6jQHmhSzUR79N8GG1kEE",
+      "now_ms": 1797465600000,
+      "result": "wrong_ctx"
+    },
+    {
       "id": "extra-field",
       "signature": {
         "v": 1,
@@ -177,6 +178,7 @@
     },
     {
       "id": "version-2",
+      "note": "A later version: the server cannot read it.",
       "signature": {
         "v": 2,
         "ctx": "usir:key-login:v1",
@@ -184,6 +186,22 @@
         "challenge": "rBiyQL0zmDKx6h7JQ-zzlxs6jQHmhSzUR79N8GG1kEE",
         "ts": 1797465600000,
         "sig": "qNObymrjhtZ704AAp9fY-lKeODX0OyzLQhTca4ELuxOJn4uMbWwrM8L17ndayv8LNO846jxdlBnAwiEBxOenBA"
+      },
+      "public_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+      "server_name": "hs1.usir.test",
+      "challenge": "rBiyQL0zmDKx6h7JQ-zzlxs6jQHmhSzUR79N8GG1kEE",
+      "now_ms": 1797465600000,
+      "result": "unsupported_version"
+    },
+    {
+      "id": "version-0",
+      "signature": {
+        "v": 0,
+        "ctx": "usir:key-login:v1",
+        "server_name": "hs1.usir.test",
+        "challenge": "rBiyQL0zmDKx6h7JQ-zzlxs6jQHmhSzUR79N8GG1kEE",
+        "ts": 1797465600000,
+        "sig": "5mdBxiwgfQ8He7rUobzk41n2HVRZ6RkUEggyfMaKE5vgUzN6iodMP57-U4dBOgysjxLGqAGXZWKo3In1TvvlAQ"
       },
       "public_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
       "server_name": "hs1.usir.test",
@@ -200,6 +218,120 @@
         "challenge": "rBiyQL0zmDKx6h7JQ-zzlw",
         "ts": 1797465600000,
         "sig": "OocC0eeSaxRexzf8ypOjp1Wd9WooMQVXAETdVh6bAEjsaxVMEOeXDEgQtTDUuo-1oCdvaBVuyg6FjCnP0xY6Ag"
+      },
+      "public_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+      "server_name": "hs1.usir.test",
+      "challenge": "rBiyQL0zmDKx6h7JQ-zzlxs6jQHmhSzUR79N8GG1kEE",
+      "now_ms": 1797465600000,
+      "result": "malformed"
+    },
+    {
+      "id": "padded-challenge",
+      "signature": {
+        "v": 1,
+        "ctx": "usir:key-login:v1",
+        "server_name": "hs1.usir.test",
+        "challenge": "rBiyQL0zmDKx6h7JQ-zzlxs6jQHmhSzUR79N8GG1kEE=",
+        "ts": 1797465600000,
+        "sig": "dai4_UYGkexskmbwYTAr0L9dtMdMcf05W5U5Av2pMZwIVoNoDlWyKDIgyU-ryeIbJ5fTrXdTswZYk-laWgeRAg"
+      },
+      "public_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+      "server_name": "hs1.usir.test",
+      "challenge": "rBiyQL0zmDKx6h7JQ-zzlxs6jQHmhSzUR79N8GG1kEE",
+      "now_ms": 1797465600000,
+      "result": "malformed"
+    },
+    {
+      "id": "challenge-not-string",
+      "signature": {
+        "v": 1,
+        "ctx": "usir:key-login:v1",
+        "server_name": "hs1.usir.test",
+        "challenge": 1,
+        "ts": 1797465600000,
+        "sig": "Q-QQBDK0JFCxOJGCj2oznEuRMoVDSMIBPTO8zN9gn11x_Y46lSvZoGk9B_gzCNg8QvYiQr8GzdOMHtR8hy5PDQ"
+      },
+      "public_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+      "server_name": "hs1.usir.test",
+      "challenge": "rBiyQL0zmDKx6h7JQ-zzlxs6jQHmhSzUR79N8GG1kEE",
+      "now_ms": 1797465600000,
+      "result": "malformed"
+    },
+    {
+      "id": "server-name-not-string",
+      "signature": {
+        "v": 1,
+        "ctx": "usir:key-login:v1",
+        "server_name": [
+          "hs1.usir.test"
+        ],
+        "challenge": "rBiyQL0zmDKx6h7JQ-zzlxs6jQHmhSzUR79N8GG1kEE",
+        "ts": 1797465600000,
+        "sig": "ItLK0v7IlXXgHSfJYDpQGn19SqLDLAXOcNZBVP80pY80879rrgknFAvzWzsmVvHGUQKd3Ctglsvp2nq-bXWqDg"
+      },
+      "public_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+      "server_name": "hs1.usir.test",
+      "challenge": "rBiyQL0zmDKx6h7JQ-zzlxs6jQHmhSzUR79N8GG1kEE",
+      "now_ms": 1797465600000,
+      "result": "malformed"
+    },
+    {
+      "id": "ts-string",
+      "signature": {
+        "v": 1,
+        "ctx": "usir:key-login:v1",
+        "server_name": "hs1.usir.test",
+        "challenge": "rBiyQL0zmDKx6h7JQ-zzlxs6jQHmhSzUR79N8GG1kEE",
+        "ts": "1797465600000",
+        "sig": "o-TxUtgzQ1wFrW7hJ3HyHeCpKLyR9sL1SMfpF10D6WBxtaauDOJipYgVCxVr7wwZNzX5Ys--9TkP58JxJPBHAw"
+      },
+      "public_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+      "server_name": "hs1.usir.test",
+      "challenge": "rBiyQL0zmDKx6h7JQ-zzlxs6jQHmhSzUR79N8GG1kEE",
+      "now_ms": 1797465600000,
+      "result": "malformed"
+    },
+    {
+      "id": "ts-negative",
+      "signature": {
+        "v": 1,
+        "ctx": "usir:key-login:v1",
+        "server_name": "hs1.usir.test",
+        "challenge": "rBiyQL0zmDKx6h7JQ-zzlxs6jQHmhSzUR79N8GG1kEE",
+        "ts": -1,
+        "sig": "gxM2K2jtHgnaLf5fz_9DgcXfUjuGe6QIAcplUM8sEyITRfxLh64uye2mYDmYChwDeqTH_cvgBrcwCYNT5vNtCQ"
+      },
+      "public_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+      "server_name": "hs1.usir.test",
+      "challenge": "rBiyQL0zmDKx6h7JQ-zzlxs6jQHmhSzUR79N8GG1kEE",
+      "now_ms": 1797465600000,
+      "result": "malformed"
+    },
+    {
+      "id": "ts-out-of-range",
+      "signature": {
+        "v": 1,
+        "ctx": "usir:key-login:v1",
+        "server_name": "hs1.usir.test",
+        "challenge": "rBiyQL0zmDKx6h7JQ-zzlxs6jQHmhSzUR79N8GG1kEE",
+        "ts": 9007199254740992,
+        "sig": "VBKMc_SyyS3SG9zFO0EOJCQvHICxXxefYn8CUa-46Z1riiB1DLqp9UDTOQ_qTcVU4bl_8VW22vUX2gXaPWvpDw"
+      },
+      "public_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+      "server_name": "hs1.usir.test",
+      "challenge": "rBiyQL0zmDKx6h7JQ-zzlxs6jQHmhSzUR79N8GG1kEE",
+      "now_ms": 1797465600000,
+      "result": "malformed"
+    },
+    {
+      "id": "sig-not-string",
+      "signature": {
+        "v": 1,
+        "ctx": "usir:key-login:v1",
+        "server_name": "hs1.usir.test",
+        "challenge": "rBiyQL0zmDKx6h7JQ-zzlxs6jQHmhSzUR79N8GG1kEE",
+        "ts": 1797465600000,
+        "sig": 1
       },
       "public_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
       "server_name": "hs1.usir.test",
@@ -255,6 +387,63 @@
       "challenge": "rBiyQL0zmDKx6h7JQ-zzlxs6jQHmhSzUR79N8GG1kEE",
       "now_ms": 1797465600000,
       "result": "bad_sig_encoding"
+    }
+  ],
+  "texts": [
+    {
+      "id": "valid-text",
+      "text": "{\"v\": 1, \"ctx\": \"usir:key-login:v1\", \"server_name\": \"hs1.usir.test\", \"challenge\": \"rBiyQL0zmDKx6h7JQ-zzlxs6jQHmhSzUR79N8GG1kEE\", \"ts\": 1797465600000, \"sig\": \"VBKMc_SyyS3SG9zFO0EOJCQvHICxXxefYn8CUa-46Z1riiB1DLqp9UDTOQ_qTcVU4bl_8VW22vUX2gXaPWvpDw\"}",
+      "public_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+      "server_name": "hs1.usir.test",
+      "challenge": "rBiyQL0zmDKx6h7JQ-zzlxs6jQHmhSzUR79N8GG1kEE",
+      "now_ms": 1797465600000,
+      "result": "valid"
+    },
+    {
+      "id": "v-float",
+      "text": "{\"v\": 1.0, \"ctx\": \"usir:key-login:v1\", \"server_name\": \"hs1.usir.test\", \"challenge\": \"rBiyQL0zmDKx6h7JQ-zzlxs6jQHmhSzUR79N8GG1kEE\", \"ts\": 1797465600000, \"sig\": \"VBKMc_SyyS3SG9zFO0EOJCQvHICxXxefYn8CUa-46Z1riiB1DLqp9UDTOQ_qTcVU4bl_8VW22vUX2gXaPWvpDw\"}",
+      "public_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+      "server_name": "hs1.usir.test",
+      "challenge": "rBiyQL0zmDKx6h7JQ-zzlxs6jQHmhSzUR79N8GG1kEE",
+      "now_ms": 1797465600000,
+      "result": "malformed"
+    },
+    {
+      "id": "ts-float",
+      "text": "{\"v\": 1, \"ctx\": \"usir:key-login:v1\", \"server_name\": \"hs1.usir.test\", \"challenge\": \"rBiyQL0zmDKx6h7JQ-zzlxs6jQHmhSzUR79N8GG1kEE\", \"ts\": 1797465600000.0, \"sig\": \"VBKMc_SyyS3SG9zFO0EOJCQvHICxXxefYn8CUa-46Z1riiB1DLqp9UDTOQ_qTcVU4bl_8VW22vUX2gXaPWvpDw\"}",
+      "public_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+      "server_name": "hs1.usir.test",
+      "challenge": "rBiyQL0zmDKx6h7JQ-zzlxs6jQHmhSzUR79N8GG1kEE",
+      "now_ms": 1797465600000,
+      "result": "malformed"
+    },
+    {
+      "id": "duplicate-challenge",
+      "note": "A parser that keeps either value would see a valid or a wrong challenge.",
+      "text": "{\"v\": 1, \"ctx\": \"usir:key-login:v1\", \"server_name\": \"hs1.usir.test\", \"challenge\": \"KSoRii_lNCSnhBTHxIEkOFv1VfsScvWSljhyLTS_6SQ\", \"challenge\": \"rBiyQL0zmDKx6h7JQ-zzlxs6jQHmhSzUR79N8GG1kEE\", \"ts\": 1797465600000, \"sig\": \"VBKMc_SyyS3SG9zFO0EOJCQvHICxXxefYn8CUa-46Z1riiB1DLqp9UDTOQ_qTcVU4bl_8VW22vUX2gXaPWvpDw\"}",
+      "public_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+      "server_name": "hs1.usir.test",
+      "challenge": "rBiyQL0zmDKx6h7JQ-zzlxs6jQHmhSzUR79N8GG1kEE",
+      "now_ms": 1797465600000,
+      "result": "malformed"
+    },
+    {
+      "id": "lone-surrogate",
+      "text": "{\"v\": 1, \"ctx\": \"usir:key-login:v1\", \"server_name\": \"\\ud800\", \"challenge\": \"rBiyQL0zmDKx6h7JQ-zzlxs6jQHmhSzUR79N8GG1kEE\", \"ts\": 1797465600000, \"sig\": \"VBKMc_SyyS3SG9zFO0EOJCQvHICxXxefYn8CUa-46Z1riiB1DLqp9UDTOQ_qTcVU4bl_8VW22vUX2gXaPWvpDw\"}",
+      "public_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+      "server_name": "hs1.usir.test",
+      "challenge": "rBiyQL0zmDKx6h7JQ-zzlxs6jQHmhSzUR79N8GG1kEE",
+      "now_ms": 1797465600000,
+      "result": "malformed"
+    },
+    {
+      "id": "not-json",
+      "text": "{\"v\": 1, \"ctx\": \"usir:key-login:v1\", \"server_name\": \"hs1.usir.test\", \"challenge\": \"rBiyQL0zmDKx6h7JQ-zzlxs6jQHmhSzUR79N8GG1kEE\", \"ts\": 1797465600000, \"sig\": \"VBKMc_SyyS3SG9zFO0EOJCQvHICxXxefYn8CUa-46Z1riiB1DLqp9UDTOQ_qTcVU4bl_8VW22vUX2gXaPWvpDw\"",
+      "public_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+      "server_name": "hs1.usir.test",
+      "challenge": "rBiyQL0zmDKx6h7JQ-zzlxs6jQHmhSzUR79N8GG1kEE",
+      "now_ms": 1797465600000,
+      "result": "malformed"
     }
   ]
 }
