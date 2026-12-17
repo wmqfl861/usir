@@ -600,17 +600,24 @@ def code_absent(code: str, text: str) -> bool:
     return re.search(rf"(?<![0-9]){code}(?![0-9])", text) is None
 
 
-def request_challenge(server: Server, path: str, body: dict[str, Any]) -> dict[str, Any]:
-    """A challenge, waiting as the server says when the address's budget is used up.
+def request_waiting(server: Server, path: str, body: dict[str, Any]) -> tuple[int, Any]:
+    """POST ``path``, waiting as the server says while the address's budget is used up.
 
     Every test asks from 127.0.0.1, so together they can use up what one address may
-    ask for (20 at once, then one every 2 seconds); the limit itself has its own tests.
+    ask for (for key logins 20 at once, then one every 2 seconds, challenges and
+    signatures together); the limits themselves have their own tests. A request the
+    limit refuses changes nothing, so the same one can be sent again.
     """
     for _ in range(20):
         status, _, answer = server.request("POST", path, body)
-        if status != 429:
+        if status != 429 or answer.get("errcode") != "M_LIMIT_EXCEEDED":
             break
         time.sleep(answer["retry_after_ms"] / 1000)
+    return status, answer
+
+
+def request_challenge(server: Server, path: str, body: dict[str, Any]) -> dict[str, Any]:
+    status, answer = request_waiting(server, path, body)
     assert status == 200, answer
     return answer
 
@@ -650,7 +657,7 @@ def key_login(server: Server, seed_b64: str, *, register: bool) -> dict[str, Any
             "challenge_id": puzzle["challenge_id"],
             "solution": signing.b64url(solution),
         }
-    status, _, result = server.request("POST", "/_usir/client/v1/auth/key/verify", body)
+    status, result = request_waiting(server, "/_usir/client/v1/auth/key/verify", body)
     assert status == 200, result
     return result
 
@@ -823,7 +830,7 @@ def test_a_key_rotation_logs_the_other_devices_out(server: Server) -> None:
         "public_key": signing.b64url(signing.public_key_of(seed)),
         "signature": signature,
     }
-    status, _, refused = server.request("POST", "/_usir/client/v1/auth/key/verify", body)
+    status, refused = request_waiting(server, "/_usir/client/v1/auth/key/verify", body)
     assert (status, refused["errcode"]) == (401, "USIR_AUTH_KEY_SUPERSEDED")
     later = key_login(server, new, register=False)
     assert (later["user_id"], later["new_account"]) == (first["user_id"], False)
@@ -1206,7 +1213,7 @@ def test_second_verification_and_deactivation(server: Server) -> None:
         "signature": signing.sign(unsigned, REAUTH_SEED),
         "challenge": solved(server, "key"),
     }
-    status, _, body = server.request("POST", "/_usir/client/v1/auth/key/verify", body)
+    status, body = request_waiting(server, "/_usir/client/v1/auth/key/verify", body)
     assert (status, body["errcode"]) == (403, "M_USER_DEACTIVATED")
 
 
