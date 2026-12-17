@@ -84,3 +84,6 @@ pipelines:
     - .github/
     # tools/tests checks the requirements trace table.
     - docs/trace/
+    # ... and that the dev homeservers keep the configuration baseline.
+    - server/deploy/dev/compose.yaml
+    - server/deploy/dev/synapse/
