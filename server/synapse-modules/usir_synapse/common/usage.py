@@ -6,7 +6,12 @@ installs its checker during set-up. Until then the default lets everything throu
 A checker that refuses raises ``UsirError(USIR_USAGE_LIMIT_EXCEEDED, action=...)``,
 usually through ``refuse``, or 403 ``M_USER_SUSPENDED`` for a suspended account. What
 a suspended account may still do (log in, read, leave rooms) does not go through
-the check.
+the check. ``refuse(action, retry_in_ms=...)`` also says when the action is allowed
+again, for the entry points that answer with a code of their own that carries it:
+``dm`` turns the refusal of ``dm.request`` and ``dm.nudge`` into
+``USIR_DM_REQUEST_LIMIT_EXCEEDED`` and ``USIR_DM_NUDGE_LIMIT_EXCEEDED`` with
+``retry_in_ms`` (contracts/errors/dm.yaml). ``USIR_USAGE_LIMIT_EXCEEDED`` itself only
+carries ``action``.
 
 Actions are named ``<sub>.<verb>`` by the sub-package that performs them, for example
 ``auth.register``, ``dm.request``, ``community.create`` or ``media.upload``.
@@ -49,8 +54,27 @@ class AllowAll:
         return limit
 
 
-def refuse(action: str) -> NoReturn:
-    raise UsirError(USIR_USAGE_LIMIT_EXCEEDED, f"usage limit reached for {action}", action=action)
+class UsageLimitExceeded(UsirError):
+    """What ``refuse`` raises: ``USIR_USAGE_LIMIT_EXCEEDED`` with ``action``.
+
+    ``retry_in_ms``: in how many milliseconds the action is allowed again, when the
+    checker knows; None otherwise. Not part of the answer.
+    """
+
+    def __init__(self, action: str, retry_in_ms: int | None = None) -> None:
+        super().__init__(
+            USIR_USAGE_LIMIT_EXCEEDED, f"usage limit reached for {action}", action=action
+        )
+        self.action = action
+        self.retry_in_ms = retry_in_ms
+
+
+def refuse(action: str, *, retry_in_ms: int | None = None) -> NoReturn:
+    if retry_in_ms is not None and (
+        isinstance(retry_in_ms, bool) or not isinstance(retry_in_ms, int) or retry_in_ms < 0
+    ):
+        raise ValueError("retry_in_ms must be a whole number of milliseconds, at least 0")
+    raise UsageLimitExceeded(action, retry_in_ms)
 
 
 class Usage:

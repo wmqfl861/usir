@@ -35,6 +35,9 @@ class StateStore(Protocol):
     async def get(self, key: str, *, now_ms: int) -> int:
         """Current value of a counter, 0 when unset or expired."""
 
+    async def expires_in_ms(self, key: str, *, now_ms: int) -> int:
+        """Milliseconds until a counter expires, 0 when unset or expired."""
+
     async def delete(self, key: str) -> None:
         """Forget a bucket or counter."""
 
@@ -99,6 +102,12 @@ class MemoryStateStore:
         entry = self._entries.get(key)
         if isinstance(entry, _Counter) and entry.expires_ms > now_ms:
             return entry.value
+        return 0
+
+    async def expires_in_ms(self, key: str, *, now_ms: int) -> int:
+        entry = self._entries.get(key)
+        if isinstance(entry, _Counter) and entry.expires_ms > now_ms:
+            return entry.expires_ms - now_ms
         return 0
 
     async def delete(self, key: str) -> None:

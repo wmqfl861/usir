@@ -10,13 +10,14 @@ import pytest
 from synapse.module_api import errors
 
 from usir_synapse import UsirModule
-from usir_synapse.common import constants
+from usir_synapse.common import constants, registry
 from usir_synapse.common.error_codes import ERROR_CODES
 from usir_synapse.common.router import Group, router_for
 from usir_synapse.common.testing import FakeAdminApi, FakeModuleApi, FakeRequest, resolve
 from usir_synapse_dev import module as dev
 from usir_synapse_dev.module import (
     DEV_LOGIN_PATH,
+    DM_RULES_PATH,
     DevLoginConfig,
     DevLoginModule,
     DevLoginRequest,
@@ -77,8 +78,12 @@ def test_module_adds_the_route_to_the_shared_router() -> None:
     api = FakeModuleApi()
     DevLoginModule(DevLoginConfig(), api)  # type: ignore[arg-type]
     assert DEV_LOGIN_PATH == constants.HTTP_CLIENT_V1 + "/auth/dev/login"
-    (route,) = router_for(api).routes(Group.CLIENT)  # type: ignore[arg-type]
-    assert (route.method, route.template, route.owner) == ("POST", "/auth/dev/login", "dev")
+    routes = router_for(api).routes(Group.CLIENT)  # type: ignore[arg-type]
+    assert sorted((r.method, r.template, r.owner, r.access.value) for r in routes) == [
+        ("GET", "/auth/dev/dm_rules", "dev", "user"),
+        ("POST", "/auth/dev/login", "dev", "none"),
+        ("PUT", "/auth/dev/dm_rules", "dev", "user"),
+    ]
     status, body = post(api, b'{"localpart": "alice"}')
     assert status == 200 and body["user_id"] == "@alice:hs1.usir.test"
     assert post(api, b"")[1]["new_account"] is True  # an empty body makes a random account
@@ -118,6 +123,52 @@ def test_parse_config_defaults_and_bounds() -> None:
             DevLoginModule.parse_config({"token_lifetime_ms": bad})
     with pytest.raises(ValueError):
         DevLoginModule.parse_config({"password": "x"})
+
+
+def test_the_dm_rules_at_start_up() -> None:
+    assert DevLoginModule.parse_config({}) == DevLoginConfig(dm_rooms=False, dm_two_person=True)
+    both = DevLoginModule.parse_config({"dm_rules": {"rooms": True, "two_person": True}})
+    assert (both.dm_rooms, both.dm_two_person) == (True, True)
+    off = DevLoginModule.parse_config({"dm_rules": {"two_person": False}})
+    assert (off.dm_rooms, off.dm_two_person) == (False, False)
+    for bad in ({"rooms": 1}, {"rooms": "yes"}, {"third": True}, [], {"rooms": None}):
+        with pytest.raises(ValueError):
+            DevLoginModule.parse_config({"dm_rules": bad})
+
+
+def dm_rules_call(
+    api: FakeModuleApi, method: str, body: bytes = b"", token: str | None = None
+) -> tuple[int, dict[str, Any]]:
+    request = FakeRequest(method, DM_RULES_PATH, body=body, access_token=token)
+    return resolve(router_for(api).dispatch(Group.CLIENT, request))  # type: ignore[arg-type]
+
+
+def test_the_dm_rules_are_switched_for_the_whole_server() -> None:
+    api = FakeModuleApi()
+    config = DevLoginModule.parse_config({"dm_rules": {"rooms": True}})
+    module = DevLoginModule(config, api)  # type: ignore[arg-type]
+    assert registry.lookup(api, registry.DM_RULES) is module.dm_rules  # type: ignore[arg-type]
+    token = api.login("alice")
+    assert dm_rules_call(api, "GET", token=token) == (
+        200,
+        {"v": 1, "rooms": True, "two_person": True},
+    )
+    status, body = dm_rules_call(api, "PUT", b'{"v": 1, "two_person": false}', token)
+    assert (status, body) == (200, {"v": 1, "rooms": True, "two_person": False})
+    assert (module.dm_rules.rooms, module.dm_rules.two_person) == (True, False)
+    assert dm_rules_call(api, "PUT", b'{"rooms": false}', token)[1]["rooms"] is False
+    assert dm_rules_call(api, "PUT", b"{}", token)[1] == {
+        "v": 1,
+        "rooms": False,
+        "two_person": False,
+    }
+    for bad in (b'{"rooms": 0}', b'{"three": true}', b'{"v": 0}', b"[]"):
+        with pytest.raises(errors.SynapseError) as raised:
+            dm_rules_call(api, "PUT", bad, token)
+        assert raised.value.code == 400, bad
+    with pytest.raises(errors.SynapseError) as raised:
+        dm_rules_call(api, "GET")
+    assert raised.value.errcode == "M_MISSING_TOKEN"
 
 
 def test_parse_request_accepts_empty_and_valid_bodies() -> None:
