@@ -3,8 +3,8 @@
 //! Strict JSON parsing and Matrix canonical JSON.
 //!
 //! The rules are those of contracts/formats/signing.md: no floats, integers
-//! within ±(2^53−1), no duplicate keys, keys sorted by code point, no
-//! insignificant whitespace. serde_json's string escaping is exactly the one
+//! within ±(2^53−1), no duplicate keys, at most 128 levels of objects and
+//! arrays, keys sorted by code point, no insignificant whitespace. serde_json's string escaping is exactly the one
 //! canonical JSON asks for (only `"`, `\` and control characters, with the
 //! two-character forms where they exist and lowercase `\u00XX` otherwise).
 //!
@@ -14,11 +14,15 @@
 
 use std::fmt;
 
-use serde::de::{self, Deserialize, DeserializeSeed, Deserializer, MapAccess, SeqAccess, Visitor};
+use serde::de::{self, DeserializeSeed, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde_json::{Map, Value};
 
 /// Largest integer allowed in canonical JSON: 2^53 − 1.
 pub const MAX_SAFE_INTEGER: i64 = (1 << 53) - 1;
+
+/// Most levels of objects and arrays, the outermost counting as the first;
+/// deeper text is not JSON to U社 (signing.md).
+pub const MAX_DEPTH: usize = 128;
 
 #[derive(Debug, Clone, Copy, thiserror::Error, PartialEq, Eq)]
 pub enum CanonicalError {
@@ -26,13 +30,22 @@ pub enum CanonicalError {
     Float,
     #[error("integer out of range")]
     IntegerRange,
+    #[error("objects and arrays nested more than 128 levels deep")]
+    Depth,
 }
 
-/// Parses JSON strictly: duplicate keys, floats and integers outside
-/// ±(2^53−1) are errors.
+/// Parses JSON strictly: duplicate keys, floats, integers outside
+/// ±(2^53−1) and more than [`MAX_DEPTH`] levels are errors.
 pub fn parse_strict(bytes: &[u8]) -> Result<Value, serde_json::Error> {
     let mut de = serde_json::Deserializer::from_slice(bytes);
-    let value = StrictSeed.deserialize(&mut de)?;
+    // serde_json's own limit stops one level short of signing.md's 128. The
+    // seed counts the levels instead and refuses the 129th before serde_json
+    // reads into it, so the recursion stays as bounded as before.
+    de.disable_recursion_limit();
+    let value = StrictSeed {
+        remaining: MAX_DEPTH,
+    }
+    .deserialize(&mut de)?;
     de.end()?;
     Ok(value)
 }
@@ -40,11 +53,15 @@ pub fn parse_strict(bytes: &[u8]) -> Result<Value, serde_json::Error> {
 /// Encodes a value as canonical JSON.
 pub fn to_canonical(value: &Value) -> Result<Vec<u8>, CanonicalError> {
     let mut out = Vec::with_capacity(256);
-    write_value(value, &mut out)?;
+    write_value(value, &mut out, 0)?;
     Ok(out)
 }
 
-fn write_value(value: &Value, out: &mut Vec<u8>) -> Result<(), CanonicalError> {
+/// `level` counts the objects and arrays around `value`.
+fn write_value(value: &Value, out: &mut Vec<u8>, level: usize) -> Result<(), CanonicalError> {
+    if matches!(value, Value::Array(_) | Value::Object(_)) && level >= MAX_DEPTH {
+        return Err(CanonicalError::Depth);
+    }
     match value {
         Value::Null => out.extend_from_slice(b"null"),
         Value::Bool(true) => out.extend_from_slice(b"true"),
@@ -69,7 +86,7 @@ fn write_value(value: &Value, out: &mut Vec<u8>) -> Result<(), CanonicalError> {
                 if i > 0 {
                     out.push(b',');
                 }
-                write_value(item, out)?;
+                write_value(item, out, level + 1)?;
             }
             out.push(b']');
         }
@@ -84,7 +101,7 @@ fn write_value(value: &Value, out: &mut Vec<u8>) -> Result<(), CanonicalError> {
                 }
                 write_string(key, out);
                 out.push(b':');
-                write_value(&map[key], out)?;
+                write_value(&map[key], out, level + 1)?;
             }
             out.push(b'}');
         }
@@ -97,25 +114,37 @@ fn write_string(s: &str, out: &mut Vec<u8>) {
     serde_json::to_writer(&mut *out, s).unwrap_or_default();
 }
 
-struct StrictSeed;
+#[derive(Clone, Copy)]
+struct StrictSeed {
+    /// How many more levels of objects and arrays the value may open.
+    remaining: usize,
+}
 
 impl<'de> DeserializeSeed<'de> for StrictSeed {
     type Value = Value;
 
     fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Value, D::Error> {
-        deserializer.deserialize_any(StrictVisitor)
+        deserializer.deserialize_any(StrictVisitor {
+            remaining: self.remaining,
+        })
     }
 }
 
-struct StrictValue(Value);
-
-impl<'de> Deserialize<'de> for StrictValue {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        StrictSeed.deserialize(deserializer).map(StrictValue)
-    }
+struct StrictVisitor {
+    remaining: usize,
 }
 
-struct StrictVisitor;
+impl StrictVisitor {
+    /// The seed for what an object or array holds, if it may open one more level.
+    fn open<E: de::Error>(&self) -> Result<StrictSeed, E> {
+        match self.remaining.checked_sub(1) {
+            Some(remaining) => Ok(StrictSeed { remaining }),
+            None => Err(E::custom(
+                "objects and arrays nested more than 128 levels deep",
+            )),
+        }
+    }
+}
 
 impl<'de> Visitor<'de> for StrictVisitor {
     type Value = Value;
@@ -169,20 +198,22 @@ impl<'de> Visitor<'de> for StrictVisitor {
     }
 
     fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Value, A::Error> {
+        let inner = self.open()?;
         let mut items = Vec::new();
-        while let Some(StrictValue(item)) = seq.next_element()? {
+        while let Some(item) = seq.next_element_seed(inner)? {
             items.push(item);
         }
         Ok(Value::Array(items))
     }
 
     fn visit_map<A: MapAccess<'de>>(self, mut access: A) -> Result<Value, A::Error> {
+        let inner = self.open()?;
         let mut map = Map::new();
         while let Some(key) = access.next_key::<String>()? {
             if map.contains_key(&key) {
                 return Err(de::Error::custom("duplicate key in JSON object"));
             }
-            let StrictValue(value) = access.next_value()?;
+            let value = access.next_value_seed(inner)?;
             map.insert(key, value);
         }
         Ok(Value::Object(map))
@@ -272,6 +303,41 @@ mod tests {
                 ),
             }
         }
+    }
+
+    #[test]
+    fn nesting_stops_at_128_levels() {
+        let arrays = |n: usize| "[".repeat(n) + &"]".repeat(n);
+        assert!(parse_strict(arrays(MAX_DEPTH).as_bytes()).is_ok());
+        assert!(parse_strict(arrays(MAX_DEPTH + 1).as_bytes()).is_err());
+        assert!(parse_strict(arrays(100_000).as_bytes()).is_err());
+        // Scalars are no level of their own; objects count like arrays.
+        let around = "[".repeat(MAX_DEPTH) + "1" + &"]".repeat(MAX_DEPTH);
+        assert!(parse_strict(around.as_bytes()).is_ok());
+        let objects = |n: usize| "{\"a\":".repeat(n - 1) + "{}" + &"}".repeat(n - 1);
+        assert!(parse_strict(objects(MAX_DEPTH).as_bytes()).is_ok());
+        assert!(parse_strict(objects(MAX_DEPTH + 1).as_bytes()).is_err());
+        let mixed = "[{\"a\":".repeat(MAX_DEPTH / 2) + "1" + &"}]".repeat(MAX_DEPTH / 2);
+        assert!(parse_strict(mixed.as_bytes()).is_ok());
+        let deeper = "[{\"a\":".repeat(MAX_DEPTH / 2) + "[]" + &"}]".repeat(MAX_DEPTH / 2);
+        assert!(parse_strict(deeper.as_bytes()).is_err());
+    }
+
+    #[test]
+    fn canonical_holds_values_built_in_code_to_the_depth_limit() {
+        let mut value = Value::Array(Vec::new());
+        for _ in 1..MAX_DEPTH {
+            value = Value::Array(vec![value]);
+        }
+        let text = to_canonical(&value).expect("128 levels");
+        assert_eq!(parse_strict(&text).expect("parses again"), value);
+        let deeper = Value::Array(vec![value]);
+        assert_eq!(to_canonical(&deeper), Err(CanonicalError::Depth));
+        let mut object = serde_json::json!({});
+        for _ in 0..MAX_DEPTH {
+            object = serde_json::json!({ "a": object });
+        }
+        assert_eq!(to_canonical(&object), Err(CanonicalError::Depth));
     }
 
     #[test]
