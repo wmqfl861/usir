@@ -40,10 +40,15 @@
 //! out rate limits, so it should run on the engine's own subscription to the
 //! gateway, where it holds up no other module.
 //!
-//! Still to come: approving, inviting and completing invitations with the
-//! history keys (WP3's invitation with the history), creating and
-//! previewing communities (WP3's `ServerApi`), and the unread counts of the
-//! channels (WP3's channel conversations).
+//! For the owner and admins it lists the applications, approves and
+//! rejects them, invites people and completes the channel invitations the
+//! reconciler's waiting list names, handing over each channel's earlier
+//! messages with the invitation (WP3's `invite_with_history`): all of them
+//! in announcements and group files, those of the retention period in chat
+//! channels.
+//!
+//! Still to come: creating and previewing communities (WP3's `ServerApi`),
+//! and the unread counts of the channels (WP3's channel conversations).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -54,16 +59,18 @@ use futures::lock::Mutex as OpLock;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use usir_types::archive::Mutation;
+use usir_types::error::codes;
 use usir_types::matrix::{KeyRule, KeyRuleAlert, RoomEvent, SyncItem};
 use usir_types::{Archive, Clock, ErrorKind, MatrixGateway, Result, Rng, RoomId, Timestamp, UserId, UsirError};
 
-use crate::events;
-use crate::flows;
-use crate::invites::{self, InviteDecision, ListedChannel, Membership, Waiting};
-use crate::retry::{RetryPolicy, with_retries};
+use crate::events::{self, ChannelKind, PendingInvite};
+use crate::flows::{self, Sent};
+use crate::invites::{self, InviteDecision, ListedChannel, Membership, PlannedInvite, Waiting};
+use crate::retry::{RetryPolicy, RetryStats, with_retries};
+use crate::roles::Action;
 use crate::view::{
-    self, ChannelAccess, ChannelState, CommunityRef, CommunityView, Context, JoinedVia, MemberEntry, SpaceMember,
-    SpaceState, StateEntry,
+    self, Application, ChannelAccess, ChannelState, CommunityRef, CommunityView, Context, JoinedVia, MemberEntry,
+    SpaceMember, SpaceState, StateEntry,
 };
 
 /// The archive module of the engine's records: one per community, keyed
@@ -226,6 +233,27 @@ fn dedup(updates: Vec<Update>) -> Vec<Update> {
     out
 }
 
+/// What sending invitations in one community needs, read under the lock.
+struct Inviting {
+    /// The listed channels in approval order.
+    order: Vec<ListedChannel>,
+    encrypted: bool,
+    history_visible: bool,
+    retention_days: u32,
+    /// The invitee's membership in the space.
+    target: Option<Membership>,
+    /// The reconciler's waiting list.
+    waiting: Vec<PendingInvite>,
+}
+
+/// Whether an invitation that failed this way would fail for every later
+/// member too: no network, the rate limits not waited out, or the account's
+/// daily budget of system files spent (413 `M_TOO_LARGE`, for the key
+/// bundles).
+fn stops_every_invitation(error: &UsirError) -> bool {
+    matches!(error.kind, ErrorKind::Network | ErrorKind::RateLimited) || error.code == "M_TOO_LARGE"
+}
+
 /// The communities of one logged-in account. See the module documentation.
 pub struct Engine {
     matrix: Arc<dyn MatrixGateway>,
@@ -382,6 +410,93 @@ impl Engine {
         self.set_own_space_membership(space, Membership::Leave);
         self.persist(space).await?;
         Ok(vec![Update::Changed(space.clone())])
+    }
+
+    /// Approves `user`'s application: invites them into the space, then into
+    /// every channel in approval order, announcements and group files
+    /// first, each with the keys of its earlier messages ([`Self::invite`]).
+    /// For the owner and admins of a community that asks for approval.
+    pub async fn approve(&self, space: &RoomId, user: &UserId) -> Result<Sent> {
+        let _op = self.ops.lock().await;
+        let plan = self.inviting(space, Action::ReviewApplications, Some(user))?;
+        if plan.target != Some(Membership::Knock) {
+            return Err(UsirError::not_found("no application from this account"));
+        }
+        self.invite_everywhere(space, user, &plan).await
+    }
+
+    /// Rejects `user`'s application: the knock is withdrawn, with `reason`
+    /// for the applicant. For the owner and admins of a community that asks
+    /// for approval.
+    pub async fn reject(&self, space: &RoomId, user: &UserId, reason: Option<&str>) -> Result<()> {
+        let _op = self.ops.lock().await;
+        let plan = self.inviting(space, Action::ReviewApplications, Some(user))?;
+        if plan.target != Some(Membership::Knock) {
+            return Err(UsirError::not_found("no application from this account"));
+        }
+        with_retries(
+            self.clock.as_ref(),
+            &RetryPolicy::INVITATIONS,
+            || self.matrix.kick(space, user, reason),
+            |_, _| {},
+        )
+        .await?;
+        Ok(())
+    }
+
+    /// Invites `user` into the community, for the owner and admins. In an
+    /// encrypted community, also into every channel in approval order,
+    /// announcements and group files first, each with the keys of its
+    /// earlier messages: every message of announcements and group files,
+    /// the chat messages of the retention period, and in chat channels none
+    /// while the owner has turned history off for new members. The
+    /// invitee's app accepts on its own. The batch stops at the first error
+    /// that waiting does not cure, for example a spent daily budget of
+    /// system files; what did not go out stays on the reconciler's waiting
+    /// list for [`Self::complete_invites`]. In an open community the
+    /// reconciler or the member's own app takes care of the channels.
+    ///
+    /// The caller checks the account first by WP4's identity rules
+    /// (`contracts/formats/identity.md`), as for a direct chat: no
+    /// invitation where the check refuses, and only after the user
+    /// confirmed where it asks.
+    pub async fn invite(&self, space: &RoomId, user: &UserId) -> Result<Sent> {
+        let _op = self.ops.lock().await;
+        let plan = self.inviting(space, Action::Invite, Some(user))?;
+        match plan.target {
+            Some(Membership::Join) => return Err(UsirError::invalid_input("already a member")),
+            Some(Membership::Ban) => return Err(UsirError::invalid_input("banned from the community")),
+            _ => {}
+        }
+        self.invite_everywhere(space, user, &plan).await
+    }
+
+    /// Sends the channel invitations members of an encrypted community
+    /// still wait for, by the reconciler's waiting list, with the history
+    /// as [`Self::invite`] hands it over: what an approver could not finish,
+    /// for any admin's app. Stops after the first member whose batch
+    /// stopped for a reason that would stop every later one too: no
+    /// network, rate limits, a spent budget of system files.
+    pub async fn complete_invites(&self, space: &RoomId) -> Result<Vec<(UserId, Sent)>> {
+        let _op = self.ops.lock().await;
+        let plan = self.inviting(space, Action::CompleteInvites, None)?;
+        let mut out = Vec::new();
+        for entry in &plan.waiting {
+            if entry.user_id == self.me {
+                continue;
+            }
+            let planned = invites::invites_for_waiting(&plan.order, entry, plan.history_visible);
+            if planned.is_empty() {
+                continue;
+            }
+            let sent = self.send_planned(&entry.user_id, &planned, plan.retention_days).await;
+            let stop = sent.stopped.as_ref().is_some_and(|(_, e)| stops_every_invitation(e));
+            out.push((entry.user_id.clone(), sent));
+            if stop {
+                break;
+            }
+        }
+        Ok(out)
     }
 
     /// Takes in one sync item: state changes of followed spaces, the
@@ -570,6 +685,15 @@ impl Engine {
             .get(handle)
             .filter(|(s, _)| s == space)
             .map(|(_, user)| user.clone())
+    }
+
+    /// The applications the member may review in one community, the oldest
+    /// first; none unless the member is the owner or an admin of a community
+    /// that asks for approval.
+    pub fn applications(&self, space: &RoomId) -> Option<Vec<Application>> {
+        let inner = self.lock();
+        let f = inner.followed.get(space)?;
+        Some(view::applications(&f.space, &self.me))
     }
 
     fn new_handle(&self) -> String {
@@ -998,6 +1122,111 @@ impl Engine {
         }
     }
 
+    // -- invitations ----------------------------------------------------------
+
+    /// What inviting in `space` needs; fails unless the member may take
+    /// `action` there now.
+    fn inviting(&self, space: &RoomId, action: Action, user: Option<&UserId>) -> Result<Inviting> {
+        let now = self.clock.now();
+        let inner = self.lock();
+        let f = inner
+            .followed
+            .get(space)
+            .ok_or_else(|| UsirError::not_found("not a community of this account"))?;
+        let view = view::compute(&f.community, &f.space, &self.me, &f.channels, &inner.context(f, now));
+        if !view.actions.contains(&action) {
+            return Err(UsirError::new(
+                ErrorKind::Forbidden,
+                codes::M_FORBIDDEN,
+                "the account may not do this in the community",
+            ));
+        }
+        let settings = f.space.settings.as_ref();
+        Ok(Inviting {
+            order: f.space.approval_order(),
+            encrypted: f.space.encrypted(),
+            history_visible: settings.is_none_or(|s| s.history_visible),
+            retention_days: settings.map_or(u32::MAX, |s| s.retention_days),
+            target: user.and_then(|u| f.space.membership_of(u)),
+            waiting: f
+                .space
+                .status
+                .as_ref()
+                .map(|s| s.pending_invites.clone())
+                .unwrap_or_default(),
+        })
+    }
+
+    /// Invites `user` into the space unless already invited, then, in an
+    /// encrypted community, into the channels.
+    async fn invite_everywhere(&self, space: &RoomId, user: &UserId, plan: &Inviting) -> Result<Sent> {
+        if plan.target != Some(Membership::Invite) {
+            with_retries(
+                self.clock.as_ref(),
+                &RetryPolicy::INVITATIONS,
+                || self.matrix.invite(space, user),
+                |_, _| {},
+            )
+            .await?;
+        }
+        if !plan.encrypted {
+            return Ok(Sent {
+                invited: Vec::new(),
+                stopped: None,
+                waits: RetryStats::default(),
+            });
+        }
+        // From an earlier membership the account may still be in a channel,
+        // invited or banned there; a channel it left before counts as none.
+        let mut memberships = BTreeMap::new();
+        for channel in &plan.order {
+            let current = self
+                .matrix
+                .state(&channel.room, "m.room.member", user.as_str())
+                .await
+                .ok()
+                .flatten()
+                .as_ref()
+                .and_then(membership);
+            if let Some(m @ (Membership::Join | Membership::Invite | Membership::Ban)) = current {
+                memberships.insert(channel.room.clone(), m);
+            }
+        }
+        let planned = invites::invites_to_send(&plan.order, &memberships, plan.history_visible);
+        Ok(self.send_planned(user, &planned, plan.retention_days).await)
+    }
+
+    /// Sends planned channel invitations to `user`: with the keys of every
+    /// earlier message in announcements and group files, of the retention
+    /// period in chat channels, or plain where the plan hands over nothing.
+    async fn send_planned(&self, user: &UserId, planned: &[PlannedInvite], retention_days: u32) -> Sent {
+        let retention = Duration::from_secs(u64::from(retention_days) * 24 * 60 * 60);
+        let chat_since = self.clock.now().saturating_sub(retention);
+        flows::send_invites(
+            self.clock.as_ref(),
+            planned,
+            |p| {
+                let (matrix, room, user) = (self.matrix.clone(), p.channel.room.clone(), user.clone());
+                let share = p.share_history;
+                let since = match p.channel.kind {
+                    ChannelKind::Chat => chat_since,
+                    ChannelKind::Announcement | ChannelKind::Files => Timestamp::from_millis(0),
+                };
+                async move {
+                    if !share {
+                        return matrix.invite(&room, &user).await;
+                    }
+                    if matrix.key_rule(&room).is_none() {
+                        let _ = matrix.set_key_rule(&room, KeyRule::Community).await;
+                    }
+                    matrix.invite_with_history(&room, &user, since).await
+                }
+            },
+            |_| {},
+        )
+        .await
+    }
+
     // -- state ----------------------------------------------------------------
 
     fn follow(&self, community: CommunityRef) {
@@ -1041,11 +1270,15 @@ impl Engine {
             sender: me.clone(),
             cause: None,
             since: Some(now),
+            reason: None,
+            previous: None,
         });
+        member.previous = before;
         member.membership = membership;
         member.sender = me;
         member.cause = None;
         member.since = Some(now);
+        member.reason = None;
         if membership == Membership::Join && before != Some(Membership::Join) {
             Self::new_membership_period(f);
         }
