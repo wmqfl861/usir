@@ -21,6 +21,12 @@ with it (``ctx.policy``); the directory for a listed community, whatever ``forwa
 says. ``handover`` hands the report over to them (public-governance.yaml) and takes
 the reports other servers hand over to this one (origin ``inbound``).
 
+``POST /_usir/client/v1/reports/recipients`` (``previewReportRecipients``) lists the
+same recipients before the report is sent, for the app to show: it checks the target
+the same way, keeps and hands over nothing, and counts no report. A server this one
+knows nothing of yet is asked first (``allowed_now``, as for a join), so the report sent
+next goes where the preview said.
+
 Each account may report ``governance.reports_per_day`` times a day (429
 ``M_LIMIT_EXCEEDED``); suspended accounts cannot report (``ctx.usage``).
 
@@ -109,6 +115,9 @@ REASON_RE = re.compile(r"[a-z][a-z0-9_]{0,31}")
 COMMENT_MAX = 1000
 #: 20 direct messages of 4000 characters, escaped, and the rest.
 BODY_MAX = 512 * 1024
+#: The preview takes only the target and forward.
+PREVIEW_BODY_MAX = 4 * 1024
+PREVIEW_LIMIT = Limit(per_second=1.0, burst=30)
 PAGE_SIZE = 50
 CURSOR_MAX = 400
 OUTCOMES = ("no_action", "action_taken", "invalid")
@@ -144,6 +153,14 @@ def define_tunables(tunables: Tunables) -> None:
 
 def target_invalid(why: str) -> UsirError:
     return UsirError(USIR_GOVERNANCE_TARGET_INVALID, why)
+
+
+def forward_of(body: Mapping[str, Any]) -> bool:
+    """``forward`` of a report or a preview: true unless the reporter said no."""
+    forward = body.get("forward", True)
+    if not isinstance(forward, bool):
+        raise invalid("forward")
+    return forward
 
 
 def new_report_id() -> str:
@@ -686,6 +703,7 @@ class Reports:
         clock_ms: Callable[[], int],
         directory_host: str | None,
         handovers: HandoverPlanner | None = None,
+        allowed_now: Callable[[str], Awaitable[bool]] | None = None,
     ) -> None:
         self._server_name = server_name
         self.store = store
@@ -699,6 +717,8 @@ class Reports:
         self._clock_ms = clock_ms
         self._directory_host = directory_host
         self.handovers = handovers
+        #: ``servers.ServerPolicy.allowed_now``, for the preview; without it, memory only.
+        self._allowed_now = allowed_now
 
     def _limit(self) -> Limit:
         per_day = int(self._tunables.get(REPORTS_PER_DAY))
@@ -717,24 +737,20 @@ class Reports:
         comment = body.get("comment")
         if comment is not None and (not isinstance(comment, str) or len(comment) > COMMENT_MAX):
             raise invalid("comment")
-        forward = body.get("forward", True)
-        if not isinstance(forward, bool):
-            raise invalid("forward")
+        forward = forward_of(body)
         entries = parse_evidence(body.get("evidence"))
         await self._usage.check(reporter, "governance.report")
         await self._limiter.check("governance.report", reporter, self._limit())
-        listed = None
-        if isinstance(target, CommunityTarget):
-            listed = await self._targets.community(target)
-        else:
-            await self._targets.dm(target, reporter)
+        listed = await self._check_target(target, reporter)
         await self._targets.check_rooms(entries, target)
         checked = await check_evidence(
             entries, self._events, reporter=reporter, server_name=self._server_name
         )
         report_id = new_report_id()
         now = self._clock_ms()
-        recipients = self._recipients(target, listed, forward)
+        _, other = self._other(target)
+        deals = forward and other != self._server_name and self._policy.server_allowed(other)
+        recipients = self._recipients(target, listed, deals)
         report = Report(
             report_id=report_id,
             origin="local",
@@ -785,18 +801,51 @@ class Reports:
             return None
         return self.key.seal(report_id, items)
 
-    def _recipients(
-        self, target: Target, listed: bool | None, forward: bool
-    ) -> list[dict[str, Any]]:
-        """Where the report goes besides this server (``recipients`` of the answer)."""
-        recipients: list[dict[str, Any]] = []
+    async def preview(self, call: Call) -> tuple[int, dict[str, Any]]:
+        """``previewReportRecipients``: the recipients ``submit`` would list for this
+        target and forward. Nothing is kept, handed over or counted as a report."""
+        reporter = call.user_id
+        if reporter is None:  # the router checked the token: Access.USER
+            raise SynapseError(401, "not logged in", Codes.MISSING_TOKEN)
+        body = call.json(max_bytes=PREVIEW_BODY_MAX)
+        check_version(body)
+        target = parse_target(body.get("target"))
+        forward = forward_of(body)
+        await self._usage.check(reporter, "governance.report")
+        await self._limiter.check("governance.report_preview", reporter, PREVIEW_LIMIT)
+        listed = await self._check_target(target, reporter)
+        _, other = self._other(target)
+        deals = forward and other != self._server_name
+        if deals:
+            if self._allowed_now is not None:
+                deals = await self._allowed_now(other)
+            else:
+                deals = self._policy.server_allowed(other)
+        recipients = self._recipients(target, listed, deals)
+        return 200, {"v": 1, "recipients": [{"kind": "this_server"}, *recipients]}
+
+    async def _check_target(self, target: Target, reporter: str) -> bool | None:
+        """``Targets``' checks; whether a community is listed (None for a private chat
+        and for a community this server has none of)."""
         if isinstance(target, CommunityTarget):
-            other = target.server_name
-            kind = "community_server"
-        else:
-            other = server_of(target.user_id)
-            kind = "peer_server"
-        if forward and other != self._server_name and self._policy.server_allowed(other):
+            return await self._targets.community(target)
+        await self._targets.dm(target, reporter)
+        return None
+
+    @staticmethod
+    def _other(target: Target) -> tuple[str, str]:
+        """The kind and name of the server a report of ``target`` may go to besides this
+        one: the community's server or the other account's."""
+        if isinstance(target, CommunityTarget):
+            return "community_server", target.server_name
+        return "peer_server", server_of(target.user_id)
+
+    def _recipients(self, target: Target, listed: bool | None, deals: bool) -> list[dict[str, Any]]:
+        """Where the report goes besides this server (``recipients`` of the answer).
+        ``deals``: forward is true, and this server deals with the other server."""
+        recipients: list[dict[str, Any]] = []
+        if deals:
+            kind, other = self._other(target)
             recipients.append({"kind": kind, "server_name": other})
         if listed and self._directory_host is not None:
             recipients.append({"kind": "directory", "server_name": self._directory_host})
@@ -837,7 +886,8 @@ class Reports:
 
 
 class ReportsApi:
-    """``POST /_usir/client/v1/reports`` and the reports of /_usir/admin/v1."""
+    """``POST /_usir/client/v1/reports`` and ``/reports/recipients``, and the reports of
+    /_usir/admin/v1."""
 
     def __init__(
         self,
@@ -859,9 +909,11 @@ class ReportsApi:
         return body
 
     def register(self, router: Router) -> None:
-        router.add(
-            Group.CLIENT, "POST", "/reports", self._reports.submit, access=Access.USER, owner=OWNER
-        )
+        for path, handler in (
+            ("/reports", self._reports.submit),
+            ("/reports/recipients", self._reports.preview),
+        ):
+            router.add(Group.CLIENT, "POST", path, handler, access=Access.USER, owner=OWNER)
         for method, path, handler in (
             ("GET", "/reports", self.list),
             ("GET", "/reports/{report_id}", self.get),
