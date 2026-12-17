@@ -14,8 +14,8 @@
 # not installed is skipped with a note, and the summary lists what did not run;
 # CI runs everything. Left to CI because they download tools or take minutes:
 # the Redocly and json-schema-ref-parser review and the TypeScript and Dart
-# compile of the contracts pipeline, and the dev environment's smoke test
-# (tools/dev/env.sh up && tools/dev/env.sh smoke).
+# compile of the contracts pipeline, the website's check in a browser (web), and
+# the dev environment's smoke test (tools/dev/env.sh up && tools/dev/env.sh smoke).
 #
 # Each check_<pipeline> function mirrors .github/workflows/<pipeline>.yml. Keep
 # them in step when a workflow changes; tools/tests/test_check_scripts.py checks
@@ -184,8 +184,30 @@ check_app() {
   step "app tests" bash -c "cd app && flutter test"
 }
 
+# node_ok <dir>: the Node on PATH suits the project in <dir>: the major version
+# of its .nvmrc and no older (its package.json asks for ^<that version>).
+node_ok() {
+  local want have_v
+  want=$(tr -d '[:space:]' <"$1/.nvmrc")
+  have_v=$(node --version 2>/dev/null) || return 1
+  have_v=${have_v#v}
+  [ "${have_v%%.*}" = "${want%%.*}" ] &&
+    [ "$(printf '%s\n%s\n' "$want" "$have_v" | sort -V | head -n 1)" = "$want" ]
+}
+
 check_web() {
-  echo "== web: the pipeline is still a shell"
+  local dir
+  for dir in web/admin web/site; do
+    [ -f "$dir/package.json" ] || continue
+    if ! have npm || ! node_ok "$dir"; then
+      skip "$dir" "install Node $(tr -d '[:space:]' <"$dir/.nvmrc") ($dir/.nvmrc)"
+      continue
+    fi
+    # The steps of web.yml, stopping at the first failure as the CI job does.
+    step "$dir" bash -c "cd $dir && npm run licenses && npm ci --ignore-scripts --no-audit --no-fund \
+      && npm run check && npm test && npm run build"
+  done
+  skip "the website in a browser" "it downloads Chromium, CI runs it (tests/e2e/wp10/browser)"
 }
 
 check_tools() {
