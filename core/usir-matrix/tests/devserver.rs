@@ -115,6 +115,23 @@ impl MatrixHarness for SynapseHarness {
         assert!(!waiting.contains(event_type), "the server sees the event type");
         assert!(!waiting.contains(plaintext), "the server has the plaintext");
     }
+
+    async fn check_no_to_device_from(&self, receiver: &TestAccount, senders: &[&TestAccount]) {
+        let token = receiver.matrix.session().expect("session").access_token;
+        let filter = r#"{"room":{"rooms":[]},"presence":{"types":[]},"account_data":{"types":[]}}"#;
+        let path = format!("/_matrix/client/v3/sync?timeout=0&filter={}", encode(filter));
+        let sync = self.server.get_json(&path, &token).await.expect("raw sync");
+        let events = sync["to_device"]["events"].as_array().cloned().unwrap_or_default();
+        for event in &events {
+            let sender = event["sender"].as_str().unwrap_or_default();
+            assert!(
+                senders.iter().all(|s| s.user_id.as_str() != sender),
+                "{sender} sent {} a to-device message of type {}",
+                receiver.user_id,
+                event["type"]
+            );
+        }
+    }
 }
 
 /// Percent-encodes everything but the unreserved characters.

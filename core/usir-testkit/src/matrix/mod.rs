@@ -10,6 +10,11 @@
 //! key, and otherwise sees it as undecryptable, like the real client
 //! configured to send keys only to devices their owner cross-signed.
 //!
+//! Key recipient rules ([`KeyRule`]) hold as in the real client: a message
+//! in an encrypted room is readable only on the devices its sender's rule
+//! allows, a direct chat passes on only the events of both sides, and a
+//! sync ends with the [`KeyRuleAlert`]s of the sender's rules.
+//!
 //! Besides the interfaces, [`FakeMatrix`] has controls only tests use, for
 //! what a dishonest or broken server could do: put an account into a room on
 //! its own, keep the room keys from a member, replace an account's
@@ -21,7 +26,7 @@
 
 pub mod conformance;
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
@@ -33,8 +38,8 @@ use usir_types::crypto::{OwnCrossSigning, PeerCrossSigning};
 use usir_types::error::codes;
 use usir_types::error_codes::USIR_AUTH_LOGIN_NOT_ALLOWED;
 use usir_types::matrix::{
-    CreateRoom, DeviceInfo, DeviceTarget, EventEncryption, RoomEvent, Session, StateEvent, SyncItem, ToDeviceEvent,
-    ToDeviceReport,
+    CreateRoom, DeviceInfo, DeviceTarget, EventEncryption, KeyRule, KeyRuleAlert, Member, Membership, RoomEvent,
+    Session, StateEvent, SyncItem, ToDeviceEvent, ToDeviceReport, codes as matrix_codes,
 };
 use usir_types::{
     Clock, CryptoGateway, DeviceId, ErrorKind, EventId, MasterKey, MatrixGateway, Result, RoomId, UserId, UsirError,
@@ -55,6 +60,22 @@ fn not_found(message: impl Into<String>) -> UsirError {
 
 fn unknown_token() -> UsirError {
     UsirError::new(ErrorKind::Unauthorized, codes::M_UNKNOWN_TOKEN, "unknown access token")
+}
+
+fn key_rule_missing() -> UsirError {
+    UsirError::new(
+        ErrorKind::Conflict,
+        matrix_codes::KEY_RULE_MISSING,
+        "the room has no key rule",
+    )
+}
+
+fn peer_key_changed() -> UsirError {
+    UsirError::new(
+        ErrorKind::Conflict,
+        matrix_codes::PEER_KEY_CHANGED,
+        "the peer does not have the registered master key",
+    )
 }
 
 /// A login token from [`FakeMatrix::login_token`], with the device ID to
@@ -121,23 +142,6 @@ struct Room {
     withheld: BTreeSet<UserId>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Membership {
-    Invite,
-    Join,
-    Leave,
-}
-
-impl Membership {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Invite => "invite",
-            Self::Join => "join",
-            Self::Leave => "leave",
-        }
-    }
-}
-
 /// An event about to be sent.
 struct Outgoing<'a> {
     event_type: &'a str,
@@ -190,6 +194,79 @@ impl Server {
         self.accounts.get(user).is_some_and(|account| {
             account.identity.is_some() && account.devices.get(device).is_some_and(|d| d.signed && !d.hidden)
         })
+    }
+
+    /// The current master key of `user`, if it has cross-signing.
+    fn master_key(&self, user: &UserId) -> Option<MasterKey> {
+        self.accounts
+            .get(user)
+            .and_then(|a| a.identity.as_ref())
+            .map(|i| i.master_key.clone())
+    }
+
+    /// The creators of `room`: the sender of `m.room.create` and its
+    /// `additional_creators`.
+    fn creators(&self, room: &RoomId) -> BTreeSet<UserId> {
+        let Some((sender, content)) = self
+            .rooms
+            .get(room)
+            .and_then(|r| r.state.get(&("m.room.create".to_owned(), String::new())))
+        else {
+            return BTreeSet::new();
+        };
+        let additional = content["additional_creators"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|c| c.as_str().map(UserId::new));
+        std::iter::once(sender.clone()).chain(additional).collect()
+    }
+
+    /// What the key rules of `me` guard against right now.
+    fn key_rule_alerts(&self, me: &UserId, rules: &HashMap<RoomId, KeyRule>) -> Vec<KeyRuleAlert> {
+        let mut found = Vec::new();
+        for (room_id, rule) in rules {
+            let Some(room) = self.rooms.get(room_id) else {
+                continue;
+            };
+            match rule {
+                KeyRule::Community => {
+                    for creator in self.creators(room_id) {
+                        let Some(account) = self.accounts.get(&creator) else {
+                            continue;
+                        };
+                        let shown = account.devices.iter().filter(|(_, d)| !d.hidden);
+                        found.extend(shown.map(|(device_id, _)| KeyRuleAlert::CreatorDevice {
+                            room_id: room_id.clone(),
+                            user_id: creator.clone(),
+                            device_id: device_id.clone(),
+                        }));
+                    }
+                }
+                KeyRule::Direct { peer, master_key } => {
+                    for (user, membership) in &room.members {
+                        if user != me && user != peer && membership.is_active() {
+                            found.push(KeyRuleAlert::ExtraMember {
+                                room_id: room_id.clone(),
+                                user_id: user.clone(),
+                                membership: *membership,
+                            });
+                        }
+                    }
+                    if let Some(current) = self.master_key(peer)
+                        && current != *master_key
+                    {
+                        found.push(KeyRuleAlert::PeerKeyChanged {
+                            room_id: room_id.clone(),
+                            peer: peer.clone(),
+                            registered: master_key.clone(),
+                            current,
+                        });
+                    }
+                }
+            }
+        }
+        found
     }
 
     /// A device ID in the shape the login check hands out: 16 characters
@@ -250,6 +327,20 @@ impl Server {
         event: Outgoing<'_>,
         also: Option<&UserId>,
     ) -> Result<EventId> {
+        self.send_event_keyed(room_id, sender, sender_device, event, also, &|_| true)
+    }
+
+    /// [`Self::send_event`] for a message whose room key goes only to the
+    /// accounts `keyed` picks, the sender's own device always.
+    fn send_event_keyed(
+        &mut self,
+        room_id: &RoomId,
+        sender: &UserId,
+        sender_device: Option<&DeviceId>,
+        event: Outgoing<'_>,
+        also: Option<&UserId>,
+        keyed: &dyn Fn(&UserId) -> bool,
+    ) -> Result<EventId> {
         let Outgoing {
             event_type,
             state_key,
@@ -281,7 +372,7 @@ impl Server {
                 let own = user == sender && Some(device) == sender_device;
                 let encryption = if !encrypted {
                     EventEncryption::Plain
-                } else if own || (!withheld.contains(user) && self.cross_signed(user, device)) {
+                } else if own || (keyed(user) && !withheld.contains(user) && self.cross_signed(user, device)) {
                     EventEncryption::Decrypted {
                         sender_device: sender_device.cloned(),
                     }
@@ -424,6 +515,8 @@ impl FakeMatrix {
             state: Arc::new(Mutex::new(ClientState {
                 session: None,
                 subscribers: Subscribers::new(),
+                key_rules: HashMap::new(),
+                alerted: HashSet::new(),
             })),
         }
     }
@@ -509,6 +602,9 @@ pub struct FakeMatrixClient {
 struct ClientState {
     session: Option<Session>,
     subscribers: Subscribers<SyncItem>,
+    key_rules: HashMap<RoomId, KeyRule>,
+    /// The key rule alerts reported so far, each reported once.
+    alerted: HashSet<KeyRuleAlert>,
 }
 
 impl FakeMatrixClient {
@@ -575,13 +671,26 @@ impl MatrixGateway for FakeMatrixClient {
     }
 
     async fn sync_once(&self, _timeout: Duration) -> Result<Vec<SyncItem>> {
-        let items = {
-            let mut server = self.server.lock();
-            let (user, device) = self.me(&server)?;
-            let device = server.accounts.get_mut(&user).and_then(|a| a.devices.get_mut(&device));
-            device.map(|d| std::mem::take(&mut d.inbox)).unwrap_or_default()
-        };
+        let mut server = self.server.lock();
+        let (user, device) = self.me(&server)?;
+        let device = server.accounts.get_mut(&user).and_then(|a| a.devices.get_mut(&device));
+        let mut items = device.map(|d| std::mem::take(&mut d.inbox)).unwrap_or_default();
         let mut state = self.lock();
+        // In a direct chat only the events of both sides reach the caller.
+        items.retain(|item| match item {
+            SyncItem::Timeline(event) => match state.key_rules.get(&event.room_id) {
+                Some(KeyRule::Direct { peer, .. }) => event.sender == user || event.sender == *peer,
+                _ => true,
+            },
+            _ => true,
+        });
+        let alerts = server.key_rule_alerts(&user, &state.key_rules);
+        for alert in alerts {
+            if state.alerted.insert(alert.clone()) {
+                items.push(SyncItem::KeyRuleAlert(alert));
+            }
+        }
+        drop(server);
         for item in &items {
             state.subscribers.send(item);
         }
@@ -678,6 +787,48 @@ impl MatrixGateway for FakeMatrixClient {
         Ok(server.room(room)?.state.get(&key).map(|(_, content)| content.clone()))
     }
 
+    async fn members(&self, room: &RoomId) -> Result<Vec<Member>> {
+        let server = self.server.lock();
+        let (me, _) = self.me(&server)?;
+        if server.membership(room, &me)?.is_none() {
+            return Err(not_found(format!("{room} is not known to {me}")));
+        }
+        let room = server.room(room)?;
+        Ok(room
+            .members
+            .iter()
+            .map(|(user_id, membership)| Member {
+                user_id: user_id.clone(),
+                membership: *membership,
+                display_name: room
+                    .state
+                    .get(&("m.room.member".to_owned(), user_id.to_string()))
+                    .and_then(|(_, content)| content["displayname"].as_str().map(ToOwned::to_owned)),
+            })
+            .collect())
+    }
+
+    async fn set_key_rule(&self, room: &RoomId, rule: KeyRule) -> Result<()> {
+        let server = self.server.lock();
+        let (me, _) = self.me(&server)?;
+        if server.membership(room, &me)?.is_none() {
+            return Err(not_found(format!("{room} is not known to {me}")));
+        }
+        if matches!(&rule, KeyRule::Direct { peer, .. } if *peer == me) {
+            return Err(UsirError::invalid_input(
+                "the peer of a direct chat is the account itself",
+            ));
+        }
+        let mut state = self.lock();
+        state.key_rules.insert(room.clone(), rule);
+        state.alerted.retain(|alert| alert_room(alert) != room);
+        Ok(())
+    }
+
+    fn key_rule(&self, room: &RoomId) -> Option<KeyRule> {
+        self.lock().key_rules.get(room).cloned()
+    }
+
     async fn send_state(&self, room: &RoomId, event: StateEvent) -> Result<EventId> {
         let mut server = self.server.lock();
         let (me, device) = self.me(&server)?;
@@ -702,17 +853,32 @@ impl MatrixGateway for FakeMatrixClient {
         let mut server = self.server.lock();
         let (me, device) = self.me(&server)?;
         server.require_joined(room, &me)?;
-        server.send_event(
-            room,
-            &me,
-            Some(&device),
-            Outgoing {
-                event_type,
-                state_key: None,
-                content,
-            },
-            None,
-        )
+        let rule = self.lock().key_rules.get(room).cloned();
+        let keyed: Box<dyn Fn(&UserId) -> bool> = if server.room(room)?.encrypted {
+            match rule {
+                None => return Err(key_rule_missing()),
+                Some(KeyRule::Community) => {
+                    let creators = server.creators(room);
+                    let me = me.clone();
+                    Box::new(move |user| *user == me || !creators.contains(user))
+                }
+                Some(KeyRule::Direct { peer, master_key }) => {
+                    if server.master_key(&peer) != Some(master_key) {
+                        return Err(peer_key_changed());
+                    }
+                    let me = me.clone();
+                    Box::new(move |user| *user == me || *user == peer)
+                }
+            }
+        } else {
+            Box::new(|_| true)
+        };
+        let outgoing = Outgoing {
+            event_type,
+            state_key: None,
+            content,
+        };
+        server.send_event_keyed(room, &me, Some(&device), outgoing, None, &*keyed)
     }
 
     async fn devices(&self, user: &UserId) -> Result<Vec<DeviceInfo>> {
@@ -822,6 +988,15 @@ impl CryptoGateway for FakeMatrixClient {
             master_key,
             verified: false,
         })
+    }
+}
+
+/// The room an alert is about.
+fn alert_room(alert: &KeyRuleAlert) -> &RoomId {
+    match alert {
+        KeyRuleAlert::CreatorDevice { room_id, .. }
+        | KeyRuleAlert::ExtraMember { room_id, .. }
+        | KeyRuleAlert::PeerKeyChanged { room_id, .. } => room_id,
     }
 }
 

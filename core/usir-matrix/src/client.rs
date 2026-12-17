@@ -2,8 +2,9 @@
 
 //! [`MatrixClient`]: one device on a Matrix homeserver, built on matrix-sdk.
 
-use std::path::PathBuf;
-use std::sync::{Mutex, MutexGuard};
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -12,7 +13,7 @@ use futures::channel::mpsc;
 use futures::lock::Mutex as AsyncMutex;
 use futures::stream::BoxStream;
 use matrix_sdk::authentication::matrix::MatrixSession;
-use matrix_sdk::config::SyncSettings;
+use matrix_sdk::config::{StoreConfig, SyncSettings};
 use matrix_sdk::deserialized_responses::RawAnySyncOrStrippedState;
 use matrix_sdk::encryption::identities::UserIdentity;
 use matrix_sdk::ruma::api::client::config::{get_room_account_data, set_room_account_data};
@@ -23,16 +24,27 @@ use matrix_sdk::ruma::events::{
 };
 use matrix_sdk::ruma::serde::Raw;
 use matrix_sdk::ruma::{OwnedDeviceId, OwnedRoomId, OwnedUserId};
-use matrix_sdk::{Client, Room, SessionMeta, SessionTokens, SqliteStoreConfig};
+use matrix_sdk::{
+    Client, Room, SessionMeta, SessionTokens, SqliteCryptoStore, SqliteEventCacheStore, SqliteMediaStore,
+    SqliteStateStore, SqliteStoreConfig,
+};
+use matrix_sdk_base::cross_process_lock::CrossProcessLockConfig;
 use matrix_sdk_base::crypto::CollectStrategy;
+use matrix_sdk_base::crypto::store::IntoCryptoStore;
+use matrix_sdk_base::store::IntoStateStore;
 use serde_json::{Value, json};
 use usir_types::crypto::{MasterKey, OwnCrossSigning, PeerCrossSigning};
 use usir_types::error::codes;
-use usir_types::matrix::{CreateRoom, DeviceInfo, DeviceTarget, Session, StateEvent, SyncItem, ToDeviceReport};
+use usir_types::matrix::{
+    CreateRoom, DeviceInfo, DeviceTarget, KeyRule, KeyRuleAlert, Member, Membership, Session, StateEvent, SyncItem,
+    ToDeviceReport, codes as matrix_codes,
+};
 use usir_types::{CryptoGateway, DeviceId, ErrorKind, EventId, MatrixGateway, Result, RoomId, UserId, UsirError};
 
 use crate::convert;
 use crate::error::{http_error, sdk};
+use crate::key_rules::{KeyRules, Recipients, Refusal};
+use crate::stores::{KeyRuleCryptoStore, KeyRuleStateStore};
 
 /// Which devices get the keys of encrypted messages: the room keys of room
 /// messages, and every to-device message.
@@ -89,10 +101,13 @@ impl MatrixConfig {
 /// directory. Syncs run one at a time.
 pub struct MatrixClient {
     client: Client,
+    rules: Arc<KeyRules>,
     key_recipients: KeyRecipients,
     device_display_name: Option<String>,
     sync_lock: AsyncMutex<()>,
     subscribers: Mutex<Vec<mpsc::UnboundedSender<SyncItem>>>,
+    /// The key rule alerts reported so far, each reported once.
+    alerted: Mutex<HashSet<KeyRuleAlert>>,
 }
 
 impl MatrixClient {
@@ -102,10 +117,11 @@ impl MatrixClient {
     /// [`MatrixGateway::login_with_token`] or
     /// [`MatrixGateway::restore_session`] next.
     pub async fn new(config: MatrixConfig, store_key: &[u8; 32]) -> Result<Self> {
-        let store = SqliteStoreConfig::new(&config.store_dir).key(Some(store_key));
+        let rules = Arc::new(KeyRules::default());
+        let stores = open_stores(&config.store_dir, store_key, &rules).await?;
         let client = Client::builder()
             .homeserver_url(&config.homeserver_url)
-            .sqlite_store_with_config_and_cache_path(store, None::<PathBuf>)
+            .store_config(stores)
             .with_room_key_recipient_strategy(config.key_recipients.strategy())
             // Inviting must not hand over the keys of earlier messages unless
             // the caller asks for it (WP3 adds that choice).
@@ -115,10 +131,12 @@ impl MatrixClient {
             .map_err(|e| UsirError::internal(format!("open the matrix client: {e}")))?;
         Ok(Self {
             client,
+            rules,
             key_recipients: config.key_recipients,
             device_display_name: config.device_display_name,
             sync_lock: AsyncMutex::new(()),
             subscribers: Mutex::new(Vec::new()),
+            alerted: Mutex::new(HashSet::new()),
         })
     }
 
@@ -138,6 +156,10 @@ impl MatrixClient {
 
     fn subscribers(&self) -> MutexGuard<'_, Vec<mpsc::UnboundedSender<SyncItem>>> {
         self.subscribers.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn alerted(&self) -> MutexGuard<'_, HashSet<KeyRuleAlert>> {
+        self.alerted.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     /// Whether this device keeps the device list of `user` up to date:
@@ -167,6 +189,193 @@ impl MatrixClient {
             .await
             .map_err(|e| sdk("query identity", e))
     }
+
+    /// Every account with a membership in `room`, read from the member
+    /// events in the store, which the key rules do not narrow.
+    async fn member_list(&self, room: &Room) -> Result<Vec<Member>> {
+        let events = room
+            .get_state_events(StateEventType::RoomMember)
+            .await
+            .map_err(|e| sdk("read members", e))?;
+        let mut members: Vec<Member> = events.iter().filter_map(member).collect();
+        members.sort_by(|a, b| a.user_id.cmp(&b.user_id));
+        Ok(members)
+    }
+
+    /// Fails unless a message in the encrypted `room` can go out under its
+    /// key rule: the room has one and, in a direct chat, the peer has the
+    /// registered master key. [`KeyRules::check_outbound`] checks again
+    /// while the room key is being shared.
+    async fn check_key_rule(&self, room: &Room) -> Result<()> {
+        match self.rules.recipients(room.room_id()) {
+            None => Err(refusal_error(Refusal::NoRule)),
+            Some(Recipients::AllBut(_)) => Ok(()),
+            Some(Recipients::Peer { peer, master_key }) => {
+                let registered = |identity: &Option<UserIdentity>| {
+                    identity
+                        .as_ref()
+                        .and_then(self::master_key)
+                        .is_some_and(|key| key.as_str() == master_key)
+                };
+                let mut current = self.identity(&peer).await?;
+                if !registered(&current) && self.tracks(&peer).await? {
+                    // The stored identity can lag behind the server's, for
+                    // example right after the peer's identity was registered
+                    // anew; the query also updates what the gate reads.
+                    current = self
+                        .client
+                        .encryption()
+                        .request_user_identity(&peer)
+                        .await
+                        .map_err(|e| sdk("query identity", e))?;
+                }
+                if registered(&current) {
+                    Ok(())
+                } else {
+                    Err(refusal_error(Refusal::PeerKey))
+                }
+            }
+        }
+    }
+
+    /// Whether `item` may reach callers: in a direct chat only the events of
+    /// the account itself and of the peer do.
+    fn passes_key_rule(&self, item: &SyncItem, own_user: &OwnedUserId) -> bool {
+        let SyncItem::Timeline(event) = item else {
+            return true;
+        };
+        let Ok(room_id) = parse_room(&event.room_id) else {
+            return true;
+        };
+        match self.rules.recipients(&room_id) {
+            Some(Recipients::Peer { peer, .. }) => {
+                event.sender.as_str() == own_user.as_str() || event.sender.as_str() == peer.as_str()
+            }
+            _ => true,
+        }
+    }
+
+    /// The key rule alerts of the current state that were not reported yet.
+    /// A new device of a community room's creator also starts a new room
+    /// key for that room.
+    async fn key_rule_alerts(&self, own_user: &OwnedUserId) -> Result<Vec<SyncItem>> {
+        let encryption = self.client.encryption();
+        let mut found = Vec::new();
+        for (room_id, recipients) in self.rules.all() {
+            let Some(room) = self.client.get_room(&room_id) else {
+                continue;
+            };
+            let room_ref = RoomId::new(room_id.as_str());
+            match recipients {
+                Recipients::AllBut(creators) => {
+                    for creator in creators {
+                        let devices = encryption
+                            .get_user_devices(&creator)
+                            .await
+                            .map_err(|e| sdk("read devices", e))?;
+                        found.extend(devices.devices().map(|device| KeyRuleAlert::CreatorDevice {
+                            room_id: room_ref.clone(),
+                            user_id: UserId::new(creator.as_str()),
+                            device_id: DeviceId::new(device.device_id().as_str()),
+                        }));
+                    }
+                }
+                Recipients::Peer { peer, master_key } => {
+                    for member in self.member_list(&room).await? {
+                        let third =
+                            member.user_id.as_str() != own_user.as_str() && member.user_id.as_str() != peer.as_str();
+                        if third && member.membership.is_active() {
+                            found.push(KeyRuleAlert::ExtraMember {
+                                room_id: room_ref.clone(),
+                                user_id: member.user_id,
+                                membership: member.membership,
+                            });
+                        }
+                    }
+                    let identity = encryption
+                        .get_user_identity(&peer)
+                        .await
+                        .map_err(|e| UsirError::internal(format!("read identity: {e}")))?;
+                    if let Some(current) = identity.as_ref().and_then(self::master_key)
+                        && current.as_str() != master_key
+                    {
+                        found.push(KeyRuleAlert::PeerKeyChanged {
+                            room_id: room_ref.clone(),
+                            peer: UserId::new(peer.as_str()),
+                            registered: MasterKey::new(master_key),
+                            current,
+                        });
+                    }
+                }
+            }
+        }
+
+        let new: Vec<KeyRuleAlert> = {
+            let mut alerted = self.alerted();
+            found
+                .into_iter()
+                .filter(|alert| alerted.insert(alert.clone()))
+                .collect()
+        };
+        for alert in &new {
+            if let KeyRuleAlert::CreatorDevice { room_id, .. } = alert {
+                self.room(room_id)?
+                    .discard_room_key()
+                    .await
+                    .map_err(|e| sdk("discard room key", e))?;
+            }
+        }
+        Ok(new.into_iter().map(SyncItem::KeyRuleAlert).collect())
+    }
+}
+
+/// The SDK's four SQLite stores in `dir`, encrypted with `key`; the state
+/// store and the crypto store are wrapped for the key rules.
+async fn open_stores(dir: &Path, key: &[u8; 32], rules: &Arc<KeyRules>) -> Result<StoreConfig> {
+    let config = SqliteStoreConfig::new(dir).key(Some(key));
+    let (state, crypto, event_cache, media) = futures::try_join!(
+        SqliteStateStore::open_with_config(&config),
+        SqliteCryptoStore::open_with_config(&config),
+        SqliteEventCacheStore::open_with_config(&config),
+        SqliteMediaStore::open_with_config(&config),
+    )
+    .map_err(|e| UsirError::internal(format!("open the matrix stores: {e}")))?;
+    // The holder name the SDK's builder uses by default.
+    Ok(StoreConfig::new(CrossProcessLockConfig::multi_process("main"))
+        .state_store(KeyRuleStateStore::new(state.into_state_store(), Arc::clone(rules)))
+        .crypto_store(KeyRuleCryptoStore::new(crypto.into_crypto_store(), Arc::clone(rules)))
+        .event_cache_store(event_cache)
+        .media_store(media))
+}
+
+/// The error of a message that its key rule kept from going out.
+fn refusal_error(refusal: Refusal) -> UsirError {
+    match refusal {
+        Refusal::NoRule => UsirError::new(
+            ErrorKind::Conflict,
+            matrix_codes::KEY_RULE_MISSING,
+            "the room has no key rule",
+        ),
+        Refusal::PeerKey => UsirError::new(
+            ErrorKind::Conflict,
+            matrix_codes::PEER_KEY_CHANGED,
+            "the peer does not have the registered master key",
+        ),
+        Refusal::NotARecipient | Refusal::Unreadable => UsirError::internal(refusal.to_string()),
+    }
+}
+
+/// One member event as a [`Member`]; `None` if it cannot be read.
+fn member(raw: &RawAnySyncOrStrippedState) -> Option<Member> {
+    let event: Value = match raw {
+        RawAnySyncOrStrippedState::Sync(raw) => raw.deserialize_as_unchecked().ok()?,
+        RawAnySyncOrStrippedState::Stripped(raw) => raw.deserialize_as_unchecked().ok()?,
+    };
+    Some(Member {
+        user_id: UserId::new(event["state_key"].as_str()?),
+        membership: Membership::parse(event["content"]["membership"].as_str()?)?,
+        display_name: event["content"]["displayname"].as_str().map(ToOwned::to_owned),
+    })
 }
 
 #[async_trait]
@@ -187,7 +396,8 @@ impl MatrixGateway for MatrixClient {
         if let Some(name) = &self.device_display_name {
             login = login.initial_device_display_name(name);
         }
-        login.send().await.map_err(|e| sdk("log in", e))?;
+        let response = login.send().await.map_err(|e| sdk("log in", e))?;
+        self.rules.set_own_user(response.user_id);
         self.session()
             .ok_or_else(|| UsirError::internal("no session after login"))
     }
@@ -200,7 +410,10 @@ impl MatrixGateway for MatrixClient {
             .map_err(|_| UsirError::invalid_input("the session has an invalid user ID"))?;
         let device_id: OwnedDeviceId = session.device_id.as_str().into();
         let session = MatrixSession {
-            meta: SessionMeta { user_id, device_id },
+            meta: SessionMeta {
+                user_id: user_id.clone(),
+                device_id,
+            },
             tokens: SessionTokens {
                 access_token: session.access_token,
                 refresh_token: session.refresh_token,
@@ -209,7 +422,9 @@ impl MatrixGateway for MatrixClient {
         self.client
             .restore_session(session)
             .await
-            .map_err(|e| sdk("restore session", e))
+            .map_err(|e| sdk("restore session", e))?;
+        self.rules.set_own_user(user_id);
+        Ok(())
     }
 
     fn session(&self) -> Option<Session> {
@@ -230,7 +445,9 @@ impl MatrixGateway for MatrixClient {
             .sync_once(SyncSettings::default().timeout(timeout))
             .await
             .map_err(|e| sdk("sync", e))?;
-        let items = convert::sync_items(own_user.as_str(), &response);
+        let mut items = convert::sync_items(own_user.as_str(), &response);
+        items.retain(|item| self.passes_key_rule(item, &own_user));
+        items.extend(self.key_rule_alerts(&own_user).await?);
         self.subscribers()
             .retain(|subscriber| items.iter().all(|item| subscriber.unbounded_send(item.clone()).is_ok()));
         Ok(items)
@@ -307,6 +524,52 @@ impl MatrixGateway for MatrixClient {
         Ok(event.and_then(|mut event| event.get_mut("content").map(Value::take)))
     }
 
+    async fn members(&self, room: &RoomId) -> Result<Vec<Member>> {
+        let room = self.room(room)?;
+        self.member_list(&room).await
+    }
+
+    async fn set_key_rule(&self, room: &RoomId, rule: KeyRule) -> Result<()> {
+        let own_user = self.own_user()?;
+        let sdk_room = self.room(room)?;
+        let recipients = match &rule {
+            KeyRule::Community => {
+                let create = sdk_room.create_content().ok_or_else(|| {
+                    UsirError::new(
+                        ErrorKind::NotFound,
+                        codes::M_NOT_FOUND,
+                        "the creation event of the room is not known here",
+                    )
+                })?;
+                // Every listed creator, whatever the room version makes of
+                // additional_creators.
+                let creators = std::iter::once(create.creator)
+                    .chain(create.additional_creators)
+                    .collect();
+                Recipients::AllBut(creators)
+            }
+            KeyRule::Direct { peer, master_key } => {
+                let peer = parse_user(peer)?;
+                if peer == own_user {
+                    return Err(UsirError::invalid_input(
+                        "the peer of a direct chat is the account itself",
+                    ));
+                }
+                Recipients::Peer {
+                    peer,
+                    master_key: master_key.as_str().to_owned(),
+                }
+            }
+        };
+        self.rules.set(sdk_room.room_id().to_owned(), rule, recipients);
+        self.alerted().retain(|alert| alert_room(alert) != room);
+        Ok(())
+    }
+
+    fn key_rule(&self, room: &RoomId) -> Option<KeyRule> {
+        self.rules.rule(&parse_room(room).ok()?)
+    }
+
     async fn send_state(&self, room: &RoomId, event: StateEvent) -> Result<EventId> {
         let response = self
             .room(room)?
@@ -317,12 +580,24 @@ impl MatrixGateway for MatrixClient {
     }
 
     async fn send_message(&self, room: &RoomId, event_type: &str, content: Value) -> Result<EventId> {
-        let response = self
-            .room(room)?
-            .send_raw(event_type, content)
+        let room = self.room(room)?;
+        let encrypted = room
+            .latest_encryption_state()
             .await
-            .map_err(|e| sdk("send message", e))?;
-        Ok(EventId::new(response.response.event_id.as_str()))
+            .map_err(|e| sdk("read encryption", e))?
+            .is_encrypted();
+        if encrypted {
+            self.check_key_rule(&room).await?;
+        }
+        // A refusal left over from an earlier send says nothing about this one.
+        self.rules.take_refusal(room.room_id());
+        match room.send_raw(event_type, content).await {
+            Ok(response) => Ok(EventId::new(response.response.event_id.as_str())),
+            Err(e) => Err(match self.rules.take_refusal(room.room_id()) {
+                Some(refusal) => refusal_error(refusal),
+                None => sdk("send message", e),
+            }),
+        }
     }
 
     async fn devices(&self, user: &UserId) -> Result<Vec<DeviceInfo>> {
@@ -492,6 +767,15 @@ impl CryptoGateway for MatrixClient {
             master_key: identity.as_ref().and_then(master_key),
             verified: identity.is_some_and(|i| i.is_verified()),
         })
+    }
+}
+
+/// The room an alert is about.
+fn alert_room(alert: &KeyRuleAlert) -> &RoomId {
+    match alert {
+        KeyRuleAlert::CreatorDevice { room_id, .. }
+        | KeyRuleAlert::ExtraMember { room_id, .. }
+        | KeyRuleAlert::PeerKeyChanged { room_id, .. } => room_id,
     }
 }
 

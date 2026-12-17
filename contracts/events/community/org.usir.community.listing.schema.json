@@ -25,8 +25,8 @@
     },
     "category": {
       "type": "string",
-      "maxLength": 64,
-      "description": "Key of an interest category from GET /v1/categories of the directory."
+      "pattern": "^[a-z][a-z0-9_]{0,31}$",
+      "description": "Key of an interest category from GET /v1/categories of the directory, in the directory's key format: the directory refuses a listing with any other."
     },
     "tags": {
       "type": "array",
