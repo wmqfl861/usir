@@ -4,11 +4,14 @@
 Pins what the unit tests assume about Synapse: the admin API shows a reserved address
 without content (the declaration's check), ``is_user_allowed_to_upload_media_of_size``
 is asked for uploads to a reserved address, a refused file is answered with 400 and
-can be uploaded again, and a file deleted through the admin API is gone.
+can be uploaded again, a file deleted through the admin API is gone, and the
+confirmation reads the event (an unknown one, one of another room, a deleted one) and
+the profile the way Synapse shows them.
 """
 
 from __future__ import annotations
 
+import itertools
 import json
 from collections.abc import Iterator
 from typing import Any
@@ -68,7 +71,24 @@ def declare(user: User, space_id: str, mxc: str, size: int, **fields: Any) -> tu
         "size": size,
         **fields,
     }
+    body = {key: value for key, value in body.items() if value is not None}
     return user.call("POST", "/_usir/client/v1/media/declare", body)
+
+
+_txn = itertools.count()
+
+
+def send_file(user: User, room_id: str, mxc: str) -> str:
+    path = f"/_matrix/client/v3/rooms/{q(room_id)}/send/m.room.message/file{next(_txn)}"
+    status, body = user.call("PUT", path, {"msgtype": "m.file", "body": "a.bin", "url": mxc})
+    assert status == 200, body
+    return str(body["event_id"])
+
+
+def confirm(user: User, claim_id: str, **fields: str) -> tuple[int, Any]:
+    return user.call(
+        "POST", "/_usir/client/v1/media/confirm", {"v": 1, "claim_id": claim_id, **fields}
+    )
 
 
 def used(user: User, space_id: str) -> tuple[int, int]:
@@ -99,6 +119,72 @@ def test_a_declared_file_goes_up_with_its_size_only(synapse: Synapse) -> None:
     assert owner.call("POST", "/_usir/client/v1/media/release", body)[0] == 200
     assert download(owner, mxc) == 404
     assert used(owner, space_id) == (0, 0)
+
+
+def test_a_file_is_confirmed_only_by_the_message_it_was_sent_with(synapse: Synapse) -> None:
+    owner, onlooker = login(synapse, "checker"), login(synapse, "onlooker")
+    space_id, channels = create(owner)
+    general, files = channels["general"], channels["files"]
+    assert onlooker.call("POST", f"/_matrix/client/v3/join/{q(space_id)}", {})[0] == 200
+    wait("the onlooker in general", lambda: True if general in onlooker.joined_rooms() else None)
+    mxc = reserve(owner)
+    status, claim = declare(owner, space_id, mxc, 3)
+    assert status == 200, claim
+    assert upload(owner, mxc, b"abc") == 200
+
+    def refused(event_id: str) -> None:
+        status, body = confirm(owner, claim["claim_id"], room_id=general, event_id=event_id)
+        assert (status, body.get("errcode")) == (400, "M_INVALID_PARAM"), body
+
+    refused("$" + "A" * 43)  # no such event: 404 M_NOT_FOUND from the admin API
+    refused(send_file(owner, files, mxc))  # another room's event: 404 M_UNKNOWN
+    status, text = owner.send_text(general, "图片马上到")
+    assert status == 200, text
+    refused(text["event_id"])
+    refused(send_file(onlooker, general, mxc))
+    deleted = send_file(owner, general, mxc)
+    path = f"/_matrix/client/v3/rooms/{q(general)}/redact/{q(deleted)}/undo"
+    assert owner.call("PUT", path, {})[0] == 200
+    refused(deleted)
+
+    sent = send_file(owner, general, mxc)
+    for _ in range(2):  # a second confirmation changes nothing
+        status, body = confirm(owner, claim["claim_id"], room_id=general, event_id=sent)
+        assert status == 200, body
+    status, body = owner.call("GET", f"/_usir/client/v1/media/list?space_id={q(space_id)}")
+    assert status == 200, body
+    assert [(f["claim_id"], f.get("event_id")) for f in body["files"]] == [
+        (claim["claim_id"], sent)
+    ]
+
+
+def test_pictures_are_confirmed_by_the_spaces_avatar_and_the_profile(synapse: Synapse) -> None:
+    owner = login(synapse, "painter")
+    space_id, _ = create(owner)
+    picture, portrait = reserve(owner), reserve(owner)
+    status, community = declare(owner, space_id, picture, 3, channel_key=None)
+    assert status == 200, community
+    body = {"v": 1, "mxc_uri": portrait, "kind": "profile", "size": 3}
+    status, profile = owner.call("POST", "/_usir/client/v1/media/declare", body)
+    assert status == 200, profile
+    assert upload(owner, picture, b"abc") == 200
+    assert upload(owner, portrait, b"xyz") == 200
+
+    status, renamed = owner.put_state(space_id, "m.room.name", "", {"name": "画室"})
+    assert status == 200, renamed
+    status, body = confirm(owner, community["claim_id"], room_id=space_id, **renamed)
+    assert (status, body.get("errcode")) == (400, "M_INVALID_PARAM"), body
+    status, avatar = owner.put_state(space_id, "m.room.avatar", "", {"url": picture})
+    assert status == 200, avatar
+    status, body = confirm(owner, community["claim_id"], room_id=space_id, **avatar)
+    assert status == 200, body
+
+    status, body = confirm(owner, profile["claim_id"])
+    assert (status, body.get("errcode")) == (400, "M_INVALID_PARAM"), body
+    path = f"/_matrix/client/v3/profile/{q(owner.user_id)}/avatar_url"
+    assert owner.call("PUT", path, {"avatar_url": portrait})[0] == 200
+    status, body = confirm(owner, profile["claim_id"])
+    assert status == 200, body
 
 
 def test_someone_elses_address_cannot_be_declared(synapse: Synapse) -> None:
