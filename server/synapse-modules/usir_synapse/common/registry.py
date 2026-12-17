@@ -22,6 +22,10 @@ from synapse.module_api import ModuleApi
 LOGIN_ISSUER = "auth.login_issuer"
 #: auth's captured messages (development servers only): codes sent by email and SMS.
 DEV_OUTBOX = "auth.dev_outbox"
+#: usir_synapse_dev's switch of the DM rules (development servers only): an object with
+#: the booleans ``rooms`` and ``two_person`` that ``dm`` reads on every check. A
+#: release server has no such object, and every rule applies.
+DM_RULES = "dev.dm_rules"
 
 _OBJECTS: weakref.WeakKeyDictionary[ModuleApi, dict[str, Any]] = weakref.WeakKeyDictionary()
 
