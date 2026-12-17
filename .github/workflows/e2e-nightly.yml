@@ -77,6 +77,15 @@ jobs:
           python tests/e2e/wp1/sms_delivery.py report --sent "$sent" --strict \
             --numbers "$numbers" --fake http://127.0.0.1:8090 --json "$RUNNER_TEMP/sms.json"
           jq -e '.total.sent == 6' "$RUNNER_TEMP/sms.json"
+      # WP1: Google and Apple login against the stand-ins on both servers: the
+      # system component's sign-in and C7's web flow to the same account, with a
+      # takeover; the same sub is another account on hs2; seven kinds of tokens
+      # and nonces are refused. --database: neither the sub values, nor the email
+      # addresses, nor the tokens are in the database dumps or logs of hs1 and
+      # hs2. About 30 s; two accounts on each server, no codes sent, no restart.
+      - name: Google and Apple login (WP1)
+        if: ${{ !cancelled() && steps.up.outcome == 'success' }}
+        run: python tests/e2e/wp1/oidc_login.py --database
       # WP2: the community service across both servers (tests/e2e/wp2/README.md):
       # federation, hs1 killed with SIGKILL halfway through a batch, retention
       # with compressed time; about four minutes. The tests restart hs1 and hs2
