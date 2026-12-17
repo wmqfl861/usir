@@ -16,9 +16,19 @@ serde_json.workspace = true
 
 [dev-dependencies]
 base64.workspace = true
-usir-testkit.workspace = true
+usir-testkit = { workspace = true, features = ["devlogin"] }
 futures.workspace = true
 proptest.workspace = true
+# tests/devserver.rs: the first adversarial test on the real client against
+# the development environment.
+usir-matrix.workspace = true
+tempfile.workspace = true
+
+# Needs the development environment, like usir-matrix's own: run with
+# `--features usir-matrix/devserver --test devserver`.
+[[test]]
+name = "devserver"
+required-features = ["usir-matrix/devserver"]
 
 [lints]
 workspace = true

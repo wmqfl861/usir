@@ -4909,6 +4909,8 @@ dependencies = [
  "prost",
  "serde",
  "serde_json",
+ "tempfile",
+ "usir-matrix",
  "usir-testkit",
  "usir-types",
 ]
