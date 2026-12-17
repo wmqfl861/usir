@@ -84,6 +84,20 @@ pipelines:
   app:
     - app/
     - .github/workflows/app.yml
+    # The bindings, the mock core and the scenarios against the real core
+    # library depend on it; most C1 changes come from core/ alone.
+    - core/
+    # Scripts the app pipeline runs.
+    - tools/gen_ffi.sh
+    - tools/gen_l10n.sh
+    - tools/ci/app_checks.py
+    - tools/ci/app_licenses.py
+    - tools/ci/install-flutter.sh
+    - tools/ci/prune-cargo-target.sh
+    - tools/ci/runner-info.sh
+    # The font of the screenshot tests and the fontTools it is built with.
+    - tools/fonts/
+    - tools/requirements.txt
   web:
     - web/
     # The website's tests and its check in a browser read the link vectors (WP10).

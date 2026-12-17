@@ -1,6 +1,6 @@
 # 0006 三端编译：aws-lc、一份 SQLCipher、各平台的 libcrypto，以及 App 的打包
 
-- 状态：提议
+- 状态：已采纳
 - 日期：2026-12-16
 - 提出方：wp0
 - 影响的工作包：wp3、wp4、wp5、wp7、wp9
@@ -21,7 +21,7 @@
 2. SQLite 只有一份：`rusqlite` 0.41 的 `bundled-sqlcipher`（SQLCipher 4.19.0），SDK 的四个存储和本地存档都是 SQLCipher 库。打开时用调用方给的 32 字节随机密钥，不用口令，避免每个库每次打开都做 20 万轮 PBKDF2。
 3. SQLCipher 的密码实现按平台选：Linux 链接系统的 libcrypto（`libssl-dev`）；Android 上从源码静态编译 OpenSSL（`bundled-sqlcipher-vendored-openssl`），这个特性只在 `usir-ffi/Cargo.toml` 里按 `target_os = "android"` 打开，Cargo 的特性是累加的，不用改 `usir-store`；iOS 用系统的 CommonCrypto，这是 SQLCipher 在苹果平台上的默认做法。
 4. 编译环境：Android 用运行器自带的 NDK（实测 27.3.13750724），`tools/ci/android-env.sh` 按目标设好编译器、归档工具和链接器，最低 API 24；App 的 `android/app/build.gradle.kts` 写死同一个 NDK，不用 Flutter 默认的 28.2.13676358，核心流水线的交叉编译和打包用的是同一套编译器。iOS 在 macOS 15 运行器上用 Xcode，`IPHONEOS_DEPLOYMENT_TARGET` 是 15.0，这是 Flutter 3.50 的最低版本。
-5. `usir-ffi` 的自检把三样都走一遍：SQLCipher 库写入并读回、确认文件是密文；SDK 的存储带密钥打开并写入；WebRTC 生成数据通道的提议。报告带核心库的版本和每一项的耗时。App 的集成测试 `app/integration_test/selfcheck_test.dart` 在 Android 模拟器（API 35，google_apis，x86_64，运行器开 KVM）和 iOS 模拟器上调用它。
+5. `usir-ffi` 的自检把三样都走一遍：SQLCipher 库写入并读回、确认文件是密文；SDK 的存储带密钥打开并写入；WebRTC 生成数据通道的提议。报告带核心库的版本和每一项的耗时。App 的集成测试 `app/integration_test/selfcheck_test.dart` 在 Android 模拟器（API 35，google_apis，x86_64，运行器开 KVM）和 iOS 模拟器上调用它。App 打开核心库一律经过 `app/lib/core_api/library.dart` 的 `loadCoreLibrary()`：iOS 上的静态库链接进插件的 `usir_rust_builder.framework`，生成的代码默认去找的 `usir_ffi.framework` 并不存在，所以在 iOS 上打开插件的框架；别的平台用生成的代码默认的位置。
 6. App 的打包：Flutter 3.50.3（Dart 3.14.3）写在 `app/.flutter-version`，CI 用 `tools/ci/install-flutter.sh` 从 Google 的发布桶下载并核对写死的 SHA-256。绑定用 flutter_rust_bridge 2.13.0，Rust 的 crate、Dart 的包和代码生成器三者版本相同，代码生成器要的 cargo-expand 固定为 1.0.130；`tools/gen_ffi.sh` 生成两侧的绑定，结果提交进仓库。`usir-ffi` 同时产出动态库（Android、Linux）和静态库（iOS）。Android 出 arm64-v8a 和 x86_64 两种；iOS 出真机和 Apple 芯片模拟器两种，不编 x86_64 的模拟器。
 7. 核心库由 `app/rust_builder/` 这个插件在 Gradle 和 Xcode 打包时用 cargokit 从源码编译。cargokit 拷自 flutter_rust_bridge 2.13.0 的模板，有下面几处改动，代码里都标了 `U社:`，升级时照着重做：
    - 工具链读工作区的 `rust-toolchain.toml`，原来固定用 `rustup run stable`；`rustup toolchain list` 里以版本号命名的工具链也算已安装，原来只认 stable、beta、nightly。
@@ -31,6 +31,7 @@
    - `build_pod.sh` 不再把整个编译环境（`env`）打印进构建日志。
    - iOS 的 podspec 补上静态库要的系统框架，清单由 mobile-build 的 ios 任务用 `--print native-static-libs` 核对。
    - 去掉了只给 Linux、Windows 和 macOS 桌面用的 CMake 脚本和 Windows 的启动脚本；拷入的文件补上上游的许可证标识 `MIT OR Apache-2.0`。
+8. CI 上的模拟器：Android 的模拟器由 `tools/ci/android-emulator.sh` 启动，等到开机完成，最多 10 分钟，模拟器退出或超时就打印它的日志并失败。iOS 用和所选 Xcode 的模拟器 SDK 同一版本的系统（`tools/ci/ios_simulator.py`）：Xcode 16.4 配 iOS 26 的模拟器时，测试一直卡住到任务超时。flutter 工具在 iOS 模拟器上偶尔一直等不到 App 的 VM Service 地址（flutter/flutter#181771），`tools/ci/device-test.sh` 等 3 分钟还没等到就结束这一次、关掉 App 重来，最多三次。每一步都有超时，模拟器上的测试日志在任务日志里摘出要点，失败时整份作为产物保存。
 
 ## 理由
 
@@ -42,7 +43,7 @@
 
 - 加依赖时不能引入 ring、native-tls 或 openssl crate，否则 deps 任务失败；新的 C 依赖要在 core 流水线的 android 任务和 mobile-build 的 iOS 任务里都编过。
 - Android 的冷编译在 CI 的 4 核运行器上约 2 到 3 分钟；本地交叉编译要装 NDK、perl 和 make。
+- mobile-build 的实测（2026-12-17，#139 分支上的第一次全部通过）：android 任务 26 分钟，运行器是 Ubuntu 24.04、4 核、15 GiB 内存，模拟器约 30 秒开机，自检连同 debug 构建 6 分 39 秒，两种发布包 16 分 31 秒，`libusir_ffi.so` 是 42 MB（arm64-v8a）和 48 MB（x86_64），各 LOAD 段都按 16 KB 对齐；ios 任务 49 分钟，运行器是 macOS 15.8、Apple 芯片 3 核、7 GiB 内存、Xcode 16.4，模拟器是 iPhone 16（iOS 18.5），自检连同构建 14 分 29 秒（其中一次是 3 分钟后的重试），模拟器包 3 分 09 秒，不签名的真机构建 25 分 32 秒。自检的三项（SQLCipher、SDK 的存储、WebRTC 的提议）在 Android 模拟器上是 6、65、27 毫秒，在 iOS 模拟器上是 27、358、161 毫秒；SQLCipher 的密码实现分别是 OpenSSL 和 CommonCrypto，和第 3 条一致。mobile-build 只在合并到主干后运行，改了打包的 PR 合并前在自己的分支上手动触发一次。
 - SQLCipher 的版本跟着 matrix-sdk 走。现在的 `sqlcipher-src` 419.0.6 有一条安全公告 RUSTSEC-2026-0502，修复要 `libsqlite3-sys` 0.40，在 `deny.toml` 里暂时列为例外，跟进见 issue #6。在那之前只打开 App 自己在私有目录里建的数据库，不打开别人提供的 SQLite 文件。
 - Android 上 reqwest 用 `rustls-platform-verifier` 按系统的证书库校验证书。它要在原生层用 JNI 初始化（`rustls_platform_verifier::android::init_with_env`），还要把它的 Android 组件（crate `rustls-platform-verifier-android` 带的本地 Maven 仓库）加进 Gradle 依赖，否则第一次校验证书时出错，连不上 HTTPS 的服务器。自检不联网，不受影响；在 Android 上第一次连真实服务器之前由 WP9 和 WP3 解决，见 #74。
 - 改 C1 接口（`core/usir-ffi/src/api/`）的 PR 要用 `tools/gen_ffi.sh` 重新生成绑定并一起提交。升级 Flutter 要同时改 `app/.flutter-version` 和 `tools/ci/install-flutter.sh` 里的校验值；升级 flutter_rust_bridge 要同时改 `core/Cargo.toml`、`app/pubspec.yaml` 和 `tools/gen_ffi.sh`，并重新生成。
-- 状态是“提议”：mobile-build 在 Android 模拟器和 iOS 模拟器上跑完自检、把编译耗时和运行器的配置写进来之后，改为“已采纳”。

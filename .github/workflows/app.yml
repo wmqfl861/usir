@@ -1,9 +1,29 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 #
-# Pipeline for the Flutter app (app/). Called from ci.yml.
-# Empty shell for now: 0B step 2 fills it in: analysis, widget tests, screenshot
-# comparison, scenario tests shared by the mock and the real core, and the
-# Dart/Gradle/CocoaPods license checks.
+# Pipeline for the Flutter app (app/). Called from ci.yml; it also runs for
+# changes to core/, because most changes of the C1 interface come from the
+# core library's work packages (tools/ci/pipelines.yaml).
+#
+#   analyze   dart format, flutter analyze; the bindings (tools/gen_ffi.sh)
+#             and the text classes (tools/gen_l10n.sh) generated again must
+#             equal the committed ones; both languages have the same texts;
+#             the generated Dart calls the core library only where the mock
+#             core can stand in (tools/ci/app_checks.py); the font of the
+#             screenshot tests has every character of the texts
+#   test      flutter test: the widget tests, the screenshots and the shared
+#             scenarios against the mock core, then the scenarios against
+#             the core library built for Linux (test/host_core/); the
+#             screenshots that differ are kept as the artifact golden-failures
+#   licenses  Dart packages and CocoaPods every time; the Gradle runtime
+#             dependencies when app/android/ or app/pubspec.lock changed
+#             (tools/ci/app_licenses.py)
+#   test font when tools/fonts/ or app/test/fonts/ changed: builds the font
+#             of the screenshot tests again from the pinned Ubuntu package
+#             and compares it with the committed one; the artifact
+#             test-font holds the files built (tools/fonts/golden_font.py)
+#
+# Flutter comes from tools/ci/install-flutter.sh, the Rust of
+# core/rust-toolchain.toml from rustup. Caches are written only on main.
 
 name: app
 
@@ -13,10 +33,245 @@ on:
 permissions:
   contents: read
 
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_NET_RETRY: "10"
+  FRB_CODEGEN_VERSION: "2.13.0"
+  CARGO_EXPAND_VERSION: "1.0.130"
+
 jobs:
-  shell:
-    name: shell
+  analyze:
+    name: analyze
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 60
     steps:
-      - run: echo "the app pipeline is an empty shell; see .github/workflows/app.yml"
+      - uses: actions/checkout@v6
+      - run: tools/ci/runner-info.sh
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: toolchains
+        run: |
+          (cd core && rustup toolchain install && rustc -vV)
+          tools/ci/install-flutter.sh
+      - name: system libraries
+        # SQLCipher links the system libcrypto on Linux; cargo expand builds
+        # the dependencies of usir-ffi.
+        run: dpkg -s libssl-dev pkg-config >/dev/null 2>&1 || (sudo apt-get update && sudo apt-get install -y libssl-dev pkg-config)
+      - id: tools-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/bin/flutter_rust_bridge_codegen
+            ~/.cargo/bin/cargo-expand
+          key: frb-${{ env.FRB_CODEGEN_VERSION }}-expand-${{ env.CARGO_EXPAND_VERSION }}-${{ hashFiles('core/rust-toolchain.toml') }}
+      - name: install the code generators
+        if: steps.tools-cache.outputs.cache-hit != 'true'
+        working-directory: core
+        # --locked builds them with the versions and checksums of their own
+        # lock files.
+        run: |
+          cargo install flutter_rust_bridge_codegen --version "$FRB_CODEGEN_VERSION" --locked
+          cargo install cargo-expand --version "$CARGO_EXPAND_VERSION" --locked
+      - uses: actions/cache/save@v6
+        if: github.ref == 'refs/heads/main' && steps.tools-cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.cargo/bin/flutter_rust_bridge_codegen
+            ~/.cargo/bin/cargo-expand
+          key: ${{ steps.tools-cache.outputs.cache-primary-key }}
+      - id: cache
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            core/target
+          key: app-analyze-${{ hashFiles('core/rust-toolchain.toml', 'core/Cargo.lock') }}
+          restore-keys: app-analyze-
+      - name: dependencies
+        working-directory: app
+        run: flutter pub get
+      - name: format
+        working-directory: app
+        run: dart format --output=none --set-exit-if-changed lib test integration_test
+      - name: analyze
+        working-directory: app
+        run: flutter analyze
+      - name: bindings are up to date
+        run: tools/gen_ffi.sh --check
+      - name: text classes are up to date
+        run: tools/gen_l10n.sh --check
+      - name: texts in both languages
+        run: python3 tools/ci/app_checks.py l10n
+      - name: every call can be mocked
+        run: python3 tools/ci/app_checks.py ffi-calls
+      - name: the test font has every character
+        # Only fontTools, at the version of tools/requirements.txt.
+        run: |
+          pip install "$(grep '^fonttools==' tools/requirements.txt)"
+          python3 tools/fonts/golden_font.py coverage
+      - name: prune target
+        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        run: tools/ci/prune-cargo-target.sh
+      - uses: actions/cache/save@v6
+        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            core/target
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+
+  test:
+    name: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+      - run: tools/ci/runner-info.sh
+      - name: toolchains
+        run: |
+          (cd core && rustup toolchain install && rustc -vV)
+          tools/ci/install-flutter.sh
+      - name: system libraries
+        run: dpkg -s libssl-dev pkg-config >/dev/null 2>&1 || (sudo apt-get update && sudo apt-get install -y libssl-dev pkg-config)
+      - id: cache
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            core/target
+          key: app-test-${{ hashFiles('core/rust-toolchain.toml', 'core/Cargo.lock') }}
+          restore-keys: app-test-
+      - name: core library for Linux
+        working-directory: core
+        run: cargo build -p usir-ffi --locked
+      - name: dependencies
+        working-directory: app
+        run: flutter pub get
+      - name: against the mock core
+        working-directory: app
+        run: flutter test --exclude-tags host-core
+      - name: against the core library
+        working-directory: app
+        run: flutter test --tags host-core
+      - name: keep the screenshots that differ
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: golden-failures
+          path: app/test/**/failures/
+          if-no-files-found: ignore
+          retention-days: 14
+      - name: prune target
+        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        run: tools/ci/prune-cargo-target.sh
+      - uses: actions/cache/save@v6
+        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            core/target
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+
+  licenses:
+    name: licenses
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - run: pip install -r tools/requirements.txt
+      - name: toolchains
+        run: tools/ci/install-flutter.sh
+      - name: dependencies
+        working-directory: app
+        run: flutter pub get
+      - name: Dart packages
+        run: python3 tools/ci/app_licenses.py dart
+      - name: CocoaPods
+        run: python3 tools/ci/app_licenses.py pods
+      - id: changes
+        name: did the Android build change
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          case "$EVENT" in
+            pull_request) base="$PR_BASE" ;;
+            push) base="$PUSH_BEFORE" ;;
+            *) base="" ;;
+          esac
+          if [ -z "$base" ] || ! git cat-file -e "$base^{commit}" 2>/dev/null ||
+             [ -n "$(git diff --name-only "$base" HEAD -- app/android app/pubspec.lock app/licenses/gradle.yaml)" ]; then
+            echo "gradle=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "gradle=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Gradle runtime dependencies
+        if: steps.changes.outputs.gradle == 'true'
+        working-directory: app
+        run: |
+          flutter build apk --config-only --release --target-platform android-arm64,android-x64
+          (cd android && ./gradlew -q :app:dependencies --configuration releaseRuntimeClasspath \
+            -Ptarget-platform=android-arm64,android-x64) > "$RUNNER_TEMP/gradle-deps.txt"
+          python3 ../tools/ci/app_licenses.py gradle "$RUNNER_TEMP/gradle-deps.txt"
+
+  test-font:
+    name: test font
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - id: changes
+        name: did the test font change
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          case "$EVENT" in
+            pull_request) base="$PR_BASE" ;;
+            push) base="$PUSH_BEFORE" ;;
+            *) base="" ;;
+          esac
+          if [ -z "$base" ] || ! git cat-file -e "$base^{commit}" 2>/dev/null ||
+             [ -n "$(git diff --name-only "$base" HEAD -- tools/fonts app/test/fonts tools/requirements.txt)" ]; then
+            echo "font=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "font=false" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/setup-python@v6
+        if: steps.changes.outputs.font == 'true'
+        with:
+          python-version: "3.13"
+      - if: steps.changes.outputs.font == 'true'
+        run: pip install -r tools/requirements.txt
+      - name: download the package
+        if: steps.changes.outputs.font == 'true'
+        run: python3 tools/fonts/golden_font.py fetch "$RUNNER_TEMP/font-package"
+      - name: build
+        if: steps.changes.outputs.font == 'true'
+        run: python3 tools/fonts/golden_font.py build "$RUNNER_TEMP/font-package" "$RUNNER_TEMP/test-font"
+      - uses: actions/upload-artifact@v6
+        if: steps.changes.outputs.font == 'true'
+        with:
+          name: test-font
+          path: ${{ runner.temp }}/test-font/
+          if-no-files-found: error
+          retention-days: 14
+      - name: the committed font is the one built
+        if: steps.changes.outputs.font == 'true'
+        run: python3 tools/fonts/golden_font.py check "$RUNNER_TEMP/test-font"

@@ -15,8 +15,16 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  flutter_localizations:
+    sdk: flutter
   material_ui: ^1.14.0
   flutter_rust_bridge: 2.13.0
+  # Rust enums with data become freezed sealed classes in the bindings.
+  freezed_annotation: ^3.1.0
+  # The version is the one flutter_localizations pins.
+  intl: any
+  # The data and cache directories handed to the core library.
+  path_provider: ^2.1.6
   # Builds core/usir-ffi into the app with cargokit.
   usir_rust_builder:
     path: rust_builder
@@ -27,8 +35,12 @@ dev_dependencies:
   integration_test:
     sdk: flutter
   flutter_lints: ^6.0.0
-  # The app's data directory for the self-check.
-  path_provider: ^2.1.6
+  # Run by tools/gen_ffi.sh through the code generator.
+  build_runner: ^2.17.2
+  freezed: ^4.0.3
 
 flutter:
   uses-material-design: true
+  # Needed by `flutter gen-l10n`, which tools/gen_l10n.sh runs once per
+  # feature directory. There is no l10n.yaml, so builds generate nothing.
+  generate: true

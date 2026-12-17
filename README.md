@@ -97,7 +97,27 @@ set -a; eval "$(tools/ci/android-env.sh aarch64-linux-android)"; set +a
 cargo build --manifest-path core/Cargo.toml -p usir-ffi --target aarch64-linux-android
 ```
 
-iOS 只能在 macOS 上编译，CI 里由 mobile-build 流水线的 ios-core 任务完成，可以在 GitHub 上手动触发。验证原型不在工作区里，写法见 [core/spikes/README.md](core/spikes/README.md)。
+iOS 只能在 macOS 上编译，CI 里由 mobile-build 流水线的 ios 任务在打包 App 时一起编，可以在 GitHub 上手动触发。验证原型不在工作区里，写法见 [core/spikes/README.md](core/spikes/README.md)。
+
+## App（Flutter）
+
+`app/` 是 Flutter App，目录和常用命令见 [app/README.md](app/README.md)，测试的写法见 `CONTRIBUTING.md` 的“App 的界面测试”。
+
+要装的工具：
+
+- Flutter 3.50.3（Dart 3.14.3），版本写在 `app/.flutter-version`。`tools/ci/install-flutter.sh` 从 Google 的发布桶下载并核对写死的 SHA-256，装进 `$FLUTTER_HOME`（默认 `~/flutter`），支持 Linux x86_64 和 Apple 芯片的 macOS。装好后把 `$FLUTTER_HOME/bin` 加进 `PATH`。开发容器里实测可用，SDK 连同第一次运行时下载的引擎文件约 2.3 GB，`flutter pub get` 之后 `~/.pub-cache` 约 0.8 GB。
+- 上一节的 Rust 和系统软件包：对着本机版核心库的测试要先 `cargo build -p usir-ffi`，打包时 cargokit 从源码编译核心库。
+- 改 C1 接口时才需要：flutter_rust_bridge 的代码生成器和它调用的 cargo-expand，版本固定，`cargo install flutter_rust_bridge_codegen --version 2.13.0 --locked` 和 `cargo install cargo-expand --version 1.0.130 --locked`。
+- 截图测试的字体已经提交在 `app/test/fonts/`，平常不用做；要加字时的做法见那里的 README。
+
+本地检查，与 CI 的 app 流水线相同，只少了 Gradle 依赖的许可证名单（要 Android SDK）：
+
+```sh
+export PATH="${FLUTTER_HOME:-$HOME/flutter}/bin:$PATH"
+tools/check.sh app   # 格式、静态检查、绑定和文案是否过期、对着两种核心的测试、截图比对、许可证名单
+```
+
+Android 的打包要 Android SDK 和 NDK 27.3.13750724，iOS 要 macOS 和 Xcode，模拟器要硬件虚拟化，开发容器里都做不了。它们在 CI 的 mobile-build 流水线里跑：Android 和 iOS 的安装包，以及两个平台的模拟器上的核心库自检和冒烟测试。改了 `core/`、`app/` 或打包用的脚本的 PR 合并到主干后它自动运行，也可以在自己的分支上手动触发，只选一个平台。做法和理由见架构决定记录 [0006](docs/adr/0006-three-target-build.md)。
 
 ## 开发容器的实测结论
 
@@ -112,7 +132,7 @@ iOS 只能在 macOS 上编译，CI 里由 mobile-build 流水线的 ios-core 任
 | 用容器网络模拟 NAT | 能。一个带 `NET_ADMIN` 的路由容器连接两个网络，开启转发并做 `MASQUERADE`。实测默认的 `MASQUERADE` 是端点无关的映射加按地址和端口过滤（端口受限锥形），加 `--random-fully` 是对称型 NAT。完全锥形和地址受限锥形需要额外的转发规则，没有实测 | 网络必须用 `-o com.docker.network.bridge.gateway_mode_ipv4=nat-unprotected` 创建。否则 Docker 28 以后加在 raw 表里的规则会丢弃在两个桥接网络之间转发的包。做法和脚本见 `tools/dev/probe.sh` |
 | 宿主上装系统软件包 | 能，Ubuntu 的软件源放行，`apt-get install` 实测可用 | 需要时可以在宿主上装。容器里仍然不能装 |
 | 访问公网 | 只支持 443 端口上的 HTTPS，经代理。WebSocket、gRPC、其他端口和裸 TCP 不通 | 开发容器里的测试只连本机的服务。连公网测试环境的测量放在 CI 和真机上 |
-| 自带的工具 | Rust 1.97、Python 3.13、Node 22、Go 1.24、uv。有 PostgreSQL 16 的客户端，没有服务端。没有 Flutter 和 Dart | Flutter 和 Dart 的 SDK 要自己下载，`storage.googleapis.com` 可以访问。注意用 Python 解压 zip 不保留可执行权限，解压后要对 `bin/` 下的文件 `chmod +x` |
+| 自带的工具 | Rust 1.97、Python 3.13、Node 22、Go 1.24、uv。有 PostgreSQL 16 的客户端，没有服务端。没有 Flutter 和 Dart | `storage.googleapis.com` 可以访问，用 `tools/ci/install-flutter.sh` 下载并核对，见“App（Flutter）”一节 |
 | 机器资源 | 4 核、15 GB 内存 | |
 | 编译手机安装包、运行模拟器 | 不能。Android SDK 的下载地址被网络策略拦截，容器没有硬件虚拟化，iOS 需要 macOS | 在 CI 里做，用 `gh api` 读取 CI 的结果 |
 | GitHub 的操作 | 只能用 `gh api` 调 REST 接口，只限本仓库。建分支、推送（包括工作流文件）、开 PR、建标签和 issue、合并都可以；修改分支保护的接口被代理拒绝 | 分支保护由项目方在 GitHub 的设置里开启 |
