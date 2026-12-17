@@ -217,14 +217,40 @@ def signing_canonical() -> dict[str, Any]:
         canonical_case("nan", '{"a":NaN}'),
         canonical_case("duplicate-key", '{"a":1,"a":2}'),
         canonical_case("lone-surrogate", '{"a":"\\ud800"}'),
+        canonical_case(
+            "depth-128",
+            nested_text(ref.MAX_DEPTH),
+            "Objects and arrays may nest 128 levels deep, the outermost counting as level 1; "
+            "the number inside does not count. Objects and arrays alternate, so a parser "
+            "that counts only one of them lets depth-129 through.",
+        ),
+        canonical_case(
+            "depth-129",
+            nested_text(ref.MAX_DEPTH + 1),
+            "One level deeper than signing.md allows: not JSON at all.",
+        ),
+        canonical_case(
+            "huge-integer",
+            '{"a":1' + "0" * 4999 + "}",
+            "5000 digits, out of range like any integer beyond 2^53-1. Python refuses to "
+            "convert more than 4300 digits by default; the answer is still this reason code.",
+        ),
     ]
     return vector_file(
         "signing/canonical-json",
         "contracts/formats/signing.md",
         "Canonical JSON as in Matrix, plus the restrictions of U社: no floats, integers "
-        "within +/-(2^53-1), no duplicate keys, valid Unicode only.",
+        "within +/-(2^53-1), no duplicate keys, valid Unicode only, at most 128 levels "
+        "of objects and arrays.",
         cases=cases,
     )
+
+
+def nested_text(levels: int) -> str:
+    """JSON text of `levels` objects and arrays in turn, the outermost an object, around 0."""
+    opening = "".join('{"a":' if level % 2 == 0 else "[" for level in range(levels))
+    closing = "".join("}" if level % 2 == 0 else "]" for level in reversed(range(levels)))
+    return opening + "0" + closing
 
 
 # Edwards25519 in affine coordinates, only to build the signatures below that no

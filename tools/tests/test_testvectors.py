@@ -131,6 +131,31 @@ def test_canonical_json_of_the_accepted_inputs() -> None:
         assert case["canonical_hex"] == expected.encode("utf-8").hex(), case["id"]
 
 
+def _levels(value: object) -> int:
+    if isinstance(value, dict):
+        return 1 + max(map(_levels, value.values()), default=0)
+    if isinstance(value, list):
+        return 1 + max(map(_levels, value), default=0)
+    return 0
+
+
+def test_the_nesting_cases_are_128_and_129_levels_of_both_kinds() -> None:
+    cases = {c["id"]: c for c in _load("signing/canonical-json.json")["cases"]}
+    for case_id, depth in (("depth-128", 128), ("depth-129", 129)):
+        text = cases[case_id]["input"]
+        assert _levels(json.loads(text)) == depth, case_id
+        assert (text.count("{"), text.count("[")) == ((depth + 1) // 2, depth // 2), case_id
+    assert "canonical" in cases["depth-128"]
+    assert cases["depth-129"]["error"] == "invalid_json"
+
+
+def test_the_huge_integer_is_longer_than_python_converts_by_default() -> None:
+    case = next(c for c in _load("signing/canonical-json.json")["cases"] if c["id"] == "huge-integer")
+    digits = case["input"].removeprefix('{"a":').removesuffix("}")
+    assert digits.isdigit() and len(digits) > 4300
+    assert case["error"] == "integer_out_of_range"
+
+
 @pytest.fixture(scope="module")
 def ed25519() -> dict:
     return _load("signing/ed25519.json")
