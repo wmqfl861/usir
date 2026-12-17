@@ -3,10 +3,12 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
 import pytest
+import yaml
 from synapse.api.errors import SynapseError
 
 from usir_synapse import UsirModule
@@ -195,3 +197,21 @@ def test_the_list_is_read_back_from_the_database(admin: Admin) -> None:
     assert admin.governance.servers.allowed("spam.example")
     resolve(blocked.load())
     assert not admin.governance.servers.allowed("spam.example")
+
+
+def test_every_admin_route_of_governance_is_in_the_contract(admin: Admin) -> None:
+    contract = Path(__file__).resolve().parents[4] / "contracts/http/admin-governance.yaml"
+    paths = yaml.safe_load(contract.read_text())["paths"]
+    operations = {
+        (method.upper(), path.removeprefix(constants.HTTP_ADMIN_V1))
+        for path, item in paths.items()
+        for method in item
+        if method in ("get", "put", "post", "delete", "patch")
+    }
+    routes = {
+        (route.method, route.template)
+        for route in admin.module.ctx.router.routes(Group.ADMIN)
+        if route.owner == "wp10"
+    }
+    assert len(routes) > 20
+    assert routes - operations == set()
