@@ -184,8 +184,33 @@ check_app() {
     skip app "install Flutter 3.50.3"
     return
   fi
+  step "app pub get" bash -c "cd app && flutter pub get >/dev/null"
+  step "app format" bash -c \
+    "cd app && dart format --output=none --set-exit-if-changed lib test integration_test"
   step "app analyze" bash -c "cd app && flutter analyze"
-  step "app tests" bash -c "cd app && flutter test"
+  if have flutter_rust_bridge_codegen && have cargo-expand; then
+    step "app bindings" tools/gen_ffi.sh --check
+  else
+    skip "app bindings" "cargo install flutter_rust_bridge_codegen --version 2.13.0 --locked, and cargo-expand 1.0.130"
+  fi
+  step "app text classes" tools/gen_l10n.sh --check
+  step "app texts in both languages" python3 tools/ci/app_checks.py l10n
+  step "app calls the mock can stand in for" python3 tools/ci/app_checks.py ffi-calls
+  if py_has fontTools; then
+    step "app test font has every character" python3 tools/fonts/golden_font.py coverage
+  else
+    skip "app test font has every character" "pip install -r tools/requirements.txt"
+  fi
+  step "app tests on the mock core" bash -c "cd app && flutter test --exclude-tags host-core"
+  if have cargo; then
+    step "app tests on the core library" bash -c \
+      "(cd core && cargo build -p usir-ffi --locked) && cd app && flutter test --tags host-core"
+  else
+    skip "app tests on the core library" "install Rust with rustup"
+  fi
+  step "app Dart licenses" python3 tools/ci/app_licenses.py dart
+  step "app CocoaPods licenses" python3 tools/ci/app_licenses.py pods
+  skip "app Gradle licenses" "they need the Android SDK, CI runs them"
 }
 
 # node_ok <dir>: the Node on PATH suits the project in <dir>: the major version
@@ -216,7 +241,8 @@ check_web() {
 
 check_tools() {
   local missing
-  missing=$(first_missing pytest "${CONTRACTS_MODULES[@]}")
+  # The tests of tools/fonts/ build fonts with fontTools.
+  missing=$(first_missing pytest "${CONTRACTS_MODULES[@]}" fontTools)
   if [ -n "$missing" ]; then
     skip tools "pip install -r tools/requirements.txt (no module $missing)"
     return

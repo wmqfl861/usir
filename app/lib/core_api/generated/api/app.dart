@@ -6,37 +6,264 @@
 // ignore_for_file: invalid_use_of_internal_member, unused_import, unnecessary_import
 
 import '../frb_generated.dart';
+import 'auth.dart';
+import 'backup.dart';
+import 'chats.dart';
+import 'communities.dart';
+import 'diagnostics.dart';
+import 'directory.dart';
 import 'error.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
+import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
+
+import 'push.dart';
+import 'security.dart';
+import 'settings.dart';
+part 'app.freezed.dart';
+
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<UsirApp>>
 abstract class UsirApp implements RustOpaqueInterface {
+  /// Sign-up, login, logout and takeover.
+  AuthApi auth();
+
+  /// Backups, migration and restoring.
+  BackupApi backup();
+
+  /// Private chats.
+  ChatsApi chats();
+
+  /// The communities the account belongs to.
+  CommunitiesApi communities();
+
   /// The version of the core library.
   String coreVersion();
 
-  /// The data directory the app was opened with.
-  String dataDir();
+  /// Measurements for diagnostics, without any message content.
+  DiagnosticsApi diagnostics();
+
+  /// The community directory.
+  DirectoryApi directory();
+
+  /// The notices waiting for the user: the whole list first and on
+  /// every change.
+  Stream<List<Notice>> notices();
 
   /// Opens the core library. Fails if the data directory does not exist.
-  static Future<UsirApp> open({required AppConfig config}) =>
-      RustLib.instance.api.crateApiAppUsirAppOpen(config: config);
+  static Future<UsirApp> open({
+    required AppConfig config,
+    required HostServices host,
+  }) => RustLib.instance.api.crateApiAppUsirAppOpen(config: config, host: host);
+
+  /// Where a link or QR code points to; the single entry for both.
+  Future<LinkTarget> openLink({required String link});
+
+  /// Push registration.
+  PushApi push();
+
+  /// Devices, verification, recovery and identity changes.
+  SecurityApi security();
+
+  /// The session state: the current one first, then every change.
+  Stream<SessionState> sessionState();
+
+  /// The app went to the foreground (`true`) or the background.
+  void setForeground({required bool foreground});
+
+  /// The device's network changed.
+  void setNetwork({required NetworkKind network});
+
+  /// Profile and settings.
+  SettingsApi settings();
 }
 
-/// What the app tells the core library when opening it.
+/// How the app was built and how it runs.
 class AppConfig {
-  /// The app's private data directory, for the archive and the SDK's stores.
-  final String dataDir;
+  /// The app's version, as shown to users.
+  final String appVersion;
 
-  const AppConfig({required this.dataDir});
+  /// The user interface language, a BCP 47 tag such as `zh-Hans` or `en`.
+  final String locale;
+
+  const AppConfig({required this.appVersion, required this.locale});
 
   @override
-  int get hashCode => dataDir.hashCode;
+  int get hashCode => appVersion.hashCode ^ locale.hashCode;
 
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
       other is AppConfig &&
           runtimeType == other.runtimeType &&
-          dataDir == other.dataDir;
+          appVersion == other.appVersion &&
+          locale == other.locale;
+}
+
+/// What the platform gives the core library when it opens: the file paths,
+/// and whether the app is in the foreground and on which network. Changes
+/// come later through [`UsirApp::set_foreground`] and
+/// [`UsirApp::set_network`]. The secure hardware is the native
+/// `SecretStore` of C2, not part of this.
+class HostServices {
+  /// The app's private data directory: the archive and the SDK's stores.
+  final String dataDir;
+
+  /// The cache directory, which the system may clear.
+  final String cacheDir;
+
+  /// Whether the app opens in the foreground.
+  final bool foreground;
+
+  /// The network when the app opens.
+  final NetworkKind network;
+
+  const HostServices({
+    required this.dataDir,
+    required this.cacheDir,
+    required this.foreground,
+    required this.network,
+  });
+
+  @override
+  int get hashCode =>
+      dataDir.hashCode ^
+      cacheDir.hashCode ^
+      foreground.hashCode ^
+      network.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is HostServices &&
+          runtimeType == other.runtimeType &&
+          dataDir == other.dataDir &&
+          cacheDir == other.cacheDir &&
+          foreground == other.foreground &&
+          network == other.network;
+}
+
+@freezed
+sealed class LinkTarget with _$LinkTarget {
+  const LinkTarget._();
+
+  /// A user's link or QR code: the app opens the profile.
+  const factory LinkTarget.user({
+    /// The account; opaque.
+    required String userId,
+  }) = LinkTarget_User;
+
+  /// A community's link: the app shows its preview.
+  const factory LinkTarget.community({
+    /// The community; opaque.
+    required String communityId,
+  }) = LinkTarget_Community;
+}
+
+/// The kind of network the device uses.
+enum NetworkKind {
+  /// No network.
+  none,
+
+  /// Wi-Fi or Ethernet.
+  wifi,
+
+  /// Mobile data.
+  cellular,
+
+  /// Connected, kind not known.
+  unknown,
+}
+
+/// Something that waits for the user.
+class Notice {
+  /// Opaque, stable identifier.
+  final String id;
+
+  /// What it is about.
+  final NoticeKind kind;
+
+  /// The account, community or room it concerns; opaque.
+  final String subjectId;
+
+  /// When it arrived, milliseconds since the Unix epoch.
+  final PlatformInt64 createdAtMs;
+
+  const Notice({
+    required this.id,
+    required this.kind,
+    required this.subjectId,
+    required this.createdAtMs,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^ kind.hashCode ^ subjectId.hashCode ^ createdAtMs.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is Notice &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          kind == other.kind &&
+          subjectId == other.subjectId &&
+          createdAtMs == other.createdAtMs;
+}
+
+/// What a notice is about.
+enum NoticeKind {
+  /// Someone asks to start a private chat.
+  dmRequest,
+
+  /// Someone asks to join a community the account manages.
+  joinRequest,
+
+  /// A report in a community the account manages.
+  report,
+
+  /// The identity of a contact changed.
+  identityChanged,
+
+  /// An announcement of the server's operator.
+  operatorAnnouncement,
+}
+
+/// Where the account stands.
+enum SessionPhase {
+  /// No account on this device.
+  signedOut,
+
+  /// Logged in and usable.
+  signedIn,
+
+  /// Logged in on this device, waiting for the takeover from the old one.
+  takeoverPending,
+
+  /// The account is readable but cannot send, for example after it was
+  /// logged in on another device.
+  readOnly,
+}
+
+/// The session as the app shows it.
+class SessionState {
+  /// Where the account stands.
+  final SessionPhase phase;
+
+  /// The account, once logged in.
+  final String? userId;
+
+  const SessionState({required this.phase, this.userId});
+
+  @override
+  int get hashCode => phase.hashCode ^ userId.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SessionState &&
+          runtimeType == other.runtimeType &&
+          phase == other.phase &&
+          userId == other.userId;
 }

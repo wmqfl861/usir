@@ -1,0 +1,15 @@
+{
+  "@@locale": "zh",
+  "messagesTab": "消息",
+  "@messagesTab": {
+    "description": "Label of the Messages tab in the bottom navigation bar."
+  },
+  "messagesTitle": "消息",
+  "@messagesTitle": {
+    "description": "Title of the Messages page."
+  },
+  "messagesEmpty": "还没有私聊",
+  "@messagesEmpty": {
+    "description": "Shown on the Messages page while there are no private chats."
+  }
+}
