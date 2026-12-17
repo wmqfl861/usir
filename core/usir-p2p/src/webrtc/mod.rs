@@ -74,10 +74,12 @@ pub const ATTEMPT_LIFETIME: Duration = Duration::from_secs(30);
 /// ignored.
 pub const MAX_REMOTE_CANDIDATES: usize = 64;
 
-/// How long the session of an offer that expired unanswered is remembered,
-/// so that an answer that still comes gets a bye: longer than a fresh
-/// answer can take to arrive (its validity plus the clock tolerance).
-const EXPIRED_MEMORY: Duration = Duration::from_secs(120);
+/// How long a session that is over is remembered: one whose offer expired
+/// unanswered, so that an answer that still comes gets a bye, and one this
+/// side accepted, so that the same offer is not accepted again. Longer than
+/// a fresh signal can take to arrive (its validity plus the clock
+/// tolerance).
+const SESSION_MEMORY: Duration = Duration::from_secs(120);
 
 /// A STUN or TURN server for ICE, as `RTCIceServer` describes it.
 #[derive(Clone, PartialEq, Eq)]
@@ -182,6 +184,9 @@ struct Sessions {
     live: HashMap<SessionId, Arc<Attempt>>,
     /// Offers that expired unanswered, until when they are remembered.
     expired: HashMap<SessionId, Expired>,
+    /// Offers this side accepted whose attempt is over, until when they are
+    /// remembered.
+    accepted: HashMap<SessionId, Timestamp>,
 }
 
 struct Expired {
@@ -191,20 +196,37 @@ struct Expired {
 }
 
 impl Sessions {
-    /// Forgets an attempt that is over. One whose offer expired unanswered
-    /// is remembered until `expired_until`, for a late answer.
-    fn end(&mut self, attempt: &Attempt, expired_until: Option<Timestamp>, now: Timestamp) {
+    /// Whether `session_id` is taken: by an attempt that is not over, or by
+    /// an offer this side accepted before.
+    fn knows(&self, session_id: &SessionId, now: Timestamp) -> bool {
+        self.live.contains_key(session_id) || self.accepted.get(session_id).is_some_and(|until| *until > now)
+    }
+
+    /// Forgets an attempt that is over. With `remember_until` its session
+    /// is remembered until then: an offer of this side that expired
+    /// unanswered, for a late answer; an offer this side accepted, so that
+    /// it is not accepted again.
+    fn end(&mut self, attempt: &Attempt, remember_until: Option<Timestamp>, now: Timestamp) {
         self.live.remove(&attempt.session_id);
         self.expired.retain(|_, expired| expired.until > now);
-        if let Some(until) = expired_until {
-            self.expired.insert(
-                attempt.session_id.clone(),
-                Expired {
-                    peer: attempt.peer.clone(),
-                    room_id: attempt.room_id.clone(),
-                    until,
-                },
-            );
+        self.accepted.retain(|_, until| *until > now);
+        let Some(until) = remember_until else {
+            return;
+        };
+        match attempt.role {
+            Role::Offerer => {
+                self.expired.insert(
+                    attempt.session_id.clone(),
+                    Expired {
+                        peer: attempt.peer.clone(),
+                        room_id: attempt.room_id.clone(),
+                        until,
+                    },
+                );
+            }
+            Role::Answerer => {
+                self.accepted.insert(attempt.session_id.clone(), until);
+            }
         }
     }
 }
@@ -333,14 +355,18 @@ impl Inner {
     }
 
     fn register(&self, attempt: &Arc<Attempt>) -> bool {
+        let now = self.clock.now();
         let mut sessions = lock(&self.sessions);
-        if sessions.live.contains_key(&attempt.session_id) {
+        if sessions.knows(&attempt.session_id, now) {
             return false;
         }
         sessions.live.insert(attempt.session_id.clone(), attempt.clone());
         true
     }
 
+    /// Forgets an attempt that never started, without remembering its
+    /// session: an offer whose answer could not be sent can be accepted
+    /// again.
     fn forget(&self, attempt: &Attempt) {
         lock(&self.sessions).end(attempt, None, self.clock.now());
     }
@@ -445,7 +471,7 @@ impl Connector for WebRtcConnector {
             },
             relay_only: request.relay_only,
             answer_deadline: sent.signal.expires,
-            expired_memory: EXPIRED_MEMORY,
+            expired_memory: SESSION_MEMORY,
             loopback: inner.settings.loopback,
         };
         let task = attempt::offer(
@@ -465,7 +491,7 @@ impl Connector for WebRtcConnector {
             return Err(UsirError::invalid_input("only an offer can be accepted"));
         };
         let inner = &self.inner;
-        if lock(&inner.sessions).live.contains_key(&description.session_id) {
+        if lock(&inner.sessions).knows(&description.session_id, inner.clock.now()) {
             return Err(UsirError::invalid_input("this offer was accepted already"));
         }
         let from = offer.sender_target();

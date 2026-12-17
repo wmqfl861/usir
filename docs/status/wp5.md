@@ -21,7 +21,7 @@
 - 双方同时发起时由私聊引擎处理（账号 ID 按字典序较小的一方的邀请胜出），不在 `Connector` 里。
 - 文件通道（C5 里每个传输中的文件一条）放到第三阶段，和断点续传一起做。
 
-证据：`core/usir-testkit/src/transport/connector/tests.rs`、`core/usir-testkit/src/transport/local/tests.rs`、`core/usir-p2p/src/local/tests.rs`（真实 TCP 连接上的 26 个测试：握手、每一项不一致都失败并作废二维码、不完整和沉默的连接不算、并发上限、来源过滤、重试和时限、取消、分帧）、`core/usir-p2p/src/webrtc/tests.rs`（本机回环上真实的 WebRTC，18 个测试：加密通道双向收发、最大的帧和连续 200 帧的顺序、连接描述不带候选、发起方的候选在应答之后、关闭、邀请过期和迟到的应答、取消和对方取消、30 秒时限、只用中继而没有中继、对方要求只用中继时发起方不发直连候选、随机数被改时双方握手失败、证书指纹被改时通道建不起来、候选和服务器的过滤）、`core/usir-testkit/src/signaling/mod.rs` 和 `core/usir-types/src/signaling.rs` 里的测试，`core/usir-p2p/src/signaling.rs` 里的 `connectors_set_up_channels_over_it`。
+证据：`core/usir-testkit/src/transport/connector/tests.rs`、`core/usir-testkit/src/transport/local/tests.rs`、`core/usir-p2p/src/local/tests.rs`（真实 TCP 连接上的 26 个测试：握手、每一项不一致都失败并作废二维码、不完整和沉默的连接不算、并发上限、来源过滤、重试和时限、取消、分帧）、`core/usir-p2p/src/webrtc/tests.rs`（本机回环上真实的 WebRTC，18 个测试：加密通道双向收发、最大的帧和连续 200 帧的顺序、连接描述不带候选、发起方的候选在应答之后、关闭、邀请过期和迟到的应答、取消和对方取消、30 秒时限、只用中继而没有中继、对方要求只用中继时发起方不发直连候选、随机数被改时双方握手失败、证书指纹被改时通道建不起来、候选和服务器的过滤）、`core/usir-p2p/src/webrtc/attempt/tests.rs`（3 个确定性的测试：时钟在等待开始之前走了，期限也不推迟；邀请过期的同时到的应答也回一条 `bye`）、`core/usir-testkit/src/signaling/mod.rs` 和 `core/usir-types/src/signaling.rs` 里的测试，`core/usir-p2p/src/signaling.rs` 里的 `connectors_set_up_channels_over_it`。
 
 送达协议（验证 10，结论通过）：
 

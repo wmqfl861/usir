@@ -544,6 +544,11 @@ async fn only_offers_can_be_accepted_and_only_once() {
         common_codes::INVALID_INPUT
     );
     within(10, answering.connected()).await.unwrap();
+    // Also once the attempt is over, say for an offer delivered twice.
+    assert_eq!(
+        error_of(pair.bob.connector.accept(&offer, false).await).code,
+        common_codes::INVALID_INPUT
+    );
 }
 
 #[test]

@@ -23,8 +23,11 @@ use webrtc::peer_connection::RTCPeerConnectionState;
 
 use super::channel::{RawChannel, watch};
 use super::peer::{Peer, PeerEvent, fingerprint, remote_candidate_allowed};
-use super::{MAX_REMOTE_CANDIDATES, Sessions, connect_failed, lock, unreachable};
+use super::{MAX_REMOTE_CANDIDATES, SESSION_MEMORY, Sessions, connect_failed, lock, unreachable};
 use crate::session::{self, Binding, Endpoint};
+
+#[cfg(test)]
+mod tests;
 
 /// The side of an attempt.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -92,6 +95,23 @@ pub(super) struct Running {
 
 fn timeout(what: &str) -> UsirError {
     UsirError::new(ErrorKind::Network, common_codes::TIMEOUT, what.to_owned())
+}
+
+/// Completes once `clock` reads `wake` or later. A sleep counts its
+/// duration from its first poll, so one that starts while the clock moves
+/// on (a manual clock in tests moves at any moment, from another thread)
+/// would end late; then another one starts.
+async fn sleep_until(clock: &dyn Clock, wake: Timestamp) {
+    loop {
+        let before = clock.now();
+        if before >= wake {
+            return;
+        }
+        let mut sleep = pin!(clock.sleep(wake.saturating_duration_since(before)));
+        if futures::poll!(sleep.as_mut()).is_pending() && clock.now() == before {
+            sleep.await;
+        }
+    }
 }
 
 fn peer_left(reason: &ByeReason) -> UsirError {
@@ -201,6 +221,10 @@ impl Attempt {
         if !self.settle(Err(err)) {
             return;
         }
+        // Before closing, which takes a while: the signals of the peer that
+        // come in from now on are the connector's, which answers a late
+        // answer with a bye.
+        self.end(expired);
         let connection = lock(&self.connection).take();
         if let Some(connection) = connection {
             connection.close().await;
@@ -208,7 +232,6 @@ impl Attempt {
         if let Some(reason) = bye {
             self.bye(reason).await;
         }
-        self.end(expired);
     }
 
     /// Hands out the channel unless the attempt is over. Returns whether it
@@ -222,11 +245,35 @@ impl Attempt {
         true
     }
 
+    /// Forgets the attempt in the connector. `expired`: how long to
+    /// remember an offer of this side that expired unanswered. An offer
+    /// this side accepted is always remembered, so it is accepted once.
     fn end(&self, expired: Option<Duration>) {
         let now = self.clock.now();
+        let memory = match self.role {
+            Role::Offerer => expired,
+            Role::Answerer => Some(SESSION_MEMORY),
+        };
         if let Some(sessions) = self.sessions.upgrade() {
-            let until = expired.map(|memory| now.saturating_add(memory));
-            lock(&sessions).end(self, until, now);
+            lock(&sessions).end(self, memory.map(|memory| now.saturating_add(memory)), now);
+        }
+    }
+
+    /// After the offer expired and the attempt ended: answers with a bye an
+    /// answer that came in just before it ended. The connector answers the
+    /// later ones; the peer gets one bye either way.
+    async fn refuse_late_answer(&self, inputs: &mut mpsc::UnboundedReceiver<SignalBody>) {
+        let mut late = false;
+        while let Ok(input) = inputs.try_recv() {
+            late |= matches!(input, SignalBody::Answer(_));
+        }
+        let first = late
+            && self
+                .sessions
+                .upgrade()
+                .is_some_and(|sessions| lock(&sessions).expired.remove(&self.session_id).is_some());
+        if first {
+            self.bye(ByeReason::TIMEOUT).await;
         }
     }
 
@@ -293,12 +340,12 @@ impl ConnectAttempt for Attempt {
         if let Some(task) = lock(&self.task).take() {
             task.abort();
         }
+        self.end(None);
         let connection = lock(&self.connection).take();
         if let Some(connection) = connection {
             connection.close().await;
         }
         self.bye(reason).await;
-        self.end(None);
     }
 
     fn timings(&self) -> ConnectTimings {
@@ -320,16 +367,17 @@ pub(super) async fn offer(
     let answer = loop {
         // Too late only after the expiry, as for every other signal.
         let wake = offered.answer_deadline.saturating_add(Duration::from_millis(1));
-        let wait = wake.saturating_duration_since(attempt.clock.now());
-        let input = {
-            let sleep = attempt.clock.sleep(wait);
+        let received = {
+            let sleep = pin!(sleep_until(&*attempt.clock, wake));
             match select(pin!(inputs.recv()), sleep).await {
-                Either::Left((input, _)) => input,
-                Either::Right(_) => {
-                    let err = timeout("the offer expired without an answer");
-                    return attempt.fail(err, None, Some(offered.expired_memory)).await;
-                }
+                Either::Left((input, _)) => Some(input),
+                Either::Right(_) => None,
             }
+        };
+        let Some(input) = received else {
+            let err = timeout("the offer expired without an answer");
+            attempt.fail(err, None, Some(offered.expired_memory)).await;
+            return attempt.refuse_late_answer(&mut inputs).await;
         };
         match input {
             Some(SignalBody::Answer(answer)) => break answer,
@@ -459,14 +507,13 @@ pub(super) async fn connect(attempt: Arc<Attempt>, mut running: Running, rng: Ar
         {
             sending = Some(attempt.send(body));
         }
-        let wait = attempt.deadline.saturating_duration_since(attempt.clock.now());
         let step = tokio::select! {
             biased;
             result = &mut up => Step::Up(result),
             event = running.events.recv() => Step::Event(event),
             input = running.inputs.recv() => Step::Input(input),
             Some(sent) = OptionFuture::from(sending.as_mut()), if sending.is_some() => Step::Sent(sent),
-            () = attempt.clock.sleep(wait) => Step::Deadline,
+            () = sleep_until(&*attempt.clock, attempt.deadline) => Step::Deadline,
         };
         match step {
             Step::Up(Ok(secure)) => {
