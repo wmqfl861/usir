@@ -20,3 +20,4 @@
 | [0007](0007-admin-console.md) | 管理后台的前端和部署：Preact 写的静态网页，由模块在 /admin/ 提供 | 提议 |
 | [0008](0008-key-recipient-rules.md) | 密钥接收者的规则：包装 matrix-sdk 的两个存储来执行，不改 SDK | 提议 |
 | [0009](0009-history-key-bundles.md) | 历史密钥包只放保留期内用过的会话：在加密存储里筛选，不改 SDK | 提议 |
+| [0010](0010-secret-storage-account-data.md) | 密钥存储自己读写账号数据，用 SDK 的密码学；恢复先比对公钥 | 提议 |
