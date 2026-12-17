@@ -5,6 +5,12 @@
 
 ## 做到哪一步
 
+#296 的配套（WP2 的 #312 由社群的服务器告诉别的服务器上的申请人申请结果，WP6 接进引擎）。
+
+- 接口（C2，`core/usir-types/src/matrix.rs`）：不加密的设备间消息原来一律不交给调用方，现在开一个窄口子，允许清单 `PLAIN_TO_DEVICE_TYPES` 里只有 C4 的 `org.usir.community.application_closed`。清单里的类型只交出不加密的（服务账号的设备没有密钥），加密发来的同类型丢掉；别的类型照旧只交出解密的，所以类型本身就说明有没有加密（`ToDeviceEvent::encrypted()`）。不加密的消息 `sender` 是服务器给的原样，`sender_device` 为 `None`，由调用方核对。`SyncItem` 和 `ToDeviceEvent` 的形状不变，别的工作包的穷举匹配和构造都不用改。
+- 新增 `room_creator(room)`：本机知道的 `m.room.create` 的发送者，已加入的房间读状态，被邀请和敲门的房间读精简状态（敲门的要等下一次同步）；WP6 用它核对通知的发送者。真实实现读 SDK 房间信息里的创建事件，它在敲门被拒、房间变成“已离开”、SDK 删掉精简状态之后还留着。不含 `additional_creators`。
+- 测试：一致性测试新增 `only_listed_to_device_types_come_unencrypted`（不加密的普通类型和加密发来的通知都不交出，交出的保持顺序）和 `room_creators_are_known_before_joining`（建房后、被邀请、敲门、敲门被拒之后、不相干的和不存在的房间），假实现和本地 Synapse 都跑；Synapse 上敲门的人确实看到自己的离开之后仍然知道创建者。`MatrixHarness` 加了 `send_plain_to_device`，真实这边直接调 `sendToDevice`；假实现加了测试控制 `FakeMatrix::send_plain_to_device`。
+
 修 #295：离线过的手机交出的历史密钥包缺会话（WP6 按验证 05 重测时发现）。
 
 - 原因：同步的时间线被截断时（Synapse 每个房间默认只给最新 10 个事件，离线回来或者消息很密时都会这样），房间密钥照样到，消息却没见到，“见过被用到”的时间就缺了。
@@ -54,10 +60,10 @@
 
 ## 下一步
 
-1. #296 的配套（WP2 的 #312、WP6）：C2 放行不加密的 `org.usir.community.application_closed`（允许清单，只这一种），加 `room_creator(room)`，被邀请和敲门的房间读精简状态。
-2. C2 的其余部分：重置交叉签名（二次验证用 C3 的 `org.usir.reauth`）和分步更换密钥（C7“更换密钥的做法”的第 2、4、5 步），然后是验证状态和身份变化；发送去重的事务 ID，登出，显示名和头像，忽略名单，推送，媒体。
+1. PR 4b：重置交叉签名（二次验证用 C3 的 `org.usir.reauth`）和分步更换密钥（C7“更换密钥的做法”的第 2、4、5 步）。
+2. C2 的其余部分：验证状态和身份变化；发送去重的事务 ID，登出，显示名和头像，忽略名单，推送，媒体。
 3. 本地存档：SQLCipher 的表结构、迁移器、Linux 的 SecretStore，恢复以后从密钥备份取回房间密钥；然后是验证报告 08（一百万条消息的冷启动、打开会话和翻页）。
-4. `ServerApi`（按 C3 client-auth 0.3.0），第三方登录的随机数对照 C7 的测试向量；处理 WP3 的接口约定变更 issue（#13、#22、#31、#35、#46、#56、#66、#125、#142、#146、#159）。
+4. `ServerApi` 和 `AuthApi`（按 C3 client-auth 0.4.0，WP1 的 #328），第三方登录的随机数对照 C7 的测试向量；处理 WP3 的接口约定变更 issue（#13、#22、#31、#35、#46、#56、#66、#125、#142、#146、#159）。
 5. `DiagnosticsApi` 和 `usir-core` 的组装（`MatrixConfig` 一定要配上时钟：WP6 实测不配时后加入的管理员交不出历史）；0B 第二步（#309）合并之后做 C1 的对象、Mock 和 Dart 绑定。
 
 ## 已经达到的验收标准

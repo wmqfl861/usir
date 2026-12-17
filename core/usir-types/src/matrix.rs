@@ -355,18 +355,47 @@ pub struct RoomEvent {
     pub encryption: EventEncryption,
 }
 
-/// A decrypted to-device message for this device. Unencrypted to-device
-/// messages are never delivered to callers.
+/// The to-device message types that are delivered unencrypted, and only
+/// unencrypted: they come from accounts without device keys. Today only C4
+/// `org.usir.community.application_closed`, from the service account of a
+/// community's server to an applicant.
+pub const PLAIN_TO_DEVICE_TYPES: &[&str] = &["org.usir.community.application_closed"];
+
+/// Whether `event_type` is one of [`PLAIN_TO_DEVICE_TYPES`].
+pub fn is_plain_to_device_type(event_type: &str) -> bool {
+    PLAIN_TO_DEVICE_TYPES.contains(&event_type)
+}
+
+/// A to-device message for this device: decrypted, except for the types in
+/// [`PLAIN_TO_DEVICE_TYPES`], which are delivered only unencrypted (an
+/// encrypted one of those types is dropped). No other unencrypted
+/// to-device message is delivered to callers, so the type alone tells
+/// whether it was encrypted ([`ToDeviceEvent::encrypted`]).
+///
+/// The sender of an unencrypted message is the account the homeserver
+/// says sent it: over federation, a server can send only for its own
+/// accounts. Nothing else vouches for it; check the sender, and that it
+/// may send this, before acting on it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ToDeviceEvent {
     /// The account that sent it.
     pub sender: UserId,
-    /// The device that encrypted it, if known.
+    /// The device that encrypted it, if known; `None` when it was not
+    /// encrypted.
     pub sender_device: Option<DeviceId>,
-    /// The type after decryption, for example `org.usir.p2p.offer`.
+    /// The type (after decryption, for an encrypted one), for example
+    /// `org.usir.p2p.offer`.
     pub event_type: String,
-    /// The content after decryption.
+    /// The content (after decryption, for an encrypted one).
     pub content: Value,
+}
+
+impl ToDeviceEvent {
+    /// Whether the message was encrypted: false exactly for the types in
+    /// [`PLAIN_TO_DEVICE_TYPES`].
+    pub fn encrypted(&self) -> bool {
+        !is_plain_to_device_type(&self.event_type)
+    }
 }
 
 /// What one sync brought.
@@ -564,6 +593,24 @@ pub trait MatrixGateway: Send + Sync {
         Err(UsirError::unsupported("event"))
     }
 
+    /// The account that created `room`, the sender of its `m.room.create`,
+    /// as of the last sync: from the room's state for a room the account is
+    /// or was in, and otherwise from the stripped state that came with an
+    /// invite or, in the sync after it, with a knock (Synapse includes
+    /// `m.room.create` there by default); still known after such a room was
+    /// left, for example after a refused knock. `None` for a room this
+    /// device does not know, also one it just created or knocked on before
+    /// the next sync, and for one whose stripped state lacked the creation
+    /// event. Only the sender: not the `additional_creators` of room
+    /// version 12.
+    ///
+    /// Stripped state is not signed: it is only as trustworthy as the
+    /// servers that passed it on, the room's server and the account's own.
+    async fn room_creator(&self, room: &RoomId) -> Result<Option<UserId>> {
+        let _ = room;
+        Err(UsirError::unsupported("room_creator"))
+    }
+
     /// Every current state event of `room`, asked of the server: one
     /// request, so a view that needs all of a community's state reads it at
     /// once. The events are [`EventEncryption::Plain`], in no set order.
@@ -656,6 +703,22 @@ mod tests {
     #[test]
     fn rooms_are_encrypted_by_default() {
         assert!(CreateRoom::default().encrypted);
+    }
+
+    #[test]
+    fn only_listed_to_device_types_are_unencrypted() {
+        let event = |event_type: &str| ToDeviceEvent {
+            sender: UserId::new("@usir-service:hs1.usir.test"),
+            sender_device: None,
+            event_type: event_type.to_owned(),
+            content: Value::Null,
+        };
+        assert!(is_plain_to_device_type("org.usir.community.application_closed"));
+        assert!(!event("org.usir.community.application_closed").encrypted());
+        for other in ["org.usir.p2p.offer", "org.usir.community.application", "m.room_key", ""] {
+            assert!(!is_plain_to_device_type(other), "{other}");
+            assert!(event(other).encrypted(), "{other}");
+        }
     }
 
     #[test]

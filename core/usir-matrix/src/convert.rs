@@ -6,16 +6,18 @@
 //! on: the state section of a sync describes state before the timeline and
 //! is kept in the SDK's store, where [`MatrixGateway::state`] reads it.
 //! To-device messages of Matrix's own types (`m.*`: room keys, key requests,
-//! verification, secrets) are the SDK's business and never passed on, nor
-//! are unencrypted ones.
+//! verification, secrets) are the SDK's business and never passed on.
+//! Unencrypted ones are passed on only for the types in
+//! [`PLAIN_TO_DEVICE_TYPES`], and those types only unencrypted.
 //!
 //! [`MatrixGateway::state`]: usir_types::MatrixGateway::state
+//! [`PLAIN_TO_DEVICE_TYPES`]: usir_types::matrix::PLAIN_TO_DEVICE_TYPES
 
 use matrix_sdk::deserialized_responses::{ProcessedToDeviceEvent, TimelineEvent, TimelineEventKind};
 use matrix_sdk::ruma::OwnedRoomId;
 use matrix_sdk::sync::SyncResponse;
 use serde_json::Value;
-use usir_types::matrix::{EventEncryption, RoomEvent, SyncItem, ToDeviceEvent};
+use usir_types::matrix::{EventEncryption, RoomEvent, SyncItem, ToDeviceEvent, is_plain_to_device_type};
 use usir_types::{DeviceId, EventId, RoomId, Timestamp, UserId};
 
 /// The items of one sync, in this order: invites, then per room the
@@ -126,26 +128,45 @@ fn event_fields(room_id: RoomId, json: &Value, encryption: EventEncryption) -> O
 }
 
 fn to_device_event(event: &ProcessedToDeviceEvent) -> Option<ToDeviceEvent> {
-    let ProcessedToDeviceEvent::Decrypted { raw, encryption_info } = event else {
-        return None;
-    };
-    let json: Value = raw.deserialize_as_unchecked().ok()?;
-    let event_type = json["type"].as_str()?;
-    if event_type.starts_with("m.") {
-        return None;
+    match event {
+        ProcessedToDeviceEvent::Decrypted { raw, encryption_info } => {
+            let json: Value = raw.deserialize_as_unchecked().ok()?;
+            let event_type = json["type"].as_str()?;
+            if event_type.starts_with("m.") || is_plain_to_device_type(event_type) {
+                return None;
+            }
+            Some(ToDeviceEvent {
+                sender: UserId::new(encryption_info.sender.as_str()),
+                sender_device: encryption_info
+                    .sender_device
+                    .as_ref()
+                    .map(|d| DeviceId::new(d.as_str())),
+                event_type: event_type.to_owned(),
+                content: content(&json),
+            })
+        }
+        // The sender is the one the homeserver gives.
+        ProcessedToDeviceEvent::PlainText(raw) => {
+            let json: Value = raw.deserialize_as_unchecked().ok()?;
+            let event_type = json["type"].as_str()?;
+            if !is_plain_to_device_type(event_type) {
+                return None;
+            }
+            Some(ToDeviceEvent {
+                sender: UserId::new(json["sender"].as_str()?),
+                sender_device: None,
+                event_type: event_type.to_owned(),
+                content: content(&json),
+            })
+        }
+        ProcessedToDeviceEvent::UnableToDecrypt { .. } | ProcessedToDeviceEvent::Invalid(_) => None,
     }
-    Some(ToDeviceEvent {
-        sender: UserId::new(encryption_info.sender.as_str()),
-        sender_device: encryption_info
-            .sender_device
-            .as_ref()
-            .map(|d| DeviceId::new(d.as_str())),
-        event_type: event_type.to_owned(),
-        content: json
-            .get("content")
-            .cloned()
-            .unwrap_or(Value::Object(Default::default())),
-    })
+}
+
+fn content(json: &Value) -> Value {
+    json.get("content")
+        .cloned()
+        .unwrap_or(Value::Object(Default::default()))
 }
 
 #[cfg(test)]
@@ -264,5 +285,42 @@ mod tests {
             "content": { "n": 2 },
         })));
         assert_eq!(to_device_event(&plain), None);
+    }
+
+    #[test]
+    fn listed_types_come_only_unencrypted() {
+        let closed = usir_types::matrix::PLAIN_TO_DEVICE_TYPES[0];
+        let plain = ProcessedToDeviceEvent::PlainText(raw(json!({
+            "type": closed,
+            "sender": "@usir-service:hs1.usir.test",
+            "content": { "v": 1, "outcome": "refused" },
+        })));
+        let got = to_device_event(&plain).expect("passed on");
+        assert_eq!(
+            got,
+            ToDeviceEvent {
+                sender: UserId::new("@usir-service:hs1.usir.test"),
+                sender_device: None,
+                event_type: closed.to_owned(),
+                content: json!({ "v": 1, "outcome": "refused" }),
+            }
+        );
+        assert!(!got.encrypted());
+
+        let encrypted = ProcessedToDeviceEvent::Decrypted {
+            raw: raw(json!({
+                "type": closed,
+                "sender": "@alice:hs1.usir.test",
+                "content": { "v": 1, "outcome": "refused" },
+            })),
+            encryption_info: olm_info(),
+        };
+        assert_eq!(to_device_event(&encrypted), None, "listed types only unencrypted");
+
+        let without_sender = ProcessedToDeviceEvent::PlainText(raw(json!({
+            "type": closed,
+            "content": {},
+        })));
+        assert_eq!(to_device_event(&without_sender), None);
     }
 }
