@@ -29,6 +29,7 @@ WP0 分三段：骨架（本线程）、0A 接口约定和服务器底座（本�
 - 官网的流水线（#223，WP10 的 #222 配合）：web 流水线加 `site` 任务，和 `admin` 一样查许可、`npm ci`、tsc 和 Biome、Vitest、构建，再在 Chromium 里跑 WP10 的 `tests/e2e/wp10/browser/site.mjs`；`contracts/testvectors/links/` 和 `tests/e2e/wp10/browser/` 的改动也触发 web 流水线。#222 合并之前，这个任务在检出之后的步骤全部跳过。
 - 需求追踪表的初版（#21）：`docs/trace/` 按需求文档“需求”页第 268 版逐条列出 374 行，每行填了范围（首版 233、后续 35、说明 88、待确认 18）和负责的工作包，第一个是牵头方，测试一栏留给各工作包。格式和检查脚本 `tools/ci/trace_table.py` 的用法见 [docs/trace/README.md](../trace/README.md)。
 - 本地检查和生成代码的脚本（#34）：`tools/check.sh` 按改动挑出 CI 会跑的流水线，在本机跑它们的检查；`tools/gen.sh` 重新生成或检查全部生成的代码。
+- 直连帧的生成器接进 `tools/gen.sh`（#243，WP5 的 #238 之后）：`core/usir-dm/protogen` 在自己的目录里运行，rustup 因此选用 `core/rust-toolchain.toml` 的工具链。contracts 流水线的 generated code 任务先装这个工具链、读缓存（和 core 一样只在主干上写），再跑 `tools/gen.sh --check`；手改 `core/usir-dm/src/frame/v1.rs` 或改了生成器都会触发这个检查。本机没有 cargo 时，`tools/check.sh` 跳过生成文件的检查并注明。
 - CI 拉镜像（#91）：2026-12-16 起 Docker Hub 拒绝 GitHub 运行器自带的登录，起开发环境的任务全部失败。现在这些任务先跑 `tools/dev/ci-docker-mirror.sh`，退出那个登录、匿名经 Google 的镜像站 `mirror.gcr.io` 拉取；以后新加这样的任务也照做（见 `CONTRIBUTING.md`）。
 - 一键安装的检查（WP1 的 #92 之后）：server 流水线的 install 在新的 Ubuntu 运行器上跑 `server/deploy/install.sh`（`--tls internal`、一个邀请码），退出码 0 表示装好且自检全部通过，最后 `docker compose down -v` 清理。偶尔运行器上 TCP 443 已被别的程序占着，安装脚本拒绝开始（#120）；失败时这个任务列出监听端口的程序（#121），查明之前重跑即可。
 - 在重新终结 TLS 的代理后面构建目录服务（#90，WP10 的 #99 配合）：`USIR_DEV_BUILD_CA=<代理的 CA 证书包> tools/dev/env.sh up`，证书包作为构建密钥交给 cargo，不进镜像。0B 的开发容器就在这样的代理后面。

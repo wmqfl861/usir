@@ -105,7 +105,11 @@ check_contracts() {
     return
   fi
   step "contracts validate" python3 tools/ci/contracts.py validate
-  step "generated files" tools/gen.sh --check
+  if have cargo; then
+    step "generated files" tools/gen.sh --check
+  else
+    skip "generated files" "install Rust with rustup (tools/gen.sh runs the Protobuf generator of usir-dm)"
+  fi
   if have rustc; then
     step "generated Rust compiles" bash -c '
       out=$(mktemp -d) || exit 1

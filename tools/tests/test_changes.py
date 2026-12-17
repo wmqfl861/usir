@@ -19,6 +19,15 @@ def test_generated_constants_trigger_the_contracts_pipeline() -> None:
     assert "contracts" in select(config, ["app/lib/generated/usir_constants.g.dart"])
 
 
+def test_the_frame_generator_and_its_output_trigger_the_contracts_pipeline() -> None:
+    # tools/gen.sh --check runs core/usir-dm/protogen (WP5): hand edits of the
+    # generated frames, or a change of the generator, must reach that check.
+    config = load_config()
+    assert select(config, ["core/usir-dm/src/frame/v1.rs"]) == ["contracts", "core"]
+    assert select(config, ["core/usir-dm/protogen/Cargo.lock"]) == ["contracts", "core"]
+    assert select(config, ["core/usir-dm/src/delivery/mod.rs"]) == ["core"]
+
+
 def test_the_directory_has_its_own_pipeline() -> None:
     config = load_config()
     # And the dev environment's smoke test, which builds the directory's image.
