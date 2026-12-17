@@ -20,6 +20,7 @@ import json
 import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
+from types import SimpleNamespace
 from typing import Any
 from urllib.parse import unquote
 
@@ -55,6 +56,22 @@ class FakeEvent:
     @property
     def membership(self) -> str | None:
         return self.content.get("membership") if self.type == MEMBER else None
+
+
+def client_event(event: FakeEvent) -> dict[str, Any]:
+    """The event in the client format, as Synapse's APIs answer with it."""
+    answer: dict[str, Any] = {
+        "event_id": event.event_id,
+        "room_id": event.room_id,
+        "type": event.type,
+        "sender": event.sender,
+        "content": copy.deepcopy(event.content),
+        "origin_server_ts": event.origin_server_ts,
+        "unsigned": {},
+    }
+    if event.state_key is not None:
+        answer["state_key"] = event.state_key
+    return answer
 
 
 @dataclass
@@ -147,6 +164,8 @@ class RoomServer(FakeModuleApi):
         #: Membership calls, in order: (sender, target, room_id, membership).
         self.membership_calls: list[tuple[str, str, str, str]] = []
         self.state_calls: list[tuple[str, str, str]] = []
+        #: user ID -> profile fields (avatar_url, displayname) of this server's users
+        self.profiles: dict[str, dict[str, Any]] = {}
 
     # -- helpers for tests ----------------------------------------------------
 
@@ -204,6 +223,8 @@ class RoomServer(FakeModuleApi):
         if authorize is not None:
             authorize()
         room.timeline.append(event)
+        # What the admin API's room context answers for it (FakeAdminApi).
+        self.events[event.event_id] = client_event(event)
         if event.state_key is not None:
             room.state[(event.type, event.state_key)] = event
             if event.type == MEMBER and not any(self.is_mine(u) for u in room.members()):
@@ -214,6 +235,12 @@ class RoomServer(FakeModuleApi):
         return event
 
     # -- room operations of ModuleApi -----------------------------------------
+
+    async def get_profile_for_user(self, localpart: str) -> SimpleNamespace:
+        profile = self.profiles.get(f"@{localpart}:{self.server_name}", {})
+        return SimpleNamespace(
+            avatar_url=profile.get("avatar_url"), display_name=profile.get("displayname")
+        )
 
     async def create_room(
         self,
@@ -624,6 +651,8 @@ class Server:
         api.access_tokens = self.api.access_tokens
         api.clock = self.api.clock
         api._events = self.api._events
+        api.events = self.api.events
+        api.profiles = self.api.profiles
         api._room_serial = self.api._room_serial
         api.media = self.api.media
         for call in self.api.delayed_calls:

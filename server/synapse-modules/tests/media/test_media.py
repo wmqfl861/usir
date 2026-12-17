@@ -105,6 +105,19 @@ class Community:
         assert status == 200, answer
         return answer
 
+    def send_file(self, user_id: str, room_id: str, media_id: str) -> str:
+        """The message the app sends a file with in an open community; its event ID."""
+        content = {"msgtype": "m.file", "body": "a.bin", "url": f"mxc://{HS1}/{media_id}"}
+        event = {"type": "m.room.message", "room_id": room_id, "sender": user_id}
+        api = self.server.api
+        sent = resolve(api.create_and_send_event_into_room({**event, "content": content}))
+        return str(sent.event_id)
+
+    def confirm(self, user_id: str, claim_id: str, room_id: str, event_id: str) -> dict[str, Any]:
+        return self.post(
+            "/media/confirm", user_id, claim_id=claim_id, room_id=room_id, event_id=event_id
+        )
+
 
 def upload(server: Server, user_id: str, media_id: str, size: int, tmp_path: Path) -> Any:
     """Synapse's two upload callbacks; a refused file is deleted, as Synapse does."""
@@ -156,16 +169,107 @@ def test_a_file_is_declared_uploaded_and_confirmed(community: Community, tmp_pat
         "chat",
         c.rooms["general"],
     )
-    c.post(
-        "/media/confirm",
-        BOB,
-        claim_id=answer["claim_id"],
-        room_id=c.rooms["general"],
-        event_id="$sent",
-    )
-    assert claim_of(c.server, media_id).state == "confirmed"
+    sent = c.send_file(BOB, c.rooms["general"], media_id)
+    c.confirm(BOB, answer["claim_id"], c.rooms["general"], sent)
+    confirmed = claim_of(c.server, media_id)
+    assert (confirmed.state, confirmed.event_id) == ("confirmed", sent)
     # Declaring again with the same content answers with the same claim.
     assert c.declare(BOB, media_id, 500)["claim_id"] == answer["claim_id"]
+
+
+def test_the_confirming_event_must_be_the_one_the_file_was_sent_with(
+    community: Community, tmp_path: Path
+) -> None:
+    c = community
+    media_id, other = c.reserve(BOB), c.reserve(BOB)
+    claim = c.declare(BOB, media_id, 100)["claim_id"]
+    upload(c.server, BOB, media_id, 100, tmp_path)
+    general, files = c.rooms["general"], c.rooms["files"]
+    text = resolve(
+        c.server.api.create_and_send_event_into_room(
+            {
+                "type": "m.room.message",
+                "room_id": general,
+                "sender": BOB,
+                "content": {"msgtype": "m.text", "body": "看这个"},
+            }
+        )
+    ).event_id
+    deleted = c.send_file(BOB, general, media_id)
+    c.server.api.events[deleted]["unsigned"]["redacted_because"] = {"type": "m.room.redaction"}
+    for room_id, event_id in (
+        (general, "$nothing"),  # no such event
+        (files, c.send_file(BOB, files, media_id)),  # not the claim's channel
+        (general, c.send_file(ANN, general, media_id)),  # someone else's message
+        (general, text),  # a message without the file
+        (general, c.send_file(BOB, general, other)),  # another file
+        (general, deleted),
+    ):
+        with pytest.raises(SynapseError) as raised:
+            c.confirm(BOB, claim, room_id, event_id)
+        assert (raised.value.code, raised.value.errcode) == (400, Codes.INVALID_PARAM)
+    assert claim_of(c.server, media_id).state == "uploaded"
+    # An encrypted message cannot be read: being there, from the uploader, is enough.
+    encrypted = c.server.api.message(BOB, general).event_id
+    c.confirm(BOB, claim, general, encrypted)
+    assert claim_of(c.server, media_id).state == "confirmed"
+
+
+def test_a_community_picture_is_confirmed_by_the_spaces_avatar(
+    community: Community, tmp_path: Path
+) -> None:
+    c = community
+    media_id = c.reserve(ANN)
+    claim = c.declare(ANN, media_id, 100, channel_key=None)["claim_id"]
+    upload(c.server, ANN, media_id, 100, tmp_path)
+
+    def set_avatar(url: str) -> str:
+        event = {"type": "m.room.avatar", "room_id": c.space, "sender": ANN, "state_key": ""}
+        sent = resolve(
+            c.server.api.create_and_send_event_into_room({**event, "content": {"url": url}})
+        )
+        return str(sent.event_id)
+
+    renamed = resolve(
+        c.server.api.create_and_send_event_into_room(
+            {
+                "type": "m.room.name",
+                "room_id": c.space,
+                "sender": ANN,
+                "state_key": "",
+                "content": {"name": "读书会"},
+            }
+        )
+    ).event_id
+    for event_id in (renamed, set_avatar(f"mxc://{HS1}/another")):
+        with pytest.raises(SynapseError) as raised:
+            c.confirm(ANN, claim, c.space, event_id)
+        assert (raised.value.code, raised.value.errcode) == (400, Codes.INVALID_PARAM)
+    c.confirm(ANN, claim, c.space, set_avatar(f"mxc://{HS1}/{media_id}"))
+    assert claim_of(c.server, media_id).state == "confirmed"
+
+
+def test_a_profile_picture_is_confirmed_by_the_profile(
+    community: Community, tmp_path: Path
+) -> None:
+    c = community
+    media_id = c.reserve(BOB)
+    claim = c.declare(BOB, media_id, 100, kind="profile")["claim_id"]
+    upload(c.server, BOB, media_id, 100, tmp_path)
+    with pytest.raises(SynapseError) as raised:
+        c.post("/media/confirm", BOB, claim_id=claim)
+    assert (raised.value.code, raised.value.errcode) == (400, Codes.INVALID_PARAM)
+    c.server.api.profiles[BOB] = {"avatar_url": f"mxc://{HS1}/{media_id}"}
+    c.post("/media/confirm", BOB, claim_id=claim)
+    confirmed = claim_of(c.server, media_id)
+    assert (confirmed.state, confirmed.event_id) == ("confirmed", None)
+    # Other claims still need their room and event.
+    chat = c.reserve(BOB)
+    chat_claim = c.declare(BOB, chat, 100)["claim_id"]
+    upload(c.server, BOB, chat, 100, tmp_path)
+    with pytest.raises(SynapseError) as raised:
+        c.post("/media/confirm", BOB, claim_id=chat_claim)
+    assert (raised.value.code, raised.value.errcode) == (400, Codes.INVALID_PARAM)
 
 
 def test_the_address_must_be_this_accounts_reservation_without_a_file(
@@ -343,7 +447,8 @@ def test_the_operator_lists_the_files_this_server_holds_for_a_community(
     shown, waiting = c.reserve(BOB), c.reserve(ANN)
     claim = c.declare(BOB, shown, 100)["claim_id"]
     upload(c.server, BOB, shown, 100, tmp_path)
-    c.post("/media/confirm", BOB, claim_id=claim, room_id=c.rooms["general"], event_id="$m")
+    sent = c.send_file(BOB, c.rooms["general"], shown)
+    c.confirm(BOB, claim, c.rooms["general"], sent)
     c.server.api.media[(HS1, shown)].quarantined_by = "@ops:hs1.usir.test"
     c.declare(ANN, waiting, 50, channel_key=None)
     status, answer = operator_list(c.server, c.space)
@@ -358,7 +463,7 @@ def test_the_operator_lists_the_files_this_server_holds_for_a_community(
         "quarantined": True,
         "media_type": "image/png",
         "room_id": c.rooms["general"],
-        "event_id": "$m",
+        "event_id": sent,
         "channel_key": "general",
     }
     assert set(items[f"mxc://{HS1}/{waiting}"]) == {
@@ -413,8 +518,12 @@ def test_chat_and_dm_files_expire_with_their_messages(community: Community, tmp_
         files[name] = c.reserve(BOB)
         claim = c.declare(BOB, files[name], 10, **fields)["claim_id"]
         upload(c.server, BOB, files[name], 10, tmp_path)
+        if name == "profile":
+            c.server.api.profiles[BOB] = {"avatar_url": f"mxc://{HS1}/{files[name]}"}
+            c.post("/media/confirm", BOB, claim_id=claim)
+            continue
         room = c.rooms["files" if name == "files" else "general"]
-        c.post("/media/confirm", BOB, claim_id=claim, room_id=room, event_id=f"${name}")
+        c.confirm(BOB, claim, room, c.send_file(BOB, room, files[name]))
     c.server.api.clock.advance(3 * DAY)
     assert run(c.server).expired == 1  # the DM file, after retention.dm_days
     c.server.api.clock.advance(87 * DAY)
@@ -489,8 +598,9 @@ def test_files_in_another_servers_community_count_and_go_with_its_copy(tmp_path:
     upload(hs2, CAT, "c1", 100, tmp_path)
     claim = claim_of(hs2, "c1")
     assert claim.category == "files"
+    sent = hs2.api.message(CAT, claim.channel_room_id).event_id
     confirm = {"v": 1, "claim_id": answer["claim_id"], "room_id": claim.channel_room_id}
-    assert hs2.post("/media/confirm", {**confirm, "event_id": "$f"}, token)[0] == 200
+    assert hs2.post("/media/confirm", {**confirm, "event_id": sent}, token)[0] == 200
     kinds = {resolve(hs2.module.ctx.rooms.classify(r, remote=True)).kind for r in room_ids}
     assert RoomKind.FILES in kinds
     assert run(hs2).released == 0
