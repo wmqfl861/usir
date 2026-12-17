@@ -13,6 +13,7 @@
 - 服务器可达性：`GET /_usir/client/v1/servers/{server_name}/reachability`。经 Synapse 的联邦客户端探测对方的 `/_matrix/federation/v1/version`，每台服务器每分钟最多一次，其间答上一次的结果，探测中的请求等这次的结果；任何回答都算连得上，5xx、10 秒没有回答和连不上都算连不上；本服务器自己总是连得上，不打交道的服务器不探测（403 `USIR_GOVERNANCE_SERVER_BLOCKED`）；按账号限速；结果只在内存里，最多记 1 万台服务器。
 - 接口约定：`getServerReachability` 写明规则，补上 400、403、429 的应答。
 - 测试：`tests/community/test_reachability.py` 25 个；真实 Synapse 上 1 个（本服务器、`ip_range_blocklist` 挡住的地址、格式不对的名字）；`tests/e2e/wp2/test_preview.py` 新增 hs2 探测 hs1 和一台不存在的服务器。
+- 上架资料（WP10 的建议）：`org.usir.community.listing` 的 `category` 改为按目录的分类键格式校验（`^[a-z][a-z0-9_]{0,31}$`），目录本来就拒收别的格式；写入时被拒绝。测试 `test_layer1.py::test_a_listing_takes_only_a_category_key_of_the_directory`，解析和 Schema 的一致由 `test_events.py` 核对。
 
 第五批（第二阶段）：确认文件时核对事件（`usir_synapse/media/claims.py`）。
 
@@ -58,10 +59,9 @@
 
 ## 下一步
 
-1. 第二阶段里不依赖未定接口的部分已经做完。贯通流程（WP6 的 App）接上之后，按它用到的地方补测试和修问题；之后接着做第三阶段里不依赖未定接口的部分。
+1. G1 之后：按冻结的接口约定核对本包的实现；贯通流程（WP6 的 App）接上之后，按它用到的地方补测试和修问题。
 2. issue #137：成员都退出了的社群、解散时连不上的服务器上的副本，定期向社群的服务器确认社群还在不在（第三阶段，和解散、关闭社群一起）。
-3. WP10 的建议：`org.usir.community.listing` 的 `category` 按目录的分类键格式校验，接口约定的改动单独开 PR。
-4. 每个账号加入的社群数、每个社群的成员数两项上限，随第三阶段的用量上限一起接入。
+3. 每个账号加入的社群数、每个社群的成员数两项上限，随第三阶段的用量上限一起接入。
 
 ## 已经达到的验收标准
 
@@ -98,7 +98,7 @@
 
 ## 正在等什么
 
-不停工。`retention.dm_days` 对私聊生效要等 WP1 的私聊分类（第二阶段），在那之前私聊按 `retention.other_days` 清除，默认值相同。issue #137 等审核线程在 G1 汇总时确认。
+在等 G1。第一阶段做完了；第二阶段里不依赖未定接口的部分（建立社群、两种加入方式的跨服务器加入、频道消息的收发、加密社群里没发完的邀请的记录、文件的声明、上传时的核对和确认、社群预览、服务器可达性）也都做完了，按计划停在这里等 G1。`retention.dm_days` 对私聊生效要等 WP1 的私聊分类（第二阶段），在那之前私聊按 `retention.other_days` 清除，默认值相同。issue #137 等审核线程在 G1 汇总时确认。
 
 ## 需要的真实凭据
 
