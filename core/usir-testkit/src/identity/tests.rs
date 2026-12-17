@@ -10,7 +10,7 @@ use futures::executor::block_on;
 use futures::{FutureExt, StreamExt};
 use usir_types::Timestamp;
 use usir_types::crypto::{OwnCrossSigning, PeerCrossSigning};
-use usir_types::identity::ContactAction;
+use usir_types::identity::{ContactAction, Registration};
 
 use super::*;
 use crate::clock::ManualClock;
@@ -627,7 +627,7 @@ fn only_a_device_holding_the_cross_signing_keys_publishes() {
         // Contacts and first contacts see the replacement.
         let bob_sees = bob.check(&alice_id).await;
         assert_eq!(reason(&bob_sees), "master_key_mismatch");
-        assert_eq!(bob_sees.action(None), ContactAction::Refuse);
+        assert_eq!(bob_sees.action(Registration::None), ContactAction::Refuse);
         let carol = setup.regular_account("carol", 22).await;
         let carol_sees = carol.check(&alice_id).await;
         assert_eq!(reason(&carol_sees), "master_key_mismatch");
@@ -804,10 +804,10 @@ fn contacts_are_checked_against_what_is_remembered() {
         assert_eq!(remembered(&first), Some(end(0, &k0)));
         assert_eq!(key_part(&first).accounts, KnownAccounts::This { others: vec![] });
         assert_eq!(first.verdict(), IdentityVerdict::NoObjection);
-        assert_eq!(first.action(None), ContactAction::Proceed);
-        assert_eq!(first.action(Some(&master_key)), ContactAction::Proceed);
+        assert_eq!(first.action(Registration::None), ContactAction::Proceed);
+        assert_eq!(first.action(Registration::Key(&master_key)), ContactAction::Proceed);
         let registered_before = MasterKey::new("fakemasterkey-registered");
-        assert_eq!(first.action(Some(&registered_before)), ContactAction::Ask);
+        assert_eq!(first.action(Registration::Key(&registered_before)), ContactAction::Ask);
 
         let second = bob.check(&alice_id).await;
         assert_eq!(valid(&second), (ChainComparison::Same, MasterKeyBinding::Accepted));
@@ -821,7 +821,7 @@ fn contacts_are_checked_against_what_is_remembered() {
         let rotated = bob.check(&alice_id).await;
         assert_eq!(valid(&rotated), (ChainComparison::Extended, MasterKeyBinding::Accepted));
         assert_eq!(rotated.verdict(), IdentityVerdict::Changed);
-        assert_eq!(rotated.action(Some(&master_key)), ContactAction::Ask);
+        assert_eq!(rotated.action(Registration::Key(&master_key)), ContactAction::Ask);
         assert_eq!(remembered(&rotated), Some(end(0, &k0)));
         assert_eq!(bob.check(&alice_id).await, rotated);
         assert_eq!(bob.identity.remembered(&alice_id), Some(end(0, &k0)));
@@ -840,7 +840,7 @@ fn contacts_are_checked_against_what_is_remembered() {
         let shorter = bob.check(&alice_id).await;
         assert_eq!(valid(&shorter), (ChainComparison::Shorter, MasterKeyBinding::Accepted));
         assert_eq!(shorter.verdict(), IdentityVerdict::Warning);
-        assert_eq!(shorter.action(Some(&master_key)), ContactAction::Refuse);
+        assert_eq!(shorter.action(Registration::Key(&master_key)), ContactAction::Refuse);
 
         // A chain that leaves the accepted one after the root.
         let x = setup.stranger_key(52).await;
@@ -894,7 +894,7 @@ fn an_unconfirmed_extension_moves_nothing_and_a_second_one_is_forked() {
         setup.network.set_declaration(&alice_id, genuine.clone());
         let real = bob.check(&alice_id).await;
         assert_eq!(valid(&real), (ChainComparison::Forked, MasterKeyBinding::Accepted));
-        assert_eq!(real.action(Some(&master_key)), ContactAction::Refuse);
+        assert_eq!(real.action(Registration::Key(&master_key)), ContactAction::Refuse);
         let refused = bob
             .identity
             .confirm_contact(&alice_id, &real.shown().unwrap())
@@ -1184,7 +1184,7 @@ fn a_missing_declaration_warns_only_when_the_root_id_is_known() {
         let removed = bob.check(&alice_id).await;
         assert_eq!(key_part(&removed).declaration, DeclarationStatus::Missing);
         assert_eq!(removed.verdict(), IdentityVerdict::Warning);
-        assert_eq!(removed.action(None), ContactAction::Refuse);
+        assert_eq!(removed.action(Registration::None), ContactAction::Refuse);
         // Alice's phone publishes it again on its own; verifying in person
         // does not stand in for it.
         let refused = bob.identity.verify_in_person(&alice_id, &master_key).await.unwrap_err();
@@ -1198,7 +1198,10 @@ fn a_missing_declaration_warns_only_when_the_root_id_is_known() {
         assert_eq!(key_part(&unseen).accounts, KnownAccounts::None);
         assert_eq!(remembered(&unseen), None);
         assert!(!unseen.verified);
-        assert_eq!(unseen.action(unseen.master_key.as_ref()), ContactAction::Refuse);
+        assert_eq!(
+            unseen.action(Registration::Key(unseen.master_key.as_ref().unwrap())),
+            ContactAction::Refuse
+        );
         let scanned = MasterKey::new("fakemasterkey-scanned");
         let wrong = carol.identity.verify_in_person(&alice_id, &scanned).await.unwrap_err();
         assert_eq!(code(wrong), (ErrorKind::Conflict, codes::IN_PERSON_MISMATCH.into()));
@@ -1206,14 +1209,17 @@ fn a_missing_declaration_warns_only_when_the_root_id_is_known() {
         assert_eq!(verified.verdict(), IdentityVerdict::Unbound);
         assert!(verified.verified);
         assert_eq!(remembered(&verified), None);
-        assert_eq!(verified.action(None), ContactAction::Proceed);
-        assert_eq!(verified.action(Some(&scanned)), ContactAction::Ask);
+        assert_eq!(verified.action(Registration::None), ContactAction::Proceed);
+        assert_eq!(verified.action(Registration::Key(&scanned)), ContactAction::Ask);
         assert_eq!(carol.check(&alice_id).await, verified);
         // Only for that master key.
         setup.server.replace_identity(&alice_id).unwrap();
         let replaced = carol.check(&alice_id).await;
         assert!(!replaced.verified);
-        assert_eq!(replaced.action(replaced.master_key.as_ref()), ContactAction::Refuse);
+        assert_eq!(
+            replaced.action(Registration::Key(replaced.master_key.as_ref().unwrap())),
+            ContactAction::Refuse
+        );
 
         // So is a new key identity before it set up cross-signing, and there
         // is no master key to verify.
@@ -1227,7 +1233,7 @@ fn a_missing_declaration_warns_only_when_the_root_id_is_known() {
         let early = carol.check(&new.identity.user_id).await;
         assert_eq!(early.master_key, None);
         assert_eq!(early.verdict(), IdentityVerdict::Unbound);
-        assert_eq!(early.action(None), ContactAction::Refuse);
+        assert_eq!(early.action(Registration::None), ContactAction::Refuse);
         assert_eq!(early.shown(), None);
         let nothing = carol
             .identity
@@ -1250,11 +1256,14 @@ fn account_ids_say_what_kind_of_account_to_check() {
         assert!(regular_check.master_key.is_some());
         assert_eq!(regular_check.verdict(), IdentityVerdict::NoObjection);
         assert_eq!(
-            regular_check.action(regular_check.master_key.as_ref()),
+            regular_check.action(Registration::Key(regular_check.master_key.as_ref().unwrap())),
             ContactAction::Proceed
         );
         let registered_before = MasterKey::new("fakemasterkey-registered");
-        assert_eq!(regular_check.action(Some(&registered_before)), ContactAction::Ask);
+        assert_eq!(
+            regular_check.action(Registration::Key(&registered_before)),
+            ContactAction::Ask
+        );
 
         // Neither form (`not_a_usir_account_id`): only its server vouches
         // for it.

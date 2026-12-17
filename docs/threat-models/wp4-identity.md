@@ -77,6 +77,7 @@ Rust 的测试在 `core/usir-security`（`tests/vectors.rs` 和各模块的单�
 | T23 | 在用户看到核对结果和按下确认之间换掉声明或主公钥，让他确认没看到的东西 | A | 确认带着显示的主公钥、链末端和 `ts`，和最近一次核对不一致就拒绝（`CHECK_CHANGED`），重新显示；警告不能确认，只有当面核对能结束 | 替身 `a_confirmation_is_of_what_the_user_saw` |
 | T24 | 服务器换掉或换回对方记录，让只从服务器恢复的 App 记住别的链和主公钥 | A | 记录用记录密钥加密，绑定房间、账号和用途，服务器改不了也搬不走；整份比较链末端的位置、主公钥和 `ts`，记忆来自用户确认或当面核对时不让位，两份不一致的记录按 `updated_ts` 取较新的 | 替身 `peer_records_are_compared_in_full`、`sealed_records_open_only_for_the_same_account_room_purpose_and_key`；样例 `sealed/sealed.json` 的 `other-room`、`other-account`、`other-ctx`、`changed-*`、`plaintext-other-room`；`tools/tests/test_examples.py` 的密封样例；换回同一房间更早的记录见 R8 |
 | T25 | 同一个根 ID 在几台服务器上都有账号，只在一台上更换，拿着旧密钥的人在另一台上换到别的密钥 | D | 每一台各提交一次（同一份更换声明，各自的持有证明）；联系人看到两条走向不同的链是 `forked`，警告 | 替身 `an_unconfirmed_extension_moves_nothing_and_a_second_one_is_forked`；更换的流程随第三阶段补 |
+| T26 | 服务器删掉或弄坏对方记录（或者删掉记录密钥那个秘密），再换上自己的主公钥：只从服务器恢复的 App 当作第一次见到，悄悄接受，还按它写一份新记录 | A | 已有历史的私聊读不到记录（没有，或者 `Unreadable`、`NewerFormat`、`OtherRecordKey`）时把 `Registration::Lost` 交给 `IdentityCheck::action`：结论再好也先问用户，主公钥已由用户自己的交叉签名核对过的除外；用户确认之后才重写，`NewerFormat` 和 `OtherRecordKey` 的不改写 | `usir-types` 的 `verdicts_and_actions`、`regular_and_other_accounts_depend_on_the_registration`；私聊一侧由 WP5 测 |
 
 ## 接受的剩余风险
 
@@ -90,6 +91,7 @@ Rust 的测试在 `core/usir-security`（`tests/vectors.rs` 和各模块的单�
 - R8 只从服务器恢复的 App 没有自己的记忆。对方记录带着 `declaration_ts`，恢复之后摆回来的旧声明是 `replayed`。剩下的是：服务器可以把对方记录换回同一个房间更早的一份（密封绑定房间、账号和用途，不绑定时间），只从服务器恢复的 App 分辨不了；之后看到的新链和新主公钥是 `extended`、`changed`，要用户确认，不会悄悄接受。
 - R9 同一个根 ID 在不同服务器上的账号，谁都认得出是同一个人：账号 ID 里的根 ID 相同。这是设计要的（换了服务器联系人要认得出），App 在用同一个身份注册另一台服务器时说明。
 - R10 更换过密钥之后，只凭新的 12 个词到不了别的服务器：新密钥推导不出账号 ID，要带着链证明根 ID，而 C3 的注册现在还不收链。换服务器靠密钥文件或备份里的链，等注册收链之后才做得到。
+- R11 服务器把整个私聊藏起来（不同步这个房间），App 就看不到已有的历史，新开的私聊按第一次见到处理（T26 管不到）。这时对方的主公钥被换掉，只有用户自己的交叉签名核对过的和当面核对能发现。
 
 ## 第一阶段之内补进来的部分
 
