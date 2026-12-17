@@ -31,7 +31,7 @@ WP0 分三段：骨架（本线程）、0A 接口约定和服务器底座（本�
 - 本地检查和生成代码的脚本（#34）：`tools/check.sh` 按改动挑出 CI 会跑的流水线，在本机跑它们的检查；`tools/gen.sh` 重新生成或检查全部生成的代码。
 - 直连帧的生成器接进 `tools/gen.sh`（#243，WP5 的 #238 之后）：`core/usir-dm/protogen` 在自己的目录里运行，rustup 因此选用 `core/rust-toolchain.toml` 的工具链。contracts 流水线的 generated code 任务先装这个工具链、读缓存（和 core 一样只在主干上写），再跑 `tools/gen.sh --check`；手改 `core/usir-dm/src/frame/v1.rs` 或改了生成器都会触发这个检查。本机没有 cargo 时，`tools/check.sh` 跳过生成文件的检查并注明。
 - 接口约定的改动也跑 server 流水线（#268）：模块的测试读 `contracts/http/` 的 OpenAPI、`contracts/events/` 的事件 Schema 和 `contracts/testvectors/` 的测试向量，原来只有 `testvectors/errors/` 触发 server，WP4 的 #250 改了密钥登录的测试向量，server 的测试却没有跑。本机在 #250 之后的主干上跑过模块的测试，全部通过。
-- 签名的测试向量补上严格核对的三条反例（#PRNUM，WP4 托办，#165 的评审）：混合阶的公钥（只有乘余因子的核对能过）、y 写成 p + 1 的单位元当公钥（OpenSSL 会收）和当 R，结果都是 `bad_signature`；`tools/tests/test_testvectors.py` 用自己的曲线运算核对这三条是怎样构造的。参考实现读 JSON 原文时查 128 层，超长的整数和嵌套过深的原文答原因码，不再抛别的异常。向量文件归 WP4，这个 PR 由 WP4 合并。
+- 签名的测试向量补上严格核对的三条反例（#276，WP4 托办，#165 的评审）：混合阶的公钥（只有乘余因子的核对能过）、y 写成 p + 1 的单位元当公钥（OpenSSL 会收）和当 R，结果都是 `bad_signature`；`tools/tests/test_testvectors.py` 用自己的曲线运算核对这三条是怎样构造的。参考实现读 JSON 原文时查 128 层，超长的整数和嵌套过深的原文答原因码，不再抛别的异常。向量文件归 WP4，这个 PR 由 WP4 合并。
 - CI 拉镜像（#91）：2026-12-16 起 Docker Hub 拒绝 GitHub 运行器自带的登录，起开发环境的任务全部失败。现在这些任务先跑 `tools/dev/ci-docker-mirror.sh`，退出那个登录、匿名经 Google 的镜像站 `mirror.gcr.io` 拉取；以后新加这样的任务也照做（见 `CONTRIBUTING.md`）。
 - 一键安装的检查（WP1 的 #92 之后）：server 流水线的 install 在新的 Ubuntu 运行器上跑 `server/deploy/install.sh`（`--tls internal`、一个邀请码），退出码 0 表示装好且自检全部通过，最后 `docker compose down -v` 清理。偶尔运行器上 TCP 443 已被别的程序占着，安装脚本拒绝开始（#120）；失败时这个任务列出监听端口的程序（#121），查明之前重跑即可。
 - 在重新终结 TLS 的代理后面构建目录服务（#90，WP10 的 #99 配合）：`USIR_DEV_BUILD_CA=<代理的 CA 证书包> tools/dev/env.sh up`，证书包作为构建密钥交给 cargo，不进镜像。0B 的开发容器就在这样的代理后面。
