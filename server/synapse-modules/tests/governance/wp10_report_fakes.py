@@ -293,6 +293,17 @@ class World:
         )
         return self._dispatch(Group.CLIENT, request)
 
+    def preview(self, body: Any, *, user_id: str = ALICE) -> tuple[int, dict[str, Any]]:
+        """``previewReportRecipients``."""
+        request = FakeRequest(
+            "POST",
+            constants.HTTP_CLIENT_V1 + "/reports/recipients",
+            json_body=body,
+            headers={"Content-Type": "application/json"},
+            access_token=self.tokens[user_id],
+        )
+        return self._dispatch(Group.CLIENT, request)
+
     def admin(
         self,
         method: str,
