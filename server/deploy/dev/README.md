@@ -79,7 +79,7 @@ Synapse 只在启动时读这些文件（容器入口在启动时生成 `/data/c
 
 举报里核对过的内容用证据密钥封存：`common.yaml` 的 `governance.evidence_key_path`，也是每台服务器一把。`env.sh up` 生成 `.local/evidence_key_hs1`、`.local/evidence_key_hs2`，Synapse 容器启动时复制到 `/data/usir/evidence_key`，只有 Synapse 的用户能读。换了密钥，旧举报的内容就解不开，所以它和身份密钥一样只由 `env.sh reset` 连同数据一起删掉。
 
-后台调用目录服务的管理接口（`/admin/v1`）时出示官方服务器签的断言：后台凭会话 `POST /_usir/admin/v1/directory_assertion` 取一份，有效期 5 分钟。签断言的密钥是 `common.yaml` 的 `governance.directory_assertion_key_path`，也是每台服务器一把：`env.sh up` 生成 `.local/directory_assertion_key_hs1`、`.local/directory_assertion_key_hs2`，Synapse 容器启动时复制到 `/data/usir/directory_assertion_key`，只有 Synapse 的用户能读。目录服务只信 hs2 的（见“目录服务”一节），开发环境里由 hs2 扮演官方服务器，和 WP10 的举报转交一样；hs1 签的断言被目录拒绝，正好用来测这一点。
+后台调用目录服务的管理接口（`/admin/v1`）时出示官方服务器签的断言：后台凭会话 `POST /_usir/admin/v1/directory_assertion` 取一份，有效期 5 分钟。签断言的密钥是 `common.yaml` 的 `governance.directory_assertion_key_path`，也是每台服务器一把：`env.sh up` 生成 `.local/directory_assertion_key_hs1`、`.local/directory_assertion_key_hs2`，Synapse 容器启动时复制到 `/data/usir/directory_assertion_key`，只有 Synapse 的用户能读。目录服务只信 hs2 的（见“目录服务”一节），开发环境里由 hs2 扮演官方服务器，和 WP10 的举报转交一样；hs1 签的断言被目录拒绝，正好用来测这一点。后台的网页在浏览器里直接调目录的管理接口，浏览器到不了模块用的 `http://directory:8090`，所以 `governance.directory_console_url` 写成主机上映射出的 `http://127.0.0.1:8092`：后台页面的 `connect-src` 放行这个来源，取断言的答复里的 `directory_url` 也是它。冒烟测试核对两台服务器 `/admin/` 的 `connect-src` 正好是 `'self' http://127.0.0.1:8092`。
 
 `tools/dev/env.sh admin [hs1|hs2] <命令>` 在那台服务器的容器里以 Synapse 的用户运行后台的命令行（`usir_synapse.auth.admin_cli`），带上 Synapse 的配置文件，不写服务器时是 hs1：
 
