@@ -203,7 +203,8 @@ def test_an_unconfirmed_claim_expires_with_its_file(synapse: Synapse) -> None:
     assert upload(owner, mxc, b"12345") == 200
     assert used(owner, space_id) == (5, 5)
     wait("the claim to expire", lambda: True if download(owner, mxc) == 404 else None)
-    assert used(owner, space_id) == (0, 0)
+    # The file goes first, then the claim with its quota: wait for that second step too.
+    wait("the quota to come back", lambda: True if used(owner, space_id) == (0, 0) else None)
 
 
 def test_uploads_without_a_declaration_are_the_system_category(synapse: Synapse) -> None:
