@@ -24,7 +24,7 @@ from typing import Any
 
 import pytest
 
-from tests.relay.fakes import CLI_PASSWORD, STATS_PASSWORD, FakeCli, FakeValkey
+from tests.relay.fakes import CLI_PASSWORD, STATS_PASSWORD, FakeCli, FakeValkey, wait_until
 from usir_synapse.relay.traffic import Endpoint
 
 SELFCHECK = Path(__file__).resolve().parents[3] / "deploy" / "selfcheck.py"
@@ -536,6 +536,7 @@ def test_the_traffic_check(
     # Its own session, under a label of the module's form that no account has.
     (cancelled,) = cli.cancelled
     assert re.fullmatch(r"psp :selfcheck-[0-9a-f]{12}", cli.commands[0])
+    wait_until("the quit", lambda: cli.commands[-1:] == ["quit"])
     assert cli.commands[1:] == [f"cs {cancelled}", "quit"]
     assert ["AUTH", "usir", STATS_PASSWORD] in valkey.commands
     for secret in (STATS_PASSWORD, CLI_PASSWORD, "a-shared-secret-of-the-relay"):
