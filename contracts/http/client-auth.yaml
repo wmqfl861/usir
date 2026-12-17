@@ -3,7 +3,7 @@
 openapi: 3.1.0
 info:
   title: U社 client API - auth and relay
-  version: 0.4.0
+  version: 0.4.1
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -689,6 +689,17 @@ paths:
         before ttl_ms has passed. A server without a relay answers 404
         USIR_RELAY_UNAVAILABLE (server_info.relay.available is false). Per account, 20
         requests at once and then one every 30 seconds (429 M_LIMIT_EXCEEDED).
+        Each account may relay up to a daily cap per UTC day (tunable relay.daily_mib,
+        2048 MiB by default, scaled per tier like the other usage limits; 0 lets nobody
+        use the relay), counting the bytes on the wire between the phone and the relay
+        in both directions. Servers with the relay's statistics enforce it (relay.traffic;
+        install.sh sets it up). At or over the cap the credentials answer 429
+        USIR_RELAY_QUOTA_EXCEEDED with retry_in_ms until the next UTC day, and the relay
+        cancels the account's sessions, about 10 seconds after a report shows the cap
+        reached (coturn reports every 2048 packets each way): nothing more is relayed
+        and a refresh answers 437. The relay also cancels the sessions of an account
+        that is suspended or deactivated. The app treats a cancelled session like a
+        relay that went away and does not ask again before retry_in_ms.
       security: [{matrixAccessToken: []}]
       responses:
         '200':

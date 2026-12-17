@@ -13,6 +13,9 @@ set-up and fire them when the event happens.
 - ``community_dissolved(space_id)``: a community was dissolved by its owner or closed.
 - ``listing_changed(space_id)``: the listing data of a community changed.
 - ``account_suspended(user_id)``: an account was suspended (``governance``).
+- ``account_deactivated(user_id)``: ``auth`` deactivated an account at its owner's
+  request and dropped what it kept of it; the relay ends its sessions. Not for
+  deactivations through Synapse's admin API that bypass the module.
 - ``media_deleted(server_name, media_id)``: ``governance`` deleted a piece of this
   server's media through the admin API; WP2's media releases its claim on the file and
   gives the quota back.
@@ -71,4 +74,5 @@ class Hooks:
         self.community_dissolved = Notification("community_dissolved")
         self.listing_changed = Notification("listing_changed")
         self.account_suspended = Notification("account_suspended")
+        self.account_deactivated = Notification("account_deactivated")
         self.media_deleted = Notification("media_deleted")

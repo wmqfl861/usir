@@ -15,6 +15,11 @@ name for SNI and the certificate check) or to the relay on USIR_CHECK_RELAY_IP, 
 the check needs no DNS and leaves this host only through its own addresses. It
 prints one line per check and exits 1 if any failed. It prints no secret.
 
+Services meant for this host alone (Caddy's health check, PostgreSQL, Synapse, the
+relay's statistics and command line) must answer on 127.0.0.1 only. The relay's traffic
+cap (ADR 0011) is checked with a session of its own: the statistics take the module's
+user, the command line cancels the session, and the relay reports what it relayed.
+
 It runs twice. ``plant`` first sends requests with made-up client addresses in every
 forwarding header through the ingress proxy. The checks follow, with the logs of every
 container on standard input (``USIR_CHECK_LOGS=stdin``): the database and the logs
@@ -52,6 +57,10 @@ RELAY_IP = os.environ.get("USIR_CHECK_RELAY_IP", "")
 PUBLIC_IP = os.environ.get("USIR_CHECK_PUBLIC_IP", "")
 TURN_PORT = 3478
 TURN_SECRET_PATH = "/run/usir/turn_secret"  # noqa: S105 - a path
+# The relay's statistics and command line (compose.yaml, install.sh).
+STATS_PORT, CLI_PORT = 6390, 5766
+STATS_PASSWORD_PATH = "/run/usir/turn_stats_password"  # noqa: S105 - a path
+CLI_PASSWORD_PATH = "/run/usir/turn_cli_password"  # noqa: S105 - a path
 #: Let's Encrypt usually answers within a minute of the first start.
 CERTIFICATE_WAIT_S = 180
 
@@ -557,12 +566,14 @@ def stun_check() -> None:
         udp.close()
 
 
-def turn_credentials() -> tuple[str, str]:
+def turn_credentials(label: str = "selfcheck") -> tuple[str, str]:
+    """Credentials as the module signs them. The module counts no traffic under the
+    default label: it is not one of its labels (22 characters)."""
     from usir_synapse.relay.service import turn_password
 
     with open(TURN_SECRET_PATH, encoding="utf-8") as f:
         secret = f.read().strip().encode("utf-8")
-    username = f"{int(time.time()) + 600}:selfcheck"
+    username = f"{int(time.time()) + 600}:{label}"
     return username, turn_password(secret, username)
 
 
@@ -622,6 +633,145 @@ def turn_check(name: str, connect: Callable[[], Udp | Tcp], check_peers: bool) -
         link.close()
 
 
+# ---- services on 127.0.0.1 only, the relay's traffic cap ----------------------------
+
+#: TCP ports that only this host may reach (compose.yaml).
+LOCAL_ONLY = (
+    (2080, "入口代理的健康检查"),
+    (5432, "数据库"),
+    (8008, "Synapse"),
+    (STATS_PORT, "中继的统计"),
+    (CLI_PORT, "中继的命令行"),
+)
+#: coturn reports an allocation's last traffic as it ends.
+REPORT_WAIT_S = 10
+
+
+def reaches(address: Address, port: int) -> bool:
+    try:
+        with socket.create_connection((str(address), port), timeout=2):
+            return True
+    except OSError:
+        return False
+
+
+def other_addresses(own: set[Address]) -> list[Address]:
+    """This host's addresses but the loopback and link-local ones, IPv4 first."""
+    return sorted(
+        (a for a in own if not (a.is_loopback or a.is_link_local or a.is_unspecified)),
+        key=lambda a: (a.version, a),
+    )
+
+
+def local_only_check(addresses: list[Address]) -> None:
+    """The services on 127.0.0.1 answer on none of ``addresses`` (this host's others)."""
+    if not addresses:
+        print("      本机没有别的地址，不用核对只在本机的服务")
+        return
+    for port, name in LOCAL_ONLY:
+        reached = [str(a) for a in addresses if reaches(a, port)]
+        where = f"，从 {'、'.join(reached)} 也连得上" if reached else ""
+        report(not reached, f"{name}（TCP {port}）只在 127.0.0.1 上{where}")
+
+
+def stats_acl_check(endpoint: Any) -> None:
+    """Without a password the relay's statistics do nothing; the module's user may only
+    subscribe to the traffic reports, not to the status messages (they carry the phones'
+    addresses) or any key."""
+    from usir_synapse.relay import traffic
+
+    def ask(*args: str) -> str:
+        sock.sendall(traffic.command(*args))
+        try:
+            traffic.read_reply(reader)
+        except traffic.ProtocolError as e:
+            return str(e)
+        return "可以"
+
+    with socket.create_connection((endpoint.host, endpoint.port), timeout=5) as sock:
+        sock.settimeout(5)
+        reader = traffic.Reader(sock)
+        anonymous = [ask("PSUBSCRIBE", "turn/*"), ask("KEYS", "*")]
+        report(
+            anonymous == ["NOPERM"] * 2,
+            f"中继的统计不登录什么都做不了（订阅、读键：{'、'.join(anonymous)}）",
+        )
+        if ask("AUTH", endpoint.user, endpoint.password) != "可以":
+            report(False, "中继的统计不认模块的用户和密码")
+            return
+        status = "turn/realm/*/user/*/allocation/*/status"
+        module = [ask("PSUBSCRIBE", status), ask("KEYS", "*"), ask("PUBLISH", "turn/x", "x")]
+        report(
+            module == ["NOPERM"] * 3,
+            f"模块的用户只能订阅流量报告（状态消息、读键、发布：{'、'.join(module)}）",
+        )
+
+
+def traffic_check() -> None:
+    """The module hears what the relay relays and can end a session (ADR 0011): a
+    session of the check's own, under a label no account has."""
+    from usir_synapse.relay import traffic
+
+    try:
+        config = traffic.parse_traffic(
+            {
+                "stats": {"port": STATS_PORT, "password_path": STATS_PASSWORD_PATH},
+                "cli": {"port": CLI_PORT, "password_path": CLI_PASSWORD_PATH},
+            }
+        )
+        label = "selfcheck-" + secrets.token_hex(6)
+        username, password = turn_credentials(label)
+    except (OSError, ValueError) as e:
+        report(False, f"中继的流量统计没有配好：{e}")
+        return
+    try:
+        stats_acl_check(config.stats)
+    except (OSError, ValueError, traffic.ProtocolError) as e:
+        report(False, f"连不上中继的统计：{type(e).__name__}")
+        return
+    heard: list[int] = []
+
+    def on_report(realm: str, got: str, size: int) -> None:
+        if (realm, got) == (DOMAIN, label):
+            heard.append(size)
+
+    listener = traffic.StatsListener(config.stats, on_report)
+    listener.start()
+    link = None
+    try:
+        connected = listener.connected.wait(REPORT_WAIT_S)
+        report(connected, f"模块能收到中继的流量统计（{listener.failure or '连上了'}）")
+        if not connected:
+            return
+        link = Udp((RELAY_IP, TURN_PORT))
+        transport = struct.pack("!B3x", UDP_PROTOCOL)
+        first = link.exchange(encode(ALLOCATE, [(REQUESTED_TRANSPORT, transport)], None))
+        realm = first.attributes[REALM]
+        auth = [(USERNAME, username.encode()), (REALM, realm), (NONCE, first.attributes[NONCE])]
+        key = long_term_key(username, realm.decode(), password)
+        answer = link.exchange(encode(ALLOCATE, [(REQUESTED_TRANSPORT, transport), *auth], key))
+        if answer.kind != ALLOCATE | SUCCESS:
+            report(False, f"中继没有给流量的自检分配地址（{answer.error}）")
+            return
+        cancelled = traffic.cancel_sessions(config.cli, [label])
+        # A cancelled allocation is gone: refreshing it fails, credentials or not.
+        refreshed = link.exchange(encode(REFRESH, [(LIFETIME, struct.pack("!I", 600)), *auth], key))
+        report(
+            cancelled == 1 and refreshed.error == 437,
+            f"模块能从中继的命令行切断会话（切断 {cancelled} 个，之后中继答 {refreshed.error}）",
+        )
+        deadline = time.monotonic() + REPORT_WAIT_S
+        while not heard and time.monotonic() < deadline:
+            time.sleep(0.2)
+        report(bool(heard), f"中继报告了这个会话经过的流量（{sum(heard)} 字节）")
+    except (OSError, KeyError, ValueError, traffic.ProtocolError) as e:
+        report(False, f"流量的自检出错：{type(e).__name__}")
+    finally:
+        if link is not None:
+            link.close()
+        listener.stop()
+
+
 def main(argv: list[str]) -> int:
     missing = [
         name
@@ -643,6 +793,9 @@ def main(argv: list[str]) -> int:
     stun_check()
     turn_check("UDP", lambda: Udp((RELAY_IP, TURN_PORT)), check_peers=True)
     turn_check("TCP", lambda: Tcp((RELAY_IP, TURN_PORT)), check_peers=False)
+    traffic_check()
+    relay = _address(RELAY_IP)
+    local_only_check(other_addresses(host_addresses() | ({relay} if relay is not None else set())))
     own = host_addresses() | {a for a in map(_address, (RELAY_IP, PUBLIC_IP)) if a is not None}
     database_checks(own)
     if os.environ.get("USIR_CHECK_LOGS") == "stdin":
