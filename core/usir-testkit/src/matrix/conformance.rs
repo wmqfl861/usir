@@ -149,6 +149,7 @@ macro_rules! matrix_conformance_tests {
             events_by_id,
             invites_hand_over_history_only_when_asked,
             history_invites_leave_out_older_messages,
+            history_invites_page_back_through_gaps,
             members_who_joined_with_history_pass_it_on,
             history_invites_hand_over_messages_just_sent,
             history_invites_need_a_community_rule,
@@ -1362,6 +1363,57 @@ pub async fn history_invites_leave_out_older_messages(harness: &dyn MatrixHarnes
         got.encryption,
         EventEncryption::UnableToDecrypt,
         "carol's session was last used before the cutoff"
+    );
+}
+
+/// A history invite also hands over the sessions of messages that the
+/// inviter's syncs left out (#295): after more events than a sync gives
+/// (Synapse: 10 a room), as when a phone was offline, its room keys still
+/// arrive but the timeline is limited. The invite pages back through the
+/// gap and keeps to the cutoff there too.
+pub async fn history_invites_page_back_through_gaps(harness: &dyn MatrixHarness) {
+    let operator = harness.new_account().await;
+    let bob = cross_signed_account(harness).await;
+    let carol = cross_signed_account(harness).await;
+    let erin = cross_signed_account(harness).await;
+    let dave = cross_signed_account(harness).await;
+    let room = encrypted_room(harness, &operator, &[&bob, &carol, &erin]).await;
+    for member in [&bob, &carol, &erin] {
+        set_rule(harness, member, &room, KeyRule::Community).await;
+    }
+    let before = send_text(&bob, &room, "before the gap").await;
+    sees(harness, &bob, &before).await;
+
+    // Bob is offline from here on.
+    let older = send_text(&erin, &room, "older, in the gap").await;
+    let older_ts = sees(harness, &carol, &older).await.origin_server_ts;
+    let missed = send_text(&carol, &room, "missed").await;
+    let since = sees(harness, &carol, &missed).await.origin_server_ts;
+    assert!(older_ts < since, "the messages have distinct times");
+    let mut last = None;
+    for n in 0..15 {
+        let topic = StateEvent::new("m.room.topic", json!({ "topic": format!("topic {n}") }));
+        last = Some(operator.matrix.send_state(&room, topic).await.expect("set the topic"));
+    }
+    sees(harness, &bob, &last.expect("topics")).await;
+
+    bob.matrix
+        .invite_with_history(&room, &dave.user_id, since)
+        .await
+        .expect("invite with history");
+    join_after_invite(harness, &dave, &room).await;
+    let got = dave.matrix.event(&room, &missed).await.expect("the missed message");
+    assert!(
+        matches!(got.encryption, EventEncryption::Decrypted { .. }),
+        "bob handed over the session of a message his sync left out: {:?}",
+        got.encryption
+    );
+    assert_eq!(got.content["body"], "missed");
+    let got = dave.matrix.event(&room, &older).await.expect("the older message");
+    assert_eq!(
+        got.encryption,
+        EventEncryption::UnableToDecrypt,
+        "erin's session was last used before the cutoff"
     );
 }
 
