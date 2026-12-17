@@ -18,7 +18,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use usir_matrix::{MatrixClient, MatrixConfig};
-use usir_testkit::devlogin::DevServer;
+use usir_testkit::devlogin::{DevClock, DevServer};
 use usir_testkit::matrix::conformance::{MatrixHarness, TestAccount, sync_until};
 use usir_types::matrix::SyncItem;
 use usir_types::{CryptoGateway, EventId, MatrixGateway, RoomId};
@@ -42,9 +42,10 @@ impl SynapseHarness {
         }
     }
 
-    /// A client whose stores live in a new directory, with a random key.
+    /// A client whose stores live in a new directory, with a random key,
+    /// on the real clock like the server.
     async fn client_in(&self, store_dir: &Path, store_key: &[u8; 32]) -> MatrixClient {
-        let config = MatrixConfig::new(self.server.homeserver_url(), store_dir);
+        let config = MatrixConfig::new(self.server.homeserver_url(), store_dir).with_clock(Arc::new(DevClock));
         MatrixClient::new(config, store_key).await.expect("open the client")
     }
 

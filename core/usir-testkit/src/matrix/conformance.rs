@@ -24,12 +24,16 @@ use std::time::Duration;
 use async_trait::async_trait;
 use futures::{FutureExt, StreamExt};
 use serde_json::{Value, json};
-use usir_types::error::codes::{M_BAD_STATE, M_FORBIDDEN, M_INVALID_PARAM, M_KEY_TOO_LARGE, M_PROFILE_TOO_LARGE};
+use usir_types::error::codes::{
+    M_BAD_STATE, M_FORBIDDEN, M_INVALID_PARAM, M_KEY_TOO_LARGE, M_NOT_FOUND, M_PROFILE_TOO_LARGE,
+};
 use usir_types::matrix::{
     CreateRoom, DeviceTarget, EventEncryption, KeyRule, KeyRuleAlert, Member, Membership, RoomEvent, StateEvent,
     SyncItem, ToDeviceEvent, codes,
 };
-use usir_types::{CryptoGateway, DeviceId, ErrorKind, EventId, MasterKey, MatrixGateway, RoomId, UserId};
+use usir_types::{CryptoGateway, DeviceId, ErrorKind, EventId, MasterKey, MatrixGateway, RoomId, Timestamp, UserId};
+
+use super::base64_unpadded;
 
 /// One logged-in device of a test account.
 pub struct TestAccount {
@@ -122,6 +126,14 @@ macro_rules! matrix_conformance_tests {
             room_state_lists_every_state_event,
             profile_fields_are_public,
             profile_fields_have_limits,
+            events_by_id,
+            invites_hand_over_history_only_when_asked,
+            history_invites_leave_out_older_messages,
+            members_who_joined_with_history_pass_it_on,
+            history_invites_hand_over_messages_just_sent,
+            history_invites_need_a_community_rule,
+            room_key_exports,
+            room_key_exports_need_the_earliest_index,
         );
     };
     (@cases $harness:expr; $($case:ident),* $(,)?) => {
@@ -207,6 +219,12 @@ async fn plain_room(creator: &TestAccount, initial_state: Vec<StateEvent>) -> Ro
         ..CreateRoom::default()
     };
     creator.matrix.create_room(request).await.expect("create room")
+}
+
+/// `invitee` syncs until it sees its invite to `room`, then joins.
+async fn join_after_invite(harness: &dyn MatrixHarness, invitee: &TestAccount, room: &RoomId) {
+    sync_until(harness, invitee, "the invite", |item| invited(item, room)).await;
+    invitee.matrix.join(room).await.expect("join");
 }
 
 /// `inviter` invites `invitee` to `room`, who sees the invite and joins.
@@ -786,6 +804,12 @@ pub async fn direct_chats_keep_third_accounts_out(harness: &dyn MatrixHarness) {
         .await;
         assert!(!saw_carol, "{} got an event of the third account", side.user_id);
     }
+    let hidden = alice
+        .matrix
+        .event(&room, &from_carol)
+        .await
+        .expect_err("fetching the third account's message");
+    assert_eq!(hidden.kind, ErrorKind::NotFound);
     let mut saw_carol = false;
     sync_until(harness, &bob, "bob's own later message", |item| {
         if let SyncItem::Timeline(event) = item {
@@ -1163,4 +1187,345 @@ pub async fn profile_fields_have_limits(harness: &dyn MatrixHarness) {
             .expect_err("not a field to write");
         assert_eq!(error.kind, ErrorKind::InvalidInput, "{field:?}");
     }
+}
+
+/// One event by its ID: decrypted when this device has its key, and only
+/// as the room's history visibility shows it.
+pub async fn events_by_id(harness: &dyn MatrixHarness) {
+    let (alice, bob, room) = shared_encrypted_room(harness).await;
+    let message = send_text(&alice, &room, "fetched by its ID").await;
+    sees(harness, &bob, &message).await;
+    let got = bob.matrix.event(&room, &message).await.expect("fetch the message");
+    assert_eq!((&got.event_id, &got.sender), (&message, &alice.user_id));
+    assert!(
+        matches!(got.encryption, EventEncryption::Decrypted { .. }),
+        "{:?}",
+        got.encryption
+    );
+    assert_eq!(got.content["body"], "fetched by its ID");
+    let missing = bob
+        .matrix
+        .event(&room, &EventId::new("$not-an-event-of-this-room"))
+        .await
+        .expect_err("an unknown event");
+    assert_eq!(missing.kind, ErrorKind::NotFound);
+
+    let carol = harness.new_account().await;
+    let joined_only = StateEvent::new("m.room.history_visibility", json!({ "history_visibility": "joined" }));
+    let plain = plain_room(&alice, vec![joined_only]).await;
+    let early = alice
+        .matrix
+        .send_message(
+            &plain,
+            "m.room.message",
+            json!({ "msgtype": "m.text", "body": "early" }),
+        )
+        .await
+        .expect("send");
+    invite_and_join(harness, &alice, &carol, &plain).await;
+    let hidden = carol
+        .matrix
+        .event(&plain, &early)
+        .await
+        .expect_err("from before carol joined");
+    assert_eq!((hidden.kind, hidden.code.as_str()), (ErrorKind::NotFound, M_NOT_FOUND));
+    let late = alice
+        .matrix
+        .send_message(&plain, "m.room.message", json!({ "msgtype": "m.text", "body": "late" }))
+        .await
+        .expect("send");
+    let got = carol
+        .matrix
+        .event(&plain, &late)
+        .await
+        .expect("from after carol joined");
+    assert_eq!(got.encryption, EventEncryption::Plain);
+    assert_eq!(got.content["body"], "late");
+}
+
+/// A history invite hands the invitee the keys of earlier messages, a
+/// plain invite does not, and a creator of the room never gets them.
+pub async fn invites_hand_over_history_only_when_asked(harness: &dyn MatrixHarness) {
+    let operator = harness.new_account().await;
+    let bob = cross_signed_account(harness).await;
+    let dave = cross_signed_account(harness).await;
+    let erin = cross_signed_account(harness).await;
+    let room = encrypted_room(harness, &operator, &[&bob]).await;
+    set_rule(harness, &bob, &room, KeyRule::Community).await;
+    let earlier = send_text(&bob, &room, "before the invites").await;
+    let since = sees(harness, &bob, &earlier).await.origin_server_ts;
+
+    bob.matrix
+        .invite_with_history(&room, &dave.user_id, since)
+        .await
+        .expect("invite with history");
+    join_after_invite(harness, &dave, &room).await;
+    let got = dave.matrix.event(&room, &earlier).await.expect("dave fetches it");
+    assert!(
+        matches!(got.encryption, EventEncryption::Decrypted { .. }),
+        "dave got the history: {:?}",
+        got.encryption
+    );
+    assert_eq!(got.content["body"], "before the invites");
+
+    bob.matrix.invite(&room, &erin.user_id).await.expect("plain invite");
+    join_after_invite(harness, &erin, &room).await;
+    let got = erin.matrix.event(&room, &earlier).await.expect("erin fetches it");
+    assert_eq!(
+        got.encryption,
+        EventEncryption::UnableToDecrypt,
+        "a plain invite hands over nothing"
+    );
+
+    let refused = bob
+        .matrix
+        .invite_with_history(&room, &operator.user_id, since)
+        .await
+        .expect_err("never to a creator");
+    assert_eq!(refused.kind, ErrorKind::InvalidInput);
+}
+
+/// A history invite hands over only the sessions used at or after its
+/// cutoff, so the bundle of an old room stays small (#214).
+pub async fn history_invites_leave_out_older_messages(harness: &dyn MatrixHarness) {
+    let operator = harness.new_account().await;
+    let bob = cross_signed_account(harness).await;
+    let carol = cross_signed_account(harness).await;
+    let dave = cross_signed_account(harness).await;
+    let room = encrypted_room(harness, &operator, &[&bob, &carol]).await;
+    set_rule(harness, &bob, &room, KeyRule::Community).await;
+    set_rule(harness, &carol, &room, KeyRule::Community).await;
+    let older = send_text(&carol, &room, "older").await;
+    let newer = send_text(&bob, &room, "newer").await;
+    let seen = sees_all(harness, &bob, &[&older, &newer]).await;
+    assert!(
+        seen[0].origin_server_ts < seen[1].origin_server_ts,
+        "the messages have distinct times"
+    );
+
+    bob.matrix
+        .invite_with_history(&room, &dave.user_id, seen[1].origin_server_ts)
+        .await
+        .expect("invite with history");
+    join_after_invite(harness, &dave, &room).await;
+    let got = dave.matrix.event(&room, &newer).await.expect("the newer message");
+    assert!(
+        matches!(got.encryption, EventEncryption::Decrypted { .. }),
+        "{:?}",
+        got.encryption
+    );
+    let got = dave.matrix.event(&room, &older).await.expect("the older message");
+    assert_eq!(
+        got.encryption,
+        EventEncryption::UnableToDecrypt,
+        "carol's session was last used before the cutoff"
+    );
+}
+
+/// A member who got the history in a key bundle hands it on in its own
+/// history invites: the sessions it took count as used when it took them.
+pub async fn members_who_joined_with_history_pass_it_on(harness: &dyn MatrixHarness) {
+    let operator = harness.new_account().await;
+    let bob = cross_signed_account(harness).await;
+    let carol = cross_signed_account(harness).await;
+    let dave = cross_signed_account(harness).await;
+    let room = encrypted_room(harness, &operator, &[&bob]).await;
+    set_rule(harness, &bob, &room, KeyRule::Community).await;
+    let earlier = send_text(&bob, &room, "before carol").await;
+    let since = sees(harness, &bob, &earlier).await.origin_server_ts;
+
+    bob.matrix
+        .invite_with_history(&room, &carol.user_id, since)
+        .await
+        .expect("bob invites carol");
+    join_after_invite(harness, &carol, &room).await;
+    set_rule(harness, &carol, &room, KeyRule::Community).await;
+    carol
+        .matrix
+        .invite_with_history(&room, &dave.user_id, since)
+        .await
+        .expect("carol invites dave");
+    join_after_invite(harness, &dave, &room).await;
+    let got = dave.matrix.event(&room, &earlier).await.expect("dave fetches it");
+    assert!(
+        matches!(got.encryption, EventEncryption::Decrypted { .. }),
+        "carol handed on what she took: {:?}",
+        got.encryption
+    );
+}
+
+/// A history invite right after a message hands that message over too,
+/// before the inviter's device saw it come back in a sync.
+pub async fn history_invites_hand_over_messages_just_sent(harness: &dyn MatrixHarness) {
+    let operator = harness.new_account().await;
+    let bob = cross_signed_account(harness).await;
+    let dave = cross_signed_account(harness).await;
+    let room = encrypted_room(harness, &operator, &[&bob]).await;
+    set_rule(harness, &bob, &room, KeyRule::Community).await;
+    let just_sent = send_text(&bob, &room, "just sent").await;
+    bob.matrix
+        .invite_with_history(&room, &dave.user_id, Timestamp::from_millis(0))
+        .await
+        .expect("invite with history");
+    join_after_invite(harness, &dave, &room).await;
+    let got = dave.matrix.event(&room, &just_sent).await.expect("dave fetches it");
+    assert!(
+        matches!(got.encryption, EventEncryption::Decrypted { .. }),
+        "{:?}",
+        got.encryption
+    );
+}
+
+/// History invites only in community rooms: not in a direct chat, not
+/// without a key rule.
+pub async fn history_invites_need_a_community_rule(harness: &dyn MatrixHarness) {
+    let (alice, _bob, direct) = shared_encrypted_room(harness).await;
+    let carol = cross_signed_account(harness).await;
+    let since = Timestamp::from_millis(0);
+    let refused = alice
+        .matrix
+        .invite_with_history(&direct, &carol.user_id, since)
+        .await
+        .expect_err("a direct chat");
+    assert_eq!(refused.kind, ErrorKind::InvalidInput);
+    let other = encrypted_room(harness, &alice, &[]).await;
+    let refused = alice
+        .matrix
+        .invite_with_history(&other, &carol.user_id, since)
+        .await
+        .expect_err("a room without a key rule");
+    assert_eq!(refused.code, codes::KEY_RULE_MISSING);
+}
+
+/// The sessions of reported messages: one export per session at its
+/// earliest message, the events in the order given, in the Megolm export
+/// format.
+pub async fn room_key_exports(harness: &dyn MatrixHarness) {
+    let (alice, bob, room) = shared_encrypted_room(harness).await;
+    let first = send_text(&alice, &room, "first").await;
+    let second = send_text(&alice, &room, "second").await;
+    sees_all(harness, &bob, &[&first, &second]).await;
+
+    let exports = bob
+        .crypto
+        .export_room_keys(&room, &[second.clone(), first.clone()])
+        .await
+        .expect("export both");
+    assert_eq!(exports.len(), 1, "both messages are in one session");
+    let export = &exports[0];
+    assert_eq!(
+        export.event_ids,
+        vec![second.clone(), first.clone()],
+        "in the order given"
+    );
+    assert_eq!(export.session_key.len(), 165);
+    assert_eq!(export.session_key[0], 1, "the version byte");
+    assert_eq!(
+        base64_unpadded(&export.session_key[133..]),
+        export.session_id,
+        "ends with the session's public key, which is its ID"
+    );
+    let index = |key: &[u8]| u32::from_be_bytes([key[1], key[2], key[3], key[4]]);
+    let at_first = bob
+        .crypto
+        .export_room_keys(&room, std::slice::from_ref(&first))
+        .await
+        .expect("export the first");
+    let at_second = bob
+        .crypto
+        .export_room_keys(&room, std::slice::from_ref(&second))
+        .await
+        .expect("export the second");
+    assert_eq!(at_first[0].session_key, export.session_key, "at the earliest message");
+    assert!(index(&at_first[0].session_key) < index(&at_second[0].session_key));
+    let own = alice
+        .crypto
+        .export_room_keys(&room, std::slice::from_ref(&first))
+        .await
+        .expect("the sender exports its own session");
+    assert_eq!(own[0].session_key, at_first[0].session_key);
+
+    let state = alice
+        .matrix
+        .send_state(&room, StateEvent::new("org.usir.test.state", json!({ "v": 1 })))
+        .await
+        .expect("a state event");
+    let refused = bob
+        .crypto
+        .export_room_keys(&room, &[first.clone(), state])
+        .await
+        .expect_err("a state event is not encrypted");
+    assert_eq!(refused.kind, ErrorKind::InvalidInput);
+    let refused = bob
+        .crypto
+        .export_room_keys(&room, &[EventId::new("$not-an-event-of-this-room")])
+        .await
+        .expect_err("an unknown event");
+    assert_eq!(refused.kind, ErrorKind::NotFound);
+}
+
+/// A device that got a session after its first messages cannot export it
+/// at those messages, so it never hands over less than asked for.
+pub async fn room_key_exports_need_the_earliest_index(harness: &dyn MatrixHarness) {
+    let operator = harness.new_account().await;
+    let bob = cross_signed_account(harness).await;
+    let carol = cross_signed_account(harness).await;
+    let room = encrypted_room(harness, &operator, &[&bob]).await;
+    set_rule(harness, &bob, &room, KeyRule::Community).await;
+    // The alert about the creator's device also starts a new session; it
+    // comes first, so both messages below are in one session.
+    let device_alert = KeyRuleAlert::CreatorDevice {
+        room_id: room.clone(),
+        user_id: operator.user_id.clone(),
+        device_id: operator.device_id(),
+    };
+    sync_until(harness, &bob, "the alert about the creator's device", |item| {
+        alert(item, &device_alert)
+    })
+    .await;
+    let before = send_text(&bob, &room, "before carol").await;
+    sees(harness, &bob, &before).await;
+    // Not bob: his own invite would start a new session, see below.
+    invite_and_join(harness, &operator, &carol, &room).await;
+    sync_until(harness, &bob, "carol's join", |item| {
+        membership_event(item, &room, &carol.user_id, "join")
+    })
+    .await;
+    let after = send_text(&bob, &room, "after carol").await;
+    reads(harness, &carol, &after, "after carol").await;
+
+    for events in [vec![before.clone()], vec![before.clone(), after.clone()]] {
+        let refused = carol
+            .crypto
+            .export_room_keys(&room, &events)
+            .await
+            .expect_err("carol has the session only from the later message");
+        assert_eq!(refused.code, codes::ROOM_KEY_INDEX_UNAVAILABLE);
+    }
+    let exports = carol
+        .crypto
+        .export_room_keys(&room, std::slice::from_ref(&after))
+        .await
+        .expect("the later message");
+    assert_eq!(exports.len(), 1);
+    assert_eq!(exports[0].event_ids, vec![after.clone()]);
+    let own = bob
+        .crypto
+        .export_room_keys(&room, &[before, after.clone()])
+        .await
+        .expect("bob has the session from the start");
+    assert_eq!(own.len(), 1, "carol's join started no new session");
+    assert_eq!(own[0].session_id, exports[0].session_id);
+
+    // After an invite of its own, the client loads the whole member list
+    // again for its next message and starts a new session then.
+    let dave = harness.new_account().await;
+    bob.matrix.invite(&room, &dave.user_id).await.expect("bob invites dave");
+    let later = send_text(&bob, &room, "after bob's invite").await;
+    let own = bob
+        .crypto
+        .export_room_keys(&room, &[after, later])
+        .await
+        .expect("bob exports both");
+    assert_eq!(own.len(), 2, "bob's invite started a new session");
 }
