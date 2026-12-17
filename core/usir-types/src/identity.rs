@@ -258,15 +258,16 @@ pub enum OwnDeclaration {
     NotReset,
     /// The profile shows a valid declaration of the root ID that forks off
     /// this device's chain at a key it rotated away from: someone who holds
-    /// that retired key and the account's master key signed it, and the
-    /// server shows it. Publish again now, and tell the user that contacts
-    /// who saw it see a warning that only verifying in person ends;
-    /// rotating again does not help.
+    /// that retired key and the private key of the account's master key
+    /// signed it, and the server shows it. Reset cross-signing and publish
+    /// again now, and tell the user that contacts who saw it see a warning
+    /// that only verifying in person ends; rotating again does not help.
     Foreign,
     /// The profile shows a valid declaration of the root ID that extends
     /// this device's chain: someone who holds the current key and the
-    /// account's master key rotated it. The current key has leaked: publish
-    /// again now and have the user rotate the key.
+    /// private key of the account's master key rotated it. Both have leaked:
+    /// publish again now and have the user rotate the key, which resets
+    /// cross-signing too.
     Leaked,
     /// The account has no cross-signing identity yet: publish once it is set
     /// up.
