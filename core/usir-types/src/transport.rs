@@ -15,17 +15,25 @@
 //! testing delivery receipts and resending, and `FakeP2p`, whose connectors
 //! signal through any [`crate::Signaling`] and hand out loopback channels.
 //!
+//! Face-to-face migration (WP4) uses the same channels without signaling:
+//! the new phone listens on the local network with a [`LocalConnector`] and
+//! shows a [`LocalInvite`] as a QR code, the old phone scans it and dials.
+//! The handshake's pre-shared key is the invite's one-time key.
+//!
 //! Still to add by WP5: the file channels of C5 (one per file in transfer),
 //! and the byte counters for `DiagnosticsApi`.
 
+use std::fmt;
+use std::net::SocketAddr;
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
+use zeroize::{Zeroize, ZeroizeOnDrop};
 
 use crate::matrix::DeviceTarget;
 use crate::signaling::{ByeReason, IncomingSignal, SessionId};
-use crate::{Result, RoomId, Timestamp};
+use crate::{Result, Rng, RoomId, Timestamp};
 
 /// The largest frame of the control channel, in bytes: a Noise transport
 /// message is at most 65535 bytes, 16 of them the authentication tag.
@@ -165,4 +173,109 @@ pub trait Connector: Send + Sync {
     /// asks. Fails with `USIR_CLIENT_INVALID_INPUT` for anything but an
     /// offer.
     async fn accept(&self, offer: &IncomingSignal, relay_only: bool) -> Result<Arc<dyn ConnectAttempt>>;
+}
+
+/// The version of the face-to-face channel protocol in a [`LocalInvite`].
+pub const LOCAL_PROTOCOL_VERSION: u32 = 1;
+
+/// The most addresses in one [`LocalInvite`].
+pub const MAX_LOCAL_ADDRESSES: usize = 4;
+
+/// The one-time key of a face-to-face channel, the pre-shared key of its
+/// handshake. Secret: `Debug` hides it and it is zeroized when dropped.
+#[derive(Clone, PartialEq, Eq, Zeroize, ZeroizeOnDrop)]
+pub struct LocalKey([u8; LocalKey::LEN]);
+
+impl LocalKey {
+    /// Its length in bytes.
+    pub const LEN: usize = 32;
+
+    /// A new random key. `rng` must be cryptographically secure outside
+    /// tests.
+    pub fn generate(rng: &dyn Rng) -> Self {
+        let mut bytes = [0u8; Self::LEN];
+        rng.fill_bytes(&mut bytes);
+        Self(bytes)
+    }
+
+    /// Wraps the bytes, for example read from a QR code.
+    pub fn from_bytes(bytes: [u8; Self::LEN]) -> Self {
+        Self(bytes)
+    }
+
+    /// The bytes.
+    pub fn as_bytes(&self) -> &[u8; Self::LEN] {
+        &self.0
+    }
+}
+
+impl fmt::Debug for LocalKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("LocalKey(<hidden>)")
+    }
+}
+
+/// What the listening phone shows in its QR code, besides its account and
+/// device, which WP4 adds (C7). `Debug` shows neither the key nor the
+/// addresses: addresses never go into logs.
+#[derive(Clone, PartialEq, Eq)]
+pub struct LocalInvite {
+    /// [`LOCAL_PROTOCOL_VERSION`] of the listening side.
+    pub version: u32,
+    /// The one-time key.
+    pub key: LocalKey,
+    /// Where the listening phone accepts connections on the local network:
+    /// at least one, at most [`MAX_LOCAL_ADDRESSES`], IPv4 or IPv6.
+    pub addresses: Vec<SocketAddr>,
+}
+
+impl fmt::Debug for LocalInvite {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("LocalInvite")
+            .field("version", &self.version)
+            .field("key", &self.key)
+            .field("addresses", &self.addresses.len())
+            .finish()
+    }
+}
+
+/// Sets up face-to-face channels on the local network, without signaling.
+///
+/// The handshake binds the protocol version and the listening device's
+/// account and device, which the dialing side has from the QR code; the
+/// dialing side's account and device travel inside the handshake,
+/// encrypted and authenticated with the one-time key. So a channel comes up
+/// only between the device that shows the invite and one that scanned it.
+#[async_trait]
+pub trait LocalConnector: Send + Sync {
+    /// Starts listening as device `me`. The invite of the result goes into
+    /// the QR code.
+    async fn listen(&self, me: DeviceTarget) -> Result<Arc<dyn LocalListening>>;
+
+    /// Connects as device `me` to `peer`, the listening device named in the
+    /// QR code, with its `invite`. Fails with
+    /// [`codes::CONNECT_FAILED`] when no address answers or the handshake
+    /// fails: a wrong key, or `peer` is not the device that listens. Fails
+    /// with `USIR_CLIENT_INVALID_INPUT` for an invite without addresses or
+    /// with more than [`MAX_LOCAL_ADDRESSES`], and with
+    /// `USIR_CLIENT_UNSUPPORTED` for a version this side does not speak.
+    async fn dial(&self, me: DeviceTarget, peer: DeviceTarget, invite: &LocalInvite) -> Result<Arc<dyn Transport>>;
+}
+
+/// A phone listening for the device that scans its QR code.
+#[async_trait]
+pub trait LocalListening: Send + Sync {
+    /// What goes into the QR code.
+    fn invite(&self) -> LocalInvite;
+
+    /// Completes with the first device that dialed with the invite's key and
+    /// finished the handshake, and the channel to it; listening stops then.
+    /// Connections that fail the handshake are dropped and do not stop
+    /// listening. May be awaited again, from several places. Fails with
+    /// `USIR_CLIENT_CANCELLED` after [`LocalListening::cancel`].
+    async fn accepted(&self) -> Result<(DeviceTarget, Arc<dyn Transport>)>;
+
+    /// Stops listening. Does nothing once a device was accepted; close its
+    /// channel with [`Transport::close`] instead.
+    async fn cancel(&self);
 }

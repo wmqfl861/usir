@@ -11,6 +11,7 @@
 - C2 的 `Transport` 补上了通道的建立（`core/usir-types/src/transport.rs`）：`Connector` 发出或应答连接邀请，`ConnectAttempt` 给出对方是否应答（也就是在线探测）、通道、取消和各段耗时（牵线往返、收集候选、连通和握手），另有控制通道的帧长上限和建立失败时的错误码。
 - 假实现（`core/usir-testkit/`）：`signaling::FakeSignalingNetwork` 是内存里的设备间消息，可以加延迟、丢消息、让设备离线积压、把某台设备的时钟调快调慢；`transport::FakeP2p` 真的走一遍牵线，按测试设定的路由给出直连、中继或不通，在测试时钟上按设定的耗时连上，交出可以注入故障的回环通道。
 - 真实的 `usir_p2p::MatrixSignaling`（`core/usir-p2p/src/signaling.rs`）：经 `MatrixGateway` 收发加密的设备间消息。在假的 Matrix 上测过，包括两边的假连接器经它建立通道。
+- 面对面迁移的入口（给 WP4）：`LocalConnector` 和 `LocalListening`，新手机 `listen` 得到二维码里的 `LocalInvite`（协议版本、一次性密钥、最多 4 个地址），旧手机扫码后 `dial`，两边拿到的仍然是 `Transport`。假实现是 `usir_testkit::transport::FakeLocalNetwork`。真实实现走局域网 TCP，上面是同一套握手和帧，排在 G1 前一到两周之前能用。
 
 建立通道的几条规则，在写进协议文档之前先记在这里：
 
@@ -20,7 +21,7 @@
 - 双方同时发起时由私聊引擎处理（账号 ID 按字典序较小的一方的邀请胜出），不在 `Connector` 里。
 - 文件通道（C5 里每个传输中的文件一条）放到第三阶段，和断点续传一起做。
 
-证据：`core/usir-testkit/src/transport/connector/tests.rs`、`core/usir-testkit/src/signaling/mod.rs` 和 `core/usir-types/src/signaling.rs` 里的测试，`core/usir-p2p/src/signaling.rs` 里的 `connectors_set_up_channels_over_it`。
+证据：`core/usir-testkit/src/transport/connector/tests.rs`、`core/usir-testkit/src/transport/local/tests.rs`、`core/usir-testkit/src/signaling/mod.rs` 和 `core/usir-types/src/signaling.rs` 里的测试，`core/usir-p2p/src/signaling.rs` 里的 `connectors_set_up_channels_over_it`。
 
 ## 下一步
 

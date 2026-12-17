@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! In-memory channels for the direct-chat protocol (WP5): a loopback pair of
-//! [`Transport`]s, and connectors that signal for real and hand out loopback
-//! channels ([`FakeP2p`]).
+//! [`Transport`]s, connectors that signal for real and hand out loopback
+//! channels ([`FakeP2p`]), and face-to-face channels for migration
+//! ([`FakeLocalNetwork`]).
 
 mod connector;
+mod local;
 
 pub use connector::{
     FAKE_HOST_CANDIDATE, FAKE_RELAY_CANDIDATE, FAKE_SDP, FakeConnector, FakeP2p, FakeP2pConfig, FakeRoute,
 };
+pub use local::{FakeLocalConnector, FakeLocalNetwork};
 
 use std::collections::VecDeque;
 use std::pin::pin;
