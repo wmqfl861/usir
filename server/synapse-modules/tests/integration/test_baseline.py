@@ -13,9 +13,10 @@ account exempt. Prints how long the approvals took; run with ``-s`` to see it.
 from __future__ import annotations
 
 import json
+import sqlite3
 import time
 import urllib.parse
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -194,3 +195,79 @@ def test_the_service_account_is_not_counted(baseline: Server) -> None:
         "POST", "/_usir/client/v1/probe/service_messages", {"room_id": room}, token=token
     )
     assert (status, body) == (200, {"sent": SERVICE_MESSAGES})
+
+
+def query(server: Server, sql: str, params: Sequence[str] = ()) -> Any:
+    """The first column of the first row, read from the server's SQLite database."""
+    database = sqlite3.connect(server.log.parent / "homeserver.db", timeout=10)
+    try:
+        row = database.execute(sql, params).fetchone()
+    finally:
+        database.close()
+    return None if row is None else row[0]
+
+
+def directory_rows(server: Server, rooms: list[str]) -> int:
+    """Rows of Synapse's user directory about these rooms."""
+    marks = ", ".join("?" for _ in rooms)
+    return sum(
+        int(query(server, f"SELECT COUNT(*) FROM {table} WHERE room_id IN ({marks})", rooms))  # noqa: S608
+        for table in ("users_who_share_private_rooms", "users_in_public_rooms")
+    )
+
+
+def test_no_process_updates_the_user_directory(baseline: Server) -> None:
+    """``user_directory.enabled: false`` only empties the search results; without
+    ``update_user_directory_from_worker`` the main process would still store every pair
+    of members of each room that is not public (verification 14)."""
+    # A new database fills the directory once, from the rooms that exist when this job
+    # gets to them: on a new server none, here the rooms of the tests before. Once it is
+    # done, only an updater could write about the rooms made below.
+    deadline = time.monotonic() + 60
+    populating = (
+        "SELECT COUNT(*) FROM background_updates WHERE update_name LIKE 'populate_user_dir%'"
+    )
+    while query(baseline, populating):
+        assert time.monotonic() < deadline, "the first filling of the directory did not finish"
+        time.sleep(0.5)
+    position = query(baseline, "SELECT stream_id FROM user_directory_stream_pos")
+    owner = dev_login(baseline, "directory-owner")
+    members = [dev_login(baseline, f"directory{i}") for i in range(3)]
+    rooms = community(baseline, owner, channels=2)
+    for i, token in enumerate(members):
+        for room in rooms:
+            status, _, body = baseline.request(
+                "POST",
+                f"/_matrix/client/v3/rooms/{q(room)}/invite",
+                {"user_id": f"@directory{i}:hs1.usir.test"},
+                token=owner,
+            )
+            assert status == 200, body
+            status, _, body = baseline.request(
+                "POST", f"/_matrix/client/v3/join/{q(room)}", {}, token=token
+            )
+            assert status == 200, body
+    # Every new event wakes the updater, which then needs well under a second here.
+    deadline = time.monotonic() + 3
+    while time.monotonic() < deadline:
+        assert directory_rows(baseline, rooms) == 0
+        assert query(baseline, "SELECT stream_id FROM user_directory_stream_pos") == position
+        time.sleep(0.5)
+    status, _, body = baseline.request(
+        "POST",
+        "/_matrix/client/v3/user_directory/search",
+        {"search_term": "directory"},
+        token=owner,
+    )
+    assert (status, body["results"]) == (200, [])
+
+
+def test_synapse_reads_the_settings_for_large_communities(baseline: Server) -> None:
+    token = dev_login(baseline, "baseline-config")
+    status, _, body = baseline.request("GET", "/_usir/client/v1/probe/config", token=token)
+    assert status == 200, body
+    # A top-level option: Synapse does not read it under caches.
+    assert body["event_cache_size"] == 100 * 1024  # 100K
+    # Only the queue is longer; one server's requests still run three at a time.
+    assert body["rc_federation"] == {"concurrent": 3, "reject_limit": 1000, "sleep_limit": 10}
+    assert body["update_user_directory"] is False

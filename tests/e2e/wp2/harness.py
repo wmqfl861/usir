@@ -144,8 +144,10 @@ class User:
         suffix = f"?via={q(via)}" if via else ""
         return self.call("POST", f"/_matrix/client/v3/join/{q(room_id)}{suffix}", {})
 
-    def knock(self, room_id: str, via: str) -> tuple[int, Any]:
-        return self.call("POST", f"/_matrix/client/v3/knock/{q(room_id)}?via={q(via)}", {})
+    def knock(self, room_id: str, via: str, reason: str | None = None) -> tuple[int, Any]:
+        """Knock; ``reason`` carries the answer to the join question."""
+        body = {} if reason is None else {"reason": reason}
+        return self.call("POST", f"/_matrix/client/v3/knock/{q(room_id)}?via={q(via)}", body)
 
     def leave(self, room_id: str) -> tuple[int, Any]:
         return self.call("POST", f"/_matrix/client/v3/rooms/{q(room_id)}/leave", {})

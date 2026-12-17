@@ -7,6 +7,13 @@
 
 第一阶段的三项验证都有了结论，都是通过：[验证报告 04（社群级操作的一致性）](../verification/04-community-consistency.md)、[验证报告 06（保留期、文件到期和额度）](../verification/06-retention-and-quota.md)、[验证报告 07（转让群主和解散社群）](../verification/07-transfer-and-dissolve.md)。
 
+第六批（第二阶段）：两种加入方式的跨服务器加入，服务器可达性接口（`usir_synapse/community/reachability.py`）。
+
+- 跨服务器加入：服务端不用改。自由加入由 `test_federation.py::test_members_of_the_other_server_follow_the_space` 覆盖；新增 `test_an_admin_of_the_other_server_takes_an_application_from_there`：申请后审核的社群不能直接加入，hs2 的用户带着入群问题的回答敲门，两台服务器都看得到回答；hs1 的群主拒绝后可以再申请，hs2 的管理员批准；加入空间后对账器不代发频道邀请、记进等待名单，hs2 的管理员邀请进一个频道、本人自己加入另一个，名单跟着变；改为仅限邀请后不能再申请，hs1 的邀请照常能让 hs2 的用户进来。加入前的治理检查（不打交道的服务器、被屏蔽的社群）由治理部分的 `user_may_join_room` 做（WP10），社群包不另加。
+- 服务器可达性：`GET /_usir/client/v1/servers/{server_name}/reachability`。经 Synapse 的联邦客户端探测对方的 `/_matrix/federation/v1/version`，每台服务器每分钟最多一次，其间答上一次的结果，探测中的请求等这次的结果；任何回答都算连得上，5xx、10 秒没有回答和连不上都算连不上；本服务器自己总是连得上，不打交道的服务器不探测（403 `USIR_GOVERNANCE_SERVER_BLOCKED`）；按账号限速；结果只在内存里，最多记 1 万台服务器。
+- 接口约定：`getServerReachability` 写明规则，补上 400、403、429 的应答。
+- 测试：`tests/community/test_reachability.py` 25 个；真实 Synapse 上 1 个（本服务器、`ip_range_blocklist` 挡住的地址、格式不对的名字）；`tests/e2e/wp2/test_preview.py` 新增 hs2 探测 hs1 和一台不存在的服务器。
+
 第五批（第二阶段）：确认文件时核对事件（`usir_synapse/media/claims.py`）。
 
 - 确认时经 Synapse 的管理接口读出所给的事件（WP1 在 PR 130 加的按编号读事件）：要在声明的房间里（声明的频道；社群头像是空间；私聊的文件不限房间）、由声明者发出、没有被删除；不加密的消息要在 `url`、`file.url` 或缩略图里指着这个文件，社群头像要是空间的头像事件、指着这个文件。个人头像没有事件，改看账号资料里的头像。以前只核对房间，编出来的事件也能确认，让群文件和群公告的文件一直不到期。
@@ -51,7 +58,7 @@
 
 ## 下一步
 
-1. 第二阶段里不依赖未定接口的其余部分：自由加入和申请后审核两种方式下的跨服务器加入（加入前问 `ctx.policy`），`client-community.yaml` 里的服务器可达性接口。
+1. 第二阶段里不依赖未定接口的部分已经做完。贯通流程（WP6 的 App）接上之后，按它用到的地方补测试和修问题；之后接着做第三阶段里不依赖未定接口的部分。
 2. issue #137：成员都退出了的社群、解散时连不上的服务器上的副本，定期向社群的服务器确认社群还在不在（第三阶段，和解散、关闭社群一起）。
 3. WP10 的建议：`org.usir.community.listing` 的 `category` 按目录的分类键格式校验，接口约定的改动单独开 PR。
 4. 每个账号加入的社群数、每个社群的成员数两项上限，随第三阶段的用量上限一起接入。

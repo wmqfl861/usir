@@ -234,6 +234,25 @@ def test_the_preview_and_join_info_show_what_is_in_effect(synapse: Synapse) -> N
     assert (status, answer["errcode"]) == (400, "M_INVALID_PARAM")
 
 
+def test_reachability_comes_from_a_probe_through_the_federation_client(synapse: Synapse) -> None:
+    member = login(synapse, "prober")
+
+    def reachability(server_name: str) -> tuple[int, dict]:
+        path = f"/_usir/client/v1/servers/{q(server_name)}/reachability"
+        status, answer = member.call("GET", path)
+        return status, dict(answer)
+
+    status, here = reachability(SERVER_NAME)
+    assert (status, here["reachable"]) == (200, True), here
+    # Synapse's federation client refuses addresses in ip_range_blocklist at once.
+    status, there = reachability("127.0.0.1:9")
+    assert status == 200, there
+    assert there["reachable"] is False and "last_success_ts" not in there
+    assert reachability("127.0.0.1:9") == (200, there)  # the same result for a minute
+    status, answer = reachability("not a server")
+    assert (status, answer["errcode"]) == (400, "M_INVALID_PARAM")
+
+
 def test_the_log_holds_no_message_text_and_no_module_errors(synapse: Synapse) -> None:
     text = synapse.log.read_text(encoding="utf-8", errors="replace")
     assert "大家好" not in text
