@@ -149,6 +149,7 @@ mod tests {
     use usir_testkit::clock::ManualClock;
     use usir_types::RoomId;
     use usir_types::error::codes;
+    use usir_types::matrix::codes::RESTRICTED_JOIN_DENIED;
 
     use super::*;
     use crate::events::ChannelKind;
@@ -202,7 +203,7 @@ mod tests {
                     if key == "c00" {
                         Err(UsirError::not_found("gone"))
                     } else if left > 0 {
-                        Err(UsirError::new(ErrorKind::Forbidden, codes::M_FORBIDDEN, "HTTP 403"))
+                        Err(UsirError::new(ErrorKind::Forbidden, RESTRICTED_JOIN_DENIED, "not yet"))
                     } else {
                         Ok(())
                     }
