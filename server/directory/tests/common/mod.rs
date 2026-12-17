@@ -25,7 +25,12 @@ use axum::routing::{get, post};
 use serde_json::{Value, json};
 use url::Url;
 
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use ed25519_dalek::{Signer, SigningKey};
+use usir_directory::admin::ASSERTION_CTX;
 use usir_directory::api::{self, AppState};
+use usir_directory::canonical;
 use usir_directory::clock::{Clock, ManualClock};
 use usir_directory::config::Config;
 use usir_directory::discovery::{Discovery, HttpsWellKnown};
@@ -512,6 +517,53 @@ impl TestDirectory {
         )
     }
 
+    /// Any request, with headers and an optional JSON body: the status, the
+    /// JSON body (Null when there is none) and the headers.
+    pub async fn request(
+        &self,
+        method: &str,
+        path_and_query: &str,
+        headers: &[(&str, &str)],
+        body: Option<Value>,
+    ) -> (u16, Value, reqwest::header::HeaderMap) {
+        let method = reqwest::Method::from_bytes(method.as_bytes()).expect("method");
+        let mut request = self
+            .client
+            .request(method, format!("{}{path_and_query}", self.base));
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        if let Some(body) = body {
+            request = request
+                .header("content-type", "application/json")
+                .body(serde_json::to_vec(&body).expect("json"));
+        }
+        let response = request.send().await.expect("request");
+        let status = response.status().as_u16();
+        let headers = response.headers().clone();
+        let bytes = response.bytes().await.expect("body");
+        (
+            status,
+            serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+            headers,
+        )
+    }
+
+    /// An admin request with a fresh assertion of `session`.
+    pub async fn admin(
+        &self,
+        method: &str,
+        path_and_query: &str,
+        body: Option<Value>,
+    ) -> (u16, Value) {
+        let token = assertion(ADMIN_SESSION, self.clock.now_ms());
+        let auth = format!("Bearer {token}");
+        let (status, body, _) = self
+            .request(method, path_and_query, &[("authorization", &auth)], body)
+            .await;
+        (status, body)
+    }
+
     pub async fn get(&self, path_and_query: &str) -> (u16, Value, reqwest::header::HeaderMap) {
         let response = self
             .client
@@ -594,4 +646,59 @@ pub fn token(seed: u8) -> String {
 
 pub fn ip(s: &str) -> IpAddr {
     s.parse().expect("ip")
+}
+
+/// The official server of the admin tests, its assertion key and the origin
+/// of its governance backend.
+pub const OFFICIAL: &str = "usir.test";
+pub const ADMIN_AUDIENCE: &str = "directory.usir.test";
+pub const BACKEND_ORIGIN: &str = "https://usir.test";
+pub const ADMIN_KEY_ID: &str = "k1";
+pub const ADMIN_SESSION: &str = "QmFja2VuZC1zZXNzaW9uLT";
+
+pub fn admin_key() -> SigningKey {
+    SigningKey::from_bytes(&[7; 32])
+}
+
+/// The `[admin]` section that trusts [`admin_key`].
+pub fn admin_config() -> String {
+    let public = URL_SAFE_NO_PAD.encode(admin_key().verifying_key().to_bytes());
+    format!(
+        "[admin]\nissuer = \"{OFFICIAL}\"\naudience = \"{ADMIN_AUDIENCE}\"\n\
+         origins = [\"{BACKEND_ORIGIN}\"]\n[admin.keys]\n\"{ADMIN_KEY_ID}\" = \"{public}\"\n"
+    )
+}
+
+/// Signs `object` (any `sig` replaced) with `key`, as contracts/formats/signing.md says.
+pub fn signed(mut object: Value, key: &SigningKey) -> Value {
+    let map = object.as_object_mut().expect("object");
+    map.remove("sig");
+    let input = canonical::to_canonical(&Value::Object(map.clone())).expect("canonical");
+    let sig = key.sign(&input).to_bytes();
+    map.insert("sig".into(), json!(URL_SAFE_NO_PAD.encode(sig)));
+    object
+}
+
+/// The unsigned assertion of `session`, issued at `now` for five minutes.
+pub fn assertion_object(session: &str, now: i64) -> Value {
+    json!({
+        "v": 1,
+        "ctx": ASSERTION_CTX,
+        "issuer": OFFICIAL,
+        "audience": ADMIN_AUDIENCE,
+        "session_id": session,
+        "key_id": ADMIN_KEY_ID,
+        "issued_ts": now,
+        "expires_ts": now + 5 * 60 * 1000,
+    })
+}
+
+/// A bearer token: the canonical JSON of the signed object, base64url.
+pub fn bearer_token(object: &Value) -> String {
+    URL_SAFE_NO_PAD.encode(canonical::to_canonical(object).expect("canonical"))
+}
+
+/// A valid assertion of `session` at `now`, as a bearer token.
+pub fn assertion(session: &str, now: i64) -> String {
+    bearer_token(&signed(assertion_object(session, now), &admin_key()))
 }
