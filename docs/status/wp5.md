@@ -22,7 +22,7 @@
 - 双方同时发起时由私聊引擎处理（账号 ID 按字典序较小的一方的邀请胜出），不在 `Connector` 里。
 - 文件通道（C5 里每个传输中的文件一条）放到第三阶段，和断点续传一起做。
 
-证据：`core/usir-testkit/src/transport/connector/tests.rs`、`core/usir-testkit/src/transport/local/tests.rs`、`core/usir-p2p/src/local/tests.rs`（真实 TCP 连接上的 25 个测试：握手、每一项不一致都失败并作废二维码、不完整和沉默的连接不算、并发上限、来源过滤、重试和时限、取消、分帧）、`core/usir-p2p/src/webrtc/tests.rs`（本机回环上真实的 WebRTC，19 个测试：加密通道双向收发、最大的帧和连续 200 帧的顺序、连接描述不带候选、发起方的候选在应答之后、关闭、邀请过期和迟到的应答、取消和对方取消、30 秒时限、只用中继而没有中继、对方要求只用中继时发起方不发直连候选、随机数被改时双方握手失败、证书指纹被改时通道建不起来、只能接受邀请并且只能接受一次、候选和服务器的过滤、中继候选不带收集它的地址）、`core/usir-p2p/src/webrtc/attempt/tests.rs`（3 个确定性的测试：时钟在等待开始之前走了，期限也不推迟；邀请过期的同时到的应答也回一条 `bye`）、`core/usir-testkit/src/signaling/mod.rs` 和 `core/usir-types/src/signaling.rs` 里的测试，`core/usir-p2p/src/signaling.rs` 里的 `connectors_set_up_channels_over_it`。
+证据：`core/usir-testkit/src/transport/connector/tests.rs`、`core/usir-testkit/src/transport/local/tests.rs`、`core/usir-p2p/src/local/tests.rs`（26 个测试，多数在真实的 TCP 连接上：握手、每一项不一致都失败并作废二维码、不完整和沉默的连接不算、并发上限、来源过滤、重试和时限、取消、分帧，调试输出不带密钥和地址）、`core/usir-p2p/src/webrtc/tests.rs`（本机回环上真实的 WebRTC，19 个测试：加密通道双向收发、最大的帧和连续 200 帧的顺序、连接描述不带候选、发起方的候选在应答之后、关闭、邀请过期和迟到的应答、取消和对方取消、30 秒时限、只用中继而没有中继、对方要求只用中继时发起方不发直连候选、随机数被改时双方握手失败、证书指纹被改时通道建不起来、只能接受邀请并且只能接受一次、候选和服务器的过滤、中继候选不带收集它的地址）、`core/usir-p2p/src/webrtc/attempt/tests.rs`（3 个确定性的测试：时钟在等待开始之前走了，期限也不推迟；邀请过期的同时到的应答也回一条 `bye`）、`core/usir-testkit/src/signaling/mod.rs` 和 `core/usir-types/src/signaling.rs` 里的测试，`core/usir-p2p/src/signaling.rs` 里的 `connectors_set_up_channels_over_it`。
 
 送达协议（验证 10，结论通过）：
 
@@ -39,13 +39,20 @@
 
 证据：`core/usir-p2p/src/session/tests.rs`、`core/usir-p2p/tests/vectors.rs`、`core/usir-dm/tests/frames.rs`。
 
+威胁模型（`docs/threat-models/wp5-dm.md`，G1 安全评审的输入）：
+
+- 覆盖牵线、直连和中继的通道、握手和帧、送达协议、传送设置、私聊只有两个人的密钥规则和对方记录、面对面迁移的通道。
+- 写了 7 类攻击者和 21 个威胁，每个威胁写明应对和对应的测试；还没实现的标为计划。
+- 写明了计划要求的三点：服务器伪造不了私聊请求的前提；只从服务器恢复时对方记录怎样起作用、剩下哪些限制；对照 matrix-sdk 和 matrix-sdk-crypto 0.20.0 的源码核实对方记录依据的行为。核实的结论和“技术方案”页一致，没有要在 G1 之前提出的出入。
+- 核实时发现一点要由私聊引擎保证：SDK 发设备间消息只看对方当前的身份，所以引擎只能向登记的主公钥签过的设备发牵线、请求和回执，也只接受这些设备发来的（T10）。
+
 需求追踪表（`docs/trace/`）：WP5 牵头的 52 行首版都填了。8 行指向已有的测试或验证报告：送达协议、牵线、中继、只用中继、保留期过后的补发，以及验证 10 和 11。其余 44 行写了计划，多数要等私聊引擎，已有的部分证据也写在里面。
 
 ## 下一步
 
 1. 验证 2（容器网络里几种 NAT 组合的直连数值）。
 2. 私聊引擎：请求、同意和登记（WP3 的密钥接收者规则，WP4 的身份检查和加密记录，WP1 #304 的私聊房间规则），在线探测、三级发送和后台重连；按 `ErrorKind::is_retryable` 和 `Clock` 重试；和 WP3 合作的第一组对抗测试。
-3. 验证 16（点对点版 Matrix 的进展）的调研报告；牵线、握手、送达协议、传送设置和“私聊只有两个人”的威胁模型。
+3. 验证 16（点对点版 Matrix 的进展）的调研报告。
 4. C1 里 `ChatsApi` 和 `Conversation` 的私聊部分，补齐 G2 要用的签名并提交 Mock。
 
 ## 已经达到的验收标准
