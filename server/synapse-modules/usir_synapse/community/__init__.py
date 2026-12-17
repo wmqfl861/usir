@@ -14,6 +14,10 @@ message content.
 - ``reconciler``: the passes that reach it; ``store``: the tables it keeps.
 - ``callbacks``: layer 1 in ``check_event_allowed``, triggers in ``on_new_event``.
 - ``http``: ``POST /_usir/client/v1/communities``.
+- ``preview``: the preview for a link or QR code, ``GET /_usir/client/v1/communities/preview``,
+  and ``GET /_usir/public/v1/join_info/{space_id}``, which other servers fetch from it.
+- ``reachability``: whether this server reached another one recently,
+  ``GET /_usir/client/v1/servers/{server_name}/reachability``.
 
 ``setup`` returns the ``Community``; ``UsirModule`` calls its ``start``.
 
@@ -34,7 +38,15 @@ from usir_synapse.community import events as ev
 from usir_synapse.community.callbacks import Callbacks
 from usir_synapse.community.http import CreateCommunity
 from usir_synapse.community.matrix import ModuleRooms
+from usir_synapse.community.preview import (
+    JoinInfoEndpoint,
+    PreviewEndpoint,
+    Previews,
+    synapse_fetchers,
+)
+from usir_synapse.community.reachability import ReachabilityEndpoint, synapse_probe
 from usir_synapse.community.reconciler import Reconciler
+from usir_synapse.community.remote import RemoteRooms
 from usir_synapse.community.rules import Limits
 from usir_synapse.community.store import Store
 
@@ -109,6 +121,7 @@ class Community:
         )
         self.store = Store(ctx.api)
         self.rooms = ModuleRooms(ctx.api)
+        self.remote = RemoteRooms(ctx.api, ctx.api.server_name, ctx.clock_ms)
         self.reconciler = Reconciler(
             self.rooms,
             self.store,
@@ -140,7 +153,17 @@ class Community:
             limits=self.limits,
             default_retention_days=lambda: self.retention_days()[0],
         )
+        self.previews = Previews(self.rooms, self.store, ctx.service.user_id, ctx.clock_ms)
+        self.join_info = JoinInfoEndpoint(self.previews, ctx.limiter)
+        self.preview = PreviewEndpoint(
+            self.previews, ctx.policy, ctx.limiter, ctx.api.server_name, *synapse_fetchers(ctx.api)
+        )
+        self.reachability = ReachabilityEndpoint(
+            synapse_probe(ctx.api), ctx.policy, ctx.limiter, ctx.api.server_name, ctx.clock_ms
+        )
         self._last_full_pass_ms: int | None = None
+        #: Channel room ID -> (kind, key) of this server's channels; neither changes.
+        self._channels: dict[str, tuple[str, str]] = {}
 
     def retention_days(self) -> tuple[int, int, int]:
         """(default, shortest, longest) retention of chat channels, in days.
@@ -184,6 +207,30 @@ class Community:
         ctx.router.add(
             Group.CLIENT, "POST", "/communities", self.create, access=Access.USER, owner=OWNER
         )
+        ctx.router.add(
+            Group.CLIENT,
+            "GET",
+            "/communities/preview",
+            self.preview,
+            access=Access.USER,
+            owner=OWNER,
+        )
+        ctx.router.add(
+            Group.PUBLIC,
+            "GET",
+            "/join_info/{space_id}",
+            self.join_info,
+            access=Access.NONE,
+            owner=OWNER,
+        )
+        ctx.router.add(
+            Group.CLIENT,
+            "GET",
+            "/servers/{server_name}/reachability",
+            self.reachability,
+            access=Access.USER,
+            owner=OWNER,
+        )
         ctx.api.register_third_party_rules_callbacks(
             check_event_allowed=self.callbacks.check_event_allowed,
             on_new_event=self.callbacks.on_new_event,
@@ -193,6 +240,7 @@ class Community:
         ctx.hooks.before_deactivate.register(OWNER, self.before_deactivate)
         ctx.hooks.close_community.register(OWNER, self.close_community)
         ctx.rooms.register(OWNER, self.classify)
+        ctx.rooms.register(OWNER, self.remote.classify, remote=True)
 
     async def start(self) -> None:
         await self.reconciler.load()
@@ -247,20 +295,26 @@ class Community:
         await self.reconciler.run_full(space_id)
 
     async def classify(self, room_id: str) -> RoomClass | None:
-        """Rooms of this server's communities; other servers' communities come later."""
+        """Rooms of this server's communities, from the reconciler's records. Copies of
+        other servers' community rooms are ``remote``'s, the remote classifier."""
         if room_id in self.reconciler.spaces:
             return RoomClass(RoomKind.SPACE, space_id=room_id)
         space_id = self.reconciler.channel_spaces.get(room_id)
         if space_id is None:
             return None
-        for row in await self.store.channels(space_id):
-            if row.room_id == room_id:
-                return RoomClass(_KINDS[row.kind], space_id=space_id, channel_key=row.key)
-        return None
+        channel = self._channels.get(room_id)
+        if channel is None:
+            for row in await self.store.channels(space_id):
+                if row.room_id is not None:
+                    self._channels[row.room_id] = (row.kind, row.key)
+            channel = self._channels.get(room_id)
+        if channel is None:
+            return None
+        return RoomClass(_KINDS[channel[0]], space_id=space_id, channel_key=channel[1])
 
 
 def setup(ctx: ModuleContext, config: Mapping[str, Any]) -> Community:
-    """Define tunables, add the route, register callbacks and hooks."""
+    """Define tunables, add the routes, register callbacks and hooks."""
     if config:
         raise ValueError(f"usir_synapse.community takes no options yet: {sorted(config)}")
     community = Community(ctx)

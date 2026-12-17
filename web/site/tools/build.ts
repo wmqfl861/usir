@@ -1,0 +1,83 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// npm run build: the website into dist/. Each page is a single HTML file with the
+// stylesheet and its script inline (tools/pages.ts); the scripts of src/entries/ are
+// bundled with Vite first. Node runs this file as it is.
+//
+//   node tools/build.ts [out-dir]
+
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { build } from "vite";
+import * as constants from "../../shared/constants.ts";
+import { type Assets, PAGES, renderPage, type ScriptName } from "./pages.ts";
+import { type AppAssociation, associationFromConstants, wellKnownFiles } from "./well-known.ts";
+
+export const SITE_DIR = fileURLToPath(new URL("..", import.meta.url));
+
+const SCRIPTS: readonly ScriptName[] = ["landing", "oidc"];
+
+/** One script of src/entries/, bundled and minified into a single function. */
+export async function bundleScript(name: ScriptName): Promise<string> {
+  const result = await build({
+    configFile: false,
+    root: SITE_DIR,
+    logLevel: "warn",
+    publicDir: false,
+    build: {
+      write: false,
+      minify: true,
+      target: "es2020",
+      modulePreload: false,
+      rolldownOptions: {
+        input: join(SITE_DIR, "src/entries", `${name}.ts`),
+        output: { format: "iife", entryFileNames: `${name}.js` },
+      },
+    },
+  });
+  const outputs = Array.isArray(result) ? result : [result];
+  const chunks = outputs.flatMap((out) => ("output" in out ? out.output : []));
+  const code = chunks.filter((c) => c.type === "chunk").map((c) => c.code);
+  if (code.length !== 1 || code[0] === undefined) {
+    throw new Error(`bundling ${name} gave ${code.length} chunks, not 1`);
+  }
+  return code[0].trim();
+}
+
+export async function loadAssets(): Promise<Assets> {
+  const css = (await readFile(join(SITE_DIR, "src/styles.css"), "utf8")).trim();
+  const bundled = await Promise.all(SCRIPTS.map(bundleScript));
+  const scripts = Object.fromEntries(SCRIPTS.map((name, i) => [name, bundled[i]])) as Record<
+    ScriptName,
+    string
+  >;
+  return { css, scripts };
+}
+
+/** Builds everything into `outDir` (emptied first); returns the files, sorted. */
+export async function buildSite(
+  outDir: string,
+  association: AppAssociation = associationFromConstants(constants),
+): Promise<string[]> {
+  const assets = await loadAssets();
+  const files = new Map<string, string>();
+  for (const page of PAGES) {
+    files.set(page.file, renderPage(page, assets));
+  }
+  for (const [file, content] of wellKnownFiles(association)) {
+    files.set(file, content);
+  }
+  await rm(outDir, { recursive: true, force: true });
+  for (const [file, content] of files) {
+    const path = join(outDir, file);
+    await mkdir(dirname(path), { recursive: true });
+    await writeFile(path, content, "utf8");
+  }
+  return [...files.keys()].sort();
+}
+
+if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const outDir = resolve(process.argv[2] ?? join(SITE_DIR, "dist"));
+  const files = await buildSite(outDir);
+  console.log(`built ${files.length} files into ${outDir}: ${files.join(", ")}`);
+}

@@ -17,6 +17,7 @@ import socket
 import sqlite3
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -59,6 +60,8 @@ SMS_TOKEN = "integration-sms-token"
 #: China Mobile's service number, the usual example; the SMS goes to the test's webhook.
 PHONE = "+8613800138000"
 TURN_URIS = ["turn:127.0.0.1:3478?transport=udp", "turns:127.0.0.1:443?transport=tcp"]
+#: The app's client ID at each stand-in identity provider.
+OIDC_CLIENT_IDS = {"google": "integration.apps.googleusercontent.com", "apple": "org.usir.app"}
 
 
 @dataclass
@@ -98,7 +101,13 @@ def free_port() -> int:
         return int(s.getsockname()[1])
 
 
-def write_config(directory: Path, port: int, smtp_port: int, sms_port: int | None = None) -> Path:
+def write_config(
+    directory: Path,
+    port: int,
+    smtp_port: int,
+    sms_port: int | None = None,
+    idp: str | None = None,
+) -> Path:
     from signedjson.key import generate_signing_key, write_signing_keys
 
     with open(directory / "signing.key", "w") as fh:
@@ -181,6 +190,14 @@ def write_config(directory: Path, port: int, smtp_port: int, sms_port: int | Non
             "url": f"http://127.0.0.1:{sms_port}/send",
             "token": SMS_TOKEN,
         }
+    if idp is not None:
+        usir = next(m for m in config["modules"] if m["module"] == "usir_synapse.UsirModule")
+        for provider, client_id in OIDC_CLIENT_IDS.items():
+            usir["config"]["auth"][provider] = {
+                "client_ids": [client_id],
+                "issuer": f"{idp}/oidc/{provider}",
+                "jwks_uri": f"{idp}/oidc/{provider}/jwks",
+            }
     path = directory / "homeserver.yaml"
     path.write_text(json.dumps(config))  # JSON is YAML
     return path
@@ -239,12 +256,39 @@ def sms() -> Iterator[SmsSink]:
 
 
 @pytest.fixture(scope="module")
+def idp() -> str:
+    """WP0's Google and Apple stand-ins (server/deploy/dev/fakes/fakes.py) in this process."""
+    import importlib.util
+
+    path = MODULES_ROOT.parent / "deploy" / "dev" / "fakes" / "fakes.py"
+    spec = importlib.util.spec_from_file_location("usir_dev_fakes", path)
+    assert spec is not None and spec.loader is not None
+    fakes = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(fakes)
+    port = free_port()
+    base = f"http://127.0.0.1:{port}"
+    services = fakes.FakeServices(base)
+    threading.Thread(
+        target=fakes.serve, args=(services, "127.0.0.1", port, None), daemon=True
+    ).start()
+    deadline = time.monotonic() + 10
+    while True:
+        try:
+            with urllib.request.urlopen(base + "/_fake/health", timeout=2):  # noqa: S310
+                return base
+        except OSError:
+            if time.monotonic() > deadline:
+                raise
+            time.sleep(0.05)
+
+
+@pytest.fixture(scope="module")
 def server(
-    tmp_path_factory: pytest.TempPathFactory, smtp: SmtpSink, sms: SmsSink
+    tmp_path_factory: pytest.TempPathFactory, smtp: SmtpSink, sms: SmsSink, idp: str
 ) -> Iterator[Server]:
     directory = tmp_path_factory.mktemp("synapse")
     port = free_port()
-    config = write_config(directory, port, smtp.port, sms.port)
+    config = write_config(directory, port, smtp.port, sms.port, idp)
     with run_synapse(directory, port, [config]) as srv:
         yield srv
 
@@ -641,8 +685,9 @@ def test_server_info(server: Server) -> None:
     status, _, info = server.request("GET", "/_usir/client/v1/server_info")
     assert status == 200
     assert info["server_name"] == "hs1.usir.test"
-    assert info["registration"]["methods"] == ["email", "phone", "key"]
-    assert info["registration"]["login_methods"] == ["email", "phone", "key"]
+    methods = ["email", "phone", "google", "apple", "key"]
+    assert info["registration"]["methods"] == methods
+    assert info["registration"]["login_methods"] == methods
     assert info["registration"]["challenge"]["key"]["difficulty"] == 2
 
 
@@ -736,6 +781,66 @@ def test_sms_codes_register_and_log_in(server: Server, sms: SmsSink) -> None:
     assert "sent a code by phone" in log
     for secret in (PHONE, PHONE[3:], other[3:], "13800138002", first["_code"], SMS_TOKEN):
         assert secret not in log
+
+
+def oidc_login(
+    server: Server,
+    idp: str,
+    provider: str,
+    sub: str,
+    *,
+    register: bool,
+    server_name: str = "hs1.usir.test",
+) -> tuple[int, dict[str, Any]]:
+    """oidc/nonce, a token from the stand-in with the nonce for ``server_name``, oidc/<provider>."""
+    from usir_synapse.auth.oidc import oidc_nonce
+    from usir_synapse.common import signing
+
+    status, _, answer = server.request(
+        "POST", "/_usir/client/v1/auth/oidc/nonce", {"v": 1, "provider": provider}
+    )
+    assert status == 200, answer
+    nonce = oidc_nonce(signing.b64url_decode(answer["server_nonce"]), server_name)
+    claims = {"sub": sub, "aud": OIDC_CLIENT_IDS[provider], "nonce": nonce, "email": EMAIL}
+    request = urllib.request.Request(  # noqa: S310 - the stand-in on 127.0.0.1
+        f"{idp}/_fake/oidc/{provider}/id_token",
+        data=json.dumps(claims).encode(),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(request, timeout=10) as response:  # noqa: S310
+        token = json.loads(response.read())["id_token"]
+    body: dict[str, Any] = {"v": 1, "id_token": token, "server_nonce": answer["server_nonce"]}
+    if register:
+        body["challenge"] = solved(server, provider)
+    status, _, result = server.request("POST", f"/_usir/client/v1/auth/oidc/{provider}", body)
+    return status, {**result, "_token": token}
+
+
+def test_google_and_apple_register_and_log_in(server: Server, idp: str) -> None:
+    for provider in ("google", "apple"):
+        sub = f"integration-{provider}-1"
+        status, first = oidc_login(server, idp, provider, sub, register=True)
+        assert status == 200, first
+        assert first["new_account"] is True and first["takeover_required"] is False
+        status, login = token_login(server, first)
+        assert status == 200, login
+        assert login["user_id"] == first["user_id"]
+        # Again: the same account, no puzzle, and the new device takes over.
+        status, second = oidc_login(server, idp, provider, sub, register=False)
+        assert status == 200, second
+        assert second["user_id"] == first["user_id"]
+        assert second["new_account"] is False and second["takeover_required"] is True
+        # A token made for another server is refused here.
+        status, other = oidc_login(
+            server, idp, provider, f"{sub}-hs2", register=True, server_name="hs2.usir.test"
+        )
+        assert (status, other["errcode"]) == (401, "USIR_AUTH_OIDC_NONCE_MISMATCH")
+        time.sleep(0.2)
+        log = server.log.read_text()
+        assert "fetched 1 " + provider + " signing keys" in log
+        for secret in (sub, first["_token"], second["_token"]):
+            assert secret not in log
 
 
 def test_admin_api_invite_codes_and_config(server: Server) -> None:
@@ -885,7 +990,8 @@ REAUTH_SEED = bytes(range(40, 72))
 def key_reauth(
     server: Server, user_id: str, purpose: str, *, seed: bytes = REAUTH_SEED, **fields: Any
 ) -> dict[str, Any]:
-    """reauth/start for a key identity, the reauth ID signed, reauth/verify: the answer."""
+    """reauth/start for a key identity, a second-verification signature over the reauth
+    ID and the purpose (``usir:key-reauth:v1``), reauth/verify: the answer."""
     from usir_synapse.common import signing
 
     body = {"v": 1, "purpose": purpose, "method": "key", "user_id": user_id, **fields}
@@ -893,9 +999,10 @@ def key_reauth(
     assert status == 200, started
     unsigned = {
         "v": 1,
-        "ctx": "usir:key-login:v1",
+        "ctx": "usir:key-reauth:v1",
         "server_name": "hs1.usir.test",
-        "challenge": started["reauth_id"],
+        "reauth_id": started["reauth_id"],
+        "purpose": purpose,
         "ts": int(time.time() * 1000),
     }
     body = {

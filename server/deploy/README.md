@@ -6,7 +6,7 @@
 
 ## 需要准备的
 
-- 一台服务器：Debian 12、13 或 Ubuntu 22.04、24.04，x86_64。用到的镜像也有 arm64 版，但还没有在 arm64 上测过。建议至少 2 核、2 GB 内存、20 GB 磁盘，正式的最低配置等“自建服务器的资源占用”这项验证测完再公布。要有固定的公网 IPv4 地址。
+- 一台服务器：Debian 12、13 或 Ubuntu 22.04、24.04，x86_64。用到的镜像也有 arm64 版，但还没有在 arm64 上测过。按“自建服务器的资源占用”这项验证的初步数值（[报告 14](../../docs/verification/14-selfhost-resources.md)），1 核、2 GB 内存、20 GB 磁盘就够加入 5000 人的社群，文件另按自己设的额度留磁盘。在这台服务器上自己建几千人的社群也能跑，但大批成员加入时 CPU 一直满载，大频道里消息多时还要按每天的消息数加磁盘。正式的最低配置在第四阶段公布。要有固定的公网 IPv4 地址。
 - 一个域名，作为服务器名，比如 `hs1.example.org`。它是这台服务器上所有账号 ID 的一部分，装好以后不能再改。
 - DNS 记录：一条 A 记录，把这个域名指向服务器的公网 IPv4 地址。服务器有 IPv6 的话再加一条 AAAA 记录，没有就不要加，否则用 IPv6 的手机会连不上。
 - 防火墙或云服务商的安全组放行这些端口：
@@ -98,6 +98,7 @@ usir-admin --help
 - 开发登录的路径返回 404，镜像里没有开发登录的包。
 - Synapse 自己的管理接口不对外，自己的注册接口关闭，没有密码登录。
 - 中继：地址探测有应答；用模块签发的凭据能在 UDP 和 TCP 上分配到中继，转发地址是公网地址；拒绝转发到内网和本机的地址；可以转发到本服务器自己的公网地址。
+- 不保留 IP：先经入口代理发一批请求，每个转发用的头里都写着编造的客户端地址（`203.0.113.7`、`2001:db8::7`，文档专用的地址段）；然后看数据库和各容器的日志：Synapse 记下的客户端地址（`user_ips`、`devices`、`ui_auth_sessions_ips`）只有本机的，Synapse 自己的邮箱和手机号表是空的，登录、中继和私聊的表里没有地址、明文邮箱和手机号，日志里没有本机以外的地址、邮箱和手机号，编造的地址哪里都没有。找到的只报数目和位置，不打印内容。
 
 自检只连本机的地址，不能代替从外网的检查。装好后用手机连一次，或者在另一台机器上访问 `https://<服务器名>/_matrix/client/versions`，可以确认防火墙和 DNS 都对。
 
@@ -108,7 +109,7 @@ usir-admin --help
 | `/opt/usir/.env` | 安装的设置，下次运行时沿用。没有密钥 |
 | `/opt/usir/compose.yaml` | 四个容器的编排，在 `/opt/usir` 里可以直接用 `docker compose ps`、`logs`、`restart` |
 | `/opt/usir/config/` | 配置：配置基线、正式部署的共用配置、这台服务器自己的 `server.yaml`、日志和入口代理的配置。每次运行都会重写，要改请改安装选项 |
-| `/opt/usir/secrets/` | 密钥：数据库口令、模块的身份密钥和后台链接密钥、中继的共享密钥、Synapse 的两个密钥。每个文件只有用它的容器读得到 |
+| `/opt/usir/secrets/` | 密钥：数据库口令、模块的身份密钥、后台链接密钥和举报内容的密钥、中继的共享密钥、Synapse 的两个密钥。每个文件只有用它的容器读得到 |
 | `/opt/usir/data/` | 数据：数据库、Synapse 的文件和签名密钥、证书 |
 | `/opt/usir/bin/` | `usir-admin`、`selfcheck`。`/usr/local/bin/usir-admin` 指向这里 |
 
@@ -118,7 +119,7 @@ usir-admin --help
 
 ### 备份
 
-`/opt/usir/secrets/` 和 `/opt/usir/data/` 要一起备份。其中 `secrets/synapse/identity_key` 最重要：邮箱和手机号只以用它算出的散列保存，丢了它，用邮箱和手机号注册的账号就再也登录不了。数据库最好在停机时备份，或者用 `docker compose exec db pg_dump -U synapse synapse` 导出。专用的备份脚本在第三阶段提供。
+`/opt/usir/secrets/` 和 `/opt/usir/data/` 要一起备份。其中 `secrets/synapse/identity_key` 最重要：邮箱和手机号只以用它算出的散列保存，丢了它，用邮箱和手机号注册的账号就再也登录不了。`secrets/synapse/evidence_key` 加密保存核对过的举报内容（WP10 的治理部分，模块配置 `governance.evidence_key_path`），丢了它，以前的举报内容就打不开：脚本发现它不见了会停下，确实找不回来时从 `.env` 删掉 `USIR_EVIDENCE_KEY` 一行再运行，生成一个新的。这个密钥是后来加的，之前装的服务器升级时自动生成。数据库最好在停机时备份，或者用 `docker compose exec db pg_dump -U synapse synapse` 导出。专用的备份脚本在第三阶段提供。
 
 ### 卸载
 
@@ -133,7 +134,9 @@ cd /opt/usir && docker compose down
 默认配置按技术方案“不保留 IP”一节的做法：
 
 - 入口代理不记访问日志。它的日志只保留证书管理的错误，否则一次失败的请求会连同客户端地址一起记下。
+- Synapse 的警告里可能有别的服务器的地址（例如联邦连不上时）。日志设置里的过滤器（`usir_synapse.common.logs`）把本机以外的地址都换成 `<address>` 再写出。
 - 入口代理只在 `/_usir/client/v1/auth/` 和 `/_usir/public/` 两组路径上，把客户端地址放在 `X-Usir-Client-Address` 里交给模块，模块只在内存里用它限速。其他请求不带客户端地址，Synapse 记下的地址只有本机的 127.0.0.1。
+- 联邦只走 443 端口，不开 8448。`/.well-known/matrix/server` 由入口代理自己回答 `{"m.server": "<服务器名>:443"}`，不转给 Synapse：Synapse 重启的那几秒里转过去会答 502，而对方刚启动的 Synapse 会把这次失败记 1 小时，其间改连 8448，就一小时连不上这台服务器。
 - 中继不写日志，凭据里的用户名每天更换，不是账号 ID。
 - Synapse 的日志从 WARNING 起记，访问记录不记。容器的输出由 Docker 保留在几个轮换的文件里。
 

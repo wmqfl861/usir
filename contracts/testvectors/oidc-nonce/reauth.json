@@ -1,0 +1,91 @@
+{
+  "format": "usir-testvectors-v1",
+  "generated_by": "tools/testvectors/generate.py",
+  "license": "AGPL-3.0-only",
+  "name": "oidc-nonce/reauth",
+  "spec": "contracts/formats/oidc-nonce.md",
+  "description": "Nonce of a second verification with Google or Apple: base64url(SHA-256('usir:oidc-reauth:v1' || reauth_id (32 bytes) || server name (UTF-8))). login_nonce is what the same 32 bytes give as a login nonce: always different, so a token of one never passes for the other.",
+  "cases": [
+    {
+      "id": "zeros@hs1.usir.test",
+      "reauth_id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "server_name": "hs1.usir.test",
+      "preimage_hex": "757369723a6f6964632d7265617574683a763100000000000000000000000000000000000000000000000000000000000000006873312e757369722e74657374",
+      "sha256_hex": "74d18c02bdf21efce5ca5b7d2d3a82450e73e1a12012fd6f87509418e9fbadf8",
+      "nonce": "dNGMAr3yHvzlylt9LTqCRQ5z4aEgEv1vh1CUGOn7rfg",
+      "login_nonce": "NEpeBPx_maKsn3bEhPim5Bw_7Ub9MdVIlzt61Ku_PHQ"
+    },
+    {
+      "id": "zeros@hs2.usir.test",
+      "reauth_id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "server_name": "hs2.usir.test",
+      "preimage_hex": "757369723a6f6964632d7265617574683a763100000000000000000000000000000000000000000000000000000000000000006873322e757369722e74657374",
+      "sha256_hex": "dcb0b40190a56add3b6fcc3ba18fe946fe12a5d229c8b8f95082fc8562d3a94b",
+      "nonce": "3LC0AZClat07b8w7oY_pRv4SpdIpyLj5UIL8hWLTqUs",
+      "login_nonce": "sIIkx10dSIIdEjd17iVZ89-a4J2X7pqIdJz_eXA5xtE"
+    },
+    {
+      "id": "zeros@usir.example",
+      "reauth_id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "server_name": "usir.example",
+      "preimage_hex": "757369723a6f6964632d7265617574683a76310000000000000000000000000000000000000000000000000000000000000000757369722e6578616d706c65",
+      "sha256_hex": "8b7be66633953aaca3fce600a4433f3ef3b047477c181698364208cb7dfedf87",
+      "nonce": "i3vmZjOVOqyj_OYApEM_PvOwR0d8GBaYNkIIy33-34c",
+      "login_nonce": "Jw-h0gSZtKSE5wLjuIJysCMFCpyS5wsvUUmD1YedrzI"
+    },
+    {
+      "id": "ones@hs1.usir.test",
+      "reauth_id": "__________________________________________8",
+      "server_name": "hs1.usir.test",
+      "preimage_hex": "757369723a6f6964632d7265617574683a7631ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff6873312e757369722e74657374",
+      "sha256_hex": "304041ea5450e543ee14a2ad5b67f41d7e202ab8c44dd1b46c823f794bb68f45",
+      "nonce": "MEBB6lRQ5UPuFKKtW2f0HX4gKrjETdG0bII_eUu2j0U",
+      "login_nonce": "N6zUUWyEe5hSZ3Xnj5asowMSnb8ntMMtybH2dOyjdcI"
+    },
+    {
+      "id": "ones@hs2.usir.test",
+      "reauth_id": "__________________________________________8",
+      "server_name": "hs2.usir.test",
+      "preimage_hex": "757369723a6f6964632d7265617574683a7631ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff6873322e757369722e74657374",
+      "sha256_hex": "953ea9dfc1e46e0fd362101b7dbec73c0f1dbe0093a25041e4d2533274f58e0b",
+      "nonce": "lT6p38Hkbg_TYhAbfb7HPA8dvgCTolBB5NJTMnT1jgs",
+      "login_nonce": "UDxV8CYx716S-9Ty8QJ1ZNjSPJTGToLMLMTPiHo5BJw"
+    },
+    {
+      "id": "ones@usir.example",
+      "reauth_id": "__________________________________________8",
+      "server_name": "usir.example",
+      "preimage_hex": "757369723a6f6964632d7265617574683a7631ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff757369722e6578616d706c65",
+      "sha256_hex": "202167ab4069e6ffb0b0e9aedbbb3e9c234e87ed10884e34ca72bba5572c13fe",
+      "nonce": "ICFnq0Bp5v-wsOmu27s-nCNOh-0QiE40ynK7pVcsE_4",
+      "login_nonce": "lm0sdzPu91bfBbdNrN1T2Ks_5aX9Saf1Jdatrx7-CtU"
+    },
+    {
+      "id": "counting@hs1.usir.test",
+      "reauth_id": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "server_name": "hs1.usir.test",
+      "preimage_hex": "757369723a6f6964632d7265617574683a7631000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f6873312e757369722e74657374",
+      "sha256_hex": "c7ddc32971439aa5a4f658a3147db357dc45917b79b5061143dec29eeb21bd1e",
+      "nonce": "x93DKXFDmqWk9lijFH2zV9xFkXt5tQYRQ97CnushvR4",
+      "login_nonce": "rMU0TNpngd4CJ-Tgk9YhZAW4CNO6iK7CXVQieIzjqA4"
+    },
+    {
+      "id": "counting@hs2.usir.test",
+      "reauth_id": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "server_name": "hs2.usir.test",
+      "preimage_hex": "757369723a6f6964632d7265617574683a7631000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f6873322e757369722e74657374",
+      "sha256_hex": "606124f0108c34f9aa2369868b2359dae78e80097ad86e99a4ce09de136ab35a",
+      "nonce": "YGEk8BCMNPmqI2mGiyNZ2ueOgAl62G6ZpM4J3hNqs1o",
+      "login_nonce": "Tu7N9a_Vof2zV0IMqDt8AdfNPr6RjF69BR3qibyCXYI"
+    },
+    {
+      "id": "counting@usir.example",
+      "reauth_id": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "server_name": "usir.example",
+      "preimage_hex": "757369723a6f6964632d7265617574683a7631000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f757369722e6578616d706c65",
+      "sha256_hex": "f6b51fd1c90f045346c1a35d775b1f381dd23b222d2d9bd98b48ea709340db61",
+      "nonce": "9rUf0ckPBFNGwaNdd1sfOB3SOyItLZvZi0jqcJNA22E",
+      "login_nonce": "ROWLsqqu0bsewkY90qhx7R_rz-J3371XYx2G3dlmypE"
+    }
+  ]
+}

@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Proof of possession of a new identity key",
+  "description": "Signed by the new_key of the rotation statement it carries, with ctx usir:key-rotation-proof:v1, and submitted together with the rotation to POST /_usir/client/v1/auth/key/rotate. Exactly these fields, no others. See identity.md.",
+  "x-usir": {
+    "owner": "wp4",
+    "status": "draft"
+  },
+  "type": "object",
+  "required": [
+    "v",
+    "ctx",
+    "server_name",
+    "rotation",
+    "ts",
+    "sig"
+  ],
+  "properties": {
+    "v": {
+      "description": "Version 1. A verifier answers unsupported_version, not malformed, for a larger integer, so the app can ask the user to update.",
+      "const": 1
+    },
+    "ctx": {
+      "const": "usir:key-rotation-proof:v1"
+    },
+    "server_name": {
+      "description": "The server the rotation is submitted to, as the app determined it (identity.md), in lower case.",
+      "$ref": "../events/defs.schema.json#/$defs/server_name"
+    },
+    "rotation": {
+      "description": "The rotation statement, with its own sig.",
+      "$ref": "key-rotation.schema.json"
+    },
+    "ts": {
+      "$ref": "../events/defs.schema.json#/$defs/ts_ms"
+    },
+    "sig": {
+      "description": "Ed25519 signature, 64 bytes, base64url without padding.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{85}[AQgw]$"
+    }
+  },
+  "additionalProperties": false,
+  "examples": [
+    {
+      "v": 1,
+      "ctx": "usir:key-rotation-proof:v1",
+      "server_name": "hs1.usir.test",
+      "rotation": {
+        "v": 1,
+        "ctx": "usir:key-rotation:v1",
+        "prev_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+        "new_key": "PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY",
+        "ts": 1797552000000,
+        "sig": "Q0bGO5udB9RNh1-XFuHFdd7bW3r54vRsQyComM1weOIj3PEuwEGLcwCGYMdH-SIhm9jWqOOO2n5UUUwT8_lJDw"
+      },
+      "ts": 1797555600000,
+      "sig": "h_2FYFKWfL_p2byfnFjgudUA5Qs7aGSMAwSiNoSk4GdOVR1SQ28MtGQL-A8uH6M2BjHiW7AO3onUKAj3lpR4Dw"
+    }
+  ]
+}

@@ -1,7 +1,7 @@
 # WP1 威胁模型：登录、注册、二次验证和接管
 
 - 负责方：wp1
-- 范围：注册和登录（邮箱验证码、手机验证码、密钥身份；第二阶段的 Google、Apple 只写到设计）、登录的放行、单设备接管、二次验证和注销、按地址限速、后台的登录链接、登录保护口令（第三阶段，只写设计）。密钥身份本身（私钥的保管、身份声明和更换链）、设备验证、恢复、备份文件和迁移见 WP4 的威胁模型，私聊协议见 WP5 的。
+- 范围：注册和登录（邮箱验证码、手机验证码、密钥身份、Google 和 Apple 账号）、登录的放行、单设备接管、二次验证和注销、按地址限速、后台的登录链接、登录保护口令（第三阶段，只写设计）。密钥身份本身（私钥的保管、身份声明和更换链）、设备验证、恢复、备份文件和迁移见 WP4 的威胁模型，私聊协议见 WP5 的。
 - 依据：C3（`contracts/http/client-auth.yaml`、`contracts/http/admin-auth.yaml`），`server/synapse-modules/README.md`，验证报告 [01 登录架构](../verification/01-login-architecture.md)
 - 日期：2026-12-17
 
@@ -12,9 +12,9 @@
 | S1 | 账号的控制权：以这个账号的身份得到一台设备 | 能收到之后的私聊和社群消息，能以这个账号的名义发言 |
 | S2 | 单设备规则 | 同一个账号同时只有一台设备；旧设备被悄悄替换就是被盗号 |
 | S3 | 敏感操作：移除设备、重置加密身份、注销账号 | 影响别人对这个账号的信任；注销抹去资料，不能恢复 |
-| S4 | 登录身份：邮箱地址，以后还有手机号和第三方账号 ID | 个人数据，需求要求服务器不存明文 |
+| S4 | 登录身份：邮箱地址、手机号、Google 和 Apple 的账号标识（身份令牌的 `sub`） | 个人数据，需求要求服务器不存明文 |
 | S5 | 短期凭据：验证码、人机验证题、登录令牌和放行、密钥登录的挑战、二次验证的编号和凭证、后台的链接和会话 | 拿到就能登录、过二次验证或进后台 |
-| S6 | 服务器上的长期秘密：身份哈希密钥 `identity_key`、后台链接密钥 `admin_link_key`、服务账号的访问令牌 | 身份哈希密钥泄露后能离线试出地址；链接密钥能伪造后台登录；服务账号是 Synapse 的管理员，也是社群房间的创建者 |
+| S6 | 服务器上的长期秘密：身份哈希密钥 `identity_key`、后台链接密钥 `admin_link_key`、服务账号的访问令牌；一键安装还生成 WP10 的举报内容密钥 `evidence_key` | 身份哈希密钥泄露后能离线试出地址；链接密钥能伪造后台登录；服务账号是 Synapse 的管理员，也是社群房间的创建者；举报内容密钥能解开数据库里封存的举报内容（威胁分析归 WP10），一键安装和前两把一样只放在文件里、只有 Synapse 的账号读得到 |
 | S7 | 客户端的网络地址 | 需求承诺不保留 IP |
 | S8 | 注册和发信的可用性 | 不能被刷爆，也不能被人借去给别人的邮箱发垃圾邮件 |
 
@@ -25,13 +25,14 @@
                        │              │
                        │              ├──SMTP（STARTTLS 或 TLS）──> 邮件服务商 ──> 用户的邮箱
                        │              ├──HTTPS──> 短信服务商（或部署者的网关）──> 运营商 ──> 用户的手机
-                       │              └──（第二阶段）Google、Apple
+                       │              └──HTTPS──> Google、Apple 公布公钥的地址（JWKS）
                        └─ 只在 /auth/ 和 /_usir/public/ 带上真实客户端地址，不转发 /_synapse/admin
 运营者 ──shell──> 服务器上的 usir-admin ──> 一次性后台链接 ──> 浏览器里的后台
 其他 Matrix 服务器 ──联邦──> Synapse（不参与登录）
 ```
 
-- 用户和应用：持有邮箱、手机号（以后还有第三方账号）或密钥身份的私钥，按 C3 调用。
+- 用户和应用：持有邮箱、手机号、Google 或 Apple 账号，或密钥身份的私钥，按 C3 调用。Google 和 Apple 的身份令牌由 App 从系统的登录组件或网页流程取得，再交给模块。
+- Google 和 Apple：对自己账号的认定完全可信（R11）。模块只认它们在 JWKS 地址公布的密钥。
 - 入口代理：可信，终止 TLS。只有它能给出客户端地址：模块只相信 `trusted_proxies` 里的地址发来的 `X-Usir-Client-Address`，入口代理每次都覆盖这个头。Synapse 自己只看到入口代理的地址。
 - Synapse 和模块：同一个进程，互相完全信任。模块只用模块接口和本机监听上的管理接口。
 - 数据库：在线时和 Synapse 同样可信；数据库的备份另算（攻击者 E）。
@@ -48,7 +49,7 @@
 | B | 网络上的攻击者 | 窃听、篡改应用到服务器、服务器到邮件服务商之间的流量 | 破解 TLS |
 | C | 控制了受害者邮箱或手机号的人，包括邮箱被服务商回收、号码被运营商回收后的新主人，和换卡诈骗（SIM swap）的人 | 收到发往这个地址或号码的所有验证码 | 拿到受害者的设备和私钥 |
 | D | 服务器运营者 | 读写数据库和配置，读密钥文件，改代码，签发令牌 | 没有假设：对账号控制权完全可信 |
-| E | 拿到数据库备份的人，包括很久以前的备份 | 离线读所有表在备份那一刻的内容 | 拿到密钥文件：`identity_key`、`admin_link_key` 存在数据库之外 |
+| E | 拿到数据库备份的人，包括很久以前的备份 | 离线读所有表在备份那一刻的内容 | 拿到密钥文件：`identity_key`、`admin_link_key`、`evidence_key` 存在数据库之外 |
 | F | 拿到旧密钥的人 | 持有一个已经被更换掉的密钥身份私钥（更换在第三阶段） | — |
 | G | 同一台服务器上的其他用户，或者拿到受害者已解锁手机的人 | 有自己的账号和设备，或者能在受害者的设备上操作 | — |
 | H | 其他服务器的运营者 | 拿得到用户签给它那台服务器的登录应答 | — |
@@ -68,8 +69,8 @@
 | T7 | 批量注册 | A | Argon2id 人机验证（每次尝试 8 MiB、1 轮；邮箱平均 2⁵ 次尝试，密钥身份 2⁸ 次；可调，改了立即生效）；同一地址每小时最多注册 5 个账号，IPv6 按 /64；紧急时改为要求邀请码或关掉某种方式，不用重启 | `tests/auth/test_pow.py`、`test_keys.py::test_registrations_per_address_are_limited`、`test_closed_registration`、`test_invite_codes`；集成 `test_rate_limit_by_address` |
 | T8 | 借服务器给别人的邮箱发信 | A | 每封都要先答一道人机验证题；同一个邮箱一分钟一封、一天 10 封；同一客户端地址先发 10 封、之后每小时 10 封；二次验证的发信和登录合并计数 | `test_email.py::test_every_code_request_needs_a_solved_puzzle`、`test_resending_waits_a_minute`、`test_ten_codes_an_hour_per_client_address`、`test_reauth.py::test_starting_needs_a_puzzle_and_shares_the_sending_limits` |
 | T9 | 伪造客户端地址躲过限速 | A | 只相信 `trusted_proxies` 发来的 `X-Usir-Client-Address`；入口代理覆盖这个头，只在 `/auth/` 和 `/_usir/public/` 带上它 | 集成 `test_rate_limit_by_address`；冒烟的入口一项 |
-| T10 | 伪造或转用密钥登录的应答 | A、H | Ed25519 签名覆盖 `ctx`、服务器名、挑战和时间；挑战一次性、5 分钟有效；时间误差不超过 10 分钟；账号 ID 由公钥算出，冒充不了别人的账号 | `test_keys.py` 的 `test_an_answer_for_another_server_fails`、`test_the_signature_time_must_be_close`、`test_tampered_signatures_fail`、`test_a_signature_by_another_key_fails`、`test_another_accounts_key_fails`，`test_ids.py`；端到端签给 hs2 的应答 |
-| T11 | 用更换前的旧密钥登录 | F | 更换之后旧密钥被取代，不能再登录（判断已写好，更换接口在第三阶段）；二次验证只认账号当前的密钥 | `test_keys.py::test_a_rotated_key_is_superseded` |
+| T10 | 伪造或转用密钥登录的应答 | A、H | Ed25519 签名覆盖 `ctx`、服务器名、挑战和时间；挑战一次性、5 分钟有效；时间误差不超过 10 分钟；账号 ID 由公钥算出，冒充不了别人的账号 | `test_keys.py` 的 `test_an_answer_for_another_server_fails`、`test_the_signature_time_must_be_close`、`test_tampered_signatures_fail`、`test_a_signature_by_another_key_fails`、`test_another_accounts_key_fails`，`test_ids.py`；C7 的 `key-login.json`（23 条样例和 6 段原文，原因码逐条一致，`test_key_login_vectors.py`）；端到端签给 hs2 的应答 |
+| T11 | 用更换前的旧密钥登录 | F | 更换之后旧密钥被取代，不能再登录（判断已写好，更换接口在第三阶段）；二次验证只认账号当前的密钥；不带账号 ID 登录时先按公钥找账号，旧密钥答 `USIR_AUTH_KEY_SUPERSEDED`，不会拿它推出的账号 ID 另注册一个账号，当前密钥登录原来的账号 | `test_keys.py::test_a_rotated_key_is_superseded` |
 | T12 | 截获登录令牌 | B | TLS；令牌 2 分钟有效、只能用一次、只对放行的设备 ID 有效；邮件里只有验证码，没有链接 | `test_logins.py::test_grants_expire_with_their_token` |
 | T13 | 挪用二次验证的凭证：用在别的账号、别的用途、别的 UIA 会话上，或者拿去登录 | A、G | 凭证绑定账号、用途和 UIA 会话（存的是会话的哈希），只能用一次；拿去登录被拒，并随即作废；登录的验证码和挑战不能用于二次验证，反过来也不行 | `test_reauth.py` 的 `test_a_credential_is_bound_to_its_session_account_and_purpose`、`test_a_credential_never_logs_in`、`test_codes_of_login_and_of_the_second_verification_do_not_mix`、`test_a_reauth_signature_is_no_login_answer`；集成 `test_second_verification_and_deactivation`；端到端的二次验证 |
 | T14 | 不经二次验证做敏感操作：移除设备、重置加密身份、注销 | G | 密码关闭后，Synapse 的 UIA 只列 `org.usir.reauth`；Synapse 自带的注销被 `check_can_deactivate_user` 挡住，只有管理接口能停用账号 | `test_reauth.py::test_the_auth_type_is_registered`、`test_deactivate.py::test_synapse_deactivates_only_through_the_admin_api`；端到端的二次验证 |
@@ -77,16 +78,22 @@
 | T16 | 注销后接手原来的身份 | A、C | 密钥身份永远不能再注册；邮箱只能注册一个新账号（新的账号 ID，看不到旧账号的任何东西）；旧账号 ID 不会再分配 | `test_deactivate.py::test_a_key_identity_can_never_register_again`、`test_an_email_account_is_deactivated_and_its_address_is_free`、`test_email.py::test_a_fresh_account_id_that_is_taken_is_never_logged_in_to`；端到端的两种注销 |
 | T17 | 地址和验证码留在服务器上 | D（无意）、E | 地址只存带密钥的哈希（HMAC-SHA-256，密钥在数据库之外）；验证码、会话编号、凭证、后台会话只存哈希；日志里没有地址、验证码和令牌 | `test_identities.py::test_the_table_holds_no_address`、`test_codes.py::test_the_table_holds_neither_code_nor_session_id`、`test_reauth.py::test_only_hashes_are_stored`、`test_email.py::test_logs_carry_no_address_or_code`、`test_reauth.py::test_logs_carry_no_code_or_credential`、`test_admin.py::test_the_database_holds_no_cookie`；端到端的 `--database` |
 | T18 | 换错身份哈希密钥，已存的身份全部对不上，等于让所有人重新注册 | D（失误） | 存下密钥的指纹，对不上就拒绝服务 | `test_identities.py::test_the_identity_key_cannot_change_under_stored_identities` |
-| T19 | 保留客户端地址 | D（无意）、E | 地址只在内存里用来限速，计数的键是每次启动都换的带密钥哈希；不写数据库、不进日志；Synapse 只看到入口代理的地址 | `test_email.py::test_the_client_address_is_not_kept`；冒烟的入口一项；第二阶段的“不留 IP”自检 |
+| T19 | 保留客户端地址 | D（无意）、E | 地址只在内存里用来限速，计数的键是每次启动都换的带密钥哈希；不写数据库、不进日志；Synapse 只看到入口代理的地址 | `test_email.py::test_the_client_address_is_not_kept`；冒烟的入口一项；一键部署的自检查数据库里 Synapse 记下的地址和各容器的日志，并先发带编造地址的请求（`selfcheck.py`、`tests/deploy/test_selfcheck.py`）；Synapse 警告里别的服务器的地址由日志过滤器换掉（`tests/common/test_logs.py`） |
 | T20 | 冒充运营者进后台 | A、B | 链接由服务器上的命令行离线签发（要有 shell 权限），HMAC-SHA-256 签名、15 分钟、只能用一次、只对本服务器有效，令牌在 `#` 后面不进日志；会话 Cookie 是 HttpOnly、Secure、SameSite=Strict，只在 `/_usir/admin/` 下发送，库里只存散列；别的网站发起的写操作被拒 | `tests/auth/test_admin.py`；集成 `test_admin_session_and_its_checks` |
 | T21 | 用人机验证的核对拖垮服务器 | A | 服务器核对一个答案只算一次 Argon2id（约 4 毫秒）；出题和各个接口按地址限速；题目一次性 | `test_service.py::test_challenges_are_limited_per_address`、`test_keys.py::test_key_challenges_are_limited_per_address` |
 | T22 | 控制了邮箱的人登录并接管账号 | C | 已有设备时的登录就是接管，旧设备看得到“另一台设备正在登录”和新设备 ID（应用要醒目提示，WP4）；第三阶段的登录保护口令 | `test_takeover.py::test_a_login_on_an_account_with_a_device_is_a_takeover`；见剩余风险 R1 |
 | T23 | 控制了邮箱的人注销账号 | C | 注销要二次验证，但邮箱方式只要邮箱 | 见剩余风险 R1 |
 | T24 | 被暂停的账号（封停的第一步）自己注销，好让邮箱或手机号注册一个不受暂停的新账号 | G | 注销照常进行，但 Synapse 显示账号被暂停时不删身份散列，和运营者停用的账号一样，邮箱和手机号注册不了新账号。这个标记在 Synapse 停用之后读（停用不清除它），所以注销过程中才暂停的也算；中断后由清理任务补做时同样判断。暂停解除之后再注销，邮箱照常释放 | `test_deactivate.py::test_a_suspended_account_keeps_its_address_taken`、`test_a_suspension_during_the_deactivation_counts`、`test_a_lifted_suspension_frees_the_address`、`test_the_sweep_keeps_the_address_of_a_suspended_account` |
-
 | T25 | 短信费用欺诈（短信泵）：借验证码接口给高价号码、或某个国家的大量号码发短信，从话费分成里获利 | A | 只给手机号码发：`phonenumbers` 认定不是手机号码的（增值、免费、共享费用、网络电话、固定电话、号码规划里没有的）答 400，不发；每条都要先答人机验证题；同一地址每小时 10 条，同一号码每分钟 1 条、每小时 5 条、每天 10 条；同一国家每小时 60 条，到了上限每小时记一条警告，写明国家；全天预算 200 条，计数在数据库里，重启不清零，用完停发并记一条错误日志。国家上限和预算只在前面的检查都通过、确实要发时才扣 | `tests/auth/test_sms.py::test_numbers_that_do_not`、`test_one_number_gets_one_sms_a_minute_and_five_an_hour`、`test_one_number_gets_ten_sms_a_day`、`test_one_client_address_gets_ten_sms_then_ten_an_hour`、`test_each_country_has_an_hourly_limit`、`test_the_daily_budget`、`test_limits_are_checked_after_the_puzzle` |
 | T26 | 从手机号开始登录的应答看出这个号码在服务器上有没有账号 | A | 和邮箱一样，开始请求对有没有账号的号码回答一样，短信的正文也一样，注册规则在核对验证码时才用 | `tests/auth/test_sms.py::test_starting_looks_the_same_with_and_without_an_account` |
 | T27 | 号码、验证码或服务商的令牌进日志 | A、E | 号码只存带密钥的哈希；日志里只有“发了一条”和服务商的 HTTP 状态或异常类型；错误应答里不带号码 | `tests/auth/test_sms.py::test_numbers_and_codes_stay_out_of_the_logs`、`test_a_provider_that_does_not_take_it`；集成 `test_sms_codes_register_and_log_in` |
+| T28 | 伪造 Google 或 Apple 的身份令牌：`alg` 写成 `none` 或 `HS256`（拿公钥当共享密钥），用令牌头里自带的密钥或密钥地址（`jwk`、`jku`、`x5u`），用提供方没有公布的密钥签名，签名之后改内容 | A | 只接受 RS256；密钥只从配置的 JWKS 地址取，按 `kid` 选，令牌头里的密钥和地址一概不看，`crit` 一律拒绝；RSA 密钥至少 2048 位；JSON 不许重名、不许 NaN，base64url 只收规范的写法；令牌最长 16384 个字符 | `tests/auth/test_oidc.py::test_tokens_that_are_refused`（`alg none`、`alg HS256`、`a key in the header`、`signed by another key`、`changed after signing`、`a repeated claim` 等 31 种）、`test_parse_jwks_keeps_only_rs256_signing_keys` |
+| T29 | 转用发给别处的身份令牌：别的应用（受众不同）、别的签发方，或者过期的 | A、H | `aud` 必须是配置的客户端 ID 之一（受众是列表时每一个都要是），`iss` 是提供方的，`exp` 没过、`iat` 和 `nbf` 不在将来，前后各留 60 秒 | `test_oidc.py::test_tokens_that_are_refused`（`another audience`、`an extra audience`、`another issuer`、`expired`、`issued in the future`、`not valid yet`）、`test_tokens_within_the_leeway` |
+| T30 | 把为别的服务器取得的身份令牌拿到这里登录，或者重放一个用过的 | H、A | 令牌的 `nonce` 由本服务器签发的服务器随机数和本服务器名算出（C7 的 `oidc-nonce.md`）；服务器随机数只对一个提供方有效、10 分钟、只能用一次，在登录的所有规则都通过之后才用掉 | `test_oidc.py::test_a_token_made_for_another_server`、`test_a_token_works_once`、`test_nonces_that_do_not_match`、`test_server_nonces_expire`；集成 `test_google_and_apple_register_and_log_in`（签给 hs2 的令牌被拒） |
+| T31 | 凭邮箱冒认别人的 Google 或 Apple 账号：在提供方那边换到、或者回收后注册了同一个邮箱的人 | C | 账号只按 `sub` 认，邮箱不看也不存；Google 写明 `sub` 不会变、不会重复使用 | `test_oidc.py::test_register_then_log_in`、`test_each_provider_and_account_has_its_own_account` |
+| T32 | 冒充或篡改公布公钥的地址，或者让服务器不停地去取 | B、A | 公钥地址只能是 `https://`，开发服务器名下才允许 `http://`；不认识的 `kid` 每分钟最多重取一次，乱编 `kid` 的令牌不会让服务器一直去取；取不到时用最近一份，最多 24 小时，再久答 502；取到的公钥集合最大 64 KiB | `test_oidc.py::test_http_key_sets_only_on_development_servers`、`test_a_new_key_is_fetched_when_a_token_names_it`、`test_no_keys_answers_502_and_tries_again_after_a_minute`、`test_the_last_keys_serve_for_a_day_when_fetches_fail`、`test_key_sets_that_cannot_be_used` |
+| T33 | 身份令牌、账号标识或邮箱进日志或数据库 | A、E | 只存 `sub` 的带密钥哈希；令牌、`sub`、邮箱和姓名都不保存、不进日志；错误信息只带原因词 | `test_oidc.py::test_register_then_log_in`（数据库里找不到 `sub`）、`test_nothing_of_the_token_is_logged`；集成 `test_google_and_apple_register_and_log_in`（日志里没有令牌和 `sub`） |
+| T34 | 转用签名或令牌过二次验证：把登录的签名或为登录取得的身份令牌拿来确认注销或移除设备，把为一种用途签的确认拿去做另一种（比如骗用户“确认移除设备”，拿去注销），或者反过来拿二次验证的签名登录 | A、H | 密钥身份签单独的 `usir:key-reauth:v1`，签名里有服务器名、`reauth_id` 和 `start` 时的用途，服务器按 C7 的 7 步核对，`ctx` 不同的一律 `wrong_ctx`；Google 和 Apple 的二次验证随机数用另一个标签 `usir:oidc-reauth:v1` 从 `reauth_id` 算出，登录的随机数不通过，反过来也一样；第三方账号不是这个账号的，答 `USIR_AUTH_REAUTH_WRONG_ACCOUNT` 并作废这次验证；签名对象先要在规范 JSON 的限制之内，请求体有重复的键答 400 | `test_key_reauth_vectors.py`（C7 的 19 条样例和 3 段原文，原因码逐条一致）；`test_reauth.py` 的 `test_key_signatures_that_do_not_verify`、`test_the_purpose_of_the_start_is_signed`、`test_a_login_token_is_no_second_verification`、`test_tokens_that_are_no_second_verification`、`test_another_google_account_ends_the_verification`；`test_oidc.py::test_the_reauth_nonce_matches_the_vectors`；端到端 `login_architecture.py`、`oidc_login.py` 的二次验证 |
 
 ## 接受的剩余风险
 
@@ -100,10 +107,12 @@
 - R8 手里有大量地址的攻击者能绕过按地址的限速。人机验证让每个账号、每封邮件都有成本；紧急时改为要求邀请码，或关掉某种方式。反过来，运营商级 NAT 后面很多正常用户共用一个 IPv4 地址，可能碰到每小时 5 个注册的上限；这个数可调，在公网测试环境实测后再定。
 - R9 放行依赖 Synapse 在每次登录建设备之前调用 `check_login_for_spam`。升级 Synapse 时用集成测试和端到端检查确认。
 - R10 用完全天的短信预算，让所有人当天都收不到短信验证码。每条都要答题、受地址和号码的限额，所以攻击者要很多地址和算力；预算用完时记一条错误日志，运营者可以调高预算、提高手机号的人机验证难度，或暂时要求邀请码。预算是挡住费用欺诈（T25）的最后一道，宁可当天停发也不能让费用失控。
+- R11 Google 和 Apple 对自己账号的认定完全可信：它们能为任何 `sub` 签发令牌，第三方账号被盗就等于 U社 账号被盗，和 R1 的邮箱一样。模块能挡住的是别的应用、别的服务器和用过的令牌（T29、T30）。
+- R12 第三方账号被停用、删除或者撤销对 App 的授权，U社 账号不会跟着变，只是不能再用这种方式登录；Apple 的服务器通知（账号删除、撤销同意）没有接。被回收的 Google 账号不会重复使用 `sub`，所以不会落到别人手里。
 
 ## 第二、三阶段补进来的部分
 
-- Google、Apple：核对 ID 令牌的签名、签发方、受众和 nonce（`USIR_AUTH_OIDC_TOKEN_INVALID`、`USIR_AUTH_OIDC_NONCE_MISMATCH`）；第三方账号被停用或转移。
+- Google、Apple：二次验证已做（T34）。第三方账号被停用或转移（Apple 的账号删除和撤销授权的通知）暂不处理，见 R12。
 - 登录保护口令：只存慢哈希（C3 已写定），在线猜测按账号和地址限次数，忘记口令时怎样处理按需求确认。
 - 更换密钥：旧密钥失效的时机，更换链和 WP4 的威胁模型对齐。
 

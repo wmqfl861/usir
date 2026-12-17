@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 #
 # Nightly end-to-end run on main. A failure opens an issue for the integration
-# on-call to triage. It runs the dev environment smoke test, then the end-to-end
-# suites of the work packages in tests/e2e/, one step each, in the same
-# environment: first with the loose rate limits, then with those of the
-# configuration baseline. The work packages add the rest: the Android emulator
-# integration tests and the 5000-member community simulation.
+# on-call to triage. The devserver job runs the dev environment smoke test, then
+# the end-to-end suites of the work packages in tests/e2e/, one step each, in the
+# same environment: first with the loose rate limits, then with those of the
+# configuration baseline. Beside it, on a runner of its own, the resources job
+# runs WP1's simulation of a community of 5000 members. The work packages add
+# the rest: the Android emulator integration tests.
 
 name: e2e-nightly
 
@@ -13,6 +14,11 @@ on:
   schedule:
     - cron: "17 18 * * *" # 02:17 China Standard Time
   workflow_dispatch:
+    inputs:
+      resources:
+        description: 也跑 5000 人的模拟（约一个半小时，和端到端套件并行）
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -50,10 +56,10 @@ jobs:
         run: python tests/e2e/wp1/login_architecture.py --database
       # WP1: SMS codes through hs1's module to the stand-in (the script of
       # verification 13), two rounds a minute apart to three numbers made up for
-      # this run; about 70 s. The report passes on the codes the server accepted,
-      # so jq also requires all six accepted and at the stand-in within 60 s. Six
-      # of the ten SMS hs1 sends an hour for one client address, the smoke test
-      # one more. The script prints labels, never the numbers.
+      # this run; about 70 s. --strict fails on a refused request, a code later
+      # than 60 s or an arrival that matches no request; jq checks that all six
+      # were sent. Six of the ten SMS hs1 sends an hour for one client address,
+      # the smoke test one more. The script prints labels, never the numbers.
       - name: SMS codes (WP1)
         if: ${{ !cancelled() && steps.up.outcome == 'success' }}
         run: |
@@ -68,10 +74,59 @@ jobs:
           python tests/e2e/wp1/sms_delivery.py send --server http://127.0.0.1:8008 \
             --numbers "$numbers" --rounds 2 --gap 61 --out "$sent" \
             --pow-helper http://127.0.0.1:8090/_fake/pow
-          python tests/e2e/wp1/sms_delivery.py report --sent "$sent" \
+          python tests/e2e/wp1/sms_delivery.py report --sent "$sent" --strict \
             --numbers "$numbers" --fake http://127.0.0.1:8090 --json "$RUNNER_TEMP/sms.json"
-          jq -e '.refused == {} and .unmatched == 0 and .total.sent == 6 and
-            .total.within_60s == 6' "$RUNNER_TEMP/sms.json"
+          jq -e '.total.sent == 6' "$RUNNER_TEMP/sms.json"
+      # WP1: Google and Apple login against the stand-ins on both servers: the
+      # system component's sign-in and C7's web flow to the same account, with a
+      # takeover; the same sub is another account on hs2; seven kinds of tokens
+      # and nonces are refused. --database: neither the sub values, nor the email
+      # addresses, nor the tokens are in the database dumps or logs of hs1 and
+      # hs2. About 30 s; two accounts on each server, no codes sent, no restart.
+      - name: Google and Apple login (WP1)
+        if: ${{ !cancelled() && steps.up.outcome == 'success' }}
+        run: python tests/e2e/wp1/oidc_login.py --database
+      # WP2: the community service across both servers (tests/e2e/wp2/README.md):
+      # federation, hs1 killed with SIGKILL halfway through a batch, retention
+      # with compressed time; about four minutes. The tests restart hs1 and hs2
+      # and change tunables, which they set back, so nothing runs beside them.
+      # USIR_E2E_REQUIRE_ENV: a dev environment that is down fails the step
+      # instead of skipping every test.
+      - name: community service (WP2)
+        if: ${{ !cancelled() && steps.up.outcome == 'success' }}
+        working-directory: tests/e2e/wp2
+        env:
+          USIR_E2E_REQUIRE_ENV: "1"
+        run: python -m pytest -q -p no:cacheprovider -rs .
+      # WP10: reports through hs1, checked against hs1's own copy of the events,
+      # and what the operator sees (tests/e2e/wp10/README.md); 25 checks, about
+      # 20 s. It restarts hs1 and hs2 first and needs the evidence key that
+      # env.sh up makes. It prints neither the login link nor a session key.
+      - name: reports (WP10)
+        if: ${{ !cancelled() && steps.up.outcome == 'success' }}
+        run: python tests/e2e/wp10/reports.py
+      # WP10: reports handed over from hs1 to hs2, which plays the official
+      # server, and to the directory: hs2 checks the evidence against its own
+      # copy and keeps neither the reporter's account nor the session key, and
+      # the reports of a listed community reach the directory's queue
+      # (tests/e2e/wp10/README.md); 26 checks, about 40 s. Like reports.py it
+      # restarts hs1 and hs2 first and needs each server's evidence key; it lists
+      # one community in the directory (built from this checkout by env.sh up)
+      # and delists it at the end. It prints neither the login links nor a
+      # session key.
+      - name: report hand-over (WP10)
+        if: ${{ !cancelled() && steps.up.outcome == 'success' }}
+        run: python tests/e2e/wp10/handover.py
+      # WP10: the directory's admin API with hs2 as the official server: the
+      # directory accepts only hs2's assertions (hs1's, forged and missing ones
+      # are refused); taking a listing down and restoring it, review by keyword,
+      # refusing a server, the categories and the report queue, and what the
+      # directory and hs2 record (tests/e2e/wp10/README.md); 33 checks, about
+      # 20 s. It puts the keywords, the refused servers and the categories back,
+      # also when it fails, and prints neither assertions, links nor cookies.
+      - name: directory administration (WP10)
+        if: ${{ !cancelled() && steps.up.outcome == 'success' }}
+        run: python tests/e2e/wp10/directory_admin.py
       # Suites that measure the configuration baseline come last: the same
       # environment restarts the homeservers with the baseline's rate limits.
       - name: restart the homeservers with the baseline rate limits
@@ -106,6 +161,17 @@ jobs:
         if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         working-directory: tests/e2e/wp10/browser
         run: npm test
+      # WP10: the back end's directory pages in Chromium against hs2, the official
+      # server: 21 checks of the six pages, a keyword made up for the run added
+      # and removed again, the browser calling the directory with the assertion
+      # and nothing else, and the directory's log holding none of hs1's
+      # assertions; about 10 s with the browser installed above. It changes the
+      # directory, so it never runs beside directory_admin.py. No restart; it
+      # prints neither links nor assertions (tests/e2e/wp10/README.md).
+      - name: directory pages in a browser (WP10, baseline limits)
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
+        working-directory: tests/e2e/wp10/browser
+        run: npm run directory
       - name: logs
         if: failure()
         run: docker compose -f server/deploy/dev/compose.yaml logs --no-color
@@ -113,9 +179,74 @@ jobs:
         if: always()
         run: tools/dev/env.sh reset
 
+  # WP1's verification 14 (docs/verification/14-selfhost-resources.md), as the
+  # plan's verification gates ask: every night a community of 5000 members on a
+  # server of one core and 2 GB. The dev environment runs with the baseline's
+  # rate limits; WP2's scale.py builds the community on hs1 (50 members on
+  # hs2), and resources.py pins hs1's Synapse and PostgreSQL to core 0 and its
+  # Synapse to 2 GB with docker update, samples memory, CPU and storage, and
+  # gives the cores and memory back at the end. About 80 minutes on the
+  # runner's four cores, hence a runner of its own. It fails when a step of
+  # scale.py fails, a container runs out of memory or hs1's Synapse uses more
+  # than 75 % of its 2 GB. federation_burst.py then logs 2000 of hs1's members
+  # in again while ten of hs2's join a channel through hs1, about 2 minutes; it
+  # fails when a join fails, hs1 answers hs2 with 429 or hs2 backs off. Their
+  # JSON lines (test accounts only, no addresses or tokens) are kept for 30
+  # days for the report.
+  resources:
+    name: resources
+    if: ${{ github.event_name == 'schedule' || inputs.resources }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v6
+      # Both scripts and scale.py use only the standard library.
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: pull Docker Hub images anonymously through mirror.gcr.io
+        run: tools/dev/ci-docker-mirror.sh
+      - id: up
+        env:
+          USIR_DEV_LIMITS: baseline
+        run: tools/dev/env.sh up
+      - name: 5000 members, hs1 on one core and 2 GB (WP1, verification 14)
+        id: resources
+        if: ${{ !cancelled() && steps.up.outcome == 'success' }}
+        run: >-
+          python3 tests/e2e/wp1/resources.py --target hs1 --members 5000 --remote 50
+          --label "e2e-nightly ${{ github.run_id }}" --out "$RUNNER_TEMP/resources.jsonl"
+      # The same community: its stamp and its channel general come from the
+      # summary that resources.py writes last.
+      - name: a burst of logins on hs1 and joins from hs2 (WP1)
+        if: ${{ !cancelled() && steps.resources.outcome == 'success' }}
+        run: |
+          summary=$(jq -c 'select(.name == "summary")' "$RUNNER_TEMP/resources.jsonl" | tail -n 1)
+          python3 tests/e2e/wp1/federation_burst.py \
+            --stamp "$(jq -r .space_stamp <<<"$summary")" \
+            --room "$(jq -r .general <<<"$summary")" \
+            --out "$RUNNER_TEMP/burst.jsonl"
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() && steps.up.outcome == 'success' }}
+        with:
+          name: resources-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/resources.jsonl
+            ${{ runner.temp }}/burst.jsonl
+          if-no-files-found: ignore
+          retention-days: 30
+      # After 5000 members the full logs would be far too long; the end of each
+      # container's log is enough to start from.
+      - name: logs
+        if: failure()
+        run: docker compose -f server/deploy/dev/compose.yaml logs --no-color --tail 300
+      - name: clean up
+        if: always()
+        run: tools/dev/env.sh reset
+
   report:
     name: report
-    needs: [devserver]
+    needs: [devserver, resources]
     if: failure() && github.event_name == 'schedule'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -126,8 +257,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          RESULTS: 端到端套件 ${{ needs.devserver.result }}，5000 人的模拟 ${{ needs.resources.result }}
         run: |
           gh api "repos/$GITHUB_REPOSITORY/issues" \
             -f title="每晚端到端测试失败：$(date -u +%Y-%m-%d)" \
-            -f body="每晚的端到端测试在 main 上失败，请集成值守分诊，交给引入问题的工作包。运行记录：$RUN_URL" \
+            -f body="每晚的端到端测试在 main 上失败（$RESULTS），请集成值守分诊，交给引入问题的工作包。运行记录：$RUN_URL" \
             -f "labels[]=wp0"

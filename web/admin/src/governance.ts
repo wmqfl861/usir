@@ -1,0 +1,93 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Accounts, communities, files and blocked servers, as contracts/http/admin-governance.yaml
+// gives them, and the checks the pages make before they send anything.
+
+export type AccountState = "active" | "suspended" | "deactivated";
+
+export interface Account {
+  user_id: string;
+  state: AccountState;
+  created_ts?: number;
+  suspended_ts?: number;
+  appeal_until_ts?: number;
+  deactivated_ts?: number;
+  note?: string;
+  tier: "low" | "standard";
+  tier_upgrade_ts?: number;
+}
+
+export interface AccountAnswer {
+  v: 1;
+  account: Account;
+}
+
+export interface BlockedCommunity {
+  space_id: string;
+  server_name?: string;
+  name?: string;
+  note?: string;
+  blocked_ts: number;
+}
+
+export interface BlockedServer {
+  entry: string;
+  note?: string;
+  blocked_ts: number;
+}
+
+export interface MediaFile {
+  claim_id: string;
+  mxc_uri: string;
+  size: number;
+  media_type?: string;
+  user_id: string;
+  ts: number;
+  room_id?: string;
+  event_id?: string;
+  channel_key?: string;
+  quarantined: boolean;
+}
+
+export interface Listed<T> {
+  v: 1;
+  items: T[];
+  next_cursor?: string;
+}
+
+/** common.yaml UserId (events/defs.schema.json user_id), at most 255 characters. */
+const USER_ID_RE = /^@[a-z0-9._=/+-]+:(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(?::[0-9]{1,5})?$/;
+/** common.yaml RoomId; in room version 12 it carries no server name. */
+const ROOM_ID_RE = /^![A-Za-z0-9._~+/=:-]+$/;
+/** admin-governance.yaml BlockedServerEntry, lower case. */
+const ENTRY_RE = /^(?:\*\.)?[a-z0-9.-]+$|^\[[0-9a-f:.]+\]$/;
+/** The media ID of the media paths of admin-governance.yaml. */
+const MEDIA_ID_RE = /^[A-Za-z0-9_-]{1,255}$/;
+/** common.yaml ServerName. */
+const SERVER_NAME_RE = /^(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(?::[0-9]{1,5})?$/;
+
+export function validUserId(value: string): boolean {
+  return value.length <= 255 && USER_ID_RE.test(value);
+}
+
+export function validRoomId(value: string): boolean {
+  return value.length <= 255 && ROOM_ID_RE.test(value);
+}
+
+/** The entry as the module keeps it (lower case), or null when it is none. */
+export function blockedServerEntry(value: string): string | null {
+  const entry = value.trim().toLowerCase();
+  return entry.length <= 255 && ENTRY_RE.test(entry) ? entry : null;
+}
+
+/** The server name and media ID of an mxc:// URI, or null when it is none. */
+export function parseMxc(value: string): { serverName: string; mediaId: string } | null {
+  const uri = value.trim();
+  const match = uri.length <= 255 ? /^mxc:\/\/([^/]+)\/([^/]+)$/.exec(uri) : null;
+  if (match === null) {
+    return null;
+  }
+  const [, serverName = "", mediaId = ""] = match;
+  return SERVER_NAME_RE.test(serverName) && MEDIA_ID_RE.test(mediaId)
+    ? { serverName, mediaId }
+    : null;
+}

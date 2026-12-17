@@ -14,17 +14,25 @@
 //! for every to-device message; only state events go in the clear, as Matrix
 //! requires.
 //!
+//! # Key recipient rules
+//!
+//! Every encrypted room has a [`KeyRule`], set by the module that owns the
+//! room, which decides who gets its room keys; the server cannot widen it.
+//! In a room of a community the creator, the server's service account,
+//! never gets a room key. In a direct chat only the peer registered by the
+//! caller gets them, and only while the peer's current master key is the
+//! registered one. A room without a rule gets no room keys at all. A sync
+//! reports what the rules guard against as [`SyncItem::KeyRuleAlert`], and
+//! in a direct chat the events of any third account are not passed on. See
+//! `docs/adr/0008-key-recipient-rules.md` for how `usir-matrix` enforces
+//! this inside matrix-sdk.
+//!
 //! Still to add by WP3:
 //! - media: reserved upload addresses, streaming upload and download;
-//! - push registration and push rules; fetching one event by its ID;
-//! - the key recipient rules per room. In community rooms the creator is not
-//!   a recipient. In direct chat rooms only the peer registered by the caller
-//!   is a recipient: no keys go out without a registration, nor when the
-//!   peer's current master key differs from the registered one; an event
-//!   reports another account in a direct chat room and a differing master
-//!   key;
-//! - inviting without handing over the keys of earlier messages;
-//! - transaction IDs for sending exactly once, logout, the member list.
+//! - push registration and push rules;
+//! - transaction IDs for sending exactly once, logout;
+//! - the display name and avatar of the account, which the server also
+//!   writes into the member event of every room.
 
 use std::fmt;
 use std::time::Duration;
@@ -34,7 +42,167 @@ use futures::stream::BoxStream;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::{DeviceId, EventId, Result, RoomId, Timestamp, UserId};
+use crate::{DeviceId, EventId, MasterKey, Result, RoomId, Timestamp, UserId, UsirError};
+
+/// Error codes of [`MatrixGateway`], returned by the real client and the
+/// fake alike. Client codes, never sent by a server.
+pub mod codes {
+    /// An encrypted message cannot go out in a room without a [`super::KeyRule`]:
+    /// nobody would get its room key.
+    pub const KEY_RULE_MISSING: &str = "USIR_MATRIX_KEY_RULE_MISSING";
+    /// The peer of a direct chat does not have the master key registered in
+    /// its [`super::KeyRule::Direct`], so it gets no room keys; the caller
+    /// registers the new key once the user has accepted it.
+    pub const PEER_KEY_CHANGED: &str = "USIR_MATRIX_PEER_KEY_CHANGED";
+    /// Joining by a restricted join rule failed: as far as the server
+    /// knows, the account is in none of the rooms the rule names. It can
+    /// succeed later, once the server has seen the account join one of
+    /// them. Other refusals of a join keep the server's code, such as
+    /// `M_FORBIDDEN` for a ban.
+    pub const RESTRICTED_JOIN_DENIED: &str = "USIR_MATRIX_RESTRICTED_JOIN_DENIED";
+
+    /// This device knows the Megolm session of an event only from a later
+    /// message index than the event's, so it cannot export the session at
+    /// that event ([`crate::CryptoGateway::export_room_keys`]).
+    pub const ROOM_KEY_INDEX_UNAVAILABLE: &str = "USIR_MATRIX_ROOM_KEY_INDEX_UNAVAILABLE";
+
+    /// Every code of this module.
+    pub const ALL: &[&str] = &[
+        KEY_RULE_MISSING,
+        PEER_KEY_CHANGED,
+        RESTRICTED_JOIN_DENIED,
+        ROOM_KEY_INDEX_UNAVAILABLE,
+    ];
+}
+
+/// Who gets the room keys of one encrypted room.
+///
+/// The account's own cross-signed devices always get them. Rules live in
+/// memory: after every start the module that owns a room sets its rule again
+/// (WP5 from the registration of each direct chat, WP6 for the channels of
+/// joined communities), and until then the room gets no room keys.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "kind")]
+pub enum KeyRule {
+    /// A room of a community: every member except the room's creators,
+    /// which are the sender of `m.room.create` and its
+    /// `additional_creators` as the account's own server reports them.
+    /// Other servers check that event against the room ID of room version
+    /// 12; a client cannot, because the client-server API leaves out the
+    /// event's hashes.
+    Community,
+    /// A direct chat: only `peer`, and only while its current master
+    /// cross-signing key is `master_key`.
+    Direct {
+        /// The account registered as the other side of the chat.
+        peer: UserId,
+        /// The peer's master key at registration.
+        master_key: MasterKey,
+    },
+}
+
+/// Something a sync showed that a [`KeyRule`] guards against. The rule has
+/// already held; the alert is for the user. Each alert is reported once per
+/// client and condition, and again after the room's rule is set anew.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "kind")]
+pub enum KeyRuleAlert {
+    /// A creator of a community room has a device with encryption keys,
+    /// which the service account never has: someone logged in as it with a
+    /// client, or the server made the device up. The device gets no room
+    /// key; the room starts a new room key for its next message all the
+    /// same.
+    CreatorDevice {
+        /// The room.
+        room_id: RoomId,
+        /// The creator.
+        user_id: UserId,
+        /// The device.
+        device_id: DeviceId,
+    },
+    /// An account other than the two of a direct chat is invited to its
+    /// room or joined it. It gets no room keys, and its events are not
+    /// passed on.
+    ExtraMember {
+        /// The room.
+        room_id: RoomId,
+        /// The third account.
+        user_id: UserId,
+        /// [`Membership::Invite`] or [`Membership::Join`].
+        membership: Membership,
+    },
+    /// The peer of a direct chat shows another master key than the
+    /// registered one. No room keys go out to it until the caller registers
+    /// the new key, once the user has accepted it.
+    PeerKeyChanged {
+        /// The room.
+        room_id: RoomId,
+        /// The peer.
+        peer: UserId,
+        /// The key in the [`KeyRule`].
+        registered: MasterKey,
+        /// The key the server shows now.
+        current: MasterKey,
+    },
+}
+
+/// The membership of an account in a room.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Membership {
+    /// Invited, not joined yet.
+    Invite,
+    /// Joined.
+    Join,
+    /// Asked to join.
+    Knock,
+    /// Left, was removed or declined.
+    Leave,
+    /// Banned.
+    Ban,
+}
+
+impl Membership {
+    /// The value of `membership` in `m.room.member`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Invite => "invite",
+            Self::Join => "join",
+            Self::Knock => "knock",
+            Self::Leave => "leave",
+            Self::Ban => "ban",
+        }
+    }
+
+    /// Parses the value of `membership` in `m.room.member`.
+    pub fn parse(membership: &str) -> Option<Self> {
+        Some(match membership {
+            "invite" => Self::Invite,
+            "join" => Self::Join,
+            "knock" => Self::Knock,
+            "leave" => Self::Leave,
+            "ban" => Self::Ban,
+            _ => return None,
+        })
+    }
+
+    /// Invited or joined: the members that get room keys, as far as the
+    /// key rule of the room lets them.
+    pub fn is_active(self) -> bool {
+        matches!(self, Self::Invite | Self::Join)
+    }
+}
+
+/// One account in the member list of a room.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Member {
+    /// The account.
+    pub user_id: UserId,
+    /// Its membership.
+    pub membership: Membership,
+    /// The name it gave itself in this room, if any.
+    pub display_name: Option<String>,
+}
 
 /// A logged-in device. The caller keeps it in the [`crate::SecretStore`]
 /// and passes it to [`MatrixGateway::restore_session`] after a restart.
@@ -181,6 +349,8 @@ pub enum SyncItem {
     },
     /// An event in the timeline of a room the account is in, state events
     /// included. The account's own leave event is the last one of a room.
+    /// In a room with a [`KeyRule::Direct`], only the events of the
+    /// account itself and of the peer.
     Timeline(RoomEvent),
     /// Room account data of the logged-in account changed. An empty object
     /// means it was deleted.
@@ -194,6 +364,9 @@ pub enum SyncItem {
     },
     /// A decrypted to-device message for this device.
     ToDevice(ToDeviceEvent),
+    /// A key rule guarded against something; comes after the other items of
+    /// the same sync.
+    KeyRuleAlert(KeyRuleAlert),
 }
 
 /// One device of one account.
@@ -227,6 +400,17 @@ pub struct ToDeviceReport {
 }
 
 /// One logged-in device on a Matrix homeserver.
+///
+/// No request is retried inside: a failure comes back at once, with
+/// `retry_after_ms` when the server asked to wait (`M_LIMIT_EXCEEDED`), and
+/// the caller decides when to try again. Errors keep the server's code.
+///
+/// Methods added after the first ones have a default that fails with
+/// `Unsupported` ([`crate::error::codes::UNSUPPORTED`]), so the test
+/// doubles of other work packages keep compiling as the interface grows; a
+/// double that passes calls on to a real one delegates the new methods it
+/// needs. The real client and `FakeMatrixClient` implement every method,
+/// which the conformance suite checks.
 #[async_trait]
 pub trait MatrixGateway: Send + Sync {
     /// Logs in with a login token (`m.login.token`) and the device ID of
@@ -255,8 +439,42 @@ pub trait MatrixGateway: Send + Sync {
     /// Creates a room with this account as its creator.
     async fn create_room(&self, request: CreateRoom) -> Result<RoomId>;
 
-    /// Invites `user` to `room`.
+    /// Invites `user` to `room`, without handing over the keys of earlier
+    /// messages. This device's next message in the room starts a new
+    /// Megolm session (matrix-sdk reloads the member list and starts one as
+    /// a precaution); the same after joining.
     async fn invite(&self, room: &RoomId, user: &UserId) -> Result<()>;
+
+    /// Invites `user` to `room` and first hands over to the user's
+    /// cross-signed devices the room keys of earlier messages (a key
+    /// bundle, MSC4268): the Megolm sessions that this device has seen used
+    /// in a message sent at or after `since`, for example the room's
+    /// retention period back from now, so the bundle stays small in an old
+    /// room. A device has seen a session used in the messages it got in a
+    /// sync or from [`Self::event`] and in the messages it sent itself; a
+    /// session it took from a key bundle when it joined counts as used
+    /// then. Sessions it has from elsewhere, such as a key backup, stay out
+    /// until it sees them used. A session runs for up to a week or 100
+    /// messages, so some older messages of a session that is handed over
+    /// can be read as well. As after [`Self::invite`], this device's next
+    /// message starts a new session.
+    ///
+    /// Only in a room whose key rule is [`KeyRule::Community`], and never
+    /// to a creator of the room: fails with [`codes::KEY_RULE_MISSING`]
+    /// without a rule and with `InvalidInput` in a direct chat or for a
+    /// creator.
+    ///
+    /// Hands over nothing, and still invites, while the room's history
+    /// visibility is `joined` or `invited` or before this account has set
+    /// up cross-signing. When storing the keys on the server fails, for
+    /// example with `M_TOO_LARGE` because the account's file quota is used
+    /// up, the error keeps the server's code and no invite goes out. The
+    /// invitee's device takes the keys when it joins after a sync showed
+    /// the invite, or within a day of joining when they arrive later.
+    async fn invite_with_history(&self, room: &RoomId, user: &UserId, since: Timestamp) -> Result<()> {
+        let _ = (room, user, since);
+        Err(UsirError::unsupported("invite_with_history"))
+    }
 
     /// Joins `room`, which the account was invited to.
     async fn join(&self, room: &RoomId) -> Result<()>;
@@ -264,14 +482,82 @@ pub trait MatrixGateway: Send + Sync {
     /// Leaves `room`, or declines its invite.
     async fn leave(&self, room: &RoomId) -> Result<()>;
 
+    /// Joins `room` without an invite, as its join rule allows: a public
+    /// room, or a restricted one (`restricted`, `knock_restricted`) while
+    /// the account is in one of the rooms the rule names. `via` names
+    /// servers in the room to ask when this account's server is not in it
+    /// yet. Fails with [`codes::RESTRICTED_JOIN_DENIED`] when the account is
+    /// in none of those rooms as far as the server knows.
+    async fn join_via(&self, room: &RoomId, via: &[String]) -> Result<()>;
+
+    /// Asks to join `room`, whose join rule is `knock` or
+    /// `knock_restricted`, with `reason`, for example the answer to a
+    /// community's join question. Members see a member event with
+    /// membership `knock` and the reason; an invite lets the account in.
+    async fn knock(&self, room: &RoomId, via: &[String], reason: Option<&str>) -> Result<()>;
+
+    /// Removes `user` from `room`. The user may come back as the join rule
+    /// allows. Needs the power level the room sets for kicking.
+    async fn kick(&self, room: &RoomId, user: &UserId, reason: Option<&str>) -> Result<()>;
+
+    /// Bans `user` from `room`, also one that is not in it. Needs the power
+    /// level the room sets for banning.
+    async fn ban(&self, room: &RoomId, user: &UserId, reason: Option<&str>) -> Result<()>;
+
+    /// Lifts the ban of `user` in `room`; the user can then be invited or
+    /// join as the join rule allows. Needs the power level for banning.
+    async fn unban(&self, room: &RoomId, user: &UserId, reason: Option<&str>) -> Result<()>;
+
     /// The content of a state event as of the last sync; `None` if there is
     /// none.
     async fn state(&self, room: &RoomId, event_type: &str, state_key: &str) -> Result<Option<Value>>;
+
+    /// One event of `room`, asked of the server and decrypted on this
+    /// device if it can: [`EventEncryption::UnableToDecrypt`] when it has no
+    /// key for it. The server shows an event as the room's history
+    /// visibility allows: with `shared` (the default) every event to the
+    /// current members, with `joined` only those since the account joined.
+    /// Fails with `NotFound` (`M_NOT_FOUND`) when the server does not show
+    /// the event to this account, also when the account is not in the room.
+    /// Events of third accounts in a direct chat are `NotFound` as well, as
+    /// in a sync.
+    async fn event(&self, room: &RoomId, event: &EventId) -> Result<RoomEvent> {
+        let _ = (room, event);
+        Err(UsirError::unsupported("event"))
+    }
+
+    /// Every current state event of `room`, asked of the server: one
+    /// request, so a view that needs all of a community's state reads it at
+    /// once. The events are [`EventEncryption::Plain`], in no set order.
+    async fn room_state(&self, room: &RoomId) -> Result<Vec<RoomEvent>>;
+
+    /// The member list of `room` as of the last sync: every account that
+    /// has a membership there, including those that left or were banned,
+    /// ordered by account. Not narrowed by the key rule.
+    async fn members(&self, room: &RoomId) -> Result<Vec<Member>>;
+
+    /// Sets the key rule of `room`, replacing an earlier one. From the next
+    /// message on, its room key goes only to the recipients of the new rule;
+    /// an account the new rule leaves out gets no later room key. Fails with
+    /// `NotFound` while the room, or for [`KeyRule::Community`] its
+    /// `m.room.create`, is not known on this device yet: sync first. Fails
+    /// with `InvalidInput` when the peer of [`KeyRule::Direct`] is the
+    /// account itself.
+    async fn set_key_rule(&self, room: &RoomId, rule: KeyRule) -> Result<()>;
+
+    /// The key rule of `room`; `None` if it has none.
+    fn key_rule(&self, room: &RoomId) -> Option<KeyRule>;
 
     /// Sends a state event.
     async fn send_state(&self, room: &RoomId, event: StateEvent) -> Result<EventId>;
 
     /// Sends a message event, encrypted if the room is.
+    ///
+    /// In an encrypted room the room key goes only to the recipients of the
+    /// room's [`KeyRule`]. Fails with [`codes::KEY_RULE_MISSING`] when the
+    /// room has none, and with [`codes::PEER_KEY_CHANGED`] when the peer of
+    /// a direct chat does not have the registered master key, also when that
+    /// shows only while sending; nothing is sent then.
     async fn send_message(&self, room: &RoomId, event_type: &str, content: Value) -> Result<EventId>;
 
     /// The devices of `user`, asking the server when this device does not
@@ -293,6 +579,23 @@ pub trait MatrixGateway: Send + Sync {
 
     /// Sets room account data of the logged-in account.
     async fn set_room_account_data(&self, room: &RoomId, event_type: &str, content: Value) -> Result<()>;
+
+    /// The value of `field` in the profile of `user`, asked of the server
+    /// each time; for an account of another server, the server asks that
+    /// one. `None` when the field is not set, and also when there is no such
+    /// account: the server answers both with 404 `M_NOT_FOUND`. Profiles
+    /// are public, anyone can read them. Fields other than `displayname`
+    /// and `avatar_url` need a server with extended profiles (Matrix 1.16).
+    async fn profile_field(&self, user: &UserId, field: &str) -> Result<Option<Value>>;
+
+    /// Sets `field` of this account's profile to `value`, or deletes it
+    /// with `None`; deleting a field that is not set succeeds. Not for
+    /// `displayname` and `avatar_url`, which the server also writes into
+    /// the member event of every room (`InvalidInput`). The server refuses,
+    /// as `InvalidInput` with its own code, a `null` value
+    /// (`M_INVALID_PARAM`), a field name over 255 bytes (`M_KEY_TOO_LARGE`)
+    /// and a profile of more than 64 KiB as JSON (`M_PROFILE_TOO_LARGE`).
+    async fn set_profile_field(&self, field: &str, value: Option<Value>) -> Result<()>;
 }
 
 #[cfg(test)]
@@ -315,5 +618,52 @@ mod tests {
     #[test]
     fn rooms_are_encrypted_by_default() {
         assert!(CreateRoom::default().encrypted);
+    }
+
+    #[test]
+    fn membership_round_trips() {
+        for membership in [
+            Membership::Invite,
+            Membership::Join,
+            Membership::Knock,
+            Membership::Leave,
+            Membership::Ban,
+        ] {
+            assert_eq!(Membership::parse(membership.as_str()), Some(membership));
+            let json = serde_json::to_value(membership).unwrap();
+            assert_eq!(json, membership.as_str());
+        }
+        assert_eq!(Membership::parse("other"), None);
+        assert!(Membership::Invite.is_active() && Membership::Join.is_active());
+        assert!(!Membership::Knock.is_active() && !Membership::Leave.is_active());
+    }
+
+    #[test]
+    fn key_rules_serialize_with_their_kind() {
+        let rule = KeyRule::Direct {
+            peer: UserId::new("@b:s"),
+            master_key: MasterKey::new("key"),
+        };
+        let json = serde_json::to_value(&rule).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({ "kind": "direct", "peer": "@b:s", "master_key": "key" })
+        );
+        assert_eq!(serde_json::from_value::<KeyRule>(json).unwrap(), rule);
+        assert_eq!(
+            serde_json::to_value(KeyRule::Community).unwrap(),
+            serde_json::json!({ "kind": "community" })
+        );
+    }
+
+    #[test]
+    fn matrix_codes_are_client_codes() {
+        for code in codes::ALL {
+            assert!(code.starts_with("USIR_MATRIX_"), "{code}");
+            assert!(
+                crate::error_codes::ALL.iter().all(|info| info.code != *code),
+                "{code} is a server code"
+            );
+        }
     }
 }

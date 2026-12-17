@@ -11,15 +11,29 @@
 //!
 //! The cases only look for the items they expect and never assume the exact
 //! sequence of a sync: a real server sends more state events than the fake.
+//!
+//! The adversarial cases of the key recipient rules (WP3 acceptance item 5)
+//! are [`community_creators_never_get_room_keys`] and
+//! [`direct_chats_keep_third_accounts_out`]; the account that plays the
+//! server's part there acts through the ordinary interface, which a
+//! dishonest server can do on its own as well.
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
 use futures::{FutureExt, StreamExt};
-use serde_json::json;
-use usir_types::matrix::{CreateRoom, DeviceTarget, EventEncryption, RoomEvent, StateEvent, SyncItem, ToDeviceEvent};
-use usir_types::{CryptoGateway, DeviceId, EventId, MatrixGateway, RoomId, UserId};
+use serde_json::{Value, json};
+use usir_types::error::codes::{
+    M_BAD_STATE, M_FORBIDDEN, M_INVALID_PARAM, M_KEY_TOO_LARGE, M_NOT_FOUND, M_PROFILE_TOO_LARGE,
+};
+use usir_types::matrix::{
+    CreateRoom, DeviceTarget, EventEncryption, KeyRule, KeyRuleAlert, Member, Membership, RoomEvent, StateEvent,
+    SyncItem, ToDeviceEvent, codes,
+};
+use usir_types::{CryptoGateway, DeviceId, ErrorKind, EventId, MasterKey, MatrixGateway, RoomId, Timestamp, UserId};
+
+use super::base64_unpadded;
 
 /// One logged-in device of a test account.
 pub struct TestAccount {
@@ -81,6 +95,11 @@ pub trait MatrixHarness: Send + Sync {
     /// only ciphertext: neither `event_type` nor `plaintext` appears in them.
     /// Called before the receiver syncs.
     async fn check_to_device_encrypted(&self, _receiver: &TestAccount, _event_type: &str, _plaintext: &str) {}
+
+    /// Optional check that no to-device message from any of `senders` waits
+    /// for `receiver`: room keys travel in to-device messages, so none went
+    /// to it. Called after the senders sent and before the receiver syncs.
+    async fn check_no_to_device_from(&self, _receiver: &TestAccount, _senders: &[&TestAccount]) {}
 }
 
 /// Turns every case of the Matrix conformance suite into a `#[test]`.
@@ -97,6 +116,24 @@ macro_rules! matrix_conformance_tests {
             to_device_to_unknown_devices_fails,
             state_events_and_room_account_data,
             leaving_is_seen_by_members,
+            messages_need_a_key_rule,
+            community_creators_never_get_room_keys,
+            direct_chats_keep_third_accounts_out,
+            direct_chats_need_the_registered_master_key,
+            restricted_rooms_let_in_members_of_the_named_rooms,
+            knocking_asks_to_join,
+            kicks_and_bans,
+            room_state_lists_every_state_event,
+            profile_fields_are_public,
+            profile_fields_have_limits,
+            events_by_id,
+            invites_hand_over_history_only_when_asked,
+            history_invites_leave_out_older_messages,
+            members_who_joined_with_history_pass_it_on,
+            history_invites_hand_over_messages_just_sent,
+            history_invites_need_a_community_rule,
+            room_key_exports,
+            room_key_exports_need_the_earliest_index,
         );
     };
     (@cases $harness:expr; $($case:ident),* $(,)?) => {
@@ -153,6 +190,50 @@ fn membership_event(item: &SyncItem, room: &RoomId, user: &UserId, membership: &
     }
 }
 
+/// The member event of `user` in `room` with `membership`.
+fn member_event(item: &SyncItem, room: &RoomId, user: &UserId, membership: &str) -> Option<RoomEvent> {
+    match item {
+        SyncItem::Timeline(event) if membership_event(item, room, user, membership).is_some() => Some(event.clone()),
+        _ => None,
+    }
+}
+
+fn invited(item: &SyncItem, room: &RoomId) -> Option<()> {
+    match item {
+        SyncItem::Invited { room_id, .. } if room_id == room => Some(()),
+        _ => None,
+    }
+}
+
+/// The server name of `user`, for `via`.
+fn server_of(user: &UserId) -> String {
+    let (_, server) = user.as_str().split_once(':').expect("a user ID has a server name");
+    server.to_owned()
+}
+
+/// `creator` creates a room without encryption, with `initial_state`.
+async fn plain_room(creator: &TestAccount, initial_state: Vec<StateEvent>) -> RoomId {
+    let request = CreateRoom {
+        encrypted: false,
+        initial_state,
+        ..CreateRoom::default()
+    };
+    creator.matrix.create_room(request).await.expect("create room")
+}
+
+/// `invitee` syncs until it sees its invite to `room`, then joins.
+async fn join_after_invite(harness: &dyn MatrixHarness, invitee: &TestAccount, room: &RoomId) {
+    sync_until(harness, invitee, "the invite", |item| invited(item, room)).await;
+    invitee.matrix.join(room).await.expect("join");
+}
+
+/// `inviter` invites `invitee` to `room`, who sees the invite and joins.
+async fn invite_and_join(harness: &dyn MatrixHarness, inviter: &TestAccount, invitee: &TestAccount, room: &RoomId) {
+    inviter.matrix.invite(room, &invitee.user_id).await.expect("invite");
+    sync_until(harness, invitee, "the invite", |item| invited(item, room)).await;
+    invitee.matrix.join(room).await.expect("join");
+}
+
 fn to_device(item: &SyncItem, event_type: &str) -> Option<ToDeviceEvent> {
     match item {
         SyncItem::ToDevice(event) if event.event_type == event_type => Some(event.clone()),
@@ -160,37 +241,164 @@ fn to_device(item: &SyncItem, event_type: &str) -> Option<ToDeviceEvent> {
     }
 }
 
-/// Two accounts with cross-signing, `bob` invited by `alice` into a new
-/// encrypted room and joined; `alice` has seen the join.
-async fn shared_encrypted_room(harness: &dyn MatrixHarness) -> (TestAccount, TestAccount, RoomId) {
-    let alice = harness.new_account().await;
-    let bob = harness.new_account().await;
-    alice
+fn alert(item: &SyncItem, wanted: &KeyRuleAlert) -> Option<()> {
+    match item {
+        SyncItem::KeyRuleAlert(found) if found == wanted => Some(()),
+        _ => None,
+    }
+}
+
+/// A new account with cross-signing set up.
+async fn cross_signed_account(harness: &dyn MatrixHarness) -> TestAccount {
+    let account = harness.new_account().await;
+    account
         .crypto
         .bootstrap_cross_signing()
         .await
-        .expect("alice sets up cross-signing");
-    bob.crypto
-        .bootstrap_cross_signing()
-        .await
-        .expect("bob sets up cross-signing");
+        .expect("set up cross-signing");
+    account
+}
 
+/// The current master key of `peer` as `me` sees it.
+async fn master_key_of(me: &TestAccount, peer: &TestAccount) -> MasterKey {
+    me.crypto
+        .peer_cross_signing(&peer.user_id)
+        .await
+        .expect("the peer's identity")
+        .master_key
+        .expect("the peer has cross-signing")
+}
+
+/// `creator` creates an encrypted room and invites `invitees`, who join;
+/// `creator` has seen every join.
+async fn encrypted_room(harness: &dyn MatrixHarness, creator: &TestAccount, invitees: &[&TestAccount]) -> RoomId {
     let request = CreateRoom {
-        invite: vec![bob.user_id.clone()],
+        invite: invitees.iter().map(|a| a.user_id.clone()).collect(),
         ..CreateRoom::default()
     };
-    let room = alice.matrix.create_room(request).await.expect("create room");
-    sync_until(harness, &bob, "the invite", |item| match item {
-        SyncItem::Invited { room_id, .. } if *room_id == room => Some(()),
-        _ => None,
-    })
-    .await;
-    bob.matrix.join(&room).await.expect("bob joins");
-    sync_until(harness, &alice, "bob's join", |item| {
-        membership_event(item, &room, &bob.user_id, "join")
-    })
-    .await;
+    let room = creator.matrix.create_room(request).await.expect("create room");
+    for invitee in invitees {
+        sync_until(harness, invitee, "the invite", |item| match item {
+            SyncItem::Invited { room_id, .. } if *room_id == room => Some(()),
+            _ => None,
+        })
+        .await;
+        invitee.matrix.join(&room).await.expect("join");
+        sync_until(harness, creator, "the join", |item| {
+            membership_event(item, &room, &invitee.user_id, "join")
+        })
+        .await;
+    }
+    room
+}
+
+/// Sets `rule` for `room` on `account`, syncing first while the room or
+/// its creation event is not known there yet.
+async fn set_rule(harness: &dyn MatrixHarness, account: &TestAccount, room: &RoomId, rule: KeyRule) {
+    for _ in 0..harness.max_syncs() {
+        match account.matrix.set_key_rule(room, rule.clone()).await {
+            Ok(()) => {
+                assert_eq!(account.matrix.key_rule(room), Some(rule));
+                return;
+            }
+            Err(err) if err.kind == ErrorKind::NotFound => {
+                account.matrix.sync_once(harness.sync_timeout()).await.expect("sync");
+            }
+            Err(err) => panic!("{} cannot set the key rule: {err:?}", account.user_id),
+        }
+    }
+    panic!(
+        "{} does not know the room after {} syncs",
+        account.user_id,
+        harness.max_syncs()
+    );
+}
+
+/// Registers `peer` with its current master key as the other side of the
+/// direct chat `room` on `me`.
+async fn register_peer(harness: &dyn MatrixHarness, me: &TestAccount, peer: &TestAccount, room: &RoomId) {
+    let rule = KeyRule::Direct {
+        peer: peer.user_id.clone(),
+        master_key: master_key_of(me, peer).await,
+    };
+    set_rule(harness, me, room, rule).await;
+}
+
+/// Two accounts with cross-signing, `bob` invited by `alice` into a new
+/// encrypted room and joined, each registered as the other's peer of a
+/// direct chat there; `alice` has seen the join.
+async fn shared_encrypted_room(harness: &dyn MatrixHarness) -> (TestAccount, TestAccount, RoomId) {
+    let alice = cross_signed_account(harness).await;
+    let bob = cross_signed_account(harness).await;
+    let room = encrypted_room(harness, &alice, &[&bob]).await;
+    register_peer(harness, &alice, &bob, &room).await;
+    register_peer(harness, &bob, &alice, &room).await;
     (alice, bob, room)
+}
+
+/// Sends a text message from `from`, which must succeed.
+async fn send_text(from: &TestAccount, room: &RoomId, body: &str) -> EventId {
+    from.matrix
+        .send_message(room, "m.room.message", json!({ "msgtype": "m.text", "body": body }))
+        .await
+        .expect("send a message")
+}
+
+/// Syncs `reader` until it sees `event` and returns it.
+async fn sees(harness: &dyn MatrixHarness, reader: &TestAccount, event: &EventId) -> RoomEvent {
+    sync_until(harness, reader, "the message", |item| timeline_event(item, event)).await
+}
+
+/// Syncs `reader` until it has seen all of `events`, which may come in one
+/// sync, and returns them in that order.
+async fn sees_all(harness: &dyn MatrixHarness, reader: &TestAccount, events: &[&EventId]) -> Vec<RoomEvent> {
+    let mut found: Vec<RoomEvent> = Vec::new();
+    for _ in 0..harness.max_syncs() {
+        let items = reader.matrix.sync_once(harness.sync_timeout()).await.expect("sync");
+        for item in items {
+            if let SyncItem::Timeline(event) = item
+                && events.contains(&&event.event_id)
+            {
+                found.push(event);
+            }
+        }
+        if events.iter().all(|wanted| found.iter().any(|e| e.event_id == **wanted)) {
+            return events
+                .iter()
+                .map(|wanted| found.iter().find(|e| e.event_id == **wanted).cloned().expect("found"))
+                .collect();
+        }
+    }
+    panic!(
+        "{} did not see all the messages in {} syncs",
+        reader.user_id,
+        harness.max_syncs()
+    );
+}
+
+/// `reader` sees `event` decrypted, with `body`.
+async fn reads(harness: &dyn MatrixHarness, reader: &TestAccount, event: &EventId, body: &str) {
+    let got = sees(harness, reader, event).await;
+    assert!(
+        matches!(got.encryption, EventEncryption::Decrypted { .. }),
+        "{} cannot read the message: {:?}",
+        reader.user_id,
+        got.encryption
+    );
+    assert_eq!(got.content["body"], body);
+}
+
+/// `reader` sees each of `events` only as ciphertext.
+async fn cannot_read(harness: &dyn MatrixHarness, reader: &TestAccount, events: &[&EventId]) {
+    for got in sees_all(harness, reader, events).await {
+        assert_eq!(
+            got.encryption,
+            EventEncryption::UnableToDecrypt,
+            "{} has the room key",
+            reader.user_id
+        );
+        assert_eq!(got.event_type, "m.room.encrypted");
+    }
 }
 
 /// Logging in gives a session for the account, and syncing works.
@@ -450,4 +658,874 @@ pub async fn leaving_is_seen_by_members(harness: &dyn MatrixHarness) {
         membership_event(item, &room, &bob.user_id, "leave")
     })
     .await;
+}
+
+/// An encrypted room takes messages only once it has a key rule; a room
+/// without encryption needs none.
+pub async fn messages_need_a_key_rule(harness: &dyn MatrixHarness) {
+    let alice = cross_signed_account(harness).await;
+    let bob = cross_signed_account(harness).await;
+    let room = encrypted_room(harness, &alice, &[&bob]).await;
+    assert_eq!(alice.matrix.key_rule(&room), None);
+    let err = alice
+        .matrix
+        .send_message(
+            &room,
+            "m.room.message",
+            json!({ "msgtype": "m.text", "body": "no rule" }),
+        )
+        .await
+        .expect_err("a message without a key rule");
+    assert_eq!(err.code, codes::KEY_RULE_MISSING);
+
+    register_peer(harness, &alice, &bob, &room).await;
+    let event = send_text(&alice, &room, "with a rule").await;
+    reads(harness, &bob, &event, "with a rule").await;
+
+    let plain = CreateRoom {
+        encrypted: false,
+        ..CreateRoom::default()
+    };
+    let open = alice
+        .matrix
+        .create_room(plain)
+        .await
+        .expect("create a room without encryption");
+    let event = send_text(&alice, &open, "in the clear").await;
+    let got = sees(harness, &alice, &event).await;
+    assert_eq!(got.encryption, EventEncryption::Plain);
+}
+
+/// Adversarial test 1 (WP3 acceptance item 5): the creator of a community
+/// room, the server's service account, never gets a room key, even with a
+/// device of its own in the room. `operator` plays the service account
+/// after the server's operator logged in as it.
+pub async fn community_creators_never_get_room_keys(harness: &dyn MatrixHarness) {
+    let operator = cross_signed_account(harness).await;
+    let bob = cross_signed_account(harness).await;
+    let carol = cross_signed_account(harness).await;
+    let room = encrypted_room(harness, &operator, &[&bob, &carol]).await;
+    // Bob joined first and sees carol join; carol has bob's join in the
+    // state of the room.
+    sync_until(harness, &bob, "carol's join", |item| {
+        membership_event(item, &room, &carol.user_id, "join")
+    })
+    .await;
+    for member in [&bob, &carol] {
+        set_rule(harness, member, &room, KeyRule::Community).await;
+    }
+
+    let device_alert = KeyRuleAlert::CreatorDevice {
+        room_id: room.clone(),
+        user_id: operator.user_id.clone(),
+        device_id: operator.device_id(),
+    };
+    sync_until(harness, &bob, "the alert about the creator's device", |item| {
+        alert(item, &device_alert)
+    })
+    .await;
+
+    let event = send_text(&bob, &room, "members only").await;
+    harness.check_no_to_device_from(&operator, &[&bob]).await;
+    reads(harness, &carol, &event, "members only").await;
+    cannot_read(harness, &operator, &[&event]).await;
+
+    let reply = send_text(&carol, &room, "members only, too").await;
+    harness.check_no_to_device_from(&operator, &[&carol]).await;
+    reads(harness, &bob, &reply, "members only, too").await;
+    cannot_read(harness, &operator, &[&reply]).await;
+}
+
+/// Adversarial test 2 (WP3 acceptance item 5, with WP5): a third account in
+/// the room of a direct chat gets no room key from either side, and its
+/// events reach neither. `carol` gets in through an invite of `alice`'s
+/// client, which a dishonest server can make up as well.
+pub async fn direct_chats_keep_third_accounts_out(harness: &dyn MatrixHarness) {
+    let (alice, bob, room) = shared_encrypted_room(harness).await;
+    let carol = cross_signed_account(harness).await;
+    alice.matrix.invite(&room, &carol.user_id).await.expect("invite carol");
+    for (side, membership) in [(&alice, Membership::Invite), (&bob, Membership::Invite)] {
+        let wanted = KeyRuleAlert::ExtraMember {
+            room_id: room.clone(),
+            user_id: carol.user_id.clone(),
+            membership,
+        };
+        sync_until(harness, side, "the alert about the invite", |item| alert(item, &wanted)).await;
+    }
+    sync_until(harness, &carol, "the invite", |item| match item {
+        SyncItem::Invited { room_id, .. } if *room_id == room => Some(()),
+        _ => None,
+    })
+    .await;
+    carol.matrix.join(&room).await.expect("carol joins");
+    for side in [&alice, &bob] {
+        let wanted = KeyRuleAlert::ExtraMember {
+            room_id: room.clone(),
+            user_id: carol.user_id.clone(),
+            membership: Membership::Join,
+        };
+        sync_until(harness, side, "the alert about the join", |item| alert(item, &wanted)).await;
+    }
+
+    let mut members = alice.matrix.members(&room).await.expect("members");
+    for member in &mut members {
+        member.display_name = None;
+    }
+    let mut expected: Vec<Member> = [&alice, &bob, &carol]
+        .into_iter()
+        .map(|a| Member {
+            user_id: a.user_id.clone(),
+            membership: Membership::Join,
+            display_name: None,
+        })
+        .collect();
+    expected.sort_by(|a, b| a.user_id.cmp(&b.user_id));
+    assert_eq!(members, expected, "the member list is not narrowed");
+
+    let from_alice = send_text(&alice, &room, "only for bob").await;
+    let from_bob = send_text(&bob, &room, "only for alice").await;
+    harness.check_no_to_device_from(&carol, &[&alice, &bob]).await;
+    reads(harness, &bob, &from_alice, "only for bob").await;
+    reads(harness, &alice, &from_bob, "only for alice").await;
+    cannot_read(harness, &carol, &[&from_alice, &from_bob]).await;
+
+    // Carol's own message, with a room key for alice, reaches neither.
+    register_peer(harness, &carol, &alice, &room).await;
+    let from_carol = send_text(&carol, &room, "let me in").await;
+    let marker = send_text(&bob, &room, "after carol").await;
+    for side in [&alice] {
+        let mut saw_carol = false;
+        sync_until(harness, side, "bob's later message", |item| {
+            if let SyncItem::Timeline(event) = item {
+                saw_carol |= event.event_id == from_carol || event.sender == carol.user_id;
+            }
+            timeline_event(item, &marker)
+        })
+        .await;
+        assert!(!saw_carol, "{} got an event of the third account", side.user_id);
+    }
+    let hidden = alice
+        .matrix
+        .event(&room, &from_carol)
+        .await
+        .expect_err("fetching the third account's message");
+    assert_eq!(hidden.kind, ErrorKind::NotFound);
+    let mut saw_carol = false;
+    sync_until(harness, &bob, "bob's own later message", |item| {
+        if let SyncItem::Timeline(event) = item {
+            saw_carol |= event.event_id == from_carol || event.sender == carol.user_id;
+        }
+        timeline_event(item, &marker)
+    })
+    .await;
+    assert!(!saw_carol, "bob got an event of the third account");
+}
+
+/// A direct chat sends nothing while the registered master key of the peer
+/// is not its current one, and says so in a sync; with the current key it
+/// works again.
+pub async fn direct_chats_need_the_registered_master_key(harness: &dyn MatrixHarness) {
+    let (alice, bob, room) = shared_encrypted_room(harness).await;
+    let registered = MasterKey::new("bm90IHRoZSBrZXkgb2YgYm9i");
+    let wrong = KeyRule::Direct {
+        peer: bob.user_id.clone(),
+        master_key: registered.clone(),
+    };
+    alice.matrix.set_key_rule(&room, wrong).await.expect("set the key rule");
+    let err = alice
+        .matrix
+        .send_message(
+            &room,
+            "m.room.message",
+            json!({ "msgtype": "m.text", "body": "to the wrong key" }),
+        )
+        .await
+        .expect_err("a message to a peer without the registered key");
+    assert_eq!(err.code, codes::PEER_KEY_CHANGED);
+    let changed = KeyRuleAlert::PeerKeyChanged {
+        room_id: room.clone(),
+        peer: bob.user_id.clone(),
+        registered,
+        current: master_key_of(&alice, &bob).await,
+    };
+    sync_until(harness, &alice, "the alert about the master key", |item| {
+        alert(item, &changed)
+    })
+    .await;
+
+    register_peer(harness, &alice, &bob, &room).await;
+    let event = send_text(&alice, &room, "to the right key").await;
+    let mut earlier = Vec::new();
+    sync_until(harness, &bob, "the message", |item| {
+        if let SyncItem::Timeline(found) = item
+            && found.sender == alice.user_id
+            && found.state_key.is_none()
+            && found.event_id != event
+        {
+            earlier.push(found.event_id.clone());
+        }
+        timeline_event(item, &event)
+    })
+    .await;
+    assert!(earlier.is_empty(), "the refused message went out: {earlier:?}");
+}
+
+/// A restricted join rule lets in the members of the rooms it names, the
+/// way the channels of a community let in the members of its space, and
+/// refuses everyone else with its own code.
+pub async fn restricted_rooms_let_in_members_of_the_named_rooms(harness: &dyn MatrixHarness) {
+    let alice = harness.new_account().await;
+    let bob = harness.new_account().await;
+    let space = plain_room(&alice, Vec::new()).await;
+    let rule = StateEvent::new(
+        "m.room.join_rules",
+        json!({
+            "join_rule": "restricted",
+            "allow": [{ "type": "m.room_membership", "room_id": space }],
+        }),
+    );
+    let channel = plain_room(&alice, vec![rule]).await;
+    let via = [server_of(&alice.user_id)];
+
+    let refused = bob
+        .matrix
+        .join_via(&channel, &via)
+        .await
+        .expect_err("bob is in none of the named rooms");
+    assert_eq!(refused.code, codes::RESTRICTED_JOIN_DENIED);
+    assert_eq!(refused.kind, ErrorKind::Forbidden);
+
+    invite_and_join(harness, &alice, &bob, &space).await;
+    bob.matrix
+        .join_via(&channel, &via)
+        .await
+        .expect("bob joins as a member of the named room");
+    sync_until(harness, &alice, "bob's join", |item| {
+        membership_event(item, &channel, &bob.user_id, "join")
+    })
+    .await;
+}
+
+/// A knock carries its reason to the members; an invite answers it.
+pub async fn knocking_asks_to_join(harness: &dyn MatrixHarness) {
+    let alice = harness.new_account().await;
+    let bob = harness.new_account().await;
+    let rule = StateEvent::new("m.room.join_rules", json!({ "join_rule": "knock" }));
+    let room = plain_room(&alice, vec![rule]).await;
+    let via = [server_of(&alice.user_id)];
+
+    let refused = bob
+        .matrix
+        .join_via(&room, &via)
+        .await
+        .expect_err("a room that takes knocks needs an invite");
+    assert_eq!(refused.code, M_FORBIDDEN);
+
+    bob.matrix
+        .knock(&room, &via, Some("the answer to the question"))
+        .await
+        .expect("knock");
+    let knock = sync_until(harness, &alice, "bob's knock", |item| {
+        member_event(item, &room, &bob.user_id, "knock")
+    })
+    .await;
+    assert_eq!(knock.content["reason"], "the answer to the question");
+    let members = alice.matrix.members(&room).await.expect("members");
+    assert!(
+        members
+            .iter()
+            .any(|m| m.user_id == bob.user_id && m.membership == Membership::Knock),
+        "the knock is in the member list"
+    );
+
+    invite_and_join(harness, &alice, &bob, &room).await;
+    sync_until(harness, &alice, "bob's join", |item| {
+        membership_event(item, &room, &bob.user_id, "join")
+    })
+    .await;
+}
+
+/// Kicks and bans need the power level for them; a ban keeps the account
+/// out until it is lifted, also one that was never in the room.
+pub async fn kicks_and_bans(harness: &dyn MatrixHarness) {
+    let alice = harness.new_account().await;
+    let bob = harness.new_account().await;
+    let carol = harness.new_account().await;
+    let room = plain_room(&alice, Vec::new()).await;
+    invite_and_join(harness, &alice, &bob, &room).await;
+
+    let refused = bob
+        .matrix
+        .kick(&room, &alice.user_id, None)
+        .await
+        .expect_err("bob has no power to kick");
+    assert_eq!(refused.code, M_FORBIDDEN);
+
+    alice
+        .matrix
+        .kick(&room, &bob.user_id, Some("off topic"))
+        .await
+        .expect("kick bob");
+    let kick = sync_until(harness, &bob, "the kick", |item| {
+        member_event(item, &room, &bob.user_id, "leave")
+    })
+    .await;
+    assert_eq!(kick.sender, alice.user_id);
+    assert_eq!(kick.content["reason"], "off topic");
+    let refused = bob
+        .matrix
+        .join(&room)
+        .await
+        .expect_err("the room needs an invite again");
+    assert_eq!(refused.code, M_FORBIDDEN);
+
+    alice
+        .matrix
+        .ban(&room, &carol.user_id, Some("spam"))
+        .await
+        .expect("ban carol, who was never in the room");
+    sync_until(harness, &alice, "carol's ban", |item| {
+        membership_event(item, &room, &carol.user_id, "ban")
+    })
+    .await;
+    let members = alice.matrix.members(&room).await.expect("members");
+    assert!(
+        members
+            .iter()
+            .any(|m| m.user_id == carol.user_id && m.membership == Membership::Ban),
+        "the ban is in the member list"
+    );
+    let refused = alice
+        .matrix
+        .invite(&room, &carol.user_id)
+        .await
+        .expect_err("a banned account cannot be invited");
+    assert_eq!(
+        (refused.kind, refused.code.as_str()),
+        (ErrorKind::Forbidden, M_BAD_STATE)
+    );
+
+    alice
+        .matrix
+        .unban(&room, &carol.user_id, None)
+        .await
+        .expect("lift the ban");
+    invite_and_join(harness, &alice, &carol, &room).await;
+}
+
+/// The whole current state of a room comes in one call, with the sender
+/// and event ID of every state event.
+pub async fn room_state_lists_every_state_event(harness: &dyn MatrixHarness) {
+    let alice = harness.new_account().await;
+    let request = CreateRoom {
+        name: Some("all of the state".to_owned()),
+        initial_state: vec![StateEvent::with_key(
+            "org.usir.test.state",
+            "key",
+            json!({ "value": 1 }),
+        )],
+        ..CreateRoom::default()
+    };
+    let room = alice.matrix.create_room(request).await.expect("create room");
+    let state = alice.matrix.room_state(&room).await.expect("room state");
+    let find = |event_type: &str, state_key: &str| {
+        state
+            .iter()
+            .find(|e| e.event_type == event_type && e.state_key.as_deref() == Some(state_key))
+            .unwrap_or_else(|| panic!("{event_type} with state key {state_key:?}"))
+    };
+    assert_eq!(find("m.room.create", "").sender, alice.user_id);
+    assert_eq!(
+        find("m.room.member", alice.user_id.as_str()).content["membership"],
+        "join"
+    );
+    assert_eq!(find("m.room.name", "").content["name"], "all of the state");
+    assert_eq!(
+        find("m.room.encryption", "").content["algorithm"],
+        "m.megolm.v1.aes-sha2"
+    );
+    assert_eq!(find("org.usir.test.state", "key").content, json!({ "value": 1 }));
+    for event in &state {
+        assert_eq!(event.room_id, room);
+        assert_eq!(event.encryption, EventEncryption::Plain);
+        assert!(!event.event_id.as_str().is_empty());
+    }
+}
+
+/// An account writes its own profile fields and anyone reads them; a field
+/// that is not set and an account that does not exist both read as `None`.
+pub async fn profile_fields_are_public(harness: &dyn MatrixHarness) {
+    let alice = harness.new_account().await;
+    let bob = harness.new_account().await;
+    let field = "org.usir.test.profile";
+    let read = |reader: &TestAccount, user: &UserId| {
+        let matrix = reader.matrix.clone();
+        let user = user.clone();
+        async move { matrix.profile_field(&user, field).await.expect("read a profile field") }
+    };
+    assert_eq!(read(&bob, &alice.user_id).await, None, "not set yet");
+
+    let value = json!({ "v": 1, "items": [1, 2, 3], "text": "公开的资料" });
+    alice
+        .matrix
+        .set_profile_field(field, Some(value.clone()))
+        .await
+        .expect("write a profile field");
+    assert_eq!(read(&bob, &alice.user_id).await, Some(value.clone()));
+    assert_eq!(
+        read(&alice, &alice.user_id).await,
+        Some(value),
+        "the account's own field"
+    );
+    assert_eq!(read(&alice, &bob.user_id).await, None, "only alice wrote it");
+
+    alice
+        .matrix
+        .set_profile_field(field, Some(json!("second")))
+        .await
+        .expect("replace the field");
+    assert_eq!(read(&bob, &alice.user_id).await, Some(json!("second")));
+
+    let localpart = alice
+        .user_id
+        .as_str()
+        .trim_start_matches('@')
+        .split(':')
+        .next()
+        .unwrap_or("");
+    let nobody = UserId::new(format!("@{localpart}-nobody:{}", server_of(&alice.user_id)));
+    assert_eq!(read(&bob, &nobody).await, None, "no such account");
+
+    alice
+        .matrix
+        .set_profile_field(field, None)
+        .await
+        .expect("delete the field");
+    assert_eq!(read(&bob, &alice.user_id).await, None, "deleted");
+    alice
+        .matrix
+        .set_profile_field(field, None)
+        .await
+        .expect("deleting a field that is not set");
+}
+
+/// Profile fields keep the server's limits: no `null`, names up to 255
+/// bytes, 64 KiB for the whole profile; `displayname` and `avatar_url` are
+/// not written as fields.
+pub async fn profile_fields_have_limits(harness: &dyn MatrixHarness) {
+    let alice = harness.new_account().await;
+    let refusal = |result: usir_types::Result<()>, what: &str| {
+        let error = result.expect_err(what);
+        (error.kind, error.code)
+    };
+    let invalid = |code: &str| (ErrorKind::InvalidInput, code.to_owned());
+
+    assert_eq!(
+        refusal(
+            alice
+                .matrix
+                .set_profile_field("org.usir.test.null", Some(Value::Null))
+                .await,
+            "a null value"
+        ),
+        invalid(M_INVALID_PARAM)
+    );
+
+    let longest = format!("org.usir.test.{}", "k".repeat(255 - "org.usir.test.".len()));
+    assert_eq!(longest.len(), 255);
+    alice
+        .matrix
+        .set_profile_field(&longest, Some(json!(1)))
+        .await
+        .expect("a name of 255 bytes");
+    assert_eq!(
+        alice
+            .matrix
+            .profile_field(&alice.user_id, &longest)
+            .await
+            .expect("read it"),
+        Some(json!(1))
+    );
+    let too_long = format!("{longest}k");
+    assert_eq!(
+        refusal(
+            alice.matrix.set_profile_field(&too_long, Some(json!(1))).await,
+            "a name of 256 bytes"
+        ),
+        invalid(M_KEY_TOO_LARGE)
+    );
+    let error = alice
+        .matrix
+        .profile_field(&alice.user_id, &too_long)
+        .await
+        .expect_err("reading a name of 256 bytes");
+    assert_eq!((error.kind, error.code), invalid(M_KEY_TOO_LARGE));
+
+    let big = json!("x".repeat(64 * 1024));
+    assert_eq!(
+        refusal(
+            alice.matrix.set_profile_field("org.usir.test.big", Some(big)).await,
+            "a profile over 64 KiB"
+        ),
+        invalid(M_PROFILE_TOO_LARGE)
+    );
+    assert_eq!(
+        alice
+            .matrix
+            .profile_field(&alice.user_id, "org.usir.test.big")
+            .await
+            .expect("read"),
+        None,
+        "a refused field is not written"
+    );
+
+    for field in ["displayname", "avatar_url", ""] {
+        let error = alice
+            .matrix
+            .set_profile_field(field, Some(json!("value")))
+            .await
+            .expect_err("not a field to write");
+        assert_eq!(error.kind, ErrorKind::InvalidInput, "{field:?}");
+    }
+}
+
+/// One event by its ID: decrypted when this device has its key, and only
+/// as the room's history visibility shows it.
+pub async fn events_by_id(harness: &dyn MatrixHarness) {
+    let (alice, bob, room) = shared_encrypted_room(harness).await;
+    let message = send_text(&alice, &room, "fetched by its ID").await;
+    sees(harness, &bob, &message).await;
+    let got = bob.matrix.event(&room, &message).await.expect("fetch the message");
+    assert_eq!((&got.event_id, &got.sender), (&message, &alice.user_id));
+    assert!(
+        matches!(got.encryption, EventEncryption::Decrypted { .. }),
+        "{:?}",
+        got.encryption
+    );
+    assert_eq!(got.content["body"], "fetched by its ID");
+    let missing = bob
+        .matrix
+        .event(&room, &EventId::new("$not-an-event-of-this-room"))
+        .await
+        .expect_err("an unknown event");
+    assert_eq!(missing.kind, ErrorKind::NotFound);
+
+    let carol = harness.new_account().await;
+    let joined_only = StateEvent::new("m.room.history_visibility", json!({ "history_visibility": "joined" }));
+    let plain = plain_room(&alice, vec![joined_only]).await;
+    let early = alice
+        .matrix
+        .send_message(
+            &plain,
+            "m.room.message",
+            json!({ "msgtype": "m.text", "body": "early" }),
+        )
+        .await
+        .expect("send");
+    invite_and_join(harness, &alice, &carol, &plain).await;
+    let hidden = carol
+        .matrix
+        .event(&plain, &early)
+        .await
+        .expect_err("from before carol joined");
+    assert_eq!((hidden.kind, hidden.code.as_str()), (ErrorKind::NotFound, M_NOT_FOUND));
+    let late = alice
+        .matrix
+        .send_message(&plain, "m.room.message", json!({ "msgtype": "m.text", "body": "late" }))
+        .await
+        .expect("send");
+    let got = carol
+        .matrix
+        .event(&plain, &late)
+        .await
+        .expect("from after carol joined");
+    assert_eq!(got.encryption, EventEncryption::Plain);
+    assert_eq!(got.content["body"], "late");
+}
+
+/// A history invite hands the invitee the keys of earlier messages, a
+/// plain invite does not, and a creator of the room never gets them.
+pub async fn invites_hand_over_history_only_when_asked(harness: &dyn MatrixHarness) {
+    let operator = harness.new_account().await;
+    let bob = cross_signed_account(harness).await;
+    let dave = cross_signed_account(harness).await;
+    let erin = cross_signed_account(harness).await;
+    let room = encrypted_room(harness, &operator, &[&bob]).await;
+    set_rule(harness, &bob, &room, KeyRule::Community).await;
+    let earlier = send_text(&bob, &room, "before the invites").await;
+    let since = sees(harness, &bob, &earlier).await.origin_server_ts;
+
+    bob.matrix
+        .invite_with_history(&room, &dave.user_id, since)
+        .await
+        .expect("invite with history");
+    join_after_invite(harness, &dave, &room).await;
+    let got = dave.matrix.event(&room, &earlier).await.expect("dave fetches it");
+    assert!(
+        matches!(got.encryption, EventEncryption::Decrypted { .. }),
+        "dave got the history: {:?}",
+        got.encryption
+    );
+    assert_eq!(got.content["body"], "before the invites");
+
+    bob.matrix.invite(&room, &erin.user_id).await.expect("plain invite");
+    join_after_invite(harness, &erin, &room).await;
+    let got = erin.matrix.event(&room, &earlier).await.expect("erin fetches it");
+    assert_eq!(
+        got.encryption,
+        EventEncryption::UnableToDecrypt,
+        "a plain invite hands over nothing"
+    );
+
+    let refused = bob
+        .matrix
+        .invite_with_history(&room, &operator.user_id, since)
+        .await
+        .expect_err("never to a creator");
+    assert_eq!(refused.kind, ErrorKind::InvalidInput);
+}
+
+/// A history invite hands over only the sessions used at or after its
+/// cutoff, so the bundle of an old room stays small (#214).
+pub async fn history_invites_leave_out_older_messages(harness: &dyn MatrixHarness) {
+    let operator = harness.new_account().await;
+    let bob = cross_signed_account(harness).await;
+    let carol = cross_signed_account(harness).await;
+    let dave = cross_signed_account(harness).await;
+    let room = encrypted_room(harness, &operator, &[&bob, &carol]).await;
+    set_rule(harness, &bob, &room, KeyRule::Community).await;
+    set_rule(harness, &carol, &room, KeyRule::Community).await;
+    let older = send_text(&carol, &room, "older").await;
+    let newer = send_text(&bob, &room, "newer").await;
+    let seen = sees_all(harness, &bob, &[&older, &newer]).await;
+    assert!(
+        seen[0].origin_server_ts < seen[1].origin_server_ts,
+        "the messages have distinct times"
+    );
+
+    bob.matrix
+        .invite_with_history(&room, &dave.user_id, seen[1].origin_server_ts)
+        .await
+        .expect("invite with history");
+    join_after_invite(harness, &dave, &room).await;
+    let got = dave.matrix.event(&room, &newer).await.expect("the newer message");
+    assert!(
+        matches!(got.encryption, EventEncryption::Decrypted { .. }),
+        "{:?}",
+        got.encryption
+    );
+    let got = dave.matrix.event(&room, &older).await.expect("the older message");
+    assert_eq!(
+        got.encryption,
+        EventEncryption::UnableToDecrypt,
+        "carol's session was last used before the cutoff"
+    );
+}
+
+/// A member who got the history in a key bundle hands it on in its own
+/// history invites: the sessions it took count as used when it took them.
+pub async fn members_who_joined_with_history_pass_it_on(harness: &dyn MatrixHarness) {
+    let operator = harness.new_account().await;
+    let bob = cross_signed_account(harness).await;
+    let carol = cross_signed_account(harness).await;
+    let dave = cross_signed_account(harness).await;
+    let room = encrypted_room(harness, &operator, &[&bob]).await;
+    set_rule(harness, &bob, &room, KeyRule::Community).await;
+    let earlier = send_text(&bob, &room, "before carol").await;
+    let since = sees(harness, &bob, &earlier).await.origin_server_ts;
+
+    bob.matrix
+        .invite_with_history(&room, &carol.user_id, since)
+        .await
+        .expect("bob invites carol");
+    join_after_invite(harness, &carol, &room).await;
+    set_rule(harness, &carol, &room, KeyRule::Community).await;
+    carol
+        .matrix
+        .invite_with_history(&room, &dave.user_id, since)
+        .await
+        .expect("carol invites dave");
+    join_after_invite(harness, &dave, &room).await;
+    let got = dave.matrix.event(&room, &earlier).await.expect("dave fetches it");
+    assert!(
+        matches!(got.encryption, EventEncryption::Decrypted { .. }),
+        "carol handed on what she took: {:?}",
+        got.encryption
+    );
+}
+
+/// A history invite right after a message hands that message over too,
+/// before the inviter's device saw it come back in a sync.
+pub async fn history_invites_hand_over_messages_just_sent(harness: &dyn MatrixHarness) {
+    let operator = harness.new_account().await;
+    let bob = cross_signed_account(harness).await;
+    let dave = cross_signed_account(harness).await;
+    let room = encrypted_room(harness, &operator, &[&bob]).await;
+    set_rule(harness, &bob, &room, KeyRule::Community).await;
+    let just_sent = send_text(&bob, &room, "just sent").await;
+    bob.matrix
+        .invite_with_history(&room, &dave.user_id, Timestamp::from_millis(0))
+        .await
+        .expect("invite with history");
+    join_after_invite(harness, &dave, &room).await;
+    let got = dave.matrix.event(&room, &just_sent).await.expect("dave fetches it");
+    assert!(
+        matches!(got.encryption, EventEncryption::Decrypted { .. }),
+        "{:?}",
+        got.encryption
+    );
+}
+
+/// History invites only in community rooms: not in a direct chat, not
+/// without a key rule.
+pub async fn history_invites_need_a_community_rule(harness: &dyn MatrixHarness) {
+    let (alice, _bob, direct) = shared_encrypted_room(harness).await;
+    let carol = cross_signed_account(harness).await;
+    let since = Timestamp::from_millis(0);
+    let refused = alice
+        .matrix
+        .invite_with_history(&direct, &carol.user_id, since)
+        .await
+        .expect_err("a direct chat");
+    assert_eq!(refused.kind, ErrorKind::InvalidInput);
+    let other = encrypted_room(harness, &alice, &[]).await;
+    let refused = alice
+        .matrix
+        .invite_with_history(&other, &carol.user_id, since)
+        .await
+        .expect_err("a room without a key rule");
+    assert_eq!(refused.code, codes::KEY_RULE_MISSING);
+}
+
+/// The sessions of reported messages: one export per session at its
+/// earliest message, the events in the order given, in the Megolm export
+/// format.
+pub async fn room_key_exports(harness: &dyn MatrixHarness) {
+    let (alice, bob, room) = shared_encrypted_room(harness).await;
+    let first = send_text(&alice, &room, "first").await;
+    let second = send_text(&alice, &room, "second").await;
+    sees_all(harness, &bob, &[&first, &second]).await;
+
+    let exports = bob
+        .crypto
+        .export_room_keys(&room, &[second.clone(), first.clone()])
+        .await
+        .expect("export both");
+    assert_eq!(exports.len(), 1, "both messages are in one session");
+    let export = &exports[0];
+    assert_eq!(
+        export.event_ids,
+        vec![second.clone(), first.clone()],
+        "in the order given"
+    );
+    assert_eq!(export.session_key.len(), 165);
+    assert_eq!(export.session_key[0], 1, "the version byte");
+    assert_eq!(
+        base64_unpadded(&export.session_key[133..]),
+        export.session_id,
+        "ends with the session's public key, which is its ID"
+    );
+    let index = |key: &[u8]| u32::from_be_bytes([key[1], key[2], key[3], key[4]]);
+    let at_first = bob
+        .crypto
+        .export_room_keys(&room, std::slice::from_ref(&first))
+        .await
+        .expect("export the first");
+    let at_second = bob
+        .crypto
+        .export_room_keys(&room, std::slice::from_ref(&second))
+        .await
+        .expect("export the second");
+    assert_eq!(at_first[0].session_key, export.session_key, "at the earliest message");
+    assert!(index(&at_first[0].session_key) < index(&at_second[0].session_key));
+    let own = alice
+        .crypto
+        .export_room_keys(&room, std::slice::from_ref(&first))
+        .await
+        .expect("the sender exports its own session");
+    assert_eq!(own[0].session_key, at_first[0].session_key);
+
+    let state = alice
+        .matrix
+        .send_state(&room, StateEvent::new("org.usir.test.state", json!({ "v": 1 })))
+        .await
+        .expect("a state event");
+    let refused = bob
+        .crypto
+        .export_room_keys(&room, &[first.clone(), state])
+        .await
+        .expect_err("a state event is not encrypted");
+    assert_eq!(refused.kind, ErrorKind::InvalidInput);
+    let refused = bob
+        .crypto
+        .export_room_keys(&room, &[EventId::new("$not-an-event-of-this-room")])
+        .await
+        .expect_err("an unknown event");
+    assert_eq!(refused.kind, ErrorKind::NotFound);
+}
+
+/// A device that got a session after its first messages cannot export it
+/// at those messages, so it never hands over less than asked for.
+pub async fn room_key_exports_need_the_earliest_index(harness: &dyn MatrixHarness) {
+    let operator = harness.new_account().await;
+    let bob = cross_signed_account(harness).await;
+    let carol = cross_signed_account(harness).await;
+    let room = encrypted_room(harness, &operator, &[&bob]).await;
+    set_rule(harness, &bob, &room, KeyRule::Community).await;
+    // The alert about the creator's device also starts a new session; it
+    // comes first, so both messages below are in one session.
+    let device_alert = KeyRuleAlert::CreatorDevice {
+        room_id: room.clone(),
+        user_id: operator.user_id.clone(),
+        device_id: operator.device_id(),
+    };
+    sync_until(harness, &bob, "the alert about the creator's device", |item| {
+        alert(item, &device_alert)
+    })
+    .await;
+    let before = send_text(&bob, &room, "before carol").await;
+    sees(harness, &bob, &before).await;
+    // Not bob: his own invite would start a new session, see below.
+    invite_and_join(harness, &operator, &carol, &room).await;
+    sync_until(harness, &bob, "carol's join", |item| {
+        membership_event(item, &room, &carol.user_id, "join")
+    })
+    .await;
+    let after = send_text(&bob, &room, "after carol").await;
+    reads(harness, &carol, &after, "after carol").await;
+
+    for events in [vec![before.clone()], vec![before.clone(), after.clone()]] {
+        let refused = carol
+            .crypto
+            .export_room_keys(&room, &events)
+            .await
+            .expect_err("carol has the session only from the later message");
+        assert_eq!(refused.code, codes::ROOM_KEY_INDEX_UNAVAILABLE);
+    }
+    let exports = carol
+        .crypto
+        .export_room_keys(&room, std::slice::from_ref(&after))
+        .await
+        .expect("the later message");
+    assert_eq!(exports.len(), 1);
+    assert_eq!(exports[0].event_ids, vec![after.clone()]);
+    let own = bob
+        .crypto
+        .export_room_keys(&room, &[before, after.clone()])
+        .await
+        .expect("bob has the session from the start");
+    assert_eq!(own.len(), 1, "carol's join started no new session");
+    assert_eq!(own[0].session_id, exports[0].session_id);
+
+    // After an invite of its own, the client loads the whole member list
+    // again for its next message and starts a new session then.
+    let dave = harness.new_account().await;
+    bob.matrix.invite(&room, &dave.user_id).await.expect("bob invites dave");
+    let later = send_text(&bob, &room, "after bob's invite").await;
+    let own = bob
+        .crypto
+        .export_room_keys(&room, &[after, later])
+        .await
+        .expect("bob exports both");
+    assert_eq!(own.len(), 2, "bob's invite started a new session");
 }

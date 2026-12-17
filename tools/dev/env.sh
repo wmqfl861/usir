@@ -163,11 +163,18 @@ ensure_turn_secret() {
 #                   another key (/_usir answers 503), so it is made once and
 #                   deleted only by `reset`, together with the data.
 #   admin_link_key  signs the one-time login links of the back end (`admin link`).
+#   evidence_key    seals the checked content of reports (governance). Content
+#                   sealed with one key cannot be opened with another, so it too
+#                   is deleted only by `reset`, together with the data.
+#   directory_assertion_key
+#                   signs the assertions with which the back end calls the
+#                   directory's admin API (governance). The directory trusts
+#                   hs2's only (write_directory_config).
 ensure_module_keys() {
   mkdir -p "$LOCAL_DIR"
   local hs key file
   for hs in hs1 hs2; do
-    for key in identity_key admin_link_key; do
+    for key in identity_key admin_link_key evidence_key directory_assertion_key; do
       file="$LOCAL_DIR/${key}_$hs"
       if [ ! -s "$file" ]; then
         (umask 077 && python3 -c 'import base64, secrets; print(base64.b64encode(secrets.token_bytes(32)).decode())' >"$file")
@@ -175,6 +182,51 @@ ensure_module_keys() {
       chmod 600 "$file"
     done
   done
+}
+
+# The directory's configuration, .local/directory.toml, which compose.yaml mounts:
+# server/directory/config/dev-compose.toml (WP10's) and an [admin] section that
+# trusts the assertions of hs2, which plays the official server as in WP10's
+# end-to-end tests; the directory refuses hs1's. The line of [admin.keys] is the
+# one the module prints for hs2's key, computed in the Synapse image with neither
+# network nor data volume. The file is rewritten in place only when it changes;
+# the directory reads it only when it starts, so `up` then recreates a running
+# directory (DIRECTORY_CONFIG_CHANGED).
+DIRECTORY_CONFIG_CHANGED=0
+write_directory_config() {
+  local base="$ROOT/server/directory/config/dev-compose.toml" out="$LOCAL_DIR/directory.toml"
+  local image line config
+  if grep -q '^[[:space:]]*\[admin[].]' "$base"; then
+    echo "error: $base has an [admin] section; env.sh adds the dev environment's" >&2
+    exit 1
+  fi
+  image=$(compose config --format json | python3 -c 'import json, sys; print(json.load(sys.stdin)["services"]["hs2"]["image"])')
+  if ! line=$(docker run --rm --pull never --network none --entrypoint python \
+    -e PYTHONPATH=/modules -e PYTHONDONTWRITEBYTECODE=1 \
+    -v "$ROOT/server/synapse-modules:/modules:ro" \
+    -v "$LOCAL_DIR/directory_assertion_key_hs2:/run/usir/directory_assertion_key:ro" \
+    "$image" -m usir_synapse.governance.assertions /run/usir/directory_assertion_key) ||
+    ! [[ "$line" =~ ^\"[A-Za-z0-9_-]+\"\ =\ \"[A-Za-z0-9_-]{43}\"$ ]]; then
+    echo "error: the module printed no [admin.keys] line for hs2's directory assertion key" >&2
+    exit 1
+  fi
+  config="$(cat "$base")
+
+# Added by tools/dev/env.sh: the back end of hs2 (the official server here) calls
+# the admin API from its pages on http://127.0.0.1:8009.
+[admin]
+issuer = \"hs2.usir.test\"
+audience = \"directory\"
+origins = [\"http://127.0.0.1:8009\"]
+
+[admin.keys]
+$line"
+  if [ ! -f "$out" ] || [ "$(cat "$out")" != "$config" ]; then
+    printf '%s\n' "$config" >"$out"
+    DIRECTORY_CONFIG_CHANGED=1
+  fi
+  # The directory runs as an unprivileged user; the file holds public keys only.
+  chmod 644 "$out"
 }
 
 # admin_cli <hs1|hs2> <command...>: usir_synapse.auth.admin_cli inside that Synapse
@@ -219,7 +271,15 @@ case "$cmd" in
       echo "set USIR_DEV_BUILD_CA to its CA bundle (server/deploy/dev/README.md)." >&2
       exit 1
     fi
+    write_directory_config
+    recreate_directory=0
+    if [ "$DIRECTORY_CONFIG_CHANGED" = 1 ] && [ -n "$(compose ps -q directory)" ]; then
+      recreate_directory=1
+    fi
     compose up -d --wait --pull never "$@"
+    if [ "$recreate_directory" = 1 ]; then
+      compose up -d --wait --pull never --no-deps --force-recreate directory
+    fi
     export_ca
     cat <<EOF
 dev environment is up (rate limits: ${USIR_DEV_LIMITS:-loose})

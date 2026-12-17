@@ -118,7 +118,7 @@ def test_duplicate_routes_and_methods_are_refused(router: Router) -> None:
 
 
 @pytest.mark.parametrize(
-    "template", ["", "x", "/x/", "//x", "/x//y", "/x/{A}", "/x/{a b}", "/x/a?b", "/{1a}"]
+    "template", ["", "x", "/x/", "//x", "/x//y", "/x/{A}", "/x/{a b}", "/x/a?b", "/{1a}", "/x\n"]
 )
 def test_bad_templates(template: str) -> None:
     with pytest.raises(ValueError):

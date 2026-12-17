@@ -1,7 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // The texts of the backend. Chinese for now; an English set can follow the same keys.
 
+import {
+  USIR_AUTH_OWNS_COMMUNITIES,
+  USIR_COMMUNITY_NOT_FOUND,
+  USIR_GOVERNANCE_APPEAL_PERIOD,
+  USIR_GOVERNANCE_IS_LOCAL,
+  USIR_GOVERNANCE_NOT_LOCAL,
+  USIR_GOVERNANCE_NOT_SUSPENDED,
+} from "../../shared/error_codes.ts";
 import { ApiError } from "./api.ts";
+import { DirectoryError, type ListingStatus } from "./directory.ts";
 
 export const TEXT = {
   title: "U社 治理后台",
@@ -55,6 +64,469 @@ export const PAGES = [
   { path: "invites", title: "邀请码" },
   { path: "settings", title: "可调数值" },
 ] as const;
+
+/** Texts of the calls to this server's admin API (admin-governance.yaml). */
+export const ADMIN_TEXT = {
+  badRequest: "服务器不接受这个请求，请检查填写的内容。",
+  notKnown: "没有找到，可能已经被别的运营者处理过了，请刷新。",
+  conflict: "现在不能这样做，请刷新后再看。",
+  tooMany: "操作太频繁，请稍后再试。",
+} as const;
+
+/** What to tell the operator about a failed call to this server's admin API. */
+export function adminNotice(error: unknown): string {
+  if (!(error instanceof ApiError)) {
+    return NOTICES.unknown;
+  }
+  switch (error.status) {
+    case 0:
+      return NOTICES.network;
+    case 400:
+      return ADMIN_TEXT.badRequest;
+    case 404:
+      return ADMIN_TEXT.notKnown;
+    case 409:
+      return ADMIN_TEXT.conflict;
+    case 413:
+      return COMMON_TEXT.tooLong;
+    case 429:
+      return ADMIN_TEXT.tooMany;
+    default:
+      return NOTICES.unknown;
+  }
+}
+
+export const REPORT_TEXT = {
+  origin: "来源",
+  local: "本服务器的用户举报的",
+  inbound: "别的服务器转来的",
+  received: (time: string) => `${time} 收到`,
+  receivedFrom: (time: string, server: string) => `${time} 收到，来自 ${server}`,
+  community: "举报社群",
+  dm: "举报私聊里的骚扰",
+  communityOn: (server: string) => `社群建在 ${server}`,
+  reportedUser: (user: string) => `被举报的账号：${user}`,
+  listed: "举报时社群在目录里",
+  counts: (all: number, verified: number) => `证据 ${all} 条，其中核对属实 ${verified} 条`,
+  noEvidence: "没有附证据",
+  details: "查看详情",
+  hideDetails: "收起",
+  reporter: (user: string) => `举报人：${user}`,
+  sourceId: (id: string) => `对方服务器上的编号：${id}`,
+  handedOver: "转交给",
+  notHandedOver: "没有转交。",
+  showContent: "查看证据内容",
+  contentHint:
+    "查看会记进治理日志：什么时候、哪位运营者看的。核对过的内容在举报处理完以后保留一段时间（可调数值 governance.report_retention_days），然后删除。",
+  showNow: "查看",
+  noContent:
+    "没有可以显示的内容：可能证据都没有核对属实、内容已经过了保留期，或者服务器没有配证据密钥。",
+  viewed: (time: string) => `上次查看证据内容：${time}`,
+  outcome: "处理结果",
+  resolvedAt: (time: string) => `${time} 处理`,
+  resolveHint: "处理结果只记在这台服务器上，不通知举报人，也不告诉别的服务器。",
+  changeResolution: "改处理结果",
+} as const;
+
+export const ACCOUNT_TEXT = {
+  lookup: "查找一个账号",
+  userIdLabel: "账号 ID",
+  userIdPlaceholder: "@名字:服务器名",
+  find: "查找",
+  badUserId: "这不是账号 ID，格式是 @名字:服务器名，名字只有小写字母、数字和 ._=/+-。",
+  list: "列出",
+  suspendedList: "暂停中的账号",
+  deactivatedList: "已停用的账号",
+  created: (time: string) => `${time} 注册`,
+  suspendedAt: (time: string) => `${time} 起暂停`,
+  appealUntil: (time: string) => `申诉期到 ${time}`,
+  deactivatedAt: (time: string) => `${time} 停用`,
+  tierUpgrade: (time: string) => `${time} 升到普通额度`,
+  suspend: "暂停",
+  unsuspend: "恢复",
+  editNote: "改备注",
+  deactivate: "停用",
+  suspendHint:
+    "暂停以后，这个账号还能登录、阅读、退出房间和删除自己的消息，别的都做不了。申诉期从现在开始算，到期以前只能保持暂停或者恢复，不能停用。",
+  deactivateHint:
+    "停用不能撤销：这个账号 ID 永远不能再注册，它用过的邮箱、手机号和第三方账号也不能再注册新账号。名下还有社群的，要先在“社群”一页关闭它们。",
+  confirmUserId: (userId: string) => `确认停用：请再输入一遍账号 ID ${userId}`,
+  inAppeal: (time: string) => `还在申诉期内，${time} 以后才能停用。`,
+  final: "已停用，不能恢复。",
+  ownsCommunities: (count: number) =>
+    `这个账号名下还有 ${count} 个社群，要先在“社群”一页关闭它们，才能停用。`,
+  notSuspended: "这个账号没有处于暂停状态，请刷新后再看。",
+  notLocal: "只能处理本服务器的账号。",
+  invalid: "服务器不接受这个请求：服务账号不能暂停或停用，或者填写的内容不对。",
+  notFound: "没有这个账号，或者它已经停用了，请刷新后再看。",
+} as const;
+
+export const ACCOUNT_STATES = {
+  active: "正常",
+  suspended: "暂停中",
+  deactivated: "已停用",
+} as const;
+
+export const ACCOUNT_TIERS = {
+  low: "低档额度",
+  standard: "普通额度",
+} as const;
+
+export const COMMUNITY_TEXT = {
+  act: "处理一个社群",
+  choose: "确定",
+  close: "关闭社群",
+  closeHint:
+    "关闭不能撤销：社群从目录下架，成员被移出，房间被删除，服务器不再重建它。只能关闭建在本服务器上的社群；别的服务器上的社群请在下面屏蔽。",
+  spaceIdLabel: "社群的空间 ID",
+  spaceIdPlaceholder: "! 开头的房间 ID",
+  badSpaceId: "这不是房间 ID，格式是 ! 开头的一串字母、数字和 ._~+/=:-。",
+  confirmClose: (spaceId: string) => `确认关闭：请再输入一遍空间 ID ${spaceId}`,
+  closed: "已经关闭，服务器会在后台移出成员、删除房间。",
+  blockedNow: "已经屏蔽，见下面的“屏蔽的社群”。",
+  blocked: "屏蔽的社群",
+  blockHint:
+    "屏蔽别的服务器上的社群：本服务器的用户退出它的空间和频道，不能再加入，双向的邀请都被拒，经本服务器搜索目录时也不再出现。别的服务器上的副本不受影响。",
+  block: "屏蔽",
+  unblock: "解除屏蔽",
+  unblockHint: "解除以后，已经退出的成员不会自动回来。",
+  editNote: "改备注",
+  blockedAt: (time: string) => `${time} 屏蔽`,
+  createdOn: (server: string) => `建在 ${server}`,
+  delistToo: "也在目录里下架",
+  delistHint:
+    "下架以后，目录不再收录这个社群，它的服务器再提交也不收，直到在“目录里的社群”一页恢复它。",
+  delisted: "目录里已经下架。",
+  notListed: "目录里没有这个社群，不用下架。",
+  notLocal: "这个社群不是建在本服务器上的，不能在这里关闭，请屏蔽它。",
+  isLocal: "这个社群建在本服务器上，不能屏蔽，请关闭它。",
+  notFound: "没有这个社群：它可能已经关闭了，或者这不是社群的空间。",
+} as const;
+
+export const MEDIA_TEXT = {
+  find: "按地址处理一个文件",
+  uriLabel: "文件的地址",
+  uriPlaceholder: "mxc://服务器名/文件 ID",
+  badUri: "这不是文件的地址，格式是 mxc://服务器名/文件 ID。",
+  choose: "确定",
+  community: "一个社群在这台服务器上的文件",
+  communityHint: "列出本服务器的用户为这个社群上传的文件，社群建在别的服务器上的也可以。新的在前。",
+  list: "列出",
+  noCommunity: "这台服务器不知道这个社群，也没有它的文件。",
+  noFileList: "这台服务器还列不出社群的文件。",
+  inRoom: (roomId: string) => `在 ${roomId}`,
+  quarantine: "隔离",
+  unquarantine: "解除隔离",
+  delete: "删除",
+  quarantineHint:
+    "隔离以后这台服务器不再提供这个文件。本服务器的文件，和别的服务器的文件在这里的副本，都可以隔离；别的服务器保存的副本不受影响。",
+  deleteHint:
+    "删除不能撤销，只能删除本服务器的文件，社群的文件空间随之退回。别的服务器的文件请隔离。",
+  confirmDelete: "确认删除",
+  quarantined: "已经隔离。",
+  unquarantined: "已经解除隔离。",
+  deleted: "已经删除。",
+  quarantinedFlag: "已隔离",
+  uploaded: (user: string, time: string) => `${user} 在 ${time} 上传`,
+  notFound: "这台服务器上没有这个文件。",
+  notLocal: "这是别的服务器的文件，不能在这里删除，请隔离。",
+} as const;
+
+export const SERVER_TEXT = {
+  add: "屏蔽一台服务器",
+  list: "屏蔽名单",
+  entryLabel: "服务器名，或者 *. 加域名",
+  entryPlaceholder: "spam.example 或 *.spam.example",
+  badEntry:
+    "这不是服务器名：写不带端口的服务器名，或者 *. 加一个域名（只匹配它下面的服务器，不含它自己）。",
+  block: "屏蔽",
+  unblock: "解除屏蔽",
+  editNote: "改备注",
+  blockedAt: (time: string) => `${time} 屏蔽`,
+  hint: "屏蔽立刻生效：入口代理拒绝它的联邦请求，它的用户发的消息不显示，本服务器的用户不能加入建在它上面的房间、社群和私聊，也不能邀请它的用户，它发来的邀请被拒。有些情形拦不住，见 docs/adr/0004-server-blocking.md。",
+  unblockHint: "解除以后，已经退出的用户不会自动回来。",
+  own: "不能屏蔽本服务器自己，也不能写一个匹配它的条目。",
+  notFound: "名单里没有这一条，可能已经被别的运营者解除了。",
+} as const;
+
+/** What to tell the operator about a failed call on an account. */
+export function accountNotice(error: unknown): string {
+  if (error instanceof ApiError) {
+    switch (error.errcode) {
+      case USIR_GOVERNANCE_APPEAL_PERIOD: {
+        const until = error.params.appeal_until_ts;
+        return typeof until === "number"
+          ? ACCOUNT_TEXT.inAppeal(formatTime(until))
+          : ADMIN_TEXT.conflict;
+      }
+      case USIR_AUTH_OWNS_COMMUNITIES: {
+        const count = error.params.count;
+        return ACCOUNT_TEXT.ownsCommunities(typeof count === "number" ? count : 1);
+      }
+      case USIR_GOVERNANCE_NOT_SUSPENDED:
+        return ACCOUNT_TEXT.notSuspended;
+      case USIR_GOVERNANCE_NOT_LOCAL:
+        return ACCOUNT_TEXT.notLocal;
+      case "M_INVALID_PARAM":
+        return ACCOUNT_TEXT.invalid;
+    }
+    if (error.status === 404) {
+      return ACCOUNT_TEXT.notFound;
+    }
+  }
+  return adminNotice(error);
+}
+
+/** What to tell the operator about a failed call on a community. */
+export function communityNotice(error: unknown): string {
+  if (error instanceof ApiError) {
+    switch (error.errcode) {
+      case USIR_GOVERNANCE_NOT_LOCAL:
+        return COMMUNITY_TEXT.notLocal;
+      case USIR_GOVERNANCE_IS_LOCAL:
+        return COMMUNITY_TEXT.isLocal;
+      case USIR_COMMUNITY_NOT_FOUND:
+        return COMMUNITY_TEXT.notFound;
+    }
+  }
+  return adminNotice(error);
+}
+
+/** What to tell the operator about a failed list of a community's files. */
+export function filesNotice(error: unknown): string {
+  if (error instanceof ApiError) {
+    if (error.errcode === USIR_COMMUNITY_NOT_FOUND) {
+      return MEDIA_TEXT.noCommunity;
+    }
+    if (error.errcode === "M_UNRECOGNIZED") {
+      return MEDIA_TEXT.noFileList;
+    }
+  }
+  return adminNotice(error);
+}
+
+/** What to tell the operator about a failed delisting in the directory. */
+export function delistNotice(error: unknown): string {
+  if (error instanceof DirectoryError && error.status === 404 && !error.noDirectory) {
+    return COMMUNITY_TEXT.notListed;
+  }
+  return directoryNotice(error);
+}
+
+/** What to tell the operator about a failed call on a file. */
+export function mediaNotice(error: unknown): string {
+  if (error instanceof ApiError) {
+    if (error.errcode === USIR_GOVERNANCE_NOT_LOCAL) {
+      return MEDIA_TEXT.notLocal;
+    }
+    if (error.status === 404) {
+      return MEDIA_TEXT.notFound;
+    }
+  }
+  return adminNotice(error);
+}
+
+/** What to tell the operator about a failed call on the list of blocked servers. */
+export function serverNotice(error: unknown): string {
+  if (error instanceof ApiError) {
+    if (error.errcode === "M_INVALID_PARAM") {
+      return SERVER_TEXT.own;
+    }
+    if (error.status === 404) {
+      return SERVER_TEXT.notFound;
+    }
+  }
+  return adminNotice(error);
+}
+
+export const ORIGIN_LABELS = {
+  local: REPORT_TEXT.local,
+  inbound: REPORT_TEXT.inbound,
+} as const;
+
+export const OUTCOME_LABELS = {
+  no_action: "没有发现问题",
+  action_taken: "已经处理（在备注里写明做了什么）",
+  invalid: "举报不实或滥用举报",
+} as const;
+
+export const HANDED_OVER_KINDS = {
+  community_server: "社群所在的服务器",
+  peer_server: "对方账号所在的服务器",
+  directory: "目录",
+} as const;
+
+export const HANDED_OVER_STATES = {
+  pending: "还没取走",
+  picked_up: "已取走",
+  expired: "一小时内没有取走",
+} as const;
+
+/** The directory's pages, only in the official server's backend. */
+export const DIRECTORY_PAGES = [
+  { path: "directory", title: "目录里的社群" },
+  { path: "directory/review", title: "待审核" },
+  { path: "directory/reports", title: "目录的举报" },
+  { path: "directory/servers", title: "拒收的服务器" },
+  { path: "directory/keywords", title: "关键词" },
+  { path: "directory/categories", title: "分类" },
+] as const;
+
+/** Texts that several pages use. */
+export const COMMON_TEXT = {
+  loading: "正在读取……",
+  empty: "没有。",
+  more: "再读一页",
+  all: "全部",
+  state: "状态",
+  open: "待处理",
+  resolved: "已处理",
+  noteLabel: "备注（只有运营者看得到，最多 1000 字）",
+  confirm: "确定",
+  cancel: "取消",
+  reload: "刷新",
+  resolve: "处理完",
+  reopen: "重新打开",
+  note: (note: string) => `备注：${note}`,
+  comment: (text: string) => `举报人的说明：${text}`,
+  evidence: (n: number) => `证据 ${n} 条`,
+  evidenceBy: (by: string) => `由 ${by} 核对`,
+  noEvidence: "没有附证据。",
+  fromReported: "被举报人发的",
+  fromReporter: "举报人发的",
+  wholeContent: "完整内容",
+  tooLong: "内容太长了。",
+} as const;
+
+export const DIRECTORY_TEXT = {
+  ...COMMON_TEXT,
+  group: "目录",
+  checking: "正在确认这台服务器是否管理目录……",
+  status: "状态",
+  remove: "下架",
+  restore: "恢复",
+  approve: "通过审核",
+  editNote: "改备注",
+  removeCommunity: "下架这个社群",
+  reviewReason: (word: string) => `命中关键词：${word}`,
+  lastError: (word: string) => `原因：${word}`,
+  approved: "当前内容已经审核通过",
+  members: (n: number) => `${n} 名成员`,
+  since: (time: string) => `${time} 起`,
+  submitted: (time: string) => `提交于 ${time}`,
+  received: (from: string, time: string) => `${time} 收到，来自 ${from}`,
+  reported: (time: string) => `${time} 举报`,
+  noListing: "目录里已经没有这个社群。",
+  rejectedHint: "这个社群所在的服务器在拒收名单里，从“拒收的服务器”一页放回以后才能操作。",
+  listHint:
+    "整份替换：保存的是这一页上现在的样子。两位运营者同时修改时，后保存的为准，所以改之前先刷新。",
+  add: "加入",
+  delete: "删除",
+  save: "保存",
+  saved: "已保存。",
+  serverPlaceholder: "服务器名，例如 example.org",
+  keywordPlaceholder: "关键词：社群的名称、简介或标签含有它时，进入审核",
+  badServer: "这不是服务器名。",
+  badKeyword: "关键词不能是空的，最长 255 个字。",
+  duplicate: "已经在名单里了。",
+  categoriesVersion: (v: number) => `当前版本 ${v}`,
+  categoryKey: "键（小写字母开头，只有小写字母、数字和下划线，最长 32 个字；用过的不要改）",
+  categoryZh: "中文名",
+  categoryEn: "英文名",
+  badCategory: "每个分类要有不重复的键，中文名和英文名都不能是空的，最长 64 个字。",
+  categoriesHint:
+    "删除一个分类不会让用着它的社群下架。键一旦用过就不要改，App 和服务器按键记住分类。",
+  noDirectory: "这台服务器的后台不管理目录，只有官方服务器的后台有这几页。",
+  unreachable:
+    "连不上目录：可能是网络不通、模块配置里目录的地址（directory_console_url）不对，或者目录配置 [admin] 一节的 origins 里没有这个后台的地址。",
+  refused:
+    "目录不接受这台服务器签的断言：请检查模块的断言密钥和目录配置里的 [admin] 一节是否对得上。",
+  notKnown: "目录里没有这个社群或这条举报，可能已经被别的运营者处理过了，请刷新。",
+  badRequest: "目录不接受这个请求，请检查填写的内容。",
+  failed: "目录出了点问题，请稍后再试。",
+} as const;
+
+export const STATUS_LABELS: Record<ListingStatus, string> = {
+  pending: "等待拉取",
+  listed: "已收录",
+  review: "待审核",
+  delisted: "已撤下（服务器不再上架或资料不合格）",
+  unreachable: "连不上，已撤下",
+  removed: "运营者下架",
+  rejected_server: "所在服务器被拒收",
+};
+
+/** client-governance.yaml ReportReason; unknown values show as other. */
+export const REASON_LABELS: Readonly<Record<string, string>> = {
+  spam: "垃圾信息",
+  scam: "诈骗",
+  harassment: "骚扰",
+  hate: "仇恨",
+  violence: "暴力",
+  sexual: "色情",
+  minors: "涉及未成年人",
+  illegal: "违法",
+  impersonation: "冒充",
+  other: "其他",
+};
+
+export function reasonLabel(reason: string): string {
+  return REASON_LABELS[reason] ?? (REASON_LABELS.other as string);
+}
+
+export const EVIDENCE_LABELS = {
+  verified: "核对属实",
+  failed: "核对失败",
+  not_found: "服务器上没有",
+  unverified: "未经核实（直连消息）",
+} as const;
+
+/** What to tell the operator about a failed call to the directory. */
+export function directoryNotice(error: unknown): string {
+  if (error instanceof DirectoryError) {
+    if (error.noDirectory) {
+      return DIRECTORY_TEXT.noDirectory;
+    }
+    switch (error.status) {
+      case 0:
+        return DIRECTORY_TEXT.unreachable;
+      case 400:
+        return DIRECTORY_TEXT.badRequest;
+      case 401:
+        return DIRECTORY_TEXT.refused;
+      case 404:
+        return DIRECTORY_TEXT.notKnown;
+      case 413:
+        return DIRECTORY_TEXT.tooLong;
+      case 429:
+        return NOTICES.rateLimited;
+      default:
+        return DIRECTORY_TEXT.failed;
+    }
+  }
+  if (error instanceof ApiError && error.status === 0) {
+    return NOTICES.network;
+  }
+  if (error instanceof ApiError && error.status === 429) {
+    return NOTICES.rateLimited;
+  }
+  return NOTICES.unknown;
+}
+
+/** A file size in bytes, KB, MB or GB (of 1024). */
+export function formatSize(bytes: number): string {
+  const units = ["KB", "MB", "GB", "TB"];
+  if (bytes < 1024) {
+    return `${bytes} B`;
+  }
+  let value = bytes / 1024;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  return `${value < 10 ? value.toFixed(1) : Math.round(value)} ${units[unit]}`;
+}
 
 export function formatTime(ts: number): string {
   return new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium", timeStyle: "short" }).format(

@@ -19,18 +19,69 @@ def test_generated_constants_trigger_the_contracts_pipeline() -> None:
     assert "contracts" in select(config, ["app/lib/generated/usir_constants.g.dart"])
 
 
+def test_the_frame_generator_and_its_output_trigger_the_contracts_pipeline() -> None:
+    # tools/gen.sh --check runs core/usir-dm/protogen (WP5): hand edits of the
+    # generated frames, or a change of the generator, must reach that check.
+    config = load_config()
+    assert select(config, ["core/usir-dm/src/frame/v1.rs"]) == ["contracts", "core"]
+    assert select(config, ["core/usir-dm/protogen/Cargo.lock"]) == ["contracts", "core"]
+    assert select(config, ["core/usir-dm/src/delivery/mod.rs"]) == ["core"]
+
+
 def test_the_directory_has_its_own_pipeline() -> None:
     config = load_config()
     # And the dev environment's smoke test, which builds the directory's image.
     assert select(config, ["server/directory/src/api.rs"]) == ["server", "directory"]
-    # core runs too: its devserver job tests the Matrix client against the dev environment.
-    assert select(config, ["server/deploy/dev/compose.yaml"]) == ["server", "core"]
+    # core runs too: its devserver job tests the Matrix client against the dev environment;
+    # and tools, whose tests check that the dev servers keep the configuration baseline.
+    assert select(config, ["server/deploy/dev/compose.yaml"]) == ["server", "core", "tools"]
     assert select(config, ["server/README.md"]) == ["server"]
     assert set(select(config, ["core/usir-types/src/error_codes.rs"])) >= {"contracts", "directory"}
     assert select(config, ["contracts/testvectors/signing/canonical-json.json"]) == [
         "contracts",
+        "server",
         "directory",
+        "core",
     ]
+
+
+def test_the_core_library_runs_when_its_test_vectors_change() -> None:
+    config = load_config()
+    assert select(config, ["contracts/testvectors/identity/derive.json"]) == [
+        "contracts",
+        "server",
+        "core",
+    ]
+    assert select(config, ["contracts/formats/bip39/english.txt"]) == ["contracts", "core"]
+    assert select(config, ["contracts/formats/identity.md"]) == ["contracts"]
+
+
+def test_the_website_runs_when_its_link_vectors_or_browser_check_change() -> None:
+    # web's site job: the website's tests and its browser check read the link vectors.
+    config = load_config()
+    assert set(select(config, ["contracts/testvectors/links/links.json"])) == {
+        "contracts",
+        "server",
+        "core",
+        "web",
+    }
+    assert select(config, ["tests/e2e/wp10/browser/site.mjs"]) == ["web"]
+    assert "web" not in select(config, ["contracts/testvectors/identity/derive.json"])
+
+
+def test_the_server_runs_when_a_contract_its_tests_read_changes() -> None:
+    # The module tests read the OpenAPI files, the event schemas and the test vectors;
+    # a contract change that breaks them must not wait for the next server PR.
+    config = load_config()
+    for path in [
+        "contracts/http/client-auth.yaml",
+        "contracts/events/defs.schema.json",
+        "contracts/testvectors/identity/key-login.json",
+        "contracts/testvectors/oidc-nonce/reauth.json",
+    ]:
+        assert "server" in select(config, [path]), path
+    assert "server" not in select(config, ["contracts/formats/identity.md"])
+    assert "server" not in select(config, ["contracts/proto/usir/p2p/v1/frame.proto"])
 
 
 def test_the_trace_table_is_checked_by_the_tools_pipeline() -> None:
@@ -60,3 +111,11 @@ def test_dev_environment_changes_run_the_core_pipeline() -> None:
     assert "core" in set(select(config, ["tools/dev/env.sh"]))
     assert "core" in set(select(config, ["server/deploy/dev/compose.yaml"]))
     assert "core" not in set(select(config, ["server/synapse-modules/usir_synapse/module.py"]))
+
+
+def test_the_dev_configs_are_checked_against_the_baseline() -> None:
+    # tools/tests/test_dev_config.py: no later file replaces a key of baseline.yaml.
+    config = load_config()
+    assert "tools" in set(select(config, ["server/deploy/dev/synapse/baseline.yaml"]))
+    assert "tools" in set(select(config, ["server/deploy/dev/synapse/common.yaml"]))
+    assert "tools" not in set(select(config, ["server/deploy/dev/ingress/Caddyfile"]))

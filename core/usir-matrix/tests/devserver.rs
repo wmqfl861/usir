@@ -18,7 +18,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use usir_matrix::{MatrixClient, MatrixConfig};
-use usir_testkit::devlogin::DevServer;
+use usir_testkit::devlogin::{DevClock, DevServer};
 use usir_testkit::matrix::conformance::{MatrixHarness, TestAccount, sync_until};
 use usir_types::matrix::SyncItem;
 use usir_types::{CryptoGateway, EventId, MatrixGateway, RoomId};
@@ -31,16 +31,21 @@ struct SynapseHarness {
 
 impl SynapseHarness {
     fn new() -> Self {
+        Self::on(DevServer::from_env())
+    }
+
+    fn on(server: DevServer) -> Self {
         Self {
-            server: DevServer::from_env(),
+            server,
             dir: tempfile::tempdir().expect("temporary directory"),
             next: AtomicU64::new(0),
         }
     }
 
-    /// A client whose stores live in a new directory, with a random key.
+    /// A client whose stores live in a new directory, with a random key,
+    /// on the real clock like the server.
     async fn client_in(&self, store_dir: &Path, store_key: &[u8; 32]) -> MatrixClient {
-        let config = MatrixConfig::new(self.server.homeserver_url(), store_dir);
+        let config = MatrixConfig::new(self.server.homeserver_url(), store_dir).with_clock(Arc::new(DevClock));
         MatrixClient::new(config, store_key).await.expect("open the client")
     }
 
@@ -114,6 +119,23 @@ impl MatrixHarness for SynapseHarness {
         let waiting = sync["to_device"].to_string();
         assert!(!waiting.contains(event_type), "the server sees the event type");
         assert!(!waiting.contains(plaintext), "the server has the plaintext");
+    }
+
+    async fn check_no_to_device_from(&self, receiver: &TestAccount, senders: &[&TestAccount]) {
+        let token = receiver.matrix.session().expect("session").access_token;
+        let filter = r#"{"room":{"rooms":[]},"presence":{"types":[]},"account_data":{"types":[]}}"#;
+        let path = format!("/_matrix/client/v3/sync?timeout=0&filter={}", encode(filter));
+        let sync = self.server.get_json(&path, &token).await.expect("raw sync");
+        let events = sync["to_device"]["events"].as_array().cloned().unwrap_or_default();
+        for event in &events {
+            let sender = event["sender"].as_str().unwrap_or_default();
+            assert!(
+                senders.iter().all(|s| s.user_id.as_str() != sender),
+                "{sender} sent {} a to-device message of type {}",
+                receiver.user_id,
+                event["type"]
+            );
+        }
     }
 }
 
@@ -212,5 +234,36 @@ fn declining_an_invite() {
             _ => None,
         })
         .await;
+    });
+}
+
+/// Profile fields of an account on another server: `hs2.usir.test` asks
+/// the account's own server over federation.
+#[test]
+fn profile_fields_across_servers() {
+    usir_testkit::block_on(async {
+        let first = SynapseHarness::new();
+        let second = SynapseHarness::on(DevServer::second_from_env());
+        let alice = first.new_account().await;
+        let bob = second.new_account().await;
+        let field = "org.usir.test.profile";
+        let value = serde_json::json!({ "v": 1, "text": "跨服务器" });
+        alice
+            .matrix
+            .set_profile_field(field, Some(value.clone()))
+            .await
+            .expect("write a profile field");
+        let read = bob
+            .matrix
+            .profile_field(&alice.user_id, field)
+            .await
+            .expect("read it from the other server");
+        assert_eq!(read, Some(value));
+        let unset = bob
+            .matrix
+            .profile_field(&alice.user_id, "org.usir.test.unset")
+            .await
+            .expect("read a field that is not set");
+        assert_eq!(unset, None);
     });
 }

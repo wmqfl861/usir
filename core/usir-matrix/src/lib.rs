@@ -17,12 +17,23 @@
 //! - login with a login token and the device ID of the same login result,
 //!   restoring a saved session, one sync at a time with the items passed to
 //!   every subscriber;
-//! - encrypted rooms (on by default), invites, joining, leaving, state
-//!   events, room messages, room account data;
+//! - encrypted rooms (on by default), invites, joining (also by a public or
+//!   restricted join rule), knocking, leaving, kicks and bans, state events
+//!   and the whole current state of a room, room messages, room account
+//!   data;
+//! - profile fields: reading any account's (extended profiles, Matrix
+//!   1.16), writing and deleting the account's own;
+//! - one event by its ID, decrypted when this device can;
+//! - exporting the Megolm sessions of chosen events for a report;
 //! - encrypted to-device messages to chosen devices, the devices of an
 //!   account;
 //! - cross-signing as a separate step that never resets an existing
 //!   identity, and the cross-signing state of this and other accounts.
+//!
+//! No request is retried inside the SDK (`RequestConfig::disable_retry`):
+//! its own retries wait up to 15 minutes on the real clock, while the
+//! caller retries with its [`usir_types::Clock`] and can show what is
+//! pending.
 //!
 //! It never sends read receipts or typing notices. Synapse 1.167.0 sends an
 //! extra push with the unread count whenever a receipt changes the number of
@@ -32,8 +43,19 @@
 //! Keys of encrypted messages go only to devices their owner cross-signed
 //! ([`KeyRecipients::CrossSignedDevices`]). A second device of the same
 //! account therefore sends and receives nothing encrypted until it is
-//! verified, which comes with WP4's device verification. Inviting does not
-//! hand over the keys of earlier messages.
+//! verified, which comes with WP4's device verification. A plain invite
+//! hands over no keys of earlier messages; a history invite hands over a
+//! key bundle (MSC4268) with only the sessions this device saw used since
+//! the caller's cutoff (`docs/adr/0009-history-key-bundles.md`).
+//!
+//! On top of that, the key rule of each room ([`usir_types::matrix::KeyRule`])
+//! decides which accounts get its room keys, in two steps inside the SDK's
+//! stores (`docs/adr/0008-key-recipient-rules.md`): the state store lists
+//! only the rule's accounts as the room's members when the SDK picks the
+//! recipients of a room key, and the crypto store refuses to save a room key
+//! that is about to go to any other device, so nothing is sent then. The
+//! member list the caller reads comes from the member events and is not
+//! narrowed.
 //!
 //! Still to do by WP3: see the list in [`usir_types::matrix`]; also the
 //! trust requirement for decrypting (now the SDK's default, which decrypts
@@ -47,6 +69,9 @@
 mod client;
 mod convert;
 mod error;
+mod history;
+mod key_rules;
 pub mod selfcheck;
+mod stores;
 
 pub use client::{KeyRecipients, MatrixClient, MatrixConfig};

@@ -1,0 +1,800 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Reports handed over between servers and to the directory (R10-04, AC7): the
+announcement, the one-time pickup, and the receiving server's own check."""
+
+from __future__ import annotations
+
+import json
+import logging
+from typing import Any
+
+import pytest
+from wp10_handover_fakes import PEER_ADDRESS, Directory, Network, servers
+from wp10_report_fakes import (
+    ALICE,
+    CAROL,
+    DM_BOB,
+    DM_CAROL,
+    HERE,
+    LOCAL_SPACE,
+    OPEN,
+    SPACE,
+    THERE,
+    A,
+    World,
+    community,
+    direct,
+    dm,
+    megolm,
+    report_body,
+    rid,
+    room,
+)
+
+from usir_synapse.common import constants
+from usir_synapse.common.error_codes import (
+    USIR_GOVERNANCE_PICKUP_TOKEN_INVALID,
+    USIR_GOVERNANCE_SERVER_BLOCKED,
+)
+from usir_synapse.common.router import Group
+from usir_synapse.common.testing import FakeRequest, resolve
+from usir_synapse.governance.handover import (
+    INBOUND_QUEUE_MAX,
+    TTL_MS,
+    CopyInvalid,
+    PeerError,
+    new_token,
+    parse_copy,
+    pickup_path,
+)
+from usir_synapse.governance.reports import new_report_id
+
+DIRECTORY_NAME = "directory.usir.test"
+ANNOUNCE = constants.HTTP_PUBLIC_V1 + "/reports/inbound"
+
+
+@pytest.fixture
+def net() -> tuple[World, World, Network, Directory]:
+    return servers()
+
+
+def plain(index: int) -> dict[str, Any]:
+    message = next(m for m in A["messages"] if m["index"] == index)
+    return dict(json.loads(message["plaintext"]))
+
+
+def public(world: World, path: str, body: Any, address: str = PEER_ADDRESS) -> tuple[int, Any]:
+    request = FakeRequest(
+        "POST",
+        path,
+        json_body=body,
+        headers={"Content-Type": "application/json"},
+        client_address=address,
+    )
+    return world._dispatch(Group.PUBLIC, request)
+
+
+def inbound(world: World) -> list[dict[str, Any]]:
+    status, answer = world.admin("GET", "/reports", query={"origin": "inbound"})
+    assert status == 200
+    return list(answer["items"])
+
+
+def details(world: World, report_id: str) -> dict[str, Any]:
+    status, answer = world.admin("GET", f"/reports/{report_id}")
+    assert status == 200
+    return dict(answer["report"])
+
+
+def handed_over(world: World, report_id: str) -> list[tuple[str, str, str]]:
+    return [
+        (h["kind"], h["server_name"], h["state"]) for h in details(world, report_id)["handed_over"]
+    ]
+
+
+def submit(world: World, body: dict[str, Any]) -> str:
+    status, answer = world.report(body)
+    assert status == 200, answer
+    return str(answer["report_id"])
+
+
+# ---- AC7: the community's server gets the report and its evidence ----------------------
+
+
+def test_the_communitys_server_gets_the_report_and_checks_it_itself(net: Any) -> None:
+    hs1, hs2, network, _ = net
+    report_id = submit(
+        hs1,
+        report_body(community(), megolm("$a3", "$a4"), room(OPEN, "$spam"), comment="群主骂人"),
+    )
+    network.settle()
+    [summary] = inbound(hs2)
+    assert summary["origin"] == "inbound"
+    assert summary["from_server"] == HERE
+    assert summary["target"] == community()
+    assert summary["verified_count"] == 3
+    report = details(hs2, summary["report_id"])
+    assert report["source_report_id"] == report_id
+    assert report["comment"] == "群主骂人"
+    assert "reporter" not in report
+    assert "handed_over" not in report
+    # hs2 checked the events against its own copy, with the handed-over key.
+    assert [(e["event_id"], e["status"], e["verified_by"]) for e in report["evidence"]] == [
+        ("$a3", "verified", THERE),
+        ("$a4", "verified", THERE),
+        ("$spam", "verified", THERE),
+    ]
+    assert all("session_key" not in e and "content" not in e for e in report["evidence"])
+    status, shown = hs2.admin("POST", f"/reports/{summary['report_id']}/decrypt")
+    assert status == 200
+    assert [e["content"] for e in shown["evidence"]] == [
+        plain(3)["content"],
+        plain(4)["content"],
+        {"msgtype": "m.text", "body": "加我领红包"},
+    ]
+    assert handed_over(hs1, report_id) == [
+        ("community_server", THERE, "picked_up"),
+        ("directory", DIRECTORY_NAME, "pending"),
+    ]
+
+
+def test_the_copy_never_names_the_reporter(net: Any) -> None:
+    hs1, hs2, network, _ = net
+    submit(hs1, report_body(community(), megolm("$a3"), comment="举报理由"))
+    submit(hs1, report_body(dm(), room(DM_CAROL, "$carol")))
+    network.settle()
+    copies = [answer for answer in network.answers if "report" in answer]
+    assert len(copies) == 2
+    assert ALICE not in json.dumps(copies)
+    assert ALICE not in hs2.dump()
+
+
+def test_the_other_accounts_server_gets_a_private_chat_report(net: Any) -> None:
+    hs1, hs2, network, _ = net
+    report_id = submit(
+        hs1,
+        report_body(
+            dm(), room(DM_CAROL, "$carol"), direct(("reported", 1_700_000_000_000, "等着瞧"))
+        ),
+    )
+    network.settle()
+    [summary] = inbound(hs2)
+    report = details(hs2, summary["report_id"])
+    assert report["target"] == dm()
+    assert [(e["type"], e["status"], e.get("verified_by")) for e in report["evidence"]] == [
+        ("room", "verified", THERE),
+        ("direct", "unverified", None),
+    ]
+    _, shown = hs2.admin("POST", f"/reports/{summary['report_id']}/decrypt")
+    assert shown["evidence"][1]["content"] == {"body": "等着瞧"}
+    assert handed_over(hs1, report_id) == [("peer_server", THERE, "picked_up")]
+
+
+def test_not_forwarded_neither_server_gets_it_the_directory_still_does(net: Any) -> None:
+    hs1, hs2, network, directory = net
+    community_report = submit(hs1, report_body(community(), forward=False))
+    dm_report = submit(hs1, report_body(dm(), forward=False))
+    network.settle()
+    assert inbound(hs2) == []
+    assert [a["report_id"] for a in directory.announced] == [community_report]
+    assert handed_over(hs1, community_report) == [("directory", DIRECTORY_NAME, "pending")]
+    assert handed_over(hs1, dm_report) == []
+
+
+def test_reports_that_stay_here_are_not_handed_over(net: Any) -> None:
+    hs1, _, network, directory = net
+    report_id = submit(hs1, report_body(dm(DM_BOB, f"@bob:{HERE}"), room(DM_BOB, "$bob")))
+    network.settle()
+    assert network.sent == [] and directory.announced == []
+    assert handed_over(hs1, report_id) == []
+
+
+# ---- The pickup -------------------------------------------------------------------------
+
+
+def directory_pickup(hs1: World, directory: Directory, index: int = -1) -> tuple[int, Any]:
+    announced = directory.announced[index]
+    return public(
+        hs1,
+        pickup_path(announced["report_id"]),
+        {"v": 1, "pickup_token": announced["pickup_token"]},
+    )
+
+
+def test_the_directory_is_told_and_its_copy_has_no_keys(net: Any) -> None:
+    hs1, _, network, directory = net
+    report_id = submit(hs1, report_body(community(), megolm("$a3"), room(OPEN, "$spam")))
+    network.settle()
+    [announced] = directory.announced
+    assert announced == {
+        "v": 1,
+        "report_id": report_id,
+        "from_server": HERE,
+        "pickup_token": announced["pickup_token"],
+    }
+    status, answer = directory_pickup(hs1, directory)
+    assert status == 200
+    copy = answer["report"]
+    assert copy["report_id"] == report_id
+    assert copy["from_server"] == HERE
+    assert copy["listed"] is True
+    assert "reporter" not in copy and ALICE not in json.dumps(copy)
+    assert [e["status"] for e in copy["evidence"]] == ["verified", "verified"]
+    assert all("session_key" not in e for e in copy["evidence"])
+    assert copy["evidence"][0]["content"] == plain(3)["content"]
+    assert copy["evidence"][0]["event_type"] == "m.room.message"
+    assert handed_over(hs1, report_id)[1] == ("directory", DIRECTORY_NAME, "picked_up")
+
+
+def test_a_token_works_once(net: Any) -> None:
+    hs1, _, network, directory = net
+    submit(hs1, report_body(community(), forward=False))
+    network.settle()
+    assert directory_pickup(hs1, directory)[0] == 200
+    status, answer = directory_pickup(hs1, directory)
+    assert (status, answer["errcode"]) == (403, USIR_GOVERNANCE_PICKUP_TOKEN_INVALID)
+
+
+def test_wrong_tokens_old_tokens_and_unknown_reports_answer_alike(net: Any) -> None:
+    hs1, _, network, directory = net
+    report_id = submit(hs1, report_body(community(), forward=False))
+    network.settle()
+    token = directory.announced[0]["pickup_token"]
+    for path, body in (
+        (pickup_path(report_id), {"v": 1, "pickup_token": new_token()}),
+        (pickup_path(new_report_id()), {"v": 1, "pickup_token": token}),
+        (pickup_path("r_not-a-report"), {"v": 1, "pickup_token": token}),
+    ):
+        status, answer = public(hs1, path, body)
+        assert (status, answer["errcode"]) == (403, USIR_GOVERNANCE_PICKUP_TOKEN_INVALID)
+    hs1.api.clock.advance(TTL_MS)
+    status, answer = directory_pickup(hs1, directory)
+    assert (status, answer["errcode"]) == (403, USIR_GOVERNANCE_PICKUP_TOKEN_INVALID)
+    network.settle()
+    assert handed_over(hs1, report_id) == [("directory", DIRECTORY_NAME, "expired")]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [{}, {"v": 1}, {"v": 1, "pickup_token": "short"}, {"v": 2, "pickup_token": "a" * 43}],
+)
+def test_a_pickup_needs_a_token(net: Any, body: dict[str, Any]) -> None:
+    hs1, _, _, _ = net
+    status, _ = public(hs1, pickup_path(new_report_id()), body)
+    assert status == 400
+
+
+def test_pickups_are_limited_per_address(net: Any) -> None:
+    hs1, _, _, _ = net
+    body = {"v": 1, "pickup_token": new_token()}
+    statuses = [public(hs1, pickup_path(new_report_id()), body)[0] for _ in range(31)]
+    assert statuses[:30] == [403] * 30
+    assert statuses[30] == 429
+
+
+def test_no_token_is_ever_in_a_path(net: Any) -> None:
+    hs1, _, network, _ = net
+    submit(hs1, report_body(community(), megolm("$a3")))
+    submit(hs1, report_body(dm(), room(DM_CAROL, "$carol")))
+    network.settle()
+    tokens = [body["pickup_token"] for _, _, _, body in network.sent if "pickup_token" in body]
+    assert len(tokens) == 4  # two announcements, two pickups
+    assert not any(token in path for token in tokens for _, _, path, _ in network.sent)
+
+
+# ---- The session keys -------------------------------------------------------------------
+
+
+def test_keys_go_with_the_pickup_of_the_server_holding_the_room(net: Any) -> None:
+    hs1, _, network, directory = net
+    report_id = submit(hs1, report_body(community(), megolm("$a3")))
+    assert hs1.governance.handovers.holds_keys(report_id)
+    network.settle()
+    assert not hs1.governance.handovers.holds_keys(report_id)
+    # The directory's copy, after that, has none either.
+    _, answer = directory_pickup(hs1, directory)
+    assert "session_key" not in answer["report"]["evidence"][0]
+
+
+def test_keys_go_when_the_hour_is_over(net: Any) -> None:
+    hs1, _, network, _ = net
+    network.down.add(THERE)
+    report_id = submit(hs1, report_body(community(), megolm("$a3"), forward=True))
+    network.settle()
+    assert hs1.governance.handovers.holds_keys(report_id)
+    hs1.api.clock.advance(TTL_MS)
+    resolve(hs1.governance.handovers.run())
+    assert not hs1.governance.handovers.holds_keys(report_id)
+    assert handed_over(hs1, report_id)[0] == ("community_server", THERE, "expired")
+
+
+def test_keys_never_reach_the_database(net: Any) -> None:
+    hs1, hs2, network, _ = net
+    submit(hs1, report_body(community(), megolm("$a3")))
+    network.settle()
+    for world in (hs1, hs2):
+        assert A["exports"]["3"] not in world.dump()
+
+
+# ---- Announcing: retries, giving up, restarts --------------------------------------------
+
+
+def test_an_unreachable_server_is_asked_again_with_backoff(net: Any) -> None:
+    hs1, hs2, network, _ = net
+    network.down.add(THERE)
+    report_id = submit(hs1, report_body(dm(), room(DM_CAROL, "$carol")))
+    network.settle()
+
+    def asked() -> int:
+        return sum(1 for _, to, _, _ in network.sent if to == THERE)
+
+    assert asked() == 1
+    hs1.api.clock.advance(29_000)
+    resolve(hs1.governance.handovers.run())
+    assert asked() == 1
+    hs1.api.clock.advance(1_000)
+    resolve(hs1.governance.handovers.run())
+    assert asked() == 2  # 30 s after the first
+    hs1.api.clock.advance(59_000)
+    resolve(hs1.governance.handovers.run())
+    assert asked() == 2
+    network.down.clear()
+    hs1.api.clock.advance(1_000)
+    resolve(hs1.governance.handovers.run())
+    network.settle()
+    assert len(inbound(hs2)) == 1
+    assert handed_over(hs1, report_id) == [("peer_server", THERE, "picked_up")]
+
+
+def test_a_server_that_refuses_is_not_asked_again(net: Any) -> None:
+    hs1, hs2, network, _ = net
+    resolve(hs2.governance.blocked.put(HERE, None, 1))
+    report_id = submit(hs1, report_body(dm(), room(DM_CAROL, "$carol")))
+    network.settle()
+    hs1.api.clock.advance(TTL_MS - 1)
+    resolve(hs1.governance.handovers.run())
+    assert sum(1 for _, to, _, _ in network.sent if to == THERE) == 1
+    assert inbound(hs2) == []
+    assert handed_over(hs1, report_id) == [("peer_server", THERE, "pending")]
+
+
+def test_a_pickup_whose_announcement_answer_got_lost_is_not_announced_again(net: Any) -> None:
+    hs1, _, network, _ = net
+
+    class Quick(Directory):
+        """Picks the report up at once, but its answer to the announcement is lost."""
+
+        async def announce(self, body: dict[str, Any]) -> None:
+            self.announced.append(dict(body))
+            request = FakeRequest(
+                "POST",
+                pickup_path(body["report_id"]),
+                json_body={"v": 1, "pickup_token": body["pickup_token"]},
+                headers={"Content-Type": "application/json"},
+                client_address=PEER_ADDRESS,
+            )
+            status, _ = await hs1.module.ctx.router.dispatch(Group.PUBLIC, request)
+            assert status == 200
+            raise PeerError(None)
+
+    quick = Quick()
+    hs1.governance.handovers.directory = quick
+    report_id = submit(hs1, report_body(community(), forward=False))
+    network.settle()
+    for _ in range(10):
+        hs1.api.clock.advance(TTL_MS // 10 - 1)
+        resolve(hs1.governance.handovers.run())
+    assert len(quick.announced) == 1
+    assert handed_over(hs1, report_id) == [("directory", DIRECTORY_NAME, "picked_up")]
+
+
+def test_a_server_blocked_since_the_report_is_not_told(net: Any) -> None:
+    hs1, hs2, network, _ = net
+    network.down.add(THERE)
+    submit(hs1, report_body(dm(), room(DM_CAROL, "$carol")))
+    network.settle()
+    resolve(hs1.governance.blocked.put(THERE, None, 1))
+    network.down.clear()
+    hs1.api.clock.advance(30_000)
+    resolve(hs1.governance.handovers.run())
+    network.settle()
+    assert sum(1 for _, to, _, _ in network.sent if to == THERE) == 1
+    assert inbound(hs2) == []
+
+
+def test_after_a_restart_announcements_go_on_with_new_tokens(net: Any) -> None:
+    hs1, hs2, network, _ = net
+    network.down.add(THERE)
+    report_id = submit(hs1, report_body(community(), megolm("$a3"), room(OPEN, "$spam")))
+    network.settle()
+    old = next(b["pickup_token"] for _, to, _, b in network.sent if to == THERE)
+    hs1.governance.handovers._pending.clear()  # what a restart forgets
+    network.down.clear()
+    hs1.api.clock.advance(30_000)
+    resolve(hs1.governance.handovers.run())
+    network.settle()
+    new = [b["pickup_token"] for _, to, path, b in network.sent if to == THERE]
+    assert new[-1] != old
+    status, _ = public(hs1, pickup_path(report_id), {"v": 1, "pickup_token": old})
+    assert status == 403
+    [summary] = inbound(hs2)
+    evidence = details(hs2, summary["report_id"])["evidence"]
+    # No key any more: hs1's result stands, as hs1's; the room event hs2 checked itself.
+    assert [(e["status"], e["verified_by"]) for e in evidence] == [
+        ("verified", HERE),
+        ("verified", THERE),
+    ]
+    _, shown = hs2.admin("POST", f"/reports/{summary['report_id']}/decrypt")
+    assert shown["evidence"][0]["content"] == plain(3)["content"]
+
+
+def test_without_an_evidence_key_the_copy_has_results_only() -> None:
+    hs1, hs2, network, directory = servers(evidence_key=None)
+    submit(hs1, report_body(community(), megolm("$a3"), room(OPEN, "$spam")))
+    network.settle()
+    _, answer = directory_pickup(hs1, directory)
+    assert all("content" not in e for e in answer["report"]["evidence"])
+    # hs2 checked it itself, with the key: it has the results, and no key to keep more.
+    [summary] = inbound(hs2)
+    assert summary["verified_count"] == 2
+
+
+# ---- Inbound: what the receiving server takes ----------------------------------------------
+
+
+def announce(world: World, body: dict[str, Any], address: str = PEER_ADDRESS) -> tuple[int, Any]:
+    return public(world, ANNOUNCE, body, address)
+
+
+def announcement(**overrides: Any) -> dict[str, Any]:
+    body = {"v": 1, "report_id": new_report_id(), "from_server": HERE, "pickup_token": new_token()}
+    body.update(overrides)
+    return body
+
+
+def test_a_forged_announcement_is_dropped(net: Any, caplog: pytest.LogCaptureFixture) -> None:
+    _, hs2, network, _ = net
+    caplog.set_level(logging.INFO, logger="usir_synapse.governance.handover")
+    status, answer = announce(hs2, announcement())
+    assert (status, answer) == (200, {"v": 1})
+    network.settle()
+    # hs2 asked hs1, which knows no such token.
+    assert [(to, path.endswith("/pickup")) for _, to, path, _ in network.sent] == [(HERE, True)]
+    assert inbound(hs2) == []
+    assert "its server did not hand it over (answer 403)" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"v": 2},
+        {"report_id": "r_short"},
+        {"report_id": 7},
+        {"from_server": "not a server"},
+        {"from_server": THERE},
+        {"pickup_token": "short"},
+        {"pickup_token": None},
+    ],
+)
+def test_bad_announcements_are_refused(net: Any, overrides: dict[str, Any]) -> None:
+    _, hs2, network, _ = net
+    status, _ = announce(hs2, announcement(**overrides))
+    assert status == 400
+    network.settle()
+    assert network.sent == []
+
+
+def test_announcements_of_blocked_servers_are_refused(net: Any) -> None:
+    _, hs2, network, _ = net
+    resolve(hs2.governance.blocked.put(HERE, None, 1))
+    status, answer = announce(hs2, announcement())
+    assert (status, answer["errcode"]) == (403, USIR_GOVERNANCE_SERVER_BLOCKED)
+    network.settle()
+    assert network.sent == []
+
+
+def test_a_report_already_here_is_not_fetched_again(net: Any) -> None:
+    hs1, hs2, network, _ = net
+    report_id = submit(hs1, report_body(dm(), room(DM_CAROL, "$carol")))
+    network.settle()
+    sent = len(network.sent)
+    status, _ = announce(hs2, announcement(report_id=report_id))
+    assert status == 200
+    network.settle()
+    assert len(network.sent) == sent
+    assert len(inbound(hs2)) == 1
+
+
+def test_a_newer_announcement_brings_the_token_that_works(net: Any) -> None:
+    hs1, hs2, network, _ = net
+    network.down.add(THERE)
+    report_id = submit(hs1, report_body(dm(), room(DM_CAROL, "$carol")))
+    network.settle()
+    network.down.clear()
+    # Two announcements wait at hs2: a stale token, then hs1's real one.
+    status, _ = announce(hs2, announcement(report_id=report_id))
+    assert status == 200
+    hs1.api.clock.advance(30_000)
+    resolve(hs1.governance.handovers.run())
+    network.settle()
+    assert len(inbound(hs2)) == 1
+
+
+def test_too_many_waiting_announcements_are_refused(net: Any) -> None:
+    _, hs2, _, _ = net
+    statuses = [
+        announce(hs2, announcement(), address=f"198.51.100.{i % 250}")[0]
+        for i in range(INBOUND_QUEUE_MAX + 1)
+    ]
+    assert statuses[:INBOUND_QUEUE_MAX] == [200] * INBOUND_QUEUE_MAX
+    assert statuses[-1] == 429
+
+
+def test_announcements_are_limited_per_server(net: Any) -> None:
+    _, hs2, network, _ = net
+    statuses = []
+    for i in range(101):
+        statuses.append(announce(hs2, announcement(), address=f"203.0.113.{i % 250}")[0])
+        network.settle()
+    assert statuses[:100] == [200] * 100
+    assert statuses[100] == 429
+
+
+class Canned:
+    """A federation that answers every fetch with ``answer``."""
+
+    def __init__(self, answer: Any) -> None:
+        self.answer = answer
+
+    async def post_json(self, destination: str, path: str, body: Any, timeout_ms: int) -> Any:
+        return self.answer
+
+
+def copy_of(report_id: str, **overrides: Any) -> dict[str, Any]:
+    report = {
+        "report_id": report_id,
+        "from_server": HERE,
+        "created_ts": 1_700_000_000_000,
+        "target": dm(),
+        "reason": "harassment",
+        "evidence": [],
+    }
+    report.update(overrides)
+    return {"v": 1, "report": report}
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        community(LOCAL_SPACE, HERE),  # hs1's community
+        community(rid("w"), THERE),  # no community of hs2
+        dm(DM_CAROL, ALICE),  # an account of hs1
+        dm(DM_BOB, CAROL),  # a room carol is not in
+    ],
+)
+def test_reports_that_do_not_concern_this_server_are_dropped(
+    net: Any, target: dict[str, Any]
+) -> None:
+    _, hs2, _, _ = net
+    report_id = new_report_id()
+    hs2.governance.inbound.federation = Canned(copy_of(report_id, target=target))
+    assert resolve(hs2.governance.inbound.take(HERE, report_id, new_token())) is None
+    assert inbound(hs2) == []
+
+
+def test_the_receiving_server_trusts_its_own_copy(net: Any) -> None:
+    hs1, hs2, network, _ = net
+    del hs2.api.events["$spam"]  # hs2 never got it
+    submit(hs1, report_body(community(), room(OPEN, "$spam")))
+    network.settle()
+    [summary] = inbound(hs2)
+    [evidence] = details(hs2, summary["report_id"])["evidence"]
+    assert (evidence["status"], evidence["verified_by"]) == ("not_found", THERE)
+
+
+def test_a_stored_copy_keeps_the_results_of_the_other_server_it_cannot_check(net: Any) -> None:
+    _, hs2, _, _ = net
+    report_id = new_report_id()
+    results = [
+        {
+            "type": "megolm",
+            "status": "failed",
+            "verified_by": "elsewhere.example",
+            "room_id": SPACE,
+            "event_id": "$x",
+            "failure": "bad_mac",
+        },
+    ]
+    hs2.governance.inbound.federation = Canned(copy_of(report_id, target=dm(), evidence=results))
+    report = resolve(hs2.governance.inbound.take(HERE, report_id, new_token()))
+    assert report is not None
+    # Whatever the copy says, the check is hs1's.
+    assert report.evidence == [{**results[0], "verified_by": HERE}]
+
+
+VALID = {
+    "type": "megolm",
+    "status": "verified",
+    "room_id": SPACE,
+    "event_id": "$a3",
+    "sender": CAROL,
+    "origin_server_ts": 1,
+    "event_type": "m.room.message",
+    "content": {"body": "x"},
+}
+
+
+@pytest.mark.parametrize(
+    ("answer", "why"),
+    [
+        (None, "not a report"),
+        ({"v": 2, "report": {}}, "not a report"),
+        (copy_of(new_report_id()), "another report"),
+        ({"v": 1, "report": {**copy_of("")["report"], "from_server": THERE}}, "another report"),
+        ({"v": 1, "report": {**copy_of("")["report"], "created_ts": -1}}, "created_ts"),
+        ({"v": 1, "report": {**copy_of("")["report"], "target": {"kind": "x"}}}, "target"),
+        ({"v": 1, "report": {**copy_of("")["report"], "reason": "Bad"}}, "reason"),
+        ({"v": 1, "report": {**copy_of("")["report"], "comment": "x" * 1001}}, "comment"),
+        ({"v": 1, "report": {**copy_of("")["report"], "listed": "yes"}}, "listed"),
+        ({"v": 1, "report": {**copy_of("")["report"], "evidence": [VALID] * 21}}, "evidence"),
+        (
+            {"v": 1, "report": {**copy_of("")["report"], "evidence": [{**VALID, "type": "x"}]}},
+            "evidence",
+        ),
+        (
+            {
+                "v": 1,
+                "report": {
+                    **copy_of("")["report"],
+                    "evidence": [{**VALID, "status": "unverified"}],
+                },
+            },
+            "evidence",
+        ),
+        (
+            {"v": 1, "report": {**copy_of("")["report"], "evidence": [{**VALID, "event_id": "x"}]}},
+            "evidence",
+        ),
+        (
+            {
+                "v": 1,
+                "report": {**copy_of("")["report"], "evidence": [{**VALID, "sender": "carol"}]},
+            },
+            "evidence",
+        ),
+        (
+            {
+                "v": 1,
+                "report": {**copy_of("")["report"], "evidence": [{**VALID, "failure": "Bad word"}]},
+            },
+            "evidence",
+        ),
+        (
+            {"v": 1, "report": {**copy_of("")["report"], "evidence": [{**VALID, "content": "x"}]}},
+            "evidence",
+        ),
+        (
+            {
+                "v": 1,
+                "report": {
+                    **copy_of("")["report"],
+                    "evidence": [{**VALID, "content": {"b": "x" * 70000}}],
+                },
+            },
+            "evidence",
+        ),
+        (
+            {
+                "v": 1,
+                "report": {
+                    **copy_of("")["report"],
+                    "evidence": [{**VALID, "type": "room", "session_key": A["exports"]["3"]}],
+                },
+            },
+            "evidence",
+        ),
+        (
+            {
+                "v": 1,
+                "report": {**copy_of("")["report"], "evidence": [{**VALID, "session_key": "AAAA"}]},
+            },
+            "session_key",
+        ),
+        (
+            {
+                "v": 1,
+                "report": {
+                    **copy_of("")["report"],
+                    "evidence": [
+                        {"type": "direct", "status": "verified", "from": "reported", "ts": 1}
+                    ],
+                },
+            },
+            "evidence",
+        ),
+        (
+            {
+                "v": 1,
+                "report": {
+                    **copy_of("")["report"],
+                    "evidence": [{"type": "direct", "status": "unverified", "from": "x", "ts": 1}],
+                },
+            },
+            "evidence",
+        ),
+        (
+            {
+                "v": 1,
+                "report": {
+                    **copy_of("")["report"],
+                    "evidence": [
+                        {
+                            "type": "direct",
+                            "status": "unverified",
+                            "from": "reported",
+                            "ts": 1,
+                            "content": {"body": "x" * 4001},
+                        }
+                    ],
+                },
+            },
+            "evidence",
+        ),
+    ],
+)
+def test_copies_are_checked_field_by_field(answer: Any, why: str) -> None:
+    with pytest.raises(CopyInvalid) as e:
+        parse_copy(answer, report_id="", from_server=HERE)
+    assert str(e.value) == why
+
+
+def test_a_valid_copy_is_read() -> None:
+    answer = copy_of(
+        "",
+        comment="x",
+        listed=False,
+        evidence=[
+            {**VALID, "session_key": A["exports"]["3"], "verified_by": HERE, "unknown": 1},
+            {
+                "type": "direct",
+                "status": "unverified",
+                "from": "reporter",
+                "ts": 5,
+                "content": {"body": "b"},
+            },
+        ],
+    )
+    copy = parse_copy(answer, report_id="", from_server=HERE)
+    assert copy.comment == "x" and copy.listed is False
+    assert copy.evidence[0] == VALID
+    assert copy.sessions[0] is not None and copy.sessions[0].to_b64url() == A["exports"]["3"]
+    assert copy.evidence[1] == {
+        "type": "direct",
+        "status": "unverified",
+        "from": "reporter",
+        "ts": 5,
+        "content": {"body": "b"},
+    }
+    assert copy.sessions[1] is None
+
+
+# ---- The log ------------------------------------------------------------------------------
+
+
+def test_the_log_has_report_ids_kinds_and_counts_only(
+    net: Any, caplog: pytest.LogCaptureFixture
+) -> None:
+    hs1, _, network, directory = net
+    caplog.set_level(logging.INFO, logger="usir_synapse.governance")
+    submit(hs1, report_body(community(), megolm("$a3"), comment="不要记下这句"))
+    network.settle()
+    directory_pickup(hs1, directory)
+    messages = [r.getMessage() for r in caplog.records if r.name.endswith(".handover")]
+    assert any("announced to the community_server" in m for m in messages)
+    assert any("picked up by the directory" in m for m in messages)
+    assert any(
+        "handed over by another server: 1 evidence entries, 1 verified here" in m for m in messages
+    )
+    tokens = [b["pickup_token"] for _, _, _, b in network.sent if "pickup_token" in b]
+    for secret in [HERE, THERE, ALICE, CAROL, "不要记下这句", A["exports"]["3"], *tokens]:
+        assert not any(secret in m for m in messages), secret

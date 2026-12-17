@@ -40,10 +40,11 @@ x-synapse: &synapse
   # The image drops to uid 991 before starting Synapse; make the data volume
   # writable for it first, and copy the CA certificate of the ingress proxies
   # where it can read it (Caddy keeps its CA directory private). The keys of the
-  # U社 module (.local/identity_key_hs<N> and admin_link_key_hs<N>, readable by
-  # their owner only) and the TURN secret of coturn are copied as root to where
-  # only Synapse can read them. common.yaml is loaded from a copy in which
-  # @TURN_PORT@ is this server's USIR_TURN_PORT (the module's relay addresses).
+  # U社 module (.local/identity_key_hs<N>, admin_link_key_hs<N>,
+  # evidence_key_hs<N> and directory_assertion_key_hs<N>, readable by their owner
+  # only) and the TURN secret of coturn are copied as root to where only Synapse
+  # can read them. common.yaml is loaded from a copy in which @TURN_PORT@ is this
+  # server's USIR_TURN_PORT (the module's relay addresses).
   # Synapse generates the missing signing key itself. USIR_DEV_LIMITS picks the
   # rate limits: loose (default) or baseline. It picks Synapse's limits file,
   # and the copy of common.yaml keeps only the lines tagged for this mode (the
@@ -56,6 +57,8 @@ x-synapse: &synapse
       install -m 0644 /ingress/caddy/pki/authorities/local/root.crt /data/ingress-ca.crt &&
       install -D -m 0400 /run/usir/identity_key /data/usir/identity_key &&
       install -D -m 0400 /run/usir/admin_link_key /data/usir/admin_link_key &&
+      install -D -m 0400 /run/usir/evidence_key /data/usir/evidence_key &&
+      install -D -m 0400 /run/usir/directory_assertion_key /data/usir/directory_assertion_key &&
       install -D -m 0400 /run/usir/turn_secret /data/usir/turn_secret &&
       sed -e "s/@TURN_PORT@/$${USIR_TURN_PORT:?}/g"
       -e "/# @limits=/{/# @limits=${USIR_DEV_LIMITS:-loose}@/!d}"
@@ -153,6 +156,8 @@ services:
       - admin-ui:/usir/admin-ui:ro
       - ./.local/identity_key_hs1:/run/usir/identity_key:ro
       - ./.local/admin_link_key_hs1:/run/usir/admin_link_key:ro
+      - ./.local/evidence_key_hs1:/run/usir/evidence_key:ro
+      - ./.local/directory_assertion_key_hs1:/run/usir/directory_assertion_key:ro
       - ./.local/turn_secret:/run/usir/turn_secret:ro
     ports:
       - "127.0.0.1:8008:8008"
@@ -215,6 +220,8 @@ services:
       - ingress-data:/ingress:ro
       - ./.local/identity_key_hs2:/run/usir/identity_key:ro
       - ./.local/admin_link_key_hs2:/run/usir/admin_link_key:ro
+      - ./.local/evidence_key_hs2:/run/usir/evidence_key:ro
+      - ./.local/directory_assertion_key_hs2:/run/usir/directory_assertion_key:ro
       - ./.local/turn_secret:/run/usir/turn_secret:ro
     ports:
       - "127.0.0.1:8009:8008"
@@ -233,11 +240,12 @@ services:
 
   # ---- The community directory (C6, WP10) -------------------------------------
   # Built from server/directory/Dockerfile; env.sh up builds it every time, from
-  # the layer cache when nothing changed. Its configuration
-  # (server/directory/config/dev-compose.toml) pulls listings straight from
-  # hs1:8008 and hs2:8008, and the modules reach it at http://directory:8090. It
-  # runs as an unprivileged user and writes nothing to disk; the image has no
-  # shell, so the binary checks its own health.
+  # the layer cache when nothing changed. Its configuration is
+  # server/directory/config/dev-compose.toml with the [admin] section that env.sh
+  # up adds (.local/directory.toml): it pulls listings straight from hs1:8008 and
+  # hs2:8008, the modules reach it at http://directory:8090, and its admin API
+  # takes the assertions of hs2 only. It runs as an unprivileged user and writes
+  # nothing to disk; the image has no shell, so the binary checks its own health.
   directory-db:
     image: *postgres
     environment:
@@ -263,7 +271,7 @@ services:
       directory-db:
         condition: service_healthy
     volumes:
-      - ../../directory/config/dev-compose.toml:/etc/usir-directory/config.toml:ro
+      - ./.local/directory.toml:/etc/usir-directory/config.toml:ro
     ports:
       # 8090 is the fakes'.
       - "127.0.0.1:8092:8090"

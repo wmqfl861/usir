@@ -52,7 +52,7 @@ def test_a_new_address_registers_then_logs_in(server: Server) -> None:
     assert result["new_account"] is True
     assert result["takeover_required"] is False
     localpart = result["user_id"][1:].split(":")[0]
-    assert REGULAR_LOCALPART_RE.match(localpart)
+    assert REGULAR_LOCALPART_RE.fullmatch(localpart)
     token = server.matrix_login(result)
     assert server.api.access_tokens[token][0] == result["user_id"]
 
@@ -350,7 +350,7 @@ def test_a_concurrent_registration_of_the_same_address_logs_in(server: Server) -
     result = server.email_login(ALICE)
     assert (result["user_id"], result["new_account"]) == (winner, False)
     assert resolve(real_owner("email", digest)) == winner
-    assert [u for u in server.api.users if REGULAR_LOCALPART_RE.match(u[1:].split(":")[0])] == [
+    assert [u for u in server.api.users if REGULAR_LOCALPART_RE.fullmatch(u[1:].split(":")[0])] == [
         winner
     ]
 

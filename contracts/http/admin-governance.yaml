@@ -32,7 +32,8 @@ paths:
       summary: List reports
       description: >
         Reports made by this server's users (origin local) and reports other servers
-        handed over to this server (origin inbound).
+        handed over to this server (origin inbound). Newest first by received_ts, 50 to a
+        page.
       parameters:
         - {name: state, in: query, required: false, schema: {enum: [open, resolved]}}
         - {name: origin, in: query, required: false, schema: {enum: [local, inbound]}}
@@ -70,12 +71,16 @@ paths:
       operationId: decryptReportEvidence
       summary: Show the content of the evidence
       description: >
-        The module keeps the content of checked evidence encrypted with a key of its own,
-        never the reporter's session keys, which are deleted once the hand-over is
-        picked up. This call decrypts it for display and records the time in
-        evidence_viewed_ts. The content is deleted when the report has been resolved for
-        the tunable governance.report_retention_days; the report then shows the evidence
-        without content.
+        The module keeps the content of checked evidence encrypted with a key of its own
+        (the option evidence_key_path of the governance sub-package), never the
+        reporter's session keys, which are deleted once the hand-over is picked up.
+        Without the option only the check results are kept. This call decrypts the
+        content for display, with the event's type, and records the time in
+        evidence_viewed_ts and the operator in the governance log (report.view_evidence);
+        nothing is recorded when there is no content to show. The content is deleted when
+        the report has been resolved for the tunable governance.report_retention_days (90
+        by default; checked hourly); the report then shows the evidence without content,
+        also after it is reopened.
       parameters:
         - $ref: '#/components/parameters/ReportId'
       responses:
@@ -101,7 +106,9 @@ paths:
     put:
       operationId: resolveReport
       summary: Record the outcome of a report; it moves to resolved
-      description: Replaces an earlier resolution. Nothing is sent to the reporter or to other servers.
+      description: >
+        Replaces an earlier resolution. Nothing is sent to the reporter or to other
+        servers. Recorded in the governance log (report.resolve, with the note).
       parameters:
         - $ref: '#/components/parameters/ReportId'
       requestBody:
@@ -124,6 +131,8 @@ paths:
     delete:
       operationId: reopenReport
       summary: Remove the resolution; the report is open again
+      description: >
+        Recorded in the governance log (report.reopen). An open report stays as it is.
       parameters:
         - $ref: '#/components/parameters/ReportId'
       responses:
@@ -502,10 +511,19 @@ paths:
       summary: Short-lived signed identity assertion for the directory's admin API
       description: >
         Only on the official server, where the module has the directory signing key in
-        its configuration; elsewhere 404 M_UNRECOGNIZED. The backend sends the assertion
-        as the bearer token of directory.yaml's /admin/v1 (scheme directoryAssertion)
-        and asks for a new one before expires_ts. It names no account; the session_id
-        inside is the same for every assertion of one backend session.
+        its configuration (governance option directory_assertion_key_path); elsewhere
+        404 M_UNRECOGNIZED. The backend sends the assertion as the bearer token of
+        directory.yaml's /admin/v1 (scheme directoryAssertion) and asks for a new one
+        before expires_ts. An assertion lives 5 minutes and never past the backend
+        session. It names no account: issuer is this server's name, audience the host
+        name of the directory URL in the module's directory section, key_id is derived
+        from the public key, and the session_id inside is derived from the backend
+        session, the same for every assertion of one session and different between
+        sessions. The first assertion of a backend session since the server started goes
+        into the governance log (directory.session, with the session_id as the target),
+        so that the directory's record of operator actions can be traced to the operator
+        here. The answer also says where the backend's browser reaches the directory
+        (directory_url). The body is empty or {"v": 1}.
       responses:
         '200':
           description: The assertion.
@@ -513,7 +531,7 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [v, assertion, expires_ts]
+                required: [v, assertion, expires_ts, directory_url]
                 properties:
                   v: {$ref: 'common.yaml#/components/schemas/V'}
                   assertion:
@@ -524,6 +542,24 @@ paths:
                     pattern: '^[A-Za-z0-9_-]+$'
                     maxLength: 2048
                   expires_ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
+                  directory_url:
+                    type: string
+                    description: >
+                      The directory's base URL as the backend's browser reaches it,
+                      without a trailing slash: the backend calls
+                      {directory_url}/admin/v1/... with the assertion. It is the governance
+                      option directory_console_url, by default the url of the module's
+                      directory section (the two differ when the module reaches the
+                      directory at an address browsers do not, as in the dev
+                      environment). http or https, a host name or IPv4 address, an
+                      optional port and path; no user, query or fragment. The backend's
+                      pages (/admin/) allow its origin in the connect-src of their
+                      Content-Security-Policy, and only that one besides their own; the
+                      directory's [admin] origins must name the backend's origin.
+                    format: uri
+                    pattern: '^https?://[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:[0-9]{1,5})?(/[A-Za-z0-9._~-]+)*$'
+                    maxLength: 2048
+        '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
         '404': {$ref: 'common.yaml#/components/responses/NotFound'}
       x-usir-errors: [USIR_ADMIN_SESSION_REQUIRED, USIR_ADMIN_SESSION_INVALID]
@@ -620,8 +656,8 @@ components:
               type: array
               maxItems: 20
               description: >
-                The check results (public-governance.yaml), never with content or
-                session_key here: POST .../decrypt shows the content. For inbound
+                The check results (public-governance.yaml), never with content, event_type
+                or session_key here: POST .../decrypt shows the content. For inbound
                 reports, megolm evidence is checked again against this server's own copy
                 with the handed-over session key, which is then deleted; verified_by
                 tells whose check the status is.
@@ -631,7 +667,11 @@ components:
               $ref: 'common.yaml#/components/schemas/TsMs'
             handed_over:
               type: array
-              description: local only. Where the report went, and whether the recipient picked it up within the hour.
+              description: >
+                local only. Where the report went, and whether the recipient picked it up
+                within the hour, in the order of recipients in the submit answer. A
+                recipient that refused the announcement or could not be reached stays
+                pending until the hour is over.
               items:
                 type: object
                 required: [kind, server_name, state]
@@ -641,7 +681,9 @@ components:
                     description: The recipient; the directory's host name for kind directory.
                     $ref: 'common.yaml#/components/schemas/ServerName'
                   state:
-                    description: pending, announced and not yet picked up; picked_up; expired, not picked up within the hour.
+                    description: >
+                      pending: not picked up yet, announced or not; picked_up; expired: not
+                      picked up within the hour.
                     enum: [pending, picked_up, expired]
             resolution:
               type: object

@@ -58,9 +58,16 @@ paths:
       summary: Community preview for a link or QR code
       description: >
         When the community is on another server, this server fetches
-        GET /_usir/public/v1/join_info/{space_id} from it. Invite-only communities also
-        return their data, without a join question. Falls back to the standard Matrix room
-        summary only when the other server does not run the U社 module.
+        GET /_usir/public/v1/join_info/{space_id} from it, through Synapse's federation
+        client, and passes on only what fits Preview, cut to its limits; any other answer,
+        429, 5xx or none at all is USIR_COMMUNITY_REMOTE_UNREACHABLE. Before fetching, it
+        refuses servers it does not deal with (USIR_GOVERNANCE_SERVER_BLOCKED) and
+        communities it blocked (USIR_GOVERNANCE_COMMUNITY_BLOCKED). Invite-only
+        communities also return their data, without a join question. Falls back to the
+        standard Matrix room summary only when the other server does not run the U社
+        module (it answers the path with an error other than USIR_COMMUNITY_NOT_FOUND and
+        USIR_COMMUNITY_DISSOLVED, such as 404 M_UNRECOGNIZED), and only for a space. Rate
+        limited per account.
       parameters:
         - {name: server_name, in: query, required: true, schema: {$ref: 'common.yaml#/components/schemas/ServerName'}}
         - {name: space_id, in: query, required: true, schema: {$ref: 'common.yaml#/components/schemas/RoomId'}}
@@ -70,9 +77,18 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Preview'}
+        '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+        '403': {$ref: 'common.yaml#/components/responses/Forbidden'}
         '404': {$ref: 'common.yaml#/components/responses/NotFound'}
+        '410':
+          description: The community was dissolved.
+          content:
+            application/json:
+              schema: {$ref: 'common.yaml#/components/schemas/Error'}
+        '429': {$ref: 'common.yaml#/components/responses/TooManyRequests'}
         '502': {$ref: 'common.yaml#/components/responses/Unavailable'}
-      x-usir-errors: [USIR_COMMUNITY_NOT_FOUND, USIR_COMMUNITY_DISSOLVED, USIR_COMMUNITY_REMOTE_UNREACHABLE, USIR_GOVERNANCE_SERVER_BLOCKED]
+      x-usir-errors: [USIR_COMMUNITY_NOT_FOUND, USIR_COMMUNITY_DISSOLVED, USIR_COMMUNITY_REMOTE_UNREACHABLE, USIR_GOVERNANCE_SERVER_BLOCKED, USIR_GOVERNANCE_COMMUNITY_BLOCKED]
   /_usir/client/v1/media/declare:
     post:
       operationId: declareMedia
@@ -143,25 +159,50 @@ paths:
     post:
       operationId: confirmMedia
       summary: Bind a claim to the event that was sent with the file
+      description: |
+        Confirms the claim of an uploaded file, which ends the 24 hours in which an
+        unconfirmed claim expires. The module reads the event through Synapse's admin API.
+        It must be in the claim's room (the channel of the declaration's channel_key, the
+        space for a community avatar, any room for a direct message), sent by this account
+        and not deleted. An unencrypted event must point at the file in url, file.url,
+        info.thumbnail_url or info.thumbnail_file.url, and the event of a community avatar
+        must be the space's m.room.avatar with the file as its url. What an encrypted event
+        holds cannot be checked. Anything else is answered with 400 M_INVALID_PARAM.
+
+
+        A profile picture has no event: room_id and event_id can be left out, and the
+        account's profile must show the file as its avatar_url. Confirming a confirmed claim
+        again answers 200 and changes nothing.
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [v, claim_id, room_id, event_id]
+              required: [v, claim_id]
               properties:
                 v: {$ref: 'common.yaml#/components/schemas/V'}
                 claim_id: {type: string}
-                room_id: {$ref: 'common.yaml#/components/schemas/RoomId'}
-                event_id: {$ref: 'common.yaml#/components/schemas/EventId'}
+                room_id:
+                  $ref: 'common.yaml#/components/schemas/RoomId'
+                  description: The room of the event. Required except for a profile picture.
+                event_id:
+                  $ref: 'common.yaml#/components/schemas/EventId'
+                  description: The event the file was sent with. Required except for a profile picture.
       responses:
         '200':
           description: Confirmed.
           content:
             application/json:
               schema: {$ref: 'common.yaml#/components/schemas/Ok'}
+        '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
         '404': {$ref: 'common.yaml#/components/responses/NotFound'}
+        '410':
+          description: The claim expired before it was confirmed.
+          content:
+            application/json:
+              schema: {$ref: 'common.yaml#/components/schemas/Error'}
       x-usir-errors: [USIR_MEDIA_CLAIM_NOT_FOUND, USIR_MEDIA_CLAIM_EXPIRED]
   /_usir/client/v1/media/release:
     post:
@@ -249,7 +290,21 @@ paths:
     get:
       operationId: getServerReachability
       summary: Whether this server could reach another server recently
-      description: The app tells members when the owner's server cannot be reached.
+      description: |
+        The app tells members when the owner's server cannot be reached. This server
+        probes the other server's GET /_matrix/federation/v1/version through Synapse's
+        federation client (Synapse's server discovery, certificate checks and
+        ip_range_blocklist) at most once a minute per server and answers with the last
+        result in between, so an answer is at most a minute old; requests during a probe
+        wait for it. Any answer counts as reachable, an error answer and 429 included;
+        5xx (an ingress in front of a stopped Synapse answers 502), no answer within 10
+        seconds and no connection count as unreachable.
+
+
+        This server's own name is always reachable. A server this server does not deal
+        with (blocked, or not interoperating) is not probed and answers 403
+        USIR_GOVERNANCE_SERVER_BLOCKED. Rate limited per account. The results are kept in
+        memory only: after a restart the first request probes again.
       parameters:
         - {name: server_name, in: path, required: true, schema: {$ref: 'common.yaml#/components/schemas/ServerName'}}
       responses:
@@ -262,24 +317,46 @@ paths:
                 required: [v, reachable]
                 properties:
                   v: {$ref: 'common.yaml#/components/schemas/V'}
-                  reachable: {type: boolean}
-                  last_success_ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
-                  last_failure_ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
+                  reachable:
+                    type: boolean
+                    description: Whether the last probe got an answer.
+                  last_success_ts:
+                    $ref: 'common.yaml#/components/schemas/TsMs'
+                    description: The last probe that got an answer. Absent when none did since this server started.
+                  last_failure_ts:
+                    $ref: 'common.yaml#/components/schemas/TsMs'
+                    description: The last probe that got none. Absent when none failed since this server started.
+        '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+        '403': {$ref: 'common.yaml#/components/responses/Forbidden'}
+        '429': {$ref: 'common.yaml#/components/responses/TooManyRequests'}
+      x-usir-errors: [USIR_GOVERNANCE_SERVER_BLOCKED]
 components:
   securitySchemes:
     matrixAccessToken: {$ref: 'common.yaml#/components/securitySchemes/matrixAccessToken'}
   schemas:
     Preview:
       type: object
+      description: >
+        What is in effect: the settings and join question the community's server accepted
+        (contracts/events/community/), the name and avatar of the space.
       required: [v, name, member_count, join_mode]
       properties:
         v: {$ref: 'common.yaml#/components/schemas/V'}
-        name: {type: string, maxLength: 64}
+        name:
+          type: string
+          maxLength: 64
+          description: The space's name, cut to 64 characters.
         avatar: {$ref: 'common.yaml#/components/schemas/MxcUri'}
-        member_count: {type: integer, minimum: 0}
+        member_count:
+          type: integer
+          minimum: 0
+          description: Joined members of the space, without the service account; at most a minute old.
         join_mode: {$ref: 'common.yaml#/components/schemas/JoinMode'}
-        join_question: {type: string, maxLength: 500, description: Absent for invite-only communities.}
+        join_question:
+          type: string
+          maxLength: 500
+          description: Only while the community takes applications (join_mode approval) and has a question; absent for open and invite-only communities.
     Usage:
       type: object
       required: [used_bytes, limit_bytes]
@@ -312,8 +389,17 @@ x-usir-server-info:
       community on this server are kept, in days. The owner chooses within
       [community_days_min, community_days_max]; a new community starts with
       community_days_default. Announcements and group files are kept until deleted.
+      Each server keeps a community's messages within its own range, so a member on
+      another server may lose them sooner.
     required: [community_days_default, community_days_min, community_days_max]
     properties:
       community_days_default: {type: integer, minimum: 1}
       community_days_min: {type: integer, minimum: 1}
       community_days_max: {type: integer, minimum: 1}
+      dm_days:
+        type: integer
+        minimum: 1
+        description: >
+          How long this server keeps the messages of direct-message rooms, in days (the
+          tunable retention.dm_days, 3 by default). Files sent in them expire with them.
+          Absent on a server without WP2's retention.

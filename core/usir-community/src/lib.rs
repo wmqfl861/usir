@@ -2,10 +2,38 @@
 
 //! Communities (WP6).
 //!
-//! WP6 implements here the view of a community from the community events in
-//! its space and the reconciliation results of the server: communities,
-//! channels, members and roles written to the archive, unread counts summed
-//! over channels, and which actions the current user may take.
+//! The view of a community from the community events in its space and the
+//! reconciliation results of the server: communities, channels, members and
+//! roles, unread counts summed over channels, and which actions the current
+//! user may take ([`view`]). Around it, the rules the app follows in
+//! encrypted communities: who invites whom to which channel and in what
+//! order, which invitations the app accepts on its own, and the 24-hour
+//! fallback of chat channels ([`invites`]); waiting out refusals that are
+//! part of normal operation ([`retry`], issue #76) over a batch of joins or
+//! invitations ([`flows`]); and whether a management change took effect
+//! ([`ops`]). [`engine`] puts these together on the Matrix gateway (C2): it
+//! follows the account's communities, joins and applies, accepts the
+//! invitations the rules allow and keeps the views current.
+//!
+//! Verification 05 (`docs/verification/05-encrypted-history-sharing.md`)
+//! measured the history sharing these rules rely on.
 //!
 //! Like every module it depends only on `usir-types`; `usir-core` assembles it.
-//! Skeleton by WP0 (0B).
+
+pub mod engine;
+pub mod events;
+pub mod flows;
+pub mod invites;
+pub mod ops;
+pub mod retry;
+pub mod roles;
+pub mod view;
+
+pub use engine::{Engine, Update};
+pub use events::{ChannelKind, ChannelSpec, FileUploaders, JoinMode, Settings, Status};
+pub use flows::{Joined, Progress, Sent, join_channels, send_invites};
+pub use invites::{InviteDecision, ListedChannel, Membership, PlannedInvite, Waiting};
+pub use roles::{Action, MemberAction, Role};
+pub use view::{
+    ChannelAccess, ChannelView, CommunityRef, CommunityState, CommunityView, HistoryAccess, MemberEntry, SpaceState,
+};

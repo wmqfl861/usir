@@ -1,0 +1,80 @@
+{
+  "format": "usir-testvectors-v1",
+  "generated_by": "tools/testvectors/generate.py",
+  "license": "AGPL-3.0-only",
+  "name": "identity/derive",
+  "spec": "contracts/formats/identity.md",
+  "description": "HKDF-SHA256 from the 16-byte seed, empty salt, the label as info, 32 bytes: the identity key's Ed25519 private key (usir:identity:v1) and the secret storage passphrase (usir:recovery:v1, base64url). user_id is the key identity's account ID on hs1.usir.test.",
+  "labels": {
+    "identity": "usir:identity:v1",
+    "recovery": "usir:recovery:v1"
+  },
+  "derive": [
+    {
+      "id": "zero",
+      "seed_hex": "00000000000000000000000000000000",
+      "english": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
+      "prk_hex": "853c7403937d8b6239569b184eb7993fc5f751aefcea28f2c863858e2d29c50b",
+      "identity_private_key_hex": "64cd567df94e09bc11885402ec5d2bdd078676c4f0eef8635deaba2078edd941",
+      "identity_public_key": "wYw6oquK6cuJs_pViiUudbZdpW3k8rPLEFkJ59Hwv0U",
+      "user_id": "@kqcoq62vgdd2ebmy2mt3rngzv6jbf3p53:hs1.usir.test",
+      "recovery_hex": "f54a342b5c0b44f24ec1d0ab0551633fb1893f13f2de4865ede5f42a9bf09f46",
+      "recovery_passphrase": "9Uo0K1wLRPJOwdCrBVFjP7GJPxPy3khl7eX0Kpvwn0Y"
+    },
+    {
+      "id": "7f",
+      "seed_hex": "7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f",
+      "english": "legal winner thank year wave sausage worth useful legal winner thank yellow",
+      "prk_hex": "fa43ea562b549d57fa0966419ae00e96f5664f844319567e6572d6bbfd61e1d5",
+      "identity_private_key_hex": "1275596f8bc331c5ee539c61f18ab201af095671c1757957f818e55273d91c0b",
+      "identity_public_key": "MIIPEsNf__h4Q0CSi-aNmkOHf-3j7bXvHAunrUgI44k",
+      "user_id": "@ksohwujdcr3nys4xasdidb4rvixvyyrs3:hs1.usir.test",
+      "recovery_hex": "d85dc31dc7a36a13b26ddeec2eb0d94197a1fc899e2c89b4cc3411e2d215910c",
+      "recovery_passphrase": "2F3DHcejahOybd7sLrDZQZeh_ImeLIm0zDQR4tIVkQw"
+    },
+    {
+      "id": "80",
+      "seed_hex": "80808080808080808080808080808080",
+      "english": "letter advice cage absurd amount doctor acoustic avoid letter advice cage above",
+      "prk_hex": "5929c9d882c4cc04aa4707737075a3c4fdf7b33ab50cde82716bf6b47d9b02e9",
+      "identity_private_key_hex": "0578bc3ad9f35c105eb6673a20c95fd0981f1a375c68dfc328ab59e5e80c8c98",
+      "identity_public_key": "-b3srv36unKKOlkaRwUQcNXpPZ7HQdiLCOiQzzXullI",
+      "user_id": "@k6sjvnwhes5d2ohe7p3tzt2fbskohz57z:hs1.usir.test",
+      "recovery_hex": "b989dd068c5a6cea25721cc6ed77227848e0f2dd04f41f80f58a9ca4320ed519",
+      "recovery_passphrase": "uYndBoxabOolchzG7XcieEjg8t0E9B-A9YqcpDIO1Rk"
+    },
+    {
+      "id": "ff",
+      "seed_hex": "ffffffffffffffffffffffffffffffff",
+      "english": "zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo wrong",
+      "prk_hex": "293531bbb4268fd5145915d35fceee6e4182241cc5ee9a533944f8bc8c30aaf2",
+      "identity_private_key_hex": "a3a4ad39789f888146489bcc49ef6a4d94aaa367536a2ddfc1281f21489887ed",
+      "identity_public_key": "CY1ylAhlZD_K9FLhHxyaxyfWGGtENk_uw1HSuAfRwXQ",
+      "user_id": "@k2pdedogqcmzmcf345252cjj26nm4zad2:hs1.usir.test",
+      "recovery_hex": "be0ec80430e6d22652cbd30ebcab462d28ecce1af55ae12466067a43d17c5874",
+      "recovery_passphrase": "vg7IBDDm0iZSy9MOvKtGLSjszhr1WuEkZgZ6Q9F8WHQ"
+    },
+    {
+      "id": "counting",
+      "seed_hex": "000102030405060708090a0b0c0d0e0f",
+      "english": "abandon amount liar amount expire adjust cage candy arch gather drum buyer",
+      "prk_hex": "d926952ca8b7ec4a95941d1ada3a5203ceff8cceee34f574d23909eb314c40c0",
+      "identity_private_key_hex": "6472eb8adfc690fc7c9530bc67be126ffdde55c1d5ce1f30cc7e472b13d675c4",
+      "identity_public_key": "zNX4I19fftigHu0v5S-7cXQku8iGNdiHNIaVMpn1a-s",
+      "user_id": "@kk2zotvewhllz2nt7fbcvd7og2ixdavtt:hs1.usir.test",
+      "recovery_hex": "747e75ee127cb7bfe0325acf99cbe5d6bfcd8d6c9a59a8860c72951978431acb",
+      "recovery_passphrase": "dH517hJ8t7_gMlrPmcvl1r_NjWyaWaiGDHKVGXhDGss"
+    },
+    {
+      "id": "hashed",
+      "seed_hex": "d278f7df6b5057fa744010acdcb76ec2",
+      "english": "sponsor sibling water stove air wood speed acoustic proud toss sweet lyrics",
+      "prk_hex": "4cc5336e29f9d9b3781a4c8be1330db23d0b4782895b3fb853bc13b2ffb45e5c",
+      "identity_private_key_hex": "0b42c8ec7b78e05c61048bfd74ca1f948c73e8a66bd21e950193310a9152a83d",
+      "identity_public_key": "gQyLAJ-llQ_nzT51tvnkjjIIJLwJROVZjevNgdj1phk",
+      "user_id": "@klaei3io4yqrasgba3l6bkk5o6krcq5rh:hs1.usir.test",
+      "recovery_hex": "e43109f4f3a403ed456389130a39f6d2af91a1e2d580ad893f6b4478a7df51f6",
+      "recovery_passphrase": "5DEJ9POkA-1FY4kTCjn20q-RoeLVgK2JP2tEeKffUfY"
+    }
+  ]
+}

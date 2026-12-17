@@ -16,18 +16,20 @@ use axum::extract::{ConnectInfo, DefaultBodyLimit, Request, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{get, patch, post, put};
 use axum::{Json, Router};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::{Map, Value, json};
 
+use crate::admin::{self, AdminKeys};
 use crate::card;
 use crate::clock::Clock;
 use crate::config::{Config, LimitsConfig, ServerConfig};
 use crate::error::ApiError;
 use crate::ids;
 use crate::ratelimit::RateLimiter;
+use crate::reports::{self, Announced, Announcement, Inbox};
 use crate::store::{Store, SubmitResult};
 use crate::text;
 use crate::worker::{Processed, Worker};
@@ -38,6 +40,8 @@ const MAX_BODY_BYTES: usize = 16 * 1024;
 const MAX_QUERY_CHARS: usize = 100;
 const HOUR_MS: i64 = 60 * 60 * 1000;
 const MINUTE_MS: i64 = 60 * 1000;
+/// Retry-After of a report announcement while too many are waiting.
+const REPORTS_FULL_RETRY_MS: u64 = 60 * 1000;
 
 /// Refusal reasons of `POST /v1/submit` that come from the directory's own
 /// lists rather than from the pull.
@@ -48,16 +52,26 @@ pub const REASON_REMOVED: &str = "removed";
 pub struct AppState {
     pub store: Store,
     pub worker: Worker,
+    pub inbox: Inbox,
     pub clock: Arc<dyn Clock>,
+    /// The `[admin]` configuration; None refuses every admin request.
+    pub admin: Option<Arc<AdminKeys>>,
     server: Arc<ServerConfig>,
     limits: Arc<LimitsConfig>,
     pending_retry_ms: i64,
     callers: Arc<RateLimiter>,
     submissions: Arc<RateLimiter>,
+    report_servers: Arc<RateLimiter>,
 }
 
 impl AppState {
-    pub fn new(config: &Config, store: Store, worker: Worker, clock: Arc<dyn Clock>) -> Self {
+    pub fn new(
+        config: &Config,
+        store: Store,
+        worker: Worker,
+        inbox: Inbox,
+        clock: Arc<dyn Clock>,
+    ) -> Self {
         let callers = RateLimiter::new(
             config.limits.requests_per_caller_per_minute,
             MINUTE_MS,
@@ -68,29 +82,73 @@ impl AppState {
             HOUR_MS,
             Arc::clone(&clock),
         );
+        let report_servers = RateLimiter::new(
+            config.reports.per_server_per_hour,
+            HOUR_MS,
+            Arc::clone(&clock),
+        );
+        // Config::validate checked the keys.
+        let admin = config
+            .admin
+            .as_ref()
+            .and_then(|c| AdminKeys::new(c).ok())
+            .map(Arc::new);
         AppState {
             store,
             worker,
+            inbox,
             clock,
+            admin,
             server: Arc::new(config.server.clone()),
             limits: Arc::new(config.limits.clone()),
             pending_retry_ms: config.recheck.pending_retry_ms,
             callers: Arc::new(callers),
             submissions: Arc::new(submissions),
+            report_servers: Arc::new(report_servers),
         }
     }
 }
 
 pub fn router(state: AppState) -> Router {
+    let admin = Router::new()
+        .route("/admin/v1/session", get(admin::session))
+        .route("/admin/v1/listings", get(admin::listings))
+        .route(
+            "/admin/v1/listings/{server_name}/{space_id}",
+            patch(admin::update_listing),
+        )
+        .route(
+            "/admin/v1/rejected_servers",
+            get(admin::rejected_servers).put(admin::set_rejected_servers),
+        )
+        .route("/admin/v1/reports", get(admin::reports))
+        .route("/admin/v1/reports/{id}", put(admin::resolve_report))
+        .route("/admin/v1/review_queue", get(admin::review_queue))
+        .route(
+            "/admin/v1/keywords",
+            get(admin::keywords).put(admin::set_keywords),
+        )
+        .route(
+            "/admin/v1/categories",
+            get(admin::categories).put(admin::set_categories),
+        )
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            admin::authenticate,
+        ))
+        .layer(DefaultBodyLimit::max(admin::MAX_BODY_BYTES));
     Router::new()
         .route("/v1/categories", get(categories))
         .route("/v1/search", post(search))
         .route("/v1/submit", post(submit))
+        .route("/v1/reports", post(report))
+        .merge(admin)
         .layer(middleware::from_fn_with_state(state.clone(), limit_callers))
         .route("/health", get(health))
         .fallback(unrecognized)
         .method_not_allowed_fallback(method_not_allowed)
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
+        .layer(middleware::from_fn_with_state(state.clone(), admin::cors))
         .with_state(state)
 }
 
@@ -156,11 +214,11 @@ async fn categories(State(state): State<AppState>) -> Result<Response, ApiError>
     Ok(response)
 }
 
-fn encode_cursor(offset: i64) -> String {
+pub(crate) fn encode_cursor(offset: i64) -> String {
     URL_SAFE_NO_PAD.encode(format!("o{offset}"))
 }
 
-fn decode_cursor(cursor: &str) -> Option<i64> {
+pub(crate) fn decode_cursor(cursor: &str) -> Option<i64> {
     let bytes = URL_SAFE_NO_PAD.decode(cursor).ok()?;
     let text = std::str::from_utf8(&bytes).ok()?;
     let offset: i64 = text.strip_prefix('o')?.parse().ok()?;
@@ -227,7 +285,9 @@ async fn search(
 }
 
 /// A JSON object body, with the Matrix error codes for what is wrong with it.
-fn json_object(body: Result<Bytes, BytesRejection>) -> Result<Map<String, Value>, ApiError> {
+pub(crate) fn json_object(
+    body: Result<Bytes, BytesRejection>,
+) -> Result<Map<String, Value>, ApiError> {
     let body = body.map_err(|e| {
         if e.status() == StatusCode::PAYLOAD_TOO_LARGE {
             ApiError::too_large()
@@ -242,7 +302,7 @@ fn json_object(body: Result<Bytes, BytesRejection>) -> Result<Map<String, Value>
     }
 }
 
-fn check_v(body: &Map<String, Value>) -> Result<(), ApiError> {
+pub(crate) fn check_v(body: &Map<String, Value>) -> Result<(), ApiError> {
     match body.get("v") {
         None => Err(ApiError::missing_param("v is missing")),
         Some(v) if v.as_i64().is_some_and(|v| v >= 1) => Ok(()),
@@ -314,6 +374,47 @@ async fn submit(
         Ok(Ok(Ok(Some(Processed::Rejected(reason))))) => return Err(ApiError::rejected(reason)),
         Ok(Ok(Err(e))) => tracing::warn!(error = %e, "pulling a submission failed"),
         _ => {}
+    }
+    Ok((StatusCode::ACCEPTED, Json(json!({"v": 1}))).into_response())
+}
+
+/// A server announces a report of a community. The answer comes before the
+/// pickup; the token stays in memory until then. Error messages never repeat
+/// the request.
+async fn report(
+    State(state): State<AppState>,
+    body: Result<Bytes, BytesRejection>,
+) -> Result<Response, ApiError> {
+    let body = json_object(body)?;
+    check_v(&body)?;
+    let from_server = string_field(&body, "from_server")?;
+    let report_id = string_field(&body, "report_id")?;
+    let pickup_token = string_field(&body, "pickup_token")?;
+    if !ids::is_server_name(from_server) {
+        return Err(ApiError::invalid_param("from_server is not a server name"));
+    }
+    if !reports::is_report_id(report_id) {
+        return Err(ApiError::invalid_param("report_id is not a report ID"));
+    }
+    if !reports::is_pickup_token(pickup_token) {
+        return Err(ApiError::invalid_param(
+            "pickup_token is not a pickup token",
+        ));
+    }
+    state
+        .report_servers
+        .check_name(from_server)
+        .map_err(ApiError::limit_exceeded)?;
+    let announced = state
+        .inbox
+        .announce(Announcement {
+            from_server: from_server.to_owned(),
+            report_id: report_id.to_owned(),
+            pickup_token: pickup_token.to_owned(),
+        })
+        .await?;
+    if announced == Announced::Full {
+        return Err(ApiError::limit_exceeded(REPORTS_FULL_RETRY_MS));
     }
     Ok((StatusCode::ACCEPTED, Json(json!({"v": 1}))).into_response())
 }

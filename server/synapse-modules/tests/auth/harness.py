@@ -9,15 +9,20 @@ from __future__ import annotations
 import base64
 import json
 import re
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
+from types import ModuleType, SimpleNamespace
 from typing import Any
 
 import pytest
 from synapse.module_api.errors import SynapseError
 
+from tests.auth.oidc_provider import FakeProvider, JwksSender
 from usir_synapse import UsirModule
+from usir_synapse.auth import oidc
 from usir_synapse.auth.identities import normalize_email
 from usir_synapse.auth.mail import DeliveryFailedError, Mail
 from usir_synapse.auth.pow import PowParams, solve
@@ -46,6 +51,30 @@ WITH_EMAIL = {"auth": {"identity_key": IDENTITY_KEY, "email": EMAIL}}
 #: SMS settings; the sender is replaced by RecordingSms.
 SMS = {"provider": "webhook", "url": "http://sms.invalid/send"}
 ADMIN_LINK_KEY = base64.b64encode(bytes(range(100, 132))).decode("ascii")
+#: Google and Apple stand-ins: two client IDs each, for the system component and the
+#: web flow (Apple: the bundle ID and the Services ID).
+GOOGLE_CLIENT_IDS = (
+    "1234-android.apps.googleusercontent.com",
+    "1234-web.apps.googleusercontent.com",
+)
+APPLE_CLIENT_IDS = ("org.usir.app", "org.usir.web")
+
+
+def fake_providers() -> dict[str, FakeProvider]:
+    return {
+        "google": FakeProvider(
+            "google",
+            "https://accounts.google.com",
+            GOOGLE_CLIENT_IDS,
+            "https://www.googleapis.com/oauth2/v3/certs",
+        ),
+        "apple": FakeProvider(
+            "apple",
+            "https://appleid.apple.com",
+            APPLE_CLIENT_IDS,
+            "https://appleid.apple.com/auth/keys",
+        ),
+    }
 
 
 @dataclass
@@ -118,11 +147,33 @@ def errcode(error: SynapseError) -> str:
     return code.value if isinstance(code, Enum) else str(code)
 
 
+def reason(error: SynapseError) -> str:
+    """The reason code at the end of a refused key signature's message (keys.refuse)."""
+    message = str(getattr(error, "msg", ""))
+    assert message.startswith("signature: "), message
+    return message.removeprefix("signature: ")
+
+
+@contextmanager
+def drawing(module: ModuleType, value: bytes) -> Iterator[None]:
+    """``module`` draws ``value`` as its random bytes: the challenge or ID of a vector."""
+
+    def token_bytes(n: int) -> bytes:
+        assert n == len(value)
+        return value
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(module, "secrets", SimpleNamespace(token_bytes=token_bytes))
+        yield
+
+
 @dataclass
 class Server:
     api: FakeModuleApi
     module: UsirModule
     admin: FakeAdminApi
+    #: Google and Apple stand-ins, with ``make_server(..., oidc=True)``.
+    providers: dict[str, FakeProvider] = field(default_factory=dict)
 
     @property
     def auth(self) -> AuthService:
@@ -215,6 +266,17 @@ class Server:
             self.request(method, path, body, **kwargs)
         return raised.value
 
+    def post_text(self, path: str, text: str) -> tuple[int, dict[str, Any]]:
+        """POST a body exactly as written, as the router reads it from the wire. A refusal
+        comes back as its status, ``errcode`` and message (``msg``)."""
+        request = FakeRequest(
+            "POST", CLIENT + path, body=text.encode("utf-8"), client_address=ADDRESS
+        )
+        try:
+            return resolve(self.module.ctx.router.dispatch(Group.CLIENT, request))  # type: ignore[no-any-return]
+        except SynapseError as e:
+            return e.code, {"errcode": errcode(e), "msg": getattr(e, "msg", "")}
+
     # -- proof of work ------------------------------------------------------
 
     def challenge(self, method: str, **kwargs: Any) -> dict[str, Any]:
@@ -272,6 +334,59 @@ class Server:
     def key_login(self, seed: bytes, *, address: str = ADDRESS, **kwargs: Any) -> dict[str, Any]:
         body = self.key_body(seed, address=address, **kwargs)
         return self.post("/auth/key/verify", body, address=address)
+
+    # -- Google and Apple ---------------------------------------------------------
+
+    @property
+    def jwks(self) -> JwksSender:
+        sender = self.auth.oidc.sender
+        assert isinstance(sender, JwksSender), "make_server(..., oidc=True)"
+        return sender
+
+    def now_s(self) -> int:
+        return self.api.clock.now_ms // 1000
+
+    def oidc_nonce(self, provider: str, *, address: str = ADDRESS) -> bytes:
+        answer = self.post("/auth/oidc/nonce", {"v": 1, "provider": provider}, address=address)
+        return signing.b64url_decode(answer["server_nonce"])
+
+    def id_token(
+        self,
+        provider: str,
+        server_nonce: bytes,
+        *,
+        sub: str = "108345762298516433777",
+        server_name: str | None = None,
+        **claims: Any,
+    ) -> str:
+        """A token from the stand-in, its nonce made for ``server_nonce`` and this server."""
+        nonce = oidc.oidc_nonce(server_nonce, server_name or self.api.server_name)
+        return self.providers[provider].token(self.now_s(), sub=sub, nonce=nonce, **claims)
+
+    def oidc_body(
+        self,
+        provider: str,
+        *,
+        register: bool = True,
+        address: str = ADDRESS,
+        **claims: Any,
+    ) -> dict[str, Any]:
+        """An oidc/<provider> body for a fresh server nonce; ``register`` adds a puzzle."""
+        server_nonce = self.oidc_nonce(provider, address=address)
+        body: dict[str, Any] = {
+            "v": 1,
+            "id_token": self.id_token(provider, server_nonce, **claims),
+            "server_nonce": signing.b64url(server_nonce),
+        }
+        if register:
+            body["challenge"] = self.challenge(provider, address=address)
+        return body
+
+    def oidc_login(
+        self, provider: str, *, register: bool = True, address: str = ADDRESS, **claims: Any
+    ) -> dict[str, Any]:
+        body = self.oidc_body(provider, register=register, address=address, **claims)
+        return self.post(f"/auth/oidc/{provider}", body, address=address)
 
     # -- email codes ------------------------------------------------------------
 
@@ -331,13 +446,16 @@ class Server:
         body = {"v": 1, "reauth_id": started["reauth_id"], "code": self.mailer.code(email)}
         return self.post("/auth/reauth/verify", body)
 
-    def reauth_signature(self, seed: bytes, reauth_id: str, **override: Any) -> dict[str, Any]:
-        """``reauth_id`` signed like a key login."""
+    def reauth_signature(
+        self, seed: bytes, reauth_id: str, purpose: str = "deactivate", **override: Any
+    ) -> dict[str, Any]:
+        """A second-verification signature (``usir:key-reauth:v1``) over ``reauth_id``."""
         unsigned = {
             "v": 1,
-            "ctx": "usir:key-login:v1",
+            "ctx": "usir:key-reauth:v1",
             "server_name": self.api.server_name,
-            "challenge": reauth_id,
+            "reauth_id": reauth_id,
+            "purpose": purpose,
             "ts": self.api.clock.now_ms,
             **override,
         }
@@ -348,8 +466,32 @@ class Server:
     ) -> dict[str, Any]:
         """Start, sign the reauth ID with ``seed``, verify: the credential answer."""
         started = self.reauth_start(purpose, "key", user_id=user_id, **fields)
-        signature = self.reauth_signature(seed, started["reauth_id"])
+        signature = self.reauth_signature(seed, started["reauth_id"], purpose)
         body = {"v": 1, "reauth_id": started["reauth_id"], "signature": signature}
+        return self.post("/auth/reauth/verify", body)
+
+    def reauth_token(
+        self,
+        provider: str,
+        reauth_id: str,
+        *,
+        sub: str = "108345762298516433777",
+        server_name: str | None = None,
+        **claims: Any,
+    ) -> str:
+        """A token from the stand-in, its nonce made for a second verification."""
+        nonce = oidc.reauth_nonce(
+            signing.b64url_decode(reauth_id), server_name or self.api.server_name
+        )
+        return self.providers[provider].token(self.now_s(), sub=sub, nonce=nonce, **claims)
+
+    def reauth_oidc(
+        self, provider: str, purpose: str = "deactivate", *, sub: str, **fields: Any
+    ) -> dict[str, Any]:
+        """Start, get a token for the reauth ID, verify: the credential answer."""
+        started = self.reauth_start(purpose, provider, **fields)
+        token = self.reauth_token(provider, started["reauth_id"], sub=sub)
+        body = {"v": 1, "reauth_id": started["reauth_id"], "id_token": token}
         return self.post("/auth/reauth/verify", body)
 
     def uia(self, user_id: str, credential: str, session: str, **override: Any) -> str:
@@ -383,11 +525,13 @@ def make_server(
     email: bool = False,
     sms: bool = False,
     admin: bool = False,
+    oidc: bool = False,
     restart_of: Server | None = None,
     expect_start: bool = True,
 ) -> Server:
     """A started module; ``email`` configures email codes with a ``RecordingMailer``,
-    ``sms`` SMS codes with a ``RecordingSms``, ``admin`` the admin link key.
+    ``sms`` SMS codes with a ``RecordingSms``, ``admin`` the admin link key, ``oidc``
+    Google and Apple with stand-ins (``Server.providers``) and a ``JwksSender``.
 
     ``restart_of`` starts a new process on the database and accounts of an earlier server.
     """
@@ -402,6 +546,10 @@ def make_server(
         auth.update({"identity_key": IDENTITY_KEY, "sms": SMS})
     if admin:
         auth["admin_link_key"] = ADMIN_LINK_KEY
+    providers = fake_providers() if oidc else {}
+    if providers:
+        auth["identity_key"] = IDENTITY_KEY
+        auth.update({name: provider.config() for name, provider in providers.items()})
     config = {**({"auth": auth} if auth else {}), **(raw or {})}
     config["tunables"] = {**CHEAP_POW, **(tunables or {}), **config.get("tunables", {})}
     module = UsirModule(UsirModule.parse_config(config), api, http=admin_api)  # type: ignore[arg-type]
@@ -410,5 +558,7 @@ def make_server(
         part.mailer = RecordingMailer()
     if sms and isinstance(part, AuthService):
         part.sms = RecordingSms()
+    if providers and isinstance(part, AuthService):
+        part.oidc.sender = JwksSender(providers)
     assert resolve(module.started) is expect_start
-    return Server(api, module, admin_api)
+    return Server(api, module, admin_api, providers)

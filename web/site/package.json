@@ -1,0 +1,26 @@
+{
+  "name": "usir-site",
+  "private": true,
+  "description": "U社 official website: static pages built into dist/, including the pages that work with the app (/u, /c, /oidc) and the app association files. See README.md.",
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "engines": {
+    "node": "^26.15.0"
+  },
+  "scripts": {
+    "build": "node tools/build.ts",
+    "check": "tsc -p . && tsc -p tools && biome check .",
+    "format": "biome check --write .",
+    "test": "vitest run",
+    "licenses": "node ../admin/tools/check-licenses.ts package-lock.json",
+    "serve": "node tools/serve.ts"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.11",
+    "@types/node": "26.6.12",
+    "happy-dom": "21.0.4",
+    "typescript": "7.0.2",
+    "vite": "8.4.4",
+    "vitest": "5.1.2"
+  }
+}

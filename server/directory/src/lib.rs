@@ -9,7 +9,18 @@
 //! and was sent from that server, filters keywords, and indexes the card for
 //! search. Every listed community is pulled again daily: a 404 delists it at
 //! once, and seven days of being unreachable delist it automatically.
+//!
+//! Servers also announce reports of listed communities (`POST /v1/reports`):
+//! the directory fetches each one back from the announcing server and keeps it
+//! in its report queue.
+//!
+//! The project's operators work through the admin API (`/admin/v1`) from the
+//! official server's governance backend, with short-lived assertions that the
+//! official server signs: they remove, restore and approve communities, keep
+//! the lists of refused servers, keywords and categories, and handle the
+//! report queue.
 
+pub mod admin;
 pub mod api;
 pub mod canonical;
 pub mod card;
@@ -22,6 +33,8 @@ pub mod fetch;
 pub mod ids;
 pub mod net;
 pub mod ratelimit;
+pub mod reports;
+pub mod signing;
 pub mod store;
 pub mod text;
 pub mod worker;

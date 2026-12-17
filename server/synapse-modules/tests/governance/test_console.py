@@ -16,6 +16,7 @@ from usir_synapse.governance.console import (
     CSP,
     MAX_FILE_BYTES,
     ConsoleResource,
+    content_security_policy,
     load_files,
 )
 
@@ -134,15 +135,60 @@ def test_without_the_slash_the_page_redirects(build: Path) -> None:
     assert request.headers["Location"] == "/admin/"
 
 
-def module(config: dict[str, object]) -> tuple[FakeModuleApi, UsirModule]:
+def module(
+    config: dict[str, object], directory: str | None = None
+) -> tuple[FakeModuleApi, UsirModule]:
     api = FakeModuleApi()
+    full: dict[str, object] = {"subpackages": ["governance"], "governance": config}
+    if directory is not None:
+        full = {
+            "subpackages": ["governance", "directory"],
+            "governance": config,
+            "directory": {"url": directory},
+        }
     mod = UsirModule(  # type: ignore[arg-type]
-        UsirModule.parse_config({"subpackages": ["governance"], "governance": config}),
+        UsirModule.parse_config(full),
         api,
         http=FakeAdminApi(api),
     )
     assert resolve(mod.started)
     return api, mod
+
+
+def directives(policy: str) -> dict[str, str]:
+    return dict(d.strip().split(" ", 1) for d in policy.split(";"))
+
+
+def test_other_origins_are_only_ever_added_to_connect_src() -> None:
+    plain, wider = directives(CSP), directives(content_security_policy(["https://d.example"]))
+    assert plain["connect-src"] == "'self'"
+    assert wider["connect-src"] == "'self' https://d.example"
+    assert {k: v for k, v in wider.items() if k != "connect-src"} == {
+        k: v for k, v in plain.items() if k != "connect-src"
+    }
+
+
+def test_the_official_servers_pages_may_call_the_directory(build: Path) -> None:
+    """Only with the assertion key: the pages call the directory's admin API."""
+    key = "ZGlyZWN0b3J5IGFzc2VydGlvbiBrZXkgZm9yIHRlc3Q="  # 32 bytes
+    for config, directory, connect in (
+        ({}, "http://directory:8090", "'self'"),
+        (
+            {"directory_assertion_key": key},
+            "https://dir.example.org/",
+            "'self' https://dir.example.org",
+        ),
+        (
+            {"directory_assertion_key": key, "directory_console_url": "http://127.0.0.1:8092/"},
+            "http://directory:8090",
+            "'self' http://127.0.0.1:8092",
+        ),
+    ):
+        api, _ = module({"admin_ui_dir": str(build), **config}, directory)
+        request, _ = get(api.resources["/admin"], "/admin/")
+        assert directives(request.headers["Content-Security-Policy"])["connect-src"] == connect
+        request, _ = get(api.resources["/admin"], "/admin/assets/index-abc123.js")
+        assert directives(request.headers["Content-Security-Policy"])["connect-src"] == connect
 
 
 def test_the_module_serves_the_pages_from_admin_ui_dir(build: Path) -> None:

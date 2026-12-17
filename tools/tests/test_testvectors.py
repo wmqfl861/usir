@@ -5,10 +5,15 @@ tools/testvectors/ produces the vectors with PyNaCl (libsodium) and canonicaljso
 These tests recompute what they can with the standard library and `cryptography`
 (OpenSSL), so a bug in the reference implementation does not go unnoticed just
 because the vectors agree with it.
+
+The files of work packages that define more formats are checked the same way in
+their own test_testvectors_<wpN>.py next to this file, which lists them in
+CHECKED_FILES.
 """
 
 import base64
 import hashlib
+import importlib
 import json
 from pathlib import Path
 
@@ -42,16 +47,29 @@ def _canonical(value: object) -> str:
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
 
 
-def test_every_vector_file_is_checked_here() -> None:
+FIRST_BATCH = {
+    "account-id/regular.json",
+    "account-id/key.json",
+    "oidc-nonce/nonce.json",
+    "signing/canonical-json.json",
+    "signing/ed25519.json",
+    "errors/callback.json",
+}
+
+
+def _checked_by_work_packages() -> dict[str, str]:
+    """Vector file -> the test_testvectors_<wpN>.py that checks it."""
+    checked: dict[str, str] = {}
+    for path in sorted(Path(__file__).parent.glob("test_testvectors_wp*.py")):
+        for rel in importlib.import_module(path.stem).CHECKED_FILES:
+            assert rel not in FIRST_BATCH and rel not in checked, f"{path.name}: {rel} is checked twice"
+            checked[rel] = path.name
+    return checked
+
+
+def test_every_vector_file_is_checked() -> None:
     files = {p.relative_to(VECTORS).as_posix() for p in VECTORS.rglob("*.json")}
-    assert files == {
-        "account-id/regular.json",
-        "account-id/key.json",
-        "oidc-nonce/nonce.json",
-        "signing/canonical-json.json",
-        "signing/ed25519.json",
-        "errors/callback.json",
-    }
+    assert files == FIRST_BATCH | set(_checked_by_work_packages())
 
 
 def test_regular_account_ids() -> None:
@@ -111,6 +129,31 @@ def test_canonical_json_of_the_accepted_inputs() -> None:
         expected = _canonical(json.loads(case["input"]))
         assert case["canonical"] == expected, case["id"]
         assert case["canonical_hex"] == expected.encode("utf-8").hex(), case["id"]
+
+
+def _levels(value: object) -> int:
+    if isinstance(value, dict):
+        return 1 + max(map(_levels, value.values()), default=0)
+    if isinstance(value, list):
+        return 1 + max(map(_levels, value), default=0)
+    return 0
+
+
+def test_the_nesting_cases_are_128_and_129_levels_of_both_kinds() -> None:
+    cases = {c["id"]: c for c in _load("signing/canonical-json.json")["cases"]}
+    for case_id, depth in (("depth-128", 128), ("depth-129", 129)):
+        text = cases[case_id]["input"]
+        assert _levels(json.loads(text)) == depth, case_id
+        assert (text.count("{"), text.count("[")) == ((depth + 1) // 2, depth // 2), case_id
+    assert "canonical" in cases["depth-128"]
+    assert cases["depth-129"]["error"] == "invalid_json"
+
+
+def test_the_huge_integer_is_longer_than_python_converts_by_default() -> None:
+    case = next(c for c in _load("signing/canonical-json.json")["cases"] if c["id"] == "huge-integer")
+    digits = case["input"].removeprefix('{"a":').removesuffix("}")
+    assert digits.isdigit() and len(digits) > 4300
+    assert case["error"] == "integer_out_of_range"
 
 
 @pytest.fixture(scope="module")
@@ -298,12 +341,15 @@ def _signature_cases(ed25519: dict) -> list[tuple[dict, bytes, bytes, bytes]]:
 
 def test_every_signature_case_with_openssl_and_the_small_order_precheck(ed25519: dict) -> None:
     cases = _signature_cases(ed25519)
-    assert {c["id"] for c, *_ in cases} >= {"valid", "non-canonical-s", "small-order-key", "small-order-r"}
+    assert {c["id"] for c, *_ in cases} >= {
+        "valid", "non-canonical-s", "small-order-key", "small-order-r",
+        "mixed-order-key", "non-canonical-key", "non-canonical-r",
+    }
     for case, public, sig, message in cases:
         assert _strict_openssl(public, sig, message) == (case["result"] == "valid"), case["id"]
 
 
-@pytest.mark.parametrize("case_id", ["small-order-key", "small-order-r"])
+@pytest.mark.parametrize("case_id", ["small-order-key", "small-order-r", "non-canonical-key"])
 def test_openssl_alone_accepts_the_small_order_cases(ed25519: dict, case_id: str) -> None:
     # Why signing.md tells verifiers built on OpenSSL to reject small-order A and R first.
     case, public, sig, message = next(c for c in _signature_cases(ed25519) if c[0]["id"] == case_id)
@@ -321,6 +367,43 @@ def test_small_order_r_is_made_with_the_normal_key1(ed25519: dict) -> None:
     scalar = (int.from_bytes(digest[:32], "little") & ((1 << 254) - 8)) | (1 << 254)
     k = int.from_bytes(hashlib.sha512(sig[:32] + public + message).digest(), "little") % ED25519_ORDER
     assert int.from_bytes(sig[32:], "little") == k * scalar % ED25519_ORDER
+
+
+BASE_POINT = _decode_point(bytes.fromhex("58" + "66" * 31))
+NON_CANONICAL_IDENTITY = (FIELD_P + 1).to_bytes(32, "little")
+
+
+def _challenge(sig: bytes, public: bytes, message: bytes) -> int:
+    return int.from_bytes(hashlib.sha512(sig[:32] + public + message).digest(), "little") % ED25519_ORDER
+
+
+def test_the_mixed_order_key_passes_only_with_the_cofactor(ed25519: dict) -> None:
+    _case, public, sig, message = next(c for c in _signature_cases(ed25519) if c[0]["id"] == "mixed-order-key")
+    x, y = _decode_point(_unb64url(ed25519["keys"][0]["public_key"]))
+    point = _decode_point(public)
+    torsion = _add(point, ((FIELD_P - x) % FIELD_P, y))  # the key minus key1's A
+    assert _multiply(torsion, 4) != (0, 1) and _multiply(torsion, 8) == (0, 1)
+    assert not _is_small_order(public)
+    left = _multiply(BASE_POINT, int.from_bytes(sig[32:], "little"))
+    right = _add(_decode_point(sig[:32]), _multiply(point, _challenge(sig, public, message)))
+    assert left != right  # [S]B = R + [k]A fails ...
+    assert _multiply(left, 8) == _multiply(right, 8)  # ... and holds multiplied by 8
+
+
+def test_the_non_canonical_cases_write_the_identity_as_p_plus_1(ed25519: dict) -> None:
+    cases = {c[0]["id"]: c for c in _signature_cases(ed25519)}
+    # non-canonical-key: with A the identity, [S]B = R whatever the message.
+    _case, public, sig, _message = cases["non-canonical-key"]
+    assert public == NON_CANONICAL_IDENTITY and _decode_point(public) == (0, 1)
+    assert not _is_small_order(sig[:32])
+    assert _multiply(BASE_POINT, int.from_bytes(sig[32:], "little")) == _decode_point(sig[:32])
+    # non-canonical-r: small-order-r's construction with R written as p + 1.
+    _case, public, sig, message = cases["non-canonical-r"]
+    assert sig[:32] == NON_CANONICAL_IDENTITY
+    assert public == _unb64url(ed25519["keys"][0]["public_key"])
+    digest = hashlib.sha512(_unb64url(ed25519["keys"][0]["seed"])).digest()
+    scalar = (int.from_bytes(digest[:32], "little") & ((1 << 254) - 8)) | (1 << 254)
+    assert int.from_bytes(sig[32:], "little") == _challenge(sig, public, message) * scalar % ED25519_ORDER
 
 
 # ---------------------------------------------------------------------------

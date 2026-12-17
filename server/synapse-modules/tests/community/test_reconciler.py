@@ -299,6 +299,23 @@ def test_switching_to_approval_encrypts_every_channel_and_keeps_new_members_wait
     assert "pending_invites" not in server.api.room(space_id).content(ev.STATUS)
 
 
+def test_switching_to_invite_only_encrypts_every_channel_and_later_ones_too() -> None:
+    server = start_server()
+    space_id = server.create_community("owner")
+    write(server, OWNER, space_id, ev.SETTINGS, settings(server, space_id, join_mode="invite"))
+    server.settle()
+    assert server.api.room(space_id).content(plan.JOIN_RULES) == {"join_rule": "invite"}
+    current = server.api.room(space_id).content(ev.CHANNELS)
+    added = {"key": "books", "name": "书单", "kind": "chat", "order": 3}
+    write(server, OWNER, space_id, ev.CHANNELS, {"v": 1, "channels": [*current["channels"], added]})
+    server.settle()
+    rooms = channels(server, space_id)
+    assert set(rooms) == {"general", "announcements", "files", "books"}
+    assert all(
+        server.api.room(r).content(plan.ENCRYPTION_TYPE) == plan.ENCRYPTION for r in rooms.values()
+    )
+
+
 def test_a_new_channel_takes_in_everyone_at_once() -> None:
     server = start_server()
     space_id = server.create_community("owner", join_mode="approval")
@@ -392,6 +409,32 @@ def test_a_failed_action_is_tried_again_once_its_delay_is_over() -> None:
     server.settle()  # nothing else happens in the community meanwhile
     assert server.api.room(general).membership(alice) == "join"
     assert server.api.clock.now_ms - before >= RETRY_MIN_MS
+
+
+def test_a_kick_refused_because_the_member_just_left_counts_as_done(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    server = start_server()
+    space_id = server.create_community("owner")
+    carol = "@carol:hs2.usir.test"
+    server.api.remote(carol, carol, space_id, "join")
+    server.settle()
+
+    def leaves_first(_sender: str, target: str, room_id: str, membership: str) -> bool:
+        # Carol's server deletes its copy of the dissolved community and she leaves
+        # just before this server's kick arrives.
+        if (target, room_id, membership) != (carol, space_id, "kick"):
+            return False
+        server.api.remote(carol, carol, space_id, "leave")
+        return True
+
+    server.api.membership_failures.append(
+        (leaves_first, SynapseError(403, "The target user is not in the room", "M_FORBIDDEN"))
+    )
+    write(server, OWNER, space_id, ev.DISSOLVED, {"v": 1, "dissolved_ts": server.api.clock.now_ms})
+    server.settle()
+    assert space_id in server.api.deleted_rooms
+    assert not [r for r in caplog.records if r.levelname == "WARNING"]
 
 
 def test_a_failing_pass_is_tried_again_later_and_later(monkeypatch: pytest.MonkeyPatch) -> None:

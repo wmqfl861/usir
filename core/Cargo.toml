@@ -52,6 +52,10 @@ rusqlite = { version = "0.41.1", features = ["bundled-sqlcipher"] }
 # WebRTC, pinned exactly. The default features would pull in ring, which wins
 # over aws-lc-rs whenever it is enabled.
 webrtc = { version = "=0.21.4", default-features = false, features = ["runtime-tokio", "crypto-aws-lc-rs"] }
+# The network interfaces of webrtc-rs (addresses and netmasks), for the
+# face-to-face channels of usir-p2p: the same list ICE gathers from. Pinned
+# with webrtc, which brings it anyway.
+rtc-shared = { version = "=0.21.4", default-features = false, features = ["ifaces"] }
 
 # TLS: aws-lc-rs everywhere, installed as the process default provider.
 rustls = { version = "0.23.49", default-features = false, features = ["aws-lc-rs", "std", "tls12"] }
@@ -71,6 +75,16 @@ flutter_rust_bridge = { version = "=2.13.0", default-features = false, features 
     "thread-pool",
 ] }
 
+# Protobuf for the frames of the direct-connection protocol (usir-dm). The
+# generator, with protox instead of protoc, is core/usir-dm/protogen.
+prost = { version = "0.14.6", default-features = false, features = ["derive", "std"] }
+
+# The Noise handshake of the direct-connection channels (usir-p2p), pinned
+# exactly. Only X25519, ChaCha20-Poly1305 and SHA-256, and no randomness of its
+# own: the ephemeral keys come from usir_types::Rng. The same RustCrypto
+# versions as the rest of the lock file.
+snow = { version = "=0.10.3", default-features = false, features = ["std", "use-chacha20poly1305", "use-sha2", "use-curve25519"] }
+
 # Async and utilities.
 async-trait = "0.1.92"
 futures = "0.3.34"
@@ -85,8 +99,18 @@ zeroize = { version = "1.9.2", features = ["derive"] }
 getrandom = "0.4.4"
 url = "2.5.9"
 
+# WP4 (usir-security): the C7 formats. All of them are already in the lock file
+# through the Matrix SDK (vodozemac, matrix-sdk-crypto).
+base64 = "0.23.1"
+ed25519-dalek = "3.0.0"
+hkdf = "0.13.0"
+sha2 = "0.11.3"
+unicode-normalization = "0.1.26"
+
 # Tests only.
 tempfile = "3.27.0"
+# Without fork and timeout: no tempfile or subprocess runner in the tests.
+proptest = { version = "1.12.0", default-features = false, features = ["std"] }
 
 [workspace.lints.rust]
 unsafe_code = "deny"

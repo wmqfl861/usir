@@ -17,6 +17,12 @@ never keeps users' IP addresses. So far:
 - ``sweep``: after a block, this server's users leave the rooms created on blocked
   servers, their private chats with users there, and the rooms of blocked communities.
 - ``megolm``: checking report evidence with the key the reporter hands over.
+- ``reports`` and ``evidence``: reports of a community or of harassment in a private
+  chat, their evidence checked against this server's copy and kept sealed with the
+  evidence key; the reports of the admin API.
+- ``handover``: reports handed over to the community's server, the other account's
+  server and the directory against one-time pickup tokens, and the reports other
+  servers hand over to this one, checked again against this server's copy.
 - ``admin`` and ``actions``: the governance admin API of the block list and the
   governance log of who changed what.
 - ``accounts``: suspending, restoring and deactivating this server's accounts through
@@ -27,13 +33,21 @@ never keeps users' IP addresses. So far:
   deleting this server's, through the admin API (``hooks.media_deleted`` tells WP2).
 - ``console``: the pages of the governance backend (web/admin) at ``/admin/``, from the
   directory of the option ``admin_ui_dir``.
+- ``assertions``: on the official server, the short-lived signed assertions with which
+  the governance backend calls the directory's admin API.
 - ``usage``: the usage check installed into ``ctx.usage``: suspended accounts refused,
   private chat requests and "叫对方上线" counted, the low tier of new key-identity
   accounts.
 - ``GovernancePolicy``: installed into ``ctx.policy``, from memory: whether this server
   deals with another server (``servers``) and whether a community is blocked.
 
-``setup`` returns the ``Governance``. The one option is ``admin_ui_dir``.
+``setup`` returns the ``Governance``. Options: ``admin_ui_dir``; ``evidence_key`` or
+``evidence_key_path`` (base64, at least 32 bytes), the key that seals the content of
+report evidence, without which reports keep only the check results of their evidence;
+``directory_assertion_key`` or ``directory_assertion_key_path`` (base64, an Ed25519
+seed of 32 bytes), only on the official server, which needs the ``directory`` section;
+with it ``directory_console_url``, the directory's address as the backend's browser
+reaches it, by default the ``url`` of the ``directory`` section.
 
 Tables start with ``usir_governance_``; upgrade scripts go in ``migrations/`` (see
 ``usir_synapse.common.migrations``). Talks to other sub-packages only through ``common``.
@@ -41,17 +55,25 @@ Tables start with ``usir_governance_``; upgrade scripts go in ``migrations/`` (s
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlsplit
 
 from synapse.api.errors import HttpResponseException
 
 from usir_synapse.common.router import Access, Group
 from usir_synapse.common.server_info import module_version
+from usir_synapse.common.service import SynapseHttpSender
 from usir_synapse.governance.accounts import Accounts, AccountsAdmin, Sanctions
 from usir_synapse.governance.accounts import define_tunables as define_account_tunables
 from usir_synapse.governance.actions import ActionLog
 from usir_synapse.governance.admin import BlockedServersAdmin
+from usir_synapse.governance.assertions import (
+    AssertionKey,
+    DirectoryAssertions,
+    parse_console_url,
+)
 from usir_synapse.governance.blocked_communities import (
     BlockedCommunities,
     BlockedCommunitiesAdmin,
@@ -59,8 +81,24 @@ from usir_synapse.governance.blocked_communities import (
 )
 from usir_synapse.governance.communities import CommunitiesAdmin
 from usir_synapse.governance.console import ConsoleResource, register_console
+from usir_synapse.governance.evidence import EvidenceKey
 from usir_synapse.governance.guard import ServerGuard
+from usir_synapse.governance.handover import ANNOUNCE_ROUTE as REPORT_ANNOUNCE_ROUTE
+from usir_synapse.governance.handover import PICKUP_ROUTE as REPORT_PICKUP_ROUTE
+from usir_synapse.governance.handover import TASK as HANDOVER_TASK
+from usir_synapse.governance.handover import TASK_INTERVAL_MS as HANDOVER_INTERVAL_MS
+from usir_synapse.governance.handover import (
+    DirectoryAnnouncer,
+    Handovers,
+    HandoverStore,
+    Inbound,
+    SynapseFederation,
+)
 from usir_synapse.governance.media import MediaAdmin
+from usir_synapse.governance.reports import PURGE_INTERVAL_MS as REPORT_PURGE_INTERVAL_MS
+from usir_synapse.governance.reports import PURGE_TASK as REPORT_PURGE_TASK
+from usir_synapse.governance.reports import Reports, ReportsApi, ReportStore, Targets
+from usir_synapse.governance.reports import define_tunables as define_report_tunables
 from usir_synapse.governance.servers import (
     INTEROPERATE_WITH_ALL,
     VERSION_PATH,
@@ -78,6 +116,8 @@ from usir_synapse.governance.version import VersionEndpoint
 
 if TYPE_CHECKING:
     from usir_synapse.common.context import ModuleContext
+
+logger = logging.getLogger(__name__)
 
 OWNER = "wp10"
 BLOCKLIST_REFRESH_MS = 60_000
@@ -126,6 +166,25 @@ class GovernancePolicy:
         return self._communities.is_blocked(space_id)
 
 
+def directory_url(ctx: ModuleContext) -> str | None:
+    """The URL of the directory this server lists its communities in, from the
+    ``directory`` section of the module config: reports of listed communities go there."""
+    if "directory" not in ctx.config.subpackages:
+        return None
+    url = ctx.config.sections.get("directory", {}).get("url")
+    return url if isinstance(url, str) and url else None
+
+
+def directory_host(ctx: ModuleContext) -> str | None:
+    """The host name of ``directory_url``: the directory's ``server_name`` in reports."""
+    url = directory_url(ctx)
+    try:
+        host = urlsplit(url).hostname if url is not None else None
+    except ValueError:
+        host = None
+    return host or None
+
+
 class Governance:
     def __init__(
         self,
@@ -133,6 +192,9 @@ class Governance:
         *,
         fetch_version: VersionFetcher | None = None,
         admin_ui_dir: str | None = None,
+        evidence_key: EvidenceKey | None = None,
+        assertion_key: AssertionKey | None = None,
+        directory_console_url: str | None = None,
     ) -> None:
         self.ctx = ctx
         self.admin_ui_dir = admin_ui_dir
@@ -148,6 +210,7 @@ class Governance:
         )
         define_usage_tunables(ctx.tunables)
         define_account_tunables(ctx.tunables)
+        define_report_tunables(ctx.tunables)
         self.usage = UsageLimits(ctx.api, ctx.tunables, ctx.state, ctx.clock_ms)
         self.blocked = BlockedServers(ctx.api)
         self._probe_queue: set[str] = set()
@@ -204,6 +267,83 @@ class Governance:
             ctx.clock_ms,
             on_blocked=self._start_sweep,
         )
+        self.reports = Reports(
+            ctx.api.server_name,
+            ReportStore(ctx.api),
+            Targets(ctx.api, ctx.rooms, ctx.api.server_name, ctx.service.user_id),
+            ctx.admin,
+            evidence_key,
+            limiter=ctx.limiter,
+            usage=ctx.usage,
+            policy=ctx.policy,
+            tunables=ctx.tunables,
+            clock_ms=ctx.clock_ms,
+            directory_host=directory_host(ctx),
+            allowed_now=self.servers.allowed_now,
+        )
+        directory = directory_url(ctx)
+        federation = SynapseFederation(ctx.api)
+        self.handovers = Handovers(
+            ctx.api.server_name,
+            HandoverStore(ctx.api),
+            self.reports,
+            federation,
+            DirectoryAnnouncer(SynapseHttpSender(ctx.api), directory)
+            if directory is not None and directory_host(ctx) is not None
+            else None,
+            allowed=self.servers.allowed,
+            limiter=ctx.limiter,
+            tasks=ctx.tasks,
+            clock_ms=ctx.clock_ms,
+        )
+        self.reports.handovers = self.handovers
+        self.inbound = Inbound(
+            ctx.api.server_name,
+            self.reports,
+            federation,
+            self.servers,
+            ctx.rooms,
+            ctx.api,
+            ctx.admin,
+            is_mine=ctx.api.is_mine,
+            limiter=ctx.limiter,
+            tasks=ctx.tasks,
+            clock_ms=ctx.clock_ms,
+        )
+        self.reports_api = ReportsApi(
+            self.reports, self.log, ctx.clock_ms, self.handovers.handed_over
+        )
+        self.assertions: DirectoryAssertions | None = None
+        if assertion_key is None and directory_console_url is not None:
+            raise ValueError(
+                "governance.directory_console_url needs directory_assertion_key_path:"
+                " only the official server's backend calls the directory"
+            )
+        if assertion_key is not None:
+            audience = directory_host(ctx)
+            if audience is None:
+                raise ValueError(
+                    "governance.directory_assertion_key needs the directory section:"
+                    " the host of its url is the audience of the assertions"
+                )
+            console_url = directory_console_url
+            if console_url is None:
+                console_url = directory_url(ctx) or ""
+                try:
+                    parse_console_url(console_url)
+                except ValueError:
+                    raise ValueError(
+                        "governance.directory_console_url is needed: the url of the"
+                        " directory section is no address for the backend's browser"
+                    ) from None
+            self.assertions = DirectoryAssertions(
+                assertion_key,
+                ctx.api.server_name,
+                audience,
+                self.log,
+                ctx.clock_ms,
+                console_url=console_url,
+            )
 
     def _schedule_probe(self, server_name: str) -> None:
         self._probe_queue.add(server_name)
@@ -233,23 +373,64 @@ class Governance:
         self.accounts_admin.register(self.ctx.router)
         self.communities_admin.register(self.ctx.router)
         self.media_admin.register(self.ctx.router)
+        self.reports_api.register(self.ctx.router)
+        for route, handler in (
+            (REPORT_ANNOUNCE_ROUTE, self.inbound.receive),
+            (REPORT_PICKUP_ROUTE, self.handovers.pickup),
+        ):
+            self.ctx.router.add(
+                Group.PUBLIC, "POST", route, handler, access=Access.NONE, owner=OWNER
+            )
         if self.admin_ui_dir is not None:
-            self.console = register_console(self.ctx.api, self.admin_ui_dir)
+            connect = () if self.assertions is None else (self.assertions.console_origin,)
+            self.console = register_console(self.ctx.api, self.admin_ui_dir, connect)
+        if self.assertions is not None:
+            self.assertions.register(self.ctx.router)
         self.ctx.usage.install(self.usage, owner=OWNER)
         self.ctx.policy.install(self.policy, owner=OWNER)
 
     async def start(self) -> None:
         await self.blocked.load()
         await self.blocked_communities.load()
+        if self.reports.key is None:
+            logger.warning(
+                "governance has no evidence_key_path: reports keep the check results of"
+                " their evidence, not its content"
+            )
+        if self.assertions is not None:
+            logger.info(
+                "directory assertions are signed with key %s; the directory's [admin.keys]"
+                " needs %s",
+                self.assertions.key.key_id,
+                self.assertions.key.directory_line(),
+            )
         if self.ctx.tasks.runs_periodic_tasks:
             self.ctx.tasks.every("governance_blocklist", BLOCKLIST_REFRESH_MS, self.blocked.load)
             self.ctx.tasks.every(
                 BLOCKED_COMMUNITIES_TASK, BLOCKLIST_REFRESH_MS, self.blocked_communities.load
             )
             self.ctx.tasks.every(SWEEP_TASK, SWEEP_INTERVAL_MS, self._run_sweep)
+            self.ctx.tasks.every(
+                REPORT_PURGE_TASK, REPORT_PURGE_INTERVAL_MS, self._purge_report_content
+            )
+            self.ctx.tasks.every(HANDOVER_TASK, HANDOVER_INTERVAL_MS, self.handovers.run)
+            # Announcements a restart interrupted go on now, with new tokens.
+            self.handovers.kick()
+
+    async def _purge_report_content(self) -> None:
+        await self.reports.purge()
 
 
-OPTIONS = frozenset({"admin_ui_dir"})
+OPTIONS = frozenset(
+    {
+        "admin_ui_dir",
+        "evidence_key",
+        "evidence_key_path",
+        "directory_assertion_key",
+        "directory_assertion_key_path",
+        "directory_console_url",
+    }
+)
 
 
 def setup(ctx: ModuleContext, config: Mapping[str, Any]) -> Governance:
@@ -257,11 +438,22 @@ def setup(ctx: ModuleContext, config: Mapping[str, Any]) -> Governance:
     unknown = sorted(set(config) - OPTIONS)
     if unknown:
         raise ValueError(
-            f"usir_synapse.governance has no options {unknown}; it takes: admin_ui_dir"
+            f"usir_synapse.governance has no options {unknown}; it takes:"
+            " admin_ui_dir, evidence_key_path (or evidence_key),"
+            " directory_assertion_key_path (or directory_assertion_key),"
+            " directory_console_url"
         )
     admin_ui_dir = config.get("admin_ui_dir")
     if admin_ui_dir is not None and not isinstance(admin_ui_dir, str):
         raise ValueError("governance.admin_ui_dir must be the path of a directory")
-    governance = Governance(ctx, admin_ui_dir=admin_ui_dir)
+    evidence_key = EvidenceKey.from_config(config)
+    assertion_key = AssertionKey.from_config(config)
+    governance = Governance(
+        ctx,
+        admin_ui_dir=admin_ui_dir,
+        evidence_key=evidence_key,
+        assertion_key=assertion_key,
+        directory_console_url=config.get("directory_console_url"),
+    )
     governance.register()
     return governance

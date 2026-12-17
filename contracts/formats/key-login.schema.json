@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Key login signature",
-  "description": "Signed by the identity key with ctx usir:key-login:v1 and submitted to POST /_usir/client/v1/auth/key/verify. See identity.md.",
+  "description": "Signed by the identity key with ctx usir:key-login:v1 and submitted to POST /_usir/client/v1/auth/key/verify. A second verification signs key-reauth.schema.json instead. Exactly these fields, no others. See identity.md.",
   "x-usir": {
     "owner": "wp4",
     "status": "draft"
@@ -17,16 +17,20 @@
   ],
   "properties": {
     "v": {
-      "$ref": "../events/defs.schema.json#/$defs/v"
+      "description": "Version 1. A verifier answers unsupported_version, not malformed, for a larger integer, so the app can ask the user to update.",
+      "const": 1
     },
     "ctx": {
       "const": "usir:key-login:v1"
     },
     "server_name": {
+      "description": "The server name the app determined itself (identity.md), in lower case: never the one the server reports about itself.",
       "$ref": "../events/defs.schema.json#/$defs/server_name"
     },
     "challenge": {
-      "$ref": "../events/defs.schema.json#/$defs/b64url"
+      "description": "The 32 random bytes the server issued, base64url without padding.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$"
     },
     "ts": {
       "$ref": "../events/defs.schema.json#/$defs/ts_ms"
@@ -37,6 +41,7 @@
       "pattern": "^[A-Za-z0-9_-]{85}[AQgw]$"
     }
   },
+  "additionalProperties": false,
   "examples": [
     {
       "v": 1,

@@ -24,6 +24,7 @@ use usir_directory::config::Config;
 use usir_directory::discovery::{Discovery, HttpsWellKnown};
 use usir_directory::fetch::ListingFetcher;
 use usir_directory::net::{HickoryDns, HttpFetcher};
+use usir_directory::reports::{self, Inbox, ReportFetcher};
 use usir_directory::store::Store;
 use usir_directory::worker::Worker;
 
@@ -132,6 +133,11 @@ async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         static_hosts,
         Arc::clone(&clock),
     ));
+    let pickups = Arc::new(ReportFetcher::new(
+        Arc::clone(&discovery),
+        config.reports.max_copy_bytes,
+    ));
+    let inbox = Inbox::new(store.clone(), pickups, Arc::clone(&clock), &config.reports);
     let source = Arc::new(ListingFetcher::new(discovery, Arc::clone(&clock)));
     let worker = Worker::new(
         store.clone(),
@@ -141,9 +147,16 @@ async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     );
 
     let (stop, stopped) = watch::channel(false);
-    let background = tokio::spawn(worker.clone().run(stopped));
+    let background = tokio::spawn(worker.clone().run(stopped.clone()));
+    let pickups = tokio::spawn(inbox.clone().run(stopped.clone()));
+    let purge = tokio::spawn(reports::purge_resolved(
+        store.clone(),
+        Arc::clone(&clock),
+        config.reports.resolved_keep_days,
+        stopped,
+    ));
 
-    let state = AppState::new(&config, store, worker, clock);
+    let state = AppState::new(&config, store, worker, inbox, clock);
     let app = api::router(state).into_make_service_with_connect_info::<SocketAddr>();
     let listener = tokio::net::TcpListener::bind(config.server.listen).await?;
     tracing::info!(listen = %config.server.listen, version = usir_directory::VERSION, "directory started");
@@ -153,6 +166,8 @@ async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
 
     let _ = stop.send(true);
     let _ = background.await;
+    let _ = pickups.await;
+    let _ = purge.await;
     tracing::info!("directory stopped");
     Ok(())
 }

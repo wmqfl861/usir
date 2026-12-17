@@ -40,6 +40,16 @@ federation_custom_ca_list:
 # so that federation and pushes to the push fake work.
 ip_range_whitelist:
   - 10.231.0.0/24
+# After a failed request Synapse stops sending to that server for a while, kept
+# in its database: by default 10 minutes, about doubling with every further
+# failure up to a week. The suites restart hs1 and hs2, and one request that
+# meets the restarting server's ingress proxy (502) would make the other server
+# refuse to try it for ten minutes, joins included ("Failed to make_join via any
+# server", WP2). Here the pause starts at 2 s and never exceeds 30 s.
+# baseline.yaml sets no `federation`; this key would replace all of it.
+federation:
+  destination_min_retry_interval: 2s
+  destination_max_retry_interval: 30s
 
 # Never talk to matrix.org or other key servers from the dev environment.
 trusted_key_servers: []
@@ -93,6 +103,20 @@ modules:
         sms:
           provider: webhook
           url: http://fakes:8090/sms/v1/send
+        # Google and Apple login against the stand-ins (fakes), which sign ID
+        # tokens for any audience: POST http://127.0.0.1:8090/_fake/oidc/<provider>/id_token.
+        # Made-up client IDs, one for the system's sign-in and one for the web
+        # flow each. Accounts are keyed by the token's sub, hashed with the
+        # identity key, so these need identity_key_path; an http jwks_uri is
+        # accepted only for server names under usir.test.
+        google:
+          client_ids: [dev-android.apps.googleusercontent.com, dev-web.apps.googleusercontent.com]
+          issuer: http://fakes:8090/oidc/google
+          jwks_uri: http://fakes:8090/oidc/google/jwks
+        apple:
+          client_ids: [org.usir.dev, org.usir.dev.web]
+          issuer: http://fakes:8090/oidc/apple
+          jwks_uri: http://fakes:8090/oidc/apple/jwks
       # Temporary credentials for this server's coturn (TURN REST): the secret is
       # coturn's (.local/turn_secret), copied here by the entrypoint. The addresses
       # are those of clients on the host: hs1-turn on 127.0.0.1:3478, hs2-turn on
@@ -109,6 +133,19 @@ modules:
         url: http://directory:8090
       # The back end's pages (web/admin), built by the admin-ui service of
       # compose.yaml into a volume mounted here read-only and served at /admin/,
-      # where the login links of tools/dev/env.sh admin point.
+      # where the login links of tools/dev/env.sh admin point. The evidence key
+      # seals the checked content of reports; each server has its own, made by
+      # env.sh up and copied here by the entrypoint, deleted with the data by
+      # env.sh reset. The directory assertion key signs what the back end shows
+      # the directory's admin API (POST /_usir/admin/v1/directory_assertion); both
+      # servers have one, made and copied the same way, and the directory trusts
+      # hs2's only (env.sh writes its [admin] section), so hs2 plays the official
+      # server. The back end's browser reaches the directory at the port that
+      # compose.yaml publishes, not at the url above, which only works on the dev
+      # network: the pages' connect-src allows that origin, and the answer to an
+      # assertion request names it.
       governance:
         admin_ui_dir: /usir/admin-ui
+        evidence_key_path: /data/usir/evidence_key
+        directory_assertion_key_path: /data/usir/directory_assertion_key
+        directory_console_url: http://127.0.0.1:8092

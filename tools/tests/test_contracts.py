@@ -2,6 +2,7 @@
 import json
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import contracts
@@ -296,6 +297,58 @@ def test_stale_test_vectors_are_reported(tree: Path, capsys: pytest.CaptureFixtu
     code, output = _validate(tree, capsys)
     assert code == 1
     assert "contracts/testvectors/oidc-nonce/nonce.json: out of date" in output
+
+
+def test_work_package_generators_are_picked_up(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import generate  # tools/testvectors is on sys.path once contracts is imported
+
+    for name, table in (("wp97", "{'wp97/a.json': make}"), ("wp98", "{'wp98/b.json': make}")):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "__init__.py").write_text("", encoding="utf-8")
+        (tmp_path / name / "generators.py").write_text(
+            f"def make():\n    return {{'from': '{name}'}}\n\nGENERATORS = {table}\n", encoding="utf-8"
+        )
+    monkeypatch.syspath_prepend(str(tmp_path))
+    try:
+        found = generate.work_package_generators(tmp_path)
+        assert list(found) == ["wp97/a.json", "wp98/b.json"]
+        assert found["wp98/b.json"]() == {"from": "wp98"}
+
+        (tmp_path / "wp99").mkdir()
+        (tmp_path / "wp99" / "__init__.py").write_text("", encoding="utf-8")
+        (tmp_path / "wp99" / "generators.py").write_text("GENERATORS = {'wp97/a.json': dict}\n", encoding="utf-8")
+        with pytest.raises(ValueError, match="generated twice"):
+            generate.work_package_generators(tmp_path)
+    finally:
+        for name in [m for m in sys.modules if m.split(".")[0] in {"wp97", "wp98", "wp99"}]:
+            del sys.modules[name]
+
+
+def test_work_package_generators_may_import_helpers_while_generate_runs_as_a_script(
+    tmp_path: Path,
+) -> None:
+    # generate.py collects the work packages' GENERATORS only when it needs them,
+    # so a generators.py that imports vector_file from it gets no circular import.
+    scripts = tmp_path / "tools" / "testvectors"
+    (scripts / "wp97").mkdir(parents=True)
+    for name in ("generate.py", "usir_ref.py"):
+        shutil.copy(ROOT / "tools" / "testvectors" / name, scripts / name)
+    (scripts / "wp97" / "generators.py").write_text(
+        "from generate import vector_file\n\n\n"
+        "def make():\n"
+        "    return vector_file('demo', 'none', 'only a test', cases=[])\n\n\n"
+        "GENERATORS = {'wp97/demo.json': make}\n",
+        encoding="utf-8",
+    )
+    script = str(scripts / "generate.py")
+    wrote = subprocess.run([sys.executable, script], capture_output=True, text=True)
+    assert wrote.returncode == 0, wrote.stderr
+    demo_file = tmp_path / "contracts" / "testvectors" / "wp97" / "demo.json"
+    demo = json.loads(demo_file.read_text(encoding="utf-8"))
+    assert (demo["generated_by"], demo["name"]) == ("tools/testvectors/generate.py", "demo")
+    checked = subprocess.run([sys.executable, script, "--check"], capture_output=True, text=True)
+    assert checked.returncode == 0, checked.stdout + checked.stderr
+    assert "up to date (7 files)" in checked.stdout
 
 
 def test_contract_files_exclude_readmes_and_the_changelog() -> None:

@@ -6,10 +6,16 @@
 #          every package in the lockfile (it reads package-lock.json only, so it
 #          runs before anything is installed), npm ci without install scripts,
 #          then tsc and Biome, the Vitest tests and the Vite build.
+#   site   the website (web/site/, WP10's) the same way, then WP10's check of the
+#          built pages in a real browser (tests/e2e/wp10/browser/site.mjs: what
+#          the pages request, the hand-back of /oidc, the web vectors of
+#          contracts/testvectors/links/), which needs no dev environment.
 #
-# Node is the version of web/admin/.nvmrc, which the image build of the dev
-# environment (web/admin/Dockerfile) insists on too. No cache: npm ci fetches
-# the packages of the lockfile, each checked against its sha512.
+# Node is the version of web/admin/.nvmrc (web/site/.nvmrc for the site), which
+# the image build of the dev environment (web/admin/Dockerfile) insists on too.
+# No cache: npm ci fetches the packages of the lockfile, each checked against
+# its sha512. The browser check installs Playwright's Chromium as the nightly
+# end-to-end tests do.
 
 name: web
 
@@ -42,3 +48,34 @@ jobs:
         run: npm test
       - name: build
         run: npm run build
+  site:
+    name: site
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: web/site
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: web/site/.nvmrc
+      - name: licenses
+        run: npm run licenses
+      - name: install
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: check (tsc, Biome)
+        run: npm run check
+      - name: test
+        run: npm test
+      - name: build
+        run: npm run build
+      - name: install the browser check (WP10)
+        working-directory: tests/e2e/wp10/browser
+        run: |
+          npm run licenses
+          npm ci --ignore-scripts --no-audit --no-fund
+          npx playwright install --with-deps chromium
+      - name: the website in a browser (WP10)
+        working-directory: tests/e2e/wp10/browser
+        run: npm run site

@@ -1,11 +1,29 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// The frame of the backend: logging in with the link, the session, the pages.
+// The frame of the backend: logging in with the link, the session, the pages. On the
+// official server it also has the directory's pages (directory-pages.tsx), which it
+// shows once the module has signed an assertion for this session.
 
 import { useEffect, useState } from "preact/hooks";
-import type { AdminApi } from "./api.ts";
-import { hrefOf, type PagePath, pageOf } from "./routes.ts";
+import { AccountsPage } from "./account-pages.tsx";
+import { type AdminApi, ApiError } from "./api.ts";
+import { CommunitiesPage } from "./community-pages.tsx";
+import type { DirectoryApi } from "./directory.ts";
+import { DirectoryPage } from "./directory-pages.tsx";
+import { MediaPage } from "./media-pages.tsx";
+import { ReportsPage } from "./report-pages.tsx";
+import { hrefOf, isDirectoryPage, type PagePath, pageOf, titleOf } from "./routes.ts";
+import { ServersPage } from "./server-pages.tsx";
 import { currentSession, logIn, logOut, type Session, takeLinkToken } from "./session.ts";
-import { formatTime, NOTICES, type Notice, noticeFor, PAGES, TEXT } from "./strings.ts";
+import {
+  DIRECTORY_PAGES,
+  DIRECTORY_TEXT,
+  formatTime,
+  NOTICES,
+  type Notice,
+  noticeFor,
+  PAGES,
+  TEXT,
+} from "./strings.ts";
 
 type State =
   | { kind: "checking" }
@@ -14,12 +32,15 @@ type State =
 
 export interface AppProps {
   api: AdminApi;
+  directory: DirectoryApi;
   window: Window;
 }
 
-export function App({ api, window }: AppProps) {
+export function App({ api, directory, window }: AppProps) {
   const [state, setState] = useState<State>({ kind: "checking" });
   const [page, setPage] = useState<PagePath | null>(pageOf(window.location.pathname));
+  /** Whether this backend manages the directory; null while that is being asked. */
+  const [hasDirectory, setHasDirectory] = useState<boolean | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -36,18 +57,49 @@ export function App({ api, window }: AppProps) {
     };
   }, [api, window]);
 
+  const signOut = (notice: Notice) => {
+    directory.forget();
+    setHasDirectory(null);
+    setState({ kind: "signed-out", notice });
+  };
+
   useEffect(() => {
     if (state.kind !== "signed-in") {
       return;
     }
     // The session ends on the server at expires_ts; show it here too.
     const left = Math.max(0, state.session.expiresTs - Date.now());
-    const timer = window.setTimeout(
-      () => setState({ kind: "signed-out", notice: "sessionEnded" }),
-      Math.min(left, 2 ** 31 - 1),
-    );
+    const timer = window.setTimeout(() => signOut("sessionEnded"), Math.min(left, 2 ** 31 - 1));
     return () => window.clearTimeout(timer);
   }, [state, window]);
+
+  const signedIn = state.kind === "signed-in";
+  useEffect(() => {
+    if (!signedIn) {
+      return;
+    }
+    let cancelled = false;
+    directory.available().then(
+      (available) => {
+        if (!cancelled) {
+          setHasDirectory(available);
+        }
+      },
+      (error: unknown) => {
+        if (cancelled) {
+          return;
+        }
+        if (error instanceof ApiError && error.needsLogin) {
+          signOut("sessionEnded");
+        } else {
+          setHasDirectory(false);
+        }
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [directory, signedIn]);
 
   const navigate = (to: PagePath) => {
     window.history.pushState(null, "", hrefOf(to));
@@ -57,9 +109,9 @@ export function App({ api, window }: AppProps) {
   const onLogOut = async () => {
     try {
       await logOut(api);
-      setState({ kind: "signed-out", notice: "loggedOut" });
+      signOut("loggedOut");
     } catch (error) {
-      setState({ kind: "signed-out", notice: noticeFor(error, "session") });
+      signOut(noticeFor(error, "session"));
     }
   };
 
@@ -69,6 +121,20 @@ export function App({ api, window }: AppProps) {
   if (state.kind === "signed-out") {
     return <SignedOut notice={state.notice} />;
   }
+  const link = (p: { path: PagePath; title: string }) => (
+    <li key={p.path}>
+      <a
+        href={hrefOf(p.path)}
+        aria-current={p.path === page ? "page" : undefined}
+        onClick={(event) => {
+          event.preventDefault();
+          navigate(p.path);
+        }}
+      >
+        {p.title}
+      </a>
+    </li>
+  );
   return (
     <div class="frame">
       <header>
@@ -81,25 +147,22 @@ export function App({ api, window }: AppProps) {
         </button>
       </header>
       <nav>
-        <ul>
-          {PAGES.map((p) => (
-            <li key={p.path}>
-              <a
-                href={hrefOf(p.path)}
-                aria-current={p.path === page ? "page" : undefined}
-                onClick={(event) => {
-                  event.preventDefault();
-                  navigate(p.path);
-                }}
-              >
-                {p.title}
-              </a>
-            </li>
-          ))}
-        </ul>
+        <ul>{PAGES.map(link)}</ul>
+        {hasDirectory === true && (
+          <section aria-label={DIRECTORY_TEXT.group}>
+            <h2>{DIRECTORY_TEXT.group}</h2>
+            <ul>{DIRECTORY_PAGES.map(link)}</ul>
+          </section>
+        )}
       </nav>
       <main>
-        <Page page={page} />
+        <Page
+          page={page}
+          api={api}
+          hasDirectory={hasDirectory}
+          directory={directory}
+          onSessionEnded={() => signOut("sessionEnded")}
+        />
       </main>
     </div>
   );
@@ -120,15 +183,47 @@ function SignedOut({ notice }: { notice: Notice | null }) {
   );
 }
 
-function Page({ page }: { page: PagePath | null }) {
-  const found = PAGES.find((p) => p.path === page);
-  if (found === undefined) {
+function Page({
+  page,
+  api,
+  hasDirectory,
+  directory,
+  onSessionEnded,
+}: {
+  page: PagePath | null;
+  api: AdminApi;
+  hasDirectory: boolean | null;
+  directory: DirectoryApi;
+  onSessionEnded: () => void;
+}) {
+  const title = titleOf(page);
+  if (page === null || title === null) {
     return <p>{TEXT.notFound}</p>;
   }
+  if (isDirectoryPage(page)) {
+    return (
+      <section>
+        <h2>{title}</h2>
+        {hasDirectory === null && <p class="state">{DIRECTORY_TEXT.checking}</p>}
+        {hasDirectory === false && <p>{DIRECTORY_TEXT.noDirectory}</p>}
+        {hasDirectory === true && (
+          <DirectoryPage page={page} directory={directory} onSessionEnded={onSessionEnded} />
+        )}
+      </section>
+    );
+  }
+  const props = { api, onSessionEnded };
   return (
     <section>
-      <h2>{found.title}</h2>
-      <p>{TEXT.pending}</p>
+      <h2>{title}</h2>
+      {page === "reports" && <ReportsPage {...props} />}
+      {page === "accounts" && <AccountsPage {...props} />}
+      {page === "communities" && (
+        <CommunitiesPage {...props} directory={directory} hasDirectory={hasDirectory} />
+      )}
+      {page === "media" && <MediaPage {...props} />}
+      {page === "servers" && <ServersPage {...props} />}
+      {(page === "" || page === "invites" || page === "settings") && <p>{TEXT.pending}</p>}
     </section>
   );
 }

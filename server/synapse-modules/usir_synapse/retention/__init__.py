@@ -1,25 +1,182 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""usir_synapse.retention (WP2). Empty shell, filled in by WP2.
+"""usir_synapse.retention (WP2): this server purges messages by the kind of the room.
 
-Retention: purges messages by the rules of DMs, chat channels, announcements and files;
-never decrypts anything.
+Only the module purges; Synapse's own purge jobs match no room (baseline) and its
+retention support only filters what clients get. Never decrypts anything.
 
-Tables start with ``usir_retention_``; upgrade scripts go in ``migrations/`` (see
-``usir_synapse.common.migrations``). Talks to other sub-packages only through ``common``.
+- ``policy``: how long a room's messages stay here, by its kind.
+- ``rooms``: that answer for one room, with what its channel states.
+- ``purger``: the round over every room, each ``retention.interval_s`` (an hour), and
+  the deletion of this server's copies of communities dissolved on their server.
+- ``copies``: which community each such copy belongs to and which communities were
+  dissolved, written down while the rooms' state is there (``store``, ``migrations/``).
+- ``guard``: expired events that other servers send again are stored pruned and shown
+  to no one (``check_event_for_spam``), and it tells ``copies`` about the events it
+  needs.
+
+``setup`` returns the ``Retention``; ``UsirModule`` calls its ``start``.
 """
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
+
+from usir_synapse.common.tunables import TunableError
+from usir_synapse.retention.copies import Copies
+from usir_synapse.retention.guard import ExpiredEvents
+from usir_synapse.retention.policy import DAY_MS, Days
+from usir_synapse.retention.purger import Purger, RoundStats
+from usir_synapse.retention.rooms import RoomPolicies
+from usir_synapse.retention.store import Store
 
 if TYPE_CHECKING:
     from usir_synapse.common.context import ModuleContext
 
+logger = logging.getLogger(__name__)
+
 OWNER = "wp2"
+#: The periodic task looks this often whether a round is due.
+TICK_MS = 5_000
+#: The first round after a start waits this long, or one interval if that is shorter.
+FIRST_ROUND_MS = 300_000
+ROUND_TASK = "retention_round"
+#: Used when the community package is not enabled.
+COMMUNITY_DEFAULTS = {"community.retention_default_days": 90, "community.retention_max_days": 365}
 
 
-def setup(ctx: ModuleContext, config: Mapping[str, Any]) -> None:
-    """Define tunables, add routes, register callbacks and hooks. Nothing yet."""
+class Retention:
+    def __init__(self, ctx: ModuleContext) -> None:
+        self.ctx = ctx
+        t = ctx.tunables
+        t.define(
+            "retention.dm_days",
+            3,
+            doc="How long this server keeps the messages of DM rooms, in days.",
+            minimum=1,
+            maximum=3650,
+        )
+        t.define(
+            "retention.other_days",
+            3,
+            doc=(
+                "How long this server keeps the messages of rooms that are neither DMs nor"
+                " community rooms, in days. By the baseline this server's users cannot"
+                " enter such rooms."
+            ),
+            minimum=1,
+            maximum=3650,
+        )
+        t.define(
+            "retention.interval_s",
+            3600,
+            doc="How often the purge round runs, in seconds. Only tests go below 600.",
+            minimum=5,
+            maximum=86400,
+        )
+        t.define(
+            "retention.day_ms",
+            DAY_MS,
+            doc="Length of a retention day in milliseconds. Only tests shorten it.",
+            minimum=1000,
+            maximum=DAY_MS,
+        )
+        t.define(
+            "retention.purge_timeout_s",
+            600,
+            doc="How long the round waits for one purge or deletion before going on.",
+            minimum=10,
+            maximum=86400,
+        )
+        self.policies = RoomPolicies(ctx.api, ctx.rooms, self.days, ctx.clock_ms)
+        self.store = Store(ctx.api)
+        self.copies = Copies(ctx.api, ctx.rooms, self.store, ctx.api.server_name, ctx.clock_ms)
+        self.guard = ExpiredEvents(self.policies, self.copies, ctx.clock_ms)
+        self.purger = Purger(
+            ctx.api,
+            ctx.admin,
+            self.policies,
+            self.store,
+            clock_ms=ctx.clock_ms,
+            sleep=ctx.api.sleep,
+            timeout_s=lambda: int(t.get("retention.purge_timeout_s")),
+        )
+        self._last_round_ms: int | None = None
+        self._started_ms = ctx.clock_ms()
+        self.last_round: RoundStats | None = None
+
+    def days(self) -> Days:
+        t = self.ctx.tunables
+
+        def community(key: str) -> int:
+            try:
+                return int(t.get(key))
+            except TunableError:
+                return COMMUNITY_DEFAULTS[key]
+
+        longest = community("community.retention_max_days")
+        return Days(
+            dm=int(t.get("retention.dm_days")),
+            other=int(t.get("retention.other_days")),
+            community_default=min(community("community.retention_default_days"), longest),
+            community_max=longest,
+            day_ms=int(t.get("retention.day_ms")),
+        )
+
+    def server_retention(self) -> dict[str, int]:
+        return {"dm_days": int(self.ctx.tunables.get("retention.dm_days"))}
+
+    def register(self) -> None:
+        self.ctx.api.register_spam_checker_callbacks(
+            check_event_for_spam=self.guard.check_event_for_spam
+        )
+        self.ctx.server_info.provide("retention", self.server_retention, owner=OWNER)
+
+    async def start(self) -> None:
+        self._started_ms = self.ctx.clock_ms()
+        if self.ctx.tasks.runs_periodic_tasks:
+            self.ctx.tasks.every(ROUND_TASK, TICK_MS, self.tick)
+
+    async def tick(self) -> None:
+        interval_ms = int(self.ctx.tunables.get("retention.interval_s")) * 1000
+        now = self.ctx.clock_ms()
+        last = self._last_round_ms
+        if last is None:
+            due = now - self._started_ms >= min(interval_ms, FIRST_ROUND_MS)
+        else:
+            due = now - last >= interval_ms
+        if due:
+            await self.round()
+
+    async def round(self) -> RoundStats:
+        self._last_round_ms = self.ctx.clock_ms()
+        stats = await self.purger.round()
+        self.last_round = stats
+        logger.info(
+            "purge round over %d rooms took %d ms, the slowest %d ms, %d rooms of a second"
+            " or more %d ms together: %d purged, %d with nothing to purge, %d kept, %d"
+            " copies deleted, %d failed; %d expired events from other servers refused"
+            " since the last round",
+            stats.rooms,
+            stats.took_ms,
+            stats.slowest_ms,
+            stats.heavy,
+            stats.heavy_ms,
+            stats.purged,
+            stats.empty,
+            stats.kept,
+            stats.deleted,
+            stats.failed,
+            self.guard.take_refused(),
+        )
+        return stats
+
+
+def setup(ctx: ModuleContext, config: Mapping[str, Any]) -> Retention:
+    """Define tunables, register the federation check and the server_info part."""
     if config:
         raise ValueError(f"usir_synapse.retention takes no options yet: {sorted(config)}")
+    retention = Retention(ctx)
+    retention.register()
+    return retention

@@ -31,6 +31,10 @@ pipelines:
     - app/lib/generated/usir_error_codes.g.dart
     - web/shared/constants.ts
     - web/shared/error_codes.ts
+    # The Rust types of the C5 frames and their generator (WP5), which
+    # tools/gen.sh --check runs too.
+    - core/usir-dm/protogen/
+    - core/usir-dm/src/frame/v1.rs
     - .github/workflows/contracts.yml
   server:
     # Everything under server/ except the directory, which has its own pipeline.
@@ -46,8 +50,13 @@ pipelines:
     # generated constants of web/shared/), and the smoke test fetches them.
     - web/admin/
     - web/shared/
-    # The integration test asserts these responses on the pinned Synapse.
-    - contracts/testvectors/errors/
+    # The module tests read the contracts they implement: the C3 OpenAPI files,
+    # the C4 event schemas and the C7 test vectors (signing, account IDs, key
+    # login, the third-party login nonces; the integration test asserts the
+    # errors/ responses on the pinned Synapse).
+    - contracts/http/
+    - contracts/events/
+    - contracts/testvectors/
     - .github/workflows/server.yml
   directory:
     - server/directory/
@@ -59,6 +68,10 @@ pipelines:
     - .github/workflows/directory.yml
   core:
     - core/
+    # The Rust tests of the core library check themselves against the C7 test
+    # vectors and read the BIP-39 word lists (WP4).
+    - contracts/testvectors/
+    - contracts/formats/bip39/
     - .github/workflows/core.yml
     # Scripts the core pipeline runs.
     - tools/ci/core_deps.py
@@ -73,6 +86,9 @@ pipelines:
     - .github/workflows/app.yml
   web:
     - web/
+    # The website's tests and its check in a browser read the link vectors (WP10).
+    - contracts/testvectors/links/
+    - tests/e2e/wp10/browser/
     - .github/workflows/web.yml
   tools:
     - tools/
@@ -80,3 +96,6 @@ pipelines:
     - .github/
     # tools/tests checks the requirements trace table.
     - docs/trace/
+    # ... and that the dev homeservers keep the configuration baseline.
+    - server/deploy/dev/compose.yaml
+    - server/deploy/dev/synapse/

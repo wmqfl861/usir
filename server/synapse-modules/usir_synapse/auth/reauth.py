@@ -34,10 +34,18 @@ confirms. The code lives in the code sessions with the kind ``reauth_email`` or
 ``reauth_phone``, which the login endpoints never take, so a second-verification code
 cannot log in.
 
-Key: the start request names the account, and ``reauth_id`` is the challenge to sign,
-in the format of a key login (``usir:key-login:v1``) with the account's current key.
-Login challenges are in another table (nonces.py), so a signature over one of them is
-no use here, nor the other way round.
+Key: the start request names the account, and the app signs a second-verification
+object (``usir:key-reauth:v1``, keys.py) with the account's current key: this server's
+name, the ``reauth_id`` and the purpose of the start. It is no login signature, and a
+login signature is none of these: their ``ctx`` differ. Login challenges are in another
+table besides (nonces.py).
+
+Google and Apple: the app asks the provider for an ID token whose nonce is made from the
+``reauth_id`` and this server's name with the label of a second verification
+(``oidc.reauth_nonce``, C7's oidc-nonce.md), never a login nonce. verify checks the
+token as a login does, then that its ``sub`` is the account's: named at the start, or
+for deactivation without one, the account of that Google or Apple account
+(``USIR_AUTH_REAUTH_WRONG_ACCOUNT`` otherwise, which ends the verification).
 
 A credential never logs in: Synapse's login check refuses every login the module did
 not grant (logins.py), ``org.usir.reauth`` included.
@@ -49,6 +57,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import hmac
 import logging
 import re
 import secrets
@@ -58,7 +67,7 @@ from typing import TYPE_CHECKING, Any
 
 from synapse.module_api.errors import Codes, SynapseError
 
-from usir_synapse.auth import keys, payload
+from usir_synapse.auth import keys, oidc, payload
 from usir_synapse.auth.codes import CODE_DIGITS, CODE_TTL_MS
 from usir_synapse.auth.identities import normalize_email
 from usir_synapse.auth.mail import reauth_mail
@@ -66,15 +75,15 @@ from usir_synapse.auth.pow import METHODS as ALL_METHODS
 from usir_synapse.auth.sms import reauth_sms
 from usir_synapse.common.error_codes import (
     USIR_AUTH_CODE_EXPIRED,
-    USIR_AUTH_KEY_SIGNATURE_INVALID,
     USIR_AUTH_METHOD_DISABLED,
+    USIR_AUTH_OIDC_NONCE_MISMATCH,
     USIR_AUTH_REAUTH_WRONG_ACCOUNT,
 )
 from usir_synapse.common.errors import UsirError
 from usir_synapse.common.migrations import DatabaseRunner
 from usir_synapse.common.ratelimit import Limit
 from usir_synapse.common.router import Access, Call, Group
-from usir_synapse.common.signing import b64url
+from usir_synapse.common.signing import b64url, b64url_decode
 
 if TYPE_CHECKING:
     from usir_synapse.auth.service import AuthService
@@ -86,20 +95,21 @@ OWNER = "wp1"
 UIA_TYPE = "org.usir.reauth"
 UIA_FIELDS = ("credential", "session")
 PURPOSES = ("matrix_uia", "deactivate")
-#: The methods that can verify again so far; Google and Apple come with their logins.
-METHODS = ("email", "phone", "key")
+#: The methods that can verify again: all the login methods.
+METHODS = ("email", "phone", "key", "google", "apple")
 #: Kind of the code sessions of a second verification (codes.py).
 CODE_KINDS = {"email": "reauth_email", "phone": "reauth_phone"}
 ID_BYTES = 32
 CREDENTIAL_BYTES = 32
 KEY_TTL_MS = keys.CHALLENGE_TTL_MS
+#: Google and Apple: as long as a login's server nonce, for the web flow's sake.
+OIDC_TTL_MS = oidc.SERVER_NONCE_TTL_MS
 CREDENTIAL_TTL_MS = 10 * 60 * 1000
 #: Per client address. Starting costs a puzzle as well for an email or SMS; verifying is
 #: also limited to five codes per session.
 START_LIMIT = Limit(per_second=0.5, burst=20)
 VERIFY_LIMIT = Limit(per_second=0.2, burst=10)
 _CODE_RE = re.compile(rf"[0-9]{{{CODE_DIGITS}}}")
-_UNKNOWN_CHALLENGE = "challenge unknown, used or expired"
 
 
 def _hash(label: bytes, value: str) -> str:
@@ -264,11 +274,12 @@ class ReauthFlow:
         if method not in METHODS:
             raise UsirError(USIR_AUTH_METHOD_DISABLED, method=method)
         self.service.require_available(method)
-        if method == "key":
-            if user_id is None:
+        if method in ("key", *oidc.PROVIDERS):
+            if method == "key" and user_id is None:
                 raise payload.missing("user_id")
             reauth_id = b64url(secrets.token_bytes(ID_BYTES))
-            expires_ts = self.ctx.clock_ms() + KEY_TTL_MS
+            ttl_ms = KEY_TTL_MS if method == "key" else OIDC_TTL_MS
+            expires_ts = self.ctx.clock_ms() + ttl_ms
             await self.store.begin(reauth_id, method, purpose, user_id, uia_session, expires_ts)
             return 200, {"v": 1, "reauth_id": reauth_id, "method": method, "expires_ts": expires_ts}
         raw = payload.string(body, "address", required=True, max_length=320)
@@ -326,12 +337,17 @@ class ReauthFlow:
         await self.ctx.limiter.check("auth.reauth_verify", call.client_address, VERIFY_LIMIT)
         pending = await self.store.pending(reauth_id)  # type: ignore[arg-type]
         if pending is None:
+            # Unknown, used or expired: answered as the method of the request would be.
             if body.get("signature") is not None:
-                raise UsirError(USIR_AUTH_KEY_SIGNATURE_INVALID, _UNKNOWN_CHALLENGE)
+                keys.refuse("wrong_reauth_id")
+            if body.get("id_token") is not None:
+                raise UsirError(USIR_AUTH_OIDC_NONCE_MISMATCH, "reauth_id unknown, used or expired")
             raise UsirError(USIR_AUTH_CODE_EXPIRED)
         self.service.require_available(pending.method)
         if pending.method == "key":
             user_id = await self._check_key(body, reauth_id, pending)  # type: ignore[arg-type]
+        elif pending.method in oidc.PROVIDERS:
+            user_id = await self._check_oidc(body, reauth_id, pending)  # type: ignore[arg-type]
         else:
             user_id = await self._check_code(body, reauth_id, pending)  # type: ignore[arg-type]
         credential, expires_ts = await self.store.issue(user_id, pending.purpose, pending.uia_hash)
@@ -364,20 +380,46 @@ class ReauthFlow:
         user_id = pending.user_id
         account = None if user_id is None else await self.service.keys.account(user_id)
         if account is None:
-            raise UsirError(USIR_AUTH_KEY_SIGNATURE_INVALID, "no such key identity")
-        signed = keys.check_signature(
-            body.get("signature"), account.current_key, api.server_name, self.ctx.clock_ms()
+            # Not a key identity: no key of this account can sign.
+            keys.refuse("bad_signature")
+        keys.check_reauth_signature(
+            body.get("signature"),
+            account.current_key,
+            api.server_name,
+            reauth_id=reauth_id,
+            purpose=pending.purpose,
+            now_ms=self.ctx.clock_ms(),
         )
-        if b64url(signed.challenge) != reauth_id:
-            raise UsirError(USIR_AUTH_KEY_SIGNATURE_INVALID, "signed another challenge")
         info = await api.get_userinfo_by_id(account.user_id)
         if info is None:
-            raise UsirError(USIR_AUTH_KEY_SIGNATURE_INVALID, "no such key identity")
+            keys.refuse("bad_signature")
         if info.is_deactivated:
             raise SynapseError(403, "This account has been deactivated", Codes.USER_DEACTIVATED)
         if not await self.store.finish(reauth_id):
-            raise UsirError(USIR_AUTH_KEY_SIGNATURE_INVALID, _UNKNOWN_CHALLENGE)
+            keys.refuse("wrong_reauth_id")  # used meanwhile
         return account.user_id
+
+    async def _check_oidc(self, body: dict[str, Any], reauth_id: str, pending: Pending) -> str:
+        provider = pending.method
+        text = payload.string(body, "id_token", required=True, max_length=oidc.MAX_TOKEN_CHARS)
+        token = await self.service.check_id_token(provider, text)  # type: ignore[arg-type]
+        expected = oidc.reauth_nonce(b64url_decode(reauth_id), self.ctx.api.server_name)
+        if token.nonce is None or not hmac.compare_digest(
+            token.nonce.encode("utf-8"), expected.encode("ascii")
+        ):
+            raise UsirError(USIR_AUTH_OIDC_NONCE_MISMATCH)
+        digest = self.service.identity_key().digest(provider, token.subject)
+        owner = await self.service.identities.owner(provider, digest)
+        info = None if owner is None else await self.ctx.api.get_userinfo_by_id(owner)
+        if info is None or owner != (pending.user_id or owner):
+            # Another Google or Apple account: this verification can never succeed.
+            await self.store.finish(reauth_id)
+            raise UsirError(USIR_AUTH_REAUTH_WRONG_ACCOUNT)
+        if info.is_deactivated:
+            raise SynapseError(403, "This account has been deactivated", Codes.USER_DEACTIVATED)
+        if not await self.store.finish(reauth_id):
+            raise UsirError(USIR_AUTH_OIDC_NONCE_MISMATCH, "reauth_id used meanwhile")
+        return str(owner)
 
     # -- Matrix user-interactive auth -------------------------------------------------------
 

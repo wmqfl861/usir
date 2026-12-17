@@ -27,8 +27,9 @@ listeners:
       - names: [client, federation]
         compress: false
 
-# Federation goes through the ingress proxy on port 443: Synapse answers
-# /.well-known/matrix/server with "<server name>:443".
+# Federation goes through the ingress proxy on port 443. The proxy answers
+# /.well-known/matrix/server with "<server name>:443" itself (ingress/Caddyfile),
+# also while Synapse restarts; Synapse's answer is the same.
 serve_server_wellknown: true
 
 # Signing keys of other servers are fetched from those servers themselves. A

@@ -43,7 +43,7 @@ SUBPACKAGES: tuple[str, ...] = (
 VERSIONS_TABLE = "usir_common_schema_versions"
 PACKAGE_ROOT = Path(__file__).resolve().parents[1]
 
-_FILE_RE = re.compile(r"^(?P<version>\d{3})_[a-z0-9_]+\.sql$")
+_FILE_RE = re.compile(r"(?P<version>\d{3})_[a-z0-9_]+\.sql")
 _NAME = r'"?(?P<{0}>[A-Za-z_][A-Za-z0-9_]*)"?'
 _STATEMENTS = [
     re.compile(
@@ -142,7 +142,7 @@ def load_migrations(subpackage: str, directory: Path) -> list[Migration]:
     for path in sorted(directory.iterdir()):
         if path.name.startswith(".") or path.suffix != ".sql":
             continue
-        match = _FILE_RE.match(path.name)
+        match = _FILE_RE.fullmatch(path.name)
         if not match:
             raise MigrationError(f"{path}: name must look like 001_what.sql")
         version = int(match.group("version"))

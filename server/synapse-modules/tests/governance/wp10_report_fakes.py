@@ -1,0 +1,384 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""A server with reports to test against: hs1, its rooms and events, made-up accounts.
+
+The encrypted channel ``CHANNEL`` holds the messages of fixtures/megolm.json (made by
+vodozemac), sent by ``CAROL`` of hs2; ``SPACE`` is her server's listed community.
+``World(server_name=THERE)`` is hs2 with the same rooms and events, its own
+communities classed as WP2 would (wp10_handover_fakes.py connects the two).
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import pathlib
+from dataclasses import dataclass, field
+from typing import Any
+
+from synapse.api.errors import SynapseError
+from synapse.util.frozenutils import freeze
+
+from usir_synapse import UsirModule
+from usir_synapse.common import constants
+from usir_synapse.common.rooms import RoomClass, RoomKind
+from usir_synapse.common.router import ADMIN_SESSION_COOKIE, AdminSession, Group
+from usir_synapse.common.testing import FakeAdminApi, FakeModuleApi, FakeRequest, resolve
+from usir_synapse.governance import Governance
+from usir_synapse.governance.megolm import ALGORITHM
+
+FIXTURES = json.loads(
+    (pathlib.Path(__file__).parent / "fixtures" / "megolm.json").read_text(encoding="utf-8")
+)
+A = FIXTURES["sessions"]["a"]
+B = FIXTURES["sessions"]["b"]
+
+HERE, THERE = "hs1.usir.test", "hs2.usir.test"
+SERVICE_HERE, SERVICE_THERE = f"@usir:{HERE}", f"@usir:{THERE}"
+ALICE, BOB, DAVE = f"@alice:{HERE}", f"@bob:{HERE}", f"@dave:{HERE}"
+CAROL = f"@carol:{THERE}"
+COOKIE = "session-of-ak"
+#: 32 bytes of made-up key, base64.
+EVIDENCE_KEY = base64.b64encode(bytes(range(32))).decode("ascii")
+DIRECTORY_URL = "https://directory.usir.test"
+
+
+def rid(c: str) -> str:
+    return "!" + c * 43
+
+
+#: hs2's listed community and its rooms.
+SPACE = rid("s")
+CHANNEL = A["room_id"]  # encrypted chat channel: listed by the space, with marker and parent
+OPEN = rid("o")  # unencrypted channel: only its marker names the space
+PARENTED = rid("p")  # only its m.space.parent (with via) names the space
+CHILD = rid("c")  # only the space's m.space.child lists it
+UNLINKED = rid("n")  # an m.space.parent without via: not a room of the space
+#: Other rooms.
+OTHER_SPACE = rid("x")  # another community of hs2
+OTHER_ROOM = rid("y")  # its channel
+NOT_A_SPACE = rid("z")  # a room of hs2 that is not a space
+UNKNOWN_SPACE = rid("u")  # a community of hs2 this server has none of
+LOCAL_SPACE = rid("l")  # hs1's community, not listed
+LOCAL_CHAT = rid("m")
+LOCAL_ROOM = rid("q")  # a space of hs1 that is no community
+DM_BOB = rid("d")  # alice and bob
+DM_CAROL = rid("e")  # alice and carol
+GROUP = rid("g")  # alice, bob and dave
+
+
+@dataclass
+class Event:
+    sender: str
+    type: str
+    state_key: str | None
+    content: Any = field(default_factory=dict)
+    room_id: str = ""
+
+    def is_state(self) -> bool:
+        return self.state_key is not None
+
+
+class Api(FakeModuleApi):
+    """The rooms this server has, as their current state, and the events it stores."""
+
+    def __init__(self, server_name: str = HERE) -> None:
+        super().__init__(server_name)
+        self.state: dict[str, dict[tuple[str, str], Event]] = {}
+
+    def put(
+        self,
+        room_id: str,
+        event_type: str,
+        state_key: str,
+        content: dict[str, Any],
+        sender: str = SERVICE_THERE,
+    ) -> None:
+        event = Event(sender, event_type, state_key, freeze(content), room_id)
+        self.state.setdefault(room_id, {})[(event_type, state_key)] = event
+
+    def create(self, room_id: str, sender: str, *, space: bool = False) -> None:
+        self.put(room_id, "m.room.create", "", {"type": "m.space"} if space else {}, sender)
+
+    def member(self, room_id: str, user_id: str, membership: str = "join") -> None:
+        self.put(room_id, "m.room.member", user_id, {"membership": membership}, user_id)
+
+    async def get_room_state(self, room_id: str, event_filter: Any = None) -> dict[Any, Any]:
+        state = self.state.get(room_id, {})
+        if event_filter is None:
+            return dict(state)
+        wanted = list(event_filter)
+        return {
+            key: event
+            for key, event in state.items()
+            if any(key[0] == t and (k is None or key[1] == k) for t, k in wanted)
+        }
+
+    def store(
+        self, event_id: str, room_id: str, sender: str, event_type: str, content: Any, **extra: Any
+    ) -> None:
+        self.events[event_id] = {
+            "type": event_type,
+            "room_id": room_id,
+            "sender": sender,
+            "event_id": event_id,
+            "origin_server_ts": 1_700_000_000_000 + len(self.events),
+            "content": content,
+            "unsigned": extra.pop("unsigned", {}),
+            **extra,
+        }
+
+
+def marker(space_id: str, key: str = "general", kind: str = "chat") -> dict[str, Any]:
+    return {"v": 1, "space_id": space_id, "key": key, "kind": kind}
+
+
+def encrypted(session: dict[str, Any], index: int) -> dict[str, Any]:
+    message = next(m for m in session["messages"] if m["index"] == index)
+    return {
+        "algorithm": ALGORITHM,
+        "ciphertext": message["ciphertext"],
+        "session_id": session["session_id"],
+        "device_id": "CAROLPHONE",
+        "sender_key": "c2VuZGVyIGtleSBvZiBjYXJvbA",
+    }
+
+
+def build(api: Api) -> None:
+    api.create(SPACE, SERVICE_THERE, space=True)
+    api.put(SPACE, "m.room.name", "", {"name": "桌游俱乐部"})
+    api.put(SPACE, "org.usir.community", "", {"v": 1, "join_mode": "open"})
+    api.put(
+        SPACE,
+        "org.usir.community.listing",
+        "",
+        {"v": 1, "listed": True, "category": "games", "tags": ["桌游"], "lang": "zh-Hans"},
+    )
+    api.put(SPACE, "m.space.child", CHANNEL, {"via": [THERE], "order": "0"})
+    api.put(SPACE, "m.space.child", CHILD, {"via": [THERE]})
+    api.create(CHANNEL, SERVICE_THERE)
+    api.put(CHANNEL, "org.usir.channel", "", marker(SPACE))
+    api.put(CHANNEL, "m.space.parent", SPACE, {"via": [THERE], "canonical": True})
+    api.put(CHANNEL, "m.room.encryption", "", {"algorithm": ALGORITHM})
+    api.create(OPEN, SERVICE_THERE)
+    api.put(OPEN, "org.usir.channel", "", marker(SPACE, "open"))
+    api.create(PARENTED, SERVICE_THERE)
+    api.put(PARENTED, "m.space.parent", SPACE, {"via": [THERE]})
+    api.create(CHILD, SERVICE_THERE)
+    api.create(UNLINKED, SERVICE_THERE)
+    api.put(UNLINKED, "m.space.parent", SPACE, {})
+    api.create(OTHER_SPACE, SERVICE_THERE, space=True)
+    api.create(OTHER_ROOM, SERVICE_THERE)
+    api.put(OTHER_ROOM, "org.usir.channel", "", marker(OTHER_SPACE))
+    api.create(NOT_A_SPACE, CAROL)
+    api.create(LOCAL_SPACE, SERVICE_HERE, space=True)
+    api.put(LOCAL_SPACE, "org.usir.community", "", {"v": 1, "join_mode": "invite"})
+    api.create(LOCAL_CHAT, SERVICE_HERE)
+    api.create(LOCAL_ROOM, SERVICE_HERE, space=True)
+    api.create(DM_BOB, ALICE)
+    api.member(DM_BOB, ALICE)
+    api.member(DM_BOB, BOB)
+    api.create(DM_CAROL, CAROL)
+    api.member(DM_CAROL, CAROL)
+    api.member(DM_CAROL, ALICE, "leave")
+    api.create(GROUP, ALICE)
+    for user_id in (ALICE, BOB, DAVE):
+        api.member(GROUP, user_id)
+
+    for session, prefix in ((A, "$a"), (B, "$b")):
+        for message in session["messages"]:
+            index = message["index"]
+            api.store(
+                f"{prefix}{index}", CHANNEL, CAROL, "m.room.encrypted", encrypted(session, index)
+            )
+    api.store("$own", CHANNEL, ALICE, "m.room.encrypted", encrypted(A, 4))
+    api.store(
+        "$redacted",
+        CHANNEL,
+        CAROL,
+        "m.room.encrypted",
+        {},
+        unsigned={"redacted_because": {"type": "m.room.redaction", "sender": CAROL}},
+    )
+    api.store("$spam", OPEN, CAROL, "m.room.message", {"msgtype": "m.text", "body": "加我领红包"})
+    api.store(
+        "$spam_name",
+        OPEN,
+        CAROL,
+        "m.room.member",
+        {"membership": "join", "displayname": "领红包找我"},
+        state_key=CAROL,
+    )
+    api.store("$open_encrypted", OPEN, CAROL, "m.room.encrypted", encrypted(A, 5))
+    api.store("$other", OTHER_ROOM, CAROL, "m.room.message", {"msgtype": "m.text", "body": "x"})
+    api.store("$parented", PARENTED, CAROL, "m.room.message", {"msgtype": "m.text", "body": "p"})
+    api.store("$child", CHILD, CAROL, "m.room.message", {"msgtype": "m.text", "body": "c"})
+    api.store("$unlinked", UNLINKED, CAROL, "m.room.message", {"msgtype": "m.text", "body": "u"})
+    api.store("$local", LOCAL_CHAT, DAVE, "m.room.message", {"msgtype": "m.text", "body": "l"})
+    api.store("$bob", DM_BOB, BOB, "m.room.message", {"msgtype": "m.text", "body": "滚"})
+    api.store("$carol", DM_CAROL, CAROL, "m.room.message", {"msgtype": "m.text", "body": "等着"})
+
+
+class Sessions:
+    async def verify(self, token: str) -> AdminSession | None:
+        if token == COOKIE:
+            return AdminSession(session_id="s1", actor="ak", expires_ts=2**50)
+        return None
+
+
+#: WP2's classes of each server's own communities.
+CLASSES: dict[str, dict[str, RoomClass]] = {
+    HERE: {
+        LOCAL_SPACE: RoomClass(RoomKind.SPACE, space_id=LOCAL_SPACE),
+        LOCAL_CHAT: RoomClass(RoomKind.CHAT, space_id=LOCAL_SPACE, channel_key="general"),
+    },
+    THERE: {
+        SPACE: RoomClass(RoomKind.SPACE, space_id=SPACE),
+        CHANNEL: RoomClass(RoomKind.CHAT, space_id=SPACE, channel_key="general"),
+        OPEN: RoomClass(RoomKind.CHAT, space_id=SPACE, channel_key="open"),
+        OTHER_SPACE: RoomClass(RoomKind.SPACE, space_id=OTHER_SPACE),
+        OTHER_ROOM: RoomClass(RoomKind.CHAT, space_id=OTHER_SPACE, channel_key="general"),
+    },
+}
+
+
+class World:
+    def __init__(
+        self,
+        *,
+        evidence_key: str | None = EVIDENCE_KEY,
+        directory_url: str | None = DIRECTORY_URL,
+        server_name: str = HERE,
+    ) -> None:
+        self.server_name = server_name
+        self.api = Api(server_name)
+        build(self.api)
+        self.http = FakeAdminApi(self.api)
+        governance: dict[str, Any] = {}
+        if evidence_key is not None:
+            governance["evidence_key"] = evidence_key
+        config: dict[str, Any] = {"subpackages": ["governance"], "governance": governance}
+        if directory_url is not None:
+            config["subpackages"].append("directory")
+            config["directory"] = {"url": directory_url}
+        self.module = UsirModule(  # type: ignore[arg-type]
+            UsirModule.parse_config(config), self.api, http=self.http
+        )
+        ctx = self.module.ctx
+        ctx.router.install_admin_sessions(Sessions(), owner="test")
+        ctx.rooms.register("test", self._classify)
+        assert resolve(self.module.started)
+        self.tokens = {
+            user_id: self.api.login(user_id)
+            for user_id in (ALICE, BOB, DAVE, CAROL)
+            if self.api.is_mine(user_id)
+        }
+
+    async def _classify(self, room_id: str) -> RoomClass | None:
+        # As WP2 answers: only the rooms of this server's communities.
+        return CLASSES[self.server_name].get(room_id)
+
+    @property
+    def governance(self) -> Governance:
+        part = self.module.part("governance")
+        assert isinstance(part, Governance)
+        return part
+
+    def report(self, body: Any, *, user_id: str = ALICE) -> tuple[int, dict[str, Any]]:
+        request = FakeRequest(
+            "POST",
+            constants.HTTP_CLIENT_V1 + "/reports",
+            json_body=body,
+            headers={"Content-Type": "application/json"},
+            access_token=self.tokens[user_id],
+        )
+        return self._dispatch(Group.CLIENT, request)
+
+    def preview(self, body: Any, *, user_id: str = ALICE) -> tuple[int, dict[str, Any]]:
+        """``previewReportRecipients``."""
+        request = FakeRequest(
+            "POST",
+            constants.HTTP_CLIENT_V1 + "/reports/recipients",
+            json_body=body,
+            headers={"Content-Type": "application/json"},
+            access_token=self.tokens[user_id],
+        )
+        return self._dispatch(Group.CLIENT, request)
+
+    def admin(
+        self,
+        method: str,
+        path: str,
+        body: Any = None,
+        *,
+        cookie: str | None = COOKIE,
+        query: dict[str, str] | None = None,
+    ) -> tuple[int, dict[str, Any]]:
+        json_type = body is not None or method in ("POST", "PUT")  # as the console sends
+        request = FakeRequest(
+            method,
+            constants.HTTP_ADMIN_V1 + path,
+            json_body=body,
+            headers={"Content-Type": "application/json"} if json_type else None,
+            cookies={ADMIN_SESSION_COOKIE: cookie} if cookie is not None else None,
+            query=query,
+        )
+        return self._dispatch(Group.ADMIN, request)
+
+    def _dispatch(self, group: Group, request: FakeRequest) -> tuple[int, dict[str, Any]]:
+        try:
+            return resolve(self.module.ctx.router.dispatch(group, request))  # type: ignore[arg-type]
+        except SynapseError as e:
+            return e.code, e.error_dict(None)
+
+    def allow_many(self) -> None:
+        """More reports a day than the tests make."""
+        resolve(self.module.ctx.tunables.update({"governance.reports_per_day": 1000}))
+
+    def actions(self) -> list[tuple[str, str, str, str | None]]:
+        rows = resolve(self.governance.log.recent())
+        return [(a.actor, a.action, a.target, a.note) for a in reversed(rows)]
+
+    def dump(self) -> str:
+        """Every row of every table, as text: for what must never be stored."""
+        rows = []
+        for table in sorted(self.api.db.tables()):
+            rows.extend(repr(row) for row in self.api.db.query(f"SELECT * FROM {table}"))  # noqa: S608
+        return "\n".join(rows)
+
+
+def community(space_id: str = SPACE, server_name: str = THERE) -> dict[str, Any]:
+    return {"kind": "community", "community": {"server_name": server_name, "space_id": space_id}}
+
+
+def dm(room_id: str = DM_CAROL, user_id: str = CAROL) -> dict[str, Any]:
+    return {"kind": "dm", "room_id": room_id, "user_id": user_id}
+
+
+def megolm(
+    *event_ids: str, start: int = 3, session: dict[str, Any] = A, room_id: str = CHANNEL
+) -> dict[str, Any]:
+    return {
+        "type": "megolm",
+        "room_id": room_id,
+        "event_ids": list(event_ids),
+        "session_key": session["exports"][str(start)],
+    }
+
+
+def room(room_id: str, *event_ids: str) -> dict[str, Any]:
+    return {"type": "room", "room_id": room_id, "event_ids": list(event_ids)}
+
+
+def direct(*messages: tuple[str, int, str]) -> dict[str, Any]:
+    return {
+        "type": "direct",
+        "messages": [{"from": who, "ts": ts, "body": body} for who, ts, body in messages],
+    }
+
+
+def report_body(target: dict[str, Any], *evidence: dict[str, Any], **extra: Any) -> dict[str, Any]:
+    body: dict[str, Any] = {"v": 1, "target": target, "reason": "harassment"}
+    if evidence:
+        body["evidence"] = list(evidence)
+    body.update(extra)
+    return body

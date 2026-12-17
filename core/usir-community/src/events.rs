@@ -1,0 +1,541 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! The community events of C4 (`contracts/events/community/`, defined by
+//! WP2) as the app reads them.
+//!
+//! Parsing is lenient where the contract allows it: a receiver ignores fields
+//! it does not know, and content that does not parse counts as absent. The
+//! reconciler writes the accepted content back over a rejected desired-state
+//! event, so the space's current state is what is in effect.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use usir_types::{EventId, RoomId, Timestamp, UserId};
+
+/// `org.usir.community`: the owner's settings.
+pub const SETTINGS: &str = "org.usir.community";
+/// `org.usir.community.roles`: the admins.
+pub const ROLES: &str = "org.usir.community.roles";
+/// `org.usir.community.channels`: the channel list.
+pub const CHANNELS: &str = "org.usir.community.channels";
+/// `org.usir.community.status`: the reconciler's result.
+pub const STATUS: &str = "org.usir.community.status";
+/// `org.usir.community.mute`: one member muted; the state key is the user ID
+/// without the leading `@`.
+pub const MUTE: &str = "org.usir.community.mute";
+/// `org.usir.community.mute_all`.
+pub const MUTE_ALL: &str = "org.usir.community.mute_all";
+/// `org.usir.community.dissolved`.
+pub const DISSOLVED: &str = "org.usir.community.dissolved";
+/// `org.usir.community.listing`: directory data.
+pub const LISTING: &str = "org.usir.community.listing";
+/// `org.usir.community.join_question`.
+pub const JOIN_QUESTION: &str = "org.usir.community.join_question";
+/// `org.usir.channel`: the marker of a channel room.
+pub const CHANNEL_MARKER: &str = "org.usir.channel";
+/// The field on membership and power-level events the reconciler sends:
+/// the event that caused the action.
+pub const CAUSE_FIELD: &str = "org.usir.cause";
+
+/// How people join.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum JoinMode {
+    /// Anyone may join: the space's join rule is `public`.
+    Open,
+    /// Applicants knock and an admin approves; the channels are encrypted.
+    Approval,
+    /// Only invited people join; the channels are encrypted.
+    Invite,
+}
+
+impl JoinMode {
+    /// Whether the community's channels are end-to-end encrypted.
+    pub fn encrypted(self) -> bool {
+        !matches!(self, Self::Open)
+    }
+}
+
+/// The kind of a channel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChannelKind {
+    /// Announcements: only the owner and admins post.
+    Announcement,
+    /// Group files: one message per file.
+    Files,
+    /// An ordinary channel.
+    Chat,
+}
+
+/// Who may upload group files.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FileUploaders {
+    /// The owner and admins.
+    Admins,
+    /// Every member.
+    Members,
+}
+
+/// `org.usir.community`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Settings {
+    /// The owner.
+    pub owner: UserId,
+    /// How people join.
+    pub join_mode: JoinMode,
+    /// How long chat channel messages are kept on the community's server.
+    pub retention_days: u32,
+    /// Whether new members may see chat channel messages sent before they
+    /// joined. Announcements and group files stay visible.
+    pub history_visible: bool,
+    /// Who may upload group files.
+    pub file_uploaders: FileUploaders,
+}
+
+/// One entry of `org.usir.community.channels`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChannelSpec {
+    /// The channel's stable key.
+    pub key: String,
+    /// Its name.
+    pub name: String,
+    /// Its kind.
+    pub kind: ChannelKind,
+    /// Its position; the list is sorted by it.
+    pub order: u32,
+}
+
+/// Why the reconciler did not apply a desired-state event.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RejectReason {
+    /// The content does not match the schema.
+    InvalidFormat,
+    /// The writer may not change this.
+    InsufficientPower,
+    /// A mute of the owner or an admin.
+    InvalidMuteTarget,
+    /// Over a limit of the server, for example the number of channels.
+    LimitExceeded,
+    /// A change the server does not support, for example back to open.
+    UnsupportedChange,
+    /// A reason this version does not know yet.
+    #[serde(other)]
+    Other,
+}
+
+/// One rejected desired-state event of the status.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Rejected {
+    /// The event.
+    pub event_id: EventId,
+    /// Its type.
+    #[serde(rename = "type")]
+    pub event_type: String,
+    /// Its state key when not empty; for a mute the muted user ID without `@`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state_key: Option<String>,
+    /// Why.
+    pub reason: RejectReason,
+}
+
+/// A member of an encrypted community waiting for channel invitations.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PendingInvite {
+    /// The member.
+    pub user_id: UserId,
+    /// When the member joined the space.
+    pub since: Timestamp,
+    /// Keys of the channels without an invitation, in channel order.
+    pub channels: Vec<String>,
+}
+
+/// `org.usir.community.status`, written only by the service account.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Status {
+    /// The newest desired-state event the reconciler has checked.
+    pub processed_event_id: Option<EventId>,
+    /// Channel key to channel room.
+    pub channels: BTreeMap<String, RoomId>,
+    /// Desired-state events that did not take effect, newest first.
+    pub rejected: Vec<Rejected>,
+    /// Members waiting for channel invitations, the longest waiting first,
+    /// at most 100.
+    pub pending_invites: Vec<PendingInvite>,
+    /// How many members are waiting in all.
+    pub pending_total: u32,
+}
+
+impl Status {
+    /// The channel key of a room the space lists as a channel.
+    pub fn channel_key(&self, room: &RoomId) -> Option<&str> {
+        self.channels
+            .iter()
+            .find(|(_, listed)| *listed == room)
+            .map(|(key, _)| key.as_str())
+    }
+
+    /// The rooms the space lists as channels.
+    pub fn rooms(&self) -> BTreeSet<&RoomId> {
+        self.channels.values().collect()
+    }
+
+    /// The waiting-list entry of `user`.
+    pub fn pending_for(&self, user: &UserId) -> Option<&PendingInvite> {
+        self.pending_invites.iter().find(|p| &p.user_id == user)
+    }
+}
+
+/// `org.usir.community.mute`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Mute {
+    /// When the mute ends.
+    pub until: Timestamp,
+}
+
+/// `org.usir.community.listing`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Listing {
+    /// Whether the community is in the directory.
+    pub listed: bool,
+    /// The interest category.
+    pub category: Option<String>,
+    /// Up to five tags.
+    pub tags: Vec<String>,
+    /// The language.
+    pub lang: Option<String>,
+}
+
+/// `org.usir.channel`: what a channel room says about itself. The kind of a
+/// room is decided by the space's status, never by this marker alone.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChannelMarker {
+    /// The space it claims to belong to.
+    pub space_id: RoomId,
+    /// Its key.
+    pub key: String,
+    /// Its kind.
+    pub kind: ChannelKind,
+}
+
+fn version_ok(content: &Value) -> bool {
+    content.get("v").and_then(Value::as_u64).is_some_and(|v| v >= 1)
+}
+
+fn string(content: &Value, field: &str) -> Option<String> {
+    content.get(field).and_then(Value::as_str).map(ToOwned::to_owned)
+}
+
+fn timestamp(content: &Value, field: &str) -> Option<Timestamp> {
+    content
+        .get(field)
+        .and_then(Value::as_i64)
+        .filter(|ms| *ms >= 0)
+        .map(Timestamp::from_millis)
+}
+
+fn enum_value<T: for<'de> Deserialize<'de>>(content: &Value, field: &str) -> Option<T> {
+    serde_json::from_value(content.get(field)?.clone()).ok()
+}
+
+/// Parses `org.usir.community`.
+pub fn parse_settings(content: &Value) -> Option<Settings> {
+    if !version_ok(content) {
+        return None;
+    }
+    Some(Settings {
+        owner: UserId::new(string(content, "owner")?),
+        join_mode: enum_value(content, "join_mode")?,
+        retention_days: u32::try_from(content.get("retention_days")?.as_u64()?).ok()?,
+        history_visible: content.get("history_visible")?.as_bool()?,
+        file_uploaders: enum_value(content, "file_uploaders")?,
+    })
+}
+
+/// Parses `org.usir.community.roles`: the admins.
+pub fn parse_roles(content: &Value) -> Option<BTreeSet<UserId>> {
+    if !version_ok(content) {
+        return None;
+    }
+    Some(
+        content
+            .get("admins")?
+            .as_array()?
+            .iter()
+            .filter_map(Value::as_str)
+            .map(UserId::new)
+            .collect(),
+    )
+}
+
+/// Parses `org.usir.community.channels`, sorted by order, then key.
+pub fn parse_channels(content: &Value) -> Option<Vec<ChannelSpec>> {
+    if !version_ok(content) {
+        return None;
+    }
+    let mut channels: Vec<ChannelSpec> = content
+        .get("channels")?
+        .as_array()?
+        .iter()
+        .filter_map(|c| serde_json::from_value(c.clone()).ok())
+        .collect();
+    channels.sort_by(|a, b| a.order.cmp(&b.order).then_with(|| a.key.cmp(&b.key)));
+    Some(channels)
+}
+
+/// Parses `org.usir.community.status`.
+pub fn parse_status(content: &Value) -> Option<Status> {
+    if !version_ok(content) {
+        return None;
+    }
+    let channels = content
+        .get("channels")?
+        .as_object()?
+        .iter()
+        .filter_map(|(key, room)| Some((key.clone(), RoomId::new(room.as_str()?))))
+        .collect();
+    let rejected = content
+        .get("rejected")
+        .and_then(Value::as_array)
+        .map(|list| {
+            list.iter()
+                .filter_map(|r| serde_json::from_value(r.clone()).ok())
+                .collect()
+        })
+        .unwrap_or_default();
+    let pending_invites: Vec<PendingInvite> = content
+        .get("pending_invites")
+        .and_then(Value::as_array)
+        .map(|list| {
+            list.iter()
+                .filter_map(|p| {
+                    Some(PendingInvite {
+                        user_id: UserId::new(string(p, "user_id")?),
+                        since: timestamp(p, "since_ts")?,
+                        channels: p
+                            .get("channels")?
+                            .as_array()?
+                            .iter()
+                            .filter_map(Value::as_str)
+                            .map(ToOwned::to_owned)
+                            .collect(),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let pending_total = content
+        .get("pending_total")
+        .and_then(Value::as_u64)
+        .and_then(|n| u32::try_from(n).ok())
+        .unwrap_or(0)
+        .max(u32::try_from(pending_invites.len()).unwrap_or(u32::MAX));
+    Some(Status {
+        processed_event_id: string(content, "processed_event_id").map(EventId::new),
+        channels,
+        rejected,
+        pending_invites,
+        pending_total,
+    })
+}
+
+/// Parses `org.usir.community.mute`; an empty content (the mute lifted)
+/// gives `None`.
+pub fn parse_mute(content: &Value) -> Option<Mute> {
+    if !version_ok(content) {
+        return None;
+    }
+    Some(Mute {
+        until: timestamp(content, "until_ts")?,
+    })
+}
+
+/// Parses `org.usir.community.mute_all`.
+pub fn parse_mute_all(content: &Value) -> bool {
+    version_ok(content) && content.get("enabled").and_then(Value::as_bool).unwrap_or(false)
+}
+
+/// Parses `org.usir.community.dissolved`: when.
+pub fn parse_dissolved(content: &Value) -> Option<Timestamp> {
+    if !version_ok(content) {
+        return None;
+    }
+    timestamp(content, "dissolved_ts")
+}
+
+/// Parses `org.usir.community.listing`.
+pub fn parse_listing(content: &Value) -> Option<Listing> {
+    if !version_ok(content) {
+        return None;
+    }
+    Some(Listing {
+        listed: content.get("listed")?.as_bool()?,
+        category: string(content, "category"),
+        tags: content
+            .get("tags")
+            .and_then(Value::as_array)
+            .map(|t| t.iter().filter_map(Value::as_str).map(ToOwned::to_owned).collect())
+            .unwrap_or_default(),
+        lang: string(content, "lang"),
+    })
+}
+
+/// Parses `org.usir.community.join_question`.
+pub fn parse_join_question(content: &Value) -> Option<String> {
+    if !version_ok(content) {
+        return None;
+    }
+    string(content, "question").filter(|q| !q.is_empty())
+}
+
+/// Parses `org.usir.channel`.
+pub fn parse_channel_marker(content: &Value) -> Option<ChannelMarker> {
+    if !version_ok(content) {
+        return None;
+    }
+    Some(ChannelMarker {
+        space_id: RoomId::new(string(content, "space_id")?),
+        key: string(content, "key")?,
+        kind: enum_value(content, "kind")?,
+    })
+}
+
+/// The event an action of the reconciler followed from (`org.usir.cause` on
+/// a membership or power-level event).
+pub fn parse_cause(content: &Value) -> Option<EventId> {
+    let cause = content.get(CAUSE_FIELD)?;
+    if !version_ok(cause) {
+        return None;
+    }
+    string(cause, "event_id").map(EventId::new)
+}
+
+/// The state key of a mute: the user ID without the leading `@`.
+pub fn mute_state_key(user: &UserId) -> &str {
+    user.as_str().strip_prefix('@').unwrap_or(user.as_str())
+}
+
+/// The user a mute's state key names.
+pub fn mute_target(state_key: &str) -> UserId {
+    UserId::new(format!("@{state_key}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn event_types_are_in_the_namespace() {
+        for name in [
+            SETTINGS,
+            ROLES,
+            CHANNELS,
+            STATUS,
+            MUTE,
+            MUTE_ALL,
+            DISSOLVED,
+            LISTING,
+            JOIN_QUESTION,
+            CHANNEL_MARKER,
+            CAUSE_FIELD,
+        ] {
+            assert!(
+                name.starts_with(&format!("{}.", usir_types::constants::NAMESPACE)),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn settings_need_every_required_field() {
+        let content = json!({
+            "v": 1, "owner": "@o:hs1.usir.test", "join_mode": "approval",
+            "retention_days": 30, "history_visible": true, "file_uploaders": "admins",
+            "future_field": 1,
+        });
+        let settings = parse_settings(&content).expect("valid");
+        assert_eq!(settings.join_mode, JoinMode::Approval);
+        assert!(settings.join_mode.encrypted());
+        for field in [
+            "v",
+            "owner",
+            "join_mode",
+            "retention_days",
+            "history_visible",
+            "file_uploaders",
+        ] {
+            let mut broken = content.clone();
+            broken.as_object_mut().unwrap().remove(field);
+            assert_eq!(parse_settings(&broken), None, "{field}");
+        }
+        let mut unknown = content.clone();
+        unknown["join_mode"] = json!("secret");
+        assert_eq!(parse_settings(&unknown), None);
+    }
+
+    #[test]
+    fn channels_sort_by_order_and_skip_broken_entries() {
+        let content = json!({ "v": 1, "channels": [
+            { "key": "general", "name": "综合", "kind": "chat", "order": 0 },
+            { "key": "files", "name": "群文件", "kind": "files", "order": 2 },
+            { "key": "announcements", "name": "群公告", "kind": "announcement", "order": 1 },
+            { "key": "bad", "name": "x", "kind": "voice", "order": 3 },
+        ]});
+        let channels = parse_channels(&content).expect("valid");
+        let keys: Vec<_> = channels.iter().map(|c| c.key.as_str()).collect();
+        assert_eq!(keys, ["general", "announcements", "files"]);
+    }
+
+    #[test]
+    fn status_reads_the_waiting_list() {
+        let content = json!({
+            "v": 1,
+            "processed_event_id": "$e1",
+            "channels": { "general": "!g", "announcements": "!a" },
+            "rejected": [
+                { "event_id": "$m", "type": MUTE, "state_key": "a:hs1.usir.test", "reason": "invalid_mute_target" },
+                { "event_id": "$n", "type": SETTINGS, "reason": "something_new" },
+            ],
+            "pending_invites": [
+                { "user_id": "@p:hs2.usir.test", "since_ts": 1000, "channels": ["announcements", "general"] },
+            ],
+            "pending_total": 3,
+        });
+        let status = parse_status(&content).expect("valid");
+        assert_eq!(status.channel_key(&RoomId::new("!g")), Some("general"));
+        assert_eq!(status.channel_key(&RoomId::new("!x")), None);
+        assert_eq!(status.rejected[0].reason, RejectReason::InvalidMuteTarget);
+        assert_eq!(status.rejected[1].reason, RejectReason::Other);
+        let waiting = status.pending_for(&UserId::new("@p:hs2.usir.test")).expect("listed");
+        assert_eq!(waiting.since, Timestamp::from_millis(1000));
+        assert_eq!(waiting.channels, ["announcements", "general"]);
+        assert_eq!(status.pending_total, 3);
+    }
+
+    #[test]
+    fn an_empty_mute_lifts_it() {
+        assert_eq!(parse_mute(&json!({})), None);
+        assert_eq!(
+            parse_mute(&json!({ "v": 1, "until_ts": 5 })),
+            Some(Mute {
+                until: Timestamp::from_millis(5)
+            })
+        );
+        let user = UserId::new("@m:hs1.usir.test");
+        assert_eq!(mute_state_key(&user), "m:hs1.usir.test");
+        assert_eq!(mute_target(mute_state_key(&user)), user);
+    }
+
+    #[test]
+    fn cause_comes_from_the_reconciler_field() {
+        let content = json!({ "membership": "leave", CAUSE_FIELD: { "v": 1, "event_id": "$kick" } });
+        assert_eq!(parse_cause(&content), Some(EventId::new("$kick")));
+        assert_eq!(parse_cause(&json!({ "membership": "leave" })), None);
+    }
+}

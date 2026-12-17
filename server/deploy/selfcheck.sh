@@ -38,11 +38,20 @@ if [ "$tls" = internal ]; then
   ca=$(cat "$ca_file")
 fi
 
-exec docker compose --project-directory "$home" -f "$home/compose.yaml" \
-  exec -T -u 991:991 \
-  -e USIR_CHECK_DOMAIN="$domain" \
-  -e USIR_CHECK_TLS="$tls" \
-  -e USIR_CHECK_CA="$ca" \
-  -e USIR_CHECK_RELAY_IP="$relay_ip" \
-  -e USIR_CHECK_PUBLIC_IP="$public_ip" \
-  synapse python -I - <"$here/selfcheck.py"
+compose=(docker compose --project-directory "$home" -f "$home/compose.yaml")
+check=(
+  "${compose[@]}" exec -T -u 991:991
+  -e USIR_CHECK_DOMAIN="$domain"
+  -e USIR_CHECK_TLS="$tls"
+  -e USIR_CHECK_CA="$ca"
+  -e USIR_CHECK_RELAY_IP="$relay_ip"
+  -e USIR_CHECK_PUBLIC_IP="$public_ip"
+  -e USIR_CHECK_LOGS=stdin
+  synapse python -I -c "$(cat "$here/selfcheck.py")"
+)
+
+# First requests with made-up client addresses in every forwarding header, then
+# the checks, with the logs of every container (those requests' included) on
+# standard input: none of the addresses may turn up in them or in the database.
+"${check[@]}" plant </dev/null
+"${compose[@]}" logs --no-color 2>&1 | "${check[@]}"

@@ -19,10 +19,6 @@ version: 1
 # caretaker, which may change them without the cross-wp label. The integration
 # on-call removes a line when the coordinator opens that work package.
 caretakers:
-  wp3: wp0
-  wp4: wp0
-  wp5: wp0
-  wp6: wp0
   wp7: wp0
   wp8: wp0
   wp9: wp0
@@ -159,6 +155,19 @@ paths:
     owner: wp0
     consumers: [wp1, wp2, wp3]
     note: 经 Synapse 回调返回的错误应答，约定在 contracts/errors/README.md
+  # The generator (tools/testvectors/generate.py), the reference implementation
+  # of the first batch and its independent checks stay with wp0. A work package
+  # that defines more formats keeps its reference implementation and case lists
+  # in tools/testvectors/<wpN>/ (generate.py picks up its generators.py) and its
+  # independent checks in tools/tests/test_testvectors_<wpN>.py.
+  - pattern: tools/testvectors/wp4/
+    owner: wp4
+  - pattern: tools/tests/test_testvectors_wp4.py
+    owner: wp4
+  - pattern: tools/testvectors/wp5/
+    owner: wp5
+  - pattern: tools/tests/test_testvectors_wp5.py
+    owner: wp5
 
   # The README files of contracts/ explain the conventions and stay with wp0.
   - pattern: contracts/*/README.md
@@ -368,6 +377,11 @@ paths:
     note: 需求追踪表由 0A 建立，各工作包填自己的行
   - pattern: docs/trace/README.md
     owner: wp0
+
+  # The points the privacy notice must state truthfully, gathered from the
+  # requirements and the plan and handed to the project owner (WP10).
+  - pattern: docs/privacy/
+    owner: wp10
 
   # Protocol documents and threat models: one file per work package, named wpN-*.
   - pattern: docs/protocol/wp4-*

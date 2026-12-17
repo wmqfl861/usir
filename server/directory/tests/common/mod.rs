@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Test harness: a throwaway PostgreSQL database per test, fake homeservers
-//! that serve listings, and a directory wired to them with a manual clock.
+//! that serve listings and hand reports over, and a directory wired to them
+//! with a manual clock.
 //!
 //! The database comes from USIR_DIRECTORY_TEST_DATABASE_URL, a PostgreSQL
 //! URL whose user may create databases. Every test creates its own database
@@ -16,20 +17,27 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::Router;
+use axum::body::Bytes;
 use axum::extract::{Path, State};
-use axum::http::StatusCode;
+use axum::http::{StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use serde_json::{Value, json};
 use url::Url;
 
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use ed25519_dalek::{Signer, SigningKey};
+use usir_directory::admin::ASSERTION_CTX;
 use usir_directory::api::{self, AppState};
+use usir_directory::canonical;
 use usir_directory::clock::{Clock, ManualClock};
 use usir_directory::config::Config;
 use usir_directory::discovery::{Discovery, HttpsWellKnown};
 use usir_directory::event::room_id_of_create_event;
 use usir_directory::fetch::ListingFetcher;
 use usir_directory::net::{Dns, HttpFetcher, StaticDns};
+use usir_directory::reports::{Inbox, ReportFetcher, Taken};
 use usir_directory::store::Store;
 use usir_directory::worker::Worker;
 
@@ -109,10 +117,15 @@ struct FakeState {
     down: Mutex<bool>,
     requests: AtomicUsize,
     version_requests: AtomicUsize,
+    /// Report ID → its pickup token and what the pickup answers, once.
+    reports: Mutex<HashMap<String, (String, Answer)>>,
+    /// The request URI and body of every pickup.
+    pickups: Mutex<Vec<(String, Value)>>,
 }
 
-/// A homeserver that only serves `GET /_usir/public/v1/version` and
-/// `GET /_usir/public/v1/listing/{space_id}`.
+/// A homeserver that only serves `GET /_usir/public/v1/version`,
+/// `GET /_usir/public/v1/listing/{space_id}` and the pickup of reports,
+/// `POST /_usir/public/v1/reports/{report_id}/pickup`.
 pub struct FakeHomeserver {
     pub server_name: String,
     pub addr: SocketAddr,
@@ -152,6 +165,43 @@ async fn listing(State(state): State<Arc<FakeState>>, Path(space_id): Path<Strin
     }
 }
 
+/// A pickup works once, with the token of the report; anything else is 403.
+async fn pickup(
+    State(state): State<Arc<FakeState>>,
+    Path(report_id): Path<String>,
+    uri: Uri,
+    body: Bytes,
+) -> Response {
+    let body: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+    state
+        .pickups
+        .lock()
+        .expect("lock")
+        .push((uri.to_string(), body.clone()));
+    if *state.down.lock().expect("lock") {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    }
+    let token = body.get("pickup_token").and_then(Value::as_str);
+    let answer = {
+        let mut reports = state.reports.lock().expect("lock");
+        match reports.get(&report_id) {
+            Some((t, _)) if Some(t.as_str()) == token => reports.remove(&report_id).map(|r| r.1),
+            _ => None,
+        }
+    };
+    match answer {
+        Some(answer) => respond(answer).await,
+        None => (
+            StatusCode::FORBIDDEN,
+            axum::Json(json!({
+                "errcode": "USIR_GOVERNANCE_PICKUP_TOKEN_INVALID",
+                "error": "The pickup token is not valid",
+            })),
+        )
+            .into_response(),
+    }
+}
+
 async fn respond(answer: Answer) -> Response {
     match answer {
         Answer::Json(v) => axum::Json(v).into_response(),
@@ -175,6 +225,7 @@ impl FakeHomeserver {
         let app = Router::new()
             .route("/_usir/public/v1/version", get(version))
             .route("/_usir/public/v1/listing/{space_id}", get(listing))
+            .route("/_usir/public/v1/reports/{report_id}/pickup", post(pickup))
             .with_state(Arc::clone(&state));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
@@ -223,6 +274,20 @@ impl FakeHomeserver {
     /// How `/version` answers from now on; `None` shows the module again.
     pub fn set_version(&self, answer: Option<Answer>) {
         *self.state.version.lock().expect("lock") = answer;
+    }
+
+    /// Makes a report that a pickup with `token` takes once, answering `answer`.
+    pub fn offer(&self, report_id: &str, token: &str, answer: Answer) {
+        self.state
+            .reports
+            .lock()
+            .expect("lock")
+            .insert(report_id.to_owned(), (token.to_owned(), answer));
+    }
+
+    /// The request URI and body of every pickup so far.
+    pub fn pickups(&self) -> Vec<(String, Value)> {
+        self.state.pickups.lock().expect("lock").clone()
     }
 
     /// Lists a community: serves its card and create event.
@@ -296,6 +361,8 @@ pub struct TestDirectory {
     pub db: Option<TestDb>,
     pub store: Store,
     pub worker: Worker,
+    /// The announced reports; tests run their pickups with `pick_up`.
+    pub inbox: Inbox,
     pub clock: ManualClock,
     pub base: String,
     client: reqwest::Client,
@@ -346,13 +413,28 @@ impl TestDirectory {
             hosts,
             Arc::clone(&clock_arc),
         ));
+        let inbox = Inbox::new(
+            store.clone(),
+            Arc::new(ReportFetcher::new(
+                Arc::clone(&discovery),
+                config.reports.max_copy_bytes,
+            )),
+            Arc::clone(&clock_arc),
+            &config.reports,
+        );
         let worker = Worker::new(
             store.clone(),
             Arc::new(ListingFetcher::new(discovery, Arc::clone(&clock_arc))),
             Arc::clone(&clock_arc),
             config.recheck.clone(),
         );
-        let state = AppState::new(&config, store.clone(), worker.clone(), clock_arc);
+        let state = AppState::new(
+            &config,
+            store.clone(),
+            worker.clone(),
+            inbox.clone(),
+            clock_arc,
+        );
         let app = api::router(state).into_make_service_with_connect_info::<SocketAddr>();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
@@ -369,6 +451,7 @@ impl TestDirectory {
             db: Some(db),
             store,
             worker,
+            inbox,
             clock,
             base: format!("http://{addr}"),
             client,
@@ -401,6 +484,22 @@ impl TestDirectory {
         self.post("/v1/submit", body).await
     }
 
+    /// `POST /v1/reports`; returns the status and the JSON body.
+    pub async fn announce(&self, from_server: &str, report_id: &str, token: &str) -> (u16, Value) {
+        let body = json!({
+            "v": 1,
+            "from_server": from_server,
+            "report_id": report_id,
+            "pickup_token": token,
+        });
+        self.post("/v1/reports", body).await
+    }
+
+    /// Runs the pickups of the waiting announcements.
+    pub async fn pick_up(&self) -> Vec<Taken> {
+        self.inbox.process_waiting().await
+    }
+
     pub async fn post(&self, path: &str, body: Value) -> (u16, Value) {
         let response = self
             .client
@@ -416,6 +515,53 @@ impl TestDirectory {
             status,
             serde_json::from_slice(&bytes).unwrap_or(Value::Null),
         )
+    }
+
+    /// Any request, with headers and an optional JSON body: the status, the
+    /// JSON body (Null when there is none) and the headers.
+    pub async fn request(
+        &self,
+        method: &str,
+        path_and_query: &str,
+        headers: &[(&str, &str)],
+        body: Option<Value>,
+    ) -> (u16, Value, reqwest::header::HeaderMap) {
+        let method = reqwest::Method::from_bytes(method.as_bytes()).expect("method");
+        let mut request = self
+            .client
+            .request(method, format!("{}{path_and_query}", self.base));
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        if let Some(body) = body {
+            request = request
+                .header("content-type", "application/json")
+                .body(serde_json::to_vec(&body).expect("json"));
+        }
+        let response = request.send().await.expect("request");
+        let status = response.status().as_u16();
+        let headers = response.headers().clone();
+        let bytes = response.bytes().await.expect("body");
+        (
+            status,
+            serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+            headers,
+        )
+    }
+
+    /// An admin request with a fresh assertion of `session`.
+    pub async fn admin(
+        &self,
+        method: &str,
+        path_and_query: &str,
+        body: Option<Value>,
+    ) -> (u16, Value) {
+        let token = assertion(ADMIN_SESSION, self.clock.now_ms());
+        let auth = format!("Bearer {token}");
+        let (status, body, _) = self
+            .request(method, path_and_query, &[("authorization", &auth)], body)
+            .await;
+        (status, body)
     }
 
     pub async fn get(&self, path_and_query: &str) -> (u16, Value, reqwest::header::HeaderMap) {
@@ -466,6 +612,93 @@ impl TestDirectory {
     }
 }
 
+/// The answer of a pickup: a report of `space` made on `from_server`, with a
+/// verified encrypted message of `sender` and a failed one.
+pub fn handed_over(report_id: &str, from_server: &str, space: &Space, sender: &str) -> Value {
+    json!({"v": 1, "report": {
+        "report_id": report_id,
+        "from_server": from_server,
+        "created_ts": START_MS - 60_000,
+        "target": {"kind": "community", "community": {"server_name": space.server_name, "space_id": space.id}},
+        "reason": "harassment",
+        "comment": "群主在频道里骂人",
+        "listed": true,
+        "evidence": [
+            {"type": "megolm", "status": "verified", "verified_by": from_server,
+             "room_id": format!("!chat:{}", space.server_name), "event_id": "$abuse",
+             "sender": sender, "origin_server_ts": START_MS - 120_000,
+             "event_type": "m.room.message", "content": {"msgtype": "m.text", "body": "滚出去"}},
+            {"type": "megolm", "status": "failed", "failure": "before_export", "verified_by": from_server,
+             "room_id": format!("!chat:{}", space.server_name), "event_id": "$earlier"},
+        ],
+    }})
+}
+
+/// A report ID of the reporting server, unique per `seed`.
+pub fn report_id(seed: u8) -> String {
+    format!("r_{}", char::from(b'A' + seed % 26).to_string().repeat(22))
+}
+
+/// A pickup token, unique per `seed`.
+pub fn token(seed: u8) -> String {
+    format!("{}{}", char::from(b'a' + seed % 26), "t".repeat(42))
+}
+
 pub fn ip(s: &str) -> IpAddr {
     s.parse().expect("ip")
+}
+
+/// The official server of the admin tests, its assertion key and the origin
+/// of its governance backend.
+pub const OFFICIAL: &str = "usir.test";
+pub const ADMIN_AUDIENCE: &str = "directory.usir.test";
+pub const BACKEND_ORIGIN: &str = "https://usir.test";
+pub const ADMIN_KEY_ID: &str = "k1";
+pub const ADMIN_SESSION: &str = "QmFja2VuZC1zZXNzaW9uLT";
+
+pub fn admin_key() -> SigningKey {
+    SigningKey::from_bytes(&[7; 32])
+}
+
+/// The `[admin]` section that trusts [`admin_key`].
+pub fn admin_config() -> String {
+    let public = URL_SAFE_NO_PAD.encode(admin_key().verifying_key().to_bytes());
+    format!(
+        "[admin]\nissuer = \"{OFFICIAL}\"\naudience = \"{ADMIN_AUDIENCE}\"\n\
+         origins = [\"{BACKEND_ORIGIN}\"]\n[admin.keys]\n\"{ADMIN_KEY_ID}\" = \"{public}\"\n"
+    )
+}
+
+/// Signs `object` (any `sig` replaced) with `key`, as contracts/formats/signing.md says.
+pub fn signed(mut object: Value, key: &SigningKey) -> Value {
+    let map = object.as_object_mut().expect("object");
+    map.remove("sig");
+    let input = canonical::to_canonical(&Value::Object(map.clone())).expect("canonical");
+    let sig = key.sign(&input).to_bytes();
+    map.insert("sig".into(), json!(URL_SAFE_NO_PAD.encode(sig)));
+    object
+}
+
+/// The unsigned assertion of `session`, issued at `now` for five minutes.
+pub fn assertion_object(session: &str, now: i64) -> Value {
+    json!({
+        "v": 1,
+        "ctx": ASSERTION_CTX,
+        "issuer": OFFICIAL,
+        "audience": ADMIN_AUDIENCE,
+        "session_id": session,
+        "key_id": ADMIN_KEY_ID,
+        "issued_ts": now,
+        "expires_ts": now + 5 * 60 * 1000,
+    })
+}
+
+/// A bearer token: the canonical JSON of the signed object, base64url.
+pub fn bearer_token(object: &Value) -> String {
+    URL_SAFE_NO_PAD.encode(canonical::to_canonical(object).expect("canonical"))
+}
+
+/// A valid assertion of `session` at `now`, as a bearer token.
+pub fn assertion(session: &str, now: i64) -> String {
+    bearer_token(&signed(assertion_object(session, now), &admin_key()))
 }
