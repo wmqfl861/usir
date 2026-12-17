@@ -122,7 +122,12 @@ modules:
       # where the login links of tools/dev/env.sh admin point. The evidence key
       # seals the checked content of reports; each server has its own, made by
       # env.sh up and copied here by the entrypoint, deleted with the data by
-      # env.sh reset.
+      # env.sh reset. The directory assertion key signs what the back end shows
+      # the directory's admin API (POST /_usir/admin/v1/directory_assertion); both
+      # servers have one, made and copied the same way, and the directory trusts
+      # hs2's only (env.sh writes its [admin] section), so hs2 plays the official
+      # server.
       governance:
         admin_ui_dir: /usir/admin-ui
         evidence_key_path: /data/usir/evidence_key
+        directory_assertion_key_path: /data/usir/directory_assertion_key
