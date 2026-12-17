@@ -1,0 +1,73 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "org.usir.community.application_closed",
+  "description": "An application (a knock on the space) ended without letting the applicant in. The community's server sends it from its service account to every device of the applicant, on any server, when an owner or admin of any server refuses the application (a kick of the knocking user) or bans the applicant, and when the community is dissolved while the application waits. Nothing is sent when the applicant is invited or withdraws. Matrix sends the leave or ban event only to the servers with members in the space, so this is how an applicant on another server learns the outcome; applicants on the community's server get it too. Not encrypted: the service account's device has no keys. The app takes it only from the service account of community.server_name, which created the space (the sender of m.room.create), and only for a space it has an application to; a message whose ts lies before the app's current application concerns an earlier one and is ignored. Best effort: the app keeps showing when it applied and lets the applicant withdraw or apply again.",
+  "x-usir": {
+    "owner": "wp2",
+    "kind": "to-device",
+    "writer": "service",
+    "encrypted": false,
+    "status": "draft"
+  },
+  "type": "object",
+  "required": [
+    "v",
+    "community",
+    "outcome",
+    "event_id",
+    "ts"
+  ],
+  "properties": {
+    "v": {
+      "$ref": "../defs.schema.json#/$defs/v"
+    },
+    "community": {
+      "$ref": "../defs.schema.json#/$defs/community_ref"
+    },
+    "outcome": {
+      "description": "refused: an owner or admin removed the knock. banned: an owner or admin banned the applicant, who cannot apply again until unbanned. dissolved: the community was dissolved.",
+      "enum": [
+        "refused",
+        "banned",
+        "dissolved"
+      ]
+    },
+    "event_id": {
+      "$ref": "../defs.schema.json#/$defs/event_id",
+      "description": "The leave or ban event in the space that ended the application."
+    },
+    "ts": {
+      "$ref": "../defs.schema.json#/$defs/ts_ms",
+      "description": "origin_server_ts of that event."
+    },
+    "reason": {
+      "description": "The reason given with the refusal or ban, cut to 500 characters. Absent when none was given, and for dissolved.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 500
+    }
+  },
+  "examples": [
+    {
+      "v": 1,
+      "community": {
+        "server_name": "hs1.usir.test",
+        "space_id": "!abcdefghijklmnop:hs1.usir.test"
+      },
+      "outcome": "refused",
+      "event_id": "$abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG",
+      "ts": 1797465600000,
+      "reason": "名额已满"
+    },
+    {
+      "v": 1,
+      "community": {
+        "server_name": "hs1.usir.test",
+        "space_id": "!abcdefghijklmnop:hs1.usir.test"
+      },
+      "outcome": "dissolved",
+      "event_id": "$bbcdefghijklmnopqrstuvwxyz0123456789ABCDEFG",
+      "ts": 1797552000000
+    }
+  ]
+}

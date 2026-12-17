@@ -13,6 +13,7 @@ from __future__ import annotations
 import time
 import urllib.parse
 from collections.abc import Iterator
+from typing import Any
 
 import pytest
 from wp2_synapse import (
@@ -20,6 +21,7 @@ from wp2_synapse import (
     SERVER_NAME,
     SERVICE,
     Synapse,
+    User,
     create,
     login,
     module_errors,
@@ -251,6 +253,94 @@ def test_reachability_comes_from_a_probe_through_the_federation_client(synapse: 
     assert reachability("127.0.0.1:9") == (200, there)  # the same result for a minute
     status, answer = reachability("not a server")
     assert (status, answer["errcode"]) == (400, "M_INVALID_PARAM")
+
+
+class Inbox:
+    """The to-device messages of one device, from incremental syncs."""
+
+    def __init__(self, user: User) -> None:
+        self.user = user
+        self.since: str | None = None
+        self.events: list[dict[str, Any]] = []
+
+    def read(self) -> list[dict[str, Any]]:
+        path = "/_matrix/client/v3/sync?timeout=0"
+        if self.since is not None:
+            path += f"&since={q(self.since)}"
+        status, body = self.user.call("GET", path)
+        assert status == 200, body
+        self.since = body["next_batch"]
+        self.events += body.get("to_device", {}).get("events", [])
+        return self.events
+
+    def closed(self, count: int) -> list[dict[str, Any]]:
+        def enough() -> list[dict[str, Any]] | None:
+            found = [e for e in self.read() if e["type"] == f"{NS}.community.application_closed"]
+            return found if len(found) >= count else None
+
+        return wait_for(f"{count} application_closed messages", enough)
+
+
+def test_refused_banned_and_dissolved_applications_are_told_to_the_applicant(
+    synapse: Synapse,
+) -> None:
+    owner = login(synapse, "gatekeeper")
+    space_id, _ = create(owner, name="审核会", join_mode="approval")
+    applicant, other = login(synapse, "hopeful"), login(synapse, "patient")
+    inbox, other_inbox = Inbox(applicant), Inbox(other)
+    knock = f"/_matrix/client/v3/knock/{q(space_id)}"
+
+    def membership_event(user: User) -> dict[str, Any]:
+        return owner.state(space_id)[("m.room.member", user.user_id)]
+
+    # Let in, and withdrawn: nothing to tell.
+    assert other.call("POST", knock, {"reason": "答案"})[0] == 200
+    invite = {"user_id": other.user_id}
+    assert owner.call("POST", f"/_matrix/client/v3/rooms/{q(space_id)}/invite", invite)[0] == 200
+    assert applicant.call("POST", knock, {"reason": "我喜欢读书"})[0] == 200
+    assert applicant.call("POST", f"/_matrix/client/v3/rooms/{q(space_id)}/leave", {})[0] == 200
+    # Refused with a reason, then banned on applying again.
+    assert applicant.call("POST", knock, {"reason": "我喜欢读书"})[0] == 200
+    kick = {"user_id": applicant.user_id, "reason": "名额已满"}
+    assert owner.call("POST", f"/_matrix/client/v3/rooms/{q(space_id)}/kick", kick)[0] == 200
+    refused = membership_event(applicant)
+    assert applicant.call("POST", knock, {"reason": "再试一次"})[0] == 200
+    ban = {"user_id": applicant.user_id}
+    assert owner.call("POST", f"/_matrix/client/v3/rooms/{q(space_id)}/ban", ban)[0] == 200
+    banned = membership_event(applicant)
+    community = {"server_name": SERVER_NAME, "space_id": space_id}
+    messages = inbox.closed(2)
+    assert all(m["sender"] == SERVICE for m in messages)
+    assert [m["content"] for m in messages] == [
+        {
+            "v": 1,
+            "community": community,
+            "outcome": "refused",
+            "event_id": refused["event_id"],
+            "ts": refused["origin_server_ts"],
+            "reason": "名额已满",
+        },
+        {
+            "v": 1,
+            "community": community,
+            "outcome": "banned",
+            "event_id": banned["event_id"],
+            "ts": banned["origin_server_ts"],
+        },
+    ]
+    # Nothing for the withdrawal (the two above are all) nor for the one let in.
+    assert [e for e in other_inbox.read() if e["type"].startswith(f"{NS}.community.")] == []
+    # Dissolved while waiting: the reconciler removes the applicant, then the rooms.
+    later, _ = create(owner, name="解散会", join_mode="approval")
+    waiting = login(synapse, "waiting")
+    assert waiting.call("POST", f"/_matrix/client/v3/knock/{q(later)}", {})[0] == 200
+    dissolved = {"v": 1, "dissolved_ts": int(time.time() * 1000)}
+    assert owner.put_state(later, f"{NS}.community.dissolved", "", dissolved)[0] == 200
+    [message] = Inbox(waiting).closed(1)
+    assert message["sender"] == SERVICE
+    assert message["content"]["community"] == {"server_name": SERVER_NAME, "space_id": later}
+    assert message["content"]["outcome"] == "dissolved"
+    assert "reason" not in message["content"]
 
 
 def test_the_log_holds_no_message_text_and_no_module_errors(synapse: Synapse) -> None:
