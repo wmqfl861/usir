@@ -14,9 +14,11 @@
 # Both build the core library from source through cargokit
 # (app/rust_builder/) with the Rust of core/rust-toolchain.toml and the
 # Flutter of app/.flutter-version. The packages are kept as artifacts. The
-# self-check runs `flutter test --verbose` into a log file; the job log shows
-# the test's own lines, and when a step fails the end of that log, the
-# emulator's or the simulator's log and, as an artifact, the whole log.
+# tests on the emulator and the simulator run through tools/ci/device-test.sh
+# (`flutter test --verbose` into a log file, started again when the tool
+# misses the app's VM service); the job log shows the test's own lines, and
+# when a step fails the end of the log, the emulator's or the simulator's
+# log and, as an artifact, the whole log.
 #
 # Runs are grouped per branch and never cancelled. GitHub keeps only the
 # newest queued run per group, so only the newest commit waits, and a merge to
@@ -34,7 +36,8 @@ on:
       - tools/ci/install-flutter.sh
       - tools/ci/android-emulator.sh
       - tools/ci/ios_simulator.py
-      - tools/ci/selfcheck-log.sh
+      - tools/ci/device-test.sh
+      - tools/ci/device-test-log.sh
   workflow_dispatch:
     inputs:
       platform:
@@ -93,17 +96,16 @@ jobs:
         timeout-minutes: 20
         run: tools/ci/android-emulator.sh start
       - name: self-check on the emulator
-        timeout-minutes: 30
+        timeout-minutes: 45
         working-directory: app
         run: |
           start=$(date +%s)
-          flutter test integration_test/selfcheck_test.dart -d emulator-5554 --reporter expanded --verbose \
-            >"$RUNNER_TEMP/selfcheck.log" 2>&1
+          ../tools/ci/device-test.sh emulator-5554 integration_test/selfcheck_test.dart "$RUNNER_TEMP/selfcheck.log"
           echo "- self-check on the emulator, build included: $(( $(date +%s) - start )) s" >> "$GITHUB_STEP_SUMMARY"
           grep -o 'USIR_SELFCHECK .*' "$RUNNER_TEMP/selfcheck.log" | sed 's/^/- /' >> "$GITHUB_STEP_SUMMARY"
-      - name: self-check log
+      - name: test logs
         if: always()
-        run: tools/ci/selfcheck-log.sh "${{ job.status }}"
+        run: tools/ci/device-test-log.sh "${{ job.status }}" "$RUNNER_TEMP/selfcheck.log"
       - name: emulator log
         if: failure() || cancelled()
         run: tail -n 200 "$RUNNER_TEMP/emulator.log" || true
@@ -195,24 +197,26 @@ jobs:
           udid=$(tools/ci/ios_simulator.py)
           echo "SIMULATOR=$udid" >> "$GITHUB_ENV"
       - name: self-check on the simulator
-        timeout-minutes: 30
+        timeout-minutes: 45
         working-directory: app
         run: |
           unset OPENSSL_DIR OPENSSL_LIB_DIR OPENSSL_INCLUDE_DIR
           start=$(date +%s)
-          flutter test integration_test/selfcheck_test.dart -d "$SIMULATOR" --reporter expanded --verbose \
-            >"$RUNNER_TEMP/selfcheck.log" 2>&1
+          ../tools/ci/device-test.sh "$SIMULATOR" integration_test/selfcheck_test.dart "$RUNNER_TEMP/selfcheck.log"
           echo "- self-check on the simulator, build included: $(( $(date +%s) - start )) s" >> "$GITHUB_STEP_SUMMARY"
           grep -o 'USIR_SELFCHECK .*' "$RUNNER_TEMP/selfcheck.log" | sed 's/^/- /' >> "$GITHUB_STEP_SUMMARY"
-      - name: self-check log
+      - name: test logs
         if: always()
-        run: tools/ci/selfcheck-log.sh "${{ job.status }}"
+        run: tools/ci/device-test-log.sh "${{ job.status }}" "$RUNNER_TEMP/selfcheck.log"
       - name: simulator log
         if: (failure() || cancelled()) && env.SIMULATOR != ''
         run: |
-          # The app's own log lines and its crash reports, if any.
-          xcrun simctl spawn "$SIMULATOR" log show --last 40m --style compact --predicate 'process == "Runner"' |
-            tail -n 150 || true
+          # The app's own log lines (the VM service's address among them,
+          # when the app printed it) and its crash reports, if any.
+          xcrun simctl spawn "$SIMULATOR" log show --last 60m --style compact --predicate 'process == "Runner"' \
+            >"$RUNNER_TEMP/simulator.log" || true
+          grep -i -E 'vm service|dart vm|flutter:' "$RUNNER_TEMP/simulator.log" | tail -n 40 || true
+          tail -n 80 "$RUNNER_TEMP/simulator.log" || true
           reports=~/Library/Logs/DiagnosticReports
           find "$reports" -maxdepth 1 -type f -mmin -60 -print 2>/dev/null || true
           crash=$(find "$reports" -maxdepth 1 -name 'Runner*' -mmin -60 2>/dev/null | head -n 1 || true)
@@ -221,7 +225,9 @@ jobs:
         if: failure() || cancelled()
         with:
           name: ios-logs
-          path: ${{ runner.temp }}/selfcheck.log
+          path: |
+            ${{ runner.temp }}/selfcheck.log
+            ${{ runner.temp }}/simulator.log
           if-no-files-found: ignore
           retention-days: 7
       - name: simulator package
