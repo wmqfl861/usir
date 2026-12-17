@@ -17,12 +17,14 @@ use matrix_sdk::config::{RequestConfig, StoreConfig, SyncSettings};
 use matrix_sdk::deserialized_responses::RawAnySyncOrStrippedState;
 use matrix_sdk::encryption::identities::UserIdentity;
 use matrix_sdk::ruma::api::client::config::{get_room_account_data, set_room_account_data};
+use matrix_sdk::ruma::api::client::profile::get_profile_field;
 use matrix_sdk::ruma::api::client::room::create_room;
 use matrix_sdk::ruma::api::client::state::get_state_events;
 use matrix_sdk::ruma::events::room::encryption::RoomEncryptionEventContent;
 use matrix_sdk::ruma::events::{
     AnyInitialStateEvent, AnyToDeviceEventContent, InitialStateEvent, RoomAccountDataEventType, StateEventType,
 };
+use matrix_sdk::ruma::profile::{ProfileFieldName, ProfileFieldValue};
 use matrix_sdk::ruma::serde::Raw;
 use matrix_sdk::ruma::{OwnedDeviceId, OwnedRoomId, OwnedRoomOrAliasId, OwnedServerName, OwnedUserId};
 use matrix_sdk::{
@@ -791,6 +793,53 @@ impl MatrixGateway for MatrixClient {
             .map_err(|e| http_error("write account data", &e))?;
         Ok(())
     }
+
+    async fn profile_field(&self, user: &UserId, field: &str) -> Result<Option<Value>> {
+        self.own_user()?;
+        let request = get_profile_field::v3::Request::new(parse_user(user)?, profile_field_name(field)?);
+        // The endpoint asks for no token, but a server may let only its
+        // accounts read profiles, so the token goes along. As for every
+        // request, no retries.
+        let config = RequestConfig::new().disable_retry().force_auth();
+        match self.client.send(request).with_request_config(config).await {
+            Ok(response) => Ok(response
+                .value
+                .filter(|value| value.field_name().as_str() == field)
+                .map(|value| value.value().into_owned())),
+            Err(e) => {
+                let error = http_error("read a profile field", &e);
+                if error.kind == ErrorKind::NotFound {
+                    return Ok(None);
+                }
+                Err(error)
+            }
+        }
+    }
+
+    async fn set_profile_field(&self, field: &str, value: Option<Value>) -> Result<()> {
+        self.own_user()?;
+        let name = profile_field_name(field)?;
+        if matches!(name, ProfileFieldName::DisplayName | ProfileFieldName::AvatarUrl) {
+            return Err(UsirError::invalid_input(
+                "displayname and avatar_url are not set as profile fields",
+            ));
+        }
+        let account = self.client.account();
+        match value {
+            Some(value) => {
+                let value = ProfileFieldValue::new(field, value)
+                    .map_err(|e| UsirError::invalid_input(format!("profile field: {e}")))?;
+                account
+                    .set_profile_field(value)
+                    .await
+                    .map_err(|e| sdk("write a profile field", e))
+            }
+            None => account
+                .delete_profile_field(name)
+                .await
+                .map_err(|e| sdk("delete a profile field", e)),
+        }
+    }
 }
 
 #[async_trait]
@@ -864,6 +913,13 @@ fn servers(via: &[String]) -> Result<Vec<OwnedServerName>> {
             OwnedServerName::try_from(server.as_str()).map_err(|_| UsirError::invalid_input("not a server name"))
         })
         .collect()
+}
+
+fn profile_field_name(field: &str) -> Result<ProfileFieldName> {
+    if field.is_empty() {
+        return Err(UsirError::invalid_input("a profile field needs a name"));
+    }
+    Ok(ProfileFieldName::from(field))
 }
 
 fn parse_user(user: &UserId) -> Result<OwnedUserId> {

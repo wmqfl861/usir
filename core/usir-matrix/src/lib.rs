@@ -21,6 +21,8 @@
 //!   restricted join rule), knocking, leaving, kicks and bans, state events
 //!   and the whole current state of a room, room messages, room account
 //!   data;
+//! - profile fields: reading any account's (extended profiles, Matrix
+//!   1.16), writing and deleting the account's own;
 //! - encrypted to-device messages to chosen devices, the devices of an
 //!   account;
 //! - cross-signing as a separate step that never resets an existing
