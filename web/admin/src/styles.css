@@ -230,3 +230,102 @@ nav section h2 {
 .done {
   font-weight: 600;
 }
+
+.counts {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr));
+  gap: 0.75rem;
+  margin: 1rem 0;
+  padding: 0;
+  list-style: none;
+}
+
+.counts li {
+  display: grid;
+  gap: 0.25rem;
+  padding: 0.75rem 1rem;
+  border: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+  border-radius: 6px;
+}
+
+.counts strong {
+  font-size: 1.5rem;
+}
+
+.tunables ul {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tunable {
+  padding: 0.5rem 0.75rem;
+  border-left: 3px solid transparent;
+}
+
+.tunable.changed {
+  border-left-color: #c27c0e;
+  background: color-mix(in srgb, #c27c0e 6%, transparent);
+}
+
+.tunable p {
+  margin: 0.25rem 0;
+}
+
+.field {
+  display: grid;
+  gap: 0.25rem;
+}
+
+.field.toggle {
+  grid-template-columns: auto 1fr;
+  column-gap: 0.5rem;
+  align-items: start;
+}
+
+.field .key {
+  font-size: 0.75rem;
+  color: color-mix(in srgb, currentColor 60%, transparent);
+  overflow-wrap: anywhere;
+}
+
+.field.toggle .key {
+  grid-column: 2;
+}
+
+.field .value {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.field .value input {
+  width: 12rem;
+}
+
+.save-bar {
+  position: sticky;
+  bottom: 0;
+  margin-top: 1rem;
+  padding: 0.25rem 0;
+  border-top: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+  background: Canvas;
+}
+
+.code {
+  font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  letter-spacing: 0.05em;
+}
+
+.issued {
+  margin-top: 0.75rem;
+  padding: 0.5rem 0.75rem;
+  border-left: 4px solid currentColor;
+}
+
+.issued .code {
+  font-size: 1.25rem;
+  user-select: all;
+}
