@@ -318,7 +318,8 @@ def check_event(
         return Checked(Status.FAILED, e.reason)
     try:
         decrypted = json.loads(plaintext.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError):
+    except (UnicodeDecodeError, ValueError, RecursionError):
+        # The sender chose the plaintext; too deep a nesting ends in RecursionError.
         return Checked(Status.FAILED, "plaintext_not_json")
     if not isinstance(decrypted, dict) or not isinstance(decrypted.get("type"), str):
         return Checked(Status.FAILED, "plaintext_not_event")
