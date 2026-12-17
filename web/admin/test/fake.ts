@@ -15,9 +15,23 @@ type Answer = { status: number; body?: unknown } | (() => never);
 export class FakeServer {
   readonly calls: Recorded[] = [];
   readonly #answers = new Map<string, Answer>();
+  readonly #queued = new Map<string, Answer[]>();
 
   answer(method: string, path: string, status: number, body?: unknown): void {
     this.#answers.set(`${method} ${path}`, { status, body });
+  }
+
+  /** Answers the next calls in turn, before the fixed answer of `answer`. */
+  queue(method: string, path: string, ...answers: { status: number; body?: unknown }[]): void {
+    this.#queued.set(`${method} ${path}`, [
+      ...(this.#queued.get(`${method} ${path}`) ?? []),
+      ...answers,
+    ]);
+  }
+
+  /** The calls to one method and path (or URL). */
+  callsTo(method: string, path: string): Recorded[] {
+    return this.calls.filter((c) => c.method === method && c.url === path);
   }
 
   failNetwork(method: string, path: string): void {
@@ -30,7 +44,8 @@ export class FakeServer {
     const method = init.method ?? "GET";
     const body = typeof init.body === "string" ? JSON.parse(init.body) : undefined;
     this.calls.push({ method, url, init, body });
-    const answer = this.#answers.get(`${method} ${url}`);
+    const answer =
+      this.#queued.get(`${method} ${url}`)?.shift() ?? this.#answers.get(`${method} ${url}`);
     if (answer === undefined) {
       return new Response(JSON.stringify({ errcode: "M_UNRECOGNIZED" }), { status: 404 });
     }

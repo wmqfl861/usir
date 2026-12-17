@@ -28,7 +28,7 @@ export class ApiError extends Error {
   }
 }
 
-type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+export type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
 export class AdminApi {
   readonly #fetch: Fetch;
@@ -68,7 +68,8 @@ export class AdminApi {
   }
 }
 
-async function readJson(response: Response): Promise<Record<string, unknown>> {
+/** The JSON object of an answer; {} for an empty body, a non-object or broken JSON. */
+export async function readJson(response: Response): Promise<Record<string, unknown>> {
   const text = await response.text();
   if (!text) {
     return {};

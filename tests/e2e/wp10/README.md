@@ -16,7 +16,7 @@
 
 ## 浏览器里的检查
 
-`browser/console.mjs` 用真的浏览器（Playwright 驱动的 Chromium）对开发环境的 hs1 走一遍管理后台的登录（验收标准第 11 条）：用 `tools/dev/env.sh admin hs1 link` 为这一次签发的一次性链接登录，链接马上从地址栏和历史里去掉；脚本读不到会话的 Cookie（HttpOnly、SameSite Strict、只对 `/_usir/admin/`），网页不往存储里放东西，请求里没有令牌，只调后台接口的 `session`；在后台里换页、刷新都保持登录；用过的链接和格式不对的链接被拒，后者不发请求；别的页面嵌不进后台；退出后会话结束；没有违反内容安全策略、控制台里没有错误；另外查文件的缓存头、找不到的文件答 404、`/admin` 308 到 `/admin/`。共 24 项，本机约 6 秒。不打印链接和 Cookie，不重启服务器。
+`browser/console.mjs` 用真的浏览器（Playwright 驱动的 Chromium）对开发环境的 hs1 走一遍管理后台的登录（验收标准第 11 条）：用 `tools/dev/env.sh admin hs1 link` 为这一次签发的一次性链接登录，链接马上从地址栏和历史里去掉；脚本读不到会话的 Cookie（HttpOnly、SameSite Strict、只对 `/_usir/admin/`），网页不往存储里放东西，请求里没有令牌，只调后台接口的 `session`，每次载入另问一次目录的断言（hs1 也有断言密钥，网页凭这一问知道后台管不管目录）；在后台里换页、刷新都保持登录；用过的链接和格式不对的链接被拒，后者不发请求；别的页面嵌不进后台；退出后会话结束；没有违反内容安全策略、控制台里没有错误；另外查文件的缓存头、找不到的文件答 404、`/admin` 308 到 `/admin/`。共 24 项，本机约 6 秒。不打印链接和 Cookie，不重启服务器。
 
 ```sh
 tools/dev/env.sh up
@@ -24,6 +24,16 @@ cd tests/e2e/wp10/browser
 npm ci
 npx playwright install chromium    # 流水线里加 --with-deps
 node console.mjs
+```
+
+`browser/directory.mjs` 用同一个浏览器对开发环境走一遍后台里目录的几页（验收标准第 11 条，R10-08，R03-15）。hs2 扮演官方服务器：它的后台的内容安全策略放行目录的地址（模块配置 `governance.directory_console_url`，开发环境里是 `http://127.0.0.1:8092`），导航里有“目录”；依次读目录里的社群（再按状态筛选）、待审核、目录的举报、拒收的服务器和分类，页面上没有出错的提示；在关键词页加入一个这一次现编的词，刷新后在目录的名单里，删掉后又没有了，别的不动。浏览器自己调目录，断言作为 Bearer 令牌，不带 Cookie 和 Referer；对 hs2 只问会话和一份断言，整个过程用这一份，发给 hs2 的请求都不带令牌；网页不往存储里放东西，只有后台会话的 Cookie；没有违反内容安全策略，控制台里没有错误。hs1 也有断言密钥，但目录只对 hs2 的后台开放跨域：浏览器拦下 hs1 的后台对目录的调用，页面说连不上目录；之后脚本自己给目录发一份编造的断言，从 hs1 那段开始，目录的日志里只有这一份被拒，说明 hs1 的断言没有到达目录。共 21 项，本机约 10 秒。不打印链接和断言，不重启服务器。开发环境的两台服务器都配了 `directory_console_url`（WP0，#257）。
+
+```sh
+tools/dev/env.sh up
+cd tests/e2e/wp10/browser
+npm ci
+npx playwright install chromium
+npm run directory
 ```
 
 `browser/site.mjs` 用同一个浏览器检查官网（验收标准第 13、15 条），不需要开发环境：它用 `web/site/tools/serve.ts`（上线的服务器也要照它的规则）在本机一个空闲端口上提供 `web/site/dist`，逐页打开。每个页面只发出对自己的一次请求，`/oidc` 另外只有交还 App 的 `usir://oidc`；没有一个请求带着井号后面的内容；没有页面违反内容安全策略、设置 Cookie 或往存储里放东西；别的网站嵌不进 `/u`；`/u` 和 `/c` 读 `contracts/testvectors/links/links.json` 里 46 条网页链接的结果和核心库一致，井号后面单独变了也重新读；`/oidc` 先从地址栏去掉登录结果，按钮原样交还全部内容，页面上看不到令牌；`/u/`、`/u.html` 不跳转、答 404。共 54 项，本机约 5 秒。`USIR_SITE_DIST=<目录>` 检查别处的构建。
@@ -64,4 +74,4 @@ python3 tests/e2e/wp10/handover.py
 - `community_blocking.py` 开始时重启 hs1 和 hs2。社群甲上架目录，结束时不论成败都下架、解除屏蔽。紧接着它运行 `directory_loop.py` 时，有一次 hs1 的第一次搜索在 30 秒里没等到目录收录，重跑通过。
 - `reports.py` 开始时重启 hs1 和 hs2。它要 hs1 的证据密钥（模块配置 `governance.evidence_key_path`），`tools/dev/env.sh up` 给 hs1 和 hs2 各生成一把（#145）；没有时 hs1 只留核对结果、不留内容，解密那几项不通过。加密消息在 hs1 的容器里用 `megolm_sender.py` 生成（容器里有 `cryptography`），脚本不打印会话密钥。被举报的社群结束时不论成败都下架。
 - `handover.py` 开始时重启 hs1 和 hs2。它和 `reports.py` 一样要证据密钥，hs1 和 hs2 各用自己的那把；没有时 hs2 收到的只有核对结果，看原文那一项不通过。第一个被举报的社群一开始就设为不上架；第二个上架目录，结束时不论成败都下架。加密消息同样在 hs1 的容器里生成，会话密钥不打印。
-- `server_blocking.py`、`accounts.py`、`closure.py`、`media.py`、`community_blocking.py`、`reports.py` 和 `handover.py` 要重启服务器。其中 `reports.py`、`handover.py` 和 `browser/console.mjs` 由 WP0 接进了每晚的端到端流水线（#145、#156、#124），别的现在手动运行。
+- `server_blocking.py`、`accounts.py`、`closure.py`、`media.py`、`community_blocking.py`、`reports.py` 和 `handover.py` 要重启服务器。其中 `reports.py`、`handover.py` 和 `browser/console.mjs` 由 WP0 接进了每晚的端到端流水线（#145、#156、#124），别的现在手动运行。`browser/directory.mjs` 不重启服务器，也手动运行。
