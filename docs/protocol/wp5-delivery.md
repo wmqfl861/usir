@@ -5,7 +5,7 @@
 - 机器可读的定义：`contracts/proto/usir/p2p/v1/frame.proto`（C5 的帧），`contracts/events/dm/org.usir.dm.msg.schema.json`（经服务器的消息），`contracts/events/dm/org.usir.dm.ack.schema.json`（经服务器的回执）
 - 参考实现：`core/usir-dm/src/delivery/`（不做任何输入输出的状态机），性质测试在 `core/usir-dm/tests/delivery/`
 
-本文写给第三方实现者：讲清楚一段私聊里消息怎么编号、怎么排序、怎么确认和补发，按本文实现的客户端能和 U社 App 互通。通道怎么建立、握手和帧的加密另见 WP5 的通道文档（待写）。
+本文写给第三方实现者：讲清楚一段私聊里消息怎么编号、怎么排序、怎么确认和补发，按本文实现的客户端能和 U社 App 互通。握手、帧的加密和编码见 [wp5-session.md](wp5-session.md)。
 
 ## 1. 三条路
 

@@ -5,12 +5,17 @@
 //
 // Layers: signalling (C4 to-device messages org.usir.p2p.*), channel (one reliable,
 // ordered control channel plus one file channel per file in transfer) and frames.
-// After the channel is up both sides run a Noise handshake (pattern suggested NNpsk0,
-// chosen by WP5 and frozen after the G1 security review). The pre-shared key comes
-// from the nonces exchanged in signalling; the prologue binds both user IDs, both
-// device IDs, both DTLS certificate fingerprints and the protocol version. Every
-// frame is then encrypted with the session keys. The public protocol description
-// lives in docs/protocol/.
+// After the channel is up both sides run a Noise handshake, frozen after the G1
+// security review: Noise_NNpsk0_25519_ChaChaPoly_SHA256 on WebRTC channels, and
+// Noise_NKpsk0_25519_ChaChaPoly_SHA256 on face-to-face channels, whose listening
+// phone shows its public key in the QR code. The pre-shared key is HKDF-SHA256 over
+// the nonces of the offer and the answer (or over the QR code's one-time key); the
+// prologue binds the protocol version, the room, the signalling session, both user
+// IDs, both device IDs and both DTLS certificate fingerprints (or the rest of the QR
+// code). Both handshake messages have empty payloads. Every frame is then the
+// plaintext of one transport message, encrypted with the session keys.
+// docs/protocol/wp5-session.md describes the handshake and the frames;
+// contracts/testvectors/p2p/ has the test vectors.
 //
 // Reliability rules shared by the direct, relay and server paths
 // (docs/protocol/wp5-delivery.md has the details):

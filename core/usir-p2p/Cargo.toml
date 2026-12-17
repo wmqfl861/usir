@@ -13,6 +13,10 @@ usir-types.workspace = true
 async-trait.workspace = true
 futures.workspace = true
 webrtc.workspace = true
+snow.workspace = true
+hkdf.workspace = true
+sha2.workspace = true
+zeroize.workspace = true
 
 [dev-dependencies]
 usir-testkit.workspace = true

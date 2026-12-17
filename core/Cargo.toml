@@ -63,6 +63,12 @@ reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no
 # generator, with protox instead of protoc, is core/usir-dm/protogen.
 prost = { version = "0.14.6", default-features = false, features = ["derive", "std"] }
 
+# The Noise handshake of the direct-connection channels (usir-p2p), pinned
+# exactly. Only X25519, ChaCha20-Poly1305 and SHA-256, and no randomness of its
+# own: the ephemeral keys come from usir_types::Rng. The same RustCrypto
+# versions as the rest of the lock file.
+snow = { version = "=0.10.3", default-features = false, features = ["std", "use-chacha20poly1305", "use-sha2", "use-curve25519"] }
+
 # Async and utilities.
 async-trait = "0.1.92"
 futures = "0.3.34"
