@@ -109,4 +109,4 @@ python3 tests/e2e/wp10/announcements.py
 - `handover.py` 开始时重启 hs1 和 hs2。它和 `reports.py` 一样要证据密钥，hs1 和 hs2 各用自己的那把；没有时 hs2 收到的只有核对结果，看原文那一项不通过。第一个被举报的社群一开始就设为不上架；第二个上架目录，结束时不论成败都下架。加密消息同样在 hs1 的容器里生成，会话密钥不打印。
 - `announcements.py` 中途重启一次 hs1。hs1 上原有的公告留着、算进限额，剩下的地方不够时开始就停下；这一次发的公告不论成败结束时都撤下。不要和 `browser/settings.mjs` 同时跑，两者都在 hs1 上发公告。
 - `server_blocking.py`、`accounts.py`、`closure.py`、`media.py`、`community_blocking.py`、`reports.py`、`handover.py` 和 `announcements.py` 要重启服务器。
-- `reports.py`、`handover.py`、`directory_admin.py`、`browser/console.mjs`、`browser/directory.mjs`、`browser/governance.mjs` 和 `browser/settings.mjs` 由 WP0 接进了每晚的端到端流水线（#145、#156、#251、#124、#271、#290、#302），别的现在手动运行。
+- `reports.py`、`handover.py`、`directory_admin.py`、`browser/console.mjs`、`browser/directory.mjs`、`browser/governance.mjs`、`browser/settings.mjs` 和 `browser/delete-account.mjs` 由 WP0 接进了每晚的端到端流水线（#145、#156、#251、#124、#271、#290、#302、#353），别的现在手动运行。
