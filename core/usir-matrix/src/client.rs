@@ -41,20 +41,25 @@ use matrix_sdk_base::crypto::store::{DynCryptoStore, IntoCryptoStore};
 use matrix_sdk_base::crypto::vodozemac::megolm::MegolmMessage;
 use matrix_sdk_base::store::IntoStateStore;
 use serde_json::{Value, json};
-use usir_types::crypto::{MasterKey, OwnCrossSigning, PeerCrossSigning, RoomKeyExport};
+use usir_types::crypto::{
+    MasterKey, OwnCrossSigning, PeerCrossSigning, RecoveryKey, RecoveryOutcome, RecoverySecret, RecoveryState,
+    RoomKeyExport,
+};
 use usir_types::error::codes;
 use usir_types::matrix::{
     CreateRoom, DeviceInfo, DeviceTarget, KeyRule, KeyRuleAlert, Member, Membership, RoomEvent, Session, StateEvent,
     SyncItem, ToDeviceReport, codes as matrix_codes,
 };
 use usir_types::{
-    Clock, CryptoGateway, DeviceId, ErrorKind, EventId, MatrixGateway, Result, RoomId, Timestamp, UserId, UsirError,
+    Clock, CryptoGateway, DeviceId, ErrorKind, EventId, MatrixGateway, Result, RoomId, SecretBytes, Timestamp, UserId,
+    UsirError,
 };
 
 use crate::convert;
 use crate::error::{http_error, join_error, sdk};
 use crate::history::{self, History};
 use crate::key_rules::{KeyRules, Recipients, Refusal};
+use crate::recovery::{self, Recovery};
 use crate::stores::{KeyRuleCryptoStore, KeyRuleStateStore};
 
 /// Which devices get the keys of encrypted messages: the room keys of room
@@ -190,6 +195,14 @@ impl MatrixClient {
             sync_lock: AsyncMutex::new(()),
             subscribers: Mutex::new(Vec::new()),
             alerted: Mutex::new(HashSet::new()),
+        })
+    }
+
+    fn recovery(&self) -> Result<Recovery<'_>> {
+        Ok(Recovery {
+            client: &self.client,
+            store: self.crypto_store.as_ref(),
+            user: self.own_user()?,
         })
     }
 
@@ -1037,14 +1050,24 @@ impl CryptoGateway for MatrixClient {
             .request_user_identity(&own_user)
             .await
             .map_err(|e| sdk("query own identity", e))?;
-        let status = encryption.cross_signing_status().await;
+        // The private keys count only when they are those of the keys the
+        // server shows now.
+        let private = self
+            .crypto_store
+            .load_identity()
+            .await
+            .map_err(|e| UsirError::internal(format!("read the private cross-signing keys: {e}")))?;
+        let has_private_keys = match private {
+            Some(private) if private.status().await.is_complete() => self.recovery()?.is_current(&private).await?,
+            _ => false,
+        };
         let device = encryption
             .get_own_device()
             .await
             .map_err(|e| UsirError::internal(format!("read own device: {e}")))?;
         Ok(OwnCrossSigning {
             master_key: identity.as_ref().and_then(master_key),
-            has_private_keys: status.is_some_and(|s| s.is_complete()),
+            has_private_keys,
             device_signed: device.is_some_and(|d| d.is_cross_signed_by_owner()),
         })
     }
@@ -1108,6 +1131,52 @@ impl CryptoGateway for MatrixClient {
             master_key: identity.as_ref().and_then(master_key),
             verified: identity.is_some_and(|i| i.is_verified()),
         })
+    }
+
+    async fn fetch_peer_cross_signing(&self, user: &UserId) -> Result<PeerCrossSigning> {
+        self.own_user()?;
+        let identity = self
+            .client
+            .encryption()
+            .request_user_identity(&parse_user(user)?)
+            .await
+            .map_err(|e| sdk("query identity", e))?;
+        Ok(PeerCrossSigning {
+            master_key: identity.as_ref().and_then(master_key),
+            verified: identity.is_some_and(|i| i.is_verified()),
+        })
+    }
+
+    fn generate_recovery_key(&self) -> Result<RecoveryKey> {
+        Ok(RecoveryKey::new(recovery::generate_recovery_key().to_string()))
+    }
+
+    async fn recovery_state(&self) -> Result<RecoveryState> {
+        self.recovery()?.state().await
+    }
+
+    async fn enable_recovery(&self, secret: &RecoverySecret) -> Result<()> {
+        self.recovery()?.enable(secret).await
+    }
+
+    async fn recover(&self, secret: &RecoverySecret) -> Result<RecoveryOutcome> {
+        self.recovery()?.recover(secret).await
+    }
+
+    async fn change_recovery_secret(&self, current: &RecoverySecret, new: &RecoverySecret) -> Result<()> {
+        self.recovery()?.change(current, new).await
+    }
+
+    async fn reset_key_backup(&self, recovery: &RecoverySecret) -> Result<()> {
+        self.recovery()?.reset_backup(recovery).await
+    }
+
+    async fn secret(&self, recovery: &RecoverySecret, name: &str) -> Result<Option<SecretBytes>> {
+        self.recovery()?.app_secret(recovery, name).await
+    }
+
+    async fn set_secret(&self, recovery: &RecoverySecret, name: &str, value: &SecretBytes) -> Result<()> {
+        self.recovery()?.set_app_secret(recovery, name, value).await
     }
 }
 

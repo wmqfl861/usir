@@ -66,12 +66,45 @@ pub mod codes {
     /// that event ([`crate::CryptoGateway::export_room_keys`]).
     pub const ROOM_KEY_INDEX_UNAVAILABLE: &str = "USIR_MATRIX_ROOM_KEY_INDEX_UNAVAILABLE";
 
+    /// The account has no secret storage that this app can use
+    /// ([`crate::crypto::RecoveryState::Disabled`]).
+    pub const RECOVERY_DISABLED: &str = "USIR_MATRIX_RECOVERY_DISABLED";
+    /// The description of the default secret storage key has parameters
+    /// the app does not open ([`crate::crypto::RecoverySecret`]); nothing
+    /// was derived from the secret.
+    pub const RECOVERY_PARAMS_REJECTED: &str = "USIR_MATRIX_RECOVERY_PARAMS_REJECTED";
+    /// The passphrase or recovery key does not open the secret storage key.
+    pub const RECOVERY_SECRET_WRONG: &str = "USIR_MATRIX_RECOVERY_SECRET_WRONG";
+    /// The text is not a recovery key, for example a typo that breaks its
+    /// check byte.
+    pub const RECOVERY_KEY_MALFORMED: &str = "USIR_MATRIX_RECOVERY_KEY_MALFORMED";
+    /// A recovery passphrase is shorter than
+    /// [`crate::crypto::RecoveryPassphrase::MIN_CHARS`].
+    pub const RECOVERY_PASSPHRASE_TOO_SHORT: &str = "USIR_MATRIX_RECOVERY_PASSPHRASE_TOO_SHORT";
+    /// The default secret storage key lacks a private cross-signing key.
+    pub const RECOVERY_INCOMPLETE: &str = "USIR_MATRIX_RECOVERY_INCOMPLETE";
+    /// This device does not hold the account's current private
+    /// cross-signing keys.
+    pub const CROSS_SIGNING_KEYS_MISSING: &str = "USIR_MATRIX_CROSS_SIGNING_KEYS_MISSING";
+    /// The private cross-signing keys in secret storage are not those of
+    /// the account's current keys on the server: left from an earlier
+    /// identity, or the server shows keys of its own.
+    pub const CROSS_SIGNING_MISMATCH: &str = "USIR_MATRIX_CROSS_SIGNING_MISMATCH";
+
     /// Every code of this module.
     pub const ALL: &[&str] = &[
         KEY_RULE_MISSING,
         PEER_KEY_CHANGED,
         RESTRICTED_JOIN_DENIED,
         ROOM_KEY_INDEX_UNAVAILABLE,
+        RECOVERY_DISABLED,
+        RECOVERY_PARAMS_REJECTED,
+        RECOVERY_SECRET_WRONG,
+        RECOVERY_KEY_MALFORMED,
+        RECOVERY_PASSPHRASE_TOO_SHORT,
+        RECOVERY_INCOMPLETE,
+        CROSS_SIGNING_KEYS_MISSING,
+        CROSS_SIGNING_MISMATCH,
     ];
 }
 

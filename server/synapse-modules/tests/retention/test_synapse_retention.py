@@ -60,9 +60,14 @@ def test_chat_channels_are_purged_by_the_communitys_days(synapse: Synapse) -> No
 
 
 def test_the_round_logs_numbers_and_no_errors(synapse: Synapse) -> None:
-    text = synapse.log.read_text(encoding="utf-8", errors="replace")
-    rounds = [line for line in text.splitlines() if "purge round over" in line]
-    assert rounds, "no purge round was logged"
+    def logged() -> list[str] | None:
+        # The round logs once every room is done, which may be after the test above
+        # saw its own channel purged.
+        text = synapse.log.read_text(encoding="utf-8", errors="replace")
+        rounds = [line for line in text.splitlines() if "purge round over" in line]
+        return rounds or None
+
+    rounds = wait_for("the purge round's log line", logged, timeout_s=30)
     assert "!" not in rounds[-1] and "@" not in rounds[-1]  # no rooms, no accounts
     errors = module_errors(synapse)
     assert not errors, errors

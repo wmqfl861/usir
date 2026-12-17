@@ -17,6 +17,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use serde_json::Value;
 use usir_matrix::{MatrixClient, MatrixConfig};
 use usir_testkit::devlogin::{DevClock, DevServer};
 use usir_testkit::matrix::conformance::{MatrixHarness, TestAccount, sync_until};
@@ -73,6 +74,49 @@ impl MatrixHarness for SynapseHarness {
             .expect("log in");
         assert_eq!(session.device_id, login.device_id, "the device of the login result");
         TestAccount::new(Arc::new(client))
+    }
+
+    async fn new_device(&self, account: &TestAccount) -> TestAccount {
+        let localpart = account
+            .user_id
+            .as_str()
+            .strip_prefix('@')
+            .and_then(|rest| rest.split(':').next())
+            .expect("a user ID");
+        let login = self
+            .server
+            .login_as(localpart)
+            .await
+            .expect("development login of another device");
+        assert!(!login.new_account, "the account exists");
+        let (dir, key) = self.new_store();
+        let client = self.client_in(&dir, &key).await;
+        client
+            .login_with_token(&login.login_token, &login.device_id)
+            .await
+            .expect("log in");
+        TestAccount::new(Arc::new(client))
+    }
+
+    async fn account_data(&self, account: &TestAccount, event_type: &str) -> Option<Value> {
+        let token = account.matrix.session().expect("session").access_token;
+        match self
+            .server
+            .get_json(&account_data_path(account, event_type), &token)
+            .await
+        {
+            Ok(content) => Some(content),
+            Err(e) if e.code == "M_NOT_FOUND" => None,
+            Err(e) => panic!("read account data: {e:?}"),
+        }
+    }
+
+    async fn put_account_data(&self, account: &TestAccount, event_type: &str, content: Value) {
+        let token = account.matrix.session().expect("session").access_token;
+        self.server
+            .put_json(&account_data_path(account, event_type), &token, &content)
+            .await
+            .expect("write account data");
     }
 
     fn sync_timeout(&self) -> Duration {
@@ -137,6 +181,14 @@ impl MatrixHarness for SynapseHarness {
             );
         }
     }
+}
+
+fn account_data_path(account: &TestAccount, event_type: &str) -> String {
+    format!(
+        "/_matrix/client/v3/user/{}/account_data/{}",
+        encode(account.user_id.as_str()),
+        encode(event_type)
+    )
 }
 
 /// Percent-encodes everything but the unreserved characters.

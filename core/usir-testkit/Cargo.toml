@@ -11,6 +11,8 @@ publish.workspace = true
 [dependencies]
 usir-types.workspace = true
 async-trait.workspace = true
+# The made-up secret storage of the fake Matrix server (matrix/secrets.rs).
+base64.workspace = true
 futures.workspace = true
 serde_json.workspace = true
 tokio = { workspace = true, features = ["sync", "rt-multi-thread", "time", "net"] }

@@ -194,9 +194,12 @@ class BlockedCommunities:
 
     def invite_names_blocked_space(self, event: Any) -> bool:
         """The stripped state another server sent with its invite. Synapse has not
-        checked it yet; a server can only make its own invites fail with it."""
-        unsigned = getattr(event, "unsigned", None)
-        stripped = unsigned.get("invite_room_state") if isinstance(unsigned, Mapping) else None
+        checked it yet; a server can only make its own invites fail with it.
+
+        Synapse's events keep ``unsigned`` in a type of their own (written in Rust),
+        which has ``get`` but is no Mapping."""
+        get = getattr(getattr(event, "unsigned", None), "get", None)
+        stripped = get("invite_room_state") if callable(get) else None
         if not isinstance(stripped, list | tuple):
             return False
         return self.names_blocked_space(
