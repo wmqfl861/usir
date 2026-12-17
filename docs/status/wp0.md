@@ -58,11 +58,11 @@ WP0 分三段：骨架（本线程）、0A 接口约定和服务器底座（本�
 
 0B 第二步（App 底座）已合并的部分：
 
-- 三端打包（PR-C）：`app/` 是只有 Android 和 iOS 的 Flutter 工程（Flutter 3.50.3），`app/rust_builder/` 用 cargokit 在打包时从源码编译核心库；`usir-ffi` 接入 flutter_rust_bridge 2.13.0，`tools/gen_ffi.sh` 生成两侧的绑定。mobile-build 的 ios-core 换成 android 和 ios 两个任务，编出安装包，在模拟器上跑核心库的自检。
-- C1 的入口对象和 Mock 机制（PR-D）：`UsirApp`、它给出的九个子接口对象，以及从私聊和社群打开的 `Conversation`、`Community`，一个对象一个文件，另有长操作的任务对象；Mock 核心也是一个对象一个文件，实现生成的抽象类。
-- 空壳 App（PR-D）：消息、社群、我的三个底部页面，每个功能目录自带中英文文案，“我的”页显示 `session_state`。场景测试对着 Mock 核心和本机版的核心库各跑一遍，截图比对用测试自带的字体。
-- app 流水线（PR-D）：格式、静态检查、绑定和文案类与提交的一致、两种语言的文案一致、生成的 Dart 没有 Mock 拦不住的调用、测试字体包含全部文案的字、对着两种核心的测试和截图比对、Dart、CocoaPods 和 Gradle 依赖的许可证名单。
-- 架构决定记录 0006 改为已采纳（PR-D），补上了 App 的打包。
+- 三端打包（#139）：`app/` 是只有 Android 和 iOS 的 Flutter 工程（Flutter 3.50.3），`app/rust_builder/` 用 cargokit 在打包时从源码编译核心库；`usir-ffi` 接入 flutter_rust_bridge 2.13.0，`tools/gen_ffi.sh` 生成两侧的绑定。mobile-build 的 ios-core 换成 android 和 ios 两个任务，编出安装包，在模拟器上跑核心库的自检。
+- C1 的入口对象和 Mock 机制（#309）：`UsirApp`、它给出的九个子接口对象，以及从私聊和社群打开的 `Conversation`、`Community`，一个对象一个文件，另有长操作的任务对象；Mock 核心也是一个对象一个文件，实现生成的抽象类。
+- 空壳 App（#309）：消息、社群、我的三个底部页面，每个功能目录自带中英文文案，“我的”页显示 `session_state`。场景测试对着 Mock 核心和本机版的核心库各跑一遍，截图比对用测试自带的字体。
+- app 流水线（#309）：格式、静态检查、绑定和文案类与提交的一致、两种语言的文案一致、生成的 Dart 没有 Mock 拦不住的调用、测试字体包含全部文案的字、对着两种核心的测试和截图比对、Dart、CocoaPods 和 Gradle 依赖的许可证名单。
+- 架构决定记录 0006 改为已采纳（#309），补上了 App 的打包。
 
 ## 下一步
 
@@ -170,12 +170,15 @@ G0 的六条要等 0A 和 0B 都完成。骨架这一段的交付物都有测试
 
 - G0 第 3 条的 C1 部分：`UsirApp` 和十一个接口对象编进 `usir-ffi`，`tools/gen_ffi.sh --check` 核对提交的 Dart 绑定和生成的一致，`tools/ci/app_checks.py ffi-calls` 确认生成的 Dart 只在 `UsirApp.open` 和自检里直接调用核心库（CI 的 app / analyze）；Mock 核心实现了全部生成的抽象类，否则编译不过。
 - G0 第 5 条：场景“启动并切换三个底部页面”（`app/test/scenarios/three_tabs.dart`）对着 Mock 核心和本机编出的核心库各跑一遍（CI 的 app / test），断言“我的”页显示出 `session_state` 的第一份快照“未登录”和核心库报告的版本：Mock 核心报告 `mock`，真实的核心库报告 crate 的版本，测试确认两者不同。
+- G0 第 6 条：Android 和 iOS 的安装包里有核心库，两个平台的模拟器上自检都通过：SQLCipher 写入读回、文件是密文，SDK 的存储带密钥打开并写入，WebRTC 生成数据通道的提议（#139 的 mobile-build；耗时、运行器的配置和自检的数据在 ADR 0006 的“影响”）。接 Mock 核心的冒烟测试在两个平台的模拟器上也通过（#309 的 mobile-build）。
+- G0 第 2 条的 app 和 mobile-build 部分：app 流水线的 analyze、test、licenses 和 test font 四个任务由 `ci.yml` 触发并汇总进 `summary`；mobile-build 在主干上每次改动 `core/` 或 `app/` 后运行，失败时由 report 建一条 issue。
 
 ## 没有解决的问题
 
 - Docker Hub 对匿名拉取限流，开发容器和别人共用出口地址，拉新镜像时可能要等。`env.sh up` 会重试，镜像拉过一次就不用再拉。
 - SDK 锁定的 SQLCipher 4.19.0（SQLite 3.53.4）有一条安全公告 RUSTSEC-2026-0502：打开别人伪造的数据库和 `-wal` 文件时可能读到未初始化的内存。修复要 `libsqlite3-sys` 0.40，matrix-sdk 0.20.0 还没跟上，`core/deny.toml` 里暂时列为例外，复查日期 2027-01-31，跟进见 issue #6。在那之前只打开 App 自己在私有目录里建的数据库，备份的导入不直接打开备份里的数据库文件。
 - macOS 运行器偶尔因为 GitHub 的容量不足排不上（“not acquired by Runner”），mobile-build 的任务这时要重新触发。
+- flutter 工具在 iOS 模拟器上偶尔一直等不到 App 的 VM Service 地址（flutter/flutter#181771），`tools/ci/device-test.sh` 等 3 分钟后重来，最多三次；三次都卡住时任务失败，重新触发即可。上游修好以后去掉重试。
 - Android 上的核心库还连不了 HTTPS 的服务器：reqwest 用的 `rustls-platform-verifier` 要在原生层初始化，见 #74，由 WP9 和 WP3 在第一次连真实服务器之前解决。自检不联网，不受影响。
 
 ## 正在等什么
