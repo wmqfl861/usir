@@ -27,6 +27,9 @@ pub struct Config {
     pub limits: LimitsConfig,
     #[serde(default)]
     pub reports: ReportsConfig,
+    /// The admin API; without this section it refuses every request.
+    #[serde(default)]
+    pub admin: Option<AdminConfig>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -186,6 +189,9 @@ pub struct ReportsConfig {
     /// Largest answer of a pickup. A report has up to 20 evidence entries, each
     /// with the content of a message.
     pub max_copy_bytes: usize,
+    /// Resolved reports leave the queue this many days after they were
+    /// resolved (tentative: the project decides before launch).
+    pub resolved_keep_days: i64,
 }
 
 impl Default for ReportsConfig {
@@ -195,7 +201,78 @@ impl Default for ReportsConfig {
             waiting_max: 100,
             concurrency: 4,
             max_copy_bytes: 2 * 1024 * 1024,
+            resolved_keep_days: 90,
         }
+    }
+}
+
+/// The admin API (`/admin/v1`). The official server's governance backend calls
+/// it from the browser, with short-lived assertions that the official server
+/// signs (`DirectoryAssertion` in contracts/http/directory.yaml).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AdminConfig {
+    /// The official server's name, the issuer of the assertions.
+    pub issuer: String,
+    /// This directory's host name: the audience the assertions name.
+    pub audience: String,
+    /// Origins of the governance backend (scheme, host and port, such as
+    /// `https://usir.example`) that may call the admin API from a browser.
+    #[serde(default)]
+    pub origins: Vec<String>,
+    /// The official server's assertion keys: key ID to the Ed25519 public key,
+    /// unpadded base64url. Two at a time while the key is changed.
+    pub keys: BTreeMap<String, String>,
+}
+
+/// An origin as browsers send it: scheme and host, with the port unless it is
+/// the scheme's default; nothing else.
+pub fn normalize_origin(text: &str) -> Option<String> {
+    let url = url::Url::parse(text).ok()?;
+    let bare = url.path() == "/" && url.query().is_none() && url.fragment().is_none();
+    let plain = url.username().is_empty() && url.password().is_none();
+    if !matches!(url.scheme(), "http" | "https") || url.host().is_none() || !bare || !plain {
+        return None;
+    }
+    Some(url.origin().ascii_serialization())
+}
+
+/// Key IDs of assertions (`key_id` in contracts/http/directory.yaml).
+pub fn is_key_id(text: &str) -> bool {
+    (1..=32).contains(&text.len())
+        && text
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'))
+}
+
+impl AdminConfig {
+    fn validate(&self) -> Result<(), ConfigError> {
+        let invalid = |what: &str| Err(ConfigError::Invalid(format!("admin.{what}")));
+        if !crate::ids::is_server_name(&self.issuer) {
+            return invalid("issuer is not a server name");
+        }
+        if !crate::ids::is_server_name(&self.audience) {
+            return invalid("audience is not a host name");
+        }
+        for origin in &self.origins {
+            if normalize_origin(origin).as_deref() != Some(origin.as_str()) {
+                return invalid(
+                    "origins must be origins such as https://usir.example, without a path",
+                );
+            }
+        }
+        if self.keys.is_empty() {
+            return invalid("keys must name at least one key");
+        }
+        for (key_id, key) in &self.keys {
+            if !is_key_id(key_id) {
+                return invalid("keys has a key ID that is not 1 to 32 of A-Z a-z 0-9 _ . -");
+            }
+            if crate::signing::decode_public_key(key).is_err() {
+                return invalid("keys has a value that is not an Ed25519 public key");
+            }
+        }
+        Ok(())
     }
 }
 
@@ -282,10 +359,17 @@ impl Config {
             ));
         }
         let reports = &self.reports;
-        if reports.waiting_max == 0 || reports.concurrency == 0 || reports.max_copy_bytes == 0 {
+        if reports.waiting_max == 0
+            || reports.concurrency == 0
+            || reports.max_copy_bytes == 0
+            || reports.resolved_keep_days <= 0
+        {
             return Err(ConfigError::Invalid(
                 "reports values must be positive".into(),
             ));
+        }
+        if let Some(admin) = &self.admin {
+            admin.validate()?;
         }
         Ok(())
     }
@@ -321,6 +405,63 @@ mod tests {
             Config::from_toml("[database]\nurl = \"postgres://x\"\n[reports]\nconcurrency = 0\n")
                 .is_err()
         );
+    }
+
+    const KEY: &str = "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo";
+
+    fn with_admin(section: &str) -> Result<Config, ConfigError> {
+        Config::from_toml(&format!(
+            "[database]\nurl = \"postgres://x\"\n[admin]\n{section}\n"
+        ))
+    }
+
+    #[test]
+    fn admin_section() {
+        let ok = format!(
+            "issuer = \"usir.example\"\naudience = \"directory.usir.example\"\n\
+             origins = [\"https://usir.example\", \"http://127.0.0.1:8008\"]\n\
+             [admin.keys]\n\"a1\" = \"{KEY}\"\n"
+        );
+        let c = with_admin(&ok).expect("valid");
+        let admin = c.admin.expect("admin");
+        assert_eq!(admin.issuer, "usir.example");
+        assert_eq!(admin.keys.len(), 1);
+        assert!(
+            Config::from_toml("[database]\nurl = \"x\"\n")
+                .expect("valid")
+                .admin
+                .is_none()
+        );
+        for bad in [
+            ok.replace("usir.example\"\naudience", "not a server\"\naudience"),
+            ok.replace("https://usir.example\"", "https://usir.example/admin/\""),
+            ok.replace("https://usir.example\"", "https://usir.example:443\""),
+            ok.replace("https://usir.example\"", "ftp://usir.example\""),
+            ok.replace("\"a1\"", "\"a b\""),
+            ok.replace(KEY, "AQID"),
+            ok.replace(&format!("\"a1\" = \"{KEY}\"\n"), ""),
+        ] {
+            assert!(with_admin(&bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn origins_as_browsers_send_them() {
+        assert_eq!(
+            normalize_origin("https://usir.example").as_deref(),
+            Some("https://usir.example")
+        );
+        assert_eq!(
+            normalize_origin("http://127.0.0.1:8008").as_deref(),
+            Some("http://127.0.0.1:8008")
+        );
+        assert_eq!(
+            normalize_origin("HTTPS://Usir.Example:443/").as_deref(),
+            Some("https://usir.example")
+        );
+        assert_eq!(normalize_origin("https://usir.example/admin"), None);
+        assert_eq!(normalize_origin("https://u@usir.example"), None);
+        assert_eq!(normalize_origin("null"), None);
     }
 
     #[test]

@@ -19,6 +19,7 @@ use crate::text;
 const MIGRATIONS: &[(i32, &str)] = &[
     (1, include_str!("../migrations/0001_init.sql")),
     (2, include_str!("../migrations/0002_reports.sql")),
+    (3, include_str!("../migrations/0003_admin.sql")),
 ];
 
 /// Advisory lock key that serialises migrations between processes.
@@ -97,6 +98,14 @@ macro_rules! entry_columns {
         "server_name, space_id, status, card, content_hash, approved_hash, review_reason, \
          last_error, admin_note, submitted_ts, status_ts, last_ok_ts, next_fetch_ts, attempts, \
          unreachable_since_ts"
+    };
+}
+
+/// Columns read into a [`ReportRow`].
+macro_rules! report_columns {
+    () => {
+        "id, from_server, source_report_id, server_name, space_id, report, received_ts, state, \
+         state_ts, note"
     };
 }
 
@@ -583,18 +592,105 @@ impl Store {
         limit: i64,
         offset: i64,
     ) -> Result<Vec<ReportRow>, sqlx::Error> {
-        let rows = sqlx::query(
-            "SELECT id, from_server, source_report_id, server_name, space_id, report, \
-             received_ts, state, state_ts, note FROM reports \
-             WHERE ($1::text IS NULL OR state = $1) \
-             ORDER BY received_ts DESC, id LIMIT $2 OFFSET $3",
-        )
+        let rows = sqlx::query(concat!(
+            "SELECT ",
+            report_columns!(),
+            " FROM reports WHERE ($1::text IS NULL OR state = $1) \
+             ORDER BY received_ts DESC, id LIMIT $2 OFFSET $3"
+        ))
         .bind(state)
         .bind(limit)
         .bind(offset)
         .fetch_all(&self.pool)
         .await?;
         rows.iter().map(report_from_row).collect()
+    }
+
+    /// One report of the queue.
+    pub async fn report(&self, id: &str) -> Result<Option<ReportRow>, sqlx::Error> {
+        let row = sqlx::query(concat!(
+            "SELECT ",
+            report_columns!(),
+            " FROM reports WHERE id = $1"
+        ))
+        .bind(id)
+        .fetch_optional(&self.pool)
+        .await?;
+        row.as_ref().map(report_from_row).transpose()
+    }
+
+    /// An operator marks a report open or resolved, optionally with a note;
+    /// None when the queue has no such report. The state's time changes only
+    /// with the state.
+    pub async fn set_report_state(
+        &self,
+        id: &str,
+        state: &str,
+        note: Option<&str>,
+        now: i64,
+    ) -> Result<Option<ReportRow>, sqlx::Error> {
+        let row = sqlx::query(concat!(
+            "UPDATE reports SET state_ts = CASE WHEN state = $2 THEN state_ts ELSE $3 END, \
+             state = $2, note = COALESCE($4, note) WHERE id = $1 RETURNING ",
+            report_columns!()
+        ))
+        .bind(id)
+        .bind(state)
+        .bind(now)
+        .bind(note)
+        .fetch_optional(&self.pool)
+        .await?;
+        row.as_ref().map(report_from_row).transpose()
+    }
+
+    /// Deletes the reports resolved before `before`; how many there were.
+    pub async fn delete_resolved_reports(&self, before: i64) -> Result<u64, sqlx::Error> {
+        let done = sqlx::query("DELETE FROM reports WHERE state = 'resolved' AND state_ts < $1")
+            .bind(before)
+            .execute(&self.pool)
+            .await?;
+        Ok(done.rows_affected())
+    }
+
+    /// Records what an operator did, for the directory's own log.
+    pub async fn record_admin_action(
+        &self,
+        session_id: &str,
+        action: &str,
+        target: &str,
+        now: i64,
+    ) -> Result<(), sqlx::Error> {
+        sqlx::query(
+            "INSERT INTO admin_actions (ts, session_id, action, target) VALUES ($1, $2, $3, $4)",
+        )
+        .bind(now)
+        .bind(session_id)
+        .bind(action)
+        .bind(target)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// The latest operator actions, newest first.
+    pub async fn admin_actions(&self, limit: i64) -> Result<Vec<AdminAction>, sqlx::Error> {
+        let rows = sqlx::query(
+            "SELECT ts, session_id, action, target FROM admin_actions \
+             ORDER BY ts DESC, id DESC LIMIT $1",
+        )
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await?;
+        rows.iter()
+            .map(|row| {
+                Ok(AdminAction {
+                    ts: row.try_get("ts")?,
+                    session_id: row.try_get("session_id")?,
+                    action: row.try_get("action")?,
+                    target: row.try_get("target")?,
+                })
+            })
+            .collect()
     }
 
     /// Listed communities whose tokens contain all of `required`, communities
@@ -712,7 +808,8 @@ impl Store {
 
     /// Operator decision on one community: `listed = false` removes it and
     /// keeps it out; `listed = true` restores a removed community or approves
-    /// a held one (for its current content).
+    /// a held one (for its current content). A note alone leaves the status
+    /// and its time as they are.
     pub async fn set_listed(
         &self,
         server_name: &str,
@@ -729,12 +826,14 @@ impl Store {
                     approved_hash = CASE WHEN status = 'review' THEN content_hash ELSE approved_hash END, \
                     review_reason = CASE WHEN status = 'review' THEN NULL ELSE review_reason END, \
                     next_fetch_ts = CASE WHEN status = 'removed' THEN $3 ELSE next_fetch_ts END, \
-                    status_ts = $3, admin_note = COALESCE($4, admin_note) \
+                    status_ts = CASE WHEN status IN ('review', 'removed') THEN $3 ELSE status_ts END, \
+                    admin_note = COALESCE($4, admin_note) \
                  WHERE server_name = $1 AND space_id = $2 AND status <> 'rejected_server'",
             )
         } else {
             sqlx::query(
-                "UPDATE entries SET status = 'removed', status_ts = $3, next_fetch_ts = NULL, \
+                "UPDATE entries SET status = 'removed', next_fetch_ts = NULL, \
+                    status_ts = CASE WHEN status = 'removed' THEN status_ts ELSE $3 END, \
                     tokens = '{}', name_tokens = '{}', admin_note = COALESCE($4, admin_note) \
                  WHERE server_name = $1 AND space_id = $2",
             )
@@ -842,6 +941,15 @@ pub struct NewReport<'a> {
     pub space_id: &'a str,
     /// The details as kept: the reporting server's copy without session keys.
     pub report: &'a Value,
+}
+
+/// One entry of the operators' log.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AdminAction {
+    pub ts: i64,
+    pub session_id: String,
+    pub action: String,
+    pub target: String,
 }
 
 /// A report in the queue.

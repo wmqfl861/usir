@@ -33,15 +33,19 @@ never keeps users' IP addresses. So far:
   deleting this server's, through the admin API (``hooks.media_deleted`` tells WP2).
 - ``console``: the pages of the governance backend (web/admin) at ``/admin/``, from the
   directory of the option ``admin_ui_dir``.
+- ``assertions``: on the official server, the short-lived signed assertions with which
+  the governance backend calls the directory's admin API.
 - ``usage``: the usage check installed into ``ctx.usage``: suspended accounts refused,
   private chat requests and "叫对方上线" counted, the low tier of new key-identity
   accounts.
 - ``GovernancePolicy``: installed into ``ctx.policy``, from memory: whether this server
   deals with another server (``servers``) and whether a community is blocked.
 
-``setup`` returns the ``Governance``. Options: ``admin_ui_dir``, and ``evidence_key`` or
+``setup`` returns the ``Governance``. Options: ``admin_ui_dir``; ``evidence_key`` or
 ``evidence_key_path`` (base64, at least 32 bytes), the key that seals the content of
-report evidence. Without it reports keep only the check results of their evidence.
+report evidence, without which reports keep only the check results of their evidence;
+``directory_assertion_key`` or ``directory_assertion_key_path`` (base64, an Ed25519
+seed of 32 bytes), only on the official server, which needs the ``directory`` section.
 
 Tables start with ``usir_governance_``; upgrade scripts go in ``migrations/`` (see
 ``usir_synapse.common.migrations``). Talks to other sub-packages only through ``common``.
@@ -63,6 +67,7 @@ from usir_synapse.governance.accounts import Accounts, AccountsAdmin, Sanctions
 from usir_synapse.governance.accounts import define_tunables as define_account_tunables
 from usir_synapse.governance.actions import ActionLog
 from usir_synapse.governance.admin import BlockedServersAdmin
+from usir_synapse.governance.assertions import AssertionKey, DirectoryAssertions
 from usir_synapse.governance.blocked_communities import (
     BlockedCommunities,
     BlockedCommunitiesAdmin,
@@ -182,6 +187,7 @@ class Governance:
         fetch_version: VersionFetcher | None = None,
         admin_ui_dir: str | None = None,
         evidence_key: EvidenceKey | None = None,
+        assertion_key: AssertionKey | None = None,
     ) -> None:
         self.ctx = ctx
         self.admin_ui_dir = admin_ui_dir
@@ -300,6 +306,17 @@ class Governance:
         self.reports_api = ReportsApi(
             self.reports, self.log, ctx.clock_ms, self.handovers.handed_over
         )
+        self.assertions: DirectoryAssertions | None = None
+        if assertion_key is not None:
+            audience = directory_host(ctx)
+            if audience is None:
+                raise ValueError(
+                    "governance.directory_assertion_key needs the directory section:"
+                    " the host of its url is the audience of the assertions"
+                )
+            self.assertions = DirectoryAssertions(
+                assertion_key, ctx.api.server_name, audience, self.log, ctx.clock_ms
+            )
 
     def _schedule_probe(self, server_name: str) -> None:
         self._probe_queue.add(server_name)
@@ -339,6 +356,8 @@ class Governance:
             )
         if self.admin_ui_dir is not None:
             self.console = register_console(self.ctx.api, self.admin_ui_dir)
+        if self.assertions is not None:
+            self.assertions.register(self.ctx.router)
         self.ctx.usage.install(self.usage, owner=OWNER)
         self.ctx.policy.install(self.policy, owner=OWNER)
 
@@ -349,6 +368,13 @@ class Governance:
             logger.warning(
                 "governance has no evidence_key_path: reports keep the check results of"
                 " their evidence, not its content"
+            )
+        if self.assertions is not None:
+            logger.info(
+                "directory assertions are signed with key %s; the directory's [admin.keys]"
+                " needs %s",
+                self.assertions.key.key_id,
+                self.assertions.key.directory_line(),
             )
         if self.ctx.tasks.runs_periodic_tasks:
             self.ctx.tasks.every("governance_blocklist", BLOCKLIST_REFRESH_MS, self.blocked.load)
@@ -367,7 +393,15 @@ class Governance:
         await self.reports.purge()
 
 
-OPTIONS = frozenset({"admin_ui_dir", "evidence_key", "evidence_key_path"})
+OPTIONS = frozenset(
+    {
+        "admin_ui_dir",
+        "evidence_key",
+        "evidence_key_path",
+        "directory_assertion_key",
+        "directory_assertion_key_path",
+    }
+)
 
 
 def setup(ctx: ModuleContext, config: Mapping[str, Any]) -> Governance:
@@ -376,12 +410,16 @@ def setup(ctx: ModuleContext, config: Mapping[str, Any]) -> Governance:
     if unknown:
         raise ValueError(
             f"usir_synapse.governance has no options {unknown}; it takes:"
-            " admin_ui_dir, evidence_key_path (or evidence_key)"
+            " admin_ui_dir, evidence_key_path (or evidence_key),"
+            " directory_assertion_key_path (or directory_assertion_key)"
         )
     admin_ui_dir = config.get("admin_ui_dir")
     if admin_ui_dir is not None and not isinstance(admin_ui_dir, str):
         raise ValueError("governance.admin_ui_dir must be the path of a directory")
     evidence_key = EvidenceKey.from_config(config)
-    governance = Governance(ctx, admin_ui_dir=admin_ui_dir, evidence_key=evidence_key)
+    assertion_key = AssertionKey.from_config(config)
+    governance = Governance(
+        ctx, admin_ui_dir=admin_ui_dir, evidence_key=evidence_key, assertion_key=assertion_key
+    )
     governance.register()
     return governance

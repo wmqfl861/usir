@@ -6,10 +6,12 @@
 //! 1. A member on another server joins a channel by the restricted rule right
 //!    after joining the space. Their join of the space is an event of their
 //!    own server and reaches the community's server through federation; until
-//!    it does, the community's server refuses the channel join with 403
-//!    `M_FORBIDDEN`. The app waits half a second and tries again, up to 20
-//!    times, which covered every case WP2 measured, and does not report this
-//!    as a failure.
+//!    it does, the community's server refuses the channel join with 403, which
+//!    the Matrix gateway reports as [`RESTRICTED_JOIN_DENIED`] (C2). The app
+//!    waits half a second and tries again, up to 20 times, which covered every
+//!    case WP2 measured, and does not report this as a failure. Other
+//!    refusals keep the server's code, such as `M_FORBIDDEN` for a ban, and
+//!    are final.
 //! 2. Approving one member sends an invitation to the space and to every
 //!    channel (31 with 30 channels), and the new member accepts as many; they
 //!    all count against the account's rate limits. On 429 the app waits for
@@ -19,13 +21,14 @@
 use std::future::Future;
 use std::time::Duration;
 
+use usir_types::matrix::codes::RESTRICTED_JOIN_DENIED;
 use usir_types::{Clock, ErrorKind, Result, UsirError};
 
 /// How long to wait and how often to try again.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RetryPolicy {
-    /// Tries after a 403 while the space join travels to the community's
-    /// server. Zero for steps where a 403 is final.
+    /// Tries after a [`RESTRICTED_JOIN_DENIED`] while the space join travels
+    /// to the community's server. Zero for steps where a 403 is final.
     pub forbidden_retries: u32,
     /// The wait before each of those tries.
     pub forbidden_wait: Duration,
@@ -60,7 +63,7 @@ impl RetryPolicy {
 /// What the waiting took.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RetryStats {
-    /// 403 answers before the step went through.
+    /// [`RESTRICTED_JOIN_DENIED`] answers before the step went through.
     pub forbidden: u32,
     /// 429 answers before the step went through.
     pub rate_limited: u32,
@@ -71,7 +74,9 @@ pub struct RetryStats {
 /// What to do after an error.
 fn next_wait(policy: &RetryPolicy, stats: &RetryStats, error: &UsirError) -> Option<Duration> {
     match error.kind {
-        ErrorKind::Forbidden if stats.forbidden < policy.forbidden_retries => Some(policy.forbidden_wait),
+        ErrorKind::Forbidden if error.code == RESTRICTED_JOIN_DENIED && stats.forbidden < policy.forbidden_retries => {
+            Some(policy.forbidden_wait)
+        }
         ErrorKind::RateLimited if stats.rate_limited < policy.rate_limited_retries => Some(
             error
                 .retry_after_ms
@@ -128,6 +133,14 @@ mod tests {
     use super::*;
 
     fn forbidden() -> UsirError {
+        UsirError::new(
+            ErrorKind::Forbidden,
+            RESTRICTED_JOIN_DENIED,
+            "join: the account is in none of the rooms the join rule names",
+        )
+    }
+
+    fn banned() -> UsirError {
         UsirError::new(ErrorKind::Forbidden, codes::M_FORBIDDEN, "join: HTTP 403 M_FORBIDDEN")
     }
 
@@ -242,11 +255,32 @@ mod tests {
     #[tokio::test]
     async fn a_403_on_an_invitation_is_final() {
         let clock = ManualClock::default();
-        let step = || async { Err::<(), _>(forbidden()) };
+        let step = || async { Err::<(), _>(banned()) };
         let error = drive(&clock, with_retries(&clock, &RetryPolicy::INVITATIONS, step, |_, _| {}))
             .await
             .unwrap_err();
         assert_eq!(error.kind, ErrorKind::Forbidden);
+    }
+
+    #[tokio::test]
+    async fn a_ban_is_not_waited_out() {
+        let clock = ManualClock::default();
+        let calls = Arc::new(AtomicU32::new(0));
+        let step = || {
+            let calls = calls.clone();
+            async move {
+                calls.fetch_add(1, Ordering::SeqCst);
+                Err::<(), _>(banned())
+            }
+        };
+        let error = drive(
+            &clock,
+            with_retries(&clock, &RetryPolicy::RESTRICTED_JOIN, step, |_, _| {}),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(error.code, codes::M_FORBIDDEN);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
     }
 
     #[tokio::test]

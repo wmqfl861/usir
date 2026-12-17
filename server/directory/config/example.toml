@@ -50,3 +50,18 @@ per_server_per_hour = 100
 waiting_max = 100        # announcements waiting for their pickup, then 429
 concurrency = 4
 max_copy_bytes = 2097152
+# Resolved reports leave the queue after this many days.
+resolved_keep_days = 90
+
+# The admin API (/admin/v1), which the governance backend of the official
+# server calls from the browser. Without this section every admin request
+# gets 401. For example:
+#
+# [admin]
+# issuer = "usir.example"                # the official server's name
+# audience = "directory.usir.example"    # this directory's host name
+# origins = ["https://usir.example"]     # where the governance backend runs
+# [admin.keys]
+# # The official server's assertion keys: key ID = Ed25519 public key,
+# # unpadded base64url. Two at a time while the key is changed.
+# k1 = "<43 characters>"

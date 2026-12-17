@@ -1,0 +1,58 @@
+{
+  "channels": 30,
+  "checks": [
+    {
+      "detail": {
+        "error": "USIR_MATRIX_KEY_RULE_MISSING"
+      },
+      "name": "key rule: an encrypted message without a key rule is not sent",
+      "ok": true
+    },
+    {
+      "detail": {
+        "sent_by_the_other": 3
+      },
+      "name": "key rule: members on the community's server still read every message",
+      "ok": true
+    },
+    {
+      "detail": {
+        "read": 4,
+        "sent": 4
+      },
+      "name": "key rule: a member on the other server still reads every message",
+      "ok": true
+    },
+    {
+      "detail": {
+        "read_by_service": 0,
+        "sent": 4
+      },
+      "name": "key rule: the service account with a cross-signed device reads none of the messages sent under the key rule",
+      "ok": true
+    },
+    {
+      "detail": {
+        "read_by_service": 1,
+        "sent": 1
+      },
+      "name": "key rule, control: it reads the owner's message sent with plain matrix-sdk, so the test can see a leak",
+      "ok": true
+    },
+    {
+      "detail": {
+        "alerts": 2
+      },
+      "name": "key rule: the members' apps are told that the creator has a device (KeyRuleAlert::CreatorDevice)",
+      "ok": true
+    }
+  ],
+  "data": {
+    "key_rule.service_device_keys_uploaded": "1",
+    "run_s": 43.863
+  },
+  "scenario": "keyrule",
+  "sessions_per_chat": 20,
+  "sessions_per_other": 6,
+  "started_ms": 1797470439111
+}

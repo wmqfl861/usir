@@ -1,0 +1,766 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! The admin API (`/admin/v1`): only with an assertion that the official
+//! server signed, readable from the governance backend's origin only; the
+//! operators' decisions on communities, the lists of refused servers,
+//! keywords and categories, and the report queue. The database is real; hs1
+//! and hs2 are fake homeservers.
+
+mod common;
+
+use common::*;
+use serde_json::{Value, json};
+use usir_directory::clock::Clock;
+use usir_directory::reports::{Taken, purge_resolved_once};
+use usir_directory::store::AdminAction;
+
+const HS1: &str = "hs1.usir.test";
+const HS2: &str = "hs2.usir.test";
+const BOB: &str = "@bob:hs2.usir.test";
+const INVALID: &str = "USIR_DIRECTORY_ASSERTION_INVALID";
+
+/// Every admin route, with a body where it takes one.
+fn routes(space_id: &str) -> Vec<(&'static str, String, Option<Value>)> {
+    vec![
+        ("GET", "/admin/v1/session".into(), None),
+        ("GET", "/admin/v1/listings".into(), None),
+        (
+            "PATCH",
+            format!("/admin/v1/listings/{HS2}/{space_id}"),
+            Some(json!({"v": 1, "listed": false})),
+        ),
+        ("GET", "/admin/v1/rejected_servers".into(), None),
+        (
+            "PUT",
+            "/admin/v1/rejected_servers".into(),
+            Some(json!({"v": 1, "items": [HS2]})),
+        ),
+        ("GET", "/admin/v1/reports".into(), None),
+        (
+            "PUT",
+            "/admin/v1/reports/dr_AAAAAAAAAAAAAAAAAAAAAA".into(),
+            Some(json!({"v": 1, "state": "resolved"})),
+        ),
+        ("GET", "/admin/v1/review_queue".into(), None),
+        ("GET", "/admin/v1/keywords".into(), None),
+        (
+            "PUT",
+            "/admin/v1/keywords".into(),
+            Some(json!({"v": 1, "items": ["x"]})),
+        ),
+        (
+            "PUT",
+            "/admin/v1/categories".into(),
+            Some(json!({"v": 1, "version": 1, "categories": []})),
+        ),
+    ]
+}
+
+/// hs1 and hs2, a directory with the `[admin]` section, and a listed
+/// community of hs2.
+async fn setup() -> (FakeHomeserver, FakeHomeserver, TestDirectory, Space) {
+    let hs1 = FakeHomeserver::start(HS1).await;
+    let hs2 = FakeHomeserver::start(HS2).await;
+    let dir = TestDirectory::with_homeservers(&[&hs1, &hs2], &admin_config()).await;
+    let listed = space(HS2, 1);
+    hs2.list(
+        &listed,
+        card(
+            &listed,
+            "夜跑团",
+            "每周三晚上一起跑步",
+            "sports",
+            &["跑步"],
+            40,
+        ),
+    );
+    assert_eq!(dir.submit(HS2, &listed.id).await.0, 202);
+    assert_eq!(dir.status(HS2, &listed.id).await.as_deref(), Some("listed"));
+    (hs1, hs2, dir, listed)
+}
+
+async fn actions(dir: &TestDirectory) -> Vec<(String, String)> {
+    let mut log: Vec<AdminAction> = dir.store.admin_actions(100).await.expect("log");
+    log.reverse();
+    log.into_iter()
+        .map(|a| {
+            assert_eq!(a.session_id, ADMIN_SESSION);
+            (a.action, a.target)
+        })
+        .collect()
+}
+
+fn pair(action: &str, target: &str) -> (String, String) {
+    (action.to_owned(), target.to_owned())
+}
+
+#[tokio::test]
+async fn only_assertions_of_the_official_server_open_the_admin_api() {
+    let (_hs1, _hs2, dir, listed) = setup().await;
+    let now = dir.clock.now_ms();
+    let other_key = ed25519_dalek::SigningKey::from_bytes(&[8; 32]);
+    let expired = assertion_object(ADMIN_SESSION, now - 10 * 60 * 1000);
+    let mut wrong_audience = assertion_object(ADMIN_SESSION, now);
+    wrong_audience["audience"] = json!("other.usir.test");
+    let mut wrong_issuer = assertion_object(ADMIN_SESSION, now);
+    wrong_issuer["issuer"] = json!(HS1);
+    let mut too_long = assertion_object(ADMIN_SESSION, now);
+    too_long["expires_ts"] = json!(now + 11 * 60 * 1000);
+    let refused = [
+        String::new(),
+        "Bearer".to_owned(),
+        "Bearer not-an-assertion".to_owned(),
+        format!("Basic {}", assertion(ADMIN_SESSION, now)),
+        format!(
+            "Bearer {}",
+            bearer_token(&signed(assertion_object(ADMIN_SESSION, now), &other_key))
+        ),
+        format!("Bearer {}", bearer_token(&signed(expired, &admin_key()))),
+        format!(
+            "Bearer {}",
+            bearer_token(&signed(wrong_audience, &admin_key()))
+        ),
+        format!(
+            "Bearer {}",
+            bearer_token(&signed(wrong_issuer, &admin_key()))
+        ),
+        format!("Bearer {}", bearer_token(&signed(too_long, &admin_key()))),
+    ];
+    for (method, path, body) in routes(&listed.id) {
+        for auth in &refused {
+            let headers: Vec<(&str, &str)> = if auth.is_empty() {
+                vec![]
+            } else {
+                vec![("authorization", auth.as_str())]
+            };
+            let (status, got, _) = dir.request(method, &path, &headers, body.clone()).await;
+            assert_eq!(
+                (status, got["errcode"].as_str()),
+                (401, Some(INVALID)),
+                "{method} {path} {auth}"
+            );
+        }
+    }
+    // Nothing happened.
+    assert_eq!(dir.status(HS2, &listed.id).await.as_deref(), Some("listed"));
+    assert!(dir.store.rejected_servers().await.expect("list").is_empty());
+    assert!(actions(&dir).await.is_empty());
+
+    // A valid one, also with another lower-case scheme name.
+    let (status, got) = dir.admin("GET", "/admin/v1/session", None).await;
+    assert_eq!(status, 200);
+    assert_eq!(got["assertion"]["session_id"], json!(ADMIN_SESSION));
+    assert_eq!(got["assertion"]["issuer"], json!(OFFICIAL));
+    assert_eq!(got["assertion"]["sig"].as_str().map(str::len), Some(86));
+    let auth = format!("bearer {}", assertion(ADMIN_SESSION, now));
+    let (status, _, _) = dir
+        .request(
+            "GET",
+            "/admin/v1/session",
+            &[("authorization", &auth)],
+            None,
+        )
+        .await;
+    assert_eq!(status, 200);
+    // Issued up to a minute ahead (clock skew), and valid until it expires.
+    let ahead = format!("Bearer {}", assertion(ADMIN_SESSION, now + 59_000));
+    let (status, _, _) = dir
+        .request(
+            "GET",
+            "/admin/v1/session",
+            &[("authorization", &ahead)],
+            None,
+        )
+        .await;
+    assert_eq!(status, 200);
+    let token = format!("Bearer {}", assertion(ADMIN_SESSION, now));
+    dir.clock.advance(5 * 60 * 1000);
+    let (status, _, _) = dir
+        .request(
+            "GET",
+            "/admin/v1/session",
+            &[("authorization", &token)],
+            None,
+        )
+        .await;
+    assert_eq!(status, 401);
+    dir.finish().await;
+}
+
+#[tokio::test]
+async fn without_an_admin_section_everything_is_refused() {
+    let hs2 = FakeHomeserver::start(HS2).await;
+    let dir = TestDirectory::with_homeservers(&[&hs2], "").await;
+    for (method, path, body) in routes(&space(HS2, 1).id) {
+        let (status, got) = dir.admin(method, &path, body).await;
+        assert_eq!(
+            (status, got["errcode"].as_str()),
+            (401, Some(INVALID)),
+            "{method} {path}"
+        );
+    }
+    dir.finish().await;
+}
+
+#[tokio::test]
+async fn only_the_backend_origin_reads_the_answers() {
+    let (_hs1, _hs2, dir, _listed) = setup().await;
+    let preflight = |origin: &'static str| {
+        let dir = &dir;
+        async move {
+            dir.request(
+                "OPTIONS",
+                "/admin/v1/keywords",
+                &[
+                    ("origin", origin),
+                    ("access-control-request-method", "PUT"),
+                    (
+                        "access-control-request-headers",
+                        "authorization, content-type",
+                    ),
+                ],
+                None,
+            )
+            .await
+        }
+    };
+    let (status, _, headers) = preflight(BACKEND_ORIGIN).await;
+    assert_eq!(status, 204);
+    let header = |h: &reqwest::header::HeaderMap, name: &str| {
+        h.get(name).and_then(|v| v.to_str().ok()).map(str::to_owned)
+    };
+    assert_eq!(
+        header(&headers, "access-control-allow-origin").as_deref(),
+        Some(BACKEND_ORIGIN)
+    );
+    assert_eq!(
+        header(&headers, "access-control-allow-methods").as_deref(),
+        Some("GET, PUT, PATCH")
+    );
+    assert_eq!(
+        header(&headers, "access-control-allow-headers").as_deref(),
+        Some("Authorization, Content-Type")
+    );
+    assert_eq!(header(&headers, "access-control-allow-credentials"), None);
+    assert_eq!(header(&headers, "vary").as_deref(), Some("Origin"));
+
+    for origin in [
+        "https://evil.example",
+        "https://usir.test.evil.example",
+        "null",
+    ] {
+        let (status, _, headers) = preflight(origin).await;
+        assert_eq!(status, 204);
+        assert_eq!(
+            header(&headers, "access-control-allow-origin"),
+            None,
+            "{origin}"
+        );
+        assert_eq!(header(&headers, "access-control-allow-methods"), None);
+    }
+
+    // Answers, refusals included, are readable from the backend's origin only.
+    let auth = format!("Bearer {}", assertion(ADMIN_SESSION, dir.clock.now_ms()));
+    for (auth, expected) in [(auth.as_str(), 200), ("Bearer x", 401)] {
+        let (status, _, headers) = dir
+            .request(
+                "GET",
+                "/admin/v1/keywords",
+                &[("origin", BACKEND_ORIGIN), ("authorization", auth)],
+                None,
+            )
+            .await;
+        assert_eq!(status, expected);
+        assert_eq!(
+            header(&headers, "access-control-allow-origin").as_deref(),
+            Some(BACKEND_ORIGIN)
+        );
+        let (_, _, headers) = dir
+            .request(
+                "GET",
+                "/admin/v1/keywords",
+                &[("origin", "https://evil.example"), ("authorization", auth)],
+                None,
+            )
+            .await;
+        assert_eq!(header(&headers, "access-control-allow-origin"), None);
+    }
+    // The public API has no CORS at all.
+    let (_, _, headers) = dir
+        .request("GET", "/v1/categories", &[("origin", BACKEND_ORIGIN)], None)
+        .await;
+    assert_eq!(header(&headers, "access-control-allow-origin"), None);
+    dir.finish().await;
+}
+
+#[tokio::test]
+async fn operators_remove_restore_and_approve_communities() {
+    let (_hs1, hs2, dir, listed) = setup().await;
+    let path = format!("/admin/v1/listings/{HS2}/{}", listed.id);
+
+    // Removed: out of the index, and its server cannot list it again.
+    let (status, entry) = dir
+        .admin(
+            "PATCH",
+            &path,
+            Some(json!({"v": 1, "listed": false, "note": "冒用他人名义"})),
+        )
+        .await;
+    assert_eq!(status, 200);
+    assert_eq!(entry["status"], json!("removed"));
+    assert_eq!(entry["note"], json!("冒用他人名义"));
+    assert_eq!(entry["card"]["name"], json!("夜跑团"));
+    assert!(dir.search(&[("q", "夜跑")]).await.is_empty());
+    let (status, refused) = dir.submit(HS2, &listed.id).await;
+    assert_eq!((status, refused["reason"].as_str()), (403, Some("removed")));
+    let (_, page) = dir
+        .admin("GET", "/admin/v1/listings?status=removed", None)
+        .await;
+    assert_eq!(page["items"].as_array().map(Vec::len), Some(1));
+    assert_eq!(page["items"][0]["space_id"], json!(listed.id));
+    // Removed again with another note: the time of the removal stays.
+    dir.clock.advance(1000);
+    let (status, again) = dir
+        .admin(
+            "PATCH",
+            &path,
+            Some(json!({"v": 1, "listed": false, "note": "冒用他人名义，已核实"})),
+        )
+        .await;
+    assert_eq!(status, 200);
+    assert_eq!(again["note"], json!("冒用他人名义，已核实"));
+    assert_eq!(again["status_ts"], entry["status_ts"]);
+
+    // Restored: pulled again and listed.
+    let (status, entry) = dir
+        .admin("PATCH", &path, Some(json!({"v": 1, "listed": true})))
+        .await;
+    assert_eq!((status, entry["status"].as_str()), (200, Some("pending")));
+    assert_eq!(
+        entry["note"],
+        json!("冒用他人名义，已核实"),
+        "the note stays"
+    );
+    dir.advance(1).await;
+    assert_eq!(dir.search(&[("q", "夜跑")]).await, vec![listed.id.clone()]);
+    // A note on a listed community changes nothing else.
+    let (_, before) = dir.admin("GET", "/admin/v1/listings", None).await;
+    dir.clock.advance(1000);
+    let (status, entry) = dir
+        .admin(
+            "PATCH",
+            &path,
+            Some(json!({"v": 1, "listed": true, "note": "恢复，群主已改名"})),
+        )
+        .await;
+    assert_eq!((status, entry["status"].as_str()), (200, Some("listed")));
+    assert_eq!(entry["note"], json!("恢复，群主已改名"));
+    assert_eq!(entry["status_ts"], before["items"][0]["status_ts"]);
+    assert_eq!(dir.search(&[("q", "夜跑")]).await, vec![listed.id.clone()]);
+
+    // Held by a keyword, then approved for exactly this content.
+    let (status, list) = dir
+        .admin(
+            "PUT",
+            "/admin/v1/keywords",
+            Some(json!({"v": 1, "items": ["跑步", " 跑步 "]})),
+        )
+        .await;
+    assert_eq!((status, list["items"].clone()), (200, json!(["跑步"])));
+    assert_eq!(dir.status(HS2, &listed.id).await.as_deref(), Some("review"));
+    let (_, queue) = dir.admin("GET", "/admin/v1/review_queue", None).await;
+    assert_eq!(queue["items"][0]["review_reason"], json!("跑步"));
+    assert_eq!(queue["items"][0]["approved"], json!(false));
+    let (status, entry) = dir
+        .admin("PATCH", &path, Some(json!({"v": 1, "listed": true})))
+        .await;
+    assert_eq!((status, entry["status"].as_str()), (200, Some("listed")));
+    assert_eq!(entry["approved"], json!(true));
+    assert_eq!(dir.search(&[("q", "夜跑")]).await, vec![listed.id.clone()]);
+    // Changed content is held again.
+    hs2.list(
+        &listed,
+        card(
+            &listed,
+            "夜跑团",
+            "每周三晚上一起跑步，新人欢迎",
+            "sports",
+            &["跑步"],
+            41,
+        ),
+    );
+    assert_eq!(dir.submit(HS2, &listed.id).await.0, 202);
+    assert_eq!(dir.status(HS2, &listed.id).await.as_deref(), Some("review"));
+
+    // Unknown communities and malformed requests.
+    let unknown = format!("/admin/v1/listings/{HS2}/{}", space(HS2, 9).id);
+    let (status, got) = dir
+        .admin("PATCH", &unknown, Some(json!({"v": 1, "listed": false})))
+        .await;
+    assert_eq!(
+        (status, got["errcode"].as_str()),
+        (404, Some("USIR_DIRECTORY_NOT_LISTED"))
+    );
+    let (status, _) = dir
+        .admin(
+            "PATCH",
+            &format!("/admin/v1/listings/{HS2}/not-a-space"),
+            Some(json!({"v": 1, "listed": false})),
+        )
+        .await;
+    assert_eq!(status, 404);
+    for bad in [
+        json!({"listed": false}),
+        json!({"v": 1}),
+        json!({"v": 1, "listed": "no"}),
+        json!({"v": 1, "listed": false, "note": "长".repeat(1001)}),
+    ] {
+        let (status, _) = dir.admin("PATCH", &path, Some(bad.clone())).await;
+        assert_eq!(status, 400, "{bad}");
+    }
+    assert_eq!(
+        actions(&dir).await,
+        vec![
+            pair("listing.remove", &format!("{HS2} {}", listed.id)),
+            pair("listing.remove", &format!("{HS2} {}", listed.id)),
+            pair("listing.restore", &format!("{HS2} {}", listed.id)),
+            pair("listing.note", &format!("{HS2} {}", listed.id)),
+            pair("keywords.set", "1"),
+            pair("listing.approve", &format!("{HS2} {}", listed.id)),
+        ]
+    );
+    dir.finish().await;
+}
+
+#[tokio::test]
+async fn refused_servers_keywords_and_categories() {
+    let (hs1, _hs2, dir, listed) = setup().await;
+    let other = space(HS1, 2);
+    hs1.list(
+        &other,
+        card(&other, "摄影角", "周末扫街", "photography", &["摄影"], 5),
+    );
+    assert_eq!(dir.submit(HS1, &other.id).await.0, 202);
+
+    // Refusing hs2 takes its community out at once; hs1's stays.
+    let (status, list) = dir
+        .admin(
+            "PUT",
+            "/admin/v1/rejected_servers",
+            Some(json!({"v": 1, "items": [HS2]})),
+        )
+        .await;
+    assert_eq!((status, list), (200, json!({"v": 1, "items": [HS2]})));
+    assert_eq!(
+        dir.status(HS2, &listed.id).await.as_deref(),
+        Some("rejected_server")
+    );
+    assert!(dir.search(&[("q", "夜跑")]).await.is_empty());
+    assert_eq!(dir.search(&[("q", "摄影")]).await, vec![other.id.clone()]);
+    let (_, list) = dir.admin("GET", "/admin/v1/rejected_servers", None).await;
+    assert_eq!(list, json!({"v": 1, "items": [HS2]}));
+    // Taken off the list, it is pulled again.
+    let (status, _) = dir
+        .admin(
+            "PUT",
+            "/admin/v1/rejected_servers",
+            Some(json!({"v": 1, "items": []})),
+        )
+        .await;
+    assert_eq!(status, 200);
+    dir.advance(1).await;
+    assert_eq!(dir.search(&[("q", "夜跑")]).await, vec![listed.id.clone()]);
+    for bad in [
+        json!({"v": 1, "items": ["not a server"]}),
+        json!({"v": 1, "items": [1]}),
+        json!({"v": 1, "items": HS2}),
+        json!({"v": 1}),
+    ] {
+        let (status, _) = dir
+            .admin("PUT", "/admin/v1/rejected_servers", Some(bad.clone()))
+            .await;
+        assert_eq!(status, 400, "{bad}");
+    }
+
+    // Keywords: listed communities that match move to review.
+    let (_, list) = dir.admin("GET", "/admin/v1/keywords", None).await;
+    assert_eq!(list, json!({"v": 1, "items": []}));
+    for bad in [
+        json!({"v": 1, "items": [""]}),
+        json!({"v": 1, "items": ["长".repeat(256)]}),
+    ] {
+        let (status, _) = dir
+            .admin("PUT", "/admin/v1/keywords", Some(bad.clone()))
+            .await;
+        assert_eq!(status, 400, "{bad}");
+    }
+    // Long lists fit (the admin API takes bodies up to 1 MiB).
+    let many: Vec<String> = (0..3000).map(|i| format!("关键词{i}")).collect();
+    let (status, list) = dir
+        .admin(
+            "PUT",
+            "/admin/v1/keywords",
+            Some(json!({"v": 1, "items": many})),
+        )
+        .await;
+    assert_eq!(status, 200);
+    assert_eq!(list["items"].as_array().map(Vec::len), Some(3000));
+    // Longer ones do not.
+    let huge: Vec<String> = (0..5000).map(|i| format!("{i:0>250}")).collect();
+    let (status, got) = dir
+        .admin(
+            "PUT",
+            "/admin/v1/keywords",
+            Some(json!({"v": 1, "items": huge})),
+        )
+        .await;
+    assert_eq!(
+        (status, got["errcode"].as_str()),
+        (413, Some("M_TOO_LARGE"))
+    );
+    let (status, list) = dir
+        .admin(
+            "PUT",
+            "/admin/v1/keywords",
+            Some(json!({"v": 1, "items": ["扫街"]})),
+        )
+        .await;
+    assert_eq!((status, list["items"].clone()), (200, json!(["扫街"])));
+    assert_eq!(dir.status(HS1, &other.id).await.as_deref(), Some("review"));
+
+    // Categories: replaced, the version goes up, the public list follows.
+    let (_, before, _) = dir.get("/v1/categories").await;
+    let categories = json!([
+        {"key": "games", "names": {"zh-Hans": "游戏", "en": "Games"}},
+        {"key": "boardgames", "names": {"zh-Hans": "桌游", "en": "Board games", "ja": "ボードゲーム"}},
+    ]);
+    let (status, set) = dir
+        .admin(
+            "PUT",
+            "/admin/v1/categories",
+            Some(json!({"v": 1, "version": 99, "categories": categories})),
+        )
+        .await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        set["version"],
+        json!(before["version"].as_i64().expect("version") + 1)
+    );
+    assert_eq!(set["categories"], categories);
+    let (_, after, _) = dir.get("/v1/categories").await;
+    assert_eq!(after["categories"], categories);
+    assert_eq!(after["version"], set["version"]);
+    let (status, _) = dir
+        .admin(
+            "PUT",
+            "/admin/v1/categories",
+            Some(json!({"v": 1, "version": 1, "categories": [{"key": "x"}]})),
+        )
+        .await;
+    assert_eq!(status, 400);
+
+    assert_eq!(
+        actions(&dir).await,
+        vec![
+            pair("rejected_server.add", HS2),
+            pair("rejected_server.remove", HS2),
+            pair("keywords.set", "3000"),
+            pair("keywords.set", "1"),
+            pair("categories.set", &set["version"].to_string()),
+        ]
+    );
+    dir.finish().await;
+}
+
+#[tokio::test]
+async fn operators_work_through_the_report_queue() {
+    let (hs1, _hs2, dir, listed) = setup().await;
+    for seed in 1..=3 {
+        let copy = handed_over(&report_id(seed), HS1, &listed, BOB);
+        hs1.offer(&report_id(seed), &token(seed), Answer::Json(copy));
+        assert_eq!(
+            dir.announce(HS1, &report_id(seed), &token(seed)).await.0,
+            202
+        );
+        dir.clock.advance(1000);
+    }
+    let taken = dir.pick_up().await;
+    assert_eq!(
+        taken.iter().filter(|t| matches!(t, Taken::Kept(_))).count(),
+        3
+    );
+
+    let (status, page) = dir.admin("GET", "/admin/v1/reports", None).await;
+    assert_eq!(status, 200);
+    let items = page["items"].as_array().expect("items");
+    assert_eq!(items.len(), 3);
+    assert!(page.get("next_cursor").is_none());
+    let first = &items[0];
+    assert_eq!(first["from_server"], json!(HS1));
+    assert_eq!(first["state"], json!("open"));
+    assert_eq!(first["report"]["comment"], json!("群主在频道里骂人"));
+    assert_eq!(first["listing"]["space_id"], json!(listed.id));
+    assert_eq!(first["listing"]["status"], json!("listed"));
+    assert!(first["report"].get("session_key").is_none());
+    let id = first["id"].as_str().expect("id").to_owned();
+
+    // Resolved with a note, reopened, resolved again.
+    let path = format!("/admin/v1/reports/{id}");
+    let (status, report) = dir
+        .admin(
+            "PUT",
+            &path,
+            Some(json!({"v": 1, "state": "resolved", "note": "已下架"})),
+        )
+        .await;
+    assert_eq!(
+        (status, report["state"].as_str(), report["note"].as_str()),
+        (200, Some("resolved"), Some("已下架"))
+    );
+    let (_, open) = dir.admin("GET", "/admin/v1/reports?state=open", None).await;
+    assert_eq!(open["items"].as_array().map(Vec::len), Some(2));
+    let (_, resolved) = dir
+        .admin("GET", "/admin/v1/reports?state=resolved", None)
+        .await;
+    assert_eq!(resolved["items"][0]["id"], json!(id));
+    let (_, report) = dir
+        .admin("PUT", &path, Some(json!({"v": 1, "state": "open"})))
+        .await;
+    assert_eq!(
+        (report["state"].as_str(), report["note"].as_str()),
+        (Some("open"), Some("已下架"))
+    );
+    let (_, _) = dir
+        .admin("PUT", &path, Some(json!({"v": 1, "state": "resolved"})))
+        .await;
+    let (_, _) = dir
+        .admin(
+            "PUT",
+            &path,
+            Some(json!({"v": 1, "state": "resolved", "note": "再看一遍"})),
+        )
+        .await;
+
+    // Unknown reports and malformed requests.
+    let (status, got) = dir
+        .admin(
+            "PUT",
+            "/admin/v1/reports/dr_AAAAAAAAAAAAAAAAAAAAAA",
+            Some(json!({"v": 1, "state": "resolved"})),
+        )
+        .await;
+    assert_eq!(
+        (status, got["errcode"].as_str()),
+        (404, Some("M_NOT_FOUND"))
+    );
+    let (status, _) = dir
+        .admin(
+            "PUT",
+            "/admin/v1/reports/r_whatever",
+            Some(json!({"v": 1, "state": "resolved"})),
+        )
+        .await;
+    assert_eq!(status, 404);
+    for bad in [
+        json!({"v": 1}),
+        json!({"v": 1, "state": "closed"}),
+        json!({"state": "open"}),
+    ] {
+        let (status, _) = dir.admin("PUT", &path, Some(bad.clone())).await;
+        assert_eq!(status, 400, "{bad}");
+    }
+    let (status, _) = dir
+        .admin("GET", "/admin/v1/reports?state=closed", None)
+        .await;
+    assert_eq!(status, 400);
+
+    // One resolved and reopened is open again.
+    let second = items[1]["id"].as_str().expect("id").to_owned();
+    let path2 = format!("/admin/v1/reports/{second}");
+    for state in ["resolved", "open"] {
+        let change = json!({"v": 1, "state": state});
+        assert_eq!(dir.admin("PUT", &path2, Some(change)).await.0, 200);
+    }
+
+    // Resolved reports leave the queue after resolved_keep_days (90 by default).
+    dir.clock.advance(89 * DAY_MS);
+    assert_eq!(
+        purge_resolved_once(&dir.store, dir.clock.now_ms(), 90)
+            .await
+            .expect("purge"),
+        0
+    );
+    dir.clock.advance(2 * DAY_MS);
+    assert_eq!(
+        purge_resolved_once(&dir.store, dir.clock.now_ms(), 90)
+            .await
+            .expect("purge"),
+        1
+    );
+    let (_, page) = dir.admin("GET", "/admin/v1/reports", None).await;
+    let left: Vec<&str> = page["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .filter_map(|r| r["id"].as_str())
+        .collect();
+    assert_eq!(left.len(), 2, "open ones stay");
+    assert!(left.contains(&second.as_str()), "the reopened one stays");
+
+    assert_eq!(
+        actions(&dir).await,
+        vec![
+            pair("report.resolve", &id),
+            pair("report.reopen", &id),
+            pair("report.resolve", &id),
+            pair("report.note", &id),
+            pair("report.resolve", &second),
+            pair("report.reopen", &second),
+        ]
+    );
+    dir.finish().await;
+}
+
+#[tokio::test]
+async fn lists_come_in_pages() {
+    let hs1 = FakeHomeserver::start(HS1).await;
+    let dir = TestDirectory::with_homeservers(&[&hs1], &admin_config()).await;
+    for seed in 0..55 {
+        let s = space(HS1, 100 + seed);
+        hs1.list(
+            &s,
+            card(&s, &format!("社群{seed}"), "简介", "games", &["桌游"], 3),
+        );
+        assert_eq!(dir.submit(HS1, &s.id).await.0, 202);
+        dir.clock.advance(1);
+    }
+    let (status, first) = dir
+        .admin("GET", "/admin/v1/listings?status=listed,pending", None)
+        .await;
+    assert_eq!(status, 200);
+    assert_eq!(first["items"].as_array().map(Vec::len), Some(50));
+    let cursor = first["next_cursor"].as_str().expect("more").to_owned();
+    let (_, second) = dir
+        .admin(
+            "GET",
+            &format!("/admin/v1/listings?status=listed&cursor={cursor}"),
+            None,
+        )
+        .await;
+    assert_eq!(second["items"].as_array().map(Vec::len), Some(5));
+    assert!(second.get("next_cursor").is_none());
+    let mut seen: Vec<Value> = first["items"].as_array().expect("items").clone();
+    seen.extend(second["items"].as_array().expect("items").iter().cloned());
+    seen.sort_by_key(|e| e["space_id"].as_str().map(str::to_owned));
+    seen.dedup();
+    assert_eq!(seen.len(), 55);
+    for bad in [
+        "/admin/v1/listings?status=bogus",
+        "/admin/v1/listings?cursor=nope",
+        "/admin/v1/review_queue?cursor=nope",
+    ] {
+        let (status, _) = dir.admin("GET", bad, None).await;
+        assert_eq!(status, 400, "{bad}");
+    }
+    dir.finish().await;
+}

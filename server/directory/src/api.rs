@@ -16,12 +16,13 @@ use axum::extract::{ConnectInfo, DefaultBodyLimit, Request, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{get, patch, post, put};
 use axum::{Json, Router};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::{Map, Value, json};
 
+use crate::admin::{self, AdminKeys};
 use crate::card;
 use crate::clock::Clock;
 use crate::config::{Config, LimitsConfig, ServerConfig};
@@ -53,6 +54,8 @@ pub struct AppState {
     pub worker: Worker,
     pub inbox: Inbox,
     pub clock: Arc<dyn Clock>,
+    /// The `[admin]` configuration; None refuses every admin request.
+    pub admin: Option<Arc<AdminKeys>>,
     server: Arc<ServerConfig>,
     limits: Arc<LimitsConfig>,
     pending_retry_ms: i64,
@@ -84,11 +87,18 @@ impl AppState {
             HOUR_MS,
             Arc::clone(&clock),
         );
+        // Config::validate checked the keys.
+        let admin = config
+            .admin
+            .as_ref()
+            .and_then(|c| AdminKeys::new(c).ok())
+            .map(Arc::new);
         AppState {
             store,
             worker,
             inbox,
             clock,
+            admin,
             server: Arc::new(config.server.clone()),
             limits: Arc::new(config.limits.clone()),
             pending_retry_ms: config.recheck.pending_retry_ms,
@@ -100,16 +110,42 @@ impl AppState {
 }
 
 pub fn router(state: AppState) -> Router {
+    let admin = Router::new()
+        .route("/admin/v1/session", get(admin::session))
+        .route("/admin/v1/listings", get(admin::listings))
+        .route(
+            "/admin/v1/listings/{server_name}/{space_id}",
+            patch(admin::update_listing),
+        )
+        .route(
+            "/admin/v1/rejected_servers",
+            get(admin::rejected_servers).put(admin::set_rejected_servers),
+        )
+        .route("/admin/v1/reports", get(admin::reports))
+        .route("/admin/v1/reports/{id}", put(admin::resolve_report))
+        .route("/admin/v1/review_queue", get(admin::review_queue))
+        .route(
+            "/admin/v1/keywords",
+            get(admin::keywords).put(admin::set_keywords),
+        )
+        .route("/admin/v1/categories", put(admin::set_categories))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            admin::authenticate,
+        ))
+        .layer(DefaultBodyLimit::max(admin::MAX_BODY_BYTES));
     Router::new()
         .route("/v1/categories", get(categories))
         .route("/v1/search", post(search))
         .route("/v1/submit", post(submit))
         .route("/v1/reports", post(report))
+        .merge(admin)
         .layer(middleware::from_fn_with_state(state.clone(), limit_callers))
         .route("/health", get(health))
         .fallback(unrecognized)
         .method_not_allowed_fallback(method_not_allowed)
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
+        .layer(middleware::from_fn_with_state(state.clone(), admin::cors))
         .with_state(state)
 }
 
@@ -175,11 +211,11 @@ async fn categories(State(state): State<AppState>) -> Result<Response, ApiError>
     Ok(response)
 }
 
-fn encode_cursor(offset: i64) -> String {
+pub(crate) fn encode_cursor(offset: i64) -> String {
     URL_SAFE_NO_PAD.encode(format!("o{offset}"))
 }
 
-fn decode_cursor(cursor: &str) -> Option<i64> {
+pub(crate) fn decode_cursor(cursor: &str) -> Option<i64> {
     let bytes = URL_SAFE_NO_PAD.decode(cursor).ok()?;
     let text = std::str::from_utf8(&bytes).ok()?;
     let offset: i64 = text.strip_prefix('o')?.parse().ok()?;
@@ -246,7 +282,9 @@ async fn search(
 }
 
 /// A JSON object body, with the Matrix error codes for what is wrong with it.
-fn json_object(body: Result<Bytes, BytesRejection>) -> Result<Map<String, Value>, ApiError> {
+pub(crate) fn json_object(
+    body: Result<Bytes, BytesRejection>,
+) -> Result<Map<String, Value>, ApiError> {
     let body = body.map_err(|e| {
         if e.status() == StatusCode::PAYLOAD_TOO_LARGE {
             ApiError::too_large()
@@ -261,7 +299,7 @@ fn json_object(body: Result<Bytes, BytesRejection>) -> Result<Map<String, Value>
     }
 }
 
-fn check_v(body: &Map<String, Value>) -> Result<(), ApiError> {
+pub(crate) fn check_v(body: &Map<String, Value>) -> Result<(), ApiError> {
     match body.get("v") {
         None => Err(ApiError::missing_param("v is missing")),
         Some(v) if v.as_i64().is_some_and(|v| v >= 1) => Ok(()),
