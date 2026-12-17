@@ -159,25 +159,50 @@ paths:
     post:
       operationId: confirmMedia
       summary: Bind a claim to the event that was sent with the file
+      description: |
+        Confirms the claim of an uploaded file, which ends the 24 hours in which an
+        unconfirmed claim expires. The module reads the event through Synapse's admin API.
+        It must be in the claim's room (the channel of the declaration's channel_key, the
+        space for a community avatar, any room for a direct message), sent by this account
+        and not deleted. An unencrypted event must point at the file in url, file.url,
+        info.thumbnail_url or info.thumbnail_file.url, and the event of a community avatar
+        must be the space's m.room.avatar with the file as its url. What an encrypted event
+        holds cannot be checked. Anything else is answered with 400 M_INVALID_PARAM.
+
+
+        A profile picture has no event: room_id and event_id can be left out, and the
+        account's profile must show the file as its avatar_url. Confirming a confirmed claim
+        again answers 200 and changes nothing.
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [v, claim_id, room_id, event_id]
+              required: [v, claim_id]
               properties:
                 v: {$ref: 'common.yaml#/components/schemas/V'}
                 claim_id: {type: string}
-                room_id: {$ref: 'common.yaml#/components/schemas/RoomId'}
-                event_id: {$ref: 'common.yaml#/components/schemas/EventId'}
+                room_id:
+                  $ref: 'common.yaml#/components/schemas/RoomId'
+                  description: The room of the event. Required except for a profile picture.
+                event_id:
+                  $ref: 'common.yaml#/components/schemas/EventId'
+                  description: The event the file was sent with. Required except for a profile picture.
       responses:
         '200':
           description: Confirmed.
           content:
             application/json:
               schema: {$ref: 'common.yaml#/components/schemas/Ok'}
+        '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
         '404': {$ref: 'common.yaml#/components/responses/NotFound'}
+        '410':
+          description: The claim expired before it was confirmed.
+          content:
+            application/json:
+              schema: {$ref: 'common.yaml#/components/schemas/Error'}
       x-usir-errors: [USIR_MEDIA_CLAIM_NOT_FOUND, USIR_MEDIA_CLAIM_EXPIRED]
   /_usir/client/v1/media/release:
     post:

@@ -190,7 +190,7 @@ class Store:
 
         await self._db.run_db_interaction("usir_media_mark_uploaded", txn)
 
-    async def confirm(self, claim_id: str, event_id: str, now: int) -> None:
+    async def confirm(self, claim_id: str, event_id: str | None, now: int) -> None:
         def txn(t: Any) -> None:
             t.execute(
                 "UPDATE usir_media_claims SET state = ?, confirmed_ts = ?, event_id = ?"
