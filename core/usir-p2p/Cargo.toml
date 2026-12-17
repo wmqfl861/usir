@@ -13,6 +13,8 @@ usir-types.workspace = true
 async-trait.workspace = true
 futures.workspace = true
 webrtc.workspace = true
+rtc-shared.workspace = true
+tokio = { workspace = true, features = ["net", "io-util", "rt", "sync"] }
 snow.workspace = true
 hkdf.workspace = true
 sha2.workspace = true
