@@ -13,6 +13,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import socket
 import sqlite3
 import subprocess
@@ -593,14 +594,34 @@ SEEDS = {
 }
 
 
+def code_absent(code: str, text: str) -> bool:
+    """Whether a code of digits is nowhere in ``text`` as a number of its own: by chance
+    it can turn up inside a longer number (a port, a time)."""
+    return re.search(rf"(?<![0-9]){code}(?![0-9])", text) is None
+
+
+def request_challenge(server: Server, path: str, body: dict[str, Any]) -> dict[str, Any]:
+    """A challenge, waiting as the server says when the address's budget is used up.
+
+    Every test asks from 127.0.0.1, so together they can use up what one address may
+    ask for (20 at once, then one every 2 seconds); the limit itself has its own tests.
+    """
+    for _ in range(20):
+        status, _, answer = server.request("POST", path, body)
+        if status != 429:
+            break
+        time.sleep(answer["retry_after_ms"] / 1000)
+    assert status == 200, answer
+    return answer
+
+
 def key_login(server: Server, seed_b64: str, *, register: bool) -> dict[str, Any]:
     """A key identity's login result: proof of work if registering, then the signature."""
     from usir_synapse.auth.pow import PowParams, solve
     from usir_synapse.common import signing
 
     seed = signing.b64url_decode(seed_b64)
-    status, _, challenge = server.request("POST", "/_usir/client/v1/auth/key/challenge", {"v": 1})
-    assert status == 200, challenge
+    challenge = request_challenge(server, "/_usir/client/v1/auth/key/challenge", {"v": 1})
     signature = signing.sign(
         {
             "v": 1,
@@ -617,10 +638,9 @@ def key_login(server: Server, seed_b64: str, *, register: bool) -> dict[str, Any
         "signature": signature,
     }
     if register:
-        status, _, puzzle = server.request(
-            "POST", "/_usir/client/v1/auth/challenge", {"v": 1, "method": "key"}
+        puzzle = request_challenge(
+            server, "/_usir/client/v1/auth/challenge", {"v": 1, "method": "key"}
         )
-        assert status == 200, puzzle
         params = puzzle["params"]
         solution = solve(
             signing.b64url_decode(params["salt"]),
@@ -639,10 +659,9 @@ def solved(server: Server, method: str) -> dict[str, str]:
     from usir_synapse.auth.pow import PowParams, solve
     from usir_synapse.common import signing
 
-    status, _, puzzle = server.request(
-        "POST", "/_usir/client/v1/auth/challenge", {"v": 1, "method": method}
+    puzzle = request_challenge(
+        server, "/_usir/client/v1/auth/challenge", {"v": 1, "method": method}
     )
-    assert status == 200, puzzle
     params = puzzle["params"]
     solution = solve(
         signing.b64url_decode(params["salt"]),
@@ -787,8 +806,7 @@ def test_a_key_rotation_logs_the_other_devices_out(server: Server) -> None:
     status, _, body = server.request("POST", path, {"v": 1, "proof": proof}, token=phone)
     assert (status, body["errcode"]) == (409, "USIR_AUTH_KEY_ROTATION_CONFLICT")
 
-    status, _, challenge = server.request("POST", "/_usir/client/v1/auth/key/challenge", {"v": 1})
-    assert status == 200, challenge
+    challenge = request_challenge(server, "/_usir/client/v1/auth/key/challenge", {"v": 1})
     seed = ROTATION_SEEDS[0]
     signature = signing.sign(
         {
@@ -824,8 +842,9 @@ def test_email_codes_register_and_log_in(server: Server, smtp: SmtpSink) -> None
 
     # Neither the addresses nor the codes reach Synapse's log or the database file.
     log = server.log.read_text(encoding="utf-8", errors="replace")
-    for secret in (EMAIL, "integration.bob", "example.org", first["_code"], other["_code"]):
+    for secret in (EMAIL, "integration.bob", "example.org"):
         assert secret not in log, secret
+    assert code_absent(first["_code"], log) and code_absent(other["_code"], log)
     for path in server.log.parent.glob("homeserver.db*"):  # with -wal and -journal files
         database = path.read_bytes()
         assert b"example.org" not in database, path
@@ -869,8 +888,9 @@ def test_sms_codes_register_and_log_in(server: Server, sms: SmsSink) -> None:
     time.sleep(0.2)
     log = server.log.read_text()
     assert "sent a code by phone" in log
-    for secret in (PHONE, PHONE[3:], other[3:], "13800138002", first["_code"], SMS_TOKEN):
-        assert secret not in log
+    for secret in (PHONE, PHONE[3:], other[3:], "13800138002", SMS_TOKEN):
+        assert secret not in log, secret
+    assert code_absent(first["_code"], log)
 
 
 def oidc_login(
@@ -1172,7 +1192,7 @@ def test_second_verification_and_deactivation(server: Server) -> None:
     assert (status, body["errcode"]) == (401, "USIR_AUTH_REAUTH_INVALID")
 
     # The key identity can never register again.
-    status, _, challenge = server.request("POST", "/_usir/client/v1/auth/key/challenge", {"v": 1})
+    challenge = request_challenge(server, "/_usir/client/v1/auth/key/challenge", {"v": 1})
     unsigned = {
         "v": 1,
         "ctx": "usir:key-login:v1",
@@ -1258,4 +1278,4 @@ def test_second_verification_codes_by_email(server: Server, smtp: SmtpSink) -> N
     )
     assert (status, body["errcode"]) == (403, "USIR_AUTH_REAUTH_WRONG_ACCOUNT")
     log = server.log.read_text(encoding="utf-8", errors="replace")
-    assert address not in log and code not in log
+    assert address not in log and code_absent(code, log)
