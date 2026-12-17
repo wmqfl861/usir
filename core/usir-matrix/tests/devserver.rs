@@ -31,8 +31,12 @@ struct SynapseHarness {
 
 impl SynapseHarness {
     fn new() -> Self {
+        Self::on(DevServer::from_env())
+    }
+
+    fn on(server: DevServer) -> Self {
         Self {
-            server: DevServer::from_env(),
+            server,
             dir: tempfile::tempdir().expect("temporary directory"),
             next: AtomicU64::new(0),
         }
@@ -229,5 +233,36 @@ fn declining_an_invite() {
             _ => None,
         })
         .await;
+    });
+}
+
+/// Profile fields of an account on another server: `hs2.usir.test` asks
+/// the account's own server over federation.
+#[test]
+fn profile_fields_across_servers() {
+    usir_testkit::block_on(async {
+        let first = SynapseHarness::new();
+        let second = SynapseHarness::on(DevServer::second_from_env());
+        let alice = first.new_account().await;
+        let bob = second.new_account().await;
+        let field = "org.usir.test.profile";
+        let value = serde_json::json!({ "v": 1, "text": "跨服务器" });
+        alice
+            .matrix
+            .set_profile_field(field, Some(value.clone()))
+            .await
+            .expect("write a profile field");
+        let read = bob
+            .matrix
+            .profile_field(&alice.user_id, field)
+            .await
+            .expect("read it from the other server");
+        assert_eq!(read, Some(value));
+        let unset = bob
+            .matrix
+            .profile_field(&alice.user_id, "org.usir.test.unset")
+            .await
+            .expect("read a field that is not set");
+        assert_eq!(unset, None);
     });
 }

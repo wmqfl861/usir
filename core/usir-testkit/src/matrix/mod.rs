@@ -25,6 +25,10 @@
 //! its own, keep the room keys from a member, replace an account's
 //! cross-signing identity and devices, change or delete account data.
 //!
+//! Each account has a profile of the fields written with
+//! `set_profile_field`, with Synapse's limits; `displayname` and
+//! `avatar_url` are not simulated.
+//!
 //! Not simulated: federation (test that with the local development
 //! environment), media, history before joining, push. A new device starts
 //! with the invites of its account, nothing else.
@@ -66,6 +70,26 @@ fn not_found(message: impl Into<String>) -> UsirError {
 
 fn unknown_token() -> UsirError {
     UsirError::new(ErrorKind::Unauthorized, codes::M_UNKNOWN_TOKEN, "unknown access token")
+}
+
+/// The longest profile field name Synapse takes, in bytes.
+const MAX_PROFILE_KEY_BYTES: usize = 255;
+/// The largest profile as compact JSON (Matrix 1.16: 64 KiB).
+const MAX_PROFILE_BYTES: usize = 64 * 1024;
+
+/// Checks a profile field name as the client and the server do.
+fn check_profile_key(field: &str) -> Result<()> {
+    if field.is_empty() {
+        return Err(UsirError::invalid_input("a profile field needs a name"));
+    }
+    if field.len() > MAX_PROFILE_KEY_BYTES {
+        return Err(UsirError::new(
+            ErrorKind::InvalidInput,
+            codes::M_KEY_TOO_LARGE,
+            "field name too long",
+        ));
+    }
+    Ok(())
 }
 
 fn restricted_join_denied() -> UsirError {
@@ -126,6 +150,8 @@ struct Account {
     devices: BTreeMap<DeviceId, Device>,
     identity: Option<Identity>,
     room_account_data: BTreeMap<(RoomId, String), Value>,
+    /// The profile fields written with `set_profile_field`.
+    profile: BTreeMap<String, Value>,
 }
 
 struct Identity {
@@ -1135,6 +1161,55 @@ impl MatrixGateway for FakeMatrixClient {
         let mut server = self.server.lock();
         let (me, _) = self.me(&server)?;
         server.set_account_data(&me, room, event_type, content)
+    }
+
+    async fn profile_field(&self, user: &UserId, field: &str) -> Result<Option<Value>> {
+        let server = self.server.lock();
+        self.me(&server)?;
+        check_profile_key(field)?;
+        Ok(server
+            .accounts
+            .get(user)
+            .and_then(|account| account.profile.get(field))
+            .cloned())
+    }
+
+    async fn set_profile_field(&self, field: &str, value: Option<Value>) -> Result<()> {
+        let mut server = self.server.lock();
+        let (me, _) = self.me(&server)?;
+        if matches!(field, "displayname" | "avatar_url") {
+            return Err(UsirError::invalid_input(
+                "displayname and avatar_url are not set as profile fields",
+            ));
+        }
+        check_profile_key(field)?;
+        let account = server.accounts.get_mut(&me).ok_or_else(unknown_token)?;
+        let Some(value) = value else {
+            account.profile.remove(field);
+            return Ok(());
+        };
+        if field == "m.tz" && !value.is_string() {
+            return Err(UsirError::invalid_input("m.tz is a string"));
+        }
+        if value.is_null() {
+            return Err(UsirError::new(
+                ErrorKind::InvalidInput,
+                codes::M_INVALID_PARAM,
+                "a profile field cannot be null",
+            ));
+        }
+        let mut profile = account.profile.clone();
+        profile.insert(field.to_owned(), value);
+        let size = serde_json::to_vec(&profile).map_or(usize::MAX, |json| json.len());
+        if size > MAX_PROFILE_BYTES {
+            return Err(UsirError::new(
+                ErrorKind::InvalidInput,
+                codes::M_PROFILE_TOO_LARGE,
+                "profile too large",
+            ));
+        }
+        account.profile = profile;
+        Ok(())
     }
 }
 

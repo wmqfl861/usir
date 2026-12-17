@@ -103,6 +103,12 @@ pub mod codes {
     /// See [`M_FORBIDDEN`]. Synapse answers with it (403) when a banned
     /// account is invited.
     pub const M_BAD_STATE: &str = "M_BAD_STATE";
+    /// See [`M_FORBIDDEN`].
+    pub const M_INVALID_PARAM: &str = "M_INVALID_PARAM";
+    /// See [`M_FORBIDDEN`]. A profile field name over 255 bytes.
+    pub const M_KEY_TOO_LARGE: &str = "M_KEY_TOO_LARGE";
+    /// See [`M_FORBIDDEN`]. A profile of more than 64 KiB as JSON.
+    pub const M_PROFILE_TOO_LARGE: &str = "M_PROFILE_TOO_LARGE";
 }
 
 /// The error type of every interface.
