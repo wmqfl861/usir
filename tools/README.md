@@ -7,11 +7,14 @@
 | `check.sh` | 提 PR 之前的本地检查：按改动挑出 CI 会跑的流水线，在本机跑它们的检查；也可以点名流水线或 `--all` |
 | `gen.sh` | 重新生成全部生成的代码，`--check` 只检查是否过期；新的生成器都接到这里 |
 | `gen_constants.py` | 从 `contracts/constants.yaml` 生成 Rust、Python、Dart 和 TypeScript 的常量；`--check` 只检查 |
+| `gen_ffi.sh` | 用 flutter_rust_bridge 2.13.0 从 `core/usir-ffi/src/api/` 生成 C1 的绑定：`core/usir-ffi/src/frb_generated.rs` 和 `app/lib/core_api/generated/`，补上许可标识并格式化 |
 | `ci/owners.py` | `OWNERS.yaml` 的校验（`validate`）、查归属（`who <路径>`）和 PR 的归属检查（`check`） |
 | `ci/changes.py` | 按 `ci/pipelines.yaml` 决定一次改动要跑哪几条流水线；`--paths` 读路径清单，`--list` 逐行输出，给 `check.sh` 用 |
 | `ci/spdx.py` | 检查源文件开头的 SPDX 许可标识 |
 | `ci/trace_table.py` | 需求追踪表 `docs/trace/` 的格式检查（`validate`）和按牵头工作包的统计（`report`，闸口时加 `--gate g1` 或 `--gate g3`） |
 | `ci/pathmatch.py` | 上面几个脚本共用的路径模式 |
+| `ci/install-flutter.sh` | CI 装 `app/.flutter-version` 的 Flutter，按写死的 SHA-256 核对下载的包 |
+| `ci/android-emulator.sh` | CI 在 Linux 运行器上开 KVM，启动和关闭无界面的 Android 模拟器 |
 | `dev/env.sh` | 本地开发环境：`up`、`down`、`reset`、`ps`、`logs`、`smoke`、`ca` |
 | `dev/smoke.py` | 开发环境的冒烟测试，只用标准库 |
 | `dev/stun.py` | 冒烟测试用的最小 TURN 客户端：用 TURN REST 凭据分配并释放中继 |

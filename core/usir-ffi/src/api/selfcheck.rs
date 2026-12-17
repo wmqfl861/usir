@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! The self-check of an app build (G0 item 6), run by the app's integration
+//! test on the Android emulator and the iOS simulator. It exists only in the
+//! real core library: the mock core has no counterpart.
+
+use std::path::Path;
+
+use usir_types::UsirError;
+
+/// What the self-check found, with the time each check took.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SelfcheckReport {
+    /// The version of the core library.
+    pub core_version: String,
+    /// SQLCipher's version.
+    pub sqlcipher_version: String,
+    /// SQLCipher's crypto provider: `openssl` on Android and Linux,
+    /// `commoncrypto` on iOS.
+    pub sqlcipher_provider: String,
+    /// The public Ed25519 key of the made-up device in the SDK's stores.
+    pub matrix_device_key: String,
+    /// Length of the WebRTC offer in bytes.
+    pub webrtc_offer_len: usize,
+    /// Milliseconds for the SQLCipher archive.
+    pub sqlcipher_ms: u64,
+    /// Milliseconds for the SDK's stores.
+    pub matrix_ms: u64,
+    /// Milliseconds for the WebRTC offer.
+    pub webrtc_ms: u64,
+}
+
+/// Opens an SQLCipher archive and the SDK's stores with random keys in a
+/// scratch directory under `dir`, the app's data directory, and creates a
+/// WebRTC offer. Leaves nothing behind. Takes a few seconds on a phone, on
+/// a worker thread.
+pub fn run_selfcheck(dir: String) -> Result<SelfcheckReport, UsirError> {
+    crate::selfcheck::run_selfcheck(Path::new(&dir))
+}
