@@ -625,6 +625,16 @@ fn categories_of(body: &Map<String, Value>) -> Result<Value, ApiError> {
     Ok(Value::Array(out))
 }
 
+/// `GET /admin/v1/categories`: the list the public `/v1/categories` serves, for the
+/// backend, which cannot read `/v1` across origins; without the public cache header, so
+/// a change shows at once.
+pub async fn categories(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
+    let (version, list) = state.store.categories().await?;
+    Ok(Json(
+        json!({"v": 1, "version": version, "categories": list}),
+    ))
+}
+
 /// `PUT /admin/v1/categories`: replaces the list and bumps its version.
 pub async fn set_categories(
     State(state): State<AppState>,

@@ -14,12 +14,16 @@ is not one of the files answer ``index.html``, so the page can route by path, ex
 below ``assets/``, where a missing file is 404. ``/admin`` redirects to ``/admin/``.
 Every answer forbids framing, sniffing, referrers and every source other than this
 origin (``Content-Security-Policy``); ``index.html`` is never cached, the files of
-``assets/`` (their names carry a hash of their content) are cached for a year.
+``assets/`` (their names carry a hash of their content) are cached for a year. The one
+exception to "this origin only" is on the official server, whose pages call the
+directory's admin API from the browser: ``connect-src`` also allows the directory's
+origin (governance option ``directory_console_url``).
 """
 
 from __future__ import annotations
 
 import os
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -45,13 +49,19 @@ CONTENT_TYPES = {
     ".woff2": "font/woff2",
     ".txt": "text/plain; charset=utf-8",
 }
-CSP = (
-    "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
-    "font-src 'self'; connect-src 'self'; manifest-src 'self'; base-uri 'none'; "
-    "form-action 'none'; frame-ancestors 'none'"
-)
+
+
+def content_security_policy(connect: Sequence[str] = ()) -> str:
+    """The pages' policy; ``connect`` are origins the pages may call besides their own."""
+    return (
+        "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
+        f"font-src 'self'; connect-src {' '.join(("'self'", *connect))}; manifest-src 'self'; "
+        "base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    )
+
+
+CSP = content_security_policy()
 HEADERS = {
-    "Content-Security-Policy": CSP,
     "X-Content-Type-Options": "nosniff",
     "X-Frame-Options": "DENY",
     "Referrer-Policy": "no-referrer",
@@ -99,9 +109,10 @@ class ConsoleResource(Resource):
 
     isLeaf = True
 
-    def __init__(self, files: dict[str, ConsoleFile]) -> None:
+    def __init__(self, files: dict[str, ConsoleFile], connect: Sequence[str] = ()) -> None:
         super().__init__()
         self._files = files
+        self.headers = {"Content-Security-Policy": content_security_policy(connect), **HEADERS}
 
     def _relative(self, request: Any) -> str | None:
         """The path below ``/admin/``; None for ``/admin`` itself."""
@@ -111,7 +122,7 @@ class ConsoleResource(Resource):
         return path[len(PATH) + 1 :] if path.startswith(PATH + "/") else ""
 
     def render_GET(self, request: Any) -> bytes:
-        for name, value in HEADERS.items():
+        for name, value in self.headers.items():
             request.setHeader(name, value)
         relative = self._relative(request)
         if relative is None:
@@ -141,7 +152,7 @@ class ConsoleResource(Resource):
         return INDEX, CACHE_INDEX  # one of the page's own routes
 
 
-def register_console(api: ModuleApi, root: str) -> ConsoleResource:
-    resource = ConsoleResource(load_files(root))
+def register_console(api: ModuleApi, root: str, connect: Sequence[str] = ()) -> ConsoleResource:
+    resource = ConsoleResource(load_files(root), connect)
     api.register_web_resource(PATH, resource)
     return resource

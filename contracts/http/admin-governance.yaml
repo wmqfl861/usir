@@ -522,7 +522,8 @@ paths:
         sessions. The first assertion of a backend session since the server started goes
         into the governance log (directory.session, with the session_id as the target),
         so that the directory's record of operator actions can be traced to the operator
-        here. The body is empty or {"v": 1}.
+        here. The answer also says where the backend's browser reaches the directory
+        (directory_url). The body is empty or {"v": 1}.
       responses:
         '200':
           description: The assertion.
@@ -530,7 +531,7 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [v, assertion, expires_ts]
+                required: [v, assertion, expires_ts, directory_url]
                 properties:
                   v: {$ref: 'common.yaml#/components/schemas/V'}
                   assertion:
@@ -541,6 +542,23 @@ paths:
                     pattern: '^[A-Za-z0-9_-]+$'
                     maxLength: 2048
                   expires_ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
+                  directory_url:
+                    type: string
+                    description: >
+                      The directory's base URL as the backend's browser reaches it,
+                      without a trailing slash: the backend calls
+                      {directory_url}/admin/v1/... with the assertion. It is the governance
+                      option directory_console_url, by default the url of the module's
+                      directory section (the two differ when the module reaches the
+                      directory at an address browsers do not, as in the dev
+                      environment). http or https, a host name or IPv4 address, an
+                      optional port and path; no user, query or fragment. The backend's
+                      pages (/admin/) allow its origin in the connect-src of their
+                      Content-Security-Policy, and only that one besides their own; the
+                      directory's [admin] origins must name the backend's origin.
+                    format: uri
+                    pattern: '^https?://[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:[0-9]{1,5})?(/[A-Za-z0-9._~-]+)*$'
+                    maxLength: 2048
         '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
         '404': {$ref: 'common.yaml#/components/responses/NotFound'}

@@ -4,8 +4,9 @@
 Only a server with the key has the route; the assertion is signed as
 contracts/formats/signing.md says, names no account, lives five minutes and never past
 the backend session; the first one of a session goes into the governance log. The
-fixture of server/directory/tests/fixtures/ pins the module's assertions to what the
-directory accepts.
+answer says where the backend's browser reaches the directory. The fixture of
+server/directory/tests/fixtures/ pins the module's assertions to what the directory
+accepts.
 """
 
 from __future__ import annotations
@@ -13,10 +14,12 @@ from __future__ import annotations
 import base64
 import json
 import logging
+import re
 from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 from synapse.api.errors import SynapseError
 
 from usir_synapse import UsirModule
@@ -38,6 +41,7 @@ from usir_synapse.governance.assertions import (
     AssertionKey,
     DirectoryAssertions,
     main,
+    parse_console_url,
     session_id_of,
 )
 
@@ -47,6 +51,7 @@ SEED = bytes(range(100, 132))
 KEY = base64.b64encode(SEED).decode()
 NOW = 1_765_900_000_000
 FIXTURE = Path(__file__).parents[3] / "directory/tests/fixtures/directory_assertion.json"
+CONTRACT = Path(__file__).parents[4] / "contracts/http/admin-governance.yaml"
 FIELDS = {"v", "ctx", "issuer", "audience", "session_id", "key_id", "issued_ts", "expires_ts"}
 
 
@@ -70,6 +75,7 @@ class Official:
         governance: dict[str, Any] | None = None,
         *,
         directory: bool = True,
+        directory_url: str = DIRECTORY,
     ) -> None:
         self.api = FakeModuleApi(server_name=HERE)
         self.api.clock.now_ms = NOW
@@ -79,7 +85,7 @@ class Official:
         }
         if directory:
             config["subpackages"].append("directory")
-            config["directory"] = {"url": DIRECTORY}
+            config["directory"] = {"url": directory_url}
         self.module = UsirModule(  # type: ignore[arg-type]
             UsirModule.parse_config(config), self.api, http=FakeAdminApi(self.api)
         )
@@ -125,7 +131,8 @@ def test_the_official_server_signs_assertions_for_the_directory() -> None:
     official = Official()
     status, body = official.call({"v": 1})
     assert status == 200
-    assert set(body) == {"v", "assertion", "expires_ts"}
+    assert set(body) == {"v", "assertion", "expires_ts", "directory_url"}
+    assert body["directory_url"] == DIRECTORY
     assert len(body["assertion"]) <= 2048
     assertion = opened(body["assertion"])
     assert set(assertion) == FIELDS | {"sig"}
@@ -263,10 +270,89 @@ def test_the_directory_accepts_what_the_module_signs() -> None:
         key,
         fixture["issuer"],
         fixture["audience"],
-        log=None,
-        clock_ms=lambda: fixture["now"],  # type: ignore[arg-type]
+        log=None,  # type: ignore[arg-type]
+        clock_ms=lambda: fixture["now"],
+        console_url=f"https://{fixture['audience']}",
     )
     token, expires_ts = signer.assertion(
         fixture["session_id"], fixture["now"], fixture["session_expires_ts"]
     )
     assert (token, expires_ts) == (fixture["token"], fixture["expires_ts"])
+
+
+def test_the_backend_learns_where_its_browser_reaches_the_directory() -> None:
+    """By default the directory section's url; the option for when the module reaches the
+    directory at an address the browser does not, as in the dev environment."""
+    for option, url, origin in (
+        (None, DIRECTORY, DIRECTORY),
+        ("http://127.0.0.1:8092/", "http://127.0.0.1:8092", "http://127.0.0.1:8092"),
+        (
+            "https://Dir.Example.ORG:8443/usir/",
+            "https://dir.example.org:8443/usir",
+            "https://dir.example.org:8443",
+        ),
+        (
+            "https://dir.example.org:443",
+            "https://dir.example.org:443",
+            "https://dir.example.org:443",
+        ),
+    ):
+        governance = {"directory_assertion_key": KEY}
+        if option is not None:
+            governance["directory_console_url"] = option
+        official = Official(governance)
+        assert official.call()[1]["directory_url"] == url
+        assert re.fullmatch(contract_pattern(), url)
+        assertions = official.governance.assertions
+        assert assertions is not None
+        assert assertions.console_origin == origin
+
+
+def contract_pattern() -> str:
+    """The pattern of directory_url in admin-governance.yaml."""
+    spec = yaml.safe_load(CONTRACT.read_text(encoding="utf-8"))
+    answer = spec["paths"]["/_usir/admin/v1/directory_assertion"]["post"]["responses"]["200"]
+    schema = answer["content"]["application/json"]["schema"]
+    return str(schema["properties"]["directory_url"]["pattern"])
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "",
+        7,
+        "directory.usir.test",
+        "ftp://directory.usir.test",
+        "https://ak@directory.usir.test",
+        "https://ak:pw@directory.usir.test",
+        "https://directory.usir.test/?x=1",
+        "https://directory.usir.test/#x",
+        "https://directory.usir.test?",
+        "https://[fd00::1]:8092",
+        "https://directory.usir.test:99999",
+        "https://directory.usir.test:port",
+        "https:///admin",
+        "https://dir ectory.usir.test",
+        "https://directory.usir.test/a b",
+        "https://directory.usir.test/%2e%2e",
+        "https://directory.usir.test/a;b",
+        "https://-directory.usir.test",
+        "https://directory.usir.test.",
+    ],
+)
+def test_the_browser_address_of_the_directory_is_checked(value: object) -> None:
+    with pytest.raises(ValueError, match="must be an http or https URL"):
+        parse_console_url(value)
+    with pytest.raises(ValueError, match="must be an http or https URL"):
+        Official({"directory_assertion_key": KEY, "directory_console_url": value})
+
+
+def test_the_browser_address_needs_the_key_and_a_usable_default() -> None:
+    with pytest.raises(ValueError, match="needs directory_assertion_key_path"):
+        Official({"directory_console_url": "http://127.0.0.1:8092"})
+    # The module reaches this directory at an address that no CSP source can name.
+    inner = "http://[fd00::1]:8090"
+    with pytest.raises(ValueError, match="directory_console_url is needed"):
+        Official(directory_url=inner)
+    governance = {"directory_assertion_key": KEY, "directory_console_url": DIRECTORY}
+    assert Official(governance, directory_url=inner).call()[1]["directory_url"] == DIRECTORY

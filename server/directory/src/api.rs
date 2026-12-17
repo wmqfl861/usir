@@ -128,7 +128,10 @@ pub fn router(state: AppState) -> Router {
             "/admin/v1/keywords",
             get(admin::keywords).put(admin::set_keywords),
         )
-        .route("/admin/v1/categories", put(admin::set_categories))
+        .route(
+            "/admin/v1/categories",
+            get(admin::categories).put(admin::set_categories),
+        )
         .layer(middleware::from_fn_with_state(
             state.clone(),
             admin::authenticate,

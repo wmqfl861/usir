@@ -16,6 +16,10 @@ behind the admin session. Only a server with the option ``directory_assertion_ke
   a new one before ``expires_ts``.
 - ``issuer`` is this server's name, ``audience`` the host name of the directory's URL
   (the ``directory`` section), which the directory compares with its configuration.
+- The answer also says where the backend's browser reaches the directory
+  (``directory_url``): the option ``directory_console_url``, by default the URL of the
+  ``directory`` section. The backend's pages may call its origin (console.py), and the
+  directory's ``[admin] origins`` must name the backend's.
 
 The key is an Ed25519 seed used for nothing else: 32 bytes in base64, standard or
 URL-safe. Its key ID is derived from the public key, so the directory's configuration
@@ -29,11 +33,13 @@ from __future__ import annotations
 import base64
 import binascii
 import hashlib
+import re
 import sys
 from collections import OrderedDict
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlsplit
 
 import nacl.signing
 
@@ -58,6 +64,36 @@ SESSION_LABEL = b"usir:directory-assertion-session:v1\x00"
 SESSION_ID_BYTES = 16
 #: Backend sessions whose first assertion is already in the governance log.
 SEEN_MAX = 10_000
+#: Host names and IPv4 addresses; an IPv6 literal has no source expression in a CSP.
+CONSOLE_HOST = re.compile(r"^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$")
+CONSOLE_PATH = re.compile(r"^(/[A-Za-z0-9._~-]+)*/?$")
+
+
+def parse_console_url(value: Any) -> tuple[str, str]:
+    """The directory's address as the backend's browser reaches it, without a trailing
+    slash, and its origin: http or https, a host name or an IPv4 address, an optional
+    port and path, nothing else."""
+    message = (
+        "governance.directory_console_url must be an http or https URL with a host name"
+        " and no user, query or fragment"
+    )
+    if not isinstance(value, str) or "?" in value or "#" in value:
+        raise ValueError(message)
+    try:
+        parts = urlsplit(value)
+        port = parts.port
+    except ValueError:
+        raise ValueError(message) from None
+    host = parts.hostname or ""
+    if (
+        parts.scheme not in ("http", "https")
+        or not CONSOLE_HOST.match(host)
+        or "@" in parts.netloc
+        or not CONSOLE_PATH.match(parts.path)
+    ):
+        raise ValueError(message)
+    origin = f"{parts.scheme}://{host}" + (f":{port}" if port is not None else "")
+    return origin + parts.path.rstrip("/"), origin
 
 
 class AssertionKey:
@@ -132,12 +168,15 @@ class DirectoryAssertions:
         audience: str,
         log: ActionLog,
         clock_ms: Callable[[], int],
+        *,
+        console_url: str,
     ) -> None:
         self.key = key
         self._issuer = issuer
         self._audience = audience
         self._log = log
         self._clock_ms = clock_ms
+        self.console_url, self.console_origin = parse_console_url(console_url)
         self._seen: OrderedDict[str, None] = OrderedDict()
 
     def register(self, router: Router) -> None:
@@ -174,7 +213,12 @@ class DirectoryAssertions:
             self._seen[session_id] = None
             while len(self._seen) > SEEN_MAX:
                 self._seen.popitem(last=False)
-        return 200, {"v": 1, "assertion": token, "expires_ts": expires_ts}
+        return 200, {
+            "v": 1,
+            "assertion": token,
+            "expires_ts": expires_ts,
+            "directory_url": self.console_url,
+        }
 
 
 def main(argv: list[str] | None = None) -> int:
