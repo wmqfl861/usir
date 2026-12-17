@@ -20,24 +20,32 @@ new ``sub`` values. For each provider:
    in the fragment, whose token carries ``c_hash``) for the web flow's client ID. The
    same account, no puzzle, and a takeover, which the new device completes; the first
    device is logged out;
-3. on hs2 the same ``sub`` registers an account of its own;
-4. refused, and no account made: a nonce computed for the other server, hs1's server
+3. the second verification on hs1 (C3 ``reauth/start``, ``reauth/verify``): removing
+   the device asks for ``org.usir.reauth``; a token whose nonce is the login nonce of
+   the same bytes, or the second-verification nonce for hs2, is refused, and the
+   verification stays open; the right token gives a credential once, which removes
+   the device. A deactivation without the account ID, as the website starts it, with
+   the web flow's token of a Google or Apple account that has no account here, is
+   refused as another account and ends the verification;
+4. on hs2 the same ``sub`` registers an account of its own;
+5. refused, and no account made: a nonce computed for the other server, hs1's server
    nonce on hs2, a server nonce of the other provider, the other provider's token, a
    client ID that is not configured, an expired token, a broken signature;
-5. with ``--database``: neither the ``sub`` values, nor the email addresses, nor the
+6. with ``--database``: neither the ``sub`` values, nor the email addresses, nor the
    tokens are in the database dumps or logs of hs1 and hs2.
 
 The script computes nonces as the app does and checks itself against the C7 vectors
-(``contracts/testvectors/oidc-nonce/nonce.json``) first. It speaks HTTP itself until
-``usir-cli`` (WP3) can log in with Google and Apple.
+(``contracts/testvectors/oidc-nonce/nonce.json`` and ``reauth.json``) first. It speaks
+HTTP itself until ``usir-cli`` (WP3) can log in with Google and Apple.
 
 Only the standard library: the nonce is a SHA-256, the fakes' helper solves the
-puzzles. About 30 seconds. Each run registers four accounts from the host's address
-(``auth.registrations_per_hour`` is 1000 in the dev environment) and sends no codes.
-hs1 answers about 30 Google and Apple requests a run, more than the 20 the module
-allows an address at once (then one every 2 seconds): the script waits as long as a
-429 says, and reports how often. Any limit mode works: the module's own limits are
-the same in both.
+puzzles. About 30 seconds, a minute when runs follow each other. Each run registers
+four accounts from the host's address (``auth.registrations_per_hour`` is 1000 in the
+dev environment) and sends no codes. hs1 answers about 30 Google and Apple requests a
+run, more than the 20 the module allows an address at once (then one every 2 seconds),
+and 10 second verifications, as many as it allows at once (then one every 5 seconds):
+the script waits as long as a 429 says, and reports how often. Any limit mode works:
+the module's own limits are the same in both.
 
 Usage::
 
@@ -66,11 +74,13 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[3]
 COMPOSE = ROOT / "server/deploy/dev/compose.yaml"
 VECTORS = ROOT / "contracts/testvectors/oidc-nonce/nonce.json"
+REAUTH_VECTORS = ROOT / "contracts/testvectors/oidc-nonce/reauth.json"
 FAKES_HOST, FAKES_PORT = "127.0.0.1", 8090
 FAKES = f"http://{FAKES_HOST}:{FAKES_PORT}"
 AUTH = "/_usir/client/v1/auth"
 PROVIDERS = ("google", "apple")
 NONCE_LABEL = b"usir:oidc-nonce:v1"
+REAUTH_LABEL = b"usir:oidc-reauth:v1"
 #: server/deploy/dev/synapse/common.yaml: the system's sign-in, then the web flow.
 CLIENT_IDS = {
     "google": ("dev-android.apps.googleusercontent.com", "dev-web.apps.googleusercontent.com"),
@@ -86,6 +96,7 @@ NOT_CONFIGURED = "org.usir.elsewhere"
 NONCE_MISMATCH = (401, "USIR_AUTH_OIDC_NONCE_MISMATCH")
 TOKEN_INVALID = (401, "USIR_AUTH_OIDC_TOKEN_INVALID")
 CHALLENGE_REQUIRED = (400, "USIR_AUTH_CHALLENGE_REQUIRED")
+WRONG_ACCOUNT = (403, "USIR_AUTH_REAUTH_WRONG_ACCOUNT")
 MAX_WAIT_S = 30
 _OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
@@ -193,12 +204,29 @@ def oidc_nonce(server_nonce: str, server_name: str) -> str:
     return b64url(hashlib.sha256(preimage).digest())
 
 
+def reauth_nonce(reauth_id: str, server_name: str) -> str:
+    """C7: base64url(SHA-256("usir:oidc-reauth:v1" ‖ reauth_id ‖ server name))."""
+    preimage = REAUTH_LABEL + b64url_decode(reauth_id) + server_name.encode("utf-8")
+    return b64url(hashlib.sha256(preimage).digest())
+
+
 def check_vectors() -> None:
     cases = json.loads(VECTORS.read_text(encoding="utf-8"))["cases"]
     for case in cases:
         got = oidc_nonce(case["server_nonce"], case["server_name"])
         check(got == case["nonce"], f"this script's nonce differs from C7's case {case['id']}")
-    ok(f"the script computes nonces as the {len(cases)} cases of the C7 vectors do")
+    reauth = json.loads(REAUTH_VECTORS.read_text(encoding="utf-8"))["cases"]
+    for case in reauth:
+        got = reauth_nonce(case["reauth_id"], case["server_name"])
+        login = oidc_nonce(case["reauth_id"], case["server_name"])
+        check(
+            (got, login) == (case["nonce"], case["login_nonce"]),
+            f"this script's second-verification nonce differs from C7's case {case['id']}",
+        )
+    ok(
+        f"the script computes nonces as the {len(cases)} login and {len(reauth)} "
+        "second-verification cases of the C7 vectors do"
+    )
 
 
 def server_nonce(server: Server, provider: str) -> str:
@@ -327,8 +355,9 @@ def register(server: Server, provider: str, sub: str) -> dict[str, Any]:
     return {**result, "access_token": session(server, result)}
 
 
-def web_login(server: Server, provider: str, sub: str, first: dict[str, Any]) -> None:
-    """Step 2: the web flow logs in to the same account, and the new device takes over."""
+def web_login(server: Server, provider: str, sub: str, first: dict[str, Any]) -> str:
+    """Step 2: the web flow logs in to the same account, and the new device takes over:
+    its access token."""
     nonce = server_nonce(server, provider)
     token = web_flow_token(provider, sub, oidc_nonce(nonce, server.name))
     status, second = log_in(server, provider, token, nonce)
@@ -350,6 +379,73 @@ def web_login(server: Server, provider: str, sub: str, first: dict[str, Any]) ->
         f"{provider}: the first device after the takeover",
     )
     call("GET", f"{server.base}/_matrix/client/v3/account/whoami", token=new_token)
+    return new_token
+
+
+def verify(server: Server, reauth_id: str, token: str) -> tuple[int, Any]:
+    body = {"v": 1, "reauth_id": reauth_id, "id_token": token}
+    return http("POST", f"{server.base}{AUTH}/reauth/verify", body)
+
+
+def second_verification(
+    server: Server, provider: str, sub: str, user_id: str, access_token: str
+) -> None:
+    """Step 3: Google or Apple confirms removing the device, as Matrix UIA asks."""
+    whoami = call("GET", f"{server.base}/_matrix/client/v3/account/whoami", token=access_token)
+    path = f"{server.base}/_matrix/client/v3/devices/{whoami['device_id']}"
+    status, flows = http("DELETE", path, {}, access_token)
+    check(status == 401, f"{provider}: removing the device without auth gave {status}")
+    check(flows.get("flows") == [{"stages": ["org.usir.reauth"]}], f"UIA flows: {flows}")
+    uia_session = flows["session"]
+    body = {
+        "v": 1,
+        "purpose": "matrix_uia",
+        "method": provider,
+        "user_id": user_id,
+        "uia_session": uia_session,
+    }
+    reauth_id = call("POST", f"{server.base}{AUTH}/reauth/start", body)["reauth_id"]
+    aud = CLIENT_IDS[provider][0]
+    for nonce, what in (
+        (oidc_nonce(reauth_id, server.name), "the login nonce of the reauth ID"),
+        (reauth_nonce(reauth_id, HS2.name), "the second-verification nonce for hs2"),
+    ):
+        expect(
+            verify(server, reauth_id, fake_token(provider, sub, aud, nonce)), NONCE_MISMATCH, what
+        )
+    token = fake_token(provider, sub, aud, reauth_nonce(reauth_id, server.name))
+    status, answer = verify(server, reauth_id, token)
+    check(status == 200, f"{provider}: reauth/verify gave {status}: {answer}")
+    check(answer["user_id"] == user_id, f"{provider}: the credential is for another account")
+    expect(verify(server, reauth_id, token), NONCE_MISMATCH, "the same token again")
+    auth = {
+        "type": "org.usir.reauth",
+        "session": uia_session,
+        "credential": answer["credential"],
+        "identifier": {"type": "m.id.user", "user": user_id},
+    }
+    status, _ = http("DELETE", path, {"auth": auth}, access_token)
+    check(status == 200, f"{provider}: removing the device with the credential gave {status}")
+    expect(
+        http("GET", f"{server.base}/_matrix/client/v3/account/whoami", token=access_token),
+        (401, "M_UNKNOWN_TOKEN"),
+        f"{provider}: the removed device",
+    )
+    # The website: deactivation without the account ID, a stranger's web-flow token.
+    body = {"v": 1, "purpose": "deactivate", "method": provider}
+    reauth_id = call("POST", f"{server.base}{AUTH}/reauth/start", body)["reauth_id"]
+    stranger = RUN.sub(provider, "-stranger")
+    nonce = reauth_nonce(reauth_id, server.name)
+    expect(
+        verify(server, reauth_id, web_flow_token(provider, stranger, nonce)),
+        WRONG_ACCOUNT,
+        "a Google or Apple account without an account here",
+    )
+    expect(
+        verify(server, reauth_id, web_flow_token(provider, sub, nonce)),
+        NONCE_MISMATCH,
+        "the account's token after the verification ended",
+    )
 
 
 def refusals(provider: str) -> None:
@@ -428,8 +524,13 @@ def main() -> int:
             sub = RUN.sub(provider)
             first = register(HS1, provider, sub)
             ok(f"{provider}: no puzzle refused, then a new account on hs1, nonce used up")
-            web_login(HS1, provider, sub, first)
+            access_token = web_login(HS1, provider, sub, first)
             ok(f"{provider}: the web flow logs in to the same account and takes over")
+            second_verification(HS1, provider, sub, str(first["user_id"]), access_token)
+            ok(
+                f"{provider}: second verification refused a login nonce and one for hs2, "
+                "then removed the device once; another account ends a deactivation"
+            )
             elsewhere = register(HS2, provider, sub)
             check(elsewhere["user_id"] != first["user_id"], "hs2 found hs1's account")
             ok(f"{provider}: the same sub is an account of its own on hs2")
