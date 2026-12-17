@@ -21,7 +21,7 @@ change it with conditional statements, so the two can never both win.
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from typing import Any
 
@@ -83,6 +83,19 @@ class Takeovers:
     async def forget(self, user_id: str) -> None:
         """The account has no other device: whatever was pending is moot."""
         await self._db.run_db_interaction("usir_auth_takeover_forget", _forget_txn, user_id)
+
+    async def cancel(self, user_id: str, *, unless: Collection[str] = ()) -> bool:
+        """Drop the pending takeover unless its new device is one of ``unless`` (a key
+        rotation keeps a takeover by a device that logged in with the new key). The new
+        device stays logged in: the caller logs it out. True if one was dropped."""
+        takeover = await self._db.run_db_interaction("usir_auth_takeover_get", _get_txn, user_id)
+        if takeover is None or takeover.new_device_id in unless:
+            return False
+        return bool(
+            await self._db.run_db_interaction(
+                "usir_auth_takeover_cancel", _cancel_txn, user_id, takeover.new_device_id
+            )
+        )
 
     async def pending(self, user_id: str) -> Takeover | None:
         takeover = await self._db.run_db_interaction("usir_auth_takeover_get", _get_txn, user_id)
@@ -213,5 +226,14 @@ def _expire_txn(txn: Any, user_id: str, device_id: str, now: int) -> int:
         "DELETE FROM usir_auth_takeovers"
         " WHERE user_id = ? AND new_device_id = ? AND deadline_ts <= ?",
         (user_id, device_id, now),
+    )
+    return int(txn.rowcount)
+
+
+def _cancel_txn(txn: Any, user_id: str, device_id: str) -> int:
+    # Only the takeover that was looked at: a newer login may have replaced it meanwhile.
+    txn.execute(
+        "DELETE FROM usir_auth_takeovers WHERE user_id = ? AND new_device_id = ?",
+        (user_id, device_id),
     )
     return int(txn.rowcount)

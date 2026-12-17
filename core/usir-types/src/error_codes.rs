@@ -35,6 +35,10 @@ pub const USIR_AUTH_DELIVERY_LIMIT_EXCEEDED: &str = "USIR_AUTH_DELIVERY_LIMIT_EX
 pub const USIR_AUTH_INVITE_CODE_INVALID: &str = "USIR_AUTH_INVITE_CODE_INVALID";
 /// auth (owner wp1), HTTP 403
 pub const USIR_AUTH_INVITE_CODE_REQUIRED: &str = "USIR_AUTH_INVITE_CODE_REQUIRED";
+/// auth (owner wp1), HTTP 403
+pub const USIR_AUTH_KEY_CHAIN_FULL: &str = "USIR_AUTH_KEY_CHAIN_FULL";
+/// auth (owner wp1), HTTP 404
+pub const USIR_AUTH_KEY_NOT_REGISTERED: &str = "USIR_AUTH_KEY_NOT_REGISTERED";
 /// auth (owner wp1), HTTP 409
 pub const USIR_AUTH_KEY_ROTATION_CONFLICT: &str = "USIR_AUTH_KEY_ROTATION_CONFLICT";
 /// auth (owner wp1), HTTP 400
@@ -208,6 +212,20 @@ pub const ALL: &[ErrorCodeInfo] = &[
     ErrorCodeInfo {
         code: USIR_AUTH_INVITE_CODE_REQUIRED,
         http: 403,
+        params: &[],
+        retry: false,
+        via_callback: false,
+    },
+    ErrorCodeInfo {
+        code: USIR_AUTH_KEY_CHAIN_FULL,
+        http: 403,
+        params: &[],
+        retry: false,
+        via_callback: false,
+    },
+    ErrorCodeInfo {
+        code: USIR_AUTH_KEY_NOT_REGISTERED,
+        http: 404,
         params: &[],
         retry: false,
         via_callback: false,

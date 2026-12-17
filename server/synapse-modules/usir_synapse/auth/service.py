@@ -65,6 +65,7 @@ from usir_synapse.auth.mail import parse_email_config as parse_email
 from usir_synapse.auth.nonces import Nonces
 from usir_synapse.auth.pow import METHODS, PowParams, ProofOfWork
 from usir_synapse.auth.reauth import ReauthFlow
+from usir_synapse.auth.rotation import Rotations
 from usir_synapse.auth.sms import (
     PhoneNumber,
     Sms,
@@ -83,6 +84,7 @@ from usir_synapse.common.error_codes import (
     USIR_AUTH_DELIVERY_FAILED,
     USIR_AUTH_DELIVERY_LIMIT_EXCEEDED,
     USIR_AUTH_INVITE_CODE_REQUIRED,
+    USIR_AUTH_KEY_NOT_REGISTERED,
     USIR_AUTH_KEY_SIGNATURE_INVALID,
     USIR_AUTH_KEY_SUPERSEDED,
     USIR_AUTH_METHOD_DISABLED,
@@ -291,6 +293,7 @@ class AuthService:
         )
         self.reauth = ReauthFlow(self)
         self.deactivation = Deactivation(self, self.reauth.store)
+        self.rotations = Rotations(self)
 
     # -- set-up --------------------------------------------------------------
 
@@ -317,6 +320,7 @@ class AuthService:
         self.admin_api.setup()
         self.reauth.setup()
         self.deactivation.setup()
+        self.rotations.setup()
         self.logins.register_callbacks()
         registry.provide(ctx.api, registry.LOGIN_ISSUER, self.logins)
         ctx.server_info.provide("registration", self.registration_info, owner=OWNER)
@@ -396,6 +400,7 @@ class AuthService:
         await self.admin_sessions.sweep()
         await self.reauth.store.sweep()
         await self.deactivation.sweep()
+        await self.rotations.sweep()
         if self.codes is not None:
             await self.codes.sweep()
         await self.sms_budget.sweep()
@@ -844,6 +849,9 @@ class AuthService:
         self.require_available("key")
         public_key = payload.b64url_field(body, "public_key", length=32)
         claimed = payload.user_id(body)
+        # Recovery never registers (identity.md "恢复"): a key no account has had is
+        # answered as such, after the signature and the challenge.
+        login_only = payload.flag(body, "login_only")
         api = self.ctx.api
         login = keys.check_signature(
             body.get("signature"), public_key, api.server_name, self.ctx.clock_ms()
@@ -871,6 +879,10 @@ class AuthService:
             # An account without its key row was created by an interrupted registration:
             # the signature proves the root key, and the ID belongs to that key alone.
             registering = info is None
+            if registering and login_only:
+                if not await self.nonces.consume(keys.CHALLENGE_PURPOSE, login.challenge):
+                    keys.refuse("wrong_challenge")
+                raise UsirError(USIR_AUTH_KEY_NOT_REGISTERED)
         elif account.current_key != public_key:
             owner = await self.keys.owner_of(public_key)
             if owner is not None and owner[0] == user_id:
@@ -898,7 +910,12 @@ class AuthService:
                 registering = False
         if account is None:
             await self.keys.add_root(user_id, public_key)
-        result = await self.logins.issue(user_id, kind="key", new_account=registering)
+        result = await self.logins.issue(
+            user_id,
+            kind="key",
+            new_account=registering,
+            key_position=0 if account is None else account.position,
+        )
         return 200, result.body()
 
     # -- takeover ----------------------------------------------------------------------

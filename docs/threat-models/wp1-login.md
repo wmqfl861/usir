@@ -1,7 +1,7 @@
 # WP1 威胁模型：登录、注册、二次验证和接管
 
 - 负责方：wp1
-- 范围：注册和登录（邮箱验证码、手机验证码、密钥身份、Google 和 Apple 账号）、登录的放行、单设备接管、二次验证和注销、按地址限速、后台的登录链接、登录保护口令（第三阶段，只写设计）。密钥身份本身（私钥的保管、身份声明和更换链）、设备验证、恢复、备份文件和迁移见 WP4 的威胁模型，私聊协议见 WP5 的。
+- 范围：注册和登录（邮箱验证码、手机验证码、密钥身份、Google 和 Apple 账号）、登录的放行、单设备接管、二次验证和注销、密钥身份更换密钥时服务器做的事、恢复时只登录、按地址限速、后台的登录链接、登录保护口令（第三阶段，只写设计）。密钥身份本身（私钥的保管、身份声明和更换链）、设备验证、恢复、备份文件和迁移见 WP4 的威胁模型，私聊协议见 WP5 的。
 - 依据：C3（`contracts/http/client-auth.yaml`、`contracts/http/admin-auth.yaml`），`server/synapse-modules/README.md`，验证报告 [01 登录架构](../verification/01-login-architecture.md)
 - 日期：2026-12-17
 
@@ -50,7 +50,7 @@
 | C | 控制了受害者邮箱或手机号的人，包括邮箱被服务商回收、号码被运营商回收后的新主人，和换卡诈骗（SIM swap）的人 | 收到发往这个地址或号码的所有验证码 | 拿到受害者的设备和私钥 |
 | D | 服务器运营者 | 读写数据库和配置，读密钥文件，改代码，签发令牌 | 没有假设：对账号控制权完全可信 |
 | E | 拿到数据库备份的人，包括很久以前的备份 | 离线读所有表在备份那一刻的内容 | 拿到密钥文件：`identity_key`、`admin_link_key`、`evidence_key` 存在数据库之外 |
-| F | 拿到旧密钥的人 | 持有一个已经被更换掉的密钥身份私钥（更换在第三阶段） | — |
+| F | 拿到旧密钥的人 | 持有一个已经被更换掉、或者正要被更换的密钥身份私钥（旧种子）；可能已经登录在另一台设备上，或者正处在接管中 | 持有新密钥的私钥 |
 | G | 同一台服务器上的其他用户，或者拿到受害者已解锁手机的人 | 有自己的账号和设备，或者能在受害者的设备上操作 | — |
 | H | 其他服务器的运营者 | 拿得到用户签给它那台服务器的登录应答 | — |
 
@@ -94,6 +94,14 @@
 | T32 | 冒充或篡改公布公钥的地址，或者让服务器不停地去取 | B、A | 公钥地址只能是 `https://`，开发服务器名下才允许 `http://`；不认识的 `kid` 每分钟最多重取一次，乱编 `kid` 的令牌不会让服务器一直去取；取不到时用最近一份，最多 24 小时，再久答 502；取到的公钥集合最大 64 KiB | `test_oidc.py::test_http_key_sets_only_on_development_servers`、`test_a_new_key_is_fetched_when_a_token_names_it`、`test_no_keys_answers_502_and_tries_again_after_a_minute`、`test_the_last_keys_serve_for_a_day_when_fetches_fail`、`test_key_sets_that_cannot_be_used` |
 | T33 | 身份令牌、账号标识或邮箱进日志或数据库 | A、E | 只存 `sub` 的带密钥哈希；令牌、`sub`、邮箱和姓名都不保存、不进日志；错误信息只带原因词 | `test_oidc.py::test_register_then_log_in`（数据库里找不到 `sub`）、`test_nothing_of_the_token_is_logged`；集成 `test_google_and_apple_register_and_log_in`（日志里没有令牌和 `sub`） |
 | T34 | 转用签名或令牌过二次验证：把登录的签名或为登录取得的身份令牌拿来确认注销或移除设备，把为一种用途签的确认拿去做另一种（比如骗用户“确认移除设备”，拿去注销），或者反过来拿二次验证的签名登录 | A、H | 密钥身份签单独的 `usir:key-reauth:v1`，签名里有服务器名、`reauth_id` 和 `start` 时的用途，服务器按 C7 的 7 步核对，`ctx` 不同的一律 `wrong_ctx`；Google 和 Apple 的二次验证随机数用另一个标签 `usir:oidc-reauth:v1` 从 `reauth_id` 算出，登录的随机数不通过，反过来也一样；第三方账号不是这个账号的，答 `USIR_AUTH_REAUTH_WRONG_ACCOUNT` 并作废这次验证；签名对象先要在规范 JSON 的限制之内，请求体有重复的键答 400 | `test_key_reauth_vectors.py`（C7 的 19 条样例和 3 段原文，原因码逐条一致）；`test_reauth.py` 的 `test_key_signatures_that_do_not_verify`、`test_the_purpose_of_the_start_is_signed`、`test_a_login_token_is_no_second_verification`、`test_tokens_that_are_no_second_verification`、`test_another_google_account_ends_the_verification`；`test_oidc.py::test_the_reauth_nonce_matches_the_vectors`；端到端 `login_architecture.py`、`oidc_login.py` 的二次验证 |
+| T35 | 拿着旧种子的人在更换之后接着用：已经登录的设备、领到还没用的登录令牌、进行中的接管、开始了或者已经拿到凭证的二次验证（比如拿去注销账号或重置交叉签名） | F | 接受更换在一个事务里：新密钥占下一个位置，旧密钥从此答 `USIR_AUTH_KEY_SUPERSEDED`；这个账号没用过的放行、开始了的二次验证和拿到的凭证一并删掉。提交后登出每台不是用新密钥登录的设备，取消进行中的接管（除非它的新设备是用新密钥登录的），提出更换的设备留着 | `tests/auth/test_rotation.py::test_the_other_devices_are_logged_out`、`test_rotating_from_the_new_device_of_a_takeover`、`test_login_tokens_of_the_old_key_stop_working`、`test_second_verifications_of_the_old_key_stop_working`；集成 `test_a_key_rotation_logs_the_other_devices_out` |
+| T36 | 和更换赛跑：拿着旧种子的人在更换提交的同一刻登录或者做二次验证，让放行、凭证或者设备落在更换之后 | F | 旧密钥领到的放行和凭证都在先占住这把密钥那一行的事务里写入（`keys.hold_current_txn`），更换占同一行：要么先写进去、被更换的事务删掉，要么在更换之后因为密钥已经不是当前的被拒。放行用掉时记下设备用的是第几把密钥；放行在更换之前用掉、设备在第一遍登出之后才建出来的，由清理任务一分钟后的第二遍登出 | `test_a_login_verified_with_the_old_key_while_it_rotates`、`test_second_verifications_of_the_old_key_stop_working`（凭证在更换之后才写的那一步）、`test_a_device_created_after_the_first_round`、`test_a_rotation_accepted_meanwhile_wins`；PostgreSQL 下两个事务的先后靠 Synapse 的“可重复读”隔离和对序列化失败的重试，开发环境的端到端没有专门的并发测试 |
+| T37 | 伪造或者转用更换：只拿着旧种子、没有新密钥的私钥，想换到别人的公钥；把发给别的服务器的持有证明拿来用；用过期的证明；签名之后把证明里的更换声明换成另一份 | F、H、A | 持有证明由新密钥签名，签名覆盖整份更换声明（连同它的签名）、服务器名和时间；按 C7 的 7 步核对，时间前后最多 10 分钟；每把密钥只接受第一份更换（`(user_id, position)` 唯一），同一份再提交答 `USIR_AUTH_KEY_ROTATION_CONFLICT` | `test_the_rotation_proof_vectors`（`contracts/testvectors/identity/rotation-proof.json` 的 18 条样例）、`test_only_the_first_statement_from_a_key_counts` |
+| T38 | 换到本服务器已经记录过的密钥：另一个账号的根密钥或者当前密钥，或者这个账号以前换掉的、可能已经泄露的密钥 | F | 新密钥是本服务器任何账号记录过的密钥（根密钥、当前密钥、换掉的密钥）时拒绝（`known_key`）：`usir_auth_keys` 以公钥为主键 | `test_a_key_this_server_recorded_never_comes_back` |
+| T39 | 让更换链无限变长，拖慢联系人的核对 | G | 链上已经有 64 份更换声明的账号不能再更换（`USIR_AUTH_KEY_CHAIN_FULL`），和 C7 的上限一致；每个账号的更换请求每 10 秒一次、一次最多 10 个 | `test_a_chain_holds_64_statements`（用 `identity/chain-limit.json` 的链）、`test_rotations_are_limited_per_account` |
+| T40 | 更换之后登出失败（Synapse 正在重启），旧设备一直在线 | F | 第一遍登出失败时应答仍是 200（更换已经生效），标记留着，清理任务每 30 秒重试直到成功，标记不过期；注销账号时标记随密钥一起删掉 | `test_the_sweep_logs_out_when_the_first_round_fails`、`test_deactivation_drops_what_rotation_kept` |
+| T41 | 凭助记词恢复时误注册出一个新账号（比如输入的是钱包的助记词，或者选错了服务器） | 用户自己 | 恢复的请求带 `login_only`：服务器绝不注册，查不到账号就用掉挑战、答 404 `USIR_AUTH_KEY_NOT_REGISTERED` | `test_login_only_never_registers`、`test_login_only_logs_in_as_a_login_does` |
+| T42 | 更换密钥的日志透露是谁换了密钥 | A、E | 日志只写“有一个密钥身份换了密钥”和登出了几台设备，没有账号、公钥和设备 | `test_the_logs_name_no_account_key_or_device` |
 
 ## 接受的剩余风险
 
@@ -109,12 +117,15 @@
 - R10 用完全天的短信预算，让所有人当天都收不到短信验证码。每条都要答题、受地址和号码的限额，所以攻击者要很多地址和算力；预算用完时记一条错误日志，运营者可以调高预算、提高手机号的人机验证难度，或暂时要求邀请码。预算是挡住费用欺诈（T25）的最后一道，宁可当天停发也不能让费用失控。
 - R11 Google 和 Apple 对自己账号的认定完全可信：它们能为任何 `sub` 签发令牌，第三方账号被盗就等于 U社 账号被盗，和 R1 的邮箱一样。模块能挡住的是别的应用、别的服务器和用过的令牌（T29、T30）。
 - R12 第三方账号被停用、删除或者撤销对 App 的授权，U社 账号不会跟着变，只是不能再用这种方式登录；Apple 的服务器通知（账号删除、撤销同意）没有接。被回收的 Google 账号不会重复使用 `sub`，所以不会落到别人手里。
+- R13 拿着旧种子的人可以抢在本人之前更换密钥，或者直接完成接管，本人的设备随之登出；更换挽回不了已经被别人抢先接管的账号，这是需求写明的（R04-13），App 在更换密钥的界面说明。他还能拿旧的根密钥到别的服务器上注册出同样的账号 ID，见 WP4 的威胁模型。
+- R14 注销账号时模块删掉它的全部密钥，所以这些公钥以后可以成为本服务器上别的账号更换后的新密钥。要做到这一点得持有私钥，也就是原主人或者偷到私钥的人，换到的账号 ID 也不同，所以不另外记住注销账号的密钥。
+- R15 更换之后 Synapse 的管理接口长时间不可用时，其他设备在补做成功之前仍然在线；这时服务器本身也不能正常使用。
 
 ## 第二、三阶段补进来的部分
 
 - Google、Apple：二次验证已做（T34）。第三方账号被停用或转移（Apple 的账号删除和撤销授权的通知）暂不处理，见 R12。
 - 登录保护口令：只存慢哈希（C3 已写定），在线猜测按账号和地址限次数，忘记口令时怎样处理按需求确认。
-- 更换密钥：旧密钥失效的时机，更换链和 WP4 的威胁模型对齐。
+- 更换密钥：已做（T35 到 T40、R13 到 R15）。旧密钥在提交更换的那个事务里失效；更换链由 App 发布在身份声明里，服务器只记下每把密钥和引入它的声明，和 WP4 的威胁模型对齐。
 
 ## 后续工作
 

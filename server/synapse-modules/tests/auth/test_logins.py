@@ -142,7 +142,7 @@ def test_development_grants_leave_the_device_open(server: Server) -> None:
 
 def test_a_device_grant_is_preferred_over_an_open_one(server: Server) -> None:
     dev = granted(server, kind="dev")
-    real = granted(server, kind="key", new_account=False)
+    real = granted(server, kind="email", new_account=False)
     server.matrix_login(real)
     # The open development grant is still there for its own token.
     server.matrix_login(dev, device_id=None)
