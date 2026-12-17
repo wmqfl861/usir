@@ -31,6 +31,10 @@ pipelines:
     - app/lib/generated/usir_error_codes.g.dart
     - web/shared/constants.ts
     - web/shared/error_codes.ts
+    # The Rust types of the C5 frames and their generator (WP5), which
+    # tools/gen.sh --check runs too.
+    - core/usir-dm/protogen/
+    - core/usir-dm/src/frame/v1.rs
     - .github/workflows/contracts.yml
   server:
     # Everything under server/ except the directory, which has its own pipeline.

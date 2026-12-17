@@ -56,7 +56,7 @@ U社首版由多条开发线程并行开发，每条线程负责一个工作包�
 - 提交说明用约定式提交的格式，范围写工作包编号，说明用中文。
 - 新逻辑带单元测试，跨模块的行为带契约测试或端到端测试。验收标准里的每一条都要有自动化测试，确实只能人工验证的，在进度页里留下验证记录。
 - 不允许用跳过或删除测试的办法让 CI 通过。
-- 生成的代码不手改。Dart 绑定、OpenAPI 客户端、Protobuf 类型和全局常量都由 `tools/` 里的脚本生成，统一的入口是 `tools/gen.sh`，CI 检查生成结果与提交的一致。新加生成器的工作包把它也接进 `tools/gen.sh`。改了接口签名的 PR 要一并提交重新生成的绑定，并保证 Mock 仍然能编译。
+- 生成的代码不手改。Dart 绑定、OpenAPI 客户端、Protobuf 类型和全局常量都由生成器生成（`tools/` 里的脚本，直连帧的 Protobuf 类型是 `core/usir-dm/protogen`），统一的入口是 `tools/gen.sh`，CI 检查生成结果与提交的一致。新加生成器的工作包把它也接进 `tools/gen.sh`。改了接口签名的 PR 要一并提交重新生成的绑定，并保证 Mock 仍然能编译。
 - `Cargo.lock` 和 `pubspec.lock` 冲突时不手工合并，在最新的主干上重新生成。依赖的版本集中写在工作区的根文件里。
 
 ## CI
@@ -67,7 +67,7 @@ U社首版由多条开发线程并行开发，每条线程负责一个工作包�
 
 | 流水线 | 触发 | 内容 |
 | --- | --- | --- |
-| contracts | 改动 `contracts/`、生成的常量和错误码文件，或相关的脚本 | `tools/ci/contracts.py validate` 的全部检查；生成的常量和错误码与来源一致，四种语言的生成结果能编译；PR 改了约定就要在 `CHANGELOG` 里加一行 |
+| contracts | 改动 `contracts/`、生成的文件（常量和错误码、直连帧的 `core/usir-dm/src/frame/v1.rs`）、帧的生成器 `core/usir-dm/protogen/`，或相关的脚本 | `tools/ci/contracts.py validate` 的全部检查；`tools/gen.sh --check`：生成的常量、错误码、测试向量和直连帧的 Rust 类型与来源一致（帧的生成器用 `core/rust-toolchain.toml` 的工具链），常量和错误码在四种语言里能编译；PR 改了约定就要在 `CHANGELOG` 里加一行 |
 | contracts-notify | 合并到主干且改动了 `contracts/` | 按 `OWNERS.yaml` 给每个使用方建一条 issue |
 | server | 改动 `server/` 或 `tools/dev/`（开发环境从源码构建目录服务和后台的网页，所以改动 `server/directory/`、`web/admin/` 和 `web/shared/` 也算） | Synapse 模块的 ruff 和 pytest；拉起开发环境跑冒烟测试；在新的 Ubuntu 机器上跑一键安装脚本 `server/deploy/install.sh`，装好且自检全部通过 |
 | directory | 改动 `server/directory/`，或它编进去的常量和错误码、它读的签名测试向量 | 目录服务的 rustfmt、clippy 和连 PostgreSQL 的 cargo test；按 `server/directory/deny.toml` 跑 cargo-deny |

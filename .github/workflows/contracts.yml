@@ -3,10 +3,13 @@
 # Pipeline for interface contracts (contracts/). Called from ci.yml.
 # validate: every static check of tools/ci/contracts.py, the same files read by
 # off-the-shelf tools (Redocly CLI, json-schema-ref-parser), plus the CHANGELOG
-# check on pull requests. generated: the generated constants and error codes
-# match their sources and compile in all four languages. The issues for the
-# consumers of a changed contract are opened after the merge by
-# contracts-notify.yml.
+# check on pull requests. generated: every generator of tools/gen.sh agrees with
+# the committed files (the constants and error codes, which also compile in all
+# four languages, the test vectors, and the Rust types of the C5 frames from
+# core/usir-dm/protogen). The protogen builds with the toolchain of
+# core/rust-toolchain.toml; its third-party crates are cached like core.yml's,
+# written only on main. The issues for the consumers of a changed contract are
+# opened after the merge by contracts-notify.yml.
 
 name: contracts
 
@@ -54,6 +57,19 @@ jobs:
         with:
           python-version: "3.13"
       - run: pip install -r tools/requirements.txt
+      # For core/usir-dm/protogen, which tools/gen.sh runs in its own directory.
+      - name: toolchain
+        working-directory: core
+        run: rustup toolchain install && rustc -vV
+      - id: cache
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            core/usir-dm/protogen/target
+          key: contracts-protogen-${{ hashFiles('core/rust-toolchain.toml', 'core/usir-dm/protogen/Cargo.lock') }}
+          restore-keys: contracts-protogen-
       - name: generated files match their sources (tools/gen.sh runs every generator)
         run: tools/gen.sh --check
       - name: generated Rust compiles
@@ -89,3 +105,14 @@ jobs:
         run: >-
           dart analyze --fatal-infos
           app/lib/generated/usir_constants.g.dart app/lib/generated/usir_error_codes.g.dart
+      - name: prune target
+        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        run: tools/ci/prune-cargo-target.sh core/usir-dm/protogen/target
+      - uses: actions/cache/save@v6
+        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            core/usir-dm/protogen/target
+          key: ${{ steps.cache.outputs.cache-primary-key }}
