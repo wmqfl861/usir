@@ -3,18 +3,22 @@
 // its style and script inline, so that opening it is the only request it makes; the
 // Content-Security-Policy in the page lets in exactly that style and script (by their
 // SHA-256) and nothing else: no other script, style, font, frame or connection, and no
-// form. The header of the same name that the web server adds (tools/rules.ts) carries
-// frame-ancestors, which a policy in the page cannot.
+// form. The one exception is the account deletion page, which may connect to the
+// server's client API and to nothing else. The header of the same name that the web
+// server adds (tools/rules.ts) carries frame-ancestors, which a policy in the page
+// cannot.
 
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { LANDING, OIDC } from "../src/strings.ts";
+import { PROVIDERS, type Provider } from "../src/reauth.ts";
+import { DELETION, LANDING, OIDC, providerName } from "../src/strings.ts";
+import { DEFAULT_CONFIG, type SiteConfig } from "./config.ts";
 import { type Html, html, raw } from "./html.ts";
 import { type Document, markdown } from "./markdown.ts";
 
-export type ScriptName = "landing" | "oidc";
+export type ScriptName = "landing" | "oidc" | "delete-account";
 
 export interface Page {
   /** The file under dist/. */
@@ -28,6 +32,8 @@ export interface Page {
   data?: Readonly<Record<string, string>>;
   /** The script of src/entries/ that runs on the page. */
   script?: ScriptName;
+  /** The one origin the script may connect to: the server's client API. */
+  connect?: string;
   /** Kept out of search engines: the pages that only make sense with a link. */
   noindex?: boolean;
 }
@@ -41,12 +47,17 @@ export function sha256Source(text: string): string {
   return `'sha256-${createHash("sha256").update(text, "utf8").digest("base64")}'`;
 }
 
-/** The policy of a page with this inline style and (optionally) script. */
-export function contentSecurityPolicy(css: string, script: string | undefined): string {
+/** The policy of a page with this inline style and (optionally) script and origin. */
+export function contentSecurityPolicy(
+  css: string,
+  script: string | undefined,
+  connect?: string,
+): string {
   return [
     "default-src 'none'",
     `style-src ${sha256Source(css)}`,
     ...(script === undefined ? [] : [`script-src ${sha256Source(script)}`]),
+    ...(connect === undefined ? [] : [`connect-src ${connect}`]),
     "img-src data:",
     "base-uri 'none'",
     "form-action 'none'",
@@ -75,7 +86,7 @@ export function renderPage(page: Page, assets: Assets): string {
 <html lang="${page.lang}">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="${contentSecurityPolicy(assets.css, script)}">
+<meta http-equiv="Content-Security-Policy" content="${contentSecurityPolicy(assets.css, script, page.connect)}">
 <meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 ${page.noindex ? raw('<meta name="robots" content="noindex">\n') : ""}<title>${page.title}</title>
@@ -169,11 +180,12 @@ function frame(language: Language, path: string, content: Html): Html {
   const texts = TEXT_PAGES.map(
     (name) => html`<a href="${site.prefix}/${name}">${TEXTS[language][name].title}</a>`,
   );
+  const deletion = html`<a href="${site.prefix}/${DELETION_PAGE}">${DELETION[language].title}</a>`;
   return html`<header class="bar"><a class="brand" href="${site.prefix}/">U社</a><nav><a href="${site.prefix}/download">${site.download}</a>${other}</nav></header>
 <main>
 ${content}
 </main>
-<footer class="foot"><nav>${texts}</nav><p>U社</p></footer>`;
+<footer class="foot"><nav>${texts}${deletion}</nav><p>U社</p></footer>`;
 }
 
 /** A list of the sections, on a page with this many of them or more. */
@@ -288,14 +300,106 @@ const notFound: Page = {
 </main>`,
 };
 
-export const PAGES: readonly Page[] = [
-  landing("u"),
-  landing("c"),
-  oidcPage,
-  ordinary("zh", "index", "U社", HOME.zh),
-  ordinary("en", "index", "U社", HOME.en),
-  ordinary("zh", "download", "下载 U社", DOWNLOAD.zh),
-  ordinary("en", "download", "Get U社", DOWNLOAD.en),
-  ...LANGUAGES.flatMap((language) => TEXT_PAGES.map((name) => textPage(language, name))),
-  notFound,
-];
+// ---------------------------------------------------------------------------
+// The account deletion page, /delete-account and /en/delete-account (src/deletion.ts).
+// Its script is the same in both languages and on every build; what the build is for
+// (tools/config.ts) goes into data-* attributes of <body>, and the API's origin into
+// the policy. Without JavaScript the page only says how to delete in the app.
+
+export const DELETION_PAGE = "delete-account";
+
+function deletionPage(language: Language, config: SiteConfig): Page {
+  const site = SITE[language];
+  const words = DELETION[language];
+  const path = `${site.prefix}/${DELETION_PAGE}`;
+  const providers = PROVIDERS.filter((provider) => config[provider] !== undefined);
+  const data: Record<string, string> = { server: config.serverName, api: config.api };
+  for (const provider of providers) {
+    const { clientId, authorize } = config[provider] ?? { clientId: "", authorize: "" };
+    data[`${provider}-client`] = clientId;
+    data[`${provider}-authorize`] = authorize;
+  }
+  const methods = (["email", "phone", ...providers, "key"] as const).map(
+    (method) =>
+      html`<button type="button" class="button secondary" id="method-${method}" aria-pressed="false">${words.method[method]}</button>`,
+  );
+  const providerPanel = (provider: Provider) => html`<section id="${provider}" hidden>
+<p>${words.providerText(providerName(provider))}</p>
+<p class="actions"><button type="button" class="button" id="${provider}-go">${words.providerGo(providerName(provider))}</button></p>
+</section>
+`;
+  const content = html`<h1>${words.title}</h1>
+<section id="intro">
+<p>${words.intro}</p>
+<ul>
+${words.effects.map((effect) => html`<li>${effect}</li>\n`)}</ul>
+<p>${words.inApp}</p>
+</section>
+<noscript><p class="note">${words.noScript}</p></noscript>
+<section id="choose" hidden>
+<h2>${words.chooseTitle}</h2>
+<p>${words.choose}</p>
+<p class="actions methods">${methods}</p>
+${providers.length < PROVIDERS.length ? html`<p class="note">${words.noProvider}</p>\n` : ""}</section>
+<section id="email" hidden>
+<p><label for="email-address">${words.emailLabel}</label></p>
+<p><input id="email-address" type="email" autocomplete="email" maxlength="320" spellcheck="false" autocapitalize="off"></p>
+<p class="actions"><button type="button" class="button" id="email-send">${words.send}</button></p>
+</section>
+<section id="phone" hidden>
+<p><label for="phone-number">${words.phoneLabel}</label></p>
+<p class="note" id="phone-note">${words.phoneNote}</p>
+<p><input id="phone-number" type="tel" autocomplete="tel" maxlength="32" aria-describedby="phone-note"></p>
+<p class="actions"><button type="button" class="button" id="phone-send">${words.send}</button></p>
+</section>
+${providers.map(providerPanel)}<section id="key" hidden>
+${words.keyText.map((text) => html`<p>${text}</p>\n`)}</section>
+<section id="code" hidden>
+<p id="code-sent"></p>
+<p><label for="code-input">${words.codeLabel}</label></p>
+<p><input id="code-input" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="16"></p>
+<p class="actions"><button type="button" class="button" id="code-verify">${words.verify}</button><button type="button" class="button secondary" id="code-resend">${words.resend}</button></p>
+</section>
+<section id="confirm" hidden>
+<h2>${words.confirmTitle}</h2>
+<p>${words.confirmText}</p>
+<p class="subject" id="account"></p>
+<p id="valid-until"></p>
+<p class="actions"><button type="button" class="button danger" id="confirm-go">${words.confirmGo}</button><button type="button" class="button secondary" id="confirm-cancel">${words.cancel}</button></p>
+</section>
+<section id="done" hidden>
+<h2>${words.doneTitle}</h2>
+<p id="done-text"></p>
+</section>
+<p class="note" id="status" role="status" aria-live="polite"></p>
+<p class="problem" id="problem" role="alert" hidden></p>`;
+  return {
+    file: `${language === "zh" ? "" : "en/"}${DELETION_PAGE}.html`,
+    path,
+    lang: site.lang,
+    title: `${words.title} · U社`,
+    data,
+    script: "delete-account",
+    connect: config.api,
+    body: frame(language, path, content),
+  };
+}
+
+/** Every page of a build for `config`. */
+export function sitePages(config: SiteConfig): readonly Page[] {
+  return [
+    landing("u"),
+    landing("c"),
+    oidcPage,
+    ordinary("zh", "index", "U社", HOME.zh),
+    ordinary("en", "index", "U社", HOME.en),
+    ordinary("zh", "download", "下载 U社", DOWNLOAD.zh),
+    ordinary("en", "download", "Get U社", DOWNLOAD.en),
+    ...LANGUAGES.flatMap((language) => TEXT_PAGES.map((name) => textPage(language, name))),
+    ...LANGUAGES.map((language) => deletionPage(language, config)),
+    notFound,
+  ];
+}
+
+/** The pages of the official website, before any value is set. */
+export const PAGES: readonly Page[] = sitePages(DEFAULT_CONFIG);
