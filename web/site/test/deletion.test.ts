@@ -1,0 +1,720 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// The account deletion page (src/deletion.ts) in happy-dom, with the markup the build
+// writes (tools/pages.ts) and a stand-in for the server's auth API: every way through
+// it, what each request carries, and what the person sees when the server refuses.
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Fetch } from "../src/auth-api.ts";
+import { DeletionPage, normalizeCode, normalizeEmail, normalizePhone } from "../src/deletion.ts";
+import { reauthNonce } from "../src/reauth.ts";
+import { DELETION } from "../src/strings.ts";
+import type { SiteConfig } from "../tools/config.ts";
+import { sitePages } from "../tools/pages.ts";
+import { type Watch, watch } from "./guard.ts";
+
+const API = "https://chat.example.org";
+const AUTH = `${API}/_usir/client/v1/auth`;
+const CONFIG: SiteConfig = {
+  serverName: "chat.example.org",
+  api: API,
+  google: { clientId: "web.apps.example", authorize: "https://accounts.example/auth" },
+  apple: { clientId: "org.example.web", authorize: "https://appleid.example/auth/authorize" },
+};
+const NOW = 1_797_000_000_000;
+const USER = "@alice:chat.example.org";
+const REAUTH_ID = "EHaRVVhQM477fnq4d5PZIkidD_0fzoQ0v-mDa0Y-YqA";
+const TOKEN = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ0ZXN0In0.dGVzdC1zaWduYXR1cmU";
+// A number set aside for fiction (ACMA, Australia), and an address of a reserved domain.
+const PHONE = "+61491570006";
+const EMAIL = "alice@example.org";
+
+const zh = DELETION.zh;
+
+interface Call {
+  path: string;
+  init: RequestInit;
+  body: Record<string, unknown>;
+}
+
+/** The auth API: answers queued per path, every request kept. */
+class Server {
+  calls: Call[] = [];
+  private readonly answers = new Map<string, (() => Response | Promise<Response>)[]>();
+
+  answer(path: string, status: number, body: unknown): this {
+    return this.answerWith(path, () => Response.json(body, { status }));
+  }
+
+  answerWith(path: string, make: () => Response | Promise<Response>): this {
+    const queue = this.answers.get(path) ?? [];
+    queue.push(make);
+    this.answers.set(path, queue);
+    return this;
+  }
+
+  paths(): string[] {
+    return this.calls.map((c) => c.path);
+  }
+
+  readonly fetch: Fetch = async (url, init) => {
+    expect(url.startsWith(`${AUTH}/`), url).toBe(true);
+    const path = url.slice(AUTH.length + 1);
+    this.calls.push({ path, init, body: JSON.parse(String(init.body)) });
+    const next = this.answers.get(path)?.shift();
+    if (next === undefined) {
+      throw new Error(`no answer for ${path}`);
+    }
+    return next();
+  };
+}
+
+const PARAMS = {
+  memory_kib: 8,
+  iterations: 1,
+  parallelism: 1,
+  hash_bytes: 32,
+  salt: "AAECAwQFBgcICQoLDA0ODw",
+  difficulty: 0,
+};
+const challenge = (
+  id = "c1",
+  params: Record<string, unknown> = PARAMS,
+  expires = NOW + 300_000,
+) => ({
+  v: 1,
+  challenge_id: id,
+  alg: "argon2id",
+  params,
+  expires_ts: expires,
+});
+const started = (method: string, id = REAUTH_ID, resend = 60_000) => ({
+  v: 1,
+  reauth_id: id,
+  method,
+  expires_ts: NOW + 600_000,
+  ...(method === "email" || method === "phone" ? { resend_after_ms: resend } : {}),
+});
+const VERIFIED = { v: 1, credential: "cred-1", expires_ts: NOW + 600_000, user_id: USER };
+const error = (errcode: string, extra: Record<string, unknown> = {}) => ({
+  errcode,
+  error: "for debugging only",
+  ...extra,
+});
+
+let seen: Watch;
+let server: Server;
+let replaced: string[];
+let left: string[];
+let now: number;
+
+function show(language: "zh" | "en" = "zh", config: SiteConfig = CONFIG): void {
+  const page = sitePages(config).find(
+    (p) => p.file === `${language === "zh" ? "" : "en/"}delete-account.html`,
+  );
+  if (page === undefined) {
+    throw new Error("no delete-account.html");
+  }
+  document.documentElement.lang = page.lang;
+  document.body.innerHTML = page.body.text;
+  for (const name of Object.keys(document.body.dataset)) {
+    delete document.body.dataset[name];
+  }
+  Object.assign(document.body.dataset, page.data);
+}
+
+function open(hash = "", language: "zh" | "en" = "zh", config: SiteConfig = CONFIG) {
+  show(language, config);
+  const page = new DeletionPage(document, {
+    place: {
+      origin: "https://usir.example",
+      pathname: language === "zh" ? "/delete-account" : "/en/delete-account",
+      hash,
+    },
+    history: {
+      replaceState: (_data: unknown, _unused: string, url?: string | URL | null) => {
+        replaced.push(String(url));
+      },
+    },
+    leave: (url) => left.push(url),
+    fetch: server.fetch,
+    now: () => now,
+    pause: async () => {},
+  });
+  page.start();
+  return page;
+}
+
+const byId = (id: string) => document.getElementById(id) as HTMLElement;
+const visible = (id: string) => !byId(id).hidden;
+const text = (id: string) => byId(id).textContent ?? "";
+const type = (id: string, value: string) => {
+  (byId(id) as HTMLInputElement).value = value;
+};
+async function click(page: DeletionPage, id: string): Promise<void> {
+  (byId(id) as HTMLButtonElement).click();
+  await page.idle;
+}
+
+/** The panels shown, in page order. */
+const panels = () =>
+  ["choose", "email", "phone", "google", "apple", "key", "code", "confirm", "done"].filter(
+    (id) => document.getElementById(id) !== null && visible(id),
+  );
+
+beforeEach(() => {
+  seen = watch();
+  server = new Server();
+  replaced = [];
+  left = [];
+  now = NOW;
+});
+afterEach(() => {
+  expect(seen.sent).toEqual([]);
+  expect(seen.logged).toEqual([]);
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+async function emailToCode(page: DeletionPage): Promise<void> {
+  server.answer("challenge", 200, challenge()).answer("reauth/start", 200, started("email"));
+  await click(page, "method-email");
+  type("email-address", ` ${EMAIL} `);
+  await click(page, "email-send");
+}
+
+async function emailToConfirm(page: DeletionPage): Promise<void> {
+  await emailToCode(page);
+  server.answer("reauth/verify", 200, VERIFIED);
+  type("code-input", "123456");
+  await click(page, "code-verify");
+}
+
+describe("the page", () => {
+  it("shows the methods only once its script runs, none chosen", () => {
+    show();
+    expect(visible("choose")).toBe(false);
+    open();
+    expect(panels()).toEqual(["choose"]);
+    expect(visible("intro")).toBe(true);
+    const methods = [...document.querySelectorAll("#choose button")].map((b) => b.id);
+    expect(methods).toEqual([
+      "method-email",
+      "method-phone",
+      "method-google",
+      "method-apple",
+      "method-key",
+    ]);
+    expect(document.querySelectorAll('[aria-pressed="true"]')).toHaveLength(0);
+    expect(server.calls).toEqual([]);
+    expect(replaced).toEqual([]);
+  });
+
+  it("has nowhere to enter a recovery phrase or a key file", () => {
+    open();
+    const fields = [...document.querySelectorAll("input, textarea, select, [contenteditable]")];
+    expect(fields.map((f) => `${f.tagName.toLowerCase()} ${f.id}`)).toEqual([
+      "input email-address",
+      "input phone-number",
+      "input code-input",
+    ]);
+    expect(document.querySelectorAll('input[type="file"], form')).toHaveLength(0);
+  });
+
+  it("gives a key identity only the way to delete in the app", () => {
+    const page = open();
+    page.choose("key");
+    expect(panels()).toEqual(["choose", "key"]);
+    expect(text("key")).toContain("只能在 App 里注销");
+    expect(text("key")).toContain("不会让你输入助记词或者密钥文件");
+    const shown = [...document.querySelectorAll("input")].filter(
+      (f) => f.closest("[hidden]") === null,
+    );
+    expect(shown).toEqual([]);
+    expect(byId("method-key").getAttribute("aria-pressed")).toBe("true");
+    expect(server.calls).toEqual([]);
+  });
+});
+
+describe("by email", () => {
+  it("proves work, sends a code, verifies it, shows the account and deletes it", async () => {
+    const page = open();
+    await emailToCode(page);
+    expect(server.paths()).toEqual(["challenge", "reauth/start"]);
+    expect(server.calls[0]?.body).toEqual({ v: 1, method: "email" });
+    expect(server.calls[1]?.body).toEqual({
+      v: 1,
+      purpose: "deactivate",
+      method: "email",
+      address: EMAIL,
+      challenge: { challenge_id: "c1", solution: "AAAAAAAAAAA" },
+    });
+    expect(panels()).toEqual(["choose", "email", "code"]);
+    expect(text("code-sent")).toBe(zh.codeSent(EMAIL));
+
+    server.answer("reauth/verify", 200, VERIFIED);
+    type("code-input", "１２３ ４５６");
+    await click(page, "code-verify");
+    expect(server.calls[2]?.body).toEqual({ v: 1, reauth_id: REAUTH_ID, code: "123456" });
+    expect(panels()).toEqual(["confirm"]);
+    expect(text("account")).toBe(USER);
+    const until = new Date(NOW + 600_000).toLocaleTimeString("zh-CN", {
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+    expect(text("valid-until")).toBe(zh.validUntil(until));
+
+    server.answer("deactivate", 200, { v: 1 });
+    await click(page, "confirm-go");
+    expect(server.calls[3]?.body).toEqual({ v: 1, credential: "cred-1" });
+    expect(panels()).toEqual(["done"]);
+    expect(visible("intro")).toBe(false);
+    expect(text("done-text")).toBe(zh.done(USER));
+    expect(visible("problem")).toBe(false);
+  });
+
+  it("sends JSON and nothing else: no cookies, referrer, cache or redirects", async () => {
+    const page = open();
+    await emailToCode(page);
+    for (const call of server.calls) {
+      expect(call.init).toMatchObject({
+        method: "POST",
+        mode: "cors",
+        credentials: "omit",
+        cache: "no-store",
+        redirect: "error",
+        referrerPolicy: "no-referrer",
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+  });
+
+  it("asks for a whole address before anything is sent", async () => {
+    const page = open();
+    page.choose("email");
+    type("email-address", "alice");
+    await click(page, "email-send");
+    expect(text("problem")).toBe(zh.emailInvalid);
+    expect(server.calls).toEqual([]);
+  });
+
+  it("asks for six digits before checking a code", async () => {
+    const page = open();
+    await emailToCode(page);
+    type("code-input", "12345");
+    await click(page, "code-verify");
+    expect(text("problem")).toBe(zh.codeFormat);
+    expect(server.paths()).toEqual(["challenge", "reauth/start"]);
+  });
+
+  it("says how many tries a wrong code leaves, and keeps the code field", async () => {
+    const page = open();
+    await emailToCode(page);
+    server.answer("reauth/verify", 400, error("USIR_AUTH_CODE_INVALID", { attempts_left: 3 }));
+    type("code-input", "000000");
+    await click(page, "code-verify");
+    expect(text("problem")).toBe(zh.codeInvalid(3));
+    expect(panels()).toEqual(["choose", "email", "code"]);
+  });
+
+  it("ends the verification for an address with no account here", async () => {
+    const page = open();
+    await emailToCode(page);
+    server.answer("reauth/verify", 403, error("USIR_AUTH_REAUTH_WRONG_ACCOUNT"));
+    type("code-input", "123456");
+    await click(page, "code-verify");
+    expect(text("problem")).toBe(zh.wrongAccount.email);
+    expect(panels()).toEqual(["choose", "email"]);
+  });
+
+  it("says when the account is deleted already", async () => {
+    const page = open();
+    await emailToCode(page);
+    server.answer("reauth/verify", 403, error("M_USER_DEACTIVATED"));
+    type("code-input", "123456");
+    await click(page, "code-verify");
+    expect(text("problem")).toBe(zh.alreadyDeleted);
+    expect(panels()).toEqual(["choose", "email"]);
+  });
+
+  it("waits as long as the server says before sending again", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const page = open();
+    await emailToCode(page);
+    const resend = byId("code-resend") as HTMLButtonElement;
+    expect(resend.disabled).toBe(true);
+    expect(resend.textContent).toBe(zh.resendIn(60));
+    now += 59_500;
+    vi.advanceTimersByTime(1000);
+    expect(resend.textContent).toBe(zh.resendIn(1));
+    now += 600;
+    vi.advanceTimersByTime(1000);
+    expect(resend.disabled).toBe(false);
+    expect(resend.textContent).toBe(zh.resend);
+    server
+      .answer("challenge", 200, challenge("c2"))
+      .answer("reauth/start", 200, started("email", "second-session"));
+    await click(page, "code-resend");
+    expect(server.paths()).toEqual(["challenge", "reauth/start", "challenge", "reauth/start"]);
+    server.answer("reauth/verify", 200, VERIFIED);
+    type("code-input", "654321");
+    await click(page, "code-verify");
+    expect(server.calls[4]?.body).toMatchObject({ reauth_id: "second-session" });
+  });
+
+  it("sends one request for two quick clicks", async () => {
+    const page = open();
+    server.answer("challenge", 200, challenge()).answer("reauth/start", 200, started("email"));
+    page.choose("email");
+    type("email-address", EMAIL);
+    (byId("email-send") as HTMLButtonElement).click();
+    (byId("email-send") as HTMLButtonElement).click();
+    await page.idle;
+    expect(server.paths()).toEqual(["challenge", "reauth/start"]);
+  });
+});
+
+describe("by phone", () => {
+  it("sends the number in E.164 form with a challenge for phone", async () => {
+    const page = open();
+    server.answer("challenge", 200, challenge()).answer("reauth/start", 200, started("phone"));
+    page.choose("phone");
+    type("phone-number", "＋61 491-570-006");
+    await click(page, "phone-send");
+    expect(server.calls[0]?.body).toEqual({ v: 1, method: "phone" });
+    expect(server.calls[1]?.body).toMatchObject({ method: "phone", address: PHONE });
+    expect(text("code-sent")).toBe(zh.codeSent(PHONE));
+  });
+
+  it("asks for the country code rather than guessing it", async () => {
+    const page = open();
+    page.choose("phone");
+    type("phone-number", "0491 570 006");
+    await click(page, "phone-send");
+    expect(text("problem")).toBe(zh.phoneInvalid);
+    expect(server.calls).toEqual([]);
+  });
+
+  it("says when the number cannot receive a code", async () => {
+    const page = open();
+    server
+      .answer("challenge", 200, challenge())
+      .answer("reauth/start", 400, error("M_INVALID_PARAM"));
+    page.choose("phone");
+    type("phone-number", PHONE);
+    await click(page, "phone-send");
+    expect(text("problem")).toBe(zh.phoneRefused);
+  });
+});
+
+describe("the proof of work", () => {
+  it("asks for a fresh challenge when one runs out during the search", async () => {
+    const page = open();
+    server
+      .answer("challenge", 200, challenge("old", PARAMS, NOW + 1_000))
+      .answer("challenge", 200, challenge("new"))
+      .answer("reauth/start", 200, started("email"));
+    page.choose("email");
+    type("email-address", EMAIL);
+    await click(page, "email-send");
+    expect(server.paths()).toEqual(["challenge", "challenge", "reauth/start"]);
+    expect(server.calls[2]?.body).toMatchObject({ challenge: { challenge_id: "new" } });
+  });
+
+  it("gives up after three", async () => {
+    const page = open();
+    for (const id of ["a", "b", "c"]) {
+      server.answer("challenge", 200, challenge(id, PARAMS, NOW));
+    }
+    page.choose("email");
+    type("email-address", EMAIL);
+    await click(page, "email-send");
+    expect(server.paths()).toEqual(["challenge", "challenge", "challenge"]);
+    expect(text("problem")).toBe(zh.challengeFailed);
+  });
+
+  it("refuses a challenge outside the contract instead of working on it", async () => {
+    const page = open();
+    server.answer("challenge", 200, challenge("c", { ...PARAMS, parallelism: 4 }));
+    page.choose("email");
+    type("email-address", EMAIL);
+    await click(page, "email-send");
+    expect(server.paths()).toEqual(["challenge"]);
+    expect(text("problem")).toBe(zh.challengeUnsupported);
+  });
+
+  it("shows how far it is", async () => {
+    const page = open();
+    const shown: string[] = [];
+    new MutationObserver(() => shown.push(text("status"))).observe(byId("status"), {
+      childList: true,
+      characterData: true,
+      subtree: true,
+    });
+    server
+      .answer("challenge", 200, challenge("c", { ...PARAMS, difficulty: 3 }))
+      .answer("reauth/start", 200, started("email"));
+    page.choose("email");
+    type("email-address", EMAIL);
+    await click(page, "email-send");
+    await new Promise((done) => setTimeout(done, 0));
+    expect(shown).toContain(zh.working(0));
+    expect(shown.some((s) => s === zh.working(1))).toBe(true);
+  });
+});
+
+describe("with Google or Apple", () => {
+  it("starts a verification and leaves for Google with the nonce of its reauth_id", async () => {
+    const page = open();
+    server.answer("reauth/start", 200, started("google"));
+    page.choose("google");
+    expect(panels()).toEqual(["choose", "google"]);
+    await click(page, "google-go");
+    expect(server.calls.map((c) => c.body)).toEqual([
+      { v: 1, purpose: "deactivate", method: "google" },
+    ]);
+    expect(left).toHaveLength(1);
+    const url = new URL(left[0] ?? "");
+    expect(`${url.origin}${url.pathname}`).toBe("https://accounts.example/auth");
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      client_id: "web.apps.example",
+      redirect_uri: "https://usir.example/delete-account",
+      response_type: "id_token",
+      scope: "openid email",
+      prompt: "select_account",
+      nonce: reauthNonce(REAUTH_ID, "chat.example.org"),
+      state: REAUTH_ID,
+    });
+  });
+
+  it("comes back to the English page from Apple in English", async () => {
+    const page = open("", "en");
+    server.answer("reauth/start", 200, started("apple"));
+    page.choose("apple");
+    await click(page, "apple-go");
+    const url = new URL(left[0] ?? "");
+    expect(url.searchParams.get("redirect_uri")).toBe("https://usir.example/en/delete-account");
+    expect(url.searchParams.get("response_mode")).toBe("fragment");
+    expect(url.searchParams.get("client_id")).toBe("org.example.web");
+  });
+
+  it("refuses a reauth_id that cannot make a nonce, and stays", async () => {
+    const page = open();
+    server.answer("reauth/start", 200, started("google", "not-32-bytes"));
+    page.choose("google");
+    await click(page, "google-go");
+    expect(left).toEqual([]);
+    expect(text("problem")).toBe(zh.unexpected("answer"));
+  });
+
+  it("takes the answer out of the address bar first, then verifies the token", async () => {
+    server.answer("reauth/verify", 200, VERIFIED);
+    const page = open(`#state=${REAUTH_ID}&id_token=${TOKEN}&authuser=0`);
+    expect(replaced).toEqual(["/delete-account"]);
+    await page.idle;
+    expect(server.calls.map((c) => c.body)).toEqual([
+      { v: 1, reauth_id: REAUTH_ID, id_token: TOKEN },
+    ]);
+    expect(panels()).toEqual(["confirm"]);
+    expect(text("account")).toBe(USER);
+    expect(document.body.textContent).not.toContain(TOKEN);
+  });
+
+  it("says so when the person cancelled, and sends nothing", async () => {
+    const page = open(`#error=user_cancelled_authorize&state=${REAUTH_ID}`);
+    await page.idle;
+    expect(replaced).toEqual(["/delete-account"]);
+    expect(server.calls).toEqual([]);
+    expect(text("problem")).toBe(zh.providerCancelled);
+    expect(panels()).toEqual(["choose"]);
+  });
+
+  it("refuses an answer that is not one, and sends nothing", async () => {
+    const page = open(`#state=short&id_token=${TOKEN}`);
+    await page.idle;
+    expect(server.calls).toEqual([]);
+    expect(text("problem")).toBe(zh.callbackBroken);
+    expect(panels()).toEqual(["choose"]);
+  });
+
+  it("says a Google or Apple account with no account here has none", async () => {
+    server.answer("reauth/verify", 403, error("USIR_AUTH_REAUTH_WRONG_ACCOUNT"));
+    const page = open(`#state=${REAUTH_ID}&id_token=${TOKEN}`);
+    await page.idle;
+    expect(text("problem")).toBe(zh.wrongAccount.provider);
+    expect(panels()).toEqual(["choose"]);
+  });
+
+  it("asks to verify again when the token does not pass", async () => {
+    server.answer("reauth/verify", 401, error("USIR_AUTH_OIDC_NONCE_MISMATCH"));
+    const page = open(`#state=${REAUTH_ID}&id_token=${TOKEN}`);
+    await page.idle;
+    expect(text("problem")).toBe(zh.providerFailed);
+  });
+
+  it("leaves anything else after # alone", async () => {
+    const page = open("#intro");
+    await page.idle;
+    expect(server.calls).toEqual([]);
+    expect(panels()).toEqual(["choose"]);
+    expect(visible("problem")).toBe(false);
+  });
+
+  it("offers neither on a build without their client IDs, and says what to do", () => {
+    open("", "zh", { serverName: "chat.example.org", api: API });
+    expect([...document.querySelectorAll("#choose button")].map((b) => b.id)).toEqual([
+      "method-email",
+      "method-phone",
+      "method-key",
+    ]);
+    expect(document.getElementById("google")).toBeNull();
+    expect(text("choose")).toContain(zh.noProvider);
+  });
+});
+
+describe("confirming", () => {
+  it("asks to hand over communities first, and lets the same verification try again", async () => {
+    const page = open();
+    await emailToConfirm(page);
+    server.answer("deactivate", 409, error("USIR_AUTH_OWNS_COMMUNITIES", { count: 2 }));
+    await click(page, "confirm-go");
+    const until = new Date(NOW + 600_000).toLocaleTimeString("zh-CN", {
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+    expect(text("problem")).toBe(zh.ownsCommunities(2, until));
+    expect(panels()).toEqual(["confirm"]);
+    server.answer("deactivate", 200, { v: 1 });
+    await click(page, "confirm-go");
+    expect(server.calls.slice(-2).map((c) => c.body)).toEqual([
+      { v: 1, credential: "cred-1" },
+      { v: 1, credential: "cred-1" },
+    ]);
+    expect(panels()).toEqual(["done"]);
+  });
+
+  it("starts again when the verification has run out", async () => {
+    const page = open();
+    await emailToConfirm(page);
+    server.answer("deactivate", 401, error("USIR_AUTH_REAUTH_INVALID"));
+    await click(page, "confirm-go");
+    expect(text("problem")).toBe(zh.credentialInvalid);
+    expect(panels()).toEqual(["choose"]);
+  });
+
+  it("deletes nothing when the person keeps the account", async () => {
+    const page = open();
+    await emailToConfirm(page);
+    await click(page, "confirm-cancel");
+    expect(panels()).toEqual(["choose"]);
+    expect(server.paths()).not.toContain("deactivate");
+  });
+});
+
+describe("when something goes wrong", () => {
+  async function failingStart(status: number, body: unknown): Promise<string> {
+    const page = open();
+    server.answer("challenge", 200, challenge()).answer("reauth/start", status, body);
+    page.choose("email");
+    type("email-address", EMAIL);
+    await click(page, "email-send");
+    return text("problem");
+  }
+
+  it.each([
+    [
+      429,
+      error("USIR_AUTH_DELIVERY_LIMIT_EXCEEDED", { retry_in_ms: 90_000 }),
+      zh.deliveryLimit("2 分钟"),
+    ],
+    [429, error("M_LIMIT_EXCEEDED", { retry_after_ms: 2_500 }), zh.tooFast("3 秒")],
+    [502, error("USIR_AUTH_DELIVERY_FAILED"), zh.deliveryFailed],
+    [403, error("USIR_AUTH_METHOD_DISABLED", { method: "email" }), zh.methodDisabled],
+    [400, error("USIR_AUTH_CHALLENGE_INVALID"), zh.challengeFailed],
+    [400, error("M_INVALID_PARAM"), zh.emailRefused],
+    [500, error("M_UNKNOWN"), zh.unexpected("M_UNKNOWN")],
+    [500, "not an object", zh.unexpected("HTTP 500")],
+  ])("HTTP %i %j", async (status, body, words) => {
+    expect(await failingStart(status, body)).toBe(words);
+  });
+
+  it("says when the server cannot be reached", async () => {
+    const page = open();
+    server.answerWith("challenge", () => Promise.reject(new TypeError("Failed to fetch")));
+    page.choose("email");
+    type("email-address", EMAIL);
+    await click(page, "email-send");
+    expect(text("problem")).toBe(zh.network);
+    expect(visible("problem")).toBe(true);
+  });
+
+  it("refuses an answer that is not the contract's", async () => {
+    const page = open();
+    server.answerWith("challenge", () => new Response("<html>", { status: 200 }));
+    page.choose("email");
+    type("email-address", EMAIL);
+    await click(page, "email-send");
+    expect(text("problem")).toBe(zh.unexpected("answer"));
+  });
+
+  it("clears the problem on the next try", async () => {
+    const page = open();
+    page.choose("email");
+    type("email-address", "alice");
+    await click(page, "email-send");
+    expect(visible("problem")).toBe(true);
+    page.choose("phone");
+    expect(visible("problem")).toBe(false);
+  });
+});
+
+describe("in English", () => {
+  it("speaks English throughout", async () => {
+    const page = open("", "en");
+    expect(document.documentElement.lang).toBe("en");
+    page.choose("email");
+    type("email-address", "alice");
+    await click(page, "email-send");
+    expect(text("problem")).toBe(DELETION.en.emailInvalid);
+    expect(text("choose")).toContain(DELETION.en.chooseTitle);
+  });
+
+  it("counts in English", () => {
+    const en = DELETION.en;
+    expect(en.wait(1_000)).toBe("1 second");
+    expect(en.wait(1_001)).toBe("2 seconds");
+    expect(en.wait(60_000)).toBe("1 minute");
+    expect(en.wait(7_200_000)).toBe("2 hours");
+    expect(en.codeInvalid(1)).toContain("1 try left");
+    expect(en.ownsCommunities(1, "12:00")).toContain("1 community: transfer or close it");
+    expect(zh.wait(59_999)).toBe("60 秒");
+    expect(zh.wait(3_600_000)).toBe("1 小时");
+  });
+});
+
+describe("what people type", () => {
+  it("tidies up an email address, and refuses what cannot be one", () => {
+    expect(normalizeEmail("  alice@example.org ")).toBe("alice@example.org");
+    expect(normalizeEmail("alice＠example.org")).toBe("alice@example.org");
+    expect(normalizeEmail("alice")).toBeNull();
+    expect(normalizeEmail("a b@example.org")).toBeNull();
+    expect(normalizeEmail(`${"a".repeat(310)}@example.org`)).toBeNull();
+  });
+
+  it("writes a mobile number in E.164 form, and never guesses the country", () => {
+    expect(normalizePhone("+61 491 570 006")).toBe(PHONE);
+    expect(normalizePhone("0061 (491) 570.006")).toBe(PHONE);
+    expect(normalizePhone("＋６１４９１５７０００６")).toBe(PHONE);
+    expect(normalizePhone("0491570006")).toBeNull();
+    expect(normalizePhone("+0491570006")).toBeNull();
+    expect(normalizePhone("+61")).toBeNull();
+    expect(normalizePhone("+6149157000612345")).toBeNull();
+  });
+
+  it("reads six digits", () => {
+    expect(normalizeCode(" 123 456 ")).toBe("123456");
+    expect(normalizeCode("１２３４５６")).toBe("123456");
+    expect(normalizeCode("12345")).toBeNull();
+    expect(normalizeCode("12345a")).toBeNull();
+  });
+});

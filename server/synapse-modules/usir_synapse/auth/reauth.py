@@ -75,6 +75,7 @@ from usir_synapse.auth.pow import METHODS as ALL_METHODS
 from usir_synapse.auth.sms import reauth_sms
 from usir_synapse.common.error_codes import (
     USIR_AUTH_CODE_EXPIRED,
+    USIR_AUTH_KEY_SUPERSEDED,
     USIR_AUTH_METHOD_DISABLED,
     USIR_AUTH_OIDC_NONCE_MISMATCH,
     USIR_AUTH_REAUTH_WRONG_ACCOUNT,
@@ -186,12 +187,22 @@ class Reauths:
             )
         )
 
-    async def issue(self, user_id: str, purpose: str, uia: str | None) -> tuple[str, int]:
-        """A new credential (``uia`` is a hashed UIA session); returns it and its expiry."""
+    async def issue(
+        self, user_id: str, purpose: str, uia: str | None, *, key_position: int | None = None
+    ) -> tuple[str, int]:
+        """A new credential (``uia`` is a hashed UIA session); returns it and its expiry.
+
+        ``key_position``: the position of the key that signed; refused with
+        ``USIR_AUTH_KEY_SUPERSEDED`` if a rotation made another key current meanwhile.
+        """
         credential = b64url(secrets.token_bytes(CREDENTIAL_BYTES))
         expires_ts = self._clock_ms() + CREDENTIAL_TTL_MS
         held = Credential(credential_hash(credential), user_id, purpose, uia, expires_ts)
-        await self._db.run_db_interaction("usir_auth_reauth_issue", _issue_txn, held)
+        issued = await self._db.run_db_interaction(
+            "usir_auth_reauth_issue", _issue_new_txn, held, key_position
+        )
+        if not issued:
+            raise UsirError(USIR_AUTH_KEY_SUPERSEDED, "the key was rotated meanwhile")
         return credential, expires_ts
 
     async def held(self, credential: str, purpose: str) -> Credential | None:
@@ -223,7 +234,7 @@ class Reauths:
         await self._db.run_db_interaction("usir_auth_reauth_restore", _issue_txn, held)
 
     async def forget_user(self, user_id: str) -> None:
-        await self._db.run_db_interaction("usir_auth_reauth_forget", _forget_txn, user_id)
+        await self._db.run_db_interaction("usir_auth_reauth_forget", forget_reauth_txn, user_id)
 
     async def sweep(self) -> int:
         return int(
@@ -344,13 +355,16 @@ class ReauthFlow:
                 raise UsirError(USIR_AUTH_OIDC_NONCE_MISMATCH, "reauth_id unknown, used or expired")
             raise UsirError(USIR_AUTH_CODE_EXPIRED)
         self.service.require_available(pending.method)
+        key_position = None
         if pending.method == "key":
-            user_id = await self._check_key(body, reauth_id, pending)  # type: ignore[arg-type]
+            user_id, key_position = await self._check_key(body, reauth_id, pending)  # type: ignore[arg-type]
         elif pending.method in oidc.PROVIDERS:
             user_id = await self._check_oidc(body, reauth_id, pending)  # type: ignore[arg-type]
         else:
             user_id = await self._check_code(body, reauth_id, pending)  # type: ignore[arg-type]
-        credential, expires_ts = await self.store.issue(user_id, pending.purpose, pending.uia_hash)
+        credential, expires_ts = await self.store.issue(
+            user_id, pending.purpose, pending.uia_hash, key_position=key_position
+        )
         logger.info("second verification by %s for %s", pending.method, pending.purpose)
         return 200, {"v": 1, "credential": credential, "expires_ts": expires_ts, "user_id": user_id}
 
@@ -375,7 +389,10 @@ class ReauthFlow:
             raise UsirError(USIR_AUTH_CODE_EXPIRED)
         return str(owner)
 
-    async def _check_key(self, body: dict[str, Any], reauth_id: str, pending: Pending) -> str:
+    async def _check_key(
+        self, body: dict[str, Any], reauth_id: str, pending: Pending
+    ) -> tuple[str, int]:
+        """The account and the position of the key that signed."""
         api = self.ctx.api
         user_id = pending.user_id
         account = None if user_id is None else await self.service.keys.account(user_id)
@@ -397,7 +414,7 @@ class ReauthFlow:
             raise SynapseError(403, "This account has been deactivated", Codes.USER_DEACTIVATED)
         if not await self.store.finish(reauth_id):
             keys.refuse("wrong_reauth_id")  # used meanwhile
-        return account.user_id
+        return account.user_id, account.position
 
     async def _check_oidc(self, body: dict[str, Any], reauth_id: str, pending: Pending) -> str:
         provider = pending.method
@@ -498,6 +515,13 @@ def _issue_txn(txn: Any, held: Credential) -> None:
     )
 
 
+def _issue_new_txn(txn: Any, held: Credential, key_position: int | None) -> bool:
+    if key_position is not None and not keys.hold_current_txn(txn, held.user_id, key_position):
+        return False
+    _issue_txn(txn, held)
+    return True
+
+
 def _held_txn(txn: Any, digest: str, purpose: str, now: int) -> Credential | None:
     txn.execute(
         "SELECT user_id, uia_hash, expires_ts FROM usir_auth_reauth_credentials"
@@ -528,7 +552,7 @@ def _use_txn(txn: Any, digest: str, purpose: str, user_id: str, uia: str | None,
     return int(txn.rowcount) == 1
 
 
-def _forget_txn(txn: Any, user_id: str) -> None:
+def forget_reauth_txn(txn: Any, user_id: str) -> None:
     txn.execute("DELETE FROM usir_auth_reauth WHERE user_id = ?", (user_id,))
     txn.execute("DELETE FROM usir_auth_reauth_credentials WHERE user_id = ?", (user_id,))
 

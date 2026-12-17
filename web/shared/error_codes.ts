@@ -23,6 +23,10 @@ export const USIR_AUTH_DELIVERY_LIMIT_EXCEEDED = "USIR_AUTH_DELIVERY_LIMIT_EXCEE
 export const USIR_AUTH_INVITE_CODE_INVALID = "USIR_AUTH_INVITE_CODE_INVALID";
 /** auth (owner wp1), HTTP 403 */
 export const USIR_AUTH_INVITE_CODE_REQUIRED = "USIR_AUTH_INVITE_CODE_REQUIRED";
+/** auth (owner wp1), HTTP 403 */
+export const USIR_AUTH_KEY_CHAIN_FULL = "USIR_AUTH_KEY_CHAIN_FULL";
+/** auth (owner wp1), HTTP 404 */
+export const USIR_AUTH_KEY_NOT_REGISTERED = "USIR_AUTH_KEY_NOT_REGISTERED";
 /** auth (owner wp1), HTTP 409 */
 export const USIR_AUTH_KEY_ROTATION_CONFLICT = "USIR_AUTH_KEY_ROTATION_CONFLICT";
 /** auth (owner wp1), HTTP 400 */
@@ -140,6 +144,8 @@ export const ERROR_CODES: Readonly<Record<string, { http: number; retry: boolean
   USIR_AUTH_DELIVERY_LIMIT_EXCEEDED: { http: 429, retry: true, viaCallback: false },
   USIR_AUTH_INVITE_CODE_INVALID: { http: 403, retry: false, viaCallback: false },
   USIR_AUTH_INVITE_CODE_REQUIRED: { http: 403, retry: false, viaCallback: false },
+  USIR_AUTH_KEY_CHAIN_FULL: { http: 403, retry: false, viaCallback: false },
+  USIR_AUTH_KEY_NOT_REGISTERED: { http: 404, retry: false, viaCallback: false },
   USIR_AUTH_KEY_ROTATION_CONFLICT: { http: 409, retry: false, viaCallback: false },
   USIR_AUTH_KEY_ROTATION_INVALID: { http: 400, retry: false, viaCallback: false },
   USIR_AUTH_KEY_SIGNATURE_INVALID: { http: 401, retry: false, viaCallback: false },

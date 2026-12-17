@@ -92,13 +92,21 @@ App 登录分五步，接口见 `contracts/http/client-auth.yaml`：
 3. 用选定的方式验证身份。现在有三种：
    - 邮箱验证码：`POST /auth/email/start` 附上地址、题的答案，新账号需要时附上邀请码，模块发出 6 位验证码（10 分钟内有效，最多试 5 次）；`POST /auth/email/verify` 交回会话编号和验证码。
    - 手机验证码：`POST /auth/phone/start` 和 `POST /auth/phone/verify`，和邮箱一样，号码只收 E.164 形式（`+8613800138000`），见下面的“手机验证码”。
-   - 密钥身份：`POST /auth/key/challenge` 拿一次性的挑战，用当前密钥签名后 `POST /auth/key/verify`，注册时附上题的答案和邀请码。
+   - 密钥身份：`POST /auth/key/challenge` 拿一次性的挑战，用当前密钥签名后 `POST /auth/key/verify`，注册时附上题的答案和邀请码。凭助记词恢复时带上 `login_only: true`：模块绝不注册，没有账号用过这把密钥时用掉挑战、答 404 `USIR_AUTH_KEY_NOT_REGISTERED`。
 4. 模块需要时建账号，记下一条放行（账号、模块选的设备 ID、过期时间），并向 Synapse 要一个一次性的登录令牌，返回 `LoginResult`。
 5. App 用 Matrix 的标准接口登录：`{"type": "m.login.token", "token": …, "device_id": …}`。Synapse 在建设备之前调用 `check_login_for_spam`，模块只放行带着自己签发的令牌、并且有一条没用过的、设备 ID 相符的放行的登录，放行在同一个事务里用掉。其他一切登录（密码、别的登录类型、别处来的令牌、用过的放行、二次验证的凭证）都得到 403 `USIR_AUTH_LOGIN_NOT_ALLOWED`。
 
 账号已有设备时，这次登录开始单设备接管：新设备每次报告进展（`/auth/takeover/progress`）把期限推到 10 分钟以后，完成（`/auth/takeover/complete`）时其他设备全部下线，过期时由每 30 秒一次的清理让新设备下线。后来的登录替换还没完成的接管。
 
 开发登录（`usir_synapse_dev`）在 `auth` 加载时经 `registry.LOGIN_ISSUER` 拿放行，它的放行不限设备、不开始接管，原有的工具不带设备 ID 也能登录。
+
+### 更换密钥（`rotation.py`）
+
+密钥可能泄露时，App 在已登录的设备上换一把新密钥（`contracts/formats/identity.md`“更换密钥的做法”）：用当前密钥签出更换声明，用新密钥签出持有证明（证明里带着这份声明），`POST /auth/key/rotate` 提交持有证明。模块按“持有证明”的 7 步核对（`keys.check_rotation_proof`，对照 `contracts/testvectors/identity/rotation-proof.json` 全部通过），第 6 步（声明不是从现在的当前密钥出发，同一份或另一份更换已经被接受）答 409 `USIR_AUTH_KEY_ROTATION_CONFLICT`，其余各步答 400 `USIR_AUTH_KEY_ROTATION_INVALID`，消息末尾是样例的原因码。然后是模块自己的账：本服务器记录过的新密钥（任何账号的根密钥、当前密钥或者换掉的密钥，`known_key`）和不是密钥身份的账号也答 `USIR_AUTH_KEY_ROTATION_INVALID`，链上已经有 64 份声明的答 403 `USIR_AUTH_KEY_CHAIN_FULL`。每个账号的请求每 10 秒一次、一次最多 10 个。
+
+接受在一个事务里：新密钥占下一个位置（旧密钥从此答 `USIR_AUTH_KEY_SUPERSEDED`），这个账号没用过的放行和二次验证（开始了的和已经拿到的凭证）删掉，提出更换的设备记到新的位置，再记一条标记。旧密钥在别的事务里领到的东西（放行、二次验证的凭证）都先占住这把密钥那一行（`keys.hold_current_txn`），所以要么先于更换写进去、被这个事务删掉，要么在更换之后、因为密钥已经不是当前的而被拒（`USIR_AUTH_KEY_SUPERSEDED`）。PostgreSQL 让两个事务里的一个等待并重试，SQLite 本来就一次只跑一个事务。
+
+事务提交以后：每台不是用新密钥登录的设备都登出（放行用掉时模块记下设备用的是第几把密钥，`usir_auth_key_devices`），进行中的接管取消，除非它的新设备是用新密钥登录的；提出更换的设备留着。清理任务一分钟后再做一遍，然后删掉标记：放行在更换之前用掉、Synapse 在第一遍之后才建出的设备，在这一遍登出。第一遍失败时（比如 Synapse 正在重启）应答仍是 200，由这一遍补做。更换之后用新密钥登录的设备不受影响。同一份更换再提交一次答 `USIR_AUTH_KEY_ROTATION_CONFLICT`，App 这时用新密钥试着登录一次，能登录就说明已经换好了。日志只写“有一个密钥身份换了密钥”，没有账号、密钥和设备。
 
 ### 二次验证和注销（`reauth.py`、`deactivate.py`）
 
@@ -152,7 +160,7 @@ Synapse 自带的 `POST /account/deactivate` 会跳过注销前的检查，模�
 | `auth.sms_country_per_hour` | 60 | 发往同一个国家或地区的短信验证码每小时最多的条数 |
 | `auth.sms_daily_budget` | 200 | 每天（UTC）最多发出的短信验证码条数，0 表示全部停发 |
 
-数据表（`auth/migrations/`）：放行、接管、密钥身份的全部密钥、一次性的挑战和随机数（只存散列）、邀请码、身份的哈希和验证码会话（只存哈希）、后台会话（只存散列）、二次验证和它的凭证（编号、凭证和 Matrix 会话编号都只存散列）、进行中的注销、每天发出的短信条数。这些表里没有客户端地址、邮箱和手机号。
+数据表（`auth/migrations/`）：放行、接管、密钥身份的全部密钥（换掉的密钥连同引入它的更换声明）、各设备登录时用的是第几把密钥、登出还没做完的更换、一次性的挑战和随机数（只存散列）、邀请码、身份的哈希和验证码会话（只存哈希）、后台会话（只存散列）、二次验证和它的凭证（编号、凭证和 Matrix 会话编号都只存散列）、进行中的注销、每天发出的短信条数。这些表里没有客户端地址、邮箱和手机号。
 
 配置（`UsirModule` 配置里的 `auth:`）：
 
@@ -252,7 +260,7 @@ relay:
 ## 测试
 
 - 单元测试（`tests/common/`、`tests/dev/` 等）用 `usir_synapse.common.testing` 里的假实现，全部同步完成，不需要网络和数据库。
-- 集成测试（`tests/integration/`）在子进程里启动真实的 Synapse 1.167.0（SQLite），加载 `UsirModule`、开发登录模块和只供测试的 `probe_module`，经 HTTP 检查访问令牌、后台会话和来源检查、按地址限速、服务账号调用管理接口（包括查询、隔离、解除隔离和删除上传的文件，按编号读消息和撤回的消息）、服务账号连发超过 Synapse 限速的邀请、格式错误的请求体不进日志，以及回调拒绝请求时的应答与 `contracts/testvectors/errors/callback.json` 完全一致（这依赖 Synapse 没有写进文档的行为，升级 Synapse 时这个测试必须通过）。登录部分跑通密钥身份的注册、令牌登录、接管和完成接管，并确认别的设备 ID、不带设备 ID 和密码登录都被登录检查拒绝。二次验证部分跑通移除设备时 401 里只有 `org.usir.reauth`、凭证通过那一次会话、凭证去 `/login` 被拒，Synapse 自带的注销即使通过了二次验证也被拒，模块的注销不需要设备、注销后密钥身份不能再注册、被暂停的账号注销后 Synapse 的暂停标记还在，以及二次验证的邮件写明用途、它的验证码不能登录。
+- 集成测试（`tests/integration/`）在子进程里启动真实的 Synapse 1.167.0（SQLite），加载 `UsirModule`、开发登录模块和只供测试的 `probe_module`，经 HTTP 检查访问令牌、后台会话和来源检查、按地址限速、服务账号调用管理接口（包括查询、隔离、解除隔离和删除上传的文件，按编号读消息和撤回的消息）、服务账号连发超过 Synapse 限速的邀请、格式错误的请求体不进日志，以及回调拒绝请求时的应答与 `contracts/testvectors/errors/callback.json` 完全一致（这依赖 Synapse 没有写进文档的行为，升级 Synapse 时这个测试必须通过）。登录部分跑通密钥身份的注册、令牌登录、接管和完成接管，并确认别的设备 ID、不带设备 ID 和密码登录都被登录检查拒绝；更换密钥之后别的设备的访问令牌失效、接管取消、旧密钥领到还没用的登录令牌被拒、旧密钥答 `USIR_AUTH_KEY_SUPERSEDED`，新密钥登录同一个账号。二次验证部分跑通移除设备时 401 里只有 `org.usir.reauth`、凭证通过那一次会话、凭证去 `/login` 被拒，Synapse 自带的注销即使通过了二次验证也被拒，模块的注销不需要设备、注销后密钥身份不能再注册、被暂停的账号注销后 Synapse 的暂停标记还在，以及二次验证的邮件写明用途、它的验证码不能登录。
 - 配置基线（`tests/integration/test_baseline.py`）：Synapse 先读 `server/deploy/dev/synapse/baseline.yaml`，再读测试自己的配置（除 `rc_login` 外不设限速），审核人连续批准 10 个人进入有 30 个频道的社群（310 个邀请，再 310 次加入）没有一次 429，用时打印出来（`-s`）；第 11 条消息被模块拒绝，表情回应和删除也计数，状态事件不计，被拒的消息可以用同一个事务号重发，服务账号不计数。
 - `tests/auth/` 是 `auth` 的单元测试，`tests/auth/harness.py` 搭好带 `auth` 的假服务器和登录的帮手函数（`make_server(email=True)` 配好邮箱登录，邮件进 `RecordingMailer`），`tests/auth/smtp_sink.py` 是一个只在内存里收信的 SMTP 服务器，单元测试和集成测试都用它。集成测试经它跑通邮箱验证码的注册和登录，并确认地址和验证码没有进 Synapse 的日志和数据库。短信同样：`make_server(sms=True)` 的短信进 `RecordingSms`，`tests/auth/sms_sink.py` 是只在内存里收请求的 HTTP 服务器，集成测试经它跑通手机验证码的注册和登录、服务商出错时的 502，并确认号码、验证码和令牌没有进日志。后台部分在真实 Synapse 上跑通登录链接换会话、Cookie 的属性、链接不能用第二次、邀请码和可调数值的接口，以及命令行脚本的每个命令（`test_admin_command_line`，结束后没有留下会话）。
 - 正式部署（`tests/deploy/`）：一键安装的自检脚本 `server/deploy/selfcheck.py` 的 STUN 和 TURN 报文，对照 RFC 5769 的样例（带长期凭据的 MESSAGE-INTEGRITY）；`server/deploy/` 里各文件的约束：镜像的 Synapse 版本与 `requirements-dev.txt` 一致、只装 `usir_synapse`，四个服务都用宿主网络、镜像按摘要固定，PostgreSQL 和 Synapse 只听 127.0.0.1，密钥只从文件读，入口代理和中继的隐私规则，日志不记请求。安装脚本本身要 Docker，测法见 `server/deploy/README.md`。
