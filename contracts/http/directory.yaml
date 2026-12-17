@@ -22,8 +22,10 @@ info:
     directory asks GET /_usir/public/v1/version whether the server runs the U社 module
     and lists the feature `listing`. Fetches go to public addresses only, never follow
     redirects (except the well-known lookup, at most 5 checked hops), have timeouts and
-    response size limits. The directory stores no account and no address; caller
-    addresses are used for rate limiting in memory only. /admin/v1 is used only by the
+    response size limits. The directory stores no account and no address, except the
+    accounts that the evidence of a queued report names as senders of the reported
+    events, never the reporter's; caller addresses are used for rate limiting in memory
+    only. /admin/v1 is used only by the
     governance backend, authenticated with a short-lived assertion signed by the
     official server. The backend calls it from the browser, so /admin/v1 answers CORS
     requests from the backend origins in the directory's configuration only, with the
@@ -136,6 +138,16 @@ paths:
         knows. The details never contain the reporter's account ID, and the copy for the
         directory carries no decryption keys (public-governance.yaml). The answer comes
         before the fetch.
+
+        The directory knows a community when it has an entry for it, in whatever status.
+        It checks the copy field by field: the report ID and from_server must be those of
+        the announcement and the target a community; it keeps the fields of
+        HandedOverReport only, never a session_key, and drops the report otherwise, as it
+        does when from_server answers the fetch with a 4xx or not at all. An
+        announcement of a report the queue has is answered 202 and not fetched again; a
+        new one of a report still waiting replaces its token. The token stays in memory
+        until the fetch. 429 when too many announcements wait for their fetch, or too
+        many came from from_server in the last hour.
       security: []
       requestBody:
         required: true

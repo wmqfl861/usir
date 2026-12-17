@@ -28,6 +28,7 @@ use crate::config::{Config, LimitsConfig, ServerConfig};
 use crate::error::ApiError;
 use crate::ids;
 use crate::ratelimit::RateLimiter;
+use crate::reports::{self, Announced, Announcement, Inbox};
 use crate::store::{Store, SubmitResult};
 use crate::text;
 use crate::worker::{Processed, Worker};
@@ -38,6 +39,8 @@ const MAX_BODY_BYTES: usize = 16 * 1024;
 const MAX_QUERY_CHARS: usize = 100;
 const HOUR_MS: i64 = 60 * 60 * 1000;
 const MINUTE_MS: i64 = 60 * 1000;
+/// Retry-After of a report announcement while too many are waiting.
+const REPORTS_FULL_RETRY_MS: u64 = 60 * 1000;
 
 /// Refusal reasons of `POST /v1/submit` that come from the directory's own
 /// lists rather than from the pull.
@@ -48,16 +51,24 @@ pub const REASON_REMOVED: &str = "removed";
 pub struct AppState {
     pub store: Store,
     pub worker: Worker,
+    pub inbox: Inbox,
     pub clock: Arc<dyn Clock>,
     server: Arc<ServerConfig>,
     limits: Arc<LimitsConfig>,
     pending_retry_ms: i64,
     callers: Arc<RateLimiter>,
     submissions: Arc<RateLimiter>,
+    report_servers: Arc<RateLimiter>,
 }
 
 impl AppState {
-    pub fn new(config: &Config, store: Store, worker: Worker, clock: Arc<dyn Clock>) -> Self {
+    pub fn new(
+        config: &Config,
+        store: Store,
+        worker: Worker,
+        inbox: Inbox,
+        clock: Arc<dyn Clock>,
+    ) -> Self {
         let callers = RateLimiter::new(
             config.limits.requests_per_caller_per_minute,
             MINUTE_MS,
@@ -68,15 +79,22 @@ impl AppState {
             HOUR_MS,
             Arc::clone(&clock),
         );
+        let report_servers = RateLimiter::new(
+            config.reports.per_server_per_hour,
+            HOUR_MS,
+            Arc::clone(&clock),
+        );
         AppState {
             store,
             worker,
+            inbox,
             clock,
             server: Arc::new(config.server.clone()),
             limits: Arc::new(config.limits.clone()),
             pending_retry_ms: config.recheck.pending_retry_ms,
             callers: Arc::new(callers),
             submissions: Arc::new(submissions),
+            report_servers: Arc::new(report_servers),
         }
     }
 }
@@ -86,6 +104,7 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/categories", get(categories))
         .route("/v1/search", post(search))
         .route("/v1/submit", post(submit))
+        .route("/v1/reports", post(report))
         .layer(middleware::from_fn_with_state(state.clone(), limit_callers))
         .route("/health", get(health))
         .fallback(unrecognized)
@@ -314,6 +333,47 @@ async fn submit(
         Ok(Ok(Ok(Some(Processed::Rejected(reason))))) => return Err(ApiError::rejected(reason)),
         Ok(Ok(Err(e))) => tracing::warn!(error = %e, "pulling a submission failed"),
         _ => {}
+    }
+    Ok((StatusCode::ACCEPTED, Json(json!({"v": 1}))).into_response())
+}
+
+/// A server announces a report of a community. The answer comes before the
+/// pickup; the token stays in memory until then. Error messages never repeat
+/// the request.
+async fn report(
+    State(state): State<AppState>,
+    body: Result<Bytes, BytesRejection>,
+) -> Result<Response, ApiError> {
+    let body = json_object(body)?;
+    check_v(&body)?;
+    let from_server = string_field(&body, "from_server")?;
+    let report_id = string_field(&body, "report_id")?;
+    let pickup_token = string_field(&body, "pickup_token")?;
+    if !ids::is_server_name(from_server) {
+        return Err(ApiError::invalid_param("from_server is not a server name"));
+    }
+    if !reports::is_report_id(report_id) {
+        return Err(ApiError::invalid_param("report_id is not a report ID"));
+    }
+    if !reports::is_pickup_token(pickup_token) {
+        return Err(ApiError::invalid_param(
+            "pickup_token is not a pickup token",
+        ));
+    }
+    state
+        .report_servers
+        .check_name(from_server)
+        .map_err(ApiError::limit_exceeded)?;
+    let announced = state
+        .inbox
+        .announce(Announcement {
+            from_server: from_server.to_owned(),
+            report_id: report_id.to_owned(),
+            pickup_token: pickup_token.to_owned(),
+        })
+        .await?;
+    if announced == Announced::Full {
+        return Err(ApiError::limit_exceeded(REPORTS_FULL_RETRY_MS));
     }
     Ok((StatusCode::ACCEPTED, Json(json!({"v": 1}))).into_response())
 }

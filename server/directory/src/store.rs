@@ -16,7 +16,10 @@ use crate::text;
 
 /// Migrations, applied in order. Never edit one that has been released; add a
 /// new one instead.
-const MIGRATIONS: &[(i32, &str)] = &[(1, include_str!("../migrations/0001_init.sql"))];
+const MIGRATIONS: &[(i32, &str)] = &[
+    (1, include_str!("../migrations/0001_init.sql")),
+    (2, include_str!("../migrations/0002_reports.sql")),
+];
 
 /// Advisory lock key that serialises migrations between processes.
 const MIGRATION_LOCK: i64 = 0x7573_6972_6469_7231; // "usirdir1"
@@ -534,6 +537,66 @@ impl Store {
         row.as_ref().map(entry_from_row).transpose()
     }
 
+    /// Whether a report announced by `from_server` is already in the queue.
+    pub async fn has_report(
+        &self,
+        from_server: &str,
+        source_report_id: &str,
+    ) -> Result<bool, sqlx::Error> {
+        sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM reports WHERE from_server = $1 AND source_report_id = $2)",
+        )
+        .bind(from_server)
+        .bind(source_report_id)
+        .fetch_one(&self.pool)
+        .await
+    }
+
+    /// Puts a fetched report into the queue as open; `false` when the queue
+    /// already has it.
+    pub async fn insert_report(
+        &self,
+        report: &NewReport<'_>,
+        now: i64,
+    ) -> Result<bool, sqlx::Error> {
+        let done = sqlx::query(
+            "INSERT INTO reports (id, from_server, source_report_id, server_name, space_id, report, \
+             received_ts, state, state_ts) VALUES ($1, $2, $3, $4, $5, $6, $7, 'open', $7) \
+             ON CONFLICT DO NOTHING",
+        )
+        .bind(report.id)
+        .bind(report.from_server)
+        .bind(report.source_report_id)
+        .bind(report.server_name)
+        .bind(report.space_id)
+        .bind(Json(report.report))
+        .bind(now)
+        .execute(&self.pool)
+        .await?;
+        Ok(done.rows_affected() == 1)
+    }
+
+    /// The queue, newest first, optionally in one state.
+    pub async fn list_reports(
+        &self,
+        state: Option<&str>,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<ReportRow>, sqlx::Error> {
+        let rows = sqlx::query(
+            "SELECT id, from_server, source_report_id, server_name, space_id, report, \
+             received_ts, state, state_ts, note FROM reports \
+             WHERE ($1::text IS NULL OR state = $1) \
+             ORDER BY received_ts DESC, id LIMIT $2 OFFSET $3",
+        )
+        .bind(state)
+        .bind(limit)
+        .bind(offset)
+        .fetch_all(&self.pool)
+        .await?;
+        rows.iter().map(report_from_row).collect()
+    }
+
     /// Listed communities whose tokens contain all of `required`, communities
     /// whose name contains all of `name_tokens` first, then by member count.
     pub async fn search(
@@ -766,6 +829,51 @@ async fn refilter(
 }
 
 /// The texts of a card that the keyword filter reads.
+/// A report fetched from the server that announced it.
+#[derive(Debug, Clone, Copy)]
+pub struct NewReport<'a> {
+    /// The directory's own ID of the report.
+    pub id: &'a str,
+    pub from_server: &'a str,
+    /// The report ID on `from_server`.
+    pub source_report_id: &'a str,
+    /// The reported community.
+    pub server_name: &'a str,
+    pub space_id: &'a str,
+    /// The details as kept: the reporting server's copy without session keys.
+    pub report: &'a Value,
+}
+
+/// A report in the queue.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ReportRow {
+    pub id: String,
+    pub from_server: String,
+    pub source_report_id: String,
+    pub server_name: String,
+    pub space_id: String,
+    pub report: Value,
+    pub received_ts: i64,
+    pub state: String,
+    pub state_ts: i64,
+    pub note: Option<String>,
+}
+
+fn report_from_row(row: &PgRow) -> Result<ReportRow, sqlx::Error> {
+    Ok(ReportRow {
+        id: row.try_get("id")?,
+        from_server: row.try_get("from_server")?,
+        source_report_id: row.try_get("source_report_id")?,
+        server_name: row.try_get("server_name")?,
+        space_id: row.try_get("space_id")?,
+        report: row.try_get::<Json<Value>, _>("report")?.0,
+        received_ts: row.try_get("received_ts")?,
+        state: row.try_get("state")?,
+        state_ts: row.try_get("state_ts")?,
+        note: row.try_get("note")?,
+    })
+}
+
 pub fn card_texts(card: &Card) -> Vec<&str> {
     let mut texts = vec![card.name.as_str()];
     if let Some(d) = &card.description {
