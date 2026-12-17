@@ -105,6 +105,7 @@ MAX_DEPTH = 128
 # out of range without converting it. Python refuses to convert more than 4300 digits
 # (sys.get_int_max_str_digits) and would raise a bare ValueError.
 _MAX_SAFE_DIGITS = len(str(MAX_SAFE_INTEGER))
+_OUT_OF_RANGE = MAX_SAFE_INTEGER + 1
 
 
 class CanonicalJsonError(ValueError):
@@ -161,8 +162,12 @@ def _reject_constant(name: str) -> Any:
 
 
 def _parse_int(text: str) -> int:
+    # Not rejected here: a stand-in just out of range, with its sign, which _check
+    # reports where it stands. The faults then come in the order of the core library's
+    # parser, which the review thread's differential tests compare: syntax first, then
+    # the order in the text.
     if len(text.lstrip("-")) > _MAX_SAFE_DIGITS:
-        raise CanonicalJsonError("integer_out_of_range")
+        return -_OUT_OF_RANGE if text.startswith("-") else _OUT_OF_RANGE
     return int(text)
 
 
@@ -171,7 +176,8 @@ def parse_json(text: str) -> Any:
     at most MAX_DEPTH levels.
 
     Every rejection is a CanonicalJsonError with a reason code, never another exception,
-    also for integers too long to convert and nesting that exhausts the recursion.
+    also for nesting that exhausts the recursion. An integer too long to convert comes
+    back as +/-(2^53), out of range, for canonical_json to reject.
     """
     try:
         value = json.loads(
