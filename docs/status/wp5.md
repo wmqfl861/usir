@@ -40,7 +40,7 @@
 
 ## 下一步
 
-1. 送达协议、局域网通道入口和会话层的 PR；合并后请 wp0 把 `core/usir-dm/protogen` 接进 `tools/gen.sh` 和 CI 的生成文件检查。
+1. 送达协议、局域网通道入口和会话层的 PR（#238）；合并后请 wp0 把 `core/usir-dm/protogen` 接进 `tools/gen.sh` 和 CI 的生成文件检查。
 2. 用 webrtc-rs 0.21.4 实现 `Transport` 和 `Connector`，给出传输库的评估结论；局域网 TCP 的 `LocalConnector`；中继凭据接 WP1 的接口；验证 2（容器网络里几种 NAT 组合的直连数值）和验证 11（中继的三种情形和带宽）。
 3. 私聊引擎：请求、同意和登记（WP3 的密钥接收者规则，WP4 的身份检查和加密记录），在线探测、三级发送和后台重连；按 `ErrorKind::is_retryable` 和 `Clock` 重试；和 WP3 合作的第一组对抗测试。
 4. 验证 16（点对点版 Matrix 的进展）的调研报告；牵线、握手、送达协议、传送设置和“私聊只有两个人”的威胁模型。
