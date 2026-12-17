@@ -41,7 +41,9 @@ def test_usage_checker_can_refuse() -> None:
         usage.install(Tiers(), owner="wp1")
 
 
-@pytest.mark.parametrize("action", ["upload", "Media.upload", "media.", "media.Upload", "a.b.c"])
+@pytest.mark.parametrize(
+    "action", ["upload", "Media.upload", "media.", "media.Upload", "a.b.c", "media.upload\n"]
+)
 def test_usage_action_names(action: str) -> None:
     with pytest.raises(ValueError):
         resolve(Usage().check("@a:hs1.usir.test", action))

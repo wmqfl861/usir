@@ -5,6 +5,13 @@
 
 ## 做到哪一步
 
+第三批：资料字段（WP4 发布和核对身份声明要用，字段是 `org.usir.identity`）。
+
+- 接口（C2）：`profile_field(user, field)` 读任何账号的资料字段，每次问服务器，别的服务器的账号由服务器经联邦去问；没有这个字段和没有这个账号都是 `None`（Synapse 对两者都答 404 `M_NOT_FOUND`）。`set_profile_field(field, value)` 写自己账号的字段，`None` 删除，删除没有的字段也算成功。`displayname` 和 `avatar_url` 不经它写（服务器会连带改写每个房间的成员事件，以后另有方法）。
+- 服务器的限制照原样交回（`InvalidInput`，保留服务器的码）：值不能是 `null`（`M_INVALID_PARAM`），字段名最长 255 字节（`M_KEY_TOO_LARGE`，读和删也一样），整份资料的 JSON 最多 64 KiB（`M_PROFILE_TOO_LARGE`）。这些都在本地 Synapse 1.167 上实测过。
+- 假实现按账号存一份资料，限制相同。
+- 测试：一致性测试新增 `profile_fields_are_public`、`profile_fields_have_limits`；`usir-matrix/tests/devserver.rs` 的 `profile_fields_across_servers` 由 hs1 的账号写、hs2 的账号经联邦读到。`usir_testkit::devlogin::DevServer::second_from_env()` 给以后的联邦测试用（默认 `http://127.0.0.1:8009`，可用 `USIR_DEV_SECOND_HOMESERVER` 改）。
+
 第二批：房间和成员的操作（WP6 的社群要用）。
 
 - 接口（C2）：`join_via`（按 `public`、`restricted`、`knock_restricted` 的加入规则加入，带 `via` 服务器；受限规则拒绝时是单独的码 `USIR_MATRIX_RESTRICTED_JOIN_DENIED`，被拉黑这类拒绝仍是服务器的码）、`knock`（带理由，比如入群问题的答案）、`kick`、`ban`、`unban`（都带理由）、`room_state`（一次向服务器取房间的全部当前状态事件，带发送者和事件 ID）。
@@ -21,7 +28,7 @@
 
 ## 下一步
 
-1. C2 的其余部分：带历史的邀请（只限社群、永不给创建者）和按事件导出会话密钥（WP4、WP6 的举报证据，`export_room_keys`）；按 ID 取事件，发送去重的事务 ID，登出，资料，忽略名单，推送，媒体；`CryptoGateway` 的验证状态、恢复密钥、自定义的加密密钥（`org.usir.record_key`）、身份变化（WP4 写 `IdentityProvider` 时一起定签名）。
+1. C2 的其余部分：带历史的邀请（只限社群、永不给创建者）和按事件导出会话密钥（WP4、WP6 的举报证据，`export_room_keys`）；按 ID 取事件，发送去重的事务 ID，登出，显示名和头像，忽略名单，推送，媒体；`CryptoGateway` 的验证状态、恢复密钥、自定义的加密密钥（`org.usir.record_key`）、身份变化（WP4 写 `IdentityProvider` 时一起定签名）。
 2. 本地存档：SQLCipher 的表结构、迁移器、Linux 的 SecretStore；然后是验证报告 08（一百万条消息的冷启动、打开会话和翻页）。
 3. `ServerApi`，第三方登录的随机数对照 C7 的测试向量；处理 WP3 的接口约定变更 issue（#13、#22、#31、#35、#46、#56、#66、#125、#142、#146、#159）。
 4. `DiagnosticsApi` 和 `usir-core` 的组装；0B 第二步（#139）合并之后做 C1 的对象、Mock 和 Dart 绑定。

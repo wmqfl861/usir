@@ -189,6 +189,7 @@ def test_the_secret_can_come_from_a_file(tmp_path: Path) -> None:
         ({"turn_shared_secret": SECRET, "uris": ["https://turn.example.org"]}, "relay.uris"),
         ({"turn_shared_secret": SECRET, "uris": ["turn:x:3478?transport=sctp"]}, "relay.uris"),
         ({"turn_shared_secret": SECRET, "uris": ["turn: x"]}, "relay.uris"),
+        ({"turn_shared_secret": SECRET, "uris": [URIS[0] + "\n"]}, "relay.uris"),
         ({"turn_shared_secret": SECRET, "uris": URIS * 4}, "relay.uris"),
         ({"turn_shared_secret": SECRET, "turn_shared_secret_path": "/x", "uris": URIS}, "not both"),
         ({"turn_shared_secret_path": "/nonexistent/turn_secret", "uris": URIS}, "cannot be read"),

@@ -18,7 +18,8 @@ ingress checks need. Against the running environment it checks:
 4. push from hs1 to the push fake: event and room IDs only, no unread count;
 5. federation: an account on hs1 invites one on hs2, which joins through the
    ingress proxies, and messages go both ways;
-6. the ingress proxies: TLS with the dev CA, ``/.well-known/matrix/server``, no
+6. the ingress proxies: TLS with the dev CA, ``/.well-known/matrix/server``
+   answered by the proxy itself (also with its upstream not Synapse), no
    ``/_synapse/admin`` however it is spelt; through the echo proxy, the client
    address only on ``/_usir/client/v1/auth/`` and ``/_usir/public/``, and never a
    forwarding header;
@@ -527,10 +528,20 @@ def check_ingress(tls: ssl.SSLContext) -> None:
         "/_usir/client/v1/community/x",
         "/_usir/client/v1/authx",
         "/_usir/admin/v1/x",
-        "/.well-known/matrix/server",
     ):
         check("x-usir-client-address" not in echoed(path), f"{path}: carries the client address")
     print("ok   ingress: client address only on /auth/ and /_usir/public/, no forwarding headers")
+
+    # The proxy answers the well-known itself, so that it does not fail while
+    # Synapse restarts: the echo proxy's upstream would answer with the request.
+    status, headers, raw = ingress_page(tls, ECHO_PORT, ECHO_NAME, "/.well-known/matrix/server")
+    check(
+        status == 200
+        and headers.get("content-type", "").startswith("application/json")
+        and json.loads(raw) == {"m.server": f"{ECHO_NAME}:443"},
+        f"the ingress passes /.well-known/matrix/server on: {status} {raw[:200]!r}",
+    )
+    print("ok   ingress: /.well-known/matrix/server answered by the proxy, not by its upstream")
 
 
 # ---- 7. coturn -----------------------------------------------------------------------

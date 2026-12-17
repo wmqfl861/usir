@@ -58,7 +58,7 @@ MAX_TOKEN_LIFETIME_MS = 10 * 60 * 1000
 
 # Matrix user ID localpart grammar (lowercase only), capped well below the
 # 255-byte limit on the full user ID.
-_LOCALPART_RE = re.compile(r"^[a-z0-9._=/+\-]{1,64}$")
+_LOCALPART_RE = re.compile(r"[a-z0-9._=/+\-]{1,64}")
 _MAX_DISPLAYNAME_LENGTH = 256
 
 
@@ -108,7 +108,7 @@ def parse_request(body: dict[str, Any]) -> DevLoginRequest:
 
     localpart = body.get("localpart")
     if localpart is not None and (
-        not isinstance(localpart, str) or not _LOCALPART_RE.match(localpart)
+        not isinstance(localpart, str) or not _LOCALPART_RE.fullmatch(localpart)
     ):
         raise UsirError(USIR_DEV_INVALID_LOCALPART, "'localpart' must match [a-z0-9._=/+-]{1,64}")
 

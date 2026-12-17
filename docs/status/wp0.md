@@ -24,7 +24,9 @@ WP0 分三段：骨架（本线程）、0A 接口约定和服务器底座（本�
 - 服务器底座（#3）：`usir_synapse` 的唯一入口 `UsirModule`、公共部分 `common`、九个子包的空壳和各自的升级脚本目录；服务器流水线跑单元测试和在真实 Synapse 1.167.0 上的集成测试。
 - WP1、WP2、WP10 开启后，去掉了它们在 `OWNERS.yaml` 里由 wp0 代管的行（#5）。WP3 到 WP6 在 2026-12-16 同时开启，四行一起去掉（#150），指向它们的 issue 交给了各包。
 - 本地开发环境（#7）：两台互相联邦的 Synapse（`hs1.usir.test`、`hs2.usir.test`），各带 PostgreSQL、入口代理（Caddy）和 coturn，外加社群目录服务（WP10 的镜像，从源码构建），以及邮件（Mailpit）、短信、第三方登录和推送的替身。Synapse 的配置基线初版在 `server/deploy/dev/synapse/baseline.yaml`。用法见 [server/deploy/dev/README.md](../../server/deploy/dev/README.md)。
+- 入口代理自己回答 `/.well-known/matrix/server`（#221，本地验证 #220 时发现的）：原先转给 Synapse，对方的 Synapse 正在启动时答 502；刚启动的 Synapse 把这个失败记 1 小时，其间改连没有人监听的 8448 端口，所以两台服务器先后重启时，一台可能一小时连不上另一台。冒烟测试经回显的代理核对这个应答不经上游。正式部署的入口代理（WP1 的 `server/deploy/ingress/Caddyfile`）同样转给 Synapse，已告诉 WP1。
 - 目录服务的流水线（#11，WP10 提的）：`directory.yml` 跑 rustfmt、clippy 和连 PostgreSQL 的测试，工具链和 `core/` 一样是 1.97.0。服务器流水线不再因目录服务的改动触发。`tools/tests/test_ci_workflow.py` 检查 `pipelines.yaml` 的每条流水线都接进了 `ci.yml`，组件目录下的每个文件都会触发某条流水线。
+- 官网的流水线（#223，WP10 的 #222 配合）：web 流水线加 `site` 任务，和 `admin` 一样查许可、`npm ci`、tsc 和 Biome、Vitest、构建，再在 Chromium 里跑 WP10 的 `tests/e2e/wp10/browser/site.mjs`；`contracts/testvectors/links/` 和 `tests/e2e/wp10/browser/` 的改动也触发 web 流水线。#222 合并之前，这个任务在检出之后的步骤全部跳过。
 - 需求追踪表的初版（#21）：`docs/trace/` 按需求文档“需求”页第 268 版逐条列出 374 行，每行填了范围（首版 233、后续 35、说明 88、待确认 18）和负责的工作包，第一个是牵头方，测试一栏留给各工作包。格式和检查脚本 `tools/ci/trace_table.py` 的用法见 [docs/trace/README.md](../trace/README.md)。
 - 本地检查和生成代码的脚本（#34）：`tools/check.sh` 按改动挑出 CI 会跑的流水线，在本机跑它们的检查；`tools/gen.sh` 重新生成或检查全部生成的代码。
 - CI 拉镜像（#91）：2026-12-16 起 Docker Hub 拒绝 GitHub 运行器自带的登录，起开发环境的任务全部失败。现在这些任务先跑 `tools/dev/ci-docker-mirror.sh`，退出那个登录、匿名经 Google 的镜像站 `mirror.gcr.io` 拉取；以后新加这样的任务也照做（见 `CONTRIBUTING.md`）。
@@ -37,6 +39,7 @@ WP0 分三段：骨架（本线程）、0A 接口约定和服务器底座（本�
 - 每晚的端到端测试加上 WP2 的社群服务（`tests/e2e/wp2/`，环境没起来时报错而不是跳过）和 WP10 的举报（`reports.py`，WP10 的 #136 之后）；开发环境给两台服务器各配一把举报内容的证据密钥（`governance.evidence_key_path`）。举报之后接着跑 WP10 举报的转交（`handover.py`，WP10 的 #152 之后，#156）。
 - 开发环境的日志（#95，WP1 发现的）：入口代理只留证书管理的日志，失败请求的 `http.log.error` 带客户端地址和请求头，不再记；coturn 加了 `simple-log`，否则它会改写容器里 `/var/tmp` 下的日志文件，会话行带客户端地址；不写日志的三行挪到配置最前面（#98）。
 - 联邦的退避（#161，WP2 发现的）：Synapse 连不上对方时暂停向它发请求，默认 10 分钟起，记在数据库里。各套件重启服务器的那几秒里，另一台的请求得到入口代理的 502，之后的加入房间就失败。开发环境改成 2 秒起、最多 30 秒；`tools/tests/test_dev_config.py` 检查开发环境的配置文件不替换基线的顶层键。
+- 每晚的 5000 人社群模拟（#189，WP1 的 #183 之后）：按开发计划的验证门槛表，验证 14 的 `resources.py` 和 `federation_burst.py` 每晚在 e2e-nightly 的另一个任务里跑，和端到端套件并行，约一个半小时，结果的 JSON 行留作运行的附件。GitHub 的定时任务可能晚几个小时才开始，第一次定时运行就比 18:17 UTC 晚了约 6 小时。
 
 0B 第一步（核心库底座）已合并的部分：
 

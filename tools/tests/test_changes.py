@@ -42,6 +42,18 @@ def test_the_core_library_runs_when_its_test_vectors_change() -> None:
     assert select(config, ["contracts/formats/identity.md"]) == ["contracts"]
 
 
+def test_the_website_runs_when_its_link_vectors_or_browser_check_change() -> None:
+    # web's site job: the website's tests and its browser check read the link vectors.
+    config = load_config()
+    assert set(select(config, ["contracts/testvectors/links/links.json"])) == {
+        "contracts",
+        "core",
+        "web",
+    }
+    assert select(config, ["tests/e2e/wp10/browser/site.mjs"]) == ["web"]
+    assert "web" not in select(config, ["contracts/testvectors/identity/derive.json"])
+
+
 def test_the_trace_table_is_checked_by_the_tools_pipeline() -> None:
     config = load_config()
     assert select(config, ["docs/trace/04-accounts.md"]) == ["tools"]

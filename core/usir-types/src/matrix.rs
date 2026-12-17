@@ -31,7 +31,9 @@
 //! - media: reserved upload addresses, streaming upload and download;
 //! - push registration and push rules; fetching one event by its ID;
 //! - inviting without handing over the keys of earlier messages;
-//! - transaction IDs for sending exactly once, logout.
+//! - transaction IDs for sending exactly once, logout;
+//! - the display name and avatar of the account, which the server also
+//!   writes into the member event of every room.
 
 use std::fmt;
 use std::time::Duration;
@@ -513,6 +515,23 @@ pub trait MatrixGateway: Send + Sync {
 
     /// Sets room account data of the logged-in account.
     async fn set_room_account_data(&self, room: &RoomId, event_type: &str, content: Value) -> Result<()>;
+
+    /// The value of `field` in the profile of `user`, asked of the server
+    /// each time; for an account of another server, the server asks that
+    /// one. `None` when the field is not set, and also when there is no such
+    /// account: the server answers both with 404 `M_NOT_FOUND`. Profiles
+    /// are public, anyone can read them. Fields other than `displayname`
+    /// and `avatar_url` need a server with extended profiles (Matrix 1.16).
+    async fn profile_field(&self, user: &UserId, field: &str) -> Result<Option<Value>>;
+
+    /// Sets `field` of this account's profile to `value`, or deletes it
+    /// with `None`; deleting a field that is not set succeeds. Not for
+    /// `displayname` and `avatar_url`, which the server also writes into
+    /// the member event of every room (`InvalidInput`). The server refuses,
+    /// as `InvalidInput` with its own code, a `null` value
+    /// (`M_INVALID_PARAM`), a field name over 255 bytes (`M_KEY_TOO_LARGE`)
+    /// and a profile of more than 64 KiB as JSON (`M_PROFILE_TOO_LARGE`).
+    async fn set_profile_field(&self, field: &str, value: Option<Value>) -> Result<()>;
 }
 
 #[cfg(test)]

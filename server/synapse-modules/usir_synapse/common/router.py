@@ -78,7 +78,7 @@ UNAVAILABLE_RETRY_MS = 30_000
 MAX_JSON_BODY_BYTES = 64 * 1024
 _UNSAFE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 _METHODS = frozenset({"GET", "POST", "PUT", "PATCH", "DELETE"})
-_SEGMENT_RE = re.compile(r"^(?:\{(?P<param>[a-z][a-z0-9_]*)\}|[A-Za-z0-9._~-]+)$")
+_SEGMENT_RE = re.compile(r"\{(?P<param>[a-z][a-z0-9_]*)\}|[A-Za-z0-9._~-]+")
 
 
 class Group(enum.Enum):
@@ -210,7 +210,7 @@ def compile_template(template: str) -> re.Pattern[str]:
         raise ValueError(f"route {template!r} must start with '/' and not end with one")
     parts = []
     for segment in template[1:].split("/"):
-        match = _SEGMENT_RE.match(segment)
+        match = _SEGMENT_RE.fullmatch(segment)
         if not match:
             raise ValueError(f"route {template!r}: bad segment {segment!r}")
         param = match.group("param")

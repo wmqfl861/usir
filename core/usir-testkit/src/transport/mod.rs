@@ -1,6 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! An in-memory pair of channels for the direct-chat protocol (WP5).
+//! In-memory channels for the direct-chat protocol (WP5): a loopback pair of
+//! [`Transport`]s, and connectors that signal for real and hand out loopback
+//! channels ([`FakeP2p`]).
+
+mod connector;
+
+pub use connector::{
+    FAKE_HOST_CANDIDATE, FAKE_RELAY_CANDIDATE, FAKE_SDP, FakeConnector, FakeP2p, FakeP2pConfig, FakeRoute,
+};
 
 use std::collections::VecDeque;
 use std::pin::pin;
@@ -10,6 +18,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use futures::future::{Either, select};
 use tokio::sync::Notify;
+use usir_types::transport::MAX_FRAME_LEN;
 use usir_types::{Clock, ConnectionKind, Result, Rng, Timestamp, Transport, UsirError};
 
 /// How the link between the two ends behaves.
@@ -52,6 +61,7 @@ pub fn loopback_pair(clock: Arc<dyn Clock>, rng: Arc<dyn Rng>) -> (LoopbackTrans
             open: true,
             conditions: LinkConditions::default(),
             kind: ConnectionKind::Direct,
+            max_frame_len: MAX_FRAME_LEN,
             queues: [VecDeque::new(), VecDeque::new()],
             stats: [LinkStats::default(); 2],
         }),
@@ -84,6 +94,7 @@ struct State {
     open: bool,
     conditions: LinkConditions,
     kind: ConnectionKind,
+    max_frame_len: usize,
     /// Frames on the way to each side, with the time they arrive.
     queues: [VecDeque<(Timestamp, Vec<u8>)>; 2],
     /// Counters by sending side.
@@ -130,6 +141,17 @@ impl LoopbackLink {
         self.shared.lock().kind = kind;
     }
 
+    /// The largest frame both ends accept from now on; [`MAX_FRAME_LEN`]
+    /// at first, like the channels of C5.
+    pub fn set_max_frame_len(&self, max_frame_len: usize) {
+        self.shared.lock().max_frame_len = max_frame_len;
+    }
+
+    /// Whether the link is still up.
+    pub fn is_open(&self) -> bool {
+        self.shared.lock().open
+    }
+
     /// Breaks the link, as when the network goes away: both ends close and
     /// frames in flight are lost.
     pub fn disconnect(&self) {
@@ -161,6 +183,13 @@ impl Transport for LoopbackTransport {
         let mut state = self.shared.lock();
         if !state.open {
             return Err(UsirError::closed("the loopback link is closed"));
+        }
+        if frame.len() > state.max_frame_len {
+            return Err(UsirError::invalid_input(format!(
+                "frame of {} bytes, at most {} allowed",
+                frame.len(),
+                state.max_frame_len
+            )));
         }
         state.stats[self.side].sent += 1;
         let loss = state.conditions.loss;
@@ -216,6 +245,10 @@ impl Transport for LoopbackTransport {
 
     fn connection_kind(&self) -> ConnectionKind {
         self.shared.lock().kind
+    }
+
+    fn max_frame_len(&self) -> usize {
+        self.shared.lock().max_frame_len
     }
 }
 
@@ -311,6 +344,20 @@ mod tests {
             a.send(vec![2]).await.unwrap_err().code,
             usir_types::error::codes::CLOSED
         );
+    }
+
+    #[tokio::test]
+    async fn frames_larger_than_the_limit_are_refused() {
+        let (a, b, link, _) = pair();
+        assert_eq!(a.max_frame_len(), MAX_FRAME_LEN);
+        a.send(vec![0; MAX_FRAME_LEN]).await.unwrap();
+        let err = a.send(vec![0; MAX_FRAME_LEN + 1]).await.unwrap_err();
+        assert_eq!(err.code, usir_types::error::codes::INVALID_INPUT);
+        link.set_max_frame_len(4);
+        assert_eq!(b.max_frame_len(), 4);
+        assert!(b.send(vec![0; 5]).await.is_err());
+        assert_eq!(link.stats(0).sent, 1, "refused frames are not counted");
+        assert!(link.is_open());
     }
 
     #[tokio::test]

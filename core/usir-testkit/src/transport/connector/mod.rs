@@ -1,0 +1,738 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! Fake connectors (WP5): real signaling, loopback channels.
+//!
+//! [`FakeP2p`] is the network between phones. Every device gets a
+//! [`FakeConnector`] that signals through any [`Signaling`] (usually
+//! `usir_testkit::signaling::FakeSignaling`) the way the real connector
+//! does: an offer, an answer with the answering side's candidates, and the
+//! offering side's candidates once it has the answer. Instead of ICE and the
+//! handshake, when the answering side has the offering side's candidates the
+//! network hands both sides the ends of a [`loopback_pair`], after the time
+//! the path takes ([`FakeP2pConfig`]) and on the path the route between the
+//! two devices allows ([`FakeRoute`]).
+//!
+//! Each connector reads its signaling in a background task, so it needs a
+//! tokio runtime.
+
+use std::collections::HashMap;
+use std::pin::{Pin, pin};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
+use std::time::Duration;
+
+use async_trait::async_trait;
+use futures::StreamExt;
+use futures::future::select;
+use futures::stream::BoxStream;
+use tokio::sync::Notify;
+use tokio::sync::futures::Notified;
+use tokio::task::JoinHandle;
+use usir_types::error::codes as common_codes;
+use usir_types::matrix::DeviceTarget;
+use usir_types::signaling::{
+    Bye, ByeReason, Candidates, HandshakeNonce, IncomingSignal, SessionDescription, SessionId, SignalBody, Signaling,
+};
+use usir_types::transport::{ConnectAttempt, ConnectRequest, ConnectTimings, Connector, codes};
+use usir_types::{Clock, ConnectionKind, ErrorKind, Result, Rng, RoomId, Timestamp, Transport, UsirError};
+
+use super::{LoopbackLink, loopback_pair};
+
+/// The connection description the fake sends in offers and answers.
+pub const FAKE_SDP: &str = "v=0\r\no=- 0 0 IN IP4 0.0.0.0\r\ns=usir-fake\r\nt=0 0\r\n";
+
+/// The host candidate the fake sends unless relays only are allowed.
+pub const FAKE_HOST_CANDIDATE: &str = "candidate:1 1 udp 2122260223 192.0.2.10 54321 typ host";
+
+/// The relay candidate the fake always sends.
+pub const FAKE_RELAY_CANDIDATE: &str = "candidate:2 1 udp 41885439 198.51.100.7 49160 typ relay raddr 0.0.0.0 rport 0";
+
+/// Which paths work between two devices.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FakeRoute {
+    /// Direct candidates work, and so do the relays.
+    Open,
+    /// Only the relays work, as between two symmetric NATs.
+    RelayOnly,
+    /// Nothing works.
+    Blocked,
+}
+
+/// How long the paths take to come up, measured on the network's clock
+/// from the answering side having the offering side's candidates.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FakeP2pConfig {
+    /// A direct channel. Zero by default.
+    pub direct_time: Duration,
+    /// A relayed channel. Zero by default.
+    pub relay_time: Duration,
+    /// Until a blocked route fails. Zero by default.
+    pub blocked_time: Duration,
+    /// How long an attempt may take from its start until the channel is
+    /// up: 30 seconds.
+    pub attempt_lifetime: Duration,
+}
+
+impl Default for FakeP2pConfig {
+    fn default() -> Self {
+        Self {
+            direct_time: Duration::ZERO,
+            relay_time: Duration::ZERO,
+            blocked_time: Duration::ZERO,
+            attempt_lifetime: Duration::from_secs(30),
+        }
+    }
+}
+
+/// The network between the connectors of a test. Clones share it.
+#[derive(Clone)]
+pub struct FakeP2p {
+    shared: Arc<NetworkShared>,
+}
+
+struct NetworkShared {
+    state: Mutex<NetworkState>,
+    clock: Arc<dyn Clock>,
+    rng: Arc<dyn Rng>,
+}
+
+struct NetworkState {
+    config: FakeP2pConfig,
+    routes: HashMap<(DeviceTarget, DeviceTarget), FakeRoute>,
+    sessions: HashMap<SessionId, Session>,
+}
+
+#[derive(Default)]
+struct Session {
+    offerer: Option<Arc<AttemptShared>>,
+    answerer: Option<Arc<AttemptShared>>,
+    link: Option<LoopbackLink>,
+    paired: bool,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+impl FakeP2p {
+    /// A network on `clock` (use `ManualClock`); session IDs, nonces and the
+    /// losses of the loopback links draw from `rng` (use `SeededRng`).
+    pub fn new(clock: Arc<dyn Clock>, rng: Arc<dyn Rng>) -> Self {
+        Self {
+            shared: Arc::new(NetworkShared {
+                state: Mutex::new(NetworkState {
+                    config: FakeP2pConfig::default(),
+                    routes: HashMap::new(),
+                    sessions: HashMap::new(),
+                }),
+                clock,
+                rng,
+            }),
+        }
+    }
+
+    /// The connector of device `me`, signaling through `signaling`. Starts
+    /// reading the signaling at once, so nothing that arrives later is
+    /// missed.
+    pub fn connector(&self, me: DeviceTarget, signaling: Arc<dyn Signaling>) -> FakeConnector {
+        let signals = signaling.subscribe();
+        let inner = Arc::new(ConnectorInner {
+            network: self.clone(),
+            me,
+            signaling,
+            attempts: Mutex::new(HashMap::new()),
+            driver: Mutex::new(None),
+        });
+        let driver = tokio::spawn(drive(Arc::downgrade(&inner), signals));
+        *lock(&inner.driver) = Some(driver);
+        FakeConnector { inner }
+    }
+
+    /// The configuration for channels paired from now on.
+    pub fn set_config(&self, config: FakeP2pConfig) {
+        lock(&self.shared.state).config = config;
+    }
+
+    /// Which paths work between `a` and `b`, both ways. [`FakeRoute::Open`]
+    /// until set.
+    pub fn set_route(&self, a: &DeviceTarget, b: &DeviceTarget, route: FakeRoute) {
+        let mut state = lock(&self.shared.state);
+        state.routes.insert((a.clone(), b.clone()), route);
+        state.routes.insert((b.clone(), a.clone()), route);
+    }
+
+    /// The link of the channel of `session`, once both sides were paired:
+    /// to break it, delay it or read its counters.
+    pub fn link(&self, session: &SessionId) -> Option<LoopbackLink> {
+        lock(&self.shared.state).sessions.get(session)?.link.clone()
+    }
+
+    /// The sessions so far that both sides took part in, paired or not.
+    pub fn sessions(&self) -> Vec<SessionId> {
+        let state = lock(&self.shared.state);
+        let mut sessions: Vec<_> = state
+            .sessions
+            .iter()
+            .filter(|(_, s)| s.offerer.is_some() && s.answerer.is_some())
+            .map(|(id, _)| id.clone())
+            .collect();
+        sessions.sort();
+        sessions
+    }
+
+    fn register(&self, attempt: &Arc<AttemptShared>) {
+        let mut state = lock(&self.shared.state);
+        let session = state.sessions.entry(attempt.session_id.clone()).or_default();
+        match attempt.role {
+            Role::Offerer => session.offerer = Some(attempt.clone()),
+            Role::Answerer => session.answerer = Some(attempt.clone()),
+        }
+    }
+
+    /// Both sides have what they need: plan the channel on the route
+    /// between them.
+    fn pair(&self, session_id: &SessionId) {
+        let now = self.shared.clock.now();
+        let mut guard = lock(&self.shared.state);
+        let state = &mut *guard;
+        let Some(session) = state.sessions.get_mut(session_id) else {
+            return;
+        };
+        let (Some(offerer), Some(answerer)) = (session.offerer.clone(), session.answerer.clone()) else {
+            return;
+        };
+        if session.paired {
+            return;
+        }
+        session.paired = true;
+        let route = state
+            .routes
+            .get(&(offerer.me.clone(), answerer.me.clone()))
+            .copied()
+            .unwrap_or(FakeRoute::Open);
+        let relay_only = offerer.relay_only() || answerer.relay_only();
+        let kind = match (route, relay_only) {
+            (FakeRoute::Blocked, _) => None,
+            (FakeRoute::RelayOnly, _) | (FakeRoute::Open, true) => Some(ConnectionKind::Relayed),
+            (FakeRoute::Open, false) => Some(ConnectionKind::Direct),
+        };
+        let Some(kind) = kind else {
+            let due = now.saturating_add(state.config.blocked_time);
+            let failed = UsirError::new(ErrorKind::Network, codes::CONNECT_FAILED, "no path between the devices");
+            offerer.plan(due, Err(failed.clone()));
+            answerer.plan(due, Err(failed));
+            return;
+        };
+        let delay = match kind {
+            ConnectionKind::Direct => state.config.direct_time,
+            ConnectionKind::Relayed => state.config.relay_time,
+        };
+        let (a, b, link) = loopback_pair(self.shared.clock.clone(), self.shared.rng.clone());
+        link.set_connection_kind(kind);
+        session.link = Some(link.clone());
+        let due = now.saturating_add(delay);
+        offerer.plan(
+            due,
+            Ok(Channel {
+                transport: Arc::new(a),
+                link: link.clone(),
+                kind,
+            }),
+        );
+        answerer.plan(
+            due,
+            Ok(Channel {
+                transport: Arc::new(b),
+                link,
+                kind,
+            }),
+        );
+    }
+}
+
+/// The connector of one device of a [`FakeP2p`]. Clones are the same
+/// connector; its background task stops when the last clone is dropped.
+#[derive(Clone)]
+pub struct FakeConnector {
+    inner: Arc<ConnectorInner>,
+}
+
+struct ConnectorInner {
+    network: FakeP2p,
+    me: DeviceTarget,
+    signaling: Arc<dyn Signaling>,
+    attempts: Mutex<HashMap<SessionId, Arc<AttemptShared>>>,
+    driver: Mutex<Option<JoinHandle<()>>>,
+}
+
+impl Drop for ConnectorInner {
+    fn drop(&mut self) {
+        if let Some(driver) = lock(&self.driver).take() {
+            driver.abort();
+        }
+    }
+}
+
+async fn drive(inner: Weak<ConnectorInner>, mut signals: BoxStream<'static, IncomingSignal>) {
+    while let Some(incoming) = signals.next().await {
+        let Some(inner) = inner.upgrade() else {
+            return;
+        };
+        inner.handle(incoming).await;
+    }
+}
+
+impl ConnectorInner {
+    /// Answers, candidates and byes for this connector's sessions, from the
+    /// peer of the session. Offers are for the direct-chat engine, which
+    /// decides whether to accept them.
+    async fn handle(&self, incoming: IncomingSignal) {
+        let Some(session_id) = incoming.signal.body.session_id() else {
+            return;
+        };
+        let Some(attempt) = lock(&self.attempts).get(session_id).cloned() else {
+            return;
+        };
+        if incoming.sender_target() != attempt.peer || incoming.signal.room_id != attempt.room_id {
+            return;
+        }
+        match (&incoming.signal.body, attempt.role) {
+            (SignalBody::Answer(answer), Role::Offerer) => match attempt.on_answer(answer.relay_only) {
+                AnswerOutcome::Accepted => {
+                    // Only now, with the peer's consent, the candidates.
+                    let body = SignalBody::Candidates(Candidates {
+                        session_id: attempt.session_id.clone(),
+                        candidates: fake_candidates(attempt.relay_only()),
+                        end: true,
+                    });
+                    if let Err(err) = self
+                        .signaling
+                        .send(std::slice::from_ref(&attempt.peer), &attempt.room_id, body)
+                        .await
+                    {
+                        attempt.fail(err);
+                    }
+                }
+                AnswerOutcome::TooLate => {
+                    let body = SignalBody::Bye(Bye {
+                        session_id: attempt.session_id.clone(),
+                        reason: ByeReason::TIMEOUT,
+                    });
+                    // Best effort: the peer's attempt times out anyway.
+                    let _ = self
+                        .signaling
+                        .send(std::slice::from_ref(&attempt.peer), &attempt.room_id, body)
+                        .await;
+                }
+                AnswerOutcome::Ignored => {}
+            },
+            (SignalBody::Candidates(candidates), Role::Answerer) if candidates.end => {
+                self.network.pair(&attempt.session_id);
+            }
+            (SignalBody::Bye(bye), _) => {
+                attempt.fail(UsirError::new(
+                    ErrorKind::Unavailable,
+                    codes::PEER_LEFT,
+                    format!("the peer ended the session: {}", bye.reason),
+                ));
+            }
+            _ => {}
+        }
+    }
+
+    fn new_attempt(
+        &self,
+        role: Role,
+        session_id: SessionId,
+        room_id: RoomId,
+        peer: DeviceTarget,
+        relay_only: bool,
+    ) -> Arc<AttemptShared> {
+        let shared = &self.network.shared;
+        let now = shared.clock.now();
+        let lifetime = lock(&shared.state).config.attempt_lifetime;
+        let answered = role == Role::Answerer;
+        let attempt = Arc::new(AttemptShared {
+            role,
+            session_id: session_id.clone(),
+            room_id,
+            me: self.me.clone(),
+            peer,
+            clock: shared.clock.clone(),
+            signaling: self.signaling.clone(),
+            state: Mutex::new(AttemptState {
+                timings: ConnectTimings {
+                    started: now,
+                    answered: answered.then_some(now),
+                    // The fake has its candidates at once.
+                    gathered: Some(now),
+                    connected: None,
+                    kind: None,
+                },
+                relay_only,
+                answered,
+                // Set from the offer's expiry once it is sent.
+                answer_deadline: Timestamp::from_millis(i64::MAX),
+                deadline: now.saturating_add(lifetime),
+                planned: None,
+                outcome: None,
+            }),
+            changed: Notify::new(),
+        });
+        lock(&self.attempts).insert(session_id, attempt.clone());
+        self.network.register(&attempt);
+        attempt
+    }
+
+    fn forget(&self, session_id: &SessionId) {
+        lock(&self.attempts).remove(session_id);
+    }
+}
+
+fn fake_candidates(relay_only: bool) -> Vec<String> {
+    if relay_only {
+        vec![FAKE_RELAY_CANDIDATE.to_owned()]
+    } else {
+        vec![FAKE_HOST_CANDIDATE.to_owned(), FAKE_RELAY_CANDIDATE.to_owned()]
+    }
+}
+
+fn unreachable(peer: &DeviceTarget) -> UsirError {
+    UsirError::new(
+        ErrorKind::Unavailable,
+        codes::UNREACHABLE,
+        format!("signaling cannot reach device {} of {}", peer.device_id, peer.user_id),
+    )
+}
+
+#[async_trait]
+impl Connector for FakeConnector {
+    async fn connect(&self, request: ConnectRequest) -> Result<Arc<dyn ConnectAttempt>> {
+        let inner = &self.inner;
+        let shared = &inner.network.shared;
+        let session_id = SessionId::generate(shared.clock.now(), &*shared.rng);
+        let nonce = HandshakeNonce::generate(&*shared.rng);
+        let attempt = inner.new_attempt(
+            Role::Offerer,
+            session_id.clone(),
+            request.room_id.clone(),
+            request.peer.clone(),
+            request.relay_only,
+        );
+        let body = SignalBody::Offer(SessionDescription {
+            session_id: session_id.clone(),
+            sdp: FAKE_SDP.to_owned(),
+            nonce,
+            relay_only: request.relay_only,
+        });
+        let sent = match inner
+            .signaling
+            .send(std::slice::from_ref(&request.peer), &request.room_id, body)
+            .await
+        {
+            Ok(sent) if !sent.report.failed.contains(&request.peer) => sent,
+            Ok(_) => {
+                inner.forget(&session_id);
+                attempt.fail(unreachable(&request.peer));
+                return Err(unreachable(&request.peer));
+            }
+            Err(err) => {
+                inner.forget(&session_id);
+                attempt.fail(err.clone());
+                return Err(err);
+            }
+        };
+        attempt.lock().answer_deadline = sent.signal.expires;
+        Ok(attempt)
+    }
+
+    async fn accept(&self, offer: &IncomingSignal, relay_only: bool) -> Result<Arc<dyn ConnectAttempt>> {
+        let SignalBody::Offer(description) = &offer.signal.body else {
+            return Err(UsirError::invalid_input("only an offer can be accepted"));
+        };
+        let inner = &self.inner;
+        if lock(&inner.attempts).contains_key(&description.session_id) {
+            return Err(UsirError::invalid_input("this offer was accepted already"));
+        }
+        let relay_only = relay_only || description.relay_only;
+        let peer = offer.sender_target();
+        let room_id = offer.signal.room_id.clone();
+        let attempt = inner.new_attempt(
+            Role::Answerer,
+            description.session_id.clone(),
+            room_id.clone(),
+            peer.clone(),
+            relay_only,
+        );
+        let shared = &inner.network.shared;
+        let answer = SignalBody::Answer(SessionDescription {
+            session_id: description.session_id.clone(),
+            sdp: FAKE_SDP.to_owned(),
+            nonce: HandshakeNonce::generate(&*shared.rng),
+            relay_only,
+        });
+        let candidates = SignalBody::Candidates(Candidates {
+            session_id: description.session_id.clone(),
+            candidates: fake_candidates(relay_only),
+            end: true,
+        });
+        for body in [answer, candidates] {
+            let result = inner.signaling.send(std::slice::from_ref(&peer), &room_id, body).await;
+            let err = match result {
+                Ok(sent) if !sent.report.failed.contains(&peer) => continue,
+                Ok(_) => unreachable(&peer),
+                Err(err) => err,
+            };
+            inner.forget(&description.session_id);
+            attempt.fail(err.clone());
+            return Err(err);
+        }
+        Ok(attempt)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Role {
+    Offerer,
+    Answerer,
+}
+
+/// One side's end of a planned channel.
+struct Channel {
+    transport: Arc<dyn Transport>,
+    /// To close both ends at once, without waiting.
+    link: LoopbackLink,
+    kind: ConnectionKind,
+}
+
+type Planned = Result<Channel>;
+
+/// What became of an answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AnswerOutcome {
+    /// The first answer, in time: go on.
+    Accepted,
+    /// The attempt ended unanswered: tell the peer.
+    TooLate,
+    /// Another answer after the first.
+    Ignored,
+}
+
+struct AttemptShared {
+    role: Role,
+    session_id: SessionId,
+    room_id: RoomId,
+    me: DeviceTarget,
+    peer: DeviceTarget,
+    clock: Arc<dyn Clock>,
+    signaling: Arc<dyn Signaling>,
+    state: Mutex<AttemptState>,
+    changed: Notify,
+}
+
+struct AttemptState {
+    timings: ConnectTimings,
+    relay_only: bool,
+    answered: bool,
+    /// An answer later than this is too late: the offer expired.
+    answer_deadline: Timestamp,
+    /// The attempt fails if the channel is not up by then.
+    deadline: Timestamp,
+    /// What the network planned, and when it happens.
+    planned: Option<(Timestamp, Planned)>,
+    outcome: Option<Result<Arc<dyn Transport>>>,
+}
+
+fn timeout(what: &str) -> UsirError {
+    UsirError::new(ErrorKind::Network, common_codes::TIMEOUT, what.to_owned())
+}
+
+impl AttemptState {
+    /// Moves the attempt on to `now`: a planned channel comes up, deadlines
+    /// pass.
+    fn settle(&mut self, now: Timestamp) {
+        if self.outcome.is_some() {
+            return;
+        }
+        if let Some((due, _)) = &self.planned
+            && *due <= now
+        {
+            let (due, planned) = self.planned.take().expect("checked above");
+            self.outcome = Some(planned.map(|channel| {
+                self.timings.connected = Some(due);
+                self.timings.kind = Some(channel.kind);
+                channel.transport
+            }));
+        } else if !self.answered && now > self.answer_deadline {
+            self.outcome = Some(Err(timeout("the offer expired without an answer")));
+        } else if now >= self.deadline {
+            self.outcome = Some(Err(timeout("the channel did not come up in time")));
+        }
+    }
+
+    /// When something may change by itself next.
+    fn next_wake(&self) -> Timestamp {
+        let mut wake = self.deadline;
+        if let Some((due, _)) = &self.planned {
+            wake = wake.min(*due);
+        }
+        if !self.answered {
+            wake = wake.min(self.answer_deadline.saturating_add(Duration::from_millis(1)));
+        }
+        wake
+    }
+
+    /// Fails the attempt if it is not over, and closes a planned channel:
+    /// the other side sees it close. Returns whether it failed it.
+    fn fail(&mut self, err: UsirError) -> bool {
+        if self.outcome.is_some() {
+            return false;
+        }
+        if let Some((_, Ok(channel))) = self.planned.take() {
+            channel.link.disconnect();
+        }
+        self.outcome = Some(Err(err));
+        true
+    }
+}
+
+impl AttemptShared {
+    fn lock(&self) -> MutexGuard<'_, AttemptState> {
+        lock(&self.state)
+    }
+
+    fn relay_only(&self) -> bool {
+        self.lock().relay_only
+    }
+
+    fn on_answer(&self, relay_only: bool) -> AnswerOutcome {
+        let outcome = {
+            let now = self.clock.now();
+            let mut state = self.lock();
+            state.settle(now);
+            if state.answered {
+                AnswerOutcome::Ignored
+            } else if state.outcome.is_some() {
+                AnswerOutcome::TooLate
+            } else {
+                state.answered = true;
+                state.timings.answered = Some(now);
+                state.relay_only |= relay_only;
+                AnswerOutcome::Accepted
+            }
+        };
+        self.changed.notify_waiters();
+        outcome
+    }
+
+    fn plan(&self, due: Timestamp, planned: Planned) {
+        {
+            let mut state = self.lock();
+            if state.outcome.is_none() {
+                state.planned = Some((due, planned));
+            } else if let Ok(channel) = planned {
+                channel.link.disconnect();
+            }
+        }
+        self.changed.notify_waiters();
+    }
+
+    fn fail(&self, err: UsirError) {
+        let now = self.clock.now();
+        {
+            let mut state = self.lock();
+            state.settle(now);
+            state.fail(err);
+        }
+        self.changed.notify_waiters();
+    }
+
+    /// Waits until the attempt changed, or until `wake` on the clock.
+    async fn wait(&self, changed: Pin<&mut Notified<'_>>, wake: Timestamp) {
+        let sleep = self.clock.sleep(wake.saturating_duration_since(self.clock.now()));
+        let _ = select(sleep, changed).await;
+    }
+}
+
+#[async_trait]
+impl ConnectAttempt for AttemptShared {
+    fn session_id(&self) -> SessionId {
+        self.session_id.clone()
+    }
+
+    fn peer(&self) -> DeviceTarget {
+        self.peer.clone()
+    }
+
+    async fn answered(&self) -> Result<()> {
+        loop {
+            let mut changed = pin!(self.changed.notified());
+            changed.as_mut().enable();
+            let wake = {
+                let now = self.clock.now();
+                let mut state = self.lock();
+                state.settle(now);
+                if state.answered {
+                    return Ok(());
+                }
+                if let Some(Err(err)) = &state.outcome {
+                    return Err(err.clone());
+                }
+                state.next_wake()
+            };
+            self.wait(changed, wake).await;
+        }
+    }
+
+    async fn connected(&self) -> Result<Arc<dyn Transport>> {
+        loop {
+            let mut changed = pin!(self.changed.notified());
+            changed.as_mut().enable();
+            let wake = {
+                let now = self.clock.now();
+                let mut state = self.lock();
+                state.settle(now);
+                match &state.outcome {
+                    Some(Ok(transport)) => return Ok(transport.clone()),
+                    Some(Err(err)) => return Err(err.clone()),
+                    None => state.next_wake(),
+                }
+            };
+            self.wait(changed, wake).await;
+        }
+    }
+
+    async fn cancel(&self, reason: ByeReason) {
+        let now = self.clock.now();
+        let cancelled = {
+            let mut state = self.lock();
+            state.settle(now);
+            state.fail(UsirError::new(
+                ErrorKind::Cancelled,
+                common_codes::CANCELLED,
+                "cancelled",
+            ))
+        };
+        self.changed.notify_waiters();
+        if cancelled {
+            let body = SignalBody::Bye(Bye {
+                session_id: self.session_id.clone(),
+                reason,
+            });
+            // Best effort: the peer's attempt times out anyway.
+            let _ = self
+                .signaling
+                .send(std::slice::from_ref(&self.peer), &self.room_id, body)
+                .await;
+        }
+    }
+
+    fn timings(&self) -> ConnectTimings {
+        let now = self.clock.now();
+        let mut state = self.lock();
+        state.settle(now);
+        state.timings
+    }
+}
+
+#[cfg(test)]
+mod tests;

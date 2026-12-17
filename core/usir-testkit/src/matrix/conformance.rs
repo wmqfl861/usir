@@ -23,8 +23,8 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use futures::{FutureExt, StreamExt};
-use serde_json::json;
-use usir_types::error::codes::{M_BAD_STATE, M_FORBIDDEN};
+use serde_json::{Value, json};
+use usir_types::error::codes::{M_BAD_STATE, M_FORBIDDEN, M_INVALID_PARAM, M_KEY_TOO_LARGE, M_PROFILE_TOO_LARGE};
 use usir_types::matrix::{
     CreateRoom, DeviceTarget, EventEncryption, KeyRule, KeyRuleAlert, Member, Membership, RoomEvent, StateEvent,
     SyncItem, ToDeviceEvent, codes,
@@ -120,6 +120,8 @@ macro_rules! matrix_conformance_tests {
             knocking_asks_to_join,
             kicks_and_bans,
             room_state_lists_every_state_event,
+            profile_fields_are_public,
+            profile_fields_have_limits,
         );
     };
     (@cases $harness:expr; $($case:ident),* $(,)?) => {
@@ -1023,5 +1025,142 @@ pub async fn room_state_lists_every_state_event(harness: &dyn MatrixHarness) {
         assert_eq!(event.room_id, room);
         assert_eq!(event.encryption, EventEncryption::Plain);
         assert!(!event.event_id.as_str().is_empty());
+    }
+}
+
+/// An account writes its own profile fields and anyone reads them; a field
+/// that is not set and an account that does not exist both read as `None`.
+pub async fn profile_fields_are_public(harness: &dyn MatrixHarness) {
+    let alice = harness.new_account().await;
+    let bob = harness.new_account().await;
+    let field = "org.usir.test.profile";
+    let read = |reader: &TestAccount, user: &UserId| {
+        let matrix = reader.matrix.clone();
+        let user = user.clone();
+        async move { matrix.profile_field(&user, field).await.expect("read a profile field") }
+    };
+    assert_eq!(read(&bob, &alice.user_id).await, None, "not set yet");
+
+    let value = json!({ "v": 1, "items": [1, 2, 3], "text": "公开的资料" });
+    alice
+        .matrix
+        .set_profile_field(field, Some(value.clone()))
+        .await
+        .expect("write a profile field");
+    assert_eq!(read(&bob, &alice.user_id).await, Some(value.clone()));
+    assert_eq!(
+        read(&alice, &alice.user_id).await,
+        Some(value),
+        "the account's own field"
+    );
+    assert_eq!(read(&alice, &bob.user_id).await, None, "only alice wrote it");
+
+    alice
+        .matrix
+        .set_profile_field(field, Some(json!("second")))
+        .await
+        .expect("replace the field");
+    assert_eq!(read(&bob, &alice.user_id).await, Some(json!("second")));
+
+    let localpart = alice
+        .user_id
+        .as_str()
+        .trim_start_matches('@')
+        .split(':')
+        .next()
+        .unwrap_or("");
+    let nobody = UserId::new(format!("@{localpart}-nobody:{}", server_of(&alice.user_id)));
+    assert_eq!(read(&bob, &nobody).await, None, "no such account");
+
+    alice
+        .matrix
+        .set_profile_field(field, None)
+        .await
+        .expect("delete the field");
+    assert_eq!(read(&bob, &alice.user_id).await, None, "deleted");
+    alice
+        .matrix
+        .set_profile_field(field, None)
+        .await
+        .expect("deleting a field that is not set");
+}
+
+/// Profile fields keep the server's limits: no `null`, names up to 255
+/// bytes, 64 KiB for the whole profile; `displayname` and `avatar_url` are
+/// not written as fields.
+pub async fn profile_fields_have_limits(harness: &dyn MatrixHarness) {
+    let alice = harness.new_account().await;
+    let refusal = |result: usir_types::Result<()>, what: &str| {
+        let error = result.expect_err(what);
+        (error.kind, error.code)
+    };
+    let invalid = |code: &str| (ErrorKind::InvalidInput, code.to_owned());
+
+    assert_eq!(
+        refusal(
+            alice
+                .matrix
+                .set_profile_field("org.usir.test.null", Some(Value::Null))
+                .await,
+            "a null value"
+        ),
+        invalid(M_INVALID_PARAM)
+    );
+
+    let longest = format!("org.usir.test.{}", "k".repeat(255 - "org.usir.test.".len()));
+    assert_eq!(longest.len(), 255);
+    alice
+        .matrix
+        .set_profile_field(&longest, Some(json!(1)))
+        .await
+        .expect("a name of 255 bytes");
+    assert_eq!(
+        alice
+            .matrix
+            .profile_field(&alice.user_id, &longest)
+            .await
+            .expect("read it"),
+        Some(json!(1))
+    );
+    let too_long = format!("{longest}k");
+    assert_eq!(
+        refusal(
+            alice.matrix.set_profile_field(&too_long, Some(json!(1))).await,
+            "a name of 256 bytes"
+        ),
+        invalid(M_KEY_TOO_LARGE)
+    );
+    let error = alice
+        .matrix
+        .profile_field(&alice.user_id, &too_long)
+        .await
+        .expect_err("reading a name of 256 bytes");
+    assert_eq!((error.kind, error.code), invalid(M_KEY_TOO_LARGE));
+
+    let big = json!("x".repeat(64 * 1024));
+    assert_eq!(
+        refusal(
+            alice.matrix.set_profile_field("org.usir.test.big", Some(big)).await,
+            "a profile over 64 KiB"
+        ),
+        invalid(M_PROFILE_TOO_LARGE)
+    );
+    assert_eq!(
+        alice
+            .matrix
+            .profile_field(&alice.user_id, "org.usir.test.big")
+            .await
+            .expect("read"),
+        None,
+        "a refused field is not written"
+    );
+
+    for field in ["displayname", "avatar_url", ""] {
+        let error = alice
+            .matrix
+            .set_profile_field(field, Some(json!("value")))
+            .await
+            .expect_err("not a field to write");
+        assert_eq!(error.kind, ErrorKind::InvalidInput, "{field:?}");
     }
 }

@@ -25,7 +25,7 @@ from usir_synapse.common.migrations import DatabaseRunner
 
 logger = logging.getLogger(__name__)
 
-KEY_RE = re.compile(r"^(?P<sub>[a-z]+)\.[a-z][a-z0-9_]*$")
+KEY_RE = re.compile(r"(?P<sub>[a-z]+)\.[a-z][a-z0-9_]*")
 Value = bool | int | float | str
 ChangeListener = Callable[[str, Value], Awaitable[None] | None]
 
@@ -85,7 +85,7 @@ class Tunables:
         choices: tuple[str, ...] | None = None,
     ) -> Tunable:
         """Declare a tunable. Called by the owning sub-package during set-up."""
-        if not KEY_RE.match(key):
+        if not KEY_RE.fullmatch(key):
             raise TunableError(f"tunable key {key!r} must look like '<sub>.<name>'")
         if key in self._defined:
             raise TunableError(f"tunable {key} is defined twice")

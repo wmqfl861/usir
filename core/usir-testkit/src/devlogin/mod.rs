@@ -30,6 +30,14 @@ pub const DEFAULT_HOMESERVER: &str = "http://127.0.0.1:8008";
 /// Environment variable that points the tests at another development server.
 pub const HOMESERVER_ENV: &str = "USIR_DEV_HOMESERVER";
 
+/// The client API of the second local development server, `hs2.usir.test`,
+/// which federates with the first one.
+pub const DEFAULT_SECOND_HOMESERVER: &str = "http://127.0.0.1:8009";
+
+/// Environment variable that points the federation tests at another second
+/// server.
+pub const SECOND_HOMESERVER_ENV: &str = "USIR_DEV_SECOND_HOMESERVER";
+
 const DEV_LOGIN_PATH: &str = "/_usir/client/v1/auth/dev/login";
 const ATTEMPTS: u32 = 5;
 
@@ -69,6 +77,12 @@ impl DevServer {
     /// The server named by `USIR_DEV_HOMESERVER`, or the local one.
     pub fn from_env() -> Self {
         Self::new(std::env::var(HOMESERVER_ENV).unwrap_or_else(|_| DEFAULT_HOMESERVER.to_owned()))
+    }
+
+    /// The second server, for federation tests: the one named by
+    /// `USIR_DEV_SECOND_HOMESERVER`, or the local `hs2.usir.test`.
+    pub fn second_from_env() -> Self {
+        Self::new(std::env::var(SECOND_HOMESERVER_ENV).unwrap_or_else(|_| DEFAULT_SECOND_HOMESERVER.to_owned()))
     }
 
     /// The server with the client API at `homeserver_url`.

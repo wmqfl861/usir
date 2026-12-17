@@ -76,10 +76,10 @@ _TOP_LEVEL_KEYS = frozenset(
         "trusted_proxies",
     }
 )
-_HEADER_RE = re.compile(r"^[A-Za-z0-9-]{1,64}$")
+_HEADER_RE = re.compile(r"[A-Za-z0-9-]{1,64}")
 #: Headers Synapse or the proxies themselves interpret; never a source of the address.
 _RESERVED_HEADERS = frozenset({"x-forwarded-for", "forwarded", "x-real-ip", "host", "cookie"})
-_LOCALPART_RE = re.compile(r"^[a-z0-9._=/+\-]{1,64}$")
+_LOCALPART_RE = re.compile(r"[a-z0-9._=/+\-]{1,64}")
 
 
 @dataclass(frozen=True)
@@ -102,7 +102,7 @@ def parse_config(raw: dict[str, Any] | None) -> UsirConfig:
     if unknown:
         raise ValueError(f"unknown usir_synapse options: {unknown}")
     localpart = raw.get("service_localpart", DEFAULT_LOCALPART)
-    if not isinstance(localpart, str) or not _LOCALPART_RE.match(localpart):
+    if not isinstance(localpart, str) or not _LOCALPART_RE.fullmatch(localpart):
         raise ValueError("service_localpart must be a localpart made of [a-z0-9._=/+-]")
     base_url = raw.get("admin_api_base_url", DEFAULT_ADMIN_API_BASE_URL)
     if not isinstance(base_url, str) or not base_url.startswith(("http://", "https://")):
@@ -129,7 +129,7 @@ def parse_config(raw: dict[str, Any] | None) -> UsirConfig:
     header = raw.get("client_address_header")
     if header is not None and (
         not isinstance(header, str)
-        or not _HEADER_RE.match(header)
+        or not _HEADER_RE.fullmatch(header)
         or header.lower() in _RESERVED_HEADERS
     ):
         raise ValueError(

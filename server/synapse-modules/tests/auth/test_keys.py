@@ -119,6 +119,12 @@ def test_a_rotated_key_is_superseded(server: Server) -> None:
         assert verify_fails(server, body) == (401, "USIR_AUTH_KEY_SUPERSEDED")
     result = server.key_login(KEY2, register=False, user_id=KEY1_ID)
     assert result["user_id"] == KEY1_ID
+    # Without the account ID the current key finds its account: no puzzle, no new account.
+    result = server.key_login(KEY2, register=False)
+    assert (result["user_id"], result["new_account"]) == (KEY1_ID, False)
+    assert server.api.get_qualified_user_id(key_localpart(signing.public_key_of(KEY2))) not in (
+        server.api.users
+    )
 
 
 def test_registration_needs_proof_of_work_first(server: Server) -> None:

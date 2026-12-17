@@ -77,6 +77,9 @@ pipelines:
     - .github/workflows/app.yml
   web:
     - web/
+    # The website's tests and its check in a browser read the link vectors (WP10).
+    - contracts/testvectors/links/
+    - tests/e2e/wp10/browser/
     - .github/workflows/web.yml
   tools:
     - tools/

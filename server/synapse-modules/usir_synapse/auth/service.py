@@ -9,6 +9,9 @@ Routes (C3, contracts/http/client-auth.yaml), all under /_usir/client/v1:
 - ``POST /auth/phone/start``, ``POST /auth/phone/verify``: SMS codes (codes.py, sms.py),
   the same way by the keyed hash of the number
 - ``POST /auth/key/challenge``, ``POST /auth/key/verify``: key identities (keys.py)
+- ``POST /auth/oidc/nonce``, ``POST /auth/oidc/google``, ``POST /auth/oidc/apple``:
+  Google and Apple identity tokens (oidc.py), accounts found by the keyed hash of
+  ``sub``; a registration also needs a solved puzzle
 - ``POST /auth/takeover/progress``, ``POST /auth/takeover/complete``,
   ``GET /auth/takeover/status``: single-device takeover (takeover.py)
 - ``POST /auth/reauth/start``, ``POST /auth/reauth/verify``: the second verification,
@@ -32,6 +35,7 @@ verified.
 
 from __future__ import annotations
 
+import hmac
 import logging
 import re
 from collections.abc import Awaitable, Callable, Mapping
@@ -41,7 +45,7 @@ from typing import TYPE_CHECKING, Any
 
 from synapse.module_api.errors import Codes, SynapseError
 
-from usir_synapse.auth import keys, payload
+from usir_synapse.auth import keys, oidc, payload
 from usir_synapse.auth.admin import AdminApi, AdminLinkKey, AdminSessionStore
 from usir_synapse.auth.codes import CODE_DIGITS, CODE_TTL_MS, CodeSessions
 from usir_synapse.auth.deactivate import Deactivation
@@ -73,7 +77,7 @@ from usir_synapse.auth.sms import (
     parse_sms_config,
 )
 from usir_synapse.auth.takeover import DEFAULT_IDLE_MINUTES, IDLE_TUNABLE, Takeovers
-from usir_synapse.common import registry
+from usir_synapse.common import constants, registry
 from usir_synapse.common.error_codes import (
     USIR_AUTH_CHALLENGE_REQUIRED,
     USIR_AUTH_DELIVERY_FAILED,
@@ -82,6 +86,8 @@ from usir_synapse.common.error_codes import (
     USIR_AUTH_KEY_SIGNATURE_INVALID,
     USIR_AUTH_KEY_SUPERSEDED,
     USIR_AUTH_METHOD_DISABLED,
+    USIR_AUTH_OIDC_NONCE_MISMATCH,
+    USIR_AUTH_OIDC_TOKEN_INVALID,
 )
 from usir_synapse.common.errors import UsirError
 from usir_synapse.common.ratelimit import Limit, RateLimitedError
@@ -100,6 +106,8 @@ SWEEP_INTERVAL_MS = 30 * 1000
 #: Puzzles and key challenges per address: 20 at once, then one every two seconds.
 CHALLENGE_LIMIT = Limit(per_second=0.5, burst=20)
 KEY_LIMIT = Limit(per_second=0.5, burst=20)
+#: Google and Apple: nonces and logins together, per client address.
+OIDC_LIMIT = Limit(per_second=0.5, burst=20)
 #: Code requests and code attempts per address, before anything else is looked at.
 CODE_REQUEST_LIMIT = Limit(per_second=0.5, burst=20)
 CODE_VERIFY_LIMIT = Limit(per_second=0.2, burst=10)
@@ -138,6 +146,7 @@ _CONFIG_KEYS = frozenset(
         "admin_link_key_path",
         "email",
         "sms",
+        *oidc.PROVIDERS,
     }
 )
 
@@ -159,6 +168,8 @@ class AuthConfig:
     admin_link_key: AdminLinkKey | None = None
     email: SmtpConfig | None = None
     sms: SmsConfig | None = None
+    #: Google and Apple, those configured (oidc.py).
+    providers: tuple[oidc.ProviderConfig, ...] = ()
 
 
 def parse_config(raw: Mapping[str, Any]) -> AuthConfig:
@@ -180,12 +191,20 @@ def parse_config(raw: Mapping[str, Any]) -> AuthConfig:
     sms = parse_sms_config(raw["sms"]) if raw.get("sms") is not None else None
     if sms is not None and identity_key is None:
         raise ValueError("auth.sms needs identity_key: numbers are kept as keyed hashes")
+    providers = tuple(
+        oidc.parse_provider(name, raw[name]) for name in oidc.PROVIDERS if raw.get(name) is not None
+    )
+    if providers and identity_key is None:
+        raise ValueError(
+            f"auth.{providers[0].name} needs identity_key: account IDs are kept as keyed hashes"
+        )
     return AuthConfig(
         login_token_lifetime_ms=lifetime,
         identity_key=identity_key,
         admin_link_key=admin_link_key,
         email=email,
         sms=sms,
+        providers=providers,
     )
 
 
@@ -237,6 +256,17 @@ class AuthService:
         if config.sms is not None:
             self.sms = make_sender(config.sms, SynapseHttpSender(api))
         self.sms_budget = SmsBudget(api, ctx.clock_ms)
+        for provider in config.providers:
+            if provider.jwks_uri.startswith("http://") and not _is_dev_server(api.server_name):
+                raise ValueError(
+                    f"auth.{provider.name}.jwks_uri must be https:// (http:// only on"
+                    " development servers)"
+                )
+        self.oidc = oidc.OidcVerifier(
+            {provider.name: provider for provider in config.providers},
+            SynapseHttpSender(api),
+            ctx.clock_ms,
+        )
         self._country_alerts: dict[str, int] = {}
         self.takeovers = Takeovers(api, ctx.admin, ctx.clock_ms, self._idle_ms)
         self.logins = Logins(
@@ -276,6 +306,9 @@ class AuthService:
             ("POST", "/auth/phone/verify", self.verify_phone, none),
             ("POST", "/auth/key/challenge", self.create_key_challenge, none),
             ("POST", "/auth/key/verify", self.verify_key, none),
+            ("POST", "/auth/oidc/nonce", self.create_oidc_nonce, none),
+            ("POST", "/auth/oidc/google", self.verify_google, none),
+            ("POST", "/auth/oidc/apple", self.verify_apple, none),
             ("POST", "/auth/takeover/progress", self.takeover_progress, user),
             ("POST", "/auth/takeover/complete", self.takeover_complete, user),
             ("GET", "/auth/takeover/status", self.takeover_status, user),
@@ -383,6 +416,8 @@ class AuthService:
             return self.mailer is not None and self.codes is not None
         if method == "phone":
             return self.sms is not None and self.codes is not None
+        if method in oidc.PROVIDERS:
+            return method in self.oidc.providers and self.config.identity_key is not None
         return False
 
     def registration_open(self, method: str) -> bool:
@@ -636,11 +671,16 @@ class AuthService:
         digest: str,
         invite_given: str | None,
         consume: Callable[[], Awaitable[None]],
+        *,
+        needs_challenge: bool = False,
+        challenge: Any = None,
     ) -> LoginResult:
         """Log in to the identity's account, or register one; ``consume`` ends the proof.
 
         ``consume`` runs only once every rule allowed the login, so a refusal (method
         switched off, invite code, registration limit) leaves the proof usable.
+        ``needs_challenge``: a registration also needs the solved puzzle ``challenge``
+        (Google and Apple; email and phone solved theirs before the code was sent).
         """
         api = self.ctx.api
         owner = await self.identities.owner(kind, digest)
@@ -662,10 +702,14 @@ class AuthService:
             invite = await self.invites.check(invite_given)
         elif self._tunable(INVITE_REQUIRED):
             raise UsirError(USIR_AUTH_INVITE_CODE_REQUIRED)
+        if needs_challenge and challenge is None:
+            raise UsirError(USIR_AUTH_CHALLENGE_REQUIRED)
         per_hour = int(self._tunable(REGISTRATIONS_PER_HOUR))
         await self.ctx.limiter.check(
             "auth.register", call.client_address, Limit(per_second=per_hour / 3600, burst=per_hour)
         )
+        if needs_challenge:
+            await self.pow.verify(challenge, kind, self.pow_params(kind))
         await consume()
         if invite is not None:
             await self.invites.take(invite)
@@ -721,6 +765,67 @@ class AuthService:
             raise RuntimeError("no email configured")
         return self.mailer
 
+    # -- Google and Apple --------------------------------------------------------------
+
+    async def create_oidc_nonce(self, call: Call) -> tuple[int, dict[str, Any]]:
+        body = call.json()
+        payload.version(body)
+        provider = payload.choice(body, "provider", oidc.PROVIDERS)
+        await self.ctx.limiter.check("auth.oidc", call.client_address, OIDC_LIMIT)
+        self.require_available(provider)
+        nonce, expires_ts = await self.nonces.issue(
+            oidc.nonce_purpose(provider), oidc.SERVER_NONCE_TTL_MS
+        )
+        return 200, {"v": 1, "server_nonce": b64url(nonce), "expires_ts": expires_ts}
+
+    async def verify_google(self, call: Call) -> tuple[int, dict[str, Any]]:
+        return 200, (await self._verify_oidc(call, "google")).body()
+
+    async def verify_apple(self, call: Call) -> tuple[int, dict[str, Any]]:
+        return 200, (await self._verify_oidc(call, "apple")).body()
+
+    async def _verify_oidc(self, call: Call, provider: str) -> LoginResult:
+        body = call.json()
+        payload.version(body)
+        await self.ctx.limiter.check("auth.oidc", call.client_address, OIDC_LIMIT)
+        self.require_available(provider)
+        text = payload.string(body, "id_token", required=True, max_length=oidc.MAX_TOKEN_CHARS)
+        server_nonce = payload.b64url_field(body, "server_nonce", length=oidc.SERVER_NONCE_BYTES)
+        token = await self.check_id_token(provider, text)  # type: ignore[arg-type]
+        purpose = oidc.nonce_purpose(provider)
+        expected = oidc.oidc_nonce(server_nonce, self.ctx.api.server_name).encode("ascii")
+        if (
+            token.nonce is None
+            or not hmac.compare_digest(token.nonce.encode("utf-8"), expected)
+            or not await self.nonces.is_valid(purpose, server_nonce)
+        ):
+            raise UsirError(USIR_AUTH_OIDC_NONCE_MISMATCH)
+
+        async def consume() -> None:
+            if not await self.nonces.consume(purpose, server_nonce):
+                raise UsirError(USIR_AUTH_OIDC_NONCE_MISMATCH, "server nonce used meanwhile")
+
+        return await self._log_in_identity(
+            call,
+            provider,
+            self._key().digest(provider, token.subject),
+            body.get("invite_code"),
+            consume,
+            needs_challenge=True,
+            challenge=body.get("challenge"),
+        )
+
+    async def check_id_token(self, provider: str, text: str) -> oidc.IdToken:
+        """A checked identity token, or ``USIR_AUTH_OIDC_TOKEN_INVALID``; 502 without keys."""
+        try:
+            return await self.oidc.check(provider, text)
+        except oidc.TokenError as e:
+            raise UsirError(USIR_AUTH_OIDC_TOKEN_INVALID, f"identity token: {e.reason}") from None
+        except oidc.KeysUnavailableError:
+            raise SynapseError(
+                502, f"the {provider} signing keys are unavailable", Codes.UNKNOWN
+            ) from None
+
     # -- key identities --------------------------------------------------------------
 
     async def create_key_challenge(self, call: Call) -> tuple[int, dict[str, Any]]:
@@ -744,7 +849,13 @@ class AuthService:
             body.get("signature"), public_key, api.server_name, self.ctx.clock_ms()
         )
         derived = api.get_qualified_user_id(key_localpart(public_key))
-        user_id = claimed or derived
+        if claimed is not None:
+            user_id = claimed
+        else:
+            # A key the server has recorded stays with its account: after a rotation the
+            # current key no longer derives the account ID, and an old key never registers.
+            owner = await self.keys.owner_of(public_key)
+            user_id = derived if owner is None else owner[0]
         account = await self.keys.account(user_id)
         registering = False
         if account is None:
@@ -803,6 +914,12 @@ class AuthService:
 
     async def takeover_status(self, call: Call) -> tuple[int, dict[str, Any]]:
         return 200, await self.takeovers.status(_me(call))
+
+
+def _is_dev_server(server_name: str) -> bool:
+    """Under the reserved development domain (contracts/constants.yaml)."""
+    host = server_name.lower().rsplit(":", 1)[0] if "]" not in server_name else ""
+    return host == constants.DEV_DOMAIN or host.endswith("." + constants.DEV_DOMAIN)
 
 
 def _localpart(user_id: str) -> str:
