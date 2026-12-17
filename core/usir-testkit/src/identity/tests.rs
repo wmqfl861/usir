@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! Tests of the fake identity provider and its controls.
+//! Tests of the fake identity provider and its controls. Several turn the
+//! scenarios of the security review of the first version around: what they
+//! showed must not happen any more.
 
-use std::sync::Arc;
 use std::time::Duration;
 
-use futures::StreamExt;
 use futures::executor::block_on;
-use serde_json::json;
+use futures::{FutureExt, StreamExt};
+use usir_types::Timestamp;
 use usir_types::crypto::{OwnCrossSigning, PeerCrossSigning};
-use usir_types::identity::IdentityVerdict;
-use usir_types::{CryptoGateway, ErrorKind, MatrixGateway, Timestamp};
+use usir_types::identity::{ContactAction, IdentityVerdict};
 
 use super::*;
 use crate::clock::ManualClock;
@@ -20,6 +20,8 @@ use crate::platform::SeededRng;
 const SERVER: &str = "hs1.usir.test";
 const OTHER_SERVER: &str = "hs2.usir.test";
 const START: i64 = 1_797_465_600_000;
+const MINUTE: Duration = Duration::from_secs(60);
+const CTX: &str = "usir:dm-peer:v1";
 
 struct Setup {
     server: FakeMatrix,
@@ -27,9 +29,17 @@ struct Setup {
     clock: Arc<ManualClock>,
 }
 
-struct Device {
+/// One device: its Matrix client and its identity provider.
+struct Phone {
     matrix: FakeMatrixClient,
     identity: FakeIdentity,
+    /// The mnemonic of the key identity made on this phone, if any.
+    mnemonic: Option<String>,
+}
+
+/// The localpart of a regular account: `u` and 16 characters.
+fn regular(name: &str) -> String {
+    format!("u{name:a<16}")
 }
 
 impl Setup {
@@ -50,46 +60,63 @@ impl Setup {
         )
     }
 
-    /// A device that is not logged in.
-    fn device(&self, seed: u64) -> Device {
+    /// A phone that is not logged in.
+    fn phone(&self, seed: u64) -> Phone {
         let matrix = self.server.client();
         let identity = self.provider(&matrix, seed);
-        Device { matrix, identity }
+        Phone {
+            matrix,
+            identity,
+            mnemonic: None,
+        }
     }
 
     /// A new key identity, logged in with cross-signing and a published
     /// declaration.
-    async fn key_account(&self, seed: u64) -> Device {
+    async fn key_account(&self, seed: u64) -> Phone {
         self.key_account_on(&self.server, SERVER, seed).await
     }
 
-    /// The same on another server, `server_name`. Devices with the same
+    /// The same on `server`, called `server_name`. Phones with the same
     /// `seed` make the same keys.
-    async fn key_account_on(&self, server: &FakeMatrix, server_name: &str, seed: u64) -> Device {
+    async fn key_account_on(&self, server: &FakeMatrix, server_name: &str, seed: u64) -> Phone {
         let matrix = server.client();
-        let device = Device {
-            identity: self.provider(&matrix, seed),
-            matrix,
-        };
-        let new = device
-            .identity
+        let identity = self.provider(&matrix, seed);
+        let new = identity
             .create_key_identity(server_name, MnemonicLanguage::English)
             .await
             .unwrap();
-        device.log_in(server, &new.identity.user_id).await;
-        device.matrix.bootstrap_cross_signing().await.unwrap();
-        device.identity.publish_declaration().await.unwrap();
-        device
+        let phone = Phone {
+            matrix,
+            identity,
+            mnemonic: Some(new.mnemonic.expose().to_owned()),
+        };
+        phone.log_in(server, &new.identity.user_id).await;
+        phone.matrix.bootstrap_cross_signing().await.unwrap();
+        phone.identity.publish_declaration().await.unwrap();
+        phone
+    }
+
+    /// A regular account, logged in with cross-signing.
+    async fn regular_account(&self, name: &str, seed: u64) -> Phone {
+        let matrix = self.server.logged_in_client(&regular(name)).await;
+        matrix.bootstrap_cross_signing().await.unwrap();
+        let identity = self.provider(&matrix, seed);
+        Phone {
+            matrix,
+            identity,
+            mnemonic: None,
+        }
     }
 
     /// A regular account on this server whose crypto gateway also shows the
     /// accounts of `other`, as federation would.
-    async fn federated_account(&self, localpart: &str, seed: u64, other: &FakeMatrix) -> Device {
-        let matrix = self.server.logged_in_client(localpart).await;
+    async fn federated_account(&self, name: &str, seed: u64, other: &FakeMatrix) -> Phone {
+        let matrix = self.server.logged_in_client(&regular(name)).await;
         matrix.bootstrap_cross_signing().await.unwrap();
         let crypto = Federated {
             home: matrix.clone(),
-            other: other.logged_in_client("observer").await,
+            other: other.logged_in_client(&regular("observer")).await,
         };
         let identity = FakeIdentity::with_gateways(
             &self.network,
@@ -98,22 +125,45 @@ impl Setup {
             self.clock.clone(),
             Arc::new(SeededRng::new(seed)),
         );
-        Device { matrix, identity }
+        Phone {
+            matrix,
+            identity,
+            mnemonic: None,
+        }
     }
 
-    /// A regular account, logged in with cross-signing.
-    async fn regular_account(&self, localpart: &str, seed: u64) -> Device {
-        let matrix = self.server.logged_in_client(localpart).await;
-        matrix.bootstrap_cross_signing().await.unwrap();
+    /// The account of `phone` resets its cross-signing on a new phone,
+    /// which holds the new keys: the key identity is restored there from its
+    /// mnemonic and declares the new master key. The old phone is no longer
+    /// signed.
+    async fn reset_on_new_device(&self, phone: &Phone, seed: u64) -> Phone {
+        let matrix = self.server.replace_identity(&phone.user_id()).unwrap();
         let identity = self.provider(&matrix, seed);
-        Device { matrix, identity }
+        let mnemonic = phone.mnemonic.clone().expect("a key identity made on this phone");
+        identity.restore_key_identity(&mnemonic, SERVER).await.unwrap();
+        identity.publish_declaration().await.unwrap();
+        Phone {
+            matrix,
+            identity,
+            mnemonic: Some(mnemonic),
+        }
+    }
+
+    /// A key that is in no chain of the test: the root key of a stranger.
+    async fn stranger_key(&self, seed: u64) -> IdentityPublicKey {
+        let stranger = self.phone(seed);
+        let new = stranger
+            .identity
+            .create_key_identity(SERVER, MnemonicLanguage::English)
+            .await
+            .unwrap();
+        new.identity.root_key
     }
 }
 
-impl Device {
+impl Phone {
     async fn log_in(&self, server: &FakeMatrix, user: &UserId) {
-        let localpart = user.as_str()[1..].split(':').next().unwrap();
-        let login = server.login_token(localpart);
+        let login = server.login_token(user.localpart().unwrap());
         self.matrix
             .login_with_token(&login.login_token, &login.device_id)
             .await
@@ -124,8 +174,18 @@ impl Device {
         self.matrix.session().unwrap().user_id
     }
 
+    async fn master_key(&self) -> MasterKey {
+        self.matrix.own_cross_signing().await.unwrap().master_key.unwrap()
+    }
+
     async fn check(&self, user: &UserId) -> IdentityCheck {
         self.identity.check_contact(user).await.unwrap()
+    }
+
+    /// Confirms what `check` showed the user.
+    async fn confirm(&self, check: &IdentityCheck) -> IdentityCheck {
+        let shown = check.shown().expect("a master key to confirm");
+        self.identity.confirm_contact(&check.user_id, &shown).await.unwrap()
     }
 }
 
@@ -147,7 +207,7 @@ impl CryptoGateway for Federated {
     }
 
     async fn peer_cross_signing(&self, user: &UserId) -> Result<PeerCrossSigning> {
-        if user.as_str().ends_with(&format!(":{OTHER_SERVER}")) {
+        if user.server_name() == Some(OTHER_SERVER) {
             self.other.peer_cross_signing(user).await
         } else {
             self.home.peer_cross_signing(user).await
@@ -155,56 +215,88 @@ impl CryptoGateway for Federated {
     }
 }
 
-fn declaration(check: &IdentityCheck) -> &DeclarationStatus {
-    &check.key_identity.as_ref().unwrap().declaration
+fn key_part(check: &IdentityCheck) -> &KeyIdentityCheck {
+    check.key_identity.as_ref().expect("a key identity")
 }
 
-fn comparison(check: &IdentityCheck) -> ChainComparison {
-    match declaration(check) {
-        DeclarationStatus::Valid { chain, .. } => *chain,
+fn valid(check: &IdentityCheck) -> (ChainComparison, MasterKeyBinding) {
+    match &key_part(check).declaration {
+        DeclarationStatus::Valid { chain, master_key, .. } => (*chain, *master_key),
         other => panic!("not valid: {other:?}"),
     }
-}
-
-fn binding(check: &IdentityCheck) -> MasterKeyBinding {
-    match declaration(check) {
-        DeclarationStatus::Valid { master_key, .. } => *master_key,
-        other => panic!("not valid: {other:?}"),
-    }
-}
-
-fn remembered_from(check: &IdentityCheck) -> Option<UserId> {
-    check.key_identity.as_ref().unwrap().remembered_from.clone()
 }
 
 fn reason(check: &IdentityCheck) -> String {
-    match declaration(check) {
+    match &key_part(check).declaration {
         DeclarationStatus::Invalid { reason } => reason.clone(),
         other => panic!("not invalid: {other:?}"),
     }
 }
 
-fn remembered_length(check: &IdentityCheck) -> Option<u32> {
-    check
-        .key_identity
-        .as_ref()
-        .unwrap()
-        .remembered
-        .as_ref()
-        .map(|end| end.length)
+fn remembered(check: &IdentityCheck) -> Option<ChainEnd> {
+    key_part(check).remembered.clone()
+}
+
+fn end(length: u32, key: &IdentityPublicKey) -> ChainEnd {
+    ChainEnd {
+        length,
+        key: key.clone(),
+    }
+}
+
+/// A declaration made by whoever holds the keys of `chain`.
+fn declared(user: &UserId, chain: &[IdentityPublicKey], master_key: &MasterKey, ts: i64) -> Option<FakeDeclaration> {
+    Some(FakeDeclaration::Signed {
+        user_id: user.clone(),
+        chain: chain.to_vec(),
+        master_key: master_key.clone(),
+        ts,
+    })
+}
+
+fn declared_ts(declaration: Option<FakeDeclaration>) -> i64 {
+    match declaration {
+        Some(FakeDeclaration::Signed { ts, .. }) => ts,
+        other => panic!("no signed declaration: {other:?}"),
+    }
+}
+
+fn confirmation(
+    user: &UserId,
+    master_key: &MasterKey,
+    chain_end: Option<ChainEnd>,
+    declaration_ts: Option<i64>,
+    in_person: bool,
+) -> IdentityEvent {
+    IdentityEvent::ContactConfirmed {
+        user_id: user.clone(),
+        master_key: master_key.clone(),
+        chain_end,
+        declaration_ts,
+        in_person,
+    }
 }
 
 fn code(error: UsirError) -> (ErrorKind, String) {
     (error.kind, error.code)
 }
 
+/// The events sent so far.
+fn drain(events: &mut BoxStream<'static, IdentityEvent>) -> Vec<IdentityEvent> {
+    let mut received = Vec::new();
+    while let Some(Some(event)) = events.next().now_or_never() {
+        received.push(event);
+    }
+    received
+}
+
 #[test]
 fn a_new_key_identity_derives_its_account_and_restores_from_its_mnemonic() {
     let setup = Setup::new();
     block_on(async {
-        let device = setup.device(1);
-        assert_eq!(device.identity.own_key_identity().await.unwrap(), None);
-        let new = device
+        let phone = setup.phone(1);
+        assert_eq!(phone.identity.own_key_identity().await.unwrap(), None);
+        let new = phone
             .identity
             .create_key_identity(SERVER, MnemonicLanguage::English)
             .await
@@ -212,48 +304,60 @@ fn a_new_key_identity_derives_its_account_and_restores_from_its_mnemonic() {
         let identity = new.identity.clone();
         assert_eq!(identity.root_key, identity.current_key);
         assert_eq!(identity.rotations, 0);
-        assert!(root_id_of(&identity.user_id).is_some(), "{}", identity.user_id);
-        assert!(identity.user_id.as_str().ends_with(":hs1.usir.test"));
+        assert_eq!(account_kind(&identity.user_id), AccountKind::Key);
+        assert_eq!(identity.user_id.server_name(), Some(SERVER));
         assert_eq!(new.mnemonic.expose().split(' ').count(), 12);
-        assert_eq!(
-            device.identity.own_key_identity().await.unwrap(),
-            Some(identity.clone())
-        );
+        assert_eq!(phone.identity.own_key_identity().await.unwrap(), Some(identity.clone()));
 
-        let again = device
+        let again = phone
             .identity
             .create_key_identity(SERVER, MnemonicLanguage::English)
             .await
             .unwrap_err();
         assert_eq!(code(again), (ErrorKind::Conflict, codes::KEY_IDENTITY_EXISTS.into()));
         // The same mnemonic again is no conflict.
-        let same = device
+        let same = phone
             .identity
             .restore_key_identity(new.mnemonic.expose(), SERVER)
             .await
             .unwrap();
         assert_eq!(same, identity);
 
-        let fresh = setup.device(2);
-        let restored = fresh
-            .identity
-            .restore_key_identity(&format!("  {}\n", new.mnemonic.expose().replace(' ', "\t ")), SERVER)
-            .await
-            .unwrap();
-        assert_eq!(restored, identity);
+        let fresh = setup.phone(2);
+        let spaced = format!("  {}\n", new.mnemonic.expose().replace(' ', "\t "));
+        assert_eq!(
+            fresh.identity.restore_key_identity(&spaced, SERVER).await.unwrap(),
+            identity
+        );
 
+        // The same key on another server: another account, the same root ID.
         fresh.identity.forget_key_identity().await.unwrap();
         assert_eq!(fresh.identity.own_key_identity().await.unwrap(), None);
         let elsewhere = fresh
             .identity
-            .restore_key_identity(new.mnemonic.expose(), "hs2.usir.test")
+            .restore_key_identity(new.mnemonic.expose(), OTHER_SERVER)
             .await
             .unwrap();
         assert_eq!(elsewhere.root_key, identity.root_key);
-        assert_eq!(
-            elsewhere.user_id.as_str().split(':').next(),
-            identity.user_id.as_str().split(':').next()
-        );
+        assert_ne!(elsewhere.user_id, identity.user_id);
+        assert_eq!(root_id_of(&elsewhere.user_id), root_id_of(&identity.user_id));
+
+        // Server names in lower case, as signatures name them.
+        for server_name in ["HS1.usir.test", "", "hs1 usir"] {
+            let other = setup.phone(3);
+            let error = other
+                .identity
+                .create_key_identity(server_name, MnemonicLanguage::English)
+                .await
+                .unwrap_err();
+            assert_eq!(error.kind, ErrorKind::InvalidInput, "{server_name:?}");
+            let error = other
+                .identity
+                .restore_key_identity(new.mnemonic.expose(), server_name)
+                .await
+                .unwrap_err();
+            assert_eq!(error.kind, ErrorKind::InvalidInput, "{server_name:?}");
+        }
     });
 }
 
@@ -261,8 +365,8 @@ fn a_new_key_identity_derives_its_account_and_restores_from_its_mnemonic() {
 fn chinese_mnemonics_read_with_and_without_spaces() {
     let setup = Setup::new();
     block_on(async {
-        let device = setup.device(3);
-        let new = device
+        let phone = setup.phone(4);
+        let new = phone
             .identity
             .create_key_identity(SERVER, MnemonicLanguage::ChineseSimplified)
             .await
@@ -271,7 +375,7 @@ fn chinese_mnemonics_read_with_and_without_spaces() {
         let words = new.mnemonic.expose();
         assert!(!words.is_ascii());
         for text in [words.to_owned(), words.replace(' ', "")] {
-            let fresh = setup.device(4);
+            let fresh = setup.phone(5);
             let restored = fresh.identity.restore_key_identity(&text, SERVER).await.unwrap();
             assert_eq!(restored, new.identity);
         }
@@ -282,14 +386,14 @@ fn chinese_mnemonics_read_with_and_without_spaces() {
 fn wrong_mnemonics_fail_with_their_codes() {
     let setup = Setup::new();
     block_on(async {
-        let device = setup.device(5);
-        let new = device
+        let phone = setup.phone(6);
+        let new = phone
             .identity
             .create_key_identity(SERVER, MnemonicLanguage::English)
             .await
             .unwrap();
         let words: Vec<&str> = new.mnemonic.expose().split(' ').collect();
-        let fresh = setup.device(6);
+        let fresh = setup.phone(7);
         let restore = |text: String| {
             let identity = &fresh.identity;
             async move { code(identity.restore_key_identity(&text, SERVER).await.unwrap_err()) }
@@ -324,38 +428,63 @@ fn wrong_mnemonics_fail_with_their_codes() {
 }
 
 #[test]
-fn key_logins_are_signed_with_the_current_key() {
+fn the_key_identity_of_the_logged_in_account_is_not_forgotten() {
     let setup = Setup::new();
     block_on(async {
-        let device = setup.device(7);
-        let missing = device.identity.sign_key_login(SERVER, &[7; 32]).await.unwrap_err();
-        assert_eq!(code(missing), (ErrorKind::NotFound, codes::NO_KEY_IDENTITY.into()));
+        let alice = setup.key_account(10).await;
+        let in_use = alice.identity.forget_key_identity().await.unwrap_err();
+        assert_eq!(code(in_use), (ErrorKind::Conflict, codes::KEY_IDENTITY_IN_USE.into()));
+        assert!(alice.identity.own_key_identity().await.unwrap().is_some());
 
-        let new = device
+        // Logged in to another account, it can go.
+        let carol = setup.regular_account("carol", 11).await;
+        carol
             .identity
             .create_key_identity(SERVER, MnemonicLanguage::English)
             .await
             .unwrap();
-        let signed = device.identity.sign_key_login(SERVER, &[7; 32]).await.unwrap();
-        assert_eq!(signed["v"], 1);
-        assert_eq!(signed["ctx"], "usir:key-login:v1");
-        assert_eq!(signed["server_name"], SERVER);
-        assert_eq!(signed["challenge"], b64url(&[7; 32]));
-        assert_eq!(signed["ts"], START);
-        assert_eq!(signed["sig"].as_str().unwrap().len(), 86);
-        assert!(key_login_is_signed_by(&new.identity.current_key, &signed));
+        carol.identity.forget_key_identity().await.unwrap();
+        assert_eq!(carol.identity.own_key_identity().await.unwrap(), None);
+        // Nothing to forget is no error.
+        carol.identity.forget_key_identity().await.unwrap();
+    });
+}
 
-        let mut other_server = signed.clone();
-        other_server["server_name"] = json!(OTHER_SERVER);
+#[test]
+fn key_logins_are_signed_for_the_accounts_server_with_the_current_key() {
+    let setup = Setup::new();
+    block_on(async {
+        let phone = setup.phone(12);
+        let missing = phone.identity.sign_key_login(&[7; 32]).await.unwrap_err();
+        assert_eq!(code(missing), (ErrorKind::NotFound, codes::NO_KEY_IDENTITY.into()));
+
+        // For the server in the account ID, whichever server the app talks to.
+        let new = phone
+            .identity
+            .create_key_identity(OTHER_SERVER, MnemonicLanguage::English)
+            .await
+            .unwrap();
+        let login = phone.identity.sign_key_login(&[7; 32]).await.unwrap();
+        let mut fields: Vec<&str> = login.as_object().unwrap().keys().map(String::as_str).collect();
+        fields.sort_unstable();
+        assert_eq!(fields, ["challenge", "ctx", "server_name", "sig", "ts", "v"]);
+        assert_eq!(login["v"], 1);
+        assert_eq!(login["ctx"], "usir:key-login:v1");
+        assert_eq!(login["server_name"], OTHER_SERVER);
+        assert_eq!(login["challenge"], b64url(&[7; 32]));
+        assert_eq!(login["ts"], START);
+        assert_eq!(login["sig"].as_str().unwrap().len(), 86);
+        assert!(key_login_is_signed_by(&new.identity.current_key, &login));
+        let mut other_server = login.clone();
+        other_server["server_name"] = json!(SERVER);
         assert!(!key_login_is_signed_by(&new.identity.current_key, &other_server));
-        let bad_name = device.identity.sign_key_login("hs1 usir", &[7; 32]).await.unwrap_err();
-        assert_eq!(bad_name.kind, ErrorKind::InvalidInput);
 
-        let rotated = device.identity.rotate_key(MnemonicLanguage::English).await.unwrap();
+        let rotated = phone.identity.rotate_key(MnemonicLanguage::English).await.unwrap();
         assert_eq!(rotated.identity.rotations, 1);
         assert_eq!(rotated.identity.root_key, new.identity.root_key);
         assert_eq!(rotated.identity.user_id, new.identity.user_id);
-        let after = device.identity.sign_key_login(SERVER, &[7; 32]).await.unwrap();
+        assert_ne!(rotated.identity.current_key, new.identity.current_key);
+        let after = phone.identity.sign_key_login(&[7; 32]).await.unwrap();
         assert!(key_login_is_signed_by(&rotated.identity.current_key, &after));
         assert!(!key_login_is_signed_by(&new.identity.root_key, &after));
     });
@@ -365,54 +494,43 @@ fn key_logins_are_signed_with_the_current_key() {
 fn second_verifications_are_signed_apart_from_logins() {
     let setup = Setup::new();
     block_on(async {
-        let device = setup.device(9);
-        let missing = device
+        let phone = setup.phone(13);
+        let missing = phone
             .identity
-            .sign_key_reauth(SERVER, &[9; 32], "matrix_uia")
+            .sign_key_reauth(&[9; 32], ReauthPurpose::MatrixUia)
             .await
             .unwrap_err();
         assert_eq!(code(missing), (ErrorKind::NotFound, codes::NO_KEY_IDENTITY.into()));
 
-        let new = device
+        let new = phone
             .identity
             .create_key_identity(SERVER, MnemonicLanguage::English)
             .await
             .unwrap();
         let key = new.identity.current_key;
-        for purpose in ["matrix_uia", "deactivate"] {
-            let signed = device
-                .identity
-                .sign_key_reauth(SERVER, &[9; 32], purpose)
-                .await
-                .unwrap();
-            let mut fields: Vec<&str> = signed.as_object().unwrap().keys().map(String::as_str).collect();
+        for purpose in ReauthPurpose::ALL {
+            let reauth = phone.identity.sign_key_reauth(&[9; 32], purpose).await.unwrap();
+            let mut fields: Vec<&str> = reauth.as_object().unwrap().keys().map(String::as_str).collect();
             fields.sort_unstable();
             assert_eq!(fields, ["ctx", "purpose", "reauth_id", "server_name", "sig", "ts", "v"]);
-            assert_eq!(signed["ctx"], "usir:key-reauth:v1");
-            assert_eq!(signed["reauth_id"], b64url(&[9; 32]));
-            assert_eq!(signed["purpose"], purpose);
-            assert!(key_reauth_is_signed_by(&key, &signed));
+            assert_eq!(reauth["ctx"], "usir:key-reauth:v1");
+            assert_eq!(reauth["server_name"], SERVER);
+            assert_eq!(reauth["reauth_id"], b64url(&[9; 32]));
+            assert_eq!(reauth["purpose"], purpose.as_str());
+            assert!(key_reauth_is_signed_by(&key, &reauth));
             // Never taken for a login, nor a login for a second verification.
-            assert!(!key_login_is_signed_by(&key, &signed));
+            assert!(!key_login_is_signed_by(&key, &reauth));
         }
-        let login = device.identity.sign_key_login(SERVER, &[9; 32]).await.unwrap();
+        let login = phone.identity.sign_key_login(&[9; 32]).await.unwrap();
         assert!(!key_reauth_is_signed_by(&key, &login));
 
-        let mut other_purpose = device
+        let mut other_purpose = phone
             .identity
-            .sign_key_reauth(SERVER, &[9; 32], "matrix_uia")
+            .sign_key_reauth(&[9; 32], ReauthPurpose::MatrixUia)
             .await
             .unwrap();
-        other_purpose["purpose"] = json!("deactivate");
+        other_purpose["purpose"] = json!(ReauthPurpose::Deactivate.as_str());
         assert!(!key_reauth_is_signed_by(&key, &other_purpose));
-        for (server_name, purpose) in [(SERVER, "login"), (SERVER, ""), ("", "deactivate")] {
-            let error = device
-                .identity
-                .sign_key_reauth(server_name, &[9; 32], purpose)
-                .await
-                .unwrap_err();
-            assert_eq!(error.kind, ErrorKind::InvalidInput, "{server_name} {purpose}");
-        }
     });
 }
 
@@ -420,120 +538,324 @@ fn second_verifications_are_signed_apart_from_logins() {
 fn a_declaration_needs_a_login_and_cross_signing() {
     let setup = Setup::new();
     block_on(async {
-        let device = setup.device(8);
-        let none = device.identity.publish_declaration().await.unwrap_err();
-        assert_eq!(code(none), (ErrorKind::NotFound, codes::NO_KEY_IDENTITY.into()));
+        let phone = setup.phone(14);
+        for error in [
+            phone.identity.publish_declaration().await.unwrap_err(),
+            phone.identity.check_own_declaration().await.unwrap_err(),
+        ] {
+            assert_eq!(code(error), (ErrorKind::NotFound, codes::NO_KEY_IDENTITY.into()));
+        }
 
-        let new = device
+        let new = phone
             .identity
             .create_key_identity(SERVER, MnemonicLanguage::English)
             .await
             .unwrap();
-        let logged_out = device.identity.publish_declaration().await.unwrap_err();
-        assert_eq!(logged_out.kind, ErrorKind::Unauthorized);
+        let user = new.identity.user_id.clone();
+        let logged_out = phone.identity.publish_declaration().await.unwrap_err();
+        assert_eq!(
+            code(logged_out),
+            (ErrorKind::Unauthorized, client_codes::NO_SESSION.into())
+        );
 
-        device.log_in(&setup.server, &new.identity.user_id).await;
-        let early = device.identity.publish_declaration().await.unwrap_err();
+        phone.log_in(&setup.server, &user).await;
+        let early = phone.identity.publish_declaration().await.unwrap_err();
         assert_eq!(code(early), (ErrorKind::Conflict, codes::NO_CROSS_SIGNING.into()));
-        assert_eq!(setup.network.declaration(&new.identity.user_id), None);
+        assert_eq!(
+            phone.identity.check_own_declaration().await.unwrap(),
+            OwnDeclaration::NoCrossSigning
+        );
+        assert_eq!(setup.network.declaration(&user), None);
 
-        device.matrix.bootstrap_cross_signing().await.unwrap();
-        device.identity.publish_declaration().await.unwrap();
-        let master_key = device.matrix.own_cross_signing().await.unwrap().master_key.unwrap();
-        let published = |ts| {
-            Some(FakeDeclaration::Signed {
-                user_id: new.identity.user_id.clone(),
-                chain: vec![new.identity.root_key.clone()],
-                master_key: master_key.clone(),
-                ts,
-            })
-        };
-        assert_eq!(setup.network.declaration(&new.identity.user_id), published(START));
+        phone.matrix.bootstrap_cross_signing().await.unwrap();
+        assert_eq!(
+            phone.identity.check_own_declaration().await.unwrap(),
+            OwnDeclaration::Outdated
+        );
+        phone.identity.publish_declaration().await.unwrap();
+        let master_key = phone.master_key().await;
+        let chain = [new.identity.root_key.clone()];
+        assert_eq!(
+            setup.network.declaration(&user),
+            declared(&user, &chain, &master_key, START)
+        );
+        assert_eq!(
+            phone.identity.check_own_declaration().await.unwrap(),
+            OwnDeclaration::Published
+        );
 
-        // Each declaration is later than the one it replaces, even when the
-        // clock says otherwise.
-        device.identity.publish_declaration().await.unwrap();
-        assert_eq!(setup.network.declaration(&new.identity.user_id), published(START + 1));
+        // Each declaration is later than the one before, even when the clock
+        // says otherwise.
+        phone.identity.publish_declaration().await.unwrap();
+        assert_eq!(declared_ts(setup.network.declaration(&user)), START + 1);
         setup.clock.set(Timestamp::from_millis(START - 60_000));
-        device.identity.publish_declaration().await.unwrap();
-        assert_eq!(setup.network.declaration(&new.identity.user_id), published(START + 2));
+        phone.identity.publish_declaration().await.unwrap();
+        assert_eq!(declared_ts(setup.network.declaration(&user)), START + 2);
     });
 }
 
 #[test]
-fn contacts_are_checked_against_the_remembered_chain() {
+fn only_a_device_holding_the_cross_signing_keys_publishes() {
     let setup = Setup::new();
     block_on(async {
-        let alice = setup.key_account(10).await;
-        let bob = setup.regular_account("bob", 11).await;
+        let alice = setup.key_account(20).await;
         let alice_id = alice.user_id();
+        let bob = setup.regular_account("bob", 21).await;
+        assert_eq!(bob.check(&alice_id).await.verdict(), IdentityVerdict::NoObjection);
+        let before = setup.network.declaration(&alice_id);
+
+        // The server replaces Alice's cross-signing identity with its own.
+        // Her phone no longer holds the keys of the master key and is not
+        // signed by it: neither publishing nor a rotation declares it.
+        setup.server.replace_identity(&alice_id).unwrap();
+        let own = alice.matrix.own_cross_signing().await.unwrap();
+        assert!(!own.has_private_keys && !own.device_signed);
+        setup.clock.advance(MINUTE);
+        let refused = alice.identity.publish_declaration().await.unwrap_err();
+        assert_eq!(
+            code(refused),
+            (ErrorKind::Conflict, codes::CROSS_SIGNING_NOT_HELD.into())
+        );
+        alice.identity.rotate_key(MnemonicLanguage::English).await.unwrap();
+        assert_eq!(setup.network.declaration(&alice_id), before);
+        // Her phone warns her about her own account.
+        assert_eq!(
+            alice.identity.check_own_declaration().await.unwrap(),
+            OwnDeclaration::NotHeld
+        );
+
+        // Contacts and first contacts see the replacement.
+        let bob_sees = bob.check(&alice_id).await;
+        assert_eq!(reason(&bob_sees), "master_key_mismatch");
+        assert_eq!(bob_sees.action(None), ContactAction::Refuse);
+        let carol = setup.regular_account("carol", 22).await;
+        let carol_sees = carol.check(&alice_id).await;
+        assert_eq!(reason(&carol_sees), "master_key_mismatch");
+        assert_eq!(carol_sees.verdict(), IdentityVerdict::Warning);
+    });
+}
+
+#[test]
+fn a_declaration_is_published_only_in_the_key_identitys_session() {
+    let setup = Setup::new();
+    block_on(async {
+        let phone = setup.phone(25);
+        let new = phone
+            .identity
+            .create_key_identity(SERVER, MnemonicLanguage::English)
+            .await
+            .unwrap();
+        // Logged in to another account than the key identity's.
+        let other = UserId::new(format!("@{}:{SERVER}", regular("dave")));
+        phone.log_in(&setup.server, &other).await;
+        phone.matrix.bootstrap_cross_signing().await.unwrap();
+        assert_eq!(phone.user_id(), other);
+        for error in [
+            phone.identity.publish_declaration().await.unwrap_err(),
+            phone.identity.check_own_declaration().await.unwrap_err(),
+        ] {
+            assert_eq!(code(error), (ErrorKind::Conflict, codes::OTHER_ACCOUNT.into()));
+        }
+        assert_eq!(setup.network.declaration(&other), None);
+        assert_eq!(setup.network.declaration(&new.identity.user_id), None);
+    });
+}
+
+#[test]
+fn a_declarations_ts_follows_only_the_key_identitys_own() {
+    let setup = Setup::new();
+    block_on(async {
+        let alice = setup.key_account(30).await;
+        let alice_id = alice.user_id();
+        // A new phone whose clock is behind publishes later than the
+        // declaration of its chain in the profile.
+        setup.clock.set(Timestamp::from_millis(START - 60_000));
+        let second = setup.reset_on_new_device(&alice, 31).await;
+        assert_eq!(declared_ts(setup.network.declaration(&alice_id)), START + 1);
+        second.identity.rotate_key(MnemonicLanguage::English).await.unwrap();
+        assert_eq!(declared_ts(setup.network.declaration(&alice_id)), START + 2);
+
+        // Whoever holds the retired root key shows a declaration of the
+        // shorter chain with the largest ts there is. It does not move the
+        // next one: only the current key signs a declaration of the chain.
+        let master_key = second.master_key().await;
+        let chain = second.identity.chain();
+        setup.network.set_declaration(
+            &alice_id,
+            declared(&alice_id, &chain[..1], &master_key, MAX_SAFE_INTEGER - 1),
+        );
+        assert_eq!(
+            second.identity.check_own_declaration().await.unwrap(),
+            OwnDeclaration::Outdated
+        );
+        second.identity.publish_declaration().await.unwrap();
+        assert_eq!(declared_ts(setup.network.declaration(&alice_id)), START + 3);
+        assert_eq!(
+            second.identity.check_own_declaration().await.unwrap(),
+            OwnDeclaration::Published
+        );
+    });
+}
+
+#[test]
+fn a_declaration_the_server_does_not_keep_is_an_error() {
+    let setup = Setup::new();
+    block_on(async {
+        let alice = setup.key_account(35).await;
+        let alice_id = alice.user_id();
+        setup.network.keep_declarations(&alice_id, false);
+        setup.clock.advance(MINUTE);
+        let dropped = alice.identity.publish_declaration().await.unwrap_err();
+        assert_eq!(
+            code(dropped),
+            (ErrorKind::Unavailable, codes::DECLARATION_NOT_KEPT.into())
+        );
+        // A rotation then leaves the declaration outdated, and the phone
+        // says so.
+        alice.identity.rotate_key(MnemonicLanguage::English).await.unwrap();
+        assert_eq!(declared_ts(setup.network.declaration(&alice_id)), START);
+        assert_eq!(
+            alice.identity.check_own_declaration().await.unwrap(),
+            OwnDeclaration::Outdated
+        );
+
+        setup.network.keep_declarations(&alice_id, true);
+        alice.identity.publish_declaration().await.unwrap();
+        assert_eq!(
+            alice.identity.check_own_declaration().await.unwrap(),
+            OwnDeclaration::Published
+        );
+        // Later than the ones the server dropped, which it may still show.
+        assert_eq!(declared_ts(setup.network.declaration(&alice_id)), START + 60_002);
+    });
+}
+
+#[test]
+fn the_own_declaration_is_checked_against_the_chain_and_cross_signing() {
+    let setup = Setup::new();
+    block_on(async {
+        let alice = setup.key_account(40).await;
+        let alice_id = alice.user_id();
+        let master_key = alice.master_key().await;
+        let k0 = alice.identity.chain()[0].clone();
+        assert_eq!(
+            alice.identity.check_own_declaration().await.unwrap(),
+            OwnDeclaration::Published
+        );
+
+        // Gone, failing, or binding another master key: publish again.
+        let other_key = MasterKey::new("fakemasterkey-other");
+        for shown in [
+            None,
+            Some(FakeDeclaration::Invalid {
+                reason: "bad_signature".into(),
+            }),
+            declared(&alice_id, std::slice::from_ref(&k0), &other_key, START + 1),
+        ] {
+            setup.network.set_declaration(&alice_id, shown);
+            assert_eq!(
+                alice.identity.check_own_declaration().await.unwrap(),
+                OwnDeclaration::Outdated
+            );
+        }
+        alice.identity.publish_declaration().await.unwrap();
+        assert_eq!(
+            alice.identity.check_own_declaration().await.unwrap(),
+            OwnDeclaration::Published
+        );
+
+        // A rotation this phone did not make: someone holds the root key.
+        let x = setup.stranger_key(41).await;
+        setup
+            .network
+            .set_declaration(&alice_id, declared(&alice_id, &[k0, x], &master_key, START + 10));
+        assert_eq!(
+            alice.identity.check_own_declaration().await.unwrap(),
+            OwnDeclaration::Foreign
+        );
+    });
+}
+
+#[test]
+fn contacts_are_checked_against_what_is_remembered() {
+    let setup = Setup::new();
+    block_on(async {
+        let alice = setup.key_account(50).await;
+        let alice_id = alice.user_id();
+        let master_key = alice.master_key().await;
+        let k0 = alice.identity.chain()[0].clone();
+        let bob = setup.regular_account("bob", 51).await;
         let mut events = bob.identity.subscribe();
 
         let first = bob.check(&alice_id).await;
-        assert_eq!(comparison(&first), ChainComparison::New);
-        assert_eq!(first.verdict(), IdentityVerdict::Consistent);
+        assert_eq!(first.kind, AccountKind::Key);
+        assert_eq!(first.master_key, Some(master_key.clone()));
+        assert!(!first.verified);
         assert_eq!(
-            first.master_key,
-            alice.matrix.own_cross_signing().await.unwrap().master_key
+            key_part(&first).declaration,
+            DeclarationStatus::Valid {
+                chain: ChainComparison::New,
+                presented: end(0, &k0),
+                ts: START,
+                master_key: MasterKeyBinding::New,
+            }
         );
-        assert_eq!(remembered_length(&first), Some(0));
-        assert_eq!(remembered_from(&first), Some(alice_id.clone()));
-        assert_eq!(binding(&first), MasterKeyBinding::Accepted);
-        assert_eq!(comparison(&bob.check(&alice_id).await), ChainComparison::Same);
+        assert_eq!(remembered(&first), Some(end(0, &k0)));
+        assert_eq!(key_part(&first).accounts, KnownAccounts::This { others: vec![] });
+        assert_eq!(first.verdict(), IdentityVerdict::NoObjection);
+        assert_eq!(first.action(None), ContactAction::Proceed);
+        assert_eq!(first.action(Some(&master_key)), ContactAction::Proceed);
+        let registered_before = MasterKey::new("fakemasterkey-registered");
+        assert_eq!(first.action(Some(&registered_before)), ContactAction::Ask);
 
-        // Alice rotates and publishes the longer chain.
+        let second = bob.check(&alice_id).await;
+        assert_eq!(valid(&second), (ChainComparison::Same, MasterKeyBinding::Accepted));
+        assert_eq!(bob.identity.last_check(&alice_id).await.unwrap(), Some(second));
+
+        // Alice rotates. Bob is asked, nothing is remembered before he
+        // confirms, and the same declaration reads the same each time.
+        setup.clock.advance(MINUTE);
         alice.identity.rotate_key(MnemonicLanguage::English).await.unwrap();
+        let k1 = alice.identity.chain()[1].clone();
         let rotated = bob.check(&alice_id).await;
-        assert_eq!(comparison(&rotated), ChainComparison::Extended);
-        assert_eq!(rotated.verdict(), IdentityVerdict::Consistent);
-        assert_eq!(remembered_length(&rotated), Some(1));
-        assert_eq!(
-            bob.identity.remembered(&alice_id).unwrap().key,
-            alice.identity.chain()[1]
-        );
+        assert_eq!(valid(&rotated), (ChainComparison::Extended, MasterKeyBinding::Accepted));
+        assert_eq!(rotated.verdict(), IdentityVerdict::Changed);
+        assert_eq!(rotated.action(Some(&master_key)), ContactAction::Ask);
+        assert_eq!(remembered(&rotated), Some(end(0, &k0)));
+        assert_eq!(bob.check(&alice_id).await, rotated);
+        assert_eq!(bob.identity.remembered(&alice_id), Some(end(0, &k0)));
+
+        let confirmed = bob.confirm(&rotated).await;
+        assert_eq!(valid(&confirmed), (ChainComparison::Same, MasterKeyBinding::Accepted));
+        assert_eq!(confirmed.verdict(), IdentityVerdict::NoObjection);
+        assert_eq!(remembered(&confirmed), Some(end(1, &k1)));
+        assert_eq!(bob.check(&alice_id).await, confirmed);
 
         // The server shows the declaration from before the rotation.
-        let chain = alice.identity.chain();
-        let master_key = rotated.master_key.clone().unwrap();
-        let older = FakeDeclaration::Signed {
-            user_id: alice_id.clone(),
-            chain: chain[..1].to_vec(),
-            master_key: master_key.clone(),
-            ts: START,
-        };
-        setup.network.set_declaration(&alice_id, Some(older));
+        setup.network.set_declaration(
+            &alice_id,
+            declared(&alice_id, std::slice::from_ref(&k0), &master_key, START),
+        );
         let shorter = bob.check(&alice_id).await;
-        assert_eq!(comparison(&shorter), ChainComparison::Shorter);
+        assert_eq!(valid(&shorter), (ChainComparison::Shorter, MasterKeyBinding::Accepted));
         assert_eq!(shorter.verdict(), IdentityVerdict::Warning);
-        assert_eq!(remembered_length(&shorter), Some(1));
+        assert_eq!(shorter.action(Some(&master_key)), ContactAction::Refuse);
 
-        // A chain that leaves the remembered one after the root.
-        let stranger = setup.device(12);
-        let other_key = {
-            let new = stranger
-                .identity
-                .create_key_identity(SERVER, MnemonicLanguage::English)
-                .await
-                .unwrap();
-            new.identity.root_key
-        };
-        let forked = FakeDeclaration::Signed {
-            user_id: alice_id.clone(),
-            chain: vec![chain[0].clone(), other_key],
-            master_key,
-            ts: START + 10,
-        };
-        setup.network.set_declaration(&alice_id, Some(forked));
+        // A chain that leaves the accepted one after the root.
+        let x = setup.stranger_key(52).await;
+        setup
+            .network
+            .set_declaration(&alice_id, declared(&alice_id, &[k0, x], &master_key, START + 120_000));
         let forked = bob.check(&alice_id).await;
-        assert_eq!(comparison(&forked), ChainComparison::Forked);
+        assert_eq!(valid(&forked), (ChainComparison::Forked, MasterKeyBinding::Accepted));
         assert_eq!(forked.verdict(), IdentityVerdict::Warning);
-        assert_eq!(bob.identity.remembered(&alice_id).unwrap().key, chain[1]);
+        assert_eq!(bob.identity.remembered(&alice_id), Some(end(1, &k1)));
 
-        let changes: Vec<IdentityEvent> = events.by_ref().take(3).collect().await;
         assert_eq!(
-            changes,
-            vec![
+            drain(&mut events),
+            [
                 IdentityEvent::ContactChanged(rotated),
+                confirmation(&alice_id, &master_key, Some(end(1, &k1)), Some(START + 60_000), false),
                 IdentityEvent::ContactChanged(shorter),
                 IdentityEvent::ContactChanged(forked),
             ]
@@ -542,84 +864,147 @@ fn contacts_are_checked_against_the_remembered_chain() {
 }
 
 #[test]
-fn another_master_key_needs_a_confirmation_and_an_old_one_warns() {
+fn an_unconfirmed_extension_moves_nothing_and_a_second_one_is_forked() {
     let setup = Setup::new();
     block_on(async {
-        let alice = setup.key_account(15).await;
-        let bob = setup.regular_account("bob", 16).await;
+        let alice = setup.key_account(55).await;
         let alice_id = alice.user_id();
+        let master_key = alice.master_key().await;
+        let k0 = alice.identity.chain()[0].clone();
+        let bob = setup.regular_account("bob", 56).await;
+        bob.check(&alice_id).await;
+
+        // Alice rotates because her root key leaked. Before Bob looks again,
+        // whoever holds it shows him another rotation, with the server, for
+        // her real master key.
+        setup.clock.advance(MINUTE);
+        alice.identity.rotate_key(MnemonicLanguage::English).await.unwrap();
+        let genuine = setup.network.declaration(&alice_id);
+        let x = setup.stranger_key(57).await;
+        let forged = declared(&alice_id, &[k0.clone(), x], &master_key, START + 1);
+        setup.network.set_declaration(&alice_id, forged.clone());
+        let asked = bob.check(&alice_id).await;
+        assert_eq!(valid(&asked), (ChainComparison::Extended, MasterKeyBinding::Accepted));
+        assert_eq!(asked.verdict(), IdentityVerdict::Changed);
+        assert_eq!(remembered(&asked), Some(end(0, &k0)));
+
+        // Bob does not confirm. Alice's own declaration goes another way:
+        // the root key signed two rotations, so neither is taken.
+        setup.network.set_declaration(&alice_id, genuine.clone());
+        let real = bob.check(&alice_id).await;
+        assert_eq!(valid(&real), (ChainComparison::Forked, MasterKeyBinding::Accepted));
+        assert_eq!(real.action(Some(&master_key)), ContactAction::Refuse);
+        let refused = bob
+            .identity
+            .confirm_contact(&alice_id, &real.shown().unwrap())
+            .await
+            .unwrap_err();
+        assert_eq!(code(refused), (ErrorKind::Conflict, codes::NOT_CONFIRMABLE.into()));
+        setup.network.set_declaration(&alice_id, forged.clone());
+        assert_eq!(valid(&bob.check(&alice_id).await).0, ChainComparison::Forked);
+        assert_eq!(bob.identity.remembered(&alice_id), Some(end(0, &k0)));
+
+        // Only verifying in person ends it, on Alice's own declaration.
+        setup.network.set_declaration(&alice_id, genuine);
+        let verified = bob.identity.verify_in_person(&alice_id, &master_key).await.unwrap();
+        assert_eq!(valid(&verified), (ChainComparison::Same, MasterKeyBinding::Accepted));
+        assert_eq!(verified.verdict(), IdentityVerdict::NoObjection);
+        assert_eq!(remembered(&verified), Some(end(1, &alice.identity.chain()[1])));
+        setup.network.set_declaration(&alice_id, forged);
+        assert_eq!(valid(&bob.check(&alice_id).await).0, ChainComparison::Forked);
+    });
+}
+
+#[test]
+fn a_new_master_key_needs_a_confirmation_and_an_old_one_warns() {
+    let setup = Setup::new();
+    block_on(async {
+        let alice = setup.key_account(60).await;
+        let alice_id = alice.user_id();
+        let k0 = alice.identity.chain()[0].clone();
+        let bob = setup.regular_account("bob", 61).await;
         let mut events = bob.identity.subscribe();
         let first = bob.check(&alice_id).await;
-        assert_eq!(binding(&first), MasterKeyBinding::Accepted);
 
-        // Alice resets her encryption identity and declares the new master
-        // key, later than before.
-        setup.server.replace_identity(&alice_id).unwrap();
-        setup.clock.advance(Duration::from_secs(60));
-        alice.identity.publish_declaration().await.unwrap();
+        // Alice resets her encryption identity on a new phone, which
+        // declares the new master key, later than before.
+        setup.clock.advance(MINUTE);
+        let alice = setup.reset_on_new_device(&alice, 62).await;
+        let reset_key = alice.master_key().await;
         let changed = bob.check(&alice_id).await;
-        assert_eq!(comparison(&changed), ChainComparison::Same);
-        assert_eq!(binding(&changed), MasterKeyBinding::Changed);
+        assert_eq!(valid(&changed), (ChainComparison::Same, MasterKeyBinding::Changed));
         assert_eq!(changed.verdict(), IdentityVerdict::Changed);
         assert_ne!(changed.master_key, first.master_key);
-        // It stays changed until Bob confirms it.
-        assert_eq!(bob.check(&alice_id).await.verdict(), IdentityVerdict::Changed);
-        bob.identity.confirm_contact(&alice_id).unwrap();
-        let confirmed = bob.check(&alice_id).await;
-        assert_eq!(confirmed.verdict(), IdentityVerdict::Consistent);
-        assert_eq!(confirmed.master_key, changed.master_key);
+        assert_eq!(bob.check(&alice_id).await, changed);
+        let confirmed = bob.confirm(&changed).await;
+        assert_eq!(valid(&confirmed), (ChainComparison::Same, MasterKeyBinding::Accepted));
 
-        // A rotation that comes with a reset is one change to confirm.
-        setup.server.replace_identity(&alice_id).unwrap();
+        // A rotation that comes with a reset is one change to confirm. The
+        // declaration put into the profile stands for the one Alice makes
+        // with her new key after resetting cross-signing.
+        setup.clock.advance(MINUTE);
         alice.identity.rotate_key(MnemonicLanguage::English).await.unwrap();
-        let rotated = bob.check(&alice_id).await;
-        assert_eq!(comparison(&rotated), ChainComparison::Extended);
-        assert_eq!(binding(&rotated), MasterKeyBinding::Changed);
-        assert_eq!(rotated.verdict(), IdentityVerdict::Changed);
-        assert_eq!(remembered_length(&rotated), Some(1));
-        bob.identity.confirm_contact(&alice_id).unwrap();
-        assert_eq!(bob.check(&alice_id).await.verdict(), IdentityVerdict::Consistent);
-
-        // The server shows a declaration older than the confirmed one, for a
-        // master key it controls.
-        setup.server.replace_identity(&alice_id).unwrap();
-        let impostor_key = bob
-            .matrix
-            .peer_cross_signing(&alice_id)
+        let chain = alice.identity.chain();
+        let rotation_ts = declared_ts(setup.network.declaration(&alice_id));
+        let rotation_key = setup
+            .server
+            .replace_identity(&alice_id)
+            .unwrap()
+            .own_cross_signing()
             .await
             .unwrap()
             .master_key
             .unwrap();
-        let old = FakeDeclaration::Signed {
-            user_id: alice_id.clone(),
-            chain: alice.identity.chain(),
-            master_key: impostor_key,
-            ts: START,
-        };
-        setup.network.set_declaration(&alice_id, Some(old));
-        let replayed = bob.check(&alice_id).await;
-        assert_eq!(comparison(&replayed), ChainComparison::Same);
-        assert_eq!(binding(&replayed), MasterKeyBinding::Replayed);
-        assert_eq!(replayed.verdict(), IdentityVerdict::Warning);
-        let refused = bob.identity.confirm_contact(&alice_id).unwrap_err();
-        assert_eq!(
-            code(refused),
-            (ErrorKind::InvalidInput, client_codes::INVALID_INPUT.into())
-        );
+        setup.clock.advance(MINUTE);
+        setup
+            .network
+            .set_declaration(&alice_id, declared(&alice_id, &chain, &rotation_key, START + 180_000));
+        let rotated = bob.check(&alice_id).await;
+        assert_eq!(valid(&rotated), (ChainComparison::Extended, MasterKeyBinding::Changed));
+        assert_eq!(rotated.verdict(), IdentityVerdict::Changed);
+        let confirmed_rotation = bob.confirm(&rotated).await;
+        assert_eq!(confirmed_rotation.verdict(), IdentityVerdict::NoObjection);
+        assert_eq!(remembered(&confirmed_rotation), Some(end(1, &chain[1])));
 
-        let received: Vec<IdentityEvent> = events.by_ref().take(5).collect().await;
-        let confirmation = |check: &IdentityCheck| IdentityEvent::ContactConfirmed {
-            user_id: alice_id.clone(),
-            master_key: check.master_key.clone().unwrap(),
-            chain_end: check.key_identity.as_ref().unwrap().remembered.clone(),
-        };
+        // The server gives the account a master key it controls and shows a
+        // declaration of the chain for it that is not newer than the
+        // confirmed one, as if it were Alice's from before the reset (the
+        // fake cannot bring an old master key back).
+        let server_key = setup
+            .server
+            .replace_identity(&alice_id)
+            .unwrap()
+            .own_cross_signing()
+            .await
+            .unwrap()
+            .master_key
+            .unwrap();
+        setup
+            .network
+            .set_declaration(&alice_id, declared(&alice_id, &chain, &server_key, rotation_ts));
+        let replayed = bob.check(&alice_id).await;
+        assert_eq!(valid(&replayed), (ChainComparison::Same, MasterKeyBinding::Replayed));
+        assert_eq!(replayed.verdict(), IdentityVerdict::Warning);
+        let refused = bob
+            .identity
+            .confirm_contact(&alice_id, &replayed.shown().unwrap())
+            .await
+            .unwrap_err();
+        assert_eq!(code(refused), (ErrorKind::Conflict, codes::NOT_CONFIRMABLE.into()));
+
         assert_eq!(
-            received,
-            vec![
-                IdentityEvent::ContactChanged(changed.clone()),
-                confirmation(&changed),
-                IdentityEvent::ContactChanged(rotated.clone()),
-                confirmation(&rotated),
+            drain(&mut events),
+            [
+                IdentityEvent::ContactChanged(changed),
+                confirmation(&alice_id, &reset_key, Some(end(0, &k0)), Some(START + 60_000), false),
+                IdentityEvent::ContactChanged(rotated),
+                confirmation(
+                    &alice_id,
+                    &rotation_key,
+                    Some(end(1, &chain[1])),
+                    Some(START + 180_000),
+                    false
+                ),
                 IdentityEvent::ContactChanged(replayed),
             ]
         );
@@ -627,65 +1012,142 @@ fn another_master_key_needs_a_confirmation_and_an_old_one_warns() {
 }
 
 #[test]
+fn the_same_declaration_reads_the_same_each_time() {
+    let setup = Setup::new();
+    block_on(async {
+        let alice = setup.key_account(65).await;
+        let alice_id = alice.user_id();
+        let bob = setup.regular_account("bob", 66).await;
+        bob.check(&alice_id).await;
+
+        // A rotation with a reset, declared by a phone whose clock is behind:
+        // its ts is not later than the accepted one.
+        alice.identity.rotate_key(MnemonicLanguage::English).await.unwrap();
+        let reset = setup.server.replace_identity(&alice_id).unwrap();
+        let new_key = reset.own_cross_signing().await.unwrap().master_key.unwrap();
+        setup.network.set_declaration(
+            &alice_id,
+            declared(&alice_id, &alice.identity.chain(), &new_key, START - 1),
+        );
+        let first = bob.check(&alice_id).await;
+        assert_eq!(valid(&first), (ChainComparison::Extended, MasterKeyBinding::Changed));
+        assert_eq!(bob.check(&alice_id).await, first);
+        let confirmed = bob.confirm(&first).await;
+        assert_eq!(valid(&confirmed), (ChainComparison::Same, MasterKeyBinding::Accepted));
+        assert_eq!(bob.check(&alice_id).await, confirmed);
+    });
+}
+
+#[test]
+fn a_confirmation_is_of_what_the_user_saw() {
+    let setup = Setup::new();
+    block_on(async {
+        let alice = setup.key_account(70).await;
+        let alice_id = alice.user_id();
+        let bob = setup.regular_account("bob", 71).await;
+        let unchecked = ShownIdentity {
+            master_key: alice.master_key().await,
+            declaration: None,
+        };
+        let unchecked = bob.identity.confirm_contact(&alice_id, &unchecked).await.unwrap_err();
+        assert_eq!(unchecked.kind, ErrorKind::NotFound);
+        bob.check(&alice_id).await;
+
+        // Bob is shown a new master key.
+        setup.clock.advance(MINUTE);
+        let alice = setup.reset_on_new_device(&alice, 72).await;
+        let shown = bob.check(&alice_id).await;
+        assert_eq!(shown.verdict(), IdentityVerdict::Changed);
+        // Before he taps, a check in the background finds another one.
+        setup.clock.advance(MINUTE);
+        setup.reset_on_new_device(&alice, 73).await;
+        let background = bob.check(&alice_id).await;
+        assert_ne!(background.master_key, shown.master_key);
+
+        let stale = bob
+            .identity
+            .confirm_contact(&alice_id, &shown.shown().unwrap())
+            .await
+            .unwrap_err();
+        assert_eq!(code(stale), (ErrorKind::Conflict, codes::CHECK_CHANGED.into()));
+        assert_eq!(
+            bob.identity.last_check(&alice_id).await.unwrap(),
+            Some(background.clone())
+        );
+        // He is shown the new one and confirms it.
+        let confirmed = bob.confirm(&background).await;
+        assert_eq!(confirmed.master_key, background.master_key);
+        assert_eq!(confirmed.verdict(), IdentityVerdict::NoObjection);
+
+        // Without a master key there is nothing to confirm.
+        let dave = setup.server.logged_in_client(&regular("dave")).await;
+        let dave_id = dave.session().unwrap().user_id;
+        let unset = bob.check(&dave_id).await;
+        assert_eq!(unset.master_key, None);
+        assert_eq!(unset.shown(), None);
+        let guess = ShownIdentity {
+            master_key: MasterKey::new("fakemasterkey-guess"),
+            declaration: None,
+        };
+        let nothing = bob.identity.confirm_contact(&dave_id, &guess).await.unwrap_err();
+        assert_eq!(code(nothing), (ErrorKind::Conflict, codes::NOT_CONFIRMABLE.into()));
+    });
+}
+
+#[test]
 fn declarations_fail_with_the_reason_codes() {
     let setup = Setup::new();
     block_on(async {
-        let alice = setup.key_account(20).await;
-        let mallory = setup.key_account(21).await;
-        let bob = setup.regular_account("bob", 22).await;
+        let alice = setup.key_account(75).await;
+        let mallory = setup.key_account(76).await;
+        let bob = setup.regular_account("bob", 77).await;
         let alice_id = alice.user_id();
         let mallory_id = mallory.user_id();
-        let mallory_own = setup.network.declaration(&mallory_id);
-        assert_eq!(comparison(&bob.check(&alice_id).await), ChainComparison::New);
+        let mallory_key = mallory.master_key().await;
+        assert_eq!(valid(&bob.check(&alice_id).await).0, ChainComparison::New);
 
         // Mallory's profile shows Alice's declaration.
-        let copied = setup.network.declaration(&alice_id);
-        setup.network.set_declaration(&mallory_id, copied.clone());
+        setup
+            .network
+            .set_declaration(&mallory_id, setup.network.declaration(&alice_id));
         assert_eq!(reason(&bob.check(&mallory_id).await), "user_id_mismatch");
-
         // A declaration naming Mallory with Alice's chain.
-        let Some(FakeDeclaration::Signed { chain, master_key, .. }) = copied else {
-            panic!("alice published a declaration");
-        };
-        let borrowed = FakeDeclaration::Signed {
-            user_id: mallory_id.clone(),
-            chain,
-            master_key,
-            ts: START,
-        };
-        setup.network.set_declaration(&mallory_id, Some(borrowed));
+        let alice_chain = alice.identity.chain();
+        setup
+            .network
+            .set_declaration(&mallory_id, declared(&mallory_id, &alice_chain, &mallory_key, START));
         assert_eq!(reason(&bob.check(&mallory_id).await), "root_key_mismatch");
 
         // Mallory's own declaration, made wrong.
-        let Some(FakeDeclaration::Signed {
-            master_key: mallory_key,
-            ..
-        }) = mallory_own
-        else {
-            panic!("mallory published a declaration");
-        };
-        let own = |chain: Vec<IdentityPublicKey>, ts| {
-            Some(FakeDeclaration::Signed {
-                user_id: mallory_id.clone(),
-                chain,
-                master_key: mallory_key.clone(),
-                ts,
-            })
-        };
         let root = mallory.identity.chain()[0].clone();
-        let other = alice.identity.chain()[0].clone();
+        let other = alice_chain[0].clone();
+        let too_long = vec![root.clone(); MAX_ROTATIONS as usize + 2];
+        let repeating = [root.clone(), other, root.clone()];
         let cases = [
-            (own(vec![], START), "malformed"),
-            (own(vec![root.clone()], -1), "malformed"),
-            (own(vec![root.clone()], MAX_SAFE_INTEGER + 1), "malformed"),
-            (own(vec![root.clone(); MAX_ROTATIONS + 2], START), "chain_too_long"),
-            (own(vec![root.clone(), other, root.clone()], START), "chain_repeats_key"),
+            (declared(&mallory_id, &[], &mallory_key, START), "malformed"),
+            (
+                declared(&mallory_id, std::slice::from_ref(&root), &mallory_key, -1),
+                "malformed",
+            ),
+            (
+                declared(
+                    &mallory_id,
+                    std::slice::from_ref(&root),
+                    &mallory_key,
+                    MAX_SAFE_INTEGER + 1,
+                ),
+                "malformed",
+            ),
+            (declared(&mallory_id, &too_long, &mallory_key, START), "chain_too_long"),
+            (
+                declared(&mallory_id, &repeating, &mallory_key, START),
+                "chain_repeats_key",
+            ),
         ];
         for (declaration, expected) in cases {
             setup.network.set_declaration(&mallory_id, declaration);
             assert_eq!(reason(&bob.check(&mallory_id).await), expected);
         }
-
         setup.network.set_declaration(
             &mallory_id,
             Some(FakeDeclaration::Invalid {
@@ -695,128 +1157,279 @@ fn declarations_fail_with_the_reason_codes() {
         let bad = bob.check(&mallory_id).await;
         assert_eq!(reason(&bad), "bad_signature");
         assert_eq!(bad.verdict(), IdentityVerdict::Warning);
+        assert_eq!(remembered(&bad), None);
 
         // The server replaces Alice's cross-signing identity.
         setup.server.replace_identity(&alice_id).unwrap();
         let replaced = bob.check(&alice_id).await;
         assert_eq!(reason(&replaced), "master_key_mismatch");
         assert_eq!(replaced.verdict(), IdentityVerdict::Warning);
-        assert_eq!(remembered_length(&replaced), Some(0));
+        assert_eq!(remembered(&replaced), Some(end(0, &alice_chain[0])));
     });
 }
 
 #[test]
-fn a_missing_declaration_warns_only_when_a_chain_is_remembered() {
+fn a_missing_declaration_warns_only_when_the_root_id_is_known() {
     let setup = Setup::new();
     block_on(async {
-        let alice = setup.key_account(30).await;
-        let bob = setup.regular_account("bob", 31).await;
-        let carol = setup.regular_account("carol", 32).await;
+        let alice = setup.key_account(80).await;
         let alice_id = alice.user_id();
+        let bob = setup.regular_account("bob", 81).await;
+        let carol = setup.regular_account("carol", 82).await;
         bob.check(&alice_id).await;
         setup.network.set_declaration(&alice_id, None);
 
         let removed = bob.check(&alice_id).await;
-        assert_eq!(declaration(&removed), &DeclarationStatus::Missing);
+        assert_eq!(key_part(&removed).declaration, DeclarationStatus::Missing);
         assert_eq!(removed.verdict(), IdentityVerdict::Warning);
+        assert_eq!(removed.action(None), ContactAction::Refuse);
+
+        // Nothing binds the master key for whoever has not seen the root ID:
+        // shown apart, and asked.
         let unseen = carol.check(&alice_id).await;
         assert_eq!(unseen.verdict(), IdentityVerdict::Unbound);
+        assert_eq!(key_part(&unseen).accounts, KnownAccounts::None);
+        assert_eq!(remembered(&unseen), None);
+        assert_eq!(unseen.action(unseen.master_key.as_ref()), ContactAction::Ask);
 
-        let regular = carol.check(&bob.user_id()).await;
-        assert_eq!(regular.key_identity, None);
-        assert_eq!(regular.verdict(), IdentityVerdict::Consistent);
-        assert!(regular.master_key.is_some());
+        // So is a new key identity before it set up cross-signing.
+        let dave = setup.phone(83);
+        let new = dave
+            .identity
+            .create_key_identity(SERVER, MnemonicLanguage::English)
+            .await
+            .unwrap();
+        dave.log_in(&setup.server, &new.identity.user_id).await;
+        let early = carol.check(&new.identity.user_id).await;
+        assert_eq!(early.master_key, None);
+        assert_eq!(early.verdict(), IdentityVerdict::Unbound);
+        assert_eq!(early.shown(), None);
     });
 }
 
 #[test]
-fn chain_ends_from_peer_records_count_as_remembered() {
+fn account_ids_say_what_kind_of_account_to_check() {
     let setup = Setup::new();
     block_on(async {
-        let alice = setup.key_account(40).await;
-        alice.identity.rotate_key(MnemonicLanguage::English).await.unwrap();
-        let alice_id = alice.user_id();
-        let chain = alice.identity.chain();
-        let at = |length: u32, key: &IdentityPublicKey| ChainEnd {
-            length,
-            key: key.clone(),
-        };
+        let bob = setup.regular_account("bob", 85).await;
+        let carol = setup.regular_account("carol", 86).await;
+        let regular_check = bob.check(&carol.user_id()).await;
+        assert_eq!(regular_check.kind, AccountKind::Regular);
+        assert_eq!(regular_check.key_identity, None);
+        assert!(regular_check.master_key.is_some());
+        assert_eq!(regular_check.verdict(), IdentityVerdict::NoObjection);
+        assert_eq!(
+            regular_check.action(regular_check.master_key.as_ref()),
+            ContactAction::Proceed
+        );
+        let registered_before = MasterKey::new("fakemasterkey-registered");
+        assert_eq!(regular_check.action(Some(&registered_before)), ContactAction::Ask);
 
-        let master_key = alice.matrix.own_cross_signing().await.unwrap().master_key.unwrap();
-        let other_key = MasterKey::new("fakemasterkey-registered-before");
-
-        // Restored from the server only: no memory, then the peer record
-        // with the master key registered in it.
-        let cases = [
-            (
-                at(1, &chain[1]),
-                &master_key,
-                ChainComparison::Same,
-                MasterKeyBinding::Accepted,
-            ),
-            (
-                at(0, &chain[0]),
-                &master_key,
-                ChainComparison::Extended,
-                MasterKeyBinding::Accepted,
-            ),
-            (
-                at(0, &chain[1]),
-                &master_key,
-                ChainComparison::Forked,
-                MasterKeyBinding::Accepted,
-            ),
-            (
-                at(2, &chain[1]),
-                &master_key,
-                ChainComparison::Shorter,
-                MasterKeyBinding::Accepted,
-            ),
-            // Another master key than the registered one: a peer record has
-            // no time, so it asks for a confirmation.
-            (
-                at(1, &chain[1]),
-                &other_key,
-                ChainComparison::Same,
-                MasterKeyBinding::Changed,
-            ),
-        ];
-        for (n, (end, registered, expected, expected_binding)) in cases.into_iter().enumerate() {
-            let bob = setup.regular_account(&format!("bob{n}"), 41 + n as u64).await;
-            bob.identity
-                .remember_chain_end(&alice_id, &end, registered)
-                .await
-                .unwrap();
-            assert_eq!(bob.identity.remembered(&alice_id), Some(end.clone()));
-            let check = bob.check(&alice_id).await;
-            assert_eq!(comparison(&check), expected, "{end:?}");
-            assert_eq!(binding(&check), expected_binding, "{end:?}");
-            assert_eq!(remembered_from(&check), Some(alice_id.clone()));
-            let remembered = check.key_identity.unwrap().remembered.unwrap();
-            if expected.is_trusted() {
-                assert_eq!(remembered, at(1, &chain[1]));
-            } else {
-                assert_eq!(remembered, end);
-            }
+        // Neither form (`not_a_usir_account_id`): only its server vouches
+        // for it.
+        let a = |n: usize| "a".repeat(n);
+        for id in [
+            format!("@k{}:{SERVER}", a(31)),
+            format!("@k{}1:{SERVER}", a(31)),
+            format!("@K{}:{SERVER}", a(32)),
+            format!("@k{}:{SERVER}", "A".repeat(32)),
+            format!("@u{}:{SERVER}", a(15)),
+            format!("@k{}", a(32)),
+            format!("@bob:{SERVER}"),
+        ] {
+            let check = bob.check(&UserId::new(id.clone())).await;
+            assert_eq!(check.kind, AccountKind::Other, "{id}");
+            assert_eq!(check.key_identity, None, "{id}");
         }
+        // The form of a key identity is only a claim: the check says what
+        // the account is.
+        let unknown = bob.check(&UserId::new(format!("@k{}:{SERVER}", a(32)))).await;
+        assert_eq!(unknown.kind, AccountKind::Key);
+        assert_eq!(unknown.verdict(), IdentityVerdict::Unbound);
+    });
+}
 
-        // A shorter end does not replace a longer memory.
-        let carol = setup.regular_account("carol", 50).await;
-        carol.check(&alice_id).await;
-        carol
+#[test]
+fn peer_records_are_compared_in_full() {
+    let setup = Setup::new();
+    block_on(async {
+        let alice = setup.key_account(90).await;
+        let alice_id = alice.user_id();
+        let master_key = alice.master_key().await;
+        setup.clock.advance(MINUTE);
+        alice.identity.rotate_key(MnemonicLanguage::English).await.unwrap();
+        let chain = alice.identity.chain();
+        let genuine = setup.network.declaration(&alice_id);
+        let record = RecordedIdentity {
+            master_key: master_key.clone(),
+            chain_end: end(1, &chain[1]),
+            declaration_ts: START + 60_000,
+            updated_ts: START + 60_000,
+        };
+        // A rotation shown by whoever holds the retired root key.
+        let x = setup.stranger_key(91).await;
+        let forged = declared(&alice_id, &[chain[0].clone(), x.clone()], &master_key, START + 5);
+
+        // The record first: the forged rotation is forked.
+        let bob = setup.regular_account("bob", 92).await;
+        assert_eq!(
+            bob.identity.remember_peer_record(&alice_id, &record).await.unwrap(),
+            RecordOutcome::Added
+        );
+        assert_eq!(bob.identity.remembered(&alice_id), Some(end(1, &chain[1])));
+        setup.network.set_declaration(&alice_id, forged.clone());
+        assert_eq!(valid(&bob.check(&alice_id).await).0, ChainComparison::Forked);
+        setup.network.set_declaration(&alice_id, genuine.clone());
+        let checked = bob.check(&alice_id).await;
+        assert_eq!(valid(&checked), (ChainComparison::Same, MasterKeyBinding::Accepted));
+        assert_eq!(checked.verdict(), IdentityVerdict::NoObjection);
+
+        // A check first: what was seen first gives way to the record, and
+        // the last check reads again.
+        let carol = setup.regular_account("carol", 93).await;
+        setup.network.set_declaration(&alice_id, forged.clone());
+        assert_eq!(valid(&carol.check(&alice_id).await).0, ChainComparison::New);
+        let mut events = carol.identity.subscribe();
+        assert_eq!(
+            carol.identity.remember_peer_record(&alice_id, &record).await.unwrap(),
+            RecordOutcome::Replaced
+        );
+        assert_eq!(carol.identity.remembered(&alice_id), Some(end(1, &chain[1])));
+        let reread = carol.identity.last_check(&alice_id).await.unwrap().unwrap();
+        assert_eq!(valid(&reread).0, ChainComparison::Forked);
+        assert_eq!(drain(&mut events), [IdentityEvent::ContactChanged(reread)]);
+        setup.network.set_declaration(&alice_id, genuine.clone());
+        assert_eq!(carol.check(&alice_id).await.verdict(), IdentityVerdict::NoObjection);
+
+        // What the user confirmed on this phone stays; a shorter record that
+        // agrees changes nothing.
+        let dave = setup.regular_account("dave", 94).await;
+        let seen = dave.check(&alice_id).await;
+        dave.confirm(&seen).await;
+        let other_end = RecordedIdentity {
+            chain_end: end(1, &x),
+            updated_ts: START + 90_000,
+            ..record.clone()
+        };
+        assert_eq!(
+            dave.identity.remember_peer_record(&alice_id, &other_end).await.unwrap(),
+            RecordOutcome::Kept
+        );
+        let shorter = RecordedIdentity {
+            chain_end: end(0, &chain[0]),
+            ..record.clone()
+        };
+        assert_eq!(
+            dave.identity.remember_peer_record(&alice_id, &shorter).await.unwrap(),
+            RecordOutcome::Agreed
+        );
+        assert_eq!(dave.identity.remembered(&alice_id), Some(end(1, &chain[1])));
+
+        // Between two records that disagree, the later one counts.
+        let erin = setup.regular_account("erin", 95).await;
+        let older = RecordedIdentity {
+            chain_end: end(1, &x),
+            declaration_ts: START + 5,
+            updated_ts: START + 10,
+            ..record.clone()
+        };
+        assert_eq!(
+            erin.identity.remember_peer_record(&alice_id, &older).await.unwrap(),
+            RecordOutcome::Added
+        );
+        assert_eq!(
+            erin.identity.remember_peer_record(&alice_id, &record).await.unwrap(),
+            RecordOutcome::Replaced
+        );
+        assert_eq!(
+            erin.identity.remember_peer_record(&alice_id, &older).await.unwrap(),
+            RecordOutcome::Kept
+        );
+        assert_eq!(erin.identity.remembered(&alice_id), Some(end(1, &chain[1])));
+
+        // A record with another master key, registered before a reset, asks.
+        let frank = setup.regular_account("frank", 96).await;
+        let before_reset = RecordedIdentity {
+            master_key: MasterKey::new("fakemasterkey-before"),
+            declaration_ts: START,
+            ..record.clone()
+        };
+        frank
             .identity
-            .remember_chain_end(&alice_id, &at(0, &chain[0]), &other_key)
+            .remember_peer_record(&alice_id, &before_reset)
             .await
             .unwrap();
-        assert_eq!(carol.identity.remembered(&alice_id), Some(at(1, &chain[1])));
-        assert_eq!(binding(&carol.check(&alice_id).await), MasterKeyBinding::Accepted);
+        let asked = frank.check(&alice_id).await;
+        assert_eq!(valid(&asked), (ChainComparison::Same, MasterKeyBinding::Changed));
+        assert_eq!(asked.verdict(), IdentityVerdict::Changed);
 
-        let regular = carol
-            .identity
-            .remember_chain_end(&carol.user_id(), &at(0, &chain[0]), &master_key)
+        // Only key identities, and no chain longer than there can be.
+        let regular_id = bob.user_id();
+        let too_long = RecordedIdentity {
+            chain_end: end(MAX_ROTATIONS + 1, &chain[1]),
+            ..record.clone()
+        };
+        let far_too_long = RecordedIdentity {
+            chain_end: end(u32::MAX, &chain[1]),
+            ..record.clone()
+        };
+        for (user, record) in [
+            (&regular_id, &record),
+            (&alice_id, &too_long),
+            (&alice_id, &far_too_long),
+        ] {
+            let error = frank.identity.remember_peer_record(user, record).await.unwrap_err();
+            assert_eq!(error.kind, ErrorKind::InvalidInput);
+        }
+    });
+}
+
+#[test]
+fn a_restored_phone_recognises_an_old_declaration_from_the_record() {
+    let setup = Setup::new();
+    block_on(async {
+        let alice = setup.key_account(100).await;
+        let alice_id = alice.user_id();
+        let k0 = alice.identity.chain()[0].clone();
+        setup.clock.advance(MINUTE);
+        let alice = setup.reset_on_new_device(&alice, 101).await;
+        // Bob confirmed the new master key before; his peer record keeps it
+        // with the declaration's ts. His phone, restored from the server
+        // only, reads the record.
+        let bob = setup.regular_account("bob", 102).await;
+        let record = RecordedIdentity {
+            master_key: alice.master_key().await,
+            chain_end: end(0, &k0),
+            declaration_ts: START + 60_000,
+            updated_ts: START + 60_000,
+        };
+        assert_eq!(
+            bob.identity.remember_peer_record(&alice_id, &record).await.unwrap(),
+            RecordOutcome::Added
+        );
+        assert_eq!(
+            valid(&bob.check(&alice_id).await),
+            (ChainComparison::Same, MasterKeyBinding::Accepted)
+        );
+
+        // The server gives the account a master key it controls and shows a
+        // declaration for it from before the recorded one, standing for the
+        // one Alice made before her reset.
+        let server_key = setup
+            .server
+            .replace_identity(&alice_id)
+            .unwrap()
+            .own_cross_signing()
             .await
-            .unwrap_err();
-        assert_eq!(regular.kind, ErrorKind::InvalidInput);
+            .unwrap()
+            .master_key
+            .unwrap();
+        setup
+            .network
+            .set_declaration(&alice_id, declared(&alice_id, &[k0], &server_key, START));
+        let replayed = bob.check(&alice_id).await;
+        assert_eq!(valid(&replayed), (ChainComparison::Same, MasterKeyBinding::Replayed));
+        assert_eq!(replayed.verdict(), IdentityVerdict::Warning);
     });
 }
 
@@ -825,143 +1438,330 @@ fn the_root_id_on_another_account_is_only_recognised() {
     let setup = Setup::new();
     block_on(async {
         let hs2 = FakeMatrix::new(OTHER_SERVER);
-        let alice = setup.key_account(80).await;
+        let alice = setup.key_account(110).await;
         let alice_id = alice.user_id();
-        let bob = setup.federated_account("bob", 81, &hs2).await;
-        assert_eq!(bob.check(&alice_id).await.verdict(), IdentityVerdict::Consistent);
+        let k0 = alice.identity.chain()[0].clone();
+        let bob = setup.federated_account("bob", 111, &hs2).await;
+        bob.check(&alice_id).await;
 
-        // Alice rotates after Bob's check. Her old root key, which she
-        // rotated away, gets an account on another server.
-        alice.identity.rotate_key(MnemonicLanguage::English).await.unwrap();
-        setup.clock.advance(Duration::from_secs(60));
-        let elsewhere = setup.key_account_on(&hs2, OTHER_SERVER, 80).await;
-        let moved_id = elsewhere.user_id();
+        // Alice opens an account on another server with the same key.
+        // Afterwards her old account publishes once more.
+        setup.clock.advance(MINUTE);
+        let moved = setup.key_account_on(&hs2, OTHER_SERVER, 110).await;
+        let moved_id = moved.user_id();
         assert_eq!(root_id_of(&moved_id), root_id_of(&alice_id));
-        assert_ne!(moved_id, alice_id);
+        setup.clock.advance(MINUTE);
+        alice.identity.publish_declaration().await.unwrap();
         let mut events = bob.identity.subscribe();
 
-        // Bob's device checks Alice's account first, so it knows the longer
-        // chain and the old key shows as shorter.
-        let shorter = bob.check(&moved_id).await;
-        assert_eq!(comparison(&shorter), ChainComparison::Shorter);
-        assert_eq!(shorter.verdict(), IdentityVerdict::Warning);
-        assert_eq!(remembered_from(&shorter), Some(alice_id.clone()));
-        assert_eq!(remembered_length(&shorter), Some(1));
-        let refused = bob.identity.confirm_contact(&moved_id).unwrap_err();
-        assert_eq!(refused.kind, ErrorKind::InvalidInput);
-
-        // Alice moves: the other account shows her whole chain. Bob's device
-        // recognises her, but asks before treating it as hers.
-        elsewhere.identity.rotate_key(MnemonicLanguage::English).await.unwrap();
-        assert_eq!(elsewhere.identity.chain(), alice.identity.chain());
-        let moved = bob.check(&moved_id).await;
-        assert_eq!(comparison(&moved), ChainComparison::Same);
-        assert_eq!(binding(&moved), MasterKeyBinding::Changed);
-        assert_eq!(moved.verdict(), IdentityVerdict::Changed);
-        assert_eq!(remembered_from(&moved), Some(alice_id.clone()));
-        assert_eq!(remembered_from(&bob.check(&alice_id).await), Some(alice_id.clone()));
-
-        // Once Bob confirms, the other account is the original one, and
-        // Alice's old account shows an older declaration.
-        bob.identity.confirm_contact(&moved_id).unwrap();
-        let confirmed = bob.check(&moved_id).await;
-        assert_eq!(confirmed.verdict(), IdentityVerdict::Consistent);
-        assert_eq!(remembered_from(&confirmed), Some(moved_id.clone()));
-        let old = bob.check(&alice_id).await;
-        assert_eq!(binding(&old), MasterKeyBinding::Replayed);
-        assert_eq!(old.verdict(), IdentityVerdict::Warning);
-        assert_eq!(remembered_from(&old), Some(moved_id.clone()));
-
-        let received: Vec<IdentityEvent> = events.by_ref().take(4).collect().await;
-        // Checking the other account checked Alice's again first, which
-        // found her rotation.
-        let IdentityEvent::ContactChanged(rechecked) = &received[0] else {
-            panic!("{received:?}");
-        };
-        assert_eq!(rechecked.user_id, alice_id);
-        assert_eq!(comparison(rechecked), ChainComparison::Extended);
+        // Bob's phone checks the old account again first, then recognises
+        // the root ID and asks. The old account's later declaration does not
+        // matter: master keys and their ts are remembered per account.
+        let recognised = bob.check(&moved_id).await;
+        assert_eq!(valid(&recognised), (ChainComparison::Same, MasterKeyBinding::New));
         assert_eq!(
-            received[1..],
+            key_part(&recognised).accounts,
+            KnownAccounts::Others {
+                accounts: vec![alice_id.clone()],
+                rechecked: true,
+            }
+        );
+        assert_eq!(recognised.verdict(), IdentityVerdict::Changed);
+        let rechecked = bob.identity.last_check(&alice_id).await.unwrap().unwrap();
+        assert_eq!(
+            key_part(&rechecked).declaration,
+            DeclarationStatus::Valid {
+                chain: ChainComparison::Same,
+                presented: end(0, &k0),
+                ts: START + 120_000,
+                master_key: MasterKeyBinding::Accepted,
+            }
+        );
+
+        let confirmed = bob.confirm(&recognised).await;
+        assert_eq!(confirmed.verdict(), IdentityVerdict::NoObjection);
+        assert_eq!(
+            key_part(&confirmed).accounts,
+            KnownAccounts::This {
+                others: vec![alice_id.clone()],
+            }
+        );
+        // The old account is unchanged, and also one the root ID is known
+        // from.
+        let old = bob.check(&alice_id).await;
+        assert_eq!(valid(&old), (ChainComparison::Same, MasterKeyBinding::Accepted));
+        assert_eq!(old.verdict(), IdentityVerdict::NoObjection);
+        assert_eq!(
+            key_part(&old).accounts,
+            KnownAccounts::This {
+                others: vec![moved_id.clone()],
+            }
+        );
+
+        assert_eq!(
+            drain(&mut events),
             [
-                IdentityEvent::ContactChanged(moved.clone()),
-                IdentityEvent::ContactConfirmed {
-                    user_id: moved_id.clone(),
-                    master_key: moved.master_key.clone().unwrap(),
-                    chain_end: moved.key_identity.clone().unwrap().remembered,
-                },
+                IdentityEvent::ContactChanged(rechecked),
+                confirmation(
+                    &moved_id,
+                    &moved.master_key().await,
+                    Some(end(0, &k0)),
+                    Some(START + 60_000),
+                    false
+                ),
                 IdentityEvent::ContactChanged(old),
             ]
         );
+
+        // When the old account's server cannot be reached, Carol's phone
+        // says that it could not check it again.
+        let carol = setup.federated_account("carol", 112, &hs2).await;
+        carol.check(&alice_id).await;
+        setup.network.set_reachable(SERVER, false);
+        let unsure = carol.check(&moved_id).await;
+        assert_eq!(
+            key_part(&unsure).accounts,
+            KnownAccounts::Others {
+                accounts: vec![alice_id.clone()],
+                rechecked: false,
+            }
+        );
+        assert_eq!(unsure.verdict(), IdentityVerdict::Changed);
     });
 }
 
 #[test]
-fn sealed_records_open_only_for_the_same_account_room_and_purpose() {
+fn a_retired_key_on_another_account_warns_whoever_saw_the_rotation() {
     let setup = Setup::new();
     block_on(async {
-        let alice = setup.regular_account("alice", 60).await;
-        let bob = setup.regular_account("bob", 61).await;
+        let hs2 = FakeMatrix::new(OTHER_SERVER);
+        let alice = setup.key_account(120).await;
+        let alice_id = alice.user_id();
+        let bob = setup.federated_account("bob", 121, &hs2).await;
+        let carol = setup.federated_account("carol", 122, &hs2).await;
+        bob.check(&alice_id).await;
+        carol.check(&alice_id).await;
+
+        // Alice rotates because her root key leaked. Bob confirms the
+        // rotation; Carol has not looked since.
+        setup.clock.advance(MINUTE);
+        alice.identity.rotate_key(MnemonicLanguage::English).await.unwrap();
+        let rotated = bob.check(&alice_id).await;
+        bob.confirm(&rotated).await;
+
+        // Whoever holds the root key registers it on another server.
+        let mallory = setup.key_account_on(&hs2, OTHER_SERVER, 120).await;
+        let mallory_id = mallory.user_id();
+        let bob_sees = bob.check(&mallory_id).await;
+        assert_eq!(valid(&bob_sees).0, ChainComparison::Shorter);
+        assert_eq!(bob_sees.verdict(), IdentityVerdict::Warning);
+        // Carol's phone checks Alice's account again first and sees the
+        // rotation there, so the retired key is shorter for her too.
+        let carol_sees = carol.check(&mallory_id).await;
+        assert_eq!(valid(&carol_sees).0, ChainComparison::Shorter);
+        assert_eq!(carol_sees.verdict(), IdentityVerdict::Warning);
+        let alice_for_carol = carol.identity.last_check(&alice_id).await.unwrap().unwrap();
+        assert_eq!(alice_for_carol.verdict(), IdentityVerdict::Changed);
+    });
+}
+
+#[test]
+fn a_profile_that_cannot_be_fetched_is_not_a_missing_declaration() {
+    let setup = Setup::new();
+    block_on(async {
+        let alice = setup.key_account(130).await;
+        let alice_id = alice.user_id();
+        let bob = setup.regular_account("bob", 131).await;
+        let carol = setup.regular_account("carol", 132).await;
+        let first = bob.check(&alice_id).await;
+        let mut events = bob.identity.subscribe();
+
+        setup.network.set_reachable(SERVER, false);
+        let error = bob.identity.check_contact(&alice_id).await.unwrap_err();
+        assert_eq!(code(error), (ErrorKind::Network, client_codes::NETWORK.into()));
+        let last = bob.identity.last_check(&alice_id).await.unwrap().unwrap();
+        assert_eq!(last.verdict(), IdentityVerdict::NoObjection);
+        assert_eq!(remembered(&last), remembered(&first));
+        // Alice's phone can neither check nor publish its declaration.
+        for error in [
+            alice.identity.check_own_declaration().await.unwrap_err(),
+            alice.identity.publish_declaration().await.unwrap_err(),
+        ] {
+            assert_eq!(error.kind, ErrorKind::Network);
+        }
+        // Regular accounts have no declaration to fetch.
+        assert_eq!(bob.check(&carol.user_id()).await.kind, AccountKind::Regular);
+
+        setup.network.set_reachable(SERVER, true);
+        assert_eq!(bob.check(&alice_id).await.verdict(), IdentityVerdict::NoObjection);
+        assert!(drain(&mut events).is_empty());
+    });
+}
+
+#[test]
+fn verifying_in_person_is_the_way_past_a_wrong_memory() {
+    let setup = Setup::new();
+    block_on(async {
+        let alice = setup.key_account(140).await;
+        let alice_id = alice.user_id();
+        let master_key = alice.master_key().await;
+        let k0 = alice.identity.chain()[0].clone();
+        let genuine = setup.network.declaration(&alice_id);
+        // Bob first sees a rotation shown by whoever holds Alice's key, with
+        // the server: at a first sight nothing can tell.
+        let x = setup.stranger_key(141).await;
+        let forged = declared(&alice_id, &[k0.clone(), x], &master_key, START + 1);
+        setup.network.set_declaration(&alice_id, forged.clone());
+        let bob = setup.regular_account("bob", 142).await;
+        assert_eq!(valid(&bob.check(&alice_id).await).0, ChainComparison::New);
+
+        // Alice's own declaration is shorter then, and cannot be confirmed.
+        setup.network.set_declaration(&alice_id, genuine.clone());
+        let real = bob.check(&alice_id).await;
+        assert_eq!(valid(&real).0, ChainComparison::Shorter);
+        let refused = bob
+            .identity
+            .confirm_contact(&alice_id, &real.shown().unwrap())
+            .await
+            .unwrap_err();
+        assert_eq!(code(refused), (ErrorKind::Conflict, codes::NOT_CONFIRMABLE.into()));
+
+        // Scanning another master key, or without a valid declaration, ends
+        // nothing.
+        let scanned = MasterKey::new("fakemasterkey-scanned");
+        let mismatch = bob.identity.verify_in_person(&alice_id, &scanned).await.unwrap_err();
+        assert_eq!(code(mismatch), (ErrorKind::Conflict, codes::IN_PERSON_MISMATCH.into()));
+        setup.network.set_declaration(&alice_id, None);
+        let missing = bob.identity.verify_in_person(&alice_id, &master_key).await.unwrap_err();
+        assert_eq!(code(missing), (ErrorKind::Conflict, codes::IN_PERSON_MISMATCH.into()));
+        assert_eq!(bob.identity.remembered(&alice_id).map(|end| end.length), Some(1));
+
+        // On Alice's own declaration, what is remembered starts again from
+        // what was verified.
+        setup.network.set_declaration(&alice_id, genuine);
+        let verified = bob.identity.verify_in_person(&alice_id, &master_key).await.unwrap();
+        assert_eq!(valid(&verified), (ChainComparison::Same, MasterKeyBinding::Accepted));
+        assert_eq!(remembered(&verified), Some(end(0, &k0)));
+        // The forged rotation now asks like any other.
+        setup.network.set_declaration(&alice_id, forged);
+        assert_eq!(bob.check(&alice_id).await.verdict(), IdentityVerdict::Changed);
+    });
+}
+
+#[test]
+fn sealed_records_open_only_for_the_same_account_room_purpose_and_key() {
+    let setup = Setup::new();
+    block_on(async {
+        let alice = setup.regular_account("alice", 150).await;
+        let bob = setup.regular_account("bob", 151).await;
         let room = RoomId::new("!room:hs1.usir.test");
         let other_room = RoomId::new("!other:hs1.usir.test");
-        let record = json!({ "v": 1, "room_id": room.as_str(), "peer": "@bob:hs1.usir.test" });
-        let ctx = "usir:dm-peer:v1";
+        let record = json!({ "v": 1, "room_id": room.as_str(), "peer": bob.user_id().as_str() });
 
-        let sealed = alice.identity.seal(ctx, &room, &record).await.unwrap();
+        // Only where secret storage is set up is a record key made.
+        let none = alice.identity.seal(CTX, &room, &record).await.unwrap_err();
+        assert_eq!(code(none), (ErrorKind::NotFound, codes::NO_RECORD_KEY.into()));
+        assert!(!setup.network.has_record_key(&alice.user_id()));
+        alice.identity.set_up_record_key().await.unwrap();
+        bob.identity.set_up_record_key().await.unwrap();
+
+        let sealed = alice.identity.seal(CTX, &room, &record).await.unwrap();
+        let mut fields: Vec<&str> = sealed.as_object().unwrap().keys().map(String::as_str).collect();
+        fields.sort_unstable();
+        assert_eq!(fields, ["ciphertext", "format", "kid", "nonce", "v"]);
         assert_eq!(sealed["v"], 1);
         assert_eq!(sealed["format"], "usir-sealed-v1");
+        assert_eq!(sealed["kid"].as_str().unwrap().len(), 11);
         assert_eq!(sealed["nonce"].as_str().unwrap().len(), 32);
-        assert!(!sealed.to_string().contains("@bob"));
-        assert_eq!(
-            alice.identity.unseal(ctx, &room, &sealed).await.unwrap(),
-            Some(record.clone())
-        );
+        assert!(!sealed.to_string().contains(bob.user_id().as_str()));
+        let opened = Unsealed::Record(record.clone());
+        assert_eq!(alice.identity.unseal(CTX, &room, &sealed).await.unwrap(), opened);
 
-        // Another device of the same account has the same record key.
-        let second = setup.server.logged_in_client("alice").await;
-        let second = setup.provider(&second, 62);
-        assert_eq!(second.unseal(ctx, &room, &sealed).await.unwrap(), Some(record.clone()));
+        // Setting it up again keeps it; another phone of the account has it.
+        alice.identity.set_up_record_key().await.unwrap();
+        let second = setup.server.logged_in_client(&regular("alice")).await;
+        let second = setup.provider(&second, 152);
+        assert_eq!(second.unseal(CTX, &room, &sealed).await.unwrap(), opened);
 
-        assert_eq!(alice.identity.unseal(ctx, &other_room, &sealed).await.unwrap(), None);
-        assert_eq!(
-            alice.identity.unseal("usir:other:v1", &room, &sealed).await.unwrap(),
-            None
-        );
-        assert_eq!(bob.identity.unseal(ctx, &room, &sealed).await.unwrap(), None);
+        // Changed, moved, sealed for another purpose or not a sealed record:
+        // unreadable, and may be rewritten.
         let mut changed = sealed.clone();
         let ciphertext = changed["ciphertext"].as_str().unwrap().to_owned();
         let flipped = if ciphertext.starts_with('A') { "B" } else { "A" };
         changed["ciphertext"] = json!(format!("{flipped}{}", &ciphertext[1..]));
-        assert_eq!(alice.identity.unseal(ctx, &room, &changed).await.unwrap(), None);
+        let mut no_kid = sealed.clone();
+        no_kid.as_object_mut().unwrap().remove("kid");
+        let mut short_kid = sealed.clone();
+        short_kid["kid"] = json!(b64url(&[1; 7]));
         let mut other_format = sealed.clone();
-        other_format["format"] = json!("usir-sealed-v2");
-        assert_eq!(alice.identity.unseal(ctx, &room, &other_format).await.unwrap(), None);
-        assert_eq!(alice.identity.unseal(ctx, &room, &json!("text")).await.unwrap(), None);
+        other_format["format"] = json!("other-sealed-v1");
+        let text = json!("text");
+        for (ctx, room, sealed) in [
+            (CTX, &other_room, &sealed),
+            ("usir:other:v1", &room, &sealed),
+            (CTX, &room, &changed),
+            (CTX, &room, &no_kid),
+            (CTX, &room, &short_kid),
+            (CTX, &room, &other_format),
+            (CTX, &room, &text),
+        ] {
+            assert_eq!(
+                alice.identity.unseal(ctx, room, sealed).await.unwrap(),
+                Unsealed::Unreadable,
+                "{sealed}"
+            );
+        }
+        // A newer format, from a newer app on another phone: never rewritten.
+        let mut newer = sealed.clone();
+        newer["v"] = json!(2);
+        let mut newer_format = sealed.clone();
+        newer_format["format"] = json!("usir-sealed-v2");
+        for sealed in [&newer, &newer_format] {
+            assert_eq!(
+                alice.identity.unseal(CTX, &room, sealed).await.unwrap(),
+                Unsealed::NewerFormat
+            );
+        }
+        // Another record key, of another account or from before the
+        // account's was replaced: never rewritten with this one.
+        assert_eq!(
+            bob.identity.unseal(CTX, &room, &sealed).await.unwrap(),
+            Unsealed::OtherRecordKey
+        );
+        setup.network.reset_record_key(&alice.user_id(), &SeededRng::new(153));
+        assert_eq!(
+            alice.identity.unseal(CTX, &room, &sealed).await.unwrap(),
+            Unsealed::OtherRecordKey
+        );
 
         for bad in [
             json!({ "v": 1 }),
             json!({ "v": 1, "room_id": other_room.as_str() }),
             json!({ "v": 1.5, "room_id": room.as_str() }),
+            json!({ "v": 1, "room_id": room.as_str(), "n": MAX_SAFE_INTEGER + 1 }),
             json!([1, 2]),
         ] {
-            let error = alice.identity.seal(ctx, &room, &bad).await.unwrap_err();
+            let error = alice.identity.seal(CTX, &room, &bad).await.unwrap_err();
             assert_eq!(error.kind, ErrorKind::InvalidInput, "{bad}");
         }
 
+        // This phone has not received the record key yet.
         alice.identity.set_record_key_available(false);
         for error in [
-            alice.identity.seal(ctx, &room, &record).await.unwrap_err(),
-            alice.identity.unseal(ctx, &room, &sealed).await.unwrap_err(),
+            alice.identity.seal(CTX, &room, &record).await.unwrap_err(),
+            alice.identity.unseal(CTX, &room, &sealed).await.unwrap_err(),
         ] {
-            assert_eq!(code(error), (ErrorKind::NotFound, codes::RECORD_KEY_MISSING.into()));
+            assert_eq!(code(error), (ErrorKind::NotFound, codes::RECORD_KEY_PENDING.into()));
         }
         alice.identity.set_record_key_available(true);
 
-        setup.network.reset_record_key(&alice.user_id(), &SeededRng::new(63));
-        assert_eq!(alice.identity.unseal(ctx, &room, &sealed).await.unwrap(), None);
-
-        let logged_out = setup.device(64);
-        let error = logged_out.identity.seal(ctx, &room, &record).await.unwrap_err();
-        assert_eq!(error.kind, ErrorKind::Unauthorized);
+        let logged_out = setup.phone(154);
+        for error in [
+            logged_out.identity.seal(CTX, &room, &record).await.unwrap_err(),
+            logged_out.identity.set_up_record_key().await.unwrap_err(),
+        ] {
+            assert_eq!(error.kind, ErrorKind::Unauthorized);
+        }
     });
 }
 
@@ -969,30 +1769,38 @@ fn sealed_records_open_only_for_the_same_account_room_and_purpose() {
 fn confirmations_and_device_changes_are_events() {
     let setup = Setup::new();
     block_on(async {
-        let alice = setup.key_account(70).await;
-        let bob = setup.regular_account("bob", 71).await;
+        let alice = setup.key_account(160).await;
         let alice_id = alice.user_id();
+        let k0 = alice.identity.chain()[0].clone();
+        let bob = setup.regular_account("bob", 161).await;
+        let carol = setup.regular_account("carol", 162).await;
+        let carol_id = carol.user_id();
+        let carol_key = carol.master_key().await;
         let mut events = bob.identity.subscribe();
 
-        let unchecked = bob.identity.confirm_contact(&alice_id).unwrap_err();
-        assert_eq!(unchecked.kind, ErrorKind::NotFound);
         let check = bob.check(&alice_id).await;
-        bob.identity.confirm_contact(&alice_id).unwrap();
+        bob.confirm(&check).await;
+        let regular_check = bob.check(&carol_id).await;
+        bob.confirm(&regular_check).await;
         bob.identity.devices_changed(&alice_id);
+        let scanned = MasterKey::new("fakemasterkey-scanned");
+        let wrong = bob.identity.verify_in_person(&carol_id, &scanned).await.unwrap_err();
+        assert_eq!(code(wrong), (ErrorKind::Conflict, codes::IN_PERSON_MISMATCH.into()));
+        bob.identity.verify_in_person(&carol_id, &carol_key).await.unwrap();
 
-        let received: Vec<IdentityEvent> = events.by_ref().take(2).collect().await;
         assert_eq!(
-            received,
-            vec![
-                IdentityEvent::ContactConfirmed {
-                    user_id: alice_id.clone(),
-                    master_key: check.master_key.unwrap(),
-                    chain_end: Some(ChainEnd {
-                        length: 0,
-                        key: alice.identity.chain()[0].clone(),
-                    }),
-                },
+            drain(&mut events),
+            [
+                confirmation(
+                    &alice_id,
+                    &alice.master_key().await,
+                    Some(end(0, &k0)),
+                    Some(START),
+                    false
+                ),
+                confirmation(&carol_id, &carol_key, None, None, false),
                 IdentityEvent::DevicesChanged { user_id: alice_id },
+                confirmation(&carol_id, &carol_key, None, None, true),
             ]
         );
     });
@@ -1006,7 +1814,7 @@ fn encodings_round_trip() {
         assert_eq!(text.len(), (len * 4).div_ceil(3));
         assert_eq!(b64url_decode(&text), Some(bytes));
     }
-    // Not canonical: bits beyond the last byte.
+    // Not canonical: bits beyond the last byte, or padding.
     assert_eq!(b64url_decode("AB"), None);
     assert_eq!(b64url_decode("A"), None);
     assert_eq!(b64url_decode("AA=="), None);
