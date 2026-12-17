@@ -1,23 +1,25 @@
 // @vitest-environment node
 // SPDX-License-Identifier: AGPL-3.0-only
-// The text pages (content/): each is there in Chinese and in English with the same
-// sections, its links stay on the website and in its language, and the self-hosting
-// guide says only what the installer and usir-admin can do.
+// The text pages and the home page (content/): each is there in Chinese and in English
+// with the same sections, its links stay on the website and in its language, and the
+// self-hosting guide says only what the installer and usir-admin can do.
 
 import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { Document } from "../tools/markdown.ts";
-import { LANGUAGES, readText, TEXT_PAGES, type TextPage } from "../tools/pages.ts";
+import { type ContentName, HOME_PAGE, LANGUAGES, readText, TEXT_PAGES } from "../tools/pages.ts";
 
 const ROOT = new URL("../../../", import.meta.url);
 const read = (path: string) => readFileSync(new URL(path, ROOT), "utf8");
 
+const NAMES: readonly ContentName[] = [...TEXT_PAGES, HOME_PAGE];
+
 const TEXTS = Object.fromEntries(
   LANGUAGES.map((language) => [
     language,
-    Object.fromEntries(TEXT_PAGES.map((name) => [name, readText(language, name)])),
+    Object.fromEntries(NAMES.map((name) => [name, readText(language, name)])),
   ]),
-) as Record<"zh" | "en", Record<TextPage, Document>>;
+) as Record<"zh" | "en", Record<ContentName, Document>>;
 
 const ids = (text: Document) => text.headings.map((h) => `${"#".repeat(h.level)} ${h.id}`);
 
@@ -39,7 +41,7 @@ function codeOf(markdown: string): string[] {
   );
 }
 
-describe.each(TEXT_PAGES.map((name) => [name]))("/%s", (name) => {
+describe.each(NAMES.map((name) => [name]))("%s", (name) => {
   const zh = TEXTS.zh[name];
   const en = TEXTS.en[name];
 
@@ -64,7 +66,7 @@ describe.each(TEXT_PAGES.map((name) => [name]))("/%s", (name) => {
       const text = TEXTS[language][name];
       for (const href of text.links) {
         const [path = "", id] = href.split("#");
-        const target = path === "" ? text : TEXTS[language][path.split("/").at(-1) as TextPage];
+        const target = path === "" ? text : TEXTS[language][path.split("/").at(-1) as ContentName];
         if (id !== undefined) {
           expect(
             target?.headings.map((h) => h.id),
