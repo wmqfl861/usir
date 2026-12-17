@@ -70,7 +70,7 @@ Rust 的测试在 `core/usir-p2p`（`src/webrtc/tests.rs`、`src/session/tests.r
 | T6 | 开了“隐藏 IP”仍然漏出地址，例如修改过的对方客户端不肯只用中继 | C | 任何一方在邀请或应答里要求只用中继，双方都只收集中继候选，自己这一侧不收集本机地址，所以对方的客户端怎样改都拿不到；发出的中继候选把相关地址写成 `0.0.0.0` 和端口 9；本机没有中继时立刻失败，不退回直连 | `webrtc/tests.rs::when_the_peer_asks_for_relays_only_the_caller_sends_no_direct_candidate`、`relay_candidates_do_not_tell_where_they_were_gathered`、`relays_only_without_a_relay_fail_at_once`；开发环境 `devserver.rs` 的三个只用中继的情形（核对每个候选）；`docs/verification/11-relay.md` |
 | T7 | 用对方的或社群服务器的中继，让那台服务器看到我的地址 | A | 每个账号只用自己服务器发的凭据和地址，连接器的 `IceServerSource` 只接自己服务器的 `getRelayCredentials`，牵线消息里不带服务器的地址 | `devserver.rs::accounts_of_two_servers_meet_through_their_own_relays`；计划：组装 `usir-core` 的一方（WP3）只接本账号的服务器 |
 | T8 | 塞进候选地址，让手机去探测本机、内网或任意地址 | C | 只收 UDP 的 IP 地址候选，不收环回、链路本地、主机名和 TCP 候选，每次最多 64 个；连通检查只在对方同意之后发生（T5）。内网地址仍然收，同一局域网里的直连要用它（R8） | `webrtc/tests.rs::only_udp_candidates_with_plain_addresses_are_used` |
-| T9 | 服务器往私聊房间里加进第三个账号，让它收到房间密钥或往会话里插话 | A | 房间密钥只给登记的对方：WP3 收窄 SDK 挑收件人时看到的成员，并在 SDK 存入出站会话时逐台核对设备（ADR 0008）；第三个账号的事件不交给会话，同步时报 `ExtraMember`；服务器端的“私聊只有两个账号”（WP1 #304）是另一层，不依赖它。计划：与 WP3 的第一组对抗测试用开发环境的开关关掉服务器端的规则，以管理接口加入第三个账号（G1 之前） | `conformance.rs::direct_chats_keep_third_accounts_out`（真实的开发服务器上，第三个账号收不到任何设备间消息，解不开任何一条，它的事件不出现）；计划中的对抗测试 |
+| T9 | 服务器往私聊房间里加进第三个账号，让它收到房间密钥或往会话里插话 | A | 房间密钥只给登记的对方：WP3 收窄 SDK 挑收件人时看到的成员，并在 SDK 存入出站会话时逐台核对设备（ADR 0008）；第三个账号的事件不交给会话，同步时报 `ExtraMember`；服务器端的“私聊只有两个账号”（WP1 #304）是另一层，不依赖它 | `conformance.rs::direct_chats_keep_third_accounts_out`（真实的开发服务器上，第三个账号收不到任何设备间消息，解不开任何一条，它的事件不出现）；第一组对抗测试 `core/usir-dm/tests/devserver.rs`：按私聊模板建的房间，开发环境的开关关掉服务器端的规则，以一方的名义邀请第三个账号并让它加入；同一台服务器和对方在另一台服务器两种 |
 | T10 | 服务器替对方换上新的交叉签名身份和设备，让房间密钥、牵线和设备间消息发给冒充者 | A | 房间密钥只发给登记的主公钥签过的设备，对方的主公钥不是登记的那把时什么都不发（`USIR_MATRIX_PEER_KEY_CHANGED`）；送达层在用户确认新身份之前什么都不发，确认之后开新纪元。计划：私聊引擎只向、只接受登记的主公钥签过的设备发来的牵线和设备间消息（请求、回执、撤回、传送设置），身份变了之后不应答牵线；牵线只按已知的设备编号发，SDK 不会让一个已知设备换密钥，所以中途换身份只会让这次发送失败 | `conformance.rs::direct_chats_need_the_registered_master_key`；`delivery/tests.rs::a_changed_identity_holds_everything_until_confirmed`；计划中的引擎测试和第二组对抗测试 |
 | T11 | 服务器伪造私聊请求，或者伪造对方同意 | A | 每个请求带一条端到端加密的 `org.usir.dm.request`，接收方只显示和房间邀请对得上的请求，登记发来它的账号；对方的身份已经在本机记住或当面核对过时，服务器伪造不了它。首次联系见“必须写明的三点”第一点。计划：私聊引擎和验收标准第 10 条的测试 | 计划 |
 | T12 | 探测出一个还没同意、或者已经拉黑的人是否在线 | D | 同意之前和拉黑之后不回应探测、连接邀请和上线通知；在线状态只用来决定能否直连，不进界面的接口。计划：验收标准第 10 条的测试 | 计划 |
@@ -147,5 +147,5 @@ Rust 的测试在 `core/usir-p2p`（`src/webrtc/tests.rs`、`src/session/tests.r
 ## 第一阶段之内补进来的部分
 
 - 私聊引擎：请求和同意、登记和对方记录、传送设置的交换、在线探测和牵线的对象检查。上面标“计划”的应对随引擎的测试补上测试一栏。
-- 与 WP3 的第一组对抗测试（G1 之前）：开发环境里用 `PUT /_usir/client/v1/auth/dev/dm_rules` 关掉服务器端的两人规则，以管理接口把第三个账号加进私聊房间（WP1 #304）。
+- 与 WP3 的第一组对抗测试里，要等私聊引擎的部分：告警变成会话的状态，用备份文件恢复后登记不变，只从服务器恢复时按对方记录登记。G1 的部分在 `core/usir-dm/tests/devserver.rs`：邀请由这一方自己的客户端发出，和服务器以它的名义编出的事件相同。开发环境不给测试管理员账号，管理接口也只能再加一个账号进来，所以不用它。
 - 第二组对抗测试（只从服务器恢复，G3 之前）、文件、拉黑、叫对方上线的威胁，随第三阶段的实现补进来。
