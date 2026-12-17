@@ -486,3 +486,47 @@ fn public_rooms_take_anyone_and_knocks_need_their_rule() {
         );
     });
 }
+
+/// After the server replaced the identity, the private keys of the old one
+/// count no more, and secret storage that holds them restores nothing.
+#[test]
+fn replaced_identities_leave_the_old_keys_behind() {
+    let harness = FakeMatrixHarness::new();
+    block_on(async {
+        let alice = harness.new_account().await;
+        alice.crypto.bootstrap_cross_signing().await.unwrap();
+        let key = RecoverySecret::Key(alice.crypto.generate_recovery_key().unwrap());
+        alice.crypto.enable_recovery(&key).await.unwrap();
+        let impostor = harness.server().replace_identity(&alice.user_id).unwrap();
+
+        let own = alice.crypto.own_cross_signing().await.unwrap();
+        assert!(own.master_key.is_some());
+        assert!(!own.has_private_keys, "the keys of the old identity");
+        assert!(!own.device_signed);
+        let error = alice.crypto.enable_recovery(&key).await.unwrap_err();
+        assert_eq!(error.code, matrix_codes::CROSS_SIGNING_KEYS_MISSING);
+
+        let second = harness.new_device(&alice).await;
+        let error = second.crypto.recover(&key).await.unwrap_err();
+        assert_eq!(error.code, matrix_codes::CROSS_SIGNING_MISMATCH);
+        assert!(!second.crypto.own_cross_signing().await.unwrap().has_private_keys);
+
+        assert!(impostor.own_cross_signing().await.unwrap().has_private_keys);
+    });
+}
+
+/// Global account data as the controls change it.
+#[test]
+fn account_data_controls() {
+    let server = FakeMatrix::new("fake.usir.test");
+    let alice = block_on(server.logged_in_client("alice")).session().unwrap().user_id;
+    assert_eq!(server.account_data(&alice, "org.usir.test"), None);
+    server
+        .set_account_data(&alice, "org.usir.test", Some(json!({ "a": 1 })))
+        .unwrap();
+    assert_eq!(server.account_data(&alice, "org.usir.test"), Some(json!({ "a": 1 })));
+    server.set_account_data(&alice, "org.usir.test", None).unwrap();
+    assert_eq!(server.account_data(&alice, "org.usir.test"), None);
+    let nobody = UserId::new("@nobody:fake.usir.test");
+    assert!(server.set_account_data(&nobody, "org.usir.test", None).is_err());
+}

@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# flutter_rust_bridge 2.13.0: Dart bindings of the C1 interface. Run
+# tools/gen_ffi.sh instead of the code generator directly: it also adds the
+# license identifiers and formats the result.
+rust_input: crate::api
+rust_root: ../core/usir-ffi/
+dart_output: lib/core_api/generated/
+# Only the platforms the app ships on; no web.
+web: false

@@ -4,12 +4,24 @@
 # of the required summary check; the latest run on main is the evidence for
 # G0, and a failure on main opens an issue for the integration on-call.
 #
-#   ios-core  usir-ffi and its dependencies for iOS devices and the
-#             simulator (0B step 1). Step 2 replaces it with the full iOS
-#             job: simulator and unsigned device builds plus the self-check
-#             on the simulator, and adds the Android package with the
-#             self-check on the emulator.
-#   report    opens the issue
+#   android  on an x86_64 emulator with KVM the self-check of the core
+#            library and the smoke test of the app on the mock core
+#            (app/integration_test/), then release packages for arm64-v8a
+#            and x86_64
+#   ios      the self-check and the smoke test on an Apple silicon simulator
+#            of the selected Xcode's iOS version (tools/ci/ios_simulator.py),
+#            the simulator package, then an unsigned release build for
+#            devices and the license check of its pods
+#   report   opens the issue
+#
+# Both build the core library from source through cargokit
+# (app/rust_builder/) with the Rust of core/rust-toolchain.toml and the
+# Flutter of app/.flutter-version. The packages are kept as artifacts. The
+# tests on the emulator and the simulator run through tools/ci/device-test.sh
+# (`flutter test --verbose` into a log file, started again when the tool
+# misses the app's VM service); the job log shows the test's own lines, and
+# when a step fails the end of the log, the emulator's or the simulator's
+# log and, as an artifact, the whole log.
 #
 # Runs are grouped per branch and never cancelled. GitHub keeps only the
 # newest queued run per group, so only the newest commit waits, and a merge to
@@ -24,6 +36,12 @@ on:
       - core/**
       - app/**
       - .github/workflows/mobile-build.yml
+      - tools/ci/install-flutter.sh
+      - tools/ci/android-emulator.sh
+      - tools/ci/ios_simulator.py
+      - tools/ci/device-test.sh
+      - tools/ci/device-test-log.sh
+      - tools/ci/app_licenses.py
   workflow_dispatch:
     inputs:
       platform:
@@ -39,26 +57,33 @@ concurrency:
   group: mobile-build-${{ github.ref }}
   cancel-in-progress: false
 
+defaults:
+  run:
+    # bash -eo pipefail: a failing command before a pipe fails the step.
+    shell: bash
+
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
   CARGO_PROFILE_DEV_DEBUG: "0"
   CARGO_NET_RETRY: "10"
-  # The iOS version the app supports, as Flutter's default.
-  IPHONEOS_DEPLOYMENT_TARGET: "13.0"
+  # The iOS version the app supports, Flutter 3.50's minimum.
+  IPHONEOS_DEPLOYMENT_TARGET: "15.0"
 
 jobs:
-  ios-core:
-    name: ios-core
-    if: github.event_name == 'push' || inputs.platform != 'android'
-    runs-on: macos-15
-    timeout-minutes: 90
+  android:
+    name: android
+    if: github.event_name == 'push' || inputs.platform != 'ios'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v6
       - run: tools/ci/runner-info.sh
-      - name: toolchain
-        working-directory: core
-        run: rustup toolchain install && rustc -vV && xcodebuild -version
+      - name: toolchains
+        run: |
+          (cd core && rustup toolchain install && rustc -vV)
+          tools/ci/install-flutter.sh
+          java -version
       - id: cache
         uses: actions/cache/restore@v6
         with:
@@ -66,19 +91,193 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             core/target
-          key: mobile-ios-core-${{ hashFiles('core/rust-toolchain.toml', 'core/Cargo.lock') }}
-          restore-keys: mobile-ios-core-
-      - name: build usir-ffi
+          key: mobile-android-${{ hashFiles('core/rust-toolchain.toml', 'core/Cargo.lock') }}
+          restore-keys: mobile-android-
+      - name: dependencies
+        working-directory: app
+        run: flutter pub get
+      - name: start the emulator
+        timeout-minutes: 20
+        run: tools/ci/android-emulator.sh start
+      - name: self-check on the emulator
+        timeout-minutes: 45
+        working-directory: app
+        run: |
+          start=$(date +%s)
+          ../tools/ci/device-test.sh emulator-5554 integration_test/selfcheck_test.dart "$RUNNER_TEMP/selfcheck.log"
+          echo "- self-check on the emulator, build included: $(( $(date +%s) - start )) s" >> "$GITHUB_STEP_SUMMARY"
+          grep -o 'USIR_SELFCHECK .*' "$RUNNER_TEMP/selfcheck.log" | sed 's/^/- /' >> "$GITHUB_STEP_SUMMARY"
+      - name: smoke test on the emulator
+        timeout-minutes: 45
+        working-directory: app
+        run: ../tools/ci/device-test.sh emulator-5554 integration_test/smoke_test.dart "$RUNNER_TEMP/smoke.log"
+      - name: test logs
+        if: always()
+        run: tools/ci/device-test-log.sh "${{ job.status }}" "$RUNNER_TEMP/selfcheck.log" "$RUNNER_TEMP/smoke.log"
+      - name: emulator log
+        if: failure() || cancelled()
+        run: tail -n 200 "$RUNNER_TEMP/emulator.log" || true
+      - uses: actions/upload-artifact@v6
+        if: failure() || cancelled()
+        with:
+          name: android-logs
+          path: |
+            ${{ runner.temp }}/selfcheck.log
+            ${{ runner.temp }}/smoke.log
+            ${{ runner.temp }}/emulator.log
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: stop the emulator
+        if: always()
+        run: tools/ci/android-emulator.sh stop
+      - name: release packages
+        working-directory: app
+        run: |
+          start=$(date +%s)
+          flutter build apk --release --split-per-abi --target-platform android-arm64,android-x64
+          echo "- release packages (arm64-v8a, x86_64): $(( $(date +%s) - start )) s" >> "$GITHUB_STEP_SUMMARY"
+          ls -l build/app/outputs/flutter-apk/
+      - name: page size of the core library
+        # Android 15 devices can use 16 KB pages; every LOAD segment of the
+        # library must be aligned to at least that.
+        run: |
+          readelf="$ANDROID_HOME/ndk/27.3.13750724/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+          for apk in app/build/app/outputs/flutter-apk/app-*-release.apk; do
+            unzip -o -q "$apk" 'lib/*/libusir_ffi.so' -d "$RUNNER_TEMP/$(basename "$apk" .apk)"
+          done
+          for lib in "$RUNNER_TEMP"/app-*-release/lib/*/libusir_ffi.so; do
+            echo "$lib: $(du -h "$lib" | cut -f1)"
+            "$readelf" -lW "$lib" | awk '$1 == "LOAD" { print "  LOAD align", $NF }'
+          done
+      - uses: actions/upload-artifact@v6
+        with:
+          name: android-packages
+          path: app/build/app/outputs/flutter-apk/app-*-release.apk
+          retention-days: 14
+      - name: prune target
+        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        run: tools/ci/prune-cargo-target.sh
+      - uses: actions/cache/save@v6
+        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            core/target
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+
+  ios:
+    name: ios
+    if: github.event_name == 'push' || inputs.platform != 'android'
+    runs-on: macos-15
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v6
+      - run: tools/ci/runner-info.sh
+      - name: toolchains
+        run: |
+          (cd core && rustup toolchain install && rustc -vV)
+          tools/ci/install-flutter.sh
+          xcodebuild -version
+          pod --version
+      - id: cache
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            core/target
+          key: mobile-ios-${{ hashFiles('core/rust-toolchain.toml', 'core/Cargo.lock') }}
+          restore-keys: mobile-ios-
+      - name: system libraries of the core library
+        # Checks the frameworks in app/rust_builder/ios/usir_rust_builder.podspec.
         working-directory: core
-        # SQLCipher uses CommonCrypto on iOS; nothing may point it at OpenSSL.
         run: |
           unset OPENSSL_DIR OPENSSL_LIB_DIR OPENSSL_INCLUDE_DIR
-          for target in aarch64-apple-ios aarch64-apple-ios-sim; do
-            start=$(date +%s)
-            cargo build -p usir-ffi --target "$target" --locked
-            echo "- $target: built in $(( $(date +%s) - start )) s" >> "$GITHUB_STEP_SUMMARY"
-            ls -l "target/$target/debug/"libusir_ffi.*
-          done
+          touch usir-ffi/src/lib.rs
+          cargo rustc -p usir-ffi --lib --target aarch64-apple-ios --locked -- --print native-static-libs 2>&1 |
+            grep 'native-static-libs' | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: dependencies
+        working-directory: app
+        run: flutter pub get
+      - name: start a simulator
+        timeout-minutes: 15
+        run: |
+          udid=$(tools/ci/ios_simulator.py)
+          echo "SIMULATOR=$udid" >> "$GITHUB_ENV"
+      - name: self-check on the simulator
+        timeout-minutes: 45
+        working-directory: app
+        run: |
+          unset OPENSSL_DIR OPENSSL_LIB_DIR OPENSSL_INCLUDE_DIR
+          start=$(date +%s)
+          ../tools/ci/device-test.sh "$SIMULATOR" integration_test/selfcheck_test.dart "$RUNNER_TEMP/selfcheck.log"
+          echo "- self-check on the simulator, build included: $(( $(date +%s) - start )) s" >> "$GITHUB_STEP_SUMMARY"
+          grep -o 'USIR_SELFCHECK .*' "$RUNNER_TEMP/selfcheck.log" | sed 's/^/- /' >> "$GITHUB_STEP_SUMMARY"
+      - name: smoke test on the simulator
+        timeout-minutes: 45
+        working-directory: app
+        run: |
+          unset OPENSSL_DIR OPENSSL_LIB_DIR OPENSSL_INCLUDE_DIR
+          ../tools/ci/device-test.sh "$SIMULATOR" integration_test/smoke_test.dart "$RUNNER_TEMP/smoke.log"
+      - name: test logs
+        if: always()
+        run: tools/ci/device-test-log.sh "${{ job.status }}" "$RUNNER_TEMP/selfcheck.log" "$RUNNER_TEMP/smoke.log"
+      - name: simulator log
+        if: (failure() || cancelled()) && env.SIMULATOR != ''
+        run: |
+          # The app's own log lines (the VM service's address among them,
+          # when the app printed it) and its crash reports, if any.
+          xcrun simctl spawn "$SIMULATOR" log show --last 60m --style compact --predicate 'process == "Runner"' \
+            >"$RUNNER_TEMP/simulator.log" || true
+          grep -i -E 'vm service|dart vm|flutter:' "$RUNNER_TEMP/simulator.log" | tail -n 40 || true
+          tail -n 80 "$RUNNER_TEMP/simulator.log" || true
+          reports=~/Library/Logs/DiagnosticReports
+          find "$reports" -maxdepth 1 -type f -mmin -60 -print 2>/dev/null || true
+          crash=$(find "$reports" -maxdepth 1 -name 'Runner*' -mmin -60 2>/dev/null | head -n 1 || true)
+          if [ -n "$crash" ]; then head -n 80 "$crash"; fi
+      - uses: actions/upload-artifact@v6
+        if: failure() || cancelled()
+        with:
+          name: ios-logs
+          path: |
+            ${{ runner.temp }}/selfcheck.log
+            ${{ runner.temp }}/smoke.log
+            ${{ runner.temp }}/simulator.log
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: simulator package
+        working-directory: app
+        run: |
+          unset OPENSSL_DIR OPENSSL_LIB_DIR OPENSSL_INCLUDE_DIR
+          flutter build ios --simulator --debug
+          ditto -c -k --keepParent build/ios/iphonesimulator/Runner.app "$RUNNER_TEMP/Runner-simulator.zip"
+      - name: device build without signing
+        working-directory: app
+        run: |
+          unset OPENSSL_DIR OPENSSL_LIB_DIR OPENSSL_INCLUDE_DIR
+          start=$(date +%s)
+          flutter build ios --release --no-codesign
+          echo "- unsigned device build: $(( $(date +%s) - start )) s" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: licenses of the pods
+        # The build wrote app/ios/Podfile.lock; it is kept as an artifact.
+        run: |
+          pip install -r tools/requirements.txt
+          python3 tools/ci/app_licenses.py pods app/ios/Podfile.lock
+      - uses: actions/upload-artifact@v6
+        with:
+          name: ios-podfile-lock
+          path: app/ios/Podfile.lock
+          if-no-files-found: ignore
+          retention-days: 14
+      - uses: actions/upload-artifact@v6
+        with:
+          name: ios-simulator-package
+          path: ${{ runner.temp }}/Runner-simulator.zip
+          retention-days: 14
       - name: prune target
         if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
         run: tools/ci/prune-cargo-target.sh
@@ -93,8 +292,9 @@ jobs:
 
   report:
     name: report
-    needs: [ios-core]
-    if: failure() && github.event_name == 'push'
+    needs: [android, ios]
+    # A job that ran into its time limit ends as cancelled, not failed.
+    if: always() && github.event_name == 'push' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

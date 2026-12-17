@@ -10,7 +10,10 @@
   per account and contact (the ``target`` parameter) and hour. A check that lets an
   action through counts it, even if the action fails afterwards; a refused one does
   not, so raising a limit helps at once. A window starts with the first action counted
-  in it. The counters are kept in ``ctx.state`` (memory: the first version runs in one
+  in it; a refusal says in how many milliseconds it ends (``retry_in_ms`` of
+  ``refuse``, which WP1's ``dm`` passes on in ``USIR_DM_REQUEST_LIMIT_EXCEEDED`` and
+  ``USIR_DM_NUDGE_LIMIT_EXCEEDED``), or the length of a window when the limit is 0.
+  The counters are kept in ``ctx.state`` (memory: the first version runs in one
   process), so a restart forgets them. Other actions are not counted here: their
   sub-packages enforce their own limits (messages per minute, communities, file space)
   and apply the tier through ``scale``.
@@ -176,5 +179,7 @@ class UsageLimits:
         limit = self._scale(self.tier_of(user_id, info), int(self._tunables.get(rate.tunable)))
         now = self._clock_ms()
         if await self._state.get(key, now_ms=now) >= limit:
-            refuse(action)
+            # The window ends then; a limit of 0 counts nothing, so its own length.
+            retry = await self._state.expires_in_ms(key, now_ms=now)
+            refuse(action, retry_in_ms=retry or rate.window_ms)
         await self._state.incr(key, amount=1, ttl_ms=rate.window_ms, now_ms=now)

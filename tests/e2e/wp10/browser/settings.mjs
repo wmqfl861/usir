@@ -14,11 +14,15 @@
 // back to its default in the page; a size is typed in GB and arrives in bytes. The
 // settings page lists every tunable, and dropped edits send nothing. On the invite codes
 // page the invite requirement is switched on (the overview says so) and off again, a code
-// with two uses and an expiry is issued, listed and revoked. Every change sent names only
-// the tunable that changed. Whatever happens, the tunables touched are put back to the
-// values read at the start, the code issued is revoked and the second session ends.
-// hs1 keeps revoked codes, so each run leaves one behind. Not to be run beside checks
-// that register accounts on hs1: for a moment registering needs a code.
+// with two uses and an expiry is issued, listed and revoked. On the announcements page
+// (R01-09) one without a body is refused before anything is sent; one is published with a
+// title and a language, is in hs1's server_info at once as typed, is changed (it comes
+// back with a later ts and without its title) and taken down after a confirmation; hs1's
+// log has neither its title nor its body. Every change sent names only the tunable that
+// changed. Whatever happens, the tunables touched are put back to the values read at the
+// start, the code issued is revoked, the announcement is taken down and the second
+// session ends. hs1 keeps revoked codes, so each run leaves one behind. Not to be run
+// beside checks that register accounts on hs1: for a moment registering needs a code.
 // Checks that the page talks only to hs1's admin API, without tokens, keeps nothing in web
 // storage, never violates its content security policy and logs no errors. Never prints
 // tokens, links, cookies or invite codes. USIR_E2E_CHROMIUM names a Chromium to use
@@ -26,6 +30,7 @@
 // exits 1 on any failure.
 
 import { execFileSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 
@@ -151,6 +156,36 @@ function localInput(ts) {
   return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}`;
 }
 
+/** Letters only: a word no log or announcement has before this run. */
+function uniqueWord() {
+  return `zq${[...randomBytes(10)].map((b) => String.fromCharCode(97 + (b % 26))).join("")}`;
+}
+
+/** hs1's announcements as every app reads them, before login. */
+async function announcements() {
+  const answer = await fetch(`${HS1}/_usir/client/v1/server_info`, {
+    headers: { Accept: "application/json" },
+  });
+  return need("server_info", { status: answer.status, json: await answer.json() }).announcements;
+}
+
+function logsSince(since) {
+  return execFileSync(
+    "docker",
+    [
+      "compose",
+      "-f",
+      `${ROOT}server/deploy/dev/compose.yaml`,
+      "logs",
+      "--no-color",
+      "--since",
+      since,
+      "hs1",
+    ],
+    { cwd: ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], maxBuffer: 1 << 28 },
+  );
+}
+
 async function open(page, name) {
   await page.locator("nav").getByRole("link", { name, exact: true }).click();
   await page.locator("main h2", { hasText: name }).waitFor({ timeout: WAIT_MS });
@@ -167,6 +202,8 @@ const before = need("config", await call("GET", "/config", cookie)).values;
 const valueOf = async (key) =>
   need("config", await call("GET", "/config", cookie)).values[key]?.value;
 let issuedCode = null;
+let announcementId = null;
+const since = new Date().toISOString();
 
 const browser = await chromium.launch(
   process.env.USIR_E2E_CHROMIUM ? { executablePath: process.env.USIR_E2E_CHROMIUM } : {},
@@ -396,6 +433,70 @@ try {
     revoked?.revoked === true && (await entry.getByRole("button").count()) === 0,
   );
 
+  // -- announcements --------------------------------------------------------------------
+  await open(page, "公告");
+  await page.locator("main .usage").waitFor({ timeout: WAIT_MS });
+  const publish = page.locator("main section section", { hasText: "发布公告" }).locator("form");
+  await publish.locator("textarea[name=body]").fill("  \n ");
+  await publish.getByRole("button", { name: "发布", exact: true }).click();
+  await page.getByText("请写公告的内容。").waitFor({ timeout: WAIT_MS });
+  check(
+    "an announcement without a body is refused in the page, before anything is sent",
+    !requests.some((r) => r.method === "POST" && r.path === `${ADMIN}/announcements`),
+  );
+  const words = { title: uniqueWord(), body: uniqueWord(), changed: uniqueWord() };
+  const title = `维护通知 ${words.title}`;
+  const body = `今晚停机维护一小时。\n<b>不是网页</b> ${words.body}`;
+  await publish.locator("input[name=title]").fill(title);
+  await publish.locator("textarea[name=body]").fill(body);
+  await publish.locator("select[name=lang]").selectOption("zh");
+  await publish.getByRole("button", { name: "发布", exact: true }).click();
+  const published = page.locator("main article.announcement", { hasText: words.title });
+  await published.waitFor({ timeout: WAIT_MS });
+  announcementId = await published.getAttribute("data-id");
+  const first = (await announcements()).find((a) => a.id === announcementId);
+  check(
+    "the announcement published in the page is in hs1's server_info at once, as typed",
+    first?.title === title &&
+      first?.body === body &&
+      first?.lang === "zh" &&
+      (await published.locator("blockquote").textContent()) === body &&
+      (await published.locator("blockquote b").count()) === 0 &&
+      (await quiet(page)),
+  );
+  const mine = page.locator(`main article.announcement[data-id="${announcementId}"]`);
+  await mine.getByRole("button", { name: "修改", exact: true }).click();
+  await mine.locator("input[name=title]").fill("");
+  await mine.locator("textarea[name=body]").fill(`改到明晚维护。${words.changed}`);
+  await mine.getByRole("button", { name: "保存", exact: true }).click();
+  await mine.locator("h3", { hasText: "（没有标题）" }).waitFor({ timeout: WAIT_MS });
+  const changed = await announcements();
+  const again = changed.find((a) => a.id === announcementId);
+  check(
+    "changed in the page, it comes back in server_info first, with a later ts and no title",
+    changed[0]?.id === announcementId &&
+      again?.body === `改到明晚维护。${words.changed}` &&
+      again?.title === undefined &&
+      again?.ts > first?.ts &&
+      (await page.locator("main article.announcement").first().getAttribute("data-id")) ===
+        announcementId &&
+      (await quiet(page)),
+  );
+  await mine.getByRole("button", { name: "撤下", exact: true }).click();
+  await mine.getByRole("button", { name: "撤下", exact: true }).click();
+  await mine.waitFor({ state: "detached", timeout: WAIT_MS });
+  const left = await announcements();
+  check(
+    "taken down in the page after a confirmation, it is gone from server_info",
+    !left.some((a) => a.id === announcementId) && (await quiet(page)),
+  );
+  if (!left.some((a) => a.id === announcementId)) announcementId = null;
+  const log = logsSince(since);
+  check(
+    "hs1's log has neither the announcement's title nor its body",
+    log.includes("announcement.publish") && Object.values(words).every((w) => !log.includes(w)),
+  );
+
   // -- what the page did not do ------------------------------------------------------
   check(
     `every change sent names only the tunable that changed (${patches().length} sent)`,
@@ -431,6 +532,9 @@ try {
   }
   if (issuedCode !== null) {
     await call("DELETE", `/invite_codes/${encodeURIComponent(issuedCode)}`, cookie);
+  }
+  if (announcementId !== null) {
+    await call("DELETE", `/announcements/${encodeURIComponent(announcementId)}`, cookie);
   }
   await call("DELETE", "/session", cookie);
 }

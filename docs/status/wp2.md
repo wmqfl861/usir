@@ -7,6 +7,17 @@
 
 第一阶段的三项验证都有了结论，都是通过：[验证报告 04（社群级操作的一致性）](../verification/04-community-consistency.md)、[验证报告 06（保留期、文件到期和额度）](../verification/06-retention-and-quota.md)、[验证报告 07（转让群主和解散社群）](../verification/07-transfer-and-dissolve.md)。
 
+第八批：WP1 的 dm 子包（#304）认出私聊之后，补了真实 Synapse 上私聊按默认 3 天清除的测试（`tests/retention/test_synapse_retention.py::test_dms_are_purged_by_the_dm_days`，其他房间设成 60 天作对照；追踪表 R05-04）。
+
+第七批（第二阶段）：申请结束的通知（`usir_synapse/community/applications.py`），修 #296。
+
+- 问题（WP6 在两台开发服务器上发现）：群主拒绝申请（移出敲门的人）之后，另一台服务器上的申请人收不到。Synapse 只把离开事件发给空间里有人的服务器，Matrix 的敲门提案也不管通知敲门者的服务器，申请人的 App 一直显示“已申请”。
+- 做法：社群所在服务器的模块在 `on_new_event` 里看空间的成员事件，有人的身份被别人从敲门改成离开或拉黑（群主或任何一台服务器上的管理员拒绝、拉黑），就在事件通知之外查一下被替换的那条事件（`unsigned.replaces_state`，经 Synapse 的管理接口读）是不是敲门，是就用服务账号给申请人的全部设备发一条不加密的设备间消息 `org.usir.community.application_closed`（C4）。设备间消息经联邦送到对方服务器，不需要对方在房间里；对方暂时连不上时 Synapse 一直重试。解散时对账器先移出还在等的申请人、再删房间，所以由对账器在删房间之前发（`dissolved`）。本服务器的申请人也收到一条，App 只要认一种信号。批准、本人撤回、移出成员、收回邀请都不发；不打交道的服务器不发。发送经 Synapse 的设备间消息处理器（模块接口里没有），钉在 Synapse 1.167，由真实 Synapse 上的测试把关。
+- 选这个做法而不是给申请人一个查申请状态的接口：查状态的接口要么让谁都能查谁申请了哪个社群，要么要在模块里自己核对联邦请求的签名，App 还得轮询。
+- 接口约定：新增 `org.usir.community.application_closed`。App 一侧（核心库现在不交出不加密的设备间消息，要为这一种开口子）归 WP3 和 WP6，界面归 WP8。
+- 测试：`tests/community/test_applications.py` 8 个（另一台服务器的申请人被拒绝并带理由、拉黑、另一台服务器的管理员拒绝、不该发的五种情形、理由截到 500 个字符、解散、不打交道的服务器、发送失败）；真实 Synapse 上 1 个（拒绝、拉黑、解散，批准和撤回不发）；`tests/e2e/wp2/test_federation.py::test_an_applicant_whose_server_has_nobody_in_the_space_hears_the_refusal`：hs2 上的申请人所在服务器在空间里没有人，hs2 收不到离开事件，但收到这条消息，之后照样能再申请。
+- 另外修了两个偶尔失败的真实 Synapse 测试（WP4 在别的 PR 的 CI 上碰到）：保留期一轮的日志要等这一轮做完才写（#300）；文件到期时先删文件、再删认领并归还额度，测试改为也等额度归零。
+
 第六批（第二阶段）：两种加入方式的跨服务器加入，服务器可达性接口（`usir_synapse/community/reachability.py`）。
 
 - 跨服务器加入：服务端不用改。自由加入由 `test_federation.py::test_members_of_the_other_server_follow_the_space` 覆盖；新增 `test_an_admin_of_the_other_server_takes_an_application_from_there`：申请后审核的社群不能直接加入，hs2 的用户带着入群问题的回答敲门，两台服务器都看得到回答；hs1 的群主拒绝后可以再申请，hs2 的管理员批准；加入空间后对账器不代发频道邀请、记进等待名单，hs2 的管理员邀请进一个频道、本人自己加入另一个，名单跟着变；改为仅限邀请后不能再申请，hs1 的邀请照常能让 hs2 的用户进来。加入前的治理检查（不打交道的服务器、被屏蔽的社群）由治理部分的 `user_may_join_room` 做（WP10），社群包不另加。
@@ -71,7 +82,7 @@
 - 第 4 条：禁言在全部频道生效、到期恢复，对象在另一台服务器上时一样；对群主和管理员的禁言无效，另一台服务器的管理员写入的也一样；全员禁言时群主和管理员仍可发言。证据：`test_reconciler.py` 里的四个禁言测试、`tests/e2e/wp2/test_federation.py` 的禁言测试。
 - 第 5 条：转让后原群主在空间和全部频道都没有管理权限，7 种管理操作都被拒绝，新群主都能做，之后新建的频道也跟着新群主；两台服务器上看到的权限 1.2 秒内换好。证据：[验证报告 07](../verification/07-transfer-and-dissolve.md)、`tests/e2e/wp2/test_retention.py::test_after_a_transfer_the_old_owner_has_no_rights_left`、`test_reconciler.py::test_transferring_ownership_swaps_the_two_levels_everywhere`、`test_layer1.py::test_ownership_goes_only_to_members_of_this_server`。
 - 第 6 条：解散后全体成员移出、房间删除、目录下架的钩子被调用；另一台服务器删除全部副本（包括群公告和群文件）、删除文件、归还额度。证据：验证报告 07、`tests/e2e/wp2/test_retention.py::test_dissolving_removes_everyone_and_the_other_server_drops_its_copies`、`test_reconciler.py::test_dissolving_removes_everyone_and_deletes_the_rooms`、`tests/retention/test_retention.py::test_after_a_dissolution_every_copy_goes_even_once_its_state_is_gone`、`tests/media/test_media.py::test_files_in_another_servers_community_count_and_go_with_its_copy`、`test_http_hooks.py::test_closing_a_community_dissolves_it`。
-- 第 8 条：聊天频道、群公告、群文件、私聊和其他房间按各自的规则清除，本服务器用户的消息一起清除；聊天频道的文件随消息到期，群文件留着。私聊的天数要等 WP1 的私聊分类接上才和“其他房间”分开（默认都是 3 天）。证据：[验证报告 06](../verification/06-retention-and-quota.md)、`tests/e2e/wp2/test_retention.py` 的前两个测试、`tests/retention/test_retention.py`、`tests/media/test_media.py::test_chat_and_dm_files_expire_with_their_messages`、真实 Synapse 上的 `tests/retention/test_synapse_retention.py::test_chat_channels_are_purged_by_the_communitys_days`。
+- 第 8 条：聊天频道、群公告、群文件、私聊和其他房间按各自的规则清除，本服务器用户的消息一起清除；聊天频道的文件随消息到期，群文件留着。私聊由 WP1 的 dm 子包认出（#304）、按 `retention.dm_days` 清除。证据：[验证报告 06](../verification/06-retention-and-quota.md)、`tests/e2e/wp2/test_retention.py` 的前两个测试、`tests/retention/test_retention.py`、`tests/media/test_media.py::test_chat_and_dm_files_expire_with_their_messages`、真实 Synapse 上的 `tests/retention/test_synapse_retention.py::test_chat_channels_are_purged_by_the_communitys_days` 和 `test_dms_are_purged_by_the_dm_days`。
 - 第 9 条：hs2 保留 3 天、hs1 保留 20 天，hs2 先清除；hs2 的成员向前翻页拿不到过期的消息，hs1 补回来的事件在 hs2 上存成没有内容的事件，下一轮删掉。证据：验证报告 06、`tests/e2e/wp2/test_retention.py::test_each_server_purges_by_its_range_and_paging_back_brings_nothing_back`、`tests/retention/test_retention.py::test_expired_events_from_other_servers_are_refused`。
 - 第 10 条：四项上限、24 小时没有确认的删除并归还额度、系统类别的三条限制。证据：验证报告 06、`tests/media/test_media.py::test_the_four_limits`、`test_unconfirmed_claims_expire_and_give_the_quota_back`、`test_uploads_without_a_declaration_are_the_system_category`、`test_system_files_go_after_their_days`，真实 Synapse 上的 `tests/media/test_synapse_media.py`。确认只认发这个文件的事件：`test_the_confirming_event_must_be_the_one_the_file_was_sent_with`、真实 Synapse 上的 `test_a_file_is_confirmed_only_by_the_message_it_was_sent_with`。
 - 第 12 条：新建频道后本服务器的成员直接加入，其他服务器的成员收到邀请。5000 人的社群新建频道，本服务器的 4949 人 13 分钟内全部进入，另一台服务器的 50 人随后 11.4 秒内收到邀请。证据：`test_reconciler.py::test_a_new_channel_takes_in_everyone_at_once`、`tests/e2e/wp2/test_federation.py::test_a_new_channel_invites_the_members_of_the_other_server`、验证报告 04 的“5000 人的社群新建频道”。
@@ -91,14 +102,14 @@
 - 另一台服务器的成员刚加入空间就加入频道时可能被受限规则拒绝，App 要稍等重试，见 issue #76（WP6）。
 - 每个账号加入的社群数、每个社群的成员数这两项上限还没有接入，随第三阶段的用量上限一起做。
 - 成员都退出了的社群不删副本，群文件和额度留着，和计划不同（按需求文档 R06-31 做）；这台服务器之后看不到群主删除文件，也看不到解散。解散时连不上的服务器也会留下副本。见 issue #137 和验证报告 07 的发现 4。
-- 私聊房间还没有子包认作私聊（WP1 的 dm 子包在第二阶段），暂时按 `retention.other_days` 清除；`retention.dm_days` 要等分类接上才单独生效。私聊的文件按声明的类别到期，不受影响。
 - 一轮清除对没有新消息的房间也调用一次清除接口，每个房间每路约 41 毫秒；房间多时跳过没有新事件的房间，放在第四阶段。30 个频道都满 5000 人时一轮清除的耗时是按 3 个频道的实测推算的（验证报告 06）。
 - 确认文件时核对得了事件在不在声明的房间里、是不是声明者发的、有没有被删除，但加密的消息里是不是真带着这个文件核对不了，滥用的上限是四项额度。同一个账号的声明在一个进程里排队，Synapse 拆成多个进程时要改用数据库里的检查。
 - Synapse 的任务调度偶尔让新排上的清除等到下一分钟才开始，两路并行之后没有再看到；每轮的日志记下耗时一秒以上的房间。
+- 申请结束的通知是尽力送达：服务器恰好在拒绝的那一刻重启会漏发，申请人之后新登录的设备收不到。App 照旧显示申请的时间，允许撤回或再申请。发送用到 Synapse 的内部对象（设备间消息处理器），升级 Synapse 时由 `test_synapse_community.py::test_refused_banned_and_dissolved_applications_are_told_to_the_applicant` 把关；Synapse 拆成多个进程时，要在负责设备间消息的进程上发。
 
 ## 正在等什么
 
-在等 G1。第一阶段做完了；第二阶段里不依赖未定接口的部分（建立社群、两种加入方式的跨服务器加入、频道消息的收发、加密社群里没发完的邀请的记录、文件的声明、上传时的核对和确认、社群预览、服务器可达性）也都做完了，按计划停在这里等 G1。`retention.dm_days` 对私聊生效要等 WP1 的私聊分类（第二阶段），在那之前私聊按 `retention.other_days` 清除，默认值相同。issue #137 等审核线程在 G1 汇总时确认。
+在等 G1。第一阶段做完了；第二阶段里不依赖未定接口的部分（建立社群、两种加入方式的跨服务器加入、频道消息的收发、加密社群里没发完的邀请的记录、文件的声明、上传时的核对和确认、社群预览、服务器可达性、申请结束的通知）也都做完了，按计划停在这里等 G1。申请结束的通知在 App 一侧接上要等 WP3（核心库收不加密的设备间消息）和 WP6。issue #137 等审核线程在 G1 汇总时确认。
 
 ## 需要的真实凭据
 

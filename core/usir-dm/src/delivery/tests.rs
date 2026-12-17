@@ -969,6 +969,59 @@ fn a_summary_brings_server_copies_the_peer_lacks_onto_the_channel() {
 }
 
 #[test]
+fn a_post_that_lands_after_the_summary_goes_on_the_channel_too() {
+    let rng = SeededRng::new(31);
+    let mut alice = alice();
+    alice.set_server_allowed(true);
+    let (before, step) = send(&mut alice, "before", at(1), &rng);
+    let before_post = posts(&step)[0].1;
+    let (held, step) = send(&mut alice, "held", at(2), &rng);
+    let held_post = posts(&step)[0].1;
+    // A post that lands before the peer's summary waits for the summary.
+    alice.channel_opened(Path::Direct);
+    let step = alice.server_sent(&before, before_post, at(3));
+    assert!(msgs(&step).is_empty(), "the summary decides");
+    // Bob's summary has neither: the one on the server goes on the channel.
+    let step = alice.on_summary(&Summary::default(), at(4));
+    let [msg] = msgs(&step).try_into().expect("the one on the server");
+    assert_eq!(msg.message_id, before.to_string());
+    // The other lands on the server only now: the summary did not have it.
+    let step = alice.server_sent(&held, held_post, at(5));
+    let [msg] = msgs(&step).try_into().expect("the late one goes on the channel too");
+    assert_eq!(msg.message_id, held.to_string());
+    assert_eq!(
+        status(&alice, &held).unwrap(),
+        OutgoingStatus {
+            state: OutgoingState::Sent,
+            paths: paths(&[Path::Direct, Path::Server]),
+        }
+    );
+    // A new channel waits for its own summary again.
+    alice.channel_closed();
+    let (third, step) = send(&mut alice, "third", at(6), &rng);
+    let third_post = posts(&step)[0].1;
+    alice.channel_opened(Path::Relayed);
+    let step = alice.server_sent(&third, third_post, at(7));
+    assert!(msgs(&step).is_empty(), "no summary on the new channel yet");
+    // While the user has not confirmed the peer's new identity, nothing goes.
+    alice.channel_closed();
+    let (fourth, step) = send(&mut alice, "fourth", at(8), &rng);
+    let fourth_post = posts(&step)[0].1;
+    alice.channel_opened(Path::Direct);
+    alice.on_summary(&Summary::default(), at(9));
+    alice.peer_identity_changed();
+    let step = alice.server_sent(&fourth, fourth_post, at(10));
+    assert!(msgs(&step).is_empty(), "held for the new identity");
+    assert_eq!(
+        status(&alice, &fourth).unwrap(),
+        OutgoingStatus {
+            state: OutgoingState::Sent,
+            paths: paths(&[Path::Server]),
+        }
+    );
+}
+
+#[test]
 fn a_receipt_that_skips_a_server_copy_brings_it_again_after_a_minute() {
     let rng = SeededRng::new(29);
     let mut alice = alice();

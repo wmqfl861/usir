@@ -38,6 +38,8 @@ never keeps users' IP addresses. So far:
 - ``usage``: the usage check installed into ``ctx.usage``: suspended accounts refused,
   private chat requests and "叫对方上线" counted, the low tier of new key-identity
   accounts.
+- ``announcements``: the operator's announcements, edited through the admin API and
+  published in ``server_info.announcements`` (WP1's server_info), from memory.
 - ``GovernancePolicy``: installed into ``ctx.policy``, from memory: whether this server
   deals with another server (``servers``) and whether a community is blocked.
 
@@ -69,6 +71,7 @@ from usir_synapse.governance.accounts import Accounts, AccountsAdmin, Sanctions
 from usir_synapse.governance.accounts import define_tunables as define_account_tunables
 from usir_synapse.governance.actions import ActionLog
 from usir_synapse.governance.admin import BlockedServersAdmin
+from usir_synapse.governance.announcements import Announcements, AnnouncementsAdmin
 from usir_synapse.governance.assertions import (
     AssertionKey,
     DirectoryAssertions,
@@ -122,6 +125,7 @@ logger = logging.getLogger(__name__)
 OWNER = "wp10"
 BLOCKLIST_REFRESH_MS = 60_000
 BLOCKED_COMMUNITIES_TASK = "governance_blocked_communities"
+ANNOUNCEMENTS_TASK = "governance_announcements"
 SWEEP_INTERVAL_MS = 24 * 60 * 60 * 1000
 PROBE_TIMEOUT_MS = 10_000
 PROBE_TASK = "governance_probe"
@@ -243,6 +247,8 @@ class Governance:
         self.accounts_admin = AccountsAdmin(self.accounts)
         self.communities_admin = CommunitiesAdmin(ctx.api, ctx.rooms, ctx.hooks, self.log)
         self.media_admin = MediaAdmin(ctx.admin, ctx.hooks, self.log, ctx.api.server_name)
+        self.announcements = Announcements(ctx.api)
+        self.announcements_admin = AnnouncementsAdmin(self.announcements, self.log, ctx.clock_ms)
         self.sweep = Sweep(
             ctx.admin,
             self._leave,
@@ -373,6 +379,8 @@ class Governance:
         self.accounts_admin.register(self.ctx.router)
         self.communities_admin.register(self.ctx.router)
         self.media_admin.register(self.ctx.router)
+        self.announcements_admin.register(self.ctx.router)
+        self.ctx.server_info.provide("announcements", self.announcements.published, owner=OWNER)
         self.reports_api.register(self.ctx.router)
         for route, handler in (
             (REPORT_ANNOUNCE_ROUTE, self.inbound.receive),
@@ -392,6 +400,7 @@ class Governance:
     async def start(self) -> None:
         await self.blocked.load()
         await self.blocked_communities.load()
+        await self.announcements.load()
         if self.reports.key is None:
             logger.warning(
                 "governance has no evidence_key_path: reports keep the check results of"
@@ -409,6 +418,7 @@ class Governance:
             self.ctx.tasks.every(
                 BLOCKED_COMMUNITIES_TASK, BLOCKLIST_REFRESH_MS, self.blocked_communities.load
             )
+            self.ctx.tasks.every(ANNOUNCEMENTS_TASK, BLOCKLIST_REFRESH_MS, self.announcements.load)
             self.ctx.tasks.every(SWEEP_TASK, SWEEP_INTERVAL_MS, self._run_sweep)
             self.ctx.tasks.every(
                 REPORT_PURGE_TASK, REPORT_PURGE_INTERVAL_MS, self._purge_report_content

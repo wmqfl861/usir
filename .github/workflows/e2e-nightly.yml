@@ -86,6 +86,19 @@ jobs:
       - name: Google and Apple login (WP1)
         if: ${{ !cancelled() && steps.up.outcome == 'success' }}
         run: python tests/e2e/wp1/oidc_login.py --database
+      # WP1: the server's DM rules (usir_synapse.dm) across both servers: only
+      # DM-template rooms; no third account in a DM, also when the other server
+      # lets the invite out; rooms of neither kind refused, or left again 35 s
+      # after a join hs1 could not check beforehand; the nudge and DM request
+      # limits. About a minute, most of it waiting for that second look. It turns
+      # both rules on with the development package's switch on hs1 and hs2 and
+      # puts back what it found, also when it fails, so nothing runs beside it.
+      # Fresh accounts through the dev login, no codes, no restart. Under the
+      # loose limits it also checks the 31st DM request of a day, which the
+      # baseline's limit on creating rooms would stop first.
+      - name: DM rules (WP1)
+        if: ${{ !cancelled() && steps.up.outcome == 'success' }}
+        run: python tests/e2e/wp1/dm_rules.py
       # WP2: the community service across both servers (tests/e2e/wp2/README.md):
       # federation, hs1 killed with SIGKILL halfway through a batch, retention
       # with compressed time; about four minutes. The tests restart hs1 and hs2
@@ -184,6 +197,19 @@ jobs:
         if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         working-directory: tests/e2e/wp10/browser
         run: npm run governance
+      # WP10: the back end's overview, retention, storage quota, tunables and
+      # invite code pages in Chromium against hs1: 25 checks, six saves each
+      # sending only the value changed and checked from a second admin session;
+      # about 6 s. It changes hs1's direct-message retention and per-account file
+      # quota and turns auth.invite_code_required on for about a second, and puts
+      # them back afterwards, also when it fails, so it never runs beside anything
+      # that registers accounts on hs1. Each run leaves one revoked invite code on
+      # hs1; clean up removes the environment. No restart; it prints no tokens,
+      # links, cookies or invite codes (tests/e2e/wp10/README.md).
+      - name: settings pages in a browser (WP10, baseline limits)
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
+        working-directory: tests/e2e/wp10/browser
+        run: npm run settings
       - name: logs
         if: failure()
         run: docker compose -f server/deploy/dev/compose.yaml logs --no-color

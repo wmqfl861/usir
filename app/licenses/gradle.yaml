@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# The Gradle runtime dependencies of the Android app (releaseRuntimeClasspath
+# of :app) and their licenses, checked by `tools/ci/app_licenses.py gradle`.
+# Keys are group:artifact and may be globs; the most specific match wins. A
+# dependency that is not listed fails the check, and so does a GPL, LGPL or
+# AGPL one. This first list holds what Flutter brings in; WP9 keeps it up to
+# date. Flutter plugins are Gradle projects, not listed here: their license
+# is the Dart package's, which `app_licenses.py dart` checks.
+dependencies:
+  "io.flutter:*": BSD-3-Clause
+  "androidx.*:*": Apache-2.0
+  "org.jetbrains.kotlin:*": Apache-2.0
+  "org.jetbrains.kotlinx:*": Apache-2.0
+  "org.jetbrains:annotations": Apache-2.0
+  "org.jspecify:jspecify": Apache-2.0
+  "com.google.guava:*": Apache-2.0
+  "com.getkeepsafe.relinker:relinker": Apache-2.0

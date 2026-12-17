@@ -72,11 +72,11 @@ U社首版由多条开发线程并行开发，每条线程负责一个工作包�
 | server | 改动 `server/` 或 `tools/dev/`（开发环境从源码构建目录服务和后台的网页，所以改动 `server/directory/`、`web/admin/` 和 `web/shared/` 也算），或模块的测试读的接口约定：`contracts/http/`、`contracts/events/`、`contracts/testvectors/` | Synapse 模块的 ruff 和 pytest；拉起开发环境跑冒烟测试；在新的 Ubuntu 机器上跑一键安装脚本 `server/deploy/install.sh`，装好且自检全部通过 |
 | directory | 改动 `server/directory/`，或它编进去的常量和错误码、它读的签名测试向量 | 目录服务的 rustfmt、clippy 和连 PostgreSQL 的 cargo test；按 `server/directory/deny.toml` 跑 cargo-deny |
 | core | 改动 `core/`，或它的测试读的 `contracts/testvectors/` 和 `contracts/formats/bip39/`，或开发环境（`tools/dev/`、`server/deploy/dev/`） | rustfmt 和 clippy（含 `core/clippy.toml` 禁止的方法）；`cargo test`，含两套一致性测试；cargo-deny 和 `tools/ci/core_deps.py` 的依赖规则；Android 两种架构的交叉编译；devserver 连开发环境跑 Matrix 一致性测试和密文检查 |
-| app | 改动 `app/` | 空壳，0B 第二步填内容 |
+| app | 改动 `app/`、`core/`，或它运行的脚本 | 格式和静态检查；重新生成的绑定和文案类与提交的一致，两种语言的文案一致，生成的 Dart 里没有 Mock 拦不住的调用，文案里的字都在截图测试的字体里；组件测试、截图比对和场景测试对着 Mock 核心跑一遍，场景测试再对着本机编出的核心库跑一遍；Dart、CocoaPods 和 Gradle 依赖的许可证；改了 `tools/fonts/` 或 `app/test/fonts/` 时从固定的 Ubuntu 软件包重新做字体并比对 |
 | web | 改动 `web/`、`contracts/testvectors/links/` 或 `tests/e2e/wp10/browser/` | 管理后台的网页（`web/admin/`）和官网（`web/site/`）各一个任务：先查 lockfile 里所有包的许可，再 `npm ci`（不运行安装脚本）、tsc 和 Biome、Vitest、构建。Node 的版本取各自的 `.nvmrc`。官网建好以后，在真的浏览器里跑 WP10 的 `tests/e2e/wp10/browser/site.mjs`（页面发出的请求、`/oidc` 的交还、`links/` 里网页的测试向量），不需要开发环境 |
 | tools | 改动 `tools/`、`OWNERS.yaml`、`.github/` 或需求追踪表 `docs/trace/` | CI 脚本和生成器的测试，需求追踪表的格式检查，actionlint |
-| mobile-build | 合并到主干且改动了 `core/` 或 `app/`，或手动触发 | 现在是 iOS 真机和模拟器两个目标的 `usir-ffi` 交叉编译（0B 第一步），主干上失败时建 issue；0B 第二步换成两个平台的安装包和模拟器上的自检 |
-| e2e-nightly | 每晚 | 开发环境的冒烟测试，然后在同一个环境里跑 `tests/e2e/` 下各工作包的套件（目前有 WP1 的登录架构、短信验证码和 Google、Apple 登录，WP2 的社群服务、WP10 的举报、举报的转交和目录的管理；换成配置基线的限速后，WP1 的批量批准和 WP10 在浏览器里的管理后台、目录页和治理页检查）；另一个任务并行跑 WP1 的 5000 人社群模拟（验证 14），约一个半小时。失败时自动建一条 issue，由集成值守分诊 |
+| mobile-build | 合并到主干且改动了 `core/` 或 `app/`，或手动触发 | Android 和 iOS 的安装包（iOS 是模拟器的包和不签名的真机构建）；先在 Android 模拟器和 iOS 模拟器上跑核心库的自检和接 Mock 核心的冒烟测试；主干上失败时建一条 issue |
+| e2e-nightly | 每晚 | 开发环境的冒烟测试，然后在同一个环境里跑 `tests/e2e/` 下各工作包的套件（目前有 WP1 的登录架构、短信验证码、Google 和 Apple 登录以及私聊的服务器端规则，WP2 的社群服务、WP10 的举报、举报的转交和目录的管理；换成配置基线的限速后，WP1 的批量批准和 WP10 在浏览器里的管理后台、目录页、治理页和设置页检查）；另一个任务并行跑 WP1 的 5000 人社群模拟（验证 14），约一个半小时。失败时自动建一条 issue，由集成值守分诊 |
 
 `.github/workflows/` 归集成值守。其他线程要改流水线时提给集成值守，不直接改。第三方的 Action 一律按提交的 SHA 固定版本。
 
@@ -131,4 +131,19 @@ U社首版由多条开发线程并行开发，每条线程负责一个工作包�
 
 见 [README.md](README.md) 的“快速开始”和“开发容器的实测结论”。开发登录接口只在开发环境里存在，客户端的工作包在 WP1 的登录功能完成之前用它登录。
 
-在测试里加载主机版核心库的做法由 0B 补在这里。
+## App 的界面测试
+
+C1 的写法和三条限制写在 `core/usir-ffi/src/api/mod.rs` 的开头。改了 `core/usir-ffi/src/api/` 之后运行 `tools/gen_ffi.sh`，改了某个功能目录的 ARB 文件之后运行 `tools/gen_l10n.sh`，生成结果和改动一起提交。给 Rust 的接口对象加了方法，`app/lib/core_api/mock/` 里对应的 Mock 不补就编译不过，在同一个 PR 里补上，用内存里的假数据实现。
+
+```sh
+(cd core && cargo build -p usir-ffi)      # 本机版的核心库，在 core/target/debug/
+cd app
+flutter test --exclude-tags host-core      # 对着 Mock 核心
+flutter test --tags host-core              # 对着本机版的核心库
+```
+
+- 对着 Mock 核心的测试在 `setUpAll` 里调用 `installThrowingCore()`。它给核心库装一个对任何调用都抛错的桩，绕过 Mock 的调用会在测试里报出函数名。
+- 对着真实核心库的测试打上 `@Tags(['host-core'])`，在 `setUpAll` 里调用 `loadHostCore()`。它显式打开 `core/target/debug/` 下的动态库，因为生成的代码默认去 `rust/target/release/` 找；环境变量 `USIR_FFI_LIBRARY` 可以指定别的文件。
+- `testWidgets` 跑在假的时钟里，真实核心库返回的 Future 和 Stream 不会自己完成。打开核心库放在 `tester.runAsync` 里，等界面变化用 `pumpUntilFound`，它在两帧之间让真实的时间走一会儿。辅助函数都在 `app/test/support/core_harness.dart`。
+- `app/test/scenarios/` 里的场景对着 Mock 核心和真实核心库各跑一遍，`integration_test/smoke_test.dart` 再在两个平台的模拟器上跑接 Mock 核心的那一遍，防止两者越走越远。新场景按同样的办法写，两边都调用它。
+- 截图比对在 `app/test/mock_core/goldens_test.dart`，截图放在旁边的 `goldens/`。文字用测试自带的字体画（`app/test/fonts/`，说明见那里的 README），只在 Linux 上生成和比对，因为别的系统画出来略有不同。改了布局就在 Linux 上运行 `flutter test --update-goldens test/mock_core/goldens_test.dart`，逐张看过新截图再提交。CI 上比对失败时，不同的截图和差异图在产物 `golden-failures` 里。

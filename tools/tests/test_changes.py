@@ -4,7 +4,8 @@ from changes import load_config, select
 
 def test_paths_select_their_pipelines() -> None:
     config = load_config()
-    assert select(config, ["core/usir-dm/src/lib.rs"]) == ["core"]
+    # The app runs too: its bindings, mock core and scenarios depend on core/.
+    assert select(config, ["core/usir-dm/src/lib.rs"]) == ["core", "app"]
     assert select(config, ["server/synapse-modules/usir_synapse_dev/module.py"]) == ["server"]
     assert select(config, ["docs/status/wp3.md"]) == []
     assert set(select(config, ["contracts/constants.yaml", "web/site/index.html"])) == {
@@ -22,10 +23,11 @@ def test_generated_constants_trigger_the_contracts_pipeline() -> None:
 def test_the_frame_generator_and_its_output_trigger_the_contracts_pipeline() -> None:
     # tools/gen.sh --check runs core/usir-dm/protogen (WP5): hand edits of the
     # generated frames, or a change of the generator, must reach that check.
+    # The app runs for every change of core/ as well.
     config = load_config()
-    assert select(config, ["core/usir-dm/src/frame/v1.rs"]) == ["contracts", "core"]
-    assert select(config, ["core/usir-dm/protogen/Cargo.lock"]) == ["contracts", "core"]
-    assert select(config, ["core/usir-dm/src/delivery/mod.rs"]) == ["core"]
+    assert select(config, ["core/usir-dm/src/frame/v1.rs"]) == ["contracts", "core", "app"]
+    assert select(config, ["core/usir-dm/protogen/Cargo.lock"]) == ["contracts", "core", "app"]
+    assert select(config, ["core/usir-dm/src/delivery/mod.rs"]) == ["core", "app"]
 
 
 def test_the_directory_has_its_own_pipeline() -> None:
@@ -67,6 +69,23 @@ def test_the_website_runs_when_its_link_vectors_or_browser_check_change() -> Non
     }
     assert select(config, ["tests/e2e/wp10/browser/site.mjs"]) == ["web"]
     assert "web" not in select(config, ["contracts/testvectors/identity/derive.json"])
+
+
+def test_the_website_runs_when_what_its_self_hosting_guide_quotes_changes() -> None:
+    # web/site/test/content.test.ts (WP10): the guide's install options, usir-admin's
+    # commands and the settings it names, and the download line follow WP1's files,
+    # so a change there must run the website's tests, not wait for the next web PR.
+    config = load_config()
+    for path in [
+        "server/deploy/install.sh",
+        "server/deploy/README.md",
+        "server/synapse-modules/usir_synapse/auth/admin_cli.py",
+        "server/synapse-modules/usir_synapse/auth/service.py",
+    ]:
+        assert select(config, [path]) == ["server", "web"], path
+    assert "web" not in select(config, ["server/synapse-modules/usir_synapse/dm/rules.py"])
+    assert "web" not in select(config, ["server/deploy/selfcheck.py"])
+    assert "web" not in select(config, ["server/deploy/dev/compose.yaml"])
 
 
 def test_the_server_runs_when_a_contract_its_tests_read_changes() -> None:
@@ -119,3 +138,18 @@ def test_the_dev_configs_are_checked_against_the_baseline() -> None:
     assert "tools" in set(select(config, ["server/deploy/dev/synapse/baseline.yaml"]))
     assert "tools" in set(select(config, ["server/deploy/dev/synapse/common.yaml"]))
     assert "tools" not in set(select(config, ["server/deploy/dev/ingress/Caddyfile"]))
+
+
+def test_the_app_pipeline_covers_the_core_library_and_its_scripts() -> None:
+    config = load_config()
+    assert "app" in select(config, ["core/usir-ffi/src/api/app.rs"])
+    assert "app" in select(config, ["core/Cargo.lock"])
+    for script in (
+        "tools/gen_ffi.sh",
+        "tools/gen_l10n.sh",
+        "tools/ci/app_checks.py",
+        "tools/ci/app_licenses.py",
+        "tools/fonts/golden_font.py",
+    ):
+        assert set(select(config, [script])) == {"app", "tools"}, script
+    assert select(config, ["app/lib/main.dart"]) == ["app"]

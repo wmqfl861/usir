@@ -16,7 +16,9 @@
 | [0003](0003-report-evidence-decryption.md) | 举报证据由服务器用举报人提交的密钥解密核对 | 提议 |
 | [0004](0004-server-blocking.md) | 屏蔽服务器和互通探测用 Synapse 的模块回调实现，以及它挡不住的范围 | 提议 |
 | [0005](0005-usage-limits.md) | 用量上限由掌握计数的子包执行，低档额度由 governance 统一给出 | 提议 |
-| [0006](0006-three-target-build.md) | 核心库在三端的编译：aws-lc、一份 SQLCipher、各平台的 libcrypto | 提议 |
+| [0006](0006-three-target-build.md) | 三端编译：aws-lc、一份 SQLCipher、各平台的 libcrypto，以及 App 的打包 | 已采纳 |
 | [0007](0007-admin-console.md) | 管理后台的前端和部署：Preact 写的静态网页，由模块在 /admin/ 提供 | 提议 |
 | [0008](0008-key-recipient-rules.md) | 密钥接收者的规则：包装 matrix-sdk 的两个存储来执行，不改 SDK | 提议 |
 | [0009](0009-history-key-bundles.md) | 历史密钥包只放保留期内用过的会话：在加密存储里筛选，不改 SDK | 提议 |
+| [0010](0010-secret-storage-account-data.md) | 密钥存储自己读写账号数据，用 SDK 的密码学；恢复先比对公钥 | 提议 |
+| 0011 | 中继的流量上限：coturn 的流量报告经本机的 Valkey 送到模块，超过上限的会话从 coturn 的本机命令行切断（WP1） | 占号 |

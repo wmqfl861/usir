@@ -7,7 +7,8 @@ creator (the service account) and the reconciler's record of the space. Each reg
 its classifier here during set-up; ``retention``, ``media`` and ``governance`` ask.
 
 ``classify`` answers for this server's own communities only: closing a community and
-listing it rely on that. This server also holds copies of other servers' community
+listing it rely on that. DMs are DMs wherever they were created: ``dm`` answers for
+both from the room's state. This server also holds copies of other servers' community
 rooms that its members joined. A classifier registered with ``remote=True`` answers for
 those, and only ``classify(room_id, remote=True)`` asks it, after the others found
 nothing: ``retention`` and ``media`` treat a copy by its kind (an announcement is not

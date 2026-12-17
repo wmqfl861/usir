@@ -13,6 +13,8 @@ message content.
 - ``plan``: the target state of every room, computed without I/O.
 - ``reconciler``: the passes that reach it; ``store``: the tables it keeps.
 - ``callbacks``: layer 1 in ``check_event_allowed``, triggers in ``on_new_event``.
+- ``applications``: tells an applicant whose application was refused, or whose
+  community was dissolved while it waited, with a to-device message.
 - ``http``: ``POST /_usir/client/v1/communities``.
 - ``preview``: the preview for a link or QR code, ``GET /_usir/client/v1/communities/preview``,
   and ``GET /_usir/public/v1/join_info/{space_id}``, which other servers fetch from it.
@@ -35,6 +37,7 @@ from usir_synapse.common.errors import UsirError
 from usir_synapse.common.rooms import RoomClass, RoomKind
 from usir_synapse.common.router import Access, Group
 from usir_synapse.community import events as ev
+from usir_synapse.community.applications import ApplicationNotices
 from usir_synapse.community.callbacks import Callbacks
 from usir_synapse.community.http import CreateCommunity
 from usir_synapse.community.matrix import ModuleRooms
@@ -122,6 +125,13 @@ class Community:
         self.store = Store(ctx.api)
         self.rooms = ModuleRooms(ctx.api)
         self.remote = RemoteRooms(ctx.api, ctx.api.server_name, ctx.clock_ms)
+        self.applications = ApplicationNotices(
+            self.rooms,
+            ctx.admin.event,
+            service_user_id=ctx.service.user_id,
+            server_allowed=ctx.policy.server_allowed,
+            later=ctx.tasks.later,
+        )
         self.reconciler = Reconciler(
             self.rooms,
             self.store,
@@ -131,6 +141,7 @@ class Community:
             later=ctx.tasks.later,
             sleep=ctx.api.sleep,
             on_dissolved=ctx.hooks.community_dissolved,
+            on_applicant_removed=self.applications.dissolved,
         )
         self.callbacks = Callbacks(
             self.reconciler,
@@ -141,6 +152,7 @@ class Community:
             limits=self.limits,
             clock_ms=ctx.clock_ms,
             check_other_servers=lambda: bool(t.get("community.check_other_servers")),
+            applications=self.applications,
         )
         self.create = CreateCommunity(
             rooms=self.rooms,

@@ -13,7 +13,9 @@
 //! invitations ([`flows`]); and whether a management change took effect
 //! ([`ops`]). [`engine`] puts these together on the Matrix gateway (C2): it
 //! follows the account's communities, joins and applies, accepts the
-//! invitations the rules allow and keeps the views current.
+//! invitations the rules allow, approves and invites with the history of
+//! each channel and goes on with the invitations it started, and keeps the
+//! views current.
 //!
 //! Verification 05 (`docs/verification/05-encrypted-history-sharing.md`)
 //! measured the history sharing these rules rely on.
@@ -36,5 +38,5 @@ pub use invites::{InviteDecision, ListedChannel, Membership, PlannedInvite, Wait
 pub use roles::{Action, MemberAction, Role};
 pub use view::{
     Application, ChannelAccess, ChannelView, CommunityRef, CommunityState, CommunityView, HistoryAccess, MemberEntry,
-    SpaceState,
+    SpaceState, WaitingMember,
 };

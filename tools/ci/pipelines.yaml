@@ -84,11 +84,33 @@ pipelines:
   app:
     - app/
     - .github/workflows/app.yml
+    # The bindings, the mock core and the scenarios against the real core
+    # library depend on it; most C1 changes come from core/ alone.
+    - core/
+    # Scripts the app pipeline runs.
+    - tools/gen_ffi.sh
+    - tools/gen_l10n.sh
+    - tools/ci/app_checks.py
+    - tools/ci/app_licenses.py
+    - tools/ci/install-flutter.sh
+    - tools/ci/prune-cargo-target.sh
+    - tools/ci/runner-info.sh
+    # The font of the screenshot tests and the fontTools it is built with.
+    - tools/fonts/
+    - tools/requirements.txt
   web:
     - web/
     # The website's tests and its check in a browser read the link vectors (WP10).
     - contracts/testvectors/links/
     - tests/e2e/wp10/browser/
+    # web/site/test/content.test.ts checks the self-hosting guide against the
+    # options in install.sh's parse_args, usir-admin's commands and options, the
+    # source of the sub-package that declares each setting the guide names (only
+    # auth.* for now; another sub-package's setting in the guide needs its
+    # directory here) and the download line of the deployment's README (WP10).
+    - server/deploy/install.sh
+    - server/deploy/README.md
+    - server/synapse-modules/usir_synapse/auth/
     - .github/workflows/web.yml
   tools:
     - tools/

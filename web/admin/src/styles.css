@@ -329,3 +329,12 @@ nav section h2 {
   font-size: 1.25rem;
   user-select: all;
 }
+
+.announcement-form textarea {
+  min-height: 8rem;
+}
+
+.announcement-form .written {
+  margin: 0;
+  text-align: end;
+}
