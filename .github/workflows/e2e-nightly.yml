@@ -184,6 +184,19 @@ jobs:
         if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         working-directory: tests/e2e/wp10/browser
         run: npm run governance
+      # WP10: the back end's overview, retention, storage quota, tunables and
+      # invite code pages in Chromium against hs1: 25 checks, six saves each
+      # sending only the value changed and checked from a second admin session;
+      # about 6 s. It changes hs1's direct-message retention and per-account file
+      # quota and turns auth.invite_code_required on for about a second, and puts
+      # them back afterwards, also when it fails, so it never runs beside anything
+      # that registers accounts on hs1. Each run leaves one revoked invite code on
+      # hs1; clean up removes the environment. No restart; it prints no tokens,
+      # links, cookies or invite codes (tests/e2e/wp10/README.md).
+      - name: settings pages in a browser (WP10, baseline limits)
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
+        working-directory: tests/e2e/wp10/browser
+        run: npm run settings
       - name: logs
         if: failure()
         run: docker compose -f server/deploy/dev/compose.yaml logs --no-color
