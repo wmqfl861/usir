@@ -29,7 +29,7 @@ void main() {
     // One line the CI job picks out of the log.
     // ignore: avoid_print
     print(
-      'USIR_SELFCHECK ${jsonEncode({'platform': Platform.operatingSystem, 'core_version': report.coreVersion, 'sqlcipher_version': report.sqlcipherVersion, 'sqlcipher_provider': report.sqlcipherProvider, 'webrtc_offer_len': report.webrtcOfferLen, 'sqlcipher_ms': report.sqlcipherMs.toInt(), 'matrix_ms': report.matrixMs.toInt(), 'webrtc_ms': report.webrtcMs.toInt()})}',
+      'USIR_SELFCHECK ${jsonEncode({'platform': Platform.operatingSystem, 'core_version': report.coreVersion, 'sqlcipher_version': report.sqlcipherVersion, 'sqlcipher_provider': report.sqlcipherProvider, 'webrtc_offer_len': report.webrtcOfferLen.toInt(), 'sqlcipher_ms': report.sqlcipherMs.toInt(), 'matrix_ms': report.matrixMs.toInt(), 'webrtc_ms': report.webrtcMs.toInt()})}',
     );
 
     expect(report.sqlcipherVersion, startsWith('4.'));
@@ -38,7 +38,7 @@ void main() {
       Platform.isIOS ? 'commoncrypto' : 'openssl',
     );
     expect(report.matrixDeviceKey, isNotEmpty);
-    expect(report.webrtcOfferLen, greaterThan(0));
+    expect(report.webrtcOfferLen.toInt(), greaterThan(0));
     expect(Directory('${dir.path}/usir-selfcheck').existsSync(), isFalse);
   });
 
