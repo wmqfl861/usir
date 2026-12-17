@@ -88,6 +88,17 @@ def test_the_website_runs_when_what_its_self_hosting_guide_quotes_changes() -> N
     assert "web" not in select(config, ["server/deploy/dev/compose.yaml"])
 
 
+def test_the_website_runs_when_the_auth_contract_its_tests_read_changes() -> None:
+    # web/site/test/pow.test.ts reads client-auth.yaml's proof-of-work example and
+    # reauth.test.ts the vectors of oidc-nonce/ (WP10): WP1's changes run them at once.
+    config = load_config()
+    assert select(config, ["contracts/http/client-auth.yaml"]) == ["contracts", "server", "web"]
+    for path in ["contracts/testvectors/oidc-nonce/reauth.json", "contracts/testvectors/oidc-nonce/nonce.json"]:
+        assert select(config, [path]) == ["contracts", "server", "core", "web"], path
+    assert "web" not in select(config, ["contracts/http/client-community.yaml"])
+    assert "web" not in select(config, ["contracts/testvectors/identity/key-login.json"])
+
+
 def test_the_server_runs_when_a_contract_its_tests_read_changes() -> None:
     # The module tests read the OpenAPI files, the event schemas and the test vectors;
     # a contract change that breaks them must not wait for the next server PR.

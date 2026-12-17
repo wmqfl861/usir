@@ -111,6 +111,10 @@ pipelines:
     - server/deploy/install.sh
     - server/deploy/README.md
     - server/synapse-modules/usir_synapse/auth/
+    # web/site/test/pow.test.ts reads the proof-of-work example of C3's
+    # client-auth.yaml, reauth.test.ts the second verification's nonce vectors.
+    - contracts/http/client-auth.yaml
+    - contracts/testvectors/oidc-nonce/
     - .github/workflows/web.yml
   tools:
     - tools/
