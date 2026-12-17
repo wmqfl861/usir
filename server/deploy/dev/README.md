@@ -77,6 +77,8 @@ Synapse 只在启动时读这些文件（容器入口在启动时生成 `/data/c
 
 举报里核对过的内容用证据密钥封存：`common.yaml` 的 `governance.evidence_key_path`，也是每台服务器一把。`env.sh up` 生成 `.local/evidence_key_hs1`、`.local/evidence_key_hs2`，Synapse 容器启动时复制到 `/data/usir/evidence_key`，只有 Synapse 的用户能读。换了密钥，旧举报的内容就解不开，所以它和身份密钥一样只由 `env.sh reset` 连同数据一起删掉。
 
+后台调用目录服务的管理接口（`/admin/v1`）时出示官方服务器签的断言：后台凭会话 `POST /_usir/admin/v1/directory_assertion` 取一份，有效期 5 分钟。签断言的密钥是 `common.yaml` 的 `governance.directory_assertion_key_path`，也是每台服务器一把：`env.sh up` 生成 `.local/directory_assertion_key_hs1`、`.local/directory_assertion_key_hs2`，Synapse 容器启动时复制到 `/data/usir/directory_assertion_key`，只有 Synapse 的用户能读。目录服务只信 hs2 的（见“目录服务”一节），开发环境里由 hs2 扮演官方服务器，和 WP10 的举报转交一样；hs1 签的断言被目录拒绝，正好用来测这一点。
+
 `tools/dev/env.sh admin [hs1|hs2] <命令>` 在那台服务器的容器里以 Synapse 的用户运行后台的命令行（`usir_synapse.auth.admin_cli`），带上 Synapse 的配置文件，不写服务器时是 hs1：
 
 ```sh
@@ -111,11 +113,13 @@ U社 模块的中继子包按 `common.yaml` 的 `relay` 一节签发临时凭据
 
 ## 目录服务
 
-`directory` 从 `server/directory/Dockerfile` 构建，构建上下文是仓库根目录（它要编进 `core/usir-types` 生成的错误码和常量）。`env.sh up` 每次都先构建一遍，源码没变时直接用缓存，几秒钟；第一次大约两分钟。配置是 `server/directory/config/dev-compose.toml`，归 WP10，只读挂到 `/etc/usir-directory/config.toml`：
+`directory` 从 `server/directory/Dockerfile` 构建，构建上下文是仓库根目录（它要编进 `core/usir-types` 生成的错误码和常量）。`env.sh up` 每次都先构建一遍，源码没变时直接用缓存，几秒钟；第一次大约两分钟。配置是 `env.sh up` 写出的 `.local/directory.toml`，只读挂到 `/etc/usir-directory/config.toml`：内容是 `server/directory/config/dev-compose.toml`（归 WP10，单独也能用），后面加上开发环境的 `[admin]` 一节。
 
 - 数据在 `directory-db`，库和用户都叫 `directory`。表由目录服务启动时自己建。
 - 拉取上架资料时直接连 `hs1:8008`、`hs2:8008`（`static_hosts`，并且允许内网地址，这两项只能在开发和测试里打开），不经入口代理，因为镜像只信任公共的 CA。
 - 以无特权用户运行，文件系统只读；镜像里没有 shell，健康检查是 `usir-directory --health`。
+- 管理接口只认 hs2 签的断言：`issuer` 是 `hs2.usir.test`，`audience` 是 `directory`（模块配置里目录网址的主机名），跨域只对 hs2 的后台页面所在的 `http://127.0.0.1:8009` 开放。`[admin.keys]` 的一行由 hs2 的断言密钥算出：`env.sh up` 在 Synapse 的镜像里运行模块自带的 `python -m usir_synapse.governance.assertions <密钥文件>`，容器不联网，只挂模块的源码和这把密钥。`dev-compose.toml` 自己不能再有 `[admin]` 一节，否则 `env.sh up` 报错。
+- 目录服务只在启动时读配置。`.local/directory.toml` 的内容变了（比如改了 `dev-compose.toml`），`env.sh up` 就重建正在运行的目录服务；没变时不动它。
 
 构建要从 crates.io 下载依赖（缓存里没有的时候，比如新的机器或开发容器）。在会重新终结 TLS 的代理后面（公司网络，或者云端开发容器的代理），cargo 不认代理的证书，构建失败，报 `SSL peer certificate ... self-signed certificate in certificate chain`，`env.sh up` 会提示下面的做法：把代理的 CA 证书包交给它，`USIR_DEV_BUILD_CA=<证书包> tools/dev/env.sh up`。这时 `env.sh` 加载 `compose.build-ca.yaml`：构建走本机网络，连得上监听在 `127.0.0.1` 上的代理，带上当前 shell 的 `HTTPS_PROXY` 和 `NO_PROXY`；证书包作为构建密钥 `build_ca` 交给 cargo（`server/directory/Dockerfile`）和 npm（`web/admin/Dockerfile`），不进镜像。建成以后，源码不变时直接用缓存，不设这个变量也行。
 
@@ -143,6 +147,6 @@ U社 模块的中继子包按 `common.yaml` 的 `relay` 一节签发临时凭据
 
 ## 数据和密钥
 
-仓库里没有任何密钥。三个 PostgreSQL 都在内部网络上免密码连接；Synapse 的签名密钥、Caddy 的 CA 存在数据卷里；TURN 密钥、两台服务器的身份密钥和后台链接密钥，以及取出来的 CA 证书在 `.local/`，git 忽略这个目录。Synapse 容器启动时把用得到的密钥复制到数据卷的 `/data/usir/`，只有 Synapse 的用户能读。`env.sh reset` 把它们全部删掉，下次启动重新生成。能读后台链接密钥的人就能以后台的身份操作，所以它和身份密钥一样只有所有者能读。
+仓库里没有任何密钥。三个 PostgreSQL 都在内部网络上免密码连接；Synapse 的签名密钥、Caddy 的 CA 存在数据卷里；TURN 密钥、两台服务器的模块密钥（身份、后台链接、证据和目录断言四把），以及取出来的 CA 证书和目录服务的配置在 `.local/`，git 忽略这个目录。Synapse 容器启动时把用得到的密钥复制到数据卷的 `/data/usir/`，只有 Synapse 的用户能读。`env.sh reset` 把它们全部删掉，下次启动重新生成。能读后台链接密钥的人就能以后台的身份操作，所以它和身份密钥一样只有所有者能读。
 
 镜像都按摘要固定在 `compose.yaml` 里。要升级某个镜像，查到新标签的摘要后把标签和摘要一起改掉。
