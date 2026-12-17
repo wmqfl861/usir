@@ -17,7 +17,9 @@
 //! ```
 //!
 //! [`DevServer::get_json`] reads the client API directly, for checks of what
-//! the server stores, for example that a message is only ciphertext.
+//! the server stores, for example that a message is only ciphertext;
+//! [`DevServer::put_json`] writes to it, for what a dishonest server could
+//! store.
 //! [`DevClock`] is the real clock for clients under test against the
 //! server, which stamps their events with its own real time.
 
@@ -109,8 +111,9 @@ impl DevServer {
         self.dev_login(json!({ "v": 1 })).await
     }
 
-    /// A login token for the account `localpart`, created if needed. Only for
-    /// manual work such as the command-line client: tests use [`Self::login`].
+    /// A login token for the account `localpart`, created if needed, with a
+    /// new device ID. Tests use [`Self::login`] for their accounts, and this
+    /// only for another device of one of them.
     pub async fn login_as(&self, localpart: &str) -> Result<DevLogin> {
         self.dev_login(json!({ "v": 1, "localpart": localpart })).await
     }
@@ -123,6 +126,22 @@ impl DevServer {
             .http
             .get(url)
             .bearer_auth(access_token)
+            .send()
+            .await
+            .map_err(|e| network(path_and_query, &e))?;
+        read_json(path_and_query, response).await
+    }
+
+    /// `PUT` of a client API path with a JSON body, with the access token of
+    /// a device; the JSON body of a successful response.
+    pub async fn put_json(&self, path_and_query: &str, access_token: &str, body: &Value) -> Result<Value> {
+        let url = format!("{}{path_and_query}", self.homeserver_url);
+        let response = self
+            .http
+            .put(url)
+            .bearer_auth(access_token)
+            .header(reqwest::header::CONTENT_TYPE, "application/json")
+            .body(body.to_string())
             .send()
             .await
             .map_err(|e| network(path_and_query, &e))?;

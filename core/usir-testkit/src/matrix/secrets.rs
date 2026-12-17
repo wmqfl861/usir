@@ -1,0 +1,879 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! Secret storage and the key backup of [`FakeMatrix`](super::FakeMatrix):
+//! the account data and the steps of the real client in `usir-matrix`
+//! (`src/recovery.rs`), with made-up cryptography.
+//!
+//! The account data has the shapes of the real one, so that the
+//! conformance cases read and change it alike on both sides: the default
+//! key (`m.secret_storage.default_key`), key descriptions
+//! (`m.secret_storage.key.<ID>`, with `algorithm`, `iv`, `mac` and, for a
+//! passphrase, `passphrase`), and each secret with its copies by key ID
+//! (`{"encrypted": {"<ID>": {"iv", "ciphertext", "mac"}}}`). Recovery keys
+//! are written as Matrix writes them: base58 of a prefix, the key and a
+//! parity byte, in groups of four characters. SipHash stands in for PBKDF2,
+//! AES and HMAC: checked like the real ones, but no protection at all. The
+//! private cross-signing keys are made up from the public master key, so
+//! that a recovery tells the account's current keys from others.
+//!
+//! A key backup is only a version with a public key: room keys are not
+//! uploaded to it, and only its current version is kept.
+
+use std::collections::BTreeSet;
+use std::hash::{DefaultHasher, Hash, Hasher};
+
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD_NO_PAD;
+use serde_json::{Map, Value, json};
+use usir_types::crypto::{
+    RecoveryKey, RecoveryOutcome, RecoverySecret, RecoveryState, SECRET_NAMES_EVENT_TYPE, is_secret_name,
+};
+use usir_types::error::codes as client_codes;
+use usir_types::matrix::codes;
+use usir_types::{DeviceId, ErrorKind, MasterKey, Result, SecretBytes, UserId, UsirError};
+
+use super::{Server, unknown_token};
+
+const ALGORITHM: &str = "m.secret_storage.v1.aes-hmac-sha2";
+const PBKDF2: &str = "m.pbkdf2";
+/// What new passphrase keys are set up with.
+const PBKDF2_ITERATIONS: u64 = 500_000;
+/// What passphrase keys are opened with (C7 `identity.md`): at most this
+/// many iterations, 256 bits, a salt of at most 256 bytes.
+const MAX_PBKDF2_ITERATIONS: u64 = 1_000_000;
+const PBKDF2_BITS: u64 = 256;
+const MAX_SALT_BYTES: usize = 256;
+
+const DEFAULT_KEY: &str = "m.secret_storage.default_key";
+const KEY_PREFIX: &str = "m.secret_storage.key.";
+const MASTER: &str = "m.cross_signing.master";
+const SELF_SIGNING: &str = "m.cross_signing.self_signing";
+const USER_SIGNING: &str = "m.cross_signing.user_signing";
+const CROSS_SIGNING: [&str; 3] = [MASTER, SELF_SIGNING, USER_SIGNING];
+const BACKUP: &str = "m.megolm_backup.v1";
+const MAX_SECRET_BYTES: usize = 64 * 1024;
+
+/// The first two bytes of a recovery key (Matrix spec, "Key representation").
+const RECOVERY_KEY_PREFIX: [u8; 2] = [0x8b, 0x01];
+const BASE58: &[u8; 58] = b"123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+
+/// The current version of an account's key backup.
+pub(super) struct KeyBackup {
+    version: String,
+    /// Made up from the private key ([`backup_public_key`]).
+    public_key: String,
+}
+
+/// The key of a key backup version that a device backs up to.
+pub(super) struct BackupKey {
+    version: String,
+    private_key: String,
+}
+
+fn wrong() -> UsirError {
+    UsirError::new(
+        ErrorKind::InvalidInput,
+        codes::RECOVERY_SECRET_WRONG,
+        "the secret does not open the secret storage key",
+    )
+}
+
+fn malformed() -> UsirError {
+    UsirError::new(
+        ErrorKind::InvalidInput,
+        codes::RECOVERY_KEY_MALFORMED,
+        "not a recovery key",
+    )
+}
+
+fn rejected(what: &str) -> UsirError {
+    UsirError::new(
+        ErrorKind::Conflict,
+        codes::RECOVERY_PARAMS_REJECTED,
+        format!("the secret storage key has an unacceptable {what}"),
+    )
+}
+
+fn disabled() -> UsirError {
+    UsirError::new(
+        ErrorKind::Conflict,
+        codes::RECOVERY_DISABLED,
+        "the account has no secret storage",
+    )
+}
+
+fn incomplete(what: &str) -> UsirError {
+    UsirError::new(
+        ErrorKind::Conflict,
+        codes::RECOVERY_INCOMPLETE,
+        format!("secret storage has no readable {what} under the default key"),
+    )
+}
+
+fn keys_missing() -> UsirError {
+    UsirError::new(
+        ErrorKind::Conflict,
+        codes::CROSS_SIGNING_KEYS_MISSING,
+        "this device does not hold the account's current private cross-signing keys",
+    )
+}
+
+fn mismatch() -> UsirError {
+    UsirError::new(
+        ErrorKind::Conflict,
+        codes::CROSS_SIGNING_MISMATCH,
+        "the stored cross-signing keys are not the account's current ones",
+    )
+}
+
+/// Whether to try the next key after `error`: the secret does not open the
+/// key, or the app does not open keys like it.
+fn try_next(error: &UsirError) -> bool {
+    error.code == codes::RECOVERY_SECRET_WRONG || error.code == codes::RECOVERY_PARAMS_REJECTED
+}
+
+fn check_secret_name(name: &str) -> Result<()> {
+    if is_secret_name(name) {
+        Ok(())
+    } else {
+        Err(UsirError::new(
+            ErrorKind::InvalidInput,
+            client_codes::INVALID_INPUT,
+            "not a name of the app's secrets",
+        ))
+    }
+}
+
+// -- made-up cryptography -------------------------------------------------------
+
+/// 32 bytes made from `parts` with SipHash: the fake's stand-in for every
+/// key derivation, cipher and MAC.
+fn digest(parts: &[&[u8]]) -> [u8; 32] {
+    let mut out = [0u8; 32];
+    for (block, chunk) in out.chunks_mut(8).enumerate() {
+        let mut hasher = DefaultHasher::new();
+        block.hash(&mut hasher);
+        parts.hash(&mut hasher);
+        chunk.copy_from_slice(&hasher.finish().to_le_bytes());
+    }
+    out
+}
+
+/// `data` XOR a key stream made from `material`, `name` and `iv`.
+fn xor_stream(material: &[u8; 32], name: &str, iv: &[u8], data: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(data.len());
+    for (block, chunk) in data.chunks(32).enumerate() {
+        let block = u64::try_from(block).unwrap_or(u64::MAX).to_le_bytes();
+        let stream = digest(&[b"stream", material, name.as_bytes(), iv, &block]);
+        out.extend(chunk.iter().zip(stream).map(|(byte, key)| byte ^ key));
+    }
+    out
+}
+
+fn b64(bytes: &[u8]) -> String {
+    STANDARD_NO_PAD.encode(bytes)
+}
+
+/// Standard base64, with or without padding, as the real client reads it.
+fn unb64(text: &str) -> Option<Vec<u8>> {
+    STANDARD_NO_PAD.decode(text.trim_end_matches('=')).ok()
+}
+
+/// The key of a passphrase with `salt`, in place of PBKDF2.
+fn passphrase_material(salt: &str, passphrase: &str) -> [u8; 32] {
+    digest(&[b"pbkdf2", salt.as_bytes(), passphrase.as_bytes()])
+}
+
+/// The check value of a key description: in place of the MAC of 32 zero
+/// bytes encrypted under the empty name.
+fn check_value(material: &[u8; 32], iv: &[u8]) -> [u8; 32] {
+    digest(&[b"check", material, iv])
+}
+
+/// The private cross-signing key `name` of the identity with `master_key`.
+fn private_key(master_key: &MasterKey, name: &str) -> String {
+    b64(&digest(&[b"private", master_key.as_str().as_bytes(), name.as_bytes()]))
+}
+
+/// The public key of the backup key `private_key`.
+fn backup_public_key(private_key: &str) -> String {
+    b64(&digest(&[b"backup public", private_key.as_bytes()]))
+}
+
+fn base58_encode(bytes: &[u8]) -> String {
+    // Base-58 digits of the big-endian number, least significant first.
+    let mut digits: Vec<u8> = Vec::new();
+    for &byte in bytes {
+        let mut carry = u32::from(byte);
+        for digit in &mut digits {
+            carry += u32::from(*digit) << 8;
+            *digit = u8::try_from(carry % 58).expect("below 58");
+            carry /= 58;
+        }
+        while carry > 0 {
+            digits.push(u8::try_from(carry % 58).expect("below 58"));
+            carry /= 58;
+        }
+    }
+    let zeros = bytes.iter().take_while(|byte| **byte == 0).count();
+    std::iter::repeat_n('1', zeros)
+        .chain(digits.iter().rev().map(|digit| char::from(BASE58[usize::from(*digit)])))
+        .collect()
+}
+
+fn base58_decode(text: &str) -> Option<Vec<u8>> {
+    // Bytes of the big-endian number, least significant first.
+    let mut bytes: Vec<u8> = Vec::new();
+    for c in text.bytes() {
+        let mut carry = u32::try_from(BASE58.iter().position(|digit| *digit == c)?).ok()?;
+        for byte in &mut bytes {
+            carry += u32::from(*byte) * 58;
+            *byte = (carry & 0xff) as u8;
+            carry >>= 8;
+        }
+        while carry > 0 {
+            bytes.push((carry & 0xff) as u8);
+            carry >>= 8;
+        }
+    }
+    let zeros = text.bytes().take_while(|c| *c == b'1').count();
+    Some(std::iter::repeat_n(0, zeros).chain(bytes.into_iter().rev()).collect())
+}
+
+/// `key` as Matrix shows a recovery key: the prefix, the key and a parity
+/// byte in base58, in groups of four characters.
+fn encode_recovery_key(key: &[u8; 32]) -> String {
+    let mut bytes = RECOVERY_KEY_PREFIX.to_vec();
+    bytes.extend_from_slice(key);
+    bytes.push(bytes.iter().fold(0, |parity, byte| parity ^ byte));
+    let text = base58_encode(&bytes);
+    let groups: Vec<&str> = text
+        .as_bytes()
+        .chunks(4)
+        .map(|group| std::str::from_utf8(group).expect("base58 is ASCII"))
+        .collect();
+    groups.join(" ")
+}
+
+/// The key of a recovery key, whitespace ignored.
+fn decode_recovery_key(key: &RecoveryKey) -> Result<[u8; 32]> {
+    let compact: String = key.expose().chars().filter(|c| !c.is_whitespace()).collect();
+    let bytes = base58_decode(&compact).ok_or_else(malformed)?;
+    if bytes.len() != 35 || bytes[..2] != RECOVERY_KEY_PREFIX || bytes.iter().fold(0, |parity, byte| parity ^ byte) != 0
+    {
+        return Err(malformed());
+    }
+    Ok(bytes[2..34].try_into().expect("32 bytes"))
+}
+
+/// Refuses a description with parameters the app does not open, as the
+/// real client does before it derives anything.
+fn check_description(content: &Value) -> Result<()> {
+    let object = content.as_object().ok_or_else(|| rejected("format"))?;
+    if object.get("algorithm").and_then(Value::as_str) != Some(ALGORITHM) {
+        return Err(rejected("algorithm"));
+    }
+    let (Some(iv), Some(mac)) = (
+        object.get("iv").and_then(Value::as_str),
+        object.get("mac").and_then(Value::as_str),
+    ) else {
+        return Err(rejected("check value"));
+    };
+    if let Some(passphrase) = object.get("passphrase") {
+        let passphrase = passphrase.as_object().ok_or_else(|| rejected("passphrase format"))?;
+        if passphrase.get("algorithm").and_then(Value::as_str) != Some(PBKDF2) {
+            return Err(rejected("key derivation"));
+        }
+        if !passphrase
+            .get("iterations")
+            .and_then(Value::as_u64)
+            .is_some_and(|iterations| (1..=MAX_PBKDF2_ITERATIONS).contains(&iterations))
+        {
+            return Err(rejected("iteration count"));
+        }
+        if passphrase
+            .get("bits")
+            .is_some_and(|bits| bits.as_u64() != Some(PBKDF2_BITS))
+        {
+            return Err(rejected("key length"));
+        }
+        if !passphrase
+            .get("salt")
+            .and_then(Value::as_str)
+            .is_some_and(|salt| salt.len() <= MAX_SALT_BYTES)
+        {
+            return Err(rejected("salt"));
+        }
+    }
+    // The real client parses the check value as base64.
+    if unb64(iv).is_none() || unb64(mac).is_none() {
+        return Err(rejected("format"));
+    }
+    Ok(())
+}
+
+/// An opened secret storage key.
+struct Vault {
+    id: String,
+    material: [u8; 32],
+}
+
+impl Vault {
+    fn encrypt(&self, name: &str, value: &[u8]) -> Value {
+        let iv = &digest(&[b"iv", &self.material, name.as_bytes(), value])[..16];
+        let ciphertext = xor_stream(&self.material, name, iv, value);
+        let mac = digest(&[b"mac", &self.material, name.as_bytes(), iv, &ciphertext]);
+        json!({ "iv": b64(iv), "ciphertext": b64(&ciphertext), "mac": b64(&mac) })
+    }
+
+    /// The value of secret `name` from its copy under this key in `copies`;
+    /// `None` when there is no copy under it.
+    fn decrypt(&self, name: &str, copies: &Map<String, Value>) -> Result<Option<Vec<u8>>> {
+        let Some(copy) = copies.get(&self.id) else {
+            return Ok(None);
+        };
+        let field = |field: &str| copy.get(field).and_then(Value::as_str).and_then(unb64);
+        let (Some(iv), Some(ciphertext), Some(mac)) = (field("iv"), field("ciphertext"), field("mac")) else {
+            return Err(incomplete(name));
+        };
+        if mac != digest(&[b"mac", &self.material, name.as_bytes(), &iv, &ciphertext]) {
+            return Err(incomplete(name));
+        }
+        Ok(Some(xor_stream(&self.material, name, &iv, &ciphertext)))
+    }
+}
+
+/// Opens key `id` of the checked `description` with `secret`.
+fn open_key(id: &str, description: &Value, secret: &RecoverySecret) -> Result<Vault> {
+    let material = match secret {
+        RecoverySecret::Passphrase(passphrase) => {
+            let Some(salt) = description["passphrase"]["salt"].as_str() else {
+                return Err(wrong());
+            };
+            passphrase_material(salt, passphrase.expose())
+        }
+        RecoverySecret::Key(key) => decode_recovery_key(key)?,
+    };
+    let field = |field: &str| description[field].as_str().and_then(unb64).unwrap_or_default();
+    let (iv, mac) = (field("iv"), field("mac"));
+    if iv.len() != 16 || mac.len() != 32 {
+        return Err(rejected("check value"));
+    }
+    if mac != check_value(&material, &iv) {
+        return Err(wrong());
+    }
+    Ok(Vault {
+        id: id.to_owned(),
+        material,
+    })
+}
+
+// -- the account data -----------------------------------------------------------
+
+impl Server {
+    pub(super) fn global_account_data(&self, user: &UserId, event_type: &str) -> Option<&Value> {
+        self.accounts.get(user)?.account_data.get(event_type)
+    }
+
+    pub(super) fn set_global_account_data(&mut self, user: &UserId, event_type: &str, content: Option<Value>) {
+        let data = &mut self.accounts.entry(user.clone()).or_default().account_data;
+        match content {
+            Some(content) => data.insert(event_type.to_owned(), content),
+            None => data.remove(event_type),
+        };
+    }
+
+    fn put(&mut self, user: &UserId, event_type: &str, content: Value) {
+        self.set_global_account_data(user, event_type, Some(content));
+    }
+
+    fn default_key_id(&self, user: &UserId) -> Option<String> {
+        self.global_account_data(user, DEFAULT_KEY)?["key"]
+            .as_str()
+            .map(str::to_owned)
+    }
+
+    /// The description of key `key_id`, checked; `None` when there is none
+    /// or it was emptied.
+    fn description(&self, user: &UserId, key_id: &str) -> Result<Option<Value>> {
+        let Some(content) = self.global_account_data(user, &format!("{KEY_PREFIX}{key_id}")) else {
+            return Ok(None);
+        };
+        if content.as_object().is_some_and(Map::is_empty) {
+            return Ok(None);
+        }
+        check_description(content)?;
+        Ok(Some(content.clone()))
+    }
+
+    /// The copies of secret `name`, by the ID of the key each is encrypted
+    /// with.
+    fn copies(&self, user: &UserId, name: &str) -> Map<String, Value> {
+        self.global_account_data(user, name)
+            .and_then(|content| content["encrypted"].as_object())
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    fn put_copies(&mut self, user: &UserId, name: &str, copies: Map<String, Value>) {
+        self.put(user, name, json!({ "encrypted": copies }));
+    }
+
+    fn app_secret_names(&self, user: &UserId) -> Vec<String> {
+        let names: BTreeSet<String> = self
+            .global_account_data(user, SECRET_NAMES_EVENT_TYPE)
+            .and_then(|content| content["names"].as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .filter(|name| is_secret_name(name))
+            .map(str::to_owned)
+            .collect();
+        names.into_iter().collect()
+    }
+
+    fn all_secret_names(&self, user: &UserId) -> Vec<String> {
+        let mut names: Vec<String> = CROSS_SIGNING.iter().map(|name| (*name).to_owned()).collect();
+        names.push(BACKUP.to_owned());
+        names.extend(self.app_secret_names(user));
+        names
+    }
+
+    fn random_bytes(&mut self) -> [u8; 32] {
+        let n = self.next();
+        digest(&[b"random", &n.to_le_bytes()])
+    }
+
+    /// 32 letters and digits, like the key IDs and salts of the SDK.
+    fn random_text(&mut self) -> String {
+        const ALPHANUMERIC: &[u8; 62] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+        self.random_bytes()
+            .iter()
+            .map(|byte| char::from(ALPHANUMERIC[usize::from(*byte) % ALPHANUMERIC.len()]))
+            .collect()
+    }
+
+    // -- keys ---------------------------------------------------------------------
+
+    /// A new key made from `secret`, with its description stored; not yet
+    /// the default.
+    fn create_key(&mut self, user: &UserId, secret: &RecoverySecret) -> Result<Vault> {
+        let (material, passphrase) = match secret {
+            RecoverySecret::Passphrase(passphrase) => {
+                let salt = self.random_text();
+                let material = passphrase_material(&salt, passphrase.expose());
+                let info = json!({ "algorithm": PBKDF2, "salt": salt, "iterations": PBKDF2_ITERATIONS });
+                (material, Some(info))
+            }
+            RecoverySecret::Key(key) => (decode_recovery_key(key)?, None),
+        };
+        let id = self.random_text();
+        let iv = self.random_bytes()[..16].to_vec();
+        let mut description = json!({
+            "algorithm": ALGORITHM,
+            "iv": b64(&iv),
+            "mac": b64(&check_value(&material, &iv)),
+        });
+        if let Some(info) = passphrase {
+            description["passphrase"] = info;
+        }
+        self.put(user, &format!("{KEY_PREFIX}{id}"), description);
+        Ok(Vault { id, material })
+    }
+
+    fn open_default(&self, user: &UserId, secret: &RecoverySecret) -> Result<Vault> {
+        let key_id = self.default_key_id(user).ok_or_else(disabled)?;
+        let description = self.description(user, &key_id)?.ok_or_else(disabled)?;
+        open_key(&key_id, &description, secret)
+    }
+
+    /// The default key first, then the keys that the copies of `names` are
+    /// under, each once.
+    fn candidates(&self, user: &UserId, names: &[&str]) -> Vec<String> {
+        let mut ids: Vec<String> = self.default_key_id(user).into_iter().collect();
+        for name in names {
+            for key_id in self.copies(user, name).keys() {
+                if !ids.contains(key_id) {
+                    ids.push(key_id.clone());
+                }
+            }
+        }
+        ids
+    }
+
+    /// The first of the keys `candidates` that `secret` opens. Otherwise the
+    /// error of the first key with a description, or `disabled` when none
+    /// has one; other errors than [`try_next`] ones end the search.
+    fn open_first(&self, user: &UserId, candidates: &[String], secret: &RecoverySecret) -> Result<Vault> {
+        let mut first_error = None;
+        for key_id in candidates {
+            let opened = match self.description(user, key_id) {
+                Ok(Some(description)) => open_key(key_id, &description, secret),
+                Ok(None) => continue,
+                Err(e) => Err(e),
+            };
+            match opened {
+                Ok(vault) => return Ok(vault),
+                Err(e) if try_next(&e) => {
+                    first_error.get_or_insert(e);
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        Err(first_error.unwrap_or_else(disabled))
+    }
+
+    /// Like [`Self::open_first`], with `None` when no key opens.
+    fn opened_by(&self, user: &UserId, candidates: &[String], secret: &RecoverySecret) -> Result<Option<Vault>> {
+        match self.open_first(user, candidates, secret) {
+            Ok(vault) => Ok(Some(vault)),
+            Err(e) if try_next(&e) || e.code == codes::RECOVERY_DISABLED => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// The private cross-signing keys `device` holds (master, self-signing,
+    /// user-signing), if they are the account's current ones.
+    fn held_cross_signing_keys(&self, user: &UserId, device: &DeviceId) -> Option<Vec<String>> {
+        let master_key = self.master_key(user)?;
+        let held = self.accounts.get(user)?.devices.get(device)?.private_keys.as_ref()?;
+        (*held == master_key).then(|| {
+            CROSS_SIGNING
+                .iter()
+                .map(|name| private_key(&master_key, name))
+                .collect()
+        })
+    }
+
+    /// The backup key `device` holds, if it is the key of the current
+    /// version.
+    fn held_backup_key(&self, user: &UserId, device: &DeviceId) -> Option<String> {
+        let account = self.accounts.get(user)?;
+        let current = account.key_backup.as_ref()?;
+        let held = account.devices.get(device)?.backup_key.as_ref()?;
+        (held.version == current.version && backup_public_key(&held.private_key) == current.public_key)
+            .then(|| held.private_key.clone())
+    }
+
+    /// Writes `value` as the only copy of secret `name`.
+    fn store(&mut self, user: &UserId, vault: &Vault, name: &str, value: &[u8]) {
+        let mut only = Map::new();
+        only.insert(vault.id.clone(), vault.encrypt(name, value));
+        self.put_copies(user, name, only);
+    }
+
+    /// Makes `target` the default key with `values` stored under it alone,
+    /// then empties the descriptions of keys that no secret has a copy
+    /// under any more: the steps of the real client, in its order.
+    fn rekey(&mut self, user: &UserId, target: &Vault, values: &[(String, Vec<u8>)]) {
+        for (name, value) in values {
+            let mut copies = self.copies(user, name);
+            copies.insert(target.id.clone(), target.encrypt(name, value));
+            self.put_copies(user, name, copies);
+        }
+        let mut stale: BTreeSet<String> = self.default_key_id(user).into_iter().collect();
+        self.put(user, DEFAULT_KEY, json!({ "key": target.id }));
+        for (name, value) in values {
+            stale.extend(self.copies(user, name).keys().cloned());
+            self.store(user, target, name, value);
+        }
+        let rewritten: BTreeSet<&str> = values.iter().map(|(name, _)| name.as_str()).collect();
+        for name in self.all_secret_names(user) {
+            if !rewritten.contains(name.as_str()) {
+                for key_id in self.copies(user, &name).keys() {
+                    stale.remove(key_id);
+                }
+            }
+        }
+        stale.remove(&target.id);
+        for key_id in stale {
+            self.put(user, &format!("{KEY_PREFIX}{key_id}"), json!({}));
+        }
+    }
+
+    // -- the operations -------------------------------------------------------------
+
+    pub(super) fn generate_recovery_key(&mut self) -> RecoveryKey {
+        RecoveryKey::new(encode_recovery_key(&self.random_bytes()))
+    }
+
+    pub(super) fn recovery_state(&self, user: &UserId) -> RecoveryState {
+        let Some(key_id) = self.default_key_id(user) else {
+            return RecoveryState::Disabled;
+        };
+        if !matches!(self.description(user, &key_id), Ok(Some(_))) {
+            return RecoveryState::Disabled;
+        }
+        let mut needed: Vec<&str> = CROSS_SIGNING.to_vec();
+        if self
+            .accounts
+            .get(user)
+            .is_some_and(|account| account.key_backup.is_some())
+        {
+            needed.push(BACKUP);
+        }
+        if needed.iter().all(|name| self.copies(user, name).contains_key(&key_id)) {
+            RecoveryState::Enabled
+        } else {
+            RecoveryState::Incomplete
+        }
+    }
+
+    pub(super) fn enable_recovery(&mut self, user: &UserId, device: &DeviceId, secret: &RecoverySecret) -> Result<()> {
+        let held = self.held_cross_signing_keys(user, device).ok_or_else(keys_missing)?;
+        let mut values: Vec<(String, Vec<u8>)> = CROSS_SIGNING
+            .iter()
+            .zip(held)
+            .map(|(name, key)| ((*name).to_owned(), key.into_bytes()))
+            .collect();
+        if let Some(key) = self.held_backup_key(user, device) {
+            values.push((BACKUP.to_owned(), key.into_bytes()));
+        }
+        // A key that `secret` opens is the new key of an earlier run.
+        let names = self.all_secret_names(user);
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let candidates = self.candidates(user, &names);
+        let target = match self.opened_by(user, &candidates, secret)? {
+            Some(vault) => vault,
+            None => self.create_key(user, secret)?,
+        };
+        self.rekey(user, &target, &values);
+        Ok(())
+    }
+
+    pub(super) fn recover(
+        &mut self,
+        user: &UserId,
+        device: &DeviceId,
+        secret: &RecoverySecret,
+    ) -> Result<RecoveryOutcome> {
+        // Not only the default key, as in the real client.
+        let candidates = self.candidates(user, &CROSS_SIGNING);
+        let vault = self.open_first(user, &candidates, secret)?;
+        let mut keys = Vec::with_capacity(3);
+        for name in CROSS_SIGNING {
+            let value = vault
+                .decrypt(name, &self.copies(user, name))?
+                .ok_or_else(|| incomplete(name))?;
+            keys.push(String::from_utf8(value).map_err(|_| incomplete(name))?);
+        }
+        let master_key = self
+            .master_key(user)
+            .filter(|master_key| {
+                CROSS_SIGNING
+                    .iter()
+                    .zip(&keys)
+                    .all(|(name, key)| private_key(master_key, name) == *key)
+            })
+            .ok_or_else(mismatch)?;
+        // An unreadable backup key leaves only the key backup out.
+        let stored_backup = vault.decrypt(BACKUP, &self.copies(user, BACKUP)).unwrap_or(None);
+        let account = self.accounts.get_mut(user).ok_or_else(unknown_token)?;
+        let backup = match (&account.key_backup, stored_backup) {
+            (Some(current), Some(stored)) => String::from_utf8(stored)
+                .ok()
+                .filter(|key| backup_public_key(key) == current.public_key)
+                .map(|private_key| BackupKey {
+                    version: current.version.clone(),
+                    private_key,
+                }),
+            _ => None,
+        };
+        let outcome = if backup.is_some() {
+            RecoveryOutcome::Complete
+        } else {
+            RecoveryOutcome::WithoutKeyBackup
+        };
+        let device = account.devices.get_mut(device).ok_or_else(unknown_token)?;
+        device.private_keys = Some(master_key);
+        device.signed = true;
+        if backup.is_some() {
+            device.backup_key = backup;
+        }
+        Ok(outcome)
+    }
+
+    pub(super) fn change_recovery_secret(
+        &mut self,
+        user: &UserId,
+        device: &DeviceId,
+        current: &RecoverySecret,
+        new: &RecoverySecret,
+    ) -> Result<()> {
+        let stored: Vec<(String, Map<String, Value>)> = self
+            .all_secret_names(user)
+            .into_iter()
+            .map(|name| {
+                let copies = self.copies(user, &name);
+                (name, copies)
+            })
+            .collect();
+        let names: Vec<&str> = stored.iter().map(|(name, _)| name.as_str()).collect();
+        let candidates = self.candidates(user, &names);
+        // A key that `new` opens is the new key of an earlier run.
+        let target = self.opened_by(user, &candidates, new)?;
+        // The key that `current` opens: the default, or an earlier key that
+        // a secret still has a copy under.
+        let others: Vec<String> = candidates
+            .into_iter()
+            .filter(|key_id| target.as_ref().is_none_or(|vault| vault.id != *key_id))
+            .collect();
+        let source = match (self.open_first(user, &others, current), &target) {
+            (Ok(vault), _) => Some(vault),
+            (Err(e), Some(_)) if try_next(&e) || e.code == codes::RECOVERY_DISABLED => None,
+            (Err(e), _) => return Err(e),
+        };
+
+        let held_cross_signing = self.held_cross_signing_keys(user, device);
+        let held_backup = self.held_backup_key(user, device);
+        let mut values = Vec::new();
+        for (name, copies) in &stored {
+            // This device's current keys first: secret storage may hold
+            // older ones.
+            let held = match name.as_str() {
+                MASTER => held_cross_signing.as_ref().map(|keys| keys[0].clone()),
+                SELF_SIGNING => held_cross_signing.as_ref().map(|keys| keys[1].clone()),
+                USER_SIGNING => held_cross_signing.as_ref().map(|keys| keys[2].clone()),
+                BACKUP => held_backup.clone(),
+                _ => None,
+            };
+            let value = match held {
+                Some(key) => Some(key.into_bytes()),
+                None => {
+                    let under_target = match &target {
+                        Some(vault) => vault.decrypt(name, copies)?,
+                        None => None,
+                    };
+                    match (under_target, &source) {
+                        (Some(value), _) => Some(value),
+                        (None, Some(vault)) => vault.decrypt(name, copies)?,
+                        (None, None) => None,
+                    }
+                }
+            };
+            if let Some(value) = value {
+                values.push((name.clone(), value));
+            }
+        }
+        let target = match target {
+            Some(vault) => vault,
+            None => self.create_key(user, new)?,
+        };
+        self.rekey(user, &target, &values);
+        Ok(())
+    }
+
+    pub(super) fn reset_key_backup(&mut self, user: &UserId, device: &DeviceId, secret: &RecoverySecret) -> Result<()> {
+        let vault = self.open_default(user, secret)?;
+        let n = self.next();
+        let version = n.to_string();
+        let private_key = b64(&digest(&[b"backup key", &n.to_le_bytes()]));
+        let account = self.accounts.get_mut(user).ok_or_else(unknown_token)?;
+        account.key_backup = Some(KeyBackup {
+            version: version.clone(),
+            public_key: backup_public_key(&private_key),
+        });
+        account.devices.get_mut(device).ok_or_else(unknown_token)?.backup_key = Some(BackupKey {
+            version,
+            private_key: private_key.clone(),
+        });
+        self.store(user, &vault, BACKUP, private_key.as_bytes());
+        Ok(())
+    }
+
+    pub(super) fn app_secret(&self, user: &UserId, secret: &RecoverySecret, name: &str) -> Result<Option<SecretBytes>> {
+        check_secret_name(name)?;
+        // As in a recovery, not only the default key.
+        let candidates = self.candidates(user, &[name]);
+        let vault = self.open_first(user, &candidates, secret)?;
+        Ok(vault.decrypt(name, &self.copies(user, name))?.map(SecretBytes::new))
+    }
+
+    pub(super) fn set_app_secret(
+        &mut self,
+        user: &UserId,
+        secret: &RecoverySecret,
+        name: &str,
+        value: &SecretBytes,
+    ) -> Result<()> {
+        check_secret_name(name)?;
+        if value.len() > MAX_SECRET_BYTES || std::str::from_utf8(value.expose()).is_err() {
+            return Err(UsirError::new(
+                ErrorKind::InvalidInput,
+                client_codes::INVALID_INPUT,
+                "a secret is UTF-8 text of at most 64 KiB",
+            ));
+        }
+        let vault = self.open_default(user, secret)?;
+        let mut names = self.app_secret_names(user);
+        if !names.iter().any(|listed| listed == name) {
+            names.push(name.to_owned());
+            names.sort();
+            self.put(user, SECRET_NAMES_EVENT_TYPE, json!({ "names": names }));
+        }
+        self.store(user, &vault, name, value.expose());
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn base58_round_trips() {
+        for bytes in [&[][..], &[0], &[0, 0, 1], &[255; 35], &[0x8b, 0x01, 7, 0, 9]] {
+            assert_eq!(base58_decode(&base58_encode(bytes)).as_deref(), Some(bytes));
+        }
+        // The Bitcoin alphabet: "Hello World!" is the usual example.
+        assert_eq!(base58_encode(b"Hello World!"), "2NEpo7TZRRrLZSi2U");
+        assert_eq!(base58_decode("0OIl"), None);
+    }
+
+    #[test]
+    fn recovery_keys_look_like_matrix_ones() {
+        let text = encode_recovery_key(&[42; 32]);
+        // Computed independently from the spec's description.
+        assert_eq!(text, "EsTD WAEu MA9E 8kSz jP96 W6Zz hzKL MK87 WRss 7KeK JKnf PkjB");
+        let groups: Vec<&str> = text.split(' ').collect();
+        assert_eq!(groups.len(), 12, "{text}");
+        assert!(groups.iter().all(|group| group.len() == 4), "{text}");
+        assert!(text.starts_with("Es"), "{text}");
+        let key = RecoveryKey::new(text.replace(' ', "\n"));
+        assert_eq!(decode_recovery_key(&key).unwrap(), [42; 32]);
+        // One character more or less, or another one, breaks it.
+        for typo in [format!("{text}A"), text[1..].to_owned(), text.replacen('E', "F", 1)] {
+            let err = decode_recovery_key(&RecoveryKey::new(typo)).unwrap_err();
+            assert_eq!(err.code, codes::RECOVERY_KEY_MALFORMED);
+        }
+    }
+
+    #[test]
+    fn copies_open_only_with_their_key_and_name() {
+        let vault = Vault {
+            id: "A".to_owned(),
+            material: [1; 32],
+        };
+        let mut copies = Map::new();
+        copies.insert("A".to_owned(), vault.encrypt("org.usir.x", b"value"));
+        assert_eq!(
+            vault.decrypt("org.usir.x", &copies).unwrap().as_deref(),
+            Some(&b"value"[..])
+        );
+        let err = vault.decrypt("org.usir.y", &copies).unwrap_err();
+        assert_eq!(err.code, codes::RECOVERY_INCOMPLETE);
+        let other = Vault {
+            id: "A".to_owned(),
+            material: [2; 32],
+        };
+        assert_eq!(
+            other.decrypt("org.usir.x", &copies).unwrap_err().code,
+            codes::RECOVERY_INCOMPLETE
+        );
+        let elsewhere = Vault {
+            id: "B".to_owned(),
+            material: [1; 32],
+        };
+        assert_eq!(elsewhere.decrypt("org.usir.x", &copies).unwrap(), None);
+    }
+}
