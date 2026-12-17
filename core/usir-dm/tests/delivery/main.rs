@@ -387,6 +387,25 @@ fn a_late_copy_of_an_older_epoch_confirms_nothing_of_the_new_one() {
     check(true, false, [0, 0], 3, &ops).unwrap();
 }
 
+/// Found by the properties: the peer's summary arrives on a new channel
+/// while a post is still on its way; the post lands on the server after the
+/// summary, and the server drops it before the peer fetches it. The summary
+/// did not have the message, so it goes on the channel too once the post is
+/// done, without waiting for the server's retention period.
+#[test]
+fn a_post_that_lands_after_the_peers_summary_goes_on_the_channel_too() {
+    use Op::*;
+    let ops = [
+        Send(1),
+        Connect(Path::Direct),
+        Deliver(0, 1),
+        CompletePost(1, PostOutcome::Stored),
+        Advance(73 * 60 * 60 * 1000),
+    ];
+    check(true, true, [0, 0], 0, &ops).unwrap();
+    check(true, false, [0, 0], 0, &ops).unwrap();
+}
+
 /// The figures in `docs/verification/10-delivery-ack.md`: what the generated
 /// cases actually exercise. `cargo test -p usir-dm --test delivery --
 /// --ignored --nocapture coverage`.
