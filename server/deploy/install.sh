@@ -25,14 +25,19 @@ DEFAULT_HOME=/opt/usir
 DEFAULT_INVITES=5
 INVITE_DAYS=30
 # Fixed by the images: Synapse's user, postgres in postgres:*-alpine, nogroup
-# in the coturn image.
+# in the coturn image, valkey in the valkey image.
 SYNAPSE_UID=991
 POSTGRES_UID=70
 COTURN_GID=65534
+VALKEY_UID=999
 # Ports on the host: the ingress proxy (80, 443), the relay (3478) and, on
-# 127.0.0.1, Caddy's health check, PostgreSQL and Synapse.
-TCP_PORTS="80 443 3478 2080 5432 8008"
+# 127.0.0.1, Caddy's health check, PostgreSQL, Synapse, the relay's statistics
+# (6390) and the relay's command line (5766).
+TCP_PORTS="80 443 3478 2080 5432 8008 6390 5766"
 UDP_PORTS="3478"
+# coturn's traffic reports, the one channel pattern both users of the relay's
+# statistics may use (usir_synapse.relay.traffic.TRAFFIC_PATTERN).
+TRAFFIC_PATTERN='turn/realm/*/user/*/allocation/*/traffic'
 
 usage() {
   cat <<'EOF'
@@ -437,6 +442,12 @@ ensure_secrets() {
   fi
   ensure_secret "$synapse/evidence_key" new_base64_key "$u" "$u"
   ensure_secret "$synapse/turn_secret" new_token "$u" "$u"
+  # The daily traffic cap (ADR 0011): coturn's password for its statistics, and
+  # the module's passwords for the statistics and for coturn's command line.
+  # Servers installed before the cap existed get them now.
+  ensure_secret "$s/turn_stats_coturn_password" new_token 0 0
+  ensure_secret "$synapse/turn_stats_password" new_token "$u" "$u"
+  ensure_secret "$synapse/turn_cli_password" new_token "$u" "$u"
   ensure_secret "$synapse/macaroon_secret_key" new_token "$u" "$u"
   ensure_secret "$synapse/form_secret" new_token "$u" "$u"
   # libpq's password file: Synapse's config names it instead of the password.
@@ -523,12 +534,18 @@ modules:
       auth:
         identity_key_path: /run/usir/identity_key
         admin_link_key_path: /run/usir/admin_link_key$email
-      # Temporary credentials for this server's coturn (shared secret).
+      # Temporary credentials for this server's coturn (shared secret), and each
+      # account's daily traffic cap: coturn's reports come through its
+      # statistics, sessions over the cap end through its command line
+      # (usir-admin config set relay.daily_mib=<MiB>).
       relay:
         turn_shared_secret_path: /run/usir/turn_secret
         uris:
           - "turn:$DOMAIN:3478?transport=udp"
           - "turn:$DOMAIN:3478?transport=tcp"
+        traffic:
+          stats: {port: 6390, password_path: /run/usir/turn_stats_password}
+          cli: {port: 5766, password_path: /run/usir/turn_cli_password}
       # The pages of the backend at https://$DOMAIN/admin/, built into the image.
       # Log in with a link from usir-admin link --name <who>.
       governance:
@@ -547,12 +564,34 @@ write_turn_config() {
     echo "# ---- This server (install.sh) ----"
     echo "realm=$DOMAIN"
     echo "static-auth-secret=$(cat "$HOME_DIR/secrets/synapse/turn_secret")"
+    echo "cli-password=$(cat "$HOME_DIR/secrets/synapse/turn_cli_password")"
+    printf 'redis-statsdb="ip=127.0.0.1 port=6390 user=coturn password=%s dbname=0 connect_timeout=30"\n' \
+      "$(cat "$HOME_DIR/secrets/turn_stats_coturn_password")"
     if [ "$NAT" = 1 ]; then
       echo "external-ip=$PUBLIC_IP/$RELAY_IP"
     fi
   } >"$file.new"
   chown "0:$COTURN_GID" "$file.new"
   chmod 0440 "$file.new"
+  mv "$file.new" "$file"
+}
+
+# The relay's statistics: the template, then the two users with the SHA-256 of
+# their passwords (the passwords themselves stay with coturn and the module).
+write_stats_config() {
+  local file=$HOME_DIR/secrets/turn-stats.conf s=$HOME_DIR/secrets
+  local coturn usir
+  coturn=$(tr -d '\n' <"$s/turn_stats_coturn_password" | sha256sum | cut -d' ' -f1)
+  usir=$(tr -d '\n' <"$s/synapse/turn_stats_password" | sha256sum | cut -d' ' -f1)
+  {
+    cat "$here/coturn/stats.conf"
+    echo
+    echo "# ---- This server (install.sh) ----"
+    echo "user coturn on #$coturn resetchannels &$TRAFFIC_PATTERN resetkeys -@all +publish +select +ping +auth"
+    echo "user usir on #$usir resetchannels &$TRAFFIC_PATTERN resetkeys -@all +psubscribe +punsubscribe +ping +auth"
+  } >"$file.new"
+  chown "$VALKEY_UID:$VALKEY_UID" "$file.new"
+  chmod 0400 "$file.new"
   mv "$file.new" "$file"
 }
 
@@ -669,10 +708,10 @@ compose() {
 }
 
 start() {
-  say "启动服务器（数据库、Synapse、入口代理、中继）"
+  say "启动服务器（数据库、Synapse、入口代理、中继和它的统计）"
   if ! compose up -d --force-recreate --remove-orphans --wait --wait-timeout 300; then
     compose ps || true
-    die "有容器没有正常启动。看日志：cd $HOME_DIR && docker compose logs synapse（或者 db、ingress、turn）"
+    die "有容器没有正常启动。看日志：cd $HOME_DIR && docker compose logs synapse（或者 db、ingress、turn、turn-stats）"
   fi
 }
 
@@ -711,6 +750,7 @@ summary() {
     echo "  证书：Let's Encrypt，自动续期"
   fi
   echo "  中继：$PUBLIC_IP 的 3478 端口（UDP 和 TCP），转发用 UDP 49152-49999"
+  echo "  中继的流量：每个账号每天 2 GiB，超过后当天不能再用。改：usir-admin config set relay.daily_mib=<MiB>"
   if [ -n "$SMTP_HOST" ]; then
     echo "  邮箱验证码：经 $SMTP_HOST 发送"
   else
@@ -754,6 +794,7 @@ main() {
   build_image
   write_server_yaml
   write_turn_config
+  write_stats_config
   write_env
   write_admin_command
   start

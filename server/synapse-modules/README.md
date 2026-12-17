@@ -210,7 +210,7 @@ usir-admin -c /data/homeserver.yaml call GET /reports            # 任何后台�
 
 ## 通话中继（`usir_synapse/relay/`）
 
-`GET /_usir/client/v1/relay/credentials`（要登录）给出中继 coturn 的临时凭据，按 TURN REST 的约定：用户名是 `<到期的 Unix 秒数>:<标签>`，口令是 `base64(HMAC-SHA1(共享密钥, 用户名))`。coturn 以 `use-auth-secret` 和同一把 `static-auth-secret` 自己核对口令和到期时间，模块从不连 coturn，也碰不到经中继的数据。标签是随机的，每个账号每个 UTC 日一个，不是账号 ID，只有模块知道它属于谁（`usir_relay_labels`，保留 3 天），以后按账号统计流量时用。每个账号 20 次之后每 30 秒一次。`server_info.relay` 写着有没有中继和经中继的单个文件上限。
+`GET /_usir/client/v1/relay/credentials`（要登录）给出中继 coturn 的临时凭据，按 TURN REST 的约定：用户名是 `<到期的 Unix 秒数>:<标签>`，口令是 `base64(HMAC-SHA1(共享密钥, 用户名))`。coturn 以 `use-auth-secret` 和同一把 `static-auth-secret` 自己核对口令，到期时间只在分配时核对（凭据过期后，已经在转发的会话照样刷新、转发下去），模块碰不到经中继的数据。标签是随机的，每个账号每个 UTC 日一个，不是账号 ID，只有模块知道它属于谁（`usir_relay_labels`，保留到它那天和最后一次有流量的那天之后 3 天），按账号统计流量用它。每个账号 20 次之后每 30 秒一次。`server_info.relay` 写着有没有中继和经中继的单个文件上限。
 
 ```yaml
 relay:
@@ -219,16 +219,20 @@ relay:
     - turn:turn.example.org:3478?transport=udp
     - turn:turn.example.org:3478?transport=tcp
     - turns:turn.example.org:443?transport=tcp
+  traffic:                                          # 每天的流量上限，可以不配（见下）
+    stats: {port: 6390, password_path: /run/usir/turn_stats_password}  # host 默认 127.0.0.1，user 默认 usir
+    cli: {port: 5766, password_path: /run/usir/turn_cli_password}
 ```
 
 两项都不配就没有中继：`server_info.relay.available` 为假，凭据接口答 404 `USIR_RELAY_UNAVAILABLE`。coturn 不写日志（它的会话日志带客户端地址），并且禁止转发到内网、本机和保留地址段，开发环境的 `server/deploy/dev/coturn/turnserver.conf` 是样板。
+
+每天的流量上限（`traffic.py`，做法和实测见 ADR 0011）：coturn 把每个分配转发的字节发布到同一台机器上的 Valkey（它的 `redis-statsdb`），每个方向满 2048 个包一次、分配结束时一次；模块在一个自己的线程里订阅，按标签把手机和中继之间两个方向的字节加起来，每 10 秒按标签加到账号当天（UTC）的一行里（`usir_relay_usage`）。Valkey 的访问控制只让 coturn 发布流量报告、只让模块订阅它们，coturn 的状态键和状态消息带着手机的地址，写不进去，模块也读不到。账号当天达到上限后，凭据接口答 429 `USIR_RELAY_QUOTA_EXCEEDED`，`retry_in_ms` 到下一个 UTC 日；模块经 coturn 只在本机的命令行切断这个账号的会话（对每个标签 `psp :<标签>`，再逐个 `cs`），报告还在来时每 60 秒最多再切一次。账号被暂停或注销时也切断它的会话，注销还删掉它的标签和计数。连不上 Valkey 时每次多等一倍再连（最多 60 秒），日志只记一次、只记错误的类型；Synapse 重启期间的报告会丢，只会少算。不配 `traffic` 就不限流量（开发环境）。一键安装的服务器都配了，见 `server/deploy/README.md`。
 
 | 可调数值 | 默认 | 作用 |
 | --- | --- | --- |
 | `relay.credential_ttl_minutes` | 60 | 凭据的有效期 |
 | `relay.max_file_mib` | 200 | 经中继传送的单个文件的上限 |
-
-每天的流量上限在第三阶段做：模块读 coturn 按用户名的用量，超限的账号当天不再拿到新凭据。
+| `relay.daily_mib` | 2048 | 每个账号每天经中继的流量上限（MiB），两个方向合计，按账号的等级缩放；0 不让用中继。配了 `traffic` 才执行 |
 
 ## 私聊的服务器端规则（`usir_synapse/dm/`）
 
@@ -263,6 +267,7 @@ relay:
 - 集成测试（`tests/integration/`）在子进程里启动真实的 Synapse 1.167.0（SQLite），加载 `UsirModule`、开发登录模块和只供测试的 `probe_module`，经 HTTP 检查访问令牌、后台会话和来源检查、按地址限速、服务账号调用管理接口（包括查询、隔离、解除隔离和删除上传的文件，按编号读消息和撤回的消息）、服务账号连发超过 Synapse 限速的邀请、格式错误的请求体不进日志，以及回调拒绝请求时的应答与 `contracts/testvectors/errors/callback.json` 完全一致（这依赖 Synapse 没有写进文档的行为，升级 Synapse 时这个测试必须通过）。登录部分跑通密钥身份的注册、令牌登录、接管和完成接管，并确认别的设备 ID、不带设备 ID 和密码登录都被登录检查拒绝；更换密钥之后别的设备的访问令牌失效、接管取消、旧密钥领到还没用的登录令牌被拒、旧密钥答 `USIR_AUTH_KEY_SUPERSEDED`，新密钥登录同一个账号。二次验证部分跑通移除设备时 401 里只有 `org.usir.reauth`、凭证通过那一次会话、凭证去 `/login` 被拒，Synapse 自带的注销即使通过了二次验证也被拒，模块的注销不需要设备、注销后密钥身份不能再注册、被暂停的账号注销后 Synapse 的暂停标记还在，以及二次验证的邮件写明用途、它的验证码不能登录。
 - 配置基线（`tests/integration/test_baseline.py`）：Synapse 先读 `server/deploy/dev/synapse/baseline.yaml`，再读测试自己的配置（除 `rc_login` 外不设限速），审核人连续批准 10 个人进入有 30 个频道的社群（310 个邀请，再 310 次加入）没有一次 429，用时打印出来（`-s`）；第 11 条消息被模块拒绝，表情回应和删除也计数，状态事件不计，被拒的消息可以用同一个事务号重发，服务账号不计数。
 - `tests/auth/` 是 `auth` 的单元测试，`tests/auth/harness.py` 搭好带 `auth` 的假服务器和登录的帮手函数（`make_server(email=True)` 配好邮箱登录，邮件进 `RecordingMailer`），`tests/auth/smtp_sink.py` 是一个只在内存里收信的 SMTP 服务器，单元测试和集成测试都用它。集成测试经它跑通邮箱验证码的注册和登录，并确认地址和验证码没有进 Synapse 的日志和数据库。短信同样：`make_server(sms=True)` 的短信进 `RecordingSms`，`tests/auth/sms_sink.py` 是只在内存里收请求的 HTTP 服务器，集成测试经它跑通手机验证码的注册和登录、服务商出错时的 502，并确认号码、验证码和令牌没有进日志。后台部分在真实 Synapse 上跑通登录链接换会话、Cookie 的属性、链接不能用第二次、邀请码和可调数值的接口，以及命令行脚本的每个命令（`test_admin_command_line`，结束后没有留下会话）。
-- 正式部署（`tests/deploy/`）：一键安装的自检脚本 `server/deploy/selfcheck.py` 的 STUN 和 TURN 报文，对照 RFC 5769 的样例（带长期凭据的 MESSAGE-INTEGRITY）；`server/deploy/` 里各文件的约束：镜像的 Synapse 版本与 `requirements-dev.txt` 一致、只装 `usir_synapse`，四个服务都用宿主网络、镜像按摘要固定，PostgreSQL 和 Synapse 只听 127.0.0.1，密钥只从文件读，入口代理和中继的隐私规则，日志不记请求。安装脚本本身要 Docker，测法见 `server/deploy/README.md`。
+- 正式部署（`tests/deploy/`）：一键安装的自检脚本 `server/deploy/selfcheck.py` 的 STUN 和 TURN 报文，对照 RFC 5769 的样例（带长期凭据的 MESSAGE-INTEGRITY）；`server/deploy/` 里各文件的约束：镜像的 Synapse 版本与 `requirements-dev.txt` 一致、只装 `usir_synapse`，五个服务都用宿主网络、镜像按摘要固定，PostgreSQL、Synapse 和中继的统计只听 127.0.0.1，密钥只从文件读，入口代理和中继的隐私规则，日志不记请求，安装脚本写给中继和统计的密码；自检的流量一项对着 `tests/relay/fakes.py` 的替身和一个假中继跑。安装脚本本身要 Docker，测法见 `server/deploy/README.md`。
+- 中继（`tests/relay/`）：`tests/relay/fakes.py` 是照 Valkey 9.2 和 coturn 4.19.2 实测写的替身，Valkey 按安装脚本的访问控制答（不带密码只能 `PING`，模块的用户只能订阅流量报告），coturn 的命令行有密码、`psp`、`cs` 和 `quit`，两个都在本机的线程里跑、记下模块发来的命令；`test_traffic.py` 对着它们测计数、上限、切断、重连和日志里没有标签和会话编号。
 - 私聊（`tests/dm/`）：`tests/dm/fakes.py` 照 Synapse 1.167 的顺序调回调（先问全部垃圾检查回调、管理员跳过，事件建立前 `check_event_allowed`、之后 `on_new_event`；别的服务器的房间在本服务器的用户加入前不可知），假事件的 `unsigned` 不是 `Mapping`、内容不是 `dict`，和 Synapse 的 Rust 事件一样，另有一个测试直接用 Synapse 的事件类。`tests/integration/test_dm.py` 在真实的 Synapse 上跑通模板、两个账号、房间类别（经社群接口建的社群可以加入）、写状态的限制和两个频率上限。两台服务器之间的情形（别的服务器的邀请、加入后才知道的房间、恶意的服务器放行第三个账号）在开发环境里跑 `tests/e2e/wp1/dm_rules.py`。
 - PostgreSQL 上的启动由开发环境的冒烟测试（`tools/dev/env.sh smoke`）覆盖。
