@@ -35,11 +35,25 @@ start() {
     sudo tee /etc/udev/rules.d/99-kvm4all.rules >/dev/null
   sudo udevadm control --reload-rules
   sudo udevadm trigger --name-match=kvm
+  # The emulator's QEMU links PulseAudio's client library even with
+  # -no-audio, and the runner image does not have it.
+  if [ ! -e /usr/lib/x86_64-linux-gnu/libpulse.so.0 ]; then
+    sudo apt-get update -qq
+    sudo apt-get install -y -qq --no-install-recommends libpulse0 >/dev/null
+  fi
+  # On the runner avdmanager put the AVD where the emulator did not look
+  # (it searches $ANDROID_AVD_HOME, then $ANDROID_SDK_HOME/avd, then
+  # ~/.android/avd): give both the same directory.
+  export ANDROID_AVD_HOME="${ANDROID_AVD_HOME:-$HOME/.android/avd}"
+  mkdir -p "$ANDROID_AVD_HOME"
 
   yes | "$SDKMANAGER" --licenses >/dev/null || true
   "$SDKMANAGER" --install emulator platform-tools "$IMAGE" >/dev/null
   echo no | "$AVDMANAGER" create avd --force --name usir --package "$IMAGE" --device pixel_6 >/dev/null
 
+  # Libraries QEMU cannot find, all of them: the loader stops at the first.
+  LD_LIBRARY_PATH="$SDK/emulator/lib64:$SDK/emulator/lib64/qt/lib" \
+    ldd "$SDK/emulator/qemu/linux-x86_64/qemu-system-x86_64" 2>/dev/null | grep 'not found' || true
   "$EMULATOR" -version 2>&1 | sed -n 1p || true
   # Prints whether KVM is usable; the x86_64 image does not run without it.
   "$EMULATOR" -accel-check || true
