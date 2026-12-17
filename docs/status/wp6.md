@@ -15,6 +15,10 @@
   - #32、#47（目录和举报的接口、目录搜索改 POST）：`DirectoryApi` 还没开始写，写时直接用 `POST /_usir/client/v1/directory/search`，不受影响。
   - #147（私聊的保留天数、每台服务器各自保留社群消息）：`dm_days` 不归本包；另一台服务器上的成员可能更早看不到旧消息，视图的保留期提示按成员自己服务器的 `server_info` 给出。
   - #160（社群预览）：加入前的预览按 `Preview` 显示，入群问题只在申请后审核的社群里有，成员数不含服务账号；`USIR_COMMUNITY_DISSOLVED`、`USIR_GOVERNANCE_COMMUNITY_BLOCKED` 和 `USIR_COMMUNITY_REMOTE_UNREACHABLE` 各有提示，写 `CommunitiesApi` 的预览时照此实现。
+  - #176（举报的收件方预览 `previewReportRecipients`）：举报社群本身时，App 先用它列出收件方再提交；成员和消息的举报 7 天没人确认、App 提出改为向运营者举报这个社群时也先预览。举报人切换“转交”时再预览一次。
+  - #180（`confirmMedia` 的核对）：群文件和频道里的文件在发出文件消息之后，用那条消息的事件 ID 确认；社群头像用空间的 `m.room.avatar` 事件确认。接 WP2 的文件接口时照此实现，现在的代码不受影响。
+  - #186（服务器可达性 `getServerReachability`）：视图的“服务器连得上”（`view::Context::server_reachable`）取自它，结果最多一分钟前，不用更频繁地问；答 403 `USIR_GOVERNANCE_SERVER_BLOCKED` 时提示本服务器不和那台服务器打交道，不当作连不上。
+  - #200（上架资料的分类改为目录的分类键）：App 写上架资料时只用 `GET /_usir/client/v1/directory/categories`（本服务器转发目录的分类）给出的键；`events.rs` 读上架资料时照旧，格式不对的由服务器拒绝。
 
 ## 下一步
 
