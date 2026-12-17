@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! The C7 test vectors of `contracts/testvectors/`: account IDs, canonical
-//! JSON, signatures, OIDC nonces, and WP4's identity formats and links. Every
+//! JSON, signatures, OIDC nonces, and WP4's identity formats, links and
+//! encrypted records. Every
 //! case of every file these formats cover runs here, so Rust gives the same
 //! answers as the Python reference implementation, the server modules and
 //! the website.
@@ -18,6 +19,7 @@ use usir_security::declaration::{self, ChainComparison};
 use usir_security::key_reauth::{self, ReauthPurpose};
 use usir_security::links::{Link, MigrationCode, OidcOutcome, Site};
 use usir_security::mnemonic::{self, Language};
+use usir_security::sealed::{self, RecordKey};
 use usir_security::seed::IdentitySeed;
 use usir_security::{b64, key_login, oidc_nonce, rotation_proof, signing};
 use usir_types::time::Timestamp;
@@ -822,4 +824,57 @@ fn links_read_as_the_vectors_show() {
             Err(e) => assert_eq!(e.code(), text(case, "result"), "{}", id(case)),
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// sealed/
+
+fn record_key(data: &Json, name: &str) -> RecordKey {
+    RecordKey::from_secret(text(&data["keys"], name)).unwrap_or_else(|| panic!("no record key {name}"))
+}
+
+#[test]
+fn sealed_records() {
+    let data = load("sealed/sealed.json");
+    for case in cases(&data, "derive") {
+        let key = record_key(&data, text(case, "key"));
+        assert_eq!(b64::encode(&key.key_id()), text(case, "kid"));
+        let mut encryption_key = [0u8; 32];
+        Hkdf::<Sha256>::new(None, &key32(text(&data["keys"], text(case, "key"))))
+            .expand(b"usir-sealed-v1:key", &mut encryption_key)
+            .unwrap();
+        assert_eq!(b64::encode(&encryption_key), text(case, "encryption_key"));
+    }
+    for case in cases(&data, "seal") {
+        let key = record_key(&data, text(case, "key"));
+        let (ctx, user, room) = (text(case, "ctx"), text(case, "user_id"), text(case, "room_id"));
+        let record = built(&case["record"]);
+        assert_eq!(record.to_canonical().unwrap(), text(case, "plaintext"), "{}", id(case));
+        assert_eq!(
+            sealed::additional_data(ctx, user, room),
+            text(case, "additional_data").as_bytes(),
+            "{}",
+            id(case)
+        );
+        let nonce = b64::decode_array(text(case, "nonce")).unwrap();
+        let made = sealed::seal(&key, &nonce, ctx, user, room, &record).unwrap();
+        assert_eq!(made, built(&case["sealed"]), "{}", id(case));
+    }
+    let mut valid = 0;
+    for case in cases(&data, "open") {
+        let key = record_key(&data, text(case, "key"));
+        let (ctx, user, room) = (text(case, "ctx"), text(case, "user_id"), text(case, "room_id"));
+        let opened = sealed::open(&key, ctx, user, room, &built(&case["sealed"]));
+        assert_eq!(
+            result_of(opened.clone(), |e| e.code()),
+            text(case, "result"),
+            "{}",
+            id(case)
+        );
+        if let Ok(record) = opened {
+            assert_eq!(record, built(&case["record"]), "{}", id(case));
+            valid += 1;
+        }
+    }
+    assert_eq!(valid, 4);
 }
