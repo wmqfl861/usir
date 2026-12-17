@@ -240,9 +240,27 @@ def wait_healthy(server: Homeserver, timeout_s: float = 120) -> None:
     )
 
 
+def clear_backoff(restarted: Homeserver) -> None:
+    """Undo what the restart did to federation between the two servers.
+
+    While a server is down, the other one may fail to reach it (its ingress answers
+    502) and then backs off from it for ten minutes, Synapse's
+    ``destination_min_retry_interval``: joins over federation fail at once in that
+    time. A request that ignores the backoff and succeeds clears it, as a profile
+    lookup does; both ways round, in case the restarted server had failed too."""
+    other = HS2 if restarted.name == HS1.name else HS1
+    for asking, answering in ((other, restarted), (restarted, other)):
+        target = answering.login("federation-beacon")
+        viewer = asking.login("federation-beacon")
+        status, body = viewer.call("GET", f"/_matrix/client/v3/profile/{q(target.user_id)}")
+        if status != 200:
+            raise RequestFailed("GET", "profile", status, body)
+
+
 def restart(server: Homeserver) -> None:
     compose("restart", server.service)
     wait_healthy(server)
+    clear_backoff(server)
 
 
 def kill(server: Homeserver) -> None:
@@ -253,6 +271,7 @@ def kill(server: Homeserver) -> None:
 def start(server: Homeserver) -> None:
     compose("start", server.service)
     wait_healthy(server)
+    clear_backoff(server)
 
 
 def sql(server: Homeserver, statement: str) -> str:

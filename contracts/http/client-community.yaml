@@ -58,9 +58,16 @@ paths:
       summary: Community preview for a link or QR code
       description: >
         When the community is on another server, this server fetches
-        GET /_usir/public/v1/join_info/{space_id} from it. Invite-only communities also
-        return their data, without a join question. Falls back to the standard Matrix room
-        summary only when the other server does not run the U社 module.
+        GET /_usir/public/v1/join_info/{space_id} from it, through Synapse's federation
+        client, and passes on only what fits Preview, cut to its limits; any other answer,
+        429, 5xx or none at all is USIR_COMMUNITY_REMOTE_UNREACHABLE. Before fetching, it
+        refuses servers it does not deal with (USIR_GOVERNANCE_SERVER_BLOCKED) and
+        communities it blocked (USIR_GOVERNANCE_COMMUNITY_BLOCKED). Invite-only
+        communities also return their data, without a join question. Falls back to the
+        standard Matrix room summary only when the other server does not run the U社
+        module (it answers the path with an error other than USIR_COMMUNITY_NOT_FOUND and
+        USIR_COMMUNITY_DISSOLVED, such as 404 M_UNRECOGNIZED), and only for a space. Rate
+        limited per account.
       parameters:
         - {name: server_name, in: query, required: true, schema: {$ref: 'common.yaml#/components/schemas/ServerName'}}
         - {name: space_id, in: query, required: true, schema: {$ref: 'common.yaml#/components/schemas/RoomId'}}
@@ -70,9 +77,18 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Preview'}
+        '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+        '403': {$ref: 'common.yaml#/components/responses/Forbidden'}
         '404': {$ref: 'common.yaml#/components/responses/NotFound'}
+        '410':
+          description: The community was dissolved.
+          content:
+            application/json:
+              schema: {$ref: 'common.yaml#/components/schemas/Error'}
+        '429': {$ref: 'common.yaml#/components/responses/TooManyRequests'}
         '502': {$ref: 'common.yaml#/components/responses/Unavailable'}
-      x-usir-errors: [USIR_COMMUNITY_NOT_FOUND, USIR_COMMUNITY_DISSOLVED, USIR_COMMUNITY_REMOTE_UNREACHABLE, USIR_GOVERNANCE_SERVER_BLOCKED]
+      x-usir-errors: [USIR_COMMUNITY_NOT_FOUND, USIR_COMMUNITY_DISSOLVED, USIR_COMMUNITY_REMOTE_UNREACHABLE, USIR_GOVERNANCE_SERVER_BLOCKED, USIR_GOVERNANCE_COMMUNITY_BLOCKED]
   /_usir/client/v1/media/declare:
     post:
       operationId: declareMedia
@@ -272,14 +288,23 @@ components:
   schemas:
     Preview:
       type: object
+      description: >
+        What is in effect: the settings and join question the community's server accepted
+        (contracts/events/community/), the name and avatar of the space.
       required: [v, name, member_count, join_mode]
       properties:
         v: {$ref: 'common.yaml#/components/schemas/V'}
-        name: {type: string, maxLength: 64}
+        name: {type: string, maxLength: 64, description: The space's name, cut to 64 characters.}
         avatar: {$ref: 'common.yaml#/components/schemas/MxcUri'}
-        member_count: {type: integer, minimum: 0}
+        member_count:
+          type: integer
+          minimum: 0
+          description: Joined members of the space, without the service account; at most a minute old.
         join_mode: {$ref: 'common.yaml#/components/schemas/JoinMode'}
-        join_question: {type: string, maxLength: 500, description: Absent for invite-only communities.}
+        join_question:
+          type: string
+          maxLength: 500
+          description: Only while the community takes applications (join_mode approval) and has a question; absent for open and invite-only communities.
     Usage:
       type: object
       required: [used_bytes, limit_bytes]

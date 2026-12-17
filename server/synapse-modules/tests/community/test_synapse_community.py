@@ -11,11 +11,13 @@ contracts/errors/. Federation is covered by the two-server tests of the dev envi
 from __future__ import annotations
 
 import time
+import urllib.parse
 from collections.abc import Iterator
 
 import pytest
 from wp2_synapse import (
     NS,
+    SERVER_NAME,
     SERVICE,
     Synapse,
     create,
@@ -193,6 +195,43 @@ def test_server_info_names_the_community_limits(synapse: Synapse) -> None:
         "community_days_max": 365,
         "dm_days": 3,
     }
+
+
+def test_the_preview_and_join_info_show_what_is_in_effect(synapse: Synapse) -> None:
+    owner = login(synapse, "previewer")
+    space_id, _ = create(owner, name="预览会", join_mode="approval")
+    question = {"v": 1, "question": "你是怎么知道这个社群的？"}
+    status, body = owner.put_state(space_id, f"{NS}.community.join_question", "", question)
+    assert status == 200, body
+    reader = login(synapse, "reader")
+
+    def preview(server_name: str) -> tuple[int, dict]:
+        query = urllib.parse.urlencode({"server_name": server_name, "space_id": space_id})
+        status, answer = reader.call("GET", f"/_usir/client/v1/communities/preview?{query}")
+        return status, dict(answer)
+
+    def accepted() -> dict | None:
+        status, answer = preview(SERVER_NAME)
+        assert status == 200, answer
+        return answer if "join_question" in answer else None
+
+    shown = wait_for("the accepted join question", accepted)
+    assert shown == {
+        "v": 1,
+        "name": "预览会",
+        "member_count": 1,
+        "join_mode": "approval",
+        "join_question": "你是怎么知道这个社群的？",
+    }
+    # Other servers' modules fetch the same without logging in.
+    assert synapse.request("GET", f"/_usir/public/v1/join_info/{q(space_id)}") == (200, shown)
+    status, missing = synapse.request("GET", f"/_usir/public/v1/join_info/{q('!nothing')}")
+    assert (status, missing["errcode"]) == (404, "USIR_COMMUNITY_NOT_FOUND")
+    # Synapse's federation client refuses addresses in ip_range_blocklist at once.
+    status, answer = preview("127.0.0.1:9")
+    assert (status, answer["errcode"]) == (502, "USIR_COMMUNITY_REMOTE_UNREACHABLE")
+    status, answer = preview("not a server")
+    assert (status, answer["errcode"]) == (400, "M_INVALID_PARAM")
 
 
 def test_the_log_holds_no_message_text_and_no_module_errors(synapse: Synapse) -> None:

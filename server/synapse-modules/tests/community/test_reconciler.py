@@ -299,6 +299,23 @@ def test_switching_to_approval_encrypts_every_channel_and_keeps_new_members_wait
     assert "pending_invites" not in server.api.room(space_id).content(ev.STATUS)
 
 
+def test_switching_to_invite_only_encrypts_every_channel_and_later_ones_too() -> None:
+    server = start_server()
+    space_id = server.create_community("owner")
+    write(server, OWNER, space_id, ev.SETTINGS, settings(server, space_id, join_mode="invite"))
+    server.settle()
+    assert server.api.room(space_id).content(plan.JOIN_RULES) == {"join_rule": "invite"}
+    current = server.api.room(space_id).content(ev.CHANNELS)
+    added = {"key": "books", "name": "书单", "kind": "chat", "order": 3}
+    write(server, OWNER, space_id, ev.CHANNELS, {"v": 1, "channels": [*current["channels"], added]})
+    server.settle()
+    rooms = channels(server, space_id)
+    assert set(rooms) == {"general", "announcements", "files", "books"}
+    assert all(
+        server.api.room(r).content(plan.ENCRYPTION_TYPE) == plan.ENCRYPTION for r in rooms.values()
+    )
+
+
 def test_a_new_channel_takes_in_everyone_at_once() -> None:
     server = start_server()
     space_id = server.create_community("owner", join_mode="approval")
