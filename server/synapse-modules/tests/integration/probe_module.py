@@ -7,8 +7,9 @@ invite more people at once than Synapse's rate limits allow anyone else, so that
 test sees the router, the admin session checks, the admin API client and the service
 account's exemption working inside a real Synapse. For the configuration baseline
 (test_baseline.py), one route builds a community of a space and channels made by the
-service account with the caller joined to every room, and one has the service account
-send more messages at once than the module's message limit allows anyone else.
+service account with the caller joined to every room, one has the service account
+send more messages at once than the module's message limit allows anyone else, and one
+shows what Synapse made of the baseline's settings for large communities.
 
 ``CallbackProbe`` rejects the requests named in ``TRIGGERS`` the way the subpackages
 will, with ``callback_rejection`` and ``UsirError`` and the codes of
@@ -201,6 +202,9 @@ class ProbeModule:
             access=Access.USER,
             owner="probe",
         )
+        router.add(
+            Group.CLIENT, "GET", "/probe/config", self._config, access=Access.USER, owner="probe"
+        )
 
     @staticmethod
     def parse_config(config: dict[str, Any]) -> dict[str, Any]:
@@ -303,3 +307,18 @@ class ProbeModule:
                 }
             )
         return 200, {"sent": SERVICE_MESSAGES}
+
+    async def _config(self, call: Call) -> tuple[int, dict[str, Any]]:
+        """Synapse's own reading of the baseline. Only this probe looks at Synapse's
+        configuration; the modules never do."""
+        config = self._api._hs.config
+        federation = config.ratelimiting.rc_federation
+        return 200, {
+            "event_cache_size": config.caches.event_cache_size,
+            "rc_federation": {
+                "concurrent": federation.concurrent,
+                "reject_limit": federation.reject_limit,
+                "sleep_limit": federation.sleep_limit,
+            },
+            "update_user_directory": config.worker.should_update_user_directory,
+        }

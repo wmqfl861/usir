@@ -5,6 +5,10 @@
 # WP1 owns the values. Version 1 (WP1, first phase) raises rc_message after
 # measuring the approval of ten members into a community of 30 channels: the
 # message rate limit of the requirements is counted by the module instead.
+# Version 2 (WP1, first phase) follows the measurement of a community of 5000
+# members with a server of one core and 2 GB (verification 14): no process
+# updates the user directory, the event cache keeps 100K events, and another
+# server's requests queue up to 1000 before they are refused.
 # Production configurations start from this file. Every development homeserver
 # loads it first, then common.yaml, the rate-limit file of the chosen mode and
 # its own hs<N>.yaml.
@@ -32,6 +36,15 @@ enable_3pid_changes: false
 # ---- Finding people: account ID, QR code, link, members of a shared community -
 user_directory:
   enabled: false
+# enabled: false only empties the search results. Synapse still keeps the
+# directory up to date in the background: for every room that is not public it
+# stores each pair of a local member and another member. A community of 5000
+# members filled 250 MB on a server with 50 of them and more than 700 MB on the
+# server hosting it, and kept that server busy long after (verification 14). U社
+# has no use for the directory, so no process updates it: this option names the
+# worker that does, and no worker has this name. A Synapse upgrade that
+# schedules a rebuild of the directory still fills it once.
+update_user_directory_from_worker: usir-no-user-directory
 presence:
   enabled: false
 
@@ -84,9 +97,33 @@ rc_joins_per_room: {per_second: 50, burst_count: 100}
 # common.messages_per_minute, default 12, and common.message_burst, default
 # 10). What is left here bounds the membership and state events.
 rc_message: {per_second: 2, burst_count: 400}
+# Defaults: three requests of one server at a time, past ten a second each waits
+# half a second, and past 50 waiting they are refused with 429. The server that
+# gets the 429 takes this one for unreachable for 10 minutes: meanwhile its
+# members can neither join nor send here. When 2000 members of a large community
+# logged in again within 40 seconds, the other server fetched each new device
+# list at once, up to 86 requests in flight; with the default three of its ten
+# joins failed (verification 14, finding 5). Only the queue is longer: a waiting
+# request takes little memory, and the work still runs three at a time.
+rc_federation: {reject_limit: 1000}
 # rc_room_creation keeps the default: ordinary accounts can only create DM
 # rooms, and the service account is exempt.
 
+# ---- Caches --------------------------------------------------------------------
+# Default 10K. Synapse reads the whole state of a room before the module checks
+# an event (check_event_allowed) and again before it tells the module of a new
+# one (on_new_event): in a channel of 5000 members some 5000 events each time.
+# When the state of the busy rooms does not fit, every read goes to the
+# database, 0.5 to 0.7 seconds for such a channel instead of 0.13 to 0.18, and
+# members join at half the speed (verification 04, finding 8). A cached event
+# takes about 5 KB, a full cache about 0.5 GB; a server of one core and 2 GB
+# built a community of 5000 members with it (verification 14). A top-level
+# option, not one under caches. The state of 5000 members in 30 channels is more
+# than this (155K events): each new member's joins read part of it from the
+# database.
+event_cache_size: 100K
+
+# ---- Media ---------------------------------------------------------------------
 # Default 5. Sending nine pictures at once reserves nine media addresses.
 max_pending_media_uploads: 20
 # Files through the official servers are at most 100 MB.
