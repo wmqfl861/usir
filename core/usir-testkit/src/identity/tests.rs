@@ -10,7 +10,7 @@ use futures::executor::block_on;
 use futures::{FutureExt, StreamExt};
 use usir_types::Timestamp;
 use usir_types::crypto::{OwnCrossSigning, PeerCrossSigning};
-use usir_types::identity::{ContactAction, IdentityVerdict};
+use usir_types::identity::ContactAction;
 
 use super::*;
 use crate::clock::ManualClock;
@@ -725,8 +725,9 @@ fn a_declaration_the_server_does_not_keep_is_an_error() {
             alice.identity.check_own_declaration().await.unwrap(),
             OwnDeclaration::Published
         );
-        // Later than the ones the server dropped, which it may still show.
-        assert_eq!(declared_ts(setup.network.declaration(&alice_id)), START + 60_002);
+        // Later than the ones the server dropped, which it may still show,
+        // and dated to the day.
+        assert_eq!(declared_ts(setup.network.declaration(&alice_id)), START + 3);
     });
 }
 
@@ -855,7 +856,7 @@ fn contacts_are_checked_against_what_is_remembered() {
             drain(&mut events),
             [
                 IdentityEvent::ContactChanged(rotated),
-                confirmation(&alice_id, &master_key, Some(end(1, &k1)), Some(START + 60_000), false),
+                confirmation(&alice_id, &master_key, Some(end(1, &k1)), Some(START + 1), false),
                 IdentityEvent::ContactChanged(shorter),
                 IdentityEvent::ContactChanged(forked),
             ]
@@ -996,7 +997,7 @@ fn a_new_master_key_needs_a_confirmation_and_an_old_one_warns() {
             drain(&mut events),
             [
                 IdentityEvent::ContactChanged(changed),
-                confirmation(&alice_id, &reset_key, Some(end(0, &k0)), Some(START + 60_000), false),
+                confirmation(&alice_id, &reset_key, Some(end(0, &k0)), Some(START + 1), false),
                 IdentityEvent::ContactChanged(rotated),
                 confirmation(
                     &alice_id,
@@ -1174,6 +1175,7 @@ fn a_missing_declaration_warns_only_when_the_root_id_is_known() {
     block_on(async {
         let alice = setup.key_account(80).await;
         let alice_id = alice.user_id();
+        let master_key = alice.master_key().await;
         let bob = setup.regular_account("bob", 81).await;
         let carol = setup.regular_account("carol", 82).await;
         bob.check(&alice_id).await;
@@ -1183,16 +1185,38 @@ fn a_missing_declaration_warns_only_when_the_root_id_is_known() {
         assert_eq!(key_part(&removed).declaration, DeclarationStatus::Missing);
         assert_eq!(removed.verdict(), IdentityVerdict::Warning);
         assert_eq!(removed.action(None), ContactAction::Refuse);
+        // Alice's phone publishes it again on its own; verifying in person
+        // does not stand in for it.
+        let refused = bob.identity.verify_in_person(&alice_id, &master_key).await.unwrap_err();
+        assert_eq!(code(refused), (ErrorKind::Conflict, codes::IN_PERSON_MISMATCH.into()));
 
         // Nothing binds the master key for whoever has not seen the root ID:
-        // shown apart, and asked.
+        // shown apart, and no direct chat or invitation until the user
+        // verified the master key in person.
         let unseen = carol.check(&alice_id).await;
         assert_eq!(unseen.verdict(), IdentityVerdict::Unbound);
         assert_eq!(key_part(&unseen).accounts, KnownAccounts::None);
         assert_eq!(remembered(&unseen), None);
-        assert_eq!(unseen.action(unseen.master_key.as_ref()), ContactAction::Ask);
+        assert!(!unseen.verified);
+        assert_eq!(unseen.action(unseen.master_key.as_ref()), ContactAction::Refuse);
+        let scanned = MasterKey::new("fakemasterkey-scanned");
+        let wrong = carol.identity.verify_in_person(&alice_id, &scanned).await.unwrap_err();
+        assert_eq!(code(wrong), (ErrorKind::Conflict, codes::IN_PERSON_MISMATCH.into()));
+        let verified = carol.identity.verify_in_person(&alice_id, &master_key).await.unwrap();
+        assert_eq!(verified.verdict(), IdentityVerdict::Unbound);
+        assert!(verified.verified);
+        assert_eq!(remembered(&verified), None);
+        assert_eq!(verified.action(None), ContactAction::Proceed);
+        assert_eq!(verified.action(Some(&scanned)), ContactAction::Ask);
+        assert_eq!(carol.check(&alice_id).await, verified);
+        // Only for that master key.
+        setup.server.replace_identity(&alice_id).unwrap();
+        let replaced = carol.check(&alice_id).await;
+        assert!(!replaced.verified);
+        assert_eq!(replaced.action(replaced.master_key.as_ref()), ContactAction::Refuse);
 
-        // So is a new key identity before it set up cross-signing.
+        // So is a new key identity before it set up cross-signing, and there
+        // is no master key to verify.
         let dave = setup.phone(83);
         let new = dave
             .identity
@@ -1203,7 +1227,14 @@ fn a_missing_declaration_warns_only_when_the_root_id_is_known() {
         let early = carol.check(&new.identity.user_id).await;
         assert_eq!(early.master_key, None);
         assert_eq!(early.verdict(), IdentityVerdict::Unbound);
+        assert_eq!(early.action(None), ContactAction::Refuse);
         assert_eq!(early.shown(), None);
+        let nothing = carol
+            .identity
+            .verify_in_person(&new.identity.user_id, &scanned)
+            .await
+            .unwrap_err();
+        assert_eq!(code(nothing), (ErrorKind::Conflict, codes::IN_PERSON_MISMATCH.into()));
     });
 }
 
@@ -1263,7 +1294,7 @@ fn peer_records_are_compared_in_full() {
         let record = RecordedIdentity {
             master_key: master_key.clone(),
             chain_end: end(1, &chain[1]),
-            declaration_ts: START + 60_000,
+            declaration_ts: declared_ts(genuine.clone()),
             updated_ts: START + 60_000,
         };
         // A rotation shown by whoever holds the retired root key.
@@ -1400,7 +1431,7 @@ fn a_restored_phone_recognises_an_old_declaration_from_the_record() {
         let record = RecordedIdentity {
             master_key: alice.master_key().await,
             chain_end: end(0, &k0),
-            declaration_ts: START + 60_000,
+            declaration_ts: declared_ts(setup.network.declaration(&alice_id)),
             updated_ts: START + 60_000,
         };
         assert_eq!(
@@ -1473,7 +1504,7 @@ fn the_root_id_on_another_account_is_only_recognised() {
             DeclarationStatus::Valid {
                 chain: ChainComparison::Same,
                 presented: end(0, &k0),
-                ts: START + 120_000,
+                ts: START + 1,
                 master_key: MasterKeyBinding::Accepted,
             }
         );
@@ -1506,7 +1537,7 @@ fn the_root_id_on_another_account_is_only_recognised() {
                     &moved_id,
                     &moved.master_key().await,
                     Some(end(0, &k0)),
-                    Some(START + 60_000),
+                    Some(START),
                     false
                 ),
                 IdentityEvent::ContactChanged(old),

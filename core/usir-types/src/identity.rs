@@ -426,7 +426,8 @@ pub enum IdentityVerdict {
     /// its root ID: its master key is bound to nothing, so only the server
     /// vouches for it, and the server can bring this state about. Show it
     /// apart from a bound one; it is never marked as checked by its account
-    /// ID.
+    /// ID. No direct chat with it and no invitation until the user verified
+    /// its master key in person (`identity.md`, "没有声明的密钥身份").
     Unbound,
     /// The declaration is valid but asks the user: it extends the chain (the
     /// contact rotated its key), binds another master key (it reset its
@@ -474,7 +475,9 @@ pub struct IdentityCheck {
     /// The master cross-signing key the account uses now; `None` when it has
     /// no cross-signing identity.
     pub master_key: Option<MasterKey>,
-    /// The logged-in account has verified this master key.
+    /// The logged-in account verified this master key: in person on this
+    /// device ([`IdentityProvider::verify_in_person`]), or with the SDK's
+    /// user verification. Lost when the account's master key changes.
     pub verified: bool,
     /// Only for a key identity (`AccountKind::Key`); `None` for every other
     /// account.
@@ -509,14 +512,15 @@ impl IdentityCheck {
     /// account (WP5), if any: the table "核对的结论" of `identity.md`.
     ///
     /// `Warning` refuses and `Changed` asks whatever was registered. An
-    /// `Unbound` key identity asks (`identity.md`, "没有声明的密钥身份").
-    /// Otherwise a master key other than the registered one asks, and the
-    /// rest proceeds.
+    /// `Unbound` key identity refuses until its master key was verified in
+    /// person (`identity.md`, "没有声明的密钥身份"). Otherwise a master key
+    /// other than the registered one asks, and the rest proceeds.
     pub fn action(&self, registered: Option<&MasterKey>) -> ContactAction {
         match self.verdict() {
             IdentityVerdict::Warning => ContactAction::Refuse,
-            IdentityVerdict::Changed | IdentityVerdict::Unbound => ContactAction::Ask,
-            IdentityVerdict::NoObjection => match registered {
+            IdentityVerdict::Unbound if !self.verified => ContactAction::Refuse,
+            IdentityVerdict::Changed => ContactAction::Ask,
+            IdentityVerdict::NoObjection | IdentityVerdict::Unbound => match registered {
                 Some(registered) if self.master_key.as_ref() != Some(registered) => ContactAction::Ask,
                 _ => ContactAction::Proceed,
             },
@@ -714,11 +718,12 @@ pub trait IdentityProvider: Send + Sync {
     ///
     /// Signs only when the logged-in account is the key identity's and this
     /// device holds the private keys of the account's master key and is
-    /// signed by it. Its `ts` is later than that of every declaration this
-    /// key identity made before, taken only from this device's memory and
-    /// from a declaration of this device's current chain whose signatures
-    /// verify: only the current key signs those, so neither the server nor
-    /// whoever holds a retired key can move it.
+    /// signed by it. Its `ts` is the later of the start of the day (UTC) and
+    /// one more than that of every declaration this key identity made
+    /// before, taken only from this device's memory and from a declaration
+    /// of this device's current chain whose signatures verify: only the
+    /// current key signs those, so neither the server nor whoever holds a
+    /// retired key can move it.
     ///
     /// Fails with `NotFound` ([`codes::NO_KEY_IDENTITY`]) without a key
     /// identity; with `Conflict`: [`codes::OTHER_ACCOUNT`] when logged in to
@@ -782,16 +787,20 @@ pub trait IdentityProvider: Send + Sync {
 
     /// The user verified `user` in person and the master key scanned or
     /// compared is `master_key`. Checks the account again; when it uses that
-    /// master key and, for a key identity, has a valid declaration binding
-    /// it, what is remembered for the account and its root ID starts again
-    /// from this check, past any warning about the chain. The only way past
-    /// a `Shorter` or `Forked` chain or a replayed declaration. Sends
+    /// master key, the master key is verified (checks show `verified` while
+    /// the account uses it) and, for a key identity with a valid declaration
+    /// binding it, what is remembered for the account and its root ID starts
+    /// again from this check, past any warning about the chain. The only way
+    /// past a `Shorter` or `Forked` chain or a replayed declaration, and past
+    /// an `Unbound` key identity, for which nothing else is remembered. Sends
     /// [`IdentityEvent::ContactConfirmed`] with `in_person` and returns the
     /// check as it reads now.
     ///
     /// Fails like [`check_contact`](IdentityProvider::check_contact), and
     /// with `Conflict` ([`codes::IN_PERSON_MISMATCH`]) when the account uses
-    /// another master key or has no valid declaration binding it.
+    /// another master key or, for a key identity, its declaration fails or
+    /// is missing although its root ID is known: the contact's app publishes
+    /// it again on its own ([`OwnDeclaration::Outdated`]).
     async fn verify_in_person(&self, user: &UserId, master_key: &MasterKey) -> Result<IdentityCheck>;
 
     /// Adds what a peer record kept, read after a restore from the server
@@ -985,18 +994,24 @@ mod tests {
             (DeclarationStatus::Missing, known, others(false), V::Warning),
         ];
         for (declaration, remembered, accounts, expected) in cases {
-            let check = key_identity(declaration, remembered, accounts);
-            assert_eq!(check.verdict(), expected, "{check:?}");
-            let action = match expected {
-                V::NoObjection => A::Proceed,
-                V::Unbound | V::Changed => A::Ask,
-                V::Warning => A::Refuse,
-            };
-            assert_eq!(check.action(None), action, "{check:?}");
-            assert_eq!(check.action(Some(&MasterKey::new("master"))), action, "{check:?}");
-            let other = MasterKey::new("other");
-            let registered_elsewhere = if expected == V::NoObjection { A::Ask } else { action };
-            assert_eq!(check.action(Some(&other)), registered_elsewhere, "{check:?}");
+            for verified in [false, true] {
+                let mut check = key_identity(declaration.clone(), remembered.clone(), accounts.clone());
+                check.verified = verified;
+                assert_eq!(check.verdict(), expected, "{check:?}");
+                // Verified in person, an unbound key identity is like one
+                // with no objection; nothing else changes.
+                let action = match expected {
+                    V::NoObjection => A::Proceed,
+                    V::Unbound if verified => A::Proceed,
+                    V::Changed => A::Ask,
+                    V::Unbound | V::Warning => A::Refuse,
+                };
+                assert_eq!(check.action(None), action, "{check:?}");
+                assert_eq!(check.action(Some(&MasterKey::new("master"))), action, "{check:?}");
+                let other = MasterKey::new("other");
+                let registered_elsewhere = if action == A::Proceed { A::Ask } else { action };
+                assert_eq!(check.action(Some(&other)), registered_elsewhere, "{check:?}");
+            }
         }
     }
 

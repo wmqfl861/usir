@@ -15,8 +15,10 @@
 //!   account ID;
 //! - a declaration published only by a device logged in to the key
 //!   identity's account that holds the private keys of the account's master
-//!   key, with a later `ts` than every declaration the device made before,
-//!   read back after writing; the device's own check of its declaration;
+//!   key, dated to the start of the day (UTC) and later than every
+//!   declaration the device made before and the one of the same chain in the
+//!   profile, read back after writing; the device's own check of its
+//!   declaration;
 //! - the checks of a contact's declaration in the order and with the reason
 //!   codes of `identity.md`, for the faults the fake can show;
 //! - what is remembered: per root ID the accepted chain and where it came
@@ -25,6 +27,8 @@
 //!   `ts`. It changes only at the first sight of a root ID, when the user
 //!   confirms what was shown, after verifying in person, and from peer
 //!   records, which win over a first sight but not over a confirmation;
+//! - master keys verified in person, shown as `verified` while the account
+//!   uses them, which is the only way past an unbound key identity;
 //! - the same root ID on another account, only recognised, after checking
 //!   the accounts it is known from again;
 //! - a profile that cannot be fetched is an error, not a missing declaration;
@@ -64,9 +68,9 @@ use serde_json::{Value, json};
 use usir_types::error::codes as client_codes;
 use usir_types::identity::{
     AccountKind, ChainComparison, ChainEnd, DeclarationStatus, IdentityCheck, IdentityEvent, IdentityProvider,
-    IdentityPublicKey, KeyIdentityCheck, KnownAccounts, MAX_ROTATIONS, MasterKeyBinding, Mnemonic, MnemonicLanguage,
-    NewKeyIdentity, OwnDeclaration, OwnKeyIdentity, ReauthPurpose, RecordOutcome, RecordedIdentity, ShownIdentity,
-    Unsealed, codes,
+    IdentityPublicKey, IdentityVerdict, KeyIdentityCheck, KnownAccounts, MAX_ROTATIONS, MasterKeyBinding, Mnemonic,
+    MnemonicLanguage, NewKeyIdentity, OwnDeclaration, OwnKeyIdentity, ReauthPurpose, RecordOutcome, RecordedIdentity,
+    ShownIdentity, Unsealed, codes,
 };
 use usir_types::{Clock, CryptoGateway, ErrorKind, MasterKey, MatrixGateway, Result, Rng, RoomId, UserId, UsirError};
 
@@ -93,6 +97,7 @@ const KEY_REAUTH_CTX: &str = "usir:key-reauth:v1";
 const SEALED_FORMAT: &str = "usir-sealed-v1";
 const SEALED_PREFIX: &str = "usir-sealed-";
 const MAX_SAFE_INTEGER: i64 = (1 << 53) - 1;
+const DAY_MS: i64 = 86_400_000;
 
 /// A declaration in a profile, as the fake checks it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -253,6 +258,9 @@ struct Device {
     roots: HashMap<String, RootMemory>,
     /// The last check of every account.
     last_checks: HashMap<UserId, Checked>,
+    /// The master key of every account the user verified in person, while
+    /// the account uses it.
+    in_person: HashMap<UserId, MasterKey>,
     record_key_available: bool,
     subscribers: Subscribers<IdentityEvent>,
 }
@@ -584,11 +592,16 @@ impl Device {
                 accounts,
             }
         });
+        let verified = fetched.verified
+            || fetched
+                .master_key
+                .as_ref()
+                .is_some_and(|master_key| self.in_person.get(user) == Some(master_key));
         IdentityCheck {
             user_id: user.clone(),
             kind,
             master_key: fetched.master_key.clone(),
-            verified: fetched.verified,
+            verified,
             key_identity,
         }
     }
@@ -646,6 +659,7 @@ impl FakeIdentity {
                 own: None,
                 roots: HashMap::new(),
                 last_checks: HashMap::new(),
+                in_person: HashMap::new(),
                 record_key_available: true,
                 subscribers: Subscribers::new(),
             }),
@@ -772,6 +786,14 @@ impl FakeIdentity {
     async fn check_account(&self, user: &UserId, others_rechecked: bool) -> Result<IdentityCheck> {
         let fetched = self.fetch(user, others_rechecked).await?;
         let mut device = self.lock();
+        // A verification in person is of one master key.
+        if device
+            .in_person
+            .get(user)
+            .is_some_and(|verified| fetched.master_key.as_ref() != Some(verified))
+        {
+            device.in_person.remove(user);
+        }
         let declaration = root_id_of(user).map(|root| {
             let (status, effect) = device.declaration_status(user, root, &fetched);
             if let Some(effect) = effect {
@@ -961,11 +983,13 @@ impl IdentityProvider for FakeIdentity {
             ));
         }
         // Later than every declaration this key identity made, so that
-        // contacts can tell an old one shown again.
+        // contacts can tell an old one shown again, and dated to the day, so
+        // that it does not tell when the key was rotated.
         let now = self.clock.now().as_millis();
+        let today = now - now.rem_euclid(DAY_MS);
         let ts = match self.previous_ts(&user_id, &chain, last_ts)? {
-            Some(previous) => now.max(previous.saturating_add(1)),
-            None => now,
+            Some(previous) => today.max(previous.saturating_add(1)),
+            None => today,
         };
         if ts > MAX_SAFE_INTEGER {
             return Err(UsirError::new(
@@ -1071,8 +1095,7 @@ impl IdentityProvider for FakeIdentity {
                 "the last check found something else than what was shown",
             ));
         }
-        let verdict = check.verdict();
-        if verdict == usir_types::identity::IdentityVerdict::Warning {
+        if check.verdict() == IdentityVerdict::Warning {
             return Err(UsirError::new(
                 ErrorKind::Conflict,
                 codes::NOT_CONFIRMABLE,
@@ -1112,23 +1135,28 @@ impl IdentityProvider for FakeIdentity {
         if check.master_key.as_ref() != Some(master_key) {
             return Err(mismatch("the account uses another master key"));
         }
+        let unbound = check.verdict() == IdentityVerdict::Unbound;
         let mut device = self.lock();
         let (fetched, _) = self.last_reread(&device, user)?;
         let mut declared = None;
         if let Some(root) = root_id_of(user) {
-            let Some(FakeDeclaration::Signed { chain, ts, .. }) = &fetched.declaration else {
-                return Err(mismatch("no valid declaration binds the master key"));
-            };
-            if !valid_status(&check) {
-                return Err(mismatch("no valid declaration binds the master key"));
+            match &fetched.declaration {
+                Some(FakeDeclaration::Signed { chain, ts, .. }) if valid_status(&check) => {
+                    let memory = device.roots.get_mut(root).expect("a valid declaration was seen");
+                    memory.accept(chain, Source::InPerson);
+                    memory.pending = None;
+                    memory.disputed = false;
+                    memory.set_account(user, master_key, *ts, Source::InPerson);
+                    declared = Some((chain.clone(), *ts));
+                }
+                // Nothing binds the master key and nothing is remembered:
+                // only the master key is verified.
+                None if unbound => {}
+                None => return Err(mismatch("the declaration is missing although the root ID is known")),
+                Some(_) => return Err(mismatch("the declaration fails")),
             }
-            let memory = device.roots.get_mut(root).expect("a valid declaration was seen");
-            memory.accept(chain, Source::InPerson);
-            memory.pending = None;
-            memory.disputed = false;
-            memory.set_account(user, master_key, *ts, Source::InPerson);
-            declared = Some((chain.clone(), *ts));
         }
+        device.in_person.insert(user.clone(), master_key.clone());
         let now = device.reread(user, &fetched);
         device.last_checks.insert(
             user.clone(),
