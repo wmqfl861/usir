@@ -1,9 +1,4 @@
 {
-  "scenario": "cutoff",
-  "older_sessions": 8250,
-  "newer_sessions": 2700,
-  "senders": 4,
-  "started_ms": 1797478135014,
   "checks": [
     {
       "detail": {
@@ -42,35 +37,49 @@
     {
       "detail": {
         "admin_b_saw": 6,
-        "bundle_bytes": 3203,
+        "bundle_bytes": 1428329,
         "newer": 2700,
-        "readable": 6
+        "readable": 2700
       },
       "name": "a newcomer invited by the admin who was offline reads every newer message",
-      "ok": false
+      "ok": true
+    },
+    {
+      "detail": {
+        "bytes": 1428329,
+        "expected": 1428329,
+        "older_sample": [
+          0,
+          306
+        ]
+      },
+      "name": "the bundle of the admin who was offline holds only the sessions after the cutoff",
+      "ok": true
     }
   ],
   "data": {
     "cutoff.admin_a_sync_skipped": {
-      "newer": 174,
-      "older": 7
+      "newer": 194,
+      "older": 9
     },
     "cutoff.newer_messages": {
       "count": 2700,
-      "send_s": 157.901
+      "send_s": 182.566
     },
     "cutoff.offline_admin": {
-      "bundle_bytes": 3203,
-      "catch_up_s": 34.079,
-      "expected_if_all_seen": 1428329,
-      "invite_s": 1.683,
-      "join_s": 0.137,
+      "bundle_bytes": 1428329,
+      "catch_up_s": 33.686,
+      "expected_bytes": 1428329,
+      "invite_s": 5.565,
+      "join_s": 2.147,
       "keys_of_newer_sample": [
         100,
         100
       ],
       "newer": 2700,
-      "newer_readable": 6,
+      "newer_readable": 2700,
+      "older_sample": 306,
+      "older_sample_readable": 0,
       "seen": {
         "newer": 6,
         "older": 0
@@ -78,13 +87,13 @@
     },
     "cutoff.older_messages": {
       "count": 8250,
-      "send_s": 552.481
+      "send_s": 655.722
     },
     "cutoff.with_cutoff": {
       "bundle_bytes": 1428329,
       "expected_bytes": 1428329,
-      "invite_s": 1.921,
-      "join_s": 2.039,
+      "invite_s": 4.495,
+      "join_s": 2.595,
       "newer": 2700,
       "newer_readable": 2700,
       "older_sample": 306,
@@ -93,11 +102,16 @@
     "cutoff.without_cutoff": {
       "bundle_bytes": 5792579,
       "expected_bytes": 5792579,
-      "invite_s": 1.876,
-      "join_s": 7.826,
+      "invite_s": 4.221,
+      "join_s": 8.155,
       "older_sample": 306,
       "older_sample_readable": 306
     },
-    "run_s": 980.387
-  }
+    "run_s": 1123.122
+  },
+  "newer_sessions": 2700,
+  "older_sessions": 8250,
+  "scenario": "cutoff",
+  "senders": 4,
+  "started_ms": 1797484537212
 }

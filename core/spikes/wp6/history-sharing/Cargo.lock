@@ -3699,6 +3699,7 @@ dependencies = [
  "matrix-sdk",
  "matrix-sdk-base",
  "serde_json",
+ "tokio",
  "usir-types",
  "zeroize",
 ]
@@ -3708,6 +3709,7 @@ name = "usir-testkit"
 version = "0.0.0"
 dependencies = [
  "async-trait",
+ "base64 0.23.1",
  "futures",
  "reqwest",
  "rustls",
