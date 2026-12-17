@@ -9,8 +9,7 @@
 #   site   the website (web/site/, WP10's) the same way, then WP10's check of the
 #          built pages in a real browser (tests/e2e/wp10/browser/site.mjs: what
 #          the pages request, the hand-back of /oidc, the web vectors of
-#          contracts/testvectors/links/), which needs no dev environment. Until
-#          WP10's PR 222 adds web/site/, every step after the checkout is skipped.
+#          contracts/testvectors/links/), which needs no dev environment.
 #
 # Node is the version of web/admin/.nvmrc (web/site/.nvmrc for the site), which
 # the image build of the dev environment (web/admin/Dockerfile) insists on too.
@@ -59,32 +58,24 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
-        if: hashFiles('web/site/package.json') != ''
         with:
           node-version-file: web/site/.nvmrc
       - name: licenses
-        if: hashFiles('web/site/package.json') != ''
         run: npm run licenses
       - name: install
-        if: hashFiles('web/site/package.json') != ''
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: check (tsc, Biome)
-        if: hashFiles('web/site/package.json') != ''
         run: npm run check
       - name: test
-        if: hashFiles('web/site/package.json') != ''
         run: npm test
       - name: build
-        if: hashFiles('web/site/package.json') != ''
         run: npm run build
       - name: install the browser check (WP10)
-        if: hashFiles('web/site/package.json') != ''
         working-directory: tests/e2e/wp10/browser
         run: |
           npm run licenses
           npm ci --ignore-scripts --no-audit --no-fund
           npx playwright install --with-deps chromium
       - name: the website in a browser (WP10)
-        if: hashFiles('web/site/package.json') != ''
         working-directory: tests/e2e/wp10/browser
         run: npm run site
