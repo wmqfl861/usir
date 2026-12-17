@@ -4,15 +4,19 @@
 # of the required summary check; the latest run on main is the evidence for
 # G0, and a failure on main opens an issue for the integration on-call.
 #
-#   android  release packages for arm64-v8a and x86_64, then the self-check
-#            (app/integration_test/) on an x86_64 emulator with KVM
-#   ios      an unsigned release build for devices, then the self-check on
-#            an Apple silicon simulator, and the simulator package
+#   android  the self-check (app/integration_test/) on an x86_64 emulator
+#            with KVM, then release packages for arm64-v8a and x86_64
+#   ios      the self-check on an Apple silicon simulator of the selected
+#            Xcode's iOS version (tools/ci/ios_simulator.py), the simulator
+#            package, then an unsigned release build for devices
 #   report   opens the issue
 #
 # Both build the core library from source through cargokit
 # (app/rust_builder/) with the Rust of core/rust-toolchain.toml and the
-# Flutter of app/.flutter-version. The packages are kept as artifacts.
+# Flutter of app/.flutter-version. The packages are kept as artifacts. The
+# self-check runs `flutter test --verbose` into a log file; the job log shows
+# the test's own lines, and when a step fails the end of that log, the
+# emulator's or the simulator's log and, as an artifact, the whole log.
 #
 # Runs are grouped per branch and never cancelled. GitHub keeps only the
 # newest queued run per group, so only the newest commit waits, and a merge to
@@ -29,6 +33,8 @@ on:
       - .github/workflows/mobile-build.yml
       - tools/ci/install-flutter.sh
       - tools/ci/android-emulator.sh
+      - tools/ci/ios_simulator.py
+      - tools/ci/selfcheck-log.sh
   workflow_dispatch:
     inputs:
       platform:
@@ -43,6 +49,11 @@ permissions:
 concurrency:
   group: mobile-build-${{ github.ref }}
   cancel-in-progress: false
+
+defaults:
+  run:
+    # bash -eo pipefail: a failing command before a pipe fails the step.
+    shell: bash
 
 env:
   CARGO_TERM_COLOR: always
@@ -78,6 +89,36 @@ jobs:
       - name: dependencies
         working-directory: app
         run: flutter pub get
+      - name: start the emulator
+        timeout-minutes: 20
+        run: tools/ci/android-emulator.sh start
+      - name: self-check on the emulator
+        timeout-minutes: 30
+        working-directory: app
+        run: |
+          start=$(date +%s)
+          flutter test integration_test/selfcheck_test.dart -d emulator-5554 --reporter expanded --verbose \
+            >"$RUNNER_TEMP/selfcheck.log" 2>&1
+          echo "- self-check on the emulator, build included: $(( $(date +%s) - start )) s" >> "$GITHUB_STEP_SUMMARY"
+          grep -o 'USIR_SELFCHECK .*' "$RUNNER_TEMP/selfcheck.log" | sed 's/^/- /' >> "$GITHUB_STEP_SUMMARY"
+      - name: self-check log
+        if: always()
+        run: tools/ci/selfcheck-log.sh "${{ job.status }}"
+      - name: emulator log
+        if: failure() || cancelled()
+        run: tail -n 200 "$RUNNER_TEMP/emulator.log" || true
+      - uses: actions/upload-artifact@v6
+        if: failure() || cancelled()
+        with:
+          name: android-logs
+          path: |
+            ${{ runner.temp }}/selfcheck.log
+            ${{ runner.temp }}/emulator.log
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: stop the emulator
+        if: always()
+        run: tools/ci/android-emulator.sh stop
       - name: release packages
         working-directory: app
         run: |
@@ -97,25 +138,10 @@ jobs:
             echo "$lib: $(du -h "$lib" | cut -f1)"
             "$readelf" -lW "$lib" | awk '$1 == "LOAD" { print "  LOAD align", $NF }'
           done
-      - name: start the emulator
-        run: tools/ci/android-emulator.sh start
-      - name: self-check on the emulator
-        working-directory: app
-        run: |
-          start=$(date +%s)
-          flutter test integration_test/selfcheck_test.dart -d emulator-5554 --reporter expanded 2>&1 | tee "$RUNNER_TEMP/selfcheck.log"
-          echo "- self-check on the emulator, build included: $(( $(date +%s) - start )) s" >> "$GITHUB_STEP_SUMMARY"
-          grep -o 'USIR_SELFCHECK .*' "$RUNNER_TEMP/selfcheck.log" | sed 's/^/- /' >> "$GITHUB_STEP_SUMMARY"
-      - name: emulator log
-        if: failure()
-        run: tail -n 200 "$RUNNER_TEMP/emulator.log" || true
-      - name: stop the emulator
-        if: always()
-        run: tools/ci/android-emulator.sh stop
       - uses: actions/upload-artifact@v6
         with:
           name: android-packages
-          path: app/build/app/outputs/flutter-apk/*.apk
+          path: app/build/app/outputs/flutter-apk/app-*-release.apk
           retention-days: 14
       - name: prune target
         if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
@@ -163,6 +189,47 @@ jobs:
       - name: dependencies
         working-directory: app
         run: flutter pub get
+      - name: start a simulator
+        timeout-minutes: 15
+        run: |
+          udid=$(tools/ci/ios_simulator.py)
+          echo "SIMULATOR=$udid" >> "$GITHUB_ENV"
+      - name: self-check on the simulator
+        timeout-minutes: 30
+        working-directory: app
+        run: |
+          unset OPENSSL_DIR OPENSSL_LIB_DIR OPENSSL_INCLUDE_DIR
+          start=$(date +%s)
+          flutter test integration_test/selfcheck_test.dart -d "$SIMULATOR" --reporter expanded --verbose \
+            >"$RUNNER_TEMP/selfcheck.log" 2>&1
+          echo "- self-check on the simulator, build included: $(( $(date +%s) - start )) s" >> "$GITHUB_STEP_SUMMARY"
+          grep -o 'USIR_SELFCHECK .*' "$RUNNER_TEMP/selfcheck.log" | sed 's/^/- /' >> "$GITHUB_STEP_SUMMARY"
+      - name: self-check log
+        if: always()
+        run: tools/ci/selfcheck-log.sh "${{ job.status }}"
+      - name: simulator log
+        if: (failure() || cancelled()) && env.SIMULATOR != ''
+        run: |
+          # The app's own log lines and its crash reports, if any.
+          xcrun simctl spawn "$SIMULATOR" log show --last 40m --style compact --predicate 'process == "Runner"' |
+            tail -n 150 || true
+          reports=~/Library/Logs/DiagnosticReports
+          find "$reports" -maxdepth 1 -type f -mmin -60 -print 2>/dev/null || true
+          crash=$(find "$reports" -maxdepth 1 -name 'Runner*' -mmin -60 2>/dev/null | head -n 1 || true)
+          if [ -n "$crash" ]; then head -n 80 "$crash"; fi
+      - uses: actions/upload-artifact@v6
+        if: failure() || cancelled()
+        with:
+          name: ios-logs
+          path: ${{ runner.temp }}/selfcheck.log
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: simulator package
+        working-directory: app
+        run: |
+          unset OPENSSL_DIR OPENSSL_LIB_DIR OPENSSL_INCLUDE_DIR
+          flutter build ios --simulator --debug
+          ditto -c -k --keepParent build/ios/iphonesimulator/Runner.app "$RUNNER_TEMP/Runner-simulator.zip"
       - name: device build without signing
         working-directory: app
         run: |
@@ -170,36 +237,6 @@ jobs:
           start=$(date +%s)
           flutter build ios --release --no-codesign
           echo "- unsigned device build: $(( $(date +%s) - start )) s" >> "$GITHUB_STEP_SUMMARY"
-      - name: start a simulator
-        run: |
-          udid=$(xcrun simctl list devices available --json | python3 -c '
-          import json, sys
-          devices = json.load(sys.stdin)["devices"]
-          for runtime in sorted(devices, reverse=True):
-              if "iOS" in runtime:
-                  for device in devices[runtime]:
-                      if device["name"].startswith("iPhone"):
-                          print(device["udid"])
-                          sys.exit()
-          sys.exit("no iPhone simulator")
-          ')
-          xcrun simctl boot "$udid"
-          xcrun simctl bootstatus "$udid" -b
-          echo "SIMULATOR=$udid" >> "$GITHUB_ENV"
-      - name: self-check on the simulator
-        working-directory: app
-        run: |
-          unset OPENSSL_DIR OPENSSL_LIB_DIR OPENSSL_INCLUDE_DIR
-          start=$(date +%s)
-          flutter test integration_test/selfcheck_test.dart -d "$SIMULATOR" --reporter expanded 2>&1 | tee "$RUNNER_TEMP/selfcheck.log"
-          echo "- self-check on the simulator, build included: $(( $(date +%s) - start )) s" >> "$GITHUB_STEP_SUMMARY"
-          grep -o 'USIR_SELFCHECK .*' "$RUNNER_TEMP/selfcheck.log" | sed 's/^/- /' >> "$GITHUB_STEP_SUMMARY"
-      - name: simulator package
-        working-directory: app
-        run: |
-          unset OPENSSL_DIR OPENSSL_LIB_DIR OPENSSL_INCLUDE_DIR
-          flutter build ios --simulator --debug
-          ditto -c -k --keepParent build/ios/iphonesimulator/Runner.app "$RUNNER_TEMP/Runner-simulator.zip"
       - uses: actions/upload-artifact@v6
         with:
           name: ios-simulator-package
@@ -220,7 +257,8 @@ jobs:
   report:
     name: report
     needs: [android, ios]
-    if: failure() && github.event_name == 'push'
+    # A job that ran into its time limit ends as cancelled, not failed.
+    if: always() && github.event_name == 'push' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

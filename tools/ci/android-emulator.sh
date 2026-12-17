@@ -6,7 +6,9 @@
 #   tools/ci/android-emulator.sh start   install the system image, create the AVD, boot it
 #   tools/ci/android-emulator.sh stop
 #
-# The emulator's log goes to $EMULATOR_LOG (default $RUNNER_TEMP/emulator.log).
+# The emulator is emulator-5554. Its log goes to $EMULATOR_LOG (default
+# $RUNNER_TEMP/emulator.log); when it exits or does not boot in 10 minutes,
+# start prints the end of the log and fails.
 
 set -euo pipefail
 
@@ -18,6 +20,14 @@ AVDMANAGER="$SDK/cmdline-tools/latest/bin/avdmanager"
 EMULATOR="$SDK/emulator/emulator"
 ADB="$SDK/platform-tools/adb"
 LOG="${EMULATOR_LOG:-${RUNNER_TEMP:-/tmp}/emulator.log}"
+PORT=5554
+SERIAL="emulator-$PORT"
+
+fail() {
+  echo "error: $1, the end of $LOG:" >&2
+  tail -n 60 "$LOG" >&2 || true
+  exit 1
+}
 
 start() {
   # GitHub's documented rule that gives the runner user access to KVM.
@@ -30,28 +40,33 @@ start() {
   "$SDKMANAGER" --install emulator platform-tools "$IMAGE" >/dev/null
   echo no | "$AVDMANAGER" create avd --force --name usir --package "$IMAGE" --device pixel_6 >/dev/null
 
-  nohup "$EMULATOR" -avd usir -no-window -no-audio -no-boot-anim -no-snapshot \
-    -gpu swiftshader_indirect -memory 4096 -cores 2 >"$LOG" 2>&1 &
+  "$EMULATOR" -version 2>&1 | sed -n 1p || true
+  # Prints whether KVM is usable; the x86_64 image does not run without it.
+  "$EMULATOR" -accel-check || true
+  "$ADB" start-server
 
-  "$ADB" wait-for-device
+  nohup "$EMULATOR" -avd usir -port "$PORT" -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics \
+    -gpu swiftshader_indirect -memory 4096 -cores 2 >"$LOG" 2>&1 &
+  local pid=$!
+
+  # Polls instead of `adb wait-for-device`, which waits for ever when the
+  # emulator has already exited.
   local waited=0
-  until [ "$("$ADB" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]; do
-    if [ "$waited" -ge 600 ]; then
-      echo "error: the emulator did not boot in 10 minutes, see $LOG" >&2
-      exit 1
-    fi
+  until [ "$("$ADB" -s "$SERIAL" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]; do
+    kill -0 "$pid" 2>/dev/null || fail "the emulator exited"
+    [ "$waited" -lt 600 ] || fail "the emulator did not boot in 10 minutes"
     sleep 5
     waited=$((waited + 5))
   done
   # Animations only slow the tests down.
   for setting in window_animation_scale transition_animation_scale animator_duration_scale; do
-    "$ADB" shell settings put global "$setting" 0
+    "$ADB" -s "$SERIAL" shell settings put global "$setting" 0
   done
-  echo "emulator booted in about ${waited}s: $("$ADB" shell getprop ro.build.version.release | tr -d '\r') (API $API)"
+  echo "$SERIAL booted in about ${waited}s: Android $("$ADB" -s "$SERIAL" shell getprop ro.build.version.release | tr -d '\r') (API $API)"
 }
 
 stop() {
-  "$ADB" emu kill >/dev/null 2>&1 || true
+  "$ADB" -s "$SERIAL" emu kill >/dev/null 2>&1 || true
 }
 
 case "${1:-}" in
