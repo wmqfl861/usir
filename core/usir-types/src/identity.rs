@@ -216,7 +216,26 @@ pub enum DeclarationStatus {
         chain: ChainComparison,
         /// The end of its chain.
         presented: ChainEnd,
+        /// Its master key compared with the one accepted for the root ID.
+        master_key: MasterKeyBinding,
     },
+}
+
+/// How the master key that a valid declaration binds compares with the one
+/// accepted for its root ID (`identity.md`, "更换链的记忆"): the first one
+/// seen, or the last one the user confirmed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MasterKeyBinding {
+    /// The accepted master key, or nothing was accepted yet.
+    Accepted,
+    /// Another master key, with a longer chain or in a newer declaration:
+    /// the contact rotated its key or reset its encryption identity. Ask the
+    /// user to confirm.
+    Changed,
+    /// Another master key in a declaration with the same chain that is not
+    /// newer than the accepted one: an old declaration shown again. Warn.
+    Replayed,
 }
 
 /// The key-identity part of an [`IdentityCheck`].
@@ -224,25 +243,38 @@ pub enum DeclarationStatus {
 pub struct KeyIdentityCheck {
     /// What the declaration shows.
     pub declaration: DeclarationStatus,
-    /// The end of the longest chain remembered for the root ID after this
-    /// check, if any. WP5 keeps it in the peer record. After a `Shorter` or
-    /// `Forked` declaration it is still the longer, earlier chain.
+    /// The end of the chain remembered for the root ID after this check, if
+    /// any. WP5 keeps it in the peer record. After a `Shorter` or `Forked`
+    /// declaration, or one shown by another account, it is still the earlier
+    /// chain.
     pub remembered: Option<ChainEnd>,
+    /// The account the remembered chain came from, its original account.
+    /// When it is not the account checked, the same root ID shows up on
+    /// another account, for example after a move to another server: that is
+    /// only recognised and shown, never taken over without the user.
+    pub remembered_from: Option<UserId>,
 }
 
 /// How much an [`IdentityCheck`] supports the account's identity.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum IdentityVerdict {
-    /// Nothing contradicts it: a regular account, or a key identity with a
-    /// valid declaration whose chain is new, the same or extended.
+    /// Nothing contradicts it: a regular account, or a key identity whose
+    /// valid declaration has a new, the same or an extended chain and binds
+    /// the accepted master key, on the original account.
     Consistent,
     /// A key identity without a declaration and with no chain remembered:
     /// its master key is bound to nothing yet, so only the server vouches
-    /// for it, as for any first contact.
+    /// for it, as for any first contact. Show it apart from a bound one; it
+    /// is never marked as checked by its account ID.
     Unbound,
+    /// The declaration is valid but asks the user: it binds another master
+    /// key (the contact rotated its key or reset its encryption identity),
+    /// or another account shows the remembered root ID. Until the user
+    /// confirms, treat it like a changed identity.
+    Changed,
     /// Warn the user and do not treat the key identity as the account's: the
-    /// declaration fails, its chain is shorter or forked, or it disappeared
-    /// although a chain is remembered.
+    /// declaration fails, its chain is shorter or forked, it shows an old
+    /// declaration again, or it disappeared although a chain is remembered.
     Warning,
 }
 
@@ -267,7 +299,15 @@ impl IdentityCheck {
             return IdentityVerdict::Consistent;
         };
         match (&check.declaration, &check.remembered) {
-            (DeclarationStatus::Valid { chain, .. }, _) if chain.is_trusted() => IdentityVerdict::Consistent,
+            (DeclarationStatus::Valid { chain, master_key, .. }, _) if chain.is_trusted() => {
+                let other_account = check.remembered_from.as_ref().is_some_and(|from| *from != self.user_id);
+                match master_key {
+                    MasterKeyBinding::Replayed => IdentityVerdict::Warning,
+                    MasterKeyBinding::Changed => IdentityVerdict::Changed,
+                    MasterKeyBinding::Accepted if other_account => IdentityVerdict::Changed,
+                    MasterKeyBinding::Accepted => IdentityVerdict::Consistent,
+                }
+            }
             (DeclarationStatus::Missing, None) => IdentityVerdict::Unbound,
             _ => IdentityVerdict::Warning,
         }
@@ -345,12 +385,32 @@ pub trait IdentityProvider: Send + Sync {
 
     /// The key-login signature (`identity.md`, "密钥登录的签名") for
     /// `server_name` over `challenge`, signed with the current key: the
-    /// `signature` of `POST /_usir/client/v1/auth/key/verify`. A second
-    /// verification signs the decoded `reauth_id` the same way.
+    /// `signature` of `POST /_usir/client/v1/auth/key/verify`.
     ///
-    /// Fails with `NotFound` ([`codes::NO_KEY_IDENTITY`]) without a key
-    /// identity. Needs no login.
+    /// `server_name` must be the name the app determined itself: the server
+    /// the user chose or typed, or the official one, whose name the API
+    /// address was discovered from. Never the name a server reports about
+    /// itself (`server_info.server_name`), which is only compared with it;
+    /// on a mismatch, do not sign. Only for a challenge the app fetched
+    /// itself from that server.
+    ///
+    /// Fails with `InvalidInput` when `server_name` is not a server name and
+    /// with `NotFound` ([`codes::NO_KEY_IDENTITY`]) without a key identity.
+    /// Needs no login.
     async fn sign_key_login(&self, server_name: &str, challenge: &[u8; 32]) -> Result<Value>;
+
+    /// The signature of a second verification with the key
+    /// (`usir:key-reauth:v1`, `identity.md`) for `server_name`, over the
+    /// decoded `reauth_id` and its `purpose` as `POST /auth/reauth/start`
+    /// gave them (`matrix_uia` or `deactivate`): the `signature` of
+    /// `POST /auth/reauth/verify`. Show the user what the purpose confirms
+    /// before signing. The rules for `server_name` are those of
+    /// [`sign_key_login`](IdentityProvider::sign_key_login).
+    ///
+    /// Fails with `InvalidInput` for another purpose or when `server_name`
+    /// is not a server name, and with `NotFound` ([`codes::NO_KEY_IDENTITY`])
+    /// without a key identity.
+    async fn sign_key_reauth(&self, server_name: &str, reauth_id: &[u8; 32], purpose: &str) -> Result<Value>;
 
     /// Publishes the identity declaration in the logged-in account's profile
     /// (`org.usir.identity`), binding the current key to the account's
@@ -365,7 +425,10 @@ pub trait IdentityProvider: Send + Sync {
     /// Checks the identity of `user`: the master key it uses now and, for a
     /// key identity, the declaration in its profile, checked against that
     /// master key, with its chain compared to the longest chain remembered
-    /// for the root ID. A longer valid chain is remembered from then on.
+    /// for the root ID. A longer valid chain of the original account is
+    /// remembered from then on. When another account shows the remembered
+    /// root ID, the original account is checked again first, and nothing
+    /// that account shows is remembered.
     ///
     /// Asks the server every time: check when a conversation is opened, when
     /// a user link or QR code is scanned, and after a rotation notice. A
@@ -373,14 +436,15 @@ pub trait IdentityProvider: Send + Sync {
     /// [`IdentityEvent::ContactChanged`].
     async fn check_contact(&self, user: &UserId) -> Result<IdentityCheck>;
 
-    /// Adds a chain end kept earlier, the `chain_end` of a peer record read
-    /// after a restore from the server only, to what is remembered for
-    /// `user`'s root ID, unless a chain at least as long is remembered
+    /// Adds what a peer record kept, read after a restore from the server
+    /// only, to what is remembered for `user`'s root ID: the chain end and
+    /// the master key registered with it, with `user` as the original
+    /// account. Does nothing when a chain at least as long is remembered
     /// already. A later check finds a declaration `Same` or `Extended` only
     /// when its chain has `end.key` after `end.length` rotations.
     ///
     /// Fails with `InvalidInput` when `user` is not a key identity.
-    async fn remember_chain_end(&self, user: &UserId, end: &ChainEnd) -> Result<()>;
+    async fn remember_chain_end(&self, user: &UserId, end: &ChainEnd, master_key: &MasterKey) -> Result<()>;
 
     /// Seals `record` in the `usir-sealed-v1` format (`sealed-record.md`) for
     /// the account data of `room`, with the purpose `ctx` (for example
@@ -412,14 +476,21 @@ mod tests {
         IdentityPublicKey::new(format!("key{n}"))
     }
 
-    fn key_identity(declaration: DeclarationStatus, remembered: Option<ChainEnd>) -> IdentityCheck {
+    const ALICE: &str = "@kaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:hs1.usir.test";
+
+    fn key_identity(declaration: DeclarationStatus, remembered: Option<(ChainEnd, &str)>) -> IdentityCheck {
+        let (remembered, remembered_from) = match remembered {
+            Some((end, from)) => (Some(end), Some(UserId::new(from))),
+            None => (None, None),
+        };
         IdentityCheck {
-            user_id: UserId::new("@kaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:hs1.usir.test"),
+            user_id: UserId::new(ALICE),
             master_key: Some(MasterKey::new("master")),
             verified: false,
             key_identity: Some(KeyIdentityCheck {
                 declaration,
                 remembered,
+                remembered_from,
             }),
         }
     }
@@ -484,33 +555,74 @@ mod tests {
         };
         assert_eq!(regular.verdict(), IdentityVerdict::Consistent);
 
-        let valid = |chain| DeclarationStatus::Valid {
+        let valid = |chain, master_key| DeclarationStatus::Valid {
             chain,
             presented: end.clone(),
+            master_key,
         };
-        assert_eq!(
-            key_identity(valid(ChainComparison::Extended), Some(end.clone())).verdict(),
-            IdentityVerdict::Consistent
-        );
-        assert_eq!(
-            key_identity(valid(ChainComparison::Shorter), Some(end.clone())).verdict(),
-            IdentityVerdict::Warning
-        );
-        assert_eq!(
-            key_identity(valid(ChainComparison::Forked), Some(end.clone())).verdict(),
-            IdentityVerdict::Warning
-        );
-        let invalid = DeclarationStatus::Invalid {
-            reason: "master_key_mismatch".into(),
-        };
-        assert_eq!(key_identity(invalid, None).verdict(), IdentityVerdict::Warning);
-        assert_eq!(
-            key_identity(DeclarationStatus::Missing, None).verdict(),
-            IdentityVerdict::Unbound
-        );
-        assert_eq!(
-            key_identity(DeclarationStatus::Missing, Some(end)).verdict(),
-            IdentityVerdict::Warning
-        );
+        let here = Some((end.clone(), ALICE));
+        let moved = Some((end.clone(), "@kaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:hs2.usir.test"));
+        let cases = [
+            (
+                valid(ChainComparison::New, MasterKeyBinding::Accepted),
+                None,
+                IdentityVerdict::Consistent,
+            ),
+            (
+                valid(ChainComparison::Extended, MasterKeyBinding::Accepted),
+                here.clone(),
+                IdentityVerdict::Consistent,
+            ),
+            (
+                valid(ChainComparison::Extended, MasterKeyBinding::Changed),
+                here.clone(),
+                IdentityVerdict::Changed,
+            ),
+            (
+                valid(ChainComparison::Same, MasterKeyBinding::Changed),
+                here.clone(),
+                IdentityVerdict::Changed,
+            ),
+            (
+                valid(ChainComparison::Same, MasterKeyBinding::Replayed),
+                here.clone(),
+                IdentityVerdict::Warning,
+            ),
+            // The root ID remembered from another account.
+            (
+                valid(ChainComparison::Same, MasterKeyBinding::Accepted),
+                moved.clone(),
+                IdentityVerdict::Changed,
+            ),
+            (
+                valid(ChainComparison::Shorter, MasterKeyBinding::Accepted),
+                moved,
+                IdentityVerdict::Warning,
+            ),
+            (
+                valid(ChainComparison::Shorter, MasterKeyBinding::Accepted),
+                here.clone(),
+                IdentityVerdict::Warning,
+            ),
+            (
+                valid(ChainComparison::Forked, MasterKeyBinding::Accepted),
+                here.clone(),
+                IdentityVerdict::Warning,
+            ),
+            (
+                DeclarationStatus::Invalid {
+                    reason: "master_key_mismatch".into(),
+                },
+                None,
+                IdentityVerdict::Warning,
+            ),
+            (DeclarationStatus::Missing, None, IdentityVerdict::Unbound),
+            (DeclarationStatus::Missing, here, IdentityVerdict::Warning),
+        ];
+        for (declaration, remembered, expected) in cases {
+            let check = key_identity(declaration, remembered);
+            assert_eq!(check.verdict(), expected, "{check:?}");
+        }
+        assert_eq!(serde_json::to_value(MasterKeyBinding::Replayed).unwrap(), "replayed");
     }
 }

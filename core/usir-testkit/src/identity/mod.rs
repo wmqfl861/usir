@@ -9,12 +9,15 @@
 //! own account from the [`MatrixGateway`] session of the same device, usually
 //! one [`FakeMatrixClient`](crate::matrix::FakeMatrixClient).
 //!
-//! Behaves like the real provider: the key identity of a device, the
-//! declaration published once cross-signing exists, the checks of a
-//! contact's declaration in the order and with the reason codes of
-//! `identity.md` (for the faults the fake can show), the memory of the
-//! longest chain per root ID with chain ends from peer records, sealing that
-//! only opens for the same account, room, purpose and record key, and the
+//! Behaves like the real provider: the key identity of a device; the
+//! declaration published once cross-signing exists, each one with a later
+//! `ts` than the one before; the checks of a contact's declaration in the
+//! order and with the reason codes of `identity.md`, for the faults the fake
+//! can show; the memory per root ID of the longest chain, the accepted master
+//! key and the original account, also from peer records; another master key
+//! that asks for confirmation, or warns when an old declaration shows up
+//! again; the same root ID on another account, only recognised; sealing that
+//! only opens for the same account, room, purpose and record key; and the
 //! events.
 //!
 //! Not cryptography, and not the C7 formats: keys are random bytes, the root
@@ -29,7 +32,7 @@
 //! changed contact ([`FakeIdentity::confirm_contact`]), devices change
 //! ([`FakeIdentity::devices_changed`]), the record key is missing
 //! ([`FakeIdentity::set_record_key_available`]); and what a dishonest server
-//! could do: replace or remove a declaration
+//! could do: replace, remove or show again a declaration
 //! ([`FakeIdentityNetwork::set_declaration`]).
 
 use std::collections::HashMap;
@@ -42,7 +45,7 @@ use serde_json::{Value, json};
 use usir_types::error::codes as client_codes;
 use usir_types::identity::{
     ChainComparison, ChainEnd, DeclarationStatus, IdentityCheck, IdentityEvent, IdentityProvider, IdentityPublicKey,
-    KeyIdentityCheck, Mnemonic, MnemonicLanguage, NewKeyIdentity, OwnKeyIdentity, codes,
+    KeyIdentityCheck, MasterKeyBinding, Mnemonic, MnemonicLanguage, NewKeyIdentity, OwnKeyIdentity, codes,
 };
 use usir_types::{Clock, CryptoGateway, ErrorKind, MasterKey, MatrixGateway, Result, Rng, RoomId, UserId, UsirError};
 
@@ -60,7 +63,12 @@ const SIGNATURE_BYTES: usize = 64;
 const NONCE_BYTES: usize = 24;
 const TAG_BYTES: usize = 16;
 const ROOT_ID_CHARS: usize = 32;
+/// The most rotations a declaration's chain holds (`identity.md`).
+const MAX_ROTATIONS: usize = 64;
 const KEY_LOGIN_CTX: &str = "usir:key-login:v1";
+const KEY_REAUTH_CTX: &str = "usir:key-reauth:v1";
+/// What a second verification can confirm (C3 `reauth/start`).
+const REAUTH_PURPOSES: [&str; 2] = ["matrix_uia", "deactivate"];
 const SEALED_FORMAT: &str = "usir-sealed-v1";
 const MAX_SAFE_INTEGER: i64 = (1 << 53) - 1;
 
@@ -68,9 +76,10 @@ const MAX_SAFE_INTEGER: i64 = (1 << 53) - 1;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FakeDeclaration {
     /// A declaration made by the device of `user_id`: the rotation chain,
-    /// root key first, and the master key it binds. It checks out when it is
-    /// in the profile of `user_id`, the root key derives that account and
-    /// the account uses this master key.
+    /// root key first, the master key it binds, and when it was made. It
+    /// checks out when it is in the profile of `user_id`, the root key
+    /// derives that account, no key of the chain repeats and the account
+    /// uses this master key.
     Signed {
         /// The account the declaration names.
         user_id: UserId,
@@ -78,6 +87,8 @@ pub enum FakeDeclaration {
         chain: Vec<IdentityPublicKey>,
         /// The master key it binds.
         master_key: MasterKey,
+        /// When it was made, in milliseconds.
+        ts: i64,
     },
     /// A declaration that fails with `reason`, a reason code of
     /// `identity.md`, for faults the fake does not model, for example
@@ -157,8 +168,9 @@ struct Device {
     own: Option<Own>,
     /// What is remembered for every root ID.
     memory: HashMap<String, Remembered>,
-    /// The last check of every account, for [`IdentityEvent::ContactChanged`].
-    last_checks: HashMap<UserId, IdentityCheck>,
+    /// The last check of every account, for [`IdentityEvent::ContactChanged`]
+    /// and [`FakeIdentity::confirm_contact`].
+    last_checks: HashMap<UserId, Checked>,
     record_key_available: bool,
     subscribers: Subscribers<IdentityEvent>,
 }
@@ -187,35 +199,61 @@ impl Own {
     }
 }
 
-#[derive(Clone)]
-enum Remembered {
+/// What is remembered for a root ID.
+struct Remembered {
+    /// The original account, which the chain came from.
+    account: UserId,
+    chain: KnownChain,
+    /// The accepted master key: the first one seen, or the last one the user
+    /// confirmed.
+    master_key: MasterKey,
+    /// The latest `ts` of a valid declaration with the accepted master key;
+    /// `None` when it is known only from a peer record.
+    ts: Option<i64>,
+}
+
+impl Remembered {
+    /// How `master_key`, bound by a valid declaration made at `ts`, compares
+    /// with the accepted one.
+    fn binding(&self, comparison: ChainComparison, master_key: &MasterKey, ts: i64) -> MasterKeyBinding {
+        if self.master_key == *master_key {
+            MasterKeyBinding::Accepted
+        } else if comparison == ChainComparison::Extended || self.ts.is_none_or(|accepted| ts > accepted) {
+            MasterKeyBinding::Changed
+        } else {
+            MasterKeyBinding::Replayed
+        }
+    }
+}
+
+enum KnownChain {
     /// A chain from a valid declaration, root key first.
-    Chain(Vec<IdentityPublicKey>),
+    Keys(Vec<IdentityPublicKey>),
     /// Only the end, from a peer record.
     End(ChainEnd),
 }
 
-impl Remembered {
+impl KnownChain {
     fn end(&self) -> ChainEnd {
         match self {
-            Self::Chain(keys) => chain_end(keys),
+            Self::Keys(keys) => chain_end(keys),
             Self::End(end) => end.clone(),
         }
     }
 
     fn length(&self) -> u32 {
         match self {
-            Self::Chain(keys) => (keys.len() - 1) as u32,
+            Self::Keys(keys) => (keys.len() - 1) as u32,
             Self::End(end) => end.length,
         }
     }
 
     fn compare(&self, presented: &[IdentityPublicKey]) -> ChainComparison {
         match self {
-            Self::Chain(known) if presented == known.as_slice() => ChainComparison::Same,
-            Self::Chain(known) if presented.starts_with(known) => ChainComparison::Extended,
-            Self::Chain(known) if known.starts_with(presented) => ChainComparison::Shorter,
-            Self::Chain(_) => ChainComparison::Forked,
+            Self::Keys(known) if presented == known.as_slice() => ChainComparison::Same,
+            Self::Keys(known) if presented.starts_with(known) => ChainComparison::Extended,
+            Self::Keys(known) if known.starts_with(presented) => ChainComparison::Shorter,
+            Self::Keys(_) => ChainComparison::Forked,
             Self::End(end) => {
                 let length = end.length as usize;
                 match presented.get(length) {
@@ -229,6 +267,14 @@ impl Remembered {
     }
 }
 
+/// The last check of an account.
+#[derive(Clone)]
+struct Checked {
+    check: IdentityCheck,
+    /// The chain and `ts` of its declaration, when that was valid.
+    declared: Option<(Vec<IdentityPublicKey>, i64)>,
+}
+
 impl FakeIdentity {
     /// The provider of the device `client` (both gateways of one device, for
     /// example a `FakeMatrixClient`) on `network`.
@@ -236,10 +282,23 @@ impl FakeIdentity {
     where
         C: MatrixGateway + CryptoGateway + 'static,
     {
+        Self::with_gateways(network, client.clone(), client, clock, rng)
+    }
+
+    /// The provider of a device whose gateways are separate objects, for
+    /// example a crypto gateway that also shows the accounts of a second
+    /// [`FakeMatrix`](crate::matrix::FakeMatrix), which does not federate.
+    pub fn with_gateways(
+        network: &FakeIdentityNetwork,
+        matrix: Arc<dyn MatrixGateway>,
+        crypto: Arc<dyn CryptoGateway>,
+        clock: Arc<dyn Clock>,
+        rng: Arc<dyn Rng>,
+    ) -> Self {
         Self {
             network: network.clone(),
-            matrix: client.clone(),
-            crypto: client,
+            matrix,
+            crypto,
             clock,
             rng,
             state: Mutex::new(Device {
@@ -263,9 +322,17 @@ impl FakeIdentity {
             .ok_or_else(|| UsirError::new(ErrorKind::Unauthorized, client_codes::NO_SESSION, "not logged in"))
     }
 
+    fn current_key(&self) -> Result<IdentityPublicKey> {
+        let device = self.lock();
+        let own = device.own.as_ref().ok_or_else(no_key_identity)?;
+        Ok(own.identity().current_key)
+    }
+
     /// Rotates the key of this device's key identity: a new seed and key at
     /// the end of the chain. When this device published a declaration, it
-    /// publishes one for the new chain. Sends no rotation notice.
+    /// publishes one for the new chain. Sends no rotation notice, and leaves
+    /// cross-signing as it is: for the reset that comes with a rotation,
+    /// change the master key first (`FakeMatrix::replace_identity`).
     pub async fn rotate_key(&self, language: MnemonicLanguage) -> Result<NewKeyIdentity> {
         let mut seed = [0u8; SEED_BYTES];
         self.rng.fill_bytes(&mut seed);
@@ -290,26 +357,71 @@ impl FakeIdentity {
         self.lock().own.as_ref().map(Own::keys).unwrap_or_default()
     }
 
-    /// The user confirms the changed identity of `user`, as `SecurityApi`
-    /// will: sends [`IdentityEvent::ContactConfirmed`] with the master key
-    /// and remembered chain end of the last check of `user`. Fails with
-    /// `NotFound` when `user` was not checked or has no master key.
+    /// The user confirms the changed identity of `user` after its last
+    /// check, as `SecurityApi` will: the master key it uses becomes the
+    /// accepted one and, for a key identity, `user` becomes the original
+    /// account of its root ID, with the chain of its declaration. Sends
+    /// [`IdentityEvent::ContactConfirmed`].
+    ///
+    /// Fails with `NotFound` when `user` was not checked or has no master
+    /// key, and with `InvalidInput` when the last check of a key identity
+    /// found nothing that can be confirmed: a declaration that fails, a
+    /// shorter or forked chain, an old declaration shown again, or no
+    /// declaration although a chain is remembered.
     pub fn confirm_contact(&self, user: &UserId) -> Result<()> {
         let mut device = self.lock();
-        let check = device
+        let Checked { mut check, declared } = device
             .last_checks
             .get(user)
             .cloned()
             .ok_or_else(|| not_found("the contact was not checked"))?;
         let master_key = check
             .master_key
+            .clone()
             .ok_or_else(|| not_found("the contact has no master key"))?;
-        let event = IdentityEvent::ContactConfirmed {
+        let mut confirmed_end = None;
+        if let (Some(root), Some(key_identity)) = (root_id_of(user), check.key_identity.as_mut()) {
+            match (&mut key_identity.declaration, &declared) {
+                (
+                    DeclarationStatus::Valid {
+                        chain,
+                        master_key: binding,
+                        ..
+                    },
+                    Some((keys, ts)),
+                ) if chain.is_trusted() && *binding != MasterKeyBinding::Replayed => {
+                    *binding = MasterKeyBinding::Accepted;
+                    let end = chain_end(keys);
+                    device.memory.insert(
+                        root.to_owned(),
+                        Remembered {
+                            account: user.clone(),
+                            chain: KnownChain::Keys(keys.clone()),
+                            master_key: master_key.clone(),
+                            ts: Some(*ts),
+                        },
+                    );
+                    key_identity.remembered = Some(end.clone());
+                    key_identity.remembered_from = Some(user.clone());
+                    confirmed_end = Some(end);
+                }
+                (DeclarationStatus::Missing, _) if key_identity.remembered.is_none() => {}
+                _ => {
+                    return Err(UsirError::new(
+                        ErrorKind::InvalidInput,
+                        client_codes::INVALID_INPUT,
+                        "the declaration does not hold, so there is nothing to confirm",
+                    ));
+                }
+            }
+        }
+        // The next check compares with the confirmed state.
+        device.last_checks.insert(user.clone(), Checked { check, declared });
+        device.subscribers.send(&IdentityEvent::ContactConfirmed {
             user_id: user.clone(),
             master_key,
-            chain_end: check.key_identity.and_then(|k| k.remembered),
-        };
-        device.subscribers.send(&event);
+            chain_end: confirmed_end,
+        });
         Ok(())
     }
 
@@ -329,7 +441,7 @@ impl FakeIdentity {
     /// The end of the chain remembered for the root ID of `user`.
     pub fn remembered(&self, user: &UserId) -> Option<ChainEnd> {
         let root = root_id_of(user)?;
-        self.lock().memory.get(root).map(Remembered::end)
+        self.lock().memory.get(root).map(|known| known.chain.end())
     }
 
     fn record_key(&self) -> Result<(UserId, [u8; KEY_BYTES])> {
@@ -345,54 +457,141 @@ impl FakeIdentity {
         Ok((user, key))
     }
 
+    /// One account's check, without checking another account first.
+    async fn check_account(&self, user: &UserId) -> Result<IdentityCheck> {
+        let peer = self.crypto.peer_cross_signing(user).await?;
+        let mut device = self.lock();
+        let (key_identity, declared) = match root_id_of(user) {
+            Some(root) => {
+                let (check, declared) = self.check_declaration(&mut device, user, root, peer.master_key.as_ref());
+                (Some(check), declared)
+            }
+            None => (None, None),
+        };
+        let check = IdentityCheck {
+            user_id: user.clone(),
+            master_key: peer.master_key,
+            verified: peer.verified,
+            key_identity,
+        };
+        let last = device.last_checks.insert(
+            user.clone(),
+            Checked {
+                check: check.clone(),
+                declared,
+            },
+        );
+        if last.is_some_and(|last| differs(&last.check, &check)) {
+            device.subscribers.send(&IdentityEvent::ContactChanged(check.clone()));
+        }
+        Ok(check)
+    }
+
     fn check_declaration(
         &self,
         device: &mut Device,
         user: &UserId,
         root: &str,
         master_key: Option<&MasterKey>,
-    ) -> KeyIdentityCheck {
+    ) -> (KeyIdentityCheck, Option<(Vec<IdentityPublicKey>, i64)>) {
+        let mut declared = None;
         let declaration = match self.network.declaration(user) {
             None => DeclarationStatus::Missing,
             Some(FakeDeclaration::Invalid { reason }) => DeclarationStatus::Invalid { reason },
             Some(FakeDeclaration::Signed {
                 user_id,
                 chain,
-                master_key: declared,
-            }) => {
-                let reason = if chain.is_empty() {
-                    Some("malformed")
-                } else if user_id != *user {
-                    Some("user_id_mismatch")
-                } else if fake_root_id(&chain[0]).as_deref() != Some(root) {
-                    Some("root_key_mismatch")
-                } else if master_key != Some(&declared) {
-                    Some("master_key_mismatch")
-                } else {
-                    None
-                };
-                match reason {
-                    Some(reason) => DeclarationStatus::Invalid { reason: reason.into() },
-                    None => {
-                        let comparison = device
-                            .memory
-                            .get(root)
-                            .map_or(ChainComparison::New, |known| known.compare(&chain));
-                        if comparison.is_trusted() {
-                            device.memory.insert(root.to_owned(), Remembered::Chain(chain.clone()));
-                        }
-                        DeclarationStatus::Valid {
-                            chain: comparison,
-                            presented: chain_end(&chain),
-                        }
-                    }
+                master_key: bound,
+                ts,
+            }) => match declaration_fault(user, root, master_key, &user_id, &chain, &bound, ts) {
+                Some(reason) => DeclarationStatus::Invalid { reason: reason.into() },
+                None => {
+                    let status = compare_and_remember(device, user, root, &chain, &bound, ts);
+                    declared = Some((chain, ts));
+                    status
                 }
-            }
+            },
         };
-        KeyIdentityCheck {
+        let known = device.memory.get(root);
+        let check = KeyIdentityCheck {
             declaration,
-            remembered: device.memory.get(root).map(Remembered::end),
+            remembered: known.map(|known| known.chain.end()),
+            remembered_from: known.map(|known| known.account.clone()),
+        };
+        (check, declared)
+    }
+}
+
+/// Compares a valid declaration of `user` with what is remembered for
+/// `root`, and remembers a new, the same or an extended chain when `user` is
+/// the original account. A changed master key is remembered only once the
+/// user confirms it.
+fn compare_and_remember(
+    device: &mut Device,
+    user: &UserId,
+    root: &str,
+    chain: &[IdentityPublicKey],
+    master_key: &MasterKey,
+    ts: i64,
+) -> DeclarationStatus {
+    let presented = chain_end(chain);
+    let Some(known) = device.memory.get_mut(root) else {
+        device.memory.insert(
+            root.to_owned(),
+            Remembered {
+                account: user.clone(),
+                chain: KnownChain::Keys(chain.to_vec()),
+                master_key: master_key.clone(),
+                ts: Some(ts),
+            },
+        );
+        return DeclarationStatus::Valid {
+            chain: ChainComparison::New,
+            presented,
+            master_key: MasterKeyBinding::Accepted,
+        };
+    };
+    let comparison = known.chain.compare(chain);
+    let binding = known.binding(comparison, master_key, ts);
+    if known.account == *user && comparison.is_trusted() {
+        known.chain = KnownChain::Keys(chain.to_vec());
+        if binding == MasterKeyBinding::Accepted {
+            known.ts = Some(known.ts.map_or(ts, |accepted| accepted.max(ts)));
         }
+    }
+    DeclarationStatus::Valid {
+        chain: comparison,
+        presented,
+        master_key: binding,
+    }
+}
+
+/// The reason code of the first check a signed declaration fails, in the
+/// order of `identity.md`, for the faults the fake can show.
+fn declaration_fault(
+    user: &UserId,
+    root: &str,
+    master_key: Option<&MasterKey>,
+    named: &UserId,
+    chain: &[IdentityPublicKey],
+    bound: &MasterKey,
+    ts: i64,
+) -> Option<&'static str> {
+    let repeats = chain.iter().enumerate().any(|(i, key)| chain[..i].contains(key));
+    if chain.is_empty() || !(0..=MAX_SAFE_INTEGER).contains(&ts) {
+        Some("malformed")
+    } else if chain.len() > MAX_ROTATIONS + 1 {
+        Some("chain_too_long")
+    } else if named != user {
+        Some("user_id_mismatch")
+    } else if fake_root_id(&chain[0]).as_deref() != Some(root) {
+        Some("root_key_mismatch")
+    } else if repeats {
+        Some("chain_repeats_key")
+    } else if master_key != Some(bound) {
+        Some("master_key_mismatch")
+    } else {
+        None
     }
 }
 
@@ -450,21 +649,41 @@ impl IdentityProvider for FakeIdentity {
     }
 
     async fn sign_key_login(&self, server_name: &str, challenge: &[u8; 32]) -> Result<Value> {
-        let key = {
-            let device = self.lock();
-            let own = device.own.as_ref().ok_or_else(no_key_identity)?;
-            own.identity().current_key
-        };
-        let mut object = json!({
-            "v": 1,
-            "ctx": KEY_LOGIN_CTX,
-            "server_name": server_name,
-            "challenge": b64url(challenge),
-            "ts": self.clock.now().as_millis(),
-        });
-        let sig = fake_signature(&key, &object);
-        object["sig"] = Value::String(sig);
-        Ok(object)
+        check_server_name(server_name)?;
+        let key = self.current_key()?;
+        Ok(signed(
+            &key,
+            json!({
+                "v": 1,
+                "ctx": KEY_LOGIN_CTX,
+                "server_name": server_name,
+                "challenge": b64url(challenge),
+                "ts": self.clock.now().as_millis(),
+            }),
+        ))
+    }
+
+    async fn sign_key_reauth(&self, server_name: &str, reauth_id: &[u8; 32], purpose: &str) -> Result<Value> {
+        check_server_name(server_name)?;
+        if !REAUTH_PURPOSES.contains(&purpose) {
+            return Err(UsirError::new(
+                ErrorKind::InvalidInput,
+                client_codes::INVALID_INPUT,
+                "not a purpose of a second verification",
+            ));
+        }
+        let key = self.current_key()?;
+        Ok(signed(
+            &key,
+            json!({
+                "v": 1,
+                "ctx": KEY_REAUTH_CTX,
+                "server_name": server_name,
+                "reauth_id": b64url(reauth_id),
+                "purpose": purpose,
+                "ts": self.clock.now().as_millis(),
+            }),
+        ))
     }
 
     async fn publish_declaration(&self) -> Result<()> {
@@ -481,12 +700,20 @@ impl IdentityProvider for FakeIdentity {
                 "cross-signing is not set up",
             )
         })?;
+        // Later than the declaration it replaces, so that contacts can tell
+        // an old one shown again.
+        let now = self.clock.now().as_millis();
+        let ts = match self.network.declaration(&account) {
+            Some(FakeDeclaration::Signed { ts: previous, .. }) => now.max(previous.saturating_add(1)),
+            _ => now,
+        };
         self.network.set_declaration(
             &account,
             Some(FakeDeclaration::Signed {
                 user_id,
                 chain,
                 master_key,
+                ts,
             }),
         );
         if let Some(own) = self.lock().own.as_mut() {
@@ -496,25 +723,18 @@ impl IdentityProvider for FakeIdentity {
     }
 
     async fn check_contact(&self, user: &UserId) -> Result<IdentityCheck> {
-        let peer = self.crypto.peer_cross_signing(user).await?;
-        let mut device = self.lock();
-        let key_identity =
-            root_id_of(user).map(|root| self.check_declaration(&mut device, user, root, peer.master_key.as_ref()));
-        let check = IdentityCheck {
-            user_id: user.clone(),
-            master_key: peer.master_key,
-            verified: peer.verified,
-            key_identity,
-        };
-        if let Some(last) = device.last_checks.insert(user.clone(), check.clone())
-            && differs(&last, &check)
-        {
-            device.subscribers.send(&IdentityEvent::ContactChanged(check.clone()));
+        if let Some(root) = root_id_of(user) {
+            let original = self.lock().memory.get(root).map(|known| known.account.clone());
+            if let Some(original) = original.filter(|original| original != user) {
+                // The original account first, so that its longer chain
+                // counts. When it cannot be checked, the memory stays.
+                self.check_account(&original).await.ok();
+            }
         }
-        Ok(check)
+        self.check_account(user).await
     }
 
-    async fn remember_chain_end(&self, user: &UserId, end: &ChainEnd) -> Result<()> {
+    async fn remember_chain_end(&self, user: &UserId, end: &ChainEnd, master_key: &MasterKey) -> Result<()> {
         let root = root_id_of(user).ok_or_else(|| {
             UsirError::new(
                 ErrorKind::InvalidInput,
@@ -526,9 +746,17 @@ impl IdentityProvider for FakeIdentity {
         let longer_known = device
             .memory
             .get(root)
-            .is_some_and(|known| known.length() >= end.length);
+            .is_some_and(|known| known.chain.length() >= end.length);
         if !longer_known {
-            device.memory.insert(root.to_owned(), Remembered::End(end.clone()));
+            device.memory.insert(
+                root.to_owned(),
+                Remembered {
+                    account: user.clone(),
+                    chain: KnownChain::End(end.clone()),
+                    master_key: master_key.clone(),
+                    ts: None,
+                },
+            );
         }
         Ok(())
     }
@@ -570,8 +798,21 @@ impl IdentityProvider for FakeIdentity {
 }
 
 /// Whether `object`, made by [`IdentityProvider::sign_key_login`] of a fake,
-/// carries a signature by `key`. For fakes of the server side.
+/// carries a signature by `key`. For fakes of the server side. The signature
+/// of a second verification never passes.
 pub fn key_login_is_signed_by(key: &IdentityPublicKey, object: &Value) -> bool {
+    is_signed_by(key, object, KEY_LOGIN_CTX)
+}
+
+/// Whether `object`, made by [`IdentityProvider::sign_key_reauth`] of a fake,
+/// carries a signature by `key`. For fakes of the server side, which also
+/// compare `reauth_id` and `purpose` with what they started. A key-login
+/// signature never passes.
+pub fn key_reauth_is_signed_by(key: &IdentityPublicKey, object: &Value) -> bool {
+    is_signed_by(key, object, KEY_REAUTH_CTX)
+}
+
+fn is_signed_by(key: &IdentityPublicKey, object: &Value, ctx: &str) -> bool {
     let Some(sig) = object.get("sig").and_then(Value::as_str) else {
         return false;
     };
@@ -579,7 +820,13 @@ pub fn key_login_is_signed_by(key: &IdentityPublicKey, object: &Value) -> bool {
     if let Some(fields) = unsigned.as_object_mut() {
         fields.remove("sig");
     }
-    unsigned.get("ctx").and_then(Value::as_str) == Some(KEY_LOGIN_CTX) && fake_signature(key, &unsigned) == sig
+    unsigned.get("ctx").and_then(Value::as_str) == Some(ctx) && fake_signature(key, &unsigned) == sig
+}
+
+fn signed(key: &IdentityPublicKey, mut object: Value) -> Value {
+    let sig = fake_signature(key, &object);
+    object["sig"] = Value::String(sig);
+    object
 }
 
 fn open(key: &[u8; KEY_BYTES], user: &UserId, ctx: &str, room: &RoomId, sealed: &Value) -> Option<Value> {
@@ -603,19 +850,23 @@ fn open(key: &[u8; KEY_BYTES], user: &UserId, ctx: &str, room: &RoomId, sealed: 
 }
 
 /// Whether two checks of one account differ in substance: another master
-/// key, declaration or remembered chain. A second look at the same valid
-/// declaration (`New`, then `Same`) and the verified flag do not count.
+/// key, declaration, master-key binding, remembered chain or original
+/// account. A second look at the same valid declaration (`New`, then `Same`)
+/// and the verified flag do not count.
 fn differs(last: &IdentityCheck, now: &IdentityCheck) -> bool {
-    fn substance(check: &IdentityCheck) -> (Option<&MasterKey>, Option<(String, Option<&ChainEnd>)>) {
+    type KeySubstance<'a> = (String, Option<&'a ChainEnd>, Option<&'a UserId>);
+    fn substance(check: &IdentityCheck) -> (Option<&MasterKey>, Option<KeySubstance<'_>>) {
         let key_identity = check.key_identity.as_ref().map(|k| {
             let declaration = match &k.declaration {
                 DeclarationStatus::Missing => "missing".to_owned(),
                 DeclarationStatus::Invalid { reason } => format!("invalid {reason}"),
-                DeclarationStatus::Valid { presented, .. } => {
-                    format!("valid {} {}", presented.length, presented.key)
+                DeclarationStatus::Valid {
+                    presented, master_key, ..
+                } => {
+                    format!("valid {} {} {master_key:?}", presented.length, presented.key)
                 }
             };
-            (declaration, k.remembered.as_ref())
+            (declaration, k.remembered.as_ref(), k.remembered_from.as_ref())
         });
         (check.master_key.as_ref(), key_identity)
     }
