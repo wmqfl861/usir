@@ -70,12 +70,22 @@ describe("the files", () => {
     expect(files).toEqual(PAGES.map((p) => p.file).sort());
     expect(files).toEqual([
       "404.html",
+      "announcements.html",
+      "appeals.html",
       "c.html",
       "download.html",
+      "en/announcements.html",
+      "en/appeals.html",
       "en/download.html",
       "en/index.html",
+      "en/privacy.html",
+      "en/rules.html",
+      "en/self-host.html",
       "index.html",
       "oidc.html",
+      "privacy.html",
+      "rules.html",
+      "self-host.html",
       "u.html",
     ]);
   });
@@ -146,14 +156,19 @@ describe.each(PAGES.map((p) => [p.file, p] as const))("%s", (file, page) => {
     }
   });
 
-  it("links only to pages that exist, or to the app", () => {
+  it("links only to pages that exist and to their sections", () => {
     const has = (f: string) => files.includes(f);
-    for (const [, href] of text().matchAll(/href="([^"]*)"/g)) {
+    for (const [, href = ""] of text().matchAll(/href="([^"]*)"/g)) {
       if (href === "data:,") {
         continue;
       }
-      expect(href).toMatch(/^\//);
-      expect(resolve(href ?? "", has).status, href).toBe(200);
+      const [path = "", id] = href.split("#");
+      const answer = path === "" ? { status: 200, file } : resolve(path, has);
+      expect(path === "" || path.startsWith("/"), href).toBe(true);
+      expect(answer.status, href).toBe(200);
+      if (id !== undefined) {
+        expect(pages.get(answer.file), href).toContain(` id="${id}"`);
+      }
     }
   });
 
@@ -172,10 +187,12 @@ describe("the pages that work with the app", () => {
     const withScript = PAGES.filter((p) => p.script !== undefined).map((p) => p.path);
     expect(withScript).toEqual(["/u", "/c", "/oidc"]);
     for (const page of PAGES) {
-      const noindex = (pages.get(page.file) ?? "").includes(
-        '<meta name="robots" content="noindex">',
+      const html = pages.get(page.file) ?? "";
+      const noindex = html.includes('<meta name="robots" content="noindex">');
+      const draft = html.includes('<p class="draft">');
+      expect(noindex, page.file).toBe(
+        page.script !== undefined || page.file === "404.html" || draft,
       );
-      expect(noindex, page.file).toBe(page.script !== undefined || page.file === "404.html");
     }
     expect(pages.get("u.html")).toContain('<body data-kind="u">');
     expect(pages.get("c.html")).toContain('<body data-kind="c">');

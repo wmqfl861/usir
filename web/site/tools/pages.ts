@@ -7,8 +7,12 @@
 // frame-ancestors, which a policy in the page cannot.
 
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { LANDING, OIDC } from "../src/strings.ts";
 import { type Html, html, raw } from "./html.ts";
+import { type Document, markdown } from "./markdown.ts";
 
 export type ScriptName = "landing" | "oidc";
 
@@ -87,39 +91,116 @@ ${script === undefined ? "" : html`<script>${raw(script)}</script>\n`}</body>
 }
 
 // ---------------------------------------------------------------------------
-// The frame of the ordinary pages, one copy per language.
+// The ordinary pages, one copy per language: Chinese at the root, English under /en/.
 
-type Language = "zh" | "en";
+export type Language = "zh" | "en";
 
-const SITE: Readonly<
-  Record<
-    Language,
-    { lang: Page["lang"]; prefix: string; home: string; download: string; other: Html }
-  >
-> = {
+export const LANGUAGES: readonly Language[] = ["zh", "en"];
+
+interface Site {
+  lang: Page["lang"];
+  prefix: string;
+  download: string;
+  /** The link to the same page in the other language. */
+  other: { lang: Page["lang"]; name: string };
+  /** The note on a page whose text is not final, and the name of a list of sections. */
+  draft: string;
+  contents: string;
+}
+
+const SITE: Readonly<Record<Language, Site>> = {
   zh: {
     lang: "zh-CN",
     prefix: "",
-    home: "首页",
     download: "下载",
-    other: html`<a href="/en/" lang="en" hreflang="en">English</a>`,
+    other: { lang: "en", name: "English" },
+    draft: "草稿：这一页还没有定稿。",
+    contents: "这一页的内容",
   },
   en: {
     lang: "en",
     prefix: "/en",
-    home: "Home",
     download: "Download",
-    other: html`<a href="/" lang="zh-CN" hreflang="zh-CN">中文</a>`,
+    other: { lang: "zh-CN", name: "中文" },
+    draft: "Draft: this page is not final yet.",
+    contents: "On this page",
   },
 };
 
-function frame(language: Language, content: Html): Html {
+/** The address of the same page in the other language. */
+export function counterpart(language: Language, path: string): string {
+  if (language === "zh") {
+    return path === "/" ? "/en/" : `/en${path}`;
+  }
+  return path === "/en/" ? "/" : path.slice("/en".length);
+}
+
+/**
+ * The text pages, each written in content/<language>/<name>.md (tools/markdown.ts says
+ * how) and served at /<name> and /en/<name>. The footer of every ordinary page lists
+ * them in this order, by their titles.
+ */
+export const TEXT_PAGES = ["announcements", "rules", "privacy", "appeals", "self-host"] as const;
+
+export type TextPage = (typeof TEXT_PAGES)[number];
+
+// A path, not a URL: the tests that run in happy-dom have its URL, which Node refuses.
+const CONTENT_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "content");
+
+export function readText(language: Language, name: TextPage): Document {
+  const source = readFileSync(join(CONTENT_DIR, language, `${name}.md`), "utf8");
+  return markdown(source, `content/${language}/${name}.md`);
+}
+
+const TEXTS: Readonly<Record<Language, Readonly<Record<TextPage, Document>>>> = {
+  zh: Object.fromEntries(TEXT_PAGES.map((name) => [name, readText("zh", name)])) as Record<
+    TextPage,
+    Document
+  >,
+  en: Object.fromEntries(TEXT_PAGES.map((name) => [name, readText("en", name)])) as Record<
+    TextPage,
+    Document
+  >,
+};
+
+function frame(language: Language, path: string, content: Html): Html {
   const site = SITE[language];
-  return html`<header class="bar"><a class="brand" href="${site.prefix}/">U社</a><nav><a href="${site.prefix}/download">${site.download}</a>${site.other}</nav></header>
+  const other = html`<a href="${counterpart(language, path)}" lang="${site.other.lang}" hreflang="${site.other.lang}">${site.other.name}</a>`;
+  const texts = TEXT_PAGES.map(
+    (name) => html`<a href="${site.prefix}/${name}">${TEXTS[language][name].title}</a>`,
+  );
+  return html`<header class="bar"><a class="brand" href="${site.prefix}/">U社</a><nav><a href="${site.prefix}/download">${site.download}</a>${other}</nav></header>
 <main>
 ${content}
 </main>
-<footer class="foot">U社</footer>`;
+<footer class="foot"><nav>${texts}</nav><p>U社</p></footer>`;
+}
+
+/** A list of the sections, on a page with this many of them or more. */
+const CONTENTS_FROM = 5;
+
+function textPage(language: Language, name: TextPage): Page {
+  const site = SITE[language];
+  const text = TEXTS[language][name];
+  const path = `${site.prefix}/${name}`;
+  const sections = text.headings.filter((h) => h.level === 2);
+  const contents =
+    sections.length < CONTENTS_FROM
+      ? ""
+      : html`<nav class="contents" aria-label="${site.contents}"><p>${site.contents}</p>
+<ol>
+${sections.map((h) => html`<li><a href="#${h.id ?? ""}">${raw(h.html)}</a></li>\n`)}</ol>
+</nav>
+`;
+  const draft = text.draft ? html`<p class="draft">${site.draft}</p>\n` : "";
+  return {
+    file: `${language === "zh" ? "" : "en/"}${name}.html`,
+    path,
+    lang: site.lang,
+    title: `${text.title} · U社`,
+    body: frame(language, path, html`<h1>${text.title}</h1>\n${draft}${contents}${text.body}`),
+    noindex: text.draft,
+  };
 }
 
 function landing(kind: "u" | "c"): Page {
@@ -183,12 +264,13 @@ function ordinary(
 ): Page {
   const site = SITE[language];
   const dir = language === "zh" ? "" : "en/";
+  const path = name === "index" ? `${site.prefix}/` : `${site.prefix}/${name}`;
   return {
     file: `${dir}${name}.html`,
-    path: name === "index" ? `${site.prefix}/` : `${site.prefix}/${name}`,
+    path,
     lang: site.lang,
     title,
-    body: frame(language, content),
+    body: frame(language, path, content),
   };
 }
 
@@ -214,5 +296,6 @@ export const PAGES: readonly Page[] = [
   ordinary("en", "index", "U社", HOME.en),
   ordinary("zh", "download", "下载 U社", DOWNLOAD.zh),
   ordinary("en", "download", "Get U社", DOWNLOAD.en),
+  ...LANGUAGES.flatMap((language) => TEXT_PAGES.map((name) => textPage(language, name))),
   notFound,
 ];
