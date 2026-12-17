@@ -217,24 +217,30 @@ impl Community {
         owner
     }
 
-    /// The owner's app on a device whose history invites fail over the
-    /// budget while the returned counter is above zero.
-    async fn owner_app_over_budget(&self) -> (Member, Arc<AtomicU32>) {
-        self.owner.bootstrap_cross_signing().await.unwrap();
-        let failing = Arc::new(AtomicU32::new(0));
+    /// The owner's app on a [`Flaky`] device, ready for history invites,
+    /// with the knobs of the device.
+    async fn owner_app_flaky(&self) -> (Member, Knobs) {
+        let (owner, knobs) = self.flaky_admin(self.owner.clone(), "owner").await;
+        owner.engine.adopt(self.here()).await.unwrap();
+        (owner, knobs)
+    }
+
+    /// The app of `localpart` on a [`Flaky`] device of `client`, with
+    /// cross-signing set up.
+    async fn flaky_admin(&self, client: FakeMatrixClient, localpart: &str) -> (Member, Knobs) {
+        client.bootstrap_cross_signing().await.unwrap();
+        let knobs = Knobs::default();
         let client = Flaky {
-            inner: self.owner.clone(),
-            joins_to_fail: Arc::new(AtomicU32::new(0)),
-            bundles_to_fail: failing.clone(),
+            inner: client,
+            knobs: knobs.clone(),
         };
-        let owner = Member::new(
+        let member = Member::new(
             Arc::new(client),
             Arc::new(MemoryArchive::new()),
             self.clock.clone(),
-            user("owner"),
+            user(localpart),
         );
-        owner.engine.adopt(self.here()).await.unwrap();
-        (owner, failing)
+        (member, knobs)
     }
 
     /// A member with cross-signing, whose device history invites reach.
@@ -262,11 +268,10 @@ impl Community {
 
     /// A member whose joins fail with a network error while `failing` says.
     async fn flaky_member(&self, localpart: &str) -> (Member, Arc<AtomicU32>) {
-        let failing = Arc::new(AtomicU32::new(0));
+        let knobs = Knobs::default();
         let client = Flaky {
             inner: self.server.logged_in_client(localpart).await,
-            joins_to_fail: failing.clone(),
-            bundles_to_fail: Arc::new(AtomicU32::new(0)),
+            knobs: knobs.clone(),
         };
         let member = Member::new(
             Arc::new(client),
@@ -274,7 +279,7 @@ impl Community {
             self.clock.clone(),
             user(localpart),
         );
-        (member, failing)
+        (member, knobs.joins_to_fail)
     }
 }
 
@@ -350,14 +355,59 @@ impl Member {
     }
 }
 
-/// A device of [`FakeMatrix`] whose joins fail with a network error as long
-/// as `joins_to_fail` is above zero, and whose history invites fail as the
-/// server refuses a key bundle over the account's daily budget (413
-/// `M_TOO_LARGE`) as long as `bundles_to_fail` is, each counting down.
+/// What a test turns on a [`Flaky`] device, and what the device counts.
+#[derive(Clone)]
+struct Knobs {
+    /// Joins that fail with a network error, counting down.
+    joins_to_fail: Arc<AtomicU32>,
+    /// History invites the server refuses over the account's daily budget
+    /// of system files (413 `M_TOO_LARGE`), counting down.
+    bundles_to_fail: Arc<AtomicU32>,
+    /// History invites that still go out before the device loses the
+    /// network, counting down; `u32::MAX`: it keeps it.
+    history_until_offline: Arc<AtomicU32>,
+    /// History invites tried.
+    history_tries: Arc<AtomicU32>,
+    /// History invites that went out.
+    history_invites: Arc<AtomicU32>,
+}
+
+impl Default for Knobs {
+    fn default() -> Self {
+        Self {
+            joins_to_fail: Arc::new(AtomicU32::new(0)),
+            bundles_to_fail: Arc::new(AtomicU32::new(0)),
+            history_until_offline: Arc::new(AtomicU32::new(u32::MAX)),
+            history_tries: Arc::new(AtomicU32::new(0)),
+            history_invites: Arc::new(AtomicU32::new(0)),
+        }
+    }
+}
+
+impl Knobs {
+    /// The device loses the network after `n` more history invites.
+    fn offline_after(&self, n: u32) {
+        self.history_until_offline.store(n, Ordering::SeqCst);
+    }
+
+    /// The network is back.
+    fn online(&self) {
+        self.history_until_offline.store(u32::MAX, Ordering::SeqCst);
+    }
+
+    fn history_tries(&self) -> u32 {
+        self.history_tries.load(Ordering::SeqCst)
+    }
+
+    fn history_invites(&self) -> u32 {
+        self.history_invites.load(Ordering::SeqCst)
+    }
+}
+
+/// A device of [`FakeMatrix`] that fails as its [`Knobs`] say.
 struct Flaky {
     inner: FakeMatrixClient,
-    joins_to_fail: Arc<AtomicU32>,
-    bundles_to_fail: Arc<AtomicU32>,
+    knobs: Knobs,
 }
 
 fn count_down(counter: &AtomicU32) -> bool {
@@ -368,7 +418,7 @@ fn count_down(counter: &AtomicU32) -> bool {
 
 impl Flaky {
     fn fail(&self) -> usir_types::Result<()> {
-        if count_down(&self.joins_to_fail) {
+        if count_down(&self.knobs.joins_to_fail) {
             return Err(usir_types::UsirError::network("join: connection reset"));
         }
         Ok(())
@@ -399,14 +449,22 @@ impl MatrixGateway for Flaky {
         self.inner.invite(room, user).await
     }
     async fn invite_with_history(&self, room: &RoomId, user: &UserId, since: Timestamp) -> usir_types::Result<()> {
-        if count_down(&self.bundles_to_fail) {
+        self.knobs.history_tries.fetch_add(1, Ordering::SeqCst);
+        let offline = self.knobs.history_until_offline.load(Ordering::SeqCst) != u32::MAX
+            && !count_down(&self.knobs.history_until_offline);
+        if offline {
+            return Err(usir_types::UsirError::network("upload: connection reset"));
+        }
+        if count_down(&self.knobs.bundles_to_fail) {
             return Err(usir_types::UsirError::new(
                 usir_types::ErrorKind::InvalidInput,
                 "M_TOO_LARGE",
                 "upload: the daily budget of system files is spent",
             ));
         }
-        self.inner.invite_with_history(room, user, since).await
+        self.inner.invite_with_history(room, user, since).await?;
+        self.knobs.history_invites.fetch_add(1, Ordering::SeqCst);
+        Ok(())
     }
     async fn event(&self, room: &RoomId, event: &EventId) -> usir_types::Result<RoomEvent> {
         self.inner.event(room, event).await
@@ -1302,20 +1360,117 @@ async fn an_open_community_invites_into_the_space_only() {
     }
 }
 
+/// Every channel key, in the channel list's order.
+const EVERY: &[&str] = &["general", "announcements", "files", "talk"];
+
+/// The approval order of every channel.
+const IN_ORDER: [&str; 4] = ["announcements", "files", "general", "talk"];
+
+/// `member` is in every channel and reads each of `earlier`.
+async fn reads_every_channel(c: &Community, member: &Member, earlier: &[(String, EventId)]) {
+    member.settle().await;
+    for (key, event) in earlier {
+        assert_eq!(member.access(c, key), full(), "{key}");
+        assert!(readable(member, c.room(key), event).await, "{key}");
+    }
+}
+
 #[tokio::test]
-async fn invitations_that_did_not_go_out_are_completed_from_the_waiting_list() {
+async fn an_approval_cut_off_midway_goes_on_after_a_restart() {
     let c = Community::new("approval").await;
-    let (owner, over_budget) = c.owner_app_over_budget().await;
-    let earlier = one_message_each(&c, &owner, "补发之前").await;
+    let (owner, knobs) = c.owner_app_flaky().await;
+    let earlier = one_message_each(&c, &owner, "断网之前").await;
+    let carol = c.cross_signed_member("carol").await;
+    carol.engine.apply(c.here(), None).await.unwrap();
+    owner.settle().await;
+
+    // The phone loses the network after announcements.
+    knobs.offline_after(1);
+    let sent = owner.engine.approve(&c.space, &carol.id).await.unwrap();
+    assert_eq!(sent.invited, ["announcements"]);
+    let (key, error) = sent.stopped.expect("stopped");
+    assert_eq!((key.as_str(), error.kind), ("files", ErrorKind::Network));
+    carol.settle().await;
+    assert_eq!(carol.view(&c).state, CommunityState::Member);
+    assert_eq!(carol.access(&c, "announcements"), full());
+
+    // The phone restarts before the reconciler lists carol: nothing to do
+    // until it does.
+    let owner = owner.restart(&c).await;
+    owner.engine.start().await.unwrap();
+    owner.settle().await;
+    assert_eq!(owner.engine.next_deadline(), None);
+    let now = c.clock.now();
+    c.write_status(&[(&carol.id, now, &["general", "files", "talk"])]).await;
+    owner.settle().await;
+    let waiting = owner.engine.waiting(&c.space).unwrap();
+    assert_eq!(waiting.len(), 1);
+    assert_eq!(waiting[0].user_id, carol.id);
+    assert_eq!(waiting[0].channels, ["files", "general", "talk"]);
+    assert!(waiting[0].continued_here);
+
+    // Then it goes on straight away.
+    let due = owner.engine.next_deadline().expect("invitations to go on with");
+    assert!(due <= c.clock.now());
+    let updates = owner.engine.tick().await.unwrap();
+    assert!(changed(&updates, &c.space));
+    reads_every_channel(&c, &carol, &earlier).await;
+    // Done: nothing more to go on with.
+    assert!(!owner.engine.waiting(&c.space).unwrap()[0].continued_here);
+    assert_eq!(owner.engine.next_deadline(), None);
+}
+
+#[tokio::test]
+async fn the_approver_goes_on_once_the_network_is_back() {
+    let c = Community::new("approval").await;
+    let (owner, knobs) = c.owner_app_flaky().await;
+    let earlier = one_message_each(&c, &owner, "断网之前").await;
+    let carol = c.cross_signed_member("carol").await;
+    carol.engine.apply(c.here(), None).await.unwrap();
+    owner.settle().await;
+    knobs.offline_after(2);
+    let sent = owner.engine.approve(&c.space, &carol.id).await.unwrap();
+    assert_eq!(sent.invited, ["announcements", "files"]);
+    carol.settle().await;
+    let now = c.clock.now();
+    c.write_status(&[(&carol.id, now, &["general", "talk"])]).await;
+    owner.settle().await;
+
+    // A minute later, still offline: it tries once and waits again.
+    let tries = knobs.history_tries();
+    let retry = owner.engine.next_deadline().expect("a retry");
+    assert_eq!(retry, now.saturating_add(RETRY_AFTER));
+    owner.engine.tick().await.unwrap();
+    assert_eq!(knobs.history_tries(), tries, "nothing before the minute is up");
+    c.clock.set(retry);
+    owner.engine.tick().await.unwrap();
+    assert_eq!(knobs.history_tries(), tries + 1);
+    let retry = owner.engine.next_deadline().expect("another retry");
+    assert_eq!(retry, c.clock.now().saturating_add(RETRY_AFTER));
+
+    // Back online.
+    knobs.online();
+    c.clock.set(retry);
+    owner.engine.tick().await.unwrap();
+    assert_eq!(knobs.history_invites(), 4);
+    reads_every_channel(&c, &carol, &earlier).await;
+}
+
+#[tokio::test]
+async fn a_spent_budget_puts_the_invitations_off_until_the_next_day() {
+    let c = Community::new("approval").await;
+    let (owner, knobs) = c.owner_app_flaky().await;
+    let earlier = one_message_each(&c, &owner, "额度用完之前").await;
     let carol = c.cross_signed_member("carol").await;
     let dave = c.cross_signed_member("dave").await;
     carol.engine.apply(c.here(), None).await.unwrap();
     dave.engine.apply(c.here(), None).await.unwrap();
     owner.settle().await;
 
-    // The daily budget is spent: the space invitations go out, the batches
-    // stop at the first key bundle.
-    over_budget.store(2, Ordering::SeqCst);
+    // Late in the day the budget is spent: the space invitations go out,
+    // the batches stop at the first key bundle.
+    c.clock.advance(Duration::from_secs(20 * 60 * 60));
+    knobs.bundles_to_fail.store(2, Ordering::SeqCst);
     for member in [&carol, &dave] {
         let sent = owner.engine.approve(&c.space, &member.id).await.unwrap();
         assert!(sent.invited.is_empty());
@@ -1325,30 +1480,215 @@ async fn invitations_that_did_not_go_out_are_completed_from_the_waiting_list() {
         assert_eq!(member.view(&c).state, CommunityState::Member);
     }
     let now = c.clock.now();
-    let every: &[&str] = &["general", "announcements", "files", "talk"];
-    c.write_status(&[(&carol.id, now, every), (&dave.id, now, every)]).await;
+    c.write_status(&[(&carol.id, now, EVERY), (&dave.id, now, EVERY)]).await;
     owner.settle().await;
 
-    // Still over the budget: completing stops after the first member.
-    over_budget.store(1, Ordering::SeqCst);
-    let done = owner.engine.complete_invites(&c.space).await.unwrap();
+    // Nothing more today; shortly after midnight UTC it goes on.
+    let midnight = next_budget_day(now);
+    assert_eq!(midnight, ManualClock::DEFAULT_START.saturating_add(BUDGET_DAY));
+    let due = owner.engine.next_deadline().expect("the next day");
+    assert!(
+        midnight <= due && due < midnight.saturating_add(NEXT_DAY_SPREAD),
+        "{due:?}"
+    );
+    let tries = knobs.history_tries();
+    c.clock.set(midnight.saturating_sub(Duration::from_secs(1)));
+    owner.engine.tick().await.unwrap();
+    assert_eq!(knobs.history_tries(), tries);
+
+    // Still spent then: carol stops again and dave waits with her.
+    c.clock.set(due);
+    knobs.bundles_to_fail.store(1, Ordering::SeqCst);
+    owner.engine.tick().await.unwrap();
+    assert_eq!(knobs.history_tries(), tries + 1, "one try only");
+    assert_eq!(knobs.history_invites(), 0);
+
+    // The day after, dave goes first, having stopped fewer times: should
+    // carol's bundle be the one too large, she no longer holds him up. The
+    // phone loses the network after his four channels.
+    let due = owner.engine.next_deadline().expect("the day after");
+    assert!(due >= midnight.saturating_add(BUDGET_DAY));
+    c.clock.set(due);
+    knobs.offline_after(4);
+    owner.engine.tick().await.unwrap();
+    assert_eq!(knobs.history_invites(), 4);
+    reads_every_channel(&c, &dave, &earlier).await;
+    carol.settle().await;
+    assert_eq!(
+        carol.access(&c, "announcements"),
+        ChannelAccess::Waiting {
+            waiting: Waiting::ForAdmin
+        }
+    );
+
+    // A minute later carol gets every channel with the history too.
+    knobs.online();
+    c.clock.advance(RETRY_AFTER);
+    owner.engine.tick().await.unwrap();
+    assert_eq!(knobs.history_invites(), 8);
+    reads_every_channel(&c, &carol, &earlier).await;
+}
+
+#[tokio::test]
+async fn admins_complete_what_another_device_started_only_when_asked() {
+    let c = Community::new("approval").await;
+    let (owner, owner_knobs) = c.owner_app_flaky().await;
+    let earlier = one_message_each(&c, &owner, "补交之前").await;
+    let bob = c.approved(&owner, "bob").await;
+    c.owner
+        .send_state(
+            &c.space,
+            StateEvent::new(events::ROLES, json!({ "v": 1, "admins": [bob.id] })),
+        )
+        .await
+        .unwrap();
+    bob.settle().await;
+    assert_eq!(bob.view(&c).role, Role::Admin);
+
+    // The owner's phone loses the network right after the space invitation.
+    let carol = c.cross_signed_member("carol").await;
+    carol.engine.apply(c.here(), None).await.unwrap();
+    owner.settle().await;
+    let before = owner_knobs.history_invites();
+    owner_knobs.offline_after(0);
+    let sent = owner.engine.approve(&c.space, &carol.id).await.unwrap();
+    assert!(sent.invited.is_empty());
+    carol.settle().await;
+    let now = c.clock.now();
+    c.write_status(&[(&carol.id, now, EVERY)]).await;
+    owner.settle().await;
+    bob.settle().await;
+
+    // bob sees carol waiting, started on another device; his app leaves
+    // her to him, however long she waits.
+    let waiting = bob.engine.waiting(&c.space).unwrap();
+    assert_eq!(waiting.len(), 1);
+    assert_eq!(waiting[0].user_id, carol.id);
+    assert_eq!(waiting[0].channels, IN_ORDER);
+    assert!(!waiting[0].continued_here);
+    assert!(owner.engine.waiting(&c.space).unwrap()[0].continued_here);
+    assert_eq!(bob.engine.next_deadline(), None);
+    c.clock.advance(Duration::from_secs(60 * 60));
+    bob.engine.tick().await.unwrap();
+    assert_eq!(
+        carol.access(&c, "announcements"),
+        ChannelAccess::Waiting {
+            waiting: Waiting::ForAdmin
+        }
+    );
+
+    // bob decides to complete: every channel with the history.
+    let done = bob
+        .engine
+        .complete_invites(&c.space, std::slice::from_ref(&carol.id))
+        .await
+        .unwrap();
     assert_eq!(done.len(), 1);
     assert_eq!(done[0].0, carol.id);
-    // A day later both are completed, with the history.
-    let done = owner.engine.complete_invites(&c.space).await.unwrap();
-    assert_eq!(done.len(), 2);
-    for (member, sent) in &done {
-        assert_eq!(sent.invited, ["announcements", "files", "general", "talk"], "{member}");
-        assert_eq!(sent.stopped, None);
-    }
-    for member in [&carol, &dave] {
-        member.settle().await;
-        for (key, event) in &earlier {
-            assert_eq!(member.access(&c, key), full(), "{key}");
-            assert!(readable(member, c.room(key), event).await, "{key}");
-        }
-    }
-    // Only the owner and admins complete invitations.
-    let refused = carol.engine.complete_invites(&c.space).await.unwrap_err();
+    assert_eq!(done[0].1.invited, IN_ORDER);
+    assert_eq!(done[0].1.stopped, None);
+    reads_every_channel(&c, &carol, &earlier).await;
+
+    // The owner's phone, back online, finds nothing left to send although
+    // the waiting list has not caught up yet.
+    owner_knobs.online();
+    let due = owner.engine.next_deadline().expect("the owner's retry");
+    c.clock.set(due.max(c.clock.now()));
+    owner.engine.tick().await.unwrap();
+    assert_eq!(owner_knobs.history_invites(), before);
+    assert!(!owner.engine.waiting(&c.space).unwrap()[0].continued_here);
+    assert_eq!(owner.engine.next_deadline(), None);
+
+    // Members not on the list are skipped; only the owner and admins
+    // complete invitations.
+    let none = bob.engine.complete_invites(&c.space, &[user("erin")]).await.unwrap();
+    assert!(none.is_empty());
+    let refused = carol
+        .engine
+        .complete_invites(&c.space, std::slice::from_ref(&bob.id))
+        .await
+        .unwrap_err();
     assert_eq!(refused.kind, ErrorKind::Forbidden);
+    assert_eq!(carol.engine.waiting(&c.space), Some(Vec::new()));
+}
+
+#[tokio::test]
+async fn a_member_who_leaves_or_waits_a_month_is_let_go() {
+    let c = Community::new("approval").await;
+    let (owner, knobs) = c.owner_app_flaky().await;
+    let carol = c.cross_signed_member("carol").await;
+    let dave = c.cross_signed_member("dave").await;
+    carol.engine.apply(c.here(), None).await.unwrap();
+    dave.engine.apply(c.here(), None).await.unwrap();
+    owner.settle().await;
+    knobs.offline_after(0);
+    for member in [&carol, &dave] {
+        owner.engine.approve(&c.space, &member.id).await.unwrap();
+        member.settle().await;
+    }
+    let now = c.clock.now();
+    c.write_status(&[(&carol.id, now, EVERY), (&dave.id, now, EVERY)]).await;
+    owner.settle().await;
+
+    // carol leaves; the list has not caught up, but the owner's phone lets
+    // her go.
+    carol.engine.leave(&c.space).await.unwrap();
+    owner.settle().await;
+    let waiting = owner.engine.waiting(&c.space).unwrap();
+    assert_eq!(
+        waiting
+            .iter()
+            .map(|w| (&w.user_id, w.continued_here))
+            .collect::<Vec<_>>(),
+        [(&carol.id, false), (&dave.id, true)]
+    );
+
+    // dave's invitations still do not go out a month later: the phone
+    // stops going on with them.
+    c.clock.advance(CONTINUE_FOR);
+    owner.engine.tick().await.unwrap();
+    assert!(!owner.engine.waiting(&c.space).unwrap()[1].continued_here);
+    knobs.online();
+    assert_eq!(owner.engine.next_deadline(), None);
+    let restarted = owner.restart(&c).await;
+    restarted.engine.start().await.unwrap();
+    assert_eq!(restarted.engine.next_deadline(), None);
+    assert_eq!(knobs.history_invites(), 0);
+}
+
+#[tokio::test]
+async fn an_admin_who_is_no_longer_one_stops_going_on() {
+    let c = Community::new("approval").await;
+    let owner = c.owner_app().await;
+    let bob_client = c.server.logged_in_client("bob").await;
+    let (bob, knobs) = c.flaky_admin(bob_client, "bob").await;
+    bob.engine.apply(c.here(), None).await.unwrap();
+    owner.settle().await;
+    owner.engine.approve(&c.space, &bob.id).await.unwrap();
+    bob.settle().await;
+    let roles = |admins: Vec<&UserId>| StateEvent::new(events::ROLES, json!({ "v": 1, "admins": admins }));
+    c.owner.send_state(&c.space, roles(vec![&bob.id])).await.unwrap();
+    bob.settle().await;
+    assert_eq!(bob.view(&c).role, Role::Admin);
+
+    // bob approves carol and loses the network right away; then the owner
+    // takes his role away.
+    let carol = c.cross_signed_member("carol").await;
+    carol.engine.apply(c.here(), None).await.unwrap();
+    bob.settle().await;
+    knobs.offline_after(0);
+    bob.engine.approve(&c.space, &carol.id).await.unwrap();
+    carol.settle().await;
+    let now = c.clock.now();
+    c.write_status(&[(&carol.id, now, EVERY)]).await;
+    bob.settle().await;
+    assert!(bob.engine.next_deadline().is_some());
+    c.owner.send_state(&c.space, roles(Vec::new())).await.unwrap();
+    bob.settle().await;
+    assert_eq!(bob.view(&c).role, Role::Member);
+    assert_eq!(bob.engine.next_deadline(), None);
+    knobs.online();
+    c.clock.advance(RETRY_AFTER);
+    bob.engine.tick().await.unwrap();
+    assert_eq!(knobs.history_tries(), 1, "only the try that lost the network");
 }

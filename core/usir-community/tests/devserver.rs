@@ -8,7 +8,8 @@
 //! member's, knocking across servers and turning a knock down, the
 //! restricted joins of a member on another server, and the earlier
 //! messages of each channel handed over with the invitations (WP3's key
-//! bundles, MSC4268), also by an admin who joined later.
+//! bundles, MSC4268), also by an admin who joined later and by an approver
+//! whose phone lost the network halfway and went on after a restart.
 //!
 //! Needs the development environment: `tools/dev/env.sh up`, then in
 //! `core/` `cargo test --workspace --features usir-matrix/devserver --test devserver`.
@@ -19,9 +20,11 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::time::Duration;
 
+use async_trait::async_trait;
+use futures::stream::BoxStream;
 use serde_json::{Value, json};
 use usir_community::events::ROLES;
 use usir_community::view::Hint;
@@ -33,8 +36,13 @@ use usir_matrix::{MatrixClient, MatrixConfig};
 use usir_testkit::archive::MemoryArchive;
 use usir_testkit::devlogin::{DevClock, DevServer};
 use usir_testkit::platform::SeededRng;
-use usir_types::matrix::{EventEncryption, KeyRule, StateEvent};
-use usir_types::{Clock, CryptoGateway, EventId, MatrixGateway, Rng, RoomId, Timestamp, UserId};
+use usir_types::matrix::{
+    CreateRoom, DeviceInfo, DeviceTarget, EventEncryption, KeyRule, Member, RoomEvent, Session, StateEvent, SyncItem,
+    ToDeviceReport,
+};
+use usir_types::{
+    Clock, CryptoGateway, DeviceId, ErrorKind, EventId, MatrixGateway, Rng, RoomId, Timestamp, UserId, UsirError,
+};
 
 /// How long one step may take: federation, the reconciler and the
 /// restricted joins of #76 all take a few seconds.
@@ -144,6 +152,16 @@ fn engine(
     me: &UserId,
 ) -> Engine {
     let matrix: Arc<dyn MatrixGateway> = matrix.clone();
+    engine_on(matrix, archive, clock, seed, me)
+}
+
+fn engine_on(
+    matrix: Arc<dyn MatrixGateway>,
+    archive: &Arc<MemoryArchive>,
+    clock: &Arc<DevClock>,
+    seed: u64,
+    me: &UserId,
+) -> Engine {
     Engine::new(
         matrix,
         archive.clone(),
@@ -151,6 +169,116 @@ fn engine(
         Arc::new(SeededRng::new(seed)),
         me.clone(),
     )
+}
+
+/// A phone that loses the network halfway through an approval: the real
+/// client, whose history invites fail as without a network once
+/// `history_invites` more have gone out.
+struct CutOff {
+    inner: Arc<MatrixClient>,
+    history_invites: AtomicU32,
+}
+
+#[async_trait]
+impl MatrixGateway for CutOff {
+    async fn invite_with_history(&self, room: &RoomId, user: &UserId, since: Timestamp) -> usir_types::Result<()> {
+        let left = self
+            .history_invites
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1));
+        if left.is_err() {
+            return Err(UsirError::network("upload: the network is gone"));
+        }
+        self.inner.invite_with_history(room, user, since).await
+    }
+    async fn login_with_token(&self, token: &str, device_id: &DeviceId) -> usir_types::Result<Session> {
+        self.inner.login_with_token(token, device_id).await
+    }
+    async fn restore_session(&self, session: Session) -> usir_types::Result<()> {
+        self.inner.restore_session(session).await
+    }
+    fn session(&self) -> Option<Session> {
+        self.inner.session()
+    }
+    async fn sync_once(&self, timeout: Duration) -> usir_types::Result<Vec<SyncItem>> {
+        self.inner.sync_once(timeout).await
+    }
+    fn subscribe(&self) -> BoxStream<'static, SyncItem> {
+        self.inner.subscribe()
+    }
+    async fn create_room(&self, request: CreateRoom) -> usir_types::Result<RoomId> {
+        self.inner.create_room(request).await
+    }
+    async fn invite(&self, room: &RoomId, user: &UserId) -> usir_types::Result<()> {
+        self.inner.invite(room, user).await
+    }
+    async fn event(&self, room: &RoomId, event: &EventId) -> usir_types::Result<RoomEvent> {
+        self.inner.event(room, event).await
+    }
+    async fn join(&self, room: &RoomId) -> usir_types::Result<()> {
+        self.inner.join(room).await
+    }
+    async fn leave(&self, room: &RoomId) -> usir_types::Result<()> {
+        self.inner.leave(room).await
+    }
+    async fn join_via(&self, room: &RoomId, via: &[String]) -> usir_types::Result<()> {
+        self.inner.join_via(room, via).await
+    }
+    async fn knock(&self, room: &RoomId, via: &[String], reason: Option<&str>) -> usir_types::Result<()> {
+        self.inner.knock(room, via, reason).await
+    }
+    async fn kick(&self, room: &RoomId, user: &UserId, reason: Option<&str>) -> usir_types::Result<()> {
+        self.inner.kick(room, user, reason).await
+    }
+    async fn ban(&self, room: &RoomId, user: &UserId, reason: Option<&str>) -> usir_types::Result<()> {
+        self.inner.ban(room, user, reason).await
+    }
+    async fn unban(&self, room: &RoomId, user: &UserId, reason: Option<&str>) -> usir_types::Result<()> {
+        self.inner.unban(room, user, reason).await
+    }
+    async fn state(&self, room: &RoomId, event_type: &str, state_key: &str) -> usir_types::Result<Option<Value>> {
+        self.inner.state(room, event_type, state_key).await
+    }
+    async fn room_state(&self, room: &RoomId) -> usir_types::Result<Vec<RoomEvent>> {
+        self.inner.room_state(room).await
+    }
+    async fn members(&self, room: &RoomId) -> usir_types::Result<Vec<Member>> {
+        self.inner.members(room).await
+    }
+    async fn set_key_rule(&self, room: &RoomId, rule: KeyRule) -> usir_types::Result<()> {
+        self.inner.set_key_rule(room, rule).await
+    }
+    fn key_rule(&self, room: &RoomId) -> Option<KeyRule> {
+        self.inner.key_rule(room)
+    }
+    async fn send_state(&self, room: &RoomId, event: StateEvent) -> usir_types::Result<EventId> {
+        self.inner.send_state(room, event).await
+    }
+    async fn send_message(&self, room: &RoomId, event_type: &str, content: Value) -> usir_types::Result<EventId> {
+        self.inner.send_message(room, event_type, content).await
+    }
+    async fn devices(&self, user: &UserId) -> usir_types::Result<Vec<DeviceInfo>> {
+        self.inner.devices(user).await
+    }
+    async fn send_to_device(
+        &self,
+        event_type: &str,
+        targets: &[DeviceTarget],
+        content: Value,
+    ) -> usir_types::Result<ToDeviceReport> {
+        self.inner.send_to_device(event_type, targets, content).await
+    }
+    async fn room_account_data(&self, room: &RoomId, event_type: &str) -> usir_types::Result<Option<Value>> {
+        self.inner.room_account_data(room, event_type).await
+    }
+    async fn set_room_account_data(&self, room: &RoomId, event_type: &str, content: Value) -> usir_types::Result<()> {
+        self.inner.set_room_account_data(room, event_type, content).await
+    }
+    async fn profile_field(&self, user: &UserId, field: &str) -> usir_types::Result<Option<Value>> {
+        self.inner.profile_field(user, field).await
+    }
+    async fn set_profile_field(&self, field: &str, value: Option<Value>) -> usir_types::Result<()> {
+        self.inner.set_profile_field(field, value).await
+    }
 }
 
 /// One account's device: the real client and the engine on it.
@@ -266,6 +394,18 @@ impl Device {
 
     fn view(&self, space: &RoomId) -> CommunityView {
         self.engine.view(space).expect("the engine follows the community")
+    }
+
+    /// A new engine on the archive, over a client that loses the network
+    /// after `history_invites` more history invites ([`CutOff`]), until
+    /// [`Self::restart`].
+    async fn cut_off_after(&mut self, history_invites: u32) {
+        let matrix = Arc::new(CutOff {
+            inner: self.matrix.clone(),
+            history_invites: AtomicU32::new(history_invites),
+        });
+        self.engine = engine_on(matrix, &self.archive, &self.clock, self.seed, &self.id);
+        self.engine.start().await.expect("start from the archive");
     }
 
     /// The same device after a restart: the client on the same stores with
@@ -637,8 +777,9 @@ async fn may_invite(device: &Device, room: &RoomId, user: &UserId) -> bool {
 
 /// Verification 05's admin who joined later: an admin on another server
 /// who got the history with their own invitations hands it on to the next
-/// member, here one whose approval stopped after the space and who waits
-/// on the reconciler's list.
+/// member, here one approved on another device that got no further than
+/// the space, who waits on the reconciler's list. Neither app completes on
+/// its own what another device started; bob decides to.
 #[test]
 fn an_admin_who_joined_later_completes_the_invitations_with_the_history() {
     usir_testkit::block_on(async {
@@ -711,12 +852,18 @@ fn an_admin_who_joined_later_completes_the_invitations_with_the_history() {
             v.hints.contains(&Hint::MembersWaiting { count: 1 })
         })
         .await;
+        let waiting = bob.engine.waiting(&space).expect("followed");
+        assert_eq!(waiting.len(), 1, "{waiting:?}");
+        assert_eq!(waiting[0].user_id, carol.id);
+        assert_eq!(waiting[0].channels, ["announcements", "files", "general"]);
+        assert!(!waiting[0].continued_here);
+        assert_eq!(bob.engine.next_deadline(), None, "bob's app waits for him");
 
         // bob's app completes the invitations, handing on the history he
         // took when he joined.
         let done = bob
             .engine
-            .complete_invites(&space)
+            .complete_invites(&space, std::slice::from_ref(&carol.id))
             .await
             .expect("complete the invitations");
         assert_eq!(done.len(), 1, "{done:?}");
@@ -731,5 +878,83 @@ fn an_admin_who_joined_later_completes_the_invitations_with_the_history() {
             !v.hints.iter().any(|h| matches!(h, Hint::MembersWaiting { .. }))
         })
         .await;
+    });
+}
+
+/// The acceptance test of the plan: the approver's phone sends part of the
+/// invitations and loses the network; what did not go out shows on the
+/// reconciler's waiting list, and the phone goes on with it when it is back
+/// after a restart. The new member on the other server reads the earlier
+/// messages of every channel.
+#[test]
+fn an_approval_cut_off_midway_goes_on_after_a_restart() {
+    usir_testkit::block_on(async {
+        let world = World::new();
+        let mut owner = world.device(&world.first).await;
+        owner.cross_sign().await;
+        let (community, view) = approval_community(&world, &owner, "断网的审核人").await;
+        let space = community.space_id.clone();
+        let earlier = owner.say_in_each(&view, "批准之前的消息").await;
+
+        let carol = world.device(&world.second).await;
+        carol.cross_sign().await;
+        carol
+            .engine
+            .apply(community.clone(), Some("想一起读书"))
+            .await
+            .expect("apply across servers");
+        owner
+            .until(&space, "carol's application", |v| v.applications == 1)
+            .await;
+
+        // The network goes after announcements.
+        owner.cut_off_after(1).await;
+        let sent = owner.engine.approve(&space, &carol.id).await.expect("approve");
+        assert_eq!(sent.invited, ["announcements"], "{sent:?}");
+        let (key, error) = sent.stopped.expect("stopped");
+        assert_eq!((key.as_str(), error.kind), ("files", ErrorKind::Network));
+        carol
+            .until(&space, "the space and announcements", |v| {
+                v.state == CommunityState::Member
+                    && default_channels(v)
+                    && v.channels.iter().all(|c| match c.kind {
+                        ChannelKind::Announcement => {
+                            c.access
+                                == ChannelAccess::Joined {
+                                    history: HistoryAccess::Full,
+                                }
+                        }
+                        _ => matches!(c.access, ChannelAccess::Waiting { .. }),
+                    })
+            })
+            .await;
+        owner
+            .until(&space, "the reconciler's waiting list", |_| {
+                owner.engine.waiting(&space).is_some_and(|w| {
+                    w.len() == 1
+                        && w[0].user_id == carol.id
+                        && w[0].channels == ["files", "general"]
+                        && w[0].continued_here
+                })
+            })
+            .await;
+
+        // Back after a restart, the phone goes on at once.
+        let owner = owner.restart().await;
+        owner.engine.start().await.expect("start from the archive");
+        let due = owner.engine.next_deadline().expect("invitations to go on with");
+        assert!(due <= owner.clock.now());
+        owner.engine.tick().await.expect("go on with the invitations");
+        let view = carol
+            .until(&space, "the rest of the invitations", settled(&carol))
+            .await;
+        assert!(full_history(&view), "{view:#?}");
+        carol.reads(&earlier).await;
+        owner
+            .until(&space, "nobody waiting", |v| {
+                !v.hints.iter().any(|h| matches!(h, Hint::MembersWaiting { .. }))
+            })
+            .await;
+        assert_eq!(owner.engine.next_deadline(), None);
     });
 }
