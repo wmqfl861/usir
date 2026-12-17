@@ -17,9 +17,15 @@
 //! ```
 //!
 //! [`DevServer::get_json`] reads the client API directly, for checks of what
-//! the server stores, for example that a message is only ciphertext.
+//! the server stores, for example that a message is only ciphertext;
+//! [`DevServer::put_json`] writes to it, for what a dishonest server could
+//! store.
 //! [`DevClock`] is the real clock for clients under test against the
 //! server, which stamps their events with its own real time.
+//!
+//! [`DevServer::google_login`] registers an account with the Google
+//! stand-in instead, for tests of a second verification
+//! ([`DevServer::google_reauth`]).
 
 use std::time::Duration;
 
@@ -40,6 +46,10 @@ pub const DEFAULT_SECOND_HOMESERVER: &str = "http://127.0.0.1:8009";
 /// Environment variable that points the federation tests at another second
 /// server.
 pub const SECOND_HOMESERVER_ENV: &str = "USIR_DEV_SECOND_HOMESERVER";
+
+mod google;
+
+pub use google::{DEFAULT_FAKES, FAKES_ENV, GoogleAccount};
 
 const DEV_LOGIN_PATH: &str = "/_usir/client/v1/auth/dev/login";
 const ATTEMPTS: u32 = 5;
@@ -73,6 +83,8 @@ impl std::fmt::Debug for DevLogin {
 #[derive(Clone, Debug)]
 pub struct DevServer {
     homeserver_url: String,
+    /// The stand-ins of the development environment (`fakes`).
+    fakes_url: String,
     http: reqwest::Client,
 }
 
@@ -93,8 +105,10 @@ impl DevServer {
         // reqwest uses the process-wide TLS provider; tests in one process
         // install it again and again, so the result is ignored.
         let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+        let fakes_url = std::env::var(FAKES_ENV).unwrap_or_else(|_| DEFAULT_FAKES.to_owned());
         Self {
             homeserver_url: homeserver_url.into().trim_end_matches('/').to_owned(),
+            fakes_url: fakes_url.trim_end_matches('/').to_owned(),
             http: reqwest::Client::new(),
         }
     }
@@ -109,8 +123,9 @@ impl DevServer {
         self.dev_login(json!({ "v": 1 })).await
     }
 
-    /// A login token for the account `localpart`, created if needed. Only for
-    /// manual work such as the command-line client: tests use [`Self::login`].
+    /// A login token for the account `localpart`, created if needed, with a
+    /// new device ID. Tests use [`Self::login`] for their accounts, and this
+    /// only for another device of one of them.
     pub async fn login_as(&self, localpart: &str) -> Result<DevLogin> {
         self.dev_login(json!({ "v": 1, "localpart": localpart })).await
     }
@@ -123,6 +138,22 @@ impl DevServer {
             .http
             .get(url)
             .bearer_auth(access_token)
+            .send()
+            .await
+            .map_err(|e| network(path_and_query, &e))?;
+        read_json(path_and_query, response).await
+    }
+
+    /// `PUT` of a client API path with a JSON body, with the access token of
+    /// a device; the JSON body of a successful response.
+    pub async fn put_json(&self, path_and_query: &str, access_token: &str, body: &Value) -> Result<Value> {
+        let url = format!("{}{path_and_query}", self.homeserver_url);
+        let response = self
+            .http
+            .put(url)
+            .bearer_auth(access_token)
+            .header(reqwest::header::CONTENT_TYPE, "application/json")
+            .body(body.to_string())
             .send()
             .await
             .map_err(|e| network(path_and_query, &e))?;

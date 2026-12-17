@@ -1,0 +1,502 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// The text pages of the website (content/<language>/<name>.md) are written in a small
+// part of Markdown and turned into HTML at build time. Anything outside that part is an
+// error rather than a guess, so that a page never quietly shows something other than
+// what its author meant; and nothing in it can load anything: there are no images, raw
+// HTML shows as text, and links go only to pages of this website.
+//
+//   ---              front matter, only first: "draft: true" or "draft: false"
+//   ---
+//   # Title          once, first: the page's <h1> and <title>
+//   ## Heading {#id} a section; the id is required: [a-z0-9] words joined by "-"
+//   ### Heading      a subsection, with an {#id} if it is linked to
+//   text             a paragraph; a line break between two Latin characters becomes a
+//                    space, next to any other character (Chinese, say) it disappears
+//   - item, 1. item  lists; an item's further lines are indented to its text
+//   > text           a block quote
+//   ```              a code block, shown as written
+//   | a | b |        a table: a header row, a row of ---, then the rows; \| is a "|"
+//   `code`, **strong**, [text](/path), [text](/path#id), [text](#id)
+//   \x               x as it is, for any ASCII punctuation x
+//
+// Indentation means something only in list items, and tabs are refused, so that what
+// belongs to an item is never in doubt.
+
+import { escapeHtml, type Html, raw } from "./html.ts";
+
+export class MarkdownError extends Error {
+  override name = "MarkdownError";
+}
+
+export interface Heading {
+  level: 2 | 3;
+  id: string | null;
+  /** As written, and as HTML. */
+  text: string;
+  html: string;
+}
+
+export interface Document {
+  title: string;
+  draft: boolean;
+  /** Everything after the title. */
+  body: Html;
+  /** The ## and ### headings, in order. */
+  headings: readonly Heading[];
+  /** Every link target, as written. */
+  links: readonly string[];
+}
+
+interface Line {
+  text: string;
+  /** From 1, in the source file. */
+  number: number;
+}
+
+type Block =
+  | { kind: "heading"; heading: Heading }
+  | { kind: "paragraph"; text: string; line: number }
+  | { kind: "list"; ordered: boolean; items: Block[][] }
+  | { kind: "code"; text: string }
+  | { kind: "quote"; blocks: Block[] }
+  | { kind: "table"; head: string[]; rows: string[][]; line: number };
+
+const WORD_ID = "[a-z0-9]+(?:-[a-z0-9]+)*";
+const FENCE = /^```([a-z0-9-]*)$/;
+const HEADING = /^(#+)(?: (.*))?$/;
+const HEADING_ID = new RegExp(` \\{#(${WORD_ID})\\}$`);
+const BULLET = /^- (.*)$/;
+const NUMBERED = /^(\d{1,3})\. (.*)$/;
+const QUOTE = /^>(?: (.*))?$/;
+const TABLE_ROW = /^\|.*\|$/;
+const TABLE_RULE = /^\|(?: *-{3,} *\|)+$/;
+const PUNCTUATION = /^[!-/:-@[-`{-~]$/;
+/** Where a link may go: a page of this website, or a section of one. */
+const HREF = new RegExp(`^(?:/(?:en/)?(?:${WORD_ID})?(?:#${WORD_ID})?|#${WORD_ID})$`);
+
+class Parser {
+  readonly headings: Heading[] = [];
+  readonly links: string[] = [];
+  private readonly ids = new Set<string>();
+  private readonly where: string;
+
+  constructor(where: string) {
+    this.where = where;
+  }
+
+  error(line: number, message: string): MarkdownError {
+    return new MarkdownError(`${this.where}:${line}: ${message}`);
+  }
+
+  blocks(lines: readonly Line[], top: boolean): Block[] {
+    const blocks: Block[] = [];
+    let i = 0;
+    while (i < lines.length) {
+      const line = lines[i] as Line;
+      const text = line.text;
+      if (text.trim() === "") {
+        i += 1;
+        continue;
+      }
+      if (text.startsWith(" ")) {
+        throw this.error(line.number, "indented line outside a list item");
+      }
+      if (text.startsWith("```")) {
+        if (!FENCE.test(text)) {
+          throw this.error(
+            line.number,
+            "a code block starts with ``` and maybe a language, like ```sh",
+          );
+        }
+        const end = lines.findIndex((l, j) => j > i && l.text === "```");
+        if (end === -1) {
+          throw this.error(line.number, "``` without its closing ```");
+        }
+        blocks.push({
+          kind: "code",
+          text: lines
+            .slice(i + 1, end)
+            .map((l) => l.text)
+            .join("\n"),
+        });
+        i = end + 1;
+        continue;
+      }
+      const heading = HEADING.exec(text);
+      if (heading !== null) {
+        blocks.push(this.heading(line, heading, top));
+        i += 1;
+        continue;
+      }
+      if (QUOTE.test(text)) {
+        const inner: Line[] = [];
+        while (i < lines.length) {
+          const quoted = QUOTE.exec((lines[i] as Line).text);
+          if (quoted === null) {
+            break;
+          }
+          inner.push({ text: quoted[1] ?? "", number: (lines[i] as Line).number });
+          i += 1;
+        }
+        blocks.push({ kind: "quote", blocks: this.blocks(inner, false) });
+        continue;
+      }
+      if (BULLET.test(text) || NUMBERED.test(text)) {
+        const [list, next] = this.list(lines, i);
+        blocks.push(list);
+        i = next;
+        continue;
+      }
+      if (startsTable(lines, i)) {
+        const [table, next] = this.table(lines, i);
+        blocks.push(table);
+        i = next;
+        continue;
+      }
+      const paragraph = [text];
+      i += 1;
+      while (i < lines.length) {
+        const more = (lines[i] as Line).text;
+        if (more.trim() === "" || startsBlock(lines, i)) {
+          break;
+        }
+        if (more.startsWith(" ")) {
+          throw this.error((lines[i] as Line).number, "indented line outside a list item");
+        }
+        paragraph.push(more);
+        i += 1;
+      }
+      blocks.push({ kind: "paragraph", text: joinLines(paragraph), line: line.number });
+    }
+    return blocks;
+  }
+
+  private heading(line: Line, match: RegExpExecArray, top: boolean): Block {
+    const level = (match[1] as string).length;
+    if (level === 1) {
+      throw this.error(line.number, "a page has one # title, its first line");
+    }
+    if (level > 3) {
+      throw this.error(line.number, "headings go down to ### only");
+    }
+    if (!top) {
+      throw this.error(line.number, "a heading cannot be in a list or a quote");
+    }
+    let text = match[2] ?? "";
+    let id: string | null = null;
+    const withId = HEADING_ID.exec(text);
+    if (withId !== null) {
+      id = withId[1] as string;
+      text = text.slice(0, withId.index);
+    }
+    if (text.includes("{#")) {
+      throw this.error(line.number, "an id is {#words-like-this} at the end of the heading");
+    }
+    if (text.trim() === "" || text !== text.trim()) {
+      throw this.error(line.number, "a heading needs its text, with one space after the #s");
+    }
+    if (level === 2 && id === null) {
+      throw this.error(line.number, "a ## heading needs an {#id}, so that links to it last");
+    }
+    if (id !== null) {
+      if (this.ids.has(id)) {
+        throw this.error(line.number, `the id ${id} is used twice`);
+      }
+      this.ids.add(id);
+    }
+    if (/\[[^\]]*\]\(/.test(text)) {
+      throw this.error(line.number, "a heading cannot have a link");
+    }
+    const found: Heading = {
+      level: level as 2 | 3,
+      id,
+      text,
+      html: this.inline(text, line.number),
+    };
+    this.headings.push(found);
+    return { kind: "heading", heading: found };
+  }
+
+  private list(lines: readonly Line[], start: number): [Block, number] {
+    const ordered = NUMBERED.test((lines[start] as Line).text);
+    const marker = ordered ? NUMBERED : BULLET;
+    const items: Block[][] = [];
+    let i = start;
+    for (;;) {
+      const line = lines[i] as Line;
+      const match = marker.exec(line.text) as RegExpExecArray;
+      if (ordered && Number(match[1]) !== items.length + 1) {
+        throw this.error(line.number, `this item should be number ${items.length + 1}`);
+      }
+      const indent = " ".repeat(ordered ? (match[1] as string).length + 2 : 2);
+      const content = (ordered ? match[2] : match[1]) as string;
+      const item: Line[] = [{ text: content, number: line.number }];
+      i += 1;
+      while (i < lines.length) {
+        const more = lines[i] as Line;
+        if (more.text.trim() === "") {
+          item.push({ text: "", number: more.number });
+        } else if (more.text.startsWith(indent)) {
+          item.push({ text: more.text.slice(indent.length), number: more.number });
+        } else {
+          break;
+        }
+        i += 1;
+      }
+      // Blank lines at the end are between the items, not in this one.
+      while (item.length > 1 && (item.at(-1) as Line).text === "") {
+        item.pop();
+        i -= 1;
+      }
+      items.push(this.blocks(item, false));
+      let next = i;
+      while (next < lines.length && (lines[next] as Line).text.trim() === "") {
+        next += 1;
+      }
+      if (next < lines.length && marker.test((lines[next] as Line).text)) {
+        i = next;
+        continue;
+      }
+      return [{ kind: "list", ordered, items }, i];
+    }
+  }
+
+  private table(lines: readonly Line[], start: number): [Block, number] {
+    const first = lines[start] as Line;
+    const head = cells(first.text);
+    const width = cells((lines[start + 1] as Line).text).length;
+    if (width !== head.length) {
+      throw this.error(first.number, "the row of --- has another number of columns");
+    }
+    const rows: string[][] = [];
+    let i = start + 2;
+    while (i < lines.length && TABLE_ROW.test((lines[i] as Line).text)) {
+      const row = cells((lines[i] as Line).text);
+      if (row.length !== head.length) {
+        throw this.error(
+          (lines[i] as Line).number,
+          `this row has ${row.length} cells, not ${head.length}`,
+        );
+      }
+      rows.push(row);
+      i += 1;
+    }
+    return [{ kind: "table", head, rows, line: first.number }, i];
+  }
+
+  /** The HTML of a run of text: `code`, **strong**, [links](/to), \escapes. */
+  inline(text: string, line: number, inLink = false): string {
+    let out = "";
+    let plain = "";
+    const flush = () => {
+      out += escapeHtml(plain);
+      plain = "";
+    };
+    let i = 0;
+    while (i < text.length) {
+      const c = text[i] as string;
+      if (c === "\\" && PUNCTUATION.test(text[i + 1] ?? "")) {
+        plain += text[i + 1];
+        i += 2;
+        continue;
+      }
+      if (c === "`") {
+        const end = text.indexOf("`", i + 1);
+        if (end === -1) {
+          throw this.error(line, "` without its closing `");
+        }
+        flush();
+        out += `<code>${escapeHtml(text.slice(i + 1, end))}</code>`;
+        i = end + 1;
+        continue;
+      }
+      if (text.startsWith("**", i)) {
+        const end = closing(text, "**", i + 2);
+        if (end === -1 || end === i + 2) {
+          throw this.error(line, "** without its closing **");
+        }
+        flush();
+        out += `<strong>${this.inline(text.slice(i + 2, end), line, inLink)}</strong>`;
+        i = end + 2;
+        continue;
+      }
+      if (c === "[" && !inLink) {
+        const close = closing(text, "]", i + 1);
+        if (close !== -1 && text[close + 1] === "(") {
+          const end = text.indexOf(")", close + 2);
+          if (end === -1) {
+            throw this.error(line, "a link without the ) after its address");
+          }
+          const href = text.slice(close + 2, end);
+          if (!HREF.test(href)) {
+            throw this.error(line, `links go only to this website's pages, not to ${href}`);
+          }
+          if (close === i + 1) {
+            throw this.error(line, "a link needs its text");
+          }
+          this.links.push(href);
+          flush();
+          out += `<a href="${escapeHtml(href)}">${this.inline(text.slice(i + 1, close), line, true)}</a>`;
+          i = end + 1;
+          continue;
+        }
+      }
+      plain += c;
+      i += 1;
+    }
+    flush();
+    return out;
+  }
+
+  render(blocks: readonly Block[]): string {
+    return blocks.map((block) => this.renderBlock(block)).join("\n");
+  }
+
+  private renderBlock(block: Block): string {
+    switch (block.kind) {
+      case "heading": {
+        const { level, id, html } = block.heading;
+        return `<h${level}${id === null ? "" : ` id="${id}"`}>${html}</h${level}>`;
+      }
+      case "paragraph":
+        return `<p>${this.inline(block.text, block.line)}</p>`;
+      case "code":
+        return `<pre><code>${escapeHtml(block.text)}</code></pre>`;
+      case "quote":
+        return `<blockquote>\n${this.render(block.blocks)}\n</blockquote>`;
+      case "list": {
+        const tag = block.ordered ? "ol" : "ul";
+        const items = block.items.map((item) => `<li>${this.renderItem(item)}</li>`);
+        return `<${tag}>\n${items.join("\n")}\n</${tag}>`;
+      }
+      case "table": {
+        const row = (cells: readonly string[], tag: "th" | "td") =>
+          `<tr>${cells.map((c) => `<${tag}>${this.inline(c, block.line)}</${tag}>`).join("")}</tr>`;
+        return [
+          '<div class="table"><table>',
+          `<thead>${row(block.head, "th")}</thead>`,
+          `<tbody>\n${block.rows.map((r) => row(r, "td")).join("\n")}\n</tbody>`,
+          "</table></div>",
+        ].join("\n");
+      }
+    }
+  }
+
+  /** A list item of one paragraph, maybe followed by a list, is written without <p>. */
+  private renderItem(item: readonly Block[]): string {
+    const [first, second, ...rest] = item;
+    if (
+      first?.kind === "paragraph" &&
+      rest.length === 0 &&
+      (second === undefined || second.kind === "list")
+    ) {
+      const text = this.inline(first.text, first.line);
+      return second === undefined ? text : `${text}\n${this.renderBlock(second)}`;
+    }
+    return `\n${this.render(item)}\n`;
+  }
+}
+
+function startsTable(lines: readonly Line[], i: number): boolean {
+  return TABLE_ROW.test((lines[i] as Line).text) && TABLE_RULE.test(lines[i + 1]?.text ?? "");
+}
+
+function startsBlock(lines: readonly Line[], i: number): boolean {
+  const text = (lines[i] as Line).text;
+  return (
+    text.startsWith("```") ||
+    HEADING.test(text) ||
+    QUOTE.test(text) ||
+    BULLET.test(text) ||
+    NUMBERED.test(text) ||
+    startsTable(lines, i)
+  );
+}
+
+/** The cells of a table row; a "|" written as \| does not end one. */
+function cells(row: string): string[] {
+  return row
+    .slice(1, -1)
+    .split(/(?<!\\)\|/)
+    .map((cell) => cell.trim().replaceAll("\\|", "|"));
+}
+
+/** Where `token` closes, from `from` on, past escapes and `code`; -1 if it does not. */
+function closing(text: string, token: string, from: number): number {
+  let i = from;
+  while (i < text.length) {
+    if (text[i] === "\\") {
+      i += 2;
+    } else if (text[i] === "`") {
+      const end = text.indexOf("`", i + 1);
+      if (end === -1) {
+        return -1;
+      }
+      i = end + 1;
+    } else if (text.startsWith(token, i)) {
+      return i;
+    } else {
+      i += 1;
+    }
+  }
+  return -1;
+}
+
+const latin = (c: string | undefined) => c !== undefined && c.charCodeAt(0) < 0x80;
+
+/** The lines of a paragraph as one: a space between Latin text, nothing next to other. */
+export function joinLines(lines: readonly string[]): string {
+  let out = "";
+  for (const line of lines.map((l) => l.trim())) {
+    if (out !== "" && latin(out.at(-1)) && latin(line[0])) {
+      out += " ";
+    }
+    out += line;
+  }
+  return out;
+}
+
+/** Parses the text of a page; `where` names it in errors. */
+export function markdown(source: string, where: string): Document {
+  const parser: Parser = new Parser(where);
+  const all = source.split(/\r?\n/).map((text, i) => ({ text: text.trimEnd(), number: i + 1 }));
+  const tab = all.find((l) => l.text.includes("\t"));
+  if (tab !== undefined) {
+    throw parser.error(tab.number, "tabs are not allowed: indent with spaces");
+  }
+  let i = 0;
+  let draft = false;
+  if (all[0]?.text === "---") {
+    const end = all.findIndex((l, j) => j > 0 && l.text === "---");
+    if (end === -1) {
+      throw parser.error(1, "front matter without its closing ---");
+    }
+    for (const line of all.slice(1, end)) {
+      const field = /^draft: (true|false)$/.exec(line.text);
+      if (field === null) {
+        throw parser.error(line.number, 'front matter has only "draft: true" or "draft: false"');
+      }
+      draft = field[1] === "true";
+    }
+    i = end + 1;
+  }
+  while (i < all.length && (all[i] as Line).text === "") {
+    i += 1;
+  }
+  const first = all[i];
+  const title = first === undefined ? null : /^# (\S.*)$/.exec(first.text);
+  if (first === undefined || title === null) {
+    throw parser.error(first?.number ?? 1, "a page starts with its # title");
+  }
+  const blocks = parser.blocks(all.slice(i + 1), true);
+  if (blocks.length === 0) {
+    throw parser.error(first.number, "a page has more than its title");
+  }
+  return {
+    title: title[1] as string,
+    draft,
+    body: raw(parser.render(blocks)),
+    headings: parser.headings,
+    links: parser.links,
+  };
+}

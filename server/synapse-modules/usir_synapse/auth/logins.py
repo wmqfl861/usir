@@ -20,6 +20,12 @@ through the API.
 
 Grants of the development login (``usir_synapse_dev``) leave the device open, so that
 existing tools can log in without a device ID, and never start a takeover.
+
+A key identity's grant is recorded while the transaction holds the row of the key that
+verified (``keys.hold_current_txn``), so a rotation either finds the grant and drops it or
+comes first and the login is refused with ``USIR_AUTH_KEY_SUPERSEDED``. When a key grant
+is used, the device is recorded with the key's position (``usir_auth_key_devices``): after
+a rotation, the devices below the new position are logged out (rotation.py).
 """
 
 from __future__ import annotations
@@ -34,9 +40,10 @@ from synapse.module_api import NOT_SPAM, ModuleApi
 from synapse.module_api.errors import Codes
 
 from usir_synapse.auth.ids import new_device_id
+from usir_synapse.auth.keys import hold_current_txn, record_device_txn
 from usir_synapse.auth.takeover import Takeovers
-from usir_synapse.common.error_codes import USIR_AUTH_LOGIN_NOT_ALLOWED
-from usir_synapse.common.errors import callback_rejection
+from usir_synapse.common.error_codes import USIR_AUTH_KEY_SUPERSEDED, USIR_AUTH_LOGIN_NOT_ALLOWED
+from usir_synapse.common.errors import UsirError, callback_rejection
 from usir_synapse.common.service import ServiceAccount, SynapseAdminClient
 
 logger = logging.getLogger(__name__)
@@ -111,19 +118,32 @@ class Logins:
         kind: str,
         new_account: bool,
         lifetime_ms: int | None = None,
+        key_position: int | None = None,
     ) -> LoginResult:
-        """Record a grant and get the login token for it. ``kind`` "dev" leaves the device open."""
+        """Record a grant and get the login token for it. ``kind`` "dev" leaves the device open.
+
+        ``key_position``: the position of the key that verified a key identity; the grant
+        is refused with ``USIR_AUTH_KEY_SUPERSEDED`` if that key is no longer current.
+        """
         if kind not in KINDS:
             raise ValueError(f"unknown login kind {kind!r}")
+        if (kind == "key") != (key_position is not None):
+            raise ValueError("a key login names the position of its key, others do not")
         lifetime_ms = lifetime_ms or self.token_lifetime_ms
         device_id = new_device_id()
         takeover = False
         if not new_account and kind != "dev":
             takeover = bool(await self._admin.list_devices(user_id))
         grant = Grant(secrets.token_hex(16), user_id, None if kind == "dev" else device_id, kind)
-        await self._api.run_db_interaction(
-            "usir_auth_grant_issue", _issue_txn, grant, self._clock_ms() + lifetime_ms
+        issued = await self._api.run_db_interaction(
+            "usir_auth_grant_issue",
+            _issue_txn,
+            grant,
+            self._clock_ms() + lifetime_ms,
+            key_position,
         )
+        if not issued:
+            raise UsirError(USIR_AUTH_KEY_SUPERSEDED, "the key was rotated meanwhile")
         token = await self._api.create_login_token(
             user_id, duration_in_ms=lifetime_ms, auth_provider_id=AUTH_PROVIDER_ID
         )
@@ -160,7 +180,7 @@ class Logins:
 
     async def forget(self, user_id: str) -> None:
         """Drop the unused grants of an account (deactivation)."""
-        await self._api.run_db_interaction("usir_auth_grant_forget", _forget_txn, user_id)
+        await self._api.run_db_interaction("usir_auth_grant_forget", forget_grants_txn, user_id)
 
     async def sweep(self) -> int:
         return int(
@@ -170,12 +190,15 @@ class Logins:
         )
 
 
-def _issue_txn(txn: Any, grant: Grant, expires_ts: int) -> None:
+def _issue_txn(txn: Any, grant: Grant, expires_ts: int, key_position: int | None) -> bool:
+    if key_position is not None and not hold_current_txn(txn, grant.user_id, key_position):
+        return False
     txn.execute(
         "INSERT INTO usir_auth_login_grants (grant_id, user_id, device_id, kind, expires_ts)"
         " VALUES (?, ?, ?, ?, ?)",
         (grant.grant_id, grant.user_id, grant.device_id, grant.kind, expires_ts),
     )
+    return True
 
 
 def _consume_txn(txn: Any, user_id: str, device_id: str | None, now: int) -> Grant | None:
@@ -200,10 +223,15 @@ def _consume_txn(txn: Any, user_id: str, device_id: str | None, now: int) -> Gra
     txn.execute("DELETE FROM usir_auth_login_grants WHERE grant_id = ?", (row[0],))
     if int(txn.rowcount) != 1:
         return None
-    return Grant(str(row[0]), str(row[1]), None if row[2] is None else str(row[2]), str(row[3]))
+    grant = Grant(str(row[0]), str(row[1]), None if row[2] is None else str(row[2]), str(row[3]))
+    if grant.kind == "key" and grant.device_id is not None:
+        # A rotation drops the account's grants in the transaction that adds the new key,
+        # so a grant still here was issued for the current key.
+        record_device_txn(txn, grant.user_id, grant.device_id)
+    return grant
 
 
-def _forget_txn(txn: Any, user_id: str) -> None:
+def forget_grants_txn(txn: Any, user_id: str) -> None:
     txn.execute("DELETE FROM usir_auth_login_grants WHERE user_id = ?", (user_id,))
 
 

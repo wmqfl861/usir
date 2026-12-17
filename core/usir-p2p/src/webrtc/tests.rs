@@ -1,0 +1,651 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! Real WebRTC between two connectors in one process, on the loopback
+//! interface, with the fake signaling of the test kit. webrtc-rs runs on
+//! real time, so these tests wait for real; the attempts' own deadlines
+//! are on a `ManualClock` that only the tests move.
+
+use std::future::Future;
+use std::net::Ipv4Addr;
+use std::pin::pin;
+
+use futures::future::{Either, select};
+use usir_testkit::clock::ManualClock;
+use usir_testkit::platform::SeededRng;
+use usir_testkit::signaling::{FakeSignaling, FakeSignalingNetwork, SentRecord};
+use usir_types::error::codes as common_codes;
+use usir_types::signaling::{Candidates, SignalingConfig};
+use usir_types::transport::MAX_FRAME_LEN;
+use usir_types::{ConnectionKind, DeviceId, UserId};
+
+use super::peer::{hiding_related_address, remote_candidate_allowed, without_candidates};
+use super::*;
+use crate::session::Fingerprint;
+
+/// Fails the test if `future` takes longer than `seconds` of real time.
+async fn within<F: Future>(seconds: u64, future: F) -> F::Output {
+    match select(pin!(future), pin!(pause(Duration::from_secs(seconds)))).await {
+        Either::Left((output, _)) => output,
+        Either::Right(_) => panic!("took longer than {seconds} s"),
+    }
+}
+
+/// Waits `duration` of real time, without a runtime timer.
+async fn pause(duration: Duration) {
+    let (done, wait) = tokio::sync::oneshot::channel::<()>();
+    std::thread::spawn(move || {
+        std::thread::sleep(duration);
+        let _ = done.send(());
+    });
+    let _ = wait.await;
+}
+
+fn target(user: &str, device: &str) -> DeviceTarget {
+    DeviceTarget {
+        user_id: UserId::new(format!("@{user}:hs1.usir.test")),
+        device_id: DeviceId::new(device),
+    }
+}
+
+fn room() -> RoomId {
+    RoomId::new("!dm:hs1.usir.test")
+}
+
+fn request(peer: &DeviceTarget, relay_only: bool) -> ConnectRequest {
+    ConnectRequest {
+        room_id: room(),
+        peer: peer.clone(),
+        relay_only,
+    }
+}
+
+fn error_of<T>(result: Result<T>) -> UsirError {
+    match result {
+        Ok(_) => panic!("expected an error"),
+        Err(err) => err,
+    }
+}
+
+/// A TURN server that answers nothing: enough for an attempt that may use
+/// relays only to start, never to gather a relay candidate.
+fn silent_relay() -> IceServer {
+    IceServer {
+        urls: vec!["turn:127.0.0.1:9?transport=udp".to_owned()],
+        username: "1797465600:aaaaaaaaaaaaaaaaaaaaaa".to_owned(),
+        credential: "not-a-real-password".to_owned(),
+    }
+}
+
+fn loopback_settings() -> Settings {
+    Settings {
+        udp_addrs: vec![SocketAddr::from((Ipv4Addr::LOCALHOST, 0))],
+        loopback: true,
+        attempt_lifetime: ATTEMPT_LIFETIME,
+    }
+}
+
+/// One phone: its signaling, its connector on the loopback interface, and
+/// the signals its direct-chat engine would see.
+struct Phone {
+    device: DeviceTarget,
+    connector: WebRtcConnector,
+    inbox: BoxStream<'static, IncomingSignal>,
+}
+
+impl Phone {
+    fn new(network: &FakeSignalingNetwork, clock: &Arc<ManualClock>, device: DeviceTarget, seed: u64) -> Self {
+        Self::with_servers(network, clock, device, seed, Vec::new())
+    }
+
+    fn with_servers(
+        network: &FakeSignalingNetwork,
+        clock: &Arc<ManualClock>,
+        device: DeviceTarget,
+        seed: u64,
+        servers: Vec<IceServer>,
+    ) -> Self {
+        let signaling: FakeSignaling = network.device(device.clone());
+        let inbox = signaling.subscribe();
+        let connector = WebRtcConnector::with_settings(
+            device.clone(),
+            Arc::new(signaling),
+            Arc::new(StaticIceServers(servers)),
+            clock.clone(),
+            Arc::new(SeededRng::new(seed)),
+            loopback_settings(),
+        );
+        Self {
+            device,
+            connector,
+            inbox,
+        }
+    }
+
+    /// The next offer that arrives.
+    async fn next_offer(&mut self) -> IncomingSignal {
+        loop {
+            let incoming = within(5, self.inbox.next()).await.expect("the inbox stays open");
+            if matches!(incoming.signal.body, SignalBody::Offer(_)) {
+                return incoming;
+            }
+        }
+    }
+}
+
+struct Pair {
+    clock: Arc<ManualClock>,
+    network: FakeSignalingNetwork,
+    alice: Phone,
+    bob: Phone,
+}
+
+fn pair() -> Pair {
+    let clock = Arc::new(ManualClock::default());
+    let network = FakeSignalingNetwork::new(clock.clone(), SignalingConfig::default());
+    let alice = Phone::new(&network, &clock, target("alice", "PHONE"), 1);
+    let bob = Phone::new(&network, &clock, target("bob", "PHONE"), 2);
+    Pair {
+        clock,
+        network,
+        alice,
+        bob,
+    }
+}
+
+/// The signals `from` sent of the session, in order.
+fn sent_by(network: &FakeSignalingNetwork, from: &DeviceTarget, session: &SessionId) -> Vec<SignalBody> {
+    network
+        .sent()
+        .into_iter()
+        .filter(|record: &SentRecord| &record.from == from && record.signal.body.session_id() == Some(session))
+        .map(|record| record.signal.body)
+        .collect()
+}
+
+fn candidate_lines(bodies: &[SignalBody]) -> Vec<String> {
+    bodies
+        .iter()
+        .filter_map(|body| match body {
+            SignalBody::Candidates(candidates) => Some(candidates.candidates.clone()),
+            _ => None,
+        })
+        .flatten()
+        .collect()
+}
+
+/// Connects alice to bob; bob accepts with `bob_relay_only`.
+async fn connected(pair: &mut Pair) -> (Arc<dyn ConnectAttempt>, Arc<dyn ConnectAttempt>) {
+    let calling = pair
+        .alice
+        .connector
+        .connect(request(&pair.bob.device, false))
+        .await
+        .expect("the offer goes out");
+    let offer = pair.bob.next_offer().await;
+    let answering = pair.bob.connector.accept(&offer, false).await.expect("bob answers");
+    (calling, answering)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn two_phones_get_an_encrypted_channel_and_frames_go_both_ways() {
+    let mut pair = pair();
+    let (calling, answering) = connected(&mut pair).await;
+    within(10, calling.answered()).await.expect("answered");
+    let (a, b) = within(10, async { (calling.connected().await, answering.connected().await) }).await;
+    let (a, b) = (a.expect("alice's channel"), b.expect("bob's channel"));
+
+    assert_eq!(a.connection_kind(), ConnectionKind::Direct);
+    assert_eq!(b.connection_kind(), ConnectionKind::Direct);
+    assert_eq!(a.max_frame_len(), MAX_FRAME_LEN);
+    within(5, a.send(b"hello bob".to_vec())).await.unwrap();
+    assert_eq!(within(5, b.recv()).await.unwrap().unwrap(), b"hello bob");
+    within(5, b.send(b"hello alice".to_vec())).await.unwrap();
+    assert_eq!(within(5, a.recv()).await.unwrap().unwrap(), b"hello alice");
+    // The largest frame, and many in a row, in order.
+    let largest = vec![0x5a; MAX_FRAME_LEN];
+    within(5, a.send(largest.clone())).await.unwrap();
+    for i in 0..200u32 {
+        within(5, a.send(i.to_be_bytes().to_vec())).await.unwrap();
+    }
+    assert_eq!(within(5, b.recv()).await.unwrap().unwrap(), largest);
+    for i in 0..200u32 {
+        assert_eq!(within(5, b.recv()).await.unwrap().unwrap(), i.to_be_bytes());
+    }
+    let too_large = error_of(a.send(vec![0; MAX_FRAME_LEN + 1]).await);
+    assert_eq!(too_large.code, common_codes::INVALID_INPUT);
+
+    for attempt in [&calling, &answering] {
+        let timings = attempt.timings();
+        assert!(timings.answered.is_some() && timings.gathered.is_some());
+        assert!(timings.connected.is_some());
+        assert_eq!(timings.kind, Some(ConnectionKind::Direct));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn descriptions_carry_no_candidates_and_the_caller_sends_its_own_only_after_the_answer() {
+    let mut pair = pair();
+    let (calling, answering) = connected(&mut pair).await;
+    within(10, calling.connected()).await.unwrap();
+    within(10, answering.connected()).await.unwrap();
+
+    let session = calling.session_id();
+    let from_alice = sent_by(&pair.network, &pair.alice.device, &session);
+    let from_bob = sent_by(&pair.network, &pair.bob.device, &session);
+    let SignalBody::Offer(offer) = &from_alice[0] else {
+        panic!("alice starts with the offer: {from_alice:?}");
+    };
+    let SignalBody::Answer(answer) = &from_bob[0] else {
+        panic!("bob starts with the answer: {from_bob:?}");
+    };
+    for sdp in [&offer.sdp, &answer.sdp] {
+        assert!(!sdp.contains("a=candidate"), "{sdp}");
+        assert!(sdp.contains("a=fingerprint:sha-256 "));
+        assert!(sdp.contains("webrtc-datachannel"));
+    }
+    // Alice's candidates follow bob's answer in the order of the network.
+    let log = pair.network.sent();
+    let answer_at = log
+        .iter()
+        .position(|r| r.from == pair.bob.device && matches!(r.signal.body, SignalBody::Answer(_)))
+        .unwrap();
+    let first_from_alice = log
+        .iter()
+        .position(|r| r.from == pair.alice.device && matches!(r.signal.body, SignalBody::Candidates(_)))
+        .unwrap();
+    assert!(answer_at < first_from_alice);
+    // Host candidates of the loopback interface, as candidate lines.
+    for line in candidate_lines(&from_alice).iter().chain(&candidate_lines(&from_bob)) {
+        assert!(line.starts_with("candidate:") && line.contains(" typ host"), "{line}");
+        assert!(remote_candidate_allowed(line, true));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn closing_one_side_closes_the_other() {
+    let mut pair = pair();
+    let (calling, answering) = connected(&mut pair).await;
+    let a = within(10, calling.connected()).await.unwrap();
+    let b = within(10, answering.connected()).await.unwrap();
+    a.close().await;
+    assert!(!a.is_open());
+    assert_eq!(within(10, b.recv()).await.unwrap(), None);
+    assert!(!b.is_open());
+    let closed = error_of(within(5, b.send(b"late".to_vec())).await);
+    assert_eq!(closed.code, common_codes::CLOSED);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_offer_nobody_answers_expires_and_a_late_answer_gets_a_bye() {
+    let mut pair = pair();
+    let calling = pair
+        .alice
+        .connector
+        .connect(request(&pair.bob.device, false))
+        .await
+        .unwrap();
+    let offer = pair.bob.next_offer().await;
+    pair.clock.advance(Duration::from_secs(11));
+    let expired = error_of(within(5, calling.answered()).await);
+    assert_eq!(expired.code, common_codes::TIMEOUT);
+    assert_eq!(
+        error_of(within(5, calling.connected()).await).code,
+        common_codes::TIMEOUT
+    );
+
+    // Bob's app answers it anyway (the offer is still fresh for bob).
+    let answering = pair.bob.connector.accept(&offer, false).await.unwrap();
+    let left = error_of(within(10, answering.connected()).await);
+    assert_eq!(left.code, codes::PEER_LEFT);
+    assert!(left.message.contains("timeout"), "{}", left.message);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn cancelling_tells_the_peer() {
+    let mut pair = pair();
+    // Alice's candidates never arrive, so nothing comes up by itself.
+    let alice = pair.alice.device.clone();
+    pair.network
+        .set_filter(move |record| !(record.from == alice && matches!(record.signal.body, SignalBody::Candidates(_))));
+    let (calling, answering) = connected(&mut pair).await;
+    within(10, calling.answered()).await.unwrap();
+    calling.cancel(ByeReason::SUPERSEDED).await;
+    assert_eq!(error_of(calling.connected().await).code, common_codes::CANCELLED);
+    let left = error_of(within(10, answering.connected()).await);
+    assert_eq!(left.code, codes::PEER_LEFT);
+    assert!(left.message.contains("superseded"), "{}", left.message);
+    // Cancelling again does nothing.
+    calling.cancel(ByeReason::CANCELLED).await;
+    let byes = sent_by(&pair.network, &pair.alice.device, &calling.session_id())
+        .into_iter()
+        .filter(|body| matches!(body, SignalBody::Bye(_)))
+        .count();
+    assert_eq!(byes, 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_attempt_fails_when_the_peer_cancels() {
+    let mut pair = pair();
+    let bob = pair.bob.device.clone();
+    pair.network
+        .set_filter(move |record| !(record.from == bob && matches!(record.signal.body, SignalBody::Candidates(_))));
+    let (calling, answering) = connected(&mut pair).await;
+    within(10, calling.answered()).await.unwrap();
+    answering.cancel(ByeReason::CANCELLED).await;
+    let left = error_of(within(10, calling.connected()).await);
+    assert_eq!(left.code, codes::PEER_LEFT);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_channel_does_not_come_up_after_its_lifetime() {
+    let mut pair = pair();
+    let alice = pair.alice.device.clone();
+    pair.network
+        .set_filter(move |record| !(record.from == alice && matches!(record.signal.body, SignalBody::Candidates(_))));
+    let (calling, answering) = connected(&mut pair).await;
+    within(10, calling.answered()).await.unwrap();
+    pair.clock.advance(ATTEMPT_LIFETIME);
+    for attempt in [&calling, &answering] {
+        // Whichever side notices first; the other may hear the bye.
+        let err = error_of(within(10, attempt.connected()).await);
+        assert!(
+            err.code == common_codes::TIMEOUT || err.code == codes::PEER_LEFT,
+            "{err:?}"
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn relays_only_without_a_relay_fail_at_once() {
+    let mut pair = pair();
+    let refused = error_of(pair.alice.connector.connect(request(&pair.bob.device, true)).await);
+    assert_eq!(refused.code, codes::CONNECT_FAILED);
+    assert!(pair.network.sent().is_empty(), "no offer goes out");
+
+    // Bob wants relays only and has none: he says so with a bye.
+    let calling = pair
+        .alice
+        .connector
+        .connect(request(&pair.bob.device, false))
+        .await
+        .unwrap();
+    let offer = pair.bob.next_offer().await;
+    let refused = error_of(pair.bob.connector.accept(&offer, true).await);
+    assert_eq!(refused.code, codes::CONNECT_FAILED);
+    let left = error_of(within(10, calling.connected()).await);
+    assert_eq!(left.code, codes::PEER_LEFT);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn when_the_peer_asks_for_relays_only_the_caller_sends_no_direct_candidate() {
+    let clock = Arc::new(ManualClock::default());
+    let network = FakeSignalingNetwork::new(clock.clone(), SignalingConfig::default());
+    let alice = Phone::with_servers(&network, &clock, target("alice", "PHONE"), 1, vec![silent_relay()]);
+    let mut bob = Phone::with_servers(&network, &clock, target("bob", "PHONE"), 2, vec![silent_relay()]);
+    let calling = alice.connector.connect(request(&bob.device, false)).await.unwrap();
+    let offer = bob.next_offer().await;
+    let answering = bob.connector.accept(&offer, true).await.unwrap();
+    within(10, calling.answered()).await.unwrap();
+    // Host candidates would have been gathered within milliseconds.
+    pause(Duration::from_millis(1500)).await;
+    let session = calling.session_id();
+    for from in [&alice.device, &bob.device] {
+        let lines = candidate_lines(&sent_by(&network, from, &session));
+        assert!(lines.iter().all(|line| line.contains(" typ relay")), "{lines:?}");
+    }
+    calling.cancel(ByeReason::CANCELLED).await;
+    assert_eq!(error_of(within(10, answering.connected()).await).code, codes::PEER_LEFT);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_caller_without_a_relay_gives_up_when_the_peer_asks_for_relays_only() {
+    let clock = Arc::new(ManualClock::default());
+    let network = FakeSignalingNetwork::new(clock.clone(), SignalingConfig::default());
+    let alice = Phone::new(&network, &clock, target("alice", "PHONE"), 1);
+    let mut bob = Phone::with_servers(&network, &clock, target("bob", "PHONE"), 2, vec![silent_relay()]);
+    let calling = alice.connector.connect(request(&bob.device, false)).await.unwrap();
+    let offer = bob.next_offer().await;
+    let answering = bob.connector.accept(&offer, true).await.unwrap();
+    let failed = error_of(within(10, calling.connected()).await);
+    assert_eq!(failed.code, codes::CONNECT_FAILED, "{failed:?}");
+    let left = error_of(within(10, answering.connected()).await);
+    assert_eq!(left.code, codes::PEER_LEFT);
+    assert!(left.message.contains("failed"), "{}", left.message);
+    assert!(candidate_lines(&sent_by(&network, &alice.device, &calling.session_id())).is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_peer_connection_binds_every_interface_and_offers_a_data_channel() {
+    let (peer, _events) = Peer::new(&Settings::default(), Vec::new(), false).await.unwrap();
+    let offer = peer.offer().await.unwrap();
+    assert!(offer.contains("m=application") && offer.contains("webrtc-datachannel"));
+    assert!(peer::fingerprint(&offer).is_some());
+    peer.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_changed_nonce_fails_the_handshake_on_both_sides() {
+    let clock = Arc::new(ManualClock::default());
+    let network = FakeSignalingNetwork::new(clock.clone(), SignalingConfig::default());
+    let alice_device = target("alice", "PHONE");
+    let mut bob = Phone::new(&network, &clock, target("bob", "PHONE"), 2);
+    // Alice's signaling changes the nonce of her offer on the way: the two
+    // sides end up with different pre-shared keys.
+    let alice_signaling = Arc::new(Tampering(network.device(alice_device.clone()), |body| {
+        if let SignalBody::Offer(offer) = body {
+            offer.nonce = HandshakeNonce::from_bytes([7; HandshakeNonce::LEN]);
+        }
+    }));
+    let alice = WebRtcConnector::with_settings(
+        alice_device,
+        alice_signaling,
+        Arc::new(StaticIceServers::default()),
+        clock.clone(),
+        Arc::new(SeededRng::new(1)),
+        loopback_settings(),
+    );
+    let calling = alice.connect(request(&bob.device, false)).await.unwrap();
+    let offer = bob.next_offer().await;
+    let answering = bob.connector.accept(&offer, false).await.unwrap();
+    for attempt in [&calling, &answering] {
+        let err = error_of(within(15, attempt.connected()).await);
+        assert_eq!(err.code, codes::CONNECT_FAILED, "{err:?}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_changed_certificate_fingerprint_keeps_the_channel_from_coming_up() {
+    let clock = Arc::new(ManualClock::default());
+    let network = FakeSignalingNetwork::new(clock.clone(), SignalingConfig::default());
+    let alice_device = target("alice", "PHONE");
+    let mut bob = Phone::new(&network, &clock, target("bob", "PHONE"), 2);
+    // Someone between the DTLS ends would have to change the fingerprint in
+    // the offer; DTLS then fails, and so would the handshake.
+    let alice_signaling = Arc::new(Tampering(network.device(alice_device.clone()), |body| {
+        if let SignalBody::Offer(offer) = body {
+            let other = Fingerprint::from_bytes([7; Fingerprint::LEN]).to_sdp();
+            let lines: Vec<String> = offer
+                .sdp
+                .split("\r\n")
+                .map(|line| match line.strip_prefix("a=fingerprint:") {
+                    Some(_) => format!("a=fingerprint:{other}"),
+                    None => line.to_owned(),
+                })
+                .collect();
+            offer.sdp = lines.join("\r\n");
+        }
+    }));
+    let alice = WebRtcConnector::with_settings(
+        alice_device,
+        alice_signaling,
+        Arc::new(StaticIceServers::default()),
+        clock.clone(),
+        Arc::new(SeededRng::new(1)),
+        loopback_settings(),
+    );
+    let calling = alice.connect(request(&bob.device, false)).await.unwrap();
+    let offer = bob.next_offer().await;
+    let answering = bob.connector.accept(&offer, false).await.unwrap();
+    // On loopback a channel is up well within a second; this one never
+    // comes up. (webrtc-rs reports the refused certificate only after its
+    // handshake retransmissions, about 24 seconds; the lifetime of the
+    // attempt bounds it in any case.)
+    let both = async { (calling.connected().await, answering.connected().await) };
+    if let Either::Left(((a, b), _)) = select(pin!(both), pin!(pause(Duration::from_secs(3)))).await {
+        assert!(a.is_err() && b.is_err());
+    }
+    calling.cancel(ByeReason::CANCELLED).await;
+    assert!(within(10, answering.connected()).await.is_err());
+}
+
+/// Signaling that changes what it sends.
+struct Tampering(FakeSignaling, fn(&mut SignalBody));
+
+#[async_trait]
+impl Signaling for Tampering {
+    async fn send(
+        &self,
+        targets: &[DeviceTarget],
+        room: &RoomId,
+        mut body: SignalBody,
+    ) -> Result<usir_types::signaling::SentSignal> {
+        (self.1)(&mut body);
+        self.0.send(targets, room, body).await
+    }
+
+    fn subscribe(&self) -> BoxStream<'static, IncomingSignal> {
+        self.0.subscribe()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn only_offers_can_be_accepted_and_only_once() {
+    let mut pair = pair();
+    let calling = pair
+        .alice
+        .connector
+        .connect(request(&pair.bob.device, false))
+        .await
+        .unwrap();
+    let offer = pair.bob.next_offer().await;
+    let mut not_an_offer = offer.clone();
+    not_an_offer.signal.body = SignalBody::Candidates(Candidates {
+        session_id: calling.session_id(),
+        candidates: Vec::new(),
+        end: true,
+    });
+    assert_eq!(
+        error_of(pair.bob.connector.accept(&not_an_offer, false).await).code,
+        common_codes::INVALID_INPUT
+    );
+    let answering = pair.bob.connector.accept(&offer, false).await.unwrap();
+    assert_eq!(
+        error_of(pair.bob.connector.accept(&offer, false).await).code,
+        common_codes::INVALID_INPUT
+    );
+    within(10, answering.connected()).await.unwrap();
+    // Also once the attempt is over, say for an offer delivered twice.
+    assert_eq!(
+        error_of(pair.bob.connector.accept(&offer, false).await).code,
+        common_codes::INVALID_INPUT
+    );
+}
+
+#[test]
+fn descriptions_lose_their_candidates() {
+    let sdp = "v=0\r\na=fingerprint:sha-256 AB\r\na=candidate:1 1 udp 1 192.0.2.1 9 typ host\r\na=end-of-candidates\r\na=ice-ufrag:x\r\n";
+    assert_eq!(
+        without_candidates(sdp),
+        "v=0\r\na=fingerprint:sha-256 AB\r\na=ice-ufrag:x\r\n"
+    );
+}
+
+#[test]
+fn a_description_needs_exactly_one_sha_256_fingerprint() {
+    let hex = vec!["AB"; 32].join(":");
+    let one = format!("v=0\r\na=fingerprint:sha-256 {hex}\r\n");
+    assert_eq!(peer::fingerprint(&one).unwrap().as_bytes(), &[0xab; 32]);
+    assert!(peer::fingerprint("v=0\r\n").is_none());
+    assert!(peer::fingerprint(&format!("{one}a=fingerprint:sha-256 {hex}\r\n")).is_none());
+    assert!(peer::fingerprint(&format!("v=0\r\na=fingerprint:sha-1 {}\r\n", vec!["AB"; 20].join(":"))).is_none());
+}
+
+#[test]
+fn only_udp_candidates_with_plain_addresses_are_used() {
+    let ok = [
+        "candidate:1 1 udp 2130706431 192.0.2.10 50000 typ host",
+        "candidate:2 1 UDP 1694498815 198.51.100.7 40000 typ srflx raddr 192.0.2.10 rport 50000",
+        "candidate:3 1 udp 16777215 203.0.113.9 3478 typ relay raddr 0.0.0.0 rport 0",
+        "candidate:4 1 udp 2130706431 2001:db8::1 50000 typ host",
+    ];
+    for line in ok {
+        assert!(remote_candidate_allowed(line, false), "{line}");
+    }
+    let refused = [
+        "candidate:1 1 tcp 2130706431 192.0.2.10 9 typ host tcptype passive",
+        "candidate:1 1 udp 2130706431 abcd.local 50000 typ host",
+        "candidate:1 1 udp 2130706431 127.0.0.1 50000 typ host",
+        "candidate:1 1 udp 2130706431 fe80::1 50000 typ host",
+        "candidate:1 1 udp 2130706431 fe80::1%eth0 50000 typ host",
+        "candidate:1 1 udp 2130706431 224.0.0.251 5353 typ host",
+        "candidate:1 1 udp 2130706431 0.0.0.0 50000 typ host",
+        "candidate:1 1 udp 2130706431 192.0.2.10 0 typ host",
+        "candidate:1 2 udp 2130706431 192.0.2.10 50000 typ host",
+        "candidate:1 1 udp 2130706431 192.0.2.10 50000 typ other",
+        "candidate:1 1 udp 2130706431 192.0.2.10",
+        "a=candidate:1 1 udp 2130706431 192.0.2.10 50000 typ host",
+    ];
+    for line in refused {
+        assert!(!remote_candidate_allowed(line, false), "{line}");
+    }
+    assert!(remote_candidate_allowed(
+        "candidate:1 1 udp 2130706431 127.0.0.1 50000 typ host",
+        true
+    ));
+    let long = format!("candidate:1 1 udp 1 192.0.2.10 50000 typ host {}", "x".repeat(1024));
+    assert!(!remote_candidate_allowed(&long, false));
+}
+
+#[test]
+fn relay_candidates_do_not_tell_where_they_were_gathered() {
+    assert_eq!(
+        hiding_related_address("candidate:1 1 udp 16777215 203.0.113.7 49160 typ relay raddr 198.51.100.2 rport 50000"),
+        "candidate:1 1 udp 16777215 203.0.113.7 49160 typ relay raddr 0.0.0.0 rport 9"
+    );
+    assert_eq!(
+        hiding_related_address("candidate:2 1 udp 16777215 2001:db8::7 49161 typ relay raddr 2001:db8::2 rport 50001"),
+        "candidate:2 1 udp 16777215 2001:db8::7 49161 typ relay raddr :: rport 9"
+    );
+    let plain = "candidate:3 1 udp 16777215 203.0.113.7 49162 typ relay";
+    assert_eq!(hiding_related_address(plain), plain);
+}
+
+#[test]
+fn relay_servers_need_a_turn_address_webrtc_can_parse() {
+    let stun = IceServer {
+        urls: vec!["stun:stun.example.org:3478".to_owned()],
+        username: String::new(),
+        credential: String::new(),
+    };
+    let turns_only = IceServer {
+        urls: vec!["turns:turn.example.org:443?transport=tcp".to_owned()],
+        ..silent_relay()
+    };
+    let without_password = IceServer {
+        credential: String::new(),
+        ..silent_relay()
+    };
+    let garbage = IceServer {
+        urls: vec!["http://example.org".to_owned()],
+        ..silent_relay()
+    };
+    let usable = peer::usable_servers(vec![stun.clone(), without_password, garbage, silent_relay()]);
+    assert_eq!(usable, vec![stun.clone(), silent_relay()]);
+    assert!(peer::has_relay(&usable));
+    assert!(!peer::has_relay(&[stun, turns_only]));
+    let shown = format!("{:?}", silent_relay());
+    assert!(
+        !shown.contains("not-a-real-password") && !shown.contains("aaaa"),
+        "{shown}"
+    );
+}

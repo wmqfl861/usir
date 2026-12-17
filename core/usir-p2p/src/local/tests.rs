@@ -610,3 +610,19 @@ async fn the_end_of_the_stream_closes_the_connection() {
     assert_eq!(framed.recv().await.unwrap(), None);
     assert!(!framed.is_open());
 }
+
+#[test]
+fn invites_do_not_show_their_keys_or_addresses() {
+    let invite = LocalInvite {
+        version: LOCAL_PROTOCOL_VERSION,
+        public_key: LocalPublicKey::from_bytes([0x5a; LocalPublicKey::LEN]),
+        key: LocalKey::from_bytes([0xa5; LocalKey::LEN]),
+        addresses: vec!["192.168.1.23:40001".parse().unwrap()],
+    };
+    assert_eq!(
+        format!("{invite:?}"),
+        format!(
+            "LocalInvite {{ version: {LOCAL_PROTOCOL_VERSION}, public_key: LocalPublicKey(..), key: LocalKey(<hidden>), addresses: 1 }}"
+        )
+    );
+}

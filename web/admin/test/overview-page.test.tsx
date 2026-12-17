@@ -1,0 +1,167 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// The first page against a stand-in admin API: the counts of the lists' first pages, the
+// registration settings, the links to the other pages, and what a failure leaves.
+import { render } from "preact";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { AdminApi } from "../src/api.ts";
+import type { Tunable } from "../src/config.ts";
+import { OverviewPage } from "../src/overview-page.tsx";
+import { COMMON_TEXT as C, OVERVIEW_TEXT as O } from "../src/strings.ts";
+import { dom } from "./dom.ts";
+import { FakeServer } from "./fake.ts";
+
+const API = "/_usir/admin/v1";
+const REPORTS = `${API}/reports?state=open`;
+const SUSPENDED = `${API}/accounts?state=suspended`;
+const SERVERS = `${API}/blocked_servers`;
+const COMMUNITIES = `${API}/blocked_communities`;
+const CONFIG = `${API}/config`;
+
+let root: HTMLElement;
+let page: ReturnType<typeof dom>;
+
+beforeEach(() => {
+  root = document.createElement("div");
+  document.body.append(root);
+  page = dom(root);
+});
+
+afterEach(() => {
+  render(null, root);
+  root.remove();
+});
+
+function toggle(value: boolean): Tunable {
+  return { value, default: true, type: "boolean", description: "" };
+}
+
+function items(n: number): unknown[] {
+  return Array.from({ length: n }, (_, i) => ({ id: i }));
+}
+
+function answerAll(server: FakeServer, methods: Record<string, boolean>, invite = false): void {
+  server.answer("GET", REPORTS, 200, { v: 1, items: items(100), next_cursor: "c" });
+  server.answer("GET", SUSPENDED, 200, { v: 1, items: items(2) });
+  server.answer("GET", SERVERS, 200, { v: 1, items: items(1) });
+  server.answer("GET", COMMUNITIES, 200, { v: 1, items: [] });
+  server.answer("GET", CONFIG, 200, {
+    v: 1,
+    values: {
+      "auth.invite_code_required": toggle(invite),
+      ...Object.fromEntries(
+        Object.entries(methods).map(([method, on]) => [`auth.registration_${method}`, toggle(on)]),
+      ),
+    },
+  });
+}
+
+function show(
+  server: FakeServer,
+  onNavigate: (to: string) => void = () => {},
+  onSessionEnded: () => void = () => {},
+) {
+  render(
+    <OverviewPage
+      api={new AdminApi(server.fetch)}
+      onSessionEnded={onSessionEnded}
+      onNavigate={onNavigate}
+    />,
+    root,
+  );
+}
+
+const count = (page: string) => root.querySelector(`li[data-page="${page}"] strong`)?.textContent;
+
+describe("the overview", () => {
+  it("counts the first page of each list, and says when there are more", async () => {
+    const server = new FakeServer();
+    answerAll(server, { email: true });
+    show(server);
+
+    await vi.waitFor(() => expect(count("reports")).toBe(O.count(100, true)));
+    expect(count("reports")).toBe("100 以上");
+    expect(count("accounts")).toBe("2");
+    expect(count("servers")).toBe("1");
+    expect(count("communities")).toBe("0");
+    expect(root.textContent).toContain(O.intro);
+  });
+
+  it("names the registration methods that are on, and whether a code is needed", async () => {
+    const server = new FakeServer();
+    answerAll(server, { email: true, phone: false, google: true, apple: false, key: true }, true);
+    show(server);
+
+    await page.shows(O.methodsOn("邮箱、Google、密钥身份"));
+    expect(root.textContent).toContain(O.inviteRequired);
+  });
+
+  it("says when no method is on, a switch it lacks counting as off", async () => {
+    const server = new FakeServer();
+    answerAll(server, { email: false, google: false });
+    show(server);
+
+    await page.shows(O.noMethods);
+    expect(root.textContent).toContain(O.inviteNotRequired);
+  });
+
+  it("links each count and the registration settings to their pages", async () => {
+    const server = new FakeServer();
+    answerAll(server, { email: true });
+    const navigate = vi.fn();
+    show(server, navigate);
+    await vi.waitFor(() => expect(count("servers")).toBe("1"));
+
+    const link = (href: string) => root.querySelector<HTMLAnchorElement>(`a[href="${href}"]`);
+    for (const [href, to] of [
+      ["/admin/reports", "reports"],
+      ["/admin/accounts", "accounts"],
+      ["/admin/servers", "servers"],
+      ["/admin/communities", "communities"],
+      ["/admin/settings", "settings"],
+      ["/admin/invites", "invites"],
+    ]) {
+      page.click(link(href ?? ""));
+      expect(navigate).toHaveBeenLastCalledWith(to);
+    }
+    expect(navigate).toHaveBeenCalledTimes(6);
+  });
+
+  it("says which list it cannot read and shows the others", async () => {
+    const server = new FakeServer();
+    answerAll(server, { email: true });
+    server.answer("GET", SUSPENDED, 500, { errcode: "M_UNKNOWN" });
+    server.failNetwork("GET", CONFIG);
+    show(server);
+
+    await vi.waitFor(() => expect(count("accounts")).toBe(O.unavailable));
+    expect(count("reports")).toBe("100 以上");
+    await vi.waitFor(() =>
+      expect(root.querySelector(".registration")?.textContent).toContain(O.unavailable),
+    );
+  });
+
+  it("reads everything again", async () => {
+    const server = new FakeServer();
+    answerAll(server, { email: true });
+    show(server);
+    await vi.waitFor(() => expect(count("servers")).toBe("1"));
+
+    server.answer("GET", SERVERS, 200, { v: 1, items: items(3) });
+    page.click(page.button(C.reload));
+
+    await vi.waitFor(() => expect(count("servers")).toBe("3"));
+    for (const url of [REPORTS, SUSPENDED, SERVERS, COMMUNITIES, CONFIG]) {
+      expect(server.callsTo("GET", url)).toHaveLength(2);
+    }
+  });
+
+  it("leaves the page when the session ended", async () => {
+    const server = new FakeServer();
+    answerAll(server, {});
+    server.answer("GET", REPORTS, 401, { errcode: "USIR_ADMIN_SESSION_INVALID" });
+    const ended = vi.fn();
+    show(server, () => {}, ended);
+
+    await vi.waitFor(() => expect(ended).toHaveBeenCalled());
+  });
+});

@@ -1,0 +1,311 @@
+// @vitest-environment node
+// SPDX-License-Identifier: AGPL-3.0-only
+// The part of Markdown the text pages are written in (tools/markdown.ts): what each
+// piece turns into, that anything outside it is an error, and that no input at all can
+// put a script, a style, an image or a link off the website into a page.
+
+import { describe, expect, it } from "vitest";
+import { joinLines, MarkdownError, markdown } from "../tools/markdown.ts";
+
+/** The HTML of a page with this body. */
+const body = (text: string) => markdown(`# Title\n\n${text}\n`, "test.md").body.text;
+
+/** The message a page with this text is refused with. */
+function refusal(text: string): string {
+  try {
+    markdown(text, "test.md");
+  } catch (e) {
+    expect(e).toBeInstanceOf(MarkdownError);
+    return (e as Error).message;
+  }
+  throw new Error("not refused");
+}
+
+const refusalOf = (text: string) => refusal(`# Title\n\n${text}\n`);
+
+describe("a page", () => {
+  it("has its title, its body and whether it is a draft", () => {
+    const page = markdown("---\ndraft: true\n---\n\n# 隐私说明\n\n正文。\n", "p.md");
+    expect(page).toMatchObject({ title: "隐私说明", draft: true, headings: [], links: [] });
+    expect(page.body.text).toBe("<p>正文。</p>");
+    expect(markdown("# T\n\nx\n", "p.md").draft).toBe(false);
+    expect(markdown("---\ndraft: false\n---\n# T\nx", "p.md").draft).toBe(false);
+  });
+
+  it("starts with its title and has more than that", () => {
+    expect(refusal("Text first.\n\n# Title\n")).toBe("test.md:1: a page starts with its # title");
+    expect(refusal("")).toBe("test.md:1: a page starts with its # title");
+    expect(refusal("#Title\n\nx")).toMatch(/starts with its # title/);
+    expect(refusal("# Title\n\n")).toBe("test.md:1: a page has more than its title");
+    expect(refusalOf("# Again")).toBe("test.md:3: a page has one # title, its first line");
+  });
+
+  it("knows no other front matter", () => {
+    expect(refusal("---\ntitle: x\n---\n# T\nx")).toBe(
+      'test.md:2: front matter has only "draft: true" or "draft: false"',
+    );
+    expect(refusal("---\ndraft: yes\n---\n# T\nx")).toMatch(/:2: front matter has only/);
+    expect(refusal("---\ndraft: true\n# T\nx")).toBe(
+      "test.md:1: front matter without its closing ---",
+    );
+  });
+
+  it("refuses tabs, which would leave what belongs to a list item in doubt", () => {
+    expect(refusalOf("- item\n\tmore")).toBe("test.md:4: tabs are not allowed: indent with spaces");
+  });
+
+  it("refuses indentation outside a list item", () => {
+    expect(refusalOf("  indented")).toBe("test.md:3: indented line outside a list item");
+    expect(refusalOf("text\n  more")).toBe("test.md:4: indented line outside a list item");
+  });
+});
+
+describe("paragraphs", () => {
+  it("run their lines together, with a space only between Latin text", () => {
+    expect(joinLines(["one", "two"])).toBe("one two");
+    expect(joinLines(["服务器", "看得到"])).toBe("服务器看得到");
+    expect(joinLines(["使用 U社", "的人"])).toBe("使用 U社的人");
+    expect(joinLines(["the", "U社"])).toBe("the U社");
+    expect(joinLines(["“引号”", "after"])).toBe("“引号”after");
+    expect(joinLines(["  padded  ", " out "])).toBe("padded out");
+    expect(body("第一行\n第二行\n\nSecond paragraph,\nsame one.")).toBe(
+      "<p>第一行第二行</p>\n<p>Second paragraph, same one.</p>",
+    );
+  });
+});
+
+describe("headings", () => {
+  it("are ## with an id and ### with or without one", () => {
+    const page = markdown("# T\n\n## 安装 {#install}\n\n### 选项 {#options}\n\n### Notes\n", "p");
+    expect(page.body.text).toBe(
+      '<h2 id="install">安装</h2>\n<h3 id="options">选项</h3>\n<h3>Notes</h3>',
+    );
+    expect(page.headings).toEqual([
+      { level: 2, id: "install", text: "安装", html: "安装" },
+      { level: 3, id: "options", text: "选项", html: "选项" },
+      { level: 3, id: null, text: "Notes", html: "Notes" },
+    ]);
+    expect(body("## The `--check` option {#check}")).toBe(
+      '<h2 id="check">The <code>--check</code> option</h2>',
+    );
+  });
+
+  it("are refused without an id, with one twice or with a bad one", () => {
+    expect(refusalOf("## Install")).toBe(
+      "test.md:3: a ## heading needs an {#id}, so that links to it last",
+    );
+    expect(refusalOf("## A {#a}\n\n### B {#a}")).toBe("test.md:5: the id a is used twice");
+    for (const id of ["{#Bad}", "{#a_b}", "{#-a}", "{#a-}", "{#}", "{#a} more"]) {
+      expect(refusalOf(`## Heading ${id}`)).toMatch(/an id is \{#words-like-this\}|needs an/);
+    }
+  });
+
+  it("go down to ### and stay out of lists, quotes and links", () => {
+    expect(refusalOf("#### Deep")).toBe("test.md:3: headings go down to ### only");
+    expect(refusalOf("- ## In a list {#x}")).toBe(
+      "test.md:3: a heading cannot be in a list or a quote",
+    );
+    expect(refusalOf("> ## In a quote {#x}")).toMatch(/cannot be in a list or a quote/);
+    expect(refusalOf("## See [this](/rules) {#x}")).toBe("test.md:3: a heading cannot have a link");
+    expect(refusalOf("##  Two spaces {#x}")).toMatch(/needs its text, with one space/);
+    expect(refusalOf("## {#x}")).toMatch(/an id is \{#words-like-this\} at the end/);
+  });
+
+  it("need a space after the #s; without one the line is text", () => {
+    expect(body("#hashtag")).toBe("<p>#hashtag</p>");
+  });
+});
+
+describe("lists", () => {
+  it("of bullets and of numbers", () => {
+    expect(body("- one\n- two")).toBe("<ul>\n<li>one</li>\n<li>two</li>\n</ul>");
+    expect(body("1. one\n2. two\n\n3. three")).toBe(
+      "<ol>\n<li>one</li>\n<li>two</li>\n<li>three</li>\n</ol>",
+    );
+  });
+
+  it("with an item's further lines indented to its text", () => {
+    expect(body("- one\n  more of one\n- two")).toBe(
+      "<ul>\n<li>one more of one</li>\n<li>two</li>\n</ul>",
+    );
+  });
+
+  it("nested, and with paragraphs, tables and code in an item", () => {
+    expect(body("1. 三种：\n   - 甲；\n   - 乙。\n2. two")).toBe(
+      "<ol>\n<li>三种：\n<ul>\n<li>甲；</li>\n<li>乙。</li>\n</ul></li>\n<li>two</li>\n</ol>",
+    );
+    expect(body("- intro\n\n  more\n- two")).toBe(
+      "<ul>\n<li>\n<p>intro</p>\n<p>more</p>\n</li>\n<li>two</li>\n</ul>",
+    );
+    expect(body("- ports:\n\n  | a | b |\n  | --- | --- |\n  | 1 | 2 |")).toContain(
+      '<li>\n<p>ports:</p>\n<div class="table"><table>',
+    );
+    expect(body("- run:\n\n  ```sh\n  ls\n  ```")).toBe(
+      "<ul>\n<li>\n<p>run:</p>\n<pre><code>ls</code></pre>\n</li>\n</ul>",
+    );
+  });
+
+  it("end at a line that is not indented, and a list after text needs no blank line", () => {
+    expect(body("- one\nafter")).toBe("<ul>\n<li>one</li>\n</ul>\n<p>after</p>");
+    expect(body("说明：\n- 一")).toBe("<p>说明：</p>\n<ul>\n<li>一</li>\n</ul>");
+    expect(body("- a\n\n1. b")).toBe("<ul>\n<li>a</li>\n</ul>\n<ol>\n<li>b</li>\n</ol>");
+  });
+
+  it("are numbered from 1 without gaps", () => {
+    expect(refusalOf("1. one\n3. three")).toBe("test.md:4: this item should be number 2");
+    expect(refusalOf("2. two")).toBe("test.md:3: this item should be number 1");
+  });
+});
+
+describe("code, quotes and tables", () => {
+  it("show code as written, markup and all", () => {
+    expect(
+      body("```sh\n<script>alert(1)</script> **x** [a](https://evil.example)\n  kept\n```"),
+    ).toBe(
+      "<pre><code>&lt;script&gt;alert(1)&lt;/script&gt; **x** [a](https://evil.example)\n  kept</code></pre>",
+    );
+    expect(refusalOf("```\nnever closed")).toBe("test.md:3: ``` without its closing ```");
+    expect(refusalOf("```bad lang\nx\n```")).toBe(
+      "test.md:3: a code block starts with ``` and maybe a language, like ```sh",
+    );
+    expect(body("text\n```js\nx\n```")).toBe("<p>text</p>\n<pre><code>x</code></pre>");
+  });
+
+  it("quote any of the rest", () => {
+    expect(body("> 注意：\n> - 一\n>\n> 二")).toBe(
+      "<blockquote>\n<p>注意：</p>\n<ul>\n<li>一</li>\n</ul>\n<p>二</p>\n</blockquote>",
+    );
+  });
+
+  it("make tables of a header row, a row of --- and rows, \\| being a |", () => {
+    expect(
+      body("| 选项 | 说明 |\n| --- | --- |\n| `--tls acme\\|internal` | **默认** acme |"),
+    ).toBe(
+      [
+        '<div class="table"><table>',
+        "<thead><tr><th>选项</th><th>说明</th></tr></thead>",
+        "<tbody>",
+        "<tr><td><code>--tls acme|internal</code></td><td><strong>默认</strong> acme</td></tr>",
+        "</tbody>",
+        "</table></div>",
+      ].join("\n"),
+    );
+    expect(refusalOf("| a | b |\n| --- |\n| 1 | 2 |")).toBe(
+      "test.md:3: the row of --- has another number of columns",
+    );
+    expect(refusalOf("| a | b |\n| --- | --- |\n| 1 |")).toBe(
+      "test.md:5: this row has 1 cells, not 2",
+    );
+    expect(body("| not a table |")).toBe("<p>| not a table |</p>");
+  });
+});
+
+describe("inline", () => {
+  it("has code, strong text and links to this website's pages", () => {
+    expect(body("用 `usir-admin --help`，**最重要**的是[隐私说明](/privacy#reports)。")).toBe(
+      '<p>用 <code>usir-admin --help</code>，<strong>最重要</strong>的是<a href="/privacy#reports">隐私说明</a>。</p>',
+    );
+    const page = markdown(
+      "# T\n\n[a](/) [b](/en/) [c](/en/rules) [d](#x) [**e**](/self-host)\n",
+      "p",
+    );
+    expect(page.links).toEqual(["/", "/en/", "/en/rules", "#x", "/self-host"]);
+    expect(page.body.text).toContain('<a href="/self-host"><strong>e</strong></a>');
+  });
+
+  it("links nowhere else", () => {
+    for (const href of [
+      "https://example.org",
+      "http://example.org",
+      "//example.org/x",
+      "javascript:alert(1)",
+      "mailto:someone@example.org",
+      "data:text/html,x",
+      "/rules.html",
+      "/Rules",
+      "/a/b",
+      "/rules?x=1",
+      "/rules#",
+      "rules",
+      '/rules" onclick="x',
+      "",
+    ]) {
+      expect(refusalOf(`[x](${href})`), href).toMatch(/links go only to this website's pages/);
+    }
+    expect(refusalOf("[](/rules)")).toBe("test.md:3: a link needs its text");
+    expect(refusalOf("[x](/rules")).toBe("test.md:3: a link without the ) after its address");
+  });
+
+  it("keeps a backslashed punctuation character as it is", () => {
+    expect(body("\\*\\*not strong\\*\\* \\[not](/a link) \\`x\\` a\\b")).toBe(
+      "<p>**not strong** [not](/a link) `x` a\\b</p>",
+    );
+  });
+
+  it("shows raw HTML as text", () => {
+    expect(body('<img src=x onerror="alert(1)"> & <b>bold</b>')).toBe(
+      "<p>&lt;img src=x onerror=&quot;alert(1)&quot;&gt; &amp; &lt;b&gt;bold&lt;/b&gt;</p>",
+    );
+  });
+
+  it("refuses ` and ** left open", () => {
+    expect(refusalOf("an `open code")).toBe("test.md:3: ` without its closing `");
+    expect(refusalOf("an **open strong")).toBe("test.md:3: ** without its closing **");
+    expect(refusalOf("empty ****")).toMatch(/\*\* without its closing/);
+  });
+
+  it("leaves a lone * or [ as text", () => {
+    expect(body("2 * 3 [1] a]b")).toBe("<p>2 * 3 [1] a]b</p>");
+  });
+});
+
+describe("whatever is written", () => {
+  const HOSTILE = [
+    "<script>alert(1)</script>",
+    '"><svg onload=alert(1)>',
+    "<style>body{display:none}</style>",
+    "<iframe src=//evil.example></iframe>",
+    "`<img src=x>`",
+    "**<a href=//evil.example>x</a>**",
+    "[<b>t</b>](/rules)",
+    "| <x> | y |\n| --- | --- |\n| <script> | z |",
+    "> <form action=//evil.example><input></form>",
+    "- <object data=x>\n  <embed src=x>",
+    "```\n</code></pre><script>x</script>\n```",
+    "&lt;script&gt; &amp;",
+  ];
+
+  it("gives only these tags, and no attributes but href, id and class", () => {
+    const TAGS = new Set([
+      "p",
+      "h2",
+      "h3",
+      "ul",
+      "ol",
+      "li",
+      "pre",
+      "code",
+      "blockquote",
+      "div",
+      "table",
+      "thead",
+      "tbody",
+      "tr",
+      "th",
+      "td",
+      "strong",
+      "a",
+    ]);
+    for (const text of HOSTILE) {
+      const out = body(text);
+      for (const [, tag = "", attributes = ""] of out.matchAll(/<\/?([a-z0-9]+)([^>]*)>/g)) {
+        expect(TAGS.has(tag), `${tag} in ${out}`).toBe(true);
+        const names = [...attributes.matchAll(/([a-z-]+)=/g)].map((m) => m[1]);
+        for (const name of names) {
+          expect(["href", "id", "class"], `${name} in ${out}`).toContain(name);
+        }
+      }
+      expect(out).not.toMatch(/<(?:script|style|img|iframe|svg|form|input|object|embed)/i);
+    }
+  });
+});

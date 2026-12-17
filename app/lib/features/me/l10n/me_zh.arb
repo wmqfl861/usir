@@ -1,0 +1,47 @@
+{
+  "@@locale": "zh",
+  "meTab": "我的",
+  "@meTab": {
+    "description": "Label of the Me tab in the bottom navigation bar."
+  },
+  "meTitle": "我的",
+  "@meTitle": {
+    "description": "Title of the Me page."
+  },
+  "meSessionLoading": "正在读取账号状态",
+  "@meSessionLoading": {
+    "description": "Shown on the Me page until the core library reports the session state."
+  },
+  "meSignedOut": "未登录",
+  "@meSignedOut": {
+    "description": "Session state: no account on this device."
+  },
+  "meSignedIn": "已登录：{userId}",
+  "@meSignedIn": {
+    "description": "Session state: logged in. The placeholder is the account ID.",
+    "placeholders": {
+      "userId": {
+        "type": "String",
+        "example": "@alice:usir.example"
+      }
+    }
+  },
+  "meTakeoverPending": "正在接管，等待旧设备确认",
+  "@meTakeoverPending": {
+    "description": "Session state: logged in on this device, waiting for the old device to hand over."
+  },
+  "meReadOnly": "只读：这台设备不能再发送",
+  "@meReadOnly": {
+    "description": "Session state: the account can be read but not used to send, for example after a login on another device."
+  },
+  "meCoreVersion": "核心库 {version}",
+  "@meCoreVersion": {
+    "description": "The version of the core library, at the bottom of the Me page.",
+    "placeholders": {
+      "version": {
+        "type": "String",
+        "example": "0.1.0"
+      }
+    }
+  }
+}

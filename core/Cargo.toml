@@ -56,12 +56,28 @@ webrtc = { version = "=0.21.4", default-features = false, features = ["runtime-t
 # face-to-face channels of usir-p2p: the same list ICE gathers from. Pinned
 # with webrtc, which brings it anyway.
 rtc-shared = { version = "=0.21.4", default-features = false, features = ["ifaces"] }
+# The mDNS setting of webrtc's ICE (rtc_ice::mdns::MulticastDnsMode), which
+# webrtc does not re-export. Pinned with webrtc; without its default features,
+# which would turn on ring.
+rtc-ice = { version = "=0.21.4", default-features = false }
 
 # TLS: aws-lc-rs everywhere, installed as the process default provider.
 rustls = { version = "0.23.49", default-features = false, features = ["aws-lc-rs", "std", "tls12"] }
 # Only features matrix-sdk enables anyway: one more feature would rebuild
 # matrix-sdk and everything above it. Bodies go through serde_json.
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider"] }
+
+# The Dart bindings of usir-ffi, pinned exactly: the Dart package in
+# app/pubspec.yaml and the code generator must have the same version.
+# Without user-utils, which installs a logger and a panic hook of its own.
+flutter_rust_bridge = { version = "=2.13.0", default-features = false, features = [
+    "anyhow",
+    "dart-opaque",
+    "log",
+    "portable-atomic",
+    "rust-async",
+    "thread-pool",
+] }
 
 # Protobuf for the frames of the direct-connection protocol (usir-dm). The
 # generator, with protox instead of protoc, is core/usir-dm/protogen.
@@ -77,6 +93,7 @@ snow = { version = "=0.10.3", default-features = false, features = ["std", "use-
 async-trait = "0.1.92"
 futures = "0.3.34"
 futures-core = "0.3.34"
+bytes = { version = "1.12.2", default-features = false, features = ["std"] }
 tokio = { version = "1.54.2", default-features = false }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
@@ -119,6 +136,18 @@ debug = "line-tables-only"
 
 [profile.dev.package."*"]
 debug = false
+
+# Secret storage derives its key with 500000 rounds of PBKDF2-HMAC-SHA-512
+# (usir-matrix/src/recovery.rs): 8 s unoptimized, 2 s with these three (the
+# generic parts are built with matrix-sdk-crypto, which stays unoptimized).
+[profile.dev.package.sha2]
+opt-level = 3
+
+[profile.dev.package.hmac]
+opt-level = 3
+
+[profile.dev.package.pbkdf2]
+opt-level = 3
 
 [profile.release]
 lto = "thin"

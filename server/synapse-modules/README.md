@@ -43,13 +43,13 @@ modules:
 | `router.py` | `/_usir` 的统一入口。三组接口各注册一个资源，子包用 `ctx.router.add(Group, 方法, 路径模板, 处理函数, access=…, owner=…)` 登记路由。`Access.NONE` 不鉴权，`Access.USER` 校验 Matrix 访问令牌，`Access.ADMIN` 校验治理后台的会话 cookie（核验器由 WP1 用 `install_admin_sessions` 装上）。后台的写操作必须是 JSON，并且不能来自其他站点。请求体由 `Call.json()` 严格解析，超过 64 KiB 返回 413，格式错误时不把内容写进日志。`Call.client_address` 按上文的 `ClientAddressPolicy` 取客户端地址，只能用于限速 |
 | `server_info.py` | `GET /_usir/client/v1/server_info`。各子包在 `setup` 里用 `ctx.server_info.provide(部分, 提供函数, owner=…)` 填自己的部分：`registration`、`relay`、`directory`、`announcements` 各一个提供方，`retention` 和 `limits` 由几个子包各填自己的键，重名算错误。提供函数每次请求都调用，可以是异步的 |
 | `signing.py` | C7 的签名做法：规范 JSON、严格的 base64url、严格的 Ed25519 核对，对照 `contracts/testvectors/signing/` |
-| `registry.py` | 同一台 Synapse 上的另一个模块（例如 `usir_synapse_dev`）按名字找到子包提供的对象，例如 `auth` 的登录放行 `LOGIN_ISSUER` |
+| `registry.py` | 同一台 Synapse 上的另一个模块（例如 `usir_synapse_dev`）按名字找到子包提供的对象，例如 `auth` 的登录放行 `LOGIN_ISSUER`；反过来开发包提供私聊规则的开关 `DM_RULES`，`dm` 每次判断时查它 |
 | `errors.py` | `UsirError(错误码, **参数)`：HTTP 状态和允许的参数取自 `contracts/errors/` 的登记，带 `retry_in_ms` 时同时给出 `Retry-After`。`/_usir` 的处理函数和 `check_event_allowed` 里抛出它；`user_may_create_room`、`user_may_invite`、`user_may_join_room`、`check_event_for_spam` 里返回 `callback_rejection(错误码, **参数)`，状态码固定是 403。两种写法客户端收到的都是 `USIR_` 码本身，细节和不能用的回调见 `contracts/errors/README.md` |
 | `ratelimit.py`、`state.py` | 按来源地址限速：只在内存里计数，不写日志，不入库，IPv6 按 /64 前缀计，地址经每次启动都不同的密钥散列后才作为键。内存状态集中在可替换的 `StateStore` 接口后面 |
 | `messages.py` | 需求里“发消息的频率上限”：按账号计数本服务器账号发出的、不是状态事件的每一个事件（消息、加密事件、贴纸、表情回应、删除、叫对方上线都算，换个事件类型绕不过去），成员事件和其他状态事件不计，服务账号不计。只在内存里计数，不写日志。在 `check_event_allowed` 里执行，Synapse 还没建立事件就拒绝，应答和 Synapse 自己的限速一样是 429 `M_LIMIT_EXCEEDED` 带 `retry_after_ms`，SDK 会等到时间再发，同一个事务号可以重发。可调数值 `common.messages_per_minute`（默认 12，0 表示模块不计数）和 `common.message_burst`（默认 10），即 Synapse `rc_message` 原来的默认值，两个数都经 `ctx.usage.scale` 按账号的等级换算。配置基线因此把 `rc_message` 放宽到每秒 2 条、突发 400 条，留给成员事件和状态事件，见 `server/deploy/dev/synapse/baseline.yaml` |
 | `tunables.py` | 可调数值：子包在 `setup` 里 `define`，部署可在配置里改默认值，管理接口改动后立即生效并存进 `usir_common_tunables` |
 | `policy.py` | 是否和某台服务器、某个社群打交道：`ctx.policy.server_allowed(服务器名)`（被屏蔽或不互通的答假）和 `ctx.policy.community_blocked(空间 ID)`，只读内存、不做 I/O，目录结果、社群预览、经模块的加入和私聊请求放行前各问一次；`server_of(ID)` 取出服务器名（带端口）。默认全部放行，WP10 装上自己的实现（ADR 0004）；加入和邀请本身由 WP10 经 Synapse 的回调拦 |
-| `usage.py` | 用量检查：各入口放行前调用 `ctx.usage.check(账号, "<子包>.<动作>", …)`，拒绝时是 `USIR_USAGE_LIMIT_EXCEEDED`，被暂停的账号是 403 `M_USER_SUSPENDED`。`common` 自己计数的上限（发消息的频率）不逐次检查，而是用 `ctx.usage.scale(账号, 正常的上限)` 取这个账号适用的整数上限（低档账号更小，正数上限至少 1），检查器没有 `scale` 或给出的数不合理时用正常的上限并记一条错误日志。默认不做限制，WP10 装上自己的实现 |
+| `usage.py` | 用量检查：各入口放行前调用 `ctx.usage.check(账号, "<子包>.<动作>", …)`，拒绝时是 `USIR_USAGE_LIMIT_EXCEEDED`（检查器调用 `refuse(动作, retry_in_ms=…)`，抛出的 `UsageLimitExceeded` 带着动作和多久以后可以再试；有自己错误码的入口换成自己的码，例如 `dm` 的两个上限），被暂停的账号是 403 `M_USER_SUSPENDED`。`common` 自己计数的上限（发消息的频率）不逐次检查，而是用 `ctx.usage.scale(账号, 正常的上限)` 取这个账号适用的整数上限（低档账号更小，正数上限至少 1），检查器没有 `scale` 或给出的数不合理时用正常的上限并记一条错误日志。默认不做限制，WP10 装上自己的实现 |
 | `rooms.py` | 房间的类别：私聊、社群的空间和三类频道，或者都不是。`dm` 和 `community` 各登记自己的判断，两者结论不一时都不算。`classify` 只认本服务器的社群；本服务器上还有别的服务器社群的副本，`community` 为它们另登记一个判断（`remote=True`），只有 `classify(房间, remote=True)` 在前面的判断都不认识时才问它，保留期和文件按副本的类别处理 |
 | `hooks.py` | 子包之间的钩子：注销账号前的检查、关闭社群（这两个出错会传给调用方）、社群解散、上架资料变化、账号被封停、治理部分删除了本服务器的文件（这四个只通知，出错只记日志） |
 | `service.py` | 服务账号（服务器管理员，不受 Synapse 的限速：每次启动经管理接口写 Synapse 自己的按账号覆盖 `override_ratelimit`，每秒 0 条，所有限速器都先查它；Synapse 加载完模块才开始监听，所以连不上时重试约两分钟，仍然不行就启动失败）和本机 Synapse 管理接口的客户端：清除历史、查询文件的信息（上传者、类型、大小、上传时间、是否隔离；没有这个文件时为 `None`）、删除、隔离和解除隔离文件、让设备下线、暂停和停用账号、分页列出本服务器知道的房间（建房者、本服务器的成员数）和房间的成员、删除房间、查询其他服务器是否可达、按编号读本服务器保存的事件（`event`：经房间的上下文接口，不带前后的事件、几乎不读房间状态，得到成员看到的客户端格式，撤回的事件是裁掉内容、带 `unsigned.redacted_because` 的那份；本服务器没有这个事件、或者它不在给出的房间里时为 `None`）。访问令牌存在 `usir_common_service_account`，失效时在同一台设备上换新的 |
@@ -92,13 +92,21 @@ App 登录分五步，接口见 `contracts/http/client-auth.yaml`：
 3. 用选定的方式验证身份。现在有三种：
    - 邮箱验证码：`POST /auth/email/start` 附上地址、题的答案，新账号需要时附上邀请码，模块发出 6 位验证码（10 分钟内有效，最多试 5 次）；`POST /auth/email/verify` 交回会话编号和验证码。
    - 手机验证码：`POST /auth/phone/start` 和 `POST /auth/phone/verify`，和邮箱一样，号码只收 E.164 形式（`+8613800138000`），见下面的“手机验证码”。
-   - 密钥身份：`POST /auth/key/challenge` 拿一次性的挑战，用当前密钥签名后 `POST /auth/key/verify`，注册时附上题的答案和邀请码。
+   - 密钥身份：`POST /auth/key/challenge` 拿一次性的挑战，用当前密钥签名后 `POST /auth/key/verify`，注册时附上题的答案和邀请码。凭助记词恢复时带上 `login_only: true`：模块绝不注册，没有账号用过这把密钥时用掉挑战、答 404 `USIR_AUTH_KEY_NOT_REGISTERED`。
 4. 模块需要时建账号，记下一条放行（账号、模块选的设备 ID、过期时间），并向 Synapse 要一个一次性的登录令牌，返回 `LoginResult`。
 5. App 用 Matrix 的标准接口登录：`{"type": "m.login.token", "token": …, "device_id": …}`。Synapse 在建设备之前调用 `check_login_for_spam`，模块只放行带着自己签发的令牌、并且有一条没用过的、设备 ID 相符的放行的登录，放行在同一个事务里用掉。其他一切登录（密码、别的登录类型、别处来的令牌、用过的放行、二次验证的凭证）都得到 403 `USIR_AUTH_LOGIN_NOT_ALLOWED`。
 
 账号已有设备时，这次登录开始单设备接管：新设备每次报告进展（`/auth/takeover/progress`）把期限推到 10 分钟以后，完成（`/auth/takeover/complete`）时其他设备全部下线，过期时由每 30 秒一次的清理让新设备下线。后来的登录替换还没完成的接管。
 
 开发登录（`usir_synapse_dev`）在 `auth` 加载时经 `registry.LOGIN_ISSUER` 拿放行，它的放行不限设备、不开始接管，原有的工具不带设备 ID 也能登录。
+
+### 更换密钥（`rotation.py`）
+
+密钥可能泄露时，App 在已登录的设备上换一把新密钥（`contracts/formats/identity.md`“更换密钥的做法”）：用当前密钥签出更换声明，用新密钥签出持有证明（证明里带着这份声明），`POST /auth/key/rotate` 提交持有证明。模块按“持有证明”的 7 步核对（`keys.check_rotation_proof`，对照 `contracts/testvectors/identity/rotation-proof.json` 全部通过），第 6 步（声明不是从现在的当前密钥出发，同一份或另一份更换已经被接受）答 409 `USIR_AUTH_KEY_ROTATION_CONFLICT`，其余各步答 400 `USIR_AUTH_KEY_ROTATION_INVALID`，消息末尾是样例的原因码。然后是模块自己的账：本服务器记录过的新密钥（任何账号的根密钥、当前密钥或者换掉的密钥，`known_key`）和不是密钥身份的账号也答 `USIR_AUTH_KEY_ROTATION_INVALID`，链上已经有 64 份声明的答 403 `USIR_AUTH_KEY_CHAIN_FULL`。每个账号的请求每 10 秒一次、一次最多 10 个。
+
+接受在一个事务里：新密钥占下一个位置（旧密钥从此答 `USIR_AUTH_KEY_SUPERSEDED`），这个账号没用过的放行和二次验证（开始了的和已经拿到的凭证）删掉，提出更换的设备记到新的位置，再记一条标记。旧密钥在别的事务里领到的东西（放行、二次验证的凭证）都先占住这把密钥那一行（`keys.hold_current_txn`），所以要么先于更换写进去、被这个事务删掉，要么在更换之后、因为密钥已经不是当前的而被拒（`USIR_AUTH_KEY_SUPERSEDED`）。PostgreSQL 让两个事务里的一个等待并重试，SQLite 本来就一次只跑一个事务。
+
+事务提交以后：每台不是用新密钥登录的设备都登出（放行用掉时模块记下设备用的是第几把密钥，`usir_auth_key_devices`），进行中的接管取消，除非它的新设备是用新密钥登录的；提出更换的设备留着。清理任务一分钟后再做一遍，然后删掉标记：放行在更换之前用掉、Synapse 在第一遍之后才建出的设备，在这一遍登出。第一遍失败时（比如 Synapse 正在重启）应答仍是 200，由这一遍补做。更换之后用新密钥登录的设备不受影响。同一份更换再提交一次答 `USIR_AUTH_KEY_ROTATION_CONFLICT`，App 这时用新密钥试着登录一次，能登录就说明已经换好了。日志只写“有一个密钥身份换了密钥”，没有账号、密钥和设备。
 
 ### 二次验证和注销（`reauth.py`、`deactivate.py`）
 
@@ -152,7 +160,7 @@ Synapse 自带的 `POST /account/deactivate` 会跳过注销前的检查，模�
 | `auth.sms_country_per_hour` | 60 | 发往同一个国家或地区的短信验证码每小时最多的条数 |
 | `auth.sms_daily_budget` | 200 | 每天（UTC）最多发出的短信验证码条数，0 表示全部停发 |
 
-数据表（`auth/migrations/`）：放行、接管、密钥身份的全部密钥、一次性的挑战和随机数（只存散列）、邀请码、身份的哈希和验证码会话（只存哈希）、后台会话（只存散列）、二次验证和它的凭证（编号、凭证和 Matrix 会话编号都只存散列）、进行中的注销、每天发出的短信条数。这些表里没有客户端地址、邮箱和手机号。
+数据表（`auth/migrations/`）：放行、接管、密钥身份的全部密钥（换掉的密钥连同引入它的更换声明）、各设备登录时用的是第几把密钥、登出还没做完的更换、一次性的挑战和随机数（只存散列）、邀请码、身份的哈希和验证码会话（只存哈希）、后台会话（只存散列）、二次验证和它的凭证（编号、凭证和 Matrix 会话编号都只存散列）、进行中的注销、每天发出的短信条数。这些表里没有客户端地址、邮箱和手机号。
 
 配置（`UsirModule` 配置里的 `auth:`）：
 
@@ -202,7 +210,7 @@ usir-admin -c /data/homeserver.yaml call GET /reports            # 任何后台�
 
 ## 通话中继（`usir_synapse/relay/`）
 
-`GET /_usir/client/v1/relay/credentials`（要登录）给出中继 coturn 的临时凭据，按 TURN REST 的约定：用户名是 `<到期的 Unix 秒数>:<标签>`，口令是 `base64(HMAC-SHA1(共享密钥, 用户名))`。coturn 以 `use-auth-secret` 和同一把 `static-auth-secret` 自己核对口令和到期时间，模块从不连 coturn，也碰不到经中继的数据。标签是随机的，每个账号每个 UTC 日一个，不是账号 ID，只有模块知道它属于谁（`usir_relay_labels`，保留 3 天），以后按账号统计流量时用。每个账号 20 次之后每 30 秒一次。`server_info.relay` 写着有没有中继和经中继的单个文件上限。
+`GET /_usir/client/v1/relay/credentials`（要登录）给出中继 coturn 的临时凭据，按 TURN REST 的约定：用户名是 `<到期的 Unix 秒数>:<标签>`，口令是 `base64(HMAC-SHA1(共享密钥, 用户名))`。coturn 以 `use-auth-secret` 和同一把 `static-auth-secret` 自己核对口令，到期时间只在分配时核对（凭据过期后，已经在转发的会话照样刷新、转发下去），模块碰不到经中继的数据。标签是随机的，每个账号每个 UTC 日一个，不是账号 ID，只有模块知道它属于谁（`usir_relay_labels`，保留到它那天和最后一次有流量的那天之后 3 天），按账号统计流量用它。每个账号 20 次之后每 30 秒一次。`server_info.relay` 写着有没有中继和经中继的单个文件上限。
 
 ```yaml
 relay:
@@ -211,16 +219,33 @@ relay:
     - turn:turn.example.org:3478?transport=udp
     - turn:turn.example.org:3478?transport=tcp
     - turns:turn.example.org:443?transport=tcp
+  traffic:                                          # 每天的流量上限，可以不配（见下）
+    stats: {port: 6390, password_path: /run/usir/turn_stats_password}  # host 默认 127.0.0.1，user 默认 usir
+    cli: {port: 5766, password_path: /run/usir/turn_cli_password}
 ```
 
 两项都不配就没有中继：`server_info.relay.available` 为假，凭据接口答 404 `USIR_RELAY_UNAVAILABLE`。coturn 不写日志（它的会话日志带客户端地址），并且禁止转发到内网、本机和保留地址段，开发环境的 `server/deploy/dev/coturn/turnserver.conf` 是样板。
+
+每天的流量上限（`traffic.py`，做法和实测见 ADR 0011）：coturn 把每个分配转发的字节发布到同一台机器上的 Valkey（它的 `redis-statsdb`），每个方向满 2048 个包一次、分配结束时一次；模块在一个自己的线程里订阅，按标签把手机和中继之间两个方向的字节加起来，每 10 秒按标签加到账号当天（UTC）的一行里（`usir_relay_usage`）。Valkey 的访问控制只让 coturn 发布流量报告、只让模块订阅它们，coturn 的状态键和状态消息带着手机的地址，写不进去，模块也读不到。账号当天达到上限后，凭据接口答 429 `USIR_RELAY_QUOTA_EXCEEDED`，`retry_in_ms` 到下一个 UTC 日；模块经 coturn 只在本机的命令行切断这个账号的会话（对每个标签 `psp :<标签>`，再逐个 `cs`），报告还在来时每 60 秒最多再切一次。账号被暂停或注销时也切断它的会话，注销还删掉它的标签和计数。连不上 Valkey 时每次多等一倍再连（最多 60 秒），日志只记一次、只记错误的类型；Synapse 重启期间的报告会丢，只会少算。不配 `traffic` 就不限流量（开发环境）。一键安装的服务器都配了，见 `server/deploy/README.md`。
 
 | 可调数值 | 默认 | 作用 |
 | --- | --- | --- |
 | `relay.credential_ttl_minutes` | 60 | 凭据的有效期 |
 | `relay.max_file_mib` | 200 | 经中继传送的单个文件的上限 |
+| `relay.daily_mib` | 2048 | 每个账号每天经中继的流量上限（MiB），两个方向合计，按账号的等级缩放；0 不让用中继。配了 `traffic` 才执行 |
 
-每天的流量上限在第三阶段做：模块读 coturn 按用户名的用量，超限的账号当天不再拿到新凭据。
+## 私聊的服务器端规则（`usir_synapse/dm/`）
+
+只在 Synapse 的回调里执行，没有接口、数据表和配置项（配置写了什么就拒绝启动）。私聊模板（`template.py`）：建房请求只邀请一个别人，`preset` 不写或是 `private_chat`、`trusted_private_chat`，不公开、不要别名，`creation_content` 没有 `type`，`initial_state` 里有 Megolm 的 `m.room.encryption` 和 `org.usir.dm`（`v` 是正整数），没有成员事件、空间和社群的标记、第三方邀请，加入规则只能是 `invite`，历史不能是 `world_readable`。房间的类别按状态判断：没有 `type` 的建房事件、建房者不是服务账号、Megolm 加密、建房者写的 `org.usir.dm`，这样的房间不论在哪台服务器上建的都是私聊，`dm` 把这个判断登记进 `ctx.rooms`，保留期和文件额度随之按私聊处理。
+
+两条规则（`rules.py`）：
+
+- 房间（`rooms`）：普通账号只能建私聊模板的房间（`USIR_DM_TEMPLATE_REQUIRED`；Synapse 不问管理员，社群的房间由服务账号建；升级房间也问这里，所以普通账号不能升级房间）；本服务器的用户只加入私聊和社群的房间（`USIR_ROOM_NOT_ALLOWED`），别的服务器的房间在加入前不知道是什么，加入后马上查一次，不是两类的 35 秒后再查一次，仍然不是就退出（社群的状态可能晚到，WP2 对“不是社群”的结论在内存里留 30 秒）；别的服务器的邀请按它附带的状态判断（附带的状态没人核对过，加入后照样再查）；本服务器的用户不能往私聊里写破坏模板的状态。
+- 两个账号（`two_person`）：私聊最多两个账号，任何成员身份都算，离开的也算；本服务器的用户不能邀请第三个账号（`USIR_DM_THIRD_ACCOUNT`），也不能作为第三个账号加入，加入前不知道的房间在加入后退出。已经有两个以上账号的房间（运营者放进去的）不再接受本服务器用户的邀请和加入，前两个账号也不行：状态里看不出是哪两个。别的服务器发来的邀请，本服务器知道这个房间时同样拒绝。
+
+两条规则挡的是改造过的客户端，挡不住控制着服务器的运营者，官方 App 自己守着两个账号（R07-33）。发起私聊和再次邀请对方是私聊请求（`dm.request`），往私聊里发 `org.usir.dm.nudge` 是“叫对方上线”（`dm.nudge`，按对方计，只能发进私聊），都经 WP10 的用量检查计数（`governance.dm_requests_per_day` 默认 30、`governance.nudges_per_hour` 默认 3）；超过上限答 `USIR_DM_REQUEST_LIMIT_EXCEEDED`、`USIR_DM_NUDGE_LIMIT_EXCEEDED`，带 `retry_in_ms`：检查器给出的时间，没给时是整个计数窗口（一天、一小时）。频率限制总是生效，服务账号不受这些规则限制。日志不记账号、房间和内容。
+
+开发包（`usir_synapse_dev`）带一个关掉两条规则的开关，`GET`、`PUT /_usir/client/v1/auth/dev/dm_rules`（`contracts/http/dev.yaml`），供对抗测试扮演恶意的运营者，或者需要任意房间的测试使用；开发环境默认关掉 `rooms`、打开 `two_person`，测试自己打开，结束时放回原值。发布的镜像里没有开发包，规则全部生效，部署自检核对这个路径答 404。
 
 ## 数据表和升级脚本
 
@@ -239,8 +264,10 @@ relay:
 ## 测试
 
 - 单元测试（`tests/common/`、`tests/dev/` 等）用 `usir_synapse.common.testing` 里的假实现，全部同步完成，不需要网络和数据库。
-- 集成测试（`tests/integration/`）在子进程里启动真实的 Synapse 1.167.0（SQLite），加载 `UsirModule`、开发登录模块和只供测试的 `probe_module`，经 HTTP 检查访问令牌、后台会话和来源检查、按地址限速、服务账号调用管理接口（包括查询、隔离、解除隔离和删除上传的文件，按编号读消息和撤回的消息）、服务账号连发超过 Synapse 限速的邀请、格式错误的请求体不进日志，以及回调拒绝请求时的应答与 `contracts/testvectors/errors/callback.json` 完全一致（这依赖 Synapse 没有写进文档的行为，升级 Synapse 时这个测试必须通过）。登录部分跑通密钥身份的注册、令牌登录、接管和完成接管，并确认别的设备 ID、不带设备 ID 和密码登录都被登录检查拒绝。二次验证部分跑通移除设备时 401 里只有 `org.usir.reauth`、凭证通过那一次会话、凭证去 `/login` 被拒，Synapse 自带的注销即使通过了二次验证也被拒，模块的注销不需要设备、注销后密钥身份不能再注册、被暂停的账号注销后 Synapse 的暂停标记还在，以及二次验证的邮件写明用途、它的验证码不能登录。
+- 集成测试（`tests/integration/`）在子进程里启动真实的 Synapse 1.167.0（SQLite），加载 `UsirModule`、开发登录模块和只供测试的 `probe_module`，经 HTTP 检查访问令牌、后台会话和来源检查、按地址限速、服务账号调用管理接口（包括查询、隔离、解除隔离和删除上传的文件，按编号读消息和撤回的消息）、服务账号连发超过 Synapse 限速的邀请、格式错误的请求体不进日志，以及回调拒绝请求时的应答与 `contracts/testvectors/errors/callback.json` 完全一致（这依赖 Synapse 没有写进文档的行为，升级 Synapse 时这个测试必须通过）。登录部分跑通密钥身份的注册、令牌登录、接管和完成接管，并确认别的设备 ID、不带设备 ID 和密码登录都被登录检查拒绝；更换密钥之后别的设备的访问令牌失效、接管取消、旧密钥领到还没用的登录令牌被拒、旧密钥答 `USIR_AUTH_KEY_SUPERSEDED`，新密钥登录同一个账号。二次验证部分跑通移除设备时 401 里只有 `org.usir.reauth`、凭证通过那一次会话、凭证去 `/login` 被拒，Synapse 自带的注销即使通过了二次验证也被拒，模块的注销不需要设备、注销后密钥身份不能再注册、被暂停的账号注销后 Synapse 的暂停标记还在，以及二次验证的邮件写明用途、它的验证码不能登录。
 - 配置基线（`tests/integration/test_baseline.py`）：Synapse 先读 `server/deploy/dev/synapse/baseline.yaml`，再读测试自己的配置（除 `rc_login` 外不设限速），审核人连续批准 10 个人进入有 30 个频道的社群（310 个邀请，再 310 次加入）没有一次 429，用时打印出来（`-s`）；第 11 条消息被模块拒绝，表情回应和删除也计数，状态事件不计，被拒的消息可以用同一个事务号重发，服务账号不计数。
 - `tests/auth/` 是 `auth` 的单元测试，`tests/auth/harness.py` 搭好带 `auth` 的假服务器和登录的帮手函数（`make_server(email=True)` 配好邮箱登录，邮件进 `RecordingMailer`），`tests/auth/smtp_sink.py` 是一个只在内存里收信的 SMTP 服务器，单元测试和集成测试都用它。集成测试经它跑通邮箱验证码的注册和登录，并确认地址和验证码没有进 Synapse 的日志和数据库。短信同样：`make_server(sms=True)` 的短信进 `RecordingSms`，`tests/auth/sms_sink.py` 是只在内存里收请求的 HTTP 服务器，集成测试经它跑通手机验证码的注册和登录、服务商出错时的 502，并确认号码、验证码和令牌没有进日志。后台部分在真实 Synapse 上跑通登录链接换会话、Cookie 的属性、链接不能用第二次、邀请码和可调数值的接口，以及命令行脚本的每个命令（`test_admin_command_line`，结束后没有留下会话）。
-- 正式部署（`tests/deploy/`）：一键安装的自检脚本 `server/deploy/selfcheck.py` 的 STUN 和 TURN 报文，对照 RFC 5769 的样例（带长期凭据的 MESSAGE-INTEGRITY）；`server/deploy/` 里各文件的约束：镜像的 Synapse 版本与 `requirements-dev.txt` 一致、只装 `usir_synapse`，四个服务都用宿主网络、镜像按摘要固定，PostgreSQL 和 Synapse 只听 127.0.0.1，密钥只从文件读，入口代理和中继的隐私规则，日志不记请求。安装脚本本身要 Docker，测法见 `server/deploy/README.md`。
+- 正式部署（`tests/deploy/`）：一键安装的自检脚本 `server/deploy/selfcheck.py` 的 STUN 和 TURN 报文，对照 RFC 5769 的样例（带长期凭据的 MESSAGE-INTEGRITY）；`server/deploy/` 里各文件的约束：镜像的 Synapse 版本与 `requirements-dev.txt` 一致、只装 `usir_synapse`，五个服务都用宿主网络、镜像按摘要固定，PostgreSQL、Synapse 和中继的统计只听 127.0.0.1，密钥只从文件读，入口代理和中继的隐私规则，日志不记请求，安装脚本写给中继和统计的密码；自检的流量一项对着 `tests/relay/fakes.py` 的替身和一个假中继跑。安装脚本本身要 Docker，测法见 `server/deploy/README.md`。
+- 中继（`tests/relay/`）：`tests/relay/fakes.py` 是照 Valkey 9.2 和 coturn 4.19.2 实测写的替身，Valkey 按安装脚本的访问控制答（不带密码只能 `PING`，模块的用户只能订阅流量报告），coturn 的命令行有密码、`psp`、`cs` 和 `quit`，两个都在本机的线程里跑、记下模块发来的命令；`test_traffic.py` 对着它们测计数、上限、切断、重连和日志里没有标签和会话编号。
+- 私聊（`tests/dm/`）：`tests/dm/fakes.py` 照 Synapse 1.167 的顺序调回调（先问全部垃圾检查回调、管理员跳过，事件建立前 `check_event_allowed`、之后 `on_new_event`；别的服务器的房间在本服务器的用户加入前不可知），假事件的 `unsigned` 不是 `Mapping`、内容不是 `dict`，和 Synapse 的 Rust 事件一样，另有一个测试直接用 Synapse 的事件类。`tests/integration/test_dm.py` 在真实的 Synapse 上跑通模板、两个账号、房间类别（经社群接口建的社群可以加入）、写状态的限制和两个频率上限。两台服务器之间的情形（别的服务器的邀请、加入后才知道的房间、恶意的服务器放行第三个账号）在开发环境里跑 `tests/e2e/wp1/dm_rules.py`。
 - PostgreSQL 上的启动由开发环境的冒烟测试（`tools/dev/env.sh smoke`）覆盖。

@@ -13,6 +13,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import socket
 import sqlite3
 import subprocess
@@ -39,6 +40,7 @@ from probe_module import (
 
 from tests.auth.sms_sink import SmsSink
 from tests.auth.smtp_sink import SmtpSink
+from tests.relay.fakes import CLI_PASSWORD, STATS_PASSWORD, FakeCli, FakeValkey
 
 pytestmark = pytest.mark.integration
 
@@ -107,6 +109,7 @@ def write_config(
     smtp_port: int,
     sms_port: int | None = None,
     idp: str | None = None,
+    traffic: tuple[int, int] | None = None,
 ) -> Path:
     from signedjson.key import generate_signing_key, write_signing_keys
 
@@ -189,6 +192,13 @@ def write_config(
             "provider": "webhook",
             "url": f"http://127.0.0.1:{sms_port}/send",
             "token": SMS_TOKEN,
+        }
+    if traffic is not None:
+        # The relay's statistics and command line: stand-ins in the test's process.
+        usir = next(m for m in config["modules"] if m["module"] == "usir_synapse.UsirModule")
+        usir["config"]["relay"]["traffic"] = {
+            "stats": {"port": traffic[0], "password": STATS_PASSWORD},
+            "cli": {"port": traffic[1], "password": CLI_PASSWORD},
         }
     if idp is not None:
         usir = next(m for m in config["modules"] if m["module"] == "usir_synapse.UsirModule")
@@ -283,12 +293,33 @@ def idp() -> str:
 
 
 @pytest.fixture(scope="module")
+def valkey() -> Iterator[FakeValkey]:
+    stats = FakeValkey()
+    yield stats
+    stats.close()
+
+
+@pytest.fixture(scope="module")
+def turn_cli() -> Iterator[FakeCli]:
+    cli = FakeCli()
+    yield cli
+    cli.close()
+
+
+@pytest.fixture(scope="module")
 def server(
-    tmp_path_factory: pytest.TempPathFactory, smtp: SmtpSink, sms: SmsSink, idp: str
+    tmp_path_factory: pytest.TempPathFactory,
+    smtp: SmtpSink,
+    sms: SmsSink,
+    idp: str,
+    valkey: FakeValkey,
+    turn_cli: FakeCli,
 ) -> Iterator[Server]:
     directory = tmp_path_factory.mktemp("synapse")
     port = free_port()
-    config = write_config(directory, port, smtp.port, sms.port, idp)
+    config = write_config(
+        directory, port, smtp.port, sms.port, idp, traffic=(valkey.port, turn_cli.port)
+    )
     with run_synapse(directory, port, [config]) as srv:
         yield srv
 
@@ -399,6 +430,36 @@ def test_relay_credentials(server: Server) -> None:
     mac = hmac.new(TURN_SECRET.encode(), body["username"].encode(), hashlib.sha1).digest()
     assert body["password"] == base64.b64encode(mac).decode()
     assert body["uris"] == TURN_URIS
+
+
+def test_the_daily_relay_cap(server: Server, valkey: FakeValkey, turn_cli: FakeCli) -> None:
+    """Synapse's own thread hears coturn's reports; over the cap the module cancels the
+    account's sessions from its own thread pool and refuses credentials."""
+    assert valkey.subscribed.wait(30), "the module did not subscribe"
+    token = dev_login(server, "relay-heavy")
+    status, _, body = server.request("GET", "/_usir/client/v1/relay/credentials", token=token)
+    assert status == 200, body
+    username = body["username"]
+    turn_cli.sessions["001000000000000007"] = username
+    turn_cli.sessions["001000000000000008"] = "1797480000:someone-elses-label-xy"
+    # The default cap is 2048 MiB, both directions together.
+    channel = f"turn/realm/hs1.usir.test/user/{username}/allocation/001000000000000007/traffic"
+    valkey.publish(channel, f"rcvp=9, rcvb={2047 * 1024 * 1024}, sentp=9, sentb={1024 * 1024}")
+    deadline = time.monotonic() + 30  # counted within FLUSH_INTERVAL_MS (10 seconds)
+    while not turn_cli.cancelled and time.monotonic() < deadline:
+        time.sleep(0.2)
+    assert turn_cli.cancelled == ["001000000000000007"]
+    status, headers, refused = server.request(
+        "GET", "/_usir/client/v1/relay/credentials", token=token
+    )
+    assert (status, refused["errcode"]) == (429, "USIR_RELAY_QUOTA_EXCEEDED")
+    assert 0 < refused["retry_in_ms"] <= 86_400_000 and int(headers["Retry-After"]) >= 1
+    status, _, _ = server.request(
+        "GET", "/_usir/client/v1/relay/credentials", token=dev_login(server, "relay-light")
+    )
+    assert status == 200
+    log = server.log.read_text(encoding="utf-8")
+    assert username.split(":")[1] not in log and "001000000000000007" not in log
 
 
 def test_the_service_account_is_exempt_from_rate_limits(server: Server) -> None:
@@ -593,14 +654,41 @@ SEEDS = {
 }
 
 
+def code_absent(code: str, text: str) -> bool:
+    """Whether a code of digits is nowhere in ``text`` as a number of its own: by chance
+    it can turn up inside a longer number (a port, a time)."""
+    return re.search(rf"(?<![0-9]){code}(?![0-9])", text) is None
+
+
+def request_waiting(server: Server, path: str, body: dict[str, Any]) -> tuple[int, Any]:
+    """POST ``path``, waiting as the server says while the address's budget is used up.
+
+    Every test asks from 127.0.0.1, so together they can use up what one address may
+    ask for (for key logins 20 at once, then one every 2 seconds, challenges and
+    signatures together); the limits themselves have their own tests. A request the
+    limit refuses changes nothing, so the same one can be sent again.
+    """
+    for _ in range(20):
+        status, _, answer = server.request("POST", path, body)
+        if status != 429 or answer.get("errcode") != "M_LIMIT_EXCEEDED":
+            break
+        time.sleep(answer["retry_after_ms"] / 1000)
+    return status, answer
+
+
+def request_challenge(server: Server, path: str, body: dict[str, Any]) -> dict[str, Any]:
+    status, answer = request_waiting(server, path, body)
+    assert status == 200, answer
+    return answer
+
+
 def key_login(server: Server, seed_b64: str, *, register: bool) -> dict[str, Any]:
     """A key identity's login result: proof of work if registering, then the signature."""
     from usir_synapse.auth.pow import PowParams, solve
     from usir_synapse.common import signing
 
     seed = signing.b64url_decode(seed_b64)
-    status, _, challenge = server.request("POST", "/_usir/client/v1/auth/key/challenge", {"v": 1})
-    assert status == 200, challenge
+    challenge = request_challenge(server, "/_usir/client/v1/auth/key/challenge", {"v": 1})
     signature = signing.sign(
         {
             "v": 1,
@@ -617,10 +705,9 @@ def key_login(server: Server, seed_b64: str, *, register: bool) -> dict[str, Any
         "signature": signature,
     }
     if register:
-        status, _, puzzle = server.request(
-            "POST", "/_usir/client/v1/auth/challenge", {"v": 1, "method": "key"}
+        puzzle = request_challenge(
+            server, "/_usir/client/v1/auth/challenge", {"v": 1, "method": "key"}
         )
-        assert status == 200, puzzle
         params = puzzle["params"]
         solution = solve(
             signing.b64url_decode(params["salt"]),
@@ -630,7 +717,7 @@ def key_login(server: Server, seed_b64: str, *, register: bool) -> dict[str, Any
             "challenge_id": puzzle["challenge_id"],
             "solution": signing.b64url(solution),
         }
-    status, _, result = server.request("POST", "/_usir/client/v1/auth/key/verify", body)
+    status, result = request_waiting(server, "/_usir/client/v1/auth/key/verify", body)
     assert status == 200, result
     return result
 
@@ -639,10 +726,9 @@ def solved(server: Server, method: str) -> dict[str, str]:
     from usir_synapse.auth.pow import PowParams, solve
     from usir_synapse.common import signing
 
-    status, _, puzzle = server.request(
-        "POST", "/_usir/client/v1/auth/challenge", {"v": 1, "method": method}
+    puzzle = request_challenge(
+        server, "/_usir/client/v1/auth/challenge", {"v": 1, "method": method}
     )
-    assert status == 200, puzzle
     params = puzzle["params"]
     solution = solve(
         signing.b64url_decode(params["salt"]),
@@ -722,6 +808,95 @@ def test_key_identity_registers_logs_in_and_takes_over(server: Server) -> None:
     assert status == 200 and body["device_id"] == second["device_id"]
 
 
+#: Keys of a key identity of these tests only (not test vectors): before and after.
+ROTATION_SEEDS = (bytes(range(100, 132)), bytes(range(140, 172)))
+
+
+def rotation_proof(prev: bytes, new: bytes) -> dict[str, Any]:
+    """A rotation statement from ``prev`` to ``new`` (signed by ``prev``) inside the proof
+    of possession of ``new`` (signed by ``new``) for this server, now."""
+    from usir_synapse.common import signing
+
+    now = int(time.time() * 1000)
+    statement = signing.sign(
+        {
+            "v": 1,
+            "ctx": "usir:key-rotation:v1",
+            "prev_key": signing.b64url(signing.public_key_of(prev)),
+            "new_key": signing.b64url(signing.public_key_of(new)),
+            "ts": now - now % 86_400_000,
+        },
+        prev,
+    )
+    unsigned = {
+        "v": 1,
+        "ctx": "usir:key-rotation-proof:v1",
+        "server_name": "hs1.usir.test",
+        "rotation": statement,
+        "ts": now,
+    }
+    return signing.sign(unsigned, new)
+
+
+def test_a_key_rotation_logs_the_other_devices_out(server: Server) -> None:
+    """Synapse logs out every device but the one that rotated, cancels the takeover and
+    refuses the login token the old key got; the old key is refused, the new one works."""
+    from usir_synapse.common import signing
+
+    old, new = (signing.b64url(seed) for seed in ROTATION_SEEDS)
+    first = key_login(server, old, register=True)
+    status, login = token_login(server, first)
+    assert status == 200, login
+    phone = login["access_token"]
+    # Someone holding the old seed logs in on another device (a takeover starts) and
+    # verifies once more without using the login token yet.
+    status, login = token_login(server, key_login(server, old, register=False))
+    assert status == 200, login
+    other = login["access_token"]
+    unused = key_login(server, old, register=False)
+
+    proof = rotation_proof(*ROTATION_SEEDS)
+    path = "/_usir/client/v1/auth/key/rotate"
+    status, _, body = server.request("POST", path, {"v": 1, "proof": proof}, token=phone)
+    assert (status, body) == (200, {"v": 1})
+
+    whoami = "/_matrix/client/v3/account/whoami"
+    status, _, body = server.request("GET", whoami, token=other)
+    assert (status, body["errcode"]) == (401, "M_UNKNOWN_TOKEN")
+    status, _, body = server.request("GET", whoami, token=phone)
+    assert (status, body["user_id"]) == (200, first["user_id"])
+    status, _, body = server.request("GET", "/_usir/client/v1/auth/takeover/status", token=phone)
+    assert (status, body) == (200, {"v": 1, "state": "none"})
+    status, body = token_login(server, unused)
+    assert (status, body["errcode"]) == (403, "USIR_AUTH_LOGIN_NOT_ALLOWED")
+    # A retry finds the rotation done.
+    status, _, body = server.request("POST", path, {"v": 1, "proof": proof}, token=phone)
+    assert (status, body["errcode"]) == (409, "USIR_AUTH_KEY_ROTATION_CONFLICT")
+
+    challenge = request_challenge(server, "/_usir/client/v1/auth/key/challenge", {"v": 1})
+    seed = ROTATION_SEEDS[0]
+    signature = signing.sign(
+        {
+            "v": 1,
+            "ctx": "usir:key-login:v1",
+            "server_name": "hs1.usir.test",
+            "challenge": challenge["challenge"],
+            "ts": int(time.time() * 1000),
+        },
+        seed,
+    )
+    body = {
+        "v": 1,
+        "public_key": signing.b64url(signing.public_key_of(seed)),
+        "signature": signature,
+    }
+    status, refused = request_waiting(server, "/_usir/client/v1/auth/key/verify", body)
+    assert (status, refused["errcode"]) == (401, "USIR_AUTH_KEY_SUPERSEDED")
+    later = key_login(server, new, register=False)
+    assert (later["user_id"], later["new_account"]) == (first["user_id"], False)
+    assert later["takeover_required"] is True
+
+
 def test_email_codes_register_and_log_in(server: Server, smtp: SmtpSink) -> None:
     first = email_login(server, smtp, EMAIL)
     assert first["new_account"] is True and first["takeover_required"] is False
@@ -734,8 +909,9 @@ def test_email_codes_register_and_log_in(server: Server, smtp: SmtpSink) -> None
 
     # Neither the addresses nor the codes reach Synapse's log or the database file.
     log = server.log.read_text(encoding="utf-8", errors="replace")
-    for secret in (EMAIL, "integration.bob", "example.org", first["_code"], other["_code"]):
+    for secret in (EMAIL, "integration.bob", "example.org"):
         assert secret not in log, secret
+    assert code_absent(first["_code"], log) and code_absent(other["_code"], log)
     for path in server.log.parent.glob("homeserver.db*"):  # with -wal and -journal files
         database = path.read_bytes()
         assert b"example.org" not in database, path
@@ -779,8 +955,9 @@ def test_sms_codes_register_and_log_in(server: Server, sms: SmsSink) -> None:
     time.sleep(0.2)
     log = server.log.read_text()
     assert "sent a code by phone" in log
-    for secret in (PHONE, PHONE[3:], other[3:], "13800138002", first["_code"], SMS_TOKEN):
-        assert secret not in log
+    for secret in (PHONE, PHONE[3:], other[3:], "13800138002", SMS_TOKEN):
+        assert secret not in log, secret
+    assert code_absent(first["_code"], log)
 
 
 def oidc_login(
@@ -1082,7 +1259,7 @@ def test_second_verification_and_deactivation(server: Server) -> None:
     assert (status, body["errcode"]) == (401, "USIR_AUTH_REAUTH_INVALID")
 
     # The key identity can never register again.
-    status, _, challenge = server.request("POST", "/_usir/client/v1/auth/key/challenge", {"v": 1})
+    challenge = request_challenge(server, "/_usir/client/v1/auth/key/challenge", {"v": 1})
     unsigned = {
         "v": 1,
         "ctx": "usir:key-login:v1",
@@ -1096,7 +1273,7 @@ def test_second_verification_and_deactivation(server: Server) -> None:
         "signature": signing.sign(unsigned, REAUTH_SEED),
         "challenge": solved(server, "key"),
     }
-    status, _, body = server.request("POST", "/_usir/client/v1/auth/key/verify", body)
+    status, body = request_waiting(server, "/_usir/client/v1/auth/key/verify", body)
     assert (status, body["errcode"]) == (403, "M_USER_DEACTIVATED")
 
 
@@ -1168,4 +1345,4 @@ def test_second_verification_codes_by_email(server: Server, smtp: SmtpSink) -> N
     )
     assert (status, body["errcode"]) == (403, "USIR_AUTH_REAUTH_WRONG_ACCOUNT")
     log = server.log.read_text(encoding="utf-8", errors="replace")
-    assert address not in log and code not in log
+    assert address not in log and code_absent(code, log)

@@ -10,6 +10,7 @@
 
 mod actor;
 mod capture;
+mod cutoff;
 mod env;
 mod keyrule;
 
@@ -58,6 +59,17 @@ impl Report {
     }
 
     fn to_json(&self, args: &Args) -> Value {
+        if args.scenario == "cutoff" {
+            return json!({
+                "scenario": args.scenario,
+                "older_sessions": args.old,
+                "newer_sessions": args.new,
+                "senders": args.senders,
+                "started_ms": args.started_ms,
+                "checks": self.checks,
+                "data": self.data,
+            });
+        }
         json!({
             "scenario": args.scenario,
             "channels": args.channels,
@@ -80,6 +92,8 @@ struct Args {
     other_sessions: usize,
     levels: Vec<usize>,
     senders: usize,
+    old: usize,
+    new: usize,
     out: Option<String>,
     stamp: String,
     started_ms: u64,
@@ -95,6 +109,8 @@ impl Args {
             other_sessions: 6,
             levels: vec![100, 1000, 5000],
             senders: 4,
+            old: 8250,
+            new: 2700,
             out: None,
             stamp: format!("{:x}", started_ms % 0xffffff),
             started_ms,
@@ -113,6 +129,8 @@ impl Args {
                         .collect::<std::result::Result<_, _>>()?
                 }
                 "--senders" => args.senders = value()?.parse()?,
+                "--old" => args.old = value()?.parse()?,
+                "--new" => args.new = value()?.parse()?,
                 "--out" => args.out = Some(value()?),
                 "--stamp" => args.stamp = value()?,
                 s if !s.starts_with('-') => args.scenario = s.to_owned(),
@@ -1343,7 +1361,8 @@ async fn main() -> Result<()> {
             }
             "scale" => scenario_scale(&args, &mut report, captured).await,
             "keyrule" => keyrule::scenario_key_rule(&args, &mut report).await,
-            other => bail!("unknown scenario {other} (main, scale, keyrule)"),
+            "cutoff" => cutoff::scenario_cutoff(&args, &mut report).await,
+            other => bail!("unknown scenario {other} (main, scale, keyrule, cutoff)"),
         }
     }
     .await;

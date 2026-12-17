@@ -164,21 +164,48 @@ describe("signed in", () => {
     pushState.mockRestore();
   });
 
+  const CONFIG = "/_usir/admin/v1/config";
+  const EMPTY = { v: 1, items: [] };
+  const NO_VALUES = { v: 1, values: {} };
   it.each([
-    ["reports", "举报", "/_usir/admin/v1/reports?state=open"],
-    ["accounts", "账号", "/_usir/admin/v1/accounts?state=suspended"],
-    ["communities", "社群", "/_usir/admin/v1/blocked_communities"],
-    ["servers", "屏蔽的服务器", "/_usir/admin/v1/blocked_servers"],
-  ])("reads what the %s page lists", async (path, title, list) => {
+    [
+      "",
+      "概况",
+      [
+        ["/_usir/admin/v1/reports?state=open", EMPTY],
+        [CONFIG, NO_VALUES],
+      ],
+    ],
+    ["reports", "举报", [["/_usir/admin/v1/reports?state=open", EMPTY]]],
+    ["accounts", "账号", [["/_usir/admin/v1/accounts?state=suspended", EMPTY]]],
+    ["communities", "社群", [["/_usir/admin/v1/blocked_communities", EMPTY]]],
+    ["servers", "屏蔽的服务器", [["/_usir/admin/v1/blocked_servers", EMPTY]]],
+    ["announcements", "公告", [["/_usir/admin/v1/announcements", EMPTY]]],
+    [
+      "invites",
+      "邀请码",
+      [
+        ["/_usir/admin/v1/invite_codes", EMPTY],
+        [CONFIG, NO_VALUES],
+      ],
+    ],
+    ["retention", "保留期", [[CONFIG, NO_VALUES]]],
+    ["storage", "存储额度", [[CONFIG, NO_VALUES]]],
+    ["settings", "可调数值", [[CONFIG, NO_VALUES]]],
+  ] as const)("reads what the page /admin/%s shows", async (path, title, reads) => {
     const server = new FakeServer();
     signedIn(server);
-    server.answer("GET", list, 200, { v: 1, items: [] });
+    for (const [url, body] of reads) {
+      server.answer("GET", url, 200, body);
+    }
     open(`/admin/${path}`, server);
 
     await shows("ak 已登录");
-    await vi.waitFor(() => expect(server.callsTo("GET", list)).toHaveLength(1));
+    for (const [url] of reads) {
+      await vi.waitFor(() => expect(server.callsTo("GET", url)).toHaveLength(1));
+    }
     expect(root.querySelector("h2")?.textContent).toBe(title);
-    expect(root.textContent).not.toContain(TEXT.pending);
+    expect(root.textContent).not.toContain(TEXT.notFound);
   });
 
   it("asks for nothing on the files page until the operator names a file or a community", async () => {
@@ -194,7 +221,6 @@ describe("signed in", () => {
       `GET ${SESSION}`,
       `POST ${ASSERTION}`,
     ]);
-    expect(root.textContent).not.toContain(TEXT.pending);
   });
 
   it("says so for a path that is no page", async () => {

@@ -113,7 +113,7 @@ def test_dm_rooms_keep_their_own_days_once_they_are_classified_as_such() -> None
     dm, _ = resolve(server.api.create_room(bob, {"room_version": "12"}))
     other, _ = resolve(server.api.create_room(bob, {"room_version": "12"}))
 
-    async def dm_rooms(room_id: str) -> RoomClass | None:  # WP1's dm package, later
+    async def dm_rooms(room_id: str) -> RoomClass | None:  # stands in for WP1's dm package
         return RoomClass(RoomKind.DM) if room_id == dm else None
 
     server.module.ctx.rooms.register("wp1", dm_rooms)

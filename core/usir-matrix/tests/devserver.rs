@@ -11,22 +11,27 @@
 
 #![cfg(feature = "devserver")]
 
+use std::collections::HashMap;
 use std::path::Path;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use serde_json::Value;
 use usir_matrix::{MatrixClient, MatrixConfig};
-use usir_testkit::devlogin::{DevClock, DevServer};
+use usir_testkit::devlogin::{DevClock, DevLogin, DevServer, GoogleAccount};
 use usir_testkit::matrix::conformance::{MatrixHarness, TestAccount, sync_until};
+use usir_types::crypto::ReauthCredential;
 use usir_types::matrix::SyncItem;
-use usir_types::{CryptoGateway, EventId, MatrixGateway, RoomId};
+use usir_types::{CryptoGateway, EventId, MatrixGateway, RoomId, UserId};
 
 struct SynapseHarness {
     server: DevServer,
     dir: tempfile::TempDir,
     next: AtomicU64,
+    /// The accounts of `new_reauth_account`, for their second verifications.
+    google: Mutex<HashMap<UserId, GoogleAccount>>,
 }
 
 impl SynapseHarness {
@@ -39,6 +44,7 @@ impl SynapseHarness {
             server,
             dir: tempfile::tempdir().expect("temporary directory"),
             next: AtomicU64::new(0),
+            google: Mutex::new(HashMap::new()),
         }
     }
 
@@ -47,6 +53,18 @@ impl SynapseHarness {
     async fn client_in(&self, store_dir: &Path, store_key: &[u8; 32]) -> MatrixClient {
         let config = MatrixConfig::new(self.server.homeserver_url(), store_dir).with_clock(Arc::new(DevClock));
         MatrixClient::new(config, store_key).await.expect("open the client")
+    }
+
+    /// A client of a new device logged in with `login`.
+    async fn logged_in(&self, login: &DevLogin) -> TestAccount {
+        let (dir, key) = self.new_store();
+        let client = self.client_in(&dir, &key).await;
+        let session = client
+            .login_with_token(&login.login_token, &login.device_id)
+            .await
+            .expect("log in");
+        assert_eq!(session.device_id, login.device_id, "the device of the login result");
+        TestAccount::new(Arc::new(client))
     }
 
     fn new_store(&self) -> (std::path::PathBuf, [u8; 32]) {
@@ -65,14 +83,103 @@ impl MatrixHarness for SynapseHarness {
             .login()
             .await
             .expect("development login; is the development server up (tools/dev/env.sh up)?");
+        self.logged_in(&login).await
+    }
+
+    async fn new_reauth_account(&self) -> TestAccount {
+        let (google, login) = self
+            .server
+            .google_login()
+            .await
+            .expect("registration with the Google stand-in of the development environment");
+        let account = self.logged_in(&login).await;
+        self.google
+            .lock()
+            .expect("the accounts")
+            .insert(account.user_id.clone(), google);
+        account
+    }
+
+    async fn reauth_credential(&self, account: &TestAccount, uia_session: &str) -> ReauthCredential {
+        let google = self
+            .google
+            .lock()
+            .expect("the accounts")
+            .get(&account.user_id)
+            .cloned()
+            .expect("an account of new_reauth_account");
+        let credential = self
+            .server
+            .google_reauth(&google, uia_session)
+            .await
+            .expect("a second verification by Google");
+        ReauthCredential::new(credential)
+    }
+
+    async fn new_device(&self, account: &TestAccount) -> TestAccount {
+        let localpart = account
+            .user_id
+            .as_str()
+            .strip_prefix('@')
+            .and_then(|rest| rest.split(':').next())
+            .expect("a user ID");
+        let login = self
+            .server
+            .login_as(localpart)
+            .await
+            .expect("development login of another device");
+        assert!(!login.new_account, "the account exists");
         let (dir, key) = self.new_store();
         let client = self.client_in(&dir, &key).await;
-        let session = client
+        client
             .login_with_token(&login.login_token, &login.device_id)
             .await
             .expect("log in");
-        assert_eq!(session.device_id, login.device_id, "the device of the login result");
         TestAccount::new(Arc::new(client))
+    }
+
+    async fn account_data(&self, account: &TestAccount, event_type: &str) -> Option<Value> {
+        let token = account.matrix.session().expect("session").access_token;
+        match self
+            .server
+            .get_json(&account_data_path(account, event_type), &token)
+            .await
+        {
+            Ok(content) => Some(content),
+            Err(e) if e.code == "M_NOT_FOUND" => None,
+            Err(e) => panic!("read account data: {e:?}"),
+        }
+    }
+
+    async fn put_account_data(&self, account: &TestAccount, event_type: &str, content: Value) {
+        let token = account.matrix.session().expect("session").access_token;
+        self.server
+            .put_json(&account_data_path(account, event_type), &token, &content)
+            .await
+            .expect("write account data");
+    }
+
+    async fn send_plain_to_device(
+        &self,
+        sender: &TestAccount,
+        receiver: &TestAccount,
+        event_type: &str,
+        content: Value,
+    ) {
+        let token = sender.matrix.session().expect("session").access_token;
+        let n = self.next.fetch_add(1, Ordering::SeqCst);
+        let mut txn = [0u8; 8];
+        getrandom::fill(&mut txn).expect("random transaction ID");
+        let path = format!(
+            "/_matrix/client/v3/sendToDevice/{}/plain{n}x{}",
+            encode(event_type),
+            u64::from_le_bytes(txn)
+        );
+        let body = serde_json::json!({ "messages": { receiver.user_id.as_str(): { "*": content } } });
+        self.server
+            .put_json(&path, &token, &body)
+            .await
+            .expect("send an unencrypted to-device message");
     }
 
     fn sync_timeout(&self) -> Duration {
@@ -137,6 +244,14 @@ impl MatrixHarness for SynapseHarness {
             );
         }
     }
+}
+
+fn account_data_path(account: &TestAccount, event_type: &str) -> String {
+    format!(
+        "/_matrix/client/v3/user/{}/account_data/{}",
+        encode(account.user_id.as_str()),
+        encode(event_type)
+    )
 }
 
 /// Percent-encodes everything but the unreserved characters.

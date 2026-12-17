@@ -10,21 +10,21 @@ prefix: USIR_DM_
 errors:
   - code: USIR_DM_TEMPLATE_REQUIRED
     http: 403
-    doc: 普通账号只能创建私聊模板的房间：一对一、开启加密、带 org.usir.dm 标记
+    doc: 普通账号只能创建私聊模板的房间：一对一、开启加密、带 org.usir.dm 标记；本服务器的用户往私聊房间里写破坏模板的状态（换加密方式、改加入规则、公开历史、空间和社群的标记）也用它拒绝
     via: callback
   - code: USIR_DM_THIRD_ACCOUNT
     http: 403
-    doc: 私聊房间只能有两个账号，拒绝邀请或加入第三个账号
+    doc: 私聊房间只能有两个账号，拒绝本服务器的用户邀请第三个账号或者作为第三个账号加入；已经有两个以上账号的房间（运营者放进去的）不再接受本服务器的用户的邀请和加入
     via: callback
   - code: USIR_DM_REQUEST_LIMIT_EXCEEDED
     http: 403
-    doc: 今天发起的私聊请求已达上限
+    doc: 今天发起的私聊请求已达上限，新建私聊和再次邀请对方都算一次
     params: [retry_in_ms]
     retry: true
     via: callback
   - code: USIR_DM_NUDGE_LIMIT_EXCEEDED
     http: 403
-    doc: 对同一个人“叫对方上线”的次数已达上限
+    doc: 一小时内对同一个人“叫对方上线”的次数已达上限
     params: [retry_in_ms]
     retry: true
     via: callback

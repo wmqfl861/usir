@@ -1,6 +1,6 @@
 # WP0 公共基础
 
-- 阶段：骨架和 0A 已完成，本线程转为集成值守；0B 第一步（核心库底座）已完成，第二步开始
+- 阶段：骨架和 0A 已完成，本线程转为集成值守；0B（客户端底座）两步都已完成，交给 WP3、WP7 和 WP9
 - 更新时间：2026-12-17
 
 WP0 分三段：骨架（本线程）、0A 接口约定和服务器底座（本线程接着做，之后担任集成值守）、0B 客户端底座（另一条线程，分两步）。0A 和 0B 都属于 WP0，PR 标题的范围都写 `wp0`。
@@ -31,8 +31,9 @@ WP0 分三段：骨架（本线程）、0A 接口约定和服务器底座（本�
 - 本地检查和生成代码的脚本（#34）：`tools/check.sh` 按改动挑出 CI 会跑的流水线，在本机跑它们的检查；`tools/gen.sh` 重新生成或检查全部生成的代码。
 - 直连帧的生成器接进 `tools/gen.sh`（#243，WP5 的 #238 之后）：`core/usir-dm/protogen` 在自己的目录里运行，rustup 因此选用 `core/rust-toolchain.toml` 的工具链。contracts 流水线的 generated code 任务先装这个工具链、读缓存（和 core 一样只在主干上写），再跑 `tools/gen.sh --check`；手改 `core/usir-dm/src/frame/v1.rs` 或改了生成器都会触发这个检查。本机没有 cargo 时，`tools/check.sh` 跳过生成文件的检查并注明。
 - 接口约定的改动也跑 server 流水线（#268）：模块的测试读 `contracts/http/` 的 OpenAPI、`contracts/events/` 的事件 Schema 和 `contracts/testvectors/` 的测试向量，原来只有 `testvectors/errors/` 触发 server，WP4 的 #250 改了密钥登录的测试向量，server 的测试却没有跑。本机在 #250 之后的主干上跑过模块的测试，全部通过。
+- 官网的自建服务器文档跟着服务器的文件走（WP10 的 #337，#338）：`server/deploy/install.sh`、`server/deploy/README.md` 和 `usir_synapse/auth/` 也触发 web 流水线。`web/site/test/content.test.ts` 核对文档里写的安装选项、`usir-admin` 的命令和选项、文档提到的可调数值（现在只有 `auth.*`）和下载安装脚本的那一行，WP1 改这几处的 PR 就会提醒更新官网的文档，不用等到下一个 web 的 PR 才报错。文档提到别的子包的可调数值时，那个子包也要加进 web 一组。
 - 签名的测试向量补上严格核对的三条反例（#276，WP4 托办，#165 的评审）：混合阶的公钥（只有乘余因子的核对能过）、y 写成 p + 1 的单位元当公钥（OpenSSL 会收）和当 R，结果都是 `bad_signature`；`tools/tests/test_testvectors.py` 用自己的曲线运算核对这三条是怎样构造的。参考实现读 JSON 原文时查 128 层，超长的整数和嵌套过深的原文答原因码，不再抛别的异常。向量文件归 WP4，这个 PR 由 WP4 合并。
-- 规范 JSON 的测试向量加上层数和超长整数（#277，WP4 托办，WP10 建议；server 由 WP1 的 #275、#283 跟上）：对象和数组交替嵌套 128 层合法、129 层 `invalid_json`，5000 位的整数 `integer_out_of_range`。参考实现读的时候就数层数、超长的整数留到规范化时报，几处错误同时出现时和核心的解析器报的一样（WP4 审核 #276、#277 时的差分测试），`tools/tests/test_usir_ref.py` 记下这些组合。
+- 规范 JSON 的测试向量加上层数和超长整数（#277，WP4 托办，WP10 建议；server 由 WP1 的 #275、#283 跟上）：对象和数组交替嵌套 128 层合法、129 层 `invalid_json`，5000 位的整数 `integer_out_of_range`。参考实现读的时候就数层数、超长的整数留到规范化时报，几处错误同时出现时和核心的解析器报的一样（WP4 审核 #276、#277 时的差分测试），`tools/tests/test_usir_ref.py` 记下这些组合。向量文件归 WP4，这个 PR 由 WP4 用 4 个随机种子共 8 万个输入复跑差分测试、全部一致后合并。
 - CI 拉镜像（#91）：2026-12-16 起 Docker Hub 拒绝 GitHub 运行器自带的登录，起开发环境的任务全部失败。现在这些任务先跑 `tools/dev/ci-docker-mirror.sh`，退出那个登录、匿名经 Google 的镜像站 `mirror.gcr.io` 拉取；以后新加这样的任务也照做（见 `CONTRIBUTING.md`）。
 - 一键安装的检查（WP1 的 #92 之后）：server 流水线的 install 在新的 Ubuntu 运行器上跑 `server/deploy/install.sh`（`--tls internal`、一个邀请码），退出码 0 表示装好且自检全部通过，最后 `docker compose down -v` 清理。偶尔运行器上 TCP 443 已被别的程序占着，安装脚本拒绝开始（#120）；失败时这个任务列出监听端口的程序（#121），查明之前重跑即可。
 - 在重新终结 TLS 的代理后面构建目录服务（#90，WP10 的 #99 配合）：`USIR_DEV_BUILD_CA=<代理的 CA 证书包> tools/dev/env.sh up`，证书包作为构建密钥交给 cargo，不进镜像。0B 的开发容器就在这样的代理后面。
@@ -41,7 +42,8 @@ WP0 分三段：骨架（本线程）、0A 接口约定和服务器底座（本�
 - 目录管理接口的身份断言（#220，WP10 的 #211 之后）：两台服务器各一把断言密钥（`governance.directory_assertion_key_path`），目录服务只信 hs2 的，开发环境里由 hs2 扮演官方服务器，hs1 签的被拒绝。`env.sh up` 在 Synapse 的镜像里（不联网、不挂数据卷）用模块自己的代码算出 hs2 的那一行 `[admin.keys]`，和 WP10 的 `dev-compose.toml` 一起写成 `.local/directory.toml` 给目录服务，内容变了就重建目录服务。`tools/tests/test_dev_config.py` 检查每把模块密钥都挂进两台服务器、装到 `/data/usir/`、在 `common.yaml` 里用上。后台的浏览器经 `governance.directory_console_url` 访问目录（`http://127.0.0.1:8092`，主机上映射出的端口，WP10 的 #249 之后，#257），冒烟测试检查两台服务器 `/admin/` 的 `connect-src` 只多放行这一个来源。
 - 短信验证码（WP1 的 #123 之后）：开发环境两台服务器的 `auth.sms` 把验证码短信发到替身，冒烟测试经 hs1 的模块走一遍手机号登录；每晚的端到端测试跑验证 13 的到达率脚本，号码每次随机生成，要求 6 个请求全部收下、60 秒内到达。
 - Google 和 Apple 登录（#237，WP1 的 #217 之后）：开发环境两台服务器的 `auth.google`、`auth.apple` 指向替身，客户端 ID 是编的，系统组件和网页流程各一个；冒烟测试检查 `server_info` 列出这两种方式。替身的网页流程另收 Apple 用的 `response_type=code id_token`，身份令牌带 `c_hash`。完整的登录由 WP1 的端到端测试走：`tests/e2e/wp1/oidc_login.py --database`（WP1 的 #256 之后，#251）每晚在短信验证码之后跑，约 30 秒。
-- 每晚的端到端测试加上 WP2 的社群服务（`tests/e2e/wp2/`，环境没起来时报错而不是跳过）和 WP10 的举报（`reports.py`，WP10 的 #136 之后）；开发环境给两台服务器各配一把举报内容的证据密钥（`governance.evidence_key_path`）。举报之后接着跑 WP10 举报的转交（`handover.py`，WP10 的 #152 之后，#156），再跑目录的管理（`directory_admin.py`，WP10 的 #244 之后，#251）：hs2 扮演官方服务器，用 #220 配的断言走一遍下架和恢复、审核、拒收、分类和举报队列。换成配置基线的限速以后，浏览器里的管理后台检查之后再跑后台的目录页（`directory.mjs`，WP10 的 #265 之后，#271），共用装好的 Chromium。
+- 私聊的服务器端规则（WP1 的 #304 之后，#320）：`tests/e2e/wp1/dm_rules.py` 每晚在 Google 和 Apple 登录之后、宽松限速下跑，约 1 分钟：只建私聊模板的房间、私聊里没有第三个账号、两类都不是的房间被拒或者被请出、提醒和私聊请求的上限。它经开发包的开关在两台服务器上打开两条规则，结束时放回原值。开发环境的 `common.yaml` 仍是 `config: {}`（`rooms` 关、`two_person` 开），等各包的测试都只建私聊模板的房间，WP1 再通知改成 `dm_rules: {rooms: true}`。约定检查的一条用例原来假定 `dev.yaml` 不声明 `matrixAccessToken`，先改用 `adminSession`（#308）。`tests/e2e/README.md` 的表同时补上已经接进每晚的 Google 和 Apple 登录、目录的管理和后台的三组浏览器检查。
+- 每晚的端到端测试加上 WP2 的社群服务（`tests/e2e/wp2/`，环境没起来时报错而不是跳过）和 WP10 的举报（`reports.py`，WP10 的 #136 之后）；开发环境给两台服务器各配一把举报内容的证据密钥（`governance.evidence_key_path`）。举报之后接着跑 WP10 举报的转交（`handover.py`，WP10 的 #152 之后，#156），再跑目录的管理（`directory_admin.py`，WP10 的 #244 之后，#251）：hs2 扮演官方服务器，用 #220 配的断言走一遍下架和恢复、审核、拒收、分类和举报队列。换成配置基线的限速以后，浏览器里的管理后台检查之后再跑后台的目录页（`directory.mjs`，WP10 的 #265 之后，#271）、治理的四页（`governance.mjs`，WP10 的 #288 之后，#290）和设置的五页（`settings.mjs`，WP10 的 #299 之后，#302），共用装好的 Chromium。
 - 开发环境的日志（#95，WP1 发现的）：入口代理只留证书管理的日志，失败请求的 `http.log.error` 带客户端地址和请求头，不再记；coturn 加了 `simple-log`，否则它会改写容器里 `/var/tmp` 下的日志文件，会话行带客户端地址；不写日志的三行挪到配置最前面（#98）。
 - 联邦的退避（#161，WP2 发现的）：Synapse 连不上对方时暂停向它发请求，默认 10 分钟起，记在数据库里。各套件重启服务器的那几秒里，另一台的请求得到入口代理的 502，之后的加入房间就失败。开发环境改成 2 秒起、最多 30 秒；`tools/tests/test_dev_config.py` 检查开发环境的配置文件不替换基线的顶层键。
 - 每晚的 5000 人社群模拟（#189，WP1 的 #183 之后）：按开发计划的验证门槛表，验证 14 的 `resources.py` 和 `federation_burst.py` 每晚在 e2e-nightly 的另一个任务里跑，和端到端套件并行，约一个半小时，结果的 JSON 行留作运行的附件。GitHub 的定时任务可能晚几个小时才开始，第一次定时运行就比 18:17 UTC 晚了约 6 小时。
@@ -56,18 +58,25 @@ WP0 分三段：骨架（本线程）、0A 接口约定和服务器底座（本�
 - core 流水线：lint、test、deps（cargo-deny 和 `tools/ci/core_deps.py`）、Android 两种架构的交叉编译、连开发服务器的 devserver；mobile-build 的 ios-core 和主干上失败时建 issue 的 report。
 - 架构决定记录 0006（提议）：三端编译的做法。
 
+0B 第二步（App 底座）已合并的部分：
+
+- 三端打包（#139）：`app/` 是只有 Android 和 iOS 的 Flutter 工程（Flutter 3.50.3），`app/rust_builder/` 用 cargokit 在打包时从源码编译核心库；`usir-ffi` 接入 flutter_rust_bridge 2.13.0，`tools/gen_ffi.sh` 生成两侧的绑定。mobile-build 的 ios-core 换成 android 和 ios 两个任务，编出安装包，在模拟器上跑核心库的自检。
+- C1 的入口对象和 Mock 机制（#309）：`UsirApp`、它给出的九个子接口对象，以及从私聊和社群打开的 `Conversation`、`Community`，一个对象一个文件，另有长操作的任务对象；Mock 核心也是一个对象一个文件，实现生成的抽象类。
+- 空壳 App（#309）：消息、社群、我的三个底部页面，每个功能目录自带中英文文案，“我的”页显示 `session_state`。场景测试对着 Mock 核心和本机版的核心库各跑一遍，截图比对用测试自带的字体。
+- app 流水线（#309）：格式、静态检查、绑定和文案类与提交的一致、两种语言的文案一致、生成的 Dart 没有 Mock 拦不住的调用、测试字体包含全部文案的字、对着两种核心的测试和截图比对、Dart、CocoaPods 和 Gradle 依赖的许可证名单。
+- 架构决定记录 0006 改为已采纳（#309），补上了 App 的打包。
+
 ## 下一步
 
 集成值守（本线程）：
 
 - 维护 `.github/workflows/`、`tools/`、`OWNERS.yaml` 和开发环境，按各包的请求加流水线和配置。
 - 新的工作包开启时去掉它在 `OWNERS.yaml` 里的代管，把“代管的工作包”一节里指向它的 issue 交给它。
-- 0B 第二步完成、交给 WP3 时，把 `OWNERS.yaml` 里 `core/usir-ffi/` 和 `core/rust-toolchain.toml` 的负责方改成 wp3（WP3 提的）。
 - 主干的 CI 和每晚的端到端测试失败时分诊，偶发的失败建 issue 给负责的包。
 - 需求文档改了以后同步需求追踪表（`docs/trace/README.md` 的最后一节）；G1 和 G3 时用 `tools/ci/trace_table.py report --gate` 核对。
 - 第二阶段和 WP10 一起定（[ADR 0004](../adr/0004-server-blocking.md) 的“影响”）：入口代理按联邦请求 `X-Matrix` 头的 origin 拒绝被屏蔽的服务器，WP10 建议 Caddy 用 `forward_auth` 问模块一个只在内网监听的接口；开发环境再加一台不带 U社 模块的 Synapse，测互通的默认设置。
 
-0B（另一条线程）第二步：C1 的入口对象、Dart 绑定和 Mock 机制，Flutter 空壳 App，三端编译和两个平台模拟器上的自检，App 和安装包的流水线。完成后交给 WP3、WP7 和 WP9。
+0B 已完成，`usir-ffi` 和工具链等已移交 WP3 和 WP7，见“给 WP3 到 WP9 的交接说明（0B 第二步）”。`app/lib/features/messages/` 和 `communities/` 归 WP8，开启之前和 WP8 的其他文件一样由集成值守代管。
 
 ## 给 0B 的交接说明
 
@@ -98,22 +107,23 @@ WP7 到 WP9 开启之前由 wp0 代管（`OWNERS.yaml` 的 `caretakers`）。指
 
 | 工作包 | issue |
 | --- | --- |
-| WP7 | #16（#10 登录放行和人机验证）、#38（#27 邮箱验证码）、#59（#54 中继凭据）、#69（#64 二次验证和注销账号）、#128（#123 短信验证码）、#172（#165 密钥身份的冻结项）、#193（#181 链接和二维码的冻结项）、#227（#217 Google 和 Apple 登录）、#233（#229 密钥登录先按公钥找账号）、#262（#250 密钥身份格式按安全评审的修订：二次验证的签名、持有证明、版本码） |
+| WP7 | #16（#10 登录放行和人机验证）、#38（#27 邮箱验证码）、#59（#54 中继凭据）、#69（#64 二次验证和注销账号）、#128（#123 短信验证码）、#172（#165 密钥身份的冻结项）、#193（#181 链接和二维码的冻结项）、#227（#217 Google 和 Apple 登录）、#233（#229 密钥登录先按公钥找账号）、#262（#250 密钥身份格式按安全评审的修订：二次验证的签名、持有证明、版本码）、#281（#275 二次验证：密钥身份按 C7 的新格式签名，也可以用 Google 和 Apple） |
 | WP8 | #24（#20 社群事件）、#33（#28 目录、举报和治理）、#201（#187 上架资料的分类键）、#206（#203 发给群主和管理员的举报）、#242（#238 私聊事件：`org.usir.dm.ack` 加了必填的 `max_seq`，`gaps` 最多 64 个） |
 | WP9 | #173（#165 密钥身份的冻结项）、#194（#181 链接和二维码的冻结项）、#263（#250 同上；WP4 托转：`signing.md` 新加的嵌套最多 128 层也适用于安卓版本清单等 `android-release` 的签名对象） |
 
-另有两条不是约定变更的 issue，同样留给各包：
+另有三条不是约定变更的 issue，同样留给各包：
 
 - #74 Android 上连 HTTPS 服务器之前要初始化证书校验（0B 提的），WP3 和 WP9。
 - #133 测量 App 的结果写成和 `mainland_probe.py` 一样的 JSON 行（验证 03），WP1 和 WP9。
+- #296 另一台服务器上的申请人收不到群主的拒绝（WP6 提的）：做法由 WP2 定，界面归 WP8；在那之前 App 显示申请的时间，允许撤回或者再申请。
 
 WP3 到 WP6 已在 2026-12-16 开启，原来列在这里指向它们的 issue 交给了各包，包括不是约定变更的 #6（RUSTSEC-2026-0502，WP3 和 0B）和 #76（频道加入被拒时的重试，WP6）。
 
-0B 第二步建出 `app/lib/features/messages/` 和 `communities/` 时在 `OWNERS.yaml` 里登记给 wp8，WP8 开启之前同样由 wp0 代管。
+0B 的 #309 在 `OWNERS.yaml` 里把 `app/lib/features/messages/` 和 `communities/` 登记给 wp8，`app/lib/features/me/` 和 `app/.flutter-version` 登记给 wp7（`app/` 本来默认归 wp7），`app/licenses/` 和推送的接口对象（`core/usir-ffi/src/api/push.rs`、`app/lib/core_api/mock/mock_push.dart`）登记给 wp9。这些在各包开启之前同样由 wp0 代管。
 
 ## 给 WP3 到 WP6 的交接说明（0B 第一步）
 
-- 归属：`core/` 默认归 WP3；`usir-types` 的 `transport.rs`、`signaling.rs` 和 `usir-testkit` 的 `transport/`、`signaling/` 归 WP5，`identity.rs` 和 `identity/` 归 WP4；`core/Cargo.toml`、`core/deny.toml` 共写，各工作包只加自己的依赖和许可证例外，成员、静态检查和编译配置的改动先问 WP3；`usir-ffi/` 和工具链暂归 wp0，第二步完成后移交 WP3。C2 不冻结，改动由定义方合并，条件是全部使用方的测试在同一个 PR 里通过。
+- 归属：`core/` 默认归 WP3；`usir-types` 的 `transport.rs`、`signaling.rs` 和 `usir-testkit` 的 `transport/`、`signaling/` 归 WP5，`identity.rs` 和 `identity/` 归 WP4；`core/Cargo.toml`、`core/deny.toml` 共写，各工作包只加自己的依赖和许可证例外，成员、静态检查和编译配置的改动先问 WP3；`usir-ffi/` 和工具链暂归 wp0，第二步完成后移交 WP3（#309 已移交）。C2 不冻结，改动由定义方合并，条件是全部使用方的测试在同一个 PR 里通过。
 - 规则由 CI 把关：只有 `usir-matrix` 依赖 matrix-sdk、ruma 和 vodozemac；各模块之间只经 `usir-types`；只有一份 `libsqlite3-sys`；不依赖 ring、native-tls 和 openssl crate；模块取时间和睡眠一律经 `Clock`，测试用 `ManualClock`。
 - 连开发服务器的测试：`tools/dev/env.sh up`，然后在 `core/` 里 `cargo test --workspace --features usir-matrix/devserver --test devserver`。一律用 `usir_testkit::devlogin::DevServer::login()` 新建的随机账号，因为开发环境的数据会留存。`DevServer::get_json` 可以直接读客户端 API，用来检查服务器上存的是什么。第二台服务器用 `DevServer::new("http://127.0.0.1:8009")`，联邦的测试由 WP3 加。
 - 最小封装做了：令牌登录（带同一个登录结果里的 `device_id`，见 C3 的 `LoginResult`；`FakeMatrix` 和登录检查一样只认签发时的设备，开发登录不限设备，测试也照样带上）和恢复会话，一次一个同步、每个订阅者都收到同样的条目；加密的房间（默认加密）、邀请、加入、离开、状态事件、房间消息、房间账号数据；向指定设备发加密的设备间消息，查询设备；交叉签名是单独的一步，账号已有身份时什么也不做。事件内容一律是 JSON，接口上不出现 SDK 的类型。SDK 自己处理的 `m.*` 设备间消息和不加密的设备间消息不交给调用方。不发读回执和输入提示，原因见上面给 WP3 和 WP9 的交接说明。
@@ -121,6 +131,19 @@ WP3 到 WP6 已在 2026-12-16 开启，原来列在这里指向它们的 issue �
 - 密钥只发给本人交叉签名过的设备（`KeyRecipients::CrossSignedDevices`），邀请时不交出以前消息的密钥。所以同一账号的第二台设备在被验证之前，发不出也收不到加密的内容，要靠 WP4 的设备验证解决。
 - 扩充一致性测试：在 `usir-testkit/src/matrix/conformance.rs` 或 `archive/conformance.rs` 加一个 `async fn`，再把名字加进对应的宏。只有真实服务器才能检查的内容放进 `MatrixHarness` 的可选钩子，假实现的一侧不做。`FakeMatrix` 的测试控制接口：服务器擅自把账号加进房间、扣下某个成员的房间密钥、换掉一个账号的交叉签名身份、改动账号数据；它不模拟联邦，也还没有媒体。
 - 验证原型放在 `core/spikes/wp<编号>/<名字>/`，自带工作区和锁文件，用路径依赖引用工作区里的 crate，写法见 `core/spikes/README.md`。
+
+## 给 WP3 到 WP9 的交接说明（0B 第二步）
+
+- 归属：`core/usir-ffi/`、`core/rust-toolchain.toml`、`app/flutter_rust_bridge.yaml` 和 Mock 核心的共用部分移交 WP3，`app/.flutter-version` 移交 WP7。C1 的接口对象（`core/usir-ffi/src/api/` 下一个对象一个文件）和它的 Mock（`app/lib/core_api/mock/mock_<对象>.dart`）归定义方：`auth`、`settings`、`diagnostics`、`conversation` 归 WP3，`chats` 归 WP5，`communities`、`community`、`directory` 归 WP6，`security`、`backup` 归 WP4，`push` 归 WP9。`app/rust_builder/`、`app/android/`、`app/ios/`、`app/licenses/` 和 `app/lib/platform/` 归 WP9，`app/lib/features/messages/` 和 `communities/` 归 WP8（开启之前由集成值守代管），`app/` 的其余部分归 WP7。生成的绑定（`core/usir-ffi/src/frb_generated.rs`、`app/lib/core_api/generated/`）是共用的，改 C1 的工作包一并重新生成。
+- C1 的写法：规则写在 `core/usir-ffi/src/api/mod.rs` 的开头，三条限制都是为了让 Mock 核心能代替真实的核心库。除了 `UsirApp::open` 和 `run_selfcheck`，不写自由函数和静态方法，CI 的 `tools/ci/app_checks.py ffi-calls` 检查生成的 Dart 有没有在别处直接调用核心库；接口对象都是 opaque 的，只从 `UsirApp` 或别的接口对象的方法拿到；数据类型是没有方法的结构体和枚举。`crate::api` 里也不要有 `#[derive(Default)]` 这类会变成 Dart 静态方法的东西，内部的部分放在 `api/` 外面，例如 `src/task.rs`。改完运行 `tools/gen_ffi.sh`，CI 用 `--check` 核对。
+- 流是 `StreamSink<T>` 参数，先给当前值，再给每一次变化。列表按 C1 的 `Vec<Diff<T>>`，绑定里没有泛型，所以每个列表有自己的变化枚举，都是 `Reset`、`Insert`、`Update`、`Remove` 四种。长操作立即返回任务对象，带进度流、`cancel` 和 `wait`：没有结果值的用 `TaskHandle::start` 得到句柄和 `TaskReporter`，有结果值的在定义方的文件里另建一个有同样三个方法的对象。
+- Mock：给 Rust 的接口对象加了方法，对应的 Mock 不补就编译不过，在同一个 PR 里用内存里的假数据补上。共用的工具在 `app/lib/core_api/mock/mock_support.dart`（`MockValue` 像真实核心库一样先推当前值、再推变化；`MockErrors` 是带核心库错误码的常见错误）和 `mock_task.dart`（`MockTaskHandle`，由测试推进度、结束任务）。对着 Mock 的测试先调用 `installThrowingCore()`，绕过 Mock 的调用会报出函数名。
+- 文案：每个功能目录有自己的 ARB 文件，`l10n/<功能>_zh.arb` 是模板，另有 `_en`，改完运行 `tools/gen_l10n.sh`。新功能的文案类要加进 `lib/shell/usir_shell.dart` 的 `localizationsDelegates`。CI 检查两种语言的键一致，测试字体包含全部文案里的字，缺字时按 `app/test/fonts/README.md` 加。
+- 截图比对：`app/test/mock_core/goldens_test.dart`，只在 Linux 上生成和比对。改了布局用 `--update-goldens` 重新生成，逐张看过再提交；CI 上比对失败时，不同的截图和差异图在产物 `golden-failures` 里。
+- 宿主服务：`HostServices` 是打开时的一份数据，有数据和缓存目录、是否在前台和网络的种类；之后的变化由界面调用 `UsirApp` 的 `set_foreground` 和 `set_network` 推给核心库。外壳已经接上前后台的切换；网络在 WP9 的平台层接上之前一直是 `unknown`。核心库现在只把它们记下来，WP3 把它们转成 C2 的 `AppLifecycle` 和 `Connectivity`。
+- 测试要对着两种核心：`app/test/scenarios/` 里的场景对着 Mock 核心和本机版的核心库各跑一遍，后者打 `host-core` 标签、用 `loadHostCore()`；`integration_test/smoke_test.dart` 在两个平台的模拟器上再跑一遍接 Mock 核心的。做法见 `CONTRIBUTING.md` 的“App 的界面测试”。
+- 三端编译和打包：见架构决定记录 0006，包括 cargokit 的改动清单（代码里标了 `U社:`，升级时照着重做）、NDK 27.3.13750724、Android 只出 `android-arm64` 和 `android-x64`（构建命令都要带 `--target-platform`），以及升级 Flutter 和 flutter_rust_bridge 时要一起改的文件。mobile-build 在主干上合并后运行，失败时建 issue；PR 改了打包相关的文件时，合并前在自己的分支上手动触发一次。
+- 待办：Android 连 HTTPS 服务器之前，要在原生层初始化证书校验，并把它的 Android 组件加进 Gradle（#74，WP9 和 WP3）。RUSTSEC-2026-0502 的跟进（#6）在“没有解决的问题”里。
 
 ## 已经达到的验收标准
 
@@ -144,11 +167,20 @@ G0 的六条要等 0A 和 0B 都完成。骨架这一段的交付物都有测试
 - G0 第 2 条的 core 部分：core 流水线的六个任务都由 `ci.yml` 触发并汇总进 `summary`。Android 两种架构的冷编译在 CI 上约 2 到 3 分钟（运行器 4 核、15 GiB 内存，NDK 27.3.13750724）。
 - G0 第 6 条的交叉编译：Android 两种架构每个 PR 都编；iOS 由 mobile-build 的 ios-core 在本分支上手动触发，真机和模拟器两个目标都编过（macOS 15.8 运行器、Xcode 16.4，冷编译分别 3 分 19 秒和 2 分 42 秒）。第一次触发时 GitHub 的 macOS 运行器容量不足，任务没排上，重新触发后通过。两边的 `usir-ffi` 还没有导出函数，链接器会丢掉用不到的代码，所以完整的链接要到第二步接上 C1 的导出函数和自检时才算验证过。
 
+0B 第二步：
+
+- G0 第 3 条的 C1 部分：`UsirApp` 和十一个接口对象编进 `usir-ffi`，`tools/gen_ffi.sh --check` 核对提交的 Dart 绑定和生成的一致，`tools/ci/app_checks.py ffi-calls` 确认生成的 Dart 只在 `UsirApp.open` 和自检里直接调用核心库（CI 的 app / analyze）；Mock 核心实现了全部生成的抽象类，否则编译不过。
+- G0 第 5 条：场景“启动并切换三个底部页面”（`app/test/scenarios/three_tabs.dart`）对着 Mock 核心和本机编出的核心库各跑一遍（CI 的 app / test），断言“我的”页显示出 `session_state` 的第一份快照“未登录”和核心库报告的版本：Mock 核心报告 `mock`，真实的核心库报告 crate 的版本，测试确认两者不同。
+- G0 第 6 条：Android 和 iOS 的安装包里有核心库，两个平台的模拟器上自检都通过：SQLCipher 写入读回、文件是密文，SDK 的存储带密钥打开并写入，WebRTC 生成数据通道的提议（#139 的 mobile-build；耗时、运行器的配置和自检的数据在 ADR 0006 的“影响”）。接 Mock 核心的冒烟测试在两个平台的模拟器上也通过（#309 的 mobile-build）。
+- G0 第 2 条的 app 和 mobile-build 部分：app 流水线的 analyze、test、licenses 和 test font 四个任务由 `ci.yml` 触发并汇总进 `summary`；mobile-build 在主干上每次改动 `core/` 或 `app/` 后运行，失败时由 report 建一条 issue。
+
 ## 没有解决的问题
 
 - Docker Hub 对匿名拉取限流，开发容器和别人共用出口地址，拉新镜像时可能要等。`env.sh up` 会重试，镜像拉过一次就不用再拉。
 - SDK 锁定的 SQLCipher 4.19.0（SQLite 3.53.4）有一条安全公告 RUSTSEC-2026-0502：打开别人伪造的数据库和 `-wal` 文件时可能读到未初始化的内存。修复要 `libsqlite3-sys` 0.40，matrix-sdk 0.20.0 还没跟上，`core/deny.toml` 里暂时列为例外，复查日期 2027-01-31，跟进见 issue #6。在那之前只打开 App 自己在私有目录里建的数据库，备份的导入不直接打开备份里的数据库文件。
 - macOS 运行器偶尔因为 GitHub 的容量不足排不上（“not acquired by Runner”），mobile-build 的任务这时要重新触发。
+- flutter 工具在 iOS 模拟器上偶尔一直等不到 App 的 VM Service 地址（flutter/flutter#181771），`tools/ci/device-test.sh` 等 3 分钟后重来，最多三次；三次都卡住时任务失败，重新触发即可。上游修好以后去掉重试。
+- Android 上的核心库还连不了 HTTPS 的服务器：reqwest 用的 `rustls-platform-verifier` 要在原生层初始化，见 #74，由 WP9 和 WP3 在第一次连真实服务器之前解决。自检不联网，不受影响。
 
 ## 正在等什么
 

@@ -17,13 +17,16 @@ use matrix_sdk::config::{RequestConfig, StoreConfig, SyncSettings};
 use matrix_sdk::deserialized_responses::{RawAnySyncOrStrippedState, TimelineEvent};
 use matrix_sdk::encryption::identities::UserIdentity;
 use matrix_sdk::ruma::api::client::config::{get_room_account_data, set_room_account_data};
+use matrix_sdk::ruma::api::client::filter::{LazyLoadOptions, RoomEventFilter};
 use matrix_sdk::ruma::api::client::membership::invite_user::{self, v3::InvitationRecipient, v3::InviteUserId};
+use matrix_sdk::ruma::api::client::message::get_message_events;
 use matrix_sdk::ruma::api::client::profile::get_profile_field;
 use matrix_sdk::ruma::api::client::room::{create_room, get_room_event};
 use matrix_sdk::ruma::api::client::state::get_state_events;
 use matrix_sdk::ruma::events::room::encryption::RoomEncryptionEventContent;
 use matrix_sdk::ruma::events::{
-    AnyInitialStateEvent, AnyToDeviceEventContent, InitialStateEvent, RoomAccountDataEventType, StateEventType,
+    AnyInitialStateEvent, AnyTimelineEvent, AnyToDeviceEventContent, InitialStateEvent, RoomAccountDataEventType,
+    StateEventType,
 };
 use matrix_sdk::ruma::profile::{ProfileFieldName, ProfileFieldValue};
 use matrix_sdk::ruma::serde::Raw;
@@ -31,30 +34,37 @@ use matrix_sdk::ruma::{
     MilliSecondsSinceUnixEpoch, OwnedDeviceId, OwnedEventId, OwnedRoomId, OwnedRoomOrAliasId, OwnedServerName,
     OwnedUserId, RoomId as MatrixRoomId,
 };
+use matrix_sdk::sync::SyncResponse;
 use matrix_sdk::{
-    Client, Room, SessionMeta, SessionTokens, SqliteCryptoStore, SqliteEventCacheStore, SqliteMediaStore,
+    Client, HttpError, Room, SessionMeta, SessionTokens, SqliteCryptoStore, SqliteEventCacheStore, SqliteMediaStore,
     SqliteStateStore, SqliteStoreConfig,
 };
 use matrix_sdk_base::cross_process_lock::CrossProcessLockConfig;
 use matrix_sdk_base::crypto::CollectStrategy;
-use matrix_sdk_base::crypto::store::{DynCryptoStore, IntoCryptoStore};
+use matrix_sdk_base::crypto::store::{CryptoStoreError, DynCryptoStore, IntoCryptoStore};
 use matrix_sdk_base::crypto::vodozemac::megolm::MegolmMessage;
-use matrix_sdk_base::store::IntoStateStore;
+use matrix_sdk_base::store::{IntoStateStore, StateStoreDataKey, StateStoreDataValue};
 use serde_json::{Value, json};
-use usir_types::crypto::{MasterKey, OwnCrossSigning, PeerCrossSigning, RoomKeyExport};
+use usir_types::crypto::{
+    CrossSigningReset, MasterKey, OwnCrossSigning, PeerCrossSigning, ReauthCredential, RecoveryKey, RecoveryOutcome,
+    RecoverySecret, RecoveryState, RoomKeyExport,
+};
 use usir_types::error::codes;
 use usir_types::matrix::{
     CreateRoom, DeviceInfo, DeviceTarget, KeyRule, KeyRuleAlert, Member, Membership, RoomEvent, Session, StateEvent,
     SyncItem, ToDeviceReport, codes as matrix_codes,
 };
 use usir_types::{
-    Clock, CryptoGateway, DeviceId, ErrorKind, EventId, MatrixGateway, Result, RoomId, Timestamp, UserId, UsirError,
+    Clock, CryptoGateway, DeviceId, ErrorKind, EventId, MatrixGateway, Result, RoomId, SecretBytes, Timestamp, UserId,
+    UsirError,
 };
 
 use crate::convert;
 use crate::error::{http_error, join_error, sdk};
-use crate::history::{self, History};
+use crate::history::{self, AfterPage, History};
 use crate::key_rules::{KeyRules, Recipients, Refusal};
+use crate::recovery::{self, Recovery};
+use crate::reset::{self, PendingReset};
 use crate::stores::{KeyRuleCryptoStore, KeyRuleStateStore};
 
 /// Which devices get the keys of encrypted messages: the room keys of room
@@ -153,6 +163,8 @@ pub struct MatrixClient {
     subscribers: Mutex<Vec<mpsc::UnboundedSender<SyncItem>>>,
     /// The key rule alerts reported so far, each reported once.
     alerted: Mutex<HashSet<KeyRuleAlert>>,
+    /// New cross-signing keys waiting for their second verification.
+    pending_reset: AsyncMutex<Option<PendingReset>>,
 }
 
 impl MatrixClient {
@@ -190,6 +202,15 @@ impl MatrixClient {
             sync_lock: AsyncMutex::new(()),
             subscribers: Mutex::new(Vec::new()),
             alerted: Mutex::new(HashSet::new()),
+            pending_reset: AsyncMutex::new(None),
+        })
+    }
+
+    fn recovery(&self) -> Result<Recovery<'_>> {
+        Ok(Recovery {
+            client: &self.client,
+            store: self.crypto_store.as_ref(),
+            user: self.own_user()?,
         })
     }
 
@@ -292,6 +313,130 @@ impl MatrixClient {
                 .map_err(|e| UsirError::internal(format!("note the room keys used: {e}")))?;
         }
         Ok(())
+    }
+
+    /// The token the next sync starts from, as the SDK stored it; `None`
+    /// before the first sync.
+    async fn sync_token(&self) -> Result<Option<String>> {
+        let value = self
+            .client
+            .state_store()
+            .get_kv_data(StateStoreDataKey::SyncToken)
+            .await
+            .map_err(|e| UsirError::internal(format!("read the sync token: {e}")))?;
+        Ok(value.and_then(StateStoreDataValue::into_sync_token))
+    }
+
+    /// Keeps, for later history invites, the gap of each joined room whose
+    /// timeline this sync limited ([`history::Gap`]): `since` is the token
+    /// the sync started from.
+    async fn note_gaps(&self, response: &SyncResponse, since: Option<String>) -> Result<()> {
+        for (room, joined) in &response.rooms.joined {
+            let timeline = &joined.timeline;
+            let (true, Some(prev_batch)) = (timeline.limited, &timeline.prev_batch) else {
+                continue;
+            };
+            let gap = history::Gap {
+                from: prev_batch.clone(),
+                to: since.clone(),
+            };
+            self.history
+                .add_gap(self.crypto_store.as_ref(), room, gap)
+                .await
+                .map_err(gap_store_error)?;
+        }
+        Ok(())
+    }
+
+    /// Pages back through the gaps that syncs left in `room`'s timeline,
+    /// newest first, and notes the sessions of the encrypted messages there
+    /// as used at the messages' times, until a page holds only messages
+    /// older than `since` (#295). Keeps what is left of each gap for later
+    /// invites, drops a gap whose token the server no longer takes, and
+    /// stops after [`MAX_PAGES`] pages, where the next invite goes on.
+    async fn page_back(&self, room: &MatrixRoomId, since: Timestamp) -> Result<()> {
+        let store = self.crypto_store.as_ref();
+        let mut pages = 0;
+        let gaps = self.history.gaps(store, room).await.map_err(gap_store_error)?;
+        for gap in gaps.into_iter().rev() {
+            let mut current = gap;
+            loop {
+                if pages == MAX_PAGES {
+                    return Ok(());
+                }
+                pages += 1;
+                let mut request = get_message_events::v3::Request::backward(room.to_owned()).from(current.from.clone());
+                request.to = current.to.clone();
+                request.limit = PAGE_SIZE.into();
+                request.filter = encrypted_messages();
+                let response = match self.client.send(request).await {
+                    Ok(response) => response,
+                    Err(e) if token_refused(&e) => {
+                        self.history
+                            .update_gap(store, room, &current, None)
+                            .await
+                            .map_err(gap_store_error)?;
+                        break;
+                    }
+                    Err(e) => return Err(http_error("page back for a history invite", &e)),
+                };
+                let newest = self.note_paged(room, &response.chunk).await?;
+                let (end, reached) = match history::after_page(&current.from, response.end, newest, since) {
+                    AfterPage::Filled => {
+                        self.history
+                            .update_gap(store, room, &current, None)
+                            .await
+                            .map_err(gap_store_error)?;
+                        break;
+                    }
+                    AfterPage::Next(end) => (end, false),
+                    AfterPage::Reached(end) => (end, true),
+                };
+                let left = history::Gap {
+                    from: end,
+                    to: current.to.clone(),
+                };
+                self.history
+                    .update_gap(store, room, &current, Some(left.clone()))
+                    .await
+                    .map_err(gap_store_error)?;
+                if reached {
+                    return Ok(());
+                }
+                current = left;
+            }
+        }
+        Ok(())
+    }
+
+    /// Notes the sessions of the encrypted messages in a page of
+    /// `/messages` as used at their times; returns the newest time.
+    async fn note_paged(&self, room: &MatrixRoomId, chunk: &[Raw<AnyTimelineEvent>]) -> Result<Option<Timestamp>> {
+        let mut latest: HashMap<String, Timestamp> = HashMap::new();
+        let mut newest = None;
+        for raw in chunk {
+            let Ok(Some(ts)) = raw.get_field::<MilliSecondsSinceUnixEpoch>("origin_server_ts") else {
+                continue;
+            };
+            let ts = Timestamp::from_millis(i64::from(ts.get()));
+            newest = newest.max(Some(ts));
+            let encrypted = raw.get_field::<String>("type").ok().flatten().as_deref() == Some("m.room.encrypted");
+            let content: Option<Value> = raw.get_field("content").ok().flatten();
+            let session_id = content
+                .as_ref()
+                .and_then(|content| content.get("session_id"))
+                .and_then(Value::as_str);
+            if let (true, Some(session_id)) = (encrypted, session_id) {
+                let entry = latest.entry(session_id.to_owned()).or_insert(ts);
+                *entry = (*entry).max(ts);
+            }
+        }
+        for (session_id, ts) in latest {
+            history::note_used(self.crypto_store.as_ref(), room, &session_id, ts)
+                .await
+                .map_err(|e| UsirError::internal(format!("note the room keys used: {e}")))?;
+        }
+        Ok(newest)
     }
 
     /// Every account with a membership in `room`, read from the member
@@ -555,6 +700,7 @@ impl MatrixGateway for MatrixClient {
     async fn sync_once(&self, timeout: Duration) -> Result<Vec<SyncItem>> {
         let own_user = self.own_user()?;
         let _one_at_a_time = self.sync_lock.lock().await;
+        let since = self.sync_token().await?;
         let response = self
             .client
             .sync_once(SyncSettings::default().timeout(timeout))
@@ -571,6 +717,7 @@ impl MatrixGateway for MatrixClient {
             .iter()
             .map(|(room, left)| (&**room, left.timeline.events.as_slice()));
         self.note_sessions_used(joined.chain(left)).await?;
+        self.note_gaps(&response, since).await?;
         let mut items = convert::sync_items(own_user.as_str(), &response);
         items.retain(|item| self.passes_key_rule(item, &own_user));
         items.extend(self.key_rule_alerts(&own_user).await?);
@@ -646,6 +793,8 @@ impl MatrixGateway for MatrixClient {
             Some(Recipients::AllBut(_)) => {}
         }
         let _one_at_a_time = self.history_lock.lock().await;
+        // What the syncs left out counts too (#295).
+        self.page_back(sdk_room.room_id(), since).await?;
         // The SDK builds the bundle inside its invite; the crypto store
         // hands it only the sessions seen used since `since`.
         let _cutoff = self.history.hand_over_since(sdk_room.room_id(), since);
@@ -769,6 +918,19 @@ impl MatrixGateway for MatrixClient {
     async fn members(&self, room: &RoomId) -> Result<Vec<Member>> {
         let room = self.room(room)?;
         self.member_list(&room).await
+    }
+
+    async fn room_creator(&self, room: &RoomId) -> Result<Option<UserId>> {
+        self.own_user()?;
+        let room_id = parse_room(room)?;
+        // The SDK keeps the creation event in the room's info, from the
+        // state or the stripped state, also after the stripped state is
+        // dropped when an invited or knocked room is left.
+        Ok(self
+            .client
+            .get_room(&room_id)
+            .and_then(|room| room.create_content())
+            .map(|create| UserId::new(create.creator.as_str())))
     }
 
     async fn set_key_rule(&self, room: &RoomId, rule: KeyRule) -> Result<()> {
@@ -1037,14 +1199,24 @@ impl CryptoGateway for MatrixClient {
             .request_user_identity(&own_user)
             .await
             .map_err(|e| sdk("query own identity", e))?;
-        let status = encryption.cross_signing_status().await;
+        // The private keys count only when they are those of the keys the
+        // server shows now.
+        let private = self
+            .crypto_store
+            .load_identity()
+            .await
+            .map_err(|e| UsirError::internal(format!("read the private cross-signing keys: {e}")))?;
+        let has_private_keys = match private {
+            Some(private) if private.status().await.is_complete() => self.recovery()?.is_current(&private).await?,
+            _ => false,
+        };
         let device = encryption
             .get_own_device()
             .await
             .map_err(|e| UsirError::internal(format!("read own device: {e}")))?;
         Ok(OwnCrossSigning {
             master_key: identity.as_ref().and_then(master_key),
-            has_private_keys: status.is_some_and(|s| s.is_complete()),
+            has_private_keys,
             device_signed: device.is_some_and(|d| d.is_cross_signed_by_owner()),
         })
     }
@@ -1109,6 +1281,103 @@ impl CryptoGateway for MatrixClient {
             verified: identity.is_some_and(|i| i.is_verified()),
         })
     }
+
+    async fn fetch_peer_cross_signing(&self, user: &UserId) -> Result<PeerCrossSigning> {
+        self.own_user()?;
+        let identity = self
+            .client
+            .encryption()
+            .request_user_identity(&parse_user(user)?)
+            .await
+            .map_err(|e| sdk("query identity", e))?;
+        Ok(PeerCrossSigning {
+            master_key: identity.as_ref().and_then(master_key),
+            verified: identity.is_some_and(|i| i.is_verified()),
+        })
+    }
+
+    fn generate_recovery_key(&self) -> Result<RecoveryKey> {
+        Ok(RecoveryKey::new(recovery::generate_recovery_key().to_string()))
+    }
+
+    async fn recovery_state(&self) -> Result<RecoveryState> {
+        self.recovery()?.state().await
+    }
+
+    async fn enable_recovery(&self, secret: &RecoverySecret) -> Result<()> {
+        self.recovery()?.enable(secret).await
+    }
+
+    async fn recover(&self, secret: &RecoverySecret) -> Result<RecoveryOutcome> {
+        self.recovery()?.recover(secret).await
+    }
+
+    async fn change_recovery_secret(&self, current: &RecoverySecret, new: &RecoverySecret) -> Result<()> {
+        self.recovery()?.change(current, new).await
+    }
+
+    async fn reset_key_backup(&self, recovery: &RecoverySecret) -> Result<()> {
+        self.recovery()?.reset_backup(recovery).await
+    }
+
+    async fn secret(&self, recovery: &RecoverySecret, name: &str) -> Result<Option<SecretBytes>> {
+        self.recovery()?.app_secret(recovery, name).await
+    }
+
+    async fn set_secret(&self, recovery: &RecoverySecret, name: &str, value: &SecretBytes) -> Result<()> {
+        self.recovery()?.set_app_secret(recovery, name, value).await
+    }
+
+    async fn set_secret_under(&self, recovery: &RecoverySecret, name: &str, value: &SecretBytes) -> Result<()> {
+        self.recovery()?.set_app_secret_under(recovery, name, value).await
+    }
+
+    async fn cross_signing_master_secret(&self, recovery: &RecoverySecret) -> Result<Option<SecretBytes>> {
+        self.recovery()?.master_secret(recovery).await
+    }
+
+    async fn add_recovery_key(&self, current: &RecoverySecret, new: &RecoverySecret) -> Result<()> {
+        self.recovery()?.add_key(current, new).await
+    }
+
+    async fn set_default_recovery_key(&self, new: &RecoverySecret) -> Result<()> {
+        self.recovery()?.set_default(new).await
+    }
+
+    async fn remove_other_recovery_keys(&self, recovery: &RecoverySecret) -> Result<()> {
+        self.recovery()?.remove_others(recovery).await
+    }
+
+    async fn start_cross_signing_reset(&self) -> Result<CrossSigningReset> {
+        self.own_user()?;
+        let mut pending = self.pending_reset.lock().await;
+        // Another start replaces the keys that wait.
+        if let Some(earlier) = pending.take() {
+            earlier.cancel().await;
+        }
+        let (outcome, waiting) = reset::start(&self.client).await?;
+        *pending = waiting;
+        Ok(outcome)
+    }
+
+    async fn finish_cross_signing_reset(&self, credential: &ReauthCredential) -> Result<()> {
+        let own_user = self.own_user()?;
+        let mut pending = self.pending_reset.lock().await;
+        let waiting = pending.as_ref().ok_or_else(reset::not_started)?;
+        reset::finish(waiting, &own_user, credential).await?;
+        *pending = None;
+        Ok(())
+    }
+
+    async fn discard_outbound_room_keys(&self) -> Result<()> {
+        self.own_user()?;
+        for room in self.client.rooms() {
+            room.discard_room_key()
+                .await
+                .map_err(|e| sdk("discard the outbound room key", e))?;
+        }
+        Ok(())
+    }
 }
 
 /// The room an alert is about.
@@ -1146,6 +1415,35 @@ fn profile_field_name(field: &str) -> Result<ProfileFieldName> {
         return Err(UsirError::invalid_input("a profile field needs a name"));
     }
     Ok(ProfileFieldName::from(field))
+}
+
+/// Events in a page of `/messages` when paging back through a gap: the
+/// most Synapse gives (`MAX_LIMIT`).
+const PAGE_SIZE: u32 = 1000;
+
+/// Pages of `/messages` one history invite reads at most, 100,000
+/// encrypted messages; the next invite goes on from there.
+const MAX_PAGES: usize = 100;
+
+/// Only encrypted messages, without the member events of their senders.
+fn encrypted_messages() -> RoomEventFilter {
+    let mut filter = RoomEventFilter::default();
+    filter.types = Some(vec!["m.room.encrypted".to_owned()]);
+    filter.lazy_load_options = LazyLoadOptions::Enabled {
+        include_redundant_members: false,
+    };
+    filter
+}
+
+/// The server refuses to page from a token (HTTP 400), for example one it
+/// no longer takes: asking again would not help.
+fn token_refused(err: &HttpError) -> bool {
+    err.as_client_api_error()
+        .is_some_and(|api| api.status_code.as_u16() == 400)
+}
+
+fn gap_store_error(err: CryptoStoreError) -> UsirError {
+    UsirError::internal(format!("keep the gaps in the timeline: {err}"))
 }
 
 /// The `origin_server_ts` of a timeline event.
