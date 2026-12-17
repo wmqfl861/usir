@@ -10,6 +10,13 @@ publish.workspace = true
 
 [dependencies]
 usir-types.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+usir-testkit.workspace = true
+futures.workspace = true
+tokio = { workspace = true, features = ["macros", "rt"] }
 
 [lints]
 workspace = true
