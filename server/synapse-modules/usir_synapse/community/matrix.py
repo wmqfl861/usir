@@ -102,6 +102,12 @@ class Rooms(Protocol):
 
     async def delete_room(self, room_id: str) -> None: ...
 
+    async def send_to_device(
+        self, sender: str, user_id: str, event_type: str, content: Mapping[str, Any]
+    ) -> None:
+        """An unencrypted to-device message to every device of ``user_id``, who may be
+        on another server and need not share a room with ``sender``."""
+
 
 def _failed(what: str, e: Exception) -> ActionFailed:
     if isinstance(e, SynapseError):
@@ -128,6 +134,11 @@ class ModuleRooms:
         self._members = hs.get_room_member_handler() if hs is not None else None
         if self._members is None:
             logger.warning("no room member handler: membership changes are rate limited")
+        # The module API cannot send to-device messages either: Synapse's own handler of
+        # PUT /sendToDevice, pinned to Synapse 1.167 like the member handler. It queues
+        # a message for another server in the federation outbox, which Synapse keeps
+        # retrying until that server takes it.
+        self._devices = hs.get_device_message_handler() if hs is not None else None
 
     def is_mine(self, user_id: str) -> bool:
         return bool(self._api.is_mine(user_id))
@@ -193,3 +204,15 @@ class ModuleRooms:
 
     async def delete_room(self, room_id: str) -> None:
         await self._api.delete_room(room_id)
+
+    async def send_to_device(
+        self, sender: str, user_id: str, event_type: str, content: Mapping[str, Any]
+    ) -> None:
+        if self._devices is None:
+            raise ActionFailed(f"send {event_type}", None, "no device message handler", None)
+        try:
+            await self._devices.send_device_message(
+                create_requester(sender), event_type, {user_id: {"*": plain(content)}}
+            )
+        except Exception as e:
+            raise _failed(f"send {event_type}", e) from e

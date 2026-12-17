@@ -46,6 +46,8 @@ class FakeEvent:
     origin_server_ts: int
     depth: int
     state_key: str | None = None
+    #: ``replaces_state``: the state event it replaced, as Synapse records it.
+    unsigned: dict[str, Any] = field(default_factory=dict)
 
     def get_state_key(self) -> str | None:
         return self.state_key
@@ -140,12 +142,37 @@ class FakeMemberHandler:
         return event.event_id, 0
 
 
+class FakeDeviceMessageHandler:
+    """Synapse's ``DeviceMessageHandler.send_device_message``, behind ``send_to_device``."""
+
+    def __init__(self) -> None:
+        #: (sender, type, recipient, device ID, content) of every message, in order.
+        self.sent: list[tuple[str, str, str, str, dict[str, Any]]] = []
+        #: Raised by the next call, if set.
+        self.failure: Exception | None = None
+
+    async def send_device_message(
+        self, requester: Any, message_type: str, messages: dict[str, dict[str, Any]]
+    ) -> None:
+        if self.failure is not None:
+            error, self.failure = self.failure, None
+            raise error
+        for user_id, by_device in messages.items():
+            for device_id, content in by_device.items():
+                sender = requester.user.to_string()
+                self.sent.append((sender, message_type, user_id, device_id, content))
+
+
 class FakeHomeServer:
     def __init__(self, server: RoomServer) -> None:
         self.member_handler = FakeMemberHandler(server)
+        self.device_messages = FakeDeviceMessageHandler()
 
     def get_room_member_handler(self) -> FakeMemberHandler:
         return self.member_handler
+
+    def get_device_message_handler(self) -> FakeDeviceMessageHandler:
+        return self.device_messages
 
 
 class RoomServer(FakeModuleApi):
@@ -222,6 +249,8 @@ class RoomServer(FakeModuleApi):
                 resolve(spam_check(event))
         if authorize is not None:
             authorize()
+        if event.state_key is not None and (event.type, event.state_key) in before:
+            event.unsigned["replaces_state"] = before[(event.type, event.state_key)].event_id
         room.timeline.append(event)
         # What the admin API's room context answers for it (FakeAdminApi).
         self.events[event.event_id] = client_event(event)

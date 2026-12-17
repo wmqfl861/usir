@@ -5,8 +5,9 @@ The community lives on hs1; members and an admin come from hs2. Covers the parts
 WP2's acceptance criteria 3, 4, 7, 12 and 13 that need a second server: members of
 the other server joining, being removed, banned and muted; an admin of the other
 server muting a member here; applications from the other server, turned down on one
-server and accepted on the other; and invalid writes from a server that does not
-check them, which the community's own server must ignore, record and undo.
+server and accepted on the other, and an applicant whose server has nobody in the
+space hearing of the refusal; and invalid writes from a server that does not check
+them, which the community's own server must ignore, record and undo.
 """
 
 from __future__ import annotations
@@ -26,6 +27,7 @@ from harness import (
     Homeserver,
     User,
     now_ms,
+    q,
     wait_for,
 )
 
@@ -325,6 +327,62 @@ def test_an_admin_of_the_other_server_takes_an_application_from_there(
     assert status == 403, body
     assert owner.act(space_id, "invite", tom.user_id)[0] == 200
     assert wait_for("tom in the space", lambda: tom.join(space_id)[0] == 200, SETTLE_S)
+
+
+def to_device(user: User, since: str | None) -> tuple[list[dict[str, Any]], dict[str, Any], str]:
+    """One incremental sync: the to-device messages, the rooms and the next token."""
+    path = "/_matrix/client/v3/sync?timeout=0"
+    if since is not None:
+        path += f"&since={q(since)}"
+    body = user.ok("GET", path)
+    return body.get("to_device", {}).get("events", []), body.get("rooms", {}), body["next_batch"]
+
+
+def test_an_applicant_whose_server_has_nobody_in_the_space_hears_the_refusal(
+    hs1: Homeserver, hs2: Homeserver, stamp: str
+) -> None:
+    owner, space_id, _ = community(hs1, stamp, join_mode="approval")
+    rita = hs2.login(f"rita{stamp}")
+    *_, since = to_device(rita, None)
+    status, body = rita.knock(space_id, hs1.name, f"朋友介绍的 {stamp}")
+    assert status == 200, body
+    wait_for("the application on hs1", lambda: owner.membership(space_id, rita.user_id) == "knock")
+    kick = {"user_id": rita.user_id, "reason": f"名额已满 {stamp}"}
+    status, body = owner.call("POST", f"/_matrix/client/v3/rooms/{q(space_id)}/kick", kick)
+    assert status == 200, body
+    removal = owner.state(space_id)[(MEMBER, rita.user_id)]
+    received: list[dict[str, Any]] = []
+    knocking: set[str] = set()
+    left: set[str] = set()
+
+    def told() -> dict[str, Any] | None:
+        nonlocal since
+        events, rooms, since = to_device(rita, since)
+        received.extend(events)
+        knocking.update(rooms.get("knock", {}))
+        left.update(rooms.get("leave", {}))
+        for event in received:
+            if event["type"] == "org.usir.community.application_closed":
+                return event
+        return None
+
+    message = wait_for("the refusal on hs2", told, SETTLE_S)
+    assert message["sender"] == f"@usir-service:{hs1.name}"
+    assert message["content"] == {
+        "v": 1,
+        "community": {"server_name": hs1.name, "space_id": space_id},
+        "outcome": "refused",
+        "event_id": removal["event_id"],
+        "ts": removal["origin_server_ts"],
+        "reason": f"名额已满 {stamp}",
+    }
+    # Synapse sent hs2 the knock's answer but not the leave: nobody of hs2 is in the
+    # space, which is why the message is needed.
+    assert space_id in knocking and space_id not in left
+    # Applying again still works, and the owner sees the new application.
+    status, body = rita.knock(space_id, hs1.name, f"再申请 {stamp}")
+    assert status == 200, body
+    wait_for("the new application", lambda: owner.membership(space_id, rita.user_id) == "knock")
 
 
 @pytest.mark.usefixtures("hs2_without_checks")
