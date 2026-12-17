@@ -486,11 +486,16 @@ pub trait MatrixGateway: Send + Sync {
     /// room. A device has seen a session used in the messages it got in a
     /// sync or from [`Self::event`] and in the messages it sent itself; a
     /// session it took from a key bundle when it joined counts as used
-    /// then. Sessions it has from elsewhere, such as a key backup, stay out
-    /// until it sees them used. A session runs for up to a week or 100
-    /// messages, so some older messages of a session that is handed over
-    /// can be read as well. As after [`Self::invite`], this device's next
-    /// message starts a new session.
+    /// then. Messages that its syncs left out (a sync gives only the
+    /// latest few events of a room, as after the device was offline) count
+    /// as well: before the bundle is built, the device pages back through
+    /// those gaps in the room's timeline as far as `since`, at most 100,000
+    /// encrypted messages an invite, the next invite going on from there.
+    /// Sessions it has from elsewhere, such as a key backup, stay out until
+    /// it sees them used. A session runs for up to a week or 100 messages,
+    /// so some older messages of a session that is handed over can be read
+    /// as well. As after [`Self::invite`], this device's next message starts
+    /// a new session.
     ///
     /// Only in a room whose key rule is [`KeyRule::Community`], and never
     /// to a creator of the room: fails with [`codes::KEY_RULE_MISSING`]
