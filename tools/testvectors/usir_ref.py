@@ -13,6 +13,8 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import json.decoder
+import json.scanner
 import re
 from typing import Any
 
@@ -105,6 +107,7 @@ MAX_DEPTH = 128
 # out of range without converting it. Python refuses to convert more than 4300 digits
 # (sys.get_int_max_str_digits) and would raise a bare ValueError.
 _MAX_SAFE_DIGITS = len(str(MAX_SAFE_INTEGER))
+_OUT_OF_RANGE = MAX_SAFE_INTEGER + 1
 
 
 class CanonicalJsonError(ValueError):
@@ -161,8 +164,12 @@ def _reject_constant(name: str) -> Any:
 
 
 def _parse_int(text: str) -> int:
+    # Not rejected here: a stand-in just out of range, with its sign, which _check
+    # reports where it stands. The faults then come in the order of the core library's
+    # parser, which the review thread's differential tests compare: syntax first, then
+    # the order in the text.
     if len(text.lstrip("-")) > _MAX_SAFE_DIGITS:
-        raise CanonicalJsonError("integer_out_of_range")
+        return -_OUT_OF_RANGE if text.startswith("-") else _OUT_OF_RANGE
     return int(text)
 
 
@@ -170,23 +177,41 @@ def parse_json(text: str) -> Any:
     """Parse JSON text the way verifiers must: no duplicate keys, no NaN or Infinity,
     at most MAX_DEPTH levels.
 
-    Every rejection is a CanonicalJsonError with a reason code, never another exception,
-    also for integers too long to convert and nesting that exhausts the recursion.
+    Every rejection is a CanonicalJsonError with a reason code, never another exception.
+    The levels are counted while reading, so the 129th level is reported where it opens,
+    before any fault after it, as the core library's parser does. An integer too long to
+    convert comes back as +/-(2^53), out of range, for canonical_json to reject.
     """
+    decoder = json.JSONDecoder(
+        object_pairs_hook=_reject_duplicates,
+        parse_constant=_reject_constant,
+        parse_int=_parse_int,
+    )
+    level = 0
+
+    def counted(parse: Any) -> Any:
+        def parse_counted(*args: Any) -> Any:
+            nonlocal level
+            level += 1
+            if level > MAX_DEPTH:
+                raise CanonicalJsonError("invalid_json")
+            try:
+                return parse(*args)
+            finally:
+                level -= 1
+
+        return parse_counted
+
+    decoder.parse_object = counted(json.decoder.JSONObject)
+    decoder.parse_array = counted(json.decoder.JSONArray)
+    # Only the pure Python scanner calls the two above; the C one parses them itself.
+    decoder.scan_once = json.scanner.py_make_scanner(decoder)
     try:
-        value = json.loads(
-            text,
-            object_pairs_hook=_reject_duplicates,
-            parse_constant=_reject_constant,
-            parse_int=_parse_int,
-        )
+        return decoder.decode(text)
     except CanonicalJsonError:
         raise
     except (ValueError, RecursionError) as e:  # json.JSONDecodeError is a ValueError
         raise CanonicalJsonError("invalid_json") from e
-    if not depth_ok(value):
-        raise CanonicalJsonError("invalid_json")
-    return value
 
 
 def canonical_json(value: Any) -> bytes:
