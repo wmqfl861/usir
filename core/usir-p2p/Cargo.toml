@@ -14,7 +14,9 @@ async-trait.workspace = true
 futures.workspace = true
 webrtc.workspace = true
 rtc-shared.workspace = true
-tokio = { workspace = true, features = ["net", "io-util", "rt", "sync"] }
+rtc-ice.workspace = true
+bytes.workspace = true
+tokio = { workspace = true, features = ["net", "io-util", "rt", "sync", "macros"] }
 snow.workspace = true
 hkdf.workspace = true
 sha2.workspace = true
