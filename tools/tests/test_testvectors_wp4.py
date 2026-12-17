@@ -323,7 +323,8 @@ def test_the_strict_reader_refuses_what_signing_md_refuses() -> None:
 # ---------------------------------------------------------------------------
 # Declarations, rotations and chains: a second verifier
 
-_SERVER_NAME = re.compile(r"(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(?::[0-9]{1,5})?")
+# Server names are in lower case (account-id.md).
+_SERVER_NAME = re.compile(r"(?:[a-z0-9.-]+|\[[0-9a-f:.]+\])(?::[0-9]{1,5})?")
 _KEY_USER = re.compile(r"@k([a-z2-7]{32}):(.+)")
 ROTATION = ("usir:key-rotation:v1", {"v", "ctx", "prev_key", "new_key", "ts", "sig"})
 DECLARATION = (
@@ -773,6 +774,15 @@ def test_oidc_reauth_nonces() -> None:
         assert case["nonce"] == _b64url(digest)
         login_nonce = _b64url(hashlib.sha256(b"usir:oidc-nonce:v1" + reauth_id + server_name).digest())
         assert case["login_nonce"] == login_nonce != case["nonce"]
+        assert _SERVER_NAME.fullmatch(case["server_name"]) is not None, case["id"]
+
+
+def test_oidc_nonces_only_for_server_names_in_lower_case() -> None:
+    refused = _load("oidc-nonce/reauth.json")["refused"]
+    assert len(refused) >= 4 and {c["error"] for c in refused} == {"invalid_server_name"}
+    for case in refused:
+        assert _SERVER_NAME.fullmatch(case["server_name"]) is None, case["id"]
+        assert _unb64url(case["reauth_id"]) == bytes(32), case["id"]
 
 
 # ---------------------------------------------------------------------------
@@ -840,8 +850,18 @@ def test_the_schema_examples_are_valid_vectors() -> None:
 
 _URL_RE = re.compile(r"(?P<scheme>[^:/?#]*)://(?P<rest>[^?#]*)(?:\?[^#]*)?(?:#(?P<fragment>.*))?", re.DOTALL)
 _RAW_FRAGMENT_RE = re.compile(r"(?:[A-Za-z0-9\-._~!$&'()*+,;=:@/?]|%[0-9A-Fa-f]{2})*")
-_USER_ID_RE = re.compile(r"@[a-z0-9._=/+-]+:(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(?::[0-9]{1,5})?")
-_SERVER_NAME_RE = re.compile(r"(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(?::[0-9]{1,5})?")
+# Server names in lower case only (account-id.md).
+_USER_ID_RE = re.compile(r"@[a-z0-9._=/+-]+:(?:[a-z0-9.-]+|\[[0-9a-f:.]+\])(?::[0-9]{1,5})?")
+# A key identity (account-id.md): its user link carries the current key as a third segment.
+_KEY_IDENTITY_RE = re.compile(r"@k[a-z2-7]{32}:.*", re.DOTALL)
+_SERVER_NAME_RE = re.compile(r"(?:[a-z0-9.-]+|\[[0-9a-f:.]+\])(?::[0-9]{1,5})?")
+# What a migration code's addresses may not be (usir_types::transport::local_address_allowed).
+_FORBIDDEN_NETWORKS = [
+    ipaddress.ip_network(n)
+    for n in ("0.0.0.0/32", "127.0.0.0/8", "224.0.0.0/4", "255.255.255.255/32",
+              "::/128", "::1/128", "ff00::/8", "fe80::/10", "::ffff:0:0/96")
+]
+_LINK_WHITESPACE = re.compile(r"^[\t\n\f\r ]+|[\t\n\f\r ]+$")
 _SPACE_ID_RE = re.compile(r"![A-Za-z0-9_-]{43}")
 _DEVICE_ID_RE = re.compile(r"[A-Z2-7]{16}")
 _JWT_RE = re.compile(r"(?:[A-Za-z0-9_-]+\.){2}[A-Za-z0-9_-]+")
@@ -902,9 +922,7 @@ def _addresses(text: str) -> list[dict[str, Any]] | None:
         address = ipaddress.ip_address(rest[1 : 1 + size])
         port = int.from_bytes(rest[1 + size : 3 + size], "big")
         rest = rest[3 + size :]
-        if port == 0 or int(address) == 0:
-            return None
-        if address.version == 6 and address in ipaddress.ip_network("::ffff:0:0/96"):
+        if port == 0 or any(address.version == n.version and address in n for n in _FORBIDDEN_NETWORKS):
             return None
         entry = {"ip": str(address), "port": port}
         if entry in out:
@@ -932,6 +950,7 @@ def _read_oidc(fragment: str) -> tuple[str, dict[str, Any]] | str:
 
 
 def _read_link(link: str, domain: str, scheme: str) -> tuple[str, dict[str, Any]] | str:
+    link = _LINK_WHITESPACE.sub("", link)
     if len(link.encode("utf-8")) > 8192:
         return "too_long"
     found = _link_kind(link, domain, scheme)
@@ -952,17 +971,23 @@ def _read_link(link: str, domain: str, scheme: str) -> tuple[str, dict[str, Any]
     parts = [_unquote(s) for s in raw]
     if None in parts:
         return "malformed"
-    if kind == "user" and len(parts) == 2 and _user_id_ok(parts[0]) and _key_ok(parts[1]):
-        return "user", {"user_id": parts[0], "master_key": parts[1]}
+    if kind == "user" and parts and _user_id_ok(parts[0]):
+        key_identity = _KEY_IDENTITY_RE.fullmatch(parts[0]) is not None
+        if len(parts) == (3 if key_identity else 2) and all(_key_ok(p) for p in parts[1:]):
+            fields = {"user_id": parts[0], "master_key": parts[1]}
+            if key_identity:
+                fields["current_key"] = parts[2]
+            return "user", fields
     if kind == "community" and len(parts) == 2:
         if len(parts[0]) <= 255 and _SERVER_NAME_RE.fullmatch(parts[0]) and _SPACE_ID_RE.fullmatch(parts[1]):
             return "community", {"server_name": parts[0], "space_id": parts[1]}
-    if kind == "migration" and len(parts) == 5:
-        _, user_id, device_id, key, addresses = parts
+    if kind == "migration" and len(parts) == 6:
+        _, user_id, device_id, public_key, key, addresses = parts
         entries = _addresses(addresses)
-        if _user_id_ok(user_id) and _DEVICE_ID_RE.fullmatch(device_id) and _key_ok(key) and entries:
-            return "migration", {"version": 1, "user_id": user_id, "device_id": device_id, "key": key,
-                                 "addresses": entries}
+        public_ok = _key_ok(public_key) and _unb64url(public_key) != bytes(32)
+        if _user_id_ok(user_id) and _DEVICE_ID_RE.fullmatch(device_id) and public_ok and _key_ok(key) and entries:
+            return "migration", {"version": 1, "user_id": user_id, "device_id": device_id,
+                                 "public_key": public_key, "key": key, "addresses": entries}
     return "malformed"
 
 
@@ -981,8 +1006,9 @@ def test_link_results_agree_with_a_second_reader() -> None:
         else:
             assert (case["result"], case["kind"], case["fields"]) == ("valid", got[0], _oidc_view(got)), case["id"]
         results.add(case["result"] if case["result"] != "valid" else f"valid {case['kind']}")
-        found = _link_kind(case["link"], domain, scheme)
-        web = found is not None and found[0] in ("user", "community") and _ascii_lower(case["link"]).startswith("https://")
+        trimmed = _LINK_WHITESPACE.sub("", case["link"])
+        found = _link_kind(trimmed, domain, scheme)
+        web = found is not None and found[0] in ("user", "community") and _ascii_lower(trimmed).startswith("https://")
         assert case["web"] == web, case["id"]
     assert results == {
         "valid user", "valid community", "valid migration", "valid oidc",
@@ -1005,7 +1031,10 @@ def test_links_are_written_with_the_encoding_rules() -> None:
         fields = case["fields"]
         kinds.add(case["kind"])
         if case["kind"] == "user":
-            fragment = f"{_quote(fields['user_id'])}/{fields['master_key']}"
+            parts = [_quote(fields["user_id"]), fields["master_key"]]
+            if "current_key" in fields:
+                parts.append(fields["current_key"])
+            fragment = "/".join(parts)
         elif case["kind"] == "community":
             fragment = f"{_quote(fields['server_name'])}/{_quote(fields['space_id'])}"
         else:
@@ -1015,7 +1044,8 @@ def test_links_are_written_with_the_encoding_rules() -> None:
                 for a in fields["addresses"]
             )
             fragment = "/".join(
-                [str(fields["version"]), _quote(fields["user_id"]), fields["device_id"], fields["key"], _b64url(packed)]
+                [str(fields["version"]), _quote(fields["user_id"]), fields["device_id"], fields["public_key"],
+                 fields["key"], _b64url(packed)]
             )
         short = {"user": "u", "community": "c", "migration": "m"}[case["kind"]]
         assert case["app_link"] == f"{scheme}://{short}#{fragment}", case["id"]

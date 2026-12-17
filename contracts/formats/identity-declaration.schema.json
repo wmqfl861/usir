@@ -46,8 +46,9 @@
     },
     "user_id": {
       "type": "string",
-      "pattern": "^@k[a-z2-7]{32}:.+$",
-      "description": "The key-identity account ID (account-id.md) whose 32 characters follow from root_key."
+      "maxLength": 255,
+      "pattern": "^@k[a-z2-7]{32}:([a-z0-9.-]+|\\[[0-9a-f:.]+\\])(:[0-9]{1,5})?$",
+      "description": "The key-identity account ID (account-id.md) whose 32 characters follow from root_key; the server name in lower case."
     },
     "cross_signing_master_key": {
       "description": "Ed25519 public key, 32 bytes, base64url without padding.",

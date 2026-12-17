@@ -13,6 +13,7 @@ Signatures and canonical JSON come from usir_ref.py (contracts/formats/signing.m
 from __future__ import annotations
 
 import hashlib
+import re
 import hmac
 import pathlib
 import unicodedata
@@ -359,6 +360,9 @@ def _declaration_shape(obj: dict[str, Any]) -> str | None:
     # The whole text must be the account ID: Python's "$" would also allow a final newline.
     if parsed["kind"] != "key" or obj["user_id"] != f"@k{parsed['id_part']}:{parsed['server_name']}":
         return "malformed"
+    # In lower case (account-id.md), which usir_ref.py does not check yet.
+    if not server_name_ok(parsed["server_name"]):
+        return "malformed"
     if not _ts_ok(obj["ts"]) or not isinstance(obj["sig"], str):
         return "malformed"
     if not isinstance(obj["chain"], list):
@@ -603,9 +607,19 @@ def verify_rotation_proof(obj: Any, server_name: str, current_key: bytes, now_ms
 OIDC_REAUTH_LABEL = b"usir:oidc-reauth:v1"
 
 
+# A server name by account-id.md, in lower case: what the app signs and puts in nonces.
+_SERVER_NAME_RE = re.compile(r"([a-z0-9.-]+|\[[0-9a-f:.]+\])(:[0-9]{1,5})?")
+
+
+def server_name_ok(server_name: str) -> bool:
+    return len(server_name) <= 255 and _SERVER_NAME_RE.fullmatch(server_name) is not None
+
+
 def oidc_reauth_nonce_preimage(reauth_id: bytes, server_name: str) -> bytes:
     if len(reauth_id) != CHALLENGE_BYTES:
         raise ValueError("a reauth_id has 32 bytes")
+    if not server_name_ok(server_name):
+        raise ValueError("invalid_server_name")
     return OIDC_REAUTH_LABEL + reauth_id + server_name.encode("utf-8")
 
 

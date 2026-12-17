@@ -274,6 +274,24 @@
       "result": "malformed"
     },
     {
+      "id": "upper-case-server-name",
+      "note": "Server names are lower case (account-id.md): one server, one way to write it.",
+      "declaration": {
+        "v": 1,
+        "ctx": "usir:identity-declaration:v1",
+        "root_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+        "current_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+        "chain": [],
+        "user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:HS1.usir.test",
+        "cross_signing_master_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+        "ts": 1797465600000,
+        "sig": "i_6z43BT3vWYQW5k5LWEAjR92l9JWYgOrJ31T3Y6uqisOTyLCwgr4juLC32-SC7LXNf6zEDKUKaic0VyJK7mCg"
+      },
+      "expected_user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test",
+      "actual_master_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "result": "malformed"
+    },
+    {
       "id": "chain-item-extra-field",
       "declaration": {
         "v": 1,

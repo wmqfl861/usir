@@ -21,6 +21,13 @@
   - `core/usir-security::links`：读写四种链接，迁移的一次性密钥和身份令牌用完清零、`Debug` 不显示。
   - 测试向量 `contracts/testvectors/links/links.json`：12 条写法、118 条读法；`tools/tests/test_testvectors_wp4.py` 用 `urllib.parse` 和正则表达式另写了一套读法复核。
   - 以上在 #181 合并。WP10 确认了回调页和 `/u`、`/c` 的做法，并用浏览器改写过的地址跑过 `web` 的 46 条样例，结果不变；按它的意见，Google 的授权请求改成照文档带 `scope=openid email`（只带 `openid` 文档没写行不行，WP1 有了凭据后试），并写明 App 登记整段路径的写法（Android 的 `android:path`、iOS 的 `components`）。WP5 对照 `LocalInvite` 确认了迁移二维码。
+- 按审核线程对 #181 的评审改了链接和二维码（#LINKS_PR）：
+  - 入口：`open_link` 带上入口（当面核对的扫码、迁移页面的扫码、通用扫码、点开的链接、粘贴），每种链接只在规定的入口起作用：只有当面核对的扫码能把对方标为已核对，迁移二维码只收迁移页面里的扫码，回调只收点开的链接；联系别的服务器之前先请用户确认；认不出的链接只打开 `http` 和 `https`。C1 的这个参数请 0B 加。
+  - 用户链接：密钥身份多一段当前密钥，当面核对只接受以它结尾的声明的链（#294 复核的重要 1；`verify_in_person` 随 #294 的后续 PR 改）。
+  - 迁移二维码：加上新手机为每张二维码新生成的 X25519 公钥（WP5 的面对面握手是 NKpsk0），地址按 C2 的 `local_address_allowed`（不许环回、组播、广播、IPv6 链路本地等），二维码最多显示 2 分钟、只接受一次握手；旧手机只收迁移页面的扫码，现取接管状态，连接前请用户确认，只连同一网段的地址。
+  - 第三方登录的回调：写明 `state` 挡什么、不挡什么；Android 上回调依次走 Auth Tab、App 认领的 https 回调、回调页（用写明包名的 intent 链接交还）；提交前显示令牌里的账号，注册出新账号时明说。
+  - 服务器名只认小写，账号 ID、签名、两个随机数函数和链接用同一条规则（#250 复核的建议 7）；写链接之前先核对，只写读得回来的；首尾空白由核心库去掉。
+  - 样例：链接 13 条写法、153 条读法；`oidc-nonce/reauth.json` 的 `refused` 列出不计算随机数的服务器名；身份声明加了服务器名大写的一例。威胁模型 `docs/threat-models/wp4-links.md`。
 - C2 的 `IdentityProvider`（`core/usir-types/src/identity.rs`）有了方法，替身是 `usir_testkit::identity::FakeIdentity`，先交给 WP3、WP5、WP6：
   - 本机的密钥身份：新建（返回推导出的账号 ID 和只显示一次的助记词）、凭助记词恢复（两种语言）、查看、删除，以及密钥登录的签名和二次验证的签名（单独的 `usir:key-reauth:v1`，带上用途，两种签名互不通用）；签名里的服务器名必须是 App 自己定的，不取服务器自报的。交叉签名建好之后发布身份声明，每份的 `ts` 都晚于它替换的那份。
   - 联系人的身份：`check_contact` 给出对方现在的主公钥、是否已核对，密钥身份再给出声明的核对结果、更换链的比较、主公钥和接受过的比较，以及根 ID 是从哪些账号认识的。`IdentityCheck::verdict` 把结果归成四种：没有异议、没有绑定、要用户确认、警告；`IdentityCheck::action` 再结合私聊登记的主公钥给出做法（继续、先问、拒绝）。记忆的规则见下面 #205 评审之后的一条。
@@ -56,13 +63,14 @@
 
 ## 下一步
 
-1. 按审核线程对 #181 的评审补齐链接和二维码：按入口区分能做什么，迁移二维码的地址只限同一网段、连接前确认、带上新手机的公钥（和 WP5 定），第三方登录回调的保护范围；威胁模型补上这一部分。同一个 PR 做 #250 复核的建议 7：两个随机数函数和账号 ID 的解析只认小写的服务器名。
-2. 持有证明和单独的更换声明补上按原文核对的样例和 Rust 的 `verify_rotation_proof_text`（#250 复核的建议 6）。
-3. `IdentityProvider` 的真实实现：种子放进 `SecretStore`，链的记忆和记录密钥放进存档，加密记录按 `usir-sealed-v1`（用 RustCrypto 的 XChaCha20-Poly1305，跑 `sealed/sealed.json`；要 WP3 在工作区的根文件里加 `chacha20poly1305`，锁文件里已有 0.11.0）；替身和真实实现跑同一套一致性测试。要 WP3 在 `MatrixGateway` 里补读写资料字段（`org.usir.identity`），在 `CryptoGateway` 里补验证状态、恢复密钥、密钥存储里的自定义密钥（`org.usir.record_key`）、身份和设备变化的事件。
-4. 举报证据的会话导出：WP3 在 #266 给 `CryptoGateway` 加上了 `export_room_keys`（每个会话一份 C3 的 `MegolmEvidence`），WP4 把它接进核心库的举报流程（ADR 0003）。
-5. 密钥文件、联系人清单的格式细节和样例。
-6. 验证 09（换手机时的迁移与恢复）：两台命令行客户端在开发环境里试备份文件、从服务器恢复（恢复密钥、恢复密码、旧设备）、只读导入和面对面迁移的可行性，写报告。
-7. 协议说明、需求追踪表里 WP4 牵头的行，命令行客户端的密钥身份注册和登录（和 WP3 一起）。
+1. #294 复核的后续 PR：声明加主密钥的签名（`master_sig`），`verify_in_person` 按二维码里的当前密钥核对链、没有声明时也记下它，更换做到一半时恢复的手机从密钥存储里的新秘密取链，以及复核的其余各条。
+2. C1 的 `open_link` 带上入口之后（0B 第二步），写按入口处理的核心库测试（`wp4-links.md` 的 T1、T2、T10、T12）。
+3. 持有证明和单独的更换声明补上按原文核对的样例和 Rust 的 `verify_rotation_proof_text`（#250 复核的建议 6）。
+4. `IdentityProvider` 的真实实现：种子放进 `SecretStore`，链的记忆和记录密钥放进存档，加密记录按 `usir-sealed-v1`（用 RustCrypto 的 XChaCha20-Poly1305，跑 `sealed/sealed.json`；要 WP3 在工作区的根文件里加 `chacha20poly1305`，锁文件里已有 0.11.0）；替身和真实实现跑同一套一致性测试。要 WP3 在 `MatrixGateway` 里补读写资料字段（`org.usir.identity`），在 `CryptoGateway` 里补验证状态、恢复密钥、密钥存储里的自定义密钥（`org.usir.record_key`）、身份和设备变化的事件。
+5. 举报证据的会话导出：WP3 在 #266 给 `CryptoGateway` 加上了 `export_room_keys`（每个会话一份 C3 的 `MegolmEvidence`），WP4 把它接进核心库的举报流程（ADR 0003）。
+6. 密钥文件、联系人清单的格式细节和样例。
+7. 验证 09（换手机时的迁移与恢复）：两台命令行客户端在开发环境里试备份文件、从服务器恢复（恢复密钥、恢复密码、旧设备）、只读导入和面对面迁移的可行性，写报告。
+8. 协议说明、需求追踪表里 WP4 牵头的行，命令行客户端的密钥身份注册和登录（和 WP3 一起）。
 
 ## 已经达到的验收标准
 
@@ -75,8 +83,9 @@
 
 ## 正在等什么
 
-- 审核线程复核 #205 评审和 #250 复核的修改；#181 的修改改完之后再请它复核。
-- WP1 在 C3 加：`verifyKey` 的 `login_only`；`rotateKey` 收持有证明，接受更换时登出其他设备、取消进行中的接管。
+- 审核线程复核 #181 评审的修改（#LINKS_PR）。
+- 0B 在 C1 的 `open_link` 加上入口；WP0 把 `tools/testvectors/usir_ref.py` 和 `contracts/events/defs.schema.json` 的服务器名也改成只认小写，并给账号 ID 的样例加上大写服务器名的反例。
+- WP1 在 C3 加 `verifyKey` 的 `login_only`、`rotateKey` 收持有证明，接受更换时登出其他设备、取消进行中的接管：在 #328。
 - WP3 的 PR 4（交叉签名的重置、恢复、资料字段），以及上面第 3 条要它补的方法。
 
 ## 需要的真实凭据
