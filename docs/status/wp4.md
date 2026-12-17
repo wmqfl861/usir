@@ -20,10 +20,17 @@
   - 第三方登录的回调：官网静态页 `/oidc`，登录服务把结果放在井号后面，页面原样经 `usir://oidc#` 交还 App；App 只认自己这次登录的 `state`。
   - `core/usir-security::links`：读写四种链接，迁移的一次性密钥和身份令牌用完清零、`Debug` 不显示。
   - 测试向量 `contracts/testvectors/links/links.json`：12 条写法、118 条读法；`tools/tests/test_testvectors_wp4.py` 用 `urllib.parse` 和正则表达式另写了一套读法复核。
+  - 以上在 #181 合并。WP10 确认了回调页和 `/u`、`/c` 的做法，并用浏览器改写过的地址跑过 `web` 的 46 条样例，结果不变；按它的意见，Google 的授权请求改成照文档带 `scope=openid email`（只带 `openid` 文档没写行不行，WP1 有了凭据后试），并写明 App 登记整段路径的写法（Android 的 `android:path`、iOS 的 `components`）。WP5 对照 `LocalInvite` 确认了迁移二维码。
+- C2 的 `IdentityProvider`（`core/usir-types/src/identity.rs`）有了方法，替身是 `usir_testkit::identity::FakeIdentity`，先交给 WP3、WP5、WP6：
+  - 本机的密钥身份：新建（返回推导出的账号 ID 和只显示一次的助记词）、凭助记词恢复（两种语言）、查看、删除，以及密钥登录和二次验证的签名；交叉签名建好之后发布身份声明。
+  - 联系人的身份：`check_contact` 给出对方现在的主公钥、是否已核对，密钥身份再给出声明的核对结果和更换链的比较，记住每个根 ID 见过的最长的链；`remember_chain_end` 收下对方记录里的链末端，只从服务器恢复时用。`IdentityCheck::verdict` 把结果归成三种：一致、没有绑定（密钥身份还没有声明、也没见过它的链）、警告。
+  - 加密记录：`seal` 和 `unseal`，没有记录密钥时报 `USIR_SECURITY_RECORD_KEY_MISSING`，解不开的记录一律当作读不到。
+  - 事件：联系人的核对结果变了、用户确认了对方的新身份、账号的设备变了。
+  - 替身和真实实现行为一致，但不做密码学，也不按 C7 的格式：密钥是随机字节，根 ID 只是形状对，签名和封装用 SipHash，助记词用 BIP-39 的词表但校验位更简单。它另有测试用的控制：更换密钥、确认联系人、设备变化、没有记录密钥，以及服务器能做的替换和删除声明。
 
 ## 下一步
 
-1. `IdentityProvider` 的方法和 `usir_testkit::identity` 的替身，先交付给 WP3、WP5；再接真实实现（链的记忆存进存档）。要 WP3 在 `CryptoGateway` 里补的方法（验证状态、恢复密钥、密钥存储里的自定义密钥、身份变化的事件）随签名一起发给 WP3。
+1. `IdentityProvider` 的真实实现：种子放进 `SecretStore`，链的记忆和记录密钥放进存档，加密记录按 `usir-sealed-v1`，补上 `contracts/testvectors/sealed/` 的样例；替身和真实实现跑同一套一致性测试。要 WP3 在 `MatrixGateway` 里补读写资料字段（`org.usir.identity`），在 `CryptoGateway` 里补验证状态、恢复密钥、密钥存储里的自定义密钥（`org.usir.record_key`）、身份和设备变化的事件。
 2. 举报证据的会话导出：WP3 在 `CryptoGateway` 里加按事件导出的 `export_room_keys`，WP4 包一层转成 C3 的 `MegolmEvidence`（ADR 0003）。
 3. 密钥文件、加密记录、联系人清单的格式细节和样例。
 4. 验证 09（换手机时的迁移与恢复）：两台命令行客户端在开发环境里试备份文件、从服务器恢复（恢复密钥、恢复密码、旧设备）、只读导入和面对面迁移的可行性，写报告。
@@ -31,18 +38,18 @@
 
 ## 已经达到的验收标准
 
-- 第 1 条：Rust（`core/usir-security/tests/vectors.rs`）和 Python（参考实现，以及 `tools/tests/test_testvectors_wp4.py` 另写的复核）对账号 ID、签名、身份声明、更换链和链接的同一组样例给出相同的结果。还差官网：WP10 的跳转页要跑 `links/links.json` 里 `web` 为 true 的那些。
+- 第 1 条：Rust（`core/usir-security/tests/vectors.rs`）和 Python（参考实现，以及 `tools/tests/test_testvectors_wp4.py` 另写的复核）对账号 ID、签名、身份声明、更换链和链接的同一组样例给出相同的结果。WP1 的服务器对 `identity/key-login.json` 的 15 条样例跑过（#196），作为登录和二次验证的应答都和样例一致。还差官网：WP10 的跳转页在第三阶段跑 `links/links.json` 里 `web` 为 true 的那些。
 - 第 4 条的格式部分：任何一个字段改动、主公钥不符、链断开都核对失败并给出原因（样例 `identity/declarations.json` 的 `changed-*`、`master-key-mismatch`、`chain-*`）。App 里的显示还没做。
 
 ## 没有解决的问题
 
 - 更换密钥之后换服务器：注册只认根密钥的签名，根密钥换掉之后到新服务器注册需要带上更换链，C3 的 `key/verify` 现在不收链。等 WP1 第三阶段做更换接口时一起定。
-- 第三方登录回调页的路径（暂定 `/oidc`）和页面的做法要 WP10 确认；迁移二维码的内容要 WP5 对照 `LocalInvite` 确认。确认之前若有改动，按约定试行期的规则改。
+- 更换过密钥之后，只凭助记词和服务器名找不到账号：后来的密钥推导不出账号 ID，`key/verify` 不带 `user_id` 时又只按密钥推导的账号找。要么让用户另外输入账号 ID，要么 C3 在不带 `user_id` 时也按当前密钥找账号（WP1）。第三阶段做更换密钥时和 WP1 一起定，`restore_key_identity` 到时加参数。
 
 ## 正在等什么
 
-- 审核线程对 C7 冻结项（#165 和链接）的安全评审意见。
-- WP10 确认回调页，WP5 确认迁移二维码，WP3 的 `export_room_keys`。
+- 审核线程对 C7 冻结项（#165 和 #181）的安全评审意见。
+- WP3 的 `export_room_keys`（放在它带历史的邀请那个 PR 里），以及上面第 1 条要它补的方法。
 
 ## 需要的真实凭据
 
