@@ -170,6 +170,19 @@ def test_the_client_address_is_sent_on_two_path_groups_only() -> None:
     assert CADDY_LINES.count("import no_forwarding_headers") == 2
 
 
+def test_the_proxy_answers_the_server_well_known_itself() -> None:
+    # Passed on to Synapse it would fail while Synapse restarts, and a server that
+    # has just started would then try port 8448 for an hour.
+    start = CADDY_LINES.index("handle /.well-known/matrix/server {")
+    block = CADDY_LINES[start : CADDY_LINES.index("}", start)]
+    assert block[1:] == [
+        "header Content-Type application/json",
+        'respond `{"m.server":"{$USIR_DOMAIN}:443"}` 200',
+    ]
+    # Before the catch-all handle that passes everything else on.
+    assert start < CADDY_LINES.index("handle {")
+
+
 TURN = {
     line.strip()
     for line in (DEPLOY / "coturn" / "turnserver.conf").read_text(encoding="utf-8").splitlines()
