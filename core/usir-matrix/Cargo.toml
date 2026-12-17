@@ -17,6 +17,8 @@ matrix-sdk-base.workspace = true
 async-trait.workspace = true
 futures.workspace = true
 serde_json.workspace = true
+# The secrets the crypto store wrapper passes through (stores.rs).
+zeroize.workspace = true
 
 [dev-dependencies]
 usir-testkit.workspace = true

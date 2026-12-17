@@ -1,6 +1,39 @@
 # WP3 客户端核心底座
 
-- 阶段：未开启（0B 第一步完成后开启）
-- 更新时间：2026-12-16
+- 阶段：第一阶段（到 G1）
+- 更新时间：2026-12-17
 
-开启后由本工作包的线程按 [_template.md](_template.md) 的格式维护这一页。开启之前，本工作包负责的文件由 WP0 代管，见根目录 `OWNERS.yaml` 的 `caretakers`。
+## 做到哪一步
+
+第一批：密钥接收者的规则。
+
+- 接口（C2，`core/usir-types/src/matrix.rs`）：每个加密房间一条 `KeyRule`，社群的房间是 `Community`（房间的创建者，也就是服务账号，永远收不到房间密钥），私聊是 `Direct { peer, master_key }`（只有登记的对方，而且只在它当前的主密钥是登记的那把时）。没有规则的房间不发任何房间密钥。新增 `set_key_rule`、`key_rule`、`members`（不收窄的成员列表），同步里的 `KeyRuleAlert`（创建者有带密钥的设备、私聊里多出的账号、对方的主密钥变了），错误码 `USIR_MATRIX_KEY_RULE_MISSING` 和 `USIR_MATRIX_PEER_KEY_CHANGED`。私聊里第三个账号的事件不交给调用方。
+- 真实实现（`core/usir-matrix`）：包装 matrix-sdk 的状态存储和加密存储，前者让 SDK 挑收件人时只看到规则里的账号，后者在房间密钥发出之前核对每一台收件设备，不对就整个拒绝，什么也不发。不改 SDK。做法、理由和升级 SDK 时要核对的地方见 [ADR 0008](../adr/0008-key-recipient-rules.md)。
+- 假实现（`usir_testkit::matrix::FakeMatrix`）按同样的规则发密钥、报告和过滤。
+- 测试：Matrix 一致性测试新增 4 个，假实现和本地 Synapse 上的真实实现都跑：`messages_need_a_key_rule`、`community_creators_never_get_room_keys`、`direct_chats_keep_third_accounts_out`、`direct_chats_need_the_registered_master_key`。真服务器上的两个对抗测试直接检查创建者和第三个账号没有收到发送方的任何 to-device 消息。`usir-matrix` 的单元测试覆盖加密存储那一道的每种拒绝，其中“服务器替对方换身份”一项用真实的 `OlmMachine` 造出两套交叉签名身份。故意改坏代码复核过这些测试会失败，见 ADR 0008。
+
+## 下一步
+
+1. C2 的其余部分：邀请时带不带以前消息的密钥（照规则），成员操作，按 ID 取事件，发送去重的事务 ID，登出，资料，忽略名单，推送；`CryptoGateway` 的验证状态、恢复密钥、自定义的加密密钥（`org.usir.record_key`）、密钥的导入导出、身份变化。
+2. 本地存档：SQLCipher 的表结构、迁移器、Linux 的 SecretStore；然后是验证报告 08（一百万条消息的冷启动、打开会话和翻页）。
+3. `ServerApi`，第三方登录的随机数对照 C7 的测试向量；处理 WP3 的接口约定变更 issue（#13、#22、#31、#35、#46、#56、#66、#125、#142、#146、#159）。
+4. `DiagnosticsApi` 和 `usir-core` 的组装；0B 第二步（#139）合并之后做 C1 的对象、Mock 和 Dart 绑定。
+
+## 已经达到的验收标准
+
+- 第 5 条（密钥接收者的对抗测试）：社群的创建者收不到房间密钥，它有带密钥的设备时报告；私聊里的第三个账号从双方都收不到房间密钥，它的消息也不交给双方；没有规则的房间不发任何密钥；对方的主密钥和登记的不一致时不发，接受新密钥之后才发。证据：`usir_testkit::matrix::conformance` 里的上述 4 个测试，在 CI 的 `test`（假实现）和 `devserver`（本地 Synapse）两项里运行；`usir-matrix/src/key_rules.rs` 的单元测试，包括 `peers_get_room_keys_only_on_devices_of_the_registered_key`。
+
+## 没有解决的问题
+
+- 社群规则里的创建者以账号自己的服务器报告的 `m.room.create` 为准。客户端和服务器之间的接口不给事件的哈希，客户端没法按房间版本 12 的规则用房间 ID 核对它（ADR 0008 的“影响”）。
+- RUSTSEC-2026-0502（#6）：0B 定在 2027-01-31 复查。
+- Android 上的 rustls-platform-verifier（#74），和 WP9 一起做。
+
+## 正在等什么
+
+- C1 的对象和 `usir-ffi` 的入口部分：等 0B 第二步（#139）把 `core/usir-ffi/` 和 `core/rust-toolchain.toml` 交给 WP3。
+- 私聊规则的使用：WP5 每次启动后给登记的私聊设 `KeyRule::Direct`，这不挡 WP3 的其余工作。
+
+## 需要的真实凭据
+
+无

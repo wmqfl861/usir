@@ -35,6 +35,15 @@
 //! verified, which comes with WP4's device verification. Inviting does not
 //! hand over the keys of earlier messages.
 //!
+//! On top of that, the key rule of each room ([`usir_types::matrix::KeyRule`])
+//! decides which accounts get its room keys, in two steps inside the SDK's
+//! stores (`docs/adr/0008-key-recipient-rules.md`): the state store lists
+//! only the rule's accounts as the room's members when the SDK picks the
+//! recipients of a room key, and the crypto store refuses to save a room key
+//! that is about to go to any other device, so nothing is sent then. The
+//! member list the caller reads comes from the member events and is not
+//! narrowed.
+//!
 //! Still to do by WP3: see the list in [`usir_types::matrix`]; also the
 //! trust requirement for decrypting (now the SDK's default, which decrypts
 //! messages from unsigned devices too), refresh tokens and reporting changed
@@ -47,6 +56,8 @@
 mod client;
 mod convert;
 mod error;
+mod key_rules;
 pub mod selfcheck;
+mod stores;
 
 pub use client::{KeyRecipients, MatrixClient, MatrixConfig};
