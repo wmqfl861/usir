@@ -154,6 +154,16 @@ def test_listing_an_invite_only_community_is_refused(community: tuple[Server, st
     assert error.errcode == "USIR_COMMUNITY_UNSUPPORTED_CHANGE"
 
 
+def test_a_listing_takes_only_a_category_key_of_the_directory(
+    community: tuple[Server, str],
+) -> None:
+    server, space_id = community
+    listing = {"v": 1, "listed": True, "category": "Board Games", "tags": ["桌游"], "lang": "zh"}
+    error = refused(server, OWNER, space_id, ev.LISTING, listing)
+    assert (error.code, error.errcode) == (403, "USIR_COMMUNITY_INVALID_STATE")
+    write(server, OWNER, space_id, ev.LISTING, {**listing, "category": "board_games"})
+
+
 @pytest.mark.parametrize("checked", [True, False])
 def test_communities_of_other_servers_are_checked_unless_switched_off(checked: bool) -> None:
     hs1 = start_server()

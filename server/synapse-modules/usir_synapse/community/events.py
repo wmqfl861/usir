@@ -309,7 +309,9 @@ def parse_listing(content: Any) -> Listing:
     listed = _bool(c["listed"], "listed")
     if listed:
         _has(c, "category", "tags", "lang")
-    category = _str(c["category"], "category", max_len=64) if "category" in c else None
+    category = (
+        _match(c["category"], "category", _CATEGORY_RE, max_len=32) if "category" in c else None
+    )
     tags = None
     if "tags" in c:
         raw = c["tags"]

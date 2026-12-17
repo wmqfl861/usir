@@ -14,6 +14,10 @@ message content.
 - ``reconciler``: the passes that reach it; ``store``: the tables it keeps.
 - ``callbacks``: layer 1 in ``check_event_allowed``, triggers in ``on_new_event``.
 - ``http``: ``POST /_usir/client/v1/communities``.
+- ``preview``: the preview for a link or QR code, ``GET /_usir/client/v1/communities/preview``,
+  and ``GET /_usir/public/v1/join_info/{space_id}``, which other servers fetch from it.
+- ``reachability``: whether this server reached another one recently,
+  ``GET /_usir/client/v1/servers/{server_name}/reachability``.
 
 ``setup`` returns the ``Community``; ``UsirModule`` calls its ``start``.
 
@@ -34,6 +38,13 @@ from usir_synapse.community import events as ev
 from usir_synapse.community.callbacks import Callbacks
 from usir_synapse.community.http import CreateCommunity
 from usir_synapse.community.matrix import ModuleRooms
+from usir_synapse.community.preview import (
+    JoinInfoEndpoint,
+    PreviewEndpoint,
+    Previews,
+    synapse_fetchers,
+)
+from usir_synapse.community.reachability import ReachabilityEndpoint, synapse_probe
 from usir_synapse.community.reconciler import Reconciler
 from usir_synapse.community.remote import RemoteRooms
 from usir_synapse.community.rules import Limits
@@ -142,6 +153,14 @@ class Community:
             limits=self.limits,
             default_retention_days=lambda: self.retention_days()[0],
         )
+        self.previews = Previews(self.rooms, self.store, ctx.service.user_id, ctx.clock_ms)
+        self.join_info = JoinInfoEndpoint(self.previews, ctx.limiter)
+        self.preview = PreviewEndpoint(
+            self.previews, ctx.policy, ctx.limiter, ctx.api.server_name, *synapse_fetchers(ctx.api)
+        )
+        self.reachability = ReachabilityEndpoint(
+            synapse_probe(ctx.api), ctx.policy, ctx.limiter, ctx.api.server_name, ctx.clock_ms
+        )
         self._last_full_pass_ms: int | None = None
         #: Channel room ID -> (kind, key) of this server's channels; neither changes.
         self._channels: dict[str, tuple[str, str]] = {}
@@ -187,6 +206,30 @@ class Community:
         ctx = self.ctx
         ctx.router.add(
             Group.CLIENT, "POST", "/communities", self.create, access=Access.USER, owner=OWNER
+        )
+        ctx.router.add(
+            Group.CLIENT,
+            "GET",
+            "/communities/preview",
+            self.preview,
+            access=Access.USER,
+            owner=OWNER,
+        )
+        ctx.router.add(
+            Group.PUBLIC,
+            "GET",
+            "/join_info/{space_id}",
+            self.join_info,
+            access=Access.NONE,
+            owner=OWNER,
+        )
+        ctx.router.add(
+            Group.CLIENT,
+            "GET",
+            "/servers/{server_name}/reachability",
+            self.reachability,
+            access=Access.USER,
+            owner=OWNER,
         )
         ctx.api.register_third_party_rules_callbacks(
             check_event_allowed=self.callbacks.check_event_allowed,
@@ -271,7 +314,7 @@ class Community:
 
 
 def setup(ctx: ModuleContext, config: Mapping[str, Any]) -> Community:
-    """Define tunables, add the route, register callbacks and hooks."""
+    """Define tunables, add the routes, register callbacks and hooks."""
     if config:
         raise ValueError(f"usir_synapse.community takes no options yet: {sorted(config)}")
     community = Community(ctx)

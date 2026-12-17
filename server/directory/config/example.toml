@@ -42,3 +42,11 @@ page_size = 20
 max_offset = 1000
 # The official server forwards the searches of all its users.
 unlimited_callers = []
+
+[reports]
+# Reports of listed communities that servers announce; the directory fetches
+# each one back from the reporting server.
+per_server_per_hour = 100
+waiting_max = 100        # announcements waiting for their pickup, then 429
+concurrency = 4
+max_copy_bytes = 2097152

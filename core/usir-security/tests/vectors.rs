@@ -1,0 +1,575 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! The C7 test vectors of `contracts/testvectors/`: account IDs, canonical
+//! JSON, signatures, and WP4's identity formats and links. Every case of
+//! every file these formats cover runs here, so Rust gives the same answers
+//! as the Python reference implementation, the server modules and the
+//! website.
+
+use std::net::{IpAddr, SocketAddr};
+use std::path::PathBuf;
+
+use hkdf::Hkdf;
+use serde_json::Value as Json;
+use sha2::{Digest as _, Sha256};
+use usir_security::account_id::{self, AccountKind};
+use usir_security::canonical_json::{self, Value};
+use usir_security::declaration::{self, ChainComparison};
+use usir_security::key_login;
+use usir_security::links::{Link, MigrationCode, OidcOutcome, Site};
+use usir_security::mnemonic::{self, Language};
+use usir_security::seed::IdentitySeed;
+use usir_security::{b64, signing};
+use usir_types::time::Timestamp;
+
+fn load(rel: &str) -> Json {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../contracts/testvectors")
+        .join(rel);
+    let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let data: Json = serde_json::from_str(&text).unwrap();
+    assert_eq!(data["format"], "usir-testvectors-v1", "{rel}");
+    data
+}
+
+fn cases<'a>(data: &'a Json, section: &str) -> &'a [Json] {
+    data[section]
+        .as_array()
+        .unwrap_or_else(|| panic!("no section {section}"))
+}
+
+fn text<'a>(case: &'a Json, field: &str) -> &'a str {
+    case[field]
+        .as_str()
+        .unwrap_or_else(|| panic!("{}: no {field}", case["id"]))
+}
+
+fn id(case: &Json) -> &str {
+    text(case, "id")
+}
+
+fn hex(text: &str) -> Vec<u8> {
+    (0..text.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&text[i..i + 2], 16).unwrap())
+        .collect()
+}
+
+fn to_hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn key32(text: &str) -> [u8; 32] {
+    b64::decode_array(text).unwrap_or_else(|| panic!("not a key: {text}"))
+}
+
+fn seed(case: &Json) -> IdentitySeed {
+    IdentitySeed::from_bytes(hex(text(case, "seed_hex")).try_into().unwrap())
+}
+
+/// A JSON value of a vector file as our own value, through its text.
+fn value(json: &Json) -> Value {
+    canonical_json::parse(&serde_json::to_string(json).unwrap()).unwrap()
+}
+
+// ---------------------------------------------------------------------------
+// account-id/
+
+#[test]
+fn regular_account_ids() {
+    let data = load("account-id/regular.json");
+    for case in cases(&data, "derive") {
+        let random: [u8; 10] = hex(text(case, "random_hex")).try_into().unwrap();
+        let localpart = account_id::regular_localpart(&random);
+        assert_eq!(localpart, text(case, "localpart"), "{}", id(case));
+        let user_id = account_id::user_id(&localpart, text(case, "server_name")).unwrap();
+        assert_eq!(user_id, text(case, "user_id"), "{}", id(case));
+    }
+}
+
+#[test]
+fn key_account_ids() {
+    let data = load("account-id/key.json");
+    for case in cases(&data, "derive") {
+        let root = key32(text(case, "root_public_key"));
+        let preimage = [account_id::KEY_ID_LABEL, &root].concat();
+        assert_eq!(to_hex(&preimage), text(case, "preimage_hex"), "{}", id(case));
+        assert_eq!(
+            to_hex(&Sha256::digest(&preimage)[..20]),
+            text(case, "digest20_hex"),
+            "{}",
+            id(case)
+        );
+        let localpart = account_id::key_localpart(&root);
+        assert_eq!(localpart, text(case, "localpart"), "{}", id(case));
+        assert_eq!(
+            account_id::user_id(&localpart, text(case, "server_name")).unwrap(),
+            text(case, "user_id")
+        );
+    }
+}
+
+#[test]
+fn account_id_parsing() {
+    for file in ["account-id/regular.json", "account-id/key.json"] {
+        let data = load(file);
+        for case in cases(&data, "parse") {
+            let got = account_id::parse(text(case, "input"));
+            match case.get("error") {
+                Some(error) => assert_eq!(got.err().map(|e| e.code()), error.as_str(), "{file} {}", id(case)),
+                None => {
+                    let parsed = got.unwrap_or_else(|e| panic!("{file} {}: {e}", id(case)));
+                    let kind = match parsed.kind {
+                        AccountKind::Regular => "regular",
+                        AccountKind::Key => "key",
+                    };
+                    let result = &case["result"];
+                    assert_eq!(kind, text(result, "kind"), "{}", id(case));
+                    assert_eq!(parsed.id_part, text(result, "id_part"), "{}", id(case));
+                    assert_eq!(parsed.server_name, text(result, "server_name"), "{}", id(case));
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// signing/
+
+#[test]
+fn canonical_json_cases() {
+    let data = load("signing/canonical-json.json");
+    for case in cases(&data, "cases") {
+        let got = canonical_json::parse(text(case, "input")).and_then(|v| v.to_canonical());
+        match case.get("error") {
+            Some(error) => assert_eq!(got.err().map(|e| e.code()), error.as_str(), "{}", id(case)),
+            None => {
+                let canonical = got.unwrap_or_else(|e| panic!("{}: {e}", id(case)));
+                assert_eq!(canonical, text(case, "canonical"), "{}", id(case));
+                assert_eq!(
+                    to_hex(canonical.as_bytes()),
+                    text(case, "canonical_hex"),
+                    "{}",
+                    id(case)
+                );
+            }
+        }
+    }
+}
+
+fn signing_keys(data: &Json) -> Vec<(String, ed25519_dalek::SigningKey)> {
+    cases(data, "keys")
+        .iter()
+        .map(|k| {
+            let key = ed25519_dalek::SigningKey::from_bytes(&key32(text(k, "seed")));
+            assert_eq!(b64::encode(&key.verifying_key().to_bytes()), text(k, "public_key"));
+            (id(k).to_owned(), key)
+        })
+        .collect()
+}
+
+#[test]
+fn ed25519_known_answers_and_signing() {
+    use ed25519_dalek::Signer as _;
+    let data = load("signing/ed25519.json");
+    let keys = signing_keys(&data);
+    let key = |name: &str| &keys.iter().find(|(n, _)| n == name).unwrap().1;
+    for case in cases(&data, "ed25519_known_answer") {
+        let signature = key(text(case, "key")).sign(&hex(text(case, "message_hex")));
+        assert_eq!(
+            to_hex(&signature.to_bytes()),
+            text(case, "signature_hex"),
+            "{}",
+            id(case)
+        );
+    }
+    for case in cases(&data, "sign") {
+        let Value::Object(mut object) = value(&case["object"]) else {
+            panic!("{}", id(case))
+        };
+        let input = signing::signing_input(&object).unwrap();
+        assert_eq!(
+            String::from_utf8(input).unwrap(),
+            text(case, "signing_input"),
+            "{}",
+            id(case)
+        );
+        signing::sign(&mut object, key(text(case, "key"))).unwrap();
+        assert_eq!(Value::Object(object), value(&case["signed"]), "{}", id(case));
+    }
+}
+
+#[test]
+fn signature_verification() {
+    let data = load("signing/ed25519.json");
+    for case in cases(&data, "verify") {
+        let parsed = match case.get("input") {
+            Some(input) => canonical_json::parse(input.as_str().unwrap()),
+            None => Ok(value(&case["object"])),
+        };
+        let result = parsed
+            .map_err(|e| e.code())
+            .and_then(|v| {
+                signing::verify(&v, text(case, "expected_ctx"), &key32(text(case, "public_key"))).map_err(|e| e.code())
+            })
+            .err()
+            .unwrap_or("valid");
+        assert_eq!(result, text(case, "result"), "{}", id(case));
+    }
+}
+
+// ---------------------------------------------------------------------------
+// identity/
+
+fn language(name: &str) -> Language {
+    match name {
+        "english" => Language::English,
+        "chinese_simplified" => Language::ChineseSimplified,
+        other => panic!("unknown language {other}"),
+    }
+}
+
+#[test]
+fn word_lists_are_the_ones_listed() {
+    let data = load("identity/mnemonic.json");
+    for list in cases(&data, "wordlists") {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .join(text(list, "file"));
+        let bytes = std::fs::read(path).unwrap();
+        assert_eq!(to_hex(&Sha256::digest(&bytes)), text(list, "sha256"));
+        let words: Vec<&str> = std::str::from_utf8(&bytes).unwrap().lines().collect();
+        assert_eq!(words, language(text(list, "language")).words());
+    }
+}
+
+#[test]
+fn mnemonic_encoding() {
+    let data = load("identity/mnemonic.json");
+    for case in cases(&data, "encode") {
+        let seed = seed(case);
+        assert_eq!(
+            mnemonic::to_text(&seed, Language::English),
+            text(case, "english"),
+            "{}",
+            id(case)
+        );
+        let chinese = mnemonic::to_text(&seed, Language::ChineseSimplified);
+        assert_eq!(chinese, text(case, "chinese_simplified"), "{}", id(case));
+    }
+}
+
+#[test]
+fn mnemonic_parsing() {
+    let data = load("identity/mnemonic.json");
+    for case in cases(&data, "parse") {
+        let got = mnemonic::parse(text(case, "input"));
+        match case.get("error") {
+            Some(error) => assert_eq!(got.err().map(|e| e.code()), error.as_str(), "{}", id(case)),
+            None => {
+                let (lang, seed) = got.unwrap_or_else(|e| panic!("{}: {e}", id(case)));
+                assert_eq!(lang.name(), text(case, "language"), "{}", id(case));
+                assert_eq!(to_hex(seed.expose()), text(case, "seed_hex"), "{}", id(case));
+            }
+        }
+    }
+}
+
+#[test]
+fn key_derivation() {
+    let data = load("identity/derive.json");
+    assert_eq!(
+        text(&data["labels"], "identity").as_bytes(),
+        usir_security::seed::IDENTITY_LABEL
+    );
+    assert_eq!(
+        text(&data["labels"], "recovery").as_bytes(),
+        usir_security::seed::RECOVERY_LABEL
+    );
+    for case in cases(&data, "derive") {
+        let seed = seed(case);
+        assert_eq!(
+            mnemonic::to_text(&seed, Language::English),
+            text(case, "english"),
+            "{}",
+            id(case)
+        );
+        let (prk, _) = Hkdf::<Sha256>::extract(None, seed.expose());
+        assert_eq!(to_hex(&prk), text(case, "prk_hex"), "{}", id(case));
+        let key = seed.identity_key();
+        assert_eq!(
+            to_hex(key.private_key_bytes().as_ref()),
+            text(case, "identity_private_key_hex"),
+            "{}",
+            id(case)
+        );
+        assert_eq!(
+            b64::encode(&key.public_key()),
+            text(case, "identity_public_key"),
+            "{}",
+            id(case)
+        );
+        let user_id = account_id::user_id(&account_id::key_localpart(&key.public_key()), "hs1.usir.test").unwrap();
+        assert_eq!(user_id, text(case, "user_id"), "{}", id(case));
+        let passphrase = seed.recovery_passphrase();
+        assert_eq!(passphrase.as_str(), text(case, "recovery_passphrase"), "{}", id(case));
+        assert_eq!(
+            to_hex(&b64::decode(&passphrase).unwrap()),
+            text(case, "recovery_hex"),
+            "{}",
+            id(case)
+        );
+    }
+}
+
+#[test]
+fn declaration_keys_derive_from_their_seeds() {
+    let data = load("identity/declarations.json");
+    for key in cases(&data, "keys") {
+        let seed = seed(key);
+        assert_eq!(mnemonic::to_text(&seed, Language::English), text(key, "english"));
+        assert_eq!(b64::encode(&seed.identity_key().public_key()), text(key, "public_key"));
+    }
+}
+
+#[test]
+fn declaration_verification() {
+    for file in ["identity/declarations.json", "identity/chain-limit.json"] {
+        let data = load(file);
+        for case in cases(&data, "verify") {
+            let decl = value(&case["declaration"]);
+            let got = declaration::verify_declaration(
+                &decl,
+                text(case, "expected_user_id"),
+                &key32(text(case, "actual_master_key")),
+            );
+            match got {
+                Ok(verified) => {
+                    assert_eq!(text(case, "result"), "valid", "{file} {}", id(case));
+                    let object = decl.as_object().unwrap();
+                    let current = object["current_key"].as_str().unwrap();
+                    assert_eq!(b64::encode(&verified.current_key()), current, "{}", id(case));
+                    let chain_len = object["chain"].as_array().unwrap().len();
+                    assert_eq!(verified.keys.len(), chain_len + 1, "{}", id(case));
+                }
+                Err(error) => assert_eq!(error.code(), text(case, "result"), "{file} {}", id(case)),
+            }
+        }
+    }
+}
+
+#[test]
+fn rotation_verification() {
+    let data = load("identity/declarations.json");
+    for case in cases(&data, "rotations") {
+        let result = declaration::verify_rotation(&value(&case["statement"]))
+            .err()
+            .map_or("valid", |e| e.code());
+        assert_eq!(result, text(case, "result"), "{}", id(case));
+    }
+}
+
+#[test]
+fn chain_comparison() {
+    let data = load("identity/declarations.json");
+    let keys = |json: &Json| {
+        json.as_array()
+            .unwrap()
+            .iter()
+            .map(|k| key32(k.as_str().unwrap()))
+            .collect::<Vec<_>>()
+    };
+    for case in cases(&data, "chain_compare") {
+        let known = (!case["known"].is_null()).then(|| keys(&case["known"]));
+        let result: ChainComparison = declaration::compare_chains(known.as_deref(), &keys(&case["seen"]));
+        assert_eq!(result.code(), text(case, "result"), "{}", id(case));
+    }
+}
+
+#[test]
+fn rotations_and_declarations_are_signed_like_the_vectors() {
+    // Ed25519 is deterministic, so building the valid cases again gives the same bytes.
+    let data = load("identity/declarations.json");
+    let named = |name: &str| {
+        let key = cases(&data, "keys").iter().find(|k| id(k) == name).unwrap();
+        seed(key).identity_key()
+    };
+    let (root, second) = (named("alice root"), named("alice second"));
+    let case = cases(&data, "verify").iter().find(|c| id(c) == "one-rotation").unwrap();
+    let expected = value(&case["declaration"]);
+    let object = expected.as_object().unwrap();
+    let chain = object["chain"].as_array().unwrap();
+    let ts = |v: &Value| Timestamp::from_millis(v.as_object().unwrap()["ts"].as_integer().unwrap());
+    let rotation = declaration::rotation_statement(&root, &second.public_key(), ts(&chain[0]));
+    assert_eq!(rotation, chain[0]);
+    let master = key32(object["cross_signing_master_key"].as_str().unwrap());
+    let built = declaration::declaration(
+        &second,
+        &root.public_key(),
+        vec![rotation],
+        "hs1.usir.test",
+        &master,
+        ts(&expected),
+    )
+    .unwrap();
+    assert_eq!(built, expected);
+}
+
+#[test]
+fn key_login_signatures() {
+    let data = load("identity/key-login.json");
+    let key = seed(&data["key"]).identity_key();
+    assert_eq!(b64::encode(&key.public_key()), text(&data["key"], "public_key"));
+    for case in cases(&data, "cases") {
+        let challenge = key32(text(case, "challenge"));
+        let now = Timestamp::from_millis(case["now_ms"].as_i64().unwrap());
+        let signature = value(&case["signature"]);
+        let result = key_login::verify_key_login(
+            &signature,
+            &key32(text(case, "public_key")),
+            text(case, "server_name"),
+            &challenge,
+            now,
+        );
+        assert_eq!(
+            result.err().map_or("valid", |e| e.code()),
+            text(case, "result"),
+            "{}",
+            id(case)
+        );
+        if id(case) == "login" {
+            assert_eq!(
+                key_login::key_login(&key, text(case, "server_name"), &challenge, now),
+                signature
+            );
+        }
+    }
+}
+
+fn site(data: &Json) -> Site<'_> {
+    Site {
+        website_domain: text(data, "website_domain"),
+        link_scheme: text(data, "link_scheme"),
+    }
+}
+
+fn addresses(fields: &Json) -> Vec<SocketAddr> {
+    fields["addresses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| {
+            let ip: IpAddr = text(a, "ip").parse().unwrap();
+            SocketAddr::new(ip, u16::try_from(a["port"].as_u64().unwrap()).unwrap())
+        })
+        .collect()
+}
+
+/// What a parsed link gives, in the shape of the vectors' `fields`.
+fn fields_of(link: &Link) -> (&'static str, Json) {
+    match link {
+        Link::User { user_id, master_key } => (
+            "user",
+            serde_json::json!({"user_id": user_id, "master_key": b64::encode(master_key)}),
+        ),
+        Link::Community { server_name, space_id } => (
+            "community",
+            serde_json::json!({"server_name": server_name, "space_id": space_id}),
+        ),
+        Link::Migration(code) => (
+            "migration",
+            serde_json::json!({
+                "version": code.version(),
+                "user_id": code.user_id(),
+                "device_id": code.device_id(),
+                "key": b64::encode(code.key()),
+                "addresses": code.addresses().iter().map(|a| serde_json::json!({"ip": a.ip().to_string(), "port": a.port()})).collect::<Vec<_>>(),
+            }),
+        ),
+        Link::OidcCallback(callback) => {
+            let mut fields = serde_json::json!({"state": callback.state});
+            match &callback.outcome {
+                OidcOutcome::IdToken(token) => fields["id_token"] = Json::from(token.as_str()),
+                OidcOutcome::Error(error) => fields["error"] = Json::from(error.as_str()),
+            }
+            ("oidc", fields)
+        }
+    }
+}
+
+/// The vectors' addresses as written by Python, compared as addresses, not text.
+fn normalised(mut fields: Json) -> Json {
+    if let Some(list) = fields.get_mut("addresses").and_then(Json::as_array_mut) {
+        for a in list {
+            let ip: IpAddr = text(a, "ip").parse().unwrap();
+            a["ip"] = Json::from(ip.to_string());
+        }
+    }
+    fields
+}
+
+#[test]
+fn links_are_written_as_the_vectors_show() {
+    let data = load("links/links.json");
+    let site = site(&data);
+    for case in cases(&data, "build") {
+        let fields = &case["fields"];
+        match text(case, "kind") {
+            "user" => {
+                let (user, key) = (text(fields, "user_id"), key32(text(fields, "master_key")));
+                assert_eq!(site.user_link(user, &key), text(case, "web_link"), "{}", id(case));
+                assert_eq!(site.user_app_link(user, &key), text(case, "app_link"), "{}", id(case));
+            }
+            "community" => {
+                let (server, space) = (text(fields, "server_name"), text(fields, "space_id"));
+                assert_eq!(
+                    site.community_link(server, space),
+                    text(case, "web_link"),
+                    "{}",
+                    id(case)
+                );
+                assert_eq!(
+                    site.community_app_link(server, space),
+                    text(case, "app_link"),
+                    "{}",
+                    id(case)
+                );
+            }
+            "migration" => {
+                let code = MigrationCode::new(
+                    text(fields, "user_id"),
+                    text(fields, "device_id"),
+                    key32(text(fields, "key")),
+                    addresses(fields),
+                )
+                .unwrap();
+                assert_eq!(
+                    site.migration_link(&code).as_str(),
+                    text(case, "app_link"),
+                    "{}",
+                    id(case)
+                );
+            }
+            other => panic!("{}: kind {other}", id(case)),
+        }
+    }
+}
+
+#[test]
+fn links_read_as_the_vectors_show() {
+    let data = load("links/links.json");
+    let site = site(&data);
+    let parse = cases(&data, "parse");
+    assert!(parse.len() > 100);
+    for case in parse {
+        match site.parse(text(case, "link")) {
+            Ok(link) => {
+                assert_eq!(text(case, "result"), "valid", "{}", id(case));
+                let (kind, fields) = fields_of(&link);
+                assert_eq!(kind, text(case, "kind"), "{}", id(case));
+                assert_eq!(fields, normalised(case["fields"].clone()), "{}", id(case));
+            }
+            Err(e) => assert_eq!(e.code(), text(case, "result"), "{}", id(case)),
+        }
+    }
+}

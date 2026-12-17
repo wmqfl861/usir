@@ -1,0 +1,1132 @@
+{
+  "format": "usir-testvectors-v1",
+  "generated_by": "tools/testvectors/generate.py",
+  "license": "AGPL-3.0-only",
+  "name": "identity/declarations",
+  "spec": "contracts/formats/identity.md",
+  "description": "Identity declarations, key rotation statements and how a chain compares with the longest one known for its root ID. Keys derive from the listed seeds as in identity/derive.json.",
+  "keys": [
+    {
+      "id": "alice root",
+      "seed_hex": "f2a4c8f6d400d14a7e784b73d10c1f0a",
+      "english": "verify chaos diet pool artist pioneer wheat annual inherit mask amazing better",
+      "public_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc"
+    },
+    {
+      "id": "alice second",
+      "seed_hex": "533265c4da35eb6c6d258aa1431263bc",
+      "english": "farm nasty illness refuse gadget renew region rally pattern blush ocean ketchup",
+      "public_key": "PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY"
+    },
+    {
+      "id": "alice third",
+      "seed_hex": "7862f5932e948b5b1ea4517591b92a62",
+      "english": "journey bless gospel frog emerge pulse kind mechanic intact miss enhance setup",
+      "public_key": "eGManpcQ6OZ2YwQzGZi1jcy0irfeQT2aV17S8_JX0Hs"
+    },
+    {
+      "id": "mallory",
+      "seed_hex": "e9b350f5924055d00bf5d27e8b8ffb76",
+      "english": "trust once dice cause aim trend cool ripple leader fragile yard uniform",
+      "public_key": "iHbV8NaHoYXHDdsydkkWwcXvoyMeO3eZvMq1lhVHEGc"
+    },
+    {
+      "id": "bob",
+      "seed_hex": "f7461e02a7852be1f133dc882b97a3ca",
+      "english": "warrior couch level excuse famous valley shadow knee market frequent trophy neglect",
+      "public_key": "EyKvfCRaNyxSE8i_lUKG3jJi2R-5pah2nNkEmXdiNsw"
+    }
+  ],
+  "verify": [
+    {
+      "id": "root-only",
+      "note": "Never rotated: current_key is root_key, chain is empty.",
+      "declaration": {
+        "v": 1,
+        "ctx": "usir:identity-declaration:v1",
+        "root_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+        "current_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+        "chain": [],
+        "user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test",
+        "cross_signing_master_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+        "ts": 1797465600000,
+        "sig": "8ryyfdBg7fuwb4pCnAhYRLxnamrnbHsrznAsN5f6YzmXFOcDy7q8qMI9xymCb9-Yutd8TfEYiGY_nsHQlOHXDw"
+      },
+      "expected_user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test",
+      "actual_master_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "result": "valid"
+    },
+    {
+      "id": "one-rotation",
+      "declaration": {
+        "v": 1,
+        "ctx": "usir:identity-declaration:v1",
+        "root_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+        "current_key": "PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY",
+        "chain": [
+          {
+            "v": 1,
+            "ctx": "usir:key-rotation:v1",
+            "prev_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+            "new_key": "PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY",
+            "ts": 1797552000000,
+            "sig": "Q0bGO5udB9RNh1-XFuHFdd7bW3r54vRsQyComM1weOIj3PEuwEGLcwCGYMdH-SIhm9jWqOOO2n5UUUwT8_lJDw"
+          }
+        ],
+        "user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test",
+        "cross_signing_master_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+        "ts": 1797552000000,
+        "sig": "2qeZDZ4jQYaKfa8JK-C7suSIkzUwb7Op8ZhV0i-GDed3WFhUoetTa1N5C2UkPfvQvs7_d4WIsUO0GDBHjcnLDw"
+      },
+      "expected_user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test",
+      "actual_master_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "result": "valid"
+    },
+    {
+      "id": "two-rotations",
+      "declaration": {
+        "v": 1,
+        "ctx": "usir:identity-declaration:v1",
+        "root_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+        "current_key": "eGManpcQ6OZ2YwQzGZi1jcy0irfeQT2aV17S8_JX0Hs",
+        "chain": [
+          {
+            "v": 1,
+            "ctx": "usir:key-rotation:v1",
+            "prev_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+            "new_key": "PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY",
+            "ts": 1797552000000,
+            "sig": "Q0bGO5udB9RNh1-XFuHFdd7bW3r54vRsQyComM1weOIj3PEuwEGLcwCGYMdH-SIhm9jWqOOO2n5UUUwT8_lJDw"
+          },
+          {
+            "v": 1,
+            "ctx": "usir:key-rotation:v1",
+            "prev_key": "PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY",
+            "new_key": "eGManpcQ6OZ2YwQzGZi1jcy0irfeQT2aV17S8_JX0Hs",
+            "ts": 1797638400000,
+            "sig": "b1mdjqWmn-ua8KZrlOyuNK0cnXxlbgQKqt1NDBMxYzJ_WoEKCAR24HkjvJM3PeaPtjKsly_mEhy_sLLiFpOQAw"
+          }
+        ],
+        "user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test",
+        "cross_signing_master_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+        "ts": 1797638400000,
+        "sig": "vIYwQdif_42Um3ATTu3tyPm-n9OYco7MjN_aYJDa7-OQscCW0A0de_Htx9NW37QRQItc-w8atmG3f08EnTLDDw"
+      },
+      "expected_user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test",
+      "actual_master_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "result": "valid"
+    },
+    {
+      "id": "moved-server",
+      "note": "The same chain under the account on another server.",
+      "declaration": {
+        "v": 1,
+        "ctx": "usir:identity-declaration:v1",
+        "root_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+        "current_key": "eGManpcQ6OZ2YwQzGZi1jcy0irfeQT2aV17S8_JX0Hs",
+        "chain": [
+          {
+            "v": 1,
+            "ctx": "usir:key-rotation:v1",
+            "prev_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+            "new_key": "PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY",
+            "ts": 1797552000000,
+            "sig": "Q0bGO5udB9RNh1-XFuHFdd7bW3r54vRsQyComM1weOIj3PEuwEGLcwCGYMdH-SIhm9jWqOOO2n5UUUwT8_lJDw"
+          },
+          {
+            "v": 1,
+            "ctx": "usir:key-rotation:v1",
+            "prev_key": "PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY",
+            "new_key": "eGManpcQ6OZ2YwQzGZi1jcy0irfeQT2aV17S8_JX0Hs",
+            "ts": 1797638400000,
+            "sig": "b1mdjqWmn-ua8KZrlOyuNK0cnXxlbgQKqt1NDBMxYzJ_WoEKCAR24HkjvJM3PeaPtjKsly_mEhy_sLLiFpOQAw"
+          }
+        ],
+        "user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs2.usir.test",
+        "cross_signing_master_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+        "ts": 1797724800000,
+        "sig": "uIt-tai-EwTyVfsu5kg2FCAyKtOTKIEZGjcRZAsQUy4vey0ubDtk6QlEh293EjUxg0ZNiAgMqiA1h7KjxEcrAQ"
+      },
+      "expected_user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs2.usir.test",
+      "actual_master_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "result": "valid"
+    },
+    {
+      "id": "not-an-object",
+      "declaration": [
+        {
+          "v": 1,
+          "ctx": "usir:identity-declaration:v1",
+          "root_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+          "current_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+          "chain": [],
+          "user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test",
+          "cross_signing_master_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+          "ts": 1797465600000,
+          "sig": "8ryyfdBg7fuwb4pCnAhYRLxnamrnbHsrznAsN5f6YzmXFOcDy7q8qMI9xymCb9-Yutd8TfEYiGY_nsHQlOHXDw"
+        }
+      ],
+      "expected_user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test",
+      "actual_master_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "result": "malformed"
+    },
+    {
+      "id": "wrong-ctx",
+      "declaration": {
+        "v": 1,
+        "ctx": "usir:key-rotation:v1",
+        "root_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+        "current_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+        "chain": [],
+        "user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test",
+        "cross_signing_master_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+        "ts": 1797465600000,
+        "sig": "IA_XCkosAoXp_VDmkmJgo7MTSMqUvHqIbXrd5GmqcjFQyCdSh02IuOmjfxNxAcj-L42tn0Hbwm6ai81l_NyADA"
+      },
+      "expected_user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test",
+      "actual_master_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "result": "wrong_ctx"
+    },
+    {
+      "id": "version-2",
+      "declaration": {
+        "v": 2,
+        "ctx": "usir:identity-declaration:v1",
+        "root_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+        "current_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+        "chain": [],
+        "user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test",
+        "cross_signing_master_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+        "ts": 1797465600000,
+        "sig": "Na8Ui2VBdR9zEQ9tRwAiNyDD-nkJeY648iazVhKMp5n0AGDKCjEQkGZ68y13TSyvWh3QKDQOUeiNuuuMW6aqAw"
+      },
+      "expected_user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test",
+      "actual_master_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "result": "malformed"
+    },
+    {
+      "id": "extra-field",
+      "note": "Unknown fields are rejected.",
+      "declaration": {
+        "v": 1,
+        "ctx": "usir:identity-declaration:v1",
+        "root_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+        "current_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+        "chain": [],
+        "user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test",
+        "cross_signing_master_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+        "ts": 1797465600000,
+        "sig": "1a4xdRCmpxuJZ69wKhR4rhUifOW7WqIyAQN_tqmNxyNPx1RhFSERWhww9DdPB5CVR_-F1UNY363Q0pjNDPx-Ag",
+        "note": "hello"
+      },
+      "expected_user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test",
+      "actual_master_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "result": "malformed"
+    },
+    {
+      "id": "missing-field",
+      "declaration": {
+        "v": 1,
+        "ctx": "usir:identity-declaration:v1",
+        "root_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+        "current_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+        "chain": [],
+        "user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test",
+        "cross_signing_master_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+        "sig": "x9cefaykxLhH1xvAt_k_dJXzOD9-C_ZK5hKQF9kgJcK1-SCv1Cztll2Q9QFEOMMnxp1Mig05axVcEzyVzYnGAA"
+      },
+      "expected_user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test",
+      "actual_master_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "result": "malformed"
+    },
+    {
+      "id": "padded-key",
+      "declaration": {
+        "v": 1,
+        "ctx": "usir:identity-declaration:v1",
+        "root_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc=",
+        "current_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+        "chain": [],
+        "user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test",
+        "cross_signing_master_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+        "ts": 1797465600000,
+        "sig": "SCon10Put3CX9LqiYVqJBPEFYuhSdesbqKAR1IrxjBXaX3_bAlNumD7ue1AoNP2MX1MmNEw9bkLJlNu0Wkw0DQ"
+      },
+      "expected_user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test",
+      "actual_master_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "result": "malformed"
+    },
+    {
+      "id": "regular-account-id",
+      "declaration": {
+        "v": 1,
+        "ctx": "usir:identity-declaration:v1",
+        "root_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+        "current_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+        "chain": [],
+        "user_id": "@uaaaaaaaaaaaaaaaa:hs1.usir.test",
+        "cross_signing_master_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+        "ts": 1797465600000,
+        "sig": "KgfKuBoiLLk6ENx78juNOeyFzztjLrE7AHvpNDcN63JxH4Gc5GY4P_Sn3ElL4wrICy8ZV3PCC1SYaoaCb0yJDQ"
+      },
+      "expected_user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test",
+      "actual_master_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "result": "malformed"
+    },
+    {
+      "id": "chain-item-extra-field",
+      "declaration": {
+        "v": 1,
+        "ctx": "usir:identity-declaration:v1",
+        "root_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+        "current_key": "PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY",
+        "chain": [
+          {
+            "v": 1,
+            "ctx": "usir:key-rotation:v1",
+            "prev_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+            "new_key": "PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY",
+            "ts": 1797552000000,
+            "sig": "Q0bGO5udB9RNh1-XFuHFdd7bW3r54vRsQyComM1weOIj3PEuwEGLcwCGYMdH-SIhm9jWqOOO2n5UUUwT8_lJDw",
+            "note": "x"
+          }
+        ],
+        "user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test",
+        "cross_signing_master_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+        "ts": 1797552000000,
+        "sig": "iV6o5CrTE3HiADB7-qt8xOATM9u5nBr1Z_8BYeHnOMVALPj3-9ijYCRFadBvqoSKtgtagHdMdYFclHhm9iz2Aw"
+      },
+      "expected_user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test",
+      "actual_master_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "result": "malformed"
+    },
+    {
+      "id": "padded-sig",
+      "declaration": {
+        "v": 1,
+        "ctx": "usir:identity-declaration:v1",
+        "root_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+        "current_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+        "chain": [],
+        "user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test",
+        "cross_signing_master_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+        "ts": 1797465600000,
+        "sig": "8ryyfdBg7fuwb4pCnAhYRLxnamrnbHsrznAsN5f6YzmXFOcDy7q8qMI9xymCb9-Yutd8TfEYiGY_nsHQlOHXDw=="
+      },
+      "expected_user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test",
+      "actual_master_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "result": "bad_sig_encoding"
+    },
+    {
+      "id": "standard-base64-sig",
+      "note": "The + and / of standard base64 instead of - and _.",
+      "declaration": {
+        "v": 1,
+        "ctx": "usir:identity-declaration:v1",
+        "root_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+        "current_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+        "chain": [],
+        "user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test",
+        "cross_signing_master_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+        "ts": 1797465600000,
+        "sig": "8ryyfdBg7fuwb4pCnAhYRLxnamrnbHsrznAsN5f6YzmXFOcDy7q8qMI9xymCb9+Yutd8TfEYiGY/nsHQlOHXDw"
+      },
+      "expected_user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test",
+      "actual_master_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "result": "bad_sig_encoding"
+    },
+    {
+      "id": "other-account",
+      "note": "Fetched from another account's profile.",
+      "declaration": {
+        "v": 1,
+        "ctx": "usir:identity-declaration:v1",
+        "root_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+        "current_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+        "chain": [],
+        "user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test",
+        "cross_signing_master_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+        "ts": 1797465600000,
+        "sig": "8ryyfdBg7fuwb4pCnAhYRLxnamrnbHsrznAsN5f6YzmXFOcDy7q8qMI9xymCb9-Yutd8TfEYiGY_nsHQlOHXDw"
+      },
+      "expected_user_id": "@kmnya3ev7ghwbjko3ot2k6otss6mdxfnn:hs1.usir.test",
+      "actual_master_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "result": "user_id_mismatch"
+    },
+    {
+      "id": "other-server",
+      "note": "Fetched from the account of the same root key on another server.",
+      "declaration": {
+        "v": 1,
+        "ctx": "usir:identity-declaration:v1",
+        "root_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+        "current_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+        "chain": [],
+        "user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test",
+        "cross_signing_master_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+        "ts": 1797465600000,
+        "sig": "8ryyfdBg7fuwb4pCnAhYRLxnamrnbHsrznAsN5f6YzmXFOcDy7q8qMI9xymCb9-Yutd8TfEYiGY_nsHQlOHXDw"
+      },
+      "expected_user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs2.usir.test",
+      "actual_master_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "result": "user_id_mismatch"
+    },
+    {
+      "id": "claims-another-account",
+      "note": "Signed by its own key, but user_id is not the account that root_key gives.",
+      "declaration": {
+        "v": 1,
+        "ctx": "usir:identity-declaration:v1",
+        "root_key": "iHbV8NaHoYXHDdsydkkWwcXvoyMeO3eZvMq1lhVHEGc",
+        "current_key": "iHbV8NaHoYXHDdsydkkWwcXvoyMeO3eZvMq1lhVHEGc",
+        "chain": [],
+        "user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test",
+        "cross_signing_master_key": "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8",
+        "ts": 1797465600000,
+        "sig": "aZozijYgbgDDxcESjdPVr3DrobZ5k3EQlzK_PT0ppk2rIjA2qSeA_2_3LlRtzizQRpo2E81vmFXS7mzTWaFNCQ"
+      },
+      "expected_user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test",
+      "actual_master_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "result": "root_key_mismatch"
+    },
+    {
+      "id": "chain-missing",
+      "declaration": {
+        "v": 1,
+        "ctx": "usir:identity-declaration:v1",
+        "root_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+        "current_key": "PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY",
+        "chain": [],
+        "user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test",
+        "cross_signing_master_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+        "ts": 1797552000000,
+        "sig": "l8m1HYBB1bpFnH9Ze1-5jWDKFuvNdvbtrc39nKzOvOoI64nOZUwGRtKkCdF1Yq-41EKkIgRmHxZKtWNBtJaiBQ"
+      },
+      "expected_user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test",
+      "actual_master_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "result": "chain_broken"
+    },
+    {
+      "id": "chain-gap",
+      "note": "The first statement is not from root_key.",
+      "declaration": {
+        "v": 1,
+        "ctx": "usir:identity-declaration:v1",
+        "root_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+        "current_key": "eGManpcQ6OZ2YwQzGZi1jcy0irfeQT2aV17S8_JX0Hs",
+        "chain": [
+          {
+            "v": 1,
+            "ctx": "usir:key-rotation:v1",
+            "prev_key": "PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY",
+            "new_key": "eGManpcQ6OZ2YwQzGZi1jcy0irfeQT2aV17S8_JX0Hs",
+            "ts": 1797638400000,
+            "sig": "b1mdjqWmn-ua8KZrlOyuNK0cnXxlbgQKqt1NDBMxYzJ_WoEKCAR24HkjvJM3PeaPtjKsly_mEhy_sLLiFpOQAw"
+          }
+        ],
+        "user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test",
+        "cross_signing_master_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+        "ts": 1797638400000,
+        "sig": "O-DELRf2tXHBRbQAQV5NQrDkMhbnLniXk20LJuPOUJhHMQlD90nz4bLnJgeVYwzAV89fYgi4HFIhk-uBFu6hBg"
+      },
+      "expected_user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test",
+      "actual_master_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "result": "chain_broken"
+    },
+    {
+      "id": "chain-out-of-order",
+      "declaration": {
+        "v": 1,
+        "ctx": "usir:identity-declaration:v1",
+        "root_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+        "current_key": "eGManpcQ6OZ2YwQzGZi1jcy0irfeQT2aV17S8_JX0Hs",
+        "chain": [
+          {
+            "v": 1,
+            "ctx": "usir:key-rotation:v1",
+            "prev_key": "PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY",
+            "new_key": "eGManpcQ6OZ2YwQzGZi1jcy0irfeQT2aV17S8_JX0Hs",
+            "ts": 1797638400000,
+            "sig": "b1mdjqWmn-ua8KZrlOyuNK0cnXxlbgQKqt1NDBMxYzJ_WoEKCAR24HkjvJM3PeaPtjKsly_mEhy_sLLiFpOQAw"
+          },
+          {
+            "v": 1,
+            "ctx": "usir:key-rotation:v1",
+            "prev_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+            "new_key": "PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY",
+            "ts": 1797552000000,
+            "sig": "Q0bGO5udB9RNh1-XFuHFdd7bW3r54vRsQyComM1weOIj3PEuwEGLcwCGYMdH-SIhm9jWqOOO2n5UUUwT8_lJDw"
+          }
+        ],
+        "user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test",
+        "cross_signing_master_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+        "ts": 1797638400000,
+        "sig": "c-9Fk5mTNrDUDaxYaeweH5is0Muk9j_fGe4OkqHaqZwceHuXpOYAnh5M9_B6KcnK3apmPCWehEkrz0xlptLSBA"
+      },
+      "expected_user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test",
+      "actual_master_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "result": "chain_broken"
+    },
+    {
+      "id": "chain-ends-elsewhere",
+      "note": "The last new_key is not current_key.",
+      "declaration": {
+        "v": 1,
+        "ctx": "usir:identity-declaration:v1",
+        "root_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+        "current_key": "PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY",
+        "chain": [
+          {
+            "v": 1,
+            "ctx": "usir:key-rotation:v1",
+            "prev_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+            "new_key": "PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY",
+            "ts": 1797552000000,
+            "sig": "Q0bGO5udB9RNh1-XFuHFdd7bW3r54vRsQyComM1weOIj3PEuwEGLcwCGYMdH-SIhm9jWqOOO2n5UUUwT8_lJDw"
+          },
+          {
+            "v": 1,
+            "ctx": "usir:key-rotation:v1",
+            "prev_key": "PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY",
+            "new_key": "eGManpcQ6OZ2YwQzGZi1jcy0irfeQT2aV17S8_JX0Hs",
+            "ts": 1797638400000,
+            "sig": "b1mdjqWmn-ua8KZrlOyuNK0cnXxlbgQKqt1NDBMxYzJ_WoEKCAR24HkjvJM3PeaPtjKsly_mEhy_sLLiFpOQAw"
+          }
+        ],
+        "user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test",
+        "cross_signing_master_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+        "ts": 1797638400000,
+        "sig": "MblhaH-k0iIi3nC0qWUj4mtbAGHXx0o9W8PFlJ5r5gi5li7S0kF2xdaPzex6MjP7jeFbq-vLQYbhV5fej8yNCA"
+      },
+      "expected_user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test",
+      "actual_master_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "result": "chain_broken"
+    },
+    {
+      "id": "chain-repeats-key",
+      "note": "Rotated back to the root key.",
+      "declaration": {
+        "v": 1,
+        "ctx": "usir:identity-declaration:v1",
+        "root_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+        "current_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+        "chain": [
+          {
+            "v": 1,
+            "ctx": "usir:key-rotation:v1",
+            "prev_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+            "new_key": "PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY",
+            "ts": 1797552000000,
+            "sig": "Q0bGO5udB9RNh1-XFuHFdd7bW3r54vRsQyComM1weOIj3PEuwEGLcwCGYMdH-SIhm9jWqOOO2n5UUUwT8_lJDw"
+          },
+          {
+            "v": 1,
+            "ctx": "usir:key-rotation:v1",
+            "prev_key": "PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY",
+            "new_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+            "ts": 1797638400000,
+            "sig": "buQwXdNrcwJeYFvNcXe1YxMysNiLhCP1UOD6vUoGhhmRvtJVspyjatv_G1S6GHRElEgbAeYGr01Gm8l3fVhTAw"
+          }
+        ],
+        "user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test",
+        "cross_signing_master_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+        "ts": 1797465600000,
+        "sig": "8YaTP-hGENjI_IGyA59eOjRGXZizg65H_cwF4VRWxq2_2mUxMymPv61EkxYcpfZs9qFWOW6w4MVd7zPfPSYrDg"
+      },
+      "expected_user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test",
+      "actual_master_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "result": "chain_repeats_key"
+    },
+    {
+      "id": "chain-tampered",
+      "declaration": {
+        "v": 1,
+        "ctx": "usir:identity-declaration:v1",
+        "root_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+        "current_key": "PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY",
+        "chain": [
+          {
+            "v": 1,
+            "ctx": "usir:key-rotation:v1",
+            "prev_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+            "new_key": "PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY",
+            "ts": 1797552000001,
+            "sig": "Q0bGO5udB9RNh1-XFuHFdd7bW3r54vRsQyComM1weOIj3PEuwEGLcwCGYMdH-SIhm9jWqOOO2n5UUUwT8_lJDw"
+          }
+        ],
+        "user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test",
+        "cross_signing_master_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+        "ts": 1797552000000,
+        "sig": "jUETMuCwJEvFUeQg5aSMVQLXZhoPShyYYiatW8AH-HvdcMN_u8fvDho6ToH47sKx142-Fbp6aEbD-ljwm2FnDg"
+      },
+      "expected_user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test",
+      "actual_master_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "result": "chain_bad_signature"
+    },
+    {
+      "id": "chain-signed-by-new-key",
+      "note": "A rotation statement must be signed by prev_key.",
+      "declaration": {
+        "v": 1,
+        "ctx": "usir:identity-declaration:v1",
+        "root_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+        "current_key": "PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY",
+        "chain": [
+          {
+            "v": 1,
+            "ctx": "usir:key-rotation:v1",
+            "prev_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+            "new_key": "PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY",
+            "ts": 1797552000000,
+            "sig": "3MuEKDDvwy9CysJ4HUoxPxi2iNBADbdMsttZ8dveieHUC3LqY1NczKKUmll8Al8Os3P17wq6ALt0pgWzEBBxAQ"
+          }
+        ],
+        "user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test",
+        "cross_signing_master_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+        "ts": 1797552000000,
+        "sig": "noHXveQbiFdgNxl0xQbZF53sfQv7eM23RblVYWrOfjy1O_ycp3qe7B9xqe3izOn_EK-EMUV1GSP_mNQ0WpbcAA"
+      },
+      "expected_user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test",
+      "actual_master_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "result": "chain_bad_signature"
+    },
+    {
+      "id": "chain-other-ctx",
+      "declaration": {
+        "v": 1,
+        "ctx": "usir:identity-declaration:v1",
+        "root_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+        "current_key": "PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY",
+        "chain": [
+          {
+            "v": 1,
+            "ctx": "usir:key-login:v1",
+            "prev_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+            "new_key": "PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY",
+            "ts": 1797552000000,
+            "sig": "82APmN4E8-Fjz6ixtCp5xCQxZ5Zb8sQ_e6iNaHnJ763on3Gwb5stUlY5h99cp3xU328nOMFlUDVoP6kvhXdaCA"
+          }
+        ],
+        "user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test",
+        "cross_signing_master_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+        "ts": 1797552000000,
+        "sig": "7FTjz16l5OiObMh9DUuf1ZrQFjXFq9R2Cf2h_8VEyAsFD9IuONgBm7FiI80h3uyLIu5mUVkFYjl_QrrR2j_JDA"
+      },
+      "expected_user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test",
+      "actual_master_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "result": "chain_bad_signature"
+    },
+    {
+      "id": "signed-by-root-after-rotation",
+      "note": "After a rotation only current_key signs.",
+      "declaration": {
+        "v": 1,
+        "ctx": "usir:identity-declaration:v1",
+        "root_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+        "current_key": "PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY",
+        "chain": [
+          {
+            "v": 1,
+            "ctx": "usir:key-rotation:v1",
+            "prev_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+            "new_key": "PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY",
+            "ts": 1797552000000,
+            "sig": "Q0bGO5udB9RNh1-XFuHFdd7bW3r54vRsQyComM1weOIj3PEuwEGLcwCGYMdH-SIhm9jWqOOO2n5UUUwT8_lJDw"
+          }
+        ],
+        "user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test",
+        "cross_signing_master_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+        "ts": 1797552000000,
+        "sig": "1V_onJcfV-ofx89N5bP5VWpKOBgrCx6PTlnLmf6W7XhaN6NRdGcq7Qn1kywY6VzHDuGlcic7QqXGDnEuR_tPDA"
+      },
+      "expected_user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test",
+      "actual_master_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "result": "bad_signature"
+    },
+    {
+      "id": "master-key-mismatch",
+      "note": "The account uses another cross-signing master key.",
+      "declaration": {
+        "v": 1,
+        "ctx": "usir:identity-declaration:v1",
+        "root_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+        "current_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+        "chain": [],
+        "user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test",
+        "cross_signing_master_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+        "ts": 1797465600000,
+        "sig": "8ryyfdBg7fuwb4pCnAhYRLxnamrnbHsrznAsN5f6YzmXFOcDy7q8qMI9xymCb9-Yutd8TfEYiGY_nsHQlOHXDw"
+      },
+      "expected_user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test",
+      "actual_master_key": "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8",
+      "result": "master_key_mismatch"
+    },
+    {
+      "id": "changed-v",
+      "note": "one-rotation with v changed and the signature kept.",
+      "declaration": {
+        "v": 2,
+        "ctx": "usir:identity-declaration:v1",
+        "root_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+        "current_key": "PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY",
+        "chain": [
+          {
+            "v": 1,
+            "ctx": "usir:key-rotation:v1",
+            "prev_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+            "new_key": "PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY",
+            "ts": 1797552000000,
+            "sig": "Q0bGO5udB9RNh1-XFuHFdd7bW3r54vRsQyComM1weOIj3PEuwEGLcwCGYMdH-SIhm9jWqOOO2n5UUUwT8_lJDw"
+          }
+        ],
+        "user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test",
+        "cross_signing_master_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+        "ts": 1797552000000,
+        "sig": "2qeZDZ4jQYaKfa8JK-C7suSIkzUwb7Op8ZhV0i-GDed3WFhUoetTa1N5C2UkPfvQvs7_d4WIsUO0GDBHjcnLDw"
+      },
+      "expected_user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test",
+      "actual_master_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "result": "malformed"
+    },
+    {
+      "id": "changed-ctx",
+      "note": "one-rotation with ctx changed and the signature kept.",
+      "declaration": {
+        "v": 1,
+        "ctx": "usir:key-rotation:v1",
+        "root_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+        "current_key": "PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY",
+        "chain": [
+          {
+            "v": 1,
+            "ctx": "usir:key-rotation:v1",
+            "prev_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+            "new_key": "PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY",
+            "ts": 1797552000000,
+            "sig": "Q0bGO5udB9RNh1-XFuHFdd7bW3r54vRsQyComM1weOIj3PEuwEGLcwCGYMdH-SIhm9jWqOOO2n5UUUwT8_lJDw"
+          }
+        ],
+        "user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test",
+        "cross_signing_master_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+        "ts": 1797552000000,
+        "sig": "2qeZDZ4jQYaKfa8JK-C7suSIkzUwb7Op8ZhV0i-GDed3WFhUoetTa1N5C2UkPfvQvs7_d4WIsUO0GDBHjcnLDw"
+      },
+      "expected_user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test",
+      "actual_master_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "result": "wrong_ctx"
+    },
+    {
+      "id": "changed-root-key",
+      "note": "one-rotation with root_key changed and the signature kept.",
+      "declaration": {
+        "v": 1,
+        "ctx": "usir:identity-declaration:v1",
+        "root_key": "iHbV8NaHoYXHDdsydkkWwcXvoyMeO3eZvMq1lhVHEGc",
+        "current_key": "PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY",
+        "chain": [
+          {
+            "v": 1,
+            "ctx": "usir:key-rotation:v1",
+            "prev_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+            "new_key": "PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY",
+            "ts": 1797552000000,
+            "sig": "Q0bGO5udB9RNh1-XFuHFdd7bW3r54vRsQyComM1weOIj3PEuwEGLcwCGYMdH-SIhm9jWqOOO2n5UUUwT8_lJDw"
+          }
+        ],
+        "user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test",
+        "cross_signing_master_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+        "ts": 1797552000000,
+        "sig": "2qeZDZ4jQYaKfa8JK-C7suSIkzUwb7Op8ZhV0i-GDed3WFhUoetTa1N5C2UkPfvQvs7_d4WIsUO0GDBHjcnLDw"
+      },
+      "expected_user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test",
+      "actual_master_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "result": "root_key_mismatch"
+    },
+    {
+      "id": "changed-current-key",
+      "note": "one-rotation with current_key changed and the signature kept.",
+      "declaration": {
+        "v": 1,
+        "ctx": "usir:identity-declaration:v1",
+        "root_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+        "current_key": "eGManpcQ6OZ2YwQzGZi1jcy0irfeQT2aV17S8_JX0Hs",
+        "chain": [
+          {
+            "v": 1,
+            "ctx": "usir:key-rotation:v1",
+            "prev_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+            "new_key": "PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY",
+            "ts": 1797552000000,
+            "sig": "Q0bGO5udB9RNh1-XFuHFdd7bW3r54vRsQyComM1weOIj3PEuwEGLcwCGYMdH-SIhm9jWqOOO2n5UUUwT8_lJDw"
+          }
+        ],
+        "user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test",
+        "cross_signing_master_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+        "ts": 1797552000000,
+        "sig": "2qeZDZ4jQYaKfa8JK-C7suSIkzUwb7Op8ZhV0i-GDed3WFhUoetTa1N5C2UkPfvQvs7_d4WIsUO0GDBHjcnLDw"
+      },
+      "expected_user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test",
+      "actual_master_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "result": "chain_broken"
+    },
+    {
+      "id": "changed-chain",
+      "note": "one-rotation with chain changed and the signature kept.",
+      "declaration": {
+        "v": 1,
+        "ctx": "usir:identity-declaration:v1",
+        "root_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+        "current_key": "PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY",
+        "chain": [],
+        "user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test",
+        "cross_signing_master_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+        "ts": 1797552000000,
+        "sig": "2qeZDZ4jQYaKfa8JK-C7suSIkzUwb7Op8ZhV0i-GDed3WFhUoetTa1N5C2UkPfvQvs7_d4WIsUO0GDBHjcnLDw"
+      },
+      "expected_user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test",
+      "actual_master_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "result": "chain_broken"
+    },
+    {
+      "id": "changed-user-id",
+      "note": "one-rotation with user_id changed and the signature kept.",
+      "declaration": {
+        "v": 1,
+        "ctx": "usir:identity-declaration:v1",
+        "root_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+        "current_key": "PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY",
+        "chain": [
+          {
+            "v": 1,
+            "ctx": "usir:key-rotation:v1",
+            "prev_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+            "new_key": "PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY",
+            "ts": 1797552000000,
+            "sig": "Q0bGO5udB9RNh1-XFuHFdd7bW3r54vRsQyComM1weOIj3PEuwEGLcwCGYMdH-SIhm9jWqOOO2n5UUUwT8_lJDw"
+          }
+        ],
+        "user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs2.usir.test",
+        "cross_signing_master_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+        "ts": 1797552000000,
+        "sig": "2qeZDZ4jQYaKfa8JK-C7suSIkzUwb7Op8ZhV0i-GDed3WFhUoetTa1N5C2UkPfvQvs7_d4WIsUO0GDBHjcnLDw"
+      },
+      "expected_user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs2.usir.test",
+      "actual_master_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "result": "bad_signature"
+    },
+    {
+      "id": "changed-cross-signing-master-key",
+      "note": "one-rotation with cross_signing_master_key changed and the signature kept.",
+      "declaration": {
+        "v": 1,
+        "ctx": "usir:identity-declaration:v1",
+        "root_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+        "current_key": "PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY",
+        "chain": [
+          {
+            "v": 1,
+            "ctx": "usir:key-rotation:v1",
+            "prev_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+            "new_key": "PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY",
+            "ts": 1797552000000,
+            "sig": "Q0bGO5udB9RNh1-XFuHFdd7bW3r54vRsQyComM1weOIj3PEuwEGLcwCGYMdH-SIhm9jWqOOO2n5UUUwT8_lJDw"
+          }
+        ],
+        "user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test",
+        "cross_signing_master_key": "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8",
+        "ts": 1797552000000,
+        "sig": "2qeZDZ4jQYaKfa8JK-C7suSIkzUwb7Op8ZhV0i-GDed3WFhUoetTa1N5C2UkPfvQvs7_d4WIsUO0GDBHjcnLDw"
+      },
+      "expected_user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test",
+      "actual_master_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "result": "bad_signature"
+    },
+    {
+      "id": "changed-ts",
+      "note": "one-rotation with ts changed and the signature kept.",
+      "declaration": {
+        "v": 1,
+        "ctx": "usir:identity-declaration:v1",
+        "root_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+        "current_key": "PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY",
+        "chain": [
+          {
+            "v": 1,
+            "ctx": "usir:key-rotation:v1",
+            "prev_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+            "new_key": "PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY",
+            "ts": 1797552000000,
+            "sig": "Q0bGO5udB9RNh1-XFuHFdd7bW3r54vRsQyComM1weOIj3PEuwEGLcwCGYMdH-SIhm9jWqOOO2n5UUUwT8_lJDw"
+          }
+        ],
+        "user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test",
+        "cross_signing_master_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+        "ts": 1797552000001,
+        "sig": "2qeZDZ4jQYaKfa8JK-C7suSIkzUwb7Op8ZhV0i-GDed3WFhUoetTa1N5C2UkPfvQvs7_d4WIsUO0GDBHjcnLDw"
+      },
+      "expected_user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test",
+      "actual_master_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "result": "bad_signature"
+    },
+    {
+      "id": "changed-sig",
+      "note": "one-rotation with sig changed and the signature kept.",
+      "declaration": {
+        "v": 1,
+        "ctx": "usir:identity-declaration:v1",
+        "root_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+        "current_key": "PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY",
+        "chain": [
+          {
+            "v": 1,
+            "ctx": "usir:key-rotation:v1",
+            "prev_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+            "new_key": "PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY",
+            "ts": 1797552000000,
+            "sig": "Q0bGO5udB9RNh1-XFuHFdd7bW3r54vRsQyComM1weOIj3PEuwEGLcwCGYMdH-SIhm9jWqOOO2n5UUUwT8_lJDw"
+          }
+        ],
+        "user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test",
+        "cross_signing_master_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+        "ts": 1797552000000,
+        "sig": "AqeZDZ4jQYaKfa8JK-C7suSIkzUwb7Op8ZhV0i-GDed3WFhUoetTa1N5C2UkPfvQvs7_d4WIsUO0GDBHjcnLDw"
+      },
+      "expected_user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test",
+      "actual_master_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "result": "bad_signature"
+    }
+  ],
+  "rotations": [
+    {
+      "id": "valid",
+      "statement": {
+        "v": 1,
+        "ctx": "usir:key-rotation:v1",
+        "prev_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+        "new_key": "PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY",
+        "ts": 1797552000000,
+        "sig": "Q0bGO5udB9RNh1-XFuHFdd7bW3r54vRsQyComM1weOIj3PEuwEGLcwCGYMdH-SIhm9jWqOOO2n5UUUwT8_lJDw"
+      },
+      "result": "valid"
+    },
+    {
+      "id": "second",
+      "statement": {
+        "v": 1,
+        "ctx": "usir:key-rotation:v1",
+        "prev_key": "PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY",
+        "new_key": "eGManpcQ6OZ2YwQzGZi1jcy0irfeQT2aV17S8_JX0Hs",
+        "ts": 1797638400000,
+        "sig": "b1mdjqWmn-ua8KZrlOyuNK0cnXxlbgQKqt1NDBMxYzJ_WoEKCAR24HkjvJM3PeaPtjKsly_mEhy_sLLiFpOQAw"
+      },
+      "result": "valid"
+    },
+    {
+      "id": "wrong-ctx",
+      "statement": {
+        "v": 1,
+        "ctx": "usir:key-login:v1",
+        "prev_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+        "new_key": "PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY",
+        "ts": 1797552000000,
+        "sig": "82APmN4E8-Fjz6ixtCp5xCQxZ5Zb8sQ_e6iNaHnJ763on3Gwb5stUlY5h99cp3xU328nOMFlUDVoP6kvhXdaCA"
+      },
+      "result": "wrong_ctx"
+    },
+    {
+      "id": "same-key",
+      "statement": {
+        "v": 1,
+        "ctx": "usir:key-rotation:v1",
+        "prev_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+        "new_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+        "ts": 1797552000000,
+        "sig": "aqNpc8UkXb57mrpBDkvmzvli5Td3O8HivTBx-QwYAx94STcupsKvKdjsuUDH2-1C3gmdo1iWX4s5ELrcW4w7BA"
+      },
+      "result": "malformed"
+    },
+    {
+      "id": "extra-field",
+      "statement": {
+        "v": 1,
+        "ctx": "usir:key-rotation:v1",
+        "prev_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+        "new_key": "PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY",
+        "ts": 1797552000000,
+        "sig": "cBMPjUPylMvvaXwI0q73_6dZZE49AbvzJq-pmpVkGy5VtUCmwWyZ7DA70Xp1FiuT7PQzlVz3YxUFICX8O49VDA",
+        "note": "x"
+      },
+      "result": "malformed"
+    },
+    {
+      "id": "version-2",
+      "statement": {
+        "v": 2,
+        "ctx": "usir:key-rotation:v1",
+        "prev_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+        "new_key": "PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY",
+        "ts": 1797552000000,
+        "sig": "GvVg3g0milX6ojJawPfrKuGmd1E6iwve74Y6T1MyezCS69pR-CazfXnyFfsOuIgUImU47vf1T56mi2Horp1_DQ"
+      },
+      "result": "malformed"
+    },
+    {
+      "id": "tampered-new-key",
+      "statement": {
+        "v": 1,
+        "ctx": "usir:key-rotation:v1",
+        "prev_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+        "new_key": "iHbV8NaHoYXHDdsydkkWwcXvoyMeO3eZvMq1lhVHEGc",
+        "ts": 1797552000000,
+        "sig": "Q0bGO5udB9RNh1-XFuHFdd7bW3r54vRsQyComM1weOIj3PEuwEGLcwCGYMdH-SIhm9jWqOOO2n5UUUwT8_lJDw"
+      },
+      "result": "bad_signature"
+    },
+    {
+      "id": "signed-by-new-key",
+      "statement": {
+        "v": 1,
+        "ctx": "usir:key-rotation:v1",
+        "prev_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+        "new_key": "PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY",
+        "ts": 1797552000000,
+        "sig": "3MuEKDDvwy9CysJ4HUoxPxi2iNBADbdMsttZ8dveieHUC3LqY1NczKKUmll8Al8Os3P17wq6ALt0pgWzEBBxAQ"
+      },
+      "result": "bad_signature"
+    },
+    {
+      "id": "short-sig",
+      "statement": {
+        "v": 1,
+        "ctx": "usir:key-rotation:v1",
+        "prev_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+        "new_key": "PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY",
+        "ts": 1797552000000,
+        "sig": "Q0bGO5udB9RNh1-XFuHFdd7bW3r54vRsQyComM1weOIj3PEuwEGLcwCGYMdH-SIhm9jWqOOO2n5UUUwT8_lJD"
+      },
+      "result": "bad_sig_encoding"
+    }
+  ],
+  "chain_compare": [
+    {
+      "id": "first-seen",
+      "known": null,
+      "seen": [
+        "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc"
+      ],
+      "result": "new"
+    },
+    {
+      "id": "same-root",
+      "known": [
+        "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc"
+      ],
+      "seen": [
+        "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc"
+      ],
+      "result": "same"
+    },
+    {
+      "id": "same-rotated",
+      "known": [
+        "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+        "PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY"
+      ],
+      "seen": [
+        "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+        "PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY"
+      ],
+      "result": "same"
+    },
+    {
+      "id": "extended",
+      "note": "A rotation: the new chain becomes the known one.",
+      "known": [
+        "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc"
+      ],
+      "seen": [
+        "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+        "PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY"
+      ],
+      "result": "extended"
+    },
+    {
+      "id": "extended-twice",
+      "known": [
+        "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc"
+      ],
+      "seen": [
+        "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+        "PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY",
+        "eGManpcQ6OZ2YwQzGZi1jcy0irfeQT2aV17S8_JX0Hs"
+      ],
+      "result": "extended"
+    },
+    {
+      "id": "shorter",
+      "note": "A declaration from a key that was rotated away.",
+      "known": [
+        "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+        "PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY",
+        "eGManpcQ6OZ2YwQzGZi1jcy0irfeQT2aV17S8_JX0Hs"
+      ],
+      "seen": [
+        "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+        "PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY"
+      ],
+      "result": "shorter"
+    },
+    {
+      "id": "shorter-root-only",
+      "note": "For example the rotated-away root key registered again on another server.",
+      "known": [
+        "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+        "PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY"
+      ],
+      "seen": [
+        "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc"
+      ],
+      "result": "shorter"
+    },
+    {
+      "id": "forked",
+      "note": "Someone with the root key rotated it elsewhere.",
+      "known": [
+        "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+        "PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY"
+      ],
+      "seen": [
+        "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+        "iHbV8NaHoYXHDdsydkkWwcXvoyMeO3eZvMq1lhVHEGc"
+      ],
+      "result": "forked"
+    },
+    {
+      "id": "forked-longer",
+      "known": [
+        "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+        "PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY"
+      ],
+      "seen": [
+        "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+        "iHbV8NaHoYXHDdsydkkWwcXvoyMeO3eZvMq1lhVHEGc",
+        "eGManpcQ6OZ2YwQzGZi1jcy0irfeQT2aV17S8_JX0Hs"
+      ],
+      "result": "forked"
+    },
+    {
+      "id": "forked-late",
+      "known": [
+        "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+        "PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY",
+        "eGManpcQ6OZ2YwQzGZi1jcy0irfeQT2aV17S8_JX0Hs"
+      ],
+      "seen": [
+        "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+        "PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY",
+        "iHbV8NaHoYXHDdsydkkWwcXvoyMeO3eZvMq1lhVHEGc"
+      ],
+      "result": "forked"
+    }
+  ]
+}

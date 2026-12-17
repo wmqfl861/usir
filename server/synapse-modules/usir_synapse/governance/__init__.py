@@ -266,6 +266,7 @@ class Governance:
             tunables=ctx.tunables,
             clock_ms=ctx.clock_ms,
             directory_host=directory_host(ctx),
+            allowed_now=self.servers.allowed_now,
         )
         directory = directory_url(ctx)
         federation = SynapseFederation(ctx.api)

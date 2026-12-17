@@ -82,7 +82,7 @@ pub struct ListingFetcher {
     checks: Mutex<HashMap<String, (bool, i64)>>,
 }
 
-fn endpoint_url(endpoint: &Endpoint, segments: &[&str]) -> Option<Url> {
+pub(crate) fn endpoint_url(endpoint: &Endpoint, segments: &[&str]) -> Option<Url> {
     let mut url = endpoint.base.clone();
     {
         let mut path = url.path_segments_mut().ok()?;
@@ -97,7 +97,7 @@ fn endpoint_url(endpoint: &Endpoint, segments: &[&str]) -> Option<Url> {
     Some(url)
 }
 
-fn describe(e: &FetchError) -> String {
+pub(crate) fn describe(e: &FetchError) -> String {
     match e {
         FetchError::NotPublic => "address_not_public".into(),
         FetchError::Timeout => "timeout".into(),

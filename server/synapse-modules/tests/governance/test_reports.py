@@ -485,6 +485,165 @@ def test_without_a_directory_listed_communities_stay_here() -> None:
     ]
 
 
+# ---- The recipients before sending (previewReportRecipients) ----------------------------
+
+
+def preview_body(target: dict[str, Any], **extra: Any) -> dict[str, Any]:
+    return {"v": 1, "target": target, **extra}
+
+
+def asking(world: World, answer: Any) -> list[str]:
+    """Probes ``world``'s servers with ``answer`` (an exception is raised); the servers
+    asked, in order."""
+    asked: list[str] = []
+
+    async def fetch(server_name: str) -> Any:
+        asked.append(server_name)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    world.governance.servers.probe = InteropProbe(fetch, lambda: 0)
+    return asked
+
+
+USIR = {"v": 1, "module_version": "0.1.0", "features": ["reports"]}
+PLAIN_SYNAPSE = {"server": {"name": "Synapse"}}
+
+
+@pytest.mark.parametrize(
+    ("target", "forward"),
+    [
+        (community(), True),  # listed, created on hs2
+        (community(), False),
+        (community(OTHER_SPACE, THERE), True),  # not listed
+        (community(UNKNOWN_SPACE, THERE), True),  # this server has none of it
+        (community(LOCAL_SPACE, HERE), True),  # this server's own
+        (dm(), True),  # carol is on hs2
+        (dm(), False),
+        (dm(DM_BOB, BOB), True),  # bob is on this server
+    ],
+)
+def test_the_preview_lists_the_recipients_the_report_gets(
+    world: World, target: dict[str, Any], forward: bool
+) -> None:
+    asking(world, USIR)
+    status, answer = world.preview(preview_body(target, forward=forward))
+    assert status == 200, answer
+    _, sent = world.report(report_body(target, forward=forward))
+    assert answer == {"v": 1, "recipients": sent["recipients"]}
+
+
+def test_without_forward_the_preview_forwards(world: World) -> None:
+    asking(world, USIR)
+    _, answer = world.preview(preview_body(community()))
+    assert answer["recipients"] == [
+        {"kind": "this_server"},
+        {"kind": "community_server", "server_name": THERE},
+        DIRECTORY,
+    ]
+
+
+def test_the_preview_keeps_hands_over_and_counts_nothing(world: World) -> None:
+    asking(world, USIR)
+    resolve(world.module.ctx.tunables.update({REPORTS_PER_DAY: 1}))
+    for _ in range(5):
+        assert world.preview(preview_body(community()))[0] == 200
+        assert world.preview(preview_body(dm()))[0] == 200
+    assert count(world) == 0
+    assert world.api.db.query("SELECT report_id FROM usir_governance_handovers") == []
+    assert world.report(report_body(community()))[0] == 200  # the day's one report
+
+
+def test_the_preview_asks_a_server_it_knows_nothing_of(world: World) -> None:
+    """With interop off (the default), a server without the module gets no report: the
+    preview finds out before it answers, so the report sent next goes where it said."""
+    asked = asking(world, PLAIN_SYNAPSE)
+    _, answer = world.preview(preview_body(community()))
+    assert answer["recipients"] == [{"kind": "this_server"}, DIRECTORY]
+    assert asked == [THERE]
+    _, sent = world.report(report_body(community()))
+    assert sent["recipients"] == answer["recipients"]
+    _, answer = world.preview(preview_body(dm()))
+    assert answer["recipients"] == [{"kind": "this_server"}]
+    assert asked == [THERE]  # remembered
+
+
+def test_a_server_the_preview_cannot_reach_still_gets_the_report(world: World) -> None:
+    """As when the report is handed over: unreachable is not refused."""
+    asking(world, ConnectionRefusedError())
+    _, answer = world.preview(preview_body(dm()))
+    assert answer["recipients"] == [
+        {"kind": "this_server"},
+        {"kind": "peer_server", "server_name": THERE},
+    ]
+
+
+def test_the_preview_asks_no_one_it_need_not(world: World) -> None:
+    asked = asking(world, USIR)
+    world.preview(preview_body(community(), forward=False))
+    world.preview(preview_body(dm(DM_BOB, BOB)))  # this server
+    resolve(world.governance.blocked.put(THERE, None, 1))
+    _, answer = world.preview(preview_body(community()))
+    assert answer["recipients"] == [{"kind": "this_server"}, DIRECTORY]
+    assert asked == []
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        community(SPACE, HERE),
+        community(LOCAL_SPACE, THERE),
+        community(rid("v"), HERE),
+        dm(DM_CAROL, ALICE),
+        dm(GROUP, BOB),
+        dm(rid("w"), CAROL),
+    ],
+)
+def test_the_preview_checks_the_target(world: World, target: dict[str, Any]) -> None:
+    assert target_invalid(world.preview(preview_body(target)))
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {},
+        {"v": 2, "target": community()},
+        {"v": 1},
+        {"v": 1, "target": {"kind": "room"}},
+        {"v": 1, "target": community(), "forward": "no"},
+    ],
+)
+def test_bad_previews_are_refused(world: World, body: dict[str, Any]) -> None:
+    status, answer = world.preview(body)
+    assert status == 400, answer
+
+
+def test_the_preview_takes_no_evidence(world: World) -> None:
+    body = report_body(community(), megolm("$a3", "$a4"), comment="x" * 4000)
+    status, answer = world.preview(body)
+    assert (status, answer["errcode"]) == (413, "M_TOO_LARGE")
+
+
+def test_previews_need_an_account_and_are_limited(world: World) -> None:
+    asking(world, USIR)
+    request = FakeRequest(
+        "POST", constants.HTTP_CLIENT_V1 + "/reports/recipients", json_body={"v": 1}
+    )
+    assert world._dispatch(Group.CLIENT, request)[0] == 401
+    world.api.users[ALICE].suspended = True
+    status, answer = world.preview(preview_body(community()))
+    assert (status, answer["errcode"]) == (403, "M_USER_SUSPENDED")
+    world.api.users[ALICE].suspended = False
+    for _ in range(30):
+        assert world.preview(preview_body(community()))[0] == 200
+    status, answer = world.preview(preview_body(community()))
+    assert (status, answer["errcode"]) == (429, "M_LIMIT_EXCEEDED")
+    assert world.preview(preview_body(community()), user_id=BOB)[0] == 200  # per account
+    world.api.clock.advance(1000)
+    assert world.preview(preview_body(community()))[0] == 200
+
+
 # ---- Who may report, and how often ------------------------------------------------------
 
 

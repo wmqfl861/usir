@@ -2,8 +2,10 @@
 
 //! Acceptance 5, the privacy half: after a full listing loop, neither the
 //! database nor the log (with the production log filter) contains an account
-//! ID or an address. One test per binary, because it installs the global log
-//! subscriber.
+//! ID or an address. A report in the queue names the senders of the reported
+//! messages and nobody else: never the reporter, and neither the session keys
+//! nor the pickup token are kept or logged. One test per binary, because it
+//! installs the global log subscriber.
 
 mod common;
 
@@ -71,13 +73,33 @@ async fn no_accounts_or_addresses_in_database_or_log() {
         .expect("keywords");
     assert_eq!(dir.search(&[("q", "读书")]).await.len(), 0);
 
+    // A report of a listed community, whose copy carries what it never should.
+    let mut copy = handed_over(
+        &report_id(1),
+        "hs1.usir.test",
+        &spaces[1],
+        "@spammer:hs1.usir.test",
+    );
+    copy["report"]["evidence"][0]["session_key"] = serde_json::json!("c2Vzc2lvbi1rZXk");
+    copy["report"]["reporter"] = serde_json::json!("@reporter-1:hs1.usir.test");
+    hs1.offer(&report_id(1), &token(1), Answer::Json(copy));
+    assert_eq!(
+        dir.announce("hs1.usir.test", &report_id(1), &token(1))
+            .await
+            .0,
+        202
+    );
+    assert_eq!(dir.pick_up().await.len(), 1);
+
     let mut dump = String::new();
+    let mut reports = String::new();
     for table in [
         "entries",
         "rejected_servers",
         "keywords",
         "categories",
         "schema_migrations",
+        "reports",
     ] {
         let rows: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
             "SELECT row_to_json(t)::text FROM {table} t"
@@ -85,18 +107,50 @@ async fn no_accounts_or_addresses_in_database_or_log() {
         .fetch_all(dir.store.pool())
         .await
         .expect("dump");
-        dump.push_str(&rows.join("\n"));
+        if table == "reports" {
+            reports.push_str(&rows.join("\n"));
+        } else {
+            dump.push_str(&rows.join("\n"));
+        }
     }
     assert!(dump.contains("读书会"), "the dump has the cards");
+    assert!(
+        reports.contains("@spammer:hs1.usir.test") && reports.contains("滚出去"),
+        "the queue has the report"
+    );
     let log = String::from_utf8(log.0.lock().expect("lock").clone()).expect("utf-8");
     assert!(
         log.contains("listing status changed"),
         "the log has the pulls"
     );
+    assert!(log.contains("report received"), "the log has the report");
     for (what, text) in [("database", &dump), ("log", &log)] {
-        for needle in ["@usir-service", "@owner-", "127.0.0.1", "::1", "localhost"] {
+        for needle in [
+            "@usir-service",
+            "@owner-",
+            "@spammer",
+            "127.0.0.1",
+            "::1",
+            "localhost",
+        ] {
             assert!(!text.contains(needle), "{what} contains {needle}");
         }
+    }
+    let secret = token(1);
+    for (what, text) in [("report queue", &reports), ("log", &log)] {
+        for needle in [
+            "@reporter-",
+            "c2Vzc2lvbi1rZXk",
+            secret.as_str(),
+            "127.0.0.1",
+            "::1",
+            "localhost",
+        ] {
+            assert!(!text.contains(needle), "{what} contains {needle}");
+        }
+    }
+    for needle in ["滚出去", "群主在频道里骂人"] {
+        assert!(!log.contains(needle), "the log contains {needle}");
     }
     dir.finish().await;
 }

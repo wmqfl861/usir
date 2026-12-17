@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Test harness: a throwaway PostgreSQL database per test, fake homeservers
-//! that serve listings, and a directory wired to them with a manual clock.
+//! that serve listings and hand reports over, and a directory wired to them
+//! with a manual clock.
 //!
 //! The database comes from USIR_DIRECTORY_TEST_DATABASE_URL, a PostgreSQL
 //! URL whose user may create databases. Every test creates its own database
@@ -16,10 +17,11 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::Router;
+use axum::body::Bytes;
 use axum::extract::{Path, State};
-use axum::http::StatusCode;
+use axum::http::{StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use serde_json::{Value, json};
 use url::Url;
 
@@ -30,6 +32,7 @@ use usir_directory::discovery::{Discovery, HttpsWellKnown};
 use usir_directory::event::room_id_of_create_event;
 use usir_directory::fetch::ListingFetcher;
 use usir_directory::net::{Dns, HttpFetcher, StaticDns};
+use usir_directory::reports::{Inbox, ReportFetcher, Taken};
 use usir_directory::store::Store;
 use usir_directory::worker::Worker;
 
@@ -109,10 +112,15 @@ struct FakeState {
     down: Mutex<bool>,
     requests: AtomicUsize,
     version_requests: AtomicUsize,
+    /// Report ID → its pickup token and what the pickup answers, once.
+    reports: Mutex<HashMap<String, (String, Answer)>>,
+    /// The request URI and body of every pickup.
+    pickups: Mutex<Vec<(String, Value)>>,
 }
 
-/// A homeserver that only serves `GET /_usir/public/v1/version` and
-/// `GET /_usir/public/v1/listing/{space_id}`.
+/// A homeserver that only serves `GET /_usir/public/v1/version`,
+/// `GET /_usir/public/v1/listing/{space_id}` and the pickup of reports,
+/// `POST /_usir/public/v1/reports/{report_id}/pickup`.
 pub struct FakeHomeserver {
     pub server_name: String,
     pub addr: SocketAddr,
@@ -152,6 +160,43 @@ async fn listing(State(state): State<Arc<FakeState>>, Path(space_id): Path<Strin
     }
 }
 
+/// A pickup works once, with the token of the report; anything else is 403.
+async fn pickup(
+    State(state): State<Arc<FakeState>>,
+    Path(report_id): Path<String>,
+    uri: Uri,
+    body: Bytes,
+) -> Response {
+    let body: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+    state
+        .pickups
+        .lock()
+        .expect("lock")
+        .push((uri.to_string(), body.clone()));
+    if *state.down.lock().expect("lock") {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    }
+    let token = body.get("pickup_token").and_then(Value::as_str);
+    let answer = {
+        let mut reports = state.reports.lock().expect("lock");
+        match reports.get(&report_id) {
+            Some((t, _)) if Some(t.as_str()) == token => reports.remove(&report_id).map(|r| r.1),
+            _ => None,
+        }
+    };
+    match answer {
+        Some(answer) => respond(answer).await,
+        None => (
+            StatusCode::FORBIDDEN,
+            axum::Json(json!({
+                "errcode": "USIR_GOVERNANCE_PICKUP_TOKEN_INVALID",
+                "error": "The pickup token is not valid",
+            })),
+        )
+            .into_response(),
+    }
+}
+
 async fn respond(answer: Answer) -> Response {
     match answer {
         Answer::Json(v) => axum::Json(v).into_response(),
@@ -175,6 +220,7 @@ impl FakeHomeserver {
         let app = Router::new()
             .route("/_usir/public/v1/version", get(version))
             .route("/_usir/public/v1/listing/{space_id}", get(listing))
+            .route("/_usir/public/v1/reports/{report_id}/pickup", post(pickup))
             .with_state(Arc::clone(&state));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
@@ -223,6 +269,20 @@ impl FakeHomeserver {
     /// How `/version` answers from now on; `None` shows the module again.
     pub fn set_version(&self, answer: Option<Answer>) {
         *self.state.version.lock().expect("lock") = answer;
+    }
+
+    /// Makes a report that a pickup with `token` takes once, answering `answer`.
+    pub fn offer(&self, report_id: &str, token: &str, answer: Answer) {
+        self.state
+            .reports
+            .lock()
+            .expect("lock")
+            .insert(report_id.to_owned(), (token.to_owned(), answer));
+    }
+
+    /// The request URI and body of every pickup so far.
+    pub fn pickups(&self) -> Vec<(String, Value)> {
+        self.state.pickups.lock().expect("lock").clone()
     }
 
     /// Lists a community: serves its card and create event.
@@ -296,6 +356,8 @@ pub struct TestDirectory {
     pub db: Option<TestDb>,
     pub store: Store,
     pub worker: Worker,
+    /// The announced reports; tests run their pickups with `pick_up`.
+    pub inbox: Inbox,
     pub clock: ManualClock,
     pub base: String,
     client: reqwest::Client,
@@ -346,13 +408,28 @@ impl TestDirectory {
             hosts,
             Arc::clone(&clock_arc),
         ));
+        let inbox = Inbox::new(
+            store.clone(),
+            Arc::new(ReportFetcher::new(
+                Arc::clone(&discovery),
+                config.reports.max_copy_bytes,
+            )),
+            Arc::clone(&clock_arc),
+            &config.reports,
+        );
         let worker = Worker::new(
             store.clone(),
             Arc::new(ListingFetcher::new(discovery, Arc::clone(&clock_arc))),
             Arc::clone(&clock_arc),
             config.recheck.clone(),
         );
-        let state = AppState::new(&config, store.clone(), worker.clone(), clock_arc);
+        let state = AppState::new(
+            &config,
+            store.clone(),
+            worker.clone(),
+            inbox.clone(),
+            clock_arc,
+        );
         let app = api::router(state).into_make_service_with_connect_info::<SocketAddr>();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
@@ -369,6 +446,7 @@ impl TestDirectory {
             db: Some(db),
             store,
             worker,
+            inbox,
             clock,
             base: format!("http://{addr}"),
             client,
@@ -399,6 +477,22 @@ impl TestDirectory {
     pub async fn submit(&self, server_name: &str, space_id: &str) -> (u16, Value) {
         let body = json!({"v": 1, "server_name": server_name, "space_id": space_id});
         self.post("/v1/submit", body).await
+    }
+
+    /// `POST /v1/reports`; returns the status and the JSON body.
+    pub async fn announce(&self, from_server: &str, report_id: &str, token: &str) -> (u16, Value) {
+        let body = json!({
+            "v": 1,
+            "from_server": from_server,
+            "report_id": report_id,
+            "pickup_token": token,
+        });
+        self.post("/v1/reports", body).await
+    }
+
+    /// Runs the pickups of the waiting announcements.
+    pub async fn pick_up(&self) -> Vec<Taken> {
+        self.inbox.process_waiting().await
     }
 
     pub async fn post(&self, path: &str, body: Value) -> (u16, Value) {
@@ -464,6 +558,38 @@ impl TestDirectory {
             .expect("entry")
             .map(|e| e.status.as_str().to_owned())
     }
+}
+
+/// The answer of a pickup: a report of `space` made on `from_server`, with a
+/// verified encrypted message of `sender` and a failed one.
+pub fn handed_over(report_id: &str, from_server: &str, space: &Space, sender: &str) -> Value {
+    json!({"v": 1, "report": {
+        "report_id": report_id,
+        "from_server": from_server,
+        "created_ts": START_MS - 60_000,
+        "target": {"kind": "community", "community": {"server_name": space.server_name, "space_id": space.id}},
+        "reason": "harassment",
+        "comment": "群主在频道里骂人",
+        "listed": true,
+        "evidence": [
+            {"type": "megolm", "status": "verified", "verified_by": from_server,
+             "room_id": format!("!chat:{}", space.server_name), "event_id": "$abuse",
+             "sender": sender, "origin_server_ts": START_MS - 120_000,
+             "event_type": "m.room.message", "content": {"msgtype": "m.text", "body": "滚出去"}},
+            {"type": "megolm", "status": "failed", "failure": "before_export", "verified_by": from_server,
+             "room_id": format!("!chat:{}", space.server_name), "event_id": "$earlier"},
+        ],
+    }})
+}
+
+/// A report ID of the reporting server, unique per `seed`.
+pub fn report_id(seed: u8) -> String {
+    format!("r_{}", char::from(b'A' + seed % 26).to_string().repeat(22))
+}
+
+/// A pickup token, unique per `seed`.
+pub fn token(seed: u8) -> String {
+    format!("{}{}", char::from(b'a' + seed % 26), "t".repeat(42))
 }
 
 pub fn ip(s: &str) -> IpAddr {

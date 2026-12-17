@@ -4,8 +4,9 @@
 The community lives on hs1; members and an admin come from hs2. Covers the parts of
 WP2's acceptance criteria 3, 4, 7, 12 and 13 that need a second server: members of
 the other server joining, being removed, banned and muted; an admin of the other
-server muting a member here; and invalid writes from a server that does not check
-them, which the community's own server must ignore, record and undo.
+server muting a member here; applications from the other server, turned down on one
+server and accepted on the other; and invalid writes from a server that does not
+check them, which the community's own server must ignore, record and undo.
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ import pytest
 
 from harness import (
     CHANNELS,
+    MEMBER,
     MUTE,
     MUTE_ALL,
     PL,
@@ -245,6 +247,84 @@ def test_approval_encrypts_and_leaves_the_channel_invitations_to_the_app(
         lambda: waiting() == {"general", "files"},
         SETTLE_S,
     )
+
+
+def test_an_admin_of_the_other_server_takes_an_application_from_there(
+    hs1: Homeserver, hs2: Homeserver, stamp: str
+) -> None:
+    owner, space_id, channels = community(hs1, stamp)
+    sam = hs2.login(f"sam{stamp}")
+    join_everything(sam, space_id, channels, hs1.name)
+    appoint(owner, space_id, sam)
+    wait_for("sam's admin level on hs2", lambda: level(sam, space_id, sam.user_id) == 50)
+    settings = owner.content(space_id, SETTINGS)
+    status, body = owner.put_state(space_id, SETTINGS, "", {**settings, "join_mode": "approval"})
+    assert status == 200, body
+    wait_for(
+        "the knock join rule on hs2",
+        lambda: (sam.content(space_id, "m.room.join_rules") or {}).get("join_rule") == "knock",
+        SETTLE_S,
+    )
+
+    rita = hs2.login(f"rita{stamp}")
+    status, body = rita.join(space_id, hs1.name)
+    assert status == 403, body  # applications only
+    answer = f"朋友介绍的 {stamp}"
+
+    def application() -> str | None:
+        event = sam.state(space_id).get((MEMBER, rita.user_id))
+        if event is None or event["content"].get("membership") != "knock":
+            return None
+        return str(event["content"].get("reason"))
+
+    def on_hs1(membership: str) -> bool:
+        return owner.membership(space_id, rita.user_id) == membership
+
+    status, body = rita.knock(space_id, hs1.name, answer)
+    assert status == 200, body
+    assert wait_for("the application on hs2", application, SETTLE_S) == answer
+    wait_for("the application on hs1", lambda: on_hs1("knock"), SETTLE_S)
+    # Turned down on hs1; rita applies again and sam, on hs2, lets her in.
+    assert owner.act(space_id, "kick", rita.user_id)[0] == 200
+    wait_for("the refusal on hs2", lambda: application() is None, SETTLE_S)
+    status, body = rita.knock(space_id, hs1.name, answer)
+    assert status == 200, body
+    assert wait_for("the second application on hs2", application, SETTLE_S) == answer
+    assert sam.act(space_id, "invite", rita.user_id)[0] == 200
+    assert wait_for("rita in the space", lambda: rita.join(space_id)[0] == 200, SETTLE_S)
+    wait_for("rita's join on hs1", lambda: on_hs1("join"), SETTLE_S)
+
+    def waiting() -> set[str] | None:
+        status = owner.status(space_id) or {}
+        for entry in status.get("pending_invites", []):
+            if entry["user_id"] == rita.user_id:
+                return set(entry["channels"])
+        return None
+
+    # Encrypted: no channel invitations from the reconciler, a place on the waiting
+    # list instead. Sam's app invites her to files; she joins general on her own.
+    assert wait_for("rita on the waiting list", waiting, SETTLE_S) == set(channels)
+    assert sam.act(channels["files"], "invite", rita.user_id)[0] == 200
+    wait_for("the files invitation", lambda: rita.join(channels["files"])[0] == 200, SETTLE_S)
+    assert rita.join(channels["general"], hs1.name)[0] == 200
+    wait_for("two channels off the list", lambda: waiting() == {"announcements"}, SETTLE_S)
+    assert rita.send_text(channels["general"], "大家好，我是新来的")[0] == 200
+
+    # Invite-only: no more applications, but an invitation from hs1 still brings
+    # someone of hs2 in.
+    settings = owner.content(space_id, SETTINGS)
+    status, body = owner.put_state(space_id, SETTINGS, "", {**settings, "join_mode": "invite"})
+    assert status == 200, body
+    wait_for(
+        "the invite join rule on hs2",
+        lambda: (sam.content(space_id, "m.room.join_rules") or {}).get("join_rule") == "invite",
+        SETTLE_S,
+    )
+    tom = hs2.login(f"tom{stamp}")
+    status, body = tom.knock(space_id, hs1.name, answer)
+    assert status == 403, body
+    assert owner.act(space_id, "invite", tom.user_id)[0] == 200
+    assert wait_for("tom in the space", lambda: tom.join(space_id)[0] == 200, SETTLE_S)
 
 
 @pytest.mark.usefixtures("hs2_without_checks")

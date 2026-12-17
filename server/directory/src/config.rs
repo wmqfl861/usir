@@ -25,6 +25,8 @@ pub struct Config {
     pub recheck: RecheckConfig,
     #[serde(default)]
     pub limits: LimitsConfig,
+    #[serde(default)]
+    pub reports: ReportsConfig,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -169,6 +171,34 @@ impl Default for LimitsConfig {
     }
 }
 
+/// Reports of listed communities that servers announce (`POST /v1/reports`).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct ReportsConfig {
+    /// Announcements accepted per reporting server per hour; 0 disables the
+    /// limit.
+    pub per_server_per_hour: u32,
+    /// Announcements waiting for their pickup; more are answered 429. The
+    /// pickup tokens are kept in memory only, until the pickup.
+    pub waiting_max: usize,
+    /// Pickups running at the same time.
+    pub concurrency: usize,
+    /// Largest answer of a pickup. A report has up to 20 evidence entries, each
+    /// with the content of a message.
+    pub max_copy_bytes: usize,
+}
+
+impl Default for ReportsConfig {
+    fn default() -> Self {
+        ReportsConfig {
+            per_server_per_hour: 100,
+            waiting_max: 100,
+            concurrency: 4,
+            max_copy_bytes: 2 * 1024 * 1024,
+        }
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
     #[error("cannot read {path}: {source}")]
@@ -251,6 +281,12 @@ impl Config {
                 "limits.page_size must be 1 to 100".into(),
             ));
         }
+        let reports = &self.reports;
+        if reports.waiting_max == 0 || reports.concurrency == 0 || reports.max_copy_bytes == 0 {
+            return Err(ConfigError::Invalid(
+                "reports values must be positive".into(),
+            ));
+        }
         Ok(())
     }
 }
@@ -275,6 +311,16 @@ mod tests {
             "[fetch]\nallow_private_addresses = true\n[fetch.static_hosts]",
         );
         assert!(Config::from_toml(&text).is_ok());
+    }
+
+    #[test]
+    fn report_limits_must_be_positive() {
+        let c = Config::from_toml("[database]\nurl = \"postgres://x\"\n").expect("valid");
+        assert_eq!(c.reports.waiting_max, 100);
+        assert!(
+            Config::from_toml("[database]\nurl = \"postgres://x\"\n[reports]\nconcurrency = 0\n")
+                .is_err()
+        );
     }
 
     #[test]

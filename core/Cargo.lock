@@ -4544,6 +4544,11 @@ dependencies = [
 name = "usir-community"
 version = "0.0.0"
 dependencies = [
+ "futures",
+ "serde",
+ "serde_json",
+ "tokio",
+ "usir-testkit",
  "usir-types",
 ]
 
@@ -4593,6 +4598,7 @@ dependencies = [
  "tokio",
  "usir-testkit",
  "usir-types",
+ "zeroize",
 ]
 
 [[package]]
@@ -4619,7 +4625,14 @@ dependencies = [
 name = "usir-security"
 version = "0.0.0"
 dependencies = [
+ "base64 0.23.1",
+ "ed25519-dalek",
+ "hkdf",
+ "serde_json",
+ "sha2 0.11.3",
+ "unicode-normalization",
  "usir-types",
+ "zeroize",
 ]
 
 [[package]]

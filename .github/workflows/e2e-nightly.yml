@@ -90,6 +90,18 @@ jobs:
       - name: reports (WP10)
         if: ${{ !cancelled() && steps.up.outcome == 'success' }}
         run: python tests/e2e/wp10/reports.py
+      # WP10: reports handed over from hs1 to hs2, which plays the official
+      # server, and to the directory: hs2 checks the evidence against its own
+      # copy and keeps neither the reporter's account nor the session key, and
+      # the reports of a listed community reach the directory's queue
+      # (tests/e2e/wp10/README.md); 26 checks, about 40 s. Like reports.py it
+      # restarts hs1 and hs2 first and needs each server's evidence key; it lists
+      # one community in the directory (built from this checkout by env.sh up)
+      # and delists it at the end. It prints neither the login links nor a
+      # session key.
+      - name: report hand-over (WP10)
+        if: ${{ !cancelled() && steps.up.outcome == 'success' }}
+        run: python tests/e2e/wp10/handover.py
       # Suites that measure the configuration baseline come last: the same
       # environment restarts the homeservers with the baseline's rate limits.
       - name: restart the homeservers with the baseline rate limits

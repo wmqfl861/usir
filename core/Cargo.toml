@@ -73,6 +73,14 @@ zeroize = { version = "1.9.2", features = ["derive"] }
 getrandom = "0.4.4"
 url = "2.5.9"
 
+# WP4 (usir-security): the C7 formats. All of them are already in the lock file
+# through the Matrix SDK (vodozemac, matrix-sdk-crypto).
+base64 = "0.23.1"
+ed25519-dalek = "3.0.0"
+hkdf = "0.13.0"
+sha2 = "0.11.3"
+unicode-normalization = "0.1.26"
+
 # Tests only.
 tempfile = "3.27.0"
 
