@@ -61,7 +61,7 @@ usir://m#<版本>/<账号 ID>/<设备 ID>/<一次性密钥>/<地址>
 https://<官网域名>/oidc
 ```
 
-授权请求让登录服务把结果放在井号后面：Google 用 `response_type=id_token`，Apple 用 `response_type=code id_token` 和 `response_mode=fragment`；都不请求姓名和邮箱（不带 `scope`），`nonce` 按 [oidc-nonce.md](oidc-nonce.md) 计算。`state` 是 App 为这一次登录生成的 32 字节安全随机数，写成不带填充的 base64url，只用一次。
+授权请求让登录服务把结果放在井号后面：Google 用 `response_type=id_token` 和 `scope=openid email`，Apple 用 `response_type=code id_token` 和 `response_mode=fragment`、不带 `scope`。Google 的文档要求 `scope` 以 `openid` 开头，再带 `profile` 和 `email` 中的至少一个（[Google 的 OpenID Connect 说明](https://developers.google.com/identity/openid-connect/openid-connect)里的认证参数表）；这里只带 `email`，不要姓名和头像，系统登录组件给的身份令牌本来也带邮箱。Apple 带了 `scope` 就只能用 `form_post` 把结果发给回调地址，静态页面收不到，所以不带，不要姓名和邮箱。`nonce` 按 [oidc-nonce.md](oidc-nonce.md) 计算。`state` 是 App 为这一次登录生成的 32 字节安全随机数，写成不带填充的 base64url，只用一次。
 
 回调页面在本地从井号后面取出参数，原样交还 App：
 
@@ -113,8 +113,9 @@ App 只在有一次登录正在进行、并且 `state` 和它相同时才处理�
 
 ## 链接的行为
 
-- 手机上装了 App 时，系统按路径 `/u`、`/c` 和 `/oidc` 把链接直接交给 App。登记时写整段路径，不写前缀，否则 `/updates` 这样的路径也会交给 App。没有装时打开官网的跳转页，页面只提示下载。跳转页不加载第三方资源，页面里的脚本不把井号后面的内容发出去。
-- App 同时登记 `usir://` 的四种链接：`usir://u`、`usir://c`、`usir://m` 和 `usir://oidc`。
+- 手机上装了 App 时，系统按路径 `/u`、`/c` 和 `/oidc` 把链接直接交给 App。登记时写整段路径，不写前缀，否则 `/updates` 这样的路径也会交给 App：Android 的清单用 `android:path`，不用 `pathPrefix` 或 `pathPattern`；iOS 由官网的 `apple-app-site-association` 用 `components` 写这三个路径，不用通配符。没有装时打开官网的跳转页，页面只提示下载。跳转页不加载第三方资源，页面里的脚本不把井号后面的内容发出去。
+- 官网放 `/.well-known/assetlinks.json` 和 `/.well-known/apple-app-site-association`。前者只写包名（`contracts/constants.yaml` 的 `app_id`）和签名证书的 SHA-256 指纹，路径的限制在 App 的清单里。证书指纹和 Apple 的 Team ID 是公开值，由 WP9 定下后作为常量加进 `contracts/constants.yaml`，官网从那里读。
+- App 同时登记 `usir://` 的四种链接：`usir://u`、`usir://c`、`usir://m` 和 `usir://oidc`。Android 匹配链接时区分大小写，所以登记小写的写法；大小写不同的链接系统可能不交给 App，粘贴到 App 里照样能读。
 
 ## 测试向量
 
