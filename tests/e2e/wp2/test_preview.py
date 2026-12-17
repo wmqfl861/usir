@@ -1,10 +1,12 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""The community preview across the two development servers.
+"""The community preview and server reachability across the two development servers.
 
 A user of hs2 opens the link of a community on hs1: hs2 fetches hs1's
 ``/_usir/public/v1/join_info`` through Synapse's federation client, the way it reaches
 any other server (.well-known, the ingress proxy, TLS with the development CA). Covers
-the preview part of WP2's acceptance criterion 7 that needs a second server.
+the preview part of WP2's acceptance criterion 7 that needs a second server. The
+reachability of hs1, which the app shows to members of hs1's communities, comes from a
+probe of hs1 through the same client.
 """
 
 from __future__ import annotations
@@ -82,3 +84,20 @@ def test_a_server_that_does_not_exist_is_unreachable(hs2: Homeserver, stamp: str
     reader = hs2.login(f"reader{stamp}")
     status, body = preview(reader, "nowhere.usir.test", "!anything")
     assert (status, body["errcode"]) == (502, "USIR_COMMUNITY_REMOTE_UNREACHABLE"), body
+
+
+def reachability(user: User, server_name: str) -> tuple[int, Any]:
+    name = urllib.parse.quote(server_name, safe="")
+    return user.call("GET", f"/_usir/client/v1/servers/{name}/reachability")
+
+
+def test_the_other_server_is_reachable_and_one_that_does_not_exist_is_not(
+    hs1: Homeserver, hs2: Homeserver, stamp: str
+) -> None:
+    member = hs2.login(f"member{stamp}")
+    status, answer = reachability(member, hs1.name)
+    assert status == 200, answer
+    assert answer["reachable"] is True and "last_success_ts" in answer, answer
+    status, answer = reachability(member, "nowhere.usir.test")
+    assert status == 200, answer
+    assert answer["reachable"] is False and "last_failure_ts" in answer, answer
