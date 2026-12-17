@@ -11,6 +11,7 @@ import hashlib
 import hmac
 import importlib.util
 import ipaddress
+import os
 import re
 import socket
 import struct
@@ -253,8 +254,18 @@ class FakeCursor:
         return self.rows[0]
 
 
-def database(monkeypatch: pytest.MonkeyPatch, tables: dict[str, dict[str, list[Any]]]) -> None:
+def database(
+    monkeypatch: pytest.MonkeyPatch,
+    tables: dict[str, dict[str, list[Any]]],
+    *,
+    any_password: bool = False,
+) -> list[dict[str, Any]]:
+    """A fake psycopg2 on the tables; returns the parameters of every login."""
+
     class Error(Exception):
+        pass
+
+    class OperationalError(Error):
         pass
 
     class Connection:
@@ -264,10 +275,20 @@ def database(monkeypatch: pytest.MonkeyPatch, tables: dict[str, dict[str, list[A
         def close(self) -> None:
             pass
 
+    logins: list[dict[str, Any]] = []
+
+    def connect(**kwargs: Any) -> Connection:
+        logins.append(kwargs)
+        if "password" in kwargs and not any_password:
+            raise OperationalError("password authentication failed")
+        return Connection()
+
     fake = ModuleType("psycopg2")
     fake.Error = Error  # type: ignore[attr-defined]
-    fake.connect = lambda **kwargs: Connection()  # type: ignore[attr-defined]
+    fake.OperationalError = OperationalError  # type: ignore[attr-defined]
+    fake.connect = connect  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "psycopg2", fake)
+    return logins
 
 
 def synapse_tables(**override: dict[str, list[Any]]) -> dict[str, dict[str, list[Any]]]:
@@ -292,13 +313,30 @@ def test_a_clean_database_passes(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    database(monkeypatch, synapse_tables())
+    logins = database(monkeypatch, synapse_tables())
     sc.database_checks(own(sc))
     out = capsys.readouterr().out
     assert failures == []
     # Other parts' tables hold what people wrote; only the login and relay tables count.
     assert "2 个不同的地址，本机以外的 0 个" in out
     assert "（3 张表）" in out
+    # With Synapse's pgpass, then with a wrong password and no pgpass, which is refused.
+    assert [login.get("password") for login in logins] == [None, sc.WRONG_PASSWORD]
+    assert logins[0]["passfile"] == "/run/usir/pgpass"
+    assert logins[1]["passfile"] == os.devnull
+    assert logins[1]["host"] == "127.0.0.1"
+    assert "数据库在 127.0.0.1 上也要密码" in out
+
+
+def test_a_database_that_takes_any_password_fails(
+    sc: ModuleType,
+    failures: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """initdb's pg_hba.conf trusts 127.0.0.1, where every program on the host connects from."""
+    database(monkeypatch, synapse_tables(), any_password=True)
+    sc.database_checks(own(sc))
+    assert failures == ["数据库在 127.0.0.1 上不用密码也能登录：这台机器上的任何程序都能读写它"]
 
 
 @pytest.mark.parametrize(
