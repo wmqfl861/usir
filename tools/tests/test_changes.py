@@ -81,6 +81,8 @@ def test_the_website_runs_when_what_its_self_hosting_guide_quotes_changes() -> N
         "server/deploy/README.md",
         "server/synapse-modules/usir_synapse/auth/admin_cli.py",
         "server/synapse-modules/usir_synapse/auth/service.py",
+        "server/synapse-modules/usir_synapse/relay/service.py",
+        "server/synapse-modules/usir_synapse/relay/traffic.py",
     ]:
         assert select(config, [path]) == ["server", "web"], path
     assert "web" not in select(config, ["server/synapse-modules/usir_synapse/dm/rules.py"])
