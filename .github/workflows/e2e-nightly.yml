@@ -77,6 +77,15 @@ jobs:
           python tests/e2e/wp1/sms_delivery.py report --sent "$sent" --strict \
             --numbers "$numbers" --fake http://127.0.0.1:8090 --json "$RUNNER_TEMP/sms.json"
           jq -e '.total.sent == 6' "$RUNNER_TEMP/sms.json"
+      # WP1: Google and Apple login against the stand-ins on both servers: the
+      # system component's sign-in and C7's web flow to the same account, with a
+      # takeover; the same sub is another account on hs2; seven kinds of tokens
+      # and nonces are refused. --database: neither the sub values, nor the email
+      # addresses, nor the tokens are in the database dumps or logs of hs1 and
+      # hs2. About 30 s; two accounts on each server, no codes sent, no restart.
+      - name: Google and Apple login (WP1)
+        if: ${{ !cancelled() && steps.up.outcome == 'success' }}
+        run: python tests/e2e/wp1/oidc_login.py --database
       # WP2: the community service across both servers (tests/e2e/wp2/README.md):
       # federation, hs1 killed with SIGKILL halfway through a batch, retention
       # with compressed time; about four minutes. The tests restart hs1 and hs2
@@ -108,6 +117,16 @@ jobs:
       - name: report hand-over (WP10)
         if: ${{ !cancelled() && steps.up.outcome == 'success' }}
         run: python tests/e2e/wp10/handover.py
+      # WP10: the directory's admin API with hs2 as the official server: the
+      # directory accepts only hs2's assertions (hs1's, forged and missing ones
+      # are refused); taking a listing down and restoring it, review by keyword,
+      # refusing a server, the categories and the report queue, and what the
+      # directory and hs2 record (tests/e2e/wp10/README.md); 33 checks, about
+      # 20 s. It puts the keywords, the refused servers and the categories back,
+      # also when it fails, and prints neither assertions, links nor cookies.
+      - name: directory administration (WP10)
+        if: ${{ !cancelled() && steps.up.outcome == 'success' }}
+        run: python tests/e2e/wp10/directory_admin.py
       # Suites that measure the configuration baseline come last: the same
       # environment restarts the homeservers with the baseline's rate limits.
       - name: restart the homeservers with the baseline rate limits

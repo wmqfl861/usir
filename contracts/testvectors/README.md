@@ -8,8 +8,9 @@
 | `account-id/key.json` | 密钥身份 ID 的推导和解析 | [account-id.md](../formats/account-id.md) |
 | `signing/canonical-json.json` | 规范 JSON，包括应当拒绝的输入 | [signing.md](../formats/signing.md) |
 | `signing/ed25519.json` | 签名和核对，包括应当拒绝的签名 | [signing.md](../formats/signing.md) |
-| `identity/` | 密钥身份：助记词、密钥推导、身份声明和更换链、更换链的长度上限、密钥登录的签名，五个文件逐个列在格式说明末尾的“测试向量”一节（WP4，#165） | [identity.md](../formats/identity.md) |
+| `identity/` | 密钥身份：助记词、密钥推导、身份声明和更换链、更换链的长度上限、更换密钥的持有证明、密钥登录的签名、二次验证的签名，七个文件逐个列在格式说明末尾的“测试向量”一节（WP4，#165、#250） | [identity.md](../formats/identity.md) |
 | `oidc-nonce/nonce.json` | 第三方登录的随机数 | [oidc-nonce.md](../formats/oidc-nonce.md) |
+| `oidc-nonce/reauth.json` | 第三方登录二次验证的随机数（WP4，#250） | [oidc-nonce.md](../formats/oidc-nonce.md) |
 | `links/links.json` | 用户链接、社群链接、迁移二维码和第三方登录的回调：链接的写出和解析，包括应当拒绝的链接，见格式说明末尾的“测试向量”一节（WP4，#181） | [links.md](../formats/links.md) |
 | `errors/callback.json` | 模块经 Synapse 回调拒绝请求时客户端收到的应答，服务器和核心库各有一个测试钉住它 | [errors/README.md](../errors/README.md) |
 

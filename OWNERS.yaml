@@ -363,6 +363,11 @@ paths:
   - pattern: docs/trace/README.md
     owner: wp0
 
+  # The points the privacy notice must state truthfully, gathered from the
+  # requirements and the plan and handed to the project owner (WP10).
+  - pattern: docs/privacy/
+    owner: wp10
+
   # Protocol documents and threat models: one file per work package, named wpN-*.
   - pattern: docs/protocol/wp4-*
     owner: wp4

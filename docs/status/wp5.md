@@ -11,7 +11,8 @@
 - C2 的 `Transport` 补上了通道的建立（`core/usir-types/src/transport.rs`）：`Connector` 发出或应答连接邀请，`ConnectAttempt` 给出对方是否应答（也就是在线探测）、通道、取消和各段耗时（牵线往返、收集候选、连通和握手），另有控制通道的帧长上限和建立失败时的错误码。
 - 假实现（`core/usir-testkit/`）：`signaling::FakeSignalingNetwork` 是内存里的设备间消息，可以加延迟、丢消息、让设备离线积压、把某台设备的时钟调快调慢；`transport::FakeP2p` 真的走一遍牵线，按测试设定的路由给出直连、中继或不通，在测试时钟上按设定的耗时连上，交出可以注入故障的回环通道。
 - 真实的 `usir_p2p::MatrixSignaling`（`core/usir-p2p/src/signaling.rs`）：经 `MatrixGateway` 收发加密的设备间消息。在假的 Matrix 上测过，包括两边的假连接器经它建立通道。
-- 面对面迁移的入口（给 WP4）：`LocalConnector` 和 `LocalListening`，新手机 `listen` 得到二维码里的 `LocalInvite`（协议版本、新手机的公钥、一次性密钥、最多 4 个地址），旧手机扫码后 `dial`，两边拿到 `LocalChannel`（通道和握手摘要，旧手机签这个摘要证明自己是哪台设备）。一张二维码只接受一次握手。按 #181 的评审和 WP4 一起定的。假实现是 `usir_testkit::transport::FakeLocalNetwork`。真实实现走局域网 TCP，上面是同一套握手和帧，排在 G1 前一到两周之前能用。
+- 面对面迁移的入口（给 WP4）：`LocalConnector` 和 `LocalListening`，新手机 `listen` 得到二维码里的 `LocalInvite`（协议版本、新手机的公钥、一次性密钥、最多 4 个地址），旧手机扫码后 `dial`，两边拿到 `LocalChannel`（通道和握手摘要，旧手机签这个摘要证明自己是哪台设备）。一张二维码只接受一次握手。按 #181 的评审和 WP4 一起定的。假实现是 `usir_testkit::transport::FakeLocalNetwork`（可以模拟“不在同一网络”和“网络把手机互相隔开”）。
+- 真实的面对面通道 `usir_p2p::local::LanConnector`：局域网 TCP，上面是 NKpsk0 握手和逐帧加密。新手机只在本机局域网接口的地址上监听（每个网段一个，不含移动数据和 VPN），只接受本机局域网网段来的连接，同时最多 8 个握手，每个限时 10 秒；旧手机只连同一网段的地址，被系统挡住或没有回应时在 20 秒内重试（iOS 第一次连接时弹“本地网络”权限窗口），被拒绝或握手失败就不再试。地址的判断 `local_address_allowed` 放在 `usir-types`，WP4 解析二维码时也用它。规则写在 `docs/protocol/wp5-session.md` 第 8 节，包括两个平台的本地网络权限。
 
 建立通道的几条规则，在写进协议文档之前先记在这里：
 
@@ -21,7 +22,7 @@
 - 双方同时发起时由私聊引擎处理（账号 ID 按字典序较小的一方的邀请胜出），不在 `Connector` 里。
 - 文件通道（C5 里每个传输中的文件一条）放到第三阶段，和断点续传一起做。
 
-证据：`core/usir-testkit/src/transport/connector/tests.rs`、`core/usir-testkit/src/transport/local/tests.rs`、`core/usir-testkit/src/signaling/mod.rs` 和 `core/usir-types/src/signaling.rs` 里的测试，`core/usir-p2p/src/signaling.rs` 里的 `connectors_set_up_channels_over_it`。
+证据：`core/usir-testkit/src/transport/connector/tests.rs`、`core/usir-testkit/src/transport/local/tests.rs`、`core/usir-p2p/src/local/tests.rs`（真实 TCP 连接上的 26 个测试：握手、每一项不一致都失败并作废二维码、不完整和沉默的连接不算、并发上限、来源过滤、重试和时限、取消、分帧）、`core/usir-testkit/src/signaling/mod.rs` 和 `core/usir-types/src/signaling.rs` 里的测试，`core/usir-p2p/src/signaling.rs` 里的 `connectors_set_up_channels_over_it`。
 
 送达协议（验证 10，结论通过）：
 
@@ -40,8 +41,8 @@
 
 ## 下一步
 
-1. 送达协议、局域网通道入口和会话层的 PR（#238）；合并后请 wp0 把 `core/usir-dm/protogen` 接进 `tools/gen.sh` 和 CI 的生成文件检查。
-2. 用 webrtc-rs 0.21.4 实现 `Transport` 和 `Connector`，给出传输库的评估结论；局域网 TCP 的 `LocalConnector`；中继凭据接 WP1 的接口；验证 2（容器网络里几种 NAT 组合的直连数值）和验证 11（中继的三种情形和带宽）。
+1. 局域网 TCP 的 `LocalConnector` 的 PR（#258）。送达协议和会话层已合并（#238），生成器已接进 `tools/gen.sh` 和 CI（#243）。
+2. 用 webrtc-rs 0.21.4 实现 `Transport` 和 `Connector`，给出传输库的评估结论；中继凭据接 WP1 的接口；验证 2（容器网络里几种 NAT 组合的直连数值）和验证 11（中继的三种情形和带宽）。
 3. 私聊引擎：请求、同意和登记（WP3 的密钥接收者规则，WP4 的身份检查和加密记录），在线探测、三级发送和后台重连；按 `ErrorKind::is_retryable` 和 `Clock` 重试；和 WP3 合作的第一组对抗测试。
 4. 验证 16（点对点版 Matrix 的进展）的调研报告；牵线、握手、送达协议、传送设置和“私聊只有两个人”的威胁模型。
 5. 需求追踪表里 WP5 牵头的行。

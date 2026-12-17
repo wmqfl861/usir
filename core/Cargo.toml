@@ -52,6 +52,10 @@ rusqlite = { version = "0.41.1", features = ["bundled-sqlcipher"] }
 # WebRTC, pinned exactly. The default features would pull in ring, which wins
 # over aws-lc-rs whenever it is enabled.
 webrtc = { version = "=0.21.4", default-features = false, features = ["runtime-tokio", "crypto-aws-lc-rs"] }
+# The network interfaces of webrtc-rs (addresses and netmasks), for the
+# face-to-face channels of usir-p2p: the same list ICE gathers from. Pinned
+# with webrtc, which brings it anyway.
+rtc-shared = { version = "=0.21.4", default-features = false, features = ["ifaces"] }
 
 # TLS: aws-lc-rs everywhere, installed as the process default provider.
 rustls = { version = "0.23.49", default-features = false, features = ["aws-lc-rs", "std", "tls12"] }

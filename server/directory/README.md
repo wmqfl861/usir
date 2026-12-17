@@ -61,7 +61,7 @@
 
 断言的格式见接口约定里的 `DirectoryAssertion`，目录按下面的顺序核对，任何一项不通过都答 401 `USIR_DIRECTORY_ASSERTION_INVALID`，日志里只记一个固定的原因词：
 
-1. 令牌最长 2048 个字符，是严格的不带填充的 base64url，解出来按 [signing.md](../../contracts/formats/signing.md) 严格解析（不能有重复的键、小数和超出范围的整数），是一个 JSON 对象。
+1. 令牌最长 2048 个字符，是严格的不带填充的 base64url，解出来按 [signing.md](../../contracts/formats/signing.md) 严格解析（不能有重复的键、小数和超出范围的整数，对象和数组最多嵌套 128 层），是一个 JSON 对象。
 2. 字段正好是约定的 9 个，`v` 是 1，`ctx` 是 `usir:directory-assertion:v1`，`issuer` 和 `audience` 等于配置里的值，`session_id` 是 22 个 base64url 字符。
 3. `key_id` 是配置里的一把密钥，签名按 signing.md 严格核对。
 4. `issued_ts` 最多比目录的时钟快 60 秒，`expires_ts` 在将来，并且离 `issued_ts` 不超过 10 分钟。

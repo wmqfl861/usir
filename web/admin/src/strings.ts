@@ -2,6 +2,7 @@
 // The texts of the backend. Chinese for now; an English set can follow the same keys.
 
 import { ApiError } from "./api.ts";
+import { DirectoryError, type ListingStatus } from "./directory.ts";
 
 export const TEXT = {
   title: "U社 治理后台",
@@ -55,6 +56,149 @@ export const PAGES = [
   { path: "invites", title: "邀请码" },
   { path: "settings", title: "可调数值" },
 ] as const;
+
+/** The directory's pages, only in the official server's backend. */
+export const DIRECTORY_PAGES = [
+  { path: "directory", title: "目录里的社群" },
+  { path: "directory/review", title: "待审核" },
+  { path: "directory/reports", title: "目录的举报" },
+  { path: "directory/servers", title: "拒收的服务器" },
+  { path: "directory/keywords", title: "关键词" },
+  { path: "directory/categories", title: "分类" },
+] as const;
+
+export const DIRECTORY_TEXT = {
+  group: "目录",
+  checking: "正在确认这台服务器是否管理目录……",
+  loading: "正在读取……",
+  empty: "没有。",
+  more: "再读一页",
+  status: "状态",
+  all: "全部",
+  state: "状态",
+  open: "待处理",
+  resolved: "已处理",
+  noteLabel: "备注（只有运营者看得到，最多 1000 字）",
+  confirm: "确定",
+  cancel: "取消",
+  remove: "下架",
+  restore: "恢复",
+  approve: "通过审核",
+  editNote: "改备注",
+  removeCommunity: "下架这个社群",
+  resolve: "处理完",
+  reopen: "重新打开",
+  note: (note: string) => `备注：${note}`,
+  reviewReason: (word: string) => `命中关键词：${word}`,
+  lastError: (word: string) => `原因：${word}`,
+  approved: "当前内容已经审核通过",
+  members: (n: number) => `${n} 名成员`,
+  since: (time: string) => `${time} 起`,
+  submitted: (time: string) => `提交于 ${time}`,
+  received: (from: string, time: string) => `${time} 收到，来自 ${from}`,
+  reported: (time: string) => `${time} 举报`,
+  comment: (text: string) => `举报人的说明：${text}`,
+  evidence: (n: number) => `证据 ${n} 条`,
+  evidenceBy: (by: string) => `由 ${by} 核对`,
+  noEvidence: "没有附证据。",
+  noListing: "目录里已经没有这个社群。",
+  rejectedHint: "这个社群所在的服务器在拒收名单里，从“拒收的服务器”一页放回以后才能操作。",
+  listHint:
+    "整份替换：保存的是这一页上现在的样子。两位运营者同时修改时，后保存的为准，所以改之前先刷新。",
+  add: "加入",
+  delete: "删除",
+  save: "保存",
+  saved: "已保存。",
+  reload: "刷新",
+  serverPlaceholder: "服务器名，例如 example.org",
+  keywordPlaceholder: "关键词：社群的名称、简介或标签含有它时，进入审核",
+  badServer: "这不是服务器名。",
+  badKeyword: "关键词不能是空的，最长 255 个字。",
+  duplicate: "已经在名单里了。",
+  categoriesVersion: (v: number) => `当前版本 ${v}`,
+  categoryKey: "键（小写字母开头，只有小写字母、数字和下划线，最长 32 个字；用过的不要改）",
+  categoryZh: "中文名",
+  categoryEn: "英文名",
+  badCategory: "每个分类要有不重复的键，中文名和英文名都不能是空的，最长 64 个字。",
+  categoriesHint:
+    "删除一个分类不会让用着它的社群下架。键一旦用过就不要改，App 和服务器按键记住分类。",
+  noDirectory: "这台服务器的后台不管理目录，只有官方服务器的后台有这几页。",
+  unreachable:
+    "连不上目录：可能是网络不通、模块配置里目录的地址（directory_console_url）不对，或者目录配置 [admin] 一节的 origins 里没有这个后台的地址。",
+  refused:
+    "目录不接受这台服务器签的断言：请检查模块的断言密钥和目录配置里的 [admin] 一节是否对得上。",
+  notKnown: "目录里没有这个社群或这条举报，可能已经被别的运营者处理过了，请刷新。",
+  tooLong: "内容太长了。",
+  badRequest: "目录不接受这个请求，请检查填写的内容。",
+  failed: "目录出了点问题，请稍后再试。",
+} as const;
+
+export const STATUS_LABELS: Record<ListingStatus, string> = {
+  pending: "等待拉取",
+  listed: "已收录",
+  review: "待审核",
+  delisted: "已撤下（服务器不再上架或资料不合格）",
+  unreachable: "连不上，已撤下",
+  removed: "运营者下架",
+  rejected_server: "所在服务器被拒收",
+};
+
+/** client-governance.yaml ReportReason; unknown values show as other. */
+export const REASON_LABELS: Readonly<Record<string, string>> = {
+  spam: "垃圾信息",
+  scam: "诈骗",
+  harassment: "骚扰",
+  hate: "仇恨",
+  violence: "暴力",
+  sexual: "色情",
+  minors: "涉及未成年人",
+  illegal: "违法",
+  impersonation: "冒充",
+  other: "其他",
+};
+
+export function reasonLabel(reason: string): string {
+  return REASON_LABELS[reason] ?? (REASON_LABELS.other as string);
+}
+
+export const EVIDENCE_LABELS = {
+  verified: "核对属实",
+  failed: "核对失败",
+  not_found: "服务器上没有",
+  unverified: "未经核实（直连消息）",
+} as const;
+
+/** What to tell the operator about a failed call to the directory. */
+export function directoryNotice(error: unknown): string {
+  if (error instanceof DirectoryError) {
+    if (error.noDirectory) {
+      return DIRECTORY_TEXT.noDirectory;
+    }
+    switch (error.status) {
+      case 0:
+        return DIRECTORY_TEXT.unreachable;
+      case 400:
+        return DIRECTORY_TEXT.badRequest;
+      case 401:
+        return DIRECTORY_TEXT.refused;
+      case 404:
+        return DIRECTORY_TEXT.notKnown;
+      case 413:
+        return DIRECTORY_TEXT.tooLong;
+      case 429:
+        return NOTICES.rateLimited;
+      default:
+        return DIRECTORY_TEXT.failed;
+    }
+  }
+  if (error instanceof ApiError && error.status === 0) {
+    return NOTICES.network;
+  }
+  if (error instanceof ApiError && error.status === 429) {
+    return NOTICES.rateLimited;
+  }
+  return NOTICES.unknown;
+}
 
 export function formatTime(ts: number): string {
   return new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium", timeStyle: "short" }).format(

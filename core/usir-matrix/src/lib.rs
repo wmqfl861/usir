@@ -23,6 +23,8 @@
 //!   data;
 //! - profile fields: reading any account's (extended profiles, Matrix
 //!   1.16), writing and deleting the account's own;
+//! - one event by its ID, decrypted when this device can;
+//! - exporting the Megolm sessions of chosen events for a report;
 //! - encrypted to-device messages to chosen devices, the devices of an
 //!   account;
 //! - cross-signing as a separate step that never resets an existing
@@ -41,8 +43,10 @@
 //! Keys of encrypted messages go only to devices their owner cross-signed
 //! ([`KeyRecipients::CrossSignedDevices`]). A second device of the same
 //! account therefore sends and receives nothing encrypted until it is
-//! verified, which comes with WP4's device verification. Inviting does not
-//! hand over the keys of earlier messages.
+//! verified, which comes with WP4's device verification. A plain invite
+//! hands over no keys of earlier messages; a history invite hands over a
+//! key bundle (MSC4268) with only the sessions this device saw used since
+//! the caller's cutoff (`docs/adr/0009-history-key-bundles.md`).
 //!
 //! On top of that, the key rule of each room ([`usir_types::matrix::KeyRule`])
 //! decides which accounts get its room keys, in two steps inside the SDK's
@@ -65,6 +69,7 @@
 mod client;
 mod convert;
 mod error;
+mod history;
 mod key_rules;
 pub mod selfcheck;
 mod stores;

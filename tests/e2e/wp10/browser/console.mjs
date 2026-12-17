@@ -120,9 +120,15 @@ try {
     (await page.evaluate(() => localStorage.length + sessionStorage.length)) === 0,
   );
   const calls = requests.filter((r) => !r.includes(" /admin/"));
+  const loads = requests.filter((r) => r === "GET /admin/").length;
+  // hs1 has a directory assertion key, so each time the page loads it asks once
+  // whether its backend manages the directory (going forward above loads it again).
+  // No directory page is opened here, so nothing goes to the directory.
   check(
-    "the page calls nothing but the admin API's session",
-    calls.length > 0 && calls.every((r) => r.endsWith(`${API}session`)),
+    "the page calls nothing but the admin API: its session, and one directory assertion a load",
+    calls.length > 0 &&
+      calls.every((r) => r.endsWith(`${API}session`) || r === `POST ${API}directory_assertion`) &&
+      calls.filter((r) => r === `POST ${API}directory_assertion`).length === loads,
   );
   check("no request carries a token (no Matrix access token in the browser)", !tokens.any);
 

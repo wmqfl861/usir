@@ -142,6 +142,19 @@ async fn an_unreachable_network_fails() {
 }
 
 #[tokio::test]
+async fn a_phone_on_another_network_is_told_so_and_spends_nothing() {
+    let network = network();
+    let connector = network.connector();
+    let listening = connector.listen(device("NEW")).await.unwrap();
+    network.set_same_subnet(false);
+    let err = error_of(connector.dial(device("NEW"), &listening.invite()).await);
+    assert_eq!(err.code, codes::UNREACHABLE);
+    assert_eq!(err.kind, ErrorKind::Network);
+    network.set_same_subnet(true);
+    connector.dial(device("NEW"), &listening.invite()).await.unwrap();
+}
+
+#[tokio::test]
 async fn malformed_invites_are_refused() {
     let network = network();
     let connector = network.connector();
@@ -166,6 +179,18 @@ async fn malformed_invites_are_refused() {
     ))];
     let err = error_of(connector.dial(device("NEW"), &zoned).await);
     assert_eq!(err.kind, ErrorKind::InvalidInput);
+
+    for refused in [
+        "127.0.0.1:40001",
+        "224.0.0.251:40001",
+        "[::ffff:192.0.2.1]:40001",
+        "192.0.2.1:0",
+    ] {
+        let mut odd = invite.clone();
+        odd.addresses = vec![refused.parse().unwrap()];
+        let err = error_of(connector.dial(device("NEW"), &odd).await);
+        assert_eq!(err.kind, ErrorKind::InvalidInput, "{refused}");
+    }
 
     let mut newer = invite;
     newer.version = LOCAL_PROTOCOL_VERSION + 1;

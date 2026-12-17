@@ -5,10 +5,25 @@
 //!
 //! [`FakeMatrix`] is one server with many accounts and devices; each
 //! [`FakeMatrixClient`] is one device and implements both
-//! [`MatrixGateway`] and [`CryptoGateway`]. Encryption is simulated: a
-//! device can read an encrypted message if it would have received the room
-//! key, and otherwise sees it as undecryptable, like the real client
-//! configured to send keys only to devices their owner cross-signed.
+//! [`MatrixGateway`] and [`CryptoGateway`]. Encryption is simulated with
+//! Megolm sessions that carry no cryptography: each device sends with a
+//! session of its own in each room, which reaches the devices that would
+//! get the room key (like the real client configured to send keys only to
+//! devices their owner cross-signed) from the message index of the first
+//! message they got it with. A device reads a message when it holds the
+//! message's session from that index or an earlier one, and otherwise sees
+//! it as undecryptable. A device starts a new session when the real client
+//! does: for its first message in a room, when a device that had the
+//! session no longer gets it, when the history visibility changed, after
+//! the first alert about a creator's device, and after it invited someone
+//! or joined. Exports are in the Megolm export format, with made-up
+//! ratchet bytes.
+//!
+//! History invites hand over, as a key bundle (MSC4268), the sessions the
+//! inviter's device saw used at or after the cutoff: in a sync, a fetched
+//! event, its own messages, or a bundle it took (counted at that time by
+//! the server's clock). The invitee's device takes the bundle when it
+//! joins after a sync showed it the invite.
 //!
 //! Key recipient rules ([`KeyRule`]) hold as in the real client: a message
 //! in an encrypted room is readable only on the devices its sender's rule
@@ -29,9 +44,12 @@
 //! `set_profile_field`, with Synapse's limits; `displayname` and
 //! `avatar_url` are not simulated.
 //!
-//! Not simulated: federation (test that with the local development
-//! environment), media, history before joining, push. A new device starts
-//! with the invites of its account, nothing else.
+//! Events fetched by ID follow the history visibility as Synapse applies
+//! it. Not simulated: federation (test that with the local development
+//! environment), media, earlier messages in the sync of a member who just
+//! joined (fetch them by ID), key bundles that arrive after joining, key
+//! backups, push. A new device starts with the invites of its account,
+//! nothing else.
 
 pub mod conformance;
 
@@ -43,7 +61,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use futures::stream::BoxStream;
 use serde_json::{Value, json};
-use usir_types::crypto::{OwnCrossSigning, PeerCrossSigning};
+use usir_types::crypto::{OwnCrossSigning, PeerCrossSigning, RoomKeyExport};
 use usir_types::error::codes;
 use usir_types::error_codes::USIR_AUTH_LOGIN_NOT_ALLOWED;
 use usir_types::matrix::{
@@ -180,6 +198,276 @@ struct Room {
     state: BTreeMap<(String, String), StateEntry>,
     /// Members that never get the room keys.
     withheld: BTreeSet<UserId>,
+    /// Every event, oldest first.
+    timeline: Vec<StoredEvent>,
+    /// The position of each event in `timeline`.
+    positions: HashMap<EventId, usize>,
+    /// The Megolm sessions of the room's encrypted messages.
+    sessions: Vec<FakeSession>,
+    /// The session each device sends with, by position in `sessions`.
+    outbound: BTreeMap<(UserId, DeviceId), usize>,
+    /// The key bundles of history invites that no device has taken yet.
+    bundles: Vec<KeyBundle>,
+}
+
+/// One event of a room's timeline, as the server keeps it.
+struct StoredEvent {
+    event_id: EventId,
+    sender: UserId,
+    event_type: String,
+    state_key: Option<String>,
+    content: Value,
+    origin_server_ts: Timestamp,
+    /// For an encrypted message: where its room key comes from.
+    megolm: Option<Megolm>,
+}
+
+/// The Megolm session and message index of an encrypted message.
+#[derive(Clone)]
+struct Megolm {
+    /// The position in [`Room::sessions`].
+    session: usize,
+    index: u32,
+    sender_device: DeviceId,
+}
+
+/// One simulated Megolm session of a sending device.
+struct FakeSession {
+    /// The Ed25519 public key; its unpadded base64 is the session ID.
+    public_key: [u8; 32],
+    next_index: u32,
+    /// The devices the key went to.
+    keyed: BTreeSet<(UserId, DeviceId)>,
+    /// The devices that have the key, with the first message index each
+    /// one can decrypt.
+    holders: BTreeMap<(UserId, DeviceId), u32>,
+    /// When each device last saw the session used, or took it from a key
+    /// bundle: what a history invite of that device goes by.
+    seen: BTreeMap<(UserId, DeviceId), Timestamp>,
+    /// Created while the history visibility let later members read
+    /// earlier messages (`shared`, `world_readable`).
+    shared_history: bool,
+}
+
+/// The room keys a history invite handed over, until the invitee joins.
+struct KeyBundle {
+    inviter: UserId,
+    invitee: UserId,
+    /// The invitee's devices the bundle went to: the cross-signed ones.
+    devices: BTreeSet<DeviceId>,
+    /// The sessions, with the first index the inviter's device had.
+    sessions: Vec<(usize, u32)>,
+}
+
+impl Room {
+    fn new(encrypted: bool, direct: bool, members: BTreeMap<UserId, Membership>) -> Self {
+        Self {
+            encrypted,
+            direct,
+            members,
+            state: BTreeMap::new(),
+            withheld: BTreeSet::new(),
+            timeline: Vec::new(),
+            positions: HashMap::new(),
+            sessions: Vec::new(),
+            outbound: BTreeMap::new(),
+            bundles: Vec::new(),
+        }
+    }
+
+    /// Whether the current history visibility lets later members read
+    /// earlier messages (`shared` without `m.room.history_visibility`).
+    fn shares_history(&self) -> bool {
+        let key = ("m.room.history_visibility".to_owned(), String::new());
+        let visibility = self
+            .state
+            .get(&key)
+            .and_then(|entry| entry.content["history_visibility"].as_str())
+            .unwrap_or("shared");
+        matches!(visibility, "shared" | "world_readable")
+    }
+
+    /// Whether `device` needs a new session to send to the devices of
+    /// `keyed`: it has none yet, a device that had the key would not get it
+    /// (its account left, or the device is no longer cross-signed or
+    /// shown), or the history visibility changed. Joining accounts get the
+    /// current session from the current index, as in the SDK.
+    fn needs_new_session(&self, device: &(UserId, DeviceId), keyed: &BTreeSet<(UserId, DeviceId)>) -> bool {
+        let shared_history = self.shares_history();
+        self.outbound.get(device).is_none_or(|&position| {
+            let session = &self.sessions[position];
+            session.shared_history != shared_history || !session.keyed.is_subset(keyed)
+        })
+    }
+
+    /// The session and index of the next message from `device`, whose room
+    /// key goes to the devices marked in `recipients`; `fresh` is the key
+    /// of a new session when [`Self::needs_new_session`] said so.
+    fn encrypt(
+        &mut self,
+        device: &(UserId, DeviceId),
+        recipients: &[((UserId, DeviceId), bool)],
+        fresh: Option<[u8; 32]>,
+    ) -> Megolm {
+        if let Some(public_key) = fresh {
+            self.sessions.push(FakeSession {
+                public_key,
+                next_index: 0,
+                keyed: BTreeSet::new(),
+                holders: BTreeMap::from([(device.clone(), 0)]),
+                seen: BTreeMap::new(),
+                shared_history: self.shares_history(),
+            });
+            self.outbound.insert(device.clone(), self.sessions.len() - 1);
+        }
+        let position = self.outbound[device];
+        let session = &mut self.sessions[position];
+        let index = session.next_index;
+        session.next_index += 1;
+        for (recipient, gets_key) in recipients {
+            if *gets_key {
+                session.holders.entry(recipient.clone()).or_insert(index);
+                session.keyed.insert(recipient.clone());
+            }
+        }
+        Megolm {
+            session: position,
+            index,
+            sender_device: device.1.clone(),
+        }
+    }
+
+    /// Whether `user` may see the event at `position`, as Synapse decides
+    /// by the history visibility (`shared` without one): always for
+    /// `world_readable`, when the user was in the room then, for `shared`
+    /// also while the user is in the room now, for `invited` also when the
+    /// user was invited then.
+    fn visible_to(&self, user: &UserId, position: usize) -> bool {
+        let mut membership = None;
+        let mut visibility = "shared";
+        for event in &self.timeline[..=position] {
+            match (event.event_type.as_str(), event.state_key.as_deref()) {
+                ("m.room.member", Some(key)) if key == user.as_str() => {
+                    membership = event.content["membership"].as_str().and_then(Membership::parse);
+                }
+                ("m.room.history_visibility", Some("")) if event.event_id != self.timeline[position].event_id => {
+                    visibility = event.content["history_visibility"].as_str().unwrap_or("shared");
+                }
+                _ => {}
+            }
+        }
+        match visibility {
+            "world_readable" => true,
+            _ if membership == Some(Membership::Join) => true,
+            "shared" => self.members.get(user) == Some(&Membership::Join),
+            "invited" => membership == Some(Membership::Invite),
+            _ => false,
+        }
+    }
+
+    /// The event at `position` as `device` gets it: decrypted when it has
+    /// the session from that index on.
+    fn event_for(&self, room_id: &RoomId, position: usize, device: &(UserId, DeviceId)) -> RoomEvent {
+        let stored = &self.timeline[position];
+        let (event_type, content, encryption) = match &stored.megolm {
+            None if self.encrypted && stored.state_key.is_none() => (
+                "m.room.encrypted".to_owned(),
+                json!({ "algorithm": MEGOLM }),
+                EventEncryption::UnableToDecrypt,
+            ),
+            None => (
+                stored.event_type.clone(),
+                stored.content.clone(),
+                EventEncryption::Plain,
+            ),
+            Some(megolm) => {
+                let session = &self.sessions[megolm.session];
+                if session.holders.get(device).is_some_and(|first| *first <= megolm.index) {
+                    (
+                        stored.event_type.clone(),
+                        stored.content.clone(),
+                        EventEncryption::Decrypted {
+                            sender_device: Some(megolm.sender_device.clone()),
+                        },
+                    )
+                } else {
+                    (
+                        "m.room.encrypted".to_owned(),
+                        json!({ "algorithm": MEGOLM, "session_id": session.id() }),
+                        EventEncryption::UnableToDecrypt,
+                    )
+                }
+            }
+        };
+        RoomEvent {
+            room_id: room_id.clone(),
+            event_id: stored.event_id.clone(),
+            sender: stored.sender.clone(),
+            event_type,
+            state_key: stored.state_key.clone(),
+            origin_server_ts: stored.origin_server_ts,
+            content,
+            encryption,
+        }
+    }
+
+    /// Notes that `device` saw `event` (in a sync or fetched it): the
+    /// session of an encrypted message counts as used then.
+    fn note_seen(&mut self, event: &EventId, device: &(UserId, DeviceId)) {
+        let Some(&position) = self.positions.get(event) else {
+            return;
+        };
+        let stored = &self.timeline[position];
+        if let Some(megolm) = &stored.megolm {
+            let ts = stored.origin_server_ts;
+            let seen = self.sessions[megolm.session].seen.entry(device.clone()).or_insert(ts);
+            *seen = (*seen).max(ts);
+        }
+    }
+}
+
+impl FakeSession {
+    fn id(&self) -> String {
+        base64_unpadded(&self.public_key)
+    }
+
+    /// The session exported at `index` in the Megolm export format: version
+    /// byte 1, the index (4 bytes, big-endian), a 128-byte ratchet (made up
+    /// here, but different for each index), the public key.
+    fn export(&self, index: u32) -> Vec<u8> {
+        let mut bytes = Vec::with_capacity(165);
+        bytes.push(1);
+        bytes.extend_from_slice(&index.to_be_bytes());
+        let index_bytes = index.to_le_bytes();
+        bytes.extend((0..128).map(|i| self.public_key[i % 32] ^ index_bytes[i % 4] ^ (i as u8)));
+        bytes.extend_from_slice(&self.public_key);
+        bytes
+    }
+}
+
+/// A made-up Ed25519 public key for the `n`-th session of a server.
+fn fake_public_key(n: u64) -> [u8; 32] {
+    let mut key = [0u8; 32];
+    for (i, byte) in key.iter_mut().enumerate() {
+        *byte = (i as u8).wrapping_mul(37) ^ 0x5a;
+    }
+    key[..8].copy_from_slice(&n.to_le_bytes());
+    key
+}
+
+/// Standard base64 without padding, as Matrix writes keys and session IDs.
+pub(crate) fn base64_unpadded(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b = [chunk[0], *chunk.get(1).unwrap_or(&0), *chunk.get(2).unwrap_or(&0)];
+        let n = (u32::from(b[0]) << 16) | (u32::from(b[1]) << 8) | u32::from(b[2]);
+        let digits = chunk.len() + 1;
+        for shift in [18, 12, 6, 0].into_iter().take(digits) {
+            out.push(char::from(ALPHABET[((n >> shift) & 63) as usize]));
+        }
+    }
+    out
 }
 
 /// One current state event of a room.
@@ -467,41 +755,58 @@ impl Server {
         }
         let withheld = room.withheld.clone();
 
-        let mut deliveries = Vec::new();
+        // Every device of the recipients, and whether it gets the room key.
+        let mut devices: Vec<((UserId, DeviceId), bool)> = Vec::new();
         for user in &recipients {
             let Some(account) = self.accounts.get(user) else {
                 continue;
             };
             for device in account.devices.keys() {
                 let own = user == sender && Some(device) == sender_device;
-                let encryption = if !encrypted {
-                    EventEncryption::Plain
-                } else if own || (keyed(user) && !withheld.contains(user) && self.cross_signed(user, device)) {
-                    EventEncryption::Decrypted {
-                        sender_device: sender_device.cloned(),
-                    }
-                } else {
-                    EventEncryption::UnableToDecrypt
-                };
-                let (event_type, content) = match encryption {
-                    EventEncryption::UnableToDecrypt => ("m.room.encrypted".to_owned(), json!({ "algorithm": MEGOLM })),
-                    _ => (event_type.to_owned(), content.clone()),
-                };
-                let event = RoomEvent {
-                    room_id: room_id.clone(),
-                    event_id: event_id.clone(),
-                    sender: sender.clone(),
-                    event_type,
-                    state_key: state_key.map(str::to_owned),
-                    origin_server_ts,
-                    content,
-                    encryption,
-                };
-                deliveries.push((user.clone(), device.clone(), SyncItem::Timeline(event)));
+                let gets_key = own || (keyed(user) && !withheld.contains(user) && self.cross_signed(user, device));
+                devices.push(((user.clone(), device.clone()), gets_key));
             }
         }
-        for (user, device, item) in deliveries {
-            self.push(&user, &device, item);
+        let megolm = match sender_device {
+            Some(device) if encrypted => {
+                let me = (sender.clone(), device.clone());
+                let keyed_now: BTreeSet<(UserId, DeviceId)> = devices
+                    .iter()
+                    .filter(|(_, gets_key)| *gets_key)
+                    .map(|(device, _)| device.clone())
+                    .collect();
+                let fresh = self
+                    .room(room_id)?
+                    .needs_new_session(&me, &keyed_now)
+                    .then(|| fake_public_key(self.next()));
+                Some(self.room_mut(room_id)?.encrypt(&me, &devices, fresh))
+            }
+            _ => None,
+        };
+
+        let room = self.room_mut(room_id)?;
+        room.positions.insert(event_id.clone(), room.timeline.len());
+        room.timeline.push(StoredEvent {
+            event_id: event_id.clone(),
+            sender: sender.clone(),
+            event_type: event_type.to_owned(),
+            state_key: state_key.map(str::to_owned),
+            content: content.clone(),
+            origin_server_ts,
+            megolm,
+        });
+        // The sender's device saw its session used as it sent.
+        if let Some(device) = sender_device {
+            room.note_seen(&event_id, &(sender.clone(), device.clone()));
+        }
+        let room = self.room(room_id)?;
+        let position = room.timeline.len() - 1;
+        let deliveries: Vec<_> = devices
+            .iter()
+            .map(|(device, _)| (device.clone(), room.event_for(room_id, position, device)))
+            .collect();
+        for ((user, device), event) in deliveries {
+            self.push(&user, &device, SyncItem::Timeline(event));
         }
         if let Some(key) = state_key {
             let entry = StateEntry {
@@ -527,6 +832,121 @@ impl Server {
             for device in account.devices.values_mut() {
                 device.inbox.push(item.clone());
             }
+        }
+    }
+
+    /// `sender` invites `user` to `room`, as the server checks it.
+    fn invite_member(&mut self, room: &RoomId, sender: &UserId, user: &UserId) -> Result<()> {
+        self.require_joined(room, sender)?;
+        self.account(user)?;
+        match self.membership(room, user)? {
+            Some(Membership::Join) => Err(forbidden(format!("{user} is already in the room"))),
+            Some(Membership::Ban) => Err(UsirError::new(
+                ErrorKind::Forbidden,
+                codes::M_BAD_STATE,
+                format!("{user} is banned from the room"),
+            )),
+            Some(Membership::Invite) => Ok(()),
+            _ => self.set_membership(room, user, sender, Membership::Invite),
+        }
+    }
+
+    /// What the real client does after `device` invited someone or joined:
+    /// its next message loads the whole member list again, and matrix-sdk
+    /// then starts a new session as a precaution (MSC4268).
+    fn reload_members(&mut self, room: &RoomId, device: &(UserId, DeviceId)) {
+        if let Some(room) = self.rooms.get_mut(room) {
+            room.outbound.remove(device);
+        }
+    }
+
+    /// The key bundle of a history invite from `inviter` (MSC4268): the
+    /// sessions `holder` has that it saw used at or after `since`, for the
+    /// invitee's cross-signed devices. Nothing while the history visibility
+    /// is `joined` or `invited`, or before the inviter has cross-signing.
+    fn send_key_bundle(
+        &mut self,
+        room: &RoomId,
+        holder: &(UserId, DeviceId),
+        invitee: &UserId,
+        since: Timestamp,
+    ) -> Result<()> {
+        if self.account(&holder.0)?.identity.is_none() || !self.room(room)?.shares_history() {
+            return Ok(());
+        }
+        let devices: BTreeSet<DeviceId> = self
+            .account(invitee)?
+            .devices
+            .keys()
+            .filter(|device| self.cross_signed(invitee, device))
+            .cloned()
+            .collect();
+        let room = self.room_mut(room)?;
+        let sessions: Vec<(usize, u32)> = room
+            .sessions
+            .iter()
+            .enumerate()
+            .filter(|(_, session)| session.shared_history)
+            .filter(|(_, session)| session.seen.get(holder).is_some_and(|seen| *seen >= since))
+            .filter_map(|(position, session)| session.holders.get(holder).map(|first| (position, *first)))
+            .collect();
+        if !devices.is_empty() && !sessions.is_empty() {
+            room.bundles.push(KeyBundle {
+                inviter: holder.0.clone(),
+                invitee: invitee.clone(),
+                devices,
+                sessions,
+            });
+        }
+        Ok(())
+    }
+
+    /// `device` joins `room` it was invited to: as the SDK does, it takes a
+    /// key bundle from the account that invited it, if a sync has shown it
+    /// the invite (so it knows who that was).
+    fn take_key_bundle(&mut self, room: &RoomId, device: &(UserId, DeviceId)) -> Result<()> {
+        let invite_pending = self
+            .accounts
+            .get(&device.0)
+            .and_then(|a| a.devices.get(&device.1))
+            .is_some_and(|d| {
+                d.inbox
+                    .iter()
+                    .any(|item| matches!(item, SyncItem::Invited { room_id, .. } if room_id == room))
+            });
+        let key = ("m.room.member".to_owned(), device.0.as_str().to_owned());
+        let inviter = match self.room(room)?.state.get(&key) {
+            Some(entry) if entry.content["membership"] == "invite" => entry.sender.clone(),
+            _ => return Ok(()),
+        };
+        if invite_pending {
+            return Ok(());
+        }
+        let now = self.clock.now();
+        let room = self.room_mut(room)?;
+        let (taken, kept): (Vec<KeyBundle>, Vec<KeyBundle>) = std::mem::take(&mut room.bundles)
+            .into_iter()
+            .partition(|b| b.inviter == inviter && b.invitee == device.0 && b.devices.contains(&device.1));
+        room.bundles = kept;
+        for bundle in taken {
+            for (position, first) in bundle.sessions {
+                let session = &mut room.sessions[position];
+                let held = session.holders.entry(device.clone()).or_insert(first);
+                *held = (*held).min(first);
+                let seen = session.seen.entry(device.clone()).or_insert(now);
+                *seen = (*seen).max(now);
+            }
+        }
+        Ok(())
+    }
+
+    /// The position of `event` in `room` if `user` may see it: like
+    /// Synapse, `M_NOT_FOUND` otherwise.
+    fn visible_event(&self, room: &RoomId, user: &UserId, event: &EventId) -> Result<usize> {
+        let room = self.room(room)?;
+        match room.positions.get(event) {
+            Some(&position) if room.visible_to(user, position) => Ok(position),
+            _ => Err(not_found("event not found")),
         }
     }
 
@@ -799,9 +1219,21 @@ impl MatrixGateway for FakeMatrixClient {
 
     async fn sync_once(&self, _timeout: Duration) -> Result<Vec<SyncItem>> {
         let mut server = self.server.lock();
-        let (user, device) = self.me(&server)?;
-        let device = server.accounts.get_mut(&user).and_then(|a| a.devices.get_mut(&device));
+        let (user, device_id) = self.me(&server)?;
+        let device = server
+            .accounts
+            .get_mut(&user)
+            .and_then(|a| a.devices.get_mut(&device_id));
         let mut items = device.map(|d| std::mem::take(&mut d.inbox)).unwrap_or_default();
+        // The device has now seen these messages and their sessions used.
+        let me = (user.clone(), device_id);
+        for item in &items {
+            if let SyncItem::Timeline(event) = item
+                && let Some(room) = server.rooms.get_mut(&event.room_id)
+            {
+                room.note_seen(&event.event_id, &me);
+            }
+        }
         let mut state = self.lock();
         // In a direct chat only the events of both sides reach the caller.
         items.retain(|item| match item {
@@ -814,6 +1246,13 @@ impl MatrixGateway for FakeMatrixClient {
         let alerts = server.key_rule_alerts(&user, &state.key_rules);
         for alert in alerts {
             if state.alerted.insert(alert.clone()) {
+                // Like the real client, a device of a creator also ends this
+                // device's current session in the room.
+                if let KeyRuleAlert::CreatorDevice { room_id, .. } = &alert
+                    && let Some(room) = server.rooms.get_mut(room_id)
+                {
+                    room.outbound.remove(&me);
+                }
                 items.push(SyncItem::KeyRuleAlert(alert));
             }
         }
@@ -837,16 +1276,9 @@ impl MatrixGateway for FakeMatrixClient {
         let room_id = RoomId::new(format!("!fake{}:{}", server.next(), server.name));
         let mut members = BTreeMap::new();
         members.insert(user.clone(), Membership::Join);
-        server.rooms.insert(
-            room_id.clone(),
-            Room {
-                encrypted: false,
-                direct: request.is_direct,
-                members,
-                state: BTreeMap::new(),
-                withheld: BTreeSet::new(),
-            },
-        );
+        server
+            .rooms
+            .insert(room_id.clone(), Room::new(false, request.is_direct, members));
         let mut initial = vec![
             StateEvent::new("m.room.create", json!({ "creator": user, "room_version": "11" })),
             StateEvent::with_key("m.room.member", user.as_str(), json!({ "membership": "join" })),
@@ -877,27 +1309,49 @@ impl MatrixGateway for FakeMatrixClient {
 
     async fn invite(&self, room: &RoomId, user: &UserId) -> Result<()> {
         let mut server = self.server.lock();
-        let (me, _) = self.me(&server)?;
+        let (me, device) = self.me(&server)?;
+        server.invite_member(room, &me, user)?;
+        server.reload_members(room, &(me, device));
+        Ok(())
+    }
+
+    async fn invite_with_history(&self, room: &RoomId, user: &UserId, since: Timestamp) -> Result<()> {
+        let rule = self.lock().key_rules.get(room).cloned();
+        let mut server = self.server.lock();
+        let (me, device) = self.me(&server)?;
+        match rule {
+            None => return Err(key_rule_missing()),
+            Some(KeyRule::Direct { .. }) => {
+                return Err(UsirError::invalid_input(
+                    "a direct chat never hands over earlier messages",
+                ));
+            }
+            Some(KeyRule::Community) if server.creators(room).contains(user) => {
+                return Err(UsirError::invalid_input("a creator of the room never gets room keys"));
+            }
+            Some(KeyRule::Community) => {}
+        }
         server.require_joined(room, &me)?;
         server.account(user)?;
-        match server.membership(room, user)? {
-            Some(Membership::Join) => Err(forbidden(format!("{user} is already in the room"))),
-            Some(Membership::Ban) => Err(UsirError::new(
-                ErrorKind::Forbidden,
-                codes::M_BAD_STATE,
-                format!("{user} is banned from the room"),
-            )),
-            Some(Membership::Invite) => Ok(()),
-            _ => server.set_membership(room, user, &me, Membership::Invite),
-        }
+        let holder = (me.clone(), device);
+        server.send_key_bundle(room, &holder, user, since)?;
+        server.invite_member(room, &me, user)?;
+        server.reload_members(room, &holder);
+        Ok(())
     }
 
     async fn join(&self, room: &RoomId) -> Result<()> {
         let mut server = self.server.lock();
-        let (me, _) = self.me(&server)?;
+        let (me, device) = self.me(&server)?;
         match server.membership(room, &me)? {
             Some(Membership::Join) => Ok(()),
-            Some(Membership::Invite) => server.set_membership(room, &me, &me, Membership::Join),
+            Some(Membership::Invite) => {
+                let joiner = (me.clone(), device);
+                server.take_key_bundle(room, &joiner)?;
+                server.set_membership(room, &me, &me, Membership::Join)?;
+                server.reload_members(room, &joiner);
+                Ok(())
+            }
             _ => Err(forbidden(format!("{me} is not invited to {room}"))),
         }
     }
@@ -913,11 +1367,17 @@ impl MatrixGateway for FakeMatrixClient {
 
     async fn join_via(&self, room: &RoomId, _via: &[String]) -> Result<()> {
         let mut server = self.server.lock();
-        let (me, _) = self.me(&server)?;
+        let (me, device) = self.me(&server)?;
         match server.membership(room, &me)? {
             Some(Membership::Join) => return Ok(()),
             Some(Membership::Ban) => return Err(forbidden(format!("{me} is banned from {room}"))),
-            Some(Membership::Invite) => return server.set_membership(room, &me, &me, Membership::Join),
+            Some(Membership::Invite) => {
+                let joiner = (me.clone(), device);
+                server.take_key_bundle(room, &joiner)?;
+                server.set_membership(room, &me, &me, Membership::Join)?;
+                server.reload_members(room, &joiner);
+                return Ok(());
+            }
             _ => {}
         }
         let (rule, allow) = server.join_rule(room);
@@ -933,7 +1393,9 @@ impl MatrixGateway for FakeMatrixClient {
             }
             _ => return Err(forbidden(format!("{room} needs an invite"))),
         }
-        server.set_membership(room, &me, &me, Membership::Join)
+        server.set_membership(room, &me, &me, Membership::Join)?;
+        server.reload_members(room, &(me, device));
+        Ok(())
     }
 
     async fn knock(&self, room: &RoomId, _via: &[String], reason: Option<&str>) -> Result<()> {
@@ -976,6 +1438,23 @@ impl MatrixGateway for FakeMatrixClient {
             Some(Membership::Ban) => server.set_membership_with(room, user, &me, Membership::Leave, reason),
             _ => Err(forbidden(format!("{user} is not banned from {room}"))),
         }
+    }
+
+    async fn event(&self, room: &RoomId, event: &EventId) -> Result<RoomEvent> {
+        let rule = self.lock().key_rules.get(room).cloned();
+        let mut server = self.server.lock();
+        let (me, device) = self.me(&server)?;
+        let position = server.visible_event(room, &me, event)?;
+        let holder = (me.clone(), device);
+        let found = server.room(room)?.event_for(room, position, &holder);
+        if let Some(KeyRule::Direct { peer, .. }) = rule
+            && found.sender != me
+            && found.sender != peer
+        {
+            return Err(not_found("the event is not shown in this direct chat"));
+        }
+        server.room_mut(room)?.note_seen(event, &holder);
+        Ok(found)
     }
 
     async fn room_state(&self, room: &RoomId) -> Result<Vec<RoomEvent>> {
@@ -1245,6 +1724,53 @@ impl CryptoGateway for FakeMatrixClient {
         })
     }
 
+    async fn export_room_keys(&self, room: &RoomId, events: &[EventId]) -> Result<Vec<RoomKeyExport>> {
+        let server = self.server.lock();
+        let (me, device) = self.me(&server)?;
+        let holder = (me.clone(), device);
+        // (session, earliest index, position of that event, events) per
+        // session, as the real client gathers them.
+        let mut sessions: Vec<(usize, u32, usize, Vec<EventId>)> = Vec::new();
+        for (position, event) in events.iter().enumerate() {
+            let found = server.visible_event(room, &me, event)?;
+            let Some(megolm) = server.room(room)?.timeline[found].megolm.clone() else {
+                return Err(UsirError::invalid_input("the event is not encrypted with Megolm"));
+            };
+            match sessions.iter_mut().find(|(session, ..)| *session == megolm.session) {
+                Some((_, earliest, earliest_position, event_ids)) => {
+                    if megolm.index < *earliest {
+                        *earliest = megolm.index;
+                        *earliest_position = position;
+                    }
+                    event_ids.push(event.clone());
+                }
+                None => sessions.push((megolm.session, megolm.index, position, vec![event.clone()])),
+            }
+        }
+        sessions.sort_by_key(|(_, _, earliest_position, _)| *earliest_position);
+        let room = server.room(room)?;
+        let mut exports = Vec::with_capacity(sessions.len());
+        for (position, earliest, _, event_ids) in sessions {
+            let session = &room.sessions[position];
+            match session.holders.get(&holder) {
+                None => return Err(not_found("this device does not know the session of the event")),
+                Some(first) if *first > earliest => {
+                    return Err(UsirError::new(
+                        ErrorKind::NotFound,
+                        matrix_codes::ROOM_KEY_INDEX_UNAVAILABLE,
+                        "this device knows the session only from a later message",
+                    ));
+                }
+                Some(_) => exports.push(RoomKeyExport {
+                    session_id: session.id(),
+                    event_ids,
+                    session_key: session.export(earliest),
+                }),
+            }
+        }
+        Ok(exports)
+    }
+
     async fn peer_cross_signing(&self, user: &UserId) -> Result<PeerCrossSigning> {
         let server = self.server.lock();
         self.me(&server)?;
@@ -1269,6 +1795,22 @@ fn alert_room(alert: &KeyRuleAlert) -> &RoomId {
     }
 }
 
+/// A clock that moves on a millisecond each time it is read.
+#[derive(Default)]
+struct TickingClock(ManualClock);
+
+#[async_trait]
+impl Clock for TickingClock {
+    fn now(&self) -> Timestamp {
+        self.0.advance(Duration::from_millis(1));
+        self.0.now()
+    }
+
+    async fn sleep(&self, duration: Duration) {
+        self.0.sleep(duration).await;
+    }
+}
+
 /// The harness that runs the Matrix conformance suite against
 /// [`FakeMatrix`].
 pub struct FakeMatrixHarness {
@@ -1277,10 +1819,12 @@ pub struct FakeMatrixHarness {
 }
 
 impl FakeMatrixHarness {
-    /// A harness with a fresh server.
+    /// A harness with a fresh server, whose clock moves on a millisecond
+    /// with every event, so that events have distinct times as on a real
+    /// server.
     pub fn new() -> Self {
         Self {
-            server: FakeMatrix::new("fake.usir.test"),
+            server: FakeMatrix::with_clock("fake.usir.test", Arc::new(TickingClock::default())),
             next: AtomicU64::new(0),
         }
     }
