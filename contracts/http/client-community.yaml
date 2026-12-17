@@ -294,7 +294,10 @@ components:
       required: [v, name, member_count, join_mode]
       properties:
         v: {$ref: 'common.yaml#/components/schemas/V'}
-        name: {type: string, maxLength: 64, description: The space's name, cut to 64 characters.}
+        name:
+          type: string
+          maxLength: 64
+          description: The space's name, cut to 64 characters.
         avatar: {$ref: 'common.yaml#/components/schemas/MxcUri'}
         member_count:
           type: integer
