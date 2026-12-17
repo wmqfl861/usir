@@ -1,0 +1,1150 @@
+{
+  "format": "usir-testvectors-v1",
+  "generated_by": "tools/testvectors/generate.py",
+  "license": "AGPL-3.0-only",
+  "name": "links/links",
+  "spec": "contracts/formats/links.md",
+  "description": "User links, community links, migration codes and the hand-back of a third-party login. build gives the links written from their parts; parse gives what reading a link yields, or the reason code. web marks the cases the website's redirect page reads too.",
+  "website_domain": "usir.example",
+  "link_scheme": "usir",
+  "build": [
+    {
+      "id": "user-key-identity",
+      "kind": "user",
+      "fields": {
+        "user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test",
+        "master_key": "yoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY"
+      },
+      "web_link": "https://usir.example/u#@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test/yoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY",
+      "app_link": "usir://u#@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test/yoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY"
+    },
+    {
+      "id": "user-regular",
+      "kind": "user",
+      "fields": {
+        "user_id": "@uavoakkg7ukj2yunv:hs2.usir.test",
+        "master_key": "yoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY"
+      },
+      "web_link": "https://usir.example/u#@uavoakkg7ukj2yunv:hs2.usir.test/yoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY",
+      "app_link": "usir://u#@uavoakkg7ukj2yunv:hs2.usir.test/yoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY"
+    },
+    {
+      "id": "user-other-server",
+      "kind": "user",
+      "note": "An account of a server U社 does not run.",
+      "fields": {
+        "user_id": "@alice:matrix.example",
+        "master_key": "yoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY"
+      },
+      "web_link": "https://usir.example/u#@alice:matrix.example/yoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY",
+      "app_link": "usir://u#@alice:matrix.example/yoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY"
+    },
+    {
+      "id": "user-port",
+      "kind": "user",
+      "fields": {
+        "user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test:8448",
+        "master_key": "yoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY"
+      },
+      "web_link": "https://usir.example/u#@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test:8448/yoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY",
+      "app_link": "usir://u#@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test:8448/yoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY"
+    },
+    {
+      "id": "user-ipv6-server",
+      "kind": "user",
+      "note": "The brackets of an IPv6 literal are encoded.",
+      "fields": {
+        "user_id": "@alice:[2001:db8::1]:8448",
+        "master_key": "yoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY"
+      },
+      "web_link": "https://usir.example/u#@alice:%5B2001:db8::1%5D:8448/yoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY",
+      "app_link": "usir://u#@alice:%5B2001:db8::1%5D:8448/yoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY"
+    },
+    {
+      "id": "user-needs-encoding",
+      "kind": "user",
+      "note": "/, + and = in a localpart are encoded.",
+      "fields": {
+        "user_id": "@a/b+c=d:other.example",
+        "master_key": "yoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY"
+      },
+      "web_link": "https://usir.example/u#@a%2Fb%2Bc%3Dd:other.example/yoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY",
+      "app_link": "usir://u#@a%2Fb%2Bc%3Dd:other.example/yoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY"
+    },
+    {
+      "id": "community",
+      "kind": "community",
+      "fields": {
+        "server_name": "hs1.usir.test",
+        "space_id": "!t7QH-LvpYdY6kr-pfP1VIL21NUAbREtZSq-WM3eiiFY"
+      },
+      "web_link": "https://usir.example/c#hs1.usir.test/!t7QH-LvpYdY6kr-pfP1VIL21NUAbREtZSq-WM3eiiFY",
+      "app_link": "usir://c#hs1.usir.test/!t7QH-LvpYdY6kr-pfP1VIL21NUAbREtZSq-WM3eiiFY"
+    },
+    {
+      "id": "community-port",
+      "kind": "community",
+      "fields": {
+        "server_name": "hs2.usir.test:8448",
+        "space_id": "!SRQtiiUXvwUFhZG1TodUOpCPfHjAfpYlYZHmeECz-Ns"
+      },
+      "web_link": "https://usir.example/c#hs2.usir.test:8448/!SRQtiiUXvwUFhZG1TodUOpCPfHjAfpYlYZHmeECz-Ns",
+      "app_link": "usir://c#hs2.usir.test:8448/!SRQtiiUXvwUFhZG1TodUOpCPfHjAfpYlYZHmeECz-Ns"
+    },
+    {
+      "id": "community-ipv6-server",
+      "kind": "community",
+      "fields": {
+        "server_name": "[2001:db8::2]",
+        "space_id": "!TyV_bQ5bQjLvJeV_ihLxdqyOR4WxWY5qEX-ntjuY5EQ"
+      },
+      "web_link": "https://usir.example/c#%5B2001:db8::2%5D/!TyV_bQ5bQjLvJeV_ihLxdqyOR4WxWY5qEX-ntjuY5EQ",
+      "app_link": "usir://c#%5B2001:db8::2%5D/!TyV_bQ5bQjLvJeV_ihLxdqyOR4WxWY5qEX-ntjuY5EQ"
+    },
+    {
+      "id": "migration-two-addresses",
+      "kind": "migration",
+      "fields": {
+        "version": 1,
+        "user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test",
+        "device_id": "ABCDEFGHIJKLMNOP",
+        "key": "xs_boNw1N3sQXm3iH8xR2kgEnuM8ZMvhYkYdL-Wu-5k",
+        "addresses": [
+          {
+            "ip": "192.168.1.20",
+            "port": 40123
+          },
+          {
+            "ip": "fd00::20",
+            "port": 40123
+          }
+        ]
+      },
+      "app_link": "usir://m#1/@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test/ABCDEFGHIJKLMNOP/xs_boNw1N3sQXm3iH8xR2kgEnuM8ZMvhYkYdL-Wu-5k/BMCoARScuwb9AAAAAAAAAAAAAAAAAAAgnLs"
+    },
+    {
+      "id": "migration-one-address",
+      "kind": "migration",
+      "fields": {
+        "version": 1,
+        "user_id": "@uavoakkg7ukj2yunv:hs2.usir.test",
+        "device_id": "ZYXWVUTSRQPONMLK",
+        "key": "P-1urrCSQcTvsxcx5C_hRmMg4eA-r5uLFfv_OOwuZZc",
+        "addresses": [
+          {
+            "ip": "10.0.0.7",
+            "port": 51000
+          }
+        ]
+      },
+      "app_link": "usir://m#1/@uavoakkg7ukj2yunv:hs2.usir.test/ZYXWVUTSRQPONMLK/P-1urrCSQcTvsxcx5C_hRmMg4eA-r5uLFfv_OOwuZZc/BAoAAAfHOA"
+    },
+    {
+      "id": "migration-four-addresses",
+      "kind": "migration",
+      "note": "The most addresses a code holds.",
+      "fields": {
+        "version": 1,
+        "user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test",
+        "device_id": "ABCDEFGHIJKLMNOP",
+        "key": "I4jTmFiurXumT14-DkhhvuvxTSnnT631Q0IJiVyv-yM",
+        "addresses": [
+          {
+            "ip": "192.168.1.20",
+            "port": 40123
+          },
+          {
+            "ip": "10.0.0.7",
+            "port": 40124
+          },
+          {
+            "ip": "fd00::20",
+            "port": 40123
+          },
+          {
+            "ip": "2001:db8::20",
+            "port": 65535
+          }
+        ]
+      },
+      "app_link": "usir://m#1/@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test/ABCDEFGHIJKLMNOP/I4jTmFiurXumT14-DkhhvuvxTSnnT631Q0IJiVyv-yM/BMCoARScuwQKAAAHnLwG_QAAAAAAAAAAAAAAAAAAIJy7BiABDbgAAAAAAAAAAAAAACD__w"
+    }
+  ],
+  "parse": [
+    {
+      "id": "user-key-identity-web",
+      "link": "https://usir.example/u#@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test/yoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY",
+      "web": true,
+      "result": "valid",
+      "kind": "user",
+      "fields": {
+        "user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test",
+        "master_key": "yoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY"
+      }
+    },
+    {
+      "id": "user-key-identity-app",
+      "link": "usir://u#@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test/yoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY",
+      "web": false,
+      "result": "valid",
+      "kind": "user",
+      "fields": {
+        "user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test",
+        "master_key": "yoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY"
+      }
+    },
+    {
+      "id": "user-regular-web",
+      "link": "https://usir.example/u#@uavoakkg7ukj2yunv:hs2.usir.test/yoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY",
+      "web": true,
+      "result": "valid",
+      "kind": "user",
+      "fields": {
+        "user_id": "@uavoakkg7ukj2yunv:hs2.usir.test",
+        "master_key": "yoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY"
+      }
+    },
+    {
+      "id": "user-regular-app",
+      "link": "usir://u#@uavoakkg7ukj2yunv:hs2.usir.test/yoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY",
+      "web": false,
+      "result": "valid",
+      "kind": "user",
+      "fields": {
+        "user_id": "@uavoakkg7ukj2yunv:hs2.usir.test",
+        "master_key": "yoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY"
+      }
+    },
+    {
+      "id": "user-other-server-web",
+      "link": "https://usir.example/u#@alice:matrix.example/yoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY",
+      "web": true,
+      "result": "valid",
+      "kind": "user",
+      "fields": {
+        "user_id": "@alice:matrix.example",
+        "master_key": "yoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY"
+      }
+    },
+    {
+      "id": "user-other-server-app",
+      "link": "usir://u#@alice:matrix.example/yoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY",
+      "web": false,
+      "result": "valid",
+      "kind": "user",
+      "fields": {
+        "user_id": "@alice:matrix.example",
+        "master_key": "yoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY"
+      }
+    },
+    {
+      "id": "user-port-web",
+      "link": "https://usir.example/u#@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test:8448/yoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY",
+      "web": true,
+      "result": "valid",
+      "kind": "user",
+      "fields": {
+        "user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test:8448",
+        "master_key": "yoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY"
+      }
+    },
+    {
+      "id": "user-port-app",
+      "link": "usir://u#@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test:8448/yoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY",
+      "web": false,
+      "result": "valid",
+      "kind": "user",
+      "fields": {
+        "user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test:8448",
+        "master_key": "yoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY"
+      }
+    },
+    {
+      "id": "user-ipv6-server-web",
+      "link": "https://usir.example/u#@alice:%5B2001:db8::1%5D:8448/yoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY",
+      "web": true,
+      "result": "valid",
+      "kind": "user",
+      "fields": {
+        "user_id": "@alice:[2001:db8::1]:8448",
+        "master_key": "yoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY"
+      }
+    },
+    {
+      "id": "user-ipv6-server-app",
+      "link": "usir://u#@alice:%5B2001:db8::1%5D:8448/yoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY",
+      "web": false,
+      "result": "valid",
+      "kind": "user",
+      "fields": {
+        "user_id": "@alice:[2001:db8::1]:8448",
+        "master_key": "yoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY"
+      }
+    },
+    {
+      "id": "user-needs-encoding-web",
+      "link": "https://usir.example/u#@a%2Fb%2Bc%3Dd:other.example/yoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY",
+      "web": true,
+      "result": "valid",
+      "kind": "user",
+      "fields": {
+        "user_id": "@a/b+c=d:other.example",
+        "master_key": "yoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY"
+      }
+    },
+    {
+      "id": "user-needs-encoding-app",
+      "link": "usir://u#@a%2Fb%2Bc%3Dd:other.example/yoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY",
+      "web": false,
+      "result": "valid",
+      "kind": "user",
+      "fields": {
+        "user_id": "@a/b+c=d:other.example",
+        "master_key": "yoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY"
+      }
+    },
+    {
+      "id": "community-web",
+      "link": "https://usir.example/c#hs1.usir.test/!t7QH-LvpYdY6kr-pfP1VIL21NUAbREtZSq-WM3eiiFY",
+      "web": true,
+      "result": "valid",
+      "kind": "community",
+      "fields": {
+        "server_name": "hs1.usir.test",
+        "space_id": "!t7QH-LvpYdY6kr-pfP1VIL21NUAbREtZSq-WM3eiiFY"
+      }
+    },
+    {
+      "id": "community-app",
+      "link": "usir://c#hs1.usir.test/!t7QH-LvpYdY6kr-pfP1VIL21NUAbREtZSq-WM3eiiFY",
+      "web": false,
+      "result": "valid",
+      "kind": "community",
+      "fields": {
+        "server_name": "hs1.usir.test",
+        "space_id": "!t7QH-LvpYdY6kr-pfP1VIL21NUAbREtZSq-WM3eiiFY"
+      }
+    },
+    {
+      "id": "community-port-web",
+      "link": "https://usir.example/c#hs2.usir.test:8448/!SRQtiiUXvwUFhZG1TodUOpCPfHjAfpYlYZHmeECz-Ns",
+      "web": true,
+      "result": "valid",
+      "kind": "community",
+      "fields": {
+        "server_name": "hs2.usir.test:8448",
+        "space_id": "!SRQtiiUXvwUFhZG1TodUOpCPfHjAfpYlYZHmeECz-Ns"
+      }
+    },
+    {
+      "id": "community-port-app",
+      "link": "usir://c#hs2.usir.test:8448/!SRQtiiUXvwUFhZG1TodUOpCPfHjAfpYlYZHmeECz-Ns",
+      "web": false,
+      "result": "valid",
+      "kind": "community",
+      "fields": {
+        "server_name": "hs2.usir.test:8448",
+        "space_id": "!SRQtiiUXvwUFhZG1TodUOpCPfHjAfpYlYZHmeECz-Ns"
+      }
+    },
+    {
+      "id": "community-ipv6-server-web",
+      "link": "https://usir.example/c#%5B2001:db8::2%5D/!TyV_bQ5bQjLvJeV_ihLxdqyOR4WxWY5qEX-ntjuY5EQ",
+      "web": true,
+      "result": "valid",
+      "kind": "community",
+      "fields": {
+        "server_name": "[2001:db8::2]",
+        "space_id": "!TyV_bQ5bQjLvJeV_ihLxdqyOR4WxWY5qEX-ntjuY5EQ"
+      }
+    },
+    {
+      "id": "community-ipv6-server-app",
+      "link": "usir://c#%5B2001:db8::2%5D/!TyV_bQ5bQjLvJeV_ihLxdqyOR4WxWY5qEX-ntjuY5EQ",
+      "web": false,
+      "result": "valid",
+      "kind": "community",
+      "fields": {
+        "server_name": "[2001:db8::2]",
+        "space_id": "!TyV_bQ5bQjLvJeV_ihLxdqyOR4WxWY5qEX-ntjuY5EQ"
+      }
+    },
+    {
+      "id": "migration-two-addresses-app",
+      "link": "usir://m#1/@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test/ABCDEFGHIJKLMNOP/xs_boNw1N3sQXm3iH8xR2kgEnuM8ZMvhYkYdL-Wu-5k/BMCoARScuwb9AAAAAAAAAAAAAAAAAAAgnLs",
+      "web": false,
+      "result": "valid",
+      "kind": "migration",
+      "fields": {
+        "version": 1,
+        "user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test",
+        "device_id": "ABCDEFGHIJKLMNOP",
+        "key": "xs_boNw1N3sQXm3iH8xR2kgEnuM8ZMvhYkYdL-Wu-5k",
+        "addresses": [
+          {
+            "ip": "192.168.1.20",
+            "port": 40123
+          },
+          {
+            "ip": "fd00::20",
+            "port": 40123
+          }
+        ]
+      }
+    },
+    {
+      "id": "migration-one-address-app",
+      "link": "usir://m#1/@uavoakkg7ukj2yunv:hs2.usir.test/ZYXWVUTSRQPONMLK/P-1urrCSQcTvsxcx5C_hRmMg4eA-r5uLFfv_OOwuZZc/BAoAAAfHOA",
+      "web": false,
+      "result": "valid",
+      "kind": "migration",
+      "fields": {
+        "version": 1,
+        "user_id": "@uavoakkg7ukj2yunv:hs2.usir.test",
+        "device_id": "ZYXWVUTSRQPONMLK",
+        "key": "P-1urrCSQcTvsxcx5C_hRmMg4eA-r5uLFfv_OOwuZZc",
+        "addresses": [
+          {
+            "ip": "10.0.0.7",
+            "port": 51000
+          }
+        ]
+      }
+    },
+    {
+      "id": "migration-four-addresses-app",
+      "link": "usir://m#1/@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test/ABCDEFGHIJKLMNOP/I4jTmFiurXumT14-DkhhvuvxTSnnT631Q0IJiVyv-yM/BMCoARScuwQKAAAHnLwG_QAAAAAAAAAAAAAAAAAAIJy7BiABDbgAAAAAAAAAAAAAACD__w",
+      "web": false,
+      "result": "valid",
+      "kind": "migration",
+      "fields": {
+        "version": 1,
+        "user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test",
+        "device_id": "ABCDEFGHIJKLMNOP",
+        "key": "I4jTmFiurXumT14-DkhhvuvxTSnnT631Q0IJiVyv-yM",
+        "addresses": [
+          {
+            "ip": "192.168.1.20",
+            "port": 40123
+          },
+          {
+            "ip": "10.0.0.7",
+            "port": 40124
+          },
+          {
+            "ip": "fd00::20",
+            "port": 40123
+          },
+          {
+            "ip": "2001:db8::20",
+            "port": 65535
+          }
+        ]
+      }
+    },
+    {
+      "id": "upper-case-scheme-and-host",
+      "note": "Scheme and host ignore case.",
+      "link": "HTTPS://USIR.EXAMPLE/u#@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test/yoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY",
+      "web": true,
+      "result": "valid",
+      "kind": "user",
+      "fields": {
+        "user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test",
+        "master_key": "yoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY"
+      }
+    },
+    {
+      "id": "upper-case-app-link",
+      "link": "USIR://U#@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test/yoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY",
+      "web": false,
+      "result": "valid",
+      "kind": "user",
+      "fields": {
+        "user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test",
+        "master_key": "yoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY"
+      }
+    },
+    {
+      "id": "query-on-web-link",
+      "note": "Chat apps add query parameters; they are not read.",
+      "link": "https://usir.example/u?from=singlemessage&isappinstalled=0#@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test/yoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY",
+      "web": true,
+      "result": "valid",
+      "kind": "user",
+      "fields": {
+        "user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test",
+        "master_key": "yoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY"
+      }
+    },
+    {
+      "id": "query-on-app-link",
+      "link": "usir://c?x=1#hs1.usir.test/!t7QH-LvpYdY6kr-pfP1VIL21NUAbREtZSq-WM3eiiFY",
+      "web": false,
+      "result": "valid",
+      "kind": "community",
+      "fields": {
+        "server_name": "hs1.usir.test",
+        "space_id": "!t7QH-LvpYdY6kr-pfP1VIL21NUAbREtZSq-WM3eiiFY"
+      }
+    },
+    {
+      "id": "oidc-web-link",
+      "note": "The callback address itself, when the system hands it to the app.",
+      "link": "https://usir.example/oidc#state=EHaRVVhQM477fnq4d5PZIkidD_0fzoQ0v-mDa0Y-YqA&id_token=6rFIlsnOMxocf8qTi2jDQPFk1p1XCCyT.sj9Ve33BYCBGnqNXEVb74cu_kof7aJ0R.SoWXsG3QYsBROsewOXdsLp-X68KmKHFH",
+      "web": false,
+      "result": "valid",
+      "kind": "oidc",
+      "fields": {
+        "state": "EHaRVVhQM477fnq4d5PZIkidD_0fzoQ0v-mDa0Y-YqA",
+        "id_token": "6rFIlsnOMxocf8qTi2jDQPFk1p1XCCyT.sj9Ve33BYCBGnqNXEVb74cu_kof7aJ0R.SoWXsG3QYsBROsewOXdsLp-X68KmKHFH"
+      }
+    },
+    {
+      "id": "other-domain",
+      "link": "https://other.example/u#@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test/yoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY",
+      "web": false,
+      "result": "not_a_usir_link"
+    },
+    {
+      "id": "subdomain",
+      "link": "https://www.usir.example/u#@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test/yoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY",
+      "web": false,
+      "result": "not_a_usir_link"
+    },
+    {
+      "id": "port",
+      "link": "https://usir.example:443/u#@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test/yoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY",
+      "web": false,
+      "result": "not_a_usir_link"
+    },
+    {
+      "id": "user-info",
+      "link": "https://someone@usir.example/u#@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test/yoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY",
+      "web": false,
+      "result": "not_a_usir_link"
+    },
+    {
+      "id": "http",
+      "link": "http://usir.example/u#@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test/yoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY",
+      "web": false,
+      "result": "not_a_usir_link"
+    },
+    {
+      "id": "upper-case-path",
+      "note": "The path is case-sensitive.",
+      "link": "https://usir.example/U#@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test/yoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY",
+      "web": false,
+      "result": "not_a_usir_link"
+    },
+    {
+      "id": "trailing-slash",
+      "link": "https://usir.example/u/#@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test/yoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY",
+      "web": false,
+      "result": "not_a_usir_link"
+    },
+    {
+      "id": "longer-path",
+      "link": "https://usir.example/user#@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test/yoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY",
+      "web": false,
+      "result": "not_a_usir_link"
+    },
+    {
+      "id": "prefix-path",
+      "note": "Paths are whole, not prefixes.",
+      "link": "https://usir.example/updates#@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test/yoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY",
+      "web": false,
+      "result": "not_a_usir_link"
+    },
+    {
+      "id": "migration-on-web",
+      "note": "A migration code has no web link.",
+      "link": "https://usir.example/m#1/@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test/ABCDEFGHIJKLMNOP/xs_boNw1N3sQXm3iH8xR2kgEnuM8ZMvhYkYdL-Wu-5k/BMCoARScuwb9AAAAAAAAAAAAAAAAAAAgnLs",
+      "web": false,
+      "result": "not_a_usir_link"
+    },
+    {
+      "id": "root-path",
+      "link": "https://usir.example#@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test/yoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY",
+      "web": false,
+      "result": "not_a_usir_link"
+    },
+    {
+      "id": "unknown-app-kind",
+      "link": "usir://x#@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test/yoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY",
+      "web": false,
+      "result": "not_a_usir_link"
+    },
+    {
+      "id": "app-link-with-path",
+      "link": "usir://u/#@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test/yoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY",
+      "web": false,
+      "result": "not_a_usir_link"
+    },
+    {
+      "id": "app-link-without-slashes",
+      "link": "usir:u#@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test/yoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY",
+      "web": false,
+      "result": "not_a_usir_link"
+    },
+    {
+      "id": "full-width-scheme",
+      "note": "Only ASCII letters ignore case; nothing is folded or normalised.",
+      "link": "ｕｓｉｒ://u#@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test/yoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY",
+      "web": false,
+      "result": "not_a_usir_link"
+    },
+    {
+      "id": "not-a-link",
+      "link": "hello",
+      "web": false,
+      "result": "not_a_usir_link"
+    },
+    {
+      "id": "empty",
+      "link": "",
+      "web": false,
+      "result": "not_a_usir_link"
+    },
+    {
+      "id": "too-long",
+      "note": "One byte over 8192.",
+      "link": "https://usir.example/u#aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "web": true,
+      "result": "too_long"
+    },
+    {
+      "id": "longest",
+      "note": "Exactly 8192 bytes: read, then malformed.",
+      "link": "https://usir.example/u#aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "web": true,
+      "result": "malformed"
+    },
+    {
+      "id": "no-fragment",
+      "link": "https://usir.example/u",
+      "web": true,
+      "result": "malformed"
+    },
+    {
+      "id": "empty-fragment",
+      "link": "https://usir.example/u#",
+      "web": true,
+      "result": "malformed"
+    },
+    {
+      "id": "encoded-at-and-colon",
+      "note": "Encoding does not change what is read; hex digits in either case.",
+      "link": "https://usir.example/u#%40k7i74pbfe7w2cfamlxltam6cp77nysjkf%3ahs1.usir.test/yoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY",
+      "web": true,
+      "result": "valid",
+      "kind": "user",
+      "fields": {
+        "user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test",
+        "master_key": "yoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY"
+      }
+    },
+    {
+      "id": "encoded-key",
+      "link": "https://usir.example/u#@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test/%79oiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY",
+      "web": true,
+      "result": "valid",
+      "kind": "user",
+      "fields": {
+        "user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test",
+        "master_key": "yoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY"
+      }
+    },
+    {
+      "id": "encoded-slash-in-segment",
+      "note": "%2F is part of the segment, not a separator.",
+      "link": "https://usir.example/u#@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test%2FyoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY",
+      "web": true,
+      "result": "malformed"
+    },
+    {
+      "id": "bad-percent",
+      "link": "https://usir.example/u#@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test/yoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY%4",
+      "web": true,
+      "result": "malformed"
+    },
+    {
+      "id": "bad-percent-hex",
+      "link": "https://usir.example/u#%zzk7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test/yoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY",
+      "web": true,
+      "result": "malformed"
+    },
+    {
+      "id": "raw-space",
+      "link": "https://usir.example/u#@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test /yoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY",
+      "web": true,
+      "result": "malformed"
+    },
+    {
+      "id": "raw-bracket",
+      "note": "Brackets must be encoded.",
+      "link": "https://usir.example/u#@alice:[2001:db8::1]:8448/yoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY",
+      "web": true,
+      "result": "malformed"
+    },
+    {
+      "id": "second-hash",
+      "link": "https://usir.example/u#@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test/yoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY#x",
+      "web": true,
+      "result": "malformed"
+    },
+    {
+      "id": "query-after-hash",
+      "note": "A ? after the # belongs to the fragment.",
+      "link": "https://usir.example/u#@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test/yoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY?x=1",
+      "web": true,
+      "result": "malformed"
+    },
+    {
+      "id": "non-ascii",
+      "link": "https://usir.example/u#@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.testé/yoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY",
+      "web": true,
+      "result": "malformed"
+    },
+    {
+      "id": "bad-utf8",
+      "link": "https://usir.example/u#@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test%FF/yoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY",
+      "web": true,
+      "result": "malformed"
+    },
+    {
+      "id": "user-one-segment",
+      "link": "https://usir.example/u#@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test",
+      "web": true,
+      "result": "malformed"
+    },
+    {
+      "id": "user-three-segments",
+      "link": "https://usir.example/u#@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test/yoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY/x",
+      "web": true,
+      "result": "malformed"
+    },
+    {
+      "id": "user-trailing-slash",
+      "link": "https://usir.example/u#@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test/yoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY/",
+      "web": true,
+      "result": "malformed"
+    },
+    {
+      "id": "user-no-at",
+      "link": "https://usir.example/u#k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test/yoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY",
+      "web": true,
+      "result": "malformed"
+    },
+    {
+      "id": "user-upper-case-localpart",
+      "link": "https://usir.example/u#@Alice:matrix.example/yoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY",
+      "web": true,
+      "result": "malformed"
+    },
+    {
+      "id": "user-empty-localpart",
+      "link": "https://usir.example/u#@:matrix.example/yoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY",
+      "web": true,
+      "result": "malformed"
+    },
+    {
+      "id": "user-bad-server-name",
+      "link": "https://usir.example/u#@alice:bad_name.example/yoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY",
+      "web": true,
+      "result": "malformed"
+    },
+    {
+      "id": "user-no-server-name",
+      "link": "https://usir.example/u#@alice/yoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY",
+      "web": true,
+      "result": "malformed"
+    },
+    {
+      "id": "user-id-256",
+      "note": "256 characters, one too many.",
+      "link": "https://usir.example/u#@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:matrix.example/yoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY",
+      "web": true,
+      "result": "malformed"
+    },
+    {
+      "id": "user-id-255",
+      "link": "https://usir.example/u#@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:matrix.example/yoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY",
+      "web": true,
+      "result": "valid",
+      "kind": "user",
+      "fields": {
+        "user_id": "@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:matrix.example",
+        "master_key": "yoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY"
+      }
+    },
+    {
+      "id": "user-key-31-bytes",
+      "link": "https://usir.example/u#@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test/VSEbr5X4xPb41poy1o_THyQltasByuKgQ7tPbR11Ag",
+      "web": true,
+      "result": "malformed"
+    },
+    {
+      "id": "user-key-padded",
+      "link": "https://usir.example/u#@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test/yoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY=",
+      "web": true,
+      "result": "malformed"
+    },
+    {
+      "id": "user-key-standard-alphabet",
+      "link": "https://usir.example/u#@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test/+/v7+/v7+/v7+/v7+/v7+/v7+/v7+/v7+/v7+/v7+/s",
+      "web": true,
+      "result": "malformed"
+    },
+    {
+      "id": "user-key-trailing-bits",
+      "note": "Non-zero trailing bits.",
+      "link": "https://usir.example/u#@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test/yoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkR",
+      "web": true,
+      "result": "malformed"
+    },
+    {
+      "id": "community-one-segment",
+      "link": "https://usir.example/c#hs1.usir.test",
+      "web": true,
+      "result": "malformed"
+    },
+    {
+      "id": "community-no-bang",
+      "link": "https://usir.example/c#hs1.usir.test/t7QH-LvpYdY6kr-pfP1VIL21NUAbREtZSq-WM3eiiFY",
+      "web": true,
+      "result": "malformed"
+    },
+    {
+      "id": "community-short-space-id",
+      "link": "https://usir.example/c#hs1.usir.test/!t7QH-LvpYdY6kr-pfP1VIL21NUAbREtZSq-WM3eiiF",
+      "web": true,
+      "result": "malformed"
+    },
+    {
+      "id": "community-old-room-id",
+      "note": "Only room version 12 spaces.",
+      "link": "https://usir.example/c#hs1.usir.test/!abcdefghijklmnop:hs1.usir.test",
+      "web": true,
+      "result": "malformed"
+    },
+    {
+      "id": "community-bad-server-name",
+      "link": "https://usir.example/c#bad_name.example/!t7QH-LvpYdY6kr-pfP1VIL21NUAbREtZSq-WM3eiiFY",
+      "web": true,
+      "result": "malformed"
+    },
+    {
+      "id": "community-encoded-bang",
+      "link": "https://usir.example/c#hs1.usir.test/%21t7QH-LvpYdY6kr-pfP1VIL21NUAbREtZSq-WM3eiiFY",
+      "web": true,
+      "result": "valid",
+      "kind": "community",
+      "fields": {
+        "server_name": "hs1.usir.test",
+        "space_id": "!t7QH-LvpYdY6kr-pfP1VIL21NUAbREtZSq-WM3eiiFY"
+      }
+    },
+    {
+      "id": "migration-version-2",
+      "note": "The rest is not looked at.",
+      "link": "usir://m#2/@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test",
+      "web": false,
+      "result": "unsupported_version"
+    },
+    {
+      "id": "migration-version-0",
+      "link": "usir://m#0/@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test/ABCDEFGHIJKLMNOP/xs_boNw1N3sQXm3iH8xR2kgEnuM8ZMvhYkYdL-Wu-5k/BMCoARScuwb9AAAAAAAAAAAAAAAAAAAgnLs",
+      "web": false,
+      "result": "unsupported_version"
+    },
+    {
+      "id": "migration-version-leading-zero",
+      "link": "usir://m#01/@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test/ABCDEFGHIJKLMNOP/xs_boNw1N3sQXm3iH8xR2kgEnuM8ZMvhYkYdL-Wu-5k/BMCoARScuwb9AAAAAAAAAAAAAAAAAAAgnLs",
+      "web": false,
+      "result": "malformed"
+    },
+    {
+      "id": "migration-version-not-a-number",
+      "link": "usir://m#v1/@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test/ABCDEFGHIJKLMNOP/xs_boNw1N3sQXm3iH8xR2kgEnuM8ZMvhYkYdL-Wu-5k/BMCoARScuwb9AAAAAAAAAAAAAAAAAAAgnLs",
+      "web": false,
+      "result": "malformed"
+    },
+    {
+      "id": "migration-version-ten-digits",
+      "link": "usir://m#1000000000/@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test",
+      "web": false,
+      "result": "malformed"
+    },
+    {
+      "id": "migration-version-only",
+      "link": "usir://m#1",
+      "web": false,
+      "result": "malformed"
+    },
+    {
+      "id": "migration-four-segments",
+      "link": "usir://m#1/@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test/ABCDEFGHIJKLMNOP/xs_boNw1N3sQXm3iH8xR2kgEnuM8ZMvhYkYdL-Wu-5k",
+      "web": false,
+      "result": "malformed"
+    },
+    {
+      "id": "migration-six-segments",
+      "link": "usir://m#1/@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test/ABCDEFGHIJKLMNOP/xs_boNw1N3sQXm3iH8xR2kgEnuM8ZMvhYkYdL-Wu-5k/BMCoARScuwb9AAAAAAAAAAAAAAAAAAAgnLs/x",
+      "web": false,
+      "result": "malformed"
+    },
+    {
+      "id": "migration-lower-case-device",
+      "link": "usir://m#1/@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test/abcdefghijklmnop/xs_boNw1N3sQXm3iH8xR2kgEnuM8ZMvhYkYdL-Wu-5k/BMCoARScuwb9AAAAAAAAAAAAAAAAAAAgnLs",
+      "web": false,
+      "result": "malformed"
+    },
+    {
+      "id": "migration-short-device",
+      "link": "usir://m#1/@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test/ABCDEFGHIJKLMNO/xs_boNw1N3sQXm3iH8xR2kgEnuM8ZMvhYkYdL-Wu-5k/BMCoARScuwb9AAAAAAAAAAAAAAAAAAAgnLs",
+      "web": false,
+      "result": "malformed"
+    },
+    {
+      "id": "migration-short-key",
+      "link": "usir://m#1/@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test/ABCDEFGHIJKLMNOP/xs_boNw1N3sQXm3iH8xR2g/BMCoARScuwb9AAAAAAAAAAAAAAAAAAAgnLs",
+      "web": false,
+      "result": "malformed"
+    },
+    {
+      "id": "migration-no-addresses",
+      "link": "usir://m#1/@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test/ABCDEFGHIJKLMNOP/xs_boNw1N3sQXm3iH8xR2kgEnuM8ZMvhYkYdL-Wu-5k/",
+      "web": false,
+      "result": "malformed"
+    },
+    {
+      "id": "migration-five-addresses",
+      "link": "usir://m#1/@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test/ABCDEFGHIJKLMNOP/xs_boNw1N3sQXm3iH8xR2kgEnuM8ZMvhYkYdL-Wu-5k/BAoAAAGcQAQKAAACnEAECgAAA5xABAoAAAScQAQKAAAFnEA",
+      "web": false,
+      "result": "malformed"
+    },
+    {
+      "id": "migration-unknown-family",
+      "link": "usir://m#1/@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test/ABCDEFGHIJKLMNOP/xs_boNw1N3sQXm3iH8xR2kgEnuM8ZMvhYkYdL-Wu-5k/BcCoARScuw",
+      "web": false,
+      "result": "malformed"
+    },
+    {
+      "id": "migration-truncated-address",
+      "link": "usir://m#1/@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test/ABCDEFGHIJKLMNOP/xs_boNw1N3sQXm3iH8xR2kgEnuM8ZMvhYkYdL-Wu-5k/BMCoARSc",
+      "web": false,
+      "result": "malformed"
+    },
+    {
+      "id": "migration-port-0",
+      "link": "usir://m#1/@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test/ABCDEFGHIJKLMNOP/xs_boNw1N3sQXm3iH8xR2kgEnuM8ZMvhYkYdL-Wu-5k/BMCoARQAAA",
+      "web": false,
+      "result": "malformed"
+    },
+    {
+      "id": "migration-zero-ipv4",
+      "link": "usir://m#1/@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test/ABCDEFGHIJKLMNOP/xs_boNw1N3sQXm3iH8xR2kgEnuM8ZMvhYkYdL-Wu-5k/BAAAAACcuw",
+      "web": false,
+      "result": "malformed"
+    },
+    {
+      "id": "migration-zero-ipv6",
+      "link": "usir://m#1/@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test/ABCDEFGHIJKLMNOP/xs_boNw1N3sQXm3iH8xR2kgEnuM8ZMvhYkYdL-Wu-5k/BgAAAAAAAAAAAAAAAAAAAACcuw",
+      "web": false,
+      "result": "malformed"
+    },
+    {
+      "id": "migration-ipv4-mapped",
+      "link": "usir://m#1/@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test/ABCDEFGHIJKLMNOP/xs_boNw1N3sQXm3iH8xR2kgEnuM8ZMvhYkYdL-Wu-5k/BgAAAAAAAAAAAAD__8CoARScuw",
+      "web": false,
+      "result": "malformed"
+    },
+    {
+      "id": "migration-duplicate-address",
+      "link": "usir://m#1/@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test/ABCDEFGHIJKLMNOP/xs_boNw1N3sQXm3iH8xR2kgEnuM8ZMvhYkYdL-Wu-5k/BMCoARScuwTAqAEUnLs",
+      "web": false,
+      "result": "malformed"
+    },
+    {
+      "id": "migration-same-address-other-port",
+      "note": "Same address, two ports: allowed.",
+      "link": "usir://m#1/@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test/ABCDEFGHIJKLMNOP/xs_boNw1N3sQXm3iH8xR2kgEnuM8ZMvhYkYdL-Wu-5k/BMCoARScuwTAqAEUnLwG_QAAAAAAAAAAAAAAAAAAIJy7",
+      "web": false,
+      "result": "valid",
+      "kind": "migration",
+      "fields": {
+        "version": 1,
+        "user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test",
+        "device_id": "ABCDEFGHIJKLMNOP",
+        "key": "xs_boNw1N3sQXm3iH8xR2kgEnuM8ZMvhYkYdL-Wu-5k",
+        "addresses": [
+          {
+            "ip": "192.168.1.20",
+            "port": 40123
+          },
+          {
+            "ip": "192.168.1.20",
+            "port": 40124
+          },
+          {
+            "ip": "fd00::20",
+            "port": 40123
+          }
+        ]
+      }
+    },
+    {
+      "id": "oidc-token",
+      "link": "usir://oidc#state=EHaRVVhQM477fnq4d5PZIkidD_0fzoQ0v-mDa0Y-YqA&id_token=6rFIlsnOMxocf8qTi2jDQPFk1p1XCCyT.sj9Ve33BYCBGnqNXEVb74cu_kof7aJ0R.SoWXsG3QYsBROsewOXdsLp-X68KmKHFH",
+      "web": false,
+      "result": "valid",
+      "kind": "oidc",
+      "fields": {
+        "state": "EHaRVVhQM477fnq4d5PZIkidD_0fzoQ0v-mDa0Y-YqA",
+        "id_token": "6rFIlsnOMxocf8qTi2jDQPFk1p1XCCyT.sj9Ve33BYCBGnqNXEVb74cu_kof7aJ0R.SoWXsG3QYsBROsewOXdsLp-X68KmKHFH"
+      }
+    },
+    {
+      "id": "oidc-apple",
+      "note": "Apple adds code, which is not read.",
+      "link": "usir://oidc#code=c0de&id_token=6rFIlsnOMxocf8qTi2jDQPFk1p1XCCyT.sj9Ve33BYCBGnqNXEVb74cu_kof7aJ0R.SoWXsG3QYsBROsewOXdsLp-X68KmKHFH&state=EHaRVVhQM477fnq4d5PZIkidD_0fzoQ0v-mDa0Y-YqA",
+      "web": false,
+      "result": "valid",
+      "kind": "oidc",
+      "fields": {
+        "state": "EHaRVVhQM477fnq4d5PZIkidD_0fzoQ0v-mDa0Y-YqA",
+        "id_token": "6rFIlsnOMxocf8qTi2jDQPFk1p1XCCyT.sj9Ve33BYCBGnqNXEVb74cu_kof7aJ0R.SoWXsG3QYsBROsewOXdsLp-X68KmKHFH"
+      }
+    },
+    {
+      "id": "oidc-extra-items",
+      "link": "usir://oidc#state=EHaRVVhQM477fnq4d5PZIkidD_0fzoQ0v-mDa0Y-YqA&&id_token=6rFIlsnOMxocf8qTi2jDQPFk1p1XCCyT.sj9Ve33BYCBGnqNXEVb74cu_kof7aJ0R.SoWXsG3QYsBROsewOXdsLp-X68KmKHFH&authuser=0&prompt=none",
+      "web": false,
+      "result": "valid",
+      "kind": "oidc",
+      "fields": {
+        "state": "EHaRVVhQM477fnq4d5PZIkidD_0fzoQ0v-mDa0Y-YqA",
+        "id_token": "6rFIlsnOMxocf8qTi2jDQPFk1p1XCCyT.sj9Ve33BYCBGnqNXEVb74cu_kof7aJ0R.SoWXsG3QYsBROsewOXdsLp-X68KmKHFH"
+      }
+    },
+    {
+      "id": "oidc-cancelled",
+      "link": "usir://oidc#error=user_cancelled_authorize&state=EHaRVVhQM477fnq4d5PZIkidD_0fzoQ0v-mDa0Y-YqA",
+      "web": false,
+      "result": "valid",
+      "kind": "oidc",
+      "fields": {
+        "state": "EHaRVVhQM477fnq4d5PZIkidD_0fzoQ0v-mDa0Y-YqA",
+        "error": "user_cancelled_authorize"
+      }
+    },
+    {
+      "id": "oidc-error-with-space",
+      "note": "+ is a space.",
+      "link": "usir://oidc#error=access+denied&error_description=x&state=EHaRVVhQM477fnq4d5PZIkidD_0fzoQ0v-mDa0Y-YqA",
+      "web": false,
+      "result": "valid",
+      "kind": "oidc",
+      "fields": {
+        "state": "EHaRVVhQM477fnq4d5PZIkidD_0fzoQ0v-mDa0Y-YqA",
+        "error": "access denied"
+      }
+    },
+    {
+      "id": "oidc-encoded-state",
+      "link": "usir://oidc#state=%45HaRVVhQM477fnq4d5PZIkidD_0fzoQ0v-mDa0Y-YqA&id_token=6rFIlsnOMxocf8qTi2jDQPFk1p1XCCyT.sj9Ve33BYCBGnqNXEVb74cu_kof7aJ0R.SoWXsG3QYsBROsewOXdsLp-X68KmKHFH",
+      "web": false,
+      "result": "valid",
+      "kind": "oidc",
+      "fields": {
+        "state": "EHaRVVhQM477fnq4d5PZIkidD_0fzoQ0v-mDa0Y-YqA",
+        "id_token": "6rFIlsnOMxocf8qTi2jDQPFk1p1XCCyT.sj9Ve33BYCBGnqNXEVb74cu_kof7aJ0R.SoWXsG3QYsBROsewOXdsLp-X68KmKHFH"
+      }
+    },
+    {
+      "id": "oidc-empty",
+      "link": "usir://oidc#",
+      "web": false,
+      "result": "malformed"
+    },
+    {
+      "id": "oidc-no-state",
+      "link": "usir://oidc#id_token=6rFIlsnOMxocf8qTi2jDQPFk1p1XCCyT.sj9Ve33BYCBGnqNXEVb74cu_kof7aJ0R.SoWXsG3QYsBROsewOXdsLp-X68KmKHFH",
+      "web": false,
+      "result": "malformed"
+    },
+    {
+      "id": "oidc-two-states",
+      "link": "usir://oidc#state=EHaRVVhQM477fnq4d5PZIkidD_0fzoQ0v-mDa0Y-YqA&id_token=6rFIlsnOMxocf8qTi2jDQPFk1p1XCCyT.sj9Ve33BYCBGnqNXEVb74cu_kof7aJ0R.SoWXsG3QYsBROsewOXdsLp-X68KmKHFH&state=EHaRVVhQM477fnq4d5PZIkidD_0fzoQ0v-mDa0Y-YqA",
+      "web": false,
+      "result": "malformed"
+    },
+    {
+      "id": "oidc-short-state",
+      "link": "usir://oidc#state=EHaRVVhQM477fnq4d5PZIkidD_0fzoQ0v-mDa0Y-Yq&id_token=6rFIlsnOMxocf8qTi2jDQPFk1p1XCCyT.sj9Ve33BYCBGnqNXEVb74cu_kof7aJ0R.SoWXsG3QYsBROsewOXdsLp-X68KmKHFH",
+      "web": false,
+      "result": "malformed"
+    },
+    {
+      "id": "oidc-token-and-error",
+      "link": "usir://oidc#state=EHaRVVhQM477fnq4d5PZIkidD_0fzoQ0v-mDa0Y-YqA&id_token=6rFIlsnOMxocf8qTi2jDQPFk1p1XCCyT.sj9Ve33BYCBGnqNXEVb74cu_kof7aJ0R.SoWXsG3QYsBROsewOXdsLp-X68KmKHFH&error=access_denied",
+      "web": false,
+      "result": "malformed"
+    },
+    {
+      "id": "oidc-neither",
+      "link": "usir://oidc#state=EHaRVVhQM477fnq4d5PZIkidD_0fzoQ0v-mDa0Y-YqA",
+      "web": false,
+      "result": "malformed"
+    },
+    {
+      "id": "oidc-two-tokens",
+      "link": "usir://oidc#state=EHaRVVhQM477fnq4d5PZIkidD_0fzoQ0v-mDa0Y-YqA&id_token=6rFIlsnOMxocf8qTi2jDQPFk1p1XCCyT.sj9Ve33BYCBGnqNXEVb74cu_kof7aJ0R.SoWXsG3QYsBROsewOXdsLp-X68KmKHFH&id_token=6rFIlsnOMxocf8qTi2jDQPFk1p1XCCyT.sj9Ve33BYCBGnqNXEVb74cu_kof7aJ0R.SoWXsG3QYsBROsewOXdsLp-X68KmKHFH",
+      "web": false,
+      "result": "malformed"
+    },
+    {
+      "id": "oidc-token-two-parts",
+      "link": "usir://oidc#state=EHaRVVhQM477fnq4d5PZIkidD_0fzoQ0v-mDa0Y-YqA&id_token=6rFIlsnOMxocf8qTi2jDQPFk1p1XCCyT.sj9Ve33BYCBGnqNXEVb74cu_kof7aJ0R",
+      "web": false,
+      "result": "malformed"
+    },
+    {
+      "id": "oidc-error-quote",
+      "note": "The quote is not an error-code character.",
+      "link": "usir://oidc#state=EHaRVVhQM477fnq4d5PZIkidD_0fzoQ0v-mDa0Y-YqA&error=%22",
+      "web": false,
+      "result": "malformed"
+    },
+    {
+      "id": "oidc-error-128",
+      "link": "usir://oidc#state=EHaRVVhQM477fnq4d5PZIkidD_0fzoQ0v-mDa0Y-YqA&error=eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+      "web": false,
+      "result": "valid",
+      "kind": "oidc",
+      "fields": {
+        "state": "EHaRVVhQM477fnq4d5PZIkidD_0fzoQ0v-mDa0Y-YqA",
+        "error": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      }
+    },
+    {
+      "id": "oidc-error-129",
+      "link": "usir://oidc#state=EHaRVVhQM477fnq4d5PZIkidD_0fzoQ0v-mDa0Y-YqA&error=eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+      "web": false,
+      "result": "malformed"
+    },
+    {
+      "id": "oidc-bad-percent",
+      "link": "usir://oidc#state=EHaRVVhQM477fnq4d5PZIkidD_0fzoQ0v-mDa0Y-YqA&id_token=6rFIlsnOMxocf8qTi2jDQPFk1p1XCCyT.sj9Ve33BYCBGnqNXEVb74cu_kof7aJ0R.SoWXsG3QYsBROsewOXdsLp-X68KmKHFH%",
+      "web": false,
+      "result": "malformed"
+    },
+    {
+      "id": "oidc-raw-space",
+      "link": "usir://oidc#state=EHaRVVhQM477fnq4d5PZIkidD_0fzoQ0v-mDa0Y-YqA&id_token= 6rFIlsnOMxocf8qTi2jDQPFk1p1XCCyT.sj9Ve33BYCBGnqNXEVb74cu_kof7aJ0R.SoWXsG3QYsBROsewOXdsLp-X68KmKHFH",
+      "web": false,
+      "result": "malformed"
+    }
+  ]
+}

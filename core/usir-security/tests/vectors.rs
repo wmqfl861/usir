@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! The C7 test vectors of `contracts/testvectors/`: account IDs, canonical
-//! JSON, signatures, and WP4's identity formats. Every case of every file
-//! these formats cover runs here, so Rust gives the same answers as the
-//! Python reference implementation and the server modules.
+//! JSON, signatures, and WP4's identity formats and links. Every case of
+//! every file these formats cover runs here, so Rust gives the same answers
+//! as the Python reference implementation, the server modules and the
+//! website.
 
+use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 
 use hkdf::Hkdf;
@@ -14,6 +16,7 @@ use usir_security::account_id::{self, AccountKind};
 use usir_security::canonical_json::{self, Value};
 use usir_security::declaration::{self, ChainComparison};
 use usir_security::key_login;
+use usir_security::links::{Link, MigrationCode, OidcOutcome, Site};
 use usir_security::mnemonic::{self, Language};
 use usir_security::seed::IdentitySeed;
 use usir_security::{b64, signing};
@@ -439,6 +442,134 @@ fn key_login_signatures() {
                 key_login::key_login(&key, text(case, "server_name"), &challenge, now),
                 signature
             );
+        }
+    }
+}
+
+fn site(data: &Json) -> Site<'_> {
+    Site {
+        website_domain: text(data, "website_domain"),
+        link_scheme: text(data, "link_scheme"),
+    }
+}
+
+fn addresses(fields: &Json) -> Vec<SocketAddr> {
+    fields["addresses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| {
+            let ip: IpAddr = text(a, "ip").parse().unwrap();
+            SocketAddr::new(ip, u16::try_from(a["port"].as_u64().unwrap()).unwrap())
+        })
+        .collect()
+}
+
+/// What a parsed link gives, in the shape of the vectors' `fields`.
+fn fields_of(link: &Link) -> (&'static str, Json) {
+    match link {
+        Link::User { user_id, master_key } => (
+            "user",
+            serde_json::json!({"user_id": user_id, "master_key": b64::encode(master_key)}),
+        ),
+        Link::Community { server_name, space_id } => (
+            "community",
+            serde_json::json!({"server_name": server_name, "space_id": space_id}),
+        ),
+        Link::Migration(code) => (
+            "migration",
+            serde_json::json!({
+                "version": code.version(),
+                "user_id": code.user_id(),
+                "device_id": code.device_id(),
+                "key": b64::encode(code.key()),
+                "addresses": code.addresses().iter().map(|a| serde_json::json!({"ip": a.ip().to_string(), "port": a.port()})).collect::<Vec<_>>(),
+            }),
+        ),
+        Link::OidcCallback(callback) => {
+            let mut fields = serde_json::json!({"state": callback.state});
+            match &callback.outcome {
+                OidcOutcome::IdToken(token) => fields["id_token"] = Json::from(token.as_str()),
+                OidcOutcome::Error(error) => fields["error"] = Json::from(error.as_str()),
+            }
+            ("oidc", fields)
+        }
+    }
+}
+
+/// The vectors' addresses as written by Python, compared as addresses, not text.
+fn normalised(mut fields: Json) -> Json {
+    if let Some(list) = fields.get_mut("addresses").and_then(Json::as_array_mut) {
+        for a in list {
+            let ip: IpAddr = text(a, "ip").parse().unwrap();
+            a["ip"] = Json::from(ip.to_string());
+        }
+    }
+    fields
+}
+
+#[test]
+fn links_are_written_as_the_vectors_show() {
+    let data = load("links/links.json");
+    let site = site(&data);
+    for case in cases(&data, "build") {
+        let fields = &case["fields"];
+        match text(case, "kind") {
+            "user" => {
+                let (user, key) = (text(fields, "user_id"), key32(text(fields, "master_key")));
+                assert_eq!(site.user_link(user, &key), text(case, "web_link"), "{}", id(case));
+                assert_eq!(site.user_app_link(user, &key), text(case, "app_link"), "{}", id(case));
+            }
+            "community" => {
+                let (server, space) = (text(fields, "server_name"), text(fields, "space_id"));
+                assert_eq!(
+                    site.community_link(server, space),
+                    text(case, "web_link"),
+                    "{}",
+                    id(case)
+                );
+                assert_eq!(
+                    site.community_app_link(server, space),
+                    text(case, "app_link"),
+                    "{}",
+                    id(case)
+                );
+            }
+            "migration" => {
+                let code = MigrationCode::new(
+                    text(fields, "user_id"),
+                    text(fields, "device_id"),
+                    key32(text(fields, "key")),
+                    addresses(fields),
+                )
+                .unwrap();
+                assert_eq!(
+                    site.migration_link(&code).as_str(),
+                    text(case, "app_link"),
+                    "{}",
+                    id(case)
+                );
+            }
+            other => panic!("{}: kind {other}", id(case)),
+        }
+    }
+}
+
+#[test]
+fn links_read_as_the_vectors_show() {
+    let data = load("links/links.json");
+    let site = site(&data);
+    let parse = cases(&data, "parse");
+    assert!(parse.len() > 100);
+    for case in parse {
+        match site.parse(text(case, "link")) {
+            Ok(link) => {
+                assert_eq!(text(case, "result"), "valid", "{}", id(case));
+                let (kind, fields) = fields_of(&link);
+                assert_eq!(kind, text(case, "kind"), "{}", id(case));
+                assert_eq!(fields, normalised(case["fields"].clone()), "{}", id(case));
+            }
+            Err(e) => assert_eq!(e.code(), text(case, "result"), "{}", id(case)),
         }
     }
 }

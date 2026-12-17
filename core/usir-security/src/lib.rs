@@ -18,7 +18,9 @@
 //!   the keys they derive (`identity.md`);
 //! - [`declaration`]: identity declarations, rotation statements and the
 //!   rotation chain (`identity.md`);
-//! - [`key_login`]: key-login signatures (`identity.md`).
+//! - [`key_login`]: key-login signatures (`identity.md`);
+//! - [`links`]: user links, community links, the migration code and the
+//!   hand-back of a third-party login (`links.md`).
 //!
 //! `tests/vectors.rs` checks all of them against `contracts/testvectors/`.
 //!
@@ -29,6 +31,7 @@ pub mod b64;
 pub mod canonical_json;
 pub mod declaration;
 pub mod key_login;
+pub mod links;
 pub mod mnemonic;
 pub mod seed;
 pub mod signing;
