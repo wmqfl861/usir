@@ -4,10 +4,11 @@
 //!
 //! [`FakeLocalNetwork`] is the local network both phones are on. A
 //! listening phone gets an invite with documentation addresses
-//! (192.0.2.0/24 and 2001:db8::/32) and a random one-time key; a phone that
-//! dials with the right key and names the listening device gets the other
-//! end of a [`loopback_pair`]. A wrong key or a wrong device fails the way
-//! the handshake fails, and the listener keeps listening.
+//! (192.0.2.0/24 and 2001:db8::/32), a random public key and a random
+//! one-time key; a phone that dials with exactly that invite and names the
+//! listening device gets the other end of a [`loopback_pair`], with a
+//! random handshake hash that both ends share. Anything else fails the way
+//! the handshake fails, and spends the invite like the real one.
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::pin::pin;
@@ -18,9 +19,10 @@ use tokio::sync::Notify;
 use usir_types::error::codes as common_codes;
 use usir_types::matrix::DeviceTarget;
 use usir_types::transport::{
-    LOCAL_PROTOCOL_VERSION, LocalConnector, LocalInvite, LocalKey, LocalListening, MAX_LOCAL_ADDRESSES, codes,
+    LOCAL_PROTOCOL_VERSION, LocalChannel, LocalConnector, LocalInvite, LocalKey, LocalListening, LocalPublicKey,
+    MAX_LOCAL_ADDRESSES, codes,
 };
-use usir_types::{Clock, ConnectionKind, ErrorKind, Result, Rng, Transport, UsirError};
+use usir_types::{Clock, ConnectionKind, ErrorKind, Result, Rng, UsirError};
 
 use super::{LoopbackLink, loopback_pair};
 
@@ -102,8 +104,11 @@ impl LocalConnector for FakeLocalConnector {
         let host = state.hosts;
         let [high, low] = host.to_be_bytes();
         let port = 40_000 + host;
+        let mut public_key = [0u8; LocalPublicKey::LEN];
+        shared.rng.fill_bytes(&mut public_key);
         let invite = LocalInvite {
             version: LOCAL_PROTOCOL_VERSION,
+            public_key: LocalPublicKey::from_bytes(public_key),
             key: LocalKey::generate(&*shared.rng),
             addresses: vec![
                 SocketAddr::new(IpAddr::V4(Ipv4Addr::new(192, 0, 2, low.max(1))), port),
@@ -132,7 +137,7 @@ impl LocalConnector for FakeLocalConnector {
         Ok(listener)
     }
 
-    async fn dial(&self, me: DeviceTarget, peer: DeviceTarget, invite: &LocalInvite) -> Result<Arc<dyn Transport>> {
+    async fn dial(&self, peer: DeviceTarget, invite: &LocalInvite) -> Result<LocalChannel> {
         if invite.version != LOCAL_PROTOCOL_VERSION {
             return Err(UsirError::unsupported(format!(
                 "face-to-face protocol version {}",
@@ -144,6 +149,13 @@ impl LocalConnector for FakeLocalConnector {
                 "an invite has 1 to {MAX_LOCAL_ADDRESSES} addresses, not {}",
                 invite.addresses.len()
             )));
+        }
+        if invite
+            .addresses
+            .iter()
+            .any(|a| matches!(a, SocketAddr::V6(v6) if v6.scope_id() != 0))
+        {
+            return Err(UsirError::invalid_input("the addresses of an invite have no zone"));
         }
         let shared = &self.network.shared;
         let mut state = lock(&shared.state);
@@ -158,23 +170,31 @@ impl LocalConnector for FakeLocalConnector {
         else {
             return Err(connect_failed("no address answered"));
         };
-        if listener.invite.key != invite.key || listener.me != peer {
+        // The handshake binds every part of the invite and the device.
+        if listener.invite != *invite || listener.me != peer {
+            listener.settle(Err(connect_failed("the handshake failed")));
             return Err(connect_failed("the handshake failed"));
         }
         let (dialing, listening, link) = loopback_pair(shared.clock.clone(), shared.rng.clone());
         link.set_connection_kind(ConnectionKind::Direct);
         state.links.push(link);
-        listener.settle(Ok((me, Arc::new(listening))));
-        Ok(Arc::new(dialing))
+        let mut handshake_hash = [0u8; 32];
+        shared.rng.fill_bytes(&mut handshake_hash);
+        listener.settle(Ok(LocalChannel {
+            transport: Arc::new(listening),
+            handshake_hash,
+        }));
+        Ok(LocalChannel {
+            transport: Arc::new(dialing),
+            handshake_hash,
+        })
     }
 }
-
-type Accepted = (DeviceTarget, Arc<dyn Transport>);
 
 struct Listener {
     me: DeviceTarget,
     invite: LocalInvite,
-    outcome: Mutex<Option<Result<Accepted>>>,
+    outcome: Mutex<Option<Result<LocalChannel>>>,
     changed: Notify,
 }
 
@@ -183,7 +203,7 @@ impl Listener {
         lock(&self.outcome).is_none()
     }
 
-    fn settle(&self, outcome: Result<Accepted>) {
+    fn settle(&self, outcome: Result<LocalChannel>) {
         {
             let mut current = lock(&self.outcome);
             if current.is_none() {
@@ -200,7 +220,7 @@ impl LocalListening for Listener {
         self.invite.clone()
     }
 
-    async fn accepted(&self) -> Result<Accepted> {
+    async fn accepted(&self) -> Result<LocalChannel> {
         loop {
             let mut changed = pin!(self.changed.notified());
             changed.as_mut().enable();
