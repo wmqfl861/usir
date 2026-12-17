@@ -12,6 +12,7 @@ from usir_synapse import UsirModule
 from usir_synapse.common.errors import UsirError
 from usir_synapse.common.testing import FakeAdminApi, FakeModuleApi, FakeUser, resolve
 from usir_synapse.common.tunables import TunableError
+from usir_synapse.common.usage import UsageLimitExceeded
 from usir_synapse.governance import Governance
 from usir_synapse.governance.usage import DAY_MS, HOUR_MS, is_key_identity, percent_of
 
@@ -100,6 +101,37 @@ def test_nudging_a_contact_is_limited_per_contact_and_hour(server: Server) -> No
     assert server.allowed(FRIEND, "dm.nudge", 5, target=REGULAR) == 3
     server.api.advance(HOUR_MS)
     assert server.allowed(REGULAR, "dm.nudge", 5, target=FRIEND) == 3
+
+
+def refusal(server: Server, user_id: str, action: str, **params: Any) -> UsageLimitExceeded:
+    with pytest.raises(UsageLimitExceeded) as refused:
+        server.check(user_id, action, **params)
+    return refused.value
+
+
+def test_a_refusal_says_when_the_window_ends(server: Server) -> None:
+    assert server.allowed(REGULAR, "dm.request", 1) == 1  # the window starts here
+    server.api.advance(HOUR_MS)
+    assert server.allowed(REGULAR, "dm.request", 29) == 29
+    server.api.advance(5_000)
+    assert refusal(server, REGULAR, "dm.request").retry_in_ms == DAY_MS - HOUR_MS - 5_000
+    server.api.advance(DAY_MS - HOUR_MS - 5_000)
+    assert server.allowed(REGULAR, "dm.request", 1) == 1
+
+
+def test_a_nudge_refusal_says_when_that_contacts_window_ends(server: Server) -> None:
+    assert server.allowed(REGULAR, "dm.nudge", 3, target=FRIEND) == 3
+    server.api.advance(10 * 60_000)
+    assert server.allowed(REGULAR, "dm.nudge", 3, target=STRANGER) == 3
+    server.api.advance(60_000)
+    assert refusal(server, REGULAR, "dm.nudge", target=FRIEND).retry_in_ms == HOUR_MS - 11 * 60_000
+    assert refusal(server, REGULAR, "dm.nudge", target=STRANGER).retry_in_ms == HOUR_MS - 60_000
+
+
+def test_with_a_limit_of_0_a_refusal_names_a_whole_window(server: Server) -> None:
+    server.tune(dm_requests_per_day=0, nudges_per_hour=0)
+    assert refusal(server, REGULAR, "dm.request").retry_in_ms == DAY_MS
+    assert refusal(server, REGULAR, "dm.nudge", target=FRIEND).retry_in_ms == HOUR_MS
 
 
 def test_nudging_needs_the_contact(server: Server) -> None:
