@@ -5,6 +5,13 @@
 
 ## 做到哪一步
 
+第二批：房间和成员的操作（WP6 的社群要用）。
+
+- 接口（C2）：`join_via`（按 `public`、`restricted`、`knock_restricted` 的加入规则加入，带 `via` 服务器；受限规则拒绝时是单独的码 `USIR_MATRIX_RESTRICTED_JOIN_DENIED`，被拉黑这类拒绝仍是服务器的码）、`knock`（带理由，比如入群问题的答案）、`kick`、`ban`、`unban`（都带理由）、`room_state`（一次向服务器取房间的全部当前状态事件，带发送者和事件 ID）。
+- 请求不再在 SDK 里重试：SDK 默认对 429 和 5xx 在真实时间上最多重试 15 分钟，现在失败立刻交回，429 带 `retry_after_ms`，调用方按 `Clock` 重试，界面也能显示“还在发”。
+- 假实现模拟加入规则和权限等级（没有 `m.room.power_levels` 时创建者 100、其他人 0，踢人和拉黑要 50），邀请被拉黑的账号答 `M_BAD_STATE`，和 Synapse 一致。
+- 测试：一致性测试新增 4 个，假实现和本地 Synapse 都跑：`restricted_rooms_let_in_members_of_the_named_rooms`、`knocking_asks_to_join`、`kicks_and_bans`、`room_state_lists_every_state_event`。`usir-matrix/tests/requests.rs` 用测试里的小服务器确认 429 和 502 都只发一次请求、受限规则的 403 换成自己的码而不带服务器的原文。
+
 第一批：密钥接收者的规则。
 
 - 接口（C2，`core/usir-types/src/matrix.rs`）：每个加密房间一条 `KeyRule`，社群的房间是 `Community`（房间的创建者，也就是服务账号，永远收不到房间密钥），私聊是 `Direct { peer, master_key }`（只有登记的对方，而且只在它当前的主密钥是登记的那把时）。没有规则的房间不发任何房间密钥。新增 `set_key_rule`、`key_rule`、`members`（不收窄的成员列表），同步里的 `KeyRuleAlert`（创建者有带密钥的设备、私聊里多出的账号、对方的主密钥变了），错误码 `USIR_MATRIX_KEY_RULE_MISSING` 和 `USIR_MATRIX_PEER_KEY_CHANGED`。私聊里第三个账号的事件不交给调用方。
@@ -14,7 +21,7 @@
 
 ## 下一步
 
-1. C2 的其余部分：邀请时带不带以前消息的密钥（照规则），成员操作，按 ID 取事件，发送去重的事务 ID，登出，资料，忽略名单，推送；`CryptoGateway` 的验证状态、恢复密钥、自定义的加密密钥（`org.usir.record_key`）、密钥的导入导出、身份变化。
+1. C2 的其余部分：带历史的邀请（只限社群、永不给创建者）和按事件导出会话密钥（WP4、WP6 的举报证据，`export_room_keys`）；按 ID 取事件，发送去重的事务 ID，登出，资料，忽略名单，推送，媒体；`CryptoGateway` 的验证状态、恢复密钥、自定义的加密密钥（`org.usir.record_key`）、身份变化（WP4 写 `IdentityProvider` 时一起定签名）。
 2. 本地存档：SQLCipher 的表结构、迁移器、Linux 的 SecretStore；然后是验证报告 08（一百万条消息的冷启动、打开会话和翻页）。
 3. `ServerApi`，第三方登录的随机数对照 C7 的测试向量；处理 WP3 的接口约定变更 issue（#13、#22、#31、#35、#46、#56、#66、#125、#142、#146、#159）。
 4. `DiagnosticsApi` 和 `usir-core` 的组装；0B 第二步（#139）合并之后做 C1 的对象、Mock 和 Dart 绑定。

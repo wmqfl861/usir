@@ -53,9 +53,15 @@ pub mod codes {
     /// its [`super::KeyRule::Direct`], so it gets no room keys; the caller
     /// registers the new key once the user has accepted it.
     pub const PEER_KEY_CHANGED: &str = "USIR_MATRIX_PEER_KEY_CHANGED";
+    /// Joining by a restricted join rule failed: as far as the server
+    /// knows, the account is in none of the rooms the rule names. It can
+    /// succeed later, once the server has seen the account join one of
+    /// them. Other refusals of a join keep the server's code, such as
+    /// `M_FORBIDDEN` for a ban.
+    pub const RESTRICTED_JOIN_DENIED: &str = "USIR_MATRIX_RESTRICTED_JOIN_DENIED";
 
     /// Every code of this module.
-    pub const ALL: &[&str] = &[KEY_RULE_MISSING, PEER_KEY_CHANGED];
+    pub const ALL: &[&str] = &[KEY_RULE_MISSING, PEER_KEY_CHANGED, RESTRICTED_JOIN_DENIED];
 }
 
 /// Who gets the room keys of one encrypted room.
@@ -383,6 +389,10 @@ pub struct ToDeviceReport {
 }
 
 /// One logged-in device on a Matrix homeserver.
+///
+/// No request is retried inside: a failure comes back at once, with
+/// `retry_after_ms` when the server asked to wait (`M_LIMIT_EXCEEDED`), and
+/// the caller decides when to try again. Errors keep the server's code.
 #[async_trait]
 pub trait MatrixGateway: Send + Sync {
     /// Logs in with a login token (`m.login.token`) and the device ID of
@@ -420,9 +430,40 @@ pub trait MatrixGateway: Send + Sync {
     /// Leaves `room`, or declines its invite.
     async fn leave(&self, room: &RoomId) -> Result<()>;
 
+    /// Joins `room` without an invite, as its join rule allows: a public
+    /// room, or a restricted one (`restricted`, `knock_restricted`) while
+    /// the account is in one of the rooms the rule names. `via` names
+    /// servers in the room to ask when this account's server is not in it
+    /// yet. Fails with [`codes::RESTRICTED_JOIN_DENIED`] when the account is
+    /// in none of those rooms as far as the server knows.
+    async fn join_via(&self, room: &RoomId, via: &[String]) -> Result<()>;
+
+    /// Asks to join `room`, whose join rule is `knock` or
+    /// `knock_restricted`, with `reason`, for example the answer to a
+    /// community's join question. Members see a member event with
+    /// membership `knock` and the reason; an invite lets the account in.
+    async fn knock(&self, room: &RoomId, via: &[String], reason: Option<&str>) -> Result<()>;
+
+    /// Removes `user` from `room`. The user may come back as the join rule
+    /// allows. Needs the power level the room sets for kicking.
+    async fn kick(&self, room: &RoomId, user: &UserId, reason: Option<&str>) -> Result<()>;
+
+    /// Bans `user` from `room`, also one that is not in it. Needs the power
+    /// level the room sets for banning.
+    async fn ban(&self, room: &RoomId, user: &UserId, reason: Option<&str>) -> Result<()>;
+
+    /// Lifts the ban of `user` in `room`; the user can then be invited or
+    /// join as the join rule allows. Needs the power level for banning.
+    async fn unban(&self, room: &RoomId, user: &UserId, reason: Option<&str>) -> Result<()>;
+
     /// The content of a state event as of the last sync; `None` if there is
     /// none.
     async fn state(&self, room: &RoomId, event_type: &str, state_key: &str) -> Result<Option<Value>>;
+
+    /// Every current state event of `room`, asked of the server: one
+    /// request, so a view that needs all of a community's state reads it at
+    /// once. The events are [`EventEncryption::Plain`], in no set order.
+    async fn room_state(&self, room: &RoomId) -> Result<Vec<RoomEvent>>;
 
     /// The member list of `room` as of the last sync: every account that
     /// has a membership there, including those that left or were banned,

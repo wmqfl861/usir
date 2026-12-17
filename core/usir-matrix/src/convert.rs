@@ -99,8 +99,19 @@ pub(crate) fn room_event(room_id: &OwnedRoomId, event: &TimelineEvent) -> Option
             (event.deserialize_as_unchecked::<Value>().ok()?, EventEncryption::Plain)
         }
     };
+    event_fields(RoomId::new(room_id.as_str()), &json, encryption)
+}
+
+/// One event of the server's list of a room's current state; `None` if it
+/// cannot be read or is not a state event.
+pub(crate) fn state_event(room: &RoomId, json: &Value) -> Option<RoomEvent> {
+    json["state_key"].as_str()?;
+    event_fields(room.clone(), json, EventEncryption::Plain)
+}
+
+fn event_fields(room_id: RoomId, json: &Value, encryption: EventEncryption) -> Option<RoomEvent> {
     Some(RoomEvent {
-        room_id: RoomId::new(room_id.as_str()),
+        room_id,
         event_id: EventId::new(json["event_id"].as_str()?),
         sender: UserId::new(json["sender"].as_str()?),
         event_type: json["type"].as_str()?.to_owned(),

@@ -13,17 +13,18 @@ use futures::channel::mpsc;
 use futures::lock::Mutex as AsyncMutex;
 use futures::stream::BoxStream;
 use matrix_sdk::authentication::matrix::MatrixSession;
-use matrix_sdk::config::{StoreConfig, SyncSettings};
+use matrix_sdk::config::{RequestConfig, StoreConfig, SyncSettings};
 use matrix_sdk::deserialized_responses::RawAnySyncOrStrippedState;
 use matrix_sdk::encryption::identities::UserIdentity;
 use matrix_sdk::ruma::api::client::config::{get_room_account_data, set_room_account_data};
 use matrix_sdk::ruma::api::client::room::create_room;
+use matrix_sdk::ruma::api::client::state::get_state_events;
 use matrix_sdk::ruma::events::room::encryption::RoomEncryptionEventContent;
 use matrix_sdk::ruma::events::{
     AnyInitialStateEvent, AnyToDeviceEventContent, InitialStateEvent, RoomAccountDataEventType, StateEventType,
 };
 use matrix_sdk::ruma::serde::Raw;
-use matrix_sdk::ruma::{OwnedDeviceId, OwnedRoomId, OwnedUserId};
+use matrix_sdk::ruma::{OwnedDeviceId, OwnedRoomId, OwnedRoomOrAliasId, OwnedServerName, OwnedUserId};
 use matrix_sdk::{
     Client, Room, SessionMeta, SessionTokens, SqliteCryptoStore, SqliteEventCacheStore, SqliteMediaStore,
     SqliteStateStore, SqliteStoreConfig,
@@ -36,13 +37,13 @@ use serde_json::{Value, json};
 use usir_types::crypto::{MasterKey, OwnCrossSigning, PeerCrossSigning};
 use usir_types::error::codes;
 use usir_types::matrix::{
-    CreateRoom, DeviceInfo, DeviceTarget, KeyRule, KeyRuleAlert, Member, Membership, Session, StateEvent, SyncItem,
-    ToDeviceReport, codes as matrix_codes,
+    CreateRoom, DeviceInfo, DeviceTarget, KeyRule, KeyRuleAlert, Member, Membership, RoomEvent, Session, StateEvent,
+    SyncItem, ToDeviceReport, codes as matrix_codes,
 };
 use usir_types::{CryptoGateway, DeviceId, ErrorKind, EventId, MatrixGateway, Result, RoomId, UserId, UsirError};
 
 use crate::convert;
-use crate::error::{http_error, sdk};
+use crate::error::{http_error, join_error, sdk};
 use crate::key_rules::{KeyRules, Recipients, Refusal};
 use crate::stores::{KeyRuleCryptoStore, KeyRuleStateStore};
 
@@ -126,6 +127,9 @@ impl MatrixClient {
             // Inviting must not hand over the keys of earlier messages unless
             // the caller asks for it (WP3 adds that choice).
             .with_enable_share_history_on_invite(false)
+            // Failures come back at once; the caller retries with its own
+            // clock (MatrixGateway).
+            .request_config(RequestConfig::new().disable_retry())
             .build()
             .await
             .map_err(|e| UsirError::internal(format!("open the matrix client: {e}")))?;
@@ -502,12 +506,54 @@ impl MatrixGateway for MatrixClient {
         self.client
             .join_room_by_id(&room_id)
             .await
-            .map_err(|e| sdk("join", e))?;
+            .map_err(|e| join_error("join", e))?;
         Ok(())
     }
 
     async fn leave(&self, room: &RoomId) -> Result<()> {
         self.room(room)?.leave().await.map_err(|e| sdk("leave", e))
+    }
+
+    async fn join_via(&self, room: &RoomId, via: &[String]) -> Result<()> {
+        let room_id: OwnedRoomOrAliasId = parse_room(room)?.into();
+        self.client
+            .join_room_by_id_or_alias(&room_id, &servers(via)?)
+            .await
+            .map_err(|e| join_error("join", e))?;
+        Ok(())
+    }
+
+    async fn knock(&self, room: &RoomId, via: &[String], reason: Option<&str>) -> Result<()> {
+        let room_id: OwnedRoomOrAliasId = parse_room(room)?.into();
+        self.client
+            .knock(room_id, reason.map(ToOwned::to_owned), servers(via)?)
+            .await
+            .map_err(|e| sdk("knock", e))?;
+        Ok(())
+    }
+
+    async fn kick(&self, room: &RoomId, user: &UserId, reason: Option<&str>) -> Result<()> {
+        let user = parse_user(user)?;
+        self.room(room)?
+            .kick_user(&user, reason)
+            .await
+            .map_err(|e| sdk("kick", e))
+    }
+
+    async fn ban(&self, room: &RoomId, user: &UserId, reason: Option<&str>) -> Result<()> {
+        let user = parse_user(user)?;
+        self.room(room)?
+            .ban_user(&user, reason)
+            .await
+            .map_err(|e| sdk("ban", e))
+    }
+
+    async fn unban(&self, room: &RoomId, user: &UserId, reason: Option<&str>) -> Result<()> {
+        let user = parse_user(user)?;
+        self.room(room)?
+            .unban_user(&user, reason)
+            .await
+            .map_err(|e| sdk("unban", e))
     }
 
     async fn state(&self, room: &RoomId, event_type: &str, state_key: &str) -> Result<Option<Value>> {
@@ -522,6 +568,26 @@ impl MatrixGateway for MatrixClient {
             Some(RawAnySyncOrStrippedState::Stripped(raw)) => raw.deserialize_as_unchecked().ok(),
         };
         Ok(event.and_then(|mut event| event.get_mut("content").map(Value::take)))
+    }
+
+    async fn room_state(&self, room: &RoomId) -> Result<Vec<RoomEvent>> {
+        let room_id = parse_room(room)?;
+        let response = self
+            .client
+            .send(get_state_events::v3::Request::new(room_id))
+            .await
+            .map_err(|e| http_error("read room state", &e))?;
+        response
+            .room_state
+            .iter()
+            .map(|raw| {
+                let event: Value = raw
+                    .deserialize_as_unchecked()
+                    .map_err(|_| UsirError::internal("the server sent a state event that cannot be read"))?;
+                convert::state_event(room, &event)
+                    .ok_or_else(|| UsirError::internal("the server sent a state event without its fields"))
+            })
+            .collect()
     }
 
     async fn members(&self, room: &RoomId) -> Result<Vec<Member>> {
@@ -790,6 +856,14 @@ fn parse_room(room: &RoomId) -> Result<OwnedRoomId> {
     room.as_str()
         .try_into()
         .map_err(|_| UsirError::invalid_input("not a Matrix room ID"))
+}
+
+fn servers(via: &[String]) -> Result<Vec<OwnedServerName>> {
+    via.iter()
+        .map(|server| {
+            OwnedServerName::try_from(server.as_str()).map_err(|_| UsirError::invalid_input("not a server name"))
+        })
+        .collect()
 }
 
 fn parse_user(user: &UserId) -> Result<OwnedUserId> {

@@ -24,6 +24,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use futures::{FutureExt, StreamExt};
 use serde_json::json;
+use usir_types::error::codes::{M_BAD_STATE, M_FORBIDDEN};
 use usir_types::matrix::{
     CreateRoom, DeviceTarget, EventEncryption, KeyRule, KeyRuleAlert, Member, Membership, RoomEvent, StateEvent,
     SyncItem, ToDeviceEvent, codes,
@@ -115,6 +116,10 @@ macro_rules! matrix_conformance_tests {
             community_creators_never_get_room_keys,
             direct_chats_keep_third_accounts_out,
             direct_chats_need_the_registered_master_key,
+            restricted_rooms_let_in_members_of_the_named_rooms,
+            knocking_asks_to_join,
+            kicks_and_bans,
+            room_state_lists_every_state_event,
         );
     };
     (@cases $harness:expr; $($case:ident),* $(,)?) => {
@@ -169,6 +174,44 @@ fn membership_event(item: &SyncItem, room: &RoomId, user: &UserId, membership: &
         }
         _ => None,
     }
+}
+
+/// The member event of `user` in `room` with `membership`.
+fn member_event(item: &SyncItem, room: &RoomId, user: &UserId, membership: &str) -> Option<RoomEvent> {
+    match item {
+        SyncItem::Timeline(event) if membership_event(item, room, user, membership).is_some() => Some(event.clone()),
+        _ => None,
+    }
+}
+
+fn invited(item: &SyncItem, room: &RoomId) -> Option<()> {
+    match item {
+        SyncItem::Invited { room_id, .. } if room_id == room => Some(()),
+        _ => None,
+    }
+}
+
+/// The server name of `user`, for `via`.
+fn server_of(user: &UserId) -> String {
+    let (_, server) = user.as_str().split_once(':').expect("a user ID has a server name");
+    server.to_owned()
+}
+
+/// `creator` creates a room without encryption, with `initial_state`.
+async fn plain_room(creator: &TestAccount, initial_state: Vec<StateEvent>) -> RoomId {
+    let request = CreateRoom {
+        encrypted: false,
+        initial_state,
+        ..CreateRoom::default()
+    };
+    creator.matrix.create_room(request).await.expect("create room")
+}
+
+/// `inviter` invites `invitee` to `room`, who sees the invite and joins.
+async fn invite_and_join(harness: &dyn MatrixHarness, inviter: &TestAccount, invitee: &TestAccount, room: &RoomId) {
+    inviter.matrix.invite(room, &invitee.user_id).await.expect("invite");
+    sync_until(harness, invitee, "the invite", |item| invited(item, room)).await;
+    invitee.matrix.join(room).await.expect("join");
 }
 
 fn to_device(item: &SyncItem, event_type: &str) -> Option<ToDeviceEvent> {
@@ -799,4 +842,186 @@ pub async fn direct_chats_need_the_registered_master_key(harness: &dyn MatrixHar
     })
     .await;
     assert!(earlier.is_empty(), "the refused message went out: {earlier:?}");
+}
+
+/// A restricted join rule lets in the members of the rooms it names, the
+/// way the channels of a community let in the members of its space, and
+/// refuses everyone else with its own code.
+pub async fn restricted_rooms_let_in_members_of_the_named_rooms(harness: &dyn MatrixHarness) {
+    let alice = harness.new_account().await;
+    let bob = harness.new_account().await;
+    let space = plain_room(&alice, Vec::new()).await;
+    let rule = StateEvent::new(
+        "m.room.join_rules",
+        json!({
+            "join_rule": "restricted",
+            "allow": [{ "type": "m.room_membership", "room_id": space }],
+        }),
+    );
+    let channel = plain_room(&alice, vec![rule]).await;
+    let via = [server_of(&alice.user_id)];
+
+    let refused = bob
+        .matrix
+        .join_via(&channel, &via)
+        .await
+        .expect_err("bob is in none of the named rooms");
+    assert_eq!(refused.code, codes::RESTRICTED_JOIN_DENIED);
+    assert_eq!(refused.kind, ErrorKind::Forbidden);
+
+    invite_and_join(harness, &alice, &bob, &space).await;
+    bob.matrix
+        .join_via(&channel, &via)
+        .await
+        .expect("bob joins as a member of the named room");
+    sync_until(harness, &alice, "bob's join", |item| {
+        membership_event(item, &channel, &bob.user_id, "join")
+    })
+    .await;
+}
+
+/// A knock carries its reason to the members; an invite answers it.
+pub async fn knocking_asks_to_join(harness: &dyn MatrixHarness) {
+    let alice = harness.new_account().await;
+    let bob = harness.new_account().await;
+    let rule = StateEvent::new("m.room.join_rules", json!({ "join_rule": "knock" }));
+    let room = plain_room(&alice, vec![rule]).await;
+    let via = [server_of(&alice.user_id)];
+
+    let refused = bob
+        .matrix
+        .join_via(&room, &via)
+        .await
+        .expect_err("a room that takes knocks needs an invite");
+    assert_eq!(refused.code, M_FORBIDDEN);
+
+    bob.matrix
+        .knock(&room, &via, Some("the answer to the question"))
+        .await
+        .expect("knock");
+    let knock = sync_until(harness, &alice, "bob's knock", |item| {
+        member_event(item, &room, &bob.user_id, "knock")
+    })
+    .await;
+    assert_eq!(knock.content["reason"], "the answer to the question");
+    let members = alice.matrix.members(&room).await.expect("members");
+    assert!(
+        members
+            .iter()
+            .any(|m| m.user_id == bob.user_id && m.membership == Membership::Knock),
+        "the knock is in the member list"
+    );
+
+    invite_and_join(harness, &alice, &bob, &room).await;
+    sync_until(harness, &alice, "bob's join", |item| {
+        membership_event(item, &room, &bob.user_id, "join")
+    })
+    .await;
+}
+
+/// Kicks and bans need the power level for them; a ban keeps the account
+/// out until it is lifted, also one that was never in the room.
+pub async fn kicks_and_bans(harness: &dyn MatrixHarness) {
+    let alice = harness.new_account().await;
+    let bob = harness.new_account().await;
+    let carol = harness.new_account().await;
+    let room = plain_room(&alice, Vec::new()).await;
+    invite_and_join(harness, &alice, &bob, &room).await;
+
+    let refused = bob
+        .matrix
+        .kick(&room, &alice.user_id, None)
+        .await
+        .expect_err("bob has no power to kick");
+    assert_eq!(refused.code, M_FORBIDDEN);
+
+    alice
+        .matrix
+        .kick(&room, &bob.user_id, Some("off topic"))
+        .await
+        .expect("kick bob");
+    let kick = sync_until(harness, &bob, "the kick", |item| {
+        member_event(item, &room, &bob.user_id, "leave")
+    })
+    .await;
+    assert_eq!(kick.sender, alice.user_id);
+    assert_eq!(kick.content["reason"], "off topic");
+    let refused = bob
+        .matrix
+        .join(&room)
+        .await
+        .expect_err("the room needs an invite again");
+    assert_eq!(refused.code, M_FORBIDDEN);
+
+    alice
+        .matrix
+        .ban(&room, &carol.user_id, Some("spam"))
+        .await
+        .expect("ban carol, who was never in the room");
+    sync_until(harness, &alice, "carol's ban", |item| {
+        membership_event(item, &room, &carol.user_id, "ban")
+    })
+    .await;
+    let members = alice.matrix.members(&room).await.expect("members");
+    assert!(
+        members
+            .iter()
+            .any(|m| m.user_id == carol.user_id && m.membership == Membership::Ban),
+        "the ban is in the member list"
+    );
+    let refused = alice
+        .matrix
+        .invite(&room, &carol.user_id)
+        .await
+        .expect_err("a banned account cannot be invited");
+    assert_eq!(
+        (refused.kind, refused.code.as_str()),
+        (ErrorKind::Forbidden, M_BAD_STATE)
+    );
+
+    alice
+        .matrix
+        .unban(&room, &carol.user_id, None)
+        .await
+        .expect("lift the ban");
+    invite_and_join(harness, &alice, &carol, &room).await;
+}
+
+/// The whole current state of a room comes in one call, with the sender
+/// and event ID of every state event.
+pub async fn room_state_lists_every_state_event(harness: &dyn MatrixHarness) {
+    let alice = harness.new_account().await;
+    let request = CreateRoom {
+        name: Some("all of the state".to_owned()),
+        initial_state: vec![StateEvent::with_key(
+            "org.usir.test.state",
+            "key",
+            json!({ "value": 1 }),
+        )],
+        ..CreateRoom::default()
+    };
+    let room = alice.matrix.create_room(request).await.expect("create room");
+    let state = alice.matrix.room_state(&room).await.expect("room state");
+    let find = |event_type: &str, state_key: &str| {
+        state
+            .iter()
+            .find(|e| e.event_type == event_type && e.state_key.as_deref() == Some(state_key))
+            .unwrap_or_else(|| panic!("{event_type} with state key {state_key:?}"))
+    };
+    assert_eq!(find("m.room.create", "").sender, alice.user_id);
+    assert_eq!(
+        find("m.room.member", alice.user_id.as_str()).content["membership"],
+        "join"
+    );
+    assert_eq!(find("m.room.name", "").content["name"], "all of the state");
+    assert_eq!(
+        find("m.room.encryption", "").content["algorithm"],
+        "m.megolm.v1.aes-sha2"
+    );
+    assert_eq!(find("org.usir.test.state", "key").content, json!({ "value": 1 }));
+    for event in &state {
+        assert_eq!(event.room_id, room);
+        assert_eq!(event.encryption, EventEncryption::Plain);
+        assert!(!event.event_id.as_str().is_empty());
+    }
 }

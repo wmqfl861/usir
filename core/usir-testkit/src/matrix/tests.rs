@@ -409,3 +409,80 @@ fn new_devices_start_with_pending_invites() {
         .unwrap();
     assert_eq!(invite.content["is_direct"], true);
 }
+
+#[test]
+fn power_levels_decide_kicks_and_bans() {
+    let harness = FakeMatrixHarness::new();
+    block_on(async {
+        let alice = harness.new_account().await;
+        let bob = harness.new_account().await;
+        let carol = harness.new_account().await;
+        let levels = StateEvent::new(
+            "m.room.power_levels",
+            json!({
+                "users": { alice.user_id.as_str(): 100, bob.user_id.as_str(): 50 },
+                "kick": 50,
+                "ban": 100,
+            }),
+        );
+        let room = alice
+            .matrix
+            .create_room(CreateRoom {
+                encrypted: false,
+                invite: vec![bob.user_id.clone(), carol.user_id.clone()],
+                initial_state: vec![levels],
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        bob.matrix.join(&room).await.unwrap();
+        carol.matrix.join(&room).await.unwrap();
+
+        let err = bob.matrix.kick(&room, &alice.user_id, None).await.unwrap_err();
+        assert_eq!(
+            err.kind,
+            ErrorKind::Forbidden,
+            "a kick needs a higher level than the target's"
+        );
+        let err = bob.matrix.ban(&room, &carol.user_id, None).await.unwrap_err();
+        assert_eq!(err.kind, ErrorKind::Forbidden, "the room asks 100 for bans");
+        bob.matrix.kick(&room, &carol.user_id, None).await.unwrap();
+        let err = carol.matrix.join_via(&room, &[]).await.unwrap_err();
+        assert_eq!(err.code, codes::M_FORBIDDEN, "the room needs an invite");
+
+        let err = alice.matrix.unban(&room, &carol.user_id, None).await.unwrap_err();
+        assert_eq!(err.kind, ErrorKind::Forbidden, "carol is not banned");
+        alice.matrix.ban(&room, &bob.user_id, None).await.unwrap();
+        let err = bob.matrix.join_via(&room, &[]).await.unwrap_err();
+        assert_eq!(err.kind, ErrorKind::Forbidden, "banned");
+    });
+}
+
+#[test]
+fn public_rooms_take_anyone_and_knocks_need_their_rule() {
+    let harness = FakeMatrixHarness::new();
+    block_on(async {
+        let alice = harness.new_account().await;
+        let bob = harness.new_account().await;
+        let public = StateEvent::new("m.room.join_rules", json!({ "join_rule": "public" }));
+        let room = alice
+            .matrix
+            .create_room(CreateRoom {
+                encrypted: false,
+                initial_state: vec![public],
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        let err = bob.matrix.knock(&room, &[], None).await.unwrap_err();
+        assert_eq!(err.kind, ErrorKind::Forbidden, "a public room takes no knocks");
+        bob.matrix.join_via(&room, &[]).await.unwrap();
+        bob.matrix.join_via(&room, &[]).await.unwrap();
+        let members = alice.matrix.members(&room).await.unwrap();
+        assert!(
+            members
+                .iter()
+                .any(|m| m.user_id == bob.user_id && m.membership == Membership::Join)
+        );
+    });
+}
