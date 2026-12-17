@@ -7,8 +7,9 @@
   knocks), before its own authorization. It also records the room of a channel or
   space while the service account creates it, so that a restart in the middle of a
   creation finds the room again.
-- ``on_new_event`` wakes the reconciler when a room of a local community changed.
-  Synapse calls it for every event once stored, local or not.
+- ``on_new_event`` wakes the reconciler when a room of a local community changed, and
+  passes the member events of local spaces to ``applications``, which tells refused
+  applicants. Synapse calls it for every event once stored, local or not.
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ from typing import Any
 
 from usir_synapse.community import events as ev
 from usir_synapse.community import plan, rules
+from usir_synapse.community.applications import ApplicationNotices
 from usir_synapse.community.matrix import plain
 from usir_synapse.community.reconciler import Reconciler, Scope
 from usir_synapse.community.rules import Limits, Rejection, Writer
@@ -63,8 +65,10 @@ class Callbacks:
         limits: Callable[[], Limits],
         clock_ms: Callable[[], int],
         check_other_servers: Callable[[], bool] = lambda: True,
+        applications: ApplicationNotices | None = None,
     ) -> None:
         self._reconciler = reconciler
+        self._applications = applications
         self._store = store
         self._service = service_user_id
         self._server_name = server_name
@@ -188,6 +192,8 @@ class Callbacks:
         space_id = self._reconciler.space_of(event.room_id)
         if space_id is None:
             return
+        if event.type == plan.MEMBER and event.room_id == space_id and self._applications:
+            self._applications.member_event(event)
         if event.sender == self._service and event.type not in ev.DESIRED_TYPES:
             return  # the reconciler's own work
         if event.type == plan.MEMBER:

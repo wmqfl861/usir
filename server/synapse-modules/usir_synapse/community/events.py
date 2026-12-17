@@ -27,6 +27,8 @@ MUTE_ALL = f"{NAMESPACE}.community.mute_all"
 DISSOLVED = f"{NAMESPACE}.community.dissolved"
 STATUS = f"{NAMESPACE}.community.status"
 CHANNEL = f"{NAMESPACE}.channel"
+#: To-device message from the service account to an applicant (``applications``).
+APPLICATION_CLOSED = f"{NAMESPACE}.community.application_closed"
 #: Extra field on membership and power-level events of the service account.
 CAUSE_FIELD = f"{NAMESPACE}.cause"
 #: Extra field on file messages in a files channel.
@@ -419,6 +421,38 @@ def parse_dissolved(content: Any) -> Dissolved:
     _has(c, "v", "dissolved_ts")
     _version(c)
     return Dissolved(_ts(c["dissolved_ts"], "dissolved_ts"))
+
+
+# ---------------------------------------------------------------------------
+# org.usir.community.application_closed (written only, by the service account)
+
+#: Outcomes of an application that ends without the applicant getting in.
+APPLICATION_OUTCOMES = ("refused", "banned", "dissolved")
+#: Longest reason passed on, in characters, like the answer to the join question.
+MAX_REASON = 500
+
+
+@dataclass(frozen=True)
+class ApplicationClosed:
+    server_name: str
+    space_id: str
+    outcome: str
+    #: The leave or ban event in the space that ended the application, and its time.
+    event_id: str
+    ts: int
+    reason: str | None = None
+
+    def content(self) -> dict[str, Any]:
+        out: dict[str, Any] = {
+            "v": 1,
+            "community": {"server_name": self.server_name, "space_id": self.space_id},
+            "outcome": self.outcome,
+            "event_id": self.event_id,
+            "ts": self.ts,
+        }
+        if self.reason:
+            out["reason"] = self.reason[:MAX_REASON]
+        return out
 
 
 # ---------------------------------------------------------------------------

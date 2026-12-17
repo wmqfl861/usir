@@ -140,6 +140,7 @@ class Reconciler:
         later: Callable[[str, int, Callable[[], Awaitable[None]]], None],
         sleep: Callable[[float], Awaitable[None]],
         on_dissolved: Callable[[str], Awaitable[None]] | None = None,
+        on_applicant_removed: Callable[[str, str, StateEvent], Awaitable[None]] | None = None,
         debounce_ms: int = 500,
     ) -> None:
         self._rooms = rooms
@@ -150,6 +151,7 @@ class Reconciler:
         self._later = later
         self._sleep = sleep
         self._on_dissolved = on_dissolved
+        self._on_applicant_removed = on_applicant_removed
         self.debounce_ms = debounce_ms
         self._communities: dict[str, _Community] = {}
         #: (room, user) -> (attempts, not before) of actions that failed.
@@ -790,6 +792,20 @@ class Reconciler:
         ]
         await self._execute(space_id, actions)
         left = await self._rooms.state(space_id, [(plan.MEMBER, None)])
+        if self._on_applicant_removed is not None:
+            # Their servers may have nobody in the space to see the removal.
+            for (_, user), event in members.items():
+                removal = left.get((plan.MEMBER, user))
+                if (
+                    event.membership == "knock"
+                    and removal is not None
+                    and removal.membership == "leave"
+                    and removal.sender == self.service
+                ):
+                    try:
+                        await self._on_applicant_removed(space_id, user, removal)
+                    except Exception:
+                        logger.exception("telling a waiting applicant of the dissolution failed")
         if any(
             user != self.service and e.membership in ("join", "invite", "knock")
             for (_, user), e in left.items()
