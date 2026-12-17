@@ -1,0 +1,314 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! [`Signaling`] over encrypted to-device messages (C4, third group).
+
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use futures::future;
+use futures::stream::{BoxStream, StreamExt};
+use usir_types::matrix::{DeviceTarget, SyncItem, ToDeviceEvent};
+use usir_types::signaling::{IncomingSignal, SentSignal, Signal, SignalBody, Signaling, SignalingConfig};
+use usir_types::{Clock, MatrixGateway, Result, RoomId, Timestamp};
+
+/// Signaling through the logged-in device's [`MatrixGateway`].
+///
+/// Sending stamps the signal with the clock and sends it as an encrypted
+/// to-device message. [`Signaling::subscribe`] reads the to-device messages
+/// of the syncs someone else runs, and passes on only the signals that are
+/// well-formed, came from a known device and are still fresh by this
+/// device's clock.
+pub struct MatrixSignaling {
+    matrix: Arc<dyn MatrixGateway>,
+    clock: Arc<dyn Clock>,
+    config: SignalingConfig,
+}
+
+impl MatrixSignaling {
+    /// Signaling of the device logged in on `matrix`.
+    pub fn new(matrix: Arc<dyn MatrixGateway>, clock: Arc<dyn Clock>, config: SignalingConfig) -> Self {
+        Self { matrix, clock, config }
+    }
+
+    /// The configuration it stamps and checks with.
+    pub fn config(&self) -> SignalingConfig {
+        self.config
+    }
+}
+
+#[async_trait]
+impl Signaling for MatrixSignaling {
+    async fn send(&self, targets: &[DeviceTarget], room: &RoomId, body: SignalBody) -> Result<SentSignal> {
+        let signal = Signal::stamp(room.clone(), self.clock.now(), &self.config, body);
+        let report = self
+            .matrix
+            .send_to_device(signal.event_type(), targets, signal.to_content())
+            .await?;
+        Ok(SentSignal { signal, report })
+    }
+
+    fn subscribe(&self) -> BoxStream<'static, IncomingSignal> {
+        let clock = self.clock.clone();
+        let config = self.config;
+        self.matrix
+            .subscribe()
+            .filter_map(move |item| {
+                let incoming = match item {
+                    SyncItem::ToDevice(event) => incoming(event, clock.now(), &config),
+                    _ => None,
+                };
+                future::ready(incoming)
+            })
+            .boxed()
+    }
+}
+
+/// The signal in a to-device message, if it is one that may be passed on.
+fn incoming(event: ToDeviceEvent, now: Timestamp, config: &SignalingConfig) -> Option<IncomingSignal> {
+    // Malformed signals are dropped without a trace: their content may hold
+    // addresses, which never go into logs.
+    let signal = Signal::from_content(&event.event_type, &event.content).ok()??;
+    let sender_device = event.sender_device?;
+    signal.is_fresh(now, config).then_some(IncomingSignal {
+        sender: event.sender,
+        sender_device,
+        signal,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use futures::FutureExt;
+    use serde_json::json;
+    use usir_testkit::clock::ManualClock;
+    use usir_testkit::matrix::FakeMatrixHarness;
+    use usir_testkit::matrix::conformance::{MatrixHarness, TestAccount};
+    use usir_testkit::platform::SeededRng;
+    use usir_testkit::transport::FakeP2p;
+    use usir_types::signaling::{Bye, ByeReason, HandshakeNonce, SessionDescription, SessionId, event_types};
+    use usir_types::transport::{ConnectRequest, Connector};
+
+    use super::*;
+
+    fn target(account: &TestAccount) -> DeviceTarget {
+        DeviceTarget {
+            user_id: account.user_id.clone(),
+            device_id: account.device_id(),
+        }
+    }
+
+    struct Phone {
+        account: TestAccount,
+        signaling: MatrixSignaling,
+    }
+
+    async fn phone(harness: &FakeMatrixHarness, clock: &ManualClock, cross_signed: bool) -> Phone {
+        let account = harness.new_account().await;
+        if cross_signed {
+            account.crypto.bootstrap_cross_signing().await.expect("cross-signing");
+        }
+        let signaling = MatrixSignaling::new(
+            account.matrix.clone(),
+            Arc::new(clock.clone()),
+            SignalingConfig::default(),
+        );
+        Phone { account, signaling }
+    }
+
+    fn room() -> RoomId {
+        RoomId::new("!dm:hs1.usir.test")
+    }
+
+    fn offer(clock: &ManualClock, rng: &SeededRng) -> SignalBody {
+        SignalBody::Offer(SessionDescription {
+            session_id: SessionId::generate(clock.now(), rng),
+            sdp: "v=0\r\n".to_owned(),
+            nonce: HandshakeNonce::generate(rng),
+            relay_only: true,
+        })
+    }
+
+    async fn sync(phone: &Phone) {
+        phone.account.matrix.sync_once(Duration::ZERO).await.expect("sync");
+    }
+
+    #[tokio::test]
+    async fn signals_arrive_as_they_were_sent() {
+        let harness = FakeMatrixHarness::new();
+        let clock = ManualClock::default();
+        let rng = SeededRng::new(3);
+        let alice = phone(&harness, &clock, true).await;
+        let bob = phone(&harness, &clock, true).await;
+        let mut alice_inbox = alice.signaling.subscribe();
+        let mut bob_inbox = bob.signaling.subscribe();
+
+        let sent = alice
+            .signaling
+            .send(&[target(&bob.account)], &room(), offer(&clock, &rng))
+            .await
+            .unwrap();
+        assert!(sent.report.failed.is_empty());
+        assert_eq!(sent.signal.sent, clock.now());
+        assert!(bob_inbox.next().now_or_never().is_none(), "arrives with the next sync");
+        sync(&bob).await;
+        let got = bob_inbox.next().now_or_never().flatten().expect("the offer arrived");
+        assert_eq!(got.sender, alice.account.user_id);
+        assert_eq!(got.sender_device, alice.account.device_id());
+        assert_eq!(got.signal, sent.signal);
+
+        let SignalBody::Offer(description) = &got.signal.body else {
+            unreachable!("sent an offer");
+        };
+        let bye = SignalBody::Bye(Bye {
+            session_id: description.session_id.clone(),
+            reason: ByeReason::CANCELLED,
+        });
+        let sent = bob.signaling.send(&[got.sender_target()], &room(), bye).await.unwrap();
+        sync(&alice).await;
+        let got = alice_inbox.next().now_or_never().flatten().expect("the bye arrived");
+        assert_eq!(got.signal, sent.signal);
+    }
+
+    #[tokio::test]
+    async fn only_well_formed_fresh_signals_are_passed_on() {
+        let harness = FakeMatrixHarness::new();
+        let clock = ManualClock::default();
+        let rng = SeededRng::new(4);
+        let alice = phone(&harness, &clock, true).await;
+        let bob = phone(&harness, &clock, true).await;
+        let mut inbox = bob.signaling.subscribe();
+        let bob_device = [target(&bob.account)];
+        let matrix = &alice.account.matrix;
+
+        // Not a signal, a malformed offer and a well-formed one.
+        matrix
+            .send_to_device("org.usir.test.ping", &bob_device, json!({}))
+            .await
+            .unwrap();
+        matrix
+            .send_to_device(event_types::OFFER, &bob_device, json!({ "v": 1, "session_id": "x" }))
+            .await
+            .unwrap();
+        let fresh = alice
+            .signaling
+            .send(&bob_device, &room(), SignalBody::Watch)
+            .await
+            .unwrap();
+        sync(&bob).await;
+        assert_eq!(
+            inbox.next().now_or_never().flatten().map(|got| got.signal),
+            Some(fresh.signal)
+        );
+        assert!(inbox.next().now_or_never().is_none());
+
+        // An offer that waited on the server past its 10 s and the 30 s
+        // tolerance is dropped; a watch is valid for a day.
+        alice
+            .signaling
+            .send(&bob_device, &room(), offer(&clock, &rng))
+            .await
+            .unwrap();
+        let watch = alice
+            .signaling
+            .send(&bob_device, &room(), SignalBody::Watch)
+            .await
+            .unwrap();
+        clock.advance(Duration::from_secs(41));
+        sync(&bob).await;
+        assert_eq!(
+            inbox.next().now_or_never().flatten().map(|got| got.signal),
+            Some(watch.signal)
+        );
+        assert!(inbox.next().now_or_never().is_none());
+    }
+
+    #[tokio::test]
+    async fn devices_without_cross_signing_are_reported() {
+        let harness = FakeMatrixHarness::new();
+        let clock = ManualClock::default();
+        let alice = phone(&harness, &clock, true).await;
+        let bob = phone(&harness, &clock, false).await;
+        let sent = alice
+            .signaling
+            .send(&[target(&bob.account)], &room(), SignalBody::Online)
+            .await
+            .unwrap();
+        assert_eq!(sent.report.failed, [target(&bob.account)]);
+    }
+
+    /// Syncs both phones and lets the connectors' tasks run, until
+    /// `done` holds.
+    async fn sync_until(phones: [&Phone; 2], done: impl Fn() -> bool) {
+        for _ in 0..100 {
+            if done() {
+                return;
+            }
+            for phone in phones {
+                sync(phone).await;
+            }
+            for _ in 0..10 {
+                tokio::task::yield_now().await;
+            }
+        }
+        panic!("did not get there in 100 syncs");
+    }
+
+    #[tokio::test]
+    async fn connectors_set_up_channels_over_it() {
+        let harness = FakeMatrixHarness::new();
+        let clock = ManualClock::default();
+        let alice = phone(&harness, &clock, true).await;
+        let bob = phone(&harness, &clock, true).await;
+        let alice_signaling = Arc::new(MatrixSignaling::new(
+            alice.account.matrix.clone(),
+            Arc::new(clock.clone()),
+            SignalingConfig::default(),
+        ));
+        let bob_signaling = Arc::new(MatrixSignaling::new(
+            bob.account.matrix.clone(),
+            Arc::new(clock.clone()),
+            SignalingConfig::default(),
+        ));
+        let mut bob_inbox = bob_signaling.subscribe();
+        let p2p = FakeP2p::new(Arc::new(clock.clone()), Arc::new(SeededRng::new(6)));
+        let alice_connector = p2p.connector(target(&alice.account), alice_signaling);
+        let bob_connector = p2p.connector(target(&bob.account), bob_signaling);
+
+        let offering = alice_connector
+            .connect(ConnectRequest {
+                room_id: room(),
+                peer: target(&bob.account),
+                relay_only: false,
+            })
+            .await
+            .unwrap();
+        sync(&bob).await;
+        let offer = bob_inbox.next().now_or_never().flatten().expect("the offer arrived");
+        let answering = bob_connector.accept(&offer, false).await.unwrap();
+        sync_until([&alice, &bob], || p2p.link(&offering.session_id()).is_some()).await;
+
+        let a = offering.connected().now_or_never().expect("up").unwrap();
+        let b = answering.connected().now_or_never().expect("up").unwrap();
+        a.send(b"over matrix".to_vec()).await.unwrap();
+        assert_eq!(b.recv().await.unwrap().unwrap(), b"over matrix");
+        assert_eq!(a.connection_kind(), usir_types::ConnectionKind::Direct);
+    }
+
+    #[test]
+    fn signals_from_unknown_devices_are_dropped() {
+        let clock = ManualClock::default();
+        let config = SignalingConfig::default();
+        let signal = Signal::stamp(room(), clock.now(), &config, SignalBody::Watch);
+        let mut event = ToDeviceEvent {
+            sender: usir_types::UserId::new("@alice:hs1.usir.test"),
+            sender_device: Some(usir_types::DeviceId::new("A1")),
+            event_type: signal.event_type().to_owned(),
+            content: signal.to_content(),
+        };
+        assert!(incoming(event.clone(), clock.now(), &config).is_some());
+        event.sender_device = None;
+        assert!(incoming(event, clock.now(), &config).is_none());
+    }
+}

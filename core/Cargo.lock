@@ -4606,7 +4606,11 @@ dependencies = [
 name = "usir-p2p"
 version = "0.0.0"
 dependencies = [
+ "async-trait",
+ "futures",
+ "serde_json",
  "tokio",
+ "usir-testkit",
  "usir-types",
  "webrtc",
 ]
