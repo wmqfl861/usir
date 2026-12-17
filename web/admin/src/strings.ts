@@ -21,7 +21,6 @@ export const TEXT = {
   signedInAs: (actor: string, until: string) => `${actor} 已登录，有效到 ${until}`,
   logOut: "退出登录",
   loggedOut: "已经退出登录。",
-  pending: "这一页还在做，接口已经可以经命令行 usir-admin call 调用。",
   notFound: "没有这一页。",
 } as const;
 
@@ -62,6 +61,8 @@ export const PAGES = [
   { path: "media", title: "文件" },
   { path: "servers", title: "屏蔽的服务器" },
   { path: "invites", title: "邀请码" },
+  { path: "retention", title: "保留期" },
+  { path: "storage", title: "存储额度" },
   { path: "settings", title: "可调数值" },
 ] as const;
 
@@ -248,6 +249,153 @@ export const SERVER_TEXT = {
   own: "不能屏蔽本服务器自己，也不能写一个匹配它的条目。",
   notFound: "名单里没有这一条，可能已经被别的运营者解除了。",
 } as const;
+
+export const CONFIG_TEXT = {
+  current: (value: string) => `现在是 ${value}`,
+  byDefault: (value: string) => `默认 ${value}`,
+  range: (min: string, max: string) => `可以设 ${min} 到 ${max}`,
+  atLeast: (min: string) => `至少 ${min}`,
+  atMost: (max: string) => `最多 ${max}`,
+  on: "开",
+  off: "关",
+  save: "保存改动",
+  saveCount: (n: number) => `保存 ${n} 项改动`,
+  discard: "撤销改动",
+  undo: "不改了",
+  toDefault: "改回默认",
+  unitOf: (key: string) => `${key} 的单位`,
+  changed: "已改",
+  saved: "已经保存，立即生效，不用重启。",
+  noChanges: "没有改动。",
+  fixFirst: "有填得不对的地方，改好以后才能保存。",
+  notType: "这里要填一个数。",
+  notInteger: "这里要填一个整数。",
+  tooSmall: (min: string) => `不能小于 ${min}。`,
+  tooLarge: (max: string) => `不能大于 ${max}。`,
+  notChoice: "只能从列出的几项里选。",
+  refused: "服务器没有接受这次修改，一项也没有改。请刷新后再看，可能别的运营者刚改过。",
+  missing: "这台服务器没有这几项可调数值。",
+  retentionIntro:
+    "这台服务器保存消息和文件多久。到期的消息从这台服务器上清除，手机上的聊天记录不受影响；保留期只管本服务器上的那一份，别的服务器上的由那台服务器决定。群主在这里允许的范围内自己定聊天频道的保留期，频道里的图片、语音和文件随消息一起到期；群公告和群文件保留到删除为止。保留期只针对消息，房间的设置和每个房间的最后一条消息不清除。",
+  storageIntro:
+    "每个账号、每个社群在这台服务器上能放多少文件，单个文件最大多少。上传前先按这几项检查，超出的被拒；改小以后已经存着的文件不受影响，只是不能再传。密钥身份的新账号在注册后的头几天按低档算，账号和成员的总量只有这里的一部分，天数和比例在“可调数值”里（governance.low_tier_days 和 governance.low_tier_percent）。经中继传送的文件不存在服务器上，这里只定单个文件的上限，经 server_info 告诉 App。",
+  settingsIntro:
+    "模块的全部可调数值，按子包分组。改动立即生效，重启以后也保留，优先于部署时写在配置里的默认值。说明文字由定义它的子包给出。",
+} as const;
+
+/**
+ * The page's own words for the tunables of the self-hosted server's pages, whose
+ * sub-packages describe them in English; every other key shows its sub-package's note.
+ */
+export const TUNABLE_LABELS: Readonly<Record<string, string>> = {
+  "retention.dm_days": "私聊消息在这台服务器上保存多少天",
+  "retention.other_days":
+    "既不是私聊也不是社群的房间，消息保存多少天（这台服务器的用户按规定进不了这种房间）",
+  "community.retention_default_days": "新社群的聊天频道，消息默认保存多少天",
+  "community.retention_min_days": "群主给聊天频道设的保留期最短多少天",
+  "community.retention_max_days": "群主给聊天频道设的保留期最长多少天，设得更长的按这个算",
+  "media.system_days": "上传前没有登记用途的文件，多少天后删掉",
+  "media.account_bytes": "每个账号在这台服务器上能放的文件总量",
+  "media.community_bytes": "每个社群在这台服务器上的文件空间（它在这台服务器上的成员合计）",
+  "media.member_bytes": "每个成员在一个社群里能放的文件总量",
+  "media.max_file_bytes": "登记过用途的文件，单个最大多少（Synapse 的 max_upload_size 不能比它小）",
+  "media.system_max_file_bytes": "上传前没有登记用途的文件，单个最大多少",
+  "media.system_daily_bytes": "每个账号每天能上传多少没有登记用途的文件",
+};
+
+export const UNIT_LABELS = {
+  bytes: "",
+  mib: " MiB",
+  kib: " KiB",
+  days: " 天",
+  seconds: " 秒",
+  minutes: " 分钟",
+  ms: " 毫秒",
+  percent: "%",
+} as const;
+
+/** The sub-packages' prefixes of the tunable keys. */
+export const CONFIG_GROUPS: Readonly<Record<string, string>> = {
+  auth: "注册和登录（auth）",
+  common: "消息（common）",
+  community: "社群（community）",
+  governance: "治理和用量（governance）",
+  media: "文件（media）",
+  relay: "中继（relay）",
+  retention: "保留期（retention）",
+  directory: "目录（directory）",
+};
+
+export const METHOD_LABELS = {
+  email: "邮箱",
+  phone: "手机号",
+  google: "Google",
+  apple: "Apple",
+  key: "密钥身份",
+} as const;
+
+export const INVITE_TEXT = {
+  required: "注册要不要邀请码",
+  create: "签发一个邀请码",
+  maxUses: "最多能用几次（留空不限）",
+  expires: "有效期到（留空不过期）",
+  issue: "签发",
+  issued: "新的邀请码：",
+  issuedHint: "把它交给要注册的人。它注册成功时才算用掉一次。",
+  badUses: "次数要是 1 到 1000000 之间的整数。",
+  badExpiry: "有效期要在现在以后。",
+  list: "全部邀请码",
+  listHint: "按邀请码排序，撤销的、过期的和用完的也在。",
+  uses: (uses: number) => `已用 ${uses} 次`,
+  usesOf: (uses: number, max: number) => `已用 ${uses} 次，共 ${max} 次`,
+  expiresAt: (time: string) => `有效期到 ${time}`,
+  createdAt: (time: string) => `${time} 签发`,
+  revoke: "撤销",
+  revokeHint:
+    "撤销以后不能再用它注册，已经用它注册的账号不受影响。撤销不能恢复，需要时再签发一个。",
+  notFound: "没有这个邀请码，请刷新后再看。",
+} as const;
+
+export const INVITE_STATES = {
+  usable: "可以用",
+  revoked: "已撤销",
+  expired: "已过期",
+  used_up: "已用完",
+} as const;
+
+export const OVERVIEW_TEXT = {
+  intro: "这台服务器现在要处理的事和注册的设置。数字是第一页的条数，多于一页时写“以上”。",
+  reports: "待处理的举报",
+  suspended: "暂停中的账号",
+  blockedServers: "屏蔽的服务器",
+  blockedCommunities: "屏蔽的社群",
+  registration: "注册",
+  count: (n: number, more: boolean) => (more ? `${n} 以上` : String(n)),
+  methodsOn: (methods: string) => `开着的注册方式：${methods}`,
+  noMethods: "所有注册方式都关着，现在不能注册新账号。",
+  inviteRequired: "注册要邀请码。",
+  inviteNotRequired: "注册不要邀请码。",
+  open: "去看",
+  change: "改注册的设置",
+  invites: "管理邀请码",
+  unavailable: "读不到",
+} as const;
+
+/** What to tell the operator about a failed call on the tunables. */
+export function configNotice(error: unknown): string {
+  if (error instanceof ApiError && error.errcode === "M_INVALID_PARAM") {
+    return CONFIG_TEXT.refused;
+  }
+  return adminNotice(error);
+}
+
+/** What to tell the operator about a failed call on the invite codes. */
+export function inviteNotice(error: unknown): string {
+  if (error instanceof ApiError && error.status === 404) {
+    return INVITE_TEXT.notFound;
+  }
+  return adminNotice(error);
+}
 
 /** What to tell the operator about a failed call on an account. */
 export function accountNotice(error: unknown): string {

@@ -7,9 +7,12 @@ import { useEffect, useState } from "preact/hooks";
 import { AccountsPage } from "./account-pages.tsx";
 import { type AdminApi, ApiError } from "./api.ts";
 import { CommunitiesPage } from "./community-pages.tsx";
+import { RetentionPage, SettingsPage, StoragePage } from "./config-pages.tsx";
 import type { DirectoryApi } from "./directory.ts";
 import { DirectoryPage } from "./directory-pages.tsx";
+import { InvitesPage } from "./invite-pages.tsx";
 import { MediaPage } from "./media-pages.tsx";
+import { OverviewPage } from "./overview-page.tsx";
 import { ReportsPage } from "./report-pages.tsx";
 import { hrefOf, isDirectoryPage, type PagePath, pageOf, titleOf } from "./routes.ts";
 import { ServersPage } from "./server-pages.tsx";
@@ -162,6 +165,7 @@ export function App({ api, directory, window }: AppProps) {
           hasDirectory={hasDirectory}
           directory={directory}
           onSessionEnded={() => signOut("sessionEnded")}
+          onNavigate={navigate}
         />
       </main>
     </div>
@@ -189,12 +193,14 @@ function Page({
   hasDirectory,
   directory,
   onSessionEnded,
+  onNavigate,
 }: {
   page: PagePath | null;
   api: AdminApi;
   hasDirectory: boolean | null;
   directory: DirectoryApi;
   onSessionEnded: () => void;
+  onNavigate: (to: PagePath) => void;
 }) {
   const title = titleOf(page);
   if (page === null || title === null) {
@@ -216,6 +222,7 @@ function Page({
   return (
     <section>
       <h2>{title}</h2>
+      {page === "" && <OverviewPage {...props} onNavigate={onNavigate} />}
       {page === "reports" && <ReportsPage {...props} />}
       {page === "accounts" && <AccountsPage {...props} />}
       {page === "communities" && (
@@ -223,7 +230,10 @@ function Page({
       )}
       {page === "media" && <MediaPage {...props} />}
       {page === "servers" && <ServersPage {...props} />}
-      {(page === "" || page === "invites" || page === "settings") && <p>{TEXT.pending}</p>}
+      {page === "invites" && <InvitesPage {...props} />}
+      {page === "retention" && <RetentionPage {...props} />}
+      {page === "storage" && <StoragePage {...props} />}
+      {page === "settings" && <SettingsPage {...props} />}
     </section>
   );
 }
