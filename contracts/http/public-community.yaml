@@ -23,7 +23,9 @@ paths:
       description: >
         Name, avatar, member count, join mode and join question. Invite-only communities
         also return their data, without a join question. Space IDs cannot be guessed, so
-        only someone with the link gets it.
+        only someone with the link gets it. Other servers fetch it with Synapse's
+        federation client, so the request carries an X-Matrix signature; it is not
+        checked, as the answer is the same for everyone.
       security: []
       parameters:
         - {name: space_id, in: path, required: true, schema: {$ref: 'common.yaml#/components/schemas/RoomId'}}
@@ -34,5 +36,10 @@ paths:
             application/json:
               schema: {$ref: 'client-community.yaml#/components/schemas/Preview'}
         '404': {$ref: 'common.yaml#/components/responses/NotFound'}
+        '410':
+          description: The community was dissolved.
+          content:
+            application/json:
+              schema: {$ref: 'common.yaml#/components/schemas/Error'}
         '429': {$ref: 'common.yaml#/components/responses/TooManyRequests'}
       x-usir-errors: [USIR_COMMUNITY_NOT_FOUND, USIR_COMMUNITY_DISSOLVED]
