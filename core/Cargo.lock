@@ -4734,6 +4734,7 @@ dependencies = [
 name = "usir-community"
 version = "0.0.0"
 dependencies = [
+ "async-trait",
  "futures",
  "serde",
  "serde_json",
