@@ -5,7 +5,7 @@
 
 ## 做到哪一步
 
-第一阶段的第二十一批：自建服务器的资源占用（验证 14）的初步数值和配置基线第 2 版。之前的几批：登录的骨架 #10，邮箱验证码 #27，服务账号的限速豁免 #49，后台的登录、邀请码和可调数值 #50，通话中继的临时凭据 #54，二次验证和注销账号 #64，“登录架构”的端到端检查、验证报告和威胁模型 #75，需求追踪表里 WP1 牵头的 32 行的证据 #78，配置基线第一版 #84，给 WP10 的公共部分 #85，自建服务器的一键安装脚本第一版 #92，被暂停的账号自己注销时保留身份散列 #100，给 WP10 的文件管理接口 #103，约定里后台会话限速的如实说法 #108，给 WP10 的判断接口 `ctx.policy` #113，一键安装带上网页后台 #115，`ctx.policy` 的测试不再假定没有别人装过判断 #117，短信验证码（验证 13 的适配器、防刷和到达率的统计脚本）#123，给 WP10 的举报按编号读事件 #130，从中国大陆连接的测量脚本和报告模板（验证 03）#132，短信到达率统计的严格模式 #135，一键安装生成举报内容的密钥 #144，都已合并。WP2 改到 `common` 的 #110（`ctx.rooms` 另问别的服务器社群副本的类别，`remote=True`）已审核合并。登录架构的端到端检查（WP0 的 #80）和连续批准 10 人的实测（WP0 的 #86）已经接进每晚的流水线。
+第一阶段的第二十二批：密钥登录的签名逐条对照 WP4 冻结的 C7 样例。之前的几批：登录的骨架 #10，邮箱验证码 #27，服务账号的限速豁免 #49，后台的登录、邀请码和可调数值 #50，通话中继的临时凭据 #54，二次验证和注销账号 #64，“登录架构”的端到端检查、验证报告和威胁模型 #75，需求追踪表里 WP1 牵头的 32 行的证据 #78，配置基线第一版 #84，给 WP10 的公共部分 #85，自建服务器的一键安装脚本第一版 #92，被暂停的账号自己注销时保留身份散列 #100，给 WP10 的文件管理接口 #103，约定里后台会话限速的如实说法 #108，给 WP10 的判断接口 `ctx.policy` #113，一键安装带上网页后台 #115，`ctx.policy` 的测试不再假定没有别人装过判断 #117，短信验证码（验证 13 的适配器、防刷和到达率的统计脚本）#123，给 WP10 的举报按编号读事件 #130，从中国大陆连接的测量脚本和报告模板（验证 03）#132，短信到达率统计的严格模式 #135，一键安装生成举报内容的密钥 #144，自建服务器的资源占用（验证 14）的初步数值和配置基线第 2 版 #183，都已合并。WP2 改到 `common` 的 #110（`ctx.rooms` 另问别的服务器社群副本的类别，`remote=True`）已审核合并。登录架构的端到端检查（WP0 的 #80）和连续批准 10 人的实测（WP0 的 #86）已经接进每晚的流水线。
 
 - 公共部分：C7 签名的做法（`common/signing.py`，对照 `contracts/testvectors/signing/` 全部通过）；按入口代理的头取客户端地址（`client_address_header`、`trusted_proxies`）；`server_info` 接口和各子包填自己那部分的入口；模块之间找对象的 `registry`。
 - `auth`：Argon2id 的人机验证；登录放行和 Synapse 登录检查，只有模块放行的令牌登录能得到设备；单设备接管（进展续期、完成、超时下线、后来的登录替换）；密钥身份的注册和登录；邀请码的校验和扣次数；按地址的注册限速。
@@ -44,11 +44,11 @@
 ## 下一步
 
 1. 公网测试环境：等 Ak 的两台服务器和测试域名（要准备的东西写在项目文件 `wp1/public-test-env.md`），到位后用安装脚本装好，确认 ACME、两台互相联邦、从外网访问。然后先在大陆以外跑一遍 `mainland_probe.py` 作对照，再请大陆的测试者测第一批（验证 03）；WP9 的测量 App 做好后在手机上测同样的步骤。CI 的 `server / install` 每次在全新的 Ubuntu 上运行 `install.sh --tls internal` 并自检。
-2. 资源占用（验证 14）的后续：每个社群的上限等 Ak 在 G1 定（报告建议暂按 5000 人、30 个频道，30 个频道是按 5 个房间推算的）。30 个频道全部满员的 5000 人社群和真实的入门级云服务器上的复测在 G3 之前；请 WP0 把 `resources.py`（4 核约 80 分钟）和接着跑的 `federation_burst.py` 放进定时的流水线，每晚还是每周由 WP0 定。状态压缩（`synapse_auto_compressor`）和缓存的自动调整在第三阶段评估；每次升级 Synapse 要看它会不会重建用户目录。
+2. 资源占用（验证 14）的后续：每个社群的上限等 Ak 在 G1 定（报告建议暂按 5000 人、30 个频道，30 个频道是按 5 个房间推算的）。30 个频道全部满员的 5000 人社群和真实的入门级云服务器上的复测在 G3 之前；WP0 在 #189 里把 5000 人的 `resources.py` 和接着跑的 `federation_burst.py` 放进每晚的流水线，30 个频道全部满员的版本到 G3 之前再定，可以放每周。状态压缩（`synapse_auto_compressor`）和缓存的自动调整在第三阶段评估；每次升级 Synapse 要看它会不会重建用户目录。
 3. 短信（验证 13）：服务商的账号到位后测第一批到达率，需要的东西见下面的“正在等什么”。
 4. 威胁模型的后续工作：服务账号换令牌的运营者命令；G1 安全评审讨论访问令牌要不要过期。
 5. 安装脚本的后续：公网测试环境的推送网关（等 Firebase 项目和苹果开发者账号）；中继同时监听 443 端口（TCP 443 被入口代理占用，要加一层按协议分流的转发，做法等“中继”和“从中国大陆连接”两项验证）。
-6. 第二阶段：私聊请求和叫对方上线经用量检查，动作名 `dm.request` 和 `dm.nudge`，计数在 WP10；私聊请求放行前问 `ctx.policy.server_allowed`，WP10 的 #118 已经在启动时装上判断，被屏蔽或不互通的服务器答 `USIR_GOVERNANCE_SERVER_BLOCKED`。私聊子包要在 `ctx.rooms` 上把私聊房间分类为 `RoomClass(RoomKind.DM)`：WP2 的保留期（#140）按这个类别用 `retention.dm_days` 清除，认不出类别的按 `retention.other_days`，两者现在默认都是 3 天。
+6. 第二阶段：私聊请求和叫对方上线经用量检查，动作名 `dm.request` 和 `dm.nudge`，计数在 WP10；私聊请求放行前问 `ctx.policy.server_allowed`，WP10 的 #118 已经在启动时装上判断，被屏蔽或不互通的服务器答 `USIR_GOVERNANCE_SERVER_BLOCKED`。私聊子包要在 `ctx.rooms` 上把私聊房间分类为 `RoomClass(RoomKind.DM)`：WP2 的保留期（#140）按这个类别用 `retention.dm_days` 清除，认不出类别的按 `retention.other_days`，两者现在默认都是 3 天。Google 和 Apple 的网页流程按 C7 的 `contracts/formats/links.md`“第三方登录的回调”：回调地址 `https://<官网域名>/oidc`；Google 用 `response_type=id_token`、`scope=openid email`，Apple 用 `response_type=code id_token`、`response_mode=fragment`、不带 scope；网页流程和系统组件的令牌受众不同，两种都接受；只按 `iss` 和 `sub` 认账号，不存邮箱。有了 Google 的凭据后试一下只带 `openid` 行不行，结果告诉 WP4。
 7. 中继的流量上限在第三阶段。
 
 ## 已经达到的验收标准
@@ -59,7 +59,7 @@
 - 二次验证（“登录架构”验证的一项）：凭证绑定用途、账号和 Matrix 会话，只能用一次，过期作废；邮箱和密钥两种方式。证据：`tests/auth/test_reauth.py`，真实 Synapse 上移除设备的 `test_second_verification_and_deactivation` 和邮件的 `test_second_verification_codes_by_email`。
 - 注销接口凭二次验证的凭证执行、不需要设备，名下有社群时被拒；注销后账号 ID 不能再注册，Synapse 自带的注销被挡住；被暂停的账号注销后邮箱仍然注册不了。证据：`tests/auth/test_deactivate.py`，真实 Synapse 上的 `test_second_verification_and_deactivation`、`test_a_suspended_account_stays_suspended_after_deactivation`。
 - 单设备接管：完成后旧设备下线，10 分钟没有进展时新设备下线、续期之后不会，旧设备不参与也能完成。证据：`tests/auth/test_takeover.py`，真实 Synapse 上的 `test_key_identity_registers_logs_in_and_takes_over`。
-- 密钥身份（部分）：用测试向量的密钥注册和登录，账号 ID 与 `account-id/key.json` 一致；签给另一个服务器名的应答失败；同一份应答只能用一次。证据：`tests/auth/test_keys.py`、`tests/auth/test_ids.py`。“更换密钥后旧密钥不能登录”的判断已写好并有测试，更换接口在第三阶段。
+- 密钥身份（部分）：用测试向量的密钥注册和登录，账号 ID 与 `account-id/key.json` 一致；签给另一个服务器名的应答失败；同一份应答只能用一次。签名的检查和 C7 的 `contracts/formats/identity.md` 一致：`contracts/testvectors/identity/key-login.json` 的 15 条样例分别直接检查、作为登录的应答、作为二次验证的应答（挑战是 reauth_id）各跑一遍，有效的 4 条通过，其余都答 `USIR_AUTH_KEY_SIGNATURE_INVALID`。证据：`tests/auth/test_keys.py`、`tests/auth/test_ids.py`、`tests/auth/test_key_login_vectors.py`。“更换密钥后旧密钥不能登录”的判断已写好并有测试，更换接口在第三阶段。
 - 人机验证和注册限速（部分）：没有答题的注册被拒绝；同一地址超过上限后被拒绝，IPv6 按 /64；调高难度、关闭注册方式、改为要求邀请码之后不用重启，下一次注册就按新设置执行。证据：`tests/auth/test_pow.py`、`test_keys.py`、`test_service.py`。
 - 要求邀请码时，没有、错误、用完、撤销、过期的邀请码都被拒绝。证据：`tests/auth/test_keys.py::test_invite_codes`、`test_revoked_and_expired_invite_codes`，邮箱的 `tests/auth/test_email.py::test_an_invite_code_is_checked_at_the_start_and_used_at_registration`、`test_an_invite_code_used_up_meanwhile`。
 - 手机验证码的注册和登录（五种方式里的第二种，对着替身）：新号码注册、老号码登录、不能收短信的号码被拒、服务商出错时答 502，手机号和邮箱是不同的身份，开始请求对有没有账号的号码回答一样。证据：`tests/auth/test_sms.py`，真实 Synapse 上的 `tests/integration/test_synapse.py::test_sms_codes_register_and_log_in`。

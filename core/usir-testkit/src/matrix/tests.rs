@@ -11,7 +11,8 @@ use super::*;
 
 crate::matrix_conformance_tests!(FakeMatrixHarness::new());
 
-/// `alice` and `bob` with cross-signing in an encrypted room, both joined.
+/// `alice` and `bob` with cross-signing in an encrypted room, both joined,
+/// each registered as the other's peer of a direct chat.
 fn room_with_two() -> (FakeMatrixHarness, TestAccount, TestAccount, RoomId) {
     let harness = FakeMatrixHarness::new();
     block_on(async {
@@ -28,8 +29,26 @@ fn room_with_two() -> (FakeMatrixHarness, TestAccount, TestAccount, RoomId) {
             .await
             .unwrap();
         bob.matrix.join(&room).await.unwrap();
+        for (me, peer) in [(&alice, &bob), (&bob, &alice)] {
+            let master_key = me
+                .crypto
+                .peer_cross_signing(&peer.user_id)
+                .await
+                .unwrap()
+                .master_key
+                .unwrap();
+            let rule = KeyRule::Direct {
+                peer: peer.user_id.clone(),
+                master_key,
+            };
+            me.matrix.set_key_rule(&room, rule).await.unwrap();
+        }
         (harness, alice, bob, room)
     })
+}
+
+fn sync(account: &TestAccount) -> Vec<SyncItem> {
+    block_on(account.matrix.sync_once(Duration::ZERO)).unwrap()
 }
 
 fn timeline(account: &TestAccount) -> Vec<RoomEvent> {
@@ -62,25 +81,70 @@ fn send(account: &TestAccount, room: &RoomId, body: &str) -> EventId {
 
 #[test]
 fn force_join_adds_a_member_without_invite() {
-    let (harness, alice, _bob, room) = room_with_two();
+    let (harness, alice, bob, room) = room_with_two();
     let carol = block_on(harness.new_account());
     block_on(carol.crypto.bootstrap_cross_signing()).unwrap();
     timeline(&alice);
 
     harness.server().force_join(&room, &carol.user_id).unwrap();
-    let events = timeline(&alice);
+    let members = block_on(alice.matrix.members(&room)).unwrap();
+    assert!(members.contains(&Member {
+        user_id: carol.user_id.clone(),
+        membership: Membership::Join,
+        display_name: None,
+    }));
+    // The direct chat hides the intruder's join and reports it once.
+    let items = sync(&alice);
     assert!(
-        events
+        !items
             .iter()
-            .any(|e| e.state_key.as_deref() == Some(carol.user_id.as_str())
-                && e.sender == carol.user_id
-                && e.content["membership"] == "join")
+            .any(|item| matches!(item, SyncItem::Timeline(e) if e.sender == carol.user_id)),
+        "{items:?}"
     );
+    let extra = SyncItem::KeyRuleAlert(KeyRuleAlert::ExtraMember {
+        room_id: room.clone(),
+        user_id: carol.user_id.clone(),
+        membership: Membership::Join,
+    });
+    assert_eq!(items.last(), Some(&extra));
+    assert!(!sync(&alice).contains(&extra), "reported once");
 
-    // Without key recipient rules (WP3), the intruder can read new messages.
+    // The intruder reads nothing new; bob does.
     let event = send(&alice, &room, "secret");
     let seen = find(&timeline(&carol), &event);
-    assert!(matches!(seen.encryption, EventEncryption::Decrypted { .. }));
+    assert_eq!(seen.encryption, EventEncryption::UnableToDecrypt);
+    assert_eq!(find(&timeline(&bob), &event).content["body"], "secret");
+
+    // Setting the rule again reports the intruder again.
+    let rule = block_on(async { alice.matrix.key_rule(&room) }).unwrap();
+    block_on(alice.matrix.set_key_rule(&room, rule)).unwrap();
+    assert!(sync(&alice).contains(&extra));
+}
+
+#[test]
+fn key_rules_need_a_known_room_and_another_peer() {
+    let (harness, alice, bob, room) = room_with_two();
+    let stranger = block_on(harness.new_account());
+    let rule = KeyRule::Direct {
+        peer: alice.user_id.clone(),
+        master_key: MasterKey::new("key"),
+    };
+    assert_eq!(
+        block_on(stranger.matrix.set_key_rule(&room, rule.clone()))
+            .unwrap_err()
+            .kind,
+        ErrorKind::NotFound
+    );
+    assert_eq!(
+        block_on(alice.matrix.set_key_rule(&room, rule)).unwrap_err().kind,
+        ErrorKind::InvalidInput
+    );
+    assert!(matches!(bob.matrix.key_rule(&room), Some(KeyRule::Direct { .. })));
+    assert_eq!(stranger.matrix.key_rule(&room), None);
+    assert_eq!(
+        block_on(stranger.matrix.members(&room)).unwrap_err().kind,
+        ErrorKind::NotFound
+    );
 }
 
 #[test]
@@ -110,6 +174,7 @@ fn unsigned_devices_get_no_keys() {
     }))
     .unwrap();
     block_on(bob.matrix.join(&room)).unwrap();
+    block_on(alice.matrix.set_key_rule(&room, KeyRule::Community)).unwrap();
     timeline(&bob);
     let event = send(&alice, &room, "bob never set up cross-signing");
     assert_eq!(
@@ -163,9 +228,33 @@ fn replaced_identity_shows_the_impostor() {
     assert_eq!(devices[0].device_id, impostor.device_id());
     assert!(devices[0].cross_signed);
 
-    // Without key recipient rules (WP3), the impostor reads new messages and
-    // bob's real device does not.
+    // The registered master key keeps the impostor out: nothing is sent,
+    // and alice's next sync says why.
     timeline(&bob);
+    timeline(&impostor);
+    let refused = block_on(
+        alice
+            .matrix
+            .send_message(&room, "m.room.message", json!({ "body": "who reads this" })),
+    )
+    .unwrap_err();
+    assert_eq!(refused.code, usir_types::matrix::codes::PEER_KEY_CHANGED);
+    assert!(timeline(&impostor).is_empty() && timeline(&bob).is_empty());
+    let changed = SyncItem::KeyRuleAlert(KeyRuleAlert::PeerKeyChanged {
+        room_id: room.clone(),
+        peer: bob.user_id.clone(),
+        registered: old_key.clone().unwrap(),
+        current: peer.master_key.clone().unwrap(),
+    });
+    assert!(sync(&alice).contains(&changed));
+
+    // Once the new key is registered (the user accepted it), the impostor
+    // reads new messages and bob's real device does not.
+    let rule = KeyRule::Direct {
+        peer: bob.user_id.clone(),
+        master_key: peer.master_key.unwrap(),
+    };
+    block_on(alice.matrix.set_key_rule(&room, rule)).unwrap();
     let event = send(&alice, &room, "who reads this");
     assert!(matches!(
         find(&timeline(&impostor), &event).encryption,
@@ -319,4 +408,81 @@ fn new_devices_start_with_pending_invites() {
         })
         .unwrap();
     assert_eq!(invite.content["is_direct"], true);
+}
+
+#[test]
+fn power_levels_decide_kicks_and_bans() {
+    let harness = FakeMatrixHarness::new();
+    block_on(async {
+        let alice = harness.new_account().await;
+        let bob = harness.new_account().await;
+        let carol = harness.new_account().await;
+        let levels = StateEvent::new(
+            "m.room.power_levels",
+            json!({
+                "users": { alice.user_id.as_str(): 100, bob.user_id.as_str(): 50 },
+                "kick": 50,
+                "ban": 100,
+            }),
+        );
+        let room = alice
+            .matrix
+            .create_room(CreateRoom {
+                encrypted: false,
+                invite: vec![bob.user_id.clone(), carol.user_id.clone()],
+                initial_state: vec![levels],
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        bob.matrix.join(&room).await.unwrap();
+        carol.matrix.join(&room).await.unwrap();
+
+        let err = bob.matrix.kick(&room, &alice.user_id, None).await.unwrap_err();
+        assert_eq!(
+            err.kind,
+            ErrorKind::Forbidden,
+            "a kick needs a higher level than the target's"
+        );
+        let err = bob.matrix.ban(&room, &carol.user_id, None).await.unwrap_err();
+        assert_eq!(err.kind, ErrorKind::Forbidden, "the room asks 100 for bans");
+        bob.matrix.kick(&room, &carol.user_id, None).await.unwrap();
+        let err = carol.matrix.join_via(&room, &[]).await.unwrap_err();
+        assert_eq!(err.code, codes::M_FORBIDDEN, "the room needs an invite");
+
+        let err = alice.matrix.unban(&room, &carol.user_id, None).await.unwrap_err();
+        assert_eq!(err.kind, ErrorKind::Forbidden, "carol is not banned");
+        alice.matrix.ban(&room, &bob.user_id, None).await.unwrap();
+        let err = bob.matrix.join_via(&room, &[]).await.unwrap_err();
+        assert_eq!(err.kind, ErrorKind::Forbidden, "banned");
+    });
+}
+
+#[test]
+fn public_rooms_take_anyone_and_knocks_need_their_rule() {
+    let harness = FakeMatrixHarness::new();
+    block_on(async {
+        let alice = harness.new_account().await;
+        let bob = harness.new_account().await;
+        let public = StateEvent::new("m.room.join_rules", json!({ "join_rule": "public" }));
+        let room = alice
+            .matrix
+            .create_room(CreateRoom {
+                encrypted: false,
+                initial_state: vec![public],
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        let err = bob.matrix.knock(&room, &[], None).await.unwrap_err();
+        assert_eq!(err.kind, ErrorKind::Forbidden, "a public room takes no knocks");
+        bob.matrix.join_via(&room, &[]).await.unwrap();
+        bob.matrix.join_via(&room, &[]).await.unwrap();
+        let members = alice.matrix.members(&room).await.unwrap();
+        assert!(
+            members
+                .iter()
+                .any(|m| m.user_id == bob.user_id && m.membership == Membership::Join)
+        );
+    });
 }

@@ -100,6 +100,9 @@ pub mod codes {
     pub const M_UNKNOWN_TOKEN: &str = "M_UNKNOWN_TOKEN";
     /// See [`M_FORBIDDEN`].
     pub const M_LIMIT_EXCEEDED: &str = "M_LIMIT_EXCEEDED";
+    /// See [`M_FORBIDDEN`]. Synapse answers with it (403) when a banned
+    /// account is invited.
+    pub const M_BAD_STATE: &str = "M_BAD_STATE";
 }
 
 /// The error type of every interface.
