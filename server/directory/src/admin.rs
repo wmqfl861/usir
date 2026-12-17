@@ -759,6 +759,48 @@ mod tests {
         check_assertion(&token(&sign(object, &signing_key(1))), &keys(), NOW)
     }
 
+    /// The official server's module signs assertions in Python
+    /// (usir_synapse.governance.assertions); this one it signed is accepted as
+    /// long as it is valid.
+    #[test]
+    fn assertions_of_the_module_are_accepted() {
+        let fixture: Value =
+            serde_json::from_str(include_str!("../tests/fixtures/directory_assertion.json"))
+                .expect("fixture");
+        let text = |name: &str| fixture[name].as_str().expect(name).to_owned();
+        let ts = |name: &str| fixture[name].as_i64().expect(name);
+        let config = crate::config::Config::from_toml(&format!(
+            "[database]\nurl = \"x\"\n[admin]\nissuer = \"{}\"\naudience = \"{}\"\n\
+             [admin.keys]\n\"{}\" = \"{}\"\n",
+            text("issuer"),
+            text("audience"),
+            text("key_id"),
+            text("public_key")
+        ))
+        .expect("the configuration takes the module's key");
+        let keys = AdminKeys::new(config.admin.as_ref().expect("admin")).expect("keys");
+        let token = text("token");
+        let checked = check_assertion(&token, &keys, ts("now")).expect("accepted");
+        assert_eq!(checked.session_id, text("session_id"));
+        assert_eq!(checked.key_id, text("key_id"));
+        assert_eq!(checked.issued_ts, ts("now"));
+        assert_eq!(checked.expires_ts, ts("expires_ts"));
+        assert!(check_assertion(&token, &keys, ts("expires_ts") - 1).is_ok());
+        assert_eq!(
+            check_assertion(&token, &keys, ts("expires_ts")),
+            Err("expired")
+        );
+        // The seed in the fixture is the key of the public key.
+        let seed: [u8; 32] = b64url_decode(&text("seed"))
+            .expect("seed")
+            .try_into()
+            .expect("32 bytes");
+        assert_eq!(
+            URL_SAFE_NO_PAD.encode(SigningKey::from_bytes(&seed).verifying_key().to_bytes()),
+            text("public_key")
+        );
+    }
+
     #[test]
     fn a_signed_assertion_is_accepted() {
         let a = check(assertion_object()).expect("valid");

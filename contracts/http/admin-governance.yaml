@@ -511,10 +511,18 @@ paths:
       summary: Short-lived signed identity assertion for the directory's admin API
       description: >
         Only on the official server, where the module has the directory signing key in
-        its configuration; elsewhere 404 M_UNRECOGNIZED. The backend sends the assertion
-        as the bearer token of directory.yaml's /admin/v1 (scheme directoryAssertion)
-        and asks for a new one before expires_ts. It names no account; the session_id
-        inside is the same for every assertion of one backend session.
+        its configuration (governance option directory_assertion_key_path); elsewhere
+        404 M_UNRECOGNIZED. The backend sends the assertion as the bearer token of
+        directory.yaml's /admin/v1 (scheme directoryAssertion) and asks for a new one
+        before expires_ts. An assertion lives 5 minutes and never past the backend
+        session. It names no account: issuer is this server's name, audience the host
+        name of the directory URL in the module's directory section, key_id is derived
+        from the public key, and the session_id inside is derived from the backend
+        session, the same for every assertion of one session and different between
+        sessions. The first assertion of a backend session goes into the governance log
+        (directory.session, with the session_id as the target), so that the directory's
+        record of operator actions can be traced to the operator here. The body is
+        empty or {"v": 1}.
       responses:
         '200':
           description: The assertion.
@@ -533,6 +541,7 @@ paths:
                     pattern: '^[A-Za-z0-9_-]+$'
                     maxLength: 2048
                   expires_ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
+        '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
         '404': {$ref: 'common.yaml#/components/responses/NotFound'}
       x-usir-errors: [USIR_ADMIN_SESSION_REQUIRED, USIR_ADMIN_SESSION_INVALID]

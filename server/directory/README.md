@@ -66,7 +66,7 @@
 3. `key_id` 是配置里的一把密钥，签名按 signing.md 严格核对。
 4. `issued_ts` 最多比目录的时钟快 60 秒，`expires_ts` 在将来，并且离 `issued_ts` 不超过 10 分钟。
 
-配置里可以同时放两把公钥，更换断言密钥时用。
+配置里可以同时放两把公钥，更换断言密钥时用。官方服务器的模块配上 `directory_assertion_key_path` 以后，`python -m usir_synapse.governance.assertions <密钥文件>` 打出 `[admin.keys]` 要的那一行；`audience` 填模块配置里目录网址的主机名。
 
 跨域只对配置里的 `origins` 开放：只有这些来源能读到应答，预检答 204，允许 `GET`、`PUT`、`PATCH` 和 `Authorization`、`Content-Type` 两个请求头，预检的结果缓存 10 分钟，从不允许带 Cookie。`/v1` 不答跨域。
 
@@ -164,6 +164,7 @@ cargo deny --locked check
 - `tests/fetch_safety.rs`：内网地址一次都不连，慢的、过大的和重定向的应答被中止。
 - `tests/reports.rs`：已上架社群的举报进入队列；冒用名义的通知和连不上的服务器被丢弃；同一条举报只取一次，新的通知换上能用的口令；口令不进网址；会话密钥和举报人的账号不进队列；目录不认识的社群、私聊的举报、格式不对的详情被丢弃；通知的格式检查、等待数和每台服务器的上限；运行中的服务自己取件。
 - `tests/admin.rs`：只有官方服务器签的、没过期的断言能用管理接口，别的密钥签的、过期的、发给别的目录的、别的服务器名义的和有效期太长的都被拒绝（每一项检查的单元测试在 `src/admin.rs`）；没有 `[admin]` 一节时全部拒绝；只有后台的来源能跨域读到应答；运营者下架、恢复、审核通过社群，整份替换拒收名单、关键词和分类，处理和重新打开举报，处理完的举报到期离开队列；每一步都记进操作记录；翻页。
+- `src/admin.rs` 的单元测试 `assertions_of_the_module_are_accepted`：目录接受官方服务器的模块签出的断言（`tests/fixtures/directory_assertion.json`，由同目录下的脚本用模块的代码生成，模块的测试检查它签出的还是这一份），到期后拒绝。
 - `tests/privacy.rs`：库和日志里没有账号和地址，举报队列里没有举报人的账号、会话密钥和取件口令；运营者处理举报和下架之后，日志里没有断言、会话编号和备注。
 - `tests/create_event_fixtures.rs`：建房事件的哈希算法和 Synapse 算出的房间编号一致。`tests/fixtures/create_events.json` 由同目录下的脚本用 Synapse 生成。
 
@@ -171,4 +172,4 @@ cargo deny --locked check
 
 ## 还没有做的
 
-- 官方服务器签发断言（模块的 `POST /_usir/admin/v1/directory_assertion`），以及治理后台里目录的页面，在第三阶段接着做。签发时官方服务器在自己的治理日志里记下操作人和这个 `session_id`，目录的操作记录才能对应到人。
+- 治理后台里目录的页面在第三阶段接着做，开发环境还没有配上断言密钥。官方服务器签发断言的接口已经有了（`usir_synapse/governance/assertions.py`），每个后台会话的第一份断言连同操作人记进它的治理日志，目录的操作记录凭 `session_id` 对应到人。

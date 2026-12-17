@@ -522,7 +522,7 @@ components:
         ctx: {const: 'usir:directory-assertion:v1'}
         issuer: {$ref: 'common.yaml#/components/schemas/ServerName'}
         audience: {type: string, maxLength: 255, description: 'Host name of the directory, e.g. directory.usir.example.'}
-        session_id: {type: string, pattern: '^[A-Za-z0-9_-]{22}$', description: '16 random bytes per backend session, unpadded base64url.'}
+        session_id: {type: string, pattern: '^[A-Za-z0-9_-]{22}$', description: '16 bytes that the official server derives from the backend session, unpadded base64url: the same for every assertion of one session, unrelated to the operator''s name.'}
         key_id: {type: string, pattern: '^[A-Za-z0-9_.-]{1,32}$'}
         issued_ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
         expires_ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
