@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // The website in a real browser (AC: 官网的跳转页不加载第三方资源，页面里的脚本不把井号后面的内容发出去，
 // 由自动化测试检查页面发出的请求; 第三方登录的回调页只在浏览器本地取出身份令牌并交还给 App; R10-09:
-// 使用规则、封号理由和申诉途径的页面可以打开、中英文齐全).
+// 使用规则、封号理由和申诉途径的页面可以打开、中英文齐全; AC14 in part: 注销入口的页面本身，在开发环境里
+// 走完四种方式的是 delete-account.mjs).
 //
 //   cd web/site && npm ci && npm run build
 //   cd tests/e2e/wp10/browser && npm ci && npx playwright install chromium
@@ -11,7 +12,10 @@
 // follow too) on a free local port; needs no dev environment. Opens every page and
 // checks that the only request a page makes is the page itself (and, on /oidc, the
 // hand-back to usir://oidc), that every text page is there in both languages with the
-// same sections, linked from every page, that no request carries what was after "#", that nothing
+// same sections, linked from every page with the account deletion page, that the
+// deletion page takes Google's or Apple's answer out of the address bar and sends the
+// identity token only to the server's API, in the body (the API answered by a stand-in
+// in the browser), that no request carries what was after "#", that nothing
 // breaks the pages' content security policy, sets a cookie or fills web storage, that
 // no page can be framed, and that /u and /c read all 46 web vectors of
 // contracts/testvectors/links/links.json the way the core library does. USIR_SITE_DIST
@@ -38,6 +42,11 @@ const STATE = "oF5mE4tiJ9Ni8fSJwZq1Hk2bW3cXu7yRvL0sTgAeDpQ";
 const TOKEN = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ0ZXN0In0.dGVzdC1zaWduYXR1cmU";
 const ANSWER = `state=${STATE}&id_token=${TOKEN}&authuser=0`;
 const SECRETS = [USER, KEY, SPACE.slice(1), STATE, TOKEN];
+// What the deletion page gets back from Google or Apple, in the same shape.
+const REAUTH_ID = "EHaRVVhQM477fnq4d5PZIkidD_0fzoQ0v-mDa0Y-YqA";
+const ID_TOKEN = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJkZWxldGUifQ.ZGVsZXRlLXNpZ25hdHVyZQ";
+/** The official server of the default build (web/site/tools/config.ts). */
+const API = "https://usir.example";
 
 const results = [];
 function check(name, ok) {
@@ -119,6 +128,8 @@ try {
     ["/en/appeals", "Suspensions and appeals · U社"],
     ["/self-host", "自建 U社 服务器 · U社"],
     ["/en/self-host", "Run your own U社 server · U社"],
+    ["/delete-account", "注销账号 · U社"],
+    ["/en/delete-account", "Delete your account · U社"],
     [`/u#${USER}/${KEY}`, "U社 联系人链接"],
     [`/c#hs1.usir.test/${SPACE}`, "U社 社群链接"],
     ["/u#nothing", "链接不完整"],
@@ -140,7 +151,7 @@ try {
   // The text pages: linked from every ordinary page, in both languages with the same
   // sections, each a click away from the other; a draft says so and stays out of search.
   for (const prefix of ["", "/en"]) {
-    const expected = TEXT_PAGES.map((name) => `${prefix}/${name}`);
+    const expected = [...TEXT_PAGES.map((name) => `${prefix}/${name}`), `${prefix}/delete-account`];
     const linked = [];
     for (const from of [`${prefix}/`, `${prefix}/download`, ...expected]) {
       await visit(from);
@@ -150,7 +161,7 @@ try {
       linked.push(JSON.stringify(hrefs) === JSON.stringify(expected));
     }
     check(
-      `every page under ${prefix || "/"} links to all text pages in its language`,
+      `every page under ${prefix || "/"} links to all text pages and the deletion page in its language`,
       linked.every(Boolean),
     );
   }
@@ -258,6 +269,52 @@ try {
   check("/oidc: nothing breaks its content security policy", await quiet("/oidc"));
   await visit("/oidc");
   check("/oidc without an answer: says there is none", (await page.title()) === "没有登录结果");
+
+  // The deletion page, with the server's API answered here: Google's or Apple's answer
+  // leaves the address bar, and the token goes to the API alone, in the body.
+  const toApi = [];
+  await page.route(`${API}/**`, async (route) => {
+    toApi.push({ url: route.request().url(), body: route.request().postData() ?? "" });
+    await route.fulfill({
+      status: 401,
+      contentType: "application/json",
+      headers: { "Access-Control-Allow-Origin": "*" },
+      body: JSON.stringify({ errcode: "USIR_AUTH_OIDC_NONCE_MISMATCH" }),
+    });
+  });
+  const deletion = await visit(`/delete-account#state=${REAUTH_ID}&id_token=${ID_TOKEN}`);
+  await page.waitForSelector("#problem", { state: "visible" });
+  check(
+    "/delete-account: Google's or Apple's answer is gone from the address bar",
+    page.url() === `${BASE}/delete-account`,
+  );
+  check(
+    "/delete-account: the identity token went to the API only, in the body of reauth/verify",
+    deletion.made.length === 2 &&
+      toApi.length === 1 &&
+      toApi[0].url === `${API}/_usir/client/v1/auth/reauth/verify` &&
+      JSON.parse(toApi[0].body).id_token === ID_TOKEN &&
+      requests.every((r) => !r.url.includes(ID_TOKEN)) &&
+      requests.filter((r) => r.body.includes(ID_TOKEN)).length === 1,
+  );
+  check(
+    "/delete-account: says the verification did not pass, and offers the methods again",
+    (await page.textContent("#problem")) === "Google 或 Apple 的验证没有通过，请重新验证。" &&
+      (await page.isVisible("#choose")),
+  );
+  check(
+    "/delete-account: nothing breaks its content security policy",
+    await quiet("/delete-account"),
+  );
+  await page.click("#method-key");
+  check(
+    "/delete-account: a key identity gets the way to delete in the app, and nowhere to type",
+    (await page.isVisible("#key")) &&
+      (await page.$$eval("input", (all) => all.filter((f) => f.offsetParent !== null).length)) ===
+        0 &&
+      toApi.length === 1,
+  );
+  await page.unroute(`${API}/**`);
 
   // Across all of the above.
   check(
