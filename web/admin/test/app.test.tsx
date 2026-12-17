@@ -4,10 +4,13 @@ import { act } from "preact/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AdminApi, type Fetch } from "../src/api.ts";
 import { App } from "../src/app.tsx";
-import { NOTICES, TEXT } from "../src/strings.ts";
+import { DirectoryApi } from "../src/directory.ts";
+import { DIRECTORY_TEXT, NOTICES, TEXT } from "../src/strings.ts";
 import { FakeServer } from "./fake.ts";
 
 const SESSION = "/_usir/admin/v1/session";
+const ASSERTION = "/_usir/admin/v1/directory_assertion";
+const DIRECTORY = "https://directory.usir.test";
 const HOUR = 3_600_000;
 
 let root: HTMLElement;
@@ -27,7 +30,22 @@ afterEach(() => {
 /** Opens the backend at `path` (relative to the page's origin) against `server`. */
 function open(path: string, server: FakeServer, fetch: Fetch = server.fetch): void {
   window.history.replaceState(null, "", path);
-  render(<App api={new AdminApi(fetch)} window={window} />, root);
+  const api = new AdminApi(fetch);
+  render(<App api={api} directory={new DirectoryApi(api, fetch)} window={window} />, root);
+}
+
+/** The backend asks once whether it manages the directory, after the session is known. */
+async function asked(server: FakeServer): Promise<void> {
+  await vi.waitFor(() => expect(server.callsTo("POST", ASSERTION)).toHaveLength(1));
+}
+
+function official(server: FakeServer): void {
+  server.answer("POST", ASSERTION, 200, {
+    v: 1,
+    assertion: "c2lnbmVk",
+    expires_ts: Date.now() + 5 * 60_000,
+    directory_url: DIRECTORY,
+  });
 }
 
 async function shows(text: string): Promise<void> {
@@ -52,12 +70,14 @@ describe("logging in with a link", () => {
     open("/admin/accounts#link=AbC-_9", server, watching);
 
     await shows("ak 已登录");
+    await asked(server);
     expect(window.location.pathname).toBe("/admin/accounts");
     expect(window.location.hash).toBe("");
-    expect(hashes).toEqual(["", ""]);
+    expect(hashes).toEqual(["", "", ""]);
     expect(server.calls.map((c) => `${c.method} ${c.url}`)).toEqual([
       `POST ${SESSION}`,
       `GET ${SESSION}`,
+      `POST ${ASSERTION}`,
     ]);
     expect(server.calls[0]?.body).toEqual({ v: 1, link_token: "AbC-_9" });
     expect(root.querySelector("h2")?.textContent).toBe("账号");
@@ -156,6 +176,7 @@ describe("signed in", () => {
     server.answer("DELETE", SESSION, 200, { v: 1 });
     open("/admin/", server);
     await shows("ak 已登录");
+    await asked(server);
 
     root.querySelector<HTMLButtonElement>("header button")?.click();
 
@@ -183,5 +204,49 @@ describe("signed in", () => {
       vi.advanceTimersByTime(1);
     });
     expect(root.textContent).toContain(NOTICES.sessionEnded);
+  });
+});
+
+describe("the directory's pages", () => {
+  it("are there on the official server, whose module signs assertions", async () => {
+    const server = new FakeServer();
+    signedIn(server);
+    official(server);
+    server.answer("GET", `${DIRECTORY}/admin/v1/listings`, 200, { v: 1, items: [] });
+    open("/admin/", server);
+    await shows("ak 已登录");
+
+    await vi.waitFor(() =>
+      expect(root.querySelector("nav section h2")?.textContent).toBe(DIRECTORY_TEXT.group),
+    );
+    root.querySelector<HTMLAnchorElement>("a[href='/admin/directory']")?.click();
+    await vi.waitFor(() => expect(root.querySelector("main h2")?.textContent).toBe("目录里的社群"));
+    await shows(DIRECTORY_TEXT.empty);
+    const [listing] = server.callsTo("GET", `${DIRECTORY}/admin/v1/listings`);
+    expect(new Headers(listing?.init.headers).get("Authorization")).toBe("Bearer c2lnbmVk");
+    expect(listing?.init.credentials).toBe("omit");
+    // One assertion for both: the probe's.
+    expect(server.callsTo("POST", ASSERTION)).toHaveLength(1);
+  });
+
+  it("are not there on other servers", async () => {
+    const server = new FakeServer();
+    signedIn(server);
+    open("/admin/directory/keywords", server);
+    await shows("ak 已登录");
+    await asked(server);
+
+    await shows(DIRECTORY_TEXT.noDirectory);
+    expect(root.querySelector("nav section")).toBeNull();
+    expect(server.calls.some((c) => c.url.startsWith("http"))).toBe(false);
+  });
+
+  it("lead back to the login notice when the session has ended", async () => {
+    const server = new FakeServer();
+    signedIn(server);
+    server.answer("POST", ASSERTION, 401, { errcode: "USIR_ADMIN_SESSION_INVALID" });
+    open("/admin/directory", server);
+
+    await shows(NOTICES.sessionEnded);
   });
 });

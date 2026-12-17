@@ -6,7 +6,7 @@
 
 网页是静态的单页应用，由服务器上的模块在 `<public_baseurl>admin/` 提供（`usir_synapse/governance/console.py`），和后台接口 `/_usir/admin/v1` 同源。接口见 [admin-auth.yaml](../../contracts/http/admin-auth.yaml)（会话、邀请码、可调数值，WP1）和 [admin-governance.yaml](../../contracts/http/admin-governance.yaml)（治理，WP10）。
 
-现在有登录、退出、会话到期和各页的框架，各页的内容接着做。
+现在有登录、退出、会话到期、各页的框架和目录的六页（只在官方服务器的后台出现），别的各页的内容接着做。
 
 ## 登录
 
@@ -17,6 +17,16 @@
 3. 会话 8 小时，不延长。到期时网页自己回到登录提示，接口答 401 时也一样。“退出登录”调 `DELETE /session`。
 
 链接 15 分钟内有效，只能用一次。网页不往 `localStorage` 或别处保存任何东西，不打印接口的应答。
+
+## 目录的几页
+
+项目方在官方服务器的后台管理社群目录，接口是 [directory.yaml](../../contracts/http/directory.yaml) 的管理部分，做法见 0007 的第 6 条：
+
+1. 登录以后，网页向本服务器要一份目录的身份断言（`POST /_usir/admin/v1/directory_assertion`）。答 404 说明这台服务器的后台不管目录，导航里就没有“目录”；只有配了断言密钥的服务器答得出。
+2. 答复里的 `directory_url` 是浏览器访问目录的地址。网页直接调目录的 `/admin/v1/…`，断言放在 `Authorization: Bearer` 里，不带 Cookie 和 Referer，不缓存，不跟随跳转。模块把这个地址的来源放进后台的内容安全策略（`connect-src`）；目录配置 `[admin]` 一节的 `origins` 里要有后台的地址，否则浏览器拦下请求，页面说连不上目录。
+3. 断言只放在内存里，有效 5 分钟，到期前一分钟换一份，目录答 401 时也换一份再试一次；退出登录时扔掉。
+
+六页是：目录里的社群（按状态筛选，下架、恢复、改备注）、待审核（批准或下架）、目录的举报（处理完、重新打开、备注，或者直接下架被举报的社群；证据按纯文本显示）、拒收的服务器、关键词和分类（键和中英文名称）。拒收名单、关键词和分类每次整份替换，备注最多 1000 字。
 
 ## 开发
 
@@ -41,6 +51,8 @@ npm run format        # Biome 改格式
 | `api.ts` | 调后台接口：只带同源的 Cookie，写操作带 `Content-Type: application/json`，非 2xx 的应答变成 `ApiError`（状态、错误码和参数） |
 | `session.ts` | 从地址里取出登录令牌、换取会话、读会话、退出 |
 | `app.tsx` | 页面框架：登录状态、导航、各页 |
+| `directory.ts` | 调目录的管理接口：要断言、到期前换新、答 401 时换一次再试，非 2xx 的应答变成 `DirectoryError` |
+| `directory-pages.tsx` | 目录的六页 |
 | `routes.ts` | `/admin/` 下的路径和页面 |
 | `strings.ts` | 页面上的全部文字和提示，先写中文 |
 
@@ -48,7 +60,7 @@ npm run format        # Biome 改格式
 
 ## 本机预览
 
-开发环境里由 WP0 的 `admin-ui` 服务构建网页，挂给 hs1 和 hs2，打开 `tools/dev/env.sh admin hs1 link --name 你` 打印的链接即可。
+开发环境里由 WP0 的 `admin-ui` 服务构建网页，挂给 hs1 和 hs2，打开 `tools/dev/env.sh admin hs1 link --name 你` 打印的链接即可。目录只信 hs2 签的断言，看目录的几页要用 hs2 的链接（`env.sh admin hs2 link`）。
 
 不经开发环境时，在模块的配置里写上构建结果的目录：
 
