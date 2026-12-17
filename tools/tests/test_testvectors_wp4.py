@@ -1,14 +1,15 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Independent checks of WP4's C7 test vectors (contracts/testvectors/identity/, links/
-and oidc-nonce/reauth.json).
+"""Independent checks of WP4's C7 test vectors (contracts/testvectors/identity/, links/,
+sealed/ and oidc-nonce/reauth.json).
 
-tools/testvectors/wp4/identity_ref.py and links_ref.py produce these vectors with
-PyNaCl and the standard library. The tests here work them out another way: HKDF
-and Ed25519 from `cryptography` (OpenSSL), BIP-39 from the bit string, the known
-answers of the BIP-39 reference implementation, a strict JSON reader built on the
-hooks of the json module, a second verifier written from contracts/formats/identity.md,
-and a second link reader built on urllib.parse and regular expressions from
-contracts/formats/links.md.
+tools/testvectors/wp4/identity_ref.py, links_ref.py and sealed_ref.py produce these
+vectors with PyNaCl and the standard library. The tests here work them out another
+way: HKDF, Ed25519 and ChaCha20-Poly1305 from `cryptography` (OpenSSL) with HChaCha20
+written out here, BIP-39 from the bit string, the known answers of the BIP-39 reference
+implementation, a strict JSON reader built on the hooks of the json module, a second
+verifier written from contracts/formats/identity.md, a second link reader built on
+urllib.parse and regular expressions from contracts/formats/links.md, and a second
+reader of sealed records written from contracts/formats/sealed-record.md.
 """
 
 import base64
@@ -23,9 +24,10 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from cryptography.exceptions import InvalidSignature
+from cryptography.exceptions import InvalidSignature, InvalidTag
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
+from cryptography.hazmat.primitives.ciphers.aead import ChaCha20Poly1305
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
@@ -42,11 +44,13 @@ CHECKED_FILES = [
     "identity/rotation-proof.json",
     "links/links.json",
     "oidc-nonce/reauth.json",
+    "sealed/sealed.json",
 ]
 SPECS = {
     "identity": "contracts/formats/identity.md",
     "links": "contracts/formats/links.md",
     "oidc-nonce": "contracts/formats/oidc-nonce.md",
+    "sealed": "contracts/formats/sealed-record.md",
 }
 
 WORDLISTS = {
@@ -1030,3 +1034,223 @@ def test_link_vectors_use_the_constants() -> None:
     data = _load("links/links.json")
     assert re.search(rf"name: website_domain\n\s+value: {re.escape(data['website_domain'])}\n", constants)
     assert re.search(rf"name: link_scheme\n\s+value: {re.escape(data['link_scheme'])}\n", constants)
+
+
+# ---------------------------------------------------------------------------
+# Sealed records (contracts/formats/sealed-record.md), read a second way: HKDF and
+# ChaCha20-Poly1305 from `cryptography`, HChaCha20 written out here, and the checks
+# in the order of the format's table.
+
+SEALED_FIELDS = {"v", "format", "kid", "nonce", "ciphertext"}
+SEALED_RESULTS = {
+    "valid",
+    "malformed",
+    "newer_format",
+    "bad_encoding",
+    "other_record_key",
+    "bad_tag",
+    "not_canonical",
+    "room_mismatch",
+}
+
+
+def _rotl32(value: int, shift: int) -> int:
+    return ((value << shift) | (value >> (32 - shift))) & 0xFFFFFFFF
+
+
+def _hchacha20(key: bytes, nonce16: bytes) -> bytes:
+    """draft-irtf-cfrg-xchacha-03, section 2.2."""
+    state = [0x61707865, 0x3320646E, 0x79622D32, 0x6B206574]
+    state += [int.from_bytes(key[i : i + 4], "little") for i in range(0, 32, 4)]
+    state += [int.from_bytes(nonce16[i : i + 4], "little") for i in range(0, 16, 4)]
+
+    def quarter(a: int, b: int, c: int, d: int) -> None:
+        state[a] = (state[a] + state[b]) & 0xFFFFFFFF
+        state[d] = _rotl32(state[d] ^ state[a], 16)
+        state[c] = (state[c] + state[d]) & 0xFFFFFFFF
+        state[b] = _rotl32(state[b] ^ state[c], 12)
+        state[a] = (state[a] + state[b]) & 0xFFFFFFFF
+        state[d] = _rotl32(state[d] ^ state[a], 8)
+        state[c] = (state[c] + state[d]) & 0xFFFFFFFF
+        state[b] = _rotl32(state[b] ^ state[c], 7)
+
+    for _ in range(10):
+        quarter(0, 4, 8, 12)
+        quarter(1, 5, 9, 13)
+        quarter(2, 6, 10, 14)
+        quarter(3, 7, 11, 15)
+        quarter(0, 5, 10, 15)
+        quarter(1, 6, 11, 12)
+        quarter(2, 7, 8, 13)
+        quarter(3, 4, 9, 14)
+    return b"".join(word.to_bytes(4, "little") for word in state[0:4] + state[12:16])
+
+
+def _xchacha(key: bytes, nonce: bytes) -> tuple[ChaCha20Poly1305, bytes]:
+    assert len(key) == 32 and len(nonce) == 24
+    return ChaCha20Poly1305(_hchacha20(key, nonce[:16])), bytes(4) + nonce[16:]
+
+
+def test_xchacha20_poly1305_matches_the_draft() -> None:
+    # draft-irtf-cfrg-xchacha-03, sections 2.2.1 and A.3.1.
+    key = bytes(range(32))
+    assert _hchacha20(key, bytes.fromhex("000000090000004a0000000031415927")).hex() == (
+        "82413b4227b27bfed30e42508a877d73a0f9e4d58a74a853c12ec41326d3ecdc"
+    )
+    plaintext = (
+        b"Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, "
+        b"sunscreen would be it."
+    )
+    aead, nonce = _xchacha(bytes(range(0x80, 0xA0)), bytes(range(0x40, 0x58)))
+    sealed = aead.encrypt(nonce, plaintext, bytes.fromhex("50515253c0c1c2c3c4c5c6c7"))
+    assert sealed.hex() == (
+        "bd6d179d3e83d43b9576579493c0e939572a1700252bfaccbed2902c21396cbb"
+        "731c7f1b0b4aa6440bf3a82f4eda7e39ae64c6708c54c216cb96b72e1213b452"
+        "2f8c9ba40db5d945b11b69b982c1bb9e3f3fac2bc369488f76b2383565d3fff9"
+        "21f9664c97637da9768812f615c68b13b52e"
+        "c0875924c1c7987947deafd8780acf49"
+    )
+
+
+def _sealed_derive(record_key: bytes, label: str, length: int) -> bytes:
+    return HKDF(algorithm=hashes.SHA256(), length=length, salt=b"", info=label.encode("ascii")).derive(record_key)
+
+
+def _sealed_aad(ctx: str, user_id: str, room_id: str) -> bytes:
+    return _canonical_bytes({"ctx": ctx, "user_id": user_id, "room_id": room_id})
+
+
+def _canonical_bytes(value: Any) -> bytes:
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"), sort_keys=True).encode("utf-8")
+
+
+def _is_integer(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _open_sealed(record_key: bytes, ctx: str, user_id: str, room_id: str, sealed: Any) -> Any:
+    """The record, or the reason code of the first check of the format's table that fails."""
+    if not isinstance(sealed, dict):
+        return "malformed"
+    v, fmt = sealed.get("v"), sealed.get("format")
+    if (_is_integer(v) and v > 1) or (
+        isinstance(fmt, str) and fmt.startswith("usir-sealed-v") and fmt != "usir-sealed-v1"
+    ):
+        return "newer_format"
+    if set(sealed) != SEALED_FIELDS or not _is_integer(v) or v != 1 or fmt != "usir-sealed-v1":
+        return "malformed"
+    if not all(isinstance(sealed[name], str) for name in ("kid", "nonce", "ciphertext")):
+        return "malformed"
+    kid = _unb64url(sealed["kid"])
+    if kid is None or len(kid) != 8:
+        return "bad_encoding"
+    if kid != _sealed_derive(record_key, "usir-sealed-v1:kid", 8):
+        return "other_record_key"
+    nonce, ciphertext = _unb64url(sealed["nonce"]), _unb64url(sealed["ciphertext"])
+    if nonce is None or len(nonce) != 24 or ciphertext is None or len(ciphertext) < 16:
+        return "bad_encoding"
+    aead, short_nonce = _xchacha(_sealed_derive(record_key, "usir-sealed-v1:key", 32), nonce)
+    try:
+        plaintext = aead.decrypt(short_nonce, ciphertext, _sealed_aad(ctx, user_id, room_id))
+    except InvalidTag:
+        return "bad_tag"
+    try:
+        text = plaintext.decode("utf-8")
+    except UnicodeDecodeError:
+        return "not_canonical"
+    record = _strict_json(text)
+    if record is NOT_JSON or not isinstance(record, dict) or not _within_limits(record):
+        return "not_canonical"
+    if _canonical_bytes(record) != plaintext:
+        return "not_canonical"
+    if record.get("room_id") != room_id:
+        return "room_mismatch"
+    return record
+
+
+def _sealed_keys(data: dict) -> dict[str, bytes]:
+    keys = {name: _unb64url(value) for name, value in data["keys"].items()}
+    assert all(key is not None and len(key) == 32 for key in keys.values())
+    return keys  # type: ignore[return-value]
+
+
+def test_sealed_keys_derive_with_openssl() -> None:
+    data = _load("sealed/sealed.json")
+    keys = _sealed_keys(data)
+    assert {case["key"] for case in data["derive"]} == set(keys)
+    for case in data["derive"]:
+        key = keys[case["key"]]
+        assert case["encryption_key"] == _b64url(_sealed_derive(key, "usir-sealed-v1:key", 32))
+        assert case["kid"] == _b64url(_sealed_derive(key, "usir-sealed-v1:kid", 8))
+    # Two keys, two key IDs, and neither is the record key itself.
+    assert len({case["kid"] for case in data["derive"]}) == len(keys)
+    assert all(case["encryption_key"] != data["keys"][case["key"]] for case in data["derive"])
+
+
+def test_sealing_agrees_with_a_second_implementation() -> None:
+    data = _load("sealed/sealed.json")
+    keys = _sealed_keys(data)
+    for case in data["seal"]:
+        key, sealed = keys[case["key"]], case["sealed"]
+        aad = _sealed_aad(case["ctx"], case["user_id"], case["room_id"])
+        assert case["additional_data"].encode("utf-8") == aad, case["id"]
+        assert case["plaintext"].encode("utf-8") == _canonical_bytes(case["record"]), case["id"]
+        assert case["record"]["room_id"] == case["room_id"], case["id"]
+        nonce = _unb64url(case["nonce"])
+        assert nonce is not None and len(nonce) == 24, case["id"]
+        aead, short_nonce = _xchacha(_sealed_derive(key, "usir-sealed-v1:key", 32), nonce)
+        expected = {
+            "v": 1,
+            "format": "usir-sealed-v1",
+            "kid": _b64url(_sealed_derive(key, "usir-sealed-v1:kid", 8)),
+            "nonce": case["nonce"],
+            "ciphertext": _b64url(aead.encrypt(short_nonce, case["plaintext"].encode("utf-8"), aad)),
+        }
+        assert sealed == expected, case["id"]
+    # Every seal uses its own nonce.
+    assert len({case["nonce"] for case in data["seal"]}) == len(data["seal"])
+
+
+def test_opening_agrees_with_a_second_reader() -> None:
+    data = _load("sealed/sealed.json")
+    keys = _sealed_keys(data)
+    seen = set()
+    for case in data["open"]:
+        assert case["result"] in SEALED_RESULTS, case["id"]
+        got = _open_sealed(keys[case["key"]], case["ctx"], case["user_id"], case["room_id"], case["sealed"])
+        if case["result"] == "valid":
+            assert got == case["record"], case["id"]
+        else:
+            assert got == case["result"], case["id"]
+            assert "record" not in case, case["id"]
+        seen.add(case["result"])
+    assert seen == SEALED_RESULTS
+    # Every sealed case opens.
+    valid = [case["sealed"] for case in data["open"] if case["result"] == "valid"]
+    assert all(case["sealed"] in valid for case in data["seal"])
+
+
+# The envelope schema cannot see unused bits in the last character of the ciphertext.
+SEALED_SCHEMA_BLIND = {"ciphertext-trailing-bits"}
+
+
+def test_the_envelope_schema_agrees_with_the_shape_checks() -> None:
+    validator = _schema_validator("formats/sealed-record.schema.json")
+    for case in _load("sealed/sealed.json")["open"]:
+        if case["result"] in ("valid", "bad_tag", "not_canonical", "room_mismatch"):
+            assert validator.is_valid(case["sealed"]), case["id"]
+        elif case["result"] in ("malformed", "newer_format", "bad_encoding"):
+            assert validator.is_valid(case["sealed"]) == (case["id"] in SEALED_SCHEMA_BLIND), case["id"]
+
+
+def test_the_sealed_examples_are_the_first_vector() -> None:
+    """The examples of sealed-record.schema.json and org.usir.dm.peer are the vector dm-peer-confirmed."""
+    data = _load("sealed/sealed.json")
+    case = next(c for c in data["seal"] if c["id"] == "dm-peer-confirmed")
+    contracts = ROOT / "contracts"
+    envelope = json.loads((contracts / "formats/sealed-record.schema.json").read_text(encoding="utf-8"))
+    peer = json.loads((contracts / "events/dm/org.usir.dm.peer.schema.json").read_text(encoding="utf-8"))
+    assert envelope["examples"] == [case["sealed"]]
+    assert peer["examples"][0] == case["sealed"]
+    assert peer["x-usir"]["plaintext_examples"][0] == case["record"]
+    assert peer["x-usir"]["sealed_ctx"] == case["ctx"]

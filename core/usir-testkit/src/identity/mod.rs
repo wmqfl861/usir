@@ -95,7 +95,8 @@ const MAX_ACCOUNTS: usize = 8;
 const KEY_LOGIN_CTX: &str = "usir:key-login:v1";
 const KEY_REAUTH_CTX: &str = "usir:key-reauth:v1";
 const SEALED_FORMAT: &str = "usir-sealed-v1";
-const SEALED_PREFIX: &str = "usir-sealed-";
+const SEALED_PREFIX: &str = "usir-sealed-v";
+const SEALED_FIELDS: [&str; 5] = ["v", "format", "kid", "nonce", "ciphertext"];
 const MAX_SAFE_INTEGER: i64 = (1 << 53) - 1;
 const DAY_MS: i64 = 86_400_000;
 
@@ -1343,9 +1344,13 @@ fn open(key: &[u8; KEY_BYTES], user: &UserId, ctx: &str, room: &RoomId, sealed: 
     if version.is_some_and(|v| v > 1) || format.is_some_and(|f| f.starts_with(SEALED_PREFIX) && f != SEALED_FORMAT) {
         return Unsealed::NewerFormat;
     }
-    if version != Some(1) || format != Some(SEALED_FORMAT) {
+    let exact = sealed.as_object().is_some_and(|fields| {
+        fields.len() == SEALED_FIELDS.len() && SEALED_FIELDS.iter().all(|f| fields.contains_key(*f))
+    });
+    if version != Some(1) || format != Some(SEALED_FORMAT) || !exact {
         return Unsealed::Unreadable;
     }
+    // The order of sealed-record.md: the key ID before the nonce and the ciphertext.
     let kid = sealed.get("kid").and_then(Value::as_str).and_then(b64url_decode);
     match kid {
         Some(kid) if kid.len() == KEY_ID_BYTES && kid != key_id(key) => return Unsealed::OtherRecordKey,

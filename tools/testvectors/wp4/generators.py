@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""WP4's test vector files: contracts/testvectors/identity/ and links/.
+"""WP4's test vector files: contracts/testvectors/identity/, links/ and sealed/.
 
 generate.py picks up GENERATORS from here. The expected outputs come from
-identity_ref.py and links_ref.py; the cases are listed below. All seeds, keys and
+identity_ref.py, links_ref.py and sealed_ref.py; the cases are listed below. All seeds, keys and
 addresses are public test values, never to be used for anything real.
 """
 
@@ -17,6 +17,7 @@ import usir_ref as ref
 from generate import vector_file
 from wp4 import identity_ref as idref
 from wp4 import links_ref as lref
+from wp4 import sealed_ref as sref
 
 SPEC = "contracts/formats/identity.md"
 T0 = 1797465600000  # 2026-12-17T00:00:00Z
@@ -1093,6 +1094,261 @@ def ipaddress_bytes(text: str) -> bytes:
     return ipaddress.ip_address(text).packed
 
 
+# ---------------------------------------------------------------------------
+# sealed/sealed.json
+
+
+def sealed_sealed() -> dict[str, Any]:
+    # The record key and nonce of the examples in sealed-record.schema.json and
+    # org.usir.dm.peer: bytes 0 to 31 and 0 to 23. Public test values only.
+    key = bytes(range(32))
+    other_key = bytes(range(32, 64))
+    user = "@uaaaaaaaaaaaaaaaa:hs1.usir.test"
+    other_user = "@ubbbbbbbbbbbbbbbb:hs1.usir.test"
+    room = "!pR7tY1uI3oP5aS7dF9gH1jK3lZ5xC7vB9nM1qW3eR5t"
+    other_room = _space_id("sealed other room")
+    ctx = sref.DM_PEER_CTX
+    other_ctx = "usir:other-record:v1"
+    peer = ref.user_id(ref.key_localpart(BOB.public), SERVER)
+    # The plaintext example of org.usir.dm.peer.
+    confirmed = {
+        "v": 1,
+        "room_id": room,
+        "peer": "@kntpzws6lmootdoeeopwrjolmhcwhysu4:hs1.usir.test",
+        "peer_master_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+        "chain_end": {"length": 0, "key": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo"},
+        "declaration_ts": T0 - DAY,
+        "source": "confirmed",
+        "updated_ts": T0,
+    }
+    membership = {
+        "v": 1,
+        "room_id": room,
+        "peer": peer,
+        "peer_master_key": ref.b64url(_test_bytes("sealed peer master key")),
+        "source": "membership",
+        "updated_ts": T0 + 3_600_000,
+    }
+    unicode_record = {"v": 1, "room_id": room, "note": "备注：对方换过手机 🙂", "list": [1, -2, ref.MAX_SAFE_INTEGER]}
+
+    keys = {"record": key, "other": other_key}
+    derive = [
+        {
+            "key": name,
+            "encryption_key": ref.b64url(sref.encryption_key(value)),
+            "kid": ref.b64url(sref.key_id(value)),
+        }
+        for name, value in keys.items()
+    ]
+
+    seals = []
+    sealed_of: dict[str, dict[str, Any]] = {}
+    for case_id, nonce, record, note in [
+        ("dm-peer-confirmed", bytes(range(24)), confirmed, "The example of sealed-record.schema.json and org.usir.dm.peer."),
+        ("dm-peer-membership", _test_bytes("sealed nonce 2", 24), membership, None),
+        ("unicode", _test_bytes("sealed nonce 3", 24), unicode_record, "Non-ASCII text is UTF-8 in the plaintext."),
+        ("smallest", _test_bytes("sealed nonce 4", 24), {"room_id": room}, None),
+    ]:
+        sealed = sref.seal(key, nonce, ctx, user, room, record)
+        sealed_of[case_id] = sealed
+        case: dict[str, Any] = {"id": case_id}
+        if note:
+            case["note"] = note
+        case.update(
+            {
+                "key": "record",
+                "ctx": ctx,
+                "user_id": user,
+                "room_id": room,
+                "nonce": ref.b64url(nonce),
+                "record": record,
+                "plaintext": ref.canonical_json(record).decode("utf-8"),
+                "additional_data": sref.additional_data(ctx, user, room).decode("utf-8"),
+                "sealed": sealed,
+            }
+        )
+        seals.append(case)
+
+    base = sealed_of["dm-peer-confirmed"]
+    raw = ref.b64url_decode(base["ciphertext"])
+
+    def with_ciphertext(data: bytes) -> dict[str, Any]:
+        return {**base, "ciphertext": ref.b64url(data)}
+
+    def without(name: str) -> dict[str, Any]:
+        return {k: v for k, v in base.items() if k != name}
+
+    def flip(data: bytes, index: int) -> bytes:
+        changed = bytearray(data)
+        changed[index] ^= 0x01
+        return bytes(changed)
+
+    def sealed_plaintext(text: bytes, label: str) -> dict[str, Any]:
+        return sref.seal_bytes(key, _test_bytes(label, 24), ctx, user, room, text)
+
+    # A ciphertext whose length leaves unused bits in its last character, with one
+    # of them set: not the canonical encoding.
+    loose = next(c["sealed"] for c in seals if len(ref.b64url_decode(c["sealed"]["ciphertext"])) % 3)
+    alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+    last = loose["ciphertext"][-1]
+    trailing = {**loose, "ciphertext": loose["ciphertext"][:-1] + alphabet[alphabet.index(last) | 1]}
+    kid_last = base["kid"][-1]
+    kid_trailing = {**base, "kid": base["kid"][:-1] + alphabet[alphabet.index(kid_last) | 1]}
+    standard_b64 = with_ciphertext(raw)
+    standard_b64["ciphertext"] = standard_b64["ciphertext"].replace("-", "+").replace("_", "/")
+    assert standard_b64["ciphertext"] != base["ciphertext"], "the example's ciphertext has a - or _"
+    sealed_by_other = sref.seal(other_key, _test_bytes("sealed other key", 24), ctx, user, room, confirmed)
+
+    # (id, note, sealed, overrides of the reader's key, user, room, ctx)
+    opens: list[tuple[str, str | None, Any, dict[str, Any]]] = [
+        (f"valid-{case['id']}", None, case["sealed"], {}) for case in seals
+    ]
+    opens += [
+        # 1. malformed: not an object
+        ("not-an-object", None, [base], {}),
+        ("a-string", None, base["ciphertext"], {}),
+        # 2. newer_format: never rewritten
+        ("format-v2", "A newer app on another device of the account wrote it.", {**base, "format": "usir-sealed-v2"}, {}),
+        ("v-2", None, {**base, "v": 2}, {}),
+        ("v-2-other-fields", "A newer format may have other fields.", {"v": 2, "format": "usir-sealed-v2", "box": "x"}, {}),
+        # 3. malformed
+        ("other-format", "Not a format of this family.", {**base, "format": "usir-other-v1"}, {}),
+        ("no-format", None, without("format"), {}),
+        ("v-true", "true is not 1.", {**base, "v": True}, {}),
+        ("v-0", None, {**base, "v": 0}, {}),
+        ("no-v", None, without("v"), {}),
+        ("no-kid", None, without("kid"), {}),
+        ("extra-field", None, {**base, "key_id": "x"}, {}),
+        ("no-ciphertext", None, without("ciphertext"), {}),
+        ("kid-not-a-string", None, {**base, "kid": list(range(8))}, {}),
+        ("nonce-not-a-string", None, {**base, "nonce": list(range(24))}, {}),
+        # 4. bad_encoding of the key ID
+        ("kid-7-bytes", None, {**base, "kid": ref.b64url(sref.key_id(key)[:7])}, {}),
+        ("kid-9-bytes", None, {**base, "kid": ref.b64url(sref.key_id(key) + b"\x00")}, {}),
+        ("kid-padded", None, {**base, "kid": base["kid"] + "="}, {}),
+        ("kid-trailing-bits", "Not the canonical encoding: an unused bit is set.", kid_trailing, {}),
+        # 5. other_record_key: never rewritten with this key
+        ("other-key", "Sealed with another record key, for example before a rotation.", sealed_by_other, {}),
+        (
+            "other-key-for-this-reader",
+            "The same record read by a device that holds the other key.",
+            base,
+            {"key": "other"},
+        ),
+        (
+            "other-key-bad-nonce",
+            "The key ID is checked before the nonce: another key's record is never rewritten.",
+            {**sealed_by_other, "nonce": ref.b64url(bytes(range(23)))},
+            {},
+        ),
+        # 6. bad_encoding of the nonce and the ciphertext
+        ("nonce-23-bytes", None, {**base, "nonce": ref.b64url(bytes(range(23)))}, {}),
+        ("nonce-25-bytes", None, {**base, "nonce": ref.b64url(bytes(range(25)))}, {}),
+        ("nonce-padded", None, {**base, "nonce": ref.b64url(bytes(range(23))) + "="}, {}),
+        ("ciphertext-trailing-bits", "Not the canonical encoding: an unused bit is set.", trailing, {}),
+        ("ciphertext-standard-base64", "+ and / of standard base64.", standard_b64, {}),
+        ("ciphertext-15-bytes", "Shorter than the tag.", with_ciphertext(raw[:15]), {}),
+        ("ciphertext-empty", None, with_ciphertext(b""), {}),
+        # 7. bad_tag
+        ("changed-ciphertext", None, with_ciphertext(flip(raw, 0)), {}),
+        ("changed-tag", None, with_ciphertext(flip(raw, len(raw) - 1)), {}),
+        ("truncated", "One byte of plaintext missing.", with_ciphertext(raw[1:]), {}),
+        ("other-nonce", "The nonce of another record.", {**base, "nonce": sealed_of["unicode"]["nonce"]}, {}),
+        ("other-room", "Moved to another room.", base, {"room_id": other_room}),
+        ("other-account", "Read by another account.", base, {"user_id": other_user}),
+        ("other-ctx", "Read as another kind of record.", base, {"ctx": other_ctx}),
+        (
+            "kid-of-the-other-key",
+            "The key ID changed to the other key's: the reader with the other key cannot open it either.",
+            {**base, "kid": ref.b64url(sref.key_id(other_key))},
+            {"key": "other"},
+        ),
+        # 8. not_canonical
+        ("plaintext-empty", None, sealed_plaintext(b"", "sealed empty"), {}),
+        (
+            "plaintext-whitespace",
+            None,
+            sealed_plaintext(f'{{"room_id": "{room}"}}'.encode(), "sealed whitespace"),
+            {},
+        ),
+        (
+            "plaintext-key-order",
+            None,
+            sealed_plaintext(f'{{"v":1,"room_id":"{room}"}}'.encode(), "sealed order"),
+            {},
+        ),
+        (
+            "plaintext-duplicate-key",
+            None,
+            sealed_plaintext(f'{{"room_id":"{room}","room_id":"{room}"}}'.encode(), "sealed duplicate"),
+            {},
+        ),
+        (
+            "plaintext-float",
+            None,
+            sealed_plaintext(f'{{"room_id":"{room}","v":1.0}}'.encode(), "sealed float"),
+            {},
+        ),
+        (
+            "plaintext-array",
+            "Canonical JSON, but not an object.",
+            sealed_plaintext(f'["{room}"]'.encode(), "sealed array"),
+            {},
+        ),
+        ("plaintext-not-utf8", None, sealed_plaintext(b'{"room_id":"' + bytes([0xFF]) + b'"}', "sealed utf8"), {}),
+        (
+            "plaintext-too-deep",
+            "129 levels: beyond the limits of canonical JSON.",
+            sealed_plaintext(
+                ('{"a":' + "[" * 128 + "]" * 128 + ',"room_id":"' + room + '"}').encode(), "sealed deep"
+            ),
+            {},
+        ),
+        # 9. room_mismatch
+        (
+            "plaintext-other-room",
+            "Sealed for this room, but the record names another one.",
+            sealed_plaintext(ref.canonical_json({"room_id": other_room, "v": 1}), "sealed other room id"),
+            {},
+        ),
+        (
+            "plaintext-no-room",
+            None,
+            sealed_plaintext(ref.canonical_json({"v": 1}), "sealed no room id"),
+            {},
+        ),
+    ]
+
+    open_cases = []
+    for case_id, note, sealed, overrides in opens:
+        reader = {"key": "record", "ctx": ctx, "user_id": user, "room_id": room, **overrides}
+        result = sref.open_record(keys[reader["key"]], reader["ctx"], reader["user_id"], reader["room_id"], sealed)
+        case = {"id": case_id}
+        if note:
+            case["note"] = note
+        case.update({"key": reader["key"], "ctx": reader["ctx"], "user_id": reader["user_id"], "room_id": reader["room_id"]})
+        case["sealed"] = sealed
+        if isinstance(result, dict):
+            case["result"] = "valid"
+            case["record"] = result
+        else:
+            case["result"] = result
+        open_cases.append(case)
+
+    return vector_file(
+        "sealed/sealed.json",
+        "contracts/formats/sealed-record.md",
+        "usir-sealed-v1: the encryption key and key ID derived from each record key (derive), "
+        "sealing records with the nonce given (seal), and opening them (open, with the reason "
+        "code of the first check that fails). keys holds the record keys by name; every case "
+        "names the key, ctx, user_id and room_id of the reader. Public test values only.",
+        keys={name: ref.b64url(value) for name, value in keys.items()},
+        derive=derive,
+        seal=seals,
+        open=open_cases,
+    )
+
+
 GENERATORS = {
     "identity/mnemonic.json": identity_mnemonic,
     "identity/derive.json": identity_derive,
@@ -1103,4 +1359,5 @@ GENERATORS = {
     "identity/rotation-proof.json": identity_rotation_proof,
     "oidc-nonce/reauth.json": oidc_reauth,
     "links/links.json": links_links,
+    "sealed/sealed.json": sealed_sealed,
 }

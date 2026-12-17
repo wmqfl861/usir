@@ -24,7 +24,7 @@
 - C2 的 `IdentityProvider`（`core/usir-types/src/identity.rs`）有了方法，替身是 `usir_testkit::identity::FakeIdentity`，先交给 WP3、WP5、WP6：
   - 本机的密钥身份：新建（返回推导出的账号 ID 和只显示一次的助记词）、凭助记词恢复（两种语言）、查看、删除，以及密钥登录的签名和二次验证的签名（单独的 `usir:key-reauth:v1`，带上用途，两种签名互不通用）；签名里的服务器名必须是 App 自己定的，不取服务器自报的。交叉签名建好之后发布身份声明，每份的 `ts` 都晚于它替换的那份。
   - 联系人的身份：`check_contact` 给出对方现在的主公钥、是否已核对，密钥身份再给出声明的核对结果、更换链的比较、主公钥和接受过的比较，以及根 ID 是从哪些账号认识的。`IdentityCheck::verdict` 把结果归成四种：没有异议、没有绑定、要用户确认、警告；`IdentityCheck::action` 再结合私聊登记的主公钥给出做法（继续、先问、拒绝）。记忆的规则见下面 #205 评审之后的一条。
-  - 加密记录：`seal` 和 `unseal`，没有记录密钥时报 `USIR_SECURITY_RECORD_KEY_MISSING`，解不开的记录一律当作读不到。
+  - 加密记录：`set_up_record_key` 只在建立秘密存储的地方生成记录密钥；`seal` 和 `unseal` 在本机还没收到它时报 `USIR_SECURITY_RECORD_KEY_PENDING`，账号没有时报 `USIR_SECURITY_NO_RECORD_KEY`；读不到的记录分三种（`Unreadable`、`NewerFormat`、`OtherRecordKey`），只有第一种可以改写（#294 之后）。
   - 事件：联系人的核对结果变了、用户确认了对方的新身份、账号的设备变了。
   - 替身和真实实现行为一致，但不做密码学，也不按 C7 的格式：密钥是随机字节，根 ID 只是形状对，签名和封装用 SipHash，助记词用 BIP-39 的词表但校验位更简单。它另有测试用的控制：更换密钥、确认联系人、设备变化、没有记录密钥，以及服务器能做的替换、删除和重放声明。
   - 接口按审核线程对 #165 的意见（第 3、4、5、7 条）改过，在 #205 合并。
@@ -46,20 +46,27 @@
   - C4 的对方记录 `org.usir.dm.peer`（WP5 的文件，和它商定）：加 `declaration_ts`，和 `chain_end` 同时出现；`chain_end.length` 最多 64，写明是接受的链的末端；样例重新加密。
   - 替身的测试 29 个，#205 评审附的 12 个演示都反过来成了回归测试；C2 的总表测试覆盖四种结论和三种做法。
   - 集成值守托办的两项签名向量由 WP4 审核合并：#276（Ed25519 严格核对的三条反例），#277（规范 JSON 的 128 层、129 层和超长整数；参考实现几处错误同时出现时和核心报的一样，差分测试 8 万例全部一致）。
+- 加密记录的格式 `usir-sealed-v1`（`contracts/formats/sealed-record.md`）补齐了细节，附 Python 参考实现和样例：
+  - 记录密钥只在建立秘密存储的地方生成，别的设备等它到，绝不自己生成；更换身份密钥时换一把新的、重新封装。
+  - 记录密钥不直接用：用 HKDF-SHA256 按格式名派生加密密钥（`usir-sealed-v1:key`）和 8 字节的密钥编号（`usir-sealed-v1:kid`）。封装多了 `kid`，字段不能多也不能少。
+  - 解封 9 步的顺序和原因码，读不到分三种：格式更新的（同账号另一台设备上更新的 App 写的）和别的记录密钥封的都当作没有记录、绝不改写，其余的可以改写。
+  - 样例 `contracts/testvectors/sealed/sealed.json`：派生 2 条、封装 4 条、解封 51 条，每一步都有反例，还有换了房间、账号、用途和记录密钥的情形。参考实现用 PyNaCl（libsodium），`tools/tests/test_testvectors_wp4.py` 用 OpenSSL 的 ChaCha20-Poly1305 和另写的 HChaCha20 另写了一套读法，结果一致。Schema 加了 `kid`，`org.usir.dm.peer` 的样例按新格式重新加密，明文不变（WP5 的文件）；`tools/tests/test_examples.py` 跟着改成先派生（WP0 的文件）。
+  - 替身的解封按同样的顺序：字段多了、不是 `usir-sealed-v` 开头的格式都是 `Unreadable`，密钥编号先于随机数检查。
+  - Rust 的实现随 `IdentityProvider` 的真实实现做（下一步第 3 条）。
 
 ## 下一步
 
 1. 按审核线程对 #181 的评审补齐链接和二维码：按入口区分能做什么，迁移二维码的地址只限同一网段、连接前确认、带上新手机的公钥（和 WP5 定），第三方登录回调的保护范围；威胁模型补上这一部分。同一个 PR 做 #250 复核的建议 7：两个随机数函数和账号 ID 的解析只认小写的服务器名。
 2. 持有证明和单独的更换声明补上按原文核对的样例和 Rust 的 `verify_rotation_proof_text`（#250 复核的建议 6）。
-3. `IdentityProvider` 的真实实现：种子放进 `SecretStore`，链的记忆和记录密钥放进存档，加密记录按 `usir-sealed-v1`，补上 `contracts/testvectors/sealed/` 的样例；替身和真实实现跑同一套一致性测试。要 WP3 在 `MatrixGateway` 里补读写资料字段（`org.usir.identity`），在 `CryptoGateway` 里补验证状态、恢复密钥、密钥存储里的自定义密钥（`org.usir.record_key`）、身份和设备变化的事件。
+3. `IdentityProvider` 的真实实现：种子放进 `SecretStore`，链的记忆和记录密钥放进存档，加密记录按 `usir-sealed-v1`（用 RustCrypto 的 XChaCha20-Poly1305，跑 `sealed/sealed.json`；要 WP3 在工作区的根文件里加 `chacha20poly1305`，锁文件里已有 0.11.0）；替身和真实实现跑同一套一致性测试。要 WP3 在 `MatrixGateway` 里补读写资料字段（`org.usir.identity`），在 `CryptoGateway` 里补验证状态、恢复密钥、密钥存储里的自定义密钥（`org.usir.record_key`）、身份和设备变化的事件。
 4. 举报证据的会话导出：WP3 在 #266 给 `CryptoGateway` 加上了 `export_room_keys`（每个会话一份 C3 的 `MegolmEvidence`），WP4 把它接进核心库的举报流程（ADR 0003）。
-5. 密钥文件、加密记录、联系人清单的格式细节和样例。
+5. 密钥文件、联系人清单的格式细节和样例。
 6. 验证 09（换手机时的迁移与恢复）：两台命令行客户端在开发环境里试备份文件、从服务器恢复（恢复密钥、恢复密码、旧设备）、只读导入和面对面迁移的可行性，写报告。
 7. 协议说明、需求追踪表里 WP4 牵头的行，命令行客户端的密钥身份注册和登录（和 WP3 一起）。
 
 ## 已经达到的验收标准
 
-- 第 1 条：Rust（`core/usir-security/tests/vectors.rs`）和 Python（参考实现，以及 `tools/tests/test_testvectors_wp4.py` 另写的复核）对账号 ID、签名、身份声明、更换链、持有证明、登录和二次验证的签名、第三方登录的随机数和链接的同一组样例给出相同的结果。WP1 的服务器对 `identity/key-login.json` 的 15 条样例跑过（#196），作为登录和二次验证的应答都和样例一致。还差官网：WP10 的跳转页在第三阶段跑 `links/links.json` 里 `web` 为 true 的那些。
+- 第 1 条：Rust（`core/usir-security/tests/vectors.rs`）和 Python（参考实现，以及 `tools/tests/test_testvectors_wp4.py` 另写的复核）对账号 ID、签名、身份声明、更换链、持有证明、登录和二次验证的签名、第三方登录的随机数和链接的同一组样例给出相同的结果。WP1 的服务器对 `identity/key-login.json` 的 15 条样例跑过（#196），作为登录和二次验证的应答都和样例一致。还差官网：WP10 的跳转页在第三阶段跑 `links/links.json` 里 `web` 为 true 的那些。加密记录的样例 `sealed/sealed.json` 现在由 Python 的两套实现核对，Rust 随真实实现补上。
 - 第 4 条的格式部分：任何一个字段改动、主公钥不符、链断开都核对失败并给出原因（样例 `identity/declarations.json` 的 `changed-*`、`master-key-mismatch`、`chain-*`）。App 里的显示还没做。
 
 ## 没有解决的问题

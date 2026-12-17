@@ -75,7 +75,7 @@ Rust 的测试在 `core/usir-security`（`tests/vectors.rs` 和各模块的单�
 | T21 | Ed25519 的边界情形：小阶公钥和 R、非规范编码、S 加上群的阶、只满足带余因子等式的签名 | A、E | 严格核对（`verify_strict`），另外拒绝非规范编码的公钥；Python 参考实现用 libsodium | `signing/ed25519.json`；Rust `signature_verification`、`non_canonical_public_keys_are_refused`；审核线程的差分测试 4000 例 |
 | T22 | 写出一份自己都核对不过的东西：更换到同一把密钥、时间超出范围、链接不上当前密钥 | — | 生成更换声明、声明、签名和持有证明时先检查，不合格就报错，不签 | Rust `writers_refuse_what_would_not_verify`、`only_the_new_key_proves` |
 | T23 | 在用户看到核对结果和按下确认之间换掉声明或主公钥，让他确认没看到的东西 | A | 确认带着显示的主公钥、链末端和 `ts`，和最近一次核对不一致就拒绝（`CHECK_CHANGED`），重新显示；警告不能确认，只有当面核对能结束 | 替身 `a_confirmation_is_of_what_the_user_saw` |
-| T24 | 服务器换掉或换回对方记录，让只从服务器恢复的 App 记住别的链和主公钥 | A | 记录用记录密钥加密，绑定房间、账号和用途，服务器改不了也搬不走；整份比较链末端的位置、主公钥和 `ts`，记忆来自用户确认或当面核对时不让位，两份不一致的记录按 `updated_ts` 取较新的 | 替身 `peer_records_are_compared_in_full`、`sealed_records_open_only_for_the_same_account_room_purpose_and_key`；`tools/tests/test_examples.py` 的密封样例；换回同一房间更早的记录见 R8 |
+| T24 | 服务器换掉或换回对方记录，让只从服务器恢复的 App 记住别的链和主公钥 | A | 记录用记录密钥加密，绑定房间、账号和用途，服务器改不了也搬不走；整份比较链末端的位置、主公钥和 `ts`，记忆来自用户确认或当面核对时不让位，两份不一致的记录按 `updated_ts` 取较新的 | 替身 `peer_records_are_compared_in_full`、`sealed_records_open_only_for_the_same_account_room_purpose_and_key`；样例 `sealed/sealed.json` 的 `other-room`、`other-account`、`other-ctx`、`changed-*`、`plaintext-other-room`；`tools/tests/test_examples.py` 的密封样例；换回同一房间更早的记录见 R8 |
 | T25 | 同一个根 ID 在几台服务器上都有账号，只在一台上更换，拿着旧密钥的人在另一台上换到别的密钥 | D | 每一台各提交一次（同一份更换声明，各自的持有证明）；联系人看到两条走向不同的链是 `forked`，警告 | 替身 `an_unconfirmed_extension_moves_nothing_and_a_second_one_is_forked`；更换的流程随第三阶段补 |
 
 ## 接受的剩余风险

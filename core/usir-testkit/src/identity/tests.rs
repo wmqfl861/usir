@@ -1726,6 +1726,10 @@ fn sealed_records_open_only_for_the_same_account_room_purpose_and_key() {
         short_kid["kid"] = json!(b64url(&[1; 7]));
         let mut other_format = sealed.clone();
         other_format["format"] = json!("other-sealed-v1");
+        let mut not_this_family = sealed.clone();
+        not_this_family["format"] = json!("usir-sealed-x1");
+        let mut extra_field = sealed.clone();
+        extra_field["key_id"] = json!("x");
         let text = json!("text");
         for (ctx, room, sealed) in [
             (CTX, &other_room, &sealed),
@@ -1734,6 +1738,8 @@ fn sealed_records_open_only_for_the_same_account_room_purpose_and_key() {
             (CTX, &room, &no_kid),
             (CTX, &room, &short_kid),
             (CTX, &room, &other_format),
+            (CTX, &room, &not_this_family),
+            (CTX, &room, &extra_field),
             (CTX, &room, &text),
         ] {
             assert_eq!(
@@ -1758,6 +1764,17 @@ fn sealed_records_open_only_for_the_same_account_room_purpose_and_key() {
         assert_eq!(
             bob.identity.unseal(CTX, &room, &sealed).await.unwrap(),
             Unsealed::OtherRecordKey
+        );
+        // The key ID is looked at before the nonce.
+        let mut bad_nonce = sealed.clone();
+        bad_nonce["nonce"] = json!(b64url(&[0; 23]));
+        assert_eq!(
+            bob.identity.unseal(CTX, &room, &bad_nonce).await.unwrap(),
+            Unsealed::OtherRecordKey
+        );
+        assert_eq!(
+            alice.identity.unseal(CTX, &room, &bad_nonce).await.unwrap(),
+            Unsealed::Unreadable
         );
         setup.network.reset_record_key(&alice.user_id(), &SeededRng::new(153));
         assert_eq!(
