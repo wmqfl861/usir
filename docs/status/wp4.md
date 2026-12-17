@@ -59,23 +59,24 @@
   - 解封 9 步的顺序和原因码，读不到分三种：格式更新的（同账号另一台设备上更新的 App 写的）当作没有记录、绝不改写；别的记录密钥封的，用存档里的那把时同样绝不改写（本机的可能旧了），用秘密存储里现在的那把时是更换或重置之前留下的、谁也读不了，可以改写，免得重置秘密存储之后旧记录一直占着位置；其余的可以改写。
   - 样例 `contracts/testvectors/sealed/sealed.json`：派生 2 条、封装 4 条、解封 51 条，每一步都有反例，还有换了房间、账号、用途和记录密钥的情形。参考实现用 PyNaCl（libsodium），`tools/tests/test_testvectors_wp4.py` 用 OpenSSL 的 ChaCha20-Poly1305 和另写的 HChaCha20 另写了一套读法，结果一致。Schema 加了 `kid`，`org.usir.dm.peer` 的样例按新格式重新加密，明文不变（WP5 的文件）；`tools/tests/test_examples.py` 跟着改成先派生（WP0 的文件）。
   - 替身的解封按同样的顺序：字段多了、不是 `usir-sealed-v` 开头的格式都是 `Unreadable`，密钥编号先于随机数检查；替身记下用过的记录密钥，`set_record_key_available(false)` 表示打不开账号现在的秘密存储。
-  - Rust 的实现随 `IdentityProvider` 的真实实现做（下一步第 3 条）。
+  - Rust 的实现随 `IdentityProvider` 的真实实现做（下一步第 2 条）。
 - 按审核线程对 #294 的复核改了身份声明、当面核对和 C2（#FOLLOWUP_PR）：
   - 声明加交叉签名主密钥的签名 `master_sig`（复核的重要 1，做法 (b)）：先由主密钥签去掉 `sig` 和 `master_sig` 的部分，再由当前密钥签整份。核对多出第 13 步 `bad_master_sig`，在主公钥的比较之前，所以 `master_key_mismatch` 只出现在两把签名都对的声明上。主密钥的私钥从密钥存储的 `m.cross_signing.master` 读出（WP3 的 `cross_signing_master_secret`），签名之前推出公钥逐字节比较。样例加了 8 条（`master-sig-*`、`bound-to-another-master-key`、`forked-with-the-real-master-key` 等），Schema 和事件里的示例重新签名，`usir-security` 加了 `MasterSigningKey`。
   - 当面核对（做法 (a) 也做了）：用户二维码带当前密钥（链接的 PR），`verify_in_person` 收 `ScannedIdentity`，只接受以扫到的当前密钥结尾的链；“没有绑定”时记下扫到的当前密钥，之后第一次见到的声明拿它比较（复核后来补的建议）。只认当面扫码，Matrix 的用户验证不算（一般 5，按推荐的选项做，等 Ak 定）；“没有绑定”的账号发来的私聊邀请也不接受，`confirm_contact` 答 `NOT_CONFIRMABLE`（一般 6）；没有主公钥的账号不能私聊（建议 5）。identity.md 加了“当面核对”一节。
   - 更换密钥：链延长而主公钥没变一律警告，App 重置交叉签名之前不发布（`not_reset`、`CROSS_SIGNING_NOT_RESET`）。新的链写进只加密在新口令的密钥下面的秘密 `org.usir.identity_chain`，连同发布时用的主公钥；恢复时自己的链只从本机、密钥文件、备份、这个秘密和由当前密钥签名的声明取（一般 7、建议 3）。自查多出 `leaked`，`foreign` 改成立刻重置交叉签名、重新发布（建议 1）。C3 0.4.0（WP1 的 #328，已合并）的 `login_only` 和更换密钥的错误码写进去。
   - 记忆：`rechecked` 只在原账号都核对通过、结论不是警告时为真（一般 2）；比对方记录长的第一次见到让位给记录，多出来的算没有确认的延长（一般 3）；重置和发布之间显示“对方正在更新”，一分钟后再核对（建议 7）。
   - 替身：更换密钥连同重置交叉签名一起做（建议 2，`copy_key_identity_from`），声明分带不带主密钥的签名。测试 32 个，复核的 `e1` 到 `e6` 都反过来成了回归测试（建议 9）。威胁模型加了 T27 到 T29 和 R12 到 R14。
+  - 持有证明补上按原文核对的样例（`rotation-proof.json` 的 `texts` 8 条，包括 `rotation` 里面有重复的键），Rust 加 `verify_rotation_proof_text`；声明的原文样例加上链里的更换声明有重复的键（#250 复核的建议 6）。C3 0.4.0 起更换声明不再单独出现在请求体里，只在持有证明和声明的链里，所以没有另写单独的更换声明的原文样例；`org.usir.identity_chain` 的原文样例随它的 Schema 一起写。
+  - 更换密钥第 5 步写上 WP3 定的密钥备份的调用顺序（`restore_room_keys_from_backup`、`reset_key_backup`、`delete_other_key_backups`），中途丢了这台设备的情形记作 R15。
 
 ## 下一步
 
 1. C1 的 `open_link` 带上入口之后（0B 第二步），写按入口处理的核心库测试（`wp4-links.md` 的 T1、T2、T10、T12）。
-2. 持有证明和单独的更换声明补上按原文核对的样例和 Rust 的 `verify_rotation_proof_text`（#250 复核的建议 6）。
-3. `IdentityProvider` 的真实实现：种子放进 `SecretStore`，链的记忆和记录密钥放进存档，加密记录按 `usir-sealed-v1`（用 RustCrypto 的 XChaCha20-Poly1305，跑 `sealed/sealed.json`；要 WP3 在工作区的根文件里加 `chacha20poly1305`，锁文件里已有 0.11.0）；替身和真实实现跑同一套一致性测试。WP3 的 PR 4b 合并之后，替身的 `rotate_key` 自己重置交叉签名。要 WP3 在 `MatrixGateway` 里补读写资料字段（`org.usir.identity`），在 `CryptoGateway` 里补验证状态、恢复密钥、密钥存储里的自定义密钥（`org.usir.record_key`）、身份和设备变化的事件。
-4. 举报证据的会话导出：WP3 在 #266 给 `CryptoGateway` 加上了 `export_room_keys`（每个会话一份 C3 的 `MegolmEvidence`），WP4 把它接进核心库的举报流程（ADR 0003）。
-5. 密钥文件、联系人清单的格式细节和样例；`org.usir.identity_chain` 的 Schema 和样例随密钥文件一起定。
-6. 验证 09（换手机时的迁移与恢复）：两台命令行客户端在开发环境里试备份文件、从服务器恢复（恢复密钥、恢复密码、旧设备）、只读导入和面对面迁移的可行性，写报告。
-7. 协议说明、需求追踪表里 WP4 牵头的行（R04-13 的服务器一侧证据是 WP1 的 `server/synapse-modules/tests/auth/test_rotation.py` 和 `server/synapse-modules/tests/integration/test_synapse.py::test_a_key_rotation_logs_the_other_devices_out`），命令行客户端的密钥身份注册和登录（和 WP3 一起）。
+2. `IdentityProvider` 的真实实现：种子放进 `SecretStore`，链的记忆和记录密钥放进存档，加密记录按 `usir-sealed-v1`（用 RustCrypto 的 XChaCha20-Poly1305，跑 `sealed/sealed.json`；要 WP3 在工作区的根文件里加 `chacha20poly1305`，锁文件里已有 0.11.0）；替身和真实实现跑同一套一致性测试。WP3 的 PR 4b 合并之后，替身的 `rotate_key` 自己重置交叉签名。要 WP3 在 `MatrixGateway` 里补读写资料字段（`org.usir.identity`），在 `CryptoGateway` 里补验证状态、恢复密钥、密钥存储里的自定义密钥（`org.usir.record_key`）、身份和设备变化的事件。
+3. 举报证据的会话导出：WP3 在 #266 给 `CryptoGateway` 加上了 `export_room_keys`（每个会话一份 C3 的 `MegolmEvidence`），WP4 把它接进核心库的举报流程（ADR 0003）。
+4. 密钥文件、联系人清单的格式细节和样例；`org.usir.identity_chain` 的 Schema 和样例随密钥文件一起定。
+5. 验证 09（换手机时的迁移与恢复）：两台命令行客户端在开发环境里试备份文件、从服务器恢复（恢复密钥、恢复密码、旧设备）、只读导入和面对面迁移的可行性，写报告。
+6. 协议说明、需求追踪表里 WP4 牵头的行（R04-13 的服务器一侧证据是 WP1 的 `server/synapse-modules/tests/auth/test_rotation.py` 和 `server/synapse-modules/tests/integration/test_synapse.py::test_a_key_rotation_logs_the_other_devices_out`），命令行客户端的密钥身份注册和登录（和 WP3 一起）。
 
 ## 已经达到的验收标准
 
@@ -90,7 +91,7 @@
 
 - 审核线程复核 #181 评审的修改（#LINKS_PR）。
 - 0B 在 C1 的 `open_link` 加上入口；WP0 把 `tools/testvectors/usir_ref.py` 和 `contracts/events/defs.schema.json` 的服务器名也改成只认小写，并给账号 ID 的样例加上大写服务器名的反例。
-- WP3 的 PR 4b（交叉签名的重置、`cross_signing_master_secret`、`set_secret_under`）和 4c（从备份恢复会话密钥、删掉别的备份版本），以及上面第 3 条要它补的方法。
+- WP3 的 PR 4c（从备份恢复会话密钥、删掉别的备份版本；4b 已在 #352 合并），以及上面第 2 条要它补的方法。
 - Ak 定“没有绑定”的账号只认当面扫码，还是比对表情也算（#294 复核的一般 5）：现在按只认当面扫码做，改的话只动 `IdentityCheck::action` 的一行和 identity.md 的两处。
 - 审核线程复核 #FOLLOWUP_PR。
 

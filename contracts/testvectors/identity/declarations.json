@@ -1668,6 +1668,22 @@
       "expected_user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test",
       "actual_master_key": "_wg3ohbk_D4qUffqaJXCzjkB8QSRSPJxBcq9AtVO6cc",
       "result": "malformed"
+    },
+    {
+      "id": "one-rotation-text",
+      "note": "The one-rotation declaration as text.",
+      "text": "{\"v\": 1, \"ctx\": \"usir:identity-declaration:v1\", \"root_key\": \"3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc\", \"current_key\": \"PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY\", \"chain\": [{\"v\": 1, \"ctx\": \"usir:key-rotation:v1\", \"prev_key\": \"3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc\", \"new_key\": \"PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY\", \"ts\": 1797552000000, \"sig\": \"Q0bGO5udB9RNh1-XFuHFdd7bW3r54vRsQyComM1weOIj3PEuwEGLcwCGYMdH-SIhm9jWqOOO2n5UUUwT8_lJDw\"}], \"user_id\": \"@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test\", \"cross_signing_master_key\": \"_wg3ohbk_D4qUffqaJXCzjkB8QSRSPJxBcq9AtVO6cc\", \"ts\": 1797552000000, \"master_sig\": \"3uf4V4Wz_Ms6X4u2qKvCsc9RnfXGuAm13rFSS8xAiyCEqpLRaOsYTxy59xliR02-kHEqgYbCVuf0GxmsG2BEBA\", \"sig\": \"DIIHIC72nqHUOQUEE2vauV0G-yXiDnNi61RF5MEHNsr9yS_3ARdZN3ExCM2NAUQMzJEVfoS50v3n6Qa31VR4Aw\"}",
+      "expected_user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test",
+      "actual_master_key": "_wg3ohbk_D4qUffqaJXCzjkB8QSRSPJxBcq9AtVO6cc",
+      "result": "valid"
+    },
+    {
+      "id": "duplicate-in-chain",
+      "note": "Inside a rotation statement of the chain: a parser that keeps the last value would see a valid declaration.",
+      "text": "{\"v\": 1, \"ctx\": \"usir:identity-declaration:v1\", \"root_key\": \"3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc\", \"current_key\": \"PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY\", \"chain\": [{\"v\": 1, \"ctx\": \"usir:key-rotation:v1\", \"prev_key\": \"3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc\", \"new_key\": \"iHbV8NaHoYXHDdsydkkWwcXvoyMeO3eZvMq1lhVHEGc\", \"new_key\": \"PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY\", \"ts\": 1797552000000, \"sig\": \"Q0bGO5udB9RNh1-XFuHFdd7bW3r54vRsQyComM1weOIj3PEuwEGLcwCGYMdH-SIhm9jWqOOO2n5UUUwT8_lJDw\"}], \"user_id\": \"@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test\", \"cross_signing_master_key\": \"_wg3ohbk_D4qUffqaJXCzjkB8QSRSPJxBcq9AtVO6cc\", \"ts\": 1797552000000, \"master_sig\": \"3uf4V4Wz_Ms6X4u2qKvCsc9RnfXGuAm13rFSS8xAiyCEqpLRaOsYTxy59xliR02-kHEqgYbCVuf0GxmsG2BEBA\", \"sig\": \"DIIHIC72nqHUOQUEE2vauV0G-yXiDnNi61RF5MEHNsr9yS_3ARdZN3ExCM2NAUQMzJEVfoS50v3n6Qa31VR4Aw\"}",
+      "expected_user_id": "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test",
+      "actual_master_key": "_wg3ohbk_D4qUffqaJXCzjkB8QSRSPJxBcq9AtVO6cc",
+      "result": "malformed"
     }
   ],
   "rotations": [

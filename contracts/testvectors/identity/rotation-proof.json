@@ -4,7 +4,7 @@
   "license": "AGPL-3.0-only",
   "name": "identity/rotation-proof",
   "spec": "contracts/formats/identity.md",
-  "description": "Proofs of possession (usir:key-rotation-proof:v1) that come with a key rotation, as the server checks them: signed by the rotation's new_key, for this server, from the account's current key. The server's own bookkeeping (keys it already knows, a full chain) is not covered.",
+  "description": "Proofs of possession (usir:key-rotation-proof:v1) that come with a key rotation, as the server checks them: signed by the rotation's new_key, for this server, from the account's current key. The server's own bookkeeping (keys it already knows, a full chain) is not covered. texts holds proofs as JSON text, as the server reads them from the request body, checked after a strict parse; the rotation statement inside is read under the same rules.",
   "keys": [
     {
       "id": "alice root",
@@ -434,6 +434,75 @@
       "current_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
       "now_ms": 1797555600000,
       "result": "bad_sig_encoding"
+    }
+  ],
+  "texts": [
+    {
+      "id": "valid-text",
+      "text": "{\"v\": 1, \"ctx\": \"usir:key-rotation-proof:v1\", \"server_name\": \"hs1.usir.test\", \"rotation\": {\"v\": 1, \"ctx\": \"usir:key-rotation:v1\", \"prev_key\": \"3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc\", \"new_key\": \"PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY\", \"ts\": 1797552000000, \"sig\": \"Q0bGO5udB9RNh1-XFuHFdd7bW3r54vRsQyComM1weOIj3PEuwEGLcwCGYMdH-SIhm9jWqOOO2n5UUUwT8_lJDw\"}, \"ts\": 1797555600000, \"sig\": \"h_2FYFKWfL_p2byfnFjgudUA5Qs7aGSMAwSiNoSk4GdOVR1SQ28MtGQL-A8uH6M2BjHiW7AO3onUKAj3lpR4Dw\"}",
+      "server_name": "hs1.usir.test",
+      "current_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+      "now_ms": 1797555600000,
+      "result": "valid"
+    },
+    {
+      "id": "ts-float",
+      "text": "{\"v\": 1, \"ctx\": \"usir:key-rotation-proof:v1\", \"server_name\": \"hs1.usir.test\", \"rotation\": {\"v\": 1, \"ctx\": \"usir:key-rotation:v1\", \"prev_key\": \"3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc\", \"new_key\": \"PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY\", \"ts\": 1797552000000, \"sig\": \"Q0bGO5udB9RNh1-XFuHFdd7bW3r54vRsQyComM1weOIj3PEuwEGLcwCGYMdH-SIhm9jWqOOO2n5UUUwT8_lJDw\"}, \"ts\": 1797555600000.0, \"sig\": \"h_2FYFKWfL_p2byfnFjgudUA5Qs7aGSMAwSiNoSk4GdOVR1SQ28MtGQL-A8uH6M2BjHiW7AO3onUKAj3lpR4Dw\"}",
+      "server_name": "hs1.usir.test",
+      "current_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+      "now_ms": 1797555600000,
+      "result": "malformed"
+    },
+    {
+      "id": "rotation-ts-float",
+      "note": "The rotation statement inside is read under the same limits.",
+      "text": "{\"v\": 1, \"ctx\": \"usir:key-rotation-proof:v1\", \"server_name\": \"hs1.usir.test\", \"rotation\": {\"v\": 1, \"ctx\": \"usir:key-rotation:v1\", \"prev_key\": \"3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc\", \"new_key\": \"PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY\", \"ts\": 1797552000000.0, \"sig\": \"Q0bGO5udB9RNh1-XFuHFdd7bW3r54vRsQyComM1weOIj3PEuwEGLcwCGYMdH-SIhm9jWqOOO2n5UUUwT8_lJDw\"}, \"ts\": 1797555600000, \"sig\": \"h_2FYFKWfL_p2byfnFjgudUA5Qs7aGSMAwSiNoSk4GdOVR1SQ28MtGQL-A8uH6M2BjHiW7AO3onUKAj3lpR4Dw\"}",
+      "server_name": "hs1.usir.test",
+      "current_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+      "now_ms": 1797555600000,
+      "result": "malformed"
+    },
+    {
+      "id": "duplicate-server-name",
+      "note": "A parser that keeps the last value would see a valid proof.",
+      "text": "{\"v\": 1, \"ctx\": \"usir:key-rotation-proof:v1\", \"server_name\": \"hs2.usir.test\", \"server_name\": \"hs1.usir.test\", \"rotation\": {\"v\": 1, \"ctx\": \"usir:key-rotation:v1\", \"prev_key\": \"3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc\", \"new_key\": \"PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY\", \"ts\": 1797552000000, \"sig\": \"Q0bGO5udB9RNh1-XFuHFdd7bW3r54vRsQyComM1weOIj3PEuwEGLcwCGYMdH-SIhm9jWqOOO2n5UUUwT8_lJDw\"}, \"ts\": 1797555600000, \"sig\": \"h_2FYFKWfL_p2byfnFjgudUA5Qs7aGSMAwSiNoSk4GdOVR1SQ28MtGQL-A8uH6M2BjHiW7AO3onUKAj3lpR4Dw\"}",
+      "server_name": "hs1.usir.test",
+      "current_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+      "now_ms": 1797555600000,
+      "result": "malformed"
+    },
+    {
+      "id": "duplicate-in-rotation",
+      "note": "Inside the rotation statement: a parser that keeps the last value would see a valid proof.",
+      "text": "{\"v\": 1, \"ctx\": \"usir:key-rotation-proof:v1\", \"server_name\": \"hs1.usir.test\", \"rotation\": {\"v\": 1, \"ctx\": \"usir:key-rotation:v1\", \"prev_key\": \"3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc\", \"new_key\": \"iHbV8NaHoYXHDdsydkkWwcXvoyMeO3eZvMq1lhVHEGc\", \"new_key\": \"PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY\", \"ts\": 1797552000000, \"sig\": \"Q0bGO5udB9RNh1-XFuHFdd7bW3r54vRsQyComM1weOIj3PEuwEGLcwCGYMdH-SIhm9jWqOOO2n5UUUwT8_lJDw\"}, \"ts\": 1797555600000, \"sig\": \"h_2FYFKWfL_p2byfnFjgudUA5Qs7aGSMAwSiNoSk4GdOVR1SQ28MtGQL-A8uH6M2BjHiW7AO3onUKAj3lpR4Dw\"}",
+      "server_name": "hs1.usir.test",
+      "current_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+      "now_ms": 1797555600000,
+      "result": "malformed"
+    },
+    {
+      "id": "lone-surrogate",
+      "text": "{\"v\": 1, \"ctx\": \"usir:key-rotation-proof:v1\", \"server_name\": \"\\ud800\", \"rotation\": {\"v\": 1, \"ctx\": \"usir:key-rotation:v1\", \"prev_key\": \"3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc\", \"new_key\": \"PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY\", \"ts\": 1797552000000, \"sig\": \"Q0bGO5udB9RNh1-XFuHFdd7bW3r54vRsQyComM1weOIj3PEuwEGLcwCGYMdH-SIhm9jWqOOO2n5UUUwT8_lJDw\"}, \"ts\": 1797555600000, \"sig\": \"h_2FYFKWfL_p2byfnFjgudUA5Qs7aGSMAwSiNoSk4GdOVR1SQ28MtGQL-A8uH6M2BjHiW7AO3onUKAj3lpR4Dw\"}",
+      "server_name": "hs1.usir.test",
+      "current_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+      "now_ms": 1797555600000,
+      "result": "malformed"
+    },
+    {
+      "id": "not-json",
+      "text": "{\"v\": 1, \"ctx\": \"usir:key-rotation-proof:v1\", \"server_name\": \"hs1.usir.test\", \"rotation\": {\"v\": 1, \"ctx\": \"usir:key-rotation:v1\", \"prev_key\": \"3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc\", \"new_key\": \"PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY\", \"ts\": 1797552000000, \"sig\": \"Q0bGO5udB9RNh1-XFuHFdd7bW3r54vRsQyComM1weOIj3PEuwEGLcwCGYMdH-SIhm9jWqOOO2n5UUUwT8_lJDw\"}, \"ts\": 1797555600000, \"sig\": \"h_2FYFKWfL_p2byfnFjgudUA5Qs7aGSMAwSiNoSk4GdOVR1SQ28MtGQL-A8uH6M2BjHiW7AO3onUKAj3lpR4Dw\"",
+      "server_name": "hs1.usir.test",
+      "current_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+      "now_ms": 1797555600000,
+      "result": "malformed"
+    },
+    {
+      "id": "trailing-text",
+      "text": "{\"v\": 1, \"ctx\": \"usir:key-rotation-proof:v1\", \"server_name\": \"hs1.usir.test\", \"rotation\": {\"v\": 1, \"ctx\": \"usir:key-rotation:v1\", \"prev_key\": \"3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc\", \"new_key\": \"PUjb-WUmSaDlR3wJwNSg2dAP4Q6KF8qLdSAPU_iUgtY\", \"ts\": 1797552000000, \"sig\": \"Q0bGO5udB9RNh1-XFuHFdd7bW3r54vRsQyComM1weOIj3PEuwEGLcwCGYMdH-SIhm9jWqOOO2n5UUUwT8_lJDw\"}, \"ts\": 1797555600000, \"sig\": \"h_2FYFKWfL_p2byfnFjgudUA5Qs7aGSMAwSiNoSk4GdOVR1SQ28MtGQL-A8uH6M2BjHiW7AO3onUKAj3lpR4Dw\"} x",
+      "server_name": "hs1.usir.test",
+      "current_key": "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+      "now_ms": 1797555600000,
+      "result": "malformed"
     }
   ]
 }

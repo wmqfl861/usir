@@ -451,6 +451,8 @@ def identity_declarations() -> dict[str, Any]:
 
     # Declarations as JSON text, as a module or the app may read them.
     d0_text = json.dumps(d0)
+    d1_text = json.dumps(d1)
+    assert d1_text.count('"new_key": ') == 1
     def text_with(old: str, replacement: str) -> str:
         assert old in d0_text, old
         return d0_text.replace(old, replacement, 1)
@@ -475,6 +477,10 @@ def identity_declarations() -> dict[str, Any]:
         ("depth-129", json.dumps(deep_too), None),
         ("not-json", d0_text[:-1], None),
         ("trailing-text", d0_text + " x", None),
+        ("one-rotation-text", d1_text, "The one-rotation declaration as text."),
+        ("duplicate-in-chain", d1_text.replace('"new_key": ', f'"new_key": "{MALLORY.b64}", "new_key": ', 1),
+         "Inside a rotation statement of the chain: a parser that keeps the last value would see a valid "
+         "declaration."),
     ]
     texts = []
     for case_id, text, note in text_cases:
@@ -855,14 +861,55 @@ def identity_rotation_proof() -> dict[str, Any]:
             }
         )
         out.append(case)
+
+    # The proof as JSON text, as the server reads it from the request body (C3 rotateKey).
+    proof_text = json.dumps(proof)
+
+    def text_with(old: str, replacement: str) -> str:
+        assert proof_text.count(old) == 1, old
+        return proof_text.replace(old, replacement)
+
+    text_cases: list[tuple[str, str, str | None]] = [
+        ("valid-text", proof_text, None),
+        ("ts-float", text_with(f'"ts": {now}', f'"ts": {now}.0'), None),
+        ("rotation-ts-float", text_with(f'"ts": {r1["ts"]}', f'"ts": {r1["ts"]}.0'),
+         "The rotation statement inside is read under the same limits."),
+        ("duplicate-server-name", text_with('"server_name": ', f'"server_name": "{OTHER_SERVER}", "server_name": '),
+         "A parser that keeps the last value would see a valid proof."),
+        ("duplicate-in-rotation", text_with('"new_key": ', f'"new_key": "{MALLORY.b64}", "new_key": '),
+         "Inside the rotation statement: a parser that keeps the last value would see a valid proof."),
+        ("lone-surrogate", text_with(f'"server_name": "{SERVER}"', '"server_name": "\\ud800"'), None),
+        ("not-json", proof_text[:-1], None),
+        ("trailing-text", proof_text + " x", None),
+    ]
+    texts = []
+    for case_id, text, note in text_cases:
+        case = {"id": case_id}
+        if note:
+            case["note"] = note
+        obj = idref.parse_text(text)
+        result = "malformed" if obj is idref.NOT_JSON else idref.verify_rotation_proof(obj, SERVER, ROOT.public, now)
+        case.update(
+            {
+                "text": text,
+                "server_name": SERVER,
+                "current_key": ROOT.b64,
+                "now_ms": now,
+                "result": result,
+            }
+        )
+        texts.append(case)
     return vector_file(
         "identity/rotation-proof",
         SPEC,
         "Proofs of possession (usir:key-rotation-proof:v1) that come with a key rotation, as the server "
         "checks them: signed by the rotation's new_key, for this server, from the account's current key. "
-        "The server's own bookkeeping (keys it already knows, a full chain) is not covered.",
+        "The server's own bookkeeping (keys it already knows, a full chain) is not covered. texts holds "
+        "proofs as JSON text, as the server reads them from the request body, checked after a strict "
+        "parse; the rotation statement inside is read under the same rules.",
         keys=[k.section() for k in (ROOT, SECOND, THIRD, MALLORY)],
         cases=out,
+        texts=texts,
     )
 
 

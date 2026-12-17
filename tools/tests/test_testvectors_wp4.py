@@ -530,6 +530,9 @@ def test_declaration_texts_agree_with_a_second_verifier() -> None:
         assert master is not None
         result = _check_declaration(_strict_json(case["text"]), case["expected_user_id"], master)
         assert result == case["result"], case["id"]
+    # A duplicate key inside a chain's rotation statement: the last value alone is the valid declaration.
+    assert json.loads(cases["duplicate-in-chain"]["text"]) == json.loads(cases["one-rotation-text"]["text"])
+    assert (cases["one-rotation-text"]["result"], cases["duplicate-in-chain"]["result"]) == ("valid", "malformed")
     # The two cases on the depth limit: the same declaration, ext nested to 128 and 129 levels.
     assert [_depth(json.loads(cases[i]["text"])) for i in ("depth-128", "depth-129")] == [128, 129]
     assert (cases["depth-128"]["result"], cases["depth-129"]["result"]) == ("valid", "malformed")
@@ -633,13 +636,24 @@ def _check_proof(proof: Any, server_name: str, current_key: bytes, now_ms: int) 
 
 
 def test_rotation_proofs_agree_with_a_second_verifier() -> None:
+    data = _load("identity/rotation-proof.json")
     reasons = set()
-    for case in _load("identity/rotation-proof.json")["cases"]:
+    for case in data["cases"]:
         current_key = _key(case["current_key"])
         assert current_key is not None
         result = _check_proof(case["proof"], case["server_name"], current_key, case["now_ms"])
         assert result == case["result"], case["id"]
         reasons.add(result)
+    texts = {c["id"]: c for c in data["texts"]}
+    for case in texts.values():
+        current_key = _key(case["current_key"])
+        assert current_key is not None
+        result = _check_proof(_strict_json(case["text"]), case["server_name"], current_key, case["now_ms"])
+        assert result == case["result"], case["id"]
+    # A duplicate key inside the rotation statement: the last value alone would make a valid proof.
+    lenient = json.loads(texts["duplicate-in-rotation"]["text"])
+    assert lenient == json.loads(texts["valid-text"]["text"])
+    assert texts["duplicate-in-rotation"]["result"] == "malformed"
     assert reasons == {
         "valid",
         "malformed",

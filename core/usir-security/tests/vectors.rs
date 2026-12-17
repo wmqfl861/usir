@@ -600,6 +600,15 @@ fn rotation_proofs() {
         );
         assert_eq!(result_of(result, |e| e.code()), text(case, "result"), "{}", id(case));
     }
+    for case in cases(&data, "texts") {
+        let result = rotation_proof::verify_rotation_proof_text(
+            text(case, "text"),
+            text(case, "server_name"),
+            &key32(text(case, "current_key")),
+            Timestamp::from_millis(case["now_ms"].as_i64().unwrap()),
+        );
+        assert_eq!(result_of(result, |e| e.code()), text(case, "result"), "{}", id(case));
+    }
     // The first case, built again: the root key rotates to the second key.
     let case = cases(&data, "cases")
         .iter()
