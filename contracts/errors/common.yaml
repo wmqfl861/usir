@@ -17,7 +17,7 @@ errors:
     params: [action]
   - code: USIR_ROOM_NOT_ALLOWED
     http: 403
-    doc: 房间既不是私聊也不是社群的频道，本服务器的用户不能加入
+    doc: 房间既不是私聊也不是社群的空间或频道，本服务器的用户不能加入，其他服务器也不能邀请他们
     via: callback
   - code: USIR_SERVICE_UNAVAILABLE
     http: 503

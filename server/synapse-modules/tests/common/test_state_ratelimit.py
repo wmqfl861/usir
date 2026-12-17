@@ -41,7 +41,12 @@ def test_counters_expire() -> None:
     assert resolve(store.incr("c", amount=1, ttl_ms=1000, now_ms=0)) == 1
     assert resolve(store.incr("c", amount=2, ttl_ms=1000, now_ms=999)) == 3
     assert resolve(store.get("c", now_ms=999)) == 3
+    assert resolve(store.expires_in_ms("c", now_ms=400)) == 600  # from the first increment
     assert resolve(store.get("c", now_ms=1000)) == 0
+    assert resolve(store.expires_in_ms("c", now_ms=1000)) == 0
+    assert resolve(store.expires_in_ms("unset", now_ms=0)) == 0
+    resolve(store.take("bucket", rate_per_s=1.0, burst=1, cost=1, now_ms=0))
+    assert resolve(store.expires_in_ms("bucket", now_ms=0)) == 0  # not a counter
     assert resolve(store.incr("c", amount=1, ttl_ms=1000, now_ms=1000)) == 1  # new window
     resolve(store.delete("c"))
     assert resolve(store.get("c", now_ms=1000)) == 0

@@ -158,6 +158,9 @@ def http_checks() -> None:
 
     status, _ = request("POST", "/_usir/client/v1/auth/dev/login", {"v": 1})
     report(status == 404, f"开发登录的路径不存在（{status}）")
+    # Without a token: 401 if the development package were there, 404 when it is not.
+    status, _ = request("GET", "/_usir/client/v1/auth/dev/dm_rules")
+    report(status == 404, f"关掉私聊规则的开关不存在，私聊规则全部生效（{status}）")
 
     status, _ = request("GET", "/_synapse/admin/v1/server_version")
     report(status == 404, f"Synapse 的管理接口不对外（{status}）")
