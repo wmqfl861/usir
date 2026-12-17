@@ -1,0 +1,156 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// The page of blocked servers against a stand-in admin API: the list, blocking a server or
+// a domain, the note, and lifting a block after a confirmation.
+import { render } from "preact";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { AdminApi } from "../src/api.ts";
+import type { BlockedServer } from "../src/governance.ts";
+import { ServersPage } from "../src/server-pages.tsx";
+import { COMMON_TEXT as C, formatTime, SERVER_TEXT as S } from "../src/strings.ts";
+import { called, dom } from "./dom.ts";
+import { FakeServer } from "./fake.ts";
+
+const API = "/_usir/admin/v1";
+const LIST = `${API}/blocked_servers`;
+const NOW = 1_765_000_000_000;
+
+let root: HTMLElement;
+let page: ReturnType<typeof dom>;
+
+beforeEach(() => {
+  root = document.createElement("div");
+  document.body.append(root);
+  page = dom(root);
+});
+
+afterEach(() => {
+  render(null, root);
+  root.remove();
+});
+
+function show(server: FakeServer, items: BlockedServer[], onSessionEnded: () => void = () => {}) {
+  server.answer("GET", LIST, 200, { v: 1, items });
+  render(<ServersPage api={new AdminApi(server.fetch)} onSessionEnded={onSessionEnded} />, root);
+}
+
+function form(): HTMLFormElement {
+  const found = root.querySelector<HTMLFormElement>("section form");
+  if (found === null) {
+    throw new Error("no form");
+  }
+  return found;
+}
+
+function names(): string[] {
+  return page.entries().map((entry) => entry.querySelector("h3")?.textContent ?? "");
+}
+
+const SPAM: BlockedServer = { entry: "spam.example", note: "群发广告", blocked_ts: NOW };
+
+describe("the blocked servers", () => {
+  it("are listed by entry with their time and note", async () => {
+    const server = new FakeServer();
+    show(server, [{ entry: "*.bad.example", blocked_ts: NOW - 1 }, SPAM]);
+
+    await vi.waitFor(() => expect(names()).toEqual(["*.bad.example", "spam.example"]));
+    expect(page.entries()[1]?.textContent).toContain(S.blockedAt(formatTime(NOW)));
+    expect(page.entries()[1]?.textContent).toContain(C.note("群发广告"));
+    expect(page.entries()[0]?.querySelector(".note")).toBeNull();
+    expect(root.textContent).toContain(S.hint);
+  });
+
+  it("take a server in lower case, or every server below a domain, with a note", async () => {
+    const server = new FakeServer();
+    server.answer("PUT", `${LIST}/spam.example`, 200, { v: 1, server: SPAM });
+    server.answer("PUT", `${LIST}/*.bad.example`, 200, {
+      v: 1,
+      server: { entry: "*.bad.example", blocked_ts: NOW + 1 },
+    });
+    show(server, [{ entry: "zzz.example", blocked_ts: NOW - 1 }]);
+    await vi.waitFor(() => expect(names()).toEqual(["zzz.example"]));
+
+    page.type(form().querySelector("input"), " Spam.Example ");
+    page.type(form().querySelector("textarea"), " 群发广告 ");
+    page.submit(form());
+    expect(await called(server, "PUT", `${LIST}/spam.example`)).toEqual({
+      v: 1,
+      note: "群发广告",
+    });
+    await vi.waitFor(() => expect(names()).toEqual(["spam.example", "zzz.example"]));
+    expect((form().querySelector("input") as HTMLInputElement).value).toBe("");
+    expect((form().querySelector("textarea") as HTMLTextAreaElement).value).toBe("");
+
+    page.type(form().querySelector("input"), "*.bad.example");
+    page.submit(form());
+    expect(await called(server, "PUT", `${LIST}/*.bad.example`)).toEqual({ v: 1 });
+    await vi.waitFor(() =>
+      expect(names()).toEqual(["*.bad.example", "spam.example", "zzz.example"]),
+    );
+  });
+
+  it("refuse what is no entry without asking", async () => {
+    const server = new FakeServer();
+    show(server, []);
+    await page.shows(C.empty);
+    for (const bad of ["spam.example:8448", "*.", "spam example", "https://spam.example", "**.x"]) {
+      page.type(form().querySelector("input"), bad);
+      page.submit(form());
+      await page.shows(S.badEntry);
+    }
+    expect(server.calls).toHaveLength(1);
+  });
+
+  it("cannot hold this server itself", async () => {
+    const server = new FakeServer();
+    server.answer("PUT", `${LIST}/hs1.usir.test`, 400, { errcode: "M_INVALID_PARAM" });
+    show(server, []);
+    await page.shows(C.empty);
+    page.type(form().querySelector("input"), "hs1.usir.test");
+    page.submit(form());
+    await page.shows(S.own);
+    expect((form().querySelector("input") as HTMLInputElement).value).toBe("hs1.usir.test");
+  });
+
+  it("change their note, and lose their block after a confirmation", async () => {
+    const server = new FakeServer();
+    server.answer("PUT", `${LIST}/spam.example`, 200, {
+      v: 1,
+      server: { ...SPAM, note: "群发广告，屡教不改" },
+    });
+    server.queue("DELETE", `${LIST}/spam.example`, {
+      status: 404,
+      body: { errcode: "M_NOT_FOUND" },
+    });
+    server.answer("DELETE", `${LIST}/spam.example`, 200, { v: 1 });
+    show(server, [SPAM]);
+    await vi.waitFor(() => expect(names()).toEqual(["spam.example"]));
+
+    page.click(page.button(S.editNote, page.entries()[0]));
+    const note = page.entries()[0]?.querySelector("textarea") as HTMLTextAreaElement;
+    expect(note.value).toBe("群发广告");
+    page.type(note, "群发广告，屡教不改");
+    page.submit(page.entries()[0]?.querySelector("form"));
+    expect(await called(server, "PUT", `${LIST}/spam.example`)).toEqual({
+      v: 1,
+      note: "群发广告，屡教不改",
+    });
+    await page.shows(C.note("群发广告，屡教不改"));
+
+    page.click(page.button(S.unblock, page.entries()[0]));
+    expect(page.entries()[0]?.querySelector(".confirm")?.textContent).toBe(S.unblockHint);
+    expect(server.callsTo("DELETE", `${LIST}/spam.example`)).toEqual([]);
+    page.click(page.button(S.unblock, page.entries()[0]));
+    await page.shows(S.notFound);
+    page.click(page.button(S.unblock, page.entries()[0]));
+    await vi.waitFor(() => expect(names()).toEqual([]));
+    expect(server.callsTo("DELETE", `${LIST}/spam.example`)[1]?.init.body).toBeUndefined();
+  });
+
+  it("leave the page when the backend session has ended", async () => {
+    const server = new FakeServer();
+    server.answer("GET", LIST, 401, { errcode: "USIR_ADMIN_SESSION_INVALID" });
+    const ended = vi.fn();
+    render(<ServersPage api={new AdminApi(server.fetch)} onSessionEnded={ended} />, root);
+    await vi.waitFor(() => expect(ended).toHaveBeenCalledOnce());
+  });
+});

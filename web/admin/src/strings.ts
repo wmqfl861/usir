@@ -1,6 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // The texts of the backend. Chinese for now; an English set can follow the same keys.
 
+import {
+  USIR_AUTH_OWNS_COMMUNITIES,
+  USIR_COMMUNITY_NOT_FOUND,
+  USIR_GOVERNANCE_APPEAL_PERIOD,
+  USIR_GOVERNANCE_IS_LOCAL,
+  USIR_GOVERNANCE_NOT_LOCAL,
+  USIR_GOVERNANCE_NOT_SUSPENDED,
+} from "../../shared/error_codes.ts";
 import { ApiError } from "./api.ts";
 import { DirectoryError, type ListingStatus } from "./directory.ts";
 
@@ -119,6 +127,217 @@ export const REPORT_TEXT = {
   resolveHint: "处理结果只记在这台服务器上，不通知举报人，也不告诉别的服务器。",
   changeResolution: "改处理结果",
 } as const;
+
+export const ACCOUNT_TEXT = {
+  lookup: "查找一个账号",
+  userIdLabel: "账号 ID",
+  userIdPlaceholder: "@名字:服务器名",
+  find: "查找",
+  badUserId: "这不是账号 ID，格式是 @名字:服务器名，名字只有小写字母、数字和 ._=/+-。",
+  list: "列出",
+  suspendedList: "暂停中的账号",
+  deactivatedList: "已停用的账号",
+  created: (time: string) => `${time} 注册`,
+  suspendedAt: (time: string) => `${time} 起暂停`,
+  appealUntil: (time: string) => `申诉期到 ${time}`,
+  deactivatedAt: (time: string) => `${time} 停用`,
+  tierUpgrade: (time: string) => `${time} 升到普通额度`,
+  suspend: "暂停",
+  unsuspend: "恢复",
+  editNote: "改备注",
+  deactivate: "停用",
+  suspendHint:
+    "暂停以后，这个账号还能登录、阅读、退出房间和删除自己的消息，别的都做不了。申诉期从现在开始算，到期以前只能保持暂停或者恢复，不能停用。",
+  deactivateHint:
+    "停用不能撤销：这个账号 ID 永远不能再注册，它用过的邮箱、手机号和第三方账号也不能再注册新账号。名下还有社群的，要先在“社群”一页关闭它们。",
+  confirmUserId: (userId: string) => `确认停用：请再输入一遍账号 ID ${userId}`,
+  inAppeal: (time: string) => `还在申诉期内，${time} 以后才能停用。`,
+  final: "已停用，不能恢复。",
+  ownsCommunities: (count: number) =>
+    `这个账号名下还有 ${count} 个社群，要先在“社群”一页关闭它们，才能停用。`,
+  notSuspended: "这个账号没有处于暂停状态，请刷新后再看。",
+  notLocal: "只能处理本服务器的账号。",
+  invalid: "服务器不接受这个请求：服务账号不能暂停或停用，或者填写的内容不对。",
+  notFound: "没有这个账号，或者它已经停用了，请刷新后再看。",
+} as const;
+
+export const ACCOUNT_STATES = {
+  active: "正常",
+  suspended: "暂停中",
+  deactivated: "已停用",
+} as const;
+
+export const ACCOUNT_TIERS = {
+  low: "低档额度",
+  standard: "普通额度",
+} as const;
+
+export const COMMUNITY_TEXT = {
+  act: "处理一个社群",
+  choose: "确定",
+  close: "关闭社群",
+  closeHint:
+    "关闭不能撤销：社群从目录下架，成员被移出，房间被删除，服务器不再重建它。只能关闭建在本服务器上的社群；别的服务器上的社群请在下面屏蔽。",
+  spaceIdLabel: "社群的空间 ID",
+  spaceIdPlaceholder: "! 开头的房间 ID",
+  badSpaceId: "这不是房间 ID，格式是 ! 开头的一串字母、数字和 ._~+/=:-。",
+  confirmClose: (spaceId: string) => `确认关闭：请再输入一遍空间 ID ${spaceId}`,
+  closed: "已经关闭，服务器会在后台移出成员、删除房间。",
+  blockedNow: "已经屏蔽，见下面的“屏蔽的社群”。",
+  blocked: "屏蔽的社群",
+  blockHint:
+    "屏蔽别的服务器上的社群：本服务器的用户退出它的空间和频道，不能再加入，双向的邀请都被拒，经本服务器搜索目录时也不再出现。别的服务器上的副本不受影响。",
+  block: "屏蔽",
+  unblock: "解除屏蔽",
+  unblockHint: "解除以后，已经退出的成员不会自动回来。",
+  editNote: "改备注",
+  blockedAt: (time: string) => `${time} 屏蔽`,
+  createdOn: (server: string) => `建在 ${server}`,
+  delistToo: "也在目录里下架",
+  delistHint:
+    "下架以后，目录不再收录这个社群，它的服务器再提交也不收，直到在“目录里的社群”一页恢复它。",
+  delisted: "目录里已经下架。",
+  notListed: "目录里没有这个社群，不用下架。",
+  notLocal: "这个社群不是建在本服务器上的，不能在这里关闭，请屏蔽它。",
+  isLocal: "这个社群建在本服务器上，不能屏蔽，请关闭它。",
+  notFound: "没有这个社群：它可能已经关闭了，或者这不是社群的空间。",
+} as const;
+
+export const MEDIA_TEXT = {
+  find: "按地址处理一个文件",
+  uriLabel: "文件的地址",
+  uriPlaceholder: "mxc://服务器名/文件 ID",
+  badUri: "这不是文件的地址，格式是 mxc://服务器名/文件 ID。",
+  choose: "确定",
+  community: "一个社群在这台服务器上的文件",
+  communityHint: "列出本服务器的用户为这个社群上传的文件，社群建在别的服务器上的也可以。新的在前。",
+  list: "列出",
+  noCommunity: "这台服务器不知道这个社群，也没有它的文件。",
+  noFileList: "这台服务器还列不出社群的文件。",
+  inRoom: (roomId: string) => `在 ${roomId}`,
+  quarantine: "隔离",
+  unquarantine: "解除隔离",
+  delete: "删除",
+  quarantineHint:
+    "隔离以后这台服务器不再提供这个文件。本服务器的文件，和别的服务器的文件在这里的副本，都可以隔离；别的服务器保存的副本不受影响。",
+  deleteHint:
+    "删除不能撤销，只能删除本服务器的文件，社群的文件空间随之退回。别的服务器的文件请隔离。",
+  confirmDelete: "确认删除",
+  quarantined: "已经隔离。",
+  unquarantined: "已经解除隔离。",
+  deleted: "已经删除。",
+  quarantinedFlag: "已隔离",
+  uploaded: (user: string, time: string) => `${user} 在 ${time} 上传`,
+  notFound: "这台服务器上没有这个文件。",
+  notLocal: "这是别的服务器的文件，不能在这里删除，请隔离。",
+} as const;
+
+export const SERVER_TEXT = {
+  add: "屏蔽一台服务器",
+  list: "屏蔽名单",
+  entryLabel: "服务器名，或者 *. 加域名",
+  entryPlaceholder: "spam.example 或 *.spam.example",
+  badEntry:
+    "这不是服务器名：写不带端口的服务器名，或者 *. 加一个域名（只匹配它下面的服务器，不含它自己）。",
+  block: "屏蔽",
+  unblock: "解除屏蔽",
+  editNote: "改备注",
+  blockedAt: (time: string) => `${time} 屏蔽`,
+  hint: "屏蔽立刻生效：入口代理拒绝它的联邦请求，它的用户发的消息不显示，本服务器的用户不能加入建在它上面的房间、社群和私聊，也不能邀请它的用户，它发来的邀请被拒。有些情形拦不住，见 docs/adr/0004-server-blocking.md。",
+  unblockHint: "解除以后，已经退出的用户不会自动回来。",
+  own: "不能屏蔽本服务器自己，也不能写一个匹配它的条目。",
+  notFound: "名单里没有这一条，可能已经被别的运营者解除了。",
+} as const;
+
+/** What to tell the operator about a failed call on an account. */
+export function accountNotice(error: unknown): string {
+  if (error instanceof ApiError) {
+    switch (error.errcode) {
+      case USIR_GOVERNANCE_APPEAL_PERIOD: {
+        const until = error.params.appeal_until_ts;
+        return typeof until === "number"
+          ? ACCOUNT_TEXT.inAppeal(formatTime(until))
+          : ADMIN_TEXT.conflict;
+      }
+      case USIR_AUTH_OWNS_COMMUNITIES: {
+        const count = error.params.count;
+        return ACCOUNT_TEXT.ownsCommunities(typeof count === "number" ? count : 1);
+      }
+      case USIR_GOVERNANCE_NOT_SUSPENDED:
+        return ACCOUNT_TEXT.notSuspended;
+      case USIR_GOVERNANCE_NOT_LOCAL:
+        return ACCOUNT_TEXT.notLocal;
+      case "M_INVALID_PARAM":
+        return ACCOUNT_TEXT.invalid;
+    }
+    if (error.status === 404) {
+      return ACCOUNT_TEXT.notFound;
+    }
+  }
+  return adminNotice(error);
+}
+
+/** What to tell the operator about a failed call on a community. */
+export function communityNotice(error: unknown): string {
+  if (error instanceof ApiError) {
+    switch (error.errcode) {
+      case USIR_GOVERNANCE_NOT_LOCAL:
+        return COMMUNITY_TEXT.notLocal;
+      case USIR_GOVERNANCE_IS_LOCAL:
+        return COMMUNITY_TEXT.isLocal;
+      case USIR_COMMUNITY_NOT_FOUND:
+        return COMMUNITY_TEXT.notFound;
+    }
+  }
+  return adminNotice(error);
+}
+
+/** What to tell the operator about a failed list of a community's files. */
+export function filesNotice(error: unknown): string {
+  if (error instanceof ApiError) {
+    if (error.errcode === USIR_COMMUNITY_NOT_FOUND) {
+      return MEDIA_TEXT.noCommunity;
+    }
+    if (error.errcode === "M_UNRECOGNIZED") {
+      return MEDIA_TEXT.noFileList;
+    }
+  }
+  return adminNotice(error);
+}
+
+/** What to tell the operator about a failed delisting in the directory. */
+export function delistNotice(error: unknown): string {
+  if (error instanceof DirectoryError && error.status === 404 && !error.noDirectory) {
+    return COMMUNITY_TEXT.notListed;
+  }
+  return directoryNotice(error);
+}
+
+/** What to tell the operator about a failed call on a file. */
+export function mediaNotice(error: unknown): string {
+  if (error instanceof ApiError) {
+    if (error.errcode === USIR_GOVERNANCE_NOT_LOCAL) {
+      return MEDIA_TEXT.notLocal;
+    }
+    if (error.status === 404) {
+      return MEDIA_TEXT.notFound;
+    }
+  }
+  return adminNotice(error);
+}
+
+/** What to tell the operator about a failed call on the list of blocked servers. */
+export function serverNotice(error: unknown): string {
+  if (error instanceof ApiError) {
+    if (error.errcode === "M_INVALID_PARAM") {
+      return SERVER_TEXT.own;
+    }
+    if (error.status === 404) {
+      return SERVER_TEXT.notFound;
+    }
+  }
+  return adminNotice(error);
+}
 
 export const ORIGIN_LABELS = {
   local: REPORT_TEXT.local,
@@ -292,6 +511,21 @@ export function directoryNotice(error: unknown): string {
     return NOTICES.rateLimited;
   }
   return NOTICES.unknown;
+}
+
+/** A file size in bytes, KB, MB or GB (of 1024). */
+export function formatSize(bytes: number): string {
+  const units = ["KB", "MB", "GB", "TB"];
+  if (bytes < 1024) {
+    return `${bytes} B`;
+  }
+  let value = bytes / 1024;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  return `${value < 10 ? value.toFixed(1) : Math.round(value)} ${units[unit]}`;
 }
 
 export function formatTime(ts: number): string {

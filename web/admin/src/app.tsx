@@ -4,11 +4,15 @@
 // shows once the module has signed an assertion for this session.
 
 import { useEffect, useState } from "preact/hooks";
+import { AccountsPage } from "./account-pages.tsx";
 import { type AdminApi, ApiError } from "./api.ts";
+import { CommunitiesPage } from "./community-pages.tsx";
 import type { DirectoryApi } from "./directory.ts";
 import { DirectoryPage } from "./directory-pages.tsx";
+import { MediaPage } from "./media-pages.tsx";
 import { ReportsPage } from "./report-pages.tsx";
 import { hrefOf, isDirectoryPage, type PagePath, pageOf, titleOf } from "./routes.ts";
+import { ServersPage } from "./server-pages.tsx";
 import { currentSession, logIn, logOut, type Session, takeLinkToken } from "./session.ts";
 import {
   DIRECTORY_PAGES,
@@ -208,14 +212,18 @@ function Page({
       </section>
     );
   }
+  const props = { api, onSessionEnded };
   return (
     <section>
       <h2>{title}</h2>
-      {page === "reports" ? (
-        <ReportsPage api={api} onSessionEnded={onSessionEnded} />
-      ) : (
-        <p>{TEXT.pending}</p>
+      {page === "reports" && <ReportsPage {...props} />}
+      {page === "accounts" && <AccountsPage {...props} />}
+      {page === "communities" && (
+        <CommunitiesPage {...props} directory={directory} hasDirectory={hasDirectory} />
       )}
+      {page === "media" && <MediaPage {...props} />}
+      {page === "servers" && <ServersPage {...props} />}
+      {(page === "" || page === "invites" || page === "settings") && <p>{TEXT.pending}</p>}
     </section>
   );
 }
