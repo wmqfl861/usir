@@ -76,6 +76,12 @@ pub mod codes {
     /// have replaced the account's cross-signing identity. Nothing is
     /// signed; warn the user (`Conflict`).
     pub const CROSS_SIGNING_NOT_HELD: &str = "USIR_SECURITY_CROSS_SIGNING_NOT_HELD";
+    /// The key was rotated, and the account's master key is one this key
+    /// identity declared with an earlier chain: reset cross-signing first,
+    /// then publish (`identity.md`, "更换密钥的做法"). The app never declares
+    /// a new chain with an old master key, whose private key whoever holds
+    /// the old seed can have too (`Conflict`).
+    pub const CROSS_SIGNING_NOT_RESET: &str = "USIR_SECURITY_CROSS_SIGNING_NOT_RESET";
     /// The logged-in account is not the account of this device's key
     /// identity (`Conflict`).
     pub const OTHER_ACCOUNT: &str = "USIR_SECURITY_OTHER_ACCOUNT";
@@ -85,14 +91,17 @@ pub mod codes {
     /// What the user was shown is not what the last check found: show the
     /// new result and ask again (`Conflict`).
     pub const CHECK_CHANGED: &str = "USIR_SECURITY_CHECK_CHANGED";
-    /// The last check found nothing the user can confirm: a declaration that
-    /// fails, a shorter or forked chain, an old declaration shown again, or
-    /// no declaration although the root ID is known. Only verifying in
-    /// person ends the warning (`Conflict`).
+    /// The last check found nothing the user can confirm: a warning (a
+    /// declaration that fails, a shorter or forked chain, an extended chain
+    /// with the same master key, an old declaration shown again, or no
+    /// declaration although the root ID is known), which only verifying in
+    /// person ends; an unbound key identity, which only verifying in person
+    /// lets through; or no master key at all (`Conflict`).
     pub const NOT_CONFIRMABLE: &str = "USIR_SECURITY_NOT_CONFIRMABLE";
     /// Verifying in person cannot vouch for the account: the master key
-    /// scanned is not the one it uses now, or, for a key identity, there is
-    /// no valid declaration binding it (`Conflict`).
+    /// scanned is not the one it uses now, or, for a key identity, its
+    /// declaration fails, is missing although its root ID is known, or ends
+    /// with another key than the current key scanned (`Conflict`).
     pub const IN_PERSON_MISMATCH: &str = "USIR_SECURITY_IN_PERSON_MISMATCH";
     /// The account has a record key, but this device has not received it
     /// yet and cannot open the secret storage: it comes with the recovery
@@ -242,10 +251,23 @@ pub enum OwnDeclaration {
     /// the account's cross-signing identity. Warn the user like a contact's
     /// warning; never publish for it.
     NotHeld,
-    /// The profile shows a valid declaration of the root ID whose chain
-    /// this device's chain does not start with: someone who holds one of its
-    /// keys signed it. Warn the user: the key may have leaked; rotate it.
+    /// This device rotated the key, and the account's master key is one this
+    /// key identity declared with an earlier chain: reset cross-signing,
+    /// then publish (`identity.md`, "更换密钥的做法"). Until then contacts
+    /// see the declaration of the earlier chain.
+    NotReset,
+    /// The profile shows a valid declaration of the root ID that forks off
+    /// this device's chain at a key it rotated away from: someone who holds
+    /// that retired key and the account's master key signed it, and the
+    /// server shows it. Publish again now, and tell the user that contacts
+    /// who saw it see a warning that only verifying in person ends;
+    /// rotating again does not help.
     Foreign,
+    /// The profile shows a valid declaration of the root ID that extends
+    /// this device's chain: someone who holds the current key and the
+    /// account's master key rotated it. The current key has leaked: publish
+    /// again now and have the user rotate the key.
+    Leaked,
     /// The account has no cross-signing identity yet: publish once it is set
     /// up.
     NoCrossSigning,
@@ -275,7 +297,9 @@ pub enum ChainComparison {
     Same,
     /// The accepted chain and more: the contact rotated its key, or whoever
     /// holds a retired key shows a rotation. Ask the user; nothing is
-    /// remembered until the user confirms.
+    /// remembered until the user confirms. With the accepted master key it
+    /// is a warning: the app resets cross-signing with every rotation, so it
+    /// never declares a longer chain with the same master key.
     Extended,
     /// Shorter than the accepted chain, or than an extension of it seen
     /// before: its last key has been rotated away, by the contact or by
@@ -318,7 +342,8 @@ pub enum MasterKeyBinding {
     /// Nothing was accepted for this account before this check: the first
     /// sight of the root ID, or an account the root ID was not known from.
     New,
-    /// The accepted master key.
+    /// The accepted master key. With an `Extended` chain a warning: see
+    /// [`ChainComparison::Extended`].
     Accepted,
     /// Another master key, with a longer chain or in a newer declaration
     /// than the accepted one: the contact rotated its key or reset its
@@ -377,9 +402,12 @@ pub enum KnownAccounts {
     Others {
         /// The accounts the root ID is known from.
         accounts: Vec<UserId>,
-        /// They were all checked again just before. `false` when a server
-        /// could not be reached: then the app cannot tell whether the contact
-        /// rotated its key there, and says so.
+        /// They were all checked again just before, each with a valid
+        /// declaration and no warning. `false` when one could not be checked
+        /// (its server could not be reached) or its check was a warning (its
+        /// declaration withheld or failing, its chain shorter): then the app
+        /// cannot tell whether the contact rotated its key there, and says
+        /// so.
         rechecked: bool,
     },
 }
@@ -427,8 +455,10 @@ pub enum IdentityVerdict {
     /// its root ID: its master key is bound to nothing, so only the server
     /// vouches for it, and the server can bring this state about. Show it
     /// apart from a bound one; it is never marked as checked by its account
-    /// ID. No direct chat with it and no invitation until the user verified
-    /// its master key in person (`identity.md`, "没有声明的密钥身份").
+    /// ID. No direct chat with it, in either direction, and no invitation
+    /// until the user verified its master key in person by scanning its
+    /// user QR code ([`IdentityCheck::verified_in_person`]; `identity.md`,
+    /// "没有声明的密钥身份").
     Unbound,
     /// The declaration is valid but asks the user: it extends the chain (the
     /// contact rotated its key), binds another master key (it reset its
@@ -436,9 +466,10 @@ pub enum IdentityVerdict {
     /// Until the user confirms, treat it like a changed identity.
     Changed,
     /// Warn the user and do not treat the key identity as the account's: the
-    /// declaration fails, its chain is shorter or forked, it shows an old
-    /// declaration again, or it is missing although the root ID is known.
-    /// Only verifying in person ends it.
+    /// declaration fails, its chain is shorter or forked, its chain is
+    /// extended with the accepted master key, it shows an old declaration
+    /// again, or it is missing although the root ID is known. Only verifying
+    /// in person ends it.
     Warning,
 }
 
@@ -468,8 +499,11 @@ pub enum ContactAction {
     /// Ask the user first, and go on only after
     /// [`IdentityProvider::confirm_contact`] with what the user was shown.
     Ask,
-    /// Do not encrypt to it or invite it; warn. Only verifying in person
-    /// ([`IdentityProvider::verify_in_person`]) ends it.
+    /// Do not encrypt to it or invite it, and do not accept its direct chat
+    /// invitations; warn. Only verifying in person
+    /// ([`IdentityProvider::verify_in_person`]) ends it. Also for an account
+    /// without a master key, which nothing could be registered for: that is
+    /// no warning about the account; say it has not set up encryption yet.
     Refuse,
 }
 
@@ -484,6 +518,18 @@ pub struct ShownIdentity {
     pub declaration: Option<(ChainEnd, i64)>,
 }
 
+/// What the user scanned from the contact's own phone, its user QR code
+/// (C7 `links.md`), for [`IdentityProvider::verify_in_person`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScannedIdentity {
+    /// The master cross-signing key the QR code carries.
+    pub master_key: MasterKey,
+    /// For a key identity, the current key the QR code carries: the old key
+    /// until the server accepted a rotation, the new one after. `None` for
+    /// every other account.
+    pub current_key: Option<IdentityPublicKey>,
+}
+
 /// What checking the identity of an account found.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct IdentityCheck {
@@ -496,8 +542,14 @@ pub struct IdentityCheck {
     pub master_key: Option<MasterKey>,
     /// The logged-in account verified this master key: in person on this
     /// device ([`IdentityProvider::verify_in_person`]), or with the SDK's
-    /// user verification. Lost when the account's master key changes.
+    /// user verification, which may compare emoji at a distance. Lost when
+    /// the account's master key changes.
     pub verified: bool,
+    /// The user verified this master key in person on this device, by
+    /// scanning the contact's user QR code. Lost when the account's master
+    /// key changes. Only this lets an `Unbound` key identity through; the
+    /// SDK's user verification does not.
+    pub verified_in_person: bool,
     /// Only for a key identity (`AccountKind::Key`); `None` for every other
     /// account.
     pub key_identity: Option<KeyIdentityCheck>,
@@ -513,7 +565,10 @@ impl IdentityCheck {
             DeclarationStatus::Missing if check.remembered.is_none() => IdentityVerdict::Unbound,
             DeclarationStatus::Missing | DeclarationStatus::Invalid { .. } => IdentityVerdict::Warning,
             DeclarationStatus::Valid { chain, master_key, .. } => {
-                if !chain.is_trusted() || *master_key == MasterKeyBinding::Replayed {
+                // The app resets cross-signing with every rotation, so a longer
+                // chain with the same master key is never one it declared.
+                let not_reset = *chain == ChainComparison::Extended && *master_key == MasterKeyBinding::Accepted;
+                if !chain.is_trusted() || *master_key == MasterKeyBinding::Replayed || not_reset {
                     IdentityVerdict::Warning
                 } else if matches!(check.accounts, KnownAccounts::Others { .. })
                     || *chain == ChainComparison::Extended
@@ -530,16 +585,20 @@ impl IdentityCheck {
     /// What to do, given what a direct chat registered for the account (WP5):
     /// the table "核对的结论" of `identity.md`.
     ///
-    /// `Warning` refuses and `Changed` asks whatever was registered. An
-    /// `Unbound` key identity refuses until its master key was verified in
-    /// person (`identity.md`, "没有声明的密钥身份"). Otherwise a master key
-    /// other than the registered one asks, and so does a direct chat whose
-    /// peer record is lost, unless the master key is verified; the rest
-    /// proceeds.
+    /// An account without a master key refuses: nothing could be
+    /// registered. `Warning` refuses and `Changed` asks whatever was
+    /// registered. An `Unbound` key identity refuses until its master key
+    /// was verified in person ([`Self::verified_in_person`]; `identity.md`,
+    /// "没有声明的密钥身份"). Otherwise a master key other than the
+    /// registered one asks, and so does a direct chat whose peer record is
+    /// lost, unless the master key is verified; the rest proceeds.
     pub fn action(&self, registered: Registration<'_>) -> ContactAction {
+        if self.master_key.is_none() {
+            return ContactAction::Refuse;
+        }
         match self.verdict() {
             IdentityVerdict::Warning => ContactAction::Refuse,
-            IdentityVerdict::Unbound if !self.verified => ContactAction::Refuse,
+            IdentityVerdict::Unbound if !self.verified_in_person => ContactAction::Refuse,
             IdentityVerdict::Changed => ContactAction::Ask,
             IdentityVerdict::NoObjection | IdentityVerdict::Unbound => match registered {
                 Registration::Key(registered) if self.master_key.as_ref() != Some(registered) => ContactAction::Ask,
@@ -585,17 +644,21 @@ pub enum RecordOutcome {
     /// Nothing was remembered for the root ID or for the account: the record
     /// is now.
     Added,
-    /// What is remembered agrees with the record and is at least as long:
-    /// kept.
+    /// What is remembered ends where the record ends, with its master key:
+    /// kept, with the later of the two `ts`.
     Agreed,
-    /// What is remembered disagreed, and came from a first sight or from an
-    /// older record: the record replaced it. A
+    /// What is remembered disagreed, or went further than the record, and
+    /// came from a first sight or from an older record: the record replaced
+    /// it. A chain seen at a first sight that agrees with the record and is
+    /// longer becomes the record's end, accepted, and an extension seen but
+    /// not confirmed, as if the record had been read first. A
     /// [`IdentityEvent::ContactChanged`] follows when the account was
     /// checked before.
     Replaced,
-    /// What is remembered disagreed but the user confirmed it or verified it
-    /// in person on this device, or it came from a newer record: kept. The
-    /// record is out of date; rewrite it from the next check.
+    /// What is remembered disagreed, or went further than the record, but
+    /// the user confirmed it or verified it in person on this device, or it
+    /// came from a newer record: kept. The record is out of date; rewrite it
+    /// from the next check.
     Kept,
 }
 
@@ -753,20 +816,30 @@ pub trait IdentityProvider: Send + Sync {
     /// current key signs those, so neither the server nor whoever holds a
     /// retired key can move it.
     ///
+    /// The master key signs the declaration too (`master_sig`): read from
+    /// secret storage only to sign, wiped afterwards, never logged, and its
+    /// public key compared byte for byte with the account's master key on
+    /// the server and the one the SDK holds before anything is signed. The
+    /// result passes the checks of `identity.md` before it is written.
+    ///
     /// Fails with `NotFound` ([`codes::NO_KEY_IDENTITY`]) without a key
     /// identity; with `Conflict`: [`codes::OTHER_ACCOUNT`] when logged in to
     /// another account, [`codes::NO_CROSS_SIGNING`] before cross-signing is
     /// set up, [`codes::CROSS_SIGNING_NOT_HELD`] when this device does not
-    /// hold the master key's private keys or is not signed by it; and with
-    /// `Unavailable` ([`codes::DECLARATION_NOT_KEPT`]) when the profile does
-    /// not show the declaration afterwards.
+    /// hold the master key's private keys or is not signed by it,
+    /// [`codes::CROSS_SIGNING_NOT_RESET`] after a rotation until
+    /// cross-signing is reset; and with `Unavailable`
+    /// ([`codes::DECLARATION_NOT_KEPT`]) when the profile does not show the
+    /// declaration afterwards.
     async fn publish_declaration(&self) -> Result<()>;
 
     /// Checks this device's own declaration against its chain and the
     /// account's cross-signing: on start, after a sync that changed the
-    /// account's master key, and once a day. `Outdated` means
-    /// [`publish_declaration`](IdentityProvider::publish_declaration);
-    /// `NotHeld` and `Foreign` mean warning the user.
+    /// account's master key, and once a day. `Outdated`, `Foreign` and
+    /// `Leaked` mean
+    /// [`publish_declaration`](IdentityProvider::publish_declaration) now;
+    /// `NotReset` means resetting cross-signing first; `NotHeld`, `Foreign`
+    /// and `Leaked` mean warning the user.
     ///
     /// Fails like `publish_declaration` without a key identity or when logged
     /// in to another account.
@@ -787,7 +860,10 @@ pub trait IdentityProvider: Send + Sync {
     /// key or devices) and at most once a day otherwise; use
     /// [`last_check`](IdentityProvider::last_check) in between. On a
     /// `master_key_mismatch` the implementation fetches the master key again
-    /// once before concluding.
+    /// once before concluding. It is what everyone sees between a contact's
+    /// reset of cross-signing and its new declaration, so the app shows
+    /// "updating" and checks again a minute later before it shows the
+    /// warning; it refuses meanwhile.
     ///
     /// Fails with `Network` or `Unavailable` when the profile cannot be
     /// fetched: that is not a missing declaration; the last result stays and
@@ -810,26 +886,40 @@ pub trait IdentityProvider: Send + Sync {
     /// [`codes::CHECK_CHANGED`] when the last check found another master
     /// key, chain end or `ts` than `shown` (show the new one),
     /// [`codes::NOT_CONFIRMABLE`] when it found nothing to confirm (a
-    /// warning, which only verifying in person ends).
+    /// warning, which only verifying in person ends; an unbound key
+    /// identity, which only verifying in person lets through; no master
+    /// key).
     async fn confirm_contact(&self, user: &UserId, shown: &ShownIdentity) -> Result<IdentityCheck>;
 
-    /// The user verified `user` in person and the master key scanned or
-    /// compared is `master_key`. Checks the account again; when it uses that
-    /// master key, the master key is verified (checks show `verified` while
-    /// the account uses it) and, for a key identity with a valid declaration
-    /// binding it, what is remembered for the account and its root ID starts
-    /// again from this check, past any warning about the chain. The only way
-    /// past a `Shorter` or `Forked` chain or a replayed declaration, and past
-    /// an `Unbound` key identity, for which nothing else is remembered. Sends
+    /// The user scanned `user`'s user QR code on the contact's own phone,
+    /// which carries `scanned`. Checks the account again; when it uses that
+    /// master key, the master key is verified in person (checks show
+    /// `verified` and `verified_in_person` while the account uses it).
+    ///
+    /// For a key identity the QR code also carries the current key, and the
+    /// chain counts only when the declaration ends with it: then what is
+    /// remembered for the account and its root ID starts again from this
+    /// check, past any warning about the chain. Whoever holds a retired key
+    /// (and, halfway through a rotation, the old master key) can sign a
+    /// declaration of another chain, but not one that ends with the key on
+    /// the contact's phone. The only way past a `Shorter` or `Forked` chain,
+    /// an extended chain with the same master key or a replayed declaration,
+    /// and past an `Unbound` key identity: for that one the current key
+    /// scanned is kept with the master key, and the first declaration seen
+    /// later is compared with it (ending with it: accepted; with it earlier
+    /// in the chain: extended, to confirm; without it: forked). Sends
     /// [`IdentityEvent::ContactConfirmed`] with `in_person` and returns the
     /// check as it reads now.
     ///
-    /// Fails like [`check_contact`](IdentityProvider::check_contact), and
-    /// with `Conflict` ([`codes::IN_PERSON_MISMATCH`]) when the account uses
-    /// another master key or, for a key identity, its declaration fails or
-    /// is missing although its root ID is known: the contact's app publishes
-    /// it again on its own ([`OwnDeclaration::Outdated`]).
-    async fn verify_in_person(&self, user: &UserId, master_key: &MasterKey) -> Result<IdentityCheck>;
+    /// Fails like [`check_contact`](IdentityProvider::check_contact); with
+    /// `InvalidInput` when `scanned` has a current key for an account that
+    /// is not a key identity, or none for one; and with `Conflict`
+    /// ([`codes::IN_PERSON_MISMATCH`]) when the account uses another master
+    /// key or, for a key identity, its declaration fails, is missing
+    /// although its root ID is known (the contact's app publishes it again
+    /// on its own, [`OwnDeclaration::Outdated`]), or ends with another key
+    /// than the current key scanned.
+    async fn verify_in_person(&self, user: &UserId, scanned: &ScannedIdentity) -> Result<IdentityCheck>;
 
     /// Adds what a peer record kept, read after a restore from the server
     /// only, to what is remembered for `user` and its root ID, comparing it
@@ -895,6 +985,7 @@ mod tests {
             kind: AccountKind::Key,
             master_key: Some(MasterKey::new("master")),
             verified: false,
+            verified_in_person: false,
             key_identity: Some(KeyIdentityCheck {
                 declaration,
                 remembered,
@@ -917,6 +1008,7 @@ mod tests {
             codes::MNEMONIC_CHECKSUM,
             codes::NO_CROSS_SIGNING,
             codes::CROSS_SIGNING_NOT_HELD,
+            codes::CROSS_SIGNING_NOT_RESET,
             codes::OTHER_ACCOUNT,
             codes::DECLARATION_NOT_KEPT,
             codes::CHECK_CHANGED,
@@ -1000,9 +1092,11 @@ mod tests {
             // The first sight, and the same again.
             (valid(C::New, B::New), known.clone(), this(), V::NoObjection),
             (valid(C::Same, B::Accepted), known.clone(), this(), V::NoObjection),
-            // A rotation asks, with or without another master key.
-            (valid(C::Extended, B::Accepted), known.clone(), this(), V::Changed),
+            // A rotation asks; the app resets cross-signing with it, so a longer
+            // chain with the same master key warns.
             (valid(C::Extended, B::Changed), known.clone(), this(), V::Changed),
+            (valid(C::Extended, B::Accepted), known.clone(), this(), V::Warning),
+            (valid(C::Extended, B::New), known.clone(), others(true), V::Changed),
             (valid(C::Same, B::Changed), known.clone(), this(), V::Changed),
             (valid(C::Same, B::Replayed), known.clone(), this(), V::Warning),
             // The root ID known from another account.
@@ -1024,15 +1118,18 @@ mod tests {
             (DeclarationStatus::Missing, known, others(false), V::Warning),
         ];
         for (declaration, remembered, accounts, expected) in cases {
-            for verified in [false, true] {
+            // Not verified; verified with the SDK only; verified in person.
+            for (verified, in_person) in [(false, false), (true, false), (true, true)] {
                 let mut check = key_identity(declaration.clone(), remembered.clone(), accounts.clone());
                 check.verified = verified;
+                check.verified_in_person = in_person;
                 assert_eq!(check.verdict(), expected, "{check:?}");
                 // Verified in person, an unbound key identity is like one
-                // with no objection; nothing else changes.
+                // with no objection; the SDK's verification is not enough,
+                // and nothing else changes.
                 let action = match expected {
                     V::NoObjection => A::Proceed,
-                    V::Unbound if verified => A::Proceed,
+                    V::Unbound if in_person => A::Proceed,
                     V::Changed => A::Ask,
                     V::Unbound | V::Warning => A::Refuse,
                 };
@@ -1068,6 +1165,7 @@ mod tests {
                 kind,
                 master_key: Some(MasterKey::new("master")),
                 verified: false,
+                verified_in_person: false,
                 key_identity: None,
             };
             assert_eq!(check.verdict(), IdentityVerdict::NoObjection);
@@ -1094,19 +1192,28 @@ mod tests {
                 })
             );
         }
+        // Without a master key nothing could be registered: no direct chat,
+        // whatever the rest says.
         let without = IdentityCheck {
             user_id: UserId::new("@uaaaaaaaaaaaaaaaa:hs1.usir.test"),
             kind: AccountKind::Regular,
             master_key: None,
             verified: false,
+            verified_in_person: false,
             key_identity: None,
         };
         assert_eq!(without.shown(), None);
-        assert_eq!(
-            without.action(Registration::Key(&MasterKey::new("master"))),
-            ContactAction::Ask
-        );
-        assert_eq!(without.action(Registration::Lost), ContactAction::Ask);
+        let master = MasterKey::new("master");
+        for registered in [Registration::None, Registration::Key(&master), Registration::Lost] {
+            assert_eq!(without.action(registered), ContactAction::Refuse);
+        }
+        let unbound_without = IdentityCheck {
+            master_key: None,
+            verified: true,
+            verified_in_person: true,
+            ..key_identity(DeclarationStatus::Missing, None, KnownAccounts::None)
+        };
+        assert_eq!(unbound_without.action(Registration::None), ContactAction::Refuse);
     }
 
     #[test]
