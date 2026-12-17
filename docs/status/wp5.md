@@ -23,18 +23,27 @@
 
 证据：`core/usir-testkit/src/transport/connector/tests.rs`、`core/usir-testkit/src/transport/local/tests.rs`、`core/usir-testkit/src/signaling/mod.rs` 和 `core/usir-types/src/signaling.rs` 里的测试，`core/usir-p2p/src/signaling.rs` 里的 `connectors_set_up_channels_over_it`。
 
+送达协议（验证 10，结论通过）：
+
+- `core/usir-dm/src/delivery/` 里的 `Delivery` 是一个不做输入输出的状态机：输入是发消息、通道开合、服务器发送的结果、收到的消息、回执和摘要、对方换设备或换身份、时间，输出是先写进存档的改动和之后要做的动作。三条路一次只走一条；消息编号去重，每个纪元里的序号从 1 起连续，混合逻辑时钟定显示顺序；对方换设备、换身份、自己从备份恢复到另一台设备、对方忘了回执时都开新纪元，没确认的消息用原来的编号和时钟重发，确认过的不再发。规则写在 `docs/protocol/wp5-delivery.md`。
+- C5 的帧用纯 Rust 的 protobuf 编译器（protox）生成代码，生成器是 `core/usir-dm/protogen`（`cargo run -- --check` 核对生成的文件是否最新）。回执加了 `max_seq`，摘要改成（纪元，发过的最大序号，收到的回执），记在 `contracts/CHANGELOG.md`。
+- 性质测试（`core/usir-dm/tests/delivery/`）在模拟的两台手机上随机组合通道开合、服务器丢失和保留期、发送失败、在任意一步杀进程、换身份、换设备和从较早的备份恢复，三组性质每组 2 万个用例通过；42 处人为改动全部被测试抓到。测试找到并修了一个真问题：重装后旧设备的一份迟到副本被算进新设备的编号，造成误确认。报告是 `docs/verification/10-delivery-ack.md`。
+
+证据：`core/usir-dm/src/delivery/tests.rs` 和 `core/usir-dm/tests/delivery/`。
+
 ## 下一步
 
-1. 送达协议（`usir-dm`）和回环通道上用故障注入做的性质测试，包括对方换设备和发送方从较早的备份恢复，写成验证 10 的报告。
-2. C5 的帧用纯 Rust 的 protobuf 编译器生成代码；用 `snow` 实现 NNpsk0 握手；测试向量和协议文档初版。
-3. 用 webrtc-rs 0.21.4 实现 `Transport` 和 `Connector`，给出传输库的评估结论；中继凭据接 WP1 的接口；验证 2（容器网络里几种 NAT 组合的直连数值）和验证 11（中继的三种情形和带宽）。
-4. 验证 16（点对点版 Matrix 的进展）的调研报告；牵线、握手、送达协议、传送设置和“私聊只有两个人”的威胁模型。
-5. 需求追踪表里 WP5 牵头的行。
-6. C1 里 `ChatsApi` 和 `Conversation` 的私聊部分，补齐 G2 要用的签名并提交 Mock。
+1. 送达协议和局域网通道入口的 PR（等 #158 合并后提交）。
+2. 用 `snow` 实现 NNpsk0 握手；测试向量和传输协议文档初版。请 wp0 把 `core/usir-dm/protogen` 接进 `tools/gen.sh` 和 CI 的生成代码检查。
+3. 用 webrtc-rs 0.21.4 实现 `Transport` 和 `Connector`，给出传输库的评估结论；局域网 TCP 的 `LocalConnector`；中继凭据接 WP1 的接口；验证 2（容器网络里几种 NAT 组合的直连数值）和验证 11（中继的三种情形和带宽）。
+4. 私聊引擎：请求、同意和登记（WP3 的密钥接收者规则，WP4 的身份检查和加密记录），在线探测、三级发送和后台重连；按 `ErrorKind::is_retryable` 和 `Clock` 重试；和 WP3 合作的第一组对抗测试。
+5. 验证 16（点对点版 Matrix 的进展）的调研报告；牵线、握手、送达协议、传送设置和“私聊只有两个人”的威胁模型。
+6. 需求追踪表里 WP5 牵头的行。
+7. C1 里 `ChatsApi` 和 `Conversation` 的私聊部分，补齐 G2 要用的签名并提交 Mock。
 
 ## 已经达到的验收标准
 
-还没有。第一阶段的交付见上文。
+送达层的状态机已经满足第 2 条（性质测试，包括对方换设备和发送方从较早的备份恢复）、第 3 条（换设备后确认过的不重发，没确认的用原编号重发一次；换身份在用户确认前不发）和第 4 条（保留期过后状态是“对方未收到”，对方出现后自动补发），见验证 10。这三条要等私聊引擎接上真实的服务器、存档和界面，在贯通测试里再过一次，才算整条达到。第 5 条和第 13 条只完成了送达层的部分。
 
 ## 没有解决的问题
 
@@ -43,7 +52,7 @@
 ## 正在等什么
 
 - 0B 第二步交出 `core/usir-ffi/` 之后，才能补 C1 里私聊的接口和 Mock。在那之前不改 `usir-ffi` 和 `core/rust-toolchain.toml`。
-- WP3 的存档和附件通路，WP4 的身份和设备变化事件、记录密钥和加密记录的封装：到位之前用假实现。
+- WP4 的 `IdentityProvider`（#205）合并后接私聊的登记和身份事件；WP3 的附件通路到位之前，文件部分用假实现。
 - WP9 的测量 App：真实手机网络下的第一批直连数据。
 
 ## 需要的真实凭据

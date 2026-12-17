@@ -12,18 +12,41 @@
 // frame is then encrypted with the session keys. The public protocol description
 // lives in docs/protocol/.
 //
-// Reliability rules shared by the direct, relay and server paths:
+// Reliability rules shared by the direct, relay and server paths
+// (docs/protocol/wp5-delivery.md has the details):
 // - message_id (UUIDv7) is globally unique; receivers deduplicate on it.
-// - seq grows by one per message in the sender's current epoch, without gaps. A
-//   recalled message that was never delivered keeps its seq as a placeholder.
-// - Display order is (clock, sender, seq). A clock more than 5 minutes ahead of the
-//   local time is replaced by the receive time for ordering.
-// - Receipts are a cumulative ack plus a gap list.
-// - Only messages the other side never acknowledged are resent, from the position
-//   after its last ack, on whatever path is available, respecting both transport
-//   settings.
-// - The epoch increments when the peer changes device or identity, when this side
-//   changes device, or when this side restores an older backup. seq restarts.
+// - seq grows by one per message in the sender's current epoch, starting at 1,
+//   without gaps. A recalled message that was never delivered keeps its seq as a
+//   placeholder.
+// - clock is a hybrid logical clock in milliseconds: larger than the sender's
+//   previous clock and than every clock it has received, and at least its local
+//   time. Display order is by clock, then message_id. A clock more than 5 minutes
+//   ahead of the local time is replaced by the receive time for ordering, and not
+//   merged.
+// - Receipts are a cumulative ack plus a gap list and the highest seq received,
+//   for one epoch of the peer. Only copies from the peer's current device count:
+//   a new device numbers its messages afresh.
+// - A message goes out on one path at a time: the open channel, otherwise the
+//   server if both transport settings allow it, otherwise it waits. It is sent
+//   again when that path failed (the channel closed before the receipt, the post
+//   failed or did not complete before a restart, the server dropped it after its
+//   retention period), and when the peer evidently lacks it: a copy on the server
+//   missing from the summary in the peer's Hello goes on the channel too, and one
+//   that a receipt skips a minute after its post goes again. What the server
+//   dropped goes again once the peer shows up: a channel, anything from it
+//   through the server, or its answer to a watch. Every resend respects both
+//   transport settings.
+// - A new epoch starts when the peer changes device, when the user has confirmed
+//   the peer's new identity (nothing is sent before), when this side's state
+//   moves to a new device (restoring a backup, older or not), and when the peer's
+//   summary shows that it lost what it had acknowledged. A receipt for an epoch
+//   this side never started, or for seqs it never sent, means this side lost its
+//   state: it starts an epoch above. A side's first epoch in a DM is the current
+//   time in milliseconds; a new one is larger than every earlier one: the
+//   previous epoch plus one, or the current time in milliseconds if that is
+//   larger. seq restarts at 1. Messages the peer acknowledged are not resent; the
+//   others are renumbered in the new epoch, in their order, and resent with their
+//   original message_id and clock.
 // - Relayed file transfers use the smaller of the two relay limits from Hello.
 
 syntax = "proto3";
@@ -60,9 +83,9 @@ message Hello {
 
 message Msg {
   string message_id = 1;          // UUIDv7
-  uint64 seq = 2;
-  uint64 epoch = 3;
-  uint64 clock = 4;               // milliseconds
+  uint64 seq = 2;                 // from 1 in the sender's epoch
+  uint64 epoch = 3;               // the sender's epoch
+  uint64 clock = 4;               // hybrid logical clock, milliseconds
   MsgKind kind = 5;
   bytes body = 6;                 // Matrix-style message content as JSON, UTF-8
   string reply_to = 7;            // UUIDv7 of the quoted message, empty if none
@@ -83,18 +106,21 @@ message Gap {
   uint64 last = 2;
 }
 
+// What the sender of the Ack has received of the peer's messages in one epoch of
+// the peer. Received are 1..=acked_seq and acked_seq+1..=max_seq except the gaps.
 message Ack {
-  uint64 epoch = 1;
+  uint64 epoch = 1;               // the peer's epoch the receipt is for
   uint64 acked_seq = 2;           // cumulative: everything up to here is received
-  repeated Gap gaps = 3;          // missing after acked_seq
+  repeated Gap gaps = 3;          // missing between acked_seq and max_seq, ascending
+  uint64 max_seq = 4;             // highest seq received, acked_seq if no gaps
 }
 
-// Compared on every channel set-up and whenever a receipt arrives through the server.
+// Sent in Hello on every channel set-up.
 message Summary {
-  uint64 epoch = 1;
-  uint64 sent_max_seq = 2;        // highest seq this side has sent
-  uint64 received_seq = 3;        // contiguous seq received from the peer
-  repeated Gap received_gaps = 4;
+  uint64 epoch = 1;               // the sender's current epoch
+  uint64 sent_max_seq = 2;        // highest seq the sender has sent in it, 0 = none
+  Ack received = 3;               // what the sender has received, for the latest epoch
+                                  // of the peer it knows; absent if none
 }
 
 message Recall {

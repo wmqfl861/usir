@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Generates the Rust types of the C5 frames (contracts/proto/) with a pure-Rust
+# Protobuf compiler, no protoc. Its own workspace with its own lock file, so the
+# generator's dependencies stay out of the core library:
+#
+#   cargo run --locked --manifest-path core/usir-dm/protogen/Cargo.toml            rewrite
+#   cargo run --locked --manifest-path core/usir-dm/protogen/Cargo.toml -- --check  exit 1 if stale
+[package]
+name = "usir-dm-protogen"
+description = "Generates the Rust types of the U社 direct-connection frames"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.97"
+license = "AGPL-3.0-only"
+publish = false
+
+[workspace]
+
+[dependencies]
+protox = "=0.10.0"
+prost-build = { version = "=0.14.6", default-features = false, features = ["format"] }

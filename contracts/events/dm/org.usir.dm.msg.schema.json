@@ -48,15 +48,16 @@
         "seq": {
           "type": "integer",
           "minimum": 1,
-          "description": "Sender's sequence number in the current epoch, without gaps."
+          "description": "Sender's sequence number in its current epoch, from 1, without gaps."
         },
         "epoch": {
           "type": "integer",
-          "minimum": 0
+          "minimum": 0,
+          "description": "Sender's epoch (C5): a new epoch is larger than every earlier one."
         },
         "clock": {
           "$ref": "../defs.schema.json#/$defs/ts_ms",
-          "description": "Sender clock value used for display order (clock, sender, seq)."
+          "description": "Sender's hybrid logical clock in milliseconds: larger than its previous clock and every clock it has received, and at least its local time. Display order is by clock, then id; a clock more than 5 minutes ahead of the receiver's time is replaced by the receive time."
         },
         "reply_to": {
           "$ref": "../defs.schema.json#/$defs/uuid_v7",

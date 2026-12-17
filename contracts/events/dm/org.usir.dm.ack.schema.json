@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "org.usir.dm.ack",
-  "description": "Receipt for messages received in one DM: the cumulative acknowledged sequence number and the gap list.",
+  "description": "Receipt for the messages received in one DM, sent through the server when no channel is up: what the sender of the receipt has received of the peer's messages in one epoch of the peer. Received are 1..acked_seq and acked_seq+1..max_seq except the gaps (C5 Ack).",
   "x-usir": {
     "owner": "wp5",
     "kind": "to-device",
@@ -14,7 +14,8 @@
     "room_id",
     "epoch",
     "acked_seq",
-    "gaps"
+    "gaps",
+    "max_seq"
   ],
   "properties": {
     "v": {
@@ -25,15 +26,18 @@
     },
     "epoch": {
       "type": "integer",
-      "minimum": 0
+      "minimum": 0,
+      "description": "The peer's epoch the receipt is for."
     },
     "acked_seq": {
       "type": "integer",
-      "minimum": 0
+      "minimum": 0,
+      "description": "Cumulative: every sequence number up to here is received."
     },
     "gaps": {
       "type": "array",
-      "description": "Missing sequence numbers after acked_seq, as inclusive ranges.",
+      "description": "Missing sequence numbers between acked_seq and max_seq, as inclusive ranges in ascending order. At most 64: a receipt with more gaps covers only up to the received run after the 64th.",
+      "maxItems": 64,
       "items": {
         "type": "object",
         "required": [
@@ -51,6 +55,11 @@
           }
         }
       }
+    },
+    "max_seq": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The highest sequence number received; acked_seq when there are no gaps."
     }
   },
   "examples": [
@@ -64,7 +73,8 @@
           "first": 43,
           "last": 44
         }
-      ]
+      ],
+      "max_seq": 45
     }
   ]
 }

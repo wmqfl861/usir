@@ -10,6 +10,14 @@ publish.workspace = true
 
 [dependencies]
 usir-types.workspace = true
+prost.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+usir-testkit.workspace = true
+futures.workspace = true
+proptest.workspace = true
 
 [lints]
 workspace = true
