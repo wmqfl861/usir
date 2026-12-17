@@ -86,6 +86,19 @@ jobs:
       - name: Google and Apple login (WP1)
         if: ${{ !cancelled() && steps.up.outcome == 'success' }}
         run: python tests/e2e/wp1/oidc_login.py --database
+      # WP1: the server's DM rules (usir_synapse.dm) across both servers: only
+      # DM-template rooms; no third account in a DM, also when the other server
+      # lets the invite out; rooms of neither kind refused, or left again 35 s
+      # after a join hs1 could not check beforehand; the nudge and DM request
+      # limits. About a minute, most of it waiting for that second look. It turns
+      # both rules on with the development package's switch on hs1 and hs2 and
+      # puts back what it found, also when it fails, so nothing runs beside it.
+      # Fresh accounts through the dev login, no codes, no restart. Under the
+      # loose limits it also checks the 31st DM request of a day, which the
+      # baseline's limit on creating rooms would stop first.
+      - name: DM rules (WP1)
+        if: ${{ !cancelled() && steps.up.outcome == 'success' }}
+        run: python tests/e2e/wp1/dm_rules.py
       # WP2: the community service across both servers (tests/e2e/wp2/README.md):
       # federation, hs1 killed with SIGKILL halfway through a batch, retention
       # with compressed time; about four minutes. The tests restart hs1 and hs2

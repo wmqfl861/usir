@@ -411,9 +411,9 @@ impl KeyRuleCryptoStore {
         Self { inner, rules, history }
     }
 
-    /// Notes the sessions among `sessions` that came in a key bundle as
-    /// used now: their messages are older.
-    /// Notes `sessions` as used now, for later history invites.
+    /// Notes `sessions` as used now, for later history invites: the
+    /// sessions of a key bundle (their messages are older) and the room
+    /// keys this device sends with.
     async fn note_used_now(&self, sessions: &[(OwnedRoomId, String)]) -> Result<(), CryptoStoreError> {
         let Some(now) = self.history.now() else {
             return Ok(());
