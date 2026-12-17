@@ -1,0 +1,170 @@
+{
+  "format": "usir-testvectors-v1",
+  "generated_by": "tools/testvectors/generate.py",
+  "license": "AGPL-3.0-only",
+  "name": "identity/mnemonic",
+  "spec": "contracts/formats/identity.md",
+  "description": "A 16-byte seed as a BIP-39 mnemonic of 12 words, in English and in Simplified Chinese, and how a typed mnemonic is read back.",
+  "wordlists": [
+    {
+      "language": "english",
+      "file": "contracts/formats/bip39/english.txt",
+      "sha256": "2f5eed53a4727b4bf8880d8f3f199efc90e58503646d9ff8eff3a2ed3b24dbda"
+    },
+    {
+      "language": "chinese_simplified",
+      "file": "contracts/formats/bip39/chinese_simplified.txt",
+      "sha256": "5c5942792bd8340cb8b27cd592f1015edf56a8c5b26276ee18a482428e7c5726"
+    }
+  ],
+  "encode": [
+    {
+      "id": "zero",
+      "seed_hex": "00000000000000000000000000000000",
+      "english": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
+      "chinese_simplified": "的 的 的 的 的 的 的 的 的 的 的 在"
+    },
+    {
+      "id": "7f",
+      "seed_hex": "7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f",
+      "english": "legal winner thank year wave sausage worth useful legal winner thank yellow",
+      "chinese_simplified": "枪 疫 霉 尝 俩 闹 饿 贤 枪 疫 霉 卿"
+    },
+    {
+      "id": "80",
+      "seed_hex": "80808080808080808080808080808080",
+      "english": "letter advice cage absurd amount doctor acoustic avoid letter advice cage above",
+      "chinese_simplified": "壤 对 据 人 三 谈 我 表 壤 对 据 不"
+    },
+    {
+      "id": "ff",
+      "seed_hex": "ffffffffffffffffffffffffffffffff",
+      "english": "zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo wrong",
+      "chinese_simplified": "歇 歇 歇 歇 歇 歇 歇 歇 歇 歇 歇 逻"
+    },
+    {
+      "id": "counting",
+      "seed_hex": "000102030405060708090a0b0c0d0e0f",
+      "english": "abandon amount liar amount expire adjust cage candy arch gather drum buyer",
+      "chinese_simplified": "的 三 欧 三 考 于 据 保 量 损 破 战"
+    },
+    {
+      "id": "hashed",
+      "seed_hex": "d278f7df6b5057fa744010acdcb76ec2",
+      "english": "sponsor sibling water stove air wood speed acoustic proud toss sweet lyrics",
+      "chinese_simplified": "筋 乃 滨 狗 能 敲 绘 我 邦 寺 扇 毒"
+    }
+  ],
+  "parse": [
+    {
+      "id": "english",
+      "input": "legal winner thank year wave sausage worth useful legal winner thank yellow",
+      "language": "english",
+      "seed_hex": "7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f"
+    },
+    {
+      "id": "english-case-and-spacing",
+      "input": "  Legal WINNER Thank YEAR Wave SAUSAGE\t worth\nuseful\nlegal\nwinner\nthank\nyellow \n",
+      "note": "ASCII letters are lowercased; any White_Space separates words.",
+      "language": "english",
+      "seed_hex": "7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f"
+    },
+    {
+      "id": "english-no-break-space",
+      "input": "legal winner thank year wave sausage worth useful legal winner thank yellow",
+      "note": "NFKC turns U+00A0 into a space.",
+      "language": "english",
+      "seed_hex": "7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f"
+    },
+    {
+      "id": "english-fullwidth",
+      "input": "ｌｅｇａｌ　ｗｉｎｎｅｒ　ｔｈａｎｋ　ｙｅａｒ　ｗａｖｅ　ｓａｕｓａｇｅ　ｗｏｒｔｈ　ｕｓｅｆｕｌ　ｌｅｇａｌ　ｗｉｎｎｅｒ　ｔｈａｎｋ　ｙｅｌｌｏｗ",
+      "note": "Full-width letters and U+3000, as a Chinese input method types them; NFKC maps them to ASCII.",
+      "language": "english",
+      "seed_hex": "7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f"
+    },
+    {
+      "id": "chinese",
+      "input": "枪 疫 霉 尝 俩 闹 饿 贤 枪 疫 霉 卿",
+      "language": "chinese_simplified",
+      "seed_hex": "7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f"
+    },
+    {
+      "id": "chinese-no-spaces",
+      "input": "枪疫霉尝俩闹饿贤枪疫霉卿",
+      "note": "A token with non-ASCII characters is split into characters.",
+      "language": "chinese_simplified",
+      "seed_hex": "7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f"
+    },
+    {
+      "id": "chinese-ideographic-space",
+      "input": "枪　疫　霉　尝　俩　闹　饿　贤　枪　疫　霉　卿",
+      "language": "chinese_simplified",
+      "seed_hex": "7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f"
+    },
+    {
+      "id": "chinese-grouped",
+      "input": "枪疫 霉尝俩  闹饿贤枪疫霉卿",
+      "language": "chinese_simplified",
+      "seed_hex": "7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f"
+    },
+    {
+      "id": "eleven-words",
+      "input": "legal winner thank year wave sausage worth useful legal winner thank",
+      "error": "wrong_word_count"
+    },
+    {
+      "id": "thirteen-words",
+      "input": "legal winner thank year wave sausage worth useful legal winner thank yellow abandon",
+      "error": "wrong_word_count"
+    },
+    {
+      "id": "empty",
+      "input": "",
+      "error": "wrong_word_count"
+    },
+    {
+      "id": "only-spaces",
+      "input": " 　 ",
+      "error": "wrong_word_count"
+    },
+    {
+      "id": "unknown-word",
+      "input": "bitcoin winner thank year wave sausage worth useful legal winner thank yellow",
+      "note": "Not a word of the English list.",
+      "error": "unknown_word"
+    },
+    {
+      "id": "prefix-only",
+      "input": "lega winner thank year wave sausage worth useful legal winner thank yellow",
+      "note": "Words are matched whole, never by prefix.",
+      "error": "unknown_word"
+    },
+    {
+      "id": "chinese-unknown-word",
+      "input": "龘 疫 霉 尝 俩 闹 饿 贤 枪 疫 霉 卿",
+      "error": "unknown_word"
+    },
+    {
+      "id": "mixed-languages",
+      "input": "legal winner thank year wave sausage worth useful legal winner thank 卿",
+      "note": "The first word picks the list; a word of the other list is unknown.",
+      "error": "unknown_word"
+    },
+    {
+      "id": "bad-checksum",
+      "input": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon",
+      "error": "bad_checksum"
+    },
+    {
+      "id": "chinese-bad-checksum",
+      "input": "枪 枪 枪 枪 枪 枪 枪 枪 枪 枪 枪 枪",
+      "error": "bad_checksum"
+    },
+    {
+      "id": "bad-checksum-last-word",
+      "input": "legal winner thank year wave sausage worth useful legal winner thank zoo",
+      "error": "bad_checksum"
+    }
+  ]
+}
