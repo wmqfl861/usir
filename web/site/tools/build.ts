@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // npm run build: the website into dist/. Each page is a single HTML file with the
 // stylesheet and its script inline (tools/pages.ts); the scripts of src/entries/ are
-// bundled with Vite first. Node runs this file as it is.
+// bundled with Vite first. What the build is for (the server of the deletion page, and
+// Google's and Apple's client IDs) comes from the environment: tools/config.ts. Node
+// runs this file as it is.
 //
 //   node tools/build.ts [out-dir]
 
@@ -10,12 +12,13 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "vite";
 import * as constants from "../../shared/constants.ts";
-import { type Assets, PAGES, renderPage, type ScriptName } from "./pages.ts";
+import { configFromEnv, DEFAULT_CONFIG, type SiteConfig } from "./config.ts";
+import { type Assets, renderPage, type ScriptName, sitePages } from "./pages.ts";
 import { type AppAssociation, associationFromConstants, wellKnownFiles } from "./well-known.ts";
 
 export const SITE_DIR = fileURLToPath(new URL("..", import.meta.url));
 
-const SCRIPTS: readonly ScriptName[] = ["landing", "oidc"];
+const SCRIPTS: readonly ScriptName[] = ["landing", "oidc", "delete-account"];
 
 /** One script of src/entries/, bundled and minified into a single function. */
 export async function bundleScript(name: ScriptName): Promise<string> {
@@ -58,10 +61,11 @@ export async function loadAssets(): Promise<Assets> {
 export async function buildSite(
   outDir: string,
   association: AppAssociation = associationFromConstants(constants),
+  config: SiteConfig = DEFAULT_CONFIG,
 ): Promise<string[]> {
   const assets = await loadAssets();
   const files = new Map<string, string>();
-  for (const page of PAGES) {
+  for (const page of sitePages(config)) {
     files.set(page.file, renderPage(page, assets));
   }
   for (const [file, content] of wellKnownFiles(association)) {
@@ -78,6 +82,10 @@ export async function buildSite(
 
 if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const outDir = resolve(process.argv[2] ?? join(SITE_DIR, "dist"));
-  const files = await buildSite(outDir);
+  const files = await buildSite(
+    outDir,
+    associationFromConstants(constants),
+    configFromEnv(process.env),
+  );
   console.log(`built ${files.length} files into ${outDir}: ${files.join(", ")}`);
 }
