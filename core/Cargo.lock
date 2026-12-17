@@ -4544,6 +4544,11 @@ dependencies = [
 name = "usir-community"
 version = "0.0.0"
 dependencies = [
+ "futures",
+ "serde",
+ "serde_json",
+ "tokio",
+ "usir-testkit",
  "usir-types",
 ]
 

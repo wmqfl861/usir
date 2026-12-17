@@ -1,0 +1,1059 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! The community view: what the app shows of one community, computed from
+//! the community events in its space, the reconciler's result and the
+//! current user's own memberships.
+//!
+//! [`SpaceState`] is the space as read from Matrix. [`compute`] turns it and
+//! the user's [`ChannelState`]s into a [`CommunityView`]: the community,
+//! its channels with how much history each shows, the unread total, the
+//! actions the user may take and the hints the view carries. [`members`]
+//! gives the member list; ordinary members get entries without account IDs.
+//! Every type here is plain data, serialisable for the archive's module
+//! records and for C1.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use usir_types::{EventId, RoomId, Timestamp, UserId};
+
+use crate::events::{
+    self, ChannelKind, ChannelSpec, FileUploaders, JoinMode, Listing, Mute, RejectReason, Settings, Status,
+};
+use crate::invites::{self, Membership, Waiting};
+use crate::roles::{self, Action, MemberAction, Role, Situation};
+
+/// A community: the server it was created on and the room ID of its space
+/// (room IDs of room version 12 carry no server name).
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct CommunityRef {
+    /// The community's server.
+    pub server_name: String,
+    /// Its space.
+    pub space_id: RoomId,
+}
+
+/// One state event of a room, as the app reads it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StateEntry {
+    /// The event type.
+    pub event_type: String,
+    /// The state key.
+    pub state_key: String,
+    /// Who sent it.
+    pub sender: UserId,
+    /// The event, when known.
+    pub event_id: Option<EventId>,
+    /// When it was sent.
+    pub ts: Option<Timestamp>,
+    /// Its content.
+    pub content: Value,
+}
+
+/// A member of the space.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SpaceMember {
+    /// The membership.
+    pub membership: Membership,
+    /// The nickname in this community.
+    pub display_name: Option<String>,
+    /// The picture in this community.
+    pub avatar: Option<String>,
+    /// Who sent the membership event.
+    pub sender: UserId,
+    /// The reconciler's `org.usir.cause`, when it made the change.
+    pub cause: Option<EventId>,
+    /// When.
+    pub since: Option<Timestamp>,
+}
+
+/// The space of a community as the app reads it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SpaceState {
+    /// `m.room.name`.
+    pub name: Option<String>,
+    /// `m.room.avatar`.
+    pub avatar: Option<String>,
+    /// `m.room.topic`: the description.
+    pub description: Option<String>,
+    /// `org.usir.community`.
+    pub settings: Option<Settings>,
+    /// `org.usir.community.roles`.
+    pub admins: BTreeSet<UserId>,
+    /// `org.usir.community.channels`, in order.
+    pub channels: Vec<ChannelSpec>,
+    /// `org.usir.community.status`.
+    pub status: Option<Status>,
+    /// `org.usir.community.mute`, by muted user.
+    pub mutes: BTreeMap<UserId, Mute>,
+    /// `org.usir.community.mute_all`.
+    pub mute_all: bool,
+    /// `org.usir.community.dissolved`: when.
+    pub dissolved: Option<Timestamp>,
+    /// `org.usir.community.listing`.
+    pub listing: Option<Listing>,
+    /// `org.usir.community.join_question`.
+    pub join_question: Option<String>,
+    /// `m.room.member`, by user.
+    pub members: BTreeMap<UserId, SpaceMember>,
+    /// The service account: the creator of the community's rooms.
+    pub service: Option<UserId>,
+}
+
+fn membership(content: &Value) -> Option<Membership> {
+    serde_json::from_value(content.get("membership")?.clone()).ok()
+}
+
+impl SpaceState {
+    /// Reads the space from its state events; events that do not parse are
+    /// left out. `service`: the community server's service account, which
+    /// creates every room of the community.
+    pub fn from_entries(entries: impl IntoIterator<Item = StateEntry>, service: Option<UserId>) -> Self {
+        let mut space = Self {
+            service,
+            ..Self::default()
+        };
+        for entry in entries {
+            let c = &entry.content;
+            match entry.event_type.as_str() {
+                "m.room.name" => space.name = c.get("name").and_then(Value::as_str).map(ToOwned::to_owned),
+                "m.room.avatar" => space.avatar = c.get("url").and_then(Value::as_str).map(ToOwned::to_owned),
+                "m.room.topic" => space.description = c.get("topic").and_then(Value::as_str).map(ToOwned::to_owned),
+                "m.room.member" => {
+                    if let Some(m) = membership(c) {
+                        space.members.insert(
+                            UserId::new(entry.state_key.clone()),
+                            SpaceMember {
+                                membership: m,
+                                display_name: c.get("displayname").and_then(Value::as_str).map(ToOwned::to_owned),
+                                avatar: c.get("avatar_url").and_then(Value::as_str).map(ToOwned::to_owned),
+                                sender: entry.sender.clone(),
+                                cause: events::parse_cause(c),
+                                since: entry.ts,
+                            },
+                        );
+                    }
+                }
+                events::SETTINGS => space.settings = events::parse_settings(c),
+                events::ROLES => space.admins = events::parse_roles(c).unwrap_or_default(),
+                events::CHANNELS => space.channels = events::parse_channels(c).unwrap_or_default(),
+                events::STATUS => space.status = events::parse_status(c),
+                events::MUTE => {
+                    let target = events::mute_target(&entry.state_key);
+                    match events::parse_mute(c) {
+                        Some(mute) => space.mutes.insert(target, mute),
+                        None => space.mutes.remove(&target),
+                    };
+                }
+                events::MUTE_ALL => space.mute_all = events::parse_mute_all(c),
+                events::DISSOLVED => space.dissolved = events::parse_dissolved(c),
+                events::LISTING => space.listing = events::parse_listing(c),
+                events::JOIN_QUESTION => space.join_question = events::parse_join_question(c),
+                _ => {}
+            }
+        }
+        space
+    }
+
+    /// The role of `user`.
+    pub fn role_of(&self, user: &UserId) -> Role {
+        match &self.settings {
+            Some(s) if &s.owner == user => Role::Owner,
+            _ if self.admins.contains(user) => Role::Admin,
+            _ => Role::Member,
+        }
+    }
+
+    /// Whether `user` is muted at `now`. Mutes of the owner and admins are
+    /// void (the reconciler ignores them too).
+    pub fn muted_until(&self, user: &UserId, now: Timestamp) -> Option<Timestamp> {
+        if self.role_of(user) != Role::Member {
+            return None;
+        }
+        self.mutes.get(user).map(|m| m.until).filter(|until| *until > now)
+    }
+
+    /// Whether the channels are end-to-end encrypted.
+    pub fn encrypted(&self) -> bool {
+        self.settings.as_ref().is_some_and(|s| s.join_mode.encrypted())
+    }
+
+    /// The listed channels in approval order.
+    pub fn approval_order(&self) -> Vec<invites::ListedChannel> {
+        match &self.status {
+            Some(status) => invites::approval_order(&self.channels, status),
+            None => Vec::new(),
+        }
+    }
+
+    /// Whether a membership change of `user` was made by the server's
+    /// operator: neither the member, nor the owner or an admin, nor the
+    /// reconciler on behalf of one of them (`org.usir.cause`).
+    pub fn by_operator(&self, user: &UserId) -> bool {
+        let Some(member) = self.members.get(user) else {
+            return false;
+        };
+        if &member.sender == user || member.cause.is_some() {
+            return false;
+        }
+        self.role_of(&member.sender) == Role::Member
+    }
+}
+
+/// How the member came to be in a channel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum JoinedVia {
+    /// Accepted an invitation, which carried the history keys.
+    Invitation,
+    /// In the channel since it was created, or joined by the reconciler.
+    Reconciler,
+    /// Joined by the restricted rule: the 24-hour fallback in an encrypted
+    /// community, or any join in an open one.
+    OnTheirOwn,
+}
+
+/// The current user in one channel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChannelState {
+    /// The membership; `None` if there is no membership event.
+    pub membership: Option<Membership>,
+    /// When the user joined.
+    pub joined_at: Option<Timestamp>,
+    /// How the user joined.
+    pub joined_via: JoinedVia,
+    /// Unread messages.
+    pub unread: u32,
+}
+
+/// Why a channel shows only messages from joining on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SinceJoinedReason {
+    /// The owner turned off history for new members (chat channels).
+    HistoryOff,
+    /// The member joined without an invitation, so without the history keys
+    /// (the 24-hour fallback).
+    WithoutHistoryKeys,
+}
+
+/// How far back a joined channel shows messages.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "kind")]
+pub enum HistoryAccess {
+    /// Everything the server keeps, and what the archive holds.
+    Full,
+    /// Only from joining on: the app does not fetch earlier messages from the
+    /// server and does not show them; what the archive already held stays.
+    SinceJoined {
+        /// When the member joined.
+        joined_at: Option<Timestamp>,
+        /// Why.
+        reason: SinceJoinedReason,
+    },
+}
+
+/// Where the current user is with a channel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "kind")]
+pub enum ChannelAccess {
+    /// In the channel.
+    Joined {
+        /// How much history it shows.
+        history: HistoryAccess,
+    },
+    /// Invited; the app accepts listed channels on its own.
+    Invited,
+    /// Encrypted community: waiting for an admin's app to invite and hand
+    /// over the history.
+    Waiting {
+        /// What the wait is for.
+        waiting: Waiting,
+    },
+    /// Not in the channel: left it, or the reconciler has not created it.
+    NotJoined,
+}
+
+/// One channel of the view.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChannelView {
+    /// The key.
+    pub key: String,
+    /// The name.
+    pub name: String,
+    /// The kind.
+    pub kind: ChannelKind,
+    /// The order.
+    pub order: u32,
+    /// The room, once the reconciler has created it.
+    pub room: Option<RoomId>,
+    /// Where the user is with it.
+    pub access: ChannelAccess,
+    /// Unread messages.
+    pub unread: u32,
+}
+
+/// Where the current user is with the community.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "kind")]
+pub enum CommunityState {
+    /// A member.
+    Member,
+    /// Invited to the space.
+    Invited,
+    /// Applied, waiting for approval.
+    Applied,
+    /// Left on their own.
+    Left,
+    /// Removed; content on the phone stays.
+    Removed {
+        /// Done by the server's operator, not by an admin.
+        by_operator: bool,
+    },
+    /// Banned; content on the phone stays.
+    Banned {
+        /// Done by the server's operator, not by an admin.
+        by_operator: bool,
+    },
+    /// Dissolved; content on the phone stays.
+    Dissolved {
+        /// When.
+        at: Timestamp,
+    },
+}
+
+/// What else the view says about the community.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "kind")]
+pub enum Hint {
+    /// The community's server cannot be reached; members elsewhere can
+    /// still talk.
+    ServerUnreachable,
+    /// Chat channel messages are kept this many days on the community's
+    /// server; other servers may drop them sooner.
+    Retention {
+        /// Days.
+        days: u32,
+    },
+    /// Whether the channels are end-to-end encrypted.
+    Encryption {
+        /// Encrypted.
+        encrypted: bool,
+    },
+    /// New members do not see chat channel history from before they joined.
+    HistoryOffForNewMembers,
+    /// Everyone is muted.
+    MutedAll,
+    /// The current user is muted.
+    Muted {
+        /// Until.
+        until: Timestamp,
+    },
+    /// Admins: members waiting for channel invitations from an admin's app.
+    MembersWaiting {
+        /// How many.
+        count: u32,
+    },
+    /// A desired-state change did not take effect.
+    ChangeRejected {
+        /// The event type that was written.
+        event_type: String,
+        /// Why.
+        reason: RejectReason,
+    },
+}
+
+/// The view of one community.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommunityView {
+    /// The community.
+    pub community: CommunityRef,
+    /// Its name.
+    pub name: String,
+    /// Its picture.
+    pub avatar: Option<String>,
+    /// Its description.
+    pub description: Option<String>,
+    /// Where the current user is with it.
+    pub state: CommunityState,
+    /// The current user's role.
+    pub role: Role,
+    /// How people join; `None` until the settings are known.
+    pub join_mode: Option<JoinMode>,
+    /// The channels, in order.
+    pub channels: Vec<ChannelView>,
+    /// Unread messages over the channels the user is in.
+    pub unread: u32,
+    /// What the user may do now.
+    pub actions: Vec<Action>,
+    /// Admins: applications waiting for review.
+    pub applications: u32,
+    /// Hints.
+    pub hints: Vec<Hint>,
+}
+
+/// Facts from outside the space.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Context {
+    /// Now.
+    pub now: Timestamp,
+    /// The community's server answers (C3 reachability).
+    pub server_reachable: bool,
+}
+
+fn community_state(space: &SpaceState, me: &UserId) -> CommunityState {
+    if let Some(at) = space.dissolved {
+        return CommunityState::Dissolved { at };
+    }
+    let Some(member) = space.members.get(me) else {
+        return CommunityState::Left;
+    };
+    match member.membership {
+        Membership::Join => CommunityState::Member,
+        Membership::Invite => CommunityState::Invited,
+        Membership::Knock => CommunityState::Applied,
+        Membership::Ban => CommunityState::Banned {
+            by_operator: space.by_operator(me),
+        },
+        Membership::Leave if &member.sender == me => CommunityState::Left,
+        Membership::Leave => CommunityState::Removed {
+            by_operator: space.by_operator(me),
+        },
+    }
+}
+
+fn channel_access(
+    space: &SpaceState,
+    spec: &ChannelSpec,
+    room: Option<&RoomId>,
+    state: Option<&ChannelState>,
+    joined_space_at: Option<Timestamp>,
+    waiting_keys: Option<&[String]>,
+) -> ChannelAccess {
+    let history_off = spec.kind == ChannelKind::Chat && space.settings.as_ref().is_some_and(|s| !s.history_visible);
+    match state.and_then(|s| s.membership) {
+        Some(Membership::Join) => {
+            let state = state.copied();
+            let joined_at = state.and_then(|s| s.joined_at);
+            let history = if history_off {
+                HistoryAccess::SinceJoined {
+                    joined_at,
+                    reason: SinceJoinedReason::HistoryOff,
+                }
+            } else if space.encrypted() && state.is_some_and(|s| s.joined_via == JoinedVia::OnTheirOwn) {
+                HistoryAccess::SinceJoined {
+                    joined_at,
+                    reason: SinceJoinedReason::WithoutHistoryKeys,
+                }
+            } else {
+                HistoryAccess::Full
+            };
+            ChannelAccess::Joined { history }
+        }
+        Some(Membership::Invite) => ChannelAccess::Invited,
+        Some(Membership::Leave | Membership::Ban | Membership::Knock) => ChannelAccess::NotJoined,
+        None => {
+            let waits = room.is_some()
+                && space.encrypted()
+                && waiting_keys.is_none_or(|keys| keys.iter().any(|k| k == &spec.key));
+            match (waits, joined_space_at) {
+                (true, Some(since)) => ChannelAccess::Waiting {
+                    waiting: invites::waiting(spec.kind, since),
+                },
+                _ => ChannelAccess::NotJoined,
+            }
+        }
+    }
+}
+
+/// Computes the view of a community for the user `me`. `channels`: the
+/// user's own state in each channel room the app knows.
+pub fn compute(
+    community: &CommunityRef,
+    space: &SpaceState,
+    me: &UserId,
+    channels: &BTreeMap<RoomId, ChannelState>,
+    context: &Context,
+) -> CommunityView {
+    let state = community_state(space, me);
+    let role = space.role_of(me);
+    let is_member = state == CommunityState::Member;
+    let joined_space_at = space
+        .members
+        .get(me)
+        .filter(|m| m.membership == Membership::Join)
+        .and_then(|m| m.since);
+    // The reconciler's waiting list is the authority while it names the
+    // user; beyond its first 100 entries the app goes by its own rooms.
+    let waiting_keys = space
+        .status
+        .as_ref()
+        .and_then(|s| s.pending_for(me))
+        .map(|p| p.channels.as_slice());
+    let joined_space_at = space
+        .status
+        .as_ref()
+        .and_then(|s| s.pending_for(me))
+        .map(|p| p.since)
+        .or(joined_space_at);
+
+    let mut channel_views = Vec::new();
+    for spec in &space.channels {
+        let room = space.status.as_ref().and_then(|s| s.channels.get(&spec.key));
+        let own = room.and_then(|r| channels.get(r));
+        let access = if is_member {
+            channel_access(space, spec, room, own, joined_space_at, waiting_keys)
+        } else {
+            ChannelAccess::NotJoined
+        };
+        channel_views.push(ChannelView {
+            key: spec.key.clone(),
+            name: spec.name.clone(),
+            kind: spec.kind,
+            order: spec.order,
+            room: room.cloned(),
+            unread: if matches!(access, ChannelAccess::Joined { .. }) {
+                own.map_or(0, |s| s.unread)
+            } else {
+                0
+            },
+            access,
+        });
+    }
+    let unread = channel_views.iter().map(|c| c.unread).sum();
+
+    let muted_until = space.muted_until(me, context.now);
+    let situation = Situation {
+        join_mode: space.settings.as_ref().map_or(JoinMode::Open, |s| s.join_mode),
+        file_uploaders: space
+            .settings
+            .as_ref()
+            .map_or(FileUploaders::Members, |s| s.file_uploaders),
+        mute_all: space.mute_all,
+        muted: muted_until.is_some(),
+        dissolved: space.dissolved.is_some(),
+    };
+    let actions = if is_member {
+        Action::ALL
+            .into_iter()
+            .filter(|a| roles::allowed(role, *a, &situation))
+            .collect()
+    } else {
+        Vec::new()
+    };
+
+    let mut hints = Vec::new();
+    if !context.server_reachable {
+        hints.push(Hint::ServerUnreachable);
+    }
+    if let Some(settings) = &space.settings {
+        hints.push(Hint::Encryption {
+            encrypted: settings.join_mode.encrypted(),
+        });
+        hints.push(Hint::Retention {
+            days: settings.retention_days,
+        });
+        if !settings.history_visible {
+            hints.push(Hint::HistoryOffForNewMembers);
+        }
+    }
+    if space.mute_all {
+        hints.push(Hint::MutedAll);
+    }
+    if let Some(until) = muted_until {
+        hints.push(Hint::Muted { until });
+    }
+    let applications = if is_member && role.is_admin() {
+        u32::try_from(
+            space
+                .members
+                .values()
+                .filter(|m| m.membership == Membership::Knock)
+                .count(),
+        )
+        .unwrap_or(u32::MAX)
+    } else {
+        0
+    };
+    if is_member
+        && role.is_admin()
+        && let Some(status) = &space.status
+        && status.pending_total > 0
+    {
+        hints.push(Hint::MembersWaiting {
+            count: status.pending_total,
+        });
+    }
+
+    CommunityView {
+        community: community.clone(),
+        name: space.name.clone().unwrap_or_default(),
+        avatar: space.avatar.clone(),
+        description: space.description.clone(),
+        state,
+        role,
+        join_mode: space.settings.as_ref().map(|s| s.join_mode),
+        channels: channel_views,
+        unread,
+        actions,
+        applications,
+        hints,
+    }
+}
+
+/// One entry of the member list.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemberEntry {
+    /// An opaque handle the app passes back for actions on this member.
+    pub handle: String,
+    /// The account ID: only in the lists of the owner and admins.
+    pub user_id: Option<UserId>,
+    /// The nickname in this community.
+    pub display_name: Option<String>,
+    /// The picture in this community.
+    pub avatar: Option<String>,
+    /// The role.
+    pub role: Role,
+    /// Muted until.
+    pub muted_until: Option<Timestamp>,
+    /// What the viewer may do to this member.
+    pub actions: Vec<MemberAction>,
+}
+
+/// The joined members of the community as `viewer` may see them, the owner
+/// first, then admins, then members, each by nickname. `handle` gives the
+/// opaque handle of an account; `server_name` is the community's server.
+pub fn members(
+    space: &SpaceState,
+    viewer: &UserId,
+    server_name: &str,
+    now: Timestamp,
+    handle: impl Fn(&UserId) -> String,
+) -> Vec<MemberEntry> {
+    let viewer_role = space.role_of(viewer);
+    let dissolved = space.dissolved.is_some();
+    let mut entries: Vec<MemberEntry> = space
+        .members
+        .iter()
+        .filter(|(user, m)| m.membership == Membership::Join && space.service.as_ref() != Some(*user))
+        .map(|(user, m)| {
+            let role = space.role_of(user);
+            let same_server = user.server_name() == Some(server_name);
+            let actions = if user == viewer {
+                Vec::new()
+            } else {
+                [
+                    MemberAction::Remove,
+                    MemberAction::Ban,
+                    MemberAction::Mute,
+                    MemberAction::Unmute,
+                    MemberAction::MakeAdmin,
+                    MemberAction::RevokeAdmin,
+                    MemberAction::TransferTo,
+                ]
+                .into_iter()
+                .filter(|a| roles::allowed_on(viewer_role, role, *a, same_server, dissolved))
+                .collect()
+            };
+            MemberEntry {
+                handle: handle(user),
+                user_id: viewer_role.is_admin().then(|| user.clone()),
+                display_name: m.display_name.clone(),
+                avatar: m.avatar.clone(),
+                role,
+                muted_until: space.muted_until(user, now),
+                actions,
+            }
+        })
+        .collect();
+    entries.sort_by(|a, b| {
+        b.role
+            .cmp(&a.role)
+            .then_with(|| a.display_name.cmp(&b.display_name))
+            .then_with(|| a.handle.cmp(&b.handle))
+    });
+    entries
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    const SERVER: &str = "hs1.usir.test";
+
+    fn user(name: &str) -> UserId {
+        UserId::new(format!("@{name}:{SERVER}"))
+    }
+
+    fn entry(event_type: &str, state_key: &str, sender: &UserId, content: Value) -> StateEntry {
+        StateEntry {
+            event_type: event_type.into(),
+            state_key: state_key.into(),
+            sender: sender.clone(),
+            event_id: None,
+            ts: Some(Timestamp::from_millis(1_000)),
+            content,
+        }
+    }
+
+    fn member(target: &UserId, sender: &UserId, membership: &str) -> StateEntry {
+        entry(
+            "m.room.member",
+            target.as_str(),
+            sender,
+            json!({ "membership": membership, "displayname": target.localpart() }),
+        )
+    }
+
+    struct World {
+        owner: UserId,
+        admin: UserId,
+        alice: UserId,
+        bob: UserId,
+        service: UserId,
+        entries: Vec<StateEntry>,
+    }
+
+    fn world(join_mode: &str, history_visible: bool) -> World {
+        let (owner, admin, alice, bob, service) = (
+            user("owner"),
+            user("admin"),
+            user("alice"),
+            user("bob"),
+            user("usir-service"),
+        );
+        let entries = vec![
+            entry("m.room.name", "", &owner, json!({ "name": "读书会" })),
+            entry(
+                events::SETTINGS,
+                "",
+                &owner,
+                json!({ "v": 1, "owner": owner.as_str(), "join_mode": join_mode, "retention_days": 30,
+                        "history_visible": history_visible, "file_uploaders": "members" }),
+            ),
+            entry(events::ROLES, "", &owner, json!({ "v": 1, "admins": [admin.as_str()] })),
+            entry(
+                events::CHANNELS,
+                "",
+                &owner,
+                json!({ "v": 1, "channels": [
+                    { "key": "general", "name": "综合", "kind": "chat", "order": 0 },
+                    { "key": "announcements", "name": "群公告", "kind": "announcement", "order": 1 },
+                    { "key": "files", "name": "群文件", "kind": "files", "order": 2 },
+                    { "key": "later", "name": "还没建", "kind": "chat", "order": 3 },
+                ]}),
+            ),
+            entry(
+                events::STATUS,
+                "",
+                &service,
+                json!({ "v": 1, "processed_event_id": "$p", "rejected": [],
+                        "channels": { "general": "!g", "announcements": "!a", "files": "!f" } }),
+            ),
+            member(&service, &service, "join"),
+            member(&owner, &owner, "join"),
+            member(&admin, &admin, "join"),
+            member(&alice, &alice, "join"),
+            member(&bob, &bob, "knock"),
+        ];
+        World {
+            owner,
+            admin,
+            alice,
+            bob,
+            service,
+            entries,
+        }
+    }
+
+    fn space_of(w: &World) -> SpaceState {
+        SpaceState::from_entries(w.entries.clone(), Some(w.service.clone()))
+    }
+
+    fn reference() -> CommunityRef {
+        CommunityRef {
+            server_name: SERVER.into(),
+            space_id: RoomId::new("!space"),
+        }
+    }
+
+    fn context() -> Context {
+        Context {
+            now: Timestamp::from_millis(10_000),
+            server_reachable: true,
+        }
+    }
+
+    fn joined(via: JoinedVia, unread: u32) -> ChannelState {
+        ChannelState {
+            membership: Some(Membership::Join),
+            joined_at: Some(Timestamp::from_millis(2_000)),
+            joined_via: via,
+            unread,
+        }
+    }
+
+    #[test]
+    fn a_member_sees_channels_unread_and_member_actions() {
+        let w = world("open", true);
+        let space = space_of(&w);
+        let mut rooms = BTreeMap::new();
+        rooms.insert(RoomId::new("!g"), joined(JoinedVia::OnTheirOwn, 3));
+        rooms.insert(RoomId::new("!a"), joined(JoinedVia::Reconciler, 2));
+        let view = compute(&reference(), &space, &w.alice, &rooms, &context());
+        assert_eq!(view.name, "读书会");
+        assert_eq!(view.state, CommunityState::Member);
+        assert_eq!(view.role, Role::Member);
+        assert_eq!(view.unread, 5);
+        let general = &view.channels[0];
+        // Open communities are not encrypted: a join by the rule loses nothing.
+        assert_eq!(
+            general.access,
+            ChannelAccess::Joined {
+                history: HistoryAccess::Full
+            }
+        );
+        assert_eq!(view.channels[2].access, ChannelAccess::NotJoined);
+        assert_eq!(view.channels[3].room, None);
+        assert!(view.actions.contains(&Action::PostInChat));
+        assert!(view.actions.contains(&Action::UploadFile));
+        assert!(!view.actions.contains(&Action::Invite));
+        assert_eq!(view.applications, 0);
+        assert!(view.hints.contains(&Hint::Encryption { encrypted: false }));
+    }
+
+    #[test]
+    fn a_new_member_of_an_encrypted_community_waits_for_invitations() {
+        let mut w = world("approval", true);
+        w.entries.push(entry(
+            events::STATUS,
+            "",
+            &w.service.clone(),
+            json!({ "v": 1, "processed_event_id": "$p", "rejected": [],
+                    "channels": { "general": "!g", "announcements": "!a", "files": "!f" },
+                    "pending_invites": [{ "user_id": w.alice.as_str(), "since_ts": 5_000,
+                                          "channels": ["announcements", "general"] }],
+                    "pending_total": 1 }),
+        ));
+        let space = space_of(&w);
+        let mut rooms = BTreeMap::new();
+        rooms.insert(RoomId::new("!f"), joined(JoinedVia::Invitation, 0));
+        let view = compute(&reference(), &space, &w.alice, &rooms, &context());
+        let access: BTreeMap<_, _> = view.channels.iter().map(|c| (c.key.as_str(), c.access)).collect();
+        assert_eq!(
+            access["general"],
+            ChannelAccess::Waiting {
+                waiting: Waiting::Chat {
+                    fallback_at: Timestamp::from_millis(5_000).saturating_add(invites::CHAT_FALLBACK_AFTER)
+                }
+            }
+        );
+        assert_eq!(
+            access["announcements"],
+            ChannelAccess::Waiting {
+                waiting: Waiting::ForAdmin
+            }
+        );
+        assert_eq!(
+            access["files"],
+            ChannelAccess::Joined {
+                history: HistoryAccess::Full
+            }
+        );
+        assert_eq!(access["later"], ChannelAccess::NotJoined);
+
+        // The admin sees the waiting member and the application.
+        let admin_view = compute(&reference(), &space, &w.admin, &BTreeMap::new(), &context());
+        assert!(admin_view.hints.contains(&Hint::MembersWaiting { count: 1 }));
+        assert_eq!(admin_view.applications, 1);
+        assert!(admin_view.actions.contains(&Action::CompleteInvites));
+        assert!(admin_view.actions.contains(&Action::ReviewApplications));
+    }
+
+    #[test]
+    fn history_rules_of_joined_channels() {
+        let w = world("approval", true);
+        let space = space_of(&w);
+        let mut rooms = BTreeMap::new();
+        rooms.insert(RoomId::new("!g"), joined(JoinedVia::OnTheirOwn, 0));
+        rooms.insert(RoomId::new("!a"), joined(JoinedVia::Invitation, 0));
+        let view = compute(&reference(), &space, &w.alice, &rooms, &context());
+        assert_eq!(
+            view.channels[0].access,
+            ChannelAccess::Joined {
+                history: HistoryAccess::SinceJoined {
+                    joined_at: Some(Timestamp::from_millis(2_000)),
+                    reason: SinceJoinedReason::WithoutHistoryKeys
+                }
+            }
+        );
+        assert_eq!(
+            view.channels[1].access,
+            ChannelAccess::Joined {
+                history: HistoryAccess::Full
+            }
+        );
+
+        // History off: chat channels from joining on, even unencrypted ones;
+        // announcements keep their history.
+        for mode in ["open", "approval"] {
+            let w = world(mode, false);
+            let space = space_of(&w);
+            let mut rooms = BTreeMap::new();
+            rooms.insert(RoomId::new("!g"), joined(JoinedVia::Invitation, 0));
+            rooms.insert(RoomId::new("!a"), joined(JoinedVia::Invitation, 0));
+            let view = compute(&reference(), &space, &w.alice, &rooms, &context());
+            assert!(matches!(
+                view.channels[0].access,
+                ChannelAccess::Joined {
+                    history: HistoryAccess::SinceJoined {
+                        reason: SinceJoinedReason::HistoryOff,
+                        ..
+                    }
+                }
+            ));
+            assert_eq!(
+                view.channels[1].access,
+                ChannelAccess::Joined {
+                    history: HistoryAccess::Full
+                }
+            );
+            assert!(view.hints.contains(&Hint::HistoryOffForNewMembers));
+        }
+    }
+
+    #[test]
+    fn removals_without_an_admin_cause_are_the_operators() {
+        let mut w = world("open", true);
+        let (alice, admin, service) = (w.alice.clone(), w.admin.clone(), w.service.clone());
+        // An admin removed alice: not the operator.
+        w.entries.push(member(&alice, &admin, "leave"));
+        assert_eq!(
+            community_state(&space_of(&w), &alice),
+            CommunityState::Removed { by_operator: false }
+        );
+        // The service account banned her with an admin's event as the cause.
+        w.entries.push(entry(
+            "m.room.member",
+            alice.as_str(),
+            &service,
+            json!({ "membership": "ban", events::CAUSE_FIELD: { "v": 1, "event_id": "$admin" } }),
+        ));
+        assert_eq!(
+            community_state(&space_of(&w), &alice),
+            CommunityState::Banned { by_operator: false }
+        );
+        // Without a cause: the operator.
+        w.entries.push(entry(
+            "m.room.member",
+            alice.as_str(),
+            &service,
+            json!({ "membership": "ban" }),
+        ));
+        assert_eq!(
+            community_state(&space_of(&w), &alice),
+            CommunityState::Banned { by_operator: true }
+        );
+        // Left on her own.
+        w.entries.push(member(&alice, &alice, "leave"));
+        assert_eq!(community_state(&space_of(&w), &alice), CommunityState::Left);
+    }
+
+    #[test]
+    fn dissolved_communities_offer_nothing() {
+        let mut w = world("approval", true);
+        let owner = w.owner.clone();
+        w.entries.push(entry(
+            events::DISSOLVED,
+            "",
+            &owner,
+            json!({ "v": 1, "dissolved_ts": 9_000 }),
+        ));
+        let view = compute(&reference(), &space_of(&w), &owner, &BTreeMap::new(), &context());
+        assert_eq!(
+            view.state,
+            CommunityState::Dissolved {
+                at: Timestamp::from_millis(9_000)
+            }
+        );
+        assert!(view.actions.is_empty());
+    }
+
+    #[test]
+    fn mutes_of_admins_are_void_and_expire() {
+        let mut w = world("open", true);
+        let (owner, admin, alice) = (w.owner.clone(), w.admin.clone(), w.alice.clone());
+        w.entries.push(entry(
+            events::MUTE,
+            events::mute_state_key(&alice),
+            &admin,
+            json!({ "v": 1, "until_ts": 20_000 }),
+        ));
+        w.entries.push(entry(
+            events::MUTE,
+            events::mute_state_key(&admin),
+            &owner,
+            json!({ "v": 1, "until_ts": 20_000 }),
+        ));
+        let space = space_of(&w);
+        assert_eq!(
+            space.muted_until(&alice, Timestamp::from_millis(10_000)),
+            Some(Timestamp::from_millis(20_000))
+        );
+        assert_eq!(space.muted_until(&alice, Timestamp::from_millis(20_000)), None);
+        assert_eq!(space.muted_until(&admin, Timestamp::from_millis(10_000)), None);
+        let view = compute(&reference(), &space, &alice, &BTreeMap::new(), &context());
+        assert!(!view.actions.contains(&Action::PostInChat));
+        assert!(view.hints.contains(&Hint::Muted {
+            until: Timestamp::from_millis(20_000)
+        }));
+        // A lifted mute (empty content) is gone.
+        w.entries
+            .push(entry(events::MUTE, events::mute_state_key(&alice), &admin, json!({})));
+        assert_eq!(SpaceState::from_entries(w.entries.clone(), None).mutes.len(), 1);
+    }
+
+    #[test]
+    fn ordinary_members_get_no_account_ids() {
+        let w = world("approval", true);
+        let space = space_of(&w);
+        let handle = |u: &UserId| format!("h-{}", u.localpart().unwrap_or_default());
+        let for_member = members(&space, &w.alice, SERVER, Timestamp::from_millis(0), handle);
+        assert_eq!(for_member.len(), 3, "joined members only, without the service account");
+        assert!(for_member.iter().all(|m| m.user_id.is_none()));
+        assert!(for_member.iter().all(|m| m.actions.is_empty()));
+        assert_eq!(for_member[0].role, Role::Owner);
+        assert_eq!(for_member[1].role, Role::Admin);
+
+        let for_admin = members(&space, &w.admin, SERVER, Timestamp::from_millis(0), handle);
+        assert!(for_admin.iter().all(|m| m.user_id.is_some()));
+        let owner_entry = for_admin.iter().find(|m| m.role == Role::Owner).unwrap();
+        assert!(owner_entry.actions.is_empty(), "admins cannot act on the owner");
+        let alice_entry = for_admin.iter().find(|m| m.handle == "h-alice").unwrap();
+        assert!(alice_entry.actions.contains(&MemberAction::Mute));
+        assert!(!alice_entry.actions.contains(&MemberAction::MakeAdmin));
+
+        let for_owner = members(&space, &w.owner, SERVER, Timestamp::from_millis(0), handle);
+        let admin_entry = for_owner.iter().find(|m| m.role == Role::Admin).unwrap();
+        assert!(admin_entry.actions.contains(&MemberAction::RevokeAdmin));
+        assert!(!admin_entry.actions.contains(&MemberAction::Mute));
+        assert!(admin_entry.actions.contains(&MemberAction::TransferTo));
+        let _ = &w.bob;
+    }
+
+    #[test]
+    fn hints_for_an_unreachable_server_and_retention() {
+        let w = world("approval", true);
+        let ctx = Context {
+            server_reachable: false,
+            ..context()
+        };
+        let view = compute(&reference(), &space_of(&w), &w.alice, &BTreeMap::new(), &ctx);
+        assert!(view.hints.contains(&Hint::ServerUnreachable));
+        assert!(view.hints.contains(&Hint::Retention { days: 30 }));
+        assert!(view.hints.contains(&Hint::Encryption { encrypted: true }));
+    }
+}
