@@ -119,6 +119,29 @@ impl MatrixHarness for SynapseHarness {
             .expect("write account data");
     }
 
+    async fn send_plain_to_device(
+        &self,
+        sender: &TestAccount,
+        receiver: &TestAccount,
+        event_type: &str,
+        content: Value,
+    ) {
+        let token = sender.matrix.session().expect("session").access_token;
+        let n = self.next.fetch_add(1, Ordering::SeqCst);
+        let mut txn = [0u8; 8];
+        getrandom::fill(&mut txn).expect("random transaction ID");
+        let path = format!(
+            "/_matrix/client/v3/sendToDevice/{}/plain{n}x{}",
+            encode(event_type),
+            u64::from_le_bytes(txn)
+        );
+        let body = serde_json::json!({ "messages": { receiver.user_id.as_str(): { "*": content } } });
+        self.server
+            .put_json(&path, &token, &body)
+            .await
+            .expect("send an unencrypted to-device message");
+    }
+
     fn sync_timeout(&self) -> Duration {
         Duration::from_millis(500)
     }

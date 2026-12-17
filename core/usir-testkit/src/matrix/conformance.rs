@@ -34,8 +34,8 @@ use usir_types::error::codes::{
     INVALID_INPUT, M_BAD_STATE, M_FORBIDDEN, M_INVALID_PARAM, M_KEY_TOO_LARGE, M_NOT_FOUND, M_PROFILE_TOO_LARGE,
 };
 use usir_types::matrix::{
-    CreateRoom, DeviceTarget, EventEncryption, KeyRule, KeyRuleAlert, Member, Membership, RoomEvent, StateEvent,
-    SyncItem, ToDeviceEvent, codes,
+    CreateRoom, DeviceTarget, EventEncryption, KeyRule, KeyRuleAlert, Member, Membership, PLAIN_TO_DEVICE_TYPES,
+    RoomEvent, StateEvent, SyncItem, ToDeviceEvent, codes,
 };
 use usir_types::{
     CryptoGateway, DeviceId, ErrorKind, EventId, MasterKey, MatrixGateway, RoomId, SecretBytes, Timestamp, UserId,
@@ -89,6 +89,17 @@ pub trait MatrixHarness: Send + Sync {
     /// `account`, as a dishonest one could.
     async fn put_account_data(&self, account: &TestAccount, event_type: &str, content: Value);
 
+    /// `sender` sends an unencrypted to-device message to every device of
+    /// `receiver`, as an account without device keys does (the service
+    /// account of a community's server).
+    async fn send_plain_to_device(
+        &self,
+        sender: &TestAccount,
+        receiver: &TestAccount,
+        event_type: &str,
+        content: Value,
+    );
+
     /// How long one sync may wait for news.
     fn sync_timeout(&self) -> Duration {
         Duration::ZERO
@@ -134,6 +145,7 @@ macro_rules! matrix_conformance_tests {
             encrypted_room_messages_both_ways,
             encrypted_to_device_messages_both_ways,
             to_device_to_unknown_devices_fails,
+            only_listed_to_device_types_come_unencrypted,
             state_events_and_room_account_data,
             leaving_is_seen_by_members,
             messages_need_a_key_rule,
@@ -142,6 +154,7 @@ macro_rules! matrix_conformance_tests {
             direct_chats_need_the_registered_master_key,
             restricted_rooms_let_in_members_of_the_named_rooms,
             knocking_asks_to_join,
+            room_creators_are_known_before_joining,
             kicks_and_bans,
             room_state_lists_every_state_event,
             profile_fields_are_public,
@@ -620,6 +633,55 @@ pub async fn to_device_to_unknown_devices_fails(harness: &dyn MatrixHarness) {
     assert_eq!(report.failed, [target]);
 }
 
+/// Unencrypted to-device messages reach callers only for the types in
+/// [`PLAIN_TO_DEVICE_TYPES`], as from the service account of a community's
+/// server, and those types only unencrypted; the order of the messages
+/// stays.
+pub async fn only_listed_to_device_types_come_unencrypted(harness: &dyn MatrixHarness) {
+    let alice = cross_signed_account(harness).await;
+    let bob = cross_signed_account(harness).await;
+    let closed = PLAIN_TO_DEVICE_TYPES[0];
+    harness
+        .send_plain_to_device(&bob, &alice, "org.usir.test.ping", json!({ "n": 1 }))
+        .await;
+    harness
+        .send_plain_to_device(&bob, &alice, closed, json!({ "v": 1, "n": 2 }))
+        .await;
+    let target = DeviceTarget {
+        user_id: alice.user_id.clone(),
+        device_id: alice.device_id(),
+    };
+    for (event_type, n) in [(closed, 3), ("org.usir.test.ping", 4)] {
+        let report = bob
+            .matrix
+            .send_to_device(event_type, std::slice::from_ref(&target), json!({ "v": 1, "n": n }))
+            .await
+            .expect("send encrypted");
+        assert!(report.failed.is_empty(), "{:?}", report.failed);
+    }
+
+    let mut got = Vec::new();
+    sync_until(harness, &alice, "the last message", |item| {
+        let SyncItem::ToDevice(event) = item else {
+            return None;
+        };
+        got.push(event.clone());
+        (event.content["n"] == 4).then_some(())
+    })
+    .await;
+    let summary: Vec<_> = got
+        .iter()
+        .map(|e| (e.event_type.as_str(), e.content["n"].as_i64(), e.encrypted()))
+        .collect();
+    assert_eq!(
+        summary,
+        [(closed, Some(2), false), ("org.usir.test.ping", Some(4), true)],
+        "the unencrypted ping and the encrypted notice stay out"
+    );
+    assert_eq!((&got[0].sender, &got[0].sender_device), (&bob.user_id, &None));
+    assert_eq!(got[1].sender_device, Some(bob.device_id()));
+}
+
 /// Custom state events and room account data, read back after a sync.
 pub async fn state_events_and_room_account_data(harness: &dyn MatrixHarness) {
     let alice = harness.new_account().await;
@@ -987,6 +1049,77 @@ pub async fn knocking_asks_to_join(harness: &dyn MatrixHarness) {
         membership_event(item, &room, &bob.user_id, "join")
     })
     .await;
+}
+
+/// The creator of a room is known from the stripped state of an invite or
+/// a knock before joining, stays known after a refused knock, and is not
+/// known for a room the account has nothing to do with.
+pub async fn room_creators_are_known_before_joining(harness: &dyn MatrixHarness) {
+    let alice = harness.new_account().await;
+    let bob = harness.new_account().await;
+    let carol = harness.new_account().await;
+    let dave = harness.new_account().await;
+    let rule = StateEvent::new("m.room.join_rules", json!({ "join_rule": "knock" }));
+    let room = plain_room(&alice, vec![rule]).await;
+    let creator = Some(alice.user_id.clone());
+    assert_eq!(known_creator(harness, &alice, &room).await, creator, "from the state");
+
+    alice.matrix.invite(&room, &bob.user_id).await.expect("invite");
+    sync_until(harness, &bob, "the invite", |item| match item {
+        SyncItem::Invited { room_id, .. } if *room_id == room => Some(()),
+        _ => None,
+    })
+    .await;
+    assert_eq!(
+        bob.matrix.room_creator(&room).await.expect("creator"),
+        creator,
+        "from the invite"
+    );
+
+    carol
+        .matrix
+        .knock(&room, &[server_of(&alice.user_id)], None)
+        .await
+        .expect("knock");
+    // The stripped state of a knock comes in a sync.
+    assert_eq!(known_creator(harness, &carol, &room).await, creator, "from the knock");
+    alice
+        .matrix
+        .kick(&room, &carol.user_id, Some("refused"))
+        .await
+        .expect("refuse the knock");
+    // A server may or may not show the knocker its leave; either way the
+    // creator stays known.
+    for _ in 0..harness.max_syncs() {
+        let items = carol.matrix.sync_once(harness.sync_timeout()).await.expect("sync");
+        if items
+            .iter()
+            .any(|item| membership_event(item, &room, &carol.user_id, "leave").is_some())
+        {
+            break;
+        }
+    }
+    assert_eq!(
+        carol.matrix.room_creator(&room).await.expect("creator"),
+        creator,
+        "after the refusal"
+    );
+
+    assert_eq!(dave.matrix.room_creator(&room).await.expect("creator"), None);
+    let unknown = RoomId::new(format!("!nosuchroom:{}", server_of(&dave.user_id)));
+    assert_eq!(dave.matrix.room_creator(&unknown).await.expect("creator"), None);
+}
+
+/// The creator of `room` on `account`, syncing until it is known, at most
+/// as often as the harness allows.
+async fn known_creator(harness: &dyn MatrixHarness, account: &TestAccount, room: &RoomId) -> Option<UserId> {
+    for _ in 0..harness.max_syncs() {
+        if let Some(creator) = account.matrix.room_creator(room).await.expect("creator") {
+            return Some(creator);
+        }
+        account.matrix.sync_once(harness.sync_timeout()).await.expect("sync");
+    }
+    None
 }
 
 /// Kicks and bans need the power level for them; a ban keeps the account
