@@ -24,8 +24,11 @@
 //!
 //! Every multi-step change can be repeated after a failure at any step: a
 //! secret first gets its copy under the new key next to the old ones, then
-//! the new key becomes the default, and only then are the old copies and
-//! the descriptions that nothing uses any more removed.
+//! the new key becomes the default, and only then are the descriptions of
+//! the keys that nothing else uses emptied and the old copies removed. A key
+//! rotation (C7 `identity.md`) takes these as separate steps
+//! ([`Recovery::add_key`], [`Recovery::set_default`],
+//! [`Recovery::remove_others`]), with others between them.
 
 use std::collections::BTreeSet;
 
@@ -39,7 +42,6 @@ use matrix_sdk::ruma::events::secret_storage::key::{
 };
 use matrix_sdk::ruma::events::{EventContentFromType, GlobalAccountDataEventType};
 use matrix_sdk::ruma::serde::{Base64, Raw};
-use matrix_sdk_base::crypto::UserIdentityData;
 use matrix_sdk_base::crypto::olm::PrivateCrossSigningIdentity;
 use matrix_sdk_base::crypto::secret_storage::{AesHmacSha2EncryptedData, DecodeError, SecretStorageKey};
 use matrix_sdk_base::crypto::store::DynCryptoStore;
@@ -47,6 +49,7 @@ use matrix_sdk_base::crypto::store::types::BackupDecryptionKey;
 use matrix_sdk_base::crypto::types::{
     BackupSecrets, CrossSigningSecrets, MegolmBackupV1Curve25519AesSha2Secrets, RoomKeyBackupInfo, SecretsBundle,
 };
+use matrix_sdk_base::crypto::{OwnUserIdentityData, UserIdentityData};
 use serde_json::{Map, Value, json};
 use usir_types::crypto::{RecoveryOutcome, RecoverySecret, RecoveryState, SECRET_NAMES_EVENT_TYPE, is_secret_name};
 use usir_types::error::codes as client_codes;
@@ -76,6 +79,9 @@ const CROSS_SIGNING: [&str; 3] = [MASTER, SELF_SIGNING, USER_SIGNING];
 const BACKUP: &str = "m.megolm_backup.v1";
 /// The largest value of one of the app's own secrets.
 const MAX_SECRET_BYTES: usize = 64 * 1024;
+
+/// Secrets by name with their values, for storing under a key.
+type Values = Vec<(String, Zeroizing<Vec<u8>>)>;
 
 fn wrong() -> UsirError {
     UsirError::new(
@@ -290,6 +296,20 @@ fn try_next(error: &UsirError) -> bool {
     error.code == codes::RECOVERY_SECRET_WRONG || error.code == codes::RECOVERY_PARAMS_REJECTED
 }
 
+/// A name of the app's secrets and a value it may have: UTF-8 text of at
+/// most 64 KiB, as Matrix secrets are text.
+fn check_app_secret(name: &str, value: &SecretBytes) -> Result<()> {
+    check_secret_name(name)?;
+    if value.len() > MAX_SECRET_BYTES || std::str::from_utf8(value.expose()).is_err() {
+        return Err(UsirError::new(
+            ErrorKind::InvalidInput,
+            client_codes::INVALID_INPUT,
+            "a secret is UTF-8 text of at most 64 KiB",
+        ));
+    }
+    Ok(())
+}
+
 fn check_secret_name(name: &str) -> Result<()> {
     if is_secret_name(name) {
         Ok(())
@@ -469,20 +489,38 @@ impl Recovery<'_> {
         open_key(content, secret).await
     }
 
-    /// Whether the public keys of `private` are the account's current ones,
-    /// as this device last fetched them.
-    pub(crate) async fn is_current(&self, private: &PrivateCrossSigningIdentity) -> Result<bool> {
+    /// The account's public cross-signing keys, as this device last fetched
+    /// them.
+    async fn own_public_keys(&self) -> Result<Option<OwnUserIdentityData>> {
         let identity = self
             .store
             .get_user_identity(&self.user)
             .await
             .map_err(|e| store_error("read own identity", e))?;
-        let Some(UserIdentityData::Own(public)) = identity else {
+        Ok(match identity {
+            Some(UserIdentityData::Own(public)) => Some(public),
+            _ => None,
+        })
+    }
+
+    /// Whether the public keys of `private` are the account's current ones,
+    /// as this device last fetched them.
+    pub(crate) async fn is_current(&self, private: &PrivateCrossSigningIdentity) -> Result<bool> {
+        let Some(public) = self.own_public_keys().await? else {
             return Ok(false);
         };
         Ok(private.master_public_key().await.as_ref() == Some(public.master_key())
             && private.self_signing_public_key().await.as_ref() == Some(public.self_signing_key())
             && private.user_signing_public_key().await.as_ref() == Some(public.user_signing_key()))
+    }
+
+    /// Whether the public master key of `private` is the account's current
+    /// one, as this device last fetched it.
+    async fn is_current_master(&self, private: &PrivateCrossSigningIdentity) -> Result<bool> {
+        let Some(public) = self.own_public_keys().await? else {
+            return Ok(false);
+        };
+        Ok(private.master_public_key().await.as_ref() == Some(public.master_key()))
     }
 
     async fn fetch_own_identity(&self) -> Result<()> {
@@ -605,7 +643,12 @@ impl Recovery<'_> {
         self.rekey(&target, &values).await
     }
 
-    pub(crate) async fn change(&self, current: &RecoverySecret, new: &RecoverySecret) -> Result<()> {
+    /// The values of every secret for the key that `new` opens: this
+    /// device's current keys first (secret storage may hold older ones),
+    /// then the copies under that key, then those under the key that
+    /// `current` opens. With the key `new` opens, `None` when it opens none
+    /// yet.
+    async fn gather(&self, current: &RecoverySecret, new: &RecoverySecret) -> Result<(Option<Vault>, Values)> {
         let mut stored = Vec::new();
         for name in all_secret_names(self.client).await? {
             let copies = copies(self.client, &name).await?;
@@ -632,8 +675,6 @@ impl Recovery<'_> {
         let held_backup = self.held_backup_key(backup.as_ref()).await?;
         let mut values = Vec::new();
         for (name, copies) in &stored {
-            // This device's current keys first: secret storage may hold
-            // older ones.
             let held = match name.as_str() {
                 MASTER => held_cross_signing.as_ref().map(|keys| keys[0].clone()),
                 SELF_SIGNING => held_cross_signing.as_ref().map(|keys| keys[1].clone()),
@@ -659,44 +700,114 @@ impl Recovery<'_> {
                 values.push((name.clone(), value));
             }
         }
+        Ok((target, values))
+    }
+
+    /// Step 2 of a key rotation: a copy of every secret under the key that
+    /// `new` opens or makes, next to the copies they have.
+    pub(crate) async fn add_key(&self, current: &RecoverySecret, new: &RecoverySecret) -> Result<()> {
+        let (target, values) = self.gather(current, new).await?;
         let target = match target {
             Some(vault) => vault,
             None => create_key(self.client, new).await?,
         };
-        self.rekey(&target, &values).await
+        self.add_copies(&target, &values).await
     }
 
-    /// Makes `target` the default key with `values` stored under it alone,
-    /// then empties the descriptions of keys that no secret has a copy
-    /// under any more.
-    async fn rekey(&self, target: &Vault, values: &[(String, Zeroizing<Vec<u8>>)]) -> Result<()> {
-        // Until the target is the default, the earlier key still opens
-        // everything: the new copies go next to the old ones.
+    /// Step 4: the key that `new` opens becomes the default, if it holds a
+    /// copy, which it decrypts, of every secret the default holds.
+    pub(crate) async fn set_default(&self, new: &RecoverySecret) -> Result<()> {
+        let names = all_secret_names(self.client).await?;
+        let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+        let candidates = candidates(self.client, &refs).await?;
+        let target = open_first(self.client, &candidates, new).await?;
+        if let Some(default) = default_key_id(self.client).await?
+            && default != target.id()
+        {
+            for name in &names {
+                let copies = copies(self.client, name).await?;
+                if copies.contains_key(&default) && !matches!(target.decrypt(name, &copies), Ok(Some(_))) {
+                    return Err(incomplete(name));
+                }
+            }
+        }
+        set_default_key(self.client, target.id()).await
+    }
+
+    /// The last change of a key rotation: the secrets that the default key,
+    /// opened with `recovery`, holds a readable copy of lose their copies
+    /// under other keys.
+    pub(crate) async fn remove_others(&self, recovery: &RecoverySecret) -> Result<()> {
+        let vault = self.open_default(recovery).await?;
+        let mut readable = BTreeSet::new();
+        for name in all_secret_names(self.client).await? {
+            if matches!(vault.decrypt(&name, &copies(self.client, &name).await?), Ok(Some(_))) {
+                readable.insert(name);
+            }
+        }
+        self.trim(&vault, &readable, BTreeSet::new()).await
+    }
+
+    pub(crate) async fn change(&self, current: &RecoverySecret, new: &RecoverySecret) -> Result<()> {
+        self.add_key(current, new).await?;
+        self.set_default(new).await?;
+        self.remove_others(new).await
+    }
+
+    /// Adds a copy of each of `values` under `target`, next to the copies
+    /// the secret has.
+    async fn add_copies(&self, target: &Vault, values: &Values) -> Result<()> {
         for (name, value) in values {
             let mut copies = copies(self.client, name).await?;
             copies.insert(target.id().to_owned(), target.encrypt(name, value)?);
             put_copies(self.client, name, copies).await?;
         }
-        let mut stale = BTreeSet::new();
-        stale.extend(default_key_id(self.client).await?);
+        Ok(())
+    }
+
+    /// Makes `target` the default key with `values` stored under it alone,
+    /// then empties the descriptions of keys that no secret has a copy
+    /// under any more.
+    async fn rekey(&self, target: &Vault, values: &Values) -> Result<()> {
+        // Until the target is the default, the earlier key still opens
+        // everything: the new copies go next to the old ones.
+        self.add_copies(target, values).await?;
+        let earlier: BTreeSet<String> = default_key_id(self.client).await?.into_iter().collect();
         set_default_key(self.client, target.id()).await?;
-        for (name, value) in values {
-            stale.extend(copies(self.client, name).await?.keys().cloned());
-            target.store(self.client, name, value).await?;
-        }
-        // Keys that secrets left as they were still use keep their
-        // description.
-        let rewritten: BTreeSet<&str> = values.iter().map(|(name, _)| name.as_str()).collect();
+        let rewritten: BTreeSet<String> = values.iter().map(|(name, _)| name.clone()).collect();
+        self.trim(target, &rewritten, earlier).await
+    }
+
+    /// Leaves each secret of `names`, which all have a copy under `vault`,
+    /// with that copy alone. The keys their other copies are under, and
+    /// those of `stale`, have their description emptied first, unless a
+    /// secret outside `names` still has a copy under them: a run that
+    /// stopped between the two finds the same keys again when it is
+    /// repeated.
+    async fn trim(&self, vault: &Vault, names: &BTreeSet<String>, mut stale: BTreeSet<String>) -> Result<()> {
+        let mut trimmed = Vec::new();
+        let mut kept = BTreeSet::new();
         for name in all_secret_names(self.client).await? {
-            if !rewritten.contains(name.as_str()) {
-                for key_id in copies(self.client, &name).await?.keys() {
-                    stale.remove(key_id);
-                }
+            let copies = copies(self.client, &name).await?;
+            if names.contains(&name) {
+                stale.extend(copies.keys().cloned());
+                trimmed.push((name, copies));
+            } else {
+                kept.extend(copies.keys().cloned());
             }
         }
-        stale.remove(target.id());
-        for key_id in stale {
+        stale.remove(vault.id());
+        for key_id in stale.difference(&kept) {
             put(self.client, &format!("{KEY_PREFIX}{key_id}"), &json!({})).await?;
+        }
+        for (name, mut copies) in trimmed {
+            if copies.len() == 1 {
+                continue;
+            }
+            let copy = copies.remove(vault.id()).ok_or_else(|| incomplete(&name))?;
+            let mut only = Map::new();
+            only.insert(vault.id().to_owned(), copy);
+            put_copies(self.client, &name, only).await?;
         }
         Ok(())
     }
@@ -810,15 +921,30 @@ impl Recovery<'_> {
         name: &str,
         value: &SecretBytes,
     ) -> Result<()> {
-        check_secret_name(name)?;
-        if value.len() > MAX_SECRET_BYTES || std::str::from_utf8(value.expose()).is_err() {
-            return Err(UsirError::new(
-                ErrorKind::InvalidInput,
-                client_codes::INVALID_INPUT,
-                "a secret is UTF-8 text of at most 64 KiB",
-            ));
-        }
+        check_app_secret(name, value)?;
         let vault = self.open_default(recovery).await?;
+        self.store_app_secret(&vault, name, value).await
+    }
+
+    /// Like [`Self::set_app_secret`], under the first key that `recovery`
+    /// opens of the default and the keys that any secret has copies under.
+    pub(crate) async fn set_app_secret_under(
+        &self,
+        recovery: &RecoverySecret,
+        name: &str,
+        value: &SecretBytes,
+    ) -> Result<()> {
+        check_app_secret(name, value)?;
+        let names = all_secret_names(self.client).await?;
+        let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+        let candidates = candidates(self.client, &refs).await?;
+        let vault = open_first(self.client, &candidates, recovery).await?;
+        self.store_app_secret(&vault, name, value).await
+    }
+
+    /// Lists `name` in `org.usir.secret_names`, then writes `value` as its
+    /// only copy, under `vault`.
+    async fn store_app_secret(&self, vault: &Vault, name: &str, value: &SecretBytes) -> Result<()> {
         let mut names = app_secret_names(self.client).await?;
         if !names.iter().any(|listed| listed == name) {
             names.push(name.to_owned());
@@ -826,6 +952,27 @@ impl Recovery<'_> {
             put(self.client, SECRET_NAMES_EVENT_TYPE, &json!({ "names": names })).await?;
         }
         vault.store(self.client, name, value.expose()).await
+    }
+
+    /// The private master key in secret storage, if it is the account's
+    /// current one.
+    pub(crate) async fn master_secret(&self, recovery: &RecoverySecret) -> Result<Option<SecretBytes>> {
+        let candidates = candidates(self.client, &[MASTER]).await?;
+        let vault = open_first(self.client, &candidates, recovery).await?;
+        let Some(value) = vault.decrypt(MASTER, &copies(self.client, MASTER).await?)? else {
+            return Ok(None);
+        };
+        let text = std::str::from_utf8(&value).map_err(|_| incomplete(MASTER))?;
+        let candidate = PrivateCrossSigningIdentity::empty(&self.user);
+        candidate
+            .import_secrets_unchecked(Some(text), None, None)
+            .await
+            .map_err(|_| mismatch())?;
+        self.fetch_own_identity().await?;
+        if !self.is_current_master(&candidate).await? {
+            return Err(mismatch());
+        }
+        Ok(Some(SecretBytes::new(value.to_vec())))
     }
 }
 

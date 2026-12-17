@@ -31,8 +31,11 @@
 //!   identity, and the cross-signing state of this and other accounts;
 //! - secret storage and recovery (`m.secret_storage`): setting it up with a
 //!   passphrase or recovery key, restoring the cross-signing keys and the
-//!   backup key on a new device, changing the secret, a new key backup
-//!   version, and the app's own secrets such as the record key of C7.
+//!   backup key on a new device, changing the secret at once or in the
+//!   steps of a key rotation (C7), a new key backup version, and the app's
+//!   own secrets such as the record key of C7;
+//! - resetting cross-signing with a second verification (the Matrix UIA
+//!   stage `org.usir.reauth` of C3), and dropping the outbound room keys.
 //!
 //! Secret storage is read and written in its account data directly, with
 //! the SDK's cryptography, rather than through the SDK's `SecretStore`
@@ -85,6 +88,7 @@ mod error;
 mod history;
 mod key_rules;
 mod recovery;
+mod reset;
 pub mod selfcheck;
 mod stores;
 

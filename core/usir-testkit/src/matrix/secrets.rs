@@ -132,6 +132,19 @@ fn try_next(error: &UsirError) -> bool {
     error.code == codes::RECOVERY_SECRET_WRONG || error.code == codes::RECOVERY_PARAMS_REJECTED
 }
 
+/// A name of the app's secrets and a value it may have.
+fn check_app_secret(name: &str, value: &SecretBytes) -> Result<()> {
+    check_secret_name(name)?;
+    if value.len() > MAX_SECRET_BYTES || std::str::from_utf8(value.expose()).is_err() {
+        return Err(UsirError::new(
+            ErrorKind::InvalidInput,
+            client_codes::INVALID_INPUT,
+            "a secret is UTF-8 text of at most 64 KiB",
+        ));
+    }
+    Ok(())
+}
+
 fn check_secret_name(name: &str) -> Result<()> {
     if is_secret_name(name) {
         Ok(())
@@ -562,32 +575,56 @@ impl Server {
         self.put_copies(user, name, only);
     }
 
-    /// Makes `target` the default key with `values` stored under it alone,
-    /// then empties the descriptions of keys that no secret has a copy
-    /// under any more: the steps of the real client, in its order.
-    fn rekey(&mut self, user: &UserId, target: &Vault, values: &[(String, Vec<u8>)]) {
+    /// Adds a copy of each of `values` under `target`, next to the copies
+    /// the secret has.
+    fn add_copies(&mut self, user: &UserId, target: &Vault, values: &[(String, Vec<u8>)]) {
         for (name, value) in values {
             let mut copies = self.copies(user, name);
             copies.insert(target.id.clone(), target.encrypt(name, value));
             self.put_copies(user, name, copies);
         }
-        let mut stale: BTreeSet<String> = self.default_key_id(user).into_iter().collect();
+    }
+
+    /// Makes `target` the default key with `values` stored under it alone,
+    /// then empties the descriptions of keys that no secret has a copy
+    /// under any more: the steps of the real client, in its order.
+    fn rekey(&mut self, user: &UserId, target: &Vault, values: &[(String, Vec<u8>)]) {
+        self.add_copies(user, target, values);
+        let earlier: BTreeSet<String> = self.default_key_id(user).into_iter().collect();
         self.put(user, DEFAULT_KEY, json!({ "key": target.id }));
-        for (name, value) in values {
-            stale.extend(self.copies(user, name).keys().cloned());
-            self.store(user, target, name, value);
-        }
-        let rewritten: BTreeSet<&str> = values.iter().map(|(name, _)| name.as_str()).collect();
+        let rewritten: BTreeSet<String> = values.iter().map(|(name, _)| name.clone()).collect();
+        self.trim(user, target, &rewritten, earlier);
+    }
+
+    /// Leaves each secret of `names`, which all have a copy under `vault`,
+    /// with that copy alone, after emptying the descriptions of the keys of
+    /// their other copies and of `stale` that no other secret uses: the
+    /// real client's order.
+    fn trim(&mut self, user: &UserId, vault: &Vault, names: &BTreeSet<String>, mut stale: BTreeSet<String>) {
+        let mut trimmed = Vec::new();
+        let mut kept = BTreeSet::new();
         for name in self.all_secret_names(user) {
-            if !rewritten.contains(name.as_str()) {
-                for key_id in self.copies(user, &name).keys() {
-                    stale.remove(key_id);
-                }
+            let copies = self.copies(user, &name);
+            if names.contains(&name) {
+                stale.extend(copies.keys().cloned());
+                trimmed.push((name, copies));
+            } else {
+                kept.extend(copies.keys().cloned());
             }
         }
-        stale.remove(&target.id);
-        for key_id in stale {
+        stale.remove(&vault.id);
+        for key_id in stale.difference(&kept) {
             self.put(user, &format!("{KEY_PREFIX}{key_id}"), json!({}));
+        }
+        for (name, mut copies) in trimmed {
+            if copies.len() == 1 {
+                continue;
+            }
+            if let Some(copy) = copies.remove(&vault.id) {
+                let mut only = Map::new();
+                only.insert(vault.id.clone(), copy);
+                self.put_copies(user, &name, only);
+            }
         }
     }
 
@@ -693,13 +730,17 @@ impl Server {
         Ok(outcome)
     }
 
-    pub(super) fn change_recovery_secret(
-        &mut self,
+    /// The values of every secret for the key that `new` opens, as the
+    /// real client gathers them, with that key (`None` when `new` opens
+    /// none yet).
+    #[allow(clippy::type_complexity, reason = "one private helper, as in the real client")]
+    fn gather(
+        &self,
         user: &UserId,
         device: &DeviceId,
         current: &RecoverySecret,
         new: &RecoverySecret,
-    ) -> Result<()> {
+    ) -> Result<(Option<Vault>, Vec<(String, Vec<u8>)>)> {
         let stored: Vec<(String, Map<String, Value>)> = self
             .all_secret_names(user)
             .into_iter()
@@ -755,12 +796,65 @@ impl Server {
                 values.push((name.clone(), value));
             }
         }
+        Ok((target, values))
+    }
+
+    pub(super) fn add_recovery_key(
+        &mut self,
+        user: &UserId,
+        device: &DeviceId,
+        current: &RecoverySecret,
+        new: &RecoverySecret,
+    ) -> Result<()> {
+        let (target, values) = self.gather(user, device, current, new)?;
         let target = match target {
             Some(vault) => vault,
             None => self.create_key(user, new)?,
         };
-        self.rekey(user, &target, &values);
+        self.add_copies(user, &target, &values);
         Ok(())
+    }
+
+    pub(super) fn set_default_recovery_key(&mut self, user: &UserId, new: &RecoverySecret) -> Result<()> {
+        let names = self.all_secret_names(user);
+        let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+        let candidates = self.candidates(user, &refs);
+        let target = self.open_first(user, &candidates, new)?;
+        if let Some(default) = self.default_key_id(user)
+            && default != target.id
+        {
+            for name in &names {
+                let copies = self.copies(user, name);
+                if copies.contains_key(&default) && !matches!(target.decrypt(name, &copies), Ok(Some(_))) {
+                    return Err(incomplete(name));
+                }
+            }
+        }
+        self.put(user, DEFAULT_KEY, json!({ "key": target.id }));
+        Ok(())
+    }
+
+    pub(super) fn remove_other_recovery_keys(&mut self, user: &UserId, recovery: &RecoverySecret) -> Result<()> {
+        let vault = self.open_default(user, recovery)?;
+        let readable: BTreeSet<String> = self
+            .all_secret_names(user)
+            .into_iter()
+            .filter(|name| matches!(vault.decrypt(name, &self.copies(user, name)), Ok(Some(_))))
+            .collect();
+        self.trim(user, &vault, &readable, BTreeSet::new());
+        Ok(())
+    }
+
+    pub(super) fn change_recovery_secret(
+        &mut self,
+        user: &UserId,
+        device: &DeviceId,
+        current: &RecoverySecret,
+        new: &RecoverySecret,
+    ) -> Result<()> {
+        self.add_recovery_key(user, device, current, new)?;
+        self.set_default_recovery_key(user, new)?;
+        self.remove_other_recovery_keys(user, new)
     }
 
     pub(super) fn reset_key_backup(&mut self, user: &UserId, device: &DeviceId, secret: &RecoverySecret) -> Result<()> {
@@ -796,23 +890,49 @@ impl Server {
         name: &str,
         value: &SecretBytes,
     ) -> Result<()> {
-        check_secret_name(name)?;
-        if value.len() > MAX_SECRET_BYTES || std::str::from_utf8(value.expose()).is_err() {
-            return Err(UsirError::new(
-                ErrorKind::InvalidInput,
-                client_codes::INVALID_INPUT,
-                "a secret is UTF-8 text of at most 64 KiB",
-            ));
-        }
+        check_app_secret(name, value)?;
         let vault = self.open_default(user, secret)?;
+        self.store_app_secret(user, &vault, name, value);
+        Ok(())
+    }
+
+    pub(super) fn set_app_secret_under(
+        &mut self,
+        user: &UserId,
+        secret: &RecoverySecret,
+        name: &str,
+        value: &SecretBytes,
+    ) -> Result<()> {
+        check_app_secret(name, value)?;
+        let names = self.all_secret_names(user);
+        let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+        let candidates = self.candidates(user, &refs);
+        let vault = self.open_first(user, &candidates, secret)?;
+        self.store_app_secret(user, &vault, name, value);
+        Ok(())
+    }
+
+    fn store_app_secret(&mut self, user: &UserId, vault: &Vault, name: &str, value: &SecretBytes) {
         let mut names = self.app_secret_names(user);
         if !names.iter().any(|listed| listed == name) {
             names.push(name.to_owned());
             names.sort();
             self.put(user, SECRET_NAMES_EVENT_TYPE, json!({ "names": names }));
         }
-        self.store(user, &vault, name, value.expose());
-        Ok(())
+        self.store(user, vault, name, value.expose());
+    }
+
+    pub(super) fn master_secret(&self, user: &UserId, secret: &RecoverySecret) -> Result<Option<SecretBytes>> {
+        let candidates = self.candidates(user, &[MASTER]);
+        let vault = self.open_first(user, &candidates, secret)?;
+        let Some(value) = vault.decrypt(MASTER, &self.copies(user, MASTER))? else {
+            return Ok(None);
+        };
+        let current = self.master_key(user).map(|master_key| private_key(&master_key, MASTER));
+        if current.as_deref().map(str::as_bytes) != Some(value.as_slice()) {
+            return Err(mismatch());
+        }
+        Ok(Some(SecretBytes::new(value)))
     }
 }
 
