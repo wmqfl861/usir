@@ -16,6 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use usir_types::matrix::RoomEvent;
 use usir_types::{EventId, RoomId, Timestamp, UserId};
 
 use crate::events::{
@@ -105,55 +106,88 @@ fn membership(content: &Value) -> Option<Membership> {
     serde_json::from_value(content.get("membership")?.clone()).ok()
 }
 
+impl StateEntry {
+    /// The state event `event` as the app reads it; `None` for an event
+    /// that is not a state event.
+    pub fn from_event(event: &RoomEvent) -> Option<Self> {
+        Some(Self {
+            event_type: event.event_type.clone(),
+            state_key: event.state_key.clone()?,
+            sender: event.sender.clone(),
+            event_id: Some(event.event_id.clone()),
+            ts: Some(event.origin_server_ts),
+            content: event.content.clone(),
+        })
+    }
+}
+
 impl SpaceState {
     /// Reads the space from its state events; events that do not parse are
     /// left out. `service`: the community server's service account, which
-    /// creates every room of the community.
+    /// creates every room of the community; without it, the sender of
+    /// `m.room.create`.
     pub fn from_entries(entries: impl IntoIterator<Item = StateEntry>, service: Option<UserId>) -> Self {
         let mut space = Self {
             service,
             ..Self::default()
         };
         for entry in entries {
-            let c = &entry.content;
-            match entry.event_type.as_str() {
-                "m.room.name" => space.name = c.get("name").and_then(Value::as_str).map(ToOwned::to_owned),
-                "m.room.avatar" => space.avatar = c.get("url").and_then(Value::as_str).map(ToOwned::to_owned),
-                "m.room.topic" => space.description = c.get("topic").and_then(Value::as_str).map(ToOwned::to_owned),
-                "m.room.member" => {
-                    if let Some(m) = membership(c) {
-                        space.members.insert(
-                            UserId::new(entry.state_key.clone()),
-                            SpaceMember {
-                                membership: m,
-                                display_name: c.get("displayname").and_then(Value::as_str).map(ToOwned::to_owned),
-                                avatar: c.get("avatar_url").and_then(Value::as_str).map(ToOwned::to_owned),
-                                sender: entry.sender.clone(),
-                                cause: events::parse_cause(c),
-                                since: entry.ts,
-                            },
-                        );
-                    }
-                }
-                events::SETTINGS => space.settings = events::parse_settings(c),
-                events::ROLES => space.admins = events::parse_roles(c).unwrap_or_default(),
-                events::CHANNELS => space.channels = events::parse_channels(c).unwrap_or_default(),
-                events::STATUS => space.status = events::parse_status(c),
-                events::MUTE => {
-                    let target = events::mute_target(&entry.state_key);
-                    match events::parse_mute(c) {
-                        Some(mute) => space.mutes.insert(target, mute),
-                        None => space.mutes.remove(&target),
-                    };
-                }
-                events::MUTE_ALL => space.mute_all = events::parse_mute_all(c),
-                events::DISSOLVED => space.dissolved = events::parse_dissolved(c),
-                events::LISTING => space.listing = events::parse_listing(c),
-                events::JOIN_QUESTION => space.join_question = events::parse_join_question(c),
-                _ => {}
-            }
+            space.apply(&entry);
         }
         space
+    }
+
+    /// Takes in one state event of the space, the newest for its type and
+    /// state key. Content that does not parse counts as absent, except a
+    /// membership event, which then changes nothing.
+    pub fn apply(&mut self, entry: &StateEntry) {
+        let c = &entry.content;
+        match entry.event_type.as_str() {
+            "m.room.create" => {
+                if self.service.is_none() {
+                    self.service = Some(entry.sender.clone());
+                }
+            }
+            "m.room.name" => self.name = c.get("name").and_then(Value::as_str).map(ToOwned::to_owned),
+            "m.room.avatar" => self.avatar = c.get("url").and_then(Value::as_str).map(ToOwned::to_owned),
+            "m.room.topic" => self.description = c.get("topic").and_then(Value::as_str).map(ToOwned::to_owned),
+            "m.room.member" => {
+                if let Some(m) = membership(c) {
+                    self.members.insert(
+                        UserId::new(entry.state_key.clone()),
+                        SpaceMember {
+                            membership: m,
+                            display_name: c.get("displayname").and_then(Value::as_str).map(ToOwned::to_owned),
+                            avatar: c.get("avatar_url").and_then(Value::as_str).map(ToOwned::to_owned),
+                            sender: entry.sender.clone(),
+                            cause: events::parse_cause(c),
+                            since: entry.ts,
+                        },
+                    );
+                }
+            }
+            events::SETTINGS => self.settings = events::parse_settings(c),
+            events::ROLES => self.admins = events::parse_roles(c).unwrap_or_default(),
+            events::CHANNELS => self.channels = events::parse_channels(c).unwrap_or_default(),
+            events::STATUS => self.status = events::parse_status(c),
+            events::MUTE => {
+                let target = events::mute_target(&entry.state_key);
+                match events::parse_mute(c) {
+                    Some(mute) => self.mutes.insert(target, mute),
+                    None => self.mutes.remove(&target),
+                };
+            }
+            events::MUTE_ALL => self.mute_all = events::parse_mute_all(c),
+            events::DISSOLVED => self.dissolved = events::parse_dissolved(c),
+            events::LISTING => self.listing = events::parse_listing(c),
+            events::JOIN_QUESTION => self.join_question = events::parse_join_question(c),
+            _ => {}
+        }
+    }
+
+    /// The membership of `user` in the space, if it has one.
+    pub fn membership_of(&self, user: &UserId) -> Option<Membership> {
+        self.members.get(user).map(|m| m.membership)
     }
 
     /// The role of `user`.
