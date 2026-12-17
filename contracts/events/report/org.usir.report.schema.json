@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "org.usir.report",
-  "description": "Report sent to the community's admins. The reporter's app keeps it and resends it periodically until it receives an ack.",
+  "description": "Report of a message or a member of a community, for the community's owner and admins (the owner and admins of org.usir.community.roles in its space). The reporter's app sends it as an Olm-encrypted to-device message to every device of theirs that its account has cross-signed; never to the reported member or the sender of the reported message, to the reporter's own account or to the service account. An owner or admin who reports sends it to the others. Before sending, the app names the recipients and says that they see who reported. Reports of a community itself and of harassment in a DM go to server operators through submitReport (contracts/http/client-governance.yaml), not as this event. The reporter's app keeps the report and sends the same content again (same report_id and sent_ts) to the recipients that have not acknowledged it, 1 hour, 6 hours and then every 24 hours after sending, for 7 days; the recipients are the owner and admins at the time of each sending, and an org.usir.report.ack from any device of a recipient counts for that recipient. When nobody acknowledged it within the 7 days, the app tells the reporter and offers to report the community to the operators instead. A receiving app takes the report only from an account that is or was a member of the community, while its own account is the owner or an admin of it, and with target.event_id only for an event of the room of channel_key, sent by target.user_id when given; anything else is dropped without an ack. It keeps one copy per report_id and acknowledges every copy it takes, so that a lost ack is made good by the next sending. Of one reporter in one community it keeps at most 20 new reports a day, the limit the reporter's app keeps to, and acknowledges the rest without keeping them. The report carries no content and no keys: the receiving app shows the reported message from its own timeline.",
   "x-usir": {
     "owner": "wp6",
     "kind": "to-device",
@@ -22,13 +22,15 @@
       "$ref": "../defs.schema.json#/$defs/v"
     },
     "report_id": {
-      "$ref": "../defs.schema.json#/$defs/uuid_v7"
+      "$ref": "../defs.schema.json#/$defs/uuid_v7",
+      "description": "Chosen by the reporter's app; the same in every copy and every sending."
     },
     "community": {
       "$ref": "../defs.schema.json#/$defs/community_ref"
     },
     "channel_key": {
-      "$ref": "../defs.schema.json#/$defs/channel_key"
+      "$ref": "../defs.schema.json#/$defs/channel_key",
+      "description": "The channel of target.event_id; required with it."
     },
     "target": {
       "type": "object",
@@ -41,20 +43,39 @@
           "$ref": "../defs.schema.json#/$defs/user_id"
         }
       },
-      "description": "The reported message, member, or both."
+      "description": "The reported message, member, or both. With event_id, user_id is the sender of that event."
     },
     "reason": {
       "type": "string",
       "pattern": "^[a-z][a-z0-9_]{0,31}$",
-      "description": "Reason code; the list is shared with POST /_usir/client/v1/reports."
+      "description": "One of the values of ReportReason in contracts/http/client-governance.yaml: spam, scam, harassment, hate, violence, sexual, minors, illegal, impersonation, other. Values may be added there; receiving apps show the ones they do not know as other."
     },
     "comment": {
       "type": "string",
-      "maxLength": 1000
+      "maxLength": 1000,
+      "description": "What the reporter wrote, if anything."
     },
     "sent_ts": {
-      "$ref": "../defs.schema.json#/$defs/ts_ms"
+      "$ref": "../defs.schema.json#/$defs/ts_ms",
+      "description": "When the reporter sent it the first time."
     }
+  },
+  "if": {
+    "required": [
+      "target"
+    ],
+    "properties": {
+      "target": {
+        "required": [
+          "event_id"
+        ]
+      }
+    }
+  },
+  "then": {
+    "required": [
+      "channel_key"
+    ]
   },
   "examples": [
     {
@@ -71,6 +92,20 @@
       },
       "reason": "spam",
       "sent_ts": 1797465600000
+    },
+    {
+      "v": 1,
+      "report_id": "019b2a4f-1c3d-7e5f-8a9b-0c1d2e3f4a5b",
+      "community": {
+        "server_name": "hs1.usir.test",
+        "space_id": "!Hq3G0XlWb2N8pT1vYcR5kE7aJ9sD4fZ6mL0nB2xC8wQ"
+      },
+      "target": {
+        "user_id": "@u2abcdefghijklmno:hs2.usir.test"
+      },
+      "reason": "impersonation",
+      "comment": "Uses the owner's name and avatar and asks members for money.",
+      "sent_ts": 1797469200000
     }
   ]
 }

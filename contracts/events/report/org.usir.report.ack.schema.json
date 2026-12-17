@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "org.usir.report.ack",
-  "description": "An admin's app confirms it received a report.",
+  "description": "The app of an owner or admin confirms that a report (org.usir.report) arrived: it says nothing about what was done. Sent as an Olm-encrypted to-device message to every device of the reporter that the reporter's account has cross-signed, for every copy of the report the app takes. The reporter's app counts it only from an account it sent that report to, for that account.",
   "x-usir": {
     "owner": "wp6",
     "kind": "to-device",
