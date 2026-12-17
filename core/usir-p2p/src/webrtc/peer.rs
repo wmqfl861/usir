@@ -1,0 +1,432 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! One webrtc-rs peer connection with the data channel of C5, and what is
+//! read from and written into connection descriptions and candidates.
+
+use std::net::{IpAddr, SocketAddr};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+use async_trait::async_trait;
+use rtc_ice::mdns::MulticastDnsMode;
+use tokio::sync::mpsc;
+use usir_types::signaling::MAX_CANDIDATE_CHARS;
+use usir_types::transport::local_address_allowed;
+use usir_types::{ConnectionKind, Result};
+use webrtc::data_channel::{DataChannel, RTCDataChannelInit};
+use webrtc::peer_connection::{
+    PeerConnection, PeerConnectionBuilder, PeerConnectionEventHandler, RTCConfiguration, RTCConfigurationBuilder,
+    RTCIceCandidateInit, RTCIceCandidateType, RTCIceGatheringState, RTCIceServer, RTCIceTransportPolicy,
+    RTCPeerConnectionIceEvent, RTCPeerConnectionState, RTCSessionDescription, RTCStatsReportEntry, SettingEngine,
+    SettingEngineBuilder, StatsSelector,
+};
+use webrtc::runtime::{Runtime, default_runtime};
+
+use super::{IceServer, Settings, connect_failed};
+use crate::session::Fingerprint;
+
+/// The stream of the data channel. Negotiated out of band: both sides open
+/// stream 0 themselves, without the in-band open message.
+const CHANNEL_ID: u16 = 0;
+
+/// The label of the data channel. Never sent, since the channel is
+/// negotiated out of band.
+const CHANNEL_LABEL: &str = "usir";
+
+/// How many bytes may wait in the data channel's send buffer, unacknowledged
+/// by the peer, before `send` waits: 1 MiB, the size of SCTP's receive
+/// window, so a fast sender does not fill memory.
+const SEND_BUFFER_LIMIT: usize = 1 << 20;
+
+/// ICE calls a path disconnected after 5 seconds without an answer to its
+/// checks, and failed 10 seconds later. A channel whose path failed is
+/// closed; the delivery protocol sets up a new one.
+const ICE_DISCONNECTED_TIMEOUT: Duration = Duration::from_secs(5);
+const ICE_FAILED_TIMEOUT: Duration = Duration::from_secs(10);
+const ICE_KEEPALIVE_INTERVAL: Duration = Duration::from_secs(2);
+
+/// How long the side that offered (ICE's controlling side) waits for a
+/// direct path before it takes a working relayed one: 1 second instead of
+/// webrtc-rs's 2, within the 3-second budget of the plan. No wait when
+/// only relays may be used.
+const RELAY_ACCEPTANCE_WAIT: Duration = Duration::from_secs(1);
+
+/// What a peer connection reports, in order.
+#[derive(Debug)]
+pub(super) enum PeerEvent {
+    /// A local candidate: the line as in SDP without `a=`, and whether it is
+    /// a relay candidate.
+    Candidate { line: String, relay: bool },
+    /// Every local candidate was reported.
+    GatheringComplete,
+    /// The connection's state changed.
+    State(RTCPeerConnectionState),
+}
+
+struct Handler(mpsc::UnboundedSender<PeerEvent>);
+
+#[async_trait]
+impl PeerConnectionEventHandler for Handler {
+    async fn on_ice_candidate(&self, event: RTCPeerConnectionIceEvent) {
+        let relay = event.candidate.typ == RTCIceCandidateType::Relay;
+        if let Ok(init) = event.candidate.to_json() {
+            let _ = self.0.send(PeerEvent::Candidate {
+                line: init.candidate,
+                relay,
+            });
+        }
+    }
+
+    async fn on_ice_gathering_state_change(&self, state: RTCIceGatheringState) {
+        if state == RTCIceGatheringState::Complete {
+            let _ = self.0.send(PeerEvent::GatheringComplete);
+        }
+    }
+
+    async fn on_connection_state_change(&self, state: RTCPeerConnectionState) {
+        let _ = self.0.send(PeerEvent::State(state));
+    }
+}
+
+/// A peer connection and its data channel. Closed when dropped.
+pub(super) struct Peer {
+    connection: Arc<dyn PeerConnection>,
+    channel: Arc<dyn DataChannel>,
+    runtime: Arc<dyn Runtime>,
+    servers: Vec<RTCIceServer>,
+    relay_only: AtomicBool,
+    closed: AtomicBool,
+}
+
+impl Peer {
+    /// A new peer connection on the interfaces of `settings`, with its data
+    /// channel. `relay_only` gathers relay candidates only.
+    pub(super) async fn new(
+        settings: &Settings,
+        servers: Vec<IceServer>,
+        relay_only: bool,
+    ) -> Result<(Arc<Self>, mpsc::UnboundedReceiver<PeerEvent>)> {
+        let runtime = default_runtime().ok_or_else(|| connect_failed("no runtime for webrtc"))?;
+        let servers: Vec<RTCIceServer> = servers
+            .into_iter()
+            .map(|server| RTCIceServer {
+                urls: server.urls,
+                username: server.username,
+                credential: server.credential,
+            })
+            .collect();
+        let (events, receiver) = mpsc::unbounded_channel();
+        let handler: Arc<dyn PeerConnectionEventHandler> = Arc::new(Handler(events));
+        let build = |udp_addrs: Vec<SocketAddr>| {
+            PeerConnectionBuilder::new()
+                .with_configuration(configuration(&servers, relay_only))
+                .with_setting_engine(setting_engine(settings.loopback, relay_only))
+                .with_handler(handler.clone())
+                .with_runtime(runtime.clone())
+                .with_udp_addrs(udp_addrs)
+                .with_data_channel_send_buffer_limit(SEND_BUFFER_LIMIT)
+                .build()
+        };
+        let unusable = || connect_failed("the peer connection could not be made");
+        let connection = match build(settings.udp_addrs.clone()).await {
+            Ok(connection) => connection,
+            // A phone without IPv6 cannot bind the IPv6 wildcard: IPv4 alone.
+            Err(_) if settings.udp_addrs.iter().any(SocketAddr::is_ipv6) => {
+                let ipv4: Vec<SocketAddr> = settings.udp_addrs.iter().copied().filter(SocketAddr::is_ipv4).collect();
+                if ipv4.is_empty() {
+                    return Err(unusable());
+                }
+                build(ipv4).await.map_err(|_| unusable())?
+            }
+            Err(_) => return Err(unusable()),
+        };
+        let connection: Arc<dyn PeerConnection> = Arc::new(connection);
+        let init = RTCDataChannelInit {
+            negotiated: Some(CHANNEL_ID),
+            ..Default::default()
+        };
+        let channel = match connection.create_data_channel(CHANNEL_LABEL, Some(init)).await {
+            Ok(channel) => channel,
+            Err(_) => {
+                let _ = connection.close().await;
+                return Err(connect_failed("the data channel could not be made"));
+            }
+        };
+        let peer = Self {
+            connection,
+            channel,
+            runtime,
+            servers,
+            relay_only: AtomicBool::new(relay_only),
+            closed: AtomicBool::new(false),
+        };
+        Ok((Arc::new(peer), receiver))
+    }
+
+    /// Creates the offer, without applying it yet: the side that offers
+    /// gathers only once it has the answer ([`Peer::start`]). The
+    /// description has no candidates.
+    pub(super) async fn offer(&self) -> Result<String> {
+        let offer = self
+            .connection
+            .create_offer(None)
+            .await
+            .map_err(|_| connect_failed("the offer could not be made"))?;
+        Ok(without_candidates(&offer.sdp))
+    }
+
+    /// Applies the peer's offer and the answer to it, which starts
+    /// gathering, and returns the answer without candidates.
+    pub(super) async fn answer(&self, offer: &str) -> Result<String> {
+        let unusable = || connect_failed("the offer cannot be used");
+        let offer = RTCSessionDescription::offer(without_candidates(offer)).map_err(|_| unusable())?;
+        self.connection
+            .set_remote_description(offer)
+            .await
+            .map_err(|_| unusable())?;
+        let answer = self
+            .connection
+            .create_answer(None)
+            .await
+            .map_err(|_| connect_failed("the answer could not be made"))?;
+        let sdp = without_candidates(&answer.sdp);
+        self.connection
+            .set_local_description(answer)
+            .await
+            .map_err(|_| connect_failed("the answer could not be applied"))?;
+        Ok(sdp)
+    }
+
+    /// Applies the offer made earlier and the peer's answer, which starts
+    /// gathering: relay candidates only if `relay_only` (the peer may have
+    /// asked for it in the answer).
+    pub(super) async fn start(&self, offer: &str, answer: &str, relay_only: bool) -> Result<()> {
+        if relay_only && !self.relay_only.swap(true, Ordering::SeqCst) {
+            // Takes effect when gathering starts, which is below.
+            self.connection
+                .set_configuration(configuration(&self.servers, true))
+                .await
+                .map_err(|_| connect_failed("relays only could not be set"))?;
+        }
+        let offer = RTCSessionDescription::offer(offer.to_owned())
+            .map_err(|_| connect_failed("the offer could not be applied"))?;
+        self.connection
+            .set_local_description(offer)
+            .await
+            .map_err(|_| connect_failed("the offer could not be applied"))?;
+        let unusable = || connect_failed("the answer cannot be used");
+        let answer = RTCSessionDescription::answer(without_candidates(answer)).map_err(|_| unusable())?;
+        self.connection
+            .set_remote_description(answer)
+            .await
+            .map_err(|_| unusable())
+    }
+
+    /// Adds a candidate of the peer, already checked with
+    /// [`remote_candidate_allowed`]. Returns whether ICE took it.
+    pub(super) async fn add_remote_candidate(&self, line: &str) -> bool {
+        let init = RTCIceCandidateInit {
+            candidate: line.to_owned(),
+            sdp_mid: Some("0".to_owned()),
+            sdp_mline_index: Some(0),
+            ..Default::default()
+        };
+        self.connection.add_ice_candidate(init).await.is_ok()
+    }
+
+    /// The path ICE selected, from the statistics: relayed if either end of
+    /// the selected pair is a relay candidate. `None` while nothing is
+    /// selected.
+    pub(super) async fn connection_kind(&self) -> Option<ConnectionKind> {
+        let report = self.connection.get_stats(self.runtime.now(), StatsSelector::None).await;
+        let transport = report.transport()?;
+        let Some(RTCStatsReportEntry::IceCandidatePair(pair)) = report.get(&transport.selected_candidate_pair_id)
+        else {
+            return None;
+        };
+        let relay = |id: &str| match report.get(id) {
+            Some(RTCStatsReportEntry::LocalCandidate(candidate) | RTCStatsReportEntry::RemoteCandidate(candidate)) => {
+                Some(candidate.candidate_type == RTCIceCandidateType::Relay)
+            }
+            _ => None,
+        };
+        let local = relay(&pair.local_candidate_id)?;
+        let remote = relay(&pair.remote_candidate_id)?;
+        Some(if local || remote {
+            ConnectionKind::Relayed
+        } else {
+            ConnectionKind::Direct
+        })
+    }
+
+    /// The data channel.
+    pub(super) fn channel(&self) -> &Arc<dyn DataChannel> {
+        &self.channel
+    }
+
+    /// Closes the data channel and the connection, which frees its sockets
+    /// and relay allocations. The peer sees the channel close.
+    pub(super) async fn close(&self) {
+        if self.closed.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let _ = self.channel.close().await;
+        let _ = self.connection.close().await;
+    }
+}
+
+impl Drop for Peer {
+    fn drop(&mut self) {
+        // A connection dropped without `close` keeps its driver, sockets and
+        // relay allocations; close it in the background.
+        if self.closed.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let (channel, connection) = (self.channel.clone(), self.connection.clone());
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            runtime.spawn(async move {
+                let _ = channel.close().await;
+                let _ = connection.close().await;
+            });
+        }
+    }
+}
+
+fn setting_engine(loopback: bool, relay_only: bool) -> SettingEngine {
+    let relay_wait = if relay_only {
+        Duration::ZERO
+    } else {
+        RELAY_ACCEPTANCE_WAIT
+    };
+    SettingEngineBuilder::new()
+        .with_multicast_dns_mode(MulticastDnsMode::Disabled)
+        .with_include_loopback_candidate(loopback)
+        .with_ice_timeouts(
+            Some(ICE_DISCONNECTED_TIMEOUT),
+            Some(ICE_FAILED_TIMEOUT),
+            Some(ICE_KEEPALIVE_INTERVAL),
+        )
+        .with_relay_acceptance_min_wait(Some(relay_wait))
+        .build()
+}
+
+fn configuration(servers: &[RTCIceServer], relay_only: bool) -> RTCConfiguration {
+    let policy = if relay_only {
+        RTCIceTransportPolicy::Relay
+    } else {
+        RTCIceTransportPolicy::All
+    };
+    RTCConfigurationBuilder::new()
+        .with_ice_servers(servers.to_vec())
+        .with_ice_transport_policy(policy)
+        .build()
+}
+
+/// The servers webrtc-rs can parse; a peer connection with any other fails
+/// to build. TURN servers need a user name and a password.
+pub(super) fn usable_servers(servers: Vec<IceServer>) -> Vec<IceServer> {
+    servers
+        .into_iter()
+        .filter(|server| {
+            !server.urls.is_empty()
+                && RTCIceServer {
+                    urls: server.urls.clone(),
+                    username: server.username.clone(),
+                    credential: server.credential.clone(),
+                }
+                .urls()
+                .is_ok()
+        })
+        .collect()
+}
+
+/// Whether any of `servers` is a TURN server webrtc-rs uses: `turn:` over
+/// UDP or TCP. It skips `turns:`.
+pub(super) fn has_relay(servers: &[IceServer]) -> bool {
+    servers.iter().any(|server| {
+        server
+            .urls
+            .iter()
+            .any(|url| url.get(..5).is_some_and(|scheme| scheme.eq_ignore_ascii_case("turn:")))
+    })
+}
+
+/// A candidate line of this device without the address it was gathered
+/// from. A relay candidate names the host or reflexive address of this
+/// device as its related address, which a peer that may see relay
+/// addresses only must not learn. The related address becomes `0.0.0.0` or
+/// `::`, port 9, as webrtc-rs and JSEP do when gathering relays only.
+pub(super) fn hiding_related_address(line: &str) -> String {
+    let mut fields: Vec<&str> = line.split(' ').collect();
+    let unspecified = if fields.get(4).is_some_and(|address| address.contains(':')) {
+        "::"
+    } else {
+        "0.0.0.0"
+    };
+    for i in 1..fields.len() {
+        match fields[i - 1] {
+            "raddr" => fields[i] = unspecified,
+            "rport" => fields[i] = "9",
+            _ => {}
+        }
+    }
+    fields.join(" ")
+}
+
+/// The description without candidate lines: candidates travel in their own
+/// signals, and only after the peer agreed.
+pub(super) fn without_candidates(sdp: &str) -> String {
+    sdp.split_inclusive('\n')
+        .filter(|line| {
+            let line = line.trim_end_matches(['\r', '\n']);
+            !line.starts_with("a=candidate:") && line != "a=end-of-candidates"
+        })
+        .collect()
+}
+
+/// The certificate fingerprint of a description: it must have exactly one
+/// `a=fingerprint` attribute, with SHA-256, at session or media level.
+pub(super) fn fingerprint(sdp: &str) -> Option<Fingerprint> {
+    let mut found = None;
+    for line in sdp.lines() {
+        if let Some(value) = line.strip_prefix("a=fingerprint:") {
+            if found.is_some() {
+                return None;
+            }
+            found = Some(Fingerprint::from_sdp(value)?);
+        }
+    }
+    found
+}
+
+/// Whether a candidate line from the peer may be used: a UDP candidate of
+/// component 1 of a known type, whose address is an IP address
+/// [`local_address_allowed`] accepts (unicast, no zone, port not 0, not
+/// loopback or link-local IPv6). Host names (multicast DNS) and TCP
+/// candidates are not used. `loopback` also allows loopback addresses, for
+/// tests.
+pub(super) fn remote_candidate_allowed(line: &str, loopback: bool) -> bool {
+    if line.len() > MAX_CANDIDATE_CHARS {
+        return false;
+    }
+    let Some(rest) = line.strip_prefix("candidate:") else {
+        return false;
+    };
+    let fields: Vec<&str> = rest.split_ascii_whitespace().take(8).collect();
+    let [_foundation, component, transport, _priority, address, port, typ, kind] = fields[..] else {
+        return false;
+    };
+    if component != "1"
+        || !transport.eq_ignore_ascii_case("udp")
+        || typ != "typ"
+        || !matches!(kind, "host" | "srflx" | "prflx" | "relay")
+    {
+        return false;
+    }
+    let (Ok(ip), Ok(port)) = (address.parse::<IpAddr>(), port.parse::<u16>()) else {
+        return false;
+    };
+    let address = SocketAddr::new(ip, port);
+    local_address_allowed(&address) || (loopback && ip.is_loopback() && port != 0)
+}

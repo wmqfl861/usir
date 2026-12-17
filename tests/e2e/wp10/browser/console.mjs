@@ -25,6 +25,8 @@ const CONSOLE = `${HS1}/admin/`;
 const API = "/_usir/admin/v1/";
 const SESSION_COOKIE = "usir_admin_session";
 const WAIT_MS = 15_000;
+/** What the overview, the first page, reads each time it is shown (below API). */
+const OVERVIEW_READS = ["reports", "accounts", "blocked_servers", "blocked_communities", "config"];
 
 const results = [];
 function check(name, ok) {
@@ -123,11 +125,18 @@ try {
   const loads = requests.filter((r) => r === "GET /admin/").length;
   // hs1 has a directory assertion key, so each time the page loads it asks once
   // whether its backend manages the directory (going forward above loads it again).
-  // No directory page is opened here, so nothing goes to the directory.
+  // No directory page is opened here, so nothing goes to the directory. The first page
+  // is the overview, which reads four lists and the tunables.
+  const overview = OVERVIEW_READS.map((path) => `GET ${API}${path}`);
   check(
-    "the page calls nothing but the admin API: its session, and one directory assertion a load",
+    "the page calls nothing but the admin API: its session, one directory assertion a load, the overview's reads",
     calls.length > 0 &&
-      calls.every((r) => r.endsWith(`${API}session`) || r === `POST ${API}directory_assertion`) &&
+      calls.every(
+        (r) =>
+          r.endsWith(`${API}session`) ||
+          r === `POST ${API}directory_assertion` ||
+          overview.includes(r),
+      ) &&
       calls.filter((r) => r === `POST ${API}directory_assertion`).length === loads,
   );
   check("no request carries a token (no Matrix access token in the browser)", !tokens.any);

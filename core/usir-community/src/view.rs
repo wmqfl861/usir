@@ -67,6 +67,14 @@ pub struct SpaceMember {
     pub cause: Option<EventId>,
     /// When.
     pub since: Option<Timestamp>,
+    /// The reason given with the change: for a knock, the answer to the
+    /// join question.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// The membership before the last change, as this device saw it: a
+    /// leave right after a knock is a turned-down application.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous: Option<Membership>,
 }
 
 /// The space of a community as the app reads it.
@@ -153,8 +161,14 @@ impl SpaceState {
             "m.room.topic" => self.description = c.get("topic").and_then(Value::as_str).map(ToOwned::to_owned),
             "m.room.member" => {
                 if let Some(m) = membership(c) {
+                    let user = UserId::new(entry.state_key.clone());
+                    // The same membership read again keeps what came before.
+                    let previous = match self.members.get(&user) {
+                        Some(old) if old.membership == m => old.previous,
+                        old => old.map(|old| old.membership),
+                    };
                     self.members.insert(
-                        UserId::new(entry.state_key.clone()),
+                        user,
                         SpaceMember {
                             membership: m,
                             display_name: c.get("displayname").and_then(Value::as_str).map(ToOwned::to_owned),
@@ -162,6 +176,8 @@ impl SpaceState {
                             sender: entry.sender.clone(),
                             cause: events::parse_cause(c),
                             since: entry.ts,
+                            reason: c.get("reason").and_then(Value::as_str).map(ToOwned::to_owned),
+                            previous,
                         },
                     );
                 }
@@ -338,6 +354,8 @@ pub enum CommunityState {
     Invited,
     /// Applied, waiting for approval.
     Applied,
+    /// Applied and turned down by the owner or an admin; may apply again.
+    Rejected,
     /// Left on their own.
     Left,
     /// Removed; content on the phone stays.
@@ -451,6 +469,7 @@ fn community_state(space: &SpaceState, me: &UserId) -> CommunityState {
             by_operator: space.by_operator(me),
         },
         Membership::Leave if &member.sender == me => CommunityState::Left,
+        Membership::Leave if member.previous == Some(Membership::Knock) => CommunityState::Rejected,
         Membership::Leave => CommunityState::Removed {
             by_operator: space.by_operator(me),
         },
@@ -708,6 +727,51 @@ pub fn members(
             .then_with(|| a.handle.cmp(&b.handle))
     });
     entries
+}
+
+/// One application waiting for review.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Application {
+    /// The applicant's account: the owner and admins review by it.
+    pub user_id: UserId,
+    /// The nickname the applicant knocked with.
+    pub display_name: Option<String>,
+    /// The answer to the join question, sent with the knock: not
+    /// encrypted, the reviewers and the servers involved see it.
+    pub answer: Option<String>,
+    /// When the applicant knocked.
+    pub since: Option<Timestamp>,
+}
+
+/// The applications `viewer` may review, the oldest first: for the owner
+/// and admins of a community that asks for approval, while it is not
+/// dissolved.
+pub fn applications(space: &SpaceState, viewer: &UserId) -> Vec<Application> {
+    let situation = Situation {
+        join_mode: space.settings.as_ref().map_or(JoinMode::Open, |s| s.join_mode),
+        file_uploaders: FileUploaders::Members,
+        mute_all: false,
+        muted: false,
+        dissolved: space.dissolved.is_some(),
+    };
+    let reviewer = space.membership_of(viewer) == Some(Membership::Join)
+        && roles::allowed(space.role_of(viewer), Action::ReviewApplications, &situation);
+    if !reviewer {
+        return Vec::new();
+    }
+    let mut out: Vec<Application> = space
+        .members
+        .iter()
+        .filter(|(_, m)| m.membership == Membership::Knock)
+        .map(|(user, m)| Application {
+            user_id: user.clone(),
+            display_name: m.display_name.clone(),
+            answer: m.reason.clone(),
+            since: m.since,
+        })
+        .collect();
+    out.sort_by(|a, b| a.since.cmp(&b.since).then_with(|| a.user_id.cmp(&b.user_id)));
+    out
 }
 
 #[cfg(test)]
@@ -994,6 +1058,32 @@ mod tests {
         // Left on her own.
         w.entries.push(member(&alice, &alice, "leave"));
         assert_eq!(community_state(&space_of(&w), &alice), CommunityState::Left);
+    }
+
+    #[test]
+    fn a_withdrawn_knock_is_a_turned_down_application() {
+        let mut w = world("approval", true);
+        let (alice, admin) = (w.alice.clone(), w.admin.clone());
+        w.entries
+            .retain(|e| !(e.event_type == "m.room.member" && e.state_key == alice.as_str()));
+        w.entries.push(member(&alice, &alice, "knock"));
+        assert_eq!(community_state(&space_of(&w), &alice), CommunityState::Applied);
+        // An admin turned it down; reading the same leave again changes nothing.
+        w.entries.push(member(&alice, &admin, "leave"));
+        assert_eq!(community_state(&space_of(&w), &alice), CommunityState::Rejected);
+        w.entries.push(member(&alice, &admin, "leave"));
+        assert_eq!(community_state(&space_of(&w), &alice), CommunityState::Rejected);
+        // She withdrew a new application herself.
+        w.entries.push(member(&alice, &alice, "knock"));
+        w.entries.push(member(&alice, &alice, "leave"));
+        assert_eq!(community_state(&space_of(&w), &alice), CommunityState::Left);
+        // Removed after she had joined: not an application.
+        w.entries.push(member(&alice, &admin, "join"));
+        w.entries.push(member(&alice, &admin, "leave"));
+        assert_eq!(
+            community_state(&space_of(&w), &alice),
+            CommunityState::Removed { by_operator: false }
+        );
     }
 
     #[test]
