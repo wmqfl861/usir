@@ -245,6 +245,9 @@ enum Slot {
 struct Channel {
     id: u64,
     path: Path,
+    /// The peer's summary arrived on it: a post that lands on the server
+    /// after that is not in the summary.
+    peer_summary: bool,
 }
 
 /// The delivery state of one direct chat on this phone.
@@ -443,6 +446,7 @@ impl Delivery {
         self.channel = Some(Channel {
             id: self.state.channels,
             path,
+            peer_summary: false,
         });
         let mut step = Step::default();
         step.actions.push(Action::Hello(self.summary()));
@@ -502,15 +506,23 @@ impl Delivery {
         step
     }
 
-    /// The post `attempt` of `id` completed.
+    /// The post `attempt` of `id` completed. If the peer's summary already
+    /// came on the open channel, it did not have this copy: the message goes
+    /// on the channel too, as for the messages on the server when the summary
+    /// came ([`Delivery::on_summary`]).
     pub fn server_sent(&mut self, id: &MessageId, attempt: u64, now: Timestamp) -> Step {
         let mut step = Step::default();
+        let mut resend = false;
         if let Some(message) = self.state.outgoing.iter_mut().find(|m| m.id == *id)
             && message.slot == Slot::Posting(attempt)
         {
-            message.slot = Slot::OnServer;
+            resend = !self.state.hold && self.channel.is_some_and(|channel| channel.peer_summary);
+            message.slot = if resend { Slot::Pending } else { Slot::OnServer };
             message.posted = Some(now);
             self.touched.insert(message.id.clone());
+        }
+        if resend {
+            self.flush(&mut step, false);
         }
         self.finish(&mut step);
         step
@@ -556,6 +568,9 @@ impl Delivery {
     /// channel.
     pub fn on_summary(&mut self, summary: &Summary, now: Timestamp) -> Step {
         let mut step = Step::default();
+        if let Some(channel) = &mut self.channel {
+            channel.peer_summary = true;
+        }
         if summary.epoch <= MAX_JSON_INT && self.state.peer_epoch.is_none_or(|known| summary.epoch > known) {
             self.state.peer_epoch = Some(summary.epoch);
             self.state.received = SeqSet::default();
