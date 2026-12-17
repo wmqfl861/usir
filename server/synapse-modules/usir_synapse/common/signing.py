@@ -3,11 +3,13 @@
 
 Every object U社 signs is a JSON object with a fixed purpose field ``ctx`` and the
 signature ``sig`` (64 bytes, base64url without padding). The signature covers the
-canonical JSON of the object without ``sig``. Verifiers apply four extra rules on top
+canonical JSON of the object without ``sig``. Verifiers apply five extra rules on top
 of Matrix's canonical JSON (no fractions, integers within ±(2^53−1), no duplicate keys,
-valid Unicode) and verify strictly: libsodium's ``crypto_sign_verify_detached``, which
-rejects a non-canonical S and small-order public keys and R values. PyNaCl wraps it,
-and Synapse depends on PyNaCl already.
+valid Unicode, at most 128 levels of objects and arrays) and verify strictly:
+libsodium's ``crypto_sign_verify_detached``, which rejects a non-canonical S and
+small-order public keys and R values. PyNaCl wraps it, and Synapse depends on PyNaCl
+already. Duplicate keys can only be seen in the JSON text: the router's body parser
+refuses them (common.router), and ``parse_json`` here.
 
 The tests check this module against contracts/testvectors/signing/.
 """
@@ -24,6 +26,8 @@ import nacl.exceptions
 import nacl.signing
 
 MAX_SAFE_INTEGER = 2**53 - 1
+#: Levels of objects and arrays, the outermost one counting as 1 (signing.md).
+MAX_DEPTH = 128
 SIG_FIELD = "sig"
 CTX_FIELD = "ctx"
 PUBLIC_KEY_BYTES = 32
@@ -55,7 +59,12 @@ def b64url_decode(text: str) -> bytes:
     return data
 
 
-def _check(value: Any) -> None:
+def check_limits(value: Any) -> None:
+    """The limits of canonical JSON (signing.md), or ``SignatureError`` with the reason."""
+    _check(value, 1)
+
+
+def _check(value: Any, depth: int) -> None:
     if isinstance(value, bool) or value is None:
         return
     if isinstance(value, int):
@@ -70,16 +79,18 @@ def _check(value: Any) -> None:
         except UnicodeEncodeError:
             raise SignatureError("invalid_unicode") from None
         return
+    if isinstance(value, (list, dict)) and depth > MAX_DEPTH:
+        raise SignatureError("invalid_json")
     if isinstance(value, list):
         for item in value:
-            _check(item)
+            _check(item, depth + 1)
         return
     if isinstance(value, dict):
         for key, item in value.items():
             if not isinstance(key, str):
                 raise SignatureError("unsupported_type")
-            _check(key)
-            _check(item)
+            _check(key, depth)
+            _check(item, depth + 1)
         return
     raise SignatureError("unsupported_type")
 
@@ -103,13 +114,13 @@ def parse_json(text: str) -> Any:
         return json.loads(
             text, object_pairs_hook=_reject_duplicates, parse_constant=_reject_constant
         )
-    except json.JSONDecodeError:
+    except (json.JSONDecodeError, RecursionError):
         raise SignatureError("invalid_json") from None
 
 
 def canonical_json(value: Any) -> bytes:
     """The canonical JSON of ``value``, or ``SignatureError`` when the rules forbid it."""
-    _check(value)
+    check_limits(value)
     return canonicaljson.encode_canonical_json(value)
 
 

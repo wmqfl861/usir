@@ -27,6 +27,7 @@ from usir_synapse.common.service import HttpResponse
 from usir_synapse.common.testing import resolve
 
 NONCES = load_vectors("oidc-nonce/nonce.json")
+REAUTH_NONCES = load_vectors("oidc-nonce/reauth.json")
 TOKEN_INVALID = (401, "USIR_AUTH_OIDC_TOKEN_INVALID")
 NONCE_MISMATCH = (401, "USIR_AUTH_OIDC_NONCE_MISMATCH")
 ALICE = "108345762298516433777"
@@ -71,6 +72,16 @@ def test_the_nonce_matches_the_vectors(case: dict[str, Any]) -> None:
     assert oidc.oidc_nonce(server_nonce, case["server_name"]) == case["nonce"]
 
 
+@pytest.mark.parametrize("case", REAUTH_NONCES["cases"], ids=lambda c: c["id"])
+def test_the_reauth_nonce_matches_the_vectors(case: dict[str, Any]) -> None:
+    """The nonce of a second verification (reauth.py), never the login nonce."""
+    reauth_id = signing.b64url_decode(case["reauth_id"])
+    preimage = oidc.REAUTH_LABEL + reauth_id + case["server_name"].encode("utf-8")
+    assert preimage.hex() == case["preimage_hex"]
+    assert oidc.reauth_nonce(reauth_id, case["server_name"]) == case["nonce"]
+    assert oidc.oidc_nonce(reauth_id, case["server_name"]) == case["login_nonce"] != case["nonce"]
+
+
 # -- registration and login ----------------------------------------------------------------
 
 
@@ -87,7 +98,7 @@ def test_register_then_log_in(server: Server, provider: str) -> None:
     assert second["new_account"] is False and second["takeover_required"] is True
     # Only the keyed hash of the account ID is kept.
     rows = server.api.db.query("SELECT kind, digest, user_id FROM usir_auth_identities")
-    assert rows == [(provider, server.auth._key().digest(provider, ALICE), user_id)]
+    assert rows == [(provider, server.auth.identity_key().digest(provider, ALICE), user_id)]
     assert ALICE not in database_text(server)
 
 

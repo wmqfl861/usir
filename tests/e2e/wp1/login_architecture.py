@@ -22,7 +22,9 @@ PostgreSQL behind the module). Each run uses fresh addresses and keys:
    Synapse's own deactivation is refused even after a passed UIA stage;
 5. deactivation: by email without the account ID (as the website does), the email says
    what the code confirms, the account is deactivated, the address registers a new
-   account; by key, after which the key identity can never register again;
+   account; by key (``usir:key-reauth:v1``; a login signature over the reauth ID and a
+   signature for another purpose are refused first), after which the key identity can
+   never register again;
 6. with ``--database``: neither the addresses nor the codes are in hs1's database dump
    or its log.
 
@@ -238,14 +240,35 @@ def key_body(seed: bytes, *, register: bool, server_name: str = SERVER_NAME) -> 
     return body
 
 
-def key_reauth(seed: bytes, user_id: str, purpose: str, **fields: Any) -> str:
-    body = {"v": 1, "purpose": purpose, "method": "key", "user_id": user_id, **fields}
-    started = call("POST", f"{AUTH}/reauth/start", body)
-    body = {
+def reauth_signed(seed: bytes, reauth_id: str, purpose: str) -> dict[str, Any]:
+    """A second-verification signature (``usir:key-reauth:v1``, C7 identity.md)."""
+    from usir_synapse.common import signing
+
+    unsigned = {
         "v": 1,
-        "reauth_id": started["reauth_id"],
-        "signature": signed(seed, started["reauth_id"]),
+        "ctx": "usir:key-reauth:v1",
+        "server_name": SERVER_NAME,
+        "reauth_id": reauth_id,
+        "purpose": purpose,
+        "ts": int(time.time() * 1000),
     }
+    return dict(signing.sign(unsigned, seed))
+
+
+def key_reauth(
+    seed: bytes, user_id: str, purpose: str, *, refusals: bool = False, **fields: Any
+) -> str:
+    """A credential by key. ``refusals``: first a login signature over the reauth ID and
+    a signature for another purpose, both refused, the verification staying open."""
+    body = {"v": 1, "purpose": purpose, "method": "key", "user_id": user_id, **fields}
+    reauth_id = call("POST", f"{AUTH}/reauth/start", body)["reauth_id"]
+    if refusals:
+        other = "matrix_uia" if purpose == "deactivate" else "deactivate"
+        for signature in (signed(seed, reauth_id), reauth_signed(seed, reauth_id, other)):
+            body = {"v": 1, "reauth_id": reauth_id, "signature": signature}
+            path = f"{AUTH}/reauth/verify"
+            refused("POST", path, body, 401, "USIR_AUTH_KEY_SIGNATURE_INVALID")
+    body = {"v": 1, "reauth_id": reauth_id, "signature": reauth_signed(seed, reauth_id, purpose)}
     answer = call("POST", f"{AUTH}/reauth/verify", body)
     check(answer["user_id"] == user_id, f"the credential is for {answer['user_id']}")
     return str(answer["credential"])
@@ -460,13 +483,16 @@ def deactivation_by_email(address: str, user_id: str, token: str) -> str:
 
 
 def deactivation_by_key(seed: bytes, user_id: str, token: str) -> None:
-    credential = key_reauth(seed, user_id, "deactivate")
+    credential = key_reauth(seed, user_id, "deactivate", refusals=True)
     body = {"v": 1, "credential": credential}
     check(call("POST", f"{AUTH}/deactivate", body) == {"v": 1}, "deactivate")
     refused("GET", "/_matrix/client/v3/account/whoami", None, 401, "M_UNKNOWN_TOKEN", token=token)
     refused("POST", f"{AUTH}/deactivate", body, 401, "USIR_AUTH_REAUTH_INVALID")
     refused("POST", f"{AUTH}/key/verify", key_body(seed, register=True), 403, "M_USER_DEACTIVATED")
-    ok("deactivation by key: deactivated without a device, the key identity cannot register again")
+    ok(
+        "deactivation by key: a login signature and one for another purpose refused,"
+        " deactivated without a device, the key identity cannot register again"
+    )
 
 
 def nothing_personal_kept(addresses: list[str], codes: list[str]) -> None:
