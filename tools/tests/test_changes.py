@@ -71,6 +71,23 @@ def test_the_website_runs_when_its_link_vectors_or_browser_check_change() -> Non
     assert "web" not in select(config, ["contracts/testvectors/identity/derive.json"])
 
 
+def test_the_website_runs_when_what_its_self_hosting_guide_quotes_changes() -> None:
+    # web/site/test/content.test.ts (WP10): the guide's install options, usir-admin's
+    # commands and the settings it names, and the download line follow WP1's files,
+    # so a change there must run the website's tests, not wait for the next web PR.
+    config = load_config()
+    for path in [
+        "server/deploy/install.sh",
+        "server/deploy/README.md",
+        "server/synapse-modules/usir_synapse/auth/admin_cli.py",
+        "server/synapse-modules/usir_synapse/auth/service.py",
+    ]:
+        assert select(config, [path]) == ["server", "web"], path
+    assert "web" not in select(config, ["server/synapse-modules/usir_synapse/dm/rules.py"])
+    assert "web" not in select(config, ["server/deploy/selfcheck.py"])
+    assert "web" not in select(config, ["server/deploy/dev/compose.yaml"])
+
+
 def test_the_server_runs_when_a_contract_its_tests_read_changes() -> None:
     # The module tests read the OpenAPI files, the event schemas and the test vectors;
     # a contract change that breaks them must not wait for the next server PR.
