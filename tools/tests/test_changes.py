@@ -19,6 +19,15 @@ def test_generated_constants_trigger_the_contracts_pipeline() -> None:
     assert "contracts" in select(config, ["app/lib/generated/usir_constants.g.dart"])
 
 
+def test_the_frame_generator_and_its_output_trigger_the_contracts_pipeline() -> None:
+    # tools/gen.sh --check runs core/usir-dm/protogen (WP5): hand edits of the
+    # generated frames, or a change of the generator, must reach that check.
+    config = load_config()
+    assert select(config, ["core/usir-dm/src/frame/v1.rs"]) == ["contracts", "core"]
+    assert select(config, ["core/usir-dm/protogen/Cargo.lock"]) == ["contracts", "core"]
+    assert select(config, ["core/usir-dm/src/delivery/mod.rs"]) == ["core"]
+
+
 def test_the_directory_has_its_own_pipeline() -> None:
     config = load_config()
     # And the dev environment's smoke test, which builds the directory's image.
@@ -40,6 +49,18 @@ def test_the_core_library_runs_when_its_test_vectors_change() -> None:
     assert select(config, ["contracts/testvectors/identity/derive.json"]) == ["contracts", "core"]
     assert select(config, ["contracts/formats/bip39/english.txt"]) == ["contracts", "core"]
     assert select(config, ["contracts/formats/identity.md"]) == ["contracts"]
+
+
+def test_the_website_runs_when_its_link_vectors_or_browser_check_change() -> None:
+    # web's site job: the website's tests and its browser check read the link vectors.
+    config = load_config()
+    assert set(select(config, ["contracts/testvectors/links/links.json"])) == {
+        "contracts",
+        "core",
+        "web",
+    }
+    assert select(config, ["tests/e2e/wp10/browser/site.mjs"]) == ["web"]
+    assert "web" not in select(config, ["contracts/testvectors/identity/derive.json"])
 
 
 def test_the_trace_table_is_checked_by_the_tools_pipeline() -> None:

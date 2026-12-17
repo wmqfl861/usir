@@ -1,7 +1,7 @@
 # WP0 公共基础
 
 - 阶段：骨架和 0A 已完成，本线程转为集成值守；0B 第一步（核心库底座）已完成，第二步开始
-- 更新时间：2026-12-16
+- 更新时间：2026-12-17
 
 WP0 分三段：骨架（本线程）、0A 接口约定和服务器底座（本线程接着做，之后担任集成值守）、0B 客户端底座（另一条线程，分两步）。0A 和 0B 都属于 WP0，PR 标题的范围都写 `wp0`。
 
@@ -24,9 +24,12 @@ WP0 分三段：骨架（本线程）、0A 接口约定和服务器底座（本�
 - 服务器底座（#3）：`usir_synapse` 的唯一入口 `UsirModule`、公共部分 `common`、九个子包的空壳和各自的升级脚本目录；服务器流水线跑单元测试和在真实 Synapse 1.167.0 上的集成测试。
 - WP1、WP2、WP10 开启后，去掉了它们在 `OWNERS.yaml` 里由 wp0 代管的行（#5）。WP3 到 WP6 在 2026-12-16 同时开启，四行一起去掉（#150），指向它们的 issue 交给了各包。
 - 本地开发环境（#7）：两台互相联邦的 Synapse（`hs1.usir.test`、`hs2.usir.test`），各带 PostgreSQL、入口代理（Caddy）和 coturn，外加社群目录服务（WP10 的镜像，从源码构建），以及邮件（Mailpit）、短信、第三方登录和推送的替身。Synapse 的配置基线初版在 `server/deploy/dev/synapse/baseline.yaml`。用法见 [server/deploy/dev/README.md](../../server/deploy/dev/README.md)。
+- 入口代理自己回答 `/.well-known/matrix/server`（#221，本地验证 #220 时发现的）：原先转给 Synapse，对方的 Synapse 正在启动时答 502；刚启动的 Synapse 把这个失败记 1 小时，其间改连没有人监听的 8448 端口，所以两台服务器先后重启时，一台可能一小时连不上另一台。冒烟测试经回显的代理核对这个应答不经上游。正式部署的入口代理（WP1 的 `server/deploy/ingress/Caddyfile`）同样转给 Synapse，已告诉 WP1。
 - 目录服务的流水线（#11，WP10 提的）：`directory.yml` 跑 rustfmt、clippy 和连 PostgreSQL 的测试，工具链和 `core/` 一样是 1.97.0。服务器流水线不再因目录服务的改动触发。`tools/tests/test_ci_workflow.py` 检查 `pipelines.yaml` 的每条流水线都接进了 `ci.yml`，组件目录下的每个文件都会触发某条流水线。
+- 官网的流水线（#223，WP10 的 #222 配合）：web 流水线加 `site` 任务，和 `admin` 一样查许可、`npm ci`、tsc 和 Biome、Vitest、构建，再在 Chromium 里跑 WP10 的 `tests/e2e/wp10/browser/site.mjs`；`contracts/testvectors/links/` 和 `tests/e2e/wp10/browser/` 的改动也触发 web 流水线。#222 合并之前检出之后的步骤用 `hashFiles` 跳过，在 #222 的 CI 上第一次完整地跑通（约 45 秒）后去掉了这个条件（#246）；同一个 PR 里，原来什么都不做的 `tools/check.sh web` 照 web 流水线在本机检查管理后台和官网（Node 要是 `.nvmrc` 的主版本且不更旧，否则跳过并注明），浏览器里的检查要下载 Chromium，留给 CI。
 - 需求追踪表的初版（#21）：`docs/trace/` 按需求文档“需求”页第 268 版逐条列出 374 行，每行填了范围（首版 233、后续 35、说明 88、待确认 18）和负责的工作包，第一个是牵头方，测试一栏留给各工作包。格式和检查脚本 `tools/ci/trace_table.py` 的用法见 [docs/trace/README.md](../trace/README.md)。
 - 本地检查和生成代码的脚本（#34）：`tools/check.sh` 按改动挑出 CI 会跑的流水线，在本机跑它们的检查；`tools/gen.sh` 重新生成或检查全部生成的代码。
+- 直连帧的生成器接进 `tools/gen.sh`（#243，WP5 的 #238 之后）：`core/usir-dm/protogen` 在自己的目录里运行，rustup 因此选用 `core/rust-toolchain.toml` 的工具链。contracts 流水线的 generated code 任务先装这个工具链、读缓存（和 core 一样只在主干上写），再跑 `tools/gen.sh --check`；手改 `core/usir-dm/src/frame/v1.rs` 或改了生成器都会触发这个检查。本机没有 cargo 时，`tools/check.sh` 跳过生成文件的检查并注明。
 - CI 拉镜像（#91）：2026-12-16 起 Docker Hub 拒绝 GitHub 运行器自带的登录，起开发环境的任务全部失败。现在这些任务先跑 `tools/dev/ci-docker-mirror.sh`，退出那个登录、匿名经 Google 的镜像站 `mirror.gcr.io` 拉取；以后新加这样的任务也照做（见 `CONTRIBUTING.md`）。
 - 一键安装的检查（WP1 的 #92 之后）：server 流水线的 install 在新的 Ubuntu 运行器上跑 `server/deploy/install.sh`（`--tls internal`、一个邀请码），退出码 0 表示装好且自检全部通过，最后 `docker compose down -v` 清理。偶尔运行器上 TCP 443 已被别的程序占着，安装脚本拒绝开始（#120）；失败时这个任务列出监听端口的程序（#121），查明之前重跑即可。
 - 在重新终结 TLS 的代理后面构建目录服务（#90，WP10 的 #99 配合）：`USIR_DEV_BUILD_CA=<代理的 CA 证书包> tools/dev/env.sh up`，证书包作为构建密钥交给 cargo，不进镜像。0B 的开发容器就在这样的代理后面。
@@ -34,6 +37,7 @@ WP0 分三段：骨架（本线程）、0A 接口约定和服务器底座（本�
 - 管理后台的网页（WP10 的 #109 之后，[ADR 0007](../adr/0007-admin-console.md)）：web 流水线查许可、`npm ci`、tsc 和 Biome、Vitest、构建；开发环境的 `admin-ui` 从源码构建网页，拷进卷后由 hs1、hs2 只读挂上、在 `/admin/` 提供，网页更新时两台 Synapse 自动重启；冒烟测试经入口代理核对 `/admin/` 的安全头和缓存。WP10 在浏览器里的检查（#122）每晚跑，排在批量批准之后，用配置基线的限速。
 - 目录管理接口的身份断言（#220，WP10 的 #211 之后）：两台服务器各一把断言密钥（`governance.directory_assertion_key_path`），目录服务只信 hs2 的，开发环境里由 hs2 扮演官方服务器，hs1 签的被拒绝。`env.sh up` 在 Synapse 的镜像里（不联网、不挂数据卷）用模块自己的代码算出 hs2 的那一行 `[admin.keys]`，和 WP10 的 `dev-compose.toml` 一起写成 `.local/directory.toml` 给目录服务，内容变了就重建目录服务。`tools/tests/test_dev_config.py` 检查每把模块密钥都挂进两台服务器、装到 `/data/usir/`、在 `common.yaml` 里用上。
 - 短信验证码（WP1 的 #123 之后）：开发环境两台服务器的 `auth.sms` 把验证码短信发到替身，冒烟测试经 hs1 的模块走一遍手机号登录；每晚的端到端测试跑验证 13 的到达率脚本，号码每次随机生成，要求 6 个请求全部收下、60 秒内到达。
+- Google 和 Apple 登录（#237，WP1 的 #217 之后）：开发环境两台服务器的 `auth.google`、`auth.apple` 指向替身，客户端 ID 是编的，系统组件和网页流程各一个；冒烟测试检查 `server_info` 列出这两种方式。替身的网页流程另收 Apple 用的 `response_type=code id_token`，身份令牌带 `c_hash`。完整的登录由 WP1 的端到端测试走。
 - 每晚的端到端测试加上 WP2 的社群服务（`tests/e2e/wp2/`，环境没起来时报错而不是跳过）和 WP10 的举报（`reports.py`，WP10 的 #136 之后）；开发环境给两台服务器各配一把举报内容的证据密钥（`governance.evidence_key_path`）。举报之后接着跑 WP10 举报的转交（`handover.py`，WP10 的 #152 之后，#156）。
 - 开发环境的日志（#95，WP1 发现的）：入口代理只留证书管理的日志，失败请求的 `http.log.error` 带客户端地址和请求头，不再记；coturn 加了 `simple-log`，否则它会改写容器里 `/var/tmp` 下的日志文件，会话行带客户端地址；不写日志的三行挪到配置最前面（#98）。
 - 联邦的退避（#161，WP2 发现的）：Synapse 连不上对方时暂停向它发请求，默认 10 分钟起，记在数据库里。各套件重启服务器的那几秒里，另一台的请求得到入口代理的 502，之后的加入房间就失败。开发环境改成 2 秒起、最多 30 秒；`tools/tests/test_dev_config.py` 检查开发环境的配置文件不替换基线的顶层键。
@@ -87,12 +91,13 @@ WP0 分三段：骨架（本线程）、0A 接口约定和服务器底座（本�
 
 ## 代管的工作包
 
-WP7 到 WP9 开启之前由 wp0 代管（`OWNERS.yaml` 的 `caretakers`）。指向它们的约定变更 issue 都带 `contracts` 和包的标签，留给各包开工时先处理，在 GitHub 上用 `is:issue is:open label:contracts label:wp7` 这样的条件就能列出。截至 2026-12-16：
+WP7 到 WP9 开启之前由 wp0 代管（`OWNERS.yaml` 的 `caretakers`）。指向它们的约定变更 issue 都带 `contracts` 和包的标签，留给各包开工时先处理，在 GitHub 上用 `is:issue is:open label:contracts label:wp7` 这样的条件就能列出。截至 2026-12-17：
 
 | 工作包 | issue |
 | --- | --- |
-| WP7 | #16（#10 登录放行和人机验证）、#38（#27 邮箱验证码）、#59（#54 中继凭据）、#69（#64 二次验证和注销账号）、#128（#123 短信验证码） |
-| WP8 | #24（#20 社群事件）、#33（#28 目录、举报和治理） |
+| WP7 | #16（#10 登录放行和人机验证）、#38（#27 邮箱验证码）、#59（#54 中继凭据）、#69（#64 二次验证和注销账号）、#128（#123 短信验证码）、#172（#165 密钥身份的冻结项）、#193（#181 链接和二维码的冻结项）、#227（#217 Google 和 Apple 登录）、#233（#229 密钥登录先按公钥找账号） |
+| WP8 | #24（#20 社群事件）、#33（#28 目录、举报和治理）、#201（#187 上架资料的分类键）、#206（#203 发给群主和管理员的举报）、#242（#238 私聊事件：`org.usir.dm.ack` 加了必填的 `max_seq`，`gaps` 最多 64 个） |
+| WP9 | #173（#165 密钥身份的冻结项）、#194（#181 链接和二维码的冻结项） |
 
 另有两条不是约定变更的 issue，同样留给各包：
 

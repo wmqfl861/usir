@@ -1,0 +1,279 @@
+{
+  "format": "usir-testvectors-v1",
+  "generated_by": "tools/testvectors/generate.py",
+  "license": "AGPL-3.0-only",
+  "name": "p2p/frames",
+  "spec": "docs/protocol/wp5-session.md",
+  "description": "The frames of the control channel (contracts/proto/usir/p2p/v1/frame.proto), each the plaintext of one transport message. frames: a frame in the proto3 JSON mapping (field names as in the .proto, 64-bit numbers as strings, bytes in standard base64, enums by name, default values left out) and its bytes; encoding the frame must give the bytes, with fields in field-number order, and decoding the bytes must give the frame. decode: bytes to read. Unknown fields are skipped; a frame with no body this version knows is skipped by the receiver (result no-body), and so is one it cannot read (result malformed).",
+  "proto": "contracts/proto/usir/p2p/v1/frame.proto",
+  "frames": [
+    {
+      "id": "hello",
+      "note": "Both sides send it first after the handshake.",
+      "frame": {
+        "hello": {
+          "protocol_version": 1,
+          "session_id": "019b2a4e-7c1d-7a3b-9f2e-5d4c3b2a1f0e",
+          "epoch": "1797465600000",
+          "policy": {
+            "never_server": true,
+            "hide_ip": true,
+            "clock": "1797465540000"
+          },
+          "relay_file_limit": "104857600",
+          "summary": {
+            "epoch": "1797465600000",
+            "sent_max_seq": "3",
+            "received": {
+              "epoch": "1797379200000",
+              "acked_seq": "5",
+              "gaps": [
+                {
+                  "first": "6",
+                  "last": "6"
+                }
+              ],
+              "max_seq": "7"
+            }
+          }
+        }
+      },
+      "bytes_hex": "0a5f0801122430313962326134652d376331642d376133622d396632652d3564346333623261316630651880e0b18aa834220b0801100118a08bae8aa8342880808032321c0880e0b18aa83410031a110880a898e1a73410051a04080610062007"
+    },
+    {
+      "id": "hello-first-contact",
+      "note": "Nothing sent or received yet: zeros and empty fields are left out.",
+      "frame": {
+        "hello": {
+          "protocol_version": 1,
+          "session_id": "019b2a4e-7c1d-7a3b-9f2e-5d4c3b2a1f0e",
+          "epoch": "1797465600000",
+          "policy": {},
+          "summary": {
+            "epoch": "1797465600000"
+          }
+        }
+      },
+      "bytes_hex": "0a3a0801122430313962326134652d376331642d376133622d396632652d3564346333623261316630651880e0b18aa834220032070880e0b18aa834"
+    },
+    {
+      "id": "msg-text-reply",
+      "frame": {
+        "msg": {
+          "message_id": "019b2a4e-7c1d-7a3b-9f2e-5d4c3b2a1f02",
+          "seq": "2",
+          "epoch": "1797465600000",
+          "clock": "1797465601500",
+          "kind": "MSG_KIND_TEXT",
+          "body": "eyJtc2d0eXBlIjoibS50ZXh0IiwiYm9keSI6IuS9oOWlve+8jOi/meaYr+S4gOadoea1i+ivlea2iOaBryJ9",
+          "reply_to": "019b2a4e-7c1d-7a3b-9f2e-5d4c3b2a1f01"
+        }
+      },
+      "bytes_hex": "129f010a2430313962326134652d376331642d376133622d396632652d35643463336232613166303210021880e0b18aa83420dcebb18aa8342801323f7b226d736774797065223a226d2e74657874222c22626f6479223a22e4bda0e5a5bdefbc8ce8bf99e698afe4b880e69da1e6b58be8af95e6b688e681af227d3a2430313962326134652d376331642d376133622d396632652d356434633362326131663031"
+    },
+    {
+      "id": "msg-image",
+      "frame": {
+        "msg": {
+          "message_id": "019b2a4e-7c1d-7a3b-9f2e-5d4c3b2a1f01",
+          "seq": "1",
+          "epoch": "1797465600000",
+          "clock": "1797465600000",
+          "kind": "MSG_KIND_IMAGE",
+          "body": "eyJtc2d0eXBlIjoibS5pbWFnZSIsImJvZHkiOiJwaG90by5qcGciLCJpbmZvIjp7Im1pbWV0eXBlIjoiaW1hZ2UvanBlZyIsInNpemUiOjEwMjR9fQ=="
+        }
+      },
+      "bytes_hex": "128f010a2430313962326134652d376331642d376133622d396632652d35643463336232613166303110011880e0b18aa8342080e0b18aa834280232557b226d736774797065223a226d2e696d616765222c22626f6479223a2270686f746f2e6a7067222c22696e666f223a7b226d696d6574797065223a22696d6167652f6a706567222c2273697a65223a313032347d7d"
+    },
+    {
+      "id": "msg-largest-numbers",
+      "note": "Epochs, sequence numbers and clocks stay within 2^53 - 1 (JSON on the server path).",
+      "frame": {
+        "msg": {
+          "message_id": "019b2a4e-7c1d-7a3b-9f2e-5d4c3b2a1f01",
+          "seq": "9007199254740991",
+          "epoch": "9007199254740991",
+          "clock": "9007199254740991",
+          "kind": "MSG_KIND_FILE",
+          "body": "eyJtc2d0eXBlIjoibS5maWxlIiwiYm9keSI6Im5vdGVzLnBkZiJ9"
+        }
+      },
+      "bytes_hex": "126c0a2430313962326134652d376331642d376133622d396632652d35643463336232613166303110ffffffffffffff0f18ffffffffffffff0f20ffffffffffffff0f280432277b226d736774797065223a226d2e66696c65222c22626f6479223a226e6f7465732e706466227d"
+    },
+    {
+      "id": "ack-with-gaps",
+      "frame": {
+        "ack": {
+          "epoch": "1797465600000",
+          "acked_seq": "41",
+          "gaps": [
+            {
+              "first": "43",
+              "last": "44"
+            },
+            {
+              "first": "47",
+              "last": "47"
+            }
+          ],
+          "max_seq": "49"
+        }
+      },
+      "bytes_hex": "1a170880e0b18aa83410291a04082b102c1a04082f102f2031"
+    },
+    {
+      "id": "ack-nothing-received",
+      "frame": {
+        "ack": {
+          "epoch": "1797465600000"
+        }
+      },
+      "bytes_hex": "1a070880e0b18aa834"
+    },
+    {
+      "id": "summary",
+      "frame": {
+        "summary": {
+          "epoch": "1797465600007",
+          "sent_max_seq": "12",
+          "received": {
+            "epoch": "1797465600000",
+            "acked_seq": "49",
+            "max_seq": "49"
+          }
+        }
+      },
+      "bytes_hex": "22160887e0b18aa834100c1a0b0880e0b18aa83410312031"
+    },
+    {
+      "id": "recall",
+      "frame": {
+        "recall": {
+          "message_id": "019b2a4e-7c1d-7a3b-9f2e-5d4c3b2a1f01"
+        }
+      },
+      "bytes_hex": "2a260a2430313962326134652d376331642d376133622d396632652d356434633362326131663031"
+    },
+    {
+      "id": "policy",
+      "frame": {
+        "policy": {
+          "never_server": true,
+          "clock": "1797465660000"
+        }
+      },
+      "bytes_hex": "3209080118e0b4b58aa834"
+    },
+    {
+      "id": "file-offer",
+      "frame": {
+        "file_offer": {
+          "file_id": "019b2a4e-7c1d-7a3b-9f2e-5d4c3b2a1f03",
+          "message_id": "019b2a4e-7c1d-7a3b-9f2e-5d4c3b2a1f02",
+          "name": "照片.jpg",
+          "size": "3221225472",
+          "media_type": "image/jpeg",
+          "sha256": "X4h2cFvmuoywPThhsdCNkhvGetS42nAZokrOv828oAk=",
+          "thumbnail": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0+Pw=="
+        }
+      },
+      "bytes_hex": "3ace010a2430313962326134652d376331642d376133622d396632652d356434633362326131663033122430313962326134652d376331642d376133622d396632652d3564346333623261316630321a0ae785a7e789872e6a706720808080800c2a0a696d6167652f6a70656732205f8876705be6ba8cb03d3861b1d08d921bc67ad4b8da7019a24acebfcdbca0093a40000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f"
+    },
+    {
+      "id": "file-accept-resume",
+      "frame": {
+        "file_accept": {
+          "file_id": "019b2a4e-7c1d-7a3b-9f2e-5d4c3b2a1f03",
+          "offset": "1048576"
+        }
+      },
+      "bytes_hex": "422a0a2430313962326134652d376331642d376133622d396632652d35643463336232613166303310808040"
+    },
+    {
+      "id": "file-done",
+      "frame": {
+        "file_done": {
+          "file_id": "019b2a4e-7c1d-7a3b-9f2e-5d4c3b2a1f03"
+        }
+      },
+      "bytes_hex": "4a260a2430313962326134652d376331642d376133622d396632652d356434633362326131663033"
+    },
+    {
+      "id": "file-cancel",
+      "frame": {
+        "file_cancel": {
+          "file_id": "019b2a4e-7c1d-7a3b-9f2e-5d4c3b2a1f03",
+          "reason": "cancelled"
+        }
+      },
+      "bytes_hex": "52310a2430313962326134652d376331642d376133622d396632652d356434633362326131663033120963616e63656c6c6564"
+    },
+    {
+      "id": "ping-largest-nonce",
+      "frame": {
+        "ping": {
+          "nonce": "18446744073709551615"
+        }
+      },
+      "bytes_hex": "5a0b08ffffffffffffffffff01"
+    },
+    {
+      "id": "pong",
+      "frame": {
+        "pong": {
+          "nonce": "1"
+        }
+      },
+      "bytes_hex": "62020801"
+    },
+    {
+      "id": "bye",
+      "frame": {
+        "bye": {
+          "reason": "closing"
+        }
+      },
+      "bytes_hex": "6a090a07636c6f73696e67"
+    }
+  ],
+  "decode": [
+    {
+      "id": "unknown-field-after-the-body",
+      "bytes_hex": "5a020807980601",
+      "frame": {
+        "ping": {
+          "nonce": "7"
+        }
+      }
+    },
+    {
+      "id": "unknown-field-inside-the-body",
+      "bytes_hex": "5a0408074801",
+      "frame": {
+        "ping": {
+          "nonce": "7"
+        }
+      }
+    },
+    {
+      "id": "body-of-a-newer-version",
+      "bytes_hex": "a20600",
+      "result": "no-body"
+    },
+    {
+      "id": "empty",
+      "bytes_hex": "",
+      "result": "no-body"
+    },
+    {
+      "id": "truncated",
+      "bytes_hex": "5a0208",
+      "result": "malformed"
+    },
+    {
+      "id": "length-beyond-the-end",
+      "bytes_hex": "5a050807",
+      "result": "malformed"
+    }
+  ]
+}

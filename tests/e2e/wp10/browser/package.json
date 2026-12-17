@@ -2,7 +2,7 @@
   "name": "usir-e2e-wp10-browser",
   "version": "0.0.0",
   "private": true,
-  "description": "WP10's browser checks of the admin console in the dev environment",
+  "description": "WP10's browser checks: the admin console in the dev environment, and the website",
   "license": "AGPL-3.0-only",
   "type": "module",
   "engines": {
@@ -10,6 +10,7 @@
   },
   "scripts": {
     "test": "node console.mjs",
+    "site": "node site.mjs",
     "licenses": "node ../../../../web/admin/tools/check-licenses.ts package-lock.json"
   },
   "devDependencies": {

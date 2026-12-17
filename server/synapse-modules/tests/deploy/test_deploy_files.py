@@ -9,6 +9,8 @@ privacy rules of the ingress proxy, the relay and the logs, and where each servi
 
 from __future__ import annotations
 
+import logging
+import logging.config
 import os
 import re
 import shutil
@@ -139,6 +141,17 @@ def test_synapse_logs_no_requests() -> None:
     assert config["root"]["level"] == "WARNING"
 
 
+def test_synapse_logs_no_addresses() -> None:
+    config = load("synapse/log.config")
+    assert config["handlers"]["console"]["filters"] == ["redact_addresses"]
+    # What dictConfig makes of the filter, without changing the logging of the tests.
+    made = logging.config.DictConfigurator({}).configure_filter(
+        config["filters"]["redact_addresses"]
+    )
+    record = logging.LogRecord("synapse.x", logging.WARNING, "x", 1, "to %s", ("192.0.2.1",), None)
+    assert made.filter(record) and record.getMessage() == "to <address>"
+
+
 CADDYFILE = (DEPLOY / "ingress" / "Caddyfile").read_text(encoding="utf-8")
 CADDY_LINES = [line.strip() for line in CADDYFILE.splitlines() if not line.strip().startswith("#")]
 
@@ -168,6 +181,19 @@ def test_the_ingress_proxy_keeps_the_rules(line: str) -> None:
 def test_the_client_address_is_sent_on_two_path_groups_only() -> None:
     assert sum("{remote_host}" in line for line in CADDY_LINES) == 1
     assert CADDY_LINES.count("import no_forwarding_headers") == 2
+
+
+def test_the_proxy_answers_the_server_well_known_itself() -> None:
+    # Passed on to Synapse it would fail while Synapse restarts, and a server that
+    # has just started would then try port 8448 for an hour.
+    start = CADDY_LINES.index("handle /.well-known/matrix/server {")
+    block = CADDY_LINES[start : CADDY_LINES.index("}", start)]
+    assert block[1:] == [
+        "header Content-Type application/json",
+        'respond `{"m.server":"{$USIR_DOMAIN}:443"}` 200',
+    ]
+    # Before the catch-all handle that passes everything else on.
+    assert start < CADDY_LINES.index("handle {")
 
 
 TURN = {
