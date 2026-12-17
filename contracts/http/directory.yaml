@@ -3,7 +3,7 @@
 openapi: 3.1.0
 info:
   title: U社 community directory
-  version: 0.3.0
+  version: 0.4.0
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -359,6 +359,19 @@ paths:
         '413': {$ref: 'common.yaml#/components/responses/TooLarge'}
       x-usir-errors: [USIR_DIRECTORY_ASSERTION_INVALID]
   /admin/v1/categories:
+    get:
+      operationId: adminGetCategories
+      summary: The interest category list, for the backend
+      description: The same list and version as getCategories, which the backend cannot read because /v1 answers no cross-origin requests; sent without a cache header, so a change shows at once.
+      security: [{directoryAssertion: []}]
+      responses:
+        '200':
+          description: Categories.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Categories'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+      x-usir-errors: [USIR_DIRECTORY_ASSERTION_INVALID]
     put:
       operationId: adminSetCategories
       summary: Replace the interest category list; bumps its version
