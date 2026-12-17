@@ -519,10 +519,10 @@ paths:
         name of the directory URL in the module's directory section, key_id is derived
         from the public key, and the session_id inside is derived from the backend
         session, the same for every assertion of one session and different between
-        sessions. The first assertion of a backend session goes into the governance log
-        (directory.session, with the session_id as the target), so that the directory's
-        record of operator actions can be traced to the operator here. The body is
-        empty or {"v": 1}.
+        sessions. The first assertion of a backend session since the server started goes
+        into the governance log (directory.session, with the session_id as the target),
+        so that the directory's record of operator actions can be traced to the operator
+        here. The body is empty or {"v": 1}.
       responses:
         '200':
           description: The assertion.
