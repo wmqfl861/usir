@@ -774,6 +774,51 @@ pub fn applications(space: &SpaceState, viewer: &UserId) -> Vec<Application> {
     out
 }
 
+/// One member on the reconciler's waiting list, for the owner and admins.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WaitingMember {
+    /// The member's account.
+    pub user_id: UserId,
+    /// The member's nickname in this community.
+    pub display_name: Option<String>,
+    /// When the member joined the space.
+    pub since: Timestamp,
+    /// Keys of the channels without an invitation yet, in approval order.
+    pub channels: Vec<String>,
+    /// This device approved, invited or completed the member and goes on
+    /// with the invitations on its own; for the others an admin decides.
+    pub continued_here: bool,
+}
+
+/// The waiting list as `viewer` may see it, the longest waiting first: for
+/// the owner and admins while the community is not dissolved, without the
+/// viewer. `continued_here`: the members this device goes on with.
+pub fn waiting(space: &SpaceState, viewer: &UserId, continued_here: impl Fn(&UserId) -> bool) -> Vec<WaitingMember> {
+    let admin = space.membership_of(viewer) == Some(Membership::Join)
+        && space.dissolved.is_none()
+        && space.role_of(viewer).is_admin();
+    let Some(status) = space.status.as_ref().filter(|_| admin) else {
+        return Vec::new();
+    };
+    let order = space.approval_order();
+    status
+        .pending_invites
+        .iter()
+        .filter(|p| &p.user_id != viewer)
+        .map(|p| WaitingMember {
+            user_id: p.user_id.clone(),
+            display_name: space.members.get(&p.user_id).and_then(|m| m.display_name.clone()),
+            since: p.since,
+            channels: order
+                .iter()
+                .filter(|c| p.channels.contains(&c.key))
+                .map(|c| c.key.clone())
+                .collect(),
+            continued_here: continued_here(&p.user_id),
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -969,6 +1014,40 @@ mod tests {
         assert_eq!(admin_view.applications, 1);
         assert!(admin_view.actions.contains(&Action::CompleteInvites));
         assert!(admin_view.actions.contains(&Action::ReviewApplications));
+    }
+
+    #[test]
+    fn the_waiting_list_is_for_admins() {
+        let mut w = world("approval", true);
+        w.entries.push(entry(
+            events::STATUS,
+            "",
+            &w.service.clone(),
+            json!({ "v": 1, "processed_event_id": "$p", "rejected": [],
+                    "channels": { "general": "!g", "announcements": "!a", "files": "!f" },
+                    "pending_invites": [
+                        { "user_id": w.alice.as_str(), "since_ts": 5_000, "channels": ["general", "files"] },
+                        { "user_id": w.admin.as_str(), "since_ts": 6_000, "channels": ["general"] },
+                    ],
+                    "pending_total": 2 }),
+        ));
+        let space = space_of(&w);
+        // Announcements and group files first, as they are sent; the admin
+        // is not shown waiting for themselves.
+        let alice = w.alice.clone();
+        assert_eq!(
+            waiting(&space, &w.admin, |u| u == &alice),
+            [WaitingMember {
+                user_id: w.alice.clone(),
+                display_name: Some("alice".into()),
+                since: Timestamp::from_millis(5_000),
+                channels: vec!["files".into(), "general".into()],
+                continued_here: true,
+            }]
+        );
+        assert_eq!(waiting(&space, &w.owner, |_| false).len(), 2);
+        assert!(waiting(&space, &w.alice, |_| true).is_empty());
+        assert!(waiting(&space, &w.bob, |_| true).is_empty());
     }
 
     #[test]

@@ -5,6 +5,12 @@
 
 ## 做到哪一步
 
+修 #295：离线过的手机交出的历史密钥包缺会话（WP6 按验证 05 重测时发现）。
+
+- 原因：同步的时间线被截断时（Synapse 每个房间默认只给最新 10 个事件，离线回来或者消息很密时都会这样），房间密钥照样到，消息却没见到，“见过被用到”的时间就缺了。
+- 做法：每次截断按房间记一个缺口（时间线的 `prev_batch` 到这次同步的起点），`invite_with_history` 先从新到旧往回翻这些缺口（`/messages`，只要加密消息，每页 1000 条），按消息的时间记下用到的会话，翻到截止时间为止，剩下的留给以后的邀请。一次邀请最多翻 10 万条，下次接着翻。没有选“按收到密钥的时间算”：离线回来时一次收齐，截止时间就失效了。C2 只改说明，做法和理由见 [ADR 0009](../adr/0009-history-key-bundles.md)。
+- 测试：一致性测试新增 `history_invites_page_back_through_gaps`（邀请人离线期间两人各发一条，再来 15 个事件把同步截断，截止时间之后的那条交出，之前的不交出）；去掉翻页时它在本地 Synapse 上失败，复现了 #295。假实现的同步不截断，所以它只在真服务器上考到翻页。翻页每一步怎么走、缺口的保存和合并有单元测试。
+
 第五批：恢复和密钥存储（WP4 的密钥身份要用：C7 `identity.md` 的“恢复”和记录密钥 `org.usir.record_key`）。
 
 - 接口（C2，`core/usir-types/src/crypto.rs`）：`RecoverySecret` 是口令（`RecoveryPassphrase`，至少 12 个字符：种子推导出的 43 个字符的口令，或者用户自己定的）或者恢复密钥（`RecoveryKey`，Matrix 的写法，`generate_recovery_key` 生成，只给用户看一次）。新增 `recovery_state`（`Disabled`、`Enabled`、`Incomplete`）、`enable_recovery`、`recover`（答 `Complete` 或者 `WithoutKeyBackup`）、`change_recovery_secret`、`reset_key_backup`、`secret` 和 `set_secret`（App 自己的秘密，名字以 `org.usir.` 开头，记在账号数据 `org.usir.secret_names` 里，换密钥时一起换），还有总是问服务器的 `fetch_peer_cross_signing`。新的错误码 8 个：`USIR_MATRIX_RECOVERY_*` 6 个、`USIR_MATRIX_CROSS_SIGNING_KEYS_MISSING`、`USIR_MATRIX_CROSS_SIGNING_MISMATCH`。`OwnCrossSigning::has_private_keys` 更严：本机私钥的公钥要是服务器上现在的那一套。
@@ -48,11 +54,11 @@
 
 ## 下一步
 
-1. 修 #295：离线过的设备交出的历史密钥包缺会话（经 `m.room_key` 收到的会话要记下时间）。
+1. #296 的配套（WP2 的 #312、WP6）：C2 放行不加密的 `org.usir.community.application_closed`（允许清单，只这一种），加 `room_creator(room)`，被邀请和敲门的房间读精简状态。
 2. C2 的其余部分：重置交叉签名（二次验证用 C3 的 `org.usir.reauth`）和分步更换密钥（C7“更换密钥的做法”的第 2、4、5 步），然后是验证状态和身份变化；发送去重的事务 ID，登出，显示名和头像，忽略名单，推送，媒体。
 3. 本地存档：SQLCipher 的表结构、迁移器、Linux 的 SecretStore，恢复以后从密钥备份取回房间密钥；然后是验证报告 08（一百万条消息的冷启动、打开会话和翻页）。
 4. `ServerApi`（按 C3 client-auth 0.3.0），第三方登录的随机数对照 C7 的测试向量；处理 WP3 的接口约定变更 issue（#13、#22、#31、#35、#46、#56、#66、#125、#142、#146、#159）。
-5. `DiagnosticsApi` 和 `usir-core` 的组装（`MatrixConfig` 一定要配上时钟：WP6 实测不配时后加入的管理员交不出历史）；0B 第二步（#139）合并之后做 C1 的对象、Mock 和 Dart 绑定。
+5. `DiagnosticsApi` 和 `usir-core` 的组装（`MatrixConfig` 一定要配上时钟：WP6 实测不配时后加入的管理员交不出历史）；0B 第二步（#309）合并之后做 C1 的对象、Mock 和 Dart 绑定。
 
 ## 已经达到的验收标准
 
@@ -60,14 +66,15 @@
 
 ## 没有解决的问题
 
-- 带历史的邀请：经 `m.room_key` 收到、而同步的时间线里没见到消息的会话没有记下时间，不进包（#295：WP6 实测离线过的管理员 2,700 个会话只交出 6 个，一直在线的在每秒 15 条时也漏了 181 个），下一步就修。从备份恢复的会话也一样。
+- 带历史的邀请：一次最多往回翻 10 万条加密消息，保留期很长又离线很久的繁忙频道，第一次邀请可能交不全（ADR 0009 的“已知的缺口”）。
 - 社群规则里的创建者以账号自己的服务器报告的 `m.room.create` 为准。客户端和服务器之间的接口不给事件的哈希，客户端没法按房间版本 12 的规则用房间 ID 核对它（ADR 0008 的“影响”）。
 - RUSTSEC-2026-0502（#6）：0B 定在 2027-01-31 复查。
 - Android 上的 rustls-platform-verifier（#74），和 WP9 一起做。
 
 ## 正在等什么
 
-- C1 的对象和 `usir-ffi` 的入口部分：等 0B 第二步（#139）把 `core/usir-ffi/` 和 `core/rust-toolchain.toml` 交给 WP3。
+- C1 的对象和 `usir-ffi` 的入口部分：等 0B 第二步（#309）把 `core/usir-ffi/` 和 `core/rust-toolchain.toml` 交给 WP3，合并之前不改 `core/usir-ffi/` 和 C1 的 Mock。
+- #295 的重测：合并后 WP6 用 `cutoff` 重测离线过的管理员 B 那一行。
 - 私聊规则的使用：WP5 每次启动后给登记的私聊设 `KeyRule::Direct`，这不挡 WP3 的其余工作。
 
 ## 需要的真实凭据

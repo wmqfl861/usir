@@ -180,6 +180,7 @@ describe("signed in", () => {
     ["accounts", "账号", [["/_usir/admin/v1/accounts?state=suspended", EMPTY]]],
     ["communities", "社群", [["/_usir/admin/v1/blocked_communities", EMPTY]]],
     ["servers", "屏蔽的服务器", [["/_usir/admin/v1/blocked_servers", EMPTY]]],
+    ["announcements", "公告", [["/_usir/admin/v1/announcements", EMPTY]]],
     [
       "invites",
       "邀请码",

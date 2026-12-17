@@ -22,7 +22,9 @@
 //! History invites hand over, as a key bundle (MSC4268), the sessions the
 //! inviter's device saw used at or after the cutoff: in a sync, a fetched
 //! event, its own messages, or a bundle it took (counted at that time by
-//! the server's clock). The invitee's device takes the bundle when it
+//! the server's clock). A sync here gives every event, so there are no
+//! gaps for the invite to page back through, as the real client does
+//! after a limited sync. The invitee's device takes the bundle when it
 //! joins after a sync showed it the invite.
 //!
 //! Key recipient rules ([`KeyRule`]) hold as in the real client: a message

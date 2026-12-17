@@ -3,7 +3,8 @@
 
 Pins what the unit tests assume about Synapse's purge: ``purge_up_to_ts`` with
 ``delete_local_events`` takes this server's own messages, the last event before the
-cut stays, announcements are left alone, and the round's log line holds numbers only.
+cut stays, announcements are left alone, DMs go by ``retention.dm_days`` once WP1's
+``dm`` package knows them as DMs, and the round's log line holds numbers only.
 """
 
 from __future__ import annotations
@@ -17,11 +18,15 @@ from wp2_synapse import Synapse, User, create, login, module_errors, q, running,
 
 pytestmark = pytest.mark.integration
 
+MEGOLM = "m.megolm.v1.aes-sha2"
+
 TUNABLES = {
     "retention.day_ms": 1000,
     "retention.interval_s": 5,
     "community.retention_min_days": 1,
     "common.messages_per_minute": 0,
+    # Far from the DM days (3 by default): a DM taken for another room would stay.
+    "retention.other_days": 60,
 }
 
 
@@ -57,6 +62,34 @@ def test_chat_channels_are_purged_by_the_communitys_days(synapse: Synapse) -> No
     # The last message before the cut stays until a later message lies before it.
     assert wait_for("the purge round", purged, timeout_s=30) in (["two", "three"], ["three"])
     assert texts(owner, announcements) == ["one", "two"]
+
+
+def test_dms_are_purged_by_the_dm_days(synapse: Synapse) -> None:
+    alice, bob = login(synapse, "alice"), login(synapse, "bob")
+    template = {
+        "preset": "trusted_private_chat",
+        "is_direct": True,
+        "invite": [bob.user_id],
+        "room_version": "12",
+        "initial_state": [
+            {"type": "m.room.encryption", "state_key": "", "content": {"algorithm": MEGOLM}},
+            {"type": "org.usir.dm", "state_key": "", "content": {"v": 1}},
+        ],
+    }
+    status, body = alice.call("POST", "/_matrix/client/v3/createRoom", template)
+    assert status == 200, body
+    dm = str(body["room_id"])
+    for text in ("one", "two"):
+        status, body = alice.send_text(dm, text)
+        assert status == 200, body
+    time.sleep(3.5)  # past the 3 DM days
+    assert alice.send_text(dm, "three")[0] == 200
+
+    def purged() -> list[str] | None:
+        now = texts(alice, dm)
+        return now if "one" not in now else None
+
+    assert wait_for("the DM purge", purged, timeout_s=30) in (["two", "three"], ["three"])
 
 
 def test_the_round_logs_numbers_and_no_errors(synapse: Synapse) -> None:

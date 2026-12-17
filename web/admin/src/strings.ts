@@ -60,6 +60,7 @@ export const PAGES = [
   { path: "communities", title: "社群" },
   { path: "media", title: "文件" },
   { path: "servers", title: "屏蔽的服务器" },
+  { path: "announcements", title: "公告" },
   { path: "invites", title: "邀请码" },
   { path: "retention", title: "保留期" },
   { path: "storage", title: "存储额度" },
@@ -385,6 +386,53 @@ export const OVERVIEW_TEXT = {
 export function configNotice(error: unknown): string {
   if (error instanceof ApiError && error.errcode === "M_INVALID_PARAM") {
     return CONFIG_TEXT.refused;
+  }
+  return adminNotice(error);
+}
+
+export const ANNOUNCEMENT_TEXT = {
+  hint: "公告显示在这台服务器的每个 App 里。服务器没法给用户发邮件或短信，停止服务、停机维护这样的事要在这里提前公告。公告是公开的，不登录也读得到；标题和内容都按纯文本显示，换行会保留。",
+  publish: "发布公告",
+  list: "现有的公告",
+  titleLabel: "标题（可以不写，最多 200 字）",
+  bodyLabel: "内容（最多 10000 字）",
+  langLabel: "语言",
+  publishNow: "发布",
+  save: "保存",
+  edit: "修改",
+  takeDown: "撤下",
+  takeDownHint: "撤下以后 App 不再显示这条公告；已经显示过的 App 可能还留着。",
+  changeHint: "保存以后，App 会把它当作一条新公告再显示一次。",
+  untitled: "（没有标题）",
+  noBody: "请写公告的内容。",
+  written: (n: number) => `已写 ${n} 字`,
+  updatedAt: (time: string) => `更新于 ${time}`,
+  usage: (n: number, kb: string) => `共 ${n} 条，约 ${kb} KB；最多 10 条，加起来最多 64 KB。`,
+  full: "公告最多 10 条，加起来最多 64 KB（按 App 下载的大小算）。请先撤下或缩短别的公告。",
+  gone: "这条公告已经不在了，可能被别的运营者撤下了，请刷新。",
+} as const;
+
+/** The languages the form offers; an announcement in another one keeps its tag. */
+export const LANG_LABELS: Readonly<Record<string, string>> = {
+  "": "不限语言",
+  zh: "中文",
+  en: "English",
+};
+
+/** The name of a language tag; a tag the form does not offer stands for itself. */
+export function langLabel(tag: string): string {
+  return Object.hasOwn(LANG_LABELS, tag) ? (LANG_LABELS[tag] as string) : tag;
+}
+
+/** What to tell the operator about a failed call on the announcements. */
+export function announcementNotice(error: unknown): string {
+  if (error instanceof ApiError) {
+    if (error.status === 413) {
+      return ANNOUNCEMENT_TEXT.full;
+    }
+    if (error.status === 404) {
+      return ANNOUNCEMENT_TEXT.gone;
+    }
   }
   return adminNotice(error);
 }
