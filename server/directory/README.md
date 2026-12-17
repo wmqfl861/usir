@@ -142,7 +142,7 @@ docker run --read-only -v ./config.toml:/etc/usir-directory/config.toml:ro usir-
 - [Dockerfile.dockerignore](Dockerfile.dockerignore) 只放进构建读的文件，`target/` 和仓库的其他部分都不进构建上下文。
 - 监听 `8090` 端口（配置里写 `0.0.0.0:8090`），日志写到标准输出，不带颜色。
 
-开发环境里的目录用 [config/dev-compose.toml](config/dev-compose.toml)：数据库是容器 `directory-db`，直接从 `hs1:8008` 和 `hs2:8008` 拉取上架资料，不经过入口代理。
+开发环境里的目录用 [config/dev-compose.toml](config/dev-compose.toml)：数据库是容器 `directory-db`，直接从 `hs1:8008` 和 `hs2:8008` 拉取上架资料，不经过入口代理。`tools/dev/env.sh up` 在它后面加上 `[admin]` 一节再交给目录，管理接口只认 hs2 签的断言，见 [server/deploy/dev/README.md](../deploy/dev/README.md)；所以 `dev-compose.toml` 自己不写 `[admin]`。端到端的检查是 `tests/e2e/wp10/directory_admin.py`。
 
 ## 开发和测试
 
