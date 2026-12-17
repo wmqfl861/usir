@@ -290,7 +290,21 @@ paths:
     get:
       operationId: getServerReachability
       summary: Whether this server could reach another server recently
-      description: The app tells members when the owner's server cannot be reached.
+      description: |
+        The app tells members when the owner's server cannot be reached. This server
+        probes the other server's GET /_matrix/federation/v1/version through Synapse's
+        federation client (Synapse's server discovery, certificate checks and
+        ip_range_blocklist) at most once a minute per server and answers with the last
+        result in between, so an answer is at most a minute old; requests during a probe
+        wait for it. Any answer counts as reachable, an error answer and 429 included;
+        5xx (an ingress in front of a stopped Synapse answers 502), no answer within 10
+        seconds and no connection count as unreachable.
+
+
+        This server's own name is always reachable. A server this server does not deal
+        with (blocked, or not interoperating) is not probed and answers 403
+        USIR_GOVERNANCE_SERVER_BLOCKED. Rate limited per account. The results are kept in
+        memory only: after a restart the first request probes again.
       parameters:
         - {name: server_name, in: path, required: true, schema: {$ref: 'common.yaml#/components/schemas/ServerName'}}
       responses:
@@ -303,10 +317,20 @@ paths:
                 required: [v, reachable]
                 properties:
                   v: {$ref: 'common.yaml#/components/schemas/V'}
-                  reachable: {type: boolean}
-                  last_success_ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
-                  last_failure_ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
+                  reachable:
+                    type: boolean
+                    description: Whether the last probe got an answer.
+                  last_success_ts:
+                    $ref: 'common.yaml#/components/schemas/TsMs'
+                    description: The last probe that got an answer. Absent when none did since this server started.
+                  last_failure_ts:
+                    $ref: 'common.yaml#/components/schemas/TsMs'
+                    description: The last probe that got none. Absent when none failed since this server started.
+        '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+        '403': {$ref: 'common.yaml#/components/responses/Forbidden'}
+        '429': {$ref: 'common.yaml#/components/responses/TooManyRequests'}
+      x-usir-errors: [USIR_GOVERNANCE_SERVER_BLOCKED]
 components:
   securitySchemes:
     matrixAccessToken: {$ref: 'common.yaml#/components/securitySchemes/matrixAccessToken'}

@@ -16,6 +16,8 @@ message content.
 - ``http``: ``POST /_usir/client/v1/communities``.
 - ``preview``: the preview for a link or QR code, ``GET /_usir/client/v1/communities/preview``,
   and ``GET /_usir/public/v1/join_info/{space_id}``, which other servers fetch from it.
+- ``reachability``: whether this server reached another one recently,
+  ``GET /_usir/client/v1/servers/{server_name}/reachability``.
 
 ``setup`` returns the ``Community``; ``UsirModule`` calls its ``start``.
 
@@ -42,6 +44,7 @@ from usir_synapse.community.preview import (
     Previews,
     synapse_fetchers,
 )
+from usir_synapse.community.reachability import ReachabilityEndpoint, synapse_probe
 from usir_synapse.community.reconciler import Reconciler
 from usir_synapse.community.remote import RemoteRooms
 from usir_synapse.community.rules import Limits
@@ -155,6 +158,9 @@ class Community:
         self.preview = PreviewEndpoint(
             self.previews, ctx.policy, ctx.limiter, ctx.api.server_name, *synapse_fetchers(ctx.api)
         )
+        self.reachability = ReachabilityEndpoint(
+            synapse_probe(ctx.api), ctx.policy, ctx.limiter, ctx.api.server_name, ctx.clock_ms
+        )
         self._last_full_pass_ms: int | None = None
         #: Channel room ID -> (kind, key) of this server's channels; neither changes.
         self._channels: dict[str, tuple[str, str]] = {}
@@ -215,6 +221,14 @@ class Community:
             "/join_info/{space_id}",
             self.join_info,
             access=Access.NONE,
+            owner=OWNER,
+        )
+        ctx.router.add(
+            Group.CLIENT,
+            "GET",
+            "/servers/{server_name}/reachability",
+            self.reachability,
+            access=Access.USER,
             owner=OWNER,
         )
         ctx.api.register_third_party_rules_callbacks(
