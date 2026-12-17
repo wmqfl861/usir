@@ -69,7 +69,7 @@ U社首版由多条开发线程并行开发，每条线程负责一个工作包�
 | --- | --- | --- |
 | contracts | 改动 `contracts/`、生成的文件（常量和错误码、直连帧的 `core/usir-dm/src/frame/v1.rs`）、帧的生成器 `core/usir-dm/protogen/`，或相关的脚本 | `tools/ci/contracts.py validate` 的全部检查；`tools/gen.sh --check`：生成的常量、错误码、测试向量和直连帧的 Rust 类型与来源一致（帧的生成器用 `core/rust-toolchain.toml` 的工具链），常量和错误码在四种语言里能编译；PR 改了约定就要在 `CHANGELOG` 里加一行 |
 | contracts-notify | 合并到主干且改动了 `contracts/` | 按 `OWNERS.yaml` 给每个使用方建一条 issue |
-| server | 改动 `server/` 或 `tools/dev/`（开发环境从源码构建目录服务和后台的网页，所以改动 `server/directory/`、`web/admin/` 和 `web/shared/` 也算） | Synapse 模块的 ruff 和 pytest；拉起开发环境跑冒烟测试；在新的 Ubuntu 机器上跑一键安装脚本 `server/deploy/install.sh`，装好且自检全部通过 |
+| server | 改动 `server/` 或 `tools/dev/`（开发环境从源码构建目录服务和后台的网页，所以改动 `server/directory/`、`web/admin/` 和 `web/shared/` 也算），或模块的测试读的接口约定：`contracts/http/`、`contracts/events/`、`contracts/testvectors/` | Synapse 模块的 ruff 和 pytest；拉起开发环境跑冒烟测试；在新的 Ubuntu 机器上跑一键安装脚本 `server/deploy/install.sh`，装好且自检全部通过 |
 | directory | 改动 `server/directory/`，或它编进去的常量和错误码、它读的签名测试向量 | 目录服务的 rustfmt、clippy 和连 PostgreSQL 的 cargo test；按 `server/directory/deny.toml` 跑 cargo-deny |
 | core | 改动 `core/`，或它的测试读的 `contracts/testvectors/` 和 `contracts/formats/bip39/`，或开发环境（`tools/dev/`、`server/deploy/dev/`） | rustfmt 和 clippy（含 `core/clippy.toml` 禁止的方法）；`cargo test`，含两套一致性测试；cargo-deny 和 `tools/ci/core_deps.py` 的依赖规则；Android 两种架构的交叉编译；devserver 连开发环境跑 Matrix 一致性测试和密文检查 |
 | app | 改动 `app/` | 空壳，0B 第二步填内容 |
