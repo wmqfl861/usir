@@ -74,4 +74,5 @@ python3 tests/e2e/wp10/handover.py
 - `community_blocking.py` 开始时重启 hs1 和 hs2。社群甲上架目录，结束时不论成败都下架、解除屏蔽。紧接着它运行 `directory_loop.py` 时，有一次 hs1 的第一次搜索在 30 秒里没等到目录收录，重跑通过。
 - `reports.py` 开始时重启 hs1 和 hs2。它要 hs1 的证据密钥（模块配置 `governance.evidence_key_path`），`tools/dev/env.sh up` 给 hs1 和 hs2 各生成一把（#145）；没有时 hs1 只留核对结果、不留内容，解密那几项不通过。加密消息在 hs1 的容器里用 `megolm_sender.py` 生成（容器里有 `cryptography`），脚本不打印会话密钥。被举报的社群结束时不论成败都下架。
 - `handover.py` 开始时重启 hs1 和 hs2。它和 `reports.py` 一样要证据密钥，hs1 和 hs2 各用自己的那把；没有时 hs2 收到的只有核对结果，看原文那一项不通过。第一个被举报的社群一开始就设为不上架；第二个上架目录，结束时不论成败都下架。加密消息同样在 hs1 的容器里生成，会话密钥不打印。
-- `server_blocking.py`、`accounts.py`、`closure.py`、`media.py`、`community_blocking.py`、`reports.py` 和 `handover.py` 要重启服务器。其中 `reports.py`、`handover.py` 和 `browser/console.mjs` 由 WP0 接进了每晚的端到端流水线（#145、#156、#124），别的现在手动运行。`browser/directory.mjs` 不重启服务器，也手动运行。
+- `server_blocking.py`、`accounts.py`、`closure.py`、`media.py`、`community_blocking.py`、`reports.py` 和 `handover.py` 要重启服务器。
+- `reports.py`、`handover.py`、`directory_admin.py` 和 `browser/console.mjs` 由 WP0 接进了每晚的端到端流水线（#145、#156、#251、#124），`browser/directory.mjs` 已经请 WP0 接上，别的现在手动运行。

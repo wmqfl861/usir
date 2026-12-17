@@ -7,6 +7,7 @@ import { useEffect, useState } from "preact/hooks";
 import { type AdminApi, ApiError } from "./api.ts";
 import type { DirectoryApi } from "./directory.ts";
 import { DirectoryPage } from "./directory-pages.tsx";
+import { ReportsPage } from "./report-pages.tsx";
 import { hrefOf, isDirectoryPage, type PagePath, pageOf, titleOf } from "./routes.ts";
 import { currentSession, logIn, logOut, type Session, takeLinkToken } from "./session.ts";
 import {
@@ -153,6 +154,7 @@ export function App({ api, directory, window }: AppProps) {
       <main>
         <Page
           page={page}
+          api={api}
           hasDirectory={hasDirectory}
           directory={directory}
           onSessionEnded={() => signOut("sessionEnded")}
@@ -179,11 +181,13 @@ function SignedOut({ notice }: { notice: Notice | null }) {
 
 function Page({
   page,
+  api,
   hasDirectory,
   directory,
   onSessionEnded,
 }: {
   page: PagePath | null;
+  api: AdminApi;
   hasDirectory: boolean | null;
   directory: DirectoryApi;
   onSessionEnded: () => void;
@@ -207,7 +211,11 @@ function Page({
   return (
     <section>
       <h2>{title}</h2>
-      <p>{TEXT.pending}</p>
+      {page === "reports" ? (
+        <ReportsPage api={api} onSessionEnded={onSessionEnded} />
+      ) : (
+        <p>{TEXT.pending}</p>
+      )}
     </section>
   );
 }

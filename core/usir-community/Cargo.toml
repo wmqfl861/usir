@@ -15,9 +15,20 @@ serde.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
-usir-testkit.workspace = true
+usir-testkit = { workspace = true, features = ["devlogin"] }
 async-trait.workspace = true
-tokio = { workspace = true, features = ["macros", "rt"] }
+tokio = { workspace = true, features = ["macros", "rt", "time"] }
+# tests/devserver.rs: the engine on the real client against the development
+# environment, creating communities over C3 directly.
+usir-matrix.workspace = true
+reqwest.workspace = true
+tempfile.workspace = true
+
+# Needs the development environment, like usir-matrix's own: run with
+# `--features usir-matrix/devserver --test devserver`.
+[[test]]
+name = "devserver"
+required-features = ["usir-matrix/devserver"]
 
 [lints]
 workspace = true

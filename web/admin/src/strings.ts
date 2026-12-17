@@ -57,6 +57,92 @@ export const PAGES = [
   { path: "settings", title: "可调数值" },
 ] as const;
 
+/** Texts of the calls to this server's admin API (admin-governance.yaml). */
+export const ADMIN_TEXT = {
+  badRequest: "服务器不接受这个请求，请检查填写的内容。",
+  notKnown: "没有找到，可能已经被别的运营者处理过了，请刷新。",
+  conflict: "现在不能这样做，请刷新后再看。",
+  tooMany: "操作太频繁，请稍后再试。",
+} as const;
+
+/** What to tell the operator about a failed call to this server's admin API. */
+export function adminNotice(error: unknown): string {
+  if (!(error instanceof ApiError)) {
+    return NOTICES.unknown;
+  }
+  switch (error.status) {
+    case 0:
+      return NOTICES.network;
+    case 400:
+      return ADMIN_TEXT.badRequest;
+    case 404:
+      return ADMIN_TEXT.notKnown;
+    case 409:
+      return ADMIN_TEXT.conflict;
+    case 413:
+      return COMMON_TEXT.tooLong;
+    case 429:
+      return ADMIN_TEXT.tooMany;
+    default:
+      return NOTICES.unknown;
+  }
+}
+
+export const REPORT_TEXT = {
+  origin: "来源",
+  local: "本服务器的用户举报的",
+  inbound: "别的服务器转来的",
+  received: (time: string) => `${time} 收到`,
+  receivedFrom: (time: string, server: string) => `${time} 收到，来自 ${server}`,
+  community: "举报社群",
+  dm: "举报私聊里的骚扰",
+  communityOn: (server: string) => `社群建在 ${server}`,
+  reportedUser: (user: string) => `被举报的账号：${user}`,
+  listed: "举报时社群在目录里",
+  counts: (all: number, verified: number) => `证据 ${all} 条，其中核对属实 ${verified} 条`,
+  noEvidence: "没有附证据",
+  details: "查看详情",
+  hideDetails: "收起",
+  reporter: (user: string) => `举报人：${user}`,
+  sourceId: (id: string) => `对方服务器上的编号：${id}`,
+  handedOver: "转交给",
+  notHandedOver: "没有转交。",
+  showContent: "查看证据内容",
+  contentHint:
+    "查看会记进治理日志：什么时候、哪位运营者看的。核对过的内容在举报处理完以后保留一段时间（可调数值 governance.report_retention_days），然后删除。",
+  showNow: "查看",
+  noContent:
+    "没有可以显示的内容：可能证据都没有核对属实、内容已经过了保留期，或者服务器没有配证据密钥。",
+  viewed: (time: string) => `上次查看证据内容：${time}`,
+  outcome: "处理结果",
+  resolvedAt: (time: string) => `${time} 处理`,
+  resolveHint: "处理结果只记在这台服务器上，不通知举报人，也不告诉别的服务器。",
+  changeResolution: "改处理结果",
+} as const;
+
+export const ORIGIN_LABELS = {
+  local: REPORT_TEXT.local,
+  inbound: REPORT_TEXT.inbound,
+} as const;
+
+export const OUTCOME_LABELS = {
+  no_action: "没有发现问题",
+  action_taken: "已经处理（在备注里写明做了什么）",
+  invalid: "举报不实或滥用举报",
+} as const;
+
+export const HANDED_OVER_KINDS = {
+  community_server: "社群所在的服务器",
+  peer_server: "对方账号所在的服务器",
+  directory: "目录",
+} as const;
+
+export const HANDED_OVER_STATES = {
+  pending: "还没取走",
+  picked_up: "已取走",
+  expired: "一小时内没有取走",
+} as const;
+
 /** The directory's pages, only in the official server's backend. */
 export const DIRECTORY_PAGES = [
   { path: "directory", title: "目录里的社群" },
@@ -67,13 +153,11 @@ export const DIRECTORY_PAGES = [
   { path: "directory/categories", title: "分类" },
 ] as const;
 
-export const DIRECTORY_TEXT = {
-  group: "目录",
-  checking: "正在确认这台服务器是否管理目录……",
+/** Texts that several pages use. */
+export const COMMON_TEXT = {
   loading: "正在读取……",
   empty: "没有。",
   more: "再读一页",
-  status: "状态",
   all: "全部",
   state: "状态",
   open: "待处理",
@@ -81,14 +165,30 @@ export const DIRECTORY_TEXT = {
   noteLabel: "备注（只有运营者看得到，最多 1000 字）",
   confirm: "确定",
   cancel: "取消",
+  reload: "刷新",
+  resolve: "处理完",
+  reopen: "重新打开",
+  note: (note: string) => `备注：${note}`,
+  comment: (text: string) => `举报人的说明：${text}`,
+  evidence: (n: number) => `证据 ${n} 条`,
+  evidenceBy: (by: string) => `由 ${by} 核对`,
+  noEvidence: "没有附证据。",
+  fromReported: "被举报人发的",
+  fromReporter: "举报人发的",
+  wholeContent: "完整内容",
+  tooLong: "内容太长了。",
+} as const;
+
+export const DIRECTORY_TEXT = {
+  ...COMMON_TEXT,
+  group: "目录",
+  checking: "正在确认这台服务器是否管理目录……",
+  status: "状态",
   remove: "下架",
   restore: "恢复",
   approve: "通过审核",
   editNote: "改备注",
   removeCommunity: "下架这个社群",
-  resolve: "处理完",
-  reopen: "重新打开",
-  note: (note: string) => `备注：${note}`,
   reviewReason: (word: string) => `命中关键词：${word}`,
   lastError: (word: string) => `原因：${word}`,
   approved: "当前内容已经审核通过",
@@ -97,10 +197,6 @@ export const DIRECTORY_TEXT = {
   submitted: (time: string) => `提交于 ${time}`,
   received: (from: string, time: string) => `${time} 收到，来自 ${from}`,
   reported: (time: string) => `${time} 举报`,
-  comment: (text: string) => `举报人的说明：${text}`,
-  evidence: (n: number) => `证据 ${n} 条`,
-  evidenceBy: (by: string) => `由 ${by} 核对`,
-  noEvidence: "没有附证据。",
   noListing: "目录里已经没有这个社群。",
   rejectedHint: "这个社群所在的服务器在拒收名单里，从“拒收的服务器”一页放回以后才能操作。",
   listHint:
@@ -109,7 +205,6 @@ export const DIRECTORY_TEXT = {
   delete: "删除",
   save: "保存",
   saved: "已保存。",
-  reload: "刷新",
   serverPlaceholder: "服务器名，例如 example.org",
   keywordPlaceholder: "关键词：社群的名称、简介或标签含有它时，进入审核",
   badServer: "这不是服务器名。",
@@ -128,7 +223,6 @@ export const DIRECTORY_TEXT = {
   refused:
     "目录不接受这台服务器签的断言：请检查模块的断言密钥和目录配置里的 [admin] 一节是否对得上。",
   notKnown: "目录里没有这个社群或这条举报，可能已经被别的运营者处理过了，请刷新。",
-  tooLong: "内容太长了。",
   badRequest: "目录不接受这个请求，请检查填写的内容。",
   failed: "目录出了点问题，请稍后再试。",
 } as const;

@@ -9,9 +9,16 @@ from typing import Any
 import pytest
 from synapse.module_api.errors import SynapseError
 
-from tests.auth.harness import Server, errcode, make_server, seed_of
+from tests.auth.harness import SERVER, Server, errcode, make_server, reason, seed_of
+from usir_synapse.auth import oidc
 from usir_synapse.auth.codes import CODE_TTL_MS
-from usir_synapse.auth.reauth import CREDENTIAL_TTL_MS, KEY_TTL_MS, UIA_FIELDS, UIA_TYPE
+from usir_synapse.auth.reauth import (
+    CREDENTIAL_TTL_MS,
+    KEY_TTL_MS,
+    OIDC_TTL_MS,
+    UIA_FIELDS,
+    UIA_TYPE,
+)
 from usir_synapse.auth.service import RESEND_AFTER_MS
 from usir_synapse.common import signing
 from usir_synapse.common.testing import resolve
@@ -192,6 +199,15 @@ def test_a_deactivated_account_cannot_verify_again(server: Server) -> None:
 # -- key identities ----------------------------------------------------------------------
 
 
+def key_refusal(
+    server: Server, body: dict[str, Any], path: str = "/auth/reauth/verify", **kwargs: Any
+) -> str:
+    """The reason code of a refused key signature (USIR_AUTH_KEY_SIGNATURE_INVALID, 401)."""
+    error = server.fails("POST", path, body, **kwargs)
+    assert (error.code, errcode(error)) == (401, "USIR_AUTH_KEY_SIGNATURE_INVALID")
+    return reason(error)
+
+
 def test_a_key_signature_gives_a_credential(server: Server) -> None:
     user_id = key_account(server)
     started = server.reauth_start("deactivate", "key", user_id=user_id)
@@ -206,7 +222,7 @@ def test_a_key_signature_gives_a_credential(server: Server) -> None:
     answer = server.post("/auth/reauth/verify", body)
     assert answer["user_id"] == user_id
     # Once only.
-    assert refused(server, "/auth/reauth/verify", body) == (401, "USIR_AUTH_KEY_SIGNATURE_INVALID")
+    assert key_refusal(server, body) == "wrong_reauth_id"
 
 
 def test_key_signatures_that_do_not_verify(server: Server) -> None:
@@ -215,24 +231,67 @@ def test_key_signatures_that_do_not_verify(server: Server) -> None:
     started = server.reauth_start("deactivate", "key", user_id=user_id)
     reauth_id = started["reauth_id"]
     login_challenge = server.post("/auth/key/challenge", {"v": 1})["challenge"]
-    for signature in (
-        server.reauth_signature(seed_of("key2"), reauth_id),  # another account's key
-        server.reauth_signature(seed_of("key1"), login_challenge),  # a login challenge
-        server.reauth_signature(seed_of("key1"), reauth_id, server_name="hs2.usir.test"),
-        server.reauth_signature(seed_of("key1"), reauth_id, ts=server.api.clock.now_ms - 3_600_000),
-        {"v": 1},
-    ):
+    seed = seed_of("key1")
+    now = server.api.clock.now_ms
+    cases = (
+        (server.reauth_signature(seed_of("key2"), reauth_id), "bad_signature"),
+        (server.reauth_signature(seed, login_challenge), "wrong_reauth_id"),
+        (server.reauth_signature(seed, reauth_id, server_name="hs2.usir.test"), "wrong_server"),
+        (server.reauth_signature(seed, reauth_id, "matrix_uia"), "wrong_purpose"),
+        (server.reauth_signature(seed, reauth_id, "login"), "wrong_purpose"),
+        (server.reauth_signature(seed, reauth_id, ts=now - 3_600_000), "ts_out_of_range"),
+        (server.reauth_signature(seed, reauth_id, ts=now + 600_001), "ts_out_of_range"),
+        (server.reauth_signature(seed, reauth_id, v=2), "unsupported_version"),
+        ({**server.reauth_signature(seed, reauth_id), "ts": float(now)}, "malformed"),
+        (server.reauth_signature(seed, reauth_id, extra=1), "malformed"),
+        (server.reauth_signature(seed, reauth_id, ctx="usir:key-login:v1"), "wrong_ctx"),
+        # A login signature that names the reauth ID as its challenge.
+        (
+            signing.sign(
+                {
+                    "v": 1,
+                    "ctx": "usir:key-login:v1",
+                    "server_name": server.api.server_name,
+                    "challenge": reauth_id,
+                    "ts": now,
+                },
+                seed,
+            ),
+            "wrong_ctx",
+        ),
+        ({"v": 1}, "wrong_ctx"),
+        ("not an object", "malformed"),
+    )
+    for n, (signature, expected) in enumerate(cases):
         body = {"v": 1, "reauth_id": reauth_id, "signature": signature}
-        assert refused(server, "/auth/reauth/verify", body) == (
-            401,
-            "USIR_AUTH_KEY_SIGNATURE_INVALID",
-        )
-    # None of them used the verification up.
+        # Each from its own address: verify is limited per address.
+        assert key_refusal(server, body, address=f"203.0.113.{100 + n}") == expected, signature
+    # None of them used the verification up; exactly ten minutes off still passes.
     body = {
         "v": 1,
         "reauth_id": reauth_id,
-        "signature": server.reauth_signature(seed_of("key1"), reauth_id),
+        "signature": server.reauth_signature(seed, reauth_id, ts=now + 600_000),
     }
+    assert server.post("/auth/reauth/verify", body)["user_id"] == user_id
+
+
+def test_an_unknown_reauth_id(server: Server) -> None:
+    user_id = key_account(server)
+    server.reauth_start("deactivate", "key", user_id=user_id)
+    other = signing.b64url(bytes(32))
+    signature = server.reauth_signature(seed_of("key1"), other)
+    body = {"v": 1, "reauth_id": other, "signature": signature}
+    assert key_refusal(server, body) == "wrong_reauth_id"
+
+
+def test_the_purpose_of_the_start_is_signed(server: Server) -> None:
+    user_id = key_account(server)
+    started = server.reauth_start("matrix_uia", "key", user_id=user_id, uia_session=SESSION)
+    reauth_id = started["reauth_id"]
+    seed = seed_of("key1")
+    body = {"v": 1, "reauth_id": reauth_id, "signature": server.reauth_signature(seed, reauth_id)}
+    assert key_refusal(server, body) == "wrong_purpose"
+    body["signature"] = server.reauth_signature(seed, reauth_id, "matrix_uia")
     assert server.post("/auth/reauth/verify", body)["user_id"] == user_id
 
 
@@ -245,7 +304,7 @@ def test_a_reauth_signature_is_no_login_answer(server: Server) -> None:
         "public_key": signing.b64url(signing.public_key_of(seed)),
         "signature": server.reauth_signature(seed, started["reauth_id"]),
     }
-    assert refused(server, "/auth/key/verify", body) == (401, "USIR_AUTH_KEY_SIGNATURE_INVALID")
+    assert key_refusal(server, body, "/auth/key/verify") == "wrong_ctx"
 
 
 def test_key_verifications_expire(server: Server) -> None:
@@ -257,7 +316,7 @@ def test_key_verifications_expire(server: Server) -> None:
         "reauth_id": started["reauth_id"],
         "signature": server.reauth_signature(seed_of("key1"), started["reauth_id"]),
     }
-    assert refused(server, "/auth/reauth/verify", body) == (401, "USIR_AUTH_KEY_SIGNATURE_INVALID")
+    assert key_refusal(server, body) == "wrong_reauth_id"
 
 
 def test_an_account_that_is_no_key_identity(server: Server) -> None:
@@ -268,7 +327,174 @@ def test_an_account_that_is_no_key_identity(server: Server) -> None:
         "reauth_id": started["reauth_id"],
         "signature": server.reauth_signature(seed_of("key1"), started["reauth_id"]),
     }
-    assert refused(server, "/auth/reauth/verify", body) == (401, "USIR_AUTH_KEY_SIGNATURE_INVALID")
+    assert key_refusal(server, body) == "bad_signature"
+
+
+# -- Google and Apple ---------------------------------------------------------------------
+
+GOOGLE_SUB = "108345762298516433777"
+APPLE_SUB = "001234.9f86d081884c7d659a2feaa0c55ad015.0911"
+NONCE_MISMATCH = (401, "USIR_AUTH_OIDC_NONCE_MISMATCH")
+WRONG_ACCOUNT = (403, "USIR_AUTH_REAUTH_WRONG_ACCOUNT")
+
+
+@pytest.fixture
+def oidc_server() -> Server:
+    return make_server(oidc=True)
+
+
+def oidc_account(server: Server, provider: str, sub: str = GOOGLE_SUB) -> str:
+    result = server.oidc_login(provider, sub=sub)
+    server.matrix_login(result)
+    return str(result["user_id"])
+
+
+def token_body(server: Server, provider: str, reauth_id: str, **claims: Any) -> dict[str, Any]:
+    token = server.reauth_token(provider, reauth_id, **claims)
+    return {"v": 1, "reauth_id": reauth_id, "id_token": token}
+
+
+@pytest.mark.parametrize("provider", oidc.PROVIDERS)
+def test_a_google_or_apple_token_gives_a_credential(oidc_server: Server, provider: str) -> None:
+    server = oidc_server
+    user_id = oidc_account(server, provider)
+    started = server.reauth_start("deactivate", provider, user_id=user_id)
+    assert set(started) == {"v", "reauth_id", "method", "expires_ts"}
+    assert started["method"] == provider
+    assert started["expires_ts"] == server.api.clock.now_ms + OIDC_TTL_MS
+    assert len(signing.b64url_decode(started["reauth_id"])) == 32
+    body = token_body(server, provider, started["reauth_id"], sub=GOOGLE_SUB)
+    answer = server.post("/auth/reauth/verify", body)
+    assert answer["user_id"] == user_id
+    assert answer["expires_ts"] == server.api.clock.now_ms + CREDENTIAL_TTL_MS
+    # Once only.
+    assert refused(server, "/auth/reauth/verify", body) == NONCE_MISMATCH
+
+
+def test_deactivation_by_google_without_the_account_id(oidc_server: Server) -> None:
+    """The website does not know the account ID: the token's account names it."""
+    server = oidc_server
+    user_id = oidc_account(server, "google")
+    oidc_account(server, "google", sub="another")
+    answer = server.reauth_oidc("google", sub=GOOGLE_SUB)
+    assert answer["user_id"] == user_id
+
+
+def test_an_apple_credential_passes_uia(oidc_server: Server) -> None:
+    server = oidc_server
+    user_id = oidc_account(server, "apple", APPLE_SUB)
+    answer = server.reauth_oidc(
+        "apple", "matrix_uia", sub=APPLE_SUB, user_id=user_id, uia_session=SESSION
+    )
+    assert server.uia(user_id, answer["credential"], SESSION) == user_id
+
+
+def test_tokens_that_are_no_second_verification(oidc_server: Server) -> None:
+    server = oidc_server
+    user_id = oidc_account(server, "google")
+    reauth_id = server.reauth_start("deactivate", "google", user_id=user_id)["reauth_id"]
+    raw = signing.b64url_decode(reauth_id)
+    google = server.providers["google"]
+    now = server.now_s()
+    for token, expected in (
+        # The login nonce of the same 32 bytes, as if they were a server nonce.
+        (google.token(now, sub=GOOGLE_SUB, nonce=oidc.oidc_nonce(raw, SERVER)), NONCE_MISMATCH),
+        # Made for another server, or for another reauth_id.
+        (server.reauth_token("google", reauth_id, server_name="hs2.usir.test"), NONCE_MISMATCH),
+        (server.reauth_token("google", signing.b64url(bytes(32))), NONCE_MISMATCH),
+        (google.token(now, sub=GOOGLE_SUB, nonce=None), NONCE_MISMATCH),
+        # Apple's token for a Google verification; an expired one.
+        (server.reauth_token("apple", reauth_id), (401, "USIR_AUTH_OIDC_TOKEN_INVALID")),
+        (
+            server.reauth_token("google", reauth_id, exp=now - 3600),
+            (401, "USIR_AUTH_OIDC_TOKEN_INVALID"),
+        ),
+    ):
+        body = {"v": 1, "reauth_id": reauth_id, "id_token": token}
+        assert refused(server, "/auth/reauth/verify", body) == expected
+    # None of them used the verification up.
+    body = token_body(server, "google", reauth_id, sub=GOOGLE_SUB)
+    assert server.post("/auth/reauth/verify", body)["user_id"] == user_id
+
+
+def test_a_login_token_is_no_second_verification(oidc_server: Server) -> None:
+    """A token made for a login nonce does not verify, and the other way round."""
+    server = oidc_server
+    user_id = oidc_account(server, "google")
+    reauth_id = server.reauth_start("deactivate", "google", user_id=user_id)["reauth_id"]
+    server_nonce = server.oidc_nonce("google")
+    login_token = server.id_token("google", server_nonce, sub=GOOGLE_SUB)
+    body = {"v": 1, "reauth_id": reauth_id, "id_token": login_token}
+    assert refused(server, "/auth/reauth/verify", body) == NONCE_MISMATCH
+    reauth_token = server.reauth_token("google", reauth_id, sub=GOOGLE_SUB)
+    login = {"v": 1, "id_token": reauth_token, "server_nonce": signing.b64url(server_nonce)}
+    assert refused(server, "/auth/oidc/google", login) == NONCE_MISMATCH
+
+
+def test_another_google_account_ends_the_verification(oidc_server: Server) -> None:
+    server = oidc_server
+    user_id = oidc_account(server, "google")
+    oidc_account(server, "google", sub="bob")
+    reauth_id = server.reauth_start("deactivate", "google", user_id=user_id)["reauth_id"]
+    body = token_body(server, "google", reauth_id, sub="bob")
+    assert refused(server, "/auth/reauth/verify", body) == WRONG_ACCOUNT
+    body = token_body(server, "google", reauth_id, sub=GOOGLE_SUB)
+    assert refused(server, "/auth/reauth/verify", body) == NONCE_MISMATCH
+
+
+def test_a_google_account_without_an_account_here(oidc_server: Server) -> None:
+    server = oidc_server
+    oidc_account(server, "google")
+    for fields in ({}, {"user_id": "@nobody:hs1.usir.test"}):
+        reauth_id = server.reauth_start("deactivate", "google", **fields)["reauth_id"]
+        body = token_body(server, "google", reauth_id, sub="stranger")
+        assert refused(server, "/auth/reauth/verify", body) == WRONG_ACCOUNT
+
+
+def test_the_same_sub_with_the_other_provider(oidc_server: Server) -> None:
+    """Apple's account with the same sub is another identity: not this account."""
+    server = oidc_server
+    user_id = oidc_account(server, "google")
+    reauth_id = server.reauth_start("deactivate", "apple", user_id=user_id)["reauth_id"]
+    body = token_body(server, "apple", reauth_id, sub=GOOGLE_SUB)
+    assert refused(server, "/auth/reauth/verify", body) == WRONG_ACCOUNT
+
+
+def test_google_verifications_expire(oidc_server: Server) -> None:
+    server = oidc_server
+    user_id = oidc_account(server, "google")
+    reauth_id = server.reauth_start("deactivate", "google", user_id=user_id)["reauth_id"]
+    server.api.clock.advance(OIDC_TTL_MS)
+    body = token_body(server, "google", reauth_id, sub=GOOGLE_SUB)
+    assert refused(server, "/auth/reauth/verify", body) == NONCE_MISMATCH
+
+
+def test_a_deactivated_google_account(oidc_server: Server) -> None:
+    server = oidc_server
+    user_id = oidc_account(server, "google")
+    reauth_id = server.reauth_start("deactivate", "google")["reauth_id"]
+    server.api.users[user_id].deactivated = True
+    body = token_body(server, "google", reauth_id, sub=GOOGLE_SUB)
+    assert refused(server, "/auth/reauth/verify", body) == (403, "M_USER_DEACTIVATED")
+
+
+def test_a_google_verification_needs_its_token(oidc_server: Server) -> None:
+    server = oidc_server
+    user_id = oidc_account(server, "google")
+    reauth_id = server.reauth_start("deactivate", "google", user_id=user_id)["reauth_id"]
+    for extra in ({}, {"code": "123456"}, {"id_token": 7}, {"id_token": "x" * 16385}):
+        body = {"v": 1, "reauth_id": reauth_id, **extra}
+        assert server.fails("POST", "/auth/reauth/verify", body).code == 400, extra
+    # An unknown reauth_id with a token: answered as a token would be.
+    other = signing.b64url(bytes(32))
+    body = token_body(server, "google", other, sub=GOOGLE_SUB)
+    assert refused(server, "/auth/reauth/verify", body) == NONCE_MISMATCH
+
+
+def test_google_and_apple_are_off_without_their_settings(server: Server) -> None:
+    for provider in oidc.PROVIDERS:
+        body = {"v": 1, "purpose": "deactivate", "method": provider}
+        assert refused(server, "/auth/reauth/start", body) == (403, "USIR_AUTH_METHOD_DISABLED")
 
 
 # -- the request bodies --------------------------------------------------------------------
@@ -308,7 +534,6 @@ def test_an_account_that_is_no_key_identity(server: Server) -> None:
             {"purpose": "deactivate", "method": "phone", "address": "+64210000000"},
             "USIR_AUTH_METHOD_DISABLED",
         ),
-        ({"purpose": "deactivate", "method": "google"}, "USIR_AUTH_METHOD_DISABLED"),
     ],
 )
 def test_bad_start_bodies(server: Server, fields: dict[str, Any], expected: str) -> None:
@@ -339,8 +564,7 @@ def test_a_verification_of_the_other_method(server: Server) -> None:
     user_id = key_account(server)
     started = server.reauth_start("deactivate", "key", user_id=user_id)
     body = {"v": 1, "reauth_id": started["reauth_id"], "code": "123456"}
-    error = server.fails("POST", "/auth/reauth/verify", body)
-    assert (error.code, errcode(error)) == (401, "USIR_AUTH_KEY_SIGNATURE_INVALID")
+    assert key_refusal(server, body) == "malformed"
 
 
 # -- Matrix user-interactive auth -------------------------------------------------------------

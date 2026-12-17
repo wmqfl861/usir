@@ -50,6 +50,8 @@ logger = logging.getLogger(__name__)
 
 PROVIDERS = ("google", "apple")
 NONCE_LABEL = b"usir:oidc-nonce:v1"
+#: A second verification (reauth.py) hashes its reauth_id with another label.
+REAUTH_LABEL = b"usir:oidc-reauth:v1"
 SERVER_NONCE_BYTES = 32
 #: How long a server nonce can be used: the sign-in on the provider's page may take a
 #: few minutes (password, second factor).
@@ -100,6 +102,13 @@ def nonce_purpose(provider: str) -> str:
 def oidc_nonce(server_nonce: bytes, server_name: str) -> str:
     """The nonce the app gives the provider for this server nonce and server (C7)."""
     digest = hashlib.sha256(NONCE_LABEL + server_nonce + server_name.encode("utf-8")).digest()
+    return b64url(digest)
+
+
+def reauth_nonce(reauth_id: bytes, server_name: str) -> str:
+    """The nonce of a second verification with this reauth_id (C7, oidc-nonce.md): never
+    the same as a login nonce, so a token of one does not pass for the other."""
+    digest = hashlib.sha256(REAUTH_LABEL + reauth_id + server_name.encode("utf-8")).digest()
     return b64url(digest)
 
 
