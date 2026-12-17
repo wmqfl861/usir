@@ -59,6 +59,17 @@
 //! notes' promise (`docs/privacy/points.md`, 二.3) that such an account reads
 //! only what comes after it.
 //!
+//! An applicant learns how an application ended from the community's
+//! server: Matrix tells only the servers in the space, so the server's
+//! service account sends `org.usir.community.application_closed` (C4) to
+//! every device of the applicant, not encrypted (#296). Anyone can send an
+//! unencrypted to-device message, so the engine takes it only from the
+//! account that created the space (as the knock's stripped state says),
+//! which must be on the community's server, for a space the member applied
+//! to, for the application waiting now and once per event. The community
+//! then shows as turned down, banned or dissolved, and an invitation to it
+//! is no longer accepted on its own.
+//!
 //! Still to come: creating and previewing communities (WP3's `ServerApi`),
 //! and the unread counts of the channels (WP3's channel conversations).
 
@@ -72,10 +83,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use usir_types::archive::Mutation;
 use usir_types::error::codes;
-use usir_types::matrix::{KeyRule, KeyRuleAlert, RoomEvent, SyncItem};
-use usir_types::{Archive, Clock, ErrorKind, MatrixGateway, Result, Rng, RoomId, Timestamp, UserId, UsirError};
+use usir_types::matrix::{KeyRule, KeyRuleAlert, RoomEvent, SyncItem, ToDeviceEvent};
+use usir_types::{
+    Archive, Clock, ErrorKind, EventId, MatrixGateway, Result, Rng, RoomId, Timestamp, UserId, UsirError,
+};
 
-use crate::events::{self, ChannelKind, PendingInvite};
+use crate::events::{self, ApplicationClosed, ApplicationOutcome, ChannelKind, PendingInvite};
 use crate::flows::{self, Sent};
 use crate::invites::{self, InviteDecision, ListedChannel, Membership, PlannedInvite, Waiting};
 use crate::retry::{RetryPolicy, RetryStats, with_retries};
@@ -112,6 +125,15 @@ const BUDGET_DAY: Duration = Duration::from_secs(24 * 60 * 60);
 /// long after midnight UTC.
 const NEXT_DAY_SPREAD: Duration = Duration::from_secs(10 * 60);
 
+/// How far the phone's clock may be ahead of the community server's: a
+/// notice that an application ended, sent for an event this much older than
+/// the application, concerns an earlier one.
+const CLOCK_SKEW: Duration = Duration::from_secs(2 * 60);
+
+/// How long a notice that an application ended waits for the device to
+/// learn who created the space, after which it is dropped.
+const CLOSING_KEPT: Duration = Duration::from_secs(24 * 60 * 60);
+
 /// Something for the C1 objects to pass on to the UI.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Update {
@@ -144,6 +166,45 @@ struct Record {
     /// Members whose channel invitations this device goes on with.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     inviting: BTreeMap<UserId, Timestamp>,
+    /// How the member's last application ended, as the community's server
+    /// said.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    closed: Option<Closed>,
+}
+
+/// How an application ended, from `org.usir.community.application_closed`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Closed {
+    /// The event that ended it: each counts once.
+    event_id: EventId,
+    /// When that event was sent.
+    ts: Timestamp,
+    outcome: ApplicationOutcome,
+}
+
+/// A notice that an application ended, waiting for the device to learn who
+/// created the space.
+struct PendingClosing {
+    sender: UserId,
+    closed: ApplicationClosed,
+    received: Timestamp,
+}
+
+/// Which application a notice ends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Ending {
+    /// The one waiting now.
+    Waiting,
+    /// One whose end a sync brought already.
+    Ended,
+}
+
+/// The applicant's membership in the space after an application ended so.
+fn closed_membership(outcome: ApplicationOutcome) -> Membership {
+    match outcome {
+        ApplicationOutcome::Banned => Membership::Ban,
+        ApplicationOutcome::Refused | ApplicationOutcome::Dissolved => Membership::Leave,
+    }
 }
 
 /// One community the engine follows.
@@ -159,6 +220,9 @@ struct Followed {
     /// invitations have not all gone out: account to when it started. It
     /// goes on with them on its own ([`Engine::tick`]).
     inviting: BTreeMap<UserId, Timestamp>,
+    /// How the member's last application ended, as the community's server
+    /// said.
+    closed: Option<Closed>,
 }
 
 impl Followed {
@@ -169,6 +233,7 @@ impl Followed {
             channels: BTreeMap::new(),
             loaded: false,
             inviting: BTreeMap::new(),
+            closed: None,
         }
     }
 
@@ -201,6 +266,9 @@ struct Inner {
     /// Members whose invitations stopped for a reason of their own, by
     /// (space, account): stops in a row and when to go on.
     backoff: BTreeMap<(RoomId, UserId), (u32, Timestamp)>,
+    /// Notices that an application ended whose sender cannot be checked
+    /// yet, by space ([`CLOSING_KEPT`]).
+    closings: BTreeMap<RoomId, PendingClosing>,
     /// Opaque member handles, to (space, account) and back.
     handles: BTreeMap<String, (RoomId, UserId)>,
     handle_of: BTreeMap<(RoomId, UserId), String>,
@@ -395,6 +463,7 @@ impl Engine {
                 followed.space = record.space;
                 followed.channels = record.channels;
                 followed.inviting = record.inviting;
+                followed.closed = record.closed;
                 inner.followed.insert(space.clone(), followed);
                 inner.invitations.extend(record.invitations);
                 spaces.push(space);
@@ -589,16 +658,17 @@ impl Engine {
     }
 
     /// Takes in one sync item: state changes of followed spaces, the
-    /// member's own memberships in their channels, invitations and key rule
-    /// alerts. May wait out rate limits while it accepts invitations or
-    /// joins channels.
+    /// member's own memberships in their channels, invitations, key rule
+    /// alerts, and the notice that an application ended. May wait out rate
+    /// limits while it accepts invitations or joins channels.
     pub async fn handle(&self, item: &SyncItem) -> Result<Vec<Update>> {
         let _op = self.ops.lock().await;
         let updates = match item {
             SyncItem::Invited { room_id, inviter } => self.on_invited(room_id, inviter.as_ref()).await?,
             SyncItem::Timeline(event) => self.on_event(event).await?,
             SyncItem::KeyRuleAlert(alert) => self.on_alert(alert),
-            SyncItem::RoomAccountData { .. } | SyncItem::ToDevice(_) => Vec::new(),
+            SyncItem::ToDevice(event) => self.on_to_device(event).await?,
+            SyncItem::RoomAccountData { .. } => Vec::new(),
         };
         Ok(dedup(updates))
     }
@@ -654,6 +724,7 @@ impl Engine {
             updates.push(Update::Changed(space));
         }
         updates.extend(self.go_on_inviting(now).await?);
+        updates.extend(self.retry_closings(now).await?);
         Ok(dedup(updates))
     }
 
@@ -689,6 +760,7 @@ impl Engine {
             })
             .chain(inner.retry_at)
             .chain(inviting.into_iter().map(|d| d.at))
+            .chain(inner.closings.values().map(|p| p.received.saturating_add(RETRY_AFTER)))
             .min()
     }
 
@@ -966,6 +1038,9 @@ impl Engine {
             };
             let before = f.space.membership_of(&me);
             f.space.apply(&entry);
+            if own {
+                Self::mark_closed(f, &me);
+            }
             let after = f.space.membership_of(&me);
             if own && after == Some(Membership::Join) && before != Some(Membership::Join) {
                 Self::new_membership_period(f);
@@ -1025,6 +1100,182 @@ impl Engine {
         }
         self.persist(space).await?;
         Ok(vec![Update::Changed(space.clone())])
+    }
+
+    async fn on_to_device(&self, event: &ToDeviceEvent) -> Result<Vec<Update>> {
+        // The gateway delivers this type only unencrypted, anyone may send
+        // it: the checks below decide.
+        if event.event_type != events::APPLICATION_CLOSED {
+            return Ok(Vec::new());
+        }
+        let Some(closed) = events::parse_application_closed(&event.content) else {
+            return Ok(Vec::new());
+        };
+        self.close_application(&event.sender, closed, self.clock.now()).await
+    }
+
+    /// Takes a notice that an application ended, from `sender`: only for a
+    /// space of that server the member applied to, from the account that
+    /// created the space, which must be on that server (the service
+    /// account), and for the application waiting now or the event that
+    /// just ended it; each event once. The device learns who created the
+    /// space with the sync after the knock: until it knows, the notice
+    /// waits for [`Engine::tick`].
+    async fn close_application(
+        &self,
+        sender: &UserId,
+        closed: ApplicationClosed,
+        received: Timestamp,
+    ) -> Result<Vec<Update>> {
+        let space = closed.space_id.clone();
+        if !self.closes(sender, &closed) {
+            self.lock().closings.remove(&space);
+            return Ok(Vec::new());
+        }
+        match self.matrix.room_creator(&space).await {
+            Ok(Some(creator)) if &creator == sender => {}
+            Ok(None) => {
+                self.lock().closings.insert(
+                    space,
+                    PendingClosing {
+                        sender: sender.clone(),
+                        closed,
+                        received,
+                    },
+                );
+                return Ok(Vec::new());
+            }
+            Ok(Some(_)) => {
+                self.lock().closings.remove(&space);
+                return Ok(Vec::new());
+            }
+            // A gateway that cannot tell: the notice cannot be checked.
+            Err(e) if e.kind == ErrorKind::Unsupported => {
+                self.lock().closings.remove(&space);
+                return Ok(Vec::new());
+            }
+            Err(e) => return Err(e),
+        }
+        let changed = {
+            let mut inner = self.lock();
+            inner.closings.remove(&space);
+            let me = self.me.clone();
+            match inner.followed.get_mut(&space) {
+                Some(f) => Self::apply_closed(f, &me, sender, &closed),
+                None => false,
+            }
+        };
+        if !changed {
+            return Ok(Vec::new());
+        }
+        self.persist(&space).await?;
+        Ok(vec![Update::Changed(space)])
+    }
+
+    /// Whether a notice from `sender` may concern the member's current or
+    /// just ended application (see [`Engine::close_application`]), before
+    /// the space's creator is checked.
+    fn closes(&self, sender: &UserId, closed: &ApplicationClosed) -> bool {
+        let inner = self.lock();
+        let Some(f) = inner.followed.get(&closed.space_id) else {
+            return false;
+        };
+        f.community.server_name == closed.server_name
+            && sender.server_name() == Some(closed.server_name.as_str())
+            && f.closed.as_ref().is_none_or(|c| c.event_id != closed.event_id)
+            && Self::ending(f, &self.me, closed).is_some()
+    }
+
+    /// Which application of the member a notice ends: the one waiting now,
+    /// unless the event is older than it by more than the clocks may differ
+    /// (it ended an earlier one); or one whose end a sync brought already,
+    /// as for an applicant of the community's own server, which it then
+    /// tells more about. `None` for anything else.
+    fn ending(f: &Followed, me: &UserId, closed: &ApplicationClosed) -> Option<Ending> {
+        let own = f.space.members.get(me)?;
+        match own.membership {
+            Membership::Knock => own
+                .since
+                .is_none_or(|since| closed.ts.saturating_add(CLOCK_SKEW) >= since)
+                .then_some(Ending::Waiting),
+            Membership::Leave | Membership::Ban
+                if own.previous == Some(Membership::Knock)
+                    && own.since == Some(closed.ts)
+                    && own.membership == closed_membership(closed.outcome) =>
+            {
+                Some(Ending::Ended)
+            }
+            _ => None,
+        }
+    }
+
+    /// Ends the member's application as the notice says. Whether anything
+    /// changed.
+    fn apply_closed(f: &mut Followed, me: &UserId, sender: &UserId, closed: &ApplicationClosed) -> bool {
+        let Some(ending) = Self::ending(f, me, closed) else {
+            return false;
+        };
+        f.closed = Some(Closed {
+            event_id: closed.event_id.clone(),
+            ts: closed.ts,
+            outcome: closed.outcome,
+        });
+        if let (Ending::Waiting, Some(own)) = (ending, f.space.members.get_mut(me)) {
+            own.previous = Some(Membership::Knock);
+            own.membership = closed_membership(closed.outcome);
+            own.sender = sender.clone();
+            own.since = Some(closed.ts);
+            own.reason = closed.reason.clone();
+            own.cause = None;
+        }
+        if let Some(own) = f.space.members.get_mut(me)
+            && own.reason.is_none()
+        {
+            own.reason = closed.reason.clone();
+        }
+        Self::mark_closed(f, me);
+        true
+    }
+
+    /// What the community's server said about the end of the member's
+    /// application, kept over the event itself when a sync brings it: the
+    /// change came from the owner or an admin (C4 sends the notice only
+    /// then), which an applicant cannot tell from the space, and the
+    /// community may be dissolved.
+    fn mark_closed(f: &mut Followed, me: &UserId) {
+        let Some(closed) = f.closed.clone() else {
+            return;
+        };
+        let Some(own) = f.space.members.get_mut(me) else {
+            return;
+        };
+        if own.previous != Some(Membership::Knock)
+            || own.since != Some(closed.ts)
+            || own.membership != closed_membership(closed.outcome)
+        {
+            return;
+        }
+        own.cause.get_or_insert(closed.event_id);
+        if closed.outcome == ApplicationOutcome::Dissolved {
+            f.space.dissolved.get_or_insert(closed.ts);
+        }
+    }
+
+    /// Checks again the notices that waited for the space's creator; drops
+    /// those kept too long.
+    async fn retry_closings(&self, now: Timestamp) -> Result<Vec<Update>> {
+        let pending: Vec<PendingClosing> = {
+            let mut inner = self.lock();
+            inner
+                .closings
+                .retain(|_, p| p.received.saturating_add(CLOSING_KEPT) > now);
+            std::mem::take(&mut inner.closings).into_values().collect()
+        };
+        let mut updates = Vec::new();
+        for p in pending {
+            updates.extend(self.close_application(&p.sender, p.closed, p.received).await?);
+        }
+        Ok(updates)
     }
 
     fn on_alert(&self, alert: &KeyRuleAlert) -> Vec<Update> {
@@ -1643,6 +1894,7 @@ impl Engine {
                 channels: f.channels.clone(),
                 invitations,
                 inviting: f.inviting.clone(),
+                closed: f.closed.clone(),
             };
             serde_json::to_vec(&record).map_err(|e| UsirError::internal(format!("community record: {e}")))?
         };
