@@ -13,6 +13,8 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import json.decoder
+import json.scanner
 import re
 from typing import Any
 
@@ -98,6 +100,14 @@ def parse_account_id(text: str) -> dict[str, str]:
 # Canonical JSON and signatures (contracts/formats/signing.md)
 
 MAX_SAFE_INTEGER = 2**53 - 1
+# Objects and arrays nest at most this deep, the outermost being level 1; deeper is
+# not JSON at all (reason invalid_json).
+MAX_DEPTH = 128
+# 2^53 - 1 has 16 digits and JSON integers have no leading zeros, so a longer one is
+# out of range without converting it. Python refuses to convert more than 4300 digits
+# (sys.get_int_max_str_digits) and would raise a bare ValueError.
+_MAX_SAFE_DIGITS = len(str(MAX_SAFE_INTEGER))
+_OUT_OF_RANGE = MAX_SAFE_INTEGER + 1
 
 
 class CanonicalJsonError(ValueError):
@@ -131,6 +141,15 @@ def _check(value: Any) -> None:
     raise CanonicalJsonError("unsupported_type")
 
 
+def depth_ok(value: Any, level: int = 1) -> bool:
+    """Objects and arrays nest at most MAX_DEPTH levels, the outermost being level 1."""
+    if isinstance(value, dict):
+        return level <= MAX_DEPTH and all(depth_ok(item, level + 1) for item in value.values())
+    if isinstance(value, list):
+        return level <= MAX_DEPTH and all(depth_ok(item, level + 1) for item in value)
+    return True
+
+
 def _reject_duplicates(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     result: dict[str, Any] = {}
     for key, value in pairs:
@@ -144,17 +163,64 @@ def _reject_constant(name: str) -> Any:
     raise CanonicalJsonError("float_not_allowed")
 
 
+def _parse_int(text: str) -> int:
+    # Not rejected here: a stand-in just out of range, with its sign, which _check
+    # reports where it stands. The faults then come in the order of the core library's
+    # parser, which the review thread's differential tests compare: syntax first, then
+    # the order in the text.
+    if len(text.lstrip("-")) > _MAX_SAFE_DIGITS:
+        return -_OUT_OF_RANGE if text.startswith("-") else _OUT_OF_RANGE
+    return int(text)
+
+
 def parse_json(text: str) -> Any:
-    """Parse JSON text the way verifiers must: no duplicate keys, no NaN or Infinity."""
+    """Parse JSON text the way verifiers must: no duplicate keys, no NaN or Infinity,
+    at most MAX_DEPTH levels.
+
+    Every rejection is a CanonicalJsonError with a reason code, never another exception.
+    The levels are counted while reading, so the 129th level is reported where it opens,
+    before any fault after it, as the core library's parser does. An integer too long to
+    convert comes back as +/-(2^53), out of range, for canonical_json to reject.
+    """
+    decoder = json.JSONDecoder(
+        object_pairs_hook=_reject_duplicates,
+        parse_constant=_reject_constant,
+        parse_int=_parse_int,
+    )
+    level = 0
+
+    def counted(parse: Any) -> Any:
+        def parse_counted(*args: Any) -> Any:
+            nonlocal level
+            level += 1
+            if level > MAX_DEPTH:
+                raise CanonicalJsonError("invalid_json")
+            try:
+                return parse(*args)
+            finally:
+                level -= 1
+
+        return parse_counted
+
+    decoder.parse_object = counted(json.decoder.JSONObject)
+    decoder.parse_array = counted(json.decoder.JSONArray)
+    # Only the pure Python scanner calls the two above; the C one parses them itself.
+    decoder.scan_once = json.scanner.py_make_scanner(decoder)
     try:
-        return json.loads(
-            text, object_pairs_hook=_reject_duplicates, parse_constant=_reject_constant
-        )
-    except json.JSONDecodeError as e:
+        return decoder.decode(text)
+    except CanonicalJsonError:
+        raise
+    except (ValueError, RecursionError) as e:  # json.JSONDecodeError is a ValueError
         raise CanonicalJsonError("invalid_json") from e
 
 
 def canonical_json(value: Any) -> bytes:
+    """The canonical JSON of a value within the limits of signing.md.
+
+    The nesting limit is checked where JSON is read (parse_json) and verified (verify),
+    not here: the generators sign objects nested deeper to make vectors that verifiers
+    must reject (tools/testvectors/wp4, the identity declarations' depth-129).
+    """
     _check(value)
     return canonicaljson.encode_canonical_json(value)
 
@@ -197,6 +263,8 @@ def verify(obj: dict[str, Any], expected_ctx: str, key: bytes) -> str:
         return "bad_sig_encoding"
     if len(sig) != 64:
         return "bad_sig_encoding"
+    if not depth_ok(obj):
+        return "invalid_json"
     try:
         message = signing_input(obj)
     except CanonicalJsonError as e:

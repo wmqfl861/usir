@@ -2,9 +2,12 @@
 import { render } from "preact";
 import { AdminApi } from "./api.ts";
 import { App } from "./app.tsx";
+import { DirectoryApi } from "./directory.ts";
 import "./styles.css";
 
 const root = document.getElementById("app");
 if (root !== null) {
-  render(<App api={new AdminApi((input, init) => fetch(input, init))} window={window} />, root);
+  const fetcher = (input: string, init: RequestInit) => fetch(input, init);
+  const api = new AdminApi(fetcher);
+  render(<App api={api} directory={new DirectoryApi(api, fetcher)} window={window} />, root);
 }

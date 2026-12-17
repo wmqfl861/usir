@@ -327,6 +327,45 @@
       "result": "bad_signature"
     },
     {
+      "id": "mixed-order-key",
+      "expected_ctx": "usir:test:v1",
+      "public_key": "kVgxKpqNbjs0yJHW1hRE-LghHFEX660VvbC9aLB-AkU",
+      "object": {
+        "ctx": "usir:test:v1",
+        "n": 1,
+        "text": "你好",
+        "sig": "r_CO_WQymFUWuAb-uAP-YPpeTChx0EF_FxS7BX9mN8f7eBdWkOjsw4nOglB7i4tJ5tlWkLXzUGLOMUoLKo1fBQ"
+      },
+      "note": "The key is key1's A plus a point of order 8, the signature made with key1's scalar for that key and k not a multiple of 8: [8][S]B = [8]R + [8][k]A holds, [S]B = R + [k]A does not. Accepted by verifiers that multiply by the cofactor (ZIP 215), which signing.md does not.",
+      "result": "bad_signature"
+    },
+    {
+      "id": "non-canonical-key",
+      "expected_ctx": "usir:test:v1",
+      "public_key": "7v_______________________________________38",
+      "object": {
+        "ctx": "usir:test:v1",
+        "n": 1,
+        "text": "你好",
+        "sig": "05steC-JrnR7ezoX5aJqKUdv6B0c5Nisf8oU__wNCl1ENmgpP1L5IM6nGUYHRX3FaaiK-CngurdWvZ25cIQ3CA"
+      },
+      "note": "The key is the identity point with y written as p + 1. With A the identity the equation is [S]B = R for every message, met by R = [r]B, S = r. The key is judged by the point it stands for: small order. Accepted by OpenSSL, and by verifiers that only know the canonical encodings of the small-order points.",
+      "result": "bad_signature"
+    },
+    {
+      "id": "non-canonical-r",
+      "expected_ctx": "usir:test:v1",
+      "public_key": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",
+      "object": {
+        "ctx": "usir:test:v1",
+        "n": 1,
+        "text": "你好",
+        "sig": "7v_______________________________________3_-8yaaMl09D6hO9PyV6YxbH-6Vu3vltVdj0mcaE3kTAw"
+      },
+      "note": "As small-order-r with R written as y = p + 1, and k over those bytes. Accepted by verifiers that decode R and compare points without the small-order check (ZIP 215).",
+      "result": "bad_signature"
+    },
+    {
       "id": "float-field",
       "expected_ctx": "usir:test:v1",
       "public_key": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",

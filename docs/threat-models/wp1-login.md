@@ -69,7 +69,7 @@
 | T7 | 批量注册 | A | Argon2id 人机验证（每次尝试 8 MiB、1 轮；邮箱平均 2⁵ 次尝试，密钥身份 2⁸ 次；可调，改了立即生效）；同一地址每小时最多注册 5 个账号，IPv6 按 /64；紧急时改为要求邀请码或关掉某种方式，不用重启 | `tests/auth/test_pow.py`、`test_keys.py::test_registrations_per_address_are_limited`、`test_closed_registration`、`test_invite_codes`；集成 `test_rate_limit_by_address` |
 | T8 | 借服务器给别人的邮箱发信 | A | 每封都要先答一道人机验证题；同一个邮箱一分钟一封、一天 10 封；同一客户端地址先发 10 封、之后每小时 10 封；二次验证的发信和登录合并计数 | `test_email.py::test_every_code_request_needs_a_solved_puzzle`、`test_resending_waits_a_minute`、`test_ten_codes_an_hour_per_client_address`、`test_reauth.py::test_starting_needs_a_puzzle_and_shares_the_sending_limits` |
 | T9 | 伪造客户端地址躲过限速 | A | 只相信 `trusted_proxies` 发来的 `X-Usir-Client-Address`；入口代理覆盖这个头，只在 `/auth/` 和 `/_usir/public/` 带上它 | 集成 `test_rate_limit_by_address`；冒烟的入口一项 |
-| T10 | 伪造或转用密钥登录的应答 | A、H | Ed25519 签名覆盖 `ctx`、服务器名、挑战和时间；挑战一次性、5 分钟有效；时间误差不超过 10 分钟；账号 ID 由公钥算出，冒充不了别人的账号 | `test_keys.py` 的 `test_an_answer_for_another_server_fails`、`test_the_signature_time_must_be_close`、`test_tampered_signatures_fail`、`test_a_signature_by_another_key_fails`、`test_another_accounts_key_fails`，`test_ids.py`；C7 的 15 条样例在登录和二次验证上各跑一遍（`test_key_login_vectors.py`）；端到端签给 hs2 的应答 |
+| T10 | 伪造或转用密钥登录的应答 | A、H | Ed25519 签名覆盖 `ctx`、服务器名、挑战和时间；挑战一次性、5 分钟有效；时间误差不超过 10 分钟；账号 ID 由公钥算出，冒充不了别人的账号 | `test_keys.py` 的 `test_an_answer_for_another_server_fails`、`test_the_signature_time_must_be_close`、`test_tampered_signatures_fail`、`test_a_signature_by_another_key_fails`、`test_another_accounts_key_fails`，`test_ids.py`；C7 的 `key-login.json`（23 条样例和 6 段原文，原因码逐条一致，`test_key_login_vectors.py`）；端到端签给 hs2 的应答 |
 | T11 | 用更换前的旧密钥登录 | F | 更换之后旧密钥被取代，不能再登录（判断已写好，更换接口在第三阶段）；二次验证只认账号当前的密钥；不带账号 ID 登录时先按公钥找账号，旧密钥答 `USIR_AUTH_KEY_SUPERSEDED`，不会拿它推出的账号 ID 另注册一个账号，当前密钥登录原来的账号 | `test_keys.py::test_a_rotated_key_is_superseded` |
 | T12 | 截获登录令牌 | B | TLS；令牌 2 分钟有效、只能用一次、只对放行的设备 ID 有效；邮件里只有验证码，没有链接 | `test_logins.py::test_grants_expire_with_their_token` |
 | T13 | 挪用二次验证的凭证：用在别的账号、别的用途、别的 UIA 会话上，或者拿去登录 | A、G | 凭证绑定账号、用途和 UIA 会话（存的是会话的哈希），只能用一次；拿去登录被拒，并随即作废；登录的验证码和挑战不能用于二次验证，反过来也不行 | `test_reauth.py` 的 `test_a_credential_is_bound_to_its_session_account_and_purpose`、`test_a_credential_never_logs_in`、`test_codes_of_login_and_of_the_second_verification_do_not_mix`、`test_a_reauth_signature_is_no_login_answer`；集成 `test_second_verification_and_deactivation`；端到端的二次验证 |
@@ -93,6 +93,7 @@
 | T31 | 凭邮箱冒认别人的 Google 或 Apple 账号：在提供方那边换到、或者回收后注册了同一个邮箱的人 | C | 账号只按 `sub` 认，邮箱不看也不存；Google 写明 `sub` 不会变、不会重复使用 | `test_oidc.py::test_register_then_log_in`、`test_each_provider_and_account_has_its_own_account` |
 | T32 | 冒充或篡改公布公钥的地址，或者让服务器不停地去取 | B、A | 公钥地址只能是 `https://`，开发服务器名下才允许 `http://`；不认识的 `kid` 每分钟最多重取一次，乱编 `kid` 的令牌不会让服务器一直去取；取不到时用最近一份，最多 24 小时，再久答 502；取到的公钥集合最大 64 KiB | `test_oidc.py::test_http_key_sets_only_on_development_servers`、`test_a_new_key_is_fetched_when_a_token_names_it`、`test_no_keys_answers_502_and_tries_again_after_a_minute`、`test_the_last_keys_serve_for_a_day_when_fetches_fail`、`test_key_sets_that_cannot_be_used` |
 | T33 | 身份令牌、账号标识或邮箱进日志或数据库 | A、E | 只存 `sub` 的带密钥哈希；令牌、`sub`、邮箱和姓名都不保存、不进日志；错误信息只带原因词 | `test_oidc.py::test_register_then_log_in`（数据库里找不到 `sub`）、`test_nothing_of_the_token_is_logged`；集成 `test_google_and_apple_register_and_log_in`（日志里没有令牌和 `sub`） |
+| T34 | 转用签名或令牌过二次验证：把登录的签名或为登录取得的身份令牌拿来确认注销或移除设备，把为一种用途签的确认拿去做另一种（比如骗用户“确认移除设备”，拿去注销），或者反过来拿二次验证的签名登录 | A、H | 密钥身份签单独的 `usir:key-reauth:v1`，签名里有服务器名、`reauth_id` 和 `start` 时的用途，服务器按 C7 的 7 步核对，`ctx` 不同的一律 `wrong_ctx`；Google 和 Apple 的二次验证随机数用另一个标签 `usir:oidc-reauth:v1` 从 `reauth_id` 算出，登录的随机数不通过，反过来也一样；第三方账号不是这个账号的，答 `USIR_AUTH_REAUTH_WRONG_ACCOUNT` 并作废这次验证；签名对象先要在规范 JSON 的限制之内，请求体有重复的键答 400 | `test_key_reauth_vectors.py`（C7 的 19 条样例和 3 段原文，原因码逐条一致）；`test_reauth.py` 的 `test_key_signatures_that_do_not_verify`、`test_the_purpose_of_the_start_is_signed`、`test_a_login_token_is_no_second_verification`、`test_tokens_that_are_no_second_verification`、`test_another_google_account_ends_the_verification`；`test_oidc.py::test_the_reauth_nonce_matches_the_vectors`；端到端 `login_architecture.py`、`oidc_login.py` 的二次验证 |
 
 ## 接受的剩余风险
 
@@ -111,7 +112,7 @@
 
 ## 第二、三阶段补进来的部分
 
-- Google、Apple：二次验证（`reauth_id` 当作服务器随机数，随机数用 WP4 在 C7 里另定的标签 `usir:oidc-reauth:v1`，登录和二次验证的令牌在构造上就不能互用）。第三方账号被停用或转移（Apple 的账号删除和撤销授权的通知）暂不处理，见 R12。
+- Google、Apple：二次验证已做（T34）。第三方账号被停用或转移（Apple 的账号删除和撤销授权的通知）暂不处理，见 R12。
 - 登录保护口令：只存慢哈希（C3 已写定），在线猜测按账号和地址限次数，忘记口令时怎样处理按需求确认。
 - 更换密钥：旧密钥失效的时机，更换链和 WP4 的威胁模型对齐。
 

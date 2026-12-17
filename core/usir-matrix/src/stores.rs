@@ -4,15 +4,21 @@
 //! SQLite stores, wrapped so that the key recipient rules
 //! ([`crate::key_rules`]) hold inside the SDK.
 //!
-//! Both wrappers pass every call through unchanged except two:
+//! Both wrappers pass every call through unchanged except these:
 //! - [`KeyRuleStateStore`] narrows `get_user_ids`, the list of accounts a
 //!   room key is shared with, to the recipients of the room's rule;
 //! - [`KeyRuleCryptoStore`] checks `save_changes` before it stores an
 //!   outbound room key with to-device messages waiting to carry it, and
-//!   refuses the save when one of those devices is not allowed.
+//!   refuses the save when one of those devices is not allowed;
+//! - [`KeyRuleCryptoStore`] answers `get_inbound_group_sessions_by_room_id`,
+//!   which the SDK only uses to build the key bundle of a history invite,
+//!   with the sessions [`crate::history`] lets through, and notes as used
+//!   now the sessions it saves from a key bundle and the room keys this
+//!   device sends with.
 //!
-//! The SDK upgrade checklist in `docs/adr/0008-key-recipient-rules.md` lists
-//! what to compare when the traits change.
+//! The SDK upgrade checklists in `docs/adr/0008-key-recipient-rules.md` and
+//! `docs/adr/0009-history-key-bundles.md` list what to compare when the
+//! traits change.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
@@ -52,6 +58,7 @@ use matrix_sdk_base::store::{
 use matrix_sdk_base::{MinimalRoomMemberEvent, RoomInfo, RoomMemberships, StateChanges, StoreError};
 use zeroize::Zeroizing;
 
+use crate::history::{self, History};
 use crate::key_rules::KeyRules;
 
 /// The SDK's state store with `get_user_ids` narrowed by the key rules.
@@ -391,16 +398,52 @@ impl StateStore for KeyRuleStateStore {
 }
 
 /// The SDK's crypto store with a last check of the key rules before an
-/// outbound room key is stored to go out.
+/// outbound room key is stored to go out, and the sessions of key bundles
+/// narrowed by [`History`].
 pub(crate) struct KeyRuleCryptoStore {
     inner: Arc<DynCryptoStore>,
     rules: Arc<KeyRules>,
+    history: Arc<History>,
 }
 
 impl KeyRuleCryptoStore {
-    pub(crate) fn new(inner: Arc<DynCryptoStore>, rules: Arc<KeyRules>) -> Self {
-        Self { inner, rules }
+    pub(crate) fn new(inner: Arc<DynCryptoStore>, rules: Arc<KeyRules>, history: Arc<History>) -> Self {
+        Self { inner, rules, history }
     }
+
+    /// Notes the sessions among `sessions` that came in a key bundle as
+    /// used now: their messages are older.
+    /// Notes `sessions` as used now, for later history invites.
+    async fn note_used_now(&self, sessions: &[(OwnedRoomId, String)]) -> Result<(), CryptoStoreError> {
+        let Some(now) = self.history.now() else {
+            return Ok(());
+        };
+        for (room, session_id) in sessions {
+            history::note_used(self.inner.as_ref(), room, session_id, now).await?;
+        }
+        Ok(())
+    }
+}
+
+/// The room and session ID of each session that came in a key bundle
+/// (MSC4268): the SDK sets `forwarder_data` only for those.
+fn bundled<'a>(sessions: impl IntoIterator<Item = &'a InboundGroupSession>) -> Vec<(OwnedRoomId, String)> {
+    sessions
+        .into_iter()
+        .filter(|session| session.forwarder_data.is_some())
+        .map(|session| (session.room_id().to_owned(), session.session_id().to_owned()))
+        .collect()
+}
+
+/// The room and session ID of each room key this device still sends with:
+/// the SDK saves the outbound session after each message it encrypts, so
+/// a message counts even before the device sees it come back in a sync.
+fn sending(sessions: &[OutboundGroupSession]) -> Vec<(OwnedRoomId, String)> {
+    sessions
+        .iter()
+        .filter(|session| !session.invalidated())
+        .map(|session| (session.room_id().to_owned(), session.session_id().to_owned()))
+        .collect()
 }
 
 impl fmt::Debug for KeyRuleCryptoStore {
@@ -418,12 +461,16 @@ impl CryptoStore for KeyRuleCryptoStore {
     /// allow. matrix-sdk stores an outbound room key together with the
     /// messages that carry it, and hands those messages out for sending only
     /// after this save; a refused save therefore sends nothing, and the SDK
-    /// discards that room key.
+    /// discards that room key. Sessions from a key bundle and the room keys
+    /// this device sends with count as used now.
     async fn save_changes(&self, changes: Changes) -> Result<(), Self::Error> {
         self.rules
             .check_outbound(&changes.outbound_group_sessions, self.inner.as_ref())
             .await?;
-        self.inner.save_changes(changes).await
+        let mut used_now = bundled(&changes.inbound_group_sessions);
+        used_now.extend(sending(&changes.outbound_group_sessions));
+        self.inner.save_changes(changes).await?;
+        self.note_used_now(&used_now).await
     }
 
     async fn load_account(&self) -> Result<Option<Account>, Self::Error> {
@@ -438,14 +485,17 @@ impl CryptoStore for KeyRuleCryptoStore {
         self.inner.save_pending_changes(changes).await
     }
 
+    /// Saves imported sessions; those from a key bundle count as used now.
     async fn save_inbound_group_sessions(
         &self,
         sessions: Vec<InboundGroupSession>,
         backed_up_to_version: Option<&str>,
     ) -> Result<(), Self::Error> {
+        let bundled = bundled(&sessions);
         self.inner
             .save_inbound_group_sessions(sessions, backed_up_to_version)
-            .await
+            .await?;
+        self.note_used_now(&bundled).await
     }
 
     async fn get_sessions(&self, sender_key: &str) -> Result<Option<Vec<Session>>, Self::Error> {
@@ -483,11 +533,25 @@ impl CryptoStore for KeyRuleCryptoStore {
         self.inner.inbound_group_session_counts(backup_version).await
     }
 
+    /// Only the SDK's `build_room_key_bundle` asks for this (0.20): the
+    /// sessions of a history invite in progress that this device saw used
+    /// at or after its cutoff, and outside one none, so no bundle carries
+    /// keys unless the caller asked for it.
     async fn get_inbound_group_sessions_by_room_id(
         &self,
         room_id: &RoomId,
     ) -> Result<Vec<InboundGroupSession>, Self::Error> {
-        self.inner.get_inbound_group_sessions_by_room_id(room_id).await
+        let Some(cutoff) = self.history.cutoff(room_id) else {
+            return Ok(Vec::new());
+        };
+        let mut kept = Vec::new();
+        for session in self.inner.get_inbound_group_sessions_by_room_id(room_id).await? {
+            let seen = history::seen(self.inner.as_ref(), room_id, session.session_id()).await?;
+            if seen.is_some_and(|seen| seen >= cutoff) {
+                kept.push(session);
+            }
+        }
+        Ok(kept)
     }
 
     async fn get_inbound_group_sessions_for_device_batch(

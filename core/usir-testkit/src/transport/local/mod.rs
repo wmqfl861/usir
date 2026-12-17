@@ -8,7 +8,8 @@
 //! one-time key; a phone that dials with exactly that invite and names the
 //! listening device gets the other end of a [`loopback_pair`], with a
 //! random handshake hash that both ends share. Anything else fails the way
-//! the handshake fails, and spends the invite like the real one.
+//! the handshake fails, and spends the invite like the real one. The real
+//! connector is `usir_p2p::local::LanConnector`.
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::pin::pin;
@@ -20,7 +21,7 @@ use usir_types::error::codes as common_codes;
 use usir_types::matrix::DeviceTarget;
 use usir_types::transport::{
     LOCAL_PROTOCOL_VERSION, LocalChannel, LocalConnector, LocalInvite, LocalKey, LocalListening, LocalPublicKey,
-    MAX_LOCAL_ADDRESSES, codes,
+    MAX_LOCAL_ADDRESSES, codes, local_address_allowed,
 };
 use usir_types::{Clock, ConnectionKind, ErrorKind, Result, Rng, UsirError};
 
@@ -40,6 +41,7 @@ struct Shared {
 
 struct State {
     reachable: bool,
+    same_subnet: bool,
     hosts: u16,
     listeners: Vec<Arc<Listener>>,
     links: Vec<LoopbackLink>,
@@ -57,6 +59,7 @@ impl FakeLocalNetwork {
             shared: Arc::new(Shared {
                 state: Mutex::new(State {
                     reachable: true,
+                    same_subnet: true,
                     hosts: 0,
                     listeners: Vec::new(),
                     links: Vec::new(),
@@ -78,6 +81,14 @@ impl FakeLocalNetwork {
         lock(&self.shared.state).reachable = reachable;
     }
 
+    /// Whether the dialing phone is on the subnet of the invite's addresses;
+    /// `false` is like a phone on mobile data or another Wi-Fi: `dial`
+    /// fails with `USIR_P2P_UNREACHABLE` and tries nothing. `true` until
+    /// set.
+    pub fn set_same_subnet(&self, same_subnet: bool) {
+        lock(&self.shared.state).same_subnet = same_subnet;
+    }
+
     /// The links of the channels set up so far, oldest first: to break
     /// them, delay them or read their counters.
     pub fn links(&self) -> Vec<LoopbackLink> {
@@ -93,6 +104,14 @@ pub struct FakeLocalConnector {
 
 fn connect_failed(why: &str) -> UsirError {
     UsirError::new(ErrorKind::Network, codes::CONNECT_FAILED, why.to_owned())
+}
+
+fn unreachable() -> UsirError {
+    UsirError::new(
+        ErrorKind::Network,
+        codes::UNREACHABLE,
+        "no address of the invite is on a local network of this phone",
+    )
 }
 
 #[async_trait]
@@ -150,15 +169,16 @@ impl LocalConnector for FakeLocalConnector {
                 invite.addresses.len()
             )));
         }
-        if invite
-            .addresses
-            .iter()
-            .any(|a| matches!(a, SocketAddr::V6(v6) if v6.scope_id() != 0))
-        {
-            return Err(UsirError::invalid_input("the addresses of an invite have no zone"));
+        if !invite.addresses.iter().all(local_address_allowed) {
+            return Err(UsirError::invalid_input(
+                "an address of the invite is not one the format allows",
+            ));
         }
         let shared = &self.network.shared;
         let mut state = lock(&shared.state);
+        if !state.same_subnet {
+            return Err(unreachable());
+        }
         if !state.reachable {
             return Err(connect_failed("no address answered"));
         }

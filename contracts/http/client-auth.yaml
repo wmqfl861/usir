@@ -3,7 +3,7 @@
 openapi: 3.1.0
 info:
   title: U社 client API - auth and relay
-  version: 0.2.0
+  version: 0.3.0
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -335,9 +335,8 @@ paths:
         Deactivating the account, removing a device and resetting the encryption
         identity need a second verification: the owner verifies once more with a login
         method and gets a credential for one account and one purpose, valid for 10
-        minutes and usable once. Methods so far: email, phone and key; google and apple
-        come with their logins (USIR_AUTH_METHOD_DISABLED until then, and whenever the
-        method is not available on this server).
+        minutes and usable once. Methods: email, phone, key, google and apple, each
+        only where it is available on this server (USIR_AUTH_METHOD_DISABLED otherwise).
         Purposes. matrix_uia: Matrix user-interactive auth, which Synapse asks for before
         DELETE /_matrix/client/v3/devices/{deviceId}, POST /_matrix/client/v3/delete_devices
         and POST /_matrix/client/v3/keys/device_signing/upload; the 401 answer lists the
@@ -356,11 +355,21 @@ paths:
         out for deactivate: the account is then the one of the address or number (the
         website does not know the account ID). The email or SMS says what the code
         confirms.
-        Key: user_id is required. reauth_id is also the challenge: sign it like a login,
-        contracts/formats/key-login.schema.json with ctx usir:key-login:v1 and this
-        server's name, using the account's current key, and send the signature to
-        reauth/verify before expires_ts (5 minutes). Login challenges and reauth IDs are
-        not interchangeable.
+        Key: user_id is required. The app signs a second-verification object with the
+        account's current key (contracts/formats/key-reauth.schema.json, ctx
+        usir:key-reauth:v1; identity.md "二次验证的签名"): the server name the app
+        determined itself, the reauth_id, the purpose given here and the time; it says
+        to the user what the signature confirms before signing. It sends the signature
+        to reauth/verify before expires_ts (5 minutes). A login signature is never a
+        second verification, nor the other way round.
+        Google and apple: user_id is required for matrix_uia and optional for
+        deactivate (the account is then the one of the Google or Apple account). The
+        app asks the provider for an identity token whose nonce is
+        base64url(SHA-256("usir:oidc-reauth:v1" ‖ reauth_id ‖ server name))
+        (contracts/formats/oidc-nonce.md), with the system component or the web flow as
+        for a login, and sends it to reauth/verify before expires_ts (10 minutes). There
+        is no server nonce: the reauth_id takes its place, and a login nonce never
+        verifies here.
         A credential never logs in: POST /_matrix/client/v3/login with type
         org.usir.reauth is refused with USIR_AUTH_LOGIN_NOT_ALLOWED, and the credential is
         used up.
@@ -380,7 +389,7 @@ paths:
                   $ref: 'common.yaml#/components/schemas/UserId'
                   description: >
                     The account, on this server. Required for matrix_uia and for the
-                    method key; optional for deactivate by email.
+                    method key; optional for deactivate by email, phone, google or apple.
                 uia_session:
                   type: string
                   maxLength: 255
@@ -399,7 +408,8 @@ paths:
           description: >
             The verification has started. Email and phone: the code is on its way, valid
             for 10 minutes, at most 5 attempts; resend_after_ms as in email/start. Key:
-            reauth_id is the challenge to sign.
+            reauth_id goes into the signature. Google and apple: reauth_id makes the
+            nonce of the identity token.
           content:
             application/json:
               schema:
@@ -407,7 +417,11 @@ paths:
                 required: [v, reauth_id, method, expires_ts]
                 properties:
                   v: {$ref: 'common.yaml#/components/schemas/V'}
-                  reauth_id: {type: string, maxLength: 64}
+                  reauth_id:
+                    type: string
+                    maxLength: 64
+                    description: >
+                      Key, google and apple: 32 random bytes, base64url without padding.
                   method: {$ref: '#/components/schemas/Method'}
                   expires_ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
                   resend_after_ms: {type: integer, minimum: 0}
@@ -426,14 +440,21 @@ paths:
         minutes, once used, or for a reauth_id that is unknown, the answer is
         USIR_AUTH_CODE_EXPIRED. A right code for an address or number that does not
         belong to user_id, or that has no account here, gives
-        USIR_AUTH_REAUTH_WRONG_ACCOUNT and ends the verification. Key: signature; a
-        signature that does not verify with the account's current key, over another
-        challenge, for another server, with a ts more than 10 minutes off, or for an
-        unknown, used or expired reauth_id gives
-        USIR_AUTH_KEY_SIGNATURE_INVALID, and the verification stays open until it
-        expires. A deactivated account gives 403 M_USER_DEACTIVATED. The credential is
-        valid for 10 minutes, for user_id and the purpose (and UIA session) given at the
-        start, once.
+        USIR_AUTH_REAUTH_WRONG_ACCOUNT and ends the verification. Key: signature,
+        checked in the 7 steps of identity.md "二次验证的签名": any that fails (not
+        signed by the account's current key, a login signature, another server,
+        reauth_id or purpose, a ts more than 10 minutes off, or an unknown, used or
+        expired reauth_id) gives USIR_AUTH_KEY_SIGNATURE_INVALID, and the verification
+        stays open until it expires. Google and apple: id_token, checked as in
+        loginGoogle and loginApple (USIR_AUTH_OIDC_TOKEN_INVALID); a nonce that is not
+        the one of this reauth_id and server, or an unknown, used or expired reauth_id,
+        gives USIR_AUTH_OIDC_NONCE_MISMATCH; both leave the verification open. A token of
+        a Google or Apple account that is not user_id's, or that has no account here,
+        gives USIR_AUTH_REAUTH_WRONG_ACCOUNT and ends the verification. A body that is
+        not strict JSON (a duplicate key, for one) is 400 M_NOT_JSON before any check.
+        A deactivated account gives 403 M_USER_DEACTIVATED. The credential is valid for
+        10 minutes, for user_id and the purpose (and UIA session) given at the start,
+        once.
       security: []
       requestBody:
         required: true
@@ -445,9 +466,16 @@ paths:
               properties:
                 v: {$ref: 'common.yaml#/components/schemas/V'}
                 reauth_id: {type: string, maxLength: 64}
-                code: {type: string, pattern: '^[0-9]{6}$'}
-                id_token: {type: string, description: Methods google and apple (later).}
-                signature: {$ref: '../formats/key-login.schema.json'}
+                code: {type: string, pattern: '^[0-9]{6}$', description: Methods email and phone.}
+                id_token:
+                  type: string
+                  maxLength: 16384
+                  description: >
+                    Methods google and apple: the identity token, its nonce made from
+                    reauth_id and this server's name.
+                signature:
+                  $ref: '../formats/key-reauth.schema.json'
+                  description: Method key.
       responses:
         '200':
           description: The credential, and the account it is for.

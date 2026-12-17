@@ -355,6 +355,16 @@ def test_checks_that_fail(name: str, make: Any, status: Status, reason: str) -> 
     assert checked.event is None
 
 
+def test_a_plaintext_nested_too_deeply_is_no_json(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Python's json gives up on deep nesting with RecursionError, not ValueError; the
+    # sender of a message chooses its plaintext, so this must not fail the report.
+    deep = b"[" * 100_000 + b"]" * 100_000
+    monkeypatch.setattr(ExportedSession, "decrypt", lambda self, message: deep)
+    checked = check_event(key(A, 0), event(A, 1), room_id=ROOM, reporter=REPORTER)
+    assert (checked.status, checked.reason) == (Status.FAILED, "plaintext_not_json")
+    assert checked.event is None
+
+
 def test_a_key_of_another_session_does_not_open_the_event() -> None:
     checked = check_event(key(B, 0), event(A, 1), room_id=ROOM, reporter=REPORTER)
     assert (checked.status, checked.reason) == (Status.FAILED, "other_session")

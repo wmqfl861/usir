@@ -990,7 +990,8 @@ REAUTH_SEED = bytes(range(40, 72))
 def key_reauth(
     server: Server, user_id: str, purpose: str, *, seed: bytes = REAUTH_SEED, **fields: Any
 ) -> dict[str, Any]:
-    """reauth/start for a key identity, the reauth ID signed, reauth/verify: the answer."""
+    """reauth/start for a key identity, a second-verification signature over the reauth
+    ID and the purpose (``usir:key-reauth:v1``), reauth/verify: the answer."""
     from usir_synapse.common import signing
 
     body = {"v": 1, "purpose": purpose, "method": "key", "user_id": user_id, **fields}
@@ -998,9 +999,10 @@ def key_reauth(
     assert status == 200, started
     unsigned = {
         "v": 1,
-        "ctx": "usir:key-login:v1",
+        "ctx": "usir:key-reauth:v1",
         "server_name": "hs1.usir.test",
-        "challenge": started["reauth_id"],
+        "reauth_id": started["reauth_id"],
+        "purpose": purpose,
         "ts": int(time.time() * 1000),
     }
     body = {

@@ -42,10 +42,10 @@ errors:
     doc: 第三方登录的身份令牌签名、签发方、受众或有效期不对
   - code: USIR_AUTH_OIDC_NONCE_MISMATCH
     http: 401
-    doc: 身份令牌里的随机数与本服务器下发的随机数和服务器名算出的值不符，或随机数已用过
+    doc: 身份令牌里的随机数与本服务器下发的随机数和服务器名算出的值不符，或随机数已用过；二次验证时与 reauth_id 和服务器名算出的值不符，或这次二次验证不存在、已用过、已过期
   - code: USIR_AUTH_KEY_SIGNATURE_INVALID
     http: 401
-    doc: 密钥登录的签名不对，或者服务器名、挑战、时间不符
+    doc: 密钥登录或二次验证的签名不对，或者服务器名、挑战、reauth_id、用途、时间不符（按 formats/identity.md 的检查顺序）
   - code: USIR_AUTH_KEY_SUPERSEDED
     http: 401
     doc: 这把密钥已经被更换，不能再用来登录
@@ -67,7 +67,7 @@ errors:
     doc: 二次验证的凭证不对、已用过、已过期，或者用途不符
   - code: USIR_AUTH_REAUTH_WRONG_ACCOUNT
     http: 403
-    doc: 二次验证的验证码对了，但这个邮箱或手机号不属于要验证的账号，或者在这台服务器上没有账号
+    doc: 二次验证的验证码或身份令牌对了，但这个邮箱、手机号或 Google、Apple 账号不属于要验证的账号，或者在这台服务器上没有账号；这次二次验证随之作废
   - code: USIR_AUTH_TAKEOVER_NOT_FOUND
     http: 404
     doc: 没有进行中的接管，或者已经超时

@@ -110,3 +110,63 @@ def test_rejects_what_cannot_be_canonical() -> None:
     with pytest.raises(signing.SignatureError) as e:
         signing.parse_json("{nope")
     assert e.value.reason == "invalid_json"
+
+
+def nested(depth: int) -> Any:
+    """``depth`` levels: an object holding arrays, the outermost counting as 1."""
+    value: Any = 0
+    for _ in range(depth - 1):
+        value = [value]
+    return {"ctx": "x", "n": value} if depth > 1 else {"ctx": "x"}
+
+
+def test_at_most_128_levels() -> None:
+    """signing.md: objects and arrays nest at most 128 levels, the outermost one is 1."""
+    assert signing.MAX_DEPTH == 128
+    signing.check_limits(nested(128))
+    signing.canonical_json(nested(128))
+    for value in (nested(129), nested(200)):
+        with pytest.raises(signing.SignatureError) as e:
+            signing.check_limits(value)
+        assert e.value.reason == "invalid_json"
+    # Keys count at their object's level: an object at level 128 may still have keys.
+    deepest: Any = {"k": 1}
+    for _ in range(127):
+        deepest = [deepest]
+    signing.check_limits(deepest)
+    with pytest.raises(signing.SignatureError):
+        signing.check_limits([deepest])
+
+
+def test_deep_text_is_no_json() -> None:
+    """Text nested past what Python's parser can follow is invalid_json, not a
+    RecursionError, and so is text deeper than 128 levels once checked."""
+    for depth in (129, 5000, 100_000):
+        text = "[" * depth + "]" * depth
+        try:
+            value = signing.parse_json(text)
+        except signing.SignatureError as e:
+            assert e.reason == "invalid_json"
+            continue
+        with pytest.raises(signing.SignatureError) as raised:
+            signing.check_limits(value)
+        assert raised.value.reason == "invalid_json"
+
+
+def test_long_integers_are_out_of_range_before_python_converts_them() -> None:
+    """Python refuses to convert more than 4300 digits with a bare ValueError; the
+    parser answers integer_out_of_range first, and range checks the rest."""
+    for text in ("9" * 5000, "-" + "9" * 5000, "1" + "0" * 16, "-" + "1" * 17):
+        with pytest.raises(signing.SignatureError) as e:
+            signing.parse_json(f'{{"a": {text}}}')
+        assert e.value.reason == "integer_out_of_range", text
+    assert signing.parse_json('{"a": -9007199254740991}') == {"a": -(2**53 - 1)}
+    # Sixteen digits parse; past 2^53 − 1 the limits refuse them.
+    value = signing.parse_json('{"a": 9999999999999999}')
+    with pytest.raises(signing.SignatureError) as e:
+        signing.check_limits(value)
+    assert e.value.reason == "integer_out_of_range"
+    # Fractions and exponents are no integers: the float rule decides.
+    with pytest.raises(signing.SignatureError) as e:
+        signing.check_limits(signing.parse_json('{"a": 1e400}'))
+    assert e.value.reason == "float_not_allowed"

@@ -68,3 +68,165 @@ nav a[aria-current="page"] {
 main {
   padding: 1rem 1.5rem;
 }
+
+input,
+select,
+textarea,
+button {
+  font: inherit;
+}
+
+nav section h2 {
+  margin: 0;
+  padding: 0 1.5rem;
+  font-size: 0.875rem;
+  color: color-mix(in srgb, currentColor 60%, transparent);
+}
+
+.state,
+.hint,
+.meta,
+.ids {
+  color: color-mix(in srgb, currentColor 70%, transparent);
+}
+
+.hint,
+.meta,
+.ids {
+  font-size: 0.875rem;
+}
+
+.filters,
+.actions,
+.add {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.entries {
+  display: grid;
+  gap: 0.75rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.entry {
+  padding: 0.75rem 1rem;
+  border: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+  border-radius: 6px;
+}
+
+.entry h3 {
+  margin: 0 0 0.25rem;
+  font-size: 1rem;
+}
+
+.entry p,
+.entry h3,
+.items span {
+  margin: 0.25rem 0;
+  overflow-wrap: anywhere;
+}
+
+.entry .listing,
+.entry blockquote {
+  margin: 0.5rem 0;
+  padding-left: 0.75rem;
+  border-left: 3px solid color-mix(in srgb, currentColor 20%, transparent);
+}
+
+.entry blockquote {
+  white-space: pre-wrap;
+}
+
+.note {
+  font-style: italic;
+}
+
+.note-form label {
+  display: grid;
+  gap: 0.25rem;
+}
+
+.note-form textarea {
+  min-height: 4rem;
+}
+
+.items {
+  padding: 0;
+  list-style: none;
+}
+
+.items li {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  padding: 0.25rem 0;
+}
+
+.categories table {
+  border-collapse: collapse;
+}
+
+.categories th,
+.categories td {
+  padding: 0.25rem 0.5rem;
+  text-align: left;
+  vertical-align: bottom;
+}
+
+.categories th {
+  max-width: 16rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.details {
+  margin-top: 0.5rem;
+  padding-top: 0.5rem;
+  border-top: 1px dashed color-mix(in srgb, currentColor 20%, transparent);
+}
+
+.entry pre {
+  max-height: 20rem;
+  overflow: auto;
+  padding: 0.5rem;
+  background: color-mix(in srgb, currentColor 6%, transparent);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.confirm {
+  padding: 0.5rem 0.75rem;
+  border-left: 4px solid #c27c0e;
+}
+
+.note-form fieldset {
+  display: grid;
+  gap: 0.25rem;
+  margin: 0 0 0.5rem;
+  border: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+}
+
+.note-form fieldset label {
+  display: block;
+}
+
+.found {
+  margin-top: 0.75rem;
+}
+
+.flag {
+  display: inline-block;
+  padding: 0 0.375rem;
+  border: 1px solid #c27c0e;
+  border-radius: 4px;
+  font-size: 0.875rem;
+}
+
+.done {
+  font-weight: 600;
+}
