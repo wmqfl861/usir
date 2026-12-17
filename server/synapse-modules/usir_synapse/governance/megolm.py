@@ -226,6 +226,18 @@ class ExportedSession:
         """``session_key`` of the contract: the export in unpadded base64url."""
         return cls.from_bytes(_b64decode(text, urlsafe=True))
 
+    def to_bytes(self) -> bytes:
+        return (
+            bytes([EXPORT_VERSION])
+            + self.index.to_bytes(4, "big")
+            + b"".join(self.ratchet)
+            + self.public_key
+        )
+
+    def to_b64url(self) -> str:
+        """The export as ``session_key``, for the hand-over to the room's server."""
+        return base64.urlsafe_b64encode(self.to_bytes()).decode("ascii").rstrip("=")
+
     @property
     def session_id(self) -> str:
         """The session ID clients put in events: the public key, unpadded base64."""

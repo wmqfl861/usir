@@ -59,6 +59,10 @@ pipelines:
     - .github/workflows/directory.yml
   core:
     - core/
+    # The Rust tests of the core library check themselves against the C7 test
+    # vectors and read the BIP-39 word lists (WP4).
+    - contracts/testvectors/
+    - contracts/formats/bip39/
     - .github/workflows/core.yml
     # Scripts the core pipeline runs.
     - tools/ci/core_deps.py

@@ -26,4 +26,4 @@ python3 tools/testvectors/generate.py --check
 
 已有样例的预期值变了，就是格式发生了不兼容的改动，按约定的变更流程处理。签名用的密钥是 RFC 8032 第 7.1 节公开的测试密钥，不能用于任何真实的用途。
 
-WP4、WP5、WP9 在第一阶段补其余的样例：密钥推导、身份声明和更换链、密钥文件、备份文件、链接、加密记录的封装、直连协议的帧和握手、安卓版本清单。各工作包的参考实现和样例清单放在自己的包 `tools/testvectors/<wpN>/` 里，其中的 `generators.py` 像 `generate.py` 一样列出它生成的文件（`GENERATORS`），`generate.py` 自动把它们并进来，生成和检查的命令不变；不依赖参考实现的复核放在 `tools/tests/test_testvectors_<wpN>.py`，用 `CHECKED_FILES` 列出它复核的文件。这两处在 `OWNERS.yaml` 里登记给各工作包。
+WP4、WP5、WP9 在第一阶段补其余的样例：密钥推导、身份声明和更换链、密钥文件、备份文件、链接、加密记录的封装、直连协议的帧和握手、安卓版本清单。各工作包的参考实现和样例清单放在自己的包 `tools/testvectors/<wpN>/` 里，其中的 `generators.py` 像 `generate.py` 一样列出它生成的文件（`GENERATORS`），可以从 `generate.py` 引用 `vector_file` 这样的辅助函数，`generate.py` 自动把它们并进来，生成和检查的命令不变；不依赖参考实现的复核放在 `tools/tests/test_testvectors_<wpN>.py`，用 `CHECKED_FILES` 列出它复核的文件。这两处在 `OWNERS.yaml` 里登记给各工作包。

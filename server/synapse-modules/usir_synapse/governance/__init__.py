@@ -20,6 +20,9 @@ never keeps users' IP addresses. So far:
 - ``reports`` and ``evidence``: reports of a community or of harassment in a private
   chat, their evidence checked against this server's copy and kept sealed with the
   evidence key; the reports of the admin API.
+- ``handover``: reports handed over to the community's server, the other account's
+  server and the directory against one-time pickup tokens, and the reports other
+  servers hand over to this one, checked again against this server's copy.
 - ``admin`` and ``actions``: the governance admin API of the block list and the
   governance log of who changed what.
 - ``accounts``: suspending, restoring and deactivating this server's accounts through
@@ -55,6 +58,7 @@ from synapse.api.errors import HttpResponseException
 
 from usir_synapse.common.router import Access, Group
 from usir_synapse.common.server_info import module_version
+from usir_synapse.common.service import SynapseHttpSender
 from usir_synapse.governance.accounts import Accounts, AccountsAdmin, Sanctions
 from usir_synapse.governance.accounts import define_tunables as define_account_tunables
 from usir_synapse.governance.actions import ActionLog
@@ -68,6 +72,17 @@ from usir_synapse.governance.communities import CommunitiesAdmin
 from usir_synapse.governance.console import ConsoleResource, register_console
 from usir_synapse.governance.evidence import EvidenceKey
 from usir_synapse.governance.guard import ServerGuard
+from usir_synapse.governance.handover import ANNOUNCE_ROUTE as REPORT_ANNOUNCE_ROUTE
+from usir_synapse.governance.handover import PICKUP_ROUTE as REPORT_PICKUP_ROUTE
+from usir_synapse.governance.handover import TASK as HANDOVER_TASK
+from usir_synapse.governance.handover import TASK_INTERVAL_MS as HANDOVER_INTERVAL_MS
+from usir_synapse.governance.handover import (
+    DirectoryAnnouncer,
+    Handovers,
+    HandoverStore,
+    Inbound,
+    SynapseFederation,
+)
 from usir_synapse.governance.media import MediaAdmin
 from usir_synapse.governance.reports import PURGE_INTERVAL_MS as REPORT_PURGE_INTERVAL_MS
 from usir_synapse.governance.reports import PURGE_TASK as REPORT_PURGE_TASK
@@ -140,14 +155,20 @@ class GovernancePolicy:
         return self._communities.is_blocked(space_id)
 
 
-def directory_host(ctx: ModuleContext) -> str | None:
-    """The host of the directory this server lists its communities in, from the
+def directory_url(ctx: ModuleContext) -> str | None:
+    """The URL of the directory this server lists its communities in, from the
     ``directory`` section of the module config: reports of listed communities go there."""
     if "directory" not in ctx.config.subpackages:
         return None
     url = ctx.config.sections.get("directory", {}).get("url")
+    return url if isinstance(url, str) and url else None
+
+
+def directory_host(ctx: ModuleContext) -> str | None:
+    """The host name of ``directory_url``: the directory's ``server_name`` in reports."""
+    url = directory_url(ctx)
     try:
-        host = urlsplit(url).hostname if isinstance(url, str) else None
+        host = urlsplit(url).hostname if url is not None else None
     except ValueError:
         host = None
     return host or None
@@ -246,7 +267,38 @@ class Governance:
             clock_ms=ctx.clock_ms,
             directory_host=directory_host(ctx),
         )
-        self.reports_api = ReportsApi(self.reports, self.log, ctx.clock_ms)
+        directory = directory_url(ctx)
+        federation = SynapseFederation(ctx.api)
+        self.handovers = Handovers(
+            ctx.api.server_name,
+            HandoverStore(ctx.api),
+            self.reports,
+            federation,
+            DirectoryAnnouncer(SynapseHttpSender(ctx.api), directory)
+            if directory is not None and directory_host(ctx) is not None
+            else None,
+            allowed=self.servers.allowed,
+            limiter=ctx.limiter,
+            tasks=ctx.tasks,
+            clock_ms=ctx.clock_ms,
+        )
+        self.reports.handovers = self.handovers
+        self.inbound = Inbound(
+            ctx.api.server_name,
+            self.reports,
+            federation,
+            self.servers,
+            ctx.rooms,
+            ctx.api,
+            ctx.admin,
+            is_mine=ctx.api.is_mine,
+            limiter=ctx.limiter,
+            tasks=ctx.tasks,
+            clock_ms=ctx.clock_ms,
+        )
+        self.reports_api = ReportsApi(
+            self.reports, self.log, ctx.clock_ms, self.handovers.handed_over
+        )
 
     def _schedule_probe(self, server_name: str) -> None:
         self._probe_queue.add(server_name)
@@ -277,6 +329,13 @@ class Governance:
         self.communities_admin.register(self.ctx.router)
         self.media_admin.register(self.ctx.router)
         self.reports_api.register(self.ctx.router)
+        for route, handler in (
+            (REPORT_ANNOUNCE_ROUTE, self.inbound.receive),
+            (REPORT_PICKUP_ROUTE, self.handovers.pickup),
+        ):
+            self.ctx.router.add(
+                Group.PUBLIC, "POST", route, handler, access=Access.NONE, owner=OWNER
+            )
         if self.admin_ui_dir is not None:
             self.console = register_console(self.ctx.api, self.admin_ui_dir)
         self.ctx.usage.install(self.usage, owner=OWNER)
@@ -299,6 +358,9 @@ class Governance:
             self.ctx.tasks.every(
                 REPORT_PURGE_TASK, REPORT_PURGE_INTERVAL_MS, self._purge_report_content
             )
+            self.ctx.tasks.every(HANDOVER_TASK, HANDOVER_INTERVAL_MS, self.handovers.run)
+            # Announcements a restart interrupted go on now, with new tokens.
+            self.handovers.kick()
 
     async def _purge_report_content(self) -> None:
         await self.reports.purge()
