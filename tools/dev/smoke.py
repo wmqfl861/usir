@@ -286,12 +286,20 @@ def check_homeserver(base_url: str, names: tuple[str, str], suffix: str) -> tupl
     profile = alice.request("GET", f"/_matrix/client/v3/profile/{service}")
     check(profile.get("displayname") == "U社", f"the service account is missing: {profile}")
     registration = anon.request("GET", SERVER_INFO).get("registration", {})
-    for method, config in (("email", "auth.email"), ("phone", "auth.sms")):
+    for method, config in (
+        ("email", "auth.email"),
+        ("phone", "auth.sms"),
+        ("google", "auth.google"),
+        ("apple", "auth.apple"),
+    ):
         check(
             method in registration.get("login_methods", []) and method in registration["methods"],
             f"{method} login is not offered (identity key and {config}): {registration}",
         )
-    print(f"ok   {server_name}: USIR_ errors, usir_synapse router, service account, email, SMS")
+    print(
+        f"ok   {server_name}: USIR_ errors, usir_synapse router, service account,"
+        " email, SMS, Google, Apple"
+    )
 
     flows = {f["type"] for f in anon.request("GET", "/_matrix/client/v3/login")["flows"]}
     check("m.login.password" not in flows, f"password login must be off, flows: {sorted(flows)}")
@@ -692,6 +700,20 @@ def verify_rs256(token: str, jwks: dict[str, Any]) -> dict[str, Any]:
     return json.loads(_b64url_decode(claims_b64))
 
 
+def fake_authorize(provider: str, params: dict[str, str]) -> dict[str, str]:
+    """The fragment of the redirect that the fake's web flow answers with."""
+    conn = http.client.HTTPConnection("127.0.0.1", 8090, timeout=10)
+    try:
+        conn.request("GET", f"/oidc/{provider}/authorize?{urllib.parse.urlencode(params)}")
+        resp = conn.getresponse()
+        resp.read()
+    finally:
+        conn.close()
+    check(resp.status == 302, f"{provider}: authorize answered {resp.status}")
+    location = urllib.parse.urlsplit(resp.headers["Location"])
+    return dict(urllib.parse.parse_qsl(location.fragment))
+
+
 def check_oidc(suffix: str) -> None:
     for provider in ("google", "apple"):
         base = f"{FAKES}/oidc/{provider}"
@@ -707,28 +729,29 @@ def check_oidc(suffix: str) -> None:
             check(claims.get(name) == value, f"{provider}: claim {name} is {claims.get(name)!r}")
         check(claims["exp"] > time.time(), f"{provider}: the token has expired already")
 
-        query = urllib.parse.urlencode(
-            {
-                "client_id": "org.usir.smoke",
-                "redirect_uri": "org.usir.smoke:/callback",
-                "response_type": "id_token",
-                "nonce": nonce,
-                "state": suffix,
-            }
-        )
-        conn = http.client.HTTPConnection("127.0.0.1", 8090, timeout=10)
-        try:
-            conn.request("GET", f"/oidc/{provider}/authorize?{query}")
-            resp = conn.getresponse()
-            resp.read()
-        finally:
-            conn.close()
-        check(resp.status == 302, f"{provider}: authorize answered {resp.status}")
-        location = urllib.parse.urlsplit(resp.headers["Location"])
-        fragment = dict(urllib.parse.parse_qsl(location.fragment))
+        params = {
+            "client_id": "org.usir.smoke",
+            "redirect_uri": "org.usir.smoke:/callback",
+            "response_type": "id_token",
+            "nonce": nonce,
+            "state": suffix,
+        }
+        fragment = fake_authorize(provider, params)
         check(fragment.get("state") == suffix, f"{provider}: state lost in {fragment}")
         check(verify_rs256(fragment["id_token"], jwks)["nonce"] == nonce, f"{provider}: nonce")
-    print("ok   third-party login fakes: discovery, JWKS, signed ID tokens, web flow")
+        # Apple's web flow asks for a code as well; the ID token then carries its c_hash.
+        hybrid = {**params, "response_type": "code id_token", "response_mode": "fragment"}
+        fragment = fake_authorize(provider, hybrid)
+        code = fragment.get("code", "")
+        digest = hashlib.sha256(code.encode()).digest()[:16]
+        c_hash = base64.urlsafe_b64encode(digest).rstrip(b"=").decode()
+        claims = verify_rs256(fragment.get("id_token", ""), jwks)
+        check(
+            bool(code) and claims.get("c_hash") == c_hash and claims.get("nonce") == nonce,
+            f"{provider}: code id_token: {sorted(fragment)}, c_hash {claims.get('c_hash')!r}",
+        )
+        check(fragment.get("state") == suffix, f"{provider}: state lost in {sorted(fragment)}")
+    print("ok   third-party login fakes: discovery, JWKS, ID tokens, web flow, code id_token")
 
 
 # ---- 9. Email and SMS login on hs1 --------------------------------------------------

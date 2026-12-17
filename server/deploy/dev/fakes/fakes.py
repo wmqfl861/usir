@@ -9,7 +9,10 @@ One process serves, on port 8090:
   ``{"status": 503, "count": 2}`` makes the next two sends fail.
 - Third-party login: ``/oidc/google`` and ``/oidc/apple`` each have
   ``/.well-known/openid-configuration``, ``/jwks`` and ``/authorize`` (the web flow:
-  redirects at once to ``redirect_uri#id_token=...&state=...``).
+  redirects at once to ``redirect_uri#id_token=...&state=...``; with
+  ``response_type=code id_token``, as Apple's web flow asks, the fragment also has a
+  ``code`` and the ID token its ``c_hash``. The code cannot be redeemed: there is no
+  token endpoint. Only ``response_mode=fragment``).
   ``POST /_fake/oidc/<provider>/id_token`` with ``{"sub", "aud", "nonce"}`` and an
   optional ``"email"`` returns ``{"id_token": ...}``, signed with RS256. The issuer
   is this service's own address, so the server's configuration must point at it.
@@ -178,7 +181,8 @@ class FakeServices:
             "issuer": issuer,
             "authorization_endpoint": f"{issuer}/authorize",
             "jwks_uri": f"{issuer}/jwks",
-            "response_types_supported": ["id_token"],
+            "response_types_supported": ["id_token", "code id_token"],
+            "response_modes_supported": ["fragment"],
             "subject_types_supported": ["public"],
             "id_token_signing_alg_values_supported": ["RS256"],
             "claims_supported": ["iss", "sub", "aud", "iat", "exp", "nonce", "email"],
@@ -187,7 +191,9 @@ class FakeServices:
     def jwks(self, provider: str) -> dict[str, Any]:
         return {"keys": [self._keys[provider].jwk]}
 
-    def id_token(self, provider: str, body: dict[str, Any]) -> str:
+    def id_token(
+        self, provider: str, body: dict[str, Any], extra: dict[str, Any] | None = None
+    ) -> str:
         for name in ("sub", "aud", "nonce"):
             if not isinstance(body.get(name), str) or not body[name]:
                 raise BadRequest(f"'{name}' must be a non-empty string")
@@ -210,23 +216,33 @@ class FakeServices:
             claims["email"] = email
             # Google sends a boolean, Apple a string.
             claims["email_verified"] = True if provider == "google" else "true"
+        claims.update(extra or {})
         return self._keys[provider].sign_jwt(claims)
 
     def authorize_redirect(self, provider: str, query: dict[str, str]) -> str:
         redirect_uri = query.get("redirect_uri", "")
         if not redirect_uri.startswith(("http://", "https://")) and ":/" not in redirect_uri:
             raise BadRequest("'redirect_uri' is missing or not a URI")
-        if query.get("response_type", "id_token") != "id_token":
-            raise BadRequest("only response_type=id_token is supported")
-        token = self.id_token(
+        response_type = set(query.get("response_type", "id_token").split())
+        if response_type not in ({"id_token"}, {"code", "id_token"}):
+            raise BadRequest("response_type must be 'id_token' or 'code id_token'")
+        if query.get("response_mode", "fragment") != "fragment":
+            raise BadRequest("only response_mode=fragment is supported")
+        fragment: dict[str, str] = {}
+        extra: dict[str, Any] = {}
+        if "code" in response_type:
+            # OpenID Connect Core 3.3.2.11: the left half of SHA-256 of the code.
+            fragment["code"] = b64url(os.urandom(24))
+            extra["c_hash"] = b64url(hashlib.sha256(fragment["code"].encode()).digest()[:16])
+        fragment["id_token"] = self.id_token(
             provider,
             {
                 "sub": query.get("login_hint") or "fake-user",
                 "aud": query.get("client_id", ""),
                 "nonce": query.get("nonce", ""),
             },
+            extra,
         )
-        fragment = {"id_token": token}
         if "state" in query:
             fragment["state"] = query["state"]
         return f"{redirect_uri}#{urllib.parse.urlencode(fragment)}"
