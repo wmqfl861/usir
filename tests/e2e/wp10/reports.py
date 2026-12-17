@@ -30,28 +30,27 @@ import time
 
 from devenv import (
     ADMIN,
-    COMPOSE,
     HS1,
     HS2,
-    ROOT,
     Results,
     admin_session,
+    arrives,
     community,
     compose,
     join,
     login,
     logs,
+    megolm_session,
     need,
     psql,
     put_state,
-    q,
     req,
     send,
+    send_encrypted,
     wait_healthy,
 )
 
 LISTING = "org.usir.community.listing"
-SENDER = ROOT / "tests/e2e/wp10/megolm_sender.py"
 
 results = Results()
 check = results.check
@@ -69,59 +68,6 @@ def admin(method, path, body=None):
 
 def got(st, res):
     return f"http {st} {res.get('errcode')}"
-
-
-def megolm_session(room_id, bodies, export_at):
-    """A new Megolm session with one message per body, made in the hs1 container."""
-    import subprocess
-
-    request = {
-        "events": [
-            {
-                "type": "m.room.message",
-                "content": {"msgtype": "m.text", "body": b},
-                "room_id": room_id,
-            }
-            for b in bodies
-        ],
-        "export_at": export_at,
-    }
-    out = subprocess.run(  # noqa: S603
-        [*COMPOSE, "exec", "-T", "hs1", "python3", "-c", SENDER.read_text(encoding="utf-8")],
-        input=json.dumps(request),
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if out.returncode != 0:
-        raise SystemExit("set-up step failed: the Megolm messages could not be made")
-    return json.loads(out.stdout)
-
-
-def send_encrypted(base, token, room, session, index):
-    content = {
-        "algorithm": "m.megolm.v1.aes-sha2",
-        "ciphertext": session["ciphertexts"][index],
-        "session_id": session["session_id"],
-        "device_id": "BOBPHONE",
-        "sender_key": "Ym9iJ3MgY3VydmUga2V5IGZvciB0ZXN0aW5n",
-    }
-    path = f"/_matrix/client/v3/rooms/{q(room)}/send/m.room.encrypted/t{time.time_ns()}"
-    st, res = req(base, "PUT", path, content, token)
-    need("send an encrypted message", st, res)
-    return res["event_id"]
-
-
-def arrives(base, token, room, event_id, tries=60):
-    """Waits until the server of ``base`` has the event (over federation)."""
-    for _ in range(tries):
-        st, _ = req(
-            base, "GET", f"/_matrix/client/v3/rooms/{q(room)}/event/{q(event_id)}", token=token
-        )
-        if st == 200:
-            return True
-        time.sleep(0.5)
-    return False
 
 
 def report(body, token):

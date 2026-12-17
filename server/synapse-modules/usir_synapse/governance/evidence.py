@@ -257,7 +257,7 @@ def _check_event(
     entry: EventsSubmission,
     event_id: str,
     event: Mapping[str, Any] | None,
-    reporter: str,
+    reporter: str | None,
     server_name: str,
 ) -> Checked:
     base: dict[str, Any] = {
@@ -273,7 +273,7 @@ def _check_event(
     if redacted(event):
         return Checked({**base, "status": Status.FAILED.value, "failure": REDACTED}, None)
     if entry.session is not None:
-        checked = check_event(entry.session, event, room_id=entry.room_id, reporter=reporter)
+        checked = check_event(entry.session, event, room_id=entry.room_id, reporter=reporter or "")
         if checked.status is not Status.VERIFIED or checked.event is None:
             return Checked(
                 {**base, "status": checked.status.value, "failure": checked.reason}, None
@@ -295,12 +295,13 @@ async def check_evidence(
     entries: Iterable[Submission],
     events: EventReader,
     *,
-    reporter: str,
+    reporter: str | None,
     server_name: str,
 ) -> list[Checked]:
     """Every cited event read from this server's copy and checked; direct messages as
     leads. An event of the reporter's own is an error of the request: it is found
-    before anything is kept or answered."""
+    before anything is kept or answered. ``reporter`` is None for a report another
+    server handed over, which names no reporter (that server checked)."""
     entries = list(entries)
     stored: dict[tuple[str, str], Mapping[str, Any] | None] = {}
     for entry in entries:
@@ -315,7 +316,7 @@ async def check_evidence(
                     event = None
                 if event is not None and event.get("room_id") != entry.room_id:
                     event = None
-                if event is not None and event.get("sender") == reporter:
+                if reporter is not None and event is not None and event.get("sender") == reporter:
                     raise evidence_invalid("reports cannot cite the reporter's own events")
                 stored[(entry.room_id, event_id)] = event
     results: list[Checked] = []

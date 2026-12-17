@@ -8,6 +8,12 @@ The cases are listed here; the expected outputs come from usir_ref.py. A vector
 file must never be edited by hand: change the case list or the reference
 implementation and regenerate, and treat any change of an existing expected
 value as a breaking change of the format.
+
+Work packages that define more formats add their files from their own package
+next to this file, tools/testvectors/<wpN>/ (OWNERS.yaml gives it to them): its
+generators.py has a GENERATORS mapping like the one below, and this script
+picks it up. It may import helpers such as vector_file from this module. Their
+independent checks are tools/tests/test_testvectors_<wpN>.py.
 """
 
 from __future__ import annotations
@@ -15,9 +21,11 @@ from __future__ import annotations
 import argparse
 import difflib
 import hashlib
+import importlib
 import json
 import pathlib
 import sys
+from collections.abc import Callable
 from typing import Any
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
@@ -432,7 +440,8 @@ def errors_callback() -> dict[str, Any]:
     )
 
 
-GENERATORS = {
+# The first batch; all_generators() adds the files of the work packages.
+GENERATORS: dict[str, Callable[[], dict[str, Any]]] = {
     "account-id/regular.json": account_id_regular,
     "account-id/key.json": account_id_key,
     "signing/canonical-json.json": signing_canonical,
@@ -440,6 +449,33 @@ GENERATORS = {
     "oidc-nonce/nonce.json": oidc_nonce,
     "errors/callback.json": errors_callback,
 }
+
+
+def work_package_generators(base: pathlib.Path) -> dict[str, Callable[[], dict[str, Any]]]:
+    """The GENERATORS of every tools/testvectors/<wpN>/generators.py, in name order."""
+    found: dict[str, Callable[[], dict[str, Any]]] = {}
+    for path in sorted(base.glob("wp*/generators.py")):
+        module = importlib.import_module(f"{path.parent.name}.generators")
+        for rel, make in module.GENERATORS.items():
+            if rel in found:
+                raise ValueError(f"{path}: {rel} is generated twice")
+            found[rel] = make
+    return found
+
+
+def all_generators() -> dict[str, Callable[[], dict[str, Any]]]:
+    """The first batch and the files of every work package.
+
+    Collected when called, not on import: a generators.py that imports helpers
+    from this module would otherwise run into a circular import when this file
+    runs as a script.
+    """
+    found = dict(GENERATORS)
+    for rel, make in work_package_generators(pathlib.Path(__file__).resolve().parent).items():
+        if rel in found:
+            raise ValueError(f"{rel} is generated twice")
+        found[rel] = make
+    return found
 
 
 def render(data: dict[str, Any]) -> str:
@@ -452,9 +488,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", type=pathlib.Path, default=OUT, help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     failed = False
-    for rel, generate in GENERATORS.items():
+    generators = all_generators()
+    for rel, make in generators.items():
         path = args.out / rel
-        text = render(generate())
+        text = render(make())
         current = path.read_text(encoding="utf-8") if path.exists() else ""
         if args.check:
             if current != text:
@@ -468,7 +505,7 @@ def main(argv: list[str] | None = None) -> int:
             path.write_text(text, encoding="utf-8")
             print(f"wrote {path.relative_to(ROOT) if path.is_relative_to(ROOT) else path}")
     if args.check and not failed:
-        print(f"test vectors are up to date ({len(GENERATORS)} files)")
+        print(f"test vectors are up to date ({len(generators)} files)")
     return 1 if failed else 0
 
 

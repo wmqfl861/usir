@@ -1,0 +1,287 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Reports handed over from hs1 to hs2 (AC7, R10-04): hs2 plays the official server.
+
+    tools/dev/env.sh up
+    python3 tests/e2e/wp10/handover.py
+
+Needs each server's own evidence key (governance.evidence_key_path), which
+tools/dev/env.sh up makes. Uses only the standard library; the Megolm messages are
+made inside the hs1 container (megolm_sender.py). hs1 and hs2 restart once at the
+start, so that they run the module code of this checkout. The admin sessions come from
+one-time login links; neither is printed, nor is a session key. Every account is new.
+
+bob of hs2 has a community that is not listed; alice of hs1 is in its chat channel and
+reports it, with three encrypted messages of bob's and a plain one: hs2's backend gets
+the report and its evidence, checked again by hs2 against its own copy, and never sees
+alice's account. carol of hs2 harasses alice in a private chat: hs2's backend gets that
+report too. Not forwarded, hs2 gets neither. A forged announcement in hs1's name is
+dropped: hs1 knows no such report. (That a pickup token works once is checked by the
+module's tests, tests/governance/test_handover.py; the directory's queue comes with
+the directory's part of the hand-over.)
+"""
+
+import datetime
+import json
+import secrets
+import sys
+import time
+
+from devenv import (
+    ADMIN,
+    HS1,
+    HS2,
+    Results,
+    admin_session,
+    arrives,
+    community,
+    compose,
+    join,
+    login,
+    logs,
+    megolm_session,
+    need,
+    psql,
+    put_state,
+    req,
+    send,
+    send_encrypted,
+    wait_healthy,
+)
+
+LISTING = "org.usir.community.listing"
+ONE, TWO = "hs1.usir.test", "hs2.usir.test"
+
+results = Results()
+check = results.check
+started = datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+compose("restart", "hs1", "hs2")
+wait_healthy(HS1)
+wait_healthy(HS2)
+cookies = {HS1: admin_session("hs1", HS1), HS2: admin_session("hs2", HS2)}
+
+
+def admin(base, method, path, body=None):
+    return req(base, method, ADMIN + path, body, cookie=cookies[base])
+
+
+def got(st, res):
+    return f"http {st} {res.get('errcode')}"
+
+
+def report(body, token):
+    return req(HS1, "POST", "/_usir/client/v1/reports", body, token)
+
+
+def handed_to_hs2(source_report_id, tries=60):
+    """hs2's copy of a report of hs1, waiting for the hand-over; None when none came."""
+    for _ in range(tries):
+        st, res = admin(HS2, "GET", "/reports?origin=inbound")
+        for item in res.get("items", []) if st == 200 else []:
+            st2, res2 = admin(HS2, "GET", f"/reports/{item['report_id']}")
+            if st2 == 200 and res2["report"].get("source_report_id") == source_report_id:
+                return res2["report"]
+        time.sleep(0.5)
+    return None
+
+
+def handed_over(report_id, want, tries=30):
+    """hs1's view of where the report went, once it says ``want`` (or the last view)."""
+    seen = None
+    for _ in range(tries):
+        st, res = admin(HS1, "GET", f"/reports/{report_id}")
+        seen = res.get("report", {}).get("handed_over") if st == 200 else None
+        if seen == want:
+            break
+        time.sleep(0.5)
+    return seen
+
+
+tag = str(time.time_ns())
+alice, alice_id = login(HS1, f"alice{tag}")
+bob, bob_id = login(HS2, f"bob{tag}")
+carol, carol_id = login(HS2, f"carol{tag}")
+
+# bob's community on hs2, not listed; alice of hs1 in its chat channel.
+space, chat = community(HS2, bob, "转交检查")
+st, res = put_state(HS2, bob, space, LISTING, {"v": 1, "listed": False})
+need("keep the community out of the directory", st, res)
+for room in (space, chat):
+    st, res = join(HS1, alice, room, TWO)
+    need("alice joins bob's community", st, res)
+
+bodies = [f"第一条 {tag}", f"第二条辱骂 {tag}", f"第三条辱骂 {tag}"]
+session = megolm_session(chat, bodies, [0])
+encrypted = [send_encrypted(HS2, bob, chat, session, i) for i in range(3)]
+plain = send(HS2, bob, chat, f"明文辱骂 {tag}")
+need(
+    "bob's messages reach hs1",
+    200 if all(arrives(HS1, alice, chat, e) for e in [*encrypted, plain]) else 0,
+    {},
+)
+comment = f"群主骂人 {tag}"
+target = {"kind": "community", "community": {"server_name": TWO, "space_id": space}}
+
+# AC7: a self-hosted server's user reports a community of the official server.
+st, res = report(
+    {
+        "v": 1,
+        "target": target,
+        "reason": "harassment",
+        "comment": comment,
+        "evidence": [
+            {
+                "type": "megolm",
+                "room_id": chat,
+                "event_ids": encrypted,
+                "session_key": session["exports"]["0"],
+            },
+            {"type": "room", "room_id": chat, "event_ids": [plain]},
+        ],
+    },
+    alice,
+)
+check("alice's report is taken", st == 200, got(st, res))
+report_id = res.get("report_id", "")
+check(
+    "it goes to bob's server",
+    res.get("recipients")
+    == [{"kind": "this_server"}, {"kind": "community_server", "server_name": TWO}],
+    res.get("recipients"),
+)
+copy = handed_to_hs2(report_id)
+check("hs2's backend has the report", copy is not None, "not handed over")
+copy = copy or {}
+check(
+    "from hs1, with the comment, without alice's account",
+    copy.get("from_server") == ONE
+    and copy.get("origin") == "inbound"
+    and copy.get("comment") == comment
+    and "reporter" not in copy
+    and alice_id not in json.dumps(copy),
+    "",
+)
+evidence = [
+    (e.get("event_id"), e.get("status"), e.get("verified_by")) for e in copy.get("evidence", [])
+]
+check(
+    "hs2 checked the evidence itself, the encrypted messages with the handed-over key",
+    evidence == [(e, "verified", TWO) for e in [*encrypted, plain]],
+    evidence,
+)
+st, res = admin(HS2, "POST", f"/reports/{copy.get('report_id', 'r_x')}/decrypt")
+shown = [e.get("content", {}).get("body") for e in res.get("evidence", [])] if st == 200 else []
+check("hs2's operator sees what bob sent", shown == [*bodies, f"明文辱骂 {tag}"], got(st, res))
+check(
+    "hs1 records the pickup",
+    handed_over(report_id, [{"kind": "community_server", "server_name": TWO, "state": "picked_up"}])
+    == [{"kind": "community_server", "server_name": TWO, "state": "picked_up"}],
+    "",
+)
+
+# Harassment in a private chat goes to the other account's server.
+st, res = req(
+    HS1,
+    "POST",
+    "/_matrix/client/v3/createRoom",
+    {"preset": "trusted_private_chat", "is_direct": True, "invite": [carol_id]},
+    alice,
+)
+need("alice starts a private chat with carol", st, res)
+dm_room = res["room_id"]
+st, res = join(HS2, carol, dm_room, ONE)
+need("carol joins", st, res)
+threat = send(HS2, carol, dm_room, f"你给我等着 {tag}")
+need("carol's message reaches hs1", 200 if arrives(HS1, alice, dm_room, threat) else 0, {})
+dm_target = {"kind": "dm", "room_id": dm_room, "user_id": carol_id}
+st, res = report(
+    {
+        "v": 1,
+        "target": dm_target,
+        "reason": "harassment",
+        "evidence": [{"type": "room", "room_id": dm_room, "event_ids": [threat]}],
+    },
+    alice,
+)
+dm_report = res.get("report_id", "")
+check("alice's report of carol is taken", st == 200, got(st, res))
+dm_copy = handed_to_hs2(dm_report) or {}
+check(
+    "carol's server has it, her message checked there",
+    dm_copy.get("target") == dm_target
+    and [(e.get("status"), e.get("verified_by")) for e in dm_copy.get("evidence", [])]
+    == [("verified", TWO)]
+    and alice_id not in json.dumps(dm_copy),
+    "",
+)
+
+# Not forwarded: neither server gets it.
+st, res = report({"v": 1, "target": dm_target, "reason": "spam", "forward": False}, alice)
+kept = res.get("report_id", "")
+st2, res2 = report({"v": 1, "target": target, "reason": "spam", "forward": False}, alice)
+kept_community = res2.get("report_id", "")
+check(
+    "not forwarded: the reports stay on hs1",
+    st == 200
+    and st2 == 200
+    and res.get("recipients") == res2.get("recipients") == [{"kind": "this_server"}],
+    (got(st, res), got(st2, res2)),
+)
+time.sleep(5)
+check(
+    "hs2 has neither",
+    handed_to_hs2(kept, tries=1) is None and handed_to_hs2(kept_community, tries=1) is None,
+    "",
+)
+
+# A forged announcement: hs1 never made this report, so hs2 drops it.
+forged = "r_" + secrets.token_urlsafe(16)[:22]
+st, res = req(
+    HS2,
+    "POST",
+    "/_usir/public/v1/reports/inbound",
+    {
+        "v": 1,
+        "report_id": forged,
+        "from_server": ONE,
+        "pickup_token": secrets.token_urlsafe(32)[:43],
+    },
+)
+check("hs2 answers the forged announcement at once", (st, res) == (200, {"v": 1}), got(st, res))
+time.sleep(5)
+check("hs2 keeps nothing of it", handed_to_hs2(forged, tries=1) is None, "")
+
+# What hs2 keeps and logs.
+rows = psql("hs2-db", "synapse", "synapse", "SELECT r::text FROM usir_governance_reports r")
+check("hs2's database has the reports", report_id in rows and dm_report in rows, "rows missing")
+check(
+    "hs2's database has neither alice's account nor the session key nor the content",
+    alice_id not in rows
+    and session["exports"]["0"] not in rows
+    and not any(b in rows for b in [*bodies, f"你给我等着 {tag}"]),
+    "",
+)
+log2 = logs("hs2", started)
+check(
+    "hs2's log shows the hand-overs and the dropped forgery",
+    "handed over by another server: 4 evidence entries, 4 verified here" in log2
+    and "a report announcement was dropped: its server did not hand it over (answer 403)" in log2,
+    "",
+)
+log1 = logs("hs1", started)
+check(
+    "hs1's log shows the pickups",
+    f"report {report_id} picked up by the community_server" in log1
+    and f"report {dm_report} picked up by the peer_server" in log1,
+    "",
+)
+check(
+    "neither log has the key, the content or the comment",
+    not any(
+        s in log
+        for log in (log1, log2)
+        for s in [session["exports"]["0"], *bodies, comment, f"你给我等着 {tag}"]
+    ),
+    "",
+)
+sys.exit(results.finish())

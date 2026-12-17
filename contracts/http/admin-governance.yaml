@@ -640,7 +640,11 @@ components:
               $ref: 'common.yaml#/components/schemas/TsMs'
             handed_over:
               type: array
-              description: local only. Where the report went, and whether the recipient picked it up within the hour.
+              description: >
+                local only. Where the report went, and whether the recipient picked it up
+                within the hour, in the order of recipients in the submit answer. A
+                recipient that refused the announcement or could not be reached stays
+                pending until the hour is over.
               items:
                 type: object
                 required: [kind, server_name, state]
@@ -650,7 +654,9 @@ components:
                     description: The recipient; the directory's host name for kind directory.
                     $ref: 'common.yaml#/components/schemas/ServerName'
                   state:
-                    description: pending, announced and not yet picked up; picked_up; expired, not picked up within the hour.
+                    description: >
+                      pending: not picked up yet, announced or not; picked_up; expired: not
+                      picked up within the hour.
                     enum: [pending, picked_up, expired]
             resolution:
               type: object
