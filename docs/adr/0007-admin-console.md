@@ -34,7 +34,7 @@
 2. 由 `governance` 子包在 `/admin/` 提供网页（`usir_synapse/governance/console.py`），只在配置了 `governance: {admin_ui_dir: <目录>}` 时提供，不配就是 404：
    - 启动时把目录里的文件读进内存，只认构建会产生的文件类型，跳过隐藏文件和符号链接，单个文件不超过 5 MiB、合计不超过 20 MiB。没有 `index.html` 就启动失败，提示先构建。
    - `/admin/` 和 `/admin/` 下其他不是文件的路径都答 `index.html`；`assets/` 下找不到的文件答 404；`/admin` 用 308 转到 `/admin/`。
-   - 每个应答都带安全头：`Content-Security-Policy`（`default-src 'none'`，脚本、样式、字体、连接、清单只许本站，图片另许 `data:`，`base-uri`、`form-action` 是 `'none'`，`frame-ancestors 'none'`）、`X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY`、`Referrer-Policy: no-referrer`、`Cross-Origin-Opener-Policy` 和 `Cross-Origin-Resource-Policy` 都是 `same-origin`，还有关掉摄像头、麦克风、定位和支付的 `Permissions-Policy`。
+   - 每个应答都带安全头：`Content-Security-Policy`（`default-src 'none'`，脚本、样式、字体、连接、清单只许本站，图片另许 `data:`，官方服务器的连接另许目录的来源（第 6 条），`base-uri`、`form-action` 是 `'none'`，`frame-ancestors 'none'`）、`X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY`、`Referrer-Policy: no-referrer`、`Cross-Origin-Opener-Policy` 和 `Cross-Origin-Resource-Policy` 都是 `same-origin`，还有关掉摄像头、麦克风、定位和支付的 `Permissions-Policy`。
    - `index.html` 不缓存（`no-store`），`assets/` 下的文件缓存一年（`immutable`），其余 `no-cache`。
 3. 登录的顺序：网页读到 `#link=` 后先用 `history.replaceState` 去掉它，不论格式对不对；格式不对的不发请求，直接提示链接无效。格式对的交给 `POST /session`，然后读 `GET /session` 显示操作人和到期时间。Cookie 是 HttpOnly，网页拿不到任何凭据，也不往 `localStorage` 写东西。会话到期时网页自己切回登录提示，任何接口答 401 时也一样。
 4. 构建和部署：
@@ -43,6 +43,11 @@
    - 安装出的服务器（WP1）：`install.sh` 先构建这个镜像，作为命名的构建上下文交给 Synapse 镜像，`COPY --from=admin-ui /dist /usr/local/share/usir/admin-ui`，`server.yaml` 的 `governance` 加 `admin_ui_dir`。以后发布流水线出预构建的镜像。
    - 入口代理不用改：`/admin/` 走兜底的转发到 Synapse。
 5. CI（WP0 的 `web.yml`）：`npm ci`、`npm run check`（tsc 和 Biome）、`npm test`、`npm run build`、`npm run licenses`。许可检查（`tools/check-licenses.ts`）读 `package-lock.json`，所有平台的包、构建工具也算，只许 Apache-2.0、BSD-2-Clause、BSD-3-Clause、ISC、MIT 和按文件生效的 MPL-2.0，按 SPDX 表达式判断（OR 一边满足即可，AND 两边都要，带 WITH 例外的不许）。
+6. 目录的页面只在官方服务器的后台里有（R03-15：项目方管理官方服务器和目录）：
+   - 网页登录后取一次 `POST /directory_assertion`。答 404 的不是官方服务器，不显示目录；答 200 时显示，按答复里的 `directory_url` 在浏览器里直接调目录的 `/admin/v1`，断言放在 `Authorization` 头里，不带 Cookie。
+   - 断言只放在内存里，快到期时重新取；目录答 401 时也重新取一次，还是 401 就提示后台和目录的配置对不上。
+   - `directory_url` 是模块选项 `directory_console_url`，默认是目录部分的 `url`。两者不同的情形是模块和浏览器经不同的地址到达目录，比如开发环境里模块走内部网络。模块在 `connect-src` 里只多放行它的来源；目录的 `[admin] origins` 写后台所在的来源。
+   - 不经模块转发：转发要么让模块替浏览器出示断言，要么在模块里再开一组管理接口，都多出一处要管的权限；目录本来就要核对断言和跨域。
 
 ## 理由
 
@@ -63,6 +68,6 @@ Node 26 而不是 22：26 在 2026 年 10 月成为长期支持版，支持到 2
 ## 影响
 
 - WP10：`web/admin` 和 `console.py` 归本工作包。接下来按 `admin-governance.yaml` 逐页做举报、账号、社群、文件和屏蔽名单，WP1 的邀请码和可调数值也放进后台；开发环境接好以后加浏览器里的登录流程测试。
-- WP0：`web.yml` 读 `.nvmrc`，跑上面五个脚本；开发环境加 `admin-ui` 服务和命名卷，`compose.build-ca.yaml` 扩到它；冒烟测试经入口代理取 `/admin/`，核对 200、`text/html` 和安全头；`web/admin/` 改动时也触发 server 流水线。ADR 索引的 0007 一行由 WP0 换成正式的一行。
+- WP0：`web.yml` 读 `.nvmrc`，跑上面五个脚本；开发环境加 `admin-ui` 服务和命名卷，`compose.build-ca.yaml` 扩到它；冒烟测试经入口代理取 `/admin/`，核对 200、`text/html` 和安全头；`web/admin/` 改动时也触发 server 流水线；开发环境的模块经内部网络到达目录，所以两台服务器要配上 `directory_console_url`，写目录在本机的地址。ADR 索引的 0007 一行由 WP0 换成正式的一行。
 - WP1：`install.sh` 和 Synapse 镜像带上网页，`server.yaml` 配 `admin_ui_dir`。后台会话的限速说明由 WP1 改成如实的说法：标准入口下 `/_usir/admin/v1/session` 不带客户端地址，所有被拒的尝试共用一个限额；正确的链接从不限速，令牌也猜不出来。
 - 风险：安装要构建网页，多了 Node 镜像的下载和一次构建；发布流水线出预构建镜像以后就没有了。模块启动时读文件，换了网页要重启 Synapse，网页和模块一起发布，所以没有影响。内容安全策略不许内联脚本，Vite 的配置已经关掉内联资源和预加载的内联补丁，以后加依赖时要注意。
