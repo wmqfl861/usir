@@ -108,13 +108,31 @@ def _reject_constant(name: str) -> Any:
     raise SignatureError("float_not_allowed")
 
 
+#: Digits of the largest safe integer, 2^53 − 1: a longer integer is out of range
+#: before Python converts it (which refuses more than 4300 digits with a bare ValueError).
+_MAX_DIGITS = len(str(MAX_SAFE_INTEGER))
+
+
+def _parse_int(text: str) -> int:
+    if len(text.lstrip("-")) > _MAX_DIGITS:
+        raise SignatureError("integer_out_of_range")
+    return int(text)
+
+
 def parse_json(text: str) -> Any:
-    """Parse JSON text the way verifiers must: no duplicate keys, no NaN or Infinity."""
+    """Parse JSON text the way verifiers must: no duplicate keys, no NaN or Infinity, no
+    integer longer than the largest safe one. Anything else that is not JSON, including
+    nesting too deep for the parser, is ``invalid_json``."""
     try:
         return json.loads(
-            text, object_pairs_hook=_reject_duplicates, parse_constant=_reject_constant
+            text,
+            object_pairs_hook=_reject_duplicates,
+            parse_constant=_reject_constant,
+            parse_int=_parse_int,
         )
-    except (json.JSONDecodeError, RecursionError):
+    except SignatureError:
+        raise
+    except (ValueError, RecursionError):  # json.JSONDecodeError is a ValueError
         raise SignatureError("invalid_json") from None
 
 
