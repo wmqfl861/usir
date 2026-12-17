@@ -213,8 +213,8 @@ DEV_LOGIN_SCHEMA = "$ref at /paths/~1_usir~1client~1v1~1auth~1dev~1login/post/re
         ),
         (
             "      security: []\n",
-            "      security: [{matrixAccessToken: []}]\n",
-            "POST /_usir/client/v1/auth/dev/login: security scheme matrixAccessToken is not declared",
+            "      security: [{adminSession: []}]\n",
+            "POST /_usir/client/v1/auth/dev/login: security scheme adminSession is not declared",
         ),
     ],
 )

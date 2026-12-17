@@ -4,12 +4,15 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import quote
 
 import pytest
 from synapse.api.errors import SynapseError
+from synapse.api.room_versions import KNOWN_ROOM_VERSIONS
+from synapse.events import make_event_from_dict
 from synapse.util.frozenutils import freeze
 from twisted.internet import defer
 
@@ -63,6 +66,16 @@ LOCAL_DM = rid("d")  # a private chat started here
 UNKNOWN = rid("u")  # a room this server has none of
 
 
+class Unsigned:
+    """Like the ``unsigned`` of Synapse's events (a Rust type): ``get``, but no Mapping."""
+
+    def __init__(self, values: dict[str, Any] | None = None) -> None:
+        self._values = dict(values or {})
+
+    def get(self, key: str, default: Any = None) -> Any:
+        return self._values.get(key, default)
+
+
 @dataclass
 class Event:
     sender: str
@@ -70,7 +83,7 @@ class Event:
     state_key: str | None
     content: Any = field(default_factory=dict)
     room_id: str = ""
-    unsigned: dict[str, Any] = field(default_factory=dict)
+    unsigned: Unsigned = field(default_factory=Unsigned)
 
     def is_state(self) -> bool:
         return self.state_key is not None
@@ -409,7 +422,7 @@ def test_invites_into_a_blocked_community_are_refused(world: World) -> None:
     assert world.check("user_may_invite", ALICE, CAROL, OTHER_SPACE) == NOT_SPAM
 
     def invite(room_id: str, stripped: Any = None) -> Event:
-        unsigned = {} if stripped is None else {"invite_room_state": stripped}
+        unsigned = Unsigned({} if stripped is None else {"invite_room_state": stripped})
         return Event(CAROL, "m.room.member", ALICE, {"membership": "invite"}, room_id, unsigned)
 
     assert refused(world.check("federated_user_may_invite", invite(SPACE)))
@@ -446,9 +459,45 @@ def test_odd_stripped_state_neither_breaks_nor_blocks(world: World, stripped: An
         ALICE,
         {"membership": "invite"},
         rid("n"),
-        {"invite_room_state": stripped},
+        Unsigned({"invite_room_state": stripped}),
     )
     assert world.check("federated_user_may_invite", event) == NOT_SPAM
+
+
+def real_invite(room_id: str, stripped: list[dict[str, Any]] | None) -> Any:
+    """An invite as Synapse hands it to the callback: its own event type, whose
+    ``unsigned`` is no Mapping."""
+    unsigned = {} if stripped is None else {"invite_room_state": stripped}
+    return make_event_from_dict(
+        {
+            "type": "m.room.member",
+            "state_key": ALICE,
+            "sender": CAROL,
+            "room_id": room_id,
+            "content": {"membership": "invite"},
+            "origin_server_ts": 1,
+            "auth_events": [],
+            "prev_events": [],
+            "depth": 1,
+            "hashes": {"sha256": "aGFzaA"},
+            "signatures": {},
+            "unsigned": unsigned,
+        },
+        KNOWN_ROOM_VERSIONS["12"],
+    )
+
+
+def test_the_stripped_state_of_synapses_own_events_is_read(world: World) -> None:
+    world.block(SPACE)
+    new = rid("n")
+    channel = {"type": CHANNEL_MARKER, "state_key": "", "content": marker(SPACE)}
+    event = real_invite(new, [channel])
+    assert not isinstance(event.unsigned, Mapping)
+
+    assert refused(world.check("federated_user_may_invite", event))
+    assert world.check("federated_user_may_invite", real_invite(new, None)) == NOT_SPAM
+    other = {"type": CHANNEL_MARKER, "state_key": "", "content": marker(OTHER_SPACE)}
+    assert world.check("federated_user_may_invite", real_invite(new, [other])) == NOT_SPAM
 
 
 def test_nothing_is_read_without_blocked_communities(world: World) -> None:

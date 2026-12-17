@@ -17,6 +17,11 @@
 //! [`direct_chats_keep_third_accounts_out`]; the account that plays the
 //! server's part there acts through the ordinary interface, which a
 //! dishonest server can do on its own as well.
+//!
+//! The cases of secret storage change the account data through the harness
+//! as a dishonest server could ([`MatrixHarness::put_account_data`]). Each
+//! passphrase costs the real client a key derivation of seconds, so most
+//! cases use recovery keys.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -24,14 +29,17 @@ use std::time::Duration;
 use async_trait::async_trait;
 use futures::{FutureExt, StreamExt};
 use serde_json::{Value, json};
+use usir_types::crypto::{RecoveryKey, RecoveryOutcome, RecoveryPassphrase, RecoverySecret, RecoveryState};
 use usir_types::error::codes::{
-    M_BAD_STATE, M_FORBIDDEN, M_INVALID_PARAM, M_KEY_TOO_LARGE, M_NOT_FOUND, M_PROFILE_TOO_LARGE,
+    INVALID_INPUT, M_BAD_STATE, M_FORBIDDEN, M_INVALID_PARAM, M_KEY_TOO_LARGE, M_NOT_FOUND, M_PROFILE_TOO_LARGE,
 };
 use usir_types::matrix::{
     CreateRoom, DeviceTarget, EventEncryption, KeyRule, KeyRuleAlert, Member, Membership, RoomEvent, StateEvent,
     SyncItem, ToDeviceEvent, codes,
 };
-use usir_types::{CryptoGateway, DeviceId, ErrorKind, EventId, MasterKey, MatrixGateway, RoomId, Timestamp, UserId};
+use usir_types::{
+    CryptoGateway, DeviceId, ErrorKind, EventId, MasterKey, MatrixGateway, RoomId, SecretBytes, Timestamp, UserId,
+};
 
 use super::base64_unpadded;
 
@@ -68,6 +76,18 @@ pub trait MatrixHarness: Send + Sync {
     /// A new account with a fresh random name, logged in on a new device,
     /// without cross-signing.
     async fn new_account(&self) -> TestAccount;
+
+    /// Another device of the account of `account`, logged in with a new
+    /// device ID and nothing on it yet.
+    async fn new_device(&self, account: &TestAccount) -> TestAccount;
+
+    /// The global account data `event_type` of `account` as the server
+    /// keeps it; `None` when there is none.
+    async fn account_data(&self, account: &TestAccount, event_type: &str) -> Option<Value>;
+
+    /// The server changes the global account data `event_type` of
+    /// `account`, as a dishonest one could.
+    async fn put_account_data(&self, account: &TestAccount, event_type: &str, content: Value);
 
     /// How long one sync may wait for news.
     fn sync_timeout(&self) -> Duration {
@@ -134,6 +154,16 @@ macro_rules! matrix_conformance_tests {
             history_invites_need_a_community_rule,
             room_key_exports,
             room_key_exports_need_the_earliest_index,
+            recovery_restores_cross_signing_on_a_new_device,
+            recovery_keys_open_secret_storage,
+            secret_storage_needs_the_app_parameters,
+            enabling_recovery_needs_the_private_keys,
+            enabling_recovery_again_starts_over,
+            changing_the_recovery_secret_moves_every_secret,
+            interrupted_changes_can_be_run_again,
+            key_backups_are_recovered,
+            app_secrets_in_secret_storage,
+            recovery_refuses_keys_of_another_identity,
         );
     };
     (@cases $harness:expr; $($case:ident),* $(,)?) => {
@@ -449,6 +479,19 @@ pub async fn peers_see_the_master_key(harness: &dyn MatrixHarness) {
         .expect("alice after");
     assert_eq!(seen.master_key, own.master_key);
     assert!(!seen.verified);
+    let fetched = bob
+        .crypto
+        .fetch_peer_cross_signing(&alice.user_id)
+        .await
+        .expect("alice fetched");
+    assert_eq!(fetched, seen);
+    let carol = harness.new_account().await;
+    let unset = bob
+        .crypto
+        .fetch_peer_cross_signing(&carol.user_id)
+        .await
+        .expect("carol fetched");
+    assert_eq!(unset.master_key, None);
 }
 
 /// G0 item 4, room part: an encrypted message each way, decrypted on the
@@ -1528,4 +1571,694 @@ pub async fn room_key_exports_need_the_earliest_index(harness: &dyn MatrixHarnes
         .await
         .expect("bob exports both");
     assert_eq!(own.len(), 2, "bob's invite started a new session");
+}
+
+// -- secret storage and recovery -------------------------------------------------
+
+const DEFAULT_KEY: &str = "m.secret_storage.default_key";
+const CROSS_SIGNING_SECRETS: [&str; 3] = [
+    "m.cross_signing.master",
+    "m.cross_signing.self_signing",
+    "m.cross_signing.user_signing",
+];
+const BACKUP_SECRET: &str = "m.megolm_backup.v1";
+const RECORD_KEY: &str = "org.usir.record_key";
+const BASE58: &[u8] = b"123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+
+fn passphrase(text: &str) -> RecoverySecret {
+    RecoverySecret::Passphrase(RecoveryPassphrase::new(text.to_owned()).expect("a passphrase long enough"))
+}
+
+fn new_recovery_key(account: &TestAccount) -> RecoverySecret {
+    RecoverySecret::Key(account.crypto.generate_recovery_key().expect("a new recovery key"))
+}
+
+fn assert_refused<T: std::fmt::Debug>(result: usir_types::Result<T>, kind: ErrorKind, code: &str, what: &str) {
+    let error = result.expect_err(what);
+    assert_eq!((error.kind, error.code.as_str()), (kind, code), "{what}: {error:?}");
+}
+
+fn description_type(key_id: &str) -> String {
+    format!("m.secret_storage.key.{key_id}")
+}
+
+/// The ID of the default secret storage key of `account`.
+async fn default_key_id(harness: &dyn MatrixHarness, account: &TestAccount) -> String {
+    let content = harness.account_data(account, DEFAULT_KEY).await.expect("a default key");
+    content["key"].as_str().expect("the ID of the default key").to_owned()
+}
+
+/// The IDs of the keys that secret `name` of `account` has copies under.
+async fn copy_key_ids(harness: &dyn MatrixHarness, account: &TestAccount, name: &str) -> Vec<String> {
+    harness
+        .account_data(account, name)
+        .await
+        .and_then(|content| {
+            content["encrypted"]
+                .as_object()
+                .map(|copies| copies.keys().cloned().collect())
+        })
+        .unwrap_or_default()
+}
+
+/// Puts the copies of the earlier `content` of secret `name` next to its
+/// current ones, as a change that stopped half-way leaves them.
+async fn add_copies(harness: &dyn MatrixHarness, account: &TestAccount, name: &str, content: &Value) {
+    let mut current = harness.account_data(account, name).await.expect("the secret");
+    let copies = current["encrypted"].as_object_mut().expect("its copies");
+    for (key_id, copy) in content["encrypted"].as_object().expect("the earlier copies") {
+        copies.insert(key_id.clone(), copy.clone());
+    }
+    harness.put_account_data(account, name, current).await;
+}
+
+async fn recovery_state(account: &TestAccount) -> RecoveryState {
+    account.crypto.recovery_state().await.expect("the recovery state")
+}
+
+/// C7 recovery with a passphrase: secret storage set up on one device gives
+/// a new device of the account the private cross-signing keys, with which
+/// it signs itself.
+pub async fn recovery_restores_cross_signing_on_a_new_device(harness: &dyn MatrixHarness) {
+    let alice = cross_signed_account(harness).await;
+    assert_eq!(recovery_state(&alice).await, RecoveryState::Disabled);
+    let secret = passphrase("correct horse battery staple");
+    alice.crypto.enable_recovery(&secret).await.expect("enable recovery");
+    assert_eq!(recovery_state(&alice).await, RecoveryState::Enabled);
+    let master_key = alice.crypto.own_cross_signing().await.expect("own state").master_key;
+
+    let second = harness.new_device(&alice).await;
+    let before = second.crypto.own_cross_signing().await.expect("before recovery");
+    assert_eq!(before.master_key, master_key);
+    assert!(!before.has_private_keys);
+    assert!(!before.device_signed);
+    assert_refused(
+        second.crypto.recover(&passphrase("wrong horse battery staple")).await,
+        ErrorKind::InvalidInput,
+        codes::RECOVERY_SECRET_WRONG,
+        "a wrong passphrase",
+    );
+    assert_refused(
+        second.crypto.recover(&new_recovery_key(&second)).await,
+        ErrorKind::InvalidInput,
+        codes::RECOVERY_SECRET_WRONG,
+        "a recovery key for a passphrase",
+    );
+    let outcome = second.crypto.recover(&secret).await.expect("recover");
+    assert_eq!(outcome, RecoveryOutcome::WithoutKeyBackup);
+    let after = second.crypto.own_cross_signing().await.expect("after recovery");
+    assert_eq!(after.master_key, master_key);
+    assert!(after.has_private_keys);
+    assert!(after.device_signed);
+}
+
+/// A generated recovery key, in Matrix's format, opens secret storage with
+/// or without its spaces; other text does not, and a refusal changes
+/// nothing.
+pub async fn recovery_keys_open_secret_storage(harness: &dyn MatrixHarness) {
+    let alice = cross_signed_account(harness).await;
+    let key = alice.crypto.generate_recovery_key().expect("a recovery key");
+    let text = key.expose().to_owned();
+    let groups: Vec<&str> = text.split(' ').collect();
+    assert_eq!(groups.len(), 12, "twelve groups");
+    assert!(
+        groups
+            .iter()
+            .all(|group| group.len() == 4 && group.bytes().all(|b| BASE58.contains(&b))),
+        "groups of four base58 characters"
+    );
+    let other = alice.crypto.generate_recovery_key().expect("another recovery key");
+    assert_ne!(other.expose(), text, "recovery keys are random");
+    alice
+        .crypto
+        .enable_recovery(&RecoverySecret::Key(key))
+        .await
+        .expect("enable recovery");
+
+    let second = harness.new_device(&alice).await;
+    assert_refused(
+        second.crypto.recover(&RecoverySecret::Key(other)).await,
+        ErrorKind::InvalidInput,
+        codes::RECOVERY_SECRET_WRONG,
+        "another recovery key",
+    );
+    assert_refused(
+        second
+            .crypto
+            .recover(&RecoverySecret::Key(RecoveryKey::new("not a recovery key".to_owned())))
+            .await,
+        ErrorKind::InvalidInput,
+        codes::RECOVERY_KEY_MALFORMED,
+        "text that is no recovery key",
+    );
+    // One character typed wrong: almost always the parity byte catches it.
+    let mut typo: Vec<char> = text.chars().collect();
+    typo[10] = if typo[10] == 'z' { 'y' } else { 'z' };
+    let typo = RecoveryKey::new(typo.into_iter().collect());
+    let error = second
+        .crypto
+        .recover(&RecoverySecret::Key(typo))
+        .await
+        .expect_err("a typo");
+    assert_eq!(error.kind, ErrorKind::InvalidInput);
+    assert!(
+        [codes::RECOVERY_KEY_MALFORMED, codes::RECOVERY_SECRET_WRONG].contains(&error.code.as_str()),
+        "{error:?}"
+    );
+    assert_refused(
+        second.crypto.recover(&passphrase("a passphrase for a key")).await,
+        ErrorKind::InvalidInput,
+        codes::RECOVERY_SECRET_WRONG,
+        "a passphrase for a key without one",
+    );
+    let unchanged = second.crypto.own_cross_signing().await.expect("after the refusals");
+    assert!(!unchanged.has_private_keys);
+    assert!(!unchanged.device_signed);
+
+    let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+    let outcome = second
+        .crypto
+        .recover(&RecoverySecret::Key(RecoveryKey::new(compact)))
+        .await
+        .expect("recover with the key typed without spaces");
+    assert_eq!(outcome, RecoveryOutcome::WithoutKeyBackup);
+    let own = second.crypto.own_cross_signing().await.expect("after recovery");
+    assert!(own.has_private_keys);
+    assert!(own.device_signed);
+}
+
+/// A server cannot make a device derive a key with parameters the app does
+/// not open (C7 `identity.md`): a huge iteration count would stall it. Such
+/// a description counts as no secret storage, is refused before anything
+/// is derived from the secret, and enabling recovery replaces it. From 1 to
+/// 1000000 iterations are opened.
+pub async fn secret_storage_needs_the_app_parameters(harness: &dyn MatrixHarness) {
+    let alice = cross_signed_account(harness).await;
+    let key = new_recovery_key(&alice);
+    alice.crypto.enable_recovery(&key).await.expect("enable recovery");
+    let key_id = default_key_id(harness, &alice).await;
+    let event_type = description_type(&key_id);
+    let description = harness
+        .account_data(&alice, &event_type)
+        .await
+        .expect("the key description");
+    let second = harness.new_device(&alice).await;
+
+    for iterations in [1, 1_000_000] {
+        let mut changed = description.clone();
+        changed["passphrase"] = json!({ "algorithm": "m.pbkdf2", "salt": "salt", "iterations": iterations });
+        harness.put_account_data(&alice, &event_type, changed).await;
+        assert_eq!(recovery_state(&second).await, RecoveryState::Enabled, "{iterations}");
+    }
+
+    let mut tampered = Vec::new();
+    for info in [
+        json!({ "algorithm": "m.pbkdf2", "salt": "salt", "iterations": 4_000_000_000_u64 }),
+        json!({ "algorithm": "m.pbkdf2", "salt": "salt", "iterations": 0 }),
+        json!({ "algorithm": "m.pbkdf2", "salt": "salt", "iterations": 1_000_001 }),
+        json!({ "algorithm": "m.pbkdf2", "salt": "salt", "iterations": 500_000.5 }),
+        json!({ "algorithm": "m.pbkdf2", "salt": "salt", "iterations": 500_000, "bits": 128 }),
+        json!({ "algorithm": "org.example.scrypt", "salt": "salt", "iterations": 500_000 }),
+        json!({ "algorithm": "m.pbkdf2", "salt": "s".repeat(257), "iterations": 500_000 }),
+    ] {
+        let mut changed = description.clone();
+        changed["passphrase"] = info;
+        tampered.push(changed);
+    }
+    let mut without_check = description.clone();
+    without_check.as_object_mut().expect("an object").remove("mac");
+    tampered.push(without_check);
+    let mut other_algorithm = description.clone();
+    other_algorithm["algorithm"] = json!("org.example.secret_storage");
+    tampered.push(other_algorithm);
+
+    for changed in &tampered {
+        harness.put_account_data(&alice, &event_type, changed.clone()).await;
+        assert_eq!(recovery_state(&second).await, RecoveryState::Disabled, "{changed}");
+        for secret in [key.clone(), passphrase("a passphrase to derive")] {
+            assert_refused(
+                second.crypto.recover(&secret).await,
+                ErrorKind::Conflict,
+                codes::RECOVERY_PARAMS_REJECTED,
+                &changed.to_string(),
+            );
+        }
+    }
+    harness.put_account_data(&alice, &event_type, json!({})).await;
+    assert_eq!(recovery_state(&second).await, RecoveryState::Disabled);
+    assert_refused(
+        second.crypto.recover(&key).await,
+        ErrorKind::Conflict,
+        codes::RECOVERY_DISABLED,
+        "an emptied description",
+    );
+    harness.put_account_data(&alice, &event_type, description).await;
+    assert_eq!(recovery_state(&second).await, RecoveryState::Enabled);
+
+    harness.put_account_data(&alice, &event_type, tampered[1].clone()).await;
+    alice.crypto.enable_recovery(&key).await.expect("enable recovery again");
+    assert_ne!(default_key_id(harness, &alice).await, key_id, "a new key");
+    assert_eq!(harness.account_data(&alice, &event_type).await, Some(json!({})));
+    let outcome = second.crypto.recover(&key).await.expect("recover");
+    assert_eq!(outcome, RecoveryOutcome::WithoutKeyBackup);
+}
+
+/// Only a device that holds the account's current private cross-signing
+/// keys sets up secret storage.
+pub async fn enabling_recovery_needs_the_private_keys(harness: &dyn MatrixHarness) {
+    let carol = harness.new_account().await;
+    assert_refused(
+        carol.crypto.enable_recovery(&new_recovery_key(&carol)).await,
+        ErrorKind::Conflict,
+        codes::CROSS_SIGNING_KEYS_MISSING,
+        "an account without cross-signing",
+    );
+    let alice = cross_signed_account(harness).await;
+    let second = harness.new_device(&alice).await;
+    assert_refused(
+        second.crypto.enable_recovery(&new_recovery_key(&second)).await,
+        ErrorKind::Conflict,
+        codes::CROSS_SIGNING_KEYS_MISSING,
+        "a device without the private keys",
+    );
+    assert_eq!(recovery_state(&alice).await, RecoveryState::Disabled);
+    assert_refused(
+        second.crypto.recover(&new_recovery_key(&second)).await,
+        ErrorKind::Conflict,
+        codes::RECOVERY_DISABLED,
+        "no secret storage",
+    );
+}
+
+/// Enabling recovery again with the same secret keeps the key. With
+/// another secret it starts over: the app's secrets stay under the earlier
+/// key, which a change from it then moves.
+pub async fn enabling_recovery_again_starts_over(harness: &dyn MatrixHarness) {
+    let alice = cross_signed_account(harness).await;
+    let first = new_recovery_key(&alice);
+    alice.crypto.enable_recovery(&first).await.expect("enable recovery");
+    let first_id = default_key_id(harness, &alice).await;
+    alice.crypto.enable_recovery(&first).await.expect("the same again");
+    assert_eq!(
+        default_key_id(harness, &alice).await,
+        first_id,
+        "the same secret keeps its key"
+    );
+    let record = SecretBytes::new(b"record key".to_vec());
+    alice
+        .crypto
+        .set_secret(&first, RECORD_KEY, &record)
+        .await
+        .expect("store the record key");
+
+    let second = new_recovery_key(&alice);
+    alice.crypto.enable_recovery(&second).await.expect("start over");
+    let second_id = default_key_id(harness, &alice).await;
+    assert_ne!(second_id, first_id);
+    for name in CROSS_SIGNING_SECRETS {
+        assert_eq!(
+            copy_key_ids(harness, &alice, name).await,
+            std::slice::from_ref(&second_id),
+            "{name}"
+        );
+    }
+    assert_eq!(
+        copy_key_ids(harness, &alice, RECORD_KEY).await,
+        std::slice::from_ref(&first_id)
+    );
+    assert_ne!(
+        harness.account_data(&alice, &description_type(&first_id)).await,
+        Some(json!({})),
+        "the record key still needs the first key"
+    );
+    assert_eq!(alice.crypto.secret(&second, RECORD_KEY).await.expect("read"), None);
+
+    alice
+        .crypto
+        .change_recovery_secret(&first, &second)
+        .await
+        .expect("move the rest");
+    assert_eq!(default_key_id(harness, &alice).await, second_id);
+    assert_eq!(
+        copy_key_ids(harness, &alice, RECORD_KEY).await,
+        std::slice::from_ref(&second_id)
+    );
+    assert_eq!(
+        harness.account_data(&alice, &description_type(&first_id)).await,
+        Some(json!({}))
+    );
+    let moved = alice
+        .crypto
+        .secret(&second, RECORD_KEY)
+        .await
+        .expect("read")
+        .expect("the record key");
+    assert_eq!(moved.expose(), record.expose());
+}
+
+/// Changing the secret re-encrypts every secret under a new key, which
+/// becomes the default, and leaves nothing under the old one.
+pub async fn changing_the_recovery_secret_moves_every_secret(harness: &dyn MatrixHarness) {
+    let alice = cross_signed_account(harness).await;
+    let old = new_recovery_key(&alice);
+    alice.crypto.enable_recovery(&old).await.expect("enable recovery");
+    let record = SecretBytes::new(b"record key of alice".to_vec());
+    alice
+        .crypto
+        .set_secret(&old, RECORD_KEY, &record)
+        .await
+        .expect("store the record key");
+    let old_id = default_key_id(harness, &alice).await;
+
+    let new = passphrase("a new passphrase for alice");
+    assert_refused(
+        alice
+            .crypto
+            .change_recovery_secret(&new_recovery_key(&alice), &new)
+            .await,
+        ErrorKind::InvalidInput,
+        codes::RECOVERY_SECRET_WRONG,
+        "a wrong current secret",
+    );
+    alice
+        .crypto
+        .change_recovery_secret(&old, &new)
+        .await
+        .expect("change the secret");
+    let new_id = default_key_id(harness, &alice).await;
+    assert_ne!(new_id, old_id);
+    for name in CROSS_SIGNING_SECRETS.into_iter().chain([RECORD_KEY]) {
+        assert_eq!(
+            copy_key_ids(harness, &alice, name).await,
+            std::slice::from_ref(&new_id),
+            "{name}"
+        );
+    }
+    assert_eq!(
+        harness.account_data(&alice, &description_type(&old_id)).await,
+        Some(json!({}))
+    );
+    assert_eq!(recovery_state(&alice).await, RecoveryState::Enabled);
+    let read = alice
+        .crypto
+        .secret(&new, RECORD_KEY)
+        .await
+        .expect("read")
+        .expect("the record key");
+    assert_eq!(read.expose(), record.expose());
+    assert_refused(
+        alice.crypto.secret(&old, RECORD_KEY).await,
+        ErrorKind::InvalidInput,
+        codes::RECOVERY_SECRET_WRONG,
+        "the old secret",
+    );
+}
+
+/// A change of the secret that stopped half-way finishes when it is run
+/// again with the same secrets, on any device of the account.
+pub async fn interrupted_changes_can_be_run_again(harness: &dyn MatrixHarness) {
+    let alice = cross_signed_account(harness).await;
+    let old = new_recovery_key(&alice);
+    alice.crypto.enable_recovery(&old).await.expect("enable recovery");
+    let record = SecretBytes::new(b"record key".to_vec());
+    alice
+        .crypto
+        .set_secret(&old, RECORD_KEY, &record)
+        .await
+        .expect("store the record key");
+    let names: Vec<&str> = CROSS_SIGNING_SECRETS.into_iter().chain([RECORD_KEY]).collect();
+    let old_id = default_key_id(harness, &alice).await;
+    let old_description = harness
+        .account_data(&alice, &description_type(&old_id))
+        .await
+        .expect("the old description");
+    let mut old_copies = Vec::new();
+    for name in &names {
+        old_copies.push(harness.account_data(&alice, name).await.expect("a secret"));
+    }
+    let new = new_recovery_key(&alice);
+    alice
+        .crypto
+        .change_recovery_secret(&old, &new)
+        .await
+        .expect("change the secret");
+    let new_id = default_key_id(harness, &alice).await;
+
+    // Stopped after the new key became the default, before the old copies
+    // and the old description went.
+    harness
+        .put_account_data(&alice, &description_type(&old_id), old_description.clone())
+        .await;
+    for (name, copies) in names.iter().zip(&old_copies) {
+        add_copies(harness, &alice, name, copies).await;
+    }
+    alice
+        .crypto
+        .change_recovery_secret(&old, &new)
+        .await
+        .expect("run the change again");
+    assert_eq!(default_key_id(harness, &alice).await, new_id);
+    for name in &names {
+        assert_eq!(
+            copy_key_ids(harness, &alice, name).await,
+            std::slice::from_ref(&new_id),
+            "{name}"
+        );
+    }
+    assert_eq!(
+        harness.account_data(&alice, &description_type(&old_id)).await,
+        Some(json!({}))
+    );
+
+    // Stopped before the new key became the default, as a key rotation
+    // between its steps 2 and 4 (C7 `identity.md`): the new secret already
+    // opens everything, from the key that the copies name.
+    harness
+        .put_account_data(&alice, DEFAULT_KEY, json!({ "key": old_id }))
+        .await;
+    harness
+        .put_account_data(&alice, &description_type(&old_id), old_description)
+        .await;
+    for (name, copies) in names.iter().zip(&old_copies) {
+        add_copies(harness, &alice, name, copies).await;
+    }
+    let second = harness.new_device(&alice).await;
+    let outcome = second.crypto.recover(&new).await.expect("recover from the new key");
+    assert_eq!(outcome, RecoveryOutcome::WithoutKeyBackup);
+    let read = second
+        .crypto
+        .secret(&new, RECORD_KEY)
+        .await
+        .expect("read")
+        .expect("the record key");
+    assert_eq!(read.expose(), record.expose());
+    let third = harness.new_device(&alice).await;
+    let outcome = third.crypto.recover(&old).await.expect("recover from the old key");
+    assert_eq!(outcome, RecoveryOutcome::WithoutKeyBackup);
+
+    // Run again on a device that took the private keys from secret storage.
+    second
+        .crypto
+        .change_recovery_secret(&old, &new)
+        .await
+        .expect("run the change again on another device");
+    assert_eq!(
+        default_key_id(harness, &alice).await,
+        new_id,
+        "the new key of the first run"
+    );
+    for name in &names {
+        assert_eq!(
+            copy_key_ids(harness, &alice, name).await,
+            std::slice::from_ref(&new_id),
+            "{name}"
+        );
+    }
+    assert_eq!(
+        harness.account_data(&alice, &description_type(&old_id)).await,
+        Some(json!({}))
+    );
+    assert_refused(
+        third.crypto.secret(&old, RECORD_KEY).await,
+        ErrorKind::InvalidInput,
+        codes::RECOVERY_SECRET_WRONG,
+        "the old secret after the change",
+    );
+}
+
+/// A new key backup version: its key goes into secret storage, from which a
+/// new device restores it along with the cross-signing keys. Without it
+/// there, secret storage is incomplete and a recovery leaves the backup
+/// out; without a cross-signing key, recovery fails.
+pub async fn key_backups_are_recovered(harness: &dyn MatrixHarness) {
+    let alice = cross_signed_account(harness).await;
+    let key = new_recovery_key(&alice);
+    assert_refused(
+        alice.crypto.reset_key_backup(&key).await,
+        ErrorKind::Conflict,
+        codes::RECOVERY_DISABLED,
+        "a key backup without secret storage",
+    );
+    alice.crypto.enable_recovery(&key).await.expect("enable recovery");
+    alice.crypto.reset_key_backup(&key).await.expect("a new key backup");
+    assert_eq!(recovery_state(&alice).await, RecoveryState::Enabled);
+    let key_id = default_key_id(harness, &alice).await;
+    assert_eq!(copy_key_ids(harness, &alice, BACKUP_SECRET).await, [key_id]);
+
+    let second = harness.new_device(&alice).await;
+    assert_eq!(
+        second.crypto.recover(&key).await.expect("recover"),
+        RecoveryOutcome::Complete
+    );
+
+    harness
+        .put_account_data(&alice, BACKUP_SECRET, json!({ "encrypted": {} }))
+        .await;
+    assert_eq!(recovery_state(&alice).await, RecoveryState::Incomplete);
+    let third = harness.new_device(&alice).await;
+    assert_eq!(
+        third
+            .crypto
+            .recover(&key)
+            .await
+            .expect("recover without the backup key"),
+        RecoveryOutcome::WithoutKeyBackup
+    );
+    // The second device has the backup key and stores it again.
+    second
+        .crypto
+        .enable_recovery(&key)
+        .await
+        .expect("enable on the second device");
+    assert_eq!(recovery_state(&alice).await, RecoveryState::Enabled);
+
+    harness
+        .put_account_data(&alice, CROSS_SIGNING_SECRETS[2], json!({ "encrypted": {} }))
+        .await;
+    assert_eq!(recovery_state(&alice).await, RecoveryState::Incomplete);
+    let fourth = harness.new_device(&alice).await;
+    assert_refused(
+        fourth.crypto.recover(&key).await,
+        ErrorKind::Conflict,
+        codes::RECOVERY_INCOMPLETE,
+        "without the user-signing key",
+    );
+}
+
+/// The app's own secrets, such as the record key of C7: stored under the
+/// default key, listed for changes of the key, names and values checked.
+pub async fn app_secrets_in_secret_storage(harness: &dyn MatrixHarness) {
+    let alice = cross_signed_account(harness).await;
+    let key = new_recovery_key(&alice);
+    assert_refused(
+        alice.crypto.secret(&key, RECORD_KEY).await,
+        ErrorKind::Conflict,
+        codes::RECOVERY_DISABLED,
+        "before secret storage",
+    );
+    alice.crypto.enable_recovery(&key).await.expect("enable recovery");
+    assert_eq!(alice.crypto.secret(&key, RECORD_KEY).await.expect("read"), None);
+    let first = SecretBytes::new(b"first value".to_vec());
+    alice.crypto.set_secret(&key, RECORD_KEY, &first).await.expect("store");
+    let replaced = SecretBytes::new("第二个值".as_bytes().to_vec());
+    alice
+        .crypto
+        .set_secret(&key, RECORD_KEY, &replaced)
+        .await
+        .expect("replace");
+    let other = harness.new_device(&alice).await;
+    let read = other
+        .crypto
+        .secret(&key, RECORD_KEY)
+        .await
+        .expect("read on another device")
+        .expect("the stored value");
+    assert_eq!(read.expose(), replaced.expose());
+    let key_id = default_key_id(harness, &alice).await;
+    assert_eq!(copy_key_ids(harness, &alice, RECORD_KEY).await, [key_id]);
+    let largest = SecretBytes::new(vec![b'x'; 64 * 1024]);
+    alice
+        .crypto
+        .set_secret(&key, "org.usir.test.largest", &largest)
+        .await
+        .expect("64 KiB");
+    assert_eq!(
+        harness.account_data(&alice, "org.usir.secret_names").await,
+        Some(json!({ "names": [RECORD_KEY, "org.usir.test.largest"] }))
+    );
+
+    for (name, value, what) in [
+        ("m.cross_signing.master", b"x".to_vec(), "a Matrix secret"),
+        ("org.usir.Record", b"x".to_vec(), "upper case"),
+        ("org.usir.secret_names", b"x".to_vec(), "the list of names"),
+        (RECORD_KEY, vec![0xff, 0xfe], "not UTF-8"),
+        (RECORD_KEY, vec![b'x'; 64 * 1024 + 1], "more than 64 KiB"),
+    ] {
+        assert_refused(
+            alice.crypto.set_secret(&key, name, &SecretBytes::new(value)).await,
+            ErrorKind::InvalidInput,
+            INVALID_INPUT,
+            what,
+        );
+    }
+    assert_refused(
+        alice.crypto.secret(&key, BACKUP_SECRET).await,
+        ErrorKind::InvalidInput,
+        INVALID_INPUT,
+        "reading a Matrix secret",
+    );
+    assert_refused(
+        alice.crypto.secret(&new_recovery_key(&alice), RECORD_KEY).await,
+        ErrorKind::InvalidInput,
+        codes::RECOVERY_SECRET_WRONG,
+        "another key",
+    );
+}
+
+/// Secret storage with the keys of another identity (the server copied
+/// another account's, or kept those of an earlier identity) changes nothing
+/// on the device; enabling recovery replaces it.
+pub async fn recovery_refuses_keys_of_another_identity(harness: &dyn MatrixHarness) {
+    let alice = cross_signed_account(harness).await;
+    let key = new_recovery_key(&alice);
+    alice.crypto.enable_recovery(&key).await.expect("enable recovery");
+    let bob = cross_signed_account(harness).await;
+    let key_id = default_key_id(harness, &alice).await;
+    let copied = [DEFAULT_KEY.to_owned(), description_type(&key_id)]
+        .into_iter()
+        .chain(CROSS_SIGNING_SECRETS.map(str::to_owned));
+    for event_type in copied {
+        let content = harness
+            .account_data(&alice, &event_type)
+            .await
+            .expect("alice's secret storage");
+        harness.put_account_data(&bob, &event_type, content).await;
+    }
+    // The state comes from what is stored where, without decrypting it.
+    assert_eq!(recovery_state(&bob).await, RecoveryState::Enabled);
+
+    let second = harness.new_device(&bob).await;
+    assert_refused(
+        second.crypto.recover(&key).await,
+        ErrorKind::Conflict,
+        codes::CROSS_SIGNING_MISMATCH,
+        "alice's keys for bob",
+    );
+    let own = second.crypto.own_cross_signing().await.expect("after the refusal");
+    assert!(!own.has_private_keys);
+    assert!(!own.device_signed);
+
+    let bobs_key = new_recovery_key(&bob);
+    bob.crypto
+        .enable_recovery(&bobs_key)
+        .await
+        .expect("enable recovery for bob");
+    assert_eq!(
+        harness.account_data(&bob, &description_type(&key_id)).await,
+        Some(json!({}))
+    );
+    assert_eq!(
+        second.crypto.recover(&bobs_key).await.expect("recover"),
+        RecoveryOutcome::WithoutKeyBackup
+    );
 }
