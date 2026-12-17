@@ -20,10 +20,10 @@ use usir_testkit::clock::ManualClock;
 use usir_testkit::matrix::{FakeMatrix, FakeMatrixClient};
 use usir_testkit::platform::SeededRng;
 use usir_types::matrix::{
-    CreateRoom, DeviceInfo, DeviceTarget, KeyRule, KeyRuleAlert, Member as RoomMember, Session, StateEvent,
-    ToDeviceReport,
+    CreateRoom, DeviceInfo, DeviceTarget, EventEncryption, KeyRule, KeyRuleAlert, Member as RoomMember, Session,
+    StateEvent, ToDeviceReport,
 };
-use usir_types::{DeviceId, EventId, MatrixGateway, RoomId, Timestamp, UserId};
+use usir_types::{CryptoGateway, DeviceId, EventId, MatrixGateway, RoomId, Timestamp, UserId};
 
 use super::*;
 use crate::events::ChannelKind;
@@ -203,12 +203,70 @@ impl Community {
         )
     }
 
+    /// The owner's app on the owner's device, ready for history invites:
+    /// cross-signing set up and the community followed.
+    async fn owner_app(&self) -> Member {
+        self.owner.bootstrap_cross_signing().await.unwrap();
+        let owner = Member::new(
+            Arc::new(self.owner.clone()),
+            Arc::new(MemoryArchive::new()),
+            self.clock.clone(),
+            user("owner"),
+        );
+        owner.engine.adopt(self.here()).await.unwrap();
+        owner
+    }
+
+    /// The owner's app on a device whose history invites fail over the
+    /// budget while the returned counter is above zero.
+    async fn owner_app_over_budget(&self) -> (Member, Arc<AtomicU32>) {
+        self.owner.bootstrap_cross_signing().await.unwrap();
+        let failing = Arc::new(AtomicU32::new(0));
+        let client = Flaky {
+            inner: self.owner.clone(),
+            joins_to_fail: Arc::new(AtomicU32::new(0)),
+            bundles_to_fail: failing.clone(),
+        };
+        let owner = Member::new(
+            Arc::new(client),
+            Arc::new(MemoryArchive::new()),
+            self.clock.clone(),
+            user("owner"),
+        );
+        owner.engine.adopt(self.here()).await.unwrap();
+        (owner, failing)
+    }
+
+    /// A member with cross-signing, whose device history invites reach.
+    async fn cross_signed_member(&self, localpart: &str) -> Member {
+        let client = self.server.logged_in_client(localpart).await;
+        client.bootstrap_cross_signing().await.unwrap();
+        Member::new(
+            Arc::new(client),
+            Arc::new(MemoryArchive::new()),
+            self.clock.clone(),
+            user(localpart),
+        )
+    }
+
+    /// A new member who applied and whom `approver`'s app approved.
+    async fn approved(&self, approver: &Member, localpart: &str) -> Member {
+        let member = self.cross_signed_member(localpart).await;
+        member.engine.apply(self.here(), Some("想一起读书")).await.unwrap();
+        approver.settle().await;
+        let sent = approver.engine.approve(&self.space, &member.id).await.unwrap();
+        assert_eq!(sent.stopped, None);
+        member.settle().await;
+        member
+    }
+
     /// A member whose joins fail with a network error while `failing` says.
     async fn flaky_member(&self, localpart: &str) -> (Member, Arc<AtomicU32>) {
         let failing = Arc::new(AtomicU32::new(0));
         let client = Flaky {
             inner: self.server.logged_in_client(localpart).await,
             joins_to_fail: failing.clone(),
+            bundles_to_fail: Arc::new(AtomicU32::new(0)),
         };
         let member = Member::new(
             Arc::new(client),
@@ -293,21 +351,27 @@ impl Member {
 }
 
 /// A device of [`FakeMatrix`] whose joins fail with a network error as long
-/// as `joins_to_fail` is above zero, counting down.
+/// as `joins_to_fail` is above zero, and whose history invites fail as the
+/// server refuses a key bundle over the account's daily budget (413
+/// `M_TOO_LARGE`) as long as `bundles_to_fail` is, each counting down.
 struct Flaky {
     inner: FakeMatrixClient,
     joins_to_fail: Arc<AtomicU32>,
+    bundles_to_fail: Arc<AtomicU32>,
+}
+
+fn count_down(counter: &AtomicU32) -> bool {
+    counter
+        .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+        .is_ok()
 }
 
 impl Flaky {
     fn fail(&self) -> usir_types::Result<()> {
-        match self
-            .joins_to_fail
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
-        {
-            Ok(_) => Err(usir_types::UsirError::network("join: connection reset")),
-            Err(_) => Ok(()),
+        if count_down(&self.joins_to_fail) {
+            return Err(usir_types::UsirError::network("join: connection reset"));
         }
+        Ok(())
     }
 }
 
@@ -333,6 +397,19 @@ impl MatrixGateway for Flaky {
     }
     async fn invite(&self, room: &RoomId, user: &UserId) -> usir_types::Result<()> {
         self.inner.invite(room, user).await
+    }
+    async fn invite_with_history(&self, room: &RoomId, user: &UserId, since: Timestamp) -> usir_types::Result<()> {
+        if count_down(&self.bundles_to_fail) {
+            return Err(usir_types::UsirError::new(
+                usir_types::ErrorKind::InvalidInput,
+                "M_TOO_LARGE",
+                "upload: the daily budget of system files is spent",
+            ));
+        }
+        self.inner.invite_with_history(room, user, since).await
+    }
+    async fn event(&self, room: &RoomId, event: &EventId) -> usir_types::Result<RoomEvent> {
+        self.inner.event(room, event).await
     }
     async fn join(&self, room: &RoomId) -> usir_types::Result<()> {
         self.fail()?;
@@ -428,6 +505,29 @@ impl Membership {
     fn parse_matrix(m: usir_types::matrix::Membership) -> Option<Self> {
         serde_json::from_value(json!(m.as_str())).ok()
     }
+}
+
+async fn send_text(member: &Member, room: &RoomId, body: &str) -> EventId {
+    member
+        .client
+        .send_message(room, "m.room.message", json!({ "msgtype": "m.text", "body": body }))
+        .await
+        .unwrap()
+}
+
+/// Whether `member`'s device can read `event`.
+async fn readable(member: &Member, room: &RoomId, event: &EventId) -> bool {
+    let event = member.client.event(room, event).await.unwrap();
+    matches!(event.encryption, EventEncryption::Decrypted { .. })
+}
+
+/// One message from `sender` in every channel, by channel key.
+async fn one_message_each(c: &Community, sender: &Member, body: &str) -> Vec<(String, EventId)> {
+    let mut out = Vec::new();
+    for (key, ..) in CHANNELS {
+        out.push((key.to_owned(), send_text(sender, c.room(key), body).await));
+    }
+    out
 }
 
 #[tokio::test]
@@ -1019,4 +1119,236 @@ async fn own_joins_that_failed_are_tried_again() {
     bob.engine.tick().await.unwrap();
     assert_eq!(bob.access(&c, "news"), full());
     assert_eq!(membership_in(&c.owner, &news, &bob.id).await, Some(Membership::Join));
+}
+
+#[tokio::test]
+async fn an_approval_hands_over_the_history_of_every_channel() {
+    let c = Community::new("approval").await;
+    let owner = c.owner_app().await;
+    let earlier = one_message_each(&c, &owner, "加入前的消息").await;
+    let carol = c.cross_signed_member("carol").await;
+    carol.engine.apply(c.here(), Some("想一起读书")).await.unwrap();
+
+    // The owner reviews the application with its answer.
+    owner.settle().await;
+    let applications = owner.engine.applications(&c.space).unwrap();
+    assert_eq!(applications.len(), 1);
+    assert_eq!(applications[0].user_id, carol.id);
+    assert_eq!(applications[0].answer.as_deref(), Some("想一起读书"));
+    assert_eq!(carol.engine.applications(&c.space), Some(Vec::new()));
+
+    // Approving invites into the space and every channel, announcements
+    // and group files first, each with its history.
+    let sent = owner.engine.approve(&c.space, &carol.id).await.unwrap();
+    assert_eq!(sent.invited, ["announcements", "files", "general", "talk"]);
+    assert_eq!(sent.stopped, None);
+    carol.settle().await;
+    assert_eq!(carol.view(&c).state, CommunityState::Member);
+    for (key, event) in &earlier {
+        assert_eq!(carol.access(&c, key), full(), "{key}");
+        assert!(readable(&carol, c.room(key), event).await, "{key}");
+        assert_eq!(carol.rule(&c, key), Some(KeyRule::Community), "{key}");
+    }
+    owner.settle().await;
+    assert_eq!(owner.engine.applications(&c.space), Some(Vec::new()));
+}
+
+#[tokio::test]
+async fn chat_channels_hand_over_only_the_retention_period() {
+    let c = Community::new("approval").await;
+    let owner = c.owner_app().await;
+    let old = one_message_each(&c, &owner, "保留期以前").await;
+    // The community keeps chat messages 90 days.
+    c.clock.advance(Duration::from_secs(91 * 24 * 60 * 60));
+    let carol = c.approved(&owner, "carol").await;
+    for (key, event) in &old {
+        let chat = matches!(key.as_str(), "general" | "talk");
+        assert_eq!(readable(&carol, c.room(key), event).await, !chat, "{key}");
+    }
+}
+
+#[tokio::test]
+async fn with_history_off_chat_channels_hand_over_nothing() {
+    let c = Community::new("approval").await;
+    let owner = c.owner_app().await;
+    let earlier = one_message_each(&c, &owner, "关掉之前").await;
+    c.owner
+        .send_state(
+            &c.space,
+            StateEvent::new(
+                events::SETTINGS,
+                json!({
+                    "v": 1, "owner": user("owner"), "join_mode": "approval", "retention_days": 90,
+                    "history_visible": false, "file_uploaders": "members",
+                }),
+            ),
+        )
+        .await
+        .unwrap();
+    owner.settle().await;
+    let carol = c.approved(&owner, "carol").await;
+    for (key, event) in &earlier {
+        let chat = matches!(key.as_str(), "general" | "talk");
+        assert_eq!(readable(&carol, c.room(key), event).await, !chat, "{key}");
+    }
+    assert!(matches!(
+        carol.access(&c, "general"),
+        ChannelAccess::Joined {
+            history: HistoryAccess::SinceJoined {
+                reason: SinceJoinedReason::HistoryOff,
+                ..
+            }
+        }
+    ));
+}
+
+#[tokio::test]
+async fn an_admin_who_joined_later_hands_over_the_history_too() {
+    let c = Community::new("approval").await;
+    let owner = c.owner_app().await;
+    let earlier = one_message_each(&c, &owner, "管理员加入前").await;
+    let bob = c.approved(&owner, "bob").await;
+    // The owner appoints bob; the history bob got with his invitations he
+    // hands on to the next member he approves.
+    c.owner
+        .send_state(
+            &c.space,
+            StateEvent::new(events::ROLES, json!({ "v": 1, "admins": [bob.id] })),
+        )
+        .await
+        .unwrap();
+    bob.settle().await;
+    assert_eq!(bob.view(&c).role, Role::Admin);
+    let carol = c.approved(&bob, "carol").await;
+    for (key, event) in &earlier {
+        assert!(readable(&carol, c.room(key), event).await, "{key}");
+    }
+}
+
+#[tokio::test]
+async fn rejecting_withdraws_the_application() {
+    let c = Community::new("approval").await;
+    let owner = c.owner_app().await;
+    let dave = c.cross_signed_member("dave").await;
+    dave.engine.apply(c.here(), Some("路过")).await.unwrap();
+    owner.settle().await;
+    owner.engine.reject(&c.space, &dave.id, Some("名额满了")).await.unwrap();
+    let knock = c
+        .owner
+        .state(&c.space, "m.room.member", dave.id.as_str())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(knock["membership"], "leave");
+    assert_eq!(knock["reason"], "名额满了");
+    owner.settle().await;
+    assert_eq!(owner.engine.applications(&c.space), Some(Vec::new()));
+    // FakeMatrix does not pass the withdrawn knock on to the applicant; the
+    // applicant's view of it is checked against real servers
+    // (tests/devserver.rs).
+}
+
+#[tokio::test]
+async fn only_reviewers_approve_and_only_applications() {
+    let c = Community::new("approval").await;
+    let owner = c.owner_app().await;
+    let carol = c.cross_signed_member("carol").await;
+    carol.engine.apply(c.here(), None).await.unwrap();
+    let dave = c.cross_signed_member("dave").await;
+    dave.engine.apply(c.here(), None).await.unwrap();
+    owner.settle().await;
+    carol.settle().await;
+
+    // An applicant is no member, let alone a reviewer.
+    let refused = carol.engine.approve(&c.space, &dave.id).await.unwrap_err();
+    assert_eq!(refused.kind, ErrorKind::Forbidden);
+    // No application, nothing to approve or reject.
+    let erin = user("erin");
+    let missing = owner.engine.approve(&c.space, &erin).await.unwrap_err();
+    assert_eq!(missing.kind, ErrorKind::NotFound);
+    let missing = owner.engine.reject(&c.space, &erin, None).await.unwrap_err();
+    assert_eq!(missing.kind, ErrorKind::NotFound);
+    // An ordinary member reviews nothing either.
+    let carol_in = owner.engine.approve(&c.space, &carol.id).await.unwrap();
+    assert_eq!(carol_in.stopped, None);
+    carol.settle().await;
+    assert_eq!(carol.view(&c).state, CommunityState::Member);
+    assert_eq!(carol.engine.applications(&c.space), Some(Vec::new()));
+    let refused = carol.engine.approve(&c.space, &dave.id).await.unwrap_err();
+    assert_eq!(refused.kind, ErrorKind::Forbidden);
+    let refused = carol.engine.invite(&c.space, &erin).await.unwrap_err();
+    assert_eq!(refused.kind, ErrorKind::Forbidden);
+}
+
+#[tokio::test]
+async fn an_open_community_invites_into_the_space_only() {
+    let c = Community::new("open").await;
+    let owner = c.owner_app().await;
+    let refused = owner.engine.approve(&c.space, &user("erin")).await.unwrap_err();
+    assert_eq!(
+        refused.kind,
+        ErrorKind::Forbidden,
+        "no applications in an open community"
+    );
+    let erin = c.member("erin").await;
+    let sent = owner.engine.invite(&c.space, &erin.id).await.unwrap();
+    assert!(sent.invited.is_empty());
+    assert_eq!(
+        membership_in(&c.owner, &c.space, &erin.id).await,
+        Some(Membership::Invite)
+    );
+    for (key, ..) in CHANNELS {
+        assert_eq!(membership_in(&c.owner, c.room(key), &erin.id).await, None, "{key}");
+    }
+}
+
+#[tokio::test]
+async fn invitations_that_did_not_go_out_are_completed_from_the_waiting_list() {
+    let c = Community::new("approval").await;
+    let (owner, over_budget) = c.owner_app_over_budget().await;
+    let earlier = one_message_each(&c, &owner, "补发之前").await;
+    let carol = c.cross_signed_member("carol").await;
+    let dave = c.cross_signed_member("dave").await;
+    carol.engine.apply(c.here(), None).await.unwrap();
+    dave.engine.apply(c.here(), None).await.unwrap();
+    owner.settle().await;
+
+    // The daily budget is spent: the space invitations go out, the batches
+    // stop at the first key bundle.
+    over_budget.store(2, Ordering::SeqCst);
+    for member in [&carol, &dave] {
+        let sent = owner.engine.approve(&c.space, &member.id).await.unwrap();
+        assert!(sent.invited.is_empty());
+        let (key, error) = sent.stopped.expect("stopped");
+        assert_eq!((key.as_str(), error.code.as_str()), ("announcements", "M_TOO_LARGE"));
+        member.settle().await;
+        assert_eq!(member.view(&c).state, CommunityState::Member);
+    }
+    let now = c.clock.now();
+    let every: &[&str] = &["general", "announcements", "files", "talk"];
+    c.write_status(&[(&carol.id, now, every), (&dave.id, now, every)]).await;
+    owner.settle().await;
+
+    // Still over the budget: completing stops after the first member.
+    over_budget.store(1, Ordering::SeqCst);
+    let done = owner.engine.complete_invites(&c.space).await.unwrap();
+    assert_eq!(done.len(), 1);
+    assert_eq!(done[0].0, carol.id);
+    // A day later both are completed, with the history.
+    let done = owner.engine.complete_invites(&c.space).await.unwrap();
+    assert_eq!(done.len(), 2);
+    for (member, sent) in &done {
+        assert_eq!(sent.invited, ["announcements", "files", "general", "talk"], "{member}");
+        assert_eq!(sent.stopped, None);
+    }
+    for member in [&carol, &dave] {
+        member.settle().await;
+        for (key, event) in &earlier {
+            assert_eq!(member.access(&c, key), full(), "{key}");
+            assert!(readable(member, c.room(key), event).await, "{key}");
+        }
+    }
+    // Only the owner and admins complete invitations.
+    let refused = carol.engine.complete_invites(&c.space).await.unwrap_err();
+    assert_eq!(refused.kind, ErrorKind::Forbidden);
 }

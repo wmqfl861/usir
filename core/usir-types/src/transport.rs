@@ -9,8 +9,9 @@
 //! one that the direct-chat engine decided to answer.
 //!
 //! The real implementations are in `usir-p2p`: a WebRTC data channel with
-//! the Noise handshake of C5 on top; WP4's face-to-face migration uses the
-//! same channel. The fakes are in `usir_testkit::transport`:
+//! the Noise handshake of C5 on top (`usir_p2p::webrtc::WebRtcConnector`);
+//! WP4's face-to-face migration uses the same session layer over TCP
+//! (`usir_p2p::local::LanConnector`). The fakes are in `usir_testkit::transport`:
 //! `LoopbackTransport`, with adjustable delay, loss and disconnection for
 //! testing delivery receipts and resending, and `FakeP2p`, whose connectors
 //! signal through any [`crate::Signaling`] and hand out loopback channels.
@@ -46,8 +47,11 @@ pub const MAX_FRAME_LEN: usize = 65_535 - 16;
 /// `USIR_CLIENT_CANCELLED` after [`ConnectAttempt::cancel`]).
 pub mod codes {
     /// The peer answered, but no path between the two devices worked, or the
-    /// handshake failed; on face-to-face channels also: no address of the
-    /// invite answered. Kind `Network`.
+    /// handshake failed; also at once when the attempt may use relays only
+    /// and this device has no relay ([`super::Connector::connect`] then
+    /// sends no offer, [`super::Connector::accept`] ends the session with a
+    /// bye). On face-to-face channels also: no address of the invite
+    /// answered. Kind `Network`.
     pub const CONNECT_FAILED: &str = "USIR_P2P_CONNECT_FAILED";
     /// The peer ended the session with a bye before the channel was up. Kind
     /// `Unavailable`; the message names the reason.
@@ -174,7 +178,8 @@ pub trait Connector: Send + Sync {
     /// arrived through signaling) and starts connecting. `relay_only` is
     /// this side's own wish; the channel uses relays only if either side
     /// asks. Fails with `USIR_CLIENT_INVALID_INPUT` for anything but an
-    /// offer.
+    /// offer, for an offer accepted before, and for one whose connection
+    /// description cannot be used (the peer gets a bye `unsupported`).
     async fn accept(&self, offer: &IncomingSignal, relay_only: bool) -> Result<Arc<dyn ConnectAttempt>>;
 }
 

@@ -1,0 +1,103 @@
+{
+  "scenario": "cutoff",
+  "older_sessions": 8250,
+  "newer_sessions": 2700,
+  "senders": 4,
+  "started_ms": 1797478135014,
+  "checks": [
+    {
+      "detail": {
+        "bytes": 1428329,
+        "expected": 1428329
+      },
+      "name": "the bundle holds only the sessions after the cutoff",
+      "ok": true
+    },
+    {
+      "detail": {
+        "newer": [
+          2700,
+          2700
+        ],
+        "older_sample": [
+          0,
+          306
+        ]
+      },
+      "name": "the newcomer reads every newer message and none of the older",
+      "ok": true
+    },
+    {
+      "detail": {
+        "bytes": 5792579,
+        "expected": 5792579,
+        "older_sample": [
+          306,
+          306
+        ]
+      },
+      "name": "without a cutoff the bundle holds every session",
+      "ok": true
+    },
+    {
+      "detail": {
+        "admin_b_saw": 6,
+        "bundle_bytes": 3203,
+        "newer": 2700,
+        "readable": 6
+      },
+      "name": "a newcomer invited by the admin who was offline reads every newer message",
+      "ok": false
+    }
+  ],
+  "data": {
+    "cutoff.admin_a_sync_skipped": {
+      "newer": 174,
+      "older": 7
+    },
+    "cutoff.newer_messages": {
+      "count": 2700,
+      "send_s": 157.901
+    },
+    "cutoff.offline_admin": {
+      "bundle_bytes": 3203,
+      "catch_up_s": 34.079,
+      "expected_if_all_seen": 1428329,
+      "invite_s": 1.683,
+      "join_s": 0.137,
+      "keys_of_newer_sample": [
+        100,
+        100
+      ],
+      "newer": 2700,
+      "newer_readable": 6,
+      "seen": {
+        "newer": 6,
+        "older": 0
+      }
+    },
+    "cutoff.older_messages": {
+      "count": 8250,
+      "send_s": 552.481
+    },
+    "cutoff.with_cutoff": {
+      "bundle_bytes": 1428329,
+      "expected_bytes": 1428329,
+      "invite_s": 1.921,
+      "join_s": 2.039,
+      "newer": 2700,
+      "newer_readable": 2700,
+      "older_sample": 306,
+      "older_sample_readable": 0
+    },
+    "cutoff.without_cutoff": {
+      "bundle_bytes": 5792579,
+      "expected_bytes": 5792579,
+      "invite_s": 1.876,
+      "join_s": 7.826,
+      "older_sample": 306,
+      "older_sample_readable": 306
+    },
+    "run_s": 980.387
+  }
+}

@@ -13,16 +13,16 @@
 - 真实的 `usir_p2p::MatrixSignaling`（`core/usir-p2p/src/signaling.rs`）：经 `MatrixGateway` 收发加密的设备间消息。在假的 Matrix 上测过，包括两边的假连接器经它建立通道。
 - 面对面迁移的入口（给 WP4）：`LocalConnector` 和 `LocalListening`，新手机 `listen` 得到二维码里的 `LocalInvite`（协议版本、新手机的公钥、一次性密钥、最多 4 个地址），旧手机扫码后 `dial`，两边拿到 `LocalChannel`（通道和握手摘要，旧手机签这个摘要证明自己是哪台设备）。一张二维码只接受一次握手。按 #181 的评审和 WP4 一起定的。假实现是 `usir_testkit::transport::FakeLocalNetwork`（可以模拟“不在同一网络”和“网络把手机互相隔开”）。
 - 真实的面对面通道 `usir_p2p::local::LanConnector`：局域网 TCP，上面是 NKpsk0 握手和逐帧加密。新手机只在本机局域网接口的地址上监听（每个网段一个，不含移动数据和 VPN），只接受本机局域网网段来的连接，同时最多 8 个握手，每个限时 10 秒；旧手机只连同一网段的地址，被系统挡住或没有回应时在 20 秒内重试（iOS 第一次连接时弹“本地网络”权限窗口），被拒绝或握手失败就不再试。地址的判断 `local_address_allowed` 放在 `usir-types`，WP4 解析二维码时也用它。规则写在 `docs/protocol/wp5-session.md` 第 8 节，包括两个平台的本地网络权限。
+- 真实的私聊通道 `usir_p2p::webrtc::WebRtcConnector`：webrtc-rs 0.21.4 的数据通道（带外协商的 0 号流，有序可靠），上面是 NNpsk0 握手和逐帧加密，前言绑定连接描述里真实的 DTLS 证书指纹。牵线照假实现的顺序：应答方立刻回应答，再分批发出候选；发起方收到应答后才开始收集，所以对方同意之前不发地址，并且知道是不是要只用中继。只用中继时双方都只收集中继候选，本机没有 TURN 服务器就立刻失败。不用多播 DNS；对方的候选只用 UDP 的 IP 地址（不收环回、链路本地、主机名和 TCP），最多 64 个。ICE 5 秒算断开、再 10 秒算失败，中继路径等直连 1 秒，每次尝试限时 30 秒。STUN 和 TURN 服务器每次尝试从 `IceServerSource` 取（接 C3 的 `getRelayCredentials`，由组装 `usir-core` 的一方接上）。做法写在 `docs/protocol/wp5-session.md` 第 2.1 节。
+- 开发环境里的中继（`core/usir-p2p/tests/devserver.rs`，验证 11）：每个账号向自己的服务器要中继凭据（C3 `getRelayCredentials`，WP1 的 #54），两个连接器都只用中继。测了四种情形：两台服务器各用自己的中继（经 UDP，和经 TCP）、同一台服务器的两个账号走同一台中继、有中继但不要求只用中继时仍然直连；只用中继时发出的候选全是中继候选，相关地址是 `0.0.0.0`。顺带核对凭据的格式（用户名的到期时间和标签、口令长度、地址数量）。
+- 传输库的评估（webrtc-rs 0.21.4）到目前为止：能在安卓两种架构上编译（CI），iOS 的编译在 0B 的 iOS 构建里；TURN 经 UDP 和 TCP 都支持（TCP 也可以用 443 端口），不支持经 TLS 连接中继（首版不要求）；不会编译进 ring。两端都走中继已在开发环境的测试里（见下），吞吐量和重连的数值随验证 11 给出结论。
 
-建立通道的几条规则，在写进协议文档之前先记在这里：
+建立通道的规则（发起方收到应答之后才发自己的候选地址；任何一方要求只用中继，双方都只用中继；过期的邀请不建立连接，迟到的应答回一条 `bye`）写在 `docs/protocol/wp5-session.md` 第 2.1 节。另外两条：
 
-- 发起方收到应答之后才发自己的候选地址。不在线或者不愿意应答的对方拿不到发起方的地址；应答方要求只用中继时，发起方也只给中继地址。
-- 任何一方要求只用中继，双方都只用中继。
-- 发起方只在自己的邀请按本机时钟还有效时接受应答，过期的应答回一条 `bye`。对方离线期间积压的邀请，在他上线后不会建立连接。
 - 双方同时发起时由私聊引擎处理（账号 ID 按字典序较小的一方的邀请胜出），不在 `Connector` 里。
 - 文件通道（C5 里每个传输中的文件一条）放到第三阶段，和断点续传一起做。
 
-证据：`core/usir-testkit/src/transport/connector/tests.rs`、`core/usir-testkit/src/transport/local/tests.rs`、`core/usir-p2p/src/local/tests.rs`（真实 TCP 连接上的 26 个测试：握手、每一项不一致都失败并作废二维码、不完整和沉默的连接不算、并发上限、来源过滤、重试和时限、取消、分帧）、`core/usir-testkit/src/signaling/mod.rs` 和 `core/usir-types/src/signaling.rs` 里的测试，`core/usir-p2p/src/signaling.rs` 里的 `connectors_set_up_channels_over_it`。
+证据：`core/usir-testkit/src/transport/connector/tests.rs`、`core/usir-testkit/src/transport/local/tests.rs`、`core/usir-p2p/src/local/tests.rs`（真实 TCP 连接上的 26 个测试：握手、每一项不一致都失败并作废二维码、不完整和沉默的连接不算、并发上限、来源过滤、重试和时限、取消、分帧）、`core/usir-p2p/src/webrtc/tests.rs`（本机回环上真实的 WebRTC，18 个测试：加密通道双向收发、最大的帧和连续 200 帧的顺序、连接描述不带候选、发起方的候选在应答之后、关闭、邀请过期和迟到的应答、取消和对方取消、30 秒时限、只用中继而没有中继、对方要求只用中继时发起方不发直连候选、随机数被改时双方握手失败、证书指纹被改时通道建不起来、候选和服务器的过滤）、`core/usir-p2p/src/webrtc/attempt/tests.rs`（3 个确定性的测试：时钟在等待开始之前走了，期限也不推迟；邀请过期的同时到的应答也回一条 `bye`）、`core/usir-testkit/src/signaling/mod.rs` 和 `core/usir-types/src/signaling.rs` 里的测试，`core/usir-p2p/src/signaling.rs` 里的 `connectors_set_up_channels_over_it`。
 
 送达协议（验证 10，结论通过）：
 
@@ -41,8 +41,8 @@
 
 ## 下一步
 
-1. 局域网 TCP 的 `LocalConnector` 的 PR（#258）。送达协议和会话层已合并（#238），生成器已接进 `tools/gen.sh` 和 CI（#243）。
-2. 用 webrtc-rs 0.21.4 实现 `Transport` 和 `Connector`，给出传输库的评估结论；中继凭据接 WP1 的接口；验证 2（容器网络里几种 NAT 组合的直连数值）和验证 11（中继的三种情形和带宽）。
+1. 验证 11（中继）：开发环境里的测试 `core/usir-p2p/tests/devserver.rs` 在这一步的 PR 里，CI 的 devserver 作业照 `required-features = ["usir-matrix/devserver"]` 自动跑它，不用改 CI。之后写验证报告 `docs/verification/11-relay.md`，给出传输库评估的结论（两端都走中继、吞吐量、重连），关掉 #58。WebRTC 通道（#289）和局域网的面对面通道（#258）已合并。
+2. 验证 2（容器网络里几种 NAT 组合的直连数值）。
 3. 私聊引擎：请求、同意和登记（WP3 的密钥接收者规则，WP4 的身份检查和加密记录），在线探测、三级发送和后台重连；按 `ErrorKind::is_retryable` 和 `Clock` 重试；和 WP3 合作的第一组对抗测试。
 4. 验证 16（点对点版 Matrix 的进展）的调研报告；牵线、握手、送达协议、传送设置和“私聊只有两个人”的威胁模型。
 5. 需求追踪表里 WP5 牵头的行。
@@ -52,7 +52,7 @@
 
 送达层的状态机已经满足第 2 条（性质测试，包括对方换设备和发送方从较早的备份恢复）、第 3 条（换设备后确认过的不重发，没确认的用原编号重发一次；换身份在用户确认前不发）和第 4 条（保留期过后状态是“对方未收到”，对方出现后自动补发），见验证 10。这三条要等私聊引擎接上真实的服务器、存档和界面，在贯通测试里再过一次，才算整条达到。第 5 条和第 13 条只完成了送达层的部分。
 
-第 17 条：协议文档公开，握手和帧的定义与实现通过同一批测试向量；随机数、账号 ID、设备 ID 和证书指纹任何一项对不上，握手都失败。真实的 WebRTC 通道接上之后，再用 DTLS 连接里真实的证书指纹过一次，才算整条达到。
+第 17 条：协议文档公开，握手和帧的定义与实现通过同一批测试向量；随机数、账号 ID、设备 ID 和证书指纹任何一项对不上，握手都失败。真实的 WebRTC 通道上也过了一次：前言绑定的是 DTLS 连接里真实的证书指纹，双方完成握手；随机数在路上被改时双方握手失败；证书指纹被改时 DTLS 拒绝对方的证书，通道建不起来。这一条达到。
 
 ## 没有解决的问题
 

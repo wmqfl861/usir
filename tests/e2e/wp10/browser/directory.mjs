@@ -29,6 +29,8 @@ const ROOT = fileURLToPath(new URL("../../../../", import.meta.url));
 const SERVERS = { hs1: "http://127.0.0.1:8008", hs2: "http://127.0.0.1:8009" };
 const DIRECTORY = "http://127.0.0.1:8092";
 const ASSERTION = "/_usir/admin/v1/directory_assertion";
+/** What the overview, the first page, reads each time it is shown (below /_usir/admin/v1/). */
+const OVERVIEW_READS = ["reports", "accounts", "blocked_servers", "blocked_communities", "config"];
 const WAIT_MS = 15_000;
 
 const results = [];
@@ -201,10 +203,16 @@ try {
     toDirectory.every((r) => r.cookie === null && r.referer === null),
   );
   const own = requests.filter((r) => r.origin === SERVERS.hs2 && !r.path.startsWith("/admin/"));
+  // Besides, the overview (the first page) reads four lists and the tunables once.
+  const overview = OVERVIEW_READS.map((path) => `/_usir/admin/v1/${path}`);
   check(
-    "from hs2 the page asks for the session and one assertion, which lasts the whole run",
-    own.every((r) => r.path.endsWith("/session") || r.path === ASSERTION) &&
-      own.filter((r) => r.path === ASSERTION).length === 1,
+    "from hs2 the page asks for the session, the overview's reads and one assertion, which lasts the whole run",
+    own.every(
+      (r) =>
+        r.path.endsWith("/session") ||
+        r.path === ASSERTION ||
+        (r.method === "GET" && overview.includes(r.path)),
+    ) && own.filter((r) => r.path === ASSERTION).length === 1,
   );
   check(
     "no request to hs2 carries a bearer token",

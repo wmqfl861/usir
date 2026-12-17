@@ -4814,13 +4814,17 @@ name = "usir-p2p"
 version = "0.0.0"
 dependencies = [
  "async-trait",
+ "bytes",
  "futures",
  "hkdf",
+ "reqwest",
+ "rtc-ice",
  "rtc-shared",
  "serde_json",
  "sha2 0.11.3",
  "snow",
  "tokio",
+ "usir-matrix",
  "usir-testkit",
  "usir-types",
  "webrtc",

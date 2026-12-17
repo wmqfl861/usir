@@ -5,8 +5,10 @@
 //! `hs1.usir.test` and `hs2.usir.test`, which federate. What only real
 //! servers show: WP2's reconciler creating the channels and joining or
 //! listing the members, federation between the community's server and a
-//! member's, knocking across servers, and the restricted joins of a member
-//! on another server.
+//! member's, knocking across servers and turning a knock down, the
+//! restricted joins of a member on another server, and the earlier
+//! messages of each channel handed over with the invitations (WP3's key
+//! bundles, MSC4268), also by an admin who joined later.
 //!
 //! Needs the development environment: `tools/dev/env.sh up`, then in
 //! `core/` `cargo test --workspace --features usir-matrix/devserver --test devserver`.
@@ -20,18 +22,19 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use async_trait::async_trait;
 use serde_json::{Value, json};
+use usir_community::events::ROLES;
 use usir_community::view::Hint;
 use usir_community::{
-    ChannelAccess, ChannelKind, CommunityRef, CommunityState, CommunityView, Engine, JoinMode, Role, Waiting,
+    ChannelAccess, ChannelKind, CommunityRef, CommunityState, CommunityView, Engine, HistoryAccess, JoinMode, Role,
+    Waiting,
 };
 use usir_matrix::{MatrixClient, MatrixConfig};
 use usir_testkit::archive::MemoryArchive;
-use usir_testkit::devlogin::DevServer;
+use usir_testkit::devlogin::{DevClock, DevServer};
 use usir_testkit::platform::SeededRng;
-use usir_types::matrix::KeyRule;
-use usir_types::{Clock, MatrixGateway, Rng, RoomId, Timestamp, UserId};
+use usir_types::matrix::{EventEncryption, KeyRule, StateEvent};
+use usir_types::{Clock, CryptoGateway, EventId, MatrixGateway, Rng, RoomId, Timestamp, UserId};
 
 /// How long one step may take: federation, the reconciler and the
 /// restricted joins of #76 all take a few seconds.
@@ -40,36 +43,13 @@ const STEP: Duration = Duration::from_secs(90);
 /// How long one sync waits for news.
 const SYNC_TIMEOUT: Duration = Duration::from_millis(500);
 
-/// The wall clock and tokio's timer: the servers are real, so the engine's
-/// retries wait for real too.
-struct WallClock;
-
-#[async_trait]
-impl Clock for WallClock {
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "a test against real servers runs on the wall clock"
-    )]
-    fn now(&self) -> Timestamp {
-        let since_epoch = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default();
-        Timestamp::from_millis(i64::try_from(since_epoch.as_millis()).unwrap_or(i64::MAX))
-    }
-
-    #[allow(clippy::disallowed_methods, reason = "a test against real servers waits for real")]
-    async fn sleep(&self, duration: Duration) {
-        tokio::time::sleep(duration).await;
-    }
-}
-
 /// The two servers, the stores of the devices and an HTTP client for C3.
 struct World {
     first: DevServer,
     second: DevServer,
     dir: tempfile::TempDir,
     next: AtomicU64,
-    clock: Arc<WallClock>,
+    clock: Arc<DevClock>,
     http: reqwest::Client,
 }
 
@@ -83,7 +63,7 @@ impl World {
             second,
             dir: tempfile::tempdir().expect("temporary directory"),
             next: AtomicU64::new(1),
-            clock: Arc::new(WallClock),
+            clock: Arc::new(DevClock),
             http: reqwest::Client::new(),
         }
     }
@@ -111,6 +91,7 @@ impl World {
             matrix,
             archive,
             clock: self.clock.clone(),
+            http: self.http.clone(),
             id: login.user_id,
             store_dir,
             store_key,
@@ -147,15 +128,18 @@ impl World {
     }
 }
 
+/// The client on the real clock, like the servers: it notes when it took
+/// the sessions of a key bundle, so that its own history invites hand them
+/// on.
 async fn open(server: &DevServer, store_dir: &std::path::Path, store_key: &[u8; 32]) -> Arc<MatrixClient> {
-    let config = MatrixConfig::new(server.homeserver_url(), store_dir);
+    let config = MatrixConfig::new(server.homeserver_url(), store_dir).with_clock(Arc::new(DevClock));
     Arc::new(MatrixClient::new(config, store_key).await.expect("open the client"))
 }
 
 fn engine(
     matrix: &Arc<MatrixClient>,
     archive: &Arc<MemoryArchive>,
-    clock: &Arc<WallClock>,
+    clock: &Arc<DevClock>,
     seed: u64,
     me: &UserId,
 ) -> Engine {
@@ -175,7 +159,8 @@ struct Device {
     matrix: Arc<MatrixClient>,
     archive: Arc<MemoryArchive>,
     engine: Engine,
-    clock: Arc<WallClock>,
+    clock: Arc<DevClock>,
+    http: reqwest::Client,
     id: UserId,
     store_dir: PathBuf,
     store_key: [u8; 32],
@@ -197,14 +182,86 @@ impl Device {
                 self.id,
                 self.engine.view(space)
             );
-            let items = self.matrix.sync_once(SYNC_TIMEOUT).await.expect("sync");
-            for item in &items {
-                self.engine.handle(item).await.expect("the engine takes the sync item");
-            }
-            if self.engine.next_deadline().is_some_and(|at| at <= self.clock.now()) {
-                self.engine.tick().await.expect("the engine's timer");
-            }
+            self.step().await;
         }
+    }
+
+    /// Syncs as [`Self::until`] does until `check` passes.
+    async fn until_true(&self, what: &str, check: impl AsyncFn() -> bool) {
+        let deadline = self.clock.now().saturating_add(STEP);
+        while !check().await {
+            assert!(self.clock.now() < deadline, "{} waited {STEP:?} for {what}", self.id);
+            self.step().await;
+        }
+    }
+
+    /// One sync, every item to the engine, and the engine's timer when due.
+    async fn step(&self) {
+        let items = self.matrix.sync_once(SYNC_TIMEOUT).await.expect("sync");
+        for item in &items {
+            self.engine.handle(item).await.expect("the engine takes the sync item");
+        }
+        if self.engine.next_deadline().is_some_and(|at| at <= self.clock.now()) {
+            self.engine.tick().await.expect("the engine's timer");
+        }
+    }
+
+    /// Sets up cross-signing: key bundles go only to cross-signed devices,
+    /// and only cross-signed inviters build them.
+    async fn cross_sign(&self) {
+        self.matrix
+            .bootstrap_cross_signing()
+            .await
+            .expect("set up cross-signing");
+    }
+
+    /// One message in every channel of `view`.
+    async fn say_in_each(&self, view: &CommunityView, body: &str) -> Vec<(RoomId, EventId)> {
+        let mut sent = Vec::new();
+        for room in rooms(view) {
+            let event = self
+                .matrix
+                .send_message(&room, "m.room.message", json!({ "msgtype": "m.text", "body": body }))
+                .await
+                .expect("send a message");
+            sent.push((room, event));
+        }
+        sent
+    }
+
+    /// Waits until this device reads every message of `messages`, which
+    /// were sent before it joined.
+    async fn reads(&self, messages: &[(RoomId, EventId)]) {
+        for (room, event) in messages {
+            self.until_true("the keys of an earlier message", async || {
+                self.page_back(room).await;
+                self.matrix
+                    .event(room, event)
+                    .await
+                    .is_ok_and(|e| matches!(e.encryption, EventEncryption::Decrypted { .. }))
+            })
+            .await;
+        }
+    }
+
+    /// Pages back through `room` as a timeline does. A server that joined
+    /// the room later fetches what came before over federation only then
+    /// (backfill); `MatrixGateway::event` asks the member's own server,
+    /// which does not. The gateway has no pages yet (WP3's channel
+    /// conversations), so this is the plain client API.
+    async fn page_back(&self, room: &RoomId) {
+        let token = self.matrix.session().expect("logged in").access_token;
+        let url = format!(
+            "{}/_matrix/client/v3/rooms/{}/messages?dir=b&limit=50",
+            self.server.homeserver_url(),
+            encode(room.as_str())
+        );
+        let response = self.http.get(url).bearer_auth(token).send().await.expect("page back");
+        assert!(
+            response.status().is_success(),
+            "paging back: HTTP {}",
+            response.status()
+        );
     }
 
     fn view(&self, space: &RoomId) -> CommunityView {
@@ -222,6 +279,7 @@ impl Device {
             archive,
             engine: old_engine,
             clock,
+            http,
             id,
             store_dir,
             store_key,
@@ -238,12 +296,23 @@ impl Device {
             matrix,
             archive,
             clock,
+            http,
             id,
             store_dir,
             store_key,
             seed,
         }
     }
+}
+
+/// Percent-encodes everything but the unreserved characters.
+fn encode(text: &str) -> String {
+    text.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => (b as char).to_string(),
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
 }
 
 /// The default channels of a new community: general, announcements and
@@ -385,25 +454,72 @@ async fn left_at(observer: &Device, room: &RoomId, user: &UserId) -> Timestamp {
     }
 }
 
+/// An approval community of `owner`'s, with its default channels.
+async fn approval_community(world: &World, owner: &Device, name: &str) -> (CommunityRef, CommunityView) {
+    let community = world.create_community(owner, name, "approval").await;
+    owner
+        .engine
+        .adopt(community.clone())
+        .await
+        .expect("follow the new community");
+    let view = owner
+        .until(&community.space_id, "the default channels", settled(owner))
+        .await;
+    assert_eq!(view.join_mode, Some(JoinMode::Approval));
+    assert!(view.hints.contains(&Hint::Encryption { encrypted: true }), "{view:#?}");
+    (community, view)
+}
+
+/// `applicant` applies with `answer` and `approver`'s app approves.
+async fn approve(approver: &Device, applicant: &Device, community: &CommunityRef, answer: &str) {
+    let space = &community.space_id;
+    applicant
+        .engine
+        .apply(community.clone(), Some(answer))
+        .await
+        .expect("apply");
+    approver
+        .until(space, "the application", |_| {
+            approver
+                .engine
+                .applications(space)
+                .is_some_and(|a| a.iter().any(|a| a.user_id == applicant.id))
+        })
+        .await;
+    let sent = approver.engine.approve(space, &applicant.id).await.expect("approve");
+    assert!(sent.stopped.is_none(), "{sent:?}");
+    // Announcements and group files first.
+    assert_eq!(sent.invited, ["announcements", "files", "general"]);
+    applicant
+        .until(space, "the approval and the channel invitations", settled(applicant))
+        .await;
+}
+
+/// Every channel shows its whole history.
+fn full_history(view: &CommunityView) -> bool {
+    view.channels.iter().all(|c| {
+        c.access
+            == ChannelAccess::Joined {
+                history: HistoryAccess::Full,
+            }
+    })
+}
+
 #[test]
 fn an_application_from_the_other_server_is_approved() {
     usir_testkit::block_on(async {
         let world = World::new();
         let owner = world.device(&world.first).await;
-        let community = world.create_community(&owner, "要审核的社群", "approval").await;
+        owner.cross_sign().await;
+        let (community, view) = approval_community(&world, &owner, "要审核的社群").await;
         let space = community.space_id.clone();
-        owner
-            .engine
-            .adopt(community.clone())
-            .await
-            .expect("follow the new community");
-        let view = owner.until(&space, "the default channels", settled(&owner)).await;
-        assert_eq!(view.join_mode, Some(JoinMode::Approval));
+        let earlier = owner.say_in_each(&view, "申请之前的消息").await;
 
         // The applicant on the other server knocks with the answer to the
-        // join question; the owner's app counts the application and the
-        // answer travels with it.
+        // join question; the owner's app lists the application with the
+        // answer, which travels unencrypted as the knock's reason.
         let applicant = world.device(&world.second).await;
+        applicant.cross_sign().await;
         applicant
             .engine
             .apply(community.clone(), Some("想一起读书"))
@@ -411,6 +527,10 @@ fn an_application_from_the_other_server_is_approved() {
             .expect("apply across servers");
         assert_eq!(applicant.view(&space).state, CommunityState::Applied);
         owner.until(&space, "the application", |v| v.applications == 1).await;
+        let applications = owner.engine.applications(&space).expect("followed");
+        assert_eq!(applications.len(), 1, "{applications:?}");
+        assert_eq!(applications[0].user_id, applicant.id);
+        assert_eq!(applications[0].answer.as_deref(), Some("想一起读书"));
         let knock = owner
             .matrix
             .state(&space, "m.room.member", applicant.id.as_str())
@@ -420,12 +540,157 @@ fn an_application_from_the_other_server_is_approved() {
         assert_eq!(knock["membership"], "knock");
         assert_eq!(knock["reason"], "想一起读书");
 
-        // Approving invites into the space; the applicant's app accepts.
-        // In an encrypted community the channels then wait for an admin's
-        // invitations, which the reconciler lists.
-        owner.matrix.invite(&space, &applicant.id).await.expect("approve");
+        // Approving invites into the space, then into every channel with
+        // the keys of its earlier messages; the applicant's app accepts
+        // them all and reads what was said before.
+        let sent = owner.engine.approve(&space, &applicant.id).await.expect("approve");
+        assert!(sent.stopped.is_none(), "{sent:?}");
+        assert_eq!(sent.invited, ["announcements", "files", "general"]);
         let view = applicant
-            .until(&space, "the approval and the wait for invitations", |v| {
+            .until(&space, "the approval and the channel invitations", settled(&applicant))
+            .await;
+        assert!(full_history(&view), "{view:#?}");
+        applicant.reads(&earlier).await;
+        owner
+            .until(&space, "nobody waiting", |v| {
+                v.applications == 0 && !v.hints.iter().any(|h| matches!(h, Hint::MembersWaiting { .. }))
+            })
+            .await;
+        assert_eq!(owner.engine.applications(&space), Some(Vec::new()));
+    });
+}
+
+/// Turning applications down. The applicant's app shows it when the
+/// community is on its own server. Another server is not told: knocking
+/// over federation (MSC2403) leaves the rejection out, and Synapse sends
+/// the leave only to the servers in the room, so that applicant's app still
+/// shows the application (#296). Applying again works from both.
+#[test]
+fn applications_are_turned_down_and_may_be_made_again() {
+    usir_testkit::block_on(async {
+        let world = World::new();
+        let owner = world.device(&world.first).await;
+        let (community, _) = approval_community(&world, &owner, "名额有限的社群").await;
+        let space = community.space_id.clone();
+        let local = world.device(&world.first).await;
+        let remote = world.device(&world.second).await;
+        for applicant in [&local, &remote] {
+            applicant
+                .engine
+                .apply(community.clone(), Some("想一起读书"))
+                .await
+                .expect("apply");
+        }
+        owner.until(&space, "both applications", |v| v.applications == 2).await;
+
+        for applicant in [&local, &remote] {
+            owner
+                .engine
+                .reject(&space, &applicant.id, Some("名额满了"))
+                .await
+                .expect("turn the application down");
+        }
+        owner.until(&space, "no applications", |v| v.applications == 0).await;
+        for applicant in [&local, &remote] {
+            let left = owner
+                .matrix
+                .state(&space, "m.room.member", applicant.id.as_str())
+                .await
+                .expect("read the membership")
+                .expect("the membership");
+            assert_eq!(
+                (&left["membership"], &left["reason"]),
+                (&json!("leave"), &json!("名额满了"))
+            );
+        }
+        local
+            .until(&space, "the rejection", |v| v.state == CommunityState::Rejected)
+            .await;
+
+        for applicant in [&local, &remote] {
+            applicant
+                .engine
+                .apply(community.clone(), Some("再申请一次"))
+                .await
+                .expect("apply again");
+            assert_eq!(applicant.view(&space).state, CommunityState::Applied);
+        }
+        owner
+            .until(&space, "the new applications", |v| v.applications == 2)
+            .await;
+        let applications = owner.engine.applications(&space).expect("followed");
+        assert!(
+            applications.iter().all(|a| a.answer.as_deref() == Some("再申请一次")),
+            "{applications:?}"
+        );
+    });
+}
+
+/// Whether `user` may invite in `room`, as `device` reads its power levels.
+async fn may_invite(device: &Device, room: &RoomId, user: &UserId) -> bool {
+    let Ok(Some(levels)) = device.matrix.state(room, "m.room.power_levels", "").await else {
+        return false;
+    };
+    let level = levels["users"][user.as_str()].as_i64().unwrap_or(0);
+    level >= levels["invite"].as_i64().unwrap_or(0)
+}
+
+/// Verification 05's admin who joined later: an admin on another server
+/// who got the history with their own invitations hands it on to the next
+/// member, here one whose approval stopped after the space and who waits
+/// on the reconciler's list.
+#[test]
+fn an_admin_who_joined_later_completes_the_invitations_with_the_history() {
+    usir_testkit::block_on(async {
+        let world = World::new();
+        let owner = world.device(&world.first).await;
+        owner.cross_sign().await;
+        let (community, view) = approval_community(&world, &owner, "后来的管理员").await;
+        let space = community.space_id.clone();
+        let earlier = owner.say_in_each(&view, "管理员加入之前的消息").await;
+
+        // bob on the other server is approved, then made an admin; the
+        // reconciler gives him the admin level in every channel.
+        let bob = world.device(&world.second).await;
+        bob.cross_sign().await;
+        // bob does not read the earlier messages before he hands them on:
+        // his device counts the sessions it took from the key bundle as
+        // used when it took them.
+        approve(&owner, &bob, &community, "想帮忙管理").await;
+        owner
+            .matrix
+            .send_state(
+                &space,
+                StateEvent::new(ROLES, json!({ "v": 1, "admins": [bob.id.as_str()] })),
+            )
+            .await
+            .expect("make bob an admin");
+        let view = bob.until(&space, "the admin role", |v| v.role == Role::Admin).await;
+        for room in rooms(&view) {
+            bob.until_true("the admin level", async || may_invite(&bob, &room, &bob.id).await)
+                .await;
+        }
+
+        // carol on the community's server is approved into the space by an
+        // app that got no further: her channels wait for an admin's
+        // invitations, and the reconciler lists her.
+        let carol = world.device(&world.first).await;
+        carol.cross_sign().await;
+        carol
+            .engine
+            .apply(community.clone(), Some("朋友介绍的"))
+            .await
+            .expect("apply");
+        owner
+            .until(&space, "carol's application", |v| v.applications == 1)
+            .await;
+        owner
+            .matrix
+            .invite(&space, &carol.id)
+            .await
+            .expect("approve into the space only");
+        let view = carol
+            .until(&space, "the wait for invitations", |v| {
                 v.state == CommunityState::Member
                     && default_channels(v)
                     && v.channels
@@ -442,32 +707,29 @@ fn an_application_from_the_other_server_is_approved() {
                 ChannelKind::Announcement | ChannelKind::Files => assert_eq!(waiting, Waiting::ForAdmin),
             }
         }
-        let view = owner
-            .until(&space, "the reconciler's waiting list", |v| {
-                v.applications == 0 && v.hints.contains(&Hint::MembersWaiting { count: 1 })
-            })
-            .await;
+        bob.until(&space, "the reconciler's waiting list", |v| {
+            v.hints.contains(&Hint::MembersWaiting { count: 1 })
+        })
+        .await;
 
-        // The owner's app invites to every channel, announcements and group
-        // files first. Until WP3's invitation with the history the owner
-        // sends plain invitations; the applicant's app accepts them all.
-        let mut order = view.channels.clone();
-        order.sort_by_key(|c| (c.kind == ChannelKind::Chat, c.order));
-        for channel in &order {
-            let room = channel.room.clone().expect("created");
-            owner
-                .matrix
-                .invite(&room, &applicant.id)
-                .await
-                .expect("invite to the channel");
-        }
-        applicant
-            .until(&space, "the channel invitations", settled(&applicant))
-            .await;
-        owner
-            .until(&space, "nobody waiting", |v| {
-                !v.hints.iter().any(|h| matches!(h, Hint::MembersWaiting { .. }))
-            })
-            .await;
+        // bob's app completes the invitations, handing on the history he
+        // took when he joined.
+        let done = bob
+            .engine
+            .complete_invites(&space)
+            .await
+            .expect("complete the invitations");
+        assert_eq!(done.len(), 1, "{done:?}");
+        assert_eq!(done[0].0, carol.id);
+        assert!(done[0].1.stopped.is_none(), "{done:?}");
+        assert_eq!(done[0].1.invited, ["announcements", "files", "general"]);
+        let view = carol.until(&space, "the channel invitations", settled(&carol)).await;
+        assert!(full_history(&view), "{view:#?}");
+        carol.reads(&earlier).await;
+        bob.reads(&earlier).await;
+        bob.until(&space, "nobody waiting", |v| {
+            !v.hints.iter().any(|h| matches!(h, Hint::MembersWaiting { .. }))
+        })
+        .await;
     });
 }
