@@ -56,6 +56,7 @@ Synapse 只在启动时读这些文件（容器入口在启动时生成 `/data/c
 - 不转发 `/_synapse/admin`，换大小写、百分号编码、多余的斜杠或 `..` 也一样，一律返回 404。管理接口只给本机的模块和命令行用。
 - 只在 `/_usir/client/v1/auth/` 和 `/_usir/public/` 两组路径上，把对端地址写进 `X-Usir-Client-Address`，覆盖客户端自带的值；其他路径一律删掉这个头。`X-Forwarded-For`、`X-Forwarded-Proto`、`X-Forwarded-Host`、`Forwarded`、`X-Real-IP` 在所有路径上都删掉。所以 Synapse 永远看不到客户端的地址，也就不会存进 `user_ips` 和访问日志；只有模块从这个头读到地址，只在内存里用。
 - 不写访问日志，也不写别的带客户端地址或请求头的日志，只留证书管理的错误（`tls` 开头的日志）。上游答不了的请求（例如 Synapse 刚启动的那几秒）本来会各记一条 `http.log.error`，里面有客户端地址和全部请求头。
+- `/.well-known/matrix/server` 由代理自己回答 `{"m.server": "<服务器名>:443"}`，不转给 Synapse，所以 Synapse 重启时也不会失败。原因见“已经核实的行为”里联邦的那一条。
 
 模块那边，`common.yaml` 里 `UsirModule` 的配置写了 `client_address_header: X-Usir-Client-Address` 和 `trusted_proxies`（两个入口代理的固定地址 `10.231.0.10`、`10.231.0.20`），模块只信任来自这两个地址的连接带的这个头。直接连本机 `8008`、`8009` 端口的请求不经代理，按 Docker 给它们的来源地址（开发网络的网关）计。
 
@@ -136,7 +137,7 @@ U社 模块的中继子包按 `common.yaml` 的 `relay` 一节签发临时凭据
 ## 已经核实的行为
 
 - 推送不带未读数：App 登记推送时带 `"format": "event_id_only"` 和 `"org.matrix.msc4076.disable_badge_count": true`，网关收到的只有事件编号、房间编号和优先级，冒烟测试检查这一条。但是只要读回执让有未读消息的房间数变了，Synapse 1.167.0 就会另发一条只带未读数的推送（`{"counts": {"unread": 0}, ...}`），不管登记时有没有要求不带未读数；公开的 `m.read` 和私有的 `m.read.private` 都会触发。所以 App 不能发送任何读回执，否则网关会看到未读数。
-- 联邦经过入口代理：Synapse 用 `/.well-known/matrix/server` 得到 `<服务器名>:443`，再经对方的入口代理连过去，证书按 Caddy 的 CA 核对。
+- 联邦经过入口代理：Synapse 用 `/.well-known/matrix/server` 得到 `<服务器名>:443`，再经对方的入口代理连过去，证书按 Caddy 的 CA 核对。这个应答由入口代理自己给出。原先它转给 Synapse，对方的 Synapse 正在启动或重启时代理答 502；刚启动的 Synapse 取不到时把失败记 1 小时（Synapse 的 `WELL_KNOWN_INVALID_CACHE_PERIOD`；最近取到过的只记 2 分钟），这期间改连 8448 端口，而入口代理不监听 8448，于是它连不上对方，直到失败过期或自己再重启。复现：hs2 停着的时候重启 hs1，让 hs1 查一次 hs2 上的用户资料，再启动 hs2，hs1 之后的联邦请求都是 “Failed to connect to hs2.usir.test:8448”。各套件同时重启两台服务器时也会碰上。
 - 联邦的退避（WP2 查明）：一次请求连不上、超时或者得到 5xx，Synapse 就暂停向那台服务器发请求，默认 10 分钟起，之后每失败一次约翻一倍，最长一周，记在数据库里，重启也不清；暂停期间连加入房间都不试（“Failed to make_join via any server”）。一台服务器重启的那几秒里，另一台的请求会得到入口代理的 502，所以 `common.yaml` 把暂停改成 2 秒起、最多 30 秒（`federation.destination_min_retry_interval`、`destination_max_retry_interval`）。重启之后马上要联邦的测试，可以让两台服务器互查一次对方用户的资料：资料查询不管暂停，成功后两边的暂停都清掉（WP2 的 `tests/e2e/wp2/harness.py` 这样做）。正式部署用 Synapse 的默认值。
 - 经入口代理来的请求，Synapse 看到的地址都是入口代理自己的地址。
 - 日志里的 “Re-starting finished log context” 警告（WP2 查明）：只要有模块注册了 `on_new_event`，Synapse 1.167.0 就会对每条新事件在 `synapse.logging.context` 打出几条这样的警告，因为它在请求结束后仍在请求的日志上下文里发通知、等数据库。社群子包默认开启，所以开发环境的日志里会有这些警告，不影响功能，用一个什么都不做的 `on_new_event` 模块也能复现。

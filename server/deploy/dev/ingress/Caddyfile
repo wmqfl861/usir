@@ -52,6 +52,16 @@ http://127.0.0.1:2080 {
 }
 
 https://{$USIR_SERVER_NAME}, https://127.0.0.1 {
+	# Federation goes to port 443. The proxy says so itself rather than passing
+	# the request on to Synapse (serve_server_wellknown): while Synapse starts
+	# or restarts that would be a 502, and a Synapse that has just started keeps
+	# such a failure for an hour and meanwhile tries port 8448, where nothing
+	# listens. Synapse answers the same.
+	handle /.well-known/matrix/server {
+		header Content-Type application/json
+		respond `{"m.server":"{$USIR_SERVER_NAME}:443"}` 200
+	}
+
 	@admin path /_synapse/admin /_synapse/admin/*
 	handle @admin {
 		header Content-Type application/json
