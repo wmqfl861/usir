@@ -39,9 +39,13 @@ USIR_DEV_BUILD_CA=<代理的 CA 证书包> tools/dev/env.sh up   # 在重新终�
 `synapse/` 下的文件按这个顺序加载，后加载的文件整个替换前面同名的顶层键：
 
 1. `baseline.yaml`：配置基线的初版，按计划“技术方案”页的“服务器的配置基线”一节写出。这个文件归 WP1（`OWNERS.yaml`），WP1 实测后调整数值，正式部署也从这份出发。
-2. `common.yaml`：开发环境共用的设置：监听端口、经入口代理联邦、信任 Caddy 的本地 CA、放行开发网络的出站请求、加载两个模块，U社 模块的邮箱登录、后台的登录链接和通话中继（见下文）。模块的配置只有一处每台服务器不同：中继地址里 coturn 的端口。`modules` 是一个顶层键，没法按服务器拆开，所以这里写成 `@TURN_PORT@`，Synapse 容器启动时把它换成这台服务器的 `USIR_TURN_PORT`（`compose.yaml`，hs1 是 3478，hs2 是 3479），加载换好的 `/data/common.yaml`。同样的道理，模块的配置也没法按限速模式拆开：行尾注释是 `@limits=loose@` 或 `@limits=baseline@` 的行，只在 `USIR_DEV_LIMITS` 是这种模式时留在 `/data/common.yaml` 里。
+2. `common.yaml`：开发环境共用的设置：监听端口、经入口代理联邦、信任 Caddy 的本地 CA、放行开发网络的出站请求、联邦的退避（见“已经核实的行为”）、加载两个模块，U社 模块的邮箱登录、后台的登录链接和通话中继（见下文）。模块的配置只有一处每台服务器不同：中继地址里 coturn 的端口。`modules` 是一个顶层键，没法按服务器拆开，所以这里写成 `@TURN_PORT@`，Synapse 容器启动时把它换成这台服务器的 `USIR_TURN_PORT`（`compose.yaml`，hs1 是 3478，hs2 是 3479），加载换好的 `/data/common.yaml`。同样的道理，模块的配置也没法按限速模式拆开：行尾注释是 `@limits=loose@` 或 `@limits=baseline@` 的行，只在 `USIR_DEV_LIMITS` 是这种模式时留在 `/data/common.yaml` 里。
 3. `limits-loose.yaml` 或 `limits-baseline.yaml`：限速。默认是宽松的那份，因为测试会从同一个地址连续登录、建房和发消息。`USIR_DEV_LIMITS=baseline` 时换成空文件，限速完全按基线，WP1 实测限速和检查基线时用它。CI 两种都跑一遍冒烟测试。发消息的频率由模块按账号计数（#84，可调数值 `common.messages_per_minute` 和 `common.message_burst`，默认每分钟 12 条、连发 10 条），这两份文件管不到；宽松模式下 `common.yaml` 里标了 `@limits=loose@` 的一行把它设成 0，模块不计数，基线模式按模块的默认值计数。
 4. `hs1.yaml`、`hs2.yaml`：服务器名、数据库和签名密钥。
+
+`common.yaml`、两份限速和 `hs1.yaml`、`hs2.yaml` 都不能和 `baseline.yaml` 有同名的顶层键，否则开发环境跑的就不是基线；例外只有 `limits-loose.yaml` 的几个 `rc_*`。`tools/tests/test_dev_config.py` 检查这一条，`baseline.yaml` 新加的键和后面的文件重名时，找集成值守把两边的设置合进后面的文件。
+
+Synapse 只在启动时读这些文件（容器入口在启动时生成 `/data/common.yaml`）。`env.sh up` 不会因为配置文件变了就重启它们，所以改了以后 `docker compose -p usir-dev restart hs1 hs2`。
 
 两台服务器的监听都是 `x_forwarded: false`。签名密钥在第一次启动时由 Synapse 生成，存在数据卷里。
 
@@ -133,6 +137,7 @@ U社 模块的中继子包按 `common.yaml` 的 `relay` 一节签发临时凭据
 
 - 推送不带未读数：App 登记推送时带 `"format": "event_id_only"` 和 `"org.matrix.msc4076.disable_badge_count": true`，网关收到的只有事件编号、房间编号和优先级，冒烟测试检查这一条。但是只要读回执让有未读消息的房间数变了，Synapse 1.167.0 就会另发一条只带未读数的推送（`{"counts": {"unread": 0}, ...}`），不管登记时有没有要求不带未读数；公开的 `m.read` 和私有的 `m.read.private` 都会触发。所以 App 不能发送任何读回执，否则网关会看到未读数。
 - 联邦经过入口代理：Synapse 用 `/.well-known/matrix/server` 得到 `<服务器名>:443`，再经对方的入口代理连过去，证书按 Caddy 的 CA 核对。
+- 联邦的退避（WP2 查明）：一次请求连不上、超时或者得到 5xx，Synapse 就暂停向那台服务器发请求，默认 10 分钟起，之后每失败一次约翻一倍，最长一周，记在数据库里，重启也不清；暂停期间连加入房间都不试（“Failed to make_join via any server”）。一台服务器重启的那几秒里，另一台的请求会得到入口代理的 502，所以 `common.yaml` 把暂停改成 2 秒起、最多 30 秒（`federation.destination_min_retry_interval`、`destination_max_retry_interval`）。重启之后马上要联邦的测试，可以让两台服务器互查一次对方用户的资料：资料查询不管暂停，成功后两边的暂停都清掉（WP2 的 `tests/e2e/wp2/harness.py` 这样做）。正式部署用 Synapse 的默认值。
 - 经入口代理来的请求，Synapse 看到的地址都是入口代理自己的地址。
 - 日志里的 “Re-starting finished log context” 警告（WP2 查明）：只要有模块注册了 `on_new_event`，Synapse 1.167.0 就会对每条新事件在 `synapse.logging.context` 打出几条这样的警告，因为它在请求结束后仍在请求的日志上下文里发通知、等数据库。社群子包默认开启，所以开发环境的日志里会有这些警告，不影响功能，用一个什么都不做的 `on_new_event` 模块也能复现。
 

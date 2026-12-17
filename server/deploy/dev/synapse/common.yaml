@@ -40,6 +40,16 @@ federation_custom_ca_list:
 # so that federation and pushes to the push fake work.
 ip_range_whitelist:
   - 10.231.0.0/24
+# After a failed request Synapse stops sending to that server for a while, kept
+# in its database: by default 10 minutes, about doubling with every further
+# failure up to a week. The suites restart hs1 and hs2, and one request that
+# meets the restarting server's ingress proxy (502) would make the other server
+# refuse to try it for ten minutes, joins included ("Failed to make_join via any
+# server", WP2). Here the pause starts at 2 s and never exceeds 30 s.
+# baseline.yaml sets no `federation`; this key would replace all of it.
+federation:
+  destination_min_retry_interval: 2s
+  destination_max_retry_interval: 30s
 
 # Never talk to matrix.org or other key servers from the dev environment.
 trusted_key_servers: []
