@@ -183,3 +183,34 @@ nav section h2 {
   font-size: 0.75rem;
   font-weight: 600;
 }
+
+.details {
+  margin-top: 0.5rem;
+  padding-top: 0.5rem;
+  border-top: 1px dashed color-mix(in srgb, currentColor 20%, transparent);
+}
+
+.entry pre {
+  max-height: 20rem;
+  overflow: auto;
+  padding: 0.5rem;
+  background: color-mix(in srgb, currentColor 6%, transparent);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.confirm {
+  padding: 0.5rem 0.75rem;
+  border-left: 4px solid #c27c0e;
+}
+
+.note-form fieldset {
+  display: grid;
+  gap: 0.25rem;
+  margin: 0 0 0.5rem;
+  border: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+}
+
+.note-form fieldset label {
+  display: block;
+}

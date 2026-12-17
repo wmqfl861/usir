@@ -1,0 +1,413 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// The reports page against a stand-in admin API: what it shows, what it sends, and that
+// the content of evidence comes only on the operator's explicit request.
+import { render } from "preact";
+import { act } from "preact/test-utils";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { AdminApi } from "../src/api.ts";
+import { ReportsPage } from "../src/report-pages.tsx";
+import type { Report, ReportSummary } from "../src/reports.ts";
+import {
+  ADMIN_TEXT,
+  COMMON_TEXT as C,
+  EVIDENCE_LABELS,
+  formatTime,
+  HANDED_OVER_KINDS,
+  HANDED_OVER_STATES,
+  NOTICES,
+  OUTCOME_LABELS,
+  REPORT_TEXT as R,
+  reasonLabel,
+} from "../src/strings.ts";
+import { FakeServer } from "./fake.ts";
+
+const API = "/_usir/admin/v1";
+const ID = `r_${"a".repeat(22)}`;
+const OTHER_ID = `r_${"b".repeat(22)}`;
+const SPACE = `!${"s".repeat(43)}`;
+const ROOM = `!${"d".repeat(43)}`;
+const EVENT = `$${"e".repeat(43)}`;
+const REPORT = `${API}/reports/${ID}`;
+
+let root: HTMLElement;
+
+beforeEach(() => {
+  root = document.createElement("div");
+  document.body.append(root);
+});
+
+afterEach(() => {
+  render(null, root);
+  root.remove();
+});
+
+function show(server: FakeServer, onSessionEnded: () => void = () => {}) {
+  render(<ReportsPage api={new AdminApi(server.fetch)} onSessionEnded={onSessionEnded} />, root);
+}
+
+function summary(overrides: Partial<ReportSummary> = {}): ReportSummary {
+  return {
+    report_id: ID,
+    origin: "local",
+    from_server: "hs1.usir.test",
+    created_ts: 1_765_000_000_000,
+    received_ts: 1_765_000_000_000,
+    target: { kind: "community", community: { server_name: "hs2.usir.test", space_id: SPACE } },
+    reason: "harassment",
+    listed: true,
+    state: "open",
+    evidence_count: 2,
+    verified_count: 1,
+    ...overrides,
+  };
+}
+
+function report(overrides: Partial<Report> = {}): Report {
+  return {
+    ...summary(),
+    reporter: "@alice:hs1.usir.test",
+    comment: "他在群里反复骚扰新成员",
+    evidence: [
+      {
+        type: "megolm",
+        status: "verified",
+        verified_by: "hs1.usir.test",
+        room_id: SPACE,
+        event_id: EVENT,
+        sender: "@mallory:hs2.usir.test",
+        origin_server_ts: 1_764_999_000_000,
+      },
+      { type: "direct", status: "unverified", from: "reported", ts: 1_764_998_000_000 },
+    ],
+    handed_over: [
+      { kind: "community_server", server_name: "hs2.usir.test", state: "picked_up" },
+      { kind: "directory", server_name: "directory.usir.test", state: "pending" },
+    ],
+    ...overrides,
+  };
+}
+
+function page(items: ReportSummary[], next?: string) {
+  return next === undefined ? { v: 1, items } : { v: 1, items, next_cursor: next };
+}
+
+async function shows(text: string): Promise<void> {
+  await vi.waitFor(() => expect(root.textContent).toContain(text));
+}
+
+function button(text: string): HTMLButtonElement {
+  const found = [...root.querySelectorAll("button")].find((b) => b.textContent === text);
+  if (found === undefined) {
+    throw new Error(`no button ${text}`);
+  }
+  return found;
+}
+
+/** The text of each report on the page, without the filters around them. */
+function articles(): string[] {
+  return [...root.querySelectorAll("article.entry")].map((a) => a.textContent ?? "");
+}
+
+function buttons(): string[] {
+  return [...root.querySelectorAll("button")].map((b) => b.textContent ?? "");
+}
+
+/** Clicks and lets the page render, as it has before a person's next click. */
+function click(element: HTMLElement | null | undefined): void {
+  act(() => {
+    element?.click();
+  });
+}
+
+function type(field: Element | null | undefined, value: string): void {
+  const input = field as HTMLInputElement | HTMLTextAreaElement;
+  act(() => {
+    input.value = value;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+
+function choose(index: number, value: string): void {
+  const select = root.querySelectorAll("select")[index] as HTMLSelectElement;
+  act(() => {
+    select.value = value;
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+}
+
+async function called(server: FakeServer, method: string, url: string, times = 1) {
+  await vi.waitFor(() => expect(server.callsTo(method, url)).toHaveLength(times));
+  return server.callsTo(method, url).at(-1)?.body;
+}
+
+/** Opens the details of the only report on the page. */
+async function details(server: FakeServer, answer: Report = report()): Promise<void> {
+  server.answer("GET", REPORT, 200, { v: 1, report: answer });
+  await shows(R.details);
+  click(button(R.details));
+  await shows(R.handedOver);
+}
+
+describe("the list of reports", () => {
+  it("shows the open reports first, a page at a time", async () => {
+    const server = new FakeServer();
+    server.answer("GET", `${API}/reports?state=open`, 200, page([summary()], "c1"));
+    server.answer(
+      "GET",
+      `${API}/reports?state=open&cursor=c1`,
+      200,
+      page([
+        summary({
+          report_id: OTHER_ID,
+          origin: "inbound",
+          from_server: "hs2.usir.test",
+          target: { kind: "dm", room_id: ROOM, user_id: "@mallory:hs1.usir.test" },
+          reason: "scam",
+          listed: false,
+          evidence_count: 0,
+          verified_count: 0,
+        }),
+      ]),
+    );
+    show(server);
+    await shows(`${R.community} · ${reasonLabel("harassment")}`);
+    const [first] = articles();
+    expect(first).toContain(R.counts(2, 1));
+    expect(first).toContain(R.listed);
+    expect(first).toContain(R.communityOn("hs2.usir.test"));
+    expect(first).toContain(R.received(formatTime(1_765_000_000_000)));
+    expect(first).toContain(R.local);
+    expect(first).toContain(C.open);
+    click(button(C.more));
+    await shows(`${R.dm} · ${reasonLabel("scam")}`);
+    const [, second] = articles();
+    expect(second).toContain(R.reportedUser("@mallory:hs1.usir.test"));
+    expect(second).toContain(R.receivedFrom(formatTime(1_765_000_000_000), "hs2.usir.test"));
+    expect(second).toContain(R.inbound);
+    expect(second).not.toContain(R.listed);
+    expect(second).toContain(R.noEvidence);
+    expect(articles()).toHaveLength(2);
+    expect(buttons()).not.toContain(C.more);
+  });
+
+  it("are filtered by state and origin", async () => {
+    const server = new FakeServer();
+    server.answer("GET", `${API}/reports?state=open`, 200, page([]));
+    server.answer("GET", `${API}/reports?state=resolved`, 200, page([]));
+    server.answer("GET", `${API}/reports?state=resolved&origin=inbound`, 200, page([summary()]));
+    show(server);
+    await shows(C.empty);
+    choose(0, "resolved");
+    await called(server, "GET", `${API}/reports?state=resolved`);
+    choose(1, "inbound");
+    await shows(R.details);
+    click(button(C.reload));
+    await called(server, "GET", `${API}/reports?state=resolved&origin=inbound`, 2);
+  });
+
+  it("say what failed, and leave the page when the session has ended", async () => {
+    const server = new FakeServer();
+    server.answer("GET", `${API}/reports?state=open`, 500, { errcode: "M_UNKNOWN" });
+    show(server);
+    await shows(NOTICES.unknown);
+
+    const ended = vi.fn();
+    const other = new FakeServer();
+    other.answer("GET", `${API}/reports?state=open`, 401, { errcode: "M_UNKNOWN_TOKEN" });
+    render(null, root);
+    show(other, ended);
+    await vi.waitFor(() => expect(ended).toHaveBeenCalledOnce());
+  });
+});
+
+describe("a report's details", () => {
+  it("show the check results without content, and where the report went", async () => {
+    const server = new FakeServer();
+    server.answer("GET", `${API}/reports?state=open`, 200, page([summary()]));
+    show(server);
+    await details(server);
+    expect(root.textContent).toContain(R.reporter("@alice:hs1.usir.test"));
+    expect(root.textContent).toContain(C.comment("他在群里反复骚扰新成员"));
+    expect(root.textContent).toContain(
+      `${HANDED_OVER_KINDS.community_server} hs2.usir.test · ${HANDED_OVER_STATES.picked_up}`,
+    );
+    expect(root.textContent).toContain(
+      `${HANDED_OVER_KINDS.directory} directory.usir.test · ${HANDED_OVER_STATES.pending}`,
+    );
+    expect(root.textContent).toContain(EVIDENCE_LABELS.verified);
+    expect(root.textContent).toContain(C.evidenceBy("hs1.usir.test"));
+    expect(root.textContent).toContain(EVIDENCE_LABELS.unverified);
+    expect(root.textContent).toContain(C.fromReported);
+    expect(root.querySelector("blockquote.evidence, .evidence blockquote")).toBeNull();
+    expect(server.callsTo("POST", `${REPORT}/decrypt`)).toHaveLength(0);
+  });
+
+  it("of an inbound report say where it came from, and never name a reporter", async () => {
+    const server = new FakeServer();
+    const inbound = summary({ origin: "inbound", from_server: "hs2.usir.test" });
+    server.answer("GET", `${API}/reports?state=open`, 200, page([inbound]));
+    show(server);
+    const { reporter: _none, handed_over: _local, ...rest } = report(inbound);
+    await shows(R.details);
+    server.answer("GET", REPORT, 200, {
+      v: 1,
+      report: { ...rest, source_report_id: OTHER_ID },
+    });
+    click(button(R.details));
+    await shows(R.sourceId(OTHER_ID));
+    expect(articles()[0]).toContain(
+      R.receivedFrom(formatTime(inbound.received_ts), "hs2.usir.test"),
+    );
+    expect(articles()[0]).toContain(R.inbound);
+    expect(root.textContent).not.toContain(R.reporter(""));
+  });
+
+  it("show the content of the evidence only after the operator confirms", async () => {
+    const server = new FakeServer();
+    server.answer("GET", `${API}/reports?state=open`, 200, page([summary()]));
+    server.answer("POST", `${REPORT}/decrypt`, 200, {
+      v: 1,
+      evidence: [
+        {
+          ...report().evidence[0],
+          event_type: "m.room.message",
+          content: { msgtype: "m.text", body: "新来的都滚出去" },
+        },
+        { type: "direct", status: "unverified", from: "reported", content: { body: "私下说的" } },
+      ],
+    });
+    show(server);
+    await details(server);
+    click(button(R.showContent));
+    await shows(R.contentHint);
+    expect(server.callsTo("POST", `${REPORT}/decrypt`)).toHaveLength(0);
+    server.answer("GET", REPORT, 200, {
+      v: 1,
+      report: report({ evidence_viewed_ts: 1_765_000_500_000 }),
+    });
+    click(button(R.showNow));
+    expect(await called(server, "POST", `${REPORT}/decrypt`)).toEqual({ v: 1 });
+    await shows("新来的都滚出去");
+    expect(root.textContent).toContain("私下说的");
+    expect(root.textContent).toContain("m.room.message");
+    expect(root.querySelector(".evidence pre")?.textContent).toContain('"msgtype": "m.text"');
+    await called(server, "GET", REPORT, 2);
+    await shows(R.viewed(formatTime(1_765_000_500_000)));
+    expect(buttons()).not.toContain(R.showContent);
+  });
+
+  it("forget the content once closed", async () => {
+    const server = new FakeServer();
+    server.answer("GET", `${API}/reports?state=open`, 200, page([summary()]));
+    server.answer("POST", `${REPORT}/decrypt`, 200, {
+      v: 1,
+      evidence: [{ ...report().evidence[0], content: { body: "只看一次" } }],
+    });
+    show(server);
+    await details(server);
+    click(button(R.showContent));
+    click(button(R.showNow));
+    await shows("只看一次");
+    click(button(R.hideDetails));
+    expect(root.textContent).not.toContain("只看一次");
+    click(button(R.details));
+    await shows(R.handedOver);
+    expect(root.textContent).not.toContain("只看一次");
+    expect(buttons()).toContain(R.showContent);
+  });
+
+  it("say when there is no content to show", async () => {
+    const server = new FakeServer();
+    server.answer("GET", `${API}/reports?state=open`, 200, page([summary()]));
+    server.answer("POST", `${REPORT}/decrypt`, 200, { v: 1, evidence: report().evidence });
+    show(server);
+    await details(server);
+    click(button(R.showContent));
+    click(button(R.showNow));
+    await shows(R.noContent);
+  });
+
+  it("render what reporters and senders wrote as text", async () => {
+    const server = new FakeServer();
+    server.answer("GET", `${API}/reports?state=open`, 200, page([summary()]));
+    server.answer("POST", `${REPORT}/decrypt`, 200, {
+      v: 1,
+      evidence: [
+        {
+          ...report().evidence[0],
+          content: { body: '<img src="x" onerror="alert(1)">', formatted_body: "<b>粗</b>" },
+        },
+      ],
+    });
+    show(server);
+    await details(server, report({ comment: "<script>alert(2)</script>" }));
+    click(button(R.showContent));
+    click(button(R.showNow));
+    await shows('<img src="x" onerror="alert(1)">');
+    expect(root.textContent).toContain("<script>alert(2)</script>");
+    expect(root.querySelector("img, script, b")).toBeNull();
+  });
+});
+
+describe("resolving a report", () => {
+  it("records the outcome and the note, and reopens", async () => {
+    const server = new FakeServer();
+    server.answer("GET", `${API}/reports?state=open`, 200, page([summary()]));
+    const resolved = report({
+      state: "resolved",
+      resolution: { outcome: "action_taken", note: "已暂停 mallory", ts: 1_765_000_900_000 },
+    });
+    server.answer("PUT", `${REPORT}/resolution`, 200, { v: 1, report: resolved });
+    server.answer("DELETE", `${REPORT}/resolution`, 200, { v: 1, report: report() });
+    show(server);
+    await details(server);
+    click(button(C.resolve));
+    await shows(R.resolveHint);
+    const radios = root.querySelectorAll<HTMLInputElement>("input[type=radio]");
+    expect([...radios].map((r) => r.value)).toEqual(["no_action", "action_taken", "invalid"]);
+    click(radios[1]);
+    type(root.querySelector("form.note-form textarea"), "  已暂停 mallory  ");
+    click(root.querySelector<HTMLButtonElement>("form.note-form button[type=submit]"));
+    expect(await called(server, "PUT", `${REPORT}/resolution`)).toEqual({
+      v: 1,
+      outcome: "action_taken",
+      note: "已暂停 mallory",
+    });
+    await shows(C.note("已暂停 mallory"));
+    expect(root.querySelector("form.note-form")).toBeNull();
+    expect(root.querySelector(".resolution strong")?.textContent).toBe(OUTCOME_LABELS.action_taken);
+    expect(root.querySelector("article .meta")?.textContent).toContain(C.resolved);
+    click(button(C.reopen));
+    await called(server, "DELETE", `${REPORT}/resolution`);
+    await vi.waitFor(() => expect(buttons()).toContain(C.resolve));
+    expect(root.querySelector(".resolution")).toBeNull();
+  });
+
+  it("sends no note when there is none", async () => {
+    const server = new FakeServer();
+    server.answer("GET", `${API}/reports?state=open`, 200, page([summary()]));
+    server.answer("PUT", `${REPORT}/resolution`, 200, {
+      v: 1,
+      report: report({ state: "resolved", resolution: { outcome: "no_action", ts: 1 } }),
+    });
+    show(server);
+    await details(server);
+    click(button(C.resolve));
+    click(root.querySelector<HTMLButtonElement>("form.note-form button[type=submit]"));
+    expect(await called(server, "PUT", `${REPORT}/resolution`)).toEqual({
+      v: 1,
+      outcome: "no_action",
+    });
+  });
+
+  it("says when another operator got there first", async () => {
+    const server = new FakeServer();
+    server.answer("GET", `${API}/reports?state=open`, 200, page([summary()]));
+    server.answer("PUT", `${REPORT}/resolution`, 404, { errcode: "M_NOT_FOUND" });
+    show(server);
+    await details(server);
+    click(button(C.resolve));
+    click(root.querySelector<HTMLButtonElement>("form.note-form button[type=submit]"));
+    await shows(ADMIN_TEXT.notKnown);
+  });
+});

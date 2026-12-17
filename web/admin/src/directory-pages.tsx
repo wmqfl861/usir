@@ -7,13 +7,12 @@
 
 import { Fragment } from "preact";
 import { useEffect, useState } from "preact/hooks";
-import { ApiError, segment } from "./api.ts";
+import { segment } from "./api.ts";
 import {
   type Categories,
   type Category,
   type DirectoryApi,
   type DirectoryReport,
-  type Evidence,
   LISTING_STATUSES,
   type ListingEntry,
   type ListingStatus,
@@ -24,13 +23,12 @@ import type { DirectoryPath } from "./routes.ts";
 import {
   DIRECTORY_TEXT as D,
   directoryNotice,
-  EVIDENCE_LABELS,
   formatTime,
   reasonLabel,
   STATUS_LABELS,
 } from "./strings.ts";
+import { EvidenceList, Failure, NoteForm, useFailure as useNotice } from "./ui.tsx";
 
-const MAX_NOTE = 1000;
 const MAX_ITEM = 255;
 const MAX_NAME = 64;
 /** common.yaml ServerName, at most 255 characters. */
@@ -67,25 +65,9 @@ interface CallProps {
   onSessionEnded: () => void;
 }
 
-/** The notice of the last failed call; an ended backend session leaves the page. */
+/** The notice of the last failed call to the directory. */
 function useFailure(onSessionEnded: () => void) {
-  const [failure, setFailure] = useState<string | null>(null);
-  const fail = (error: unknown) => {
-    if (error instanceof ApiError && error.needsLogin) {
-      onSessionEnded();
-      return;
-    }
-    setFailure(directoryNotice(error));
-  };
-  return { failure, fail, clear: () => setFailure(null) };
-}
-
-function Failure({ text }: { text: string | null }) {
-  return text === null ? null : (
-    <p class="notice" role="alert">
-      {text}
-    </p>
-  );
+  return useNotice(onSessionEnded, directoryNotice);
 }
 
 // ---- Communities and the review queue -----------------------------------------------
@@ -333,52 +315,6 @@ function ListingSummary({ entry }: { entry: ListingEntry }) {
   );
 }
 
-function NoteForm({
-  label,
-  initial,
-  onSubmit,
-  onCancel,
-}: {
-  label: string;
-  initial: string;
-  onSubmit: (note: string) => Promise<void>;
-  onCancel: () => void;
-}) {
-  const [note, setNote] = useState(initial);
-  const [busy, setBusy] = useState(false);
-  return (
-    <form
-      class="note-form"
-      onSubmit={async (event) => {
-        event.preventDefault();
-        setBusy(true);
-        try {
-          await onSubmit(note.trim());
-        } finally {
-          setBusy(false);
-        }
-      }}
-    >
-      <label>
-        {D.noteLabel}
-        <textarea
-          maxLength={MAX_NOTE}
-          value={note}
-          onInput={(event) => setNote((event.currentTarget as HTMLTextAreaElement).value)}
-        />
-      </label>
-      <p class="actions">
-        <button type="submit" disabled={busy}>
-          {label}
-        </button>
-        <button type="button" onClick={onCancel} disabled={busy}>
-          {D.cancel}
-        </button>
-      </p>
-    </form>
-  );
-}
-
 // ---- The directory's reports ---------------------------------------------------------
 
 function Reports({ directory, onSessionEnded }: CallProps) {
@@ -579,37 +515,6 @@ function ReportEntry({
       )}
     </article>
   );
-}
-
-function EvidenceList({ evidence }: { evidence: Evidence[] }) {
-  if (evidence.length === 0) {
-    return <p>{D.noEvidence}</p>;
-  }
-  return (
-    <details class="evidence">
-      <summary>{D.evidence(evidence.length)}</summary>
-      <ol>
-        {evidence.map((item, index) => (
-          <li key={item.event_id ?? index}>
-            <p class="meta">
-              <strong>{EVIDENCE_LABELS[item.status]}</strong>
-              {item.failure !== undefined && ` (${item.failure})`}
-              {item.verified_by !== undefined && ` · ${D.evidenceBy(item.verified_by)}`}
-              {item.sender !== undefined && ` · ${item.sender}`}
-              {item.origin_server_ts !== undefined && ` · ${formatTime(item.origin_server_ts)}`}
-            </p>
-            {bodyOf(item) !== null && <blockquote>{bodyOf(item)}</blockquote>}
-          </li>
-        ))}
-      </ol>
-    </details>
-  );
-}
-
-/** The text of a reported message, when its content has one. */
-function bodyOf(item: Evidence): string | null {
-  const body = item.content?.body;
-  return typeof body === "string" ? body : null;
 }
 
 // ---- Refused servers and keywords ----------------------------------------------------

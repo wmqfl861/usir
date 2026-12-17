@@ -162,6 +162,20 @@ describe("signed in", () => {
     pushState.mockRestore();
   });
 
+  it("reads this server's reports on the reports page", async () => {
+    const server = new FakeServer();
+    signedIn(server);
+    server.answer("GET", "/_usir/admin/v1/reports?state=open", 200, { v: 1, items: [] });
+    open("/admin/reports", server);
+
+    await shows("ak 已登录");
+    await vi.waitFor(() =>
+      expect(server.callsTo("GET", "/_usir/admin/v1/reports?state=open")).toHaveLength(1),
+    );
+    expect(root.querySelector("h2")?.textContent).toBe("举报");
+    expect(root.textContent).not.toContain(TEXT.pending);
+  });
+
   it("says so for a path that is no page", async () => {
     const server = new FakeServer();
     signedIn(server);
