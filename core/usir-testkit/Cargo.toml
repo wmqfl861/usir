@@ -18,10 +18,14 @@ serde_json.workspace = true
 tokio = { workspace = true, features = ["sync", "rt-multi-thread", "time", "net"] }
 reqwest = { workspace = true, optional = true }
 rustls = { workspace = true, optional = true }
+# Accounts of the Google stand-in (devlogin/google.rs): the C7 nonces and a
+# random `sub`.
+sha2 = { workspace = true, optional = true }
+getrandom = { workspace = true, optional = true }
 
 [features]
 # The development login of the local development server (devlogin/).
-devlogin = ["dep:reqwest", "dep:rustls"]
+devlogin = ["dep:reqwest", "dep:rustls", "dep:sha2", "dep:getrandom"]
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt"] }

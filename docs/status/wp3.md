@@ -5,6 +5,15 @@
 
 ## 做到哪一步
 
+第六批：重置交叉签名和分步更换密钥（WP4 按 C7 `identity.md` 的“更换密钥的做法”换身份要用）。
+
+- 接口（C2，`core/usir-types/src/crypto.rs`）：更换恢复密钥拆成三步，每一步都能重做。`add_recovery_key(current, new)` 是第 2 步，每个秘密在新密钥下面加一份，默认的密钥不变；`set_default_recovery_key(new)` 是第 4 步，默认密钥下面的每个秘密在新密钥下面都要有一份打得开的，否则答 `USIR_MATRIX_RECOVERY_INCOMPLETE`、什么也不改；`remove_other_recovery_keys(recovery)` 是最后一步，只留默认密钥下面的那份，没人再用的密钥描述写成 `{}`，默认密钥下面没有的秘密原样保留。`change_recovery_secret` 就是三步连着做。`set_secret_under` 只写在 `recovery` 打开的那把密钥下面，WP4 在第 2 步和第 4 步之间用它写 `org.usir.identity_chain`，`set_secret` 照旧只写默认的密钥。`cross_signing_master_secret` 读密钥存储里的主密钥私钥（WP4 签身份声明用），和服务器上现在的主公钥核对，不一致答 `USIR_MATRIX_CROSS_SIGNING_MISMATCH`。
+- 重置交叉签名分两步：`start_cross_signing_reset` 生成一套新的交叉签名密钥，账号还没有身份时直接上传、答 `Done`，否则答 `NeedsReauth { uia_session }`；App 按 C3 用这个会话做二次验证（`reauth/start` 带 `purpose: matrix_uia`，再 `reauth/verify`），把拿到的 `ReauthCredential` 交给 `finish_cross_signing_reset`。新的错误码 2 个：凭据被拒（过期、用过、别的账号或会话的）答 `USIR_MATRIX_REAUTH_REFUSED`，新密钥接着等，再验证一次就能重试；没有等着的重置答 `USIR_MATRIX_CROSS_SIGNING_RESET_NOT_STARTED`。新密钥只在内存里，App 退出就没了。重置之后账号的其他设备不再被签名，密钥存储里还是旧的私钥，由之后的 `enable_recovery` 存进新的。`discard_outbound_room_keys` 是第 6 步，丢掉这台设备在每个房间的发送会话。`ReauthCredential` 和口令一样，`Debug` 不显示内容。
+- 真实实现：`core/usir-matrix/src/reset.rs` 用 SDK 的重置交叉签名，只接受服务器给出唯一一步 `org.usir.reauth` 的流程，别的流程先取消、再答 `Unsupported`。分步更换在 `recovery.rs`，和以前一样直接读写账号数据；最后一步先清空没人再用的密钥描述、再删副本。做法、理由和升级 SDK 时要核对的地方见 [ADR 0010](../adr/0010-secret-storage-account-data.md) 的第 9 到 12 条。
+- 假实现有了 UIA 会话和二次验证的凭据（测试控制 `FakeMatrix::reauth_credential`）：重置之后这台设备持有新的私钥，其他设备不再被签名；丢掉发送会话后下一条消息换新会话。
+- 开发服务器：`DevServer::google_login` 用开发环境里假的 Google（`fakes`，地址可用 `USIR_DEV_FAKES` 改，默认 `http://127.0.0.1:8090`）注册新账号，`google_reauth` 给一个 UIA 会话做二次验证。第三方登录的随机数按 C7 `oidc-nonce.md` 算，单元测试对照 C7 的测试向量。服务器按客户端地址限制 Google 登录的次数，所以只有重置的测试用这种账号。
+- 测试：一致性测试新增 5 个，假实现和本地 Synapse 都跑，Synapse 上一共 3 秒多：`recovery_keys_change_in_steps`、`the_master_key_comes_from_secret_storage`（还不是默认的新密钥也能读出）、`cross_signing_resets_after_a_second_verification`（错的凭据被拒、新密钥接着等，对的凭据上传；对方看到新的主密钥，另一台设备不再被签名）、`first_cross_signing_keys_need_no_verification`（再开始一次就换掉等着的密钥，上一个会话的凭据不再有用）、`outbound_room_keys_can_be_discarded`。`MatrixHarness` 加了必须实现的 `new_reauth_account` 和 `reauth_credential`。故意改坏代码复核过：去掉第 4 步的完整性检查，`recovery_keys_change_in_steps` 失败；丢掉发送会话改成什么也不做，`outbound_room_keys_can_be_discarded` 失败。
+
 #296 的配套（WP2 的 #312 由社群的服务器告诉别的服务器上的申请人申请结果，WP6 接进引擎）。
 
 - 接口（C2，`core/usir-types/src/matrix.rs`）：不加密的设备间消息原来一律不交给调用方，现在开一个窄口子，允许清单 `PLAIN_TO_DEVICE_TYPES` 里只有 C4 的 `org.usir.community.application_closed`。清单里的类型只交出不加密的（服务账号的设备没有密钥），加密发来的同类型丢掉；别的类型照旧只交出解密的，所以类型本身就说明有没有加密（`ToDeviceEvent::encrypted()`）。不加密的消息 `sender` 是服务器给的原样，`sender_device` 为 `None`，由调用方核对。`SyncItem` 和 `ToDeviceEvent` 的形状不变，别的工作包的穷举匹配和构造都不用改。
@@ -26,7 +35,7 @@
 - 真实实现（`core/usir-matrix/src/recovery.rs`）直接读写账号数据，用 SDK 的密码学，不经 SDK 的 `SecretStore`：它会自己再取一次密钥描述（检查和推导之间服务器可以换掉），写秘密时留着旧密钥下面的那份，也不能拿调用方已有的恢复密钥建新的密钥。恢复用 SDK 导入秘密包的方法（扫码登录用的那个），它不核对，所以先比对公钥。调试构建里 PBKDF2 推导一次要 8 秒，`core/Cargo.toml` 让 sha2、hmac、pbkdf2 在调试构建里也优化，降到 2 秒。做法、理由和升级 SDK 时要核对的地方见 [ADR 0010](../adr/0010-secret-storage-account-data.md)。
 - 假实现有了全局账号数据、密钥存储和密钥备份：账号数据的样子和真实的一样，一致性测试两边都直接读改；密码学是假的；恢复密钥的写法和 SDK 一样（两边的单元测试互相核对）。每台设备记着自己持有哪一套交叉签名私钥；密钥备份只有版本和密钥，不存房间密钥。新的测试控制 `FakeMatrix::account_data` 和 `set_account_data`。
 - 测试：一致性测试新增 10 个，假实现和本地 Synapse 都跑，Synapse 上一共 14 秒：`recovery_restores_cross_signing_on_a_new_device`、`recovery_keys_open_secret_storage`、`secret_storage_needs_the_app_parameters`（服务器改了参数：40 亿次、0 次、1000001 次、带小数、128 位、别的算法、太长的盐、没有校验值）、`enabling_recovery_needs_the_private_keys`、`enabling_recovery_again_starts_over`、`changing_the_recovery_secret_moves_every_secret`、`interrupted_changes_can_be_run_again`（两种中断的状态，其中一种在另一台没有私钥的设备上重做）、`key_backups_are_recovered`、`app_secrets_in_secret_storage`、`recovery_refuses_keys_of_another_identity`（把另一个账号的密钥存储抄过来）；`peers_see_the_master_key` 加上 `fetch_peer_cross_signing`。`MatrixHarness` 加了 `new_device`、`account_data`、`put_account_data`，`DevServer` 加了 `put_json`。
-- 还没有：重置交叉签名（要二次验证）和按 C7“更换密钥的做法”分步更换密钥，放在下一批；恢复以后从密钥备份取回房间密钥，和存档一起做。
+- 还没有：恢复以后从密钥备份取回房间密钥。重置交叉签名和分步更换密钥见第六批。
 
 第四批：带历史的邀请（WP6 的社群批准新成员要用，处理 #214）、按 ID 取事件、举报用的会话导出。
 
@@ -60,15 +69,16 @@
 
 ## 下一步
 
-1. PR 4b：重置交叉签名（二次验证用 C3 的 `org.usir.reauth`）和分步更换密钥（C7“更换密钥的做法”的第 2、4、5 步）。
+1. PR 4c：换身份时把房间密钥移进新的密钥备份、删掉旧的备份（C7“更换密钥的做法”的第 5 步），恢复以后从密钥备份取回房间密钥。形状已经和 WP4 对过：`restore_room_keys_from_backup`、`delete_other_key_backups`。
 2. C2 的其余部分：验证状态和身份变化；发送去重的事务 ID，登出，显示名和头像，忽略名单，推送，媒体。
-3. 本地存档：SQLCipher 的表结构、迁移器、Linux 的 SecretStore，恢复以后从密钥备份取回房间密钥；然后是验证报告 08（一百万条消息的冷启动、打开会话和翻页）。
+3. 本地存档：SQLCipher 的表结构、迁移器、Linux 的 SecretStore；然后是验证报告 08（一百万条消息的冷启动、打开会话和翻页）。
 4. `ServerApi` 和 `AuthApi`（按 C3 client-auth 0.4.0，WP1 的 #328），第三方登录的随机数对照 C7 的测试向量；处理 WP3 的接口约定变更 issue（#13、#22、#31、#35、#46、#56、#66、#125、#142、#146、#159）。
-5. `DiagnosticsApi` 和 `usir-core` 的组装（`MatrixConfig` 一定要配上时钟：WP6 实测不配时后加入的管理员交不出历史）；0B 第二步（#309）合并之后做 C1 的对象、Mock 和 Dart 绑定。
+5. `DiagnosticsApi` 和 `usir-core` 的组装（`MatrixConfig` 一定要配上时钟：WP6 实测不配时后加入的管理员交不出历史）。
+6. C1：0B 的 #309 已经把 `core/usir-ffi/`、`core/rust-toolchain.toml`、`app/flutter_rust_bridge.yaml` 和 Mock 核心的共用部分交给 WP3（见 `docs/status/wp0.md` 的“给 WP3 到 WP9 的交接说明（0B 第二步）”）。WP3 的接口对象是 `auth`、`settings`、`diagnostics`、`conversation`（私聊的部分由 WP5 提供），接上真实的核心库时把宿主服务的前后台和网络转成 C2 的 `AppLifecycle` 和 `Connectivity`。
 
 ## 已经达到的验收标准
 
-- 第 5 条（密钥接收者的对抗测试）：社群的创建者收不到房间密钥，它有带密钥的设备时报告；私聊里的第三个账号从双方都收不到房间密钥，它的消息也不交给双方；没有规则的房间不发任何密钥；对方的主密钥和登记的不一致时不发，接受新密钥之后才发；历史密钥包同样只给社群的成员、永远不给创建者，私聊不交出历史。证据：`usir_testkit::matrix::conformance` 里第一批的 4 个测试和 `invites_hand_over_history_only_when_asked`、`history_invites_need_a_community_rule`，在 CI 的 `test`（假实现）和 `devserver`（本地 Synapse）两项里运行；`usir-matrix/src/key_rules.rs` 的单元测试，包括 `peers_get_room_keys_only_on_devices_of_the_registered_key`。
+- 第 5 条（密钥接收者的对抗测试）：社群的创建者收不到房间密钥，它有带密钥的设备时报告；私聊里的第三个账号从双方都收不到房间密钥，它的消息也不交给双方；没有规则的房间不发任何密钥；对方的主密钥和登记的不一致时不发，接受新密钥之后才发；历史密钥包同样只给社群的成员、永远不给创建者，私聊不交出历史。证据：`usir_testkit::matrix::conformance` 里第一批的 4 个测试和 `invites_hand_over_history_only_when_asked`、`history_invites_need_a_community_rule`，在 CI 的 `test`（假实现）和 `devserver`（本地 Synapse）两项里运行；`usir-matrix/src/key_rules.rs` 的单元测试，包括 `peers_get_room_keys_only_on_devices_of_the_registered_key`。WP5 的 #340 在私聊模块里也对着本地 Synapse 测了一遍：运营者关掉服务器的两人规则、把第三个账号拉进按模板建的私聊，它拿不到房间密钥，它的消息不交给双方，双方都收到警报（`core/usir-dm/tests/devserver.rs`）；改 `KeyRule` 的过滤或者 `ExtraMember` 警报时也要让它通过。
 
 ## 没有解决的问题
 
@@ -79,7 +89,6 @@
 
 ## 正在等什么
 
-- C1 的对象和 `usir-ffi` 的入口部分：等 0B 第二步（#309）把 `core/usir-ffi/` 和 `core/rust-toolchain.toml` 交给 WP3，合并之前不改 `core/usir-ffi/` 和 C1 的 Mock。
 - #295 的重测：合并后 WP6 用 `cutoff` 重测离线过的管理员 B 那一行。
 - 私聊规则的使用：WP5 每次启动后给登记的私聊设 `KeyRule::Direct`，这不挡 WP3 的其余工作。
 

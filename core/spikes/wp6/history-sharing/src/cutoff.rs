@@ -8,13 +8,21 @@
 //! cutoff and `--new` after it, everyone on the core library's client
 //! (`usir-matrix`) on the real clock:
 //!
-//! 1. Admin A's phone syncs throughout. A newcomer invited with the cutoff
-//!    gets a bundle of the newer sessions only and reads exactly the newer
-//!    messages; one invited without a cutoff gets every session.
+//! 1. Admin A's phone syncs throughout, as the app does, and its syncs
+//!    skip some messages in the bursts (a limited timeline). A newcomer
+//!    invited with the cutoff gets a bundle of the newer sessions only and
+//!    reads exactly the newer messages; one invited without a cutoff gets
+//!    every session.
 //! 2. Admin B's phone is offline while the messages come. Back online it
-//!    takes every room key, but its sync skips to the latest messages (a
-//!    limited timeline), so it has seen few of the sessions used; what does
-//!    a newcomer B invites get?
+//!    takes every room key, but its sync skips to the latest messages, so
+//!    it has seen few of the sessions used. A newcomer B invites with the
+//!    cutoff should get the same as from A.
+//!
+//! Before #295 was fixed (PR #329), only sessions of messages a sync
+//! brought or that were fetched went into a bundle: A fetched what its
+//! syncs skipped, and B handed over 6 of the 2,700. Now an invite first
+//! pages back through what the syncs skipped, as far as its cutoff, so A
+//! fetches nothing and both depend on that.
 
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -200,18 +208,14 @@ async fn talk(talkers: &[Phone], room: &RoomId, count: usize, label: &str) -> Re
 }
 
 /// Waits a while for admin A's syncs to bring every one of `events`; how
-/// many they skipped, which A then fetches so that it has seen them all.
-async fn see_all(admin: &Phone, room: &RoomId, events: &[EventId]) -> Result<usize> {
+/// many they skipped. A does not fetch those: its history invites page
+/// back to them (#295).
+async fn skipped_by_syncs(admin: &Phone, events: &[EventId]) -> usize {
     let _ = wait_for("admin A seeing every message", Duration::from_secs(60), || async {
         Ok((admin.seen_of(events) == events.len()).then_some(()))
     })
     .await;
-    let missed: Vec<EventId> = {
-        let seen = lock(&admin.seen);
-        events.iter().filter(|e| !seen.contains(*e)).cloned().collect()
-    };
-    admin.readable(room, &missed).await?;
-    Ok(missed.len())
+    events.len() - admin.seen_of(events)
 }
 
 /// The size of the newest file `user` uploaded, and how many it has.
@@ -316,15 +320,21 @@ pub async fn scenario_cutoff(args: &Args, report: &mut Report) -> Result<()> {
     // The history: older messages, the cutoff, newer messages.
     let started = Instant::now();
     let older = talk(&talkers, &room, old, "older").await?;
-    report.record("cutoff.older_messages", json!({ "count": older.len(), "send_s": secs(started.elapsed()) }));
-    let missed_older = see_all(&admin_a, &room, &older).await?;
+    report.record(
+        "cutoff.older_messages",
+        json!({ "count": older.len(), "send_s": secs(started.elapsed()) }),
+    );
+    let missed_older = skipped_by_syncs(&admin_a, &older).await;
     tokio::time::sleep(Duration::from_secs(2)).await;
     let cutoff = DevClock.now();
     tokio::time::sleep(Duration::from_secs(2)).await;
     let started = Instant::now();
     let newer = talk(&talkers, &room, new, "newer").await?;
-    report.record("cutoff.newer_messages", json!({ "count": newer.len(), "send_s": secs(started.elapsed()) }));
-    let missed_newer = see_all(&admin_a, &room, &newer).await?;
+    report.record(
+        "cutoff.newer_messages",
+        json!({ "count": newer.len(), "send_s": secs(started.elapsed()) }),
+    );
+    let missed_newer = skipped_by_syncs(&admin_a, &newer).await;
     report.record(
         "cutoff.admin_a_sync_skipped",
         json!({ "older": missed_older, "newer": missed_newer }),
@@ -380,8 +390,10 @@ pub async fn scenario_cutoff(args: &Args, report: &mut Report) -> Result<()> {
     let started = Instant::now();
     let (first_older, last_newer) = (older[0].clone(), newer[newer.len() - 1].clone());
     wait_for("admin B taking the room keys", LONG, || async {
-        Ok((admin_b.holds_key_of(&room, &first_older).await && admin_b.holds_key_of(&room, &last_newer).await)
-            .then_some(()))
+        Ok(
+            (admin_b.holds_key_of(&room, &first_older).await && admin_b.holds_key_of(&room, &last_newer).await)
+                .then_some(()),
+        )
     })
     .await?;
     let catch_up_s = secs(started.elapsed());
@@ -400,21 +412,31 @@ pub async fn scenario_cutoff(args: &Args, report: &mut Report) -> Result<()> {
     let (bytes, invite_s) = invite(&admin_b, &third, &room, cutoff).await?;
     let join_s = third.join_after_invite(&room).await?;
     let read_newer = third.readable(&room, &newer).await?;
+    let read_older = third.readable(&room, &older_sample).await?;
     report.record(
         "cutoff.offline_admin",
         json!({
             "catch_up_s": catch_up_s,
             "keys_of_newer_sample": [keys_of_newer, sample(&newer, 100).len()],
             "seen": { "older": seen_older, "newer": seen_newer },
-            "bundle_bytes": bytes, "expected_if_all_seen": bundle_of(new),
+            "bundle_bytes": bytes, "expected_bytes": bundle_of(new),
             "invite_s": invite_s, "join_s": join_s,
             "newer_readable": read_newer, "newer": newer.len(),
+            "older_sample_readable": read_older, "older_sample": older_sample.len(),
         }),
     );
     report.check(
         "a newcomer invited by the admin who was offline reads every newer message",
         read_newer == newer.len(),
         json!({ "readable": read_newer, "newer": newer.len(), "admin_b_saw": seen_newer, "bundle_bytes": bytes }),
+    );
+    report.check(
+        "the bundle of the admin who was offline holds only the sessions after the cutoff",
+        bytes == bundle_of(new) && read_older == 0,
+        json!({
+            "bytes": bytes, "expected": bundle_of(new),
+            "older_sample": [read_older, older_sample.len()],
+        }),
     );
     Ok(())
 }
