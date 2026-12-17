@@ -1,10 +1,12 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""usir_synapse.relay (WP1): temporary credentials for the TURN relay.
+"""usir_synapse.relay (WP1): temporary credentials for the TURN relay, and each
+account's daily traffic cap.
 
-The traffic caps come in the third phase; the module never touches the relayed data.
-Details in ``service.py``. Tables start with ``usir_relay_``; upgrade scripts go in
-``migrations/`` (see ``usir_synapse.common.migrations``). Talks to other sub-packages
-only through ``common``.
+The module never touches the relayed data: coturn reports how much it relayed, and the
+module counts that per account. Details in ``service.py`` and ``traffic.py``. Tables
+start with ``usir_relay_``; upgrade scripts go in ``migrations/`` (see
+``usir_synapse.common.migrations``). Talks to other sub-packages only through
+``common``.
 """
 
 from __future__ import annotations

@@ -18,9 +18,10 @@ In order:
 4. The module drops what it kept of the account: identities (an address can register a
    new account; not for a suspended account, below), keys (a key identity can never
    register again: its ID is taken), a pending takeover, login grants, second
-   verifications. The mark goes last. A mark left behind, by a crash or a failed call,
-   is finished by the sweep once Synapse shows the account deactivated, and dropped
-   after a day if it never does.
+   verifications; ``hooks.account_deactivated`` tells the other sub-packages (the
+   relay ends the account's sessions). The mark goes last. A mark left behind, by a
+   crash or a failed call, is finished by the sweep once Synapse shows the account
+   deactivated, and dropped after a day if it never does.
 
 Synapse's own ``POST /_matrix/client/v3/account/deactivate`` would skip step 2:
 ``check_can_deactivate_user`` lets only the admin API through (403 M_FORBIDDEN), which
@@ -151,6 +152,7 @@ class Deactivation:
         await service.takeovers.forget(user_id)
         await service.logins.forget(user_id)
         await self.reauths.forget_user(user_id)
+        await self.ctx.hooks.account_deactivated(user_id)
         await self.marks.unmark(user_id)
 
     async def sweep(self) -> None:

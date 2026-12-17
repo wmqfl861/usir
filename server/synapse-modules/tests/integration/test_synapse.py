@@ -40,6 +40,7 @@ from probe_module import (
 
 from tests.auth.sms_sink import SmsSink
 from tests.auth.smtp_sink import SmtpSink
+from tests.relay.fakes import CLI_PASSWORD, STATS_PASSWORD, FakeCli, FakeValkey
 
 pytestmark = pytest.mark.integration
 
@@ -108,6 +109,7 @@ def write_config(
     smtp_port: int,
     sms_port: int | None = None,
     idp: str | None = None,
+    traffic: tuple[int, int] | None = None,
 ) -> Path:
     from signedjson.key import generate_signing_key, write_signing_keys
 
@@ -190,6 +192,13 @@ def write_config(
             "provider": "webhook",
             "url": f"http://127.0.0.1:{sms_port}/send",
             "token": SMS_TOKEN,
+        }
+    if traffic is not None:
+        # The relay's statistics and command line: stand-ins in the test's process.
+        usir = next(m for m in config["modules"] if m["module"] == "usir_synapse.UsirModule")
+        usir["config"]["relay"]["traffic"] = {
+            "stats": {"port": traffic[0], "password": STATS_PASSWORD},
+            "cli": {"port": traffic[1], "password": CLI_PASSWORD},
         }
     if idp is not None:
         usir = next(m for m in config["modules"] if m["module"] == "usir_synapse.UsirModule")
@@ -284,12 +293,33 @@ def idp() -> str:
 
 
 @pytest.fixture(scope="module")
+def valkey() -> Iterator[FakeValkey]:
+    stats = FakeValkey()
+    yield stats
+    stats.close()
+
+
+@pytest.fixture(scope="module")
+def turn_cli() -> Iterator[FakeCli]:
+    cli = FakeCli()
+    yield cli
+    cli.close()
+
+
+@pytest.fixture(scope="module")
 def server(
-    tmp_path_factory: pytest.TempPathFactory, smtp: SmtpSink, sms: SmsSink, idp: str
+    tmp_path_factory: pytest.TempPathFactory,
+    smtp: SmtpSink,
+    sms: SmsSink,
+    idp: str,
+    valkey: FakeValkey,
+    turn_cli: FakeCli,
 ) -> Iterator[Server]:
     directory = tmp_path_factory.mktemp("synapse")
     port = free_port()
-    config = write_config(directory, port, smtp.port, sms.port, idp)
+    config = write_config(
+        directory, port, smtp.port, sms.port, idp, traffic=(valkey.port, turn_cli.port)
+    )
     with run_synapse(directory, port, [config]) as srv:
         yield srv
 
@@ -400,6 +430,36 @@ def test_relay_credentials(server: Server) -> None:
     mac = hmac.new(TURN_SECRET.encode(), body["username"].encode(), hashlib.sha1).digest()
     assert body["password"] == base64.b64encode(mac).decode()
     assert body["uris"] == TURN_URIS
+
+
+def test_the_daily_relay_cap(server: Server, valkey: FakeValkey, turn_cli: FakeCli) -> None:
+    """Synapse's own thread hears coturn's reports; over the cap the module cancels the
+    account's sessions from its own thread pool and refuses credentials."""
+    assert valkey.subscribed.wait(30), "the module did not subscribe"
+    token = dev_login(server, "relay-heavy")
+    status, _, body = server.request("GET", "/_usir/client/v1/relay/credentials", token=token)
+    assert status == 200, body
+    username = body["username"]
+    turn_cli.sessions["001000000000000007"] = username
+    turn_cli.sessions["001000000000000008"] = "1797480000:someone-elses-label-xy"
+    # The default cap is 2048 MiB, both directions together.
+    channel = f"turn/realm/hs1.usir.test/user/{username}/allocation/001000000000000007/traffic"
+    valkey.publish(channel, f"rcvp=9, rcvb={2047 * 1024 * 1024}, sentp=9, sentb={1024 * 1024}")
+    deadline = time.monotonic() + 30  # counted within FLUSH_INTERVAL_MS (10 seconds)
+    while not turn_cli.cancelled and time.monotonic() < deadline:
+        time.sleep(0.2)
+    assert turn_cli.cancelled == ["001000000000000007"]
+    status, headers, refused = server.request(
+        "GET", "/_usir/client/v1/relay/credentials", token=token
+    )
+    assert (status, refused["errcode"]) == (429, "USIR_RELAY_QUOTA_EXCEEDED")
+    assert 0 < refused["retry_in_ms"] <= 86_400_000 and int(headers["Retry-After"]) >= 1
+    status, _, _ = server.request(
+        "GET", "/_usir/client/v1/relay/credentials", token=dev_login(server, "relay-light")
+    )
+    assert status == 200
+    log = server.log.read_text(encoding="utf-8")
+    assert username.split(":")[1] not in log and "001000000000000007" not in log
 
 
 def test_the_service_account_is_exempt_from_rate_limits(server: Server) -> None:

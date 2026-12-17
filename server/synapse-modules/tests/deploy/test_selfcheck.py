@@ -12,13 +12,19 @@ import hmac
 import importlib.util
 import ipaddress
 import re
+import socket
 import struct
 import sys
+import threading
+from collections.abc import Iterator
 from pathlib import Path
 from types import ModuleType
 from typing import Any
 
 import pytest
+
+from tests.relay.fakes import CLI_PASSWORD, STATS_PASSWORD, FakeCli, FakeValkey
+from usir_synapse.relay.traffic import Endpoint
 
 SELFCHECK = Path(__file__).resolve().parents[3] / "deploy" / "selfcheck.py"
 
@@ -318,3 +324,200 @@ def test_what_a_client_left_in_the_database_fails(
     assert failures
     for value in ("198.51.100.20", "203.0.113.7", "alice@example.com", "+15555550123"):
         assert value not in out.replace("（203.0.113.7、2001:db8::7）", "")
+
+
+# -- services on 127.0.0.1 only, the relay's traffic cap (ADR 0011) --------------------
+
+
+def test_the_addresses_checked_for_services_on_127_0_0_1(sc: ModuleType) -> None:
+    skipped = ["127.0.0.1", "::1", "fe80::1", "169.254.0.1", "0.0.0.0", "::"]  # noqa: S104
+    found = {ipaddress.ip_address(a) for a in [*skipped, "2001:db8:1::10", "192.0.2.10"]}
+    found.add(ipaddress.ip_address("10.0.0.2"))
+    assert [str(a) for a in sc.other_addresses(found)] == [
+        "10.0.0.2",
+        "192.0.2.10",
+        "2001:db8:1::10",
+    ]
+
+
+@pytest.mark.parametrize(("bind", "alone"), [("127.0.0.1", True), ("0.0.0.0", False)])  # noqa: S104
+def test_services_meant_for_this_host_alone(
+    sc: ModuleType,
+    failures: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    bind: str,
+    alone: bool,
+) -> None:
+    # 127.0.0.2 is an address of its own: a service on 127.0.0.1 does not answer there,
+    # one on every address does.
+    with socket.create_server((bind, 0)) as service:
+        port = service.getsockname()[1]
+        monkeypatch.setattr(sc, "LOCAL_ONLY", ((port, "测试的服务"),))
+        sc.local_only_check([ipaddress.ip_address("127.0.0.2")])
+    out = capsys.readouterr().out
+    assert (failures == []) is alone
+    assert ("从 127.0.0.2 也连得上" in out) is not alone
+    sc.local_only_check([])
+    assert "本机没有别的地址" in capsys.readouterr().out
+
+
+def stats_endpoint(valkey: FakeValkey) -> Endpoint:
+    return Endpoint("127.0.0.1", valkey.port, STATS_PASSWORD, user="usir")
+
+
+def test_the_module_sees_only_traffic_reports_in_the_relays_statistics(
+    sc: ModuleType, failures: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    valkey = FakeValkey()
+    try:
+        sc.stats_acl_check(stats_endpoint(valkey))
+    finally:
+        valkey.close()
+    out = capsys.readouterr().out
+    assert failures == [] and out.count("通过") == 2
+    assert STATS_PASSWORD not in out
+
+
+def test_relay_statistics_without_the_acl_fail(
+    sc: ModuleType, failures: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    valkey = FakeValkey(anonymous=True)
+    try:
+        sc.stats_acl_check(stats_endpoint(valkey))
+    finally:
+        valkey.close()
+    assert len(failures) == 2
+    refusing = FakeValkey(password="another-password-0123")
+    try:
+        sc.stats_acl_check(stats_endpoint(refusing))
+    finally:
+        refusing.close()
+    assert failures[2:] == ["中继的统计不认模块的用户和密码"]
+    assert STATS_PASSWORD not in capsys.readouterr().out
+
+
+REALM_NAME = "hs1.usir.test"
+
+
+class FakeTurn:
+    """A relay on UDP 127.0.0.1 as the traffic check meets it: 401 and then an
+    allocation, which ``cli`` lists; once ``cli`` cancelled it, Refresh answers 437 and
+    the last traffic report goes to ``valkey``."""
+
+    def __init__(self, sc: ModuleType, cli: FakeCli, valkey: FakeValkey) -> None:
+        self.sc, self.cli, self.valkey = sc, cli, valkey
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.sock.bind(("127.0.0.1", 0))
+        self.port = self.sock.getsockname()[1]
+        threading.Thread(target=self._serve, daemon=True).start()
+
+    def answer(self, kind: int, txid: bytes, attributes: list[tuple[int, bytes]]) -> bytes:
+        body = b"".join(self.sc._attribute(k, v) for k, v in attributes)
+        return struct.pack("!HHI", kind, len(body), self.sc.MAGIC) + txid + body
+
+    def _serve(self) -> None:
+        sc, sessions = self.sc, {}
+        while True:
+            try:
+                data, client = self.sock.recvfrom(65535)
+            except OSError:
+                return
+            request, txid = sc.decode(data), data[8:20]
+            method = request.kind & ~sc.ERROR
+            username = request.attributes.get(sc.USERNAME, b"").decode()
+            if method == sc.ALLOCATE and not username:
+                attributes = [
+                    (sc.ERROR_CODE, struct.pack("!HBB", 0, 4, 1) + b"Unauthorized"),
+                    (sc.REALM, REALM_NAME.encode()),
+                    (sc.NONCE, b"a-nonce"),
+                ]
+                reply = self.answer(sc.ALLOCATE | sc.ERROR, txid, attributes)
+            elif method == sc.ALLOCATE:
+                session_id = f"00100000000000000{len(sessions) + 1}"
+                sessions[session_id] = username
+                self.cli.sessions[session_id] = username
+                relayed = (sc.XOR_RELAYED_ADDRESS, sc.peer("127.0.0.1"))
+                reply = self.answer(sc.ALLOCATE | sc.SUCCESS, txid, [relayed])
+            else:
+                session_id = next(i for i, u in sessions.items() if u == username)
+                if session_id not in self.cli.cancelled:
+                    reply = self.answer(method | sc.SUCCESS, txid, [])
+                else:
+                    gone = struct.pack("!HBB", 0, 4, 37) + b"Allocation Mismatch"
+                    reply = self.answer(method | sc.ERROR, txid, [(sc.ERROR_CODE, gone)])
+                    self.valkey.publish(
+                        f"turn/realm/{REALM_NAME}/user/{username}/allocation/{session_id}/traffic",
+                        "rcvp=3, rcvb=180, sentp=1, sentb=40",
+                    )
+            self.sock.sendto(reply, client)
+
+    def close(self) -> None:
+        self.sock.close()
+
+
+@pytest.fixture
+def relay(
+    sc: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> Iterator[tuple[FakeValkey, FakeCli, FakeTurn]]:
+    valkey, cli = FakeValkey(), FakeCli()
+    turn = FakeTurn(sc, cli, valkey)
+    for name, value in (
+        ("TURN_SECRET_PATH", "a-shared-secret-of-the-relay"),
+        ("STATS_PASSWORD_PATH", STATS_PASSWORD),
+        ("CLI_PASSWORD_PATH", CLI_PASSWORD),
+    ):
+        path = tmp_path / name
+        path.write_text(value + "\n")
+        monkeypatch.setattr(sc, name, str(path))
+    for name, value in (
+        ("DOMAIN", REALM_NAME),
+        ("RELAY_IP", "127.0.0.1"),
+        ("TURN_PORT", turn.port),
+        ("STATS_PORT", valkey.port),
+        ("CLI_PORT", cli.port),
+    ):
+        monkeypatch.setattr(sc, name, value)
+    yield valkey, cli, turn
+    turn.close()
+    cli.close()
+    valkey.close()
+
+
+def test_the_traffic_check(
+    sc: ModuleType,
+    failures: list[str],
+    capsys: pytest.CaptureFixture[str],
+    relay: tuple[FakeValkey, FakeCli, FakeTurn],
+) -> None:
+    valkey, cli, _ = relay
+    sc.traffic_check()
+    out = capsys.readouterr().out
+    assert failures == [], out
+    assert "切断 1 个，之后中继答 437" in out and "（220 字节）" in out
+    # Its own session, under a label of the module's form that no account has.
+    (cancelled,) = cli.cancelled
+    assert re.fullmatch(r"psp :selfcheck-[0-9a-f]{12}", cli.commands[0])
+    assert cli.commands[1:] == [f"cs {cancelled}", "quit"]
+    assert ["AUTH", "usir", STATS_PASSWORD] in valkey.commands
+    for secret in (STATS_PASSWORD, CLI_PASSWORD, "a-shared-secret-of-the-relay"):
+        assert secret not in out
+
+
+def test_the_traffic_check_without_the_relays_statistics_or_passwords(
+    sc: ModuleType,
+    failures: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    relay: tuple[FakeValkey, FakeCli, FakeTurn],
+) -> None:
+    valkey, cli, _ = relay
+    valkey.close()
+    sc.traffic_check()
+    assert failures == ["连不上中继的统计：ConnectionRefusedError"]
+    monkeypatch.setattr(sc, "CLI_PASSWORD_PATH", str(tmp_path / "none"))
+    sc.traffic_check()
+    assert failures[1:] == [
+        "中继的流量统计没有配好：relay.traffic.cli.password_path cannot be read"
+    ]
+    assert cli.commands == []

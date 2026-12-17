@@ -9,6 +9,7 @@ privacy rules of the ingress proxy, the relay and the logs, and where each servi
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import logging.config
 import os
@@ -22,6 +23,7 @@ import pytest
 import yaml
 
 from usir_synapse.governance.evidence import EvidenceKey
+from usir_synapse.relay.traffic import TRAFFIC_PATTERN, parse_traffic
 
 DEPLOY = Path(__file__).resolve().parents[3] / "deploy"
 MODULES = Path(__file__).resolve().parents[2]
@@ -109,7 +111,7 @@ def test_the_evidence_key_is_one_governance_reads() -> None:
 
 def test_every_service_uses_the_hosts_network_and_pinned_images() -> None:
     services = load("compose.yaml")["services"]
-    assert set(services) == {"db", "synapse", "ingress", "turn"}
+    assert set(services) == {"db", "synapse", "ingress", "turn", "turn-stats"}
     for name, service in services.items():
         assert service["network_mode"] == "host", name
         assert "ports" not in service, name
@@ -132,6 +134,7 @@ def test_secrets_come_from_files_only() -> None:
     compose = (DEPLOY / "compose.yaml").read_text(encoding="utf-8")
     assert "./secrets/synapse:/run/usir:ro" in compose
     assert "./secrets/turnserver.conf:/etc/coturn/turnserver.conf:ro" in compose
+    assert "./secrets/turn-stats.conf:/etc/valkey/valkey.conf:ro" in compose
     assert "POSTGRES_PASSWORD_FILE" in compose and "POSTGRES_PASSWORD:" not in compose
 
 
@@ -208,7 +211,10 @@ TURN = {
     [
         "use-auth-secret",
         "no-tcp-relay",
-        "no-cli",
+        # The command line, for the traffic cap: on 127.0.0.1 only (ADR 0011).
+        "cli",
+        "cli-ip=127.0.0.1",
+        "cli-port=5766",
         "no-multicast-peers",
         "no-stdout-log",
         "simple-log",
@@ -240,5 +246,134 @@ def test_the_relay_turns_its_log_off_before_anything_else() -> None:
 
 def test_the_relay_allows_no_private_range_and_holds_no_secret() -> None:
     assert not any(line.startswith("allowed-peer-ip") for line in TURN)
-    # install.sh appends realm, the secret and external-ip per server.
-    assert not any(line.startswith(("static-auth-secret", "realm=")) for line in TURN)
+    # install.sh appends realm, the secrets and external-ip per server.
+    assert not any(
+        line.startswith(("static-auth-secret", "realm=", "cli-password", "redis-statsdb"))
+        for line in TURN
+    )
+
+
+# -- the relay's traffic cap (ADR 0011) ------------------------------------------------
+
+STATS = [
+    line.strip()
+    for line in (DEPLOY / "coturn" / "stats.conf").read_text(encoding="utf-8").splitlines()
+    if line.strip() and not line.startswith("#")
+]
+
+
+def test_the_relays_statistics_listen_on_127_0_0_1_and_keep_nothing() -> None:
+    assert STATS[:3] == ["bind 127.0.0.1", "port 6390", "protected-mode yes"]
+    for line in ('save ""', "appendonly no", "databases 1"):
+        assert line in STATS
+    # Without a password: PING (the health check), nothing else. No user with a
+    # password is in the template: install.sh appends them with their hashes.
+    users = [line for line in STATS if line.startswith("user ")]
+    assert users == ["user default on nopass resetchannels resetkeys -@all +ping"]
+    service = load("compose.yaml")["services"]["turn-stats"]
+    assert service["command"] == ["valkey-server", "/etc/valkey/valkey.conf"]
+    assert "6390" in service["healthcheck"]["test"]
+    assert load("compose.yaml")["services"]["turn"]["depends_on"] == {
+        "turn-stats": {"condition": "service_healthy"}
+    }
+
+
+def run_install_function(name: str, home: Path, **variables: str) -> None:
+    """One function of install.sh, with chown left out (the tests are not root)."""
+    script = (DEPLOY / "install.sh").read_text(encoding="utf-8")
+    function = re.search(rf"^{name}\(\) \{{$.*?^\}}$", script, re.M | re.S)
+    assert function is not None
+    bash = shutil.which("bash")
+    assert bash is not None
+    env = {
+        "HOME_DIR": str(home),
+        "PATH": os.environ.get("PATH", ""),
+        "COTURN_GID": "65534",
+        "VALKEY_UID": "999",
+        **variables,
+    }
+    constants = re.search(r"^TRAFFIC_PATTERN=.*$", script, re.M)
+    assert constants is not None
+    subprocess.run(  # noqa: S603 - a fixed script with test values
+        [
+            bash,
+            "-euc",
+            f"chown() {{ :; }}\nhere={DEPLOY}\n{constants.group(0)}\n{function.group(0)}\n{name}",
+        ],
+        env=env,
+        check=True,
+    )
+
+
+def install_secrets(home: Path) -> dict[str, str]:
+    (home / "secrets" / "synapse").mkdir(parents=True)
+    values = {
+        "turn_stats_coturn_password": "coturn-password-0123456789abcdef",
+        "synapse/turn_stats_password": "module-password-0123456789abcdef",
+        "synapse/turn_cli_password": "cli-password-0123456789abcdef",
+        "synapse/turn_secret": "turn-secret-0123456789abcdef",
+    }
+    for name, value in values.items():
+        (home / "secrets" / name).write_text(value + "\n")
+    return values
+
+
+def test_the_relays_statistics_get_two_users_by_the_hashes_of_their_passwords(
+    tmp_path: Path,
+) -> None:
+    secrets = install_secrets(tmp_path)
+    run_install_function("write_stats_config", tmp_path)
+    written = (tmp_path / "secrets" / "turn-stats.conf").read_text(encoding="utf-8")
+    assert oct((tmp_path / "secrets" / "turn-stats.conf").stat().st_mode & 0o777) == "0o400"
+    lines = [line for line in written.splitlines() if line and not line.startswith("#")]
+    assert lines[: len(STATS)] == STATS
+    coturn = hashlib.sha256(secrets["turn_stats_coturn_password"].encode()).hexdigest()
+    module = hashlib.sha256(secrets["synapse/turn_stats_password"].encode()).hexdigest()
+    pattern = f"&{TRAFFIC_PATTERN}"
+    assert lines[len(STATS) :] == [
+        f"user coturn on #{coturn} resetchannels {pattern} resetkeys"
+        " -@all +publish +select +ping +auth",
+        f"user usir on #{module} resetchannels {pattern} resetkeys"
+        " -@all +psubscribe +punsubscribe +ping +auth",
+    ]
+    for value in secrets.values():
+        assert value not in written
+
+
+def test_the_relay_gets_the_passwords_of_its_command_line_and_its_statistics(
+    tmp_path: Path,
+) -> None:
+    secrets = install_secrets(tmp_path)
+    run_install_function("write_turn_config", tmp_path, DOMAIN="hs1.example.org", NAT="0")
+    written = (tmp_path / "secrets" / "turnserver.conf").read_text(encoding="utf-8")
+    appended = written.split("# ---- This server (install.sh) ----\n", 1)[1].splitlines()
+    assert appended == [
+        "realm=hs1.example.org",
+        f"static-auth-secret={secrets['synapse/turn_secret']}",
+        f"cli-password={secrets['synapse/turn_cli_password']}",
+        'redis-statsdb="ip=127.0.0.1 port=6390 user=coturn'
+        f' password={secrets["turn_stats_coturn_password"]} dbname=0 connect_timeout=30"',
+    ]
+
+
+def test_the_module_reads_the_relays_statistics_and_command_line(tmp_path: Path) -> None:
+    (module,) = server_yaml(tmp_path)["modules"]
+    traffic = module["config"]["relay"]["traffic"]
+    assert traffic == {
+        "stats": {"port": 6390, "password_path": "/run/usir/turn_stats_password"},
+        "cli": {"port": 5766, "password_path": "/run/usir/turn_cli_password"},
+    }
+    # The same ports and files as the relay, the statistics and the self-check.
+    assert "cli-port=5766" in TURN and "port 6390" in STATS
+    selfcheck = (DEPLOY / "selfcheck.py").read_text(encoding="utf-8")
+    assert "STATS_PORT, CLI_PORT = 6390, 5766" in selfcheck
+    for endpoint in traffic.values():
+        assert f'"{endpoint["password_path"]}"' in selfcheck
+        secret = tmp_path / endpoint["password_path"].rsplit("/", 1)[1]
+        secret.write_text("a-password-0123456789\n")
+        endpoint["password_path"] = str(secret)
+    parsed = parse_traffic(traffic)
+    assert (parsed.stats.port, parsed.stats.user, parsed.cli.port) == (6390, "usir", 5766)
+    assert parsed.stats.host == parsed.cli.host == "127.0.0.1"
+    install = (DEPLOY / "install.sh").read_text(encoding="utf-8")
+    assert f"TRAFFIC_PATTERN='{TRAFFIC_PATTERN}'" in install
