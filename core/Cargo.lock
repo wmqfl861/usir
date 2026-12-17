@@ -4813,6 +4813,7 @@ dependencies = [
  "async-trait",
  "futures",
  "hkdf",
+ "rtc-shared",
  "serde_json",
  "sha2 0.11.3",
  "snow",
