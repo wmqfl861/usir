@@ -140,8 +140,12 @@ modules:
       # the directory's admin API (POST /_usir/admin/v1/directory_assertion); both
       # servers have one, made and copied the same way, and the directory trusts
       # hs2's only (env.sh writes its [admin] section), so hs2 plays the official
-      # server.
+      # server. The back end's browser reaches the directory at the port that
+      # compose.yaml publishes, not at the url above, which only works on the dev
+      # network: the pages' connect-src allows that origin, and the answer to an
+      # assertion request names it.
       governance:
         admin_ui_dir: /usir/admin-ui
         evidence_key_path: /data/usir/evidence_key
         directory_assertion_key_path: /data/usir/directory_assertion_key
+        directory_console_url: http://127.0.0.1:8092
