@@ -2270,6 +2270,92 @@ fn a_vouch_read_once_outlasts_the_next_rotation() {
     });
 }
 
+/// Review B of the continuation, finding 3: what vouches for a master key
+/// vouches for it with one chain. A device that reset cross-signing on a
+/// chain, or read the secret recording it, holds the master key after it
+/// rotates again, but declares the longer chain only once it has reset
+/// cross-signing for it, whatever the secret says meanwhile.
+#[test]
+fn a_vouch_is_for_its_own_chain_only() {
+    let setup = Setup::new();
+    block_on(async {
+        let alice = setup.key_account(260).await;
+        let alice_id = alice.user_id();
+        let alice = setup.rotate(&alice, 261).await;
+        let secret = passphrase("the passphrase of the second seed");
+        alice.matrix.enable_recovery(&secret).await.unwrap();
+        let second = restored_from(&setup, &alice, &secret, 262).await;
+        assert_eq!(
+            second.identity.check_own_declaration().await.unwrap(),
+            OwnDeclaration::Published
+        );
+        let before = setup.network.declaration(&alice_id);
+
+        // The phone that reset on the chain, and the one that read the
+        // secret for it, each rotate again.
+        for phone in [&alice, &second] {
+            phone.identity.rotate_key(MnemonicLanguage::English).await.unwrap();
+            for shown in [setup.network.identity_chain(&alice_id), None] {
+                setup.network.set_identity_chain(&alice_id, shown.clone());
+                assert_eq!(
+                    phone.identity.check_own_declaration().await.unwrap(),
+                    OwnDeclaration::NotReset,
+                    "{shown:?}"
+                );
+                let refused = phone.identity.publish_declaration().await.unwrap_err();
+                assert_eq!(
+                    code(refused),
+                    (ErrorKind::Conflict, codes::CROSS_SIGNING_NOT_RESET.into()),
+                    "{shown:?}"
+                );
+                assert_eq!(setup.network.declaration(&alice_id), before, "{shown:?}");
+            }
+        }
+
+        // Once it has reset cross-signing for the longer chain, it declares it.
+        let rotated = setup.reset_cross_signing(&alice, 263).await;
+        rotated.identity.publish_declaration().await.unwrap();
+        assert_eq!(
+            rotated.identity.check_own_declaration().await.unwrap(),
+            OwnDeclaration::Published
+        );
+    });
+}
+
+/// Review B of the continuation, finding 3: a device writes the master key
+/// into `org.usir.identity_chain` with its chain each time it publishes, so
+/// the secret records them again after the server deleted it, and a phone
+/// restored later finds the vouch.
+#[test]
+fn publishing_writes_the_vouch_back() {
+    let setup = Setup::new();
+    block_on(async {
+        let alice = setup.key_account(265).await;
+        let alice_id = alice.user_id();
+        alice.identity.rotate_key(MnemonicLanguage::English).await.unwrap();
+        let alice = setup.reset_cross_signing(&alice, 266).await;
+        let chain = alice.identity.chain();
+        let master_key = alice.master_key().await;
+        setup.network.set_identity_chain(&alice_id, None);
+
+        alice.identity.publish_declaration().await.unwrap();
+        assert_eq!(
+            setup.network.identity_chain(&alice_id),
+            Some(FakeIdentityChain::Kept {
+                chain,
+                master_key: Some(master_key),
+            })
+        );
+        let secret = passphrase("the passphrase of the second seed");
+        alice.matrix.enable_recovery(&secret).await.unwrap();
+        let later = restored_from(&setup, &alice, &secret, 267).await;
+        assert_eq!(
+            later.identity.check_own_declaration().await.unwrap(),
+            OwnDeclaration::Published
+        );
+    });
+}
+
 /// Known gap U2 of `docs/threat-models/wp4-identity.md` (review B of the
 /// continuation, finding 2, what is left), written as what should happen; it
 /// fails today and is ignored until the gap is closed. During the next
