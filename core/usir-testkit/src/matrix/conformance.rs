@@ -30,7 +30,9 @@
 //! address, so only these cases use them.
 //!
 //! The cases of the key backup read its versions as the server shows them
-//! ([`MatrixHarness::key_backup`]). The real client uploads room keys in
+//! ([`MatrixHarness::key_backup`]), and delete or add one as another client
+//! of the account could ([`MatrixHarness::delete_key_backup`],
+//! [`MatrixHarness::add_key_backup`]). The real client uploads room keys in
 //! the background after a sync, so they wait for a version to hold the
 //! room keys before another device reads it; a deletion of the other
 //! versions waits for the upload itself. A device that does not have a

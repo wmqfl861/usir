@@ -487,10 +487,12 @@ impl CryptoStore for KeyRuleCryptoStore {
 
     /// Saves imported sessions; those from a key bundle count as used now.
     /// Sessions from the key backup come with the backup version: they
-    /// count as used only once this device sees them used (ADR 0009), also
-    /// a session from a key bundle that the backup gave an earlier message
-    /// index, which keeps the bundle's forwarder data when the SDK merges
-    /// the two.
+    /// count as used only once this device sees them used (ADR 0009). That
+    /// covers a session from a key bundle that the backup gives an earlier
+    /// message index: when the stored copy's sender data ranks above the
+    /// backup copy's, the SDK keeps the stored session's data, the bundle's
+    /// forwarder data with it, and takes only the backup's ratchet;
+    /// otherwise the backup copy replaces it.
     async fn save_inbound_group_sessions(
         &self,
         sessions: Vec<InboundGroupSession>,
@@ -775,9 +777,9 @@ mod tests {
     }
 
     /// Sessions saved with a backup version come from the key backup: even
-    /// with a bundle's forwarder data, which a merge keeps, they are not
-    /// seen used until this device sees them used. Without one, a bundled
-    /// session counts as used now.
+    /// with a bundle's forwarder data, which a merge keeps when the stored
+    /// copy ranks higher, they are not seen used until this device sees
+    /// them used. Without one, a bundled session counts as used now.
     #[test]
     fn sessions_from_the_key_backup_are_not_seen_used() {
         usir_testkit::block_on(async {
