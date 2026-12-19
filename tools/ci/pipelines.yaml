@@ -105,12 +105,17 @@ pipelines:
     - tests/e2e/wp10/browser/
     # web/site/test/content.test.ts checks the self-hosting guide against the
     # options in install.sh's parse_args, usir-admin's commands and options, the
-    # source of the sub-package that declares each setting the guide names (only
-    # auth.* for now; another sub-package's setting in the guide needs its
+    # source of the sub-package that declares each setting the guide names (auth.*
+    # and relay.* for now; another sub-package's setting in the guide needs its
     # directory here) and the download line of the deployment's README (WP10).
     - server/deploy/install.sh
     - server/deploy/README.md
     - server/synapse-modules/usir_synapse/auth/
+    - server/synapse-modules/usir_synapse/relay/
+    # web/site/test/pow.test.ts reads the proof-of-work example of C3's
+    # client-auth.yaml, reauth.test.ts the second verification's nonce vectors.
+    - contracts/http/client-auth.yaml
+    - contracts/testvectors/oidc-nonce/
     - .github/workflows/web.yml
   tools:
     - tools/

@@ -155,10 +155,15 @@ export const TEXT_PAGES = ["announcements", "rules", "privacy", "appeals", "self
 
 export type TextPage = (typeof TEXT_PAGES)[number];
 
+/** The home page's text, content/<language>/home.md, served at / and /en/. */
+export const HOME_PAGE = "home";
+
+export type ContentName = TextPage | typeof HOME_PAGE;
+
 // A path, not a URL: the tests that run in happy-dom have its URL, which Node refuses.
 const CONTENT_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "content");
 
-export function readText(language: Language, name: TextPage): Document {
+export function readText(language: Language, name: ContentName): Document {
   const source = readFileSync(join(CONTENT_DIR, language, `${name}.md`), "utf8");
   return markdown(source, `content/${language}/${name}.md`);
 }
@@ -172,6 +177,11 @@ const TEXTS: Readonly<Record<Language, Readonly<Record<TextPage, Document>>>> = 
     TextPage,
     Document
   >,
+};
+
+const HOMES: Readonly<Record<Language, Document>> = {
+  zh: readText("zh", HOME_PAGE),
+  en: readText("en", HOME_PAGE),
 };
 
 function frame(language: Language, path: string, content: Html): Html {
@@ -252,14 +262,24 @@ const oidcPage: Page = {
 </main>`,
 };
 
-const HOME: Readonly<Record<Language, Html>> = {
-  zh: html`<h1>U社</h1>
-<p>官网正在建设中。</p>
-<p class="actions"><a class="button" href="/download">下载 U社</a></p>`,
-  en: html`<h1>U社</h1>
-<p>The website is under construction.</p>
-<p class="actions"><a class="button" href="/en/download">Get U社</a></p>`,
-};
+const DOWNLOAD_TITLE: Readonly<Record<Language, string>> = { zh: "下载 U社", en: "Get U社" };
+
+/** The home page: its text, then the way to the download page. */
+function homePage(language: Language): Page {
+  const site = SITE[language];
+  const text = HOMES[language];
+  const path = `${site.prefix}/`;
+  const draft = text.draft ? html`<p class="draft">${site.draft}</p>\n` : "";
+  const download = html`<p class="actions"><a class="button" href="${site.prefix}/download">${DOWNLOAD_TITLE[language]}</a></p>`;
+  return {
+    file: `${language === "zh" ? "" : "en/"}index.html`,
+    path,
+    lang: site.lang,
+    title: text.title,
+    body: frame(language, path, html`<h1>${text.title}</h1>\n${draft}${text.body}\n${download}`),
+    noindex: text.draft,
+  };
+}
 
 const DOWNLOAD: Readonly<Record<Language, Html>> = {
   zh: html`<h1>下载 U社</h1>
@@ -268,21 +288,15 @@ const DOWNLOAD: Readonly<Record<Language, Html>> = {
 <p>U社 has not been released yet. Once it is, this page will have the Android package, the signed list of versions and links to the app stores.</p>`,
 };
 
-function ordinary(
-  language: Language,
-  name: "index" | "download",
-  title: string,
-  content: Html,
-): Page {
+function downloadPage(language: Language): Page {
   const site = SITE[language];
-  const dir = language === "zh" ? "" : "en/";
-  const path = name === "index" ? `${site.prefix}/` : `${site.prefix}/${name}`;
+  const path = `${site.prefix}/download`;
   return {
-    file: `${dir}${name}.html`,
+    file: `${language === "zh" ? "" : "en/"}download.html`,
     path,
     lang: site.lang,
-    title,
-    body: frame(language, path, content),
+    title: DOWNLOAD_TITLE[language],
+    body: frame(language, path, DOWNLOAD[language]),
   };
 }
 
@@ -391,10 +405,8 @@ export function sitePages(config: SiteConfig): readonly Page[] {
     landing("u"),
     landing("c"),
     oidcPage,
-    ordinary("zh", "index", "U社", HOME.zh),
-    ordinary("en", "index", "U社", HOME.en),
-    ordinary("zh", "download", "下载 U社", DOWNLOAD.zh),
-    ordinary("en", "download", "Get U社", DOWNLOAD.en),
+    ...LANGUAGES.map(homePage),
+    ...LANGUAGES.map(downloadPage),
     ...LANGUAGES.flatMap((language) => TEXT_PAGES.map((name) => textPage(language, name))),
     ...LANGUAGES.map((language) => deletionPage(language, config)),
     notFound,
