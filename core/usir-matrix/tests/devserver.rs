@@ -175,6 +175,15 @@ impl MatrixHarness for SynapseHarness {
         }
     }
 
+    async fn delete_key_backup(&self, account: &TestAccount, version: &str) {
+        let token = account.matrix.session().expect("session").access_token;
+        let path = format!("/_matrix/client/v3/room_keys/version/{}", encode(version));
+        self.server
+            .delete_json(&path, &token)
+            .await
+            .expect("delete the key backup version");
+    }
+
     async fn send_plain_to_device(
         &self,
         sender: &TestAccount,

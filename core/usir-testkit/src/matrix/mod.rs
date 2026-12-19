@@ -1278,6 +1278,13 @@ impl FakeMatrix {
         self.lock().key_backup(user, version)
     }
 
+    /// Test control: key backup version `version` of `user` is deleted, as
+    /// another client of the account could; `M_NOT_FOUND` when the server
+    /// has no such version. Its number is not given again.
+    pub fn delete_key_backup(&self, user: &UserId, version: &str) -> Result<()> {
+        self.lock().delete_key_backup(user, version)
+    }
+
     /// Test control: the server delivers an unencrypted to-device message
     /// from `sender` to `device` of `user`, or to all its devices with
     /// `None`, as for one sent through the client API. `sender` is any
@@ -2231,6 +2238,12 @@ impl conformance::MatrixHarness for FakeMatrixHarness {
         version: Option<&str>,
     ) -> Option<conformance::KeyBackupVersion> {
         self.server.key_backup(&account.user_id, version)
+    }
+
+    async fn delete_key_backup(&self, account: &conformance::TestAccount, version: &str) {
+        self.server
+            .delete_key_backup(&account.user_id, version)
+            .expect("the version exists");
     }
 
     async fn send_plain_to_device(

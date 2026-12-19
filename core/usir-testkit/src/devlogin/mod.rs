@@ -19,7 +19,8 @@
 //! [`DevServer::get_json`] reads the client API directly, for checks of what
 //! the server stores, for example that a message is only ciphertext;
 //! [`DevServer::put_json`] writes to it, for what a dishonest server could
-//! store.
+//! store, and [`DevServer::delete_json`] deletes there, as another client
+//! of the account could.
 //! [`DevClock`] is the real clock for clients under test against the
 //! server, which stamps their events with its own real time.
 //!
@@ -154,6 +155,20 @@ impl DevServer {
             .bearer_auth(access_token)
             .header(reqwest::header::CONTENT_TYPE, "application/json")
             .body(body.to_string())
+            .send()
+            .await
+            .map_err(|e| network(path_and_query, &e))?;
+        read_json(path_and_query, response).await
+    }
+
+    /// `DELETE` of a client API path, with the access token of a device; the
+    /// JSON body of a successful response.
+    pub async fn delete_json(&self, path_and_query: &str, access_token: &str) -> Result<Value> {
+        let url = format!("{}{path_and_query}", self.homeserver_url);
+        let response = self
+            .http
+            .delete(url)
+            .bearer_auth(access_token)
             .send()
             .await
             .map_err(|e| network(path_and_query, &e))?;

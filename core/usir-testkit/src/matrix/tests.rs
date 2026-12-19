@@ -530,3 +530,37 @@ fn account_data_controls() {
     let nobody = UserId::new("@nobody:fake.usir.test");
     assert!(server.set_account_data(&nobody, "org.usir.test", None).is_err());
 }
+
+/// The fake deletes other key backup versions under the real client's
+/// limit: every one below a current version of at most 1000, none above
+/// (`Unsupported`), as `usir-matrix/src/recovery.rs` does.
+#[test]
+fn key_backup_deletions_stop_above_a_thousand_versions() {
+    let server = FakeMatrix::new("fake.usir.test");
+    let alice = TestAccount::new(Arc::new(block_on(server.logged_in_client("alice"))));
+    block_on(async {
+        alice.crypto.bootstrap_cross_signing().await.unwrap();
+        let key = RecoverySecret::Key(alice.crypto.generate_recovery_key().unwrap());
+        alice.crypto.enable_recovery(&key).await.unwrap();
+        for _ in 0..1000 {
+            alice.crypto.reset_key_backup(&key).await.unwrap();
+        }
+        let current = server.key_backup(&alice.user_id, None).unwrap();
+        assert_eq!(current.version, "1000");
+        alice.crypto.delete_other_key_backups().await.unwrap();
+        for gone in ["1", "500", "999"] {
+            assert_eq!(server.key_backup(&alice.user_id, Some(gone)), None, "{gone}");
+        }
+        assert_eq!(server.key_backup(&alice.user_id, None), Some(current.clone()));
+
+        alice.crypto.reset_key_backup(&key).await.unwrap();
+        let refused = alice.crypto.delete_other_key_backups().await.unwrap_err();
+        assert_eq!(refused.kind, ErrorKind::Unsupported);
+        assert_eq!(
+            server.key_backup(&alice.user_id, Some("1000")),
+            Some(current),
+            "nothing deleted"
+        );
+        assert_eq!(server.key_backup(&alice.user_id, None).unwrap().version, "1001");
+    });
+}

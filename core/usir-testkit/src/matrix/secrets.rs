@@ -1035,6 +1035,25 @@ impl Server {
         Ok(())
     }
 
+    /// Deletes key backup version `version` of `user` with its room keys, as
+    /// another client could; the highest version left is current then, as
+    /// in Synapse.
+    pub(super) fn delete_key_backup(&mut self, user: &UserId, version: &str) -> Result<()> {
+        let account = self.accounts.get_mut(user).ok_or_else(unknown_token)?;
+        version
+            .parse::<u64>()
+            .ok()
+            .and_then(|number| account.key_backups.versions.remove(&number))
+            .map(|_| ())
+            .ok_or_else(|| {
+                UsirError::new(
+                    ErrorKind::NotFound,
+                    client_codes::M_NOT_FOUND,
+                    "no key backup version of that number",
+                )
+            })
+    }
+
     /// Key backup version `version` of `user`, or the current one, as the
     /// server shows it.
     pub(super) fn key_backup(&self, user: &UserId, version: Option<&str>) -> Option<KeyBackupVersion> {
