@@ -8,7 +8,7 @@
   - WP3 的决定记录 `docs/adr/0008-key-recipient-rules.md`
   - 验证报告 10（送达确认和补发）和 11（中继）
   - 开发计划“技术方案”页的“私聊三级传送的实现”一节
-- 日期：2026-12-17
+- 日期：2026-12-19
 
 ## 要保护的资产
 
@@ -80,7 +80,7 @@ Rust 的测试在 `core/usir-p2p`（`src/webrtc/tests.rs`、`src/session/tests.r
 | T16 | 服务器从房间事件或账号数据里读出传送设置 | A | 传送设置只经加密的设备间消息 `org.usir.dm.policy` 和握手之后的 `Hello` 交换，不进任何房间事件和账号数据。计划：验收标准第 14 条的测试 | `frames.rs`（`Hello` 带传送设置）；计划 |
 | T17 | 选了“绝不使用服务器”的消息被悄悄存到服务器 | A、C | 自己的 App：不允许经服务器时消息和回执都不发到服务器，只等通道。计划：验收标准第 5 条的贯通测试核对两台服务器上没有新增的消息事件。对方的修改过的客户端仍然可以把收到的消息存上去（R6） | `delivery/tests.rs::messages_wait_without_a_path`、`receipts_wait_for_a_channel_when_the_server_is_off_limits`；计划 |
 | T18 | 用大量的连接邀请、探测、请求和提醒拖垮手机或骚扰用户 | C、D | 一次邀请只应答一次，每次尝试限时 30 秒，同一会话 30 秒内不重复探测；候选最多 64 个，帧长有上限；面对面同时最多 8 个握手、每个限时 10 秒；请求和提醒的频率上限在服务器端（WP1 #304：每天 30 个请求，对同一个人每小时 3 次提醒），客户端也限提醒的频率（计划） | `webrtc/tests.rs::the_channel_does_not_come_up_after_its_lifetime`；`local/tests.rs::silent_connections_are_closed_after_the_time_limit_and_there_are_few_at_once`；WP1 的 `server/synapse-modules/tests/dm/test_rules.py` |
-| T19 | 面对面迁移时，同一局域网里的人冒充新手机，或者抢先连上 | E | NKpsk0：旧手机只和持有二维码里那把公钥的私钥的设备完成握手；一次性密钥只在二维码里；旧手机只连同一网段的地址，新手机只收本机局域网网段来的连接；一张二维码只接受一次握手。抢先连上的只能让二维码作废（R10）。旧手机在第一帧里用设备密钥签握手摘要，新手机核对是哪台设备（WP4 的迁移协议） | `local/tests.rs::every_part_of_the_invite_and_the_device_must_match`、`a_whole_message_that_fails_spends_the_invite`、`connections_from_outside_the_local_networks_are_turned_away`、`only_hosts_on_a_subnet_of_this_phone_are_dialed`；`session/tests.rs::only_the_listening_side_has_a_static_key` |
+| T19 | 面对面迁移时，同一局域网里的人冒充新手机，或者抢先连上 | E | NKpsk0：旧手机只和持有二维码里那把公钥的私钥的设备完成握手；一次性密钥只在二维码里；旧手机只连同一网段的地址，新手机只收本机局域网网段来的连接；一张二维码只接受一次握手。抢先连上的只能让二维码作废（R10）。旧手机在第一帧里用设备密钥签握手摘要，新手机核对是哪台设备；核对的依据由 WP4 的迁移协议规定，不能只凭服务器的说法（会话层第 8 节） | `local/tests.rs::every_part_of_the_invite_and_the_device_must_match`、`a_whole_message_that_fails_spends_the_invite`、`connections_from_outside_the_local_networks_are_turned_away`、`only_hosts_on_a_subnet_of_this_phone_are_dialed`；`session/tests.rs::only_the_listening_side_has_a_static_key` |
 | T20 | 地址、候选、随机数、中继凭据或帧的内容进了日志 | A、F | 格式不对的牵线消息丢弃时不记内容（里面可能有地址）；随机数、一次性密钥和公钥的 `Debug` 不显示内容，中继凭据的 `Debug` 只显示地址；webrtc-rs 和 ICE 的日志目标由组装方关掉（已告诉 WP3） | `usir-types` 的 `nonce_is_32_bytes_and_hidden`；`webrtc/tests.rs::relay_servers_need_a_turn_address_webrtc_can_parse`（最后几行核对 `Debug`）；`local/tests.rs::invites_do_not_show_their_keys_or_addresses` |
 | T21 | 降级：让双方用旧的、弱的协议版本或握手模式 | A、B | 没有协商：握手模式由通道的种类决定，协议版本写在前言里，版本不同握手就失败；牵线消息读得懂更高的版本号但不会因此换协议 | `session/tests.rs::the_two_kinds_of_channel_use_their_own_pattern`；`vectors.rs::the_protocols_are_the_ones_of_the_vectors`；`usir-types` 的 `higher_versions_and_unknown_fields_are_read` |
 
@@ -103,11 +103,14 @@ Rust 的测试在 `core/usir-p2p`（`src/webrtc/tests.rs`、`src/session/tests.r
 - 新手机先取回记录密钥（恢复密钥、恢复密码和身份备份都能取回），再读每个私聊房间的对方记录。
 - 校验通过的，按记录登记对方，并拿记录里的主公钥和服务器现在给出的比对：一致就照常使用；不一致就按身份变化处理，用户确认之前不发密钥。对方是密钥身份的，出示的更换链必须包含记录里的末端。
 - 记录的认证范围包括房间编号和自己的账号，所以挪不到别的房间或别的账号下。
-- 记录读不到或校验不过的，按房间里的成员认定：除自己以外只有一个账号的，登记它为对方，提示“对方没有经过本机确认”；多于一个的，用户选定之前不发送任何密钥。这样的登记也写成对方记录，标明没有经过本机确认，所以再恢复一次时提示仍然在。登记确定之前，这段私聊不发送，也不回填历史。
+- 已有历史的私聊读不到记录时（没有这份记录；记录密钥没有了，`unseal` 报 `USIR_SECURITY_NO_RECORD_KEY`；或者 `unseal` 答 `Unreadable`、`NewerFormat`、`OtherRecordKey`），App 以前认识这个对方，服务器这时给出的不算第一次见到：服务器删掉或弄坏记录（或者删掉记录密钥那个秘密），再换上自己的主公钥，正是这个样子。这时按房间里的成员找对方，但用户在这台手机上确认之前什么都不发（项目方 2026-12-17 的决定：先确认对方再发）：
+  - 除自己以外只有一个账号的，登记它为对方，标明没有经过本机确认。用户确认之前，这段私聊不发房间密钥，不发也不应答牵线，不发请求和回执，也不回填历史。这就是 WP4 的 `IdentityCheck::action` 收到 `Registration::Lost` 时答 `Ask` 的情形：核对的结论是“没有异议”也先问，除非这把主公钥已经核对过（`verified`：当面核对过，或者 Matrix 的用户验证）；结论是警告的照旧拒绝，“没有绑定”的只有当面核对过才到得了这一步。
+  - 多于一个的，和以前一样由用户选定对方，选定之前不发送任何东西。
+  - 有记录密钥、记录是没有或者 `Unreadable` 的，没有经过本机确认的登记也写成对方记录（`source` 是 `membership`），所以确认之前再恢复一次，仍然要先确认；用户确认之后按确认的结果登记、开始发送，记录重写成确认过的（`source` 是 `confirmed`）。`NewerFormat` 和 `OtherRecordKey` 的记录始终不改写（WP4 的 `sealed-record.md`），没有记录密钥时什么也写不了：这几种私聊每次只从服务器恢复都要再确认一次。
 
 剩下的限制（R2）：
 
-1. 自己账号所在服务器的运营者可以扣下对方记录。这段私聊就退回到按成员认定，对方是谁、身份密钥是什么都以服务器给出的为准，但界面上有提示。
+1. 自己账号所在服务器的运营者可以扣下或弄坏对方记录，或者删掉记录密钥那个秘密。这段私聊就退回到按成员找对方，对方是谁、身份密钥是什么都只有服务器给出的；用户在这台手机上确认之前什么都不发，所以服务器换上的身份要等用户确认才用得上，界面在确认时说明对方没有经过本机确认，最好当面核对。
 2. 他也可以拿出一条旧的记录。这只有在对方早先的身份密钥已经落到他手里时才有用。
 3. 社群里其他成员的身份不在记录里。只从服务器恢复后要重新记，相当于重新首次见到；其中当面核对过的成员，身份被换掉时也只是显示成没有核对过，没有提示。
 
@@ -139,7 +142,7 @@ Rust 的测试在 `core/usir-p2p`（`src/webrtc/tests.rs`、`src/session/tests.r
 - R6 传送设置只能约束官方 App：对方用修改过的客户端时，仍然可以把收到的消息存到服务器上，或者转给别人（R07-11）。
 - R7 第一条握手消息没有前向保密。能解开牵线消息的人就能拿到预共享密钥，但这已经是端到端加密本身被攻破的情形。
 - R8 对方同意之后，可以让我的手机向最多 64 个地址（包括内网地址）发连通检查。它看不到回答的内容，只能知道连没连上。
-- R9 二维码里的一次性密钥在屏幕上：同时拍到二维码、又在同一网络里的人，可以和旧手机抢着连新手机。NKpsk0 让他冒充不了新手机，只能让这次迁移失败。
+- R9 二维码里的一次性密钥在屏幕上：同时拍到二维码、又在同一网络里的人，可以和旧手机抢着连新手机。NKpsk0 让他冒充不了新手机；他能完成握手，但第一帧要由本账号的设备签名，所以他只能让这次迁移失败。服务器配合他时（替账号登记一台他的设备），新手机凭什么认定第一帧的设备属于本账号，由 WP4 的迁移协议规定，不能只凭服务器的说法（会话层第 8 节）。
 - R10 局域网里的人可以让面对面迁移的二维码作废，只能捣乱；新手机重新生成二维码即可。
 - R11 服务器可以从流量的样子猜出传送设置：选了“绝不使用服务器”的私聊房间里没有消息事件，开启“隐藏 IP”的用户总在用自己的中继。
 - R12 网络断开后，通道要约 16 秒才判定断开（验证 11）。这期间发出的消息靠送达协议的确认和补发兜底，不会丢。
