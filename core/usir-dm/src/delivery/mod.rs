@@ -23,10 +23,12 @@
 //!   the summary of the next channel.
 //! - On every channel set-up both sides send a summary (in `Hello`). When the
 //!   peer shows up again (a channel, or anything from it through the server)
-//!   what the server dropped is sent again. What is on the server and missing
-//!   from the peer's summary goes on the channel too, and so does, through
-//!   the best path, a copy on the server that a receipt skips a minute after
-//!   the post: the copy may have been lost on the peer's side.
+//!   what the server dropped is sent again; while sending waits for the user
+//!   to confirm the peer's new identity, a channel that is still open when
+//!   the user confirms counts. What is on the server and missing from the
+//!   peer's summary goes on the channel too, and so does, through the best
+//!   path, a copy on the server that a receipt skips a minute after the
+//!   post: the copy may have been lost on the peer's side.
 //! - A new epoch starts when the peer changes device, when the user confirmed
 //!   the peer's new identity, when this phone's state moved to another device
 //!   (a restore), and when the peer's summary shows that it lost what it had
@@ -719,13 +721,16 @@ impl Delivery {
     }
 
     /// The user confirmed the peer's new identity: a new epoch, and sending
-    /// goes on.
+    /// goes on. With a channel open, what the server dropped goes on it too.
     pub fn peer_identity_confirmed(&mut self, now: Timestamp) -> Step {
         let mut step = Step::default();
         if self.state.hold {
             self.state.hold = false;
             self.start_epoch(now, 0);
-            self.flush(&mut step, false);
+            // An open channel shows that the peer is there: what the server
+            // dropped goes on it too. The hold kept such messages off the
+            // channel, and nothing else sends them while it stays open.
+            self.flush(&mut step, self.channel.is_some());
             self.push_ack(&mut step);
         }
         self.finish(&mut step);

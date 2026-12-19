@@ -406,6 +406,66 @@ fn a_post_that_lands_after_the_peers_summary_goes_on_the_channel_too() {
     check(true, false, [0, 0], 0, &ops).unwrap();
 }
 
+/// Found by the properties in CI: a message that the server dropped while
+/// phone 1 waited for the user to confirm the peer's new identity stayed
+/// back after the confirmation, although a channel to the peer was open: the
+/// hold had kept it off the channel, and nothing brought it there later.
+/// Once the user confirms, it goes on the open channel without waiting for
+/// the server's retention period. The first two cases are the seeds in
+/// `tests/proptest-regressions/main.txt` as proptest shrank them (a restart
+/// of a running phone changes nothing); in the third, the channel and the
+/// peer's summary came before the identity changed.
+#[test]
+fn what_the_server_dropped_during_an_identity_hold_goes_on_the_open_channel() {
+    use Op::*;
+    // Dropped after the channel came up.
+    let ops = [
+        Restart(0),
+        Disconnect,
+        Send(1),
+        IdentityChange(1),
+        CompletePost(1, PostOutcome::Stored),
+        Advance(73 * 60 * 60 * 1000),
+        Connect(Path::Direct),
+        Retention(1),
+        Restart(0),
+        Send(0),
+        Deliver(0, 1),
+    ];
+    check(true, true, [0, 0], 0, &ops).unwrap();
+    check(true, false, [0, 0], 0, &ops).unwrap();
+    // Dropped before the channel came up, with a second message held behind
+    // it.
+    let ops = [
+        Restart(0),
+        Send(1),
+        Restart(0),
+        IdentityChange(1),
+        Send(1),
+        CompletePost(1, PostOutcome::Stored),
+        Restart(0),
+        Advance(73 * 60 * 60 * 1000),
+        Retention(1),
+        Connect(Path::Direct),
+        Deliver(0, 1),
+    ];
+    check(true, true, [0, 0], 0, &ops).unwrap();
+    check(true, false, [0, 0], 0, &ops).unwrap();
+    // The channel and the peer's summary came before the identity changed,
+    // and the server dropped the message during the hold.
+    let ops = [
+        Send(1),
+        Connect(Path::Direct),
+        Deliver(0, 1),
+        IdentityChange(1),
+        CompletePost(1, PostOutcome::Stored),
+        Advance(73 * 60 * 60 * 1000),
+        Retention(1),
+    ];
+    check(true, true, [0, 0], 0, &ops).unwrap();
+    check(true, false, [0, 0], 0, &ops).unwrap();
+}
+
 /// The figures in `docs/verification/10-delivery-ack.md`: what the generated
 /// cases actually exercise. `cargo test -p usir-dm --test delivery --
 /// --ignored --nocapture coverage`.
