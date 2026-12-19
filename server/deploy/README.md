@@ -2,7 +2,7 @@
 
 这个目录是 U社 服务器的正式部署：`install.sh` 在一台全新的 Linux 服务器上装好一台 U社 服务器，包括 Synapse 和 U社 的模块、PostgreSQL、入口代理、中继和中继的统计，装完自检，并打印第一批邀请码。同一个脚本再运行一次就是升级。本地开发环境在 `dev/`，归集成值守；Synapse 的配置基线 `dev/synapse/baseline.yaml` 由开发环境和正式部署共用。
 
-这是第一版。官方服务器的部署、升级和备份的专用脚本在后面的阶段补上，见文末“还没有的部分”。
+这是第一版。备份、升级前的自动备份和从备份恢复见“备份”“升级”“从备份恢复”三节；官方服务器的部署在后面的阶段补上，见文末“还没有的部分”。
 
 ## 需要准备的
 
@@ -33,9 +33,9 @@ sudo bash install.sh --domain hs1.example.org
 脚本会依次：
 
 1. 检查系统、内存、磁盘、时间同步、域名解析和端口。端口被别的程序占用时停下来。
-2. 没有 Docker 时，从 Docker 官方的软件源安装 Docker 和 compose 插件。
+2. 没有 Docker 时，从 Docker 官方的软件源安装 Docker 和 compose 插件；没有 age 时从系统的软件源安装它（加密备份用）。
 3. 不在仓库里运行时，从 GitHub 下载 `--ref` 指定的版本，默认 `main`。
-4. 生成密钥，写进 `/opt/usir/secrets/`。已经有的不再重新生成。
+4. 生成密钥，写进 `/opt/usir/secrets/`，其中有备份的密钥（见“备份的密钥”）。已经有的不再重新生成。
 5. 构建本机的 Synapse 镜像：官方的 Synapse 镜像加上 `usir_synapse` 和网页后台。网页后台先在一个 Node 容器里按 `web/admin/Dockerfile` 构建，要从 npm 下载依赖，镜像里只放构建好的文件。开发登录的包 `usir_synapse_dev` 不会进镜像。
 6. 写好配置，启动五个容器，等它们都正常运行。
 7. 自检，见下面“自检”一节。
@@ -55,6 +55,9 @@ sudo bash install.sh --domain hs1.example.org
 | `--smtp-host HOST` 等 | 发邮箱验证码用的邮件服务器：`--smtp-port`、`--smtp-security`（`starttls` 或 `tls`，不支持不加密的发信）、`--smtp-user`、`--smtp-password-file`、`--mail-from`。不给就不开放邮箱注册，只能用密钥身份注册。密码放在文件里，不要写在命令行上 |
 | `--no-smtp` | 去掉以前设置的邮件服务器 |
 | `--ref REF` | 不在仓库里运行时下载的版本：分支、标签或提交 |
+| `--no-backup` | 升级时不先备份（见“升级”） |
+| `--restore FILE` | 从备份恢复服务器，在一台新机器上或者一个空的 `--home` 里（见“从备份恢复”） |
+| `--backup-key KEYFILE` | `--restore` 用的备份的密钥，就是原来那台服务器的 `secrets/backup_key` |
 | `--check` | 不安装，只自检 |
 
 以后再运行时不用重复这些选项，脚本沿用上次的设置，只改这次给出的。
@@ -124,17 +127,95 @@ usir-admin config set relay.max_file_mib=200  # 经中继的单个文件的上�
 | `/opt/usir/.env` | 安装的设置，下次运行时沿用。没有密钥 |
 | `/opt/usir/compose.yaml` | 五个容器的编排（`db`、`synapse`、`ingress`、`turn`、`turn-stats`），在 `/opt/usir` 里可以直接用 `docker compose ps`、`logs`、`restart` |
 | `/opt/usir/config/` | 配置：配置基线、正式部署的共用配置、这台服务器自己的 `server.yaml`、日志、入口代理和数据库登录规则（`pg_hba.conf`）的配置。每次运行都会重写，要改请改安装选项 |
-| `/opt/usir/secrets/` | 密钥：数据库口令、模块的身份密钥、后台链接密钥和举报内容的密钥、中继的共享密钥、中继的统计和命令行的密码、Synapse 的两个密钥，还有带密钥的中继和统计的配置（`turnserver.conf`、`turn-stats.conf`）。每个文件只有用它的容器读得到 |
+| `/opt/usir/secrets/` | 密钥：数据库口令、模块的身份密钥、后台链接密钥和举报内容的密钥、中继的共享密钥、中继的统计和命令行的密码、Synapse 的两个密钥，还有带密钥的中继和统计的配置（`turnserver.conf`、`turn-stats.conf`）。每个文件只有用它的容器读得到。备份的密钥 `backup_key` 和它的公钥 `backup_recipient` 只有 root 读得到（见“备份的密钥”） |
 | `/opt/usir/data/` | 数据：数据库、Synapse 的文件和签名密钥、证书 |
-| `/opt/usir/bin/` | `usir-admin`、`selfcheck`。`/usr/local/bin/usir-admin` 指向这里 |
+| `/opt/usir/backups/` | `bin/backup` 默认把备份写在这里；`before-upgrade/` 里是升级前自动做的备份。只有 root 读得到 |
+| `/opt/usir/bin/` | `usir-admin`、`selfcheck`、`backup`。`/usr/local/bin/usir-admin` 指向这里 |
 
 ### 升级
 
 用新版本的 `install.sh` 再运行一次，不用带选项。脚本重新构建镜像、重写配置、重启容器，数据和密钥不变。要装指定的版本，加 `--ref <标签或提交>`。
 
+版本变了的时候（装的不是一个确定的提交时也算，比如改过的源码），脚本先把正在运行的服务器备份到 `/opt/usir/backups/before-upgrade/`，这个目录里留最新的 2 个。备份没有做成（比如磁盘不够）就停下，不升级，服务器照旧运行。同一个版本再运行一次（比如只改一个选项）不备份。刚自己备份过、不要这一次时，加 `--no-backup`。
+
+升级后容器起不来或者自检没有通过时，脚本最后打印回到升级前版本的命令：先停下这次的安装、把目录改名，再用升级前的备份恢复（见“从备份恢复”），`--ref` 是升级前的版本。比如：
+
+```sh
+cd /opt/usir && docker compose down && mv /opt/usir /opt/usir.failed-20261219T080000Z
+sudo bash install.sh --home /opt/usir --ref <升级前的提交> \
+  --restore /opt/usir.failed-20261219T080000Z/backups/before-upgrade/usir-backup-hs1.example.org-20261219T075800Z.tar.age \
+  --backup-key /opt/usir.failed-20261219T080000Z/secrets/backup_key
+```
+
+升级前的版本还不会从备份恢复（它还没有 `--restore`），或者装的不是一个确定的提交时，打印的命令不带 `--ref`：恢复的是升级前的数据，用的是这个版本。备份的密钥另外存了、服务器上已经删掉时，`--backup-key` 给出另外存的那份。在仓库里运行 `install.sh` 时 `--ref` 不起作用，要先切到升级前的提交。改名留下的 `/opt/usir.failed-…` 确认不要了再删。
+
 ### 备份
 
-`/opt/usir/secrets/` 和 `/opt/usir/data/` 要一起备份。其中 `secrets/synapse/identity_key` 最重要：邮箱和手机号只以用它算出的散列保存，丢了它，用邮箱和手机号注册的账号就再也登录不了。`secrets/synapse/evidence_key` 加密保存核对过的举报内容（WP10 的治理部分，模块配置 `governance.evidence_key_path`），丢了它，以前的举报内容就打不开：脚本发现它不见了会停下，确实找不回来时从 `.env` 删掉 `USIR_EVIDENCE_KEY` 一行再运行，生成一个新的。这个密钥是后来加的，之前装的服务器升级时自动生成。中继的统计和命令行的三个密码（`secrets/turn_stats_coturn_password`、`secrets/synapse/turn_stats_password`、`secrets/synapse/turn_cli_password`）丢了没关系，下次运行时重新生成。数据库最好在停机时备份，或者用 `docker compose exec db pg_dump -U synapse synapse` 导出。专用的备份脚本在第三阶段提供。
+```sh
+sudo /opt/usir/bin/backup                            # 写到 /opt/usir/backups
+sudo /opt/usir/bin/backup --to /mnt/backup --keep 7  # 写到别的目录，只留最新的 7 个
+sudo /opt/usir/bin/backup --verify /mnt/backup/usir-backup-hs1.example.org-20261219T033000Z.tar.age
+```
+
+服务器不用停。一次备份是一个文件 `usir-backup-<服务器名>-<UTC 时间>.tar.age`，只有 root 读得到，用备份的公钥加密（见下面“备份的密钥”），里面有：
+
+| 内容 | 说明 |
+| --- | --- |
+| 数据库 | `pg_dump` 的导出，第一个做，是一个一致的时刻：恢复后的服务器回到这一刻 |
+| 安装的设置 | `.env` |
+| 密钥 | `secrets/` 下的全部，只有备份的密钥本身不在里面 |
+| Synapse 的文件 | 上传的文件和服务器的签名密钥（`data/synapse/`） |
+| 证书 | 入口代理的证书和 ACME 账号（`data/caddy/`） |
+
+PostgreSQL 自己的数据文件（导出代替了它们）和 `config/`（每次运行都重写）不在里面。打包时有文件正在变（比如正在上传），备份照样做完并提示一声，恢复后以导出数据库的那一刻为准。
+
+- 磁盘：导出之前和打包之前各看一次，导出的地方和备份写到的地方都要留得出这一步要用的空间，再多 100 MB，否则停下，不会把数据库所在的磁盘写满。
+- 数据库的导出在打包时不加密地放在本机的 `/opt/usir/backups/.stage.*`，只有 root 读得到；用了 `--to` 也一样，所以不加密的副本不会到存放备份的地方。备份做完就删掉，中途被打断的，下一次备份时删掉。
+- 同一时间只做一个备份，后来的等前一个做完（最多等一小时）。
+- `--keep N`：写好之后，这个目录里只留这台服务器最新的 N 个备份（按文件名里的时间），更早的删掉；别的文件和别的服务器的备份不动。`--to` 给的目录已经有了时，它的权限不改。
+- `--verify FILE`：不做备份，只检查一个备份文件：用备份的密钥解得开，该有的都有，没有链接、特殊文件和不该有的路径，最后给出服务器名、备份的时间、文件数和文件的 SHA-256。做备份时也打印这个 SHA-256，复制到别处之后可以对照。默认用 `/opt/usir/secrets/backup_key`；`--key KEYFILE` 给出密钥时不需要装好的服务器，可以在存放备份的那台机器上检查（要有 age：`apt-get install age`）。
+
+备份留在这台服务器上，服务器坏了就和它一起没了：请复制到另一台机器上，或者离线保存，用自己习惯的办法（`rsync`、`scp`、对象存储的命令行）。可以每天定时做一次，比如写一个 `/etc/cron.d/usir-backup`：
+
+```sh
+30 3 * * * root /opt/usir/bin/backup --keep 7 >/dev/null
+```
+
+出错时 `bin/backup` 以非 0 退出，原因写在标准错误里。
+
+几个密钥丢了的后果，也是备份要包含它们的原因：`secrets/synapse/identity_key` 最重要，邮箱和手机号只以用它算出的散列保存，丢了它，用邮箱和手机号注册的账号就再也登录不了。`secrets/synapse/evidence_key` 加密保存核对过的举报内容（WP10 的治理部分，模块配置 `governance.evidence_key_path`），丢了它，以前的举报内容就打不开：脚本发现它不见了会停下，确实找不回来时从 `.env` 删掉 `USIR_EVIDENCE_KEY` 一行再运行，生成一个新的。这个密钥是后来加的，之前装的服务器升级时自动生成。中继的统计和命令行的三个密码（`secrets/turn_stats_coturn_password`、`secrets/synapse/turn_stats_password`、`secrets/synapse/turn_cli_password`）丢了没关系，下次运行时重新生成。
+
+#### 备份的密钥
+
+备份用 `secrets/backup_recipient`（age 的公钥）加密，只有对应的私钥 `secrets/backup_key` 解得开。第一次安装时生成（以前装的服务器在升级时生成），只生成一次，`.env` 里记下 `USIR_BACKUP_KEY`。
+
+- 这个密钥不在备份里。生成后马上另外存一份，比如存进密码管理器，或者打印出来放好：没有它，谁也解不开备份，从备份恢复时要用它（`--backup-key`）。
+- 同时拿到备份和这个密钥的人，能读到备份里的一切：整个数据库（包括每台设备的访问令牌、邮箱和手机号的散列）和除它之外的全部密钥，有了身份密钥还能逐个试出邮箱和手机号，有了签名密钥和证书还能冒充这台服务器。所以备份和密钥分开存放，存密钥的地方要比存备份的地方更严。
+- 公钥 `backup_recipient` 也不要公开：age 不证明文件是谁加密的，拿到公钥的人能做出一个这把密钥解得开的假备份。它和别的密钥一样只放在 `secrets/` 里。
+- 另外存好之后，可以删掉服务器上的 `backup_key`：做备份只要公钥，照常能做，只是 `--verify` 要用 `--key` 给出密钥。从备份恢复时，恢复用的密钥会再放回 `secrets/backup_key`。
+- 公钥和密钥都不见了时，`install.sh` 停下，不会悄悄生成一个新的密钥（那样以后的备份要用一把没有人另外存过的密钥才解得开）：用另外存的密钥把公钥放回去（`age-keygen -y <备份的密钥> > /opt/usir/secrets/backup_recipient`）再运行；确实找不回来时，从 `.env` 删掉 `USIR_BACKUP_KEY` 一行再运行，会生成新的密钥，以前的备份只有旧的密钥解得开。
+
+### 从备份恢复
+
+在一台新机器上（服务器坏了、换机器），或者在原来的机器上回到某个备份。要准备：备份文件、备份的密钥，域名的 A 记录指向这台机器（见“需要准备的”）。先照“安装”一节下载 `install.sh`，然后：
+
+```sh
+sudo bash install.sh --restore usir-backup-hs1.example.org-20261219T033000Z.tar.age --backup-key backup_key
+```
+
+服务器名、邮件服务器和其他设置都取自备份，不用再给；安装目录默认 `/opt/usir`，别的用 `--home` 给出。脚本依次：
+
+1. 只往空的安装目录里恢复，目录里有东西就停下。在原来的机器上恢复时，先停下正在用的安装、把目录移走（`cd /opt/usir && docker compose down`，再把目录改名），或者用 `--home` 给另一个目录。这台机器上还有 U社 的容器在运行时也停下。备份文件和密钥不能放在要恢复到的目录里。
+2. 检查并解开备份（见下），核对服务器名：备份是哪台服务器的，恢复出来的就是哪台，不能换名字，`--domain` 给了别的名字就停下。
+3. 把设置、密钥、Synapse 的文件和证书放回原处。这台机器的公网地址按域名重新找，不沿用原来的 `--public-ip`，需要时再给。恢复用的密钥放进 `secrets/backup_key`，以后的备份照旧用它。
+4. 构建镜像，写好配置，启动一个空的数据库，在 Synapse 启动之前把导出的数据库恢复进去（在一个事务里，失败了数据库还是空的），然后启动全部容器并自检。
+5. 不再发第一批邀请码：发过的邀请码都在恢复的数据库里。
+
+数据库恢复之前失败时（比如构建镜像时断了网），用同样的命令再运行一次：脚本认出上次没有做完（安装目录里还有 `.restore`），先清掉那次写下的东西，再从头来；不带 `--restore` 运行 `install.sh` 时，它看到 `.restore` 就停下，提示这样做。数据库恢复之后才失败的（比如自检没有通过），已经是一台装好的服务器，改好后不带 `--restore` 再运行一次 `install.sh`。
+
+解开备份的是 `backup.sh --unpack`（装好后的 `bin/backup` 就是它）：先解密一遍、查一遍清单，解开以后再查一遍解出来的文件（文件读了两遍，两次读到的不一样也查得出来）。只能有目录和普通文件，不能有链接和设备文件，不能有绝对路径和 `..`，只能是备份该有的路径，不能有备份的密钥，恢复要用的文件（`MANIFEST`、数据库的导出、设置、数据库口令、身份密钥）都要在；不对就清空解开的目录并停下。解得开说明文件没有被改过、没有缺，也说明做这个文件的人有备份的公钥。
+
+恢复的是备份那一刻的服务器，那以后这台服务器上的变化都没有了：之后注册的账号、发的消息、上传的文件不见了；之后登出或者移除的设备又能用原来的令牌登录；之后的密钥身份更换不算了，服务器上又是换之前的密钥，拿着旧种子的人又能登录，用新密钥反而登录不了原来的账号；之后的注销、暂停和撤销的邀请码也都回到备份时的样子。所以恢复时用最新的备份，恢复后告诉用户检查自己的设备。让所有设备重新登录的运营者命令还没有做（见威胁模型 [wp1-login](../../docs/threat-models/wp1-login.md) 的 T45 和后续工作）。
 
 ### 卸载
 
@@ -142,7 +223,7 @@ usir-admin config set relay.max_file_mib=200  # 经中继的单个文件的上�
 cd /opt/usir && docker compose down
 ```
 
-再删除 `/opt/usir` 和 `/usr/local/bin/usir-admin`。删除前先备份，删除后账号和社群都无法恢复。
+再删除 `/opt/usir` 和 `/usr/local/bin/usir-admin`。删除前先用 `/opt/usir/bin/backup` 备份，把备份和备份的密钥存到别处；没有备份，删除后账号和社群都无法恢复。
 
 ## 不保留 IP
 
@@ -175,4 +256,5 @@ cd /opt/usir && docker compose down
 
 - 推送网关。自建服务器的推送发到项目方运营的网关，不用自己装。官方服务器和公网测试环境的推送网关等 Firebase 项目和苹果开发者账号到位后加上。
 - 中继同时监听 443 端口。TCP 443 已经被入口代理占用，要和中继共用就得在前面加一层按协议分流的转发。第一版只用 3478，做法由“中继”和“从中国大陆连接”两项验证的结果决定。经 TLS 的中继同样等这两项验证。
-- 升级和备份的专用脚本（第三阶段）。现在升级就是再运行一次 `install.sh`。
+- 定时备份和把备份复制到别处：`bin/backup` 不自己定时，也不往别处复制，由运营者安排（见“备份”）。
+- 从备份恢复以后让所有设备重新登录、让服务账号换一个新令牌的运营者命令（威胁模型 wp1-login 的后续工作）。

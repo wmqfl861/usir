@@ -1,0 +1,166 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Backup, restore and upgrade of a server installed by server/deploy/install.sh,
+# the way an operator does them, on the machine of that install, as root:
+#
+#   sudo bash tests/e2e/wp1/backup_restore.sh /tmp/usir-install
+#
+# 1. Marks in the database (an invite code and a tunable) and the hashes of the
+#    server's keys, taken while it runs.
+# 2. Two backups with bin/backup, the second with --keep 1: one file is left,
+#    readable by root only, with no plain text in it and without the backup key;
+#    --verify passes with the server's key, naming the SHA-256 that the backup
+#    printed, and fails with another key.
+# 3. The server stopped and moved aside. install.sh --restore refuses another
+#    key, and another server name (after unpacking: a half-done restore is
+#    left), then restores into the same --home, clearing the half-done one
+#    first. install.sh ends with its self-check, so exit status 0 means every
+#    check passed. The marks and the keys must be back, the backup key with
+#    them, and no first invite codes handed out again; another --restore into
+#    the home now in use is refused.
+# 4. install.sh again as a new version (a made-up revision): it must back up
+#    into backups/before-upgrade first, a backup of the version before, and
+#    install as before.
+#
+# The moved-aside install and the backups are deleted at the end; the restored
+# server is left running (CI's clean-up step takes it down). It prints no
+# secret and no invite code. Exit status 0 when all of it held.
+
+set -euo pipefail
+
+home=${1:?usage: backup_restore.sh <install home, e.g. /tmp/usir-install>}
+home=${home%/}
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
+install=$root/server/deploy/install.sh
+moved=$home.before-restore
+work=$(mktemp -d /tmp/usir-backups.XXXXXX)
+trap 'rm -rf "$work"' EXIT
+
+pass() { printf '通过  %s\n' "$*"; }
+fail() {
+  printf '没通过 %s\n' "$*" >&2
+  exit 1
+}
+
+compose() {
+  local dir=$1
+  shift
+  docker compose --project-directory "$dir" -f "$dir/compose.yaml" "$@"
+}
+
+# The hashes of the keys a restored server must have again, never the keys.
+key_hashes() {
+  (cd "$1" && sha256sum secrets/synapse/identity_key secrets/synapse/evidence_key \
+    secrets/synapse/turn_secret secrets/postgres_password data/synapse/*.signing.key |
+    awk '{print $1}')
+}
+
+setting() {
+  sed -n "s/^$1='\\(.*\\)'\$/\\1/p" "$home/.env" | tail -n 1
+}
+
+# install.sh --restore of the backup into $home with these options; its output
+# goes to the file named first, and the exit status is the script's.
+restore() {
+  local log=$1 status=0
+  shift
+  bash "$install" --restore "$file" --home "$home" "$@" >"$log" 2>&1 || status=$?
+  return "$status"
+}
+
+[ "$(id -u)" = 0 ] || fail "要用 root 运行"
+[ -x "$home/bin/backup" ] || fail "$home 里没有装好的服务器（或者是没有 bin/backup 的旧版本）"
+[ ! -e "$moved" ] || fail "$moved 已经有了"
+
+# ---- 1. marks ---------------------------------------------------------------------
+code=$("$home/bin/usir-admin" invite create --count 1 --max-uses 1 --days 1 --name restore-drill)
+[ -n "$code" ] || fail "邀请码没有发出来"
+"$home/bin/usir-admin" config set relay.daily_mib=1234 >/dev/null
+keys=$(key_hashes "$home")
+pass "备份前留下记号：一个邀请码，relay.daily_mib = 1234"
+
+# ---- 2. backups ---------------------------------------------------------------------
+"$home/bin/backup" --to "$work/backups" >/dev/null
+sleep 1
+"$home/bin/backup" --to "$work/backups" --keep 1 >"$work/backup.log"
+backups=("$work"/backups/usir-backup-*.tar.age)
+[ "${#backups[@]}" = 1 ] || fail "--keep 1 之后应该只剩 1 个备份，有 ${#backups[@]} 个"
+file=${backups[0]}
+[ "$(stat -c '%a %u' "$file")" = "600 0" ] || fail "备份文件不是只有 root 能读：$(stat -c '%a %u' "$file")"
+sha=$(sha256sum "$file" | cut -d' ' -f1)
+grep -qx "  SHA-256 $sha" "$work/backup.log" || fail "备份时打印的 SHA-256 不是这个文件的"
+pass "备份写好了，--keep 1 删掉了较早的一个，只有 root 能读（$(du -h "$file" | cut -f1)），打印了它的 SHA-256"
+if grep -aqE 'identity_key|MANIFEST|format=usir|PGDMP' "$file"; then
+  fail "备份文件里看得到明文"
+fi
+listing=$(age -d -i "$home/secrets/backup_key" "$file" | tar -tf -)
+if grep -q '^secrets/backup_key' <<<"$listing"; then fail "备份里有备份的密钥"; fi
+if grep -q '^data/postgres' <<<"$listing"; then fail "备份里有 PostgreSQL 自己的文件"; fi
+for part in MANIFEST db.dump .env secrets/synapse/identity_key secrets/backup_recipient; do
+  grep -qx "$part" <<<"$listing" || fail "备份里没有 $part"
+done
+[ -z "$(find "$home/backups" -mindepth 1 -maxdepth 1 -name '.stage.*')" ] ||
+  fail "备份做完了，数据库的导出还留在 $home/backups 里"
+pass "备份是加密的，里面有数据库的导出、设置和密钥，没有备份的密钥和 PostgreSQL 自己的文件；导出没有留下"
+"$home/bin/backup" --verify "$file" >"$work/verify.log" || fail "备份没有通过 --verify"
+grep -qx "  SHA-256 $sha" "$work/verify.log" || fail "--verify 给出的 SHA-256 不对"
+age-keygen -o "$work/other_key" 2>/dev/null
+if "$home/bin/backup" --verify "$file" --key "$work/other_key" >/dev/null 2>&1; then
+  fail "别的密钥也通过了 --verify"
+fi
+pass "--verify 用这台服务器的密钥通过，用别的密钥不通过"
+install -m 0400 "$home/secrets/backup_key" "$work/backup_key"
+
+# ---- 3. restore -----------------------------------------------------------------------
+compose "$home" down >/dev/null 2>&1
+mv "$home" "$moved"
+if restore "$work/refused.log" --backup-key "$work/other_key"; then
+  fail "用别的密钥恢复成功了"
+fi
+grep -q '备份文件解不开' "$work/refused.log" || fail "用别的密钥恢复，没有说备份解不开"
+status=0
+restore "$work/refused.log" --backup-key "$work/backup_key" --domain "other.$(basename "$home").test" ||
+  status=$?
+[ "$status" = 2 ] && grep -q '服务器名不能改' "$work/refused.log" ||
+  fail "换了服务器名的恢复没有被拒绝（退出码 $status）"
+[ -d "$home/.restore" ] || fail "解开之后被拒绝的恢复，没有留下做了一半的 .restore"
+pass "用别的密钥、换了服务器名的恢复都被拒绝，后一次留下了做了一半的恢复"
+if ! restore "$work/restore.log" --backup-key "$work/backup_key"; then
+  tail -n 40 "$work/restore.log" >&2
+  fail "install.sh --restore 没有成功"
+fi
+grep -q '上次的恢复没有做完' "$work/restore.log" || fail "恢复之前没有先清掉做了一半的恢复"
+pass "install.sh --restore 先清掉做了一半的恢复，再从头恢复，自检全部通过"
+if grep -q '第一批邀请码' "$work/restore.log"; then fail "恢复后又发了第一批邀请码"; fi
+[ "$(key_hashes "$home")" = "$keys" ] || fail "恢复后的密钥和签名密钥和原来的不一样"
+cmp -s "$home/secrets/backup_key" "$work/backup_key" || fail "恢复后的备份密钥不是用来恢复的那个"
+[ ! -e "$home/.restore" ] || fail "恢复用的临时目录没有清掉"
+"$home/bin/usir-admin" invite list | grep -qF "$code" || fail "恢复后找不到备份前发的邀请码"
+"$home/bin/usir-admin" config get relay.daily_mib | grep -q '= 1234 ' ||
+  fail "恢复后 relay.daily_mib 不是备份前设的 1234"
+pass "恢复后邀请码和可调数值都在，密钥、签名密钥和备份的密钥和原来一样，没有再发第一批邀请码"
+status=0
+restore "$work/refused.log" --backup-key "$work/backup_key" || status=$?
+[ "$status" = 2 ] && grep -q '不是空的' "$work/refused.log" ||
+  fail "往在用的安装目录里恢复没有被拒绝（退出码 $status）"
+pass "往在用的安装目录里再恢复一次被拒绝"
+rm -rf "$moved"
+
+# ---- 4. upgrade ---------------------------------------------------------------------------
+"$home/bin/usir-admin" config set relay.daily_mib=2048 >/dev/null
+before=$(setting USIR_REVISION)
+if ! USIR_SOURCE_REVISION=$(printf '%040d' 1) bash "$install" --home "$home" >"$work/upgrade.log" 2>&1; then
+  tail -n 40 "$work/upgrade.log" >&2
+  fail "升级没有成功"
+fi
+grep -q '升级前的备份：' "$work/upgrade.log" || fail "升级前没有备份"
+upgrade=("$home"/backups/before-upgrade/usir-backup-*.tar.age)
+[ "${#upgrade[@]}" = 1 ] || fail "backups/before-upgrade 里应该有 1 个备份，有 ${#upgrade[@]} 个"
+"$home/bin/backup" --verify "${upgrade[0]}" >/dev/null || fail "升级前的备份没有通过 --verify"
+made=$(age -d -i "$home/secrets/backup_key" "${upgrade[0]}" | tar -xOf - MANIFEST |
+  sed -n 's/^revision=//p')
+[ "$made" = "$before" ] || fail "升级前的备份不是升级前的版本（$before）做的：$made"
+[ "$(setting USIR_REVISION)" = "$(printf '%040d' 1)" ] || fail "升级之后记下的版本不对"
+pass "版本变了，install.sh 升级前先把升级前的版本备份到 backups/before-upgrade，自检全部通过"
+echo "全部通过。"

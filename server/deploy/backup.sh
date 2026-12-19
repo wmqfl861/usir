@@ -1,0 +1,473 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Backups of the U社 server installed in the directory above this script.
+# install.sh copies it to <USIR_HOME>/bin/backup and runs it before an upgrade;
+# run it as root at any time, also from cron, while the server runs:
+#
+#   /opt/usir/bin/backup [--to DIR] [--keep N]
+#   /opt/usir/bin/backup --verify FILE [--key KEYFILE]
+#
+# A backup is one file, usir-backup-<server name>-<UTC time>.tar.age: a tar
+# archive encrypted with age to the server's backup key. install.sh makes the
+# key once, secrets/backup_key, and its public half, secrets/backup_recipient,
+# which is all that making a backup needs. The key is not in the backup and
+# nothing in the backup can be read without it, so the operator keeps a copy of
+# it away from the server (threat model wp1-login, attacker E). The archive
+# holds, in this order:
+#
+#   MANIFEST        format, server name, version and time; no secret
+#   db.dump         pg_dump of the database, taken first: one consistent snapshot
+#   .env            the options of install.sh
+#   secrets/        every secret but the backup key
+#   data/synapse/   Synapse's media and signing key
+#   data/caddy/     the certificates and the ACME account
+#
+# PostgreSQL's own files are not in it (the dump replaces them), nor config/,
+# which install.sh writes again. While the archive is made, the dump lies
+# unencrypted in <home>/backups/.stage.* on this machine, readable by root only,
+# also when --to names another disk: no plain copy reaches the place where
+# backups are kept. A run that is cut off leaves it there and the next run
+# removes it; one run at a time (a lock in <home>/backups).
+#
+# install.sh --restore FILE --backup-key KEYFILE puts a server back from a
+# backup, on a new machine or into an empty --home. It unpacks the file with
+# `backup --unpack FILE --key KEYFILE --into DIR`, which checks what is inside
+# before and after unpacking. README.md next to this file has the steps.
+
+set -euo pipefail
+umask 077
+
+FORMAT=usir-server-backup-1
+# Room left on a disk after the dump or the backup, in KiB.
+MARGIN_KB=102400
+
+say() { printf '==> %s\n' "$*"; }
+warn() { printf '注意：%s\n' "$*" >&2; }
+die() {
+  printf '错误：%s\n' "$1" >&2
+  exit "${2:-1}"
+}
+
+usage() {
+  cat <<'EOF'
+用法：sudo /opt/usir/bin/backup [--to DIR] [--keep N]
+      /opt/usir/bin/backup --verify FILE [--key KEYFILE]
+
+把这台 U社 服务器备份成一个加密的文件：数据库、密钥、Synapse 的文件和证书。服务器不用停。
+备份用 secrets/backup_recipient 加密，只有 secrets/backup_key 解得开。这个密钥不在备份里：
+另外存一份，恢复时要用。
+
+  --to DIR        备份写到哪个目录，默认 <安装目录>/backups
+  --keep N        写好后这个目录里只留这台服务器最新的 N 个备份，更早的删掉
+  --verify FILE   不备份，检查一个备份文件：解得开，该有的都有，没有不该有的
+  --key KEYFILE   --verify 和 --unpack 用的密钥，默认 <安装目录>/secrets/backup_key
+  --unpack FILE   检查一个备份文件，解开到 --into 给的空目录（install.sh --restore 用它）
+  --into DIR      --unpack 解开到哪个空目录
+  --home DIR      安装目录，默认是这个脚本所在目录的上一级
+  -h, --help      显示这段说明
+EOF
+}
+
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+HOME_DIR=$(dirname "$here")
+DEST=""
+KEEP=""
+VERIFY=""
+UNPACK=""
+INTO=""
+KEY=""
+
+parse_args() {
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --to | --keep | --verify | --key | --home | --unpack | --into)
+        [ $# -ge 2 ] || die "$1 后面要跟一个值" 2
+        case $1 in
+          --to) DEST=$2 ;;
+          --keep) KEEP=$2 ;;
+          --verify) VERIFY=$2 ;;
+          --key) KEY=$2 ;;
+          --home) HOME_DIR=$2 ;;
+          --unpack) UNPACK=$2 ;;
+          --into) INTO=$2 ;;
+        esac
+        shift 2
+        ;;
+      -h | --help)
+        usage
+        exit 0
+        ;;
+      *) die "不认识的选项 $1（--help 看用法）" 2 ;;
+    esac
+  done
+  if [ -n "$KEEP" ] && ! [[ $KEEP =~ ^[1-9][0-9]{0,3}$ ]]; then
+    die "--keep 要是 1 到 9999 之间的整数" 2
+  fi
+  if [ -n "$VERIFY" ] && [ -n "$UNPACK" ]; then
+    die "--verify 和 --unpack 不能一起用" 2
+  fi
+  if [ -n "$VERIFY$UNPACK" ] && [ -n "$DEST$KEEP" ]; then
+    die "--to 和 --keep 只用于做备份，不和 --verify、--unpack 一起用" 2
+  fi
+  if [ -z "$VERIFY$UNPACK" ] && [ -n "$KEY" ]; then
+    die "--key 只和 --verify 或 --unpack 一起用：做备份只要公钥 secrets/backup_recipient" 2
+  fi
+  if [ -z "$UNPACK" ] && [ -n "$INTO" ]; then
+    die "--into 只和 --unpack 一起用" 2
+  fi
+}
+
+# The installation this script works on, as an absolute path.
+installed_home() {
+  [ -r "$HOME_DIR/.env" ] && [ -r "$HOME_DIR/compose.yaml" ] ||
+    die "$HOME_DIR 里没有装好的 U社 服务器（--home 给出安装目录）" 2
+  HOME_DIR=$(cd "$HOME_DIR" && pwd -P)
+}
+
+# A value stored by install.sh in .env, written as KEY='value'.
+setting() {
+  sed -n "s/^$1='\\(.*\\)'\$/\\1/p" "$HOME_DIR/.env" | tail -n 1
+}
+
+compose() {
+  docker compose --project-directory "$HOME_DIR" -f "$HOME_DIR/compose.yaml" "$@"
+}
+
+# ---- What a backup holds -------------------------------------------------------
+
+# entries_of_listing: `tar -tv` on standard input as "type name" lines. tar
+# writes odd characters in names as escapes, so each entry is one line.
+entries_of_listing() {
+  awk '{
+    type = substr($0, 1, 1)
+    name = $0
+    sub(/^[^ ]+ +[^ ]+ +[^ ]+ +[^ ]+ +[^ ]+ /, "", name)
+    print type " " name
+  }'
+}
+
+# entries_of_tree DIR: what lies under DIR, in the same form. Directories end in
+# a slash as in tar's listing; a regular file with more than one link shows as
+# "f", anything else by its find type, so neither passes check_entries.
+entries_of_tree() {
+  (cd "$1" && find . -mindepth 1 \( -type d -printf 'd %P/\n' \) -o \
+    \( -type f -links 1 -printf '- %P\n' \) -o -printf '%y %P\n')
+}
+
+# check_entries: "type name" lines on standard input. Only directories and
+# regular files, under the names a backup has (and data/, which unpacking
+# makes), never the backup key, and the files a restore cannot do without;
+# prints how many files there are.
+check_entries() {
+  awk '
+    {
+      type = substr($0, 1, 1)
+      name = substr($0, 3)
+      if (type != "-" && type != "d") {
+        print "备份文件里有链接或特殊文件：" name > "/dev/stderr"
+        bad = 1
+        next
+      }
+      if (name ~ /^\// || name ~ /(^|\/)\.\.(\/|$)/ || name ~ /^secrets\/backup_key/ ||
+          name !~ /^(MANIFEST|db\.dump|\.env|\.first-invites-issued|secrets\/.*|data\/|data\/synapse\/.*|data\/caddy\/.*)$/) {
+        print "备份文件里有不该有的内容：" name > "/dev/stderr"
+        bad = 1
+        next
+      }
+      if (type == "-") {
+        seen[name] = 1
+        files++
+      }
+    }
+    END {
+      split("MANIFEST db.dump .env secrets/postgres_password secrets/synapse/identity_key", needed, " ")
+      for (i in needed) {
+        if (!(needed[i] in seen)) {
+          print "备份文件里缺少 " needed[i] > "/dev/stderr"
+          bad = 1
+        }
+      }
+      if (bad) exit 1
+      print files + 0
+    }
+  '
+}
+
+check_listing() {
+  entries_of_listing | check_entries
+}
+
+manifest_value() {
+  sed -n "s/^$1=//p" <<<"$2" | head -n 1
+}
+
+# check_manifest: MANIFEST on standard input; prints it back.
+check_manifest() {
+  local manifest
+  manifest=$(cat)
+  grep -qx "format=$FORMAT" <<<"$manifest" || die "不认识这个备份的格式（要 $FORMAT）"
+  [ -n "$(manifest_value domain "$manifest")" ] || die "备份的 MANIFEST 里没有服务器名"
+  printf '%s\n' "$manifest"
+}
+
+# list KEYFILE FILE: the backup decrypted once and checked by check_listing.
+list() {
+  local listing
+  listing=$(age -d -i "$1" "$2" | tar --numeric-owner -tvf -) ||
+    die "备份文件解不开：密钥不对，或者文件不完整、被改过"
+  check_listing <<<"$listing"
+}
+
+check_key() {
+  [ -r "$1" ] || die "读不到密钥：$1（用 --key 给出密钥文件）" 2
+  age-keygen -y "$1" >/dev/null 2>&1 || die "$1 不是 age 的密钥文件" 2
+}
+
+# ---- --verify and --unpack -----------------------------------------------------
+
+# Needs no installation when --key names the key, so that a copy of the backups
+# can be checked on another machine.
+verify() {
+  if [ -z "$KEY" ]; then
+    HOME_DIR=$(cd "$HOME_DIR" 2>/dev/null && pwd -P) || die "没有这个目录：$HOME_DIR" 2
+    KEY=$HOME_DIR/secrets/backup_key
+  fi
+  [ -r "$VERIFY" ] || die "读不到备份文件：$VERIFY" 2
+  check_key "$KEY"
+  say "检查 $(basename "$VERIFY")"
+  local files manifest sha
+  files=$(list "$KEY" "$VERIFY")
+  manifest=$(age -d -i "$KEY" "$VERIFY" | tar -xOf - MANIFEST | check_manifest) ||
+    die "备份文件里的 MANIFEST 读不出来"
+  sha=$(sha256sum "$VERIFY" | cut -d' ' -f1)
+  echo "备份没有问题：$(manifest_value domain "$manifest")，$(manifest_value created "$manifest") 做的，$files 个文件"
+  echo "  SHA-256 $sha"
+}
+
+# install.sh --restore: the backup, checked, unpacked into an empty directory
+# with the owners and modes it was made with, and what came out checked again:
+# the file is decrypted twice, and one that changed in between must not bring in
+# what the first check did not see. On a failure the directory is emptied.
+unpack() {
+  [ -n "$INTO" ] && [ -d "$INTO" ] && [ -z "$(ls -A "$INTO")" ] ||
+    die "--unpack 要用 --into 给出一个空目录" 2
+  [ -n "$KEY" ] || die "--unpack 要用 --key 给出密钥" 2
+  [ -r "$UNPACK" ] || die "读不到备份文件：$UNPACK" 2
+  check_key "$KEY"
+  INTO=$(cd "$INTO" && pwd -P)
+  say "检查备份文件 $(basename "$UNPACK")"
+  list "$KEY" "$UNPACK" >/dev/null
+  say "解开备份文件"
+  UNPACKING=$INTO
+  trap cleanup EXIT
+  age -d -i "$KEY" "$UNPACK" | tar --numeric-owner -xpf - -C "$INTO" ||
+    die "解开备份文件时出错（见上面）：磁盘满了，或者文件在检查之后变了"
+  entries_of_tree "$INTO" | check_entries >/dev/null ||
+    die "解开的备份和检查过的不一样：文件在检查之后变了"
+  check_manifest <"$INTO/MANIFEST" >/dev/null
+  UNPACKING=""
+}
+
+# ---- Making a backup ---------------------------------------------------------------
+
+STAGE=""
+PARTIAL=""
+STOP_DB=0
+UNPACKING=""
+
+cleanup() {
+  if [ -n "$STAGE" ]; then rm -rf "$STAGE"; fi
+  if [ -n "$PARTIAL" ]; then rm -f "$PARTIAL"; fi
+  if [ -n "$UNPACKING" ]; then find "$UNPACKING" -mindepth 1 -delete 2>/dev/null || true; fi
+  if [ "$STOP_DB" = 1 ]; then compose stop db >/dev/null 2>&1 || true; fi
+}
+
+# One backup at a time: cron and the backup before an upgrade can meet.
+take_lock() {
+  exec 9>"$1/.lock"
+  if ! flock -n 9; then
+    say "另一个备份正在进行，等它做完"
+    flock -w 3600 9 || die "等了一个小时，另一个备份还没有做完（$1/.lock）"
+  fi
+}
+
+# What a run that was cut off left: the plain dump in its staging directory and
+# the half-written file. Only under the lock, when no other run is going on.
+clear_leftovers() {
+  local -a stages partials
+  mapfile -t stages < <(find "$1" -mindepth 1 -maxdepth 1 -type d -name '.stage.*')
+  mapfile -t partials < <(find "$DEST" -mindepth 1 -maxdepth 1 -type f \
+    -name ".usir-backup-$DOMAIN-*.partial")
+  if [ "${#stages[@]}" -gt 0 ] || [ "${#partials[@]}" -gt 0 ]; then
+    say "清掉上次没有做完的备份留下的临时文件"
+    rm -rf "${stages[@]}" "${partials[@]}"
+  fi
+}
+
+psql_value() {
+  compose exec -T db psql -U synapse -d synapse -Atc "$1"
+}
+
+start_database() {
+  if [ -n "$(compose ps -q --status running db 2>/dev/null)" ]; then
+    return 0
+  fi
+  say "数据库没有在运行：先启动它，备份完再停下"
+  STOP_DB=1
+  compose up -d --wait --wait-timeout 300 db >/dev/null 2>&1 ||
+    die "数据库启动不了：cd $HOME_DIR && docker compose logs db"
+}
+
+free_kb() {
+  df -Pk "$1" | awk 'NR == 2 {print $4}'
+}
+
+# need_space DIR KIB WHAT: KIB and MARGIN_KB free on the disk of DIR. A disk
+# that the database is on must not fill up.
+need_space() {
+  local free need=$(($2 + MARGIN_KB))
+  free=$(free_kb "$1")
+  [ "$free" -ge "$need" ] ||
+    die "$1 所在的磁盘只剩 $((free / 1024)) MB，$3要 $((need / 1024)) MB。清出空间，或者用 --to 写到别的磁盘"
+}
+
+# Before the dump: the size of the tables without their indexes, more than the
+# compressed dump in practice; the real size is checked again after it.
+check_room_for_dump() {
+  local kb
+  kb=$(psql_value "SELECT (coalesce(sum(pg_table_size(c.oid)), 0) / 1024)::bigint
+    FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE c.relkind IN ('r', 'm') AND n.nspname NOT IN ('pg_catalog', 'information_schema')") ||
+    die "读不到数据库的大小"
+  [[ $kb =~ ^[0-9]+$ ]] || die "读不到数据库的大小"
+  need_space "$1" "$kb" "数据库的导出"
+}
+
+write_manifest() {
+  local version
+  version=$(psql_value 'SHOW server_version') || die "读不到数据库的版本"
+  {
+    echo "format=$FORMAT"
+    echo "domain=$DOMAIN"
+    echo "revision=$(setting USIR_REVISION)"
+    echo "created=$CREATED"
+    echo "postgres=$version"
+  } >"$1"
+}
+
+dump_database() {
+  say "导出数据库"
+  compose exec -T db pg_dump -U synapse -d synapse --format=custom >"$1" ||
+    die "数据库导出失败：cd $HOME_DIR && docker compose logs db"
+  [ -s "$1" ] || die "数据库导出是空的"
+}
+
+# What of the install goes into a backup, after MANIFEST and db.dump.
+set_parts() {
+  PARTS=(.env secrets data/synapse data/caddy)
+  if [ -e "$HOME_DIR/.first-invites-issued" ]; then PARTS+=(.first-invites-issued); fi
+}
+
+# The archive on standard output: MANIFEST and db.dump from STAGE first, then
+# PARTS of the install, without the backup key or a copy of it beside it.
+archive() {
+  tar --numeric-owner --anchored --exclude='secrets/backup_key*' \
+    -cf - -C "$STAGE" MANIFEST db.dump -C "$HOME_DIR" "${PARTS[@]}"
+}
+
+write_archive() {
+  local out=$1 tar_status age_status
+  say "打包并加密"
+  set +e
+  archive | age -R "$RECIPIENTS" -o "$out"
+  tar_status=${PIPESTATUS[0]} age_status=${PIPESTATUS[1]}
+  set -e
+  [ "$age_status" = 0 ] || die "加密失败"
+  # 1: a file changed while it was read, an upload say. The dump taken before
+  # is what the server comes back to, so that is only a note.
+  case $tar_status in
+    0) ;;
+    1) warn "有文件在打包时变了（比如正在上传的文件）。恢复后以导出数据库的那一刻为准" ;;
+    *) die "打包失败" ;;
+  esac
+}
+
+# Keep the newest KEEP backups of this server in DEST, by the time in their names.
+prune() {
+  [ -n "$KEEP" ] || return 0
+  local pattern i
+  local -a backups
+  pattern="^usir-backup-${DOMAIN//./\\.}-[0-9]{8}T[0-9]{6}Z\\.tar\\.age\$"
+  mapfile -t backups < <(find "$DEST" -maxdepth 1 -type f -name 'usir-backup-*.tar.age' -printf '%f\n' |
+    grep -E "$pattern" | sort)
+  for ((i = 0; i < ${#backups[@]} - KEEP; i++)); do
+    rm -f "${DEST:?}/${backups[i]}"
+    say "删掉较早的备份 ${backups[i]}"
+  done
+}
+
+backup() {
+  DOMAIN=$(setting USIR_DOMAIN)
+  [ -n "$DOMAIN" ] || die "$HOME_DIR/.env 里没有服务器名"
+  RECIPIENTS=$HOME_DIR/secrets/backup_recipient
+  [ -s "$RECIPIENTS" ] || die "没有备份用的公钥 $RECIPIENTS：先用新版本的 install.sh 再运行一次"
+  local own=$HOME_DIR/backups
+  install -d -m 0700 "$own"
+  DEST=${DEST:-$own}
+  [[ $DEST == /* ]] || DEST=$PWD/$DEST
+  # A directory of the operator's keeps its mode; the backups in it are root's.
+  [ -d "$DEST" ] || install -d -m 0700 "$DEST"
+  DEST=$(cd "$DEST" && pwd -P)
+  take_lock "$own"
+  trap cleanup EXIT
+  clear_leftovers "$own"
+  set_parts
+  start_database
+  local now name dump_kb files_kb sha
+  now=$(date -u +%s)
+  CREATED=$(date -u -d "@$now" +%Y-%m-%dT%H:%M:%SZ)
+  name=usir-backup-$DOMAIN-$(date -u -d "@$now" +%Y%m%dT%H%M%SZ).tar.age
+  [ ! -e "$DEST/$name" ] || die "$DEST/$name 已经有了：同一秒里只能做一个备份"
+  check_room_for_dump "$own"
+  STAGE=$(mktemp -d "$own/.stage.XXXXXX")
+  write_manifest "$STAGE/MANIFEST"
+  dump_database "$STAGE/db.dump"
+  dump_kb=$(du -k "$STAGE/db.dump" | cut -f1)
+  files_kb=$(cd "$HOME_DIR" && du -sk "${PARTS[@]}" | awk '{s += $1} END {print s + 0}')
+  need_space "$DEST" $((dump_kb + files_kb)) "这次备份"
+  PARTIAL=$DEST/.$name.partial
+  write_archive "$PARTIAL"
+  chmod 0600 "$PARTIAL"
+  mv "$PARTIAL" "$DEST/$name"
+  PARTIAL=""
+  rm -rf "$STAGE"
+  STAGE=""
+  prune
+  sha=$(sha256sum "$DEST/$name" | cut -d' ' -f1)
+  echo
+  echo "备份写好了：$DEST/$name（$(du -h "$DEST/$name" | cut -f1)）"
+  echo "  SHA-256 $sha"
+  echo "  只有 $HOME_DIR/secrets/backup_key 解得开。这个密钥不在备份里，恢复时要用：另外存一份，比如存进密码管理器"
+  echo "  请把备份复制到另一台机器上或者离线保存。恢复：install.sh --restore <备份> --backup-key <密钥>"
+}
+
+main() {
+  parse_args "$@"
+  command -v age >/dev/null && command -v age-keygen >/dev/null ||
+    die "缺少 age：apt-get install age（install.sh 会装上它）"
+  if [ -n "$VERIFY" ]; then
+    verify
+    return
+  fi
+  [ "$(id -u)" = 0 ] || die "要用 root 运行：sudo $0" 2
+  if [ -n "$UNPACK" ]; then
+    unpack
+    return
+  fi
+  command -v flock >/dev/null || die "缺少命令 flock（util-linux）"
+  installed_home
+  backup
+}
+
+main "$@"
