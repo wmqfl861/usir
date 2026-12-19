@@ -2212,6 +2212,199 @@ fn a_phone_restored_without_the_chain_secret_resets_cross_signing_first() {
     });
 }
 
+/// Probe f1 of the review of WP4's follow-up, kept as a regression test: the
+/// replay of important 1 of the #294 re-review, halfway through a rotation
+/// (the server accepted it, cross-signing is not reset yet). Neither the
+/// fork of whoever holds the old root key nor the one also signed with the
+/// old master key is accepted in person; after the rotation Bob, who saw the
+/// fork, needs to meet Alice.
+#[test]
+fn the_fork_is_not_accepted_in_person() {
+    let setup = Setup::new();
+    block_on(async {
+        let alice = setup.key_account(190).await;
+        let alice_id = alice.user_id();
+        let old_master_key = alice.master_key().await;
+        let k0 = alice.identity.chain()[0].clone();
+        let bob = setup.regular_account("bob", 191).await;
+        assert_eq!(remembered(&bob.check(&alice_id).await), Some(end(0, &k0)));
+
+        // Halfway: Alice's phone does not declare the longer chain with the
+        // old master key, and the profile keeps the shorter one.
+        alice.identity.rotate_key(MnemonicLanguage::English).await.unwrap();
+        let k1 = alice.identity.chain()[1].clone();
+        let before = setup.network.declaration(&alice_id);
+        assert_eq!(
+            alice.identity.check_own_declaration().await.unwrap(),
+            OwnDeclaration::NotReset
+        );
+        let refused = alice.identity.publish_declaration().await.unwrap_err();
+        assert_eq!(
+            code(refused),
+            (ErrorKind::Conflict, codes::CROSS_SIGNING_NOT_RESET.into())
+        );
+        assert_eq!(setup.network.declaration(&alice_id), before);
+        let halfway = alice.scan().await;
+        assert_eq!(halfway.current_key.as_ref(), Some(&k1));
+
+        // Whoever holds only the old root key shows a fork for the old
+        // master key: its master_sig does not check out.
+        let x = setup.stranger_key(192).await;
+        let fork = [k0.clone(), x];
+        setup
+            .network
+            .set_declaration(&alice_id, forged(&alice_id, &fork, &old_master_key, START + 1));
+        let unsigned = bob.check(&alice_id).await;
+        assert_eq!(reason(&unsigned), "bad_master_sig");
+        assert_eq!(unsigned.verdict(), IdentityVerdict::Warning);
+        assert_eq!(
+            unsigned.action(Registration::Key(&old_master_key)),
+            ContactAction::Refuse
+        );
+        let mismatch = bob.identity.verify_in_person(&alice_id, &halfway).await.unwrap_err();
+        assert_eq!(code(mismatch), (ErrorKind::Conflict, codes::IN_PERSON_MISMATCH.into()));
+
+        // Whoever also holds the old master key signs the fork with it: a
+        // longer chain with the same master key warns and cannot be
+        // confirmed, and the scan of Alice's phone does not take it either.
+        setup
+            .network
+            .set_declaration(&alice_id, declared(&alice_id, &fork, &old_master_key, START + 1));
+        let signed = bob.check(&alice_id).await;
+        assert_eq!(valid(&signed), (ChainComparison::Extended, MasterKeyBinding::Accepted));
+        assert_eq!(signed.verdict(), IdentityVerdict::Warning);
+        let unconfirmable = bob
+            .identity
+            .confirm_contact(&alice_id, &signed.shown().unwrap())
+            .await
+            .unwrap_err();
+        assert_eq!(
+            code(unconfirmable),
+            (ErrorKind::Conflict, codes::NOT_CONFIRMABLE.into())
+        );
+        let mismatch = bob.identity.verify_in_person(&alice_id, &halfway).await.unwrap_err();
+        assert_eq!(code(mismatch), (ErrorKind::Conflict, codes::IN_PERSON_MISMATCH.into()));
+        assert_eq!(bob.identity.remembered(&alice_id), Some(end(0, &k0)));
+
+        // Alice finishes the rotation. Bob, who saw the fork, finds her chain
+        // forked from it: a warning by design, which verifying in person
+        // ends.
+        let alice = setup.reset_cross_signing(&alice, 193).await;
+        alice.identity.publish_declaration().await.unwrap();
+        let after = bob.check(&alice_id).await;
+        assert_eq!(valid(&after).0, ChainComparison::Forked);
+        assert_eq!(after.verdict(), IdentityVerdict::Warning);
+        assert_eq!(after.action(Registration::None), ContactAction::Refuse);
+        let verified = bob
+            .identity
+            .verify_in_person(&alice_id, &alice.scan().await)
+            .await
+            .unwrap();
+        assert_eq!(valid(&verified), (ChainComparison::Same, MasterKeyBinding::Accepted));
+        assert_eq!(verified.verdict(), IdentityVerdict::NoObjection);
+        assert_eq!(remembered(&verified), Some(end(1, &k1)));
+    });
+}
+
+/// Probe f2 of the review of WP4's follow-up: an unbound key identity
+/// scanned in person keeps the current key scanned for the declarations seen
+/// later. Scanned halfway through Alice's rotation (the app shows no QR code
+/// then any more, the review's suggestion 1, but the core stays safe if one
+/// was scanned), a fork signed with the old master key is forked, not a
+/// first sight; Alice's own chain then asks once, for her new master key.
+#[test]
+fn an_unbound_scan_keeps_the_key_scanned() {
+    let setup = Setup::new();
+    block_on(async {
+        let alice = setup.key_account(195).await;
+        let alice_id = alice.user_id();
+        let old_master_key = alice.master_key().await;
+        let k0 = alice.identity.chain()[0].clone();
+        alice.identity.rotate_key(MnemonicLanguage::English).await.unwrap();
+        let k1 = alice.identity.chain()[1].clone();
+        // The server withholds Alice's declaration from Dave, who never saw
+        // her: unbound until he scans her phone.
+        setup.network.set_declaration(&alice_id, None);
+        let dave = setup.regular_account("dave", 196).await;
+        let unbound = dave.check(&alice_id).await;
+        assert_eq!(unbound.verdict(), IdentityVerdict::Unbound);
+        assert_eq!(unbound.action(Registration::None), ContactAction::Refuse);
+        let scanned = dave
+            .identity
+            .verify_in_person(&alice_id, &alice.scan().await)
+            .await
+            .unwrap();
+        assert_eq!(scanned.verdict(), IdentityVerdict::Unbound);
+        assert_eq!(scanned.action(Registration::None), ContactAction::Proceed);
+
+        // A fork signed with the old master key, without the key scanned.
+        let x = setup.stranger_key(197).await;
+        setup
+            .network
+            .set_declaration(&alice_id, declared(&alice_id, &[k0, x], &old_master_key, START + 1));
+        let forked = dave.check(&alice_id).await;
+        assert_eq!(valid(&forked).0, ChainComparison::Forked);
+        assert_eq!(forked.verdict(), IdentityVerdict::Warning);
+        assert_eq!(forked.action(Registration::None), ContactAction::Refuse);
+        assert_eq!(remembered(&forked), None);
+
+        // Alice finishes the rotation: her chain ends with the key scanned,
+        // her master key is a new one. One question, then k1.
+        let alice = setup.reset_cross_signing(&alice, 198).await;
+        alice.identity.publish_declaration().await.unwrap();
+        let rotated = dave.check(&alice_id).await;
+        assert_eq!(valid(&rotated), (ChainComparison::Same, MasterKeyBinding::Changed));
+        assert_eq!(rotated.verdict(), IdentityVerdict::Changed);
+        assert_eq!(rotated.action(Registration::None), ContactAction::Ask);
+        let confirmed = dave.confirm(&rotated).await;
+        assert_eq!(confirmed.verdict(), IdentityVerdict::NoObjection);
+        assert_eq!(remembered(&confirmed), Some(end(1, &k1)));
+    });
+}
+
+/// Probe f3 of the review of WP4's follow-up: a first contact that comes
+/// halfway through a rotation, without a scan, takes a fork signed with the
+/// old master key as its first sight. That is the residual risk of a first
+/// contact; once Alice finishes, her own declaration is forked, and
+/// verifying in person ends it.
+#[test]
+fn a_first_sight_of_the_fork_halfway() {
+    let setup = Setup::new();
+    block_on(async {
+        let alice = setup.key_account(200).await;
+        let alice_id = alice.user_id();
+        let old_master_key = alice.master_key().await;
+        let k0 = alice.identity.chain()[0].clone();
+        alice.identity.rotate_key(MnemonicLanguage::English).await.unwrap();
+        let k1 = alice.identity.chain()[1].clone();
+        let x = setup.stranger_key(201).await;
+        setup.network.set_declaration(
+            &alice_id,
+            declared(&alice_id, &[k0, x.clone()], &old_master_key, START + 1),
+        );
+        let erin = setup.regular_account("erin", 202).await;
+        let first = erin.check(&alice_id).await;
+        assert_eq!(valid(&first), (ChainComparison::New, MasterKeyBinding::New));
+        assert_eq!(first.verdict(), IdentityVerdict::NoObjection);
+        assert_eq!(remembered(&first), Some(end(1, &x)));
+
+        let alice = setup.reset_cross_signing(&alice, 203).await;
+        alice.identity.publish_declaration().await.unwrap();
+        let own = erin.check(&alice_id).await;
+        assert_eq!(valid(&own).0, ChainComparison::Forked);
+        assert_eq!(own.verdict(), IdentityVerdict::Warning);
+        assert_eq!(own.action(Registration::None), ContactAction::Refuse);
+        let verified = erin
+            .identity
+            .verify_in_person(&alice_id, &alice.scan().await)
+            .await
+            .unwrap();
+        assert_eq!(valid(&verified), (ChainComparison::Same, MasterKeyBinding::Accepted));
+        assert_eq!(verified.verdict(), IdentityVerdict::NoObjection);
+        assert_eq!(remembered(&verified), Some(end(1, &k1)));
+    });
+}
+
 #[test]
 fn the_key_scanned_from_an_unbound_key_identity_waits_for_its_first_declaration() {
     let setup = Setup::new();
