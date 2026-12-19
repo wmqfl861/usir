@@ -4,7 +4,9 @@
 // follows the order of the format exactly; test/links.test.ts runs every vector of
 // contracts/testvectors/links/links.json marked "web". The website reads only these two
 // kinds: anything else, its own /oidc links included, is not_a_usir_link here (the /oidc
-// page hands its fragment back to the app unread).
+// page hands its fragment back to the app unread). A key identity's user link has a
+// third segment, its current key; any other account's has two. Server names are in
+// lower case only (account-id.md).
 
 /** The whole link, in UTF-8, may not be longer. */
 export const MAX_LINK_BYTES = 8192;
@@ -21,14 +23,29 @@ const WEB_KINDS: Readonly<Record<string, "user" | "community">> = {
 const FRAGMENT_CHAR = /^[A-Za-z0-9\-._~!$&'()*+,;=:@/?]$/;
 const HEX_PAIR = /^[0-9A-Fa-f]{2}$/;
 const LOCALPART = /^[a-z0-9._=/+-]+$/;
-const SERVER_NAME = /^(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(?::[0-9]{1,5})?$/;
+/** The localpart of a key identity (account-id.md): its user link carries the current key. */
+const KEY_IDENTITY = /^k[a-z2-7]{32}$/;
+/** Lower case only (account-id.md): one way to write each server. */
+const SERVER_NAME = /^(?:[a-z0-9.-]+|\[[0-9a-f:.]+\])(?::[0-9]{1,5})?$/;
+/**
+ * Taken off both ends before anything else ("解析" step 0): tab, line feed, form feed,
+ * carriage return and space. Any other white space stays and makes the link malformed.
+ */
+const AROUND = /^[\t\n\f\r ]+|[\t\n\f\r ]+$/g;
 const SPACE_ID = /^![A-Za-z0-9_-]{43}$/;
 const B64URL = /^[A-Za-z0-9_-]*$/;
 
 export type LinkReason = "not_a_usir_link" | "too_long" | "malformed";
 
+/** A user link's fields; current_key only for a key identity, which always has one. */
+export interface UserFields {
+  user_id: string;
+  master_key: string;
+  current_key?: string;
+}
+
 export type ParsedLink =
-  | { result: "valid"; kind: "user"; fields: { user_id: string; master_key: string } }
+  | { result: "valid"; kind: "user"; fields: UserFields }
   | { result: "valid"; kind: "community"; fields: { server_name: string; space_id: string } }
   | { result: LinkReason };
 
@@ -109,8 +126,30 @@ export function isUserId(text: string): boolean {
   return colon && LOCALPART.test(localpart) && isServerName(serverName);
 }
 
+/** A user ID in the form of a key identity, whose user link has three segments. */
+export function isKeyIdentity(userId: string): boolean {
+  return isUserId(userId) && KEY_IDENTITY.test(partition(userId.slice(1), ":")[0]);
+}
+
 function isKey(text: string): boolean {
   return decodeB64url(text)?.length === KEY_BYTES;
+}
+
+/** The user link's segments, decoded: two, or three for a key identity. */
+function userLink(segments: readonly string[]): ParsedLink {
+  const [userId, masterKey, currentKey] = segments;
+  if (userId === undefined || masterKey === undefined || !isUserId(userId)) {
+    return { result: "malformed" };
+  }
+  const keyIdentity = isKeyIdentity(userId);
+  if (segments.length !== (keyIdentity ? 3 : 2) || !segments.slice(1).every(isKey)) {
+    return { result: "malformed" };
+  }
+  const fields: UserFields = { user_id: userId, master_key: masterKey };
+  if (keyIdentity && currentKey !== undefined) {
+    fields.current_key = currentKey;
+  }
+  return { result: "valid", kind: "user", fields };
 }
 
 /** The kind of a website link and what follows its "#" (null without one). */
@@ -136,10 +175,11 @@ function webKind(
 
 /** A user or community link of the website on `domain`, or the reason it is not one. */
 export function parseWebLink(link: string, domain: string): ParsedLink {
-  if (utf8.encode(link).length > MAX_LINK_BYTES) {
+  const trimmed = link.replace(AROUND, "");
+  if (utf8.encode(trimmed).length > MAX_LINK_BYTES) {
     return { result: "too_long" };
   }
-  const found = webKind(link, domain);
+  const found = webKind(trimmed, domain);
   if (found === null) {
     return { result: "not_a_usir_link" };
   }
@@ -147,20 +187,20 @@ export function parseWebLink(link: string, domain: string): ParsedLink {
   if (!fragment) {
     return { result: "malformed" };
   }
-  const segments = fragment.split("/").map(decodeSegment);
-  if (segments.length !== 2) {
-    return { result: "malformed" };
-  }
-  const [first, second] = segments;
-  if (first == null || second == null) {
+  const decoded = fragment.split("/").map(decodeSegment);
+  const segments = decoded.filter((s) => s !== null);
+  if (segments.length !== decoded.length) {
     return { result: "malformed" };
   }
   if (kind === "user") {
-    return isUserId(first) && isKey(second)
-      ? { result: "valid", kind, fields: { user_id: first, master_key: second } }
-      : { result: "malformed" };
+    return userLink(segments);
   }
-  return isServerName(first) && SPACE_ID.test(second)
-    ? { result: "valid", kind, fields: { server_name: first, space_id: second } }
+  const [serverName, spaceId] = segments;
+  return segments.length === 2 &&
+    serverName !== undefined &&
+    spaceId !== undefined &&
+    isServerName(serverName) &&
+    SPACE_ID.test(spaceId)
+    ? { result: "valid", kind, fields: { server_name: serverName, space_id: spaceId } }
     : { result: "malformed" };
 }

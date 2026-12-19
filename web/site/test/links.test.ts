@@ -2,14 +2,22 @@
 // The website reads user and community links the way the core library does: every
 // vector of contracts/testvectors/links/links.json marked "web" gives the same result,
 // also after a browser has rewritten the link (WHATWG URL parsing changes the case of
-// the scheme and host and percent-encodes some characters).
+// the scheme and host, drops white space around the link and percent-encodes some
+// characters).
 
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { WEBSITE_DOMAIN } from "../../shared/constants.ts";
-import { decodeB64url, decodeSegment, isUserId, parseWebLink } from "../src/links.ts";
+import {
+  decodeB64url,
+  decodeSegment,
+  isKeyIdentity,
+  isServerName,
+  isUserId,
+  parseWebLink,
+} from "../src/links.ts";
 
 interface Vector {
   id: string;
@@ -33,11 +41,23 @@ function expected(v: Vector): unknown {
 }
 
 describe("the web vectors of links.json", () => {
-  it("are the 46 links of the website, for its domain", () => {
+  it("are the 63 links of the website, for its domain", () => {
     expect(VECTORS.website_domain).toBe(WEBSITE_DOMAIN);
-    expect(WEB).toHaveLength(46);
+    expect(WEB).toHaveLength(63);
     for (const v of WEB) {
-      expect(v.link.toLowerCase()).toMatch(/^https:\/\/usir\.example\/[uc](?:[?#]|$)/);
+      // links.md: the ones that start so once the white space around them is trimmed.
+      const trimmed = v.link.replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, "");
+      expect(trimmed.toLowerCase()).toMatch(/^https:\/\/usir\.example\/[uc](?:[?#]|$)/);
+    }
+  });
+
+  it("include a key identity with its current key, and the other accounts without", () => {
+    const users = WEB.filter((v) => v.result === "valid" && v.kind === "user");
+    expect(users.some((v) => v.fields?.current_key !== undefined)).toBe(true);
+    expect(users.some((v) => v.fields?.current_key === undefined)).toBe(true);
+    for (const v of users) {
+      const userId = v.fields?.user_id ?? "";
+      expect(v.fields?.current_key !== undefined).toBe(isKeyIdentity(userId));
     }
   });
 
@@ -56,6 +76,9 @@ describe("the web vectors of links.json", () => {
 
 describe("parseWebLink", () => {
   const user = "@uavoakkg7ukj2yunv:hs2.usir.test/yoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY";
+  const keyIdentity = "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test";
+  const master = "yoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY";
+  const current = "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc";
 
   it("reads only this website's /u and /c", () => {
     expect(parseWebLink(`https://usir.example/u#${user}`, "usir.example").result).toBe("valid");
@@ -83,6 +106,53 @@ describe("parseWebLink", () => {
         master_key: "yoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY",
       },
     });
+  });
+
+  it("gives a key identity's current key, and only a key identity has one", () => {
+    expect(
+      parseWebLink(`https://usir.example/u#${keyIdentity}/${master}/${current}`, "usir.example"),
+    ).toEqual({
+      result: "valid",
+      kind: "user",
+      fields: { user_id: keyIdentity, master_key: master, current_key: current },
+    });
+    for (const fragment of [
+      `${keyIdentity}/${master}`,
+      `${keyIdentity}/${master}/${current}/${current}`,
+      `${keyIdentity}/${master}/`,
+      `${user}/${current}`,
+    ]) {
+      expect(parseWebLink(`https://usir.example/u#${fragment}`, "usir.example")).toEqual({
+        result: "malformed",
+      });
+    }
+  });
+
+  it("takes only the five kinds of white space off its ends", () => {
+    const link = `https://usir.example/u#${user}`;
+    expect(parseWebLink(` \t${link}\r\n\f`, "usir.example").result).toBe("valid");
+    for (const around of ["\u00a0", "\u3000", "\u200b", "\v"]) {
+      expect(parseWebLink(`${link}${around}`, "usir.example").result).toBe("malformed");
+      expect(parseWebLink(`${around}${link}`, "usir.example").result).toBe("not_a_usir_link");
+    }
+  });
+
+  it("refuses server names with upper-case letters", () => {
+    for (const fragment of [
+      `@alice:Matrix.example/${master}`,
+      `@alice:%5B2001:DB8::1%5D/${master}`,
+      `@K7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test/${master}/${current}`,
+    ]) {
+      expect(parseWebLink(`https://usir.example/u#${fragment}`, "usir.example")).toEqual({
+        result: "malformed",
+      });
+    }
+    expect(
+      parseWebLink(
+        "https://usir.example/c#HS1.usir.test/!t7QH-LvpYdY6kr-pfP1VIL21NUAbREtZSq-WM3eiiFY",
+        "usir.example",
+      ),
+    ).toEqual({ result: "malformed" });
   });
 
   it("counts the length in UTF-8 bytes", () => {
@@ -122,7 +192,25 @@ describe("the pieces", () => {
     expect(isUserId("@alice:example.org")).toBe(true);
     expect(isUserId("@alice:[2001:db8::1]:8448")).toBe(true);
     expect(isUserId("@Alice:example.org")).toBe(false);
+    expect(isUserId("@alice:Example.org")).toBe(false);
+    expect(isUserId("@alice:[2001:DB8::1]:8448")).toBe(false);
     expect(isUserId("@alice")).toBe(false);
     expect(isUserId(`@${"a".repeat(250)}:x.org`)).toBe(false);
+  });
+
+  it("know a server name in lower case only", () => {
+    expect(isServerName("hs1.usir.test:8448")).toBe(true);
+    expect(isServerName("[2001:db8::2]")).toBe(true);
+    expect(isServerName("HS1.usir.test")).toBe(false);
+    expect(isServerName("[2001:DB8::2]")).toBe(false);
+    expect(isServerName("hs1.usir.test\n")).toBe(false);
+  });
+
+  it("know a key identity by its localpart", () => {
+    expect(isKeyIdentity("@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test")).toBe(true);
+    expect(isKeyIdentity("@k7i74pbfe7w2cfamlxltam6cp77nysjkfa:hs1.usir.test")).toBe(false);
+    expect(isKeyIdentity("@k7i74pbfe7w2cfamlxltam6cp77nysjk1:hs1.usir.test")).toBe(false);
+    expect(isKeyIdentity("@uavoakkg7ukj2yunv:hs2.usir.test")).toBe(false);
+    expect(isKeyIdentity("@K7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test")).toBe(false);
   });
 });

@@ -17,7 +17,7 @@
 // identity token only to the server's API, in the body (the API answered by a stand-in
 // in the browser), that no request carries what was after "#", that nothing
 // breaks the pages' content security policy, sets a cookie or fills web storage, that
-// no page can be framed, and that /u and /c read all 46 web vectors of
+// no page can be framed, and that /u and /c read all 63 web vectors of
 // contracts/testvectors/links/links.json the way the core library does. USIR_SITE_DIST
 // names another build to check; USIR_E2E_CHROMIUM a Chromium to use instead of
 // Playwright's own. Prints PASS or FAIL per check and ALL PASS at the end; exits 1 on
@@ -36,12 +36,15 @@ const WEB = VECTORS.parse.filter((v) => v.web === true);
 
 const USER = "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test";
 const KEY = "yoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY";
+// A key identity's user link ends with its current key (contracts/formats/links.md).
+const CURRENT = "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc";
+const USER_LINK = `${USER}/${KEY}/${CURRENT}`;
 const SPACE = "!t7QH-LvpYdY6kr-pfP1VIL21NUAbREtZSq-WM3eiiFY";
 // Test values in the shape of a real answer, not real credentials.
 const STATE = "oF5mE4tiJ9Ni8fSJwZq1Hk2bW3cXu7yRvL0sTgAeDpQ";
 const TOKEN = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ0ZXN0In0.dGVzdC1zaWduYXR1cmU";
 const ANSWER = `state=${STATE}&id_token=${TOKEN}&authuser=0`;
-const SECRETS = [USER, KEY, SPACE.slice(1), STATE, TOKEN];
+const SECRETS = [USER, KEY, CURRENT, SPACE.slice(1), STATE, TOKEN];
 // What the deletion page gets back from Google or Apple, in the same shape.
 const REAUTH_ID = "EHaRVVhQM477fnq4d5PZIkidD_0fzoQ0v-mDa0Y-YqA";
 const ID_TOKEN = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJkZWxldGUifQ.ZGVsZXRlLXNpZ25hdHVyZQ";
@@ -130,7 +133,7 @@ try {
     ["/en/self-host", "Run your own U社 server · U社"],
     ["/delete-account", "注销账号 · U社"],
     ["/en/delete-account", "Delete your account · U社"],
-    [`/u#${USER}/${KEY}`, "U社 联系人链接"],
+    [`/u#${USER_LINK}`, "U社 联系人链接"],
     [`/c#hs1.usir.test/${SPACE}`, "U社 社群链接"],
     ["/u#nothing", "链接不完整"],
   ];
@@ -207,11 +210,11 @@ try {
   }
 
   // /u and /c.
-  await visit(`/u#${USER}/${KEY}`);
+  await visit(`/u#${USER_LINK}`);
   check("/u: shows the account of a user link", (await page.textContent("#subject")) === USER);
   check(
     "/u: offers to open the same link in the app",
-    (await page.getAttribute("#open", "href")) === `usir://u#${USER}/${KEY}`,
+    (await page.getAttribute("#open", "href")) === `usir://u#${USER_LINK}`,
   );
   await page.evaluate(() => {
     location.hash = "#nothing";
@@ -243,7 +246,7 @@ try {
 
   const english = await browser.newContext({ locale: "en-US" });
   const en = await english.newPage();
-  await en.goto(`${BASE}/u#${USER}/${KEY}`);
+  await en.goto(`${BASE}/u#${USER_LINK}`);
   check(
     "/u: speaks English to an English browser",
     (await en.title()) === "U社 contact link" &&
@@ -330,7 +333,7 @@ try {
 
   // Framing, from a page on another origin.
   const framer = await context.newPage();
-  await framer.setContent(`<iframe src="${BASE}/u#${USER}/${KEY}"></iframe>`);
+  await framer.setContent(`<iframe src="${BASE}/u#${USER_LINK}"></iframe>`);
   await framer.waitForTimeout(1000);
   const frame = framer.frames().find((f) => f !== framer.mainFrame());
   const framed = frame
