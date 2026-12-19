@@ -260,9 +260,13 @@ pub enum OwnDeclaration {
     /// its current length (`identity.md`, "发布身份声明", condition 4): the
     /// secret `org.usir.identity_chain` does not record this chain with this
     /// master key (it is missing, does not decrypt or read, has no master
-    /// key, or records another master key or another chain), and this device
-    /// did not make the master key itself by resetting cross-signing on this
-    /// chain. So after a rotation on this device until cross-signing is
+    /// key, or records another master key or another chain), it did not when
+    /// this device read it before, and this device did not make the master
+    /// key itself by setting up or resetting cross-signing on this chain. A
+    /// vouch this device read once stays when the secret goes: the next
+    /// rotation's step 2 moves the secret under the new key, and a device
+    /// still on the old key must not reset cross-signing for that. So after
+    /// a rotation on this device until cross-signing is
     /// reset, and on a phone restored with the new mnemonic whose server
     /// deleted or spoiled the secret, or whose rotation stopped before step
     /// 5. The device that rotated goes on with step 5. One that did not

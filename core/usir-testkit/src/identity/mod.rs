@@ -37,10 +37,12 @@
 //!   identity is kept for the first declaration seen later;
 //! - after a rotation, a declaration only of a master key this device can
 //!   vouch for: one that `org.usir.identity_chain` records with the current
-//!   chain, or one the device made itself by resetting cross-signing on it.
-//!   A secret that is missing, does not read, has no master key yet, or
-//!   records another master key or chain vouches for nothing, so a phone
-//!   restored with the new mnemonic resets cross-signing first;
+//!   chain, or recorded when the device read it, or one the device made
+//!   itself by setting up or resetting cross-signing on it. A secret that is
+//!   missing, does not read, has no master key yet, or records another
+//!   master key or chain vouches for nothing, so a phone restored with the
+//!   new mnemonic resets cross-signing first; a vouch read once stays when
+//!   the secret goes;
 //! - the same root ID on another account, only recognised, after checking
 //!   the accounts it is known from again;
 //! - a profile that cannot be fetched is an error, not a missing declaration;
@@ -371,11 +373,14 @@ struct Own {
     seeds: Vec<[u8; SEED_BYTES]>,
     /// The `ts` of the last declaration this device signed.
     last_ts: Option<i64>,
-    /// The master key this device made itself by resetting cross-signing,
-    /// with the chain it had then: a master key it can vouch for without
-    /// `org.usir.identity_chain` (`identity.md`, "发布身份声明", condition
-    /// 4). Never copied to another device.
-    reset: Option<(Vec<IdentityPublicKey>, MasterKey)>,
+    /// A chain and a master key this device knows were made for each other
+    /// (`identity.md`, "发布身份声明", condition 4): it set up or reset
+    /// cross-signing on that chain itself, or it read
+    /// `org.usir.identity_chain` recording them. It vouches for the master
+    /// key with that chain without the secret, also once the server deleted
+    /// it or the next rotation's step 2 moved it under the new key. Never
+    /// copied to another device.
+    vouched: Option<(Vec<IdentityPublicKey>, MasterKey)>,
 }
 
 /// The current key scanned in person from an unbound key identity, and the
@@ -869,24 +874,25 @@ impl FakeIdentity {
     /// whole chain and the `ts` of its last declaration, as restoring it
     /// from a key file, a backup, `org.usir.identity_chain` or the
     /// declaration of the current key will. Replaces any key identity this
-    /// device holds. A device restored so did not reset cross-signing
-    /// itself: after a rotation it declares only a master key that
-    /// `org.usir.identity_chain` records with its chain.
+    /// device holds. A device restored so did not set up or reset
+    /// cross-signing itself: after a rotation it declares only a master key
+    /// that `org.usir.identity_chain` records with its chain, or recorded
+    /// when this device read it.
     pub fn copy_key_identity_from(&self, other: &FakeIdentity) {
         let own = other.lock().own.as_ref().map(|own| Own {
             user_id: own.user_id.clone(),
             seeds: own.seeds.clone(),
             last_ts: own.last_ts,
-            reset: None,
+            vouched: None,
         });
         self.lock().own = own;
     }
 
-    /// Test control: this device reset cross-signing for the key identity's
-    /// current chain, as step 5 of a rotation does, and holds the new keys:
-    /// the account's master key is then one it made itself on this chain,
-    /// which it writes into `org.usir.identity_chain` before it publishes.
-    /// In the fake the device that resets is the one that
+    /// Test control: this device set up or reset cross-signing for the key
+    /// identity's current chain, as step 5 of a rotation does, and holds the
+    /// new keys: the account's master key is then one it made itself on
+    /// this chain, which it writes into `org.usir.identity_chain` before it
+    /// publishes. In the fake the device that resets is the one that
     /// `FakeMatrix::replace_identity` returns (see the module docs): copy
     /// the key identity there first.
     ///
@@ -897,7 +903,7 @@ impl FakeIdentity {
         let (user_id, chain, _) = self.own_session()?;
         let master_key = self.held_master_key().await?;
         if let Some(own) = self.lock().own.as_mut() {
-            own.reset = Some((chain.clone(), master_key.clone()));
+            own.vouched = Some((chain.clone(), master_key.clone()));
         }
         self.network.keep_identity_chain(&user_id, &chain, Some(&master_key));
         Ok(())
@@ -983,24 +989,35 @@ impl FakeIdentity {
     /// Condition 4 of "发布身份声明" (`identity.md`): once the key was
     /// rotated, this device declares `master_key` with `chain` only when it
     /// knows that the master key was made once the chain had this length:
-    /// `org.usir.identity_chain` records this chain with this master key, or
-    /// this device made the master key itself by resetting cross-signing on
-    /// this chain. A secret that is missing, does not read, has no master
-    /// key yet, or records another master key or chain vouches for nothing:
-    /// the server can delete or replace it, and the private key of an older
-    /// master key is under the old seed's key, which whoever holds that
-    /// seed opens. The root key alone needs no secret.
+    /// `org.usir.identity_chain` records this chain with this master key, it
+    /// did when this device read it, or this device made the master key
+    /// itself by setting up or resetting cross-signing on this chain. A
+    /// secret that is missing, does not read, has no master key yet, or
+    /// records another master key or chain vouches for nothing: the server
+    /// can delete or replace it, and the private key of an older master key
+    /// is under the old seed's key, which whoever holds that seed opens. A
+    /// vouch read once stays: the master key did not change when the secret
+    /// went. The root key alone needs no secret.
     fn may_declare(&self, user: &UserId, chain: &[IdentityPublicKey], master_key: &MasterKey) -> bool {
         if chain.len() <= 1 {
             return true;
         }
-        let reset_here = self
+        let known = self
             .lock()
             .own
             .as_ref()
-            .and_then(|own| own.reset.as_ref())
+            .and_then(|own| own.vouched.as_ref())
             .is_some_and(|(keys, key)| keys == chain && key == master_key);
-        reset_here || self.network.vouches_for(user, chain, master_key)
+        if known {
+            return true;
+        }
+        if !self.network.vouches_for(user, chain, master_key) {
+            return false;
+        }
+        if let Some(own) = self.lock().own.as_mut() {
+            own.vouched = Some((chain.to_vec(), master_key.clone()));
+        }
+        true
     }
 
     /// Fetches what a check of `user` needs.
@@ -1167,7 +1184,7 @@ impl IdentityProvider for FakeIdentity {
             user_id: user_id_of(&seed, server_name),
             seeds: vec![seed],
             last_ts: None,
-            reset: None,
+            vouched: None,
         };
         let identity = own.identity();
         device.own = Some(own);
@@ -1190,7 +1207,7 @@ impl IdentityProvider for FakeIdentity {
                     user_id,
                     seeds: vec![seed],
                     last_ts: None,
-                    reset: None,
+                    vouched: None,
                 };
                 let identity = own.identity();
                 device.own = Some(own);

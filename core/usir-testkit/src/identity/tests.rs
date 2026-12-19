@@ -2188,13 +2188,13 @@ fn a_phone_restored_without_the_chain_secret_resets_cross_signing_first() {
         );
 
         // A phone restored after that may declare it again while the secret
-        // records it, and resets first once the secret is gone: only the
-        // secret vouches for a master key this phone did not make.
+        // records it, and keeps the vouch it read once the secret is gone
+        // (review B of the continuation, finding 2): the master key did not
+        // change. A phone restored after the server deleted the secret never
+        // read a vouch and resets first: only the secret, or a reset on this
+        // phone, vouches for a master key.
         reset.matrix.enable_recovery(&new).await.unwrap();
-        let later = setup.phone(188);
-        later.log_in(&setup.server, &alice_id).await;
-        later.matrix.recover(&new).await.unwrap();
-        later.identity.copy_key_identity_from(&reset.identity);
+        let later = restored_from(&setup, &reset, &new, 188).await;
         assert_eq!(
             later.identity.check_own_declaration().await.unwrap(),
             OwnDeclaration::Published
@@ -2202,12 +2202,112 @@ fn a_phone_restored_without_the_chain_secret_resets_cross_signing_first() {
         setup.network.set_identity_chain(&alice_id, None);
         assert_eq!(
             later.identity.check_own_declaration().await.unwrap(),
+            OwnDeclaration::Published
+        );
+        let fresh = restored_from(&setup, &reset, &new, 189).await;
+        assert_eq!(
+            fresh.identity.check_own_declaration().await.unwrap(),
             OwnDeclaration::NotReset
         );
         // The phone that made the master key still vouches for it.
         assert_eq!(
             reset.identity.check_own_declaration().await.unwrap(),
             OwnDeclaration::Published
+        );
+    });
+}
+
+/// A device restored with the mnemonic of a chain, and the provider's
+/// recovery of it from secret storage, as a phone restored from the server
+/// is: it holds the account's cross-signing keys and is signed by them.
+async fn restored_from(setup: &Setup, from: &Phone, secret: &RecoverySecret, seed: u64) -> Phone {
+    let phone = setup.phone(seed);
+    phone.log_in(&setup.server, &from.user_id()).await;
+    phone.matrix.recover(secret).await.unwrap();
+    phone.identity.copy_key_identity_from(&from.identity);
+    phone
+}
+
+/// Review B of the continuation, finding 2, turned around. Step 2 of the
+/// next rotation writes `org.usir.identity_chain` anew, under the new key
+/// only, so the devices still on the old key no longer read the vouch for
+/// the master key they declare, which did not change. A device that read
+/// the vouch once keeps it: it does not reset cross-signing for nothing (a
+/// reset is a change of identity every contact is asked to confirm), and
+/// the server cannot make it reset by deleting the secret either.
+#[test]
+fn a_vouch_read_once_outlasts_the_next_rotation() {
+    let setup = Setup::new();
+    block_on(async {
+        let alice = setup.key_account(250).await;
+        let alice_id = alice.user_id();
+        let alice = setup.rotate(&alice, 251).await;
+        let secret = passphrase("the passphrase of the second seed");
+        alice.matrix.enable_recovery(&secret).await.unwrap();
+
+        // A second device of the account, restored from the server, reads
+        // the vouch for the chain and the master key.
+        let second = restored_from(&setup, &alice, &secret, 252).await;
+        assert_eq!(
+            second.identity.check_own_declaration().await.unwrap(),
+            OwnDeclaration::Published
+        );
+
+        // Alice's phone starts the next rotation: step 2 replaces the
+        // secret with the longer chain and no master key. Until the server
+        // accepts the rotation, the second device is logged in and keeps
+        // its chain and its master key.
+        alice.identity.rotate_key(MnemonicLanguage::English).await.unwrap();
+        assert_eq!(
+            second.identity.check_own_declaration().await.unwrap(),
+            OwnDeclaration::Published
+        );
+        setup.network.set_identity_chain(&alice_id, None);
+        assert_eq!(
+            second.identity.check_own_declaration().await.unwrap(),
+            OwnDeclaration::Published
+        );
+    });
+}
+
+/// Known gap U2 of `docs/threat-models/wp4-identity.md` (review B of the
+/// continuation, finding 2, what is left), written as what should happen; it
+/// fails today and is ignored until the gap is closed. During the next
+/// rotation's steps 2 to 4 a device on the old key that never read the vouch
+/// (one restored then with the old mnemonic) should still find its master
+/// key vouched for instead of resetting cross-signing, and a device on the
+/// old key that publishes then should not remove the rotating phone's new
+/// chain from the secret (`set_secret` keeps one copy only).
+#[test]
+#[ignore = "known gap U2 of docs/threat-models/wp4-identity.md: the next rotation's step 2 hides the vouch from a device that never read it, and a device on the old key that publishes removes the new chain"]
+fn known_gap_the_next_rotation_hides_the_vouch_from_a_device_that_never_read_it() {
+    let setup = Setup::new();
+    block_on(async {
+        let alice = setup.key_account(255).await;
+        let alice_id = alice.user_id();
+        let alice = setup.rotate(&alice, 256).await;
+        let secret = passphrase("the passphrase of the second seed");
+        alice.matrix.enable_recovery(&secret).await.unwrap();
+        let second = restored_from(&setup, &alice, &secret, 257).await;
+        assert_eq!(
+            second.identity.check_own_declaration().await.unwrap(),
+            OwnDeclaration::Published
+        );
+        let fresh = restored_from(&setup, &alice, &secret, 258).await;
+
+        alice.identity.rotate_key(MnemonicLanguage::English).await.unwrap();
+        let pending = setup.network.identity_chain(&alice_id);
+        assert_eq!(
+            fresh.identity.check_own_declaration().await.unwrap(),
+            OwnDeclaration::Published,
+            "a device that never read the vouch resets during the rotation"
+        );
+        setup.network.set_declaration(&alice_id, None);
+        second.identity.publish_declaration().await.unwrap();
+        assert_eq!(
+            setup.network.identity_chain(&alice_id),
+            pending,
+            "publishing on the old key removes the new chain"
         );
     });
 }
