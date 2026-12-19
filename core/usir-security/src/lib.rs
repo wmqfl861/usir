@@ -25,7 +25,9 @@
 //! - [`oidc_nonce`]: the nonces of Google and Apple logins and second
 //!   verifications (`oidc-nonce.md`);
 //! - [`links`]: user links, community links, the migration code and the
-//!   hand-back of a third-party login (`links.md`).
+//!   hand-back of a third-party login (`links.md`);
+//! - [`sealed`]: the record key and encrypted records, `usir-sealed-v1`
+//!   (`sealed-record.md`).
 //!
 //! Every signed object is checked in the order its format gives, starting
 //! with the same three steps: an object within the limits of canonical JSON,
@@ -46,6 +48,7 @@ pub mod links;
 pub mod mnemonic;
 pub mod oidc_nonce;
 pub mod rotation_proof;
+pub mod sealed;
 pub mod seed;
 mod signed;
 pub mod signing;
