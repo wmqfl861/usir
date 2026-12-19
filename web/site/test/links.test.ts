@@ -41,9 +41,9 @@ function expected(v: Vector): unknown {
 }
 
 describe("the web vectors of links.json", () => {
-  it("are the 63 links of the website, for its domain", () => {
+  it("are the 65 links of the website, for its domain", () => {
     expect(VECTORS.website_domain).toBe(WEBSITE_DOMAIN);
-    expect(WEB).toHaveLength(63);
+    expect(WEB).toHaveLength(65);
     for (const v of WEB) {
       // links.md: the ones that start so once the white space around them is trimmed.
       const trimmed = v.link.replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, "");
@@ -137,6 +137,40 @@ describe("parseWebLink", () => {
     }
   });
 
+  it("keeps a byte order mark in front of a segment, so the segment does not pass", () => {
+    const fragments = [
+      [keyIdentity, master, current],
+      ["hs1.usir.test", "!t7QH-LvpYdY6kr-pfP1VIL21NUAbREtZSq-WM3eiiFY"],
+    ];
+    for (const [path, segments] of [
+      ["u", fragments[0]],
+      ["c", fragments[1]],
+    ] as const) {
+      expect(
+        parseWebLink(`https://usir.example/${path}#${segments.join("/")}`, "usir.example").result,
+      ).toBe("valid");
+      segments.forEach((_, at) => {
+        const marked = segments.map((s, i) => (i === at ? `%EF%BB%BF${s}` : s));
+        expect(
+          parseWebLink(`https://usir.example/${path}#${marked.join("/")}`, "usir.example"),
+        ).toEqual({
+          result: "malformed",
+        });
+      });
+    }
+  });
+
+  it("trims a long run of white space in one pass", () => {
+    // A regular expression that tries each position of the run took seconds for this.
+    const link = `https://usir.example/u#${" ".repeat(200_000)}${user}`;
+    expect(parseWebLink(link, "usir.example")).toEqual({ result: "too_long" });
+    // Around the link it is taken off before the length is counted.
+    const around = " ".repeat(200_000);
+    expect(
+      parseWebLink(`${around}https://usir.example/u#${user}${around}`, "usir.example").result,
+    ).toBe("valid");
+  });
+
   it("refuses server names with upper-case letters", () => {
     for (const fragment of [
       `@alice:Matrix.example/${master}`,
@@ -173,6 +207,8 @@ describe("the pieces", () => {
     expect(decodeSegment("%e4%b8%ad")).toBe("中");
     expect(decodeSegment("a%2")).toBeNull();
     expect(decodeSegment("%FF")).toBeNull();
+    // The byte order mark stays, as in the core library.
+    expect(decodeSegment("%EF%BB%BF%40alice")).toBe("\uFEFF@alice");
     expect(decodeSegment("a b")).toBeNull();
     expect(decodeSegment("中")).toBeNull();
     expect(decodeSegment("[")).toBeNull();

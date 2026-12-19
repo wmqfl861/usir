@@ -31,7 +31,7 @@ const SERVER_NAME = /^(?:[a-z0-9.-]+|\[[0-9a-f:.]+\])(?::[0-9]{1,5})?$/;
  * Taken off both ends before anything else ("解析" step 0): tab, line feed, form feed,
  * carriage return and space. Any other white space stays and makes the link malformed.
  */
-const AROUND = /^[\t\n\f\r ]+|[\t\n\f\r ]+$/g;
+const AROUND = new Set(["\t", "\n", "\f", "\r", " "]);
 const SPACE_ID = /^![A-Za-z0-9_-]{43}$/;
 const B64URL = /^[A-Za-z0-9_-]*$/;
 
@@ -50,11 +50,33 @@ export type ParsedLink =
   | { result: LinkReason };
 
 const utf8 = new TextEncoder();
-const strictUtf8 = new TextDecoder("utf-8", { fatal: true });
+/**
+ * Strict UTF-8 that keeps a byte order mark: a decoder drops a leading U+FEFF unless told
+ * not to, which would read a segment the core library refuses (the segment then fails its
+ * own check, as in Rust and the reference).
+ */
+const strictUtf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 /** ASCII letters only, the way the format compares schemes and host names. */
 function asciiLower(text: string): string {
   return text.replace(/[A-Z]/g, (c) => c.toLowerCase());
+}
+
+/**
+ * The link without the white space of AROUND at its ends, one step from each end: a
+ * regular expression that tries every position of a long run inside the link takes time
+ * that grows with the square of its length.
+ */
+function trimAround(text: string): string {
+  let start = 0;
+  let end = text.length;
+  while (start < end && AROUND.has(text.charAt(start))) {
+    start += 1;
+  }
+  while (end > start && AROUND.has(text.charAt(end - 1))) {
+    end -= 1;
+  }
+  return text.slice(start, end);
 }
 
 /** Splits at the first separator, like Python's str.partition. */
@@ -175,7 +197,7 @@ function webKind(
 
 /** A user or community link of the website on `domain`, or the reason it is not one. */
 export function parseWebLink(link: string, domain: string): ParsedLink {
-  const trimmed = link.replace(AROUND, "");
+  const trimmed = trimAround(link);
   if (utf8.encode(trimmed).length > MAX_LINK_BYTES) {
     return { result: "too_long" };
   }

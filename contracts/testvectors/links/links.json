@@ -838,6 +838,19 @@
       "result": "malformed"
     },
     {
+      "id": "byte-order-mark",
+      "note": "A byte order mark (U+FEFF) in front of a segment is a character like any other: it stays, and the segment is not a user ID. A decoder that drops it reads another link.",
+      "link": "https://usir.example/u#%EF%BB%BF@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test/yoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY/3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc",
+      "web": true,
+      "result": "malformed"
+    },
+    {
+      "id": "byte-order-mark-in-community-link",
+      "link": "https://usir.example/c#hs1.usir.test/%EF%BB%BF!t7QH-LvpYdY6kr-pfP1VIL21NUAbREtZSq-WM3eiiFY",
+      "web": true,
+      "result": "malformed"
+    },
+    {
       "id": "user-one-segment",
       "link": "https://usir.example/u#@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test",
       "web": true,

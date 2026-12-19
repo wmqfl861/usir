@@ -1148,6 +1148,10 @@ def links_links() -> dict[str, Any]:
         ("query-after-hash", f"{web}/u#{user_fragment}?x=1", "A ? after the # belongs to the fragment."),
         ("non-ascii", f"{web}/u#{key_account}\u00e9/{master_b64}/{current_b64}", None),
         ("bad-utf8", f"{web}/u#{key_account}%FF/{master_b64}/{current_b64}", None),
+        ("byte-order-mark", f"{web}/u#%EF%BB%BF{key_account}/{master_b64}/{current_b64}",
+         "A byte order mark (U+FEFF) in front of a segment is a character like any other: it stays, "
+         "and the segment is not a user ID. A decoder that drops it reads another link."),
+        ("byte-order-mark-in-community-link", f"{web}/c#{SERVER}/%EF%BB%BF{space}", None),
         # User links
         ("user-one-segment", f"{web}/u#{key_account}", None),
         ("user-key-identity-without-current-key", f"{web}/u#{key_account}/{master_b64}",
