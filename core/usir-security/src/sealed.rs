@@ -108,11 +108,10 @@ impl RecordKey {
 
     /// The cipher under the encryption key. The key is derived into memory
     /// that is wiped, and the cipher wipes its own copy when dropped (the
-    /// `zeroize` feature of `chacha20poly1305`). Not wiped: the working state
-    /// of HKDF, which keeps its last output block (for 32 bytes, the
-    /// encryption key itself) and the HMAC state keyed with the
-    /// pseudorandom key on the stack (`hkdf`, `hmac` and `sha2` are built
-    /// without `zeroize`), and Poly1305's one-time key in its state.
+    /// `zeroize` feature of `chacha20poly1305`). Not wiped: what the
+    /// derivation leaves behind (see `expand`), and Poly1305's state with
+    /// its one-time key (nothing in the workspace turns on the `zeroize`
+    /// feature of `poly1305`).
     fn cipher(&self) -> XChaCha20Poly1305 {
         let mut key = Zeroizing::new([0u8; 32]);
         self.expand(KEY_LABEL, key.as_mut());
@@ -122,6 +121,14 @@ impl RecordKey {
     /// HKDF-SHA256 with the label as `info`. No salt is HashLen zero bytes
     /// (RFC 5869), which HMAC pads to the same key as the empty salt of the
     /// format.
+    ///
+    /// Not wiped in any build: what `hkdf` and `hmac` leave on the stack as
+    /// plain arrays, namely the pseudorandom key, the padded keys HMAC makes
+    /// from it, and the last output block (for 32 bytes, the output
+    /// itself). The HMAC states that the record key and the pseudorandom
+    /// key pass through are wiped when dropped only where some crate turns
+    /// on the `zeroize` feature of `hmac` or `sha2`: this crate does not,
+    /// but vodozemac, which the app links, does.
     fn expand(&self, label: &[u8], out: &mut [u8]) {
         Hkdf::<Sha256>::new(None, self.0.as_ref())
             .expand(label, out)
