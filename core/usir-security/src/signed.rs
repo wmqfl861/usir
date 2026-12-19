@@ -82,9 +82,10 @@ pub(crate) fn within_skew(ts: i64, now: i64) -> bool {
     ts.abs_diff(now) <= MAX_SKEW_MS.unsigned_abs()
 }
 
-/// A server name the app may sign: one by account-id.md, in lower case.
+/// A server name the app may sign: one by account-id.md, which is in lower
+/// case.
 pub(crate) fn signable_server_name(name: &str) -> bool {
-    account_id::is_server_name(name) && !name.bytes().any(|b| b.is_ascii_uppercase())
+    account_id::is_server_name(name)
 }
 
 /// A new object with `v` 1 and its `ctx`, then `pairs`.

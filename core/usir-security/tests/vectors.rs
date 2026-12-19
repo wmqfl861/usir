@@ -447,17 +447,55 @@ fn rotations_and_declarations_are_signed_like_the_vectors() {
     let later = Timestamp::from_millis(ts(&chain[0]).as_millis() + 86_399_999);
     let rotation = declaration::rotation_statement(&root, &second.public_key(), later).unwrap();
     assert_eq!(rotation, chain[0]);
-    let master = key32(object["cross_signing_master_key"].as_str().unwrap());
+    let master_key = key32(object["cross_signing_master_key"].as_str().unwrap());
+    let master = master_signing_key(&data, "alice cross-signing master");
     let built = declaration::declaration(
         &second,
         &root.public_key(),
-        vec![rotation],
+        vec![rotation.clone()],
         "hs1.usir.test",
         &master,
+        &master_key,
         ts(&expected),
     )
     .unwrap();
     assert_eq!(built, expected);
+    // Another master key than the account's is refused before anything is signed.
+    let other = master_signing_key(&data, "other cross-signing master");
+    assert_eq!(
+        declaration::declaration(
+            &second,
+            &root.public_key(),
+            vec![rotation],
+            "hs1.usir.test",
+            &other,
+            &master_key,
+            ts(&expected)
+        ),
+        Err(declaration::WriteError::Invalid(
+            declaration::DeclarationError::MasterKeyMismatch
+        ))
+    );
+}
+
+fn master_signing_key(data: &Json, name: &str) -> declaration::MasterSigningKey {
+    let key = cases(data, "master_keys").iter().find(|k| id(k) == name).unwrap();
+    declaration::MasterSigningKey::from_secret(text(key, "secret")).unwrap()
+}
+
+#[test]
+fn master_keys_read_from_secret_storage() {
+    let data = load("identity/declarations.json");
+    assert_eq!(cases(&data, "master_keys").len(), 2);
+    for key in cases(&data, "master_keys") {
+        let master = master_signing_key(&data, id(key));
+        assert_eq!(
+            b64::encode(&master.public_key()),
+            text(key, "public_key"),
+            "{}",
+            id(key)
+        );
+    }
 }
 
 #[test]
@@ -562,6 +600,15 @@ fn rotation_proofs() {
         );
         assert_eq!(result_of(result, |e| e.code()), text(case, "result"), "{}", id(case));
     }
+    for case in cases(&data, "texts") {
+        let result = rotation_proof::verify_rotation_proof_text(
+            text(case, "text"),
+            text(case, "server_name"),
+            &key32(text(case, "current_key")),
+            Timestamp::from_millis(case["now_ms"].as_i64().unwrap()),
+        );
+        assert_eq!(result_of(result, |e| e.code()), text(case, "result"), "{}", id(case));
+    }
     // The first case, built again: the root key rotates to the second key.
     let case = cases(&data, "cases")
         .iter()
@@ -588,8 +635,8 @@ fn oidc_nonces() {
     for case in cases(&data, "cases") {
         let server_nonce = key32(text(case, "server_nonce"));
         assert_eq!(
-            oidc_nonce::login_nonce(&server_nonce, text(case, "server_name")),
-            text(case, "nonce"),
+            oidc_nonce::login_nonce(&server_nonce, text(case, "server_name")).as_deref(),
+            Some(text(case, "nonce")),
             "{}",
             id(case)
         );
@@ -605,14 +652,24 @@ fn oidc_nonces() {
         .concat();
         assert_eq!(to_hex(&preimage), text(case, "preimage_hex"), "{}", id(case));
         assert_eq!(
-            oidc_nonce::reauth_nonce(&reauth_id, text(case, "server_name")),
-            text(case, "nonce"),
+            oidc_nonce::reauth_nonce(&reauth_id, text(case, "server_name")).as_deref(),
+            Some(text(case, "nonce")),
             "{}",
             id(case)
         );
         assert_eq!(
-            oidc_nonce::login_nonce(&reauth_id, text(case, "server_name")),
-            text(case, "login_nonce"),
+            oidc_nonce::login_nonce(&reauth_id, text(case, "server_name")).as_deref(),
+            Some(text(case, "login_nonce")),
+            "{}",
+            id(case)
+        );
+    }
+    for case in cases(&data, "refused") {
+        let reauth_id = key32(text(case, "reauth_id"));
+        assert_eq!(text(case, "error"), "invalid_server_name", "{}", id(case));
+        assert_eq!(
+            oidc_nonce::reauth_nonce(&reauth_id, text(case, "server_name")),
+            None,
             "{}",
             id(case)
         );
@@ -641,10 +698,17 @@ fn addresses(fields: &Json) -> Vec<SocketAddr> {
 /// What a parsed link gives, in the shape of the vectors' `fields`.
 fn fields_of(link: &Link) -> (&'static str, Json) {
     match link {
-        Link::User { user_id, master_key } => (
-            "user",
-            serde_json::json!({"user_id": user_id, "master_key": b64::encode(master_key)}),
-        ),
+        Link::User {
+            user_id,
+            master_key,
+            current_key,
+        } => {
+            let mut fields = serde_json::json!({"user_id": user_id, "master_key": b64::encode(master_key)});
+            if let Some(current_key) = current_key {
+                fields["current_key"] = Json::from(b64::encode(current_key));
+            }
+            ("user", fields)
+        }
         Link::Community { server_name, space_id } => (
             "community",
             serde_json::json!({"server_name": server_name, "space_id": space_id}),
@@ -655,6 +719,7 @@ fn fields_of(link: &Link) -> (&'static str, Json) {
                 "version": code.version(),
                 "user_id": code.user_id(),
                 "device_id": code.device_id(),
+                "public_key": b64::encode(code.public_key()),
                 "key": b64::encode(code.key()),
                 "addresses": code.addresses().iter().map(|a| serde_json::json!({"ip": a.ip().to_string(), "port": a.port()})).collect::<Vec<_>>(),
             }),
@@ -690,20 +755,31 @@ fn links_are_written_as_the_vectors_show() {
         match text(case, "kind") {
             "user" => {
                 let (user, key) = (text(fields, "user_id"), key32(text(fields, "master_key")));
-                assert_eq!(site.user_link(user, &key), text(case, "web_link"), "{}", id(case));
-                assert_eq!(site.user_app_link(user, &key), text(case, "app_link"), "{}", id(case));
-            }
-            "community" => {
-                let (server, space) = (text(fields, "server_name"), text(fields, "space_id"));
+                let current = fields.get("current_key").map(|k| key32(k.as_str().unwrap()));
                 assert_eq!(
-                    site.community_link(server, space),
-                    text(case, "web_link"),
+                    site.user_link(user, &key, current.as_ref()).as_deref(),
+                    Ok(text(case, "web_link")),
                     "{}",
                     id(case)
                 );
                 assert_eq!(
-                    site.community_app_link(server, space),
-                    text(case, "app_link"),
+                    site.user_app_link(user, &key, current.as_ref()).as_deref(),
+                    Ok(text(case, "app_link")),
+                    "{}",
+                    id(case)
+                );
+            }
+            "community" => {
+                let (server, space) = (text(fields, "server_name"), text(fields, "space_id"));
+                assert_eq!(
+                    site.community_link(server, space).as_deref(),
+                    Ok(text(case, "web_link")),
+                    "{}",
+                    id(case)
+                );
+                assert_eq!(
+                    site.community_app_link(server, space).as_deref(),
+                    Ok(text(case, "app_link")),
                     "{}",
                     id(case)
                 );
@@ -712,7 +788,8 @@ fn links_are_written_as_the_vectors_show() {
                 let code = MigrationCode::new(
                     text(fields, "user_id"),
                     text(fields, "device_id"),
-                    key32(text(fields, "key")),
+                    &key32(text(fields, "public_key")),
+                    &key32(text(fields, "key")),
                     addresses(fields),
                 )
                 .unwrap();

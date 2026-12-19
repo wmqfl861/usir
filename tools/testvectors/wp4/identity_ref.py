@@ -13,11 +13,14 @@ Signatures and canonical JSON come from usir_ref.py (contracts/formats/signing.m
 from __future__ import annotations
 
 import hashlib
+import re
 import hmac
 import pathlib
 import unicodedata
 from typing import Any
 
+import nacl.exceptions
+import nacl.signing
 import usir_ref as ref
 
 ROOT = pathlib.Path(__file__).resolve().parents[3]
@@ -184,8 +187,10 @@ MAX_DEPTH = 128
 DAY_MS = 86_400_000
 
 DECLARATION_FIELDS = frozenset(
-    {"v", "ctx", "root_key", "current_key", "chain", "user_id", "cross_signing_master_key", "ts", "sig"}
+    {"v", "ctx", "root_key", "current_key", "chain", "user_id", "cross_signing_master_key", "ts", "master_sig", "sig"}
 )
+#: The cross-signing master key's signature of a declaration, inside `sig`.
+MASTER_SIG_FIELD = "master_sig"
 DECLARATION_OPTIONAL = frozenset({"ext"})
 ROTATION_FIELDS = frozenset({"v", "ctx", "prev_key", "new_key", "ts", "sig"})
 PROOF_FIELDS = frozenset({"v", "ctx", "server_name", "rotation", "ts", "sig"})
@@ -253,14 +258,35 @@ def rotation_statement(prev_signing_seed: bytes, new_key: bytes, ts: int) -> dic
     return ref.sign(statement, prev_signing_seed)
 
 
+def master_signing_input(obj: dict[str, Any]) -> bytes:
+    """What the master key signs: the canonical JSON of the declaration without sig and master_sig."""
+    return ref.canonical_json({k: v for k, v in obj.items() if k not in (ref.SIG_FIELD, MASTER_SIG_FIELD)})
+
+
+def sign_master(obj: dict[str, Any], master_signing_seed: bytes) -> dict[str, Any]:
+    """A copy of a declaration with master_sig set (sig, which covers it, comes after)."""
+    signature = nacl.signing.SigningKey(master_signing_seed).sign(master_signing_input(obj)).signature
+    return {**obj, MASTER_SIG_FIELD: ref.b64url(signature)}
+
+
+def master_sig_ok(obj: dict[str, Any], master_key: bytes) -> bool:
+    try:
+        sig = ref.b64url_decode(obj[MASTER_SIG_FIELD])
+        nacl.signing.VerifyKey(master_key).verify(master_signing_input(obj), sig)
+    except (nacl.exceptions.BadSignatureError, nacl.exceptions.CryptoError, ValueError, TypeError):
+        return False
+    return True
+
+
 def declaration(
     current_signing_seed: bytes,
     root_key: bytes,
     chain: list[dict[str, Any]],
     server_name: str,
-    master_key: bytes,
+    master_signing_seed: bytes,
     ts: int,
 ) -> dict[str, Any]:
+    """Signed by the master key first (master_sig), then by the current key (sig)."""
     obj = {
         "v": 1,
         "ctx": DECLARATION_CTX,
@@ -268,10 +294,10 @@ def declaration(
         "current_key": ref.b64url(ref.public_key(current_signing_seed)),
         "chain": chain,
         "user_id": ref.user_id(ref.key_localpart(root_key), server_name),
-        "cross_signing_master_key": ref.b64url(master_key),
+        "cross_signing_master_key": ref.b64url(ref.public_key(master_signing_seed)),
         "ts": ts,
     }
-    return ref.sign(obj, current_signing_seed)
+    return ref.sign(sign_master(obj, master_signing_seed), current_signing_seed)
 
 
 def _is_int(value: Any) -> bool:
@@ -359,7 +385,10 @@ def _declaration_shape(obj: dict[str, Any]) -> str | None:
     # The whole text must be the account ID: Python's "$" would also allow a final newline.
     if parsed["kind"] != "key" or obj["user_id"] != f"@k{parsed['id_part']}:{parsed['server_name']}":
         return "malformed"
-    if not _ts_ok(obj["ts"]) or not isinstance(obj["sig"], str):
+    # In lower case (account-id.md), which usir_ref.py does not check yet.
+    if not server_name_ok(parsed["server_name"]):
+        return "malformed"
+    if not _ts_ok(obj["ts"]) or not isinstance(obj["sig"], str) or not isinstance(obj[MASTER_SIG_FIELD], str):
         return "malformed"
     if not isinstance(obj["chain"], list):
         return "malformed"
@@ -393,7 +422,7 @@ def verify_declaration(obj: Any, expected_user_id: str, actual_master_key: bytes
     shape = _declaration_shape(obj)
     if shape is not None:
         return shape
-    if not _sig_ok(obj["sig"]):
+    if not _sig_ok(obj["sig"]) or not _sig_ok(obj[MASTER_SIG_FIELD]):
         return "bad_sig_encoding"
     if obj["user_id"] != expected_user_id:
         return "user_id_mismatch"
@@ -417,7 +446,11 @@ def verify_declaration(obj: Any, expected_user_id: str, actual_master_key: bytes
         return "chain_broken"
     if ref.verify(obj, DECLARATION_CTX, current_key) != "valid":
         return "bad_signature"
-    if _key(obj["cross_signing_master_key"]) != actual_master_key:
+    master_key = _key(obj["cross_signing_master_key"])
+    assert master_key is not None
+    if not master_sig_ok(obj, master_key):
+        return "bad_master_sig"
+    if master_key != actual_master_key:
         return "master_key_mismatch"
     return "valid"
 
@@ -603,9 +636,19 @@ def verify_rotation_proof(obj: Any, server_name: str, current_key: bytes, now_ms
 OIDC_REAUTH_LABEL = b"usir:oidc-reauth:v1"
 
 
+# A server name by account-id.md, in lower case: what the app signs and puts in nonces.
+_SERVER_NAME_RE = re.compile(r"([a-z0-9.-]+|\[[0-9a-f:.]+\])(:[0-9]{1,5})?")
+
+
+def server_name_ok(server_name: str) -> bool:
+    return len(server_name) <= 255 and _SERVER_NAME_RE.fullmatch(server_name) is not None
+
+
 def oidc_reauth_nonce_preimage(reauth_id: bytes, server_name: str) -> bytes:
     if len(reauth_id) != CHALLENGE_BYTES:
         raise ValueError("a reauth_id has 32 bytes")
+    if not server_name_ok(server_name):
+        raise ValueError("invalid_server_name")
     return OIDC_REAUTH_LABEL + reauth_id + server_name.encode("utf-8")
 
 

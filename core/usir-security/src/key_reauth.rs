@@ -26,35 +26,9 @@ pub const REAUTH_ID_BYTES: usize = 32;
 
 const FIELDS: [&str; 7] = ["ctx", "purpose", "reauth_id", "server_name", "sig", "ts", "v"];
 
-/// What a second verification confirms: the purposes of `reauth/start` (C3).
-/// The app explains the purpose to the user before signing and signs no
-/// other.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ReauthPurpose {
-    /// Matrix user-interactive authentication: removing a device or resetting
-    /// cross-signing.
-    MatrixUia,
-    /// Deleting the account.
-    Deactivate,
-}
-
-impl ReauthPurpose {
-    /// Every purpose, in the order of C3.
-    pub const ALL: [Self; 2] = [Self::MatrixUia, Self::Deactivate];
-
-    /// The name in C3 and in the signature.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::MatrixUia => "matrix_uia",
-            Self::Deactivate => "deactivate",
-        }
-    }
-
-    /// The purpose of a C3 name, or `None` for one the app does not know.
-    pub fn parse(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|p| p.as_str() == name)
-    }
-}
+/// What a second verification confirms: the purposes of `reauth/start` (C3),
+/// defined with the C2 interface.
+pub use usir_types::identity::ReauthPurpose;
 
 /// The signature object confirming `purpose` for `reauth_id` on `server_name`.
 pub fn key_reauth(
