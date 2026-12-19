@@ -14,7 +14,7 @@
 | [key-file.md](key-file.md) | 密钥文件 `usir-identity-v1` | G2 之后 | WP4 第一阶段补 |
 | [backup.md](backup.md) | 备份文件 `usir-backup-v1` | G2 之后 | WP4 第一阶段补 |
 | [contacts.md](contacts.md) | 联系人和社群清单 `usir-contacts-v1` | G2 之后 | WP4 第一阶段补 |
-| [sealed-record.md](sealed-record.md) | 加密记录的封装 `usir-sealed-v1`，记录密钥 | G2 之后（设计在 G1 评审） | WP4、WP5 第一阶段补 |
+| [sealed-record.md](sealed-record.md) | 加密记录的封装 `usir-sealed-v1`，记录密钥和从它派生的加密密钥、密钥编号 | G2 之后（设计在 G1 评审） | `sealed/` |
 | [android-release.md](android-release.md) | 安卓版本清单（WP9） | G2 之后 | WP9 第一阶段补 |
 
 这一版是 0A 按开发计划“接口约定”页写出的初版。标着“待定方定”的细节由定义方在第一阶段补齐，补齐时更新测试向量。

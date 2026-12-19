@@ -1,14 +1,15 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Independent checks of WP4's C7 test vectors (contracts/testvectors/identity/, links/
-and oidc-nonce/reauth.json).
+"""Independent checks of WP4's C7 test vectors (contracts/testvectors/identity/, links/,
+sealed/ and oidc-nonce/reauth.json).
 
-tools/testvectors/wp4/identity_ref.py and links_ref.py produce these vectors with
-PyNaCl and the standard library. The tests here work them out another way: HKDF
-and Ed25519 from `cryptography` (OpenSSL), BIP-39 from the bit string, the known
-answers of the BIP-39 reference implementation, a strict JSON reader built on the
-hooks of the json module, a second verifier written from contracts/formats/identity.md,
-and a second link reader built on urllib.parse and regular expressions from
-contracts/formats/links.md.
+tools/testvectors/wp4/identity_ref.py, links_ref.py and sealed_ref.py produce these
+vectors with PyNaCl and the standard library. The tests here work them out another
+way: HKDF, Ed25519 and ChaCha20-Poly1305 from `cryptography` (OpenSSL) with HChaCha20
+written out here, BIP-39 from the bit string, the known answers of the BIP-39 reference
+implementation, a strict JSON reader built on the hooks of the json module, a second
+verifier written from contracts/formats/identity.md, a second link reader built on
+urllib.parse and regular expressions from contracts/formats/links.md, and a second
+reader of sealed records written from contracts/formats/sealed-record.md.
 """
 
 import base64
@@ -23,9 +24,10 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from cryptography.exceptions import InvalidSignature
+from cryptography.exceptions import InvalidSignature, InvalidTag
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
+from cryptography.hazmat.primitives.ciphers.aead import ChaCha20Poly1305
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
@@ -42,11 +44,13 @@ CHECKED_FILES = [
     "identity/rotation-proof.json",
     "links/links.json",
     "oidc-nonce/reauth.json",
+    "sealed/sealed.json",
 ]
 SPECS = {
     "identity": "contracts/formats/identity.md",
     "links": "contracts/formats/links.md",
     "oidc-nonce": "contracts/formats/oidc-nonce.md",
+    "sealed": "contracts/formats/sealed-record.md",
 }
 
 WORDLISTS = {
@@ -83,6 +87,10 @@ def _load(rel: str) -> dict:
     assert data["format"] == "usir-testvectors-v1"
     assert data["spec"] == SPECS[rel.split("/")[0]]
     return data
+
+
+def _load_schema(rel: str) -> dict:
+    return json.loads((ROOT / "contracts" / rel).read_text(encoding="utf-8"))
 
 
 def _words(language: str) -> list[str]:
@@ -319,12 +327,13 @@ def test_the_strict_reader_refuses_what_signing_md_refuses() -> None:
 # ---------------------------------------------------------------------------
 # Declarations, rotations and chains: a second verifier
 
-_SERVER_NAME = re.compile(r"(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(?::[0-9]{1,5})?")
+# Server names are in lower case (account-id.md).
+_SERVER_NAME = re.compile(r"(?:[a-z0-9.-]+|\[[0-9a-f:.]+\])(?::[0-9]{1,5})?")
 _KEY_USER = re.compile(r"@k([a-z2-7]{32}):(.+)")
 ROTATION = ("usir:key-rotation:v1", {"v", "ctx", "prev_key", "new_key", "ts", "sig"})
 DECLARATION = (
     "usir:identity-declaration:v1",
-    {"v", "ctx", "root_key", "current_key", "chain", "user_id", "cross_signing_master_key", "ts", "sig"},
+    {"v", "ctx", "root_key", "current_key", "chain", "user_id", "cross_signing_master_key", "ts", "master_sig", "sig"},
 )
 DECLARATION_OPTIONAL = {"ext"}
 LOGIN = ("usir:key-login:v1", {"v", "ctx", "server_name", "challenge", "ts", "sig"})
@@ -385,6 +394,18 @@ def _check_rotation(item: Any) -> str:
     return "valid" if _signature_ok(item, _key(item["prev_key"]) or b"") else "bad_signature"
 
 
+def _master_sig_ok(decl: dict, public_key: bytes) -> bool:
+    """The cross-signing master key's signature: of the declaration without sig and master_sig."""
+    sig = _unb64url(decl["master_sig"])
+    unsigned = {k: v for k, v in decl.items() if k not in ("sig", "master_sig")}
+    message = json.dumps(unsigned, ensure_ascii=False, separators=(",", ":"), sort_keys=True).encode("utf-8")
+    try:
+        Ed25519PublicKey.from_public_bytes(public_key).verify(sig or b"", message)
+    except (InvalidSignature, ValueError):
+        return False
+    return True
+
+
 def _check_declaration(decl: Any, expected_user_id: str, master_key: bytes) -> str:
     first = _first_checks(decl, DECLARATION[0])
     if first is not None:
@@ -400,6 +421,7 @@ def _check_declaration(decl: Any, expected_user_id: str, master_key: bytes) -> s
         and len(decl["user_id"]) <= 255
         and _is_ts(decl["ts"])
         and isinstance(decl["sig"], str)
+        and isinstance(decl["master_sig"], str)
         and isinstance(decl["chain"], list)
         and isinstance(decl.get("ext", {}), dict)
     )
@@ -414,7 +436,7 @@ def _check_declaration(decl: Any, expected_user_id: str, master_key: bytes) -> s
             return "unsupported_version"
         if not _rotation_well_formed(item):
             return "malformed"
-    if not _sig_encoded(decl["sig"]):
+    if not _sig_encoded(decl["sig"]) or not _sig_encoded(decl["master_sig"]):
         return "bad_sig_encoding"
     if decl["user_id"] != expected_user_id:
         return "user_id_mismatch"
@@ -436,6 +458,8 @@ def _check_declaration(decl: Any, expected_user_id: str, master_key: bytes) -> s
         return "chain_broken"
     if not _signature_ok(decl, _key(decl["current_key"]) or b""):
         return "bad_signature"
+    if not _master_sig_ok(decl, _key(decl["cross_signing_master_key"]) or b""):
+        return "bad_master_sig"
     if _key(decl["cross_signing_master_key"]) != master_key:
         return "master_key_mismatch"
     return "valid"
@@ -461,6 +485,19 @@ def test_the_listed_keys_derive_from_their_seeds() -> None:
         assert key["public_key"] == _b64url(_public_key(_hkdf(seed, "usir:identity:v1")))
 
 
+def test_the_master_keys_are_secrets_of_matrix_secret_storage() -> None:
+    """A cross-signing master key as secret storage holds it: the 32-byte private key in
+    standard base64 without padding (here the SHA-256 of its id), and its public key."""
+    master_keys = _load("identity/declarations.json")["master_keys"]
+    assert len(master_keys) == 2
+    for key in master_keys:
+        assert re.fullmatch(r"[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]", key["secret"]), key["id"]
+        private = base64.b64decode(key["secret"] + "=", validate=True)
+        assert private == hashlib.sha256(f"usir test vector: {key['id']}".encode()).digest()
+        public = Ed25519PrivateKey.from_private_bytes(private).public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+        assert key["public_key"] == _b64url(public)
+
+
 def test_declaration_results_agree_with_a_second_verifier() -> None:
     cases = _verify_cases()
     reasons = {c["result"] for c in cases}
@@ -477,6 +514,7 @@ def test_declaration_results_agree_with_a_second_verifier() -> None:
         "chain_repeats_key",
         "chain_bad_signature",
         "bad_signature",
+        "bad_master_sig",
         "master_key_mismatch",
     }
     for case in cases:
@@ -492,6 +530,9 @@ def test_declaration_texts_agree_with_a_second_verifier() -> None:
         assert master is not None
         result = _check_declaration(_strict_json(case["text"]), case["expected_user_id"], master)
         assert result == case["result"], case["id"]
+    # A duplicate key inside a chain's rotation statement: the last value alone is the valid declaration.
+    assert json.loads(cases["duplicate-in-chain"]["text"]) == json.loads(cases["one-rotation-text"]["text"])
+    assert (cases["one-rotation-text"]["result"], cases["duplicate-in-chain"]["result"]) == ("valid", "malformed")
     # The two cases on the depth limit: the same declaration, ext nested to 128 and 129 levels.
     assert [_depth(json.loads(cases[i]["text"])) for i in ("depth-128", "depth-129")] == [128, 129]
     assert (cases["depth-128"]["result"], cases["depth-129"]["result"]) == ("valid", "malformed")
@@ -595,13 +636,24 @@ def _check_proof(proof: Any, server_name: str, current_key: bytes, now_ms: int) 
 
 
 def test_rotation_proofs_agree_with_a_second_verifier() -> None:
+    data = _load("identity/rotation-proof.json")
     reasons = set()
-    for case in _load("identity/rotation-proof.json")["cases"]:
+    for case in data["cases"]:
         current_key = _key(case["current_key"])
         assert current_key is not None
         result = _check_proof(case["proof"], case["server_name"], current_key, case["now_ms"])
         assert result == case["result"], case["id"]
         reasons.add(result)
+    texts = {c["id"]: c for c in data["texts"]}
+    for case in texts.values():
+        current_key = _key(case["current_key"])
+        assert current_key is not None
+        result = _check_proof(_strict_json(case["text"]), case["server_name"], current_key, case["now_ms"])
+        assert result == case["result"], case["id"]
+    # A duplicate key inside the rotation statement: the last value alone would make a valid proof.
+    lenient = json.loads(texts["duplicate-in-rotation"]["text"])
+    assert lenient == json.loads(texts["valid-text"]["text"])
+    assert texts["duplicate-in-rotation"]["result"] == "malformed"
     assert reasons == {
         "valid",
         "malformed",
@@ -769,6 +821,15 @@ def test_oidc_reauth_nonces() -> None:
         assert case["nonce"] == _b64url(digest)
         login_nonce = _b64url(hashlib.sha256(b"usir:oidc-nonce:v1" + reauth_id + server_name).digest())
         assert case["login_nonce"] == login_nonce != case["nonce"]
+        assert _SERVER_NAME.fullmatch(case["server_name"]) is not None, case["id"]
+
+
+def test_oidc_nonces_only_for_server_names_in_lower_case() -> None:
+    refused = _load("oidc-nonce/reauth.json")["refused"]
+    assert len(refused) >= 4 and {c["error"] for c in refused} == {"invalid_server_name"}
+    for case in refused:
+        assert _SERVER_NAME.fullmatch(case["server_name"]) is None, case["id"]
+        assert _unb64url(case["reauth_id"]) == bytes(32), case["id"]
 
 
 # ---------------------------------------------------------------------------
@@ -830,14 +891,41 @@ def test_the_schema_examples_are_valid_vectors() -> None:
         assert examples and all(example in valid for example in examples), rel
 
 
+def test_the_declaration_examples_pass_every_check() -> None:
+    """The declarations in the schema examples pass the second verifier, master_sig included.
+
+    tools/tests/test_examples.py checks their sig and chain; this also checks master_sig
+    with the declared cross-signing master key (RFC 8032 TEST 3 in the examples).
+    """
+    examples = _load_schema("formats/identity-declaration.schema.json")["examples"]
+    examples += _load_schema("events/identity/field.org.usir.identity.schema.json")["examples"]
+    examples += [e["declaration"] for e in _load_schema("events/identity/org.usir.identity.rotated.schema.json")["examples"]]
+    assert len(examples) == 4
+    for decl in examples:
+        master = _unb64url(decl["cross_signing_master_key"])
+        assert master is not None
+        assert _check_declaration(decl, decl["user_id"], master) == "valid", decl["sig"]
+        assert _check_declaration(dict(decl, master_sig=decl["sig"]), decl["user_id"], master) == "bad_signature"
+
+
 # ---------------------------------------------------------------------------
 # Links (contracts/formats/links.md), read a second way: a regex for the parts of
 # the link, urllib.parse for percent-decoding and the form of the login callback.
 
 _URL_RE = re.compile(r"(?P<scheme>[^:/?#]*)://(?P<rest>[^?#]*)(?:\?[^#]*)?(?:#(?P<fragment>.*))?", re.DOTALL)
 _RAW_FRAGMENT_RE = re.compile(r"(?:[A-Za-z0-9\-._~!$&'()*+,;=:@/?]|%[0-9A-Fa-f]{2})*")
-_USER_ID_RE = re.compile(r"@[a-z0-9._=/+-]+:(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(?::[0-9]{1,5})?")
-_SERVER_NAME_RE = re.compile(r"(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(?::[0-9]{1,5})?")
+# Server names in lower case only (account-id.md).
+_USER_ID_RE = re.compile(r"@[a-z0-9._=/+-]+:(?:[a-z0-9.-]+|\[[0-9a-f:.]+\])(?::[0-9]{1,5})?")
+# A key identity (account-id.md): its user link carries the current key as a third segment.
+_KEY_IDENTITY_RE = re.compile(r"@k[a-z2-7]{32}:.*", re.DOTALL)
+_SERVER_NAME_RE = re.compile(r"(?:[a-z0-9.-]+|\[[0-9a-f:.]+\])(?::[0-9]{1,5})?")
+# What a migration code's addresses may not be (usir_types::transport::local_address_allowed).
+_FORBIDDEN_NETWORKS = [
+    ipaddress.ip_network(n)
+    for n in ("0.0.0.0/32", "127.0.0.0/8", "224.0.0.0/4", "255.255.255.255/32",
+              "::/128", "::1/128", "ff00::/8", "fe80::/10", "::ffff:0:0/96")
+]
+_LINK_WHITESPACE = re.compile(r"^[\t\n\f\r ]+|[\t\n\f\r ]+$")
 _SPACE_ID_RE = re.compile(r"![A-Za-z0-9_-]{43}")
 _DEVICE_ID_RE = re.compile(r"[A-Z2-7]{16}")
 _JWT_RE = re.compile(r"(?:[A-Za-z0-9_-]+\.){2}[A-Za-z0-9_-]+")
@@ -898,9 +986,7 @@ def _addresses(text: str) -> list[dict[str, Any]] | None:
         address = ipaddress.ip_address(rest[1 : 1 + size])
         port = int.from_bytes(rest[1 + size : 3 + size], "big")
         rest = rest[3 + size :]
-        if port == 0 or int(address) == 0:
-            return None
-        if address.version == 6 and address in ipaddress.ip_network("::ffff:0:0/96"):
+        if port == 0 or any(address.version == n.version and address in n for n in _FORBIDDEN_NETWORKS):
             return None
         entry = {"ip": str(address), "port": port}
         if entry in out:
@@ -928,6 +1014,7 @@ def _read_oidc(fragment: str) -> tuple[str, dict[str, Any]] | str:
 
 
 def _read_link(link: str, domain: str, scheme: str) -> tuple[str, dict[str, Any]] | str:
+    link = _LINK_WHITESPACE.sub("", link)
     if len(link.encode("utf-8")) > 8192:
         return "too_long"
     found = _link_kind(link, domain, scheme)
@@ -948,17 +1035,23 @@ def _read_link(link: str, domain: str, scheme: str) -> tuple[str, dict[str, Any]
     parts = [_unquote(s) for s in raw]
     if None in parts:
         return "malformed"
-    if kind == "user" and len(parts) == 2 and _user_id_ok(parts[0]) and _key_ok(parts[1]):
-        return "user", {"user_id": parts[0], "master_key": parts[1]}
+    if kind == "user" and parts and _user_id_ok(parts[0]):
+        key_identity = _KEY_IDENTITY_RE.fullmatch(parts[0]) is not None
+        if len(parts) == (3 if key_identity else 2) and all(_key_ok(p) for p in parts[1:]):
+            fields = {"user_id": parts[0], "master_key": parts[1]}
+            if key_identity:
+                fields["current_key"] = parts[2]
+            return "user", fields
     if kind == "community" and len(parts) == 2:
         if len(parts[0]) <= 255 and _SERVER_NAME_RE.fullmatch(parts[0]) and _SPACE_ID_RE.fullmatch(parts[1]):
             return "community", {"server_name": parts[0], "space_id": parts[1]}
-    if kind == "migration" and len(parts) == 5:
-        _, user_id, device_id, key, addresses = parts
+    if kind == "migration" and len(parts) == 6:
+        _, user_id, device_id, public_key, key, addresses = parts
         entries = _addresses(addresses)
-        if _user_id_ok(user_id) and _DEVICE_ID_RE.fullmatch(device_id) and _key_ok(key) and entries:
-            return "migration", {"version": 1, "user_id": user_id, "device_id": device_id, "key": key,
-                                 "addresses": entries}
+        public_ok = _key_ok(public_key) and _unb64url(public_key) != bytes(32)
+        if _user_id_ok(user_id) and _DEVICE_ID_RE.fullmatch(device_id) and public_ok and _key_ok(key) and entries:
+            return "migration", {"version": 1, "user_id": user_id, "device_id": device_id,
+                                 "public_key": public_key, "key": key, "addresses": entries}
     return "malformed"
 
 
@@ -977,8 +1070,9 @@ def test_link_results_agree_with_a_second_reader() -> None:
         else:
             assert (case["result"], case["kind"], case["fields"]) == ("valid", got[0], _oidc_view(got)), case["id"]
         results.add(case["result"] if case["result"] != "valid" else f"valid {case['kind']}")
-        found = _link_kind(case["link"], domain, scheme)
-        web = found is not None and found[0] in ("user", "community") and _ascii_lower(case["link"]).startswith("https://")
+        trimmed = _LINK_WHITESPACE.sub("", case["link"])
+        found = _link_kind(trimmed, domain, scheme)
+        web = found is not None and found[0] in ("user", "community") and _ascii_lower(trimmed).startswith("https://")
         assert case["web"] == web, case["id"]
     assert results == {
         "valid user", "valid community", "valid migration", "valid oidc",
@@ -1001,7 +1095,10 @@ def test_links_are_written_with_the_encoding_rules() -> None:
         fields = case["fields"]
         kinds.add(case["kind"])
         if case["kind"] == "user":
-            fragment = f"{_quote(fields['user_id'])}/{fields['master_key']}"
+            parts = [_quote(fields["user_id"]), fields["master_key"]]
+            if "current_key" in fields:
+                parts.append(fields["current_key"])
+            fragment = "/".join(parts)
         elif case["kind"] == "community":
             fragment = f"{_quote(fields['server_name'])}/{_quote(fields['space_id'])}"
         else:
@@ -1011,7 +1108,8 @@ def test_links_are_written_with_the_encoding_rules() -> None:
                 for a in fields["addresses"]
             )
             fragment = "/".join(
-                [str(fields["version"]), _quote(fields["user_id"]), fields["device_id"], fields["key"], _b64url(packed)]
+                [str(fields["version"]), _quote(fields["user_id"]), fields["device_id"], fields["public_key"],
+                 fields["key"], _b64url(packed)]
             )
         short = {"user": "u", "community": "c", "migration": "m"}[case["kind"]]
         assert case["app_link"] == f"{scheme}://{short}#{fragment}", case["id"]
@@ -1030,3 +1128,255 @@ def test_link_vectors_use_the_constants() -> None:
     data = _load("links/links.json")
     assert re.search(rf"name: website_domain\n\s+value: {re.escape(data['website_domain'])}\n", constants)
     assert re.search(rf"name: link_scheme\n\s+value: {re.escape(data['link_scheme'])}\n", constants)
+
+
+# ---------------------------------------------------------------------------
+# Sealed records (contracts/formats/sealed-record.md), read a second way: HKDF and
+# ChaCha20-Poly1305 from `cryptography`, HChaCha20 written out here, and the checks
+# in the order of the format's table.
+
+SEALED_FIELDS = {"v", "format", "kid", "nonce", "ciphertext"}
+SEALED_RESULTS = {
+    "valid",
+    "malformed",
+    "newer_format",
+    "bad_encoding",
+    "other_record_key",
+    "bad_tag",
+    "not_canonical",
+    "room_mismatch",
+}
+
+
+def _rotl32(value: int, shift: int) -> int:
+    return ((value << shift) | (value >> (32 - shift))) & 0xFFFFFFFF
+
+
+def _hchacha20(key: bytes, nonce16: bytes) -> bytes:
+    """draft-irtf-cfrg-xchacha-03, section 2.2."""
+    state = [0x61707865, 0x3320646E, 0x79622D32, 0x6B206574]
+    state += [int.from_bytes(key[i : i + 4], "little") for i in range(0, 32, 4)]
+    state += [int.from_bytes(nonce16[i : i + 4], "little") for i in range(0, 16, 4)]
+
+    def quarter(a: int, b: int, c: int, d: int) -> None:
+        state[a] = (state[a] + state[b]) & 0xFFFFFFFF
+        state[d] = _rotl32(state[d] ^ state[a], 16)
+        state[c] = (state[c] + state[d]) & 0xFFFFFFFF
+        state[b] = _rotl32(state[b] ^ state[c], 12)
+        state[a] = (state[a] + state[b]) & 0xFFFFFFFF
+        state[d] = _rotl32(state[d] ^ state[a], 8)
+        state[c] = (state[c] + state[d]) & 0xFFFFFFFF
+        state[b] = _rotl32(state[b] ^ state[c], 7)
+
+    for _ in range(10):
+        quarter(0, 4, 8, 12)
+        quarter(1, 5, 9, 13)
+        quarter(2, 6, 10, 14)
+        quarter(3, 7, 11, 15)
+        quarter(0, 5, 10, 15)
+        quarter(1, 6, 11, 12)
+        quarter(2, 7, 8, 13)
+        quarter(3, 4, 9, 14)
+    return b"".join(word.to_bytes(4, "little") for word in state[0:4] + state[12:16])
+
+
+def _xchacha(key: bytes, nonce: bytes) -> tuple[ChaCha20Poly1305, bytes]:
+    assert len(key) == 32 and len(nonce) == 24
+    return ChaCha20Poly1305(_hchacha20(key, nonce[:16])), bytes(4) + nonce[16:]
+
+
+def test_xchacha20_poly1305_matches_the_draft() -> None:
+    # draft-irtf-cfrg-xchacha-03, sections 2.2.1 and A.3.1.
+    key = bytes(range(32))
+    assert _hchacha20(key, bytes.fromhex("000000090000004a0000000031415927")).hex() == (
+        "82413b4227b27bfed30e42508a877d73a0f9e4d58a74a853c12ec41326d3ecdc"
+    )
+    plaintext = (
+        b"Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, "
+        b"sunscreen would be it."
+    )
+    aead, nonce = _xchacha(bytes(range(0x80, 0xA0)), bytes(range(0x40, 0x58)))
+    sealed = aead.encrypt(nonce, plaintext, bytes.fromhex("50515253c0c1c2c3c4c5c6c7"))
+    assert sealed.hex() == (
+        "bd6d179d3e83d43b9576579493c0e939572a1700252bfaccbed2902c21396cbb"
+        "731c7f1b0b4aa6440bf3a82f4eda7e39ae64c6708c54c216cb96b72e1213b452"
+        "2f8c9ba40db5d945b11b69b982c1bb9e3f3fac2bc369488f76b2383565d3fff9"
+        "21f9664c97637da9768812f615c68b13b52e"
+        "c0875924c1c7987947deafd8780acf49"
+    )
+
+
+def _sealed_derive(record_key: bytes, label: str, length: int) -> bytes:
+    return HKDF(algorithm=hashes.SHA256(), length=length, salt=b"", info=label.encode("ascii")).derive(record_key)
+
+
+def _sealed_aad(ctx: str, user_id: str, room_id: str) -> bytes:
+    return _canonical_bytes({"ctx": ctx, "user_id": user_id, "room_id": room_id})
+
+
+def _canonical_bytes(value: Any) -> bytes:
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"), sort_keys=True).encode("utf-8")
+
+
+def _is_integer(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _open_sealed(record_key: bytes, ctx: str, user_id: str, room_id: str, sealed: Any) -> Any:
+    """The record, or the reason code of the first check of the format's table that fails."""
+    if not isinstance(sealed, dict) or not _within_limits(sealed):
+        return "malformed"
+    v, fmt = sealed.get("v"), sealed.get("format")
+    if (_is_integer(v) and v > 1) or (
+        isinstance(fmt, str) and fmt.startswith("usir-sealed-v") and fmt != "usir-sealed-v1"
+    ):
+        return "newer_format"
+    if set(sealed) != SEALED_FIELDS or not _is_integer(v) or v != 1 or fmt != "usir-sealed-v1":
+        return "malformed"
+    if not all(isinstance(sealed[name], str) for name in ("kid", "nonce", "ciphertext")):
+        return "malformed"
+    kid = _unb64url(sealed["kid"])
+    if kid is None or len(kid) != 8:
+        return "bad_encoding"
+    if kid != _sealed_derive(record_key, "usir-sealed-v1:kid", 8):
+        return "other_record_key"
+    nonce, ciphertext = _unb64url(sealed["nonce"]), _unb64url(sealed["ciphertext"])
+    if nonce is None or len(nonce) != 24 or ciphertext is None or len(ciphertext) < 16:
+        return "bad_encoding"
+    aead, short_nonce = _xchacha(_sealed_derive(record_key, "usir-sealed-v1:key", 32), nonce)
+    try:
+        plaintext = aead.decrypt(short_nonce, ciphertext, _sealed_aad(ctx, user_id, room_id))
+    except InvalidTag:
+        return "bad_tag"
+    try:
+        text = plaintext.decode("utf-8")
+    except UnicodeDecodeError:
+        return "not_canonical"
+    record = _strict_json(text)
+    if record is NOT_JSON or not isinstance(record, dict) or not _within_limits(record):
+        return "not_canonical"
+    if _canonical_bytes(record) != plaintext:
+        return "not_canonical"
+    if record.get("room_id") != room_id:
+        return "room_mismatch"
+    return record
+
+
+def _open_sealed_text(record_key: bytes, ctx: str, user_id: str, room_id: str, text: str) -> Any:
+    """_open_sealed of JSON text: what the strict reader refuses is malformed."""
+    sealed = _strict_json(text)
+    if sealed is NOT_JSON:
+        return "malformed"
+    return _open_sealed(record_key, ctx, user_id, room_id, sealed)
+
+
+def _sealed_keys(data: dict) -> dict[str, bytes]:
+    keys = {name: _unb64url(value) for name, value in data["keys"].items()}
+    assert all(key is not None and len(key) == 32 for key in keys.values())
+    return keys  # type: ignore[return-value]
+
+
+def test_sealed_keys_derive_with_openssl() -> None:
+    data = _load("sealed/sealed.json")
+    keys = _sealed_keys(data)
+    assert {case["key"] for case in data["derive"]} == set(keys)
+    for case in data["derive"]:
+        key = keys[case["key"]]
+        assert case["encryption_key"] == _b64url(_sealed_derive(key, "usir-sealed-v1:key", 32))
+        assert case["kid"] == _b64url(_sealed_derive(key, "usir-sealed-v1:kid", 8))
+    # Two keys, two key IDs, and neither is the record key itself.
+    assert len({case["kid"] for case in data["derive"]}) == len(keys)
+    assert all(case["encryption_key"] != data["keys"][case["key"]] for case in data["derive"])
+
+
+def test_sealing_agrees_with_a_second_implementation() -> None:
+    data = _load("sealed/sealed.json")
+    keys = _sealed_keys(data)
+    for case in data["seal"]:
+        key, sealed = keys[case["key"]], case["sealed"]
+        aad = _sealed_aad(case["ctx"], case["user_id"], case["room_id"])
+        assert case["additional_data"].encode("utf-8") == aad, case["id"]
+        assert case["plaintext"].encode("utf-8") == _canonical_bytes(case["record"]), case["id"]
+        assert case["record"]["room_id"] == case["room_id"], case["id"]
+        nonce = _unb64url(case["nonce"])
+        assert nonce is not None and len(nonce) == 24, case["id"]
+        aead, short_nonce = _xchacha(_sealed_derive(key, "usir-sealed-v1:key", 32), nonce)
+        expected = {
+            "v": 1,
+            "format": "usir-sealed-v1",
+            "kid": _b64url(_sealed_derive(key, "usir-sealed-v1:kid", 8)),
+            "nonce": case["nonce"],
+            "ciphertext": _b64url(aead.encrypt(short_nonce, case["plaintext"].encode("utf-8"), aad)),
+        }
+        assert sealed == expected, case["id"]
+    # Every seal uses its own nonce.
+    assert len({case["nonce"] for case in data["seal"]}) == len(data["seal"])
+
+
+def test_opening_agrees_with_a_second_reader() -> None:
+    data = _load("sealed/sealed.json")
+    keys = _sealed_keys(data)
+    seen = set()
+    for case in data["open"]:
+        assert case["result"] in SEALED_RESULTS, case["id"]
+        got = _open_sealed(keys[case["key"]], case["ctx"], case["user_id"], case["room_id"], case["sealed"])
+        if case["result"] == "valid":
+            assert got == case["record"], case["id"]
+        else:
+            assert got == case["result"], case["id"]
+            assert "record" not in case, case["id"]
+        seen.add(case["result"])
+    assert seen == SEALED_RESULTS
+    # Every sealed case opens.
+    valid = [case["sealed"] for case in data["open"] if case["result"] == "valid"]
+    assert all(case["sealed"] in valid for case in data["seal"])
+
+
+def test_envelopes_read_from_their_text_agree_with_a_second_reader() -> None:
+    data = _load("sealed/sealed.json")
+    keys = _sealed_keys(data)
+    results = []
+    for case in data["texts"]:
+        got = _open_sealed_text(keys[case["key"]], case["ctx"], case["user_id"], case["room_id"], case["text"])
+        if case["result"] == "valid":
+            assert got == case["record"], case["id"]
+        else:
+            assert got == case["result"], case["id"]
+            assert "record" not in case, case["id"]
+        results.append(case["result"])
+    # A text that parses opens like the value; every other one is malformed, but for the
+    # envelope of a newer format nested exactly as deep as canonical JSON allows.
+    assert "valid" in results and set(results) == {"valid", "malformed", "newer_format"}
+    by_id = {case["id"]: case["result"] for case in data["texts"]}
+    assert (by_id["depth-128"], by_id["depth-129"]) == ("newer_format", "malformed")
+    # Read without the limits, the same texts would give other answers: a newer format
+    # (never rewritten) for v beyond the range, a duplicate v or a lone surrogate in format.
+    lax = {case["id"]: json.loads(case["text"]) for case in data["texts"] if case["id"] != "not-json"}
+    assert lax["v-huge-integer"]["v"] > 1 and lax["duplicate-v"]["v"] == 2
+    assert lax["lone-surrogate"]["format"].startswith("usir-sealed-v")
+
+
+# The envelope schema cannot see unused bits in the last character of the ciphertext.
+SEALED_SCHEMA_BLIND = {"ciphertext-trailing-bits"}
+
+
+def test_the_envelope_schema_agrees_with_the_shape_checks() -> None:
+    validator = _schema_validator("formats/sealed-record.schema.json")
+    for case in _load("sealed/sealed.json")["open"]:
+        if case["result"] in ("valid", "bad_tag", "not_canonical", "room_mismatch"):
+            assert validator.is_valid(case["sealed"]), case["id"]
+        elif case["result"] in ("malformed", "newer_format", "bad_encoding"):
+            assert validator.is_valid(case["sealed"]) == (case["id"] in SEALED_SCHEMA_BLIND), case["id"]
+
+
+def test_the_sealed_examples_are_the_first_vector() -> None:
+    """The examples of sealed-record.schema.json and org.usir.dm.peer are the vector dm-peer-confirmed."""
+    data = _load("sealed/sealed.json")
+    case = next(c for c in data["seal"] if c["id"] == "dm-peer-confirmed")
+    contracts = ROOT / "contracts"
+    envelope = json.loads((contracts / "formats/sealed-record.schema.json").read_text(encoding="utf-8"))
+    peer = json.loads((contracts / "events/dm/org.usir.dm.peer.schema.json").read_text(encoding="utf-8"))
+    assert envelope["examples"] == [case["sealed"]]
+    assert peer["examples"][0] == case["sealed"]
+    assert peer["x-usir"]["plaintext_examples"][0] == case["record"]
+    assert peer["x-usir"]["sealed_ctx"] == case["ctx"]

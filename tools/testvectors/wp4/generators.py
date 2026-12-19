@@ -1,13 +1,14 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""WP4's test vector files: contracts/testvectors/identity/ and links/.
+"""WP4's test vector files: contracts/testvectors/identity/, links/ and sealed/.
 
 generate.py picks up GENERATORS from here. The expected outputs come from
-identity_ref.py and links_ref.py; the cases are listed below. All seeds, keys and
+identity_ref.py, links_ref.py and sealed_ref.py; the cases are listed below. All seeds, keys and
 addresses are public test values, never to be used for anything real.
 """
 
 from __future__ import annotations
 
+import base64
 import copy
 import hashlib
 import json
@@ -17,14 +18,13 @@ import usir_ref as ref
 from generate import vector_file
 from wp4 import identity_ref as idref
 from wp4 import links_ref as lref
+from wp4 import sealed_ref as sref
 
 SPEC = "contracts/formats/identity.md"
 T0 = 1797465600000  # 2026-12-17T00:00:00Z
 DAY = 86_400_000
 SERVER = "hs1.usir.test"
 OTHER_SERVER = "hs2.usir.test"
-MASTER_KEY = bytes(range(32))
-OTHER_MASTER_KEY = bytes(range(32, 64))
 
 
 def test_seed(label: str) -> bytes:
@@ -215,9 +215,39 @@ MALLORY = Key("mallory")
 BOB = Key("bob")
 
 
-def _resign(obj: dict[str, Any], key: Key, **changes: Any) -> dict[str, Any]:
+class MasterKey:
+    """A Matrix cross-signing master key: a random Ed25519 private key, here the SHA-256 of
+    its name. `secret` is how Matrix secret storage holds it (m.cross_signing.master):
+    the private key in standard base64 without padding."""
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+        self.private = hashlib.sha256(f"usir test vector: {name}".encode()).digest()
+        self.public = ref.public_key(self.private)
+        self.b64 = ref.b64url(self.public)
+
+    def section(self) -> dict[str, str]:
+        return {
+            "id": self.name,
+            "secret": base64.b64encode(self.private).decode().rstrip("="),
+            "public_key": self.b64,
+        }
+
+
+# The accounts' Matrix cross-signing master keys.
+MASTER = MasterKey("alice cross-signing master")
+OTHER_MASTER = MasterKey("other cross-signing master")
+MASTER_KEY = MASTER.public
+OTHER_MASTER_KEY = OTHER_MASTER.public
+
+
+def _resign(obj: dict[str, Any], key: Key, master: MasterKey = MASTER, **changes: Any) -> dict[str, Any]:
+    """A copy with fields changed and signed again; a declaration also by the master key,
+    unless master_sig is one of the changes."""
     changed = copy.deepcopy(obj)
     changed.update(changes)
+    if isinstance(obj, dict) and idref.MASTER_SIG_FIELD in obj and idref.MASTER_SIG_FIELD not in changes:
+        changed = idref.sign_master(changed, master.private)
     return ref.sign(changed, key.private)
 
 
@@ -230,6 +260,8 @@ def _changed(obj: dict[str, Any], **changes: Any) -> dict[str, Any]:
 
 def _without(obj: dict[str, Any], field: str, key: Key) -> dict[str, Any]:
     changed = {k: v for k, v in copy.deepcopy(obj).items() if k != field}
+    if idref.MASTER_SIG_FIELD in changed:
+        changed = idref.sign_master(changed, MASTER.private)
     return ref.sign(changed, key.private)
 
 
@@ -277,25 +309,47 @@ def identity_declarations() -> dict[str, Any]:
     back = idref.rotation_statement(SECOND.private, ROOT.public, T0 + 2 * DAY)
     back_to_second = idref.rotation_statement(THIRD.private, SECOND.public, T0 + 3 * DAY)
 
-    d0 = idref.declaration(ROOT.private, ROOT.public, [], SERVER, MASTER_KEY, T0)
-    d1 = idref.declaration(SECOND.private, ROOT.public, [r1], SERVER, MASTER_KEY, T0 + DAY)
-    d2 = idref.declaration(THIRD.private, ROOT.public, [r1, r2], SERVER, MASTER_KEY, T0 + 2 * DAY)
-    d2_moved = idref.declaration(THIRD.private, ROOT.public, [r1, r2], OTHER_SERVER, MASTER_KEY, T0 + 3 * DAY)
+    d0 = idref.declaration(ROOT.private, ROOT.public, [], SERVER, MASTER.private, T0)
+    d1 = idref.declaration(SECOND.private, ROOT.public, [r1], SERVER, MASTER.private, T0 + DAY)
+    d2 = idref.declaration(THIRD.private, ROOT.public, [r1, r2], SERVER, MASTER.private, T0 + 2 * DAY)
+    d2_moved = idref.declaration(THIRD.private, ROOT.public, [r1, r2], OTHER_SERVER, MASTER.private, T0 + 3 * DAY)
 
     alice, alice2 = _user(ROOT), _user(ROOT, OTHER_SERVER)
     mallory_claims_alice = ref.sign(
-        {
-            "v": 1,
-            "ctx": idref.DECLARATION_CTX,
-            "root_key": MALLORY.b64,
-            "current_key": MALLORY.b64,
-            "chain": [],
-            "user_id": alice,
-            "cross_signing_master_key": ref.b64url(OTHER_MASTER_KEY),
-            "ts": T0,
-        },
+        idref.sign_master(
+            {
+                "v": 1,
+                "ctx": idref.DECLARATION_CTX,
+                "root_key": MALLORY.b64,
+                "current_key": MALLORY.b64,
+                "chain": [],
+                "user_id": alice,
+                "cross_signing_master_key": OTHER_MASTER.b64,
+                "ts": T0,
+            },
+            OTHER_MASTER.private,
+        ),
         MALLORY.private,
     )
+    # Mallory holds Alice's retired root key, not her master key's private key: a fork of
+    # Alice's chain that binds her real master key, as in the review of #294 (important 1).
+    forked_with_real_master = ref.sign(
+        idref.sign_master(
+            {
+                "v": 1,
+                "ctx": idref.DECLARATION_CTX,
+                "root_key": ROOT.b64,
+                "current_key": MALLORY.b64,
+                "chain": [fork],
+                "user_id": alice,
+                "cross_signing_master_key": MASTER.b64,
+                "ts": T0 + 3 * DAY,
+            },
+            MALLORY.private,
+        ),
+        MALLORY.private,
+    )
+    unsigned_d0 = {k: v for k, v in d0.items() if k not in ("sig", idref.MASTER_SIG_FIELD)}
     r1_by_new_key = ref.sign({k: v for k, v in r1.items() if k != "sig"}, SECOND.private)
     r1_other_ctx = ref.sign({**{k: v for k, v in r1.items() if k != "sig"}, "ctx": idref.LOGIN_CTX}, ROOT.private)
 
@@ -312,6 +366,8 @@ def identity_declarations() -> dict[str, Any]:
         ("missing-field", _without(d0, "ts", ROOT), alice, MASTER_KEY, None),
         ("padded-key", _resign(d0, ROOT, root_key=ROOT.b64 + "="), alice, MASTER_KEY, None),
         ("regular-account-id", _resign(d0, ROOT, user_id="@uaaaaaaaaaaaaaaaa:" + SERVER), alice, MASTER_KEY, None),
+        ("upper-case-server-name", _resign(d0, ROOT, user_id=f"@{ref.key_localpart(ROOT.public)}:HS1.usir.test"),
+         alice, MASTER_KEY, "Server names are lower case (account-id.md): one server, one way to write it."),
         ("chain-item-extra-field", _resign(d1, SECOND, chain=[{**r1, "note": "x"}]), alice, MASTER_KEY, None),
         ("padded-sig", _changed(d0, sig=d0["sig"] + "=="), alice, MASTER_KEY, None),
         ("standard-base64-sig", _changed(d0, sig=_standard_base64(d0["sig"])), alice, MASTER_KEY,
@@ -325,7 +381,7 @@ def identity_declarations() -> dict[str, Any]:
         ("chain-out-of-order", _resign(d2, THIRD, chain=[r2, r1]), alice, MASTER_KEY, None),
         ("chain-ends-elsewhere", _resign(d2, SECOND, current_key=SECOND.b64), alice, MASTER_KEY,
          "The last new_key is not current_key."),
-        ("chain-repeats-key", idref.declaration(ROOT.private, ROOT.public, [r1, back], SERVER, MASTER_KEY, T0),
+        ("chain-repeats-key", idref.declaration(ROOT.private, ROOT.public, [r1, back], SERVER, MASTER.private, T0),
          alice, MASTER_KEY, "Rotated back to the root key."),
         ("chain-tampered", _resign(d1, SECOND, chain=[_changed(r1, ts=r1["ts"] + 1)]), alice, MASTER_KEY, None),
         ("chain-signed-by-new-key", _resign(d1, SECOND, chain=[r1_by_new_key]), alice, MASTER_KEY,
@@ -334,6 +390,19 @@ def identity_declarations() -> dict[str, Any]:
         ("signed-by-root-after-rotation", ref.sign({k: v for k, v in d1.items() if k != "sig"}, ROOT.private),
          alice, MASTER_KEY, "After a rotation only current_key signs."),
         ("master-key-mismatch", d0, alice, OTHER_MASTER_KEY, "The account uses another cross-signing master key."),
+        ("bound-to-another-master-key", idref.declaration(ROOT.private, ROOT.public, [], SERVER, OTHER_MASTER.private, T0),
+         alice, MASTER_KEY, "Signed by that master key too, but the account uses another one."),
+        ("missing-master-sig", _without(d0, idref.MASTER_SIG_FIELD, ROOT), alice, MASTER_KEY, None),
+        ("master-sig-not-string", _resign(d0, ROOT, master_sig=1), alice, MASTER_KEY, None),
+        ("padded-master-sig", _resign(d0, ROOT, master_sig=d0[idref.MASTER_SIG_FIELD] + "=="), alice, MASTER_KEY, None),
+        ("master-sig-by-current-key", ref.sign(idref.sign_master(unsigned_d0, ROOT.private), ROOT.private),
+         alice, MASTER_KEY, "The identity key cannot stand in for the master key."),
+        ("master-sig-of-another-declaration", _resign(d0, ROOT, master_sig=d1[idref.MASTER_SIG_FIELD]),
+         alice, MASTER_KEY, "The master key signed d1, not this one."),
+        ("master-sig-swapped", _changed(d0, master_sig=d1[idref.MASTER_SIG_FIELD]), alice, MASTER_KEY,
+         "sig covers master_sig, so a swapped master_sig breaks sig first."),
+        ("forked-with-the-real-master-key", forked_with_real_master, alice, MASTER_KEY,
+         "A fork signed with a retired key, binding the account's real master key without its private key."),
         ("version-0", _resign(d0, ROOT, v=0), alice, MASTER_KEY, None),
         ("version-true", _resign(d0, ROOT, v=True), alice, MASTER_KEY, "true is not the integer 1."),
         ("version-string", _resign(d0, ROOT, v="2"), alice, MASTER_KEY, None),
@@ -351,7 +420,7 @@ def identity_declarations() -> dict[str, Any]:
          "A rotation statement of a later version inside the chain."),
         ("chain-item-not-object", _resign(d1, SECOND, chain=["x"]), alice, MASTER_KEY, None),
         ("chain-repeats-later-key", idref.declaration(SECOND.private, ROOT.public, [r1, r2, back_to_second],
-                                                      SERVER, MASTER_KEY, T0 + 3 * DAY),
+                                                      SERVER, MASTER.private, T0 + 3 * DAY),
          alice, MASTER_KEY, "Rotated back to a key of the chain that is not the root key."),
         ("ts-zero", _resign(d0, ROOT, ts=0), alice, MASTER_KEY, None),
         ("ts-max", _resign(d0, ROOT, ts=idref.MAX_TS), alice, MASTER_KEY, None),
@@ -370,6 +439,7 @@ def identity_declarations() -> dict[str, Any]:
         "user_id": _user(ROOT, OTHER_SERVER),
         "cross_signing_master_key": ref.b64url(OTHER_MASTER_KEY),
         "ts": d1["ts"] + 1,
+        "master_sig": _flip_sig(d1[idref.MASTER_SIG_FIELD]),
         "sig": _flip_sig(d1["sig"]),
     }
     for field, value in changes.items():
@@ -381,6 +451,8 @@ def identity_declarations() -> dict[str, Any]:
 
     # Declarations as JSON text, as a module or the app may read them.
     d0_text = json.dumps(d0)
+    d1_text = json.dumps(d1)
+    assert d1_text.count('"new_key": ') == 1
     def text_with(old: str, replacement: str) -> str:
         assert old in d0_text, old
         return d0_text.replace(old, replacement, 1)
@@ -405,6 +477,10 @@ def identity_declarations() -> dict[str, Any]:
         ("depth-129", json.dumps(deep_too), None),
         ("not-json", d0_text[:-1], None),
         ("trailing-text", d0_text + " x", None),
+        ("one-rotation-text", d1_text, "The one-rotation declaration as text."),
+        ("duplicate-in-chain", d1_text.replace('"new_key": ', f'"new_key": "{MALLORY.b64}", "new_key": ', 1),
+         "Inside a rotation statement of the chain: a parser that keeps the last value would see a valid "
+         "declaration."),
     ]
     texts = []
     for case_id, text, note in text_cases:
@@ -478,10 +554,13 @@ def identity_declarations() -> dict[str, Any]:
         "identity/declarations",
         SPEC,
         "Identity declarations, key rotation statements and how a chain compares with the longest one "
-        "known for its root ID. Keys derive from the listed seeds as in identity/derive.json. texts holds "
+        "known for its root ID. Keys derive from the listed seeds as in identity/derive.json. master_keys are "
+        "the accounts' cross-signing master keys, which sign master_sig; secret is the private key as Matrix "
+        "secret storage holds it (m.cross_signing.master, standard base64 without padding). texts holds "
         "declarations as JSON text, checked after a strict parse: a parse that fails, or a value outside "
         "the limits of canonical JSON, is malformed.",
         keys=[k.section() for k in (ROOT, SECOND, THIRD, MALLORY, BOB)],
+        master_keys=[k.section() for k in (MASTER, OTHER_MASTER)],
         verify=verify,
         texts=texts,
         rotations=rotations,
@@ -500,8 +579,8 @@ def _nested(levels: int) -> Any:
 def identity_chain_limit() -> dict[str, Any]:
     chain64, last64 = _long_chain(idref.MAX_CHAIN)
     chain65, last65 = _long_chain(idref.MAX_CHAIN + 1)
-    d64 = idref.declaration(last64.private, ROOT.public, chain64, SERVER, MASTER_KEY, T0 + 70 * DAY)
-    d65 = idref.declaration(last65.private, ROOT.public, chain65, SERVER, MASTER_KEY, T0 + 70 * DAY)
+    d64 = idref.declaration(last64.private, ROOT.public, chain64, SERVER, MASTER.private, T0 + 70 * DAY)
+    d65 = idref.declaration(last65.private, ROOT.public, chain65, SERVER, MASTER.private, T0 + 70 * DAY)
     alice = _user(ROOT)
     return vector_file(
         "identity/chain-limit",
@@ -782,14 +861,55 @@ def identity_rotation_proof() -> dict[str, Any]:
             }
         )
         out.append(case)
+
+    # The proof as JSON text, as the server reads it from the request body (C3 rotateKey).
+    proof_text = json.dumps(proof)
+
+    def text_with(old: str, replacement: str) -> str:
+        assert proof_text.count(old) == 1, old
+        return proof_text.replace(old, replacement)
+
+    text_cases: list[tuple[str, str, str | None]] = [
+        ("valid-text", proof_text, None),
+        ("ts-float", text_with(f'"ts": {now}', f'"ts": {now}.0'), None),
+        ("rotation-ts-float", text_with(f'"ts": {r1["ts"]}', f'"ts": {r1["ts"]}.0'),
+         "The rotation statement inside is read under the same limits."),
+        ("duplicate-server-name", text_with('"server_name": ', f'"server_name": "{OTHER_SERVER}", "server_name": '),
+         "A parser that keeps the last value would see a valid proof."),
+        ("duplicate-in-rotation", text_with('"new_key": ', f'"new_key": "{MALLORY.b64}", "new_key": '),
+         "Inside the rotation statement: a parser that keeps the last value would see a valid proof."),
+        ("lone-surrogate", text_with(f'"server_name": "{SERVER}"', '"server_name": "\\ud800"'), None),
+        ("not-json", proof_text[:-1], None),
+        ("trailing-text", proof_text + " x", None),
+    ]
+    texts = []
+    for case_id, text, note in text_cases:
+        case = {"id": case_id}
+        if note:
+            case["note"] = note
+        obj = idref.parse_text(text)
+        result = "malformed" if obj is idref.NOT_JSON else idref.verify_rotation_proof(obj, SERVER, ROOT.public, now)
+        case.update(
+            {
+                "text": text,
+                "server_name": SERVER,
+                "current_key": ROOT.b64,
+                "now_ms": now,
+                "result": result,
+            }
+        )
+        texts.append(case)
     return vector_file(
         "identity/rotation-proof",
         SPEC,
         "Proofs of possession (usir:key-rotation-proof:v1) that come with a key rotation, as the server "
         "checks them: signed by the rotation's new_key, for this server, from the account's current key. "
-        "The server's own bookkeeping (keys it already knows, a full chain) is not covered.",
+        "The server's own bookkeeping (keys it already knows, a full chain) is not covered. texts holds "
+        "proofs as JSON text, as the server reads them from the request body, checked after a strict "
+        "parse; the rotation statement inside is read under the same rules.",
         keys=[k.section() for k in (ROOT, SECOND, THIRD, MALLORY)],
         cases=out,
+        texts=texts,
     )
 
 
@@ -814,13 +934,33 @@ def oidc_reauth() -> dict[str, Any]:
                     "login_nonce": ref.oidc_nonce(reauth_id, server),
                 }
             )
+    refused = []
+    for case_id, server, note in [
+        ("upper-case-server-name", "HS1.usir.test", "Server names are lower case, as in signatures."),
+        ("trailing-newline", SERVER + "\n", None),
+        ("empty-server-name", "", None),
+        ("server-name-with-path", SERVER + "/x", None),
+    ]:
+        try:
+            idref.oidc_reauth_nonce_preimage(bytes(32), server)
+        except ValueError as e:
+            assert str(e) == "invalid_server_name"
+        else:
+            raise AssertionError(case_id)
+        case = {"id": case_id}
+        if note:
+            case["note"] = note
+        case.update({"reauth_id": ref.b64url(bytes(32)), "server_name": server, "error": "invalid_server_name"})
+        refused.append(case)
     return vector_file(
         "oidc-nonce/reauth",
         "contracts/formats/oidc-nonce.md",
         "Nonce of a second verification with Google or Apple: base64url(SHA-256('usir:oidc-reauth:v1' || "
         "reauth_id (32 bytes) || server name (UTF-8))). login_nonce is what the same 32 bytes give as a "
-        "login nonce: always different, so a token of one never passes for the other.",
+        "login nonce: always different, so a token of one never passes for the other. refused: server "
+        "names the app never puts in a nonce (not by account-id.md, or not in lower case).",
         cases=cases,
+        refused=refused,
     )
 
 
@@ -843,6 +983,13 @@ def _addresses_b64(entries: list[tuple[int, bytes, int]]) -> str:
     return ref.b64url(b"".join(bytes([family]) + raw + port.to_bytes(2, "big") for family, raw, port in entries))
 
 
+def _x25519_public(label: str) -> bytes:
+    """The X25519 public key of a test private key, as a new phone shows it."""
+    from nacl.bindings import crypto_scalarmult_base
+
+    return crypto_scalarmult_base(_test_bytes(label))
+
+
 def links_links() -> dict[str, Any]:
     consts = lref.constants()
     domain, scheme = consts["website_domain"], consts["link_scheme"]
@@ -852,10 +999,14 @@ def links_links() -> dict[str, Any]:
     regular_account = ref.user_id(ref.regular_localpart(_test_bytes("regular account", 10)), OTHER_SERVER)
     master = _test_bytes("cross-signing master key alice")
     master_b64 = ref.b64url(master)
+    # A key identity's link carries its current key: the root key until the first rotation.
+    current_b64 = ROOT.b64
     space = _space_id("space 1")
     device = "ABCDEFGHIJKLMNOP"
     one_time = _test_bytes("migration key")
     one_time_b64 = ref.b64url(one_time)
+    public = _x25519_public("migration private key")
+    public_b64 = ref.b64url(public)
     lan = [("192.168.1.20", 40123), ("fd00::20", 40123)]
     lan_b64 = lref.encode_addresses(lan)
     state = ref.b64url(_test_bytes("oidc state"))
@@ -864,12 +1015,15 @@ def links_links() -> dict[str, Any]:
 
     # -- build: links written from their parts ------------------------------------------
     users = [
-        ("user-key-identity", key_account, master, None),
-        ("user-regular", regular_account, master, None),
-        ("user-other-server", "@alice:matrix.example", master, "An account of a server U社 does not run."),
-        ("user-port", ref.user_id(ref.key_localpart(ROOT.public), "hs1.usir.test:8448"), master, None),
-        ("user-ipv6-server", "@alice:[2001:db8::1]:8448", master, "The brackets of an IPv6 literal are encoded."),
-        ("user-needs-encoding", "@a/b+c=d:other.example", master, "/, + and = in a localpart are encoded."),
+        ("user-key-identity", key_account, master, ROOT.public,
+         "A key identity's link carries its current key; never rotated, that is the root key."),
+        ("user-key-identity-rotated", key_account, master, SECOND.public,
+         "After the server accepted a rotation, the new key."),
+        ("user-regular", regular_account, master, None, "Any other account's link has two segments."),
+        ("user-other-server", "@alice:matrix.example", master, None, "An account of a server U社 does not run."),
+        ("user-port", ref.user_id(ref.key_localpart(ROOT.public), "hs1.usir.test:8448"), master, ROOT.public, None),
+        ("user-ipv6-server", "@alice:[2001:db8::1]:8448", master, None, "The brackets of an IPv6 literal are encoded."),
+        ("user-needs-encoding", "@a/b+c=d:other.example", master, None, "/, + and = in a localpart are encoded."),
     ]
     communities = [
         ("community", SERVER, space, None),
@@ -877,21 +1031,24 @@ def links_links() -> dict[str, Any]:
         ("community-ipv6-server", "[2001:db8::2]", _space_id("space 3"), None),
     ]
     migrations = [
-        ("migration-two-addresses", key_account, device, one_time, lan, None),
-        ("migration-one-address", regular_account, "ZYXWVUTSRQPONMLK", _test_bytes("migration key 2"),
-         [("10.0.0.7", 51000)], None),
-        ("migration-four-addresses", key_account, device, _test_bytes("migration key 3"),
+        ("migration-two-addresses", key_account, device, public, one_time, lan, None),
+        ("migration-one-address", regular_account, "ZYXWVUTSRQPONMLK", _x25519_public("migration private key 2"),
+         _test_bytes("migration key 2"), [("10.0.0.7", 51000)], None),
+        ("migration-four-addresses", key_account, device, _x25519_public("migration private key 3"),
+         _test_bytes("migration key 3"),
          [("192.168.1.20", 40123), ("10.0.0.7", 40124), ("fd00::20", 40123), ("2001:db8::20", 65535)],
          "The most addresses a code holds."),
     ]
     build: list[dict[str, Any]] = []
-    for case_id, user_id, key, note in users:
+    for case_id, user_id, key, current, note in users:
         case: dict[str, Any] = {"id": case_id, "kind": "user"}
         if note:
             case["note"] = note
         case["fields"] = {"user_id": user_id, "master_key": ref.b64url(key)}
-        case["web_link"] = lref.user_link(domain, user_id, key)
-        case["app_link"] = lref.user_link(domain, user_id, key, scheme)
+        if current is not None:
+            case["fields"]["current_key"] = ref.b64url(current)
+        case["web_link"] = lref.user_link(domain, user_id, key, current)
+        case["app_link"] = lref.user_link(domain, user_id, key, current, scheme)
         build.append(case)
     for case_id, server_name, space_id, note in communities:
         case = {"id": case_id, "kind": "community"}
@@ -901,7 +1058,7 @@ def links_links() -> dict[str, Any]:
         case["web_link"] = lref.community_link(domain, server_name, space_id)
         case["app_link"] = lref.community_link(domain, server_name, space_id, scheme)
         build.append(case)
-    for case_id, user_id, device_id, key, addresses, note in migrations:
+    for case_id, user_id, device_id, public_key, key, addresses, note in migrations:
         case = {"id": case_id, "kind": "migration"}
         if note:
             case["note"] = note
@@ -909,16 +1066,19 @@ def links_links() -> dict[str, Any]:
             "version": lref.MIGRATION_VERSION,
             "user_id": user_id,
             "device_id": device_id,
+            "public_key": ref.b64url(public_key),
             "key": ref.b64url(key),
             "addresses": [{"ip": ip, "port": port} for ip, port in addresses],
         }
-        case["app_link"] = lref.migration_link(scheme, user_id, device_id, key, addresses)
+        case["app_link"] = lref.migration_link(scheme, user_id, device_id, public_key, key, addresses)
         build.append(case)
 
     # -- parse ----------------------------------------------------------------------------
-    user_fragment = f"{key_account}/{master_b64}"
+    user_fragment = f"{key_account}/{master_b64}/{current_b64}"
     community_fragment = f"{SERVER}/{space}"
-    migration_fragment = f"1/{key_account}/{device}/{one_time_b64}/{lan_b64}"
+    migration_fragment = f"1/{key_account}/{device}/{public_b64}/{one_time_b64}/{lan_b64}"
+    # Everything of a migration code before its addresses.
+    m_head = f"{scheme}://m#1/{key_account}/{device}/{public_b64}/{one_time_b64}"
     oidc = f"state={state}&id_token={id_token}"
     long_key = ref.b64url(_test_bytes("thirty-one bytes", 31))
     padded_key = master_b64 + "="
@@ -959,76 +1119,131 @@ def links_links() -> dict[str, Any]:
          "Only ASCII letters ignore case; nothing is folded or normalised."),
         ("not-a-link", "hello", None),
         ("empty", "", None),
+        ("leading-space", f" {web}/u#{user_fragment}", "White space around a pasted or scanned link is trimmed."),
+        ("trailing-newline", f"{web}/c#{community_fragment}\n", None),
+        ("surrounding-tab-and-crlf", f"\t{scheme}://u#{user_fragment}\r\n", None),
+        ("only-white-space", " \t\r\n", None),
+        ("no-break-space", f"\u00a0{web}/u#{user_fragment}", "Only ASCII white space is trimmed."),
+        ("zero-width-space", f"{web}/u#{user_fragment}\u200b", "Not white space: a character a fragment cannot hold."),
         ("too-long", f"{web}/u#{'a' * (lref.MAX_LINK_BYTES - len(web) - 3 + 1)}", "One byte over 8192."),
         ("longest", f"{web}/u#{'a' * (lref.MAX_LINK_BYTES - len(web) - 3)}", "Exactly 8192 bytes: read, then malformed."),
+        ("too-long-in-utf8-only", f"{web}/u#{'é' * ((lref.MAX_LINK_BYTES - len(web) - 3) // 2 + 1)}",
+         "More than 8192 bytes of UTF-8 but fewer than 8192 UTF-16 code units: too long, whatever the language counts."),
+        ("longest-trimmed", f"  {web}/u#{'a' * (lref.MAX_LINK_BYTES - len(web) - 3)}\n",
+         "8192 bytes once trimmed: the white space does not count."),
         # Fragment and encoding
         ("no-fragment", f"{web}/u", None),
         ("empty-fragment", f"{web}/u#", None),
-        ("encoded-at-and-colon", f"{web}/u#%40{key_account[1:].replace(':', '%3a', 1)}/{master_b64}",
+        ("encoded-at-and-colon",
+         f"{web}/u#%40{key_account[1:].replace(':', '%3a', 1)}/{master_b64}/{current_b64}",
          "Encoding does not change what is read; hex digits in either case."),
-        ("encoded-key", f"{web}/u#{key_account}/%{ord(master_b64[0]):02X}{master_b64[1:]}", None),
-        ("encoded-slash-in-segment", f"{web}/u#{key_account}%2F{master_b64}", "%2F is part of the segment, not a separator."),
-        ("bad-percent", f"{web}/u#{key_account}/{master_b64}%4", None),
-        ("bad-percent-hex", f"{web}/u#%zz{key_account[1:]}/{master_b64}", None),
-        ("raw-space", f"{web}/u#{key_account} /{master_b64}", None),
+        ("encoded-key", f"{web}/u#{key_account}/%{ord(master_b64[0]):02X}{master_b64[1:]}/{current_b64}", None),
+        ("encoded-slash-in-segment", f"{web}/u#{key_account}%2F{master_b64}/{current_b64}",
+         "%2F is part of the segment, not a separator."),
+        ("bad-percent", f"{web}/u#{user_fragment}%4", None),
+        ("bad-percent-hex", f"{web}/u#%zz{key_account[1:]}/{master_b64}/{current_b64}", None),
+        ("raw-space", f"{web}/u#{key_account} /{master_b64}/{current_b64}", None),
         ("raw-bracket", f"{web}/u#@alice:[2001:db8::1]:8448/{master_b64}", "Brackets must be encoded."),
-        ("second-hash", f"{web}/u#{key_account}/{master_b64}#x", None),
-        ("query-after-hash", f"{web}/u#{key_account}/{master_b64}?x=1", "A ? after the # belongs to the fragment."),
-        ("non-ascii", f"{web}/u#{key_account}\u00e9/{master_b64}", None),
-        ("bad-utf8", f"{web}/u#{key_account}%FF/{master_b64}", None),
+        ("second-hash", f"{web}/u#{user_fragment}#x", None),
+        ("query-after-hash", f"{web}/u#{user_fragment}?x=1", "A ? after the # belongs to the fragment."),
+        ("non-ascii", f"{web}/u#{key_account}\u00e9/{master_b64}/{current_b64}", None),
+        ("bad-utf8", f"{web}/u#{key_account}%FF/{master_b64}/{current_b64}", None),
+        ("byte-order-mark", f"{web}/u#%EF%BB%BF{key_account}/{master_b64}/{current_b64}",
+         "A byte order mark (U+FEFF) in front of a segment is a character like any other: it stays, "
+         "and the segment is not a user ID. A decoder that drops it reads another link."),
+        ("byte-order-mark-in-community-link", f"{web}/c#{SERVER}/%EF%BB%BF{space}", None),
         # User links
         ("user-one-segment", f"{web}/u#{key_account}", None),
-        ("user-three-segments", f"{web}/u#{user_fragment}/x", None),
+        ("user-key-identity-without-current-key", f"{web}/u#{key_account}/{master_b64}",
+         "A key identity's link must carry its current key."),
+        ("user-four-segments", f"{web}/u#{user_fragment}/x", None),
         ("user-trailing-slash", f"{web}/u#{user_fragment}/", None),
-        ("user-no-at", f"{web}/u#{key_account[1:]}/{master_b64}", None),
+        ("user-regular-with-current-key", f"{web}/u#{regular_account}/{master_b64}/{current_b64}",
+         "Only key identities have a current key."),
+        ("user-other-server-with-current-key", f"{web}/u#@alice:matrix.example/{master_b64}/{current_b64}", None),
+        ("user-key-like-upper-case", f"{web}/u#@K{key_account[2:]}/{master_b64}/{current_b64}",
+         "Not a user ID: localparts are lower case."),
+        ("user-key-identity-33-characters",
+         f"{web}/u#@{key_account[1:].replace(':', 'a:', 1)}/{master_b64}",
+         "k and 33 characters is not a key identity: two segments, as for any account."),
+        ("user-current-key-31-bytes", f"{web}/u#{key_account}/{master_b64}/{long_key}", None),
+        ("user-current-key-padded", f"{web}/u#{key_account}/{master_b64}/{current_b64}=", None),
+        ("user-current-key-empty", f"{web}/u#{key_account}/{master_b64}/", None),
+        ("user-no-at", f"{web}/u#{key_account[1:]}/{master_b64}/{current_b64}", None),
         ("user-upper-case-localpart", f"{web}/u#@Alice:matrix.example/{master_b64}", None),
         ("user-empty-localpart", f"{web}/u#@:matrix.example/{master_b64}", None),
         ("user-bad-server-name", f"{web}/u#@alice:bad_name.example/{master_b64}", None),
+        ("user-upper-case-server-name", f"{web}/u#@alice:Matrix.example/{master_b64}",
+         "Server names are lower case only, so one server has one way to be written."),
+        ("user-upper-case-ipv6-server", f"{web}/u#@alice:%5B2001:DB8::1%5D:8448/{master_b64}", None),
         ("user-no-server-name", f"{web}/u#@alice/{master_b64}", None),
         ("user-id-256", f"{web}/u#@{'a' * (255 - len(':matrix.example'))}:matrix.example/{master_b64}",
          "256 characters, one too many."),
         ("user-id-255", f"{web}/u#@{'a' * (254 - len(':matrix.example'))}:matrix.example/{master_b64}", None),
-        ("user-key-31-bytes", f"{web}/u#{key_account}/{long_key}", None),
-        ("user-key-padded", f"{web}/u#{key_account}/{padded_key}", None),
-        ("user-key-standard-alphabet", f"{web}/u#{key_account}/{standard_key}", None),
-        ("user-key-trailing-bits", f"{web}/u#{key_account}/{odd_key}", "Non-zero trailing bits."),
+        ("user-key-31-bytes", f"{web}/u#{key_account}/{long_key}/{current_b64}", None),
+        ("user-key-padded", f"{web}/u#{key_account}/{padded_key}/{current_b64}", None),
+        ("user-key-standard-alphabet", f"{web}/u#{key_account}/{standard_key}/{current_b64}", None),
+        ("user-key-trailing-bits", f"{web}/u#{key_account}/{odd_key}/{current_b64}", "Non-zero trailing bits."),
         # Community links
         ("community-one-segment", f"{web}/c#{SERVER}", None),
         ("community-no-bang", f"{web}/c#{SERVER}/{space[1:]}", None),
         ("community-short-space-id", f"{web}/c#{SERVER}/{space[:-1]}", None),
         ("community-old-room-id", f"{web}/c#{SERVER}/!abcdefghijklmnop:{SERVER}", "Only room version 12 spaces."),
         ("community-bad-server-name", f"{web}/c#bad_name.example/{space}", None),
+        ("community-upper-case-server-name", f"{web}/c#HS1.usir.test/{space}", None),
         ("community-encoded-bang", f"{web}/c#{SERVER}/%21{space[1:]}", None),
         # Migration codes
         ("migration-version-2", f"{scheme}://m#2/{key_account}", "The rest is not looked at."),
-        ("migration-version-0", f"{scheme}://m#0/{key_account}/{device}/{one_time_b64}/{lan_b64}", None),
-        ("migration-version-leading-zero", f"{scheme}://m#01/{key_account}/{device}/{one_time_b64}/{lan_b64}", None),
-        ("migration-version-not-a-number", f"{scheme}://m#v1/{key_account}/{device}/{one_time_b64}/{lan_b64}", None),
+        ("migration-version-0", f"{scheme}://m#0/{key_account}/{device}/{public_b64}/{one_time_b64}/{lan_b64}", None),
+        ("migration-version-leading-zero",
+         f"{scheme}://m#01/{key_account}/{device}/{public_b64}/{one_time_b64}/{lan_b64}", None),
+        ("migration-version-not-a-number",
+         f"{scheme}://m#v1/{key_account}/{device}/{public_b64}/{one_time_b64}/{lan_b64}", None),
         ("migration-version-ten-digits", f"{scheme}://m#1000000000/{key_account}", None),
         ("migration-version-only", f"{scheme}://m#1", None),
-        ("migration-four-segments", f"{scheme}://m#1/{key_account}/{device}/{one_time_b64}", None),
-        ("migration-six-segments", f"{scheme}://m#{migration_fragment}/x", None),
-        ("migration-lower-case-device", f"{scheme}://m#1/{key_account}/{device.lower()}/{one_time_b64}/{lan_b64}", None),
-        ("migration-short-device", f"{scheme}://m#1/{key_account}/{device[:-1]}/{one_time_b64}/{lan_b64}", None),
-        ("migration-short-key", f"{scheme}://m#1/{key_account}/{device}/{ref.b64url(one_time[:16])}/{lan_b64}", None),
-        ("migration-no-addresses", f"{scheme}://m#1/{key_account}/{device}/{one_time_b64}/", None),
-        ("migration-five-addresses", f"{scheme}://m#1/{key_account}/{device}/{one_time_b64}/"
+        ("migration-without-public-key", f"{scheme}://m#1/{key_account}/{device}/{one_time_b64}/{lan_b64}",
+         "Five segments, as before the new phone's public key was added: malformed."),
+        ("migration-seven-segments", f"{scheme}://m#{migration_fragment}/x", None),
+        ("migration-upper-case-server-name",
+         f"{scheme}://m#1/@alice:HS1.usir.test/{device}/{public_b64}/{one_time_b64}/{lan_b64}", None),
+        ("migration-lower-case-device",
+         f"{scheme}://m#1/{key_account}/{device.lower()}/{public_b64}/{one_time_b64}/{lan_b64}", None),
+        ("migration-short-device",
+         f"{scheme}://m#1/{key_account}/{device[:-1]}/{public_b64}/{one_time_b64}/{lan_b64}", None),
+        ("migration-zero-public-key",
+         f"{scheme}://m#1/{key_account}/{device}/{ref.b64url(bytes(32))}/{one_time_b64}/{lan_b64}", None),
+        ("migration-short-public-key",
+         f"{scheme}://m#1/{key_account}/{device}/{ref.b64url(public[:31])}/{one_time_b64}/{lan_b64}", None),
+        ("migration-short-key",
+         f"{scheme}://m#1/{key_account}/{device}/{public_b64}/{ref.b64url(one_time[:16])}/{lan_b64}", None),
+        ("migration-keys-swapped", f"{scheme}://m#1/{key_account}/{device}/{one_time_b64}/{public_b64}/{lan_b64}",
+         "Both are 32 bytes: read, with the wrong key in each place; the handshake then fails."),
+        ("migration-no-addresses", f"{m_head}/", None),
+        ("migration-five-addresses", f"{m_head}/"
          + _addresses_b64([(4, bytes([10, 0, 0, i]), 40000) for i in range(1, 6)]), None),
-        ("migration-unknown-family", f"{scheme}://m#1/{key_account}/{device}/{one_time_b64}/"
-         + _addresses_b64([(5, ipv4, 40123)]), None),
-        ("migration-truncated-address", f"{scheme}://m#1/{key_account}/{device}/{one_time_b64}/"
-         + ref.b64url(bytes([4]) + ipv4 + bytes([0x9C])), None),
-        ("migration-port-0", f"{scheme}://m#1/{key_account}/{device}/{one_time_b64}/"
-         + _addresses_b64([(4, ipv4, 0)]), None),
-        ("migration-zero-ipv4", f"{scheme}://m#1/{key_account}/{device}/{one_time_b64}/"
-         + _addresses_b64([(4, bytes(4), 40123)]), None),
-        ("migration-zero-ipv6", f"{scheme}://m#1/{key_account}/{device}/{one_time_b64}/"
-         + _addresses_b64([(6, bytes(16), 40123)]), None),
-        ("migration-ipv4-mapped", f"{scheme}://m#1/{key_account}/{device}/{one_time_b64}/"
-         + _addresses_b64([(6, bytes(10) + b"\xff\xff" + ipv4, 40123)]), None),
-        ("migration-duplicate-address", f"{scheme}://m#1/{key_account}/{device}/{one_time_b64}/"
-         + _addresses_b64([(4, ipv4, 40123), (4, ipv4, 40123)]), None),
-        ("migration-same-address-other-port", f"{scheme}://m#1/{key_account}/{device}/{one_time_b64}/"
+        ("migration-unknown-family", f"{m_head}/" + _addresses_b64([(5, ipv4, 40123)]), None),
+        ("migration-truncated-address", f"{m_head}/" + ref.b64url(bytes([4]) + ipv4 + bytes([0x9C])), None),
+        ("migration-port-0", f"{m_head}/" + _addresses_b64([(4, ipv4, 0)]), None),
+        ("migration-zero-ipv4", f"{m_head}/" + _addresses_b64([(4, bytes(4), 40123)]), None),
+        ("migration-zero-ipv6", f"{m_head}/" + _addresses_b64([(6, bytes(16), 40123)]), None),
+        ("migration-ipv4-mapped", f"{m_head}/" + _addresses_b64([(6, bytes(10) + b"\xff\xff" + ipv4, 40123)]), None),
+        ("migration-loopback-ipv4", f"{m_head}/" + _addresses_b64([(4, bytes([127, 0, 0, 1]), 40123)]), None),
+        ("migration-loopback-ipv4-other", f"{m_head}/" + _addresses_b64([(4, bytes([127, 1, 2, 3]), 40123)]),
+         "All of 127.0.0.0/8."),
+        ("migration-loopback-ipv6", f"{m_head}/" + _addresses_b64([(6, bytes(15) + b"\x01", 40123)]), None),
+        ("migration-multicast-ipv4", f"{m_head}/" + _addresses_b64([(4, bytes([224, 0, 0, 1]), 40123)]), None),
+        ("migration-multicast-ipv6", f"{m_head}/" + _addresses_b64([(6, ipaddress_bytes("ff02::1"), 40123)]), None),
+        ("migration-broadcast", f"{m_head}/" + _addresses_b64([(4, bytes([255] * 4), 40123)]), None),
+        ("migration-link-local-ipv6", f"{m_head}/" + _addresses_b64([(6, ipaddress_bytes("fe80::1"), 40123)]),
+         "Needs a zone, which a code cannot carry."),
+        ("migration-forbidden-after-good", f"{m_head}/"
+         + _addresses_b64([(4, ipv4, 40123), (4, bytes([127, 0, 0, 1]), 40123)]), "One forbidden address spoils the code."),
+        ("migration-link-local-ipv4", f"{m_head}/" + _addresses_b64([(4, bytes([169, 254, 1, 2]), 40123)]),
+         "Allowed: IPv4 link-local works without a zone."),
+        ("migration-public-ipv4", f"{m_head}/" + _addresses_b64([(4, bytes([8, 8, 8, 8]), 40123)]),
+         "Allowed by the format; the old phone dials only addresses in a subnet of its own interfaces."),
+        ("migration-duplicate-address", f"{m_head}/" + _addresses_b64([(4, ipv4, 40123), (4, ipv4, 40123)]), None),
+        ("migration-same-address-other-port", f"{m_head}/"
          + _addresses_b64([(4, ipv4, 40123), (4, ipv4, 40124), (6, ipv6, 40123)]), "Same address, two ports: allowed."),
         # Third-party login
         ("oidc-token", f"{scheme}://oidc#{oidc}", None),
@@ -1062,9 +1277,10 @@ def links_links() -> dict[str, Any]:
         if note:
             case["note"] = note
         case["link"] = link
-        found = lref._kind(link, domain, scheme)
+        trimmed = link.strip(lref.WHITESPACE)
+        found = lref._kind(trimmed, domain, scheme)
         case["web"] = bool(
-            found and found[0] in ("user", "community") and lref._lower(link).startswith("https://")
+            found and found[0] in ("user", "community") and lref._lower(trimmed).startswith("https://")
         )
         result = lref.parse(link, domain, scheme)
         if isinstance(result, str):
@@ -1093,6 +1309,333 @@ def ipaddress_bytes(text: str) -> bytes:
     return ipaddress.ip_address(text).packed
 
 
+# ---------------------------------------------------------------------------
+# sealed/sealed.json
+
+
+def sealed_sealed() -> dict[str, Any]:
+    # The record key and nonce of the examples in sealed-record.schema.json and
+    # org.usir.dm.peer: bytes 0 to 31 and 0 to 23. Public test values only.
+    key = bytes(range(32))
+    other_key = bytes(range(32, 64))
+    user = "@uaaaaaaaaaaaaaaaa:hs1.usir.test"
+    other_user = "@ubbbbbbbbbbbbbbbb:hs1.usir.test"
+    room = "!pR7tY1uI3oP5aS7dF9gH1jK3lZ5xC7vB9nM1qW3eR5t"
+    other_room = _space_id("sealed other room")
+    ctx = sref.DM_PEER_CTX
+    other_ctx = "usir:other-record:v1"
+    peer = ref.user_id(ref.key_localpart(BOB.public), SERVER)
+    # The plaintext example of org.usir.dm.peer.
+    confirmed = {
+        "v": 1,
+        "room_id": room,
+        "peer": "@kntpzws6lmootdoeeopwrjolmhcwhysu4:hs1.usir.test",
+        "peer_master_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+        "chain_end": {"length": 0, "key": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo"},
+        "declaration_ts": T0 - DAY,
+        "source": "confirmed",
+        "updated_ts": T0,
+    }
+    membership = {
+        "v": 1,
+        "room_id": room,
+        "peer": peer,
+        "peer_master_key": ref.b64url(_test_bytes("sealed peer master key")),
+        "source": "membership",
+        "updated_ts": T0 + 3_600_000,
+    }
+    unicode_record = {"v": 1, "room_id": room, "note": "备注：对方换过手机 🙂", "list": [1, -2, ref.MAX_SAFE_INTEGER]}
+
+    keys = {"record": key, "other": other_key}
+    derive = [
+        {
+            "key": name,
+            "encryption_key": ref.b64url(sref.encryption_key(value)),
+            "kid": ref.b64url(sref.key_id(value)),
+        }
+        for name, value in keys.items()
+    ]
+
+    seals = []
+    sealed_of: dict[str, dict[str, Any]] = {}
+    for case_id, nonce, record, note in [
+        ("dm-peer-confirmed", bytes(range(24)), confirmed, "The example of sealed-record.schema.json and org.usir.dm.peer."),
+        ("dm-peer-membership", _test_bytes("sealed nonce 2", 24), membership, None),
+        ("unicode", _test_bytes("sealed nonce 3", 24), unicode_record, "Non-ASCII text is UTF-8 in the plaintext."),
+        ("smallest", _test_bytes("sealed nonce 4", 24), {"room_id": room}, None),
+    ]:
+        sealed = sref.seal(key, nonce, ctx, user, room, record)
+        sealed_of[case_id] = sealed
+        case: dict[str, Any] = {"id": case_id}
+        if note:
+            case["note"] = note
+        case.update(
+            {
+                "key": "record",
+                "ctx": ctx,
+                "user_id": user,
+                "room_id": room,
+                "nonce": ref.b64url(nonce),
+                "record": record,
+                "plaintext": ref.canonical_json(record).decode("utf-8"),
+                "additional_data": sref.additional_data(ctx, user, room).decode("utf-8"),
+                "sealed": sealed,
+            }
+        )
+        seals.append(case)
+
+    base = sealed_of["dm-peer-confirmed"]
+    raw = ref.b64url_decode(base["ciphertext"])
+
+    def with_ciphertext(data: bytes) -> dict[str, Any]:
+        return {**base, "ciphertext": ref.b64url(data)}
+
+    def without(name: str) -> dict[str, Any]:
+        return {k: v for k, v in base.items() if k != name}
+
+    def flip(data: bytes, index: int) -> bytes:
+        changed = bytearray(data)
+        changed[index] ^= 0x01
+        return bytes(changed)
+
+    def sealed_plaintext(text: bytes, label: str) -> dict[str, Any]:
+        return sref.seal_bytes(key, _test_bytes(label, 24), ctx, user, room, text)
+
+    # A ciphertext whose length leaves unused bits in its last character, with one
+    # of them set: not the canonical encoding.
+    loose = next(c["sealed"] for c in seals if len(ref.b64url_decode(c["sealed"]["ciphertext"])) % 3)
+    alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+    last = loose["ciphertext"][-1]
+    trailing = {**loose, "ciphertext": loose["ciphertext"][:-1] + alphabet[alphabet.index(last) | 1]}
+    kid_last = base["kid"][-1]
+    kid_trailing = {**base, "kid": base["kid"][:-1] + alphabet[alphabet.index(kid_last) | 1]}
+    standard_b64 = with_ciphertext(raw)
+    standard_b64["ciphertext"] = standard_b64["ciphertext"].replace("-", "+").replace("_", "/")
+    assert standard_b64["ciphertext"] != base["ciphertext"], "the example's ciphertext has a - or _"
+    sealed_by_other = sref.seal(other_key, _test_bytes("sealed other key", 24), ctx, user, room, confirmed)
+
+    # (id, note, sealed, overrides of the reader's key, user, room, ctx)
+    opens: list[tuple[str, str | None, Any, dict[str, Any]]] = [
+        (f"valid-{case['id']}", None, case["sealed"], {}) for case in seals
+    ]
+    opens += [
+        # 1. malformed: not an object, or outside the limits of canonical JSON (more in texts)
+        ("not-an-object", None, [base], {}),
+        ("a-string", None, base["ciphertext"], {}),
+        (
+            "v-out-of-range",
+            "An integer beyond the limits of canonical JSON: malformed, not a newer format.",
+            {**base, "v": ref.MAX_SAFE_INTEGER + 1},
+            {},
+        ),
+        (
+            "newer-format-out-of-range",
+            "A newer format keeps to the limits of canonical JSON too.",
+            {"v": 2, "format": "usir-sealed-v2", "box": ref.MAX_SAFE_INTEGER + 1},
+            {},
+        ),
+        # 2. newer_format: never rewritten
+        ("format-v2", "A newer app on another device of the account wrote it.", {**base, "format": "usir-sealed-v2"}, {}),
+        ("v-2", None, {**base, "v": 2}, {}),
+        ("v-2-other-fields", "A newer format may have other fields.", {"v": 2, "format": "usir-sealed-v2", "box": "x"}, {}),
+        # 3. malformed
+        ("other-format", "Not a format of this family.", {**base, "format": "usir-other-v1"}, {}),
+        ("no-format", None, without("format"), {}),
+        ("v-true", "true is not 1.", {**base, "v": True}, {}),
+        ("v-0", None, {**base, "v": 0}, {}),
+        ("no-v", None, without("v"), {}),
+        ("no-kid", None, without("kid"), {}),
+        ("extra-field", None, {**base, "key_id": "x"}, {}),
+        ("no-ciphertext", None, without("ciphertext"), {}),
+        ("kid-not-a-string", None, {**base, "kid": list(range(8))}, {}),
+        ("nonce-not-a-string", None, {**base, "nonce": list(range(24))}, {}),
+        # 4. bad_encoding of the key ID
+        ("kid-7-bytes", None, {**base, "kid": ref.b64url(sref.key_id(key)[:7])}, {}),
+        ("kid-9-bytes", None, {**base, "kid": ref.b64url(sref.key_id(key) + b"\x00")}, {}),
+        ("kid-padded", None, {**base, "kid": base["kid"] + "="}, {}),
+        ("kid-trailing-bits", "Not the canonical encoding: an unused bit is set.", kid_trailing, {}),
+        # 5. other_record_key: never rewritten with this key
+        ("other-key", "Sealed with another record key, for example before a rotation.", sealed_by_other, {}),
+        (
+            "other-key-for-this-reader",
+            "The same record read by a device that holds the other key.",
+            base,
+            {"key": "other"},
+        ),
+        (
+            "other-key-bad-nonce",
+            "The key ID is checked before the nonce: another key's record is never rewritten.",
+            {**sealed_by_other, "nonce": ref.b64url(bytes(range(23)))},
+            {},
+        ),
+        # 6. bad_encoding of the nonce and the ciphertext
+        ("nonce-23-bytes", None, {**base, "nonce": ref.b64url(bytes(range(23)))}, {}),
+        ("nonce-25-bytes", None, {**base, "nonce": ref.b64url(bytes(range(25)))}, {}),
+        ("nonce-padded", None, {**base, "nonce": ref.b64url(bytes(range(23))) + "="}, {}),
+        ("ciphertext-trailing-bits", "Not the canonical encoding: an unused bit is set.", trailing, {}),
+        ("ciphertext-standard-base64", "+ and / of standard base64.", standard_b64, {}),
+        ("ciphertext-15-bytes", "Shorter than the tag.", with_ciphertext(raw[:15]), {}),
+        ("ciphertext-empty", None, with_ciphertext(b""), {}),
+        # 7. bad_tag
+        ("changed-ciphertext", None, with_ciphertext(flip(raw, 0)), {}),
+        ("changed-tag", None, with_ciphertext(flip(raw, len(raw) - 1)), {}),
+        ("truncated", "One byte of plaintext missing.", with_ciphertext(raw[1:]), {}),
+        ("other-nonce", "The nonce of another record.", {**base, "nonce": sealed_of["unicode"]["nonce"]}, {}),
+        ("other-room", "Moved to another room.", base, {"room_id": other_room}),
+        ("other-account", "Read by another account.", base, {"user_id": other_user}),
+        ("other-ctx", "Read as another kind of record.", base, {"ctx": other_ctx}),
+        (
+            "kid-of-the-other-key",
+            "The key ID changed to the other key's: the reader with the other key cannot open it either.",
+            {**base, "kid": ref.b64url(sref.key_id(other_key))},
+            {"key": "other"},
+        ),
+        # 8. not_canonical
+        ("plaintext-empty", None, sealed_plaintext(b"", "sealed empty"), {}),
+        (
+            "plaintext-whitespace",
+            None,
+            sealed_plaintext(f'{{"room_id": "{room}"}}'.encode(), "sealed whitespace"),
+            {},
+        ),
+        (
+            "plaintext-key-order",
+            None,
+            sealed_plaintext(f'{{"v":1,"room_id":"{room}"}}'.encode(), "sealed order"),
+            {},
+        ),
+        (
+            "plaintext-duplicate-key",
+            None,
+            sealed_plaintext(f'{{"room_id":"{room}","room_id":"{room}"}}'.encode(), "sealed duplicate"),
+            {},
+        ),
+        (
+            "plaintext-float",
+            None,
+            sealed_plaintext(f'{{"room_id":"{room}","v":1.0}}'.encode(), "sealed float"),
+            {},
+        ),
+        (
+            "plaintext-array",
+            "Canonical JSON, but not an object.",
+            sealed_plaintext(f'["{room}"]'.encode(), "sealed array"),
+            {},
+        ),
+        ("plaintext-not-utf8", None, sealed_plaintext(b'{"room_id":"' + bytes([0xFF]) + b'"}', "sealed utf8"), {}),
+        (
+            "plaintext-too-deep",
+            "129 levels: beyond the limits of canonical JSON.",
+            sealed_plaintext(
+                ('{"a":' + "[" * 128 + "]" * 128 + ',"room_id":"' + room + '"}').encode(), "sealed deep"
+            ),
+            {},
+        ),
+        # 9. room_mismatch
+        (
+            "plaintext-other-room",
+            "Sealed for this room, but the record names another one.",
+            sealed_plaintext(ref.canonical_json({"room_id": other_room, "v": 1}), "sealed other room id"),
+            {},
+        ),
+        (
+            "plaintext-no-room",
+            None,
+            sealed_plaintext(ref.canonical_json({"v": 1}), "sealed no room id"),
+            {},
+        ),
+    ]
+
+    open_cases = []
+    for case_id, note, sealed, overrides in opens:
+        reader = {"key": "record", "ctx": ctx, "user_id": user, "room_id": room, **overrides}
+        result = sref.open_record(keys[reader["key"]], reader["ctx"], reader["user_id"], reader["room_id"], sealed)
+        case = {"id": case_id}
+        if note:
+            case["note"] = note
+        case.update({"key": reader["key"], "ctx": reader["ctx"], "user_id": reader["user_id"], "room_id": reader["room_id"]})
+        case["sealed"] = sealed
+        if isinstance(result, dict):
+            case["result"] = "valid"
+            case["record"] = result
+        else:
+            case["result"] = result
+        open_cases.append(case)
+
+    # Envelopes as JSON text, as account data arrives: opened after a strict parse.
+    base_text = json.dumps(base)
+
+    def text_with(old: str, replacement: str) -> str:
+        assert base_text.count(old) == 1, old
+        return base_text.replace(old, replacement)
+
+    texts: list[tuple[str, str | None, str]] = [
+        ("valid-text", "Whitespace and the order of the fields do not matter in the envelope.", base_text),
+        (
+            "v-float",
+            "2.0 is no integer of canonical JSON: malformed, not a newer format.",
+            text_with('"v": 1', '"v": 2.0'),
+        ),
+        ("v-one-float", "1.0 is not 1.", text_with('"v": 1', '"v": 1.0')),
+        (
+            "v-huge-integer",
+            "2^63: beyond the limits of canonical JSON and of a signed 64-bit integer, not a newer format.",
+            text_with('"v": 1', f'"v": {2**63}'),
+        ),
+        (
+            "duplicate-v",
+            "A parser that keeps the last value would see a newer format, one that keeps the first a valid record.",
+            base_text[:-1] + ', "v": 2}',
+        ),
+        (
+            "lone-surrogate",
+            "In format: malformed, not a newer format.",
+            text_with('"usir-sealed-v1"', '"usir-sealed-v\\ud800"'),
+        ),
+        ("not-json", None, base_text[:-1]),
+        (
+            "depth-128",
+            "Nested 128 levels deep, the envelope being level 1: within the limits, so a newer format, "
+            "which is never rewritten.",
+            '{"v": 2, "format": "usir-sealed-v2", "box": ' + "[" * 127 + "]" * 127 + "}",
+        ),
+        (
+            "depth-129",
+            "One level more: malformed, which may be rewritten, not a newer format.",
+            '{"v": 2, "format": "usir-sealed-v2", "box": ' + "[" * 128 + "]" * 128 + "}",
+        ),
+    ]
+    text_cases = []
+    for case_id, note, text in texts:
+        result = sref.open_text(key, ctx, user, room, text)
+        case = {"id": case_id}
+        if note:
+            case["note"] = note
+        case.update({"key": "record", "ctx": ctx, "user_id": user, "room_id": room, "text": text})
+        if isinstance(result, dict):
+            case["result"] = "valid"
+            case["record"] = result
+        else:
+            case["result"] = result
+        text_cases.append(case)
+
+    return vector_file(
+        "sealed/sealed.json",
+        "contracts/formats/sealed-record.md",
+        "usir-sealed-v1: the encryption key and key ID derived from each record key (derive), "
+        "sealing records with the nonce given (seal), and opening them (open, with the reason "
+        "code of the first check that fails). texts holds envelopes as JSON text, opened after "
+        "a strict parse: a parse that fails, or a value outside the limits of canonical JSON, "
+        "is malformed. keys holds the record keys by name; every case names the key, ctx, "
+        "user_id and room_id of the reader. Public test values only.",
+        keys={name: ref.b64url(value) for name, value in keys.items()},
+        derive=derive,
+        seal=seals,
+        open=open_cases,
+        texts=text_cases,
+    )
+
+
 GENERATORS = {
     "identity/mnemonic.json": identity_mnemonic,
     "identity/derive.json": identity_derive,
@@ -1103,4 +1646,5 @@ GENERATORS = {
     "identity/rotation-proof.json": identity_rotation_proof,
     "oidc-nonce/reauth.json": oidc_reauth,
     "links/links.json": links_links,
+    "sealed/sealed.json": sealed_sealed,
 }
