@@ -28,6 +28,14 @@
 //! [`MatrixHarness::reauth_credential`]); on the development server those
 //! register with the Google stand-in, which the server limits per client
 //! address, so only these cases use them.
+//!
+//! The cases of the key backup read its versions as the server shows them
+//! ([`MatrixHarness::key_backup`]). The real client uploads room keys in
+//! the background after a sync, so they wait for a version to hold the
+//! room keys before another device reads it. A device that does not have a
+//! room key asks the account's other devices for it, and those that sync
+//! afterwards could pass it on: so once a device that restores from the
+//! backup exists, the devices that hold the room keys sync no more.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -80,6 +88,15 @@ impl TestAccount {
     }
 }
 
+/// A version of an account's key backup as the server shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KeyBackupVersion {
+    /// The version, as the server names it.
+    pub version: String,
+    /// How many room keys it holds.
+    pub count: u64,
+}
+
 /// What a conformance run needs from the implementation under test.
 #[async_trait]
 pub trait MatrixHarness: Send + Sync {
@@ -98,6 +115,11 @@ pub trait MatrixHarness: Send + Sync {
     /// The server changes the global account data `event_type` of
     /// `account`, as a dishonest one could.
     async fn put_account_data(&self, account: &TestAccount, event_type: &str, content: Value);
+
+    /// Version `version` of the key backup of `account` as the server shows
+    /// it (`GET /room_keys/version/{version}`), or the current version for
+    /// `None`; `None` when there is no such version.
+    async fn key_backup(&self, account: &TestAccount, version: Option<&str>) -> Option<KeyBackupVersion>;
 
     /// `sender` sends an unencrypted to-device message to every device of
     /// `receiver`, as an account without device keys does (the service
@@ -203,6 +225,10 @@ macro_rules! matrix_conformance_tests {
             cross_signing_resets_after_a_second_verification,
             first_cross_signing_keys_need_no_verification,
             outbound_room_keys_can_be_discarded,
+            room_keys_come_back_from_the_key_backup,
+            room_keys_move_to_a_new_key_backup_version,
+            key_backup_restores_need_the_current_key,
+            restored_room_keys_count_as_unseen,
         );
     };
     (@cases $harness:expr; $($case:ident),* $(,)?) => {
@@ -2908,4 +2934,307 @@ pub async fn outbound_room_keys_can_be_discarded(harness: &dyn MatrixHarness) {
     };
     assert_eq!(session(&first).await, session(&second).await, "one session before");
     assert_ne!(session(&second).await, session(&third).await, "a new one after");
+}
+
+// -- the key backup ---------------------------------------------------------------
+
+/// Syncs `uploader` until the server's current key backup version holds
+/// `count` room keys: a device uploads the room keys it holds to the
+/// version whose key it holds after a sync, the real client in the
+/// background.
+async fn backed_up(harness: &dyn MatrixHarness, uploader: &TestAccount, count: u64) -> KeyBackupVersion {
+    for _ in 0..harness.max_syncs() {
+        uploader.matrix.sync_once(harness.sync_timeout()).await.expect("sync");
+        if let Some(current) = harness.key_backup(uploader, None).await
+            && current.count >= count
+        {
+            return current;
+        }
+    }
+    panic!(
+        "the key backup of {} does not hold {count} room keys after {} syncs",
+        uploader.user_id,
+        harness.max_syncs()
+    );
+}
+
+/// How many Megolm sessions encrypted `events` of `room`, from `holder`,
+/// which has them all.
+async fn session_count(holder: &TestAccount, room: &RoomId, events: &[&EventId]) -> u64 {
+    let events: Vec<EventId> = events.iter().map(|event| (*event).clone()).collect();
+    let exports = holder
+        .crypto
+        .export_room_keys(room, &events)
+        .await
+        .expect("export the sessions");
+    u64::try_from(exports.len()).expect("a count")
+}
+
+/// A new device of `account` that synced once and recovered the keys of
+/// secret storage with `secret`, the key of the current key backup
+/// version among them.
+async fn recovered_device(harness: &dyn MatrixHarness, account: &TestAccount, secret: &RecoverySecret) -> TestAccount {
+    let device = harness.new_device(account).await;
+    device.matrix.sync_once(harness.sync_timeout()).await.expect("sync");
+    assert_eq!(
+        device.crypto.recover(secret).await.expect("recover"),
+        RecoveryOutcome::Complete
+    );
+    device
+}
+
+/// `reader` fetches `event` of `room` and reads it, with `body`.
+async fn fetches(reader: &TestAccount, room: &RoomId, event: &EventId, body: &str) {
+    let got = reader.matrix.event(room, event).await.expect("fetch the message");
+    assert!(
+        matches!(got.encryption, EventEncryption::Decrypted { .. }),
+        "{} cannot read {body:?}: {:?}",
+        reader.user_id,
+        got.encryption
+    );
+    assert_eq!(got.content["body"], body);
+}
+
+/// `reader` fetches `event` of `room` only as ciphertext.
+async fn fetches_ciphertext(reader: &TestAccount, room: &RoomId, event: &EventId) {
+    let got = reader.matrix.event(room, event).await.expect("fetch the message");
+    assert_eq!(
+        got.encryption,
+        EventEncryption::UnableToDecrypt,
+        "{} has the room key",
+        reader.user_id
+    );
+}
+
+/// A device that recovered the key of the key backup reads earlier
+/// messages only once it restores their room keys from there: the
+/// sessions of the rooms it knows from its syncs, not those of a room the
+/// account left before the device logged in. Run again, the restore
+/// imports nothing.
+pub async fn room_keys_come_back_from_the_key_backup(harness: &dyn MatrixHarness) {
+    let (alice, bob, room) = shared_encrypted_room(harness).await;
+    let key = new_recovery_key(&alice);
+    alice.crypto.enable_recovery(&key).await.expect("enable recovery");
+    alice.crypto.reset_key_backup(&key).await.expect("a key backup");
+    let from_alice = send_text(&alice, &room, "from alice").await;
+    let from_bob = send_text(&bob, &room, "from bob").await;
+    sees_all(harness, &alice, &[&from_alice, &from_bob]).await;
+    let sessions = session_count(&alice, &room, &[&from_alice, &from_bob]).await;
+    assert_eq!(sessions, 2, "a session of each sender");
+    // A room that the account leaves before its next device logs in.
+    let left = encrypted_room(harness, &alice, &[&bob]).await;
+    register_peer(harness, &alice, &bob, &left).await;
+    send_text(&alice, &left, "in a room left before").await;
+    alice.matrix.leave(&left).await.expect("leave");
+    backed_up(harness, &alice, sessions + 1).await;
+
+    let second = recovered_device(harness, &alice, &key).await;
+    fetches_ciphertext(&second, &room, &from_alice).await;
+    fetches_ciphertext(&second, &room, &from_bob).await;
+    assert_eq!(
+        second.crypto.restore_room_keys_from_backup().await.expect("restore"),
+        sessions,
+        "only the room this device knows"
+    );
+    fetches(&second, &room, &from_alice, "from alice").await;
+    fetches(&second, &room, &from_bob, "from bob").await;
+    assert_eq!(
+        second
+            .crypto
+            .restore_room_keys_from_backup()
+            .await
+            .expect("restore again"),
+        0
+    );
+}
+
+/// Step 5 of a key rotation (C7 `identity.md`) on a device that recovered
+/// the keys: it restores the room keys of the current key backup version,
+/// starts a new version under the new secret, which it uploads them to,
+/// and deletes the old version. A third device that recovers with the new
+/// secret reads the earlier messages from the new version alone. Each step
+/// can be run again.
+pub async fn room_keys_move_to_a_new_key_backup_version(harness: &dyn MatrixHarness) {
+    let (alice, bob, room) = shared_encrypted_room(harness).await;
+    let old_key = new_recovery_key(&alice);
+    alice.crypto.enable_recovery(&old_key).await.expect("enable recovery");
+    alice.crypto.reset_key_backup(&old_key).await.expect("a key backup");
+    let from_alice = send_text(&alice, &room, "from alice").await;
+    let from_bob = send_text(&bob, &room, "from bob").await;
+    sees_all(harness, &alice, &[&from_alice, &from_bob]).await;
+    let sessions = session_count(&alice, &room, &[&from_alice, &from_bob]).await;
+    let old = backed_up(harness, &alice, sessions).await;
+
+    let second = recovered_device(harness, &alice, &old_key).await;
+    assert_eq!(
+        second.crypto.restore_room_keys_from_backup().await.expect("restore"),
+        sessions
+    );
+    let new_key = new_recovery_key(&alice);
+    second
+        .crypto
+        .change_recovery_secret(&old_key, &new_key)
+        .await
+        .expect("change the secret");
+    second
+        .crypto
+        .reset_key_backup(&new_key)
+        .await
+        .expect("a new key backup version");
+    let new = backed_up(harness, &second, sessions).await;
+    assert_ne!(new.version, old.version);
+    assert_eq!(new.count, sessions, "the restored room keys are in the new version");
+    assert_eq!(
+        harness.key_backup(&alice, Some(&old.version)).await,
+        Some(old.clone()),
+        "the old version stays until it is deleted"
+    );
+    assert_eq!(
+        second
+            .crypto
+            .restore_room_keys_from_backup()
+            .await
+            .expect("restore again"),
+        0,
+        "nothing new in the new version"
+    );
+    second
+        .crypto
+        .delete_other_key_backups()
+        .await
+        .expect("delete the old version");
+    assert_eq!(harness.key_backup(&alice, Some(&old.version)).await, None);
+    second.crypto.delete_other_key_backups().await.expect("delete again");
+    assert_eq!(harness.key_backup(&alice, None).await, Some(new));
+
+    let third = recovered_device(harness, &alice, &new_key).await;
+    fetches_ciphertext(&third, &room, &from_alice).await;
+    assert_eq!(
+        third.crypto.restore_room_keys_from_backup().await.expect("restore"),
+        sessions
+    );
+    fetches(&third, &room, &from_alice, "from alice").await;
+    fetches(&third, &room, &from_bob, "from bob").await;
+}
+
+/// Restoring room keys and deleting the other key backup versions both
+/// need the key of the current version on this device: without a key
+/// backup they fail with `M_NOT_FOUND`, without the key or with the key of
+/// an earlier version with `USIR_MATRIX_BACKUP_KEY_MISSING`, and then
+/// nothing is deleted. With one version, the deletion leaves it.
+pub async fn key_backup_restores_need_the_current_key(harness: &dyn MatrixHarness) {
+    let alice = cross_signed_account(harness).await;
+    assert_refused(
+        alice.crypto.restore_room_keys_from_backup().await,
+        ErrorKind::NotFound,
+        M_NOT_FOUND,
+        "a restore without a key backup",
+    );
+    assert_refused(
+        alice.crypto.delete_other_key_backups().await,
+        ErrorKind::NotFound,
+        M_NOT_FOUND,
+        "a deletion without a key backup",
+    );
+    let key = new_recovery_key(&alice);
+    alice.crypto.enable_recovery(&key).await.expect("enable recovery");
+    alice.crypto.reset_key_backup(&key).await.expect("a key backup");
+    let first = harness.key_backup(&alice, None).await.expect("the first version");
+    alice
+        .crypto
+        .delete_other_key_backups()
+        .await
+        .expect("delete without another version");
+    assert_eq!(harness.key_backup(&alice, None).await, Some(first.clone()));
+    assert_eq!(
+        alice.crypto.restore_room_keys_from_backup().await.expect("restore"),
+        0,
+        "this device has every room key"
+    );
+
+    let second = harness.new_device(&alice).await;
+    assert_refused(
+        second.crypto.restore_room_keys_from_backup().await,
+        ErrorKind::Conflict,
+        codes::BACKUP_KEY_MISSING,
+        "a restore without the backup key",
+    );
+    assert_refused(
+        second.crypto.delete_other_key_backups().await,
+        ErrorKind::Conflict,
+        codes::BACKUP_KEY_MISSING,
+        "a deletion without the backup key",
+    );
+    assert_eq!(
+        second.crypto.recover(&key).await.expect("recover"),
+        RecoveryOutcome::Complete
+    );
+    alice
+        .crypto
+        .reset_key_backup(&key)
+        .await
+        .expect("another version on the first device");
+    let current = harness.key_backup(&alice, None).await.expect("the second version");
+    assert_ne!(current.version, first.version);
+    assert_refused(
+        second.crypto.restore_room_keys_from_backup().await,
+        ErrorKind::Conflict,
+        codes::BACKUP_KEY_MISSING,
+        "a restore with the key of an earlier version",
+    );
+    assert_refused(
+        second.crypto.delete_other_key_backups().await,
+        ErrorKind::Conflict,
+        codes::BACKUP_KEY_MISSING,
+        "a deletion with the key of an earlier version",
+    );
+    assert_eq!(
+        harness.key_backup(&alice, Some(&first.version)).await,
+        Some(first.clone()),
+        "nothing deleted"
+    );
+    alice
+        .crypto
+        .delete_other_key_backups()
+        .await
+        .expect("delete the first version");
+    assert_eq!(harness.key_backup(&alice, Some(&first.version)).await, None);
+    assert_eq!(harness.key_backup(&alice, None).await, Some(current));
+}
+
+/// Room keys restored from the key backup do not count as seen used (ADR
+/// 0009): a history invite from the restoring device hands over the
+/// session of a message it sent after the cutoff, but not one the backup
+/// brought back whose messages it saw only before the cutoff.
+pub async fn restored_room_keys_count_as_unseen(harness: &dyn MatrixHarness) {
+    let operator = harness.new_account().await;
+    let alice = cross_signed_account(harness).await;
+    let bob = cross_signed_account(harness).await;
+    let dave = cross_signed_account(harness).await;
+    let room = encrypted_room(harness, &operator, &[&alice, &bob]).await;
+    set_rule(harness, &alice, &room, KeyRule::Community).await;
+    set_rule(harness, &bob, &room, KeyRule::Community).await;
+    let key = new_recovery_key(&alice);
+    alice.crypto.enable_recovery(&key).await.expect("enable recovery");
+    alice.crypto.reset_key_backup(&key).await.expect("a key backup");
+    let earlier = send_text(&bob, &room, "before the cutoff").await;
+    sees(harness, &alice, &earlier).await;
+    let topic = StateEvent::new("m.room.topic", json!({ "topic": "the cutoff" }));
+    let topic = operator.matrix.send_state(&room, topic).await.expect("set the topic");
+    let since = sees(harness, &alice, &topic).await.origin_server_ts;
+    backed_up(harness, &alice, 1).await;
+
+    let second = recovered_device(harness, &alice, &key).await;
+    assert_eq!(second.crypto.restore_room_keys_from_backup().await.expect("restore"), 1);
+    fetches(&second, &room, &earlier, "before the cutoff").await;
+    set_rule(harness, &second, &room, KeyRule::Community).await;
+    let later = send_text(&second, &room, "after the cutoff").await;
+    second
+        .matrix
+        .invite_with_history(&room, &dave.user_id, since)
+        .await
+        .expect("invite with history");
+    join_after_invite(harness, &dave, &room).await;
+    fetches(&dave, &room, &later, "after the cutoff").await;
+    fetches_ciphertext(&dave, &room, &earlier).await;
 }

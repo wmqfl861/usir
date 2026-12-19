@@ -97,6 +97,13 @@ pub mod codes {
     /// The server refused the credential of a second verification: expired,
     /// used, or of another account or UIA session.
     pub const REAUTH_REFUSED: &str = "USIR_MATRIX_REAUTH_REFUSED";
+    /// This device does not hold the key of the server's current key backup
+    /// version: it has none, or that of an earlier version
+    /// ([`crate::CryptoGateway::restore_room_keys_from_backup`],
+    /// [`crate::CryptoGateway::delete_other_key_backups`]).
+    /// [`crate::CryptoGateway::recover`] restores it when secret storage
+    /// holds it.
+    pub const BACKUP_KEY_MISSING: &str = "USIR_MATRIX_BACKUP_KEY_MISSING";
 
     /// Every code of this module.
     pub const ALL: &[&str] = &[
@@ -114,6 +121,7 @@ pub mod codes {
         CROSS_SIGNING_MISMATCH,
         CROSS_SIGNING_RESET_NOT_STARTED,
         REAUTH_REFUSED,
+        BACKUP_KEY_MISSING,
     ];
 }
 

@@ -29,12 +29,20 @@
 //! rotation (C7 `identity.md`) takes these as separate steps
 //! ([`Recovery::add_key`], [`Recovery::set_default`],
 //! [`Recovery::remove_others`]), with others between them.
+//!
+//! The room keys of the key backup come back through the SDK's download of
+//! one room's keys, which imports them as backed up in the version they
+//! came from ([`Recovery::restore_room_keys`]). Other versions are deleted
+//! by asking for each lower version number, because the Matrix API lists
+//! none ([`Recovery::delete_other_backups`]).
 
 use std::collections::BTreeSet;
 
+use futures::lock::Mutex as AsyncMutex;
+use futures::{FutureExt, StreamExt};
 use matrix_sdk::Client;
-use matrix_sdk::ruma::OwnedUserId;
-use matrix_sdk::ruma::api::client::backup::get_latest_backup_info;
+use matrix_sdk::HttpError;
+use matrix_sdk::ruma::api::client::backup::{delete_backup_version, get_backup_info, get_latest_backup_info};
 use matrix_sdk::ruma::api::error::ErrorKind as RumaErrorKind;
 use matrix_sdk::ruma::events::secret::request::SecretName;
 use matrix_sdk::ruma::events::secret_storage::key::{
@@ -42,6 +50,8 @@ use matrix_sdk::ruma::events::secret_storage::key::{
 };
 use matrix_sdk::ruma::events::{EventContentFromType, GlobalAccountDataEventType};
 use matrix_sdk::ruma::serde::{Base64, Raw};
+use matrix_sdk::ruma::{OwnedRoomId, OwnedUserId};
+use matrix_sdk_base::EncryptionState;
 use matrix_sdk_base::crypto::olm::PrivateCrossSigningIdentity;
 use matrix_sdk_base::crypto::secret_storage::{AesHmacSha2EncryptedData, DecodeError, SecretStorageKey};
 use matrix_sdk_base::crypto::store::DynCryptoStore;
@@ -137,6 +147,40 @@ fn mismatch() -> UsirError {
         codes::CROSS_SIGNING_MISMATCH,
         "the stored cross-signing keys are not the account's current ones",
     )
+}
+
+fn no_backup() -> UsirError {
+    UsirError::new(
+        ErrorKind::NotFound,
+        client_codes::M_NOT_FOUND,
+        "the account has no key backup",
+    )
+}
+
+fn backup_key_missing() -> UsirError {
+    UsirError::new(
+        ErrorKind::Conflict,
+        codes::BACKUP_KEY_MISSING,
+        "this device does not hold the key of the current key backup version",
+    )
+}
+
+/// The highest current key backup version below which
+/// [`Recovery::delete_other_backups`] asks for every version: a request
+/// each.
+const MAX_BACKUP_VERSION: u64 = 1000;
+
+/// The number of key backup version `version` as Synapse writes it, a
+/// decimal number from 1 without a sign or leading zeros, when it is at
+/// most [`MAX_BACKUP_VERSION`].
+fn backup_number(version: &str) -> Option<u64> {
+    let number: u64 = version.parse().ok()?;
+    (number.to_string() == version && (1..=MAX_BACKUP_VERSION).contains(&number)).then_some(number)
+}
+
+/// The server answered 404 `M_NOT_FOUND`: there is no such version.
+fn not_found(err: &HttpError) -> bool {
+    err.client_api_error_kind() == Some(&RumaErrorKind::NotFound)
 }
 
 fn store_error(step: &str, err: impl std::fmt::Display) -> UsirError {
@@ -906,6 +950,88 @@ impl Recovery<'_> {
         vault.store(self.client, BACKUP, text.as_bytes()).await
     }
 
+    /// The server's current key backup version, which this device must
+    /// hold the key of.
+    async fn held_backup(&self) -> Result<(String, RoomKeyBackupInfo)> {
+        let current = self.current_backup().await?.ok_or_else(no_backup)?;
+        if self.held_backup_key(Some(&current)).await?.is_none() {
+            return Err(backup_key_missing());
+        }
+        Ok(current)
+    }
+
+    /// Imports the room keys of the current key backup version for every
+    /// room this device knows from its syncs but those it knows to be
+    /// unencrypted; returns how many it imported.
+    ///
+    /// The SDK downloads the keys of one room from the version whose key
+    /// this device holds, the current one as checked here, and imports
+    /// those it lacks or has only from a later message index, marked as
+    /// backed up in that version. It reports what it imported only on a
+    /// broadcast channel of its own, before the download returns. The only
+    /// other downloads here are those of history invites (the download
+    /// strategy is the SDK's default, manual), which hold `downloads` as
+    /// each room's download here does, so what the channel holds after a
+    /// download is that download's.
+    pub(crate) async fn restore_room_keys(&self, downloads: &AsyncMutex<()>) -> Result<u64> {
+        self.held_backup().await?;
+        let mut rooms: Vec<OwnedRoomId> = self
+            .client
+            .rooms()
+            .iter()
+            .filter(|room| !matches!(room.encryption_state(), EncryptionState::NotEncrypted))
+            .map(|room| room.room_id().to_owned())
+            .collect();
+        rooms.sort();
+        let backups = self.client.encryption().backups();
+        let mut restored: usize = 0;
+        for room in rooms {
+            let _one_at_a_time = downloads.lock().await;
+            let imported = backups.room_keys_for_room_stream(&room);
+            let mut imported = std::pin::pin!(imported);
+            backups
+                .download_room_keys_for_room(&room)
+                .await
+                .map_err(|e| sdk("restore room keys from the key backup", e))?;
+            loop {
+                match imported.next().now_or_never() {
+                    Some(Some(Ok(sessions))) => restored += sessions.values().map(BTreeSet::len).sum::<usize>(),
+                    // A receiver that lagged behind: not with one download
+                    // at a time.
+                    Some(Some(Err(_))) => {}
+                    _ => break,
+                }
+            }
+        }
+        Ok(u64::try_from(restored).unwrap_or(u64::MAX))
+    }
+
+    /// Deletes the key backup versions below the current one that the
+    /// server still has, newest first. Synapse numbers an account's
+    /// versions 1, 2, 3 and so on, and never gives a number twice: a
+    /// version below the current one is either deleted already or deleted
+    /// here.
+    pub(crate) async fn delete_other_backups(&self) -> Result<()> {
+        let (version, _) = self.held_backup().await?;
+        let current = backup_number(&version)
+            .ok_or_else(|| UsirError::unsupported("the server's key backup versions cannot be listed"))?;
+        for number in (1..current).rev() {
+            let older = number.to_string();
+            match self.client.send(get_backup_info::v3::Request::new(older.clone())).await {
+                Ok(_) => {}
+                Err(e) if not_found(&e) => continue,
+                Err(e) => return Err(http_error("read an earlier key backup version", &e)),
+            }
+            match self.client.send(delete_backup_version::v3::Request::new(older)).await {
+                // Gone meanwhile counts as deleted.
+                Ok(_) => {}
+                Err(e) if not_found(&e) => {}
+                Err(e) => return Err(http_error("delete an earlier key backup version", &e)),
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) async fn app_secret(&self, recovery: &RecoverySecret, name: &str) -> Result<Option<SecretBytes>> {
         check_secret_name(name)?;
         // As in a recovery, not only the default key.
@@ -1053,6 +1179,29 @@ mod tests {
         assert!(passphrase.get("bits").is_none_or(|bits| *bits == PBKDF2_BITS));
         assert_eq!(passphrase["salt"].as_str().map(str::len), Some(32));
         check_description(&content).unwrap();
+    }
+
+    /// Only Synapse's version numbers, and only those below which a
+    /// deletion asks for at most 999 versions.
+    #[test]
+    fn key_backup_versions_are_counted_from_one() {
+        assert_eq!(backup_number("1"), Some(1));
+        assert_eq!(backup_number("17"), Some(17));
+        assert_eq!(backup_number("1000"), Some(MAX_BACKUP_VERSION));
+        for version in [
+            "0",
+            "1001",
+            "05",
+            "+5",
+            "-1",
+            "5.0",
+            " 5",
+            "",
+            "abc",
+            "18446744073709551616",
+        ] {
+            assert_eq!(backup_number(version), None, "{version:?}");
+        }
     }
 
     #[test]

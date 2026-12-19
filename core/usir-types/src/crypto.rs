@@ -21,12 +21,14 @@
 //! (step 2), [`CryptoGateway::set_default_recovery_key`] (step 4), then in
 //! step 5 a reset of cross-signing with a second verification
 //! ([`CryptoGateway::start_cross_signing_reset`],
-//! [`CryptoGateway::finish_cross_signing_reset`]) and
+//! [`CryptoGateway::finish_cross_signing_reset`]), the room keys moved to a
+//! new key backup version ([`CryptoGateway::restore_room_keys_from_backup`],
+//! [`CryptoGateway::reset_key_backup`] and
+//! [`CryptoGateway::delete_other_key_backups`], in this order) and
 //! [`CryptoGateway::remove_other_recovery_keys`], and in step 6
 //! [`CryptoGateway::discard_outbound_room_keys`].
 //!
-//! Still to add by WP3 for WP4: moving room keys to a new key backup
-//! version and deleting the old ones, verification states of devices and
+//! Still to add by WP3 for WP4: verification states of devices and
 //! identities, room key import and export, and events when an identity
 //! changes.
 
@@ -164,7 +166,8 @@ pub enum RecoveryState {
 pub enum RecoveryOutcome {
     /// The private cross-signing keys, and the key of the server's current
     /// key backup: this device signed itself and backs up its room keys
-    /// there.
+    /// there, and [`CryptoGateway::restore_room_keys_from_backup`] restores
+    /// the room keys from there.
     Complete,
     /// The private cross-signing keys only: there is no key backup, or
     /// secret storage holds no key for its current version.
@@ -392,15 +395,80 @@ pub trait CryptoGateway: Send + Sync {
         Err(UsirError::unsupported("change_recovery_secret"))
     }
 
+    /// Restores on this device the room keys of the server's current key
+    /// backup version: the Megolm sessions it does not have, or has only
+    /// from a later message index, of every room this device knows from its
+    /// syncs (rooms it is in or was invited to, and rooms it saw the account
+    /// leave) except those it knows to be unencrypted. Answers how many it
+    /// imported, 0 when it had them all. Rooms this device never synced,
+    /// such as those the account left before this device logged in, keep
+    /// their sessions in the backup only.
+    ///
+    /// Needs the key of the current version on this device, which
+    /// [`Self::recover`] restores ([`RecoveryOutcome::Complete`]) and
+    /// [`Self::reset_key_backup`] makes: fails with `NotFound`
+    /// (`M_NOT_FOUND`) when the account has no key backup, and with
+    /// `Conflict` [`codes::BACKUP_KEY_MISSING`] when this device has no key
+    /// or that of an earlier version; nothing is imported then.
+    ///
+    /// The imported sessions count as backed up in that version, and not
+    /// as seen used: a history invite
+    /// ([`crate::MatrixGateway::invite_with_history`]) hands one over only
+    /// once this device has seen it used at or after the cutoff, in a sync,
+    /// a fetched event or by paging back (ADR 0009).
+    ///
+    /// No request is retried: one that fails ends the call with its error,
+    /// and the sessions imported until then stay. Can be run again; what
+    /// this device has is not imported twice.
+    ///
+    /// In step 5 of a key rotation (C7 `identity.md`) this comes first,
+    /// then [`Self::reset_key_backup`], whose new version this device
+    /// uploads all its room keys to, these included, and last
+    /// [`Self::delete_other_key_backups`]. Run after the reset, it restores
+    /// from the new version, and the sessions that only the old one held
+    /// are deleted with it.
+    async fn restore_room_keys_from_backup(&self) -> Result<u64> {
+        Err(UsirError::unsupported("restore_room_keys_from_backup"))
+    }
+
     /// Starts a new version of the key backup with a new key, which this
     /// device then uploads all its room keys to, and stores the new key in
     /// secret storage under the current default key, opened with
     /// `recovery` (errors as [`Self::recover`]), replacing the old backup
-    /// key there. Earlier versions stay on the server. Can be run again
-    /// after a failure; each run starts another version.
+    /// key there. The upload runs in the background, starting with the next
+    /// sync, and goes on after a restart. Earlier versions stay on the
+    /// server until [`Self::delete_other_key_backups`]; their room keys
+    /// reach the new version only through this device, so a key rotation
+    /// first restores them ([`Self::restore_room_keys_from_backup`]). Can
+    /// be run again after a failure; each run starts another version.
     async fn reset_key_backup(&self, recovery: &RecoverySecret) -> Result<()> {
         let _ = recovery;
         Err(UsirError::unsupported("reset_key_backup"))
+    }
+
+    /// Deletes from the server every key backup version but the current
+    /// one, with the room keys they hold: in step 5 of a key rotation, after
+    /// [`Self::reset_key_backup`], the versions whose keys secret storage
+    /// held under the old secret. Never deletes the version that is current
+    /// when the call starts.
+    ///
+    /// Needs the key of the current version on this device, with the errors
+    /// of [`Self::restore_room_keys_from_backup`], so that the version that
+    /// stays is one this device backs up to; nothing is deleted otherwise.
+    ///
+    /// The Matrix API lists no versions. U社's server (Synapse) numbers each
+    /// account's versions 1, 2, 3 and so on and never gives a number twice,
+    /// so this asks for each lower number in turn and deletes the versions
+    /// the server still has. Fails with `Unsupported`, deleting nothing,
+    /// when the current version is not such a number of at most 1000: the
+    /// versions of another kind of server, or so many that a call would
+    /// take too long.
+    ///
+    /// No request is retried: one that fails ends the call with its error,
+    /// and what was deleted until then stays deleted. Can be run again, also
+    /// when no other version is left.
+    async fn delete_other_key_backups(&self) -> Result<()> {
+        Err(UsirError::unsupported("delete_other_key_backups"))
     }
 
     /// The app's secret `name`, decrypted with the first key that

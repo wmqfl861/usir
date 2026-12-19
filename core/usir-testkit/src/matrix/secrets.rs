@@ -16,10 +16,16 @@
 //! private cross-signing keys are made up from the public master key, so
 //! that a recovery tells the account's current keys from others.
 //!
-//! A key backup is only a version with a public key: room keys are not
-//! uploaded to it, and only its current version is kept.
+//! The key backup has versions numbered per account 1, 2, 3 and so on, as
+//! Synapse numbers them, never the same number twice; the highest version
+//! the server still has is the current one. A device that holds the key of
+//! the current version uploads the sessions it holds there when it syncs,
+//! as the real client does after a sync; a copy from an earlier message
+//! index replaces the one there. A restore gives a device the sessions of
+//! the rooms it knows from its syncs, without counting them as seen used
+//! (the history invites go by that).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use base64::Engine as _;
@@ -30,8 +36,9 @@ use usir_types::crypto::{
 };
 use usir_types::error::codes as client_codes;
 use usir_types::matrix::codes;
-use usir_types::{DeviceId, ErrorKind, MasterKey, Result, SecretBytes, UserId, UsirError};
+use usir_types::{DeviceId, ErrorKind, MasterKey, Result, RoomId, SecretBytes, UserId, UsirError};
 
+use super::conformance::KeyBackupVersion;
 use super::{Server, unknown_token};
 
 const ALGORITHM: &str = "m.secret_storage.v1.aes-hmac-sha2";
@@ -57,16 +64,40 @@ const MAX_SECRET_BYTES: usize = 64 * 1024;
 const RECOVERY_KEY_PREFIX: [u8; 2] = [0x8b, 0x01];
 const BASE58: &[u8; 58] = b"123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
 
-/// The current version of an account's key backup.
+/// The highest current version below which the real client asks for every
+/// version to delete it: higher ones it does not delete
+/// (`usir-matrix/src/recovery.rs`).
+const MAX_BACKUP_VERSION: u64 = 1000;
+
+/// The key backup of an account.
+#[derive(Default)]
+pub(super) struct KeyBackups {
+    /// The versions the server has, by number; the highest is the current
+    /// one.
+    versions: BTreeMap<u64, KeyBackup>,
+    /// The highest number given so far, also to a deleted version.
+    last: u64,
+}
+
+impl KeyBackups {
+    /// The current version and its number.
+    fn current(&self) -> Option<(u64, &KeyBackup)> {
+        self.versions.last_key_value().map(|(number, backup)| (*number, backup))
+    }
+}
+
+/// One version of an account's key backup.
 pub(super) struct KeyBackup {
-    version: String,
     /// Made up from the private key ([`backup_public_key`]).
     public_key: String,
+    /// The room keys uploaded to it: each session by its room and position
+    /// in the room's sessions, with the first message index of the copy.
+    room_keys: BTreeMap<(RoomId, usize), u32>,
 }
 
 /// The key of a key backup version that a device backs up to.
 pub(super) struct BackupKey {
-    version: String,
+    version: u64,
     private_key: String,
 }
 
@@ -123,6 +154,22 @@ fn mismatch() -> UsirError {
         ErrorKind::Conflict,
         codes::CROSS_SIGNING_MISMATCH,
         "the stored cross-signing keys are not the account's current ones",
+    )
+}
+
+fn no_backup() -> UsirError {
+    UsirError::new(
+        ErrorKind::NotFound,
+        client_codes::M_NOT_FOUND,
+        "the account has no key backup",
+    )
+}
+
+fn backup_key_missing() -> UsirError {
+    UsirError::new(
+        ErrorKind::Conflict,
+        codes::BACKUP_KEY_MISSING,
+        "this device does not hold the key of the current key backup version",
     )
 }
 
@@ -562,10 +609,27 @@ impl Server {
     /// version.
     fn held_backup_key(&self, user: &UserId, device: &DeviceId) -> Option<String> {
         let account = self.accounts.get(user)?;
-        let current = account.key_backup.as_ref()?;
+        let (version, current) = account.key_backups.current()?;
         let held = account.devices.get(device)?.backup_key.as_ref()?;
-        (held.version == current.version && backup_public_key(&held.private_key) == current.public_key)
+        (held.version == version && backup_public_key(&held.private_key) == current.public_key)
             .then(|| held.private_key.clone())
+    }
+
+    /// The number of the current key backup version, if `device` holds its
+    /// key.
+    fn held_backup_version(&self, user: &UserId, device: &DeviceId) -> Option<u64> {
+        self.held_backup_key(user, device)?;
+        Some(self.accounts.get(user)?.key_backups.current()?.0)
+    }
+
+    /// The number of the current key backup version, whose key `device`
+    /// must hold, as the real client checks before a restore or a deletion.
+    fn held_backup(&self, user: &UserId, device: &DeviceId) -> Result<u64> {
+        let account = self.accounts.get(user).ok_or_else(unknown_token)?;
+        if account.key_backups.current().is_none() {
+            return Err(no_backup());
+        }
+        self.held_backup_version(user, device).ok_or_else(backup_key_missing)
     }
 
     /// Writes `value` as the only copy of secret `name`.
@@ -645,7 +709,7 @@ impl Server {
         if self
             .accounts
             .get(user)
-            .is_some_and(|account| account.key_backup.is_some())
+            .is_some_and(|account| account.key_backups.current().is_some())
         {
             needed.push(BACKUP);
         }
@@ -706,14 +770,11 @@ impl Server {
         // An unreadable backup key leaves only the key backup out.
         let stored_backup = vault.decrypt(BACKUP, &self.copies(user, BACKUP)).unwrap_or(None);
         let account = self.accounts.get_mut(user).ok_or_else(unknown_token)?;
-        let backup = match (&account.key_backup, stored_backup) {
-            (Some(current), Some(stored)) => String::from_utf8(stored)
+        let backup = match (account.key_backups.current(), stored_backup) {
+            (Some((version, current)), Some(stored)) => String::from_utf8(stored)
                 .ok()
                 .filter(|key| backup_public_key(key) == current.public_key)
-                .map(|private_key| BackupKey {
-                    version: current.version.clone(),
-                    private_key,
-                }),
+                .map(|private_key| BackupKey { version, private_key }),
             _ => None,
         };
         let outcome = if backup.is_some() {
@@ -857,22 +918,123 @@ impl Server {
         self.remove_other_recovery_keys(user, new)
     }
 
+    /// A new version numbered after every earlier one, as Synapse does; the
+    /// device uploads its sessions there from its next sync on.
     pub(super) fn reset_key_backup(&mut self, user: &UserId, device: &DeviceId, secret: &RecoverySecret) -> Result<()> {
         let vault = self.open_default(user, secret)?;
         let n = self.next();
-        let version = n.to_string();
         let private_key = b64(&digest(&[b"backup key", &n.to_le_bytes()]));
         let account = self.accounts.get_mut(user).ok_or_else(unknown_token)?;
-        account.key_backup = Some(KeyBackup {
-            version: version.clone(),
-            public_key: backup_public_key(&private_key),
-        });
+        account.key_backups.last += 1;
+        let version = account.key_backups.last;
+        account.key_backups.versions.insert(
+            version,
+            KeyBackup {
+                public_key: backup_public_key(&private_key),
+                room_keys: BTreeMap::new(),
+            },
+        );
         account.devices.get_mut(device).ok_or_else(unknown_token)?.backup_key = Some(BackupKey {
             version,
             private_key: private_key.clone(),
         });
         self.store(user, &vault, BACKUP, private_key.as_bytes());
         Ok(())
+    }
+
+    /// `device` uploads the sessions it holds to the current key backup
+    /// version, if it holds its key, as the real client does after each
+    /// sync. A copy from an earlier message index replaces the one there.
+    pub(super) fn upload_room_keys(&mut self, user: &UserId, device: &DeviceId) {
+        let Some(version) = self.held_backup_version(user, device) else {
+            return;
+        };
+        let holder = (user.clone(), device.clone());
+        let mut held = Vec::new();
+        for (room_id, room) in &self.rooms {
+            for (position, session) in room.sessions.iter().enumerate() {
+                if let Some(first) = session.holders.get(&holder) {
+                    held.push(((room_id.clone(), position), *first));
+                }
+            }
+        }
+        let Some(backup) = self
+            .accounts
+            .get_mut(user)
+            .and_then(|account| account.key_backups.versions.get_mut(&version))
+        else {
+            return;
+        };
+        for (session, first) in held {
+            let copy = backup.room_keys.entry(session).or_insert(first);
+            *copy = (*copy).min(first);
+        }
+    }
+
+    /// Gives `device` the sessions of the current key backup version that
+    /// it lacks or has only from a later message index, in the rooms it
+    /// knows from its syncs; returns how many. They do not count as seen
+    /// used.
+    pub(super) fn restore_room_keys(&mut self, user: &UserId, device: &DeviceId) -> Result<u64> {
+        let version = self.held_backup(user, device)?;
+        let account = self.accounts.get(user).ok_or_else(unknown_token)?;
+        let known = &account.devices.get(device).ok_or_else(unknown_token)?.known_rooms;
+        let copies: Vec<((RoomId, usize), u32)> = account.key_backups.versions[&version]
+            .room_keys
+            .iter()
+            .filter(|((room, _), _)| known.contains(room))
+            .map(|(session, first)| (session.clone(), *first))
+            .collect();
+        let holder = (user.clone(), device.clone());
+        let mut restored = 0;
+        for ((room, position), first) in copies {
+            let Some(session) = self
+                .rooms
+                .get_mut(&room)
+                .and_then(|room| room.sessions.get_mut(position))
+            else {
+                continue;
+            };
+            match session.holders.get(&holder) {
+                Some(held) if *held <= first => {}
+                _ => {
+                    session.holders.insert(holder.clone(), first);
+                    restored += 1;
+                }
+            }
+        }
+        Ok(restored)
+    }
+
+    /// Deletes every key backup version but the current one, whose key
+    /// `device` must hold, with the real client's limit.
+    pub(super) fn delete_other_key_backups(&mut self, user: &UserId, device: &DeviceId) -> Result<()> {
+        let current = self.held_backup(user, device)?;
+        if current > MAX_BACKUP_VERSION {
+            return Err(UsirError::unsupported(
+                "the server's key backup versions cannot be listed",
+            ));
+        }
+        let account = self.accounts.get_mut(user).ok_or_else(unknown_token)?;
+        account.key_backups.versions.retain(|version, _| *version == current);
+        Ok(())
+    }
+
+    /// Key backup version `version` of `user`, or the current one, as the
+    /// server shows it.
+    pub(super) fn key_backup(&self, user: &UserId, version: Option<&str>) -> Option<KeyBackupVersion> {
+        let backups = &self.accounts.get(user)?.key_backups;
+        let (number, backup) = match version {
+            None => backups.current()?,
+            Some(text) => {
+                let number: u64 = text.parse().ok()?;
+                (number, backups.versions.get(&number)?)
+            }
+        };
+        Some(KeyBackupVersion {
+            version: number.to_string(),
+            count: u64::try_from(backup.room_keys.len()).unwrap_or(u64::MAX),
+        })
     }
 
     pub(super) fn app_secret(&self, user: &UserId, secret: &RecoverySecret, name: &str) -> Result<Option<SecretBytes>> {

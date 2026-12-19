@@ -13,8 +13,8 @@
 //! - [`KeyRuleCryptoStore`] answers `get_inbound_group_sessions_by_room_id`,
 //!   which the SDK only uses to build the key bundle of a history invite,
 //!   with the sessions [`crate::history`] lets through, and notes as used
-//!   now the sessions it saves from a key bundle and the room keys this
-//!   device sends with.
+//!   now the sessions it saves from a key bundle, never those from the key
+//!   backup, and the room keys this device sends with.
 //!
 //! The SDK upgrade checklists in `docs/adr/0008-key-recipient-rules.md` and
 //! `docs/adr/0009-history-key-bundles.md` list what to compare when the
@@ -486,12 +486,20 @@ impl CryptoStore for KeyRuleCryptoStore {
     }
 
     /// Saves imported sessions; those from a key bundle count as used now.
+    /// Sessions from the key backup come with the backup version: they
+    /// count as used only once this device sees them used (ADR 0009), also
+    /// a session from a key bundle that the backup gave an earlier message
+    /// index, which keeps the bundle's forwarder data when the SDK merges
+    /// the two.
     async fn save_inbound_group_sessions(
         &self,
         sessions: Vec<InboundGroupSession>,
         backed_up_to_version: Option<&str>,
     ) -> Result<(), Self::Error> {
-        let bundled = bundled(&sessions);
+        let bundled = match backed_up_to_version {
+            Some(_) => Vec::new(),
+            None => bundled(&sessions),
+        };
         self.inner
             .save_inbound_group_sessions(sessions, backed_up_to_version)
             .await?;
@@ -727,5 +735,76 @@ impl CryptoStore for KeyRuleCryptoStore {
 
     async fn get_size(&self) -> Result<Option<usize>, Self::Error> {
         self.inner.get_size().await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use matrix_sdk::ruma::{owned_device_id, owned_room_id, owned_user_id};
+    use matrix_sdk_base::crypto::olm::{ForwarderData, KnownSenderData, SenderData};
+    use matrix_sdk_base::crypto::store::{IntoCryptoStore, MemoryStore};
+    use matrix_sdk_base::crypto::types::EventEncryptionAlgorithm;
+    use matrix_sdk_base::crypto::vodozemac::Ed25519SecretKey;
+    use matrix_sdk_base::crypto::vodozemac::megolm::{GroupSession, SessionConfig};
+    use usir_testkit::clock::ManualClock;
+    use usir_types::{Clock, Timestamp};
+
+    use super::*;
+
+    /// A session of `room` as it comes in a key bundle (MSC4268): with the
+    /// forwarder's data.
+    fn bundled_session(room: &RoomId) -> InboundGroupSession {
+        let signing = Ed25519SecretKey::new();
+        let forwarder = ForwarderData::SenderUnverified(KnownSenderData {
+            user_id: owned_user_id!("@inviter:hs1.usir.test"),
+            device_id: Some(owned_device_id!("INVITER")),
+            master_key: Box::new(signing.public_key()),
+        });
+        InboundGroupSession::new(
+            Curve25519PublicKey::from_bytes([7; 32]),
+            signing.public_key(),
+            room,
+            &GroupSession::new(SessionConfig::version_1()).session_key(),
+            SenderData::unknown(),
+            Some(forwarder),
+            EventEncryptionAlgorithm::MegolmV1AesSha2,
+            None,
+            true,
+        )
+        .expect("a session")
+    }
+
+    /// Sessions saved with a backup version come from the key backup: even
+    /// with a bundle's forwarder data, which a merge keeps, they are not
+    /// seen used until this device sees them used. Without one, a bundled
+    /// session counts as used now.
+    #[test]
+    fn sessions_from_the_key_backup_are_not_seen_used() {
+        usir_testkit::block_on(async {
+            let clock = Arc::new(ManualClock::new(Timestamp::from_millis(1_000)));
+            let history = Arc::new(History::new(Some(clock.clone())));
+            let inner = MemoryStore::new().into_crypto_store();
+            let store = KeyRuleCryptoStore::new(Arc::clone(&inner), Arc::new(KeyRules::default()), history);
+            let room = owned_room_id!("!room:hs1.usir.test");
+
+            let restored = bundled_session(&room);
+            let restored_id = restored.session_id().to_owned();
+            store
+                .save_inbound_group_sessions(vec![restored], Some("1"))
+                .await
+                .expect("save from the key backup");
+            assert_eq!(history::seen(&*inner, &room, &restored_id).await.unwrap(), None);
+
+            let bundled = bundled_session(&room);
+            let bundled_id = bundled.session_id().to_owned();
+            store
+                .save_inbound_group_sessions(vec![bundled], None)
+                .await
+                .expect("save from a key bundle");
+            assert_eq!(
+                history::seen(&*inner, &room, &bundled_id).await.unwrap(),
+                Some(clock.now())
+            );
+        });
     }
 }

@@ -58,17 +58,21 @@
 //!
 //! Secret storage keeps the real client's account data and steps, with
 //! made-up cryptography (`secrets.rs`): a device holds the private
-//! cross-signing keys of the identity it set up or restored, and a key
-//! backup is only a version and its key. [`FakeMatrix::account_data`] and
-//! [`FakeMatrix::set_account_data`] read and change the account data as a
-//! dishonest server could.
+//! cross-signing keys of the identity it set up or restored.
+//! [`FakeMatrix::account_data`] and [`FakeMatrix::set_account_data`] read
+//! and change the account data as a dishonest server could. The key backup
+//! has versions numbered as Synapse numbers them, which a device that holds
+//! the current key uploads the sessions it holds to when it syncs, and a
+//! restore takes the sessions of the rooms a device knows from its syncs
+//! (those its account is in, was invited to or knocked on when it synced,
+//! and those it created or joined); [`FakeMatrix::key_backup`] shows a
+//! version as the server would.
 //!
 //! Events fetched by ID follow the history visibility as Synapse applies
 //! it. Not simulated: federation (test that with the local development
 //! environment), media, earlier messages in the sync of a member who just
-//! joined (fetch them by ID), key bundles that arrive after joining, room
-//! keys in the key backup, push. A new device starts with the invites of
-//! its account, nothing else.
+//! joined (fetch them by ID), key bundles that arrive after joining, push.
+//! A new device starts with the invites of its account, nothing else.
 
 pub mod conformance;
 mod secrets;
@@ -198,8 +202,8 @@ struct Account {
     room_account_data: BTreeMap<(RoomId, String), Value>,
     /// Global account data by type: secret storage (`secrets.rs`).
     account_data: BTreeMap<String, Value>,
-    /// The current version of the key backup.
-    key_backup: Option<secrets::KeyBackup>,
+    /// The versions of the key backup.
+    key_backups: secrets::KeyBackups,
     /// The profile fields written with `set_profile_field`.
     profile: BTreeMap<String, Value>,
 }
@@ -222,6 +226,11 @@ struct Device {
     private_keys: Option<MasterKey>,
     /// The key backup version the device backs up to, with its key.
     backup_key: Option<secrets::BackupKey>,
+    /// The rooms the device knows, as the real client keeps them from its
+    /// syncs: those its account was in, invited to or knocking on when it
+    /// synced, and those it created, joined or knocked on itself. They stay
+    /// known after a leave. A key backup restore covers these.
+    known_rooms: BTreeSet<RoomId>,
 }
 
 struct Room {
@@ -888,6 +897,38 @@ impl Server {
         }
     }
 
+    /// `device` knows `room` from now on, as the real client does after
+    /// creating, joining or knocking on it.
+    fn know_room(&mut self, room: &RoomId, device: &(UserId, DeviceId)) {
+        if let Some(device) = self
+            .accounts
+            .get_mut(&device.0)
+            .and_then(|a| a.devices.get_mut(&device.1))
+        {
+            device.known_rooms.insert(room.clone());
+        }
+    }
+
+    /// What a sync of `device` shows of the account's rooms: those it is
+    /// in, invited to or knocking on, as the real client's syncs do; a
+    /// first sync does not show the rooms left before it.
+    fn sync_rooms(&mut self, device: &(UserId, DeviceId)) {
+        let rooms: Vec<RoomId> = self
+            .rooms
+            .iter()
+            .filter(|(_, room)| {
+                matches!(
+                    room.members.get(&device.0),
+                    Some(Membership::Join | Membership::Invite | Membership::Knock)
+                )
+            })
+            .map(|(room_id, _)| room_id.clone())
+            .collect();
+        for room in rooms {
+            self.know_room(&room, device);
+        }
+    }
+
     /// `sender` invites `user` to `room`, as the server checks it.
     fn invite_member(&mut self, room: &RoomId, sender: &UserId, user: &UserId) -> Result<()> {
         self.require_joined(room, sender)?;
@@ -1227,6 +1268,13 @@ impl FakeMatrix {
         Ok(())
     }
 
+    /// Key backup version `version` of `user`, or the current one with
+    /// `None`, as the server shows it (`GET /room_keys/version`); `None`
+    /// when there is no such version.
+    pub fn key_backup(&self, user: &UserId, version: Option<&str>) -> Option<conformance::KeyBackupVersion> {
+        self.lock().key_backup(user, version)
+    }
+
     /// Test control: the server delivers an unencrypted to-device message
     /// from `sender` to `device` of `user`, or to all its devices with
     /// `None`, as for one sent through the client API. `sender` is any
@@ -1350,8 +1398,12 @@ impl MatrixGateway for FakeMatrixClient {
             .get_mut(&user)
             .and_then(|a| a.devices.get_mut(&device_id));
         let mut items = device.map(|d| std::mem::take(&mut d.inbox)).unwrap_or_default();
-        // The device has now seen these messages and their sessions used.
         let me = (user.clone(), device_id);
+        server.sync_rooms(&me);
+        // As the real client after a sync: the room keys the device holds go
+        // to its key backup.
+        server.upload_room_keys(&me.0, &me.1);
+        // The device has now seen these messages and their sessions used.
         for item in &items {
             if let SyncItem::Timeline(event) = item
                 && let Some(room) = server.rooms.get_mut(&event.room_id)
@@ -1429,6 +1481,7 @@ impl MatrixGateway for FakeMatrixClient {
         for invitee in &request.invite {
             server.set_membership(&room_id, invitee, &user, Membership::Invite)?;
         }
+        server.know_room(&room_id, &(user, device));
         Ok(room_id)
     }
 
@@ -1475,6 +1528,7 @@ impl MatrixGateway for FakeMatrixClient {
                 server.take_key_bundle(room, &joiner)?;
                 server.set_membership(room, &me, &me, Membership::Join)?;
                 server.reload_members(room, &joiner);
+                server.know_room(room, &joiner);
                 Ok(())
             }
             _ => Err(forbidden(format!("{me} is not invited to {room}"))),
@@ -1501,6 +1555,7 @@ impl MatrixGateway for FakeMatrixClient {
                 server.take_key_bundle(room, &joiner)?;
                 server.set_membership(room, &me, &me, Membership::Join)?;
                 server.reload_members(room, &joiner);
+                server.know_room(room, &joiner);
                 return Ok(());
             }
             _ => {}
@@ -1519,13 +1574,15 @@ impl MatrixGateway for FakeMatrixClient {
             _ => return Err(forbidden(format!("{room} needs an invite"))),
         }
         server.set_membership(room, &me, &me, Membership::Join)?;
-        server.reload_members(room, &(me, device));
+        let joiner = (me, device);
+        server.reload_members(room, &joiner);
+        server.know_room(room, &joiner);
         Ok(())
     }
 
     async fn knock(&self, room: &RoomId, _via: &[String], reason: Option<&str>) -> Result<()> {
         let mut server = self.server.lock();
-        let (me, _) = self.me(&server)?;
+        let (me, device) = self.me(&server)?;
         if let Some(Membership::Join | Membership::Invite | Membership::Ban) = server.membership(room, &me)? {
             return Err(forbidden(format!("{me} cannot knock on {room}")));
         }
@@ -1533,7 +1590,9 @@ impl MatrixGateway for FakeMatrixClient {
         if !matches!(rule.as_str(), "knock" | "knock_restricted") {
             return Err(forbidden(format!("{room} does not take knocks")));
         }
-        server.set_membership_with(room, &me, &me, Membership::Knock, reason)
+        server.set_membership_with(room, &me, &me, Membership::Knock, reason)?;
+        server.know_room(room, &(me, device));
+        Ok(())
     }
 
     async fn kick(&self, room: &RoomId, user: &UserId, reason: Option<&str>) -> Result<()> {
@@ -1963,10 +2022,22 @@ impl CryptoGateway for FakeMatrixClient {
         server.change_recovery_secret(&me, &device, current, new)
     }
 
+    async fn restore_room_keys_from_backup(&self) -> Result<u64> {
+        let mut server = self.server.lock();
+        let (me, device) = self.me(&server)?;
+        server.restore_room_keys(&me, &device)
+    }
+
     async fn reset_key_backup(&self, recovery: &RecoverySecret) -> Result<()> {
         let mut server = self.server.lock();
         let (me, device) = self.me(&server)?;
         server.reset_key_backup(&me, &device, recovery)
+    }
+
+    async fn delete_other_key_backups(&self) -> Result<()> {
+        let mut server = self.server.lock();
+        let (me, device) = self.me(&server)?;
+        server.delete_other_key_backups(&me, &device)
     }
 
     async fn secret(&self, recovery: &RecoverySecret, name: &str) -> Result<Option<SecretBytes>> {
@@ -2144,6 +2215,14 @@ impl conformance::MatrixHarness for FakeMatrixHarness {
         self.server
             .set_account_data(&account.user_id, event_type, Some(content))
             .expect("the account exists");
+    }
+
+    async fn key_backup(
+        &self,
+        account: &conformance::TestAccount,
+        version: Option<&str>,
+    ) -> Option<conformance::KeyBackupVersion> {
+        self.server.key_backup(&account.user_id, version)
     }
 
     async fn send_plain_to_device(
