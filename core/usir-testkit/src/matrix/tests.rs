@@ -564,3 +564,38 @@ fn key_backup_deletions_stop_above_a_thousand_versions() {
         assert_eq!(server.key_backup(&alice.user_id, None).unwrap().version, "1001");
     });
 }
+
+/// An upload that fails leaves the deletion of the other key backup
+/// versions undone, with `Network`, and run again it uploads and deletes:
+/// the fake's control for what the real client answers when an upload
+/// fails (`FakeMatrix::fail_next_key_upload`).
+#[test]
+fn failed_key_backup_uploads_delete_nothing() {
+    let (harness, alice, _bob, room) = room_with_two();
+    let server = harness.server();
+    let key = RecoverySecret::Key(alice.crypto.generate_recovery_key().unwrap());
+    block_on(alice.crypto.enable_recovery(&key)).unwrap();
+    block_on(alice.crypto.reset_key_backup(&key)).unwrap();
+    let first = server.key_backup(&alice.user_id, None).unwrap();
+    send(&alice, &room, "in the first version");
+    block_on(alice.crypto.reset_key_backup(&key)).unwrap();
+    let current = server.key_backup(&alice.user_id, None).unwrap();
+    assert_ne!(current.version, first.version);
+    assert_eq!(
+        server.key_backup(&alice.user_id, Some(&first.version)).unwrap().count,
+        1,
+        "the reset let the upload to the earlier version run first"
+    );
+
+    server.fail_next_key_upload(&alice.user_id, &alice.device_id()).unwrap();
+    let failed = block_on(alice.crypto.delete_other_key_backups()).unwrap_err();
+    assert_eq!(failed.kind, ErrorKind::Network);
+    assert!(
+        server.key_backup(&alice.user_id, Some(&first.version)).is_some(),
+        "nothing deleted"
+    );
+    assert_eq!(server.key_backup(&alice.user_id, None), Some(current));
+    block_on(alice.crypto.delete_other_key_backups()).unwrap();
+    assert_eq!(server.key_backup(&alice.user_id, Some(&first.version)), None);
+    assert_eq!(server.key_backup(&alice.user_id, None).unwrap().count, 1);
+}

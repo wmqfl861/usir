@@ -167,11 +167,29 @@ fn backup_key_missing() -> UsirError {
     )
 }
 
+/// As [`backup_key_missing`], for a restore, which also takes an earlier
+/// version.
+fn restorable_key_missing() -> UsirError {
+    UsirError::new(
+        ErrorKind::Conflict,
+        codes::BACKUP_KEY_MISSING,
+        "this device does not hold the key of a key backup version the server still has",
+    )
+}
+
 fn not_synced() -> UsirError {
     UsirError::new(
         ErrorKind::Conflict,
         codes::NOT_SYNCED,
         "this device has not completed a sync: it knows no rooms yet",
+    )
+}
+
+fn upload_stopped() -> UsirError {
+    UsirError::new(
+        ErrorKind::Conflict,
+        codes::BACKUP_UPLOAD_STOPPED,
+        "this device does not upload to the current key backup version",
     )
 }
 
@@ -906,14 +924,32 @@ impl Recovery<'_> {
                 .ok()
                 .and_then(|text| BackupDecryptionKey::from_base64(text).ok())
                 .filter(|key| key.backup_key_matches(&info))
-                .map(|key| {
-                    BackupSecrets::MegolmBackupV1Curve25519AesSha2(MegolmBackupV1Curve25519AesSha2Secrets {
-                        key,
-                        backup_version: version,
-                    })
-                }),
+                .map(|key| (key, version)),
             _ => None,
         };
+        if let Some((_, version)) = &backup {
+            let held = self
+                .store
+                .load_backup_keys()
+                .await
+                .map_err(|e| store_error("read the backup key", e))?;
+            // The store's flag of a backed-up room key names no version, and
+            // the import below keeps the flags: for another version than
+            // this device backed up to they would claim room keys that are
+            // not there, and a deletion would not wait for them (ADR 0010).
+            if held.backup_version.as_ref() != Some(version) {
+                self.store
+                    .reset_backup_state()
+                    .await
+                    .map_err(|e| store_error("reset the backup state", e))?;
+            }
+        }
+        let backup = backup.map(|(key, backup_version)| {
+            BackupSecrets::MegolmBackupV1Curve25519AesSha2(MegolmBackupV1Curve25519AesSha2Secrets {
+                key,
+                backup_version,
+            })
+        });
         let outcome = if backup.is_some() {
             RecoveryOutcome::Complete
         } else {
@@ -946,9 +982,20 @@ impl Recovery<'_> {
 
     pub(crate) async fn reset_backup(&self, recovery: &RecoverySecret) -> Result<()> {
         let vault = self.open_default(recovery).await?;
-        self.client
-            .encryption()
-            .backups()
+        let encryption = self.client.encryption();
+        // Right after the session is restored the SDK's start-up task may
+        // still resume the upload with the stored key, which would then
+        // replace the new one in memory.
+        encryption.wait_for_e2ee_initialization_tasks().await;
+        let backups = encryption.backups();
+        // An upload to the earlier version that the server answers once the
+        // new version exists makes the SDK stop uploading, to the new version
+        // too (ADR 0010): first let a round under way end. A sync that ends
+        // just now can still start another.
+        if backups.are_enabled().await {
+            let _ = backups.wait_for_steady_state().await;
+        }
+        backups
             .create()
             .await
             .map_err(|e| sdk("start a key backup version", e))?;
@@ -964,6 +1011,40 @@ impl Recovery<'_> {
         vault.store(self.client, BACKUP, text.as_bytes()).await
     }
 
+    /// The key backup version that this device holds the key of, when the
+    /// server still has it: the current one, or an earlier one when a newer
+    /// version was started that this device has no key of, as by a reset
+    /// whose answer was lost. A restore only adds room keys, so it may take
+    /// them from there.
+    async fn restorable_backup(&self) -> Result<String> {
+        let (current, current_info) = self.current_backup().await?.ok_or_else(no_backup)?;
+        let keys = self
+            .store
+            .load_backup_keys()
+            .await
+            .map_err(|e| store_error("read the backup key", e))?;
+        let (Some(key), Some(held)) = (keys.decryption_key, keys.backup_version) else {
+            return Err(restorable_key_missing());
+        };
+        let info = if held == current {
+            current_info
+        } else {
+            match self.client.send(get_backup_info::v3::Request::new(held.clone())).await {
+                Ok(response) => response
+                    .algorithm
+                    .deserialize_as::<RoomKeyBackupInfo>()
+                    .map_err(|_| UsirError::internal("the server sent a key backup that cannot be read"))?,
+                Err(e) if not_found(&e) => return Err(restorable_key_missing()),
+                Err(e) => return Err(http_error("read the key backup version", &e)),
+            }
+        };
+        if key.backup_key_matches(&info) {
+            Ok(held)
+        } else {
+            Err(restorable_key_missing())
+        }
+    }
+
     /// The server's current key backup version, which this device must
     /// hold the key of.
     async fn held_backup(&self) -> Result<(String, RoomKeyBackupInfo)> {
@@ -974,24 +1055,23 @@ impl Recovery<'_> {
         Ok(current)
     }
 
-    /// Imports the room keys of the current key backup version for every
-    /// room this device knows from its syncs but those it knows to be
-    /// unencrypted; returns how many it imported. `synced` says whether
-    /// this device has completed a sync: before that it knows no rooms, and
-    /// 0 would read as having them all.
+    /// Imports the room keys of the key backup version whose key this device
+    /// holds ([`Self::restorable_backup`]) for every room this device knows
+    /// from its syncs but those it knows to be unencrypted; returns how many
+    /// it imported. `synced` says whether this device has completed a sync:
+    /// before that it knows no rooms, and 0 would read as having them all.
     ///
     /// The SDK downloads the keys of one room from the version whose key
-    /// this device holds, the current one as checked here, and imports
-    /// those it lacks or has only from a later message index, marked as
-    /// backed up in that version. It reports what it imported only on a
-    /// broadcast channel of its own, before the download returns. The only
-    /// other downloads here are those of history invites (the download
-    /// strategy is the SDK's default, manual), which hold `downloads` as
-    /// each room's download here does, so what the channel holds after a
-    /// download is that download's.
+    /// this device holds, checked here, and imports those it lacks or has
+    /// only from a later message index, marked as backed up in that
+    /// version. It reports what it imported only on a broadcast channel of
+    /// its own, before the download returns. The only other downloads here
+    /// are those of history invites (the download strategy is the SDK's
+    /// default, manual), which hold `downloads` as each room's download here
+    /// does, so what the channel holds after a download is that download's.
     pub(crate) async fn restore_room_keys(&self, downloads: &AsyncMutex<()>, synced: bool) -> Result<u64> {
         // The key errors first: they say what to do before a sync helps.
-        self.held_backup().await?;
+        self.restorable_backup().await?;
         if !synced {
             return Err(not_synced());
         }
@@ -1032,7 +1112,11 @@ impl Recovery<'_> {
     /// there, also those that arrive meanwhile; a round that starts just as
     /// another ends can answer at once, so this counts again after each.
     async fn wait_for_upload(&self, version: &str) -> Result<()> {
-        let backups = self.client.encryption().backups();
+        let encryption = self.client.encryption();
+        // Right after the session is restored the SDK's start-up task may
+        // not have resumed the upload yet.
+        encryption.wait_for_e2ee_initialization_tasks().await;
+        let backups = encryption.backups();
         for round in 0..=UPLOAD_ROUNDS {
             let counts = self
                 .store
@@ -1048,16 +1132,20 @@ impl Recovery<'_> {
             match backups.wait_for_steady_state().await {
                 // Lagged: some progress of the round went unseen.
                 Ok(()) | Err(SteadyStateError::Lagged) => {}
+                // The SDK passes on no cause: the network, a refusal by the
+                // server or the store.
                 Err(SteadyStateError::Connection) => {
                     return Err(UsirError::network(
-                        "upload the room keys to the key backup: the upload failed",
+                        "upload the room keys to the key backup: an upload failed",
                     ));
                 }
                 Err(SteadyStateError::BackupDisabled) => {
-                    // Another version became current meanwhile, or the SDK
-                    // does not back up on this device.
+                    // Another version became current meanwhile (the key
+                    // errors), or the SDK stopped uploading although this
+                    // device holds the key: it was uploading to an earlier
+                    // version, which the server refused (ADR 0010).
                     self.held_backup().await?;
-                    return Err(UsirError::internal("this device does not upload to the key backup"));
+                    return Err(upload_stopped());
                 }
             }
         }
@@ -1071,9 +1159,14 @@ impl Recovery<'_> {
     /// current one is either deleted already or deleted here.
     pub(crate) async fn delete_other_backups(&self) -> Result<()> {
         let (version, _) = self.held_backup().await?;
-        let current = backup_number(&version)
-            .ok_or_else(|| UsirError::unsupported("the server's key backup versions cannot be listed"))?;
+        // Also when nothing can be deleted: returning tells the caller that
+        // the upload is done.
         self.wait_for_upload(&version).await?;
+        let current = backup_number(&version).ok_or_else(|| {
+            UsirError::unsupported(
+                "the key backup versions cannot be listed: the current one is not a number from 1 to 1000",
+            )
+        })?;
         for number in (1..current).rev() {
             let older = number.to_string();
             match self.client.send(get_backup_info::v3::Request::new(older.clone())).await {

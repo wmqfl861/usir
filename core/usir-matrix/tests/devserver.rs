@@ -18,6 +18,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use matrix_sdk_base::crypto::vodozemac::{Curve25519PublicKey, Curve25519SecretKey};
 use serde_json::Value;
 use usir_matrix::{MatrixClient, MatrixConfig};
 use usir_testkit::devlogin::{DevClock, DevLogin, DevServer, GoogleAccount};
@@ -173,6 +174,22 @@ impl MatrixHarness for SynapseHarness {
             Err(e) if e.code == "M_NOT_FOUND" => None,
             Err(e) => panic!("read the key backup version: {e:?}"),
         }
+    }
+
+    async fn add_key_backup(&self, account: &TestAccount) -> String {
+        let token = account.matrix.session().expect("session").access_token;
+        // A key that the device which made it lost, as with a lost answer.
+        let lost = Curve25519SecretKey::new();
+        let body = serde_json::json!({
+            "algorithm": "m.megolm_backup.v1.curve25519-aes-sha2",
+            "auth_data": { "public_key": Curve25519PublicKey::from(&lost).to_base64() },
+        });
+        let created = self
+            .server
+            .post_json("/_matrix/client/v3/room_keys/version", &token, &body)
+            .await
+            .expect("create a key backup version");
+        created["version"].as_str().expect("the version").to_owned()
     }
 
     async fn delete_key_backup(&self, account: &TestAccount, version: &str) {

@@ -366,6 +366,14 @@ pub trait CryptoGateway: Send + Sync {
     /// account's current ones on the server, which then changes nothing on
     /// this device. An unreadable backup key only leaves the key backup
     /// out.
+    ///
+    /// When the key backup version it restores is another than the one
+    /// this device backed up to, every room key of this device counts as
+    /// not backed up there, so that [`Self::delete_other_key_backups`] waits
+    /// for them. A device that was uploading to an earlier version goes on
+    /// trying that version, which the server refuses, and then stops; this
+    /// device uploads to the restored version once the client is opened
+    /// again or this runs again ([`codes::BACKUP_UPLOAD_STOPPED`]).
     async fn recover(&self, secret: &RecoverySecret) -> Result<RecoveryOutcome> {
         let _ = secret;
         Err(UsirError::unsupported("recover"))
@@ -395,27 +403,32 @@ pub trait CryptoGateway: Send + Sync {
         Err(UsirError::unsupported("change_recovery_secret"))
     }
 
-    /// Restores on this device the room keys of the server's current key
-    /// backup version: the Megolm sessions it does not have, or has only
-    /// from a later message index, of every room this device knows from its
-    /// syncs (rooms it is in or was invited to, and rooms it saw the account
-    /// leave) except those it knows to be unencrypted. Answers how many it
-    /// imported, 0 when it had them all. The other rooms keep their
+    /// Restores on this device the room keys of the key backup version whose
+    /// key it holds, usually the server's current one: the Megolm sessions
+    /// it does not have, or has only from a later message index, of every
+    /// room this device knows from its syncs (rooms it is in or was invited
+    /// to, and rooms it saw the account leave) except those it knows to be
+    /// unencrypted. Answers how many it imported, 0 when it had them all. The other rooms keep their
     /// sessions in the backup only: those the account left before this
     /// device logged in, and those the account joined since this device's
     /// last sync. So sync right before; in step 5 of a key rotation, a sync
     /// that completed after step 3, once the account's other devices are
     /// logged out and join no more rooms.
     ///
-    /// Needs the key of the current version on this device, which
-    /// [`Self::recover`] restores ([`RecoveryOutcome::Complete`]) and
-    /// [`Self::reset_key_backup`] makes: fails with `NotFound`
-    /// (`M_NOT_FOUND`) when the account has no key backup, and with
-    /// `Conflict` [`codes::BACKUP_KEY_MISSING`] when this device has no key
-    /// or that of an earlier version. Then fails with `Conflict`
+    /// Needs on this device the key of a version that the server still
+    /// has: the current one, which [`Self::recover`] restores
+    /// ([`RecoveryOutcome::Complete`]) and [`Self::reset_key_backup`] makes,
+    /// or an earlier one. Fails with `NotFound` (`M_NOT_FOUND`) when the
+    /// account has no key backup, and with `Conflict`
+    /// [`codes::BACKUP_KEY_MISSING`] when this device has no key or one of a
+    /// version the server no longer has. Then fails with `Conflict`
     /// [`codes::NOT_SYNCED`] while this device has not completed a sync: it
     /// knows no rooms yet, and 0 would read as "it had them all". Nothing
-    /// is imported then.
+    /// is imported then. An earlier version counts so that step 5 of a key
+    /// rotation can be run again in its order after a
+    /// [`Self::reset_key_backup`] whose answer was lost: the server then has
+    /// a newer version whose key no device holds, and the restore takes the
+    /// room keys of the version before it, which this device holds.
     ///
     /// The imported sessions count as backed up in that version, and not
     /// as seen used: a history invite
@@ -446,8 +459,19 @@ pub trait CryptoGateway: Send + Sync {
     /// waits for it. Earlier versions stay on the server until then; their
     /// room keys reach the new version only through this device, so a key
     /// rotation first restores them
-    /// ([`Self::restore_room_keys_from_backup`]). Can be run again after a
-    /// failure; each run starts another version.
+    /// ([`Self::restore_room_keys_from_backup`]).
+    ///
+    /// First lets an upload round to the earlier version that is under way
+    /// end: a request of it that reached the server after the new version
+    /// would stop this device's upload to the new one
+    /// ([`codes::BACKUP_UPLOAD_STOPPED`]). That leaves only a sync that ends
+    /// just then.
+    ///
+    /// Can be run again after a failure; each run starts another version.
+    /// After a run that succeeded, also when the app restarted since, a key
+    /// rotation goes on with [`Self::delete_other_key_backups`] instead:
+    /// another run would start yet another version and upload everything
+    /// again.
     async fn reset_key_backup(&self, recovery: &RecoverySecret) -> Result<()> {
         let _ = recovery;
         Err(UsirError::unsupported("reset_key_backup"))
@@ -459,24 +483,33 @@ pub trait CryptoGateway: Send + Sync {
     /// held under the old secret. Never deletes the version that is current
     /// when the call starts.
     ///
-    /// Needs the key of the current version on this device, with the errors
-    /// of [`Self::restore_room_keys_from_backup`], so that the version that
-    /// stays is one this device backs up to; nothing is deleted otherwise.
+    /// Needs the key of the current version on this device, so that the
+    /// version that stays is one this device backs up to: fails with
+    /// `NotFound` (`M_NOT_FOUND`) when the account has no key backup, and
+    /// with `Conflict` [`codes::BACKUP_KEY_MISSING`] when this device has no
+    /// key or one of another version; nothing is deleted then.
     ///
     /// First waits until this device has uploaded every room key it has to
     /// the current version (the upload that [`Self::reset_key_backup`]
     /// starts), those restored before the reset included, so that they are
-    /// in the version that stays before the others go. Fails with `Network`
-    /// (`USIR_CLIENT_NETWORK`) when an upload fails, deleting nothing; what
-    /// was uploaded until then stays.
+    /// in the version that stays before the others go. That can take as
+    /// long as the upload, about 100 room keys a request and 100 ms between
+    /// requests. What was uploaded stays; nothing is deleted when the wait
+    /// fails: with `Network` (`USIR_CLIENT_NETWORK`) when an upload fails
+    /// (the SDK gives no cause, so also when the server refused it or the
+    /// store failed), with `Conflict` [`codes::BACKUP_UPLOAD_STOPPED`] when
+    /// this device holds the current key but does not upload to it
+    /// ([`Self::recover`] again or opening the client again resumes the
+    /// upload), and with `Internal` when the upload has not caught up after
+    /// three rounds.
     ///
     /// The Matrix API lists no versions. U社's server (Synapse) numbers each
     /// account's versions 1, 2, 3 and so on and never gives a number twice,
     /// so this asks for each lower number in turn and deletes the versions
-    /// the server still has. Fails with `Unsupported`, deleting nothing,
-    /// when the current version is not such a number of at most 1000: the
-    /// versions of another kind of server, or so many that a call would
-    /// take too long.
+    /// the server still has. Fails with `Unsupported` after the wait, so
+    /// with the upload done, deleting nothing, when the current version is
+    /// not such a number of at most 1000: the versions of another kind of
+    /// server, or so many that a call would take too long.
     ///
     /// No request is retried: one that fails ends the call with its error,
     /// and what was deleted until then stays deleted. Can be run again, also

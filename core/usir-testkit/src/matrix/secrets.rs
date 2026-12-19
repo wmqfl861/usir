@@ -18,13 +18,18 @@
 //!
 //! The key backup has versions numbered per account 1, 2, 3 and so on, as
 //! Synapse numbers them, never the same number twice; the highest version
-//! the server still has is the current one. A device that holds the key of
-//! the current version uploads the sessions it holds there when it syncs,
-//! as the real client does after a sync; a copy from an earlier message
-//! index replaces the one there. Deleting the other versions uploads first,
-//! as the real client waits for its upload. A restore gives a device the
-//! sessions of the rooms it knows from its syncs, without counting them as
-//! seen used (the history invites go by that).
+//! the server still has is the current one. A device uploads the sessions
+//! it holds and does not count as backed up when it syncs, as the real
+//! client does after a sync, to the version it uploads to: the one it
+//! started, or that of the key it restored when it uploaded nowhere; a copy
+//! from an earlier message index replaces the one there. The server takes
+//! uploads only for the current version; for another the device stops, as
+//! the real client does, until it restores the key again. Deleting the
+//! other versions uploads first, as the real client waits for its upload.
+//! A restore gives a device the sessions of the rooms it knows from its
+//! syncs, from the version whose key it holds while the server has it,
+//! counting them as backed up but not as seen used (the history invites go
+//! by that).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -174,12 +179,42 @@ fn backup_key_missing() -> UsirError {
     )
 }
 
+/// As [`backup_key_missing`], for a restore, which also takes an earlier
+/// version.
+fn restorable_key_missing() -> UsirError {
+    UsirError::new(
+        ErrorKind::Conflict,
+        codes::BACKUP_KEY_MISSING,
+        "this device does not hold the key of a key backup version the server still has",
+    )
+}
+
 fn not_synced() -> UsirError {
     UsirError::new(
         ErrorKind::Conflict,
         codes::NOT_SYNCED,
         "this device has not completed a sync: it knows no rooms yet",
     )
+}
+
+fn upload_stopped() -> UsirError {
+    UsirError::new(
+        ErrorKind::Conflict,
+        codes::BACKUP_UPLOAD_STOPPED,
+        "this device does not upload to the current key backup version",
+    )
+}
+
+/// What an upload of a device's room keys to the key backup came to.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Upload {
+    /// Nothing is left to upload: every session counts as backed up.
+    Done,
+    /// The upload failed, as on a network error ([`FakeMatrix::fail_next_key_upload`](super::FakeMatrix::fail_next_key_upload)).
+    Failed,
+    /// The device uploads nowhere: it never did, or the server refused its
+    /// version, which is not the current one.
+    Stopped,
 }
 
 /// Whether to try the next key after `error`: the secret does not open the
@@ -632,7 +667,7 @@ impl Server {
     }
 
     /// The number of the current key backup version, whose key `device`
-    /// must hold, as the real client checks before a restore or a deletion.
+    /// must hold, as the real client checks before a deletion.
     fn held_backup(&self, user: &UserId, device: &DeviceId) -> Result<u64> {
         let account = self.accounts.get(user).ok_or_else(unknown_token)?;
         if account.key_backups.current().is_none() {
@@ -794,8 +829,16 @@ impl Server {
         let device = account.devices.get_mut(device).ok_or_else(unknown_token)?;
         device.private_keys = Some(master_key);
         device.signed = true;
-        if backup.is_some() {
-            device.backup_key = backup;
+        if let Some(backup) = backup {
+            // As the real client: nothing counts as backed up in another
+            // version than the one the device backed up to, and a device
+            // that uploads nowhere starts with this one; one that uploads to
+            // an earlier version goes on until the server refuses it.
+            if device.backup_key.as_ref().map(|held| held.version) != Some(backup.version) {
+                device.backed_up.clear();
+            }
+            device.uploading.get_or_insert(backup.version);
+            device.backup_key = Some(backup);
         }
         Ok(outcome)
     }
@@ -928,9 +971,11 @@ impl Server {
     }
 
     /// A new version numbered after every earlier one, as Synapse does; the
-    /// device uploads its sessions there from its next sync on.
+    /// device uploads its sessions there from its next sync on. Like the
+    /// real client, first lets an upload to the version before run.
     pub(super) fn reset_key_backup(&mut self, user: &UserId, device: &DeviceId, secret: &RecoverySecret) -> Result<()> {
         let vault = self.open_default(user, secret)?;
+        let _ = self.upload_room_keys(user, device);
         let n = self.next();
         let private_key = b64(&digest(&[b"backup key", &n.to_le_bytes()]));
         let account = self.accounts.get_mut(user).ok_or_else(unknown_token)?;
@@ -943,50 +988,123 @@ impl Server {
                 room_keys: BTreeMap::new(),
             },
         );
-        account.devices.get_mut(device).ok_or_else(unknown_token)?.backup_key = Some(BackupKey {
+        let resetting = account.devices.get_mut(device).ok_or_else(unknown_token)?;
+        resetting.backup_key = Some(BackupKey {
             version,
             private_key: private_key.clone(),
         });
+        resetting.uploading = Some(version);
+        resetting.backed_up.clear();
         self.store(user, &vault, BACKUP, private_key.as_bytes());
         Ok(())
     }
 
-    /// `device` uploads the sessions it holds to the current key backup
-    /// version, if it holds its key, as the real client does after each
-    /// sync. A copy from an earlier message index replaces the one there.
-    pub(super) fn upload_room_keys(&mut self, user: &UserId, device: &DeviceId) {
-        let Some(version) = self.held_backup_version(user, device) else {
-            return;
-        };
+    /// Test control: the server gets a key backup version whose key no
+    /// device holds, as a reset whose answer was lost leaves it.
+    pub(super) fn add_key_backup(&mut self, user: &UserId) -> Result<String> {
+        let n = self.next();
+        let private_key = b64(&digest(&[b"lost backup key", &n.to_le_bytes()]));
+        let account = self.accounts.get_mut(user).ok_or_else(unknown_token)?;
+        account.key_backups.last += 1;
+        let version = account.key_backups.last;
+        account.key_backups.versions.insert(
+            version,
+            KeyBackup {
+                public_key: backup_public_key(&private_key),
+                room_keys: BTreeMap::new(),
+            },
+        );
+        Ok(version.to_string())
+    }
+
+    /// `device` uploads the sessions it holds and does not count as backed
+    /// up, as the real client does after each sync, to the version it
+    /// uploads to. A copy from an earlier message index replaces the one
+    /// there. The server takes uploads only for the current version: for
+    /// another the device stops uploading and counts nothing as backed up,
+    /// as the real client does.
+    pub(super) fn upload_room_keys(&mut self, user: &UserId, device: &DeviceId) -> Upload {
         let holder = (user.clone(), device.clone());
-        let mut held = Vec::new();
+        let Some(uploader) = self.accounts.get(user).and_then(|account| account.devices.get(device)) else {
+            return Upload::Stopped;
+        };
+        let mut pending = Vec::new();
         for (room_id, room) in &self.rooms {
             for (position, session) in room.sessions.iter().enumerate() {
-                if let Some(first) = session.holders.get(&holder) {
-                    held.push(((room_id.clone(), position), *first));
+                let session_key = (room_id.clone(), position);
+                if let Some(first) = session.holders.get(&holder)
+                    && uploader.backed_up.get(&session_key) != Some(first)
+                {
+                    pending.push((session_key, *first));
                 }
             }
         }
-        let Some(backup) = self
-            .accounts
-            .get_mut(user)
-            .and_then(|account| account.key_backups.versions.get_mut(&version))
-        else {
-            return;
+        if pending.is_empty() {
+            return Upload::Done;
+        }
+        let Some(account) = self.accounts.get_mut(user) else {
+            return Upload::Stopped;
         };
-        for (session, first) in held {
+        let current = account.key_backups.current().map(|(number, _)| number);
+        let Some(uploader) = account.devices.get_mut(device) else {
+            return Upload::Stopped;
+        };
+        let Some(version) = uploader.uploading else {
+            return Upload::Stopped;
+        };
+        if std::mem::take(&mut uploader.fail_next_upload) {
+            return Upload::Failed;
+        }
+        let Some(backup) = account
+            .key_backups
+            .versions
+            .get_mut(&version)
+            .filter(|_| current == Some(version))
+        else {
+            uploader.uploading = None;
+            uploader.backed_up.clear();
+            return Upload::Stopped;
+        };
+        for (session, first) in pending {
+            uploader.backed_up.insert(session.clone(), first);
             let copy = backup.room_keys.entry(session).or_insert(first);
             *copy = (*copy).min(first);
         }
+        Upload::Done
     }
 
-    /// Gives `device` the sessions of the current key backup version that
-    /// it lacks or has only from a later message index, in the rooms it
-    /// knows from its syncs; returns how many. They do not count as seen
-    /// used. Like the real client, refuses before the device's first sync,
-    /// after the key checks.
+    /// The version whose key `device` holds, when the server still has it,
+    /// as the real client checks before a restore: also an earlier version
+    /// than the current one.
+    fn restorable_backup(&self, user: &UserId, device: &DeviceId) -> Result<u64> {
+        let account = self.accounts.get(user).ok_or_else(unknown_token)?;
+        if account.key_backups.current().is_none() {
+            return Err(no_backup());
+        }
+        let held = account
+            .devices
+            .get(device)
+            .ok_or_else(unknown_token)?
+            .backup_key
+            .as_ref()
+            .ok_or_else(restorable_key_missing)?;
+        account
+            .key_backups
+            .versions
+            .get(&held.version)
+            .filter(|backup| backup_public_key(&held.private_key) == backup.public_key)
+            .map(|_| held.version)
+            .ok_or_else(restorable_key_missing)
+    }
+
+    /// Gives `device` the sessions of the key backup version whose key it
+    /// holds ([`Self::restorable_backup`]) that it lacks or has only from a
+    /// later message index, in the rooms it knows from its syncs; returns
+    /// how many. They count as backed up, and not as seen used. Like the
+    /// real client, refuses before the device's first sync, after the key
+    /// checks.
     pub(super) fn restore_room_keys(&mut self, user: &UserId, device: &DeviceId) -> Result<u64> {
-        let version = self.held_backup(user, device)?;
+        let version = self.restorable_backup(user, device)?;
         let account = self.accounts.get(user).ok_or_else(unknown_token)?;
         let restoring = account.devices.get(device).ok_or_else(unknown_token)?;
         if !restoring.synced {
@@ -1000,7 +1118,7 @@ impl Server {
             .map(|(session, first)| (session.clone(), *first))
             .collect();
         let holder = (user.clone(), device.clone());
-        let mut restored = 0;
+        let mut restored = Vec::new();
         for ((room, position), first) in copies {
             let Some(session) = self
                 .rooms
@@ -1013,23 +1131,39 @@ impl Server {
                 Some(held) if *held <= first => {}
                 _ => {
                     session.holders.insert(holder.clone(), first);
-                    restored += 1;
+                    restored.push(((room, position), first));
                 }
             }
         }
-        Ok(restored)
+        let count = u64::try_from(restored.len()).unwrap_or(u64::MAX);
+        let restoring = self
+            .accounts
+            .get_mut(user)
+            .and_then(|account| account.devices.get_mut(device))
+            .ok_or_else(unknown_token)?;
+        restoring.backed_up.extend(restored);
+        Ok(count)
     }
 
     /// Deletes every key backup version but the current one, whose key
-    /// `device` must hold, with the real client's limit.
+    /// `device` must hold, once its upload is done, with the real client's
+    /// limit.
     pub(super) fn delete_other_key_backups(&mut self, user: &UserId, device: &DeviceId) -> Result<()> {
         let current = self.held_backup(user, device)?;
+        match self.upload_room_keys(user, device) {
+            Upload::Done => {}
+            Upload::Failed => {
+                return Err(UsirError::network(
+                    "upload the room keys to the key backup: an upload failed",
+                ));
+            }
+            Upload::Stopped => return Err(upload_stopped()),
+        }
         if current > MAX_BACKUP_VERSION {
             return Err(UsirError::unsupported(
-                "the server's key backup versions cannot be listed",
+                "the key backup versions cannot be listed: the current one is not a number from 1 to 1000",
             ));
         }
-        self.upload_room_keys(user, device);
         let account = self.accounts.get_mut(user).ok_or_else(unknown_token)?;
         account.key_backups.versions.retain(|version, _| *version == current);
         Ok(())

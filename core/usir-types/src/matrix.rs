@@ -97,18 +97,31 @@ pub mod codes {
     /// The server refused the credential of a second verification: expired,
     /// used, or of another account or UIA session.
     pub const REAUTH_REFUSED: &str = "USIR_MATRIX_REAUTH_REFUSED";
-    /// This device does not hold the key of the server's current key backup
-    /// version: it has none, or that of an earlier version
-    /// ([`crate::CryptoGateway::restore_room_keys_from_backup`],
-    /// [`crate::CryptoGateway::delete_other_key_backups`]).
-    /// [`crate::CryptoGateway::recover`] restores it when secret storage
-    /// holds it.
+    /// This device does not hold the key of the key backup version a call
+    /// needs: the server's current version
+    /// ([`crate::CryptoGateway::delete_other_key_backups`]), or a version the
+    /// server still has
+    /// ([`crate::CryptoGateway::restore_room_keys_from_backup`]). It has no
+    /// key, or one of another version. [`crate::CryptoGateway::recover`]
+    /// restores the key of the current version when secret storage holds
+    /// it. When no device holds it, as after a
+    /// [`crate::CryptoGateway::reset_key_backup`] whose answer was lost,
+    /// another reset starts a version whose key this device holds.
     pub const BACKUP_KEY_MISSING: &str = "USIR_MATRIX_BACKUP_KEY_MISSING";
     /// This device has not completed a sync yet, so it knows none of the
     /// account's rooms
     /// ([`crate::CryptoGateway::restore_room_keys_from_backup`]): sync, then
     /// run the call again.
     pub const NOT_SYNCED: &str = "USIR_MATRIX_NOT_SYNCED";
+    /// This device holds the key of the server's current key backup version
+    /// but does not upload its room keys there
+    /// ([`crate::CryptoGateway::delete_other_key_backups`]): it restored the
+    /// key with [`crate::CryptoGateway::recover`] while it was uploading to
+    /// an earlier version, or an upload to the earlier version reached the
+    /// server after the new version. Running `recover` again with the
+    /// current secret, or opening the client again, resumes the upload;
+    /// then run the call again.
+    pub const BACKUP_UPLOAD_STOPPED: &str = "USIR_MATRIX_BACKUP_UPLOAD_STOPPED";
 
     /// Every code of this module.
     pub const ALL: &[&str] = &[
@@ -128,6 +141,7 @@ pub mod codes {
         REAUTH_REFUSED,
         BACKUP_KEY_MISSING,
         NOT_SYNCED,
+        BACKUP_UPLOAD_STOPPED,
     ];
 }
 

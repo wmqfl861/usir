@@ -224,8 +224,18 @@ struct Device {
     /// The master key whose private cross-signing keys the device holds:
     /// it set them up, or restored them from secret storage.
     private_keys: Option<MasterKey>,
-    /// The key backup version the device backs up to, with its key.
+    /// The key backup version whose key the device stores, with that key.
     backup_key: Option<secrets::BackupKey>,
+    /// The key backup version the device uploads to, as the real client
+    /// keeps it in memory: the one it started, or that of the key it
+    /// restored when it uploaded nowhere; none once the server refused an
+    /// upload there, which happens when another version is current.
+    uploading: Option<u64>,
+    /// The sessions the device counts as backed up, with the first message
+    /// index it had then; like the real client's store, without a version.
+    backed_up: BTreeMap<(RoomId, usize), u32>,
+    /// Test control: the next upload of room keys fails.
+    fail_next_upload: bool,
     /// The rooms the device knows, as the real client keeps them from its
     /// syncs: those its account was in, invited to or knocking on when it
     /// synced, and those it created, joined or knocked on itself. They stay
@@ -1285,6 +1295,28 @@ impl FakeMatrix {
         self.lock().delete_key_backup(user, version)
     }
 
+    /// Test control: the server gets a new key backup version of `user`
+    /// whose key no device holds, as a reset whose answer was lost leaves
+    /// it; returns the version.
+    pub fn add_key_backup(&self, user: &UserId) -> Result<String> {
+        self.lock().add_key_backup(user)
+    }
+
+    /// Test control: the next upload of room keys from `device` of `user`
+    /// to the key backup fails, as on a network error. A sync still
+    /// succeeds; [`CryptoGateway::delete_other_key_backups`] answers
+    /// `Network` and deletes nothing.
+    pub fn fail_next_key_upload(&self, user: &UserId, device: &DeviceId) -> Result<()> {
+        let mut server = self.lock();
+        let device = server
+            .accounts
+            .get_mut(user)
+            .and_then(|account| account.devices.get_mut(device))
+            .ok_or_else(unknown_token)?;
+        device.fail_next_upload = true;
+        Ok(())
+    }
+
     /// Test control: the server delivers an unencrypted to-device message
     /// from `sender` to `device` of `user`, or to all its devices with
     /// `None`, as for one sent through the client API. `sender` is any
@@ -1416,8 +1448,8 @@ impl MatrixGateway for FakeMatrixClient {
         let me = (user.clone(), device_id);
         server.sync_rooms(&me);
         // As the real client after a sync: the room keys the device holds go
-        // to its key backup.
-        server.upload_room_keys(&me.0, &me.1);
+        // to its key backup, in the background.
+        let _ = server.upload_room_keys(&me.0, &me.1);
         // The device has now seen these messages and their sessions used.
         for item in &items {
             if let SyncItem::Timeline(event) = item
@@ -2244,6 +2276,12 @@ impl conformance::MatrixHarness for FakeMatrixHarness {
         self.server
             .delete_key_backup(&account.user_id, version)
             .expect("the version exists");
+    }
+
+    async fn add_key_backup(&self, account: &conformance::TestAccount) -> String {
+        self.server
+            .add_key_backup(&account.user_id)
+            .expect("the account exists")
     }
 
     async fn send_plain_to_device(
