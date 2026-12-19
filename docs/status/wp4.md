@@ -59,7 +59,7 @@
   - 解封 9 步的顺序和原因码，读不到分三种：格式更新的（同账号另一台设备上更新的 App 写的）当作没有记录、绝不改写；别的记录密钥封的，用存档里的那把时同样绝不改写（本机的可能旧了），用秘密存储里现在的那把时是更换或重置之前留下的、谁也读不了，可以改写，免得重置秘密存储之后旧记录一直占着位置；其余的可以改写。
   - 样例 `contracts/testvectors/sealed/sealed.json`：派生 2 条、封装 4 条、解封 51 条，每一步都有反例，还有换了房间、账号、用途和记录密钥的情形。参考实现用 PyNaCl（libsodium），`tools/tests/test_testvectors_wp4.py` 用 OpenSSL 的 ChaCha20-Poly1305 和另写的 HChaCha20 另写了一套读法，结果一致。Schema 加了 `kid`，`org.usir.dm.peer` 的样例按新格式重新加密，明文不变（WP5 的文件）；`tools/tests/test_examples.py` 跟着改成先派生（WP0 的文件）。
   - 替身的解封按同样的顺序：字段多了、不是 `usir-sealed-v` 开头的格式都是 `Unreadable`，密钥编号先于随机数检查；替身记下用过的记录密钥，`set_record_key_available(false)` 表示打不开账号现在的秘密存储。
-  - Rust 的实现随 `IdentityProvider` 的真实实现做（下一步第 2 条）。
+  - Rust 的实现在 `core/usir-security` 的 `sealed`，见下面加密记录的 Rust 实现一条。
 - 按审核线程对 #294 的复核改了身份声明、当面核对和 C2（#FOLLOWUP_PR）：
   - 声明加交叉签名主密钥的签名 `master_sig`（复核的重要 1，做法 (b)）：先由主密钥签去掉 `sig` 和 `master_sig` 的部分，再由当前密钥签整份。核对多出第 13 步 `bad_master_sig`，在主公钥的比较之前，所以 `master_key_mismatch` 只出现在两把签名都对的声明上。主密钥的私钥从密钥存储的 `m.cross_signing.master` 读出（WP3 的 `cross_signing_master_secret`），签名之前推出公钥逐字节比较。样例加了 8 条（`master-sig-*`、`bound-to-another-master-key`、`forked-with-the-real-master-key` 等），Schema 和事件里的示例重新签名，`usir-security` 加了 `MasterSigningKey`。
   - 当面核对（做法 (a) 也做了）：用户二维码带当前密钥（链接的 PR），`verify_in_person` 收 `ScannedIdentity`，只接受以扫到的当前密钥结尾的链；“没有绑定”时记下扫到的当前密钥，之后第一次见到的声明拿它比较（复核后来补的建议）。只认当面扫码，Matrix 的用户验证不算（一般 5；项目方 2026-12-19 定：只认当面扫码，比对表情不算）；“没有绑定”的账号发来的私聊邀请也不接受，`confirm_contact` 答 `NOT_CONFIRMABLE`（一般 6）；没有主公钥的账号不能私聊（建议 5）。identity.md 加了“当面核对”一节。
@@ -77,11 +77,15 @@
   - 项目方 2026-12-19 定了“没有绑定”只认当面扫码，比对表情不算（#294 复核的一般 5），代码本来就这样做。`org.usir.dm.peer` 的说明加了一句：已有历史的私聊读不到记录时，用户在本机确认对方之前什么都不发（项目方 2026-12-17，WP5 的文件）。
   - 官网（WP10 的文件）：`web/site/src/links.ts` 的 `parseWebLink` 按这一版的 links.md 读，先去掉首尾的五种空白，密钥身份的用户链接三段、别的账号两段，服务器名只认小写；`links.json` 里网页的向量从 46 条变成 63 条，`web/site/test/`、`tests/e2e/wp10/browser/site.mjs` 和两份 README 跟着改。WP10 的进度页和需求追踪表 R03-16 一行还写着 46 条，请 WP10 跟上。
   - 改了的样例 `chain-limit.json`、`rotation-proof.json` 是 WP1 的服务器测试读的，`server/synapse-modules` 的全部测试照样通过。
+- 加密记录的 Rust 实现 `core/usir-security` 的 `sealed`（#SEALED_RUST_PR，含上面 #FOLLOWUP_PR 的提交；实现取自 WP4 线程打包文件 `wp4-sealed-rust` 的 `e398bcf`，停工期间由接续的开发代理逐行复核、补上复核的建议 5，原线程回来后请过一遍）：
+  - 派生的两个标签、附加数据、封装和解封 9 步按 sealed-record.md，原因码和样例一致。XChaCha20-Poly1305 用 RustCrypto 的 `chacha20poly1305` 0.11.0：工作区的根文件加了这一项，锁文件里本来就有（vodozemac、matrix-sdk-store-encryption 和 usir-p2p 用的 snow 都依赖它），`tools/ci/core_deps.py` 的规则照样满足。
+  - 逐行复核改的：`seal` 自己从 `usir_types::Rng` 取随机数，调用方给不出重复的；`RecordKey` 不再 `Clone`，新增 `RecordKey::generate`；从秘密读记录密钥、把加密密钥交给 XChaCha20-Poly1305 都不留没清零的副本；`Debug` 只显示 `RecordKey(..)`。
+  - 复核的建议 5：封装对象也按规范 JSON 的限制读，读不了的是 `malformed`，不再当作更新的格式（原来参考实现对 `v` 等于 2 的 63 次方答 `newer_format`，替身答读不到）。样例的解封加 2 条（51 条变成 53 条），新增按原文解封的 `texts` 7 条，Rust 的 `open_text` 读原文。Python 的两套实现、Rust 和替身对这些样例给出相同的结果，替身只对照在前 3 步就有结论的情形（它的密钥编号和加密是假的）。替身顺带改了第 3 步的顺序：三个字段先确认是字符串，再看密钥编号。
 
 ## 下一步
 
 1. C1 的 `open_link` 带上入口之后（0B 第二步），写按入口处理的核心库测试（`wp4-links.md` 的 T1、T2、T10、T12）。
-2. `IdentityProvider` 的真实实现：种子放进 `SecretStore`，链的记忆和记录密钥放进存档，加密记录按 `usir-sealed-v1`（用 RustCrypto 的 XChaCha20-Poly1305，跑 `sealed/sealed.json`；要 WP3 在工作区的根文件里加 `chacha20poly1305`，锁文件里已有 0.11.0）；替身和真实实现跑同一套一致性测试。WP3 的 PR 4b 合并之后，替身的 `rotate_key` 自己重置交叉签名。要 WP3 在 `MatrixGateway` 里补读写资料字段（`org.usir.identity`），在 `CryptoGateway` 里补验证状态、恢复密钥、密钥存储里的自定义密钥（`org.usir.record_key`）、身份和设备变化的事件。
+2. `IdentityProvider` 的真实实现：种子放进 `SecretStore`，链的记忆和记录密钥放进存档，加密记录用 `usir-security` 的 `sealed`（`sealed/sealed.json` 已经在 Rust 里跑），经 SDK 取到的账号数据按 JSON 原文交给 `open_text`；替身和真实实现跑同一套一致性测试。WP3 的 PR 4b 合并之后，替身的 `rotate_key` 自己重置交叉签名。要 WP3 在 `MatrixGateway` 里补读写资料字段（`org.usir.identity`），在 `CryptoGateway` 里补验证状态、恢复密钥、密钥存储里的自定义密钥（`org.usir.record_key`）、身份和设备变化的事件。
 3. 举报证据的会话导出：WP3 在 #266 给 `CryptoGateway` 加上了 `export_room_keys`（每个会话一份 C3 的 `MegolmEvidence`），WP4 把它接进核心库的举报流程（ADR 0003）。
 4. 密钥文件、联系人清单的格式细节和样例；`org.usir.identity_chain` 的 Schema 和样例随密钥文件一起定。
 5. 验证 09（换手机时的迁移与恢复）：两台命令行客户端在开发环境里试备份文件、从服务器恢复（恢复密钥、恢复密码、旧设备）、只读导入和面对面迁移的可行性，写报告。
@@ -90,7 +94,7 @@
 
 ## 已经达到的验收标准
 
-- 第 1 条：Rust（`core/usir-security/tests/vectors.rs`）和 Python（参考实现，以及 `tools/tests/test_testvectors_wp4.py` 另写的复核）对账号 ID、签名、身份声明、更换链、持有证明、登录和二次验证的签名、第三方登录的随机数和链接的同一组样例给出相同的结果。WP1 的服务器对 `identity/key-login.json` 的 15 条样例跑过（#196），作为登录和二次验证的应答都和样例一致。官网的跳转页（WP10 的 `web/site/src/links.ts`）对 `links/links.json` 里 `web` 为真的 63 条给出相同的结果（`web/site/test/links.test.ts`，原样的和浏览器改写过的；真浏览器里的 `tests/e2e/wp10/browser/site.mjs`）。加密记录的样例 `sealed/sealed.json` 现在由 Python 的两套实现核对，Rust 随真实实现补上。
+- 第 1 条：Rust（`core/usir-security/tests/vectors.rs`）和 Python（参考实现，以及 `tools/tests/test_testvectors_wp4.py` 另写的复核）对账号 ID、签名、身份声明、更换链、持有证明、登录和二次验证的签名、第三方登录的随机数和链接的同一组样例给出相同的结果。WP1 的服务器对 `identity/key-login.json` 的 15 条样例跑过（#196），作为登录和二次验证的应答都和样例一致。官网的跳转页（WP10 的 `web/site/src/links.ts`）对 `links/links.json` 里 `web` 为真的 63 条给出相同的结果（`web/site/test/links.test.ts`，原样的和浏览器改写过的；真浏览器里的 `tests/e2e/wp10/browser/site.mjs`）。加密记录的样例 `sealed/sealed.json` 由 Python 的两套实现和 Rust（`usir-security` 的 `sealed`）核对，结果一致。
 - 第 4 条的格式部分：任何一个字段改动、主公钥不符、主密钥的签名不对、链断开都核对失败并给出原因（样例 `identity/declarations.json` 的 `changed-*`、`master-key-mismatch`、`master-sig-*`、`chain-*`）。App 里的显示还没做。
 
 ## 没有解决的问题
@@ -99,7 +103,7 @@
 
 ## 正在等什么
 
-- 审核线程看按它对三组修改的复核做的修改（#FOLLOWUP_PR，链接的一组是 #LINKS_PR）。
+- 审核线程看按它对三组修改的复核做的修改（#FOLLOWUP_PR，链接的一组是 #LINKS_PR），以及加密记录的 Rust 实现和建议 5 的修改（#SEALED_RUST_PR）。
 - 0B 在 C1 的 `open_link` 加上入口；WP0 把 `tools/testvectors/usir_ref.py` 和 `contracts/events/defs.schema.json` 的服务器名也改成只认小写，并给账号 ID 的样例加上大写服务器名的反例（复核的建议 4，下一步第 7 条）。
 - WP3 的 PR 4c（从备份恢复会话密钥、删掉别的备份版本；4b 已在 #352 合并），以及上面第 2 条要它补的方法。
 - WP4 线程回来后过一遍停工期间接续的提交（官网、复核的修改、探测测试）。
