@@ -1,17 +1,501 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import 'dart:async';
+
+import '../../generated/usir_error_codes.g.dart';
 import '../generated/api/chats.dart';
 import '../generated/api/conversation.dart';
+import '../generated/api/error.dart';
 import 'mock_conversation.dart';
 import 'mock_support.dart';
 
+/// The errors of private chats that [MockChatsApi] throws besides those of
+/// every module ([MockErrors]): the core library's codes
+/// (`usir_dm::codes`) and the server's limit of chat requests.
+abstract final class MockChatErrors {
+  /// A request with a note while "never through the server" is on, without
+  /// the user's confirmation that the note goes through the server.
+  static const noteUnconfirmed = UsirError(
+    kind: ErrorKind.invalidInput,
+    code: 'USIR_CHAT_NOTE_UNCONFIRMED',
+    message: 'the note needs the confirmation (mock core)',
+  );
+
+  /// "Hide IP" without a relay of the account's server.
+  static const noRelay = UsirError(
+    kind: ErrorKind.forbidden,
+    code: 'USIR_CHAT_NO_RELAY',
+    message: 'the server has no relay (mock core)',
+  );
+
+  /// The chat is not in the state the call needs.
+  static const wrongState = UsirError(
+    kind: ErrorKind.conflict,
+    code: 'USIR_CHAT_WRONG_STATE',
+    message: 'the chat is not in that state (mock core)',
+  );
+
+  /// The account sent as many chat requests today as its server allows;
+  /// the server's `retry_in_ms` is the whole day. Its kind is open
+  /// (`core/usir-ffi/src/api/chats.rs`): the app goes by the code.
+  static final requestLimitExceeded = UsirError(
+    kind: ErrorKind.rateLimited,
+    code: UsirErrorCodes.dmRequestLimitExceeded,
+    message: 'too many chat requests today (mock core)',
+    retryAfterMs: BigInt.from(Duration.millisecondsPerDay),
+  );
+}
+
+/// The account behind an entry of a community's member list, for
+/// [ChatTarget.member]: the list itself shows no account IDs.
+class MockMember {
+  const MockMember({required this.userId, this.name});
+
+  /// The account.
+  final String userId;
+
+  /// The member's nickname in the community.
+  final String? name;
+}
+
 /// The mock of [ChatsApi], on fake data in memory. WP5 adds a fake here
 /// for every function it gives the Rust object.
+///
+/// Tests seed the list with [ChatSummary]s and play the other side with
+/// [receiveRequest], [answerRequest], [peerLeaves] and [updateChat]; the
+/// account's server and its defaults are [relayAvailable],
+/// [neverServerByDefault], [hideIpByDefault] and [requestsLeft]. A seeded
+/// chat that shows no account, a request through a member list, takes its
+/// account from [peers]; a seeded chat with `blocked` set blocks its peer.
 class MockChatsApi with MockOpaque implements ChatsApi {
+  MockChatsApi({
+    this.userId = '@me:usir.test',
+    List<ChatSummary> chats = const [],
+    Map<String, String> peers = const {},
+    Map<(String, String), MockMember>? members,
+    Map<String, String>? names,
+    this._relayAvailable = true,
+    this._neverServerByDefault = false,
+    this._hideIpByDefault = false,
+    this.requestsLeft,
+    int Function()? clock,
+  }) : members = members ?? {},
+       names = names ?? {},
+       _clock = clock ?? _wallClock {
+    for (final chat in chats) {
+      final peer = chat.peerUserId ?? peers[chat.chatId];
+      _chats.add(_MockChat(chat, peer));
+      if (chat.blocked && peer != null) _blocked.add(peer);
+    }
+  }
+
+  /// The longest note of a request, in characters.
+  static const maxNoteLength = 500;
+
+  /// This account: a request to it fails.
+  final String userId;
+
+  /// The accounts behind the entries of community member lists, by
+  /// community and member ID.
+  final Map<(String, String), MockMember> members;
+
+  /// Display names of accounts, by account.
+  final Map<String, String> names;
+
+  /// How many more requests the server takes today; `null` for no limit.
+  int? requestsLeft;
+
   /// The conversations opened so far, by chat.
   final Map<String, MockConversation> conversations = {};
 
+  final int Function() _clock;
+  final List<_MockChat> _chats = [];
+  final Set<String> _blocked = {};
+  final _changes = StreamController<List<ChatListDiff>>.broadcast(sync: true);
+  int _lastId = 0;
+  bool _relayAvailable;
+  bool _neverServerByDefault;
+  bool _hideIpByDefault;
+
+  static int _wallClock() => DateTime.now().millisecondsSinceEpoch;
+
+  /// The list as the app sees it now, in order.
+  List<ChatSummary> get chats =>
+      List.unmodifiable(_chats.map((chat) => chat.summary));
+
+  /// The accounts this one blocked, also those whose chats left the list.
+  Set<String> get blockedAccounts => Set.unmodifiable(_blocked);
+
+  /// Whether the account's server has a relay.
+  bool get relayAvailable => _relayAvailable;
+  set relayAvailable(bool value) {
+    _relayAvailable = value;
+    _settingsChanged();
+  }
+
+  /// The default of "never through the server" for all private chats,
+  /// which `SettingsApi` holds in the real core.
+  bool get neverServerByDefault => _neverServerByDefault;
+  set neverServerByDefault(bool value) {
+    _neverServerByDefault = value;
+    _settingsChanged();
+  }
+
+  /// The default of "hide IP" for all private chats, which `SettingsApi`
+  /// holds in the real core.
+  bool get hideIpByDefault => _hideIpByDefault;
+  set hideIpByDefault(bool value) {
+    _hideIpByDefault = value;
+    _settingsChanged();
+  }
+
   @override
-  Future<Conversation> openConversation({required String chatId}) async =>
-      conversations.putIfAbsent(chatId, () => MockConversation(chatId));
+  Stream<List<ChatListDiff>> chatList() =>
+      Stream<List<ChatListDiff>>.multi((listener) {
+        listener.add([ChatListDiff.reset(items: chats)]);
+        final changes = _changes.stream.listen(listener.add);
+        listener.onCancel = changes.cancel;
+      });
+
+  @override
+  Future<String> startChat({required NewChat chat}) async {
+    final (peer, name, community) = _resolve(chat.target);
+    final note = chat.note;
+    if (peer == userId || (note != null && note.runes.length > maxNoteLength)) {
+      throw MockErrors.invalidInput;
+    }
+    for (final existing in _chats) {
+      if (existing.peer == peer && _waitingOrActive(existing.summary.state)) {
+        return existing.summary.chatId;
+      }
+    }
+    if (note != null && _neverServerByDefault && !chat.noteViaServerConfirmed) {
+      throw MockChatErrors.noteUnconfirmed;
+    }
+    final left = requestsLeft;
+    if (left != null) {
+      if (left <= 0) throw MockChatErrors.requestLimitExceeded;
+      requestsLeft = left - 1;
+    }
+    final summary = ChatSummary(
+      chatId: 'mock-chat-${++_lastId}',
+      peerName: name,
+      // A peer found in a member list stays without an account ID until
+      // it accepts.
+      peerUserId: community == null ? peer : null,
+      state: ChatState.requested,
+      request: ChatRequest(
+        note: note,
+        sourceCommunityId: community,
+        sentAtMs: _clock(),
+      ),
+      unreadCount: 0,
+      muted: false,
+      blocked: _blocked.contains(peer),
+      alerts: const [],
+    );
+    _chats.insert(0, _MockChat(summary, peer));
+    _changes.add([ChatListDiff.insert(index: 0, item: summary)]);
+    return summary.chatId;
+  }
+
+  @override
+  Future<void> acceptRequest({
+    required String chatId,
+    required bool hideIp,
+  }) async {
+    final chat = _chat(chatId);
+    switch (chat.summary.state) {
+      case ChatState.active:
+        return;
+      case ChatState.incoming:
+        break;
+      case ChatState.requested || ChatState.declined || ChatState.peerLeft:
+        throw MockChatErrors.wrongState;
+    }
+    if (hideIp) {
+      if (!_relayAvailable) throw MockChatErrors.noRelay;
+      chat.hideIp = true;
+      _settingsChanged();
+    }
+    _update(
+      chat,
+      _copy(
+        chat.summary,
+        state: ChatState.active,
+        peerUserId: () => chat.peer,
+        request: () => null,
+      ),
+    );
+  }
+
+  @override
+  Future<void> declineRequest({required String chatId}) async {
+    final chat = _chat(chatId);
+    if (chat.summary.state != ChatState.incoming) {
+      throw MockChatErrors.wrongState;
+    }
+    final index = _chats.indexOf(chat);
+    _chats.removeAt(index);
+    chat.settings?.close();
+    _changes.add([ChatListDiff.remove(index: index)]);
+  }
+
+  @override
+  Future<void> blockPeer({required String chatId}) async =>
+      _setBlocked(_chat(chatId), true);
+
+  @override
+  Future<void> unblockPeer({required String chatId}) async =>
+      _setBlocked(_chat(chatId), false);
+
+  /// Ends without a value for a chat that is not in the list, and when
+  /// the chat leaves it.
+  @override
+  Stream<ChatSettings> chatSettings({required String chatId}) {
+    final chat = _find(chatId);
+    if (chat == null) return const Stream.empty();
+    return (chat.settings ??= _MockSettings(_settingsOf(chat))).stream();
+  }
+
+  @override
+  Future<void> setNeverServer({required String chatId, bool? value}) async {
+    _chat(chatId).neverServer = value;
+    _settingsChanged();
+  }
+
+  @override
+  Future<void> setHideIp({required String chatId, bool? value}) async {
+    final chat = _chat(chatId);
+    if (value == true && !_relayAvailable) throw MockChatErrors.noRelay;
+    chat.hideIp = value;
+    _settingsChanged();
+  }
+
+  @override
+  Future<Conversation> openConversation({required String chatId}) async {
+    _chat(chatId);
+    return conversations.putIfAbsent(chatId, () => MockConversation(chatId));
+  }
+
+  /// The account [from] asks for a private chat with this one: a new
+  /// incoming request at the top of the list. With [community], the
+  /// requester found this account in that community's member list, and
+  /// the list shows the requester's account only once the request is
+  /// accepted. Gives the chat's ID, or `null` when this account blocked
+  /// [from]: the request does not show.
+  String? receiveRequest({
+    required String from,
+    String? name,
+    String? note,
+    String? community,
+  }) {
+    if (_blocked.contains(from)) return null;
+    final summary = ChatSummary(
+      chatId: 'mock-chat-${++_lastId}',
+      peerName: name ?? names[from],
+      peerUserId: community == null ? from : null,
+      state: ChatState.incoming,
+      request: ChatRequest(
+        note: note,
+        sourceCommunityId: community,
+        sentAtMs: _clock(),
+      ),
+      unreadCount: 0,
+      muted: false,
+      blocked: false,
+      alerts: const [],
+    );
+    _chats.insert(0, _MockChat(summary, from));
+    _changes.add([ChatListDiff.insert(index: 0, item: summary)]);
+    return summary.chatId;
+  }
+
+  /// The peer answers this account's request: the chat becomes active,
+  /// or declined.
+  void answerRequest(String chatId, {required bool accepted}) {
+    final chat = _chat(chatId);
+    if (chat.summary.state != ChatState.requested) {
+      throw MockChatErrors.wrongState;
+    }
+    _update(
+      chat,
+      accepted
+          ? _copy(
+              chat.summary,
+              state: ChatState.active,
+              peerUserId: () => chat.peer,
+              request: () => null,
+            )
+          : _copy(chat.summary, state: ChatState.declined),
+    );
+  }
+
+  /// The peer leaves an active chat.
+  void peerLeaves(String chatId) {
+    final chat = _chat(chatId);
+    if (chat.summary.state != ChatState.active) {
+      throw MockChatErrors.wrongState;
+    }
+    _update(chat, _copy(chat.summary, state: ChatState.peerLeft));
+  }
+
+  /// Replaces what the list shows of the chat [summary] names, for example
+  /// its latest message, unread count or alerts. A newer latest message
+  /// moves the chat to the top, in one batch with both changes.
+  void updateChat(ChatSummary summary) {
+    final chat = _chat(summary.chatId);
+    final index = _chats.indexOf(chat);
+    final before = chat.summary.lastMessage?.sentAtMs;
+    final after = summary.lastMessage?.sentAtMs;
+    chat.summary = summary;
+    if (index > 0 && after != null && (before == null || after > before)) {
+      _chats
+        ..removeAt(index)
+        ..insert(0, chat);
+      _changes.add([
+        ChatListDiff.remove(index: index),
+        ChatListDiff.insert(index: 0, item: summary),
+      ]);
+    } else {
+      _changes.add([ChatListDiff.update(index: index, item: summary)]);
+    }
+  }
+
+  static bool _waitingOrActive(ChatState state) => switch (state) {
+    ChatState.requested || ChatState.incoming || ChatState.active => true,
+    ChatState.declined || ChatState.peerLeft => false,
+  };
+
+  /// The peer's account, its name and the community of a member-list
+  /// request.
+  (String, String?, String?) _resolve(ChatTarget target) => switch (target) {
+    ChatTarget_User(:final userId) => (userId, names[userId], null),
+    ChatTarget_Member(:final communityId, :final memberId) => switch (members[(
+      communityId,
+      memberId,
+    )]) {
+      final member? => (member.userId, member.name, communityId),
+      null => throw MockErrors.notFound,
+    },
+  };
+
+  _MockChat? _find(String chatId) {
+    for (final chat in _chats) {
+      if (chat.summary.chatId == chatId) return chat;
+    }
+    return null;
+  }
+
+  _MockChat _chat(String chatId) =>
+      _find(chatId) ?? (throw MockErrors.notFound);
+
+  void _update(_MockChat chat, ChatSummary summary) {
+    chat.summary = summary;
+    _changes.add([
+      ChatListDiff.update(index: _chats.indexOf(chat), item: summary),
+    ]);
+  }
+
+  /// Blocking is per account: every chat with the same peer changes, and
+  /// the block outlives them.
+  void _setBlocked(_MockChat chat, bool blocked) {
+    final peer = chat.peer;
+    if (peer != null) {
+      blocked ? _blocked.add(peer) : _blocked.remove(peer);
+    }
+    final batch = <ChatListDiff>[];
+    for (final (index, other) in _chats.indexed) {
+      final samePeer =
+          identical(other, chat) ||
+          (chat.peer != null && other.peer == chat.peer);
+      if (!samePeer || other.summary.blocked == blocked) continue;
+      other.summary = _copy(other.summary, blocked: blocked);
+      batch.add(ChatListDiff.update(index: index, item: other.summary));
+    }
+    if (batch.isNotEmpty) _changes.add(batch);
+  }
+
+  ChatSettings _settingsOf(_MockChat chat) => ChatSettings(
+    neverServer: chat.neverServer,
+    hideIp: chat.hideIp,
+    neverServerOn: chat.neverServer ?? _neverServerByDefault,
+    hideIpOn: chat.hideIp ?? _hideIpByDefault,
+    relayAvailable: _relayAvailable,
+  );
+
+  /// Tells the listeners of every chat whose settings changed.
+  void _settingsChanged() {
+    for (final chat in _chats) {
+      final settings = chat.settings;
+      if (settings == null) continue;
+      final now = _settingsOf(chat);
+      if (now != settings.value) settings.value = now;
+    }
+  }
+
+  static ChatSummary _copy(
+    ChatSummary summary, {
+    ChatState? state,
+    String? Function()? peerUserId,
+    ChatRequest? Function()? request,
+    bool? blocked,
+  }) => ChatSummary(
+    chatId: summary.chatId,
+    peerName: summary.peerName,
+    peerUserId: peerUserId == null ? summary.peerUserId : peerUserId(),
+    state: state ?? summary.state,
+    request: request == null ? summary.request : request(),
+    lastMessage: summary.lastMessage,
+    unreadCount: summary.unreadCount,
+    muted: summary.muted,
+    blocked: blocked ?? summary.blocked,
+    alerts: summary.alerts,
+  );
+}
+
+/// One chat of [MockChatsApi].
+class _MockChat {
+  _MockChat(this.summary, this.peer);
+
+  /// What the list shows.
+  ChatSummary summary;
+
+  /// The peer's account, also while [summary] does not show it.
+  final String? peer;
+
+  /// The chat's own choices; `null` follows the default.
+  bool? neverServer;
+  bool? hideIp;
+
+  /// The settings stream, once someone listened.
+  _MockSettings? settings;
+}
+
+/// The settings of one chat, streamed as [MockValue] does; the stream ends
+/// when the chat leaves the list.
+class _MockSettings {
+  _MockSettings(this._value);
+
+  ChatSettings _value;
+  final _changes = StreamController<ChatSettings>.broadcast(sync: true);
+
+  ChatSettings get value => _value;
+  set value(ChatSettings value) {
+    _value = value;
+    _changes.add(value);
+  }
+
+  /// A new stream: the current value, then the changes.
+  Stream<ChatSettings> stream() => Stream<ChatSettings>.multi((listener) {
+    listener.add(_value);
+    final changes = _changes.stream.listen(
+      listener.add,
+      onDone: listener.close,
+    );
+    listener.onCancel = changes.cancel;
+  });
+
+  /// Ends every stream.
+  void close() => _changes.close();
 }

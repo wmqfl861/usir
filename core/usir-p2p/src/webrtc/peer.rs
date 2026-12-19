@@ -17,11 +17,11 @@ use usir_types::{ConnectionKind, Result};
 use webrtc::data_channel::{DataChannel, RTCDataChannelInit};
 use webrtc::peer_connection::{
     PeerConnection, PeerConnectionBuilder, PeerConnectionEventHandler, RTCConfiguration, RTCConfigurationBuilder,
-    RTCIceCandidateInit, RTCIceCandidateType, RTCIceGatheringState, RTCIceServer, RTCIceTransportPolicy,
-    RTCPeerConnectionIceEvent, RTCPeerConnectionState, RTCSessionDescription, RTCStatsReportEntry, SettingEngine,
-    SettingEngineBuilder, StatsSelector,
+    RTCIceCandidate, RTCIceCandidateInit, RTCIceCandidateType, RTCIceGatheringState, RTCIceServer,
+    RTCIceTransportPolicy, RTCPeerConnectionIceEvent, RTCPeerConnectionState, RTCSessionDescription, SettingEngine,
+    SettingEngineBuilder,
 };
-use webrtc::runtime::{Runtime, default_runtime};
+use webrtc::runtime::default_runtime;
 
 use super::{IceServer, Settings, connect_failed};
 use crate::session::Fingerprint;
@@ -93,7 +93,6 @@ impl PeerConnectionEventHandler for Handler {
 pub(super) struct Peer {
     connection: Arc<dyn PeerConnection>,
     channel: Arc<dyn DataChannel>,
-    runtime: Arc<dyn Runtime>,
     servers: Vec<RTCIceServer>,
     relay_only: AtomicBool,
     closed: AtomicBool,
@@ -156,7 +155,6 @@ impl Peer {
         let peer = Self {
             connection,
             channel,
-            runtime,
             servers,
             relay_only: AtomicBool::new(relay_only),
             closed: AtomicBool::new(false),
@@ -235,29 +233,18 @@ impl Peer {
         self.connection.add_ice_candidate(init).await.is_ok()
     }
 
-    /// The path ICE selected, from the statistics: relayed if either end of
-    /// the selected pair is a relay candidate. `None` while nothing is
-    /// selected.
+    /// The path ICE selected: relayed if either end of the selected pair is
+    /// a relay candidate. `None` while nothing is selected.
+    ///
+    /// Read from the ICE transport, not from the statistics: in webrtc-rs
+    /// 0.21.4 a candidate pair's statistics name its candidates by their
+    /// bare ids, but the candidates' own entries carry a prefix, so they are
+    /// never found.
     pub(super) async fn connection_kind(&self) -> Option<ConnectionKind> {
-        let report = self.connection.get_stats(self.runtime.now(), StatsSelector::None).await;
-        let transport = report.transport()?;
-        let Some(RTCStatsReportEntry::IceCandidatePair(pair)) = report.get(&transport.selected_candidate_pair_id)
-        else {
-            return None;
-        };
-        let relay = |id: &str| match report.get(id) {
-            Some(RTCStatsReportEntry::LocalCandidate(candidate) | RTCStatsReportEntry::RemoteCandidate(candidate)) => {
-                Some(candidate.candidate_type == RTCIceCandidateType::Relay)
-            }
-            _ => None,
-        };
-        let local = relay(&pair.local_candidate_id)?;
-        let remote = relay(&pair.remote_candidate_id)?;
-        Some(if local || remote {
-            ConnectionKind::Relayed
-        } else {
-            ConnectionKind::Direct
-        })
+        let ice = self.connection.sctp().await?.transport().ice_transport();
+        let pair = ice.get_selected_candidate_pair().await.ok()??;
+        let signaled = ice.get_remote_candidates().await.unwrap_or_default();
+        Some(kind_of(pair.local(), pair.remote(), &signaled))
     }
 
     /// The data channel.
@@ -350,6 +337,34 @@ pub(super) fn has_relay(servers: &[IceServer]) -> bool {
             .iter()
             .any(|url| url.get(..5).is_some_and(|scheme| scheme.eq_ignore_ascii_case("turn:")))
     })
+}
+
+/// The path of a selected pair of candidates, `local` of this device and
+/// `remote` of the peer: relayed if either end is a relay candidate.
+///
+/// ICE learns a candidate from a check that arrives before the peer's
+/// candidate came by signaling (peer reflexive). When the signaled one
+/// arrives later, webrtc-rs adds it as another candidate, since the types
+/// differ, and a pair already selected keeps the learned one; a peer's
+/// relay then looks like a direct address. So a peer reflexive remote end
+/// with the address and port of one of the peer's relay candidates in
+/// `signaled` is a relay too.
+pub(super) fn kind_of(
+    local: &RTCIceCandidate,
+    remote: &RTCIceCandidate,
+    signaled: &[RTCIceCandidate],
+) -> ConnectionKind {
+    let is_relay = |candidate: &RTCIceCandidate| candidate.typ == RTCIceCandidateType::Relay;
+    let remote_is_relay = is_relay(remote)
+        || (remote.typ == RTCIceCandidateType::Prflx
+            && signaled.iter().any(|candidate| {
+                is_relay(candidate) && candidate.address == remote.address && candidate.port == remote.port
+            }));
+    if is_relay(local) || remote_is_relay {
+        ConnectionKind::Relayed
+    } else {
+        ConnectionKind::Direct
+    }
 }
 
 /// A candidate line of this device without the address it was gathered
