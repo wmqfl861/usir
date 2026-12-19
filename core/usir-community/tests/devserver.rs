@@ -241,6 +241,9 @@ impl MatrixGateway for CutOff {
     async fn room_state(&self, room: &RoomId) -> usir_types::Result<Vec<RoomEvent>> {
         self.inner.room_state(room).await
     }
+    async fn room_creator(&self, room: &RoomId) -> usir_types::Result<Option<UserId>> {
+        self.inner.room_creator(room).await
+    }
     async fn members(&self, room: &RoomId) -> usir_types::Result<Vec<Member>> {
         self.inner.members(room).await
     }
@@ -700,11 +703,14 @@ fn an_application_from_the_other_server_is_approved() {
     });
 }
 
-/// Turning applications down. The applicant's app shows it when the
-/// community is on its own server. Another server is not told: knocking
-/// over federation (MSC2403) leaves the rejection out, and Synapse sends
-/// the leave only to the servers in the room, so that applicant's app still
-/// shows the application (#296). Applying again works from both.
+/// Turning applications down. Synapse sends the leave only to the servers
+/// in the room, and knocking over federation (MSC2403) leaves the rejection
+/// out, so the community's server tells the applicant itself: its service
+/// account sends `org.usir.community.application_closed` to every device
+/// of the applicant, on any server (#296). Both applicants' apps show the
+/// refusal with its reason, and applying again works from both. A ban
+/// reaches the applicant on the other server the same way, and shows as
+/// the owner's, not the operator's.
 #[test]
 fn applications_are_turned_down_and_may_be_made_again() {
     usir_testkit::block_on(async {
@@ -743,9 +749,12 @@ fn applications_are_turned_down_and_may_be_made_again() {
                 (&json!("leave"), &json!("名额满了"))
             );
         }
-        local
-            .until(&space, "the rejection", |v| v.state == CommunityState::Rejected)
-            .await;
+        for applicant in [&local, &remote] {
+            let view = applicant
+                .until(&space, "the refusal", |v| v.state == CommunityState::Rejected)
+                .await;
+            assert_eq!(view.reason.as_deref(), Some("名额满了"));
+        }
 
         for applicant in [&local, &remote] {
             applicant
@@ -763,6 +772,18 @@ fn applications_are_turned_down_and_may_be_made_again() {
             applications.iter().all(|a| a.answer.as_deref() == Some("再申请一次")),
             "{applications:?}"
         );
+
+        // The owner bans the applicant on the other server.
+        owner
+            .matrix
+            .ban(&space, &remote.id, Some("发广告"))
+            .await
+            .expect("ban the applicant");
+        let view = remote
+            .until(&space, "the ban", |v| matches!(v.state, CommunityState::Banned { .. }))
+            .await;
+        assert_eq!(view.state, CommunityState::Banned { by_operator: false });
+        assert_eq!(view.reason.as_deref(), Some("发广告"));
     });
 }
 

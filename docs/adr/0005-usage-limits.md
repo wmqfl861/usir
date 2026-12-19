@@ -27,6 +27,7 @@
 | 注册的频率 | WP1，`auth` | `auth.registrations_per_hour`，按网络地址 | 不适用 | 见 `client-auth.yaml` |
 | 私聊请求 | WP10 计数，WP1 的 `dm` 放行前调检查（`dm.request`，新建私聊和再次邀请对方都算） | `governance.dm_requests_per_day` 30，每个账号每天 | 按低档取 | 403 `USIR_DM_REQUEST_LIMIT_EXCEEDED`，`retry_in_ms` 是窗口还剩多久（`errors/dm.yaml`） |
 | 叫对方上线 | WP10 计数，WP1 的 `dm` 放行前调检查（`dm.nudge`，`target` 是对方） | `governance.nudges_per_hour` 3，每个账号对同一个人每小时 | 按低档取 | 403 `USIR_DM_NUDGE_LIMIT_EXCEEDED`，同上 |
+| 中继每天的流量 | WP1，`relay`（按 coturn 的流量报告计数，[0011](0011-relay-traffic-cap.md)） | `relay.daily_mib` 2048（MiB），每个账号每个 UTC 日，手机和中继之间两个方向合计；0 不让用中继 | 按低档取 | 中继凭据答 429 `USIR_RELAY_QUOTA_EXCEEDED`，`retry_in_ms` 到下一个 UTC 日；正在经中继的会话被切断 |
 | 每个账号拥有的社群数 | WP2 | `community.max_owned` 10 | 按低档取 | 403 `USIR_COMMUNITY_LIMIT_EXCEEDED`，`max` 报这个账号适用的值 |
 | 每个账号加入的社群数 | WP2 | `community.max_joined` 200 | 按低档取 | 同上 |
 | 每个社群的成员数 | WP2 | `community.max_members` 5000 | 不按低档（按社群算） | 同上 |
@@ -53,6 +54,6 @@
 
 ## 影响
 
-- WP1：`common/usage.py` 加 `scale`（PR 85，检查器没有给出合理的整数时用普通档的上限并记错误日志），说明里写上被暂停的账号答 `M_USER_SUSPENDED`。发消息的频率两项各乘 `scale`。第二阶段的 `dm` 在私聊请求和叫对方上线放行之前调检查（#304 已接上，被拒时答 `errors/dm.yaml` 的两个码）。测试替身加上注册时间和暂停状态。
+- WP1：`common/usage.py` 加 `scale`（PR 85，检查器没有给出合理的整数时用普通档的上限并记错误日志），说明里写上被暂停的账号答 `M_USER_SUSPENDED`。发消息的频率两项各乘 `scale`。第二阶段的 `dm` 在私聊请求和叫对方上线放行之前调检查（#304 已接上，被拒时答 `errors/dm.yaml` 的两个码）。中继每天的流量上限乘 `scale`（#351，[0011](0011-relay-traffic-cap.md)）。测试替身加上注册时间和暂停状态。
 - WP2：加 `community.max_joined` 和 `community.max_members`，按账号算的上限乘 `scale`；另一台服务器已在空间里时，它的成员加入挡不住，按 0002 的第二层由对账器事后处理。自己的 HTTP 入口在服务账号动手之前调检查。对账器替被暂停的成员加入时会被 Synapse 拒绝，当作跳过、下一轮再补。
 - WP10：后台的账号页显示档位和升档时间（`admin-governance.yaml` 的 `Account.tier` 和 `tier_upgrade_ts`，取自 `governance` 的同一套判断）；各入口接入以后，每个入口补一条经接口的测试。默认值上线前由项目方确认。

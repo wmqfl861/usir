@@ -9,9 +9,11 @@ listing that did not take effect is not in the state. Only this server's communi
 are served; the room classifiers of ``common.rooms`` say which rooms those are.
 
 The card follows CommunityCard (contracts/http/common.yaml): free text is trimmed and
-cut to its limits, the listing fields are passed on as WP2 checked them. The directory
-applies its own rules on top (category keys from its list, tags compared after
-trimming) and says why when it refuses a community.
+cut to its limits, the listing fields are passed on as WP2 checked them. A listing
+whose fields org.usir.community.listing does not allow, such as a category that is not
+in the directory's key format, counts as not listed. The directory applies its own
+rules on top (the category must be one of its keys, tags are compared after trimming)
+and says why when it refuses a community.
 """
 
 from __future__ import annotations
@@ -49,11 +51,13 @@ MAX_NAME = 64
 MAX_DESCRIPTION = 1000
 MAX_TAGS = 5
 MAX_TAG = 32
-MAX_CATEGORY = 64
 MAX_LANG = 35
 MAX_MXC = 255
 LISTABLE_JOIN_MODES = frozenset({"open", "approval"})
 _LANG_RE = re.compile(r"[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*")
+#: The directory's category keys (Categories.key of contracts/http/directory.yaml), which
+#: org.usir.community.listing requires of a category (#187).
+CATEGORY_KEY_RE = re.compile(r"[a-z][a-z0-9_]{0,31}")
 _MXC_RE = re.compile(r"mxc://[^/]+/[A-Za-z0-9_-]+")
 #: Room version 12 space IDs: "!" and an unpadded base64url SHA-256 hash.
 SPACE_ID_RE = re.compile(r"![A-Za-z0-9_-]{43}")
@@ -142,7 +146,7 @@ def _listing_fields(listing: Mapping[str, Any]) -> tuple[str, list[str], str] | 
     category = listing.get("category")
     tags = listing.get("tags")
     lang = listing.get("lang")
-    if not isinstance(category, str) or not 1 <= len(category) <= MAX_CATEGORY:
+    if not isinstance(category, str) or not CATEGORY_KEY_RE.fullmatch(category):
         return None
     if (
         not isinstance(tags, list)
