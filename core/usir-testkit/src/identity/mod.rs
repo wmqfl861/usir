@@ -1708,10 +1708,13 @@ fn open(key: &[u8; KEY_BYTES], user: &UserId, ctx: &str, room: &RoomId, sealed: 
     if version.is_some_and(|v| v > 1) || format.is_some_and(|f| f.starts_with(SEALED_PREFIX) && f != SEALED_FORMAT) {
         return Unsealed::NewerFormat;
     }
+    // Step 3: the fields of this version, the three of them strings, before
+    // the key ID is looked at.
     let exact = sealed.as_object().is_some_and(|fields| {
         fields.len() == SEALED_FIELDS.len() && SEALED_FIELDS.iter().all(|f| fields.contains_key(*f))
     });
-    if version != Some(1) || format != Some(SEALED_FORMAT) || !exact {
+    let strings = ["kid", "nonce", "ciphertext"].iter().all(|f| sealed[*f].is_string());
+    if version != Some(1) || format != Some(SEALED_FORMAT) || !exact || !strings {
         return Unsealed::Unreadable;
     }
     // The order of sealed-record.md: the key ID before the nonce and the ciphertext.

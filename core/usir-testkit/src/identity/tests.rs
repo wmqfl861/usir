@@ -2591,6 +2591,14 @@ fn sealed_records_open_only_for_the_same_account_room_purpose_and_key() {
                 Unsealed::OtherRecordKey
             );
         }
+        // But a nonce that is no string is malformed (step 3), before the key
+        // ID is looked at: unreadable, and it may be rewritten.
+        let mut nonce_not_a_string = resealed.clone();
+        nonce_not_a_string["nonce"] = json!([0, 1, 2]);
+        assert_eq!(
+            second.unseal(CTX, &room, &nonce_not_a_string).await.unwrap(),
+            Unsealed::Unreadable
+        );
         assert_eq!(second.unseal(CTX, &room, &sealed).await.unwrap(), opened);
         let stale = second.seal(CTX, &room, &record).await.unwrap();
         assert_eq!(stale["kid"], sealed["kid"]);
