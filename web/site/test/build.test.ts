@@ -199,6 +199,27 @@ describe.each(PAGES.map((p) => [p.file, p] as const))("%s", (file, page) => {
   }
 });
 
+describe("the home page", () => {
+  it("is the text of content/<language>/home.md, then the way to the download page", () => {
+    for (const [file, prefix] of [
+      ["index.html", ""],
+      ["en/index.html", "/en"],
+    ] as const) {
+      const html = pages.get(file) ?? "";
+      expect(html, file).toMatch(/<main>\n<h1>U社<\/h1>\n<p>U社 /);
+      for (const id of ["communities", "privacy", "trust", "self-host"]) {
+        expect(html, `${file} #${id}`).toContain(`<h2 id="${id}">`);
+      }
+      expect(html, file).toMatch(
+        new RegExp(
+          `<p class="actions"><a class="button" href="${prefix}/download">[^<]+</a></p>\\n</main>`,
+        ),
+      );
+      expect(html, file).not.toContain('<meta name="robots"');
+    }
+  });
+});
+
 describe("the pages with a script", () => {
   it("are /u, /c and /oidc, kept out of search engines, and the deletion page", () => {
     const withScript = PAGES.filter((p) => p.script !== undefined).map((p) => p.path);

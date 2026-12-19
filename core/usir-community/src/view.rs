@@ -63,7 +63,11 @@ pub struct SpaceMember {
     pub avatar: Option<String>,
     /// Who sent the membership event.
     pub sender: UserId,
-    /// The reconciler's `org.usir.cause`, when it made the change.
+    /// The reconciler's `org.usir.cause`, when it made the change. For the
+    /// end of an application, also the event that ended it once the
+    /// community's server said an owner or admin sent it
+    /// (`org.usir.community.application_closed`): the applicant cannot see
+    /// the roles.
     pub cause: Option<EventId>,
     /// When.
     pub since: Option<Timestamp>,
@@ -429,6 +433,9 @@ pub struct CommunityView {
     pub description: Option<String>,
     /// Where the current user is with it.
     pub state: CommunityState,
+    /// The reason given when the application was turned down or the user
+    /// was removed or banned, if any; `None` in every other state.
+    pub reason: Option<String>,
     /// The current user's role.
     pub role: Role,
     /// How people join; `None` until the settings are known.
@@ -645,6 +652,12 @@ pub fn compute(
         avatar: space.avatar.clone(),
         description: space.description.clone(),
         state,
+        reason: match state {
+            CommunityState::Rejected | CommunityState::Removed { .. } | CommunityState::Banned { .. } => {
+                space.members.get(me).and_then(|m| m.reason.clone())
+            }
+            _ => None,
+        },
         role,
         join_mode: space.settings.as_ref().map(|s| s.join_mode),
         channels: channel_views,
@@ -1137,6 +1150,35 @@ mod tests {
         // Left on her own.
         w.entries.push(member(&alice, &alice, "leave"));
         assert_eq!(community_state(&space_of(&w), &alice), CommunityState::Left);
+    }
+
+    #[test]
+    fn the_reason_comes_with_a_refusal_a_removal_or_a_ban() {
+        let mut w = world("approval", true);
+        let (alice, admin) = (w.alice.clone(), w.admin.clone());
+        let with_reason = |membership: &str, sender: &UserId| {
+            entry(
+                "m.room.member",
+                alice.as_str(),
+                sender,
+                json!({ "membership": membership, "reason": "名额满了" }),
+            )
+        };
+        let reason_of = |w: &World| compute(&reference(), &space_of(w), &alice, &BTreeMap::new(), &context()).reason;
+        // A member: no reason, though the event that let her in had one.
+        w.entries.push(with_reason("join", &alice));
+        assert_eq!(reason_of(&w), None);
+        w.entries.push(with_reason("leave", &admin));
+        assert_eq!(reason_of(&w).as_deref(), Some("名额满了"), "removed");
+        w.entries.push(with_reason("ban", &admin));
+        assert_eq!(reason_of(&w).as_deref(), Some("名额满了"), "banned");
+        w.entries.push(member(&alice, &alice, "knock"));
+        assert_eq!(reason_of(&w), None, "applied");
+        w.entries.push(with_reason("leave", &admin));
+        assert_eq!(reason_of(&w).as_deref(), Some("名额满了"), "turned down");
+        // Left on her own: whatever she wrote is not shown back to her.
+        w.entries.push(with_reason("leave", &alice));
+        assert_eq!(reason_of(&w), None, "left");
     }
 
     #[test]
