@@ -23,11 +23,12 @@
 //!   the summary of the next channel.
 //! - On every channel set-up both sides send a summary (in `Hello`). When the
 //!   peer shows up again (a channel, or anything from it through the server)
-//!   what the server dropped is sent again; while sending waits for the user
-//!   to confirm the peer's new identity, a channel that is still open when
-//!   the user confirms counts. What is on the server and missing from the
-//!   peer's summary goes on the channel too, and so does, through the best
-//!   path, a copy on the server that a receipt skips a minute after the
+//!   what the server dropped is sent again. While sending waits for the user
+//!   to confirm the peer's new identity it is not; once the user confirms, a
+//!   channel that is still open, to a device of the confirmed identity,
+//!   counts as the peer showing up. What is on the server and missing from
+//!   the peer's summary goes on the channel too, and so does, through the
+//!   best path, a copy on the server that a receipt skips a minute after the
 //!   post: the copy may have been lost on the peer's side.
 //! - A new epoch starts when the peer changes device, when the user confirmed
 //!   the peer's new identity, when this phone's state moved to another device
@@ -722,14 +723,20 @@ impl Delivery {
 
     /// The user confirmed the peer's new identity: a new epoch, and sending
     /// goes on. With a channel open, what the server dropped goes on it too.
+    /// Whatever is unconfirmed goes on the channel that is open now, so the
+    /// device at its far end must belong to the identity the user confirmed:
+    /// report that identity's device with [`Delivery::set_peer_device`] (it
+    /// closes a channel to another device), or close the channel, before
+    /// this call.
     pub fn peer_identity_confirmed(&mut self, now: Timestamp) -> Step {
         let mut step = Step::default();
         if self.state.hold {
             self.state.hold = false;
             self.start_epoch(now, 0);
-            // An open channel shows that the peer is there: what the server
-            // dropped goes on it too. The hold kept such messages off the
-            // channel, and nothing else sends them while it stays open.
+            // The open channel, to a device of the confirmed identity, shows
+            // that the peer is there: what the server dropped goes on it too.
+            // The hold kept such messages off the channel, and no event on
+            // the channel sends them while it stays open.
             self.flush(&mut step, self.channel.is_some());
             self.push_ack(&mut step);
         }
