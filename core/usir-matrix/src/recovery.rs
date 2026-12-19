@@ -957,6 +957,19 @@ impl Recovery<'_> {
             // this device backed up to they would claim room keys that are
             // not there, and a deletion would not wait for them (ADR 0010).
             if held.backup_version.as_ref() != Some(version) {
+                // The answer to an upload request under way would mark its
+                // room keys as backed up again after the reset: first let
+                // the round end. The version this device uploads to is not
+                // the current one any more, so the server refuses every
+                // request from now on; one with room keys in it stops the
+                // upload, which the import below then resumes with this
+                // version. As in `reset_backup`, the start-up task first.
+                let encryption = self.client.encryption();
+                encryption.wait_for_e2ee_initialization_tasks().await;
+                let backups = encryption.backups();
+                if backups.are_enabled().await {
+                    let _ = backups.wait_for_steady_state().await;
+                }
                 self.store
                     .reset_backup_state()
                     .await
@@ -1009,8 +1022,11 @@ impl Recovery<'_> {
         let backups = encryption.backups();
         // An upload to the earlier version that the server answers once the
         // new version exists makes the SDK stop uploading, to the new version
-        // too (ADR 0010): first let a round under way end. A sync that ends
-        // just now can still start another.
+        // too (ADR 0010): first let the upload to the earlier version catch
+        // up. The SDK lets a round under way end, or runs one for the room
+        // keys not uploaded there yet, which takes as long as their upload;
+        // its upload state cannot tell whether a request is in flight. A
+        // sync that ends just now can still start another round.
         if backups.are_enabled().await {
             let _ = backups.wait_for_steady_state().await;
         }

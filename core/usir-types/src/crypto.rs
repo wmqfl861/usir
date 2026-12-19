@@ -370,10 +370,12 @@ pub trait CryptoGateway: Send + Sync {
     /// When the key backup version it restores is another than the one
     /// this device backed up to, every room key of this device counts as
     /// not backed up there, so that [`Self::delete_other_key_backups`] waits
-    /// for them. A device that was uploading to an earlier version goes on
-    /// trying that version, which the server refuses, and then stops; this
-    /// device uploads to the restored version once the client is opened
-    /// again or this runs again ([`codes::BACKUP_UPLOAD_STOPPED`]).
+    /// for them; an upload round under way ends first, as its answer would
+    /// count room keys as backed up again. A device that was uploading to
+    /// an earlier version stops once the server refuses that version. When
+    /// that happens in this call (it had room keys to upload), it uploads to
+    /// the restored version from then on; otherwise once the client is
+    /// opened again or this runs again ([`codes::BACKUP_UPLOAD_STOPPED`]).
     async fn recover(&self, secret: &RecoverySecret) -> Result<RecoveryOutcome> {
         let _ = secret;
         Err(UsirError::unsupported("recover"))
@@ -475,11 +477,14 @@ pub trait CryptoGateway: Send + Sync {
     /// rotation first restores them
     /// ([`Self::restore_room_keys_from_backup`]).
     ///
-    /// First lets an upload round to the earlier version that is under way
-    /// end: a request of it that reached the server after the new version
-    /// would stop this device's upload to the new one
-    /// ([`codes::BACKUP_UPLOAD_STOPPED`]). That leaves only a sync that ends
-    /// just then.
+    /// First lets the upload to the earlier version catch up: a request of
+    /// it that reached the server after the new version would stop this
+    /// device's upload to the new one ([`codes::BACKUP_UPLOAD_STOPPED`]). A
+    /// round under way ends, or one runs for the room keys not uploaded
+    /// there yet, which takes as long as their upload: little right after a
+    /// sync, all of them when this runs again after a run that started a
+    /// version and then failed. That leaves only a sync that ends just
+    /// then.
     ///
     /// Can be run again after a failure; each run starts another version.
     /// After a run that succeeded, also when the app restarted since, a key
