@@ -76,4 +76,4 @@
 
 [`sealed-record.schema.json`](sealed-record.schema.json) 和 `org.usir.dm.peer` 的示例用的记录密钥是字节 0 到 31，随机数是字节 0 到 23，自己的账号是 `@uaaaaaaaaaaaaaaaa:hs1.usir.test`。这些值只用于示例，真实的记录不能这样取。
 
-测试向量在 `contracts/testvectors/sealed/sealed.json`：`derive` 是记录密钥派生出的加密密钥和密钥编号；`seal` 是给定随机数时封装的结果；`open` 是解封的结果和原因码，包括每一步的反例、被改动的密文、换了房间、账号、用途和记录密钥的情形。`texts` 是按 JSON 原文解封的情形：带空白的原文、`v` 是小数或者超出范围的整数、重复的键、落单的代理项、不是 JSON。参考实现是 `tools/testvectors/wp4/sealed_ref.py`，不依赖它的复核在 `tools/tests/test_testvectors_wp4.py`。
+测试向量在 `contracts/testvectors/sealed/sealed.json`：`derive` 是记录密钥派生出的加密密钥和密钥编号；`seal` 是给定随机数时封装的结果；`open` 是解封的结果和原因码，包括每一步的反例、被改动的密文、换了房间、账号、用途和记录密钥的情形。`texts` 是按 JSON 原文解封的情形：带空白的原文、`v` 是小数或者超出范围的整数、重复的键、落单的代理项、不是 JSON，以及嵌套正好 128 层（更新的格式）和 129 层（`malformed`）的封装对象。参考实现是 `tools/testvectors/wp4/sealed_ref.py`，不依赖它的复核在 `tools/tests/test_testvectors_wp4.py`。

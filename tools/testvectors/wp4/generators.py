@@ -1593,6 +1593,17 @@ def sealed_sealed() -> dict[str, Any]:
             text_with('"usir-sealed-v1"', '"usir-sealed-v\\ud800"'),
         ),
         ("not-json", None, base_text[:-1]),
+        (
+            "depth-128",
+            "Nested 128 levels deep, the envelope being level 1: within the limits, so a newer format, "
+            "which is never rewritten.",
+            '{"v": 2, "format": "usir-sealed-v2", "box": ' + "[" * 127 + "]" * 127 + "}",
+        ),
+        (
+            "depth-129",
+            "One level more: malformed, which may be rewritten, not a newer format.",
+            '{"v": 2, "format": "usir-sealed-v2", "box": ' + "[" * 128 + "]" * 128 + "}",
+        ),
     ]
     text_cases = []
     for case_id, note, text in texts:

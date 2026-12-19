@@ -1085,6 +1085,26 @@
       "room_id": "!pR7tY1uI3oP5aS7dF9gH1jK3lZ5xC7vB9nM1qW3eR5t",
       "text": "{\"v\": 1, \"format\": \"usir-sealed-v1\", \"kid\": \"sxpLxk61JMg\", \"nonce\": \"AAECAwQFBgcICQoLDA0ODxAREhMUFRYX\", \"ciphertext\": \"r7-oT-MY8Rg_zo6n_zyGGKym8k9erEyjQX4BfckLzbC-3vNhRweqrdb_9qkvF7-zprOEBxYs2iTntgkbfEWJ8o9baW5r4TVFz4Ijs6KfBpRj1R05NumN7OJ2XLlgBRRL3d0JtvZGlaEH2l5Oj0BDQuK8VYxjGKFIWFw1AAYc1d2Ca66A0eQ1zwVAJ5MQg-SMCAI9qv7OE80eV5NXX-a8_8G1Sv88EvsW_tgfYbNQhruZdXHo0yFL73jb1gylimdzO6AUKhCI5jvz-3iKpRh5CkC5k6tTj3xyJDzy1T_I-BJIOTqf7fgwGc30Oa2up41jWbfgZ5JTkcs6731UuITDoXWTVsSQ9S8KGILQWjhdwUzXXbRVGSuBlmX6Io-5bJ2ddrfaSwbEJX78SblQRudqWfyLn-eMt4aRyxKx60xB81jcZUrnPA_rYwGZZLWSlMGH1N7tmhJYq4DPDfIP48A2kRgqkYsqig\"",
       "result": "malformed"
+    },
+    {
+      "id": "depth-128",
+      "note": "Nested 128 levels deep, the envelope being level 1: within the limits, so a newer format, which is never rewritten.",
+      "key": "record",
+      "ctx": "usir:dm-peer:v1",
+      "user_id": "@uaaaaaaaaaaaaaaaa:hs1.usir.test",
+      "room_id": "!pR7tY1uI3oP5aS7dF9gH1jK3lZ5xC7vB9nM1qW3eR5t",
+      "text": "{\"v\": 2, \"format\": \"usir-sealed-v2\", \"box\": [[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}",
+      "result": "newer_format"
+    },
+    {
+      "id": "depth-129",
+      "note": "One level more: malformed, which may be rewritten, not a newer format.",
+      "key": "record",
+      "ctx": "usir:dm-peer:v1",
+      "user_id": "@uaaaaaaaaaaaaaaaa:hs1.usir.test",
+      "room_id": "!pR7tY1uI3oP5aS7dF9gH1jK3lZ5xC7vB9nM1qW3eR5t",
+      "text": "{\"v\": 2, \"format\": \"usir-sealed-v2\", \"box\": [[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}",
+      "result": "malformed"
     }
   ]
 }

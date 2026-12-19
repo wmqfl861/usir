@@ -1344,8 +1344,11 @@ def test_envelopes_read_from_their_text_agree_with_a_second_reader() -> None:
             assert got == case["result"], case["id"]
             assert "record" not in case, case["id"]
         results.append(case["result"])
-    # A text that parses opens like the value; every other one is malformed.
-    assert "valid" in results and set(results) == {"valid", "malformed"}
+    # A text that parses opens like the value; every other one is malformed, but for the
+    # envelope of a newer format nested exactly as deep as canonical JSON allows.
+    assert "valid" in results and set(results) == {"valid", "malformed", "newer_format"}
+    by_id = {case["id"]: case["result"] for case in data["texts"]}
+    assert (by_id["depth-128"], by_id["depth-129"]) == ("newer_format", "malformed")
     # Read without the limits, the same texts would give other answers: a newer format
     # (never rewritten) for v beyond the range, a duplicate v or a lone surrogate in format.
     lax = {case["id"]: json.loads(case["text"]) for case in data["texts"] if case["id"] != "not-json"}
