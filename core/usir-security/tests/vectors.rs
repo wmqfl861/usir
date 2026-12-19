@@ -889,3 +889,25 @@ fn sealed_records() {
     }
     assert_eq!(valid, 4);
 }
+
+#[test]
+fn sealed_records_read_from_their_text() {
+    let data = load("sealed/sealed.json");
+    let mut valid = 0;
+    for case in cases(&data, "texts") {
+        let key = record_key(&data, text(case, "key"));
+        let (ctx, user, room) = (text(case, "ctx"), text(case, "user_id"), text(case, "room_id"));
+        let opened = sealed::open_text(&key, ctx, user, room, text(case, "text"));
+        assert_eq!(
+            result_of(opened.clone(), |e| e.code()),
+            text(case, "result"),
+            "{}",
+            id(case)
+        );
+        if let Ok(record) = opened {
+            assert_eq!(record, built(&case["record"]), "{}", id(case));
+            valid += 1;
+        }
+    }
+    assert_eq!(valid, 1);
+}

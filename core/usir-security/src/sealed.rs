@@ -202,7 +202,8 @@ pub fn seal(
 /// `contracts/testvectors/sealed/sealed.json`; C2's `Unsealed` sorts them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OpenError {
-    /// Not an object, other fields, or a field of the wrong kind or value.
+    /// Not an object within the limits of canonical JSON, other fields, or
+    /// a field of the wrong kind or value.
     Malformed,
     /// Written by a later version of the format: never overwritten.
     NewerFormat,
@@ -245,8 +246,13 @@ impl std::error::Error for OpenError {}
 /// Opens a record sealed for the account `user_id` in `room_id` with the
 /// purpose `ctx`, in the nine steps of the format.
 pub fn open(key: &RecordKey, ctx: &str, user_id: &str, room_id: &str, sealed: &Value) -> Result<Value, OpenError> {
-    // 1. An object.
+    // 1. An object within the limits of canonical JSON: a value built in
+    // code can hold integers out of range or nest too deeply; text that
+    // breaks the other limits does not parse (`open_text`).
     let object = sealed.as_object().ok_or(OpenError::Malformed)?;
+    if !sealed.is_canonical() {
+        return Err(OpenError::Malformed);
+    }
     // 2. A newer format, never overwritten.
     let v = object.get("v");
     let format = object.get("format").and_then(Value::as_str);
@@ -308,6 +314,15 @@ pub fn open(key: &RecordKey, ctx: &str, user_id: &str, room_id: &str, sealed: &V
         return Err(OpenError::RoomMismatch);
     }
     Ok(record)
+}
+
+/// [`open`] of JSON text: text that does not parse strictly (signing.md,
+/// duplicate keys included) is `malformed`, the first step. Account data
+/// that the SDK has parsed already is read through its JSON text, so that
+/// a float or an integer out of range in it is malformed as well.
+pub fn open_text(key: &RecordKey, ctx: &str, user_id: &str, room_id: &str, text: &str) -> Result<Value, OpenError> {
+    let sealed = canonical_json::parse(text).map_err(|_| OpenError::Malformed)?;
+    open(key, ctx, user_id, room_id, &sealed)
 }
 
 #[cfg(test)]
@@ -390,6 +405,50 @@ mod tests {
         assert_eq!(seal_it(&Value::from(ROOM)), Err(SealError::NotARecord));
         let big = with(&record(ROOM), "n", Value::Integer(1 << 53));
         assert_eq!(seal_it(&big), Err(SealError::NotARecord));
+    }
+
+    #[test]
+    fn envelopes_are_read_within_the_limits_of_canonical_json() {
+        let key = RecordKey::from_bytes([7; 32]);
+        let sealed = seal(&key, &Counting::new(1), DM_PEER_CTX, USER, ROOM, &record(ROOM)).unwrap();
+        let open_it = |value: &Value| open(&key, DM_PEER_CTX, USER, ROOM, value);
+        // A larger version within the limits is a newer format; out of them
+        // it is malformed, and so is a newer format that leaves them.
+        assert_eq!(
+            open_it(&with(&sealed, "v", Value::Integer(2))),
+            Err(OpenError::NewerFormat)
+        );
+        let out_of_range = Value::Integer(canonical_json::MAX_SAFE_INTEGER + 1);
+        assert_eq!(
+            open_it(&with(&sealed, "v", out_of_range.clone())),
+            Err(OpenError::Malformed)
+        );
+        let newer = Value::Object(Object::from([
+            ("v".to_owned(), Value::Integer(2)),
+            ("format".to_owned(), Value::from("usir-sealed-v2")),
+        ]));
+        assert_eq!(open_it(&newer), Err(OpenError::NewerFormat));
+        assert_eq!(open_it(&with(&newer, "box", out_of_range)), Err(OpenError::Malformed));
+        let mut deep = Value::Array(Vec::new());
+        for _ in 1..canonical_json::MAX_DEPTH {
+            deep = Value::Array(vec![deep]);
+        }
+        assert_eq!(open_it(&with(&newer, "box", deep)), Err(OpenError::Malformed));
+
+        // As text: what does not parse strictly is malformed.
+        let text = sealed.to_canonical().unwrap();
+        let open_text_it = |text: &str| open_text(&key, DM_PEER_CTX, USER, ROOM, text);
+        assert_eq!(open_text_it(&text), Ok(record(ROOM)));
+        let spaced = text.replace(",\"", ", \"").replace("\":", "\": ");
+        assert_eq!(open_text_it(&spaced), Ok(record(ROOM)));
+        let v1 = "\"v\":1";
+        for v in ["\"v\":2.0", "\"v\":1.0", "\"v\":9223372036854775808", "\"v\":1,\"v\":2"] {
+            assert_eq!(open_text_it(&text.replace(v1, v)), Err(OpenError::Malformed), "{v}");
+        }
+        let surrogate = text.replace("\"usir-sealed-v1\"", "\"usir-sealed-v\\ud800\"");
+        assert_eq!(open_text_it(&surrogate), Err(OpenError::Malformed));
+        assert_eq!(open_text_it(&text[..text.len() - 1]), Err(OpenError::Malformed));
+        assert_eq!(open_text_it(&text.replace(v1, "\"v\":2")), Err(OpenError::NewerFormat));
     }
 
     #[test]

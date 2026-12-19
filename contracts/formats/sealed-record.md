@@ -43,7 +43,7 @@
 
 | 顺序 | 检查 | 不通过时 | `Unsealed` | 调用方 |
 | --- | --- | --- | --- | --- |
-| 1 | 是 JSON 对象 | `malformed` | `Unreadable` | 当作没有记录，可以改写 |
+| 1 | 是 JSON 对象，而且在规范 JSON 的限制之内 | `malformed` | `Unreadable` | 当作没有记录，可以改写 |
 | 2 | `v` 不是大于 1 的整数，`format` 也不是 `usir-sealed-v` 开头的别的格式 | `newer_format` | `NewerFormat` | 同账号另一台设备上更新的 App 写的：当作没有记录，绝不改写 |
 | 3 | 字段不多不少；`v` 是 1；`format` 是 `usir-sealed-v1`；`kid`、`nonce`、`ciphertext` 是字符串 | `malformed` | `Unreadable` | 可以改写 |
 | 4 | `kid` 是严格的 base64url（不带 `=`，不用 `+` 和 `/`，没用到的位是 0），解码成 8 字节 | `bad_encoding` | `Unreadable` | 可以改写 |
@@ -53,6 +53,8 @@
 | 8 | 明文是 UTF-8 的 JSON 对象，在规范 JSON 的限制之内，而且就是它自己的规范形式 | `not_canonical` | `Unreadable` | 可以改写 |
 | 9 | 记录的 `room_id` 与记录所在的房间相同 | `room_mismatch` | `Unreadable` | 可以改写 |
 
+第 1 步和身份声明的规则一样（[identity.md](identity.md) 的“对象的通用规则”）：读的是 JSON 原文时，先按 [signing.md](signing.md) 严格解析。解析不通过，或者封装对象超出规范 JSON 的限制（小数，包括 `1.0` 和 `2.0`；超出 ±(2^53−1) 的整数；落单的代理项；嵌套超过 128 层），都是第 1 步的 `malformed`，不是更新的格式。重复的键只有拿到原文时才查得到；经 Matrix SDK 取到的账号数据已经解析过（重复的键通常是后一个覆盖前一个），查其余几条。所以以后的版本也要在这些限制之内，否则旧版本的 App 当作读不到、可以改写。
+
 第 5 步不通过分两种，看所用的那把记录密钥从哪里来：
 
 - 用的是账号现在的秘密存储里的那把：记录是更换或重置记录密钥之前留下的，或者是从别的账号挪来的，谁也读不了。`unseal` 答 `Unreadable`，可以改写。所以重置秘密存储、旧的那把也丢了之后，留下的旧记录会被改写，不会一直占着位置。
@@ -60,7 +62,7 @@
 
 “当作没有记录”只是说这份登记不能用，不是说第一次见到对方：已有历史的私聊读不到对方记录时（上表的三种 `Unsealed`，以及答 `USIR_SECURITY_NO_RECORD_KEY` 时），核对的结论再好也先问用户，见 [identity.md](identity.md) 的“对方记录”。
 
-第 2 步和第 5 步的结果服务器也造得出来，让设备打不开秘密存储、或者给它看从前的秘密存储也一样，但都只能让记录读不到、不被改写，或者被这台设备按自己知道的重新写一份，和删掉记录一样，没有多给它什么。
+第 2 步和第 5 步的结果服务器也造得出来，让设备打不开秘密存储、或者给它看从前的秘密存储也一样，但都只能让记录读不到、不被改写，或者被这台设备按自己知道的重新写一份，和删掉记录一样，没有多给它什么。封装对象里写重复的键也一样：经 SDK 读到的是哪一个，服务器本来就可以只写那一个。
 
 ## 用途
 
@@ -74,4 +76,4 @@
 
 [`sealed-record.schema.json`](sealed-record.schema.json) 和 `org.usir.dm.peer` 的示例用的记录密钥是字节 0 到 31，随机数是字节 0 到 23，自己的账号是 `@uaaaaaaaaaaaaaaaa:hs1.usir.test`。这些值只用于示例，真实的记录不能这样取。
 
-测试向量在 `contracts/testvectors/sealed/sealed.json`：`derive` 是记录密钥派生出的加密密钥和密钥编号；`seal` 是给定随机数时封装的结果；`open` 是解封的结果和原因码，包括每一步的反例、被改动的密文、换了房间、账号、用途和记录密钥的情形。参考实现是 `tools/testvectors/wp4/sealed_ref.py`，不依赖它的复核在 `tools/tests/test_testvectors_wp4.py`。
+测试向量在 `contracts/testvectors/sealed/sealed.json`：`derive` 是记录密钥派生出的加密密钥和密钥编号；`seal` 是给定随机数时封装的结果；`open` 是解封的结果和原因码，包括每一步的反例、被改动的密文、换了房间、账号、用途和记录密钥的情形。`texts` 是按 JSON 原文解封的情形：带空白的原文、`v` 是小数或者超出范围的整数、重复的键、落单的代理项、不是 JSON。参考实现是 `tools/testvectors/wp4/sealed_ref.py`，不依赖它的复核在 `tools/tests/test_testvectors_wp4.py`。

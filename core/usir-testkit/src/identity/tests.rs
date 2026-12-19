@@ -2621,6 +2621,7 @@ fn sealed_records_open_only_for_the_same_account_room_purpose_and_key() {
             json!({ "v": 1, "room_id": other_room.as_str() }),
             json!({ "v": 1.5, "room_id": room.as_str() }),
             json!({ "v": 1, "room_id": room.as_str(), "n": MAX_SAFE_INTEGER + 1 }),
+            json!({ "v": 1, "room_id": room.as_str(), "deep": nested(MAX_DEPTH) }),
             json!([1, 2]),
         ] {
             let error = alice.identity.seal(CTX, &room, &bad).await.unwrap_err();
@@ -2647,6 +2648,99 @@ fn sealed_records_open_only_for_the_same_account_room_purpose_and_key() {
             assert_eq!(error.kind, ErrorKind::Unauthorized);
         }
     });
+}
+
+/// `levels` arrays, one inside the other.
+fn nested(levels: usize) -> Value {
+    (1..levels).fold(json!([]), |inner, _| json!([inner]))
+}
+
+#[test]
+fn sealed_envelopes_are_read_within_the_limits_of_canonical_json() {
+    let setup = Setup::new();
+    block_on(async {
+        let alice = setup.regular_account("alice", 156).await;
+        alice.identity.set_up_record_key().await.unwrap();
+        let room = RoomId::new("!room:hs1.usir.test");
+        let record = json!({ "v": 1, "room_id": room.as_str() });
+        let sealed = alice.identity.seal(CTX, &room, &record).await.unwrap();
+        let with = |field: &str, value: Value| {
+            let mut changed = sealed.clone();
+            changed[field] = value;
+            changed
+        };
+        // A larger version within the limits is a newer format. As a float,
+        // or beyond the limits, as parsed account data can hold it, it is
+        // malformed: unreadable, and it may be rewritten.
+        let newer = with("v", json!(2));
+        assert_eq!(
+            alice.identity.unseal(CTX, &room, &newer).await.unwrap(),
+            Unsealed::NewerFormat
+        );
+        for v in [
+            json!(2.0),
+            json!(1.0),
+            json!(MAX_SAFE_INTEGER + 1),
+            json!(9_223_372_036_854_775_808_u64),
+        ] {
+            assert_eq!(
+                alice.identity.unseal(CTX, &room, &with("v", v.clone())).await.unwrap(),
+                Unsealed::Unreadable,
+                "{v}"
+            );
+        }
+        // A newer format keeps to the limits too.
+        let newer_format = json!({ "v": 2, "format": "usir-sealed-v2" });
+        assert_eq!(
+            alice.identity.unseal(CTX, &room, &newer_format).await.unwrap(),
+            Unsealed::NewerFormat
+        );
+        for beyond in [json!(1.5), json!(MAX_SAFE_INTEGER + 1), nested(MAX_DEPTH)] {
+            let mut changed = newer_format.clone();
+            changed["box"] = beyond;
+            assert_eq!(
+                alice.identity.unseal(CTX, &room, &changed).await.unwrap(),
+                Unsealed::Unreadable,
+                "{changed}"
+            );
+        }
+        assert_eq!(
+            alice.identity.unseal(CTX, &room, &sealed).await.unwrap(),
+            Unsealed::Record(record)
+        );
+    });
+}
+
+/// The cases of `contracts/testvectors/sealed/sealed.json` that end in the
+/// first three steps, before the key ID: there the fake's made-up key ID and
+/// cipher do not matter yet, and it answers what the format gives.
+#[test]
+fn sealed_envelopes_are_read_like_the_test_vectors() {
+    let path = format!(
+        "{}/../../contracts/testvectors/sealed/sealed.json",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let data: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    let key = [7; KEY_BYTES];
+    let (mut malformed, mut newer) = (0, 0);
+    for case in data["open"].as_array().unwrap() {
+        let expected = match case["result"].as_str().unwrap() {
+            "malformed" => {
+                malformed += 1;
+                Unsealed::Unreadable
+            }
+            "newer_format" => {
+                newer += 1;
+                Unsealed::NewerFormat
+            }
+            _ => continue,
+        };
+        let user = UserId::new(case["user_id"].as_str().unwrap());
+        let room = RoomId::new(case["room_id"].as_str().unwrap());
+        let got = open(&key, &user, case["ctx"].as_str().unwrap(), &room, &case["sealed"]);
+        assert_eq!(got, expected, "{}", case["id"]);
+    }
+    assert!(malformed > 0 && newer > 0, "{malformed} {newer}");
 }
 
 #[test]

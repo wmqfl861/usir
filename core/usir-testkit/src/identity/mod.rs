@@ -117,6 +117,8 @@ const SEALED_FORMAT: &str = "usir-sealed-v1";
 const SEALED_PREFIX: &str = "usir-sealed-v";
 const SEALED_FIELDS: [&str; 5] = ["v", "format", "kid", "nonce", "ciphertext"];
 const MAX_SAFE_INTEGER: i64 = (1 << 53) - 1;
+/// The most levels of objects and arrays in canonical JSON (signing.md).
+const MAX_DEPTH: usize = 128;
 const DAY_MS: i64 = 86_400_000;
 
 /// A declaration in a profile, as the fake checks it.
@@ -1703,6 +1705,11 @@ fn signed(key: &IdentityPublicKey, mut object: Value) -> Value {
 }
 
 fn open(key: &[u8; KEY_BYTES], user: &UserId, ctx: &str, room: &RoomId, sealed: &Value) -> Unsealed {
+    // Step 1: an object within the limits of canonical JSON.
+    if !sealed.is_object() || !within_limits(sealed) {
+        return Unsealed::Unreadable;
+    }
+    // Step 2: a newer format, never rewritten.
     let version = sealed.get("v").and_then(Value::as_i64);
     let format = sealed.get("format").and_then(Value::as_str);
     if version.is_some_and(|v| v > 1) || format.is_some_and(|f| f.starts_with(SEALED_PREFIX) && f != SEALED_FORMAT) {
@@ -1727,6 +1734,9 @@ fn open(key: &[u8; KEY_BYTES], user: &UserId, ctx: &str, room: &RoomId, sealed: 
     open_payload(key, user, ctx, room, sealed).map_or(Unsealed::Unreadable, Unsealed::Record)
 }
 
+/// The fake's plaintext wraps the record in one more object, and serde_json
+/// reads at most 127 levels: records nested deeper than 126 levels, far
+/// beyond real ones, do not open here.
 fn open_payload(key: &[u8; KEY_BYTES], user: &UserId, ctx: &str, room: &RoomId, sealed: &Value) -> Option<Value> {
     let nonce: [u8; NONCE_BYTES] = b64url_decode(sealed.get("nonce")?.as_str()?)?.try_into().ok()?;
     let ciphertext = b64url_decode(sealed.get("ciphertext")?.as_str()?)?;
@@ -1866,15 +1876,23 @@ fn key_id(key: &[u8; KEY_BYTES]) -> Vec<u8> {
     expand(&[b"kid", key], KEY_ID_BYTES)
 }
 
+/// Whether `value` is within the limits of canonical JSON (signing.md):
+/// integers within ±(2^53−1) and no floats, at most 128 levels of objects
+/// and arrays. A `Value` holds no lone surrogates, and duplicate keys are
+/// gone once parsed.
 fn within_limits(value: &Value) -> bool {
-    match value {
-        Value::Number(n) => n
-            .as_i64()
-            .is_some_and(|n| (-MAX_SAFE_INTEGER..=MAX_SAFE_INTEGER).contains(&n)),
-        Value::Array(items) => items.iter().all(within_limits),
-        Value::Object(fields) => fields.values().all(within_limits),
-        Value::Null | Value::Bool(_) | Value::String(_) => true,
+    /// `level` is how many objects and arrays hold `value`.
+    fn within(value: &Value, level: usize) -> bool {
+        match value {
+            Value::Number(n) => n
+                .as_i64()
+                .is_some_and(|n| (-MAX_SAFE_INTEGER..=MAX_SAFE_INTEGER).contains(&n)),
+            Value::Array(items) => level < MAX_DEPTH && items.iter().all(|item| within(item, level + 1)),
+            Value::Object(fields) => level < MAX_DEPTH && fields.values().all(|item| within(item, level + 1)),
+            Value::Null | Value::Bool(_) | Value::String(_) => true,
+        }
     }
+    within(value, 0)
 }
 
 // ---------------------------------------------------------------------------

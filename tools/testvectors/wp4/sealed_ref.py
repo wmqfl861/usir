@@ -5,7 +5,8 @@ contracts/formats/sealed-record.md: an encryption key and a key ID derived from 
 32-byte record key with HKDF-SHA256, XChaCha20-Poly1305 (libsodium's IETF
 construction, through PyNaCl) under the encryption key, with the canonical JSON
 {ctx, room_id, user_id} as additional data. open_record() returns the record or the
-reason code of the first check that fails, in the order of the format.
+reason code of the first check that fails, in the order of the format; open_text() reads
+the envelope from JSON text first, strictly.
 """
 
 from __future__ import annotations
@@ -94,10 +95,21 @@ def _is_int(value: Any) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
 
 
+def _within_limits(value: Any) -> bool:
+    """The limits of canonical JSON (signing.md) on a parsed value: no floats, integers
+    within +/-(2^53 - 1), valid Unicode, at most MAX_DEPTH levels. Duplicate keys only
+    show in the text (open_text)."""
+    try:
+        ref.canonical_json(value)
+    except ref.CanonicalJsonError:
+        return False
+    return ref.depth_ok(value)
+
+
 def open_record(key: bytes, ctx: str, user_id: str, room_id: str, sealed: Any) -> dict[str, Any] | str:
     """The record, or the reason code why it cannot be read."""
-    # 1. An object.
-    if not isinstance(sealed, dict):
+    # 1. An object within the limits of canonical JSON.
+    if not isinstance(sealed, dict) or not _within_limits(sealed):
         return "malformed"
     # 2. A newer format: never rewritten.
     v = sealed.get("v")
@@ -143,3 +155,13 @@ def open_record(key: bytes, ctx: str, user_id: str, room_id: str, sealed: Any) -
     if record.get("room_id") != room_id:
         return "room_mismatch"
     return record
+
+
+def open_text(key: bytes, ctx: str, user_id: str, room_id: str, text: str) -> dict[str, Any] | str:
+    """open_record() of JSON text: text that does not parse strictly (signing.md, duplicate
+    keys included) is malformed, the first step."""
+    try:
+        sealed = ref.parse_json(text)
+    except ref.CanonicalJsonError:
+        return "malformed"
+    return open_record(key, ctx, user_id, room_id, sealed)
