@@ -38,11 +38,18 @@
 //! - after a rotation, a declaration only of a master key this device can
 //!   vouch for: one that `org.usir.identity_chain` records with the current
 //!   chain, or recorded when the device read it, or one the device made
-//!   itself by setting up or resetting cross-signing on it. A secret that is
+//!   itself, as the new keys of setting up or resetting cross-signing on it
+//!   (not keys taken back from secret storage). A secret that is
 //!   missing, does not read, has no master key yet, or records another
 //!   master key or chain vouches for nothing, so a phone restored with the
 //!   new mnemonic resets cross-signing first; a vouch read once stays when
 //!   the secret goes;
+//! - a device that finds its own declaration `NotReset` while it is not
+//!   making a rotation itself holds peer records back until it has finished
+//!   the rotation with a new record key: sealing, unsealing, remembering
+//!   peer records and setting up the record key fail with
+//!   `ROTATION_UNFINISHED`, and what it remembered from peer records before
+//!   is forgotten;
 //! - the same root ID on another account, only recognised, after checking
 //!   the accounts it is known from again;
 //! - a profile that cannot be fetched is an error, not a missing declaration;
@@ -62,7 +69,9 @@
 //! rotates its key ([`FakeIdentity::rotate_key`]), another device gets the
 //! key identity with its chain ([`FakeIdentity::copy_key_identity_from`]),
 //! a device reset cross-signing for its chain
-//! ([`FakeIdentity::record_cross_signing_reset`]), devices change
+//! ([`FakeIdentity::record_cross_signing_reset`]), a device replaced the
+//! record key at the end of a rotation ([`FakeIdentity::replace_record_key`]),
+//! devices change
 //! ([`FakeIdentity::devices_changed`]), this device cannot open the
 //! account's secret storage ([`FakeIdentity::set_record_key_available`]);
 //! and what a dishonest or unreachable server could do: replace, remove or
@@ -381,6 +390,17 @@ struct Own {
     /// it or the next rotation's step 2 moved it under the new key. Never
     /// copied to another device.
     vouched: Option<(Vec<IdentityPublicKey>, MasterKey)>,
+    /// This device is making a rotation of its own, from its first step
+    /// ([`FakeIdentity::rotate_key`]) until its new record key is in place
+    /// ([`FakeIdentity::replace_record_key`]): `NotReset` means going on
+    /// with step 5 here, not finishing another device's rotation.
+    rotating: bool,
+    /// Peer records are held back (`identity.md`, the `not_reset` row):
+    /// this device found `NotReset` while it was not making a rotation
+    /// itself and has not replaced the record key since. Until then
+    /// `seal`, `unseal`, `remember_peer_record` and `set_up_record_key`
+    /// fail with `ROTATION_UNFINISHED`.
+    records_held: bool,
 }
 
 /// The current key scanned in person from an unbound key identity, and the
@@ -449,6 +469,11 @@ struct RootMemory {
     disputed: bool,
     /// The accounts the root ID is known from, oldest first.
     accounts: Vec<AccountMemory>,
+    /// A peer record added to what is remembered here or changed it, a `ts`
+    /// included: all of it is forgotten when this device holds peer records
+    /// back, since the record may have been sealed with the record key from
+    /// before a rotation. A confirmation later does not clear it.
+    from_record: bool,
 }
 
 impl RootMemory {
@@ -459,6 +484,7 @@ impl RootMemory {
             pending: None,
             disputed: false,
             accounts: Vec::new(),
+            from_record: matches!(from, Source::Record { .. }),
         }
     }
 
@@ -628,6 +654,43 @@ struct Checked {
 }
 
 impl Device {
+    /// Holds peer records back on a device that found `NotReset` while it
+    /// was not making a rotation itself (`identity.md`, the `not_reset`
+    /// row): until it has replaced the record key it reads and writes no
+    /// record, and what it remembered from peer records is forgotten, since
+    /// the record key it read them with may be the one from before the
+    /// rotation. The accounts checked before are read again against what is
+    /// remembered now, with `ContactChanged` where that changes a check.
+    fn hold_peer_records(&mut self) {
+        let Some(own) = self.own.as_mut() else {
+            return;
+        };
+        if own.rotating || own.records_held {
+            return;
+        }
+        own.records_held = true;
+        let forgotten: Vec<String> = self
+            .roots
+            .iter()
+            .filter(|(_, memory)| memory.from_record)
+            .map(|(root, _)| root.clone())
+            .collect();
+        for root in &forgotten {
+            self.roots.remove(root);
+        }
+        let affected: Vec<UserId> = self
+            .last_checks
+            .keys()
+            .filter(|user| root_id_of(user).is_some_and(|root| forgotten.iter().any(|gone| gone == root)))
+            .cloned()
+            .collect();
+        for user in affected {
+            let fetched = self.last_checks[&user].fetched.clone();
+            let check = self.reread(&user, &fetched);
+            self.record_check(&user, fetched, check);
+        }
+    }
+
     /// The declaration of `fetched` for `user`, against what is remembered
     /// now, and what seeing it changes.
     fn declaration_status(&self, user: &UserId, root: &str, fetched: &Fetched) -> (DeclarationStatus, Option<Effect>) {
@@ -863,6 +926,7 @@ impl FakeIdentity {
         let mut device = self.lock();
         let own = device.own.as_mut().ok_or_else(no_key_identity)?;
         own.seeds.push(seed);
+        own.rotating = true;
         self.network.keep_identity_chain(&own.user_id, &own.keys(), None);
         Ok(NewKeyIdentity {
             identity: own.identity(),
@@ -877,13 +941,17 @@ impl FakeIdentity {
     /// device holds. A device restored so did not set up or reset
     /// cross-signing itself: after a rotation it declares only a master key
     /// that `org.usir.identity_chain` records with its chain, or recorded
-    /// when this device read it.
+    /// when this device read it. Nor is it making a rotation: when its own
+    /// check says `NotReset`, it finishes the rotation, holding peer records
+    /// back until then.
     pub fn copy_key_identity_from(&self, other: &FakeIdentity) {
         let own = other.lock().own.as_ref().map(|own| Own {
             user_id: own.user_id.clone(),
             seeds: own.seeds.clone(),
             last_ts: own.last_ts,
             vouched: None,
+            rotating: false,
+            records_held: false,
         });
         self.lock().own = own;
     }
@@ -906,6 +974,41 @@ impl FakeIdentity {
             own.vouched = Some((chain.clone(), master_key.clone()));
         }
         self.network.keep_identity_chain(&user_id, &chain, Some(&master_key));
+        Ok(())
+    }
+
+    /// Test control: this device writes a new record key into the account's
+    /// secret storage in place of the one there, and keeps it, as step 5 of
+    /// a rotation does once cross-signing is reset: the records sealed
+    /// before read as [`Unsealed::Unreadable`] here. The fake models no step
+    /// after it, so this ends the rotation: a device that was making it, or
+    /// finishing one it found unfinished ([`OwnDeclaration::NotReset`]),
+    /// reads and writes peer records again.
+    ///
+    /// Fails like [`IdentityProvider::publish_declaration`] without a key
+    /// identity, when logged in to another account, without cross-signing
+    /// and when this device does not hold the account's master key; and
+    /// with [`codes::CROSS_SIGNING_NOT_RESET`] while nothing vouches for the
+    /// master key: the reset comes first.
+    pub async fn replace_record_key(&self) -> Result<()> {
+        let (user_id, chain, _) = self.own_session()?;
+        let master_key = self.held_master_key().await?;
+        if !self.may_declare(&user_id, &chain, &master_key) {
+            return Err(UsirError::new(
+                ErrorKind::Conflict,
+                codes::CROSS_SIGNING_NOT_RESET,
+                "the record key is replaced once cross-signing is reset",
+            ));
+        }
+        let mut key = [0u8; KEY_BYTES];
+        self.rng.fill_bytes(&mut key);
+        self.network.lock().record_keys.insert(user_id, key);
+        let mut device = self.lock();
+        device.kept_record_key = Some(key);
+        if let Some(own) = device.own.as_mut() {
+            own.rotating = false;
+            own.records_held = false;
+        }
         Ok(())
     }
 
@@ -942,6 +1045,7 @@ impl FakeIdentity {
     /// (`true`); else the one it kept, which may be out of date (`false`).
     fn record_key(&self) -> Result<(UserId, [u8; KEY_BYTES], bool)> {
         let user = self.session_user()?;
+        self.records_not_held()?;
         let current = self.network.record_key(&user).ok_or_else(|| {
             UsirError::new(
                 ErrorKind::NotFound,
@@ -962,6 +1066,19 @@ impl FakeIdentity {
             )
         })?;
         Ok((user, kept, false))
+    }
+
+    /// Fails with [`codes::ROTATION_UNFINISHED`] while this device holds
+    /// peer records back (see [`Device::hold_peer_records`]).
+    fn records_not_held(&self) -> Result<()> {
+        if self.lock().own.as_ref().is_some_and(|own| own.records_held) {
+            return Err(UsirError::new(
+                ErrorKind::Conflict,
+                codes::ROTATION_UNFINISHED,
+                "this device finishes a rotation: no record until its new record key is in place",
+            ));
+        }
+        Ok(())
     }
 
     /// The account's master key, when this device holds its private keys
@@ -991,13 +1108,17 @@ impl FakeIdentity {
     /// knows that the master key was made once the chain had this length:
     /// `org.usir.identity_chain` records this chain with this master key, it
     /// did when this device read it, or this device made the master key
-    /// itself by setting up or resetting cross-signing on this chain. A
+    /// itself, as the new keys of setting up or resetting cross-signing on
+    /// this chain (in the fake, [`FakeIdentity::record_cross_signing_reset`]
+    /// on a device holding the new keys). A
     /// secret that is missing, does not read, has no master key yet, or
     /// records another master key or chain vouches for nothing: the server
     /// can delete or replace it, and the private key of an older master key
     /// is under the old seed's key, which whoever holds that seed opens. A
     /// vouch read once stays: the master key did not change when the secret
-    /// went. The root key alone needs no secret.
+    /// went. The root key alone needs no secret. Not vouching is the check's
+    /// `NotReset`, which on a device not making a rotation itself holds
+    /// peer records back ([`Device::hold_peer_records`]).
     fn may_declare(&self, user: &UserId, chain: &[IdentityPublicKey], master_key: &MasterKey) -> bool {
         if chain.len() <= 1 {
             return true;
@@ -1011,10 +1132,13 @@ impl FakeIdentity {
         if known {
             return true;
         }
-        if !self.network.vouches_for(user, chain, master_key) {
+        let vouched = self.network.vouches_for(user, chain, master_key);
+        let mut device = self.lock();
+        if !vouched {
+            device.hold_peer_records();
             return false;
         }
-        if let Some(own) = self.lock().own.as_mut() {
+        if let Some(own) = device.own.as_mut() {
             own.vouched = Some((chain.to_vec(), master_key.clone()));
         }
         true
@@ -1185,6 +1309,8 @@ impl IdentityProvider for FakeIdentity {
             seeds: vec![seed],
             last_ts: None,
             vouched: None,
+            rotating: false,
+            records_held: false,
         };
         let identity = own.identity();
         device.own = Some(own);
@@ -1208,6 +1334,8 @@ impl IdentityProvider for FakeIdentity {
                     seeds: vec![seed],
                     last_ts: None,
                     vouched: None,
+                    rotating: false,
+                    records_held: false,
                 };
                 let identity = own.identity();
                 device.own = Some(own);
@@ -1543,6 +1671,7 @@ impl IdentityProvider for FakeIdentity {
         if record.chain_end.length > MAX_ROTATIONS {
             return Err(UsirError::invalid_input("no chain is that long"));
         }
+        self.records_not_held()?;
         let from = Source::Record {
             updated_ts: record.updated_ts,
         };
@@ -1590,22 +1719,28 @@ impl IdentityProvider for FakeIdentity {
                 } else {
                     RecordOutcome::Kept
                 };
-                let account = match memory.account(user) {
+                // Whether the record changed what is remembered for the
+                // account, a later ts included.
+                let (account, changed) = match memory.account(user) {
                     None => {
                         memory.set_account(user, &record.master_key, record.declaration_ts, from);
-                        RecordOutcome::Added
+                        (RecordOutcome::Added, true)
                     }
                     Some(known) if known.master_key == record.master_key => {
+                        let later = record.declaration_ts > known.ts;
                         let (ts, from) = (known.ts.max(record.declaration_ts), known.from);
                         memory.set_account(user, &record.master_key, ts, from);
-                        RecordOutcome::Agreed
+                        (RecordOutcome::Agreed, later)
                     }
                     Some(known) if known.from.yields_to_record(record.updated_ts) => {
                         memory.set_account(user, &record.master_key, record.declaration_ts, from);
-                        RecordOutcome::Replaced
+                        (RecordOutcome::Replaced, true)
                     }
-                    Some(_) => RecordOutcome::Kept,
+                    Some(_) => (RecordOutcome::Kept, false),
                 };
+                if changed || chain == RecordOutcome::Replaced {
+                    memory.from_record = true;
+                }
                 [RecordOutcome::Replaced, RecordOutcome::Kept, RecordOutcome::Added]
                     .into_iter()
                     .find(|outcome| *outcome == chain || *outcome == account)
@@ -1623,6 +1758,9 @@ impl IdentityProvider for FakeIdentity {
 
     async fn set_up_record_key(&self) -> Result<()> {
         let user = self.session_user()?;
+        // The record key this device kept may be the one from before a
+        // rotation it is finishing: it would come back into secret storage.
+        self.records_not_held()?;
         let kept = self.lock().kept_record_key;
         self.network.create_record_key(&user, kept, self.rng.as_ref());
         Ok(())

@@ -263,6 +263,75 @@ impl CryptoGateway for Federated {
     }
 }
 
+/// The cross-signing of one device that the test can turn, for one device
+/// across what the fake's clients split: the server shows the account
+/// another master key, whose private keys this device took from secret
+/// storage and which signed it; or this device reset cross-signing itself
+/// and holds the new keys. `None` shows what `home` shows.
+struct Turned {
+    home: FakeMatrixClient,
+    own: Mutex<Option<OwnCrossSigning>>,
+}
+
+impl Turned {
+    fn new(home: &FakeMatrixClient) -> Arc<Self> {
+        Arc::new(Self {
+            home: home.clone(),
+            own: Mutex::new(None),
+        })
+    }
+
+    fn turn(&self, own: OwnCrossSigning) {
+        *self.own.lock().unwrap() = Some(own);
+    }
+}
+
+#[async_trait]
+impl CryptoGateway for Turned {
+    async fn bootstrap_cross_signing(&self) -> Result<()> {
+        self.home.bootstrap_cross_signing().await
+    }
+
+    async fn own_cross_signing(&self) -> Result<OwnCrossSigning> {
+        let turned = self.own.lock().unwrap().clone();
+        match turned {
+            Some(own) => Ok(own),
+            None => self.home.own_cross_signing().await,
+        }
+    }
+
+    async fn peer_cross_signing(&self, user: &UserId) -> Result<PeerCrossSigning> {
+        self.home.peer_cross_signing(user).await
+    }
+}
+
+/// A device of `from`'s account, restored from the server with `secret` and
+/// the key identity of `from`, whose own cross-signing the test can turn.
+async fn restored_turnable(
+    setup: &Setup,
+    from: &Phone,
+    secret: &RecoverySecret,
+    seed: u64,
+) -> (FakeIdentity, Arc<Turned>) {
+    let matrix = setup.server.client();
+    let login = setup.server.login_token(from.user_id().localpart().unwrap());
+    matrix
+        .login_with_token(&login.login_token, &login.device_id)
+        .await
+        .unwrap();
+    matrix.recover(secret).await.unwrap();
+    let crypto = Turned::new(&matrix);
+    let identity = FakeIdentity::with_gateways(
+        &setup.network,
+        Arc::new(matrix),
+        crypto.clone(),
+        setup.clock.clone(),
+        Arc::new(SeededRng::new(seed)),
+    );
+    identity.copy_key_identity_from(&from.identity);
+    (identity, crypto)
+}
+
 fn key_part(check: &IdentityCheck) -> &KeyIdentityCheck {
     check.key_identity.as_ref().expect("a key identity")
 }
@@ -2356,10 +2425,300 @@ fn publishing_writes_the_vouch_back() {
     });
 }
 
+/// The recheck of review B of the continuation, N4 (its probe P1): a vouch
+/// this device read once is for the master key it named. Shown the master
+/// key from before the rotation again, with its private keys taken from
+/// secret storage, the device declares nothing, whatever the secret says
+/// meanwhile.
+#[test]
+fn a_vouch_read_once_is_for_its_own_master_key_only() {
+    let setup = Setup::new();
+    block_on(async {
+        let alice = setup.key_account(270).await;
+        let alice_id = alice.user_id();
+        let alice = setup.rotate(&alice, 271).await;
+        let chain = alice.identity.chain();
+        let secret = passphrase("the passphrase of the second seed");
+        alice.matrix.enable_recovery(&secret).await.unwrap();
+        let (identity, crypto) = restored_turnable(&setup, &alice, &secret, 272).await;
+        assert_eq!(
+            identity.check_own_declaration().await.unwrap(),
+            OwnDeclaration::Published
+        );
+
+        crypto.turn(OwnCrossSigning {
+            master_key: Some(MasterKey::new("fakemasterkey-turned-back")),
+            has_private_keys: true,
+            device_signed: true,
+        });
+        let before = setup.network.declaration(&alice_id);
+        let shown = [
+            setup.network.identity_chain(&alice_id),
+            None,
+            Some(FakeIdentityChain::Unreadable),
+            Some(FakeIdentityChain::Kept {
+                chain: chain.clone(),
+                master_key: None,
+            }),
+        ];
+        for secret in shown {
+            setup.network.set_identity_chain(&alice_id, secret.clone());
+            assert_eq!(
+                identity.check_own_declaration().await.unwrap(),
+                OwnDeclaration::NotReset,
+                "{secret:?}"
+            );
+            let refused = identity.publish_declaration().await.unwrap_err();
+            assert_eq!(
+                code(refused),
+                (ErrorKind::Conflict, codes::CROSS_SIGNING_NOT_RESET.into()),
+                "{secret:?}"
+            );
+            assert_eq!(setup.network.declaration(&alice_id), before, "{secret:?}");
+        }
+    });
+}
+
+/// The recheck of review B of the continuation, N4, the lesser half (its
+/// probe P3): a vouch read later, for a master key of a reset on the same
+/// chain, replaces the one remembered, and outlasts the secret like it.
+#[test]
+fn a_later_vouch_replaces_the_one_remembered() {
+    let setup = Setup::new();
+    block_on(async {
+        let alice = setup.key_account(280).await;
+        let alice_id = alice.user_id();
+        let alice = setup.rotate(&alice, 281).await;
+        let chain = alice.identity.chain();
+        let secret = passphrase("the passphrase of the second seed");
+        alice.matrix.enable_recovery(&secret).await.unwrap();
+        let (identity, crypto) = restored_turnable(&setup, &alice, &secret, 282).await;
+        assert_eq!(
+            identity.check_own_declaration().await.unwrap(),
+            OwnDeclaration::Published
+        );
+
+        // Another device reset cross-signing on the same chain and recorded
+        // it; this device took the new keys from secret storage.
+        let later = MasterKey::new("fakemasterkey-later");
+        crypto.turn(OwnCrossSigning {
+            master_key: Some(later.clone()),
+            has_private_keys: true,
+            device_signed: true,
+        });
+        setup.network.set_identity_chain(
+            &alice_id,
+            Some(FakeIdentityChain::Kept {
+                chain: chain.clone(),
+                master_key: Some(later.clone()),
+            }),
+        );
+        setup
+            .network
+            .set_declaration(&alice_id, declared(&alice_id, &chain, &later, START + 5));
+        assert_eq!(
+            identity.check_own_declaration().await.unwrap(),
+            OwnDeclaration::Published
+        );
+        setup.network.set_identity_chain(&alice_id, None);
+        assert_eq!(
+            identity.check_own_declaration().await.unwrap(),
+            OwnDeclaration::Published
+        );
+    });
+}
+
+/// The recheck of review B of the continuation, N1, turned around (its
+/// probe P4). A phone restored with the new mnemonic whose own check says
+/// `NotReset`, and which is not making a rotation itself, finishes the
+/// rotation; until its new record key is in place it reads no peer record,
+/// and it forgets what it took from peer records before. The record key its
+/// secret storage shows may be the copy step 2 made, which whoever holds the
+/// old seed has too: what a record sealed with it says must not outlast the
+/// new record key, as it did when step 5 sealed again what the phone had
+/// registered.
+#[test]
+fn a_phone_that_finishes_a_rotation_takes_nothing_from_peer_records() {
+    let setup = Setup::new();
+    block_on(async {
+        // The contact, a key identity with a genuine declaration.
+        let alice = setup.key_account(290).await;
+        let alice_id = alice.user_id();
+        let alice_root = alice.identity.chain()[0].clone();
+        let room = RoomId::new("!dm:hs1.usir.test");
+
+        // Bob's key identity has a record key and a direct chat with Alice;
+        // then steps 1 and 2 of a rotation, which stops there (or the server
+        // shows that state again).
+        let bob = setup.key_account(291).await;
+        let bob_id = bob.user_id();
+        bob.identity.set_up_record_key().await.unwrap();
+        let genuine = json!({ "v": 1, "room_id": room.as_str(), "peer": alice_id.as_str() });
+        let genuine_sealed = bob.identity.seal(CTX, &room, &genuine).await.unwrap();
+        let old = passphrase("the passphrase of the old seed");
+        bob.matrix.enable_recovery(&old).await.unwrap();
+        bob.identity.rotate_key(MnemonicLanguage::English).await.unwrap();
+        let new = passphrase("the passphrase of the new seed");
+        bob.matrix.add_recovery_key(&old, &new).await.unwrap();
+
+        // Whoever holds the old seed has the record key too and seals a
+        // record for the chat that names a chain end not on Alice's chain
+        // (in the fake, another device of the account seals with its key).
+        let forger = setup.phone(292);
+        forger.log_in(&setup.server, &bob_id).await;
+        let forged = json!({ "v": 1, "room_id": room.as_str(), "peer": alice_id.as_str(), "forged": true });
+        let forged_sealed = forger.identity.seal(CTX, &room, &forged).await.unwrap();
+        let stranger = setup.stranger_key(293).await;
+        let from_forged = RecordedIdentity {
+            master_key: alice.master_key().await,
+            chain_end: end(1, &stranger),
+            declaration_ts: START,
+            // Far ahead, so that no genuine record wins over it.
+            updated_ts: START + 1_000_000_000,
+        };
+
+        // A phone restored with the new mnemonic, holding the old master
+        // key's private keys from secret storage. Before its own check it
+        // reads the record and takes it in, as a phone restored from the
+        // server only does with every peer record; Alice's genuine
+        // declaration is then a warning.
+        let (restored, crypto) = restored_turnable(&setup, &bob, &new, 294).await;
+        assert_eq!(
+            restored.unseal(CTX, &room, &forged_sealed).await.unwrap(),
+            Unsealed::Record(forged.clone())
+        );
+        assert_eq!(
+            restored.remember_peer_record(&alice_id, &from_forged).await.unwrap(),
+            RecordOutcome::Added
+        );
+        assert_eq!(
+            restored.check_contact(&alice_id).await.unwrap().verdict(),
+            IdentityVerdict::Warning
+        );
+        // Two more contacts, seen first and then read from a record each:
+        // Carol's record names another master key and replaces what the
+        // first sight remembered; Dave's agrees with it and changes nothing.
+        let carol = setup.key_account(295).await;
+        let dave = setup.key_account(296).await;
+        let (carol_id, dave_id) = (carol.user_id(), dave.user_id());
+        for (contact, master_key) in [
+            (&carol, MasterKey::new("fakemasterkey-of-the-record")),
+            (&dave, dave.master_key().await),
+        ] {
+            let contact_id = contact.user_id();
+            let root = contact.identity.chain()[0].clone();
+            restored.check_contact(&contact_id).await.unwrap();
+            let record = RecordedIdentity {
+                master_key,
+                chain_end: end(0, &root),
+                declaration_ts: START,
+                updated_ts: START + 1,
+            };
+            restored.remember_peer_record(&contact_id, &record).await.unwrap();
+        }
+        assert_eq!(
+            restored.check_contact(&carol_id).await.unwrap().verdict(),
+            IdentityVerdict::Warning
+        );
+        let mut events = restored.subscribe();
+
+        // Its own check says NotReset. It forgets what came from the records,
+        // reads the last checks of those contacts again, and reads and
+        // writes no record until it has finished the rotation.
+        assert_eq!(
+            restored.check_own_declaration().await.unwrap(),
+            OwnDeclaration::NotReset
+        );
+        assert_eq!(restored.remembered(&alice_id), None);
+        assert_eq!(restored.remembered(&carol_id), None);
+        assert_eq!(restored.remembered(&dave_id), Some(end(0, &dave.identity.chain()[0])));
+        let mut changed: Vec<UserId> = drain(&mut events)
+            .into_iter()
+            .map(|event| match event {
+                IdentityEvent::ContactChanged(check) if check.verdict() == IdentityVerdict::NoObjection => {
+                    check.user_id
+                }
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        changed.sort_by(|a, b| a.as_str().cmp(b.as_str()));
+        let mut expected = vec![alice_id.clone(), carol_id.clone()];
+        expected.sort_by(|a, b| a.as_str().cmp(b.as_str()));
+        assert_eq!(changed, expected);
+        for refused in [
+            restored.unseal(CTX, &room, &forged_sealed).await.unwrap_err(),
+            restored.unseal(CTX, &room, &genuine_sealed).await.unwrap_err(),
+            restored.seal(CTX, &room, &genuine).await.unwrap_err(),
+            restored.set_up_record_key().await.unwrap_err(),
+            restored
+                .remember_peer_record(&alice_id, &from_forged)
+                .await
+                .unwrap_err(),
+        ] {
+            assert_eq!(code(refused), (ErrorKind::Conflict, codes::ROTATION_UNFINISHED.into()));
+        }
+        // The phone making the rotation goes on with step 5 itself and
+        // reads the chat's record with the account's record key as before.
+        assert_eq!(
+            bob.identity.check_own_declaration().await.unwrap(),
+            OwnDeclaration::NotReset
+        );
+        assert_eq!(
+            bob.identity.unseal(CTX, &room, &genuine_sealed).await.unwrap(),
+            Unsealed::Record(genuine.clone())
+        );
+
+        // Meanwhile Alice's declaration is a first sight, and the chat, whose
+        // record cannot be read, asks the user.
+        let check = restored.check_contact(&alice_id).await.unwrap();
+        assert_eq!(valid(&check), (ChainComparison::New, MasterKeyBinding::New));
+        assert_eq!(check.action(Registration::Lost), ContactAction::Ask);
+
+        // The new record key comes after the reset.
+        let early = restored.replace_record_key().await.unwrap_err();
+        assert_eq!(
+            code(early),
+            (ErrorKind::Conflict, codes::CROSS_SIGNING_NOT_RESET.into())
+        );
+        let reset = setup.server.replace_identity(&bob_id).unwrap();
+        crypto.turn(reset.own_cross_signing().await.unwrap());
+        restored.record_cross_signing_reset().await.unwrap();
+        restored.publish_declaration().await.unwrap();
+        assert_eq!(
+            restored.check_own_declaration().await.unwrap(),
+            OwnDeclaration::Published
+        );
+        let held = restored.unseal(CTX, &room, &forged_sealed).await.unwrap_err();
+        assert_eq!(code(held), (ErrorKind::Conflict, codes::ROTATION_UNFINISHED.into()));
+
+        // With the new record key the rotation is finished. The records from
+        // before read as unreadable, nothing of the forged one is
+        // remembered, and Alice's genuine declaration is what the user
+        // confirms.
+        restored.replace_record_key().await.unwrap();
+        for sealed in [&forged_sealed, &genuine_sealed] {
+            assert_eq!(restored.unseal(CTX, &room, sealed).await.unwrap(), Unsealed::Unreadable);
+        }
+        assert_eq!(restored.remembered(&alice_id), Some(end(0, &alice_root)));
+        let check = restored.check_contact(&alice_id).await.unwrap();
+        assert_eq!(valid(&check), (ChainComparison::Same, MasterKeyBinding::Accepted));
+        assert_eq!(check.action(Registration::Lost), ContactAction::Ask);
+        restored
+            .confirm_contact(&alice_id, &check.shown().unwrap())
+            .await
+            .unwrap();
+        let resealed = restored.seal(CTX, &room, &genuine).await.unwrap();
+        assert_eq!(
+            restored.unseal(CTX, &room, &resealed).await.unwrap(),
+            Unsealed::Record(genuine)
+        );
+    });
+}
+
 /// Known gap U2 of `docs/threat-models/wp4-identity.md` (review B of the
 /// continuation, finding 2, what is left), written as what should happen; it
-/// fails today and is ignored until the gap is closed. During the next
-/// rotation's steps 2 to 4 a device on the old key that never read the vouch
+/// fails today and is ignored until the gap is closed. Between the next
+/// rotation's steps 2 and 3 a device on the old key that never read the vouch
 /// (one restored then with the old mnemonic) should still find its master
 /// key vouched for instead of resetting cross-signing, and a device on the
 /// old key that publishes then should not remove the rotating phone's new

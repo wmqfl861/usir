@@ -76,15 +76,16 @@ pub mod codes {
     /// have replaced the account's cross-signing identity. Nothing is
     /// signed; warn the user (`Conflict`).
     pub const CROSS_SIGNING_NOT_HELD: &str = "USIR_SECURITY_CROSS_SIGNING_NOT_HELD";
-    /// The key was rotated, and this device does not know that the
-    /// account's master key was made once the chain had its current length:
-    /// `org.usir.identity_chain` does not record this chain with this master
-    /// key, and this device did not make the master key by resetting
-    /// cross-signing on this chain. Reset cross-signing first, then publish
-    /// (`identity.md`, "发布身份声明", condition 4). The app never declares a
-    /// new chain with a master key it cannot vouch for: the private key of
-    /// an old one is under the old seed's key, which whoever holds that seed
-    /// opens (`Conflict`).
+    /// The key was rotated, and nothing vouches that the account's master
+    /// key was made once the chain had its current length (`identity.md`,
+    /// "发布身份声明", condition 4). [`OwnDeclaration::NotReset`] says what
+    /// vouches for it and what the device does then: the device making the
+    /// rotation goes on with step 5, any other finishes the rotation. The
+    /// app never declares a new chain with a master key it cannot vouch for:
+    /// the private key of an old one is under the old seed's key, which
+    /// whoever holds that seed opens (`Conflict`).
+    ///
+    /// [`OwnDeclaration::NotReset`]: super::OwnDeclaration::NotReset
     pub const CROSS_SIGNING_NOT_RESET: &str = "USIR_SECURITY_CROSS_SIGNING_NOT_RESET";
     /// The logged-in account is not the account of this device's key
     /// identity (`Conflict`).
@@ -118,6 +119,19 @@ pub mod codes {
     ///
     /// [`IdentityProvider::set_up_record_key`]: super::IdentityProvider::set_up_record_key
     pub const NO_RECORD_KEY: &str = "USIR_SECURITY_NO_RECORD_KEY";
+    /// This device found its own declaration [`NotReset`] while it was not
+    /// making a rotation itself, and has not finished that rotation yet:
+    /// until its new record key is in place (`identity.md`, "更换密钥的做法",
+    /// step 5) it seals and unseals no record, remembers no peer record and
+    /// sets up no record key. The record key in secret storage may be the
+    /// one from before the rotation, which whoever holds the old seed has
+    /// too, and so may every record that opens with it. A direct chat with
+    /// history passes [`Registration::Lost`] meanwhile, as for
+    /// [`NO_RECORD_KEY`] (`Conflict`).
+    ///
+    /// [`NotReset`]: super::OwnDeclaration::NotReset
+    /// [`Registration::Lost`]: super::Registration::Lost
+    pub const ROTATION_UNFINISHED: &str = "USIR_SECURITY_ROTATION_UNFINISHED";
 }
 
 string_id!(
@@ -261,29 +275,43 @@ pub enum OwnDeclaration {
     /// secret `org.usir.identity_chain` does not record this chain with this
     /// master key (it is missing, does not decrypt or read, has no master
     /// key, or records another master key or another chain), it did not when
-    /// this device read it before, and this device did not make the master
-    /// key itself by setting up or resetting cross-signing on this chain. A
+    /// this device read it before, and the master key is not one this device
+    /// made itself on this chain, as the new keys of a set-up or a reset of
+    /// cross-signing (keys taken back from secret storage do not count). A
     /// vouch this device read once stays when the secret goes: the next
     /// rotation's step 2 moves the secret under the new key, and a device
     /// still on the old key must not reset cross-signing for that. So after
-    /// a rotation on this device until cross-signing is
-    /// reset, and on a phone restored with the new mnemonic whose server
-    /// deleted or spoiled the secret, or whose rotation stopped before step
-    /// 5. The device that rotated goes on with step 5. One that did not
-    /// finishes the rotation, steps 4 to 7 in full: cross-signing reset and
-    /// a declaration published, and a new key backup version and a new
-    /// record key too, since the backup key and the record key in secret
-    /// storage may be the old ones that step 2 copied, which whoever holds
-    /// the old seed has. It re-seals no peer record as it is: under the new
-    /// record key the earlier records read as [`Unsealed::Unreadable`], and
-    /// direct chats with history pass [`Registration::Lost`]. When the reset
-    /// cannot be done, warn the user as for [`Self::NotHeld`]. Until then
-    /// contacts see the declaration in the profile, and the app shows no
-    /// user QR code for verifying in person: it would carry the new current
-    /// key with a master key this device cannot vouch for. What else has to
-    /// wait for the reset (room keys and the record key for other devices,
-    /// `verified`), and the backup key and record key turned back while the
-    /// check says `Published`, are open: U1 of the threat model
+    /// a rotation on this device until cross-signing is reset, and on a
+    /// phone restored with the new mnemonic whose server deleted or spoiled
+    /// the secret, or whose rotation stopped before step 5.
+    ///
+    /// The device making the rotation goes on with step 5. Any other device
+    /// reads the secret again and, if this stays, finishes the rotation,
+    /// steps 4 to 7 in full, whatever secret storage looks like: it cannot
+    /// tell a deleted secret from a rotation that stopped, and the server
+    /// decides what secret storage shows. That is cross-signing reset and a
+    /// declaration published, and a new key backup version and a new record
+    /// key too, since the backup key and the record key in secret storage
+    /// may be the old ones that step 2 copied, which whoever holds the old
+    /// seed has. Until its new record key is in place it reads no peer
+    /// record: [`IdentityProvider::seal`], [`IdentityProvider::unseal`] and
+    /// [`IdentityProvider::remember_peer_record`] fail with
+    /// [`codes::ROTATION_UNFINISHED`] (and so does
+    /// [`IdentityProvider::set_up_record_key`]), and direct chats with
+    /// history pass [`Registration::Lost`]. What it remembered from peer
+    /// records before is forgotten, and WP5 drops what it registered from
+    /// them: they may have been sealed with the old record key. It re-seals
+    /// no peer record as it is, and nothing registered from one: under the
+    /// new record key the earlier records read as [`Unsealed::Unreadable`],
+    /// and it seals what the user confirmed on this device. When the reset cannot be
+    /// done, warn the user as for [`Self::NotHeld`]. Until then contacts see
+    /// the declaration in the profile, and the app shows no user QR code for
+    /// verifying in person: it would carry the new current key with a master
+    /// key this device cannot vouch for. What else has to wait for the reset
+    /// (room keys and the record key for other devices, uploads to a key
+    /// backup this device did not make, `verified`), and the backup key and
+    /// record key turned back while the check says `Published`, on this
+    /// device too, are open: U1 of the threat model
     /// `docs/threat-models/wp4-identity.md`.
     NotReset,
     /// The profile shows a valid declaration of the root ID that forks off
@@ -510,16 +538,21 @@ pub enum IdentityVerdict {
 pub enum Registration<'a> {
     /// No direct chat with the account.
     None,
-    /// The master key that the peer record of the direct chat registered
-    /// (`peer_master_key`).
+    /// The master key the direct chat registered (`peer_master_key`): on
+    /// this device, or from a peer record whose `source` is `confirmed`. A
+    /// record whose `source` is `membership` (members of the room that
+    /// nobody confirmed, written by no current version) registers nothing:
+    /// that chat passes [`Self::Lost`].
     Key(&'a MasterKey),
     /// A direct chat with history whose peer record cannot be read: missing,
     /// [`Unsealed::Unreadable`], [`Unsealed::NewerFormat`] or
-    /// [`Unsealed::OtherRecordKey`], or [`IdentityProvider::unseal`] failing
-    /// with [`codes::NO_RECORD_KEY`] because the account's record key is
-    /// gone. The app knew the account before, so what the server shows now
-    /// is no first sight: a server that deleted or spoiled the record, or
-    /// the secret of the record key, and then put in another master key
+    /// [`Unsealed::OtherRecordKey`], a record whose `source` is
+    /// `membership`, or [`IdentityProvider::unseal`] failing with
+    /// [`codes::NO_RECORD_KEY`] because the account's record key is gone or
+    /// with [`codes::ROTATION_UNFINISHED`] while this device finishes a
+    /// rotation. The app knew the account before, so what the server shows
+    /// now is no first sight: a server that deleted or spoiled the record,
+    /// or the secret of the record key, and then put in another master key
     /// looks just like this (`identity.md`, "对方记录").
     Lost,
 }
@@ -656,7 +689,10 @@ impl IdentityCheck {
 }
 
 /// What a peer record (`org.usir.dm.peer`) keeps of a key identity, read
-/// back after a restore from the server only.
+/// back after a restore from the server only. Only a record whose `source`
+/// is `confirmed` gives one. What a `membership` record says nobody
+/// confirmed, and this carries no `source`, so passed here it would count
+/// as accepted: such a chat passes [`Registration::Lost`] instead.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RecordedIdentity {
     /// The registered master key (`peer_master_key`).
@@ -698,7 +734,9 @@ pub enum RecordOutcome {
 /// What [`IdentityProvider::unseal`] found. A direct chat with history whose
 /// record is anything but [`Unsealed::Record`] passes [`Registration::Lost`]
 /// to [`IdentityCheck::action`], and so does one whose `unseal` fails with
-/// [`codes::NO_RECORD_KEY`]: no record key is no first sight either.
+/// [`codes::NO_RECORD_KEY`] or [`codes::ROTATION_UNFINISHED`], and one whose
+/// record has the `source` `membership`: no record key, a record held back
+/// and a registration nobody confirmed are no first sight either.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Unsealed {
     /// The record.
@@ -873,12 +911,15 @@ pub trait IdentityProvider: Send + Sync {
     async fn publish_declaration(&self) -> Result<()>;
 
     /// Checks this device's own declaration against its chain and the
-    /// account's cross-signing: on start, after a sync that changed the
+    /// account's cross-signing: on start, after a restore from the server
+    /// only before any peer record is read, after a sync that changed the
     /// account's master key, and once a day. `Outdated`, `Foreign` and
     /// `Leaked` mean
     /// [`publish_declaration`](IdentityProvider::publish_declaration) now;
-    /// `NotReset` means resetting cross-signing first; `NotHeld`, `Foreign`
-    /// and `Leaked` mean warning the user.
+    /// `NotReset` means what [`OwnDeclaration::NotReset`] says: going on
+    /// with step 5 of the rotation on the device making it, finishing the
+    /// rotation on any other, which holds peer records back until then;
+    /// `NotHeld`, `Foreign` and `Leaked` mean warning the user.
     ///
     /// Fails like `publish_declaration` without a key identity or when logged
     /// in to another account.
@@ -965,10 +1006,13 @@ pub trait IdentityProvider: Send + Sync {
     /// in full: the chain end at its position, the master key and the `ts`.
     /// What came from a first sight or an older record gives way to the
     /// record; what the user confirmed or verified in person on this device
-    /// does not.
+    /// does not. Only for a record whose `source` is `confirmed`
+    /// ([`RecordedIdentity`]).
     ///
     /// Fails with `InvalidInput` when `user` is not a key identity or the
-    /// chain end is longer than [`MAX_ROTATIONS`].
+    /// chain end is longer than [`MAX_ROTATIONS`], and with `Conflict`
+    /// ([`codes::ROTATION_UNFINISHED`]) while this device finishes a
+    /// rotation it found unfinished ([`OwnDeclaration::NotReset`]).
     async fn remember_peer_record(&self, user: &UserId, record: &RecordedIdentity) -> Result<RecordOutcome>;
 
     /// Writes the record key into the account's secret storage when it has
@@ -978,6 +1022,11 @@ pub trait IdentityProvider: Send + Sync {
     /// that two devices never make two. Does nothing when the account has
     /// one already, also when this device has not received it yet. A new
     /// key is sent to the account's other cross-signed devices.
+    ///
+    /// Fails with `Conflict` ([`codes::ROTATION_UNFINISHED`]) while this
+    /// device finishes a rotation it found unfinished
+    /// ([`OwnDeclaration::NotReset`]): the record key it kept may be the one
+    /// from before the rotation.
     async fn set_up_record_key(&self) -> Result<()>;
 
     /// Seals `record` in the `usir-sealed-v1` format (`sealed-record.md`) for
@@ -985,9 +1034,16 @@ pub trait IdentityProvider: Send + Sync {
     /// `usir:dm-peer:v1`). The result is the content to store.
     ///
     /// Uses the record key in the account's current secret storage when
-    /// this device can open it, else the one it kept. `record` must be a
+    /// this device can open it, else the one it kept. A server that turns
+    /// that secret back to the copy step 2 of a rotation made moves every
+    /// device to the record key from before the rotation, the one that
+    /// rotated too, and no check shows it yet (U1 of the threat model
+    /// `docs/threat-models/wp4-identity.md`). `record` must be a
     /// JSON object whose `room_id` is `room`, within the limits of canonical
-    /// JSON, else `InvalidInput`. Fails with `NotFound`:
+    /// JSON, else `InvalidInput`. Fails with `Conflict`
+    /// ([`codes::ROTATION_UNFINISHED`]) while this device finishes a
+    /// rotation it found unfinished ([`OwnDeclaration::NotReset`]), before
+    /// it looks at a record key; and with `NotFound`:
     /// [`codes::RECORD_KEY_PENDING`] while this device has neither,
     /// [`codes::NO_RECORD_KEY`] when the account has none.
     async fn seal(&self, ctx: &str, room: &RoomId, record: &Value) -> Result<Value>;
@@ -996,9 +1052,11 @@ pub trait IdentityProvider: Send + Sync {
     /// not the record is one of the other [`Unsealed`] results; only
     /// [`Unsealed::Unreadable`] may be overwritten.
     ///
-    /// Fails like `seal` without the record key. For a direct chat with
-    /// history, [`codes::NO_RECORD_KEY`] passes [`Registration::Lost`] like an
-    /// unreadable record; [`codes::RECORD_KEY_PENDING`] means waiting.
+    /// Fails like `seal` while a rotation is unfinished and without the
+    /// record key. For a direct chat with history,
+    /// [`codes::NO_RECORD_KEY`] and [`codes::ROTATION_UNFINISHED`] pass
+    /// [`Registration::Lost`] like an unreadable record;
+    /// [`codes::RECORD_KEY_PENDING`] means waiting.
     async fn unseal(&self, ctx: &str, room: &RoomId, sealed: &Value) -> Result<Unsealed>;
 
     /// The events from now on.
