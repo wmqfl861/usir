@@ -532,10 +532,12 @@ ensure_backup_key() {
         die "$recipient 不见了，备份的密钥也不在这台机器上。用另外存的那份密钥把它放回去（age-keygen -y <备份的密钥> >$recipient）再运行；确实找不回来时，从 $HOME_DIR/.env 删掉 USIR_BACKUP_KEY 这一行再运行，会生成新的密钥，以前的备份只有旧的密钥解得开"
       fi
       rm -f "$key.new"
-      (umask 077 && age-keygen -o "$key.new" 2>/dev/null && mv "$key.new" "$key")
+      (umask 077 && age-keygen -o "$key.new" 2>/dev/null && mv "$key.new" "$key") ||
+        die "备份的密钥没有生成（age-keygen -o $key.new 失败）"
       NEW_BACKUP_KEY=1
     fi
-    (umask 077 && age-keygen -y "$key" >"$recipient.new")
+    (umask 077 && age-keygen -y "$key" >"$recipient.new") ||
+      die "从 $key 算不出备份的公钥：它不是 age 的密钥文件"
     mv "$recipient.new" "$recipient"
   fi
   if [ -e "$key" ]; then
@@ -573,8 +575,14 @@ backup_before_upgrade() {
   [ -n "$name" ] || die "升级前的备份不在 $dir 里，没有升级"
   UPGRADE_BACKUP=$dir/$name
   UPGRADE_FROM=$installed
-  # The version installed so far can restore if it put backup.sh into bin/.
-  if [ -x "$HOME_DIR/bin/backup" ]; then UPGRADE_CAN_RESTORE=1; fi
+  # The version installed so far can restore this backup, made by this version,
+  # if it put backup.sh into bin/ and reads the same format (FORMAT in backup.sh).
+  local format
+  format=$(grep -m 1 '^FORMAT=' "$here/backup.sh" || true)
+  if [ -x "$HOME_DIR/bin/backup" ] && [ -n "$format" ] &&
+    [ "$(grep -m 1 '^FORMAT=' "$HOME_DIR/bin/backup" || true)" = "$format" ]; then
+    UPGRADE_CAN_RESTORE=1
+  fi
   say "升级前的备份：$UPGRADE_BACKUP"
 }
 
@@ -587,24 +595,33 @@ rollback_hint() {
   if [ -s "$HOME_DIR/secrets/backup_key" ]; then key=$moved/secrets/backup_key; fi
   {
     echo
-    echo "要回到升级前的版本：先把这次的安装移开，再用升级前的备份恢复"
-    echo "  cd $HOME_DIR && docker compose down && mv $HOME_DIR $moved"
+    echo "要回到升级前的版本：先把这次的安装移开，再用升级前的备份恢复（第二条命令在下载 install.sh 的目录里运行）"
+    echo "  (cd $HOME_DIR && docker compose down) && mv $HOME_DIR $moved"
     echo "  sudo bash install.sh --restore ${UPGRADE_BACKUP/#$HOME_DIR/$moved} \\"
     if [ "$UPGRADE_CAN_RESTORE" = 1 ] && [[ $UPGRADE_FROM =~ ^[0-9a-f]{40}$ ]]; then
       echo "    --backup-key $key --home $HOME_DIR --ref $UPGRADE_FROM"
     else
       echo "    --backup-key $key --home $HOME_DIR"
-      echo "  升级前的版本还不会从备份恢复，或者不是一个提交，不能用 --ref 装回来：这样恢复的是升级前的数据，用的是这个版本"
+      echo "  升级前的版本还不会从备份恢复、读不了这个版本做的备份，或者不是一个提交，不能用 --ref 装回来：这样恢复的是升级前的数据，用的是这个版本"
     fi
   } >&2
 }
 
 RESTORE_DIR=""
 RESTORED=""
+# Written into --home by unpack_backup before anything else of a restore, and
+# removed by restore_database once the database is back: while it is there, the
+# restore stopped half way.
+RESTORE_MARK=.restore-unfinished
+# What a restore takes from the backup's .env: what write_env writes, but the
+# old machine's addresses (USIR_PUBLIC_IP, USIR_RELAY_IP), found again here.
+RESTORED_SETTINGS="DOMAIN TLS SYNAPSE_IMAGE REVISION SMTP_HOST SMTP_PORT SMTP_SECURITY SMTP_USER MAIL_FROM EVIDENCE_KEY BACKUP_KEY"
 
-# --restore goes into an empty --home only. One that a restore left half done
-# (its .restore directory is still there: the database is not back yet) is
-# cleared and done again, so the backup and its key must not be inside it.
+# --restore goes into an empty --home only (a new disk's lost+found aside). One
+# that a restore left half done (RESTORE_MARK: the database is not back yet,
+# nothing has run on the restored files) is cleared and done again, so the
+# backup and its key must not be inside it. Only the mark clears it, never a
+# directory that happens to be named .restore.
 check_restore_target() {
   [[ $HOME_DIR =~ ^/[A-Za-z0-9._/-]+$ ]] || die "--home 要写成绝对路径，只用字母、数字和 ._/-" 2
   local home file
@@ -614,48 +631,65 @@ check_restore_target() {
       "$home"/*) die "恢复用的文件不能放在要恢复到的 $HOME_DIR 里：$file" 2 ;;
     esac
   done
-  if [ -d "$HOME_DIR/.restore" ]; then
+  [ ! -e "$HOME_DIR" ] || [ -d "$HOME_DIR" ] || die "$HOME_DIR 不是一个目录" 2
+  # "$HOME_DIR/": a --home that is a link to a directory is that directory.
+  if [ -e "$HOME_DIR/$RESTORE_MARK" ]; then
     say "上次的恢复没有做完：先清掉它写下的东西，从头再来"
     if [ -f "$HOME_DIR/compose.yaml" ] && command -v docker >/dev/null; then
       compose down -v >/dev/null 2>&1 || true
     fi
-    find "$HOME_DIR" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
-  elif [ -e "$HOME_DIR" ] && [ -n "$(ls -A "$HOME_DIR")" ]; then
+    find "$HOME_DIR/" -mindepth 1 -maxdepth 1 ! -name lost+found -exec rm -rf {} +
+  elif [ -e "$HOME_DIR" ] &&
+    [ -n "$(find "$HOME_DIR/" -mindepth 1 -maxdepth 1 ! -name lost+found -print -quit)" ]; then
     die "$HOME_DIR 不是空的。恢复只写到空的安装目录里：原来的服务器先停下、移走（cd $HOME_DIR && docker compose down，再把目录改名），或者用 --home 给另一个目录" 2
   fi
 }
 
-# The backup's files, checked and unpacked by backup.sh, moved into place. The
-# database stays in .restore until restore_database. The backup's server name
-# is the server's for good (it is part of every account ID); the addresses of
-# the old machine are dropped from .env, so that this one's are found.
+# A run without --restore must not go on from a restore that stopped half way.
+refuse_half_done_restore() {
+  [ ! -e "$HOME_DIR/$RESTORE_MARK" ] ||
+    die "上次从备份恢复没有做完：用同样的 --restore 和 --backup-key 再运行一次，会从头再来" 2
+}
+
+# The backup's files, checked and unpacked by backup.sh (also: MANIFEST and
+# .env name the same server, its signing key is there, odd owners and modes
+# are tamed), moved into place. The database stays in .restore until
+# restore_database. The backup's server name is the server's for good (it is
+# part of every account ID). Of .env only RESTORED_SETTINGS come along, in the
+# form write_env writes them, in a new file: nothing else a backup's .env says
+# reaches docker compose, and its mode neither.
 unpack_backup() {
   if [ -n "$(docker ps -q --filter label=com.docker.compose.project=usir)" ]; then
     die "这台机器上的 U社 服务器还在运行。先停下它：在它的目录里 docker compose down"
   fi
   install -d -m 0755 "$HOME_DIR"
+  : >"$HOME_DIR/$RESTORE_MARK"
   RESTORE_DIR=$HOME_DIR/.restore
   install -d -m 0700 "$RESTORE_DIR"
   bash "$here/backup.sh" --unpack "$RESTORE_FILE" --key "$BACKUP_KEY" --into "$RESTORE_DIR" ||
     die "备份没有解开（见上面）。换对的密钥或者另一个备份，用 --restore 再运行一次"
   RESTORED=$(cat "$RESTORE_DIR/MANIFEST")
-  local domain settings asked=${ARG[--domain]:-} part
+  local domain asked=${ARG[--domain]:-} part dir
   domain=$(sed -n 's/^domain=//p' <<<"$RESTORED" | head -n 1)
-  settings=$(sed -n "s/^USIR_DOMAIN='\\(.*\\)'\$/\\1/p" "$RESTORE_DIR/.env" | tail -n 1)
-  [ "$settings" = "$domain" ] ||
-    die "备份里的设置（.env）是 ${settings:-没有服务器名}，MANIFEST 写的是 $domain：这个备份不能用"
   if [ -n "$asked" ] && [ "${asked,,}" != "$domain" ]; then
     die "备份是 $domain 的，不是 $asked：服务器名不能改" 2
   fi
-  [ -s "$RESTORE_DIR/data/synapse/$domain.signing.key" ] ||
-    die "备份里没有服务器的签名密钥 data/synapse/$domain.signing.key：这个备份不能用"
-  mv "$RESTORE_DIR/.env" "$HOME_DIR/.env"
-  sed -i '/^USIR_PUBLIC_IP=/d;/^USIR_RELAY_IP=/d' "$HOME_DIR/.env"
+  grep -E "^USIR_(${RESTORED_SETTINGS// /|})='[^']*'\$" "$RESTORE_DIR/.env" >"$HOME_DIR/.env.new" || true
+  chmod 0644 "$HOME_DIR/.env.new"
+  mv "$HOME_DIR/.env.new" "$HOME_DIR/.env"
+  rm -f "$RESTORE_DIR/.env"
   mv "$RESTORE_DIR/secrets" "$HOME_DIR/secrets"
   install -d -m 0755 "$HOME_DIR/data"
   for part in synapse caddy; do
     if [ -d "$RESTORE_DIR/data/$part" ]; then
       mv "$RESTORE_DIR/data/$part" "$HOME_DIR/data/$part"
+    fi
+  done
+  # Root's alone, whatever the backup said (prepare_home sets the rest).
+  for dir in "$HOME_DIR/secrets" "$HOME_DIR/data/caddy"; do
+    if [ -d "$dir" ]; then
+      chown 0:0 "$dir"
+      chmod 0700 "$dir"
     fi
   done
   # No first install: the invite codes handed out are in the database.
@@ -669,7 +703,9 @@ unpack_backup() {
 
 # Into the empty database PostgreSQL makes on its first start, before Synapse
 # can make one of its own, in one transaction: a failure leaves it empty. A
-# dump has no planner statistics, so ANALYZE runs once afterwards.
+# dump has no planner statistics, so ANALYZE runs once afterwards. The mark
+# goes last: should this stop in between, the rerun starts over, which is
+# safe as long as Synapse has not run.
 restore_database() {
   say "恢复数据库"
   compose up -d --wait --wait-timeout 300 db >/dev/null ||
@@ -681,6 +717,7 @@ restore_database() {
   compose exec -T db vacuumdb -U synapse -d synapse --analyze-only --quiet >/dev/null ||
     warn "恢复后的 ANALYZE 没有做完。不影响使用，PostgreSQL 会自己补上"
   rm -rf "$RESTORE_DIR"
+  rm -f "$HOME_DIR/$RESTORE_MARK"
   RESTORE_DIR=""
 }
 
@@ -999,7 +1036,7 @@ summary() {
     echo "  备份只有备份的密钥（$HOME_DIR/secrets/backup_key）解得开，它不在备份里：另外存一份，恢复时要用"
   fi
   if [ -n "$RESTORED" ]; then
-    echo "  这台服务器是从备份恢复的：$(basename "$RESTORE_FILE")，$(sed -n 's/^created=//p' <<<"$RESTORED") 做的。备份之后的变化都没有了："
+    echo "  这台服务器是从备份恢复的：$(basename "$RESTORE_FILE")，$(sed -n 's/^created=//p' <<<"$RESTORED" | head -n 1) 做的。备份之后的变化都没有了："
     # shellcheck disable=SC1111 # Chinese quotation marks in the text
     echo "  那以后登出、移除的设备又能登录，换掉的密钥又能用，见 README.md 的“从备份恢复”"
   fi
@@ -1018,8 +1055,7 @@ main() {
     [ "$(id -u)" = 0 ] || die "要用 root 运行：sudo bash install.sh ..." 2
     check_restore_target
   else
-    [ ! -d "$HOME_DIR/.restore" ] ||
-      die "上次从备份恢复没有做完：用同样的 --restore 和 --backup-key 再运行一次，会从头再来" 2
+    refuse_half_done_restore
     load_settings
   fi
   check_machine

@@ -1,23 +1,31 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """server/deploy/backup.sh and the backup parts of install.sh, without Docker.
 
-What a backup may hold (its listing before unpacking and the files after), what goes
-into the archive, a whole backup and unpack with stand-ins for Docker and age, which
-backups ``--keep`` leaves, when install.sh backs up before an upgrade and the way back
-after a failed one, where a restore may write and what it moves into place, and the
-backup key. Each test runs single functions of the scripts with bash. The whole round
-trip (backup, restore, upgrade) runs against a real install in
+What a backup may hold (its listing before unpacking and the files after), what of an
+install stops a backup, what goes into the archive, where a backup may be written, a
+whole backup and unpack with stand-ins for Docker and age, what unpacking tames, which
+backups ``--keep`` leaves, one backup at a time, when install.sh backs up before an
+upgrade and the way back after a failed one, where a restore may write, what it takes
+from a backup and moves into place, the database restored first, age installed, the
+backup key and the closing notes. Each test runs single functions of the scripts with
+bash, docker compose, age and apt-get replaced by stand-ins (the real age where it is
+installed). What only a real install shows (Docker, PostgreSQL's pg_dump and
+pg_restore, Synapse on restored data, the self-check) runs in
 ``tests/e2e/wp1/backup_restore.sh``.
 """
 
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import os
 import re
 import shutil
+import socket
+import stat
 import subprocess
 import tarfile
+import threading
 from pathlib import Path
 
 import pytest
@@ -50,6 +58,13 @@ def constants(script: str, *names: str) -> str:
     return "\n".join(found)
 
 
+# The constants of each script that its functions use.
+CONSTANTS = {
+    "backup.sh": ("FORMAT", "MARGIN_KB", "LOCK_WAIT", "KNOWN_OWNERS", "KNOWN_GROUPS"),
+    "install.sh": ("RESTORE_MARK", "RESTORED_SETTINGS"),
+}
+
+
 def bash(
     script: str,
     names: tuple[str, ...],
@@ -65,7 +80,7 @@ def bash(
     ``bin_dir`` comes first in PATH: the stand-ins for age and age-keygen.
     """
     assert BASH is not None
-    known = ("FORMAT", "MARGIN_KB") if script == "backup.sh" else ()
+    known = CONSTANTS.get(script, ())
     program = "\n".join(
         [
             "set -euo pipefail",
@@ -110,8 +125,8 @@ while [ $# -gt 0 ]; do
   esac
 done
 if [ "$decrypt" = 0 ]; then
-  cat >"$out"
-  exit 0
+  if [ -n "$out" ]; then exec cat >"$out"; fi
+  exec cat
 fi
 if grep -q WRONG "$key"; then
   echo "age: error: no identity matched any of the recipients" >&2
@@ -246,6 +261,11 @@ def test_the_manifest_names_the_format_and_the_server() -> None:
     done = bash("backup.sh", names, "check_manifest", stdin="format=usir-server-backup-1\n")
     assert done.returncode == 1
     assert "没有服务器名" in done.stderr
+    for name in ("../../etc", "HS1.example.org", "hs1.example.org ", "-hs1.example.org"):
+        manifest = f"format=usir-server-backup-1\ndomain={name}\n"
+        done = bash("backup.sh", names, "check_manifest", stdin=manifest)
+        assert done.returncode == 1, name
+        assert "不是一个域名" in done.stderr
 
 
 def unpacked_tree(root: Path) -> Path:
@@ -378,14 +398,19 @@ def test_the_archive_holds_the_dump_settings_secrets_and_files_but_not_the_backu
     )
     assert done.returncode == 0, done.stderr
     assert_a_backups_members(members(tarball))
-    # What backup.sh writes, --unpack takes.
+    # What backup.sh writes, --unpack takes; the listing kept of it is what tar lists.
     assert check_listing(tar_listing(tarball)).returncode == 0
+    assert (stage / "listing").read_text() == tar_listing(tarball)
 
 
 # -- a whole backup, with stand-ins for Docker and age -------------------------------------
 
 BACKUP_FUNCTIONS = (
     "setting",
+    "entries_of_listing",
+    "check_entries",
+    "check_listing",
+    "safe_dir",
     "take_lock",
     "cleanup",
     "clear_leftovers",
@@ -397,6 +422,7 @@ BACKUP_FUNCTIONS = (
     "write_manifest",
     "dump_database",
     "set_parts",
+    "check_parts",
     "archive",
     "write_archive",
     "prune",
@@ -433,7 +459,9 @@ def run_backup(
     dump: bool = True,
     free: str = "echo 99999999",
     cwd: Path | None = None,
+    then: str = "",
 ) -> tuple[subprocess.CompletedProcess[str], list[str]]:
+    """backup with the stand-ins; ``then`` comes after the functions, to change one."""
     home = tmp_path / "usir"
     if not home.exists():
         make_install(home)
@@ -443,7 +471,8 @@ def run_backup(
         "backup.sh",
         BACKUP_FUNCTIONS,
         compose_stand_in(calls, running=running, dump=dump)
-        + f"free_kb() {{ {free}; }}\nSTAGE='' PARTIAL='' STOP_DB=0 UNPACKING=''\nbackup",
+        + f"free_kb() {{ {free}; }}\n{then}\n"
+        + "STAGE='' PARTIAL='' SCRATCH='' STOP_DB=0 UNPACKING=''\nbackup",
         env={"HOME_DIR": str(home), "DEST": dest, "KEEP": keep},
         cwd=cwd,
         bin_dir=bin_dir,
@@ -513,15 +542,25 @@ def test_what_a_run_cut_off_left_is_removed(tmp_path: Path, fake_age: Path) -> N
     stage = home / "backups" / ".stage.Ab12Cd"
     stage.mkdir()
     (stage / "db.dump").write_text("PGDMP plain")
-    ours = home / "backups" / f".usir-backup-{DOMAIN}-20261201T000000Z.tar.age.partial"
-    theirs = home / "backups" / ".usir-backup-hs2.example.org-20261201T000000Z.tar.age.partial"
+    ours = home / "backups" / f".usir-backup-{DOMAIN}-Ab12Cd.partial"
+    theirs = home / "backups" / ".usir-backup-hs2.example.org-Ab12Cd.partial"
     ours.write_text("x")
     theirs.write_text("x")
+    # A link left under such a name is removed, not followed.
+    victim = tmp_path / "victim"
+    victim.write_text("keep me")
+    victim.chmod(0o644)
+    linked = home / "backups" / f".usir-backup-{DOMAIN}-Ef34Gh.partial"
+    linked.symlink_to(victim)
     done, _ = run_backup(tmp_path, fake_age)
     assert done.returncode == 0, done.stderr
     assert "清掉上次没有做完的备份留下的临时文件" in done.stdout
-    assert not stage.exists() and not ours.exists()
+    assert not stage.exists() and not ours.exists() and not linked.is_symlink()
     assert theirs.exists()  # another server's
+    assert victim.read_text() == "keep me"
+    assert oct(victim.stat().st_mode & 0o7777) == "0o644"
+    (new,) = [path for path in made(home / "backups") if "20261216" not in path.name]
+    assert new.is_file() and not new.is_symlink()
 
 
 def test_a_directory_of_the_operators_keeps_its_mode(tmp_path: Path, fake_age: Path) -> None:
@@ -542,6 +581,147 @@ def test_a_new_directory_for_backups_is_roots_only(tmp_path: Path, fake_age: Pat
     done, _ = run_backup(tmp_path, fake_age, dest=str(tmp_path / "new" / "backups"))
     assert done.returncode == 0, done.stderr
     assert oct((tmp_path / "new" / "backups").stat().st_mode & 0o777) == "0o700"
+
+
+def victim(tmp_path: Path) -> Path:
+    """A file that root must not write over: the target of a planted link."""
+    path = tmp_path / "victim"
+    path.write_text("keep me")
+    path.chmod(0o644)
+    return path
+
+
+def untouched(path: Path) -> bool:
+    return path.read_text() == "keep me" and oct(path.stat().st_mode & 0o7777) == "0o644"
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "writable by everyone",
+        "writable by its group",
+        "writable by everyone, sticky",
+        "the directory above writable by everyone",
+        "another owner",
+    ],
+)
+def test_backups_go_only_where_nobody_but_root_can_write(
+    tmp_path: Path, fake_age: Path, case: str
+) -> None:
+    shared = tmp_path / "shared"
+    dest = shared / "backups"
+    dest.mkdir(parents=True)
+    dest.chmod(0o700)
+    if case == "writable by everyone":
+        dest.chmod(0o777)
+    elif case == "writable by its group":
+        dest.chmod(0o770)
+    elif case == "writable by everyone, sticky":
+        dest.chmod(0o1777)
+    elif case == "the directory above writable by everyone":
+        shared.chmod(0o777)  # anyone may rename backups/ and put a link there
+    else:
+        if os.geteuid() != 0:
+            pytest.skip("chown needs root")
+        os.chown(dest, 1000, 1000)
+    # What someone who can write there would plant: a link under a name a run might use.
+    target = victim(tmp_path)
+    (dest / f".usir-backup-{DOMAIN}-Ab12Cd.partial").symlink_to(target)
+    done, calls = run_backup(tmp_path, fake_age, dest=str(dest))
+    assert done.returncode == 1
+    assert f"备份不能写到 {dest}" in done.stderr
+    assert untouched(target)
+    assert made(dest) == []
+    assert not [call for call in calls if "pg_dump" in call]
+
+
+def test_a_directory_like_tmp_above_the_backups_is_fine(tmp_path: Path, fake_age: Path) -> None:
+    """Writable by everyone, but only owners may rename and delete in it."""
+    shared = tmp_path / "tmp"
+    shared.mkdir()
+    shared.chmod(0o1777)
+    dest = shared / "backups"
+    dest.mkdir()
+    dest.chmod(0o700)
+    done, _ = run_backup(tmp_path, fake_age, dest=str(dest))
+    assert done.returncode == 0, done.stderr
+    assert len(made(dest)) == 1
+
+
+@pytest.mark.parametrize("kind", ["data on another disk", "a link inside", "a FIFO", "a device"])
+def test_what_a_restore_refuses_stops_the_backup_before_the_dump(
+    tmp_path: Path, fake_age: Path, kind: str
+) -> None:
+    home = tmp_path / "usir"
+    make_install(home)
+    synapse = home / "data" / "synapse"
+    if kind == "data on another disk":
+        elsewhere = tmp_path / "bigdisk" / "synapse"
+        elsewhere.parent.mkdir()
+        synapse.rename(elsewhere)
+        synapse.symlink_to(elsewhere)  # what install.sh and Docker follow
+        odd = "data/synapse"
+    elif kind == "a link inside":
+        (synapse / "media_store" / "remote").symlink_to("local_content")
+        odd = "data/synapse/media_store/remote"
+    elif kind == "a FIFO":
+        os.mkfifo(synapse / "fifo")
+        odd = "data/synapse/fifo"
+    else:
+        try:
+            os.mknod(synapse / "null", 0o600 | stat.S_IFCHR, os.makedev(1, 3))
+        except PermissionError:
+            pytest.skip("mknod needs root")
+        odd = "data/synapse/null"
+    done, calls = run_backup(tmp_path, fake_age)
+    assert done.returncode == 1
+    assert f"恢复时也会被拒绝：{odd}（共 1 个" in done.stderr
+    assert "不要用符号链接" in done.stderr
+    backups = home / "backups"
+    assert len(made(backups)) == 1  # the old one only
+    assert not [call for call in calls if "pg_dump" in call]
+    assert not list(backups.glob(".stage.*")) and not list(backups.glob(".*.partial"))
+
+
+def test_what_went_into_the_archive_is_checked_too(tmp_path: Path, fake_age: Path) -> None:
+    """A link that turns up after check_parts: no backup counts as made."""
+    home = tmp_path / "usir"
+    make_install(home)
+    (home / "data" / "synapse" / "link").symlink_to(f"{DOMAIN}.signing.key")
+    done, _ = run_backup(tmp_path, fake_age, then="check_parts() { :; }")
+    assert done.returncode == 1
+    assert "备份文件里有链接或特殊文件：data/synapse/link" in done.stderr
+    assert "打出来的备份恢复时会被拒绝" in done.stderr
+    backups = home / "backups"
+    assert len(made(backups)) == 1
+    assert not list(backups.glob(".stage.*")) and not list(backups.glob(".*.partial"))
+
+
+def test_hard_links_go_in_as_copies(tmp_path: Path, fake_age: Path) -> None:
+    home = tmp_path / "usir"
+    make_install(home)
+    secrets = home / "secrets"
+    os.link(secrets / "postgres_password", secrets / "postgres_password.old")
+    done, _ = run_backup(tmp_path, fake_age)
+    assert done.returncode == 0, done.stderr
+    new = made(home / "backups")[-1]
+    assert check_listing(tar_listing(new)).returncode == 0
+    with tarfile.open(new) as archive:
+        for name in ("secrets/postgres_password", "secrets/postgres_password.old"):
+            member = archive.getmember(name)
+            content = archive.extractfile(member)
+            assert member.isfile() and content is not None
+            assert content.read() == b"0123456789abcdef\n"
+
+
+def test_a_socket_is_left_out(tmp_path: Path, fake_age: Path) -> None:
+    home = tmp_path / "usir"
+    make_install(home)
+    with socket.socket(socket.AF_UNIX) as listening:
+        listening.bind(str(home / "data" / "synapse" / "socket"))
+        done, _ = run_backup(tmp_path, fake_age)
+    assert done.returncode == 0, done.stderr
+    assert "data/synapse/socket" not in members(made(home / "backups")[-1])
 
 
 @pytest.mark.parametrize(
@@ -577,11 +757,15 @@ UNPACK_FUNCTIONS = (
     "check_listing",
     "manifest_value",
     "check_manifest",
+    "server_of",
+    "has_signing_key",
     "list",
     "check_key",
+    "tame",
     "cleanup",
     "unpack",
 )
+NOTHING_YET = "STAGE='' PARTIAL='' SCRATCH='' STOP_DB=0 UNPACKING=''"
 
 
 def tar_of(root: Path, tarball: Path) -> Path:
@@ -606,11 +790,24 @@ def unpack(
     done = bash(
         "backup.sh",
         UNPACK_FUNCTIONS,
-        "STAGE='' PARTIAL='' STOP_DB=0 UNPACKING=''\nunpack",
+        f"{NOTHING_YET}\nunpack",
         env={"UNPACK": str(backup), "INTO": str(into), "KEY": str(key), **env},
         bin_dir=bin_dir,
     )
     return done, into
+
+
+def verify(
+    tmp_path: Path, bin_dir: Path | None, backup: Path, *, key: Path | None = None, **env: str
+) -> subprocess.CompletedProcess[str]:
+    key = key or fake_key(tmp_path / "backup_key")
+    return bash(
+        "backup.sh",
+        (*UNPACK_FUNCTIONS, "verify"),
+        f"{NOTHING_YET}\nverify",
+        env={"VERIFY": str(backup), "KEY": str(key), "HOME_DIR": "/nowhere", **env},
+        bin_dir=bin_dir,
+    )
 
 
 def test_unpack_checks_and_unpacks(tmp_path: Path, fake_age: Path) -> None:
@@ -666,16 +863,85 @@ def test_unpack_wants_an_empty_directory_and_a_key_file(tmp_path: Path, fake_age
 
 def test_verify_names_the_server_the_time_and_the_sha256(tmp_path: Path, fake_age: Path) -> None:
     backup = a_backup(tmp_path)
-    done = bash(
-        "backup.sh",
-        (*UNPACK_FUNCTIONS, "verify"),
-        "verify",
-        env={"VERIFY": str(backup), "KEY": str(fake_key(tmp_path / "k")), "HOME_DIR": "/nowhere"},
-        bin_dir=fake_age,
-    )
+    done = verify(tmp_path, fake_age, backup)
     assert done.returncode == 0, done.stderr
     assert f"备份没有问题：{DOMAIN}， 做的，7 个文件" in done.stdout  # no created= in the test's
     assert f"  SHA-256 {hashlib.sha256(backup.read_bytes()).hexdigest()}\n" in done.stdout
+
+
+def test_verify_names_a_home_that_is_not_there(tmp_path: Path, fake_age: Path) -> None:
+    done = bash(
+        "backup.sh",
+        (*UNPACK_FUNCTIONS, "verify"),
+        f"{NOTHING_YET}\nverify",
+        env={"VERIFY": str(a_backup(tmp_path)), "KEY": "", "HOME_DIR": "/no/such/home"},
+        bin_dir=fake_age,
+    )
+    assert done.returncode == 2
+    assert "没有这个目录：/no/such/home" in done.stderr
+
+
+@pytest.mark.parametrize(
+    ("case", "message"),
+    [
+        ("settings of another server", "备份里的设置（.env）是 hs2.example.org，MANIFEST 写的是"),
+        ("no signing key", f"备份里没有服务器的签名密钥 data/synapse/{DOMAIN}.signing.key"),
+        ("no domain name", "不是一个域名"),
+    ],
+)
+def test_verify_and_unpack_refuse_what_the_restore_would(
+    tmp_path: Path, fake_age: Path, case: str, message: str
+) -> None:
+    """--verify says no to what install.sh --restore would refuse after unpacking."""
+    tree = unpacked_tree(tmp_path / "backup.tree")
+    if case == "settings of another server":
+        (tree / ".env").write_text("USIR_DOMAIN='hs2.example.org'\n")
+    elif case == "no signing key":
+        (tree / "data" / "synapse" / f"{DOMAIN}.signing.key").unlink()
+    else:
+        (tree / "MANIFEST").write_text("format=usir-server-backup-1\ndomain=../../etc\n")
+    backup = tar_of(tree, tmp_path / "backup.tar.age")
+    verified = verify(tmp_path, fake_age, backup)
+    assert verified.returncode == 1
+    assert message in verified.stderr
+    assert "备份没有问题" not in verified.stdout
+    done, into = unpack(tmp_path, fake_age, backup)
+    assert done.returncode == 1
+    assert message in done.stderr
+    assert list(into.iterdir()) == []
+
+
+def test_unpacking_tames_owners_and_modes(tmp_path: Path, fake_age: Path) -> None:
+    """A made-up backup cannot leave set-uid files, writable or someone else's directories."""
+    tree = unpacked_tree(tmp_path / "backup.tree")
+    secrets, synapse = tree / "secrets", tree / "data" / "synapse"
+    (secrets / "suid-root").write_text("#!/bin/sh\n")
+    (secrets / "suid-root").chmod(0o4755)
+    (synapse / "shared").mkdir()
+    (synapse / "shared").chmod(0o2777)
+    (tree / "data" / "caddy" / "tmp").mkdir()
+    (tree / "data" / "caddy" / "tmp").chmod(0o1777)
+    (tree / ".env").chmod(0o4755)
+    secrets.chmod(0o777)
+    as_root = os.geteuid() == 0
+    key = synapse / f"{DOMAIN}.signing.key"
+    if as_root:
+        os.chown(secrets, 1000, 1000)  # a local user's
+        os.chown(key, 991, 1000)  # Synapse's, in a local user's group
+        os.chown(synapse / "shared", 70, 70)
+    done, into = unpack(tmp_path, fake_age, tar_of(tree, tmp_path / "backup.tar.age"))
+    assert done.returncode == 0, done.stderr
+    for path in into.rglob("*"):
+        assert not path.lstat().st_mode & 0o7002, path
+    assert oct((into / "secrets").stat().st_mode & 0o7777) == "0o775"
+    assert oct((into / "secrets" / "suid-root").stat().st_mode & 0o7777) == "0o755"
+    assert oct((into / "data" / "caddy" / "tmp").stat().st_mode & 0o7777) == "0o775"
+    if as_root:
+        unpacked = into / "data" / "synapse"
+        assert ((into / "secrets").stat().st_uid, (into / "secrets").stat().st_gid) == (0, 0)
+        assert (unpacked / key.name).stat().st_uid == 991
+        assert (unpacked / key.name).stat().st_gid == 991
+        assert (unpacked / "shared").stat().st_uid == 70  # a known owner is kept
 
 
 def age_keygen(*args: str) -> str:
@@ -700,18 +966,13 @@ def test_a_backup_made_and_opened_with_the_real_age(tmp_path: Path) -> None:
     backup = tmp_path / "backup.tar.age"
     made = bash(
         "backup.sh",
-        ("set_parts", "archive", "write_archive"),
+        (*LISTING_FUNCTIONS, "set_parts", "archive", "write_archive"),
         f'set_parts\nwrite_archive "{backup}"',
         env={"HOME_DIR": str(home), "STAGE": str(stage), "RECIPIENTS": str(recipient)},
     )
     assert made.returncode == 0, made.stderr
     assert b"PGDMP" not in backup.read_bytes() and b"identity" not in backup.read_bytes()
-    verified = bash(
-        "backup.sh",
-        (*UNPACK_FUNCTIONS, "verify"),
-        "verify",
-        env={"VERIFY": str(backup), "KEY": str(key), "HOME_DIR": str(home)},
-    )
+    verified = verify(tmp_path, None, backup, key=key, HOME_DIR=str(home))
     assert verified.returncode == 0, verified.stderr
     assert f"备份没有问题：{DOMAIN}，now 做的，10 个文件" in verified.stdout
     age = shutil.which("age")
@@ -726,7 +987,7 @@ def test_a_backup_made_and_opened_with_the_real_age(tmp_path: Path) -> None:
     refused = bash(
         "backup.sh",
         UNPACK_FUNCTIONS,
-        "STAGE='' PARTIAL='' STOP_DB=0 UNPACKING=''\nunpack",
+        f"{NOTHING_YET}\nunpack",
         env={"UNPACK": str(backup), "INTO": str(tmp_path / "into2"), "KEY": str(other)},
     )
     assert refused.returncode == 1
@@ -789,11 +1050,62 @@ def test_keep_leaves_the_newest_backups_of_this_server(tmp_path: Path) -> None:
     assert done.stdout.count("删掉较早的备份") == 3
 
 
+def test_one_backup_at_a_time(tmp_path: Path) -> None:
+    """A second run waits for the lock, and gives up after LOCK_WAIT seconds."""
+    lock = tmp_path / ".lock"
+
+    def take_lock(wait: int) -> subprocess.CompletedProcess[str]:
+        return bash(
+            "backup.sh", ("take_lock",), f'LOCK_WAIT={wait}\ntake_lock "{tmp_path}"\necho locked'
+        )
+
+    with lock.open("w") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        release = threading.Timer(1.0, fcntl.flock, (held, fcntl.LOCK_UN))
+        release.start()
+        done = take_lock(30)
+        release.join()
+    assert done.returncode == 0, done.stderr
+    assert done.stdout == "==> 另一个备份正在进行，等它做完\nlocked\n"
+    with lock.open("w") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        done = take_lock(1)
+    assert done.returncode == 1
+    assert "另一个备份还没有做完" in done.stderr
+    assert "locked" not in done.stdout
+    assert take_lock(1).stdout == "locked\n"  # free again
+
+
+def test_backup_wants_an_installed_server(tmp_path: Path) -> None:
+    home = tmp_path / "usir"
+    home.mkdir()
+
+    def installed(where: Path) -> subprocess.CompletedProcess[str]:
+        return bash(
+            "backup.sh",
+            ("installed_home",),
+            'installed_home\necho "$HOME_DIR"',
+            env={"HOME_DIR": str(where)},
+        )
+
+    refused = installed(home)
+    assert refused.returncode == 2
+    assert "里没有装好的 U社 服务器" in refused.stderr
+    (home / ".env").write_text("")
+    (home / "compose.yaml").write_text("")
+    linked = tmp_path / "linked"
+    linked.symlink_to(home)
+    done = installed(linked)
+    assert done.returncode == 0, done.stderr
+    assert done.stdout == f"{os.path.realpath(home)}\n"
+
+
 # -- install.sh: the backup before an upgrade --------------------------------------------------
 
 
 FAKE_BACKUP = """#!/usr/bin/env bash
 # Stands in for backup.sh: records its arguments and writes one backup.
+FORMAT=usir-server-backup-1
 printf '%s\\n' "$*" >>"$CALLS"
 while [ $# -gt 0 ]; do
   case $1 in --to) to=$2 ;; esac
@@ -805,8 +1117,14 @@ mkdir -p "$to"
 
 
 def install_for_upgrade(
-    tmp_path: Path, *, installed: str | None, data: bool = True, can_restore: bool = True
+    tmp_path: Path,
+    *,
+    installed: str | None,
+    data: bool = True,
+    can_restore: bool = True,
+    format_before: str = "usir-server-backup-1",
 ) -> tuple[Path, Path]:
+    """An install to upgrade; can_restore: the version installed has bin/backup."""
     home, here = tmp_path / "usir", tmp_path / "deploy"
     (home / "data" / "postgres").mkdir(parents=True)
     if data:
@@ -815,7 +1133,7 @@ def install_for_upgrade(
         (home / ".env").write_text(f"USIR_DOMAIN='{DOMAIN}'\nUSIR_REVISION='{installed}'\n")
     if can_restore:
         (home / "bin").mkdir()
-        (home / "bin" / "backup").write_text("#!/bin/sh\n")
+        (home / "bin" / "backup").write_text(f"#!/bin/sh\nFORMAT={format_before}\n")
         (home / "bin" / "backup").chmod(0o755)
     here.mkdir()
     (here / "backup.sh").write_text(FAKE_BACKUP)
@@ -862,9 +1180,14 @@ def upgrade(
     no_backup: str = "0",
     restore: str = "",
     can_restore: bool = True,
+    format_before: str = "usir-server-backup-1",
 ) -> tuple[subprocess.CompletedProcess[str], list[str]]:
     home, here = install_for_upgrade(
-        tmp_path, installed=installed, data=data, can_restore=can_restore
+        tmp_path,
+        installed=installed,
+        data=data,
+        can_restore=can_restore,
+        format_before=format_before,
     )
     return run_upgrade(
         tmp_path, home, here, revision=revision, no_backup=no_backup, restore=restore
@@ -873,18 +1196,39 @@ def upgrade(
 
 OLD = "a" * 40
 NEW = "b" * 40
+FORMAT = "usir-server-backup-1"
 
 
-@pytest.mark.parametrize("can_restore", [True, False])
-def test_an_upgrade_to_another_version_backs_up_first(tmp_path: Path, can_restore: bool) -> None:
-    done, calls = upgrade(tmp_path, installed=OLD, revision=NEW, can_restore=can_restore)
+@pytest.mark.parametrize(
+    ("before", "can_restore"),
+    [("restores", True), ("no bin/backup", False), ("another format", False)],
+)
+def test_an_upgrade_to_another_version_backs_up_first(
+    tmp_path: Path, before: str, can_restore: bool
+) -> None:
+    done, calls = upgrade(
+        tmp_path,
+        installed=OLD,
+        revision=NEW,
+        can_restore=before != "no bin/backup",
+        format_before="usir-server-backup-0" if before == "another format" else FORMAT,
+    )
     assert done.returncode == 0, done.stderr
     home = tmp_path / "usir"
     assert calls == [f"--home {home} --to {home}/backups/before-upgrade --keep 2"]
     made = f"{home}/backups/before-upgrade/usir-backup-{DOMAIN}-20261217T040000Z.tar.age"
-    # The version installed so far can restore once it has put backup.sh into bin/.
+    # The version installed so far can restore the backup once it has put backup.sh
+    # into bin/, and if that reads the format this version writes.
     assert f"backup={made} from={OLD} can_restore={int(can_restore)}" in done.stdout
     assert "aaaaaaaaaaaa → bbbbbbbbbbbb" in done.stdout
+
+
+def test_the_format_the_way_back_compares_is_the_one_backups_carry() -> None:
+    backup = (DEPLOY / "backup.sh").read_text(encoding="utf-8")
+    line = re.search(r"^FORMAT=(\S+)$", backup, re.M)
+    assert line is not None and line.group(1) == FORMAT
+    assert 'echo "format=$FORMAT"' in functions("backup.sh", "write_manifest")
+    assert 'grep -qx "format=$FORMAT"' in functions("backup.sh", "check_manifest")
 
 
 @pytest.mark.parametrize(
@@ -953,13 +1297,16 @@ def test_the_way_back_after_a_failed_upgrade(tmp_path: Path) -> None:
     (home / "secrets").mkdir(parents=True)
     (home / "secrets" / "backup_key").write_text("AGE-SECRET-KEY-1\n")
     hint = rollback_hint(home, can_restore="1", installed=OLD)
-    moved = re.fullmatch(rf"  cd {home} && docker compose down && mv {home} (\S+)", hint[1])
+    at = re.escape(str(home))
+    moved = re.fullmatch(rf"  \(cd {at} && docker compose down\) && mv {at} (\S+)", hint[1])
     assert moved is not None
     moved_to = moved.group(1)
-    assert re.fullmatch(rf"{re.escape(str(home))}\.failed-\d{{8}}T\d{{6}}Z", moved_to)
+    assert re.fullmatch(rf"{at}\.failed-\d{{8}}T\d{{6}}Z", moved_to)
+    # In a subshell: the shell stays where install.sh was downloaded.
     assert hint == [
-        "要回到升级前的版本：先把这次的安装移开，再用升级前的备份恢复",
-        f"  cd {home} && docker compose down && mv {home} {moved_to}",
+        "要回到升级前的版本：先把这次的安装移开，再用升级前的备份恢复"
+        "（第二条命令在下载 install.sh 的目录里运行）",
+        f"  (cd {home} && docker compose down) && mv {home} {moved_to}",
         f"  sudo bash install.sh --restore {moved_to}/backups/before-upgrade/"
         f"usir-backup-{DOMAIN}-20261217T040000Z.tar.age \\",
         f"    --backup-key {moved_to}/secrets/backup_key --home {home} --ref {OLD}",
@@ -1002,29 +1349,87 @@ def test_a_restore_goes_into_an_empty_home(tmp_path: Path) -> None:
     assert restore_target(home, tmp_path).stdout == "ok\n"
     home.mkdir()
     assert restore_target(home, tmp_path).stdout == "ok\n"
+    # A new disk mounted there: its lost+found is no content.
+    (home / "lost+found").mkdir()
+    assert restore_target(home, tmp_path).stdout == "ok\n"
     (home / ".env").write_text(f"USIR_DOMAIN='{DOMAIN}'\n")
     refused = restore_target(home, tmp_path)
     assert refused.returncode == 2
     assert "不是空的" in refused.stderr
     assert (home / ".env").exists()
+    afile = tmp_path / "a-file"
+    afile.write_text("x")
+    refused = restore_target(afile, tmp_path)
+    assert refused.returncode == 2
+    assert "不是一个目录" in refused.stderr
 
 
-def test_a_half_done_restore_is_cleared_and_done_again(tmp_path: Path) -> None:
-    home = tmp_path / "usir"
-    for name in (".restore/db.dump", ".env", "secrets/synapse/identity_key", "data/synapse/x"):
+def half_done_restore(home: Path) -> None:
+    """What a restore that stopped after unpacking leaves in its --home."""
+    for name in (
+        ".restore-unfinished",
+        ".restore/db.dump",
+        ".env",
+        "secrets/synapse/identity_key",
+        "data/synapse/x",
+    ):
         (home / name).parent.mkdir(parents=True, exist_ok=True)
         (home / name).write_text("x")
+
+
+@pytest.mark.parametrize("linked", [False, True], ids=["home", "home linked to it"])
+def test_a_half_done_restore_is_cleared_and_done_again(tmp_path: Path, linked: bool) -> None:
+    real = tmp_path / "usir"
+    half_done_restore(real)
+    (real / "lost+found").mkdir()
+    home = real
+    if linked:
+        home = tmp_path / "home"
+        home.symlink_to(real)
     done = restore_target(home, tmp_path)
     assert done.returncode == 0, done.stderr
     assert "上次的恢复没有做完" in done.stdout
-    assert list(home.iterdir()) == []
+    assert [path.name for path in real.iterdir()] == ["lost+found"]
+    assert home.is_symlink() == linked
+
+
+def test_a_directory_named_restore_is_no_half_done_restore(tmp_path: Path) -> None:
+    """Only the mark unpack_backup writes clears a home, so a live one is never wiped."""
+    home = tmp_path / "usir"
+    half_done_restore(home)
+    (home / ".restore-unfinished").unlink()
+    refused = restore_target(home, tmp_path)
+    assert refused.returncode == 2
+    assert "不是空的" in refused.stderr
+    assert (home / ".env").exists() and (home / ".restore" / "db.dump").exists()
+
+
+def test_a_run_without_restore_stops_at_a_half_done_restore(tmp_path: Path) -> None:
+    home = tmp_path / "usir"
+    home.mkdir()
+
+    def plain_run() -> subprocess.CompletedProcess[str]:
+        return bash(
+            "install.sh",
+            ("refuse_half_done_restore",),
+            "refuse_half_done_restore\necho ok",
+            env={"HOME_DIR": str(home)},
+        )
+
+    (home / ".restore").mkdir()
+    assert plain_run().stdout == "ok\n"
+    (home / ".restore-unfinished").write_text("")
+    stopped = plain_run()
+    assert stopped.returncode == 2
+    assert "上次从备份恢复没有做完：用同样的 --restore 和 --backup-key 再运行一次" in stopped.stderr
+    main = functions("install.sh", "main")
+    assert main.index("refuse_half_done_restore") < main.index("load_settings")
 
 
 @pytest.mark.parametrize("inside", ["backup", "key"])
 def test_the_backup_and_its_key_stay_out_of_the_home(tmp_path: Path, inside: str) -> None:
     home = tmp_path / "usir"
-    (home / ".restore").mkdir(parents=True)
-    (home / "secrets").mkdir()
+    half_done_restore(home)
     there = home / "secrets" / "backup_key"
     there.write_text("x")
     done = restore_target(
@@ -1035,11 +1440,12 @@ def test_the_backup_and_its_key_stay_out_of_the_home(tmp_path: Path, inside: str
     )
     assert done.returncode == 2
     assert "恢复用的文件不能放在要恢复到的" in done.stderr
-    assert there.exists()  # nothing was cleared
+    assert there.exists() and (home / ".env").exists()  # nothing was cleared
 
 
 FAKE_UNPACK = """#!/usr/bin/env bash
 # Stands in for backup.sh --unpack FILE --key KEY --into DIR: copies a prepared tree.
+# What backup.sh itself checks and tames has its tests above.
 while [ $# -gt 0 ]; do
   case $1 in --into) into=$2 ;; esac
   shift
@@ -1081,6 +1487,8 @@ def test_a_restore_moves_the_backup_into_place(tmp_path: Path, fake_age: Path) -
     done = unpack_backup(tmp_path, fake_age)
     assert done.returncode == 0, done.stderr
     home = tmp_path / "usir"
+    # Until the database is back, the restore is a half-done one.
+    assert (home / ".restore-unfinished").exists()
     # This machine's addresses are found again; the rest of the settings stay.
     assert (home / ".env").read_text() == f"USIR_DOMAIN='{DOMAIN}'\n"
     assert (home / "secrets" / "synapse" / "identity_key").exists()
@@ -1098,36 +1506,155 @@ def test_a_restore_moves_the_backup_into_place(tmp_path: Path, fake_age: Path) -
 
 @pytest.mark.parametrize(
     ("case", "status", "message"),
-    [
-        ("another server name", 2, "服务器名不能改"),
-        ("settings of another server", 1, "这个备份不能用"),
-        ("no signing key", 1, "签名密钥"),
-        ("a server running", 1, "还在运行"),
-    ],
+    [("another server name", 2, "服务器名不能改"), ("a server running", 1, "还在运行")],
 )
 def test_what_a_restore_refuses(
     tmp_path: Path, fake_age: Path, case: str, status: int, message: str
 ) -> None:
-    tree = unpacked_tree(tmp_path / "tree")
-    if case == "settings of another server":
-        (tree / ".env").write_text("USIR_DOMAIN='hs2.example.org'\n")
-    if case == "no signing key":
-        (tree / "data" / "synapse" / f"{DOMAIN}.signing.key").unlink()
+    """And what backup.sh refuses (test_verify_and_unpack_refuse_what_the_restore_would)."""
     done = unpack_backup(
         tmp_path,
         fake_age,
         domain="HS2.example.org" if case == "another server name" else "",
         running="3f2a1b" if case == "a server running" else "",
-        tree=tree,
     )
     assert done.returncode == status
     assert message in done.stderr
-    assert not (tmp_path / "usir" / "secrets").exists()  # nothing moved into place
+    home = tmp_path / "usir"
+    assert not (home / "secrets").exists()  # nothing moved into place
+    # Refused before anything was written, or a restore to do again.
+    assert (home / ".restore-unfinished").exists() == (case == "another server name")
+
+
+def test_a_restore_takes_only_the_settings_install_writes(tmp_path: Path, fake_age: Path) -> None:
+    """A made-up .env reaches neither docker compose nor install.sh, nor does its mode."""
+    tree = unpacked_tree(tmp_path / "tree")
+    env = tree / ".env"
+    env.write_text(
+        f"USIR_DOMAIN='{DOMAIN}'\n"
+        "COMPOSE_PROJECT_NAME=other\n"
+        "USIR_TLS='internal'\n"
+        "USIR_PUBLIC_IP='192.0.2.10'\n"
+        "USIR_RELAY_IP='10.0.0.5'\n"
+        "USIR_SOMETHING_ELSE='1'\n"
+        "USIR_MAIL_FROM='a'b'\n"
+        "USIR_SMTP_HOST='mail.example.org' # a remark\n"
+        "export USIR_SMTP_USER='someone'\n"
+        "USIR_BACKUP_KEY='1'\n"
+    )
+    env.chmod(0o4755)
+    (tree / "secrets").chmod(0o777)
+    (tree / "data" / "caddy").chmod(0o777)
+    done = unpack_backup(tmp_path, fake_age, tree=tree)
+    assert done.returncode == 0, done.stderr
+    home = tmp_path / "usir"
+    restored = home / ".env"
+    kept = f"USIR_DOMAIN='{DOMAIN}'\nUSIR_TLS='internal'\nUSIR_BACKUP_KEY='1'\n"
+    assert restored.read_text() == kept
+    assert oct(restored.stat().st_mode & 0o7777) == "0o644"
+    assert not (home / ".restore" / ".env").exists()
+    for directory in (home / "secrets", home / "data" / "caddy"):
+        assert oct(directory.stat().st_mode & 0o7777) == "0o700"
+
+
+def test_a_restore_keeps_every_setting_install_writes_but_the_addresses() -> None:
+    install = (DEPLOY / "install.sh").read_text(encoding="utf-8")
+    written = set(re.findall(r"USIR_([A-Z_]+)='", functions("install.sh", "write_env")))
+    line = re.search(r'^RESTORED_SETTINGS="([^"]*)"$', install, re.M)
+    assert line is not None
+    kept = set(line.group(1).split())
+    assert kept <= written
+    assert written - kept == {"PUBLIC_IP", "RELAY_IP"}
+
+
+def test_a_restore_keeps_the_owners_and_groups_install_gives() -> None:
+    backup = (DEPLOY / "backup.sh").read_text(encoding="utf-8")
+    install = (DEPLOY / "install.sh").read_text(encoding="utf-8")
+
+    def value(text: str, name: str) -> str:
+        line = re.search(rf"^{name}=\"?([^\"\n]*)\"?$", text, re.M)
+        assert line is not None, name
+        return line.group(1)
+
+    users = {"0", *(value(install, name) for name in ("POSTGRES_UID", "SYNAPSE_UID", "VALKEY_UID"))}
+    assert set(value(backup, "KNOWN_OWNERS").split()) == users
+    assert set(value(backup, "KNOWN_GROUPS").split()) == users | {value(install, "COTURN_GID")}
 
 
 def test_the_same_server_name_in_capitals_is_the_same(tmp_path: Path, fake_age: Path) -> None:
     done = unpack_backup(tmp_path, fake_age, domain="HS1.Example.org")
     assert done.returncode == 0, done.stderr
+
+
+def restore_database(
+    tmp_path: Path, *, up: bool = True, restore: bool = True, analyze: bool = True
+) -> tuple[subprocess.CompletedProcess[str], list[str], Path]:
+    """restore_database with a stand-in for docker compose that records its calls."""
+    home = tmp_path / "usir"
+    (home / ".restore").mkdir(parents=True)
+    (home / ".restore" / "db.dump").write_text("PGDMP restored")
+    (home / ".restore-unfinished").write_text("")
+    calls = tmp_path / "compose-calls"
+    calls.touch()
+
+    def answer(ok: bool) -> str:
+        return ":" if ok else "return 1"
+
+    stand_in = f"""
+compose() {{
+  echo "$*" >>"{calls}"
+  case "$*" in
+    *"up -d --wait"*) {answer(up)} ;;
+    *pg_restore*) cat >"{calls}.stdin"; {answer(restore)} ;;
+    *vacuumdb*) {answer(analyze)} ;;
+    *) echo "unexpected: compose $*" >&2; return 1 ;;
+  esac
+}}
+"""
+    done = bash(
+        "install.sh",
+        ("restore_database",),
+        stand_in + 'restore_database\necho "left=$RESTORE_DIR"',
+        env={"HOME_DIR": str(home), "RESTORE_DIR": str(home / ".restore")},
+    )
+    return done, calls.read_text().splitlines(), home
+
+
+def test_the_database_comes_back_before_synapse_starts(tmp_path: Path) -> None:
+    done, calls, home = restore_database(tmp_path)
+    assert done.returncode == 0, done.stderr
+    # Only the database runs; the dump goes in in one transaction, then ANALYZE.
+    assert calls == [
+        "up -d --wait --wait-timeout 300 db",
+        "exec -T db pg_restore -U synapse -d synapse --exit-on-error --single-transaction",
+        "exec -T db vacuumdb -U synapse -d synapse --analyze-only --quiet",
+    ]
+    assert (tmp_path / "compose-calls.stdin").read_text() == "PGDMP restored"
+    assert not (home / ".restore").exists()
+    assert not (home / ".restore-unfinished").exists()
+    assert done.stdout.endswith("left=\n")
+
+
+@pytest.mark.parametrize(
+    ("failing", "message"),
+    [("up", "数据库没有启动"), ("restore", "数据库没有恢复（见上面 pg_restore 的输出）")],
+)
+def test_a_database_not_restored_leaves_the_restore_to_do_again(
+    tmp_path: Path, failing: str, message: str
+) -> None:
+    done, calls, home = restore_database(tmp_path, **{failing: False})
+    assert done.returncode == 1
+    assert message in done.stderr
+    assert (home / ".restore" / "db.dump").exists()
+    assert (home / ".restore-unfinished").exists()
+    assert len(calls) == (1 if failing == "up" else 2)
+
+
+def test_an_analyze_that_fails_is_only_a_note(tmp_path: Path) -> None:
+    done, _, home = restore_database(tmp_path, analyze=False)
+    assert done.returncode == 0, done.stderr
+    assert "恢复后的 ANALYZE 没有做完" in done.stderr
+    assert not (home / ".restore").exists() and not (home / ".restore-unfinished").exists()
 
 
 @pytest.mark.parametrize(
@@ -1250,6 +1777,102 @@ def test_no_new_key_once_one_was_made(tmp_path: Path, fake_age: Path) -> None:
     done = ensure_backup_key(home, fake_age)
     assert done.returncode == 0, done.stderr
     assert done.stdout == "new=1\n"
+
+
+def test_a_backup_key_that_cannot_be_made_stops_the_install(tmp_path: Path) -> None:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "age-keygen").write_text("#!/bin/sh\nexit 1\n")
+    (bin_dir / "age-keygen").chmod(0o755)
+    home = tmp_path / "usir"
+    (home / "secrets").mkdir(parents=True)
+    done = ensure_backup_key(home, bin_dir)
+    assert done.returncode == 1
+    assert "备份的密钥没有生成" in done.stderr
+    assert not (home / "secrets" / "backup_key").exists()
+
+
+FAKE_APT = """#!/bin/sh
+# Stands in for apt-get: records its arguments; with APT_FAILS the install fails.
+echo "$*" >>"$CALLS"
+case "$*" in *install*) [ -z "$APT_FAILS" ] || exit 100 ;; esac
+"""
+
+
+@pytest.mark.parametrize(
+    ("case", "os_id", "status", "message"),
+    [
+        ("installed", "debian", 0, ""),
+        ("from the system", "ubuntu", 0, "安装 age（加密备份用）"),
+        ("not installable", "debian", 1, "age 装不上"),
+        ("another system", "fedora", 1, "缺少 age（加密备份用）"),
+    ],
+)
+def test_age_comes_from_the_systems_packages(
+    tmp_path: Path, case: str, os_id: str, status: int, message: str
+) -> None:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "apt-get").write_text(FAKE_APT)
+    (bin_dir / "apt-get").chmod(0o755)
+    if case == "installed":
+        for name in ("age", "age-keygen"):
+            (bin_dir / name).write_text("#!/bin/sh\n")
+            (bin_dir / name).chmod(0o755)
+    calls = tmp_path / "apt-calls"
+    calls.touch()
+    done = bash(
+        "install.sh",
+        ("ensure_age",),
+        "ensure_age\necho done",
+        env={
+            "PATH": str(bin_dir),  # no age but the stand-ins
+            "OS_ID": os_id,
+            "CALLS": str(calls),
+            "APT_FAILS": "1" if case == "not installable" else "",
+        },
+    )
+    assert done.returncode == status
+    assert message in done.stdout + done.stderr
+    apt = calls.read_text().splitlines()
+    if case in ("from the system", "not installable"):
+        assert apt == ["update -qq", "install -y -qq age"]
+    else:
+        assert apt == []
+
+
+def closing_notes(**env: str) -> str:
+    settings = {
+        "DOMAIN": DOMAIN,
+        "TLS": "acme",
+        "PUBLIC_IP": "192.0.2.10",
+        "SMTP_HOST": "",
+        "FIRST_INVITES": "",
+        "INVITE_DAYS": "30",
+        "HOME_DIR": "/opt/usir",
+        "NEW_BACKUP_KEY": "0",
+        "RESTORED": "",
+        "RESTORE_FILE": "",
+    }
+    done = bash("install.sh", ("summary",), "summary", env={**settings, **env})
+    assert done.returncode == 0, done.stderr
+    return done.stdout
+
+
+def test_the_closing_notes_on_the_backup_key_and_a_restore() -> None:
+    made = closing_notes(NEW_BACKUP_KEY="1")
+    assert "新生成了备份的密钥 /opt/usir/secrets/backup_key。现在就另外存一份" in made
+    assert "这台服务器是从备份恢复的" not in made
+    kept = closing_notes()
+    assert "新生成了备份的密钥" not in kept
+    assert "备份只有备份的密钥（/opt/usir/secrets/backup_key）解得开" in kept
+    name = f"usir-backup-{DOMAIN}-20261219T033000Z.tar.age"
+    restored = closing_notes(
+        RESTORED="format=usir-server-backup-1\ncreated=2026-12-19T03:30:00Z\ncreated=again\n",
+        RESTORE_FILE=f"/root/{name}",
+    )
+    assert f"这台服务器是从备份恢复的：{name}，2026-12-19T03:30:00Z 做的。" in restored
+    assert "那以后登出、移除的设备又能登录" in restored
 
 
 def test_install_copies_the_backup_script_and_notes_the_key() -> None:

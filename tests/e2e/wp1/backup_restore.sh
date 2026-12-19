@@ -25,7 +25,9 @@
 #
 # The moved-aside install and the backups are deleted at the end; the restored
 # server is left running (CI's clean-up step takes it down). It prints no
-# secret and no invite code. Exit status 0 when all of it held.
+# secret and no invite code. Exit status 0 when all of it held. It moves the
+# install aside, changes a tunable and installs a made-up version, so it runs
+# only against a test server: --tls internal, or a server name in .test.
 
 set -euo pipefail
 
@@ -71,6 +73,8 @@ restore() {
 
 [ "$(id -u)" = 0 ] || fail "要用 root 运行"
 [ -x "$home/bin/backup" ] || fail "$home 里没有装好的服务器（或者是没有 bin/backup 的旧版本）"
+[ "$(setting USIR_TLS)" = internal ] || [[ $(setting USIR_DOMAIN) == *.test ]] ||
+  fail "$home 不像是测试用的服务器（--tls internal，或者服务器名在 .test 下）：这个脚本会移走安装、改可调数值，不能对着真的服务器跑"
 [ ! -e "$moved" ] || fail "$moved 已经有了"
 
 # ---- 1. marks ---------------------------------------------------------------------
@@ -124,7 +128,8 @@ restore "$work/refused.log" --backup-key "$work/backup_key" --domain "other.$(ba
   status=$?
 [ "$status" = 2 ] && grep -q '服务器名不能改' "$work/refused.log" ||
   fail "换了服务器名的恢复没有被拒绝（退出码 $status）"
-[ -d "$home/.restore" ] || fail "解开之后被拒绝的恢复，没有留下做了一半的 .restore"
+[ -e "$home/.restore-unfinished" ] && [ -d "$home/.restore" ] ||
+  fail "解开之后被拒绝的恢复，没有留下做了一半的恢复（.restore-unfinished 和 .restore）"
 pass "用别的密钥、换了服务器名的恢复都被拒绝，后一次留下了做了一半的恢复"
 if ! restore "$work/restore.log" --backup-key "$work/backup_key"; then
   tail -n 40 "$work/restore.log" >&2
@@ -135,9 +140,12 @@ pass "install.sh --restore 先清掉做了一半的恢复，再从头恢复，�
 if grep -q '第一批邀请码' "$work/restore.log"; then fail "恢复后又发了第一批邀请码"; fi
 [ "$(key_hashes "$home")" = "$keys" ] || fail "恢复后的密钥和签名密钥和原来的不一样"
 cmp -s "$home/secrets/backup_key" "$work/backup_key" || fail "恢复后的备份密钥不是用来恢复的那个"
-[ ! -e "$home/.restore" ] || fail "恢复用的临时目录没有清掉"
-"$home/bin/usir-admin" invite list | grep -qF "$code" || fail "恢复后找不到备份前发的邀请码"
-"$home/bin/usir-admin" config get relay.daily_mib | grep -q '= 1234 ' ||
+[ ! -e "$home/.restore" ] && [ ! -e "$home/.restore-unfinished" ] ||
+  fail "恢复用的临时目录 .restore 或者没有做完的记号 .restore-unfinished 没有清掉"
+# grep >/dev/null, not grep -q: under pipefail a writer cut off by grep's early
+# exit would fail the pipe.
+"$home/bin/usir-admin" invite list | grep -F "$code" >/dev/null || fail "恢复后找不到备份前发的邀请码"
+"$home/bin/usir-admin" config get relay.daily_mib | grep '= 1234 ' >/dev/null ||
   fail "恢复后 relay.daily_mib 不是备份前设的 1234"
 pass "恢复后邀请码和可调数值都在，密钥、签名密钥和备份的密钥和原来一样，没有再发第一批邀请码"
 status=0
