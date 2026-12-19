@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // What npm run build writes: every page is one file whose policy lets in exactly its
 // own inline style and script, and nothing on any page loads anything from anywhere.
+// The account deletion page alone may connect, and only to the server's client API.
 
 import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
@@ -9,6 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildSite } from "../tools/build.ts";
+import type { SiteConfig } from "../tools/config.ts";
 import { PAGES } from "../tools/pages.ts";
 import { resolve } from "../tools/rules.ts";
 import { type AppAssociation, wellKnownFiles } from "../tools/well-known.ts";
@@ -73,9 +75,11 @@ describe("the files", () => {
       "announcements.html",
       "appeals.html",
       "c.html",
+      "delete-account.html",
       "download.html",
       "en/announcements.html",
       "en/appeals.html",
+      "en/delete-account.html",
       "en/download.html",
       "en/index.html",
       "en/privacy.html",
@@ -128,7 +132,13 @@ describe.each(PAGES.map((p) => [p.file, p] as const))("%s", (file, page) => {
     expect(csp.get("base-uri")).toEqual(["'none'"]);
     expect(csp.get("form-action")).toEqual(["'none'"]);
     expect(csp.get("require-trusted-types-for")).toEqual(["'script'"]);
-    expect(csp.has("connect-src")).toBe(false);
+    if (page.script === "delete-account") {
+      expect(page.connect).toBe("https://usir.example");
+      expect(csp.get("connect-src")).toEqual([page.connect]);
+    } else {
+      expect(page.connect).toBeUndefined();
+      expect(csp.has("connect-src")).toBe(false);
+    }
     if (page.script === undefined) {
       expect(scripts).toEqual([]);
       expect(csp.has("script-src")).toBe(false);
@@ -136,8 +146,8 @@ describe.each(PAGES.map((p) => [p.file, p] as const))("%s", (file, page) => {
       expect(scripts).toHaveLength(1);
       expect(csp.get("script-src")).toEqual(scripts.map(sha256));
     }
-    for (const values of csp.values()) {
-      for (const value of values) {
+    for (const [name, values] of csp) {
+      for (const value of name === "connect-src" ? [] : values) {
         expect(value).not.toMatch(/unsafe|'self'|\*|https?:/);
       }
     }
@@ -173,26 +183,53 @@ describe.each(PAGES.map((p) => [p.file, p] as const))("%s", (file, page) => {
   });
 
   if (page.script !== undefined) {
-    it("has a script that cannot send or keep anything", () => {
-      const [script = ""] = inline(text(), "script");
-      expect(script).not.toMatch(
-        /fetch|XMLHttpRequest|sendBeacon|WebSocket|EventSource|localStorage|sessionStorage|indexedDB|console\.|innerHTML|document\.write|eval\(|Function\(|import\(/,
-      );
-    });
+    const sends = page.script === "delete-account";
+    it(
+      sends
+        ? "has a script that can only fetch, and keeps nothing"
+        : "has a script that cannot send or keep anything",
+      () => {
+        const [script = ""] = inline(text(), "script");
+        expect(script).not.toMatch(
+          /XMLHttpRequest|sendBeacon|WebSocket|EventSource|localStorage|sessionStorage|indexedDB|document\.cookie|console\.|innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(|Function\(|import\(|WebAssembly|postMessage|window\.name/,
+        );
+        expect(/fetch/.test(script)).toBe(sends);
+      },
+    );
   }
 });
 
-describe("the pages that work with the app", () => {
-  it("are /u, /c and /oidc, the only pages with a script, kept out of search engines", () => {
+describe("the home page", () => {
+  it("is the text of content/<language>/home.md, then the way to the download page", () => {
+    for (const [file, prefix] of [
+      ["index.html", ""],
+      ["en/index.html", "/en"],
+    ] as const) {
+      const html = pages.get(file) ?? "";
+      expect(html, file).toMatch(/<main>\n<h1>U社<\/h1>\n<p>U社 /);
+      for (const id of ["communities", "privacy", "trust", "self-host"]) {
+        expect(html, `${file} #${id}`).toContain(`<h2 id="${id}">`);
+      }
+      expect(html, file).toMatch(
+        new RegExp(
+          `<p class="actions"><a class="button" href="${prefix}/download">[^<]+</a></p>\\n</main>`,
+        ),
+      );
+      expect(html, file).not.toContain('<meta name="robots"');
+    }
+  });
+});
+
+describe("the pages with a script", () => {
+  it("are /u, /c and /oidc, kept out of search engines, and the deletion page", () => {
     const withScript = PAGES.filter((p) => p.script !== undefined).map((p) => p.path);
-    expect(withScript).toEqual(["/u", "/c", "/oidc"]);
+    expect(withScript).toEqual(["/u", "/c", "/oidc", "/delete-account", "/en/delete-account"]);
+    const app = ["/u", "/c", "/oidc"];
     for (const page of PAGES) {
       const html = pages.get(page.file) ?? "";
       const noindex = html.includes('<meta name="robots" content="noindex">');
       const draft = html.includes('<p class="draft">');
-      expect(noindex, page.file).toBe(
-        page.script !== undefined || page.file === "404.html" || draft,
-      );
+      expect(noindex, page.file).toBe(app.includes(page.path) || page.file === "404.html" || draft);
     }
     expect(pages.get("u.html")).toContain('<body data-kind="u">');
     expect(pages.get("c.html")).toContain('<body data-kind="c">');
@@ -204,4 +241,41 @@ describe("the pages that work with the app", () => {
       expect(resolve(page.path, has)).toMatchObject({ status: 200, file: page.file });
     }
   });
+});
+
+describe("a build for another server", () => {
+  const OTHER: SiteConfig = {
+    serverName: "chat.example.org",
+    api: "https://matrix.chat.example.org:8448",
+    google: {
+      clientId: "web.apps.example",
+      authorize: "https://accounts.google.com/o/oauth2/v2/auth",
+    },
+    apple: { clientId: "org.example.web", authorize: "https://appleid.apple.com/auth/authorize" },
+  };
+
+  it("tells the deletion page its server and providers, and lets it connect only there", async () => {
+    const other = await mkdtemp(join(tmpdir(), "usir-site-"));
+    try {
+      await buildSite(other, NO_APP_YET, OTHER);
+      for (const file of ["delete-account.html", "en/delete-account.html"]) {
+        const page = await readFile(join(other, file), "utf8");
+        expect(policy(page).get("connect-src")).toEqual(["https://matrix.chat.example.org:8448"]);
+        expect(page).toContain(
+          '<body data-server="chat.example.org" data-api="https://matrix.chat.example.org:8448" data-google-client="web.apps.example" data-google-authorize="https://accounts.google.com/o/oauth2/v2/auth" data-apple-client="org.example.web" data-apple-authorize="https://appleid.apple.com/auth/authorize">',
+        );
+        expect(page).toContain('id="method-google"');
+        expect(page).toContain('id="apple-go"');
+        // The same script on every build: what differs is in <body>.
+        expect(inline(page, "script")).toEqual(inline(pages.get(file) ?? "", "script"));
+      }
+      const official = pages.get("delete-account.html") ?? "";
+      expect(official).toContain(
+        '<body data-server="usir.example" data-api="https://usir.example">',
+      );
+      expect(official).not.toContain('id="method-google"');
+    } finally {
+      await rm(other, { recursive: true, force: true });
+    }
+  }, 60_000);
 });

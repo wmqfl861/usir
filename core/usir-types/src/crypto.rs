@@ -16,11 +16,19 @@
 //! keep the derivation short, checked before anything is derived: the
 //! server could otherwise stall a recovery with a huge iteration count.
 //!
-//! Still to add by WP3 for WP4: resetting cross-signing with a second
-//! verification (Matrix user-interactive auth), changing the secret in the
-//! steps of a key rotation (C7 `identity.md`), verification states of
-//! devices and identities, room key import and export, downloading room
-//! keys from the key backup, and events when an identity changes.
+//! A key rotation (C7 `identity.md`, "更换密钥的做法") changes the secret in
+//! steps that can each be run again: [`CryptoGateway::add_recovery_key`]
+//! (step 2), [`CryptoGateway::set_default_recovery_key`] (step 4), then in
+//! step 5 a reset of cross-signing with a second verification
+//! ([`CryptoGateway::start_cross_signing_reset`],
+//! [`CryptoGateway::finish_cross_signing_reset`]) and
+//! [`CryptoGateway::remove_other_recovery_keys`], and in step 6
+//! [`CryptoGateway::discard_outbound_room_keys`].
+//!
+//! Still to add by WP3 for WP4: moving room keys to a new key backup
+//! version and deleting the old ones, verification states of devices and
+//! identities, room key import and export, and events when an identity
+//! changes.
 
 use std::fmt;
 
@@ -164,6 +172,51 @@ pub enum RecoveryOutcome {
     WithoutKeyBackup,
 }
 
+/// The credential of a second verification for Matrix user-interactive
+/// auth: what C3 `POST /_usir/client/v1/auth/reauth/verify` answers after
+/// `reauth/start` with purpose `matrix_uia` and the UIA session of
+/// [`CrossSigningReset::NeedsReauth`]. The server takes it for that session
+/// and account only, once, within 10 minutes.
+///
+/// Secret: wiped from memory when dropped, never shown by `Debug`.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ReauthCredential(Zeroizing<String>);
+
+impl ReauthCredential {
+    /// Takes ownership of `credential`, as the server gave it.
+    pub fn new(credential: String) -> Self {
+        Self(Zeroizing::new(credential))
+    }
+
+    /// The credential itself. Keep the borrow short and never log it.
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Debug for ReauthCredential {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("ReauthCredential(<hidden>)")
+    }
+}
+
+/// How far [`CryptoGateway::start_cross_signing_reset`] got.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CrossSigningReset {
+    /// The new keys are the account's and this device signed itself with
+    /// them: the server asked for no second verification, as for an account
+    /// without cross-signing.
+    Done,
+    /// The server asks for a second verification first, the Matrix UIA
+    /// stage `org.usir.reauth`: start it with this session (C3
+    /// `reauth/start`, purpose `matrix_uia`), then pass the credential to
+    /// [`CryptoGateway::finish_cross_signing_reset`].
+    NeedsReauth {
+        /// The Matrix UIA session, for `uia_session` of `reauth/start`.
+        uia_session: String,
+    },
+}
+
 /// The cross-signing state of another account.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PeerCrossSigning {
@@ -250,11 +303,11 @@ pub trait CryptoGateway: Send + Sync {
         Err(UsirError::unsupported("fetch_peer_cross_signing"))
     }
 
-    /// A new random recovery key, for [`Self::enable_recovery`] or
-    /// [`Self::change_recovery_secret`]. Makes no request and stores
-    /// nothing: show it to the user once, and keep it until the call that
-    /// sets it up has succeeded, so that a failed call can be run again
-    /// with the same key.
+    /// A new random recovery key, for [`Self::enable_recovery`],
+    /// [`Self::change_recovery_secret`] or [`Self::add_recovery_key`].
+    /// Makes no request and stores nothing: show it to the user once, and
+    /// keep it until the call that sets it up has succeeded, so that a
+    /// failed call can be run again with the same key.
     fn generate_recovery_key(&self) -> Result<RecoveryKey> {
         Err(UsirError::unsupported("generate_recovery_key"))
     }
@@ -279,7 +332,9 @@ pub trait CryptoGateway: Send + Sync {
     /// secret is known, [`Self::change_recovery_secret`] keeps everything.
     /// Can be run again after a failure: a key that `secret` opens (the
     /// default, or one that secrets have copies under) is used again instead
-    /// of a new one.
+    /// of a new one. So after [`Self::finish_cross_signing_reset`], the
+    /// secret of the default key stores the new private keys under that key
+    /// and leaves the app's own secrets there as they are.
     async fn enable_recovery(&self, secret: &RecoverySecret) -> Result<()> {
         let _ = secret;
         Err(UsirError::unsupported("enable_recovery"))
@@ -322,6 +377,11 @@ pub trait CryptoGateway: Send + Sync {
     /// keys and the backup key come from this device when it holds the
     /// current ones, otherwise from secret storage. `current` opens the
     /// default key; errors as [`Self::recover`].
+    ///
+    /// The three steps [`Self::add_recovery_key`],
+    /// [`Self::set_default_recovery_key`] and
+    /// [`Self::remove_other_recovery_keys`] in one call; a key rotation
+    /// calls them one by one, with other steps between them.
     ///
     /// Can be run again with the same arguments after a failure at any
     /// step: a key that `new` opens (the default, or one that secrets have
@@ -366,6 +426,132 @@ pub trait CryptoGateway: Send + Sync {
         let _ = (recovery, name, value);
         Err(UsirError::unsupported("set_secret"))
     }
+
+    /// Like [`Self::set_secret`], but under the key that `recovery` opens
+    /// of the default and the keys that secrets have copies under, as in
+    /// [`Self::secret`]: the only copy of the secret is then under that
+    /// key. For the steps of a key rotation between
+    /// [`Self::add_recovery_key`] and [`Self::set_default_recovery_key`],
+    /// when a secret must not go under the old default key (C7
+    /// `identity.md`, `org.usir.identity_chain`); [`Self::set_secret`] takes
+    /// the default key only, so that a secret never goes back under an old
+    /// key once the new one is the default.
+    async fn set_secret_under(&self, recovery: &RecoverySecret, name: &str, value: &SecretBytes) -> Result<()> {
+        let _ = (recovery, name, value);
+        Err(UsirError::unsupported("set_secret_under"))
+    }
+
+    /// The account's private master cross-signing key from secret storage,
+    /// for signing the identity declaration (C7 `identity.md`): the value of
+    /// `m.cross_signing.master`, the 32-byte seed of the key in unpadded
+    /// standard base64, decrypted with the first key that `recovery` opens
+    /// of the default and the keys the secret has copies under, as in
+    /// [`Self::secret`] (and with its errors). `None` when it is not stored
+    /// under that key. Fails with `Conflict`
+    /// [`codes::CROSS_SIGNING_MISMATCH`] when it is not the account's
+    /// current master key on the server. Wipe it after use; never log it.
+    async fn cross_signing_master_secret(&self, recovery: &RecoverySecret) -> Result<Option<SecretBytes>> {
+        let _ = recovery;
+        Err(UsirError::unsupported("cross_signing_master_secret"))
+    }
+
+    /// Step 2 of a key rotation (C7 `identity.md`): adds a key made from
+    /// `new` to secret storage, or takes the one `new` already opens, and
+    /// stores under it a copy of every secret (the private cross-signing
+    /// keys, the backup key and the app's own secrets) next to the copies
+    /// they have. The values come from this device when it holds the
+    /// current ones, otherwise from secret storage opened with `current`
+    /// (errors as [`Self::recover`]). The default key and the other copies
+    /// stay as they are, so `current` still opens everything, and so does
+    /// `new` from now on ([`Self::recover`] and [`Self::secret`] find the key
+    /// that the copies name).
+    ///
+    /// Can be run again with the same arguments after a failure, also after
+    /// later steps: `current` may then open an earlier key that a secret
+    /// still uses, or none when the key of `new` already holds everything.
+    async fn add_recovery_key(&self, current: &RecoverySecret, new: &RecoverySecret) -> Result<()> {
+        let _ = (current, new);
+        Err(UsirError::unsupported("add_recovery_key"))
+    }
+
+    /// Step 4 of a key rotation: makes the key that `new` opens the default.
+    /// The copies under other keys stay; [`Self::remove_other_recovery_keys`]
+    /// removes them.
+    ///
+    /// Fails with `InvalidInput` [`codes::RECOVERY_SECRET_WRONG`] when `new`
+    /// opens none of the keys that the secrets have copies under (and
+    /// [`codes::RECOVERY_KEY_MALFORMED`], [`codes::RECOVERY_PARAMS_REJECTED`]
+    /// as in [`Self::recover`]), and with `Conflict`
+    /// [`codes::RECOVERY_INCOMPLETE`] when a secret that the current default
+    /// key holds has no copy under the key of `new` that `new` decrypts:
+    /// nothing changes then. Can be run again.
+    async fn set_default_recovery_key(&self, new: &RecoverySecret) -> Result<()> {
+        let _ = new;
+        Err(UsirError::unsupported("set_default_recovery_key"))
+    }
+
+    /// The last change of a key rotation: every secret that has a copy under
+    /// the default key that `recovery` decrypts loses its copies under other
+    /// keys, and the keys that no secret has a copy under any more get their
+    /// description emptied (`{}`). A secret without a copy under the default
+    /// key keeps its copies, and their keys their descriptions: nothing is
+    /// lost.
+    ///
+    /// `recovery` has to open the default key itself, not an earlier one
+    /// (`InvalidInput` [`codes::RECOVERY_SECRET_WRONG`] otherwise; other
+    /// errors as [`Self::recover`]). Can be run again.
+    async fn remove_other_recovery_keys(&self, recovery: &RecoverySecret) -> Result<()> {
+        let _ = recovery;
+        Err(UsirError::unsupported("remove_other_recovery_keys"))
+    }
+
+    /// Makes new cross-signing keys for the account, with a new master key,
+    /// and uploads them: the account's identity changes, which its contacts
+    /// see. Needs none of the current private keys, so it also helps a
+    /// device that cannot recover them.
+    ///
+    /// Answers [`CrossSigningReset::Done`] when the server took the keys
+    /// without a second verification (an account without cross-signing),
+    /// and [`CrossSigningReset::NeedsReauth`] when it asks for one; the new
+    /// keys then wait in this client's memory for
+    /// [`Self::finish_cross_signing_reset`]. They are lost when the app
+    /// stops, and replaced by another call, which starts over with other
+    /// keys and another UIA session. Fails with `Unsupported` when the
+    /// server asks for a verification other than the single stage
+    /// `org.usir.reauth` (a server that is not a U社 one).
+    ///
+    /// Once the new keys are uploaded, the other devices of the account
+    /// hold keys that are no longer the account's and lose their
+    /// signature ([`OwnCrossSigning::has_private_keys`] and
+    /// [`OwnCrossSigning::device_signed`] are false there), and secret
+    /// storage still holds the old private keys: [`Self::enable_recovery`]
+    /// stores the new ones, under the default key when its secret opens it.
+    async fn start_cross_signing_reset(&self) -> Result<CrossSigningReset> {
+        Err(UsirError::unsupported("start_cross_signing_reset"))
+    }
+
+    /// Uploads the keys of the last [`Self::start_cross_signing_reset`] with
+    /// the credential of a second verification for its UIA session, then
+    /// signs this device with them.
+    ///
+    /// Fails with `Conflict` [`codes::CROSS_SIGNING_RESET_NOT_STARTED`]
+    /// when no reset waits (none started, finished already, or started
+    /// before the app stopped), and with `Forbidden`
+    /// [`codes::REAUTH_REFUSED`] when the server refuses the credential
+    /// (expired, used, or of another account or session): the new keys keep
+    /// waiting, and another second verification for the same UIA session
+    /// gives a credential to try again with.
+    async fn finish_cross_signing_reset(&self, credential: &ReauthCredential) -> Result<()> {
+        let _ = credential;
+        Err(UsirError::unsupported("finish_cross_signing_reset"))
+    }
+
+    /// Step 6 of a key rotation: drops this device's outbound Megolm
+    /// session of every room, so that its next message in a room starts a
+    /// new session, which only the room's current key rule hands out.
+    async fn discard_outbound_room_keys(&self) -> Result<()> {
+        Err(UsirError::unsupported("discard_outbound_room_keys"))
+    }
 }
 
 /// The account data that lists the names of the app's own secrets in
@@ -405,12 +591,16 @@ mod tests {
     fn debug_hides_recovery_secrets() {
         let passphrase = RecoveryPassphrase::new("correct horse battery".to_owned()).unwrap();
         let key = RecoveryKey::new("EsTc 1234 abcd".to_owned());
+        let credential = ReauthCredential::new("credential-5678".to_owned());
         let shown = format!(
-            "{:?} {:?}",
+            "{:?} {:?} {credential:?}",
             RecoverySecret::Passphrase(passphrase),
             RecoverySecret::Key(key)
         );
-        assert!(!shown.contains("horse") && !shown.contains("1234"), "{shown}");
+        assert!(
+            !shown.contains("horse") && !shown.contains("1234") && !shown.contains("5678"),
+            "{shown}"
+        );
     }
 
     #[test]

@@ -38,6 +38,12 @@ pub const CHANNEL_MARKER: &str = "org.usir.channel";
 /// The field on membership and power-level events the reconciler sends:
 /// the event that caused the action.
 pub const CAUSE_FIELD: &str = "org.usir.cause";
+/// `org.usir.community.application_closed`: a to-device message, not
+/// encrypted, from the service account of the community's server to an
+/// applicant whose application ended without letting them in.
+pub const APPLICATION_CLOSED: &str = "org.usir.community.application_closed";
+/// The longest reason `application_closed` carries, in characters.
+pub const MAX_CLOSING_REASON: usize = 500;
 
 /// How people join.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -222,6 +228,35 @@ pub struct ChannelMarker {
     pub kind: ChannelKind,
 }
 
+/// How an application ended without letting the applicant in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ApplicationOutcome {
+    /// An owner or admin turned it down.
+    Refused,
+    /// An owner or admin banned the applicant.
+    Banned,
+    /// The community was dissolved while the application waited.
+    Dissolved,
+}
+
+/// `org.usir.community.application_closed`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ApplicationClosed {
+    /// The community's server.
+    pub server_name: String,
+    /// The community's space.
+    pub space_id: RoomId,
+    /// How the application ended.
+    pub outcome: ApplicationOutcome,
+    /// The leave or ban event in the space that ended it.
+    pub event_id: EventId,
+    /// When that event was sent, by the server's clock.
+    pub ts: Timestamp,
+    /// The reason given with a refusal or ban.
+    pub reason: Option<String>,
+}
+
 fn version_ok(content: &Value) -> bool {
     content.get("v").and_then(Value::as_u64).is_some_and(|v| v >= 1)
 }
@@ -404,6 +439,25 @@ pub fn parse_channel_marker(content: &Value) -> Option<ChannelMarker> {
     })
 }
 
+/// Parses `org.usir.community.application_closed`. A reason longer than
+/// the contract allows is cut to [`MAX_CLOSING_REASON`] characters.
+pub fn parse_application_closed(content: &Value) -> Option<ApplicationClosed> {
+    if !version_ok(content) {
+        return None;
+    }
+    let community = content.get("community")?;
+    Some(ApplicationClosed {
+        server_name: string(community, "server_name").filter(|s| !s.is_empty())?,
+        space_id: RoomId::new(string(community, "space_id").filter(|s| !s.is_empty())?),
+        outcome: enum_value(content, "outcome")?,
+        event_id: EventId::new(string(content, "event_id").filter(|s| !s.is_empty())?),
+        ts: timestamp(content, "ts")?,
+        reason: string(content, "reason")
+            .filter(|r| !r.is_empty())
+            .map(|r| r.chars().take(MAX_CLOSING_REASON).collect()),
+    })
+}
+
 /// The event an action of the reconciler followed from (`org.usir.cause` on
 /// a membership or power-level event).
 pub fn parse_cause(content: &Value) -> Option<EventId> {
@@ -537,5 +591,58 @@ mod tests {
         let content = json!({ "membership": "leave", CAUSE_FIELD: { "v": 1, "event_id": "$kick" } });
         assert_eq!(parse_cause(&content), Some(EventId::new("$kick")));
         assert_eq!(parse_cause(&json!({ "membership": "leave" })), None);
+    }
+
+    #[test]
+    fn application_closed_reads_the_contract_examples() {
+        let schema: Value = serde_json::from_str(include_str!(
+            "../../../contracts/events/community/org.usir.community.application_closed.schema.json"
+        ))
+        .expect("the schema is JSON");
+        let examples = schema["examples"].as_array().expect("examples");
+        let refused = parse_application_closed(&examples[0]).expect("the first example");
+        assert_eq!(
+            refused,
+            ApplicationClosed {
+                server_name: "hs1.usir.test".into(),
+                space_id: RoomId::new("!abcdefghijklmnop:hs1.usir.test"),
+                outcome: ApplicationOutcome::Refused,
+                event_id: EventId::new("$abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG"),
+                ts: Timestamp::from_millis(1_797_465_600_000),
+                reason: Some("名额已满".into()),
+            }
+        );
+        let dissolved = parse_application_closed(&examples[1]).expect("the second example");
+        assert_eq!(dissolved.outcome, ApplicationOutcome::Dissolved);
+        assert_eq!(dissolved.reason, None);
+    }
+
+    #[test]
+    fn application_closed_needs_every_required_field() {
+        let full = json!({
+            "v": 1,
+            "community": { "server_name": "hs1.usir.test", "space_id": "!s:hs1.usir.test" },
+            "outcome": "banned",
+            "event_id": "$ban",
+            "ts": 5,
+        });
+        assert_eq!(
+            parse_application_closed(&full).map(|c| c.outcome),
+            Some(ApplicationOutcome::Banned)
+        );
+        for field in ["v", "community", "outcome", "event_id", "ts"] {
+            let mut content = full.clone();
+            content.as_object_mut().expect("an object").remove(field);
+            assert_eq!(parse_application_closed(&content), None, "without {field}");
+        }
+        let mut unknown = full.clone();
+        unknown["outcome"] = json!("approved");
+        assert_eq!(parse_application_closed(&unknown), None);
+        let mut long = full;
+        long["reason"] = json!("理".repeat(MAX_CLOSING_REASON + 20));
+        let reason = parse_application_closed(&long)
+            .and_then(|c| c.reason)
+            .expect("a reason");
+        assert_eq!(reason.chars().count(), MAX_CLOSING_REASON);
     }
 }

@@ -46,8 +46,8 @@ use matrix_sdk_base::crypto::vodozemac::megolm::MegolmMessage;
 use matrix_sdk_base::store::{IntoStateStore, StateStoreDataKey, StateStoreDataValue};
 use serde_json::{Value, json};
 use usir_types::crypto::{
-    MasterKey, OwnCrossSigning, PeerCrossSigning, RecoveryKey, RecoveryOutcome, RecoverySecret, RecoveryState,
-    RoomKeyExport,
+    CrossSigningReset, MasterKey, OwnCrossSigning, PeerCrossSigning, ReauthCredential, RecoveryKey, RecoveryOutcome,
+    RecoverySecret, RecoveryState, RoomKeyExport,
 };
 use usir_types::error::codes;
 use usir_types::matrix::{
@@ -64,6 +64,7 @@ use crate::error::{http_error, join_error, sdk};
 use crate::history::{self, AfterPage, History};
 use crate::key_rules::{KeyRules, Recipients, Refusal};
 use crate::recovery::{self, Recovery};
+use crate::reset::{self, PendingReset};
 use crate::stores::{KeyRuleCryptoStore, KeyRuleStateStore};
 
 /// Which devices get the keys of encrypted messages: the room keys of room
@@ -162,6 +163,8 @@ pub struct MatrixClient {
     subscribers: Mutex<Vec<mpsc::UnboundedSender<SyncItem>>>,
     /// The key rule alerts reported so far, each reported once.
     alerted: Mutex<HashSet<KeyRuleAlert>>,
+    /// New cross-signing keys waiting for their second verification.
+    pending_reset: AsyncMutex<Option<PendingReset>>,
 }
 
 impl MatrixClient {
@@ -199,6 +202,7 @@ impl MatrixClient {
             sync_lock: AsyncMutex::new(()),
             subscribers: Mutex::new(Vec::new()),
             alerted: Mutex::new(HashSet::new()),
+            pending_reset: AsyncMutex::new(None),
         })
     }
 
@@ -1322,6 +1326,57 @@ impl CryptoGateway for MatrixClient {
 
     async fn set_secret(&self, recovery: &RecoverySecret, name: &str, value: &SecretBytes) -> Result<()> {
         self.recovery()?.set_app_secret(recovery, name, value).await
+    }
+
+    async fn set_secret_under(&self, recovery: &RecoverySecret, name: &str, value: &SecretBytes) -> Result<()> {
+        self.recovery()?.set_app_secret_under(recovery, name, value).await
+    }
+
+    async fn cross_signing_master_secret(&self, recovery: &RecoverySecret) -> Result<Option<SecretBytes>> {
+        self.recovery()?.master_secret(recovery).await
+    }
+
+    async fn add_recovery_key(&self, current: &RecoverySecret, new: &RecoverySecret) -> Result<()> {
+        self.recovery()?.add_key(current, new).await
+    }
+
+    async fn set_default_recovery_key(&self, new: &RecoverySecret) -> Result<()> {
+        self.recovery()?.set_default(new).await
+    }
+
+    async fn remove_other_recovery_keys(&self, recovery: &RecoverySecret) -> Result<()> {
+        self.recovery()?.remove_others(recovery).await
+    }
+
+    async fn start_cross_signing_reset(&self) -> Result<CrossSigningReset> {
+        self.own_user()?;
+        let mut pending = self.pending_reset.lock().await;
+        // Another start replaces the keys that wait.
+        if let Some(earlier) = pending.take() {
+            earlier.cancel().await;
+        }
+        let (outcome, waiting) = reset::start(&self.client).await?;
+        *pending = waiting;
+        Ok(outcome)
+    }
+
+    async fn finish_cross_signing_reset(&self, credential: &ReauthCredential) -> Result<()> {
+        let own_user = self.own_user()?;
+        let mut pending = self.pending_reset.lock().await;
+        let waiting = pending.as_ref().ok_or_else(reset::not_started)?;
+        reset::finish(waiting, &own_user, credential).await?;
+        *pending = None;
+        Ok(())
+    }
+
+    async fn discard_outbound_room_keys(&self) -> Result<()> {
+        self.own_user()?;
+        for room in self.client.rooms() {
+            room.discard_room_key()
+                .await
+                .map_err(|e| sdk("discard the outbound room key", e))?;
+        }
+        Ok(())
     }
 }
 

@@ -9,7 +9,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -370,6 +370,12 @@ struct Knobs {
     history_tries: Arc<AtomicU32>,
     /// History invites that went out.
     history_invites: Arc<AtomicU32>,
+    /// The device does not know yet who created a room, as before the
+    /// sync after a knock.
+    creator_unknown: Arc<AtomicBool>,
+    /// Who the device thinks created every room, as stripped state from a
+    /// dishonest server could say.
+    creator: Arc<std::sync::Mutex<Option<UserId>>>,
 }
 
 impl Default for Knobs {
@@ -380,6 +386,8 @@ impl Default for Knobs {
             history_until_offline: Arc::new(AtomicU32::new(u32::MAX)),
             history_tries: Arc::new(AtomicU32::new(0)),
             history_invites: Arc::new(AtomicU32::new(0)),
+            creator_unknown: Arc::new(AtomicBool::new(false)),
+            creator: Arc::new(std::sync::Mutex::new(None)),
         }
     }
 }
@@ -497,6 +505,15 @@ impl MatrixGateway for Flaky {
     }
     async fn room_state(&self, room: &RoomId) -> usir_types::Result<Vec<RoomEvent>> {
         self.inner.room_state(room).await
+    }
+    async fn room_creator(&self, room: &RoomId) -> usir_types::Result<Option<UserId>> {
+        if self.knobs.creator_unknown.load(Ordering::SeqCst) {
+            return Ok(None);
+        }
+        if let Some(creator) = self.knobs.creator.lock().unwrap().clone() {
+            return Ok(Some(creator));
+        }
+        self.inner.room_creator(room).await
     }
     async fn members(&self, room: &RoomId) -> usir_types::Result<Vec<RoomMember>> {
         self.inner.members(room).await
@@ -1691,4 +1708,319 @@ async fn an_admin_who_is_no_longer_one_stops_going_on() {
     c.clock.advance(RETRY_AFTER);
     bob.engine.tick().await.unwrap();
     assert_eq!(knobs.history_tries(), 1, "only the try that lost the network");
+}
+
+/// `org.usir.community.application_closed` as the community's server sends
+/// it (C4).
+fn closing(space: &RoomId, server: &str, outcome: &str, event_id: &str, ts: Timestamp, reason: Option<&str>) -> Value {
+    let mut content = json!({
+        "v": 1,
+        "community": { "server_name": server, "space_id": space },
+        "outcome": outcome,
+        "event_id": event_id,
+        "ts": ts.as_millis(),
+    });
+    if let Some(reason) = reason {
+        content["reason"] = json!(reason);
+    }
+    content
+}
+
+impl Community {
+    /// The service account tells `applicant`'s devices how the
+    /// application ended.
+    fn notify(&self, sender: &UserId, applicant: &UserId, content: Value) {
+        self.server
+            .send_plain_to_device(sender, applicant, None, events::APPLICATION_CLOSED, content)
+            .unwrap();
+    }
+
+    /// A notice from the community's service account.
+    fn closed(&self, applicant: &UserId, outcome: &str, event_id: &str, reason: Option<&str>) {
+        let content = closing(&self.space, SERVER, outcome, event_id, self.clock.now(), reason);
+        self.notify(&user("usir-service"), applicant, content);
+    }
+}
+
+#[tokio::test]
+async fn an_applicant_hears_that_the_application_was_turned_down() {
+    let c = Community::new("approval").await;
+    let owner = c.owner_app().await;
+    let dave = c.cross_signed_member("dave").await;
+    dave.engine.apply(c.here(), Some("路过")).await.unwrap();
+    owner.settle().await;
+    owner.engine.reject(&c.space, &dave.id, Some("名额满了")).await.unwrap();
+    // FakeMatrix does not pass the withdrawn knock on, as servers do not
+    // to an applicant on another server.
+    dave.settle().await;
+    assert_eq!(dave.view(&c).state, CommunityState::Applied);
+
+    c.clock.advance(Duration::from_secs(5));
+    c.closed(&dave.id, "refused", "$refused", Some("名额满了"));
+    let updates = dave.settle().await;
+    assert!(changed(&updates, &c.space));
+    let view = dave.view(&c);
+    assert_eq!(view.state, CommunityState::Rejected);
+    assert_eq!(view.reason.as_deref(), Some("名额满了"));
+    // It stays so after a restart.
+    let dave = dave.restart(&c).await;
+    dave.engine.start().await.unwrap();
+    assert_eq!(dave.view(&c).state, CommunityState::Rejected);
+
+    // An invitation now is for the user to accept, not the app.
+    c.owner.invite(&c.space, &dave.id).await.unwrap();
+    dave.settle().await;
+    assert_eq!(
+        membership_in(&c.owner, &c.space, &dave.id).await,
+        Some(Membership::Invite)
+    );
+    // Applying again works.
+    c.owner.kick(&c.space, &dave.id, None).await.unwrap();
+    dave.engine.apply(c.here(), Some("再申请一次")).await.unwrap();
+    assert_eq!(dave.view(&c).state, CommunityState::Applied);
+    assert_eq!(dave.view(&c).reason, None);
+}
+
+#[tokio::test]
+async fn bans_and_dissolutions_reach_the_applicant() {
+    let c = Community::new("approval").await;
+    let dave = c.cross_signed_member("dave").await;
+    let erin = c.cross_signed_member("erin").await;
+    for applicant in [&dave, &erin] {
+        applicant.engine.apply(c.here(), None).await.unwrap();
+    }
+    c.clock.advance(Duration::from_secs(5));
+    c.closed(&dave.id, "banned", "$ban", Some("发广告"));
+    dave.settle().await;
+    let view = dave.view(&c);
+    // The community's server sends the notice only for an owner's or an
+    // admin's ban.
+    assert_eq!(view.state, CommunityState::Banned { by_operator: false });
+    assert_eq!(view.reason.as_deref(), Some("发广告"));
+
+    let at = c.clock.now();
+    c.closed(&erin.id, "dissolved", "$gone", None);
+    erin.settle().await;
+    let view = erin.view(&c);
+    assert_eq!(view.state, CommunityState::Dissolved { at });
+    assert_eq!(view.reason, None);
+}
+
+#[tokio::test]
+async fn notices_that_cannot_be_checked_change_nothing() {
+    let c = Community::new("approval").await;
+    let dave = c.cross_signed_member("dave").await;
+    dave.engine.apply(c.here(), None).await.unwrap();
+    dave.settle().await;
+    let now = c.clock.now();
+    let service = user("usir-service");
+    let refusal = |space: &RoomId, server: &str| closing(space, server, "refused", "$r", now, None);
+    let mut notices = Vec::new();
+    // Not from the account that created the space: the owner, an account
+    // of that server that is not the creator, the service account of
+    // another server.
+    for sender in [
+        user("owner"),
+        user("mallory"),
+        UserId::new(format!("@usir-service:{ELSEWHERE}")),
+    ] {
+        notices.push((sender, refusal(&c.space, SERVER)));
+    }
+    // Naming another server than the community's, from that server.
+    notices.push((
+        UserId::new(format!("@usir-service:{ELSEWHERE}")),
+        refusal(&c.space, ELSEWHERE),
+    ));
+    // A space it did not apply to.
+    notices.push((
+        service.clone(),
+        refusal(&RoomId::new("!elsewhere:hs1.usir.test"), SERVER),
+    ));
+    // Content that does not parse.
+    let mut unknown = refusal(&c.space, SERVER);
+    unknown["outcome"] = json!("approved");
+    let mut no_event = refusal(&c.space, SERVER);
+    no_event.as_object_mut().unwrap().remove("event_id");
+    notices.push((service.clone(), unknown));
+    notices.push((service.clone(), no_event));
+    for (sender, content) in notices {
+        c.notify(&sender, &dave.id, content.clone());
+        assert!(!changed(&dave.settle().await, &c.space), "{sender} {content}");
+        assert_eq!(dave.view(&c).state, CommunityState::Applied, "{sender} {content}");
+    }
+    assert_eq!(dave.engine.view(&RoomId::new("!elsewhere:hs1.usir.test")), None);
+
+    // The genuine one counts.
+    c.notify(&service, &dave.id, refusal(&c.space, SERVER));
+    dave.settle().await;
+    assert_eq!(dave.view(&c).state, CommunityState::Rejected);
+}
+
+#[tokio::test]
+async fn a_notice_about_an_earlier_application_is_ignored() {
+    let c = Community::new("approval").await;
+    let dave = c.cross_signed_member("dave").await;
+    let applied_at = c.clock.now();
+    dave.engine.apply(c.here(), None).await.unwrap();
+    dave.settle().await;
+    let applied = |dave: &Member| dave.view(&c).state == CommunityState::Applied;
+
+    // An event three minutes before the application ended an earlier one;
+    // within two minutes it may be this one, by a server's slower clock.
+    let earlier = applied_at.saturating_sub(Duration::from_secs(3 * 60));
+    let content = closing(&c.space, SERVER, "refused", "$earlier", earlier, None);
+    c.notify(&user("usir-service"), &dave.id, content);
+    dave.settle().await;
+    assert!(applied(&dave));
+    let skewed = applied_at.saturating_sub(Duration::from_secs(60));
+    let refusal = closing(&c.space, SERVER, "refused", "$skewed", skewed, None);
+    c.notify(&user("usir-service"), &dave.id, refusal.clone());
+    dave.settle().await;
+    assert_eq!(dave.view(&c).state, CommunityState::Rejected);
+
+    // The same event once more, after applying again: it counts once, also
+    // after a restart.
+    c.clock.advance(Duration::from_secs(30));
+    dave.engine.apply(c.here(), None).await.unwrap();
+    c.notify(&user("usir-service"), &dave.id, refusal.clone());
+    dave.settle().await;
+    assert!(applied(&dave));
+    let dave = dave.restart(&c).await;
+    dave.engine.start().await.unwrap();
+    c.notify(&user("usir-service"), &dave.id, refusal);
+    dave.settle().await;
+    assert!(applied(&dave));
+    c.closed(&dave.id, "refused", "$again", None);
+    dave.settle().await;
+    assert_eq!(dave.view(&c).state, CommunityState::Rejected);
+}
+
+/// The ban as a sync brings it to an applicant of the community's own
+/// server, from the owner.
+fn ban_of(c: &Community, applicant: &UserId, event_id: &str, ts: Timestamp) -> SyncItem {
+    SyncItem::Timeline(RoomEvent {
+        room_id: c.space.clone(),
+        event_id: EventId::new(event_id),
+        sender: user("owner"),
+        event_type: "m.room.member".into(),
+        state_key: Some(applicant.as_str().to_owned()),
+        origin_server_ts: ts,
+        content: json!({ "membership": "ban", "reason": "发广告" }),
+        encryption: EventEncryption::Plain,
+    })
+}
+
+#[tokio::test]
+async fn the_notice_says_who_banned_an_applicant_of_the_community_server() {
+    let c = Community::new("approval").await;
+    let dave = c.cross_signed_member("dave").await;
+    let erin = c.cross_signed_member("erin").await;
+    for applicant in [&dave, &erin] {
+        applicant.engine.apply(c.here(), None).await.unwrap();
+        applicant.settle().await;
+    }
+    c.clock.advance(Duration::from_secs(5));
+    let ts = c.clock.now();
+
+    // The ban first: an applicant cannot see the roles, so it looks like
+    // the operator's, until the notice says an owner or admin banned.
+    dave.engine
+        .handle(&ban_of(&c, &dave.id, "$ban-dave", ts))
+        .await
+        .unwrap();
+    assert_eq!(dave.view(&c).state, CommunityState::Banned { by_operator: true });
+    c.notify(
+        &user("usir-service"),
+        &dave.id,
+        closing(&c.space, SERVER, "banned", "$ban-dave", ts, Some("发广告")),
+    );
+    dave.settle().await;
+    let view = dave.view(&c);
+    assert_eq!(view.state, CommunityState::Banned { by_operator: false });
+    assert_eq!(view.reason.as_deref(), Some("发广告"));
+    // A notice for another event than the one that ended it says nothing.
+    let other = closing(
+        &c.space,
+        SERVER,
+        "banned",
+        "$other",
+        ts.saturating_add(Duration::from_secs(1)),
+        None,
+    );
+    c.notify(&user("usir-service"), &dave.id, other);
+    assert!(!changed(&dave.settle().await, &c.space));
+
+    // The notice first, then the ban: what the notice said stays.
+    c.notify(
+        &user("usir-service"),
+        &erin.id,
+        closing(&c.space, SERVER, "banned", "$ban-erin", ts, Some("发广告")),
+    );
+    erin.settle().await;
+    erin.engine
+        .handle(&ban_of(&c, &erin.id, "$ban-erin", ts))
+        .await
+        .unwrap();
+    assert_eq!(erin.view(&c).state, CommunityState::Banned { by_operator: false });
+}
+
+#[tokio::test]
+async fn a_notice_waits_until_the_device_knows_who_created_the_space() {
+    let c = Community::new("approval").await;
+    let (dave, knobs) = c.flaky_admin(c.server.logged_in_client("dave").await, "dave").await;
+    let (erin, erin_knobs) = c.flaky_admin(c.server.logged_in_client("erin").await, "erin").await;
+    for applicant in [&dave, &erin] {
+        applicant.engine.apply(c.here(), None).await.unwrap();
+        applicant.settle().await;
+    }
+    knobs.creator_unknown.store(true, Ordering::SeqCst);
+    erin_knobs.creator_unknown.store(true, Ordering::SeqCst);
+    let received = c.clock.now();
+    c.closed(&dave.id, "refused", "$refused", None);
+    c.closed(&erin.id, "refused", "$refused-erin", None);
+    dave.settle().await;
+    erin.settle().await;
+    assert_eq!(dave.view(&c).state, CommunityState::Applied);
+    assert_eq!(dave.engine.next_deadline(), Some(received.saturating_add(RETRY_AFTER)));
+
+    // The next sync told it.
+    knobs.creator_unknown.store(false, Ordering::SeqCst);
+    c.clock.advance(RETRY_AFTER);
+    let updates = dave.engine.tick().await.unwrap();
+    assert!(changed(&updates, &c.space));
+    assert_eq!(dave.view(&c).state, CommunityState::Rejected);
+    assert_eq!(dave.engine.next_deadline(), None);
+
+    // Still unknown after a day: the notice is dropped.
+    c.clock.advance(CLOSING_KEPT);
+    erin.engine.tick().await.unwrap();
+    assert_eq!(erin.engine.next_deadline(), None);
+    erin_knobs.creator_unknown.store(false, Ordering::SeqCst);
+    erin.engine.tick().await.unwrap();
+    assert_eq!(erin.view(&c).state, CommunityState::Applied);
+}
+
+#[tokio::test]
+async fn the_space_creator_counts_only_on_the_community_server() {
+    let c = Community::new("approval").await;
+    let (dave, knobs) = c.flaky_admin(c.server.logged_in_client("dave").await, "dave").await;
+    dave.engine.apply(c.here(), None).await.unwrap();
+    dave.settle().await;
+    // The stripped state says an account of another server created the
+    // space, and that account sends the notice.
+    let stranger = UserId::new(format!("@usir-service:{ELSEWHERE}"));
+    *knobs.creator.lock().unwrap() = Some(stranger.clone());
+    let content = closing(&c.space, SERVER, "refused", "$r", c.clock.now(), None);
+    c.notify(&stranger, &dave.id, content.clone());
+    dave.settle().await;
+    assert_eq!(dave.view(&c).state, CommunityState::Applied);
+    // Nor does a notice that names that server as the community's.
+    let elsewhere = closing(&c.space, ELSEWHERE, "refused", "$r", c.clock.now(), None);
+    c.notify(&stranger, &dave.id, elsewhere);
+    dave.settle().await;
+    assert_eq!(dave.view(&c).state, CommunityState::Applied);
+    *knobs.creator.lock().unwrap() = None;
+    c.notify(&user("usir-service"), &dave.id, content);
+    dave.settle().await;
+    assert_eq!(dave.view(&c).state, CommunityState::Rejected);
 }
