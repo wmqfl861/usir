@@ -25,19 +25,26 @@ abstract class ChatsApi implements RustOpaqueInterface {
   /// an active chat again does nothing.
   Future<void> acceptRequest({required String chatId, required bool hideIp});
 
-  /// Blocks the peer of a chat. Doing it again does nothing.
+  /// Blocks the peer's account, in every chat with it (see
+  /// [`ChatSummary::blocked`]). Doing it again does nothing.
   Future<void> blockPeer({required String chatId});
 
-  /// The private chats: the whole list first, then every change.
+  /// The private chats: the whole list first, then every change. Never
+  /// fails: without private chats, or without an account on this device,
+  /// the list is empty. The stream ends only when the core library
+  /// closes; nothing comes after the end, and the list stays as it is.
   Stream<List<ChatListDiff>> chatList();
 
   /// The delivery settings of a chat: the current ones first, then every
-  /// change, including those of the defaults.
+  /// change, including those of the defaults. Never fails: for a chat
+  /// that is not in the list the stream ends without a value, and it ends
+  /// when the chat leaves the list.
   Stream<ChatSettings> chatSettings({required String chatId});
 
   /// Declines an incoming request; the chat leaves the list. The
   /// requester sees it as declined, the same as when the app declines on
-  /// its own.
+  /// its own. Declining it again fails with `USIR_CLIENT_NOT_FOUND`, as
+  /// the chat is gone.
   Future<void> declineRequest({required String chatId});
 
   /// The conversation of a private chat.
@@ -45,12 +52,14 @@ abstract class ChatsApi implements RustOpaqueInterface {
 
   /// Sets the chat's own "hide IP", or with `None` makes it follow the
   /// default. Turning it on fails with `USIR_CHAT_NO_RELAY` when the
-  /// account's server has no relay.
+  /// account's server has no relay. The peer's app learns the change as
+  /// with [`ChatsApi::set_never_server`].
   Future<void> setHideIp({required String chatId, bool? value});
 
   /// Sets the chat's own "never through the server", or with `None`
-  /// makes it follow the default. The peer's app learns the change over
-  /// encrypted channels only.
+  /// makes it follow the default. The setting holds on this phone at
+  /// once; the peer's app learns the change over encrypted channels only,
+  /// once no [`ChatAlert`] holds sending.
   Future<void> setNeverServer({required String chatId, bool? value});
 
   /// Starts a private chat: creates it and sends the request. Gives the
@@ -58,16 +67,23 @@ abstract class ChatsApi implements RustOpaqueInterface {
   /// waiting or active, in which case nothing is sent. Fails with
   /// `USIR_CHAT_NOTE_UNCONFIRMED` for a note that needs the user's
   /// confirmation, and with `USIR_CLIENT_INVALID_INPUT` for a note longer
-  /// than 500 characters or a request to this account itself.
+  /// than 500 characters or a request to this account itself. A new chat
+  /// with an account this one blocked shows as blocked; whether the call
+  /// should rather fail is open (WP5).
   Future<String> startChat({required NewChat chat});
 
-  /// Unblocks the peer of a chat. Doing it again does nothing.
+  /// Unblocks the peer's account, in every chat with it. Doing it again
+  /// does nothing. A block whose chats all left the list cannot be lifted
+  /// here; where the list of blocked accounts goes (here or
+  /// `SettingsApi`) is open (WP5).
   Future<void> unblockPeer({required String chatId});
 }
 
 /// Something about the safety of a private chat that the user should see.
 /// The conversation shows the details, and the user confirms or chooses
-/// there ([`Conversation`]), not in the list.
+/// there ([`Conversation`]), not in the list. Where an alert says that
+/// nothing is sent, that includes the chat's delivery settings
+/// ([`ChatsApi::set_never_server`], [`ChatsApi::set_hide_ip`]).
 enum ChatAlert {
   /// The room has another account besides the two, which only a server
   /// can bring in. It gets no room keys, and its events stay out of the
@@ -217,7 +233,10 @@ class ChatSettings {
 
   /// Whether the account's server has a relay. Without one "hide IP"
   /// cannot be turned on, and a direct connection that fails has no
-  /// relay to fall back on.
+  /// relay to fall back on. "Hide IP" can still be on without a relay,
+  /// when the default is on or the relay went away; the chat then makes
+  /// no connection to the peer, and its messages go through the server
+  /// or, with "never through the server" on, wait.
   final bool relayAvailable;
 
   const ChatSettings({
@@ -298,7 +317,10 @@ class ChatSummary {
   final bool muted;
 
   /// Whether this account blocked the peer: its app then answers none of
-  /// the peer's requests, connection offers and online notices.
+  /// the peer's requests, connection offers and online notices, and new
+  /// requests from the peer do not show. A block is per account: it holds
+  /// in every chat with the peer, also in a chat started later and after
+  /// the chat it was made in left the list.
   final bool blocked;
 
   /// What the user should know about the safety of the chat, in the order
@@ -367,7 +389,9 @@ sealed class ChatTarget with _$ChatTarget {
     /// The community.
     required String communityId,
 
-    /// The member's opaque identifier in the community's member list.
+    /// The member's opaque identifier in the community's member list:
+    /// the `handle` of its entry in the list that `Community::members`
+    /// (WP6) gives.
     required String memberId,
   }) = ChatTarget_Member;
 }

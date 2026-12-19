@@ -27,8 +27,16 @@
 //!   not an incoming request.
 //!
 //! The server's own codes pass through, such as
-//! `USIR_DM_REQUEST_LIMIT_EXCEEDED` (`RateLimited`) when the account sent
-//! too many requests.
+//! `USIR_DM_REQUEST_LIMIT_EXCEEDED` when the account sent as many requests
+//! today as its server allows, with the server's `retry_in_ms` as
+//! `retry_after_ms`. Its kind is open: the server returns it from a Synapse
+//! callback with HTTP 403, which reads as `Forbidden` today, and
+//! `RateLimited` would have callers retry on their own, which a daily cap
+//! must not. WP5 decides it with WP3, who maps the callbacks' codes; the
+//! app goes by the code.
+//!
+//! The functions with a stream never fail; what ends each stream is in its
+//! documentation.
 
 use std::sync::Arc;
 
@@ -94,7 +102,10 @@ pub struct ChatSummary {
     /// Whether notifications of this chat are off.
     pub muted: bool,
     /// Whether this account blocked the peer: its app then answers none of
-    /// the peer's requests, connection offers and online notices.
+    /// the peer's requests, connection offers and online notices, and new
+    /// requests from the peer do not show. A block is per account: it holds
+    /// in every chat with the peer, also in a chat started later and after
+    /// the chat it was made in left the list.
     pub blocked: bool,
     /// What the user should know about the safety of the chat, in the order
     /// of [`ChatAlert`]; empty when nothing is wrong.
@@ -167,7 +178,9 @@ pub enum PreviewKind {
 
 /// Something about the safety of a private chat that the user should see.
 /// The conversation shows the details, and the user confirms or chooses
-/// there ([`Conversation`]), not in the list.
+/// there ([`Conversation`]), not in the list. Where an alert says that
+/// nothing is sent, that includes the chat's delivery settings
+/// ([`ChatsApi::set_never_server`], [`ChatsApi::set_hide_ip`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ChatAlert {
     /// The room has another account besides the two, which only a server
@@ -203,7 +216,9 @@ pub enum ChatTarget {
     Member {
         /// The community.
         community_id: String,
-        /// The member's opaque identifier in the community's member list.
+        /// The member's opaque identifier in the community's member list:
+        /// the `handle` of its entry in the list that `Community::members`
+        /// (WP6) gives.
         member_id: String,
     },
 }
@@ -240,7 +255,10 @@ pub struct ChatSettings {
     pub hide_ip_on: bool,
     /// Whether the account's server has a relay. Without one "hide IP"
     /// cannot be turned on, and a direct connection that fails has no
-    /// relay to fall back on.
+    /// relay to fall back on. "Hide IP" can still be on without a relay,
+    /// when the default is on or the relay went away; the chat then makes
+    /// no connection to the peer, and its messages go through the server
+    /// or, with "never through the server" on, wait.
     pub relay_available: bool,
 }
 
@@ -260,10 +278,16 @@ impl ChatsApi {
         UsirError::unsupported("private chats are not implemented yet")
     }
 
-    /// The private chats: the whole list first, then every change.
+    /// The private chats: the whole list first, then every change. Never
+    /// fails: without private chats, or without an account on this device,
+    /// the list is empty. The stream ends only when the core library
+    /// closes; nothing comes after the end, and the list stays as it is.
     pub fn chat_list(&self, sink: StreamSink<Vec<ChatListDiff>>) -> Result<(), UsirError> {
-        let _ = sink;
-        Err(self.not_yet())
+        // Until the private chat engine is wired in there are no chats and
+        // nothing feeds the stream: the empty list, then the stream ends
+        // early, when the sink is dropped.
+        let _ = sink.add(vec![ChatListDiff::Reset { items: Vec::new() }]);
+        Ok(())
     }
 
     /// Starts a private chat: creates it and sends the request. Gives the
@@ -271,7 +295,9 @@ impl ChatsApi {
     /// waiting or active, in which case nothing is sent. Fails with
     /// `USIR_CHAT_NOTE_UNCONFIRMED` for a note that needs the user's
     /// confirmation, and with `USIR_CLIENT_INVALID_INPUT` for a note longer
-    /// than 500 characters or a request to this account itself.
+    /// than 500 characters or a request to this account itself. A new chat
+    /// with an account this one blocked shows as blocked; whether the call
+    /// should rather fail is open (WP5).
     pub async fn start_chat(&self, chat: NewChat) -> Result<String, UsirError> {
         let _ = chat;
         Err(self.not_yet())
@@ -289,34 +315,44 @@ impl ChatsApi {
 
     /// Declines an incoming request; the chat leaves the list. The
     /// requester sees it as declined, the same as when the app declines on
-    /// its own.
+    /// its own. Declining it again fails with `USIR_CLIENT_NOT_FOUND`, as
+    /// the chat is gone.
     pub async fn decline_request(&self, chat_id: String) -> Result<(), UsirError> {
         let _ = chat_id;
         Err(self.not_yet())
     }
 
-    /// Blocks the peer of a chat. Doing it again does nothing.
+    /// Blocks the peer's account, in every chat with it (see
+    /// [`ChatSummary::blocked`]). Doing it again does nothing.
     pub async fn block_peer(&self, chat_id: String) -> Result<(), UsirError> {
         let _ = chat_id;
         Err(self.not_yet())
     }
 
-    /// Unblocks the peer of a chat. Doing it again does nothing.
+    /// Unblocks the peer's account, in every chat with it. Doing it again
+    /// does nothing. A block whose chats all left the list cannot be lifted
+    /// here; where the list of blocked accounts goes (here or
+    /// `SettingsApi`) is open (WP5).
     pub async fn unblock_peer(&self, chat_id: String) -> Result<(), UsirError> {
         let _ = chat_id;
         Err(self.not_yet())
     }
 
     /// The delivery settings of a chat: the current ones first, then every
-    /// change, including those of the defaults.
+    /// change, including those of the defaults. Never fails: for a chat
+    /// that is not in the list the stream ends without a value, and it ends
+    /// when the chat leaves the list.
     pub fn chat_settings(&self, chat_id: String, sink: StreamSink<ChatSettings>) -> Result<(), UsirError> {
+        // Until the private chat engine is wired in no chat is in the list:
+        // the stream ends when the sink is dropped.
         let _ = (chat_id, sink);
-        Err(self.not_yet())
+        Ok(())
     }
 
     /// Sets the chat's own "never through the server", or with `None`
-    /// makes it follow the default. The peer's app learns the change over
-    /// encrypted channels only.
+    /// makes it follow the default. The setting holds on this phone at
+    /// once; the peer's app learns the change over encrypted channels only,
+    /// once no [`ChatAlert`] holds sending.
     pub async fn set_never_server(&self, chat_id: String, value: Option<bool>) -> Result<(), UsirError> {
         let _ = (chat_id, value);
         Err(self.not_yet())
@@ -324,7 +360,8 @@ impl ChatsApi {
 
     /// Sets the chat's own "hide IP", or with `None` makes it follow the
     /// default. Turning it on fails with `USIR_CHAT_NO_RELAY` when the
-    /// account's server has no relay.
+    /// account's server has no relay. The peer's app learns the change as
+    /// with [`ChatsApi::set_never_server`].
     pub async fn set_hide_ip(&self, chat_id: String, value: Option<bool>) -> Result<(), UsirError> {
         let _ = (chat_id, value);
         Err(self.not_yet())

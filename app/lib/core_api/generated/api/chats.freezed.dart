@@ -713,7 +713,9 @@ class ChatTarget_Member extends ChatTarget {
 
 /// The community.
  final  String communityId;
-/// The member's opaque identifier in the community's member list.
+/// The member's opaque identifier in the community's member list:
+/// the `handle` of its entry in the list that `Community::members`
+/// (WP6) gives.
  final  String memberId;
 
 /// Create a copy of ChatTarget

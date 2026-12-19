@@ -4127,16 +4127,22 @@ class ChatsApiImpl extends RustOpaque implements ChatsApi {
         hideIp: hideIp,
       );
 
-  /// Blocks the peer of a chat. Doing it again does nothing.
+  /// Blocks the peer's account, in every chat with it (see
+  /// [`ChatSummary::blocked`]). Doing it again does nothing.
   Future<void> blockPeer({required String chatId}) => RustLib.instance.api
       .crateApiChatsChatsApiBlockPeer(that: this, chatId: chatId);
 
-  /// The private chats: the whole list first, then every change.
+  /// The private chats: the whole list first, then every change. Never
+  /// fails: without private chats, or without an account on this device,
+  /// the list is empty. The stream ends only when the core library
+  /// closes; nothing comes after the end, and the list stays as it is.
   Stream<List<ChatListDiff>> chatList() =>
       RustLib.instance.api.crateApiChatsChatsApiChatList(that: this);
 
   /// The delivery settings of a chat: the current ones first, then every
-  /// change, including those of the defaults.
+  /// change, including those of the defaults. Never fails: for a chat
+  /// that is not in the list the stream ends without a value, and it ends
+  /// when the chat leaves the list.
   Stream<ChatSettings> chatSettings({required String chatId}) => RustLib
       .instance
       .api
@@ -4144,7 +4150,8 @@ class ChatsApiImpl extends RustOpaque implements ChatsApi {
 
   /// Declines an incoming request; the chat leaves the list. The
   /// requester sees it as declined, the same as when the app declines on
-  /// its own.
+  /// its own. Declining it again fails with `USIR_CLIENT_NOT_FOUND`, as
+  /// the chat is gone.
   Future<void> declineRequest({required String chatId}) => RustLib.instance.api
       .crateApiChatsChatsApiDeclineRequest(that: this, chatId: chatId);
 
@@ -4156,15 +4163,17 @@ class ChatsApiImpl extends RustOpaque implements ChatsApi {
 
   /// Sets the chat's own "hide IP", or with `None` makes it follow the
   /// default. Turning it on fails with `USIR_CHAT_NO_RELAY` when the
-  /// account's server has no relay.
+  /// account's server has no relay. The peer's app learns the change as
+  /// with [`ChatsApi::set_never_server`].
   Future<void> setHideIp({required String chatId, bool? value}) => RustLib
       .instance
       .api
       .crateApiChatsChatsApiSetHideIp(that: this, chatId: chatId, value: value);
 
   /// Sets the chat's own "never through the server", or with `None`
-  /// makes it follow the default. The peer's app learns the change over
-  /// encrypted channels only.
+  /// makes it follow the default. The setting holds on this phone at
+  /// once; the peer's app learns the change over encrypted channels only,
+  /// once no [`ChatAlert`] holds sending.
   Future<void> setNeverServer({required String chatId, bool? value}) =>
       RustLib.instance.api.crateApiChatsChatsApiSetNeverServer(
         that: this,
@@ -4177,11 +4186,16 @@ class ChatsApiImpl extends RustOpaque implements ChatsApi {
   /// waiting or active, in which case nothing is sent. Fails with
   /// `USIR_CHAT_NOTE_UNCONFIRMED` for a note that needs the user's
   /// confirmation, and with `USIR_CLIENT_INVALID_INPUT` for a note longer
-  /// than 500 characters or a request to this account itself.
+  /// than 500 characters or a request to this account itself. A new chat
+  /// with an account this one blocked shows as blocked; whether the call
+  /// should rather fail is open (WP5).
   Future<String> startChat({required NewChat chat}) => RustLib.instance.api
       .crateApiChatsChatsApiStartChat(that: this, chat: chat);
 
-  /// Unblocks the peer of a chat. Doing it again does nothing.
+  /// Unblocks the peer's account, in every chat with it. Doing it again
+  /// does nothing. A block whose chats all left the list cannot be lifted
+  /// here; where the list of blocked accounts goes (here or
+  /// `SettingsApi`) is open (WP5).
   Future<void> unblockPeer({required String chatId}) => RustLib.instance.api
       .crateApiChatsChatsApiUnblockPeer(that: this, chatId: chatId);
 }

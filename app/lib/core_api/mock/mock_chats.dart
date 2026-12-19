@@ -2,6 +2,7 @@
 
 import 'dart:async';
 
+import '../../generated/usir_error_codes.g.dart';
 import '../generated/api/chats.dart';
 import '../generated/api/conversation.dart';
 import '../generated/api/error.dart';
@@ -34,11 +35,14 @@ abstract final class MockChatErrors {
     message: 'the chat is not in that state (mock core)',
   );
 
-  /// The account sent as many chat requests today as its server allows.
-  static const requestLimitExceeded = UsirError(
+  /// The account sent as many chat requests today as its server allows;
+  /// the server's `retry_in_ms` is the whole day. Its kind is open
+  /// (`core/usir-ffi/src/api/chats.rs`): the app goes by the code.
+  static final requestLimitExceeded = UsirError(
     kind: ErrorKind.rateLimited,
-    code: 'USIR_DM_REQUEST_LIMIT_EXCEEDED',
+    code: UsirErrorCodes.dmRequestLimitExceeded,
     message: 'too many chat requests today (mock core)',
+    retryAfterMs: BigInt.from(Duration.millisecondsPerDay),
   );
 }
 
@@ -60,11 +64,14 @@ class MockMember {
 /// Tests seed the list with [ChatSummary]s and play the other side with
 /// [receiveRequest], [answerRequest], [peerLeaves] and [updateChat]; the
 /// account's server and its defaults are [relayAvailable],
-/// [neverServerByDefault], [hideIpByDefault] and [requestsLeft].
+/// [neverServerByDefault], [hideIpByDefault] and [requestsLeft]. A seeded
+/// chat that shows no account, a request through a member list, takes its
+/// account from [peers]; a seeded chat with `blocked` set blocks its peer.
 class MockChatsApi with MockOpaque implements ChatsApi {
   MockChatsApi({
     this.userId = '@me:usir.test',
     List<ChatSummary> chats = const [],
+    Map<String, String> peers = const {},
     Map<(String, String), MockMember>? members,
     Map<String, String>? names,
     this._relayAvailable = true,
@@ -76,7 +83,9 @@ class MockChatsApi with MockOpaque implements ChatsApi {
        names = names ?? {},
        _clock = clock ?? _wallClock {
     for (final chat in chats) {
-      _chats.add(_MockChat(chat, chat.peerUserId));
+      final peer = chat.peerUserId ?? peers[chat.chatId];
+      _chats.add(_MockChat(chat, peer));
+      if (chat.blocked && peer != null) _blocked.add(peer);
     }
   }
 
@@ -101,6 +110,7 @@ class MockChatsApi with MockOpaque implements ChatsApi {
 
   final int Function() _clock;
   final List<_MockChat> _chats = [];
+  final Set<String> _blocked = {};
   final _changes = StreamController<List<ChatListDiff>>.broadcast(sync: true);
   int _lastId = 0;
   bool _relayAvailable;
@@ -112,6 +122,9 @@ class MockChatsApi with MockOpaque implements ChatsApi {
   /// The list as the app sees it now, in order.
   List<ChatSummary> get chats =>
       List.unmodifiable(_chats.map((chat) => chat.summary));
+
+  /// The accounts this one blocked, also those whose chats left the list.
+  Set<String> get blockedAccounts => Set.unmodifiable(_blocked);
 
   /// Whether the account's server has a relay.
   bool get relayAvailable => _relayAvailable;
@@ -178,7 +191,7 @@ class MockChatsApi with MockOpaque implements ChatsApi {
       ),
       unreadCount: 0,
       muted: false,
-      blocked: false,
+      blocked: _blocked.contains(peer),
       alerts: const [],
     );
     _chats.insert(0, _MockChat(summary, peer));
@@ -224,6 +237,7 @@ class MockChatsApi with MockOpaque implements ChatsApi {
     }
     final index = _chats.indexOf(chat);
     _chats.removeAt(index);
+    chat.settings?.close();
     _changes.add([ChatListDiff.remove(index: index)]);
   }
 
@@ -235,11 +249,13 @@ class MockChatsApi with MockOpaque implements ChatsApi {
   Future<void> unblockPeer({required String chatId}) async =>
       _setBlocked(_chat(chatId), false);
 
+  /// Ends without a value for a chat that is not in the list, and when
+  /// the chat leaves it.
   @override
   Stream<ChatSettings> chatSettings({required String chatId}) {
     final chat = _find(chatId);
-    if (chat == null) return Stream.error(MockErrors.notFound);
-    return (chat.settings ??= MockValue(_settingsOf(chat))).stream();
+    if (chat == null) return const Stream.empty();
+    return (chat.settings ??= _MockSettings(_settingsOf(chat))).stream();
   }
 
   @override
@@ -266,13 +282,15 @@ class MockChatsApi with MockOpaque implements ChatsApi {
   /// incoming request at the top of the list. With [community], the
   /// requester found this account in that community's member list, and
   /// the list shows the requester's account only once the request is
-  /// accepted. Gives the chat's ID.
-  String receiveRequest({
+  /// accepted. Gives the chat's ID, or `null` when this account blocked
+  /// [from]: the request does not show.
+  String? receiveRequest({
     required String from,
     String? name,
     String? note,
     String? community,
   }) {
+    if (_blocked.contains(from)) return null;
     final summary = ChatSummary(
       chatId: 'mock-chat-${++_lastId}',
       peerName: name ?? names[from],
@@ -379,8 +397,13 @@ class MockChatsApi with MockOpaque implements ChatsApi {
     ]);
   }
 
-  /// Blocking is per account: every chat with the same peer changes.
+  /// Blocking is per account: every chat with the same peer changes, and
+  /// the block outlives them.
   void _setBlocked(_MockChat chat, bool blocked) {
+    final peer = chat.peer;
+    if (peer != null) {
+      blocked ? _blocked.add(peer) : _blocked.remove(peer);
+    }
     final batch = <ChatListDiff>[];
     for (final (index, other) in _chats.indexed) {
       final samePeer =
@@ -446,5 +469,33 @@ class _MockChat {
   bool? hideIp;
 
   /// The settings stream, once someone listened.
-  MockValue<ChatSettings>? settings;
+  _MockSettings? settings;
+}
+
+/// The settings of one chat, streamed as [MockValue] does; the stream ends
+/// when the chat leaves the list.
+class _MockSettings {
+  _MockSettings(this._value);
+
+  ChatSettings _value;
+  final _changes = StreamController<ChatSettings>.broadcast(sync: true);
+
+  ChatSettings get value => _value;
+  set value(ChatSettings value) {
+    _value = value;
+    _changes.add(value);
+  }
+
+  /// A new stream: the current value, then the changes.
+  Stream<ChatSettings> stream() => Stream<ChatSettings>.multi((listener) {
+    listener.add(_value);
+    final changes = _changes.stream.listen(
+      listener.add,
+      onDone: listener.close,
+    );
+    listener.onCancel = changes.cancel;
+  });
+
+  /// Ends every stream.
+  void close() => _changes.close();
 }

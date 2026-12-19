@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // The mock of ChatsApi behaves as core/usir-ffi/src/api/chats.rs documents:
-// the list starts with the whole list, requests are sent once, the
-// USIR_CHAT_* codes, and repeated calls that do nothing.
+// the list starts with the whole list, requests are sent once, blocking is
+// per account, the USIR_CHAT_* codes, repeated calls that do nothing, and
+// streams that end instead of failing.
 
 import 'dart:async';
 
@@ -47,11 +48,16 @@ NewChat _to(ChatTarget target, {String? note, bool confirmed = false}) =>
 /// What a listener of a stream got so far.
 class _Seen<T> {
   _Seen(Stream<T> stream) {
-    _subscription = stream.listen(events.add, onError: errors.add);
+    _subscription = stream.listen(
+      events.add,
+      onError: errors.add,
+      onDone: () => done = true,
+    );
   }
 
   final events = <T>[];
   final errors = <Object>[];
+  var done = false;
   late final StreamSubscription<T> _subscription;
 
   Future<void> cancel() => _subscription.cancel();
@@ -93,7 +99,7 @@ void main() {
     final reset = seen.events.single.single as ChatListDiff_Reset;
     expect(_ids(reset.items), ['a', 'b']);
 
-    final id = api.receiveRequest(from: '@carol:usir.test', note: '读书会见过');
+    final id = api.receiveRequest(from: '@carol:usir.test', note: '读书会见过')!;
     await pumpEventQueue();
     expect(seen.events, hasLength(2));
     final insert = seen.events.last.single as ChatListDiff_Insert;
@@ -179,11 +185,92 @@ void main() {
     expect(chat.request, isNull);
 
     // Incoming the same way: no account until this one accepts.
-    final incoming = api.receiveRequest(from: _alice, community: '!reading');
+    final incoming = api.receiveRequest(from: _alice, community: '!reading')!;
     expect(api.chats.first.peerUserId, isNull);
     await api.acceptRequest(chatId: incoming, hideIp: false);
     expect(api.chats.first.peerUserId, _alice);
   });
+
+  test(
+    'a peer from a member list that declines stays without its account',
+    () async {
+      final api = MockChatsApi(
+        members: {
+          ('!reading', 'm1'): const MockMember(userId: _bob, name: 'Bob'),
+        },
+      );
+      final seen = _Seen(api.chatList());
+      final id = await api.startChat(
+        chat: _to(
+          const ChatTarget.member(communityId: '!reading', memberId: 'm1'),
+          note: '读书会见过',
+        ),
+      );
+      api.answerRequest(id, accepted: false);
+      await pumpEventQueue();
+      final update = seen.events.last.single as ChatListDiff_Update;
+      for (final chat in [update.item, api.chats.single]) {
+        expect(chat.state, ChatState.declined);
+        expect(chat.peerUserId, isNull);
+        expect(chat.peerName, 'Bob');
+        expect(chat.request?.sourceCommunityId, '!reading');
+        expect(chat.request?.note, '读书会见过');
+      }
+      await seen.cancel();
+    },
+  );
+
+  test(
+    'a seeded request through a member list has its account behind it',
+    () async {
+      final api = MockChatsApi(
+        chats: const [
+          ChatSummary(
+            chatId: 'r',
+            peerName: 'Bob',
+            state: ChatState.incoming,
+            request: ChatRequest(sourceCommunityId: '!reading', sentAtMs: _now),
+            unreadCount: 0,
+            muted: false,
+            blocked: false,
+            alerts: [],
+          ),
+        ],
+        peers: {'r': _bob},
+      );
+      expect(api.chats.single.peerUserId, isNull);
+      // The same account by its ID finds the waiting request.
+      expect(
+        await api.startChat(chat: _to(const ChatTarget.user(userId: _bob))),
+        'r',
+      );
+      await api.acceptRequest(chatId: 'r', hideIp: false);
+      expect(api.chats.single.peerUserId, _bob);
+    },
+  );
+
+  test(
+    'starting a chat with a peer whose request waits gives that chat',
+    () async {
+      final api = MockChatsApi(requestsLeft: 5);
+      final incoming = api.receiveRequest(from: _alice, note: '你好')!;
+      final seen = _Seen(api.chatList());
+      await pumpEventQueue();
+      expect(
+        await api.startChat(
+          chat: _to(const ChatTarget.user(userId: _alice), note: '在吗'),
+        ),
+        incoming,
+      );
+      await pumpEventQueue();
+      // Nothing was sent: no new chat, no change, no request counted.
+      expect(seen.events, hasLength(1));
+      expect(api.chats.single.state, ChatState.incoming);
+      expect(api.chats.single.request?.note, '你好');
+      expect(api.requestsLeft, 5);
+      await seen.cancel();
+    },
+  );
 
   test('invalid requests fail and send nothing', () async {
     final api = MockChatsApi(requestsLeft: 5);
@@ -240,9 +327,15 @@ void main() {
     final id = await api.startChat(
       chat: _to(const ChatTarget.user(userId: _alice)),
     );
+    // The code only: its kind is open (chats.rs). The app can say when the
+    // user may try again.
     await expectLater(
       api.startChat(chat: _to(const ChatTarget.user(userId: _bob))),
-      _throwsUsir('USIR_DM_REQUEST_LIMIT_EXCEEDED', ErrorKind.rateLimited),
+      throwsA(
+        isA<UsirError>()
+            .having((e) => e.code, 'code', 'USIR_DM_REQUEST_LIMIT_EXCEEDED')
+            .having((e) => e.retryAfterMs, 'retryAfterMs', isNotNull),
+      ),
     );
     expect(api.requestsLeft, 0);
     // The waiting chat costs nothing.
@@ -256,7 +349,7 @@ void main() {
   test('accepting a request, and again', () async {
     final api = MockChatsApi();
     final seen = _Seen(api.chatList());
-    final id = api.receiveRequest(from: _alice);
+    final id = api.receiveRequest(from: _alice)!;
     await api.acceptRequest(chatId: id, hideIp: false);
     await pumpEventQueue();
     final update = seen.events.last.single as ChatListDiff_Update;
@@ -281,12 +374,26 @@ void main() {
       api.acceptRequest(chatId: 'nope', hideIp: false),
       _throwsUsir('USIR_CLIENT_NOT_FOUND', ErrorKind.notFound),
     );
+
+    // Nor a request the peer declined, or a chat the peer left.
+    api.answerRequest(outgoing, accepted: false);
+    api.peerLeaves(id);
+    for (final chatId in [outgoing, id]) {
+      await expectLater(
+        api.acceptRequest(chatId: chatId, hideIp: false),
+        _throwsUsir('USIR_CHAT_WRONG_STATE', ErrorKind.conflict),
+      );
+    }
+    expect(api.chats.map((c) => c.state), [
+      ChatState.declined,
+      ChatState.peerLeft,
+    ]);
     await seen.cancel();
   });
 
   test('accepting with "hide IP" needs a relay', () async {
     final api = MockChatsApi(relayAvailable: false);
-    final id = api.receiveRequest(from: _alice);
+    final id = api.receiveRequest(from: _alice)!;
     await expectLater(
       api.acceptRequest(chatId: id, hideIp: true),
       _throwsUsir('USIR_CHAT_NO_RELAY', ErrorKind.forbidden),
@@ -306,8 +413,8 @@ void main() {
   test('declining takes the request out of the list', () async {
     final api = MockChatsApi(chats: [_active('a', _alice)]);
     final seen = _Seen(api.chatList());
-    final second = api.receiveRequest(from: _bob);
-    final first = api.receiveRequest(from: '@carol:usir.test');
+    final second = api.receiveRequest(from: _bob)!;
+    final first = api.receiveRequest(from: '@carol:usir.test')!;
     expect(_ids(api.chats), [first, second, 'a']);
 
     await api.declineRequest(chatId: second);
@@ -397,6 +504,76 @@ void main() {
   });
 
   test(
+    'a block holds for new chats and requests, also after its chat left',
+    () async {
+      final api = MockChatsApi(chats: [_active('a', _alice)]);
+      final seen = _Seen(api.chatList());
+      await api.blockPeer(chatId: 'a');
+      expect(api.blockedAccounts, {_alice});
+
+      // A new chat with the account shows as blocked; its request does not
+      // show at all.
+      api.peerLeaves('a');
+      final anew = await api.startChat(
+        chat: _to(const ChatTarget.user(userId: _alice)),
+      );
+      expect(api.chats.first.chatId, anew);
+      expect(api.chats.first.blocked, isTrue);
+      await pumpEventQueue();
+      final batches = seen.events.length;
+      expect(api.receiveRequest(from: _alice), isNull);
+      await pumpEventQueue();
+      expect(seen.events, hasLength(batches));
+      expect(_ids(api.chats), [anew, 'a']);
+
+      // Blocking the sender of an unwanted request, then declining it: the
+      // block stays when the request leaves the list.
+      final bob = api.receiveRequest(from: _bob)!;
+      await api.blockPeer(chatId: bob);
+      await api.declineRequest(chatId: bob);
+      expect(_ids(api.chats), [anew, 'a']);
+      expect(api.blockedAccounts, {_alice, _bob});
+      expect(api.receiveRequest(from: _bob, note: '再看看'), isNull);
+      final again = await api.startChat(
+        chat: _to(const ChatTarget.user(userId: _bob)),
+      );
+      expect(api.chats.first.chatId, again);
+      expect(api.chats.first.blocked, isTrue);
+
+      // Unblocking lifts it for the account, and its requests show again.
+      await api.unblockPeer(chatId: again);
+      expect(api.blockedAccounts, {_alice});
+      expect(api.chats.first.blocked, isFalse);
+      await api.unblockPeer(chatId: anew);
+      expect(api.blockedAccounts, isEmpty);
+      expect(api.chats.where((c) => c.blocked), isEmpty);
+      final carol = api.receiveRequest(from: '@carol:usir.test')!;
+      expect(api.chats.first.chatId, carol);
+      await seen.cancel();
+    },
+  );
+
+  test('a seeded blocked chat blocks its account', () async {
+    final blocked = _active('a', _alice);
+    final api = MockChatsApi(
+      chats: [
+        ChatSummary(
+          chatId: blocked.chatId,
+          peerUserId: blocked.peerUserId,
+          state: blocked.state,
+          lastMessage: blocked.lastMessage,
+          unreadCount: blocked.unreadCount,
+          muted: blocked.muted,
+          blocked: true,
+          alerts: blocked.alerts,
+        ),
+      ],
+    );
+    expect(api.blockedAccounts, {_alice});
+    expect(api.receiveRequest(from: _alice), isNull);
+  });
+
+  test(
     'delivery settings follow the defaults unless the chat has its own',
     () async {
       final api = MockChatsApi(
@@ -468,23 +645,47 @@ void main() {
     await seen.cancel();
   });
 
-  test('settings of a chat that does not exist fail', () async {
-    final api = MockChatsApi();
-    final seen = _Seen(api.chatSettings(chatId: 'nope'));
+  test(
+    'the settings of a chat that is not in the list end without a value',
+    () async {
+      final api = MockChatsApi();
+      final seen = _Seen(api.chatSettings(chatId: 'nope'));
+      await pumpEventQueue();
+      expect(seen.events, isEmpty);
+      expect(seen.errors, isEmpty);
+      expect(seen.done, isTrue);
+      await expectLater(
+        api.setNeverServer(chatId: 'nope', value: true),
+        _throwsUsir('USIR_CLIENT_NOT_FOUND', ErrorKind.notFound),
+      );
+      await expectLater(
+        api.setHideIp(chatId: 'nope', value: true),
+        _throwsUsir('USIR_CLIENT_NOT_FOUND', ErrorKind.notFound),
+      );
+    },
+  );
+
+  test('the settings stream ends when the chat leaves the list', () async {
+    final api = MockChatsApi(chats: [_active('a', _alice)]);
+    final id = api.receiveRequest(from: _bob)!;
+    final declined = _Seen(api.chatSettings(chatId: id));
+    final kept = _Seen(api.chatSettings(chatId: 'a'));
     await pumpEventQueue();
-    expect(seen.events, isEmpty);
-    expect(
-      seen.errors.single,
-      isA<UsirError>().having((e) => e.kind, 'kind', ErrorKind.notFound),
-    );
-    await expectLater(
-      api.setNeverServer(chatId: 'nope', value: true),
-      _throwsUsir('USIR_CLIENT_NOT_FOUND', ErrorKind.notFound),
-    );
-    await expectLater(
-      api.setHideIp(chatId: 'nope', value: true),
-      _throwsUsir('USIR_CLIENT_NOT_FOUND', ErrorKind.notFound),
-    );
+    expect(declined.events, hasLength(1));
+
+    await api.declineRequest(chatId: id);
+    await pumpEventQueue();
+    expect(declined.done, isTrue);
+    expect(declined.errors, isEmpty);
+    expect(kept.done, isFalse);
+    // A new listener gets nothing.
+    expect(await api.chatSettings(chatId: id).toList(), isEmpty);
+
+    // The other chat's stream goes on.
+    await api.setNeverServer(chatId: 'a', value: true);
+    await pumpEventQueue();
+    expect(kept.events.last.neverServerOn, isTrue);
+    await kept.cancel();
   });
 
   test('the batches rebuild the list in order', () async {
@@ -494,7 +695,7 @@ void main() {
     );
     final local = <ChatSummary>[];
     final subscription = api.chatList().listen((batch) => _apply(local, batch));
-    final carol = api.receiveRequest(from: '@carol:usir.test');
+    final carol = api.receiveRequest(from: '@carol:usir.test')!;
     final dave = await api.startChat(
       chat: _to(const ChatTarget.user(userId: '@dave:usir.test')),
     );
@@ -520,7 +721,7 @@ void main() {
         alerts: const [ChatAlert.identityChanged],
       ),
     );
-    final eve = api.receiveRequest(from: '@eve:usir.test');
+    final eve = api.receiveRequest(from: '@eve:usir.test')!;
     await api.declineRequest(chatId: eve);
     await pumpEventQueue();
 
@@ -535,7 +736,7 @@ void main() {
 
   test('the other side can only answer what waits for it', () async {
     final api = MockChatsApi(chats: [_active('a', _alice)]);
-    final incoming = api.receiveRequest(from: _bob);
+    final incoming = api.receiveRequest(from: _bob)!;
     expect(
       () => api.answerRequest(incoming, accepted: true),
       throwsA(
