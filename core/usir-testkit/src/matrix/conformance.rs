@@ -32,7 +32,8 @@
 //! The cases of the key backup read its versions as the server shows them
 //! ([`MatrixHarness::key_backup`]). The real client uploads room keys in
 //! the background after a sync, so they wait for a version to hold the
-//! room keys before another device reads it. A device that does not have a
+//! room keys before another device reads it; a deletion of the other
+//! versions waits for the upload itself. A device that does not have a
 //! room key asks the account's other devices for it, and those that sync
 //! afterwards could pass it on: so once a device that restores from the
 //! backup exists, the devices that hold the room keys sync no more.
@@ -3050,10 +3051,11 @@ pub async fn room_keys_come_back_from_the_key_backup(harness: &dyn MatrixHarness
 
 /// Step 5 of a key rotation (C7 `identity.md`) on a device that recovered
 /// the keys: it restores the room keys of the current key backup version,
-/// starts a new version under the new secret, which it uploads them to,
-/// and deletes the old version. A third device that recovers with the new
-/// secret reads the earlier messages from the new version alone. Each step
-/// can be run again.
+/// starts a new version under the new secret, and deletes the old version,
+/// which waits until it has uploaded them all to the new one: no sync comes
+/// between. A third device that recovers with the new secret reads the
+/// earlier messages from the new version alone. Each step can be run
+/// again.
 pub async fn room_keys_move_to_a_new_key_backup_version(harness: &dyn MatrixHarness) {
     let (alice, bob, room) = shared_encrypted_room(harness).await;
     let old_key = new_recovery_key(&alice);
@@ -3081,9 +3083,8 @@ pub async fn room_keys_move_to_a_new_key_backup_version(harness: &dyn MatrixHarn
         .reset_key_backup(&new_key)
         .await
         .expect("a new key backup version");
-    let new = backed_up(harness, &second, sessions).await;
+    let new = harness.key_backup(&alice, None).await.expect("the new version");
     assert_ne!(new.version, old.version);
-    assert_eq!(new.count, sessions, "the restored room keys are in the new version");
     assert_eq!(
         harness.key_backup(&alice, Some(&old.version)).await,
         Some(old.clone()),
@@ -3103,6 +3104,14 @@ pub async fn room_keys_move_to_a_new_key_backup_version(harness: &dyn MatrixHarn
         .delete_other_key_backups()
         .await
         .expect("delete the old version");
+    let new = harness
+        .key_backup(&alice, Some(&new.version))
+        .await
+        .expect("the new version stays");
+    assert_eq!(
+        new.count, sessions,
+        "the restored room keys are in the new version before the old one goes"
+    );
     assert_eq!(harness.key_backup(&alice, Some(&old.version)).await, None);
     second.crypto.delete_other_key_backups().await.expect("delete again");
     assert_eq!(harness.key_backup(&alice, None).await, Some(new));

@@ -33,8 +33,9 @@
 //! The room keys of the key backup come back through the SDK's download of
 //! one room's keys, which imports them as backed up in the version they
 //! came from ([`Recovery::restore_room_keys`]). Other versions are deleted
-//! by asking for each lower version number, because the Matrix API lists
-//! none ([`Recovery::delete_other_backups`]).
+//! once this device has uploaded its room keys to the current one, by
+//! asking for each lower version number, because the Matrix API lists none
+//! ([`Recovery::delete_other_backups`]).
 
 use std::collections::BTreeSet;
 
@@ -42,6 +43,7 @@ use futures::lock::Mutex as AsyncMutex;
 use futures::{FutureExt, StreamExt};
 use matrix_sdk::Client;
 use matrix_sdk::HttpError;
+use matrix_sdk::encryption::backups::futures::SteadyStateError;
 use matrix_sdk::ruma::api::client::backup::{delete_backup_version, get_backup_info, get_latest_backup_info};
 use matrix_sdk::ruma::api::error::ErrorKind as RumaErrorKind;
 use matrix_sdk::ruma::events::secret::request::SecretName;
@@ -169,6 +171,10 @@ fn backup_key_missing() -> UsirError {
 /// [`Recovery::delete_other_backups`] asks for every version: a request
 /// each.
 const MAX_BACKUP_VERSION: u64 = 1000;
+
+/// How many upload rounds [`Recovery::delete_other_backups`] waits for: room
+/// keys that arrive during one need the next.
+const UPLOAD_ROUNDS: usize = 3;
 
 /// The number of key backup version `version` as Synapse writes it, a
 /// decimal number from 1 without a sign or leading zeros, when it is at
@@ -1006,15 +1012,54 @@ impl Recovery<'_> {
         Ok(u64::try_from(restored).unwrap_or(u64::MAX))
     }
 
+    /// Waits until this device has backed up every room key it has to key
+    /// backup version `version`. An upload round of the SDK, which it
+    /// otherwise starts after each sync, uploads all room keys not yet
+    /// there, also those that arrive meanwhile; a round that starts just as
+    /// another ends can answer at once, so this counts again after each.
+    async fn wait_for_upload(&self, version: &str) -> Result<()> {
+        let backups = self.client.encryption().backups();
+        for round in 0..=UPLOAD_ROUNDS {
+            let counts = self
+                .store
+                .inbound_group_session_counts(Some(version))
+                .await
+                .map_err(|e| store_error("count the room keys in the key backup", e))?;
+            if counts.backed_up >= counts.total {
+                return Ok(());
+            }
+            if round == UPLOAD_ROUNDS {
+                break;
+            }
+            match backups.wait_for_steady_state().await {
+                // Lagged: some progress of the round went unseen.
+                Ok(()) | Err(SteadyStateError::Lagged) => {}
+                Err(SteadyStateError::Connection) => {
+                    return Err(UsirError::network(
+                        "upload the room keys to the key backup: the upload failed",
+                    ));
+                }
+                Err(SteadyStateError::BackupDisabled) => {
+                    // Another version became current meanwhile, or the SDK
+                    // does not back up on this device.
+                    self.held_backup().await?;
+                    return Err(UsirError::internal("this device does not upload to the key backup"));
+                }
+            }
+        }
+        Err(UsirError::internal("the room keys did not all reach the key backup"))
+    }
+
     /// Deletes the key backup versions below the current one that the
-    /// server still has, newest first. Synapse numbers an account's
-    /// versions 1, 2, 3 and so on, and never gives a number twice: a
-    /// version below the current one is either deleted already or deleted
-    /// here.
+    /// server still has, newest first, once this device's room keys are all
+    /// in the current one. Synapse numbers an account's versions 1, 2, 3
+    /// and so on, and never gives a number twice: a version below the
+    /// current one is either deleted already or deleted here.
     pub(crate) async fn delete_other_backups(&self) -> Result<()> {
         let (version, _) = self.held_backup().await?;
         let current = backup_number(&version)
             .ok_or_else(|| UsirError::unsupported("the server's key backup versions cannot be listed"))?;
+        self.wait_for_upload(&version).await?;
         for number in (1..current).rev() {
             let older = number.to_string();
             match self.client.send(get_backup_info::v3::Request::new(older.clone())).await {

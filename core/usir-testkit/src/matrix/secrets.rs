@@ -21,9 +21,10 @@
 //! the server still has is the current one. A device that holds the key of
 //! the current version uploads the sessions it holds there when it syncs,
 //! as the real client does after a sync; a copy from an earlier message
-//! index replaces the one there. A restore gives a device the sessions of
-//! the rooms it knows from its syncs, without counting them as seen used
-//! (the history invites go by that).
+//! index replaces the one there. Deleting the other versions uploads first,
+//! as the real client waits for its upload. A restore gives a device the
+//! sessions of the rooms it knows from its syncs, without counting them as
+//! seen used (the history invites go by that).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -1015,6 +1016,7 @@ impl Server {
                 "the server's key backup versions cannot be listed",
             ));
         }
+        self.upload_room_keys(user, device);
         let account = self.accounts.get_mut(user).ok_or_else(unknown_token)?;
         account.key_backups.versions.retain(|version, _| *version == current);
         Ok(())

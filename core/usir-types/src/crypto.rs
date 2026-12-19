@@ -424,9 +424,9 @@ pub trait CryptoGateway: Send + Sync {
     /// In step 5 of a key rotation (C7 `identity.md`) this comes first,
     /// then [`Self::reset_key_backup`], whose new version this device
     /// uploads all its room keys to, these included, and last
-    /// [`Self::delete_other_key_backups`]. Run after the reset, it restores
-    /// from the new version, and the sessions that only the old one held
-    /// are deleted with it.
+    /// [`Self::delete_other_key_backups`], which waits for that upload.
+    /// Run after the reset, it restores from the new version, and the
+    /// sessions that only the old one held are deleted with it.
     async fn restore_room_keys_from_backup(&self) -> Result<u64> {
         Err(UsirError::unsupported("restore_room_keys_from_backup"))
     }
@@ -436,11 +436,12 @@ pub trait CryptoGateway: Send + Sync {
     /// secret storage under the current default key, opened with
     /// `recovery` (errors as [`Self::recover`]), replacing the old backup
     /// key there. The upload runs in the background, starting with the next
-    /// sync, and goes on after a restart. Earlier versions stay on the
-    /// server until [`Self::delete_other_key_backups`]; their room keys
-    /// reach the new version only through this device, so a key rotation
-    /// first restores them ([`Self::restore_room_keys_from_backup`]). Can
-    /// be run again after a failure; each run starts another version.
+    /// sync, and goes on after a restart; [`Self::delete_other_key_backups`]
+    /// waits for it. Earlier versions stay on the server until then; their
+    /// room keys reach the new version only through this device, so a key
+    /// rotation first restores them
+    /// ([`Self::restore_room_keys_from_backup`]). Can be run again after a
+    /// failure; each run starts another version.
     async fn reset_key_backup(&self, recovery: &RecoverySecret) -> Result<()> {
         let _ = recovery;
         Err(UsirError::unsupported("reset_key_backup"))
@@ -455,6 +456,13 @@ pub trait CryptoGateway: Send + Sync {
     /// Needs the key of the current version on this device, with the errors
     /// of [`Self::restore_room_keys_from_backup`], so that the version that
     /// stays is one this device backs up to; nothing is deleted otherwise.
+    ///
+    /// First waits until this device has uploaded every room key it has to
+    /// the current version (the upload that [`Self::reset_key_backup`]
+    /// starts), those restored before the reset included, so that they are
+    /// in the version that stays before the others go. Fails with `Network`
+    /// (`USIR_CLIENT_NETWORK`) when an upload fails, deleting nothing; what
+    /// was uploaded until then stays.
     ///
     /// The Matrix API lists no versions. U社's server (Synapse) numbers each
     /// account's versions 1, 2, 3 and so on and never gives a number twice,
