@@ -2768,16 +2768,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   MemberEntry dco_decode_member_entry(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 7)
-      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
+    if (arr.length != 8)
+      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
     return MemberEntry(
       handle: dco_decode_String(arr[0]),
       userId: dco_decode_opt_String(arr[1]),
-      displayName: dco_decode_opt_String(arr[2]),
-      avatar: dco_decode_opt_String(arr[3]),
-      role: dco_decode_community_role(arr[4]),
-      mutedUntilMs: dco_decode_opt_box_autoadd_i_64(arr[5]),
-      actions: dco_decode_list_member_action(arr[6]),
+      isMe: dco_decode_bool(arr[2]),
+      displayName: dco_decode_opt_String(arr[3]),
+      avatar: dco_decode_opt_String(arr[4]),
+      role: dco_decode_community_role(arr[5]),
+      mutedUntilMs: dco_decode_opt_box_autoadd_i_64(arr[6]),
+      actions: dco_decode_list_member_action(arr[7]),
     );
   }
 
@@ -4319,6 +4320,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_handle = sse_decode_String(deserializer);
     var var_userId = sse_decode_opt_String(deserializer);
+    var var_isMe = sse_decode_bool(deserializer);
     var var_displayName = sse_decode_opt_String(deserializer);
     var var_avatar = sse_decode_opt_String(deserializer);
     var var_role = sse_decode_community_role(deserializer);
@@ -4327,6 +4329,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     return MemberEntry(
       handle: var_handle,
       userId: var_userId,
+      isMe: var_isMe,
       displayName: var_displayName,
       avatar: var_avatar,
       role: var_role,
@@ -5910,6 +5913,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.handle, serializer);
     sse_encode_opt_String(self.userId, serializer);
+    sse_encode_bool(self.isMe, serializer);
     sse_encode_opt_String(self.displayName, serializer);
     sse_encode_opt_String(self.avatar, serializer);
     sse_encode_community_role(self.role, serializer);
@@ -6254,8 +6258,9 @@ class CommunitiesApiImpl extends RustOpaque implements CommunitiesApi {
   /// its join question. The answer is not encrypted: the reviewers and
   /// the servers involved see it, which the app tells the applicant
   /// first. The approver's invitation is accepted on its own. While the
-  /// application waits, applying again does nothing; after a refusal it
-  /// is a new application.
+  /// application waits, applying again does nothing; after a refusal, a
+  /// withdrawal or a removal it is a new application. A banned account
+  /// may not apply.
   Future<void> applyToCommunity({
     required String communityId,
     String? answer,
@@ -6265,7 +6270,10 @@ class CommunitiesApiImpl extends RustOpaque implements CommunitiesApi {
     answer: answer,
   );
 
-  /// The communities: the whole list first, then every change.
+  /// The communities: the whole list first, then every change. Never
+  /// fails: without communities, or without an account on this device,
+  /// the list is empty. The stream ends only when the core library
+  /// closes; nothing comes after the end, and the list stays as it is.
   Stream<List<CommunityListDiff>> communityList() => RustLib.instance.api
       .crateApiCommunitiesCommunitiesApiCommunityList(that: this);
 
@@ -6273,10 +6281,12 @@ class CommunitiesApiImpl extends RustOpaque implements CommunitiesApi {
   /// its owner, and gives its `community_id`. The server sets up the
   /// announcements, the group files and a chat channel, and the
   /// community joins the list. Fails with `USIR_CLIENT_INVALID_INPUT` for
-  /// a name or description out of bounds, and with
-  /// `USIR_COMMUNITY_LIMIT_EXCEEDED` when the account owns as many
-  /// communities as the server allows or the retention is out of its
-  /// range.
+  /// a name or description out of bounds or a retention outside the
+  /// range of the account's server, which the core checks before it asks
+  /// the server, and with `USIR_COMMUNITY_LIMIT_EXCEEDED` when the account
+  /// owns as many communities as the server allows (dissolved ones do not
+  /// count), or when the server's range of the retention changed since
+  /// the core last read it.
   Future<String> createCommunity({required NewCommunity community}) =>
       RustLib.instance.api.crateApiCommunitiesCommunitiesApiCreateCommunity(
         that: this,
@@ -6284,7 +6294,12 @@ class CommunitiesApiImpl extends RustOpaque implements CommunitiesApi {
       );
 
   /// Joins an open community, or accepts an invitation to a community.
-  /// Joining a community the account is a member of does nothing.
+  /// Joining a community the account is a member of does nothing. A
+  /// removed account may join an open community again; a banned one may
+  /// not. `USIR_COMMUNITY_LIMIT_EXCEEDED` means that the account is in as
+  /// many communities as its server allows or that the community is full;
+  /// which of the two, the app cannot tell yet (see the module
+  /// documentation).
   Future<void> joinCommunity({required String communityId}) =>
       RustLib.instance.api.crateApiCommunitiesCommunitiesApiJoinCommunity(
         that: this,
@@ -6339,8 +6354,8 @@ class CommunityImpl extends RustOpaque implements Community {
   );
 
   /// The applications the current user may review: the whole list
-  /// first, then every change. Empty unless the user is the owner or an
-  /// admin of a community that asks for approval.
+  /// first, then every change. Never fails: empty unless the user is the
+  /// owner or an admin of a community that asks for approval.
   Stream<List<ApplicationListDiff>> applications() =>
       RustLib.instance.api.crateApiCommunityCommunityApplications(that: this);
 
@@ -6354,6 +6369,12 @@ class CommunityImpl extends RustOpaque implements Community {
   /// the first error that waiting does not cure, and this device sends
   /// the rest later on its own. For the owner and admins; an application
   /// that is not there (any more) fails with `USIR_CLIENT_NOT_FOUND`.
+  ///
+  /// The call can take minutes: an invitation into the space and into up
+  /// to 30 channels, each of those with a bundle of keys to upload, and
+  /// each may wait out rate limits. It gives no progress and cannot be
+  /// cancelled yet; whether it becomes a task object (`crate::api::task`)
+  /// is open (WP6), and so for [`Self::complete_invites`].
   Future<InviteBatch> approveApplication({required String userId}) => RustLib
       .instance
       .api
@@ -6370,11 +6391,13 @@ class CommunityImpl extends RustOpaque implements Community {
   /// completed it goes on with by itself
   /// ([`WaitingMember::continued_here`]).
   ///
-  /// Members not on the list and invitations that went out meanwhile are
-  /// left out, so calling it again sends nothing twice. Stops after the
-  /// first member whose batch stopped for a reason that would stop every
-  /// later one too, such as no network or a spent budget of system files.
-  /// For the owner and admins.
+  /// Members not on the list, the user, and invitations that went out
+  /// meanwhile are left out, so calling it again sends nothing twice.
+  /// Stops after the first member whose batch stopped for a reason that
+  /// would stop every later one too: no network, rate limits not waited
+  /// out, or a spent budget of system files (`M_TOO_LARGE`); after any
+  /// other stop it goes on with the next member. For the owner and
+  /// admins.
   Future<List<InviteBatch>> completeInvites({required List<String> userIds}) =>
       RustLib.instance.api.crateApiCommunityCommunityCompleteInvites(
         that: this,
@@ -6382,13 +6405,14 @@ class CommunityImpl extends RustOpaque implements Community {
       );
 
   /// The member list as the current user may see it: the whole list
-  /// first, then every change.
+  /// first, then every change. Never fails.
   Stream<List<MemberListDiff>> members() =>
       RustLib.instance.api.crateApiCommunityCommunityMembers(that: this);
 
   /// The conversation of a channel, by its key. Fails with
   /// `USIR_CLIENT_NOT_FOUND` for a channel the reconciler has not
-  /// created.
+  /// created. A channel the user is not in, or not yet, opens too: its
+  /// conversation shows what the phone holds, which may be nothing.
   Future<Conversation> openChannel({required String key}) => RustLib
       .instance
       .api
@@ -6404,15 +6428,15 @@ class CommunityImpl extends RustOpaque implements Community {
         reason: reason,
       );
 
-  /// The view: the current one first, then every change.
+  /// The view: the current one first, then every change. Never fails.
   Stream<CommunityView> view() =>
       RustLib.instance.api.crateApiCommunityCommunityView(that: this);
 
   /// The reconciler's waiting list as the current user may see it, the
   /// longest waiting first, without the user: the whole list first, then
-  /// every change. Empty unless the user is the owner or an admin of an
-  /// encrypted community. At most the first 100 members waiting;
-  /// [`CommunityHint::MembersWaiting`] counts them all.
+  /// every change. Never fails: empty unless the user is the owner or an
+  /// admin of an encrypted community. At most the first 100 members
+  /// waiting; [`CommunityHint::MembersWaiting`] counts them all.
   Stream<List<WaitingListDiff>> waiting() =>
       RustLib.instance.api.crateApiCommunityCommunityWaiting(that: this);
 }

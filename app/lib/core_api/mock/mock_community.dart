@@ -2,6 +2,7 @@
 
 import 'dart:async';
 
+import '../../generated/usir_error_codes.g.dart';
 import '../generated/api/community.dart';
 import '../generated/api/conversation.dart';
 import '../generated/api/error.dart';
@@ -21,28 +22,30 @@ abstract final class MockCommunityErrors {
   /// No such community, or the server does not know it.
   static const notFound = UsirError(
     kind: ErrorKind.notFound,
-    code: 'USIR_COMMUNITY_NOT_FOUND',
+    code: UsirErrorCodes.communityNotFound,
     message: 'no such community (mock core)',
   );
 
-  /// The community was dissolved.
+  /// The community was dissolved. Its kind is open
+  /// (`core/usir-ffi/src/api/communities.rs`): the app goes by the code.
   static const dissolved = UsirError(
     kind: ErrorKind.notFound,
-    code: 'USIR_COMMUNITY_DISSOLVED',
+    code: UsirErrorCodes.communityDissolved,
     message: 'the community was dissolved (mock core)',
   );
 
   /// The community's server cannot be reached.
   static const remoteUnreachable = UsirError(
     kind: ErrorKind.unavailable,
-    code: 'USIR_COMMUNITY_REMOTE_UNREACHABLE',
+    code: UsirErrorCodes.communityRemoteUnreachable,
     message: "the community's server cannot be reached (mock core)",
   );
 
-  /// Over a limit of the server: communities owned or the retention.
+  /// Over a limit of the server, such as the communities one account may
+  /// own.
   static const limitExceeded = UsirError(
     kind: ErrorKind.forbidden,
-    code: 'USIR_COMMUNITY_LIMIT_EXCEEDED',
+    code: UsirErrorCodes.communityLimitExceeded,
     message: 'over a limit of the server (mock core)',
   );
 
@@ -141,9 +144,12 @@ class MockDiffList<T, D> {
 /// for every function it gives the Rust object.
 ///
 /// Tests set the view with [current] and seed the member list, the
-/// applications and the waiting list; [stopInvitesAt] makes batches of
-/// channel invitations stop at a channel. Approved applicants accept at
-/// once in the mock. Nothing here completes invitations on its own.
+/// applications and the waiting list, with the account IDs of every
+/// member; [stopInvitesAt] makes batches of channel invitations stop at a
+/// channel. Tests play the server with [memberJoined], [updateMember],
+/// [memberLeft], [receiveApplication], [withdrawApplication] and
+/// [addWaiting]. Approved applicants accept at once in the mock. Nothing
+/// here completes invitations on its own.
 class MockCommunity with MockOpaque implements Community {
   MockCommunity(
     CommunityView view, {
@@ -163,8 +169,10 @@ class MockCommunity with MockOpaque implements Community {
              ApplicationListDiff.update(index: index, item: item),
          remove: (index) => ApplicationListDiff.remove(index: index),
        ),
+       _waitingAll = [...waiting],
        _waiting = MockDiffList(
-         waiting,
+         // The user's own entry is not shown to the user.
+         waiting.where((w) => w.userId != userId),
          reset: (items) => WaitingListDiff.reset(items: items),
          insert: (index, item) =>
              WaitingListDiff.insert(index: index, item: item),
@@ -183,6 +191,8 @@ class MockCommunity with MockOpaque implements Community {
           MemberListDiff.update(index: index, item: _seen(item)),
       remove: (index) => MemberListDiff.remove(index: index),
     );
+    // The view counts the members waiting from the start.
+    _countChanged();
   }
 
   /// The account that looks at the community.
@@ -203,6 +213,10 @@ class MockCommunity with MockOpaque implements Community {
   final int Function() _clock;
   late final MockDiffList<MemberEntry, MemberListDiff> _members;
   final MockDiffList<JoinApplication, ApplicationListDiff> _applications;
+
+  /// The reconciler's waiting list, the user's own entry included, and
+  /// what [waiting] streams: the same without it.
+  final List<WaitingMember> _waitingAll;
   final MockDiffList<WaitingMember, WaitingListDiff> _waiting;
   int _lastHandle = 0;
 
@@ -226,21 +240,24 @@ class MockCommunity with MockOpaque implements Community {
   /// The applications as they are now.
   List<JoinApplication> get applicationList => _applications.items;
 
-  /// The waiting list as it is now.
-  List<WaitingMember> get waitingList => _waiting.items;
+  /// The reconciler's waiting list as it is now, the user's own entry
+  /// included; the stream of [waiting] leaves that out.
+  List<WaitingMember> get waitingList => List.unmodifiable(_waitingAll);
 
   bool _may(CommunityAction action) => current.actions.contains(action);
 
-  MemberEntry _seen(MemberEntry entry) => current.role != CommunityRole.member
-      ? entry
-      : MemberEntry(
-          handle: entry.handle,
-          displayName: entry.displayName,
-          avatar: entry.avatar,
-          role: entry.role,
-          mutedUntilMs: entry.mutedUntilMs,
-          actions: entry.actions,
-        );
+  /// [entry] as the user sees it: their own entry marked, and account IDs
+  /// only for the owner and admins.
+  MemberEntry _seen(MemberEntry entry) => MemberEntry(
+    handle: entry.handle,
+    userId: current.role != CommunityRole.member ? entry.userId : null,
+    isMe: entry.userId == null ? entry.isMe : entry.userId == userId,
+    displayName: entry.displayName,
+    avatar: entry.avatar,
+    role: entry.role,
+    mutedUntilMs: entry.mutedUntilMs,
+    actions: entry.actions,
+  );
 
   bool get _encrypted =>
       current.joinMode != null && current.joinMode != JoinMode.open;
@@ -278,8 +295,7 @@ class MockCommunity with MockOpaque implements Community {
     if (batch.stopped case InviteStop(:final channel)) {
       // The rest wait on the reconciler's list; this device goes on with
       // them on its own.
-      _waiting.insertAt(
-        _waiting.items.length,
+      _addWaiting(
         WaitingMember(
           userId: userId,
           displayName: application.displayName,
@@ -315,19 +331,22 @@ class MockCommunity with MockOpaque implements Community {
       throw MockCommunityErrors.forbidden;
     }
     final out = <InviteBatch>[];
-    for (final entry in [..._waiting.items]) {
-      if (entry.userId == userId || !userIds.contains(entry.userId)) continue;
+    for (final entry in [..._waitingAll]) {
+      if (entry.userId == userId ||
+          !userIds.contains(entry.userId) ||
+          entry.channels.isEmpty) {
+        continue;
+      }
       final batch = _sendInvites(entry.userId, entry.channels);
       out.add(batch);
-      final index = _waiting.indexWhere((w) => w.userId == entry.userId);
       final stopped = batch.stopped;
       if (stopped == null) {
-        _waiting.removeAt(index);
+        _replaceWaiting(entry.userId, null);
         continue;
       }
       // This device goes on with the rest on its own from now on.
-      _waiting.updateAt(
-        index,
+      _replaceWaiting(
+        entry.userId,
         WaitingMember(
           userId: entry.userId,
           displayName: entry.displayName,
@@ -338,8 +357,7 @@ class MockCommunity with MockOpaque implements Community {
           continuedHere: true,
         ),
       );
-      // The reasons the mock stops for stop every later member too.
-      break;
+      if (_stopsEveryone(stopped.error)) break;
     }
     _countChanged();
     return out;
@@ -354,6 +372,100 @@ class MockCommunity with MockOpaque implements Community {
     final room = current.channels.firstWhere((c) => c.key == key).roomId!;
     return channels.putIfAbsent(key, () => MockConversation(room));
   }
+
+  /// An account joins: its entry goes into the member list by role and
+  /// nickname, with what the user may do to it. Gives the entry's handle.
+  String memberJoined(
+    String user, {
+    String? name,
+    CommunityRole role = CommunityRole.member,
+  }) {
+    final entry = MemberEntry(
+      handle: 'mock-member-${++_lastHandle}',
+      userId: user,
+      isMe: user == userId,
+      displayName: name,
+      role: role,
+      actions: user == userId
+          ? const []
+          : memberActions(
+              current.role,
+              role,
+              sameServer: user.endsWith(':${current.serverName}'),
+            ),
+    );
+    _members.place(entry, before: _memberBefore);
+    return entry.handle;
+  }
+
+  /// The member with [entry]'s handle changes, for example its nickname or
+  /// role; the list moves it where it now sorts.
+  void updateMember(MemberEntry entry) {
+    final index = _members.indexWhere((m) => m.handle == entry.handle);
+    if (index < 0) throw MockErrors.notFound;
+    _members.place(entry, from: index, before: _memberBefore);
+  }
+
+  /// The member with [handle] leaves the community.
+  void memberLeft(String handle) {
+    final index = _members.indexWhere((m) => m.handle == handle);
+    if (index < 0) throw MockErrors.notFound;
+    _members.removeAt(index);
+  }
+
+  /// An application arrives, after the older ones.
+  void receiveApplication(JoinApplication application) {
+    _applications.place(
+      application,
+      before: (a, b) => (a.appliedAtMs ?? 0) < (b.appliedAtMs ?? 0),
+    );
+    if (_may(CommunityAction.reviewApplications)) {
+      _countChanged(applications: current.applications + 1);
+    }
+  }
+
+  /// The applicant [user] withdraws the application.
+  void withdrawApplication(String user) {
+    final index = _applications.indexWhere((a) => a.userId == user);
+    if (index < 0) throw MockErrors.notFound;
+    _applications.removeAt(index);
+    if (_may(CommunityAction.reviewApplications)) {
+      _countChanged(applications: current.applications - 1);
+    }
+  }
+
+  /// The reconciler lists [entry] as waiting, after the others.
+  void addWaiting(WaitingMember entry) {
+    _addWaiting(entry);
+    _countChanged();
+  }
+
+  void _addWaiting(WaitingMember entry) {
+    _waitingAll.add(entry);
+    if (entry.userId != userId) {
+      _waiting.insertAt(_waiting.items.length, entry);
+    }
+  }
+
+  /// Replaces the waiting entry of [user], or with `null` takes it out.
+  void _replaceWaiting(String user, WaitingMember? entry) {
+    final all = _waitingAll.indexWhere((w) => w.userId == user);
+    final shown = _waiting.indexWhere((w) => w.userId == user);
+    if (entry == null) {
+      _waitingAll.removeAt(all);
+      if (shown >= 0) _waiting.removeAt(shown);
+    } else {
+      _waitingAll[all] = entry;
+      if (shown >= 0) _waiting.updateAt(shown, entry);
+    }
+  }
+
+  /// What stops every later member's batch too, as in the engine: no
+  /// network, rate limits not waited out, a spent budget of system files.
+  static bool _stopsEveryone(UsirError error) =>
+      error.kind == ErrorKind.network ||
+      error.kind == ErrorKind.rateLimited ||
+      error.code == 'M_TOO_LARGE';
 
   /// The keys of the channels with a room, in the order invitations go out:
   /// announcements and group files first, then the chat channels.
@@ -395,6 +507,7 @@ class MockCommunity with MockOpaque implements Community {
     final entry = MemberEntry(
       handle: 'mock-member-${++_lastHandle}',
       userId: user,
+      isMe: false,
       displayName: name,
       role: CommunityRole.member,
       actions: memberActions(
@@ -413,25 +526,41 @@ class MockCommunity with MockOpaque implements Community {
   }
 
   /// Updates the view's count of applications and its hint of the members
-  /// waiting.
+  /// waiting, which the owner and admins of an encrypted community get; the
+  /// mock's waiting list names everyone it counts. Tells the listeners
+  /// only when either changed.
   void _countChanged({int? applications}) {
     final view = current;
     final count = applications ?? view.applications;
-    final waiting = _encrypted ? _waiting.items.length : 0;
+    final waiting = _may(CommunityAction.completeInvites) && _encrypted
+        ? _waiting.items.length
+        : 0;
     final hints = [
       for (final hint in view.hints)
         if (hint is! CommunityHint_MembersWaiting) hint,
       if (waiting > 0) CommunityHint.membersWaiting(count: waiting),
     ];
-    current = copyView(view, applications: count < 0 ? 0 : count, hints: hints);
+    final clamped = count < 0 ? 0 : count;
+    if (clamped == view.applications && _sameHints(hints, view.hints)) return;
+    current = copyView(view, applications: clamped, hints: hints);
+  }
+
+  static bool _sameHints(List<CommunityHint> a, List<CommunityHint> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
   }
 
   static Stream<List<D>> _nothing<D>(D reset) =>
       Stream<List<D>>.multi((listener) => listener.add([reset]));
 
   /// What a member of [role] may do in a community of [mode] that is
-  /// neither muted nor dissolved, by the table of `usir-community`
-  /// (`core/usir-community/src/roles.rs`).
+  /// neither muted nor dissolved and lets members upload group files (its
+  /// default), by the table of `usir-community`
+  /// (`core/usir-community/src/roles.rs`). Written out by hand here; the
+  /// tests compare it with expectations, not with the Rust table.
   static List<CommunityAction> actionsFor(CommunityRole role, JoinMode mode) {
     final owner = role == CommunityRole.owner;
     final admin = role != CommunityRole.member;

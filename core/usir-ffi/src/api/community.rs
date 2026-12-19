@@ -22,10 +22,18 @@
 //! list names the handle (`ChatTarget::Member`). The owner and admins
 //! review applications and the waiting list by account.
 //!
+//! The notices of [`crate::api::app::UsirApp`] about a community,
+//! `NoticeKind::JoinRequest` and `NoticeKind::Report`, have its
+//! `community_id` as their `subject_id`.
+//!
 //! Errors besides those of every module (`USIR_CLIENT_*`): `M_FORBIDDEN`
 //! (`Forbidden`) when the account may not do this in the community, by its
 //! role, the join mode or because the community was dissolved. The
 //! server's codes pass through.
+//!
+//! The functions with a stream never fail. Their streams end only when the
+//! core library closes; nothing comes after the end, and what the app shows
+//! stays as it is.
 
 use std::sync::Arc;
 
@@ -311,7 +319,9 @@ pub enum CommunityHint {
     /// The service account, which creates every room of the community and
     /// never has a device, showed a device with encryption keys: someone
     /// logged in as it, or the server made the device up. The device gets
-    /// no keys of the channels.
+    /// no keys of the channels. The hint stays from the warning until the
+    /// app closes; at every start the app sets the channels' key rules
+    /// anew, and the warning comes again while the device is there.
     ServiceDevice,
 }
 
@@ -358,9 +368,14 @@ pub struct MemberEntry {
     pub handle: String,
     /// The account: only in the lists of the owner and admins.
     pub user_id: Option<String>,
+    /// Whether this is the current user's own entry, which every viewer's
+    /// list marks.
+    pub is_me: bool,
     /// The nickname in this community.
     pub display_name: Option<String>,
-    /// The picture in this community, an `mxc://` URI.
+    /// The picture in this community, an `mxc://` URI, for fetching the
+    /// picture only: its server part is the member's server, which the app
+    /// does not show.
     pub avatar: Option<String>,
     /// The role.
     pub role: CommunityRole,
@@ -529,25 +544,26 @@ impl Community {
         UsirError::unsupported("communities are not implemented yet")
     }
 
-    /// The view: the current one first, then every change.
+    /// The view: the current one first, then every change. Never fails.
     pub fn view(&self, sink: StreamSink<CommunityView>) -> Result<(), UsirError> {
+        // Not reachable before the engine is wired in: no community opens.
         let _ = sink;
-        Err(self.not_yet())
+        Ok(())
     }
 
     /// The member list as the current user may see it: the whole list
-    /// first, then every change.
+    /// first, then every change. Never fails.
     pub fn members(&self, sink: StreamSink<Vec<MemberListDiff>>) -> Result<(), UsirError> {
         let _ = sink;
-        Err(self.not_yet())
+        Ok(())
     }
 
     /// The applications the current user may review: the whole list
-    /// first, then every change. Empty unless the user is the owner or an
-    /// admin of a community that asks for approval.
+    /// first, then every change. Never fails: empty unless the user is the
+    /// owner or an admin of a community that asks for approval.
     pub fn applications(&self, sink: StreamSink<Vec<ApplicationListDiff>>) -> Result<(), UsirError> {
         let _ = sink;
-        Err(self.not_yet())
+        Ok(())
     }
 
     /// Approves an application: invites the applicant into the community
@@ -560,6 +576,12 @@ impl Community {
     /// the first error that waiting does not cure, and this device sends
     /// the rest later on its own. For the owner and admins; an application
     /// that is not there (any more) fails with `USIR_CLIENT_NOT_FOUND`.
+    ///
+    /// The call can take minutes: an invitation into the space and into up
+    /// to 30 channels, each of those with a bundle of keys to upload, and
+    /// each may wait out rate limits. It gives no progress and cannot be
+    /// cancelled yet; whether it becomes a task object (`crate::api::task`)
+    /// is open (WP6), and so for [`Self::complete_invites`].
     pub async fn approve_application(&self, user_id: String) -> Result<InviteBatch, UsirError> {
         let _ = user_id;
         Err(self.not_yet())
@@ -575,12 +597,12 @@ impl Community {
 
     /// The reconciler's waiting list as the current user may see it, the
     /// longest waiting first, without the user: the whole list first, then
-    /// every change. Empty unless the user is the owner or an admin of an
-    /// encrypted community. At most the first 100 members waiting;
-    /// [`CommunityHint::MembersWaiting`] counts them all.
+    /// every change. Never fails: empty unless the user is the owner or an
+    /// admin of an encrypted community. At most the first 100 members
+    /// waiting; [`CommunityHint::MembersWaiting`] counts them all.
     pub fn waiting(&self, sink: StreamSink<Vec<WaitingListDiff>>) -> Result<(), UsirError> {
         let _ = sink;
-        Err(self.not_yet())
+        Ok(())
     }
 
     /// Sends the channel invitations that the members `user_ids` of the
@@ -594,11 +616,13 @@ impl Community {
     /// completed it goes on with by itself
     /// ([`WaitingMember::continued_here`]).
     ///
-    /// Members not on the list and invitations that went out meanwhile are
-    /// left out, so calling it again sends nothing twice. Stops after the
-    /// first member whose batch stopped for a reason that would stop every
-    /// later one too, such as no network or a spent budget of system files.
-    /// For the owner and admins.
+    /// Members not on the list, the user, and invitations that went out
+    /// meanwhile are left out, so calling it again sends nothing twice.
+    /// Stops after the first member whose batch stopped for a reason that
+    /// would stop every later one too: no network, rate limits not waited
+    /// out, or a spent budget of system files (`M_TOO_LARGE`); after any
+    /// other stop it goes on with the next member. For the owner and
+    /// admins.
     pub async fn complete_invites(&self, user_ids: Vec<String>) -> Result<Vec<InviteBatch>, UsirError> {
         let _ = user_ids;
         Err(self.not_yet())
@@ -606,7 +630,8 @@ impl Community {
 
     /// The conversation of a channel, by its key. Fails with
     /// `USIR_CLIENT_NOT_FOUND` for a channel the reconciler has not
-    /// created.
+    /// created. A channel the user is not in, or not yet, opens too: its
+    /// conversation shows what the phone holds, which may be nothing.
     pub async fn open_channel(&self, key: String) -> Result<Conversation, UsirError> {
         let _ = key;
         Err(self.not_yet())

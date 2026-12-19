@@ -15,6 +15,14 @@
 //! an invite-only one only shows its preview until an admin invites the
 //! account.
 //!
+//! A `community_id` is made by the core. It carries the community's server
+//! and its space, which the server's interfaces need, and the app never
+//! takes it apart. It is the same string wherever C1 names a community:
+//! the list and the view ([`CommunityView::community_id`]), previews,
+//! directory cards, `LinkTarget::Community`, the `subject_id` of notices
+//! about a community, and private chat requests through a member list
+//! (`ChatTarget::Member`, `ChatRequest::source_community_id`).
+//!
 //! Errors besides those of every module (`USIR_CLIENT_*`): the server's
 //! codes pass through, such as `USIR_COMMUNITY_NOT_FOUND`,
 //! `USIR_COMMUNITY_DISSOLVED`, `USIR_COMMUNITY_REMOTE_UNREACHABLE` (the
@@ -24,6 +32,15 @@
 //! and `USIR_COMMUNITY_LIMIT_EXCEEDED` (a limit of the server, such as the
 //! communities one account may own). `M_FORBIDDEN` (`Forbidden`): the join
 //! mode or the account's state in the community does not allow the call.
+//! The app goes by the code. Two things are open with WP3, who maps the
+//! server's errors: the kind of `USIR_COMMUNITY_DISSOLVED`, which the
+//! server answers with HTTP 410 and which reads as `Internal` today; and
+//! the `limit` parameter of `USIR_COMMUNITY_LIMIT_EXCEEDED`, which
+//! [`UsirError`] does not carry yet, so that the app cannot tell which
+//! limit it was.
+//!
+//! The functions with a stream never fail; what ends each stream is in its
+//! documentation.
 
 use std::sync::Arc;
 
@@ -100,7 +117,9 @@ pub struct NewCommunity {
     /// How people join.
     pub join_mode: JoinMode,
     /// How many days the server keeps chat channel messages, within the
-    /// range the server allows; `None` takes the server's default.
+    /// range the account's server allows (`retention` of its `ServerInfo`,
+    /// which C1 does not hand the app yet); `None` takes the server's
+    /// default.
     pub retention_days: Option<u32>,
 }
 
@@ -120,10 +139,16 @@ impl CommunitiesApi {
         UsirError::unsupported("communities are not implemented yet")
     }
 
-    /// The communities: the whole list first, then every change.
+    /// The communities: the whole list first, then every change. Never
+    /// fails: without communities, or without an account on this device,
+    /// the list is empty. The stream ends only when the core library
+    /// closes; nothing comes after the end, and the list stays as it is.
     pub fn community_list(&self, sink: StreamSink<Vec<CommunityListDiff>>) -> Result<(), UsirError> {
-        let _ = sink;
-        Err(self.not_yet())
+        // Until the community engine is wired in there are no communities
+        // and nothing feeds the stream: the empty list, then the stream
+        // ends early, when the sink is dropped.
+        let _ = sink.add(vec![CommunityListDiff::Reset { items: Vec::new() }]);
+        Ok(())
     }
 
     /// What a community shows before joining, fetched from its server
@@ -137,17 +162,24 @@ impl CommunitiesApi {
     /// its owner, and gives its `community_id`. The server sets up the
     /// announcements, the group files and a chat channel, and the
     /// community joins the list. Fails with `USIR_CLIENT_INVALID_INPUT` for
-    /// a name or description out of bounds, and with
-    /// `USIR_COMMUNITY_LIMIT_EXCEEDED` when the account owns as many
-    /// communities as the server allows or the retention is out of its
-    /// range.
+    /// a name or description out of bounds or a retention outside the
+    /// range of the account's server, which the core checks before it asks
+    /// the server, and with `USIR_COMMUNITY_LIMIT_EXCEEDED` when the account
+    /// owns as many communities as the server allows (dissolved ones do not
+    /// count), or when the server's range of the retention changed since
+    /// the core last read it.
     pub async fn create_community(&self, community: NewCommunity) -> Result<String, UsirError> {
         let _ = community;
         Err(self.not_yet())
     }
 
     /// Joins an open community, or accepts an invitation to a community.
-    /// Joining a community the account is a member of does nothing.
+    /// Joining a community the account is a member of does nothing. A
+    /// removed account may join an open community again; a banned one may
+    /// not. `USIR_COMMUNITY_LIMIT_EXCEEDED` means that the account is in as
+    /// many communities as its server allows or that the community is full;
+    /// which of the two, the app cannot tell yet (see the module
+    /// documentation).
     pub async fn join_community(&self, community_id: String) -> Result<(), UsirError> {
         let _ = community_id;
         Err(self.not_yet())
@@ -157,8 +189,9 @@ impl CommunitiesApi {
     /// its join question. The answer is not encrypted: the reviewers and
     /// the servers involved see it, which the app tells the applicant
     /// first. The approver's invitation is accepted on its own. While the
-    /// application waits, applying again does nothing; after a refusal it
-    /// is a new application.
+    /// application waits, applying again does nothing; after a refusal, a
+    /// withdrawal or a removal it is a new application. A banned account
+    /// may not apply.
     pub async fn apply_to_community(&self, community_id: String, answer: Option<String>) -> Result<(), UsirError> {
         let _ = (community_id, answer);
         Err(self.not_yet())

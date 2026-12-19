@@ -2,7 +2,8 @@
 
 // The mock of DirectoryApi behaves as core/usir-ffi/src/api/directory.rs
 // documents: categories also from the server's copy, searches narrowed by
-// every field set, pages until next_cursor is gone.
+// every field set, pages until next_cursor is gone, also past short and
+// empty pages, and searching too often.
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:usir_app/core_api/generated/api/community.dart';
@@ -180,6 +181,53 @@ void main() {
     expect(pages, 3);
     expect(seen, ['c0', 'c1', 'c2', 'c3', 'c4']);
     expect(api.queries.last.cursor, isNotNull);
+  });
+
+  test('a page can be short or empty while next_cursor is set', () async {
+    final api = MockDirectoryApi(
+      cards: [
+        for (var i = 0; i < 5; i++) _card('c$i', '社群$i', members: 100 - i),
+      ],
+      pageSize: 2,
+      // This account's server leaves out the first page, and one card of
+      // the second.
+      leftOut: {'c0', 'c1', 'c3'},
+    );
+    final pages = <DirectoryPage>[];
+    String? cursor;
+    do {
+      final page = await api.search(query: _query(cursor: cursor));
+      pages.add(page);
+      cursor = page.nextCursor;
+    } while (cursor != null);
+    expect(pages.map(_ids), [
+      <String>[],
+      ['c2'],
+      ['c4'],
+    ]);
+    expect(pages.first.nextCursor, isNotNull);
+  });
+
+  test('searching too often fails until the server lets it', () async {
+    final api = MockDirectoryApi(
+      cards: _cards,
+      searchError: MockDirectoryApi.rateLimited,
+    );
+    await expectLater(
+      api.search(query: _query(text: '书')),
+      throwsA(
+        isA<UsirError>()
+            .having((e) => e.code, 'code', 'M_LIMIT_EXCEEDED')
+            .having((e) => e.kind, 'kind', ErrorKind.rateLimited)
+            .having((e) => e.retryAfterMs, 'retryAfterMs', isNotNull),
+      ),
+    );
+    expect(api.queries, isEmpty);
+    api.searchError = null;
+    expect(_ids(await api.search(query: _query(text: '书'))), [
+      'books',
+      'mixed',
+    ]);
   });
 
   test(

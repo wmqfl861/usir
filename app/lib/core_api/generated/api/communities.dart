@@ -22,25 +22,36 @@ abstract class CommunitiesApi implements RustOpaqueInterface {
   /// its join question. The answer is not encrypted: the reviewers and
   /// the servers involved see it, which the app tells the applicant
   /// first. The approver's invitation is accepted on its own. While the
-  /// application waits, applying again does nothing; after a refusal it
-  /// is a new application.
+  /// application waits, applying again does nothing; after a refusal, a
+  /// withdrawal or a removal it is a new application. A banned account
+  /// may not apply.
   Future<void> applyToCommunity({required String communityId, String? answer});
 
-  /// The communities: the whole list first, then every change.
+  /// The communities: the whole list first, then every change. Never
+  /// fails: without communities, or without an account on this device,
+  /// the list is empty. The stream ends only when the core library
+  /// closes; nothing comes after the end, and the list stays as it is.
   Stream<List<CommunityListDiff>> communityList();
 
   /// Creates a community on the account's server, with the account as
   /// its owner, and gives its `community_id`. The server sets up the
   /// announcements, the group files and a chat channel, and the
   /// community joins the list. Fails with `USIR_CLIENT_INVALID_INPUT` for
-  /// a name or description out of bounds, and with
-  /// `USIR_COMMUNITY_LIMIT_EXCEEDED` when the account owns as many
-  /// communities as the server allows or the retention is out of its
-  /// range.
+  /// a name or description out of bounds or a retention outside the
+  /// range of the account's server, which the core checks before it asks
+  /// the server, and with `USIR_COMMUNITY_LIMIT_EXCEEDED` when the account
+  /// owns as many communities as the server allows (dissolved ones do not
+  /// count), or when the server's range of the retention changed since
+  /// the core last read it.
   Future<String> createCommunity({required NewCommunity community});
 
   /// Joins an open community, or accepts an invitation to a community.
-  /// Joining a community the account is a member of does nothing.
+  /// Joining a community the account is a member of does nothing. A
+  /// removed account may join an open community again; a banned one may
+  /// not. `USIR_COMMUNITY_LIMIT_EXCEEDED` means that the account is in as
+  /// many communities as its server allows or that the community is full;
+  /// which of the two, the app cannot tell yet (see the module
+  /// documentation).
   Future<void> joinCommunity({required String communityId});
 
   /// Leaves a community, its channels first, then the community itself;
@@ -166,7 +177,9 @@ class NewCommunity {
   final JoinMode joinMode;
 
   /// How many days the server keeps chat channel messages, within the
-  /// range the server allows; `None` takes the server's default.
+  /// range the account's server allows (`retention` of its `ServerInfo`,
+  /// which C1 does not hand the app yet); `None` takes the server's
+  /// default.
   final int? retentionDays;
 
   const NewCommunity({

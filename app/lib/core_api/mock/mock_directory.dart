@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import '../../generated/usir_error_codes.g.dart';
 import '../generated/api/directory.dart';
 import '../generated/api/error.dart';
 import 'mock_support.dart';
@@ -10,20 +11,33 @@ import 'mock_support.dart';
 /// The directory has [categoryList] and the listed communities' [cards].
 /// The mock matches keywords as case-insensitive substrings of a card's
 /// name, description and tags; the real directory also matches Chinese by
-/// adjacent characters and other words by prefixes.
+/// adjacent characters and other words by prefixes. The account's server
+/// leaves the cards of [leftOut] out of the directory's pages, which can
+/// then be short or empty while `next_cursor` is set. [searchError] makes
+/// searches fail, for example with [rateLimited].
 class MockDirectoryApi with MockOpaque implements DirectoryApi {
   MockDirectoryApi({
     this.categoryList = const [],
     this.cards = const [],
     this.pageSize = 20,
     this.available = true,
+    this.leftOut = const {},
+    this.searchError,
   });
 
   /// The error while the directory cannot be reached.
   static const unavailable = UsirError(
     kind: ErrorKind.unavailable,
-    code: 'USIR_DIRECTORY_UNAVAILABLE',
+    code: UsirErrorCodes.directoryUnavailable,
     message: 'the directory cannot be reached (mock core)',
+  );
+
+  /// The error when the account searched too often.
+  static final rateLimited = UsirError(
+    kind: ErrorKind.rateLimited,
+    code: 'M_LIMIT_EXCEEDED',
+    message: 'too many searches (mock core)',
+    retryAfterMs: BigInt.from(2000),
   );
 
   static const _cursorPrefix = 'mock-cursor-';
@@ -41,6 +55,14 @@ class MockDirectoryApi with MockOpaque implements DirectoryApi {
   /// and the categories come from the server's copy, unless it never got
   /// one ([categoryList] empty).
   bool available;
+
+  /// The communities, by ID, that the account's server leaves out of the
+  /// directory's pages: those on servers it does not deal with and those it
+  /// blocked.
+  Set<String> leftOut;
+
+  /// The error searches fail with, if any.
+  UsirError? searchError;
 
   /// The queries the mock took so far.
   final List<DirectoryQuery> queries = [];
@@ -70,6 +92,8 @@ class MockDirectoryApi with MockOpaque implements DirectoryApi {
       start = offset;
     }
     if (!available) throw unavailable;
+    final error = searchError;
+    if (error != null) throw error;
     queries.add(query);
 
     bool named(DirectoryCard card) =>
@@ -98,8 +122,12 @@ class MockDirectoryApi with MockOpaque implements DirectoryApi {
     final end = start + pageSize < found.length
         ? start + pageSize
         : found.length;
+    // The directory pages; the account's server then takes cards out.
     return DirectoryPage(
-      items: found.sublist(from, end),
+      items: [
+        for (final card in found.sublist(from, end))
+          if (!leftOut.contains(card.communityId)) card,
+      ],
       nextCursor: end < found.length ? '$_cursorPrefix$end' : null,
     );
   }

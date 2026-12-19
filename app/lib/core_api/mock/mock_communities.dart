@@ -45,7 +45,9 @@ class MockCommunitiesApi with MockOpaque implements CommunitiesApi {
   /// The longest description of a community, in characters.
   static const maxDescriptionLength = 1000;
 
-  /// The retention the server allows, in days, and its default.
+  /// The retention the server allows, in days, and its default: the
+  /// `retention` of the account server's `ServerInfo`, which C1 does not
+  /// hand the app yet.
   static const retentionDays = (min: 7, max: 365, byDefault: 90);
 
   /// The account.
@@ -112,9 +114,10 @@ class MockCommunitiesApi with MockOpaque implements CommunitiesApi {
         description > maxDescriptionLength) {
       throw MockErrors.invalidInput;
     }
+    // The core checks the retention against the server's range itself.
     final days = community.retentionDays ?? retentionDays.byDefault;
     if (days < retentionDays.min || days > retentionDays.max) {
-      throw MockCommunityErrors.limitExceeded;
+      throw MockErrors.invalidInput;
     }
     final owned = _list.items.where(
       (v) =>
@@ -148,6 +151,7 @@ class MockCommunitiesApi with MockOpaque implements CommunitiesApi {
           MemberEntry(
             handle: 'mock-owner-$id',
             userId: userId,
+            isMe: true,
             role: CommunityRole.owner,
             actions: const [],
           ),
@@ -231,13 +235,15 @@ class MockCommunitiesApi with MockOpaque implements CommunitiesApi {
         return;
       case CommunityState_Dissolved():
         throw MockCommunityErrors.dissolved;
-      case CommunityState_Left() || CommunityState_Rejected():
+      // A removed account may knock again; only a ban stops it.
+      case CommunityState_Left() ||
+          CommunityState_Rejected() ||
+          CommunityState_Removed():
         if (view.joinMode != JoinMode.approval) {
           throw MockCommunityErrors.forbidden;
         }
       case CommunityState_Member() ||
           CommunityState_Invited() ||
-          CommunityState_Removed() ||
           CommunityState_Banned():
         throw MockCommunityErrors.forbidden;
     }
@@ -315,7 +321,10 @@ class MockCommunitiesApi with MockOpaque implements CommunitiesApi {
     return name != 0 ? name < 0 : a.communityId.compareTo(b.communityId) < 0;
   }
 
-  /// A community from its preview, after joining or applying.
+  /// A community from its preview, after joining or applying. Joining
+  /// shows the server's three channels at once, joined with their history;
+  /// an applicant knows no channels, as the preview has none. A test that
+  /// wants the waiting states of an encrypted community sets the view.
   MockCommunity _found(CommunityPreview preview, CommunityState state) {
     final member = state is CommunityState_Member;
     return MockCommunity(
@@ -327,7 +336,9 @@ class MockCommunitiesApi with MockOpaque implements CommunitiesApi {
         state: state,
         role: CommunityRole.member,
         joinMode: preview.joinMode,
-        channels: _defaultChannels(preview.communityId, joined: member),
+        channels: member
+            ? _defaultChannels(preview.communityId, joined: true)
+            : const [],
         unread: 0,
         actions: member
             ? MockCommunity.actionsFor(CommunityRole.member, preview.joinMode)

@@ -19,6 +19,11 @@ Matcher _throwsUsir(String code, ErrorKind kind) => throwsA(
       .having((e) => e.kind, 'kind', kind),
 );
 
+/// Fails with a [UsirError] of [code], whatever its kind: for codes whose
+/// kind is open.
+Matcher _throwsCode(String code) =>
+    throwsA(isA<UsirError>().having((e) => e.code, 'code', code));
+
 CommunityView _view(
   String id,
   String name,
@@ -127,16 +132,6 @@ void main() {
       ),
       _throwsUsir('USIR_CLIENT_INVALID_INPUT', ErrorKind.invalidInput),
     );
-    await expectLater(
-      api.createCommunity(
-        community: const NewCommunity(
-          name: '读书会',
-          joinMode: JoinMode.open,
-          retentionDays: 6,
-        ),
-      ),
-      _throwsUsir('USIR_COMMUNITY_LIMIT_EXCEEDED', ErrorKind.forbidden),
-    );
     expect(api.communities, isEmpty);
 
     final id = await api.createCommunity(
@@ -182,6 +177,63 @@ void main() {
     await subscription.cancel();
   });
 
+  test("the retention must be within the server's range", () async {
+    final api = MockCommunitiesApi();
+    // The core checks it itself, so it is the input that is wrong.
+    for (final days in [6, 366]) {
+      await expectLater(
+        api.createCommunity(
+          community: NewCommunity(
+            name: '读书会',
+            joinMode: JoinMode.approval,
+            retentionDays: days,
+          ),
+        ),
+        _throwsUsir('USIR_CLIENT_INVALID_INPUT', ErrorKind.invalidInput),
+      );
+    }
+    expect(api.communities, isEmpty);
+    for (final days in [7, 365]) {
+      final id = await api.createCommunity(
+        community: NewCommunity(
+          name: '保留$days天',
+          joinMode: JoinMode.approval,
+          retentionDays: days,
+        ),
+      );
+      expect(
+        api.communities.firstWhere((v) => v.communityId == id).hints,
+        contains(CommunityHint.retention(days: days)),
+      );
+    }
+  });
+
+  test('dissolved communities do not count as owned', () async {
+    final api = MockCommunitiesApi(
+      ownedLimit: 1,
+      communities: [
+        MockCommunity(
+          _view(
+            'old',
+            '旧社群',
+            const CommunityState.dissolved(atMs: 1000),
+            role: CommunityRole.owner,
+          ),
+        ),
+      ],
+    );
+    final id = await api.createCommunity(
+      community: const NewCommunity(name: '新社群', joinMode: JoinMode.open),
+    );
+    expect(api.communities.map((v) => v.communityId), [id, 'old']);
+    await expectLater(
+      api.createCommunity(
+        community: const NewCommunity(name: '第三个', joinMode: JoinMode.open),
+      ),
+      _throwsUsir('USIR_COMMUNITY_LIMIT_EXCEEDED', ErrorKind.forbidden),
+    );
+  });
+
   test('previews come from the server, errors too', () async {
     final api = MockCommunitiesApi(
       previews: {'hike': _preview('hike', '登山', JoinMode.approval)},
@@ -197,9 +249,10 @@ void main() {
       api.previewCommunity(communityId: 'far'),
       _throwsUsir('USIR_COMMUNITY_REMOTE_UNREACHABLE', ErrorKind.unavailable),
     );
+    // The code only: its kind is open (communities.rs).
     await expectLater(
       api.previewCommunity(communityId: 'gone'),
-      _throwsUsir('USIR_COMMUNITY_DISSOLVED', ErrorKind.notFound),
+      _throwsCode('USIR_COMMUNITY_DISSOLVED'),
     );
     await expectLater(
       api.previewCommunity(communityId: 'nope'),
@@ -287,6 +340,42 @@ void main() {
     }
   });
 
+  test('a removed account may join or apply again, a banned one not', () async {
+    final open = MockCommunity(
+      _view('o', 'O', const CommunityState.removed(byOperator: false)),
+    );
+    final approval = MockCommunity(
+      _view(
+        'a',
+        'A',
+        const CommunityState.removed(byOperator: false),
+        mode: JoinMode.approval,
+      ),
+    );
+    final banned = MockCommunity(
+      _view(
+        'b',
+        'B',
+        const CommunityState.banned(byOperator: false),
+        mode: JoinMode.approval,
+      ),
+    );
+    final api = MockCommunitiesApi(communities: [open, approval, banned]);
+    await api.joinCommunity(communityId: 'o');
+    expect(open.current.state, const CommunityState.member());
+    await api.applyToCommunity(communityId: 'a', answer: '再试一次');
+    expect(approval.current.state, const CommunityState.applied());
+    expect(api.answers['a'], '再试一次');
+    await expectLater(
+      api.applyToCommunity(communityId: 'b'),
+      _throwsUsir('M_FORBIDDEN', ErrorKind.forbidden),
+    );
+    expect(
+      banned.current.state,
+      const CommunityState.banned(byOperator: false),
+    );
+  });
+
   test('applying with the answer, and again', () async {
     final api = MockCommunitiesApi(
       previews: {
@@ -301,6 +390,8 @@ void main() {
     final view = (batches.last.single as CommunityListDiff_Insert).item;
     expect(view.state, const CommunityState.applied());
     expect(view.actions, isEmpty);
+    // The preview has no channels, so an applicant knows none.
+    expect(view.channels, isEmpty);
     expect(api.answers['hike'], '爬过黄山');
 
     final count = batches.length;
@@ -362,12 +453,22 @@ void main() {
     await pumpEventQueue();
     expect(batches, hasLength(count));
 
-    // The owner cannot leave, and nothing changes.
+    // The owner cannot leave, and nothing changes: no channel is left.
+    final owned = api.community('own')!.current;
+    final before = batches.length;
     await expectLater(
       api.leaveCommunity(communityId: 'own'),
       _throwsUsir('M_FORBIDDEN', ErrorKind.forbidden),
     );
-    expect(api.community('own')!.current.state, const CommunityState.member());
+    await pumpEventQueue();
+    expect(batches, hasLength(before));
+    final after = api.community('own')!.current;
+    expect(after.state, const CommunityState.member());
+    expect(
+      [for (final c in after.channels) c.access],
+      [for (final c in owned.channels) c.access],
+    );
+    expect(after.actions, owned.actions);
     await expectLater(
       api.leaveCommunity(communityId: 'nope'),
       _throwsUsir('USIR_CLIENT_NOT_FOUND', ErrorKind.notFound),
@@ -394,11 +495,11 @@ void main() {
     final api = MockCommunitiesApi(communities: [dissolved]);
     await expectLater(
       api.joinCommunity(communityId: 'old'),
-      _throwsUsir('USIR_COMMUNITY_DISSOLVED', ErrorKind.notFound),
+      _throwsCode('USIR_COMMUNITY_DISSOLVED'),
     );
     await expectLater(
       api.previewCommunity(communityId: 'old'),
-      _throwsUsir('USIR_COMMUNITY_DISSOLVED', ErrorKind.notFound),
+      _throwsCode('USIR_COMMUNITY_DISSOLVED'),
     );
     await api.leaveCommunity(communityId: 'old');
     expect(

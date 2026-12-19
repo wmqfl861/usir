@@ -2965,6 +2965,7 @@ impl SseDecode for crate::api::community::MemberEntry {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_handle = <String>::sse_decode(deserializer);
         let mut var_userId = <Option<String>>::sse_decode(deserializer);
+        let mut var_isMe = <bool>::sse_decode(deserializer);
         let mut var_displayName = <Option<String>>::sse_decode(deserializer);
         let mut var_avatar = <Option<String>>::sse_decode(deserializer);
         let mut var_role = <crate::api::community::CommunityRole>::sse_decode(deserializer);
@@ -2973,6 +2974,7 @@ impl SseDecode for crate::api::community::MemberEntry {
         return crate::api::community::MemberEntry {
             handle: var_handle,
             user_id: var_userId,
+            is_me: var_isMe,
             display_name: var_displayName,
             avatar: var_avatar,
             role: var_role,
@@ -4213,6 +4215,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::community::MemberEntry {
         [
             self.handle.into_into_dart().into_dart(),
             self.user_id.into_into_dart().into_dart(),
+            self.is_me.into_into_dart().into_dart(),
             self.display_name.into_into_dart().into_dart(),
             self.avatar.into_into_dart().into_dart(),
             self.role.into_into_dart().into_dart(),
@@ -5563,6 +5566,7 @@ impl SseEncode for crate::api::community::MemberEntry {
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <String>::sse_encode(self.handle, serializer);
         <Option<String>>::sse_encode(self.user_id, serializer);
+        <bool>::sse_encode(self.is_me, serializer);
         <Option<String>>::sse_encode(self.display_name, serializer);
         <Option<String>>::sse_encode(self.avatar, serializer);
         <crate::api::community::CommunityRole>::sse_encode(self.role, serializer);
