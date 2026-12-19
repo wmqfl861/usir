@@ -614,8 +614,11 @@ RESTORED=""
 # restore stopped half way.
 RESTORE_MARK=.restore-unfinished
 # What a restore takes from the backup's .env: what write_env writes, but the
-# old machine's addresses (USIR_PUBLIC_IP, USIR_RELAY_IP), found again here.
-RESTORED_SETTINGS="DOMAIN TLS SYNAPSE_IMAGE REVISION SMTP_HOST SMTP_PORT SMTP_SECURITY SMTP_USER MAIL_FROM EVIDENCE_KEY BACKUP_KEY"
+# old machine's addresses (USIR_PUBLIC_IP, USIR_RELAY_IP), found again here,
+# and the image and version (USIR_SYNAPSE_IMAGE, USIR_REVISION), which this run
+# builds and writes anew: until write_env, a docker compose run by hand in the
+# home finds no image to start, rather than one the backup names.
+RESTORED_SETTINGS="DOMAIN TLS SMTP_HOST SMTP_PORT SMTP_SECURITY SMTP_USER MAIL_FROM EVIDENCE_KEY BACKUP_KEY"
 
 # --restore goes into an empty --home only (a new disk's lost+found aside). One
 # that a restore left half done (RESTORE_MARK: the database is not back yet,
@@ -666,7 +669,9 @@ unpack_backup() {
   : >"$HOME_DIR/$RESTORE_MARK"
   RESTORE_DIR=$HOME_DIR/.restore
   install -d -m 0700 "$RESTORE_DIR"
-  bash "$here/backup.sh" --unpack "$RESTORE_FILE" --key "$BACKUP_KEY" --into "$RESTORE_DIR" ||
+  # --home: .restore is checked as a directory of this install (safe_dir).
+  bash "$here/backup.sh" --unpack "$RESTORE_FILE" --key "$BACKUP_KEY" --into "$RESTORE_DIR" \
+    --home "$HOME_DIR" ||
     die "备份没有解开（见上面）。换对的密钥或者另一个备份，用 --restore 再运行一次"
   RESTORED=$(cat "$RESTORE_DIR/MANIFEST")
   local domain asked=${ARG[--domain]:-} part dir
@@ -674,7 +679,8 @@ unpack_backup() {
   if [ -n "$asked" ] && [ "${asked,,}" != "$domain" ]; then
     die "备份是 $domain 的，不是 $asked：服务器名不能改" 2
   fi
-  grep -E "^USIR_(${RESTORED_SETTINGS// /|})='[^']*'\$" "$RESTORE_DIR/.env" >"$HOME_DIR/.env.new" || true
+  # -a: a NUL byte must not turn the file into "binary" and its lines into nothing.
+  grep -a -E "^USIR_(${RESTORED_SETTINGS// /|})='[^']*'\$" "$RESTORE_DIR/.env" >"$HOME_DIR/.env.new" || true
   chmod 0644 "$HOME_DIR/.env.new"
   mv "$HOME_DIR/.env.new" "$HOME_DIR/.env"
   rm -f "$RESTORE_DIR/.env"
@@ -685,13 +691,18 @@ unpack_backup() {
       mv "$RESTORE_DIR/data/$part" "$HOME_DIR/data/$part"
     fi
   done
-  # Root's alone, whatever the backup said (prepare_home sets the rest).
+  # Whatever the backup said, as prepare_home has them: root's alone, and
+  # data/synapse Synapse's alone, also while a restore stops half way.
   for dir in "$HOME_DIR/secrets" "$HOME_DIR/data/caddy"; do
     if [ -d "$dir" ]; then
       chown 0:0 "$dir"
       chmod 0700 "$dir"
     fi
   done
+  if [ -d "$HOME_DIR/data/synapse" ]; then
+    chown "$SYNAPSE_UID:$SYNAPSE_UID" "$HOME_DIR/data/synapse"
+    chmod 0700 "$HOME_DIR/data/synapse"
+  fi
   # No first install: the invite codes handed out are in the database.
   rm -f "$RESTORE_DIR/.first-invites-issued"
   touch "$HOME_DIR/.first-invites-issued"

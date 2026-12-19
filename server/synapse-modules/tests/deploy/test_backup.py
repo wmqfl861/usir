@@ -26,6 +26,7 @@ import stat
 import subprocess
 import tarfile
 import threading
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -60,9 +61,36 @@ def constants(script: str, *names: str) -> str:
 
 # The constants of each script that its functions use.
 CONSTANTS = {
-    "backup.sh": ("FORMAT", "MARGIN_KB", "LOCK_WAIT", "KNOWN_OWNERS", "KNOWN_GROUPS"),
-    "install.sh": ("RESTORE_MARK", "RESTORED_SETTINGS"),
+    "backup.sh": (
+        "FORMAT",
+        "MARGIN_KB",
+        "LOCK_WAIT",
+        "KNOWN_OWNERS",
+        "KNOWN_GROUPS",
+        "RESTORE_MARK",
+    ),
+    "install.sh": ("RESTORE_MARK", "RESTORED_SETTINGS", "SYNAPSE_UID"),
 }
+
+
+def own_umask(script: str) -> str:
+    """The umask line a script sets before anything else."""
+    text = (DEPLOY / script).read_text(encoding="utf-8")
+    line = re.search(r"^umask [0-7]{3}$", text, re.M)
+    assert line is not None, script
+    return line.group(0)
+
+
+@pytest.fixture(autouse=True)
+def a_root_shells_umask() -> Iterator[None]:
+    """What the tests make, they make as root's shell would (022), whatever the caller's.
+
+    Under an ordinary user's 002 the made-up installs would be writable by their group,
+    which a backup rightly refuses.
+    """
+    caller = os.umask(0o022)
+    yield
+    os.umask(caller)
 
 
 def bash(
@@ -77,13 +105,15 @@ def bash(
 ) -> subprocess.CompletedProcess[str]:
     """``body`` after the functions ``names`` of ``script``, with chown left out.
 
-    ``bin_dir`` comes first in PATH: the stand-ins for age and age-keygen.
+    The functions run with the script's own umask. ``bin_dir`` comes first in PATH: the
+    stand-ins for age and age-keygen.
     """
     assert BASH is not None
     known = CONSTANTS.get(script, ())
     program = "\n".join(
         [
             "set -euo pipefail",
+            own_umask(script),
             "chown() { :; }",
             'say() { printf "==> %s\\n" "$*"; }',
             'warn() { printf "注意：%s\\n" "$*" >&2; }',
@@ -112,8 +142,10 @@ def bash(
 FAKE_AGE = r"""#!/usr/bin/env bash
 # Stands in for age: the "encrypted" file is the plain one. A key file that says
 # WRONG opens nothing. With AGE_SECOND set, every decryption after the first gives
-# that file instead: a backup that changed between two reads.
+# that file instead: a backup that changed between two reads. With AGE_PEEK set,
+# each decryption first notes the mode of that directory in AGE_PEEK_TO.
 set -eu
+if [ -n "${AGE_PEEK:-}" ]; then stat -c %a "$AGE_PEEK" >>"$AGE_PEEK_TO"; fi
 decrypt=0 out="" key="" file=""
 while [ $# -gt 0 ]; do
   case $1 in
@@ -177,6 +209,15 @@ def fake_key(path: Path, *, wrong: bool = False) -> Path:
     return path
 
 
+def test_the_functions_run_with_their_scripts_umask() -> None:
+    """Taken out of their script, the functions make files as the script does.
+
+    Whatever the umask of whoever runs the tests; a_root_shells_umask is the tests' own.
+    """
+    assert bash("backup.sh", (), "umask").stdout == "0077\n"
+    assert bash("install.sh", (), "umask").stdout == "0022\n"
+
+
 # -- what a backup may hold --------------------------------------------------------------
 
 LISTING = """\
@@ -196,11 +237,12 @@ drwx------ 0/0               0 2026-12-17 05:45 data/caddy/
 -rw------- 0/0             227 2026-12-17 05:45 data/caddy/caddy/acme/account.json
 """
 
-LISTING_FUNCTIONS = ("entries_of_listing", "check_entries", "check_listing")
+LISTING_FUNCTIONS = ("entries_of_listing", "check_entries")
 
 
 def check_listing(listing: str) -> subprocess.CompletedProcess[str]:
-    return bash("backup.sh", LISTING_FUNCTIONS, "check_listing", stdin=listing)
+    """The rule of --unpack on a listing, as list and write_archive apply it."""
+    return bash("backup.sh", LISTING_FUNCTIONS, "entries_of_listing | check_entries", stdin=listing)
 
 
 def test_a_backups_listing_passes() -> None:
@@ -288,7 +330,7 @@ def unpacked_tree(root: Path) -> Path:
 def check_tree(root: Path) -> subprocess.CompletedProcess[str]:
     return bash(
         "backup.sh",
-        ("entries_of_tree", "check_entries"),
+        ("entries_of_tree", "one_per_line", "check_entries"),
         f'entries_of_tree "{root}" | check_entries',
     )
 
@@ -297,6 +339,23 @@ def test_what_was_unpacked_passes_the_same_check(tmp_path: Path) -> None:
     done = check_tree(unpacked_tree(tmp_path / "into"))
     assert done.returncode == 0, done.stderr
     assert done.stdout == "7\n"
+
+
+def test_a_line_break_in_a_name_neither_splits_an_entry_nor_makes_one_up(
+    tmp_path: Path,
+) -> None:
+    """tar lists such a name on one line; what was unpacked is read the same way."""
+    root = unpacked_tree(tmp_path / "into")
+    (root / "data" / "synapse" / "a\nb").write_text("one file")
+    done = check_tree(root)
+    assert done.returncode == 0, done.stderr
+    assert done.stdout == "8\n"
+    # A name whose second line looks like a file the restore needs is no such file.
+    (root / "db.dump").unlink()
+    (root / "data" / "synapse" / "x\n- db.dump").write_text("not the dump")
+    done = check_tree(root)
+    assert done.returncode == 1
+    assert "备份文件里缺少 db.dump" in done.stderr
 
 
 @pytest.mark.parametrize("kind", ["symlink", "hard link", "fifo", "other path"])
@@ -409,8 +468,10 @@ BACKUP_FUNCTIONS = (
     "setting",
     "entries_of_listing",
     "check_entries",
-    "check_listing",
+    "has_signing_key",
+    "one_per_line",
     "safe_dir",
+    "on_home_path",
     "take_lock",
     "cleanup",
     "clear_leftovers",
@@ -453,6 +514,7 @@ def run_backup(
     tmp_path: Path,
     bin_dir: Path,
     *,
+    home: Path | None = None,
     dest: str = "",
     keep: str = "",
     running: bool = True,
@@ -461,8 +523,11 @@ def run_backup(
     cwd: Path | None = None,
     then: str = "",
 ) -> tuple[subprocess.CompletedProcess[str], list[str]]:
-    """backup with the stand-ins; ``then`` comes after the functions, to change one."""
-    home = tmp_path / "usir"
+    """backup with the stand-ins; ``then`` comes after the functions, to change one.
+
+    The install is ``home``, by default ``usir`` in ``tmp_path``, made up if not there.
+    """
+    home = home or tmp_path / "usir"
     if not home.exists():
         make_install(home)
     calls = tmp_path / "compose-calls"
@@ -472,7 +537,7 @@ def run_backup(
         BACKUP_FUNCTIONS,
         compose_stand_in(calls, running=running, dump=dump)
         + f"free_kb() {{ {free}; }}\n{then}\n"
-        + "STAGE='' PARTIAL='' SCRATCH='' STOP_DB=0 UNPACKING=''\nbackup",
+        + "STAGE='' PARTIAL='' SCRATCH='' STOP_DB=0 UNPACKING='' UNSAFE=''\nbackup",
         env={"HOME_DIR": str(home), "DEST": dest, "KEEP": keep},
         cwd=cwd,
         bin_dir=bin_dir,
@@ -648,6 +713,53 @@ def test_a_directory_like_tmp_above_the_backups_is_fine(tmp_path: Path, fake_age
     assert len(made(dest)) == 1
 
 
+@pytest.mark.parametrize("above", ["writable by its group", "another owner"])
+def test_an_install_below_a_directory_others_can_change_is_backed_up(
+    tmp_path: Path, fake_age: Path, above: str
+) -> None:
+    """Who can change a directory above the home can change the install itself.
+
+    So the backup is no safer for refusing: the walk up stops where a directory's path
+    meets the home's. Into the default directory, the one before an upgrade, and one
+    beside the home below the same directory.
+    """
+    srv = tmp_path / "srv"
+    srv.mkdir()
+    if above == "writable by its group":
+        srv.chmod(0o775)
+    else:
+        if os.geteuid() != 0:
+            pytest.skip("chown needs root")
+        os.chown(srv, 1000, 1000)  # the operator's own account, say
+    home = srv / "usir"
+    make_install(home)
+    upgrade, beside = home / "backups" / "before-upgrade", srv / "backups"
+    for dest in ("", str(upgrade), str(beside)):
+        done, _ = run_backup(tmp_path, fake_age, home=home, dest=dest)
+        assert done.returncode == 0, (dest, done.stderr)
+    assert len(made(home / "backups")) == 2  # with the old one
+    assert len(made(upgrade)) == 1 and len(made(beside)) == 1
+
+
+def test_a_backups_directory_others_can_change_stops_the_backup(
+    tmp_path: Path, fake_age: Path
+) -> None:
+    """Linked to a disk below a directory everyone can write to: its own message."""
+    home = tmp_path / "usir"
+    make_install(home)
+    shared = tmp_path / "shared"
+    (shared / "backups").mkdir(parents=True)
+    shared.chmod(0o777)
+    shutil.rmtree(home / "backups")
+    (home / "backups").symlink_to(shared / "backups")
+    done, calls = run_backup(tmp_path, fake_age)
+    assert done.returncode == 1
+    assert f"备份的目录 {shared}/backups 不能用：{shared} 的属主是 " in done.stderr
+    assert "chown root: 目录 && chmod go-w 目录" in done.stderr
+    assert "先备份到默认的" not in done.stderr  # this is the default
+    assert calls == []
+
+
 @pytest.mark.parametrize("kind", ["data on another disk", "a link inside", "a FIFO", "a device"])
 def test_what_a_restore_refuses_stops_the_backup_before_the_dump(
     tmp_path: Path, fake_age: Path, kind: str
@@ -715,6 +827,7 @@ def test_hard_links_go_in_as_copies(tmp_path: Path, fake_age: Path) -> None:
 
 
 def test_a_socket_is_left_out(tmp_path: Path, fake_age: Path) -> None:
+    """Without tar's note on it, which cron would mail every night."""
     home = tmp_path / "usir"
     make_install(home)
     with socket.socket(socket.AF_UNIX) as listening:
@@ -722,6 +835,73 @@ def test_a_socket_is_left_out(tmp_path: Path, fake_age: Path) -> None:
         done, _ = run_backup(tmp_path, fake_age)
     assert done.returncode == 0, done.stderr
     assert "data/synapse/socket" not in members(made(home / "backups")[-1])
+    assert "socket ignored" not in done.stderr
+
+
+def test_a_name_with_a_line_break_restores_as_backup_and_verify_said(
+    tmp_path: Path, fake_age: Path
+) -> None:
+    """A process of Synapse's may make such a name: backup, --verify and --unpack agree."""
+    home = tmp_path / "usir"
+    make_install(home)
+    odd = home / "data" / "synapse" / "media_store" / "a\nb"
+    odd.write_text("one file")
+    done, _ = run_backup(tmp_path, fake_age)
+    assert done.returncode == 0, done.stderr
+    new = made(home / "backups")[-1]
+    verified = verify(tmp_path, fake_age, new)
+    assert verified.returncode == 0, verified.stderr
+    assert "，11 个文件" in verified.stdout
+    unpacked, into = unpack(tmp_path, fake_age, new)
+    assert unpacked.returncode == 0, unpacked.stderr
+    assert (into / "data" / "synapse" / "media_store" / "a\nb").read_text() == "one file"
+
+
+def test_a_link_with_a_line_break_in_its_name_is_named_on_one_line(
+    tmp_path: Path, fake_age: Path
+) -> None:
+    home = tmp_path / "usir"
+    make_install(home)
+    (home / "data" / "synapse" / "l\nk").symlink_to(f"{DOMAIN}.signing.key")
+    done, calls = run_backup(tmp_path, fake_age)
+    assert done.returncode == 1
+    assert "恢复时也会被拒绝：data/synapse/l?k（共 1 个" in done.stderr
+    assert not [call for call in calls if "pg_dump" in call]
+
+
+def test_a_backup_without_the_servers_signing_key_is_not_left(
+    tmp_path: Path, fake_age: Path
+) -> None:
+    """--unpack would refuse it; a data disk that is not mounted gives such a backup."""
+    home = tmp_path / "usir"
+    make_install(home)
+    (home / "data" / "synapse" / f"{DOMAIN}.signing.key").unlink()
+    done, _ = run_backup(tmp_path, fake_age)
+    assert done.returncode == 1
+    assert f"备份里没有服务器的签名密钥 data/synapse/{DOMAIN}.signing.key" in done.stderr
+    assert "备份写好了" not in done.stdout
+    backups = home / "backups"
+    assert len(made(backups)) == 1  # the old one only
+    assert not list(backups.glob(".stage.*")) and not list(backups.glob(".*.partial"))
+
+
+def test_no_backup_while_a_restore_into_the_home_is_unfinished(
+    tmp_path: Path, fake_age: Path
+) -> None:
+    """Its database is empty: the backup would verify and hold no data."""
+    home = tmp_path / "usir"
+    make_install(home)
+    (home / ".restore-unfinished").write_text("")
+    done, calls = run_backup(tmp_path, fake_age, keep="1")
+    assert done.returncode == 2
+    assert f"{home} 里上次从备份恢复还没有做完" in done.stderr
+    assert "用同样的 install.sh --restore 和 --backup-key 再运行一次" in done.stderr
+    assert calls == []  # not even the database was started
+    assert len(made(home / "backups")) == 1  # and --keep 1 removed nothing
+
+
+def test_backup_and_install_mark_an_unfinished_restore_alike() -> None:
+    assert constants("backup.sh", "RESTORE_MARK") == constants("install.sh", "RESTORE_MARK")
 
 
 @pytest.mark.parametrize(
@@ -753,8 +933,8 @@ def test_too_little_room_stops_the_backup(
 UNPACK_FUNCTIONS = (
     "entries_of_listing",
     "entries_of_tree",
+    "one_per_line",
     "check_entries",
-    "check_listing",
     "manifest_value",
     "check_manifest",
     "server_of",
@@ -762,10 +942,15 @@ UNPACK_FUNCTIONS = (
     "list",
     "check_key",
     "tame",
+    "safe_dir",
+    "on_home_path",
     "cleanup",
     "unpack",
 )
-NOTHING_YET = "STAGE='' PARTIAL='' SCRATCH='' STOP_DB=0 UNPACKING=''"
+NOTHING_YET = "STAGE='' PARTIAL='' SCRATCH='' STOP_DB=0 UNPACKING='' UNSAFE=''"
+# Where backup.sh, run from this repository, takes its home to be by default: what a
+# --unpack by hand has.
+SCRIPTS_HOME = DEPLOY.parent
 
 
 def tar_of(root: Path, tarball: Path) -> Path:
@@ -782,16 +967,29 @@ def a_backup(tmp_path: Path) -> Path:
 
 
 def unpack(
-    tmp_path: Path, bin_dir: Path, backup: Path, *, key: Path | None = None, **env: str
+    tmp_path: Path,
+    bin_dir: Path,
+    backup: Path,
+    *,
+    key: Path | None = None,
+    into: Path | None = None,
+    **env: str,
 ) -> tuple[subprocess.CompletedProcess[str], Path]:
-    into = tmp_path / "into"
-    into.mkdir(exist_ok=True)
+    """--unpack into ``into``, by default ``into`` in ``tmp_path``, made if not there."""
+    into = into or tmp_path / "into"
+    into.mkdir(parents=True, exist_ok=True)
     key = key or fake_key(tmp_path / "backup_key")
     done = bash(
         "backup.sh",
         UNPACK_FUNCTIONS,
         f"{NOTHING_YET}\nunpack",
-        env={"UNPACK": str(backup), "INTO": str(into), "KEY": str(key), **env},
+        env={
+            "UNPACK": str(backup),
+            "INTO": str(into),
+            "KEY": str(key),
+            "HOME_DIR": str(SCRIPTS_HOME),
+            **env,
+        },
         bin_dir=bin_dir,
     )
     return done, into
@@ -912,7 +1110,11 @@ def test_verify_and_unpack_refuse_what_the_restore_would(
 
 
 def test_unpacking_tames_owners_and_modes(tmp_path: Path, fake_age: Path) -> None:
-    """A made-up backup cannot leave set-uid files, writable or someone else's directories."""
+    """A made-up backup cannot leave set-uid files, writable or someone else's directories.
+
+    Writable by a group neither: a group such as nobody's (65534, a group install.sh
+    uses) has members.
+    """
     tree = unpacked_tree(tmp_path / "backup.tree")
     secrets, synapse = tree / "secrets", tree / "data" / "synapse"
     (secrets / "suid-root").write_text("#!/bin/sh\n")
@@ -932,16 +1134,90 @@ def test_unpacking_tames_owners_and_modes(tmp_path: Path, fake_age: Path) -> Non
     done, into = unpack(tmp_path, fake_age, tar_of(tree, tmp_path / "backup.tar.age"))
     assert done.returncode == 0, done.stderr
     for path in into.rglob("*"):
-        assert not path.lstat().st_mode & 0o7002, path
-    assert oct((into / "secrets").stat().st_mode & 0o7777) == "0o775"
+        assert not path.lstat().st_mode & 0o7022, path
+    assert oct((into / "secrets").stat().st_mode & 0o7777) == "0o755"
     assert oct((into / "secrets" / "suid-root").stat().st_mode & 0o7777) == "0o755"
-    assert oct((into / "data" / "caddy" / "tmp").stat().st_mode & 0o7777) == "0o775"
+    assert oct((into / "data" / "synapse" / "shared").stat().st_mode & 0o7777) == "0o755"
+    assert oct((into / "data" / "caddy" / "tmp").stat().st_mode & 0o7777) == "0o755"
     if as_root:
         unpacked = into / "data" / "synapse"
         assert ((into / "secrets").stat().st_uid, (into / "secrets").stat().st_gid) == (0, 0)
         assert (unpacked / key.name).stat().st_uid == 991
         assert (unpacked / key.name).stat().st_gid == 991
         assert (unpacked / "shared").stat().st_uid == 70  # a known owner is kept
+
+
+def test_nobody_but_root_reaches_what_is_being_unpacked(tmp_path: Path, fake_age: Path) -> None:
+    """Made with mkdir, others could enter it and run a made-up backup's set-uid file.
+
+    The directory is root's alone before anything is unpacked into it, not only once
+    tame has run.
+    """
+    into = tmp_path / "into"
+    into.mkdir()
+    into.chmod(0o755)
+    modes = tmp_path / "modes"
+    done, _ = unpack(
+        tmp_path, fake_age, a_backup(tmp_path), AGE_PEEK=str(into), AGE_PEEK_TO=str(modes)
+    )
+    assert done.returncode == 0, done.stderr
+    # Once to check the listing, once to unpack.
+    assert modes.read_text().splitlines() == ["700", "700"]
+    assert oct(into.stat().st_mode & 0o7777) == "0o700"
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "writable by everyone",
+        "writable by its group",
+        "the directory above writable by everyone",
+        "another owner",
+    ],
+)
+def test_backups_are_unpacked_only_where_nobody_but_root_can_write(
+    tmp_path: Path, fake_age: Path, case: str
+) -> None:
+    shared = tmp_path / "shared"
+    into = shared / "into"
+    into.mkdir(parents=True)
+    mode = {"writable by everyone": 0o777, "writable by its group": 0o775}.get(case, 0o755)
+    into.chmod(mode)
+    if case == "the directory above writable by everyone":
+        shared.chmod(0o777)  # anyone may put another directory in its place
+    elif case == "another owner":
+        if os.geteuid() != 0:
+            pytest.skip("chown needs root")
+        os.chown(into, 1000, 1000)
+    done, _ = unpack(tmp_path, fake_age, a_backup(tmp_path), into=into)
+    assert done.returncode == 1
+    assert f"备份不能解开到 {into}：" in done.stderr
+    assert "mktemp -d" in done.stderr
+    assert list(into.iterdir()) == []
+    assert oct(into.stat().st_mode & 0o7777) == oct(mode)  # not made root's
+
+
+def test_a_restore_below_a_directory_others_can_change_unpacks(
+    tmp_path: Path, fake_age: Path
+) -> None:
+    """install.sh gives its home: the directories above it are the install's premise."""
+    srv = tmp_path / "srv"
+    srv.mkdir()
+    srv.chmod(0o775)
+    home = srv / "usir"
+    restore = home / ".restore"
+    restore.mkdir(parents=True)
+    restore.chmod(0o700)
+    backup = a_backup(tmp_path)
+    done, _ = unpack(tmp_path, fake_age, backup, into=restore, HOME_DIR=str(home))
+    assert done.returncode == 0, done.stderr
+    assert (restore / "db.dump").exists()
+    # By hand, with the script's own home, srv is a directory others can change.
+    shutil.rmtree(restore)
+    restore.mkdir()
+    refused, _ = unpack(tmp_path, fake_age, backup, into=restore)
+    assert refused.returncode == 1
+    assert f"备份不能解开到 {restore}：{srv} 的属主是 " in refused.stderr
 
 
 def age_keygen(*args: str) -> str:
@@ -966,9 +1242,14 @@ def test_a_backup_made_and_opened_with_the_real_age(tmp_path: Path) -> None:
     backup = tmp_path / "backup.tar.age"
     made = bash(
         "backup.sh",
-        (*LISTING_FUNCTIONS, "set_parts", "archive", "write_archive"),
+        (*LISTING_FUNCTIONS, "has_signing_key", "set_parts", "archive", "write_archive"),
         f'set_parts\nwrite_archive "{backup}"',
-        env={"HOME_DIR": str(home), "STAGE": str(stage), "RECIPIENTS": str(recipient)},
+        env={
+            "HOME_DIR": str(home),
+            "STAGE": str(stage),
+            "RECIPIENTS": str(recipient),
+            "DOMAIN": DOMAIN,
+        },
     )
     assert made.returncode == 0, made.stderr
     assert b"PGDMP" not in backup.read_bytes() and b"identity" not in backup.read_bytes()
@@ -983,13 +1264,7 @@ def test_a_backup_made_and_opened_with_the_real_age(tmp_path: Path) -> None:
     assert not (into / "secrets" / "backup_key").exists()
     other = tmp_path / "other_key"
     age_keygen("-o", str(other))
-    (tmp_path / "into2").mkdir()
-    refused = bash(
-        "backup.sh",
-        UNPACK_FUNCTIONS,
-        f"{NOTHING_YET}\nunpack",
-        env={"UNPACK": str(backup), "INTO": str(tmp_path / "into2"), "KEY": str(other)},
-    )
+    refused, _ = unpack(tmp_path, Path(age).parent, backup, key=other, into=tmp_path / "into2")
     assert refused.returncode == 1
     assert "备份文件解不开" in refused.stderr
 
@@ -1444,8 +1719,10 @@ def test_the_backup_and_its_key_stay_out_of_the_home(tmp_path: Path, inside: str
 
 
 FAKE_UNPACK = """#!/usr/bin/env bash
-# Stands in for backup.sh --unpack FILE --key KEY --into DIR: copies a prepared tree.
-# What backup.sh itself checks and tames has its tests above.
+# Stands in for backup.sh --unpack FILE --key KEY --into DIR: copies a prepared tree,
+# and keeps its arguments in $TREE.args. What backup.sh itself checks and tames has its
+# tests above.
+printf '%s\\n' "$*" >"$TREE.args"
 while [ $# -gt 0 ]; do
   case $1 in --into) into=$2 ;; esac
   shift
@@ -1487,6 +1764,12 @@ def test_a_restore_moves_the_backup_into_place(tmp_path: Path, fake_age: Path) -
     done = unpack_backup(tmp_path, fake_age)
     assert done.returncode == 0, done.stderr
     home = tmp_path / "usir"
+    # backup.sh checks .restore as a directory of this install (safe_dir): the
+    # directories above the home are the install's to trust, not the restore's.
+    assert (tmp_path / "tree.args").read_text() == (
+        f"--unpack {tmp_path}/backup.tar.age --key {tmp_path}/backup_key"
+        f" --into {home}/.restore --home {home}\n"
+    )
     # Until the database is back, the restore is a half-done one.
     assert (home / ".restore-unfinished").exists()
     # This machine's addresses are found again; the rest of the settings stay.
@@ -1527,7 +1810,11 @@ def test_what_a_restore_refuses(
 
 
 def test_a_restore_takes_only_the_settings_install_writes(tmp_path: Path, fake_age: Path) -> None:
-    """A made-up .env reaches neither docker compose nor install.sh, nor does its mode."""
+    """A made-up .env reaches neither docker compose nor install.sh, nor does its mode.
+
+    Nor does the image it names: until write_env, a docker compose run by hand in the
+    home finds none. A NUL byte does not make its lines "binary" and so lost.
+    """
     tree = unpacked_tree(tmp_path / "tree")
     env = tree / ".env"
     env.write_text(
@@ -1536,15 +1823,19 @@ def test_a_restore_takes_only_the_settings_install_writes(tmp_path: Path, fake_a
         "USIR_TLS='internal'\n"
         "USIR_PUBLIC_IP='192.0.2.10'\n"
         "USIR_RELAY_IP='10.0.0.5'\n"
+        "USIR_SYNAPSE_IMAGE='registry.example.org/other/synapse:latest'\n"
+        f"USIR_REVISION='{'d' * 40}'\n"
         "USIR_SOMETHING_ELSE='1'\n"
         "USIR_MAIL_FROM='a'b'\n"
         "USIR_SMTP_HOST='mail.example.org' # a remark\n"
         "export USIR_SMTP_USER='someone'\n"
+        "NOTE=\0\n"
         "USIR_BACKUP_KEY='1'\n"
     )
     env.chmod(0o4755)
     (tree / "secrets").chmod(0o777)
     (tree / "data" / "caddy").chmod(0o777)
+    (tree / "data" / "synapse").chmod(0o777)
     done = unpack_backup(tmp_path, fake_age, tree=tree)
     assert done.returncode == 0, done.stderr
     home = tmp_path / "usir"
@@ -1553,18 +1844,20 @@ def test_a_restore_takes_only_the_settings_install_writes(tmp_path: Path, fake_a
     assert restored.read_text() == kept
     assert oct(restored.stat().st_mode & 0o7777) == "0o644"
     assert not (home / ".restore" / ".env").exists()
-    for directory in (home / "secrets", home / "data" / "caddy"):
+    # As prepare_home has them, also while the restore is not done yet.
+    for directory in (home / "secrets", home / "data" / "caddy", home / "data" / "synapse"):
         assert oct(directory.stat().st_mode & 0o7777) == "0o700"
 
 
-def test_a_restore_keeps_every_setting_install_writes_but_the_addresses() -> None:
+def test_a_restore_keeps_every_setting_but_the_addresses_image_and_version() -> None:
+    """This machine's addresses are found again, the image and the version built anew."""
     install = (DEPLOY / "install.sh").read_text(encoding="utf-8")
     written = set(re.findall(r"USIR_([A-Z_]+)='", functions("install.sh", "write_env")))
     line = re.search(r'^RESTORED_SETTINGS="([^"]*)"$', install, re.M)
     assert line is not None
     kept = set(line.group(1).split())
     assert kept <= written
-    assert written - kept == {"PUBLIC_IP", "RELAY_IP"}
+    assert written - kept == {"PUBLIC_IP", "RELAY_IP", "SYNAPSE_IMAGE", "REVISION"}
 
 
 def test_a_restore_keeps_the_owners_and_groups_install_gives() -> None:

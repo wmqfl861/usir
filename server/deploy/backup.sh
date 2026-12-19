@@ -32,8 +32,9 @@
 # unencrypted in <home>/backups/.stage.* on this machine, readable by root
 # only, also when --to names another disk: no plain copy reaches the place
 # where backups are kept. A run that is cut off leaves it there and the next
-# run removes it; one run at a time (a lock in <home>/backups). Backups go only
-# into a directory that nobody but root can write to (safe_dir).
+# run removes it; one run at a time (a lock in <home>/backups). Backups go, and
+# --unpack unpacks, only into a directory that nobody but root can write to
+# (safe_dir). No backup is made while a restore into the install is unfinished.
 #
 # install.sh --restore FILE --backup-key KEYFILE puts a server back from a
 # backup, on a new machine or into an empty --home. It unpacks the file with
@@ -59,6 +60,9 @@ LOCK_WAIT=3600
 # group only).
 KNOWN_OWNERS="0 70 991 999"
 KNOWN_GROUPS="0 70 991 999 65534"
+# install.sh's mark of a restore not finished (its RESTORE_MARK): the files of a
+# backup are in place, the database is not back yet.
+RESTORE_MARK=.restore-unfinished
 
 say() { printf '==> %s\n' "$*"; }
 warn() { printf '注意：%s\n' "$*" >&2; }
@@ -81,7 +85,7 @@ usage() {
   --verify FILE   不备份，检查一个备份文件：解得开，该有的都有，没有不该有的
   --key KEYFILE   --verify 和 --unpack 用的密钥，默认 <安装目录>/secrets/backup_key
   --unpack FILE   检查一个备份文件，解开到 --into 给的空目录（install.sh --restore 用它）
-  --into DIR      --unpack 解开到哪个空目录
+  --into DIR      --unpack 解开到哪个空目录。只有 root 写得进去的目录才行，解开时改成只有 root 进得去
   --home DIR      安装目录，默认是这个脚本所在目录的上一级
   -h, --help      显示这段说明
 EOF
@@ -165,12 +169,21 @@ entries_of_listing() {
   }'
 }
 
-# entries_of_tree DIR: what lies under DIR, in the same form. Directories end in
-# a slash as in tar's listing; a regular file with more than one link shows as
-# "f", anything else by its find type, so neither passes check_entries.
+# entries_of_tree DIR: what lies under DIR, in the same form, one line each. A
+# line break in a name shows as "?" (tar's listing writes it as \n), so that a
+# name neither splits into two entries nor makes one up: a backup that holds
+# such a name restores, as backup and --verify said it would. Directories end
+# in a slash as in tar's listing; a regular file with more than one link shows
+# as "f", anything else by its find type, so neither passes check_entries.
 entries_of_tree() {
-  (cd "$1" && find . -mindepth 1 \( -type d -printf 'd %P/\n' \) -o \
-    \( -type f -links 1 -printf '- %P\n' \) -o -printf '%y %P\n')
+  (cd "$1" && find . -mindepth 1 \( -type d -printf 'd %P/\0' \) -o \
+    \( -type f -links 1 -printf '- %P\0' \) -o -printf '%y %P\0') | one_per_line
+}
+
+# one_per_line: names ended by NUL on standard input, one per line, a line break
+# in a name shown as "?".
+one_per_line() {
+  tr '\n\0' '?\n'
 }
 
 # check_entries: "type name" lines on standard input. Only directories and
@@ -213,10 +226,6 @@ check_entries() {
       print files + 0
     }
   '
-}
-
-check_listing() {
-  entries_of_listing | check_entries
 }
 
 manifest_value() {
@@ -302,10 +311,10 @@ verify() {
 
 # What a restore must not take from a backup as it is, whoever made it: other
 # owners and groups than KNOWN_OWNERS and KNOWN_GROUPS (and this user's, for
-# the tests), the set-uid, set-gid and sticky bits, and write access for
-# everyone. An unknown owner becomes root, with root's group; an unknown group,
-# the group of the owner's number. A backup of an install with odd modes still
-# restores.
+# the tests), the set-uid, set-gid and sticky bits, and write access for anyone
+# but the owner (a group such as nobody's has members). An unknown owner becomes
+# root, with root's group; an unknown group, the group of the owner's number. A
+# backup of an install with odd modes still restores.
 tame() {
   local id
   local -a owners=() groups=()
@@ -315,21 +324,29 @@ tame() {
   for id in $KNOWN_OWNERS; do
     find "$1" -mindepth 1 -uid "$id" \( "${groups[@]}" \) -exec chgrp "$id" {} +
   done
-  find "$1" -mindepth 1 -perm /7002 -exec chmod u-s,g-s,o-t,o-w {} +
+  find "$1" -mindepth 1 -perm /7022 -exec chmod u-s,g-s,g-w,o-t,o-w {} +
 }
 
 # install.sh --restore: the backup, checked, unpacked into an empty directory
 # with the owners and modes it was made with, and what came out checked again:
 # the file is decrypted twice, and one that changed in between must not bring in
 # what the first check did not see. Then what --verify checks, and tame. On a
-# failure the directory is emptied.
+# failure the directory is emptied. Until tame, a made-up backup's files are as
+# its maker chose (set-uid root, directories of other users), so nobody but root
+# may reach them: the directory, root's and safe_dir's, is made 0700 before
+# anything is unpacked into it, also when someone runs --unpack by hand.
 unpack() {
   [ -n "$INTO" ] && [ -d "$INTO" ] && [ -z "$(ls -A "$INTO")" ] ||
     die "--unpack 要用 --into 给出一个空目录" 2
   [ -n "$KEY" ] || die "--unpack 要用 --key 给出密钥" 2
   [ -r "$UNPACK" ] || die "读不到备份文件：$UNPACK" 2
   check_key "$KEY"
+  local home=$HOME_DIR
+  HOME_DIR=$(cd "$home" 2>/dev/null && pwd -P) || die "没有这个目录：$home" 2
   INTO=$(cd "$INTO" && pwd -P)
+  safe_dir "$INTO" ||
+    die "备份不能解开到 $INTO：$UNSAFE，root 以外的用户能在那里放下链接或者换掉目录，在解开的时候碰到备份里的文件。换一个只有 root 写得进去的空目录，比如用 mktemp -d 新建一个"
+  chmod 0700 "$INTO"
   SCRATCH=$(mktemp -d)
   trap cleanup EXIT
   say "检查备份文件 $(basename "$UNPACK")"
@@ -355,6 +372,7 @@ PARTIAL=""
 SCRATCH=""
 STOP_DB=0
 UNPACKING=""
+UNSAFE=""
 
 cleanup() {
   if [ -n "$STAGE" ]; then rm -rf "$STAGE"; fi
@@ -365,23 +383,35 @@ cleanup() {
 }
 
 # safe_dir DIR: nobody but root (the user running this) can put anything into
-# DIR or put another directory in its place, so that no link planted there
-# makes root write over another file. DIR and every directory above it belong
-# to root, and only their owner can write to them; above DIR, one that others
-# can write to is fine when only owners may rename and delete in it (the
-# sticky bit, as on /tmp).
+# DIR, a canonical path, or put another directory in its place, so that no link
+# planted there makes root write over another file or reach into what it
+# unpacks. DIR and the directories above it belong to root, and only their
+# owner can write to them; above DIR, one that others can write to is fine when
+# only owners may rename and delete in it (the sticky bit, as on /tmp). The walk
+# up stops where DIR's path meets the install's, at HOME_DIR or a directory
+# above it: whoever can change one of those can change the install itself
+# (compose.yaml, which root runs; the public key backups are made for), so a
+# backup cannot be safer than the install, and an install below a directory of
+# its operator's account, say, is backed up. Otherwise returns 1, with UNSAFE
+# naming the first directory that fails.
 safe_dir() {
-  local dir=$1 path=$1 me owner mode
+  local path=$1 me owner mode
   me=$(id -u)
   while :; do
     read -r owner mode <<<"$(stat -c '%u %a' -- "$path")"
     if { [ "$owner" != 0 ] && [ "$owner" != "$me" ]; } ||
-      { ((8#$mode & 8#022)) && { [ "$path" = "$dir" ] || ! ((8#$mode & 8#1000)); }; }; then
-      die "备份不能写到 $dir：$path 的属主是 $owner、权限是 $mode，root 以外的用户能在那里放下链接或者换掉目录，让备份改写别的文件。换一个只有 root 写得进去的目录（chown root: 目录 && chmod go-w 目录），或者先备份到默认的 <安装目录>/backups 再复制过去"
+      { ((8#$mode & 8#022)) && { [ "$path" = "$1" ] || ! ((8#$mode & 8#1000)); }; }; then
+      UNSAFE="$path 的属主是 $owner、权限是 $mode"
+      return 1
     fi
-    [ "$path" != / ] || break
     path=$(dirname "$path")
+    ! on_home_path "$path" || return 0
   done
+}
+
+# on_home_path DIR: DIR is HOME_DIR or a directory above it (/ always is).
+on_home_path() {
+  [ "$1" = / ] || [ "$1" = "$HOME_DIR" ] || [[ $HOME_DIR == "$1"/* ]]
 }
 
 # One backup at a time: cron and the backup before an upgrade can meet.
@@ -481,10 +511,10 @@ check_parts() {
   local -a odd
   for part in "${PARTS[@]}"; do
     [ -e "$HOME_DIR/$part" ] || [ -L "$HOME_DIR/$part" ] ||
-      die "$HOME_DIR/$part 不见了，做不出完整的备份：先用 install.sh 再运行一次"
+      die "$HOME_DIR/$part 不见了，做不出完整的备份：先用 install.sh 再运行一次。它在另一块磁盘上（它上面的目录是指向那块磁盘的链接）时，先看那块磁盘挂上了没有"
   done
   mapfile -t odd < <(cd "$HOME_DIR" && find "${PARTS[@]}" -path 'secrets/backup_key*' -prune -o \
-    ! -type d ! -type f ! -type s -print)
+    ! -type d ! -type f ! -type s -print0 | one_per_line)
   [ "${#odd[@]}" -gt 0 ] || return 0
   shown=$(printf '%s、' "${odd[@]:0:5}")
   die "这些不是目录或普通文件，进不了备份，恢复时也会被拒绝：${shown%、}（共 ${#odd[@]} 个，在 $HOME_DIR 里）。数据放在别的磁盘上时，把那块磁盘挂载到这个位置（mount，或者 mount --bind），不要用符号链接"
@@ -492,10 +522,12 @@ check_parts() {
 
 # The archive on standard output: MANIFEST and db.dump from STAGE first, then
 # PARTS of the install, without the backup key or a copy of it beside it. What
-# went in is listed in STAGE/listing, the way `tar -tv` lists it.
+# went in is listed in STAGE/listing, the way `tar -tv` lists it. A socket is
+# left out without tar's "socket ignored", which cron would mail every night:
+# check_parts lets nothing else through that tar ignores.
 archive() {
-  tar --numeric-owner --hard-dereference --anchored --exclude='secrets/backup_key*' \
-    -c -vv --index-file="$STAGE/listing" -f - \
+  tar --numeric-owner --hard-dereference --warning=no-file-ignored --anchored \
+    --exclude='secrets/backup_key*' -c -vv --index-file="$STAGE/listing" -f - \
     -C "$STAGE" MANIFEST db.dump -C "$HOME_DIR" "${PARTS[@]}"
 }
 
@@ -515,9 +547,12 @@ write_archive() {
     *) die "打包失败" ;;
   esac
   # By the rule of --unpack, so that no backup the restore would refuse counts
-  # as made: the install may have changed since check_parts.
-  check_listing <"$STAGE/listing" >/dev/null ||
+  # as made: the install may have changed since check_parts, and a data disk
+  # that is not mounted leaves the server's signing key out.
+  entries_of_listing <"$STAGE/listing" >"$STAGE/entries"
+  check_entries <"$STAGE/entries" >/dev/null ||
     die "打出来的备份恢复时会被拒绝（见上面），没有留下它：打包时进来了链接、特殊文件或者别的路径"
+  has_signing_key "$DOMAIN" "$STAGE/entries"
 }
 
 # Keep the newest KEEP backups of this server in DEST, by the time in their names.
@@ -535,6 +570,11 @@ prune() {
 }
 
 backup() {
+  # A restore stopped half way: the files of the backup, an empty database
+  # (start_database would make one). A backup of that would verify, hold no
+  # data, and push real ones out with --keep.
+  [ ! -e "$HOME_DIR/$RESTORE_MARK" ] ||
+    die "$HOME_DIR 里上次从备份恢复还没有做完（有 $RESTORE_MARK），数据库还没有恢复，现在做的备份里没有数据。先把恢复做完：用同样的 install.sh --restore 和 --backup-key 再运行一次，然后再备份" 2
   DOMAIN=$(setting USIR_DOMAIN)
   [ -n "$DOMAIN" ] || die "$HOME_DIR/.env 里没有服务器名"
   RECIPIENTS=$HOME_DIR/secrets/backup_recipient
@@ -542,13 +582,15 @@ backup() {
   local own=$HOME_DIR/backups
   install -d -m 0700 "$own"
   own=$(cd "$own" && pwd -P)
-  safe_dir "$own"
+  safe_dir "$own" ||
+    die "备份的目录 $own 不能用：$UNSAFE，root 以外的用户能在那里放下链接或者换掉目录，让备份改写别的文件。改成只有 root 写得进去：chown root: 目录 && chmod go-w 目录"
   DEST=${DEST:-$own}
   [[ $DEST == /* ]] || DEST=$PWD/$DEST
   # A directory of the operator's keeps its mode; the backups in it are root's.
   [ -d "$DEST" ] || install -d -m 0700 "$DEST"
   DEST=$(cd "$DEST" && pwd -P)
-  safe_dir "$DEST"
+  [ "$DEST" = "$own" ] || safe_dir "$DEST" ||
+    die "备份不能写到 $DEST：$UNSAFE，root 以外的用户能在那里放下链接或者换掉目录，让备份改写别的文件。换一个只有 root 写得进去的目录（chown root: 目录 && chmod go-w 目录），或者先备份到默认的 $own 再复制过去"
   take_lock "$own"
   trap cleanup EXIT
   clear_leftovers "$own"
