@@ -18,6 +18,8 @@ matrix-sdk 0.20.0 有高层的 `Recovery`（`client.encryption().recovery()`）�
 
 另外，SDK 现成的恢复交叉签名私钥的方法要么经 `SecretStore`（上面的问题），要么是导入秘密包（`Encryption::import_secrets_bundle`，扫码登录用的）。后者照单全收，不核对这些私钥是不是账号现在的那一套。
 
+更换密钥的第 5 步还要把房间密钥移进新的密钥备份版本、删掉旧版本（C7 的“更换密钥的做法”），恢复以后也要能从备份取回房间密钥。SDK 只能一个房间一个房间地取回（`Backups::download_room_keys_for_room`，本机没有备份密钥时什么也不做、也不报错；一次取回全部的方法不公开）；删版本只有 `Backups::disable_and_delete`，它一个个删当前版本，直到一个不剩。Matrix 的接口不列出一个账号有哪些备份版本。
+
 ## 决定
 
 1. 账号数据自己读写（`core/usir-matrix/src/recovery.rs`）：每次直接问服务器（`Account::fetch_account_data`，不用同步缓存的），写用 `set_account_data_raw`。每份密钥描述只取一次，检查过才交给 SDK 推导。
@@ -32,6 +34,10 @@ matrix-sdk 0.20.0 有高层的 `Recovery`（`client.encryption().recovery()`）�
 10. `set_secret_under` 写在 recovery 打开的那把密钥下面，默认的或者第 2 步加的那把：第 2 步之后、第 4 步之前，只给新口令看的秘密（C7 的 `org.usir.identity_chain`）这样写。`set_secret` 仍然只认默认的密钥。`cross_signing_master_secret` 只读主密钥的私钥（WP4 签身份声明用），也先比对公钥，对不上答 `USIR_MATRIX_CROSS_SIGNING_MISMATCH`。
 11. 重置交叉签名用 SDK 的 `Encryption::reset_cross_signing`，分两步。`start_cross_signing_reset` 生成新密钥、不带认证上传一次：服务器收下（账号还没有交叉签名）就完成；要 Matrix UIA、而且有只含 `org.usir.reauth` 一步的流程时，把 SDK 的句柄和 UIA 会话留在客户端的内存里；别的认证（别家的服务器、OAuth）答 `Unsupported`。`finish_cross_signing_reset` 带上 C3 二次验证的凭据重传（`auth = {type: org.usir.reauth, session, credential, identifier: {type: m.id.user, user}}`），成功之后 SDK 才把新私钥存进本机、签本机设备并上传签名。服务器拒绝凭据（UIA 的回答带着错误）答 `USIR_MATRIX_REAUTH_REFUSED`，句柄留着，同一个 UIA 会话再做一次二次验证就能再试；没有等着的重置答 `USIR_MATRIX_CROSS_SIGNING_RESET_NOT_STARTED`。新私钥存进密钥存储由调用方接着调 `enable_recovery`：它打得开默认密钥时就存在那把下面，App 自己的秘密不动。
 12. `discard_outbound_room_keys` 丢弃本机每个房间的外发 Megolm 会话（SDK 的 `Room::discard_room_key`），之后的消息用新会话（C7 的第 6 步）。
+13. 从密钥备份取回房间密钥（`restore_room_keys_from_backup`，PR 4c）按房间用 SDK 的 `Backups::download_room_keys_for_room`：它用本机存着的备份密钥和版本取这个房间在那个版本里的会话，经 SDK 的导入存进加密存储，记作已经备份在那个版本里；本机没有的、或者本机只从更晚的位置知道的会话才导入。房间是 `Client::rooms()` 里的每一个（加入的、被邀请的、敲门的和看到离开的），跳过知道不加密的，一个房间一次请求。开始之前核对本机持有服务器当前版本的备份密钥（本机记的版本就是当前版本，公钥对得上）：没有备份答 `M_NOT_FOUND`，没有密钥或者是更早版本的答新的 `USIR_MATRIX_BACKUP_KEY_MISSING`（Conflict），什么也不取。取回的个数从 SDK 的 `room_keys_for_room_stream` 数：下载之前订阅，SDK 在下载返回之前就把这次导入的会话发到这个通道上。带历史的邀请在建包之前也下载这个房间的备份、发到同一个通道上，所以每个房间的下载拿着客户端的 `history_lock`（带历史的邀请也拿着它），数到的只是这一次的。
+14. 从密钥备份导入的会话不算“见过被用到”（ADR 0009）：加密存储（`core/usir-matrix/src/stores.rs`）的 `save_inbound_group_sessions` 收到带备份版本的会话时一个也不记。从密钥包导入过的会话再从备份得到更早的位置时，SDK 把两份合并成一个、留着包的转发者数据，看上去还是从包里来的；不加这一道，它会被记成现在用过，下一次带历史的邀请就交出去。
+15. 删掉别的备份版本（`delete_other_key_backups`）靠 Synapse 的编号：每个账号的版本按 1、2、3 编号，新版本是这个账号用过的最大号加 1（删掉的也算），号不重用；按号读删掉的或者没有的版本答 404 `M_NOT_FOUND`。所以先像第 13 条一样核对本机持有当前版本的密钥（错误相同），再从当前版本的号减 1 往下到 1，逐个按号读版本信息（`GET /room_keys/version/{n}`），读得到就删（`DELETE`），删的时候答 404 也算删掉了。开始时的当前版本不删，比它大的号也不碰。当前版本的号不是这种写法（1 到 1000、不带符号和前导零的十进制数）时答 `Unsupported`，什么也不删：别家服务器的版本，或者一次要发上千个请求。
+16. 删之前等这台设备传完。`reset_key_backup` 用 SDK 的 `Backups::create`，它清掉本机每个会话的“已备份”标记，SDK 在之后每次同步完在后台把它们传进新版本，刚取回的也在内，App 重启后接着传。`delete_other_key_backups` 先数本机的会话是不是都在当前版本里了（加密存储的 `inbound_group_session_counts`），不全就让 SDK 传一轮（`Backups::wait_for_steady_state`）再数，最多三轮；上传出错答 `Network`（`USIR_CLIENT_NETWORK`），三轮之后还不全答 `Internal`，都什么也不删。所以第 5 步按 `restore_room_keys_from_backup`、`reset_key_backup`、`delete_other_key_backups` 的顺序做完时（C7 `identity.md`，形状和 WP4 对过），这台设备的会话都在新版本里了。请求都不重试：失败就停下，取回的、传了的、删掉的都留着，重做从头再来。
 
 ## 理由
 
@@ -42,20 +48,30 @@ matrix-sdk 0.20.0 有高层的 `Recovery`（`client.encryption().recovery()`）�
 - 分步的三个方法各自可以重做，中间夹着别的步骤（C3 的 `rotateKey`、重置交叉签名、发布身份声明），所以不能只有一个一次做完的 `change_recovery_secret`。第 4 步的检查不解默认密钥下的密文，只看新密钥下有没有、解不解得开：调用方这时手里只有新口令。
 - 重置分两步，是因为中间要用户做二次验证，可能要几分钟，C2 的方法不能挂着等。新私钥只在内存里，提交之前不落盘：App 停了就从 `start` 重来，代价只是再做一次二次验证，服务器和本机都不会只改了一半。
 - 新私钥存进密钥存储不放进 `finish`：重置有两种用法，更换密钥时存在默认密钥下，丢了口令时从头建一个新的密钥存储，`enable_recovery` 两种都对；`finish` 只管上传，失败和重做的规则简单。
+- 按房间下载、用 SDK 的导入：导入时 SDK 解密、核对、按位置合并、记下备份版本，和收到房间密钥走同一条路（第 2 条：密码学用 SDK 的）。一次取回全部（`GET /room_keys/keys`）的方法 SDK 不公开，自己写就要自己解密、导入，回答里还是账号全部的会话，同步过的房间之外的也要先下载。
+- 先核对密钥：SDK 没有密钥时下载什么也不做、也不报错，调用方会以为取回了。删的时候也核对，留下的才是这台设备往里备份的版本：别的设备或者服务器在这之间新建了版本时，这台设备不删掉它自己的那个。
+- 按号去问，不在本机记下建过哪些版本：别的设备建的、App 重装之前建的，本机都不知道。号是 Synapse 的做法，不是 Matrix 规范，所以只认它的写法，别家服务器的版本不删。
+- 先读再删：读删过的版本答 404，重做时只发读的请求。Synapse 对删过的版本再 `DELETE` 也答 200，每次都要拿这个账号备份的写锁，上传要等它。
+- 删之前等上传：先有新的一份，再删旧的。新版本建好以后，密钥存储里只有新版本的备份密钥（第 4 条），恢复也只认当前版本（第 6 条），旧版本别的设备反正用不上了；等上传是为了 `delete_other_key_backups` 返回之后，丢了这台设备也不丢它的会话，WP4 的更换密钥说明就是这样写的。SDK 的 `wait_for_steady_state` 只等一轮上传，正赶上上一轮刚结束时会立刻返回，所以每轮之后再数一遍。
 - 考虑过而没有选的做法：
   - 用 SDK 的 `SecretStore`、只在打开前检查一次描述：挡不住检查和推导之间的替换，换密钥时也删不掉旧密文。
   - 用 SDK 的 `Recovery`：一次做完、自己生成密钥，没法分步，也没法用调用方已有的恢复密钥。
   - 给 matrix-sdk-crypto 打补丁：理由同 ADR 0008，每次升级都要带着补丁。
   - 用 SDK 的 `Recovery::reset_identity` 重置：它接着自己新建密钥存储和密钥备份，不能分步，也不保留 App 自己的秘密。
   - 让 `set_secret` 也写在非默认的密钥下：第 4 步之后误用旧口令，秘密就回到旧密钥下面，还删了默认密钥下的那份。
+  - 一次 `GET /room_keys/keys` 取回全部再导入：见上。
+  - 用 SDK 的 `Backups::disable_and_delete` 删旧版本：它一个个删当前版本直到一个不剩，新版本也删掉。
+  - 不读、直接按号 `DELETE`：重做时每个号都写一次（见上）。
+  - 删的时候不等上传：返回时会话可能还只在这台设备上，App 也不知道什么时候传完。
 
 ## 影响
 
-- WP4：按 C2（`core/usir-types/src/crypto.rs`）调用 `enable_recovery`、`recover`、`change_recovery_secret`、`reset_key_backup`、`secret`、`set_secret`，每一步失败后可以用同样的参数重做。更换密钥用分步的 `add_recovery_key`、`set_default_recovery_key`、`remove_other_recovery_keys`，加上 `set_secret_under`、`cross_signing_master_secret`、`start_cross_signing_reset` 和 `finish_cross_signing_reset`、`discard_outbound_room_keys`（PR 4b，形状 WP4 看过）。第 5 步里把会话密钥移到新的备份版本、删掉旧版本在下一批（4c）。
+- WP4：按 C2（`core/usir-types/src/crypto.rs`）调用 `enable_recovery`、`recover`、`change_recovery_secret`、`reset_key_backup`、`secret`、`set_secret`，每一步失败后可以用同样的参数重做。更换密钥用分步的 `add_recovery_key`、`set_default_recovery_key`、`remove_other_recovery_keys`，加上 `set_secret_under`、`cross_signing_master_secret`、`start_cross_signing_reset` 和 `finish_cross_signing_reset`、`discard_outbound_room_keys`（PR 4b，形状 WP4 看过）。第 5 步的密钥备份按 `restore_room_keys_from_backup`、`reset_key_backup`、`delete_other_key_backups` 的顺序调用（PR 4c）：`restore_room_keys_from_backup` 和 `delete_other_key_backups` 在没有备份时答 `M_NOT_FOUND`，本机没有当前版本的密钥时答 `USIR_MATRIX_BACKUP_KEY_MISSING`（先 `recover`），删之前上传失败答 `USIR_CLIENT_NETWORK`，都可以重做。
 - 调试构建里 PBKDF2 推导一次要 8 秒（matrix-sdk-crypto 里的泛型代码没有优化）。`core/Cargo.toml` 让 sha2、hmac、pbkdf2 在调试构建里也优化，降到 2 秒；一致性测试大多用恢复密钥。
-- 恢复以后不自动从密钥备份取回房间密钥（客户端没有设下载策略，SDK 默认手动），和存档一起做。
+- 恢复以后不自动从密钥备份取回房间密钥（客户端没有设下载策略，SDK 默认手动）：要取回时调 `restore_room_keys_from_backup`；收到解不开的消息时自动去取，和存档一起做。
+- 移得过去的只是这台设备同步过的房间的会话：它登录之前就离开的房间不在 `Client::rooms()` 里，那些会话随旧版本删掉（WP4 在更换密钥的说明里写了这一点）。从 `reset_key_backup` 到 `delete_other_key_backups` 返回之间丢了这台设备，还没传进新版本的会话别的设备取不回（WP4 的威胁模型草稿记作 R15）。当前版本超过 1000 时删不了别的版本，答 `Unsupported`。
 - 读的迭代次数上限是 1000000：以后设置时的次数要提高到上限以上，先发布放宽上限的 App（C7）。
 - 假实现（`core/usir-testkit/src/matrix/secrets.rs`）照搬这些步骤和账号数据的样子，密码学是假的。一致性测试在两边都直接读改账号数据（`MatrixHarness::account_data`、`put_account_data`），所以两边要一致。
-- 验证：一致性测试 `secret_storage_needs_the_app_parameters`（改坏参数，包括 40 亿次迭代：要是先推导了，这条测试在真服务器上会卡住）、`interrupted_changes_can_be_run_again`（两种中断的状态）、`recovery_refuses_keys_of_another_identity`（抄来另一个账号的密钥存储）等 10 个，在假实现和本地 Synapse 上都跑。PR 4b 加了 `recovery_keys_change_in_steps`（每一步重做、第 4 步缺秘密时拒绝、只在新密钥下的秘密）、`the_master_key_comes_from_secret_storage`、`cross_signing_resets_after_a_second_verification`（拒绝凭据后再试、另一台设备的 `has_private_keys` 和 `device_signed` 变成 false、密钥存储里的旧私钥对不上、`enable_recovery` 存新的）、`first_cross_signing_keys_need_no_verification`（再 `start` 一次换掉等着的密钥，旧会话的凭据不算）、`outbound_room_keys_can_be_discarded`。去掉第 4 步的检查或者让丢弃什么也不做，对应的测试在 Synapse 上就失败。
+- 验证：一致性测试 `secret_storage_needs_the_app_parameters`（改坏参数，包括 40 亿次迭代：要是先推导了，这条测试在真服务器上会卡住）、`interrupted_changes_can_be_run_again`（两种中断的状态）、`recovery_refuses_keys_of_another_identity`（抄来另一个账号的密钥存储）等 10 个，在假实现和本地 Synapse 上都跑。PR 4b 加了 `recovery_keys_change_in_steps`（每一步重做、第 4 步缺秘密时拒绝、只在新密钥下的秘密）、`the_master_key_comes_from_secret_storage`、`cross_signing_resets_after_a_second_verification`（拒绝凭据后再试、另一台设备的 `has_private_keys` 和 `device_signed` 变成 false、密钥存储里的旧私钥对不上、`enable_recovery` 存新的）、`first_cross_signing_keys_need_no_verification`（再 `start` 一次换掉等着的密钥，旧会话的凭据不算）、`outbound_room_keys_can_be_discarded`。去掉第 4 步的检查或者让丢弃什么也不做，对应的测试在 Synapse 上就失败。PR 4c 加了 `room_keys_come_back_from_the_key_backup`（另一台设备取回之前读不出、之后读得出，看到离开的房间也取回，再取一次是 0）、`room_keys_move_to_a_new_key_backup_version`（第 5 步的三个调用中间不同步，删完新版本里就有全部会话、旧版本没了，每一步重做，第三台设备只靠新版本读出旧消息）、`key_backup_restores_need_the_current_key`（没有备份、没有密钥、更早版本的密钥，都什么也不取、不删；只有一个版本时不删它）、`restored_room_keys_count_as_unseen`（取回的会话，带历史的邀请不交出），以及单元测试 `sessions_from_the_key_backup_are_not_seen_used`、`key_backup_versions_are_counted_from_one`。故意改坏代码复核过：连当前版本一起删、删之前不核对密钥、删之前不等上传、从备份导入的会话记成用过，对应的测试在 Synapse 上就失败。
 - 开发服务器上的二次验证走 fakes 的 Google 替身：测试账号经它注册（`usir_testkit::devlogin::DevServer::google_login`），二次验证用 method google（`google_reauth`）。服务器按客户端地址限制 Google 登录和二次验证，所以只有重置的两个测试用这种账号。
-- 升级 SDK 时逐项核对：`SecretStorageKey::from_account_data` 在描述没有校验值时仍然不核对、它的错误种类（错误码按它分）、`new_from_passphrase` 的参数（单元测试 `the_sdk_sets_passphrase_keys_up_with_the_app_parameters`）、恢复密钥的写法（单元测试 `the_fake_writes_recovery_keys_like_the_sdk`）、`import_secrets_bundle` 仍然在导入备份密钥后接着备份、`import_secrets_unchecked` 仍然按给的私钥算出公钥，以及 `Backups::create` 仍然新建一个版本并开始备份；重置交叉签名：`reset_cross_signing` 在服务器不要认证时直接提交（返回 `None`），`CrossSigningResetHandle::auth` 在 UIA 的回答带着错误时立刻返回（不带错误时它每 0.5 秒重试、最长 2 分钟），失败时句柄里的新密钥还在，`AuthData::new` 对不认识的类型给自定义的认证数据；`Room::discard_room_key` 仍然让下一条消息换新会话。
+- 升级 SDK 时逐项核对：`SecretStorageKey::from_account_data` 在描述没有校验值时仍然不核对、它的错误种类（错误码按它分）、`new_from_passphrase` 的参数（单元测试 `the_sdk_sets_passphrase_keys_up_with_the_app_parameters`）、恢复密钥的写法（单元测试 `the_fake_writes_recovery_keys_like_the_sdk`）、`import_secrets_bundle` 仍然在导入备份密钥后接着备份、`import_secrets_unchecked` 仍然按给的私钥算出公钥，以及 `Backups::create` 仍然新建一个版本并开始备份；重置交叉签名：`reset_cross_signing` 在服务器不要认证时直接提交（返回 `None`），`CrossSigningResetHandle::auth` 在 UIA 的回答带着错误时立刻返回（不带错误时它每 0.5 秒重试、最长 2 分钟），失败时句柄里的新密钥还在，`AuthData::new` 对不认识的类型给自定义的认证数据；`Room::discard_room_key` 仍然让下一条消息换新会话；密钥备份（PR 4c）：`download_room_keys_for_room` 仍然用本机存的备份密钥和版本、没有密钥时什么也不做，导入时带着备份版本，返回之前把结果发到 `room_keys_for_room_stream` 的通道上（容量 100），一次取回全部仍然不公开；从密钥包导入的会话仍然不带备份版本存，合并时仍然留着旧会话的转发者数据；带历史的邀请仍然在建包之前下载这个房间的备份；`Backups::create` 仍然先清掉每个会话的已备份标记（`disable_backup`）；`wait_for_steady_state` 仍然自己开始一轮上传、等它传完，`inbound_group_session_counts` 和 SDK 挑要上传的会话仍然一致（SQLite 的存储不看版本）。升级 Synapse 时核对：备份的版本号仍然从 1 编号、不重用，按号读删掉的版本仍然答 404（`synapse/storage/databases/main/e2e_room_keys.py`）。
