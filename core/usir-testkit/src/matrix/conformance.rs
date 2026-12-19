@@ -241,6 +241,7 @@ macro_rules! matrix_conformance_tests {
             room_keys_come_back_from_the_key_backup,
             room_keys_move_to_a_new_key_backup_version,
             key_backup_restores_need_the_current_key,
+            restores_take_an_earlier_version_only_while_the_current_one_is_empty,
             key_backup_deletions_need_this_devices_upload,
             other_key_backups_go_past_gaps,
             restores_take_earlier_message_indexes,
@@ -3096,10 +3097,10 @@ pub async fn room_keys_come_back_from_the_key_backup(harness: &dyn MatrixHarness
 /// earlier messages from the new version alone.
 ///
 /// First a reset whose answer was lost leaves a version whose key no
-/// device holds; step 5 is then run again in its order: the restore takes
-/// the room keys of the version this device holds, the deletion refuses
-/// without the current key, and the reset run again makes a version this
-/// device holds. The restore and the deletion are run again also after
+/// device holds, with nothing in it; step 5 is then run again in its order:
+/// the restore takes the room keys of the version this device holds, the
+/// deletion refuses without the current key, and the reset run again makes
+/// a version this device holds. The restore and the deletion are run again also after
 /// they succeeded.
 pub async fn room_keys_move_to_a_new_key_backup_version(harness: &dyn MatrixHarness) {
     let (alice, bob, room) = shared_encrypted_room(harness).await;
@@ -3196,11 +3197,13 @@ pub async fn room_keys_move_to_a_new_key_backup_version(harness: &dyn MatrixHarn
 }
 
 /// Restoring room keys needs on this device the key of a version that the
-/// server still has, deleting the other key backup versions the key of the
-/// current one: without a key backup both fail with `M_NOT_FOUND`, without
-/// such a key with `USIR_MATRIX_BACKUP_KEY_MISSING`, and then nothing is
-/// deleted. With one version, the deletion leaves it. With the key, a
-/// restore still needs a completed sync (`USIR_MATRIX_NOT_SYNCED`).
+/// server still has (an earlier one while the current one holds no room
+/// keys, see `restores_take_an_earlier_version_only_while_the_current_one_is_empty`),
+/// deleting the other key backup versions the key of the current one:
+/// without a key backup both fail with `M_NOT_FOUND`, without such a key
+/// with `USIR_MATRIX_BACKUP_KEY_MISSING`, and then nothing is deleted. With
+/// one version, the deletion leaves it. With the key, a restore still needs
+/// a completed sync (`USIR_MATRIX_NOT_SYNCED`).
 pub async fn key_backup_restores_need_the_current_key(harness: &dyn MatrixHarness) {
     let alice = cross_signed_account(harness).await;
     assert_refused(
@@ -3268,7 +3271,7 @@ pub async fn key_backup_restores_need_the_current_key(harness: &dyn MatrixHarnes
             .crypto
             .restore_room_keys_from_backup()
             .await
-            .expect("a restore with the key of an earlier version the server still has"),
+            .expect("a restore with the key of an earlier version, the current one empty"),
         0
     );
     assert_refused(
@@ -3295,6 +3298,84 @@ pub async fn key_backup_restores_need_the_current_key(harness: &dyn MatrixHarnes
         codes::BACKUP_KEY_MISSING,
         "a restore with the key of a version the server no longer has",
     );
+}
+
+/// A restore with the key of an earlier key backup version reads that
+/// version only while the current one holds no room keys, as after a reset
+/// whose answer was lost. Once another device has started the current
+/// version and uploaded to it, the restore refuses with
+/// `USIR_MATRIX_BACKUP_KEY_MISSING` and imports nothing, instead of reading
+/// the earlier version: step 5 of a key rotation would go on to delete the
+/// current one unread. A recovery then brings the key of the current
+/// version from secret storage, and the restore reads it. A device that
+/// holds that key reads it in turn once a newer version with nothing in it
+/// is current.
+pub async fn restores_take_an_earlier_version_only_while_the_current_one_is_empty(harness: &dyn MatrixHarness) {
+    let (alice, bob, room) = shared_encrypted_room(harness).await;
+    let key = new_recovery_key(&alice);
+    alice.crypto.enable_recovery(&key).await.expect("enable recovery");
+    alice.crypto.reset_key_backup(&key).await.expect("a key backup");
+    let from_alice = send_text(&alice, &room, "from alice").await;
+    let from_bob = send_text(&bob, &room, "from bob").await;
+    sees_all(harness, &alice, &[&from_alice, &from_bob]).await;
+    let sessions = session_count(&alice, &room, &[&from_alice, &from_bob]).await;
+    let first = backed_up(harness, &alice, sessions).await;
+
+    // The second device holds the key of the first version; the first
+    // device starts another one and uploads its room keys there.
+    let second = recovered_device(harness, &alice, &key).await;
+    alice
+        .crypto
+        .reset_key_backup(&key)
+        .await
+        .expect("a new version on the first device");
+    let current = backed_up(harness, &alice, sessions).await;
+    assert_ne!(current.version, first.version);
+    assert_refused(
+        second.crypto.restore_room_keys_from_backup().await,
+        ErrorKind::Conflict,
+        codes::BACKUP_KEY_MISSING,
+        "a restore with the key of an earlier version while the current one holds room keys",
+    );
+    fetches_ciphertext(&second, &room, &from_alice).await;
+    assert_eq!(
+        second
+            .crypto
+            .recover(&key)
+            .await
+            .expect("recover the key of the current version"),
+        RecoveryOutcome::Complete
+    );
+    assert_eq!(
+        second
+            .crypto
+            .restore_room_keys_from_backup()
+            .await
+            .expect("restore from the current version"),
+        sessions
+    );
+    fetches(&second, &room, &from_alice, "from alice").await;
+    fetches(&second, &room, &from_bob, "from bob").await;
+
+    // A reset whose answer was lost leaves a newer version with nothing in
+    // it: a device that holds the key of the version before reads that one.
+    let third = recovered_device(harness, &alice, &key).await;
+    let lost = harness.add_key_backup(&alice).await;
+    assert_eq!(
+        harness.key_backup(&alice, None).await.map(|v| (v.version, v.count)),
+        Some((lost, 0))
+    );
+    fetches_ciphertext(&third, &room, &from_alice).await;
+    assert_eq!(
+        third
+            .crypto
+            .restore_room_keys_from_backup()
+            .await
+            .expect("restore from the version before the empty one"),
+        sessions
+    );
+    fetches(&third, &room, &from_alice, "from alice").await;
+    fetches(&third, &room, &from_bob, "from bob").await;
 }
 
 /// A device that restores the key of a newer key backup version while it

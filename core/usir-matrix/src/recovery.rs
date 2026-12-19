@@ -95,6 +95,14 @@ const MAX_SECRET_BYTES: usize = 64 * 1024;
 /// Secrets by name with their values, for storing under a key.
 type Values = Vec<(String, Zeroizing<Vec<u8>>)>;
 
+/// The server's current key backup version (`GET /room_keys/version`).
+struct CurrentBackup {
+    version: String,
+    info: RoomKeyBackupInfo,
+    /// How many room keys it holds.
+    count: u64,
+}
+
 fn wrong() -> UsirError {
     UsirError::new(
         ErrorKind::InvalidInput,
@@ -174,6 +182,16 @@ fn restorable_key_missing() -> UsirError {
         ErrorKind::Conflict,
         codes::BACKUP_KEY_MISSING,
         "this device does not hold the key of a key backup version the server still has",
+    )
+}
+
+/// As [`backup_key_missing`], for a restore with the key of an earlier
+/// version while the current one holds room keys, which it would not read.
+fn current_backup_unread() -> UsirError {
+    UsirError::new(
+        ErrorKind::Conflict,
+        codes::BACKUP_KEY_MISSING,
+        "this device holds the key of an earlier key backup version only, and the current one holds room keys",
     )
 }
 
@@ -638,16 +656,20 @@ impl Recovery<'_> {
         Ok(Some(keys))
     }
 
-    /// The server's current key backup version and its description; `None`
-    /// without a key backup.
-    async fn current_backup(&self) -> Result<Option<(String, RoomKeyBackupInfo)>> {
+    /// The server's current key backup version; `None` without a key
+    /// backup.
+    async fn current_backup(&self) -> Result<Option<CurrentBackup>> {
         match self.client.send(get_latest_backup_info::v3::Request::new()).await {
             Ok(response) => {
                 let info = response
                     .algorithm
                     .deserialize_as::<RoomKeyBackupInfo>()
                     .map_err(|_| UsirError::internal("the server sent a key backup that cannot be read"))?;
-                Ok(Some((response.version, info)))
+                Ok(Some(CurrentBackup {
+                    version: response.version,
+                    info,
+                    count: response.count.into(),
+                }))
             }
             Err(e) if e.client_api_error_kind() == Some(&RumaErrorKind::NotFound) => Ok(None),
             Err(e) => Err(http_error("read the key backup version", &e)),
@@ -655,11 +677,8 @@ impl Recovery<'_> {
     }
 
     /// The backup key this device holds, if it is the key of `current`.
-    async fn held_backup_key(
-        &self,
-        current: Option<&(String, RoomKeyBackupInfo)>,
-    ) -> Result<Option<Zeroizing<String>>> {
-        let Some((version, info)) = current else {
+    async fn held_backup_key(&self, current: Option<&CurrentBackup>) -> Result<Option<Zeroizing<String>>> {
+        let Some(current) = current else {
             return Ok(None);
         };
         let keys = self
@@ -668,7 +687,7 @@ impl Recovery<'_> {
             .await
             .map_err(|e| store_error("read the backup key", e))?;
         Ok(match (keys.decryption_key, keys.backup_version) {
-            (Some(key), Some(held)) if held == *version && key.backup_key_matches(info) => {
+            (Some(key), Some(held)) if held == current.version && key.backup_key_matches(&current.info) => {
                 Some(Zeroizing::new(key.to_base64()))
             }
             _ => None,
@@ -920,11 +939,11 @@ impl Recovery<'_> {
             .decrypt(BACKUP, &copies(self.client, BACKUP).await?)
             .unwrap_or(None);
         let backup = match (current, stored_backup) {
-            (Some((version, info)), Some(stored)) => std::str::from_utf8(&stored)
+            (Some(current), Some(stored)) => std::str::from_utf8(&stored)
                 .ok()
                 .and_then(|text| BackupDecryptionKey::from_base64(text).ok())
-                .filter(|key| key.backup_key_matches(&info))
-                .map(|key| (key, version)),
+                .filter(|key| key.backup_key_matches(&current.info))
+                .map(|key| (key, current.version)),
             _ => None,
         };
         if let Some((_, version)) = &backup {
@@ -1012,12 +1031,16 @@ impl Recovery<'_> {
     }
 
     /// The key backup version that this device holds the key of, when the
-    /// server still has it: the current one, or an earlier one when a newer
-    /// version was started that this device has no key of, as by a reset
-    /// whose answer was lost. A restore only adds room keys, so it may take
-    /// them from there.
+    /// server still has it: the current one, or an earlier one while the
+    /// current one holds no room keys, as after a reset whose answer was
+    /// lost (a version whose key no device holds). A restore only adds room
+    /// keys, and the current version would give none then. Once it holds
+    /// room keys, as after another device started it and uploaded to it,
+    /// only its key will do: a restore from the earlier version would leave
+    /// them unread, the caller could not tell, and the rest of step 5 of a
+    /// key rotation would delete them.
     async fn restorable_backup(&self) -> Result<String> {
-        let (current, current_info) = self.current_backup().await?.ok_or_else(no_backup)?;
+        let current = self.current_backup().await?.ok_or_else(no_backup)?;
         let keys = self
             .store
             .load_backup_keys()
@@ -1026,8 +1049,10 @@ impl Recovery<'_> {
         let (Some(key), Some(held)) = (keys.decryption_key, keys.backup_version) else {
             return Err(restorable_key_missing());
         };
-        let info = if held == current {
-            current_info
+        let info = if held == current.version {
+            current.info
+        } else if current.count > 0 {
+            return Err(current_backup_unread());
         } else {
             match self.client.send(get_backup_info::v3::Request::new(held.clone())).await {
                 Ok(response) => response
@@ -1047,7 +1072,7 @@ impl Recovery<'_> {
 
     /// The server's current key backup version, which this device must
     /// hold the key of.
-    async fn held_backup(&self) -> Result<(String, RoomKeyBackupInfo)> {
+    async fn held_backup(&self) -> Result<CurrentBackup> {
         let current = self.current_backup().await?.ok_or_else(no_backup)?;
         if self.held_backup_key(Some(&current)).await?.is_none() {
             return Err(backup_key_missing());
@@ -1158,7 +1183,7 @@ impl Recovery<'_> {
     /// and so on, and never gives a number twice: a version below the
     /// current one is either deleted already or deleted here.
     pub(crate) async fn delete_other_backups(&self) -> Result<()> {
-        let (version, _) = self.held_backup().await?;
+        let version = self.held_backup().await?.version;
         // Also when nothing can be deleted: returning tells the caller that
         // the upload is done.
         self.wait_for_upload(&version).await?;

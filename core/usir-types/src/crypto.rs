@@ -418,17 +418,31 @@ pub trait CryptoGateway: Send + Sync {
     /// Needs on this device the key of a version that the server still
     /// has: the current one, which [`Self::recover`] restores
     /// ([`RecoveryOutcome::Complete`]) and [`Self::reset_key_backup`] makes,
-    /// or an earlier one. Fails with `NotFound` (`M_NOT_FOUND`) when the
-    /// account has no key backup, and with `Conflict`
-    /// [`codes::BACKUP_KEY_MISSING`] when this device has no key or one of a
-    /// version the server no longer has. Then fails with `Conflict`
-    /// [`codes::NOT_SYNCED`] while this device has not completed a sync: it
-    /// knows no rooms yet, and 0 would read as "it had them all". Nothing
-    /// is imported then. An earlier version counts so that step 5 of a key
-    /// rotation can be run again in its order after a
-    /// [`Self::reset_key_backup`] whose answer was lost: the server then has
-    /// a newer version whose key no device holds, and the restore takes the
-    /// room keys of the version before it, which this device holds.
+    /// or an earlier one while the current one holds no room keys. Fails
+    /// with `NotFound` (`M_NOT_FOUND`) when the account has no key backup,
+    /// and with `Conflict` [`codes::BACKUP_KEY_MISSING`] when this device has
+    /// no key, one of a version the server no longer has, or one of an
+    /// earlier version while the current one holds room keys; then
+    /// [`Self::recover`] first, as a device that starts a version stores its
+    /// key in secret storage. When that answers
+    /// [`RecoveryOutcome::WithoutKeyBackup`], secret storage holds no key of
+    /// the current version, as when the [`Self::reset_key_backup`] that
+    /// started it failed before storing it and was not run again: only the
+    /// device it ran on can read that version, and a run there again stores
+    /// a key. Then fails with `Conflict` [`codes::NOT_SYNCED`] while this
+    /// device has not completed a sync: it knows no rooms yet, and 0 would
+    /// read as "it had them all". Nothing is imported then.
+    ///
+    /// An earlier version counts so that step 5 of a key rotation can be
+    /// run again in its order after a [`Self::reset_key_backup`] whose
+    /// answer was lost: the server then has a newer version whose key no
+    /// device holds and which holds nothing, and the restore takes the room
+    /// keys of the version before it, which this device holds. Once the
+    /// current version holds room keys, as after another device started it
+    /// and uploaded to it, only its key will do: a restore from the earlier
+    /// version would leave them unread, and the rest of step 5 deletes
+    /// them. So a restore that succeeds has read the current version, or an
+    /// earlier one while the current one held nothing.
     ///
     /// The imported sessions count as backed up in that version, and not
     /// as seen used: a history invite

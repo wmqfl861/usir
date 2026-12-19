@@ -189,6 +189,16 @@ fn restorable_key_missing() -> UsirError {
     )
 }
 
+/// As [`backup_key_missing`], for a restore with the key of an earlier
+/// version while the current one holds room keys, which it would not read.
+fn current_backup_unread() -> UsirError {
+    UsirError::new(
+        ErrorKind::Conflict,
+        codes::BACKUP_KEY_MISSING,
+        "this device holds the key of an earlier key backup version only, and the current one holds room keys",
+    )
+}
+
 fn not_synced() -> UsirError {
     UsirError::new(
         ErrorKind::Conflict,
@@ -1075,12 +1085,12 @@ impl Server {
 
     /// The version whose key `device` holds, when the server still has it,
     /// as the real client checks before a restore: also an earlier version
-    /// than the current one.
+    /// than the current one, while the current one holds no room keys.
     fn restorable_backup(&self, user: &UserId, device: &DeviceId) -> Result<u64> {
         let account = self.accounts.get(user).ok_or_else(unknown_token)?;
-        if account.key_backups.current().is_none() {
+        let Some((current, current_backup)) = account.key_backups.current() else {
             return Err(no_backup());
-        }
+        };
         let held = account
             .devices
             .get(device)
@@ -1088,6 +1098,9 @@ impl Server {
             .backup_key
             .as_ref()
             .ok_or_else(restorable_key_missing)?;
+        if held.version != current && !current_backup.room_keys.is_empty() {
+            return Err(current_backup_unread());
+        }
         account
             .key_backups
             .versions
