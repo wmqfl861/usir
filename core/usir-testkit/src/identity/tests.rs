@@ -9,7 +9,7 @@ use std::time::Duration;
 use futures::executor::block_on;
 use futures::{FutureExt, StreamExt};
 use usir_types::Timestamp;
-use usir_types::crypto::{OwnCrossSigning, PeerCrossSigning};
+use usir_types::crypto::{OwnCrossSigning, PeerCrossSigning, RecoveryPassphrase, RecoverySecret};
 use usir_types::identity::{ContactAction, Registration};
 
 use super::*;
@@ -151,13 +151,14 @@ impl Setup {
 
     /// The account of `phone` resets cross-signing, as the app does after
     /// rotating the key, on the device that `FakeMatrix::replace_identity`
-    /// returns: it holds the new keys and gets the key identity with its
-    /// chain (see the module docs). The old phone is no longer signed.
-    /// Publishes nothing.
-    fn reset_cross_signing(&self, phone: &Phone, seed: u64) -> Phone {
+    /// returns: it holds the new keys, gets the key identity with its chain
+    /// and records the reset (see the module docs). The old phone is no
+    /// longer signed. Publishes nothing.
+    async fn reset_cross_signing(&self, phone: &Phone, seed: u64) -> Phone {
         let matrix = self.server.replace_identity(&phone.user_id()).unwrap();
         let identity = self.provider(&matrix, seed);
         identity.copy_key_identity_from(&phone.identity);
+        identity.record_cross_signing_reset().await.unwrap();
         Phone {
             matrix,
             identity,
@@ -170,7 +171,7 @@ impl Setup {
     /// master key, on the phone returned.
     async fn rotate(&self, phone: &Phone, seed: u64) -> Phone {
         phone.identity.rotate_key(MnemonicLanguage::English).await.unwrap();
-        let rotated = self.reset_cross_signing(phone, seed);
+        let rotated = self.reset_cross_signing(phone, seed).await;
         rotated.identity.publish_declaration().await.unwrap();
         rotated
     }
@@ -340,6 +341,11 @@ fn confirmation(
 
 fn code(error: UsirError) -> (ErrorKind, String) {
     (error.kind, error.code)
+}
+
+/// What opens secret storage: in the app the passphrase a seed derives.
+fn passphrase(text: &str) -> RecoverySecret {
+    RecoverySecret::Passphrase(RecoveryPassphrase::new(text.to_owned()).unwrap())
 }
 
 /// The events sent so far.
@@ -780,7 +786,7 @@ fn a_declaration_the_server_does_not_keep_is_an_error() {
         // A rotation then leaves the declaration outdated, and the phone
         // that reset cross-signing for it says so.
         alice.identity.rotate_key(MnemonicLanguage::English).await.unwrap();
-        let rotated = setup.reset_cross_signing(&alice, 36);
+        let rotated = setup.reset_cross_signing(&alice, 36).await;
         let dropped = rotated.identity.publish_declaration().await.unwrap_err();
         assert_eq!(
             code(dropped),
@@ -871,7 +877,7 @@ fn the_own_declaration_is_checked_against_the_chain_and_cross_signing() {
             code(refused),
             (ErrorKind::Conflict, codes::CROSS_SIGNING_NOT_RESET.into())
         );
-        let rotated = setup.reset_cross_signing(&alice, 42);
+        let rotated = setup.reset_cross_signing(&alice, 42).await;
         assert_eq!(
             rotated.identity.check_own_declaration().await.unwrap(),
             OwnDeclaration::Outdated
@@ -2053,7 +2059,7 @@ fn a_rotation_is_declared_only_after_cross_signing_is_reset() {
         // Alice's app resets cross-signing and declares the longer chain with
         // the new master key: one change Bob is asked about. The old master
         // key binds nothing any more.
-        let alice = setup.reset_cross_signing(&alice, 169);
+        let alice = setup.reset_cross_signing(&alice, 169).await;
         alice.identity.publish_declaration().await.unwrap();
         let k1 = alice.identity.chain()[1].clone();
         let rotated = bob.check(&alice_id).await;
@@ -2065,6 +2071,144 @@ fn a_rotation_is_declared_only_after_cross_signing_is_reset() {
             .network
             .set_declaration(&alice_id, declared(&alice_id, &other_rotation, &master_key, START + 2));
         assert_eq!(reason(&bob.check(&alice_id).await), "master_key_mismatch");
+    });
+}
+
+/// The review of WP4's follow-up, important 1, turned around. The server
+/// deletes or spoils `org.usir.identity_chain` and shows a phone restored
+/// with the new mnemonic the account data of a rotation halfway: the old
+/// master key on the account, its private keys already copied under the new
+/// passphrase's key (step 2). The phone did not rotate itself. Declaring the
+/// new chain with that master key would give it back to whoever holds the
+/// old seed, so nothing but a secret that records this chain with this
+/// master key, or a reset on this phone, lets it publish.
+#[test]
+fn a_phone_restored_without_the_chain_secret_resets_cross_signing_first() {
+    let setup = Setup::new();
+    block_on(async {
+        let alice = setup.key_account(185).await;
+        let alice_id = alice.user_id();
+        let old_master_key = alice.master_key().await;
+        let k0 = alice.identity.chain()[0].clone();
+        let old = passphrase("the passphrase of the old seed");
+        alice.matrix.enable_recovery(&old).await.unwrap();
+
+        // Step 2 of the rotation: every secret, the old master key's private
+        // keys too, gets a copy under the new passphrase's key, and the new
+        // chain goes into org.usir.identity_chain without a master key.
+        alice.identity.rotate_key(MnemonicLanguage::English).await.unwrap();
+        let new = passphrase("the passphrase of the new seed");
+        alice.matrix.add_recovery_key(&old, &new).await.unwrap();
+        let chain = alice.identity.chain();
+        assert_eq!(
+            setup.network.identity_chain(&alice_id),
+            Some(FakeIdentityChain::Kept {
+                chain: chain.clone(),
+                master_key: None,
+            })
+        );
+
+        // A phone restored with the new mnemonic takes the old master key's
+        // private keys from secret storage, signs itself with them, and gets
+        // the chain (from the declaration of the current key, say). Then the
+        // server deletes the secret.
+        let restored = setup.phone(186);
+        restored.log_in(&setup.server, &alice_id).await;
+        restored.matrix.recover(&new).await.unwrap();
+        restored.identity.copy_key_identity_from(&alice.identity);
+        let own = restored.matrix.own_cross_signing().await.unwrap();
+        assert!(own.has_private_keys && own.device_signed);
+        assert_eq!(own.master_key.as_ref(), Some(&old_master_key));
+        setup.network.set_identity_chain(&alice_id, None);
+
+        // Neither the restored phone nor Alice's, which rotated but did not
+        // reset, declares the new chain with the old master key, whatever
+        // the profile shows: the declaration of the shorter chain, or Alice's
+        // last one, of the new chain with the master key of a reset the
+        // server undid.
+        let halfway = setup.network.declaration(&alice_id);
+        let reset_undone = declared(&alice_id, &chain, &MasterKey::new("fakemasterkey-undone"), START + 1);
+        let spoiled = [
+            None,
+            Some(FakeIdentityChain::Unreadable),
+            // The value of step 2, shown again.
+            Some(FakeIdentityChain::Kept {
+                chain: chain.clone(),
+                master_key: None,
+            }),
+            // The chain with the master key of the reset the server undid.
+            Some(FakeIdentityChain::Kept {
+                chain: chain.clone(),
+                master_key: Some(MasterKey::new("fakemasterkey-undone")),
+            }),
+            // The value from before the rotation, under the old key.
+            Some(FakeIdentityChain::Kept {
+                chain: vec![k0.clone()],
+                master_key: Some(old_master_key.clone()),
+            }),
+        ];
+        for secret in spoiled {
+            setup.network.set_identity_chain(&alice_id, secret.clone());
+            for shown in [halfway.clone(), reset_undone.clone()] {
+                setup.network.set_declaration(&alice_id, shown.clone());
+                for phone in [&restored, &alice] {
+                    assert_eq!(
+                        phone.identity.check_own_declaration().await.unwrap(),
+                        OwnDeclaration::NotReset,
+                        "{secret:?}"
+                    );
+                    let refused = phone.identity.publish_declaration().await.unwrap_err();
+                    assert_eq!(
+                        code(refused),
+                        (ErrorKind::Conflict, codes::CROSS_SIGNING_NOT_RESET.into()),
+                        "{secret:?}"
+                    );
+                    assert_eq!(setup.network.declaration(&alice_id), shown, "{secret:?}");
+                }
+            }
+        }
+
+        // After resetting cross-signing itself, the restored phone declares
+        // the new chain with its new master key, and the secret records it.
+        setup.network.set_declaration(&alice_id, halfway);
+        let reset = setup.reset_cross_signing(&restored, 187).await;
+        reset.identity.publish_declaration().await.unwrap();
+        let new_master_key = reset.master_key().await;
+        assert_eq!(
+            setup.network.identity_chain(&alice_id),
+            Some(FakeIdentityChain::Kept {
+                chain: chain.clone(),
+                master_key: Some(new_master_key.clone()),
+            })
+        );
+        // Later than Alice's declaration of the shorter chain.
+        assert_eq!(
+            setup.network.declaration(&alice_id),
+            declared(&alice_id, &chain, &new_master_key, START + 1)
+        );
+
+        // A phone restored after that may declare it again while the secret
+        // records it, and resets first once the secret is gone: only the
+        // secret vouches for a master key this phone did not make.
+        reset.matrix.enable_recovery(&new).await.unwrap();
+        let later = setup.phone(188);
+        later.log_in(&setup.server, &alice_id).await;
+        later.matrix.recover(&new).await.unwrap();
+        later.identity.copy_key_identity_from(&reset.identity);
+        assert_eq!(
+            later.identity.check_own_declaration().await.unwrap(),
+            OwnDeclaration::Published
+        );
+        setup.network.set_identity_chain(&alice_id, None);
+        assert_eq!(
+            later.identity.check_own_declaration().await.unwrap(),
+            OwnDeclaration::NotReset
+        );
+        // The phone that made the master key still vouches for it.
+        assert_eq!(
+            reset.identity.check_own_declaration().await.unwrap(),
+            OwnDeclaration::Published
+        );
     });
 }
 

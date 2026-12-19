@@ -76,11 +76,15 @@ pub mod codes {
     /// have replaced the account's cross-signing identity. Nothing is
     /// signed; warn the user (`Conflict`).
     pub const CROSS_SIGNING_NOT_HELD: &str = "USIR_SECURITY_CROSS_SIGNING_NOT_HELD";
-    /// The key was rotated, and the account's master key is one this key
-    /// identity declared with an earlier chain: reset cross-signing first,
-    /// then publish (`identity.md`, "更换密钥的做法"). The app never declares
-    /// a new chain with an old master key, whose private key whoever holds
-    /// the old seed can have too (`Conflict`).
+    /// The key was rotated, and this device does not know that the
+    /// account's master key was made once the chain had its current length:
+    /// `org.usir.identity_chain` does not record this chain with this master
+    /// key, and this device did not make the master key by resetting
+    /// cross-signing on this chain. Reset cross-signing first, then publish
+    /// (`identity.md`, "发布身份声明", condition 4). The app never declares a
+    /// new chain with a master key it cannot vouch for: the private key of
+    /// an old one is under the old seed's key, which whoever holds that seed
+    /// opens (`Conflict`).
     pub const CROSS_SIGNING_NOT_RESET: &str = "USIR_SECURITY_CROSS_SIGNING_NOT_RESET";
     /// The logged-in account is not the account of this device's key
     /// identity (`Conflict`).
@@ -251,10 +255,17 @@ pub enum OwnDeclaration {
     /// the account's cross-signing identity. Warn the user like a contact's
     /// warning; never publish for it.
     NotHeld,
-    /// This device rotated the key, and the account's master key is one this
-    /// key identity declared with an earlier chain: reset cross-signing,
-    /// then publish (`identity.md`, "更换密钥的做法"). Until then contacts
-    /// see the declaration of the earlier chain.
+    /// The chain is not empty (the key was rotated), and this device does
+    /// not know that the account's master key was made once the chain had
+    /// its current length (`identity.md`, "发布身份声明", condition 4): the
+    /// secret `org.usir.identity_chain` does not record this chain with this
+    /// master key (it is missing, does not decrypt or read, has no master
+    /// key, or records another master key or another chain), and this device
+    /// did not make the master key itself by resetting cross-signing on this
+    /// chain. So after a rotation on this device until cross-signing is
+    /// reset, and on a phone restored with the new mnemonic whose server
+    /// deleted or spoiled the secret: reset cross-signing, then publish.
+    /// Until then contacts see the declaration in the profile.
     NotReset,
     /// The profile shows a valid declaration of the root ID that forks off
     /// this device's chain at a key it rotated away from: someone who holds
@@ -810,7 +821,11 @@ pub trait IdentityProvider: Send + Sync {
     ///
     /// Signs only when the logged-in account is the key identity's and this
     /// device holds the private keys of the account's master key and is
-    /// signed by it. Its `ts` is the later of the start of the day (UTC) and
+    /// signed by it; after a rotation, also only when this device can vouch
+    /// that the master key was made once the chain had its current length
+    /// (see [`OwnDeclaration::NotReset`]), and then the master key goes into
+    /// `org.usir.identity_chain` with the chain before the declaration is
+    /// written. Its `ts` is the later of the start of the day (UTC) and
     /// one more than that of every declaration this key identity made
     /// before, taken only from this device's memory and from a declaration
     /// of this device's current chain whose signatures verify: only the
@@ -828,8 +843,9 @@ pub trait IdentityProvider: Send + Sync {
     /// another account, [`codes::NO_CROSS_SIGNING`] before cross-signing is
     /// set up, [`codes::CROSS_SIGNING_NOT_HELD`] when this device does not
     /// hold the master key's private keys or is not signed by it,
-    /// [`codes::CROSS_SIGNING_NOT_RESET`] after a rotation until
-    /// cross-signing is reset; and with `Unavailable`
+    /// [`codes::CROSS_SIGNING_NOT_RESET`] after a rotation while nothing
+    /// vouches for the master key ([`OwnDeclaration::NotReset`]); and with
+    /// `Unavailable`
     /// ([`codes::DECLARATION_NOT_KEPT`]) when the profile does not show the
     /// declaration afterwards.
     async fn publish_declaration(&self) -> Result<()>;

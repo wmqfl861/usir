@@ -35,9 +35,12 @@
 //!   way past an unbound key identity; the chain counts only when the
 //!   declaration ends with the current key scanned, which for an unbound key
 //!   identity is kept for the first declaration seen later;
-//! - a rotation that publishes only after cross-signing was reset, because
-//!   the app never declares a longer chain with a master key declared
-//!   before;
+//! - after a rotation, a declaration only of a master key this device can
+//!   vouch for: one that `org.usir.identity_chain` records with the current
+//!   chain, or one the device made itself by resetting cross-signing on it.
+//!   A secret that is missing, does not read, has no master key yet, or
+//!   records another master key or chain vouches for nothing, so a phone
+//!   restored with the new mnemonic resets cross-signing first;
 //! - the same root ID on another account, only recognised, after checking
 //!   the accounts it is known from again;
 //! - a profile that cannot be fetched is an error, not a missing declaration;
@@ -56,20 +59,23 @@
 //! Besides the interface, the fakes have controls only tests use: a device
 //! rotates its key ([`FakeIdentity::rotate_key`]), another device gets the
 //! key identity with its chain ([`FakeIdentity::copy_key_identity_from`]),
-//! devices change ([`FakeIdentity::devices_changed`]), this device cannot
-//! open the account's secret storage
-//! ([`FakeIdentity::set_record_key_available`]); and what a
-//! dishonest or unreachable server could do: replace, remove or show again a
-//! declaration ([`FakeIdentityNetwork::set_declaration`]), not keep one that
-//! was written ([`FakeIdentityNetwork::keep_declarations`]), not answer
-//! ([`FakeIdentityNetwork::set_reachable`]), and replace the record key
-//! ([`FakeIdentityNetwork::reset_record_key`]).
+//! a device reset cross-signing for its chain
+//! ([`FakeIdentity::record_cross_signing_reset`]), devices change
+//! ([`FakeIdentity::devices_changed`]), this device cannot open the
+//! account's secret storage ([`FakeIdentity::set_record_key_available`]);
+//! and what a dishonest or unreachable server could do: replace, remove or
+//! show again a declaration ([`FakeIdentityNetwork::set_declaration`]), not
+//! keep one that was written ([`FakeIdentityNetwork::keep_declarations`]),
+//! not answer ([`FakeIdentityNetwork::set_reachable`]), replace the record
+//! key ([`FakeIdentityNetwork::reset_record_key`]), and delete or spoil
+//! `org.usir.identity_chain` ([`FakeIdentityNetwork::set_identity_chain`]).
 //!
 //! A device that resets cross-signing itself is, for now, the client that
 //! `FakeMatrix::replace_identity` returns: it holds the new private keys.
-//! Restoring or copying the key identity there makes it Alice's new device.
-//! Once the fake Matrix server can reset cross-signing for a device of the
-//! account (WP3), a rotation does it itself.
+//! Restoring or copying the key identity there and recording the reset
+//! makes it Alice's new device. Once the fake Matrix server can reset
+//! cross-signing for a device of the account (WP3), a rotation does it
+//! itself.
 
 use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hasher};
@@ -146,6 +152,26 @@ pub enum FakeDeclaration {
     },
 }
 
+/// The secret `org.usir.identity_chain` of a key identity's account
+/// (`identity.md`, "更换密钥的做法"), as the fake keeps it in the account's
+/// secret storage. The server keeps it as account data, so it can delete it
+/// or put something else there ([`FakeIdentityNetwork::set_identity_chain`]);
+/// it cannot write a value that decrypts under a key it does not hold.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FakeIdentityChain {
+    /// What the app writes: the keys of the chain, root key first, and the
+    /// master key declared with it, `None` from the rotation that made the
+    /// chain until cross-signing is reset for it.
+    Kept {
+        /// The keys of the chain, root key first.
+        chain: Vec<IdentityPublicKey>,
+        /// The master key declared with the chain, if any yet.
+        master_key: Option<MasterKey>,
+    },
+    /// Something that does not decrypt or does not read as the secret.
+    Unreadable,
+}
+
 /// The profiles and secret storage of every account, shared by all
 /// [`FakeIdentity`]s of a test. Clones are the same network.
 #[derive(Clone, Default)]
@@ -161,10 +187,8 @@ struct Network {
     unreachable: HashSet<String>,
     /// Accounts whose server drops the declarations written.
     dropping: HashSet<UserId>,
-    /// The master keys the key identity's own devices declared, with the
-    /// number of keys of the chain: what the app keeps in
-    /// `org.usir.identity_chain` (`identity.md`).
-    declared: HashMap<UserId, Vec<(usize, MasterKey)>>,
+    /// The secret `org.usir.identity_chain` of each key identity's account.
+    identity_chains: HashMap<UserId, FakeIdentityChain>,
 }
 
 impl FakeIdentityNetwork {
@@ -229,6 +253,24 @@ impl FakeIdentityNetwork {
         self.lock().record_keys.contains_key(user)
     }
 
+    /// The secret `org.usir.identity_chain` in the secret storage of `user`.
+    pub fn identity_chain(&self, user: &UserId) -> Option<FakeIdentityChain> {
+        self.lock().identity_chains.get(user).cloned()
+    }
+
+    /// Puts `secret` in place of `org.usir.identity_chain` in the secret
+    /// storage of `user`, or deletes it with `None`, as a dishonest server
+    /// can: it is account data. Only [`FakeIdentityChain::Unreadable`], an
+    /// earlier value, or a value of an earlier key of the secret storage
+    /// stands for what the server alone can put there.
+    pub fn set_identity_chain(&self, user: &UserId, secret: Option<FakeIdentityChain>) {
+        let mut network = self.lock();
+        match secret {
+            Some(secret) => network.identity_chains.insert(user.clone(), secret),
+            None => network.identity_chains.remove(user),
+        };
+    }
+
     /// The declaration in the profile of `user`, as a device fetches it.
     fn fetch(&self, user: &UserId) -> Result<Option<FakeDeclaration>> {
         let network = self.lock();
@@ -252,23 +294,30 @@ impl FakeIdentityNetwork {
         }
     }
 
-    /// A device of the key identity `user` declared `master_key` with a
-    /// chain of `keys` keys.
-    fn record_declared(&self, user: &UserId, keys: usize, master_key: &MasterKey) {
-        let mut network = self.lock();
-        let declared = network.declared.entry(user.clone()).or_default();
-        if !declared.contains(&(keys, master_key.clone())) {
-            declared.push((keys, master_key.clone()));
-        }
+    /// A device of the key identity `user` writes `org.usir.identity_chain`:
+    /// its chain and the master key declared with it, if any yet.
+    fn keep_identity_chain(&self, user: &UserId, chain: &[IdentityPublicKey], master_key: Option<&MasterKey>) {
+        self.lock().identity_chains.insert(
+            user.clone(),
+            FakeIdentityChain::Kept {
+                chain: chain.to_vec(),
+                master_key: master_key.cloned(),
+            },
+        );
     }
 
-    /// Whether the key identity `user` declared `master_key` with a chain
-    /// shorter than `keys` keys: then it is not declared with a longer one.
-    fn declared_with_earlier_chain(&self, user: &UserId, keys: usize, master_key: &MasterKey) -> bool {
-        self.lock()
-            .declared
-            .get(user)
-            .is_some_and(|declared| declared.iter().any(|(n, key)| *n < keys && key == master_key))
+    /// Whether `org.usir.identity_chain` of `user` records `chain` with
+    /// `master_key`: then the master key was made once the chain had this
+    /// length. Anything else (no secret, one that does not read, no master
+    /// key yet, another master key or another chain) vouches for nothing.
+    fn vouches_for(&self, user: &UserId, chain: &[IdentityPublicKey], master_key: &MasterKey) -> bool {
+        match self.lock().identity_chains.get(user) {
+            Some(FakeIdentityChain::Kept {
+                chain: kept,
+                master_key: Some(declared),
+            }) => kept == chain && declared == master_key,
+            _ => false,
+        }
     }
 
     fn record_key(&self, user: &UserId) -> Option<[u8; KEY_BYTES]> {
@@ -322,6 +371,11 @@ struct Own {
     seeds: Vec<[u8; SEED_BYTES]>,
     /// The `ts` of the last declaration this device signed.
     last_ts: Option<i64>,
+    /// The master key this device made itself by resetting cross-signing,
+    /// with the chain it had then: a master key it can vouch for without
+    /// `org.usir.identity_chain` (`identity.md`, "发布身份声明", condition
+    /// 4). Never copied to another device.
+    reset: Option<(Vec<IdentityPublicKey>, MasterKey)>,
 }
 
 /// The current key scanned in person from an unbound key identity, and the
@@ -789,19 +843,22 @@ impl FakeIdentity {
     }
 
     /// Rotates the key of this device's key identity: a new seed and key at
-    /// the end of the chain. Publishes nothing and leaves cross-signing as it
-    /// is: the app resets cross-signing first, so until then
-    /// [`IdentityProvider::check_own_declaration`] says
+    /// the end of the chain, written into `org.usir.identity_chain` without
+    /// a master key (step 2 of "更换密钥的做法"). Publishes nothing and
+    /// leaves cross-signing as it is: the app resets cross-signing first, so
+    /// until then [`IdentityProvider::check_own_declaration`] says
     /// [`OwnDeclaration::NotReset`] and publishing fails. For the reset, copy
     /// the key identity ([`FakeIdentity::copy_key_identity_from`]) to the
     /// device that `FakeMatrix::replace_identity` returns, which holds new
-    /// keys, and publish there. Sends no rotation notice.
+    /// keys, record the reset there ([`FakeIdentity::record_cross_signing_reset`])
+    /// and publish there. Sends no rotation notice.
     pub async fn rotate_key(&self, language: MnemonicLanguage) -> Result<NewKeyIdentity> {
         let mut seed = [0u8; SEED_BYTES];
         self.rng.fill_bytes(&mut seed);
         let mut device = self.lock();
         let own = device.own.as_mut().ok_or_else(no_key_identity)?;
         own.seeds.push(seed);
+        self.network.keep_identity_chain(&own.user_id, &own.keys(), None);
         Ok(NewKeyIdentity {
             identity: own.identity(),
             mnemonic: mnemonic_of(&seed, language),
@@ -810,15 +867,40 @@ impl FakeIdentity {
 
     /// Test control: this device gets the key identity of `other` with its
     /// whole chain and the `ts` of its last declaration, as restoring it
-    /// from a key file or a backup will. Replaces any key identity this
-    /// device holds.
+    /// from a key file, a backup, `org.usir.identity_chain` or the
+    /// declaration of the current key will. Replaces any key identity this
+    /// device holds. A device restored so did not reset cross-signing
+    /// itself: after a rotation it declares only a master key that
+    /// `org.usir.identity_chain` records with its chain.
     pub fn copy_key_identity_from(&self, other: &FakeIdentity) {
         let own = other.lock().own.as_ref().map(|own| Own {
             user_id: own.user_id.clone(),
             seeds: own.seeds.clone(),
             last_ts: own.last_ts,
+            reset: None,
         });
         self.lock().own = own;
+    }
+
+    /// Test control: this device reset cross-signing for the key identity's
+    /// current chain, as step 5 of a rotation does, and holds the new keys:
+    /// the account's master key is then one it made itself on this chain,
+    /// which it writes into `org.usir.identity_chain` before it publishes.
+    /// In the fake the device that resets is the one that
+    /// `FakeMatrix::replace_identity` returns (see the module docs): copy
+    /// the key identity there first.
+    ///
+    /// Fails like [`IdentityProvider::publish_declaration`] without a key
+    /// identity, when logged in to another account, without cross-signing,
+    /// or when this device does not hold the account's master key.
+    pub async fn record_cross_signing_reset(&self) -> Result<()> {
+        let (user_id, chain, _) = self.own_session()?;
+        let master_key = self.held_master_key().await?;
+        if let Some(own) = self.lock().own.as_mut() {
+            own.reset = Some((chain.clone(), master_key.clone()));
+        }
+        self.network.keep_identity_chain(&user_id, &chain, Some(&master_key));
+        Ok(())
     }
 
     /// The keys of this device's rotation chain, root key first; empty
@@ -874,6 +956,51 @@ impl FakeIdentity {
             )
         })?;
         Ok((user, kept, false))
+    }
+
+    /// The account's master key, when this device holds its private keys
+    /// and is signed by it; the errors of
+    /// [`IdentityProvider::publish_declaration`] otherwise.
+    async fn held_master_key(&self) -> Result<MasterKey> {
+        let cross_signing = self.crypto.own_cross_signing().await?;
+        let master_key = cross_signing.master_key.clone().ok_or_else(|| {
+            UsirError::new(
+                ErrorKind::Conflict,
+                codes::NO_CROSS_SIGNING,
+                "cross-signing is not set up",
+            )
+        })?;
+        if !holds(&cross_signing) {
+            return Err(UsirError::new(
+                ErrorKind::Conflict,
+                codes::CROSS_SIGNING_NOT_HELD,
+                "this device does not hold the account's cross-signing keys",
+            ));
+        }
+        Ok(master_key)
+    }
+
+    /// Condition 4 of "发布身份声明" (`identity.md`): once the key was
+    /// rotated, this device declares `master_key` with `chain` only when it
+    /// knows that the master key was made once the chain had this length:
+    /// `org.usir.identity_chain` records this chain with this master key, or
+    /// this device made the master key itself by resetting cross-signing on
+    /// this chain. A secret that is missing, does not read, has no master
+    /// key yet, or records another master key or chain vouches for nothing:
+    /// the server can delete or replace it, and the private key of an older
+    /// master key is under the old seed's key, which whoever holds that
+    /// seed opens. The root key alone needs no secret.
+    fn may_declare(&self, user: &UserId, chain: &[IdentityPublicKey], master_key: &MasterKey) -> bool {
+        if chain.len() <= 1 {
+            return true;
+        }
+        let reset_here = self
+            .lock()
+            .own
+            .as_ref()
+            .and_then(|own| own.reset.as_ref())
+            .is_some_and(|(keys, key)| keys == chain && key == master_key);
+        reset_here || self.network.vouches_for(user, chain, master_key)
     }
 
     /// Fetches what a check of `user` needs.
@@ -1040,6 +1167,7 @@ impl IdentityProvider for FakeIdentity {
             user_id: user_id_of(&seed, server_name),
             seeds: vec![seed],
             last_ts: None,
+            reset: None,
         };
         let identity = own.identity();
         device.own = Some(own);
@@ -1062,6 +1190,7 @@ impl IdentityProvider for FakeIdentity {
                     user_id,
                     seeds: vec![seed],
                     last_ts: None,
+                    reset: None,
                 };
                 let identity = own.identity();
                 device.own = Some(own);
@@ -1123,29 +1252,12 @@ impl IdentityProvider for FakeIdentity {
 
     async fn publish_declaration(&self) -> Result<()> {
         let (user_id, chain, last_ts) = self.own_session()?;
-        let cross_signing = self.crypto.own_cross_signing().await?;
-        let master_key = cross_signing.master_key.clone().ok_or_else(|| {
-            UsirError::new(
-                ErrorKind::Conflict,
-                codes::NO_CROSS_SIGNING,
-                "cross-signing is not set up",
-            )
-        })?;
-        if !holds(&cross_signing) {
-            return Err(UsirError::new(
-                ErrorKind::Conflict,
-                codes::CROSS_SIGNING_NOT_HELD,
-                "this device does not hold the account's cross-signing keys",
-            ));
-        }
-        if self
-            .network
-            .declared_with_earlier_chain(&user_id, chain.len(), &master_key)
-        {
+        let master_key = self.held_master_key().await?;
+        if !self.may_declare(&user_id, &chain, &master_key) {
             return Err(UsirError::new(
                 ErrorKind::Conflict,
                 codes::CROSS_SIGNING_NOT_RESET,
-                "the master key was declared with an earlier chain: reset cross-signing first",
+                "nothing vouches that the master key is newer than the chain: reset cross-signing first",
             ));
         }
         // Later than every declaration this key identity made, so that
@@ -1167,9 +1279,10 @@ impl IdentityProvider for FakeIdentity {
         if let Some(own) = self.lock().own.as_mut() {
             own.last_ts = Some(ts);
         }
-        // Signed by the master key too: from now on this master key is one
-        // of this chain, and never declared with a longer one.
-        self.network.record_declared(&user_id, chain.len(), &master_key);
+        // Signed by the master key too: from now on this master key is the
+        // one of this chain, as org.usir.identity_chain records, and never
+        // declared with a longer one.
+        self.network.keep_identity_chain(&user_id, &chain, Some(&master_key));
         let declaration = FakeDeclaration::Signed {
             user_id: user_id.clone(),
             chain,
@@ -1197,10 +1310,7 @@ impl IdentityProvider for FakeIdentity {
         if !holds(&cross_signing) {
             return Ok(OwnDeclaration::NotHeld);
         }
-        if self
-            .network
-            .declared_with_earlier_chain(&user_id, chain.len(), &master_key)
-        {
+        if !self.may_declare(&user_id, &chain, &master_key) {
             return Ok(OwnDeclaration::NotReset);
         }
         let root = root_id_of(&user_id).expect("the key identity's account");
