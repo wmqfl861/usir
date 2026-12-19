@@ -3010,8 +3010,9 @@ async fn fetches_ciphertext(reader: &TestAccount, room: &RoomId, event: &EventId
 /// A device that recovered the key of the key backup reads earlier
 /// messages only once it restores their room keys from there: the
 /// sessions of the rooms it knows from its syncs, not those of a room the
-/// account left before the device logged in. Run again, the restore
-/// imports nothing.
+/// account left before the device logged in. Before its first sync it
+/// knows no rooms, and the restore refuses instead of answering 0. Run
+/// again, the restore imports nothing.
 pub async fn room_keys_come_back_from_the_key_backup(harness: &dyn MatrixHarness) {
     let (alice, bob, room) = shared_encrypted_room(harness).await;
     let key = new_recovery_key(&alice);
@@ -3029,7 +3030,18 @@ pub async fn room_keys_come_back_from_the_key_backup(harness: &dyn MatrixHarness
     alice.matrix.leave(&left).await.expect("leave");
     backed_up(harness, &alice, sessions + 1).await;
 
-    let second = recovered_device(harness, &alice, &key).await;
+    let second = harness.new_device(&alice).await;
+    assert_eq!(
+        second.crypto.recover(&key).await.expect("recover"),
+        RecoveryOutcome::Complete
+    );
+    assert_refused(
+        second.crypto.restore_room_keys_from_backup().await,
+        ErrorKind::Conflict,
+        codes::NOT_SYNCED,
+        "a restore before the first sync",
+    );
+    second.matrix.sync_once(harness.sync_timeout()).await.expect("sync");
     fetches_ciphertext(&second, &room, &from_alice).await;
     fetches_ciphertext(&second, &room, &from_bob).await;
     assert_eq!(
@@ -3130,7 +3142,8 @@ pub async fn room_keys_move_to_a_new_key_backup_version(harness: &dyn MatrixHarn
 /// need the key of the current version on this device: without a key
 /// backup they fail with `M_NOT_FOUND`, without the key or with the key of
 /// an earlier version with `USIR_MATRIX_BACKUP_KEY_MISSING`, and then
-/// nothing is deleted. With one version, the deletion leaves it.
+/// nothing is deleted. With one version, the deletion leaves it. With the
+/// key, a restore still needs a completed sync (`USIR_MATRIX_NOT_SYNCED`).
 pub async fn key_backup_restores_need_the_current_key(harness: &dyn MatrixHarness) {
     let alice = cross_signed_account(harness).await;
     assert_refused(
@@ -3155,6 +3168,13 @@ pub async fn key_backup_restores_need_the_current_key(harness: &dyn MatrixHarnes
         .await
         .expect("delete without another version");
     assert_eq!(harness.key_backup(&alice, None).await, Some(first.clone()));
+    assert_refused(
+        alice.crypto.restore_room_keys_from_backup().await,
+        ErrorKind::Conflict,
+        codes::NOT_SYNCED,
+        "a restore before the first sync, with the key",
+    );
+    alice.matrix.sync_once(harness.sync_timeout()).await.expect("sync");
     assert_eq!(
         alice.crypto.restore_room_keys_from_backup().await.expect("restore"),
         0,

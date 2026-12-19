@@ -174,6 +174,14 @@ fn backup_key_missing() -> UsirError {
     )
 }
 
+fn not_synced() -> UsirError {
+    UsirError::new(
+        ErrorKind::Conflict,
+        codes::NOT_SYNCED,
+        "this device has not completed a sync: it knows no rooms yet",
+    )
+}
+
 /// Whether to try the next key after `error`: the secret does not open the
 /// key, or the app does not open keys like it.
 fn try_next(error: &UsirError) -> bool {
@@ -975,11 +983,16 @@ impl Server {
     /// Gives `device` the sessions of the current key backup version that
     /// it lacks or has only from a later message index, in the rooms it
     /// knows from its syncs; returns how many. They do not count as seen
-    /// used.
+    /// used. Like the real client, refuses before the device's first sync,
+    /// after the key checks.
     pub(super) fn restore_room_keys(&mut self, user: &UserId, device: &DeviceId) -> Result<u64> {
         let version = self.held_backup(user, device)?;
         let account = self.accounts.get(user).ok_or_else(unknown_token)?;
-        let known = &account.devices.get(device).ok_or_else(unknown_token)?.known_rooms;
+        let restoring = account.devices.get(device).ok_or_else(unknown_token)?;
+        if !restoring.synced {
+            return Err(not_synced());
+        }
+        let known = &restoring.known_rooms;
         let copies: Vec<((RoomId, usize), u32)> = account.key_backups.versions[&version]
             .room_keys
             .iter()

@@ -400,16 +400,22 @@ pub trait CryptoGateway: Send + Sync {
     /// from a later message index, of every room this device knows from its
     /// syncs (rooms it is in or was invited to, and rooms it saw the account
     /// leave) except those it knows to be unencrypted. Answers how many it
-    /// imported, 0 when it had them all. Rooms this device never synced,
-    /// such as those the account left before this device logged in, keep
-    /// their sessions in the backup only.
+    /// imported, 0 when it had them all. The other rooms keep their
+    /// sessions in the backup only: those the account left before this
+    /// device logged in, and those the account joined since this device's
+    /// last sync. So sync right before; in step 5 of a key rotation, a sync
+    /// that completed after step 3, once the account's other devices are
+    /// logged out and join no more rooms.
     ///
     /// Needs the key of the current version on this device, which
     /// [`Self::recover`] restores ([`RecoveryOutcome::Complete`]) and
     /// [`Self::reset_key_backup`] makes: fails with `NotFound`
     /// (`M_NOT_FOUND`) when the account has no key backup, and with
     /// `Conflict` [`codes::BACKUP_KEY_MISSING`] when this device has no key
-    /// or that of an earlier version; nothing is imported then.
+    /// or that of an earlier version. Then fails with `Conflict`
+    /// [`codes::NOT_SYNCED`] while this device has not completed a sync: it
+    /// knows no rooms yet, and 0 would read as "it had them all". Nothing
+    /// is imported then.
     ///
     /// The imported sessions count as backed up in that version, and not
     /// as seen used: a history invite

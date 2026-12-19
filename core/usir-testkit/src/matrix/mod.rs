@@ -65,8 +65,8 @@
 //! the current key uploads the sessions it holds to when it syncs, and a
 //! restore takes the sessions of the rooms a device knows from its syncs
 //! (those its account is in, was invited to or knocked on when it synced,
-//! and those it created or joined); [`FakeMatrix::key_backup`] shows a
-//! version as the server would.
+//! and those it created or joined), refusing before its first sync;
+//! [`FakeMatrix::key_backup`] shows a version as the server would.
 //!
 //! Events fetched by ID follow the history visibility as Synapse applies
 //! it. Not simulated: federation (test that with the local development
@@ -231,6 +231,9 @@ struct Device {
     /// synced, and those it created, joined or knocked on itself. They stay
     /// known after a leave. A key backup restore covers these.
     known_rooms: BTreeSet<RoomId>,
+    /// The device completed a sync, as the real client keeps a sync token:
+    /// a key backup restore needs one.
+    synced: bool,
 }
 
 struct Room {
@@ -1397,7 +1400,12 @@ impl MatrixGateway for FakeMatrixClient {
             .accounts
             .get_mut(&user)
             .and_then(|a| a.devices.get_mut(&device_id));
-        let mut items = device.map(|d| std::mem::take(&mut d.inbox)).unwrap_or_default();
+        let mut items = device
+            .map(|d| {
+                d.synced = true;
+                std::mem::take(&mut d.inbox)
+            })
+            .unwrap_or_default();
         let me = (user.clone(), device_id);
         server.sync_rooms(&me);
         // As the real client after a sync: the room keys the device holds go

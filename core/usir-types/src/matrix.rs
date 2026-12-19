@@ -104,6 +104,11 @@ pub mod codes {
     /// [`crate::CryptoGateway::recover`] restores it when secret storage
     /// holds it.
     pub const BACKUP_KEY_MISSING: &str = "USIR_MATRIX_BACKUP_KEY_MISSING";
+    /// This device has not completed a sync yet, so it knows none of the
+    /// account's rooms
+    /// ([`crate::CryptoGateway::restore_room_keys_from_backup`]): sync, then
+    /// run the call again.
+    pub const NOT_SYNCED: &str = "USIR_MATRIX_NOT_SYNCED";
 
     /// Every code of this module.
     pub const ALL: &[&str] = &[
@@ -122,6 +127,7 @@ pub mod codes {
         CROSS_SIGNING_RESET_NOT_STARTED,
         REAUTH_REFUSED,
         BACKUP_KEY_MISSING,
+        NOT_SYNCED,
     ];
 }
 

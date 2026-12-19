@@ -167,6 +167,14 @@ fn backup_key_missing() -> UsirError {
     )
 }
 
+fn not_synced() -> UsirError {
+    UsirError::new(
+        ErrorKind::Conflict,
+        codes::NOT_SYNCED,
+        "this device has not completed a sync: it knows no rooms yet",
+    )
+}
+
 /// The highest current key backup version below which
 /// [`Recovery::delete_other_backups`] asks for every version: a request
 /// each.
@@ -968,7 +976,9 @@ impl Recovery<'_> {
 
     /// Imports the room keys of the current key backup version for every
     /// room this device knows from its syncs but those it knows to be
-    /// unencrypted; returns how many it imported.
+    /// unencrypted; returns how many it imported. `synced` says whether
+    /// this device has completed a sync: before that it knows no rooms, and
+    /// 0 would read as having them all.
     ///
     /// The SDK downloads the keys of one room from the version whose key
     /// this device holds, the current one as checked here, and imports
@@ -979,8 +989,12 @@ impl Recovery<'_> {
     /// strategy is the SDK's default, manual), which hold `downloads` as
     /// each room's download here does, so what the channel holds after a
     /// download is that download's.
-    pub(crate) async fn restore_room_keys(&self, downloads: &AsyncMutex<()>) -> Result<u64> {
+    pub(crate) async fn restore_room_keys(&self, downloads: &AsyncMutex<()>, synced: bool) -> Result<u64> {
+        // The key errors first: they say what to do before a sync helps.
         self.held_backup().await?;
+        if !synced {
+            return Err(not_synced());
+        }
         let mut rooms: Vec<OwnedRoomId> = self
             .client
             .rooms()

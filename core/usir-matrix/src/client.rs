@@ -1320,7 +1320,10 @@ impl CryptoGateway for MatrixClient {
     }
 
     async fn restore_room_keys_from_backup(&self) -> Result<u64> {
-        self.recovery()?.restore_room_keys(&self.history_lock).await
+        let recovery = self.recovery()?;
+        // The SDK stores the token with the rooms of the sync that gave it.
+        let synced = self.sync_token().await?.is_some();
+        recovery.restore_room_keys(&self.history_lock, synced).await
     }
 
     async fn reset_key_backup(&self, recovery: &RecoverySecret) -> Result<()> {
