@@ -25,7 +25,10 @@
 //!   neither;
 //! - what the server dropped goes again only once the peer shows up;
 //! - once both phones are online with a channel, everything is confirmed
-//!   without waiting for the server's retention period.
+//!   without waiting for the server's retention period;
+//! - once the user confirms the peer's new identity with a channel up,
+//!   nothing is left "not received": the channel shows that the peer is
+//!   there.
 
 mod world;
 
@@ -96,6 +99,58 @@ fn op(restores: bool, epochs: bool) -> impl Strategy<Value = Op> {
         ops.push((3, phone().prop_map(|i| Op::Restore(i, false)).boxed()));
         ops.push((6, phone().prop_map(Op::Sync).boxed()));
     }
+    Union::new_weighted(ops)
+}
+
+/// The operations of the fourth property, weighted towards problem 4 of the
+/// verification report: posts that the server drops while sending waits for
+/// the user to confirm the peer's new identity, with channels coming and
+/// going. The other three reach a confirmation with a channel up and a
+/// message the server dropped only rarely.
+fn hold_op() -> impl Strategy<Value = Op> {
+    let outcome = prop_oneof![
+        8 => Just(PostOutcome::Stored),
+        1 => Just(PostOutcome::Failed),
+        1 => Just(PostOutcome::StoredButFailed),
+    ];
+    let advance = prop_oneof![
+        1 => (1..5_000i64).prop_map(Op::Advance),
+        1 => (60..100i64).prop_map(|hours| Op::Advance(hours * 60 * 60 * 1000)),
+    ];
+    let ops: Vec<(u32, BoxedStrategy<Op>)> = vec![
+        (8, phone().prop_map(Op::Send).boxed()),
+        (
+            6,
+            prop_oneof![Just(Path::Direct), Just(Path::Relayed)]
+                .prop_map(Op::Connect)
+                .boxed(),
+        ),
+        (2, Just(Op::Disconnect).boxed()),
+        (8, (phone(), 1..4u8).prop_map(|(i, n)| Op::Deliver(i, n)).boxed()),
+        (3, phone().prop_map(Op::Sync).boxed()),
+        (
+            6,
+            (phone(), outcome)
+                .prop_map(|(i, outcome)| Op::CompletePost(i, outcome))
+                .boxed(),
+        ),
+        (5, advance.boxed()),
+        (1, phone().prop_map(Op::Kill).boxed()),
+        (1, phone().prop_map(Op::CrashAfterCommit).boxed()),
+        (1, phone().prop_map(Op::CrashBeforeCommit).boxed()),
+        (3, phone().prop_map(Op::Restart).boxed()),
+        (6, phone().prop_map(Op::IdentityChange).boxed()),
+        (4, phone().prop_map(Op::IdentityConfirm).boxed()),
+        (6, phone().prop_map(Op::Retention).boxed()),
+        (2, phone().prop_map(Op::Retry).boxed()),
+        (1, phone().prop_map(Op::Backup).boxed()),
+        (
+            1,
+            (phone(), any::<bool>())
+                .prop_map(|(i, stale)| Op::Restore(i, stale))
+                .boxed(),
+        ),
+    ];
     Union::new_weighted(ops)
 }
 
@@ -270,6 +325,18 @@ proptest! {
         skew in skew(),
         seed in any::<u64>(),
         ops in prop::collection::vec(op(false, true), 1..150),
+    ) {
+        check(true, channel, skew, seed, &ops)?;
+    }
+
+    /// Posts that the server drops while sending waits for the user to
+    /// confirm the peer's new identity, with channels coming and going.
+    #[test]
+    fn identity_holds_while_the_server_drops_lose_nothing(
+        channel in any::<bool>(),
+        skew in skew(),
+        seed in any::<u64>(),
+        ops in prop::collection::vec(hold_op(), 1..150),
     ) {
         check(true, channel, skew, seed, &ops)?;
     }
@@ -475,12 +542,15 @@ fn coverage() {
     use proptest::strategy::ValueTree;
     use proptest::test_runner::{Config, TestRng, TestRunner};
 
-    let suites: [(&str, bool, bool); 3] = [
-        ("without restores", false, false),
-        ("with restores", true, false),
-        ("epoch changes", false, true),
+    // The operations of each property, and whether it always allows the
+    // server.
+    let suites: [(&str, BoxedStrategy<Op>, bool); 4] = [
+        ("without restores", op(false, false).boxed(), false),
+        ("with restores", op(true, false).boxed(), false),
+        ("epoch changes", op(false, true).boxed(), true),
+        ("identity holds", hold_op().boxed(), true),
     ];
-    for (name, restores, epochs) in suites {
+    for (name, operations, always_server) in suites {
         let config = Config::default();
         let rng = TestRng::deterministic_rng(config.rng_algorithm);
         let mut runner = TestRunner::new_with_rng(config, rng);
@@ -489,14 +559,14 @@ fn coverage() {
             any::<bool>(),
             skew(),
             any::<u64>(),
-            prop::collection::vec(op(restores, epochs), 1..150),
+            prop::collection::vec(operations, 1..150),
         );
         let (mut cases, mut ops, mut sent, mut resent, mut paths) = (0u64, 0u64, 0u64, 0u64, [0u64; 3]);
         let mut events = world::Events::default();
         let mut never_server = 0u64;
         for _ in 0..256 {
             let (server, channel, skew, seed, case) = strategy.new_tree(&mut runner).unwrap().current();
-            let server = server || epochs;
+            let server = server || always_server;
             let world = check_world(server, channel, skew, seed, &case).expect("the properties hold");
             cases += 1;
             ops += case.len() as u64;
