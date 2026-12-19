@@ -66,10 +66,15 @@ impl RecordKey {
     }
 
     /// A record key from its bytes, such as the ones the device's archive
-    /// keeps; the caller wipes its own copy. A new key comes from
-    /// [`RecordKey::generate`].
-    pub fn from_bytes(bytes: [u8; RECORD_KEY_BYTES]) -> Self {
-        Self(Zeroizing::new(bytes))
+    /// keeps; the caller wipes its own copy. Taken by reference, so that the
+    /// caller's array is not copied into this function's frame on the way
+    /// in: the bytes go straight into memory that is wiped. Moving the key
+    /// may still leave a copy on the stack, as for the other keys of this
+    /// crate. A new key comes from [`RecordKey::generate`].
+    pub fn from_bytes(bytes: &[u8; RECORD_KEY_BYTES]) -> Self {
+        let mut key = Zeroizing::new([0u8; RECORD_KEY_BYTES]);
+        key.copy_from_slice(bytes);
+        Self(key)
     }
 
     /// The record key as the secret `org.usir.record_key` holds it: 32 bytes
@@ -101,8 +106,13 @@ impl RecordKey {
         kid
     }
 
-    /// The cipher under the encryption key. It wipes its own copy of the
-    /// key when dropped; built from the slice, no other copy is left.
+    /// The cipher under the encryption key. The key is derived into memory
+    /// that is wiped, and the cipher wipes its own copy when dropped (the
+    /// `zeroize` feature of `chacha20poly1305`). Not wiped: the working state
+    /// of HKDF, which keeps its last output block (for 32 bytes, the
+    /// encryption key itself) and the HMAC state keyed with the
+    /// pseudorandom key on the stack (`hkdf`, `hmac` and `sha2` are built
+    /// without `zeroize`), and Poly1305's one-time key in its state.
     fn cipher(&self) -> XChaCha20Poly1305 {
         let mut key = Zeroizing::new([0u8; 32]);
         self.expand(KEY_LABEL, key.as_mut());
@@ -366,13 +376,13 @@ mod tests {
 
     #[test]
     fn seal_and_open() {
-        let key = RecordKey::from_bytes([7; 32]);
+        let key = RecordKey::from_bytes(&[7; 32]);
         let sealed = seal(&key, &Counting::new(1), DM_PEER_CTX, USER, ROOM, &record(ROOM)).unwrap();
         assert_eq!(open(&key, DM_PEER_CTX, USER, ROOM, &sealed), Ok(record(ROOM)));
         let other = "!other:hs1.usir.test";
         assert_eq!(open(&key, DM_PEER_CTX, USER, other, &sealed), Err(OpenError::BadTag));
         assert_eq!(open(&key, "usir:other:v1", USER, ROOM, &sealed), Err(OpenError::BadTag));
-        let another = RecordKey::from_bytes([8; 32]);
+        let another = RecordKey::from_bytes(&[8; 32]);
         assert_eq!(
             open(&another, DM_PEER_CTX, USER, ROOM, &sealed),
             Err(OpenError::OtherRecordKey)
@@ -381,7 +391,7 @@ mod tests {
 
     #[test]
     fn every_record_gets_a_new_nonce() {
-        let key = RecordKey::from_bytes([7; 32]);
+        let key = RecordKey::from_bytes(&[7; 32]);
         let rng = Counting::new(1);
         let first = seal(&key, &rng, DM_PEER_CTX, USER, ROOM, &record(ROOM)).unwrap();
         let second = seal(&key, &rng, DM_PEER_CTX, USER, ROOM, &record(ROOM)).unwrap();
@@ -399,7 +409,7 @@ mod tests {
 
     #[test]
     fn only_records_of_the_room_are_sealed() {
-        let key = RecordKey::from_bytes([7; 32]);
+        let key = RecordKey::from_bytes(&[7; 32]);
         let seal_it = |value: &Value| seal(&key, &Counting::new(1), DM_PEER_CTX, USER, ROOM, value);
         assert_eq!(seal_it(&record("!other:hs1.usir.test")), Err(SealError::OtherRoom));
         assert_eq!(seal_it(&Value::from(ROOM)), Err(SealError::NotARecord));
@@ -409,7 +419,7 @@ mod tests {
 
     #[test]
     fn envelopes_are_read_within_the_limits_of_canonical_json() {
-        let key = RecordKey::from_bytes([7; 32]);
+        let key = RecordKey::from_bytes(&[7; 32]);
         let sealed = seal(&key, &Counting::new(1), DM_PEER_CTX, USER, ROOM, &record(ROOM)).unwrap();
         let open_it = |value: &Value| open(&key, DM_PEER_CTX, USER, ROOM, value);
         // A larger version within the limits is a newer format; out of them
@@ -453,7 +463,7 @@ mod tests {
 
     #[test]
     fn the_secret_is_strict_base64url_of_32_bytes() {
-        let key = RecordKey::from_bytes([0xfb; 32]);
+        let key = RecordKey::from_bytes(&[0xfb; 32]);
         let secret = key.to_secret();
         assert_eq!(RecordKey::from_secret(&secret).map(|k| k.key_id()), Some(key.key_id()));
         assert!(RecordKey::from_secret(&format!("{}=", secret.as_str())).is_none());
@@ -474,6 +484,6 @@ mod tests {
     #[test]
     fn generate_uses_the_rng() {
         let key = RecordKey::generate(&Counting::new(9));
-        assert_eq!(key.key_id(), RecordKey::from_bytes([9; 32]).key_id());
+        assert_eq!(key.key_id(), RecordKey::from_bytes(&[9; 32]).key_id());
     }
 }
