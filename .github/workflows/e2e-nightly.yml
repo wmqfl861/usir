@@ -210,6 +210,30 @@ jobs:
         if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         working-directory: tests/e2e/wp10/browser
         run: npm run settings
+      # WP10: the website's account deletion page in Chromium against hs1 (AC14):
+      # 37 checks. It builds the website for hs1 into a temporary directory with
+      # web/site's own packages, registers five accounts of this run on hs1 the
+      # way the app does (email through Mailpit, a phone through the SMS stand-in,
+      # Google and Apple through the stand-ins with the dev environment's web
+      # client IDs) and deletes them in the page; about 70 to 90 s, most of it
+      # the minute hs1 asks between two codes to one address. It sends four email
+      # codes and two SMS from the runner's address, of the ten an hour of each
+      # that hs1 counts in memory: the restart with the baseline limits above
+      # cleared what the earlier steps sent, and no step since sends a code. It
+      # fails while registration needs an invite code, so it never runs beside
+      # settings.mjs. No restart; it prints no addresses, numbers, codes, tokens,
+      # links or cookies (tests/e2e/wp10/browser/delete-account.mjs).
+      - name: install the website for the deletion check (WP10)
+        id: site
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
+        working-directory: web/site
+        run: |
+          npm run licenses
+          npm ci --ignore-scripts --no-audit --no-fund
+      - name: account deletion on the website in a browser (WP10, baseline limits)
+        if: ${{ !cancelled() && steps.site.outcome == 'success' }}
+        working-directory: tests/e2e/wp10/browser
+        run: npm run delete-account
       - name: logs
         if: failure()
         run: docker compose -f server/deploy/dev/compose.yaml logs --no-color

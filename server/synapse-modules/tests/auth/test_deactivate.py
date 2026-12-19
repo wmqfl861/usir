@@ -92,6 +92,23 @@ def test_what_the_module_kept_goes(server: Server) -> None:
         assert db.query(f"SELECT COUNT(*) FROM {table}") == [(0,)], table  # noqa: S608
 
 
+def listen_for_deactivations(server: Server) -> list[str]:
+    heard: list[str] = []
+
+    async def deactivated(user_id: str) -> None:
+        heard.append(user_id)
+
+    server.module.ctx.hooks.account_deactivated.register("test", deactivated)
+    return heard
+
+
+def test_the_other_sub_packages_hear_of_it(server: Server) -> None:
+    heard = listen_for_deactivations(server)
+    user_id = key_account(server)
+    deactivate(server, server.reauth_key(seed_of("key1"), user_id)["credential"])
+    assert heard == [user_id]
+
+
 def test_an_owner_of_communities_is_refused_and_keeps_the_credential(server: Server) -> None:
     user_id = key_account(server)
     owned = {user_id: 2}
@@ -228,6 +245,7 @@ def test_a_failed_synapse_call_gives_the_credential_back(server: Server) -> None
 def test_the_sweep_finishes_an_interrupted_deactivation(server: Server) -> None:
     auth = server.auth
     assert isinstance(auth, AuthService)
+    heard = listen_for_deactivations(server)
     user_id = email_account(server)
     # The call reached Synapse, then the process stopped before the module's own part.
     resolve(auth.deactivation.marks.mark(user_id))
@@ -238,6 +256,7 @@ def test_the_sweep_finishes_an_interrupted_deactivation(server: Server) -> None:
     server.run_sweep()
     assert server.api.db.query("SELECT COUNT(*) FROM usir_auth_identities") == [(0,)]
     assert server.api.db.query("SELECT COUNT(*) FROM usir_auth_deactivations") == [(0,)]
+    assert heard == [user_id]
 
 
 def test_the_sweep_keeps_the_address_of_a_suspended_account(server: Server) -> None:

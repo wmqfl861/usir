@@ -22,6 +22,10 @@
 //! store.
 //! [`DevClock`] is the real clock for clients under test against the
 //! server, which stamps their events with its own real time.
+//!
+//! [`DevServer::google_login`] registers an account with the Google
+//! stand-in instead, for tests of a second verification
+//! ([`DevServer::google_reauth`]).
 
 use std::time::Duration;
 
@@ -42,6 +46,10 @@ pub const DEFAULT_SECOND_HOMESERVER: &str = "http://127.0.0.1:8009";
 /// Environment variable that points the federation tests at another second
 /// server.
 pub const SECOND_HOMESERVER_ENV: &str = "USIR_DEV_SECOND_HOMESERVER";
+
+mod google;
+
+pub use google::{DEFAULT_FAKES, FAKES_ENV, GoogleAccount};
 
 const DEV_LOGIN_PATH: &str = "/_usir/client/v1/auth/dev/login";
 const ATTEMPTS: u32 = 5;
@@ -75,6 +83,8 @@ impl std::fmt::Debug for DevLogin {
 #[derive(Clone, Debug)]
 pub struct DevServer {
     homeserver_url: String,
+    /// The stand-ins of the development environment (`fakes`).
+    fakes_url: String,
     http: reqwest::Client,
 }
 
@@ -95,8 +105,10 @@ impl DevServer {
         // reqwest uses the process-wide TLS provider; tests in one process
         // install it again and again, so the result is ignored.
         let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+        let fakes_url = std::env::var(FAKES_ENV).unwrap_or_else(|_| DEFAULT_FAKES.to_owned());
         Self {
             homeserver_url: homeserver_url.into().trim_end_matches('/').to_owned(),
+            fakes_url: fakes_url.trim_end_matches('/').to_owned(),
             http: reqwest::Client::new(),
         }
     }

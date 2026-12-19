@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 #
 # An installed U社 server: Synapse with the U社 module, PostgreSQL, the ingress
-# proxy (Caddy) and the relay (coturn). install.sh copies this file to
+# proxy (Caddy), the relay (coturn) and the relay's statistics (Valkey).
+# install.sh copies this file to
 # USIR_HOME (default /opt/usir) next to the .env file and the config/,
 # secrets/ and data/ directories it writes, and starts it there; after that
 # `docker compose` works in that directory (ps, logs, restart). README.md next
@@ -10,9 +11,9 @@
 # Every container uses the host's network. The ingress proxy then sees the real
 # address of IPv4 and IPv6 clients (Docker's port publishing hides IPv6 clients
 # behind an address of its own), and the relay needs a large port range.
-# Synapse and PostgreSQL listen on 127.0.0.1 only; from outside, only the
-# ingress proxy (TCP 80 and 443) and the relay (UDP and TCP 3478, UDP
-# 49152-49999) can be reached.
+# Synapse, PostgreSQL, the relay's statistics and the relay's command line
+# listen on 127.0.0.1 only; from outside, only the ingress proxy (TCP 80 and
+# 443) and the relay (UDP and TCP 3478, UDP 49152-49999) can be reached.
 #
 # No secret is in this file, in .env or under config/: they are files under
 # secrets/, made by install.sh and readable only by the container that needs
@@ -109,6 +110,11 @@ services:
   turn:
     image: coturn/coturn:4.19.2@sha256:ccdbc51e6f072130b0fc9eebda21f8d026d0a25581746c52557e887818011a3f
     network_mode: host
+    # coturn connects to its statistics (redis-statsdb) as it starts, and again
+    # when the connection breaks.
+    depends_on:
+      turn-stats:
+        condition: service_healthy
     # Not the image's default command: it looks up the external address on the
     # internet. install.sh writes external-ip into the config when it is needed.
     entrypoint: ["turnserver"]
@@ -120,6 +126,25 @@ services:
     logging: *logging
     healthcheck:
       test: ["CMD", "turnutils_stunclient", "-p", "3478", "127.0.0.1"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  # The relay's statistics: coturn publishes the bytes each allocation relays,
+  # the module counts them per account (ADR 0011). In memory only; the ACL in
+  # the config lets coturn publish just its traffic reports and the module
+  # subscribe just to those, so the phones' addresses are never stored here.
+  turn-stats:
+    image: valkey/valkey:9.2.2-alpine@sha256:ae04a5023e8dcdcf6aee74542ca38e1e55769bad888e7b2fb99c232b6a63b21a
+    network_mode: host
+    command: ["valkey-server", "/etc/valkey/valkey.conf"]
+    volumes:
+      # The config with the users and the hashes of their passwords (install.sh).
+      - ./secrets/turn-stats.conf:/etc/valkey/valkey.conf:ro
+    restart: unless-stopped
+    logging: *logging
+    healthcheck:
+      test: ["CMD", "valkey-cli", "-h", "127.0.0.1", "-p", "6390", "ping"]
       interval: 5s
       timeout: 3s
       retries: 30

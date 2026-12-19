@@ -88,6 +88,14 @@ export function decodeB64url(text: string): Uint8Array | null {
   return again === text ? bytes : null;
 }
 
+/** Base64url without padding, as the APIs write bytes. */
+export function encodeB64url(bytes: Uint8Array): string {
+  return btoa(String.fromCharCode(...bytes))
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/, "");
+}
+
 export function isServerName(text: string): boolean {
   return text.length <= MAX_ID_CHARS && SERVER_NAME.test(text);
 }

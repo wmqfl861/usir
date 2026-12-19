@@ -90,6 +90,13 @@ pub mod codes {
     /// the account's current keys on the server: left from an earlier
     /// identity, or the server shows keys of its own.
     pub const CROSS_SIGNING_MISMATCH: &str = "USIR_MATRIX_CROSS_SIGNING_MISMATCH";
+    /// No reset of cross-signing waits for its second verification
+    /// ([`crate::CryptoGateway::finish_cross_signing_reset`]): none was
+    /// started, it finished already, or the app stopped since.
+    pub const CROSS_SIGNING_RESET_NOT_STARTED: &str = "USIR_MATRIX_CROSS_SIGNING_RESET_NOT_STARTED";
+    /// The server refused the credential of a second verification: expired,
+    /// used, or of another account or UIA session.
+    pub const REAUTH_REFUSED: &str = "USIR_MATRIX_REAUTH_REFUSED";
 
     /// Every code of this module.
     pub const ALL: &[&str] = &[
@@ -105,6 +112,8 @@ pub mod codes {
         RECOVERY_INCOMPLETE,
         CROSS_SIGNING_KEYS_MISSING,
         CROSS_SIGNING_MISMATCH,
+        CROSS_SIGNING_RESET_NOT_STARTED,
+        REAUTH_REFUSED,
     ];
 }
 

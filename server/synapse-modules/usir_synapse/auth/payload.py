@@ -44,6 +44,16 @@ def string(
     return value
 
 
+def flag(body: dict[str, Any], name: str) -> bool:
+    """An optional boolean: absent or ``null`` is false, anything but a boolean is invalid."""
+    value = body.get(name)
+    if value is None:
+        return False
+    if not isinstance(value, bool):
+        raise invalid(name)
+    return value
+
+
 def choice(body: dict[str, Any], name: str, choices: Iterable[str]) -> str:
     value = string(body, name, required=True, max_length=64)
     if value not in tuple(choices):

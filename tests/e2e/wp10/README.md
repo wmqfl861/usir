@@ -57,7 +57,7 @@ npx playwright install chromium
 npm run settings
 ```
 
-`browser/site.mjs` 用同一个浏览器检查官网（验收标准第 13、15 条，R10-09），不需要开发环境：它用 `web/site/tools/serve.ts`（上线的服务器也要照它的规则）在本机一个空闲端口上提供 `web/site/dist`，逐页打开。每个页面只发出对自己的一次请求，`/oidc` 另外只有交还 App 的 `usir://oidc`；没有一个请求带着井号后面的内容；没有页面违反内容安全策略、设置 Cookie 或往存储里放东西；别的网站嵌不进 `/u`；`/u` 和 `/c` 读 `contracts/testvectors/links/links.json` 里 46 条网页链接的结果和核心库一致，井号后面单独变了也重新读；`/oidc` 先从地址栏去掉登录结果，按钮原样交还全部内容，页面上看不到令牌；`/u/`、`/u.html` 不跳转、答 404。五个文字页（公告、使用规则、隐私说明、封号的理由和申诉、自建服务器）中英文都打得开，每个普通页面的页脚都链接到同一语言的全部五页，页头的语言链接打开另一种语言的同一页，两种语言的小节一样，草稿在两种语言里都注明、都不让搜索引擎收录。共 126 项，本机约 13 秒。`USIR_SITE_DIST=<目录>` 检查别处的构建。
+`browser/site.mjs` 用同一个浏览器检查官网（验收标准第 13、15 条，R10-09），不需要开发环境：它用 `web/site/tools/serve.ts`（上线的服务器也要照它的规则）在本机一个空闲端口上提供 `web/site/dist`，逐页打开。每个页面只发出对自己的一次请求，`/oidc` 另外只有交还 App 的 `usir://oidc`；没有一个请求带着井号后面的内容；没有页面违反内容安全策略、设置 Cookie 或往存储里放东西；别的网站嵌不进 `/u`；`/u` 和 `/c` 读 `contracts/testvectors/links/links.json` 里 46 条网页链接的结果和核心库一致，井号后面单独变了也重新读；`/oidc` 先从地址栏去掉登录结果，按钮原样交还全部内容，页面上看不到令牌；`/u/`、`/u.html` 不跳转、答 404。五个文字页（公告、使用规则、隐私说明、封号的理由和申诉、自建服务器）中英文都打得开，每个普通页面的页脚都链接到同一语言的全部五页和注销账号的页面，页头的语言链接打开另一种语言的同一页，两种语言的小节一样，草稿在两种语言里都注明、都不让搜索引擎收录。注销账号的页面（验收标准第 14 条的一部分）打开时同样只有对自己的一次请求；带着 Google 或 Apple 的答复打开时，答复先从地址栏去掉，身份令牌只放在 `reauth/verify` 的请求体里发给服务器的接口（这里由浏览器里的替身答复，说验证没有通过），页面随之请人重新验证；选密钥身份只看到回 App 注销的指引，没有可以输入的地方。共 141 项，本机约 15 秒。`USIR_SITE_DIST=<目录>` 检查别处的构建。
 
 ```sh
 (cd web/site && npm ci && npm run build)
@@ -65,6 +65,17 @@ cd tests/e2e/wp10/browser
 npm ci
 npx playwright install chromium
 node site.mjs
+```
+
+`browser/delete-account.mjs` 在开发环境里把注销账号的网页入口走一遍（验收标准第 14 条，R04-16，R03-16）。它先为 hs1 构建一份官网（`web/site/tools/config.ts` 的 `USIR_SITE_*`：hs1 的接口，替身的 Google、Apple 登录页和开发环境的网页版客户端 ID）放在临时目录里，用 `web/site/tools/serve.ts` 在本机一个空闲端口上提供；再照 App 的做法在 hs1 上注册这一次的五个账号：邮箱（验证码从 Mailpit 取）、手机号（短信替身，号码从澳大利亚留给虚构作品的号段里随机选）、Google、Apple（替身），另一个邮箱账号建一个社群。之后只在页面上操作：邮箱账号注册后一分钟内又要验证码，页面说要等多少秒；四种方式各验证一次、注销一次；社群的群主先被拒绝，页面说名下还有 1 个社群，解散社群后用同一次验证注销成功。每个账号都核对：页面显示的账号就是注册的那个，页面验证完以后账号仍然只有它自己的那一台设备（注销不产生新设备），注销后它的令牌失效、后台显示已停用。选密钥身份只看到回 App 注销的指引，页面上没有可以输入助记词的地方。整个过程里浏览器只连官网、hs1 的四个认证接口（`challenge`、`reauth/start`、`reauth/verify`、`deactivate`）和替身的登录页；没有一个网址带着地址、号码、验证码、令牌或凭证；官网收不到井号后面的内容；没有违反内容安全策略，不设 Cookie，不往存储里放东西。共 37 项，本机约 70 秒，大半是 hs1 对同一个地址一分钟只发一条验证码的等待。从本机地址发 4 封验证码邮件、2 条短信（hs1 对一个地址每小时各发 10 条），所以一个环境里不要连着跑太多遍；用完时重启 hs1 就清零（这些限额只在内存里）。不打印地址、号码、验证码、令牌、链接和 Cookie。需要 `web/site` 装好依赖（构建用它的 Vite）。
+
+```sh
+tools/dev/env.sh up
+(cd web/site && npm ci)
+cd tests/e2e/wp10/browser
+npm ci
+npx playwright install chromium
+npm run delete-account
 ```
 
 依赖只有 `playwright`（Apache-2.0），版本写死在 `package.json` 和 `package-lock.json` 里，Node 的版本在 `.nvmrc`，和 `web/admin` 一样。`npm run licenses` 用 `web/admin/tools/check-licenses.ts` 检查 lockfile 里的许可。已经装好别的 Chromium 时，`USIR_E2E_CHROMIUM=<可执行文件>` 让脚本用它，不用 Playwright 下载的。
@@ -98,4 +109,4 @@ python3 tests/e2e/wp10/announcements.py
 - `handover.py` 开始时重启 hs1 和 hs2。它和 `reports.py` 一样要证据密钥，hs1 和 hs2 各用自己的那把；没有时 hs2 收到的只有核对结果，看原文那一项不通过。第一个被举报的社群一开始就设为不上架；第二个上架目录，结束时不论成败都下架。加密消息同样在 hs1 的容器里生成，会话密钥不打印。
 - `announcements.py` 中途重启一次 hs1。hs1 上原有的公告留着、算进限额，剩下的地方不够时开始就停下；这一次发的公告不论成败结束时都撤下。不要和 `browser/settings.mjs` 同时跑，两者都在 hs1 上发公告。
 - `server_blocking.py`、`accounts.py`、`closure.py`、`media.py`、`community_blocking.py`、`reports.py`、`handover.py` 和 `announcements.py` 要重启服务器。
-- `reports.py`、`handover.py`、`directory_admin.py`、`browser/console.mjs`、`browser/directory.mjs`、`browser/governance.mjs` 和 `browser/settings.mjs` 由 WP0 接进了每晚的端到端流水线（#145、#156、#251、#124、#271、#290、#302），别的现在手动运行。
+- `reports.py`、`handover.py`、`directory_admin.py`、`browser/console.mjs`、`browser/directory.mjs`、`browser/governance.mjs`、`browser/settings.mjs` 和 `browser/delete-account.mjs` 由 WP0 接进了每晚的端到端流水线（#145、#156、#251、#124、#271、#290、#302、#353），别的现在手动运行。

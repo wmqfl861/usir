@@ -2,7 +2,7 @@
 
 # 官网
 
-U社 的官网，归 WP10。全部是静态页面，构建到 `dist/`，不需要服务器上的程序。现在有和 App 配合的三个页面、两个应用关联文件、首页、下载页、五个文字页（公告、使用规则、隐私说明、封号的理由和申诉、自建服务器的部署文档）和找不到页面时的提示；注销账号的网页入口接着做。
+U社 的官网，归 WP10。全部是静态页面，构建到 `dist/`，不需要服务器上的程序。现在有和 App 配合的三个页面、注销账号的网页入口、两个应用关联文件、首页、下载页、五个文字页（公告、使用规则、隐私说明、封号的理由和申诉、自建服务器的部署文档）和找不到页面时的提示。
 
 ## 页面
 
@@ -11,22 +11,23 @@ U社 的官网，归 WP10。全部是静态页面，构建到 `dist/`，不需�
 | `/u` | `u.html` | 用户链接的跳转页 |
 | `/c` | `c.html` | 社群链接的跳转页 |
 | `/oidc` | `oidc.html` | 第三方登录的回调页 |
-| `/`、`/en/` | `index.html`、`en/index.html` | 首页（建设中） |
+| `/`、`/en/` | `index.html`、`en/index.html` | 首页：U社 是什么、私密到什么程度、自建服务器，最后是下载的按钮 |
 | `/download`、`/en/download` | `download.html`、`en/download.html` | 下载页（还没有发布的内容） |
 | `/announcements`、`/en/announcements` | `announcements.html` 等 | 公告 |
 | `/rules`、`/en/rules` | `rules.html` 等 | 使用规则（草稿，正文由项目方提供） |
 | `/privacy`、`/en/privacy` | `privacy.html` 等 | 隐私说明（草稿，正文由项目方提供） |
 | `/appeals`、`/en/appeals` | `appeals.html` 等 | 封号的理由和申诉（草稿，理由和申诉的途径由项目方定） |
 | `/self-host`、`/en/self-host` | `self-host.html` 等 | 自建服务器的部署文档 |
+| `/delete-account`、`/en/delete-account` | `delete-account.html` 等 | 注销账号的网页入口 |
 | 其余 | `404.html` | 找不到页面，状态码 404 |
 | `/.well-known/assetlinks.json` | 同名 | Android 的应用关联，值到位后才有 |
 | `/.well-known/apple-app-site-association` | 同名 | iOS 的应用关联，值到位后才有 |
 
-普通页面每种语言一份，中文在根目录，英文在 `/en/` 下，页头的语言链接打开另一种语言的同一页，页脚列出全部文字页。和 App 配合的三个页面只有一份，由页面里的脚本按浏览器的首选语言显示中文或英文。
+普通页面每种语言一份，中文在根目录，英文在 `/en/` 下，页头的语言链接打开另一种语言的同一页，页脚列出全部文字页和注销账号的页面。和 App 配合的三个页面只有一份，由页面里的脚本按浏览器的首选语言显示中文或英文。
 
 ## 文字页
 
-公告、使用规则、隐私说明、封号的理由和申诉、自建服务器的部署文档这五页的文字在 `content/zh/` 和 `content/en/` 下，每页一个 Markdown 文件，构建时由 `tools/markdown.ts` 转成 HTML，套上页头和页脚。改文字只要改这些文件，再构建。
+公告、使用规则、隐私说明、封号的理由和申诉、自建服务器的部署文档这五页的文字在 `content/zh/` 和 `content/en/` 下，每页一个 Markdown 文件，构建时由 `tools/markdown.ts` 转成 HTML，套上页头和页脚。首页的文字也在这里（`home.md`），页面在文字后面加上去下载页的按钮，页脚不列它。改文字只要改这些文件，再构建。
 
 - 只认 Markdown 的一小部分：开头一行 `# 标题`；`## 小节 {#id}`（`id` 必须写，用小写字母、数字和连字符）和 `### 小小节`；段落；`-` 和 `1.` 的列表，列表项的后续行缩进到它的文字处；`>` 引文；`` ``` `` 代码块；表格；`` `代码` ``、`**加粗**` 和链接。写了别的就构建失败，并指出文件和行号，不会悄悄显示成别的样子。段落里换行时，两边都是拉丁字母才变成空格，挨着中文就去掉，所以中文可以随意换行。
 - 链接只能指向官网自己的页面和小节：`[隐私说明](/privacy)`、`[举报会交给谁](/privacy#reports)`、`[还没有的部分](#not-yet)`，英文页指向 `/en/` 下的页面。没有图片；写进去的 HTML 当作文字显示。所以文字页同样只有对自己的一次请求，内容安全策略不用改。
@@ -34,6 +35,7 @@ U社 的官网，归 WP10。全部是静态页面，构建到 `dist/`，不需�
 - 文件开头写了 `draft: true`（夹在两行 `---` 之间）的是草稿：页面上方注明“草稿”，并且不让搜索引擎收录。使用规则、隐私说明、封号的理由和申诉三页现在是草稿，只有每一节要写什么，正文由项目方提供；项目方写好、删掉这一行再构建就是正式的。隐私说明必须如实写明的要点见 [docs/privacy/points.md](../../docs/privacy/points.md)。
 - 公告页：新的公告加在“目前没有公告”的位置，写成 `## 标题 {#年-月-日-简称}`，下面一段写日期和内容，新的在上面，中英文都加，再构建、上线。App 里的公告由服务器的运营者在网页后台发布（`web/admin` 的公告页），两处要各发一次。
 - 自建服务器的部署文档照 WP1 的 [server/deploy/README.md](../../server/deploy/README.md) 写给部署的人看。测试检查页面里写到的安装选项都是 `server/deploy/install.sh` 有的，`usir-admin` 的命令、选项和可调数值都是模块里有的，下载安装脚本的那一行和 WP1 的说明一字不差；WP1 改了这些，测试就会提醒这里跟着改。
+- 首页的文字照需求文档的介绍和目标写：建群、私密（哪些加密、哪些不加密、服务器仍然看得到什么）、没有后顾之忧的三项首版承诺、自建服务器。项目方要改说法时直接改 `home.md`，中英文的小节要一一对应。
 - 加一个文字页：在 `tools/pages.ts` 的 `TEXT_PAGES` 里加上名字，再写 `content/zh/<名字>.md` 和 `content/en/<名字>.md`。
 
 ## 和 App 配合的页面
@@ -42,6 +44,38 @@ U社 的官网，归 WP10。全部是静态页面，构建到 `dist/`，不需�
 
 - `/u` 和 `/c`：手机上装了 App 时，系统按这两个路径直接把链接交给 App，看到页面的是没装 App 或者在浏览器里打开的人。页面按 links.md 的解析顺序读链接（`src/links.ts`），和核心库对 `contracts/testvectors/links/links.json` 里 46 条网页链接的结果逐条一致；读得出的显示账号 ID 或服务器名，给出“在 U社 里打开”（同样的井号后面的内容，换成 `usir://u#`、`usir://c#`）和下载；读不出的只给下载。页面按自己的种类（`<body data-kind>`）读，不看部署在哪个主机和路径上；井号后面单独变了也重新读。
 - `/oidc`：先用 `history.replaceState` 把井号后面的内容从地址栏和历史里去掉，再原样打开 `usir://oidc#<井号后面的全部内容>`；系统没有自动打开 App 时，页面上的按钮做同样的事。页面不解析这些内容，`state` 由 App 核对。
+
+## 注销账号的网页入口
+
+Google Play 要求网页上也能注销账号（需求文档 R04-16）。页面照 WP1 的接口（[contracts/http/client-auth.yaml](../../contracts/http/client-auth.yaml) 的 `reauth/start`、`reauth/verify` 和 `deactivate`）做，脚本是 `src/deletion.ts`：
+
+1. 选注册时用的方式。邮箱和手机号：浏览器先向服务器要一道人机验证的题（`challenge`），在本地算出答案（`src/pow.ts`，Argon2id，见下），连同地址或号码交给 `reauth/start`（`purpose` 是 `deactivate`，不带账号 ID，账号由地址或号码找到），再把收到的 6 位验证码交给 `reauth/verify`。手机号要带 `+` 和国家或地区代码，页面不猜；全角字符、空格、横线和括号都可以。
+2. Google 和 Apple：`reauth/start` 给一个 32 字节的 `reauth_id`，页面用它算出二次验证的随机数（[contracts/formats/oidc-nonce.md](../../contracts/formats/oidc-nonce.md)，`src/reauth.ts`），按 [links.md](../../contracts/formats/links.md) 的网页流程打开 Google 或 Apple 的登录页（Google 另带 `prompt=select_account`，让人自己选账号）；登录后带着身份令牌回到这一页的井号后面。页面先用 `history.replaceState` 把它从地址栏和历史里去掉，再按核心库的读法读出来，交给 `reauth/verify`。页面不存东西，离开的这一会儿什么也记不住，所以 `state` 就是 `reauth_id` 本身：回来时用它核对；它只是服务器给的一次性随机数，没有用这个 `reauth_id` 算出随机数的身份令牌，拿到它也没用，凭证最后还要本人看过账号、点了确认才会用掉。
+3. 验证通过后，页面显示要注销的账号 ID 和这次验证的有效时间（10 分钟），本人确认后带凭证调 `deactivate`。名下还有社群时服务器拒绝（`USIR_AUTH_OWNS_COMMUNITIES`），页面说有几个社群、验证到几点仍然有效；在 App 里转让或解散以后回来再点一次就行，凭证没有用掉。
+4. 密钥身份的账号只能在 App 里注销：选这一项只看到回 App 注销的指引，页面上只有邮箱、手机号和验证码三个输入框，没有可以输入助记词或选密钥文件的地方。
+
+这几步都不登录，所以注销的过程不产生新的设备。服务器的每种拒绝都有对应的说明（验证码错了还能试几次、发送太频繁要等多久、这个邮箱在这台服务器上没有账号等），服务器自己的 `error` 文字只供调试，不显示。没有 JavaScript 时，页面只说怎样在 App 里注销。
+
+把什么发给谁：页面只连构建时定下的那台服务器的客户端接口（内容安全策略里唯一的 `connect-src`），发去邮箱地址或手机号、人机验证的答案、验证码，或者 Google、Apple 的身份令牌，再加上验证得到的凭证；请求不带 Cookie 和 Referer，不用缓存，不跟随跳转。Google 和 Apple 收到的是登录请求本身：客户端 ID、回到哪一页、随机数和 `state`。官网自己只收到打开页面的那一次请求，井号后面的内容不会发给它。页面不往存储里放东西，不打印。
+
+人机验证：Argon2id 用 [@noble/hashes](https://github.com/paulmillr/noble-hashes)（MIT），纯 JavaScript，不用 WebAssembly，所以内容安全策略不用放宽。按 WP1 现在的默认值（8 MiB，难度 5，平均 32 次）在电脑上不到一秒，手机上要几秒；每算一次就让页面喘口气，显示算了多少次。服务器给的参数超出约定时页面不算，请人在 App 里注销；题目在算完之前过期就换一道，最多三道。
+
+上线前项目方要做的：在 Google 的网页版 OAuth 客户端里登记 `https://<官网域名>/delete-account` 和 `https://<官网域名>/en/delete-account` 两个回调地址，在 Apple 的 Services ID 里登记同样的两个 Return URL，把两个客户端 ID 填进构建的环境（见“构建”）。没填的那一种不出现在页面上，页面改说用它注册的账号请在 App 里注销。
+
+## 构建
+
+`npm run build` 从环境变量读这一份官网是为哪台服务器构建的（`tools/config.ts`），值不对就构建失败：
+
+| 变量 | 内容 | 不填时 |
+| --- | --- | --- |
+| `USIR_SITE_SERVER_NAME` | 服务器名，账号 ID 的后半段，也用来算随机数 | `contracts/constants.yaml` 的官方服务器名 |
+| `USIR_SITE_API` | 它的客户端接口的源（协议、主机和端口，不带路径） | `https://<服务器名>` |
+| `USIR_SITE_GOOGLE_CLIENT_ID` | Google 网页版 OAuth 客户端的 ID | 页面上没有 Google |
+| `USIR_SITE_GOOGLE_AUTHORIZE` | Google 的登录页 | `https://accounts.google.com/o/oauth2/v2/auth` |
+| `USIR_SITE_APPLE_CLIENT_ID` | Apple 的 Services ID | 页面上没有 Apple |
+| `USIR_SITE_APPLE_AUTHORIZE` | Apple 的登录页 | `https://appleid.apple.com/auth/authorize` |
+
+地址都要是 `https`，只有本机（`127.0.0.1`、`localhost`、`[::1]`）可以用 `http`，给开发环境用。这些值放进注销页 `<body>` 的 `data-*` 属性和它的内容安全策略，脚本本身每次构建都一样。服务器要回答跨域的预检（`OPTIONS`）：Synapse 对所有路径都这样回答，不用另外配置。
 
 ## 内容安全策略
 
@@ -52,7 +86,7 @@ default-src 'none'; style-src 'sha256-…'; script-src 'sha256-…'; img-src dat
 base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'; trusted-types 'none'
 ```
 
-没有脚本的页面没有 `script-src`；没有 `connect-src`，所以脚本什么也连不上。页面里写不了 `frame-ancestors`，这一项由服务器的响应头给出（见下）。构建时检查内联的样式和脚本里没有 `</style`、`</script` 和 `<!--`。
+没有脚本的页面没有 `script-src`；除了注销账号的页面都没有 `connect-src`，所以脚本什么也连不上。注销账号的页面多一项 `connect-src <服务器的接口>`，只能连那一个源。页面里写不了 `frame-ancestors`，这一项由服务器的响应头给出（见下）。构建时检查内联的样式和脚本里没有 `</style`、`</script` 和 `<!--`。
 
 ## 上线
 
@@ -91,10 +125,15 @@ npm run format        # Biome 改格式
 | --- | --- |
 | `src/links.ts` | 读用户链接和社群链接 |
 | `src/landing.ts`、`src/oidc.ts` | `/u`、`/c` 和 `/oidc` 的脚本，`src/entries/` 是它们在页面里的入口 |
-| `src/strings.ts` | 这三个页面的中英文 |
+| `src/deletion.ts` | 注销账号的页面的脚本 |
+| `src/auth-api.ts` | 注销页对服务器接口的四个调用 |
+| `src/pow.ts` | 人机验证（Argon2id 的工作量证明） |
+| `src/reauth.ts` | Google、Apple 二次验证的随机数、登录页地址和回来时的读法 |
+| `src/strings.ts` | 有脚本的页面的中英文 |
 | `src/styles.css` | 所有页面共用的样式 |
 | `content/zh/`、`content/en/` | 文字页的文字（见“文字页”） |
 | `tools/pages.ts` | 页面的内容和外框、内容安全策略 |
+| `tools/config.ts` | 构建的环境变量（见“构建”） |
 | `tools/markdown.ts` | 把文字页的 Markdown 转成 HTML |
 | `tools/html.ts` | 构建 HTML 时转义插入的内容 |
 | `tools/build.ts` | 用 Vite 把每个脚本打成一个函数，写出全部页面和应用关联文件 |
@@ -105,8 +144,12 @@ npm run format        # Biome 改格式
 
 - `test/links.test.ts`：46 条网页向量，原样的和浏览器改写过的（WHATWG 网址解析会改协议和主机名的大小写、给一些字符加百分号编码）结果都和核心库一致；只认本官网的 `/u` 和 `/c`；长度按 UTF-8 字节算。
 - `test/landing.test.ts`、`test/oidc.test.ts`：在 happy-dom 里用构建写出的同一份页面内容跑脚本：显示什么、给出什么链接、语言；`/oidc` 先改地址再打开 App，交还的内容和收到的一字不差，页面上看不到令牌；46 条向量逐条在页面上显示对。每个测试都把 `fetch`、`XMLHttpRequest`、`WebSocket`、`EventSource`、`sendBeacon`、图片、存储和控制台换成拒绝并记录的替身，最后检查一次都没用过。
-- `test/build.test.ts`：构建出的每个页面，策略在样式和脚本之前，哈希和内联的内容一致，没有 `unsafe-*`、`'self'`、通配和网址；页面里没有 `src`、外部的 `<link>`、框架、表单、图片和事件属性，样式里没有 `@import` 和 `url()`；站内链接都指向存在的页面，带 `#` 的指向那一页上存在的小节；只有三个和 App 配合的页面有脚本，脚本里没有发请求、存东西、打印和写 HTML 的写法；不让搜索引擎收录的只有这三页、找不到页面时的提示和草稿。
+- `test/build.test.ts`：构建出的每个页面，策略在样式和脚本之前，哈希和内联的内容一致，没有 `unsafe-*`、`'self'`、通配和网址（注销页的 `connect-src` 正好是服务器的接口，别的页面没有这一项）；页面里没有 `src`、外部的 `<link>`、框架、表单、图片和事件属性，样式里没有 `@import` 和 `url()`；站内链接都指向存在的页面，带 `#` 的指向那一页上存在的小节；有脚本的只有三个和 App 配合的页面和注销页，脚本里没有存东西、打印、写 HTML、WebAssembly 的写法，只有注销页的脚本能 `fetch`；不让搜索引擎收录的只有和 App 配合的三页、找不到页面时的提示和草稿；首页是 `home.md` 的文字加上去下载页的按钮；为别的服务器构建时，注销页 `<body>` 里的值和策略跟着变，脚本不变。
+- `test/deletion.test.ts`：在 happy-dom 里用构建写出的注销页，服务器换成替身：四种方式各走一遍，每个请求带什么（`reauth/start` 不带账号 ID，请求不带 Cookie、Referer，不用缓存、不跟随跳转）；Google 和 Apple 的登录页地址和随机数，回来时先去掉地址栏里的答复、不在页面上显示令牌；取消、答复不完整时什么也不发；名下有社群时同一张凭证可以再试；服务器的每种拒绝显示的说明；人机验证的题过期就换、三道为止，超出约定的参数不算；重新发送要等服务器说的时间；连点两下只发一次；密钥身份只有指引，页面上只有三个输入框；中英文。
+- `test/pow.test.ts`：人机验证对照约定里解好的样例（`client-auth.yaml` 的 `x-usir-solved-example`，从约定文件里读），找到的第一个答案、哈希、每一次尝试；超出约定的参数一次也不算。
+- `test/reauth.test.ts`：二次验证的随机数对照 `contracts/testvectors/oidc-nonce/reauth.json` 的全部样例；Google 和 Apple 的登录页地址；回来时的读法对照 `contracts/testvectors/links/links.json` 里全部 19 条回调的样例，和核心库一致。
+- `test/config.test.ts`：构建的环境变量，默认值、开发环境的值和让构建失败的值。
 - `test/markdown.test.ts`：Markdown 的每一种写法转成什么，以外的写法都构建失败（包括指向别的网站、`javascript:` 和 `mailto:` 的链接），以及不论写什么，结果里只有那几种标签和 `href`、`id`、`class` 三种属性，没有脚本、样式和图片。
-- `test/content.test.ts`：五个文字页中英文都有，同为草稿或同不为草稿，小节和 `id` 一一对应，链接各指向自己语言的同一处，带 `#` 的链接指向存在的小节，英文页里除了 U社 这个名字没有汉字；部署文档里的安装选项、`usir-admin` 的命令和可调数值都存在，下载安装脚本的一行和 WP1 的说明一致。
+- `test/content.test.ts`：五个文字页和首页中英文都有，同为草稿或同不为草稿，小节和 `id` 一一对应，链接各指向自己语言的同一处，带 `#` 的链接指向存在的小节，英文页里除了 U社 这个名字没有汉字；部署文档里的安装选项、`usir-admin` 的命令和可调数值都存在，下载安装脚本的一行和 WP1 的说明一致。
 - `test/rules.test.ts`、`test/well-known.test.ts`：地址和文件的对应、响应头、不跳转、`HEAD` 和 405；应用关联文件的内容和值的检查。
-- 真的浏览器：`tests/e2e/wp10/browser/site.mjs`，见 [tests/e2e/wp10/README.md](../../tests/e2e/wp10/README.md#浏览器里的检查)。
+- 真的浏览器：`tests/e2e/wp10/browser/site.mjs`（每个页面，不需要开发环境）和 `tests/e2e/wp10/browser/delete-account.mjs`（在开发环境里用四种方式各注销一个账号），见 [tests/e2e/wp10/README.md](../../tests/e2e/wp10/README.md#浏览器里的检查)。
