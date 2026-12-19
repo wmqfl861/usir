@@ -209,8 +209,8 @@ pub fn verify_rotation(value: &Value) -> Result<Rotation, RotationError> {
 /// The account's Matrix cross-signing master key, which signs `master_sig`.
 /// Read it from secret storage (`m.cross_signing.master`) only to sign a
 /// declaration and drop it right after. Wiped when dropped (by
-/// `ed25519_dalek`); `Debug` shows only the public key.
-#[derive(Clone)]
+/// `ed25519_dalek`); `Debug` shows only the public key. Not `Clone`: there
+/// is one copy of the private key to wipe.
 pub struct MasterSigningKey(SigningKey);
 
 impl MasterSigningKey {
