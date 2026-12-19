@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 #
 # Seeds of failures that the delivery properties (tests/delivery/main.rs)
-# found. proptest reads this file and runs every seed in each of the three
-# properties before any new case; keep it in the repository. A seed makes the
+# found. proptest reads this file and runs every seed in each property of
+# main.rs before any new case; keep it in the repository. A seed makes the
 # same case only while the strategies stay the same, so each failure is also
 # a fixed scenario in main.rs. A run against a deliberately broken engine (the
 # mutation checks of docs/verification/10-delivery-ack.md) adds its failures
