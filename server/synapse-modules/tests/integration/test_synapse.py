@@ -666,7 +666,10 @@ def code_absent(code: str, text: str) -> bool:
     (``[TXN END] {name-12} 0.000611 sec``, ``%f``: nearly all the six-digit numbers of
     this log, and #294's CI failed on ``000611``); or a hexadecimal number of eight
     digits or more, ``0x`` or not (``object at 0x7f706d352270``, ``guest-031748ba``).
-    In any other word it counts: ``code000611``, ``v2.000611``, ``f000611``.
+    In any other word it counts: ``code000611``, ``v2.000611``, ``f000611``. So do
+    decimals followed straight by a letter (``0.000611s``, ``12.000611Z``), as the word
+    is more than the code: Synapse writes seconds so (``timeout %fs``) from milliseconds,
+    whose last three decimals are zeros, which only a code ending in ``000`` can meet.
     """
     for word in re.finditer(r"[0-9A-Za-z]+", text):
         if code not in word.group():
