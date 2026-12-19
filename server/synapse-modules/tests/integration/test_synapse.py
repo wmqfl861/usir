@@ -655,9 +655,27 @@ SEEDS = {
 
 
 def code_absent(code: str, text: str) -> bool:
-    """Whether a code of digits is nowhere in ``text`` as a number of its own: by chance
-    it can turn up inside a longer number (a port, a time)."""
-    return re.search(rf"(?<![0-9]){code}(?![0-9])", text) is None
+    """Whether a code of digits is nowhere in ``text`` as a number of its own.
+
+    By chance it can turn up inside something longer, which is no leak: a longer number
+    (a port, a time), the six decimals of the seconds Synapse logs for every database
+    transaction at DEBUG (``[TXN END] {name-12} 0.000611 sec``, ``%f``: nearly all the
+    six-digit numbers of this log, and #294's CI failed on ``000611``), or a run of
+    digits inside a hexadecimal one (``object at 0x7f706d352270``, ``guest-031748ba``).
+    """
+    return re.search(rf"(?<![0-9A-Fa-f])(?<![0-9]\.){code}(?![0-9A-Fa-f])", text) is None
+
+
+def test_a_code_counts_as_a_number_of_its_own_only() -> None:
+    for text in (
+        "synapse.storage.txn DEBUG [TXN END] {get_user_by_id-12} 0.000611 sec",
+        "INFO Loaded module <usir_synapse.module.UsirModule object at 0x7f706d000611>",
+        '"@probe-guest-000611ba:hs1.usir.test"',
+        "port 10006110",
+    ):
+        assert code_absent("000611", text), text
+    for text in ("sent 000611 to the address", "code=000611.", '{"code": "000611"}'):
+        assert not code_absent("000611", text), text
 
 
 def request_waiting(server: Server, path: str, body: dict[str, Any]) -> tuple[int, Any]:
