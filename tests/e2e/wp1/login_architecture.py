@@ -505,13 +505,51 @@ def nothing_personal_kept(addresses: list[str], codes: list[str]) -> None:
     logs = subprocess.run(  # noqa: S603
         [*compose, "logs", "--no-color", "hs1"], check=True, capture_output=True
     ).stdout
-    # A code is six digits: look for it as a number of its own, not inside a timestamp.
-    patterns = [re.escape(a.encode()) for a in addresses]
-    patterns += [rb"(?<![0-9])" + c.encode() + rb"(?![0-9])" for c in codes]
-    for pattern in patterns:
-        check(not re.search(pattern, dump), "a test address or code is in hs1's database")
-        check(not re.search(pattern, logs), "a test address or code is in hs1's log")
+    for found in (dump, logs):
+        where = "database" if found is dump else "log"
+        for address in addresses:
+            check(address.encode() not in found, f"a test address is in hs1's {where}")
+        for code in codes:
+            check(not code_in(code, found), f"a test code is in hs1's {where}")
     ok("hs1's database and log hold none of the addresses and codes of this run")
+
+
+ALNUM = frozenset(b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz")
+
+
+def code_in(code: str, data: bytes) -> bool:
+    """Whether a code of digits is in ``data`` as a number of its own.
+
+    As ``code_absent`` in server/synapse-modules/tests/integration/test_synapse.py: the
+    word of letters and digits around it decides. Inside a longer number, as the
+    decimals of one (``0.000611``) or inside a hexadecimal one of eight digits or more
+    (an address, a hash in the dump, a random name) it is no leak; in any other word,
+    ``code000611`` say, it is.
+    """
+    want = code.encode()
+    for word in re.finditer(rb"[0-9A-Za-z]+", data):
+        found = word.group()
+        if want not in found:
+            continue
+        if re.fullmatch(rb"[0-9]+", found) and len(found) > len(want):
+            continue
+        if found == want and decimals_at(data, word.start()):
+            continue
+        if re.fullmatch(rb"(?:0?[xX])?[0-9A-Fa-f]{8,}", found):
+            continue
+        return True
+    return False
+
+
+def decimals_at(data: bytes, start: int) -> bool:
+    """Whether the word at ``start`` follows a whole number and its point: ``12.``."""
+    point = start - 1
+    if point < 0 or data[point] != ord("."):
+        return False
+    first = point
+    while first > 0 and data[first - 1] in b"0123456789":
+        first -= 1
+    return first < point and (first == 0 or data[first - 1] not in ALNUM)
 
 
 def main() -> int:

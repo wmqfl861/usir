@@ -654,10 +654,69 @@ SEEDS = {
 }
 
 
+ALNUM = frozenset("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz")
+
+
 def code_absent(code: str, text: str) -> bool:
-    """Whether a code of digits is nowhere in ``text`` as a number of its own: by chance
-    it can turn up inside a longer number (a port, a time)."""
-    return re.search(rf"(?<![0-9]){code}(?![0-9])", text) is None
+    """Whether a code of digits is nowhere in ``text`` as a number of its own.
+
+    The word of letters and digits around it decides. By chance the code can turn up
+    inside a word that is no leak: a longer number (a port, a time); the six decimals of
+    a number, as in the seconds Synapse logs for every database transaction at DEBUG
+    (``[TXN END] {name-12} 0.000611 sec``, ``%f``: nearly all the six-digit numbers of
+    this log, and #294's CI failed on ``000611``); or a hexadecimal number of eight
+    digits or more, ``0x`` or not (``object at 0x7f706d352270``, ``guest-031748ba``).
+    In any other word it counts: ``code000611``, ``v2.000611``, ``f000611``. So do
+    decimals followed straight by a letter (``0.000611s``, ``12.000611Z``), as the word
+    is more than the code: Synapse writes seconds so (``timeout %fs``) from milliseconds,
+    whose last three decimals are zeros, which only a code ending in ``000`` can meet.
+    """
+    for word in re.finditer(r"[0-9A-Za-z]+", text):
+        if code not in word.group():
+            continue
+        if re.fullmatch(r"[0-9]+", word.group()) and len(word.group()) > len(code):
+            continue
+        if word.group() == code and decimals_at(text, word.start()):
+            continue
+        if re.fullmatch(r"(?:0?[xX])?[0-9A-Fa-f]{8,}", word.group()):
+            continue
+        return False
+    return True
+
+
+def decimals_at(text: str, start: int) -> bool:
+    """Whether the word at ``start`` follows a whole number and its point: ``12.``."""
+    point = start - 1
+    if point < 0 or text[point] != ".":
+        return False
+    first = point
+    while first > 0 and text[first - 1].isascii() and text[first - 1].isdigit():
+        first -= 1
+    return first < point and (first == 0 or text[first - 1] not in ALNUM)
+
+
+def test_a_code_counts_as_a_number_of_its_own_only() -> None:
+    for text in (
+        "synapse.storage.txn DEBUG [TXN END] {get_user_by_id-12} 0.000611 sec",
+        "took 12.000611 s",
+        "INFO Loaded module <usir_synapse.module.UsirModule object at 0x7f706d000611>",
+        '"@probe-guest-000611ba:hs1.usir.test"',
+        "port 10006110",
+        "hash \\x7f000611abcdef",
+    ):
+        assert code_absent("000611", text), text
+    for text in (
+        "sent 000611 to the address",
+        "code=000611.",
+        '{"code": "000611"}',
+        "000611",
+        "verification code000611 sent",
+        "otp:000611expires",
+        "v2.000611",
+        "id=f000611",
+        "0x000611",
+    ):
+        assert not code_absent("000611", text), text
 
 
 def request_waiting(server: Server, path: str, body: dict[str, Any]) -> tuple[int, Any]:
