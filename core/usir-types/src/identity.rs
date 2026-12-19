@@ -265,7 +265,9 @@ pub enum OwnDeclaration {
     /// chain. So after a rotation on this device until cross-signing is
     /// reset, and on a phone restored with the new mnemonic whose server
     /// deleted or spoiled the secret: reset cross-signing, then publish.
-    /// Until then contacts see the declaration in the profile.
+    /// Until then contacts see the declaration in the profile, and the app
+    /// shows no user QR code for verifying in person: it would carry the new
+    /// current key with a master key this device cannot vouch for.
     NotReset,
     /// The profile shows a valid declaration of the root ID that forks off
     /// this device's chain at a key it rotated away from: someone who holds
@@ -495,11 +497,13 @@ pub enum Registration<'a> {
     /// (`peer_master_key`).
     Key(&'a MasterKey),
     /// A direct chat with history whose peer record cannot be read: missing,
-    /// or [`Unsealed::Unreadable`], [`Unsealed::NewerFormat`] or
-    /// [`Unsealed::OtherRecordKey`]. The app knew the account before, so what
-    /// the server shows now is no first sight: a server that deleted or
-    /// spoiled the record and then put in another master key looks just like
-    /// this (`identity.md`, "对方记录").
+    /// [`Unsealed::Unreadable`], [`Unsealed::NewerFormat`] or
+    /// [`Unsealed::OtherRecordKey`], or [`IdentityProvider::unseal`] failing
+    /// with [`codes::NO_RECORD_KEY`] because the account's record key is
+    /// gone. The app knew the account before, so what the server shows now
+    /// is no first sight: a server that deleted or spoiled the record, or
+    /// the secret of the record key, and then put in another master key
+    /// looks just like this (`identity.md`, "对方记录").
     Lost,
 }
 
@@ -676,7 +680,8 @@ pub enum RecordOutcome {
 
 /// What [`IdentityProvider::unseal`] found. A direct chat with history whose
 /// record is anything but [`Unsealed::Record`] passes [`Registration::Lost`]
-/// to [`IdentityCheck::action`].
+/// to [`IdentityCheck::action`], and so does one whose `unseal` fails with
+/// [`codes::NO_RECORD_KEY`]: no record key is no first sight either.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Unsealed {
     /// The record.
@@ -974,7 +979,9 @@ pub trait IdentityProvider: Send + Sync {
     /// not the record is one of the other [`Unsealed`] results; only
     /// [`Unsealed::Unreadable`] may be overwritten.
     ///
-    /// Fails like `seal` without the record key.
+    /// Fails like `seal` without the record key. For a direct chat with
+    /// history, [`codes::NO_RECORD_KEY`] passes [`Registration::Lost`] like an
+    /// unreadable record; [`codes::RECORD_KEY_PENDING`] means waiting.
     async fn unseal(&self, ctx: &str, room: &RoomId, sealed: &Value) -> Result<Unsealed>;
 
     /// The events from now on.
