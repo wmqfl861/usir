@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "org.usir.dm.peer",
-  "description": "Peer record: the sealed copy of this device's registration of the DM counterpart, in the DM room's account data. Only the account's own devices receive it; the counterpart never sees it. Written when the DM is created and rewritten after every change of the local registration (the user confirmed the counterpart's identity, a new master key or a longer rotation chain included, or verified it in person; the registration was taken from the members). After a restore from the server only, a record that opens registers the counterpart; one that is missing or does not open falls back to the room members. In a DM with history, nothing goes out in it until the user confirms the counterpart on this device (owner, 2026-12-17): the identity check is asked with Registration::Lost, which goes on without asking only when the counterpart's master key is already verified (formats/identity.md). Whether peer records are made at all is decided by the G1 security review.",
+  "description": "Peer record: the sealed copy of this device's registration of the DM counterpart, in the DM room's account data. Only the account's own devices receive it; the counterpart never sees it. Written when the DM is created and rewritten after the user confirmed the counterpart on this device (a new master key or a longer rotation chain included) or verified it in person; nothing is written before that, so a registration taken from the room members is never written. After a restore from the server only, a record that opens with source confirmed registers the counterpart; one with source membership, one that is missing and one that does not open count as lost, and the DM falls back to the room members. A device of a key identity checks its own declaration before it reads any: one that has to finish a rotation it was not making reads no peer record until its new record key is in place, and drops what it took from peer records before (formats/identity.md, not_reset). In a DM with history, nothing goes out in it until the user confirms the counterpart on this device (owner, 2026-12-17): the identity check is asked with Registration::Lost, which goes on without asking only when the counterpart's master key is already verified (formats/identity.md). Whether peer records are made at all is decided by the G1 security review.",
   "x-usir": {
     "owner": "wp5",
     "kind": "room-account-data",
@@ -95,7 +95,7 @@
           "description": "Only for a key identity, together with chain_end: the ts of the identity declaration accepted with chain_end and peer_master_key. After a restore it tells an old declaration shown again from a newer one."
         },
         "source": {
-          "description": "confirmed: registered when the DM was created, or confirmed by the user after a restore. membership: taken from the room members after a restore from the server only, not yet confirmed.",
+          "description": "confirmed: registered when the DM was created, or confirmed by the user on this device. membership: a registration taken from the room members that nobody confirmed. No current version writes it; one read back counts as lost, like a record that cannot be read, and is not passed to remember_peer_record (docs/threat-models/wp5-dm.md).",
           "enum": [
             "confirmed",
             "membership"
