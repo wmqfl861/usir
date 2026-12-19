@@ -88,6 +88,7 @@
   - 派生的两个标签、附加数据、封装和解封 9 步按 sealed-record.md，原因码和样例一致。XChaCha20-Poly1305 用 RustCrypto 的 `chacha20poly1305` 0.11.0：工作区的根文件加了这一项，锁文件里本来就有（vodozemac、matrix-sdk-store-encryption 和 usir-p2p 用的 snow 都依赖它），`tools/ci/core_deps.py` 的规则照样满足。
   - 逐行复核改的：`seal` 自己从 `usir_types::Rng` 取随机数，调用方给不出重复的；`RecordKey` 不再 `Clone`，新增 `RecordKey::generate`；从秘密读记录密钥、把加密密钥交给 XChaCha20-Poly1305 都不留没清零的副本；`Debug` 只显示 `RecordKey(..)`。
   - 复核的建议 5：封装对象也按规范 JSON 的限制读，读不了的是 `malformed`，不再当作更新的格式（原来参考实现对 `v` 等于 2 的 63 次方答 `newer_format`，替身答读不到）。样例的解封加 2 条（51 条变成 53 条），新增按原文解封的 `texts` 7 条，Rust 的 `open_text` 读原文。Python 的两套实现、Rust 和替身对这些样例给出相同的结果，替身只对照在前 3 步就有结论的情形（它的密钥编号和加密是假的）。替身顺带改了第 3 步的顺序：三个字段先确认是字符串，再看密钥编号。
+  - 停工期间接续的审核代理的复核对这一条没有必须改的，三个小问题都改了：`texts` 加嵌套正好 128 层（更新的格式，绝不改写）和 129 层（`malformed`，可以改写）的两条，三套读法结果相同（9 条）；`cipher` 的说明改成只写真的清零了的部分（`hkdf`、`hmac`、`sha2` 和 Poly1305 的状态没有清零）；`RecordKey::from_bytes` 按引用收密钥。复核的第 1 条点到的 sealed-record.md 那一段随 #FOLLOWUP_PR 的修改一起改了。
 
 ## 下一步
 
