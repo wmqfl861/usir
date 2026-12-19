@@ -711,11 +711,41 @@ fn what_the_server_dropped_goes_on_the_open_channel_once_the_identity_is_confirm
     alice.channel_opened(Path::Relayed);
     alice.on_summary(&Summary::default(), at(8 * DAY + 1));
     alice.channel_closed();
+    // Nor does a sign of the peer through the server during the hold count.
+    let step = alice.on_ack(&ack_for(alice.epoch(), &[]), Path::Server, at(8 * DAY + 1));
+    assert!(step.actions.is_empty(), "held");
     let step = alice.peer_identity_confirmed(at(8 * DAY + 2));
     assert!(msgs(&step).is_empty() && posts(&step).is_empty());
     assert_eq!(status(&alice, &id).unwrap().state, OutgoingState::NotReceived);
     let [(posted, _, _)] = posts(&alice.peer_online()).try_into().expect("once the peer shows up");
     assert_eq!(posted, id);
+}
+
+#[test]
+fn a_new_device_under_the_new_identity_is_reported_before_the_confirmation() {
+    let rng = SeededRng::new(33);
+    let mut alice = alice();
+    alice.set_server_allowed(true);
+    alice.set_peer_device(DeviceId::new("BOBPHONE"), at(0));
+    let (dropped, step) = send(&mut alice, "dropped", at(1), &rng);
+    let attempt = posts(&step)[0].1;
+    alice.channel_opened(Path::Direct);
+    alice.on_summary(&Summary::default(), at(2));
+    alice.peer_identity_changed();
+    alice.server_sent(&dropped, attempt, at(3));
+    alice.check_retention(at(4 * DAY));
+    let (held, step) = send(&mut alice, "held", at(4 * DAY + 1), &rng);
+    assert!(step.actions.is_empty());
+    // The new identity comes with a new device: the channel to the old
+    // one counts as closed before the confirmation resumes sending.
+    let step = alice.set_peer_device(DeviceId::new("BOBNEW"), at(4 * DAY + 2));
+    assert!(step.actions.is_empty(), "still held");
+    assert_eq!(alice.channel(), None);
+    let step = alice.peer_identity_confirmed(at(4 * DAY + 3));
+    assert!(frames(&step).is_empty(), "nothing on the channel to the old device");
+    let [(posted, _, _)] = posts(&step).try_into().expect("only what waited");
+    assert_eq!(posted, held);
+    assert_eq!(status(&alice, &dropped).unwrap().state, OutgoingState::NotReceived);
 }
 
 #[test]
