@@ -138,14 +138,11 @@ describe("parseWebLink", () => {
   });
 
   it("keeps a byte order mark in front of a segment, so the segment does not pass", () => {
-    const fragments = [
-      [keyIdentity, master, current],
-      ["hs1.usir.test", "!t7QH-LvpYdY6kr-pfP1VIL21NUAbREtZSq-WM3eiiFY"],
+    const links: [path: string, segments: string[]][] = [
+      ["u", [keyIdentity, master, current]],
+      ["c", ["hs1.usir.test", "!t7QH-LvpYdY6kr-pfP1VIL21NUAbREtZSq-WM3eiiFY"]],
     ];
-    for (const [path, segments] of [
-      ["u", fragments[0]],
-      ["c", fragments[1]],
-    ] as const) {
+    for (const [path, segments] of links) {
       expect(
         parseWebLink(`https://usir.example/${path}#${segments.join("/")}`, "usir.example").result,
       ).toBe("valid");
