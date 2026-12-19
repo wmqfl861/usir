@@ -77,6 +77,13 @@
   - 项目方 2026-12-19 定了“没有绑定”只认当面扫码，比对表情不算（#294 复核的一般 5），代码本来就这样做。`org.usir.dm.peer` 的说明加了一句：已有历史的私聊读不到记录时，用户在本机确认对方之前什么都不发（项目方 2026-12-17，WP5 的文件）。
   - 官网（WP10 的文件）：`web/site/src/links.ts` 的 `parseWebLink` 按这一版的 links.md 读，先去掉首尾的五种空白，密钥身份的用户链接三段、别的账号两段，服务器名只认小写；`links.json` 里网页的向量从 46 条变成 63 条，`web/site/test/`、`tests/e2e/wp10/browser/site.mjs` 和两份 README 跟着改。WP10 的进度页和需求追踪表 R03-16 一行还写着 46 条，请 WP10 跟上。
   - 改了的样例 `chain-limit.json`、`rotation-proof.json` 是 WP1 的服务器测试读的，`server/synapse-modules` 的全部测试照样通过。
+- 按停工期间接续的审核代理对上面这一批的复核改了约定、C2 的说明、替身和官网（#FOLLOWUP_PR；2026-12-19，原线程回来后请过一遍）。复核是必须改 1 条、应该改 3 条、小问题 5 条：
+  - 第 1 条（必须改）：更换的第 2 步把旧主密钥的私钥、旧的备份密钥和旧的记录密钥都复制到了新口令的密钥下面，服务器能把它们摆回给凭新助记词恢复的手机，发布的第 4 个条件只挡住了主公钥。identity.md 的自查表和“更换密钥的做法”最后一条：自己没有更换过的手机遇到 `not_reset` 时先再读一遍秘密，仍然是 `not_reset` 就把更换做完，第 4 到第 7 步一步不少，备份和记录密钥也换新的，对方记录不原样重新封装（之前的记录读不到，交 `Registration::Lost`），重置做不成时告诉用户；“旧种子从此解不开之后的备份和记录”（identity.md、sealed-record.md、威胁模型 R3、R17、T12、T28）改了说法；links.md 迁移第一帧的核对按第 4 个条件担保得了的身份。还没有挡住的写成威胁模型的 U1（重要）：只摆回备份密钥和记录密钥时手机看不出来，重置通过之前该停下什么没有定，替身演示不了，见“没有解决的问题”。
+  - 第 2 条：下一次更换的第 2 步把秘密只写在新口令的密钥下面，旧口令的设备读不到担保，会白白重置交叉签名；服务器删掉秘密也能逼它们重置。第 4 个条件多一种确知：本机以前读到过这个秘密记着这条链和这把主公钥，秘密没了照样算。替身的 `Own.reset` 换成 `Own.vouched`，原来重放测试最后一段（读到过担保的手机在秘密删掉之后答 `NotReset`）正是这个毛病，改了过来；新测试 `a_vouch_read_once_outlasts_the_next_rotation`。剩下的写成 U2（只影响可用性）：这段时间里没读到过担保的设备仍会重置一次，旧口令的设备一发布就删掉新口令的密钥下面那份新的链；`known_gap_the_next_rotation_hides_the_vouch_from_a_device_that_never_read_it` 写的是该有的结果，标成 `ignore`。
+  - 第 3 条：替身发布规则里两处改坏了也没有测试不通过（比较担保时不看链；发布时不把主公钥写回秘密），补了 `a_vouch_is_for_its_own_chain_only`、`publishing_writes_the_vouch_back`。在本机把这两处和新代码的另外四处各改坏一次，每一处都有测试不通过；不加这两例时前两处没有。
+  - 第 4 条和第 8 条（官网，WP10 的文件）：`TextDecoder` 默认丢掉段首的字节序标记，官网读得出 `%EF%BB%BF` 打头的一段，核心库答 `malformed`。解码器设 `ignoreBOM`，links.md 写明解码不去掉任何字符，`links.json` 加两条读法（155 条，网页的 65 条）；去首尾空白改成从两头各扫一遍（8 万个空格原来要 3 秒）。
+  - 第 5、6、7 条：R17 分开写“更换之后又重置过的和没有更换过的一样”；第 4 个条件写成“自己建立或者重置”；`org.usir.dm.peer` 的说明写上主公钥已经核对过的照常继续（和 identity.md、`IdentityCheck::action`、WP5 的 wp5-dm.md 一致，项目方的决定留不留这个例外见“正在等什么”）。第 9 条是 PR 说明里的勾选和占位编号。
+  - 替身的测试（`identity::tests`）40 个，另有 1 个标成 `ignore` 的已知缺口。
 - 加密记录的 Rust 实现 `core/usir-security` 的 `sealed`（#SEALED_RUST_PR，含上面 #FOLLOWUP_PR 的提交；实现取自 WP4 线程打包文件 `wp4-sealed-rust` 的 `e398bcf`，停工期间由接续的开发代理逐行复核、补上复核的建议 5，原线程回来后请过一遍）：
   - 派生的两个标签、附加数据、封装和解封 9 步按 sealed-record.md，原因码和样例一致。XChaCha20-Poly1305 用 RustCrypto 的 `chacha20poly1305` 0.11.0：工作区的根文件加了这一项，锁文件里本来就有（vodozemac、matrix-sdk-store-encryption 和 usir-p2p 用的 snow 都依赖它），`tools/ci/core_deps.py` 的规则照样满足。
   - 逐行复核改的：`seal` 自己从 `usir_types::Rng` 取随机数，调用方给不出重复的；`RecordKey` 不再 `Clone`，新增 `RecordKey::generate`；从秘密读记录密钥、把加密密钥交给 XChaCha20-Poly1305 都不留没清零的副本；`Debug` 只显示 `RecordKey(..)`。
@@ -91,19 +98,23 @@
 5. 验证 09（换手机时的迁移与恢复）：两台命令行客户端在开发环境里试备份文件、从服务器恢复（恢复密钥、恢复密码、旧设备）、只读导入和面对面迁移的可行性，写报告。
 6. 协议说明、需求追踪表里 WP4 牵头的行（R04-13 的服务器一侧证据是 WP1 的 `server/synapse-modules/tests/auth/test_rotation.py` 和 `server/synapse-modules/tests/integration/test_synapse.py::test_a_key_rotation_logs_the_other_devices_out`），命令行客户端的密钥身份注册和登录（和 WP3 一起）。
 7. 后续修改的复核留下的：建议 4 和 WP0 一起改（`tools/testvectors/usir_ref.py` 的 `parse_account_id`、`user_id`、`oidc_nonce` 只认小写，正则不再放过末尾的换行；`account-id/*.json` 加服务器名带大写的一例，WP1 的服务器测试也读这些样例；`oidc-nonce/nonce.json` 加 `refused`）；建议 7 的 `master_sig` 严格核对的样例（小阶的主公钥、非规范编码、只有宽松核对才通过的签名），第二套复核用的 OpenSSL 收小阶公钥（主公钥是单位元、签名是 R 为单位元和 S 为 0 时它答通过），要先给它补上和 `verify_strict` 一样的检查；R16 的两层加固和联系人一侧“记下被换掉的主公钥”（R17），和 WP5 一起定做不做。
+8. 接续的复核留下的两个问题（威胁模型 U1、U2）：U1 和 WP3、WP5、审核线程一起定做法（`org.usir.identity_chain` 记下这条链上的备份公钥和记录密钥的 `kid`，或者更换之前的秘密只放进一个过渡秘密；恢复时先读这个秘密再让 `recover` 导入，重置之前不发房间密钥和记录密钥、不算 `verified`），替身补上备份密钥和摆得回去的记录密钥，重放测试跟着扩；U2 定秘密的名字（一条链一个）或者请 WP3 加一种留下别的密钥下面副本的写法，`org.usir.identity_chain` 的 Schema 随之定（第 4 条），替身的已知缺口测试改成通过。
 
 ## 已经达到的验收标准
 
-- 第 1 条：Rust（`core/usir-security/tests/vectors.rs`）和 Python（参考实现，以及 `tools/tests/test_testvectors_wp4.py` 另写的复核）对账号 ID、签名、身份声明、更换链、持有证明、登录和二次验证的签名、第三方登录的随机数和链接的同一组样例给出相同的结果。WP1 的服务器对 `identity/key-login.json` 的 15 条样例跑过（#196），作为登录和二次验证的应答都和样例一致。官网的跳转页（WP10 的 `web/site/src/links.ts`）对 `links/links.json` 里 `web` 为真的 63 条给出相同的结果（`web/site/test/links.test.ts`，原样的和浏览器改写过的；真浏览器里的 `tests/e2e/wp10/browser/site.mjs`）。加密记录的样例 `sealed/sealed.json` 由 Python 的两套实现和 Rust（`usir-security` 的 `sealed`）核对，结果一致。
+- 第 1 条：Rust（`core/usir-security/tests/vectors.rs`）和 Python（参考实现，以及 `tools/tests/test_testvectors_wp4.py` 另写的复核）对账号 ID、签名、身份声明、更换链、持有证明、登录和二次验证的签名、第三方登录的随机数和链接的同一组样例给出相同的结果。WP1 的服务器对 `identity/key-login.json` 的 15 条样例跑过（#196），作为登录和二次验证的应答都和样例一致。官网的跳转页（WP10 的 `web/site/src/links.ts`）对 `links/links.json` 里 `web` 为真的 65 条给出相同的结果（`web/site/test/links.test.ts`，原样的和浏览器改写过的；真浏览器里的 `tests/e2e/wp10/browser/site.mjs`）。加密记录的样例 `sealed/sealed.json` 由 Python 的两套实现和 Rust（`usir-security` 的 `sealed`）核对，结果一致。
 - 第 4 条的格式部分：任何一个字段改动、主公钥不符、主密钥的签名不对、链断开都核对失败并给出原因（样例 `identity/declarations.json` 的 `changed-*`、`master-key-mismatch`、`master-sig-*`、`chain-*`）。App 里的显示还没做。
 
 ## 没有解决的问题
 
 - 更换密钥之后换服务器：注册只认根密钥的签名，根密钥换掉之后到新服务器注册需要带上更换链，C3 的 `key/verify` 现在不收链。等 WP1 第三阶段做更换接口时一起定。
+- 重要（威胁模型 U1，接续的复核第 1 条）：更换的第 2 步复制到新口令密钥下面的旧备份密钥和旧记录密钥，服务器能单独摆回给凭新助记词恢复的手机，自查是 `published`，手机看不出来，之后的备份和记录拿着旧种子的人读得到、写得出；`not_reset` 的手机在重置通过之前还持有旧主密钥，房间密钥、记录密钥和 `verified` 都还没有管住。负责：WP3、WP4、WP5 和审核线程（下一步第 8 条）。
+- 一般（威胁模型 U2，接续的复核第 2 条剩下的部分）：下一次更换的第 2 步到第 4 步之间，没读到过担保的设备会白白重置一次交叉签名，旧口令的设备发布时会删掉新口令的密钥下面那份新的链。只影响可用性。负责：WP4、WP3（下一步第 8 条）。
 
 ## 正在等什么
 
-- 审核线程看按它对三组修改的复核做的修改（#FOLLOWUP_PR，链接的一组是 #LINKS_PR），以及加密记录的 Rust 实现和建议 5 的修改（#SEALED_RUST_PR）。
+- 审核线程看按它对三组修改的复核做的修改（#FOLLOWUP_PR，链接的一组是 #LINKS_PR）和接续期间的复核留下的 U1（重要，也请 WP3、WP5 看），以及加密记录的 Rust 实现和建议 5 的修改（#SEALED_RUST_PR）。
+- WP5 和项目方确认：已有历史、读不到对方记录的私聊，主公钥已经核对过（`verified`）时照常继续，这个例外留不留（项目方 2026-12-17 的决定写的是先确认对方再发；identity.md、`IdentityCheck::action` 和 wp5-dm.md 现在都留着它）。
 - 0B 在 C1 的 `open_link` 加上入口；WP0 把 `tools/testvectors/usir_ref.py` 和 `contracts/events/defs.schema.json` 的服务器名也改成只认小写，并给账号 ID 的样例加上大写服务器名的反例（复核的建议 4，下一步第 7 条）。
 - WP3 的 PR 4c（从备份恢复会话密钥、删掉别的备份版本；4b 已在 #352 合并），以及上面第 2 条要它补的方法。
 - WP4 线程回来后过一遍停工期间接续的提交（官网、复核的修改、探测测试）。

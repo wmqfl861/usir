@@ -17,7 +17,7 @@
 // identity token only to the server's API, in the body (the API answered by a stand-in
 // in the browser), that no request carries what was after "#", that nothing
 // breaks the pages' content security policy, sets a cookie or fills web storage, that
-// no page can be framed, and that /u and /c read all 63 web vectors of
+// no page can be framed, and that /u and /c read all 65 web vectors of
 // contracts/testvectors/links/links.json the way the core library does. USIR_SITE_DIST
 // names another build to check; USIR_E2E_CHROMIUM a Chromium to use instead of
 // Playwright's own. Prints PASS or FAIL per check and ALL PASS at the end; exits 1 on
