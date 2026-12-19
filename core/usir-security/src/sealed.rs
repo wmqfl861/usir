@@ -12,10 +12,13 @@
 
 use std::fmt;
 
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use chacha20poly1305::aead::{Aead, Payload};
-use chacha20poly1305::{Key, KeyInit, XChaCha20Poly1305, XNonce};
+use chacha20poly1305::{KeyInit, XChaCha20Poly1305, XNonce};
 use hkdf::Hkdf;
 use sha2::Sha256;
+use usir_types::Rng;
 use zeroize::Zeroizing;
 
 use crate::b64;
@@ -47,13 +50,24 @@ pub const DM_PEER_CTX: &str = "usir:dm-peer:v1";
 /// The account's record key: 32 random bytes, kept in Matrix secret storage
 /// as `org.usir.record_key` and in the device's archive.
 ///
-/// Secret: wiped from memory when dropped, never shown by `Debug`.
-#[derive(Clone)]
+/// Secret: wiped from memory when dropped, never shown by `Debug`. Not
+/// `Clone`: there is one copy of the key to wipe, which seals and opens by
+/// reference.
 pub struct RecordKey(Zeroizing<[u8; RECORD_KEY_BYTES]>);
 
 impl RecordKey {
-    /// A record key from its bytes, which must come from a secure random
-    /// source.
+    /// A new record key from `rng`, which must be a secure random source.
+    /// Only where secret storage is set up is one made (C2's
+    /// `set_up_record_key`).
+    pub fn generate(rng: &dyn Rng) -> Self {
+        let mut key = Zeroizing::new([0u8; RECORD_KEY_BYTES]);
+        rng.fill_bytes(key.as_mut());
+        Self(key)
+    }
+
+    /// A record key from its bytes, such as the ones the device's archive
+    /// keeps; the caller wipes its own copy. A new key comes from
+    /// [`RecordKey::generate`].
     pub fn from_bytes(bytes: [u8; RECORD_KEY_BYTES]) -> Self {
         Self(Zeroizing::new(bytes))
     }
@@ -61,9 +75,17 @@ impl RecordKey {
     /// The record key as the secret `org.usir.record_key` holds it: 32 bytes
     /// of strict unpadded base64url. `None` for anything else.
     pub fn from_secret(text: &str) -> Option<Self> {
-        let bytes = Zeroizing::new(b64::decode(text)?);
-        let bytes: [u8; RECORD_KEY_BYTES] = bytes.as_slice().try_into().ok()?;
-        Some(Self::from_bytes(bytes))
+        // Decoded into memory that is wiped. The engine refuses `=` and set
+        // unused bits, so the text is the one spelling of the key, as with
+        // `b64::decode`; a longer text does not fit.
+        let mut bytes = Zeroizing::new([0u8; 48]);
+        let len = URL_SAFE_NO_PAD.decode_slice(text, bytes.as_mut()).ok()?;
+        if len != RECORD_KEY_BYTES {
+            return None;
+        }
+        let mut key = Zeroizing::new([0u8; RECORD_KEY_BYTES]);
+        key.copy_from_slice(&bytes[..RECORD_KEY_BYTES]);
+        Some(Self(key))
     }
 
     /// The value of the secret `org.usir.record_key`.
@@ -79,12 +101,17 @@ impl RecordKey {
         kid
     }
 
+    /// The cipher under the encryption key. It wipes its own copy of the
+    /// key when dropped; built from the slice, no other copy is left.
     fn cipher(&self) -> XChaCha20Poly1305 {
         let mut key = Zeroizing::new([0u8; 32]);
         self.expand(KEY_LABEL, key.as_mut());
-        XChaCha20Poly1305::new(&Key::from(*key))
+        XChaCha20Poly1305::new_from_slice(key.as_ref()).expect("the encryption key has 32 bytes")
     }
 
+    /// HKDF-SHA256 with the label as `info`. No salt is HashLen zero bytes
+    /// (RFC 5869), which HMAC pads to the same key as the empty salt of the
+    /// format.
     fn expand(&self, label: &[u8], out: &mut [u8]) {
         Hkdf::<Sha256>::new(None, self.0.as_ref())
             .expand(label, out)
@@ -133,10 +160,11 @@ impl fmt::Display for SealError {
 impl std::error::Error for SealError {}
 
 /// Seals `record` for the account `user_id` in `room_id` with the purpose
-/// `ctx`. `nonce` must be new random bytes for every record written.
+/// `ctx`. The nonce comes from `rng`, which must be a secure random source:
+/// every record written has a new one.
 pub fn seal(
     key: &RecordKey,
-    nonce: &[u8; NONCE_BYTES],
+    rng: &dyn Rng,
     ctx: &str,
     user_id: &str,
     room_id: &str,
@@ -147,11 +175,13 @@ pub fn seal(
     if object.get("room_id").and_then(Value::as_str) != Some(room_id) {
         return Err(SealError::OtherRoom);
     }
+    let mut nonce = [0u8; NONCE_BYTES];
+    rng.fill_bytes(&mut nonce);
     let aad = additional_data(ctx, user_id, room_id);
     let ciphertext = key
         .cipher()
         .encrypt(
-            &XNonce::from(*nonce),
+            &XNonce::from(nonce),
             Payload {
                 msg: plaintext.as_bytes(),
                 aad: &aad,
@@ -162,7 +192,7 @@ pub fn seal(
         ("v".to_owned(), Value::Integer(1)),
         ("format".to_owned(), Value::from(FORMAT)),
         ("kid".to_owned(), Value::String(b64::encode(&key.key_id()))),
-        ("nonce".to_owned(), Value::String(b64::encode(nonce))),
+        ("nonce".to_owned(), Value::String(b64::encode(&nonce))),
         ("ciphertext".to_owned(), Value::String(b64::encode(&ciphertext))),
     ])))
 }
@@ -282,10 +312,28 @@ pub fn open(key: &RecordKey, ctx: &str, user_id: &str, room_id: &str, sealed: &V
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicU8, Ordering};
+
     use super::*;
 
     const USER: &str = "@uaaaaaaaaaaaaaaaa:hs1.usir.test";
     const ROOM: &str = "!room:hs1.usir.test";
+
+    /// Every draw fills the bytes with the next value, starting at the one
+    /// given.
+    struct Counting(AtomicU8);
+
+    impl Counting {
+        fn new(first: u8) -> Self {
+            Self(AtomicU8::new(first))
+        }
+    }
+
+    impl Rng for Counting {
+        fn fill_bytes(&self, dest: &mut [u8]) {
+            dest.fill(self.0.fetch_add(1, Ordering::Relaxed));
+        }
+    }
 
     fn record(room: &str) -> Value {
         Value::Object(Object::from([
@@ -295,10 +343,16 @@ mod tests {
         ]))
     }
 
+    fn with(sealed: &Value, field: &str, value: Value) -> Value {
+        let mut object = sealed.as_object().unwrap().clone();
+        object.insert(field.to_owned(), value);
+        Value::Object(object)
+    }
+
     #[test]
     fn seal_and_open() {
         let key = RecordKey::from_bytes([7; 32]);
-        let sealed = seal(&key, &[1; 24], DM_PEER_CTX, USER, ROOM, &record(ROOM)).unwrap();
+        let sealed = seal(&key, &Counting::new(1), DM_PEER_CTX, USER, ROOM, &record(ROOM)).unwrap();
         assert_eq!(open(&key, DM_PEER_CTX, USER, ROOM, &sealed), Ok(record(ROOM)));
         let other = "!other:hs1.usir.test";
         assert_eq!(open(&key, DM_PEER_CTX, USER, other, &sealed), Err(OpenError::BadTag));
@@ -311,14 +365,31 @@ mod tests {
     }
 
     #[test]
+    fn every_record_gets_a_new_nonce() {
+        let key = RecordKey::from_bytes([7; 32]);
+        let rng = Counting::new(1);
+        let first = seal(&key, &rng, DM_PEER_CTX, USER, ROOM, &record(ROOM)).unwrap();
+        let second = seal(&key, &rng, DM_PEER_CTX, USER, ROOM, &record(ROOM)).unwrap();
+        let nonce = |sealed: &Value| sealed.as_object().unwrap()["nonce"].as_str().unwrap().to_owned();
+        assert_eq!(nonce(&first), b64::encode(&[1; NONCE_BYTES]));
+        assert_eq!(nonce(&second), b64::encode(&[2; NONCE_BYTES]));
+        assert_ne!(
+            first.as_object().unwrap()["ciphertext"],
+            second.as_object().unwrap()["ciphertext"]
+        );
+        for sealed in [&first, &second] {
+            assert_eq!(open(&key, DM_PEER_CTX, USER, ROOM, sealed), Ok(record(ROOM)));
+        }
+    }
+
+    #[test]
     fn only_records_of_the_room_are_sealed() {
         let key = RecordKey::from_bytes([7; 32]);
-        let seal_it = |value: &Value| seal(&key, &[1; 24], DM_PEER_CTX, USER, ROOM, value);
+        let seal_it = |value: &Value| seal(&key, &Counting::new(1), DM_PEER_CTX, USER, ROOM, value);
         assert_eq!(seal_it(&record("!other:hs1.usir.test")), Err(SealError::OtherRoom));
         assert_eq!(seal_it(&Value::from(ROOM)), Err(SealError::NotARecord));
-        let mut big = record(ROOM).as_object().unwrap().clone();
-        big.insert("n".to_owned(), Value::Integer(1 << 53));
-        assert_eq!(seal_it(&Value::Object(big)), Err(SealError::NotARecord));
+        let big = with(&record(ROOM), "n", Value::Integer(1 << 53));
+        assert_eq!(seal_it(&big), Err(SealError::NotARecord));
     }
 
     #[test]
@@ -329,6 +400,21 @@ mod tests {
         assert!(RecordKey::from_secret(&format!("{}=", secret.as_str())).is_none());
         assert!(RecordKey::from_secret(&secret[..42]).is_none());
         assert!(RecordKey::from_secret(&secret.replace('-', "+")).is_none());
+        assert!(RecordKey::from_secret(&format!("{} ", secret.as_str())).is_none());
+        // 43 characters leave two unused bits in the last one.
+        let last = secret.chars().last().unwrap();
+        let alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+        let set_bit = alphabet.chars().nth(alphabet.find(last).unwrap() | 1).unwrap();
+        assert!(RecordKey::from_secret(&format!("{}{set_bit}", &secret[..42])).is_none());
+        assert!(RecordKey::from_secret(&b64::encode(&[0xfb; 31])).is_none());
+        assert!(RecordKey::from_secret(&b64::encode(&[0xfb; 33])).is_none());
+        assert!(RecordKey::from_secret(&b64::encode(&[0xfb; 64])).is_none());
         assert_eq!(format!("{key:?}"), "RecordKey(..)");
+    }
+
+    #[test]
+    fn generate_uses_the_rng() {
+        let key = RecordKey::generate(&Counting::new(9));
+        assert_eq!(key.key_id(), RecordKey::from_bytes([9; 32]).key_id());
     }
 }

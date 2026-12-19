@@ -2,10 +2,9 @@
 
 //! The C7 test vectors of `contracts/testvectors/`: account IDs, canonical
 //! JSON, signatures, OIDC nonces, and WP4's identity formats, links and
-//! encrypted records. Every
-//! case of every file these formats cover runs here, so Rust gives the same
-//! answers as the Python reference implementation, the server modules and
-//! the website.
+//! encrypted records. Every case of every file these formats cover runs
+//! here, so Rust gives the same answers as the Python reference
+//! implementation, the server modules and the website.
 
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
@@ -22,6 +21,7 @@ use usir_security::mnemonic::{self, Language};
 use usir_security::sealed::{self, RecordKey};
 use usir_security::seed::IdentitySeed;
 use usir_security::{b64, key_login, oidc_nonce, rotation_proof, signing};
+use usir_types::Rng;
 use usir_types::time::Timestamp;
 
 fn load(rel: &str) -> Json {
@@ -833,6 +833,17 @@ fn record_key(data: &Json, name: &str) -> RecordKey {
     RecordKey::from_secret(text(&data["keys"], name)).unwrap_or_else(|| panic!("no record key {name}"))
 }
 
+/// The nonce of a vector as the random source a record is sealed with:
+/// sealing draws the nonce and nothing else.
+struct Nonce([u8; sealed::NONCE_BYTES]);
+
+impl Rng for Nonce {
+    fn fill_bytes(&self, dest: &mut [u8]) {
+        assert_eq!(dest.len(), self.0.len(), "sealing draws only the nonce");
+        dest.copy_from_slice(&self.0);
+    }
+}
+
 #[test]
 fn sealed_records() {
     let data = load("sealed/sealed.json");
@@ -856,7 +867,7 @@ fn sealed_records() {
             "{}",
             id(case)
         );
-        let nonce = b64::decode_array(text(case, "nonce")).unwrap();
+        let nonce = Nonce(b64::decode_array(text(case, "nonce")).unwrap());
         let made = sealed::seal(&key, &nonce, ctx, user, room, &record).unwrap();
         assert_eq!(made, built(&case["sealed"]), "{}", id(case));
     }
