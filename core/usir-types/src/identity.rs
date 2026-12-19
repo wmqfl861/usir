@@ -264,10 +264,23 @@ pub enum OwnDeclaration {
     /// did not make the master key itself by resetting cross-signing on this
     /// chain. So after a rotation on this device until cross-signing is
     /// reset, and on a phone restored with the new mnemonic whose server
-    /// deleted or spoiled the secret: reset cross-signing, then publish.
-    /// Until then contacts see the declaration in the profile, and the app
-    /// shows no user QR code for verifying in person: it would carry the new
-    /// current key with a master key this device cannot vouch for.
+    /// deleted or spoiled the secret, or whose rotation stopped before step
+    /// 5. The device that rotated goes on with step 5. One that did not
+    /// finishes the rotation, steps 4 to 7 in full: cross-signing reset and
+    /// a declaration published, and a new key backup version and a new
+    /// record key too, since the backup key and the record key in secret
+    /// storage may be the old ones that step 2 copied, which whoever holds
+    /// the old seed has. It re-seals no peer record as it is: under the new
+    /// record key the earlier records read as [`Unsealed::Unreadable`], and
+    /// direct chats with history pass [`Registration::Lost`]. When the reset
+    /// cannot be done, warn the user as for [`Self::NotHeld`]. Until then
+    /// contacts see the declaration in the profile, and the app shows no
+    /// user QR code for verifying in person: it would carry the new current
+    /// key with a master key this device cannot vouch for. What else has to
+    /// wait for the reset (room keys and the record key for other devices,
+    /// `verified`), and the backup key and record key turned back while the
+    /// check says `Published`, are open: U1 of the threat model
+    /// `docs/threat-models/wp4-identity.md`.
     NotReset,
     /// The profile shows a valid declaration of the root ID that forks off
     /// this device's chain at a key it rotated away from: someone who holds
