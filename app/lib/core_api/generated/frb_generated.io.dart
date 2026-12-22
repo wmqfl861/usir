@@ -273,6 +273,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  RustStreamSink<ChatSettings> dco_decode_StreamSink_chat_settings_Sse(
+    dynamic raw,
+  );
+
+  @protected
+  RustStreamSink<List<BlockedAccount>>
+  dco_decode_StreamSink_list_blocked_account_Sse(dynamic raw);
+
+  @protected
+  RustStreamSink<List<ChatListDiff>>
+  dco_decode_StreamSink_list_chat_list_diff_Sse(dynamic raw);
+
+  @protected
   RustStreamSink<List<Notice>> dco_decode_StreamSink_list_notice_Sse(
     dynamic raw,
   );
@@ -294,16 +307,64 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AppConfig dco_decode_app_config(dynamic raw);
 
   @protected
+  BlockedAccount dco_decode_blocked_account(dynamic raw);
+
+  @protected
   bool dco_decode_bool(dynamic raw);
 
   @protected
   AppConfig dco_decode_box_autoadd_app_config(dynamic raw);
 
   @protected
+  bool dco_decode_box_autoadd_bool(dynamic raw);
+
+  @protected
+  ChatPreview dco_decode_box_autoadd_chat_preview(dynamic raw);
+
+  @protected
+  ChatRequest dco_decode_box_autoadd_chat_request(dynamic raw);
+
+  @protected
+  ChatSummary dco_decode_box_autoadd_chat_summary(dynamic raw);
+
+  @protected
+  ChatTarget dco_decode_box_autoadd_chat_target(dynamic raw);
+
+  @protected
   HostServices dco_decode_box_autoadd_host_services(dynamic raw);
 
   @protected
+  MessagePath dco_decode_box_autoadd_message_path(dynamic raw);
+
+  @protected
+  NewChat dco_decode_box_autoadd_new_chat(dynamic raw);
+
+  @protected
   BigInt dco_decode_box_autoadd_u_64(dynamic raw);
+
+  @protected
+  ChatAlert dco_decode_chat_alert(dynamic raw);
+
+  @protected
+  ChatListDiff dco_decode_chat_list_diff(dynamic raw);
+
+  @protected
+  ChatPreview dco_decode_chat_preview(dynamic raw);
+
+  @protected
+  ChatRequest dco_decode_chat_request(dynamic raw);
+
+  @protected
+  ChatSettings dco_decode_chat_settings(dynamic raw);
+
+  @protected
+  ChatState dco_decode_chat_state(dynamic raw);
+
+  @protected
+  ChatSummary dco_decode_chat_summary(dynamic raw);
+
+  @protected
+  ChatTarget dco_decode_chat_target(dynamic raw);
 
   @protected
   ErrorKind dco_decode_error_kind(dynamic raw);
@@ -321,13 +382,31 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   LinkTarget dco_decode_link_target(dynamic raw);
 
   @protected
+  List<BlockedAccount> dco_decode_list_blocked_account(dynamic raw);
+
+  @protected
+  List<ChatAlert> dco_decode_list_chat_alert(dynamic raw);
+
+  @protected
+  List<ChatListDiff> dco_decode_list_chat_list_diff(dynamic raw);
+
+  @protected
+  List<ChatSummary> dco_decode_list_chat_summary(dynamic raw);
+
+  @protected
   List<Notice> dco_decode_list_notice(dynamic raw);
 
   @protected
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
 
   @protected
+  MessagePath dco_decode_message_path(dynamic raw);
+
+  @protected
   NetworkKind dco_decode_network_kind(dynamic raw);
+
+  @protected
+  NewChat dco_decode_new_chat(dynamic raw);
 
   @protected
   Notice dco_decode_notice(dynamic raw);
@@ -339,7 +418,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String? dco_decode_opt_String(dynamic raw);
 
   @protected
+  bool? dco_decode_opt_box_autoadd_bool(dynamic raw);
+
+  @protected
+  ChatPreview? dco_decode_opt_box_autoadd_chat_preview(dynamic raw);
+
+  @protected
+  ChatRequest? dco_decode_opt_box_autoadd_chat_request(dynamic raw);
+
+  @protected
+  MessagePath? dco_decode_opt_box_autoadd_message_path(dynamic raw);
+
+  @protected
   BigInt? dco_decode_opt_box_autoadd_u_64(dynamic raw);
+
+  @protected
+  PreviewKind dco_decode_preview_kind(dynamic raw);
 
   @protected
   SelfcheckReport dco_decode_selfcheck_report(dynamic raw);
@@ -352,6 +446,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   TaskProgress dco_decode_task_progress(dynamic raw);
+
+  @protected
+  int dco_decode_u_32(dynamic raw);
 
   @protected
   BigInt dco_decode_u_64(dynamic raw);
@@ -552,6 +649,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  RustStreamSink<ChatSettings> sse_decode_StreamSink_chat_settings_Sse(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  RustStreamSink<List<BlockedAccount>>
+  sse_decode_StreamSink_list_blocked_account_Sse(SseDeserializer deserializer);
+
+  @protected
+  RustStreamSink<List<ChatListDiff>>
+  sse_decode_StreamSink_list_chat_list_diff_Sse(SseDeserializer deserializer);
+
+  @protected
   RustStreamSink<List<Notice>> sse_decode_StreamSink_list_notice_Sse(
     SseDeserializer deserializer,
   );
@@ -573,10 +683,28 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AppConfig sse_decode_app_config(SseDeserializer deserializer);
 
   @protected
+  BlockedAccount sse_decode_blocked_account(SseDeserializer deserializer);
+
+  @protected
   bool sse_decode_bool(SseDeserializer deserializer);
 
   @protected
   AppConfig sse_decode_box_autoadd_app_config(SseDeserializer deserializer);
+
+  @protected
+  bool sse_decode_box_autoadd_bool(SseDeserializer deserializer);
+
+  @protected
+  ChatPreview sse_decode_box_autoadd_chat_preview(SseDeserializer deserializer);
+
+  @protected
+  ChatRequest sse_decode_box_autoadd_chat_request(SseDeserializer deserializer);
+
+  @protected
+  ChatSummary sse_decode_box_autoadd_chat_summary(SseDeserializer deserializer);
+
+  @protected
+  ChatTarget sse_decode_box_autoadd_chat_target(SseDeserializer deserializer);
 
   @protected
   HostServices sse_decode_box_autoadd_host_services(
@@ -584,7 +712,37 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  MessagePath sse_decode_box_autoadd_message_path(SseDeserializer deserializer);
+
+  @protected
+  NewChat sse_decode_box_autoadd_new_chat(SseDeserializer deserializer);
+
+  @protected
   BigInt sse_decode_box_autoadd_u_64(SseDeserializer deserializer);
+
+  @protected
+  ChatAlert sse_decode_chat_alert(SseDeserializer deserializer);
+
+  @protected
+  ChatListDiff sse_decode_chat_list_diff(SseDeserializer deserializer);
+
+  @protected
+  ChatPreview sse_decode_chat_preview(SseDeserializer deserializer);
+
+  @protected
+  ChatRequest sse_decode_chat_request(SseDeserializer deserializer);
+
+  @protected
+  ChatSettings sse_decode_chat_settings(SseDeserializer deserializer);
+
+  @protected
+  ChatState sse_decode_chat_state(SseDeserializer deserializer);
+
+  @protected
+  ChatSummary sse_decode_chat_summary(SseDeserializer deserializer);
+
+  @protected
+  ChatTarget sse_decode_chat_target(SseDeserializer deserializer);
 
   @protected
   ErrorKind sse_decode_error_kind(SseDeserializer deserializer);
@@ -602,13 +760,35 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   LinkTarget sse_decode_link_target(SseDeserializer deserializer);
 
   @protected
+  List<BlockedAccount> sse_decode_list_blocked_account(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<ChatAlert> sse_decode_list_chat_alert(SseDeserializer deserializer);
+
+  @protected
+  List<ChatListDiff> sse_decode_list_chat_list_diff(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<ChatSummary> sse_decode_list_chat_summary(SseDeserializer deserializer);
+
+  @protected
   List<Notice> sse_decode_list_notice(SseDeserializer deserializer);
 
   @protected
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
 
   @protected
+  MessagePath sse_decode_message_path(SseDeserializer deserializer);
+
+  @protected
   NetworkKind sse_decode_network_kind(SseDeserializer deserializer);
+
+  @protected
+  NewChat sse_decode_new_chat(SseDeserializer deserializer);
 
   @protected
   Notice sse_decode_notice(SseDeserializer deserializer);
@@ -620,7 +800,28 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String? sse_decode_opt_String(SseDeserializer deserializer);
 
   @protected
+  bool? sse_decode_opt_box_autoadd_bool(SseDeserializer deserializer);
+
+  @protected
+  ChatPreview? sse_decode_opt_box_autoadd_chat_preview(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ChatRequest? sse_decode_opt_box_autoadd_chat_request(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  MessagePath? sse_decode_opt_box_autoadd_message_path(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   BigInt? sse_decode_opt_box_autoadd_u_64(SseDeserializer deserializer);
+
+  @protected
+  PreviewKind sse_decode_preview_kind(SseDeserializer deserializer);
 
   @protected
   SelfcheckReport sse_decode_selfcheck_report(SseDeserializer deserializer);
@@ -633,6 +834,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   TaskProgress sse_decode_task_progress(SseDeserializer deserializer);
+
+  @protected
+  int sse_decode_u_32(SseDeserializer deserializer);
 
   @protected
   BigInt sse_decode_u_64(SseDeserializer deserializer);
@@ -866,6 +1070,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_StreamSink_chat_settings_Sse(
+    RustStreamSink<ChatSettings> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_StreamSink_list_blocked_account_Sse(
+    RustStreamSink<List<BlockedAccount>> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_StreamSink_list_chat_list_diff_Sse(
+    RustStreamSink<List<ChatListDiff>> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_StreamSink_list_notice_Sse(
     RustStreamSink<List<Notice>> self,
     SseSerializer serializer,
@@ -890,11 +1112,44 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_app_config(AppConfig self, SseSerializer serializer);
 
   @protected
+  void sse_encode_blocked_account(
+    BlockedAccount self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_bool(bool self, SseSerializer serializer);
 
   @protected
   void sse_encode_box_autoadd_app_config(
     AppConfig self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_bool(bool self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_chat_preview(
+    ChatPreview self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_chat_request(
+    ChatRequest self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_chat_summary(
+    ChatSummary self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_chat_target(
+    ChatTarget self,
     SseSerializer serializer,
   );
 
@@ -905,7 +1160,40 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_message_path(
+    MessagePath self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_new_chat(NewChat self, SseSerializer serializer);
+
+  @protected
   void sse_encode_box_autoadd_u_64(BigInt self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_chat_alert(ChatAlert self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_chat_list_diff(ChatListDiff self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_chat_preview(ChatPreview self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_chat_request(ChatRequest self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_chat_settings(ChatSettings self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_chat_state(ChatState self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_chat_summary(ChatSummary self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_chat_target(ChatTarget self, SseSerializer serializer);
 
   @protected
   void sse_encode_error_kind(ErrorKind self, SseSerializer serializer);
@@ -923,6 +1211,30 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_link_target(LinkTarget self, SseSerializer serializer);
 
   @protected
+  void sse_encode_list_blocked_account(
+    List<BlockedAccount> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_chat_alert(
+    List<ChatAlert> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_chat_list_diff(
+    List<ChatListDiff> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_chat_summary(
+    List<ChatSummary> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_notice(List<Notice> self, SseSerializer serializer);
 
   @protected
@@ -932,7 +1244,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_message_path(MessagePath self, SseSerializer serializer);
+
+  @protected
   void sse_encode_network_kind(NetworkKind self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_new_chat(NewChat self, SseSerializer serializer);
 
   @protected
   void sse_encode_notice(Notice self, SseSerializer serializer);
@@ -944,7 +1262,31 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_opt_String(String? self, SseSerializer serializer);
 
   @protected
+  void sse_encode_opt_box_autoadd_bool(bool? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_chat_preview(
+    ChatPreview? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_chat_request(
+    ChatRequest? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_message_path(
+    MessagePath? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_u_64(BigInt? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_preview_kind(PreviewKind self, SseSerializer serializer);
 
   @protected
   void sse_encode_selfcheck_report(
@@ -960,6 +1302,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_task_progress(TaskProgress self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_u_32(int self, SseSerializer serializer);
 
   @protected
   void sse_encode_u_64(BigInt self, SseSerializer serializer);

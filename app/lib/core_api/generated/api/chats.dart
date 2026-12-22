@@ -10,11 +10,535 @@ import 'conversation.dart';
 import 'error.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
+import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
+part 'chats.freezed.dart';
 
-// These functions are ignored because they are not marked as `pub`: `new`
+// These functions are ignored because they are not marked as `pub`: `new`, `not_yet`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<ChatsApi>>
 abstract class ChatsApi implements RustOpaqueInterface {
+  /// Accepts an incoming request. With `hide_ip` the chat's own "hide
+  /// IP" is turned on first, as the app offers when it tells the user
+  /// that a direct connection shows each phone's address to the other;
+  /// `USIR_CHAT_NO_RELAY` then leaves the request unanswered, and so do
+  /// `USIR_CHAT_PEER_BLOCKED`, `USIR_CHAT_PEER_UNAVAILABLE`,
+  /// `USIR_CHAT_IDENTITY_UNCONFIRMED` and `USIR_CHAT_IDENTITY_REFUSED`.
+  /// Accepting an active chat again does nothing.
+  Future<void> acceptRequest({required String chatId, required bool hideIp});
+
+  /// Blocks an account that there may be no chat with, such as a member
+  /// of a community, as [`ChatsApi::block_peer`] does. Fails with
+  /// `USIR_CLIENT_INVALID_INPUT` for this account itself.
+  Future<void> blockAccount({required ChatTarget target});
+
+  /// Blocks the peer's account: this phone answers none of its requests,
+  /// connection offers and online notices and does not show its new
+  /// requests, and the server no longer delivers what it sends, in
+  /// communities too. A block is per account: it holds in every chat with
+  /// the peer, and after they all left the list. The peer is not told.
+  /// Doing it again does nothing.
+  Future<void> blockPeer({required String chatId});
+
+  /// The accounts this one blocked, in no set order: the whole list, and
+  /// again on every change. Never fails, and ends as
+  /// [`ChatsApi::chat_list`] does.
+  Stream<List<BlockedAccount>> blockedAccounts();
+
+  /// The private chats: the whole list first, then every change. Never
+  /// fails: without private chats, or without an account on this device,
+  /// the list is empty. The stream ends only when the core library
+  /// closes; nothing comes after the end, and the list stays as it is.
+  Stream<List<ChatListDiff>> chatList();
+
+  /// The delivery settings of a chat: the current ones first, then every
+  /// change, including those of the defaults. Never fails: for a chat
+  /// that is not in the list the stream ends without a value, and it ends
+  /// when the chat leaves the list.
+  Stream<ChatSettings> chatSettings({required String chatId});
+
+  /// Declines an incoming request; the chat leaves the list. The
+  /// requester sees it as declined, the same as when the app declines on
+  /// its own. Declining it again fails with `USIR_CLIENT_NOT_FOUND`, as
+  /// the chat is gone.
+  Future<void> declineRequest({required String chatId});
+
+  /// Leaves a chat, in whatever state it is, and deletes it with its
+  /// messages from this phone; there is no way back, so the app asks
+  /// first. A request that waits is withdrawn and one that came in is
+  /// declined; the peer of an active chat sees that this account left. A
+  /// new chat with the peer takes a new request. Doing it again fails
+  /// with `USIR_CLIENT_NOT_FOUND`, as the chat is gone.
+  Future<void> deleteChat({required String chatId});
+
   /// The conversation of a private chat.
   Future<Conversation> openConversation({required String chatId});
+
+  /// Sets the chat's own "hide IP", or with `None` makes it follow the
+  /// default. Turning it on fails with `USIR_CHAT_NO_RELAY` when the
+  /// account's server has no relay. The peer's app learns the change as
+  /// with [`ChatsApi::set_never_server`].
+  Future<void> setHideIp({required String chatId, bool? value});
+
+  /// Sets the chat's own "never through the server", or with `None`
+  /// makes it follow the default. The setting holds on this phone at
+  /// once; the peer's app learns the change over encrypted channels only,
+  /// once no [`ChatAlert`] holds sending.
+  Future<void> setNeverServer({required String chatId, bool? value});
+
+  /// Starts a private chat: creates it and sends the request. Gives the
+  /// new chat's ID, or that of the chat with this peer that is already
+  /// waiting or active, in which case nothing is sent. Fails with
+  /// `USIR_CHAT_NOTE_UNCONFIRMED` for a note that needs the user's
+  /// confirmation, and with `USIR_CLIENT_INVALID_INPUT` for a note longer
+  /// than 500 characters or a request to this account itself. Also fails,
+  /// with nothing sent, with `USIR_CHAT_PEER_BLOCKED`,
+  /// `USIR_CHAT_PEER_UNAVAILABLE`, `USIR_CHAT_IDENTITY_UNCONFIRMED` and
+  /// `USIR_CHAT_IDENTITY_REFUSED`.
+  Future<String> startChat({required NewChat chat});
+
+  /// Unblocks an account of [`ChatsApi::blocked_accounts`]. Doing it again
+  /// does nothing.
+  Future<void> unblockAccount({required String blockId});
+
+  /// Unblocks the peer's account. Doing it again does nothing.
+  Future<void> unblockPeer({required String chatId});
+}
+
+/// An account that this one blocked.
+class BlockedAccount {
+  /// Opaque, stable identifier, for [`ChatsApi::unblock_account`].
+  final String blockId;
+
+  /// The name this phone last knew the account by, if any.
+  final String? name;
+
+  /// The account. `None` for one that this account knows only through a
+  /// community's member list, as with [`ChatSummary::peer_user_id`]. A
+  /// phone restored from the server only knows no names and no lists, and
+  /// has the account in every entry.
+  final String? userId;
+
+  const BlockedAccount({required this.blockId, this.name, this.userId});
+
+  @override
+  int get hashCode => blockId.hashCode ^ name.hashCode ^ userId.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is BlockedAccount &&
+          runtimeType == other.runtimeType &&
+          blockId == other.blockId &&
+          name == other.name &&
+          userId == other.userId;
+}
+
+/// Something about the safety of a private chat that the user should see.
+/// The conversation shows the details, and the user confirms or chooses
+/// there ([`Conversation`]), not in the list. Where an alert says that
+/// nothing is sent, that includes the chat's delivery settings
+/// ([`ChatsApi::set_never_server`], [`ChatsApi::set_hide_ip`]), and this
+/// phone does not answer the peer either.
+enum ChatAlert {
+  /// The room has another account besides the two, which only a server
+  /// can bring in. It gets no room keys, and its events stay out of the
+  /// conversation.
+  extraAccount,
+
+  /// The peer's identity changed. Nothing is sent until the user confirms
+  /// the new one.
+  identityChanged,
+
+  /// The peer's identity fails its check, for example because someone
+  /// shows it with a key the peer has replaced. Nothing is sent, and
+  /// there is nothing to confirm: only verifying the peer in person ends
+  /// it.
+  identityRefused,
+
+  /// Restored from the server only, this phone has more than one account
+  /// besides itself in the room and none on record as the peer. Nothing
+  /// is sent until the user chooses the peer.
+  peerChoiceNeeded,
+
+  /// Restored from the server only, this phone took the peer from the
+  /// room's members, and the user has not confirmed it on this phone.
+  /// Nothing is sent until the user confirms the peer.
+  peerUnconfirmed,
+}
+
+@freezed
+sealed class ChatListDiff with _$ChatListDiff {
+  const ChatListDiff._();
+
+  /// The whole list; the first batch is this alone.
+  const factory ChatListDiff.reset({
+    /// Every chat, in order.
+    required List<ChatSummary> items,
+  }) = ChatListDiff_Reset;
+
+  /// `item` goes in at position `index`.
+  const factory ChatListDiff.insert({
+    /// Position in the list as it is after the changes before this one.
+    required int index,
+
+    /// The new chat.
+    required ChatSummary item,
+  }) = ChatListDiff_Insert;
+
+  /// The item at position `index` becomes `item`.
+  const factory ChatListDiff.update({
+    /// Position in the list as it is after the changes before this one.
+    required int index,
+
+    /// The chat as it is now.
+    required ChatSummary item,
+  }) = ChatListDiff_Update;
+
+  /// The item at position `index` goes away.
+  const factory ChatListDiff.remove({
+    /// Position in the list as it is after the changes before this one.
+    required int index,
+  }) = ChatListDiff_Remove;
+}
+
+/// The latest message of a chat, as the list shows it.
+class ChatPreview {
+  /// What the message is.
+  final PreviewKind kind;
+
+  /// The text of a text message or the name of a file, plain text and
+  /// possibly cut short; `None` for the other kinds.
+  final String? text;
+
+  /// Whether this account sent it.
+  final bool outgoing;
+
+  /// When it was sent, milliseconds since the Unix epoch.
+  final PlatformInt64 sentAtMs;
+
+  /// How it travelled; `None` while a message of this account waits on
+  /// this phone. This is what the list shows of a chat's delivery: it
+  /// says nothing about whether the peer is online now, which the app
+  /// never shows.
+  final MessagePath? path;
+
+  const ChatPreview({
+    required this.kind,
+    this.text,
+    required this.outgoing,
+    required this.sentAtMs,
+    this.path,
+  });
+
+  @override
+  int get hashCode =>
+      kind.hashCode ^
+      text.hashCode ^
+      outgoing.hashCode ^
+      sentAtMs.hashCode ^
+      path.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ChatPreview &&
+          runtimeType == other.runtimeType &&
+          kind == other.kind &&
+          text == other.text &&
+          outgoing == other.outgoing &&
+          sentAtMs == other.sentAtMs &&
+          path == other.path;
+}
+
+/// The request that started a private chat.
+class ChatRequest {
+  /// The note, plain text of at most 500 characters. The app shows it as
+  /// it is, without turning addresses into links: a request carries no
+  /// links and no files until the peer accepts.
+  final String? note;
+
+  /// The community through whose member list the requester found the
+  /// peer. On an incoming request only when this phone confirmed that
+  /// both accounts are members of it.
+  final String? sourceCommunityId;
+
+  /// When the request was sent, milliseconds since the Unix epoch.
+  final PlatformInt64 sentAtMs;
+
+  const ChatRequest({
+    this.note,
+    this.sourceCommunityId,
+    required this.sentAtMs,
+  });
+
+  @override
+  int get hashCode =>
+      note.hashCode ^ sourceCommunityId.hashCode ^ sentAtMs.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ChatRequest &&
+          runtimeType == other.runtimeType &&
+          note == other.note &&
+          sourceCommunityId == other.sourceCommunityId &&
+          sentAtMs == other.sentAtMs;
+}
+
+/// The delivery settings of one private chat. Each one is either this
+/// chat's own choice or the default of all private chats, which
+/// `SettingsApi` holds.
+class ChatSettings {
+  /// This chat's own choice for "never through the server"; `None`
+  /// follows the default.
+  final bool? neverServer;
+
+  /// This chat's own choice for "hide IP"; `None` follows the default.
+  final bool? hideIp;
+
+  /// Whether "never through the server" is on in this chat, by its own
+  /// choice or by the default.
+  final bool neverServerOn;
+
+  /// Whether "hide IP" is on in this chat, by its own choice or by the
+  /// default.
+  final bool hideIpOn;
+
+  /// Whether the account's server has a relay. Without one "hide IP"
+  /// cannot be turned on, and a direct connection that fails has no
+  /// relay to fall back on. "Hide IP" can still be on without a relay,
+  /// when the default is on or the relay went away; the chat then makes
+  /// no connection to the peer, and its messages go through the server
+  /// or, with "never through the server" on, wait.
+  final bool relayAvailable;
+
+  const ChatSettings({
+    this.neverServer,
+    this.hideIp,
+    required this.neverServerOn,
+    required this.hideIpOn,
+    required this.relayAvailable,
+  });
+
+  @override
+  int get hashCode =>
+      neverServer.hashCode ^
+      hideIp.hashCode ^
+      neverServerOn.hashCode ^
+      hideIpOn.hashCode ^
+      relayAvailable.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ChatSettings &&
+          runtimeType == other.runtimeType &&
+          neverServer == other.neverServer &&
+          hideIp == other.hideIp &&
+          neverServerOn == other.neverServerOn &&
+          hideIpOn == other.hideIpOn &&
+          relayAvailable == other.relayAvailable;
+}
+
+/// Where a private chat stands.
+enum ChatState {
+  /// This account sent the request; the peer has not answered.
+  requested,
+
+  /// The peer sent a request that this account has not answered.
+  incoming,
+
+  /// Both accounts are in the chat.
+  active,
+
+  /// The peer declined this account's request, or its app declined it
+  /// because of the peer's settings; the two look the same.
+  declined,
+
+  /// The peer left the chat after it was active.
+  peerLeft,
+}
+
+/// One private chat in the list.
+class ChatSummary {
+  /// Opaque, stable identifier.
+  final String chatId;
+
+  /// The peer's name, if it has one: its display name, or for a request
+  /// through a community's member list the name it has in that community,
+  /// until the chat is active.
+  final String? peerName;
+
+  /// The peer's account, such as `@name:server`. `None` while a request
+  /// that came through a community's member list waits or was declined:
+  /// the app shows no account IDs of community members, so that the
+  /// member list does not hand out what a request by account ID needs.
+  final String? peerUserId;
+
+  /// Where the chat stands.
+  final ChatState state;
+
+  /// The request that started the chat, while it waits or after it was
+  /// declined; `None` once the chat is active.
+  final ChatRequest? request;
+
+  /// The latest message, for the preview.
+  final ChatPreview? lastMessage;
+
+  /// Messages from the peer that this account has not read.
+  final int unreadCount;
+
+  /// Whether notifications of this chat are off.
+  final bool muted;
+
+  /// Whether this account blocked the peer (see
+  /// [`ChatsApi::block_peer`]).
+  final bool blocked;
+
+  /// What the user should know about the safety of the chat, in the order
+  /// of [`ChatAlert`]; empty when nothing is wrong.
+  final List<ChatAlert> alerts;
+
+  const ChatSummary({
+    required this.chatId,
+    this.peerName,
+    this.peerUserId,
+    required this.state,
+    this.request,
+    this.lastMessage,
+    required this.unreadCount,
+    required this.muted,
+    required this.blocked,
+    required this.alerts,
+  });
+
+  @override
+  int get hashCode =>
+      chatId.hashCode ^
+      peerName.hashCode ^
+      peerUserId.hashCode ^
+      state.hashCode ^
+      request.hashCode ^
+      lastMessage.hashCode ^
+      unreadCount.hashCode ^
+      muted.hashCode ^
+      blocked.hashCode ^
+      alerts.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ChatSummary &&
+          runtimeType == other.runtimeType &&
+          chatId == other.chatId &&
+          peerName == other.peerName &&
+          peerUserId == other.peerUserId &&
+          state == other.state &&
+          request == other.request &&
+          lastMessage == other.lastMessage &&
+          unreadCount == other.unreadCount &&
+          muted == other.muted &&
+          blocked == other.blocked &&
+          alerts == other.alerts;
+}
+
+@freezed
+sealed class ChatTarget with _$ChatTarget {
+  const ChatTarget._();
+
+  /// By account ID, from the peer's link or QR code
+  /// (`LinkTarget::User`). The request carries no community.
+  const factory ChatTarget.user({
+    /// The account.
+    required String userId,
+  }) = ChatTarget_User;
+
+  /// From a community's member list, whose entries carry no account IDs.
+  /// The request names the community, and the peer's app declines it
+  /// when the peer does not take private chats from members of its
+  /// communities.
+  const factory ChatTarget.member({
+    /// The community.
+    required String communityId,
+
+    /// The member's opaque identifier in the community's member list:
+    /// the `handle` of its entry in the list that `Community::members`
+    /// (WP6) gives.
+    required String memberId,
+  }) = ChatTarget_Member;
+}
+
+/// How a message of a private chat travelled from one phone to the other.
+/// A message that took more than one way has the one that exposes it the
+/// most, which is the last of them in this order.
+enum MessagePath {
+  /// Directly from phone to phone.
+  direct,
+
+  /// Through the relays of the two accounts' servers, which pass it on
+  /// encrypted and keep nothing.
+  relayed,
+
+  /// Through the accounts' servers, which keep it, encrypted, until their
+  /// retention period ends.
+  server,
+}
+
+/// What [`ChatsApi::start_chat`] sends.
+class NewChat {
+  /// The peer.
+  final ChatTarget target;
+
+  /// The note, plain text of at most 500 characters; `None` for none.
+  final String? note;
+
+  /// The user confirmed that the note goes through the server. The note
+  /// has to reach the peer before it accepted, so it cannot wait for a
+  /// direct connection; with "never through the server" on, a note is
+  /// sent only with this set. A request without a note needs nothing.
+  final bool noteViaServerConfirmed;
+
+  const NewChat({
+    required this.target,
+    this.note,
+    required this.noteViaServerConfirmed,
+  });
+
+  @override
+  int get hashCode =>
+      target.hashCode ^ note.hashCode ^ noteViaServerConfirmed.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is NewChat &&
+          runtimeType == other.runtimeType &&
+          target == other.target &&
+          note == other.note &&
+          noteViaServerConfirmed == other.noteViaServerConfirmed;
+}
+
+/// What kind of message a [`ChatPreview`] shows.
+enum PreviewKind {
+  /// Text.
+  text,
+
+  /// An image.
+  image,
+
+  /// A voice message.
+  voice,
+
+  /// A video.
+  video,
+
+  /// Any other file.
+  file,
+
+  /// A message that its sender recalled.
+  recalled,
+
+  /// A kind this version of the app does not know.
+  unknown,
 }
