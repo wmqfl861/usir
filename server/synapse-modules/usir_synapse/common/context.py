@@ -11,7 +11,9 @@
 Sub-packages talk to each other only through the context (hooks, room kinds, usage,
 policy).
 ``build_context`` also registers what ``common`` itself enforces: the message rate
-limit (``messages.py``) and ``GET /_usir/client/v1/server_info``.
+limit (``messages.py``) and ``GET /_usir/client/v1/server_info``. And it keeps Synapse from
+reading a room's whole state for every event (``room_state.py``): event callbacks read
+what they need of it with ``state_of``.
 """
 
 from __future__ import annotations
@@ -25,6 +27,7 @@ from urllib.parse import urlsplit
 
 from synapse.module_api import ModuleApi
 
+from usir_synapse.common import room_state
 from usir_synapse.common.hooks import Hooks
 from usir_synapse.common.messages import MessageLimiter
 from usir_synapse.common.policy import Policy
@@ -225,6 +228,7 @@ def build_context(
     messages = MessageLimiter(
         state, tunables, usage, clock_ms, is_mine=api.is_mine, is_exempt=service.is_service
     )
+    room_state.install(api)
     api.register_third_party_rules_callbacks(check_event_allowed=messages.check_event_allowed)
     return ModuleContext(
         api=api,

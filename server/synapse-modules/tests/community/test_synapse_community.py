@@ -16,6 +16,7 @@ from collections.abc import Iterator
 from typing import Any
 
 import pytest
+from event_reads import logged
 from wp2_synapse import (
     NS,
     SERVER_NAME,
@@ -232,6 +233,35 @@ def test_what_a_limit_on_joining_refuses_fails_with_its_code(
         created = reader.call("POST", "/_usir/client/v1/communities", body)
         assert refused(created) == ("joined_communities", 2)
         assert module_errors(srv) == []
+
+
+def test_joins_and_messages_read_few_members(tmp_path_factory: pytest.TempPathFactory) -> None:
+    """In a community of thousands, reading every member for each event takes most of the
+    time (``common/room_state.py``, ``community/restricted_joins.py``)."""
+    directory = tmp_path_factory.mktemp("synapse-reads")
+    with running(directory, probes=("event_reads.EventReads",)) as srv:
+        owner = login(srv, "owner")
+        space_id, channels = create(owner)
+
+        def enter(localpart: str) -> User:
+            user = login(srv, localpart)
+            status, body = user.call("POST", f"/_matrix/client/v3/join/{q(space_id)}", {})
+            assert status == 200, body
+            wait_for(
+                f"{localpart} in every channel",
+                lambda: True if set(channels.values()) <= user.joined_rooms() else None,
+            )
+            return user
+
+        members = [enter(f"member{i}") for i in range(10)]
+        text = srv.log.read_text(encoding="utf-8")
+        reader = enter("reader")
+        status, body = reader.send_text(channels["general"], "大家好")
+        assert status == 200, body
+        status, body = members[0].send_text(channels["general"], "欢迎")
+        assert status == 200, body
+        reads = logged(srv.log.read_text(encoding="utf-8").removeprefix(text))
+        assert reads and max(reads) <= 3, reads
 
 
 def test_the_preview_and_join_info_show_what_is_in_effect(synapse: Synapse) -> None:
