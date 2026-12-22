@@ -389,11 +389,17 @@ pub enum EventEncryption {
         sender_device: Option<DeviceId>,
         /// The master key of the identity that signed that device (through
         /// its self-signing key); `None` for a device no identity of the
-        /// sender signed, or when the device is not known. It is the
-        /// identity this device saw when it learned about the sending
-        /// device, and stays so for the whole room key: after the server
-        /// showed another identity for the sender, compare it with the
-        /// registered master key before trusting who wrote the message.
+        /// sender signed, or when the device is not known. Compare it with
+        /// the registered master key before trusting who wrote the message,
+        /// not with the one the server shows now.
+        ///
+        /// It is the sender's current identity when that signed the device,
+        /// otherwise the one that had signed it when this device learned
+        /// about both. So after a key change (C7 `identity.md`) all messages
+        /// of the phone that made it carry the new master key, the ones from
+        /// before too when [`MatrixGateway::event`] fetches them again, and
+        /// those of a device that only the old identity signed keep the old
+        /// one.
         ///
         /// Also `None` while this device does not know the sender's
         /// identity. A sync asks for the identities of the members it shows
@@ -731,15 +737,18 @@ pub trait MatrixGateway: Send + Sync {
     /// without a rule or with [`KeyRule::Unencrypted`], and with
     /// `InvalidInput` in a direct chat or for a creator.
     ///
-    /// Pass in `signed_by` the master key of the user whenever you know it
-    /// from elsewhere than the server, as for an account with a key
-    /// identity that you checked: then the keys go only to devices that
-    /// this master key vouches for. With another key there, or none, this
-    /// fails with [`codes::PEER_KEY_CHANGED`], hands over nothing and does
-    /// not invite. Checking the user's key before the call is not enough,
+    /// Pass in `signed_by` the master key of the user whenever something
+    /// was decided by it: it was checked, as for an account with a key
+    /// identity, a registered peer or somebody verified in person, or it was
+    /// what the admin was shown. Take it from there and do not ask the
+    /// server for it again. Then the keys go only to devices that this
+    /// master key vouches for. With another key there, or none, this fails
+    /// with [`codes::PEER_KEY_CHANGED`], hands over nothing and does not
+    /// invite. Checking the user's key before the call is not enough,
     /// because the server may replace the user's identity and devices at
-    /// any moment. With `None` the keys go to whatever devices the server
-    /// shows as cross-signed by the user.
+    /// any moment. With `None`, for a user of whom nothing was checked, the
+    /// keys go to whatever devices the server shows as cross-signed by the
+    /// user.
     ///
     /// Hands over nothing, and still invites, while the room's history
     /// visibility is `joined` or `invited` or before this account has set
@@ -886,7 +895,9 @@ pub trait MatrixGateway: Send + Sync {
     /// one account. Never sends it in the clear.
     ///
     /// `signed_by` is the master key the caller knows that account by: of a
-    /// peer the registered one, of the account itself its own. A device gets
+    /// peer the registered one, of the account itself its own. It comes from
+    /// what this device recorded, not from the server right before sending,
+    /// which would answer with whatever key it wants to be used. A device gets
     /// the message only when the account has this master key now and its
     /// identity signed the very keys the message is encrypted for; the
     /// others go to [`ToDeviceReport::failed`]. Finding the device with

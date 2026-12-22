@@ -29,13 +29,30 @@ use usir_types::{DeviceId, DeviceKey, EventId, MasterKey, RoomId, Timestamp, Use
 /// identity signed is in neither map.
 #[derive(Default)]
 pub(crate) struct Senders {
-    /// The senders of Megolm sessions, by room and session ID: the device
-    /// and the identity that signed it. A session that came from elsewhere
-    /// has none.
-    pub(crate) sessions: HashMap<(OwnedRoomId, String), KnownSenderData>,
-    /// The master keys behind the devices that encrypted to-device
-    /// messages, by account and device key.
+    /// The senders of Megolm sessions, by room and session ID. A session
+    /// that came from elsewhere has none.
+    pub(crate) sessions: HashMap<(OwnedRoomId, String), SessionSender>,
+    /// The master keys that vouch now for the devices behind the sessions
+    /// and the to-device messages, by account and device key.
     pub(crate) devices: HashMap<(OwnedUserId, DeviceKey), MasterKey>,
+}
+
+/// The device that a Megolm session is from.
+pub(crate) struct SessionSender {
+    pub(crate) key: DeviceKey,
+    /// The device and the identity that had signed it when the SDK learned
+    /// about both.
+    pub(crate) noted: KnownSenderData,
+}
+
+impl SessionSender {
+    pub(crate) fn device(&self) -> SendingDevice {
+        SendingDevice {
+            user: self.noted.user_id.clone(),
+            key: self.key.clone(),
+            device: None,
+        }
+    }
 }
 
 /// The items of one sync, in this order: per room the state changes that its
@@ -177,15 +194,19 @@ pub(crate) fn room_event(room_id: &OwnedRoomId, event: &TimelineEvent, senders: 
 }
 
 /// The master key behind the device that `info` names as the sender of an
-/// event. The session must be that device's and the account's: a server can
-/// put one account's name on another one's message.
+/// event: the one that vouches for it now, otherwise the one noted with the
+/// session. The session must be that device's and the account's: a server
+/// can put one account's name on another one's message.
 fn sender_master_key(room_id: &OwnedRoomId, info: &EncryptionInfo, senders: &Senders) -> Option<MasterKey> {
     let device = info.sender_device.as_ref()?;
-    let known = senders
+    let SessionSender { key, noted } = senders
         .sessions
         .get(&(room_id.clone(), info.session_id()?.to_owned()))?;
-    (known.user_id == info.sender && known.device_id.as_ref() == Some(device))
-        .then(|| MasterKey::new(known.master_key.to_base64()))
+    if noted.user_id != info.sender || noted.device_id.as_ref() != Some(device) {
+        return None;
+    }
+    let now = senders.devices.get(&(info.sender.clone(), key.clone())).cloned();
+    now.or_else(|| Some(MasterKey::new(noted.master_key.to_base64())))
 }
 
 /// One event of the server's list of a room's current state; `None` if it
@@ -211,22 +232,23 @@ fn event_fields(room_id: RoomId, json: &Value, encryption: EventEncryption) -> O
     })
 }
 
-/// Who encrypted a to-device message that is passed on.
-pub(crate) struct OlmSender {
+/// The device that encrypted a message.
+pub(crate) struct SendingDevice {
     pub(crate) user: OwnedUserId,
-    /// The key it was encrypted with. The SDK has checked that.
+    /// The key it encrypted with. The SDK has checked that.
     pub(crate) key: DeviceKey,
-    /// The device's keys as the message brings them along (MSC4147), with
-    /// the signatures they had when the device sent it.
+    /// The device's keys as a to-device message brings them along
+    /// (MSC4147), with the signatures they had when the device sent it.
     pub(crate) device: Option<DeviceKeys>,
 }
 
-pub(crate) fn olm_sender(event: &ProcessedToDeviceEvent) -> Option<OlmSender> {
+/// Who encrypted a to-device message that is passed on.
+pub(crate) fn olm_sender(event: &ProcessedToDeviceEvent) -> Option<SendingDevice> {
     let (json, info, key) = olm_message(event)?;
     let device = ["sender_device_keys", "org.matrix.msc4147.device_keys"]
         .into_iter()
         .find_map(|field| serde_json::from_value(json.get(field)?.clone()).ok());
-    Some(OlmSender {
+    Some(SendingDevice {
         user: info.sender.clone(),
         key,
         device,
@@ -472,20 +494,24 @@ mod tests {
     }
 
     /// The master key goes only with the account and the device that the
-    /// session is known to be from.
+    /// session is known to be from. It is the one that vouches for the
+    /// device now, and without one the one noted with the session.
     #[test]
     fn messages_name_the_master_key_behind_their_session() {
         let room = owned_room_id!("!a:hs1.usir.test");
         let master_key = Ed25519SecretKey::new().public_key();
-        let known = KnownSenderData {
-            user_id: owned_user_id!("@alice:hs1.usir.test"),
-            device_id: Some(owned_device_id!("ALICEDEVICE")),
-            master_key: Box::new(master_key),
+        let sender = SessionSender {
+            key: DeviceKey::new("curve"),
+            noted: KnownSenderData {
+                user_id: owned_user_id!("@alice:hs1.usir.test"),
+                device_id: Some(owned_device_id!("ALICEDEVICE")),
+                master_key: Box::new(master_key),
+            },
         };
         let mut senders = Senders::default();
-        senders.sessions.insert((room.clone(), "session".to_owned()), known);
+        senders.sessions.insert((room.clone(), "session".to_owned()), sender);
 
-        let of = |sender: OwnedUserId, session: &str, in_room: &OwnedRoomId| {
+        let named = |senders: &Senders, sender: OwnedUserId, session: &str, in_room: &OwnedRoomId| {
             let info = EncryptionInfo {
                 sender,
                 algorithm_info: AlgorithmInfo::MegolmV1AesSha2 {
@@ -503,7 +529,7 @@ mod tests {
                 },
                 None,
             );
-            match room_event(in_room, &event, &senders).expect("readable").encryption {
+            match room_event(in_room, &event, senders).expect("readable").encryption {
                 EventEncryption::Decrypted {
                     sender_device,
                     sender_master_key,
@@ -515,21 +541,30 @@ mod tests {
             }
         };
         let alice = owned_user_id!("@alice:hs1.usir.test");
-        assert_eq!(
-            of(alice.clone(), "session", &room),
-            Some(MasterKey::new(master_key.to_base64()))
-        );
-        assert_eq!(of(alice.clone(), "another", &room), None, "a session of nobody known");
-        assert_eq!(
-            of(alice, "session", &owned_room_id!("!b:hs1.usir.test")),
-            None,
-            "a session of another room"
-        );
-        assert_eq!(
-            of(owned_user_id!("@carol:hs1.usir.test"), "session", &room),
-            None,
-            "the server put another name on the message"
-        );
+        let carol = owned_user_id!("@carol:hs1.usir.test");
+        let mut expected = MasterKey::new(master_key.to_base64());
+        for new_identity in [false, true] {
+            let mut devices = vec![(carol.clone(), DeviceKey::new("curve"), "carol's")];
+            devices.push((alice.clone(), DeviceKey::new("another"), "of another device"));
+            if new_identity {
+                devices.push((alice.clone(), DeviceKey::new("curve"), "the new one"));
+                expected = MasterKey::new("the new one");
+            }
+            senders.devices = devices
+                .into_iter()
+                .map(|(user, key, master_key)| ((user, key), MasterKey::new(master_key)))
+                .collect();
+            let of = |sender: &OwnedUserId, session, in_room| named(&senders, sender.clone(), session, in_room);
+            assert_eq!(of(&alice, "session", &room), Some(expected.clone()));
+            assert_eq!(of(&alice, "another", &room), None, "a session of nobody known");
+            let elsewhere = owned_room_id!("!b:hs1.usir.test");
+            assert_eq!(of(&alice, "session", &elsewhere), None, "a session of another room");
+            assert_eq!(
+                of(&carol, "session", &room),
+                None,
+                "the server put another name on the message"
+            );
+        }
     }
 
     #[test]

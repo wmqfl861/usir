@@ -271,6 +271,7 @@ macro_rules! matrix_conformance_tests {
             cross_signing_resets_after_a_second_verification,
             first_cross_signing_keys_need_no_verification,
             outbound_room_keys_can_be_discarded,
+            messages_go_by_the_new_identity_after_a_key_change,
             room_keys_come_back_from_the_key_backup,
             room_keys_move_to_a_new_key_backup_version,
             key_backup_restores_need_the_current_key,
@@ -462,6 +463,18 @@ async fn master_key_of(me: &TestAccount, peer: &TestAccount) -> MasterKey {
         .expect("the peer's identity")
         .master_key
         .expect("the peer has cross-signing")
+}
+
+/// The device that `event`, a decrypted message, is from, and the master key
+/// behind it.
+fn sender_of(event: RoomEvent) -> (Option<DeviceId>, Option<MasterKey>) {
+    match event.encryption {
+        EventEncryption::Decrypted {
+            sender_device,
+            sender_master_key,
+        } => (sender_device, sender_master_key),
+        other => panic!("{} is not decrypted: {other:?}", event.event_id),
+    }
 }
 
 /// `creator` creates an encrypted room and invites `invitees`, who join;
@@ -966,13 +979,6 @@ pub async fn only_listed_to_device_types_come_unencrypted(harness: &dyn MatrixHa
 pub async fn made_up_devices_are_told_from_real_ones(harness: &dyn MatrixHarness) {
     let (alice, bob, room) = shared_encrypted_room(harness).await;
     let bobs_key = master_key_of(&alice, &bob).await;
-    let sender_of = |event: RoomEvent| match event.encryption {
-        EventEncryption::Decrypted {
-            sender_device,
-            sender_master_key,
-        } => (sender_device, sender_master_key),
-        other => panic!("{} is not decrypted: {other:?}", event.event_id),
-    };
     let text = |body: &str| json!({ "msgtype": "m.text", "body": body });
 
     let real = send_text(&bob, &room, "from bob").await;
@@ -1466,13 +1472,25 @@ pub async fn direct_chats_keep_third_accounts_out(harness: &dyn MatrixHarness) {
     })
     .await;
     carol.matrix.join(&room).await.expect("carol joins");
+    // Bob's next sync has no place in its timeline for the join, a state
+    // event of carol's.
     for side in [&alice, &bob] {
         let wanted = KeyRuleAlert::ExtraMember {
             room_id: room.clone(),
             user_id: carol.user_id.clone(),
             membership: Membership::Join,
         };
-        sync_until(harness, side, "the alert about the join", |item| alert(item, &wanted)).await;
+        let is_wanted = |item: &SyncItem| alert(item, &wanted).is_some();
+        for item in items_until(harness, side, "the alert about the join", is_wanted).await {
+            if let SyncItem::Timeline(event) | SyncItem::State(event) = item {
+                assert_ne!(event.sender, carol.user_id, "{} got {event:?}", side.user_id);
+            }
+        }
+        if side.user_id == alice.user_id {
+            for n in 0..12 {
+                send_text(&alice, &room, &format!("message {n}")).await;
+            }
+        }
     }
 
     let mut members = alice.matrix.members(&room).await.expect("members");
@@ -3712,6 +3730,63 @@ pub async fn outbound_room_keys_can_be_discarded(harness: &dyn MatrixHarness) {
     let before = session_of(&alice, &room, &second).await;
     assert_eq!(session_of(&alice, &room, &first).await, before, "one session before");
     assert_ne!(session_of(&alice, &room, &third).await, before, "a new one after");
+}
+
+/// After a key change (C7 `identity.md`), the messages of the phone that made
+/// it are the new identity's, also for a device that was offline then: its
+/// next sync brings the new room key before the news of the identity. The
+/// same goes for the phone's earlier messages, fetched again. Those of a
+/// device that the new identity did not sign stay with the old one.
+pub async fn messages_go_by_the_new_identity_after_a_key_change(harness: &dyn MatrixHarness) {
+    let alice = cross_signed_account(harness).await;
+    let bob = harness.new_reauth_account().await;
+    bob.crypto
+        .bootstrap_cross_signing()
+        .await
+        .expect("set up cross-signing");
+    let key = new_recovery_key(&bob);
+    bob.crypto.enable_recovery(&key).await.expect("enable recovery");
+    let tablet = harness.new_device(&bob).await;
+    tablet.crypto.recover(&key).await.expect("recover on the tablet");
+    let room = encrypted_room(harness, &alice, &[&bob]).await;
+    register_peer(harness, &alice, &bob, &room).await;
+    let old = master_key_of(&alice, &bob).await;
+    let mut before = Vec::new();
+    for device in [&bob, &tablet] {
+        register_peer(harness, device, &alice, &room).await;
+        before.push(send_text(device, &room, "before").await);
+    }
+    for (device, event) in [&bob, &tablet]
+        .into_iter()
+        .zip(sees_all(harness, &alice, &before.iter().collect::<Vec<_>>()).await)
+    {
+        assert_eq!(sender_of(event), (Some(device.device_id()), Some(old.clone())));
+    }
+
+    let CrossSigningReset::NeedsReauth { uia_session } = bob.crypto.start_cross_signing_reset().await.expect("start")
+    else {
+        panic!("resetting existing cross-signing needs a second verification");
+    };
+    let credential = harness.reauth_credential(&bob, &uia_session).await;
+    bob.crypto
+        .finish_cross_signing_reset(&credential)
+        .await
+        .expect("finish the reset");
+    bob.crypto
+        .discard_outbound_room_keys()
+        .await
+        .expect("discard the room keys");
+    let own = bob.crypto.own_cross_signing().await.expect("own cross-signing");
+    let new = own.master_key.expect("a master key");
+    assert_ne!(new, old);
+
+    let after = send_text(&bob, &room, "after").await;
+    let got = sees(harness, &alice, &after).await;
+    assert_eq!(sender_of(got), (Some(bob.device_id()), Some(new.clone())));
+    for (event, master_key) in [(&after, &new), (&before[0], &new), (&before[1], &old)] {
+        let again = alice.matrix.event(&room, event).await.expect("fetch the message");
+        assert_eq!(sender_of(again).1.as_ref(), Some(master_key), "of {event}");
+    }
 }
 
 // -- the key backup ---------------------------------------------------------------

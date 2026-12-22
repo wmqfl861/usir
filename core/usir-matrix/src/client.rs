@@ -65,7 +65,7 @@ use usir_types::{
     Timestamp, UserId, UsirError,
 };
 
-use crate::convert::{self, OlmSender, Senders};
+use crate::convert::{self, Senders, SendingDevice, SessionSender};
 use crate::error::{http_error, join_error, sdk};
 use crate::history::{self, AfterPage, History};
 use crate::key_rules::{KeyRules, Recipients, Refusal, device_key, master_key_of, vouches_for};
@@ -337,10 +337,16 @@ impl MatrixClient {
         Ok(())
     }
 
-    /// The devices, with the identities behind them, that sent the Megolm
-    /// sessions of the decrypted events. The SDK keeps them with the session
-    /// but tells only the device.
-    async fn session_senders(&self, timelines: &[Timeline<'_>]) -> Result<Senders> {
+    /// Who encrypted the decrypted events of `timelines` and the to-device
+    /// messages `to_device`.
+    ///
+    /// The SDK keeps with a Megolm session the device it is from and the
+    /// identity that signed it, but tells only the device. It never looks
+    /// at the identity again, so this also finds the one that vouches for
+    /// the device now: of a sender with a new identity, the SDK may have
+    /// noted the old one for new messages too, when their room key came
+    /// before the news.
+    async fn senders(&self, timelines: &[Timeline<'_>], to_device: &[ProcessedToDeviceEvent]) -> Result<Senders> {
         let decrypted = timelines.iter().flat_map(|(room, events)| {
             let sessions = events.iter().filter_map(|event| match &event.kind {
                 TimelineEventKind::Decrypted(decrypted) => decrypted.encryption_info.session_id(),
@@ -348,30 +354,33 @@ impl MatrixClient {
             });
             sessions.map(|session_id| (*room, session_id))
         });
-        let sessions: HashSet<(&MatrixRoomId, &str)> = decrypted.collect();
-        let mut senders = Senders::default();
-        for (room, session_id) in sessions {
+        let decrypted: HashSet<(&MatrixRoomId, &str)> = decrypted.collect();
+        let mut sessions = HashMap::new();
+        for (room, session_id) in decrypted {
             let session = self
                 .crypto_store
                 .get_inbound_group_session(room, session_id)
                 .await
                 .map_err(|e| UsirError::internal(format!("read who sent the room keys: {e}")))?;
-            if let Some(
-                SenderData::SenderUnverified(sender)
-                | SenderData::SenderVerified(sender)
-                | SenderData::VerificationViolation(sender),
-            ) = session.map(|session| session.sender_data)
+            let Some(session) = session else {
+                continue;
+            };
+            let key = DeviceKey::new(session.sender_key().to_base64());
+            if let SenderData::SenderUnverified(noted)
+            | SenderData::SenderVerified(noted)
+            | SenderData::VerificationViolation(noted) = session.sender_data
             {
-                senders
-                    .sessions
-                    .insert((room.to_owned(), session_id.to_owned()), sender);
+                sessions.insert((room.to_owned(), session_id.to_owned()), SessionSender { key, noted });
             }
         }
-        Ok(senders)
+        let of_sessions = sessions.values().map(SessionSender::device);
+        let of_messages = to_device.iter().filter_map(convert::olm_sender);
+        let devices = self.device_signers(of_sessions.chain(of_messages)).await?;
+        Ok(Senders { sessions, devices })
     }
 
-    /// The master keys behind the devices that encrypted the to-device
-    /// messages `events`, as far as this device knows the identities.
+    /// The master keys that vouch now for the devices `senders`, as far as
+    /// this device knows the identities.
     ///
     /// The SDK names the sending device by an ID that the server can make
     /// up, so this goes by the key of the device: the sender's identity has
@@ -379,14 +388,14 @@ impl MatrixClient {
     /// new one, the keys that came with the message.
     async fn device_signers(
         &self,
-        events: &[ProcessedToDeviceEvent],
+        senders: impl Iterator<Item = SendingDevice>,
     ) -> Result<HashMap<(OwnedUserId, DeviceKey), MasterKey>> {
-        let mut messages: HashMap<OwnedUserId, Vec<OlmSender>> = HashMap::new();
-        for sender in events.iter().filter_map(convert::olm_sender) {
-            messages.entry(sender.user.clone()).or_default().push(sender);
+        let mut by_user: HashMap<OwnedUserId, Vec<SendingDevice>> = HashMap::new();
+        for sender in senders {
+            by_user.entry(sender.user.clone()).or_default().push(sender);
         }
         let mut signers = HashMap::new();
-        for (user, senders) in messages {
+        for (user, senders) in by_user {
             let Some(identity) = self.stored_identity(&user).await? else {
                 continue;
             };
@@ -398,7 +407,7 @@ impl MatrixClient {
                 .get_user_devices(&user)
                 .await
                 .map_err(|e| UsirError::internal(format!("read devices: {e}")))?;
-            for OlmSender { key, device, .. } in senders {
+            for SendingDevice { key, device, .. } in senders {
                 let signed = known
                     .values()
                     .map(DeviceData::as_device_keys)
@@ -882,8 +891,7 @@ impl MatrixGateway for MatrixClient {
             .collect();
         self.note_sessions_used(&timelines).await?;
         self.note_gaps(&response, since).await?;
-        let mut senders = self.session_senders(&timelines).await?;
-        senders.devices = self.device_signers(&response.to_device).await?;
+        let senders = self.senders(&timelines, &response.to_device).await?;
         let mut items = convert::sync_items(own_user.as_str(), &response, &followed, &senders);
         items.retain(|item| self.passes_key_rule(item, &own_user));
         items.extend(self.key_rule_alerts(&own_user).await?);
@@ -1088,7 +1096,7 @@ impl MatrixGateway for MatrixClient {
             .map_err(|e| sdk("read event", e))?;
         let timeline = [(sdk_room.room_id(), std::slice::from_ref(&timeline_event))];
         self.note_sessions_used(&timeline).await?;
-        let senders = self.session_senders(&timeline).await?;
+        let senders = self.senders(&timeline, &[]).await?;
         let event = convert::room_event(&sdk_room.room_id().to_owned(), &timeline_event, &senders)
             .ok_or_else(|| UsirError::internal("the server sent an event that cannot be read"))?;
         if !self.passes_key_rule(&SyncItem::Timeline(event.clone()), &own_user) {

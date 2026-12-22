@@ -20,6 +20,7 @@
 1. 一台设备就是它加密用的 Curve25519 公钥（C2 `DeviceKey`）。设备 ID 只是名字，寄信时写在信封上，不用来认人。`DeviceInfo` 带上 `key`。
 2. 收到的加密消息说明由哪套身份担保：`EventEncryption::Decrypted` 和 `ToDeviceEvent` 都加 `sender_master_key`，也就是（经自签名密钥）签过发送设备的主公钥。它和登记的主公钥相同，才算那个人说的。没有身份签过、现在还不知道、或者密钥是从别处得来的，都是 `None`。
    - 房间消息取自 SDK 随房间密钥记着的 `SenderData`：SDK 收到房间密钥时，用加密它的那把公钥找设备、核对签名。另外要求它记的账号和设备跟消息上的一致，因为服务器可以把一个账号的名字写在另一个账号的消息上。从密钥备份、历史密钥包来的房间密钥没有担保：拿着备份密钥的人、交出历史的人都放得进去。
+   - SDK 记下身份以后不再重新看。对方更换密钥以后，他的手机同时带着新旧两个签名（Synapse 不删旧的），离线的一方回来时先收到新的房间密钥、后查到新的身份，SDK 就把它记成旧身份的。所以交出消息时再看一次对方现在的身份：它也签过这台设备（同一把公钥）就给现在的主公钥，否则给记下的那个。这不会放宽什么：给出哪把主公钥，都是那套身份真的签过这台设备。
    - 设备间消息，SDK 只说设备 ID。我们拿它解密时用的那把公钥去找：发送账号的身份签过的、公钥是这一把的设备；或者消息自带的设备密钥，公钥是这一把、带着这套身份的签名（刚登录的设备，设备列表里还没有它）。
 3. `ToDeviceEvent` 另外带 `sender_key`，给第一次来信的陌生人用：没有登记过，收到时多半也还不知道他的身份，`sender_master_key` 是 `None`。接受之前现查一次他的身份，再用 `sender_key` 在设备列表里找那台设备，看是不是这套身份签过的。
 4. 发的一边，凡是交出密钥或内容的地方，核对的都是马上要加密给的那一份设备数据：
@@ -34,7 +35,7 @@
 - 不自己维护“哪台设备发过什么”的表：房间消息用 SDK 记着的，设备间消息当场算，没有另一份会过期的状态。
 - 考虑过只加 `sender_key`、让引擎自己去比：房间消息的公钥在换设备、换身份以后查不回来了，SDK 记着的 `SenderData` 是收到密钥那一刻核对过的，更可靠；每个引擎各比一遍也容易漏。
 
-验证：一致性测试 `made_up_devices_are_told_from_real_ones` 在真服务器上用真设备的 ID 造一台假设备，发房间消息和设备间消息，在假服务器上用新的测试控制 `FakeMatrix::forge_message` 和 `forge_to_device`。`strangers_are_known_by_their_device_key`、`new_members_are_known_from_their_first_message`、`own_messages_name_the_own_master_key` 测陌生人、刚加入的人和自己的设备。`invites_hand_over_history_only_when_asked`、`room_keys_come_back_from_the_key_backup` 确认历史和备份来的没有担保。
+验证：一致性测试 `made_up_devices_are_told_from_real_ones` 在真服务器上用真设备的 ID 造一台假设备，发房间消息和设备间消息，在假服务器上用新的测试控制 `FakeMatrix::forge_message` 和 `forge_to_device`。`strangers_are_known_by_their_device_key`、`new_members_are_known_from_their_first_message`、`own_messages_name_the_own_master_key` 测陌生人、刚加入的人和自己的设备。`messages_go_by_the_new_identity_after_a_key_change` 测对方更换密钥时离线的一方：换密钥的那台手机的消息归新的身份，只有旧身份签过的那台仍归旧的。`invites_hand_over_history_only_when_asked`、`room_keys_come_back_from_the_key_backup` 确认历史和备份来的没有担保。
 
 ## 影响
 
@@ -43,7 +44,8 @@
 - WP4：自己的设备之间交记录密钥时，比的是自己的主公钥。
 - 已知的限制：
   - 刚加入的人的第一条消息通常就有担保：SDK 在同一次同步的末尾查他的身份，我们在那之后才读。那次查询失败（断网、对方的服务器不答）时是 `None`，消息照样交出。以后的同步查到了，用 `MatrixGateway::event` 重取这条消息就有，存档的一方要这样补上。
-  - 担保记在房间密钥上，整个房间密钥期间不变。服务器后来给那个账号换了身份，已有的房间密钥发来的消息仍然写着原来的主公钥，所以要和登记的比，不要和“现在的”比。
+  - 服务器后来给那个账号换了身份，只有旧身份签过的设备，消息仍然写着旧的主公钥；新旧身份都签过的，写新的，用 `event` 重取以前的消息也是新的。所以始终和登记的比，不要和“现在的”比。
+  - 登出的设备、丢掉的手机，签名都还在：服务器配合的话，拿着那台手机的人发的消息仍然有担保。要作废它，只有重置交叉签名，也就是更换密钥。
   - 服务器可以把一个账号的整套身份换掉。登记过的人比得出来；没有登记过的人比不出来，要靠身份声明和当面核对（C7 `identity.md`）。
 - 升级 SDK 时逐项核对：
   - `InboundGroupSession::sender_data` 仍然只有 `SenderUnverified`、`SenderVerified`、`VerificationViolation` 这三种带身份，都表示那套身份签过设备；还不知道的，每次解密时仍然重新算。

@@ -18,7 +18,7 @@
 1. 接口（C2，`core/usir-types/src/matrix.rs`）：
    - `MatrixGateway::invite` 不交出任何历史；新增 `invite_with_history(room, user, since)`，交出这台设备见过在 `since` 或之后发出的消息里用过的会话。`since` 由调用方给，WP6 用“现在减去频道的保留期”。
    - 只在规则是 `KeyRule::Community` 的房间里，而且永远不给房间的创建者：没有规则答 `USIR_MATRIX_KEY_RULE_MISSING`，私聊和创建者答 `InvalidInput`（ADR 0008 的规则同样管住历史）。
-   - 可以带上被邀请人的主公钥 `signed_by`：密钥包只发给这把主公钥签过的设备；服务器给出的是另一套身份、或者没有身份时答 `USIR_MATRIX_PEER_KEY_CHANGED`，不交出历史，也不邀请。密钥身份的申请人核对得了，WP6 在批准之前核对，再把主公钥带进来；常规账号没有东西可以核对，传 `None`。只在邀请之前核对不够：申请人的服务器可以在批准的那一刻换上自己的身份和设备，拿走保留期内的全部历史（审核线程指出）。
+   - 可以带上被邀请人的主公钥 `signed_by`：密钥包只发给这把主公钥签过的设备；服务器给出的是另一套身份、或者没有身份时答 `USIR_MATRIX_PEER_KEY_CHANGED`，不交出历史，也不邀请。调用的一方核对过、或者给用户看过的主公钥，都要带进来：密钥身份的申请人，WP6 在批准之前核对；常规账号有时也核对过，例如和他有私聊登记，或者当面核对过。什么都没有核对过才传 `None`。只在邀请之前核对不够：申请人的服务器可以在批准的那一刻换上自己的身份和设备，拿走保留期内的全部历史（审核线程指出）。
    - 包上传失败时（例如 413 `M_TOO_LARGE`）错误保留服务器的码，邀请没有发出；历史可见性是 `joined` 或 `invited`、或者邀请人还没有交叉签名时不建包，照常邀请。
    - 同一个 PR 还加了 `MatrixGateway::event`（按 ID 取一个事件，能解密就解密）和 `CryptoGateway::export_room_keys`（举报用的会话导出，ADR 0003），不属于本记录；按 ID 取到的加密事件也算“见过被用到”。
 2. 执行（`core/usir-matrix`）：
@@ -51,7 +51,7 @@
   - 保留期过后删掉旧会话（验证 05 提的另一种办法）：本机就再也解不开存档里的旧消息。
   - 给 matrix-sdk-crypto 打补丁，加一个挑选会话的回调：能用，但每次升级都要带着补丁，理由同 ADR 0008。
   - 普通邀请也建包、靠调用方事后清理：包一旦发出就收不回来。
-- 验证：Matrix 一致性测试在假实现和本地 Synapse 上都跑：`invites_hand_over_history_only_when_asked`（带历史的邀请交出、普通邀请不交出、不给创建者）、`history_invites_leave_out_older_messages`（截止时间之前最后一次用到的会话不交出）、`members_who_joined_with_history_pass_it_on`（导入的会话能接着交出）、`history_invites_hand_over_messages_just_sent`（发完马上邀请）、`history_invites_need_a_community_rule`、`history_invites_page_back_through_gaps`（邀请人离线期间别人发了消息、再来 15 个事件把同步截断，缺口里截止时间之后的会话交出、之前的不交出）、`history_invites_go_only_to_the_expected_identity`（主公钥不对、没有身份都不交出、不邀请）。故意改坏代码复核过测试是否灵敏：去掉截止时间的筛选，`history_invites_leave_out_older_messages` 失败；导入的会话不记时间，`members_who_joined_with_history_pass_it_on` 失败；自己发的消息不记时间，`history_invites_hand_over_messages_just_sent` 失败；邀请前不翻页，`history_invites_page_back_through_gaps` 在本地 Synapse 上失败（复现了 #295）。翻页每一步怎么走（翻完、接着翻、到截止时间为止）和缺口的保存、合并有单元测试。
+- 验证：Matrix 一致性测试在假实现和本地 Synapse 上都跑：`invites_hand_over_history_only_when_asked`（带历史的邀请交出、普通邀请不交出、不给创建者）、`history_invites_leave_out_older_messages`（截止时间之前最后一次用到的会话不交出）、`members_who_joined_with_history_pass_it_on`（导入的会话能接着交出）、`history_invites_hand_over_messages_just_sent`（发完马上邀请）、`history_invites_need_a_community_rule`、`history_invites_page_back_through_gaps`（邀请人离线期间别人发了消息、再来 15 个事件把同步截断，缺口里截止时间之后的会话交出、之前的不交出）、`history_invites_go_only_to_the_expected_identity`（主公钥不对、没有身份都不交出、不邀请）。邀请途中换人由 `core/usir-matrix/tests/swapped_device.rs` 测：真的客户端对着一台会说谎的服务器，在 SDK 每一次问起被邀请人的时候换上冒充者，也在 SDK 问完、还没有挑设备的那一刻让另一次同步把冒充者带进来；冒充者一次也没有拿到历史，不带主公钥时则拿得到，说明测试换得进去。SDK 以后换一个任务去挑设备，标记就看不见了，这份测试会失败。故意改坏代码复核过测试是否灵敏：去掉截止时间的筛选，`history_invites_leave_out_older_messages` 失败；导入的会话不记时间，`members_who_joined_with_history_pass_it_on` 失败；自己发的消息不记时间，`history_invites_hand_over_messages_just_sent` 失败；邀请前不翻页，`history_invites_page_back_through_gaps` 在本地 Synapse 上失败（复现了 #295）。翻页每一步怎么走（翻完、接着翻、到截止时间为止）和缺口的保存、合并有单元测试。
 
 ## 影响
 

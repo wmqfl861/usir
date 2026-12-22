@@ -1050,7 +1050,7 @@ impl Server {
                 SyncItem::ToDevice(event) if self.knows(me, &event.sender) => {
                     event.sender_master_key = self.signer_of(&event.sender, event.sender_key.as_ref()).cloned();
                 }
-                SyncItem::Timeline(event) => self.name_sender_if_known(me, event),
+                SyncItem::Timeline(event) => self.name_sender(me, event),
                 _ => {}
             }
         }
@@ -1133,13 +1133,24 @@ impl Server {
         me.0 == *user || device.is_some_and(|device| device.acquainted.contains(user))
     }
 
-    /// Takes the master key out of a message whose sender the device `me`
-    /// does not know: it cannot tell yet who signed the sending device.
-    fn name_sender_if_known(&self, me: &(UserId, DeviceId), event: &mut RoomEvent) {
-        if let EventEncryption::Decrypted { sender_master_key, .. } = &mut event.encryption
-            && !self.knows(me, &event.sender)
-        {
+    /// Whose message `event` is for the device `me`. While it does not know
+    /// the sender, it cannot tell who signed the sending device. Then it is
+    /// the sender's current identity when that vouches for the device, and
+    /// otherwise the one that did when the room key was sent.
+    fn name_sender(&self, me: &(UserId, DeviceId), event: &mut RoomEvent) {
+        let EventEncryption::Decrypted {
+            sender_device: Some(device),
+            sender_master_key,
+        } = &mut event.encryption
+        else {
+            return;
+        };
+        if !self.knows(me, &event.sender) {
             *sender_master_key = None;
+        } else if sender_master_key.is_some()
+            && let Some(now) = self.signed_by(&event.sender, device)
+        {
+            *sender_master_key = Some(now.clone());
         }
     }
 
@@ -2021,7 +2032,7 @@ impl MatrixGateway for FakeMatrixClient {
         let position = server.visible_event(room, &me, event)?;
         let holder = (me.clone(), device);
         let mut found = server.room(room)?.event_for(room, position, &holder);
-        server.name_sender_if_known(&holder, &mut found);
+        server.name_sender(&holder, &mut found);
         if let Some(KeyRule::Direct { peer, .. }) = rule
             && found.sender != me
             && found.sender != peer
