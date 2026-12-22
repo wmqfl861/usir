@@ -260,8 +260,9 @@ components:
         session_id is an Ed25519 public key (32 bytes in base64); its ciphertext is a
         Megolm message, whose signature is valid under that key, so nothing the reporter
         hands over decides who wrote it; the message's MAC is valid under the message_key;
-        the plaintext has valid padding and is a JSON object with a type; and the room_id
-        inside it is room_id. The first check that fails is the failure of EvidenceResult.
+        the plaintext has valid padding and is a JSON object with a type, read as the app
+        reads it, a byte that is not UTF-8 as U+FFFD; and the room_id inside it is
+        room_id. The first check that fails is the failure of EvidenceResult.
         The app and the server are tested with the same samples:
         contracts/testvectors/report/megolm-evidence.json.
       required: [type, room_id, events]

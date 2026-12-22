@@ -23,6 +23,7 @@ from usir_synapse.governance.megolm import (
     Status,
     check_event,
     parse_message,
+    parse_plaintext,
     session_public_key,
 )
 
@@ -332,6 +333,48 @@ def test_a_plaintext_nested_too_deeply_is_no_json(monkeypatch: pytest.MonkeyPatc
     assert checked.event is None
 
 
+@pytest.mark.parametrize(
+    ("plaintext", "value"),
+    [
+        (b'{"body": "a\xffb"}', {"body": "a\ufffdb"}),
+        (b'{"body": "a\xc3(b"}', {"body": "a\ufffd(b"}),
+        (b'{"body": "a\xe6\xb6"}', {"body": "a\ufffd"}),  # one for a sequence cut short
+        (b'{"body": "a\xed\xa0\x80"}', {"body": "a" + "\ufffd" * 3}),  # half of a pair as bytes
+        (b'{"bo\xffdy": "a"}', {"bo\ufffddy": "a"}),
+        (b'{"u": "\\ud83d\\ude00"}', {"u": "\U0001f600"}),
+        (b'{"u": 9999999999999999999}', {"u": 9999999999999999999}),
+        (b'{"u": ' + b"1" * 308 + b"}", {"u": float("1" * 308)}),
+        (b'{"u": 1, "u": 2}', {"u": 2}),
+    ],
+)
+def test_plaintexts_read_as_the_app_reads_them(plaintext: bytes, value: object) -> None:
+    # The values serde_json 1.0.157 gives after String::from_utf8_lossy.
+    assert parse_plaintext(plaintext) == value
+
+
+@pytest.mark.parametrize(
+    "plaintext",
+    [
+        b"",
+        b'{"body": \xff"a"}',
+        b'{"u": NaN}',
+        b'{"u": -Infinity}',
+        b'{"u": 1e999}',
+        b'{"u": -1e999}',
+        b'{"u": ' + b"1" * 310 + b"}",
+        b'{"u": ' + b"1" * 5000 + b"}",
+        b'{"u": "\\ud800"}',
+        b'{"\\udc00": 1}',
+        b'{"u": "\x01"}',
+        b'\xef\xbb\xbf{"u": 1}',
+        b'{"u": 1}x',
+    ],
+)
+def test_plaintexts_the_app_cannot_read_either(plaintext: bytes) -> None:
+    with pytest.raises(MegolmError, match="plaintext_not_json"):
+        parse_plaintext(plaintext)
+
+
 RELATION = {"rel_type": "m.replace", "event_id": "$event0"}
 
 
@@ -368,6 +411,7 @@ REASONS = {
     "bad_mac",
     "bad_ciphertext",
     "bad_padding",
+    "plaintext_not_json",
 }
 
 
@@ -379,6 +423,7 @@ def test_errors_carry_fixed_words_only() -> None:
         lambda: session_public_key(A["session_id"][:-4]),
         lambda: parse_message(raw(A, 1)[:80]),
         lambda: opened(A, 0, raw(A, 1)),
+        lambda: parse_plaintext(b"no JSON"),
     ):
         with pytest.raises(MegolmError) as caught:
             attempt()

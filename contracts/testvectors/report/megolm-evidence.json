@@ -195,6 +195,59 @@
       }
     },
     {
+      "id": "text-not-utf-8",
+      "event": {
+        "type": "m.room.encrypted",
+        "room_id": "!OA75y3FOVoEJ7dW6bQNBwvMDrowdVzIN2KPJW0UCTpg",
+        "event_id": "$GXUnBSPI4Oh5q-RNdlYFviBPDeaQMDd708oA8KGURUc",
+        "sender": "@uavoakkg7ukj2yunv:hs2.usir.test",
+        "origin_server_ts": 1797465600000,
+        "content": {
+          "algorithm": "m.megolm.v1.aes-sha2",
+          "session_id": "gyRBPsZVpBcZCQe+ZCC6445RpP+P4Ic7HixyTfggWRc",
+          "ciphertext": "AwgDEpAB1Bn9/7xE9Ja+uEn+fve+ENKi5b4aBC+AkkNkZxMneAfm77VhRzmZwIWKToU0KGzT3AcswNrxqP2y6mvFdMx8Zz0uAe08EUzAd5GHEiPKKQTryc59bdCF1yQGKbS+OG2RFDmxZ3K1o8tHbPxpvKblVxSYSLRCjdpkdbIr77OzDPkeT+NezUmeg0AkQwQ4dbGX+nyJ+kIZ5kDmKTmJvEd+heQ/ZEZX91Mhiu4fpW3r99+x7SH1CgrAzN2P94hqIF8eiY/2zpfrRpV9MotOxVhIi0eTBHxe25wL",
+          "device_id": "QWERTYUIOP",
+          "sender_key": "U9B/mK4v0KXVQac8usUgH/+4Lpsu2e/GXGHBLjgLfE4"
+        }
+      },
+      "message_key": "weIEQjDoVAXL-0vQ1HIgforNHmE9iytCYl_rRBJ9Dg0",
+      "result": {
+        "status": "verified",
+        "event_type": "m.room.message",
+        "content": {
+          "msgtype": "m.text",
+          "body": "测试� 3"
+        }
+      }
+    },
+    {
+      "id": "another-field-not-utf-8",
+      "event": {
+        "type": "m.room.encrypted",
+        "room_id": "!OA75y3FOVoEJ7dW6bQNBwvMDrowdVzIN2KPJW0UCTpg",
+        "event_id": "$mc4Vy4Ka92HLwj0zPAC3WWafyn-FO7usdxSDTszp1zo",
+        "sender": "@uavoakkg7ukj2yunv:hs2.usir.test",
+        "origin_server_ts": 1797465600000,
+        "content": {
+          "algorithm": "m.megolm.v1.aes-sha2",
+          "session_id": "gyRBPsZVpBcZCQe+ZCC6445RpP+P4Ic7HixyTfggWRc",
+          "ciphertext": "AwgDErAB1Bn9/7xE9Ja+uEn+fve+ENKi5b4aBC+AkkNkZxMneAfm77VhRzmZwIWKToU0KGzT3AcswNrxqP2y6mvFdMx8Z9DkR7F1lMe+oYOCM3Dwka0P/YEXOHGSffqpf1nPUCYnHmAzZS5SwbRT8J49CHmBPNux0Yg1Ty+MxDoScpN9N6Z8fplhGy+HLVwp0biQDs8n4mpc9s55FyCueZ4kKWTVlJ5Ug5yUSwaOnKUX3NvsovsnOeq8AZjrTMWuyJ9PUdJTcKcA7j+JJ+qW9HxnnhFP3p4S/0ultpXy/48IzJlcanVD6FPSMVIEKOrchVaMxDpkGlZfssZ8MwQ",
+          "device_id": "QWERTYUIOP",
+          "sender_key": "U9B/mK4v0KXVQac8usUgH/+4Lpsu2e/GXGHBLjgLfE4"
+        }
+      },
+      "message_key": "weIEQjDoVAXL-0vQ1HIgforNHmE9iytCYl_rRBJ9Dg0",
+      "result": {
+        "status": "verified",
+        "event_type": "m.room.message",
+        "content": {
+          "msgtype": "m.text",
+          "body": "测试消息 3",
+          "org.example.more": "�"
+        }
+      }
+    },
+    {
       "id": "key-one-bit-changed",
       "event": {
         "type": "m.room.encrypted",
@@ -492,6 +545,72 @@
           "algorithm": "m.megolm.v1.aes-sha2",
           "session_id": "gyRBPsZVpBcZCQe+ZCC6445RpP+P4Ic7HixyTfggWRc",
           "ciphertext": "AwgDEhBOE5O/lAtN8Iwwhj8mQp3mjJ4X52NlmTevRNwpUTBA1UjMG7RWNDQ83edL3aB4n9h5aHnEDz6DXxr8MuxCY5iM5Q1sLgJeMazzVtLB0wHsOs8RpEJ/dLkD",
+          "device_id": "QWERTYUIOP",
+          "sender_key": "U9B/mK4v0KXVQac8usUgH/+4Lpsu2e/GXGHBLjgLfE4"
+        }
+      },
+      "message_key": "weIEQjDoVAXL-0vQ1HIgforNHmE9iytCYl_rRBJ9Dg0",
+      "result": {
+        "status": "failed",
+        "failure": "plaintext_not_json"
+      }
+    },
+    {
+      "id": "plaintext-with-nan",
+      "event": {
+        "type": "m.room.encrypted",
+        "room_id": "!OA75y3FOVoEJ7dW6bQNBwvMDrowdVzIN2KPJW0UCTpg",
+        "event_id": "$3x9mcbVufmDM3QoxAZSW9FLnAtIAq-2AYpOlX6RSug0",
+        "sender": "@uavoakkg7ukj2yunv:hs2.usir.test",
+        "origin_server_ts": 1797465600000,
+        "content": {
+          "algorithm": "m.megolm.v1.aes-sha2",
+          "session_id": "gyRBPsZVpBcZCQe+ZCC6445RpP+P4Ic7HixyTfggWRc",
+          "ciphertext": "AwgDErAB1Bn9/7xE9Ja+uEn+fve+ENKi5b4aBC+AkkNkZxMneAfm77VhRzmZwIWKToU0KGzT3AcswNrxqP2y6mvFdMx8Z9DkR7F1lMe+oYOCM3Dwka0P/YEXOHGSffqpf1nPUCYn+wqPxDCQuBLdtLNQPDH1vktlJiPJixzu6etZoJ8mpIv61KJrBecynXIigTMlBQSJbrK4bB6hDmQJZaHbJUXFKL1DzWpWfv60YCktZ2ccvhdFitkCahEmC1M7qEL8zM6nOzUfBuYyMqbHJLgIaz72vnqFSDrbX5JrcmP3eMOQRKnh49sPxXHW4U2g8r/Ncb1jCEEC0CzYJgk",
+          "device_id": "QWERTYUIOP",
+          "sender_key": "U9B/mK4v0KXVQac8usUgH/+4Lpsu2e/GXGHBLjgLfE4"
+        }
+      },
+      "message_key": "weIEQjDoVAXL-0vQ1HIgforNHmE9iytCYl_rRBJ9Dg0",
+      "result": {
+        "status": "failed",
+        "failure": "plaintext_not_json"
+      }
+    },
+    {
+      "id": "plaintext-with-a-number-out-of-range",
+      "event": {
+        "type": "m.room.encrypted",
+        "room_id": "!OA75y3FOVoEJ7dW6bQNBwvMDrowdVzIN2KPJW0UCTpg",
+        "event_id": "$0Bf8kADR-BKfBjc_Aaw29l01hGyiVNRpH1x2nxiBNx4",
+        "sender": "@uavoakkg7ukj2yunv:hs2.usir.test",
+        "origin_server_ts": 1797465600000,
+        "content": {
+          "algorithm": "m.megolm.v1.aes-sha2",
+          "session_id": "gyRBPsZVpBcZCQe+ZCC6445RpP+P4Ic7HixyTfggWRc",
+          "ciphertext": "AwgDErAB1Bn9/7xE9Ja+uEn+fve+ENKi5b4aBC+AkkNkZxMneAfm77VhRzmZwIWKToU0KGzT3AcswNrxqP2y6mvFdMx8Z9DkR7F1lMe+oYOCM3Dwka0P/YEXOHGSffqpf1nPUCYnv1aRj++ZV0oguFlJeJfbguz+oCwq8JkrLNfvkUpb+pz9RjFyqjjlSfh5qWCf70Vm52LKO2LKrHW8Z0wnykbw0+L+L+pfPlitRTZ1Uc5F127k3CJVsNmQujSSiPg12wf6hTTBucMUNSNvVSz9UdyLaEnjx9S6uVHla7kkQaPQn6EkH4V20D9sfXr6kT6jX9/8wLb0yuuUaAg",
+          "device_id": "QWERTYUIOP",
+          "sender_key": "U9B/mK4v0KXVQac8usUgH/+4Lpsu2e/GXGHBLjgLfE4"
+        }
+      },
+      "message_key": "weIEQjDoVAXL-0vQ1HIgforNHmE9iytCYl_rRBJ9Dg0",
+      "result": {
+        "status": "failed",
+        "failure": "plaintext_not_json"
+      }
+    },
+    {
+      "id": "plaintext-with-half-a-surrogate-pair",
+      "event": {
+        "type": "m.room.encrypted",
+        "room_id": "!OA75y3FOVoEJ7dW6bQNBwvMDrowdVzIN2KPJW0UCTpg",
+        "event_id": "$HKeASfji-APr0gxnctSFefF0sSymeXvU76GteBwUJIk",
+        "sender": "@uavoakkg7ukj2yunv:hs2.usir.test",
+        "origin_server_ts": 1797465600000,
+        "content": {
+          "algorithm": "m.megolm.v1.aes-sha2",
+          "session_id": "gyRBPsZVpBcZCQe+ZCC6445RpP+P4Ic7HixyTfggWRc",
+          "ciphertext": "AwgDErAB1Bn9/7xE9Ja+uEn+fve+ENKi5b4aBC+AkkNkZxMneAfm77VhRzmZwIWKToU0KGzT3AcswNrxqP2y6mvFdMx8Z9DkR7F1lMe+oYOCM3Dwka0P/YEXOHGSffqpf1nPUCYnt+Ludon7itlkgRBW1JIMXrqJvxo3JOSHwFxRNRE7saemPXJgZ/CMGZGVLHolu4GFGuhlHLvw2LEcpUFvw8arr3TxXu3YgXGc6RVolZNRTV9dJxuykgQiMddtYF+GVC+agxtIErznoxnVZXo7GpPUfp6DTuvOQhL4usw1RU48gfvTGnMiXsYbbnH2JchAOdM+dXZPYD4pPg4",
           "device_id": "QWERTYUIOP",
           "sender_key": "U9B/mK4v0KXVQac8usUgH/+4Lpsu2e/GXGHBLjgLfE4"
         }

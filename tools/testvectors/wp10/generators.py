@@ -56,9 +56,19 @@ def text_of(index: int) -> dict[str, Any]:
     return {"msgtype": "m.text", "body": f"测试消息 {index}"}
 
 
-def plaintext_of(index: int, room_id: str = ROOM) -> bytes:
-    event = {"type": "m.room.message", "content": text_of(index), "room_id": room_id}
+def plaintext_with(content: dict[str, Any], room_id: str = ROOM) -> bytes:
+    event = {"type": "m.room.message", "content": content, "room_id": room_id}
     return json.dumps(event, ensure_ascii=False, separators=(",", ":")).encode()
+
+
+def plaintext_of(index: int, room_id: str = ROOM) -> bytes:
+    return plaintext_with(text_of(index), room_id)
+
+
+def odd_plaintext(value: bytes) -> bytes:
+    """A message with one more field, whose value is these bytes."""
+    plain = plaintext_with({**text_of(3), "org.example.more": "value"})
+    return plain.replace(b'"value"', value)
 
 
 def key_of(index: int) -> bytes:
@@ -147,6 +157,24 @@ def checks() -> list[dict[str, Any]]:
             event_type="m.room.message",
             content={**text_of(EDIT), "m.relates_to": relation},
         ),
+        # Not UTF-8, in the text or anywhere else: everybody sees the message, with
+        # U+FFFD for the byte, so it can be reported as well.
+        _check(
+            "text-not-utf-8",
+            stored("p", encrypted(3, plaintext_of(3).replace("消息".encode(), b"\xff"))),
+            key_of(3),
+            status="verified",
+            event_type="m.room.message",
+            content={"msgtype": "m.text", "body": "测试\ufffd 3"},
+        ),
+        _check(
+            "another-field-not-utf-8",
+            stored("q", encrypted(3, odd_plaintext(b'"\xc3"'))),
+            key_of(3),
+            status="verified",
+            event_type="m.room.message",
+            content={**text_of(3), "org.example.more": "\ufffd"},
+        ),
         # The key: of another message, or changed.
         _failed("key-one-bit-changed", stored("a", whole), _flip(key_of(3), 31), "bad_mac"),
         _failed("key-of-the-message-before", stored("b", whole), key_of(2), "bad_mac"),
@@ -206,6 +234,25 @@ def checks() -> list[dict[str, Any]]:
         _failed(
             "plaintext-not-json",
             stored("l", encrypted(3, b"not json")),
+            key_of(3),
+            "plaintext_not_json",
+        ),
+        # What Python reads as JSON and the app does not.
+        _failed(
+            "plaintext-with-nan",
+            stored("r", encrypted(3, odd_plaintext(b"NaN"))),
+            key_of(3),
+            "plaintext_not_json",
+        ),
+        _failed(
+            "plaintext-with-a-number-out-of-range",
+            stored("s", encrypted(3, odd_plaintext(b"1e999"))),
+            key_of(3),
+            "plaintext_not_json",
+        ),
+        _failed(
+            "plaintext-with-half-a-surrogate-pair",
+            stored("t", encrypted(3, odd_plaintext(b'"\\ud800"'))),
             key_of(3),
             "plaintext_not_json",
         ),

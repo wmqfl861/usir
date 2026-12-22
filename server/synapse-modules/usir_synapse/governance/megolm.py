@@ -25,11 +25,12 @@ import base64
 import binascii
 import hmac
 import json
+import math
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import Any
+from typing import Any, NoReturn
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes, padding
@@ -196,6 +197,42 @@ class MessageKey:
             raise MegolmError("bad_padding") from None
 
 
+def _no_constant(name: str) -> NoReturn:
+    raise ValueError("not JSON")  # NaN and Infinity, which Python would take
+
+
+def _float(text: str) -> float:
+    value = float(text)
+    if math.isinf(value):
+        raise ValueError("out of range")
+    return value
+
+
+def _int(text: str) -> int | float:
+    """Past 64 bits a float, as for the app; int() refuses very long ones."""
+    return int(text) if len(text) < 20 else _float(text)
+
+
+_DECODER = json.JSONDecoder(parse_int=_int, parse_float=_float, parse_constant=_no_constant)
+
+
+def parse_plaintext(plaintext: bytes) -> Any:
+    """The JSON of a plaintext, as the app reads it (matrix-sdk-crypto, serde_json).
+
+    Its sender chose it. A byte that is not UTF-8 counts as U+FFFD: otherwise one such
+    byte would keep a message that everybody sees out of every report. What the app
+    cannot read either is no JSON here: NaN, numbers out of range, and half of a
+    surrogate pair.
+    """
+    try:
+        value = _DECODER.decode(plaintext.decode("utf-8", errors="replace"))
+        json.dumps(value, ensure_ascii=False).encode("utf-8")  # half of a pair fails here
+    except (ValueError, RecursionError):
+        # Too deep a nesting ends in RecursionError.
+        raise MegolmError("plaintext_not_json") from None
+    return value
+
+
 class Status(StrEnum):
     VERIFIED = "verified"
     FAILED = "failed"
@@ -239,14 +276,9 @@ def check_event(
     try:
         signer = session_public_key(content.get("session_id"))
         message = parse_message(_b64decode(content.get("ciphertext")))
-        plaintext = key.decrypt(message, signer)
+        decrypted = parse_plaintext(key.decrypt(message, signer))
     except MegolmError as e:
         return Checked(Status.FAILED, e.reason)
-    try:
-        decrypted = json.loads(plaintext.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError, RecursionError):
-        # The sender chose the plaintext; too deep a nesting ends in RecursionError.
-        return Checked(Status.FAILED, "plaintext_not_json")
     if not isinstance(decrypted, dict) or not isinstance(decrypted.get("type"), str):
         return Checked(Status.FAILED, "plaintext_not_event")
     if decrypted.get("room_id") != room_id:

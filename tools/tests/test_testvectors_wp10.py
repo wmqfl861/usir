@@ -14,8 +14,10 @@ import hashlib
 import hmac
 import itertools
 import json
+import math
 import re
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -211,6 +213,29 @@ def test_a_key_opens_no_other_message() -> None:
 # What the server says of a reported event
 
 
+def _values(value: object) -> Iterator[object]:
+    """The value and everything inside it, keys too."""
+    yield value
+    if isinstance(value, dict):
+        value = [*value, *value.values()]
+    for v in value if isinstance(value, list) else []:
+        yield from _values(v)
+
+
+def _read(plaintext: bytes) -> dict:
+    """As the app: bad bytes as U+FFFD, and only what every JSON reader takes."""
+    try:
+        event = json.loads(plaintext.decode("utf-8", "replace"))
+    except ValueError:
+        raise Refused("plaintext_not_json") from None
+    for v in _values(event):
+        if isinstance(v, float) and not math.isfinite(v):
+            raise Refused("plaintext_not_json")
+        if isinstance(v, str) and any("\ud800" <= c <= "\udfff" for c in v):
+            raise Refused("plaintext_not_json")
+    return event
+
+
 def check(event: dict, key: bytes, room_id: str) -> dict:
     content = event["content"]
     assert event["type"] == "m.room.encrypted" and event["room_id"] == room_id
@@ -224,10 +249,7 @@ def check(event: dict, key: bytes, room_id: str) -> dict:
     except ValueError:
         raise Refused("not_base64") from None
     _, plaintext = _open(key, public_key, message)
-    try:
-        decrypted = json.loads(plaintext)
-    except ValueError:
-        raise Refused("plaintext_not_json") from None
+    decrypted = _read(plaintext)
     if "type" not in decrypted:
         raise Refused("plaintext_not_event")
     if decrypted["room_id"] != room_id:
