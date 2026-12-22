@@ -125,6 +125,12 @@ export interface DeletionWords {
   verify: string;
   resend: string;
   resendIn: (seconds: number) => string;
+  /** The login passphrase, asked for once the code is right. */
+  guardText: string;
+  guardNote: string;
+  guardLabel: string;
+  guardShow: string;
+  guardForgotten: string;
   confirmTitle: string;
   confirmText: string;
   confirmGo: string;
@@ -154,6 +160,9 @@ export interface DeletionWords {
   phoneRefused: string;
   codeInvalid: (left: number) => string;
   codeExpired: string;
+  guardMissing: string;
+  guardInvalid: string;
+  guardWait: (wait: string) => string;
   /** After Google or Apple the page no longer knows which of the two it was. */
   wrongAccount: Readonly<Record<"email" | "phone" | "provider", string>>;
   providerFailed: string;
@@ -217,6 +226,13 @@ export const DELETION: Readonly<Record<Language, DeletionWords>> = {
     verify: "验证",
     resend: "重新发送",
     resendIn: (seconds) => `${seconds} 秒后可以重新发送`,
+    guardText: "验证码是对的。这个账号设了登录保护口令，注销也要用它。",
+    guardNote:
+      "要填的是在 App 里设的登录保护口令，不是助记词。任何网页要你输入助记词，都不要输入。",
+    guardLabel: "登录保护口令",
+    guardShow: "显示口令",
+    guardForgotten:
+      "忘了口令：如果还有登录着的手机，在那台手机的 U社 设置里用验证码换一个新的。没有的话，联系这台服务器的运营者，核实是你本人以后可以关掉它。",
     confirmTitle: "确认注销",
     confirmText: "要注销的是这个账号：",
     confirmGo: "注销这个账号",
@@ -247,6 +263,10 @@ export const DELETION: Readonly<Record<Language, DeletionWords>> = {
     phoneRefused: "这个号码收不到短信验证码，请检查一下。",
     codeInvalid: (left) => `验证码不对，还能再试 ${left} 次。`,
     codeExpired: "验证码已经过期或者作废了，请重新获取。",
+    guardMissing: "请输入登录保护口令。",
+    guardInvalid: "口令不对，请再试一次。",
+    guardWait: (wait) =>
+      `口令不对，错的次数太多了，要等 ${wait}才能再试，在这之前对的口令也不行。验证码 10 分钟内有效，等得更久就要重新获取。`,
     wrongAccount: {
       email: "这个邮箱在这台服务器上没有账号。",
       phone: "这个手机号在这台服务器上没有账号。",
@@ -306,6 +326,14 @@ export const DELETION: Readonly<Record<Language, DeletionWords>> = {
     verify: "Verify",
     resend: "Send again",
     resendIn: (seconds) => `Send again in ${seconds} s`,
+    guardText:
+      "The code is right. This account has a login passphrase, and deleting the account needs it too.",
+    guardNote:
+      "This is the login passphrase set in the app, not a recovery phrase. Never enter a recovery phrase on any website.",
+    guardLabel: "Login passphrase",
+    guardShow: "Show the passphrase",
+    guardForgotten:
+      "Forgot it? If a phone is still signed in, set a new one there, in the settings of U社, with a code. If none is, ask the operator of this server, who can remove it after making sure that it is you.",
     confirmTitle: "Confirm",
     confirmText: "This is the account that will be deleted:",
     confirmGo: "Delete this account",
@@ -338,6 +366,10 @@ export const DELETION: Readonly<Record<Language, DeletionWords>> = {
     phoneRefused: "This number cannot receive text messages. Check it and try again.",
     codeInvalid: (left) => `That code is not right. ${left} ${left === 1 ? "try" : "tries"} left.`,
     codeExpired: "The code has expired or can no longer be used. Get a new one.",
+    guardMissing: "Enter the login passphrase.",
+    guardInvalid: "That passphrase is not right. Try again.",
+    guardWait: (wait) =>
+      `That passphrase is not right, and there were too many wrong ones: wait ${wait} before the next try. Until then not even the right one works. The code is valid for 10 minutes; if the wait is longer, get a new code.`,
     wrongAccount: {
       email: "There is no account with this email address on this server.",
       phone: "There is no account with this phone number on this server.",

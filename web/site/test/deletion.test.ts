@@ -157,7 +157,7 @@ async function click(page: DeletionPage, id: string): Promise<void> {
 
 /** The panels shown, in page order. */
 const panels = () =>
-  ["choose", "email", "phone", "google", "apple", "key", "code", "confirm", "done"].filter(
+  ["choose", "email", "phone", "google", "apple", "key", "code", "guard", "confirm", "done"].filter(
     (id) => document.getElementById(id) !== null && visible(id),
   );
 
@@ -217,8 +217,13 @@ describe("the page", () => {
       "input email-address",
       "input phone-number",
       "input code-input",
+      "input guard-input",
+      "input guard-show",
     ]);
     expect(document.querySelectorAll('input[type="file"], form')).toHaveLength(0);
+    // The one for the login passphrase says that it is not for the other.
+    expect(text("guard-note")).toContain("不是助记词");
+    expect(byId("guard-input").getAttribute("aria-describedby")).toBe("guard-note");
   });
 
   it("gives a key identity only the way to delete in the app", () => {
@@ -251,6 +256,7 @@ describe("by email", () => {
     });
     expect(panels()).toEqual(["choose", "email", "code"]);
     expect(text("code-sent")).toBe(zh.codeSent(EMAIL));
+    expect(document.activeElement?.id).toBe("code-input");
 
     server.answer("reauth/verify", 200, VERIFIED);
     type("code-input", "１２３ ４５６");
@@ -404,6 +410,160 @@ describe("by phone", () => {
     type("phone-number", PHONE);
     await click(page, "phone-send");
     expect(text("problem")).toBe(zh.phoneRefused);
+  });
+});
+
+describe("an account with a login passphrase", () => {
+  const GUARD = "correct horse battery staple";
+
+  /** The code is right, and the server asks for the passphrase. */
+  async function toGuard(page: DeletionPage): Promise<void> {
+    await emailToCode(page);
+    server.answer("reauth/verify", 401, error("USIR_AUTH_LOGIN_GUARD_REQUIRED"));
+    type("code-input", "123456");
+    await click(page, "code-verify");
+  }
+
+  it("is asked for it once the code is right, and the same request goes again with it", async () => {
+    const page = open();
+    await toGuard(page);
+    expect(panels()).toEqual(["choose", "guard"]);
+    expect(visible("problem")).toBe(false);
+    expect(text("status")).toBe("");
+    expect(document.activeElement?.id).toBe("guard-input");
+
+    server.answer("reauth/verify", 200, VERIFIED);
+    type("guard-input", ` ${GUARD} `);
+    await click(page, "guard-verify");
+    expect(server.paths().slice(2)).toEqual(["reauth/verify", "reauth/verify"]);
+    expect(server.calls[2]?.body).toEqual({ v: 1, reauth_id: REAUTH_ID, code: "123456" });
+    // As typed: the server is the one that knows how passphrases compare.
+    expect(server.calls[3]?.body).toEqual({
+      v: 1,
+      reauth_id: REAUTH_ID,
+      code: "123456",
+      login_guard: ` ${GUARD} `,
+    });
+    expect(panels()).toEqual(["confirm"]);
+    expect(text("account")).toBe(USER);
+    expect((byId("guard-input") as HTMLInputElement).value).toBe("");
+
+    server.answer("deactivate", 200, { v: 1 });
+    await click(page, "confirm-go");
+    expect(server.calls[4]?.body).toEqual({ v: 1, credential: "cred-1" });
+    expect(panels()).toEqual(["done"]);
+  });
+
+  it("can try again after a wrong one, with the same code", async () => {
+    const page = open();
+    await toGuard(page);
+    server.answer("reauth/verify", 401, error("USIR_AUTH_LOGIN_GUARD_INVALID", { retry_in_ms: 0 }));
+    type("guard-input", "not this one");
+    await click(page, "guard-verify");
+    expect(text("problem")).toBe(zh.guardInvalid);
+    expect(panels()).toEqual(["choose", "guard"]);
+    expect((byId("guard-input") as HTMLInputElement).value).toBe("not this one");
+
+    server.answer("reauth/verify", 200, VERIFIED);
+    type("guard-input", GUARD);
+    await click(page, "guard-verify");
+    expect(server.calls[4]?.body).toMatchObject({ code: "123456", login_guard: GUARD });
+    expect(panels()).toEqual(["confirm"]);
+    expect(visible("problem")).toBe(false);
+  });
+
+  it.each([
+    [60_000, "1 分钟"],
+    [3_540_001, "60 分钟"],
+    [86_400_000, "24 小时"],
+  ])("says how long to wait after too many wrong ones: %d ms", async (ms, wait) => {
+    const page = open();
+    await toGuard(page);
+    server.answer(
+      "reauth/verify",
+      401,
+      error("USIR_AUTH_LOGIN_GUARD_INVALID", { retry_in_ms: ms }),
+    );
+    type("guard-input", "not this one");
+    await click(page, "guard-verify");
+    expect(text("problem")).toBe(zh.guardWait(wait));
+    expect(text("problem")).toContain("对的口令也不行");
+    expect(panels()).toEqual(["choose", "guard"]);
+  });
+
+  it("goes back for another code when that one runs out meanwhile", async () => {
+    const page = open();
+    await toGuard(page);
+    server.answer("reauth/verify", 400, error("USIR_AUTH_CODE_EXPIRED"));
+    type("guard-input", GUARD);
+    await click(page, "guard-verify");
+    expect(text("problem")).toBe(zh.codeExpired);
+    expect(panels()).toEqual(["choose", "email", "code"]);
+    expect((byId("guard-input") as HTMLInputElement).value).toBe("");
+    // Nothing of the old verification is left to send.
+    await click(page, "guard-verify");
+    expect(server.paths()).toHaveLength(4);
+  });
+
+  it("is asked for something before anything is sent", async () => {
+    const page = open();
+    await toGuard(page);
+    type("guard-input", "   ");
+    await click(page, "guard-verify");
+    expect(text("problem")).toBe(zh.guardMissing);
+    expect(server.paths()).toHaveLength(3);
+  });
+
+  it("sees what it types only when it asks to", async () => {
+    const page = open();
+    await toGuard(page);
+    const field = byId("guard-input") as HTMLInputElement;
+    const toggle = byId("guard-show") as HTMLInputElement;
+    expect(field.type).toBe("password");
+    toggle.click();
+    expect(field.type).toBe("text");
+    toggle.click();
+    expect(field.type).toBe("password");
+    toggle.click();
+    page.choose("phone");
+    expect(field.type).toBe("password");
+    expect(toggle.checked).toBe(false);
+  });
+
+  it("leaves nothing behind when another method is chosen", async () => {
+    const page = open();
+    await toGuard(page);
+    type("guard-input", GUARD);
+    page.choose("email");
+    expect(panels()).toEqual(["choose", "email"]);
+    expect((byId("guard-input") as HTMLInputElement).value).toBe("");
+    await click(page, "guard-verify");
+    expect(server.paths()).toHaveLength(3);
+  });
+
+  it("ends for good when the account turns out to be deleted", async () => {
+    const page = open();
+    await toGuard(page);
+    server.answer("reauth/verify", 403, error("M_USER_DEACTIVATED"));
+    type("guard-input", GUARD);
+    await click(page, "guard-verify");
+    expect(text("problem")).toBe(zh.alreadyDeleted);
+    expect(panels()).toEqual(["choose", "email"]);
+    expect((byId("guard-input") as HTMLInputElement).value).toBe("");
+  });
+
+  it("reads in English too", async () => {
+    const page = open("", "en");
+    await toGuard(page);
+    expect(text("guard")).toContain(DELETION.en.guardLabel);
+    server.answer(
+      "reauth/verify",
+      401,
+      error("USIR_AUTH_LOGIN_GUARD_INVALID", { retry_in_ms: 120_000 }),
+    );
+    type("guard-input", "not this one");
+    await click(page, "guard-verify");
+    expect(text("problem")).toBe(DELETION.en.guardWait("2 minutes"));
   });
 });
 

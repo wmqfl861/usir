@@ -50,6 +50,8 @@ The first installation issues 5 invite codes, each good for 1 sign-up within 30 
 | `--no-backup` | Upgrade without making a backup first, see [Upgrading](#upgrade) |
 | `--restore FILE` | Restore the server from a backup, see [Restoring from a backup](#restore) |
 | `--backup-key KEYFILE` | The key of that backup |
+| `--logout-all` | Together with `--restore`: every device has to sign in again after the restore |
+| `--new-secrets` | Replace the server's keys, see [The database or a backup got into other hands](#leak) |
 | `--check` | Only runs the checks, installs nothing |
 
 Later runs do not need these options again: the script keeps the settings of the last run and changes only the ones given.
@@ -76,6 +78,25 @@ usir-admin config set auth.invite_code_required=false
 ```
 
 The last line opens sign-up without invite codes, at once. `usir-admin --help` lists every command.
+
+### Someone forgot their login passphrase {#passphrase}
+
+People who registered with an email address or a phone number can set a login passphrase in the app. From then on, signing in on a new phone or deleting the account with a code also needs the passphrase, so nobody gets in with the number or the address alone.
+
+Whoever forgets it but is still signed in on an old phone can set a new one in the app with a code. Without an old phone only you can remove it: look the account up by its ID on the console's page of accounts and use the button that removes the login passphrase, or use the command line:
+
+```sh
+usir-admin login-guard remove @someone:chat.example.org --note "checked in person"
+```
+
+Afterwards whoever receives the codes can sign in to the account, so first make sure that the one asking is its owner:
+
+- Meet in person or in a video call, or ask somebody who knows the owner to do so. A call or a text message from the number, or an email from the address, proves nothing.
+- Ask a friend of the owner, or someone in the same community, to copy the account ID from the owner's profile. The server does not hold phone numbers and email addresses in the clear, so you cannot look an account up by them.
+- If a number has a new owner who cannot sign in and asks you to remove the passphrase, do not: that would hand them the account of the one who had the number before. Ask them to register another way.
+- If you cannot make sure, do not remove it.
+
+Afterwards the owner should sign in at once and set a new passphrase.
 
 ### Blocking servers, and other Matrix servers {#blocking}
 
@@ -153,7 +174,19 @@ sudo bash install.sh --restore <backup file> --backup-key <backup key>
 
 The server name and the settings come from the backup, and the server name cannot be changed. The installer restores only into an empty installation directory: on the same machine, first run `docker compose down` in `/opt/usir`, then rename that directory.
 
-What you get is the server as it was when the backup was made; everything after that is gone. Later messages, files and new accounts are missing; devices that signed in later have to sign in again, and devices that signed out later count as signed in again; later changes of an identity key, deleted accounts and suspensions are back to what they were. So use the newest backup, and afterwards ask your users to check which devices are signed in.
+What you get is the server as it was when the backup was made; everything after that is gone. Later messages, files and new accounts are missing; devices that signed in later have to sign in again, and devices that signed out later count as signed in again; later changes of an identity key, deleted accounts and suspensions are back to what they were. So use the newest backup, and afterwards ask your users to check which devices are signed in. If someone lost a phone after the backup, or you cannot tell, add `--logout-all` to the command, and every device has to sign in again.
+
+### The database or a backup got into other hands {#leak}
+
+If it is only a backup and not its key, there is nothing to do: nobody can open it without the key. If it is an unencrypted copy of the database, take steps 1, 2, 4 and 5. If it is a backup together with its key, the server's disk or a snapshot of it, or if someone who ran the server no longer does, take all five:
+
+1. Make every device sign in again: run `sudo /opt/usir/bin/logout-all`. It says how many devices there are and goes on only after you type the server name. The database holds the access token of every device, and whoever has one can act as that device: change the profile, send messages that are not encrypted, manage communities. Everyone signs in once more the usual way. As on a new phone, the old encrypted messages on the server can be read only after verifying with the recovery key, the recovery password or the identity backup. Whoever no longer receives the codes cannot sign in, and that account is lost. Ask everyone not to uninstall the app, because their messages are still on the phone. The console needs a new sign-in link, too.
+2. Revoke the invite codes that still work, because the database holds them in the clear: `usir-admin invite list` lists them all and `usir-admin invite revoke <code>` revokes one. Then send new ones to the people you want to invite.
+3. Replace the server's keys: download the installer and run `sudo bash install.sh --new-secrets`. From then on only the new key opens new backups, so store a copy of it elsewhere at once. The password of the mail server comes from someone else: have it revoked there, then give the installer the new one with `--smtp-password-file`.
+4. Make a new backup and delete the old ones you do not need. If you ever have to restore an old one, add `--logout-all` to the command, and `--new-secrets` as well if you replaced the keys.
+5. Tell your users what may have been seen: which accounts there are, their profiles, who is in which community, who has a direct chat with whom and when they wrote, the messages in communities that anyone can join, and the answers in requests to join. What was written in direct chats, and in communities that need approval or an invitation, cannot be read, except where a recovery password is too simple: the key backup it locks is in the database too, and passwords can be tried one by one. If the server's keys are gone as well, phone numbers and email addresses that are easy to guess can be found by trying, and login passphrases can be tried slowly, so everyone who has a passphrase should change it, and change it wherever else they use it. In many places the law also requires telling the authorities soon; follow the rules where you are.
+
+If someone got into the server itself, do not use that machine any more, because the programs on it may have been changed. Set up a new one and restore a backup from before it happened, with `--logout-all --new-secrets` added to the command, then take steps 2, 4 and 5.
 
 ## Uninstalling {#uninstall}
 
