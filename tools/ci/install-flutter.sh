@@ -40,7 +40,9 @@ if grep -q "\"frameworkVersion\": \"$VERSION\"" <<<"$installed"; then
 else
   tmp="$(mktemp -d)"
   file="$tmp/$(basename "$ARCHIVE")"
-  curl --fail --silent --show-error --location --retry 5 --output "$file" "$BASE/$ARCHIVE"
+  # --retry alone gives up at once when it cannot connect.
+  curl --fail --silent --show-error --location --retry 5 --retry-all-errors \
+    --output "$file" "$BASE/$ARCHIVE"
   # GNU sha256sum on Linux, the Perl shasum on macOS: macOS 15 also has a
   # BSD sha256sum without the GNU options.
   case "$(uname -s)" in
