@@ -641,6 +641,16 @@ fn oidc_nonces() {
             id(case)
         );
     }
+    for case in cases(&data, "refused") {
+        let server_nonce = key32(text(case, "server_nonce"));
+        assert_eq!(text(case, "error"), "invalid_server_name", "{}", id(case));
+        assert_eq!(
+            oidc_nonce::login_nonce(&server_nonce, text(case, "server_name")),
+            None,
+            "{}",
+            id(case)
+        );
+    }
     let data = load("oidc-nonce/reauth.json");
     for case in cases(&data, "cases") {
         let reauth_id = key32(text(case, "reauth_id"));

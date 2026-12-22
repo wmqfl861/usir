@@ -56,9 +56,16 @@ REGULAR_RANDOM_BYTES = 10
 KEY_ID_LABEL = b"usir:key-id:v1"
 KEY_ID_DIGEST_BYTES = 20
 
-_SERVER_NAME_RE = re.compile(r"^([A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(:[0-9]{1,5})?$")
-_REGULAR_RE = re.compile(r"^@u([a-z2-7]{16}):(.+)$")
-_KEY_RE = re.compile(r"^@k([a-z2-7]{32}):(.+)$")
+# Lower case only: one server has one way to be written, and account IDs and server
+# names are compared byte by byte. These are for fullmatch: "$" also matches before a
+# newline at the end.
+_SERVER_NAME_RE = re.compile(r"([a-z0-9.-]+|\[[0-9a-f:.]+\])(:[0-9]{1,5})?")
+_REGULAR_RE = re.compile(r"@u([a-z2-7]{16}):(.+)", re.DOTALL)
+_KEY_RE = re.compile(r"@k([a-z2-7]{32}):(.+)", re.DOTALL)
+
+
+def server_name_ok(server_name: str) -> bool:
+    return len(server_name) <= 255 and _SERVER_NAME_RE.fullmatch(server_name) is not None
 
 
 def regular_localpart(random_bytes: bytes) -> str:
@@ -78,17 +85,17 @@ def key_localpart(root_public_key: bytes) -> str:
 
 
 def user_id(localpart: str, server_name: str) -> str:
-    if not _SERVER_NAME_RE.match(server_name) or len(server_name) > 255:
-        raise ValueError("invalid server name")
+    if not server_name_ok(server_name):
+        raise ValueError("invalid_server_name")
     return f"@{localpart}:{server_name}"
 
 
 def parse_account_id(text: str) -> dict[str, str]:
     """Classify a U社 account ID. Raises ValueError with a reason code."""
     for kind, pattern in (("regular", _REGULAR_RE), ("key", _KEY_RE)):
-        m = pattern.match(text)
+        m = pattern.fullmatch(text)
         if m:
-            if not _SERVER_NAME_RE.match(m.group(2)):
+            if not server_name_ok(m.group(2)):
                 raise ValueError("invalid_server_name")
             if len(text) > 255:
                 raise ValueError("too_long")
@@ -288,8 +295,8 @@ SERVER_NONCE_BYTES = 32
 def oidc_nonce_preimage(server_nonce: bytes, server_name: str) -> bytes:
     if len(server_nonce) != SERVER_NONCE_BYTES:
         raise ValueError("the server nonce has 32 bytes")
-    if not _SERVER_NAME_RE.match(server_name):
-        raise ValueError("invalid server name")
+    if not server_name_ok(server_name):
+        raise ValueError("invalid_server_name")
     return OIDC_NONCE_LABEL + server_nonce + server_name.encode("utf-8")
 
 

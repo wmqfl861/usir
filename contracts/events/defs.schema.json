@@ -33,24 +33,24 @@
       "examples": ["AAECAwQFBgcICQoLDA0ODw"]
     },
     "server_name": {
-      "description": "Matrix server name: a DNS name or IP literal with an optional port.",
+      "description": "Matrix server name: a DNS name or IP literal with an optional port, in lower case only (contracts/formats/account-id.md).",
       "type": "string",
       "maxLength": 255,
-      "pattern": "^([A-Za-z0-9.-]+|\\[[0-9A-Fa-f:.]+\\])(:[0-9]{1,5})?$",
+      "pattern": "^([a-z0-9.-]+|\\[[0-9a-f:.]+\\])(:[0-9]{1,5})?$",
       "examples": ["hs1.usir.test"]
     },
     "user_id": {
-      "description": "Matrix user ID. Accounts created by U社 servers use the formats in contracts/formats/account-id.md; other localparts are accepted for service and development accounts.",
+      "description": "Matrix user ID. Accounts created by U社 servers use the formats in contracts/formats/account-id.md; other localparts are accepted for service and development accounts. The server name is in lower case, like server_name.",
       "type": "string",
       "maxLength": 255,
-      "pattern": "^@[a-z0-9._=/+-]+:([A-Za-z0-9.-]+|\\[[0-9A-Fa-f:.]+\\])(:[0-9]{1,5})?$",
+      "pattern": "^@[a-z0-9._=/+-]+:([a-z0-9.-]+|\\[[0-9a-f:.]+\\])(:[0-9]{1,5})?$",
       "examples": ["@alice:hs1.usir.test"]
     },
     "user_id_without_sigil": {
       "description": "A user ID without the leading @, used as a state key because Matrix does not let one user write a state key that starts with @ on behalf of another.",
       "type": "string",
       "maxLength": 254,
-      "pattern": "^[a-z0-9._=/+-]+:([A-Za-z0-9.-]+|\\[[0-9A-Fa-f:.]+\\])(:[0-9]{1,5})?$",
+      "pattern": "^[a-z0-9._=/+-]+:([a-z0-9.-]+|\\[[0-9a-f:.]+\\])(:[0-9]{1,5})?$",
       "examples": ["alice:hs1.usir.test"]
     },
     "room_id": {

@@ -14,7 +14,9 @@ CHECKED_FILES.
 import base64
 import hashlib
 import importlib
+import ipaddress
 import json
+import string
 from pathlib import Path
 
 import pytest
@@ -96,22 +98,54 @@ def test_key_account_ids() -> None:
         assert case["user_id"] == f"@{localpart}:{case['server_name']}", case["id"]
 
 
+def _is_server_name(text: str) -> bool:
+    """A second reading of account-id.md: lower case, a DNS name or an IP literal (IPv6
+    in brackets), perhaps a port."""
+    if text != text.lower() or len(text) > 255:
+        return False
+    if text.startswith("["):
+        host, _, rest = text[1:].partition("]")
+        try:
+            ipaddress.IPv6Address(host)
+        except ValueError:
+            return False
+    else:
+        host, colon, port = text.partition(":")
+        rest = colon + port
+        if not host or set(host) - set(string.ascii_lowercase + string.digits + ".-"):
+            return False
+    return rest == "" or (rest[0] == ":" and 1 <= len(rest[1:]) <= 5 and set(rest[1:]) <= set(string.digits))
+
+
 def test_account_id_parse_results_follow_the_shape_rules() -> None:
+    seen = set()
     for rel in ("account-id/regular.json", "account-id/key.json"):
         for case in _load(rel)["parse"]:
-            if "error" in case:
-                continue
-            result = case["result"]
-            localpart, _, server = case["input"][1:].partition(":")
-            assert case["input"].startswith("@")
-            assert result["server_name"] == server
-            assert result["kind"] == {"u": "regular", "k": "key"}[localpart[0]]
-            assert result["id_part"] == localpart[1:]
-            assert len(localpart[1:]) == {"regular": 16, "key": 32}[result["kind"]]
+            head, _, server = case["input"].partition(":")
+            kind, length = {"@u": ("regular", 16), "@k": ("key", 32)}.get(head[:2], ("", 0))
+            id_part = head[2:]
+            expected: dict[str, object]
+            if len(id_part) != length or set(id_part) - set("abcdefghijklmnopqrstuvwxyz234567") or not server:
+                expected = {"error": "not_a_usir_account_id"}
+            elif not _is_server_name(server):
+                expected = {"error": "invalid_server_name"}
+            else:
+                expected = {"result": {"kind": kind, "id_part": id_part, "server_name": server}}
+            assert {k: v for k, v in case.items() if k not in ("id", "input")} == expected, case["id"]
+            seen.add(expected.get("error", kind))
+    assert seen == {"regular", "key", "not_a_usir_account_id", "invalid_server_name"}
 
 
 def test_oidc_nonces() -> None:
-    for case in _load("oidc-nonce/nonce.json")["cases"]:
+    data = _load("oidc-nonce/nonce.json")
+    refused = data["refused"]
+    assert any(c["server_name"] != c["server_name"].lower() for c in refused)
+    for case in refused:
+        assert len(_unb64url(case["server_nonce"])) == 32, case["id"]
+        assert not _is_server_name(case["server_name"]), case["id"]
+        assert case["error"] == "invalid_server_name", case["id"]
+    for case in data["cases"]:
+        assert _is_server_name(case["server_name"]), case["id"]
         server_nonce = _unb64url(case["server_nonce"])
         assert len(server_nonce) == 32
         preimage = b"usir:oidc-nonce:v1" + server_nonce + case["server_name"].encode("utf-8")
