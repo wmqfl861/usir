@@ -78,6 +78,15 @@ def test_the_install_moves_to_another_runner_when_its_port_is_taken() -> None:
     assert {step["if"] for step in others} == {free, "failure()", "always()"}
 
 
+def test_the_nightly_check_of_an_installed_server_waits_for_a_runner_with_a_free_port() -> None:
+    nightly = yaml.safe_load((WORKFLOWS / "e2e-nightly.yml").read_text(encoding="utf-8"))
+    checkout, port, *others = nightly["jobs"]["installed"]["steps"]
+    assert checkout["uses"].startswith("actions/checkout@")
+    assert port == {"name": port["name"], "id": "port", "run": "tools/ci/tcp-443.sh"}
+    free = "steps.port.outputs.taken == 'false'"
+    assert {step["if"] for step in others} == {free, "failure()", "always()"}
+
+
 PLATFORM = 'LISTEN 0 4096 *:443 *:* users:(("outbound-proxy",pid=1938,fd=4))\\n'
 
 

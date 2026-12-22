@@ -7,9 +7,10 @@
 # server/deploy/install.sh wants the port to itself. On a few of GitHub's
 # runners, 5 of the first 210 that installed a server, a program of the platform,
 # outbound-proxy, holds it from the start (#120). It is not ours to stop: the
-# runner's own connections may go through it. So the job installs nothing there,
-# and another job does its work on another runner. That one sets
-# LAST_RUNNER=true: there is no third, so the script fails when the port is taken.
+# runner's own connections may go through it. So the job installs nothing there.
+# For a pull request another job does its work on another runner (server.yml).
+# That one sets LAST_RUNNER=true: there is no third, so the script fails when the
+# port is taken. The nightly job leaves it for the next night.
 set -euo pipefail
 
 holder=$(sudo ss -Hltnp 'sport = :443' | awk '{print $NF}' | sort -u | tr '\n' ' ')
@@ -20,5 +21,5 @@ elif [ "${LAST_RUNNER:-false}" = true ]; then
   exit 1
 else
   echo "taken=true" >>"$GITHUB_OUTPUT"
-  echo "::notice::TCP 443 is taken on this runner, by $holder(#120): installing on another one"
+  echo "::notice::TCP 443 is taken on this runner, by $holder(#120): no server is installed here"
 fi
