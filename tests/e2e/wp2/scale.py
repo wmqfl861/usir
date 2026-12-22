@@ -3,6 +3,7 @@
 the verification table, on the two development servers.
 
     python3 scale.py ops                    # 30 channels: every operation, both servers
+    python3 scale.py ops --members 5000     # the same in a community at its upper limit
     python3 scale.py approve                # approving 10 people in a row, 30 channels
     python3 scale.py newchannel --members 5000
 
@@ -37,6 +38,7 @@ from harness import (
     Homeserver,
     User,
     compose,
+    fill,
     q,
     sql,
     wait_for,
@@ -166,6 +168,13 @@ def communities(server: Homeserver) -> int:
     return int(sql(server, "SELECT count(*) FROM usir_community_spaces WHERE state <> 'dissolved'"))
 
 
+def peak_memory(server: Homeserver) -> int:
+    """MiB the Synapse process had in memory at most since it started."""
+    status = compose("exec", "-T", server.service, "cat", "/proc/1/status").stdout
+    line = next(line for line in status.splitlines() if line.startswith("VmHWM:"))
+    return int(line.split()[1]) // 1024
+
+
 def limits() -> str:
     """loose or baseline: the limits file hs1 was started with."""
     cmdline = compose("exec", "-T", "hs1", "cat", "/proc/1/cmdline").stdout
@@ -201,14 +210,33 @@ def join_channels(user: User, rooms: Iterable[str], via: str | None, limited: Li
         limited.call(user, "POST", f"/_matrix/client/v3/join/{q(room_id)}{suffix}", {})
 
 
-def ops(stamp: str) -> None:
+def fill_community(rooms: list[str], prefix: str, count: int) -> None:
+    """Put ``count`` members of hs1 into the space and every channel, and wait until hs1
+    is done with what that leaves to do at its next start."""
+    began = time.monotonic()
+    fill(HS1, prefix, count, rooms)
+    record("ops.filled", members=count, seconds=round(time.monotonic() - began, 1))
+    latest = "SELECT max(stream_id) FROM current_state_delta_stream"
+    seconds(
+        lambda: sql(HS1, f"SELECT stream_id >= ({latest}) FROM stats_incremental_position") == "t",
+        "the room statistics of hs1",
+        1800,
+    )
+
+
+def ops(stamp: str, members: int, space_id: str | None = None) -> None:
+    """``space_id``: the community of an earlier run, already filled."""
     owner = HS1.login(f"scaleowner{stamp}")
-    space_id = owner.create_community()
-    start = time.monotonic()
-    channels = thirty_channels(owner, space_id)
+    if space_id is None:
+        space_id = owner.create_community()
+        start = time.monotonic()
+        rooms = list(thirty_channels(owner, space_id).values())
+        record("ops.channels_created", seconds=round(time.monotonic() - start, 2))
+        if members > 3:  # the owner and the two members the operations are about
+            fill_community([space_id, *rooms], f"scale{stamp}x", members - 3)
+    channels = owner.channels(space_id, count=CHANNEL_COUNT)
     rooms = list(channels.values())
     chats = [r for k, r in channels.items() if k not in ("announcements", "files")]
-    record("ops.channels_created", seconds=round(time.monotonic() - start, 2))
 
     local = HS1.login(f"scalelocal{stamp}")
     local.ok("POST", f"/_matrix/client/v3/join/{q(space_id)}", {})
@@ -238,6 +266,15 @@ def ops(stamp: str) -> None:
 
     for target, server_label in ((local, "local"), (remote, "remote")):
         operations(owner, space_id, rooms, chats, target, server_label)
+    record(
+        "ops.memory",
+        hs1_peak_mib=peak_memory(HS1),
+        hs2_peak_mib=peak_memory(HS2),
+        space=space_id,
+        general=channels["general"],
+        owner=owner.user_id,
+        member=f"@scale{stamp}x0:{HS1.name}" if members > 3 else None,
+    )
 
     # Last, because it cannot be undone: open -> approval encrypts all 30 channels.
     settings = owner.content(space_id, SETTINGS)
@@ -657,10 +694,10 @@ def main() -> None:
     parser.add_argument("--owner", help="latency: its owner's localpart")
     parser.add_argument("--member", help="latency: a member's localpart")
     parser.add_argument("--label", default="", help="latency: a suffix for the record names")
-    parser.add_argument("--space", help="newchannel: carry on with this community")
-    parser.add_argument("--stamp", help="newchannel: the stamp of the run that made it")
+    parser.add_argument("--space", help="ops, newchannel: carry on with this community")
+    parser.add_argument("--stamp", help="ops, newchannel: the stamp of the run that made it")
     parser.add_argument("--key", default="new", help="newchannel: key of the channel to add")
-    parser.add_argument("--members", type=int, default=5000)
+    parser.add_argument("--members", type=int, help="newchannel: 5000; ops: the three needed")
     parser.add_argument("--remote", type=int, default=0, help="members on hs2 (newchannel)")
     parser.add_argument("--out", type=Path)
     args = parser.parse_args()
@@ -674,13 +711,13 @@ def main() -> None:
         started=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
     )
     if args.scenario == "ops":
-        ops(stamp)
+        ops(stamp, args.members or 3, args.space)
     elif args.scenario == "approve":
         approve(stamp)
     elif args.scenario == "latency":
         latency(HS1.login(args.owner), HS1.login(args.member), args.room, args.label)
     else:
-        newchannel(stamp, args.members, args.remote, args.space, args.key)
+        newchannel(stamp, args.members or 5000, args.remote, args.space, args.key)
 
 
 if __name__ == "__main__":

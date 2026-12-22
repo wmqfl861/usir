@@ -29,6 +29,7 @@ docker compose -f server/deploy/dev/compose.yaml restart hs1 hs2
 | `test_restart.py` | 验收标准 2 的后半句：30 个频道的拉黑或全员禁言执行到一半时用 SIGKILL 杀掉 hs1，重启后自动补齐。杀早了或杀晚了就撤销重来，直到数据库显示正好做到一半 |
 | `test_retention.py` | 验证报告 06 和 07，验收标准 5、6、8、9、10 里需要第二台服务器的部分。时间压缩（保留期的一天是一秒，清除每 5 秒一轮），hs2 的聊天频道最多保留 3 天，比社群定的 20 天短：hs2 先清除同一个频道，hs2 的成员往前翻页时 hs1 补回来的旧消息被存成没有内容的事件、看不到，群公告不清除，hs1 到 20 天再清除；hs2 的成员在聊天频道里发的文件随消息到期，群文件留着，额度按社群统计；转让群主后原群主改设置、任命管理员、改频道、解散、移出、发群公告和删消息都被拒绝，新群主都能做，新建的频道也跟着新群主；解散后 hs1 删除房间，hs2 删除副本、文件和额度；hs2 停着的时候 hs1 解散两个社群（其中一个里 hs2 的成员事先已经退出），hs2 启动以后问到解散、同样清掉。每一步的耗时打印出来 |
 | `scale.py` | 验证报告 04 的测量，见下文 |
+| `fill_rooms.py` | 一次把许多账号加进许多房间，供测量用：由 `harness.fill` 在停掉的服务器的镜像里运行，见下文 |
 | `purge_scale.py` | 验证报告 06 的测量：时间压缩后读三轮清除的日志，见下文 |
 | `first_burst.py` | 验证报告 04 发现 11 的测量：hs1 重启后头一批移出有没有送到 hs2，见下文 |
 
@@ -40,13 +41,16 @@ docker compose -f server/deploy/dev/compose.yaml restart hs1 hs2
 
 ```sh
 python3 scale.py ops --out ops.jsonl            # 30 个频道上的各项操作，本服务器和另一台服务器的成员各一遍
+python3 scale.py ops --members 5000 --out ops-5000.jsonl   # 同样的操作，在 5000 人的社群里（规模上限）
 python3 scale.py approve --out approve.jsonl    # 有 30 个频道的加密社群里连续批准 10 人
 python3 scale.py newchannel --members 5000 --remote 50 --out big.jsonl   # 5000 人的社群新建频道，其中 50 人在 hs2
 python3 scale.py latency --room <房间> --owner <群主> --member <成员>      # 大房间和小房间里发消息的耗时
 python3 first_burst.py --rounds 10              # 每轮约 1 分钟：hs1 重启后头一批移出有几个没有送到 hs2
 ```
 
-搭建 5000 人的社群要一个小时左右。`newchannel` 停在半路时，用 `--space <空间 ID> --stamp <上次的编号>` 接着跑：已经加入的成员不再登录（每次登录都多一个设备，另一台服务器会来补取设备列表），只补还没加入的；再加 `--key new2` 可以在同一个社群里再新建一个频道。
+`ops --members` 先把成员一次放进空间和 30 个频道，约 20 分钟：逐个加入的话，房间越大越慢，要半天。`fill_rooms.py` 在 hs1 停着的时候用 Synapse 自己的代码打开它的数据库，不加载模块，成批建立并存下加入事件，留下的房间和逐个加入的一样；hs1 再启动时，对账器看到所有人都在。放好以后停在半路，用 `--space <空间 ID> --stamp <上次的编号>` 接着跑。最后一项操作把 30 个频道都改成加密，不能撤回，再测一遍要重新放一个社群。
+
+`newchannel` 是逐个加入的，5000 人的社群要一个小时左右。它停在半路时，用 `--space <空间 ID> --stamp <上次的编号>` 接着跑：已经加入的成员不再登录（每次登录都多一个设备，另一台服务器会来补取设备列表），只补还没加入的；再加 `--key new2` 可以在同一个社群里再新建一个频道。
 
 每项测量输出一行 JSON，同时追加到 `--out`。App 的那部分（另一台服务器的成员自己加入频道、审核人发频道邀请）由普通的 Matrix 请求代替，遇到 429 按 `retry_after_ms` 等待后重试，等待的次数和总时长记在结果里。结果和结论见 [验证报告 04](../../../docs/verification/04-community-consistency.md)，报告用到的原始数据在 `results/<日期>/`：
 

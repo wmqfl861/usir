@@ -348,6 +348,32 @@ def start(server: Homeserver) -> None:
     clear_backoff(server)
 
 
+def fill(server: Homeserver, prefix: str, count: int, rooms: list[str]) -> str:
+    """Join the accounts ``<prefix>0``, ``<prefix>1``... of the server to the rooms at once
+    (``fill_rooms.py``, whose progress is returned). Stops the server and starts it again."""
+    arguments = compose("exec", "-T", server.service, "cat", "/proc/1/cmdline").stdout
+    config = arguments.strip("\0").split("\0")
+    config = config[config.index("--config-path") :]
+    job = json.dumps({"prefix": prefix, "count": count, "rooms": rooms})
+    compose("stop", server.service)
+    try:
+        with (Path(__file__).parent / "fill_rooms.py").open("rb") as script:
+            done = subprocess.run(  # noqa: S603
+                [  # noqa: S607
+                    "docker", "compose", "-f", str(COMPOSE_FILE), "run", "--rm", "-T",
+                    "--no-deps", "--entrypoint", "python", server.service, "-", job, *config,
+                ],
+                stdin=script,
+                capture_output=True,
+                text=True,
+                check=False,
+            )  # fmt: skip
+        assert done.returncode == 0, done.stderr[-4000:]
+    finally:
+        start(server)
+    return done.stdout
+
+
 def sql(server: Homeserver, statement: str) -> str:
     done = compose(
         "exec", "-T", server.db_service, "psql", "-U", "synapse", "-d", "synapse",
