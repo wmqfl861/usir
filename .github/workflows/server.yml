@@ -27,22 +27,19 @@ jobs:
   # takes the runner's own address; --tls internal has Caddy sign the
   # certificate itself.
   #
-  # install.sh wants TCP 443 to itself. On a few runners a program of the
-  # platform, outbound-proxy, holds it from the start (#120). It is not ours to
-  # stop: nothing is installed there, and install-again does the same steps on
-  # another runner.
+  # install.sh wants TCP 443 to itself, and on a few runners a program of the
+  # platform holds it from the start (#120, tools/ci/tcp-443.sh). Nothing is
+  # installed there: install-again does the same steps on another runner.
   install:
     name: install
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    env:
-      LAST_RUNNER: "false"
     outputs:
       port_taken: ${{ steps.port.outputs.taken }}
     steps: &install_steps
       - uses: actions/checkout@v6
       - name: trial - something else holds TCP 443 on the first runner
-        if: env.LAST_RUNNER == 'false'
+        if: env.LAST_RUNNER != 'true'
         run: |
           sudo mkdir -p /var/empty
           sudo systemd-run --unit=trial-443 /usr/bin/python3 -m http.server --directory /var/empty 443
@@ -50,17 +47,7 @@ jobs:
           sudo ss -Hltnp 'sport = :443'
       - name: TCP 443 is free on this runner
         id: port
-        run: |
-          holder=$(sudo ss -Hltnp 'sport = :443' | awk '{print $NF}' | sort -u | tr '\n' ' ')
-          if [ -z "$holder" ]; then
-            echo "taken=false" >>"$GITHUB_OUTPUT"
-          elif [ "$LAST_RUNNER" = false ]; then
-            echo "taken=true" >>"$GITHUB_OUTPUT"
-            echo "::notice::TCP 443 is taken on this runner by $holder (#120): installing on another one"
-          else
-            echo "::error::TCP 443 is taken on the second runner too, by $holder (#120): re-run the failed jobs"
-            exit 1
-          fi
+        run: tools/ci/tcp-443.sh
       # Docker Hub rejects the runners' own credentials at times; its images
       # come anonymously and through Google's mirror of it (see the script).
       - name: pull Docker Hub images anonymously through mirror.gcr.io
