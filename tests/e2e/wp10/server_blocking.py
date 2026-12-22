@@ -35,16 +35,21 @@ from devenv import (
     admin_session,
     community,
     compose,
+    create_room,
+    event,
     ingress,
+    invite,
     join,
     login,
     logs,
     membership,
     membership_becomes,
     need,
+    profile,
     q,
     req,
     send,
+    visible,
     wait_healthy,
 )
 
@@ -53,29 +58,12 @@ check = results.check
 started = datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def event(base, token, room, event_id, tries=20):
-    for _ in range(tries):
-        st, ev = req(
-            base, "GET", f"/_matrix/client/v3/rooms/{q(room)}/event/{q(event_id)}", token=token
-        )
-        if st == 200:
-            return ev
-        time.sleep(0.5)
-    return None
-
-
 def named(server_name):
     """hs1's answer, through its ingress, to a federation request that names a server.
     Nobody signed it, so Synapse answers 401 once it gets there."""
     header = f'X-Matrix origin="{server_name}",key="ed25519:e2e",sig="AAAA"'
     path = "/_matrix/federation/v1/version"
     return ingress("hs1.usir.test", "GET", path, {"Authorization": header})
-
-
-def profile(base, token, user):
-    """Another server's user, so asked of that server; Synapse keeps no copy."""
-    st, res = req(base, "GET", f"/_matrix/client/v3/profile/{q(user)}", token=token)
-    return st, res.get("errcode")
 
 
 # While hs1 restarts, hs2 must find it out of service, not be refused.
@@ -121,15 +109,6 @@ tag = str(int(time.time()))
 alice, alice_id = login(HS1, f"alice{tag}")
 bob, bob_id = login(HS2, f"bob{tag}")
 
-
-def create(base, token, **extra):
-    st, res = req(
-        base, "POST", "/_matrix/client/v3/createRoom", {"preset": "public_chat", **extra}, token
-    )
-    need("create room", st, res)
-    return res["room_id"]
-
-
 # Before the block.
 space, r1 = community(HS1, alice, "屏蔽测试")
 elsewhere, _ = community(HS1, alice, "没有 hs2 的人")
@@ -140,10 +119,10 @@ check(
     st == 200 and st2 == 200,
     (st, res.get("errcode"), st2, res2.get("errcode")),
 )
-r2 = create(HS2, bob)
+r2 = create_room(HS2, bob)
 st, res = join(HS1, alice, r2, "hs2.usir.test")
 check("before: alice joins a room on hs2", st == 200, (st, res.get("errcode")))
-dm = create(HS1, alice, preset="private_chat", invite=[bob_id])
+dm = create_room(HS1, alice, preset="private_chat", invite=[bob_id])
 st, res = join(HS2, bob, dm, "hs1.usir.test")
 check("before: bob accepts alice's private chat", st == 200, (st, res.get("errcode")))
 e0 = send(HS2, bob, r1, "before the block")
@@ -172,7 +151,7 @@ check(
     st == 400 and res.get("errcode") == "M_INVALID_PARAM",
     (st, res.get("errcode")),
 )
-st, res = req(HS1, "PUT", f"{BLOCKED}/hs3.usir.test", {"v": 1})
+st, res = req(HS1, "PUT", f"{BLOCKED}/other.usir.test", {"v": 1})
 check(
     "admin: the block list cannot be changed without a session",
     st == 401 and res.get("errcode") == "USIR_ADMIN_SESSION_REQUIRED",
@@ -185,7 +164,7 @@ got = profile(HS2, bob, alice_id)
 check("ingress: hs2's signed request is refused", got == REFUSED, got)
 got = named("hs2.usir.test")
 check("ingress: so is one that only names hs2", got == REFUSED, got)
-got = named("hs3.usir.test")
+got = named("other.usir.test")
 check("ingress: a server that is not blocked reaches Synapse", got[0] == 401, got)
 got = ingress("hs1.usir.test", "GET", "/_matrix/key/v2/server", {})
 check("ingress: hs1's signing keys stay available", got[0] == 200, got)
@@ -204,15 +183,6 @@ check(
 
 
 # a. Messages from hs2 do not arrive, nor what one device sends to another.
-def visible(base, token, room, event_id, body):
-    st, _ = req(base, "GET", f"/_matrix/client/v3/rooms/{q(room)}/event/{q(event_id)}", token=token)
-    _st2, msgs = req(
-        base, "GET", f"/_matrix/client/v3/rooms/{q(room)}/messages?dir=b&limit=20", token=token
-    )
-    bodies = [e.get("content", {}).get("body") for e in msgs.get("chunk", [])]
-    return st, body in bodies
-
-
 class Inbox:
     """What other devices send to one device, as its client collects it. Each sync goes on
     from the last one: Synapse answers the same sync again from its cache for minutes."""
@@ -256,14 +226,14 @@ inbox = Inbox(HS1, alice)
 check("blocked: what bob's device sends to alice's does not arrive", not inbox.has(tag))
 
 # b. Invites from hs2 are refused.
-r3 = create(HS2, bob, preset="private_chat")
-st, res = req(HS2, "POST", f"/_matrix/client/v3/rooms/{q(r3)}/invite", {"user_id": alice_id}, bob)
+r3 = create_room(HS2, bob, preset="private_chat")
+st, res = invite(HS2, bob, r3, alice_id)
 got = (st, res.get("errcode"))
 check("blocked: an invite from hs2 to alice is refused", got == REFUSED, got)
 
 # c. Invites to hs2 are refused, so no new private chats either.
-r4 = create(HS1, alice, preset="private_chat")
-st, res = req(HS1, "POST", f"/_matrix/client/v3/rooms/{q(r4)}/invite", {"user_id": bob_id}, alice)
+r4 = create_room(HS1, alice, preset="private_chat")
+st, res = invite(HS1, alice, r4, bob_id)
 check(
     "blocked: alice cannot invite bob",
     st == 403 and res.get("errcode") == "USIR_GOVERNANCE_SERVER_BLOCKED",
@@ -271,7 +241,7 @@ check(
 )
 
 # d. Joining a new room created on hs2: allowed at first, then alice leaves again.
-r5 = create(HS2, bob)
+r5 = create_room(HS2, bob)
 st, res = join(HS1, alice, r5, "hs2.usir.test")
 print("   join of a room on hs2 answered", st, res.get("errcode"), flush=True)
 left = membership_becomes(HS1, alice, r5, alice_id, "leave")
@@ -369,7 +339,7 @@ check(
     ev is not None and ev.get("content", {}).get("body") == "after the unblock",
     ev,
 )
-st, res = req(HS1, "POST", f"/_matrix/client/v3/rooms/{q(r4)}/invite", {"user_id": bob_id}, alice)
+st, res = invite(HS1, alice, r4, bob_id)
 check("unblocked: alice can invite bob again", st == 200, (st, res.get("errcode")))
 
 log = logs("hs1", started)
