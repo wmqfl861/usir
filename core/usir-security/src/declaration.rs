@@ -335,8 +335,10 @@ impl VerifiedDeclaration {
     }
 }
 
-/// Why a declaration is refused. [`DeclarationError::code`] gives the reason
-/// code of `contracts/testvectors/identity/declarations.json`.
+/// Why a declaration is refused, or an own chain
+/// ([`own_chain`](crate::own_chain)), which goes through some of the same
+/// checks. [`DeclarationError::code`] gives the reason code of
+/// `contracts/testvectors/identity/declarations.json` and `own-chain.json`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DeclarationError {
     /// Not an object, outside the limits of canonical JSON, other fields, or
@@ -441,17 +443,7 @@ fn declaration_shape(object: &Object) -> Result<Shape<'_>, DeclarationError> {
     if object.get("ext").is_some_and(|ext| ext.as_object().is_none()) {
         return Err(Malformed);
     }
-    if items.len() > MAX_CHAIN {
-        return Err(DeclarationError::ChainTooLong);
-    }
-    let mut chain = Vec::with_capacity(items.len());
-    for item in items {
-        let item = item.as_object().ok_or(Malformed)?;
-        if signed::newer_version(item) {
-            return Err(DeclarationError::UnsupportedVersion);
-        }
-        chain.push(rotation_shape(item).ok_or(Malformed)?);
-    }
+    let chain = chain_shape(items)?;
     Ok(Shape {
         object,
         user_id,
@@ -464,15 +456,59 @@ fn declaration_shape(object: &Object) -> Result<Shape<'_>, DeclarationError> {
     })
 }
 
-/// Checks a declaration fetched from the profile of `expected_user_id`,
-/// whose cross-signing master key is `actual_master_key`, in the order of
-/// identity.md. Where the JSON text is at hand, use
-/// [`verify_declaration_text`], which also refuses duplicate keys.
-pub fn verify_declaration(
-    value: &Value,
+/// The length of a chain and the structure of its statements: steps 5 and 6
+/// of a declaration, step 4 of an own chain.
+pub(crate) fn chain_shape(items: &[Value]) -> Result<Vec<Rotation>, DeclarationError> {
+    if items.len() > MAX_CHAIN {
+        return Err(DeclarationError::ChainTooLong);
+    }
+    let mut chain = Vec::with_capacity(items.len());
+    for item in items {
+        let item = item.as_object().ok_or(DeclarationError::Malformed)?;
+        if signed::newer_version(item) {
+            return Err(DeclarationError::UnsupportedVersion);
+        }
+        chain.push(rotation_shape(item).ok_or(DeclarationError::Malformed)?);
+    }
+    Ok(chain)
+}
+
+/// Follows a chain from `root_key`: every statement starts at the key before
+/// it, leads to a new one and is signed by the key it replaces (step 10 of a
+/// declaration, step 6 of an own chain). `chain` is the [`chain_shape`] of
+/// `items`. The keys from `root_key` on.
+pub(crate) fn follow_chain(
+    root_key: PublicKey,
+    chain: &[Rotation],
+    items: &[Value],
+) -> Result<Vec<PublicKey>, DeclarationError> {
+    let mut keys = vec![root_key];
+    for (rotation, item) in chain.iter().zip(items) {
+        if Some(&rotation.prev_key) != keys.last() {
+            return Err(DeclarationError::ChainBroken);
+        }
+        if keys.contains(&rotation.new_key) {
+            return Err(DeclarationError::ChainRepeatsKey);
+        }
+        signing::verify(item, ROTATION_CTX, &rotation.prev_key).map_err(|_| DeclarationError::ChainBadSignature)?;
+        keys.push(rotation.new_key);
+    }
+    Ok(keys)
+}
+
+/// A declaration of `expected_user_id` that its current key signed, before
+/// anything is said about the cross-signing master key.
+struct SignedByCurrent<'a> {
+    shape: Shape<'a>,
+    keys: Vec<PublicKey>,
+    master_sig: [u8; 64],
+}
+
+/// Steps 1 to 12 of the order of checks.
+fn verify_signed_by_current<'a>(
+    value: &'a Value,
     expected_user_id: &str,
-    actual_master_key: &PublicKey,
-) -> Result<VerifiedDeclaration, DeclarationError> {
+) -> Result<SignedByCurrent<'a>, DeclarationError> {
     let object = signed::first_checks(value, DECLARATION_CTX)?;
     let shape = declaration_shape(object)?;
     let master_sig = object
@@ -488,24 +524,47 @@ pub fn verify_declaration(
     if shape.root_id != account_id::root_id(&shape.root_key) {
         return Err(DeclarationError::RootKeyMismatch);
     }
-    let mut keys = vec![shape.root_key];
     let items = object.get("chain").and_then(Value::as_array).unwrap_or_default();
-    for (rotation, item) in shape.chain.iter().zip(items) {
-        if Some(&rotation.prev_key) != keys.last() {
-            return Err(DeclarationError::ChainBroken);
-        }
-        if keys.contains(&rotation.new_key) {
-            return Err(DeclarationError::ChainRepeatsKey);
-        }
-        signing::verify(item, ROTATION_CTX, &rotation.prev_key).map_err(|_| DeclarationError::ChainBadSignature)?;
-        keys.push(rotation.new_key);
-    }
+    let keys = follow_chain(shape.root_key, &shape.chain, items)?;
     if keys.last() != Some(&shape.current_key) {
         return Err(DeclarationError::ChainBroken);
     }
     signing::verify(value, DECLARATION_CTX, &shape.current_key).map_err(|_| DeclarationError::BadSignature)?;
+    Ok(SignedByCurrent {
+        shape,
+        keys,
+        master_sig,
+    })
+}
+
+/// The chain of a declaration of `expected_user_id` that its current key
+/// signed: the statements, and the keys from the root key on. Whatever the
+/// declaration says about the cross-signing master key does not matter.
+pub(crate) fn signed_chain<'a>(
+    value: &'a Value,
+    expected_user_id: &str,
+) -> Result<(&'a [Value], Vec<PublicKey>), DeclarationError> {
+    let SignedByCurrent { shape, keys, .. } = verify_signed_by_current(value, expected_user_id)?;
+    let items = shape.object.get("chain").and_then(Value::as_array).unwrap_or_default();
+    Ok((items, keys))
+}
+
+/// Checks a declaration fetched from the profile of `expected_user_id`,
+/// whose cross-signing master key is `actual_master_key`, in the order of
+/// identity.md. Where the JSON text is at hand, use
+/// [`verify_declaration_text`], which also refuses duplicate keys.
+pub fn verify_declaration(
+    value: &Value,
+    expected_user_id: &str,
+    actual_master_key: &PublicKey,
+) -> Result<VerifiedDeclaration, DeclarationError> {
+    let SignedByCurrent {
+        shape,
+        keys,
+        master_sig,
+    } = verify_signed_by_current(value, expected_user_id)?;
     let master_ok = signing::verifying_key(&shape.master_key)
-        .zip(master_signing_input(object))
+        .zip(master_signing_input(shape.object))
         .is_some_and(|(key, message)| key.verify_strict(&message, &Signature::from_bytes(&master_sig)).is_ok());
     if !master_ok {
         return Err(DeclarationError::BadMasterSig);
