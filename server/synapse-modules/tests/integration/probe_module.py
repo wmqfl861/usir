@@ -32,6 +32,7 @@ from synapse.module_api import NOT_SPAM, ModuleApi
 from synapse.module_api.errors import Codes
 
 from usir_synapse.auth import service as auth_service
+from usir_synapse.common import room_state
 from usir_synapse.common.errors import UsirError, callback_rejection
 from usir_synapse.common.ratelimit import AddressRateLimiter, Limit
 from usir_synapse.common.router import Access, Call, Group, router_for
@@ -119,6 +120,11 @@ class CallbackProbe:
             if event.type == TRIGGERS[case_id] and event.get_state_key() == "":
                 raise self._error(case_id)
         return True, None
+
+    # Counts as one of the U社 modules: with a callback of another package, Synapse reads
+    # every room's whole state itself (``common/room_state.py``), and these tests would not
+    # run what a server runs.
+    check_event_allowed.__module__ = "usir_synapse.tests"
 
     async def user_may_send_state_event(
         self, user_id: str, room_id: str, event_type: str, state_key: str, content: Any
@@ -317,10 +323,16 @@ class ProbeModule:
     async def _config(self, call: Call) -> tuple[int, dict[str, Any]]:
         """Synapse's own reading of the baseline. Only this probe looks at Synapse's
         configuration; the modules never do."""
-        config = self._api._hs.config
+        hs = self._api._hs
+        config = hs.config
         federation = config.ratelimiting.rc_federation
+        rules = hs.get_module_api_callbacks().third_party_event_rules
         return 200, {
             "event_cache_size": config.caches.event_cache_size,
+            "events_cached_at_most": hs.get_datastores().main._get_event_cache._lru_cache.max_size,
+            "state_read_on_demand": room_state._ours(
+                [*rules._check_event_allowed_callbacks, *rules._on_new_event_callbacks]
+            ),
             "rc_federation": {
                 "concurrent": federation.concurrent,
                 "reject_limit": federation.reject_limit,

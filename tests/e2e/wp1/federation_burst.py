@@ -64,7 +64,7 @@ def call(
     token: str | None = None,
     timeout: float = 120,
 ) -> tuple[int, Any]:
-    data = json.dumps(body if body is not None else {}).encode() if method == "POST" else None
+    data = None if method == "GET" else json.dumps(body if body is not None else {}).encode()
     request = urllib.request.Request(base + path, data=data, method=method)  # noqa: S310
     request.add_header("Content-Type", "application/json")
     if token:
