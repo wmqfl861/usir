@@ -25,6 +25,12 @@
 # 4. install.sh again as a new version (a made-up revision): it must back up
 #    into backups/before-upgrade first, a backup of the version before, and
 #    install as before.
+# 5. what the operator does when a backup and its key are in other hands:
+#    bin/logout-all gives the service account another token, install.sh
+#    --new-secrets replaces the keys, the signing key and the certificates and
+#    passes its self-check. A back office link and the devices' tokens from
+#    before are refused, the two accounts log in again and write on, and the
+#    old backup key opens the old backups only.
 #
 # The moved-aside install and the backups are deleted at the end; the restored
 # server is left running (CI's clean-up step takes it down). It prints no
@@ -190,4 +196,83 @@ made=$(age -d -i "$home/secrets/backup_key" "${upgrade[0]}" | tar -xOf - MANIFES
 [ "$made" = "$before" ] || fail "升级前的备份不是升级前的版本（$before）做的：$made"
 [ "$(setting USIR_REVISION)" = "$(printf '%040d' 1)" ] || fail "升级之后记下的版本不对"
 pass "版本变了，install.sh 升级前先把升级前的版本备份到 backups/before-upgrade，自检全部通过"
+
+# ---- 5. a backup and its key in other hands -------------------------------------------------
+# The service account's tokens as hashes: one at a time, another after every start.
+service_tokens() {
+  compose "$home" exec -T db psql -U synapse -d synapse -Atc \
+    "SELECT encode(sha256(token::bytea), 'hex') FROM access_tokens WHERE user_id LIKE '@usir-service:%'"
+}
+
+# The hashes of what --new-secrets replaces, never the values.
+renewed_hashes() {
+  (cd "$home" && sha256sum secrets/{backup_key,backup_recipient,turn_stats_coturn_password} \
+    secrets/synapse/{admin_link_key,turn_secret,turn_stats_password,turn_cli_password} \
+    secrets/synapse/{macaroon_secret_key,form_secret} data/synapse/*.signing.key \
+    data/caddy/caddy/certificates/*/"$(setting USIR_DOMAIN)"/*.key | awk '{print $1}' | sort)
+}
+
+# The IDs of the signing keys the server shows to others: the one in use / the old ones.
+signing_keys() {
+  compose "$home" exec -T synapse curl -fsS http://127.0.0.1:8008/_matrix/key/v2/server |
+    python3 -I -c 'import json, sys
+keys = json.load(sys.stdin)
+print(*keys["verify_keys"], "/", *keys["old_verify_keys"])'
+}
+
+# admin_session LINK: how the server answers a link to the back office. The link
+# goes in through the standard input, where no process list shows it.
+admin_session() {
+  sed -n 's/.*#link=\(.*\)/{"v": 1, "link_token": "\1"}/p' <<<"$1" |
+    compose "$home" exec -T synapse curl -sS -o /dev/null -w '%{http_code}' --data-binary @- \
+      -H 'Content-Type: application/json' http://127.0.0.1:8008/_usir/admin/v1/session
+}
+
+service=$(service_tokens)
+[ "$(wc -l <<<"$service")" = 1 ] || fail "服务账号应该只有一个令牌"
+if echo "not-$(setting USIR_DOMAIN)" | "$home/bin/logout-all" >/dev/null 2>&1; then
+  fail "没有输入服务器名，bin/logout-all 照样做了"
+fi
+if ! setting USIR_DOMAIN | "$home/bin/logout-all" >"$work/logout.log" 2>&1; then
+  tail -n 40 "$work/logout.log" >&2
+  fail "bin/logout-all 没有成功"
+fi
+grep -q '^做完了：[1-9][0-9]* 个账号的 [1-9][0-9]* 台设备都要重新登录。$' "$work/logout.log" ||
+  fail "bin/logout-all 没有说有多少台设备要重新登录"
+[ "$(service_tokens | wc -l)" = 1 ] && [ "$(service_tokens)" != "$service" ] ||
+  fail "服务账号没有换成一个新的令牌"
+pass "bin/logout-all 要输入服务器名才做，说明有多少台设备要重新登录，服务账号换了令牌"
+
+link=$("$home/bin/usir-admin" link --name restore-drill 2>/dev/null)
+before=$(renewed_hashes)
+signing=$(signing_keys | cut -d' ' -f1)
+# Back to the version of the checkout, so that it is an upgrade too: the backup
+# before it already goes to the new key.
+if ! bash "$install" --home "$home" --new-secrets >"$work/new-secrets.log" 2>&1; then
+  tail -n 40 "$work/new-secrets.log" >&2
+  fail "install.sh --new-secrets 没有成功"
+fi
+after=$(renewed_hashes)
+[ "$(wc -l <<<"$after")" = "$(wc -l <<<"$before")" ] && [ -z "$(comm -12 <(echo "$before") <(echo "$after"))" ] ||
+  fail "install.sh --new-secrets 没有把密钥都换掉"
+[ "$(cd "$home" && sha256sum secrets/synapse/{identity,evidence}_key secrets/postgres_password | cut -d' ' -f1)" = \
+  "$(sed -n '1p;2p;4p' <<<"$keys")" ] || fail "install.sh --new-secrets 换掉了不能换的密钥"
+published=$(signing_keys)
+[ "${published%% *}" != "$signing" ] && [[ " ${published#* / } " == *" $signing "* ]] ||
+  fail "换了签名密钥之后，服务器给别人看的不是新的那把加上旧的那把"
+[ "$(admin_session "$link")" = 401 ] || fail "以前签发的后台链接还能用"
+[ "$(admin_session "$("$home/bin/usir-admin" link --name restore-drill 2>/dev/null)")" = 200 ] ||
+  fail "新签发的后台链接用不了"
+old_key=("$home"/secrets/backup_key.old-*)
+newest=$(find "$home/backups/before-upgrade" -name 'usir-backup-*.tar.age' | sort | tail -n 1)
+[ "$newest" != "${upgrade[0]}" ] || fail "带着 --new-secrets 升级之前没有备份"
+"$home/bin/backup" --verify "$newest" >/dev/null || fail "新的备份密钥解不开新的备份"
+"$home/bin/backup" --verify "${upgrade[0]}" --key "${old_key[0]}" >/dev/null ||
+  fail "旧的备份密钥解不开以前的备份"
+if "$home/bin/backup" --verify "$newest" --key "${old_key[0]}" >/dev/null 2>&1; then
+  fail "旧的备份密钥还解得开新的备份"
+fi
+pass "install.sh --new-secrets 换掉了后台链接、中继、签名和备份的密钥和证书，自检全部通过，旧的签名公钥还查得到"
+clients again
+pass "两台设备原来的令牌都用不了，重新登录、接管之后照常收发"
 echo "全部通过。"

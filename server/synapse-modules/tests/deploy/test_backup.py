@@ -1856,7 +1856,9 @@ def restore_database(
     up: bool = True,
     restore: bool = True,
     prepare: bool = True,
+    logout: bool = True,
     analyze: bool = True,
+    logout_all: str = "0",
 ) -> tuple[subprocess.CompletedProcess[str], list[str], Path]:
     """restore_database with a stand-in for docker compose that records its calls."""
     home = tmp_path / "usir"
@@ -1875,6 +1877,7 @@ compose() {{
   case "$*" in
     *"up -d --wait"*) {answer(up)} ;;
     *pg_restore*) cat >"{calls}.dump"; {answer(restore)} ;;
+    *psql*--single-transaction*) cat >"{calls}.logout"; {answer(logout)} ;;
     *psql*) cat >"{calls}.sql"; {answer(prepare)} ;;
     *vacuumdb*) {answer(analyze)} ;;
     *) echo "unexpected: compose $*" >&2; return 1 ;;
@@ -1885,7 +1888,12 @@ compose() {{
         "install.sh",
         ("restore_database",),
         stand_in + 'restore_database\necho "left=$RESTORE_DIR"',
-        env={"HOME_DIR": str(home), "RESTORE_DIR": str(home / ".restore"), "here": str(DEPLOY)},
+        env={
+            "HOME_DIR": str(home),
+            "RESTORE_DIR": str(home / ".restore"),
+            "here": str(DEPLOY),
+            "LOGOUT_ALL": logout_all,
+        },
     )
     return done, calls.read_text().splitlines(), home
 
@@ -1909,18 +1917,33 @@ def test_the_database_comes_back_before_synapse_starts(tmp_path: Path) -> None:
     assert done.stdout.endswith("left=\n")
 
 
+def test_a_restore_can_make_every_device_log_in_again(tmp_path: Path) -> None:
+    """Before Synapse starts on the database: no old token works for a moment."""
+    done, calls, home = restore_database(tmp_path, logout_all="1")
+    assert done.returncode == 0, done.stderr
+    assert calls[3] == (
+        "exec -T db psql -U synapse -d synapse --quiet --no-psqlrc --single-transaction"
+        " --set ON_ERROR_STOP=1"
+    )
+    assert "vacuumdb" in calls[4] and len(calls) == 5
+    sql = (DEPLOY / "logout-all.sql").read_text(encoding="utf-8")
+    assert (tmp_path / "compose-calls.logout").read_text(encoding="utf-8") == sql
+    assert not (home / ".restore-unfinished").exists()
+
+
 @pytest.mark.parametrize(
     ("failing", "message", "made"),
     [
         ("up", "数据库没有启动", 1),
         ("restore", "数据库没有恢复（见上面 pg_restore 的输出）", 2),
         ("prepare", "恢复的数据库没有准备好（见上面 psql 的输出）", 3),
+        ("logout", "备份里的令牌没有作废（见上面 psql 的输出）", 4),
     ],
 )
 def test_a_database_not_restored_leaves_the_restore_to_do_again(
     tmp_path: Path, failing: str, message: str, made: int
 ) -> None:
-    done, calls, home = restore_database(tmp_path, **{failing: False})
+    done, calls, home = restore_database(tmp_path, logout_all="1", **{failing: False})
     assert done.returncode == 1
     assert message in done.stderr
     assert (home / ".restore" / "db.dump").exists()
@@ -1945,6 +1968,7 @@ def test_an_analyze_that_fails_is_only_a_note(tmp_path: Path) -> None:
             "--restore 和 --check 不能一起用",
         ),
         (["--restore", "{missing}", "--backup-key", "{key}"], "--restore 的文件不存在"),
+        (["--logout-all"], "--logout-all 只和 --restore 一起用。装好的服务器：/opt/usir/bin/log"),
     ],
 )
 def test_restore_options(tmp_path: Path, args: list[str], message: str) -> None:
@@ -1956,7 +1980,8 @@ def test_restore_options(tmp_path: Path, args: list[str], message: str) -> None:
     done = bash(
         "install.sh",
         ("usage", "parse_args"),
-        f"CHECK_ONLY=0 NO_SMTP=0 NO_BACKUP=0 RESTORE_FILE='' BACKUP_KEY='' HOME_DIR=/opt/usir\n"
+        "CHECK_ONLY=0 NO_SMTP=0 NO_BACKUP=0 LOGOUT_ALL=0 NEW_SECRETS=0\n"
+        "RESTORE_FILE='' BACKUP_KEY='' HOME_DIR=/opt/usir\n"
         f"declare -A ARG=()\nparse_args {quoted}",
     )
     assert done.returncode == 2
@@ -1969,14 +1994,15 @@ def test_restore_options_name_absolute_files(tmp_path: Path) -> None:
     done = bash(
         "install.sh",
         ("usage", "parse_args"),
-        "CHECK_ONLY=0 NO_SMTP=0 NO_BACKUP=0 RESTORE_FILE='' BACKUP_KEY='' HOME_DIR=/opt/usir\n"
+        "CHECK_ONLY=0 NO_SMTP=0 NO_BACKUP=0 LOGOUT_ALL=0 NEW_SECRETS=0\n"
+        "RESTORE_FILE='' BACKUP_KEY='' HOME_DIR=/opt/usir\n"
         "declare -A ARG=()\n"
-        "parse_args --restore backup.tar.age --backup-key ./backup_key --no-backup\n"
-        'echo "$RESTORE_FILE|$BACKUP_KEY|$NO_BACKUP"',
+        "parse_args --restore backup.tar.age --backup-key ./backup_key --no-backup --logout-all\n"
+        'echo "$RESTORE_FILE|$BACKUP_KEY|$NO_BACKUP|$LOGOUT_ALL"',
         cwd=tmp_path,
     )
     assert done.returncode == 0, done.stderr
-    assert done.stdout == f"{tmp_path}/backup.tar.age|{tmp_path}/backup_key|1\n"
+    assert done.stdout == f"{tmp_path}/backup.tar.age|{tmp_path}/backup_key|1|1\n"
 
 
 # -- install.sh: the backup key -------------------------------------------------------------------
@@ -1994,12 +2020,14 @@ def age_keygen_dirs() -> list[object]:
     ]
 
 
-def ensure_backup_key(home: Path, bin_dir: Path) -> subprocess.CompletedProcess[str]:
+def ensure_backup_key(
+    home: Path, bin_dir: Path, *, new_secrets: bool = False
+) -> subprocess.CompletedProcess[str]:
     return bash(
         "install.sh",
         ("stored", "ensure_backup_key"),
         'NEW_BACKUP_KEY=0\nensure_backup_key\necho "new=$NEW_BACKUP_KEY"',
-        env={"HOME_DIR": str(home)},
+        env={"HOME_DIR": str(home), "NEW_SECRETS": "1" if new_secrets else "0"},
         bin_dir=bin_dir,
     )
 
@@ -2055,6 +2083,28 @@ def test_no_new_key_once_one_was_made(tmp_path: Path, fake_age: Path) -> None:
     done = ensure_backup_key(home, fake_age)
     assert done.returncode == 0, done.stderr
     assert done.stdout == "new=1\n"
+
+
+@pytest.mark.parametrize("kept_here", [True, False])
+def test_new_secrets_make_another_backup_key(
+    tmp_path: Path, fake_age: Path, kept_here: bool
+) -> None:
+    """The old one still opens the backups made so far; backup.sh leaves it out by name."""
+    home = tmp_path / "usir"
+    (home / "secrets").mkdir(parents=True)
+    assert ensure_backup_key(home, fake_age).returncode == 0
+    (home / ".env").write_text(f"USIR_DOMAIN='{DOMAIN}'\nUSIR_BACKUP_KEY='1'\n")
+    key, recipient = home / "secrets" / "backup_key", home / "secrets" / "backup_recipient"
+    first, public = key.read_text(), recipient.read_text()
+    if not kept_here:  # the operator has it elsewhere
+        key.unlink()
+    done = ensure_backup_key(home, fake_age, new_secrets=True)
+    assert (done.returncode, done.stdout) == (0, "new=1\n"), done.stderr
+    assert key.read_text() != first and recipient.read_text() != public
+    old = [path for path in (home / "secrets").iterdir() if path not in (key, recipient)]
+    if kept_here:
+        assert re.fullmatch(r"backup_key\.old-\d{8}T\d{6}Z", old[0].name)
+    assert [path.read_text() for path in old] == ([first] if kept_here else [])
 
 
 def test_a_backup_key_that_cannot_be_made_stops_the_install(tmp_path: Path) -> None:
@@ -2131,9 +2181,14 @@ def closing_notes(**env: str) -> str:
         "NEW_BACKUP_KEY": "0",
         "RESTORED": "",
         "RESTORE_FILE": "",
+        "LOGOUT_ALL": "0",
+        "NEW_SECRETS": "0",
+        "OLD_BACKUP_KEY": "",
         **NO_OFFICIAL_SETTINGS,
     }
-    done = bash("install.sh", ("summary",), "summary", env={**settings, **env})
+    done = bash(
+        "install.sh", ("summary", "new_secrets_summary"), "summary", env={**settings, **env}
+    )
     assert done.returncode == 0, done.stderr
     return done.stdout
 
@@ -2146,12 +2201,37 @@ def test_the_closing_notes_on_the_backup_key_and_a_restore() -> None:
     assert "新生成了备份的密钥" not in kept
     assert "备份只有备份的密钥（/opt/usir/secrets/backup_key）解得开" in kept
     name = f"usir-backup-{DOMAIN}-20261219T033000Z.tar.age"
-    restored = closing_notes(
-        RESTORED="format=usir-server-backup-1\ncreated=2026-12-19T03:30:00Z\ncreated=again\n",
-        RESTORE_FILE=f"/root/{name}",
-    )
+    of_restore = {
+        "RESTORED": "format=usir-server-backup-1\ncreated=2026-12-19T03:30:00Z\ncreated=again\n",
+        "RESTORE_FILE": f"/root/{name}",
+    }
+    restored = closing_notes(**of_restore)
     assert f"这台服务器是从备份恢复的：{name}，2026-12-19T03:30:00Z 做的。" in restored
     assert "那以后登出、移除的设备又能登录" in restored
+    assert "让所有设备重新登录：/opt/usir/bin/logout-all" in restored
+    ended = closing_notes(**of_restore, LOGOUT_ALL="1")
+    assert "所有设备都要重新登录。" in ended
+    assert "又能登录" not in ended
+
+
+def test_the_closing_notes_after_new_secrets(tmp_path: Path) -> None:
+    old = "/opt/usir/secrets/backup_key.old-20261222T130000Z"
+    made = closing_notes(NEW_SECRETS="1", NEW_BACKUP_KEY="1", OLD_BACKUP_KEY=old)
+    assert f"以前的备份只有旧的密钥解得开：{old}" in made
+    assert "还没有让所有设备重新登录的话：/opt/usir/bin/logout-all" in made
+    assert "现在就做一个新的：/opt/usir/bin/backup" in made
+    assert "这些是别家给的" not in made and "目录" not in made
+    # What a provider issued is named with its option, if there is any.
+    for name in ("synapse/smtp_password", "synapse/sms_token", "push/apns_key.p8"):
+        (tmp_path / "secrets" / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / "secrets" / name).write_text("x")
+    made = closing_notes(NEW_SECRETS="1", LOGOUT_ALL="1", HOME_DIR=str(tmp_path))
+    assert (
+        "再把新的交给 install.sh：SMTP 密码（--smtp-password-file）、"
+        "短信网关的令牌（--sms-token-file）、苹果推送的密钥（--push-apns-key-file）\n"
+    ) in made
+    assert "旧的密钥解得开" not in made and "logout-all" not in made
+    assert "换掉了" not in closing_notes()
 
 
 def test_install_copies_the_backup_script_and_notes_the_key() -> None:

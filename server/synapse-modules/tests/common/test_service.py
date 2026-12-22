@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import logging
+import re
 from typing import Any
 from urllib.parse import parse_qs
 
@@ -10,7 +12,6 @@ import pytest
 
 from usir_synapse.common.migrations import migrate, package_migrations
 from usir_synapse.common.service import (
-    DEVICE_ID,
     AdminApiError,
     Destination,
     MediaInfo,
@@ -19,7 +20,7 @@ from usir_synapse.common.service import (
     ServiceAccount,
     ServiceAccountError,
     SynapseAdminClient,
-    exempt_service_account,
+    set_up_service_account,
 )
 from usir_synapse.common.testing import START_MS, FakeAdminApi, FakeModuleApi, resolve
 
@@ -34,11 +35,16 @@ def api() -> FakeModuleApi:
 
 
 def service_for(api: FakeModuleApi) -> ServiceAccount:
-    return ServiceAccount(api, "usir-service", api.get_current_time_msec)  # type: ignore[arg-type]
+    return ServiceAccount(api, "usir-service")  # type: ignore[arg-type]
 
 
-def stored_tokens(api: FakeModuleApi) -> list[tuple[Any, ...]]:
-    return api.db.query("SELECT user_id, device_id, access_token FROM usir_common_service_account")
+def start(api: FakeModuleApi) -> tuple[ServiceAccount, SynapseAdminClient]:
+    """The service account as one start of the module leaves it, and its admin client."""
+    service = service_for(api)
+    resolve(service.ensure())
+    client = SynapseAdminClient(service, "http://127.0.0.1:8008", FakeAdminApi(api))
+    resolve(set_up_service_account(client, service, api.sleep))
+    return service, client
 
 
 def test_ensure_creates_an_admin_account(api: FakeModuleApi) -> None:
@@ -77,10 +83,10 @@ def test_the_service_account_is_exempt_from_rate_limits(api: FakeModuleApi) -> N
     sender = Unreachable(admin, failures=2)
     client = SynapseAdminClient(service, "http://127.0.0.1:8008", sender)
     before = api.clock.now_ms
-    resolve(exempt_service_account(client, service, api.sleep))
+    resolve(set_up_service_account(client, service, api.sleep))
     # Synapse's own override, with 0 messages per second: every limiter lets it through.
     assert api.ratelimit_overrides == {SERVICE: (0, 0)}
-    (call,) = admin.calls[-1:]
+    call = admin.calls[0]
     assert (call.method, call.path) == (
         "POST",
         "/v1/users/%40usir-service%3Ahs1.usir.test/override_ratelimit",
@@ -97,7 +103,7 @@ def test_without_the_admin_api_start_up_gives_up(api: FakeModuleApi) -> None:
         service, "http://127.0.0.1:8008", Unreachable(FakeAdminApi(api), 99)
     )
     with pytest.raises(ServiceAccountError, match="admin_api_base_url"):
-        resolve(exempt_service_account(client, service, api.sleep, delays=(1.0, 2.0)))
+        resolve(set_up_service_account(client, service, api.sleep, delays=(1.0, 2.0)))
     assert api.ratelimit_overrides == {}
 
 
@@ -119,42 +125,73 @@ def test_refusals_of_the_exemption_fail_at_once(
     client = SynapseAdminClient(service, "http://127.0.0.1:8008", admin)
     before = api.clock.now_ms
     with pytest.raises(error):
-        resolve(exempt_service_account(client, service, api.sleep))
+        resolve(set_up_service_account(client, service, api.sleep))
     assert api.clock.now_ms == before  # no retries
 
 
-def test_server_errors_are_tried_again(api: FakeModuleApi) -> None:
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("POST", r"/v1/users/.*/override_ratelimit"),
+        ("GET", r"/v2/users/.*/devices"),
+        ("POST", r"/v2/users/.*/delete_devices"),
+    ],
+)
+def test_server_errors_are_tried_again(api: FakeModuleApi, method: str, path: str) -> None:
+    api.login("usir-service", admin=True)  # a device of an earlier start
     service = service_for(api)
-    resolve(service.ensure())
     admin = FakeAdminApi(api)
     client = SynapseAdminClient(service, "http://127.0.0.1:8008", admin)
-    admin.respond("POST", r"/v1/users/.*/override_ratelimit", 502, {})
+    admin.respond(method, path, 502, {})
     with pytest.raises(ServiceAccountError, match="502"):
-        resolve(exempt_service_account(client, service, api.sleep, delays=(1.0,)))
-    assert len(admin.calls) == 2
+        resolve(set_up_service_account(client, service, api.sleep, delays=(1.0,)))
+    refused = [c for c in admin.calls if c.method == method and re.fullmatch(path, c.path)]
+    assert len(refused) == 2
+    admin.responses.clear()
+    resolve(set_up_service_account(client, service, api.sleep, delays=()))
+    assert api.users[SERVICE].devices == {service.device_id}
 
 
-def test_the_token_is_kept_across_restarts(api: FakeModuleApi) -> None:
-    service = service_for(api)
-    resolve(service.ensure())
+def test_every_start_takes_a_new_token_and_logs_the_earlier_ones_out(
+    api: FakeModuleApi, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    first, _ = start(api)
+    old = resolve(first.access_token())
+    assert api.access_tokens == {old: (SERVICE, first.device_id)}
+    assert resolve(first.access_token()) == old  # the same one while it runs
+    # Two more devices, as a renewal and an admin may leave them; nobody else's go.
+    api.login("usir-service", admin=True)
+    resolve(api.register_device(SERVICE, "USIRSERVICE"))
+    alice = api.login("alice")
+
+    second, admin = start(api)
+    new = resolve(second.access_token())
+    assert new != old and second.device_id != first.device_id
+    assert set(api.access_tokens) == {new, alice}
+    assert api.users[SERVICE].devices == {second.device_id}
+    assert resolve(admin.list_devices("@alice:hs1.usir.test")) != []  # it works
+    for token in (old, new):
+        assert token not in caplog.text
+
+
+def test_the_modules_tables_hold_no_token(api: FakeModuleApi) -> None:
+    service, _ = start(api)
     token = resolve(service.access_token())
-    assert api.access_tokens[token] == (SERVICE, DEVICE_ID)
-    assert stored_tokens(api) == [(SERVICE, DEVICE_ID, token)]
-    assert resolve(service.access_token()) == token
-
-    restarted = service_for(api)
-    assert resolve(restarted.access_token()) == token
-    assert len(api.access_tokens) == 1  # no new token piled up
+    assert "usir_common_service_account" not in api.db.tables()
+    for table in sorted(api.db.tables()):
+        rows = api.db.query(f"SELECT * FROM {table}")  # noqa: S608
+        assert not any(token in str(value) for row in rows for value in row), table
 
 
-def test_renew_replaces_a_rejected_token_on_the_same_device(api: FakeModuleApi) -> None:
+def test_renew_replaces_a_rejected_token(api: FakeModuleApi) -> None:
     service = service_for(api)
     resolve(service.ensure())
     old = resolve(service.access_token())
-    api.delete_device(SERVICE, DEVICE_ID)  # e.g. someone logged the device out
+    assert service.device_id is not None
+    api.delete_device(SERVICE, service.device_id)  # e.g. someone logged the device out
     new = resolve(service.renew(old))
-    assert new != old and api.access_tokens[new] == (SERVICE, DEVICE_ID)
-    assert stored_tokens(api) == [(SERVICE, DEVICE_ID, new)]
+    assert new != old and api.access_tokens == {new: (SERVICE, service.device_id)}
     # A caller that saw the old token being rejected gets the new one, not a third.
     assert resolve(service.renew(old)) == new
     assert len(api.access_tokens) == 1
@@ -457,13 +494,15 @@ def test_destinations(api: FakeModuleApi) -> None:
 
 def test_a_rejected_token_is_renewed_once(api: FakeModuleApi) -> None:
     admin_client, admin = client(api)
-    old = resolve(admin_client._service.access_token())
-    api.delete_device(SERVICE, DEVICE_ID)
+    service = admin_client._service
+    old = resolve(service.access_token())
+    assert service.device_id is not None
+    api.delete_device(SERVICE, service.device_id)
     admin.respond("GET", "/v1/purge_history_status/p1", 200, {"status": "active"})
     assert resolve(admin_client.purge_status("p1")) == "active"
     first, second = admin.calls
     assert first.token == old and second.token != old
-    assert api.access_tokens[second.token] == (SERVICE, DEVICE_ID)
+    assert api.access_tokens == {second.token: (SERVICE, service.device_id)}
 
 
 ROOM = "!room:hs1.usir.test"
