@@ -275,6 +275,9 @@ paths:
     owner: wp5
   - pattern: core/usir-types/src/identity.rs
     owner: wp4
+  # Moves here from usir-security, because usir-types needs it too.
+  - pattern: core/usir-types/src/canonical_json.rs
+    owner: wp4
   # Fakes in usir-testkit, one directory per interface, belong to the work
   # package of the real implementation.
   - pattern: core/usir-testkit/src/matrix/
