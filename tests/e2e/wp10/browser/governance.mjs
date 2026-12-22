@@ -24,13 +24,12 @@
 // a Chromium to use instead of Playwright's own. Prints PASS or FAIL per check and ALL
 // PASS at the end; exits 1 on any failure.
 
-import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
+import { devServer, newLink, openLink } from "./server.mjs";
 
-const ROOT = fileURLToPath(new URL("../../../../", import.meta.url));
-const HS1 = "http://127.0.0.1:8008";
+const server = devServer("hs1");
+const HS1 = server.origin;
 const ADMIN = "/_usir/admin/v1";
 const COOKIE = "usir_admin_session";
 const APPEAL = "governance.appeal_period_days";
@@ -53,20 +52,6 @@ const q = encodeURIComponent;
 /** Letters only: a word no log, account or entry has before this run. */
 function uniqueWord() {
   return `zq${[...randomBytes(10)].map((b) => String.fromCharCode(97 + (b % 26))).join("")}`;
-}
-
-/** A fresh one-time login link for hs1; kept in memory only. */
-function newLink() {
-  const out = execFileSync(`${ROOT}tools/dev/env.sh`, ["admin", "hs1", "link", "--name", "e2e"], {
-    cwd: ROOT,
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "ignore"],
-  });
-  const found = out.match(/https?:\/\/\S+#link=\S+/);
-  if (!found) {
-    throw new Error("set-up step failed: no admin login link from hs1");
-  }
-  return found[0];
 }
 
 /** A call to hs1; the answer's body is never printed, it can hold tokens. */
@@ -117,7 +102,7 @@ async function account(localpart) {
 
 /** An admin session of hs1 for what the pages do not do yet (the appeal period). */
 async function adminCookie() {
-  const token = newLink().split("#link=")[1];
+  const token = newLink(server).split("#link=")[1];
   const answer = await fetch(`${HS1}${ADMIN}/session`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Accept: "application/json" },
@@ -140,8 +125,8 @@ function message(user, room) {
 }
 
 async function download(user, mxc) {
-  const [server, mediaId] = mxc.slice("mxc://".length).split("/");
-  const answer = await fetch(`${HS1}/_matrix/client/v1/media/download/${server}/${mediaId}`, {
+  const [from, mediaId] = mxc.slice("mxc://".length).split("/");
+  const answer = await fetch(`${HS1}/_matrix/client/v1/media/download/${from}/${mediaId}`, {
     headers: { Authorization: `Bearer ${user.token}` },
   });
   const bytes = Buffer.from(await answer.arrayBuffer());
@@ -165,23 +150,6 @@ async function eventually(probe, want, tries = 60) {
     await new Promise((done) => setTimeout(done, 500));
   }
   return seen;
-}
-
-function logsSince(since) {
-  return execFileSync(
-    "docker",
-    [
-      "compose",
-      "-f",
-      `${ROOT}server/deploy/dev/compose.yaml`,
-      "logs",
-      "--no-color",
-      "--since",
-      since,
-      "hs1",
-    ],
-    { cwd: ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], maxBuffer: 1 << 28 },
-  );
 }
 
 async function open(page, name) {
@@ -260,7 +228,7 @@ try {
     requests.push(entry);
     entry.authorization = (await r.allHeaders()).authorization ?? null;
   });
-  await page.goto(newLink());
+  await openLink(page, newLink(server));
   await page.getByText("e2e 已登录").waitFor({ timeout: WAIT_MS });
 
   // -- the account: suspended, restored, deactivated ---------------------------------
@@ -443,7 +411,7 @@ try {
   const violations = await page.evaluate(() => window.__csp);
   check(`no content security policy violations (${violations.length})`, violations.length === 0);
   check(`no errors in the console (${errors.length})`, errors.length === 0);
-  const log = logsSince(since);
+  const log = server.logsSince(since);
   check(
     "hs1's log has none of the operator's notes",
     log.length > 0 && Object.values(notes).every((note) => !log.includes(note)),
