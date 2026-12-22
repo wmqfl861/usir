@@ -56,6 +56,7 @@ CONSTANTS = {
         "KNOWN_GROUPS",
         "RESTORE_MARK",
     ),
+    "logout-all.sh": ("RESTORE_MARK",),
     "install.sh": (
         "RESTORE_MARK",
         "RESTORED_SETTINGS",
@@ -142,8 +143,10 @@ SETTINGS = (
     "new_vapid_key",
     "put_secret",
     "ensure_secret",
+    "renewable_secret",
     "ensure_secrets",
     "ensure_push_secrets",
+    "old_signing_keys",
     "write_server_yaml",
     "write_push_config",
     "write_env",
@@ -153,7 +156,8 @@ SETTINGS = (
 #: What load_settings and the steps before leave for the functions above.
 _OTHER_SETTINGS = f"""
 declare -A ARG=()
-CHECK_ONLY=0 NO_SMTP=0 NO_BACKUP=0 RESTORE_FILE="" BACKUP_KEY="" SMS_TOKEN_FILE=""
+CHECK_ONLY=0 NO_SMTP=0 NO_BACKUP=0 LOGOUT_ALL=0 NEW_SECRETS=0
+RESTORE_FILE="" BACKUP_KEY="" SMS_TOKEN_FILE=""
 DOMAIN=hs1.example.org TLS=acme PUBLIC_IP=203.0.113.7 RELAY_IP=203.0.113.7 IMAGE=i REVISION=r
 SMTP_HOST="" SMTP_PORT="" SMTP_SECURITY="" SMTP_USER="" SMTP_PASSWORD_FILE="" MAIL_FROM=""
 POSTGRES_UID=70 here={DEPLOY}

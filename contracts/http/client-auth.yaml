@@ -3,7 +3,7 @@
 openapi: 3.1.0
 info:
   title: U社 client API - auth and relay
-  version: 0.5.0
+  version: 0.5.1
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -20,6 +20,19 @@ info:
     M_LIMIT_EXCEEDED. Registrations have their own, tunable, limit per address. Request
     bodies are JSON objects with v = 1. Field-level details are completed by WP1 in
     phase 1.
+
+
+    When a session has ended, every authenticated call, Matrix's and those under
+    /_usir, answers 401 M_UNKNOWN_TOKEN. Without soft_logout, or with false, the
+    device is gone: another one took the account over, it was removed, the account's
+    key was rotated elsewhere, or the account was deactivated. With soft_logout: true
+    only the token has ended and the device is still listed: the operator made every
+    device log in again, after a leak or when a backup was restored. In both cases what
+    is on the phone stays there, readable and exportable, and the user can log in
+    again. That always makes a new device, whose ID comes with the login token, so the
+    app must not reuse the encryption keys of the old one. After soft_logout the login
+    says takeover_required, and the old device is this same phone: the app completes
+    the takeover without waiting for an answer from it.
 servers:
   - url: /
 paths:

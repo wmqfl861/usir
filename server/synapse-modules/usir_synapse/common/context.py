@@ -235,7 +235,7 @@ def build_context(
     gate = Gate()
     router.gate = gate
     state = state if state is not None else MemoryStateStore()
-    service = ServiceAccount(api, config.service_localpart, clock_ms)
+    service = ServiceAccount(api, config.service_localpart)
     server_info = ServerInfo(api.server_name)
     router.add(
         Group.CLIENT, "GET", SERVER_INFO_ROUTE, server_info.handle, access=Access.NONE, owner="wp1"

@@ -41,6 +41,7 @@ from probe_module import (
 from tests.auth.sms_sink import SmsSink
 from tests.auth.smtp_sink import SmtpSink
 from tests.relay.fakes import CLI_PASSWORD, STATS_PASSWORD, FakeCli, FakeValkey
+from usir_synapse.common.migrations import split_statements
 
 pytestmark = pytest.mark.integration
 
@@ -1266,6 +1267,68 @@ def test_a_login_passphrase(server: Server, smtp: SmtpSink) -> None:
     log = server.log.read_text(encoding="utf-8", errors="replace")
     for secret in ("blue kettle", "BLUE KETTLE", "another passphrase", address):
         assert secret not in log, secret
+
+
+def test_a_restart_and_the_end_of_every_session(tmp_path: Path, smtp: SmtpSink) -> None:
+    """Whoever has a copy of the database has every token in it (threat model wp1-login, R6).
+    A start gives the service account another one and voids the one before; what
+    server/deploy/logout-all.sh runs while Synapse is stopped ends everyone's session."""
+    port = free_port()
+    config = write_config(tmp_path, port, smtp.port)
+    whoami = "/_matrix/client/v3/account/whoami"
+
+    def database(*statements: str) -> list[tuple[Any, ...]]:
+        connection = sqlite3.connect(tmp_path / "homeserver.db")
+        try:
+            rows = [connection.execute(statement).fetchall() for statement in statements]
+            connection.commit()
+            return rows[-1]
+        finally:
+            connection.close()
+
+    of_the_service = (
+        "SELECT token, device_id FROM access_tokens WHERE user_id LIKE '@usir-service:%'"
+    )
+    with run_synapse(tmp_path, port, [config]) as server:
+        first = key_login(server, SEEDS["key1"], register=True)
+        status, login = token_login(server, first)
+        assert status == 200, login
+        token = login["access_token"]
+        cookie = admin_cookie(server)
+        unused = key_login(server, SEEDS["key1"], register=False)  # its login not finished
+        ((service, device),) = database(of_the_service)
+        assert server.request("GET", whoami, token=service)[0] == 200
+
+    script = MODULES_ROOT.parent / "deploy" / "logout-all.sql"
+    database(*split_statements(script.read_text(encoding="utf-8")))
+
+    with run_synapse(tmp_path, port, [config]) as server:
+        # The app is told that its device is still there (soft_logout), by the module too.
+        for path in (whoami, "/_usir/client/v1/auth/takeover/status"):
+            status, _, refused = server.request("GET", path, token=token)
+            assert (status, refused["errcode"]) == (401, "M_UNKNOWN_TOKEN"), path
+            assert refused["soft_logout"] is True, path
+        assert server.request("GET", "/_usir/admin/v1/session", headers=cookie)[0] == 401
+        assert token_login(server, unused)[0] == 403
+        # The service account has another token on another device, the one before is gone.
+        ((replaced, other),) = database(of_the_service)
+        assert replaced != service and other != device
+        status, _, refused = server.request("GET", whoami, token=service)
+        assert (status, refused["errcode"], refused["soft_logout"]) == (
+            401,
+            "M_UNKNOWN_TOKEN",
+            False,
+        )
+
+        # Logging in again: a new device, which takes over from the one before.
+        again = key_login(server, SEEDS["key1"], register=False)
+        assert (again["new_account"], again["takeover_required"]) == (False, True)
+        status, login = token_login(server, again)
+        assert status == 200, login
+        complete = "/_usir/client/v1/auth/takeover/complete"
+        assert server.request("POST", complete, {"v": 1}, token=login["access_token"])[0] == 200
+        devices = {row[0] for row in database("SELECT device_id FROM devices")}
+        assert first["device_id"] not in devices and again["device_id"] in devices
 
 
 def _refusal(body: dict[str, Any]) -> dict[str, Any]:

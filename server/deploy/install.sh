@@ -77,6 +77,10 @@ usage() {
   --no-backup             升级时不先备份。默认版本变了就先备份到 <安装目录>/backups/before-upgrade，留最新的 2 个
   --restore FILE          从 backup 做的备份恢复服务器：在一台新机器上，或者一个空的 --home 里
   --backup-key KEYFILE    --restore 用的密钥，就是原来那台服务器的 secrets/backup_key
+  --logout-all            和 --restore 一起用：恢复后所有设备都要重新登录。备份之后有设备因为丢了、被盗而
+                          下线时用，否则它又能登录。装好的服务器用 <安装目录>/bin/logout-all
+  --new-secrets           换掉这台服务器能换的密钥，包括签名密钥、证书和备份的密钥：备份连同它的密钥落到
+                          别人手里，或者有人进过服务器时用（README.md 的“数据库或备份落到别人手里”）
   --check                 不安装，只对装好的服务器做一遍自检
   -h, --help              显示这段说明
 
@@ -159,6 +163,8 @@ SMTP_PASSWORD_FILE=""
 SMS_TOKEN_FILE=""
 RESTORE_FILE=""
 BACKUP_KEY=""
+LOGOUT_ALL=0
+NEW_SECRETS=0
 declare -A ARG=()
 
 parse_args() {
@@ -210,6 +216,14 @@ parse_args() {
         NO_BACKUP=1
         shift
         ;;
+      --logout-all)
+        LOGOUT_ALL=1
+        shift
+        ;;
+      --new-secrets)
+        NEW_SECRETS=1
+        shift
+        ;;
       --check)
         CHECK_ONLY=1
         shift
@@ -227,8 +241,14 @@ parse_args() {
   if [ -n "$BACKUP_KEY" ] && [ -z "$RESTORE_FILE" ]; then
     die "--backup-key 只和 --restore 一起用" 2
   fi
+  if [ "$LOGOUT_ALL" = 1 ] && [ -z "$RESTORE_FILE" ]; then
+    die "--logout-all 只和 --restore 一起用。装好的服务器：$HOME_DIR/bin/logout-all" 2
+  fi
   if [ -n "$RESTORE_FILE" ] && [ "$CHECK_ONLY" = 1 ]; then
     die "--restore 和 --check 不能一起用" 2
+  fi
+  if [ "$NEW_SECRETS" = 1 ] && [ "$CHECK_ONLY" = 1 ]; then
+    die "--new-secrets 和 --check 不能一起用" 2
   fi
 }
 
@@ -698,6 +718,14 @@ ensure_secret() {
   chmod 0400 "$file"
 }
 
+# renewable_secret FILE GENERATOR UID GID: like ensure_secret, for a secret that
+# only the containers of this server share, so that --new-secrets can put a new
+# one in its place.
+renewable_secret() {
+  if [ "$NEW_SECRETS" = 1 ]; then rm -f "$1"; fi
+  ensure_secret "$@"
+}
+
 # put_secret FILE UID: standard input becomes FILE, which only UID can read.
 put_secret() {
   (umask 077 && cat >"$1.new")
@@ -706,12 +734,15 @@ put_secret() {
   mv "$1.new" "$1"
 }
 
+# What ensure_secret makes here stays also with --new-secrets: PostgreSQL has the
+# password of the day it was set up (and listens on this machine only), and
+# with other keys the hashes and the reports of before are lost.
 ensure_secrets() {
   local s=$HOME_DIR/secrets synapse=$HOME_DIR/secrets/synapse u=$SYNAPSE_UID
   ensure_secret "$s/postgres_password" new_hex "$POSTGRES_UID" "$POSTGRES_UID" "$HOME_DIR/data/postgres"
   # Email addresses and phone numbers are kept only as hashes keyed with it.
   ensure_secret "$synapse/identity_key" new_base64_key "$u" "$u" "$HOME_DIR/data/synapse"
-  ensure_secret "$synapse/admin_link_key" new_base64_key "$u" "$u"
+  renewable_secret "$synapse/admin_link_key" new_base64_key "$u" "$u"
   # The content a report was checked against is sealed with this key (WP10's
   # governance): with another key the earlier reports cannot be opened. Servers
   # installed before it existed get one now; once made (USIR_EVIDENCE_KEY in
@@ -720,15 +751,15 @@ ensure_secrets() {
     die "$synapse/evidence_key 不见了。请从备份里恢复它再运行：换一个新的，以前的举报内容就打不开了。确实找不回来时，从 $HOME_DIR/.env 删掉 USIR_EVIDENCE_KEY 这一行再运行，会生成一个新的"
   fi
   ensure_secret "$synapse/evidence_key" new_base64_key "$u" "$u"
-  ensure_secret "$synapse/turn_secret" new_token "$u" "$u"
+  renewable_secret "$synapse/turn_secret" new_token "$u" "$u"
   # The daily traffic cap (ADR 0011): coturn's password for its statistics, and
   # the module's passwords for the statistics and for coturn's command line.
   # Servers installed before the cap existed get them now.
-  ensure_secret "$s/turn_stats_coturn_password" new_token 0 0
-  ensure_secret "$synapse/turn_stats_password" new_token "$u" "$u"
-  ensure_secret "$synapse/turn_cli_password" new_token "$u" "$u"
-  ensure_secret "$synapse/macaroon_secret_key" new_token "$u" "$u"
-  ensure_secret "$synapse/form_secret" new_token "$u" "$u"
+  renewable_secret "$s/turn_stats_coturn_password" new_token 0 0
+  renewable_secret "$synapse/turn_stats_password" new_token "$u" "$u"
+  renewable_secret "$synapse/turn_cli_password" new_token "$u" "$u"
+  renewable_secret "$synapse/macaroon_secret_key" new_token "$u" "$u"
+  renewable_secret "$synapse/form_secret" new_token "$u" "$u"
   # libpq's password file: Synapse's config names it instead of the password.
   printf '127.0.0.1:5432:synapse:synapse:%s\n' "$(cat "$s/postgres_password")" |
     put_secret "$synapse/pgpass" "$u"
@@ -746,9 +777,9 @@ ensure_secrets() {
   fi
   # Signs what the backend shows the directory's admin API (WP10's governance).
   # The directory's configuration names its public half: kept when the option
-  # goes away and comes back.
+  # goes away and comes back. With a new one it has to be put there (summary).
   if [ "$DIRECTORY_ADMIN" = yes ]; then
-    ensure_secret "$synapse/directory_assertion_key" new_base64_key "$u" "$u"
+    renewable_secret "$synapse/directory_assertion_key" new_base64_key "$u" "$u"
   fi
   ensure_push_secrets
 }
@@ -792,13 +823,24 @@ vapid_public_key() {
 # .env (USIR_BACKUP_KEY). An operator may keep the key elsewhere and delete it
 # here: backups go on with the public half. With both halves gone the script
 # stops instead of making a new key that nobody has kept anywhere else.
+#
+# --new-secrets makes another. The old one stays next to it under a name that
+# backup.sh leaves out too: it still opens the backups made so far.
 NEW_BACKUP_KEY=0
+OLD_BACKUP_KEY=""
 
 ensure_backup_key() {
   local key=$HOME_DIR/secrets/backup_key recipient=$HOME_DIR/secrets/backup_recipient
+  if [ "$NEW_SECRETS" = 1 ]; then
+    if [ -e "$key" ]; then
+      OLD_BACKUP_KEY=$key.old-$(date -u +%Y%m%dT%H%M%SZ)
+      mv "$key" "$OLD_BACKUP_KEY"
+    fi
+    rm -f "$recipient"
+  fi
   if [ ! -s "$recipient" ]; then
     if [ ! -s "$key" ]; then
-      if [ "$(stored USIR_BACKUP_KEY)" = 1 ]; then
+      if [ "$(stored USIR_BACKUP_KEY)" = 1 ] && [ "$NEW_SECRETS" = 0 ]; then
         die "$recipient 不见了，备份的密钥也不在这台机器上。用另外存的那份密钥把它放回去（age-keygen -y <备份的密钥> >$recipient）再运行；确实找不回来时，从 $HOME_DIR/.env 删掉 USIR_BACKUP_KEY 这一行再运行，会生成新的密钥，以前的备份只有旧的密钥解得开"
       fi
       rm -f "$key.new"
@@ -991,7 +1033,8 @@ unpack_backup() {
 
 # Into the empty database PostgreSQL makes on its first start, before Synapse
 # can make one of its own, in one transaction: a failure leaves it empty.
-# after-restore.sql then prepares it for the devices that come back. A dump has
+# after-restore.sql then prepares it for the devices that come back, or with
+# --logout-all logout-all.sql makes each of them log in again first. A dump has
 # no planner statistics, so ANALYZE runs once afterwards. The mark goes last:
 # should this stop in between, the rerun starts over, which is safe as long as
 # Synapse has not run.
@@ -1006,6 +1049,12 @@ restore_database() {
   compose exec -T db psql -U synapse -d synapse --quiet --no-psqlrc --set ON_ERROR_STOP=1 \
     <"$here/postgres/after-restore.sql" >/dev/null ||
     die "恢复的数据库没有准备好（见上面 psql 的输出）。用同样的选项再运行一次会从头再来"
+  if [ "$LOGOUT_ALL" = 1 ]; then
+    say "让所有设备重新登录"
+    compose exec -T db psql -U synapse -d synapse --quiet --no-psqlrc --single-transaction \
+      --set ON_ERROR_STOP=1 <"$here/logout-all.sql" >/dev/null ||
+      die "备份里的令牌没有作废（见上面 psql 的输出）。用同样的选项再运行一次会从头再来"
+  fi
   compose exec -T db vacuumdb -U synapse -d synapse --analyze-only --quiet >/dev/null ||
     warn "恢复后的 ANALYZE 没有做完。不影响使用，PostgreSQL 会自己补上"
   rm -rf "$RESTORE_DIR"
@@ -1023,11 +1072,68 @@ copy_files() {
   install -m 0755 "$here/selfcheck.sh" "$HOME_DIR/bin/selfcheck"
   install -m 0644 "$here/selfcheck.py" "$HOME_DIR/bin/selfcheck.py"
   install -m 0755 "$here/backup.sh" "$HOME_DIR/bin/backup"
+  install -m 0755 "$here/logout-all.sh" "$HOME_DIR/bin/logout-all"
+  install -m 0644 "$here/logout-all.sql" "$HOME_DIR/bin/logout-all.sql"
+}
+
+# The keys this server signed with before --new-secrets, one a line, public
+# halves only: "ed25519:<version> <key> <when it ended, in ms>". Whoever checks
+# an event signed with one asks this server for it. The file is among the
+# secrets so that only root writes it and every backup has it.
+#
+# old_signing_keys: these lines as Synapse's configuration wants them.
+old_signing_keys() {
+  local file=$HOME_DIR/secrets/old_signing_keys id key ended
+  [ -s "$file" ] || return 0
+  printf '\n\n%s\n%s\n' "# The keys before install.sh --new-secrets, for what was signed with them." \
+    "old_signing_keys:"
+  while read -r id key ended; do
+    [[ "$id $key $ended" =~ ^ed25519:[A-Za-z0-9_]+\ [A-Za-z0-9+/]{43}\ [0-9]{13}$ ]] ||
+      die "$file 里有一行不是以前的签名公钥"
+    printf '  "%s": {key: "%s", expired_ts: %s}\n' "$id" "$key" "$ended"
+  done <"$file"
+}
+
+# signing_key_public FILE: the public half of Synapse's signing key, a line
+# "ed25519 <version> <seed>" in base64 without padding, as "ed25519:<version> <key>".
+signing_key_public() {
+  local algorithm version seed public
+  read -r algorithm version seed <"$1" || true
+  [[ "$algorithm $version $seed" =~ ^ed25519\ [A-Za-z0-9_]+\ [A-Za-z0-9+/]{43}$ ]] || return 1
+  # openssl reads the seed in PKCS #8 (RFC 8410) and ends its output with the key.
+  public=$({
+    printf '\x30\x2e\x02\x01\x00\x30\x05\x06\x03\x2b\x65\x70\x04\x22\x04\x20'
+    base64 -d <<<"$seed="
+  } | openssl pkey -inform DER -pubout -outform DER | tail -c 32 | base64 -w0 | tr -d '=') || return 1
+  [[ $public =~ ^[A-Za-z0-9+/]{43}$ ]] || return 1
+  printf '%s:%s %s\n' "$algorithm" "$version" "$public"
+}
+
+# renew_identity: --new-secrets, what this server shows to others: the key it
+# signs with towards other servers, and its certificates. Synapse and the
+# ingress proxy make new ones when they start without. Both stop first: what
+# Synapse signs after the time written down here would not count.
+renew_identity() {
+  [ "$NEW_SECRETS" = 1 ] || return 0
+  local key=$HOME_DIR/data/synapse/$DOMAIN.signing.key public=""
+  if [ -s "$key" ]; then
+    public=$(signing_key_public "$key") || die "读不出这台服务器的签名密钥 $key，签名密钥和证书没有换"
+  fi
+  say "换掉签名密钥和证书"
+  compose stop synapse ingress >/dev/null 2>&1 ||
+    die "Synapse 和入口代理停不下来：cd $HOME_DIR && docker compose ps。签名密钥和证书没有换"
+  if [ -n "$public" ]; then
+    (umask 077 && printf '%s %s\n' "$public" "$(date +%s%3N)" >>"$HOME_DIR/secrets/old_signing_keys")
+    write_server_yaml
+    rm -f "$key"
+  fi
+  find "$HOME_DIR/data/caddy" -mindepth 1 -delete
 }
 
 write_server_yaml() {
-  local email="" sms="" google="" apple="" directory="" directory_admin=""
+  local email="" sms="" google="" apple="" directory="" directory_admin="" old_keys
   local file=$HOME_DIR/config/server.yaml
+  old_keys=$(old_signing_keys)
   if [ -n "$SMTP_HOST" ]; then
     email="
         # Verification codes by email, through $SMTP_HOST.
@@ -1088,7 +1194,7 @@ server_name: "$DOMAIN"
 public_baseurl: "https://$DOMAIN/"
 signing_key_path: "/data/$DOMAIN.signing.key"
 macaroon_secret_key_path: /run/usir/macaroon_secret_key
-form_secret_path: /run/usir/form_secret
+form_secret_path: /run/usir/form_secret$old_keys
 
 database:
   name: psycopg2
@@ -1495,9 +1601,37 @@ summary() {
   if [ -n "$RESTORED" ]; then
     echo "  这台服务器是从备份恢复的：$(basename "$RESTORE_FILE")，$(sed -n 's/^created=//p' <<<"$RESTORED" | head -n 1) 做的。备份之后的变化都没有了："
     # shellcheck disable=SC1111 # Chinese quotation marks in the text
-    echo "  那以后登出、移除的设备又能登录，换掉的密钥又能用，见 README.md 的“从备份恢复”"
+    if [ "$LOGOUT_ALL" = 1 ]; then
+      echo "  所有设备都要重新登录。那以后更换的密钥身份回到了旧的，见 README.md 的“从备份恢复”"
+    else
+      echo "  那以后登出、移除的设备又能登录，更换的密钥身份回到了旧的，见 README.md 的“从备份恢复”。让所有设备重新登录：$HOME_DIR/bin/logout-all"
+    fi
   fi
+  if [ "$NEW_SECRETS" = 1 ]; then new_secrets_summary; fi
   echo "防火墙要放行：TCP 80、443，UDP 和 TCP 3478，UDP 49152-49999"
+}
+
+# What --new-secrets has done, and what it leaves to the operator.
+new_secrets_summary() {
+  local s=$HOME_DIR/secrets provider=""
+  echo "换掉了：后台链接的密钥、中继的密钥和密码、签名密钥、证书、备份的密钥。接着按 README.md 的“数据库或备份落到别人手里”做完剩下的："
+  if [ -n "$OLD_BACKUP_KEY" ]; then
+    echo "  以前的备份只有旧的密钥解得开：$OLD_BACKUP_KEY"
+  fi
+  if [ -s "$s/synapse/smtp_password" ]; then provider+="、SMTP 密码（--smtp-password-file）"; fi
+  if [ -s "$s/synapse/sms_token" ]; then provider+="、短信网关的令牌（--sms-token-file）"; fi
+  if [ -s "$s/push/fcm_service_account.json" ]; then provider+="、谷歌推送的密钥（--push-fcm-key-file）"; fi
+  if [ -s "$s/push/apns_key.p8" ]; then provider+="、苹果推送的密钥（--push-apns-key-file）"; fi
+  if [ -n "$provider" ]; then
+    echo "  这些是别家给的，要在那里作废，再把新的交给 install.sh：${provider#、}"
+  fi
+  if [ "$DIRECTORY_ADMIN" = yes ]; then
+    echo "  给目录签断言的密钥也换了：把上面的 [admin] 一节放进目录的配置，后台才能接着管理目录"
+  fi
+  if [ "$LOGOUT_ALL" = 0 ]; then
+    echo "  设备的令牌没有换。还没有让所有设备重新登录的话：$HOME_DIR/bin/logout-all"
+  fi
+  echo "  以前的备份里都是旧的密钥。现在就做一个新的：$HOME_DIR/bin/backup"
 }
 
 main() {
@@ -1541,6 +1675,7 @@ main() {
   if [ -n "$RESTORE_FILE" ]; then
     restore_database
   fi
+  renew_identity
   start
   remove_old_images
   local status=0
