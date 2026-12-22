@@ -10,13 +10,14 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use futures::executor::block_on;
 use serde_json::{Value, json};
 use usir_dm::delivery::{
-    Action, Chat, Delivery, DeliveryConfig, IncomingMsg, OutgoingState, OutgoingStatus, Path, RECORD_MODULE, Step,
+    Action, Chat, Delivery, DeliveryConfig, IncomingMsg, MSG, OutgoingState, OutgoingStatus, Path, RECORD_MODULE, Step,
     ack_from_content,
 };
 use usir_dm::frame::{Body, Hello, Summary};
 use usir_testkit::archive::MemoryArchive;
 use usir_testkit::platform::SeededRng;
 use usir_types::archive::{ConversationKind, ConversationRecord, MessageRecord, Mutation, Window};
+use usir_types::matrix::{EventEncryption, RoomEvent};
 use usir_types::{Archive, ConversationId, DeviceId, EventId, MessageId, RoomId, Timestamp, UserId};
 
 /// The epoch of the simulated clock.
@@ -76,20 +77,17 @@ pub enum PostOutcome {
 }
 
 /// A room event waiting on the server for one phone.
-struct RoomEvent {
+struct Stored {
     posted: i64,
-    content: Value,
-    event_id: EventId,
     /// The device the sender encrypted it for; another one cannot read it.
     for_device: DeviceId,
-    /// The device that encrypted it.
-    sender_device: DeviceId,
+    event: RoomEvent,
 }
 
 #[derive(Default)]
 struct Server {
     /// The peer's events each phone has not fetched yet.
-    room: [VecDeque<RoomEvent>; 2],
+    room: [VecDeque<Stored>; 2],
     /// To-device messages for each phone, with the device they are for.
     to_device: [VecDeque<(DeviceId, Value)>; 2],
     events: u64,
@@ -545,13 +543,12 @@ impl World {
             return;
         }
         self.purge();
-        while let Some(event) = self.server.room[i].pop_front() {
-            if event.for_device != self.phones[i].device {
+        while let Some(stored) = self.server.room[i].pop_front() {
+            if stored.for_device != self.phones[i].device {
                 self.traffic.events.unreadable += 1;
                 continue; // encrypted for another device
             }
-            let msg = IncomingMsg::from_room_event(&event.content, event.event_id, Some(event.sender_device))
-                .expect("a valid event");
+            let msg = IncomingMsg::from_room_event(&stored.event).expect("a valid event");
             let now = self.time(i);
             self.with(i, Input::PeerShowsUp, |d| d.on_msg(msg, Path::Server, now));
             if !self.alive(i) {
@@ -576,7 +573,7 @@ impl World {
         let now = self.now;
         for queue in &mut self.server.room {
             let before = queue.len();
-            queue.retain(|event| event.posted + RETENTION_MS >= now);
+            queue.retain(|stored| stored.posted + RETENTION_MS >= now);
             self.traffic.events.purged += (before - queue.len()) as u64;
         }
     }
@@ -591,14 +588,22 @@ impl World {
         if matches!(outcome, PostOutcome::Stored | PostOutcome::StoredButFailed) {
             self.purge();
             self.server.events += 1;
-            let event_id = EventId::new(format!("$event{}", self.server.events));
-            let sender_device = self.phones[i].device.clone();
-            self.server.room[other(i)].push_back(RoomEvent {
-                posted: self.now,
+            let event = RoomEvent {
+                room_id: self.room_id.clone(),
+                event_id: EventId::new(format!("$event{}", self.server.events)),
+                sender: self.phones[i].user.clone(),
+                event_type: MSG.to_owned(),
+                state_key: None,
+                origin_server_ts: Timestamp::from_millis(self.now),
                 content,
-                event_id,
+                encryption: EventEncryption::Decrypted {
+                    sender_device: Some(self.phones[i].device.clone()),
+                },
+            };
+            self.server.room[other(i)].push_back(Stored {
+                posted: self.now,
                 for_device,
-                sender_device,
+                event,
             });
         }
         let now = self.time(i);

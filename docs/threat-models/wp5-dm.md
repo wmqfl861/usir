@@ -8,7 +8,7 @@
   - WP3 的决定记录 `docs/adr/0008-key-recipient-rules.md`
   - 验证报告 10（送达确认和补发）和 11（中继）
   - 开发计划“技术方案”页的“私聊三级传送的实现”一节
-- 日期：2026-12-19
+- 日期：2026-12-22
 
 ## 要保护的资产
 
@@ -83,6 +83,7 @@ Rust 的测试在 `core/usir-p2p`（`src/webrtc/tests.rs`、`src/session/tests.r
 | T19 | 面对面迁移时，同一局域网里的人冒充新手机，或者抢先连上 | E | NKpsk0：旧手机只和持有二维码里那把公钥的私钥的设备完成握手；一次性密钥只在二维码里；旧手机只连同一网段的地址，新手机只收本机局域网网段来的连接；一张二维码只接受一次握手。抢先连上的只能让二维码作废（R10）。旧手机在第一帧里用设备密钥签握手摘要，新手机核对是哪台设备（WP4 的迁移协议） | `local/tests.rs::every_part_of_the_invite_and_the_device_must_match`、`a_whole_message_that_fails_spends_the_invite`、`connections_from_outside_the_local_networks_are_turned_away`、`only_hosts_on_a_subnet_of_this_phone_are_dialed`；`session/tests.rs::only_the_listening_side_has_a_static_key` |
 | T20 | 地址、候选、随机数、中继凭据或帧的内容进了日志 | A、F | 格式不对的牵线消息丢弃时不记内容（里面可能有地址）；随机数、一次性密钥和公钥的 `Debug` 不显示内容，中继凭据的 `Debug` 只显示地址；webrtc-rs 和 ICE 的日志目标由组装方关掉（已告诉 WP3） | `usir-types` 的 `nonce_is_32_bytes_and_hidden`；`webrtc/tests.rs::relay_servers_need_a_turn_address_webrtc_can_parse`（最后几行核对 `Debug`）；`local/tests.rs::invites_do_not_show_their_keys_or_addresses` |
 | T21 | 降级：让双方用旧的、弱的协议版本或握手模式 | A、B | 没有协商：握手模式由通道的种类决定，协议版本写在前言里，版本不同握手就失败；牵线消息读得懂更高的版本号但不会因此换协议 | `session/tests.rs::the_two_kinds_of_channel_use_their_own_pattern`；`vectors.rs::the_protocols_are_the_ones_of_the_vectors`；`usir-types` 的 `higher_versions_and_unknown_fields_are_read` |
+| T22 | 服务器绕开加密：不给房间的加密设置（同步里藏起 `m.room.encryption`，单独问时答没有），让手机把消息的原文发给它；或者冒充对方往私聊里写消息，不加密地写，或者用塞进对方账号的设备加密了写 | A | 发：加不加密由登记对方时设的密钥规则决定，服务器说房间没加密时什么都不发（C2，WP3 的 #402）。SDK 自己只记得这台手机建的房间是加密的，受邀的一方和换了手机的一方要听服务器的。收：没有加密过来的、解不开的事件和状态事件都不算私聊消息。计划：SDK 对没有签名的设备发来的消息也照样解密（见下面第三点），所以私聊引擎逐条核对加密它的设备，只收登记的主公钥签过的 | `delivery/wire.rs::what_the_server_can_write_itself_is_no_message`；发的一边在 WP3 的 #402；计划中的引擎测试 |
 
 ## 必须写明的三点
 
@@ -115,7 +116,9 @@ Rust 的测试在 `core/usir-p2p`（`src/webrtc/tests.rs`、`src/session/tests.r
 
 ### 三、对照源码核实对方记录依据的 SDK 行为
 
-计划制定时对照 matrix-sdk 0.20.0 和 matrix-sdk-crypto 0.20.0 的源码核对过三点。这里在仓库锁定的同一版本（`core/Cargo.toml` 里 `=0.20.0`）上再核对一遍，结论和“技术方案”页写的一致，没有要在 G1 之前提出的出入。
+计划制定时对照 matrix-sdk 0.20.0 和 matrix-sdk-crypto 0.20.0 的源码核对过三点。这里在同一版本上再核对一遍，结论和“技术方案”页写的一致，没有要在 G1 之前提出的出入。
+
+2026-12-22 在仓库现在锁定的 0.20.1（`core/Cargo.toml`）上又核对一遍，结论不变：表里引用的文件只有两个改过，`src/room/mod.rs` 加了一个 SDK 自己重新邀请时不带历史的方法，`src/store/mod.rs` 改了导入交叉签名私钥之后什么时候算核对过自己的身份，都不在表里引用的函数里。最后一行是这一次加的。0.20.1 修的六条安全公告（RUSTSEC-2026-0699 到 0704）里，和这份模型有关的是两条：0704，这台手机刚建的加密房间在服务器扣下加密设置时被当成不加密（T22）；0699，身份里多出来的、没有核对过的密钥被当成主公钥（T10），从 0.20.1 起，带一把以上公钥的交叉签名密钥一律不收。其余四条在 SDK 自己的核对流程和导入私钥里，私聊不用。
 
 | 依据的行为 | 源码里的位置 | 结论 |
 | --- | --- | --- |
@@ -126,6 +129,7 @@ Rust 的测试在 `core/usir-p2p`（`src/webrtc/tests.rs`、`src/session/tests.r
 | 用旧设备验证新设备时，SDK 只代传它自己的几把密钥，不代传自定义的秘密 | matrix-sdk-crypto `src/store/mod.rs` 的 `Store::export_secret` 只给三把交叉签名私钥和密钥备份的解密密钥（`m.megolm_backup.v1`），别的名字记一条“Unknown secret was requested”后不给 | 一致。所以记录密钥要由旧设备另用 `org.usir.device.record_key` 交给新设备（WP4） |
 | 已知的设备换不了签名密钥（T10 依赖这一条） | matrix-sdk-crypto `src/identities/device.rs` 的 `DeviceData::update_device`：Ed25519 密钥变了是 `SigningKeyChanged`；`src/identities/manager.rs` 的 `update_or_create_device` 因此拒绝这次更新 | 一致。服务器能塞进新的设备编号，但换不掉已知设备的密钥 |
 | SDK 自己的收件策略挡不住换掉的身份 | matrix-sdk-crypto `src/session_manager/group_sessions/share_strategy.rs`：`CollectStrategy::IdentityBasedStrategy` 把房间密钥发给成员当前身份签过的设备，只有“曾经核对过、后来变了”的才报错（`VerifiedUserChangedIdentity`），只是和记住的不同的照发 | 一致。所以“只认登记的主公钥”要由 WP3 的密钥规则来做（ADR 0008），不能交给 SDK |
+| SDK 默认不管加密消息的设备有没有签名，照样解密（T22 依赖这一条） | matrix-sdk `src/client/builder/mod.rs` 的 `decryption_settings` 默认是 `TrustRequirement::Untrusted`；matrix-sdk-crypto `src/machine/mod.rs` 的 `sender_data_to_verification_state` 只在结果里标出 `UnsignedDevice`；`src/olm/group_sessions/sender_data.rs` 的 `KnownSenderData` 给每个会话记着签过发送设备的主公钥 | 服务器可以往对方的账号里塞一台设备，用它加密一条消息，手机解得开，发送人写的是对方。所以收消息时也要核对设备是不是登记的主公钥签过的 |
 
 升级 SDK 时，这张表和 ADR 0008 的“影响”一节一起重新核对。
 
