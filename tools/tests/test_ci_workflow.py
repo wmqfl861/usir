@@ -111,6 +111,96 @@ def test_whether_a_server_can_be_installed_on_a_runner(
     assert ("outbound-proxy" in result.stdout) == bool(listening)
 
 
+def _mobile_build() -> dict:
+    return yaml.safe_load((WORKFLOWS / "mobile-build.yml").read_text(encoding="utf-8"))["jobs"]
+
+
+def test_the_ios_build_asks_twice_for_a_machine() -> None:
+    """GitHub gives a job up that has waited 15 minutes for a macOS machine. The second job
+    has to do all of the first one's work, and the report has to hear of both."""
+    jobs = _mobile_build()
+    first, second = jobs["ios"], jobs["ios-again"]
+    assert second["needs"] == "ios"
+    assert second["if"] == "always() && needs.ios.result == 'abandoned'"
+    for key in ("runs-on", "timeout-minutes", "steps"):
+        assert second[key] == first[key]
+    assert set(jobs["report"]["needs"]) == set(jobs) - {"report"}
+
+
+def _told(args: list[str]) -> str:
+    """A call of gh in short: open <title>, comment <number> or close <number>."""
+    (path,) = (a.split("/") for a in args if a.startswith("repos/o/r/issues"))
+    fields = dict(a.split("=", 1) for a in args if "=" in a)
+    if "title" in fields:
+        assert fields["labels[]"] == "wp0"
+        return f"open {fields['title']}"
+    return f"close {path[-1]}" if fields.get("state") == "closed" else f"comment {path[-2]}"
+
+
+NO_MACHINE = "手机编译没有等到机器："
+FAILED = "open 手机编译失败：0123456"
+
+
+@pytest.mark.parametrize(
+    ("android", "ios", "open_issues", "calls"),
+    [
+        ("success", "success", ["12 手机编译失败：92be4a6"], []),
+        ("success", "abandoned", [], [f"open {NO_MACHINE}iOS"]),
+        # One is enough, however many commits follow, until the platform builds.
+        ("success", "abandoned", [f"34 {NO_MACHINE}iOS"], []),
+        ("success", "success", [f"34 {NO_MACHINE}iOS"], ["comment 34", "close 34"]),
+        (
+            "abandoned",
+            "success",
+            [f"34 {NO_MACHINE}iOS"],
+            [f"open {NO_MACHINE}Android", "comment 34", "close 34"],
+        ),
+        # A manual run of one platform says nothing about the other.
+        ("skipped", "success", [f"33 {NO_MACHINE}Android"], []),
+        # A failure is reported for every commit, a job over its time limit too.
+        ("failure", "success", ["12 手机编译失败：92be4a6"], [FAILED]),
+        ("success", "cancelled", [f"34 {NO_MACHINE}iOS"], [FAILED]),
+        ("failure", "abandoned", [], [f"open {NO_MACHINE}iOS", FAILED]),
+        # A result nobody has seen yet is not passed over in silence.
+        ("success", "", [], [FAILED]),
+        # Nor does a report go missing when GitHub cannot list the open issues.
+        ("success", "abandoned", None, [f"open {NO_MACHINE}iOS"]),
+        ("success", "success", None, []),
+    ],
+)
+def test_what_a_phone_build_on_main_reports(
+    tmp_path: Path, android: str, ios: str, open_issues: list[str] | None, calls: list[str]
+) -> None:
+    (step,) = _mobile_build()["report"]["steps"]
+    # Lists the open issues; writes every other call down, one argument a line.
+    gh = tmp_path / "gh"
+    gh.write_text(
+        """#!/bin/sh
+case "$*" in *state=open*) printf '%s\\n' "${OPEN_ISSUES?}"; exit ;; esac
+printf '%s\\n' "$@" --- >>"$CALLS"
+""",
+        encoding="utf-8",
+    )
+    gh.chmod(0o755)
+    written = tmp_path / "calls"
+    subprocess.run(
+        ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", step["run"]],
+        env={
+            "PATH": f"{tmp_path}:/usr/bin:/bin",
+            "CALLS": str(written),
+            **({} if open_issues is None else {"OPEN_ISSUES": "\n".join(open_issues)}),
+            "GITHUB_REPOSITORY": "o/r",
+            "RUN_URL": "https://run",
+            "SHA": "0123456789abcdef",
+            "ANDROID": android,
+            "IOS": ios,
+        },
+        check=True,
+    )
+    made = written.read_text(encoding="utf-8") if written.exists() else ""
+    assert [_told(call.splitlines()) for call in made.split("---\n")[:-1]] == calls
+
+
 def _tracked(*pathspecs: str) -> list[str]:
     files = subprocess.run(
         ["git", "ls-files", "-z", "--", *pathspecs], cwd=ROOT, check=True, capture_output=True

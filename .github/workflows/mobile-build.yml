@@ -11,8 +11,11 @@
 #   ios      the self-check and the smoke test on an Apple silicon simulator
 #            of the selected Xcode's iOS version (tools/ci/ios_simulator.py),
 #            the simulator package, then an unsigned release build for
-#            devices and the license check of its pods
-#   report   opens the issue
+#            devices and the license check of its pods. GitHub is short of
+#            these machines at times and gives a job up that has waited 15
+#            minutes for one; ios-again then does the same steps
+#   report   opens the issues: one for a commit that fails, and one for a
+#            platform that got no machine, closed when it builds again
 #
 # Both build the core library from source through cargokit
 # (app/rust_builder/) with the Rust of core/rust-toolchain.toml and the
@@ -202,7 +205,7 @@ jobs:
     if: github.event_name == 'push' || inputs.platform != 'android'
     runs-on: macos-15
     timeout-minutes: 120
-    steps:
+    steps: &ios_steps
       - uses: actions/checkout@v6
       - run: tools/ci/runner-info.sh
       - name: toolchains
@@ -321,25 +324,62 @@ jobs:
             core/target
           key: ${{ steps.cache.outputs.cache-primary-key }}
 
+  ios-again:
+    name: ios (second try)
+    needs: ios
+    # What a job that never got a machine is here; GitHub's documentation does
+    # not list it (seen in run 51056809203).
+    if: always() && needs.ios.result == 'abandoned'
+    runs-on: macos-15
+    timeout-minutes: 120
+    steps: *ios_steps
+
   report:
     name: report
-    needs: [android, ios]
-    # Whatever became of them: a job that ran into its time limit ends as
-    # cancelled, and for one that never got a machine neither 'failure' nor
-    # 'cancelled' was here to be found (ios in run 51047824570).
-    if: always() && github.event_name == 'push' && (needs.android.result != 'success' || needs.ios.result != 'success')
+    needs: [android, ios, ios-again]
+    if: always() && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       issues: write
     steps:
-      - name: open an issue for the integration on-call
+      - name: tell the integration on-call
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           SHA: ${{ github.sha }}
+          ANDROID: ${{ needs.android.result }}
+          IOS: ${{ needs.ios.result == 'abandoned' && needs.ios-again.result || needs.ios.result }}
         run: |
-          gh api "repos/$GITHUB_REPOSITORY/issues" \
-            -f title="手机编译失败：${SHA:0:7}" \
-            -f body="mobile-build 在 main 的 ${SHA} 上失败，请集成值守分诊，交给引入问题的工作包。运行记录：$RUN_URL" \
-            -f "labels[]=wp0"
+          issues="repos/$GITHUB_REPOSITORY/issues"
+          # Without this list a second issue may open, but none goes missing.
+          open=$(gh api "$issues?state=open&labels=wp0&per_page=100" --jq '.[] | "\(.number) \(.title)"' || true)
+          failed=
+          # platform <name> <result>
+          platform() {
+            local title="手机编译没有等到机器：$1" number
+            number=$(sed -n "s/^\([0-9]*\) $title\$/\1/p" <<<"$open" | head -n 1)
+            case "$2" in
+              success)
+                if [ -n "$number" ]; then
+                  gh api "$issues/$number/comments" --silent -f body="main 的 $SHA 上编译通过了：$RUN_URL"
+                  gh api -X PATCH "$issues/$number" --silent -f state=closed
+                fi
+                ;;
+              skipped) ;; # a manual run of the other platform
+              abandoned)
+                if [ -z "$number" ]; then
+                  gh api "$issues" --silent -f title="$title" -f "labels[]=wp0" \
+                    -f body="mobile-build 在 main 的 $SHA 上没有编 $1：GitHub 的机器不够，任务没有等到就被放弃了，不是代码的问题。以后在 main 上编译通过时，这个 issue 会自动关闭；等不及就在 main 上手动触发 mobile-build。运行记录：$RUN_URL"
+                fi
+                ;;
+              # Also a job that ran into its time limit: it ends as cancelled.
+              *) failed+="${failed:+、}$1" ;;
+            esac
+          }
+          platform Android "$ANDROID"
+          platform iOS "$IOS"
+          if [ -n "$failed" ]; then
+            gh api "$issues" --silent -f title="手机编译失败：${SHA:0:7}" -f "labels[]=wp0" \
+              -f body="mobile-build 在 main 的 $SHA 上失败（${failed}），请集成值守分诊，交给引入问题的工作包。运行记录：$RUN_URL"
+          fi
