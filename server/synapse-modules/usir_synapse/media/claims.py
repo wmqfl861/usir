@@ -10,8 +10,9 @@ together:
 1. the file's size (``media.max_file_bytes``),
 2. the community's file space on this server: the claims of this server's accounts in
    the community (``media.community_bytes``),
-3. the member's usage in the community (``media.member_bytes``, scaled for the account),
-4. the account's total (``media.account_bytes``, scaled for the account).
+3. the member's usage in the community (``media.member_bytes``),
+4. the account's total (``media.account_bytes``, the one with a low tier for new
+   accounts: docs/adr/0005-usage-limits.md).
 
 The address must be one this account reserved here and has not uploaded to yet
 (Synapse's admin API tells the uploader and whether content arrived). A community file
@@ -338,10 +339,9 @@ class Claims:
         account = await self._usage.scale(user_id, limits.account)
         checks = [("account", account, used.account)]
         if space_id is not None:
-            member = await self._usage.scale(user_id, limits.member)
             checks += [
                 ("community", limits.community, used.community),
-                ("member", member, used.member),
+                ("member", limits.member, used.member),
             ]
         for scope, limit, held in checks:
             if held + size > limit:

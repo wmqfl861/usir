@@ -604,9 +604,13 @@ def parse_status(content: Any) -> Status:
 # Extra fields
 
 
-def cause(event_id: str) -> dict[str, Any]:
-    """The ``org.usir.cause`` value naming the event that caused an action."""
-    return {"v": 1, "event_id": event_id}
+def cause(event_id: str, error: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    """The ``org.usir.cause`` value naming the event that caused an action. ``error``: why
+    the action undid that event, as this server would have refused it (``joins``)."""
+    value: dict[str, Any] = {"v": 1, "event_id": event_id}
+    if error is not None:
+        value["error"] = dict(error)
+    return value
 
 
 def retention_content(days: int) -> dict[str, Any]:
