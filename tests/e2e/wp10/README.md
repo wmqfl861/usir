@@ -1,11 +1,12 @@
 # WP10 的端到端检查
 
-`usir-cli` 还不能驱动这里的步骤，所以先用只依赖 Python 标准库的脚本，直接调用两台开发服务器的 Matrix 客户端接口。等 `usir-cli` 支持了，再改写成它的测试。
+`usir-cli` 还不能驱动这里的步骤，所以先用只依赖 Python 标准库的脚本，直接调用开发服务器的 Matrix 客户端接口。等 `usir-cli` 支持了，再改写成它的测试。
 
 | 脚本 | 检查什么 | 对应 |
 | --- | --- | --- |
 | `directory_loop.py` | 目录的闭环：hs1 上的社群上架后经 hs1 和 hs2 的转发都搜得到，卡片内容正确，改名后更新；另一台服务器冒名提交不被收录；下架后搜不到、上架资料接口答 404；两台服务器的日志里没有搜索词，目录服务的日志和数据库里没有账号和地址。共 27 项 | 验收标准第 1、2、5 条 |
 | `server_blocking.py` | hs1 的运营者经管理接口屏蔽 hs2 以后挡得住和挡不住的情形：hs1 的入口代理拒绝 hs2 的联邦请求，别的服务器照常；本服务器的用户退出 hs2 的房间和与它的私聊、留在自己的社群；解除后 hs2 马上补发积压的事件，退出的不拉回；hs1 重启时 hs2 得到的是 5xx，不是拒绝。共 46 项，约 30 秒 | 验收标准第 8 条，[ADR 0004](../../../docs/adr/0004-server-blocking.md) |
+| `interop.py` | 互通的默认设置。hs3 是一台不带 U社 模块的 Matrix 服务器：默认情况下 hs1 的用户看不到它上面的社群的预览、加入后马上退出、再加入直接被拒，和它的用户之间两个方向都建不了私聊，它的用户进不了 hs1 上的社群；hs1 的运营者经管理接口改成与所有服务器互通以后，这些马上都能用，改回去也马上生效，已经是成员的不退出；三台服务器都在的房间里，hs2 与所有服务器互通、hs1 是默认设置时，两边看到的成员和消息不同。共 40 项，约 40 秒 | 验收标准第 9 条，R05-16，[ADR 0004](../../../docs/adr/0004-server-blocking.md) |
 | `accounts.py` | hs1 的运营者经管理接口暂停、恢复和停用账号：暂停后 Synapse 和模块都拒绝她的操作，她仍能阅读和撤回自己的消息，申诉期内不能停用，名下有社群的不能停用，停用后令牌失效、不能再暂停或恢复，日志里没有备注。共 25 项 | 验收标准第 12 条 |
 | `closure.py` | 两台服务器的运营者经管理接口关闭社群：hs1 关不了建在 hs2 上的社群，关闭本服务器的社群以后 hs2 上的成员被移出、不能再关一次，群主随后可以停用；日志里没有备注。共 15 项 | 验收标准第 12 条 |
 | `media.py` | 两台服务器的运营者经管理接口隔离和删除文件：隔离只影响本服务器，另一台的副本照常；只能删本服务器的文件，删后再删答 404，另一台已有的副本仍在（挡不住）；没有后台会话什么都改不了；日志里没有备注。共 25 项 | 验收标准第 12 条 |
@@ -80,7 +81,7 @@ npm run delete-account
 
 依赖只有 `playwright`（Apache-2.0），版本写死在 `package.json` 和 `package-lock.json` 里，Node 的版本在 `.nvmrc`，和 `web/admin` 一样。`npm run licenses` 用 `web/admin/tools/check-licenses.ts` 检查 lockfile 里的许可。已经装好别的 Chromium 时，`USIR_E2E_CHROMIUM=<可执行文件>` 让脚本用它，不用 Playwright 下载的。
 
-`devenv.py` 是几个脚本共用的部分：两台开发服务器和目录服务的地址、开发环境的登录、后台会话、请求、加密消息的生成和发送、`docker compose` 和结果的输出。
+`devenv.py` 是几个脚本共用的部分：开发服务器和目录服务的地址、开发环境的登录、hs3 的注册和启动、后台会话、请求、加密消息的生成和发送、`docker compose` 和结果的输出。
 
 运行：
 
@@ -88,6 +89,7 @@ npm run delete-account
 tools/dev/env.sh up
 python3 tests/e2e/wp10/directory_loop.py
 python3 tests/e2e/wp10/server_blocking.py
+python3 tests/e2e/wp10/interop.py
 python3 tests/e2e/wp10/accounts.py
 python3 tests/e2e/wp10/closure.py
 python3 tests/e2e/wp10/media.py
@@ -97,9 +99,10 @@ python3 tests/e2e/wp10/handover.py
 python3 tests/e2e/wp10/announcements.py
 ```
 
-全部通过时打印 `ALL PASS`，退出码为 0。本机分别约 20 秒、30 秒、10 秒、20 秒、12 秒、16 秒、15 秒、40 秒和 5 秒。
+全部通过时打印 `ALL PASS`，退出码为 0。本机分别约 20 秒、30 秒、40 秒、10 秒、20 秒、12 秒、16 秒、15 秒、40 秒和 5 秒。
 
 - `server_blocking.py` 开始时重启一次 hs1，让它重新探测 hs2（探测结果记 1 天），也让它跑这份代码里的模块。屏蔽和解除都经 hs1 的管理接口，后台会话用 `tools/dev/env.sh admin hs1 link` 签发的一次性链接换来，脚本不打印链接和 Cookie；结束时不论成败都移除这条屏蔽，开始时也先清掉上次没清的。
+- `interop.py` 自己启动 hs3 和它的入口代理，结束时停掉（容器留着，日志还看得到，`env.sh down` 才删）；原来就开着的不停。开始时重启 hs1 和 hs2：找不到一台服务器要记 1 小时，它是不是 U社 服务器也记 1 小时到 1 天。hs1 和 hs2 的 `governance.interoperate_with_all_servers` 结束时不论成败都改回关。
 - 每次运行都建新的账号，账号名带时间戳，不用真实的个人信息。社群的简介里带一个每次不同的字母串，搜索只找这一次建的社群；结束时不论成败都下架。
 - `accounts.py` 开始时也重启一次 hs1。后半段把申诉期设为 0，结束时不论成败都改回原值，carol 也恢复；dave 被停用，这不能撤销，所以每次都是新账号。
 - `closure.py` 开始时重启 hs1 和 hs2，hs1 的申诉期在最后设为 0，结束时改回原值。
@@ -108,5 +111,5 @@ python3 tests/e2e/wp10/announcements.py
 - `reports.py` 开始时重启 hs1 和 hs2。它要 hs1 的证据密钥（模块配置 `governance.evidence_key_path`），`tools/dev/env.sh up` 给 hs1 和 hs2 各生成一把（#145）；没有时 hs1 只留核对结果、不留内容，解密那几项不通过。加密消息在 hs1 的容器里用 `megolm_sender.py` 生成（容器里有 `cryptography`），脚本不打印会话密钥。被举报的社群结束时不论成败都下架。
 - `handover.py` 开始时重启 hs1 和 hs2。它和 `reports.py` 一样要证据密钥，hs1 和 hs2 各用自己的那把；没有时 hs2 收到的只有核对结果，看原文那一项不通过。第一个被举报的社群一开始就设为不上架；第二个上架目录，结束时不论成败都下架。加密消息同样在 hs1 的容器里生成，会话密钥不打印。
 - `announcements.py` 中途重启一次 hs1。hs1 上原有的公告留着、算进限额，剩下的地方不够时开始就停下；这一次发的公告不论成败结束时都撤下。不要和 `browser/settings.mjs` 同时跑，两者都在 hs1 上发公告。
-- `server_blocking.py`、`accounts.py`、`closure.py`、`media.py`、`community_blocking.py`、`reports.py`、`handover.py` 和 `announcements.py` 要重启服务器。
-- `reports.py`、`handover.py`、`directory_admin.py`、`browser/console.mjs`、`browser/directory.mjs`、`browser/governance.mjs`、`browser/settings.mjs` 和 `browser/delete-account.mjs` 由 WP0 接进了每晚的端到端流水线（#145、#156、#251、#124、#271、#290、#302、#353），别的现在手动运行。
+- `server_blocking.py`、`interop.py`、`accounts.py`、`closure.py`、`media.py`、`community_blocking.py`、`reports.py`、`handover.py` 和 `announcements.py` 要重启服务器。
+- `reports.py`、`handover.py`、`directory_admin.py`、`browser/console.mjs`、`browser/directory.mjs`、`browser/governance.mjs`、`browser/settings.mjs` 和 `browser/delete-account.mjs` 由 WP0 接进了每晚的端到端流水线（#145、#156、#251、#124、#271、#290、#302、#353），`server_blocking.py` 和 `interop.py` 也在里面，别的现在手动运行。

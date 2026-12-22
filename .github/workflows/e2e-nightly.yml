@@ -149,6 +149,15 @@ jobs:
       - name: server blocking (WP10)
         if: ${{ !cancelled() && steps.up.outcome == 'success' }}
         run: python tests/e2e/wp10/server_blocking.py
+      # WP10: hs3, a Matrix server without the U社 module, runs for this step only:
+      # by default hs1's users can neither join a community there nor start a
+      # private chat with its users, with hs1's setting on they can, and what one
+      # server shows of a room that all three are in (tests/e2e/wp10/README.md);
+      # 40 checks, about 40 s. It restarts hs1 and hs2 first and puts their
+      # setting back, also when it fails. It prints neither links nor cookies.
+      - name: interoperation with other Matrix servers (WP10)
+        if: ${{ !cancelled() && steps.up.outcome == 'success' }}
+        run: python tests/e2e/wp10/interop.py
       # Suites that measure the configuration baseline come last: the same
       # environment restarts the homeservers with the baseline's rate limits.
       - name: restart the homeservers with the baseline rate limits
@@ -245,7 +254,7 @@ jobs:
         run: npm run delete-account
       - name: logs
         if: failure()
-        run: docker compose -f server/deploy/dev/compose.yaml logs --no-color
+        run: docker compose -f server/deploy/dev/compose.yaml --profile hs3 logs --no-color
       - name: clean up
         if: always()
         run: tools/dev/env.sh reset

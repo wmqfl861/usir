@@ -238,6 +238,53 @@ services:
       usir-dev:
         ipv4_address: 10.231.0.21
 
+  # ---- hs3.usir.test (profile "hs3") ------------------------------------------
+  # A Matrix server without the U社 module, for what hs1 and hs2 do with servers
+  # that are not U社 ones (WP10). It starts only when named, tools/dev/env.sh up
+  # hs3; tests/e2e/wp10/interop.py starts and stops it itself. The images are
+  # those of hs1. It mounts neither the modules nor any of their keys, keeps its
+  # data in SQLite, and has a proxy of its own that asks no module.
+  hs3-ingress:
+    <<: *ingress
+    profiles: [hs3]
+    depends_on:
+      hs1-ingress:
+        condition: service_healthy
+    environment:
+      USIR_SERVER_NAME: hs3.usir.test
+      USIR_UPSTREAM: hs3:8008
+    volumes:
+      - ./ingress/Caddyfile.plain:/etc/caddy/Caddyfile:ro
+      - ingress-data:/data
+    networks:
+      usir-dev:
+        aliases: [hs3.usir.test]
+
+  hs3:
+    <<: *synapse
+    profiles: [hs3]
+    depends_on:
+      # Synapse reads the CA of the ingress proxies at start-up.
+      hs3-ingress:
+        condition: service_healthy
+    entrypoint:
+      - /bin/sh
+      - -c
+      - >-
+        mkdir -p /data/media_store &&
+        install -m 0644 /ingress/caddy/pki/authorities/local/root.crt /data/ingress-ca.crt &&
+        chown -R 991:991 /data &&
+        exec /start.py run
+        --config-path /config/hs3.yaml
+        --config-path /config/limits-loose.yaml
+    volumes:
+      - ./synapse:/config:ro
+      - hs3-data:/data
+      - ingress-data:/ingress:ro
+    ports:
+      - "127.0.0.1:8010:8008"
+    networks: [usir-dev]
+
   # ---- The community directory (C6, WP10) -------------------------------------
   # Built from server/directory/Dockerfile; env.sh up builds it every time, from
   # the layer cache when nothing changed. Its configuration is
@@ -370,6 +417,7 @@ volumes:
   hs1-data: {}
   hs2-db: {}
   hs2-data: {}
+  hs3-data: {}
   ingress-data: {}
   directory-db: {}
   admin-ui: {}
