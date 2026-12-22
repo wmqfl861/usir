@@ -378,6 +378,36 @@ def test_a_server_without_the_module_is_previewed_from_the_matrix_room_summary()
         assert preview(hs2, "elsewhere.test", "!far")["join_mode"] == mode
 
 
+def test_a_server_without_the_module_met_for_the_first_time_is_refused() -> None:
+    # The policy lets it through until it is asked again. By default this server does
+    # not deal with it: whoever joined from the card would leave again at once.
+    hs2, federation = federated()
+    federation.answer = pv.RemoteRefused(404, None)  # Synapse answers with a web page
+    federation.summary = {"room_id": "!far", "room_type": "m.space", "name": "外面的社群"}
+    policy = FakePolicy()
+    hs2.module.ctx.policy.install(policy, owner="test")
+    policy.strange_servers.add("elsewhere.test")
+    error = refused(preview, hs2, "elsewhere.test", "!far")
+    assert (error.code, error.errcode) == (403, "USIR_GOVERNANCE_SERVER_BLOCKED")
+    assert federation.fetched == [("elsewhere.test", "!far")] and federation.summaries == []
+    # Known now, so not even asked for the community.
+    error = refused(preview, hs2, "elsewhere.test", "!far")
+    assert (error.code, error.errcode) == (403, "USIR_GOVERNANCE_SERVER_BLOCKED")
+    assert len(federation.fetched) == 1
+
+
+def test_a_server_with_the_module_is_not_asked_what_it_is() -> None:
+    hs1 = start_server(HS1)
+    space_id = hs1.create_community("owner")
+    hs2, _ = federated(hs1)
+    policy = FakePolicy()
+    hs2.module.ctx.policy.install(policy, owner="test")
+    policy.strange_servers.add(HS1)  # nobody asks, so this never comes out
+    assert preview(hs2, HS1, space_id)["join_mode"] == preview(hs1, HS1, space_id)["join_mode"]
+    assert refused(preview, hs2, HS1, "!unknown").errcode == "USIR_COMMUNITY_NOT_FOUND"
+    assert policy.strange_servers == {HS1}
+
+
 def test_a_room_summary_that_is_not_a_space_or_not_there_is_not_found() -> None:
     hs2, federation = federated()
     federation.answer = pv.RemoteRefused(404, "M_UNRECOGNIZED")

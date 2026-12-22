@@ -7,12 +7,13 @@ import pytest
 
 from usir_synapse import UsirModule
 from usir_synapse.common.policy import Policy, server_of
-from usir_synapse.common.testing import FakeAdminApi, FakeModuleApi, FakePolicy
+from usir_synapse.common.testing import FakeAdminApi, FakeModuleApi, FakePolicy, resolve
 
 
 def test_without_governance_everything_is_allowed() -> None:
     policy = Policy()
     assert policy.server_allowed("hs2.usir.test")
+    assert resolve(policy.server_allowed_now("hs2.usir.test"))
     assert not policy.community_blocked("!space:hs2.usir.test")
 
 
@@ -28,6 +29,17 @@ def test_an_installed_policy_decides() -> None:
     assert not policy.community_blocked("!other:hs2.usir.test")
 
 
+def test_a_server_not_met_yet_is_allowed_until_it_is_asked() -> None:
+    policy = Policy()
+    fake = FakePolicy()
+    policy.install(fake, owner="wp10")
+    fake.strange_servers.add("matrix.example")
+    assert policy.server_allowed("matrix.example")
+    assert not resolve(policy.server_allowed_now("matrix.example"))
+    assert not policy.server_allowed("matrix.example")
+    assert resolve(policy.server_allowed_now("hs2.usir.test"))
+
+
 def test_only_one_policy() -> None:
     policy = Policy()
     policy.install(FakePolicy(), owner="wp10")
@@ -40,12 +52,16 @@ def test_answers_are_booleans() -> None:
         def server_allowed(self, server_name: str) -> bool:
             return 1  # type: ignore[return-value]
 
+        async def server_allowed_now(self, server_name: str) -> bool:
+            return 0  # type: ignore[return-value]
+
         def community_blocked(self, space_id: str) -> bool:
             return None  # type: ignore[return-value]
 
     policy = Policy()
     policy.install(Loose(), owner="test")
     assert policy.server_allowed("x") is True
+    assert resolve(policy.server_allowed_now("x")) is False
     assert policy.community_blocked("!s:x") is False
 
 

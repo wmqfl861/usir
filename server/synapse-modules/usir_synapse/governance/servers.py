@@ -289,9 +289,9 @@ class ServerPolicy:
         return known
 
     async def allowed_now(self, server_name: str) -> bool:
-        """Like ``allowed`` but probes first when there is no fresh answer; for joins
-        and invites, which a person waits for anyway. Unreachable counts as allowed:
-        the join or invite then fails on its own."""
+        """Like ``allowed`` but probes first when there is no fresh answer; for what a
+        person waits for anyway: joins and invites, previews and new private chats.
+        Unreachable counts as allowed: what was asked for then fails on its own."""
         known = self._known(server_name)
         if known is None:
             known = await self.probe.probe(server_name)
