@@ -59,7 +59,7 @@
   - 解封 9 步的顺序和原因码，读不到分三种：格式更新的（同账号另一台设备上更新的 App 写的）当作没有记录、绝不改写；别的记录密钥封的，用存档里的那把时同样绝不改写（本机的可能旧了），用秘密存储里现在的那把时是更换或重置之前留下的、谁也读不了，可以改写，免得重置秘密存储之后旧记录一直占着位置；其余的可以改写。
   - 样例 `contracts/testvectors/sealed/sealed.json`：派生 2 条、封装 4 条、解封 51 条，每一步都有反例，还有换了房间、账号、用途和记录密钥的情形。参考实现用 PyNaCl（libsodium），`tools/tests/test_testvectors_wp4.py` 用 OpenSSL 的 ChaCha20-Poly1305 和另写的 HChaCha20 另写了一套读法，结果一致。Schema 加了 `kid`，`org.usir.dm.peer` 的样例按新格式重新加密，明文不变（WP5 的文件）；`tools/tests/test_examples.py` 跟着改成先派生（WP0 的文件）。
   - 替身的解封按同样的顺序：字段多了、不是 `usir-sealed-v` 开头的格式都是 `Unreadable`，密钥编号先于随机数检查；替身记下用过的记录密钥，`set_record_key_available(false)` 表示打不开账号现在的秘密存储。
-  - Rust 的实现随 `IdentityProvider` 的真实实现做（下一步第 2 条）。
+  - Rust 的实现在 `core/usir-security` 的 `sealed`，见下面加密记录的 Rust 实现一条。
 - 按审核线程对 #294 的复核改了身份声明、当面核对和 C2（#422）：
   - 声明加交叉签名主密钥的签名 `master_sig`（复核的重要 1，做法 (b)）：先由主密钥签去掉 `sig` 和 `master_sig` 的部分，再由当前密钥签整份。核对多出第 13 步 `bad_master_sig`，在主公钥的比较之前，所以 `master_key_mismatch` 只出现在两把签名都对的声明上。主密钥的私钥从密钥存储的 `m.cross_signing.master` 读出（WP3 的 `cross_signing_master_secret`），签名之前推出公钥逐字节比较。样例加了 8 条（`master-sig-*`、`bound-to-another-master-key`、`forked-with-the-real-master-key` 等），Schema 和事件里的示例重新签名，`usir-security` 加了 `MasterSigningKey`。
   - 当面核对（做法 (a) 也做了）：用户二维码带当前密钥（链接的 PR），`verify_in_person` 收 `ScannedIdentity`，只接受以扫到的当前密钥结尾的链；“没有绑定”时记下扫到的当前密钥，之后第一次见到的声明拿它比较（复核后来补的建议）。只认当面扫码，Matrix 的用户验证不算（一般 5；项目方 2026-12-19 定：只认当面扫码，比对表情不算）；“没有绑定”的账号发来的私聊邀请也不接受，`confirm_contact` 答 `NOT_CONFIRMABLE`（一般 6）；没有主公钥的账号不能私聊（建议 5）。identity.md 加了“当面核对”一节。
@@ -84,11 +84,15 @@
   - 按审核线程对 #422 的两轮评审改的：每次重置或者取回交叉签名，C2 都在换私钥之前取消进行中的设备核对、清掉本机对自己其他设备的本机信任，换好之后、新建备份之前清空秘密收件箱（T30：比对过表情的旧手机在重置之后还能要到新的秘密，matrix-sdk 0.20.1 上确认成立）；重做重置时只认本机提交之前记下的那把新主公钥，记录属于这一次更换，一把也不持有的重新重置；往旧的备份上传从提交之前就停；`recover` 的每一种错误怎么办写成一张表（“恢复”），没有更换过密钥的账号重建之前先问用户，请求失败不算读不到；自查先报 `leaked` 和 `foreign`，不管绑定哪把主公钥、本机这时能不能发布，`Foreign` 带 `names_master_key`，发布同时答 `CROSS_SIGNING_NOT_RESET` 时两件都做；R3 写明私聊里登记新规则、丢弃外发会话还要 WP5 和 WP3 做。
   - 替身的测试（`identity::tests`）42 个，没有标成 `ignore` 的。`whatever_the_server_shows_nothing_from_before_a_rotation_is_used` 连着更换两次，每一步之后把写过的每一份任意组合摆回去；`walk` 是审核线程写的随机走法，服务器在每两次回答之间都可以换说法，几台手机互相接手，还留着旧密钥的手机也在里面（`WALKS`、`STEPS`、`WALK_FROM` 可以加长）。故意把规则改坏 15 处，再加随机走法里的 4 处（留着以前的信任、有哪把就写哪把、上一次的记录没有清掉），每一处都有测试不通过。
   - 要 WP3 在 C2 补的：第 2 步的写法、只读过渡秘密的链、不查齐不齐就换默认密钥、只写三把交叉签名私钥、用过渡秘密里的备份密钥取回旧版本、收尾和放弃，停下和恢复发送，停下往旧的备份上传（`reset_key_backup` 现在会先把旧的版本传完，更换时不能这样）；每次换私钥时清掉以前的信任，提交之前交出新的主公钥；连同一条一致性测试：每一步之后把新密钥下面的密文全部解开，没有一份是旧值。
+- 加密记录的 Rust 实现 `core/usir-security` 的 `sealed`（代替 #374；停工期间由接续的开发代理补上建议 5，原线程和审核线程回来后逐行看过，没有要改的代码，审核线程拿随机输入和参考实现比过 16 万次，结果相同）：
+  - 派生的两个标签、附加数据、封装和解封 9 步按 sealed-record.md，原因码和样例一致。XChaCha20-Poly1305 用 RustCrypto 的 `chacha20poly1305` 0.11.0：工作区的根文件加了这一项，锁文件里本来就有（vodozemac、matrix-sdk-store-encryption 和 usir-p2p 用的 snow 都依赖它），`tools/ci/core_deps.py` 的规则照样满足。
+  - `seal` 自己从 `usir_types::Rng` 取随机数，调用方给不出重复的；`RecordKey` 不能 `Clone`，`from_bytes` 按引用收密钥，`Debug` 只显示 `RecordKey(..)`；从秘密读记录密钥不经过没清零的缓冲区，加密密钥派生进会清零的内存。HKDF、HMAC、Poly1305 和 XChaCha20 自己留在栈上、清零不了的几样，在 `cipher` 和 `expand` 的说明里照实写明。
+  - 复核的建议 5：封装对象也按规范 JSON 的限制读，读不了的是 `malformed`，不再当作更新的格式。样例的解封加 2 条（共 53 条），新增按原文解封的 `texts` 9 条，Rust 的 `open_text` 读原文。Python 的两套实现、Rust 和替身给出相同的结果，替身只对照在前 3 步就有结论的情形（它的密钥编号和加密是假的）；替身顺带改了第 3 步的顺序：三个字段先确认是字符串，再看密钥编号。
 
 ## 下一步
 
 1. C1 的 `open_link` 带上入口之后（0B 第二步），写按入口处理的核心库测试（`wp4-links.md` 的 T1、T2、T10、T12）。
-2. `IdentityProvider` 的真实实现：种子和更换做到哪一步放进 `SecretStore`，链的记忆、签好的声明和记录密钥放进存档，加密记录按 `usir-sealed-v1`（用 RustCrypto 的 XChaCha20-Poly1305，跑 `sealed/sealed.json`；工作区的根文件里加 `chacha20poly1305`，锁文件里已有 0.11.0）；替身和真实实现跑同一套一致性测试。更换要用 WP3 的方法（上面“更换密钥的做法”最后一条）。要 WP3 在 `MatrixGateway` 里补读写资料字段（`org.usir.identity`），在 `CryptoGateway` 里补验证状态、恢复密钥、密钥存储里的自定义密钥（`org.usir.record_key`）、身份和设备变化的事件。
+2. `IdentityProvider` 的真实实现：种子和更换做到哪一步放进 `SecretStore`，链的记忆、签好的声明和记录密钥放进存档，加密记录用 `usir-security` 的 `sealed`，经 SDK 取到的账号数据按 JSON 原文交给 `open_text`；替身和真实实现跑同一套一致性测试。更换要用 WP3 的方法（上面“更换密钥的做法”最后一条）。要 WP3 在 `MatrixGateway` 里补读写资料字段（`org.usir.identity`），在 `CryptoGateway` 里补验证状态、恢复密钥、密钥存储里的自定义密钥（`org.usir.record_key`）、身份和设备变化的事件。
 3. 举报证据的会话导出：WP3 在 #266 给 `CryptoGateway` 加上了 `export_room_keys`（每个会话一份 C3 的 `MegolmEvidence`），WP4 把它接进核心库的举报流程（ADR 0003）。
 4. 密钥文件、联系人清单的格式细节和样例；秘密 `org.usir.identity_chain` 和过渡秘密 `org.usir.key_rotation` 的 Schema、样例（按原文）和 Rust、Python 的读法，在下一个 PR 里。
 5. 验证 09（换手机时的迁移与恢复）：两台命令行客户端在开发环境里试备份文件、从服务器恢复（恢复密钥、恢复密码、旧设备）、只读导入和面对面迁移的可行性，写报告。
@@ -98,7 +102,7 @@
 
 ## 已经达到的验收标准
 
-- 第 1 条：Rust（`core/usir-security/tests/vectors.rs`）和 Python（参考实现，以及 `tools/tests/test_testvectors_wp4.py` 另写的复核）对账号 ID、签名、身份声明、更换链、持有证明、登录和二次验证的签名、第三方登录的随机数和链接的同一组样例给出相同的结果。WP1 的服务器对 `identity/key-login.json` 的 15 条样例跑过（#196），作为登录和二次验证的应答都和样例一致。官网的跳转页（WP10 的 `web/site/src/links.ts`）对 `links/links.json` 里 `web` 为真的 65 条给出相同的结果（`web/site/test/links.test.ts`，原样的和浏览器改写过的；真浏览器里的 `tests/e2e/wp10/browser/site.mjs`）。加密记录的样例 `sealed/sealed.json` 现在由 Python 的两套实现核对，Rust 随真实实现补上。
+- 第 1 条：Rust（`core/usir-security/tests/vectors.rs`）和 Python（参考实现，以及 `tools/tests/test_testvectors_wp4.py` 另写的复核）对账号 ID、签名、身份声明、更换链、持有证明、登录和二次验证的签名、第三方登录的随机数和链接的同一组样例给出相同的结果。WP1 的服务器对 `identity/key-login.json` 的 15 条样例跑过（#196），作为登录和二次验证的应答都和样例一致。官网的跳转页（WP10 的 `web/site/src/links.ts`）对 `links/links.json` 里 `web` 为真的 65 条给出相同的结果（`web/site/test/links.test.ts`，原样的和浏览器改写过的；真浏览器里的 `tests/e2e/wp10/browser/site.mjs`）。加密记录的样例 `sealed/sealed.json` 由 Python 的两套实现和 Rust（`usir-security` 的 `sealed`）核对，结果一致。
 - 第 4 条的格式部分：任何一个字段改动、主公钥不符、主密钥的签名不对、链断开都核对失败并给出原因（样例 `identity/declarations.json` 的 `changed-*`、`master-key-mismatch`、`master-sig-*`、`chain-*`）。App 里的显示还没做。
 
 ## 没有解决的问题

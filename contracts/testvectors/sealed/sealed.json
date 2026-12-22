@@ -4,7 +4,7 @@
   "license": "AGPL-3.0-only",
   "name": "sealed/sealed.json",
   "spec": "contracts/formats/sealed-record.md",
-  "description": "usir-sealed-v1: the encryption key and key ID derived from each record key (derive), sealing records with the nonce given (seal), and opening them (open, with the reason code of the first check that fails). keys holds the record keys by name; every case names the key, ctx, user_id and room_id of the reader. Public test values only.",
+  "description": "usir-sealed-v1: the encryption key and key ID derived from each record key (derive), sealing records with the nonce given (seal), and opening them (open, with the reason code of the first check that fails). texts holds envelopes as JSON text, opened after a strict parse: a parse that fails, or a value outside the limits of canonical JSON, is malformed. keys holds the record keys by name; every case names the key, ctx, user_id and room_id of the reader. Public test values only.",
   "keys": {
     "record": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
     "other": "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8"
@@ -246,6 +246,36 @@
       "user_id": "@uaaaaaaaaaaaaaaaa:hs1.usir.test",
       "room_id": "!pR7tY1uI3oP5aS7dF9gH1jK3lZ5xC7vB9nM1qW3eR5t",
       "sealed": "r7-oT-MY8Rg_zo6n_zyGGKym8k9erEyjQX4BfckLzbC-3vNhRweqrdb_9qkvF7-zprOEBxYs2iTntgkbfEWJ8o9baW5r4TVFz4Ijs6KfBpRj1R05NumN7OJ2XLlgBRRL3d0JtvZGlaEH2l5Oj0BDQuK8VYxjGKFIWFw1AAYc1d2Ca66A0eQ1zwVAJ5MQg-SMCAI9qv7OE80eV5NXX-a8_8G1Sv88EvsW_tgfYbNQhruZdXHo0yFL73jb1gylimdzO6AUKhCI5jvz-3iKpRh5CkC5k6tTj3xyJDzy1T_I-BJIOTqf7fgwGc30Oa2up41jWbfgZ5JTkcs6731UuITDoXWTVsSQ9S8KGILQWjhdwUzXXbRVGSuBlmX6Io-5bJ2ddrfaSwbEJX78SblQRudqWfyLn-eMt4aRyxKx60xB81jcZUrnPA_rYwGZZLWSlMGH1N7tmhJYq4DPDfIP48A2kRgqkYsqig",
+      "result": "malformed"
+    },
+    {
+      "id": "v-out-of-range",
+      "note": "An integer beyond the limits of canonical JSON: malformed, not a newer format.",
+      "key": "record",
+      "ctx": "usir:dm-peer:v1",
+      "user_id": "@uaaaaaaaaaaaaaaaa:hs1.usir.test",
+      "room_id": "!pR7tY1uI3oP5aS7dF9gH1jK3lZ5xC7vB9nM1qW3eR5t",
+      "sealed": {
+        "v": 9007199254740992,
+        "format": "usir-sealed-v1",
+        "kid": "sxpLxk61JMg",
+        "nonce": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYX",
+        "ciphertext": "r7-oT-MY8Rg_zo6n_zyGGKym8k9erEyjQX4BfckLzbC-3vNhRweqrdb_9qkvF7-zprOEBxYs2iTntgkbfEWJ8o9baW5r4TVFz4Ijs6KfBpRj1R05NumN7OJ2XLlgBRRL3d0JtvZGlaEH2l5Oj0BDQuK8VYxjGKFIWFw1AAYc1d2Ca66A0eQ1zwVAJ5MQg-SMCAI9qv7OE80eV5NXX-a8_8G1Sv88EvsW_tgfYbNQhruZdXHo0yFL73jb1gylimdzO6AUKhCI5jvz-3iKpRh5CkC5k6tTj3xyJDzy1T_I-BJIOTqf7fgwGc30Oa2up41jWbfgZ5JTkcs6731UuITDoXWTVsSQ9S8KGILQWjhdwUzXXbRVGSuBlmX6Io-5bJ2ddrfaSwbEJX78SblQRudqWfyLn-eMt4aRyxKx60xB81jcZUrnPA_rYwGZZLWSlMGH1N7tmhJYq4DPDfIP48A2kRgqkYsqig"
+      },
+      "result": "malformed"
+    },
+    {
+      "id": "newer-format-out-of-range",
+      "note": "A newer format keeps to the limits of canonical JSON too.",
+      "key": "record",
+      "ctx": "usir:dm-peer:v1",
+      "user_id": "@uaaaaaaaaaaaaaaaa:hs1.usir.test",
+      "room_id": "!pR7tY1uI3oP5aS7dF9gH1jK3lZ5xC7vB9nM1qW3eR5t",
+      "sealed": {
+        "v": 2,
+        "format": "usir-sealed-v2",
+        "box": 9007199254740992
+      },
       "result": "malformed"
     },
     {
@@ -971,6 +1001,110 @@
         "ciphertext": "R5V7XATew6shYswiNQhRa6FQjZwS1CQ"
       },
       "result": "room_mismatch"
+    }
+  ],
+  "texts": [
+    {
+      "id": "valid-text",
+      "note": "Whitespace and the order of the fields do not matter in the envelope.",
+      "key": "record",
+      "ctx": "usir:dm-peer:v1",
+      "user_id": "@uaaaaaaaaaaaaaaaa:hs1.usir.test",
+      "room_id": "!pR7tY1uI3oP5aS7dF9gH1jK3lZ5xC7vB9nM1qW3eR5t",
+      "text": "{\"v\": 1, \"format\": \"usir-sealed-v1\", \"kid\": \"sxpLxk61JMg\", \"nonce\": \"AAECAwQFBgcICQoLDA0ODxAREhMUFRYX\", \"ciphertext\": \"r7-oT-MY8Rg_zo6n_zyGGKym8k9erEyjQX4BfckLzbC-3vNhRweqrdb_9qkvF7-zprOEBxYs2iTntgkbfEWJ8o9baW5r4TVFz4Ijs6KfBpRj1R05NumN7OJ2XLlgBRRL3d0JtvZGlaEH2l5Oj0BDQuK8VYxjGKFIWFw1AAYc1d2Ca66A0eQ1zwVAJ5MQg-SMCAI9qv7OE80eV5NXX-a8_8G1Sv88EvsW_tgfYbNQhruZdXHo0yFL73jb1gylimdzO6AUKhCI5jvz-3iKpRh5CkC5k6tTj3xyJDzy1T_I-BJIOTqf7fgwGc30Oa2up41jWbfgZ5JTkcs6731UuITDoXWTVsSQ9S8KGILQWjhdwUzXXbRVGSuBlmX6Io-5bJ2ddrfaSwbEJX78SblQRudqWfyLn-eMt4aRyxKx60xB81jcZUrnPA_rYwGZZLWSlMGH1N7tmhJYq4DPDfIP48A2kRgqkYsqig\"}",
+      "result": "valid",
+      "record": {
+        "chain_end": {
+          "key": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",
+          "length": 0
+        },
+        "declaration_ts": 1797379200000,
+        "peer": "@kntpzws6lmootdoeeopwrjolmhcwhysu4:hs1.usir.test",
+        "peer_master_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+        "room_id": "!pR7tY1uI3oP5aS7dF9gH1jK3lZ5xC7vB9nM1qW3eR5t",
+        "source": "confirmed",
+        "updated_ts": 1797465600000,
+        "v": 1
+      }
+    },
+    {
+      "id": "v-float",
+      "note": "2.0 is no integer of canonical JSON: malformed, not a newer format.",
+      "key": "record",
+      "ctx": "usir:dm-peer:v1",
+      "user_id": "@uaaaaaaaaaaaaaaaa:hs1.usir.test",
+      "room_id": "!pR7tY1uI3oP5aS7dF9gH1jK3lZ5xC7vB9nM1qW3eR5t",
+      "text": "{\"v\": 2.0, \"format\": \"usir-sealed-v1\", \"kid\": \"sxpLxk61JMg\", \"nonce\": \"AAECAwQFBgcICQoLDA0ODxAREhMUFRYX\", \"ciphertext\": \"r7-oT-MY8Rg_zo6n_zyGGKym8k9erEyjQX4BfckLzbC-3vNhRweqrdb_9qkvF7-zprOEBxYs2iTntgkbfEWJ8o9baW5r4TVFz4Ijs6KfBpRj1R05NumN7OJ2XLlgBRRL3d0JtvZGlaEH2l5Oj0BDQuK8VYxjGKFIWFw1AAYc1d2Ca66A0eQ1zwVAJ5MQg-SMCAI9qv7OE80eV5NXX-a8_8G1Sv88EvsW_tgfYbNQhruZdXHo0yFL73jb1gylimdzO6AUKhCI5jvz-3iKpRh5CkC5k6tTj3xyJDzy1T_I-BJIOTqf7fgwGc30Oa2up41jWbfgZ5JTkcs6731UuITDoXWTVsSQ9S8KGILQWjhdwUzXXbRVGSuBlmX6Io-5bJ2ddrfaSwbEJX78SblQRudqWfyLn-eMt4aRyxKx60xB81jcZUrnPA_rYwGZZLWSlMGH1N7tmhJYq4DPDfIP48A2kRgqkYsqig\"}",
+      "result": "malformed"
+    },
+    {
+      "id": "v-one-float",
+      "note": "1.0 is not 1.",
+      "key": "record",
+      "ctx": "usir:dm-peer:v1",
+      "user_id": "@uaaaaaaaaaaaaaaaa:hs1.usir.test",
+      "room_id": "!pR7tY1uI3oP5aS7dF9gH1jK3lZ5xC7vB9nM1qW3eR5t",
+      "text": "{\"v\": 1.0, \"format\": \"usir-sealed-v1\", \"kid\": \"sxpLxk61JMg\", \"nonce\": \"AAECAwQFBgcICQoLDA0ODxAREhMUFRYX\", \"ciphertext\": \"r7-oT-MY8Rg_zo6n_zyGGKym8k9erEyjQX4BfckLzbC-3vNhRweqrdb_9qkvF7-zprOEBxYs2iTntgkbfEWJ8o9baW5r4TVFz4Ijs6KfBpRj1R05NumN7OJ2XLlgBRRL3d0JtvZGlaEH2l5Oj0BDQuK8VYxjGKFIWFw1AAYc1d2Ca66A0eQ1zwVAJ5MQg-SMCAI9qv7OE80eV5NXX-a8_8G1Sv88EvsW_tgfYbNQhruZdXHo0yFL73jb1gylimdzO6AUKhCI5jvz-3iKpRh5CkC5k6tTj3xyJDzy1T_I-BJIOTqf7fgwGc30Oa2up41jWbfgZ5JTkcs6731UuITDoXWTVsSQ9S8KGILQWjhdwUzXXbRVGSuBlmX6Io-5bJ2ddrfaSwbEJX78SblQRudqWfyLn-eMt4aRyxKx60xB81jcZUrnPA_rYwGZZLWSlMGH1N7tmhJYq4DPDfIP48A2kRgqkYsqig\"}",
+      "result": "malformed"
+    },
+    {
+      "id": "v-huge-integer",
+      "note": "2^63: beyond the limits of canonical JSON and of a signed 64-bit integer, not a newer format.",
+      "key": "record",
+      "ctx": "usir:dm-peer:v1",
+      "user_id": "@uaaaaaaaaaaaaaaaa:hs1.usir.test",
+      "room_id": "!pR7tY1uI3oP5aS7dF9gH1jK3lZ5xC7vB9nM1qW3eR5t",
+      "text": "{\"v\": 9223372036854775808, \"format\": \"usir-sealed-v1\", \"kid\": \"sxpLxk61JMg\", \"nonce\": \"AAECAwQFBgcICQoLDA0ODxAREhMUFRYX\", \"ciphertext\": \"r7-oT-MY8Rg_zo6n_zyGGKym8k9erEyjQX4BfckLzbC-3vNhRweqrdb_9qkvF7-zprOEBxYs2iTntgkbfEWJ8o9baW5r4TVFz4Ijs6KfBpRj1R05NumN7OJ2XLlgBRRL3d0JtvZGlaEH2l5Oj0BDQuK8VYxjGKFIWFw1AAYc1d2Ca66A0eQ1zwVAJ5MQg-SMCAI9qv7OE80eV5NXX-a8_8G1Sv88EvsW_tgfYbNQhruZdXHo0yFL73jb1gylimdzO6AUKhCI5jvz-3iKpRh5CkC5k6tTj3xyJDzy1T_I-BJIOTqf7fgwGc30Oa2up41jWbfgZ5JTkcs6731UuITDoXWTVsSQ9S8KGILQWjhdwUzXXbRVGSuBlmX6Io-5bJ2ddrfaSwbEJX78SblQRudqWfyLn-eMt4aRyxKx60xB81jcZUrnPA_rYwGZZLWSlMGH1N7tmhJYq4DPDfIP48A2kRgqkYsqig\"}",
+      "result": "malformed"
+    },
+    {
+      "id": "duplicate-v",
+      "note": "A parser that keeps the last value would see a newer format, one that keeps the first a valid record.",
+      "key": "record",
+      "ctx": "usir:dm-peer:v1",
+      "user_id": "@uaaaaaaaaaaaaaaaa:hs1.usir.test",
+      "room_id": "!pR7tY1uI3oP5aS7dF9gH1jK3lZ5xC7vB9nM1qW3eR5t",
+      "text": "{\"v\": 1, \"format\": \"usir-sealed-v1\", \"kid\": \"sxpLxk61JMg\", \"nonce\": \"AAECAwQFBgcICQoLDA0ODxAREhMUFRYX\", \"ciphertext\": \"r7-oT-MY8Rg_zo6n_zyGGKym8k9erEyjQX4BfckLzbC-3vNhRweqrdb_9qkvF7-zprOEBxYs2iTntgkbfEWJ8o9baW5r4TVFz4Ijs6KfBpRj1R05NumN7OJ2XLlgBRRL3d0JtvZGlaEH2l5Oj0BDQuK8VYxjGKFIWFw1AAYc1d2Ca66A0eQ1zwVAJ5MQg-SMCAI9qv7OE80eV5NXX-a8_8G1Sv88EvsW_tgfYbNQhruZdXHo0yFL73jb1gylimdzO6AUKhCI5jvz-3iKpRh5CkC5k6tTj3xyJDzy1T_I-BJIOTqf7fgwGc30Oa2up41jWbfgZ5JTkcs6731UuITDoXWTVsSQ9S8KGILQWjhdwUzXXbRVGSuBlmX6Io-5bJ2ddrfaSwbEJX78SblQRudqWfyLn-eMt4aRyxKx60xB81jcZUrnPA_rYwGZZLWSlMGH1N7tmhJYq4DPDfIP48A2kRgqkYsqig\", \"v\": 2}",
+      "result": "malformed"
+    },
+    {
+      "id": "lone-surrogate",
+      "note": "In format: malformed, not a newer format.",
+      "key": "record",
+      "ctx": "usir:dm-peer:v1",
+      "user_id": "@uaaaaaaaaaaaaaaaa:hs1.usir.test",
+      "room_id": "!pR7tY1uI3oP5aS7dF9gH1jK3lZ5xC7vB9nM1qW3eR5t",
+      "text": "{\"v\": 1, \"format\": \"usir-sealed-v\\ud800\", \"kid\": \"sxpLxk61JMg\", \"nonce\": \"AAECAwQFBgcICQoLDA0ODxAREhMUFRYX\", \"ciphertext\": \"r7-oT-MY8Rg_zo6n_zyGGKym8k9erEyjQX4BfckLzbC-3vNhRweqrdb_9qkvF7-zprOEBxYs2iTntgkbfEWJ8o9baW5r4TVFz4Ijs6KfBpRj1R05NumN7OJ2XLlgBRRL3d0JtvZGlaEH2l5Oj0BDQuK8VYxjGKFIWFw1AAYc1d2Ca66A0eQ1zwVAJ5MQg-SMCAI9qv7OE80eV5NXX-a8_8G1Sv88EvsW_tgfYbNQhruZdXHo0yFL73jb1gylimdzO6AUKhCI5jvz-3iKpRh5CkC5k6tTj3xyJDzy1T_I-BJIOTqf7fgwGc30Oa2up41jWbfgZ5JTkcs6731UuITDoXWTVsSQ9S8KGILQWjhdwUzXXbRVGSuBlmX6Io-5bJ2ddrfaSwbEJX78SblQRudqWfyLn-eMt4aRyxKx60xB81jcZUrnPA_rYwGZZLWSlMGH1N7tmhJYq4DPDfIP48A2kRgqkYsqig\"}",
+      "result": "malformed"
+    },
+    {
+      "id": "not-json",
+      "key": "record",
+      "ctx": "usir:dm-peer:v1",
+      "user_id": "@uaaaaaaaaaaaaaaaa:hs1.usir.test",
+      "room_id": "!pR7tY1uI3oP5aS7dF9gH1jK3lZ5xC7vB9nM1qW3eR5t",
+      "text": "{\"v\": 1, \"format\": \"usir-sealed-v1\", \"kid\": \"sxpLxk61JMg\", \"nonce\": \"AAECAwQFBgcICQoLDA0ODxAREhMUFRYX\", \"ciphertext\": \"r7-oT-MY8Rg_zo6n_zyGGKym8k9erEyjQX4BfckLzbC-3vNhRweqrdb_9qkvF7-zprOEBxYs2iTntgkbfEWJ8o9baW5r4TVFz4Ijs6KfBpRj1R05NumN7OJ2XLlgBRRL3d0JtvZGlaEH2l5Oj0BDQuK8VYxjGKFIWFw1AAYc1d2Ca66A0eQ1zwVAJ5MQg-SMCAI9qv7OE80eV5NXX-a8_8G1Sv88EvsW_tgfYbNQhruZdXHo0yFL73jb1gylimdzO6AUKhCI5jvz-3iKpRh5CkC5k6tTj3xyJDzy1T_I-BJIOTqf7fgwGc30Oa2up41jWbfgZ5JTkcs6731UuITDoXWTVsSQ9S8KGILQWjhdwUzXXbRVGSuBlmX6Io-5bJ2ddrfaSwbEJX78SblQRudqWfyLn-eMt4aRyxKx60xB81jcZUrnPA_rYwGZZLWSlMGH1N7tmhJYq4DPDfIP48A2kRgqkYsqig\"",
+      "result": "malformed"
+    },
+    {
+      "id": "depth-128",
+      "note": "Nested 128 levels deep, the envelope being level 1: within the limits, so a newer format, which is never rewritten.",
+      "key": "record",
+      "ctx": "usir:dm-peer:v1",
+      "user_id": "@uaaaaaaaaaaaaaaaa:hs1.usir.test",
+      "room_id": "!pR7tY1uI3oP5aS7dF9gH1jK3lZ5xC7vB9nM1qW3eR5t",
+      "text": "{\"v\": 2, \"format\": \"usir-sealed-v2\", \"box\": [[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}",
+      "result": "newer_format"
+    },
+    {
+      "id": "depth-129",
+      "note": "One level more: malformed, which may be rewritten, not a newer format.",
+      "key": "record",
+      "ctx": "usir:dm-peer:v1",
+      "user_id": "@uaaaaaaaaaaaaaaaa:hs1.usir.test",
+      "room_id": "!pR7tY1uI3oP5aS7dF9gH1jK3lZ5xC7vB9nM1qW3eR5t",
+      "text": "{\"v\": 2, \"format\": \"usir-sealed-v2\", \"box\": [[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}",
+      "result": "malformed"
     }
   ]
 }

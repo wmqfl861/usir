@@ -16,7 +16,7 @@
   ],
   "properties": {
     "v": {
-      "description": "Version 1. A reader answers newer_format, not malformed, for a larger integer or another usir-sealed-v format, and never rewrites the record.",
+      "description": "Version 1. A reader answers newer_format, not malformed, for a larger integer or another usir-sealed-v format, and never rewrites the record; an envelope outside the limits of canonical JSON, such as one with v written 2.0 or an integer beyond 2^53 - 1, is malformed.",
       "const": 1
     },
     "format": {

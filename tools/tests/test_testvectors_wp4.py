@@ -1224,7 +1224,7 @@ def _is_integer(value: Any) -> bool:
 
 def _open_sealed(record_key: bytes, ctx: str, user_id: str, room_id: str, sealed: Any) -> Any:
     """The record, or the reason code of the first check of the format's table that fails."""
-    if not isinstance(sealed, dict):
+    if not isinstance(sealed, dict) or not _within_limits(sealed):
         return "malformed"
     v, fmt = sealed.get("v"), sealed.get("format")
     if (_is_integer(v) and v > 1) or (
@@ -1260,6 +1260,14 @@ def _open_sealed(record_key: bytes, ctx: str, user_id: str, room_id: str, sealed
     if record.get("room_id") != room_id:
         return "room_mismatch"
     return record
+
+
+def _open_sealed_text(record_key: bytes, ctx: str, user_id: str, room_id: str, text: str) -> Any:
+    """_open_sealed of JSON text: what the strict reader refuses is malformed."""
+    sealed = _strict_json(text)
+    if sealed is NOT_JSON:
+        return "malformed"
+    return _open_sealed(record_key, ctx, user_id, room_id, sealed)
 
 
 def _sealed_keys(data: dict) -> dict[str, bytes]:
@@ -1322,6 +1330,30 @@ def test_opening_agrees_with_a_second_reader() -> None:
     # Every sealed case opens.
     valid = [case["sealed"] for case in data["open"] if case["result"] == "valid"]
     assert all(case["sealed"] in valid for case in data["seal"])
+
+
+def test_envelopes_read_from_their_text_agree_with_a_second_reader() -> None:
+    data = _load("sealed/sealed.json")
+    keys = _sealed_keys(data)
+    results = []
+    for case in data["texts"]:
+        got = _open_sealed_text(keys[case["key"]], case["ctx"], case["user_id"], case["room_id"], case["text"])
+        if case["result"] == "valid":
+            assert got == case["record"], case["id"]
+        else:
+            assert got == case["result"], case["id"]
+            assert "record" not in case, case["id"]
+        results.append(case["result"])
+    # A text that parses opens like the value; every other one is malformed, but for the
+    # envelope of a newer format nested exactly as deep as canonical JSON allows.
+    assert "valid" in results and set(results) == {"valid", "malformed", "newer_format"}
+    by_id = {case["id"]: case["result"] for case in data["texts"]}
+    assert (by_id["depth-128"], by_id["depth-129"]) == ("newer_format", "malformed")
+    # Read without the limits, the same texts would give other answers: a newer format
+    # (never rewritten) for v beyond the range, a duplicate v or a lone surrogate in format.
+    lax = {case["id"]: json.loads(case["text"]) for case in data["texts"] if case["id"] != "not-json"}
+    assert lax["v-huge-integer"]["v"] > 1 and lax["duplicate-v"]["v"] == 2
+    assert lax["lone-surrogate"]["format"].startswith("usir-sealed-v")
 
 
 # The envelope schema cannot see unused bits in the last character of the ciphertext.

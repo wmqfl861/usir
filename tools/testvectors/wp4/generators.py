@@ -1419,9 +1419,21 @@ def sealed_sealed() -> dict[str, Any]:
         (f"valid-{case['id']}", None, case["sealed"], {}) for case in seals
     ]
     opens += [
-        # 1. malformed: not an object
+        # 1. malformed: not an object, or outside the limits of canonical JSON (more in texts)
         ("not-an-object", None, [base], {}),
         ("a-string", None, base["ciphertext"], {}),
+        (
+            "v-out-of-range",
+            "An integer beyond the limits of canonical JSON: malformed, not a newer format.",
+            {**base, "v": ref.MAX_SAFE_INTEGER + 1},
+            {},
+        ),
+        (
+            "newer-format-out-of-range",
+            "A newer format keeps to the limits of canonical JSON too.",
+            {"v": 2, "format": "usir-sealed-v2", "box": ref.MAX_SAFE_INTEGER + 1},
+            {},
+        ),
         # 2. newer_format: never rewritten
         ("format-v2", "A newer app on another device of the account wrote it.", {**base, "format": "usir-sealed-v2"}, {}),
         ("v-2", None, {**base, "v": 2}, {}),
@@ -1550,17 +1562,77 @@ def sealed_sealed() -> dict[str, Any]:
             case["result"] = result
         open_cases.append(case)
 
+    # Envelopes as JSON text, as account data arrives: opened after a strict parse.
+    base_text = json.dumps(base)
+
+    def text_with(old: str, replacement: str) -> str:
+        assert base_text.count(old) == 1, old
+        return base_text.replace(old, replacement)
+
+    texts: list[tuple[str, str | None, str]] = [
+        ("valid-text", "Whitespace and the order of the fields do not matter in the envelope.", base_text),
+        (
+            "v-float",
+            "2.0 is no integer of canonical JSON: malformed, not a newer format.",
+            text_with('"v": 1', '"v": 2.0'),
+        ),
+        ("v-one-float", "1.0 is not 1.", text_with('"v": 1', '"v": 1.0')),
+        (
+            "v-huge-integer",
+            "2^63: beyond the limits of canonical JSON and of a signed 64-bit integer, not a newer format.",
+            text_with('"v": 1', f'"v": {2**63}'),
+        ),
+        (
+            "duplicate-v",
+            "A parser that keeps the last value would see a newer format, one that keeps the first a valid record.",
+            base_text[:-1] + ', "v": 2}',
+        ),
+        (
+            "lone-surrogate",
+            "In format: malformed, not a newer format.",
+            text_with('"usir-sealed-v1"', '"usir-sealed-v\\ud800"'),
+        ),
+        ("not-json", None, base_text[:-1]),
+        (
+            "depth-128",
+            "Nested 128 levels deep, the envelope being level 1: within the limits, so a newer format, "
+            "which is never rewritten.",
+            '{"v": 2, "format": "usir-sealed-v2", "box": ' + "[" * 127 + "]" * 127 + "}",
+        ),
+        (
+            "depth-129",
+            "One level more: malformed, which may be rewritten, not a newer format.",
+            '{"v": 2, "format": "usir-sealed-v2", "box": ' + "[" * 128 + "]" * 128 + "}",
+        ),
+    ]
+    text_cases = []
+    for case_id, note, text in texts:
+        result = sref.open_text(key, ctx, user, room, text)
+        case = {"id": case_id}
+        if note:
+            case["note"] = note
+        case.update({"key": "record", "ctx": ctx, "user_id": user, "room_id": room, "text": text})
+        if isinstance(result, dict):
+            case["result"] = "valid"
+            case["record"] = result
+        else:
+            case["result"] = result
+        text_cases.append(case)
+
     return vector_file(
         "sealed/sealed.json",
         "contracts/formats/sealed-record.md",
         "usir-sealed-v1: the encryption key and key ID derived from each record key (derive), "
         "sealing records with the nonce given (seal), and opening them (open, with the reason "
-        "code of the first check that fails). keys holds the record keys by name; every case "
-        "names the key, ctx, user_id and room_id of the reader. Public test values only.",
+        "code of the first check that fails). texts holds envelopes as JSON text, opened after "
+        "a strict parse: a parse that fails, or a value outside the limits of canonical JSON, "
+        "is malformed. keys holds the record keys by name; every case names the key, ctx, "
+        "user_id and room_id of the reader. Public test values only.",
         keys={name: ref.b64url(value) for name, value in keys.items()},
         derive=derive,
         seal=seals,
         open=open_cases,
+        texts=text_cases,
     )
 
 
