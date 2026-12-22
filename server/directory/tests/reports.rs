@@ -256,6 +256,7 @@ async fn announcements_are_checked() {
     let cases = [
         ("v", json!(0), "M_INVALID_PARAM"),
         ("from_server", json!("hs1 usir test"), "M_INVALID_PARAM"),
+        ("from_server", json!("HS1.usir.test"), "M_INVALID_PARAM"),
         ("from_server", json!(7), "M_INVALID_PARAM"),
         ("report_id", json!("r_short"), "M_INVALID_PARAM"),
         ("report_id", json!("../../admin"), "M_INVALID_PARAM"),

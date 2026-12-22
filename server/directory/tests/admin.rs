@@ -473,6 +473,7 @@ async fn refused_servers_keywords_and_categories() {
     assert_eq!(dir.search(&[("q", "夜跑")]).await, vec![listed.id.clone()]);
     for bad in [
         json!({"v": 1, "items": ["not a server"]}),
+        json!({"v": 1, "items": ["Spam.example"]}),
         json!({"v": 1, "items": [1]}),
         json!({"v": 1, "items": HS2}),
         json!({"v": 1}),

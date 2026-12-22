@@ -2,7 +2,13 @@
 // The checks the governance pages make before they send anything, against the patterns of
 // common.yaml and admin-governance.yaml, and how sizes are written.
 import { describe, expect, it } from "vitest";
-import { blockedServerEntry, parseMxc, validRoomId, validUserId } from "../src/governance.ts";
+import {
+  asServerName,
+  blockedServerEntry,
+  parseMxc,
+  validRoomId,
+  validUserId,
+} from "../src/governance.ts";
 import { formatSize } from "../src/strings.ts";
 
 describe("account IDs", () => {
@@ -24,6 +30,8 @@ describe("account IDs", () => {
     "@al ice:hs1.usir.test",
     "@alice:hs1.usir.test:123456",
     "@alice:hs1_usir.test",
+    "@alice:HS1.usir.test",
+    "@x:[2001:DB8::1]",
     `@${"a".repeat(250)}:hs1.usir.test`,
   ])("refuses %s", (id) => {
     expect(validUserId(id)).toBe(false);
@@ -40,6 +48,22 @@ describe("room IDs", () => {
     "refuses %j",
     (id) => {
       expect(validRoomId(id)).toBe(false);
+    },
+  );
+});
+
+describe("server names", () => {
+  it("are kept in lower case, without the spaces around them", () => {
+    expect(asServerName(" Spam.Example:8448 ")).toBe("spam.example:8448");
+    expect(asServerName("[2001:DB8::1]:8448")).toBe("[2001:db8::1]:8448");
+    expect(asServerName("127.0.0.1")).toBe("127.0.0.1");
+    expect(asServerName("X".repeat(255))).toBe("x".repeat(255));
+  });
+
+  it.each(["", "not a server!", "*.example", "a_b.example", "a.example:", "x".repeat(256)])(
+    "are not %j",
+    (value) => {
+      expect(asServerName(value)).toBeNull();
     },
   );
 });
@@ -68,6 +92,13 @@ describe("mxc addresses", () => {
     expect(parseMxc("mxc://[2001:db8::1]/x")).toEqual({
       serverName: "[2001:db8::1]",
       mediaId: "x",
+    });
+  });
+
+  it("keep the capitals of the server name: Synapse has the file under that very name", () => {
+    expect(parseMxc("mxc://Spam.Example/abc")).toEqual({
+      serverName: "Spam.Example",
+      mediaId: "abc",
     });
   });
 

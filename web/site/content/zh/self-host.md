@@ -99,6 +99,8 @@ usir-admin config set auth.invite_code_required=false
 usir-admin config set governance.interoperate_with_all_servers=true
 ```
 
+服务器名里有大写字母的服务器，这样改了以后也不互通。
+
 ### 中继的流量 {#relay}
 
 手机之间直连不成，或者有一方开了“隐藏 IP”时，两台手机之间的数据经服务器上的中继转发。每个账号每天经中继的流量默认最多 2 GiB，按 UTC 的日子算，手机和中继之间两个方向合计；密钥身份的新账号在注册后的头 7 天里按低档算，默认是五分之一。达到上限以后，这个账号到下一个 UTC 日之前都用不了中继，正在经中继的会话也会断开。经中继传送的单个文件默认最多 200 MiB。两项都是可调数值，在后台的“可调数值”页或者用命令行改，立即生效：

@@ -33,6 +33,7 @@ from usir_synapse.governance.servers import (
     matches,
     shows_module,
     valid_entry,
+    valid_server_name,
 )
 
 HERE = "hs1.usir.test"
@@ -181,6 +182,51 @@ def test_blocked_servers_are_refused_whatever_the_tunable() -> None:
         assert not p.allowed("spam.example:8448")
         assert not resolve(p.allowed_now("spam.example"))
         assert fetcher.asked == [] and scheduled == []
+
+
+@pytest.mark.parametrize(
+    "server_name",
+    ["Other.example", "other.example.ORG:8448", "[2001:DB8::1]", "other_name.example", "a b", ""],
+)
+def test_servers_not_named_in_lower_case_are_refused_whatever_the_tunable(
+    server_name: str,
+) -> None:
+    for everyone in (False, True):
+        answers = {server_name: USIR_ANSWER}
+        p, fetcher, _, scheduled = policy(interoperate_with_all=everyone, answers=answers)
+        assert not p.allowed(server_name)
+        assert not resolve(p.allowed_now(server_name))
+        assert fetcher.asked == [] and scheduled == []
+        assert not p.is_blocked(server_name)  # not on the list, so the sweep leaves it alone
+
+
+def test_a_name_in_capitals_does_not_get_around_the_block_list() -> None:
+    p, *_ = policy(["spam.example"], interoperate_with_all=True)
+    assert p.is_blocked("Spam.Example") and not p.allowed("Spam.Example")
+
+
+@pytest.mark.parametrize(
+    ("value", "valid"),
+    [
+        ("hs1.usir.test", True),
+        ("hs1.usir.test:8448", True),
+        ("1.2.3.4:80", True),
+        ("[2001:db8::1]:8448", True),
+        ("a" * 255, True),
+        ("a" * 256, False),
+        ("Hs1.usir.test", False),
+        ("[2001:DB8::1]", False),
+        ("hs1.usir.test\n", False),
+        ("hs1.usir.test:", False),
+        ("hs1.usir.test:123456", False),
+        ("hs1/usir", False),
+        ("", False),
+        (None, False),
+        (7, False),
+    ],
+)
+def test_valid_server_name(value: Any, valid: bool) -> None:
+    assert valid_server_name(value) is valid
 
 
 def test_unprobed_servers_pass_and_are_probed_in_the_background() -> None:
@@ -393,6 +439,15 @@ def refused(answer: Any) -> bool:
             True,
         ),
         (Event("@s:spam.example", "m.room.power_levels", ""), True),
+        (Event("@b:Ok.example"), False),
+        (
+            Event("@b:Ok.example", "m.room.member", "@b:Ok.example", {"membership": "join"}),
+            False,
+        ),
+        (
+            Event("@b:Ok.example", "m.room.member", "@b:Ok.example", {"membership": "leave"}),
+            True,
+        ),
     ],
 )
 def test_events_of_blocked_servers_are_soft_failed_except_state(event: Event, shown: bool) -> None:
@@ -408,6 +463,8 @@ def test_events_of_blocked_servers_are_soft_failed_except_state(event: Event, sh
         ("@a:hs1.usir.test", "@s:spam.example", False),
         ("@s:spam.example", "@a:hs1.usir.test", False),
         ("@o:other.example", "@a:hs1.usir.test", False),
+        ("@a:hs1.usir.test", "@b:Ok.example", False),
+        ("@b:Ok.example", "@a:hs1.usir.test", False),
     ],
 )
 def test_invites_to_and_from_blocked_servers_are_refused(

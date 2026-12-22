@@ -68,15 +68,20 @@ export interface Listed<T> {
 }
 
 /** common.yaml UserId (events/defs.schema.json user_id), at most 255 characters. */
-const USER_ID_RE = /^@[a-z0-9._=/+-]+:(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(?::[0-9]{1,5})?$/;
+const USER_ID_RE = /^@[a-z0-9._=/+-]+:(?:[a-z0-9.-]+|\[[0-9a-f:.]+\])(?::[0-9]{1,5})?$/;
 /** common.yaml RoomId; in room version 12 it carries no server name. */
 const ROOM_ID_RE = /^![A-Za-z0-9._~+/=:-]+$/;
 /** admin-governance.yaml BlockedServerEntry, lower case. */
 const ENTRY_RE = /^(?:\*\.)?[a-z0-9.-]+$|^\[[0-9a-f:.]+\]$/;
 /** The media ID of the media paths of admin-governance.yaml. */
 const MEDIA_ID_RE = /^[A-Za-z0-9_-]{1,255}$/;
-/** common.yaml ServerName. */
-const SERVER_NAME_RE = /^(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(?::[0-9]{1,5})?$/;
+/** common.yaml ServerName, at most 255 characters. */
+const SERVER_NAME_RE = /^(?:[a-z0-9.-]+|\[[0-9a-f:.]+\])(?::[0-9]{1,5})?$/;
+/**
+ * admin-governance.yaml MediaServerName. Capitals too: anyone can post mxc://Evil.Example/…,
+ * and Synapse keeps that file under the name as it is written there.
+ */
+const MEDIA_SERVER_NAME_RE = /^(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(?::[0-9]{1,5})?$/;
 
 export function validUserId(value: string): boolean {
   return value.length <= 255 && USER_ID_RE.test(value);
@@ -84,6 +89,12 @@ export function validUserId(value: string): boolean {
 
 export function validRoomId(value: string): boolean {
   return value.length <= 255 && ROOM_ID_RE.test(value);
+}
+
+/** A typed server name in lower case, the only way one is written, or null when it is none. */
+export function asServerName(value: string): string | null {
+  const name = value.trim().toLowerCase();
+  return name.length <= 255 && SERVER_NAME_RE.test(name) ? name : null;
 }
 
 /** The entry as the module keeps it (lower case), or null when it is none. */
@@ -100,7 +111,7 @@ export function parseMxc(value: string): { serverName: string; mediaId: string }
     return null;
   }
   const [, serverName = "", mediaId = ""] = match;
-  return SERVER_NAME_RE.test(serverName) && MEDIA_ID_RE.test(mediaId)
+  return MEDIA_SERVER_NAME_RE.test(serverName) && MEDIA_ID_RE.test(mediaId)
     ? { serverName, mediaId }
     : null;
 }

@@ -99,6 +99,8 @@ By default your server only deals with servers that run the U社 server software
 usir-admin config set governance.interoperate_with_all_servers=true
 ```
 
+Servers with capital letters in their server name stay out even then.
+
 ### Relay traffic {#relay}
 
 When two phones cannot connect directly, or one of them has chosen to hide its IP address, the data between them goes through the relay on the server. By default each account can pass at most 2 GiB a day through the relay, counted by UTC day, both directions between the phone and the relay together; new key-identity accounts get the low tier in their first 7 days, a fifth by default. Once an account reaches the limit, it cannot use the relay until the next UTC day, and its sessions through the relay are cut. A single file sent through the relay is at most 200 MiB by default. Both are settings, which you change on the console's settings page or on the command line, at once:
