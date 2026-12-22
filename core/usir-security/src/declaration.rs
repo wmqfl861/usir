@@ -549,14 +549,19 @@ pub(crate) fn signed_chain<'a>(
     Ok((items, keys))
 }
 
-/// Checks a declaration fetched from the profile of `expected_user_id`,
-/// whose cross-signing master key is `actual_master_key`, in the order of
-/// identity.md. Where the JSON text is at hand, use
-/// [`verify_declaration_text`], which also refuses duplicate keys.
-pub fn verify_declaration(
+/// The keys of the chain and the `ts` of a declaration of
+/// `expected_user_id` that its current key signed, whatever master key it
+/// binds: what the `ts` of a later one goes by.
+pub(crate) fn signed_ts(value: &Value, expected_user_id: &str) -> Result<(Vec<PublicKey>, i64), DeclarationError> {
+    let SignedByCurrent { shape, keys, .. } = verify_signed_by_current(value, expected_user_id)?;
+    Ok((keys, shape.ts))
+}
+
+/// Every check of a declaration but the last: that the account uses the
+/// cross-signing master key it binds is for the caller to compare.
+pub(crate) fn verify_but_master_key(
     value: &Value,
     expected_user_id: &str,
-    actual_master_key: &PublicKey,
 ) -> Result<VerifiedDeclaration, DeclarationError> {
     let SignedByCurrent {
         shape,
@@ -569,9 +574,6 @@ pub fn verify_declaration(
     if !master_ok {
         return Err(DeclarationError::BadMasterSig);
     }
-    if shape.master_key != *actual_master_key {
-        return Err(DeclarationError::MasterKeyMismatch);
-    }
     Ok(VerifiedDeclaration {
         user_id: shape.user_id.to_owned(),
         root_id: shape.root_id.to_owned(),
@@ -579,6 +581,22 @@ pub fn verify_declaration(
         cross_signing_master_key: shape.master_key,
         ts: Timestamp::from_millis(shape.ts),
     })
+}
+
+/// Checks a declaration fetched from the profile of `expected_user_id`,
+/// whose cross-signing master key is `actual_master_key`, in the order of
+/// identity.md. Where the JSON text is at hand, use
+/// [`verify_declaration_text`], which also refuses duplicate keys.
+pub fn verify_declaration(
+    value: &Value,
+    expected_user_id: &str,
+    actual_master_key: &PublicKey,
+) -> Result<VerifiedDeclaration, DeclarationError> {
+    let declaration = verify_but_master_key(value, expected_user_id)?;
+    if declaration.cross_signing_master_key != *actual_master_key {
+        return Err(DeclarationError::MasterKeyMismatch);
+    }
+    Ok(declaration)
 }
 
 /// [`verify_declaration`] of JSON text: text that does not parse strictly

@@ -43,13 +43,16 @@
 pub mod account_id;
 pub mod b64;
 pub mod canonical_json;
+mod contacts;
 pub mod declaration;
 pub mod key_login;
 pub mod key_reauth;
 pub mod links;
 pub mod mnemonic;
 pub mod oidc_nonce;
+mod own;
 pub mod own_chain;
+pub mod provider;
 pub mod rotation_proof;
 pub mod sealed;
 pub mod seed;

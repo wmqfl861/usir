@@ -10,16 +10,31 @@ publish.workspace = true
 
 [dependencies]
 usir-types.workspace = true
+async-trait.workspace = true
 base64.workspace = true
 chacha20poly1305.workspace = true
 ed25519-dalek.workspace = true
+futures.workspace = true
 hkdf.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 sha2.workspace = true
 unicode-normalization.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
-serde_json.workspace = true
+usir-testkit = { workspace = true, features = ["devlogin"] }
+# tests/devserver.rs: the provider on the real client against the development
+# environment.
+getrandom.workspace = true
+tempfile.workspace = true
+usir-matrix.workspace = true
+
+# Needs the development environment, like usir-matrix's own: run with
+# `--features usir-matrix/devserver --test devserver`.
+[[test]]
+name = "devserver"
+required-features = ["usir-matrix/devserver"]
 
 [lints]
 workspace = true

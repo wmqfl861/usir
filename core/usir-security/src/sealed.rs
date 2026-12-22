@@ -93,6 +93,11 @@ impl RecordKey {
         Some(Self(key))
     }
 
+    /// The record key as its bytes, for the device's archive.
+    pub fn to_bytes(&self) -> Zeroizing<[u8; RECORD_KEY_BYTES]> {
+        self.0.clone()
+    }
+
     /// The value of the secret `org.usir.record_key`.
     pub fn to_secret(&self) -> Zeroizing<String> {
         Zeroizing::new(b64::encode(self.0.as_ref()))

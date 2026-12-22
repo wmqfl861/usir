@@ -44,6 +44,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use zeroize::Zeroizing;
 
+use crate::crypto::RecoverySecret;
 use crate::ids::string_id;
 use crate::{MasterKey, Result, RoomId, UserId};
 
@@ -771,6 +772,11 @@ pub enum IdentityEvent {
         /// The account.
         user_id: UserId,
     },
+    /// A newer version of the app wrote a secret of this key identity that
+    /// this version cannot read. It goes on without it and leaves it as it
+    /// is (`identity.md`, "自己的链从哪里读、怎么核对"). Ask the user to update
+    /// the app.
+    UpdateNeeded,
 }
 
 /// Key identities, the identities of contacts, and encrypted records.
@@ -812,6 +818,17 @@ pub trait IdentityProvider: Send + Sync {
 
     /// The key identity this device holds, if any.
     async fn own_key_identity(&self) -> Result<Option<OwnKeyIdentity>>;
+
+    /// What opens this key identity's secret storage: the passphrase that its
+    /// current seed derives (`identity.md`, `usir:recovery:v1`), for the
+    /// methods of [`CryptoGateway`](crate::CryptoGateway) that ask for it,
+    /// such as [`recover`](crate::CryptoGateway::recover) on a phone
+    /// restored from the mnemonic. It opens everything in secret storage:
+    /// only for calls inside the core, never kept, shown or logged.
+    ///
+    /// Fails with `NotFound` ([`codes::NO_KEY_IDENTITY`]) without a key
+    /// identity.
+    async fn recovery_secret(&self) -> Result<RecoverySecret>;
 
     /// Removes the key identity from this device, after a registration that
     /// did not complete or after logging out with nothing kept. Its seed may
@@ -999,8 +1016,9 @@ pub trait IdentityProvider: Send + Sync {
     /// does not. Only for a record whose `source` is `confirmed`
     /// ([`RecordedIdentity`]).
     ///
-    /// Fails with `InvalidInput` when `user` is not a key identity or the
-    /// chain end is longer than [`MAX_ROTATIONS`].
+    /// Fails with `InvalidInput` when `user` is not a key identity, when the
+    /// chain end is longer than [`MAX_ROTATIONS`], and when its key is not
+    /// the base64url of 32 bytes.
     async fn remember_peer_record(&self, user: &UserId, record: &RecordedIdentity) -> Result<RecordOutcome>;
 
     /// Writes the record key into the account's secret storage when it has
@@ -1008,9 +1026,14 @@ pub trait IdentityProvider: Send + Sync {
     /// current key, else a new one. Only here: call it where secret storage
     /// is set up (the key backup after registration, a reset of secret
     /// storage, or step 5 of a key rotation); nothing else creates a record
-    /// key, so that two devices never make two. Does nothing when the
-    /// account has one already, also when this device has not received it
-    /// yet. A new key is sent to the account's other cross-signed devices.
+    /// key, so that two devices never make two. When the account has one
+    /// already, this device keeps that one. A key stored here is sent to
+    /// the account's other devices that its identity signed, when this
+    /// device holds the private keys of that identity.
+    ///
+    /// `recovery` is the recovery key or password that opens the secret
+    /// storage of a regular account. A key identity's device opens it with
+    /// its own seed: `None` there, and ignored otherwise.
     ///
     /// A record key this device keeps belongs to the current key the
     /// identity had then (`sealed-record.md`): after a rotation it counts as
@@ -1018,11 +1041,26 @@ pub trait IdentityProvider: Send + Sync {
     /// [`unseal`](IdentityProvider::unseal), and never goes back into secret
     /// storage.
     ///
-    /// Fails with `Conflict` ([`codes::CROSS_SIGNING_NOT_RESET`]) after a
-    /// rotation until cross-signing is reset: until then the devices signed
-    /// with the old keys count as the account's, and would be sent the new
-    /// record key.
-    async fn set_up_record_key(&self) -> Result<()>;
+    /// Fails with `InvalidInput` without `recovery` when the logged-in
+    /// account is not this device's key identity; like
+    /// [`CryptoGateway::secret`](crate::CryptoGateway::secret) when secret
+    /// storage cannot be opened, since what is in it is not known then; and
+    /// with `Conflict` ([`codes::CROSS_SIGNING_NOT_RESET`]) after a rotation
+    /// until cross-signing is reset: until then the devices signed with the
+    /// old keys count as the account's, and would be sent the new record
+    /// key.
+    async fn set_up_record_key(&self, recovery: Option<&RecoverySecret>) -> Result<()>;
+
+    /// Takes the record key from the secret storage that `recovery` opens
+    /// and keeps it: on a new device of a regular account, right after
+    /// [`CryptoGateway::recover`](crate::CryptoGateway::recover) with the
+    /// same recovery key or password, which the user types only then. A key
+    /// identity's device reads it on its own when it needs it.
+    ///
+    /// Fails with `NotFound` ([`codes::NO_RECORD_KEY`]) when secret storage
+    /// holds none, and like
+    /// [`CryptoGateway::secret`](crate::CryptoGateway::secret).
+    async fn receive_record_key(&self, recovery: &RecoverySecret) -> Result<()>;
 
     /// Seals `record` in the `usir-sealed-v1` format (`sealed-record.md`) for
     /// the account data of `room`, with the purpose `ctx` (for example
