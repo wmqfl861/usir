@@ -572,6 +572,8 @@ pub struct CommunityView {
     pub role: Role,
     /// How people join; `None` until the settings are known.
     pub join_mode: Option<JoinMode>,
+    /// The other settings; `None` until they are known.
+    pub settings: Option<SettingsView>,
     /// The channels, in order.
     pub channels: Vec<ChannelView>,
     /// Unread messages over the channels the user is in.
@@ -582,6 +584,24 @@ pub struct CommunityView {
     pub applications: u32,
     /// Hints.
     pub hints: Vec<Hint>,
+}
+
+/// The settings in effect besides how people join, for the page on which the
+/// owner changes them.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SettingsView {
+    /// How many days the community's server keeps chat channel messages.
+    pub retention_days: u32,
+    /// Whether new members may see chat channel messages sent before they
+    /// joined.
+    pub history_visible: bool,
+    /// Who may upload group files.
+    pub file_uploaders: FileUploaders,
+    /// The question applicants answer.
+    pub join_question: Option<String>,
+    /// What the community says in the directory; `None` if it never was in
+    /// it.
+    pub listing: Option<Listing>,
 }
 
 /// Facts from outside the space.
@@ -800,6 +820,13 @@ pub fn compute(
         },
         role,
         join_mode: space.settings.as_ref().map(|s| s.join_mode),
+        settings: space.settings.as_ref().map(|s| SettingsView {
+            retention_days: s.retention_days,
+            history_visible: s.history_visible,
+            file_uploaders: s.file_uploaders,
+            join_question: space.join_question.clone(),
+            listing: space.listing.clone(),
+        }),
         channels: channel_views,
         unread,
         actions,
@@ -1794,6 +1821,49 @@ mod tests {
         assert_eq!(actions(&w.admin), take_back);
         assert_eq!(actions(&w.alice), []);
         assert_eq!(list(&w.alice)[3].user_id, None);
+    }
+
+    #[test]
+    fn the_view_has_the_settings_to_change() {
+        let mut w = world("approval", false);
+        let settings = |w: &World| compute(&reference(), &space_of(w), &w.owner, &BTreeMap::new(), &context()).settings;
+        let at_first = SettingsView {
+            retention_days: 30,
+            history_visible: false,
+            file_uploaders: FileUploaders::Members,
+            join_question: None,
+            listing: None,
+        };
+        assert_eq!(settings(&w), Some(at_first.clone()));
+
+        let question = json!({ "v": 1, "question": "为什么？" });
+        w.entries.push(entry(events::JOIN_QUESTION, "", &w.owner, question));
+        let listing = json!({ "v": 1, "listed": false, "category": "reading", "tags": ["读书"], "lang": "zh-Hans" });
+        w.entries.push(entry(events::LISTING, "", &w.owner, listing));
+        let owner = w.owner.as_str();
+        let content = json!({ "v": 1, "owner": owner, "join_mode": "approval", "retention_days": 7,
+                              "history_visible": true, "file_uploaders": "admins" });
+        w.entries.push(entry(events::SETTINGS, "", &w.owner, content));
+        let changed = SettingsView {
+            retention_days: 7,
+            history_visible: true,
+            file_uploaders: FileUploaders::Admins,
+            join_question: Some("为什么？".into()),
+            listing: Some(Listing {
+                listed: false,
+                category: Some("reading".into()),
+                tags: vec!["读书".into()],
+                lang: Some("zh-Hans".into()),
+            }),
+        };
+        assert_eq!(settings(&w), Some(changed));
+
+        // The question is taken back with empty content.
+        w.entries.push(entry(events::JOIN_QUESTION, "", &w.owner, json!({})));
+        assert_eq!(settings(&w).unwrap().join_question, None);
+        // Not known, like how people join.
+        w.entries.retain(|e| e.event_type != events::SETTINGS);
+        assert_eq!(settings(&w), None);
     }
 
     #[test]

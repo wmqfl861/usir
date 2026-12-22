@@ -38,5 +38,5 @@ pub use invites::{InviteDecision, ListedChannel, Membership, PlannedInvite, Wait
 pub use roles::{Action, MemberAction, Role};
 pub use view::{
     Application, BannedAccount, ChannelAccess, ChannelView, CommunityRef, CommunityState, CommunityView, HistoryAccess,
-    MemberEntry, SpaceState, WaitingMember,
+    MemberEntry, SettingsView, SpaceState, WaitingMember,
 };

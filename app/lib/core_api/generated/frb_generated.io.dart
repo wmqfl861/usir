@@ -321,6 +321,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   dco_decode_StreamSink_list_application_list_diff_Sse(dynamic raw);
 
   @protected
+  RustStreamSink<List<BannedListDiff>>
+  dco_decode_StreamSink_list_banned_list_diff_Sse(dynamic raw);
+
+  @protected
   RustStreamSink<List<BlockedAccount>>
   dco_decode_StreamSink_list_blocked_account_Sse(dynamic raw);
 
@@ -365,6 +369,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ApplicationListDiff dco_decode_application_list_diff(dynamic raw);
 
   @protected
+  BannedAccount dco_decode_banned_account(dynamic raw);
+
+  @protected
+  BannedListDiff dco_decode_banned_list_diff(dynamic raw);
+
+  @protected
   BlockedAccount dco_decode_blocked_account(dynamic raw);
 
   @protected
@@ -372,6 +382,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   AppConfig dco_decode_box_autoadd_app_config(dynamic raw);
+
+  @protected
+  BannedAccount dco_decode_box_autoadd_banned_account(dynamic raw);
 
   @protected
   bool dco_decode_box_autoadd_bool(dynamic raw);
@@ -392,7 +405,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ChatTarget dco_decode_box_autoadd_chat_target(dynamic raw);
 
   @protected
+  CommunityChange dco_decode_box_autoadd_community_change(dynamic raw);
+
+  @protected
+  CommunitySettings dco_decode_box_autoadd_community_settings(dynamic raw);
+
+  @protected
   CommunityView dco_decode_box_autoadd_community_view(dynamic raw);
+
+  @protected
+  DirectoryListing dco_decode_box_autoadd_directory_listing(dynamic raw);
 
   @protected
   DirectoryQuery dco_decode_box_autoadd_directory_query(dynamic raw);
@@ -443,6 +465,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   CategoryName dco_decode_category_name(dynamic raw);
 
   @protected
+  ChangeEffect dco_decode_change_effect(dynamic raw);
+
+  @protected
   ChannelAccess dco_decode_channel_access(dynamic raw);
 
   @protected
@@ -482,16 +507,25 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   CommunityAction dco_decode_community_action(dynamic raw);
 
   @protected
+  CommunityChange dco_decode_community_change(dynamic raw);
+
+  @protected
   CommunityHint dco_decode_community_hint(dynamic raw);
 
   @protected
   CommunityListDiff dco_decode_community_list_diff(dynamic raw);
 
   @protected
+  CommunityPart dco_decode_community_part(dynamic raw);
+
+  @protected
   CommunityPreview dco_decode_community_preview(dynamic raw);
 
   @protected
   CommunityRole dco_decode_community_role(dynamic raw);
+
+  @protected
+  CommunitySettings dco_decode_community_settings(dynamic raw);
 
   @protected
   CommunityState dco_decode_community_state(dynamic raw);
@@ -506,6 +540,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   DirectoryCategory dco_decode_directory_category(dynamic raw);
 
   @protected
+  DirectoryListing dco_decode_directory_listing(dynamic raw);
+
+  @protected
   DirectoryPage dco_decode_directory_page(dynamic raw);
 
   @protected
@@ -513,6 +550,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ErrorKind dco_decode_error_kind(dynamic raw);
+
+  @protected
+  FileUploaders dco_decode_file_uploaders(dynamic raw);
 
   @protected
   HistoryAccess dco_decode_history_access(dynamic raw);
@@ -549,6 +589,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<ApplicationListDiff> dco_decode_list_application_list_diff(dynamic raw);
+
+  @protected
+  List<BannedAccount> dco_decode_list_banned_account(dynamic raw);
+
+  @protected
+  List<BannedListDiff> dco_decode_list_banned_list_diff(dynamic raw);
 
   @protected
   List<BlockedAccount> dco_decode_list_blocked_account(dynamic raw);
@@ -651,6 +697,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ChatRequest? dco_decode_opt_box_autoadd_chat_request(dynamic raw);
+
+  @protected
+  CommunitySettings? dco_decode_opt_box_autoadd_community_settings(dynamic raw);
+
+  @protected
+  DirectoryListing? dco_decode_opt_box_autoadd_directory_listing(dynamic raw);
 
   @protected
   PlatformInt64? dco_decode_opt_box_autoadd_i_64(dynamic raw);
@@ -948,6 +1000,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  RustStreamSink<List<BannedListDiff>>
+  sse_decode_StreamSink_list_banned_list_diff_Sse(SseDeserializer deserializer);
+
+  @protected
   RustStreamSink<List<BlockedAccount>>
   sse_decode_StreamSink_list_blocked_account_Sse(SseDeserializer deserializer);
 
@@ -998,6 +1054,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  BannedAccount sse_decode_banned_account(SseDeserializer deserializer);
+
+  @protected
+  BannedListDiff sse_decode_banned_list_diff(SseDeserializer deserializer);
+
+  @protected
   BlockedAccount sse_decode_blocked_account(SseDeserializer deserializer);
 
   @protected
@@ -1005,6 +1067,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   AppConfig sse_decode_box_autoadd_app_config(SseDeserializer deserializer);
+
+  @protected
+  BannedAccount sse_decode_box_autoadd_banned_account(
+    SseDeserializer deserializer,
+  );
 
   @protected
   bool sse_decode_box_autoadd_bool(SseDeserializer deserializer);
@@ -1025,7 +1092,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ChatTarget sse_decode_box_autoadd_chat_target(SseDeserializer deserializer);
 
   @protected
+  CommunityChange sse_decode_box_autoadd_community_change(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  CommunitySettings sse_decode_box_autoadd_community_settings(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   CommunityView sse_decode_box_autoadd_community_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  DirectoryListing sse_decode_box_autoadd_directory_listing(
     SseDeserializer deserializer,
   );
 
@@ -1090,6 +1172,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   CategoryName sse_decode_category_name(SseDeserializer deserializer);
 
   @protected
+  ChangeEffect sse_decode_change_effect(SseDeserializer deserializer);
+
+  @protected
   ChannelAccess sse_decode_channel_access(SseDeserializer deserializer);
 
   @protected
@@ -1129,6 +1214,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   CommunityAction sse_decode_community_action(SseDeserializer deserializer);
 
   @protected
+  CommunityChange sse_decode_community_change(SseDeserializer deserializer);
+
+  @protected
   CommunityHint sse_decode_community_hint(SseDeserializer deserializer);
 
   @protected
@@ -1137,10 +1225,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  CommunityPart sse_decode_community_part(SseDeserializer deserializer);
+
+  @protected
   CommunityPreview sse_decode_community_preview(SseDeserializer deserializer);
 
   @protected
   CommunityRole sse_decode_community_role(SseDeserializer deserializer);
+
+  @protected
+  CommunitySettings sse_decode_community_settings(SseDeserializer deserializer);
 
   @protected
   CommunityState sse_decode_community_state(SseDeserializer deserializer);
@@ -1155,6 +1249,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   DirectoryCategory sse_decode_directory_category(SseDeserializer deserializer);
 
   @protected
+  DirectoryListing sse_decode_directory_listing(SseDeserializer deserializer);
+
+  @protected
   DirectoryPage sse_decode_directory_page(SseDeserializer deserializer);
 
   @protected
@@ -1162,6 +1259,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ErrorKind sse_decode_error_kind(SseDeserializer deserializer);
+
+  @protected
+  FileUploaders sse_decode_file_uploaders(SseDeserializer deserializer);
 
   @protected
   HistoryAccess sse_decode_history_access(SseDeserializer deserializer);
@@ -1198,6 +1298,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<ApplicationListDiff> sse_decode_list_application_list_diff(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<BannedAccount> sse_decode_list_banned_account(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<BannedListDiff> sse_decode_list_banned_list_diff(
     SseDeserializer deserializer,
   );
 
@@ -1332,6 +1442,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ChatRequest? sse_decode_opt_box_autoadd_chat_request(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  CommunitySettings? sse_decode_opt_box_autoadd_community_settings(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  DirectoryListing? sse_decode_opt_box_autoadd_directory_listing(
     SseDeserializer deserializer,
   );
 
@@ -1679,6 +1799,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_StreamSink_list_banned_list_diff_Sse(
+    RustStreamSink<List<BannedListDiff>> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_StreamSink_list_blocked_account_Sse(
     RustStreamSink<List<BlockedAccount>> self,
     SseSerializer serializer,
@@ -1739,6 +1865,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_banned_account(BannedAccount self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_banned_list_diff(
+    BannedListDiff self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_blocked_account(
     BlockedAccount self,
     SseSerializer serializer,
@@ -1750,6 +1885,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_app_config(
     AppConfig self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_banned_account(
+    BannedAccount self,
     SseSerializer serializer,
   );
 
@@ -1787,8 +1928,26 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_community_change(
+    CommunityChange self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_community_settings(
+    CommunitySettings self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_community_view(
     CommunityView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_directory_listing(
+    DirectoryListing self,
     SseSerializer serializer,
   );
 
@@ -1877,6 +2036,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_category_name(CategoryName self, SseSerializer serializer);
 
   @protected
+  void sse_encode_change_effect(ChangeEffect self, SseSerializer serializer);
+
+  @protected
   void sse_encode_channel_access(ChannelAccess self, SseSerializer serializer);
 
   @protected
@@ -1919,6 +2081,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_community_change(
+    CommunityChange self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_community_hint(CommunityHint self, SseSerializer serializer);
 
   @protected
@@ -1928,6 +2096,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_community_part(CommunityPart self, SseSerializer serializer);
+
+  @protected
   void sse_encode_community_preview(
     CommunityPreview self,
     SseSerializer serializer,
@@ -1935,6 +2106,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_community_role(CommunityRole self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_community_settings(
+    CommunitySettings self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_community_state(
@@ -1955,6 +2132,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_directory_listing(
+    DirectoryListing self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_directory_page(DirectoryPage self, SseSerializer serializer);
 
   @protected
@@ -1965,6 +2148,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_error_kind(ErrorKind self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_file_uploaders(FileUploaders self, SseSerializer serializer);
 
   @protected
   void sse_encode_history_access(HistoryAccess self, SseSerializer serializer);
@@ -2005,6 +2191,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_application_list_diff(
     List<ApplicationListDiff> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_banned_account(
+    List<BannedAccount> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_banned_list_diff(
+    List<BannedListDiff> self,
     SseSerializer serializer,
   );
 
@@ -2176,6 +2374,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_chat_request(
     ChatRequest? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_community_settings(
+    CommunitySettings? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_directory_listing(
+    DirectoryListing? self,
     SseSerializer serializer,
   );
 

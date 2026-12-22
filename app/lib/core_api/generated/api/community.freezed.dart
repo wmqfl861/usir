@@ -476,6 +476,467 @@ as int,
 }
 
 /// @nodoc
+mixin _$BannedListDiff {
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is BannedListDiff);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'BannedListDiff()';
+}
+
+
+}
+
+/// @nodoc
+class $BannedListDiffCopyWith<$Res>  {
+$BannedListDiffCopyWith(BannedListDiff _, $Res Function(BannedListDiff) __);
+}
+
+
+/// Adds pattern-matching-related methods to [BannedListDiff].
+extension BannedListDiffPatterns on BannedListDiff {
+/// A variant of `map` that fallback to returning `orElse`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( BannedListDiff_Reset value)?  reset,TResult Function( BannedListDiff_Insert value)?  insert,TResult Function( BannedListDiff_Update value)?  update,TResult Function( BannedListDiff_Remove value)?  remove,required TResult orElse(),}){
+final _that = this;
+switch (_that) {
+case BannedListDiff_Reset() when reset != null:
+return reset(_that);case BannedListDiff_Insert() when insert != null:
+return insert(_that);case BannedListDiff_Update() when update != null:
+return update(_that);case BannedListDiff_Remove() when remove != null:
+return remove(_that);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// Callbacks receives the raw object, upcasted.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case final Subclass2 value:
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( BannedListDiff_Reset value)  reset,required TResult Function( BannedListDiff_Insert value)  insert,required TResult Function( BannedListDiff_Update value)  update,required TResult Function( BannedListDiff_Remove value)  remove,}){
+final _that = this;
+switch (_that) {
+case BannedListDiff_Reset():
+return reset(_that);case BannedListDiff_Insert():
+return insert(_that);case BannedListDiff_Update():
+return update(_that);case BannedListDiff_Remove():
+return remove(_that);}
+}
+/// A variant of `map` that fallback to returning `null`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( BannedListDiff_Reset value)?  reset,TResult? Function( BannedListDiff_Insert value)?  insert,TResult? Function( BannedListDiff_Update value)?  update,TResult? Function( BannedListDiff_Remove value)?  remove,}){
+final _that = this;
+switch (_that) {
+case BannedListDiff_Reset() when reset != null:
+return reset(_that);case BannedListDiff_Insert() when insert != null:
+return insert(_that);case BannedListDiff_Update() when update != null:
+return update(_that);case BannedListDiff_Remove() when remove != null:
+return remove(_that);case _:
+  return null;
+
+}
+}
+/// A variant of `when` that fallback to an `orElse` callback.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( List<BannedAccount> items)?  reset,TResult Function( int index,  BannedAccount item)?  insert,TResult Function( int index,  BannedAccount item)?  update,TResult Function( int index)?  remove,required TResult orElse(),}) {final _that = this;
+switch (_that) {
+case BannedListDiff_Reset() when reset != null:
+return reset(_that.items);case BannedListDiff_Insert() when insert != null:
+return insert(_that.index,_that.item);case BannedListDiff_Update() when update != null:
+return update(_that.index,_that.item);case BannedListDiff_Remove() when remove != null:
+return remove(_that.index);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// As opposed to `map`, this offers destructuring.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case Subclass2(:final field2):
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( List<BannedAccount> items)  reset,required TResult Function( int index,  BannedAccount item)  insert,required TResult Function( int index,  BannedAccount item)  update,required TResult Function( int index)  remove,}) {final _that = this;
+switch (_that) {
+case BannedListDiff_Reset():
+return reset(_that.items);case BannedListDiff_Insert():
+return insert(_that.index,_that.item);case BannedListDiff_Update():
+return update(_that.index,_that.item);case BannedListDiff_Remove():
+return remove(_that.index);}
+}
+/// A variant of `when` that fallback to returning `null`
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( List<BannedAccount> items)?  reset,TResult? Function( int index,  BannedAccount item)?  insert,TResult? Function( int index,  BannedAccount item)?  update,TResult? Function( int index)?  remove,}) {final _that = this;
+switch (_that) {
+case BannedListDiff_Reset() when reset != null:
+return reset(_that.items);case BannedListDiff_Insert() when insert != null:
+return insert(_that.index,_that.item);case BannedListDiff_Update() when update != null:
+return update(_that.index,_that.item);case BannedListDiff_Remove() when remove != null:
+return remove(_that.index);case _:
+  return null;
+
+}
+}
+
+}
+
+/// @nodoc
+
+
+class BannedListDiff_Reset extends BannedListDiff {
+  const BannedListDiff_Reset({required  List<BannedAccount> items}): _items = items,super._();
+  
+
+/// Every banned account, in order.
+ final  List<BannedAccount> _items;
+/// Every banned account, in order.
+ List<BannedAccount> get items {
+  if (_items is EqualUnmodifiableListView) return _items;
+  // ignore: implicit_dynamic_type
+  return EqualUnmodifiableListView(_items);
+}
+
+
+/// Create a copy of BannedListDiff
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$BannedListDiff_ResetCopyWith<BannedListDiff_Reset> get copyWith => _$BannedListDiff_ResetCopyWithImpl<BannedListDiff_Reset>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is BannedListDiff_Reset&&const DeepCollectionEquality().equals(other.items, _items));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,const DeepCollectionEquality().hash(_items));
+}
+
+@override
+String toString() {
+    return 'BannedListDiff.reset(items: $items)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $BannedListDiff_ResetCopyWith<$Res> implements $BannedListDiffCopyWith<$Res> {
+  factory $BannedListDiff_ResetCopyWith(BannedListDiff_Reset value, $Res Function(BannedListDiff_Reset) _then) = _$BannedListDiff_ResetCopyWithImpl;
+@useResult
+$Res call({
+ List<BannedAccount> items
+});
+
+
+
+
+}
+/// @nodoc
+class _$BannedListDiff_ResetCopyWithImpl<$Res>
+    implements $BannedListDiff_ResetCopyWith<$Res> {
+  _$BannedListDiff_ResetCopyWithImpl(this._self, this._then);
+
+  final BannedListDiff_Reset _self;
+  final $Res Function(BannedListDiff_Reset) _then;
+
+/// Create a copy of BannedListDiff
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? items = null,}) {
+  return _then(BannedListDiff_Reset(
+items: null == items ? _self._items : items // ignore: cast_nullable_to_non_nullable
+as List<BannedAccount>,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class BannedListDiff_Insert extends BannedListDiff {
+  const BannedListDiff_Insert({required this.index, required this.item}): super._();
+  
+
+/// Position in the list as it is after the changes before this one.
+ final  int index;
+/// The account now banned.
+ final  BannedAccount item;
+
+/// Create a copy of BannedListDiff
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$BannedListDiff_InsertCopyWith<BannedListDiff_Insert> get copyWith => _$BannedListDiff_InsertCopyWithImpl<BannedListDiff_Insert>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is BannedListDiff_Insert&&(identical(other.index, index) || other.index == index)&&(identical(other.item, item) || other.item == item));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,index,item);
+}
+
+@override
+String toString() {
+    return 'BannedListDiff.insert(index: $index, item: $item)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $BannedListDiff_InsertCopyWith<$Res> implements $BannedListDiffCopyWith<$Res> {
+  factory $BannedListDiff_InsertCopyWith(BannedListDiff_Insert value, $Res Function(BannedListDiff_Insert) _then) = _$BannedListDiff_InsertCopyWithImpl;
+@useResult
+$Res call({
+ int index, BannedAccount item
+});
+
+
+
+
+}
+/// @nodoc
+class _$BannedListDiff_InsertCopyWithImpl<$Res>
+    implements $BannedListDiff_InsertCopyWith<$Res> {
+  _$BannedListDiff_InsertCopyWithImpl(this._self, this._then);
+
+  final BannedListDiff_Insert _self;
+  final $Res Function(BannedListDiff_Insert) _then;
+
+/// Create a copy of BannedListDiff
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? index = null,Object? item = null,}) {
+  return _then(BannedListDiff_Insert(
+index: null == index ? _self.index : index // ignore: cast_nullable_to_non_nullable
+as int,item: null == item ? _self.item : item // ignore: cast_nullable_to_non_nullable
+as BannedAccount,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class BannedListDiff_Update extends BannedListDiff {
+  const BannedListDiff_Update({required this.index, required this.item}): super._();
+  
+
+/// Position in the list as it is after the changes before this one.
+ final  int index;
+/// The entry as it is now.
+ final  BannedAccount item;
+
+/// Create a copy of BannedListDiff
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$BannedListDiff_UpdateCopyWith<BannedListDiff_Update> get copyWith => _$BannedListDiff_UpdateCopyWithImpl<BannedListDiff_Update>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is BannedListDiff_Update&&(identical(other.index, index) || other.index == index)&&(identical(other.item, item) || other.item == item));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,index,item);
+}
+
+@override
+String toString() {
+    return 'BannedListDiff.update(index: $index, item: $item)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $BannedListDiff_UpdateCopyWith<$Res> implements $BannedListDiffCopyWith<$Res> {
+  factory $BannedListDiff_UpdateCopyWith(BannedListDiff_Update value, $Res Function(BannedListDiff_Update) _then) = _$BannedListDiff_UpdateCopyWithImpl;
+@useResult
+$Res call({
+ int index, BannedAccount item
+});
+
+
+
+
+}
+/// @nodoc
+class _$BannedListDiff_UpdateCopyWithImpl<$Res>
+    implements $BannedListDiff_UpdateCopyWith<$Res> {
+  _$BannedListDiff_UpdateCopyWithImpl(this._self, this._then);
+
+  final BannedListDiff_Update _self;
+  final $Res Function(BannedListDiff_Update) _then;
+
+/// Create a copy of BannedListDiff
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? index = null,Object? item = null,}) {
+  return _then(BannedListDiff_Update(
+index: null == index ? _self.index : index // ignore: cast_nullable_to_non_nullable
+as int,item: null == item ? _self.item : item // ignore: cast_nullable_to_non_nullable
+as BannedAccount,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class BannedListDiff_Remove extends BannedListDiff {
+  const BannedListDiff_Remove({required this.index}): super._();
+  
+
+/// Position in the list as it is after the changes before this one.
+ final  int index;
+
+/// Create a copy of BannedListDiff
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$BannedListDiff_RemoveCopyWith<BannedListDiff_Remove> get copyWith => _$BannedListDiff_RemoveCopyWithImpl<BannedListDiff_Remove>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is BannedListDiff_Remove&&(identical(other.index, index) || other.index == index));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,index);
+}
+
+@override
+String toString() {
+    return 'BannedListDiff.remove(index: $index)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $BannedListDiff_RemoveCopyWith<$Res> implements $BannedListDiffCopyWith<$Res> {
+  factory $BannedListDiff_RemoveCopyWith(BannedListDiff_Remove value, $Res Function(BannedListDiff_Remove) _then) = _$BannedListDiff_RemoveCopyWithImpl;
+@useResult
+$Res call({
+ int index
+});
+
+
+
+
+}
+/// @nodoc
+class _$BannedListDiff_RemoveCopyWithImpl<$Res>
+    implements $BannedListDiff_RemoveCopyWith<$Res> {
+  _$BannedListDiff_RemoveCopyWithImpl(this._self, this._then);
+
+  final BannedListDiff_Remove _self;
+  final $Res Function(BannedListDiff_Remove) _then;
+
+/// Create a copy of BannedListDiff
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? index = null,}) {
+  return _then(BannedListDiff_Remove(
+index: null == index ? _self.index : index // ignore: cast_nullable_to_non_nullable
+as int,
+  ));
+}
+
+
+}
+
+/// @nodoc
 mixin _$ChannelAccess {
 
 
@@ -1130,6 +1591,1604 @@ String toString() {
 
 
 /// @nodoc
+mixin _$CommunityChange {
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is CommunityChange);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'CommunityChange()';
+}
+
+
+}
+
+/// @nodoc
+class $CommunityChangeCopyWith<$Res>  {
+$CommunityChangeCopyWith(CommunityChange _, $Res Function(CommunityChange) __);
+}
+
+
+/// Adds pattern-matching-related methods to [CommunityChange].
+extension CommunityChangePatterns on CommunityChange {
+/// A variant of `map` that fallback to returning `orElse`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( CommunityChange_Name value)?  name,TResult Function( CommunityChange_Description value)?  description,TResult Function( CommunityChange_JoinMode value)?  joinMode,TResult Function( CommunityChange_Retention value)?  retention,TResult Function( CommunityChange_HistoryVisible value)?  historyVisible,TResult Function( CommunityChange_FileUploaders value)?  fileUploaders,TResult Function( CommunityChange_AddChannel value)?  addChannel,TResult Function( CommunityChange_RenameChannel value)?  renameChannel,TResult Function( CommunityChange_MoveChannel value)?  moveChannel,TResult Function( CommunityChange_RemoveChannel value)?  removeChannel,TResult Function( CommunityChange_MakeAdmin value)?  makeAdmin,TResult Function( CommunityChange_RevokeAdmin value)?  revokeAdmin,TResult Function( CommunityChange_TransferTo value)?  transferTo,TResult Function( CommunityChange_Mute value)?  mute,TResult Function( CommunityChange_Unmute value)?  unmute,TResult Function( CommunityChange_MuteAll value)?  muteAll,TResult Function( CommunityChange_List value)?  list,TResult Function( CommunityChange_Unlist value)?  unlist,TResult Function( CommunityChange_JoinQuestion value)?  joinQuestion,TResult Function( CommunityChange_Dissolve value)?  dissolve,required TResult orElse(),}){
+final _that = this;
+switch (_that) {
+case CommunityChange_Name() when name != null:
+return name(_that);case CommunityChange_Description() when description != null:
+return description(_that);case CommunityChange_JoinMode() when joinMode != null:
+return joinMode(_that);case CommunityChange_Retention() when retention != null:
+return retention(_that);case CommunityChange_HistoryVisible() when historyVisible != null:
+return historyVisible(_that);case CommunityChange_FileUploaders() when fileUploaders != null:
+return fileUploaders(_that);case CommunityChange_AddChannel() when addChannel != null:
+return addChannel(_that);case CommunityChange_RenameChannel() when renameChannel != null:
+return renameChannel(_that);case CommunityChange_MoveChannel() when moveChannel != null:
+return moveChannel(_that);case CommunityChange_RemoveChannel() when removeChannel != null:
+return removeChannel(_that);case CommunityChange_MakeAdmin() when makeAdmin != null:
+return makeAdmin(_that);case CommunityChange_RevokeAdmin() when revokeAdmin != null:
+return revokeAdmin(_that);case CommunityChange_TransferTo() when transferTo != null:
+return transferTo(_that);case CommunityChange_Mute() when mute != null:
+return mute(_that);case CommunityChange_Unmute() when unmute != null:
+return unmute(_that);case CommunityChange_MuteAll() when muteAll != null:
+return muteAll(_that);case CommunityChange_List() when list != null:
+return list(_that);case CommunityChange_Unlist() when unlist != null:
+return unlist(_that);case CommunityChange_JoinQuestion() when joinQuestion != null:
+return joinQuestion(_that);case CommunityChange_Dissolve() when dissolve != null:
+return dissolve(_that);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// Callbacks receives the raw object, upcasted.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case final Subclass2 value:
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( CommunityChange_Name value)  name,required TResult Function( CommunityChange_Description value)  description,required TResult Function( CommunityChange_JoinMode value)  joinMode,required TResult Function( CommunityChange_Retention value)  retention,required TResult Function( CommunityChange_HistoryVisible value)  historyVisible,required TResult Function( CommunityChange_FileUploaders value)  fileUploaders,required TResult Function( CommunityChange_AddChannel value)  addChannel,required TResult Function( CommunityChange_RenameChannel value)  renameChannel,required TResult Function( CommunityChange_MoveChannel value)  moveChannel,required TResult Function( CommunityChange_RemoveChannel value)  removeChannel,required TResult Function( CommunityChange_MakeAdmin value)  makeAdmin,required TResult Function( CommunityChange_RevokeAdmin value)  revokeAdmin,required TResult Function( CommunityChange_TransferTo value)  transferTo,required TResult Function( CommunityChange_Mute value)  mute,required TResult Function( CommunityChange_Unmute value)  unmute,required TResult Function( CommunityChange_MuteAll value)  muteAll,required TResult Function( CommunityChange_List value)  list,required TResult Function( CommunityChange_Unlist value)  unlist,required TResult Function( CommunityChange_JoinQuestion value)  joinQuestion,required TResult Function( CommunityChange_Dissolve value)  dissolve,}){
+final _that = this;
+switch (_that) {
+case CommunityChange_Name():
+return name(_that);case CommunityChange_Description():
+return description(_that);case CommunityChange_JoinMode():
+return joinMode(_that);case CommunityChange_Retention():
+return retention(_that);case CommunityChange_HistoryVisible():
+return historyVisible(_that);case CommunityChange_FileUploaders():
+return fileUploaders(_that);case CommunityChange_AddChannel():
+return addChannel(_that);case CommunityChange_RenameChannel():
+return renameChannel(_that);case CommunityChange_MoveChannel():
+return moveChannel(_that);case CommunityChange_RemoveChannel():
+return removeChannel(_that);case CommunityChange_MakeAdmin():
+return makeAdmin(_that);case CommunityChange_RevokeAdmin():
+return revokeAdmin(_that);case CommunityChange_TransferTo():
+return transferTo(_that);case CommunityChange_Mute():
+return mute(_that);case CommunityChange_Unmute():
+return unmute(_that);case CommunityChange_MuteAll():
+return muteAll(_that);case CommunityChange_List():
+return list(_that);case CommunityChange_Unlist():
+return unlist(_that);case CommunityChange_JoinQuestion():
+return joinQuestion(_that);case CommunityChange_Dissolve():
+return dissolve(_that);}
+}
+/// A variant of `map` that fallback to returning `null`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( CommunityChange_Name value)?  name,TResult? Function( CommunityChange_Description value)?  description,TResult? Function( CommunityChange_JoinMode value)?  joinMode,TResult? Function( CommunityChange_Retention value)?  retention,TResult? Function( CommunityChange_HistoryVisible value)?  historyVisible,TResult? Function( CommunityChange_FileUploaders value)?  fileUploaders,TResult? Function( CommunityChange_AddChannel value)?  addChannel,TResult? Function( CommunityChange_RenameChannel value)?  renameChannel,TResult? Function( CommunityChange_MoveChannel value)?  moveChannel,TResult? Function( CommunityChange_RemoveChannel value)?  removeChannel,TResult? Function( CommunityChange_MakeAdmin value)?  makeAdmin,TResult? Function( CommunityChange_RevokeAdmin value)?  revokeAdmin,TResult? Function( CommunityChange_TransferTo value)?  transferTo,TResult? Function( CommunityChange_Mute value)?  mute,TResult? Function( CommunityChange_Unmute value)?  unmute,TResult? Function( CommunityChange_MuteAll value)?  muteAll,TResult? Function( CommunityChange_List value)?  list,TResult? Function( CommunityChange_Unlist value)?  unlist,TResult? Function( CommunityChange_JoinQuestion value)?  joinQuestion,TResult? Function( CommunityChange_Dissolve value)?  dissolve,}){
+final _that = this;
+switch (_that) {
+case CommunityChange_Name() when name != null:
+return name(_that);case CommunityChange_Description() when description != null:
+return description(_that);case CommunityChange_JoinMode() when joinMode != null:
+return joinMode(_that);case CommunityChange_Retention() when retention != null:
+return retention(_that);case CommunityChange_HistoryVisible() when historyVisible != null:
+return historyVisible(_that);case CommunityChange_FileUploaders() when fileUploaders != null:
+return fileUploaders(_that);case CommunityChange_AddChannel() when addChannel != null:
+return addChannel(_that);case CommunityChange_RenameChannel() when renameChannel != null:
+return renameChannel(_that);case CommunityChange_MoveChannel() when moveChannel != null:
+return moveChannel(_that);case CommunityChange_RemoveChannel() when removeChannel != null:
+return removeChannel(_that);case CommunityChange_MakeAdmin() when makeAdmin != null:
+return makeAdmin(_that);case CommunityChange_RevokeAdmin() when revokeAdmin != null:
+return revokeAdmin(_that);case CommunityChange_TransferTo() when transferTo != null:
+return transferTo(_that);case CommunityChange_Mute() when mute != null:
+return mute(_that);case CommunityChange_Unmute() when unmute != null:
+return unmute(_that);case CommunityChange_MuteAll() when muteAll != null:
+return muteAll(_that);case CommunityChange_List() when list != null:
+return list(_that);case CommunityChange_Unlist() when unlist != null:
+return unlist(_that);case CommunityChange_JoinQuestion() when joinQuestion != null:
+return joinQuestion(_that);case CommunityChange_Dissolve() when dissolve != null:
+return dissolve(_that);case _:
+  return null;
+
+}
+}
+/// A variant of `when` that fallback to an `orElse` callback.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( String name)?  name,TResult Function( String? description)?  description,TResult Function( JoinMode joinMode)?  joinMode,TResult Function( int days)?  retention,TResult Function( bool visible)?  historyVisible,TResult Function( FileUploaders uploaders)?  fileUploaders,TResult Function( String name)?  addChannel,TResult Function( String key,  String name)?  renameChannel,TResult Function( String key,  int position)?  moveChannel,TResult Function( String key)?  removeChannel,TResult Function( String userId)?  makeAdmin,TResult Function( String userId)?  revokeAdmin,TResult Function( String userId)?  transferTo,TResult Function( String userId,  PlatformInt64 untilMs)?  mute,TResult Function( String userId)?  unmute,TResult Function( bool muted)?  muteAll,TResult Function( String category,  List<String> tags,  String lang)?  list,TResult Function()?  unlist,TResult Function( String? question)?  joinQuestion,TResult Function()?  dissolve,required TResult orElse(),}) {final _that = this;
+switch (_that) {
+case CommunityChange_Name() when name != null:
+return name(_that.name);case CommunityChange_Description() when description != null:
+return description(_that.description);case CommunityChange_JoinMode() when joinMode != null:
+return joinMode(_that.joinMode);case CommunityChange_Retention() when retention != null:
+return retention(_that.days);case CommunityChange_HistoryVisible() when historyVisible != null:
+return historyVisible(_that.visible);case CommunityChange_FileUploaders() when fileUploaders != null:
+return fileUploaders(_that.uploaders);case CommunityChange_AddChannel() when addChannel != null:
+return addChannel(_that.name);case CommunityChange_RenameChannel() when renameChannel != null:
+return renameChannel(_that.key,_that.name);case CommunityChange_MoveChannel() when moveChannel != null:
+return moveChannel(_that.key,_that.position);case CommunityChange_RemoveChannel() when removeChannel != null:
+return removeChannel(_that.key);case CommunityChange_MakeAdmin() when makeAdmin != null:
+return makeAdmin(_that.userId);case CommunityChange_RevokeAdmin() when revokeAdmin != null:
+return revokeAdmin(_that.userId);case CommunityChange_TransferTo() when transferTo != null:
+return transferTo(_that.userId);case CommunityChange_Mute() when mute != null:
+return mute(_that.userId,_that.untilMs);case CommunityChange_Unmute() when unmute != null:
+return unmute(_that.userId);case CommunityChange_MuteAll() when muteAll != null:
+return muteAll(_that.muted);case CommunityChange_List() when list != null:
+return list(_that.category,_that.tags,_that.lang);case CommunityChange_Unlist() when unlist != null:
+return unlist();case CommunityChange_JoinQuestion() when joinQuestion != null:
+return joinQuestion(_that.question);case CommunityChange_Dissolve() when dissolve != null:
+return dissolve();case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// As opposed to `map`, this offers destructuring.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case Subclass2(:final field2):
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( String name)  name,required TResult Function( String? description)  description,required TResult Function( JoinMode joinMode)  joinMode,required TResult Function( int days)  retention,required TResult Function( bool visible)  historyVisible,required TResult Function( FileUploaders uploaders)  fileUploaders,required TResult Function( String name)  addChannel,required TResult Function( String key,  String name)  renameChannel,required TResult Function( String key,  int position)  moveChannel,required TResult Function( String key)  removeChannel,required TResult Function( String userId)  makeAdmin,required TResult Function( String userId)  revokeAdmin,required TResult Function( String userId)  transferTo,required TResult Function( String userId,  PlatformInt64 untilMs)  mute,required TResult Function( String userId)  unmute,required TResult Function( bool muted)  muteAll,required TResult Function( String category,  List<String> tags,  String lang)  list,required TResult Function()  unlist,required TResult Function( String? question)  joinQuestion,required TResult Function()  dissolve,}) {final _that = this;
+switch (_that) {
+case CommunityChange_Name():
+return name(_that.name);case CommunityChange_Description():
+return description(_that.description);case CommunityChange_JoinMode():
+return joinMode(_that.joinMode);case CommunityChange_Retention():
+return retention(_that.days);case CommunityChange_HistoryVisible():
+return historyVisible(_that.visible);case CommunityChange_FileUploaders():
+return fileUploaders(_that.uploaders);case CommunityChange_AddChannel():
+return addChannel(_that.name);case CommunityChange_RenameChannel():
+return renameChannel(_that.key,_that.name);case CommunityChange_MoveChannel():
+return moveChannel(_that.key,_that.position);case CommunityChange_RemoveChannel():
+return removeChannel(_that.key);case CommunityChange_MakeAdmin():
+return makeAdmin(_that.userId);case CommunityChange_RevokeAdmin():
+return revokeAdmin(_that.userId);case CommunityChange_TransferTo():
+return transferTo(_that.userId);case CommunityChange_Mute():
+return mute(_that.userId,_that.untilMs);case CommunityChange_Unmute():
+return unmute(_that.userId);case CommunityChange_MuteAll():
+return muteAll(_that.muted);case CommunityChange_List():
+return list(_that.category,_that.tags,_that.lang);case CommunityChange_Unlist():
+return unlist();case CommunityChange_JoinQuestion():
+return joinQuestion(_that.question);case CommunityChange_Dissolve():
+return dissolve();}
+}
+/// A variant of `when` that fallback to returning `null`
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( String name)?  name,TResult? Function( String? description)?  description,TResult? Function( JoinMode joinMode)?  joinMode,TResult? Function( int days)?  retention,TResult? Function( bool visible)?  historyVisible,TResult? Function( FileUploaders uploaders)?  fileUploaders,TResult? Function( String name)?  addChannel,TResult? Function( String key,  String name)?  renameChannel,TResult? Function( String key,  int position)?  moveChannel,TResult? Function( String key)?  removeChannel,TResult? Function( String userId)?  makeAdmin,TResult? Function( String userId)?  revokeAdmin,TResult? Function( String userId)?  transferTo,TResult? Function( String userId,  PlatformInt64 untilMs)?  mute,TResult? Function( String userId)?  unmute,TResult? Function( bool muted)?  muteAll,TResult? Function( String category,  List<String> tags,  String lang)?  list,TResult? Function()?  unlist,TResult? Function( String? question)?  joinQuestion,TResult? Function()?  dissolve,}) {final _that = this;
+switch (_that) {
+case CommunityChange_Name() when name != null:
+return name(_that.name);case CommunityChange_Description() when description != null:
+return description(_that.description);case CommunityChange_JoinMode() when joinMode != null:
+return joinMode(_that.joinMode);case CommunityChange_Retention() when retention != null:
+return retention(_that.days);case CommunityChange_HistoryVisible() when historyVisible != null:
+return historyVisible(_that.visible);case CommunityChange_FileUploaders() when fileUploaders != null:
+return fileUploaders(_that.uploaders);case CommunityChange_AddChannel() when addChannel != null:
+return addChannel(_that.name);case CommunityChange_RenameChannel() when renameChannel != null:
+return renameChannel(_that.key,_that.name);case CommunityChange_MoveChannel() when moveChannel != null:
+return moveChannel(_that.key,_that.position);case CommunityChange_RemoveChannel() when removeChannel != null:
+return removeChannel(_that.key);case CommunityChange_MakeAdmin() when makeAdmin != null:
+return makeAdmin(_that.userId);case CommunityChange_RevokeAdmin() when revokeAdmin != null:
+return revokeAdmin(_that.userId);case CommunityChange_TransferTo() when transferTo != null:
+return transferTo(_that.userId);case CommunityChange_Mute() when mute != null:
+return mute(_that.userId,_that.untilMs);case CommunityChange_Unmute() when unmute != null:
+return unmute(_that.userId);case CommunityChange_MuteAll() when muteAll != null:
+return muteAll(_that.muted);case CommunityChange_List() when list != null:
+return list(_that.category,_that.tags,_that.lang);case CommunityChange_Unlist() when unlist != null:
+return unlist();case CommunityChange_JoinQuestion() when joinQuestion != null:
+return joinQuestion(_that.question);case CommunityChange_Dissolve() when dissolve != null:
+return dissolve();case _:
+  return null;
+
+}
+}
+
+}
+
+/// @nodoc
+
+
+class CommunityChange_Name extends CommunityChange {
+  const CommunityChange_Name({required this.name}): super._();
+  
+
+/// 1 to 64 characters.
+ final  String name;
+
+/// Create a copy of CommunityChange
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$CommunityChange_NameCopyWith<CommunityChange_Name> get copyWith => _$CommunityChange_NameCopyWithImpl<CommunityChange_Name>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is CommunityChange_Name&&(identical(other.name, name) || other.name == name));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,name);
+}
+
+@override
+String toString() {
+    return 'CommunityChange.name(name: $name)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $CommunityChange_NameCopyWith<$Res> implements $CommunityChangeCopyWith<$Res> {
+  factory $CommunityChange_NameCopyWith(CommunityChange_Name value, $Res Function(CommunityChange_Name) _then) = _$CommunityChange_NameCopyWithImpl;
+@useResult
+$Res call({
+ String name
+});
+
+
+
+
+}
+/// @nodoc
+class _$CommunityChange_NameCopyWithImpl<$Res>
+    implements $CommunityChange_NameCopyWith<$Res> {
+  _$CommunityChange_NameCopyWithImpl(this._self, this._then);
+
+  final CommunityChange_Name _self;
+  final $Res Function(CommunityChange_Name) _then;
+
+/// Create a copy of CommunityChange
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? name = null,}) {
+  return _then(CommunityChange_Name(
+name: null == name ? _self.name : name // ignore: cast_nullable_to_non_nullable
+as String,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class CommunityChange_Description extends CommunityChange {
+  const CommunityChange_Description({this.description}): super._();
+  
+
+/// At most 1000 characters; `None` takes it away.
+ final  String? description;
+
+/// Create a copy of CommunityChange
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$CommunityChange_DescriptionCopyWith<CommunityChange_Description> get copyWith => _$CommunityChange_DescriptionCopyWithImpl<CommunityChange_Description>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is CommunityChange_Description&&(identical(other.description, description) || other.description == description));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,description);
+}
+
+@override
+String toString() {
+    return 'CommunityChange.description(description: $description)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $CommunityChange_DescriptionCopyWith<$Res> implements $CommunityChangeCopyWith<$Res> {
+  factory $CommunityChange_DescriptionCopyWith(CommunityChange_Description value, $Res Function(CommunityChange_Description) _then) = _$CommunityChange_DescriptionCopyWithImpl;
+@useResult
+$Res call({
+ String? description
+});
+
+
+
+
+}
+/// @nodoc
+class _$CommunityChange_DescriptionCopyWithImpl<$Res>
+    implements $CommunityChange_DescriptionCopyWith<$Res> {
+  _$CommunityChange_DescriptionCopyWithImpl(this._self, this._then);
+
+  final CommunityChange_Description _self;
+  final $Res Function(CommunityChange_Description) _then;
+
+/// Create a copy of CommunityChange
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? description = freezed,}) {
+  return _then(CommunityChange_Description(
+description: freezed == description ? _self.description : description // ignore: cast_nullable_to_non_nullable
+as String?,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class CommunityChange_JoinMode extends CommunityChange {
+  const CommunityChange_JoinMode({required this.joinMode}): super._();
+  
+
+/// How people join from then on.
+ final  JoinMode joinMode;
+
+/// Create a copy of CommunityChange
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$CommunityChange_JoinModeCopyWith<CommunityChange_JoinMode> get copyWith => _$CommunityChange_JoinModeCopyWithImpl<CommunityChange_JoinMode>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is CommunityChange_JoinMode&&(identical(other.joinMode, joinMode) || other.joinMode == joinMode));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,joinMode);
+}
+
+@override
+String toString() {
+    return 'CommunityChange.joinMode(joinMode: $joinMode)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $CommunityChange_JoinModeCopyWith<$Res> implements $CommunityChangeCopyWith<$Res> {
+  factory $CommunityChange_JoinModeCopyWith(CommunityChange_JoinMode value, $Res Function(CommunityChange_JoinMode) _then) = _$CommunityChange_JoinModeCopyWithImpl;
+@useResult
+$Res call({
+ JoinMode joinMode
+});
+
+
+
+
+}
+/// @nodoc
+class _$CommunityChange_JoinModeCopyWithImpl<$Res>
+    implements $CommunityChange_JoinModeCopyWith<$Res> {
+  _$CommunityChange_JoinModeCopyWithImpl(this._self, this._then);
+
+  final CommunityChange_JoinMode _self;
+  final $Res Function(CommunityChange_JoinMode) _then;
+
+/// Create a copy of CommunityChange
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? joinMode = null,}) {
+  return _then(CommunityChange_JoinMode(
+joinMode: null == joinMode ? _self.joinMode : joinMode // ignore: cast_nullable_to_non_nullable
+as JoinMode,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class CommunityChange_Retention extends CommunityChange {
+  const CommunityChange_Retention({required this.days}): super._();
+  
+
+/// Days, within the range that server allows.
+ final  int days;
+
+/// Create a copy of CommunityChange
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$CommunityChange_RetentionCopyWith<CommunityChange_Retention> get copyWith => _$CommunityChange_RetentionCopyWithImpl<CommunityChange_Retention>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is CommunityChange_Retention&&(identical(other.days, days) || other.days == days));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,days);
+}
+
+@override
+String toString() {
+    return 'CommunityChange.retention(days: $days)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $CommunityChange_RetentionCopyWith<$Res> implements $CommunityChangeCopyWith<$Res> {
+  factory $CommunityChange_RetentionCopyWith(CommunityChange_Retention value, $Res Function(CommunityChange_Retention) _then) = _$CommunityChange_RetentionCopyWithImpl;
+@useResult
+$Res call({
+ int days
+});
+
+
+
+
+}
+/// @nodoc
+class _$CommunityChange_RetentionCopyWithImpl<$Res>
+    implements $CommunityChange_RetentionCopyWith<$Res> {
+  _$CommunityChange_RetentionCopyWithImpl(this._self, this._then);
+
+  final CommunityChange_Retention _self;
+  final $Res Function(CommunityChange_Retention) _then;
+
+/// Create a copy of CommunityChange
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? days = null,}) {
+  return _then(CommunityChange_Retention(
+days: null == days ? _self.days : days // ignore: cast_nullable_to_non_nullable
+as int,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class CommunityChange_HistoryVisible extends CommunityChange {
+  const CommunityChange_HistoryVisible({required this.visible}): super._();
+  
+
+/// Whether they do.
+ final  bool visible;
+
+/// Create a copy of CommunityChange
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$CommunityChange_HistoryVisibleCopyWith<CommunityChange_HistoryVisible> get copyWith => _$CommunityChange_HistoryVisibleCopyWithImpl<CommunityChange_HistoryVisible>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is CommunityChange_HistoryVisible&&(identical(other.visible, visible) || other.visible == visible));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,visible);
+}
+
+@override
+String toString() {
+    return 'CommunityChange.historyVisible(visible: $visible)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $CommunityChange_HistoryVisibleCopyWith<$Res> implements $CommunityChangeCopyWith<$Res> {
+  factory $CommunityChange_HistoryVisibleCopyWith(CommunityChange_HistoryVisible value, $Res Function(CommunityChange_HistoryVisible) _then) = _$CommunityChange_HistoryVisibleCopyWithImpl;
+@useResult
+$Res call({
+ bool visible
+});
+
+
+
+
+}
+/// @nodoc
+class _$CommunityChange_HistoryVisibleCopyWithImpl<$Res>
+    implements $CommunityChange_HistoryVisibleCopyWith<$Res> {
+  _$CommunityChange_HistoryVisibleCopyWithImpl(this._self, this._then);
+
+  final CommunityChange_HistoryVisible _self;
+  final $Res Function(CommunityChange_HistoryVisible) _then;
+
+/// Create a copy of CommunityChange
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? visible = null,}) {
+  return _then(CommunityChange_HistoryVisible(
+visible: null == visible ? _self.visible : visible // ignore: cast_nullable_to_non_nullable
+as bool,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class CommunityChange_FileUploaders extends CommunityChange {
+  const CommunityChange_FileUploaders({required this.uploaders}): super._();
+  
+
+/// Who may from then on.
+ final  FileUploaders uploaders;
+
+/// Create a copy of CommunityChange
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$CommunityChange_FileUploadersCopyWith<CommunityChange_FileUploaders> get copyWith => _$CommunityChange_FileUploadersCopyWithImpl<CommunityChange_FileUploaders>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is CommunityChange_FileUploaders&&(identical(other.uploaders, uploaders) || other.uploaders == uploaders));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,uploaders);
+}
+
+@override
+String toString() {
+    return 'CommunityChange.fileUploaders(uploaders: $uploaders)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $CommunityChange_FileUploadersCopyWith<$Res> implements $CommunityChangeCopyWith<$Res> {
+  factory $CommunityChange_FileUploadersCopyWith(CommunityChange_FileUploaders value, $Res Function(CommunityChange_FileUploaders) _then) = _$CommunityChange_FileUploadersCopyWithImpl;
+@useResult
+$Res call({
+ FileUploaders uploaders
+});
+
+
+
+
+}
+/// @nodoc
+class _$CommunityChange_FileUploadersCopyWithImpl<$Res>
+    implements $CommunityChange_FileUploadersCopyWith<$Res> {
+  _$CommunityChange_FileUploadersCopyWithImpl(this._self, this._then);
+
+  final CommunityChange_FileUploaders _self;
+  final $Res Function(CommunityChange_FileUploaders) _then;
+
+/// Create a copy of CommunityChange
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? uploaders = null,}) {
+  return _then(CommunityChange_FileUploaders(
+uploaders: null == uploaders ? _self.uploaders : uploaders // ignore: cast_nullable_to_non_nullable
+as FileUploaders,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class CommunityChange_AddChannel extends CommunityChange {
+  const CommunityChange_AddChannel({required this.name}): super._();
+  
+
+/// Its name, 1 to 64 characters.
+ final  String name;
+
+/// Create a copy of CommunityChange
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$CommunityChange_AddChannelCopyWith<CommunityChange_AddChannel> get copyWith => _$CommunityChange_AddChannelCopyWithImpl<CommunityChange_AddChannel>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is CommunityChange_AddChannel&&(identical(other.name, name) || other.name == name));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,name);
+}
+
+@override
+String toString() {
+    return 'CommunityChange.addChannel(name: $name)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $CommunityChange_AddChannelCopyWith<$Res> implements $CommunityChangeCopyWith<$Res> {
+  factory $CommunityChange_AddChannelCopyWith(CommunityChange_AddChannel value, $Res Function(CommunityChange_AddChannel) _then) = _$CommunityChange_AddChannelCopyWithImpl;
+@useResult
+$Res call({
+ String name
+});
+
+
+
+
+}
+/// @nodoc
+class _$CommunityChange_AddChannelCopyWithImpl<$Res>
+    implements $CommunityChange_AddChannelCopyWith<$Res> {
+  _$CommunityChange_AddChannelCopyWithImpl(this._self, this._then);
+
+  final CommunityChange_AddChannel _self;
+  final $Res Function(CommunityChange_AddChannel) _then;
+
+/// Create a copy of CommunityChange
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? name = null,}) {
+  return _then(CommunityChange_AddChannel(
+name: null == name ? _self.name : name // ignore: cast_nullable_to_non_nullable
+as String,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class CommunityChange_RenameChannel extends CommunityChange {
+  const CommunityChange_RenameChannel({required this.key, required this.name}): super._();
+  
+
+/// The channel's key.
+ final  String key;
+/// The new name, 1 to 64 characters.
+ final  String name;
+
+/// Create a copy of CommunityChange
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$CommunityChange_RenameChannelCopyWith<CommunityChange_RenameChannel> get copyWith => _$CommunityChange_RenameChannelCopyWithImpl<CommunityChange_RenameChannel>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is CommunityChange_RenameChannel&&(identical(other.key, key) || other.key == key)&&(identical(other.name, name) || other.name == name));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,key,name);
+}
+
+@override
+String toString() {
+    return 'CommunityChange.renameChannel(key: $key, name: $name)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $CommunityChange_RenameChannelCopyWith<$Res> implements $CommunityChangeCopyWith<$Res> {
+  factory $CommunityChange_RenameChannelCopyWith(CommunityChange_RenameChannel value, $Res Function(CommunityChange_RenameChannel) _then) = _$CommunityChange_RenameChannelCopyWithImpl;
+@useResult
+$Res call({
+ String key, String name
+});
+
+
+
+
+}
+/// @nodoc
+class _$CommunityChange_RenameChannelCopyWithImpl<$Res>
+    implements $CommunityChange_RenameChannelCopyWith<$Res> {
+  _$CommunityChange_RenameChannelCopyWithImpl(this._self, this._then);
+
+  final CommunityChange_RenameChannel _self;
+  final $Res Function(CommunityChange_RenameChannel) _then;
+
+/// Create a copy of CommunityChange
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? key = null,Object? name = null,}) {
+  return _then(CommunityChange_RenameChannel(
+key: null == key ? _self.key : key // ignore: cast_nullable_to_non_nullable
+as String,name: null == name ? _self.name : name // ignore: cast_nullable_to_non_nullable
+as String,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class CommunityChange_MoveChannel extends CommunityChange {
+  const CommunityChange_MoveChannel({required this.key, required this.position}): super._();
+  
+
+/// The channel's key.
+ final  String key;
+/// Its position in [`CommunityView::channels`] afterwards; beyond
+/// the end: the last.
+ final  int position;
+
+/// Create a copy of CommunityChange
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$CommunityChange_MoveChannelCopyWith<CommunityChange_MoveChannel> get copyWith => _$CommunityChange_MoveChannelCopyWithImpl<CommunityChange_MoveChannel>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is CommunityChange_MoveChannel&&(identical(other.key, key) || other.key == key)&&(identical(other.position, position) || other.position == position));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,key,position);
+}
+
+@override
+String toString() {
+    return 'CommunityChange.moveChannel(key: $key, position: $position)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $CommunityChange_MoveChannelCopyWith<$Res> implements $CommunityChangeCopyWith<$Res> {
+  factory $CommunityChange_MoveChannelCopyWith(CommunityChange_MoveChannel value, $Res Function(CommunityChange_MoveChannel) _then) = _$CommunityChange_MoveChannelCopyWithImpl;
+@useResult
+$Res call({
+ String key, int position
+});
+
+
+
+
+}
+/// @nodoc
+class _$CommunityChange_MoveChannelCopyWithImpl<$Res>
+    implements $CommunityChange_MoveChannelCopyWith<$Res> {
+  _$CommunityChange_MoveChannelCopyWithImpl(this._self, this._then);
+
+  final CommunityChange_MoveChannel _self;
+  final $Res Function(CommunityChange_MoveChannel) _then;
+
+/// Create a copy of CommunityChange
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? key = null,Object? position = null,}) {
+  return _then(CommunityChange_MoveChannel(
+key: null == key ? _self.key : key // ignore: cast_nullable_to_non_nullable
+as String,position: null == position ? _self.position : position // ignore: cast_nullable_to_non_nullable
+as int,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class CommunityChange_RemoveChannel extends CommunityChange {
+  const CommunityChange_RemoveChannel({required this.key}): super._();
+  
+
+/// The channel's key.
+ final  String key;
+
+/// Create a copy of CommunityChange
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$CommunityChange_RemoveChannelCopyWith<CommunityChange_RemoveChannel> get copyWith => _$CommunityChange_RemoveChannelCopyWithImpl<CommunityChange_RemoveChannel>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is CommunityChange_RemoveChannel&&(identical(other.key, key) || other.key == key));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,key);
+}
+
+@override
+String toString() {
+    return 'CommunityChange.removeChannel(key: $key)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $CommunityChange_RemoveChannelCopyWith<$Res> implements $CommunityChangeCopyWith<$Res> {
+  factory $CommunityChange_RemoveChannelCopyWith(CommunityChange_RemoveChannel value, $Res Function(CommunityChange_RemoveChannel) _then) = _$CommunityChange_RemoveChannelCopyWithImpl;
+@useResult
+$Res call({
+ String key
+});
+
+
+
+
+}
+/// @nodoc
+class _$CommunityChange_RemoveChannelCopyWithImpl<$Res>
+    implements $CommunityChange_RemoveChannelCopyWith<$Res> {
+  _$CommunityChange_RemoveChannelCopyWithImpl(this._self, this._then);
+
+  final CommunityChange_RemoveChannel _self;
+  final $Res Function(CommunityChange_RemoveChannel) _then;
+
+/// Create a copy of CommunityChange
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? key = null,}) {
+  return _then(CommunityChange_RemoveChannel(
+key: null == key ? _self.key : key // ignore: cast_nullable_to_non_nullable
+as String,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class CommunityChange_MakeAdmin extends CommunityChange {
+  const CommunityChange_MakeAdmin({required this.userId}): super._();
+  
+
+/// The member's account.
+ final  String userId;
+
+/// Create a copy of CommunityChange
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$CommunityChange_MakeAdminCopyWith<CommunityChange_MakeAdmin> get copyWith => _$CommunityChange_MakeAdminCopyWithImpl<CommunityChange_MakeAdmin>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is CommunityChange_MakeAdmin&&(identical(other.userId, userId) || other.userId == userId));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,userId);
+}
+
+@override
+String toString() {
+    return 'CommunityChange.makeAdmin(userId: $userId)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $CommunityChange_MakeAdminCopyWith<$Res> implements $CommunityChangeCopyWith<$Res> {
+  factory $CommunityChange_MakeAdminCopyWith(CommunityChange_MakeAdmin value, $Res Function(CommunityChange_MakeAdmin) _then) = _$CommunityChange_MakeAdminCopyWithImpl;
+@useResult
+$Res call({
+ String userId
+});
+
+
+
+
+}
+/// @nodoc
+class _$CommunityChange_MakeAdminCopyWithImpl<$Res>
+    implements $CommunityChange_MakeAdminCopyWith<$Res> {
+  _$CommunityChange_MakeAdminCopyWithImpl(this._self, this._then);
+
+  final CommunityChange_MakeAdmin _self;
+  final $Res Function(CommunityChange_MakeAdmin) _then;
+
+/// Create a copy of CommunityChange
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? userId = null,}) {
+  return _then(CommunityChange_MakeAdmin(
+userId: null == userId ? _self.userId : userId // ignore: cast_nullable_to_non_nullable
+as String,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class CommunityChange_RevokeAdmin extends CommunityChange {
+  const CommunityChange_RevokeAdmin({required this.userId}): super._();
+  
+
+/// The admin's account.
+ final  String userId;
+
+/// Create a copy of CommunityChange
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$CommunityChange_RevokeAdminCopyWith<CommunityChange_RevokeAdmin> get copyWith => _$CommunityChange_RevokeAdminCopyWithImpl<CommunityChange_RevokeAdmin>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is CommunityChange_RevokeAdmin&&(identical(other.userId, userId) || other.userId == userId));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,userId);
+}
+
+@override
+String toString() {
+    return 'CommunityChange.revokeAdmin(userId: $userId)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $CommunityChange_RevokeAdminCopyWith<$Res> implements $CommunityChangeCopyWith<$Res> {
+  factory $CommunityChange_RevokeAdminCopyWith(CommunityChange_RevokeAdmin value, $Res Function(CommunityChange_RevokeAdmin) _then) = _$CommunityChange_RevokeAdminCopyWithImpl;
+@useResult
+$Res call({
+ String userId
+});
+
+
+
+
+}
+/// @nodoc
+class _$CommunityChange_RevokeAdminCopyWithImpl<$Res>
+    implements $CommunityChange_RevokeAdminCopyWith<$Res> {
+  _$CommunityChange_RevokeAdminCopyWithImpl(this._self, this._then);
+
+  final CommunityChange_RevokeAdmin _self;
+  final $Res Function(CommunityChange_RevokeAdmin) _then;
+
+/// Create a copy of CommunityChange
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? userId = null,}) {
+  return _then(CommunityChange_RevokeAdmin(
+userId: null == userId ? _self.userId : userId // ignore: cast_nullable_to_non_nullable
+as String,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class CommunityChange_TransferTo extends CommunityChange {
+  const CommunityChange_TransferTo({required this.userId}): super._();
+  
+
+/// The new owner's account.
+ final  String userId;
+
+/// Create a copy of CommunityChange
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$CommunityChange_TransferToCopyWith<CommunityChange_TransferTo> get copyWith => _$CommunityChange_TransferToCopyWithImpl<CommunityChange_TransferTo>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is CommunityChange_TransferTo&&(identical(other.userId, userId) || other.userId == userId));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,userId);
+}
+
+@override
+String toString() {
+    return 'CommunityChange.transferTo(userId: $userId)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $CommunityChange_TransferToCopyWith<$Res> implements $CommunityChangeCopyWith<$Res> {
+  factory $CommunityChange_TransferToCopyWith(CommunityChange_TransferTo value, $Res Function(CommunityChange_TransferTo) _then) = _$CommunityChange_TransferToCopyWithImpl;
+@useResult
+$Res call({
+ String userId
+});
+
+
+
+
+}
+/// @nodoc
+class _$CommunityChange_TransferToCopyWithImpl<$Res>
+    implements $CommunityChange_TransferToCopyWith<$Res> {
+  _$CommunityChange_TransferToCopyWithImpl(this._self, this._then);
+
+  final CommunityChange_TransferTo _self;
+  final $Res Function(CommunityChange_TransferTo) _then;
+
+/// Create a copy of CommunityChange
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? userId = null,}) {
+  return _then(CommunityChange_TransferTo(
+userId: null == userId ? _self.userId : userId // ignore: cast_nullable_to_non_nullable
+as String,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class CommunityChange_Mute extends CommunityChange {
+  const CommunityChange_Mute({required this.userId, required this.untilMs}): super._();
+  
+
+/// The member's account.
+ final  String userId;
+/// When the mute ends, milliseconds since the Unix epoch.
+ final  PlatformInt64 untilMs;
+
+/// Create a copy of CommunityChange
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$CommunityChange_MuteCopyWith<CommunityChange_Mute> get copyWith => _$CommunityChange_MuteCopyWithImpl<CommunityChange_Mute>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is CommunityChange_Mute&&(identical(other.userId, userId) || other.userId == userId)&&(identical(other.untilMs, untilMs) || other.untilMs == untilMs));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,userId,untilMs);
+}
+
+@override
+String toString() {
+    return 'CommunityChange.mute(userId: $userId, untilMs: $untilMs)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $CommunityChange_MuteCopyWith<$Res> implements $CommunityChangeCopyWith<$Res> {
+  factory $CommunityChange_MuteCopyWith(CommunityChange_Mute value, $Res Function(CommunityChange_Mute) _then) = _$CommunityChange_MuteCopyWithImpl;
+@useResult
+$Res call({
+ String userId, PlatformInt64 untilMs
+});
+
+
+
+
+}
+/// @nodoc
+class _$CommunityChange_MuteCopyWithImpl<$Res>
+    implements $CommunityChange_MuteCopyWith<$Res> {
+  _$CommunityChange_MuteCopyWithImpl(this._self, this._then);
+
+  final CommunityChange_Mute _self;
+  final $Res Function(CommunityChange_Mute) _then;
+
+/// Create a copy of CommunityChange
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? userId = null,Object? untilMs = null,}) {
+  return _then(CommunityChange_Mute(
+userId: null == userId ? _self.userId : userId // ignore: cast_nullable_to_non_nullable
+as String,untilMs: null == untilMs ? _self.untilMs : untilMs // ignore: cast_nullable_to_non_nullable
+as PlatformInt64,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class CommunityChange_Unmute extends CommunityChange {
+  const CommunityChange_Unmute({required this.userId}): super._();
+  
+
+/// The member's account.
+ final  String userId;
+
+/// Create a copy of CommunityChange
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$CommunityChange_UnmuteCopyWith<CommunityChange_Unmute> get copyWith => _$CommunityChange_UnmuteCopyWithImpl<CommunityChange_Unmute>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is CommunityChange_Unmute&&(identical(other.userId, userId) || other.userId == userId));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,userId);
+}
+
+@override
+String toString() {
+    return 'CommunityChange.unmute(userId: $userId)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $CommunityChange_UnmuteCopyWith<$Res> implements $CommunityChangeCopyWith<$Res> {
+  factory $CommunityChange_UnmuteCopyWith(CommunityChange_Unmute value, $Res Function(CommunityChange_Unmute) _then) = _$CommunityChange_UnmuteCopyWithImpl;
+@useResult
+$Res call({
+ String userId
+});
+
+
+
+
+}
+/// @nodoc
+class _$CommunityChange_UnmuteCopyWithImpl<$Res>
+    implements $CommunityChange_UnmuteCopyWith<$Res> {
+  _$CommunityChange_UnmuteCopyWithImpl(this._self, this._then);
+
+  final CommunityChange_Unmute _self;
+  final $Res Function(CommunityChange_Unmute) _then;
+
+/// Create a copy of CommunityChange
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? userId = null,}) {
+  return _then(CommunityChange_Unmute(
+userId: null == userId ? _self.userId : userId // ignore: cast_nullable_to_non_nullable
+as String,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class CommunityChange_MuteAll extends CommunityChange {
+  const CommunityChange_MuteAll({required this.muted}): super._();
+  
+
+/// Whether everyone is muted from then on.
+ final  bool muted;
+
+/// Create a copy of CommunityChange
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$CommunityChange_MuteAllCopyWith<CommunityChange_MuteAll> get copyWith => _$CommunityChange_MuteAllCopyWithImpl<CommunityChange_MuteAll>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is CommunityChange_MuteAll&&(identical(other.muted, muted) || other.muted == muted));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,muted);
+}
+
+@override
+String toString() {
+    return 'CommunityChange.muteAll(muted: $muted)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $CommunityChange_MuteAllCopyWith<$Res> implements $CommunityChangeCopyWith<$Res> {
+  factory $CommunityChange_MuteAllCopyWith(CommunityChange_MuteAll value, $Res Function(CommunityChange_MuteAll) _then) = _$CommunityChange_MuteAllCopyWithImpl;
+@useResult
+$Res call({
+ bool muted
+});
+
+
+
+
+}
+/// @nodoc
+class _$CommunityChange_MuteAllCopyWithImpl<$Res>
+    implements $CommunityChange_MuteAllCopyWith<$Res> {
+  _$CommunityChange_MuteAllCopyWithImpl(this._self, this._then);
+
+  final CommunityChange_MuteAll _self;
+  final $Res Function(CommunityChange_MuteAll) _then;
+
+/// Create a copy of CommunityChange
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? muted = null,}) {
+  return _then(CommunityChange_MuteAll(
+muted: null == muted ? _self.muted : muted // ignore: cast_nullable_to_non_nullable
+as bool,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class CommunityChange_List extends CommunityChange {
+  const CommunityChange_List({required this.category, required  List<String> tags, required this.lang}): _tags = tags,super._();
+  
+
+/// The key of an interest category
+/// ([`crate::api::directory::DirectoryApi::categories`]).
+ final  String category;
+/// 1 to 5 different tags of 1 to 32 characters each.
+ final  List<String> _tags;
+/// 1 to 5 different tags of 1 to 32 characters each.
+ List<String> get tags {
+  if (_tags is EqualUnmodifiableListView) return _tags;
+  // ignore: implicit_dynamic_type
+  return EqualUnmodifiableListView(_tags);
+}
+
+/// The language, a BCP 47 tag such as `zh-Hans`.
+ final  String lang;
+
+/// Create a copy of CommunityChange
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$CommunityChange_ListCopyWith<CommunityChange_List> get copyWith => _$CommunityChange_ListCopyWithImpl<CommunityChange_List>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is CommunityChange_List&&(identical(other.category, category) || other.category == category)&&const DeepCollectionEquality().equals(other.tags, _tags)&&(identical(other.lang, lang) || other.lang == lang));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,category,const DeepCollectionEquality().hash(_tags),lang);
+}
+
+@override
+String toString() {
+    return 'CommunityChange.list(category: $category, tags: $tags, lang: $lang)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $CommunityChange_ListCopyWith<$Res> implements $CommunityChangeCopyWith<$Res> {
+  factory $CommunityChange_ListCopyWith(CommunityChange_List value, $Res Function(CommunityChange_List) _then) = _$CommunityChange_ListCopyWithImpl;
+@useResult
+$Res call({
+ String category, List<String> tags, String lang
+});
+
+
+
+
+}
+/// @nodoc
+class _$CommunityChange_ListCopyWithImpl<$Res>
+    implements $CommunityChange_ListCopyWith<$Res> {
+  _$CommunityChange_ListCopyWithImpl(this._self, this._then);
+
+  final CommunityChange_List _self;
+  final $Res Function(CommunityChange_List) _then;
+
+/// Create a copy of CommunityChange
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? category = null,Object? tags = null,Object? lang = null,}) {
+  return _then(CommunityChange_List(
+category: null == category ? _self.category : category // ignore: cast_nullable_to_non_nullable
+as String,tags: null == tags ? _self._tags : tags // ignore: cast_nullable_to_non_nullable
+as List<String>,lang: null == lang ? _self.lang : lang // ignore: cast_nullable_to_non_nullable
+as String,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class CommunityChange_Unlist extends CommunityChange {
+  const CommunityChange_Unlist(): super._();
+  
+
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is CommunityChange_Unlist);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'CommunityChange.unlist()';
+}
+
+
+}
+
+
+
+
+/// @nodoc
+
+
+class CommunityChange_JoinQuestion extends CommunityChange {
+  const CommunityChange_JoinQuestion({this.question}): super._();
+  
+
+/// 1 to 500 characters; `None`: no question.
+ final  String? question;
+
+/// Create a copy of CommunityChange
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$CommunityChange_JoinQuestionCopyWith<CommunityChange_JoinQuestion> get copyWith => _$CommunityChange_JoinQuestionCopyWithImpl<CommunityChange_JoinQuestion>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is CommunityChange_JoinQuestion&&(identical(other.question, question) || other.question == question));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,question);
+}
+
+@override
+String toString() {
+    return 'CommunityChange.joinQuestion(question: $question)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $CommunityChange_JoinQuestionCopyWith<$Res> implements $CommunityChangeCopyWith<$Res> {
+  factory $CommunityChange_JoinQuestionCopyWith(CommunityChange_JoinQuestion value, $Res Function(CommunityChange_JoinQuestion) _then) = _$CommunityChange_JoinQuestionCopyWithImpl;
+@useResult
+$Res call({
+ String? question
+});
+
+
+
+
+}
+/// @nodoc
+class _$CommunityChange_JoinQuestionCopyWithImpl<$Res>
+    implements $CommunityChange_JoinQuestionCopyWith<$Res> {
+  _$CommunityChange_JoinQuestionCopyWithImpl(this._self, this._then);
+
+  final CommunityChange_JoinQuestion _self;
+  final $Res Function(CommunityChange_JoinQuestion) _then;
+
+/// Create a copy of CommunityChange
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? question = freezed,}) {
+  return _then(CommunityChange_JoinQuestion(
+question: freezed == question ? _self.question : question // ignore: cast_nullable_to_non_nullable
+as String?,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class CommunityChange_Dissolve extends CommunityChange {
+  const CommunityChange_Dissolve(): super._();
+  
+
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is CommunityChange_Dissolve);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'CommunityChange.dissolve()';
+}
+
+
+}
+
+
+
+
+/// @nodoc
 mixin _$CommunityHint {
 
 
@@ -1258,7 +3317,7 @@ return serviceDevice(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function()?  serverUnreachable,TResult Function( int days)?  retention,TResult Function( bool encrypted)?  encryption,TResult Function()?  historyOffForNewMembers,TResult Function()?  mutedAll,TResult Function( PlatformInt64 untilMs)?  muted,TResult Function( int count)?  membersWaiting,TResult Function( String eventType,  RejectReason reason)?  changeRejected,TResult Function()?  serviceDevice,required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function()?  serverUnreachable,TResult Function( int days)?  retention,TResult Function( bool encrypted)?  encryption,TResult Function()?  historyOffForNewMembers,TResult Function()?  mutedAll,TResult Function( PlatformInt64 untilMs)?  muted,TResult Function( int count)?  membersWaiting,TResult Function( CommunityPart about,  RejectReason reason)?  changeRejected,TResult Function()?  serviceDevice,required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case CommunityHint_ServerUnreachable() when serverUnreachable != null:
 return serverUnreachable();case CommunityHint_Retention() when retention != null:
@@ -1268,7 +3327,7 @@ return historyOffForNewMembers();case CommunityHint_MutedAll() when mutedAll != 
 return mutedAll();case CommunityHint_Muted() when muted != null:
 return muted(_that.untilMs);case CommunityHint_MembersWaiting() when membersWaiting != null:
 return membersWaiting(_that.count);case CommunityHint_ChangeRejected() when changeRejected != null:
-return changeRejected(_that.eventType,_that.reason);case CommunityHint_ServiceDevice() when serviceDevice != null:
+return changeRejected(_that.about,_that.reason);case CommunityHint_ServiceDevice() when serviceDevice != null:
 return serviceDevice();case _:
   return orElse();
 
@@ -1287,7 +3346,7 @@ return serviceDevice();case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function()  serverUnreachable,required TResult Function( int days)  retention,required TResult Function( bool encrypted)  encryption,required TResult Function()  historyOffForNewMembers,required TResult Function()  mutedAll,required TResult Function( PlatformInt64 untilMs)  muted,required TResult Function( int count)  membersWaiting,required TResult Function( String eventType,  RejectReason reason)  changeRejected,required TResult Function()  serviceDevice,}) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function()  serverUnreachable,required TResult Function( int days)  retention,required TResult Function( bool encrypted)  encryption,required TResult Function()  historyOffForNewMembers,required TResult Function()  mutedAll,required TResult Function( PlatformInt64 untilMs)  muted,required TResult Function( int count)  membersWaiting,required TResult Function( CommunityPart about,  RejectReason reason)  changeRejected,required TResult Function()  serviceDevice,}) {final _that = this;
 switch (_that) {
 case CommunityHint_ServerUnreachable():
 return serverUnreachable();case CommunityHint_Retention():
@@ -1297,7 +3356,7 @@ return historyOffForNewMembers();case CommunityHint_MutedAll():
 return mutedAll();case CommunityHint_Muted():
 return muted(_that.untilMs);case CommunityHint_MembersWaiting():
 return membersWaiting(_that.count);case CommunityHint_ChangeRejected():
-return changeRejected(_that.eventType,_that.reason);case CommunityHint_ServiceDevice():
+return changeRejected(_that.about,_that.reason);case CommunityHint_ServiceDevice():
 return serviceDevice();}
 }
 /// A variant of `when` that fallback to returning `null`
@@ -1312,7 +3371,7 @@ return serviceDevice();}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function()?  serverUnreachable,TResult? Function( int days)?  retention,TResult? Function( bool encrypted)?  encryption,TResult? Function()?  historyOffForNewMembers,TResult? Function()?  mutedAll,TResult? Function( PlatformInt64 untilMs)?  muted,TResult? Function( int count)?  membersWaiting,TResult? Function( String eventType,  RejectReason reason)?  changeRejected,TResult? Function()?  serviceDevice,}) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function()?  serverUnreachable,TResult? Function( int days)?  retention,TResult? Function( bool encrypted)?  encryption,TResult? Function()?  historyOffForNewMembers,TResult? Function()?  mutedAll,TResult? Function( PlatformInt64 untilMs)?  muted,TResult? Function( int count)?  membersWaiting,TResult? Function( CommunityPart about,  RejectReason reason)?  changeRejected,TResult? Function()?  serviceDevice,}) {final _that = this;
 switch (_that) {
 case CommunityHint_ServerUnreachable() when serverUnreachable != null:
 return serverUnreachable();case CommunityHint_Retention() when retention != null:
@@ -1322,7 +3381,7 @@ return historyOffForNewMembers();case CommunityHint_MutedAll() when mutedAll != 
 return mutedAll();case CommunityHint_Muted() when muted != null:
 return muted(_that.untilMs);case CommunityHint_MembersWaiting() when membersWaiting != null:
 return membersWaiting(_that.count);case CommunityHint_ChangeRejected() when changeRejected != null:
-return changeRejected(_that.eventType,_that.reason);case CommunityHint_ServiceDevice() when serviceDevice != null:
+return changeRejected(_that.about,_that.reason);case CommunityHint_ServiceDevice() when serviceDevice != null:
 return serviceDevice();case _:
   return null;
 
@@ -1707,11 +3766,11 @@ as int,
 
 
 class CommunityHint_ChangeRejected extends CommunityHint {
-  const CommunityHint_ChangeRejected({required this.eventType, required this.reason}): super._();
+  const CommunityHint_ChangeRejected({required this.about, required this.reason}): super._();
   
 
-/// The event type that was written.
- final  String eventType;
+/// What the change was about.
+ final  CommunityPart about;
 /// Why.
  final  RejectReason reason;
 
@@ -1725,18 +3784,18 @@ $CommunityHint_ChangeRejectedCopyWith<CommunityHint_ChangeRejected> get copyWith
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is CommunityHint_ChangeRejected&&(identical(other.eventType, eventType) || other.eventType == eventType)&&(identical(other.reason, reason) || other.reason == reason));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is CommunityHint_ChangeRejected&&(identical(other.about, about) || other.about == about)&&(identical(other.reason, reason) || other.reason == reason));
 }
 
 
 @override
 int get hashCode {
-    return Object.hash(runtimeType,eventType,reason);
+    return Object.hash(runtimeType,about,reason);
 }
 
 @override
 String toString() {
-    return 'CommunityHint.changeRejected(eventType: $eventType, reason: $reason)';
+    return 'CommunityHint.changeRejected(about: $about, reason: $reason)';
 }
 
 
@@ -1747,7 +3806,7 @@ abstract mixin class $CommunityHint_ChangeRejectedCopyWith<$Res> implements $Com
   factory $CommunityHint_ChangeRejectedCopyWith(CommunityHint_ChangeRejected value, $Res Function(CommunityHint_ChangeRejected) _then) = _$CommunityHint_ChangeRejectedCopyWithImpl;
 @useResult
 $Res call({
- String eventType, RejectReason reason
+ CommunityPart about, RejectReason reason
 });
 
 
@@ -1764,10 +3823,10 @@ class _$CommunityHint_ChangeRejectedCopyWithImpl<$Res>
 
 /// Create a copy of CommunityHint
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') $Res call({Object? eventType = null,Object? reason = null,}) {
+@pragma('vm:prefer-inline') $Res call({Object? about = null,Object? reason = null,}) {
   return _then(CommunityHint_ChangeRejected(
-eventType: null == eventType ? _self.eventType : eventType // ignore: cast_nullable_to_non_nullable
-as String,reason: null == reason ? _self.reason : reason // ignore: cast_nullable_to_non_nullable
+about: null == about ? _self.about : about // ignore: cast_nullable_to_non_nullable
+as CommunityPart,reason: null == reason ? _self.reason : reason // ignore: cast_nullable_to_non_nullable
 as RejectReason,
   ));
 }

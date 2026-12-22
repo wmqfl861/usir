@@ -51,6 +51,14 @@ abstract final class MockCommunityErrors {
     message: 'over a limit of the server (mock core)',
   );
 
+  /// The server does not take such a change, for example an encrypted
+  /// community becoming open.
+  static const unsupportedChange = UsirError(
+    kind: ErrorKind.forbidden,
+    code: UsirErrorCodes.communityUnsupportedChange,
+    message: 'the server does not take this change (mock core)',
+  );
+
   /// The account's daily budget of system files is spent: the server
   /// refuses the key bundle of an invitation.
   static const budgetSpent = UsirError(
@@ -86,13 +94,28 @@ class MockDiffList<T, D> {
 
   final List<T> _items;
   final _changes = StreamController<List<D>>.broadcast(sync: true);
+  bool _hidden = false;
 
   /// The list as it is now.
   List<T> get items => List.unmodifiable(_items);
 
+  /// Whether the user may not see the list: the streams show an empty one.
+  bool get hidden => _hidden;
+  set hidden(bool hidden) {
+    if (hidden == _hidden) return;
+    _hidden = hidden;
+    _changes.add([_whole]);
+  }
+
+  D get _whole => reset(_hidden ? const [] : items);
+
+  void _tell(List<D> batch) {
+    if (!_hidden) _changes.add(batch);
+  }
+
   /// A new stream: the whole list, then the changes.
   Stream<List<D>> stream() => Stream<List<D>>.multi((listener) {
-    listener.add([reset(items)]);
+    listener.add([_whole]);
     final changes = _changes.stream.listen(listener.add);
     listener.onCancel = changes.cancel;
   });
@@ -103,19 +126,19 @@ class MockDiffList<T, D> {
   /// Puts [item] in at [index].
   void insertAt(int index, T item) {
     _items.insert(index, item);
-    _changes.add([insert(index, item)]);
+    _tell([insert(index, item)]);
   }
 
   /// Replaces the item at [index].
   void updateAt(int index, T item) {
     _items[index] = item;
-    _changes.add([update(index, item)]);
+    _tell([update(index, item)]);
   }
 
   /// Takes the item at [index] out.
   void removeAt(int index) {
     _items.removeAt(index);
-    _changes.add([remove(index)]);
+    _tell([remove(index)]);
   }
 
   /// Puts [item], new or replacing the one at [from], where [before] sorts
@@ -138,7 +161,7 @@ class MockDiffList<T, D> {
         ..add(remove(from))
         ..add(insert(index, item));
     }
-    _changes.add(batch);
+    _tell(batch);
   }
 }
 
@@ -260,6 +283,11 @@ class MockInviteTask with MockOpaque implements InviteTask {
 /// [withdrawApplication] and [addWaiting]. Approved applicants accept at
 /// once unless [approvedAccept] is off. Nothing here completes invitations
 /// on its own.
+///
+/// Changes of the community take effect at once, by the bounds that C1
+/// gives. [changeError] makes the server refuse them; while
+/// [confirmsChanges] is off it says nothing, and they wait until the test
+/// calls [applyUnconfirmed] or [rejectUnconfirmed].
 class MockCommunity with MockOpaque implements Community {
   MockCommunity(
     CommunityView view, {
@@ -267,6 +295,7 @@ class MockCommunity with MockOpaque implements Community {
     List<MemberEntry> members = const [],
     List<JoinApplication> applications = const [],
     List<WaitingMember> waiting = const [],
+    List<BannedAccount> banned = const [],
     int Function()? clock,
   }) : _view = MockValue(view),
        _clock = clock ?? _wallClock,
@@ -289,6 +318,15 @@ class MockCommunity with MockOpaque implements Community {
          update: (index, item) =>
              WaitingListDiff.update(index: index, item: item),
          remove: (index) => WaitingListDiff.remove(index: index),
+       ),
+       _banned = MockDiffList(
+         banned,
+         reset: (items) => BannedListDiff.reset(items: items),
+         insert: (index, item) =>
+             BannedListDiff.insert(index: index, item: item),
+         update: (index, item) =>
+             BannedListDiff.update(index: index, item: item),
+         remove: (index) => BannedListDiff.remove(index: index),
        ) {
     // The list shows account IDs only to the owner and admins.
     _members = MockDiffList(
@@ -301,9 +339,29 @@ class MockCommunity with MockOpaque implements Community {
           MemberListDiff.update(index: index, item: _seen(item)),
       remove: (index) => MemberListDiff.remove(index: index),
     );
+    _showLists();
     // The view counts the members waiting from the start.
     _countChanged();
   }
+
+  /// The longest name of a community or channel, in characters.
+  static const maxNameLength = 64;
+
+  /// The longest description of a community, in characters.
+  static const maxDescriptionLength = 1000;
+
+  /// The longest join question, and the longest reason of a removal or a
+  /// ban, in characters.
+  static const maxTextLength = 500;
+
+  /// The channels the server allows a community, a `limit` of its
+  /// `ServerInfo`.
+  static const maxChannels = 30;
+
+  /// The retention the server allows, in days, and its default: the
+  /// `retention` of the server's `ServerInfo`, which C1 does not hand the
+  /// app yet.
+  static const retentionDays = (min: 7, max: 365, byDefault: 90);
 
   /// The account that looks at the community.
   final String userId;
@@ -328,6 +386,18 @@ class MockCommunity with MockOpaque implements Community {
   /// The tasks started so far, the latest last.
   final List<MockInviteTask> inviteTasks = [];
 
+  /// What a server refuses the next changes, removals and bans with, for
+  /// example [MockCommunityErrors.limitExceeded]; `null` takes them.
+  UsirError? changeError;
+
+  /// Whether the community's server confirms changes. While it does not,
+  /// they give [ChangeEffect.unconfirmed] and wait in [unconfirmed].
+  bool confirmsChanges = true;
+
+  /// The changes the community's server has not confirmed, the oldest
+  /// first.
+  final List<CommunityChange> unconfirmed = [];
+
   /// Ends once the tasks started so far have.
   Future<void> _lastTask = Future.value();
 
@@ -347,18 +417,28 @@ class MockCommunity with MockOpaque implements Community {
   /// what [waiting] streams: the same without it.
   final List<WaitingMember> _waitingAll;
   final MockDiffList<WaitingMember, WaitingListDiff> _waiting;
+  final MockDiffList<BannedAccount, BannedListDiff> _banned;
   int _lastHandle = 0;
+  int _lastChannel = 0;
 
   static int _wallClock() => DateTime.now().millisecondsSinceEpoch;
 
   /// The community.
   String get id => _view.value.communityId;
 
-  /// The view as the app sees it now. Setting it tells every listener.
+  /// The view as the app sees it now. Setting it tells every listener, and
+  /// shows or hides the lists that only the owner and admins see.
   CommunityView get current => _view.value;
   set current(CommunityView view) {
     _view.value = view;
+    _showLists();
     onViewChanged?.call(this);
+  }
+
+  void _showLists() {
+    _applications.hidden = !_may(CommunityAction.reviewApplications);
+    _waiting.hidden = !_may(CommunityAction.completeInvites) || !_encrypted;
+    _banned.hidden = !_may(CommunityAction.manageBans);
   }
 
   /// The member list as the mock holds it, with every account ID; the
@@ -372,6 +452,9 @@ class MockCommunity with MockOpaque implements Community {
   /// The reconciler's waiting list as it is now, the user's own entry
   /// included; the stream of [waiting] leaves that out.
   List<WaitingMember> get waitingList => List.unmodifiable(_waitingAll);
+
+  /// The banned accounts as they are now, the latest ban first.
+  List<BannedAccount> get bannedList => _banned.items;
 
   bool _may(CommunityAction action) => current.actions.contains(action);
 
@@ -399,16 +482,10 @@ class MockCommunity with MockOpaque implements Community {
   Stream<List<MemberListDiff>> members() => _members.stream();
 
   @override
-  Stream<List<ApplicationListDiff>> applications() =>
-      _may(CommunityAction.reviewApplications)
-      ? _applications.stream()
-      : _nothing(ApplicationListDiff.reset(items: const []));
+  Stream<List<ApplicationListDiff>> applications() => _applications.stream();
 
   @override
-  Stream<List<WaitingListDiff>> waiting() =>
-      _may(CommunityAction.completeInvites) && _encrypted
-      ? _waiting.stream()
-      : _nothing(WaitingListDiff.reset(items: const []));
+  Stream<List<WaitingListDiff>> waiting() => _waiting.stream();
 
   /// Starts a task; one runs at a time, in the order they started.
   MockInviteTask _start(
@@ -531,6 +608,533 @@ class MockCommunity with MockOpaque implements Community {
       batch.stopped?.error.kind == ErrorKind.cancelled;
 
   @override
+  Future<ChangeEffect> change({required CommunityChange change}) async {
+    _check(change);
+    final part = _partOf(change);
+    final builds = unconfirmed.any((earlier) => _partOf(earlier) == part);
+    if (!builds && _inEffect(change)) return ChangeEffect.applied;
+    if (changeError case final error?) throw error;
+    _settle(part);
+    if (!unconfirmed.contains(change)) unconfirmed.add(change);
+    if (!confirmsChanges) return ChangeEffect.unconfirmed;
+    applyUnconfirmed();
+    return ChangeEffect.applied;
+  }
+
+  /// The community's server applies the changes that wait for it, in order,
+  /// but for those that an earlier one ruled out.
+  void applyUnconfirmed() {
+    final changes = [...unconfirmed];
+    unconfirmed.clear();
+    for (final change in changes) {
+      try {
+        _check(change);
+      } on UsirError {
+        continue;
+      }
+      _apply(change);
+    }
+  }
+
+  /// The community's server rejects the changes that wait for it: the view
+  /// says so.
+  void rejectUnconfirmed(RejectReason reason) {
+    final parts = {for (final change in unconfirmed) ?_partOf(change)};
+    unconfirmed.clear();
+    parts.forEach(_settle);
+    current = copyView(
+      current,
+      hints: [
+        ...current.hints,
+        for (final part in parts)
+          CommunityHint.changeRejected(about: part, reason: reason),
+      ],
+    );
+  }
+
+  @override
+  Future<void> removeMember({required String userId, String? reason}) async {
+    _needOn(MemberAction.remove, userId);
+    _checkReason(reason);
+    if (changeError case final error?) throw error;
+    _takeOut(userId);
+  }
+
+  @override
+  Future<void> ban({required String userId, String? reason}) async {
+    _needOn(MemberAction.ban, userId);
+    _checkReason(reason);
+    if (changeError case final error?) throw error;
+    final applied = _applications.items.where((a) => a.userId == userId);
+    final name =
+        _entry(userId)?.displayName ?? applied.firstOrNull?.displayName;
+    _takeOut(userId);
+    final given = reason?.trim() ?? '';
+    _banned.insertAt(
+      0,
+      BannedAccount(
+        userId: userId,
+        displayName: name,
+        bannedAtMs: _clock(),
+        reason: given.isEmpty ? null : given,
+        bannedBy: this.userId,
+      ),
+    );
+  }
+
+  @override
+  Future<void> unban({required String userId}) async {
+    _need(CommunityAction.manageBans);
+    final index = _banned.indexWhere((b) => b.userId == userId);
+    if (index < 0) throw MockErrors.notFound;
+    if (changeError case final error?) throw error;
+    _banned.removeAt(index);
+  }
+
+  @override
+  Stream<List<BannedListDiff>> banned() => _banned.stream();
+
+  /// Fails as the core does for a change that the user may not make, that
+  /// is out of bounds or that no server takes.
+  void _check(CommunityChange change) {
+    switch (change) {
+      case CommunityChange_Name() || CommunityChange_Description():
+        _need(CommunityAction.editProfile);
+      case CommunityChange_JoinMode():
+        _need(CommunityAction.changeJoinMode);
+      case CommunityChange_Retention():
+        _need(CommunityAction.changeRetention);
+      case CommunityChange_HistoryVisible():
+        _need(CommunityAction.changeHistoryVisibility);
+      case CommunityChange_FileUploaders():
+        _need(CommunityAction.changeFileUploaders);
+      case CommunityChange_AddChannel() ||
+          CommunityChange_RenameChannel() ||
+          CommunityChange_MoveChannel() ||
+          CommunityChange_RemoveChannel():
+        _need(CommunityAction.manageChannels);
+      case CommunityChange_MakeAdmin(:final userId):
+        _needOn(MemberAction.makeAdmin, userId);
+      case CommunityChange_RevokeAdmin(:final userId):
+        _needOn(MemberAction.revokeAdmin, userId);
+      case CommunityChange_TransferTo(:final userId):
+        _needOn(MemberAction.transferTo, userId);
+      case CommunityChange_Mute(:final userId):
+        _needOn(MemberAction.mute, userId);
+      case CommunityChange_Unmute(:final userId):
+        _needOn(MemberAction.unmute, userId);
+      case CommunityChange_MuteAll():
+        _need(CommunityAction.muteAll);
+      case CommunityChange_List() || CommunityChange_Unlist():
+        _need(CommunityAction.editListing);
+      case CommunityChange_JoinQuestion():
+        _need(CommunityAction.editJoinQuestion);
+      case CommunityChange_Dissolve():
+        _need(CommunityAction.dissolve);
+    }
+    final fits = switch (change) {
+      CommunityChange_Name(:final name) ||
+      CommunityChange_AddChannel(:final name) ||
+      CommunityChange_RenameChannel(
+        :final name,
+      ) => _fits(name, 1, maxNameLength),
+      CommunityChange_Description(:final description) => _fits(
+        description ?? '',
+        0,
+        maxDescriptionLength,
+      ),
+      CommunityChange_JoinQuestion(question: final question?) => _fits(
+        question,
+        1,
+        maxTextLength,
+      ),
+      CommunityChange_Mute(:final untilMs) => untilMs > _clock(),
+      CommunityChange_List(:final category, :final tags, :final lang) =>
+        RegExp(r'^[a-z][a-z0-9_]{0,31}$').hasMatch(category) &&
+            tags.isNotEmpty &&
+            tags.length <= 5 &&
+            tags.every((tag) => _fits(tag, 1, 32)) &&
+            {for (final tag in tags) tag.trim()}.length == tags.length &&
+            RegExp(r'^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$').hasMatch(lang) &&
+            lang.length <= 35,
+      _ => true,
+    };
+    if (!fits) throw MockErrors.invalidInput;
+    switch (change) {
+      case CommunityChange_JoinMode(:final joinMode):
+        if (_encrypted && joinMode == JoinMode.open) {
+          throw MockCommunityErrors.unsupportedChange;
+        }
+      case CommunityChange_Retention(:final days):
+        if (days < retentionDays.min || days > retentionDays.max) {
+          throw MockCommunityErrors.limitExceeded;
+        }
+      case CommunityChange_AddChannel():
+        if (current.channels.length >= maxChannels) {
+          throw MockCommunityErrors.limitExceeded;
+        }
+      case CommunityChange_RenameChannel(:final key) ||
+          CommunityChange_MoveChannel(:final key):
+        _channel(key);
+      case CommunityChange_RemoveChannel(:final key):
+        if (_channel(key).kind != ChannelKind.chat) {
+          throw MockCommunityErrors.unsupportedChange;
+        }
+      default:
+    }
+  }
+
+  void _need(CommunityAction action) {
+    if (!_may(action)) throw MockCommunityErrors.forbidden;
+  }
+
+  /// Fails unless the user may do [action] to the account [user] now. An
+  /// account that is not in the community can only be banned.
+  void _needOn(MemberAction action, String user) {
+    final entry = _entry(user);
+    final offered = _actionsOn(
+      user,
+      entry?.role ?? CommunityRole.member,
+      invited: entry?.invited ?? false,
+    ).contains(action);
+    if (entry == null) {
+      final banned = _banned.items.any((b) => b.userId == user);
+      if (offered && action == MemberAction.ban && !banned) return;
+      throw MockErrors.notFound;
+    }
+    if (!offered) throw MockCommunityErrors.forbidden;
+  }
+
+  static bool _fits(String text, int min, int max) {
+    final length = text.trim().runes.length;
+    return length >= min && length <= max;
+  }
+
+  static void _checkReason(String? reason) {
+    if (!_fits(reason ?? '', 0, maxTextLength)) throw MockErrors.invalidInput;
+  }
+
+  MemberEntry? _entry(String user) {
+    final index = _members.indexWhere((m) => m.userId == user);
+    return index < 0 ? null : _members.items[index];
+  }
+
+  bool _sameServer(String user) => user.endsWith(':${current.serverName}');
+
+  ChannelView _channel(String key) => current.channels.firstWhere(
+    (c) => c.key == key,
+    orElse: () => throw MockErrors.notFound,
+  );
+
+  CommunitySettings get _settings => current.settings ?? defaultSettings;
+
+  bool get _mutedAll => current.hints.contains(const CommunityHint.mutedAll());
+
+  /// Whether the community is that way already.
+  bool _inEffect(CommunityChange change) => switch (change) {
+    CommunityChange_Name(:final name) => current.name == name.trim(),
+    CommunityChange_Description(:final description) =>
+      (current.description ?? '') == (description ?? '').trim(),
+    CommunityChange_JoinMode(:final joinMode) => current.joinMode == joinMode,
+    CommunityChange_Retention(:final days) => _settings.retentionDays == days,
+    CommunityChange_HistoryVisible(:final visible) =>
+      _settings.historyVisible == visible,
+    CommunityChange_FileUploaders(:final uploaders) =>
+      _settings.fileUploaders == uploaders,
+    CommunityChange_RenameChannel(:final key, :final name) =>
+      _channel(key).name == name.trim(),
+    CommunityChange_MoveChannel(:final key, :final position) =>
+      current.channels.indexOf(_channel(key)) ==
+          position.clamp(0, current.channels.length - 1),
+    CommunityChange_Unmute(:final userId) =>
+      _entry(userId)?.mutedUntilMs == null,
+    CommunityChange_MuteAll(:final muted) => _mutedAll == muted,
+    CommunityChange_List(:final category, :final tags, :final lang) =>
+      switch (_settings.listing) {
+        final now? =>
+          now.listed &&
+              now.category == category &&
+              now.lang == lang &&
+              now.tags.join('\n') ==
+                  [for (final t in tags) t.trim()].join('\n'),
+        null => false,
+      },
+    CommunityChange_Unlist() => !(_settings.listing?.listed ?? false),
+    CommunityChange_JoinQuestion(:final question) =>
+      _settings.joinQuestion == question?.trim(),
+    CommunityChange_AddChannel() ||
+    CommunityChange_RemoveChannel() ||
+    CommunityChange_MakeAdmin() ||
+    CommunityChange_RevokeAdmin() ||
+    CommunityChange_TransferTo() ||
+    CommunityChange_Mute() ||
+    CommunityChange_Dissolve() => false,
+  };
+
+  /// What the community's server may reject; `null` for the name and the
+  /// description, which are in effect with the account's own server.
+  static CommunityPart? _partOf(CommunityChange change) => switch (change) {
+    CommunityChange_Name() || CommunityChange_Description() => null,
+    CommunityChange_JoinMode() ||
+    CommunityChange_Retention() ||
+    CommunityChange_HistoryVisible() ||
+    CommunityChange_FileUploaders() ||
+    CommunityChange_TransferTo() => CommunityPart.settings,
+    CommunityChange_AddChannel() ||
+    CommunityChange_RenameChannel() ||
+    CommunityChange_MoveChannel() ||
+    CommunityChange_RemoveChannel() => CommunityPart.channels,
+    CommunityChange_MakeAdmin() ||
+    CommunityChange_RevokeAdmin() => CommunityPart.admins,
+    CommunityChange_Mute() || CommunityChange_Unmute() => CommunityPart.mute,
+    CommunityChange_MuteAll() => CommunityPart.muteAll,
+    CommunityChange_List() || CommunityChange_Unlist() => CommunityPart.listing,
+    CommunityChange_JoinQuestion() => CommunityPart.joinQuestion,
+    CommunityChange_Dissolve() => CommunityPart.dissolution,
+  };
+
+  /// A new change of [part] ends the hint about the one before.
+  void _settle(CommunityPart? part) {
+    bool over(CommunityHint hint) =>
+        hint is CommunityHint_ChangeRejected && hint.about == part;
+    if (!current.hints.any(over)) return;
+    current = copyView(
+      current,
+      hints: [
+        for (final hint in current.hints)
+          if (!over(hint)) hint,
+      ],
+    );
+  }
+
+  /// [change] is in effect from now on.
+  void _apply(CommunityChange change) {
+    final view = current;
+    final settings = _settings;
+    switch (change) {
+      case CommunityChange_Name(:final name):
+        current = copyView(view, name: name.trim());
+      case CommunityChange_Description(:final description):
+        final text = description?.trim() ?? '';
+        current = copyView(view, description: () => text.isEmpty ? null : text);
+      case CommunityChange_JoinMode(:final joinMode):
+        final listing = settings.listing;
+        _update(
+          joinMode: joinMode,
+          settings: joinMode != JoinMode.invite || listing == null
+              ? settings
+              : copySettings(settings, listing: () => _unlisted(listing)),
+        );
+      case CommunityChange_Retention(:final days):
+        _update(settings: copySettings(settings, retentionDays: days));
+      case CommunityChange_HistoryVisible(:final visible):
+        _update(settings: copySettings(settings, historyVisible: visible));
+      case CommunityChange_FileUploaders(:final uploaders):
+        _update(settings: copySettings(settings, fileUploaders: uploaders));
+      case CommunityChange_AddChannel(:final name):
+        final key = 'mock-channel-${++_lastChannel}';
+        _setChannels([
+          ...view.channels,
+          ChannelView(
+            key: key,
+            name: name.trim(),
+            kind: ChannelKind.chat,
+            order: 0,
+            roomId: '!$key',
+            access: const ChannelAccess.joined(history: HistoryAccess.full()),
+            unread: 0,
+          ),
+        ]);
+      case CommunityChange_RenameChannel(:final key, :final name):
+        _setChannels([
+          for (final c in view.channels)
+            c.key == key ? copyChannel(c, name: name.trim()) : c,
+        ]);
+      case CommunityChange_MoveChannel(:final key, :final position):
+        final channel = _channel(key);
+        final channels = [...view.channels]..remove(channel);
+        channels.insert(position.clamp(0, channels.length), channel);
+        _setChannels(channels);
+      case CommunityChange_RemoveChannel(:final key):
+        _setChannels([
+          for (final c in view.channels)
+            if (c.key != key) c,
+        ]);
+      case CommunityChange_MakeAdmin(:final userId):
+        _setRole(userId, CommunityRole.admin);
+      case CommunityChange_RevokeAdmin(:final userId):
+        _setRole(userId, CommunityRole.member);
+      case CommunityChange_TransferTo(:final userId):
+        _setRole(userId, CommunityRole.owner);
+        _setRole(this.userId, CommunityRole.member);
+        current = copyView(
+          current,
+          role: CommunityRole.member,
+          applications: 0,
+        );
+        _update();
+        _refreshMembers();
+        _countChanged();
+      case CommunityChange_Mute(:final userId, :final untilMs):
+        updateMember(copyMember(_entry(userId)!, mutedUntilMs: () => untilMs));
+      case CommunityChange_Unmute(:final userId):
+        updateMember(copyMember(_entry(userId)!, mutedUntilMs: () => null));
+      case CommunityChange_MuteAll(:final muted):
+        _update(mutedAll: muted);
+      case CommunityChange_List(:final category, :final tags, :final lang):
+        final listing = DirectoryListing(
+          listed: true,
+          category: category,
+          tags: [for (final tag in tags) tag.trim()],
+          lang: lang,
+        );
+        _update(settings: copySettings(settings, listing: () => listing));
+      case CommunityChange_Unlist():
+        final listing = _unlisted(settings.listing!);
+        _update(settings: copySettings(settings, listing: () => listing));
+      case CommunityChange_JoinQuestion(:final question):
+        _update(
+          settings: copySettings(
+            settings,
+            joinQuestion: () => question?.trim(),
+          ),
+        );
+      case CommunityChange_Dissolve():
+        out(CommunityState.dissolved(atMs: _clock()));
+    }
+  }
+
+  /// The user is out of the community from now on, as [state] says.
+  void out(CommunityState state) {
+    final view = current;
+    current = copyView(
+      view,
+      state: state,
+      sinceMs: _clock,
+      channels: [
+        for (final c in view.channels)
+          copyChannel(c, access: const ChannelAccess.notJoined(), unread: 0),
+      ],
+      unread: 0,
+      actions: const [],
+      applications: 0,
+    );
+    _countChanged();
+    _refreshMembers();
+  }
+
+  static DirectoryListing _unlisted(DirectoryListing listing) =>
+      DirectoryListing(
+        listed: false,
+        category: listing.category,
+        tags: listing.tags,
+        lang: listing.lang,
+      );
+
+  /// The settings change, and with them the hints and what the user may do.
+  void _update({
+    JoinMode? joinMode,
+    CommunitySettings? settings,
+    bool? mutedAll,
+  }) {
+    final mode = joinMode ?? current.joinMode ?? JoinMode.open;
+    final now = settings ?? _settings;
+    final everyone = mutedAll ?? _mutedAll;
+    current = copyView(
+      current,
+      joinMode: mode,
+      settings: now,
+      hints: [
+        CommunityHint.encryption(encrypted: mode != JoinMode.open),
+        CommunityHint.retention(days: now.retentionDays),
+        if (!now.historyVisible) const CommunityHint.historyOffForNewMembers(),
+        if (everyone) const CommunityHint.mutedAll(),
+        for (final hint in current.hints)
+          if (hint is! CommunityHint_Encryption &&
+              hint is! CommunityHint_Retention &&
+              hint is! CommunityHint_HistoryOffForNewMembers &&
+              hint is! CommunityHint_MutedAll)
+            hint,
+      ],
+      actions: actionsFor(
+        current.role,
+        mode,
+        uploaders: now.fileUploaders,
+        muted: everyone,
+      ),
+    );
+  }
+
+  /// The channels are [channels], in this order.
+  void _setChannels(List<ChannelView> channels) {
+    current = copyView(
+      current,
+      unread: channels.fold<int>(0, (sum, c) => sum + c.unread),
+      channels: [
+        for (final (order, c) in channels.indexed) copyChannel(c, order: order),
+      ],
+    );
+  }
+
+  void _setRole(String user, CommunityRole role) {
+    final entry = _entry(user);
+    if (entry == null) return;
+    updateMember(
+      copyMember(
+        entry,
+        role: role,
+        // Mutes of admins are void.
+        mutedUntilMs: role == CommunityRole.member ? null : () => null,
+        actions: _actionsOn(user, role, invited: entry.invited),
+      ),
+    );
+  }
+
+  /// What the user may do to every member changed, and with their role
+  /// whether they see the accounts.
+  void _refreshMembers() {
+    for (final (index, entry) in _members.items.indexed) {
+      final user = entry.userId;
+      _members.updateAt(
+        index,
+        copyMember(
+          entry,
+          actions: user == null
+              ? const []
+              : _actionsOn(user, entry.role, invited: entry.invited),
+        ),
+      );
+    }
+  }
+
+  /// What the user may do to [user] of [role] now: to themselves nothing,
+  /// because no role has power over its own.
+  List<MemberAction> _actionsOn(
+    String user,
+    CommunityRole role, {
+    required bool invited,
+  }) => current.state is! CommunityState_Member
+      ? const []
+      : memberActions(
+          current.role,
+          role,
+          sameServer: _sameServer(user),
+          invited: invited,
+        );
+
+  /// [user] is out of the community, with what waited for them.
+  void _takeOut(String user) {
+    final member = _members.indexWhere((m) => m.userId == user);
+    if (member >= 0) _members.removeAt(member);
+    if (_waitingAll.any((w) => w.userId == user)) _replaceWaiting(user, null);
+    final application = _applications.indexWhere((a) => a.userId == user);
+    if (application >= 0) _applications.removeAt(application);
+    _countChanged(
+      applications: current.applications - (application >= 0 ? 1 : 0),
+    );
+  }
+
+  @override
   Future<Conversation> openChannel({required String key}) async {
     final created = current.channels.any(
       (c) => c.key == key && c.roomId != null,
@@ -569,14 +1173,7 @@ class MockCommunity with MockOpaque implements Community {
       invited: invited,
       displayName: name ?? known?.displayName,
       role: role,
-      actions: user == userId
-          ? const []
-          : memberActions(
-              current.role,
-              role,
-              sameServer: user.endsWith(':${current.serverName}'),
-              invited: invited,
-            ),
+      actions: _actionsOn(user, role, invited: invited),
     );
     _members.place(
       entry,
@@ -735,15 +1332,18 @@ class MockCommunity with MockOpaque implements Community {
     return true;
   }
 
-  static Stream<List<D>> _nothing<D>(D reset) =>
-      Stream<List<D>>.multi((listener) => listener.add([reset]));
-
-  /// What a member of [role] may do in a community of [mode] that is
-  /// neither muted nor dissolved and lets members upload group files (its
-  /// default), by the table of `usir-community`
-  /// (`core/usir-community/src/roles.rs`). Written out by hand here; the
-  /// tests compare it with expectations, not with the Rust table.
-  static List<CommunityAction> actionsFor(CommunityRole role, JoinMode mode) {
+  /// What a member of [role] may do in a community of [mode] that is not
+  /// dissolved, where [uploaders] may upload group files and the member is
+  /// [muted], alone or with everyone else, by the table of
+  /// `usir-community` (`core/usir-community/src/roles.rs`). Written out by
+  /// hand here; the tests compare it with expectations, not with the Rust
+  /// table.
+  static List<CommunityAction> actionsFor(
+    CommunityRole role,
+    JoinMode mode, {
+    FileUploaders uploaders = FileUploaders.members,
+    bool muted = false,
+  }) {
     final owner = role == CommunityRole.owner;
     final admin = role != CommunityRole.member;
     return [
@@ -754,6 +1354,7 @@ class MockCommunity with MockOpaque implements Community {
           CommunityAction.changeJoinMode ||
           CommunityAction.changeRetention ||
           CommunityAction.changeHistoryVisibility ||
+          CommunityAction.changeFileUploaders ||
           CommunityAction.editProfile ||
           CommunityAction.editJoinQuestion ||
           CommunityAction.transfer ||
@@ -763,13 +1364,14 @@ class MockCommunity with MockOpaque implements Community {
             admin && mode == JoinMode.approval,
           CommunityAction.invite ||
           CommunityAction.completeInvites ||
+          CommunityAction.manageBans ||
           CommunityAction.muteAll ||
           CommunityAction.postAnnouncement ||
           CommunityAction.manageFiles => admin,
-          CommunityAction.uploadFile ||
-          CommunityAction.postInChat ||
-          CommunityAction.setCommunityProfile ||
-          CommunityAction.report => true,
+          CommunityAction.uploadFile =>
+            admin || (uploaders == FileUploaders.members && !muted),
+          CommunityAction.postInChat => admin || !muted,
+          CommunityAction.setCommunityProfile || CommunityAction.report => true,
           CommunityAction.leave => !owner,
         })
           action,
@@ -807,13 +1409,75 @@ class MockCommunity with MockOpaque implements Community {
     ];
   }
 
+  /// The settings of a new community.
+  static final defaultSettings = CommunitySettings(
+    retentionDays: retentionDays.byDefault,
+    historyVisible: true,
+    fileUploaders: FileUploaders.members,
+  );
+
+  /// [settings] with the fields given changed.
+  static CommunitySettings copySettings(
+    CommunitySettings settings, {
+    int? retentionDays,
+    bool? historyVisible,
+    FileUploaders? fileUploaders,
+    String? Function()? joinQuestion,
+    DirectoryListing? Function()? listing,
+  }) => CommunitySettings(
+    retentionDays: retentionDays ?? settings.retentionDays,
+    historyVisible: historyVisible ?? settings.historyVisible,
+    fileUploaders: fileUploaders ?? settings.fileUploaders,
+    joinQuestion: joinQuestion == null ? settings.joinQuestion : joinQuestion(),
+    listing: listing == null ? settings.listing : listing(),
+  );
+
+  /// [channel] with the fields given changed.
+  static ChannelView copyChannel(
+    ChannelView channel, {
+    String? name,
+    int? order,
+    ChannelAccess? access,
+    int? unread,
+  }) => ChannelView(
+    key: channel.key,
+    name: name ?? channel.name,
+    kind: channel.kind,
+    order: order ?? channel.order,
+    roomId: channel.roomId,
+    access: access ?? channel.access,
+    unread: unread ?? channel.unread,
+  );
+
+  /// [member] with the fields given changed.
+  static MemberEntry copyMember(
+    MemberEntry member, {
+    CommunityRole? role,
+    int? Function()? mutedUntilMs,
+    List<MemberAction>? actions,
+  }) => MemberEntry(
+    handle: member.handle,
+    userId: member.userId,
+    isMe: member.isMe,
+    invited: member.invited,
+    displayName: member.displayName,
+    avatar: member.avatar,
+    role: role ?? member.role,
+    mutedUntilMs: mutedUntilMs == null ? member.mutedUntilMs : mutedUntilMs(),
+    actions: actions ?? member.actions,
+  );
+
   /// [view] with the fields given changed.
   static CommunityView copyView(
     CommunityView view, {
+    String? name,
+    String? Function()? description,
     CommunityState? state,
     int? Function()? sinceMs,
     String? Function()? reason,
     CommunityRole? role,
+    JoinMode? joinMode,
+    CommunitySettings? settings,
     List<ChannelView>? channels,
     int? unread,
     List<CommunityAction>? actions,
@@ -822,14 +1486,15 @@ class MockCommunity with MockOpaque implements Community {
   }) => CommunityView(
     communityId: view.communityId,
     serverName: view.serverName,
-    name: view.name,
+    name: name ?? view.name,
     avatar: view.avatar,
-    description: view.description,
+    description: description == null ? view.description : description(),
     state: state ?? view.state,
     sinceMs: sinceMs == null ? view.sinceMs : sinceMs(),
     reason: reason == null ? view.reason : reason(),
     role: role ?? view.role,
-    joinMode: view.joinMode,
+    joinMode: joinMode ?? view.joinMode,
+    settings: settings ?? view.settings,
     channels: channels ?? view.channels,
     unread: unread ?? view.unread,
     actions: actions ?? view.actions,

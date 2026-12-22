@@ -148,6 +148,7 @@ void main() {
     final view = (batches.last.single as CommunityListDiff_Insert).item;
     expect(view.communityId, id);
     expect(view.role, CommunityRole.owner);
+    expect(view.settings!.retentionDays, 30);
     expect(view.state, const CommunityState.member());
     expect(view.joinMode, JoinMode.approval);
     expect(view.description, '每周读一本书');
@@ -267,6 +268,60 @@ void main() {
       api.openCommunity(communityId: 'hike'),
       _throwsUsir('USIR_CLIENT_NOT_FOUND', ErrorKind.notFound),
     );
+  });
+
+  test('the list and the preview follow what the owner changes', () async {
+    final api = MockCommunitiesApi();
+    final id = await api.createCommunity(
+      community: const NewCommunity(name: '读书会', joinMode: JoinMode.open),
+    );
+    final community = api.community(id)!;
+    for (final change in const [
+      CommunityChange.name(name: '新的名字'),
+      CommunityChange.joinQuestion(question: '为什么想加入？'),
+    ]) {
+      await community.change(change: change);
+    }
+    expect(api.communities.single.name, '新的名字');
+    final preview = await api.previewCommunity(communityId: id);
+    expect(preview.name, '新的名字');
+    // Only who applies is asked.
+    for (final (mode, question) in [
+      (JoinMode.open, null),
+      (JoinMode.approval, '为什么想加入？'),
+      (JoinMode.invite, null),
+    ]) {
+      await community.change(change: CommunityChange.joinMode(joinMode: mode));
+      final preview = await api.previewCommunity(communityId: id);
+      expect((preview.joinMode, preview.joinQuestion), (mode, question));
+    }
+  });
+
+  test('who joins again may do what the settings allow', () async {
+    const upload = CommunityAction.uploadFile;
+    const post = CommunityAction.postInChat;
+    final left = _view('o', 'O', const CommunityState.left());
+    for (final (uploaders, muted, allowed) in [
+      (FileUploaders.members, false, [upload, post]),
+      (FileUploaders.admins, false, [post]),
+      (FileUploaders.members, true, <CommunityAction>[]),
+    ]) {
+      final community = MockCommunity(
+        MockCommunity.copyView(
+          left,
+          settings: MockCommunity.copySettings(
+            MockCommunity.defaultSettings,
+            fileUploaders: uploaders,
+          ),
+          hints: [if (muted) const CommunityHint.mutedAll()],
+        ),
+      );
+      final api = MockCommunitiesApi(communities: [community]);
+      await api.joinCommunity(communityId: 'o');
+      final actions = community.current.actions;
+      expect([upload, post].where(actions.contains), allowed);
+      expect(actions, contains(CommunityAction.leave));
+    }
   });
 
   test('joining an open community, and again', () async {
@@ -397,6 +452,7 @@ void main() {
     expect(view.actions, isEmpty);
     // The preview has no channels, so an applicant knows none.
     expect(view.channels, isEmpty);
+    expect(view.settings!.joinQuestion, '为什么想加入？');
     expect(api.answers['hike'], '爬过黄山');
 
     final count = batches.length;

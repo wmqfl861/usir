@@ -40,15 +40,15 @@ class MockCommunitiesApi with MockOpaque implements CommunitiesApi {
   }
 
   /// The longest name of a community, in characters.
-  static const maxNameLength = 64;
+  static const maxNameLength = MockCommunity.maxNameLength;
 
   /// The longest description of a community, in characters.
-  static const maxDescriptionLength = 1000;
+  static const maxDescriptionLength = MockCommunity.maxDescriptionLength;
 
   /// The retention the server allows, in days, and its default: the
   /// `retention` of the account server's `ServerInfo`, which C1 does not
   /// hand the app yet.
-  static const retentionDays = (min: 7, max: 365, byDefault: 90);
+  static const retentionDays = MockCommunity.retentionDays;
 
   /// The account.
   final String userId;
@@ -107,6 +107,9 @@ class MockCommunitiesApi with MockOpaque implements CommunitiesApi {
       memberCount: community.memberList.where((m) => !m.invited).length,
       maxMembers: maxMembers,
       joinMode: view.joinMode ?? JoinMode.open,
+      joinQuestion: view.joinMode == JoinMode.approval
+          ? view.settings?.joinQuestion
+          : null,
     );
   }
 
@@ -139,6 +142,10 @@ class MockCommunitiesApi with MockOpaque implements CommunitiesApi {
       state: const CommunityState.member(),
       role: CommunityRole.owner,
       joinMode: community.joinMode,
+      settings: MockCommunity.copySettings(
+        MockCommunity.defaultSettings,
+        retentionDays: days,
+      ),
       channels: _defaultChannels(id, joined: true),
       unread: 0,
       actions: MockCommunity.actionsFor(
@@ -207,14 +214,16 @@ class MockCommunitiesApi with MockOpaque implements CommunitiesApi {
       reason: () => null,
       channels: [
         for (final c in view.channels)
-          _channel(
+          MockCommunity.copyChannel(
             c,
-            const ChannelAccess.joined(history: HistoryAccess.full()),
+            access: const ChannelAccess.joined(history: HistoryAccess.full()),
           ),
       ],
       actions: MockCommunity.actionsFor(
         view.role,
         view.joinMode ?? JoinMode.open,
+        uploaders: view.settings?.fileUploaders ?? FileUploaders.members,
+        muted: view.hints.contains(const CommunityHint.mutedAll()),
       ),
     );
   }
@@ -286,24 +295,7 @@ class MockCommunitiesApi with MockOpaque implements CommunitiesApi {
           CommunityState_Dissolved():
         return;
     }
-    _out(community, const CommunityState.left());
-  }
-
-  /// The user is out of [community] from now on.
-  void _out(MockCommunity community, CommunityState state) {
-    final view = community.current;
-    community.current = MockCommunity.copyView(
-      view,
-      state: state,
-      sinceMs: _clock,
-      channels: [
-        for (final c in view.channels)
-          _channel(c, const ChannelAccess.notJoined()),
-      ],
-      unread: 0,
-      actions: const [],
-      applications: 0,
-    );
+    community.out(const CommunityState.left());
   }
 
   @override
@@ -320,7 +312,7 @@ class MockCommunitiesApi with MockOpaque implements CommunitiesApi {
     if (community?.current.state is! CommunityState_Member) {
       throw StateError('not a member of $id');
     }
-    _out(community!, CommunityState.joinUndone(limit: limit, max: max));
+    community!.out(CommunityState.joinUndone(limit: limit, max: max));
   }
 
   /// Follows [community] in the list from now on.
@@ -365,6 +357,10 @@ class MockCommunitiesApi with MockOpaque implements CommunitiesApi {
         sinceMs: member ? null : _clock(),
         role: CommunityRole.member,
         joinMode: preview.joinMode,
+        settings: MockCommunity.copySettings(
+          MockCommunity.defaultSettings,
+          joinQuestion: () => preview.joinQuestion,
+        ),
         channels: member
             ? _defaultChannels(preview.communityId, joined: true)
             : const [],
@@ -407,15 +403,4 @@ class MockCommunitiesApi with MockOpaque implements CommunitiesApi {
     CommunityHint.encryption(encrypted: mode != JoinMode.open),
     CommunityHint.retention(days: days),
   ];
-
-  static ChannelView _channel(ChannelView c, ChannelAccess access) =>
-      ChannelView(
-        key: c.key,
-        name: c.name,
-        kind: c.kind,
-        order: c.order,
-        roomId: c.roomId,
-        access: access,
-        unread: access is ChannelAccess_Joined ? c.unread : 0,
-      );
 }

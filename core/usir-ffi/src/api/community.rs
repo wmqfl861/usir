@@ -10,17 +10,42 @@
 //! (`core/usir-community/src/view.rs`), which the community engine
 //! computes from the community's space, the reconciler's results and the
 //! account's own memberships. The functions are what the engine does now:
-//! the view, the member list, reviewing applications and completing the
-//! channel invitations of the reconciler's waiting list; and each
-//! channel's conversation. Inviting by a user's link or QR code, managing
-//! the community, nicknames, files, pinned announcements and reports come
-//! later.
+//! the view, the member list, reviewing applications, completing the
+//! channel invitations of the reconciler's waiting list and managing the
+//! community; and each channel's conversation. Inviting by a user's link or
+//! QR code, the community's picture, nicknames, files, pinned announcements
+//! and reports come later.
 //!
 //! The member list gives every member an opaque handle and shows account
 //! IDs only to the owner and admins, so that the list does not hand out
 //! what a private chat request by account ID needs: a request through the
 //! list names the handle (`ChatTarget::Member`). The owner and admins
-//! review applications and the waiting list by account.
+//! review applications and the waiting list by account, and manage members
+//! by account.
+//!
+//! # Managing a community
+//!
+//! The view and the member list say what the user may do now
+//! ([`CommunityView::actions`], [`MemberEntry::actions`]): the app offers
+//! nothing else. A call that is not among them fails with `M_FORBIDDEN` and
+//! changes nothing, and the servers refuse it as well.
+//!
+//! A change ([`Community::change`]) is in effect once the community's
+//! server has checked it and applied it to every channel. The call waits
+//! for that; the view and the lists then bring the new state. What a server
+//! does not take fails with why, and nothing has changed:
+//!
+//! - `USIR_CLIENT_INVALID_INPUT`: a text or list out of the bounds that
+//!   [`CommunityChange`] gives;
+//! - `USIR_CLIENT_NOT_FOUND`: the member or channel is not there (any
+//!   more);
+//! - `USIR_COMMUNITY_LIMIT_EXCEEDED`: over a limit of the community's
+//!   server, such as the number of channels or the range of retention days;
+//! - `USIR_COMMUNITY_UNSUPPORTED_CHANGE`: for example an encrypted
+//!   community becoming open, or a new owner on another server;
+//! - `USIR_COMMUNITY_INVALID_MUTE_TARGET`: the member is an admin or the
+//!   owner by now;
+//! - `USIR_COMMUNITY_INVALID_STATE`: anything else a server refused.
 //!
 //! The notices of [`crate::api::app::UsirApp`] about a community,
 //! `NoticeKind::JoinRequest` and `NoticeKind::Report`, have its
@@ -85,8 +110,17 @@ pub enum ChannelKind {
     Chat,
 }
 
+/// Who may upload group files.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileUploaders {
+    /// The owner and admins.
+    Admins,
+    /// Every member.
+    Members,
+}
+
 /// Something the current user may do in a community. The view lists those
-/// the role allows now; most of them are not functions of C1 yet.
+/// the role allows now; some of them are not functions of C1 yet.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CommunityAction {
     /// Appoint and revoke admins.
@@ -100,6 +134,8 @@ pub enum CommunityAction {
     /// Turn on or off whether new members see chat channel messages from
     /// before they joined.
     ChangeHistoryVisibility,
+    /// Change who may upload group files.
+    ChangeFileUploaders,
     /// Change the community's name, picture and description.
     EditProfile,
     /// Change the directory listing.
@@ -117,6 +153,8 @@ pub enum CommunityAction {
     /// Send the channel invitations a new member still waits for
     /// ([`Community::complete_invites`]).
     CompleteInvites,
+    /// See who is banned, and lift bans ([`Community::banned`]).
+    ManageBans,
     /// Mute everyone, or lift it.
     MuteAll,
     /// Post in the announcements channel and pin announcements.
@@ -307,6 +345,29 @@ pub enum RejectReason {
     Other,
 }
 
+/// A part of a community that the owner or an admin changes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CommunityPart {
+    /// The settings: how people join, how long messages are kept, whether
+    /// new members see earlier ones, who uploads files, and who the owner
+    /// is.
+    Settings,
+    /// The list of admins.
+    Admins,
+    /// The list of channels.
+    Channels,
+    /// The mute of a member.
+    Mute,
+    /// The mute of everyone.
+    MuteAll,
+    /// What it says in the directory.
+    Listing,
+    /// The join question.
+    JoinQuestion,
+    /// Its dissolution.
+    Dissolution,
+}
+
 /// Something else the view says about a community.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CommunityHint {
@@ -339,10 +400,13 @@ pub enum CommunityHint {
         /// How many, also beyond the first 100 that the waiting list names.
         count: u32,
     },
-    /// A change of the community's settings did not take effect.
+    /// A change of this device did not take effect, and
+    /// [`Community::change`] had given up waiting for it before
+    /// ([`ChangeEffect::Unconfirmed`]). It goes with the next change of the
+    /// same part.
     ChangeRejected {
-        /// The event type that was written.
-        event_type: String,
+        /// What the change was about.
+        about: CommunityPart,
         /// Why.
         reason: RejectReason,
     },
@@ -353,6 +417,39 @@ pub enum CommunityHint {
     /// app closes; at every start the app sets the channels' key rules
     /// anew, and the warning comes again while the device is there.
     ServiceDevice,
+}
+
+/// What a community says of itself in the directory.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DirectoryListing {
+    /// Whether it is in the directory. Once it is taken out, the rest stays
+    /// for the next time.
+    pub listed: bool,
+    /// The key of its interest category
+    /// ([`crate::api::directory::DirectoryCategory::key`]).
+    pub category: Option<String>,
+    /// Its tags.
+    pub tags: Vec<String>,
+    /// Its language, a BCP 47 tag.
+    pub lang: Option<String>,
+}
+
+/// The settings of a community as they are in effect, for the page on which
+/// the owner changes them ([`Community::change`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CommunitySettings {
+    /// How many days the community's server keeps chat channel messages.
+    pub retention_days: u32,
+    /// Whether new members see chat channel messages from before they
+    /// joined.
+    pub history_visible: bool,
+    /// Who may upload group files.
+    pub file_uploaders: FileUploaders,
+    /// The question applicants answer; `None` without one. It stays while
+    /// people join in another way.
+    pub join_question: Option<String>,
+    /// The directory; `None` for a community that never was in it.
+    pub listing: Option<DirectoryListing>,
 }
 
 /// What the app shows of one community.
@@ -384,6 +481,8 @@ pub struct CommunityView {
     pub role: CommunityRole,
     /// How people join; `None` until the settings are known.
     pub join_mode: Option<JoinMode>,
+    /// The other settings; `None` until they are known.
+    pub settings: Option<CommunitySettings>,
     /// The channels, by their order.
     pub channels: Vec<ChannelView>,
     /// Unread messages over the channels the user is in.
@@ -547,6 +646,187 @@ pub enum WaitingListDiff {
         index: u32,
         /// The entry as it is now.
         item: WaitingMember,
+    },
+    /// The item at position `index` goes away.
+    Remove {
+        /// Position in the list as it is after the changes before this one.
+        index: u32,
+    },
+}
+
+/// A change that the owner or an admin makes to a community
+/// ([`Community::change`]). Texts count in characters, without the white
+/// space around them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CommunityChange {
+    /// The name.
+    Name {
+        /// 1 to 64 characters.
+        name: String,
+    },
+    /// The description.
+    Description {
+        /// At most 1000 characters; `None` takes it away.
+        description: Option<String>,
+    },
+    /// How people join. From [`JoinMode::Open`] to another every channel
+    /// becomes end-to-end encrypted, and there is no way back to open, which
+    /// the app says before it asks for this. For invited people only: also
+    /// takes the community out of the directory.
+    JoinMode {
+        /// How people join from then on.
+        join_mode: JoinMode,
+    },
+    /// How long the community's server keeps chat channel messages.
+    Retention {
+        /// Days, within the range that server allows.
+        days: u32,
+    },
+    /// Whether new members see chat channel messages from before they
+    /// joined. They see announcements and group files either way.
+    HistoryVisible {
+        /// Whether they do.
+        visible: bool,
+    },
+    /// Who may upload group files.
+    FileUploaders {
+        /// Who may from then on.
+        uploaders: FileUploaders,
+    },
+    /// A new chat channel after the others. Every member's app joins it.
+    AddChannel {
+        /// Its name, 1 to 64 characters.
+        name: String,
+    },
+    /// Another name for a channel of any kind.
+    RenameChannel {
+        /// The channel's key.
+        key: String,
+        /// The new name, 1 to 64 characters.
+        name: String,
+    },
+    /// Another place for a channel in the list.
+    MoveChannel {
+        /// The channel's key.
+        key: String,
+        /// Its position in [`CommunityView::channels`] afterwards; beyond
+        /// the end: the last.
+        position: u32,
+    },
+    /// Deletes a chat channel with its messages on the community's server,
+    /// for good. The announcements and the group files stay.
+    RemoveChannel {
+        /// The channel's key.
+        key: String,
+    },
+    /// Makes a member an admin ([`MemberAction::MakeAdmin`]).
+    MakeAdmin {
+        /// The member's account.
+        user_id: String,
+    },
+    /// Makes an admin an ordinary member again
+    /// ([`MemberAction::RevokeAdmin`]).
+    RevokeAdmin {
+        /// The admin's account.
+        user_id: String,
+    },
+    /// Hands the community to a member ([`MemberAction::TransferTo`]). The
+    /// user is an ordinary member from then on.
+    TransferTo {
+        /// The new owner's account.
+        user_id: String,
+    },
+    /// Mutes a member in every channel ([`MemberAction::Mute`]).
+    Mute {
+        /// The member's account.
+        user_id: String,
+        /// When the mute ends, milliseconds since the Unix epoch.
+        until_ms: i64,
+    },
+    /// Lifts a mute ([`MemberAction::Unmute`]).
+    Unmute {
+        /// The member's account.
+        user_id: String,
+    },
+    /// Mutes everyone but the owner and admins, or lifts that.
+    MuteAll {
+        /// Whether everyone is muted from then on.
+        muted: bool,
+    },
+    /// Puts the community into the directory, or changes what it says
+    /// there. Not for a community that only invited people join.
+    List {
+        /// The key of an interest category
+        /// ([`crate::api::directory::DirectoryApi::categories`]).
+        category: String,
+        /// 1 to 5 different tags of 1 to 32 characters each.
+        tags: Vec<String>,
+        /// The language, a BCP 47 tag such as `zh-Hans`.
+        lang: String,
+    },
+    /// Takes the community out of the directory.
+    Unlist,
+    /// The question applicants answer.
+    JoinQuestion {
+        /// 1 to 500 characters; `None`: no question.
+        question: Option<String>,
+    },
+    /// Dissolves the community, for good: the server takes everyone out and
+    /// deletes the channels. What the members' phones hold stays.
+    Dissolve,
+}
+
+/// Whether a change took effect.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChangeEffect {
+    /// The community's server applied it, or the community was that way
+    /// already.
+    Applied,
+    /// Sent, and not confirmed yet: the community's server is slow or cannot
+    /// be reached. The app says so. The view brings the change once it is in
+    /// effect, or [`CommunityHint::ChangeRejected`]. The same call again
+    /// waits for the same change.
+    Unconfirmed,
+}
+
+/// One account that is banned from a community.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BannedAccount {
+    /// The account.
+    pub user_id: String,
+    /// Its last nickname in this community, if this device knows it.
+    pub display_name: Option<String>,
+    /// When it was banned, milliseconds since the Unix epoch.
+    pub banned_at_ms: Option<i64>,
+    /// The reason given.
+    pub reason: Option<String>,
+    /// The account of the owner or admin who did it; `None`: the operator
+    /// of the community's server.
+    pub banned_by: Option<String>,
+}
+
+/// A change to the list of banned accounts; see the rules of lists in
+/// `crate::api`. The latest ban comes first.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BannedListDiff {
+    /// The whole list; the first batch is this alone.
+    Reset {
+        /// Every banned account, in order.
+        items: Vec<BannedAccount>,
+    },
+    /// `item` goes in at position `index`.
+    Insert {
+        /// Position in the list as it is after the changes before this one.
+        index: u32,
+        /// The account now banned.
+        item: BannedAccount,
+    },
+    /// The item at position `index` becomes `item`.
+    Update {
+        /// Position in the list as it is after the changes before this one.
+        index: u32,
+        /// The entry as it is now.
+        item: BannedAccount,
     },
     /// The item at position `index` goes away.
     Remove {
@@ -722,6 +1002,55 @@ impl Community {
     pub async fn complete_invites(&self, user_ids: Vec<String>) -> Result<InviteTask, UsirError> {
         let _ = user_ids;
         Err(self.not_yet())
+    }
+
+    /// Changes the community and waits for its server to apply the change,
+    /// up to 20 seconds; see "Managing a community" above for how it fails.
+    /// What the user may change now is in [`CommunityView::actions`] and,
+    /// for a change to a member, in [`MemberEntry::actions`].
+    ///
+    /// Changes nothing twice: for what is so already, it gives
+    /// [`ChangeEffect::Applied`] at once.
+    pub async fn change(&self, change: CommunityChange) -> Result<ChangeEffect, UsirError> {
+        let _ = change;
+        Err(self.not_yet())
+    }
+
+    /// Removes a member from the community, with `reason` for them, at most
+    /// 500 characters; or takes the invitation back of one who has not
+    /// joined yet. They may come back as the join mode allows, an admin as
+    /// an ordinary member. In effect once the call returns; the server
+    /// follows in every channel. For whom [`MemberAction::Remove`] is
+    /// offered.
+    pub async fn remove_member(&self, user_id: String, reason: Option<String>) -> Result<(), UsirError> {
+        let _ = (user_id, reason);
+        Err(self.not_yet())
+    }
+
+    /// Bans an account from the community, with `reason` for it, at most 500
+    /// characters. For the owner and admins: a member for whom
+    /// [`MemberAction::Ban`] is offered, an applicant, or any account that
+    /// is not in the community. It may not come back before
+    /// [`Self::unban`], and then as an ordinary member.
+    pub async fn ban(&self, user_id: String, reason: Option<String>) -> Result<(), UsirError> {
+        let _ = (user_id, reason);
+        Err(self.not_yet())
+    }
+
+    /// Lifts a ban: the account may join, apply or be invited again. For
+    /// the owner and admins ([`CommunityAction::ManageBans`]); fails with
+    /// `USIR_CLIENT_NOT_FOUND` for an account that is not banned.
+    pub async fn unban(&self, user_id: String) -> Result<(), UsirError> {
+        let _ = user_id;
+        Err(self.not_yet())
+    }
+
+    /// The banned accounts, the latest ban first: the whole list first,
+    /// then every change. Never fails: empty unless the user is the owner
+    /// or an admin.
+    pub fn banned(&self, sink: StreamSink<Vec<BannedListDiff>>) -> Result<(), UsirError> {
+        let _ = sink;
+        Ok(())
     }
 
     /// The conversation of a channel, by its key. Fails with

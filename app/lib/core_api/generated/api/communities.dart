@@ -64,9 +64,10 @@ abstract class CommunitiesApi implements RustOpaqueInterface {
   /// leaves any channel, and the owner hands the community over or
   /// dissolves it instead. Leaving again does nothing.
   ///
-  /// A community on another server does not learn yet that an application
-  /// was withdrawn (#421): its reviewers still see it, and approving it
-  /// brings an invitation, for the user to accept or decline.
+  /// The reviewers no longer see an application that was withdrawn, unless
+  /// the community is on another server that could not be reached at that
+  /// moment: then approving it brings an invitation, for the user to
+  /// accept or decline.
   Future<void> leaveCommunity({required String communityId});
 
   /// One community of the list.
