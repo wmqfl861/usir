@@ -53,6 +53,8 @@ from usir_synapse.community.store import Store
 logger = logging.getLogger(__name__)
 
 MEMBER = "m.room.member"
+#: What tells the space of a community on another server (``classify_copy``).
+KIND_STATE = (("m.room.create", ""), (ev.SETTINGS, ""), (ev.CHANNEL, ""))
 #: Undoing a join is tried this often, the first time again after ``RETRY_MS``, then
 #: after twice as long each time.
 UNDO_TRIES = 6
@@ -94,10 +96,8 @@ class _Change:
     joined: bool
     #: Of a community of this server.
     here: bool
-    #: The community had more members than it may with this join.
-    full: bool
-    #: The owner of the community: no limit applies.
-    owner: bool
+    #: Where this server stored it, in the order of all its events.
+    stored: int
 
 
 def is_in(member: Any) -> bool:
@@ -139,34 +139,32 @@ class JoinLimits:
         self._changes: deque[_Change] = deque()
         self._working = False
 
-    def is_remote_space(self, room_id: str, state: State) -> bool:
+    def _is_remote_space(self, room_id: str, state: State) -> bool:
         """The space of a community on another server."""
         room = classify_copy(room_id, state, self._rooms.server_name)
         return room is not None and room.kind is RoomKind.SPACE
 
     # -- layer 1 --------------------------------------------------------------
 
-    async def check_join(self, user_id: str, space_id: str, state: State, *, here: bool) -> None:
-        """An account of this server joins a community's space, one of this server
-        (``here``) or of another."""
+    async def check_join(self, user_id: str, room_id: str, state: State, *, here: bool) -> None:
+        """An account of this server joins the space of a community of this server
+        (``here``), or a room that may be the space of one on another server."""
         if is_in(state.get((MEMBER, user_id))):
             return  # a new display name or picture
         if here:
             if _owner(state) == user_id:
                 return
-            self.check_room(state)
-        exceeded = await self._at_limit(user_id, space_id)
+            await self.check_room(room_id)
+        elif not self._is_remote_space(room_id, state):
+            return
+        exceeded = await self._at_limit(user_id, room_id)
         if exceeded is not None:
             raise exceeded.error()
 
-    def check_room(self, state: State) -> None:
+    async def check_room(self, space_id: str) -> None:
         """Someone is to join, or be invited to, a community of this server."""
-        members = sum(
-            1
-            for (t, user), e in state.items()
-            if t == MEMBER and user != self._service and is_in(e)
-        )
-        if members >= (most := self._max_members()):
+        most = self._max_members()
+        if await self._rooms.member_count(space_id) >= most:
             raise Exceeded("members", most).error()
 
     async def check_create(self, owner: str) -> None:
@@ -194,26 +192,17 @@ class JoinLimits:
 
     # -- after the event ------------------------------------------------------
 
-    def member_event(self, event: Any, state: State, *, here: bool) -> None:
+    def member_event(self, event: Any, *, here: bool) -> None:
         """A member event, once stored: of a community's space of this server (``here``),
-        or of a room that is not of a community of this server. ``state``: the room's
-        current state."""
+        or of a room that is not of a community of this server. Synapse waits for this,
+        so it only takes note."""
         user_id = event.get_state_key() or ""
         membership = event.content.get("membership")
         mine = self._rooms.is_mine(user_id)
         if user_id == self._service or not (here or mine):
             return
         joined = membership == "join"
-        full = owner = False
-        if joined and here:
-            owner = _owner(state) == user_id
-            full = not owner and self._position(event, state) > self._max_members()
-            if not (mine or full):
-                return
-        elif joined:
-            if not self.is_remote_space(event.room_id, state):
-                return
-        elif membership not in ("leave", "ban") or not mine:
+        if not joined and (membership not in ("leave", "ban") or not mine):
             return
         replaced = event.unsigned.get("replaces_state")
         self._changes.append(
@@ -224,26 +213,28 @@ class JoinLimits:
                 replaced=replaced if isinstance(replaced, str) else None,
                 joined=joined,
                 here=here,
-                full=full,
-                owner=owner,
+                stored=event.internal_metadata.stream_ordering or 0,
             )
         )
         if not self._working:
             self._later("community_joins", 0, self._work)
 
-    def _position(self, event: Any, state: State) -> int:
-        """Which member of the space the one who joined is, by the order in which this
-        server stored the joins: another server can make up times and depths."""
-        order = event.internal_metadata.stream_ordering or 0
+    async def _is_over(self, change: _Change) -> bool:
+        """Whether the community had more members than it may with this join, by the order
+        in which this server stored the joins: another server can make up times and
+        depths. Reads every member only when there are too many."""
+        most = self._max_members()
+        if await self._rooms.member_count(change.room_id) <= most:
+            return False
+        members = await self._rooms.state(change.room_id, [(MEMBER, None)])
         before = sum(
             1
-            for (t, user), e in state.items()
-            if t == MEMBER
-            and user not in (self._service, event.get_state_key())
-            and is_in(e)
-            and (e.internal_metadata.stream_ordering or 0) < order
+            for (_, user), member in members.items()
+            if user not in (self._service, change.user_id)
+            and is_in(member)
+            and member.stored < change.stored
         )
-        return before + 1
+        return before + 1 > most
 
     async def _work(self) -> None:
         """Take the changes one after another, in the order of their events."""
@@ -264,12 +255,17 @@ class JoinLimits:
         if not change.joined:
             await self._store.remove_joined(change.user_id, change.room_id)
             return
+        state = await self._rooms.state(change.room_id, KIND_STATE)
+        if not change.here and not self._is_remote_space(change.room_id, state):
+            return
         mine = self._rooms.is_mine(change.user_id)
         new = mine and await self._store.add_joined(change.user_id, change.room_id)
         exceeded = None
-        if change.full:
+        if change.here and _owner(state) == change.user_id:
+            return
+        if change.here and await self._is_over(change):
             exceeded = Exceeded("members", self._max_members())
-        elif new and not change.owner:
+        elif new:
             exceeded = await self._at_limit(change.user_id, change.room_id)
         if exceeded is not None and not await self._was_in(change):
             await self._undo(change, exceeded, 1)

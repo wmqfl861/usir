@@ -140,15 +140,15 @@ def test_what_is_shown_is_what_took_effect() -> None:
     assert preview(server, HS1, space_id)["join_question"] == QUESTION
 
 
-def test_the_member_count_is_at_most_a_minute_old() -> None:
+def test_the_member_count_follows_who_joins_and_leaves() -> None:
     server = start_server()
     space_id = server.create_community("owner")
     assert preview(server, HS1, space_id)["member_count"] == 1
     member_join(server, space_id, "ann")
-    member_join(server, space_id, "bob")
-    assert preview(server, HS1, space_id)["member_count"] == 1
-    server.api.clock.advance(pv.MEMBER_COUNT_TTL_MS)
+    bob = member_join(server, space_id, "bob")
     assert preview(server, HS1, space_id)["member_count"] == 3
+    resolve(server.api.update_room_membership(bob, bob, space_id, "leave"))
+    assert preview(server, HS1, space_id)["member_count"] == 2
 
 
 def test_a_long_name_is_cut_to_the_contract() -> None:

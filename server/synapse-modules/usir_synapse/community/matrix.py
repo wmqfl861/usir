@@ -16,6 +16,7 @@ from typing import Any, Protocol
 from synapse.module_api import ModuleApi, UserID
 from synapse.module_api.errors import SynapseError
 from synapse.types import create_requester
+from synapse.types.state import StateFilter as SynapseStateFilter
 
 logger = logging.getLogger(__name__)
 
@@ -31,6 +32,8 @@ class StateEvent:
     content: Mapping[str, Any]
     origin_server_ts: int
     depth: int
+    #: Where this server stored the event, in the order of all its events.
+    stored: int = 0
 
     @property
     def membership(self) -> str | None:
@@ -48,6 +51,7 @@ def state_event(event: Any) -> StateEvent:
         content=event.content,
         origin_server_ts=int(event.origin_server_ts),
         depth=int(event.depth),
+        stored=int(event.internal_metadata.stream_ordering or 0),
     )
 
 
@@ -82,6 +86,17 @@ class Rooms(Protocol):
         self, room_id: str, event_filter: StateFilter | None = None
     ) -> dict[tuple[str, str], StateEvent]:
         """Current state; with a filter only those ``(type, state_key or None)``."""
+
+    async def member_count(self, space_id: str) -> int:
+        """How many are in a community of this server. The service account, which is in
+        every space, does not count."""
+
+    async def joined_users(self, room_id: str) -> frozenset[str]:
+        """Everyone joined to the room, the service account included."""
+
+    async def members(self, room_id: str, *, without: frozenset[str]) -> dict[str, StateEvent]:
+        """The member events of the room by user, except those of ``without``: telling who
+        is there takes far less than reading thousands of events."""
 
     async def send_state(
         self, sender: str, room_id: str, event_type: str, state_key: str, content: Mapping[str, Any]
@@ -146,7 +161,8 @@ class ModuleRooms:
         # a message for another server in the federation outbox, which Synapse keeps
         # retrying until that server takes it.
         self._devices = hs.get_device_message_handler() if hs is not None else None
-        # Nor does it tell which servers are in a room or reach the federation sender.
+        # Nor does it tell who, how many or which servers are in a room without reading its
+        # member events, or reach the federation sender.
         self._hs = hs
 
     def is_mine(self, user_id: str) -> bool:
@@ -225,6 +241,21 @@ class ModuleRooms:
             )
         except Exception as e:
             raise _failed(f"send {event_type}", e) from e
+
+    async def member_count(self, space_id: str) -> int:
+        store = self._hs.get_datastores().main
+        return int(await store.get_number_joined_users_in_room(space_id)) - 1
+
+    async def joined_users(self, room_id: str) -> frozenset[str]:
+        return frozenset(await self._hs.get_datastores().main.get_users_in_room(room_id))
+
+    async def members(self, room_id: str, *, without: frozenset[str]) -> dict[str, StateEvent]:
+        ids = await self._hs.get_storage_controllers().state.get_current_state_ids(
+            room_id, SynapseStateFilter.from_types([("m.room.member", None)])
+        )
+        wanted = [event_id for (_, user), event_id in ids.items() if user not in without]
+        events = await self._hs.get_datastores().main.get_events(wanted)
+        return {str(event.state_key): state_event(event) for event in events.values()}
 
     async def servers_in(self, room_id: str) -> set[str]:
         if self._hs is None:
