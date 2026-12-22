@@ -173,6 +173,12 @@ paths:
         A profile picture has no event: room_id and event_id can be left out, and the
         account's profile must show the file as its avatar_url. Confirming a confirmed claim
         again answers 200 and changes nothing.
+
+
+        From then on the file goes with its event. When the event is deleted (redacted), by
+        its sender or by the owner or an admin of the community, on whichever server they
+        are, this server deletes the file and the quota is free again a moment later. One
+        event can confirm several claims, such as those of a picture and its thumbnail.
       requestBody:
         required: true
         content:
@@ -207,7 +213,17 @@ paths:
   /_usir/client/v1/media/release:
     post:
       operationId: releaseMedia
-      summary: Release a claim after a group file is deleted
+      summary: Give up a claim and delete its file
+      description: |
+        For the account that made the claim, and for the owner and admins of its community
+        with an account on this server. Everyone else gets 404, as for a claim that does not
+        exist.
+
+
+        A file that was sent needs no release: deleting its message is enough, on any
+        server (confirmMedia). This is for files without a message: an upload the user gave
+        up, a community avatar or profile picture that was replaced. After its message was
+        deleted a release can answer 404: the file is gone already.
       requestBody:
         required: true
         content:
@@ -250,6 +266,10 @@ paths:
     get:
       operationId: listCommunityMedia
       summary: Owner and admins list the community's files and each member's usage
+      description: |
+        The files this server keeps for the community, which are those its own accounts
+        declared. Members on other servers have their files and their quotas there. To
+        delete a listed file, delete its message: event_id in the channel channel_key.
       parameters:
         - {name: server_name, in: query, required: true, schema: {$ref: 'common.yaml#/components/schemas/ServerName'}}
         - {name: space_id, in: query, required: true, schema: {$ref: 'common.yaml#/components/schemas/RoomId'}}
@@ -275,7 +295,12 @@ paths:
                         size: {type: integer, minimum: 0}
                         user_id: {$ref: 'common.yaml#/components/schemas/UserId'}
                         ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
-                        event_id: {$ref: 'common.yaml#/components/schemas/EventId'}
+                        channel_key:
+                          $ref: '../events/defs.schema.json#/$defs/channel_key'
+                          description: The channel the file is posted in. Absent for the community avatar.
+                        event_id:
+                          $ref: 'common.yaml#/components/schemas/EventId'
+                          description: The event the file was sent with. Absent until the claim is confirmed.
                   members:
                     type: array
                     items:

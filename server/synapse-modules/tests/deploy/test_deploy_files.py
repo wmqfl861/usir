@@ -22,6 +22,7 @@ from typing import Any
 import pytest
 import yaml
 
+from tests.deploy.scripts import NO_OFFICIAL_SETTINGS
 from usir_synapse.governance.evidence import EvidenceKey
 from usir_synapse.relay.traffic import TRAFFIC_PATTERN, parse_traffic
 
@@ -63,7 +64,13 @@ def server_yaml(home: Path, **variables: str) -> Any:
     function = re.search(r"^write_server_yaml\(\) \{$.*?^\}$", script, re.M | re.S)
     assert function is not None
     (home / "config").mkdir()
-    env = {"HOME_DIR": str(home), "DOMAIN": "hs1.example.org", "SMTP_HOST": "", **variables}
+    env = {
+        "HOME_DIR": str(home),
+        "DOMAIN": "hs1.example.org",
+        "SMTP_HOST": "",
+        **NO_OFFICIAL_SETTINGS,
+        **variables,
+    }
     bash = shutil.which("bash")
     assert bash is not None
     subprocess.run(  # noqa: S603 - a fixed script with test values
