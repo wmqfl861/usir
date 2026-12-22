@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Ingress proxy of hs3, the development homeserver without the U社 module: TLS for
+# federation, with a certificate of the same local CA as the others', and nothing
+# else. It does not ask a module about federation requests, as Caddyfile does for
+# hs1 and hs2, because there is none. Loaded once, when hs3-ingress starts.
+{
+	admin off
+	local_certs
+	skip_install_trust
+	auto_https disable_redirects
+	default_sni {$USIR_SERVER_NAME}
+	log {
+		level ERROR
+		include tls
+	}
+}
+
+# Health check of the container, on the loopback interface only.
+http://127.0.0.1:2080 {
+	bind 127.0.0.1
+	respond /health 200
+}
+
+https://{$USIR_SERVER_NAME}, https://127.0.0.1 {
+	handle /.well-known/matrix/server {
+		header Content-Type application/json
+		respond `{"m.server":"{$USIR_SERVER_NAME}:443"}` 200
+	}
+
+	handle {
+		reverse_proxy {$USIR_UPSTREAM}
+	}
+}

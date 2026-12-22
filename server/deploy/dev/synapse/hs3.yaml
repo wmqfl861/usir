@@ -1,0 +1,54 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Development homeserver 3: a Matrix server without the U社 module, to test what
+# hs1 and hs2 do with servers that are not U社 ones (WP10, ADR 0004). It stands
+# in for somebody else's server, so this is its whole configuration: Synapse's own
+# defaults, no baseline.yaml, no common.yaml, no module, and SQLite. Only
+# limits-loose.yaml is loaded after it, whatever USIR_DEV_LIMITS says.
+#
+# It starts only when named: tools/dev/env.sh up hs3.
+
+server_name: hs3.usir.test
+public_baseurl: http://127.0.0.1:8010/
+signing_key_path: /data/hs3.usir.test.signing.key
+report_stats: false
+pid_file: /data/homeserver.pid
+media_store_path: /data/media_store
+log_config: /config/log.config
+
+database:
+  name: sqlite3
+  args:
+    database: /data/homeserver.db
+
+listeners:
+  - port: 8008
+    type: http
+    tls: false
+    x_forwarded: false
+    bind_addresses: ["0.0.0.0"]
+    resources:
+      - names: [client, federation]
+        compress: false
+
+# There is no development login here: tests register their accounts with
+# POST /_matrix/client/v3/register. compose.yaml publishes the port on 127.0.0.1.
+enable_registration: true
+enable_registration_without_verification: true
+rc_registration: {per_second: 100, burst_count: 400}
+
+# Federation inside the dev network, as in common.yaml: through the ingress
+# proxies on port 443, whose certificates come from the local CA of Caddy, with a
+# short pause after a failed request.
+serve_server_wellknown: true
+federation_custom_ca_list:
+  - /data/ingress-ca.crt
+ip_range_whitelist:
+  - 10.231.0.0/24
+federation:
+  destination_min_retry_interval: 2s
+  destination_max_retry_interval: 30s
+
+# Never talk to matrix.org or other key servers from the dev environment.
+trusted_key_servers: []
+suppress_key_server_warning: true
