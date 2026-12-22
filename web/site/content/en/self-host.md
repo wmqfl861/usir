@@ -46,6 +46,9 @@ The first installation issues 5 invite codes, each good for 1 sign-up within 30 
 | `--smtp-host HOST` | The mail server that sends email codes, with `--smtp-port`, `--smtp-security` (`starttls` or `tls`), `--smtp-user`, `--smtp-password-file` and `--mail-from`. Without it there is no sign-up by email, only with a key identity. Keep the password in a file, not on the command line |
 | `--no-smtp` | Removes the mail server set before |
 | `--ref REF` | Which version to install: a branch, tag or commit, `main` by default |
+| `--no-backup` | Upgrade without making a backup first, see [Upgrading](#upgrade) |
+| `--restore FILE` | Restore the server from a backup, see [Restoring from a backup](#restore) |
+| `--backup-key KEYFILE` | The key of that backup |
 | `--check` | Only runs the checks, installs nothing |
 
 Later runs do not need these options again: the script keeps the settings of the last run and changes only the ones given.
@@ -71,6 +74,27 @@ usir-admin config set auth.invite_code_required=false
 
 The last line opens sign-up without invite codes, at once. `usir-admin --help` lists every command.
 
+### Blocking servers, and other Matrix servers {#blocking}
+
+Enter a server name on the console's page of blocked servers, or `*.` followed by a domain (every server below it). It takes effect at once:
+
+- The ingress proxy refuses the federation requests it sends. Your users do not see what its users write and get no invites from them.
+- Your users cannot join communities created there or start private chats with its users; those who are in such a community or chat leave it.
+- Once you unblock it, it sends the messages from the time in between. Users who left are not brought back.
+
+Some things cannot be stopped:
+
+- Communities created on your server keep its users. What your users write in a community those users are still in reaches that server; ask the owner or an administrator of the community to remove them if needed.
+- Your users can still download files from it and look up its users' profiles.
+- In a community with users of a third server, what its users do there, such as leaving, changing names or removing members, arrives through the third server, and servers can disagree about who is a member.
+- A server set up again under another domain has to be blocked again.
+
+By default your server only deals with servers that run the U社 server software: your users cannot join communities on other Matrix servers or chat privately with users there, because other Matrix software does not follow U社's message requests and community rules. This is a matter of compatibility, not a security boundary: it only looks at whether the other server offers U社's API, and that answer can be forged. Against a malicious server, use blocking as described above. To deal with every Matrix server:
+
+```sh
+usir-admin config set governance.interoperate_with_all_servers=true
+```
+
 ### Relay traffic {#relay}
 
 When two phones cannot connect directly, or one of them has chosen to hide its IP address, the data between them goes through the relay on the server. By default each account can pass at most 2 GiB a day through the relay, counted by UTC day, both directions between the phone and the relay together; new key-identity accounts get the low tier in their first 7 days, a fifth by default. Once an account reaches the limit, it cannot use the relay until the next UTC day, and its sessions through the relay are cut. A single file sent through the relay is at most 200 MiB by default. Both are settings, which you change on the console's settings page or on the command line, at once:
@@ -94,9 +118,36 @@ It also runs at the end of every installation. It checks the certificate, the cl
 
 Run a newer installer again, without options. It rebuilds the images, rewrites the configuration and restarts the services; data and keys stay. To install a given version, add `--ref <tag or commit>`.
 
+When the version changes, the installer first makes a backup in `/opt/usir/backups/before-upgrade/`, where the newest two are kept. If that fails it stops without upgrading and the server keeps running; if you have just made a backup yourself, add `--no-backup`. If the services do not start after the upgrade, or a check fails, the installer ends by printing the commands that take you back to the version before.
+
 ## Backups {#backup}
 
-Back up `/opt/usir/secrets/` and `/opt/usir/data/` together. `secrets/synapse/identity_key` matters most: email addresses and phone numbers are kept only as hashes made with it, so without it nobody who signed up by email or phone can sign in again. Back up the database while the server is stopped, or export it in `/opt/usir` with `docker compose exec db pg_dump -U synapse synapse`.
+```sh
+sudo /opt/usir/bin/backup
+sudo /opt/usir/bin/backup --to /mnt/backup --keep 7
+```
+
+The server keeps running. Each run makes one encrypted file with everything needed to restore the server: the database, uploaded files, settings, certificates, and all keys except the one described below. Without options it goes to `/opt/usir/backups`; `--to` names another directory, and `--keep 7` keeps only the newest 7. A backup that stays on this machine is lost with it, so copy it to another one.
+
+**Right after installing, store a copy of the backup key somewhere else**, in a password manager for example. It is `/opt/usir/secrets/backup_key`; it is not in the backups, and nobody can open them without it. Anyone who has both a backup and this key can read everything on the server, so keep the two apart.
+
+To back up every day, put one line in `/etc/cron.d/usir-backup`:
+
+```
+30 3 * * * root /opt/usir/bin/backup --keep 7 >>/var/log/usir-backup.log
+```
+
+### Restoring from a backup {#restore}
+
+When the server is broken, when you move to another machine, or to go back to a backup: point the domain at the new machine, download the installer as described under [Installing](#install), and run:
+
+```sh
+sudo bash install.sh --restore <backup file> --backup-key <backup key>
+```
+
+The server name and the settings come from the backup, and the server name cannot be changed. The installer restores only into an empty installation directory: on the same machine, first run `docker compose down` in `/opt/usir`, then rename that directory.
+
+What you get is the server as it was when the backup was made; everything after that is gone. Later messages, files and new accounts are missing; devices that signed in later have to sign in again, and devices that signed out later count as signed in again; later changes of an identity key, deleted accounts and suspensions are back to what they were. So use the newest backup, and afterwards ask your users to check which devices are signed in.
 
 ## Uninstalling {#uninstall}
 
@@ -104,7 +155,7 @@ Back up `/opt/usir/secrets/` and `/opt/usir/data/` together. `secrets/synapse/id
 cd /opt/usir && docker compose down
 ```
 
-Then delete `/opt/usir` and `/usr/local/bin/usir-admin`. Make a backup first: once deleted, the accounts and communities on the server cannot be brought back.
+Then delete `/opt/usir` and `/usr/local/bin/usir-admin`. Make a [backup](#backup) first and store it and the backup key elsewhere: without one, the accounts and communities on the server cannot be brought back.
 
 ## No IP addresses kept {#ip}
 
@@ -114,4 +165,3 @@ By default the server software writes no address of anyone connecting into recor
 
 - Notifications: self-hosted servers send them through the push gateway run by the project team, so you do not need your own; that gateway is still being set up.
 - The relay uses port 3478 only; it cannot yet be reached on port 443 or over TLS.
-- Dedicated upgrade and backup scripts come later; for now, upgrading means running the installer again.
