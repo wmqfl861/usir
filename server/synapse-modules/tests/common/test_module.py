@@ -168,11 +168,11 @@ def test_start_up_on_the_main_process() -> None:
     assert resolve(module.started) is True
     ctx = module.ctx
     assert ctx.gate.is_open and ctx.is_main_process
-    assert {"usir_common_tunables", "usir_common_service_account"} <= api.db.tables()
+    assert "usir_common_tunables" in api.db.tables()
     assert api.users[SERVICE].admin
     # Exempt from Synapse's rate limits through the admin API, with a token of its own.
     assert api.ratelimit_overrides == {SERVICE: (0, 0)}
-    assert api.db.query("SELECT user_id FROM usir_common_service_account") == [(SERVICE,)]
+    assert api.users[SERVICE].devices == {ctx.service.device_id}
     assert api.ratelimit_override_callbacks == []
     assert sorted(api.resources) == sorted(
         [
