@@ -148,7 +148,13 @@ def test_start_up_on_the_main_process() -> None:
     assert api.db.query("SELECT user_id FROM usir_common_service_account") == [(SERVICE,)]
     assert api.ratelimit_override_callbacks == []
     assert sorted(api.resources) == sorted(
-        [constants.HTTP_CLIENT_V1, constants.HTTP_ADMIN_V1, constants.HTTP_PUBLIC_V1]
+        [
+            constants.HTTP_CLIENT_V1,
+            constants.HTTP_ADMIN_V1,
+            constants.HTTP_PUBLIC_V1,
+            # Only for the ingress proxy, which does not pass it on from outside (ADR 0004).
+            "/_usir/internal/v1/federation_check",
+        ]
     )
     assert api.background_processes == ["usir_start"]
 

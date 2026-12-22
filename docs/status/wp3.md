@@ -5,6 +5,12 @@
 
 ## 做到哪一步
 
+matrix-sdk 升到 0.20.1（安全修复）。
+
+- 0.20.0 有六条安全公告（RUSTSEC-2026-0699 到 0704，2026-12-17 公布），`core / deps` 因此拦下所有动到核心库的 PR。0.20.1 只修这六条，源码的改动不到 800 行，存储、备份、房间密钥的分发都没动，ADR 0008、0009、0010 里“升级 SDK 时逐项核对”的各项逐条对过。
+- 和我们有关的两条：建房时要求了加密、服务器却扣下 `m.room.encryption` 时，SDK 会当成没加密的房间、明文发出（0704）；用户身份里多出来的、没核对过的主密钥会被采信（0699）。其余四条在互相验证和高层的恢复接口里，现在没有用到。
+- 测试：新增 `rooms_created_encrypted_never_send_in_the_clear`（`core/usir-matrix/tests/requests.rs`），测试里的小服务器建好房间之后不承认加密，消息不发出；在 0.20.0 上它会失败。
+
 第七批：从密钥备份取回房间密钥、删掉别的备份版本（PR 4c：WP4 按 C7 `identity.md` 的“更换密钥的做法”第 5 步换身份要用，恢复以后取回旧消息也用它）。
 
 - 接口（C2，`core/usir-types/src/crypto.rs`）：`restore_room_keys_from_backup()` 把本机持有密钥的那个备份版本（通常是服务器的当前版本；更早的版本只在当前版本里没有密钥时才认）里、这台设备同步过的房间（加入的、被邀请的、看到离开的）的会话取回本机，答导入了几个，再做一次是 0；登录之前就离开的房间、上一次同步之后加入的房间不在里面，所以取回之前要同步，从没同步过答新的错误码 `USIR_MATRIX_NOT_SYNCED`。取回的会话不算“见过被用到”，带历史的邀请要等这台设备见过才交出（ADR 0009）。`delete_other_key_backups()` 删掉当前版本以外的版本，开始时的当前版本永远不删；删之前等这台设备把会话都传进当前版本（`reset_key_backup` 开始的上传），所以第 5 步按 `restore_room_keys_from_backup`、`reset_key_backup`、`delete_other_key_backups` 做完时，这台设备的会话都在新版本里了。取回要本机持有服务器还留着的某个版本的密钥，删除要持有当前版本的密钥：没有备份答 `M_NOT_FOUND`，没有这样的密钥答新的错误码 `USIR_MATRIX_BACKUP_KEY_MISSING`，什么也不取、不删；本机只有更早版本的密钥、当前版本里却有密钥（别的设备重置以后往里传过）时取回也答这个码，先 `recover` 再取回，不然漏读的当前版本第 5 步就删掉了。删之前上传失败答 `USIR_CLIENT_NETWORK`；本机持有当前版本的密钥、SDK 却不往里传时答新的错误码 `USIR_MATRIX_BACKUP_UPLOAD_STOPPED`，再 `recover` 一次或者重开客户端就接着传。新的错误码都在 `core/usir-types/src/matrix.rs`。请求不重试，都能重做；重置的回答丢了以后，第 5 步按原来的顺序重做也走得通。默认实现答 `Unsupported`，别的替身不用改。

@@ -43,15 +43,32 @@ def test_summary_waits_for_exactly_the_pipelines() -> None:
     assert set(jobs["plan"]["outputs"]) == set(load_config().pipelines)
 
 
-def test_every_tracked_component_file_selects_a_pipeline() -> None:
+def _tracked(*pathspecs: str) -> list[str]:
     files = subprocess.run(
-        ["git", "ls-files", "-z", "--", "contracts", "server", "core", "app", "web"],
-        cwd=ROOT,
-        check=True,
-        capture_output=True,
+        ["git", "ls-files", "-z", "--", *pathspecs], cwd=ROOT, check=True, capture_output=True
     ).stdout.decode("utf-8")
+    return [p for p in files.split("\0") if p]
+
+
+def test_the_daily_advisory_check_covers_every_cargo_deny_configuration() -> None:
+    workflow = yaml.safe_load((WORKFLOWS / "advisories.yml").read_text(encoding="utf-8"))
+    checked = [
+        step["working-directory"]
+        for step in workflow["jobs"]["rust"]["steps"]
+        if step.get("run") == "cargo deny --locked check advisories"
+    ]
+    assert sorted(checked) == sorted(str(Path(p).parent) for p in _tracked(":(glob)**/deny.toml"))
+    # Every pipeline and the daily check run the same cargo-deny.
+    versions = {
+        name: yaml.safe_load((WORKFLOWS / f"{name}.yml").read_text(encoding="utf-8"))["env"]["CARGO_DENY_VERSION"]
+        for name in ("core", "directory", "advisories")
+    }
+    assert len(set(versions.values())) == 1, versions
+
+
+def test_every_tracked_component_file_selects_a_pipeline() -> None:
     config = load_config()
-    paths = [p for p in files.split("\0") if p]
+    paths = _tracked("contracts", "server", "core", "app", "web")
     assert paths
     orphans = [p for p in paths if not select(config, [p])]
     assert orphans == []
