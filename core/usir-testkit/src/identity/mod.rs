@@ -1562,14 +1562,9 @@ impl IdentityProvider for FakeIdentity {
         let own = self.own_session()?;
         let OwnSession { user_id, chain, .. } = &own;
         let cross_signing = self.crypto.own_cross_signing().await?;
-        let Some(master_key) = cross_signing.master_key.clone() else {
-            return Ok(OwnDeclaration::NoCrossSigning);
-        };
-        if !holds(&cross_signing) {
-            return Ok(OwnDeclaration::NotHeld);
-        }
         let root = root_id_of(user_id).expect("the key identity's account");
-        // The chain of a declaration in the profile that checks out.
+        // The chain of a declaration in the profile that checks out, and the
+        // master key it names, which may be another than the account's.
         let declared = match self.network.fetch(user_id)? {
             Some(FakeDeclaration::Signed {
                 user_id: named,
@@ -1580,7 +1575,7 @@ impl IdentityProvider for FakeIdentity {
             }) if declaration_fault(
                 user_id,
                 root,
-                Some(&master_key),
+                Some(&bound),
                 &named,
                 &declared,
                 &bound,
@@ -1589,24 +1584,36 @@ impl IdentityProvider for FakeIdentity {
             )
             .is_none() =>
             {
-                Some(declared)
+                Some((declared, bound))
             }
             _ => None,
         };
+        // First what someone else signed: publishing would cover it up.
+        if let Some((declared, bound)) = &declared {
+            if declared.len() > chain.len() && declared.starts_with(chain) {
+                return Ok(OwnDeclaration::Leaked);
+            }
+            if !chain.starts_with(declared) {
+                return Ok(OwnDeclaration::Foreign {
+                    names_master_key: cross_signing.master_key.as_ref() == Some(bound),
+                });
+            }
+        }
+        let Some(master_key) = cross_signing.master_key.clone() else {
+            return Ok(OwnDeclaration::NoCrossSigning);
+        };
+        if !holds(&cross_signing) {
+            return Ok(OwnDeclaration::NotHeld);
+        }
         // Only this key identity's devices sign a declaration of their
         // current chain, and none with a master key from before it.
-        if declared.as_ref() == Some(chain) {
+        if declared.is_some_and(|(declared, bound)| declared == *chain && bound == master_key) {
             return Ok(OwnDeclaration::Published);
         }
         if own.fitting(&master_key).is_none() && !self.may_declare(user_id, chain, &master_key) {
             return Ok(OwnDeclaration::NotReset);
         }
-        Ok(match declared {
-            None => OwnDeclaration::Outdated,
-            Some(declared) if chain.starts_with(&declared) => OwnDeclaration::Outdated,
-            Some(declared) if declared.starts_with(chain) => OwnDeclaration::Leaked,
-            Some(_) => OwnDeclaration::Foreign,
-        })
+        Ok(OwnDeclaration::Outdated)
     }
 
     async fn check_contact(&self, user: &UserId) -> Result<IdentityCheck> {

@@ -282,18 +282,26 @@ pub enum OwnDeclaration {
     /// no messages, takes no record key from other devices, and
     /// [`IdentityCheck::verified`] counts no user signature.
     NotReset,
-    /// The profile shows a valid declaration of the root ID that forks off
-    /// this device's chain at a key it rotated away from: someone who holds
-    /// that retired key and the private key of the account's master key
-    /// signed it, and the server shows it. Reset cross-signing and publish
-    /// again now, and tell the user that contacts who saw it see a warning
-    /// that only verifying in person ends; rotating again does not help.
-    Foreign,
-    /// The profile shows a valid declaration of the root ID that extends
-    /// this device's chain: someone who holds the current key and the
-    /// private key of the account's master key rotated it. Both have leaked:
-    /// publish again now and have the user rotate the key, which resets
-    /// cross-signing too.
+    /// The profile shows a declaration of the root ID that verifies, whatever
+    /// master key it names, and forks off this device's chain at a key it
+    /// rotated away from: someone who holds that retired key signed it, and
+    /// the server shows it. Publish again now, and tell the user that
+    /// contacts who saw it see a warning that only verifying in person ends;
+    /// rotating again does not help.
+    Foreign {
+        /// It names the account's master key, so whoever signed it holds
+        /// that private key too: reset cross-signing before publishing
+        /// again, and show no user QR code for verifying in person until
+        /// then.
+        names_master_key: bool,
+    },
+    /// The profile shows a declaration of the root ID that verifies, whatever
+    /// master key it names, and extends this device's chain: someone who
+    /// holds the current key rotated it. The key has leaked: publish again
+    /// now (when this device cannot, the rotation settles that too) and have
+    /// the user rotate the key, which resets cross-signing. Keep reminding
+    /// them, and show no user QR code for verifying in person, until they
+    /// do.
     Leaked,
     /// The account has no cross-signing identity yet: publish once it is set
     /// up.
@@ -889,16 +897,22 @@ pub trait IdentityProvider: Send + Sync {
 
     /// Checks this device's own declaration against its chain and the
     /// account's cross-signing: on start, after a sync that changed the
-    /// account's master key, and once a day; on a restored phone, once it
-    /// has recovered cross-signing or finished the rotation. `Outdated`,
-    /// `Foreign` and `Leaked` mean
-    /// [`publish_declaration`](IdentityProvider::publish_declaration) now;
+    /// account's master key, once a day, and before each
+    /// [`publish_declaration`](IdentityProvider::publish_declaration); on a
+    /// restored phone, once it has recovered cross-signing or finished the
+    /// rotation. `Outdated`, `Foreign` and `Leaked` mean publishing now;
     /// `NotReset` means going on with the rotation, or finishing it
     /// ([`OwnDeclaration::NotReset`]); `NotHeld`, `Foreign` and `Leaked`
     /// mean warning the user.
     ///
+    /// `Leaked` and `Foreign` come first, also when this device cannot
+    /// publish: publishing covers up what someone else signed, and nobody
+    /// could tell the user afterwards. So the app keeps these two results
+    /// until it has told the user.
+    ///
     /// Fails like `publish_declaration` without a key identity or when logged
-    /// in to another account.
+    /// in to another account, and with the error of a request that failed:
+    /// secrets that could not be asked for do not count as missing.
     async fn check_own_declaration(&self) -> Result<OwnDeclaration>;
 
     /// Checks the identity of `user`: the master key it uses now and, for a

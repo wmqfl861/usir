@@ -937,18 +937,20 @@ fn the_own_declaration_is_checked_against_the_chain_and_cross_signing() {
             OwnDeclaration::Published
         );
 
-        // A rotation this phone did not make, for the account's master key:
-        // someone holds the current key and the master key. Without the
-        // master key's signature it is only one that fails.
+        // A rotation this phone did not make, whatever master key it is
+        // for: someone holds the current key. Without the master key's
+        // signature it is only one that fails.
         let x = setup.stranger_key(41).await;
         let other_rotation = [k0, x];
-        setup
-            .network
-            .set_declaration(&alice_id, declared(&alice_id, &other_rotation, &master_key, START + 10));
-        assert_eq!(
-            alice.identity.check_own_declaration().await.unwrap(),
-            OwnDeclaration::Leaked
-        );
+        for bound in [&master_key, &other_key] {
+            setup
+                .network
+                .set_declaration(&alice_id, declared(&alice_id, &other_rotation, bound, START + 10));
+            assert_eq!(
+                alice.identity.check_own_declaration().await.unwrap(),
+                OwnDeclaration::Leaked
+            );
+        }
         setup
             .network
             .set_declaration(&alice_id, forged(&alice_id, &other_rotation, &master_key, START + 10));
@@ -976,7 +978,25 @@ fn the_own_declaration_is_checked_against_the_chain_and_cross_signing() {
                 );
             }
         }
+        // What someone else signed is said first, also while this phone
+        // cannot publish, and after the reset, until it publishes: whoever
+        // holds the old seed has the old master key too, and signs another
+        // rotation of the old key with both.
+        let before = setup.network.declaration(&alice_id);
+        let fork = declared(&alice_id, &other_rotation, &master_key, START + 10);
+        setup.network.set_declaration(&alice_id, fork.clone());
+        assert_eq!(
+            alice.identity.check_own_declaration().await.unwrap(),
+            OwnDeclaration::Foreign { names_master_key: true }
+        );
         setup.reset_cross_signing(&alice).await;
+        assert_eq!(
+            alice.identity.check_own_declaration().await.unwrap(),
+            OwnDeclaration::Foreign {
+                names_master_key: false
+            }
+        );
+        setup.network.set_declaration(&alice_id, before);
         assert_eq!(
             alice.identity.check_own_declaration().await.unwrap(),
             OwnDeclaration::NotReset
@@ -1001,7 +1021,22 @@ fn the_own_declaration_is_checked_against_the_chain_and_cross_signing() {
         );
         assert_eq!(
             alice.identity.check_own_declaration().await.unwrap(),
-            OwnDeclaration::Foreign
+            OwnDeclaration::Foreign { names_master_key: true }
+        );
+
+        // It is said first, too, when the server replaced the account's
+        // cross-signing identity.
+        setup.server.replace_identity(&alice_id).unwrap();
+        assert_eq!(
+            alice.identity.check_own_declaration().await.unwrap(),
+            OwnDeclaration::Foreign {
+                names_master_key: false
+            }
+        );
+        setup.network.set_declaration(&alice_id, None);
+        assert_eq!(
+            alice.identity.check_own_declaration().await.unwrap(),
+            OwnDeclaration::NotHeld
         );
     });
 }
@@ -2060,12 +2095,12 @@ fn verifying_in_person_is_the_way_past_a_wrong_memory() {
         let bob = setup.regular_account("bob", 142).await;
         assert_eq!(valid(&bob.check(&alice_id).await).0, ChainComparison::New);
 
-        // Alice's phone holds the account's master key no longer. She
-        // rotates, with a new one: her declaration is forked, and cannot be
-        // confirmed.
+        // Alice's phone holds the account's master key no longer, but says
+        // first that her key has leaked. She rotates, with a new master key:
+        // her declaration is forked, and cannot be confirmed.
         assert_eq!(
             alice.identity.check_own_declaration().await.unwrap(),
-            OwnDeclaration::NotHeld
+            OwnDeclaration::Leaked
         );
         let alice = setup.on_a_new_phone(&alice, 143).await;
         setup.rotate(&alice).await;
@@ -2737,12 +2772,32 @@ impl Replay {
             .iter()
             .any(|(key, name, _)| *key == seed_key(&chain) && *name == FakeSecretName::MasterKey);
 
+        // The declaration of whoever holds a retired key is said to be one,
+        // whether this phone can publish or not.
         let own = identity.check_own_declaration().await.unwrap();
-        let may_publish = !matches!(own, OwnDeclaration::NotReset | OwnDeclaration::NotHeld);
+        let fork = match self.setup.network.declaration(&self.user_id) {
+            Some(FakeDeclaration::Signed {
+                chain: declared,
+                master_key: bound,
+                ..
+            }) if declared.contains(&self.stranger) => Some(OwnDeclaration::Foreign {
+                names_master_key: bound == *master_key,
+            }),
+            _ => None,
+        };
         let published = identity.publish_declaration().await;
-        assert_eq!(published.is_ok(), may_publish, "{context}: {own:?} {published:?}");
-        assert!(was_reset || !may_publish, "{context}: {own:?}");
-        if may_publish {
+        match (&fork, &own) {
+            (Some(foreign), _) => assert_eq!(own, *foreign, "{context}"),
+            (None, OwnDeclaration::NotReset | OwnDeclaration::NotHeld) => {
+                assert!(published.is_err(), "{context}: {own:?}");
+            }
+            (None, OwnDeclaration::Published | OwnDeclaration::Outdated) => {
+                assert!(published.is_ok(), "{context}: {own:?} {published:?}");
+            }
+            (None, _) => panic!("{context}: {own:?}"),
+        }
+        assert!(was_reset || published.is_err(), "{context}: {own:?}");
+        if published.is_ok() {
             // No master key from before the chain is ever declared with it.
             assert_eq!(made_for(master_key), chain.len(), "{context}");
             let shown = self.setup.network.declaration(&self.user_id);
