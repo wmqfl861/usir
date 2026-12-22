@@ -2,28 +2,85 @@
 
 //! Turns what the SDK made of a sync into [`SyncItem`]s.
 //!
-//! Events are passed on as JSON. Only the timeline of each room is passed
-//! on: the state section of a sync describes state before the timeline and
-//! is kept in the SDK's store, where [`MatrixGateway::state`] reads it.
+//! Events are passed on as JSON. A sync gives the latest few events of each
+//! room as its timeline; the state changes older than those are in the state
+//! section, and are passed on as [`SyncItem::State`] ahead of the timeline.
 //! To-device messages of Matrix's own types (`m.*`: room keys, key requests,
 //! verification, secrets) are the SDK's business and never passed on.
 //! Unencrypted ones are passed on only for the types in
 //! [`PLAIN_TO_DEVICE_TYPES`], and those types only unencrypted.
 //!
-//! [`MatrixGateway::state`]: usir_types::MatrixGateway::state
 //! [`PLAIN_TO_DEVICE_TYPES`]: usir_types::matrix::PLAIN_TO_DEVICE_TYPES
 
-use matrix_sdk::deserialized_responses::{ProcessedToDeviceEvent, TimelineEvent, TimelineEventKind};
-use matrix_sdk::ruma::OwnedRoomId;
-use matrix_sdk::sync::SyncResponse;
+use std::collections::{HashMap, HashSet};
+
+use matrix_sdk::deserialized_responses::{
+    AlgorithmInfo, EncryptionInfo, ProcessedToDeviceEvent, TimelineEvent, TimelineEventKind,
+};
+use matrix_sdk::ruma::{OwnedRoomId, OwnedUserId};
+use matrix_sdk::sync::{State, SyncResponse};
+use matrix_sdk_base::crypto::olm::KnownSenderData;
+use matrix_sdk_base::crypto::types::DeviceKeys;
 use serde_json::Value;
 use usir_types::matrix::{EventEncryption, RoomEvent, SyncItem, ToDeviceEvent, is_plain_to_device_type};
-use usir_types::{DeviceId, EventId, RoomId, Timestamp, UserId};
+use usir_types::{DeviceId, DeviceKey, EventId, MasterKey, RoomId, Timestamp, UserId};
 
-/// The items of one sync, in this order: invites, then per room the
-/// timeline and the room account data, then to-device messages.
-pub(crate) fn sync_items(own_user: &str, response: &SyncResponse) -> Vec<SyncItem> {
+/// What this device knows of who encrypted something. A device that no
+/// identity signed is in neither map.
+#[derive(Default)]
+pub(crate) struct Senders {
+    /// The senders of Megolm sessions, by room and session ID: the device
+    /// and the identity that signed it. A session that came from elsewhere
+    /// has none.
+    pub(crate) sessions: HashMap<(OwnedRoomId, String), KnownSenderData>,
+    /// The master keys behind the devices that encrypted to-device
+    /// messages, by account and device key.
+    pub(crate) devices: HashMap<(OwnedUserId, DeviceKey), MasterKey>,
+}
+
+/// The items of one sync, in this order: per room the state changes that its
+/// timeline leaves out, the timeline and the room account data; then the
+/// invites, the knocks and the to-device messages. In one sync, a room can be
+/// both among those left and among the invites or knocks: the account left
+/// it and was invited or knocked again.
+///
+/// `followed` are the rooms this device had as joined, with their state,
+/// before the sync. Of any other room the state section is the whole state,
+/// and the member events of other accounts stay out.
+pub(crate) fn sync_items(
+    own_user: &str,
+    response: &SyncResponse,
+    followed: &HashSet<OwnedRoomId>,
+    senders: &Senders,
+) -> Vec<SyncItem> {
     let mut items = Vec::new();
+
+    for (room_id, joined) in &response.rooms.joined {
+        let all_members = followed.contains(room_id);
+        let timeline = &joined.timeline.events;
+        items.extend(state_items(own_user, room_id, &joined.state, timeline, all_members));
+        items.extend(timeline_items(room_id, timeline, senders));
+        for raw in &joined.account_data {
+            let Ok(event) = raw.deserialize_as_unchecked::<Value>() else {
+                continue;
+            };
+            let Some(event_type) = event["type"].as_str() else {
+                continue;
+            };
+            items.push(SyncItem::RoomAccountData {
+                room_id: RoomId::new(room_id.as_str()),
+                event_type: event_type.to_owned(),
+                content: event["content"].clone(),
+            });
+        }
+    }
+
+    for (room_id, left) in &response.rooms.left {
+        let all_members = followed.contains(room_id);
+        let timeline = &left.timeline.events;
+        items.extend(state_items(own_user, room_id, &left.state, timeline, all_members));
+        items.extend(timeline_items(room_id, timeline, senders));
+    }
 
     for (room_id, invited) in &response.rooms.invited {
         let inviter = invited.invite_state.events.iter().find_map(|raw| {
@@ -41,47 +98,61 @@ pub(crate) fn sync_items(own_user: &str, response: &SyncResponse) -> Vec<SyncIte
         });
     }
 
-    for (room_id, joined) in &response.rooms.joined {
-        timeline_items(room_id, &joined.timeline.events, &mut items);
-        for raw in &joined.account_data {
-            let Ok(event) = raw.deserialize_as_unchecked::<Value>() else {
-                continue;
-            };
-            let Some(event_type) = event["type"].as_str() else {
-                continue;
-            };
-            items.push(SyncItem::RoomAccountData {
-                room_id: RoomId::new(room_id.as_str()),
-                event_type: event_type.to_owned(),
-                content: event["content"].clone(),
-            });
-        }
-    }
+    items.extend(response.rooms.knocked.keys().map(|room_id| SyncItem::Knocked {
+        room_id: RoomId::new(room_id.as_str()),
+    }));
 
-    for (room_id, left) in &response.rooms.left {
-        timeline_items(room_id, &left.timeline.events, &mut items);
-    }
-
-    for event in &response.to_device {
-        if let Some(event) = to_device_event(event) {
-            items.push(SyncItem::ToDevice(event));
-        }
-    }
+    items.extend(
+        response
+            .to_device
+            .iter()
+            .filter_map(|event| to_device_event(event, senders))
+            .map(SyncItem::ToDevice),
+    );
     items
 }
 
-fn timeline_items(room_id: &OwnedRoomId, events: &[TimelineEvent], items: &mut Vec<SyncItem>) {
-    items.extend(
-        events
-            .iter()
-            .filter_map(|event| room_event(room_id, event))
-            .map(SyncItem::Timeline),
-    );
+/// The state section of a room, without what the timeline has a later event
+/// of, and unless `all_members` without the member events of other accounts.
+fn state_items(
+    own_user: &str,
+    room_id: &OwnedRoomId,
+    state: &State,
+    timeline: &[TimelineEvent],
+    all_members: bool,
+) -> impl Iterator<Item = SyncItem> {
+    let in_timeline: HashSet<(String, String)> = timeline
+        .iter()
+        .filter_map(|event| {
+            Some((
+                event.raw().get_field("type").ok()??,
+                event.raw().get_field("state_key").ok()??,
+            ))
+        })
+        .collect();
+    let room = RoomId::new(room_id.as_str());
+    let (State::Before(events) | State::After(events)) = state;
+    events.iter().filter_map(move |raw| {
+        let event = state_event(&room, &raw.deserialize_as_unchecked().ok()?)?;
+        let state_key = event.state_key.clone()?;
+        let of_another = event.event_type == "m.room.member" && state_key != own_user;
+        let wanted = (all_members || !of_another) && !in_timeline.contains(&(event.event_type.clone(), state_key));
+        wanted.then_some(SyncItem::State(event))
+    })
+}
+
+fn timeline_items(
+    room_id: &OwnedRoomId,
+    events: &[TimelineEvent],
+    senders: &Senders,
+) -> impl Iterator<Item = SyncItem> {
+    let events = events.iter().filter_map(|event| room_event(room_id, event, senders));
+    events.map(SyncItem::Timeline)
 }
 
 /// One timeline event; `None` if it cannot be read, for example when it has
 /// no event ID.
-pub(crate) fn room_event(room_id: &OwnedRoomId, event: &TimelineEvent) -> Option<RoomEvent> {
+pub(crate) fn room_event(room_id: &OwnedRoomId, event: &TimelineEvent, senders: &Senders) -> Option<RoomEvent> {
     let (json, encryption) = match &event.kind {
         TimelineEventKind::Decrypted(decrypted) => (
             decrypted.event.deserialize_as_unchecked::<Value>().ok()?,
@@ -91,6 +162,7 @@ pub(crate) fn room_event(room_id: &OwnedRoomId, event: &TimelineEvent) -> Option
                     .sender_device
                     .as_ref()
                     .map(|d| DeviceId::new(d.as_str())),
+                sender_master_key: sender_master_key(room_id, &decrypted.encryption_info, senders),
             },
         ),
         TimelineEventKind::UnableToDecrypt { event, .. } => (
@@ -102,6 +174,18 @@ pub(crate) fn room_event(room_id: &OwnedRoomId, event: &TimelineEvent) -> Option
         }
     };
     event_fields(RoomId::new(room_id.as_str()), &json, encryption)
+}
+
+/// The master key behind the device that `info` names as the sender of an
+/// event. The session must be that device's and the account's: a server can
+/// put one account's name on another one's message.
+fn sender_master_key(room_id: &OwnedRoomId, info: &EncryptionInfo, senders: &Senders) -> Option<MasterKey> {
+    let device = info.sender_device.as_ref()?;
+    let known = senders
+        .sessions
+        .get(&(room_id.clone(), info.session_id()?.to_owned()))?;
+    (known.user_id == info.sender && known.device_id.as_ref() == Some(device))
+        .then(|| MasterKey::new(known.master_key.to_base64()))
 }
 
 /// One event of the server's list of a room's current state; `None` if it
@@ -127,40 +211,75 @@ fn event_fields(room_id: RoomId, json: &Value, encryption: EventEncryption) -> O
     })
 }
 
-fn to_device_event(event: &ProcessedToDeviceEvent) -> Option<ToDeviceEvent> {
-    match event {
-        ProcessedToDeviceEvent::Decrypted { raw, encryption_info } => {
-            let json: Value = raw.deserialize_as_unchecked().ok()?;
-            let event_type = json["type"].as_str()?;
-            if event_type.starts_with("m.") || is_plain_to_device_type(event_type) {
-                return None;
-            }
-            Some(ToDeviceEvent {
-                sender: UserId::new(encryption_info.sender.as_str()),
-                sender_device: encryption_info
-                    .sender_device
-                    .as_ref()
-                    .map(|d| DeviceId::new(d.as_str())),
-                event_type: event_type.to_owned(),
-                content: content(&json),
-            })
-        }
-        // The sender is the one the homeserver gives.
-        ProcessedToDeviceEvent::PlainText(raw) => {
-            let json: Value = raw.deserialize_as_unchecked().ok()?;
-            let event_type = json["type"].as_str()?;
-            if !is_plain_to_device_type(event_type) {
-                return None;
-            }
-            Some(ToDeviceEvent {
-                sender: UserId::new(json["sender"].as_str()?),
-                sender_device: None,
-                event_type: event_type.to_owned(),
-                content: content(&json),
-            })
-        }
-        ProcessedToDeviceEvent::UnableToDecrypt { .. } | ProcessedToDeviceEvent::Invalid(_) => None,
+/// Who encrypted a to-device message that is passed on.
+pub(crate) struct OlmSender {
+    pub(crate) user: OwnedUserId,
+    /// The key it was encrypted with. The SDK has checked that.
+    pub(crate) key: DeviceKey,
+    /// The device's keys as the message brings them along (MSC4147), with
+    /// the signatures they had when the device sent it.
+    pub(crate) device: Option<DeviceKeys>,
+}
+
+pub(crate) fn olm_sender(event: &ProcessedToDeviceEvent) -> Option<OlmSender> {
+    let (json, info, key) = olm_message(event)?;
+    let device = ["sender_device_keys", "org.matrix.msc4147.device_keys"]
+        .into_iter()
+        .find_map(|field| serde_json::from_value(json.get(field)?.clone()).ok());
+    Some(OlmSender {
+        user: info.sender.clone(),
+        key,
+        device,
+    })
+}
+
+/// A decrypted to-device message that is passed on, and the key it was
+/// encrypted with.
+fn olm_message(event: &ProcessedToDeviceEvent) -> Option<(Value, &EncryptionInfo, DeviceKey)> {
+    let ProcessedToDeviceEvent::Decrypted { raw, encryption_info } = event else {
+        return None;
+    };
+    let AlgorithmInfo::OlmV1Curve25519AesSha2 {
+        curve25519_public_key_base64: key,
+    } = &encryption_info.algorithm_info
+    else {
+        return None;
+    };
+    let json: Value = raw.deserialize_as_unchecked().ok()?;
+    let event_type = json["type"].as_str()?;
+    let passed_on = !event_type.starts_with("m.") && !is_plain_to_device_type(event_type);
+    passed_on.then(|| (json, encryption_info, DeviceKey::new(key)))
+}
+
+fn to_device_event(event: &ProcessedToDeviceEvent, senders: &Senders) -> Option<ToDeviceEvent> {
+    if let Some((json, info, key)) = olm_message(event) {
+        let sender_master_key = senders.devices.get(&(info.sender.clone(), key.clone())).cloned();
+        return Some(ToDeviceEvent {
+            sender: UserId::new(info.sender.as_str()),
+            sender_device: info.sender_device.as_ref().map(|d| DeviceId::new(d.as_str())),
+            sender_key: Some(key),
+            sender_master_key,
+            event_type: json["type"].as_str()?.to_owned(),
+            content: content(&json),
+        });
     }
+    // The sender of a message in the clear is the one the homeserver gives.
+    let ProcessedToDeviceEvent::PlainText(raw) = event else {
+        return None;
+    };
+    let json: Value = raw.deserialize_as_unchecked().ok()?;
+    let event_type = json["type"].as_str()?;
+    if !is_plain_to_device_type(event_type) {
+        return None;
+    }
+    Some(ToDeviceEvent {
+        sender: UserId::new(json["sender"].as_str()?),
+        sender_device: None,
+        sender_key: None,
+        sender_master_key: None,
+        event_type: event_type.to_owned(),
+        content: content(&json),
+    })
 }
 
 fn content(json: &Value) -> Value {
@@ -171,11 +290,17 @@ fn content(json: &Value) -> Value {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use matrix_sdk::deserialized_responses::{
-        AlgorithmInfo, EncryptionInfo, UnableToDecryptInfo, UnableToDecryptReason, VerificationLevel, VerificationState,
+        AlgorithmInfo, DecryptedRoomEvent, EncryptionInfo, UnableToDecryptInfo, UnableToDecryptReason,
+        VerificationLevel, VerificationState,
     };
+    use matrix_sdk::ruma::api::client::sync::sync_events::v3::{InvitedRoom, KnockedRoom};
     use matrix_sdk::ruma::serde::Raw;
     use matrix_sdk::ruma::{owned_device_id, owned_room_id, owned_user_id};
+    use matrix_sdk::sync::{JoinedRoomUpdate, LeftRoomUpdate};
+    use matrix_sdk_base::crypto::vodozemac::Ed25519SecretKey;
     use serde_json::json;
 
     use super::*;
@@ -196,6 +321,217 @@ mod tests {
         }
     }
 
+    fn ping() -> ProcessedToDeviceEvent {
+        ProcessedToDeviceEvent::Decrypted {
+            raw: raw(json!({
+                "type": "org.usir.test.ping",
+                "sender": "@alice:hs1.usir.test",
+                "content": { "n": 1 },
+            })),
+            encryption_info: olm_info(),
+        }
+    }
+
+    fn sent(id: &str, event_type: &str, state_key: Option<&str>) -> Value {
+        let mut event = json!({
+            "type": event_type,
+            "event_id": id,
+            "sender": "@alice:hs1.usir.test",
+            "origin_server_ts": 1,
+            "content": {},
+        });
+        if let Some(state_key) = state_key {
+            event["state_key"] = json!(state_key);
+        }
+        event
+    }
+
+    fn timeline(events: Vec<Value>) -> matrix_sdk::sync::Timeline {
+        matrix_sdk::sync::Timeline {
+            events: events
+                .into_iter()
+                .map(|event| TimelineEvent::from_plaintext(raw(event)))
+                .collect(),
+            ..Default::default()
+        }
+    }
+
+    fn state(events: Vec<Value>) -> State {
+        State::Before(events.into_iter().map(raw).collect())
+    }
+
+    /// What tells the items of a sync apart, in a word each.
+    fn labels(items: &[SyncItem]) -> Vec<String> {
+        let label = |item: &SyncItem| match item {
+            SyncItem::State(event) => format!("state {}", event.event_id),
+            SyncItem::Timeline(event) => format!("timeline {}", event.event_id),
+            SyncItem::RoomAccountData { event_type, .. } => format!("account data {event_type}"),
+            SyncItem::Invited { room_id, inviter } => format!("invited {room_id} {}", inviter.is_some()),
+            SyncItem::Knocked { room_id } => format!("knocked {room_id}"),
+            SyncItem::ToDevice(event) => event.event_type.clone(),
+            other => format!("{other:?}"),
+        };
+        items.iter().map(label).collect()
+    }
+
+    const OWN: &str = "@bob:hs1.usir.test";
+
+    #[test]
+    fn a_sync_comes_in_order() {
+        let (joined, left) = (owned_room_id!("!a:hs1.usir.test"), owned_room_id!("!b:hs1.usir.test"));
+        let mut response = SyncResponse {
+            to_device: vec![ping()],
+            ..Default::default()
+        };
+        let rooms = &mut response.rooms;
+        rooms.joined.insert(
+            joined.clone(),
+            JoinedRoomUpdate {
+                timeline: timeline(vec![
+                    sent("$2", "m.room.message", None),
+                    sent("$3", "m.room.name", Some("")),
+                ]),
+                state: state(vec![sent("$1", "m.room.topic", Some(""))]),
+                account_data: vec![raw(json!({ "type": "m.fully_read", "content": {} }))],
+                ..Default::default()
+            },
+        );
+        // Left, then invited and asked to be let in again, all since the
+        // last sync.
+        rooms.left.insert(
+            left.clone(),
+            LeftRoomUpdate {
+                timeline: timeline(vec![sent("$4", "m.room.member", Some(OWN))]),
+                ..Default::default()
+            },
+        );
+        let mut invited = InvitedRoom::default();
+        invited.invite_state.events = vec![raw(json!({
+            "type": "m.room.member",
+            "sender": "@alice:hs1.usir.test",
+            "state_key": OWN,
+            "content": { "membership": "invite" },
+        }))];
+        rooms.invited.insert(left.clone(), invited);
+        rooms.knocked.insert(left.clone(), KnockedRoom::default());
+
+        let items = sync_items(OWN, &response, &HashSet::from([joined]), &Senders::default());
+        assert_eq!(
+            labels(&items),
+            [
+                "state $1",
+                "timeline $2",
+                "timeline $3",
+                "account data m.fully_read",
+                "timeline $4",
+                "invited !b:hs1.usir.test true",
+                "knocked !b:hs1.usir.test",
+                "org.usir.test.ping",
+            ]
+        );
+    }
+
+    #[test]
+    fn state_comes_only_where_the_timeline_has_nothing_later() {
+        let room = owned_room_id!("!a:hs1.usir.test");
+        let mut response = SyncResponse::default();
+        let update = JoinedRoomUpdate {
+            timeline: timeline(vec![
+                sent("$6", "m.room.topic", Some("")),
+                sent("$7", "m.room.message", None),
+            ]),
+            state: state(vec![
+                sent("$1", "m.room.topic", Some("")),
+                sent("$2", "m.room.name", Some("")),
+                sent("$3", "m.room.member", Some(OWN)),
+                sent("$4", "m.room.member", Some("@carol:hs1.usir.test")),
+                sent("$5", "m.room.topic", Some("another key")),
+            ]),
+            ..Default::default()
+        };
+        response.rooms.joined.insert(room.clone(), update);
+
+        let known = sync_items(OWN, &response, &HashSet::from([room]), &Senders::default());
+        assert_eq!(
+            labels(&known),
+            [
+                "state $2",
+                "state $3",
+                "state $4",
+                "state $5",
+                "timeline $6",
+                "timeline $7"
+            ]
+        );
+        let new = sync_items(OWN, &response, &HashSet::new(), &Senders::default());
+        assert_eq!(
+            labels(&new),
+            ["state $2", "state $3", "state $5", "timeline $6", "timeline $7"],
+            "of a new room, which brings its whole state, not the other members"
+        );
+    }
+
+    /// The master key goes only with the account and the device that the
+    /// session is known to be from.
+    #[test]
+    fn messages_name_the_master_key_behind_their_session() {
+        let room = owned_room_id!("!a:hs1.usir.test");
+        let master_key = Ed25519SecretKey::new().public_key();
+        let known = KnownSenderData {
+            user_id: owned_user_id!("@alice:hs1.usir.test"),
+            device_id: Some(owned_device_id!("ALICEDEVICE")),
+            master_key: Box::new(master_key),
+        };
+        let mut senders = Senders::default();
+        senders.sessions.insert((room.clone(), "session".to_owned()), known);
+
+        let of = |sender: OwnedUserId, session: &str, in_room: &OwnedRoomId| {
+            let info = EncryptionInfo {
+                sender,
+                algorithm_info: AlgorithmInfo::MegolmV1AesSha2 {
+                    curve25519_key: "curve".to_owned(),
+                    sender_claimed_keys: Default::default(),
+                    session_id: Some(session.to_owned()),
+                },
+                ..olm_info()
+            };
+            let event = TimelineEvent::from_decrypted(
+                DecryptedRoomEvent {
+                    event: raw(sent("$1", "m.room.message", None)),
+                    encryption_info: Arc::new(info),
+                    unsigned_encryption_info: None,
+                },
+                None,
+            );
+            match room_event(in_room, &event, &senders).expect("readable").encryption {
+                EventEncryption::Decrypted {
+                    sender_device,
+                    sender_master_key,
+                } => {
+                    assert_eq!(sender_device, Some(DeviceId::new("ALICEDEVICE")));
+                    sender_master_key
+                }
+                other => panic!("{other:?}"),
+            }
+        };
+        let alice = owned_user_id!("@alice:hs1.usir.test");
+        assert_eq!(
+            of(alice.clone(), "session", &room),
+            Some(MasterKey::new(master_key.to_base64()))
+        );
+        assert_eq!(of(alice.clone(), "another", &room), None, "a session of nobody known");
+        assert_eq!(
+            of(alice, "session", &owned_room_id!("!b:hs1.usir.test")),
+            None,
+            "a session of another room"
+        );
+        assert_eq!(
+            of(owned_user_id!("@carol:hs1.usir.test"), "session", &room),
+            None,
+            "the server put another name on the message"
+        );
+    }
+
     #[test]
     fn plain_state_events_keep_their_state_key() {
         let room = owned_room_id!("!room:hs1.usir.test");
@@ -207,7 +543,7 @@ mod tests {
             "origin_server_ts": 1_767_225_600_000_i64,
             "content": { "v": 1 },
         })));
-        let got = room_event(&room, &event).expect("readable");
+        let got = room_event(&room, &event, &Senders::default()).expect("readable");
         assert_eq!(got.room_id, RoomId::new("!room:hs1.usir.test"));
         assert_eq!(got.event_id, EventId::new("$event"));
         assert_eq!(got.state_key.as_deref(), Some("k"));
@@ -232,7 +568,7 @@ mod tests {
                 reason: UnableToDecryptReason::MissingMegolmSession { withheld_code: None },
             },
         );
-        let got = room_event(&room, &event).expect("readable");
+        let got = room_event(&room, &event, &Senders::default()).expect("readable");
         assert_eq!(got.event_type, "m.room.encrypted");
         assert_eq!(got.state_key, None);
         assert_eq!(got.encryption, EventEncryption::UnableToDecrypt);
@@ -246,24 +582,19 @@ mod tests {
             "sender": "@alice:hs1.usir.test",
             "content": {},
         })));
-        assert_eq!(room_event(&room, &event), None);
+        assert_eq!(room_event(&room, &event, &Senders::default()), None);
     }
 
     #[test]
     fn only_decrypted_messages_of_our_own_types_reach_callers() {
-        let custom = ProcessedToDeviceEvent::Decrypted {
-            raw: raw(json!({
-                "type": "org.usir.test.ping",
-                "sender": "@alice:hs1.usir.test",
-                "content": { "n": 1 },
-            })),
-            encryption_info: olm_info(),
-        };
+        let nobody = Senders::default();
         assert_eq!(
-            to_device_event(&custom),
+            to_device_event(&ping(), &nobody),
             Some(ToDeviceEvent {
                 sender: UserId::new("@alice:hs1.usir.test"),
                 sender_device: Some(DeviceId::new("ALICEDEVICE")),
+                sender_key: Some(DeviceKey::new("curve")),
+                sender_master_key: None,
                 event_type: "org.usir.test.ping".to_owned(),
                 content: json!({ "n": 1 }),
             })
@@ -277,14 +608,37 @@ mod tests {
             })),
             encryption_info: olm_info(),
         };
-        assert_eq!(to_device_event(&room_key), None);
+        assert_eq!(to_device_event(&room_key, &nobody), None);
+        assert!(olm_sender(&room_key).is_none());
 
         let plain = ProcessedToDeviceEvent::PlainText(raw(json!({
             "type": "org.usir.test.ping",
             "sender": "@mallory:hs1.usir.test",
             "content": { "n": 2 },
         })));
-        assert_eq!(to_device_event(&plain), None);
+        assert_eq!(to_device_event(&plain, &nobody), None);
+    }
+
+    /// The device ID that a message goes by says nothing about whose it is.
+    #[test]
+    fn to_device_messages_name_the_master_key_behind_their_device_key() {
+        let alice = owned_user_id!("@alice:hs1.usir.test");
+        let master_key = MasterKey::new("master");
+        let signer_of = |user: OwnedUserId, key: &str| {
+            let mut senders = Senders::default();
+            senders.devices.insert((user, DeviceKey::new(key)), master_key.clone());
+            to_device_event(&ping(), &senders).expect("passed on").sender_master_key
+        };
+        assert_eq!(signer_of(alice.clone(), "curve"), Some(master_key.clone()));
+        assert_eq!(signer_of(alice, "the key of the real device"), None);
+        assert_eq!(signer_of(owned_user_id!("@carol:hs1.usir.test"), "curve"), None);
+
+        let sender = olm_sender(&ping()).expect("passed on");
+        assert_eq!(
+            (sender.user.as_str(), sender.key.as_str()),
+            ("@alice:hs1.usir.test", "curve")
+        );
+        assert!(sender.device.is_none(), "the message brings no keys along");
     }
 
     #[test]
@@ -295,12 +649,15 @@ mod tests {
             "sender": "@usir-service:hs1.usir.test",
             "content": { "v": 1, "outcome": "refused" },
         })));
-        let got = to_device_event(&plain).expect("passed on");
+        let nobody = Senders::default();
+        let got = to_device_event(&plain, &nobody).expect("passed on");
         assert_eq!(
             got,
             ToDeviceEvent {
                 sender: UserId::new("@usir-service:hs1.usir.test"),
                 sender_device: None,
+                sender_key: None,
+                sender_master_key: None,
                 event_type: closed.to_owned(),
                 content: json!({ "v": 1, "outcome": "refused" }),
             }
@@ -315,12 +672,16 @@ mod tests {
             })),
             encryption_info: olm_info(),
         };
-        assert_eq!(to_device_event(&encrypted), None, "listed types only unencrypted");
+        assert_eq!(
+            to_device_event(&encrypted, &nobody),
+            None,
+            "listed types only unencrypted"
+        );
 
         let without_sender = ProcessedToDeviceEvent::PlainText(raw(json!({
             "type": closed,
             "content": {},
         })));
-        assert_eq!(to_device_event(&without_sender), None);
+        assert_eq!(to_device_event(&without_sender, &nobody), None);
     }
 }

@@ -14,7 +14,9 @@
 //!   which the SDK only uses to build the key bundle of a history invite,
 //!   with the sessions [`crate::history`] lets through, and notes as used
 //!   now the sessions it saves from a key bundle, never those from the key
-//!   backup, and the room keys this device sends with.
+//!   backup, and the room keys this device sends with;
+//! - [`KeyRuleCryptoStore`] fails `get_user_identity` within a history
+//!   invite that expects another identity of the invitee.
 //!
 //! The SDK upgrade checklists in `docs/adr/0008-key-recipient-rules.md` and
 //! `docs/adr/0009-history-key-bundles.md` list what to compare when the
@@ -637,7 +639,9 @@ impl CryptoStore for KeyRuleCryptoStore {
     }
 
     async fn get_user_identity(&self, user_id: &UserId) -> Result<Option<UserIdentityData>, Self::Error> {
-        self.inner.get_user_identity(user_id).await
+        let identity = self.inner.get_user_identity(user_id).await?;
+        history::check_invitee(user_id, identity.as_ref())?;
+        Ok(identity)
     }
 
     async fn is_message_known(&self, message_hash: &OlmMessageHash) -> Result<bool, Self::Error> {

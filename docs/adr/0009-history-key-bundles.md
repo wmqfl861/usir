@@ -18,12 +18,14 @@
 1. 接口（C2，`core/usir-types/src/matrix.rs`）：
    - `MatrixGateway::invite` 不交出任何历史；新增 `invite_with_history(room, user, since)`，交出这台设备见过在 `since` 或之后发出的消息里用过的会话。`since` 由调用方给，WP6 用“现在减去频道的保留期”。
    - 只在规则是 `KeyRule::Community` 的房间里，而且永远不给房间的创建者：没有规则答 `USIR_MATRIX_KEY_RULE_MISSING`，私聊和创建者答 `InvalidInput`（ADR 0008 的规则同样管住历史）。
+   - 可以带上被邀请人的主公钥 `signed_by`：密钥包只发给这把主公钥签过的设备；服务器给出的是另一套身份、或者没有身份时答 `USIR_MATRIX_PEER_KEY_CHANGED`，不交出历史，也不邀请。密钥身份的申请人核对得了，WP6 在批准之前核对，再把主公钥带进来；常规账号没有东西可以核对，传 `None`。只在邀请之前核对不够：申请人的服务器可以在批准的那一刻换上自己的身份和设备，拿走保留期内的全部历史（审核线程指出）。
    - 包上传失败时（例如 413 `M_TOO_LARGE`）错误保留服务器的码，邀请没有发出；历史可见性是 `joined` 或 `invited`、或者邀请人还没有交叉签名时不建包，照常邀请。
    - 同一个 PR 还加了 `MatrixGateway::event`（按 ID 取一个事件，能解密就解密）和 `CryptoGateway::export_room_keys`（举报用的会话导出，ADR 0003），不属于本记录；按 ID 取到的加密事件也算“见过被用到”。
 2. 执行（`core/usir-matrix`）：
    - 客户端打开 SDK 的开关，但 `invite` 不经 SDK 的 `invite_user_by_id`，自己发邀请请求，再像 SDK 那样标记成员列表要重新读（`mark_members_missing`），所以普通邀请不建包。
    - `invite_with_history` 先按规则检查，再在 `history` 模块登记这个房间的截止时间，然后调用 SDK 的 `invite_user_by_id`；无论成功、失败还是被取消，截止时间都随之撤掉。一个客户端同时只做一个带历史的邀请。
    - ADR 0008 的加密存储包装 `KeyRuleCryptoStore` 回答 `get_inbound_group_sessions_by_room_id` 时只给出见过在截止时间或之后用过的会话；没有登记截止时间（带历史的邀请之外）时一个也不给。matrix-sdk 0.20.0 里只有建包调用这个方法。
+   - 带了主公钥时，先问一次服务器被邀请人现在的身份，不对就拒绝，本机过时的记录也借此更新。然后在一个只属于这个任务的标记里（`tokio::task_local`）调用 SDK 的邀请：标记在的时候，`KeyRuleCryptoStore` 读到被邀请人的另一套身份就报错。SDK 挑收包的设备时，正是用这样读到的身份逐台核对签名，再为核对过的那一份设备加密，所以中间换不了人。标记只在这个任务里看得见，同时在跑的同步照常收下服务器说的变化。
    - “最近一次用到的时间”按会话存在加密存储的自定义值里（键 `org.usir.session_seen|<房间>|<会话 ID>`，8 字节的毫秒数），只往后改：
      - 同步到的和按 ID 取到的加密消息，记消息的 `origin_server_ts`；
      - 自己发的消息，记加密的时间（SDK 每加密一条消息就把出站会话存一次，包装在这时记下），这样发完马上邀请也包括刚发的消息；
@@ -49,7 +51,7 @@
   - 保留期过后删掉旧会话（验证 05 提的另一种办法）：本机就再也解不开存档里的旧消息。
   - 给 matrix-sdk-crypto 打补丁，加一个挑选会话的回调：能用，但每次升级都要带着补丁，理由同 ADR 0008。
   - 普通邀请也建包、靠调用方事后清理：包一旦发出就收不回来。
-- 验证：Matrix 一致性测试在假实现和本地 Synapse 上都跑：`invites_hand_over_history_only_when_asked`（带历史的邀请交出、普通邀请不交出、不给创建者）、`history_invites_leave_out_older_messages`（截止时间之前最后一次用到的会话不交出）、`members_who_joined_with_history_pass_it_on`（导入的会话能接着交出）、`history_invites_hand_over_messages_just_sent`（发完马上邀请）、`history_invites_need_a_community_rule`、`history_invites_page_back_through_gaps`（邀请人离线期间别人发了消息、再来 15 个事件把同步截断，缺口里截止时间之后的会话交出、之前的不交出；假实现的同步不截断，所以只在真服务器上考到翻页）。故意改坏代码复核过测试是否灵敏：去掉截止时间的筛选，`history_invites_leave_out_older_messages` 失败；导入的会话不记时间，`members_who_joined_with_history_pass_it_on` 失败；自己发的消息不记时间，`history_invites_hand_over_messages_just_sent` 失败；邀请前不翻页，`history_invites_page_back_through_gaps` 在本地 Synapse 上失败（复现了 #295）。翻页每一步怎么走（翻完、接着翻、到截止时间为止）和缺口的保存、合并有单元测试。
+- 验证：Matrix 一致性测试在假实现和本地 Synapse 上都跑：`invites_hand_over_history_only_when_asked`（带历史的邀请交出、普通邀请不交出、不给创建者）、`history_invites_leave_out_older_messages`（截止时间之前最后一次用到的会话不交出）、`members_who_joined_with_history_pass_it_on`（导入的会话能接着交出）、`history_invites_hand_over_messages_just_sent`（发完马上邀请）、`history_invites_need_a_community_rule`、`history_invites_page_back_through_gaps`（邀请人离线期间别人发了消息、再来 15 个事件把同步截断，缺口里截止时间之后的会话交出、之前的不交出）、`history_invites_go_only_to_the_expected_identity`（主公钥不对、没有身份都不交出、不邀请）。故意改坏代码复核过测试是否灵敏：去掉截止时间的筛选，`history_invites_leave_out_older_messages` 失败；导入的会话不记时间，`members_who_joined_with_history_pass_it_on` 失败；自己发的消息不记时间，`history_invites_hand_over_messages_just_sent` 失败；邀请前不翻页，`history_invites_page_back_through_gaps` 在本地 Synapse 上失败（复现了 #295）。翻页每一步怎么走（翻完、接着翻、到截止时间为止）和缺口的保存、合并有单元测试。
 
 ## 影响
 
@@ -67,4 +69,4 @@
   - 同步已经存下令牌、还没记下缺口时 App 被杀，这次的缺口就丢了，缺口里的会话要等再见到才进包。
   - 本机时钟不准时，自己发的消息和导入的会话的时间跟着偏；之后同步到的消息用服务器的时间更新（只往后改）。
   - 不同服务器的时钟差得很多时，翻页可能在截止时间附近提前停下，或者多翻一页。
-- 升级 SDK 时逐项核对：同步结果里截断的时间线是否仍然带 `limited` 和 `prev_batch`，SDK 是否仍把下一次同步的起点存在状态存储的 `SyncToken` 里（缺口的终点用它）；`get_inbound_group_sessions_by_room_id` 是否仍然只被建包使用，建包是否仍然经它取会话；从包导入的会话是否仍然带 `forwarder_data`，备份导入的是否不带；出站会话是否仍然在每次加密之后存入；`invite_user_by_id` 是否仍然先建包、上传失败时不发邀请；成员列表重新读取时是否仍然换会话（一致性测试 `room_key_exports_need_the_earliest_index` 会发现变化）。上面的一致性测试在真服务器上跑，任何一项变了都会失败。0.20.1（2026-12-22 升级）对照源码核对过，这些都没变；它把 SDK 自己发的验证邀请改成不带历史，带历史的邀请照旧。
+- 升级 SDK 时逐项核对：同步结果里截断的时间线是否仍然带 `limited` 和 `prev_batch`，SDK 是否仍把下一次同步的起点存在状态存储的 `SyncToken` 里（缺口的终点用它）；`get_inbound_group_sessions_by_room_id` 是否仍然只被建包使用，建包是否仍然经它取会话；从包导入的会话是否仍然带 `forwarder_data`，备份导入的是否不带；出站会话是否仍然在每次加密之后存入；`invite_user_by_id` 是否仍然先建包、上传失败时不发邀请，挑收包的设备时是否仍然在同一个任务里经 `get_user_identity` 读被邀请人的身份、拿它核对每台设备的签名；成员列表重新读取时是否仍然换会话（一致性测试 `room_key_exports_need_the_earliest_index` 会发现变化）。上面的一致性测试在真服务器上跑，任何一项变了都会失败。0.20.1（2026-12-22 升级）对照源码核对过，这些都没变；它把 SDK 自己发的验证邀请改成不带历史，带历史的邀请照旧。

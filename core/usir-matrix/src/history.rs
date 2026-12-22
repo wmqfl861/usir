@@ -29,15 +29,26 @@
 //! Each such gap is kept per room ([`Gap`]) until a history invite pages
 //! back through it (`/messages`) as far as its cutoff, so that the
 //! sessions of messages this device never got in a sync count too (#295).
+//!
+//! The SDK also picks the devices that get the bundle, inside its invite:
+//! those that the invitee's identity vouches for at that moment. When the
+//! caller expects a certain identity, the invite runs in
+//! [`handing_over_to`], where the crypto store wrapper gives out no other
+//! identity of the invitee ([`check_invitee`]).
 
+use std::cell::Cell;
 use std::collections::HashMap;
+use std::future::Future;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use futures::lock::Mutex as AsyncMutex;
-use matrix_sdk::ruma::{OwnedRoomId, RoomId};
+use matrix_sdk::ruma::{OwnedRoomId, OwnedUserId, RoomId, UserId};
+use matrix_sdk_base::crypto::UserIdentityData;
 use matrix_sdk_base::crypto::store::{CryptoStoreError, DynCryptoStore};
 use serde_json::{Value, json};
-use usir_types::{Clock, Timestamp};
+use usir_types::{Clock, MasterKey, Timestamp};
+
+use crate::key_rules::{Refusal, master_key_of};
 
 /// The cutoffs of the history invites in progress, the clock for sessions
 /// taken from key bundles, and the gaps that syncs left.
@@ -216,6 +227,56 @@ async fn store_gaps(store: &DynCryptoStore, room: &RoomId, gaps: &[Gap]) -> Resu
         .await
 }
 
+/// The account that a history invite is for, with the master key it must
+/// have.
+struct Invitee {
+    user: OwnedUserId,
+    master_key: MasterKey,
+    refused: Cell<bool>,
+}
+
+tokio::task_local! {
+    /// Seen only by the task that sends the invite, so a sync that runs
+    /// meanwhile still takes in what the server says about the invitee.
+    static INVITEE: Invitee;
+}
+
+/// Runs `invite`, which hands history to `user`, and lets it see no other
+/// identity of `user` than the one with `master_key`. Also answers whether
+/// it asked for the identity while `user` had another one or none; the
+/// invite has failed then.
+pub(crate) async fn handing_over_to<F: Future>(
+    user: OwnedUserId,
+    master_key: MasterKey,
+    invite: F,
+) -> (F::Output, bool) {
+    let invitee = Invitee {
+        user,
+        master_key,
+        refused: Cell::new(false),
+    };
+    INVITEE
+        .scope(invitee, async {
+            let answer = invite.await;
+            (answer, INVITEE.with(|invitee| invitee.refused.get()))
+        })
+        .await
+}
+
+/// Fails when this task is handing history to `user` and `identity`, what
+/// the crypto store has for it now, is not the expected one.
+pub(crate) fn check_invitee(user: &UserId, identity: Option<&UserIdentityData>) -> Result<(), CryptoStoreError> {
+    let refused = INVITEE.try_with(|invitee| {
+        let other = invitee.user == user && identity.and_then(master_key_of).as_ref() != Some(&invitee.master_key);
+        invitee.refused.set(invitee.refused.get() || other);
+        other
+    });
+    if refused.unwrap_or(false) {
+        return Err(CryptoStoreError::backend(Refusal::PeerKey));
+    }
+    Ok(())
+}
+
 /// Ends a history invite's cutoff when dropped, also when the invite fails
 /// or is cancelled.
 pub(crate) struct CutoffGuard {
@@ -265,10 +326,40 @@ pub(crate) async fn note_used(
 
 #[cfg(test)]
 mod tests {
-    use matrix_sdk::ruma::room_id;
-    use matrix_sdk_base::crypto::store::{IntoCryptoStore, MemoryStore};
+    use matrix_sdk::ruma::api::client::keys::get_keys;
+    use matrix_sdk::ruma::serde::Raw;
+    use matrix_sdk::ruma::{owned_user_id, room_id};
+    use matrix_sdk_base::crypto::store::{CryptoStore, IntoCryptoStore, MemoryStore};
+    use matrix_sdk_base::crypto::{OlmMachine, OlmMachineBuilder};
 
     use super::*;
+    use crate::key_rules::KeyRules;
+    use crate::stores::KeyRuleCryptoStore;
+
+    /// The server shows `user` with new cross-signing keys to the device
+    /// whose crypto store is `store`. Returns the master key.
+    async fn show_new_identity(store: &Arc<DynCryptoStore>, user: &OwnedUserId) -> MasterKey {
+        let theirs = OlmMachine::new(user, "THEIRDEVICE".into()).await;
+        let made = theirs.bootstrap_cross_signing(false).await.unwrap();
+        let keys = made.upload_signing_keys_req;
+        let ours = OlmMachineBuilder::new(&owned_user_id!("@alice:s"), "ALICEDEVICE".into())
+            .with_crypto_store(Arc::clone(store))
+            .build()
+            .await
+            .unwrap();
+        let (request, _) = ours.query_keys_for_users([&**user]);
+        let mut response = get_keys::v3::Response::new();
+        let master = Raw::new(&keys.master_key.unwrap()).unwrap();
+        let self_signing = Raw::new(&keys.self_signing_key.unwrap()).unwrap();
+        response.master_keys.insert(user.clone(), master.cast_unchecked());
+        response
+            .self_signing_keys
+            .insert(user.clone(), self_signing.cast_unchecked());
+        response.device_keys.insert(user.clone(), Default::default());
+        ours.mark_request_as_sent(&request, &response).await.unwrap();
+        let shown = store.get_user_identity(user).await.unwrap();
+        shown.as_ref().and_then(master_key_of).unwrap()
+    }
 
     #[test]
     fn cutoffs_last_as_long_as_the_guard() {
@@ -407,6 +498,43 @@ mod tests {
             AfterPage::Reached("e1".to_owned())
         );
         assert_eq!(after_page("p1", None, at(99), since), AfterPage::Filled);
+    }
+
+    /// Within a history invite that expects one identity of the invitee, the
+    /// crypto store gives out no other one of that account; other accounts
+    /// and other tasks see what is there.
+    #[tokio::test]
+    async fn a_history_invite_sees_only_the_expected_identity() {
+        let inner = MemoryStore::new().into_crypto_store();
+        let rules = Arc::new(KeyRules::default());
+        let store = KeyRuleCryptoStore::new(Arc::clone(&inner), rules, Arc::new(History::new(None)));
+        let (dave, erin) = (owned_user_id!("@dave:s"), owned_user_id!("@erin:s"));
+        let first = show_new_identity(&inner, &dave).await;
+        let erins = show_new_identity(&inner, &erin).await;
+
+        let read = async |user: &OwnedUserId| {
+            let identity = store.get_user_identity(user).await;
+            identity.map(|identity| identity.as_ref().and_then(master_key_of))
+        };
+        let (seen, refused) = handing_over_to(dave.clone(), first.clone(), async {
+            (read(&dave).await.unwrap(), read(&erin).await.unwrap())
+        })
+        .await;
+        assert_eq!(seen, (Some(first.clone()), Some(erins)));
+        assert!(!refused);
+
+        // The server replaces the identity after the caller looked at it.
+        let second = show_new_identity(&inner, &dave).await;
+        let (seen, refused) = handing_over_to(dave.clone(), first.clone(), async {
+            (read(&dave).await.is_err(), read(&erin).await.is_ok())
+        })
+        .await;
+        assert_eq!((seen, refused), ((true, true), true));
+        assert_eq!(read(&dave).await.unwrap(), Some(second), "outside of the invite");
+
+        let nobody = owned_user_id!("@frank:s");
+        let (seen, refused) = handing_over_to(nobody.clone(), first, async { read(&nobody).await.is_err() }).await;
+        assert_eq!((seen, refused), (true, true), "an account without an identity");
     }
 
     #[test]

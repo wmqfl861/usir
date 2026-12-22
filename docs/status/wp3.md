@@ -5,6 +5,16 @@
 
 ## 做到哪一步
 
+消息由谁担保，同步补上漏掉的状态变化和申请（#423，PR #477）。
+
+- 设备 ID 服务器编得出来：它可以用对方真设备的 ID 造一台假设备，用对方的名义发房间消息和设备间消息，matrix-sdk 解得开，报出来的设备 ID 一样。所以认人改用公钥：`DeviceInfo` 带 `key`，解开的消息带 `sender_master_key`（签过发送设备的主公钥，没有就是 `None`），设备间消息另带 `sender_key`。做法和理由见 [ADR 0013](../adr/0013-senders-by-device-key.md)。
+- 同步的时间线每个房间只有最新的几条（Synapse 10 条），手机离线过或者房间很忙时，更早的状态变化（改名、角色、成员）原来没有交给调用方。现在作为 `SyncItem::State` 排在时间线前面交出，时间线里有更新的就不重复。新加入的房间和新登录的设备由此得到房间的全部状态，别人的成员事件不在里面：大社群有几千条，要用时读 `members` 或 `room_state`。
+- `SyncItem::Knocked`：账号申请加入了一个房间，每台设备都知道。一次同步里既有离开又有邀请（或申请）时，先离开、后邀请，最后的才算数。
+- 密钥规则补了四处（前三处是审核线程复核 #402 时提的，第四处是 WP6 提的）：换规则的过程里什么也不发；没有收件人的规则，连只给自己设备的房间密钥也不存；该加密的房间记成了不加密时再问一次服务器；私聊的规则不能换成别的。房间密钥发出之前的最后一道还核对加密给的公钥，同一个设备 ID 换了密钥也混不过去。见 [ADR 0008](../adr/0008-key-recipient-rules.md)。
+- `invite_with_history` 可以带上被邀请人的主公钥，历史只发给它签过的设备：申请人的服务器在批准的那一刻换掉他的身份也拿不到。WP6 的引擎现在传 `None`，核对申请人的那一步由 WP6 接上。见 [ADR 0009](../adr/0009-history-key-bundles.md)。
+- 假实现：同步也只给每个房间最新的 10 条、更早的状态放在前面，带历史的邀请照样往回翻；设备有自己的公钥，和真的客户端一样，同步过、问过或者发过东西才知道一个人的身份；测试控制 `FakeMatrix::forge_message`、`forge_to_device`、`make_remote_applicant`。
+- 测试：一致性测试新增 11 个，假实现和本地 Synapse 都跑：`made_up_devices_are_told_from_real_ones`（Synapse 上用真设备的 ID 另造一套密钥发消息）、`strangers_are_known_by_their_device_key`、`new_members_are_known_from_their_first_message`、`own_messages_name_the_own_master_key`、`state_changes_left_out_of_the_timeline_come_as_state`、`new_rooms_bring_their_state_without_the_members`、`leaving_and_a_new_invite_come_in_order`、`knocks_are_seen_by_every_device_of_the_knocker`、`accounts_learn_of_their_own_bans`、`direct_chats_stay_direct_chats`、`history_invites_go_only_to_the_expected_identity`。
+
 发消息的保险：该加密的消息，服务器说房间没加密时不发（#402，安全修复，审核线程 2026-12-22 发现）。
 
 - 原来的漏洞：服务器在同步里不给房间的 `m.room.encryption`、单独问时答 404，matrix-sdk 就把房间当成不加密，`send_message` 把私聊的原文发给服务器，也不报错。受邀的一方和换了新手机的一方都会这样，设了 `KeyRule::Direct` 也一样。
@@ -47,7 +57,7 @@ matrix-sdk 升到 0.20.1（安全修复）。
 
 - 原因：同步的时间线被截断时（Synapse 每个房间默认只给最新 10 个事件，离线回来或者消息很密时都会这样），房间密钥照样到，消息却没见到，“见过被用到”的时间就缺了。
 - 做法：每次截断按房间记一个缺口（时间线的 `prev_batch` 到这次同步的起点），`invite_with_history` 先从新到旧往回翻这些缺口（`/messages`，只要加密消息，每页 1000 条），按消息的时间记下用到的会话，翻到截止时间为止，剩下的留给以后的邀请。一次邀请最多翻 10 万条，下次接着翻。没有选“按收到密钥的时间算”：离线回来时一次收齐，截止时间就失效了。C2 只改说明，做法和理由见 [ADR 0009](../adr/0009-history-key-bundles.md)。
-- 测试：一致性测试新增 `history_invites_page_back_through_gaps`（邀请人离线期间两人各发一条，再来 15 个事件把同步截断，截止时间之后的那条交出，之前的不交出）；去掉翻页时它在本地 Synapse 上失败，复现了 #295。假实现的同步不截断，所以它只在真服务器上考到翻页。翻页每一步怎么走、缺口的保存和合并有单元测试。
+- 测试：一致性测试新增 `history_invites_page_back_through_gaps`（邀请人离线期间两人各发一条，再来 15 个事件把同步截断，截止时间之后的那条交出，之前的不交出）；去掉翻页时它在本地 Synapse 上失败，复现了 #295。翻页每一步怎么走、缺口的保存和合并有单元测试。
 
 第五批：恢复和密钥存储（WP4 的密钥身份要用：C7 `identity.md` 的“恢复”和记录密钥 `org.usir.record_key`）。
 

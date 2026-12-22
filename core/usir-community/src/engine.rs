@@ -789,10 +789,12 @@ impl Engine {
         let _op = self.ops.lock().await;
         let updates = match item {
             SyncItem::Invited { room_id, inviter } => self.on_invited(room_id, inviter.as_ref()).await?,
-            SyncItem::Timeline(event) => self.on_event(event).await?,
+            // A state change that the sync left out of the timeline counts as
+            // much as one in it.
+            SyncItem::Timeline(event) | SyncItem::State(event) => self.on_event(event).await?,
             SyncItem::KeyRuleAlert(alert) => self.on_alert(alert),
             SyncItem::ToDevice(event) => self.on_to_device(event).await?,
-            SyncItem::RoomAccountData { .. } => Vec::new(),
+            SyncItem::RoomAccountData { .. } | SyncItem::Knocked { .. } => Vec::new(),
         };
         Ok(dedup(updates))
     }
@@ -2048,7 +2050,7 @@ impl Engine {
                     return self.matrix.invite(&room, user).await;
                 }
                 self.ensure_key_rule(&room).await;
-                self.matrix.invite_with_history(&room, user, since).await
+                self.matrix.invite_with_history(&room, user, since, None).await
             }
         })
         .await

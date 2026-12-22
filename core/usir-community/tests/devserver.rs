@@ -182,14 +182,20 @@ struct CutOff {
 
 #[async_trait]
 impl MatrixGateway for CutOff {
-    async fn invite_with_history(&self, room: &RoomId, user: &UserId, since: Timestamp) -> usir_types::Result<()> {
+    async fn invite_with_history(
+        &self,
+        room: &RoomId,
+        user: &UserId,
+        since: Timestamp,
+        signed_by: Option<&MasterKey>,
+    ) -> usir_types::Result<()> {
         let left = self
             .history_invites
             .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1));
         if left.is_err() {
             return Err(UsirError::network("upload: the network is gone"));
         }
-        self.inner.invite_with_history(room, user, since).await
+        self.inner.invite_with_history(room, user, since, signed_by).await
     }
     async fn login_with_token(&self, token: &str, device_id: &DeviceId) -> usir_types::Result<Session> {
         self.inner.login_with_token(token, device_id).await

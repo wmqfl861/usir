@@ -44,7 +44,7 @@ use futures::stream::BoxStream;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::{DeviceId, EventId, MasterKey, Result, RoomId, Timestamp, UserId, UsirError};
+use crate::{DeviceId, DeviceKey, EventId, MasterKey, Result, RoomId, Timestamp, UserId, UsirError};
 
 /// Error codes of [`MatrixGateway`], returned by the real client and the
 /// fake alike. Client codes, never sent by a server.
@@ -381,8 +381,26 @@ pub enum EventEncryption {
     Plain,
     /// Decrypted on this device.
     Decrypted {
-        /// The device that encrypted it, if known.
+        /// The ID of the device that encrypted it, as that device gave it, if
+        /// known. `None` when this device has the room key from elsewhere
+        /// than that device: from the key backup, or from a member who
+        /// invited it with the history. A homeserver can make up a device
+        /// with the ID of a real one, so this does not tell who sent it.
         sender_device: Option<DeviceId>,
+        /// The master key of the identity that signed that device (through
+        /// its self-signing key); `None` for a device no identity of the
+        /// sender signed, or when the device is not known. It is the
+        /// identity this device saw when it learned about the sending
+        /// device, and stays so for the whole room key: after the server
+        /// showed another identity for the sender, compare it with the
+        /// registered master key before trusting who wrote the message.
+        ///
+        /// Also `None` while this device does not know the sender's
+        /// identity. A sync asks for the identities of the members it shows
+        /// before it gives out their messages, but the server may not
+        /// answer. Once a later sync got the answer,
+        /// [`MatrixGateway::event`] gives the same message with it.
+        sender_master_key: Option<MasterKey>,
     },
     /// Encrypted, and this device has no key for it, for example because the
     /// sender withheld the key from this device. The event type is then
@@ -476,13 +494,38 @@ pub fn is_plain_to_device_type(event_type: &str) -> bool {
 /// says sent it: over federation, a server can send only for its own
 /// accounts. Nothing else vouches for it; check the sender, and that it
 /// may send this, before acting on it.
+///
+/// The same goes for an encrypted message while `sender_master_key` is not
+/// the master key the caller expects: a homeserver can make up a device,
+/// give it the account and the device ID of a real one, and encrypt with
+/// it. So the sender is who it claims to be only
+/// - when `sender_master_key` is the master key registered for it, or
+/// - for a sender without a registered one, whose first message mostly
+///   comes with `None`: when its identity has been checked now, and the
+///   device of [`MatrixGateway::devices`] with the key `sender_key` is
+///   signed by the master key of that check. Do not look the device up by
+///   its ID.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ToDeviceEvent {
     /// The account that sent it.
     pub sender: UserId,
-    /// The device that encrypted it, if known; `None` when it was not
-    /// encrypted.
+    /// The ID of the device that encrypted it, as that device gave it, if
+    /// known; `None` when it was not encrypted. An answer goes there, but it
+    /// does not tell who sent this.
     pub sender_device: Option<DeviceId>,
+    /// The key of the device that encrypted it; `None` when it was not
+    /// encrypted.
+    pub sender_key: Option<DeviceKey>,
+    /// The master key of the sender's identity, when that identity vouches
+    /// for the device with `sender_key`: its self-signing key signed it. It
+    /// is the identity this device knew when the message came. `None`
+    /// otherwise, also while this device does not know the sender's identity
+    /// ([`CryptoGateway::peer_cross_signing`] asks for it), when a new
+    /// device of the sender was not signed yet, and when the message was not
+    /// encrypted.
+    ///
+    /// [`CryptoGateway::peer_cross_signing`]: crate::CryptoGateway::peer_cross_signing
+    pub sender_master_key: Option<MasterKey>,
     /// The type (after decryption, for an encrypted one), for example
     /// `org.usir.p2p.offer`.
     pub event_type: String,
@@ -499,6 +542,10 @@ impl ToDeviceEvent {
 }
 
 /// What one sync brought.
+///
+/// The items of a room come in the order in which things happened to the
+/// account there: what it still saw as a member ([`SyncItem::State`], then
+/// [`SyncItem::Timeline`]), then the invite or the knock that followed.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "kind")]
 pub enum SyncItem {
@@ -509,6 +556,32 @@ pub enum SyncItem {
         /// The account that sent the invite, if known.
         inviter: Option<UserId>,
     },
+    /// The logged-in account asked to join a room (`knock`) and waits for
+    /// the answer. The first sync of a device brings one for every room the
+    /// account waits for. The answer is an [`SyncItem::Invited`], or the
+    /// account's own leave event when it was refused or took the knock back.
+    Knocked {
+        /// The room.
+        room_id: RoomId,
+    },
+    /// A state event that a sync left out of the room's timeline. A sync
+    /// gives only the latest few events of each room (10 on Synapse), so
+    /// after the device was away, or in a busy room, the state changes
+    /// before those come this way, ahead of the room's timeline: of each
+    /// type and state key that the timeline has no event of, the last one.
+    /// State events of both kinds together, taken in order, lead to the
+    /// room's current state.
+    ///
+    /// The first sync after the account joined, and the first one of a new
+    /// device, bring the whole state of the room like this, but no member
+    /// events of other accounts, of which a large community has thousands;
+    /// [`MatrixGateway::room_state`] and [`MatrixGateway::members`] have
+    /// them. An event can also be one this device has seen before.
+    ///
+    /// Not a new message: a conversation does not show it. In a room with a
+    /// [`KeyRule::Direct`], only the events of the account itself and of the
+    /// peer.
+    State(RoomEvent),
     /// An event in the timeline of a room the account is in, state events
     /// included. The account's own leave event is the last one of a room.
     /// In a room with a [`KeyRule::Direct`], only the events of the
@@ -562,6 +635,10 @@ pub struct DeviceInfo {
     pub user_id: UserId,
     /// The device.
     pub device_id: DeviceId,
+    /// The key it encrypts with, which tells it from another device with the
+    /// same ID; `None` for a device that shows none, which can neither send
+    /// nor read anything encrypted.
+    pub key: Option<DeviceKey>,
     /// The name the device gave itself, if any.
     pub display_name: Option<String>,
     /// The master key of the owner's identity, when that identity vouches
@@ -654,6 +731,16 @@ pub trait MatrixGateway: Send + Sync {
     /// without a rule or with [`KeyRule::Unencrypted`], and with
     /// `InvalidInput` in a direct chat or for a creator.
     ///
+    /// Pass in `signed_by` the master key of the user whenever you know it
+    /// from elsewhere than the server, as for an account with a key
+    /// identity that you checked: then the keys go only to devices that
+    /// this master key vouches for. With another key there, or none, this
+    /// fails with [`codes::PEER_KEY_CHANGED`], hands over nothing and does
+    /// not invite. Checking the user's key before the call is not enough,
+    /// because the server may replace the user's identity and devices at
+    /// any moment. With `None` the keys go to whatever devices the server
+    /// shows as cross-signed by the user.
+    ///
     /// Hands over nothing, and still invites, while the room's history
     /// visibility is `joined` or `invited` or before this account has set
     /// up cross-signing. When storing the keys on the server fails, for
@@ -661,15 +748,22 @@ pub trait MatrixGateway: Send + Sync {
     /// up, the error keeps the server's code and no invite goes out. The
     /// invitee's device takes the keys when it joins after a sync showed
     /// the invite, or within a day of joining when they arrive later.
-    async fn invite_with_history(&self, room: &RoomId, user: &UserId, since: Timestamp) -> Result<()> {
-        let _ = (room, user, since);
+    async fn invite_with_history(
+        &self,
+        room: &RoomId,
+        user: &UserId,
+        since: Timestamp,
+        signed_by: Option<&MasterKey>,
+    ) -> Result<()> {
+        let _ = (room, user, since, signed_by);
         Err(UsirError::unsupported("invite_with_history"))
     }
 
     /// Joins `room`, which the account was invited to.
     async fn join(&self, room: &RoomId) -> Result<()>;
 
-    /// Leaves `room`, or declines its invite.
+    /// Leaves `room`, declines its invite, or takes back the account's knock
+    /// on it.
     async fn leave(&self, room: &RoomId) -> Result<()>;
 
     /// Joins `room` without an invite, as its join rule allows: a public
@@ -755,7 +849,11 @@ pub trait MatrixGateway: Send + Sync {
     /// `NotFound` while the room, or for [`KeyRule::Community`] its
     /// `m.room.create`, is not known on this device yet: sync first. Fails
     /// with `InvalidInput` when the peer of [`KeyRule::Direct`] is the
-    /// account itself.
+    /// account itself, and when the room has the rule [`KeyRule::Direct`]
+    /// and `rule` is another kind: a direct chat stays one, whatever the
+    /// server says about the room. The other way round is allowed, since
+    /// rules are only kept in memory and the first one after a start may
+    /// come from the wrong module.
     async fn set_key_rule(&self, room: &RoomId, rule: KeyRule) -> Result<()>;
 
     /// The key rule of `room`; `None` if it has none.
@@ -891,6 +989,8 @@ mod tests {
         let event = |event_type: &str| ToDeviceEvent {
             sender: UserId::new("@usir-service:hs1.usir.test"),
             sender_device: None,
+            sender_key: None,
+            sender_master_key: None,
             event_type: event_type.to_owned(),
             content: Value::Null,
         };

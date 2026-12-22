@@ -369,6 +369,8 @@ mod tests {
         let mut event = ToDeviceEvent {
             sender: usir_types::UserId::new("@alice:hs1.usir.test"),
             sender_device: Some(usir_types::DeviceId::new("A1")),
+            sender_key: None,
+            sender_master_key: None,
             event_type: signal.event_type().to_owned(),
             content: signal.to_content(),
         };

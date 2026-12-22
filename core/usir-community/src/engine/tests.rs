@@ -566,7 +566,13 @@ impl MatrixGateway for Flaky {
         Self::over_limit(&self.knobs.invites_over_limit)?;
         self.inner.invite(room, user).await
     }
-    async fn invite_with_history(&self, room: &RoomId, user: &UserId, since: Timestamp) -> usir_types::Result<()> {
+    async fn invite_with_history(
+        &self,
+        room: &RoomId,
+        user: &UserId,
+        since: Timestamp,
+        signed_by: Option<&MasterKey>,
+    ) -> usir_types::Result<()> {
         self.knobs.history_tries.fetch_add(1, Ordering::SeqCst);
         let offline = self.knobs.history_until_offline.load(Ordering::SeqCst) != u32::MAX
             && !count_down(&self.knobs.history_until_offline);
@@ -581,7 +587,7 @@ impl MatrixGateway for Flaky {
                 "upload: the daily budget of system files is spent",
             ));
         }
-        self.inner.invite_with_history(room, user, since).await?;
+        self.inner.invite_with_history(room, user, since, signed_by).await?;
         self.knobs.history_invites.fetch_add(1, Ordering::SeqCst);
         Ok(())
     }
@@ -1952,9 +1958,10 @@ async fn rejecting_withdraws_the_application() {
     assert_eq!(knock["reason"], "名额满了");
     owner.settle().await;
     assert_eq!(owner.engine.applications(&c.space), Some(Vec::new()));
-    // FakeMatrix does not pass the withdrawn knock on to the applicant; the
-    // applicant's view of it is checked against real servers
-    // (tests/devserver.rs).
+    dave.settle().await;
+    let view = dave.view(&c);
+    assert_eq!(view.state, CommunityState::Rejected);
+    assert_eq!(view.reason.as_deref(), Some("名额满了"));
 }
 
 #[tokio::test]
@@ -2741,11 +2748,11 @@ async fn an_applicant_hears_that_the_application_was_turned_down() {
     let c = Community::new("approval").await;
     let owner = c.owner_app().await;
     let dave = c.cross_signed_member("dave").await;
+    c.server.make_remote_applicant(&dave.id);
     dave.engine.apply(c.here(), Some("路过")).await.unwrap();
     owner.settle().await;
     owner.engine.reject(&c.space, &dave.id, Some("名额满了")).await.unwrap();
-    // FakeMatrix does not pass the withdrawn knock on, as servers do not
-    // to an applicant on another server.
+    // No server tells an applicant on another one.
     dave.settle().await;
     assert_eq!(dave.view(&c).state, CommunityState::Applied);
 

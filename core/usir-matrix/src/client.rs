@@ -14,7 +14,9 @@ use futures::lock::Mutex as AsyncMutex;
 use futures::stream::BoxStream;
 use matrix_sdk::authentication::matrix::MatrixSession;
 use matrix_sdk::config::{RequestConfig, StoreConfig, SyncSettings};
-use matrix_sdk::deserialized_responses::{RawAnySyncOrStrippedState, TimelineEvent};
+use matrix_sdk::deserialized_responses::{
+    ProcessedToDeviceEvent, RawAnySyncOrStrippedState, TimelineEvent, TimelineEventKind,
+};
 use matrix_sdk::encryption::identities::UserIdentity;
 use matrix_sdk::ruma::api::client::config::{get_room_account_data, set_room_account_data};
 use matrix_sdk::ruma::api::client::filter::{LazyLoadOptions, RoomEventFilter};
@@ -38,11 +40,12 @@ use matrix_sdk::ruma::{
 };
 use matrix_sdk::sync::SyncResponse;
 use matrix_sdk::{
-    Client, HttpError, Room, SessionMeta, SessionTokens, SqliteCryptoStore, SqliteEventCacheStore, SqliteMediaStore,
-    SqliteStateStore, SqliteStoreConfig,
+    Client, EncryptionState, HttpError, Room, SessionMeta, SessionTokens, SqliteCryptoStore, SqliteEventCacheStore,
+    SqliteMediaStore, SqliteStateStore, SqliteStoreConfig,
 };
 use matrix_sdk_base::RoomInfoNotableUpdateReasons;
 use matrix_sdk_base::cross_process_lock::CrossProcessLockConfig;
+use matrix_sdk_base::crypto::olm::SenderData;
 use matrix_sdk_base::crypto::store::{CryptoStoreError, DynCryptoStore, IntoCryptoStore};
 use matrix_sdk_base::crypto::vodozemac::megolm::MegolmMessage;
 use matrix_sdk_base::crypto::{CollectStrategy, DeviceData, UserIdentityData};
@@ -58,17 +61,20 @@ use usir_types::matrix::{
     SyncItem, ToDeviceReport, check_encryptable, codes as matrix_codes, target_account,
 };
 use usir_types::{
-    Clock, CryptoGateway, DeviceId, ErrorKind, EventId, MatrixGateway, Result, RoomId, SecretBytes, Timestamp, UserId,
-    UsirError,
+    Clock, CryptoGateway, DeviceId, DeviceKey, ErrorKind, EventId, MatrixGateway, Result, RoomId, SecretBytes,
+    Timestamp, UserId, UsirError,
 };
 
-use crate::convert;
+use crate::convert::{self, OlmSender, Senders};
 use crate::error::{http_error, join_error, sdk};
 use crate::history::{self, AfterPage, History};
-use crate::key_rules::{KeyRules, Recipients, Refusal, vouches_for};
+use crate::key_rules::{KeyRules, Recipients, Refusal, device_key, master_key_of, vouches_for};
 use crate::recovery::{self, Recovery};
 use crate::reset::{self, PendingReset};
 use crate::stores::{KeyRuleCryptoStore, KeyRuleStateStore};
+
+/// Some events of one room, as the SDK made them.
+type Timeline<'a> = (&'a MatrixRoomId, &'a [TimelineEvent]);
 
 /// Which devices get the room keys of encrypted messages. A to-device
 /// message goes only to devices that the expected identity signed, with
@@ -164,6 +170,8 @@ pub struct MatrixClient {
     /// downloads a room's keys from the key backup also in a history
     /// invite, and reports both downloads on one channel.
     history_lock: AsyncMutex<()>,
+    /// One change of a key rule at a time.
+    rule_lock: AsyncMutex<()>,
     key_recipients: KeyRecipients,
     device_display_name: Option<String>,
     sync_lock: AsyncMutex<()>,
@@ -204,6 +212,7 @@ impl MatrixClient {
             crypto_store,
             history,
             history_lock: AsyncMutex::new(()),
+            rule_lock: AsyncMutex::new(()),
             key_recipients: config.key_recipients,
             device_display_name: config.device_display_name,
             sync_lock: AsyncMutex::new(()),
@@ -309,26 +318,98 @@ impl MatrixClient {
 
     /// Records, for the history invites of this device, that the Megolm
     /// session of each encrypted event was used at the event's time.
-    async fn note_sessions_used<'a>(
-        &self,
-        rooms: impl IntoIterator<Item = (&'a MatrixRoomId, &'a [TimelineEvent])>,
-    ) -> Result<()> {
-        let mut latest: HashMap<(OwnedRoomId, String), Timestamp> = HashMap::new();
-        for (room, events) in rooms {
-            for event in events {
+    async fn note_sessions_used(&self, timelines: &[Timeline<'_>]) -> Result<()> {
+        let mut latest: HashMap<(&MatrixRoomId, &str), Timestamp> = HashMap::new();
+        for (room, events) in timelines {
+            for event in *events {
                 let (Some(session_id), Some(ts)) = (event.kind.session_id(), event_time(event)) else {
                     continue;
                 };
-                let entry = latest.entry((room.to_owned(), session_id.to_owned())).or_insert(ts);
+                let entry = latest.entry((room, session_id)).or_insert(ts);
                 *entry = (*entry).max(ts);
             }
         }
         for ((room, session_id), ts) in latest {
-            history::note_used(self.crypto_store.as_ref(), &room, &session_id, ts)
+            history::note_used(self.crypto_store.as_ref(), room, session_id, ts)
                 .await
                 .map_err(|e| UsirError::internal(format!("note the room keys used: {e}")))?;
         }
         Ok(())
+    }
+
+    /// The devices, with the identities behind them, that sent the Megolm
+    /// sessions of the decrypted events. The SDK keeps them with the session
+    /// but tells only the device.
+    async fn session_senders(&self, timelines: &[Timeline<'_>]) -> Result<Senders> {
+        let decrypted = timelines.iter().flat_map(|(room, events)| {
+            let sessions = events.iter().filter_map(|event| match &event.kind {
+                TimelineEventKind::Decrypted(decrypted) => decrypted.encryption_info.session_id(),
+                _ => None,
+            });
+            sessions.map(|session_id| (*room, session_id))
+        });
+        let sessions: HashSet<(&MatrixRoomId, &str)> = decrypted.collect();
+        let mut senders = Senders::default();
+        for (room, session_id) in sessions {
+            let session = self
+                .crypto_store
+                .get_inbound_group_session(room, session_id)
+                .await
+                .map_err(|e| UsirError::internal(format!("read who sent the room keys: {e}")))?;
+            if let Some(
+                SenderData::SenderUnverified(sender)
+                | SenderData::SenderVerified(sender)
+                | SenderData::VerificationViolation(sender),
+            ) = session.map(|session| session.sender_data)
+            {
+                senders
+                    .sessions
+                    .insert((room.to_owned(), session_id.to_owned()), sender);
+            }
+        }
+        Ok(senders)
+    }
+
+    /// The master keys behind the devices that encrypted the to-device
+    /// messages `events`, as far as this device knows the identities.
+    ///
+    /// The SDK names the sending device by an ID that the server can make
+    /// up, so this goes by the key of the device: the sender's identity has
+    /// signed a device with that key, either one this device knows or, for a
+    /// new one, the keys that came with the message.
+    async fn device_signers(
+        &self,
+        events: &[ProcessedToDeviceEvent],
+    ) -> Result<HashMap<(OwnedUserId, DeviceKey), MasterKey>> {
+        let mut messages: HashMap<OwnedUserId, Vec<OlmSender>> = HashMap::new();
+        for sender in events.iter().filter_map(convert::olm_sender) {
+            messages.entry(sender.user.clone()).or_default().push(sender);
+        }
+        let mut signers = HashMap::new();
+        for (user, senders) in messages {
+            let Some(identity) = self.stored_identity(&user).await? else {
+                continue;
+            };
+            let Some(master_key) = master_key_of(&identity) else {
+                continue;
+            };
+            let known = self
+                .crypto_store
+                .get_user_devices(&user)
+                .await
+                .map_err(|e| UsirError::internal(format!("read devices: {e}")))?;
+            for OlmSender { key, device, .. } in senders {
+                let signed = known
+                    .values()
+                    .map(DeviceData::as_device_keys)
+                    .chain(&device)
+                    .any(|device| device_key(device).as_ref() == Some(&key) && vouches_for(&identity, device));
+                if signed {
+                    signers.insert((user.clone(), key), master_key.clone());
+                }
+            }
+        }
+        Ok(signers)
     }
 
     /// The token the next sync starts from, as the SDK stored it; `None`
@@ -467,10 +548,11 @@ impl MatrixClient {
         Ok(members)
     }
 
-    /// Whether `room` is encrypted, as far as this device knows. While it
-    /// knows nothing, it asks the server, and records only a yes: after a no
-    /// the next message asks again, so one wrong answer blocks no room for
-    /// good.
+    /// Whether `room` is encrypted, as far as this device knows. It asks the
+    /// server while it knows nothing, and also while it takes a room for
+    /// unencrypted that `must_be` encrypted. It records only a yes: after a
+    /// no the next message asks again, so one wrong answer blocks no room
+    /// for good.
     ///
     /// The SDK must never ask itself ([`Room::latest_encryption_state`]): it
     /// records a late "not found" over what a sync has shown meanwhile, and
@@ -479,8 +561,9 @@ impl MatrixClient {
     /// clear. So clippy.toml bans the methods that ask, and
     /// [`Room::send_raw`], which asks while nothing is recorded, comes after
     /// a yes here or [`record_encryption`].
-    async fn is_encrypted(&self, room: &Room) -> Result<bool> {
-        if room.encryption_state().is_unknown() {
+    async fn is_encrypted(&self, room: &Room, must_be: bool) -> Result<bool> {
+        let known = room.encryption_state();
+        if known.is_unknown() || (must_be && !known.is_encrypted()) {
             let request = get_state_event_for_key::v3::Request::new(
                 room.room_id().to_owned(),
                 StateEventType::RoomEncryption,
@@ -544,7 +627,7 @@ impl MatrixClient {
     /// Whether `item` may reach callers: in a direct chat only the events of
     /// the account itself and of the peer do.
     fn passes_key_rule(&self, item: &SyncItem, own_user: &OwnedUserId) -> bool {
-        let SyncItem::Timeline(event) = item else {
+        let (SyncItem::Timeline(event) | SyncItem::State(event)) = item else {
             return true;
         };
         let Ok(room_id) = parse_room(&event.room_id) else {
@@ -632,16 +715,21 @@ impl MatrixClient {
     }
 }
 
-/// Records the encryption of `room`, or without `content` that it has none,
-/// unless this device knows by now: what a sync has shown stays.
+/// Records the encryption of `room`, or without `content` that it has none.
+/// A room never turns back from encrypted, and what a sync has shown stays:
+/// without `content` this changes only a room this device knows nothing of.
 async fn record_encryption(room: &Room, content: Option<PossiblyRedactedRoomEncryptionEventContent>) -> Result<()> {
-    if !room.encryption_state().is_unknown() {
+    let news = |state: EncryptionState| match content {
+        Some(_) => !state.is_encrypted(),
+        None => state.is_unknown(),
+    };
+    if !news(room.encryption_state()) {
         return Ok(());
     }
     // The SDK holds its store lock around the closure, and around each sync.
     room.update_and_save_room_info(|mut info| {
-        if info.encryption_state().is_unknown() {
-            info.set_encryption_event(content);
+        if news(info.encryption_state()) {
+            info.set_encryption_event(content.clone());
             info.mark_encryption_state_synced();
         }
         (info, RoomInfoNotableUpdateReasons::empty())
@@ -773,24 +861,30 @@ impl MatrixGateway for MatrixClient {
         let own_user = self.own_user()?;
         let _one_at_a_time = self.sync_lock.lock().await;
         let since = self.sync_token().await?;
+        let followed = self
+            .client
+            .joined_rooms()
+            .into_iter()
+            .filter(|room| room.is_state_fully_synced())
+            .map(|room| room.room_id().to_owned())
+            .collect();
         let response = self
             .client
             .sync_once(SyncSettings::default().timeout(timeout))
             .await
             .map_err(|e| sdk("sync", e))?;
-        let joined = response
-            .rooms
-            .joined
-            .iter()
-            .map(|(room, joined)| (&**room, joined.timeline.events.as_slice()));
-        let left = response
-            .rooms
-            .left
-            .iter()
-            .map(|(room, left)| (&**room, left.timeline.events.as_slice()));
-        self.note_sessions_used(joined.chain(left)).await?;
+        let rooms = &response.rooms;
+        let joined = rooms.joined.iter().map(|(room, joined)| (room, &joined.timeline));
+        let left = rooms.left.iter().map(|(room, left)| (room, &left.timeline));
+        let timelines: Vec<Timeline<'_>> = joined
+            .chain(left)
+            .map(|(room, timeline)| (&**room, &*timeline.events))
+            .collect();
+        self.note_sessions_used(&timelines).await?;
         self.note_gaps(&response, since).await?;
-        let mut items = convert::sync_items(own_user.as_str(), &response);
+        let mut senders = self.session_senders(&timelines).await?;
+        senders.devices = self.device_signers(&response.to_device).await?;
+        let mut items = convert::sync_items(own_user.as_str(), &response, &followed, &senders);
         items.retain(|item| self.passes_key_rule(item, &own_user));
         items.extend(self.key_rule_alerts(&own_user).await?);
         self.subscribers()
@@ -849,7 +943,13 @@ impl MatrixGateway for MatrixClient {
         Ok(())
     }
 
-    async fn invite_with_history(&self, room: &RoomId, user: &UserId, since: Timestamp) -> Result<()> {
+    async fn invite_with_history(
+        &self,
+        room: &RoomId,
+        user: &UserId,
+        since: Timestamp,
+        signed_by: Option<&MasterKey>,
+    ) -> Result<()> {
         let user = parse_user(user)?;
         let sdk_room = self.room(room)?;
         match self.rules.recipients(sdk_room.room_id()) {
@@ -870,10 +970,23 @@ impl MatrixGateway for MatrixClient {
         // The SDK builds the bundle inside its invite; the crypto store
         // hands it only the sessions seen used since `since`.
         let _cutoff = self.history.hand_over_since(sdk_room.room_id(), since);
-        sdk_room
-            .invite_user_by_id(&user)
-            .await
-            .map_err(|e| sdk("invite with history", e))
+        let invite = sdk_room.invite_user_by_id(&user);
+        let Some(expected) = signed_by else {
+            return invite.await.map_err(|e| sdk("invite with history", e));
+        };
+        // Asking now keeps an identity that is only out of date here from
+        // failing the invite. The server may still replace it at any later
+        // moment, so the crypto store checks it again where the SDK picks
+        // the devices for the bundle.
+        let known = self.client.encryption().request_user_identity(&user).await;
+        let identity = known.map_err(|e| sdk("query identity", e))?;
+        if identity.as_ref().and_then(master_key).as_ref() != Some(expected) {
+            return Err(refusal_error(Refusal::PeerKey));
+        }
+        match history::handing_over_to(user.clone(), expected.clone(), invite).await {
+            (_, true) => Err(refusal_error(Refusal::PeerKey)),
+            (invited, false) => invited.map_err(|e| sdk("invite with history", e)),
+        }
     }
 
     async fn join(&self, room: &RoomId) -> Result<()> {
@@ -973,9 +1086,10 @@ impl MatrixGateway for MatrixClient {
             .event(&event_id, None)
             .await
             .map_err(|e| sdk("read event", e))?;
-        self.note_sessions_used([(sdk_room.room_id(), std::slice::from_ref(&timeline_event))])
-            .await?;
-        let event = convert::room_event(&sdk_room.room_id().to_owned(), &timeline_event)
+        let timeline = [(sdk_room.room_id(), std::slice::from_ref(&timeline_event))];
+        self.note_sessions_used(&timeline).await?;
+        let senders = self.session_senders(&timeline).await?;
+        let event = convert::room_event(&sdk_room.room_id().to_owned(), &timeline_event, &senders)
             .ok_or_else(|| UsirError::internal("the server sent an event that cannot be read"))?;
         if !self.passes_key_rule(&SyncItem::Timeline(event.clone()), &own_user) {
             return Err(UsirError::new(
@@ -1039,15 +1153,28 @@ impl MatrixGateway for MatrixClient {
             }
         };
         let room_id = sdk_room.room_id().to_owned();
-        let replaced = self.rules.set(room_id.clone(), rule.clone(), recipients);
-        if let Some((earlier, recipients)) = replaced
+        let _one_at_a_time = self.rule_lock.lock().await;
+        if let Some(earlier) = self.rules.rule(&room_id)
             && earlier != rule
-            && let Err(e) = sdk_room.discard_room_key().await
         {
-            // The same call again must find that the rule differs.
-            self.rules.set(room_id, earlier, recipients);
-            return Err(sdk("discard room key", e));
+            // The other way is fine, it only narrows who gets the keys: a
+            // server may name a direct chat as a room of a community, whose
+            // engine then sets its rule before the chat's own does.
+            if is_direct(&earlier) && !is_direct(&rule) {
+                return Err(UsirError::invalid_input("a direct chat never becomes a community room"));
+            }
+            // Meanwhile the room has no rule and sends nothing: a message
+            // allowed by the new rule must not use the earlier room key.
+            let earlier = self.rules.remove(&room_id);
+            if let Err(e) = sdk_room.discard_room_key().await {
+                // The same call again must find that the rule differs.
+                if let Some((earlier, recipients)) = earlier {
+                    self.rules.set(room_id, earlier, recipients);
+                }
+                return Err(sdk("discard room key", e));
+            }
         }
+        self.rules.set(room_id, rule, recipients);
         self.alerted().retain(|alert| alert_room(alert) != room);
         Ok(())
     }
@@ -1067,7 +1194,9 @@ impl MatrixGateway for MatrixClient {
 
     async fn send_message(&self, room: &RoomId, event_type: &str, content: Value) -> Result<EventId> {
         let room = self.room(room)?;
-        let encrypted = self.is_encrypted(&room).await?;
+        let must_be = |rule: KeyRule| rule != KeyRule::Unencrypted;
+        let must_be_encrypted = self.rules.rule(room.room_id()).is_some_and(must_be);
+        let encrypted = self.is_encrypted(&room, must_be_encrypted).await?;
         // The rule as it is now, not as it was before the server answered.
         match self.rules.rule(room.room_id()) {
             None => return Err(refusal_error(Refusal::NoRule)),
@@ -1122,6 +1251,7 @@ impl MatrixGateway for MatrixClient {
             .map(|device| DeviceInfo {
                 user_id: user.clone(),
                 device_id: DeviceId::new(device.device_id().as_str()),
+                key: device_key(device.as_device_keys()),
                 display_name: device.display_name().map(ToOwned::to_owned),
                 signed_by: signer(identity.as_ref(), &device),
             })
@@ -1518,9 +1648,12 @@ fn alert_room(alert: &KeyRuleAlert) -> &RoomId {
 
 /// The master key of `identity` if that identity signed `device`.
 fn signer(identity: Option<&UserIdentityData>, device: &DeviceData) -> Option<MasterKey> {
-    let identity = identity.filter(|identity| vouches_for(identity, device))?;
-    let key = identity.master_key().get_first_key()?;
-    Some(MasterKey::new(key.to_base64()))
+    let identity = identity.filter(|identity| vouches_for(identity, device.as_device_keys()))?;
+    master_key_of(identity)
+}
+
+fn is_direct(rule: &KeyRule) -> bool {
+    matches!(rule, KeyRule::Direct { .. })
 }
 
 fn master_key(identity: &UserIdentity) -> Option<MasterKey> {
