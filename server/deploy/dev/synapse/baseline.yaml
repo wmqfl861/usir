@@ -7,7 +7,7 @@
 # message rate limit of the requirements is counted by the module instead.
 # Version 2 (WP1, first phase) follows the measurement of a community of 5000
 # members with a server of one core and 2 GB (verification 14): no process
-# updates the user directory, the event cache keeps 100K events, and another
+# updates the user directory, the event cache is ten times as large, and another
 # server's requests queue up to 1000 before they are refused.
 # Version 3 (WP1, third phase): copies of other servers' files expire.
 # Production configurations start from this file. Every development homeserver
@@ -111,17 +111,20 @@ rc_federation: {reject_limit: 1000}
 # rooms, and the service account is exempt.
 
 # ---- Caches --------------------------------------------------------------------
-# Default 10K. Synapse reads the whole state of a room before the module checks
-# an event (check_event_allowed) and again before it tells the module of a new
-# one (on_new_event): in a channel of 5000 members some 5000 events each time.
-# When the state of the busy rooms does not fit, every read goes to the
-# database, 0.5 to 0.7 seconds for such a channel instead of 0.13 to 0.18, and
-# members join at half the speed (verification 04, finding 8). A cached event
-# takes about 5 KB, a full cache about 0.5 GB; a server of one core and 2 GB
-# built a community of 5000 members with it (verification 14). A top-level
-# option, not one under caches. The state of 5000 members in 30 channels is more
-# than this (155K events): each new member's joins read part of it from the
-# database.
+# Default 10K. A top-level option, not one under caches, but Synapse multiplies it
+# by caches.global_factor all the same (0.5 unless set): the cache holds 51,200
+# events, about 200 MB when it is full.
+# What reads every member of a large room reads them from here or from the
+# database: an app that opens the member list, and each join from another server,
+# which gets the room's whole state. In a channel of 5000 members that takes 0.13
+# to 0.18 seconds from the cache, 0.5 to 0.7 from the database, and at the default
+# one such channel fills the cache. Every message and every join did so as well,
+# twice, until the module read only the state it needs (common/room_state.py,
+# verification 04, finding 8). A community at its limits, 5000 members in 30
+# channels, has three times as many state events as fit; with that change a cache
+# that holds them all makes nothing faster (verification 14).
+# caches.cache_autotuning is not set: the limits on the number of entries already
+# keep the caches small on a server of 2 GB (verification 14).
 event_cache_size: 100K
 
 # ---- Media ---------------------------------------------------------------------

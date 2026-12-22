@@ -266,8 +266,13 @@ def test_synapse_reads_the_settings_for_large_communities(baseline: Server) -> N
     token = dev_login(baseline, "baseline-config")
     status, _, body = baseline.request("GET", "/_usir/client/v1/probe/config", token=token)
     assert status == 200, body
-    # A top-level option: Synapse does not read it under caches.
+    # A top-level option: Synapse does not read it under caches. It halves it, though:
+    # caches.global_factor is 0.5 unless set.
     assert body["event_cache_size"] == 100 * 1024  # 100K
+    assert body["events_cached_at_most"] == 50 * 1024
+    # No callback here makes Synapse read every room's whole state (common/room_state.py),
+    # the probe's included: these tests run what a server runs.
+    assert body["state_read_on_demand"] is True
     # Only the queue is longer; one server's requests still run three at a time.
     assert body["rc_federation"] == {"concurrent": 3, "reject_limit": 1000, "sleep_limit": 10}
     assert body["update_user_directory"] is False

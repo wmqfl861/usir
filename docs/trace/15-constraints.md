@@ -34,7 +34,7 @@
 | R15-28 | 验证项：中继；通过标准：用标准的 TURN 协议完成跨服务器的转发，测出每个用户占用的带宽；不通过时：两人不在同一台服务器时不提供“隐藏 IP” | 首版 | wp5, wp1 | `docs/verification/11-relay.md`（结论通过，公网测试环境上的复测在 G1 之后）；`core/usir-p2p/tests/devserver.rs` |
 | R15-29 | 验证项：国内安卓手机的消息提醒；通过标准：测出各品牌手机上提醒的到达率和延迟；不通过时：写明首版在这些手机上只能尽力而为 | 首版 | wp9, wp1 |  |
 | R15-30 | 验证项：向中国大陆手机号发送短信验证码；通过标准：60 秒内到达的比例不低于 90%，这个门槛已经由项目方确认；不通过时：引导大陆用户改用邮箱或密钥身份 | 首版 | wp1 | `docs/verification/13-sms-mainland.md`；`tests/e2e/wp1/sms_delivery.py`；计划：服务商的账号到位后测出第一批到达率，G3 之前完整测量并对照门槛给出结论 |
-| R15-31 | 验证项：自建服务器的资源占用；通过标准：测出入门级云服务器加入大型社群时的内存和存储占用，得出最低配置；不通过时：公布更高的最低配置 | 首版 | wp1, wp2 | `docs/verification/14-selfhost-resources.md`（初步结论为通过，最低配置建议 1 核、2 GB 内存、20 GB 磁盘）；压测脚本 `tests/e2e/wp1/resources.py` 把被测的服务器限制在 1 核 2 GB，加入 5000 人的模拟社群；联邦突发的复测 `tests/e2e/wp1/federation_burst.py`；配置基线的集成测试 `server/synapse-modules/tests/integration/test_baseline.py::test_no_process_updates_the_user_directory`、`test_synapse_reads_the_settings_for_large_communities`；计划：5000 人的模拟放进 WP0 的定时流水线，30 个频道满员的社群和真实的入门级云服务器上的复测在 G3 之前 |
+| R15-31 | 验证项：自建服务器的资源占用；通过标准：测出入门级云服务器加入大型社群时的内存和存储占用，得出最低配置；不通过时：公布更高的最低配置 | 首版 | wp1, wp2 | `docs/verification/14-selfhost-resources.md`（结论为通过，最低配置建议 1 核、2 GB 内存、20 GB 磁盘）；压测脚本 `tests/e2e/wp1/resources.py` 把被测的服务器限制在 1 核 2 GB，加入 5000 人的模拟社群，每晚的流水线里跑；30 个频道全部满员的社群 `tests/e2e/wp1/full_channels.py`（十分之一规模）；联邦突发的复测 `tests/e2e/wp1/federation_burst.py`；配置基线的集成测试 `server/synapse-modules/tests/integration/test_baseline.py::test_no_process_updates_the_user_directory`、`test_synapse_reads_the_settings_for_large_communities`；计划：真实的入门级云服务器上的复测（可选项），等公网测试环境 |
 | R15-32 | 验证项：应用商店审核；通过标准：用早期版本提交两个平台的审核，确认加密通讯、匿名注册、第三方登录和密钥身份只在 App 内注销的做法能通过；不通过时：按审核意见调整。密钥身份的做法通不过时，改为在网页发起注销申请并显示二维码，用户用 App 扫码后签名确认，助记词仍然不进网页 | 首版 | wp9, wp7 |  |
 | R15-33 | 验证项：点对点版 Matrix 的进展；通过标准：查明官方的点对点项目有没有可以直接使用的成果；不通过时：没有就按本文的方案自研 | 首版 | wp5 | `docs/verification/16-p2p-matrix.md`（结论通过：官方的点对点项目目前没有可以直接使用的成果，私聊按本文的方案自研；G2、G3、G4 之前各重查一次） |
 | R15-34 | 性能和容量的指标如下，数值在技术验证后填写，这张表是补充的。 | 说明 | - |  |
@@ -43,5 +43,5 @@
 | R15-37 | 指标：消息从发出到送达的时间；目标值：待定 | 待确认 | wp5, wp3 |  |
 | R15-38 | 指标：直连的建立时间；目标值：3 秒以内，暂定 | 首版 | wp5 | 计划：测量 App 测出真实手机网络下的分布，和 3 秒的目标对照；牵线消息经 Matrix 的耗时在私聊引擎的贯通测试里测；已有：容器网络里往返 100 毫秒时直连 0.9 到 1.9 秒、经中继约 2 秒，往返 200 毫秒时都在 3 秒内，300 毫秒时经中继超过 3 秒 `docs/verification/02-p2p-success-rate.md`；各段耗时由 `ConnectAttempt::timings` 给出 `core/usir-p2p/src/webrtc/tests.rs::two_phones_get_an_encrypted_channel_and_frames_go_both_ways`，开发环境里经中继约 0.4 秒建好 `docs/verification/11-relay.md` |
 | R15-39 | 指标：首次登录的同步时间；目标值：待定 | 待确认 | wp3 |  |
-| R15-40 | 指标：自建服务器的最低配置和能支撑的规模；目标值：待定 | 待确认 | wp1 |  |
+| R15-40 | 指标：自建服务器的最低配置和能支撑的规模；目标值：待定 | 待确认 | wp1 | 建议值（1 核、2 GB 内存、20 GB 磁盘，加入最多 5000 人、30 个频道的社群）和实测见 `docs/verification/14-selfhost-resources.md`，第四阶段公布 |
 | R15-41 | 开发的人力和排期由项目方交给 agent 处理，不在本文范围内。 | 说明 | - |  |
