@@ -42,6 +42,7 @@ docker compose -f server/deploy/dev/compose.yaml restart hs1 hs2
 ```sh
 python3 scale.py ops --out ops.jsonl            # 30 个频道上的各项操作，本服务器和另一台服务器的成员各一遍
 python3 scale.py ops --members 5000 --out ops-5000.jsonl   # 同样的操作，在 5000 人的社群里（规模上限）
+python3 scale.py remote --space <空间 ID> --stamp <编号> --out remote-5000.jsonl   # hs2 的四名成员先后加入那个社群，hs2 还没有人进过它时量
 python3 scale.py approve --out approve.jsonl    # 有 30 个频道的加密社群里连续批准 10 人
 python3 scale.py newchannel --members 5000 --remote 50 --out big.jsonl   # 5000 人的社群新建频道，其中 50 人在 hs2
 python3 scale.py latency --room <房间> --owner <群主> --member <成员>      # 大房间和小房间里发消息的耗时
@@ -63,6 +64,16 @@ python3 first_burst.py --rounds 10              # 每轮约 1 分钟：hs1 重�
 | `latency-5000.jsonl` | 发消息的耗时：注册和不注册两个回调，两种事件缓存 |
 | `setup-join-rate.jsonl` | 搭建 5000 人的社群时空间成员数的变化 |
 | `pyspy-joins-2600-members.txt` | 搭建到约 2600 人时 hs1 主线程的采样 |
+
+成员数和频道数都到上限的社群（5000 人、30 个频道）在 `results/2026-12-22/`。`version` 是模块的版本：`before` 改之前，`first step (#495)`、`both steps (#511)` 少读成员事件的两步，`invitations` 另外邀请另一台服务器的成员进各频道。`random_page_cost` 是 PostgreSQL 的设置，没有写的是默认的 4：
+
+| 文件 | 内容 |
+| --- | --- |
+| `ops-5000.jsonl` | `scale.py ops --members 5000 --keep`，同一个社群每个版本量一次；“改为申请后审核”不能撤回，`--keep` 跳过它，另外量了一次 |
+| `startup-5000.jsonl` | hs1 启动时日志里的全量对账：社群数、全部社群的耗时、最慢的一个（就是这个社群） |
+| `remote-5000.jsonl` | 另一台服务器的成员加入这个社群和退出，`each` 是每个频道的加入请求。做法和 `scale.py remote` 一样 |
+| `newchannel-31st.jsonl` | 在这个社群里再新建频道，从 hs1 自己记的时间整理：`each_500_s` 是每满 500 人的秒数 |
+| `latency-5000.jsonl` | 这个社群的频道里和 3 人的频道里发消息的耗时 |
 
 清除的测量：
 

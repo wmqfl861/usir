@@ -1,0 +1,77 @@
+{"version": "before", "name": "environment", "scenario": "ops", "limits": "loose", "communities_on_hs1": 189, "started": "2026-12-22T12:14:35Z"}
+{"version": "before", "name": "ops.channels_created", "seconds": 13.94}
+{"version": "before", "name": "environment", "scenario": "ops", "limits": "loose", "communities_on_hs1": 190, "started": "2026-12-22T12:51:54Z"}
+{"version": "before", "name": "ops.local_member_joined_30_channels", "seconds": 21.49}
+{"version": "before", "name": "ops.remote_member_joined_30_channels_by_app", "seconds": 234.73, "rate_limited": 0, "waited_s": 0.0, "joins_before_the_space_join_arrived": 0}
+{"version": "before", "name": "ops.local.mute", "seconds": 35.55}
+{"version": "before", "name": "ops.local.unmute", "seconds": 33.36}
+{"version": "before", "name": "ops.local.appoint_admin", "seconds": 32.45}
+{"version": "before", "name": "ops.local.dismiss_admin", "seconds": 34.02}
+{"version": "before", "name": "ops.local.kick", "seconds": 25.97}
+{"version": "before", "name": "ops.local.ban", "seconds": 26.27}
+{"version": "before", "name": "ops.local.unban", "seconds": 27.71}
+{"version": "before", "name": "ops.local.admin_rate_limited", "count": 0, "waited_s": 0.0}
+{"version": "before", "name": "ops.mute_all", "seconds": 33.07}
+{"version": "before", "name": "ops.unmute_all", "seconds": 31.64}
+{"version": "before", "name": "ops.remote.mute", "seconds": 32.81}
+{"version": "before", "name": "ops.remote.unmute", "seconds": 32.13}
+{"version": "before", "name": "ops.remote.appoint_admin", "seconds": 32.34}
+{"version": "before", "name": "ops.remote.dismiss_admin", "seconds": 29.27}
+{"version": "before", "name": "ops.remote.kick", "seconds": 25.39}
+{"version": "before", "name": "ops.remote.ban", "seconds": 23.71}
+{"version": "before", "name": "ops.remote.unban", "seconds": 25.74}
+{"version": "before", "name": "ops.remote.admin_rate_limited", "count": 0, "waited_s": 0.0}
+{"version": "before", "name": "ops.memory", "hs1_peak_mib": 711, "hs2_peak_mib": 716, "space": "!km2AKW2fRKnhuw4RE3mHepOzHGURvYsZuRN8q7MF25s", "general": "!6_BT3rKJPJgUHSzLBIN7KUDQMabNPNHfrffZQuqKdRk", "owner": "@scaleowner7941675418:hs1.usir.test", "member": "@scale7941675418x0:hs1.usir.test"}
+{"version": "first step (#495)", "name": "environment", "scenario": "ops", "limits": "loose", "communities_on_hs1": 192, "started": "2026-12-22T13:12:29Z"}
+{"version": "first step (#495)", "name": "ops.local_member_joined_30_channels", "seconds": 26.92}
+{"version": "first step (#495)", "name": "ops.remote_member_joined_30_channels_by_app", "seconds": 74.61, "rate_limited": 0, "waited_s": 0.0, "joins_before_the_space_join_arrived": 0}
+{"version": "first step (#495)", "name": "ops.local.mute", "seconds": 36.24}
+{"version": "first step (#495)", "name": "ops.local.unmute", "seconds": 34.78}
+{"version": "both steps (#511)", "name": "environment", "scenario": "ops", "limits": "loose", "communities_on_hs1": 192, "started": "2026-12-22T13:17:41Z"}
+{"version": "both steps (#511)", "name": "ops.local_member_joined_30_channels", "seconds": 4.5}
+{"version": "both steps (#511)", "name": "ops.remote_member_joined_30_channels_by_app", "seconds": 55.11, "rate_limited": 0, "waited_s": 0.0, "joins_before_the_space_join_arrived": 0}
+{"version": "both steps (#511)", "name": "environment", "scenario": "ops", "limits": "loose", "communities_on_hs1": 192, "started": "2026-12-22T13:19:38Z"}
+{"version": "both steps (#511)", "name": "ops.local_member_joined_30_channels", "seconds": 4.68}
+{"version": "both steps (#511)", "name": "ops.remote_member_joined_30_channels_by_app", "seconds": 47.9, "rate_limited": 0, "waited_s": 0.0, "joins_before_the_space_join_arrived": 0}
+{"version": "both steps (#511)", "name": "ops.local.mute", "seconds": 9.2}
+{"version": "both steps (#511)", "name": "ops.local.unmute", "seconds": 9.05}
+{"version": "both steps (#511)", "name": "ops.local.appoint_admin", "seconds": 8.69}
+{"version": "both steps (#511)", "name": "ops.local.dismiss_admin", "seconds": 9.14}
+{"version": "both steps (#511)", "name": "ops.local.kick", "seconds": 5.18}
+{"version": "both steps (#511)", "name": "ops.local.ban", "seconds": 3.54}
+{"version": "both steps (#511)", "name": "ops.local.unban", "seconds": 3.94}
+{"version": "both steps (#511)", "name": "ops.local.admin_rate_limited", "count": 0, "waited_s": 0.0}
+{"version": "both steps (#511)", "name": "ops.mute_all", "seconds": 8.04}
+{"version": "both steps (#511)", "name": "ops.unmute_all", "seconds": 8.48}
+{"version": "both steps (#511)", "name": "ops.remote.mute", "seconds": 9.06}
+{"version": "both steps (#511)", "name": "ops.remote.unmute", "seconds": 8.45}
+{"version": "both steps (#511)", "name": "ops.remote.appoint_admin", "seconds": 8.9}
+{"version": "both steps (#511)", "name": "ops.remote.dismiss_admin", "seconds": 9.22}
+{"version": "both steps (#511)", "name": "ops.remote.kick", "seconds": 3.76}
+{"version": "both steps (#511)", "name": "ops.remote.ban", "seconds": 4.09}
+{"version": "both steps (#511)", "name": "ops.remote.unban", "seconds": 3.15}
+{"version": "both steps (#511)", "name": "ops.remote.admin_rate_limited", "count": 0, "waited_s": 0.0}
+{"version": "both steps (#511)", "name": "ops.memory", "hs1_peak_mib": 370, "hs2_peak_mib": 476, "space": "!km2AKW2fRKnhuw4RE3mHepOzHGURvYsZuRN8q7MF25s", "general": "!6_BT3rKJPJgUHSzLBIN7KUDQMabNPNHfrffZQuqKdRk", "owner": "@scaleowner7941675418:hs1.usir.test", "member": "@scale7941675418x0:hs1.usir.test"}
+{"version": "invitations", "name": "ops.join_mode_approval_30_channels", "seconds": 6.05}
+{"version": "invitations", "random_page_cost": 1.1, "name": "environment", "scenario": "ops", "limits": "loose", "communities_on_hs1": 213, "started": "2026-12-22T16:39:23Z"}
+{"version": "invitations", "random_page_cost": 1.1, "name": "ops.local_member_joined_30_channels", "seconds": 3.28}
+{"version": "invitations", "random_page_cost": 1.1, "name": "ops.remote_member_joined_30_channels_by_app", "seconds": 43.87, "rate_limited": 0, "waited_s": 0.0, "joins_before_the_space_join_arrived": 0}
+{"version": "invitations", "random_page_cost": 1.1, "name": "ops.local.mute", "seconds": 8.75}
+{"version": "invitations", "random_page_cost": 1.1, "name": "ops.local.unmute", "seconds": 6.91}
+{"version": "invitations", "random_page_cost": 1.1, "name": "ops.local.appoint_admin", "seconds": 7.35}
+{"version": "invitations", "random_page_cost": 1.1, "name": "ops.local.dismiss_admin", "seconds": 7.19}
+{"version": "invitations", "random_page_cost": 1.1, "name": "ops.local.kick", "seconds": 2.44}
+{"version": "invitations", "random_page_cost": 1.1, "name": "ops.local.ban", "seconds": 2.5}
+{"version": "invitations", "random_page_cost": 1.1, "name": "ops.local.unban", "seconds": 2.5}
+{"version": "invitations", "random_page_cost": 1.1, "name": "ops.local.admin_rate_limited", "count": 0, "waited_s": 0.0}
+{"version": "invitations", "random_page_cost": 1.1, "name": "ops.mute_all", "seconds": 6.04}
+{"version": "invitations", "random_page_cost": 1.1, "name": "ops.unmute_all", "seconds": 6.55}
+{"version": "invitations", "random_page_cost": 1.1, "name": "ops.remote.mute", "seconds": 6.8}
+{"version": "invitations", "random_page_cost": 1.1, "name": "ops.remote.unmute", "seconds": 6.61}
+{"version": "invitations", "random_page_cost": 1.1, "name": "ops.remote.appoint_admin", "seconds": 6.9}
+{"version": "invitations", "random_page_cost": 1.1, "name": "ops.remote.dismiss_admin", "seconds": 7.38}
+{"version": "invitations", "random_page_cost": 1.1, "name": "ops.remote.kick", "seconds": 2.55}
+{"version": "invitations", "random_page_cost": 1.1, "name": "ops.remote.ban", "seconds": 2.15}
+{"version": "invitations", "random_page_cost": 1.1, "name": "ops.remote.unban", "seconds": 2.09}
+{"version": "invitations", "random_page_cost": 1.1, "name": "ops.remote.admin_rate_limited", "count": 0, "waited_s": 0.0}
+{"version": "invitations", "random_page_cost": 1.1, "name": "ops.memory", "hs1_peak_mib": 391, "hs2_peak_mib": 442, "space": "!km2AKW2fRKnhuw4RE3mHepOzHGURvYsZuRN8q7MF25s", "general": "!6_BT3rKJPJgUHSzLBIN7KUDQMabNPNHfrffZQuqKdRk", "owner": "@scaleowner7941675418:hs1.usir.test", "member": "@scale7941675418x0:hs1.usir.test"}

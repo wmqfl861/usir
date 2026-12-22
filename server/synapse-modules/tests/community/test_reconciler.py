@@ -146,21 +146,51 @@ def test_bans_follow_the_space_and_so_does_the_unban() -> None:
     assert all(server.api.room(r).membership(bob) == "join" for r in rooms.values())
 
 
-def test_members_of_other_servers_join_channels_themselves_and_leave_with_the_space() -> None:
+def test_members_of_other_servers_are_invited_to_every_channel_and_leave_with_the_space() -> None:
     server = start_server()
     space_id = server.create_community("owner")
     rooms = channels(server, space_id)
     carol = "@carol:hs2.usir.test"
-    server.api.remote(carol, carol, space_id, "join")
+    joined = server.api.remote(carol, carol, space_id, "join")
     server.settle()
-    assert all(server.api.room(r).membership(carol) is None for r in rooms.values())
     for room_id in rooms.values():
-        server.api.remote(carol, carol, room_id, "join")  # restricted: space members may
+        invitation = server.api.room(room_id).state[(plan.MEMBER, carol)]
+        assert (invitation.sender, invitation.content["membership"]) == (SERVICE, "invite")
+        assert invitation.content[ev.CAUSE_FIELD]["event_id"] == joined.event_id
+        server.api.remote(carol, carol, room_id, "join")
     server.settle()
     assert all(server.api.room(r).membership(carol) == "join" for r in rooms.values())
+    # A channel she leaves herself stays left.
+    server.api.remote(carol, carol, rooms["general"], "leave")
+    server.settle()
+    resolve(server.community.full_passes())
+    assert server.api.room(rooms["general"]).membership(carol) == "leave"
     server.api.remote(carol, carol, space_id, "leave")
     server.settle()
     assert all(server.api.room(r).membership(carol) == "leave" for r in rooms.values())
+
+
+def test_an_invitation_refused_because_the_member_just_joined_counts_as_done(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    server = start_server()
+    space_id = server.create_community("owner")
+    general = channels(server, space_id)["general"]
+    carol = "@carol:hs2.usir.test"
+
+    def joins_first(_sender: str, target: str, room_id: str, membership: str) -> bool:
+        # Her app does not wait for the invitation: space members may join.
+        if (target, room_id, membership) != (carol, general, "invite"):
+            return False
+        server.api.remote(carol, carol, general, "join")
+        return True
+
+    refusal = SynapseError(403, f"{carol} is already in the room.", "M_FORBIDDEN")
+    server.api.membership_failures.append((joins_first, refusal))
+    server.api.remote(carol, carol, space_id, "join")
+    server.settle()
+    assert server.api.room(general).membership(carol) == "join"
+    assert not [r for r in caplog.records if r.levelname == "WARNING"]
 
 
 def test_admins_get_their_level_in_the_space_and_every_channel() -> None:

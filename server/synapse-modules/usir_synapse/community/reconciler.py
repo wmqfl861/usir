@@ -821,8 +821,8 @@ class Reconciler:
             except ActionFailed as e:
                 # A wait below zero: the limit lets nothing through at all.
                 if e.retry_after_ms is None or e.retry_after_ms < 0:
-                    if action.op is plan.Op.KICK and e.code == 403 and await self._out(action):
-                        return True  # left meanwhile, e.g. its server deleted its copy
+                    if e.code == 403 and await self._moot(action):
+                        return True
                     logger.warning("membership action %s failed: %s", membership, e)
                     return False
                 await self._sleep(max(e.retry_after_ms, 100) / 1000)
@@ -831,11 +831,15 @@ class Reconciler:
         )
         return False
 
-    async def _out(self, action: _Action) -> bool:
-        """Whether the user of a refused kick is no longer in the room anyway."""
+    async def _moot(self, action: _Action) -> bool:
+        """Whether there is no need any more for what was refused: the user to kick left
+        meanwhile (their server deleted its copy, say), the one to invite joined."""
         state = await self._rooms.state(action.room_id, [(plan.MEMBER, action.user_id)])
         event = state.get((plan.MEMBER, action.user_id))
-        return event is None or event.membership not in ("join", "invite", "knock")
+        membership = event.membership if event else None
+        if action.op is plan.Op.KICK:
+            return membership not in PRESENT
+        return action.op is plan.Op.INVITE and membership == "join"
 
     # -- 5. status ------------------------------------------------------------
 

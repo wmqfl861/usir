@@ -7,6 +7,13 @@
 
 第一阶段的三项验证都有了结论，都是通过：[验证报告 04（社群级操作的一致性）](../verification/04-community-consistency.md)、[验证报告 06（保留期、文件到期和额度）](../verification/06-retention-and-quota.md)、[验证报告 07（转让群主和解散社群）](../verification/07-transfer-and-dissolve.md)。
 
+第十七批（第四阶段）：自由加入的社群里，另一台服务器的成员也由服务账号邀请进已有的频道，在自己的服务器上加入；验证报告 04 补上大社群的数字（验收标准 14）。
+
+- 做法：另一台服务器的成员进空间以后，服务账号马上邀请他进每个频道，原来只在新建频道时邀请（ADR 0002 第 4 条）。受邀的人由自己的服务器签发加入，不用社群的服务器放行，既不走远程加入，也不会因为社群的服务器还没收到他加入空间的事件而被拒绝。加密社群不变，已有频道仍由审核人的 App 邀请。App 接受邀请就行（WP6），邀请没到之前自己加入也可以。
+- 5000 人、30 个频道的社群：另一台服务器后来的成员进完全部频道从约 200 秒降到 16 秒，紧接着头一个来的第二个成员从几分钟降到 47 秒；头一个成员仍要将近 4 分钟，慢在他的服务器取回成员名单。
+- 同一个社群里再新建一个频道，11.4 分钟全体成员进入，每加一人的耗时不再随人数增长。量的时候发现 PostgreSQL 的一项默认设置不适合固态硬盘，改掉以后新建频道降到 7.7 分钟，移出从 5.2 秒降到 2.4 秒，新成员进完频道从 4.7 秒降到 3.3 秒，已向 WP1 提出（#566，验证报告 04 的发现 12）。
+- 测试：`tests/community/test_reconciler.py::test_members_of_other_servers_are_invited_to_every_channel_and_leave_with_the_space` 和 `test_an_invitation_refused_because_the_member_just_joined_counts_as_done`；`tests/e2e/wp2/test_federation.py::test_an_invited_member_of_the_other_server_joins_without_the_first_servers_help`；测量 `scale.py remote`。
+
 第十六批（第四阶段）：解散社群时没有在同步的手机，以后也能知道社群解散了（#526 第 1 条）；5000 人、30 个频道的社群，解散从 5.4 小时降到 21 分钟，10 秒后就谁也不能再发言。
 
 - 问题一：原来移出全体成员后马上删除全部房间，Synapse 对已经删掉的房间什么都不说，所以当时锁着屏、关着机的手机永远不知道社群解散了。现在频道 10 分钟后删，没有聊天内容的空间留 7 天（`community.dissolved_days`），里面有解散标记和自己被移出。
@@ -134,7 +141,7 @@
 ## 下一步
 
 1. G1 之后：按冻结的接口约定核对本包的实现；贯通流程（WP6 的 App）接上之后，按它用到的地方补测试和修问题。
-2. 第四阶段里不用等 G1 的：报告 04 和 06 补上大社群的数据；到期清除跳过没有到期消息的房间；另一台服务器的成员也由社群的服务器发频道邀请，在自己的服务器上加入（WP1 量过，大社群里快得多）。
+2. 第四阶段里不用等 G1 的：到期清除跳过没有到期消息的房间，报告 06 补上大社群的数据。
 
 ## 已经达到的验收标准
 
@@ -147,20 +154,19 @@
 - 第 8 条：聊天频道、群公告、群文件、私聊和其他房间按各自的规则清除，本服务器用户的消息一起清除；聊天频道的文件随消息到期，群文件留着。私聊由 WP1 的 dm 子包认出（#304）、按 `retention.dm_days` 清除。证据：[验证报告 06](../verification/06-retention-and-quota.md)、`tests/e2e/wp2/test_retention.py` 的前两个测试、`tests/retention/test_retention.py`、`tests/media/test_media.py::test_chat_and_dm_files_expire_with_their_messages`、真实 Synapse 上的 `tests/retention/test_synapse_retention.py::test_chat_channels_are_purged_by_the_communitys_days` 和 `test_dms_are_purged_by_the_dm_days`。
 - 第 9 条：hs2 保留 3 天、hs1 保留 20 天，hs2 先清除；hs2 的成员向前翻页拿不到过期的消息，hs1 补回来的事件在 hs2 上存成没有内容的事件，下一轮删掉。证据：验证报告 06、`tests/e2e/wp2/test_retention.py::test_each_server_purges_by_its_range_and_paging_back_brings_nothing_back`、`tests/retention/test_retention.py::test_expired_events_from_other_servers_are_refused`。
 - 第 10 条：四项上限、24 小时没有确认的删除并归还额度、系统类别的三条限制。证据：验证报告 06、`tests/media/test_media.py::test_the_four_limits`、`test_unconfirmed_claims_expire_and_give_the_quota_back`、`test_uploads_without_a_declaration_are_the_system_category`、`test_system_files_go_after_their_days`，真实 Synapse 上的 `tests/media/test_synapse_media.py`。确认只认发这个文件的事件：`test_the_confirming_event_must_be_the_one_the_file_was_sent_with`、真实 Synapse 上的 `test_a_file_is_confirmed_only_by_the_message_it_was_sent_with`。
-- 第 12 条：新建频道后本服务器的成员直接加入，其他服务器的成员收到邀请。5000 人的社群新建频道，本服务器的 4949 人 13 分钟内全部进入，另一台服务器的 50 人随后 11.4 秒内收到邀请。证据：`test_reconciler.py::test_a_new_channel_takes_in_everyone_at_once`、`tests/e2e/wp2/test_federation.py::test_a_new_channel_invites_the_members_of_the_other_server`、验证报告 04 的“5000 人的社群新建频道”。
+- 第 12 条：新建频道后本服务器的成员直接加入，其他服务器的成员收到邀请。5000 人的社群新建频道，本服务器的近 5000 人 11 到 13 分钟内全部进入，另一台服务器的成员几秒内收到邀请。证据：`test_reconciler.py::test_a_new_channel_takes_in_everyone_at_once`、`tests/e2e/wp2/test_federation.py::test_a_new_channel_invites_the_members_of_the_other_server`、验证报告 04 的“5000 人的社群新建频道”和“5000 人、30 个频道的社群”。
 - 第 7 条：改为申请后审核或仅限邀请后全部频道加密，之后新建的频道也加密；加密后改回自由加入被拒绝；对账器不代发已有频道的邀请，没发完的记在对账结果里；仅限邀请的社群，预览照常返回资料、没有入群问题，社群在另一台服务器上时一样。证据：`test_reconciler.py::test_switching_to_approval_encrypts_every_channel_and_keeps_new_members_waiting`、`test_reconciler.py::test_switching_to_invite_only_encrypts_every_channel_and_later_ones_too`、`test_layer1.py::test_an_encrypted_community_cannot_become_open_again`、`tests/community/test_preview.py::test_the_join_question_comes_only_while_the_community_takes_applications`、`tests/e2e/wp2/test_preview.py`。
 - 第 13 条：另一台服务器上的成员加入、被移出、拉黑、解除拉黑和被禁言，各频道一致，耗时和本服务器的成员相同。证据：`tests/e2e/wp2/test_federation.py::test_members_of_the_other_server_follow_the_space`、验证报告 04 的表。
 - 第 11 条：删除群文件后额度恢复，文件在另一台服务器上时一样；没有管理权限的成员释放不了、也删不掉别人的文件；群主和管理员都能按声明列出社群的文件和每名成员的占用，并删除任何群文件。列出的是本服务器的账号声明的文件，每台服务器只统计自己的（“技术方案”页“文件的额度和到期”）。证据：`tests/media/test_media.py::test_an_admin_lists_and_releases_files_like_the_owner`、`test_a_deleted_message_takes_its_files_with_it`、`test_files_are_released_by_their_uploader_or_the_communitys_admins`，真实 Synapse 上的 `tests/media/test_synapse_media.py::test_a_deleted_message_takes_its_file_with_it`，`tests/e2e/wp2/test_files.py`。
 
 ## 没有解决的问题
 
-- 大社群慢在 Synapse：社群包注册了 `check_event_allowed` 和 `on_new_event`，Synapse 就为每个事件取一遍整个房间的状态，受限加入时还要再取一遍。5000 人的频道里对账器每加一人 0.23 到 0.29 秒，每条消息 0.4 到 0.5 秒；推算 5000 人、30 个频道的社群每进来一人要忙 7 到 9 秒。默认的事件缓存（1 万条）装不下大社群同时在变的几个房间，会改从数据库读；WP1 的配置基线第 2 版（#183）已设 `event_cache_size: 100K`，每个社群的上限按验证报告 14 的建议定为 5000 人、30 个频道。少取状态的办法在做（验收标准 14），第一步见第十三批。详见验证报告 04 的发现 8。
-- 另一台服务器的成员在大社群里每加入一个频道都要经社群的服务器远程加入，4500 人时每次 10 到 24 秒；大量设备变化引起的补取请求曾被 `rc_federation` 限速、连带加入失败，WP1 的配置基线第 2 版（#183）把排队上限提到 1000 之后不再发生。见验证报告 04 的发现 9 和 10、验证报告 14 的发现 5。
+- 5000 人、30 个频道的社群里，另一台服务器的头一个成员要将近 4 分钟才进完全部频道，慢在他的服务器取回 31 个房间各 5000 人的名单；新建频道要 11 分钟全体成员才全部进入，因为 Synapse 一个房间一次只处理一个成员事件。其余操作都在 16 秒以内（验证报告 04）。
 - Synapse 1.167.0 只要有模块注册了 `on_new_event`，每条新事件都会在 `synapse.logging.context` 里打出几条“Re-starting finished log context”警告。用一个什么都不做的 `on_new_event` 模块就能复现，是上游的问题，不影响功能，但日志量大（批量加人时每分钟 4000 多行）。社群包的 `on_new_event` 不等待任何操作，不再额外增加。可以在部署的日志配置里把这个日志器调到 ERROR。
 - 对账器的成员操作用到 Synapse 的内部对象（成员处理器），升级 Synapse 时要由 `test_synapse_community.py::test_the_reconcilers_joins_and_invites_are_not_rate_limited` 把关。
 - 对方服务器断线后刚恢复、Synapse 正在给它补发漏掉的事件时，对账器恰好又同时改几个频道，其中几条仍可能送不到（验证报告 04 的发现 11）。本服务器启动后的头一批已经避开；这一种很少见，根子在 Synapse 的补发逻辑。
 - 服务器重启的那几秒里，另一台服务器发给它的请求失败，Synapse 就对它退避 10 分钟（`destination_min_retry_interval` 的默认值），这段时间里那台服务器的用户加入重启的服务器上的社群立刻失败（502）。重启的服务器恢复向它发送时退避就解除，所以正式环境里通常很快恢复；两台服务器的测试里用资料查询清掉。配置基线里要不要调短，由 WP1 定。
-- 另一台服务器的成员刚加入空间就加入频道时可能被受限规则拒绝，App 要稍等重试，见 issue #76（WP6）。
+- 另一台服务器的成员刚加入空间、还没收到频道邀请就自己加入频道时，可能被受限规则拒绝，App 要稍等重试，见 issue #76（WP6）。
 - 成员都退出了的社群不删副本，群文件和额度留着，和计划不同（按需求文档 R06-31 做）；这台服务器之后看不到群主删除文件（社群解散问得到）。是不是照计划删除，见 issue #137，等 G1 确认。
 - 一轮清除对没有新消息的房间也调用一次清除接口，每个房间每路约 41 毫秒；房间多时跳过没有新事件的房间，放在第四阶段。30 个频道都满 5000 人时一轮清除的耗时是按 3 个频道的实测推算的（验证报告 06）。
 - 确认文件时核对得了事件在不在声明的房间里、是不是声明者发的、有没有被删除，但加密的消息里是不是真带着这个文件核对不了，滥用的上限是四项额度。同一个账号的声明在一个进程里排队，Synapse 拆成多个进程时要改用数据库里的检查。

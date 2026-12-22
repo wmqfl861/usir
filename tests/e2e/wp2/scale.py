@@ -6,6 +6,7 @@ the verification table, on the two development servers.
     python3 scale.py ops --members 5000     # the same in a community at its upper limit
     python3 scale.py approve                # approving 10 people in a row, 30 channels
     python3 scale.py newchannel --members 5000
+    python3 scale.py remote --space … --stamp …   # members of hs2 come into that community
 
 Needs ``tools/dev/env.sh up`` (``USIR_DEV_LIMITS=baseline`` for the rate limits of the
 configuration baseline) with the current module code loaded. Every measurement is
@@ -375,6 +376,89 @@ def operations(
 
 
 # ---------------------------------------------------------------------------
+# Members of the other server
+
+
+def remote(stamp: str, space_id: str) -> None:
+    """Members of hs2 come into the community of an earlier ``ops`` run and go. The first
+    is the slowest: hs2 fetches every room with all its members. Only a community that hs2
+    never had a user in shows that, so the run is worth something once."""
+    owner = HS1.login(f"scaleowner{stamp}")
+    rooms = list(owner.channels(space_id, count=CHANNEL_COUNT).values())
+    comes("first", HS2.login(f"remotea{stamp}"), space_id, rooms)
+    comes("right_after_the_first", HS2.login(f"remoteb{stamp}"), space_id, rooms)
+    record(
+        "remote.hs2_completed_its_copies",
+        seconds=seconds(
+            lambda: sql(HS2, "SELECT count(*) FROM partial_state_rooms") == "0",
+            "hs2's copies of the rooms",
+        ),
+    )
+    time.sleep(5)  # and hs2 is idle
+    later = HS2.login(f"remotec{stamp}")
+    comes("later", later, space_id, rooms)
+    comes("later_at_once", HS2.login(f"remoted{stamp}"), space_id, rooms, waits=False)
+    later.leave(space_id)
+    record(
+        "remote.left_every_channel",
+        seconds=seconds(
+            lambda: set(memberships(HS1, rooms, later.user_id).values()) == {"leave"},
+            "the member out of every channel",
+        ),
+    )
+
+
+def comes(label: str, user: User, space_id: str, rooms: list[str], *, waits: bool = True) -> None:
+    """``user`` joins the space and then the channels one after another: each once hs2 has
+    the invitation to it (``waits``), or without looking for one."""
+    limited = Limited()
+
+    def invited() -> list[str] | None:
+        found = sql(
+            HS2,
+            "SELECT room_id FROM local_current_membership WHERE membership = 'invite'"
+            f" AND user_id = '{user.user_id}' AND room_id IN ({in_list(rooms)})",
+        )
+        return found.splitlines() or None
+
+    start_ms = time.time() * 1000
+    begin = time.monotonic()
+    limited.call(user, "POST", f"/_matrix/client/v3/join/{q(space_id)}?via={HS1.name}", {})
+    in_space = round(time.monotonic() - begin, 1)
+    waiting = list(rooms)
+    each = []
+    while waiting:
+        ready = waiting
+        if waits:
+            ready = wait_for("an invitation", invited, TIMEOUT_S)
+        started = time.monotonic()
+        join_channels(user, ready[:1], HS1.name, limited)
+        each.append(round(time.monotonic() - started, 1))
+        waiting.remove(ready[0])
+    took = round(time.monotonic() - begin, 1)
+    arrivals = sql(
+        HS2,
+        "SELECT received_ts FROM events WHERE type = 'm.room.member' AND sender <> state_key"
+        f" AND state_key = '{user.user_id}' AND received_ts >= {start_ms:.0f}"
+        f" AND room_id IN ({in_list(rooms)})",
+    )
+    invitations = sorted(round((int(ts) - start_ms) / 1000, 1) for ts in arrivals.splitlines())
+    record(
+        f"remote.{label}",
+        seconds=took,
+        space_s=in_space,
+        refused=limited.too_early,
+        rate_limited=limited.count,
+        invitations=len(invitations),
+        first_invitation_s=invitations[0] if invitations else None,
+        last_invitation_s=invitations[-1] if invitations else None,
+        channel_median_s=sorted(each)[len(each) // 2],
+        channel_slowest_s=max(each),
+        channels_s=each,
+    )
+
+
+# ---------------------------------------------------------------------------
 # Approving 10 people in a row
 
 
@@ -702,13 +786,15 @@ def latency(owner: User, member: User, big: str, label: str = "", samples: int =
 def main() -> None:
     global OUT
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("scenario", choices=["ops", "approve", "newchannel", "latency"])
+    parser.add_argument("scenario", choices=["ops", "remote", "approve", "newchannel", "latency"])
     parser.add_argument("--room", help="latency: the big room of an earlier newchannel run")
     parser.add_argument("--owner", help="latency: its owner's localpart")
     parser.add_argument("--member", help="latency: a member's localpart")
     parser.add_argument("--label", default="", help="latency: a suffix for the record names")
-    parser.add_argument("--space", help="ops, newchannel: carry on with this community")
-    parser.add_argument("--stamp", help="ops, newchannel: the stamp of the run that made it")
+    parser.add_argument("--space", help="ops, remote, newchannel: carry on with this community")
+    parser.add_argument(
+        "--stamp", help="ops, remote, newchannel: the stamp of the run that made it"
+    )
     parser.add_argument("--key", default="new", help="newchannel: key of the channel to add")
     parser.add_argument("--members", type=int, help="newchannel: 5000; ops: the three needed")
     parser.add_argument("--keep", action="store_true", help="ops: change nothing for good")
@@ -727,6 +813,8 @@ def main() -> None:
     )
     if args.scenario == "ops":
         ops(stamp, args.members or 3, args.space, keep=args.keep)
+    elif args.scenario == "remote":
+        remote(stamp, args.space)
     elif args.scenario == "approve":
         approve(stamp)
     elif args.scenario == "latency":

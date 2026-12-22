@@ -120,6 +120,32 @@ def test_members_of_the_other_server_follow_the_space(
     join_everything(rita, space_id, channels, hs1.name)
 
 
+def test_an_invited_member_of_the_other_server_joins_without_the_first_servers_help(
+    hs1: Homeserver, hs2: Homeserver, stamp: str
+) -> None:
+    owner, space_id, channels = community(hs1, stamp)
+    rita, ruth = (hs2.login(f"{name}{stamp}") for name in ("rita", "ruth"))
+    join_everything(rita, space_id, channels, hs1.name)
+    assert ruth.join(space_id, hs1.name)[0] == 200
+    wait_for(
+        "ruth's invitations on her own server",
+        lambda: memberships(rita, channels, ruth.user_id) == {"invite"},
+        SETTLE_S,
+    )
+    for room_id in channels.values():
+        status, body = ruth.join(room_id)
+        assert status == 200, body
+        # Set in a join that the community's server had to let through and sign.
+        joined = rita.content(room_id, MEMBER, ruth.user_id)
+        assert joined["membership"] == "join"
+        assert "join_authorised_via_users_server" not in joined
+    wait_for(
+        "ruth in every channel on hs1",
+        lambda: memberships(owner, channels, ruth.user_id) == {"join"},
+        SETTLE_S,
+    )
+
+
 def test_an_admin_mutes_a_member_of_the_other_server_until_the_mute_ends(
     hs1: Homeserver, hs2: Homeserver, stamp: str
 ) -> None:
