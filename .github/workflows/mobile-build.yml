@@ -11,8 +11,11 @@
 #   ios      the self-check and the smoke test on an Apple silicon simulator
 #            of the selected Xcode's iOS version (tools/ci/ios_simulator.py),
 #            the simulator package, then an unsigned release build for
-#            devices and the license check of its pods
-#   report   opens the issue
+#            devices and the license check of its pods. GitHub is short of
+#            these machines at times and gives a job up that has waited 15
+#            minutes for one; ios-again then does the same steps
+#   report   opens the issues: one for a commit that fails, and one for a
+#            platform that got no machine, closed when it builds again
 #
 # Both build the core library from source through cargokit
 # (app/rust_builder/) with the Rust of core/rust-toolchain.toml and the
@@ -71,75 +74,312 @@ env:
   IPHONEOS_DEPLOYMENT_TARGET: "15.0"
 
 jobs:
-  # TEMPORARY: what a job that never got its machine is in the needs context.
-  ios_a:
+  android:
+    name: android
+    if: github.event_name == 'push' || inputs.platform != 'ios'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v6
+      - run: tools/ci/runner-info.sh
+      - name: toolchains
+        run: |
+          (cd core && rustup toolchain install && rustc -vV)
+          tools/ci/install-flutter.sh
+          java -version
+      - id: cache
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            core/target
+          key: mobile-android-${{ hashFiles('core/rust-toolchain.toml', 'core/Cargo.lock') }}
+          restore-keys: mobile-android-
+      - name: dependencies
+        working-directory: app
+        run: flutter pub get
+      - id: gradle
+        # Gradle itself, its plugins and the Android libraries. A released
+        # version never changes, so a run that finds them here does not ask
+        # the repositories, and a wrong answer cannot fail it (#367: a 404
+        # for a file the plugin portal has). The NDK and CMake the plugins
+        # want are not in here: the Android Gradle plugin installs them. The
+        # app pipeline's license check reads the same cache.
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper/dists
+          key: gradle-${{ hashFiles('app/.flutter-version') }}-${{ hashFiles('app/pubspec.lock', 'app/**/*.gradle', 'app/**/*.gradle.kts', 'app/android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: gradle-${{ hashFiles('app/.flutter-version') }}-
+      - name: start the emulator
+        timeout-minutes: 20
+        run: tools/ci/android-emulator.sh start
+      - name: self-check on the emulator
+        timeout-minutes: 45
+        working-directory: app
+        run: |
+          start=$(date +%s)
+          ../tools/ci/device-test.sh emulator-5554 integration_test/selfcheck_test.dart "$RUNNER_TEMP/selfcheck.log"
+          echo "- self-check on the emulator, build included: $(( $(date +%s) - start )) s" >> "$GITHUB_STEP_SUMMARY"
+          grep -o 'USIR_SELFCHECK .*' "$RUNNER_TEMP/selfcheck.log" | sed 's/^/- /' >> "$GITHUB_STEP_SUMMARY"
+      - name: smoke test on the emulator
+        timeout-minutes: 45
+        working-directory: app
+        run: ../tools/ci/device-test.sh emulator-5554 integration_test/smoke_test.dart "$RUNNER_TEMP/smoke.log"
+      - name: test logs
+        if: always()
+        run: tools/ci/device-test-log.sh "${{ job.status }}" "$RUNNER_TEMP/selfcheck.log" "$RUNNER_TEMP/smoke.log"
+      - name: emulator log
+        if: failure() || cancelled()
+        run: tail -n 200 "$RUNNER_TEMP/emulator.log" || true
+      - uses: actions/upload-artifact@v6
+        if: failure() || cancelled()
+        with:
+          name: android-logs
+          path: |
+            ${{ runner.temp }}/selfcheck.log
+            ${{ runner.temp }}/smoke.log
+            ${{ runner.temp }}/emulator.log
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: stop the emulator
+        if: always()
+        run: tools/ci/android-emulator.sh stop
+      - name: release packages
+        working-directory: app
+        run: |
+          start=$(date +%s)
+          flutter build apk --release --split-per-abi --target-platform android-arm64,android-x64
+          echo "- release packages (arm64-v8a, x86_64): $(( $(date +%s) - start )) s" >> "$GITHUB_STEP_SUMMARY"
+          ls -l build/app/outputs/flutter-apk/
+      - name: page size of the core library
+        # Android 15 devices can use 16 KB pages; every LOAD segment of the
+        # library must be aligned to at least that.
+        run: |
+          readelf="$ANDROID_HOME/ndk/27.3.13750724/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+          for apk in app/build/app/outputs/flutter-apk/app-*-release.apk; do
+            unzip -o -q "$apk" 'lib/*/libusir_ffi.so' -d "$RUNNER_TEMP/$(basename "$apk" .apk)"
+          done
+          for lib in "$RUNNER_TEMP"/app-*-release/lib/*/libusir_ffi.so; do
+            echo "$lib: $(du -h "$lib" | cut -f1)"
+            "$readelf" -lW "$lib" | awk '$1 == "LOAD" { print "  LOAD align", $NF }'
+          done
+      - uses: actions/upload-artifact@v6
+        with:
+          name: android-packages
+          path: app/build/app/outputs/flutter-apk/app-*-release.apk
+          retention-days: 14
+      - name: prune target
+        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        run: tools/ci/prune-cargo-target.sh
+      - uses: actions/cache/save@v6
+        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            core/target
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+      - name: release the Gradle cache
+        if: github.ref == 'refs/heads/main' && steps.gradle.outputs.cache-hit != 'true'
+        # The daemon holds it open; its lock and clean-up files are not to be
+        # copied (Gradle user guide, "Dependency Caching"), and the unpacked
+        # Gradle does not need its archive.
+        run: |
+          app/android/gradlew --stop
+          rm -f ~/.gradle/caches/modules-2/*.lock ~/.gradle/caches/modules-2/gc.properties \
+            ~/.gradle/wrapper/dists/*/*/*.zip
+          du -sh ~/.gradle/caches/modules-2 ~/.gradle/wrapper/dists
+      - uses: actions/cache/save@v6
+        if: github.ref == 'refs/heads/main' && steps.gradle.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper/dists
+          key: ${{ steps.gradle.outputs.cache-primary-key }}
+
+  ios:
+    name: ios
+    if: github.event_name == 'push' || inputs.platform != 'android'
     runs-on: macos-15
-    timeout-minutes: 5
-    steps:
-      - run: sw_vers
+    timeout-minutes: 120
+    steps: &ios_steps
+      - uses: actions/checkout@v6
+      - run: tools/ci/runner-info.sh
+      - name: toolchains
+        run: |
+          (cd core && rustup toolchain install && rustc -vV)
+          tools/ci/install-flutter.sh
+          xcodebuild -version
+          pod --version
+      - id: cache
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            core/target
+          key: mobile-ios-${{ hashFiles('core/rust-toolchain.toml', 'core/Cargo.lock') }}
+          restore-keys: mobile-ios-
+      - name: system libraries of the core library
+        # Checks the frameworks in app/rust_builder/ios/usir_rust_builder.podspec.
+        working-directory: core
+        run: |
+          unset OPENSSL_DIR OPENSSL_LIB_DIR OPENSSL_INCLUDE_DIR
+          touch usir-ffi/src/lib.rs
+          cargo rustc -p usir-ffi --lib --target aarch64-apple-ios --locked -- --print native-static-libs 2>&1 |
+            grep 'native-static-libs' | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: dependencies
+        working-directory: app
+        run: flutter pub get
+      - name: start a simulator
+        timeout-minutes: 15
+        run: |
+          udid=$(tools/ci/ios_simulator.py)
+          echo "SIMULATOR=$udid" >> "$GITHUB_ENV"
+      - name: self-check on the simulator
+        timeout-minutes: 45
+        working-directory: app
+        run: |
+          unset OPENSSL_DIR OPENSSL_LIB_DIR OPENSSL_INCLUDE_DIR
+          start=$(date +%s)
+          ../tools/ci/device-test.sh "$SIMULATOR" integration_test/selfcheck_test.dart "$RUNNER_TEMP/selfcheck.log"
+          echo "- self-check on the simulator, build included: $(( $(date +%s) - start )) s" >> "$GITHUB_STEP_SUMMARY"
+          grep -o 'USIR_SELFCHECK .*' "$RUNNER_TEMP/selfcheck.log" | sed 's/^/- /' >> "$GITHUB_STEP_SUMMARY"
+      - name: smoke test on the simulator
+        timeout-minutes: 45
+        working-directory: app
+        run: |
+          unset OPENSSL_DIR OPENSSL_LIB_DIR OPENSSL_INCLUDE_DIR
+          ../tools/ci/device-test.sh "$SIMULATOR" integration_test/smoke_test.dart "$RUNNER_TEMP/smoke.log"
+      - name: test logs
+        if: always()
+        run: tools/ci/device-test-log.sh "${{ job.status }}" "$RUNNER_TEMP/selfcheck.log" "$RUNNER_TEMP/smoke.log"
+      - name: simulator log
+        if: (failure() || cancelled()) && env.SIMULATOR != ''
+        run: |
+          # The app's own log lines (the VM service's address among them,
+          # when the app printed it) and its crash reports, if any.
+          xcrun simctl spawn "$SIMULATOR" log show --last 60m --style compact --predicate 'process == "Runner"' \
+            >"$RUNNER_TEMP/simulator.log" || true
+          grep -i -E 'vm service|dart vm|flutter:' "$RUNNER_TEMP/simulator.log" | tail -n 40 || true
+          tail -n 80 "$RUNNER_TEMP/simulator.log" || true
+          reports=~/Library/Logs/DiagnosticReports
+          find "$reports" -maxdepth 1 -type f -mmin -60 -print 2>/dev/null || true
+          crash=$(find "$reports" -maxdepth 1 -name 'Runner*' -mmin -60 2>/dev/null | head -n 1 || true)
+          if [ -n "$crash" ]; then head -n 80 "$crash"; fi
+      - uses: actions/upload-artifact@v6
+        if: failure() || cancelled()
+        with:
+          name: ios-logs
+          path: |
+            ${{ runner.temp }}/selfcheck.log
+            ${{ runner.temp }}/smoke.log
+            ${{ runner.temp }}/simulator.log
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: simulator package
+        working-directory: app
+        run: |
+          unset OPENSSL_DIR OPENSSL_LIB_DIR OPENSSL_INCLUDE_DIR
+          flutter build ios --simulator --debug
+          ditto -c -k --keepParent build/ios/iphonesimulator/Runner.app "$RUNNER_TEMP/Runner-simulator.zip"
+      - name: device build without signing
+        working-directory: app
+        run: |
+          unset OPENSSL_DIR OPENSSL_LIB_DIR OPENSSL_INCLUDE_DIR
+          start=$(date +%s)
+          flutter build ios --release --no-codesign
+          echo "- unsigned device build: $(( $(date +%s) - start )) s" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: licenses of the pods
+        # The build wrote app/ios/Podfile.lock; it is kept as an artifact.
+        run: |
+          pip install -r tools/requirements.txt
+          python3 tools/ci/app_licenses.py pods app/ios/Podfile.lock
+      - uses: actions/upload-artifact@v6
+        with:
+          name: ios-podfile-lock
+          path: app/ios/Podfile.lock
+          if-no-files-found: ignore
+          retention-days: 14
+      - uses: actions/upload-artifact@v6
+        with:
+          name: ios-simulator-package
+          path: ${{ runner.temp }}/Runner-simulator.zip
+          retention-days: 14
+      - name: prune target
+        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        run: tools/ci/prune-cargo-target.sh
+      - uses: actions/cache/save@v6
+        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            core/target
+          key: ${{ steps.cache.outputs.cache-primary-key }}
 
-  ios_b:
+  ios-again:
+    name: ios (second try)
+    needs: ios
+    # What a job that never got a machine is here; GitHub's documentation does
+    # not list it (seen in run 51056809203).
+    if: always() && needs.ios.result == 'abandoned'
     runs-on: macos-15
-    timeout-minutes: 5
-    steps:
-      - run: sw_vers
+    timeout-minutes: 120
+    steps: *ios_steps
 
-  always_ios_a:
-    needs: [ios_a]
-    if: always()
+  report:
+    name: report
+    needs: [android, ios, ios-again]
+    if: always() && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      issues: write
     steps:
-      - env:
-          NEEDS: ${{ toJSON(needs) }}
-        run: echo "$NEEDS"
-
-  old_ios_a:
-    needs: [ios_a]
-    if: always() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      - env:
-          NEEDS: ${{ toJSON(needs) }}
-        run: echo "$NEEDS"
-
-  new_ios_a:
-    needs: [ios_a]
-    if: always() && needs.ios_a.result != 'success'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      - env:
-          NEEDS: ${{ toJSON(needs) }}
-        run: echo "$NEEDS"
-
-  always_ios_b:
-    needs: [ios_b]
-    if: always()
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      - env:
-          NEEDS: ${{ toJSON(needs) }}
-        run: echo "$NEEDS"
-
-  old_ios_b:
-    needs: [ios_b]
-    if: always() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      - env:
-          NEEDS: ${{ toJSON(needs) }}
-        run: echo "$NEEDS"
-
-  new_ios_b:
-    needs: [ios_b]
-    if: always() && needs.ios_b.result != 'success'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      - env:
-          NEEDS: ${{ toJSON(needs) }}
-        run: echo "$NEEDS"
+      - name: tell the integration on-call
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          SHA: ${{ github.sha }}
+          ANDROID: ${{ needs.android.result }}
+          IOS: ${{ needs.ios.result == 'abandoned' && needs.ios-again.result || needs.ios.result }}
+        run: |
+          issues="repos/$GITHUB_REPOSITORY/issues"
+          # Without this list a second issue may open, but none goes missing.
+          open=$(gh api "$issues?state=open&labels=wp0&per_page=100" --jq '.[] | "\(.number) \(.title)"' || true)
+          failed=
+          # platform <name> <result>
+          platform() {
+            local title="手机编译没有等到机器：$1" number
+            number=$(sed -n "s/^\([0-9]*\) $title\$/\1/p" <<<"$open" | head -n 1)
+            case "$2" in
+              success)
+                if [ -n "$number" ]; then
+                  gh api "$issues/$number/comments" --silent -f body="main 的 $SHA 上编译通过了：$RUN_URL"
+                  gh api -X PATCH "$issues/$number" --silent -f state=closed
+                fi
+                ;;
+              skipped) ;; # a manual run of the other platform
+              abandoned)
+                if [ -z "$number" ]; then
+                  gh api "$issues" --silent -f title="$title" -f "labels[]=wp0" \
+                    -f body="mobile-build 在 main 的 $SHA 上没有编 $1：GitHub 的机器不够，任务没有等到就被放弃了，不是代码的问题。以后在 main 上编译通过时，这个 issue 会自动关闭；等不及就在 main 上手动触发 mobile-build。运行记录：$RUN_URL"
+                fi
+                ;;
+              # Also a job that ran into its time limit: it ends as cancelled.
+              *) failed+="${failed:+、}$1" ;;
+            esac
+          }
+          platform Android "$ANDROID"
+          platform iOS "$IOS"
+          if [ -n "$failed" ]; then
+            gh api "$issues" --silent -f title="手机编译失败：${SHA:0:7}" -f "labels[]=wp0" \
+              -f body="mobile-build 在 main 的 $SHA 上失败（${failed}），请集成值守分诊，交给引入问题的工作包。运行记录：$RUN_URL"
+          fi

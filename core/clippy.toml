@@ -2,6 +2,11 @@
 #
 # Time only through usir_types::Clock, so that tests drive it with ManualClock.
 # The one real implementation (usir_core::SystemClock) allows these locally.
+#
+# No matrix-sdk method that asks the server whether a room is encrypted: a
+# late "no" overwrites what a sync has shown, and messages go out in the clear
+# (docs/adr/0008). Sending asks too, so messages leave in one place only.
+# Crates without matrix-sdk do not know these paths, hence allow-invalid.
 
 disallowed-methods = [
     { path = "std::time::Instant::now", reason = "时间一律经 usir_types::Clock，测试才能用 ManualClock 控制" },
@@ -10,4 +15,12 @@ disallowed-methods = [
     { path = "tokio::time::sleep_until", reason = "等待一律经 usir_types::Clock::sleep" },
     { path = "tokio::time::timeout", reason = "超时一律经 usir_types::clock::timeout" },
     { path = "tokio::time::interval", reason = "定时一律经 usir_types::Clock" },
+    { path = "matrix_sdk::Room::latest_encryption_state", reason = "会自己问服务器房间加不加密，见 ADR 0008", allow-invalid = true },
+    { path = "matrix_sdk::Room::request_encryption_state", reason = "会自己问服务器房间加不加密，见 ADR 0008", allow-invalid = true },
+    { path = "matrix_sdk::Room::enable_encryption", reason = "会自己问服务器房间加不加密，见 ADR 0008", allow-invalid = true },
+    { path = "matrix_sdk::Room::notification_mode", reason = "会自己问服务器房间加不加密，见 ADR 0008", allow-invalid = true },
+    { path = "matrix_sdk::Room::send", reason = "消息只从 usir_matrix::MatrixClient::send_message 发，见 ADR 0008", allow-invalid = true },
+    { path = "matrix_sdk::Room::send_raw", reason = "消息只从 usir_matrix::MatrixClient::send_message 发，见 ADR 0008", allow-invalid = true },
+    { path = "matrix_sdk::Room::send_attachment", reason = "消息只从 usir_matrix::MatrixClient::send_message 发，见 ADR 0008", allow-invalid = true },
+    { path = "matrix_sdk::Room::send_queue", reason = "消息只从 usir_matrix::MatrixClient::send_message 发，见 ADR 0008", allow-invalid = true },
 ]
