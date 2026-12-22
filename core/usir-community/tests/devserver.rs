@@ -826,17 +826,16 @@ fn applications_are_turned_down_and_may_be_made_again() {
             "{applications:?}"
         );
 
-        // Both withdraw. Synapse keeps to itself that an applicant of its own
-        // withdrew from a community on another server (#421), so the owner
-        // hears only of the one on the community's server.
+        // Both withdraw, and the owner hears of both: the module on the
+        // applicant's server tells the community's server first, which
+        // Synapse alone would not (#421).
         for applicant in [&local, &remote] {
             applicant.engine.leave(&space).await.expect("withdraw the application");
             assert_eq!(applicant.view(&space).state, CommunityState::Left);
         }
         owner
-            .until(&space, "the application withdrawn", |v| v.applications == 1)
+            .until(&space, "the applications withdrawn", |v| v.applications == 0)
             .await;
-        // Applying once more takes the place of the application before.
         remote
             .engine
             .apply(community.clone(), Some("还是想加入"))

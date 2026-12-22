@@ -253,16 +253,25 @@ class FakeUserInfo:
 class FakePolicy:
     """A policy (``common/policy.py``) for tests: block servers and communities by hand.
 
-    ``ctx.policy.install(FakePolicy(), owner="test")``, then add to the two sets. Only on
-    a module without ``governance``, which installs its own policy at set-up.
+    ``ctx.policy.install(FakePolicy(), owner="test")``, then add to the sets. Only on a
+    module without ``governance``, which installs its own policy at set-up.
+    ``strange_servers`` do not work with this one, but it has not met them yet: they are
+    allowed until ``server_allowed_now`` is asked about them.
     """
 
     def __init__(self) -> None:
         self.blocked_servers: set[str] = set()
         self.blocked_communities: set[str] = set()
+        self.strange_servers: set[str] = set()
 
     def server_allowed(self, server_name: str) -> bool:
         return server_name not in self.blocked_servers
+
+    async def server_allowed_now(self, server_name: str) -> bool:
+        if server_name in self.strange_servers:
+            self.strange_servers.remove(server_name)
+            self.blocked_servers.add(server_name)
+        return self.server_allowed(server_name)
 
     def community_blocked(self, space_id: str) -> bool:
         return space_id in self.blocked_communities

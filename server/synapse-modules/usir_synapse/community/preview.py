@@ -20,7 +20,8 @@
   addresses. A server without the U社 module answers that path with an error such as
   404 ``M_UNRECOGNIZED``; the preview then comes from the standard Matrix room summary,
   for a space only. The policy lets such servers through only where the operator chose
-  to deal with them (``governance.interoperate_with_all_servers``).
+  to deal with them (``governance.interoperate_with_all_servers``); it is asked again
+  first, because it lets a server through that this one has never met.
 
 What another server answers is checked against the contract's ``Preview`` and cut to
 its limits; anything else counts as that server being unreachable. Nothing is logged
@@ -253,7 +254,14 @@ class PreviewEndpoint:
                 raise UsirError(USIR_COMMUNITY_NOT_FOUND, "no such community there") from None
             if e.errcode == USIR_COMMUNITY_DISSOLVED:
                 raise UsirError(USIR_COMMUNITY_DISSOLVED, "the community was dissolved") from None
-            return await self._summary(user_id, server_name, space_id)  # no module there
+            # No module there. The policy knows, unless this server meets that one for the
+            # first time: then it finds out now, or the card would show a community whose
+            # members from here leave it again right after joining.
+            if not await self._policy.server_allowed_now(server_name):
+                raise UsirError(
+                    USIR_GOVERNANCE_SERVER_BLOCKED, "this server does not deal with it"
+                ) from None
+            return await self._summary(user_id, server_name, space_id)
         except RemoteUnreachable:
             raise UsirError(USIR_COMMUNITY_REMOTE_UNREACHABLE, "no answer from there") from None
         preview = clean_preview(answer)

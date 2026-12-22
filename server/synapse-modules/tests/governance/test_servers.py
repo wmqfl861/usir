@@ -296,6 +296,25 @@ def probe_through(outcome: Any) -> tuple[InteropProbe, FederationClient]:
     return InteropProbe(federation_version_fetcher(api), Clock()), client
 
 
+def test_other_sub_packages_ask_from_memory_or_find_out_first() -> None:
+    module = load()
+    client = FederationClient(HttpResponseException(404, "Not Found", b"<html></html>"))
+    module.ctx.api._hs = HomeServerStub(client)
+    policy = module.ctx.policy
+    assert policy.server_allowed("matrix.example")  # not met yet
+    assert not resolve(policy.server_allowed_now("matrix.example"))
+    assert not policy.server_allowed("matrix.example")
+    asked = len(client.calls)
+    assert asked >= 1
+    # Known for an hour, so nobody is asked again; a blocked server is never asked.
+    assert not resolve(policy.server_allowed_now("matrix.example"))
+    resolve(governance_of(module).blocked.put("spam.example", None, 1))
+    assert not resolve(policy.server_allowed_now("spam.example"))
+    assert len(client.calls) == asked
+    resolve(module.ctx.tunables.update({INTEROPERATE_WITH_ALL: True}))
+    assert resolve(policy.server_allowed_now("matrix.example"))
+
+
 def test_the_probe_asks_version_over_federation_without_waiting_for_backoff() -> None:
     probe, client = probe_through(USIR_ANSWER)
     assert resolve(probe.probe("u.example")) is True
@@ -310,7 +329,7 @@ def test_the_probe_asks_version_over_federation_without_waiting_for_backoff() ->
 
 @pytest.mark.parametrize("code", [400, 401, 403, 404, 405])
 def test_a_server_without_the_module_answers_with_an_error_and_is_remembered(code: int) -> None:
-    # A plain Matrix server answers the unknown path with 404 M_UNRECOGNIZED.
+    # A plain Matrix server answers the unknown path with 404; Synapse 1.167 with a web page.
     probe, _ = probe_through(HttpResponseException(code, "x", b"{}"))
     assert resolve(probe.probe("plain.example")) is False
     assert probe.known("plain.example") is False

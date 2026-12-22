@@ -1,11 +1,17 @@
 # WP2 社群服务
 
-- 阶段：第三阶段（第一阶段已经做完，G1 还没到，先做第二、第三阶段里不依赖未定接口的部分）
+- 阶段：第四阶段（第一阶段已经做完，G1 还没到，先做第二到第四阶段里不依赖未定接口的部分）
 - 更新时间：2026-12-22
 
 ## 做到哪一步
 
 第一阶段的三项验证都有了结论，都是通过：[验证报告 04（社群级操作的一致性）](../verification/04-community-consistency.md)、[验证报告 06（保留期、文件到期和额度）](../verification/06-retention-and-quota.md)、[验证报告 07（转让群主和解散社群）](../verification/07-transfer-and-dissolve.md)。
+
+第十五批（第四阶段）：大社群里少读成员事件的第二步，成员数和频道数都到上限的社群量过了（验收标准 14）。
+
+- 做法：Synapse 1.167 只要有模块注册事件回调，就在每个事件前后各读一遍整个房间的状态，5000 人的频道里每条消息要读一万个事件。现在回调按需读自己要的几条，大多数事件一条也不读（`usir_synapse/common/room_state.py`，在 WP1 的公共部分，由 WP1 审）。
+- 5000 人、30 个频道的社群，改之前和现在：本服务器的新成员进完 30 个频道从 21.5 秒降到 4.7 秒，移出和拉黑从 26 秒降到 3.5 到 5.2 秒，禁言、任命和全员禁言从 32 到 36 秒降到 8 到 9.2 秒，Synapse 的内存最高从 711 MiB 降到 370 MiB。
+- 测试：`tests/common/test_room_state.py`（和 Synapse 自己的版本逐项对照）；`test_synapse_community.py::test_joins_and_messages_read_few_members`（真实 Synapse 上，加入频道和发消息时读了几条成员事件）。
 
 第十四批（第四阶段）：当过管理员的群主再转让出去，不会变回管理员；入群问题可以取消；服务器名只认小写。
 
@@ -17,7 +23,7 @@
 
 第十三批（第四阶段）：大社群里少读成员事件的第一步；另一台服务器上的申请人撤回申请，群主那边也撤掉（#421）。
 
-- 大社群的耗时：5000 人、30 个频道的社群有 15.5 万条成员事件，事件缓存（10 万条）装不下，每个频道里每来一个事件，Synapse 就要从数据库读几千条，禁言、任命这类操作超过 30 秒。第一步只改社群包自己的文件：全量对账只读还没到位的成员，重启后这个社群的全量对账从 19.5 秒降到 1.1 秒；受限加入只在有权限的几个人里找能发邀请的人（`usir_synapse/community/restricted_joins.py`）；人数直接问 Synapse 记着的，不再数成员事件。其余操作要等第二步，两个回调按需读状态，改到公共部分，单独开 PR，全部数字也写在那里。
+- 大社群的耗时：5000 人、30 个频道的社群有 15.5 万条成员事件，事件缓存（配置成 `100K`，Synapse 还要乘上默认的系数 0.5，实际 5.1 万条）装不下，每个频道里每来一个事件，Synapse 就要从数据库读几千条，禁言、任命这类操作超过 30 秒。第一步只改社群包自己的文件：全量对账只读还没到位的成员，重启后这个社群的全量对账从 19.5 秒降到 1.1 秒；受限加入只在有权限的几个人里找能发邀请的人（`usir_synapse/community/restricted_joins.py`）；人数直接问 Synapse 记着的，不再数成员事件。其余操作要等第二步，两个回调按需读状态，改到公共部分，单独开 PR，全部数字也写在那里。
 - 测量的工具：`tests/e2e/wp2/fill_rooms.py` 一次把许多账号放进许多房间，`scale.py ops --members 5000` 在这样的社群里量 30 个频道上的操作。
 - 撤回申请（WP6 发现）：申请人的服务器上没有人在社群里时，Synapse 只在自己这边撤回，因为它不知道该告诉哪台服务器，群主那边一直看得到这个申请。社群的空间由社群所在服务器的服务账号创建，敲门的应答里有建房者，所以知道该告诉谁：模块先用 Synapse 拒绝邀请的那两个请求告诉它（`usir_synapse/community/withdrawals.py`），再照原样在本地撤回；10 秒内联系不上的就只在本地撤回。App 照常退出空间，不用改。
 - 测试：`tests/community/test_restricted_joins.py` 和 `test_withdrawals.py`；`test_reconciler.py::test_a_full_pass_reads_no_member_who_is_in_place`；`tests/e2e/wp2/test_federation.py::test_an_applicant_whose_server_has_nobody_in_the_space_takes_the_application_back`。

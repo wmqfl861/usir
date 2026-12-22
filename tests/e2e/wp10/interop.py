@@ -127,12 +127,8 @@ check("default: hs3 has no U社 module", st == 404, st)
 answer = profile(HS3, carol, alice_id)
 check("default: hs1 does answer hs3's federation requests", answer == (200, None), answer)
 
-# a. Communities there. hs1 finds out at the first contact what hs3 is.
-for _ in range(20):
-    answer = got(preview(there))
-    if answer == REFUSED:
-        break
-    time.sleep(0.5)
+# a. Communities there. hs1 meets hs3 for the first time and finds out what it is first.
+answer = got(preview(there))
 check("default: alice gets no preview of a community on hs3", answer == REFUSED, answer)
 answer = got(join(HS1, alice, there, "hs3.usir.test"))
 left = membership_becomes(HS1, alice, there, alice_id, "leave")
@@ -153,6 +149,14 @@ answer = got(invite(HS1, alice, room, carol_id))
 check("default: alice cannot invite carol into a room", answer == REFUSED, answer)
 answer = got(private_chat(HS3, carol, alice_id))
 check("default: carol cannot start a private chat with alice", answer == REFUSED, answer)
+# hs2 has not met hs3 yet. Refused at the invite, the room would stay behind.
+answer = got(private_chat(HS2, bob, carol_id))
+st, res = req(HS2, "GET", "/_matrix/client/v3/joined_rooms", token=bob)
+check(
+    "default: nor can bob on hs2, and no room of his is left behind",
+    answer == REFUSED and res.get("joined_rooms") == [],
+    (answer, st, len(res.get("joined_rooms", []))),
+)
 
 # c. hs3's users in communities here: hs3 lets carol in, hs1 does not count her.
 answer = got(join(HS3, carol, space, "hs1.usir.test"))

@@ -2749,6 +2749,29 @@ async fn rejecting_withdraws_the_application() {
     assert_eq!(view.reason.as_deref(), Some("名额满了"));
 }
 
+/// The app may write errors to its log: what the engine refuses, it says in
+/// fixed words.
+#[tokio::test]
+async fn errors_name_no_account_and_no_room() {
+    let c = Community::new("approval").await;
+    let owner = c.owner_app().await;
+    let erin = c.insider("erin").await;
+    owner.settle().await;
+    let (elsewhere, nobody) = (RoomId::new("!elsewhere"), user("nobody"));
+    let refused = [
+        owner.engine.approve(&elsewhere, &nobody, &()).await.unwrap_err(),
+        owner.engine.approve(&c.space, &nobody, &()).await.unwrap_err(),
+        owner.engine.invite(&c.space, &erin.id, &()).await.unwrap_err(),
+        erin.engine.approve(&c.space, &nobody, &()).await.unwrap_err(),
+        erin.engine.leave(&elsewhere).await.unwrap_err(),
+    ];
+    for error in refused {
+        for name in ["@", "!", ":", "erin", "nobody", "elsewhere", "读书会"] {
+            assert!(!error.message.contains(name), "{error}");
+        }
+    }
+}
+
 #[tokio::test]
 async fn only_reviewers_approve_and_only_applications() {
     let c = Community::new("approval").await;
