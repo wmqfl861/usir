@@ -18,7 +18,7 @@ use futures::stream::BoxStream;
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params};
 use serde_json::Value;
 use usir_types::archive::{
-    ArchiveChange, ConversationKind, ConversationRecord, MessageRecord, Mutation, Window, codes,
+    ArchiveChange, ArchiveRow, ConversationKind, ConversationRecord, Imported, MessageRecord, Mutation, Window, codes,
 };
 use usir_types::{
     Archive, ConversationId, ErrorKind, EventId, MessageId, Result, Rng, RoomId, SecretStore, Timestamp, UserId,
@@ -74,10 +74,15 @@ impl SqlArchive {
     /// - with [`codes::UNREADABLE`] when the key does not open the file, or
     ///   the file is damaged;
     /// - with [`codes::TOO_NEW`] when a newer version of the app wrote it.
+    ///
+    /// A process opens an archive only once at a time: this looks at the
+    /// file outside SQLite first, and closing it again would take the locks
+    /// of connections that are open.
     pub async fn open(config: &ArchiveConfig, secrets: &dyn SecretStore, rng: &dyn Rng) -> Result<Self> {
         fs::create_dir_all(&config.dir).map_err(|e| file_error("create the directory", &e))?;
         let path = config.dir.join(FILE_NAME);
         let key = archive_key(&path, &config.key_name, secrets, rng).await?;
+        connection::check_header(&path)?;
         let writer = {
             let (path, key) = (path.clone(), key.clone());
             Workers::start("archive-write", 1, move || {
@@ -96,6 +101,30 @@ impl SqlArchive {
             writer,
             subscribers: Subscribers::default(),
         })
+    }
+
+    /// Moves the log of the last commits into the archive's file and empties
+    /// it. For when the app goes to the background: a damaged log loses
+    /// commits, and what was deleted stands in the file until then.
+    pub async fn settle(&self) -> Result<()> {
+        self.writer
+            .run(|conn| {
+                conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))
+                    .map_err(|e| error("empty the log", &e))
+            })
+            .await
+    }
+
+    /// Hands `changes` to every subscriber. On the writer's thread, so that
+    /// they get the commits in their order.
+    fn publish(subscribers: &Subscribers, changes: &[ArchiveChange]) {
+        if changes.is_empty() {
+            return;
+        }
+        subscribers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|subscriber| subscriber.unbounded_send(changes.to_vec()).is_ok());
     }
 
     /// Runs `read` in a transaction, so that all its queries see the same
@@ -147,6 +176,9 @@ impl Archive for SqlArchive {
         let subscribers = Arc::clone(&self.subscribers);
         self.writer
             .run(move |conn| {
+                for mutation in &mutations {
+                    mutation.check()?;
+                }
                 let tx = conn
                     .transaction_with_behavior(TransactionBehavior::Immediate)
                     .map_err(|e| error("begin", &e))?;
@@ -155,13 +187,7 @@ impl Archive for SqlArchive {
                     apply(&tx, mutation, &mut changes)?;
                 }
                 tx.commit().map_err(|e| error("commit", &e))?;
-                // Here, so that subscribers get the commits in their order.
-                if !changes.is_empty() {
-                    subscribers
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .retain(|subscriber| subscriber.unbounded_send(changes.clone()).is_ok());
-                }
+                Self::publish(&subscribers, &changes);
                 Ok(changes)
             })
             .await
@@ -179,6 +205,7 @@ impl Archive for SqlArchive {
                  ORDER BY last_activity DESC, id",
             )?
             .query_map([], conversation_row)?
+            .filter_map(readable)
             .collect()
         })
         .await
@@ -256,6 +283,35 @@ impl Archive for SqlArchive {
             .push(sender);
         receiver.boxed()
     }
+
+    async fn export(&self, after: Option<&ArchiveRow>, limit: usize) -> Result<Vec<ArchiveRow>> {
+        let after = after.cloned();
+        self.read(move |tx| export(tx, after.as_ref(), limit)).await
+    }
+
+    async fn import(&self, rows: Vec<ArchiveRow>) -> Result<Imported> {
+        let subscribers = Arc::clone(&self.subscribers);
+        self.writer
+            .run(move |conn| {
+                let tx = conn
+                    .transaction_with_behavior(TransactionBehavior::Immediate)
+                    .map_err(|e| error("begin", &e))?;
+                let mut changes = Vec::new();
+                let mut skipped = 0;
+                for row in rows {
+                    if !row.is_carried() || !add(&tx, row, &mut changes).map_err(|e| error("import", &e))? {
+                        skipped += 1;
+                    }
+                }
+                tx.commit().map_err(|e| error("commit", &e))?;
+                Self::publish(&subscribers, &changes);
+                Ok(Imported {
+                    added: changes.len() as u64,
+                    skipped,
+                })
+            })
+            .await
+    }
 }
 
 /// Applies one mutation. What changes nothing adds no change.
@@ -277,16 +333,20 @@ fn apply(tx: &Transaction<'_>, mutation: Mutation, changes: &mut Vec<ArchiveChan
         }
         Mutation::PutMessage(record) => {
             let key = require_conversation(tx, &record.conversation)?;
-            match message(tx, key, &record.conversation, &record.id).map_err(failed)? {
-                Some(existing) if existing == record => None,
-                Some(_) => {
-                    replace_message(tx, key, &record).map_err(failed)?;
-                    Some(ArchiveChange::MessageUpdated {
-                        conversation: record.conversation,
-                        id: record.id,
-                    })
-                }
-                None => insert_message(tx, key, &record).map_err(failed)?.then(|| added(record)),
+            if message(tx, key, &record.conversation, &record.id)
+                .map_err(failed)?
+                .as_ref()
+                == Some(&record)
+            {
+                None
+            } else if insert_message(tx, key, &record).map_err(failed)? {
+                Some(added(record))
+            } else {
+                replace_message(tx, key, &record).map_err(failed)?;
+                Some(ArchiveChange::MessageUpdated {
+                    conversation: record.conversation,
+                    id: record.id,
+                })
             }
         }
         Mutation::DeleteMessage { conversation, id } => {
@@ -346,9 +406,10 @@ fn require_conversation(tx: &Connection, id: &ConversationId) -> Result<i64> {
 }
 
 fn conversation(tx: &Connection, id: &ConversationId) -> rusqlite::Result<Option<ConversationRecord>> {
-    tx.prepare_cached("SELECT id, kind, room_id, last_activity, data FROM archive_conversation WHERE id = ?1")?
-        .query_row([id.as_str()], conversation_row)
-        .optional()
+    at_most_one(
+        tx.prepare_cached("SELECT id, kind, room_id, last_activity, data FROM archive_conversation WHERE id = ?1")?
+            .query_row([id.as_str()], conversation_row),
+    )
 }
 
 fn conversation_row(row: &Row<'_>) -> rusqlite::Result<ConversationRecord> {
@@ -424,26 +485,26 @@ fn message(
     conversation: &ConversationId,
     id: &MessageId,
 ) -> rusqlite::Result<Option<MessageRecord>> {
-    tx.prepare_cached(&format!(
-        "SELECT {MESSAGE_COLUMNS} FROM archive_message WHERE conversation = ?1 AND id = ?2"
-    ))?
-    .query_row(params![key, id.as_str()], |row| message_row(row, conversation))
-    .optional()
+    let sql = format!("SELECT {MESSAGE_COLUMNS} FROM archive_message WHERE conversation = ?1 AND id = ?2");
+    at_most_one(
+        tx.prepare_cached(&sql)?
+            .query_row(params![key, id.as_str()], |row| message_row(row, conversation)),
+    )
 }
 
-/// Selects at most `?2` messages of the conversation `?1` in the order of
-/// the timeline or against it, beyond the message with the time `?3` and
-/// the ID `?4` if there is an `anchor`.
+/// Selects the messages of the conversation `?1` in the order of the
+/// timeline or against it, beyond the message with the time `?2` and the ID
+/// `?3` if there is an `anchor`. A reader stops when it has enough.
 fn window_query(anchor: bool, newest_first: bool) -> String {
     let (beyond, order) = match newest_first {
         true => ("<", "timestamp DESC, id DESC"),
         false => (">", "timestamp, id"),
     };
     let beyond = match anchor {
-        true => format!("AND (timestamp, id) {beyond} (?3, ?4)"),
+        true => format!("AND (timestamp, id) {beyond} (?2, ?3)"),
         false => String::new(),
     };
-    format!("SELECT {MESSAGE_COLUMNS} FROM archive_message WHERE conversation = ?1 {beyond} ORDER BY {order} LIMIT ?2")
+    format!("SELECT {MESSAGE_COLUMNS} FROM archive_message WHERE conversation = ?1 {beyond} ORDER BY {order}")
 }
 
 /// A window of the timeline, oldest first; `None` if its anchor is missing.
@@ -460,11 +521,12 @@ fn messages(
         Window::After { anchor, limit } => (Some(anchor), limit, false),
     };
     let mut select = tx.prepare_cached(&window_query(anchor.is_some(), newest_first))?;
-    let limit = i64::try_from(limit).unwrap_or(i64::MAX);
     let row = |row: &Row<'_>| message_row(row, conversation);
     let mut found: Vec<MessageRecord> = match anchor {
         None => select
-            .query_map(params![key, limit], row)?
+            .query_map([key], row)?
+            .filter_map(readable)
+            .take(limit)
             .collect::<rusqlite::Result<_>>()?,
         Some(anchor) => {
             let time: Option<i64> = tx
@@ -475,7 +537,9 @@ fn messages(
                 return Ok(None);
             };
             select
-                .query_map(params![key, limit, time, anchor.as_str()], row)?
+                .query_map(params![key, time, anchor.as_str()], row)?
+                .filter_map(readable)
+                .take(limit)
                 .collect::<rusqlite::Result<_>>()?
         }
     };
@@ -518,9 +582,10 @@ fn message_params(key: i64, record: &MessageRecord) -> impl rusqlite::Params {
 // -- settings and records ---------------------------------------------------------
 
 fn setting(tx: &Connection, key: &str) -> rusqlite::Result<Option<Value>> {
-    tx.prepare_cached("SELECT value FROM archive_setting WHERE key = ?1")?
-        .query_row([key], |row| json_from(row, 0))
-        .optional()
+    at_most_one(
+        tx.prepare_cached("SELECT value FROM archive_setting WHERE key = ?1")?
+            .query_row([key], |row| json_from(row, 0)),
+    )
 }
 
 /// Sets or removes a setting; `false` if it was so.
@@ -558,10 +623,176 @@ fn set_record(tx: &Connection, module: &str, key: &str, value: Option<&[u8]>) ->
     Ok(changed > 0)
 }
 
+// -- backup files -----------------------------------------------------------------
+
+const SETTINGS_AFTER: &str = "SELECT key, value FROM archive_setting WHERE key > ?1 ORDER BY key";
+const RECORDS_AFTER: &str = "SELECT module, key, value FROM archive_record
+    WHERE (module, key) > (?1, ?2) ORDER BY module, key";
+const CONVERSATION_AFTER: &str = "SELECT id, kind, room_id, last_activity, data FROM archive_conversation
+    WHERE id > ?1 ORDER BY id";
+
+/// The rows of a backup file after `after`, at most `limit`. No ID and no
+/// key is empty, so the empty text stands for the start.
+fn export(tx: &Connection, after: Option<&ArchiveRow>, limit: usize) -> rusqlite::Result<Vec<ArchiveRow>> {
+    let mut rows = Vec::new();
+    let (mut setting, mut record) = (Some(""), Some(("", "")));
+    // The last conversation that is begun, and the last of its messages.
+    let (mut begun, mut message, mut unread_next) = (None, None, false);
+    match after {
+        None => {}
+        Some(ArchiveRow::Setting { key, .. }) => setting = Some(key.as_str()),
+        Some(ArchiveRow::Record { module, key, .. }) => {
+            (setting, record) = (None, Some((module.as_str(), key.as_str())));
+        }
+        Some(ArchiveRow::Conversation(last)) => {
+            (setting, record, begun, unread_next) = (None, None, Some(last.id.clone()), true);
+        }
+        Some(ArchiveRow::Unread { conversation, .. }) => {
+            (setting, record, begun) = (None, None, Some(conversation.clone()));
+        }
+        Some(ArchiveRow::Message(last)) => {
+            (setting, record, begun) = (None, None, Some(last.conversation.clone()));
+            message = Some((last.timestamp.as_millis(), last.id.clone()));
+        }
+    }
+    if let Some(after) = setting {
+        let mut select = tx.prepare_cached(SETTINGS_AFTER)?;
+        let found = select.query_map([after], |row| {
+            Ok(ArchiveRow::Setting {
+                key: row.get(0)?,
+                value: json_from(row, 1)?,
+            })
+        })?;
+        take_carried(found, limit, &mut rows)?;
+    }
+    if let Some((module, key)) = record {
+        let mut select = tx.prepare_cached(RECORDS_AFTER)?;
+        let found = select.query_map([module, key], |row| {
+            Ok(ArchiveRow::Record {
+                module: row.get(0)?,
+                key: row.get(1)?,
+                value: row.get(2)?,
+            })
+        })?;
+        take_carried(found, limit, &mut rows)?;
+    }
+    while rows.len() < limit {
+        if let Some(conversation) = &begun
+            && let Some(key) = key_of(tx, conversation)?
+        {
+            if unread_next && let Some(count @ 1..) = unread(tx, conversation)? {
+                rows.push(ArchiveRow::Unread {
+                    conversation: conversation.clone(),
+                    count,
+                });
+            }
+            let mut select = tx.prepare_cached(&window_query(message.is_some(), false))?;
+            let row = |row: &Row<'_>| message_row(row, conversation).map(ArchiveRow::Message);
+            let found = match &message {
+                None => select.query_map([key], row)?,
+                Some((time, id)) => select.query_map(params![key, time, id.as_str()], row)?,
+            };
+            let left = limit - rows.len();
+            for found in found.filter_map(readable).take(left) {
+                rows.push(found?);
+            }
+        }
+        if rows.len() == limit {
+            break;
+        }
+        let after = begun.as_ref().map_or("", ConversationId::as_str);
+        let next = tx
+            .prepare_cached(CONVERSATION_AFTER)?
+            .query_map([after], conversation_row)?
+            .find_map(readable)
+            .transpose()?;
+        let Some(next) = next else {
+            break;
+        };
+        (begun, message, unread_next) = (Some(next.id.clone()), None, true);
+        rows.push(ArchiveRow::Conversation(next));
+    }
+    Ok(rows)
+}
+
+/// Adds to `rows` what a backup file takes along of `found`, until there
+/// are `limit`.
+fn take_carried(
+    found: impl Iterator<Item = rusqlite::Result<ArchiveRow>>,
+    limit: usize,
+    rows: &mut Vec<ArchiveRow>,
+) -> rusqlite::Result<()> {
+    let carried = found
+        .filter_map(readable)
+        .filter(|row| row.as_ref().map_or(true, ArchiveRow::is_carried));
+    let left = limit - rows.len();
+    for row in carried.take(left) {
+        rows.push(row?);
+    }
+    Ok(())
+}
+
+/// Adds `row` unless there is something in its place; `false` when it is of
+/// a conversation that is not there.
+fn add(tx: &Connection, row: ArchiveRow, changes: &mut Vec<ArchiveChange>) -> rusqlite::Result<bool> {
+    let change = match row {
+        ArchiveRow::Setting { key, value } => tx
+            .prepare_cached("INSERT INTO archive_setting (key, value) VALUES (?1, ?2) ON CONFLICT DO NOTHING")?
+            .execute([&key, &value.to_string()])?
+            .gt(&0)
+            .then_some(ArchiveChange::SettingChanged { key }),
+        ArchiveRow::Record { module, key, value } => tx
+            .prepare_cached(
+                "INSERT INTO archive_record (module, key, value) VALUES (?1, ?2, ?3) ON CONFLICT DO NOTHING",
+            )?
+            .execute(params![module, key, value])?
+            .gt(&0)
+            .then_some(ArchiveChange::RecordChanged { module, key }),
+        ArchiveRow::Conversation(record) => match key_of(tx, &record.id)? {
+            Some(_) => None,
+            None => put_conversation(tx, &record)?.then_some(ArchiveChange::ConversationPut { id: record.id }),
+        },
+        ArchiveRow::Unread { conversation, count } => {
+            let Some(key) = key_of(tx, &conversation)? else {
+                return Ok(false);
+            };
+            tx.prepare_cached(
+                "UPDATE archive_conversation SET unread = ?2 WHERE key = ?1 AND unread = 0 AND ?2 > 0
+                 AND NOT EXISTS (SELECT 1 FROM archive_message WHERE conversation = ?1)",
+            )?
+            .execute(params![key, count])?
+            .gt(&0)
+            .then_some(ArchiveChange::UnreadChanged { conversation, count })
+        }
+        ArchiveRow::Message(record) => {
+            let Some(key) = key_of(tx, &record.conversation)? else {
+                return Ok(false);
+            };
+            insert_message(tx, key, &record)?.then(|| added(record))
+        }
+    };
+    changes.extend(change);
+    Ok(true)
+}
+
 // -- columns ----------------------------------------------------------------------
 
 fn json_from(row: &Row<'_>, column: usize) -> rusqlite::Result<Value> {
     serde_json::from_str(row.get_ref(column)?.as_str()?).map_err(|_| invalid(column, "not JSON"))
+}
+
+/// Leaves out a row with a value that this version never writes, so that it
+/// takes nothing else with it.
+fn readable<T>(row: rusqlite::Result<T>) -> Option<rusqlite::Result<T>> {
+    match row {
+        Err(rusqlite::Error::FromSqlConversionFailure(..)) => None,
+        row => Some(row),
+    }
+}
+
+/// The row of a query for one; `None` as well when it is not [`readable`].
+fn at_most_one<T>(row: rusqlite::Result<T>) -> rusqlite::Result<Option<T>> {
+    readable(row).map_or(Ok(None), OptionalExtension::optional)
 }
 
 /// A value that this version never writes.
@@ -622,8 +853,93 @@ mod tests {
         });
     }
 
+    /// A value that an earlier version let in and nobody can read takes
+    /// nothing else with it, neither in a window nor in a backup file.
+    #[test]
+    fn a_value_that_cannot_be_read_takes_nothing_with_it() {
+        usir_testkit::block_on(async {
+            let (_dir, config, secrets) = archive().await;
+            let open = async || SqlArchive::open(&config, &secrets, &SeededRng::new(1)).await.unwrap();
+            let conversation = |id: &str| ConversationRecord {
+                id: ConversationId::new(id),
+                kind: ConversationKind::Channel,
+                room_id: None,
+                last_activity: Timestamp::from_millis(1),
+                data: Value::Null,
+            };
+            let message = |id: &str, at: i64| MessageRecord {
+                conversation: ConversationId::new("a"),
+                id: MessageId::new(id),
+                sender: UserId::new("@alice:hs1.usir.test"),
+                timestamp: Timestamp::from_millis(at),
+                event_id: None,
+                content: Value::Null,
+            };
+            let setting = |key: &str| Mutation::SetSetting {
+                key: key.to_owned(),
+                value: Some(Value::Null),
+            };
+            let kept = open().await;
+            kept.commit(vec![
+                setting("privacy.a"),
+                setting("privacy.b"),
+                Mutation::PutConversation(conversation("a")),
+                Mutation::PutConversation(conversation("b")),
+                Mutation::InsertMessage(message("m1", 1)),
+                Mutation::InsertMessage(message("m2", 2)),
+                Mutation::InsertMessage(message("m3", 3)),
+            ])
+            .await
+            .unwrap();
+            drop(kept);
+            let conn = file(&config, &secrets).await;
+            let deep = "[".repeat(200) + &"]".repeat(200);
+            conn.execute("UPDATE archive_message SET content = ?1 WHERE id = 'm2'", [&deep])
+                .unwrap();
+            conn.execute("UPDATE archive_conversation SET data = ?1 WHERE id = 'b'", [&deep])
+                .unwrap();
+            conn.execute("UPDATE archive_setting SET value = ?1 WHERE key = 'privacy.a'", [&deep])
+                .unwrap();
+            drop(conn);
+
+            let kept = open().await;
+            let a = ConversationId::new("a");
+            let latest = kept.messages(&a, Window::Latest { limit: 2 }).await.unwrap();
+            assert_eq!(
+                latest,
+                [message("m1", 1), message("m3", 3)],
+                "as many as there are to show"
+            );
+            let anchor = MessageId::new("m2");
+            let after = Window::After {
+                anchor: anchor.clone(),
+                limit: 5,
+            };
+            assert_eq!(kept.messages(&a, after).await.unwrap(), [message("m3", 3)]);
+            assert_eq!(kept.message(&a, &anchor).await.unwrap(), None);
+            assert_eq!(kept.conversations().await.unwrap(), [conversation("a")]);
+            assert_eq!(kept.setting("privacy.a").await.unwrap(), None);
+            assert_eq!(
+                kept.export(None, 100).await.unwrap(),
+                [
+                    ArchiveRow::Setting {
+                        key: "privacy.b".to_owned(),
+                        value: Value::Null
+                    },
+                    ArchiveRow::Conversation(conversation("a")),
+                    ArchiveRow::Message(message("m1", 1)),
+                    ArchiveRow::Message(message("m3", 3)),
+                ]
+            );
+            // Something else can take its place.
+            let changes = kept.commit(vec![Mutation::PutMessage(message("m2", 2))]).await.unwrap();
+            assert_eq!(changes.len(), 1);
+            assert_eq!(kept.message(&a, &anchor).await.unwrap(), Some(message("m2", 2)));
+        });
+    }
+
     /// Every query that a screen waits for goes straight to its rows: it
-    /// looks at no others and sorts nothing.
+    /// looks at no others and sorts nothing. So does each step of an export.
     #[test]
     fn windows_are_read_in_place() {
         usir_testkit::block_on(async {
@@ -637,6 +953,9 @@ mod tests {
                 "DELETE FROM archive_message WHERE conversation = ?1 AND id = ?2".to_owned(),
                 "SELECT key FROM archive_conversation WHERE id = ?1".to_owned(),
                 "SELECT key, value FROM archive_record WHERE module = ?1 AND key >= ?2 ORDER BY key".to_owned(),
+                SETTINGS_AFTER.to_owned(),
+                RECORDS_AFTER.to_owned(),
+                CONVERSATION_AFTER.to_owned(),
             ] {
                 let mut explain = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
                 let nulls = vec![rusqlite::types::Null; explain.parameter_count()];
