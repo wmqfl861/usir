@@ -432,7 +432,7 @@ def test_the_gateways_port_is_checked_when_it_is_new(
     have its own yet, although the others run."""
     done = bash(
         "install.sh",
-        ("check_ports",),
+        ("port_taken", "check_ports"),
         f"""
 {constants("install.sh", "TCP_PORTS", "UDP_PORTS", "PUSH_PORT")}
 docker() {{
@@ -440,8 +440,11 @@ docker() {{
   [[ $* != *service=push* ]] || wanted=push
   if [[ " {running} " == *" $wanted "* ]]; then echo container; fi
 }}
-ss() {{ :; }}
-port_taken() {{ [ "$1" = tcp ] && [[ " {taken} " == *" $2 "* ]]; }}
+ss() {{
+  local port
+  [[ $* == *--tcp* ]] || return 0
+  for port in {taken}; do echo "LISTEN 0 511 0.0.0.0:$port 0.0.0.0:* "; done
+}}
 check_ports
 """,
         env={"PUSH_DOMAIN": push},

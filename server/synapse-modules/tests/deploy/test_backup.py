@@ -2123,7 +2123,9 @@ def test_a_backup_key_that_cannot_be_made_stops_the_install(tmp_path: Path) -> N
 FAKE_APT = """#!/bin/sh
 # Stands in for apt-get: records its arguments; with APT_FAILS the install fails.
 echo "$*" >>"$CALLS"
-case "$*" in *install*) [ -z "$APT_FAILS" ] || exit 100 ;; esac
+case "$*" in *install*)
+  [ -z "$APT_FAILS" ] || { echo "E: Unable to locate package age" >&2 && exit 100; } ;;
+esac
 """
 
 
@@ -2132,7 +2134,7 @@ case "$*" in *install*) [ -z "$APT_FAILS" ] || exit 100 ;; esac
     [
         ("installed", "debian", 0, ""),
         ("from the system", "ubuntu", 0, "安装 age（加密备份用）"),
-        ("not installable", "debian", 1, "age 装不上"),
+        ("not installable", "debian", 1, "Unable to locate package age\n错误：age 没有装上"),
         ("another system", "fedora", 1, "缺少 age（加密备份用）"),
     ],
 )
@@ -2143,6 +2145,7 @@ def test_age_comes_from_the_systems_packages(
     bin_dir.mkdir()
     (bin_dir / "apt-get").write_text(FAKE_APT)
     (bin_dir / "apt-get").chmod(0o755)
+    (bin_dir / "grep").symlink_to(shutil.which("grep") or "/bin/grep")
     if case == "installed":
         for name in ("age", "age-keygen"):
             (bin_dir / name).write_text("#!/bin/sh\n")
@@ -2151,20 +2154,21 @@ def test_age_comes_from_the_systems_packages(
     calls.touch()
     done = bash(
         "install.sh",
-        ("ensure_age",),
+        ("apt_get", "ensure_age"),
         "ensure_age\necho done",
         env={
             "PATH": str(bin_dir),  # no age but the stand-ins
             "OS_ID": os_id,
             "CALLS": str(calls),
             "APT_FAILS": "1" if case == "not installable" else "",
+            "APT_WAIT_S": "0",
         },
     )
     assert done.returncode == status
     assert message in done.stdout + done.stderr
     apt = calls.read_text().splitlines()
     if case in ("from the system", "not installable"):
-        assert apt == ["update -qq", "install -y -qq age"]
+        assert apt == ["-qq update", "-qq install -y age"]
     else:
         assert apt == []
 
@@ -2176,7 +2180,7 @@ def closing_notes(**env: str) -> str:
         "PUBLIC_IP": "192.0.2.10",
         "SMTP_HOST": "",
         "FIRST_INVITES": "",
-        "INVITE_DAYS": "30",
+        "FIRST_LINK": "",
         "HOME_DIR": "/opt/usir",
         "NEW_BACKUP_KEY": "0",
         "RESTORED": "",

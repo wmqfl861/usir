@@ -45,21 +45,28 @@ if [ "$tls" = internal ]; then
 fi
 
 compose=(docker compose --project-directory "$home" -f "$home/compose.yaml")
-check=(
-  "${compose[@]}" exec -T -u 991:991
-  -e USIR_CHECK_DOMAIN="$domain"
-  -e USIR_CHECK_TLS="$tls"
-  -e USIR_CHECK_CA="$ca"
-  -e USIR_CHECK_RELAY_IP="$relay_ip"
-  -e USIR_CHECK_PUBLIC_IP="$public_ip"
-  -e USIR_CHECK_PUSH_DOMAIN="$push_domain"
-  -e USIR_CHECK_PUSH_APPS="$push_apps"
-  -e USIR_CHECK_LOGS=stdin
-  synapse python -I -c "$(cat "$here/selfcheck.py")"
-)
+
+# check [plant]: one run of selfcheck.py. It gets what the ingress proxy last logged about
+# certificates it did not get, to say why one is missing.
+check() {
+  local refusals
+  refusals=$("${compose[@]}" logs --no-color --no-log-prefix ingress 2>/dev/null </dev/null |
+    grep -F '"msg":"could not get certificate from issuer"' | tail -n 10) || true
+  "${compose[@]}" exec -T -u 991:991 \
+    -e USIR_CHECK_DOMAIN="$domain" \
+    -e USIR_CHECK_TLS="$tls" \
+    -e USIR_CHECK_CA="$ca" \
+    -e USIR_CHECK_RELAY_IP="$relay_ip" \
+    -e USIR_CHECK_PUBLIC_IP="$public_ip" \
+    -e USIR_CHECK_PUSH_DOMAIN="$push_domain" \
+    -e USIR_CHECK_PUSH_APPS="$push_apps" \
+    -e USIR_CHECK_REFUSALS="$refusals" \
+    -e USIR_CHECK_LOGS=stdin \
+    synapse python -I -c "$(cat "$here/selfcheck.py")" "$@"
+}
 
 # First requests with made-up client addresses in every forwarding header, then
 # the checks, with the logs of every container (those requests' included) on
 # standard input: none of the addresses may turn up in them or in the database.
-"${check[@]}" plant </dev/null
-"${compose[@]}" logs --no-color 2>&1 | "${check[@]}"
+check plant </dev/null
+"${compose[@]}" logs --no-color 2>&1 | check
