@@ -64,6 +64,7 @@ from usir_synapse.common.error_codes import (
 )
 from usir_synapse.common.errors import UsirError, callback_rejection
 from usir_synapse.common.policy import server_of
+from usir_synapse.common.room_state import RoomState, state_of
 from usir_synapse.common.rooms import RoomClass, RoomKind
 from usir_synapse.common.usage import UsageLimitExceeded
 from usir_synapse.dm import template
@@ -231,9 +232,7 @@ class DmRules:
             return NOT_SPAM
         return callback_rejection(USIR_ROOM_NOT_ALLOWED)
 
-    async def check_event_allowed(
-        self, event: Any, state_events: Mapping[tuple[str, str], Any]
-    ) -> tuple[bool, None]:
+    async def check_event_allowed(self, event: Any, state_events: RoomState) -> tuple[bool, None]:
         """Nudges, and state that breaks a DM, from this server's users."""
         event_type = event.type
         is_state = event.is_state()
@@ -242,14 +241,15 @@ class DmRules:
         sender = str(event.sender)
         if not self._api.is_mine(sender) or self._exempt(sender):
             return True, None
-        state = template.entries({key: state_events.get(key) for key in KIND_STATE})
+        state = template.entries(await state_of(state_events, KIND_STATE))
         if not template.is_dm(state, self._service_localpart):
             return (is_state or event_type != NUDGE), None  # nudges go into DMs only
         if is_state:
             if self.rules().rooms and self._breaks(event, state):
                 raise UsirError(USIR_DM_TEMPLATE_REQUIRED, "this state does not fit a DM")
             return True, None
-        others = sorted(template.accounts(state_events) - {sender})
+        members = await state_of(state_events, [(MEMBER, None)])
+        others = sorted(template.accounts(members) - {sender})
         if not others:
             return False, None
         retry = await self._limited(sender, NUDGE_ACTION, NUDGE_WINDOW_MS, target=others[0])

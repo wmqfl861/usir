@@ -43,6 +43,7 @@ from typing import Any
 
 from usir_synapse.common.error_codes import USIR_COMMUNITY_LIMIT_EXCEEDED
 from usir_synapse.common.errors import UsirError
+from usir_synapse.common.room_state import RoomState, state_of
 from usir_synapse.common.rooms import RoomKind
 from usir_synapse.common.usage import Usage
 from usir_synapse.community import events as ev
@@ -146,9 +147,12 @@ class JoinLimits:
 
     # -- layer 1 --------------------------------------------------------------
 
-    async def check_join(self, user_id: str, room_id: str, state: State, *, here: bool) -> None:
+    async def check_join(
+        self, user_id: str, room_id: str, state_events: RoomState, *, here: bool
+    ) -> None:
         """An account of this server joins the space of a community of this server
         (``here``), or a room that may be the space of one on another server."""
+        state = await state_of(state_events, [(MEMBER, user_id), *KIND_STATE])
         if is_in(state.get((MEMBER, user_id))):
             return  # a new display name or picture
         if here:
