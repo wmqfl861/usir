@@ -88,13 +88,17 @@
   - 派生的两个标签、附加数据、封装和解封 9 步按 sealed-record.md，原因码和样例一致。XChaCha20-Poly1305 用 RustCrypto 的 `chacha20poly1305` 0.11.0：工作区的根文件加了这一项，锁文件里本来就有（vodozemac、matrix-sdk-store-encryption 和 usir-p2p 用的 snow 都依赖它），`tools/ci/core_deps.py` 的规则照样满足。
   - `seal` 自己从 `usir_types::Rng` 取随机数，调用方给不出重复的；`RecordKey` 不能 `Clone`，`from_bytes` 按引用收密钥，`Debug` 只显示 `RecordKey(..)`；从秘密读记录密钥不经过没清零的缓冲区，加密密钥派生进会清零的内存。HKDF、HMAC、Poly1305 和 XChaCha20 自己留在栈上、清零不了的几样，在 `cipher` 和 `expand` 的说明里照实写明。
   - 复核的建议 5：封装对象也按规范 JSON 的限制读，读不了的是 `malformed`，不再当作更新的格式。样例的解封加 2 条（共 53 条），新增按原文解封的 `texts` 9 条，Rust 的 `open_text` 读原文。Python 的两套实现、Rust 和替身给出相同的结果，替身只对照在前 3 步就有结论的情形（它的密钥编号和加密是假的）；替身顺带改了第 3 步的顺序：三个字段先确认是字符串，再看密钥编号。
+- 更换密钥用的两个秘密写定了细节（identity.md 新的一节“自己的链从哪里读、怎么核对”）：
+  - 秘密 `org.usir.identity_chain` 和过渡秘密 `org.usir.key_rotation` 各有一份 Schema；读的时候 7 步的顺序和原因码，和身份声明用同一套；从身份声明里取链走声明的第 1 到第 12 步，主公钥不看。核对通过不等于就是本人的链，所以只从规定的几处取（威胁模型 T29），单子和先后只写在这一节。版本更高的秘密不改写、不删除，请用户更新 App（审核线程的一般 1）：不然旧版本的 App 接手做完更换时会删掉过渡秘密，旧的备份密钥就永远没有了。开始新的更换时只提醒、不拦住（审核线程对 #474 的复核）：种子可能已经泄露，而拿着它的人放得进一份哪个版本都读不懂的过渡秘密。
+  - `core/usir-security` 的 `own_chain`：写、读 `org.usir.identity_chain`，核对过渡秘密、密钥文件和备份文件里的链，从身份声明里取链。过渡秘密由 C2 读写（WP3），旧的备份密钥不经过 WP4。
+  - 测试向量 `contracts/testvectors/identity/own-chain.json`：`identity_chain` 38 条、`key_rotation` 28 条、`declarations` 9 条，各有一条 64 份的链，过渡秘密的那一条连同 8 项备份，是它最长的样子；`tools/tests/test_testvectors_wp4.py` 另写了一套读法复核。随机改动的输入上几套读法结果也相同：我自己跑过 7.5 万条（两套 Python 全部比过；过渡秘密里 C2 就会拒绝的不到 Rust 这里，Rust 比了 4.3 万条），审核线程另写的程序跑过 10 万条。
 
 ## 下一步
 
 1. C1 的 `open_link` 带上入口之后（0B 第二步），写按入口处理的核心库测试（`wp4-links.md` 的 T1、T2、T10、T12）。
 2. `IdentityProvider` 的真实实现：种子和更换做到哪一步放进 `SecretStore`，链的记忆、签好的声明和记录密钥放进存档，加密记录用 `usir-security` 的 `sealed`，经 SDK 取到的账号数据按 JSON 原文交给 `open_text`；替身和真实实现跑同一套一致性测试。更换要用 WP3 的方法（上面“更换密钥的做法”最后一条）。要 WP3 在 `MatrixGateway` 里补读写资料字段（`org.usir.identity`），在 `CryptoGateway` 里补验证状态、恢复密钥、密钥存储里的自定义密钥（`org.usir.record_key`）、身份和设备变化的事件。
 3. 举报证据的会话导出：WP3 在 #266 给 `CryptoGateway` 加上了 `export_room_keys`（每个会话一份 C3 的 `MegolmEvidence`），WP4 把它接进核心库的举报流程（ADR 0003）。
-4. 密钥文件、联系人清单的格式细节和样例；秘密 `org.usir.identity_chain` 和过渡秘密 `org.usir.key_rotation` 的 Schema、样例（按原文）和 Rust、Python 的读法，在下一个 PR 里。
+4. 密钥文件、联系人清单的格式细节和样例（密钥文件里的链按 identity.md“自己的链从哪里读、怎么核对”的第 4 步起核对，Rust 的 `verify_own_chain` 已经有了）。
 5. 验证 09（换手机时的迁移与恢复）：两台命令行客户端在开发环境里试备份文件、从服务器恢复（恢复密钥、恢复密码、旧设备）、只读导入和面对面迁移的可行性，写报告。
 6. 协议说明、需求追踪表里 WP4 牵头的行（R04-13 的服务器一侧证据是 WP1 的 `server/synapse-modules/tests/auth/test_rotation.py` 和 `server/synapse-modules/tests/integration/test_synapse.py::test_a_key_rotation_logs_the_other_devices_out`），命令行客户端的密钥身份注册和登录（和 WP3 一起）。
 7. 后续修改的复核留下的：建议 4 由 WP0 开 PR、WP4 审核（`tools/testvectors/usir_ref.py` 的 `parse_account_id`、`user_id`、`oidc_nonce` 只认小写，正则不再放过末尾的换行；`account-id/*.json` 加服务器名带大写的一例，WP1 的服务器测试也读这些样例；`oidc-nonce/nonce.json` 加 `refused`）；建议 7 的 `master_sig` 严格核对的样例（小阶的主公钥、非规范编码、只有宽松核对才通过的签名），第二套复核用的 OpenSSL 收小阶公钥（主公钥是单位元、签名是 R 为单位元和 S 为 0 时它答通过），要先给它补上和 `verify_strict` 一样的检查；R16 的两层加固和联系人一侧“记下被换掉的主公钥”（R17），和 WP5 一起定做不做。

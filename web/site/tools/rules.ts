@@ -16,6 +16,27 @@ export const HEADERS: Readonly<Record<string, string>> = {
   "Cross-Origin-Opener-Policy": "same-origin",
 };
 
+/**
+ * What some pages' answers carry besides, or instead. No copy is kept of the pages that
+ * hold something of the reader's own while they are open: the callback page the sign-in
+ * answer, the deletion page an address, a code and an account.
+ *
+ * The callback page's policy stands in its header too (contracts/formats/links.md,
+ * "回调页的要求"). This one names no hashes, so that it stays the same from build to build:
+ * it lets in what is written in the page and nothing from elsewhere, and the page's own
+ * policy, in force at the same time, narrows that to the one script and style of the
+ * build.
+ */
+const PAGE_HEADERS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  "oidc.html": {
+    "Content-Security-Policy":
+      "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+    "Cache-Control": "no-store",
+  },
+  "delete-account.html": { "Cache-Control": "no-store" },
+  "en/delete-account.html": { "Cache-Control": "no-store" },
+};
+
 export const HTML_TYPE = "text/html; charset=utf-8";
 export const JSON_TYPE = "application/json";
 
@@ -35,6 +56,11 @@ export interface Answer {
 }
 
 export const NOT_FOUND: Answer = { status: 404, file: "404.html", type: HTML_TYPE };
+
+/** The headers an answer carries, but for its type and length. */
+export function headersOf(answer: Answer): Readonly<Record<string, string>> {
+  return { ...HEADERS, ...PAGE_HEADERS[answer.file] };
+}
 
 /**
  * The answer to a GET of `pathname` (as sent, not percent-decoded), given the files

@@ -75,8 +75,8 @@ PAGE_SIZE = 50
 ACTIVE = "active"
 SUSPENDED = "suspended"
 DEACTIVATED = "deactivated"
-#: ``UserId`` of contracts/http/common.yaml.
-USER_ID_RE = re.compile(r"@[a-z0-9._=/+-]+:([A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(:[0-9]{1,5})?")
+#: ``UserId`` of contracts/http/common.yaml, lower case only.
+USER_ID_RE = re.compile(r"@[a-z0-9._=/+-]+:([a-z0-9.-]+|\[[0-9a-f:.]+\])(:[0-9]{1,5})?")
 CURSOR_MAX = 400
 
 

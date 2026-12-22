@@ -31,7 +31,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Awaitable, Callable, Mapping
-from typing import Any, TypeGuard
+from typing import Any
 from urllib.parse import quote
 
 from synapse.api.errors import HttpResponseException
@@ -59,14 +59,10 @@ JOIN_INFO_LIMIT = Limit(per_second=5.0, burst=100)
 #: Per account.
 PREVIEW_LIMIT = Limit(per_second=1.0, burst=30)
 FETCH_TIMEOUT_MS = 10_000
-#: A member count is this old at most: counting reads every member event of the space.
-MEMBER_COUNT_TTL_MS = 60_000
-MAX_COUNTED = 10_000
 AVATAR = "m.room.avatar"
 SPACE_TYPE = "m.space"
 MAX_NAME = 64
 MAX_QUESTION = 500
-_SERVER_NAME_RE = re.compile(r"(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(?::[0-9]{1,5})?")
 _MXC_RE = re.compile(r"mxc://[^/]+/[A-Za-z0-9_-]+")
 #: The join rule of a Matrix room summary, for a server without the module. Any other
 #: rule (invite, restricted, private) lets no one in who has only the link.
@@ -90,10 +86,6 @@ class RemoteUnreachable(Exception):
 JoinInfoFetcher = Callable[[str, str], Awaitable[Any]]
 #: (user_id, room_id, server_name) -> the Matrix room summary of a room over there.
 RoomSummary = Callable[[str, str, str], Awaitable[Mapping[str, Any]]]
-
-
-def is_server_name(value: Any) -> TypeGuard[str]:
-    return isinstance(value, str) and len(value) <= 255 and bool(_SERVER_NAME_RE.fullmatch(value))
 
 
 def _mxc(value: Any) -> str | None:
@@ -172,21 +164,10 @@ def _content(state: Mapping[tuple[str, str], StateEvent], event_type: str) -> Ma
 class Previews:
     """Previews of this server's communities."""
 
-    def __init__(
-        self,
-        rooms: Rooms,
-        store: Store,
-        service_user_id: str,
-        clock_ms: Callable[[], int],
-        max_members: Callable[[], int],
-    ) -> None:
+    def __init__(self, rooms: Rooms, store: Store, max_members: Callable[[], int]) -> None:
         self._rooms = rooms
         self._store = store
-        self._service = service_user_id
-        self._clock_ms = clock_ms
         self._max_members = max_members
-        #: space ID -> (joined members, when counted)
-        self._counts: dict[str, tuple[int, int]] = {}
 
     async def local(self, space_id: str) -> dict[str, Any]:
         row = await self._store.space(space_id) if ev.is_room_id(space_id) else None
@@ -207,32 +188,12 @@ class Previews:
         name = _content(state, plan.NAME).get("name")
         return _preview(
             name if isinstance(name, str) else "",
-            await self._member_count(space_id),
+            await self._rooms.member_count(space_id),
             self._max_members(),
             mode,
             _content(state, AVATAR).get("url"),
             question,
         )
-
-    async def _member_count(self, space_id: str) -> int:
-        now = self._clock_ms()
-        cached = self._counts.get(space_id)
-        if cached is not None and now - cached[1] < MEMBER_COUNT_TTL_MS:
-            return cached[0]
-        members = await self._rooms.state(space_id, [(plan.MEMBER, None)])
-        count = sum(
-            1
-            for (_, user), event in members.items()
-            if user != self._service and event.membership == "join"
-        )
-        if space_id not in self._counts and len(self._counts) >= MAX_COUNTED:
-            self._counts = {
-                k: v for k, v in self._counts.items() if now - v[1] < MEMBER_COUNT_TTL_MS
-            }
-            if len(self._counts) >= MAX_COUNTED:
-                self._counts.clear()
-        self._counts[space_id] = (count, now)
-        return count
 
 
 class JoinInfoEndpoint:
@@ -271,7 +232,7 @@ class PreviewEndpoint:
         if user_id is None:  # the router checked the token: Access.USER
             raise SynapseError(401, "not logged in", Codes.MISSING_TOKEN)
         server_name, space_id = call.query("server_name"), call.query("space_id")
-        if not is_server_name(server_name):
+        if not ev.is_server_name(server_name):
             raise SynapseError(400, "server_name must be a Matrix server name", Codes.INVALID_PARAM)
         if not ev.is_room_id(space_id):
             raise SynapseError(400, "space_id must be a room ID", Codes.INVALID_PARAM)

@@ -143,7 +143,7 @@ class ProbeModule:
         self._callbacks = CallbackProbe(api)
         clock = api.get_current_time_msec
         self._limiter = AddressRateLimiter(MemoryStateStore(), clock)
-        service = ServiceAccount(api, config["service_localpart"], clock)
+        service = ServiceAccount(api, config["service_localpart"])
         self._service = service
         self._admin = SynapseAdminClient(
             service, config["admin_api_base_url"], SynapseHttpSender(api)

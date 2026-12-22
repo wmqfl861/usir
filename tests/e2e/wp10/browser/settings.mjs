@@ -10,23 +10,25 @@
 // or against a server that the one-click install set up on this machine, through its
 // ingress proxy over HTTPS (server.mjs says how).
 //
-// The operator signs in with a one-time link and works only in the pages; a second admin
-// session reads beside them what each step did. The overview's counts and registration
-// line match the server's lists and tunables. On the retention and storage pages a value
-// out of range is refused before anything is sent, a change is saved and read back, and
-// put back to its default in the page; a size is typed in GB and arrives in bytes. The
-// settings page lists every tunable, and dropped edits send nothing. On the invite codes
-// page the invite requirement is switched (the overview says so) and switched back, a
-// code with two uses and an expiry is issued, listed and revoked. On the announcements
-// page (R01-09) one without a body is refused before anything is sent; one is published
-// with a title and a language, is in server_info at once as typed, is changed (it comes
-// back with a later ts and without its title) and taken down after a confirmation; the
-// server's log has neither its title nor its body. Every change sent names only the
-// tunable that changed. Whatever happens, the tunables touched are put back to the values
-// read at the start, the code issued is revoked, the announcement is taken down and the
-// second session ends. The server keeps revoked codes, so each run leaves one behind. Not
-// to be run beside checks that register accounts there: for a moment the invite
-// requirement is the other way round.
+// The operator signs in with a one-time link and works only in the pages; a second
+// admin session reads beside them what each step did. The overview's counts and
+// registration line match the server's lists and tunables. On the retention and storage
+// pages a value out of range is refused before anything is sent, a change is saved and
+// read back, and put back to its default in the page; a size is typed in GB and arrives
+// in bytes. The settings page lists every tunable, and dropped edits send nothing. On
+// the invite codes page the invite requirement is switched (the overview says so) and
+// switched back, a code with two uses and an expiry is issued, listed and revoked. On
+// the announcements page (R01-09) one without a body is refused before anything is
+// sent; one is published with a title and a language, is in server_info at once as
+// typed, is changed (it comes back with a later ts and without its title) and taken
+// down after a confirmation; the server's log has neither its title nor its body. Every
+// change sent names only the tunable that changed. The page of the governance log then
+// has the code issued and revoked, by its first group only, and every change of a
+// tunable with its new value. Whatever happens, the tunables touched are put back to
+// the values read at the start, the code issued is revoked, the announcement is taken
+// down and the second session ends. The server keeps revoked codes, so each run leaves
+// one behind. Not to be run beside checks that register accounts there: for a moment
+// the invite requirement is the other way round.
 // Checks that the page talks only to its own server's admin API, without tokens, that its
 // session cookie is out of the page's reach, that it keeps nothing in web storage, never
 // violates its content security policy and logs no errors. Never prints tokens, links,
@@ -483,6 +485,39 @@ try {
   check(
     "the server's log has neither the announcement's title nor its body",
     log.includes("announcement.publish") && Object.values(words).every((w) => !log.includes(w)),
+  );
+
+  // -- the governance log: what the operator did above ---------------------------------
+  await open(page, "治理日志");
+  const logged = page.locator("main ul.entries article.entry");
+  /** The newest entries of one kind, once the first has the title it should have. */
+  const newest = async (kind, title, count) => {
+    await page.locator("main .filters select").selectOption(kind);
+    await logged.first().locator("h3", { hasText: title }).waitFor({ timeout: WAIT_MS });
+    return (await logged.allInnerTexts()).slice(0, count);
+  };
+  const codes = await newest("invite", "撤销邀请码", 2);
+  check(
+    "the governance log has the code revoked and issued, and shows only its first group",
+    codes[1]?.startsWith("签发邀请码") &&
+      codes.every(
+        (s) => s.includes("· e2e") && s.includes(issuedCode.slice(0, 4)) && !s.includes(issuedCode),
+      ),
+  );
+  const changes = patches()
+    .map((r) => Object.entries(r.body.values)[0])
+    .reverse();
+  const tunables = await newest("config", "改可调数值", changes.length);
+  check(
+    "and every change of a tunable with its new value, newest first",
+    tunables.length === changes.length &&
+      changes.every(
+        ([key, value], i) =>
+          tunables[i].includes("· e2e") &&
+          tunables[i].includes(key) &&
+          tunables[i].includes(`新值：${value}`),
+      ) &&
+      (await quiet(page)),
   );
 
   // -- what the page did not do ------------------------------------------------------

@@ -2,7 +2,9 @@
 // The accounts page: look an account of this server up, list the suspended and the
 // deactivated ones, suspend, lift a suspension and deactivate once the appeal period
 // is over (admin-governance.yaml). Deactivating cannot be undone, so the operator
-// types the account ID again, which the module also asks for (confirm_user_id).
+// types the account ID again, which the module also asks for (confirm_user_id). For an
+// owner who forgot the login passphrase and has no logged-in device left, the operator
+// can remove it (admin-auth.yaml), once sure that it is the owner who asks.
 
 import { useEffect, useState } from "preact/hooks";
 import { type AdminApi, segment } from "./api.ts";
@@ -14,6 +16,7 @@ import {
   accountNotice,
   COMMON_TEXT as C,
   formatTime,
+  loginGuardNotice,
 } from "./strings.ts";
 import { ConfirmForm, Failure, NoteForm, useFailure } from "./ui.tsx";
 
@@ -182,7 +185,7 @@ export function AccountsPage({ api, onSessionEnded, now = Date.now }: AccountsPa
   );
 }
 
-type Action = "suspend" | "note" | "deactivate";
+type Action = "suspend" | "note" | "deactivate" | "guard";
 
 function AccountEntry({
   account,
@@ -198,11 +201,23 @@ function AccountEntry({
   now: () => number;
 }) {
   const [action, setAction] = useState<Action | null>(null);
+  const [guardRemoved, setGuardRemoved] = useState(false);
   const { failure, fail, clear } = useFailure(onSessionEnded, accountNotice);
+  const guard = useFailure(onSessionEnded, loginGuardNotice);
   const path = `/accounts/${segment(account.user_id)}`;
+
+  const clearGuard = () => {
+    guard.clear();
+    setGuardRemoved(false);
+  };
+  const open = (next: Action) => {
+    clearGuard();
+    setAction(next);
+  };
 
   const run = async (method: "PUT" | "DELETE" | "POST", url: string, body?: object) => {
     clear();
+    clearGuard();
     try {
       onChanged((await api.call<AccountAnswer>(method, url, body)).account);
       setAction(null);
@@ -213,6 +228,22 @@ function AccountEntry({
 
   const withNote = (note: string): { v: 1; note?: string } =>
     note === "" ? { v: 1 } : { v: 1, note };
+
+  const removeGuard = async (note: string) => {
+    guard.clear();
+    try {
+      await api.call("DELETE", `${path}/login_guard`, withNote(note));
+      setGuardRemoved(true);
+      setAction(null);
+    } catch (error) {
+      guard.fail(error);
+    }
+  };
+  const guardButton = (
+    <button type="button" onClick={() => open("guard")}>
+      {A.removeGuard}
+    </button>
+  );
 
   const inAppeal = account.appeal_until_ts !== undefined && now() < account.appeal_until_ts;
   return (
@@ -233,6 +264,8 @@ function AccountEntry({
       </p>
       {account.note !== undefined && <p class="note">{C.note(account.note)}</p>}
       <Failure text={failure} />
+      <Failure text={guard.failure} />
+      {guardRemoved && <p class="state">{A.guardRemoved}</p>}
       {action === "suspend" && (
         <NoteForm
           label={A.suspend}
@@ -266,11 +299,26 @@ function AccountEntry({
           onCancel={() => setAction(null)}
         />
       )}
+      {action === "guard" && (
+        <NoteForm
+          label={A.removeGuard}
+          initial=""
+          onSubmit={removeGuard}
+          onCancel={() => setAction(null)}
+        >
+          {A.guardHints.map((hint) => (
+            <p class="hint" key={hint}>
+              {hint}
+            </p>
+          ))}
+        </NoteForm>
+      )}
       {action === null && account.state === "active" && (
         <p class="actions">
-          <button type="button" onClick={() => setAction("suspend")}>
+          <button type="button" onClick={() => open("suspend")}>
             {A.suspend}
           </button>
+          {guardButton}
         </p>
       )}
       {action === null && account.state === "suspended" && (
@@ -279,12 +327,13 @@ function AccountEntry({
             <button type="button" onClick={() => run("DELETE", `${path}/suspension`)}>
               {A.unsuspend}
             </button>
-            <button type="button" onClick={() => setAction("note")}>
+            <button type="button" onClick={() => open("note")}>
               {A.editNote}
             </button>
-            <button type="button" disabled={inAppeal} onClick={() => setAction("deactivate")}>
+            <button type="button" disabled={inAppeal} onClick={() => open("deactivate")}>
               {A.deactivate}
             </button>
+            {guardButton}
           </p>
           {inAppeal && account.appeal_until_ts !== undefined && (
             <p class="hint">{A.inAppeal(formatTime(account.appeal_until_ts))}</p>

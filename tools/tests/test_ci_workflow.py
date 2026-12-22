@@ -5,6 +5,7 @@ A pipeline listed in pipelines.yaml but not wired into ci.yml would be
 selected and then never run, and the PR would still pass.
 """
 
+import re
 import subprocess
 from pathlib import Path
 
@@ -41,6 +42,15 @@ def test_summary_waits_for_exactly_the_pipelines() -> None:
     jobs = _ci()["jobs"]
     assert set(jobs["summary"]["needs"]) == {"plan", "policy", *load_config().pipelines}
     assert set(jobs["plan"]["outputs"]) == set(load_config().pipelines)
+
+
+def test_a_cancelled_run_reports_no_failure() -> None:
+    """A push or a label cancels the run in progress. Its summary must not end as a failure,
+    and it must still run after a pipeline that did not pass: a job without a condition of its
+    own is skipped then, and GitHub counts a skipped check as passed."""
+    ci = _ci()
+    assert ci["concurrency"]["cancel-in-progress"] == "${{ github.event_name == 'pull_request' }}"
+    assert ci["jobs"]["summary"]["if"] == "${{ !cancelled() }}"
 
 
 def test_no_commit_of_main_goes_unchecked() -> None:
@@ -231,6 +241,16 @@ def test_the_daily_advisory_check_covers_every_cargo_deny_configuration() -> Non
         for name in ("core", "directory", "advisories")
     }
     assert len(set(versions.values())) == 1, versions
+
+
+def test_downloads_are_tried_again_when_the_server_cannot_be_reached() -> None:
+    """curl's --retry covers time-outs and answers like 503, but not a connection that cannot
+    be made: one such moment failed the Android build of main in run 51066689571."""
+    files = [*WORKFLOWS.glob("*.yml"), *(ROOT / "tools" / "ci").glob("*.sh")]
+    lines = [line for file in files for line in file.read_text(encoding="utf-8").splitlines()]
+    downloads = [line.strip() for line in lines if re.match(r"\s*(- run: )?curl\s", line)]
+    assert downloads
+    assert [line for line in downloads if "--retry-all-errors" not in line] == []
 
 
 def test_every_tracked_component_file_selects_a_pipeline() -> None:

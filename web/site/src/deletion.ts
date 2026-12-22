@@ -4,10 +4,11 @@
 // and the page deletes it (contracts/http/client-auth.yaml: reauth/start with purpose
 // deactivate and no account ID, reauth/verify, deactivate). None of it logs in, so no
 // device is added to the account. Email and phone send a code, after a proof of work
-// that the browser computes (src/pow.ts); Google and Apple are a trip to their sign-in
-// page and back with an identity token after "#" (src/reauth.ts). An account with a key
-// identity is only ever deleted in the app: the page explains how and has nowhere to
-// enter a recovery phrase or a key file.
+// that the browser computes (src/pow.ts), and an account with a login passphrase needs
+// that too, asked for once the code is right; Google and Apple are a trip to their
+// sign-in page and back with an identity token after "#" (src/reauth.ts). An account
+// with a key identity is only ever deleted in the app: the page explains how and has
+// nowhere to enter a recovery phrase or a key file.
 //
 // The page talks only to the server's client API, the one origin its policy lets it
 // connect to; it keeps nothing (no storage, no cookies) and writes nothing down. What
@@ -20,6 +21,8 @@ import {
   USIR_AUTH_CODE_INVALID,
   USIR_AUTH_DELIVERY_FAILED,
   USIR_AUTH_DELIVERY_LIMIT_EXCEEDED,
+  USIR_AUTH_LOGIN_GUARD_INVALID,
+  USIR_AUTH_LOGIN_GUARD_REQUIRED,
   USIR_AUTH_METHOD_DISABLED,
   USIR_AUTH_OIDC_NONCE_MISMATCH,
   USIR_AUTH_OIDC_TOKEN_INVALID,
@@ -106,7 +109,7 @@ export function normalizeCode(input: string): string | null {
   return /^[0-9]{6}$/.test(text) ? text : null;
 }
 
-type Panel = "email" | "phone" | "google" | "apple" | "key" | "code" | "confirm" | "done";
+type Panel = "email" | "phone" | "google" | "apple" | "key" | "code" | "guard" | "confirm" | "done";
 
 const PANELS: readonly Panel[] = [
   "email",
@@ -115,6 +118,7 @@ const PANELS: readonly Panel[] = [
   "apple",
   "key",
   "code",
+  "guard",
   "confirm",
   "done",
 ];
@@ -136,10 +140,14 @@ export class DeletionPage {
   private readonly api: AuthApi;
   private method: Method | null = null;
   private reauthId: string | null = null;
+  /** The right code, while the page asks for the login passphrase to go with it. */
+  private code: string | null = null;
   private verified: Verified | null = null;
   private resendAt = 0;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private busy = false;
+  /** The field to go to once the controls work again; focus skips a disabled one. */
+  private next: string | null = null;
   /** Settles when the latest action has finished: for the tests. */
   idle: Promise<void> = Promise.resolve();
 
@@ -165,6 +173,11 @@ export class DeletionPage {
     this.on("code-resend", "start", () =>
       this.sendCode(this.method === "phone" ? "phone" : "email"),
     );
+    this.on("guard-verify", "verify", () => this.verifyGuard());
+    this.byId("guard-show").addEventListener("change", () => {
+      const shown = this.input("guard-show").checked;
+      this.input("guard-input").type = shown ? "text" : "password";
+    });
     this.on("google-go", "start", () => this.goToProvider("google"));
     this.on("apple-go", "start", () => this.goToProvider("apple"));
     this.on("confirm-go", "deactivate", () => this.deleteAccount());
@@ -172,6 +185,7 @@ export class DeletionPage {
     this.onEnter("email-address", "email-send");
     this.onEnter("phone-number", "phone-send");
     this.onEnter("code-input", "code-verify");
+    this.onEnter("guard-input", "guard-verify");
 
     const fragment = this.env.place.hash.replace(/^#/, "");
     if (fragment !== "") {
@@ -196,6 +210,7 @@ export class DeletionPage {
     }
     this.method = method === "key" ? null : method;
     this.reauthId = null;
+    this.forgetCode();
     this.verified = null;
     this.clearProblem();
     this.setStatus("");
@@ -224,11 +239,12 @@ export class DeletionPage {
     const started = await this.api.startReauth(method, { address, ...answer });
     this.method = method;
     this.reauthId = started.reauthId;
+    this.forgetCode();
     this.resendAt = this.env.now() + started.resendAfterMs;
     this.show(method, "code");
     this.text("code-sent", w.codeSent(address));
     this.input("code-input").value = "";
-    this.input("code-input").focus();
+    this.next = "code-input";
     this.setStatus("");
   }
 
@@ -265,7 +281,39 @@ export class DeletionPage {
       return;
     }
     this.setStatus(this.words.checking);
-    this.confirm(await this.api.verifyReauth(this.reauthId, { code }));
+    try {
+      this.confirm(await this.api.verifyReauth(this.reauthId, { code }));
+    } catch (error) {
+      if (!(error instanceof ApiError) || error.errcode !== USIR_AUTH_LOGIN_GUARD_REQUIRED) {
+        throw error;
+      }
+      // The code is right and still good: the same request goes again with the passphrase.
+      this.code = code;
+      this.show("guard");
+      this.next = "guard-input";
+      this.setStatus("");
+    }
+  }
+
+  private async verifyGuard(): Promise<void> {
+    // As typed: the server compares it without white space around it and ignores width.
+    const loginGuard = this.input("guard-input").value;
+    if (loginGuard.trim() === "") {
+      this.problem(this.words.guardMissing);
+      return;
+    }
+    if (this.reauthId === null || this.code === null) {
+      return;
+    }
+    this.setStatus(this.words.checking);
+    this.confirm(await this.api.verifyReauth(this.reauthId, { code: this.code, loginGuard }));
+  }
+
+  private forgetCode(): void {
+    this.code = null;
+    this.input("guard-input").value = "";
+    this.input("guard-input").type = "password";
+    this.input("guard-show").checked = false;
   }
 
   private async goToProvider(provider: Provider): Promise<void> {
@@ -301,6 +349,7 @@ export class DeletionPage {
   private confirm(verified: Verified): void {
     this.verified = verified;
     this.reauthId = null;
+    this.forgetCode();
     this.hideChooser(true);
     this.show("confirm");
     this.text("account", verified.userId);
@@ -327,6 +376,7 @@ export class DeletionPage {
   private reset(): void {
     this.verified = null;
     this.reauthId = null;
+    this.forgetCode();
     this.method = null;
     this.hideChooser(false);
     this.show(null);
@@ -352,6 +402,10 @@ export class DeletionPage {
       .finally(() => {
         this.busy = false;
         this.setControls(true);
+        if (this.next !== null) {
+          this.input(this.next).focus();
+          this.next = null;
+        }
       });
   }
 
@@ -366,7 +420,16 @@ export class DeletionPage {
       case "M_USER_DEACTIVATED":
         // This verification is over: start again, with another method or address.
         this.reauthId = null;
+        this.forgetCode();
         this.show(this.method);
+        break;
+      case USIR_AUTH_CODE_INVALID:
+      case USIR_AUTH_CODE_EXPIRED:
+        if (this.code !== null) {
+          // It ran out while the page asked for the passphrase: back to get another.
+          this.forgetCode();
+          this.show(this.method, "code");
+        }
         break;
       case USIR_AUTH_REAUTH_INVALID:
         this.reset();
@@ -404,6 +467,10 @@ export class DeletionPage {
         return w.codeInvalid(error.count("attempts_left") ?? 0);
       case USIR_AUTH_CODE_EXPIRED:
         return w.codeExpired;
+      case USIR_AUTH_LOGIN_GUARD_INVALID: {
+        const ms = error.count("retry_in_ms") ?? 0;
+        return ms === 0 ? w.guardInvalid : w.guardWait(w.wait(ms));
+      }
       case USIR_AUTH_REAUTH_WRONG_ACCOUNT:
         return this.method === "email" || this.method === "phone"
           ? w.wrongAccount[this.method]

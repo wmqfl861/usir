@@ -24,7 +24,7 @@ import pytest
 import yaml
 from synapse.config.homeserver import HomeServerConfig
 
-from tests.deploy.scripts import NO_OFFICIAL_SETTINGS
+from tests.deploy.scripts import NO_OFFICIAL_SETTINGS, functions
 from usir_synapse.governance.evidence import EvidenceKey
 from usir_synapse.governance.ingress import PATH as FEDERATION_CHECK
 from usir_synapse.relay.traffic import TRAFFIC_PATTERN, parse_traffic
@@ -63,9 +63,6 @@ ADMIN_UI_DIR = "/usr/local/share/usir/admin"
 
 def server_yaml(home: Path, **variables: str) -> Any:
     """config/server.yaml as install.sh writes it, by its own function."""
-    script = (DEPLOY / "install.sh").read_text(encoding="utf-8")
-    function = re.search(r"^write_server_yaml\(\) \{$.*?^\}$", script, re.M | re.S)
-    assert function is not None
     (home / "config").mkdir()
     env = {
         "HOME_DIR": str(home),
@@ -74,10 +71,11 @@ def server_yaml(home: Path, **variables: str) -> Any:
         **NO_OFFICIAL_SETTINGS,
         **variables,
     }
+    written_by = functions("install.sh", "old_signing_keys", "write_server_yaml")
     bash = shutil.which("bash")
     assert bash is not None
     subprocess.run(  # noqa: S603 - a fixed script with test values
-        [bash, "-euc", f"{function.group(0)}\nwrite_server_yaml"],
+        [bash, "-euc", f"{written_by}\nwrite_server_yaml"],
         env={**env, "PATH": os.environ.get("PATH", "")},
         check=True,
     )

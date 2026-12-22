@@ -496,6 +496,10 @@ async fn api_details() {
             "M_INVALID_PARAM",
         ),
         (
+            json!({"v": 1, "server_name": "HS1.usir.test", "space_id": space(HS1, 1).id}),
+            "M_INVALID_PARAM",
+        ),
+        (
             json!({"v": 1, "server_name": HS1, "space_id": "!short:hs1.usir.test"}),
             "M_INVALID_PARAM",
         ),

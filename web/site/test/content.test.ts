@@ -141,6 +141,24 @@ describe("the self-hosting guide", () => {
     }
   });
 
+  it("names only programs that the installer puts into bin/", () => {
+    const installed = new Set(
+      [...read("server/deploy/install.sh").matchAll(/"\$HOME_DIR\/bin\/([a-z-]+)"/g)].map(
+        (m) => m[1],
+      ),
+    );
+    expect(installed).toContain("selfcheck");
+    for (const page of pages) {
+      const named = code(page).flatMap((line) =>
+        [...line.matchAll(/\/opt\/usir\/bin\/([a-z-]+)/g)].map((m) => m[1]),
+      );
+      expect(new Set(named).size).toBeGreaterThan(2);
+      for (const program of named) {
+        expect(installed, program).toContain(program);
+      }
+    }
+  });
+
   it("backs up every day the way the deployment's README does", () => {
     const daily = (lines: readonly string[]) => lines.filter((line) => /^\d+ \d+ \* /.test(line));
     const readme = daily(
@@ -159,11 +177,12 @@ describe("the self-hosting guide", () => {
       );
       expect(runs.length).toBeGreaterThan(4);
       for (const run of runs) {
-        const words = run.trim().split(" ");
+        // What stands in quotes is one word, such as the text after --note.
+        const words = [...run.matchAll(/"[^"]*"|\S+/g)].map((m) => m[0]);
         for (const word of words.filter((w) => w.startsWith("--"))) {
           expect(flags, word).toContain(word);
         }
-        const named = words.filter((w) => /^[a-z]+$/.test(w)).slice(0, 2);
+        const named = words.filter((w) => /^[a-z]+(?:-[a-z]+)*$/.test(w)).slice(0, 2);
         for (const command of named) {
           expect(commands, command).toContain(command);
         }

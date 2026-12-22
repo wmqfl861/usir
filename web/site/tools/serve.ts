@@ -10,7 +10,7 @@ import { createServer, type Server } from "node:http";
 import { join, resolve as resolvePath } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { HEADERS, resolve } from "./rules.ts";
+import { HEADERS, headersOf, resolve } from "./rules.ts";
 
 export function createSiteServer(root: string): Server {
   const has = (file: string): boolean => {
@@ -18,18 +18,16 @@ export function createSiteServer(root: string): Server {
     return existsSync(path) && statSync(path).isFile();
   };
   return createServer((request, response) => {
-    for (const [name, value] of Object.entries(HEADERS)) {
-      response.setHeader(name, value);
-    }
     response.setHeader("Cache-Control", "no-cache");
     if (request.method !== "GET" && request.method !== "HEAD") {
-      response.writeHead(405, { Allow: "GET, HEAD" }).end();
+      response.writeHead(405, { ...HEADERS, Allow: "GET, HEAD" }).end();
       return;
     }
     const pathname = (request.url ?? "/").split("?")[0] ?? "/";
     const answer = resolve(pathname, has);
     const body = has(answer.file) ? readFileSync(join(root, answer.file)) : Buffer.alloc(0);
     response.writeHead(answer.status, {
+      ...headersOf(answer),
       "Content-Type": answer.type,
       "Content-Length": body.length,
     });

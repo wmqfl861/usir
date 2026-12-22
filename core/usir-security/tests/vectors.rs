@@ -18,6 +18,7 @@ use usir_security::declaration::{self, ChainComparison};
 use usir_security::key_reauth::{self, ReauthPurpose};
 use usir_security::links::{Link, MigrationCode, OidcOutcome, Site};
 use usir_security::mnemonic::{self, Language};
+use usir_security::own_chain::{self, OwnChain};
 use usir_security::sealed::{self, RecordKey};
 use usir_security::seed::IdentitySeed;
 use usir_security::{b64, key_login, oidc_nonce, rotation_proof, signing};
@@ -626,6 +627,68 @@ fn rotation_proofs() {
     let ts = Timestamp::from_millis(object["ts"].as_integer().unwrap());
     let made = rotation_proof::rotation_proof(&second, text(case, "server_name"), &rotation, ts).unwrap();
     assert_eq!(made, expected);
+}
+
+/// The keys and result a case of own-chain.json expects of `got`.
+fn check_own_chain(section: &str, case: &Json, got: Result<OwnChain, declaration::DeclarationError>) {
+    let id = format!("{section} {}", id(case));
+    match got {
+        Ok(chain) => {
+            assert_eq!(text(case, "result"), "valid", "{id}");
+            let keys: Vec<Json> = chain.keys().iter().map(|k| b64::encode(k).into()).collect();
+            assert_eq!(Json::Array(keys), case["keys"], "{id}");
+            assert_eq!(chain.current_key(), key32(text(case, "current_key")), "{id}");
+            assert_eq!(chain.statements().len() + 1, chain.keys().len(), "{id}");
+            // Written again, it reads back; an identity that never rotated has no secret.
+            let written = chain.to_secret();
+            assert_eq!(written.is_none(), chain.statements().is_empty(), "{id}");
+            if let Some(written) = written {
+                let user_id = text(case, "user_id");
+                let current_key = chain.current_key();
+                assert_eq!(
+                    own_chain::read_identity_chain(&written, user_id, &current_key).as_ref(),
+                    Ok(&chain),
+                    "{id}"
+                );
+            }
+        }
+        Err(error) => assert_eq!(error.code(), text(case, "result"), "{id}"),
+    }
+}
+
+#[test]
+fn own_chains() {
+    let data = load("identity/own-chain.json");
+    for case in cases(&data, "identity_chain") {
+        let current_key = key32(text(case, "current_key"));
+        let secret = text(case, "text");
+        let got = own_chain::read_identity_chain(secret, text(case, "user_id"), &current_key);
+        if let (Ok(chain), Ok(value)) = (&got, canonical_json::parse(secret)) {
+            assert_eq!(chain.to_secret(), value.to_canonical().ok(), "{}", id(case));
+        }
+        check_own_chain("identity_chain", case, got);
+    }
+    // C2 checks the frame of the transition secret and its backups and hands
+    // over the chain, so only the results the chain gives are checked here.
+    let mut chains = 0;
+    for case in cases(&data, "key_rotation") {
+        if ["malformed", "unsupported_version"].contains(&text(case, "result")) {
+            continue;
+        }
+        let secret = canonical_json::parse(text(case, "text")).unwrap();
+        let chain = secret.as_object().unwrap().get("chain").unwrap();
+        let current_key = key32(text(case, "current_key"));
+        let got = own_chain::verify_own_chain(chain, text(case, "user_id"), &current_key);
+        check_own_chain("key_rotation", case, got);
+        chains += 1;
+    }
+    assert!(chains >= 10, "{chains}");
+    for case in cases(&data, "declarations") {
+        let current_key = key32(text(case, "current_key"));
+        let declaration = built(&case["declaration"]);
+        let got = own_chain::chain_of_declaration(&declaration, text(case, "user_id"), &current_key);
+        check_own_chain("declarations", case, got);
+    }
 }
 
 // ---------------------------------------------------------------------------

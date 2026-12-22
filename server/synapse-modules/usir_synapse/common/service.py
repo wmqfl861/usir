@@ -10,18 +10,20 @@ whether another server is reachable. The admin API is only reachable on the loca
 listener; the ingress proxy never forwards it.
 
 The exemption is Synapse's own per-user override with 0 messages per second, written
-through the admin API at every start (``exempt_service_account``). Every Synapse rate
+through the admin API at every start (``set_up_service_account``). Every Synapse rate
 limiter looks that override up first and lets the account through. The module callback
 ``get_ratelimit_override_for_user`` would not do: in Synapse 1.167 only the three
 invite limiters ask it, and an override of 0 per second with a burst of 0 there means
 that nothing at all is allowed.
 
-The service account's single device ``USIRSERVICE`` never uploads encryption keys.
-Its access token is kept in ``usir_common_service_account`` so that restarts do not
-pile up tokens. When Synapse rejects it (expired, or the device was logged out), a new
-token on the same device replaces it; the rejected one is already invalid, and revoking
-it through ``ModuleApi.invalidate_access_token`` would delete the whole device, the new
-token included. The token is a credential: it is never logged.
+Its access token does not expire and opens the admin API and every community room, and
+Synapse keeps tokens as they are in its database, so a copy of the database (a backup)
+holds it too. Therefore every start takes a new device with a new token and, once the
+admin API answers, logs out every other device of the account: what a copy holds is
+worth nothing after the next restart, and nothing piles up. The module itself keeps the
+token in memory only and never logs it. When Synapse rejects it (the device was logged
+out, or the operator ended every session), a new device replaces it. The devices never
+upload encryption keys.
 
 ``auth`` (WP1) must let the service account through its registration and login checks:
 ``ensure`` registers it through the module API, with no address and no auth provider.
@@ -41,11 +43,11 @@ from synapse.module_api import ModuleApi
 logger = logging.getLogger(__name__)
 
 DEFAULT_LOCALPART = "usir-service"
-DEVICE_ID = "USIRSERVICE"
 ADMIN_PREFIX = "/_synapse/admin"
+DEVICE_NAME = "U社 module"
 #: Waits between tries while the local listener is not up yet (Synapse starts listening
 #: after loading the modules): about two minutes in all, then start-up fails.
-EXEMPT_RETRY_DELAYS_S = (0.5, 1.0, 2.0, 4.0, 8.0, 15.0, 15.0, 15.0, 15.0, 15.0, 15.0, 15.0)
+SET_UP_RETRY_DELAYS_S = (0.5, 1.0, 2.0, 4.0, 8.0, 15.0, 15.0, 15.0, 15.0, 15.0, 15.0, 15.0)
 
 
 class ServiceAccountError(Exception):
@@ -71,12 +73,13 @@ class RoomPage:
 
 
 class ServiceAccount:
-    def __init__(self, api: ModuleApi, localpart: str, clock_ms: Callable[[], int]) -> None:
+    def __init__(self, api: ModuleApi, localpart: str) -> None:
         self._api = api
         self._localpart = localpart
-        self._clock_ms = clock_ms
         self.user_id = api.get_qualified_user_id(localpart)
         self._token: str | None = None
+        #: The device of the token in use; None before the first one is issued.
+        self.device_id: str | None = None
 
     def is_service(self, user_id: str) -> bool:
         return user_id == self.user_id
@@ -93,56 +96,25 @@ class ServiceAccount:
             )
 
     async def access_token(self) -> str:
-        if self._token is None:
-            stored = await self._api.run_db_interaction(
-                "usir_service_token_load", _load_token_txn, self.user_id
-            )
-            self._token = stored or await self._new_token()
-        return self._token
+        return self._token if self._token is not None else await self._new_token()
 
     async def renew(self, rejected: str) -> str:
-        """Called when Synapse rejected ``rejected``: issue a new token on the same device.
+        """Called when Synapse rejected ``rejected``: log in again on a new device.
 
-        Calls that were rejected at the same moment may each issue one; the last one is
-        kept, the others stay valid on the same device until it is logged out.
+        Calls that were rejected at the same moment may each do so; the last device is
+        used, and the next start logs the others out.
         """
         if self._token is not None and self._token != rejected:
             return self._token  # another caller renewed it already
-        self._token = await self._new_token()
-        return self._token
+        return await self._new_token()
 
     async def _new_token(self) -> str:
-        _, token, _, _ = await self._api.register_device(
-            self.user_id, DEVICE_ID, initial_display_name="U社 module"
+        device_id, token, _, _ = await self._api.register_device(
+            self.user_id, initial_display_name=DEVICE_NAME
         )
-        await self._api.run_db_interaction(
-            "usir_service_token_store",
-            _store_token_txn,
-            self.user_id,
-            DEVICE_ID,
-            token,
-            self._clock_ms(),
-        )
+        self.device_id, self._token = device_id, token
         logger.info("issued a new access token for the service account")
         return token
-
-
-def _load_token_txn(txn: Any, user_id: str) -> str | None:
-    txn.execute(
-        "SELECT access_token FROM usir_common_service_account WHERE user_id = ?", (user_id,)
-    )
-    row = txn.fetchone()
-    return str(row[0]) if row else None
-
-
-def _store_token_txn(txn: Any, user_id: str, device_id: str, token: str, now: int) -> None:
-    txn.execute(
-        "INSERT INTO usir_common_service_account"
-        " (user_id, device_id, access_token, created_ts) VALUES (?, ?, ?, ?)"
-        " ON CONFLICT (user_id) DO UPDATE SET device_id = excluded.device_id,"
-        " access_token = excluded.access_token, created_ts = excluded.created_ts",
-        (user_id, device_id, token, now),
-    )
 
 
 # ---------------------------------------------------------------------------
@@ -406,13 +378,14 @@ class SynapseAdminClient:
         )
 
 
-async def exempt_service_account(
+async def set_up_service_account(
     admin: SynapseAdminClient,
     service: ServiceAccount,
     sleep: Callable[[float], Awaitable[None]],
-    delays: tuple[float, ...] = EXEMPT_RETRY_DELAYS_S,
+    delays: tuple[float, ...] = SET_UP_RETRY_DELAYS_S,
 ) -> None:
-    """Exempt the service account from Synapse's rate limits; part of start-up.
+    """Exempt the service account from Synapse's rate limits and log out the devices it
+    had before this start; part of start-up.
 
     Tries again while the admin API cannot be reached or answers 5xx, then gives up
     with ``ServiceAccountError``: start-up fails, which says loudly that
@@ -421,6 +394,9 @@ async def exempt_service_account(
     for delay in (*delays, None):
         try:
             await admin.exempt_from_rate_limits(service.user_id)
+            devices = await admin.list_devices(service.user_id)
+            before = [device_id for device_id in devices if device_id != service.device_id]
+            await admin.logout_devices(service.user_id, before)
             return
         except AdminApiError as e:
             if e.code < 500:
@@ -432,7 +408,7 @@ async def exempt_service_account(
             reason = type(e).__name__
         if delay is None:
             raise ServiceAccountError(
-                f"could not exempt {service.user_id} from rate limits ({reason}):"
+                f"could not set up {service.user_id} through the admin API ({reason}):"
                 " is admin_api_base_url the local listener?"
             )
         logger.info("the Synapse admin API is not ready (%s); trying again in %ss", reason, delay)

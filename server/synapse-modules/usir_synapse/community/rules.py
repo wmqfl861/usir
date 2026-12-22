@@ -69,6 +69,10 @@ class Limits:
     max_retention_days: int = 365
 
 
+#: What is in effect of accepted events that a later one made void, by type and state key.
+type Leftovers = dict[tuple[str, str], dict[str, Any]]
+
+
 @dataclass(frozen=True)
 class Desired:
     """The accepted desired state of one community."""
@@ -108,11 +112,13 @@ class Desired:
             if mute.until_ts is not None and mute.active(now_ms) and self.role(user) is Role.MEMBER
         }
 
-    def apply(self, event_type: str, state_key: str, value: Any) -> tuple[Desired, list[str]]:
-        """The state with one accepted event applied, and the mutes it voids.
+    def apply(self, event_type: str, state_key: str, value: Any) -> tuple[Desired, Leftovers]:
+        """The state with one accepted event applied, and what that leaves of others.
 
-        A mute whose target becomes the owner or an admin is void and stays so: the
-        reconciler lifts it, so a later demotion does not bring it back.
+        A mute whose target becomes the owner or an admin is void, and an admin who becomes
+        the owner leaves the list of admins. Both for good, so the reconciler writes what is
+        left over those events: a later demotion does not bring the mute back, and an owner
+        who hands the community on keeps no rights (R06-20).
         """
         if event_type == ev.SETTINGS:
             new = replace(self, settings=value, encrypted=self.encrypted or value.encrypted)
@@ -138,10 +144,15 @@ class Desired:
             new = replace(self, dissolved=value)
         else:
             raise ValueError(f"{event_type} is not a desired-state event")
+        left: Leftovers = {}
+        if new.owner in new.roles.admins:
+            new = replace(new, roles=ev.Roles(tuple(a for a in new.roles.admins if a != new.owner)))
+            left[(ev.ROLES, "")] = new.roles.content()
         voided = sorted(user for user in new.mutes if new.role(user) is not Role.MEMBER)
         if voided:
             new = replace(new, mutes={u: m for u, m in new.mutes.items() if u not in voided})
-        return new, voided
+            left.update(((ev.MUTE, ev.mute_state_key(u)), ev.NO_MUTE.content()) for u in voided)
+        return new, left
 
 
 #: Space membership of a user (join, invite, leave, ban, knock) or None.
@@ -278,6 +289,8 @@ def neutral_content(event_type: str) -> dict[str, Any] | None:
         return ev.MuteAll(False).content()
     if event_type == ev.LISTING:
         return ev.Listing(False).content()
+    if event_type == ev.JOIN_QUESTION:
+        return ev.NO_QUESTION.content()
     return None
 
 

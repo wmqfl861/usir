@@ -90,7 +90,7 @@ from usir_synapse.governance.evidence import (
     parse_evidence,
 )
 from usir_synapse.governance.guard import CREATE, MEMBER, server_of
-from usir_synapse.governance.media import SERVER_NAME_RE
+from usir_synapse.governance.servers import valid_server_name
 
 if TYPE_CHECKING:
     from usir_synapse.common.migrations import DatabaseRunner
@@ -210,11 +210,7 @@ def parse_target(raw: Any) -> Target:
         space_id, server_name = community.get("space_id"), community.get("server_name")
         if not isinstance(space_id, str) or not valid_room_id(space_id):
             raise invalid("target")
-        if (
-            not isinstance(server_name, str)
-            or len(server_name) > 255
-            or SERVER_NAME_RE.fullmatch(server_name) is None
-        ):
+        if not valid_server_name(server_name):
             raise invalid("target")
         return CommunityTarget(space_id, server_name)
     if kind == "dm":

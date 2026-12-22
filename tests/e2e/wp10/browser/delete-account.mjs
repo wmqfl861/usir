@@ -14,10 +14,12 @@
 // web/site/tools/serve.ts. Registers five accounts of this run on hs1 the way the app
 // does: by email (Mailpit), by phone (the SMS stand-in, a number set aside for fiction),
 // with Google and with Apple (the stand-ins), and one more by email that owns a
-// community. Then, in the page only: the email account asks for a code too soon after
-// its registration and is told how long to wait; each of the four is verified again
-// and deleted, and the owner is refused until the community is dissolved, with the
-// same verification. For each one the account the page names is the one registered,
+// community; the first email account gets a login passphrase. Then, in the page only:
+// the email account asks for a code too soon after its registration and is told how long
+// to wait, and once its code is right the page asks for the passphrase, and says so when
+// it is wrong; each of the four is verified again and deleted, and the owner is refused
+// until the community is dissolved, with the same verification. For each one the account
+// the page names is the one registered,
 // the account still has exactly its one device when the page has verified it, and
 // afterwards its token no longer works and the back end shows it deactivated. The key
 // identity gets only the way to delete in the app, and the page has nowhere to type a
@@ -25,7 +27,8 @@
 // Across the run: the browser talks only to the site, to hs1's four auth endpoints and
 // to the stand-ins' sign-in pages; no address, code, token or credential is in any URL;
 // the site never sees what comes after "#"; the page breaks no part of its content
-// security policy, sets no cookie and fills no web storage.
+// security policy, sets no cookie and fills no web storage. The passphrase counts among
+// what is in no URL.
 // Sends four email codes and two SMS from this machine's address (hs1 sends ten an hour
 // of each). About 90 seconds, most of it the minute hs1 asks between two codes to one
 // address. Never prints addresses, numbers, codes, tokens, links or cookies.
@@ -41,15 +44,11 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 import { createSiteServer } from "../../../../web/site/tools/serve.ts";
+import { AUTH, COOKIE, call, FAKES, HS1, need, registrar, sleep } from "./accounts.mjs";
 
 const ROOT = fileURLToPath(new URL("../../../../", import.meta.url));
-const HS1 = "http://127.0.0.1:8008";
 const SERVER_NAME = "hs1.usir.test";
-const FAKES = "http://127.0.0.1:8090";
-const MAILPIT = "http://127.0.0.1:8025";
-const AUTH = "/_usir/client/v1/auth";
 const ADMIN = "/_usir/admin/v1";
-const COOKIE = "usir_admin_session";
 /** server/deploy/dev/synapse/common.yaml: the system components' and the web clients' IDs. */
 const CLIENT_IDS = {
   google: ["dev-android.apps.googleusercontent.com", "dev-web.apps.googleusercontent.com"],
@@ -96,121 +95,7 @@ const keep = (value) => {
   secrets.add(value);
   return value;
 };
-const b64url = (bytes) => Buffer.from(bytes).toString("base64url");
-const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
-
-/** A call to hs1, the stand-ins or Mailpit; answers are never printed. */
-async function call(method, url, { body, token, cookie } = {}) {
-  const headers = { Accept: "application/json" };
-  if (body !== undefined) headers["Content-Type"] = "application/json";
-  if (token) headers.Authorization = `Bearer ${token}`;
-  if (cookie) headers.Cookie = `${COOKIE}=${cookie}`;
-  const answer = await fetch(url, {
-    method,
-    headers,
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  const text = await answer.text();
-  let json = {};
-  try {
-    json = text ? JSON.parse(text) : {};
-  } catch {
-    json = {};
-  }
-  return { status: answer.status, json };
-}
-
-function need(step, answer) {
-  if (answer.status !== 200) {
-    throw new Error(
-      `set-up step failed: ${step}: http ${answer.status} ${answer.json.errcode ?? ""}`,
-    );
-  }
-  return answer.json;
-}
-
-/** A solved challenge for `method`, by the stand-ins' helper. */
-async function solved(method) {
-  const puzzle = need(
-    "challenge",
-    await call("POST", `${HS1}${AUTH}/challenge`, { body: { v: 1, method } }),
-  );
-  const answer = need("solve", await call("POST", `${FAKES}/_fake/pow`, { body: puzzle.params }));
-  return { challenge_id: puzzle.challenge_id, solution: answer.solution };
-}
-
-/** Polls until `find` gives something, for codes on their way. */
-async function arrive(what, find) {
-  const until = Date.now() + WAIT_MS;
-  while (Date.now() < until) {
-    const found = await find();
-    if (found !== null) return found;
-    await sleep(300);
-  }
-  throw new Error(`no ${what} within ${WAIT_MS / 1000} s`);
-}
-
-function codeOf(text) {
-  const codes = new Set(text.match(/\b[0-9]{6}\b/g) ?? []);
-  if (codes.size !== 1) throw new Error(`a message with ${codes.size} different codes`);
-  return keep([...codes][0]);
-}
-
-/** The newest email to `address` after `since`, and it is deleted from Mailpit. */
-async function emailCode(address, since) {
-  return arrive("email", async () => {
-    const found = need(
-      "mailpit search",
-      await call("GET", `${MAILPIT}/api/v1/search?query=${q(`to:"${address}"`)}`),
-    );
-    const fresh = (found.messages ?? []).filter((m) => Date.parse(m.Created) >= since - 1000);
-    if (fresh.length === 0) return null;
-    const message = need(
-      "mailpit message",
-      await call("GET", `${MAILPIT}/api/v1/message/${fresh[0].ID}`),
-    );
-    await call("DELETE", `${MAILPIT}/api/v1/messages`, { body: { IDs: [fresh[0].ID] } });
-    return codeOf(message.Text ?? "");
-  });
-}
-
-/** The newest SMS to `number` after `since`. */
-async function smsCode(number, since) {
-  return arrive("SMS", async () => {
-    const found = need("sms list", await call("GET", `${FAKES}/_fake/sms?to=${q(number)}`));
-    const fresh = (found.messages ?? []).filter((m) => m.received_ts >= since - 1000);
-    return fresh.length === 0 ? null : codeOf(fresh[fresh.length - 1].text);
-  });
-}
-
-/** m.login.token with the granted device: the account's token, ID and devices. */
-async function session(result) {
-  const login = need(
-    "token login",
-    await call("POST", `${HS1}/_matrix/client/v3/login`, {
-      body: { type: "m.login.token", token: result.login_token, device_id: result.device_id },
-    }),
-  );
-  return { userId: login.user_id, token: keep(login.access_token), deviceId: login.device_id };
-}
-
-async function registerByCode(kind, address) {
-  const since = Date.now();
-  const started = need(
-    `${kind} start`,
-    await call("POST", `${HS1}${AUTH}/${kind}/start`, {
-      body: { v: 1, address, challenge: await solved(kind) },
-    }),
-  );
-  const code = kind === "email" ? await emailCode(address, since) : await smsCode(address, since);
-  const result = need(
-    `${kind} verify`,
-    await call("POST", `${HS1}${AUTH}/${kind}/verify`, {
-      body: { v: 1, session_id: started.session_id, code },
-    }),
-  );
-  return { ...(await session(result)), newAccount: result.new_account, sentAt: since };
-}
+const { solved, emailCode, smsCode, session, registerByCode } = registrar(keep);
 
 /** C7: base64url(SHA-256(label ‖ the 32 bytes ‖ server name)). */
 function nonce(label, b64, serverName) {
@@ -357,6 +242,14 @@ try {
       throw new Error(`set-up step failed: the ${what} account of this run is not new`);
     }
   }
+  const passphrase = keep(`e2e ${stamp} 登录保护口令`);
+  need(
+    "login passphrase",
+    await call("PUT", `${HS1}${AUTH}/login_guard`, {
+      token: accounts.email.token,
+      body: { v: 1, passphrase },
+    }),
+  );
   const community = need(
     "community",
     await call("POST", `${HS1}/_usir/client/v1/communities`, {
@@ -484,7 +377,14 @@ try {
   check(
     "key identity: only the way to delete in the app, and nowhere to type a recovery phrase",
     (await page.textContent("#key")).includes("只能在 App 里注销") &&
-      JSON.stringify(fields) === JSON.stringify(["email-address", "phone-number", "code-input"]) &&
+      JSON.stringify(fields) ===
+        JSON.stringify([
+          "email-address",
+          "phone-number",
+          "code-input",
+          "guard-input",
+          "guard-show",
+        ]) &&
       (await page.$$eval("input", (all) => all.filter((f) => f.offsetParent !== null).length)) ===
         0 &&
       requests.length === sent,
@@ -524,7 +424,27 @@ try {
   await sleep(Math.max(0, accounts.email.sentAt + RESEND_MS - Date.now()));
   let since = await sendCode("email", email);
   check("email: the page sent a code", await visible("#code"));
-  await verifyCode(await emailCode(email, since));
+  await page.fill("#code-input", await emailCode(email, since));
+  await page.click("#code-verify");
+  await shown("#guard");
+  check(
+    "email: with a login passphrase the code is not enough, and the page asks for it, ready to type",
+    !(await visible("#confirm")) &&
+      (await page.evaluate(() => document.activeElement?.id)) === "guard-input" &&
+      (await page.getAttribute("#guard-input", "type")) === "password",
+  );
+  await page.keyboard.type(`${passphrase}x`);
+  await page.keyboard.press("Enter");
+  await shown("#problem");
+  check(
+    "email: a wrong passphrase deletes nothing, and the page says that it is wrong",
+    (await problem()) === "口令不对，请再试一次。" &&
+      (await visible("#guard")) &&
+      (await state(accounts.email)) === "active",
+  );
+  await page.fill("#guard-input", passphrase);
+  await page.click("#guard-verify");
+  await shown("#confirm");
   await verifiedWithoutDevice("email", accounts.email);
   check("email: confirmed, the page says the account is deleted", await confirm());
   await deleted("email", accounts.email);

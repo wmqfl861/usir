@@ -202,6 +202,8 @@ check(
 )
 e = send(HS3, dave, chat, "dave in the community")
 check("on: dave's message reaches alice", shown(chat, e, "dave in the community"))
+answer = got(private_chat(HS1, alice, bob_id.replace(":hs2.", ":HS2.")))
+check("on: a server name with capitals still belongs to no server", answer == REFUSED, answer)
 
 # Off again: also at once. What it does not undo is who is a member already.
 answer = got(interoperate_with_all(HS1, cookies[HS1], False))

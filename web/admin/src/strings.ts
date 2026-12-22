@@ -137,7 +137,8 @@ export const ACCOUNT_TEXT = {
   userIdLabel: "账号 ID",
   userIdPlaceholder: "@名字:服务器名",
   find: "查找",
-  badUserId: "这不是账号 ID，格式是 @名字:服务器名，名字只有小写字母、数字和 ._=/+-。",
+  badUserId:
+    "这不是账号 ID，格式是 @名字:服务器名，名字只有小写字母、数字和 ._=/+-，服务器名也不带大写字母。",
   list: "列出",
   suspendedList: "暂停中的账号",
   deactivatedList: "已停用的账号",
@@ -163,6 +164,15 @@ export const ACCOUNT_TEXT = {
   notLocal: "只能处理本服务器的账号。",
   invalid: "服务器不接受这个请求：服务账号不能暂停或停用，或者填写的内容不对。",
   notFound: "没有这个账号，或者它已经停用了，请刷新后再看。",
+  removeGuard: "关掉登录保护口令",
+  guardHints: [
+    "给忘了口令、手边又没有登录着的手机的人用。关掉以后，谁收得到这个账号的验证码，谁就能登录它，所以先核实来找你的是账号的主人，不是只拿到了号码或邮箱的人。",
+    "要当面或者视频确认，或者请认识本人的人这样确认。从这个号码打来的电话、发来的短信，从这个邮箱发来的信都不算证明。核实不了就不要关。",
+    "号码换了主人，新主人登录不了、来要求关掉的，也不要关：那等于把原来主人的账号交出去。",
+    "备注里只写怎样核实的，不要写姓名、号码和邮箱。",
+  ],
+  guardRemoved: "已经关掉。请本人马上登录，再在 App 里设一个新的口令。",
+  noGuard: "这个账号没有设登录保护口令。",
 } as const;
 
 export const ACCOUNT_STATES = {
@@ -475,7 +485,7 @@ export const ACTION_LABELS: Readonly<Record<string, string>> = {
   "account.note": "改暂停的账号的备注",
   "account.unsuspend": "恢复账号",
   "account.deactivate": "停用账号",
-  "account.remove_login_guard": "去掉账号的登录保护",
+  "account.remove_login_guard": "关掉账号的登录保护口令",
   "community.close": "关闭社群",
   "community.block": "屏蔽社群",
   "community.note": "改屏蔽的社群的备注",
@@ -541,6 +551,13 @@ export function accountNotice(error: unknown): string {
     }
   }
   return adminNotice(error);
+}
+
+/** What to tell the operator when the login passphrase could not be removed. */
+export function loginGuardNotice(error: unknown): string {
+  return error instanceof ApiError && error.status === 404
+    ? ACCOUNT_TEXT.noGuard
+    : accountNotice(error);
 }
 
 /** What to tell the operator about a failed call on a community. */

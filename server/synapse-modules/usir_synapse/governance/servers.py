@@ -8,6 +8,12 @@ contracts/http/admin-governance.yaml) and, unless the tunable
 the U社 module in ``GET /_usir/public/v1/version``. The probe is a compatibility
 check, not a security boundary: any server can answer it falsely.
 
+A server whose name is not in lower case is never dealt with, whatever the tunable says.
+Matrix allows such names and tells servers apart by them, while the contracts know
+lower-case names only (``server_name`` in contracts/events/defs.schema.json), so that a
+server and its users have one name each. Once inside, nobody could mute or report such a
+user, and by changing the capitals one server could pass for many.
+
 Decisions come from memory, so the hot paths (every federated event) never wait:
 the block list is loaded at start and re-read every minute (the first version runs in
 one process, like the tunables), and probe answers are kept a day when they show the
@@ -22,7 +28,7 @@ import logging
 import re
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, TypeGuard
 
 from usir_synapse.common.migrations import DatabaseRunner
 
@@ -34,9 +40,19 @@ PROBE_OK_TTL_MS = 24 * 60 * 60 * 1000
 PROBE_OTHER_TTL_MS = 60 * 60 * 1000
 MAX_PROBED = 10_000
 
+_SERVER_NAME_RE = re.compile(r"([a-z0-9.-]+|\[[0-9a-f:.]+\])(:[0-9]{1,5})?")
 _ENTRY_RE = re.compile(r"(\*\.)?[a-z0-9.-]+|\[[0-9a-f:.]+\]")
 _HOST_RE = re.compile(r"\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9.-]+")
 _FEATURE_RE = re.compile(r"[a-z][a-z0-9_.]{0,63}")
+
+
+def valid_server_name(value: object) -> TypeGuard[str]:
+    """``ServerName`` of the contracts: a host in lower case, with or without a port."""
+    return (
+        isinstance(value, str)
+        and len(value) <= 255
+        and _SERVER_NAME_RE.fullmatch(value) is not None
+    )
 
 
 def valid_entry(entry: str) -> bool:
@@ -252,16 +268,20 @@ class ServerPolicy:
     def is_blocked(self, server_name: str) -> bool:
         return server_name != self.server_name and self.blocked.blocks(server_name)
 
-    def allowed(self, server_name: str) -> bool:
-        """From memory, never waits. An unprobed server is allowed and probed in the
-        background."""
+    def _known(self, server_name: str) -> bool | None:
+        """The answer, from memory; None when it takes a probe."""
         if server_name == self.server_name:
             return True
-        if self.blocked.blocks(server_name):
+        if not valid_server_name(server_name) or self.blocked.blocks(server_name):
             return False
         if self._interoperate_with_all():
             return True
-        known = self.probe.known(server_name)
+        return self.probe.known(server_name)
+
+    def allowed(self, server_name: str) -> bool:
+        """From memory, never waits. An unprobed server is allowed and probed in the
+        background."""
+        known = self._known(server_name)
         if known is None:
             if not self.probe.pending(server_name):
                 self._schedule_probe(server_name)
@@ -272,13 +292,7 @@ class ServerPolicy:
         """Like ``allowed`` but probes first when there is no fresh answer; for joins
         and invites, which a person waits for anyway. Unreachable counts as allowed:
         the join or invite then fails on its own."""
-        if server_name == self.server_name:
-            return True
-        if self.blocked.blocks(server_name):
-            return False
-        if self._interoperate_with_all():
-            return True
-        known = self.probe.known(server_name)
+        known = self._known(server_name)
         if known is None:
             known = await self.probe.probe(server_name)
         return known is not False

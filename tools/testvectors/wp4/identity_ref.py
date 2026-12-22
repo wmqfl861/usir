@@ -12,6 +12,7 @@ Signatures and canonical JSON come from usir_ref.py (contracts/formats/signing.m
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import re
 import hmac
@@ -364,6 +365,20 @@ def verify_rotation(obj: Any) -> str:
     return "valid"
 
 
+def _chain_shape(chain: list[Any]) -> str | None:
+    """Step 6 of a declaration, and its length: None when the shape is right, else the reason code."""
+    if len(chain) > MAX_CHAIN:
+        return "chain_too_long"
+    for item in chain:
+        if not isinstance(item, dict):
+            return "malformed"
+        if _newer_version(item.get("v")):
+            return "unsupported_version"
+        if not _rotation_shape_ok(item):
+            return "malformed"
+    return None
+
+
 def _declaration_shape(obj: dict[str, Any]) -> str | None:
     """None when the shape is right, else the reason code."""
     if not DECLARATION_FIELDS <= set(obj) <= DECLARATION_FIELDS | DECLARATION_OPTIONAL:
@@ -392,16 +407,7 @@ def _declaration_shape(obj: dict[str, Any]) -> str | None:
         return "malformed"
     if not isinstance(obj["chain"], list):
         return "malformed"
-    if len(obj["chain"]) > MAX_CHAIN:
-        return "chain_too_long"
-    for item in obj["chain"]:
-        if not isinstance(item, dict):
-            return "malformed"
-        if _newer_version(item.get("v")):
-            return "unsupported_version"
-        if not _rotation_shape_ok(item):
-            return "malformed"
-    return None
+    return _chain_shape(obj["chain"])
 
 
 def declaration_keys(obj: dict[str, Any]) -> list[bytes]:
@@ -411,41 +417,57 @@ def declaration_keys(obj: dict[str, Any]) -> list[bytes]:
     return [k for k in keys if k is not None]
 
 
-def verify_declaration(obj: Any, expected_user_id: str, actual_master_key: bytes) -> str:
-    """"valid" or the reason code, in the order of identity.md."""
+def _follow_chain(root_key: bytes, chain: list[dict[str, Any]]) -> tuple[str, list[bytes]]:
+    """Step 10: "valid" and the keys from the root key on, or the reason code."""
+    keys = [root_key]
+    for item in chain:
+        prev_key, new_key = _key(item["prev_key"]), _key(item["new_key"])
+        assert prev_key is not None and new_key is not None
+        if prev_key != keys[-1]:
+            return "chain_broken", keys
+        if new_key in keys:
+            return "chain_repeats_key", keys
+        if ref.verify(item, ROTATION_CTX, prev_key) != "valid":
+            return "chain_bad_signature", keys
+        keys.append(new_key)
+    return "valid", keys
+
+
+def _verify_signed_by_current(obj: Any, expected_user_id: str) -> tuple[str, list[bytes]]:
+    """Steps 1 to 12, without the cross-signing master key: "valid" and the keys of the chain, or the reason code."""
     if not isinstance(obj, dict) or not within_limits(obj):
-        return "malformed"
+        return "malformed", []
     if obj.get("ctx") != DECLARATION_CTX:
-        return "wrong_ctx"
+        return "wrong_ctx", []
     if _newer_version(obj.get("v")):
-        return "unsupported_version"
+        return "unsupported_version", []
     shape = _declaration_shape(obj)
     if shape is not None:
-        return shape
+        return shape, []
     if not _sig_ok(obj["sig"]) or not _sig_ok(obj[MASTER_SIG_FIELD]):
-        return "bad_sig_encoding"
+        return "bad_sig_encoding", []
     if obj["user_id"] != expected_user_id:
-        return "user_id_mismatch"
+        return "user_id_mismatch", []
     root_key = _key(obj["root_key"])
     current_key = _key(obj["current_key"])
     assert root_key is not None and current_key is not None
     if ref.parse_account_id(obj["user_id"])["id_part"] != ref.key_localpart(root_key)[1:]:
-        return "root_key_mismatch"
-    keys = [root_key]
-    for item in obj["chain"]:
-        prev_key, new_key = _key(item["prev_key"]), _key(item["new_key"])
-        assert prev_key is not None and new_key is not None
-        if prev_key != keys[-1]:
-            return "chain_broken"
-        if new_key in keys:
-            return "chain_repeats_key"
-        if ref.verify(item, ROTATION_CTX, prev_key) != "valid":
-            return "chain_bad_signature"
-        keys.append(new_key)
+        return "root_key_mismatch", []
+    result, keys = _follow_chain(root_key, obj["chain"])
+    if result != "valid":
+        return result, []
     if keys[-1] != current_key:
-        return "chain_broken"
+        return "chain_broken", []
     if ref.verify(obj, DECLARATION_CTX, current_key) != "valid":
-        return "bad_signature"
+        return "bad_signature", []
+    return "valid", keys
+
+
+def verify_declaration(obj: Any, expected_user_id: str, actual_master_key: bytes) -> str:
+    """"valid" or the reason code, in the order of identity.md."""
+    result, _ = _verify_signed_by_current(obj, expected_user_id)
+    if result != "valid":
+        return result
     master_key = _key(obj["cross_signing_master_key"])
     assert master_key is not None
     if not master_sig_ok(obj, master_key):
@@ -461,6 +483,95 @@ def verify_declaration_text(text: str, expected_user_id: str, actual_master_key:
     if obj is NOT_JSON:
         return "malformed"
     return verify_declaration(obj, expected_user_id, actual_master_key)
+
+
+# ---------------------------------------------------------------------------
+# A device's own chain: the two secrets, and the account's declaration
+
+#: The secrets of Matrix secret storage that hold the chain, under the current seed's key.
+IDENTITY_CHAIN_SECRET = "org.usir.identity_chain"
+KEY_ROTATION_SECRET = "org.usir.key_rotation"
+IDENTITY_CHAIN_FIELDS = frozenset({"v", "chain"})
+KEY_ROTATION_FIELDS = frozenset({"v", "chain", "backups"})
+MAX_OLD_BACKUPS = 8
+
+
+def matrix_key(value: Any) -> bytes | None:
+    """32 bytes as Matrix writes private keys: standard base64, read with or without padding; or None."""
+    if not isinstance(value, str):
+        return None
+    unpadded = value[:-1] if len(value) == 44 and value.endswith("=") else value
+    if len(unpadded) != 43 or not re.fullmatch(r"[A-Za-z0-9+/]+", unpadded):
+        return None
+    decoded = base64.b64decode(unpadded + "=")
+    # Python drops the unused low bits; written otherwise than its bytes encode, it is refused.
+    return decoded if base64.b64encode(decoded).decode() == unpadded + "=" else None
+
+
+def _own_chain(chain: list[Any], user_id: str, current_key: bytes) -> tuple[str, list[bytes]]:
+    """Steps 4 to 7: "valid" and the keys from the root key on, or the reason code."""
+    shape = _chain_shape(chain)
+    if shape is not None:
+        return shape, []
+    root_key = _key(chain[0]["prev_key"])
+    assert root_key is not None
+    if ref.parse_account_id(user_id)["id_part"] != ref.key_localpart(root_key)[1:]:
+        return "root_key_mismatch", []
+    result, keys = _follow_chain(root_key, chain)
+    if result != "valid":
+        return result, []
+    return ("valid", keys) if keys[-1] == current_key else ("chain_broken", [])
+
+
+def _secret(text: str, fields: frozenset[str]) -> tuple[str, dict[str, Any]]:
+    """Steps 1 to 3 without the backups: "valid" and the object, or the reason code."""
+    obj = parse_text(text)
+    if not isinstance(obj, dict):
+        return "malformed", {}
+    if _newer_version(obj.get("v")):
+        return "unsupported_version", {}
+    if set(obj) != fields or not (_is_int(obj["v"]) and obj["v"] == 1):
+        return "malformed", {}
+    if not isinstance(obj["chain"], list) or not obj["chain"]:
+        return "malformed", {}
+    return "valid", obj
+
+
+def read_identity_chain(text: str, user_id: str, current_key: bytes) -> tuple[str, list[bytes]]:
+    """The secret org.usir.identity_chain: "valid" and the keys of the chain, or the reason code."""
+    result, obj = _secret(text, IDENTITY_CHAIN_FIELDS)
+    return _own_chain(obj["chain"], user_id, current_key) if result == "valid" else (result, [])
+
+
+def read_key_rotation(
+    text: str, user_id: str, current_key: bytes
+) -> tuple[str, list[bytes], list[tuple[str, bytes]]]:
+    """The secret org.usir.key_rotation: "valid", the keys of the chain and the old backups, or the reason code."""
+    result, obj = _secret(text, KEY_ROTATION_FIELDS)
+    if result != "valid":
+        return result, [], []
+    items = obj["backups"]
+    if not isinstance(items, list) or len(items) > MAX_OLD_BACKUPS:
+        return "malformed", [], []
+    backups = []
+    for item in items:
+        if not isinstance(item, dict) or set(item) != {"version", "key"}:
+            return "malformed", [], []
+        key = matrix_key(item["key"])
+        if not isinstance(item["version"], str) or not item["version"] or key is None:
+            return "malformed", [], []
+        backups.append((item["version"], key))
+    result, keys = _own_chain(obj["chain"], user_id, current_key)
+    return (result, keys, backups) if result == "valid" else (result, [], [])
+
+
+def chain_from_declaration(obj: Any, user_id: str, current_key: bytes) -> tuple[str, list[bytes]]:
+    """The own chain in the account's declaration: "valid" and its keys, or the reason code. What the
+    declaration says about the cross-signing master key does not matter here."""
+    result, keys = _verify_signed_by_current(obj, user_id)
+    if result != "valid":
+        return result, []
+    return ("valid", keys) if keys[-1] == current_key else ("chain_broken", [])
 
 
 def compare_chains(known: list[bytes] | None, seen: list[bytes]) -> str:

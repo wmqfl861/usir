@@ -4,7 +4,7 @@
 openapi: 3.1.0
 info:
   title: U社 admin API - governance
-  version: 0.4.0
+  version: 0.4.1
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -715,7 +715,14 @@ components:
       name: server_name
       in: path
       required: true
-      schema: {$ref: 'common.yaml#/components/schemas/ServerName'}
+      description: >
+        The server name exactly as the mxc:// URI writes it. Unlike a ServerName it may
+        have capitals: anyone can post such a URI, and Synapse keeps the file under the
+        name as written.
+      schema:
+        type: string
+        maxLength: 255
+        pattern: '^([A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(:[0-9]{1,5})?$'
     MediaId:
       name: media_id
       in: path

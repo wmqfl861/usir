@@ -157,7 +157,11 @@ jobs:
 
   summary:
     name: summary
-    if: always()
+    # Also after a job that failed or ran into its time limit, but not in a run
+    # that a newer one of the same PR cancels. With always() such a run reports
+    # a failure that nobody has to look into, and the newer run waits until a
+    # machine has done so.
+    if: ${{ !cancelled() }}
     needs: [plan, policy, contracts, server, directory, core, app, web, tools]
     runs-on: ubuntu-24.04
     timeout-minutes: 5

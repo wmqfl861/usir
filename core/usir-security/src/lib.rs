@@ -18,6 +18,8 @@
 //!   the keys they derive (`identity.md`);
 //! - [`declaration`]: identity declarations, rotation statements and the
 //!   rotation chain (`identity.md`);
+//! - [`own_chain`]: this device's own rotation chain, and where a restored
+//!   phone reads it (`identity.md`);
 //! - [`rotation_proof`]: the proof of possession of a new key that goes with
 //!   a rotation to the server (`identity.md`);
 //! - [`key_login`] and [`key_reauth`]: the signatures of a key login and of a
@@ -47,6 +49,7 @@ pub mod key_reauth;
 pub mod links;
 pub mod mnemonic;
 pub mod oidc_nonce;
+pub mod own_chain;
 pub mod rotation_proof;
 pub mod sealed;
 pub mod seed;

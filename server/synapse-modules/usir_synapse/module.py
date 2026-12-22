@@ -19,9 +19,10 @@ homeserver.yaml::
 
 Loading builds the shared ``ModuleContext`` and calls ``setup(ctx, section)`` of every
 enabled sub-package. Start-up then continues in the background: migrations (main
-process only), stored tunables, the service account and its exemption from Synapse's
-rate limits (main process only; the exemption goes through the admin API on the local
-listener, which may take a moment to come up), then each sub-package's start:
+process only), stored tunables, the service account (main process only: a new token, then
+its exemption from Synapse's rate limits and the logout of its earlier devices, through
+the admin API on the local listener, which may take a moment to come up), then each
+sub-package's start:
 ``start()`` of the object its ``setup`` returned, if it has one, else the sub-package's
 own ``start(ctx)``, if it has one. Until it finishes, /_usir requests wait; if it fails,
 they answer 503 and the error is logged.
@@ -38,7 +39,7 @@ from synapse.module_api import ModuleApi
 
 from usir_synapse.common.context import ModuleContext, UsirConfig, build_context, parse_config
 from usir_synapse.common.migrations import migrate, package_migrations
-from usir_synapse.common.service import HttpSender, exempt_service_account
+from usir_synapse.common.service import HttpSender, set_up_service_account
 from usir_synapse.common.state import StateStore
 
 logger = logging.getLogger(__name__)
@@ -83,7 +84,7 @@ class UsirModule:
             await ctx.tunables.load()
             if ctx.is_main_process:
                 await ctx.service.ensure()
-                await exempt_service_account(ctx.admin, ctx.service, ctx.api.sleep)
+                await set_up_service_account(ctx.admin, ctx.service, ctx.api.sleep)
             for name, sub, part in self._subpackages:
                 start = getattr(part, "start", None)
                 if start is not None:

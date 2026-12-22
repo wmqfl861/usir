@@ -43,20 +43,21 @@ U社 的官网，归 WP10。全部是静态页面，构建到 `dist/`，不需�
 做法照 [contracts/formats/links.md](../../contracts/formats/links.md)。三个页面都只在浏览器本地读井号后面的内容，不发请求、不存东西、不打印；井号后面的内容本来也不会随请求发给官网。
 
 - `/u` 和 `/c`：手机上装了 App 时，系统按这两个路径直接把链接交给 App，看到页面的是没装 App 或者在浏览器里打开的人。页面按 links.md 的解析顺序读链接（`src/links.ts`：先去掉首尾的五种空白；密钥身份的用户链接有三段，最后一段是当前密钥，别的账号两段；服务器名只认小写；段首的字节序标记不丢），和核心库对 `contracts/testvectors/links/links.json` 里 65 条网页链接的结果逐条一致；读得出的显示账号 ID 或服务器名，给出“在 U社 里打开”（同样的井号后面的内容，换成 `usir://u#`、`usir://c#`）和下载；读不出的只给下载。页面按自己的种类（`<body data-kind>`）读，不看部署在哪个主机和路径上；井号后面单独变了也重新读。
-- `/oidc`：先用 `history.replaceState` 把井号后面的内容从地址栏和历史里去掉，再原样打开 `usir://oidc#<井号后面的全部内容>`；系统没有自动打开 App 时，页面上的按钮做同样的事。页面不解析这些内容，`state` 由 App 核对。
+- `/oidc`：先用 `history.replaceState` 把井号后面的内容从地址栏和历史里去掉，再把它原样交还 App；系统没有自动打开 App 时，页面上的按钮做同样的事。安卓上用写明包名的链接 `intent://oidc#Intent;scheme=usir;package=<app_id>;S.fragment=<再编码一次的全部内容>;end`，系统只交给这个包名的 App，别的登记了 `usir://` 的应用拿不到登录结果；别的系统没有这种链接，用 `usir://oidc#<井号后面的全部内容>`。网址里问号后面的内容一律不转交。页面不解析这些内容，`state` 由 App 核对。是不是安卓看三样（`src/oidc.ts` 的 `onAndroid`）：Chromium 报的平台，浏览器标识里的 Android，或者带触摸屏的 Linux，因为要求桌面版页面的平板只说自己是 Linux。
 
 ## 注销账号的网页入口
 
 Google Play 要求网页上也能注销账号（需求文档 R04-16）。页面照 WP1 的接口（[contracts/http/client-auth.yaml](../../contracts/http/client-auth.yaml) 的 `reauth/start`、`reauth/verify` 和 `deactivate`）做，脚本是 `src/deletion.ts`：
 
 1. 选注册时用的方式。邮箱和手机号：浏览器先向服务器要一道人机验证的题（`challenge`），在本地算出答案（`src/pow.ts`，Argon2id，见下），连同地址或号码交给 `reauth/start`（`purpose` 是 `deactivate`，不带账号 ID，账号由地址或号码找到），再把收到的 6 位验证码交给 `reauth/verify`。手机号要带 `+` 和国家或地区代码，页面不猜；全角字符、空格、横线和括号都可以。
+   账号设了登录保护口令时，服务器在验证码对了以后答 `USIR_AUTH_LOGIN_GUARD_REQUIRED`，页面这才问口令，再把同一个验证码连同口令发一次（`login_guard`，照输入的原样，空格不去掉）；这个验证码只留在内存里，验证通过、过期或者换一种方式就清掉。口令不对时留在这一步，页面说再试一次，或者说要等多久；默认遮住，可以勾选“显示口令”。忘了口令的人只能在登录着的手机上换一个，或者找服务器的运营者关掉，页面上这样写着。
 2. Google 和 Apple：`reauth/start` 给一个 32 字节的 `reauth_id`，页面用它算出二次验证的随机数（[contracts/formats/oidc-nonce.md](../../contracts/formats/oidc-nonce.md)，`src/reauth.ts`），按 [links.md](../../contracts/formats/links.md) 的网页流程打开 Google 或 Apple 的登录页（Google 另带 `prompt=select_account`，让人自己选账号）；登录后带着身份令牌回到这一页的井号后面。页面先用 `history.replaceState` 把它从地址栏和历史里去掉，再按核心库的读法读出来，交给 `reauth/verify`。页面不存东西，离开的这一会儿什么也记不住，所以 `state` 就是 `reauth_id` 本身：回来时用它核对；它只是服务器给的一次性随机数，没有用这个 `reauth_id` 算出随机数的身份令牌，拿到它也没用，凭证最后还要本人看过账号、点了确认才会用掉。
 3. 验证通过后，页面显示要注销的账号 ID 和这次验证的有效时间（10 分钟），本人确认后带凭证调 `deactivate`。名下还有社群时服务器拒绝（`USIR_AUTH_OWNS_COMMUNITIES`），页面说有几个社群、验证到几点仍然有效；在 App 里转让或解散以后回来再点一次就行，凭证没有用掉。
-4. 密钥身份的账号只能在 App 里注销：选这一项只看到回 App 注销的指引，页面上只有邮箱、手机号和验证码三个输入框，没有可以输入助记词或选密钥文件的地方。
+4. 密钥身份的账号只能在 App 里注销：选这一项只看到回 App 注销的指引。页面上能输入的只有邮箱、手机号、验证码和登录保护口令，没有可以输入助记词或选密钥文件的地方；问口令的那一步写明口令不是助记词，任何网站上都不要输入助记词。
 
 这几步都不登录，所以注销的过程不产生新的设备。服务器的每种拒绝都有对应的说明（验证码错了还能试几次、发送太频繁要等多久、这个邮箱在这台服务器上没有账号等），服务器自己的 `error` 文字只供调试，不显示。没有 JavaScript 时，页面只说怎样在 App 里注销。
 
-把什么发给谁：页面只连构建时定下的那台服务器的客户端接口（内容安全策略里唯一的 `connect-src`），发去邮箱地址或手机号、人机验证的答案、验证码，或者 Google、Apple 的身份令牌，再加上验证得到的凭证；请求不带 Cookie 和 Referer，不用缓存，不跟随跳转。Google 和 Apple 收到的是登录请求本身：客户端 ID、回到哪一页、随机数和 `state`。官网自己只收到打开页面的那一次请求，井号后面的内容不会发给它。页面不往存储里放东西，不打印。
+把什么发给谁：页面只连构建时定下的那台服务器的客户端接口（内容安全策略里唯一的 `connect-src`），发去邮箱地址或手机号、人机验证的答案、验证码和登录保护口令（账号设了才问），或者 Google、Apple 的身份令牌，再加上验证得到的凭证；请求不带 Cookie 和 Referer，不用缓存，不跟随跳转。Google 和 Apple 收到的是登录请求本身：客户端 ID、回到哪一页、随机数和 `state`。官网自己只收到打开页面的那一次请求，井号后面的内容不会发给它。页面不往存储里放东西，不打印。
 
 人机验证：Argon2id 用 [@noble/hashes](https://github.com/paulmillr/noble-hashes)（MIT），纯 JavaScript，不用 WebAssembly，所以内容安全策略不用放宽。按 WP1 现在的默认值（8 MiB，难度 5，平均 32 次）在电脑上不到一秒，手机上要几秒；每算一次就让页面喘口气，显示算了多少次。服务器给的参数超出约定时页面不算，请人在 App 里注销；题目在算完之前过期就换一道，最多三道。
 
@@ -93,7 +94,8 @@ base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'; trusted
 任何静态文件服务器都行，但要照 `tools/rules.ts` 的规则，`npm run serve` 和测试用的就是它：
 
 - 地址和文件一一对应，见上表。`/u`、`/c`、`/oidc`、`/download` 这些地址直接给出对应的 `.html`，不跳转到带斜杠或带 `.html` 的地址（App 登记的是 `/u`、`/c`、`/oidc` 这三个整段路径）；`/u/`、`/u.html`、`/index` 都是 404。`/en` 和 `/en/` 都给 `en/index.html`。
-- 每个响应都带：`Content-Security-Policy: frame-ancestors 'none'`、`Referrer-Policy: no-referrer`、`X-Content-Type-Options: nosniff`、`Cross-Origin-Opener-Policy: same-origin`。不要再加带 `script-src` 或 `style-src` 的策略，两份策略同时生效时页面的脚本和样式会被挡住。
+- 每个响应都带：`Content-Security-Policy: frame-ancestors 'none'`、`Referrer-Policy: no-referrer`、`X-Content-Type-Options: nosniff`、`Cross-Origin-Opener-Policy: same-origin`。不要再加带 `script-src` 或 `style-src` 的策略，两份策略同时生效时页面的脚本和样式会被挡住；例外只有下一条的 `/oidc`。
+- `/oidc`、`/delete-account` 和 `/en/delete-account` 的响应另外带 `Cache-Control: no-store`：打开着的页面里有登录结果、邮箱地址或验证码，哪里都不留副本。`/oidc` 的 `Content-Security-Policy` 换成写全的一份（`tools/rules.ts` 的 `PAGE_HEADERS`，links.md 要求写在响应头里）：不许任何连接、表单和嵌入，只放行写在页面里的脚本和样式；页面自带的策略同时生效，再收窄到这次构建的那一份，所以这个响应头不用随构建改。
 - `/.well-known/` 下的两个文件按 `application/json` 给出，不跳转。
 - 不设 Cookie。HTTPS 和 HSTS 由前面的 TLS 入口负责。
 
@@ -145,7 +147,7 @@ npm run format        # Biome 改格式
 - `test/links.test.ts`：65 条网页向量，原样的和浏览器改写过的（WHATWG 网址解析会改协议和主机名的大小写、去掉首尾的空白、给一些字符加百分号编码）结果都和核心库一致；只认本官网的 `/u` 和 `/c`；长度按 UTF-8 字节算；首尾只去掉五种空白；密钥身份带当前密钥、别的账号不带；服务器名带大写的不合格；段首带字节序标记的不合格；很长的一串空白也只扫一遍。
 - `test/landing.test.ts`、`test/oidc.test.ts`：在 happy-dom 里用构建写出的同一份页面内容跑脚本：显示什么、给出什么链接、语言；`/oidc` 先改地址再打开 App，交还的内容和收到的一字不差，页面上看不到令牌；65 条向量逐条在页面上显示对。每个测试都把 `fetch`、`XMLHttpRequest`、`WebSocket`、`EventSource`、`sendBeacon`、图片、存储和控制台换成拒绝并记录的替身，最后检查一次都没用过。
 - `test/build.test.ts`：构建出的每个页面，策略在样式和脚本之前，哈希和内联的内容一致，没有 `unsafe-*`、`'self'`、通配和网址（注销页的 `connect-src` 正好是服务器的接口，别的页面没有这一项）；页面里没有 `src`、外部的 `<link>`、框架、表单、图片和事件属性，样式里没有 `@import` 和 `url()`；站内链接都指向存在的页面，带 `#` 的指向那一页上存在的小节；有脚本的只有三个和 App 配合的页面和注销页，脚本里没有存东西、打印、写 HTML、WebAssembly 的写法，只有注销页的脚本能 `fetch`；不让搜索引擎收录的只有和 App 配合的三页、找不到页面时的提示和草稿；首页是 `home.md` 的文字加上去下载页的按钮；为别的服务器构建时，注销页 `<body>` 里的值和策略跟着变，脚本不变。
-- `test/deletion.test.ts`：在 happy-dom 里用构建写出的注销页，服务器换成替身：四种方式各走一遍，每个请求带什么（`reauth/start` 不带账号 ID，请求不带 Cookie、Referer，不用缓存、不跟随跳转）；Google 和 Apple 的登录页地址和随机数，回来时先去掉地址栏里的答复、不在页面上显示令牌；取消、答复不完整时什么也不发；名下有社群时同一张凭证可以再试；服务器的每种拒绝显示的说明；人机验证的题过期就换、三道为止，超出约定的参数不算；重新发送要等服务器说的时间；连点两下只发一次；密钥身份只有指引，页面上只有三个输入框；中英文。
+- `test/deletion.test.ts`：在 happy-dom 里用构建写出的注销页，服务器换成替身：四种方式各走一遍，每个请求带什么（`reauth/start` 不带账号 ID，请求不带 Cookie、Referer，不用缓存、不跟随跳转）；Google 和 Apple 的登录页地址和随机数，回来时先去掉地址栏里的答复、不在页面上显示令牌；取消、答复不完整时什么也不发；名下有社群时同一张凭证可以再试；服务器的每种拒绝显示的说明；人机验证的题过期就换、三道为止，超出约定的参数不算；重新发送要等服务器说的时间；连点两下只发一次；设了登录保护口令的账号在验证码对了以后才问口令，同一个验证码连同口令再发一次，口令错了、要等、验证码过期时各回到哪一步，离开这一步就忘掉验证码和口令；密钥身份只有指引，页面上没有能输入助记词的地方；中英文。
 - `test/pow.test.ts`：人机验证对照约定里解好的样例（`client-auth.yaml` 的 `x-usir-solved-example`，从约定文件里读），找到的第一个答案、哈希、每一次尝试；超出约定的参数一次也不算。
 - `test/reauth.test.ts`：二次验证的随机数对照 `contracts/testvectors/oidc-nonce/reauth.json` 的全部样例；Google 和 Apple 的登录页地址；回来时的读法对照 `contracts/testvectors/links/links.json` 里全部 19 条回调的样例，和核心库一致。
 - `test/config.test.ts`：构建的环境变量，默认值、开发环境的值和让构建失败的值。

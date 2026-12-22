@@ -105,6 +105,15 @@ def test_quarantining_this_servers_copy_of_another_servers_file(admin: Admin) ->
     assert admin.actions() == [("ak", "media.quarantine", f"mxc://{THERE}/{COPY}", None)]
 
 
+def test_a_file_posted_under_a_server_name_in_capitals_can_be_quarantined(admin: Admin) -> None:
+    """Anyone can post such a link, and Synapse keeps the file under that very name."""
+    admin.api.add_media(COPY, server_name=THERE.upper())
+    assert admin.quarantine(THERE.upper(), COPY) == (200, {"v": 1})
+    assert admin.quarantined(THERE.upper(), COPY)
+    assert not admin.quarantined(THERE, COPY)
+    assert admin.actions() == [("ak", "media.quarantine", f"mxc://{THERE.upper()}/{COPY}", None)]
+
+
 def test_quarantining_a_quarantined_file_changes_nothing(admin: Admin) -> None:
     admin.quarantine(HERE, OWN)
     assert admin.quarantine(HERE, OWN, {"v": 1, "note": "again"}) == (200, {"v": 1})

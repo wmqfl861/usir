@@ -162,7 +162,7 @@ describe("finding accounts", () => {
     expect(root.textContent).not.toContain(A.badUserId);
     expect(found().textContent).toContain(ALICE);
     expect(found().textContent).toContain(A.created(formatTime(NOW - 40 * DAY)));
-    expect(page.buttons(found())).toEqual([A.suspend]);
+    expect(page.buttons(found())).toEqual([A.suspend, A.removeGuard]);
   });
 
   it("says when there is no such account, or it is another server's", async () => {
@@ -215,7 +215,7 @@ describe("suspending", () => {
       note: "群发广告",
     });
     await becomes("suspended");
-    expect(page.buttons(found())).toEqual([A.unsuspend, A.editNote, A.deactivate]);
+    expect(page.buttons(found())).toEqual([A.unsuspend, A.editNote, A.deactivate, A.removeGuard]);
     expect(found().textContent).toContain(A.inAppeal(formatTime(NOW + 30 * DAY)));
   });
 
@@ -251,7 +251,7 @@ describe("suspending", () => {
     await called(server, "DELETE", `${ALICE_PATH}/suspension`);
     expect(server.callsTo("DELETE", `${ALICE_PATH}/suspension`)[0]?.init.body).toBeUndefined();
     await becomes("active");
-    expect(page.buttons(found())).toEqual([A.suspend]);
+    expect(page.buttons(found())).toEqual([A.suspend, A.removeGuard]);
   });
 
   it("also changes the account where the list shows it", async () => {
@@ -268,6 +268,87 @@ describe("suspending", () => {
         ACCOUNT_STATES.active,
       ),
     );
+  });
+});
+
+describe("removing a forgotten login passphrase", () => {
+  const GUARD = `${ALICE_PATH}/login_guard`;
+
+  it("says what to make sure of first, then removes it with a note on how", async () => {
+    const server = new FakeServer();
+    nothingListed(server);
+    server.answer("DELETE", GUARD, 200, { v: 1 });
+    show(server);
+    await lookUp(server, account());
+
+    page.click(page.button(A.removeGuard, found()));
+    for (const hint of A.guardHints) {
+      expect(found().textContent).toContain(hint);
+    }
+    expect(server.callsTo("DELETE", GUARD)).toEqual([]);
+    page.type(found().querySelector("textarea"), " 当面核实 ");
+    page.submit(found().querySelector("form"));
+
+    expect(await called(server, "DELETE", GUARD)).toEqual({ v: 1, note: "当面核实" });
+    await vi.waitFor(() => expect(found().textContent).toContain(A.guardRemoved));
+    // The entry is as it was, and what is done next takes the message away.
+    expect(page.buttons(found())).toEqual([A.suspend, A.removeGuard]);
+    page.click(page.button(A.suspend, found()));
+    expect(found().textContent).not.toContain(A.guardRemoved);
+  });
+
+  it("is there for a suspended account too, and nothing happens when the operator cancels", async () => {
+    const server = new FakeServer();
+    nothingListed(server);
+    show(server);
+    await lookUp(server, suspended());
+
+    page.click(page.button(A.removeGuard, found()));
+    page.click(page.button(C.cancel, found()));
+    expect(page.buttons(found())).toContain(A.removeGuard);
+    expect(server.callsTo("DELETE", GUARD)).toEqual([]);
+  });
+
+  it("says when the account has none", async () => {
+    const server = new FakeServer();
+    nothingListed(server);
+    server.answer("DELETE", GUARD, 404, { errcode: "M_NOT_FOUND" });
+    show(server);
+    await lookUp(server, account());
+
+    page.click(page.button(A.removeGuard, found()));
+    page.submit(found().querySelector("form"));
+
+    expect(await called(server, "DELETE", GUARD)).toEqual({ v: 1 });
+    await vi.waitFor(() => expect(found().textContent).toContain(A.noGuard));
+    expect(found().textContent).not.toContain(A.guardRemoved);
+    page.click(page.button(C.cancel, found()));
+    page.click(page.button(A.suspend, found()));
+    expect(found().textContent).not.toContain(A.noGuard);
+  });
+
+  it("takes the message away when the suspension is lifted next", async () => {
+    const server = new FakeServer();
+    nothingListed(server);
+    server.answer("DELETE", GUARD, 200, { v: 1 });
+    show(server);
+    await lookUp(server, suspended());
+
+    page.click(page.button(A.removeGuard, found()));
+    page.submit(found().querySelector("form"));
+    await vi.waitFor(() => expect(found().textContent).toContain(A.guardRemoved));
+    server.answer("DELETE", `${ALICE_PATH}/suspension`, 200, { v: 1, account: account() });
+    page.click(page.button(A.unsuspend, found()));
+    await becomes("active");
+    expect(found().textContent).not.toContain(A.guardRemoved);
+  });
+
+  it("is not there for a deactivated account", async () => {
+    const server = new FakeServer();
+    nothingListed(server);
+    show(server);
+    await lookUp(server, account({ state: "deactivated", deactivated_ts: NOW - DAY }));
+    expect(page.buttons(found())).toEqual([]);
   });
 });
 

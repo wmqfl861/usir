@@ -223,6 +223,8 @@ def test_after_a_transfer_the_old_owner_has_no_rights_left(stamp: str) -> None:
     join_everything(heir, space_id, channels)
     join_everything(member, space_id, channels)
     rooms = (space_id, *channels.values())
+    status, body = owner.put_state(space_id, ROLES, "", {"v": 1, "admins": [heir.user_id]})
+    assert status == 200, body
     settings = owner.content(space_id, SETTINGS)
     status, body = owner.put_state(space_id, SETTINGS, "", {**settings, "owner": heir.user_id})
     assert status == 200, body
@@ -238,6 +240,12 @@ def test_after_a_transfer_the_old_owner_has_no_rights_left(stamp: str) -> None:
 
     wait_for("the power levels to follow the owner", moved, SETTLE_S)
     took("the power levels of the 4 rooms followed the new owner on both servers", transferred)
+
+    def off_the_list() -> bool:
+        return all(viewer.content(space_id, ROLES)["admins"] == [] for viewer in (heir, member))
+
+    # The heir was an admin and would be one again after handing the community on.
+    wait_for("the new owner to leave the list of admins", off_the_list, SETTLE_S)
     message = send(member, channels["general"], f"hello{stamp}")
     refused = {
         "settings": owner.put_state(space_id, SETTINGS, "", {**settings, "join_mode": "invite"}),

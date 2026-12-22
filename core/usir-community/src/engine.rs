@@ -15,9 +15,9 @@
 //!   server joins them itself, by the restricted rule, waiting out the
 //!   refusals of #76.
 //! - It accepts the invitation to a space the member applied to, and every
-//!   invitation to a room that a joined space lists as a channel; any other
-//!   invitation is left to the user. An invitation that comes before the
-//!   space lists its room is accepted once the space does.
+//!   invitation to a channel of a joined space; any other invitation is left
+//!   to the user. An invitation that comes before the space lists its room
+//!   is accepted once the space does.
 //! - In an encrypted community, a chat channel still without an invitation
 //!   24 hours after the member joined the space is joined without the
 //!   history ([`Engine::tick`]); announcements and group files wait for an
@@ -29,6 +29,23 @@
 //! - When the member joins a room it does not know, it checks whether the
 //!   room is a community's space and follows it if so, for example after an
 //!   invitation was accepted outside the engine.
+//!
+//! A channel is a room that the space's status lists and that the creator of
+//! the space created, the service account. The status alone comes from a
+//! server, which could list any room: a direct chat of the member, to get
+//! the rule of a community's channel onto it and add a reader, or a channel
+//! of another community, whose messages the next approval would then hand
+//! over. So the engine strikes off what another account created and what
+//! the archive has as a direct chat ([`SpaceState::disown`]): it sets no
+//! key rule there, joins and invites nobody, and leaves again what it had
+//! joined on the status's word. As long as it does not know who created a
+//! room, the engine accepts no invitation to it and hands over nothing in
+//! it, and the member can write nothing there. Two communities of one
+//! server have the same creator: into a room that both of them have had,
+//! this device invites nobody. Who created a room the member's own server
+//! says, and the device cannot check it yet. It keeps what it heard first
+//! ([`SpaceState::confirmed`]): a server that changes its word later takes
+//! no channel from its community. One that never told the truth does.
 //!
 //! The engine keeps its communities in the archive's module records
 //! ([`ARCHIVE_MODULE`]): the community, its space without the ordinary
@@ -101,7 +118,7 @@ use futures::future::{Either, select};
 use futures::lock::{Mutex as OpLock, MutexGuard as OpGuard};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use usir_types::archive::Mutation;
+use usir_types::archive::{ConversationKind, Mutation};
 use usir_types::error::codes;
 use usir_types::matrix::codes::RESTRICTED_JOIN_DENIED;
 use usir_types::matrix::{KeyRule, KeyRuleAlert, RoomEvent, SyncItem, ToDeviceEvent};
@@ -277,6 +294,15 @@ impl Followed {
     fn has_channel(&self, room: &RoomId) -> bool {
         self.channels.contains_key(room) || self.space.had_channel(room)
     }
+
+    /// `room` is no channel of the community ([`SpaceState::disown`]).
+    /// Whether the app had joined it as one.
+    fn disown(&mut self, room: &RoomId) -> bool {
+        self.space.disown(room);
+        self.channels
+            .remove(room)
+            .is_some_and(|s| s.membership == Some(Membership::Join) && s.joined_via != JoinedVia::Reconciler)
+    }
 }
 
 /// The member's state in a channel nothing is known of yet.
@@ -301,6 +327,9 @@ struct Inner {
     gave_up: BTreeSet<RoomId>,
     /// Rooms the member joined that are no community's space.
     not_spaces: BTreeSet<RoomId>,
+    /// The communities that a room was struck off, or confirmed as a channel
+    /// of ([`Engine::disown_foreign`]), for [`Engine::finish`].
+    sorted_out: BTreeSet<RoomId>,
     /// Servers that did not answer lately (C3 reachability).
     unreachable: BTreeSet<String>,
     /// When to try again what failed for a passing reason.
@@ -338,6 +367,15 @@ impl Inner {
         self.followed
             .get(space)
             .is_some_and(|f| f.space.membership_of(me) == Some(Membership::Join))
+    }
+
+    /// Whether `room`, which the service account of the community created,
+    /// may be another community's of the same server all the same: that one
+    /// has or had it as a channel too, or it is a community's space. Nothing
+    /// tells which of the two statuses is wrong.
+    fn disputed(&self, space: &RoomId, room: &RoomId) -> bool {
+        let mut others = self.followed.iter().filter(|(other, _)| *other != space);
+        self.followed.contains_key(room) || others.any(|(_, f)| f.has_channel(room))
     }
 
     /// What the member's app does with an invitation to `room`, by the
@@ -378,19 +416,10 @@ fn kept(space: &SpaceState, me: &UserId) -> SpaceState {
     space
 }
 
-fn dedup(updates: Vec<Update>) -> Vec<Update> {
-    let mut out: Vec<Update> = Vec::with_capacity(updates.len());
-    for update in updates {
-        if !out.contains(&update) {
-            out.push(update);
-        }
-    }
-    out
-}
-
 /// What sending invitations in one community needs, read under the lock.
 struct Inviting {
-    /// The listed channels in approval order.
+    /// The listed channels in approval order, without those that may be
+    /// another community's ([`Inner::disputed`]).
     order: Vec<ListedChannel>,
     encrypted: bool,
     history_visible: bool,
@@ -565,15 +594,15 @@ impl Engine {
             inner.reindex();
         }
         // Before anything that needs the server: until then the member can
-        // write in no encrypted channel.
+        // write in no channel.
         for space in &spaces {
-            self.ensure_key_rules(space).await;
+            self.ensure_all_key_rules(space).await;
         }
         let mut updates: Vec<Update> = spaces.iter().cloned().map(Update::Changed).collect();
         for space in &spaces {
             updates.extend(self.catch_up(space, true).await?);
         }
-        Ok(dedup(updates))
+        self.finish(updates).await
     }
 
     /// Starts following a community the account is in, for example one it
@@ -587,7 +616,7 @@ impl Engine {
         self.persist(&space).await?;
         let mut updates = vec![Update::Changed(space.clone())];
         updates.extend(self.follow_up(&space).await?);
-        Ok(dedup(updates))
+        self.finish(updates).await
     }
 
     /// Joins an open community, or accepts an invitation to a community.
@@ -606,7 +635,7 @@ impl Engine {
         self.persist(&space).await?;
         let mut updates = vec![Update::Changed(space.clone())];
         updates.extend(self.follow_up(&space).await?);
-        Ok(dedup(updates))
+        self.finish(updates).await
     }
 
     /// Applies to a community that asks for approval, with the answer to
@@ -626,7 +655,8 @@ impl Engine {
     }
 
     /// Leaves a community: its channels first, then its space. What the
-    /// phone holds stays; the community shows as left.
+    /// phone holds stays; the community shows as left. A room that may be
+    /// another community's channel ([`Self::own_channel`]) is not touched.
     pub async fn leave(&self, space: &RoomId) -> Result<Vec<Update>> {
         let _op = self.ops.lock().await;
         let rooms: Vec<RoomId> = {
@@ -644,7 +674,7 @@ impl Engine {
         for room in rooms {
             // A channel left in now is left by the reconciler once the
             // member is out of the space.
-            if self.matrix.leave(&room).await.is_ok() {
+            if self.own_channel(space, &room).await.is_ok() && self.matrix.leave(&room).await.is_ok() {
                 self.set_channel_membership(space, &room, Membership::Leave, None);
             }
         }
@@ -796,7 +826,7 @@ impl Engine {
             SyncItem::ToDevice(event) => self.on_to_device(event).await?,
             SyncItem::RoomAccountData { .. } | SyncItem::Knocked { .. } => Vec::new(),
         };
-        Ok(dedup(updates))
+        self.finish(updates).await
     }
 
     /// Joins the chat channels whose 24-hour fallback is due, without their
@@ -813,7 +843,7 @@ impl Engine {
         let now = self.clock.now();
         let mut updates = self.catch_up_all(now).await?;
         updates.extend(self.go_on_inviting(now).await?);
-        Ok(dedup(updates))
+        self.finish(updates).await
     }
 
     /// The part of [`Self::tick`] about the member's own channels.
@@ -1258,13 +1288,14 @@ impl Engine {
         if !own {
             // Any event of a channel the member is in: its key rule must be
             // set by now; the gateway may not have known the room before.
+            // The channel of an open community may have become encrypted.
             let joined = self
                 .lock()
                 .followed
                 .get(space)
                 .and_then(|f| f.channels.get(room))
                 .is_some_and(|s| s.membership == Some(Membership::Join));
-            if joined {
+            if joined && (self.matrix.key_rule(room).is_none() || event.event_type == "m.room.encryption") {
                 self.ensure_key_rule(room).await;
             }
             return Ok(Vec::new());
@@ -1528,6 +1559,13 @@ impl Engine {
     /// community on another server, and sets the key rule of every channel
     /// it is in.
     async fn follow_up(&self, space: &RoomId) -> Result<Vec<Update>> {
+        let listed: Vec<RoomId> = {
+            let inner = self.lock();
+            let status = inner.followed.get(space).and_then(|f| f.space.status.as_ref());
+            status.iter().flat_map(|s| s.rooms()).cloned().collect()
+        };
+        self.disown_foreign(&listed).await?;
+        let mut changed = false;
         let probe: Vec<RoomId> = {
             let inner = self.lock();
             let Some(f) = inner.followed.get(space) else {
@@ -1547,7 +1585,6 @@ impl Engine {
                 })
                 .collect()
         };
-        let mut changed = false;
         for room in probe {
             changed |= self.probe(space, &room).await;
         }
@@ -1580,7 +1617,7 @@ impl Engine {
 
         let service = self.lock().followed.get(space).and_then(|f| f.space.service.clone());
         for (room, inviter) in accept {
-            if self.accept(&room).await {
+            if self.made_by_service(space, &room).await == Some(true) && self.accept(&room).await {
                 let via = if inviter.is_some() && inviter == service {
                     JoinedVia::Reconciler
                 } else {
@@ -1595,7 +1632,7 @@ impl Engine {
             self.join_on_their_own(space, &server, &join).await;
             changed = true;
         }
-        self.ensure_key_rules(space).await;
+        self.ensure_all_key_rules(space).await;
         if changed {
             self.persist(space).await?;
             Ok(vec![Update::Changed(space.clone())])
@@ -1685,34 +1722,137 @@ impl Engine {
         }
     }
 
-    /// The key rule of a channel; none for a room that no community has or
-    /// had. The channels of an open community are not encrypted. While the
-    /// settings cannot be read, the channel counts as encrypted; so does one
-    /// that several communities have or had, unless all of them are open.
-    fn key_rule(&self, room: &RoomId) -> Option<KeyRule> {
+    /// Whether the service account of the community, which created its
+    /// space, also created `room`. `None` while this device does not know:
+    /// before an invitation there, or the sync after joining it.
+    async fn made_by_service(&self, space: &RoomId, room: &RoomId) -> Option<bool> {
+        let creator = self.matrix.room_creator(room).await.ok()??;
         let inner = self.lock();
-        let mut of = inner.followed.values().filter(|f| f.has_channel(room)).peekable();
-        of.peek()?;
-        Some(if of.all(|f| f.space.unencrypted()) {
+        let service = inner.followed.get(space)?.space.service.as_ref()?;
+        Some(creator == *service)
+    }
+
+    /// Fails unless `room` is a channel of this community and of no other,
+    /// for all this device knows: where it does something about a room for
+    /// the community, on the status's word alone another's could be meant.
+    /// Looks once more at whether it is a direct chat: nothing tells the
+    /// engine of one that is new in the archive.
+    async fn own_channel(&self, space: &RoomId, room: &RoomId) -> Result<()> {
+        self.disown_foreign(std::slice::from_ref(room)).await?;
+        if self.made_by_service(space, room).await != Some(true) {
+            return Err(UsirError::not_found("who created the channel is not known"));
+        }
+        let inner = self.lock();
+        let listed = inner.followed.get(space).is_some_and(|f| f.has_channel(room));
+        if !listed || inner.disputed(space, room) {
+            return Err(UsirError::not_found("the channel may be another community's"));
+        }
+        Ok(())
+    }
+
+    /// Strikes those of `rooms` that are no channels off the communities
+    /// that list them: what another account created than their spaces, and
+    /// the direct chats in the archive, whoever the server says created
+    /// them. Leaves again those that the app had joined as channels.
+    ///
+    /// The word of the member's own server on who created a room counts only
+    /// the first time ([`SpaceState::confirmed`]). It could otherwise take a
+    /// channel from an encrypted community, for messages to go out
+    /// unencrypted by another one's rule or its history to another one's
+    /// applicants.
+    ///
+    /// Fails, and strikes off nothing, when the archive cannot be read: a
+    /// direct chat would pass for a channel.
+    async fn disown_foreign(&self, rooms: &[RoomId]) -> Result<()> {
+        let chats: BTreeSet<RoomId> = {
+            let all = self.archive.conversations().await?;
+            let direct = all.into_iter().filter(|c| c.kind == ConversationKind::Direct);
+            direct.filter_map(|c| c.room_id).collect()
+        };
+        let mut joined = BTreeSet::new();
+        for room in rooms {
+            let chat = chats.contains(room);
+            let creator = self.matrix.room_creator(room).await.ok().flatten();
+            let mut inner = self.lock();
+            let inner = &mut *inner;
+            for (space, f) in inner.followed.iter_mut().filter(|(_, f)| f.has_channel(room)) {
+                let service = f.space.service.as_ref();
+                let own = creator.as_ref().zip(service).map(|(by, s)| by == s);
+                if chat || (own == Some(false) && !f.space.confirmed.contains(room)) {
+                    inner.sorted_out.insert(space.clone());
+                    if f.disown(room) && !chat {
+                        joined.insert(room);
+                    }
+                } else if own == Some(true) && f.space.confirmed.insert(room.clone()) {
+                    inner.sorted_out.insert(space.clone());
+                }
+            }
+        }
+        {
+            let mut inner = self.lock();
+            if !inner.sorted_out.is_empty() {
+                inner.reindex();
+            }
+        }
+        for room in joined {
+            let _ = self.matrix.leave(room).await;
+        }
+        Ok(())
+    }
+
+    /// The key rule of a channel; none for a room that no community has or
+    /// had. The channels of an open community are not encrypted, unless the
+    /// server ever showed one as encrypted; there is no rule while this
+    /// device does not know who created the channel. While the settings
+    /// cannot be read, the channel counts as encrypted; so does one that
+    /// several communities have or had, unless all of them are open.
+    async fn key_rule(&self, room: &RoomId) -> Option<KeyRule> {
+        let open = {
+            let inner = self.lock();
+            let mut of = inner.followed.values().filter(|f| f.has_channel(room)).peekable();
+            of.peek()?;
+            of.all(|f| f.space.unencrypted())
+        };
+        if !open {
+            return Some(KeyRule::Community);
+        }
+        self.matrix.room_creator(room).await.ok()??;
+        let encryption = self.matrix.state(room, "m.room.encryption", "").await.ok()?;
+        Some(if encryption.is_none() {
             KeyRule::Unencrypted
         } else {
             KeyRule::Community
         })
     }
 
-    /// Sets the key rule of a channel unless it has the right one. Until the
-    /// gateway knows the room this fails, and sending there fails closed;
-    /// the next event of the room tries again.
-    async fn ensure_key_rule(&self, room: &RoomId) {
-        if let Some(rule) = self.key_rule(room)
-            && self.matrix.key_rule(room).as_ref() != Some(&rule)
-        {
-            let _ = self.matrix.set_key_rule(room, rule).await;
+    /// Sets the key rules of those of `rooms` that are channels, unless they
+    /// have the right ones. Until the gateway knows a room this fails, and
+    /// sending there fails closed; the next event of the room tries again.
+    /// The rule of a direct chat stays: whoever set it knows the room better
+    /// than the status of a space. While the archive cannot be read, no rule
+    /// is set, as it cannot tell the direct chats.
+    async fn ensure_key_rules(&self, rooms: &[RoomId]) {
+        if self.disown_foreign(rooms).await.is_err() {
+            return;
+        }
+        for room in rooms {
+            let Some(rule) = self.key_rule(room).await else {
+                continue;
+            };
+            let current = self.matrix.key_rule(room);
+            if current.as_ref() != Some(&rule) && !matches!(current, Some(KeyRule::Direct { .. })) {
+                let _ = self.matrix.set_key_rule(room, rule).await;
+            }
         }
     }
 
-    /// Sets the key rules of every channel of `space` the member is in.
-    async fn ensure_key_rules(&self, space: &RoomId) {
+    /// [`Self::ensure_key_rules`] for one channel.
+    async fn ensure_key_rule(&self, room: &RoomId) {
+        self.ensure_key_rules(std::slice::from_ref(room)).await;
+    }
+
+    /// The same for every channel of `space` the member is in.
+    async fn ensure_all_key_rules(&self, space: &RoomId) {
         let rooms: Vec<RoomId> = {
             let inner = self.lock();
             let channels = inner.followed.get(space).map(|f| &f.channels);
@@ -1723,9 +1863,7 @@ impl Engine {
                 .map(|(room, _)| room.clone())
                 .collect()
         };
-        for room in rooms {
-            self.ensure_key_rule(&room).await;
-        }
+        self.ensure_key_rules(&rooms).await;
     }
 
     // -- invitations ----------------------------------------------------------
@@ -1748,8 +1886,10 @@ impl Engine {
             ));
         }
         let settings = f.space.settings.as_ref();
+        let mut order = f.space.approval_order();
+        order.retain(|c| !inner.disputed(space, &c.room));
         Ok(Inviting {
-            order: f.space.approval_order(),
+            order,
             encrypted: f.space.encrypted(),
             history_visible: settings.is_none_or(|s| s.history_visible),
             retention_days: settings.map_or(u32::MAX, |s| s.retention_days),
@@ -2023,7 +2163,9 @@ impl Engine {
     /// Sends planned channel invitations to `user`: with the keys of every
     /// earlier message in announcements and group files, of the retention
     /// period in chat channels, or plain where the plan hands over nothing.
-    /// Stops once `user` is out of the space ([`gone`]).
+    /// Stops once `user` is out of the space ([`gone`]), and at a channel
+    /// this device does not know to be the community's
+    /// ([`Self::own_channel`]): it would let the member in there.
     async fn send_planned(
         &self,
         space: &RoomId,
@@ -2046,6 +2188,7 @@ impl Engine {
                 if !wanted {
                     return Err(gone());
                 }
+                self.own_channel(space, &room).await?;
                 if !share {
                     return self.matrix.invite(&room, user).await;
                 }
@@ -2174,6 +2317,23 @@ impl Engine {
             state.joined_at = at.or(state.joined_at);
         }
         state.membership = Some(membership);
+    }
+
+    /// The updates of an operation, each once, with those of the
+    /// communities that it struck a room off or confirmed one of.
+    async fn finish(&self, updates: Vec<Update>) -> Result<Vec<Update>> {
+        let sorted_out = std::mem::take(&mut self.lock().sorted_out);
+        let mut out: Vec<Update> = Vec::with_capacity(updates.len() + sorted_out.len());
+        for space in sorted_out {
+            self.persist(&space).await?;
+            out.push(Update::Changed(space));
+        }
+        for update in updates {
+            if !out.contains(&update) {
+                out.push(update);
+            }
+        }
+        Ok(out)
     }
 
     async fn persist(&self, space: &RoomId) -> Result<()> {
