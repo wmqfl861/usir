@@ -914,6 +914,212 @@ def identity_rotation_proof() -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
+# identity/own-chain.json
+
+
+class BackupKey:
+    """A key backup's private key, here the SHA-256 of its name. `text` is how
+    m.megolm_backup.v1 holds it: standard base64 without padding."""
+
+    def __init__(self, name: str) -> None:
+        self.private = hashlib.sha256(f"usir test vector: {name}".encode()).digest()
+        self.text = base64.b64encode(self.private).decode().rstrip("=")
+
+    def item(self, version: str) -> dict[str, str]:
+        return {"version": version, "key": self.text}
+
+
+def _canonical_text(obj: Any) -> str:
+    return ref.canonical_json(obj).decode("utf-8")
+
+
+def identity_own_chain() -> dict[str, Any]:
+    r1 = idref.rotation_statement(ROOT.private, SECOND.public, T0 + DAY)
+    r2 = idref.rotation_statement(SECOND.private, THIRD.public, T0 + 2 * DAY)
+    # Whoever holds the root key signs the first of these, their own key the second.
+    stolen = idref.rotation_statement(ROOT.private, MALLORY.public, T0 + DAY)
+    joined = idref.rotation_statement(MALLORY.private, THIRD.public, T0 + 2 * DAY)
+    back = idref.rotation_statement(SECOND.private, ROOT.public, T0 + 2 * DAY)
+    bob = idref.rotation_statement(BOB.private, THIRD.public, T0 + DAY)
+    longest, last = _long_chain(idref.MAX_CHAIN)
+    alice, alice2 = _user(ROOT), _user(ROOT, OTHER_SERVER)
+
+    def chain_secret(*chain: Any, **extra: Any) -> dict[str, Any]:
+        return {"v": 1, "chain": list(chain), **extra}
+
+    def head(case_id: str, user_id: str, current: Key, note: str | None) -> dict[str, Any]:
+        case: dict[str, Any] = {"id": case_id}
+        if note:
+            case["note"] = note
+        case.update({"user_id": user_id, "current_key": current.b64})
+        return case
+
+    good = _canonical_text(chain_secret(r1, r2))
+    spaced = json.dumps(chain_secret(r1, r2), indent=1)
+
+    def text_with(old: str, replacement: str) -> str:
+        assert good.count(old) == 1, old
+        return good.replace(old, replacement)
+
+    # (id, text, account, the device's current key, note)
+    chain_cases: list[tuple[str, str, str, Key, str | None]] = [
+        ("one-rotation", _canonical_text(chain_secret(r1)), alice, SECOND, None),
+        ("two-rotations", good, alice, THIRD, None),
+        ("another-server", good, alice2, THIRD,
+         "The chain names no server: the same one serves the root ID's accounts everywhere."),
+        ("not-in-canonical-form", spaced, alice, THIRD, "Written as canonical JSON, read in any form."),
+        ("joined-by-someone-else", _canonical_text(chain_secret(stolen, joined)), alice, THIRD,
+         "Passes every check, though someone who holds the root key made it: only where a chain is "
+         "read from keeps such a one out."),
+        ("empty-text", "", alice, THIRD, None),
+        ("not-json", good[:-1], alice, THIRD, None),
+        ("trailing-text", good + "x", alice, THIRD, None),
+        ("not-an-object", _canonical_text([r1, r2]), alice, THIRD, "The bare chain."),
+        ("duplicate-chain", text_with('{"chain":', '{"chain":[],"chain":'), alice, THIRD,
+         "A parser that keeps the last value would see a valid secret."),
+        ("duplicate-in-statement", text_with(f'"new_key":"{THIRD.b64}"', f'"new_key":"{MALLORY.b64}","new_key":"{THIRD.b64}"'),
+         alice, THIRD, None),
+        ("v-float", good[: -len('"v":1}')] + '"v":1.0}', alice, THIRD, None),
+        ("version-2", _canonical_text({"v": 2, "links": []}), alice, THIRD, "A later version, whatever it holds."),
+        ("version-0", _canonical_text({**chain_secret(r1, r2), "v": 0}), alice, THIRD, None),
+        ("version-true", _canonical_text({**chain_secret(r1, r2), "v": True}), alice, THIRD, None),
+        ("version-out-of-range", good[: -len('"v":1}')] + '"v":9007199254740992}', alice, THIRD,
+         "Outside the limits of canonical JSON: no later version."),
+        ("missing-v", _canonical_text({"chain": [r1, r2]}), alice, THIRD, None),
+        ("missing-chain", _canonical_text({"v": 1}), alice, THIRD, None),
+        ("extra-field", _canonical_text(chain_secret(r1, r2, master_key=MASTER.b64)), alice, THIRD, None),
+        ("chain-empty", _canonical_text(chain_secret()), alice, ROOT,
+         "An identity that never rotated has no such secret."),
+        ("chain-not-an-array", _canonical_text({"v": 1, "chain": r1}), alice, SECOND, None),
+        ("chain-64", _canonical_text(chain_secret(*longest)), alice, last, "As long as a chain gets."),
+        ("chain-65", _canonical_text(chain_secret(*[1] * 65)), alice, THIRD,
+         "The length comes before the statements."),
+        ("statement-not-an-object", _canonical_text(chain_secret(r1, "x")), alice, THIRD, None),
+        ("statement-version-2", _canonical_text(chain_secret(r1, _resign(r2, SECOND, v=2))), alice, THIRD, None),
+        ("statement-missing-ts", _canonical_text(chain_secret(r1, _without(r2, "ts", SECOND))), alice, THIRD, None),
+        ("statement-same-key", _canonical_text(chain_secret(r1, _resign(r2, SECOND, new_key=SECOND.b64))), alice, THIRD, None),
+        ("another-identity", _canonical_text(chain_secret(bob)), alice, THIRD, None),
+        ("first-statement-missing", _canonical_text(chain_secret(r2)), alice, THIRD,
+         "It starts at the second key, not at the root key."),
+        ("statements-swapped", _canonical_text(chain_secret(r2, r1)), alice, SECOND, None),
+        ("gap", _canonical_text(chain_secret(r1, joined)), alice, THIRD, None),
+        ("back-to-the-root-key", _canonical_text(chain_secret(r1, back)), alice, ROOT, None),
+        ("changed-signature", _canonical_text(chain_secret(r1, _changed(r2, sig=_flip_sig(r2["sig"])))), alice, THIRD, None),
+        ("changed-ts", _canonical_text(chain_secret(r1, _changed(r2, ts=r2["ts"] + DAY))), alice, THIRD, None),
+        ("statement-wrong-ctx", _canonical_text(chain_secret(r1, _resign(r2, SECOND, ctx=idref.PROOF_CTX))), alice, THIRD, None),
+        ("statement-padded-sig", _canonical_text(chain_secret(r1, _changed(r2, sig=r2["sig"] + "=="))), alice, THIRD,
+         "In a chain the encoding is part of the signature's check."),
+        ("ends-before-the-current-key", _canonical_text(chain_secret(r1)), alice, THIRD, None),
+        ("goes-on-after-the-current-key", good, alice, SECOND, "A later rotation than this device made."),
+    ]
+    chains = []
+    for case_id, text, user_id, current, note in chain_cases:
+        case = head(case_id, user_id, current, note)
+        result, keys = idref.read_identity_chain(text, user_id, current.public)
+        case.update({"text": text, "result": result})
+        if result == "valid":
+            case["keys"] = [ref.b64url(k) for k in keys]
+        chains.append(case)
+
+    old = [BackupKey(f"alice key backup {n}") for n in range(1, 10)]
+    newest_first = [old[n - 1].item(str(n)) for n in range(9, 0, -1)]
+    one = old[0].item("1")
+
+    def transition(backups: Any, *chain: Any) -> str:
+        return _canonical_text(chain_secret(*(chain or (r1, r2)), backups=backups))
+
+    in_key = next(k for k in old if any(c in k.text for c in "+/"))
+    # The last character of 32 bytes in base64 holds 4 bits and two zero bits.
+    alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+    trailing = one["key"][:-1] + alphabet[alphabet.index(one["key"][-1]) + 1]
+    # The account is alice; her current key is the third one, or the last of the longest chain.
+    rotation_cases: list[tuple[str, str, str | None]] = [
+        ("no-backup", transition([]), None),
+        ("one-backup", transition([one]), None),
+        ("eight-backups", transition(newest_first[1:]), "As many as fit, newest first."),
+        ("backup-key-padded", transition([{**one, "key": one["key"] + "="}]), "Written without padding, read with it too."),
+        ("version-not-a-number", transition([old[0].item("b7-\u00e9 1")]), "Whatever string the server gave."),
+        ("nine-backups", transition(newest_first), None),
+        ("backups-missing", good, "org.usir.identity_chain put in its place."),
+        ("backups-null", transition(None), None),
+        ("backups-an-object", transition({"1": old[0].text}), None),
+        ("backup-not-an-object", transition([old[0].text]), None),
+        ("backup-extra-field", transition([{**one, "count": 3}]), None),
+        ("backup-without-version", transition([{"key": old[0].text}]), None),
+        ("backup-version-an-integer", transition([{**one, "version": 1}]), None),
+        ("backup-version-empty", transition([{**one, "version": ""}]), None),
+        ("backup-key-31-bytes", transition([{**one, "key": base64.b64encode(old[0].private[:31]).decode().rstrip("=")}]), None),
+        ("backup-key-base64url", transition([{"version": "1", "key": ref.b64url(in_key.private)}]),
+         "Matrix writes private keys in standard base64."),
+        ("backup-key-trailing-bits", transition([{**one, "key": trailing}]),
+         "The unused bits of the last character are not zero."),
+        ("backup-key-twice-padded", transition([{**one, "key": one["key"] + "=="}]), None),
+        ("extra-field", _canonical_text(chain_secret(r1, r2, backups=[one], master_key=MASTER.b64)), None),
+        ("chain-empty", _canonical_text({"v": 1, "chain": [], "backups": [one]}), None),
+        ("version-2", _canonical_text({"v": 2, "chain": [], "backups": []}), None),
+        ("nine-backups-and-a-long-chain", transition(newest_first, *[1] * 65), "The backups come before the length of the chain."),
+        ("chain-64", transition(newest_first[1:], *longest), "As long as the secret gets: eight backups and the longest chain."),
+        ("chain-65", transition([one], *[1] * 65), None),
+        ("another-identity", transition([one], bob), None),
+        ("gap", transition([one], r1, joined), None),
+        ("changed-signature", transition([one], r1, _changed(r2, sig=_flip_sig(r2["sig"]))), None),
+        ("ends-before-the-current-key", transition([one], r1), None),
+    ]
+    rotations = []
+    for case_id, text, note in rotation_cases:
+        current = last if case_id == "chain-64" else THIRD
+        case = head(case_id, alice, current, note)
+        result, keys, backups = idref.read_key_rotation(text, alice, current.public)
+        case.update({"text": text, "result": result})
+        if result == "valid":
+            case["keys"] = [ref.b64url(k) for k in keys]
+            case["backups"] = [{"version": v, "private_key_hex": k.hex()} for v, k in backups]
+        rotations.append(case)
+
+    d0 = idref.declaration(ROOT.private, ROOT.public, [], SERVER, MASTER.private, T0)
+    d1 = idref.declaration(SECOND.private, ROOT.public, [r1], SERVER, MASTER.private, T0 + DAY)
+    d2 = idref.declaration(THIRD.private, ROOT.public, [r1, r2], SERVER, MASTER.private, T0 + 2 * DAY)
+    declaration_cases: list[tuple[str, Any, str, Key, str | None]] = [
+        ("two-rotations", d2, alice, THIRD, None),
+        ("never-rotated", d0, alice, ROOT, "The chain is empty, and the root key is the current key."),
+        ("changed-master-sig", ref.sign({**{k: v for k, v in d2.items() if k != "sig"}, "master_sig": _flip_sig(d2["master_sig"])},
+                                        THIRD.private), alice, THIRD,
+         "bad_master_sig for a contact. The own current key signed the chain all the same."),
+        ("older-key", d1, alice, THIRD, "Signed by a key this device rotated away from."),
+        ("newer-key", d2, alice, SECOND, "Signed by a key this device does not have."),
+        ("changed-chain", _changed(d2, chain=[stolen, joined]), alice, THIRD, None),
+        ("signed-by-someone-else", _resign(d2, MALLORY), alice, THIRD, None),
+        ("another-account", d2, alice2, THIRD, None),
+        ("version-2", _resign(d2, THIRD, v=2), alice, THIRD, None),
+    ]
+    declarations = []
+    for case_id, decl, user_id, current, note in declaration_cases:
+        case = head(case_id, user_id, current, note)
+        result, keys = idref.chain_from_declaration(decl, user_id, current.public)
+        case.update({"declaration": decl, "result": result})
+        if result == "valid":
+            case["keys"] = [ref.b64url(k) for k in keys]
+        declarations.append(case)
+
+    return vector_file(
+        "identity/own-chain",
+        SPEC,
+        "Where a phone restored with its mnemonic reads its own rotation chain. identity_chain and "
+        "key_rotation hold the JSON text of the two secrets, already decrypted, and declarations the "
+        "account's identity declaration: with the account ID and the device's current key, the result and, "
+        "when valid, the keys of the chain from the root key on. A result other than valid means there is no "
+        "such secret, but one with unsupported_version is neither rewritten nor deleted. The keys derive from "
+        "the listed seeds, those of chain-64 after the root from SHA-256(\"usir test vector: long chain <n>\")[:16], "
+        "n from 1. The private keys of the old key backups are "
+        "SHA-256(\"usir test vector: alice key backup <n>\"), for tests only.",
+        keys=[k.section() for k in (ROOT, SECOND, THIRD, MALLORY, BOB)],
+        identity_chain=chains,
+        key_rotation=rotations,
+        declarations=declarations,
+    )
+
+
+# ---------------------------------------------------------------------------
 # oidc-nonce/reauth.json
 
 
@@ -1644,6 +1850,7 @@ GENERATORS = {
     "identity/key-login.json": identity_key_login,
     "identity/key-reauth.json": identity_key_reauth,
     "identity/rotation-proof.json": identity_rotation_proof,
+    "identity/own-chain.json": identity_own_chain,
     "oidc-nonce/reauth.json": oidc_reauth,
     "links/links.json": links_links,
     "sealed/sealed.json": sealed_sealed,

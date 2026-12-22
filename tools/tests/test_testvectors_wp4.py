@@ -42,6 +42,7 @@ CHECKED_FILES = [
     "identity/key-login.json",
     "identity/key-reauth.json",
     "identity/rotation-proof.json",
+    "identity/own-chain.json",
     "links/links.json",
     "oidc-nonce/reauth.json",
     "sealed/sealed.json",
@@ -406,6 +407,35 @@ def _master_sig_ok(decl: dict, public_key: bytes) -> bool:
     return True
 
 
+def _check_chain_shape(chain: list) -> str | None:
+    if len(chain) > 64:
+        return "chain_too_long"
+    for item in chain:
+        if not isinstance(item, dict):
+            return "malformed"
+        if type(item.get("v")) is int and item["v"] > 1:
+            return "unsupported_version"
+        if not _rotation_well_formed(item):
+            return "malformed"
+    return None
+
+
+def _walk_chain(root_key: str, chain: list[dict]) -> list[str] | str:
+    """The keys from the root key on, or the reason code."""
+    seen = [root_key]
+    for item in chain:
+        if item["prev_key"] != seen[-1]:
+            return "chain_broken"
+        if item["new_key"] in seen:
+            return "chain_repeats_key"
+        if item["ctx"] != ROTATION[0] or not _sig_encoded(item["sig"]):
+            return "chain_bad_signature"
+        if not _signature_ok(item, _key(item["prev_key"]) or b""):
+            return "chain_bad_signature"
+        seen.append(item["new_key"])
+    return seen
+
+
 def _check_declaration(decl: Any, expected_user_id: str, master_key: bytes) -> str:
     first = _first_checks(decl, DECLARATION[0])
     if first is not None:
@@ -427,15 +457,9 @@ def _check_declaration(decl: Any, expected_user_id: str, master_key: bytes) -> s
     )
     if not well_formed:
         return "malformed"
-    if len(decl["chain"]) > 64:
-        return "chain_too_long"
-    for item in decl["chain"]:
-        if not isinstance(item, dict):
-            return "malformed"
-        if type(item.get("v")) is int and item["v"] > 1:
-            return "unsupported_version"
-        if not _rotation_well_formed(item):
-            return "malformed"
+    chain_shape = _check_chain_shape(decl["chain"])
+    if chain_shape is not None:
+        return chain_shape
     if not _sig_encoded(decl["sig"]) or not _sig_encoded(decl["master_sig"]):
         return "bad_sig_encoding"
     if decl["user_id"] != expected_user_id:
@@ -443,17 +467,9 @@ def _check_declaration(decl: Any, expected_user_id: str, master_key: bytes) -> s
     assert user is not None
     if user.group(1) != _key_id(_key(decl["root_key"]) or b""):
         return "root_key_mismatch"
-    seen = [decl["root_key"]]
-    for item in decl["chain"]:
-        if item["prev_key"] != seen[-1]:
-            return "chain_broken"
-        if item["new_key"] in seen:
-            return "chain_repeats_key"
-        if item["ctx"] != ROTATION[0] or not _sig_encoded(item["sig"]):
-            return "chain_bad_signature"
-        if not _signature_ok(item, _key(item["prev_key"]) or b""):
-            return "chain_bad_signature"
-        seen.append(item["new_key"])
+    seen = _walk_chain(decl["root_key"], decl["chain"])
+    if isinstance(seen, str):
+        return seen
     if seen[-1] != decl["current_key"]:
         return "chain_broken"
     if not _signature_ok(decl, _key(decl["current_key"]) or b""):
@@ -579,6 +595,87 @@ def test_rotation_statements_agree_with_a_second_verifier() -> None:
         assert _check_rotation(case["statement"]) == case["result"], case["id"]
         reasons.add(case["result"])
     assert reasons == {"valid", "malformed", "wrong_ctx", "unsupported_version", "bad_sig_encoding", "bad_signature"}
+
+
+_BACKUP_KEY = re.compile(r"[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=?")
+
+
+def _check_own_chain(chain: list, user_id: str, current_key: str) -> list[str] | str:
+    """Steps 4 to 7: the keys from the root key on, or the reason code."""
+    shape = _check_chain_shape(chain)
+    if shape is not None:
+        return shape
+    user = _KEY_USER.fullmatch(user_id)
+    assert user is not None
+    if _key_id(_key(chain[0]["prev_key"]) or b"") != user.group(1):
+        return "root_key_mismatch"
+    seen = _walk_chain(chain[0]["prev_key"], chain)
+    if isinstance(seen, str):
+        return seen
+    return seen if seen[-1] == current_key else "chain_broken"
+
+
+def _check_secret(text: str, user_id: str, current_key: str, backups: bool) -> tuple[list[str], list[tuple[str, bytes]]] | str:
+    """The keys and the old backups that the text of a secret gives, or the reason code."""
+    secret = _strict_json(text)
+    if not isinstance(secret, dict) or not _within_limits(secret):
+        return "malformed"
+    if type(secret.get("v")) is int and secret["v"] > 1:
+        return "unsupported_version"
+    if set(secret) != ({"v", "chain", "backups"} if backups else {"v", "chain"}) or not _is_v1(secret["v"]):
+        return "malformed"
+    if not isinstance(secret["chain"], list) or len(secret["chain"]) == 0:
+        return "malformed"
+    old = secret.get("backups", [])
+    if not isinstance(old, list) or len(old) > 8:
+        return "malformed"
+    for item in old:
+        if not isinstance(item, dict) or set(item) != {"version", "key"}:
+            return "malformed"
+        if not isinstance(item["version"], str) or item["version"] == "":
+            return "malformed"
+        if not isinstance(item["key"], str) or _BACKUP_KEY.fullmatch(item["key"]) is None:
+            return "malformed"
+    keys = _check_own_chain(secret["chain"], user_id, current_key)
+    if isinstance(keys, str):
+        return keys
+    return keys, [(item["version"], base64.b64decode(item["key"].rstrip("=") + "=")) for item in old]
+
+
+def test_own_chains_agree_with_a_second_reader() -> None:
+    data = _load("identity/own-chain.json")
+    private_keys = {hashlib.sha256(f"usir test vector: alice key backup {n}".encode()).hexdigest() for n in range(1, 10)}
+    for section, with_backups in (("identity_chain", False), ("key_rotation", True)):
+        for case in data[section]:
+            got = _check_secret(case["text"], case["user_id"], case["current_key"], with_backups)
+            if isinstance(got, str):
+                assert got == case["result"], (section, case["id"])
+                assert "keys" not in case and "backups" not in case, (section, case["id"])
+                continue
+            keys, backups = got
+            assert (case["result"], case["keys"]) == ("valid", keys), (section, case["id"])
+            if with_backups:
+                assert case["backups"] == [{"version": v, "private_key_hex": k.hex()} for v, k in backups], case["id"]
+                assert {b["private_key_hex"] for b in case["backups"]} <= private_keys, case["id"]
+    # Every reason of the order of checks has a case in each secret that can give it.
+    reasons = {"valid", "malformed", "unsupported_version", "chain_too_long", "root_key_mismatch",
+               "chain_broken", "chain_repeats_key", "chain_bad_signature"}
+    assert {c["result"] for c in data["identity_chain"]} == reasons
+    assert {c["result"] for c in data["key_rotation"]} == reasons - {"chain_repeats_key"}
+
+
+def test_own_chains_in_declarations_agree_with_a_second_reader() -> None:
+    """The checks of a contact, but for the master key, and the device's own current key at the end."""
+    for case in _load("identity/own-chain.json")["declarations"]:
+        decl = case["declaration"]
+        result = _check_declaration(decl, case["user_id"], _key(decl["cross_signing_master_key"]) or b"")
+        if result == "bad_master_sig":
+            result = "valid"
+        if result == "valid" and decl["current_key"] != case["current_key"]:
+            result = "chain_broken"
+        assert result == case["result"], case["id"]
+        if result == "valid":
+            assert case["keys"] == [decl["root_key"], *(item["new_key"] for item in decl["chain"])], case["id"]
 
 
 def _compare(known: list[str] | None, seen: list[str]) -> str:
@@ -838,7 +935,10 @@ def test_oidc_nonces_only_for_server_names_in_lower_case() -> None:
 # The results about the shape of an object, which a schema can see.
 SHAPE_RESULTS = {"malformed", "wrong_ctx", "unsupported_version", "bad_sig_encoding", "chain_too_long"}
 # What a JSON Schema cannot say: that the two keys of a rotation statement differ.
-SCHEMA_BLIND = {("formats/key-rotation.schema.json", "same-key")}
+SCHEMA_BLIND = {
+    ("formats/key-rotation.schema.json", "same-key"),
+    ("formats/identity-chain-secret.schema.json", "statement-same-key"),
+}
 
 
 def _schema_validator(rel: str) -> Any:
@@ -860,6 +960,12 @@ def _schema_cases() -> list[tuple[str, str, Any, str]]:
         + [("formats/key-login.schema.json", c["id"], c["signature"], c["result"]) for c in _load("identity/key-login.json")["cases"]]
         + [("formats/key-reauth.schema.json", c["id"], c["signature"], c["result"]) for c in _load("identity/key-reauth.json")["cases"]]
         + [("formats/key-rotation-proof.schema.json", c["id"], c["proof"], c["result"]) for c in _load("identity/rotation-proof.json")["cases"]]
+        + [
+            (f"formats/{schema}.schema.json", c["id"], secret, c["result"])
+            for section, schema in (("identity_chain", "identity-chain-secret"), ("key_rotation", "key-rotation-secret"))
+            for c in _load("identity/own-chain.json")[section]
+            if (secret := _strict_json(c["text"])) is not NOT_JSON
+        ]
     )
 
 
@@ -879,14 +985,22 @@ def test_the_schemas_agree_with_the_order_of_checks() -> None:
             assert not validator.is_valid(obj), (rel, case_id, result)
         elif (rel, case_id) in SCHEMA_BLIND:
             assert validator.is_valid(obj), (rel, case_id)
-    assert len(validators) == 5
+    assert len(validators) == 7
 
 
 def test_the_schema_examples_are_valid_vectors() -> None:
     """The example of each new schema is a valid case of its vector file, so it stays signed."""
     reauth = [c["signature"] for c in _load("identity/key-reauth.json")["cases"] if c["result"] == "valid"]
     proofs = [c["proof"] for c in _load("identity/rotation-proof.json")["cases"] if c["result"] == "valid"]
-    for rel, valid in (("formats/key-reauth.schema.json", reauth), ("formats/key-rotation-proof.schema.json", proofs)):
+    own = _load("identity/own-chain.json")
+    chains = [json.loads(c["text"]) for c in own["identity_chain"] if c["result"] == "valid"]
+    transitions = [json.loads(c["text"]) for c in own["key_rotation"] if c["result"] == "valid"]
+    for rel, valid in (
+        ("formats/key-reauth.schema.json", reauth),
+        ("formats/key-rotation-proof.schema.json", proofs),
+        ("formats/identity-chain-secret.schema.json", chains),
+        ("formats/key-rotation-secret.schema.json", transitions),
+    ):
         examples = json.loads((ROOT / "contracts" / rel).read_text(encoding="utf-8"))["examples"]
         assert examples and all(example in valid for example in examples), rel
 
