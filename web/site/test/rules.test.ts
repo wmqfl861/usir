@@ -8,7 +8,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { HEADERS, HTML_TYPE, JSON_TYPE, NOT_FOUND, resolve } from "../tools/rules.ts";
+import { HEADERS, HTML_TYPE, headersOf, JSON_TYPE, NOT_FOUND, resolve } from "../tools/rules.ts";
 import { createSiteServer } from "../tools/serve.ts";
 
 const FILES = [
@@ -17,9 +17,11 @@ const FILES = [
   "c.html",
   "oidc.html",
   "download.html",
+  "delete-account.html",
   "404.html",
   "en/index.html",
   "en/download.html",
+  "en/delete-account.html",
   ".well-known/assetlinks.json",
   ".well-known/apple-app-site-association",
 ];
@@ -70,6 +72,37 @@ describe("resolve", () => {
   });
 });
 
+describe("headersOf", () => {
+  it.each(FILES.filter((f) => !/oidc|delete-account/.test(f)))("%s: the common headers", (file) => {
+    expect(headersOf({ status: 200, file, type: HTML_TYPE })).toEqual(HEADERS);
+  });
+
+  it.each(["/oidc", "/delete-account", "/en/delete-account"])(
+    "%s: no copy is kept of a page that holds something of the reader's own",
+    (path) => {
+      const headers = headersOf(resolve(path, has));
+      expect(headers["Cache-Control"]).toBe("no-store");
+      expect(headers["Referrer-Policy"]).toBe("no-referrer");
+      expect(headers["X-Content-Type-Options"]).toBe("nosniff");
+      expect(headers["Cross-Origin-Opener-Policy"]).toBe("same-origin");
+      expect(headers["Content-Security-Policy"]).toContain("frame-ancestors 'none'");
+    },
+  );
+
+  it("the callback page's policy lets in what is written in the page, and nothing else", () => {
+    const policy = headersOf(resolve("/oidc", has))["Content-Security-Policy"] ?? "";
+    expect(policy.split("; ").sort()).toEqual([
+      "base-uri 'none'",
+      "default-src 'none'",
+      "form-action 'none'",
+      "frame-ancestors 'none'",
+      "img-src data:",
+      "script-src 'unsafe-inline'",
+      "style-src 'unsafe-inline'",
+    ]);
+  });
+});
+
 describe("serve", () => {
   let root: string;
   let base: string;
@@ -92,8 +125,11 @@ describe("serve", () => {
     await rm(root, { recursive: true, force: true });
   });
 
-  function expectHeaders(response: Response): void {
-    for (const [name, value] of Object.entries(HEADERS)) {
+  function expectHeaders(
+    response: Response,
+    headers: Readonly<Record<string, string>> = HEADERS,
+  ): void {
+    for (const [name, value] of Object.entries({ "Cache-Control": "no-cache", ...headers })) {
       expect(response.headers.get(name)).toBe(value);
     }
     expect(response.headers.has("set-cookie")).toBe(false);
@@ -106,6 +142,15 @@ describe("serve", () => {
     expectHeaders(response);
     expect(await response.text()).toBe("content of u.html");
   });
+
+  it.each(["/oidc", "/delete-account", "/en/delete-account"])(
+    "answers %s with its own headers",
+    async (path) => {
+      const response = await fetch(`${base}${path}`);
+      expect(response.status).toBe(200);
+      expectHeaders(response, headersOf(resolve(path, has)));
+    },
+  );
 
   it("answers what it does not have with the 404 page", async () => {
     const response = await fetch(`${base}/u/`, { redirect: "manual" });

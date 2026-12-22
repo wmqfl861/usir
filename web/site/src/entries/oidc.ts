@@ -3,4 +3,4 @@
 
 import { handBack } from "../oidc.ts";
 
-handBack(document, location, history, (url) => location.assign(url), navigator.languages);
+handBack(document, location, history, (url) => location.assign(url), navigator);
