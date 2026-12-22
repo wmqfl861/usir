@@ -11,8 +11,7 @@
 | [identity.md](identity.md) | 身份种子和助记词、密钥推导、身份声明、更换密钥的声明和更换链、更换密钥的持有证明、密钥登录的签名、二次验证的签名 | G1 | `identity/` |
 | [oidc-nonce.md](oidc-nonce.md) | 第三方登录和二次验证的随机数 | G1 | `oidc-nonce/` |
 | [links.md](links.md) | 用户链接、社群链接、迁移二维码，第三方登录的回调页 | G1 | `links/` |
-| [key-file.md](key-file.md) | 密钥文件 `usir-identity-v1` | G2 之后 | WP4 第一阶段补 |
-| [backup.md](backup.md) | 备份文件 `usir-backup-v1` | G2 之后 | WP4 第一阶段补 |
+| [backup.md](backup.md) | 备份文件和密钥文件 `usir-backup-v1`：密码、分块、正文里的各项，导入之前怎样认出是谁写的 | G2 之后 | `backup/` |
 | [contacts.md](contacts.md) | 联系人和社群清单 `usir-contacts-v1` | G2 之后 | WP4 第一阶段补 |
 | [sealed-record.md](sealed-record.md) | 加密记录的封装 `usir-sealed-v1`，记录密钥和从它派生的加密密钥、密钥编号 | G2 之后（设计在 G1 评审） | `sealed/` |
 | [android-release.md](android-release.md) | 安卓版本清单（WP9） | G2 之后 | WP9 第一阶段补 |

@@ -9,6 +9,7 @@
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 
+use common::{cases, hex, id, load, text, to_hex};
 use hkdf::Hkdf;
 use serde_json::Value as Json;
 use sha2::{Digest as _, Sha256};
@@ -25,42 +26,7 @@ use usir_security::{b64, key_login, oidc_nonce, rotation_proof, signing};
 use usir_types::Rng;
 use usir_types::time::Timestamp;
 
-fn load(rel: &str) -> Json {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../contracts/testvectors")
-        .join(rel);
-    let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-    let data: Json = serde_json::from_str(&text).unwrap();
-    assert_eq!(data["format"], "usir-testvectors-v1", "{rel}");
-    data
-}
-
-fn cases<'a>(data: &'a Json, section: &str) -> &'a [Json] {
-    data[section]
-        .as_array()
-        .unwrap_or_else(|| panic!("no section {section}"))
-}
-
-fn text<'a>(case: &'a Json, field: &str) -> &'a str {
-    case[field]
-        .as_str()
-        .unwrap_or_else(|| panic!("{}: no {field}", case["id"]))
-}
-
-fn id(case: &Json) -> &str {
-    text(case, "id")
-}
-
-fn hex(text: &str) -> Vec<u8> {
-    (0..text.len())
-        .step_by(2)
-        .map(|i| u8::from_str_radix(&text[i..i + 2], 16).unwrap())
-        .collect()
-}
-
-fn to_hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
+mod common;
 
 fn key32(text: &str) -> [u8; 32] {
     b64::decode_array(text).unwrap_or_else(|| panic!("not a key: {text}"))

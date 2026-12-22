@@ -508,7 +508,7 @@ def matrix_key(value: Any) -> bytes | None:
     return decoded if base64.b64encode(decoded).decode() == unpadded + "=" else None
 
 
-def _own_chain(chain: list[Any], user_id: str, current_key: bytes) -> tuple[str, list[bytes]]:
+def own_chain(chain: list[Any], user_id: str, current_key: bytes) -> tuple[str, list[bytes]]:
     """Steps 4 to 7: "valid" and the keys from the root key on, or the reason code."""
     shape = _chain_shape(chain)
     if shape is not None:
@@ -540,7 +540,7 @@ def _secret(text: str, fields: frozenset[str]) -> tuple[str, dict[str, Any]]:
 def read_identity_chain(text: str, user_id: str, current_key: bytes) -> tuple[str, list[bytes]]:
     """The secret org.usir.identity_chain: "valid" and the keys of the chain, or the reason code."""
     result, obj = _secret(text, IDENTITY_CHAIN_FIELDS)
-    return _own_chain(obj["chain"], user_id, current_key) if result == "valid" else (result, [])
+    return own_chain(obj["chain"], user_id, current_key) if result == "valid" else (result, [])
 
 
 def read_key_rotation(
@@ -561,7 +561,7 @@ def read_key_rotation(
         if not isinstance(item["version"], str) or not item["version"] or key is None:
             return "malformed", [], []
         backups.append((item["version"], key))
-    result, keys = _own_chain(obj["chain"], user_id, current_key)
+    result, keys = own_chain(obj["chain"], user_id, current_key)
     return (result, keys, backups) if result == "valid" else (result, [], [])
 
 
