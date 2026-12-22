@@ -57,6 +57,9 @@ pipelines:
     - contracts/http/
     - contracts/events/
     - contracts/testvectors/
+    # The install job runs WP1's backup, restore and upgrade of its server.
+    - tests/e2e/wp1/backup_restore.sh
+    - tests/e2e/wp1/restore_clients.py
     - .github/workflows/server.yml
   directory:
     - server/directory/

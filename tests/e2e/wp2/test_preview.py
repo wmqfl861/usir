@@ -46,6 +46,7 @@ def test_a_user_of_the_other_server_previews_a_community_here(
         "v": 1,
         "name": f"预览{stamp}",
         "member_count": 1,
+        "max_members": 5000,
         "join_mode": "approval",
         "join_question": QUESTION,
     }
@@ -66,7 +67,13 @@ def test_a_user_of_the_other_server_previews_a_community_here(
         return dict(answer) if answer["join_mode"] == "invite" else None
 
     shown = wait_for("invite-only over federation", invite_only)
-    assert shown == {"v": 1, "name": f"预览{stamp}", "member_count": 1, "join_mode": "invite"}
+    assert shown == {
+        "v": 1,
+        "name": f"预览{stamp}",
+        "member_count": 1,
+        "max_members": 5000,
+        "join_mode": "invite",
+    }
 
     status, body = owner.put_state(space_id, DISSOLVED, "", {"v": 1, "dissolved_ts": now_ms()})
     assert status == 200, body

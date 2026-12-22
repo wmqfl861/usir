@@ -51,7 +51,7 @@ matrix-sdk 0.20.0 没有现成的挂钩。在加密房间里发消息（`Room::s
 - WP6：启动后和加入社群时，给社群的每个频道房间设 `KeyRule::Community`。收到 `CreatorDevice` 要提示用户：服务器替服务账号造了设备。
 - WP4：自己的设备仍然要经交叉签名才收到密钥，设备验证不受影响。对方身份变化的界面和 `PeerKeyChanged` 一起做。
 - 风险和代价：
-  - 升级 SDK 时逐项核对：`StateStore` 和 `CryptoStore` 的方法清单（新方法带默认实现时，包装不转过去就会用默认实现，悄悄地绕开里面的存储）；挑收件人是否仍然只读 `get_user_ids`；出站会话是否仍然在发出 to-device 消息之前带着待发请求存入；`PickledOutboundGroupSession::requests` 和 `ShareInfo` 是否仍然给出收件的设备。两个对抗测试在真服务器上跑，任何一道被绕开都会失败。
+  - 升级 SDK 时逐项核对：`StateStore` 和 `CryptoStore` 的方法清单（新方法带默认实现时，包装不转过去就会用默认实现，悄悄地绕开里面的存储）；挑收件人是否仍然只读 `get_user_ids`；出站会话是否仍然在发出 to-device 消息之前带着待发请求存入；`PickledOutboundGroupSession::requests` 和 `ShareInfo` 是否仍然给出收件的设备。两个对抗测试在真服务器上跑，任何一道被绕开都会失败。0.20.1（2026-12-22 升级）对照源码核对过，这些都没变。
   - 社群规则里的创建者，是账号自己的服务器报告的 `m.room.create`。别的服务器会按房间版本 12 的规则用房间 ID 核对这个事件，客户端做不到：客户端和服务器之间的接口不给事件的哈希。所以本服务器可以对自己的用户谎报创建者，这时服务账号会像普通成员一样收到密钥，但它仍然出现在成员列表里。
   - `CreatorDevice` 依赖 SDK 跟踪创建者的设备：创建者作为成员出现在同步里时，SDK 会查询它的设备。
   - 规则不落盘。设规则之前发消息会失败（`USIR_MATRIX_KEY_RULE_MISSING`），不会把密钥发错人。

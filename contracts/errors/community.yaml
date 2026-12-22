@@ -16,7 +16,7 @@ errors:
     doc: 社群已经解散
   - code: USIR_COMMUNITY_LIMIT_EXCEEDED
     http: 403
-    doc: 超过上限，limit 写明是哪一项：每个账号建立的社群数 owned_communities、加入的社群数 joined_communities、每个社群的成员数 members、频道数 channels，或者保留天数超出服务器允许的范围 retention_days
+    doc: 超过上限，limit 写明是哪一项：每个账号建立的社群数 owned_communities、加入的社群数 joined_communities、每个社群的成员数 members、频道数 channels，或者保留天数超出服务器允许的范围 retention_days；max 是适用的上限，按账号算的两项（owned_communities、joined_communities）对密钥身份的新账号较低
     params: [limit, max]
     via: callback
   - code: USIR_COMMUNITY_INVALID_STATE

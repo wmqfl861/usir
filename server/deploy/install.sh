@@ -3,18 +3,23 @@
 #
 # One-click install of a U社 server on a fresh Debian 12/13 or Ubuntu
 # 22.04/24.04 machine, and its upgrade: run it again from a newer version (with
-# no options it keeps those of the last run). README.md next to this file says
-# what the server needs (DNS records, open ports) and what gets installed.
+# no options it keeps those of the last run). When the version changes it first
+# makes a backup (backup.sh) into <home>/backups/before-upgrade. With --restore
+# it puts a server back from such a backup, on a new machine or into an empty
+# --home. README.md next to this file says what the server needs (DNS records,
+# open ports) and what gets installed.
 #
 #   curl -fsSLO https://raw.githubusercontent.com/wmqfl861/usir/main/server/deploy/install.sh
 #   sudo bash install.sh --domain hs1.example.org
+#   sudo bash install.sh --restore usir-backup-….tar.age --backup-key backup_key
 #
 # Outside a checkout of the repository it downloads the source of --ref
 # (default main) from GitHub and runs the install.sh in there. It writes
 # everything under --home (default /opt/usir), installs Docker from Docker's own
-# apt repository when Docker is missing, and links /usr/local/bin/usir-admin.
-# Secrets are generated here, kept in files under <home>/secrets and never
-# printed; the only things printed once are the first invite codes.
+# apt repository when Docker is missing, age (which encrypts the backups) from
+# the system's, and links /usr/local/bin/usir-admin. Secrets are generated
+# here, kept in files under <home>/secrets and never printed; the only things
+# printed once are the first invite codes.
 
 set -euo pipefail
 umask 022
@@ -42,6 +47,7 @@ TRAFFIC_PATTERN='turn/realm/*/user/*/allocation/*/traffic'
 usage() {
   cat <<'EOF'
 用法：sudo bash install.sh --domain <服务器名> [选项]
+      sudo bash install.sh --restore <备份> --backup-key <密钥> [--home DIR] [选项]
 
 第一次安装要给 --domain。以后再运行（升级，或者改某个选项）不用再给，沿用上次的设置。
 
@@ -57,9 +63,24 @@ usage() {
   --smtp-password-file F  存着 SMTP 密码的文件。密码不要写在命令行上
   --mail-from ADDR        发件人，比如 "U社 <codes@example.org>"
   --no-smtp               去掉以前设置的邮件服务器
+  --directory-url URL     社群目录的地址。给了才能在 App 里搜索社群、把社群上架
   --ref REF               不在仓库里运行时下载哪个版本：分支、标签或提交，默认 main
+  --no-backup             升级时不先备份。默认版本变了就先备份到 <安装目录>/backups/before-upgrade，留最新的 2 个
+  --restore FILE          从 backup 做的备份恢复服务器：在一台新机器上，或者一个空的 --home 里
+  --backup-key KEYFILE    --restore 用的密钥，就是原来那台服务器的 secrets/backup_key
   --check                 不安装，只对装好的服务器做一遍自检
   -h, --help              显示这段说明
+
+官方服务器，以及自己构建 App 的人用的（README.md 的“官方服务器”）：
+
+  --google-client-ids IDS App 和官网在 Google 的客户端 ID，用逗号分开。给了就开放用 Google 账号注册
+  --apple-client-ids IDS  App 的 bundle ID 和官网的 Services ID，用逗号分开。给了就开放用 Apple 账号注册
+  --sms-url URL           发短信验证码用的短信网关的地址。给了就开放手机号注册
+  --sms-token-file F      存着短信网关令牌的文件。令牌不要写在命令行上
+  --sms-signature NAME    短信开头【】里的签名，默认 U社
+  --directory-admin yes|no  这台服务器的后台也管理 --directory-url 的目录，默认 no
+
+--directory-url、--google-client-ids、--apple-client-ids 和 --sms-url 给空的值（""）就去掉以前设置的。
 EOF
 }
 
@@ -114,14 +135,19 @@ fi
 HOME_DIR=$DEFAULT_HOME
 CHECK_ONLY=0
 NO_SMTP=0
+NO_BACKUP=0
 SMTP_PASSWORD_FILE=""
+SMS_TOKEN_FILE=""
+RESTORE_FILE=""
+BACKUP_KEY=""
 declare -A ARG=()
 
 parse_args() {
   while [ $# -gt 0 ]; do
     case $1 in
       --domain | --tls | --public-ip | --invites | --smtp-host | --smtp-port | --smtp-security | \
-        --smtp-user | --mail-from)
+        --smtp-user | --mail-from | --google-client-ids | --apple-client-ids | --sms-url | \
+        --sms-signature | --directory-url | --directory-admin)
         [ $# -ge 2 ] || die "$1 后面要跟一个值" 2
         ARG[$1]=$2
         shift 2
@@ -136,12 +162,31 @@ parse_args() {
         SMTP_PASSWORD_FILE=$2
         shift 2
         ;;
+      --sms-token-file)
+        [ $# -ge 2 ] || die "$1 后面要跟一个值" 2
+        SMS_TOKEN_FILE=$2
+        shift 2
+        ;;
       --ref)
         [ $# -ge 2 ] || die "$1 后面要跟一个值" 2
         shift 2
         ;;
+      --restore | --backup-key)
+        [ $# -ge 2 ] || die "$1 后面要跟一个值" 2
+        [ -f "$2" ] || die "$1 的文件不存在：$2" 2
+        if [ "$1" = --restore ]; then
+          RESTORE_FILE=$(realpath -- "$2")
+        else
+          BACKUP_KEY=$(realpath -- "$2")
+        fi
+        shift 2
+        ;;
       --no-smtp)
         NO_SMTP=1
+        shift
+        ;;
+      --no-backup)
+        NO_BACKUP=1
         shift
         ;;
       --check)
@@ -155,6 +200,15 @@ parse_args() {
       *) die "不认识的选项 $1（--help 看用法）" 2 ;;
     esac
   done
+  if [ -n "$RESTORE_FILE" ] && [ -z "$BACKUP_KEY" ]; then
+    die "--restore 要用 --backup-key 给出备份的密钥（原来那台服务器的 secrets/backup_key）" 2
+  fi
+  if [ -n "$BACKUP_KEY" ] && [ -z "$RESTORE_FILE" ]; then
+    die "--backup-key 只和 --restore 一起用" 2
+  fi
+  if [ -n "$RESTORE_FILE" ] && [ "$CHECK_ONLY" = 1 ]; then
+    die "--restore 和 --check 不能一起用" 2
+  fi
 }
 
 # A value that install.sh stored in .env last time, written as KEY='value'.
@@ -246,6 +300,69 @@ load_settings() {
   if [ -n "$SMTP_PASSWORD_FILE" ] && [ ! -s "$SMTP_PASSWORD_FILE" ]; then
     die "读不到 --smtp-password-file：$SMTP_PASSWORD_FILE" 2
   fi
+  load_official_settings
+}
+
+# An https URL with a host name, a port and a path at most. No secret belongs in
+# a URL: everyone on the machine can read .env and server.yaml.
+https_url() {
+  [[ $1 =~ ^https://[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:([0-9]{1,5}))?(/[A-Za-z0-9._~/-]*)?$ ]] &&
+    [ "$((10#${BASH_REMATCH[3]:-443}))" -le 65535 ]
+}
+
+# The same, or http to a gateway on this machine.
+sms_url() { https_url "$1" || { [[ $1 == http://127.0.0.1[:/]* ]] && https_url "https${1#http}"; }; }
+
+# 1 to 20 client IDs, none twice: what usir_synapse.auth.oidc takes.
+client_ids() {
+  local -a ids
+  [[ $1 =~ ^[A-Za-z0-9._-]{1,200}(,[A-Za-z0-9._-]{1,200})*$ ]] || return 1
+  IFS=, read -r -a ids <<<"$1"
+  [ "${#ids[@]}" -le 20 ] && [ -z "$(printf '%s\n' "${ids[@]}" | sort | uniq -d)" ]
+}
+
+# 2 to 18 characters, whatever the caller's locale is.
+sms_signature() {
+  local LC_ALL=C.UTF-8
+  plain "$1" && [[ ! $1 =~ [][【】[:space:]] ]] && [ "${#1}" -ge 2 ] && [ "${#1}" -le 18 ]
+}
+
+# Accounts of Google and Apple, codes by SMS and the community directory. An
+# empty value given now removes what was set before.
+load_official_settings() {
+  GOOGLE_CLIENT_IDS=$(pick --google-client-ids USIR_GOOGLE_CLIENT_IDS)
+  APPLE_CLIENT_IDS=$(pick --apple-client-ids USIR_APPLE_CLIENT_IDS)
+  [ -z "$GOOGLE_CLIENT_IDS" ] || client_ids "$GOOGLE_CLIENT_IDS" ||
+    die "--google-client-ids 要是客户端 ID，用逗号分开，不能重复，最多 20 个：$GOOGLE_CLIENT_IDS" 2
+  [ -z "$APPLE_CLIENT_IDS" ] || client_ids "$APPLE_CLIENT_IDS" ||
+    die "--apple-client-ids 要是 bundle ID 和 Services ID，用逗号分开，不能重复，最多 20 个：$APPLE_CLIENT_IDS" 2
+
+  SMS_URL=$(pick --sms-url USIR_SMS_URL)
+  SMS_SIGNATURE=$(pick --sms-signature USIR_SMS_SIGNATURE U社)
+  if [ -n "$SMS_URL" ]; then
+    sms_url "$SMS_URL" ||
+      die "--sms-url 要是 https 的网址（本机上的网关可以用 http://127.0.0.1），不带参数，令牌用 --sms-token-file 给：$SMS_URL" 2
+    sms_signature "$SMS_SIGNATURE" ||
+      die "--sms-signature 要是 2 到 18 个字，不能有空格、引号和方括号：$SMS_SIGNATURE" 2
+  elif [ -n "${ARG[--sms-signature]:-}$SMS_TOKEN_FILE" ]; then
+    die "短信的其他选项要和 --sms-url 一起给" 2
+  else
+    SMS_SIGNATURE=""
+  fi
+  if [ -n "$SMS_TOKEN_FILE" ] && [ ! -s "$SMS_TOKEN_FILE" ]; then
+    die "读不到 --sms-token-file：$SMS_TOKEN_FILE" 2
+  fi
+
+  DIRECTORY_URL=$(pick --directory-url USIR_DIRECTORY_URL)
+  DIRECTORY_URL=${DIRECTORY_URL%/}
+  DIRECTORY_ADMIN=$(pick --directory-admin USIR_DIRECTORY_ADMIN no)
+  [ -z "$DIRECTORY_URL" ] || https_url "$DIRECTORY_URL" ||
+    die "--directory-url 要是目录的 https 网址，比如 https://directory.example.org：$DIRECTORY_URL" 2
+  case $DIRECTORY_ADMIN in yes | no) ;; *) die "--directory-admin 只能是 yes 或 no" 2 ;; esac
+  if [ "$DIRECTORY_ADMIN" = yes ] && [ -z "$DIRECTORY_URL" ]; then
+    [ -z "${ARG[--directory-admin]:-}" ] || die "--directory-admin yes 要有 --directory-url" 2
+    DIRECTORY_ADMIN=no
+  fi
 }
 
 # ---- The machine ----------------------------------------------------------------
@@ -266,7 +383,7 @@ check_machine() {
     *) warn "只在 Debian 12、13 和 Ubuntu 22.04、24.04 上测过，这台是 ${OS_ID:-未知} ${OS_VERSION}" ;;
   esac
   local tool
-  for tool in curl tar ip getent base64 od sed awk; do
+  for tool in curl tar ip getent base64 od sed awk flock realpath; do
     command -v "$tool" >/dev/null || die "缺少命令 $tool"
   done
   local memory_mb
@@ -314,6 +431,21 @@ EOF
   fi
   docker compose version >/dev/null 2>&1 || die "缺少 Docker 的 compose 插件（docker-compose-plugin）"
   docker info >/dev/null 2>&1 || die "Docker 没有运行：systemctl start docker"
+}
+
+# age encrypts the backups (backup.sh); Debian and Ubuntu have it.
+ensure_age() {
+  if command -v age >/dev/null && command -v age-keygen >/dev/null; then
+    return 0
+  fi
+  case $OS_ID in
+    debian | ubuntu) ;;
+    *) die "缺少 age（加密备份用）。先装好它，再运行本脚本" ;;
+  esac
+  say "安装 age（加密备份用）"
+  export DEBIAN_FRONTEND=noninteractive
+  apt-get update -qq
+  apt-get install -y -qq age >/dev/null || die "age 装不上：apt-get install age"
 }
 
 local_ipv4s() {
@@ -403,7 +535,7 @@ check_ports() {
 
 prepare_home() {
   install -d -m 0755 "$HOME_DIR" "$HOME_DIR/config" "$HOME_DIR/bin" "$HOME_DIR/data"
-  install -d -m 0700 "$HOME_DIR/secrets" "$HOME_DIR/data/caddy" "$HOME_DIR/data/caddy-config"
+  install -d -m 0700 "$HOME_DIR/secrets" "$HOME_DIR/data/caddy" "$HOME_DIR/data/caddy-config" "$HOME_DIR/backups"
   install -d -m 0700 -o "$SYNAPSE_UID" -g "$SYNAPSE_UID" "$HOME_DIR/secrets/synapse" "$HOME_DIR/data/synapse"
   install -d -m 0700 -o "$POSTGRES_UID" -g "$POSTGRES_UID" "$HOME_DIR/data/postgres"
 }
@@ -464,6 +596,248 @@ ensure_secrets() {
   if [ -z "$SMTP_USER" ]; then
     rm -f "$synapse/smtp_password"
   fi
+  if [ -n "$SMS_TOKEN_FILE" ]; then
+    (umask 077 && head -n 1 "$SMS_TOKEN_FILE" >"$synapse/sms_token.new")
+    chown "$u:$u" "$synapse/sms_token.new"
+    chmod 0400 "$synapse/sms_token.new"
+    mv "$synapse/sms_token.new" "$synapse/sms_token"
+  elif [ "$SMS_URL" != "$(stored USIR_SMS_URL)" ]; then
+    # Another gateway, or none any more, never gets the token of the one before.
+    rm -f "$synapse/sms_token"
+  fi
+  # Signs what the backend shows the directory's admin API (WP10's governance).
+  # The directory's configuration names its public half: kept when the option
+  # goes away and comes back.
+  if [ "$DIRECTORY_ADMIN" = yes ]; then
+    ensure_secret "$synapse/directory_assertion_key" new_base64_key "$u" "$u"
+  fi
+}
+
+# The backup key (age). Backups are encrypted to its public half,
+# backup_recipient, which is all that making one needs; the key decrypts them
+# and is never in a backup. Made once, like the other secrets, and noted in
+# .env (USIR_BACKUP_KEY). An operator may keep the key elsewhere and delete it
+# here: backups go on with the public half. With both halves gone the script
+# stops instead of making a new key that nobody has kept anywhere else.
+NEW_BACKUP_KEY=0
+
+ensure_backup_key() {
+  local key=$HOME_DIR/secrets/backup_key recipient=$HOME_DIR/secrets/backup_recipient
+  if [ ! -s "$recipient" ]; then
+    if [ ! -s "$key" ]; then
+      if [ "$(stored USIR_BACKUP_KEY)" = 1 ]; then
+        die "$recipient 不见了，备份的密钥也不在这台机器上。用另外存的那份密钥把它放回去（age-keygen -y <备份的密钥> >$recipient）再运行；确实找不回来时，从 $HOME_DIR/.env 删掉 USIR_BACKUP_KEY 这一行再运行，会生成新的密钥，以前的备份只有旧的密钥解得开"
+      fi
+      rm -f "$key.new"
+      (umask 077 && age-keygen -o "$key.new" 2>/dev/null && mv "$key.new" "$key") ||
+        die "备份的密钥没有生成（age-keygen -o $key.new 失败）"
+      NEW_BACKUP_KEY=1
+    fi
+    (umask 077 && age-keygen -y "$key" >"$recipient.new") ||
+      die "从 $key 算不出备份的公钥：它不是 age 的密钥文件"
+    mv "$recipient.new" "$recipient"
+  fi
+  if [ -e "$key" ]; then
+    chown 0:0 "$key"
+    chmod 0400 "$key"
+  fi
+  chown 0:0 "$recipient"
+  chmod 0400 "$recipient"
+}
+
+UPGRADE_BACKUP=""
+UPGRADE_FROM=""
+UPGRADE_CAN_RESTORE=0
+
+# Before an upgrade, the server as it is: when this version differs from the
+# one installed (or either is not a clean commit). Rerunning the same version,
+# say to change an option, makes none. A backup that fails stops the upgrade
+# before anything of the running server changes.
+backup_before_upgrade() {
+  [ "$NO_BACKUP" = 0 ] && [ -z "$RESTORE_FILE" ] || return 0
+  [ -n "$(stored USIR_DOMAIN)" ] && [ -n "$(ls -A "$HOME_DIR/data/postgres" 2>/dev/null)" ] || return 0
+  local revision installed from dir name
+  revision=$(source_revision)
+  installed=$(stored USIR_REVISION)
+  if [ "$revision" = "$installed" ] && [[ $revision =~ ^[0-9a-f]{40}$ ]]; then
+    return 0
+  fi
+  dir=$HOME_DIR/backups/before-upgrade
+  from=${installed:-未知}
+  say "版本变了（${from:0:12} → ${revision:0:12}），升级前先备份（不要就加 --no-backup）"
+  bash "$here/backup.sh" --home "$HOME_DIR" --to "$dir" --keep 2 >/dev/null ||
+    die "升级前的备份没有做成（见上面），没有升级。改好后再运行，或者自己备份之后加 --no-backup 运行"
+  name=$(find "$dir" -maxdepth 1 -type f -name 'usir-backup-*.tar.age' -printf '%f\n' 2>/dev/null |
+    sort | tail -n 1) || true
+  [ -n "$name" ] || die "升级前的备份不在 $dir 里，没有升级"
+  UPGRADE_BACKUP=$dir/$name
+  UPGRADE_FROM=$installed
+  # The version installed so far can restore this backup, made by this version,
+  # if it put backup.sh into bin/ and reads the same format (FORMAT in backup.sh).
+  local format
+  format=$(grep -m 1 '^FORMAT=' "$here/backup.sh" || true)
+  if [ -x "$HOME_DIR/bin/backup" ] && [ -n "$format" ] &&
+    [ "$(grep -m 1 '^FORMAT=' "$HOME_DIR/bin/backup" || true)" = "$format" ]; then
+    UPGRADE_CAN_RESTORE=1
+  fi
+  say "升级前的备份：$UPGRADE_BACKUP"
+}
+
+# How to go back after a failed upgrade: the backup made before it, restored
+# with the version before when that version can restore.
+rollback_hint() {
+  [ -n "$UPGRADE_BACKUP" ] || return 0
+  local moved key="<另外存的备份密钥>"
+  moved=$HOME_DIR.failed-$(date -u +%Y%m%dT%H%M%SZ)
+  if [ -s "$HOME_DIR/secrets/backup_key" ]; then key=$moved/secrets/backup_key; fi
+  {
+    echo
+    echo "要回到升级前的版本：先把这次的安装移开，再用升级前的备份恢复（第二条命令在下载 install.sh 的目录里运行）"
+    echo "  (cd $HOME_DIR && docker compose down) && mv $HOME_DIR $moved"
+    echo "  sudo bash install.sh --restore ${UPGRADE_BACKUP/#$HOME_DIR/$moved} \\"
+    if [ "$UPGRADE_CAN_RESTORE" = 1 ] && [[ $UPGRADE_FROM =~ ^[0-9a-f]{40}$ ]]; then
+      echo "    --backup-key $key --home $HOME_DIR --ref $UPGRADE_FROM"
+    else
+      echo "    --backup-key $key --home $HOME_DIR"
+      echo "  升级前的版本还不会从备份恢复、读不了这个版本做的备份，或者不是一个提交，不能用 --ref 装回来：这样恢复的是升级前的数据，用的是这个版本"
+    fi
+  } >&2
+}
+
+RESTORE_DIR=""
+RESTORED=""
+# Written into --home by unpack_backup before anything else of a restore, and
+# removed by restore_database once the database is back: while it is there, the
+# restore stopped half way.
+RESTORE_MARK=.restore-unfinished
+# What a restore takes from the backup's .env: what write_env writes, but the
+# old machine's addresses (USIR_PUBLIC_IP, USIR_RELAY_IP), found again here,
+# and the image and version (USIR_SYNAPSE_IMAGE, USIR_REVISION), which this run
+# builds and writes anew: until write_env, a docker compose run by hand in the
+# home finds no image to start, rather than one the backup names.
+RESTORED_SETTINGS="DOMAIN TLS SMTP_HOST SMTP_PORT SMTP_SECURITY SMTP_USER MAIL_FROM GOOGLE_CLIENT_IDS APPLE_CLIENT_IDS SMS_URL SMS_SIGNATURE DIRECTORY_URL DIRECTORY_ADMIN EVIDENCE_KEY BACKUP_KEY"
+
+# --restore goes into an empty --home only (a new disk's lost+found aside), or
+# into one that a restore left half done, which clear_unfinished_restore then
+# clears: the backup and its key must not be inside it. Only the mark counts,
+# never a directory that happens to be named .restore.
+check_restore_target() {
+  [[ $HOME_DIR =~ ^/[A-Za-z0-9._/-]+$ ]] || die "--home 要写成绝对路径，只用字母、数字和 ._/-" 2
+  local home file
+  home=$(realpath -m -- "$HOME_DIR")
+  for file in "$RESTORE_FILE" "$BACKUP_KEY"; do
+    case $file in
+      "$home"/*) die "恢复用的文件不能放在要恢复到的 $HOME_DIR 里：$file" 2 ;;
+    esac
+  done
+  [ ! -e "$HOME_DIR" ] || [ -d "$HOME_DIR" ] || die "$HOME_DIR 不是一个目录" 2
+  # "$HOME_DIR/": a --home that is a link to a directory is that directory.
+  if [ ! -e "$HOME_DIR/$RESTORE_MARK" ] && [ -e "$HOME_DIR" ] &&
+    [ -n "$(find "$HOME_DIR/" -mindepth 1 -maxdepth 1 ! -name lost+found -print -quit)" ]; then
+    die "$HOME_DIR 不是空的。恢复只写到空的安装目录里：原来的服务器先停下、移走（cd $HOME_DIR && docker compose down，再把目录改名），或者用 --home 给另一个目录" 2
+  fi
+}
+
+# What a restore that stopped half way left (RESTORE_MARK: the database is not
+# back yet, nothing has run on the restored files) goes, to do it again from the
+# start. After check_other_install only: the compose project is always "usir",
+# so this `down` would also take down the containers of a server in another
+# directory, say the old one, started again after the restore had failed.
+clear_unfinished_restore() {
+  [ -e "$HOME_DIR/$RESTORE_MARK" ] || return 0
+  say "上次的恢复没有做完：先清掉它写下的东西，从头再来"
+  if [ -f "$HOME_DIR/compose.yaml" ]; then
+    compose down -v >/dev/null 2>&1 || true
+  fi
+  find "$HOME_DIR/" -mindepth 1 -maxdepth 1 ! -name lost+found -exec rm -rf {} +
+}
+
+# A run without --restore must not go on from a restore that stopped half way.
+refuse_half_done_restore() {
+  [ ! -e "$HOME_DIR/$RESTORE_MARK" ] ||
+    die "上次从备份恢复没有做完：用同样的 --restore 和 --backup-key 再运行一次，会从头再来" 2
+}
+
+# The backup's files, checked and unpacked by backup.sh (also: MANIFEST and
+# .env name the same server, its signing key is there, odd owners and modes
+# are tamed), moved into place. The database stays in .restore until
+# restore_database. The backup's server name is the server's for good (it is
+# part of every account ID). Of .env only RESTORED_SETTINGS come along, in the
+# form write_env writes them, in a new file: nothing else a backup's .env says
+# reaches docker compose, and its mode neither.
+unpack_backup() {
+  if [ -n "$(docker ps -q --filter label=com.docker.compose.project=usir)" ]; then
+    die "这台机器上的 U社 服务器还在运行。先停下它：在它的目录里 docker compose down"
+  fi
+  install -d -m 0755 "$HOME_DIR"
+  : >"$HOME_DIR/$RESTORE_MARK"
+  RESTORE_DIR=$HOME_DIR/.restore
+  install -d -m 0700 "$RESTORE_DIR"
+  # --home: .restore is checked as a directory of this install (safe_dir).
+  bash "$here/backup.sh" --unpack "$RESTORE_FILE" --key "$BACKUP_KEY" --into "$RESTORE_DIR" \
+    --home "$HOME_DIR" ||
+    die "备份没有解开（见上面）。换对的密钥或者另一个备份，用 --restore 再运行一次"
+  RESTORED=$(cat "$RESTORE_DIR/MANIFEST")
+  local domain asked=${ARG[--domain]:-} part dir
+  domain=$(sed -n 's/^domain=//p' <<<"$RESTORED" | head -n 1)
+  if [ -n "$asked" ] && [ "${asked,,}" != "$domain" ]; then
+    die "备份是 $domain 的，不是 $asked：服务器名不能改" 2
+  fi
+  # -a: a NUL byte must not turn the file into "binary" and its lines into nothing.
+  grep -a -E "^USIR_(${RESTORED_SETTINGS// /|})='[^']*'\$" "$RESTORE_DIR/.env" >"$HOME_DIR/.env.new" || true
+  chmod 0644 "$HOME_DIR/.env.new"
+  mv "$HOME_DIR/.env.new" "$HOME_DIR/.env"
+  rm -f "$RESTORE_DIR/.env"
+  mv "$RESTORE_DIR/secrets" "$HOME_DIR/secrets"
+  install -d -m 0755 "$HOME_DIR/data"
+  for part in synapse caddy; do
+    if [ -d "$RESTORE_DIR/data/$part" ]; then
+      mv "$RESTORE_DIR/data/$part" "$HOME_DIR/data/$part"
+    fi
+  done
+  # Whatever the backup said, as prepare_home has them: root's alone, and
+  # data/synapse Synapse's alone, also while a restore stops half way.
+  for dir in "$HOME_DIR/secrets" "$HOME_DIR/data/caddy"; do
+    if [ -d "$dir" ]; then
+      chown 0:0 "$dir"
+      chmod 0700 "$dir"
+    fi
+  done
+  if [ -d "$HOME_DIR/data/synapse" ]; then
+    chown "$SYNAPSE_UID:$SYNAPSE_UID" "$HOME_DIR/data/synapse"
+    chmod 0700 "$HOME_DIR/data/synapse"
+  fi
+  # No first install: the invite codes handed out are in the database.
+  rm -f "$RESTORE_DIR/.first-invites-issued"
+  touch "$HOME_DIR/.first-invites-issued"
+  # The key that opened this backup opens the next ones too.
+  install -m 0400 "$BACKUP_KEY" "$HOME_DIR/secrets/backup_key"
+  chown 0:0 "$HOME_DIR/secrets/backup_key"
+  (umask 077 && age-keygen -y "$BACKUP_KEY" >"$HOME_DIR/secrets/backup_recipient")
+}
+
+# Into the empty database PostgreSQL makes on its first start, before Synapse
+# can make one of its own, in one transaction: a failure leaves it empty.
+# after-restore.sql then prepares it for the devices that come back. A dump has
+# no planner statistics, so ANALYZE runs once afterwards. The mark goes last:
+# should this stop in between, the rerun starts over, which is safe as long as
+# Synapse has not run.
+restore_database() {
+  say "恢复数据库"
+  compose up -d --wait --wait-timeout 300 db >/dev/null ||
+    die "数据库没有启动：cd $HOME_DIR && docker compose logs db"
+  if ! compose exec -T db pg_restore -U synapse -d synapse --exit-on-error --single-transaction \
+    <"$RESTORE_DIR/db.dump"; then
+    die "数据库没有恢复（见上面 pg_restore 的输出）。用同样的选项再运行一次会从头再来"
+  fi
+  compose exec -T db psql -U synapse -d synapse --quiet --no-psqlrc --set ON_ERROR_STOP=1 \
+    <"$here/postgres/after-restore.sql" >/dev/null ||
+    die "恢复的数据库没有准备好（见上面 psql 的输出）。用同样的选项再运行一次会从头再来"
+  compose exec -T db vacuumdb -U synapse -d synapse --analyze-only --quiet >/dev/null ||
+    warn "恢复后的 ANALYZE 没有做完。不影响使用，PostgreSQL 会自己补上"
+  rm -rf "$RESTORE_DIR"
+  rm -f "$HOME_DIR/$RESTORE_MARK"
+  RESTORE_DIR=""
 }
 
 copy_files() {
@@ -475,10 +849,12 @@ copy_files() {
   install -m 0644 "$here/postgres/pg_hba.conf" "$HOME_DIR/config/pg_hba.conf"
   install -m 0755 "$here/selfcheck.sh" "$HOME_DIR/bin/selfcheck"
   install -m 0644 "$here/selfcheck.py" "$HOME_DIR/bin/selfcheck.py"
+  install -m 0755 "$here/backup.sh" "$HOME_DIR/bin/backup"
 }
 
 write_server_yaml() {
-  local email="" file=$HOME_DIR/config/server.yaml
+  local email="" sms="" google="" apple="" directory="" directory_admin=""
+  local file=$HOME_DIR/config/server.yaml
   if [ -n "$SMTP_HOST" ]; then
     email="
         # Verification codes by email, through $SMTP_HOST.
@@ -492,6 +868,40 @@ write_server_yaml() {
           smtp_user: \"$SMTP_USER\"
           smtp_password_path: /run/usir/smtp_password"
     fi
+  fi
+  if [ -n "$SMS_URL" ]; then
+    sms="
+        # Verification codes by SMS: the text goes to this gateway.
+        sms:
+          provider: webhook
+          url: \"$SMS_URL\"
+          signature: \"$SMS_SIGNATURE\""
+    if [ -s "$HOME_DIR/secrets/synapse/sms_token" ]; then
+      sms+="
+          token_path: /run/usir/sms_token"
+    fi
+  fi
+  if [ -n "$GOOGLE_CLIENT_IDS" ]; then
+    google="
+        # The audiences of the identity tokens accepted, the app's and the website's.
+        google:
+          client_ids: [\"${GOOGLE_CLIENT_IDS//,/\", \"}\"]"
+  fi
+  if [ -n "$APPLE_CLIENT_IDS" ]; then
+    apple="
+        apple:
+          client_ids: [\"${APPLE_CLIENT_IDS//,/\", \"}\"]"
+  fi
+  if [ -n "$DIRECTORY_URL" ]; then
+    directory="
+      # The community directory: searches and listings go through it.
+      directory:
+        url: \"$DIRECTORY_URL\""
+  fi
+  if [ "$DIRECTORY_ADMIN" = yes ]; then
+    directory_admin="
+        # Signs what the backend shows the directory's admin API.
+        directory_assertion_key_path: /run/usir/directory_assertion_key"
   fi
   cat >"$file.new" <<EOF
 # SPDX-License-Identifier: AGPL-3.0-only
@@ -534,7 +944,7 @@ modules:
         auth.invite_code_required: true
       auth:
         identity_key_path: /run/usir/identity_key
-        admin_link_key_path: /run/usir/admin_link_key$email
+        admin_link_key_path: /run/usir/admin_link_key$email$sms$google$apple
       # Temporary credentials for this server's coturn (shared secret), and each
       # account's daily traffic cap: coturn's reports come through its
       # statistics, sessions over the cap end through its command line
@@ -552,7 +962,7 @@ modules:
       governance:
         admin_ui_dir: /usr/local/share/usir/admin
         # Seals the content of checked reports, which the backend opens.
-        evidence_key_path: /run/usir/evidence_key
+        evidence_key_path: /run/usir/evidence_key$directory_admin$directory
 EOF
   mv "$file.new" "$file"
 }
@@ -612,7 +1022,14 @@ write_env() {
     printf "USIR_SMTP_SECURITY='%s'\n" "$SMTP_SECURITY"
     printf "USIR_SMTP_USER='%s'\n" "$SMTP_USER"
     printf "USIR_MAIL_FROM='%s'\n" "$MAIL_FROM"
+    printf "USIR_GOOGLE_CLIENT_IDS='%s'\n" "$GOOGLE_CLIENT_IDS"
+    printf "USIR_APPLE_CLIENT_IDS='%s'\n" "$APPLE_CLIENT_IDS"
+    printf "USIR_SMS_URL='%s'\n" "$SMS_URL"
+    printf "USIR_SMS_SIGNATURE='%s'\n" "$SMS_SIGNATURE"
+    printf "USIR_DIRECTORY_URL='%s'\n" "$DIRECTORY_URL"
+    printf "USIR_DIRECTORY_ADMIN='%s'\n" "$DIRECTORY_ADMIN"
     echo "USIR_EVIDENCE_KEY='1'"
+    echo "USIR_BACKUP_KEY='1'"
   } >"$file.new"
   chmod 0644 "$file.new"
   mv "$file.new" "$file"
@@ -712,6 +1129,7 @@ start() {
   say "启动服务器（数据库、Synapse、入口代理、中继和它的统计）"
   if ! compose up -d --force-recreate --remove-orphans --wait --wait-timeout 300; then
     compose ps || true
+    rollback_hint
     die "有容器没有正常启动。看日志：cd $HOME_DIR && docker compose logs synapse（或者 db、ingress、turn、turn-stats）"
   fi
 }
@@ -742,6 +1160,22 @@ issue_first_invites() {
   touch "$marker"
 }
 
+# What the configuration of the directory says about this server, so that the
+# directory takes the assertions of its backend: their key's public half, no secret.
+directory_admin_section() {
+  local host=${DIRECTORY_URL#https://} line
+  host=${host%%[:/]*}
+  # -W: runpy warns that the package has already loaded the module it is to run.
+  if ! line=$(compose exec -T -u "$SYNAPSE_UID:$SYNAPSE_UID" synapse \
+    python -I -W ignore::RuntimeWarning:runpy \
+    -m usir_synapse.governance.assertions /run/usir/directory_assertion_key); then
+    warn "断言的密钥读不出来：$HOME_DIR/secrets/synapse/directory_assertion_key"
+    return 0
+  fi
+  printf '    %s\n' "[admin]" "issuer = \"$DOMAIN\"" "audience = \"${host,,}\"" \
+    "origins = [\"https://$DOMAIN\"]" "[admin.keys]" "$line"
+}
+
 summary() {
   echo
   echo "U社 服务器装好了：https://$DOMAIN"
@@ -757,6 +1191,18 @@ summary() {
   else
     echo "  邮箱验证码：没有设置邮件服务器，不开放邮箱注册（--smtp-host 可以加上）"
   fi
+  if [ -n "$SMS_URL" ]; then
+    local token=没有令牌
+    if [ -s "$HOME_DIR/secrets/synapse/sms_token" ]; then token=带着令牌; fi
+    echo "  手机验证码：经 $SMS_URL 发送，$token"
+  fi
+  if [ -n "$DIRECTORY_URL" ]; then
+    echo "  社群目录：$DIRECTORY_URL"
+  fi
+  if [ "$DIRECTORY_ADMIN" = yes ]; then
+    echo "  这台服务器的后台管理这个目录。目录的配置里要有："
+    directory_admin_section
+  fi
   echo "  注册要邀请码。关掉：usir-admin config set auth.invite_code_required=false"
   if [ -n "$FIRST_INVITES" ]; then
     echo
@@ -769,9 +1215,19 @@ summary() {
   echo
   echo "后台：https://$DOMAIN/admin/。登录链接用 usir-admin link --name <你的名字> 签发，一次有效"
   echo "管理：usir-admin invite create | list | revoke，usir-admin config get | set（usir-admin --help）"
-  echo "自检：$HOME_DIR/bin/selfcheck。升级：用新版本的 install.sh 再运行一次"
-  echo "备份：$HOME_DIR/secrets 和 $HOME_DIR/data 要一起备份。secrets/synapse/identity_key"
-  echo "  丢了，用邮箱和手机号注册的账号就再也登录不了；evidence_key 丢了，举报的内容就打不开"
+  echo "自检：$HOME_DIR/bin/selfcheck。升级：用新版本的 install.sh 再运行一次，版本变了会先备份到 $HOME_DIR/backups/before-upgrade"
+  # shellcheck disable=SC1111 # Chinese quotation marks in the text
+  echo "备份：$HOME_DIR/bin/backup，服务器不用停，写到 $HOME_DIR/backups。请复制到另一台机器上保存（README.md 的“备份”）"
+  if [ "$NEW_BACKUP_KEY" = 1 ]; then
+    echo "  新生成了备份的密钥 $HOME_DIR/secrets/backup_key。现在就另外存一份，比如存进密码管理器：它不在备份里，没有它备份就解不开"
+  else
+    echo "  备份只有备份的密钥（$HOME_DIR/secrets/backup_key）解得开，它不在备份里：另外存一份，恢复时要用"
+  fi
+  if [ -n "$RESTORED" ]; then
+    echo "  这台服务器是从备份恢复的：$(basename "$RESTORE_FILE")，$(sed -n 's/^created=//p' <<<"$RESTORED" | head -n 1) 做的。备份之后的变化都没有了："
+    # shellcheck disable=SC1111 # Chinese quotation marks in the text
+    echo "  那以后登出、移除的设备又能登录，换掉的密钥又能用，见 README.md 的“从备份恢复”"
+  fi
   echo "防火墙要放行：TCP 80、443，UDP 和 TCP 3478，UDP 49152-49999"
 }
 
@@ -783,13 +1239,27 @@ main() {
     "$HOME_DIR/bin/selfcheck"
     return
   fi
-  load_settings
+  if [ -n "$RESTORE_FILE" ]; then
+    [ "$(id -u)" = 0 ] || die "要用 root 运行：sudo bash install.sh ..." 2
+    check_restore_target
+  else
+    refuse_half_done_restore
+    load_settings
+  fi
   check_machine
   ensure_docker
+  ensure_age
   check_other_install
+  if [ -n "$RESTORE_FILE" ]; then
+    clear_unfinished_restore
+    unpack_backup
+    load_settings
+  fi
   find_addresses
   check_ports
   prepare_home
+  ensure_backup_key
+  backup_before_upgrade
   ensure_secrets
   copy_files
   build_image
@@ -798,11 +1268,15 @@ main() {
   write_stats_config
   write_env
   write_admin_command
+  if [ -n "$RESTORE_FILE" ]; then
+    restore_database
+  fi
   start
   remove_old_images
   local status=0
   selfcheck || status=$?
   if [ "$status" != 0 ]; then
+    rollback_hint
     # shellcheck disable=SC1111 # Chinese quotation marks in the text
     die "自检没有全部通过，见上面的“没通过”。改好后再运行一次 install.sh，或者只运行 $HOME_DIR/bin/selfcheck"
   fi

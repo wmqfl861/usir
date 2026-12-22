@@ -1,0 +1,98 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Daily look for new security advisories against the locked Rust dependencies on
+# main. The core and directory pipelines make the same check, but only when a
+# change triggers them: on quiet days nobody would hear of a new advisory, and
+# then it turns an unrelated PR red. A finding opens an issue for the integration
+# on-call and the owner of the dependencies, and no second one while it is open.
+#
+# Every deny.toml of the repository has a step here
+# (tools/tests/test_ci_workflow.py).
+
+name: advisories
+
+on:
+  schedule:
+    - cron: "41 1 * * *" # 09:41 China Standard Time
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_NET_RETRY: "10"
+  # The same cargo-deny as the core pipeline.
+  CARGO_DENY_VERSION: "0.22.3"
+
+jobs:
+  rust:
+    name: rust
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      core: ${{ steps.core.outcome }}
+      directory: ${{ steps.directory.outcome }}
+    steps:
+      - uses: actions/checkout@v6
+      - name: toolchain
+        working-directory: core
+        run: rustup toolchain install && rustc -vV
+      # The core pipeline saves this cache on main.
+      - id: cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cargo/bin/cargo-deny
+          key: cargo-deny-${{ env.CARGO_DENY_VERSION }}-${{ hashFiles('core/rust-toolchain.toml') }}
+      - name: install cargo-deny
+        if: steps.cache.outputs.cache-hit != 'true'
+        working-directory: core
+        run: cargo install cargo-deny --version "$CARGO_DENY_VERSION" --locked
+      - name: core
+        id: core
+        working-directory: core
+        run: cargo deny --locked check advisories
+      - name: directory
+        id: directory
+        # Also when core has a finding, but not when the setup failed.
+        if: ${{ !cancelled() && steps.core.outcome != 'skipped' }}
+        working-directory: server/directory
+        run: cargo deny --locked check advisories
+
+  report:
+    name: report
+    needs: rust
+    # A job that ran into its time limit ends as cancelled, not failed.
+    if: ${{ !cancelled() && needs.rust.result != 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: open an issue for the on-call and the owner
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          CORE: ${{ needs.rust.outputs.core }}
+          DIRECTORY: ${{ needs.rust.outputs.directory }}
+        run: |
+          titles=$(gh api "repos/$GITHUB_REPOSITORY/issues?state=open&labels=wp0&per_page=100" --jq '.[].title')
+          # report <title> <body> [<label of the owner>]
+          report() {
+            if grep -qxF -- "$1" <<<"$titles"; then
+              echo "already open: $1"
+              return
+            fi
+            gh api "repos/$GITHUB_REPOSITORY/issues" --jq .html_url \
+              -f title="$1" -f body="$2 运行记录：$RUN_URL" -f "labels[]=wp0" ${3:+-f "labels[]=$3"}
+          }
+          found='main 上锁定的依赖查出了安全公告（编号和修正版本在运行记录里），或者公告库没有下载成。升级合并之前，动到这一部分的 PR 都过不了 cargo-deny。'
+          if [ "$CORE" = failure ]; then
+            report '依赖的安全公告检查没过：core' "$found" wp3
+          fi
+          if [ "$DIRECTORY" = failure ]; then
+            report '依赖的安全公告检查没过：server/directory' "$found" wp10
+          fi
+          if [ "$CORE" != failure ] && [ "$DIRECTORY" != failure ]; then
+            report '依赖的安全公告检查没有跑完' '检查之前的步骤失败了，请集成值守看一下。'
+          fi

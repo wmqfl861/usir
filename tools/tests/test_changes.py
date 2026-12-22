@@ -116,6 +116,14 @@ def test_the_server_runs_when_a_contract_its_tests_read_changes() -> None:
     assert "server" not in select(config, ["contracts/proto/usir/p2p/v1/frame.proto"])
 
 
+def test_the_server_runs_when_the_backup_drill_of_its_install_job_changes() -> None:
+    # server.yml's install job runs WP1's script against the server it installed.
+    config = load_config()
+    for path in ["tests/e2e/wp1/backup_restore.sh", "tests/e2e/wp1/restore_clients.py"]:
+        assert select(config, [path]) == ["server"], path
+    assert select(config, ["tests/e2e/wp1/resources.py"]) == []
+
+
 def test_the_trace_table_is_checked_by_the_tools_pipeline() -> None:
     config = load_config()
     assert select(config, ["docs/trace/04-accounts.md"]) == ["tools"]

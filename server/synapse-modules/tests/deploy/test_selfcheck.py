@@ -18,13 +18,16 @@ import struct
 import sys
 import threading
 from collections.abc import Iterator
+from dataclasses import replace
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import ModuleType
-from typing import Any
+from typing import Any, ClassVar
 
 import pytest
 
 from tests.relay.fakes import CLI_PASSWORD, STATS_PASSWORD, FakeCli, FakeValkey, wait_until
+from usir_synapse.auth.oidc import DEFAULTS
 from usir_synapse.relay.traffic import Endpoint
 
 SELFCHECK = Path(__file__).resolve().parents[3] / "deploy" / "selfcheck.py"
@@ -560,3 +563,101 @@ def test_the_traffic_check_without_the_relays_statistics_or_passwords(
         "中继的流量统计没有配好：relay.traffic.cli.password_path cannot be read"
     ]
     assert cli.commands == []
+
+
+# -- services elsewhere -------------------------------------------------------------------
+
+
+class _Elsewhere(BaseHTTPRequestHandler):
+    """Another service: keys, categories and what goes wrong."""
+
+    answers: ClassVar[dict[str, tuple[int, str]]] = {
+        "/keys": (200, '{"keys": [{"kid": "1"}]}'),
+        "/no-keys": (200, '{"keys": []}'),
+        "/list": (200, "[1]"),
+        "/page": (200, "<!doctype html>"),
+        "/down": (503, "{}"),
+        "/d/v1/categories": (200, '{"v": 1, "categories": [{"id": "c1"}]}'),
+    }
+
+    def do_GET(self) -> None:
+        status, body = self.answers.get(self.path, (404, "{}"))
+        self.send_response(status)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body.encode())
+
+    def log_message(self, format: str, *args: Any) -> None:
+        pass
+
+
+@pytest.fixture
+def elsewhere() -> Iterator[str]:
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _Elsewhere)
+    thread = threading.Thread(target=server.serve_forever)
+    thread.start()
+    yield f"http://127.0.0.1:{server.server_port}"
+    server.shutdown()
+    thread.join()
+    server.server_close()
+
+
+@pytest.mark.parametrize(
+    ("path", "problem"),
+    [
+        ("/keys", None),
+        ("/no-keys", "应答不对"),
+        ("/list", "应答不对"),
+        ("/page", "应答不对"),
+        ("/down", "503"),
+        ("/nothing", "404"),
+    ],
+)
+def test_what_another_service_answers(
+    sc: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    elsewhere: str,
+    path: str,
+    problem: str | None,
+) -> None:
+    # The module's requests take no proxy from the environment, so neither does the check.
+    monkeypatch.setenv("http_proxy", "http://127.0.0.1:1")
+    assert sc.outside(elsewhere + path, "keys") == problem
+
+
+def test_a_service_that_cannot_be_reached_is_a_note_and_not_a_failure(
+    sc: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    failures: list[str],
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+    elsewhere: str,
+) -> None:
+    with socket.socket() as unused:
+        unused.bind(("127.0.0.1", 0))
+        nobody = f"http://127.0.0.1:{unused.getsockname()[1]}/keys"
+        for name, url in (("google", f"{elsewhere}/keys"), ("apple", nobody)):
+            monkeypatch.setitem(DEFAULTS, name, replace(DEFAULTS[name], jwks_uri=url))
+        config = tmp_path / "server.yaml"
+        config.write_text(
+            "modules:\n  - module: usir_synapse.UsirModule\n    config:\n"
+            "      auth: {google: {client_ids: [a]}, apple: {client_ids: [b]}}\n"
+            f"      directory: {{url: '{elsewhere}/d'}}\n"
+        )
+        monkeypatch.setattr(sc, "CONFIG_PATH", str(config))
+        sc.outside_checks(sc.module_settings())
+    assert failures == []
+    assert capsys.readouterr().out.splitlines() == [
+        "通过  连得上 Google 的签名公钥",
+        "注意  现在连不上 Apple 的签名公钥（ConnectionRefusedError）："
+        "核对不了它的身份令牌，用它的账号登录不了",
+        "通过  连得上社群目录",
+    ]
+
+
+def test_a_server_that_uses_no_other_service_asks_nobody(
+    sc: ModuleType, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(sc, "outside", lambda *_: pytest.fail("asked"))
+    sc.outside_checks({"auth": {"sms": {"provider": "webhook"}}})
+    assert capsys.readouterr().out == ""
