@@ -286,7 +286,7 @@ class AdminApi:
     # -- invite codes --------------------------------------------------------------------
 
     async def list_invites(self, call: Call) -> tuple[int, dict[str, Any]]:
-        after = _query(call, "cursor")
+        after = call.query("cursor")
         if after is not None and (len(after) > 64 or not after.isalnum()):
             raise payload.invalid("cursor")
         page = await self._invites.list(after=after, limit=INVITE_PAGE)
@@ -344,7 +344,9 @@ class AdminApi:
         if body:
             payload.version(body)
         note = body.get("note")
-        if note is not None and (not isinstance(note, str) or len(note) > MAX_NOTE):
+        if note is not None and (
+            not isinstance(note, str) or len(note) > MAX_NOTE or not payload.is_text(note)
+        ):
             raise payload.invalid("note")
         user_id = call.params["user_id"]
         if not await self._drop_login_guard(user_id):
@@ -382,14 +384,6 @@ def _actor(call: Call) -> str:
 def _first_group(code: str) -> str:
     """Names an invite code in the governance log without giving it away."""
     return display(normalize(code) or "").split("-")[0]
-
-
-def _query(call: Call, name: str) -> str | None:
-    args = getattr(call.request, "args", None) or {}
-    values = args.get(name.encode("ascii"))
-    if not values:
-        return None
-    return values[0].decode("utf-8", "replace")
 
 
 def _optional_int(body: dict[str, Any], name: str, minimum: int, maximum: int) -> int | None:
