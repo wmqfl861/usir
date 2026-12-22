@@ -40,6 +40,8 @@
 
 | 日期 | 约定 | 改动 | 使用方 | PR |
 | --- | --- | --- | --- | --- |
+| 2026-12-22 | C1 的社群：批准和补交有进度、能停下，被撤销的加入，被邀请的人 | `core/usir-ffi/src/api/community.rs`：`approve_application` 和 `complete_invites` 不再等到发完才返回，马上给出任务对象 `InviteTask`：`progress` 报已经处理的邀请数和总数，阶段是 `space`、`channels` 或 `rate_limited`；`cancel` 停下，已经发出的留着，剩下的等管理员再决定；`wait` 给出每个成员的 `InviteBatch`，取消后是 `ErrorKind::Cancelled`。权限不够和申请已经不在了，都由 `wait` 说。`CommunityView` 加 `since_ms`：什么时候申请、被邀请、退出、被拒绝或移出，申请还在等时界面显示它。`CommunityState` 加 `JoinUndone { limit, max }`：加入后马上被服务器撤销，因为社群满了（`JoinLimit::Members`）或者账号加入的社群太多（`JoinLimit::JoinedCommunities`），来自 #389 的 `org.usir.cause` 的 `error`；`Invited` 也用于批准了但这台手机没能自动加入。`MemberEntry` 加 `invited`：成员列表在成员之后列出被邀请、还没加入的人（加密的社群里，邀请他们进的频道之后的消息他们已经能解开，所以给每个成员看），对他们只能收回邀请（`Remove`）或拉黑。`communities.rs`：`CommunityPreview` 加 `max_members`。`community_id` 的格式定为 `<服务器名>/<空间的房间 ID>`（#406），App 照旧不拆开 | WP7、WP8 | #432 |
+| 2026-12-22 | C1 的 CommunitiesApi、Community、DirectoryApi | `core/usir-ffi/src/api/`：`CommunitiesApi` 加社群列表的流 `community_list`（先给整个列表，成员身份的社群在前、各组按名字）、`preview_community`（C3 `previewCommunity`）、`create_community`（C3 `createCommunity`，保留天数由核心库先按服务器的范围查）、`join_community`、`apply_to_community`（带入群问题的答案，不加密）、`leave_community`（群主先被拒绝）、`open_community`。`Community` 加视图的流 `view`（状态、角色、加入方式、频道和历史、未读、能做的操作、提示）、成员列表 `members`（不透明的句柄，账号 ID 只给群主和管理员，自己那一项标 `is_me`）、申请列表 `applications` 和 `approve_application`、`reject_application`、等待名单 `waiting` 和 `complete_invites`（只在管理员确认后按人调用，App 不自己调用）、`open_channel`。`DirectoryApi` 加 `categories`（C3 `getDirectoryCategories`）和 `search`（C3 `searchDirectory`，按 `next_cursor` 翻页）。社群、频道和房间都用不透明的编号，流的函数不出错。真实的核心库现在除了流都答 `Unsupported`，Mock 在 `app/lib/core_api/mock/` | WP7、WP8 | #377 |
 
 ## WP7
 

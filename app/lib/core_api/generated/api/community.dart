@@ -11,10 +11,12 @@ import 'error.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
+
+import 'task.dart';
 part 'community.freezed.dart';
 
 // These functions are ignored because they are not marked as `pub`: `not_yet`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<Community>>
 abstract class Community implements RustOpaqueInterface {
@@ -24,22 +26,23 @@ abstract class Community implements RustOpaqueInterface {
   Stream<List<ApplicationListDiff>> applications();
 
   /// Approves an application: invites the applicant into the community
-  /// and, in an encrypted community, into every channel, announcements
-  /// and group files first, each with the keys of its earlier messages:
-  /// all of them in announcements and group files, those of the
-  /// retention period in chat channels, none in chat channels while the
-  /// owner has turned history off for new members. The applicant's app
-  /// accepts on its own. The batch may wait out rate limits; it stops at
-  /// the first error that waiting does not cure, and this device sends
-  /// the rest later on its own. For the owner and admins; an application
-  /// that is not there (any more) fails with `USIR_CLIENT_NOT_FOUND`.
+  /// and into every channel, announcements and group files first, each
+  /// with the keys of its earlier messages: all of them in announcements
+  /// and group files, those of the retention period in chat channels, none
+  /// in chat channels while the owner has turned history off for new
+  /// members. The applicant's app accepts on its own.
   ///
-  /// The call can take minutes: an invitation into the space and into up
-  /// to 30 channels, each of those with a bundle of keys to upload, and
-  /// each may wait out rate limits. It gives no progress and cannot be
-  /// cancelled yet; whether it becomes a task object (`crate::api::task`)
-  /// is open (WP6), and so for [`Self::complete_invites`].
-  Future<InviteBatch> approveApplication({required String userId});
+  /// Returns at once with the task, which can take minutes: an invitation
+  /// into the community and into up to 30 channels, each of those with a
+  /// bundle of keys to upload, and the server may ask to wait. It stops at
+  /// the first error that waiting does not cure
+  /// ([`InviteBatch::stopped`]), and this device sends the rest later on
+  /// its own. For the owner and admins; for anyone else, and for an
+  /// application that is not there (any more), the task ends with
+  /// `M_FORBIDDEN` and `USIR_CLIENT_NOT_FOUND`. When the community is full
+  /// it ends with `USIR_COMMUNITY_LIMIT_EXCEEDED`, and the application
+  /// still waits.
+  Future<InviteTask> approveApplication({required String userId});
 
   /// Sends the channel invitations that the members `user_ids` of the
   /// waiting list still wait for, with the earlier messages as
@@ -52,14 +55,15 @@ abstract class Community implements RustOpaqueInterface {
   /// completed it goes on with by itself
   /// ([`WaitingMember::continued_here`]).
   ///
-  /// Members not on the list, the user, and invitations that went out
-  /// meanwhile are left out, so calling it again sends nothing twice.
-  /// Stops after the first member whose batch stopped for a reason that
-  /// would stop every later one too: no network, rate limits not waited
-  /// out, or a spent budget of system files (`M_TOO_LARGE`); after any
-  /// other stop it goes on with the next member. For the owner and
-  /// admins.
-  Future<List<InviteBatch>> completeInvites({required List<String> userIds});
+  /// Returns at once with the task. Members not on the list, the user, and
+  /// invitations that went out meanwhile are left out, so calling it again
+  /// sends nothing twice. It stops after the first member whose batch
+  /// stopped for a reason that would stop every later one too: no network,
+  /// rate limits not waited out, or a spent budget of system files
+  /// (`M_TOO_LARGE`); after any other stop it goes on with the next
+  /// member. For the owner and admins; for anyone else the task ends with
+  /// `M_FORBIDDEN`.
+  Future<InviteTask> completeInvites({required List<String> userIds});
 
   /// The member list as the current user may see it: the whole list
   /// first, then every change. Never fails.
@@ -85,6 +89,33 @@ abstract class Community implements RustOpaqueInterface {
   /// admin of an encrypted community. At most the first 100 members
   /// waiting; [`CommunityHint::MembersWaiting`] counts them all.
   Stream<List<WaitingListDiff>> waiting();
+}
+
+// Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<InviteTask>>
+abstract class InviteTask implements RustOpaqueInterface {
+  /// Asks it to stop. The invitation that is on its way finishes, nothing
+  /// more goes out, and the task ends with `ErrorKind::Cancelled`. What
+  /// went out stays, and this device does not send the rest on its own:
+  /// the member it was at waits for an admin to decide
+  /// ([`WaitingMember::continued_here`]). Before the invitation into the
+  /// community went out, nothing has changed, and the application still
+  /// waits.
+  Future<void> cancel();
+
+  /// How far it is: the latest progress first, then every update until
+  /// the task ends, when the stream closes. Never fails. `done` and
+  /// `total` count invitations, the one into the community included; what
+  /// is not needed (any more) counts as done. `stage` is
+  ///
+  /// - `space`: inviting into the community itself;
+  /// - `channels`: inviting into the channels, which hands over their
+  ///   earlier messages;
+  /// - `rate_limited`: waiting because the server asked to.
+  Stream<TaskProgress> progress();
+
+  /// Waits until it ends and gives how the invitations of each member
+  /// went; an approval gives one.
+  Future<List<InviteBatch>> wait();
 }
 
 @freezed
@@ -381,7 +412,11 @@ sealed class CommunityState with _$CommunityState {
   /// A member.
   const factory CommunityState.member() = CommunityState_Member;
 
-  /// Invited.
+  /// Invited. Also once an application was approved that this device could
+  /// not accept on its own, for example because the account is in as many
+  /// communities as its server allows:
+  /// [`crate::api::communities::CommunitiesApi::join_community`] accepts
+  /// the invitation, or says what is in the way.
   const factory CommunityState.invited() = CommunityState_Invited;
 
   /// Applied, waiting for approval.
@@ -392,6 +427,20 @@ sealed class CommunityState with _$CommunityState {
 
   /// Left on their own.
   const factory CommunityState.left() = CommunityState_Left;
+
+  /// Joined, and right after that a server undid it, for a limit that
+  /// neither the owner nor an admin has a hand in. The server of the
+  /// community and that of the account each know their own limits, so
+  /// between two servers a join can succeed first
+  /// ([`crate::api::communities::CommunitiesApi::join_community`]). The
+  /// user may try again later.
+  const factory CommunityState.joinUndone({
+    /// Which limit; `None` for one this version does not know.
+    JoinLimit? limit,
+
+    /// The most the server allows, if it said so.
+    int? max,
+  }) = CommunityState_JoinUndone;
 
   /// Removed; what the phone holds stays.
   const factory CommunityState.removed({
@@ -432,6 +481,14 @@ class CommunityView {
   /// Where the current user is with it.
   final CommunityState state;
 
+  /// Since when, milliseconds since the Unix epoch: when the user
+  /// applied, was invited, left, was turned down, removed or banned, when
+  /// the join was undone, or when the community was dissolved. `None` for
+  /// a member, and when the device does not know. While an application
+  /// waits the app shows it and offers to withdraw or to apply again: that
+  /// it was turned down reaches the applicant on a best-effort basis only.
+  final PlatformInt64? sinceMs;
+
   /// The reason given when the application was turned down or the user
   /// was removed or banned, if any; `None` in every other state.
   final String? reason;
@@ -464,6 +521,7 @@ class CommunityView {
     this.avatar,
     this.description,
     required this.state,
+    this.sinceMs,
     this.reason,
     required this.role,
     this.joinMode,
@@ -482,6 +540,7 @@ class CommunityView {
       avatar.hashCode ^
       description.hashCode ^
       state.hashCode ^
+      sinceMs.hashCode ^
       reason.hashCode ^
       role.hashCode ^
       joinMode.hashCode ^
@@ -502,6 +561,7 @@ class CommunityView {
           avatar == other.avatar &&
           description == other.description &&
           state == other.state &&
+          sinceMs == other.sinceMs &&
           reason == other.reason &&
           role == other.role &&
           joinMode == other.joinMode &&
@@ -540,7 +600,8 @@ class InviteBatch {
   final List<String> invited;
 
   /// Where the batch stopped, if it did not finish. The rest stay on the
-  /// waiting list, and this device sends them on its own later.
+  /// waiting list, and this device sends them on its own later, unless the
+  /// member is no longer in the community (`USIR_CLIENT_NOT_FOUND`).
   final InviteStop? stopped;
 
   const InviteBatch({
@@ -624,6 +685,15 @@ class JoinApplication {
           appliedAtMs == other.appliedAtMs;
 }
 
+/// A limit of a server that a join can run into.
+enum JoinLimit {
+  /// Members of one community: it is full.
+  members,
+
+  /// Communities one account is in at the same time.
+  joinedCommunities,
+}
+
 /// How people join a community.
 enum JoinMode {
   /// Anyone may join. The channels are not end-to-end encrypted, only the
@@ -677,6 +747,12 @@ class MemberEntry {
   /// list marks.
   final bool isMe;
 
+  /// Invited and not joined yet: not a member, so the app offers no
+  /// private chat with it. In an encrypted community it already gets the
+  /// keys of the new messages of the channels it is invited to, which is
+  /// why the list shows it to every member.
+  final bool invited;
+
   /// The nickname in this community.
   final String? displayName;
 
@@ -692,13 +768,15 @@ class MemberEntry {
   final PlatformInt64? mutedUntilMs;
 
   /// What the viewer may do to this member; nothing on the viewer's own
-  /// entry.
+  /// entry. To one who is invited, at most [`MemberAction::Remove`],
+  /// which takes the invitation back, and [`MemberAction::Ban`].
   final List<MemberAction> actions;
 
   const MemberEntry({
     required this.handle,
     this.userId,
     required this.isMe,
+    required this.invited,
     this.displayName,
     this.avatar,
     required this.role,
@@ -711,6 +789,7 @@ class MemberEntry {
       handle.hashCode ^
       userId.hashCode ^
       isMe.hashCode ^
+      invited.hashCode ^
       displayName.hashCode ^
       avatar.hashCode ^
       role.hashCode ^
@@ -725,6 +804,7 @@ class MemberEntry {
           handle == other.handle &&
           userId == other.userId &&
           isMe == other.isMe &&
+          invited == other.invited &&
           displayName == other.displayName &&
           avatar == other.avatar &&
           role == other.role &&
@@ -851,7 +931,8 @@ class WaitingMember {
 
   /// This device approved or completed the member and sends the rest on
   /// its own. For the others an admin decides
-  /// ([`Community::complete_invites`]).
+  /// ([`Community::complete_invites`]): another device started them, or
+  /// the task was cancelled.
   final bool continuedHere;
 
   const WaitingMember({

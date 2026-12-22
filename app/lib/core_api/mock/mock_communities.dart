@@ -65,6 +65,10 @@ class MockCommunitiesApi with MockOpaque implements CommunitiesApi {
   /// How many communities the account may own.
   int ownedLimit;
 
+  /// How many members a community may have, as the previews of the
+  /// account's own communities say.
+  int maxMembers = 5000;
+
   /// The answers sent with applications, by community.
   final Map<String, String?> answers = {};
 
@@ -100,7 +104,8 @@ class MockCommunitiesApi with MockOpaque implements CommunitiesApi {
       serverName: view.serverName,
       name: view.name,
       avatar: view.avatar,
-      memberCount: community.memberList.length,
+      memberCount: community.memberList.where((m) => !m.invited).length,
+      maxMembers: maxMembers,
       joinMode: view.joinMode ?? JoinMode.open,
     );
   }
@@ -152,6 +157,7 @@ class MockCommunitiesApi with MockOpaque implements CommunitiesApi {
             handle: 'mock-owner-$id',
             userId: userId,
             isMe: true,
+            invited: false,
             role: CommunityRole.owner,
             actions: const [],
           ),
@@ -185,6 +191,7 @@ class MockCommunitiesApi with MockOpaque implements CommunitiesApi {
       case CommunityState_Invited():
         break;
       case CommunityState_Left() ||
+          CommunityState_JoinUndone() ||
           CommunityState_Rejected() ||
           CommunityState_Removed():
         if (view.joinMode != JoinMode.open) {
@@ -196,6 +203,7 @@ class MockCommunitiesApi with MockOpaque implements CommunitiesApi {
     community.current = MockCommunity.copyView(
       view,
       state: const CommunityState.member(),
+      sinceMs: () => null,
       reason: () => null,
       channels: [
         for (final c in view.channels)
@@ -237,6 +245,7 @@ class MockCommunitiesApi with MockOpaque implements CommunitiesApi {
         throw MockCommunityErrors.dissolved;
       // A removed account may knock again; only a ban stops it.
       case CommunityState_Left() ||
+          CommunityState_JoinUndone() ||
           CommunityState_Rejected() ||
           CommunityState_Removed():
         if (view.joinMode != JoinMode.approval) {
@@ -251,6 +260,7 @@ class MockCommunitiesApi with MockOpaque implements CommunitiesApi {
     community.current = MockCommunity.copyView(
       view,
       state: const CommunityState.applied(),
+      sinceMs: _clock,
       reason: () => null,
     );
   }
@@ -269,15 +279,23 @@ class MockCommunitiesApi with MockOpaque implements CommunitiesApi {
       case CommunityState_Applied() || CommunityState_Invited():
         break;
       case CommunityState_Left() ||
+          CommunityState_JoinUndone() ||
           CommunityState_Rejected() ||
           CommunityState_Removed() ||
           CommunityState_Banned() ||
           CommunityState_Dissolved():
         return;
     }
+    _out(community, const CommunityState.left());
+  }
+
+  /// The user is out of [community] from now on.
+  void _out(MockCommunity community, CommunityState state) {
+    final view = community.current;
     community.current = MockCommunity.copyView(
       view,
-      state: const CommunityState.left(),
+      state: state,
+      sinceMs: _clock,
       channels: [
         for (final c in view.channels)
           _channel(c, const ChannelAccess.notJoined()),
@@ -294,6 +312,16 @@ class MockCommunitiesApi with MockOpaque implements CommunitiesApi {
 
   /// The community [id] as the account has it, for changing it in a test.
   MockCommunity? community(String id) => _communities[id];
+
+  /// The server undoes the join of community [id] for [limit], as it does
+  /// between two servers after [joinCommunity] succeeded.
+  void undoJoin(String id, {JoinLimit? limit, int? max}) {
+    final community = _communities[id];
+    if (community?.current.state is! CommunityState_Member) {
+      throw StateError('not a member of $id');
+    }
+    _out(community!, CommunityState.joinUndone(limit: limit, max: max));
+  }
 
   /// Follows [community] in the list from now on.
   void _follow(MockCommunity community) {
@@ -334,6 +362,7 @@ class MockCommunitiesApi with MockOpaque implements CommunitiesApi {
         name: preview.name,
         avatar: preview.avatar,
         state: state,
+        sinceMs: member ? null : _clock(),
         role: CommunityRole.member,
         joinMode: preview.joinMode,
         channels: member
