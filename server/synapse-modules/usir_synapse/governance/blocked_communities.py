@@ -58,6 +58,7 @@ from usir_synapse.governance.admin import OWNER, actor, invalid, note_of, query_
 from usir_synapse.governance.causes import leave
 from usir_synapse.governance.communities import SPACE_TYPE, valid_room_id
 from usir_synapse.governance.guard import CREATE, MEMBER, NOT_SPAM, server_of
+from usir_synapse.governance.texts import to_store
 
 if TYPE_CHECKING:
     from synapse.module_api import ModuleApi
@@ -416,7 +417,7 @@ def name_of(event: Any) -> str | None:
     name = content.get("name") if isinstance(content, Mapping) else None
     if not isinstance(name, str) or not name.strip():
         return None
-    return name[:NAME_MAX]
+    return to_store(name[:NAME_MAX])
 
 
 class BlockedCommunitiesAdmin:

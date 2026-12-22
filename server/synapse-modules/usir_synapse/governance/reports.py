@@ -88,11 +88,11 @@ from usir_synapse.governance.evidence import (
     Submission,
     check_evidence,
     evidence_invalid,
-    is_text,
     parse_evidence,
 )
 from usir_synapse.governance.guard import CREATE, MEMBER, server_of
 from usir_synapse.governance.servers import valid_server_name
+from usir_synapse.governance.texts import can_store
 
 if TYPE_CHECKING:
     from usir_synapse.common.migrations import DatabaseRunner
@@ -166,8 +166,7 @@ def forward_of(body: Mapping[str, Any]) -> bool:
 
 
 def is_comment(value: Any) -> TypeGuard[str]:
-    """What the database can keep, too: PostgreSQL has no text with U+0000."""
-    return is_text(value, COMMENT_MAX) and "\x00" not in value
+    return can_store(value, COMMENT_MAX)
 
 
 def new_report_id() -> str:

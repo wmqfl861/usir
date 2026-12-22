@@ -35,6 +35,7 @@ from twisted.internet.defer import DeferredLock
 
 from usir_synapse.common.router import Access, Call, Group
 from usir_synapse.governance.admin import OWNER, actor, check_version, invalid
+from usir_synapse.governance.texts import can_store
 
 if TYPE_CHECKING:
     from usir_synapse.common.migrations import DatabaseRunner
@@ -245,26 +246,13 @@ def too_large() -> SynapseError:
     )
 
 
-def _encodable(value: str) -> bool:
-    try:
-        value.encode("utf-8")
-    except UnicodeEncodeError:  # a lone surrogate, which JSON's \u escapes allow
-        return False
-    return True
-
-
 def _text(body: dict[str, Any], name: str, longest: int) -> str | None:
     """An optional text field of 1 to ``longest`` characters (code points, as JSON
     Schema's maxLength counts them), not only white space, kept as it was sent."""
     value = body.get(name)
     if value is None:
         return None
-    if (
-        not isinstance(value, str)
-        or not 1 <= len(value) <= longest
-        or not value.strip()
-        or not _encodable(value)
-    ):
+    if not can_store(value, longest) or not value.strip():
         raise invalid(name)
     return value
 

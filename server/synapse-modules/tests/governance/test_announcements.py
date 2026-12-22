@@ -325,10 +325,12 @@ def test_malformed_ids_are_refused(admin: Admin, announcement_id: str) -> None:
         ({"v": 1, "body": 5}, "M_INVALID_PARAM"),
         ({"v": 1, "body": ["x"]}, "M_INVALID_PARAM"),
         ({"v": 1, "body": "x" * (BODY_MAX + 1)}, "M_INVALID_PARAM"),
+        ({"v": 1, "body": "x\x00"}, "M_INVALID_PARAM"),
         ({"v": 1, "body": "x", "title": ""}, "M_INVALID_PARAM"),
         ({"v": 1, "body": "x", "title": "  "}, "M_INVALID_PARAM"),
         ({"v": 1, "body": "x", "title": 1}, "M_INVALID_PARAM"),
         ({"v": 1, "body": "x", "title": "x" * (TITLE_MAX + 1)}, "M_INVALID_PARAM"),
+        ({"v": 1, "body": "x", "title": "\x00"}, "M_INVALID_PARAM"),
         ({"v": 1, "body": "x", "lang": "zh_CN"}, "M_INVALID_PARAM"),
         ({"v": 1, "body": "x", "lang": "chinese"}, "M_INVALID_PARAM"),
         ({"v": 1, "body": "x", "lang": "zh-"}, "M_INVALID_PARAM"),
@@ -353,6 +355,8 @@ def test_the_contract_refuses_the_same_bodies() -> None:
         {"v": 1, "body": ""},
         {"v": 1, "body": "x" * (BODY_MAX + 1)},
         {"v": 1, "body": "x", "title": "x" * (TITLE_MAX + 1)},
+        {"v": 1, "body": "x\x00"},
+        {"v": 1, "body": "x", "title": "\x00"},
         {"v": 1, "body": "x", "lang": "zh_CN"},
     ):
         assert not PUBLISH_BODY.is_valid(refused)

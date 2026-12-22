@@ -6,7 +6,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::ids;
+use crate::{ids, text};
 
 pub const MAX_NAME_CHARS: usize = 64;
 pub const MAX_DESCRIPTION_CHARS: usize = 1000;
@@ -50,13 +50,19 @@ impl CardError {
     }
 }
 
+/// A text of the card, one that the database can keep.
+fn text_of<'a>(value: &'a Value, key: &'static str) -> Result<&'a str, CardError> {
+    value
+        .as_str()
+        .filter(|s| text::is_storable(s))
+        .ok_or(CardError::Shape(key))
+}
+
 fn str_field<'a>(
     obj: &'a serde_json::Map<String, Value>,
     key: &'static str,
 ) -> Result<&'a str, CardError> {
-    obj.get(key)
-        .and_then(Value::as_str)
-        .ok_or(CardError::Shape(key))
+    text_of(obj.get(key).unwrap_or(&Value::Null), key)
 }
 
 fn int_field(obj: &serde_json::Map<String, Value>, key: &'static str) -> Result<i64, CardError> {
@@ -72,8 +78,7 @@ fn opt_str_field(
 ) -> Result<Option<String>, CardError> {
     match obj.get(key) {
         None | Some(Value::Null) => Ok(None),
-        Some(Value::String(s)) => Ok(Some(s.clone())),
-        Some(_) => Err(CardError::Shape(key)),
+        Some(value) => text_of(value, key).map(|s| Some(s.to_owned())),
     }
 }
 
@@ -151,11 +156,7 @@ impl Card {
             .ok_or(CardError::Shape("tags"))?;
         let mut tags = Vec::with_capacity(tags_value.len());
         for t in tags_value {
-            let tag = t
-                .as_str()
-                .ok_or(CardError::Shape("tags"))?
-                .trim()
-                .to_owned();
+            let tag = text_of(t, "tags")?.trim().to_owned();
             if tag.is_empty() || tag.chars().count() > MAX_TAG_CHARS || tags.contains(&tag) {
                 return Err(CardError::Shape("tags"));
             }
@@ -231,11 +232,15 @@ mod tests {
             ),
             ("name", json!(""), CardError::Shape("name")),
             ("name", json!("x".repeat(65)), CardError::Shape("name")),
+            ("name", json!("a\0b"), CardError::Shape("name")),
             ("description", json!(1), CardError::Shape("description")),
+            ("description", json!("a\0"), CardError::Shape("description")),
             ("avatar", json!("https://x/y"), CardError::Shape("avatar")),
+            ("avatar", json!("mxc://x\0/y"), CardError::Shape("avatar")),
             ("category", json!("Games"), CardError::Shape("category")),
             ("tags", json!([]), CardError::Shape("tags")),
             ("tags", json!(["a", "a"]), CardError::Shape("tags")),
+            ("tags", json!(["a", "b\0"]), CardError::Shape("tags")),
             (
                 "tags",
                 json!(["a", "b", "c", "d", "e", "f"]),

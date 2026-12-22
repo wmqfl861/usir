@@ -248,9 +248,8 @@ async fn search(
         required.push(text::category_token(category));
     }
     if let Some(tag) = filter_field(&body, "tag")? {
-        let normalized = text::normalize_tag(tag);
-        if normalized.is_empty() || normalized.chars().count() > card::MAX_TAG_CHARS {
-            return Err(ApiError::invalid_param("tag is empty or too long"));
+        if tag.trim().chars().count() > card::MAX_TAG_CHARS || !text::is_storable(tag) {
+            return Err(ApiError::invalid_param("tag is too long or holds U+0000"));
         }
         required.push(text::tag_token(tag));
     }

@@ -38,6 +38,7 @@ use crate::error_codes;
 use crate::ids;
 use crate::signing::{self, SignatureError};
 use crate::store::{Entry, ReportRow, Status};
+use crate::text;
 
 /// `ctx` of directory assertions (contracts/formats/signing.md).
 pub const ASSERTION_CTX: &str = "usir:directory-assertion:v1";
@@ -436,8 +437,13 @@ pub async fn review_queue(
 fn note_of(body: &Map<String, Value>) -> Result<Option<&str>, ApiError> {
     match body.get("note") {
         None => Ok(None),
-        Some(Value::String(note)) if note.chars().count() <= MAX_NOTE_CHARS => Ok(Some(note)),
-        Some(Value::String(_)) => Err(ApiError::invalid_param("note is too long")),
+        Some(Value::String(note)) if note.chars().count() > MAX_NOTE_CHARS => {
+            Err(ApiError::invalid_param("note is too long"))
+        }
+        Some(Value::String(note)) if !text::is_storable(note) => {
+            Err(ApiError::invalid_param("note holds U+0000"))
+        }
+        Some(Value::String(note)) => Ok(Some(note)),
         Some(_) => Err(ApiError::invalid_param("note must be a string")),
     }
 }
@@ -514,8 +520,10 @@ fn string_items(body: &Map<String, Value>) -> Result<Vec<String>, ApiError> {
             return Err(ApiError::invalid_param("items must be strings"));
         };
         let item = item.trim();
-        if item.is_empty() || item.chars().count() > MAX_ITEM_CHARS {
-            return Err(ApiError::invalid_param("an item is empty or too long"));
+        if item.is_empty() || item.chars().count() > MAX_ITEM_CHARS || !text::is_storable(item) {
+            return Err(ApiError::invalid_param(
+                "an item is empty, too long or holds U+0000",
+            ));
         }
         if seen.insert(item.to_owned()) {
             out.push(item.to_owned());
@@ -614,7 +622,9 @@ fn categories_of(body: &Map<String, Value>) -> Result<Value, ApiError> {
         for (lang, name) in names {
             let ok = card::is_lang(lang)
                 && name.as_str().is_some_and(|n| {
-                    !n.trim().is_empty() && n.chars().count() <= MAX_CATEGORY_NAME_CHARS
+                    !n.trim().is_empty()
+                        && n.chars().count() <= MAX_CATEGORY_NAME_CHARS
+                        && text::is_storable(n)
                 });
             if !ok {
                 return invalid("a category name is not a language tag with a short name");

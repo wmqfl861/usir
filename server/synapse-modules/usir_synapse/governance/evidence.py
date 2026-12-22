@@ -36,7 +36,7 @@ import secrets
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Protocol, TypeGuard
+from typing import Any, Protocol
 
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives import hashes
@@ -55,6 +55,7 @@ from usir_synapse.governance.megolm import (
     Status,
     check_event,
 )
+from usir_synapse.governance.texts import is_text
 
 #: client-governance.yaml: at most 20 entries, and 20 events and messages in total.
 MAX_ENTRIES = 20
@@ -96,13 +97,6 @@ def compact(value: Any) -> bytes:
     surrogate pair, which JSON's ``\\u`` escapes allow."""
     text = json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
     return text.encode("utf-8")
-
-
-def is_text(value: Any, length: int) -> TypeGuard[str]:
-    """Up to ``length`` characters, none of them half of a surrogate pair."""
-    if not isinstance(value, str) or len(value) > length:
-        return False
-    return not any("\ud800" <= c <= "\udfff" for c in value)
 
 
 def valid_event_id(value: Any) -> bool:

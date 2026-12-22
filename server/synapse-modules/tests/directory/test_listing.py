@@ -3,12 +3,14 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from wp10_directory_fakes import SERVER, Server, listing, space_id
 
 from usir_synapse.common.router import Group
+from usir_synapse.common.testing import resolve
 from usir_synapse.directory.listing import (
     AVATAR,
     DISSOLVED,
@@ -17,6 +19,7 @@ from usir_synapse.directory.listing import (
     NAME,
     SETTINGS,
     TOPIC,
+    ModuleSpaces,
     SpaceEvent,
     build_card,
     is_listed,
@@ -204,6 +207,16 @@ def test_member_count_is_counted_once_every_ten_minutes() -> None:
     status, body = server.get(Group.PUBLIC, f"/listing/{sid}")
     assert (status, body["card"]["member_count"]) == (200, 9)
     assert server.spaces.member_counts == 2
+
+
+def test_the_service_account_is_no_member() -> None:
+    class Store:
+        async def get_number_joined_users_in_room(self, room_id: str) -> int:
+            return {space_id(1): 6}[room_id]
+
+    hs = SimpleNamespace(get_datastores=lambda: SimpleNamespace(main=Store()))
+    spaces = ModuleSpaces(SimpleNamespace(_hs=hs))  # type: ignore[arg-type]
+    assert resolve(spaces.joined_count(space_id(1))) == 5
 
 
 def test_no_listing_route_without_a_directory() -> None:

@@ -3,7 +3,7 @@
 openapi: 3.1.0
 info:
   title: U社 public API - version, listing and report hand-over
-  version: 0.5.0
+  version: 0.5.1
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -64,10 +64,12 @@ paths:
         that its sender and additional creators belong to this server. The card is built
         from the space's state: name, topic and avatar from m.room.name, m.room.topic and
         m.room.avatar, category, tags and lang from org.usir.community.listing, join_mode
-        from org.usir.community, member_count from the joined members of the space, and
-        updated_ts from the newest of these events. 404 USIR_DIRECTORY_NOT_LISTED when
-        the space is not a community of this server, is not listed, is invite-only, or
-        was dissolved or closed.
+        from org.usir.community, member_count from the joined members of the space
+        without the service account, as in its preview (client-community.yaml), and
+        updated_ts from the newest of these events. The directory refuses a card with
+        U+0000 in a text (card_invalid). 404 USIR_DIRECTORY_NOT_LISTED when the space is
+        not a community of this server, is not listed, is invite-only, or was dissolved
+        or closed.
       security: []
       parameters:
         - {name: space_id, in: path, required: true, schema: {$ref: 'common.yaml#/components/schemas/RoomId'}}
