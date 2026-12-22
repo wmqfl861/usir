@@ -1839,7 +1839,8 @@ def test_a_restore_keeps_the_owners_and_groups_install_gives() -> None:
         assert line is not None, name
         return line.group(1)
 
-    users = {"0", *(value(install, name) for name in ("POSTGRES_UID", "SYNAPSE_UID", "VALKEY_UID"))}
+    names = ("POSTGRES_UID", "SYNAPSE_UID", "PUSH_UID", "VALKEY_UID")
+    users = {"0", *(value(install, name) for name in names)}
     assert set(value(backup, "KNOWN_OWNERS").split()) == users
     assert set(value(backup, "KNOWN_GROUPS").split()) == users | {value(install, "COTURN_GID")}
 

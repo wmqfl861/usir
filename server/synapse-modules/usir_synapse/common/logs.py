@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Log records without network addresses.
+"""Log records without network addresses and push keys.
 
 The server keeps no client addresses (技术方案“不保留 IP”): the ingress proxy passes
 none to Synapse, and the modules never log one. Synapse's own warnings can still carry
@@ -17,6 +17,10 @@ is written. ``RedactAddresses`` is a filter for the handlers in log.config::
 It replaces every IPv4 and IPv6 address in a record's message, exception text and
 stack with ``<address>`` before the handler writes it. Loopback and unspecified
 addresses stay: they name a service of this host and describe no one.
+
+``RedactPushers`` is the same for Synapse's warnings about notifications. When a push
+gateway does not answer, they name whose it was and the push key of the phone, a token
+that lets whoever has it send to that phone. The warning stays, without the two.
 """
 
 from __future__ import annotations
@@ -34,6 +38,10 @@ _IPV4 = re.compile(r"(?<![\w.])\d{1,3}(?:\.\d{1,3}){3}(?!\.?\d)(?![\w])")
 _IPV6 = re.compile(
     r"(?<![\w:.])[0-9A-Fa-f]{0,4}(?::[0-9A-Fa-f]{0,4}){2,7}(?:%[\w.-]+)?(?![\w:]|\.\d)"
 )
+
+#: Synapse's loggers whose messages name pushers: the user, the app and the push key.
+PUSHER_LOGGERS = ("synapse.push.httppusher", "synapse.push.pusherpool")
+PUSHER = "<pusher>"
 
 _FORMATTER = logging.Formatter()
 
@@ -74,4 +82,18 @@ class RedactAddresses(logging.Filter):
             record.exc_text = redact_addresses(record.exc_text)
         if record.stack_info:
             record.stack_info = redact_addresses(record.stack_info)
+        return True
+
+
+class RedactPushers(logging.Filter):
+    """Replaces every text among the arguments of a record of ``PUSHER_LOGGERS``.
+
+    Synapse passes the user, the app and the push key as such arguments, alone or joined
+    into one. Which ones, and the wording around them, may change with its version, so all
+    go; what the operator needs is left: the wording, numbers, and the error.
+    """
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if record.name in PUSHER_LOGGERS and isinstance(record.args, tuple):
+            record.args = tuple(PUSHER if isinstance(a, str) else a for a in record.args)
         return True
