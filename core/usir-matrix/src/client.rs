@@ -155,7 +155,10 @@ pub struct MatrixClient {
     /// device saw each session used ([`crate::history`]).
     crypto_store: Arc<DynCryptoStore>,
     history: Arc<History>,
-    /// One history invite at a time, each with its own cutoff.
+    /// One history invite at a time, each with its own cutoff. A restore
+    /// from the key backup holds it around each room's download: the SDK
+    /// downloads a room's keys from the key backup also in a history
+    /// invite, and reports both downloads on one channel.
     history_lock: AsyncMutex<()>,
     key_recipients: KeyRecipients,
     device_display_name: Option<String>,
@@ -1316,8 +1319,19 @@ impl CryptoGateway for MatrixClient {
         self.recovery()?.change(current, new).await
     }
 
+    async fn restore_room_keys_from_backup(&self) -> Result<u64> {
+        let recovery = self.recovery()?;
+        // The SDK stores the token with the rooms of the sync that gave it.
+        let synced = self.sync_token().await?.is_some();
+        recovery.restore_room_keys(&self.history_lock, synced).await
+    }
+
     async fn reset_key_backup(&self, recovery: &RecoverySecret) -> Result<()> {
         self.recovery()?.reset_backup(recovery).await
+    }
+
+    async fn delete_other_key_backups(&self) -> Result<()> {
+        self.recovery()?.delete_other_backups().await
     }
 
     async fn secret(&self, recovery: &RecoverySecret, name: &str) -> Result<Option<SecretBytes>> {

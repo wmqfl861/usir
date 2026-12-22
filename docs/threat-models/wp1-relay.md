@@ -1,7 +1,7 @@
 # WP1 威胁模型：中继的凭据和每天的流量上限
 
 - 负责方：wp1
-- 范围：服务器模块的 `usir_synapse.relay`（凭据和标签、流量的计数和上限、切断会话），一键安装里的中继（coturn）、中继的统计（Valkey）和 coturn 的命令行，以及部署自检里相应的几项。经中继的数据通道本身（DTLS、Noise 握手、隐藏 IP）见 WP5 的 [wp5-dm](wp5-dm.md)；登录和注册见 [wp1-login](wp1-login.md)。
+- 范围：服务器模块的 `usir_synapse.relay`（凭据和标签、流量的计数和上限、切断会话），一键安装里的中继（coturn）、中继的统计（Valkey）和 coturn 的命令行，数据库在本机上的登录规则（中继和它们共用宿主网络），以及部署自检里相应的几项。经中继的数据通道本身（DTLS、Noise 握手、隐藏 IP）见 WP5 的 [wp5-dm](wp5-dm.md)；登录和注册见 [wp1-login](wp1-login.md)。
 - 依据：需求 R07-38、R07-44；技术方案“中继”和“不保留 IP”；C3 `contracts/http/client-auth.yaml` 的 `getRelayCredentials`；`contracts/errors/relay.yaml`；[ADR 0011](../adr/0011-relay-traffic-cap.md)；`server/synapse-modules/README.md` 的“通话中继”、`server/deploy/README.md`
 - 日期：2026-12-17
 
@@ -47,6 +47,7 @@
 | T8 | 往统计里发假的报告，把别人的账号推过上限 | L | 只有 coturn 的用户能发布，要它的密码，密码文件只有 root 读得到 | 自检的“模块的用户只能订阅流量报告”（发布答 `NOPERM`） |
 | T9 | 日志里留下标签、会话编号、地址或密码 | E | 模块只记数目和出错的类型；密码不进日志，也不进对象的 `repr`；coturn 不写日志，Valkey 只记警告 | `test_logs_say_nothing_of_accounts_sessions_or_addresses`，自检的日志检查 |
 | T10 | 统计或命令行出问题时上限失效 | — | 连不上统计时按 1、2、4 秒直到 60 秒重连，只记一次警告；切断失败时下一次报告再试；凭据照样按已有的计数拒签 | `test_a_listener_that_is_refused_tries_again`、`test_a_quiet_subscription_is_pinged`、`test_a_command_line_that_fails`；重启统计库的实测 |
+| T11 | 经 127.0.0.1 不用密码登录数据库，读写所有表（标签和账号的对应、令牌、身份散列） | L | initdb 写在数据目录里的 `pg_hba.conf` 信任 127.0.0.1，而所有容器都用宿主网络，被攻破的 coturn 或本机的任何用户都连得上。compose.yaml 让 PostgreSQL 改用 `server/deploy/postgres/pg_hba.conf`：TCP 上要密码（SCRAM），密码只在 Synapse 的 pgpass 里；不要密码的只有容器里的 Unix 套接字，要 `docker compose exec`，也就是宿主上的 root。以前装的服务器重新运行 install.sh 就换上 | `tests/deploy/test_deploy_files.py::test_the_database_wants_the_password_over_tcp`，自检的“数据库在 127.0.0.1 上也要密码”（`password_check`），CI 的 `server / install`；本机安装的服务器上用宿主的 `nobody` 免密和用错的密码各连一次，都被拒 |
 
 ## 接受的剩余风险
 
