@@ -16,6 +16,8 @@ message content.
 - ``applications``: tells an applicant whose application was refused, or whose
   community was dissolved while it waited, with a to-device message.
 - ``joins``: how many members a community takes and how many communities an account is in.
+- ``restricted_joins``: joining a channel takes no longer the more members it has.
+- ``withdrawals``: tells a community's server that someone here took back an application.
 - ``http``: ``POST /_usir/client/v1/communities``.
 - ``preview``: the preview for a link or QR code, ``GET /_usir/client/v1/communities/preview``,
   and ``GET /_usir/public/v1/join_info/{space_id}``, which other servers fetch from it.
@@ -38,6 +40,7 @@ from usir_synapse.common.errors import UsirError
 from usir_synapse.common.rooms import RoomClass, RoomKind
 from usir_synapse.common.router import Access, Group
 from usir_synapse.community import events as ev
+from usir_synapse.community import restricted_joins, withdrawals
 from usir_synapse.community.applications import ApplicationNotices
 from usir_synapse.community.callbacks import Callbacks
 from usir_synapse.community.http import CreateCommunity
@@ -203,9 +206,7 @@ class Community:
             limits=self.limits,
             default_retention_days=lambda: self.retention_days()[0],
         )
-        self.previews = Previews(
-            self.rooms, self.store, ctx.service.user_id, ctx.clock_ms, self.max_members
-        )
+        self.previews = Previews(self.rooms, self.store, self.max_members)
         self.join_info = JoinInfoEndpoint(self.previews, ctx.limiter)
         self.preview = PreviewEndpoint(
             self.previews, ctx.policy, ctx.limiter, ctx.api.server_name, *synapse_fetchers(ctx.api)
@@ -288,6 +289,8 @@ class Community:
             access=Access.USER,
             owner=OWNER,
         )
+        restricted_joins.install(ctx.api)
+        withdrawals.install(ctx.api, ctx.service.user_id, ctx.policy.server_allowed)
         ctx.api.register_third_party_rules_callbacks(
             check_event_allowed=self.callbacks.check_event_allowed,
             on_new_event=self.callbacks.on_new_event,

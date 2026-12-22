@@ -156,11 +156,11 @@ class Callbacks:
             elif membership == "join":
                 await self._joins.check_join(target, room_id, state, here=True)
             elif membership == "invite":
-                self._joins.check_room(state)
+                await self._joins.check_room(room_id)
             return True
         space_id = self._reconciler.channel_spaces.get(room_id)
         if space_id is None:
-            if membership == "join" and self._joins.is_remote_space(room_id, state):
+            if membership == "join":
                 await self._joins.check_join(target, room_id, state, here=False)
         elif membership == "invite":
             # Channel invitations go only to people the space invited or has.
@@ -203,7 +203,7 @@ class Callbacks:
             return
         space_id = self._reconciler.space_of(event.room_id)
         if event.type == plan.MEMBER and space_id in (None, event.room_id):
-            self._joins.member_event(event, state_events, here=space_id is not None)
+            self._joins.member_event(event, here=space_id is not None)
         if space_id is None:
             return
         if event.type == plan.MEMBER and event.room_id == space_id:
