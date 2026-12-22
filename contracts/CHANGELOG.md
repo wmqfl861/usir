@@ -20,6 +20,8 @@
 
 | 日期 | 约定 | 改动 | 使用方 | PR |
 | --- | --- | --- | --- | --- |
+| 2026-12-22 | C4 入群问题可以取消 | `events/community/org.usir.community.join_question.schema.json`：内容写成 `{}` 就是没有入群问题，社群预览里不再有 `join_question`；原来只能换成别的问题，删不掉（WP6 提出）。读这个事件的一方要把 `{}` 当作没有问题 | WP6、WP8 | #PRNUMBER |
+| 2026-12-22 | C4 管理员名单里没有群主 | `events/community/org.usir.community.roles.schema.json`，只改说明，结构不变。管理员成为群主时，服务账号重写名单、把他去掉，所以他再把社群转让出去以后不会变回管理员（R06-20，WP6 发现） | WP6 | #PRNUMBER |
 | 2026-12-22 | C4 建房事件里的出处 | 新增 `events/community/field.org.usir.origin.schema.json`。服务账号建空间和频道时，在 `m.room.create` 的内容里写 `org.usir.origin`：频道写明属于哪个空间、键和类别，空间和频道都写明建的时候加不加密。房间版本 12 的房间 ID 是建房事件的哈希，App 按 Schema 说明里的算法自己算一遍就能核对，所以服务器不能把别的房间冒充成频道，也藏不住从一开始就有的加密。没有这个字段的房间（以前建的）不当频道；`encrypted` 写着 `false` 不能单独当作不加密，空间的值只在空间 ID 来自链接、二维码或手机的记忆时可靠 | WP6（认频道、判断社群加不加密；由 WP6 提出）；WP3（核对建房事件） | #436 |
 | 2026-12-22 | C4 `org.usir.cause` 的 `error` | `events/community/field.org.usir.cause.schema.json`，只改说明，结构不变。`errcode` 除了 `USIR_COMMUNITY_LIMIT_EXCEEDED`，还会有 `USIR_GOVERNANCE_SERVER_BLOCKED` 和 `USIR_GOVERNANCE_COMMUNITY_BLOCKED`；撤销的可以是很久以前的加入（社群或服务器后来才被屏蔽）；屏蔽是谁决定的，看事件由社群的服务账号发出，还是以成员自己的名义发出。不认得的码照旧当作“加入被撤销，原因不明” | WP10（写这些事件；由 WP10 提出）；WP6、WP8（告诉用户原因） | #436 |
 | 2026-12-22 | C3 解散之后的 `join_info` | `http/public-community.yaml`，版本不变，接口的行为没有变。`getJoinInfo` 写明别的服务器也会为自己留着的副本来问，每个社群每天一次：解散时它连不上，或者它的用户早已全部退出，解散标记到不了它。410 `USIR_COMMUNITY_DISSOLVED` 长期有效；别的服务器只凭这个回答删除副本和它的用户发在那里的文件，404 和没有回答都不删 | 没有登记的使用方（只在服务器之间用） | #425 |

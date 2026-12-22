@@ -274,6 +274,85 @@ def test_transferring_ownership_swaps_the_two_levels_everywhere() -> None:
     assert server.api.room(space_id).content(plan.PL)["users"] == {ivan: 90, OWNER: 50}
 
 
+def with_admins(server: Server) -> tuple[str, list[str], str, str]:
+    """A community with its rooms and two admins, ivan and judy."""
+    space_id = server.create_community("owner")
+    rooms = [space_id, *channels(server, space_id).values()]
+    ivan, judy = (member_join(server, space_id, name) for name in ("ivan", "judy"))
+    write(server, OWNER, space_id, ev.ROLES, {"v": 1, "admins": [ivan, judy]})
+    server.settle()
+    return space_id, rooms, ivan, judy
+
+
+def test_an_admin_who_became_owner_keeps_no_rights_after_handing_on() -> None:
+    server = start_server()
+    space_id, rooms, ivan, judy = with_admins(server)
+    kim = member_join(server, space_id, "kim")
+    write(server, OWNER, space_id, ev.SETTINGS, settings(server, space_id, owner=ivan))
+    server.settle()
+    space = server.api.room(space_id)
+    assert space.content(ev.ROLES) == {"v": 1, "admins": [judy]}
+    assert space.state[(ev.ROLES, "")].sender == SERVICE
+    write(server, ivan, space_id, ev.SETTINGS, settings(server, space_id, owner=kim))
+    server.settle()
+    assert space.content(ev.ROLES) == {"v": 1, "admins": [judy]}
+    assert all(server.api.room(r).content(plan.PL)["users"] == {kim: 90, judy: 50} for r in rooms)
+    # The new owner may appoint them again.
+    write(server, kim, space_id, ev.ROLES, {"v": 1, "admins": [ivan]})
+    server.settle()
+    assert all(server.api.room(r).content(plan.PL)["users"] == {kim: 90, ivan: 50} for r in rooms)
+
+
+def test_a_transfer_that_a_restart_cut_off_leaves_the_owner_no_admin_either() -> None:
+    server = start_server()
+    space_id, rooms, ivan, judy = with_admins(server)
+    kim = member_join(server, space_id, "kim")
+    write(server, OWNER, space_id, ev.SETTINGS, settings(server, space_id, owner=ivan))
+    # The pass got as far as taking the new settings down, not to the list of admins.
+    event = server.api.room(space_id).state[(ev.SETTINGS, "")]
+    store, now = server.community.store, server.api.clock.now_ms
+    resolve(store.accept(space_id, ev.SETTINGS, "", event.event_id, event.content, now))
+    resolve(store.update_space(space_id, now, owner=ivan))
+    server = server.restart()
+    server.settle()
+    write(server, ivan, space_id, ev.SETTINGS, settings(server, space_id, owner=kim))
+    server.settle()
+    assert server.api.room(space_id).content(ev.ROLES) == {"v": 1, "admins": [judy]}
+    assert all(server.api.room(r).content(plan.PL)["users"] == {kim: 90, judy: 50} for r in rooms)
+
+
+def test_what_a_pass_could_not_write_back_the_next_one_does(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    server = start_server()
+    space_id, _, ivan, judy = with_admins(server)
+    frank = "@frank:hs2.usir.test"
+    server.api.remote(frank, frank, space_id, "join")
+    write(server, OWNER, space_id, ev.ROLES, {"v": 1, "admins": [ivan, judy, frank]})
+    server.settle()
+    send = server.api.create_and_send_event_into_room
+
+    async def no_settings(event: dict[str, Any]) -> Any:
+        if event["sender"] == SERVICE and event["type"] in ev.DESIRED_TYPES:
+            raise SynapseError(500, "the database went away")
+        return await send(event)
+
+    monkeypatch.setattr(server.api, "create_and_send_event_into_room", no_settings)
+    mute = ev.mute_state_key(OWNER)
+    until = server.api.clock.now_ms + 3_600_000
+    server.api.remote_state(frank, space_id, ev.MUTE, mute, {"v": 1, "until_ts": until})
+    write(server, OWNER, space_id, ev.SETTINGS, settings(server, space_id, owner=ivan))
+    server.settle()
+    space = server.api.room(space_id)
+    assert space.content(ev.MUTE, mute) == {"v": 1, "until_ts": until}
+    assert space.content(ev.ROLES)["admins"] == [ivan, judy, frank]
+    monkeypatch.undo()
+    member_join(server, space_id, "grace")  # anything that starts a pass
+    server.settle()
+    assert space.content(ev.MUTE, mute) == {}
+    assert space.content(ev.ROLES)["admins"] == [judy, frank]
+
+
 def test_switching_to_approval_encrypts_every_channel_and_keeps_new_members_waiting() -> None:
     server = start_server()
     space_id = server.create_community("owner")

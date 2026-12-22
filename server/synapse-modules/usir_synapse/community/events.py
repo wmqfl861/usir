@@ -334,14 +334,20 @@ def parse_listing(content: Any) -> Listing:
 
 @dataclass(frozen=True)
 class JoinQuestion:
-    question: str
+    #: None: no question (the empty content that removes one).
+    question: str | None = None
 
     def content(self) -> dict[str, Any]:
-        return {"v": 1, "question": self.question}
+        return {} if self.question is None else {"v": 1, "question": self.question}
+
+
+NO_QUESTION = JoinQuestion()
 
 
 def parse_join_question(content: Any) -> JoinQuestion:
     c = _object(content)
+    if not c:
+        return NO_QUESTION
     _has(c, "v", "question")
     _version(c)
     return JoinQuestion(_str(c["question"], "question", min_len=1, max_len=500))

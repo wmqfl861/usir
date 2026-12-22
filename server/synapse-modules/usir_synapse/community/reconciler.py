@@ -335,21 +335,23 @@ class Reconciler:
         row = await self._store.space(space_id)
         if row is None:
             return None
-        return self._desired_from_rows(row, await self._store.accepted(space_id))
+        return self._desired_from_rows(row, await self._store.accepted(space_id))[0]
 
     def _desired_from_rows(
         self, row: SpaceRow, accepted: Mapping[tuple[str, str], AcceptedRow]
-    ) -> Desired | None:
+    ) -> tuple[Desired | None, rules.Leftovers]:
         settings_row = accepted.get((ev.SETTINGS, ""))
         if settings_row is None:
-            return None
+            return None, {}
         desired = Desired(settings=ev.parse_settings(settings_row.content), encrypted=row.encrypted)
+        left: rules.Leftovers = {}
         for (event_type, state_key), accepted_row in sorted(accepted.items()):
             if event_type == ev.SETTINGS:
                 continue
             value = ev.PARSERS[event_type](accepted_row.content)
-            desired, _ = desired.apply(event_type, state_key, value)
-        return desired
+            desired, also_left = desired.apply(event_type, state_key, value)
+            left.update(also_left)
+        return desired, left
 
     async def _accept(
         self, space_id: str, row: SpaceRow, space_state: Mapping[tuple[str, str], StateEvent]
@@ -364,7 +366,7 @@ class Reconciler:
         rejected = await self._store.rejected_ids(space_id, [e.event_id for e in candidates])
         candidates = [e for e in candidates if e.event_id not in rejected]
         candidates.sort(key=lambda e: (e.depth, e.origin_server_ts, e.event_id))
-        desired = self._desired_from_rows(row, accepted)
+        desired, left = self._desired_from_rows(row, accepted)
         if desired is None:
             # A space being created: its first settings come from the service account.
             first = space_state.get((ev.SETTINGS, ""))
@@ -378,6 +380,15 @@ class Reconciler:
         async def membership(user_id: str) -> str | None:
             return await self.space_membership(space_id, user_id)
 
+        async def accept(key: tuple[str, str], event_id: str, content: Any) -> None:
+            await self._store.accept(space_id, *key, event_id, content, now)
+            accepted[key] = AcceptedRow(*key, event_id, content)
+
+        async def shrink(leftovers: rules.Leftovers) -> None:
+            for key, content in leftovers.items():
+                await accept(key, accepted[key].event_id, content)
+
+        await shrink(left)  # a pass that stopped in between did not get to it
         for event in candidates:
             key = (event.type, event.state_key)
             try:
@@ -397,27 +408,40 @@ class Reconciler:
                 await self._store.reject(
                     space_id, event.event_id, event.type, event.state_key, rejection.reason, now
                 )
-                previous = accepted.get(key)
-                restore = previous.content if previous else rules.neutral_content(event.type)
-                if restore is not None:
-                    await self._send_state(space_id, event.type, event.state_key, restore)
                 changed = True
                 continue
-            desired, voided = desired.apply(event.type, event.state_key, value)
-            await self._store.accept(
-                space_id, event.type, event.state_key, event.event_id, plain(event.content), now
-            )
-            accepted[key] = AcceptedRow(
-                event.type, event.state_key, event.event_id, plain(event.content)
-            )
+            desired, left = desired.apply(event.type, event.state_key, value)
+            await accept(key, event.event_id, plain(event.content))
             changed = True
             if event.type == ev.SETTINGS:
                 await self._store.update_space(
                     space_id, now, owner=value.owner, encrypted=desired.encrypted or None
                 )
-            for user in voided:
-                await self._send_state(space_id, ev.MUTE, ev.mute_state_key(user), {})
+            await shrink(left)
+        await self._show_accepted(space_id, space_state, accepted)
         return desired, changed
+
+    async def _show_accepted(
+        self,
+        space_id: str,
+        space_state: Mapping[tuple[str, str], StateEvent],
+        accepted: Mapping[tuple[str, str], AcceptedRow],
+    ) -> None:
+        """Make the space show what is in effect: write it over a rejected event, and over
+        one that a later event made void (``Desired.apply``). A write that fails is made up
+        for by the next pass."""
+        for key, event in space_state.items():
+            if key[0] not in ev.DESIRED_TYPES:
+                continue
+            row = accepted.get(key)
+            if row is None:
+                content = rules.neutral_content(key[0])
+            elif row.event_id == event.event_id and row.content == plain(event.content):
+                continue
+            else:
+                content = row.content
+            if content is not None:
+                await self._send_state(space_id, *key, content)
 
     # -- 2. channels ----------------------------------------------------------
 
