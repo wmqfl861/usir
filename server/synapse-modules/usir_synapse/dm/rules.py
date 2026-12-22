@@ -191,8 +191,8 @@ class DmRules:
         if refusal := await self._request_refusal(user_id):
             return refusal
         # A server met for the first time is asked what it is. The invite would ask it
-        # anyway; here it comes after the request is counted, so that nobody can make
-        # this server ask others without a limit.
+        # anyway. How often an account can make this server ask others is bounded by
+        # Synapse's own limit on creating rooms (rc_room_creation), which comes first.
         if not await self._ctx.policy.server_allowed_now(other):
             return callback_rejection(USIR_GOVERNANCE_SERVER_BLOCKED)
         return NOT_SPAM
