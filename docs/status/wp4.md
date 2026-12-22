@@ -81,7 +81,7 @@
   - sealed-record.md：本机存着的记录密钥记着它属于哪把当前密钥，更换一被接受就作废。backup.md：更换之前的备份文件里的交叉签名私钥、备份密钥和记录密钥不导入。
   - C2：`OwnDeclaration::Published`、`NotReset`、`publish_declaration`、`set_up_record_key`（更换之后、重置之前答 `CROSS_SIGNING_NOT_RESET`）、`Registration::Lost`、`IdentityCheck::verified` 的说明照改，方法的签名不变。
   - 替身按“哪把密钥下面、哪个名字”存秘密，服务器留着写过的每一份，能摆回、藏起、弄坏，造不出新的。测试控制：`rotate_key` 做第 1 到第 4 步，`store_cross_signing_keys` 是 5.1 的写入，`finish_rotation` 是 5.7，`restore_rotated_key_identity` 凭新助记词恢复；`FakeIdentityNetwork` 的 `secret`、`written_secrets`、`show_secret`、`write_secret`。
-  - 按审核线程对 #422 的评审改的：每次重置交叉签名之前，C2 清掉本机对自己其他设备的本机信任、秘密收件箱和没有答复的秘密请求（T30：比对过表情的旧手机在重置之后还能要到新的秘密，matrix-sdk 0.20.1 上确认成立）；重做重置时只认本机提交之前记下的那把新主公钥，一把也不持有的重新重置；往旧的备份上传从提交之前就停；`recover` 的每一种错误怎么办写成一张表（“恢复”），请求失败不算读不到；自查先报 `leaked` 和 `foreign`，不管绑定哪把主公钥、本机这时能不能发布，`Foreign` 带 `names_master_key`；R3 写明私聊里丢弃外发会话还没有做。
+  - 按审核线程对 #422 的评审改的：每次重置或者取回交叉签名之前，C2 清掉本机对自己其他设备的本机信任、秘密收件箱和没有答复的秘密请求（T30：比对过表情的旧手机在重置之后还能要到新的秘密，matrix-sdk 0.20.1 上确认成立）；重做重置时只认本机提交之前记下的那把新主公钥，一把也不持有的重新重置；往旧的备份上传从提交之前就停；`recover` 的每一种错误怎么办写成一张表（“恢复”），请求失败不算读不到；自查先报 `leaked` 和 `foreign`，不管绑定哪把主公钥、本机这时能不能发布，`Foreign` 带 `names_master_key`；R3 写明私聊里丢弃外发会话还没有做。
   - 替身的测试（`identity::tests`）43 个，没有标成 `ignore` 的。`whatever_the_server_shows_nothing_from_before_a_rotation_is_used` 连着更换两次，每一步之后把写过的每一份任意组合摆回去；故意把规则改坏 13 处，每一处都有测试不通过。
   - 要 WP3 在 C2 补的：第 2 步的写法、只读过渡秘密的链、不查齐不齐就换默认密钥、只写三把交叉签名私钥、用过渡秘密里的备份密钥取回旧版本、收尾和放弃，停下和恢复发送，停下往旧的备份上传（`reset_key_backup` 现在会先把旧的版本传完，更换时不能这样）；每次重置之前清掉以前的信任，提交之前交出新的主公钥；连同一条一致性测试：每一步之后把新密钥下面的密文全部解开，没有一份是旧值。
 
