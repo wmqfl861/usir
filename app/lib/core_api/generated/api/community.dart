@@ -40,8 +40,9 @@ abstract class Community implements RustOpaqueInterface {
   /// its own. For the owner and admins; for anyone else, and for an
   /// application that is not there (any more), the task ends with
   /// `M_FORBIDDEN` and `USIR_CLIENT_NOT_FOUND`. When the community is full
-  /// it ends with `USIR_COMMUNITY_LIMIT_EXCEEDED`, and the application
-  /// still waits.
+  /// it ends with `USIR_COMMUNITY_LIMIT_EXCEEDED`, and when the check of
+  /// who the applicant is does not pass, with one of the codes under "Who
+  /// gets the earlier messages" above; the application then still waits.
   Future<InviteTask> approveApplication({required String userId});
 
   /// Bans an account from the community, with `reason` for it, at most 500
@@ -72,7 +73,7 @@ abstract class Community implements RustOpaqueInterface {
   /// on its own. The waiting list comes from the server, and an account
   /// that the operator of the community's server let in, in the owner's
   /// name or not, would otherwise get the earlier messages of every
-  /// channel from any admin's phone. What this device approved or
+  /// channel from any admin's phone. What this device approved, invited or
   /// completed it goes on with by itself
   /// ([`WaitingMember::continued_here`]).
   ///
@@ -81,10 +82,38 @@ abstract class Community implements RustOpaqueInterface {
   /// sends nothing twice. It stops after the first member whose batch
   /// stopped for a reason that would stop every later one too: no network,
   /// rate limits not waited out, or a spent budget of system files
-  /// (`M_TOO_LARGE`); after any other stop it goes on with the next
-  /// member. For the owner and admins; for anyone else the task ends with
-  /// `M_FORBIDDEN`.
+  /// (`M_TOO_LARGE`); after any other stop, and after a member whom the
+  /// check of who they are kept from getting anything, it goes on with the
+  /// next one. For the owner and admins; for anyone else the task ends
+  /// with `M_FORBIDDEN`.
   Future<InviteTask> completeInvites({required List<String> userIds});
+
+  /// The user confirms that the changed encryption identity of `user_id`
+  /// is the person's own, after an approval, an invitation or a
+  /// completion ended with `USIR_COMMUNITY_IDENTITY_CHANGED`. Calling the
+  /// same function again then goes on. Fails with that code when it
+  /// changed once more since: call the function again and ask again. Fails
+  /// with `USIR_CLIENT_NOT_FOUND` when nothing asked about this account
+  /// since the app started, or it was answered already.
+  Future<void> confirmIdentity({required String userId});
+
+  /// Invites an account, from the user's link or QR code
+  /// (`LinkTarget::User`), into the community; an encrypted one also into
+  /// every channel, with the earlier messages as
+  /// [`Self::approve_application`] hands them over. The person decides:
+  /// their app shows the invitation ([`CommunityState::Invited`]), and once
+  /// they accept it goes into the channels on its own. An application of
+  /// the account that waits counts as approved with it.
+  ///
+  /// Returns at once with the task. For the owner and admins
+  /// ([`CommunityAction::Invite`]); for anyone else it ends with
+  /// `M_FORBIDDEN`. It ends with `USIR_COMMUNITY_ALREADY_MEMBER` for a
+  /// member, with `USIR_COMMUNITY_BANNED` for a banned account, which can
+  /// be invited after [`Self::unban`] (both `Conflict`), with
+  /// `USIR_COMMUNITY_LIMIT_EXCEEDED` when the community is full, and with
+  /// the codes under "Who gets the earlier messages" above. Inviting again
+  /// who has not accepted yet sends only what is missing.
+  Future<InviteTask> invite({required String userId});
 
   /// The member list as the current user may see it: the whole list
   /// first, then every change. Never fails.
@@ -148,7 +177,7 @@ abstract class InviteTask implements RustOpaqueInterface {
   Stream<TaskProgress> progress();
 
   /// Waits until it ends and gives how the invitations of each member
-  /// went; an approval gives one.
+  /// went; an approval or an invitation gives one.
   Future<List<InviteBatch>> wait();
 }
 
@@ -1013,7 +1042,9 @@ class InviteBatch {
 
   /// Where the batch stopped, if it did not finish. The rest stay on the
   /// waiting list, and this device sends them on its own later, unless the
-  /// member is no longer in the community (`USIR_CLIENT_NOT_FOUND`).
+  /// member is no longer in the community (`USIR_CLIENT_NOT_FOUND`) or the
+  /// check of who they are kept it from sending them (see "Who gets the
+  /// earlier messages" above): then an admin decides again.
   final InviteStop? stopped;
 
   const InviteBatch({
@@ -1341,11 +1372,18 @@ class WaitingMember {
   /// invitations go out.
   final List<String> channels;
 
-  /// This device approved or completed the member and sends the rest on
-  /// its own. For the others an admin decides
-  /// ([`Community::complete_invites`]): another device started them, or
-  /// the task was cancelled.
+  /// This device approved, invited or completed the member and sends the
+  /// rest on its own. For the others an admin decides
+  /// ([`Community::complete_invites`]): another device started them, the
+  /// task was cancelled, or their encryption identity changed.
   final bool continuedHere;
+
+  /// This device stopped because the member's encryption identity is
+  /// another one by now, and sends nothing more on its own. The app warns
+  /// the admin; completing the member then ends with
+  /// `USIR_COMMUNITY_IDENTITY_CHANGED` until the admin confirms
+  /// ([`Community::confirm_identity`]).
+  final bool identityChanged;
 
   const WaitingMember({
     required this.userId,
@@ -1353,6 +1391,7 @@ class WaitingMember {
     required this.sinceMs,
     required this.channels,
     required this.continuedHere,
+    required this.identityChanged,
   });
 
   @override
@@ -1361,7 +1400,8 @@ class WaitingMember {
       displayName.hashCode ^
       sinceMs.hashCode ^
       channels.hashCode ^
-      continuedHere.hashCode;
+      continuedHere.hashCode ^
+      identityChanged.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1372,5 +1412,6 @@ class WaitingMember {
           displayName == other.displayName &&
           sinceMs == other.sinceMs &&
           channels == other.channels &&
-          continuedHere == other.continuedHere;
+          continuedHere == other.continuedHere &&
+          identityChanged == other.identityChanged;
 }

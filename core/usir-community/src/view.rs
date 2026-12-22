@@ -1027,12 +1027,21 @@ pub struct WaitingMember {
     /// This device approved, invited or completed the member and goes on
     /// with the invitations on its own; for the others an admin decides.
     pub continued_here: bool,
+    /// This device did, but stopped: the member's encryption identity is
+    /// another one by now. An admin who completes the member confirms it
+    /// first.
+    pub identity_changed: bool,
 }
 
 /// The waiting list as `viewer` may see it, the longest waiting first: for
 /// the owner and admins while the community is not dissolved, without the
-/// viewer. `continued_here`: the members this device goes on with.
-pub fn waiting(space: &SpaceState, viewer: &UserId, continued_here: impl Fn(&UserId) -> bool) -> Vec<WaitingMember> {
+/// viewer. `started_here`: for the members this device approved, invited or
+/// completed, whether it stopped because their encryption identity changed.
+pub fn waiting(
+    space: &SpaceState,
+    viewer: &UserId,
+    started_here: impl Fn(&UserId) -> Option<bool>,
+) -> Vec<WaitingMember> {
     let admin = space.membership_of(viewer) == Some(Membership::Join)
         && space.dissolved.is_none()
         && space.role_of(viewer).is_admin();
@@ -1053,7 +1062,8 @@ pub fn waiting(space: &SpaceState, viewer: &UserId, continued_here: impl Fn(&Use
                 .filter(|c| p.channels.contains(&c.key))
                 .map(|c| c.key.clone())
                 .collect(),
-            continued_here: continued_here(&p.user_id),
+            continued_here: started_here(&p.user_id) == Some(false),
+            identity_changed: started_here(&p.user_id) == Some(true),
         })
         .collect()
 }
@@ -1380,18 +1390,22 @@ mod tests {
         // is not shown waiting for themselves.
         let alice = w.alice.clone();
         assert_eq!(
-            waiting(&space, &w.admin, |u| u == &alice),
+            waiting(&space, &w.admin, |u| (u == &alice).then_some(false)),
             [WaitingMember {
                 user_id: w.alice.clone(),
                 display_name: Some("alice".into()),
                 since: Timestamp::from_millis(5_000),
                 channels: vec!["files".into(), "general".into()],
                 continued_here: true,
+                identity_changed: false,
             }]
         );
-        assert_eq!(waiting(&space, &w.owner, |_| false).len(), 2);
-        assert!(waiting(&space, &w.alice, |_| true).is_empty());
-        assert!(waiting(&space, &w.bob, |_| true).is_empty());
+        // Started by another device, and stopped by this one.
+        let seen = waiting(&space, &w.owner, |u| (u == &alice).then_some(true));
+        let marks: Vec<_> = seen.iter().map(|m| (m.continued_here, m.identity_changed)).collect();
+        assert_eq!(marks, [(false, true), (false, false)]);
+        assert!(waiting(&space, &w.alice, |_| Some(false)).is_empty());
+        assert!(waiting(&space, &w.bob, |_| Some(false)).is_empty());
     }
 
     #[test]
