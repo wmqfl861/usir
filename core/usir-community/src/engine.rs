@@ -94,6 +94,14 @@
 //! that asks, with `ErrorKind::Cancelled`. What went out stays; this device
 //! then no longer goes on with the member, so that an admin decides again.
 //!
+//! The owner and admins change the community with [`Engine::change`], from
+//! its name to its end: it writes the desired state into the space and
+//! waits for the reconciler's result ([`crate::ops`]), so that a change that
+//! did not take effect fails with the reason. One that the community's
+//! server rejects only after the wait shows in the view
+//! ([`Hint::ChangeRejected`]). [`Engine::remove`] and [`Engine::ban`] take
+//! people out.
+//!
 //! An applicant learns how an application ended from the community's
 //! server: Matrix tells only the servers in the space, so the server's
 //! service account sends `org.usir.community.application_closed` (C4) to
@@ -126,15 +134,20 @@ use usir_types::{
     Archive, Clock, ErrorKind, EventId, MatrixGateway, Result, Rng, RoomId, Timestamp, UserId, UsirError,
 };
 
-use crate::events::{self, ApplicationClosed, ApplicationOutcome, ChannelKind, PendingInvite};
+use crate::events::{self, ApplicationClosed, ApplicationOutcome, ChannelKind, PendingInvite, RejectReason};
 use crate::flows::{self, Batch, Reporter, Sent, Step};
 use crate::invites::{self, InviteDecision, ListedChannel, Membership, PlannedInvite, Waiting};
+use crate::ops::{Changes, Unheard};
 use crate::retry::{RetryPolicy, with_retries};
 use crate::roles::Action;
 use crate::view::{
-    self, Application, ChannelAccess, ChannelState, CommunityRef, CommunityView, Context, JoinedVia, MemberEntry,
-    SpaceMember, SpaceState, StateEntry, WaitingMember,
+    self, Application, BannedAccount, ChannelAccess, ChannelState, CommunityRef, CommunityView, Context, Hint,
+    JoinedVia, MemberEntry, SpaceMember, SpaceState, StateEntry, WaitingMember,
 };
+
+mod manage;
+
+pub use manage::{CONFIRM_WITHIN, Change, Effect};
 
 /// The archive module of the engine's records: one per community, keyed
 /// `space/` followed by the room ID of its space.
@@ -269,6 +282,13 @@ struct Followed {
     /// applied again, and no sync item tells of the newer application: see
     /// [`Engine::is_outdated`].
     left: bool,
+    /// What this device changed in the community, until the reconciler said
+    /// what became of it ([`Engine::change`]).
+    changes: Changes,
+    /// Changes of this device that the reconciler rejected after
+    /// [`Engine::change`] had stopped waiting: event type to reason, until
+    /// this device writes that event again.
+    refused: BTreeMap<String, RejectReason>,
 }
 
 impl Followed {
@@ -281,7 +301,14 @@ impl Followed {
             inviting: BTreeMap::new(),
             closed: None,
             left: false,
+            changes: Changes::default(),
+            refused: BTreeMap::new(),
         }
+    }
+
+    fn refuse(&mut self, unheard: Vec<Unheard>) {
+        self.refused
+            .extend(unheard.into_iter().map(|u| (u.event_type, u.reason)));
     }
 
     /// The member is on another server than the community.
@@ -395,6 +422,16 @@ impl Inner {
             server_reachable: !self.unreachable.contains(&f.community.server_name),
         }
     }
+
+    fn view(&self, f: &Followed, me: &UserId, now: Timestamp) -> CommunityView {
+        let mut view = view::compute(&f.community, &f.space, me, &f.channels, &self.context(f, now));
+        let refused = f.refused.iter().map(|(event_type, reason)| Hint::ChangeRejected {
+            event_type: event_type.clone(),
+            reason: *reason,
+        });
+        view.hints.extend(refused);
+        view
+    }
 }
 
 /// The member's own membership in a room, from the content of the
@@ -453,6 +490,18 @@ struct GoOn {
     since: Timestamp,
     space: RoomId,
     user: UserId,
+}
+
+fn not_followed() -> UsirError {
+    UsirError::not_found("not a community of this account")
+}
+
+fn not_allowed() -> UsirError {
+    UsirError::new(
+        ErrorKind::Forbidden,
+        codes::M_FORBIDDEN,
+        "the account may not do this in the community",
+    )
 }
 
 /// Why an application cannot be reviewed that is not there (any more):
@@ -661,10 +710,7 @@ impl Engine {
         let _op = self.ops.lock().await;
         let rooms: Vec<RoomId> = {
             let inner = self.lock();
-            let f = inner
-                .followed
-                .get(space)
-                .ok_or_else(|| UsirError::not_found("not a community of this account"))?;
+            let f = inner.followed.get(space).ok_or_else(not_followed)?;
             f.channels
                 .iter()
                 .filter(|(_, s)| matches!(s.membership, Some(Membership::Join | Membership::Invite)))
@@ -959,25 +1005,14 @@ impl Engine {
     pub fn communities(&self) -> Vec<CommunityView> {
         let now = self.clock.now();
         let inner = self.lock();
-        inner
-            .followed
-            .values()
-            .map(|f| view::compute(&f.community, &f.space, &self.me, &f.channels, &inner.context(f, now)))
-            .collect()
+        inner.followed.values().map(|f| inner.view(f, &self.me, now)).collect()
     }
 
     /// The view of one community.
     pub fn view(&self, space: &RoomId) -> Option<CommunityView> {
         let now = self.clock.now();
         let inner = self.lock();
-        let f = inner.followed.get(space)?;
-        Some(view::compute(
-            &f.community,
-            &f.space,
-            &self.me,
-            &f.channels,
-            &inner.context(f, now),
-        ))
+        inner.followed.get(space).map(|f| inner.view(f, &self.me, now))
     }
 
     /// The member list of one community as the member may see it: those
@@ -1222,6 +1257,11 @@ impl Engine {
             };
             let before = f.space.membership_of(&me);
             f.space.apply(&entry);
+            let by_service = f.space.service.as_ref() == Some(&entry.sender);
+            let unheard = f
+                .changes
+                .take_in(&entry, by_service, f.space.status.as_ref(), self.clock.now());
+            f.refuse(unheard);
             if own {
                 Self::mark_closed(f, &me);
             }
@@ -1871,17 +1911,9 @@ impl Engine {
     fn inviting(&self, space: &RoomId, action: Action, user: Option<&UserId>) -> Result<Inviting> {
         let now = self.clock.now();
         let inner = self.lock();
-        let f = inner
-            .followed
-            .get(space)
-            .ok_or_else(|| UsirError::not_found("not a community of this account"))?;
-        let view = view::compute(&f.community, &f.space, &self.me, &f.channels, &inner.context(f, now));
-        if !view.actions.contains(&action) {
-            return Err(UsirError::new(
-                ErrorKind::Forbidden,
-                codes::M_FORBIDDEN,
-                "the account may not do this in the community",
-            ));
+        let f = inner.followed.get(space).ok_or_else(not_followed)?;
+        if !inner.view(f, &self.me, now).actions.contains(&action) {
+            return Err(not_allowed());
         }
         let settings = f.space.settings.as_ref();
         let mut order = f.space.approval_order();
@@ -2216,6 +2248,8 @@ impl Engine {
             let entries = state.iter().filter_map(StateEntry::from_event);
             f.space.replace(SpaceState::from_entries(entries, service));
             f.loaded = true;
+            let unheard = f.changes.settle(f.space.status.as_ref());
+            f.refuse(unheard);
         }
         inner.reindex();
         Ok(())

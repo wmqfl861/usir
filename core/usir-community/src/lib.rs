@@ -31,12 +31,12 @@ pub mod retry;
 pub mod roles;
 pub mod view;
 
-pub use engine::{Engine, Update};
+pub use engine::{Change, Effect, Engine, Update};
 pub use events::{ChannelKind, ChannelSpec, FileUploaders, JoinMode, Settings, Status};
 pub use flows::{Joined, Progress, Sent, join_channels, send_invites};
 pub use invites::{InviteDecision, ListedChannel, Membership, PlannedInvite, Waiting};
 pub use roles::{Action, MemberAction, Role};
 pub use view::{
-    Application, ChannelAccess, ChannelView, CommunityRef, CommunityState, CommunityView, HistoryAccess, MemberEntry,
-    SpaceState, WaitingMember,
+    Application, BannedAccount, ChannelAccess, ChannelView, CommunityRef, CommunityState, CommunityView, HistoryAccess,
+    MemberEntry, SpaceState, WaitingMember,
 };

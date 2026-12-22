@@ -45,6 +45,30 @@ pub const CAUSE_FIELD: &str = "org.usir.cause";
 pub const APPLICATION_CLOSED: &str = "org.usir.community.application_closed";
 /// The longest reason `application_closed` carries, in characters.
 pub const MAX_CLOSING_REASON: usize = 500;
+/// The longest name of a community and of a channel, in characters.
+pub const MAX_NAME: usize = 64;
+/// The longest description of a community, in characters, as when one is
+/// created (C3).
+pub const MAX_DESCRIPTION: usize = 1000;
+/// The longest join question, in characters.
+pub const MAX_JOIN_QUESTION: usize = 500;
+/// The most tags of a listing.
+pub const MAX_TAGS: usize = 5;
+/// The longest tag, in characters.
+pub const MAX_TAG: usize = 32;
+
+/// The desired-state events: what the owner and admins write and the
+/// reconciler checks and applies.
+pub const DESIRED: [&str; 8] = [
+    SETTINGS,
+    ROLES,
+    CHANNELS,
+    LISTING,
+    JOIN_QUESTION,
+    DISSOLVED,
+    MUTE,
+    MUTE_ALL,
+];
 
 /// How people join.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -313,14 +337,15 @@ pub fn parse_channels(content: &Value) -> Option<Vec<ChannelSpec>> {
     if !version_ok(content) {
         return None;
     }
-    let mut channels: Vec<ChannelSpec> = content
-        .get("channels")?
-        .as_array()?
-        .iter()
-        .filter_map(|c| serde_json::from_value(c.clone()).ok())
-        .collect();
+    Some(sorted_channels(content.get("channels")?.as_array()?))
+}
+
+/// The entries of a channel list that parse, sorted by order, then key.
+pub fn sorted_channels(entries: &[Value]) -> Vec<ChannelSpec> {
+    let parsed = entries.iter().filter_map(|c| serde_json::from_value(c.clone()).ok());
+    let mut channels: Vec<ChannelSpec> = parsed.collect();
     channels.sort_by(|a, b| a.order.cmp(&b.order).then_with(|| a.key.cmp(&b.key)));
-    Some(channels)
+    channels
 }
 
 /// Parses `org.usir.community.status`.

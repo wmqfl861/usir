@@ -4,12 +4,13 @@
 //!
 //! The server enforces the same rules (power levels and WP2's reconciler);
 //! these decide only which actions the app shows. Admins approve, invite,
-//! remove, ban and mute ordinary members, post announcements, mute everyone
-//! and manage group files. Only the owner appoints admins, manages channels,
-//! changes the join mode, retention, history, profile, listing and join
-//! question, transfers and dissolves. Admins cannot remove, ban or mute the
-//! owner or other admins; only ordinary members can be muted at all (an
-//! owner who wants to mute an admin revokes the admin first).
+//! remove, ban and mute ordinary members, lift bans, post announcements, mute
+//! everyone and manage group files. Only the owner appoints admins, manages
+//! channels, changes the join mode, retention, history, who uploads group
+//! files, profile, listing and join question, transfers and dissolves. Admins
+//! cannot remove, ban or mute the owner or other admins; only ordinary
+//! members can be muted at all (an owner who wants to mute an admin revokes
+//! the admin first).
 
 use serde::{Deserialize, Serialize};
 
@@ -49,6 +50,8 @@ pub enum Action {
     /// Turn on or off whether new members see chat history from before they
     /// joined.
     ChangeHistoryVisibility,
+    /// Change who may upload group files.
+    ChangeFileUploaders,
     /// Change the community's name, picture and description.
     EditProfile,
     /// Change the directory listing.
@@ -65,6 +68,8 @@ pub enum Action {
     Invite,
     /// Send the channel invitations a new member still waits for.
     CompleteInvites,
+    /// See who is banned, and lift bans.
+    ManageBans,
     /// Mute everyone, or lift it.
     MuteAll,
     /// Post in the announcements channel; pin announcements.
@@ -85,12 +90,13 @@ pub enum Action {
 
 impl Action {
     /// Every action, for listing what a role may do.
-    pub const ALL: [Self; 21] = [
+    pub const ALL: [Self; 23] = [
         Self::ManageAdmins,
         Self::ManageChannels,
         Self::ChangeJoinMode,
         Self::ChangeRetention,
         Self::ChangeHistoryVisibility,
+        Self::ChangeFileUploaders,
         Self::EditProfile,
         Self::EditListing,
         Self::EditJoinQuestion,
@@ -99,6 +105,7 @@ impl Action {
         Self::ReviewApplications,
         Self::Invite,
         Self::CompleteInvites,
+        Self::ManageBans,
         Self::MuteAll,
         Self::PostAnnouncement,
         Self::ManageFiles,
@@ -130,6 +137,19 @@ pub enum MemberAction {
     TransferTo,
 }
 
+impl MemberAction {
+    /// Every action, for listing what one member may do to another.
+    pub const ALL: [Self; 7] = [
+        Self::Remove,
+        Self::Ban,
+        Self::Mute,
+        Self::Unmute,
+        Self::MakeAdmin,
+        Self::RevokeAdmin,
+        Self::TransferTo,
+    ];
+}
+
 /// What the community allows at the moment, beyond the roles.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Situation {
@@ -156,6 +176,7 @@ pub fn allowed(role: Role, action: Action, now: &Situation) -> bool {
         | Action::ChangeJoinMode
         | Action::ChangeRetention
         | Action::ChangeHistoryVisibility
+        | Action::ChangeFileUploaders
         | Action::EditProfile
         | Action::EditJoinQuestion
         | Action::Transfer
@@ -163,9 +184,12 @@ pub fn allowed(role: Role, action: Action, now: &Situation) -> bool {
         // Invite-only communities are not in the directory.
         Action::EditListing => role == Role::Owner && now.join_mode != JoinMode::Invite,
         Action::ReviewApplications => role.is_admin() && now.join_mode == JoinMode::Approval,
-        Action::Invite | Action::CompleteInvites | Action::MuteAll | Action::PostAnnouncement | Action::ManageFiles => {
-            role.is_admin()
-        }
+        Action::Invite
+        | Action::CompleteInvites
+        | Action::ManageBans
+        | Action::MuteAll
+        | Action::PostAnnouncement
+        | Action::ManageFiles => role.is_admin(),
         Action::UploadFile => {
             role.is_admin() || (now.file_uploaders == FileUploaders::Members && !now.muted && !now.mute_all)
         }
@@ -221,6 +245,7 @@ mod tests {
             Action::ChangeJoinMode,
             Action::ChangeRetention,
             Action::ChangeHistoryVisibility,
+            Action::ChangeFileUploaders,
             Action::EditProfile,
             Action::EditListing,
             Action::EditJoinQuestion,
@@ -240,6 +265,7 @@ mod tests {
             Action::ReviewApplications,
             Action::Invite,
             Action::CompleteInvites,
+            Action::ManageBans,
             Action::MuteAll,
             Action::PostAnnouncement,
             Action::ManageFiles,

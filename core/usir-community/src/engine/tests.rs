@@ -38,6 +38,8 @@ use crate::invites::CHAT_FALLBACK_AFTER;
 use crate::roles::Role;
 use crate::view::{CommunityState, Hint, HistoryAccess, SinceJoinedReason};
 
+mod manage;
+
 const SERVER: &str = "hs1.usir.test";
 const ELSEWHERE: &str = "hs2.usir.test";
 
@@ -133,7 +135,7 @@ impl Community {
                     StateEvent::new(
                         "m.room.power_levels",
                         json!({
-                            "users": { user(service_account).as_str(): 100, user("owner").as_str(): 100 },
+                            "users": { user(service_account).as_str(): 100, user("owner").as_str(): 90 },
                             "users_default": 0, "kick": 50, "ban": 50, "invite": 50,
                         }),
                     ),
@@ -524,6 +526,9 @@ struct Knobs {
     history_invites: Arc<AtomicU32>,
     /// The server does not answer when asked for the state of a room.
     state_unreadable: Arc<AtomicBool>,
+    /// The state of the space that the device has from its last sync, by
+    /// event type, where the server has a newer one ([`Knobs::hold`]).
+    held: Arc<std::sync::Mutex<BTreeMap<String, Value>>>,
     /// The device does not know yet who created a room, as before the
     /// sync after a knock.
     creator_unknown: Arc<AtomicBool>,
@@ -551,6 +556,7 @@ impl Default for Knobs {
             history_tries: Arc::new(AtomicU32::new(0)),
             history_invites: Arc::new(AtomicU32::new(0)),
             state_unreadable: Arc::new(AtomicBool::new(false)),
+            held: Arc::default(),
             creator_unknown: Arc::new(AtomicBool::new(false)),
             creator: Arc::new(std::sync::Mutex::new(None)),
             creator_of: Arc::default(),
@@ -567,6 +573,21 @@ impl Knobs {
     /// The network is back.
     fn online(&self) {
         self.history_until_offline.store(u32::MAX, Ordering::SeqCst);
+    }
+
+    /// The device has what these state events of `community` say now, until
+    /// [`Knobs::release`].
+    async fn hold(&self, community: &Community, event_types: &[&str]) {
+        for event_type in event_types {
+            let content = community.service.state(&community.space, event_type, "").await;
+            let content = content.unwrap().unwrap();
+            self.held.lock().unwrap().insert((*event_type).to_owned(), content);
+        }
+    }
+
+    /// The device has the newest state again.
+    fn release(&self) {
+        self.held.lock().unwrap().clear();
     }
 
     /// From now on the server says that the account `localpart` created
@@ -723,6 +744,9 @@ impl MatrixGateway for Flaky {
             event_type == "m.room.member" && Some(state_key) == self.session().as_ref().map(|s| s.user_id.as_str());
         if own && self.knobs.behind.load(Ordering::SeqCst) {
             return Ok(Some(json!({ "membership": "leave" })));
+        }
+        if let Some(content) = self.knobs.held.lock().unwrap().get(event_type) {
+            return Ok(Some(content.clone()));
         }
         self.inner.state(room, event_type, state_key).await
     }

@@ -202,23 +202,34 @@ impl SpaceState {
             }
             "m.room.name" => self.name = c.get("name").and_then(Value::as_str).map(ToOwned::to_owned),
             "m.room.avatar" => self.avatar = c.get("url").and_then(Value::as_str).map(ToOwned::to_owned),
-            "m.room.topic" => self.description = c.get("topic").and_then(Value::as_str).map(ToOwned::to_owned),
+            // Matrix has no way to take a topic away but an empty one.
+            "m.room.topic" => {
+                let topic = c.get("topic").and_then(Value::as_str).filter(|t| !t.is_empty());
+                self.description = topic.map(ToOwned::to_owned);
+            }
             "m.room.member" => {
                 if let Some(m) = membership(c) {
                     // Only a community that asks for approval can be
                     // knocked on.
                     self.seen_encrypted |= m == Membership::Knock;
                     let user = UserId::new(entry.state_key.clone());
+                    let old = self.members.get(&user);
                     // The same membership read again keeps what came before.
-                    let previous = match self.members.get(&user) {
+                    let previous = match old {
                         Some(old) if old.membership == m => old.previous,
                         old => old.map(|old| old.membership),
                     };
+                    // A server that takes somebody out leaves the nickname
+                    // out of the event: the one from before stays.
+                    let out = matches!(m, Membership::Leave | Membership::Ban);
+                    let kept = old.filter(|_| out && c.get("displayname").is_none());
+                    let display_name = c.get("displayname").and_then(Value::as_str).map(ToOwned::to_owned);
+                    let display_name = display_name.or_else(|| kept.and_then(|old| old.display_name.clone()));
                     self.members.insert(
                         user,
                         SpaceMember {
                             membership: m,
-                            display_name: c.get("displayname").and_then(Value::as_str).map(ToOwned::to_owned),
+                            display_name,
                             avatar: c.get("avatar_url").and_then(Value::as_str).map(ToOwned::to_owned),
                             sender: entry.sender.clone(),
                             cause: events::parse_cause(c),
@@ -528,7 +539,9 @@ pub enum Hint {
         /// How many.
         count: u32,
     },
-    /// A desired-state change did not take effect.
+    /// The community's server rejected a change of this device after the
+    /// app had stopped waiting for the outcome. Shown until this device
+    /// writes that event again.
     ChangeRejected {
         /// The event type that was written.
         event_type: String,
@@ -831,42 +844,19 @@ pub fn members(
     handle: impl Fn(&UserId) -> String,
 ) -> Vec<MemberEntry> {
     let viewer_role = space.role_of(viewer);
-    let dissolved = space.dissolved.is_some();
     let mut entries: Vec<MemberEntry> = space
         .members
         .iter()
         .filter(|(user, m)| listed(m) && space.service.as_ref() != Some(*user))
-        .map(|(user, m)| {
-            let role = space.role_of(user);
-            let same_server = user.server_name() == Some(server_name);
-            let invited = m.membership == Membership::Invite;
-            let actions = if user == viewer {
-                Vec::new()
-            } else {
-                [
-                    MemberAction::Remove,
-                    MemberAction::Ban,
-                    MemberAction::Mute,
-                    MemberAction::Unmute,
-                    MemberAction::MakeAdmin,
-                    MemberAction::RevokeAdmin,
-                    MemberAction::TransferTo,
-                ]
-                .into_iter()
-                .filter(|a| !invited || matches!(a, MemberAction::Remove | MemberAction::Ban))
-                .filter(|a| roles::allowed_on(viewer_role, role, *a, same_server, dissolved))
-                .collect()
-            };
-            MemberEntry {
-                handle: handle(user),
-                user_id: viewer_role.is_admin().then(|| user.clone()),
-                invited,
-                display_name: m.display_name.clone(),
-                avatar: m.avatar.clone(),
-                role,
-                muted_until: space.muted_until(user, now),
-                actions,
-            }
+        .map(|(user, m)| MemberEntry {
+            handle: handle(user),
+            user_id: viewer_role.is_admin().then(|| user.clone()),
+            invited: m.membership == Membership::Invite,
+            display_name: m.display_name.clone(),
+            avatar: m.avatar.clone(),
+            role: space.role_of(user),
+            muted_until: space.muted_until(user, now),
+            actions: actions_on(space, viewer, user, server_name),
         })
         .collect();
     entries.sort_by(|a, b| {
@@ -879,9 +869,76 @@ pub fn members(
     entries
 }
 
+/// What `viewer` may do to the account `user` now: to a member what the
+/// roles allow; to one who is invited, take the invitation back or ban; to
+/// anybody else who is not banned yet, an applicant for example, ban. To
+/// oneself nothing: the roles give nobody anything over their own.
+/// `server_name` is the community's server.
+pub fn actions_on(space: &SpaceState, viewer: &UserId, user: &UserId, server_name: &str) -> Vec<MemberAction> {
+    if space.service.as_ref() == Some(user) || space.membership_of(viewer) != Some(Membership::Join) {
+        return Vec::new();
+    }
+    let (actor, target) = (space.role_of(viewer), space.role_of(user));
+    let same_server = user.server_name() == Some(server_name);
+    let membership = space.membership_of(user);
+    MemberAction::ALL
+        .into_iter()
+        .filter(|action| match membership {
+            Some(Membership::Join) => true,
+            Some(Membership::Invite) => matches!(action, MemberAction::Remove | MemberAction::Ban),
+            Some(Membership::Knock | Membership::Leave) | None => *action == MemberAction::Ban,
+            Some(Membership::Ban) => false,
+        })
+        .filter(|action| roles::allowed_on(actor, target, *action, same_server, space.dissolved.is_some()))
+        .collect()
+}
+
 /// Whether the member list shows this member: joined or invited.
 pub(crate) fn listed(member: &SpaceMember) -> bool {
     matches!(member.membership, Membership::Join | Membership::Invite)
+}
+
+/// One account that is banned from the community, for the owner and admins.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BannedAccount {
+    /// The account.
+    pub user_id: UserId,
+    /// Its last nickname in this community, if this device knows it: the
+    /// ban itself does not name it.
+    pub display_name: Option<String>,
+    /// When it was banned.
+    pub since: Option<Timestamp>,
+    /// The reason given.
+    pub reason: Option<String>,
+    /// Who banned it; `None`: the server's operator, through the service
+    /// account.
+    pub by: Option<UserId>,
+}
+
+/// The accounts banned from the community as `viewer` may see them, the
+/// latest ban first: for the owner and admins while the community is not
+/// dissolved.
+pub fn banned(space: &SpaceState, viewer: &UserId) -> Vec<BannedAccount> {
+    let admin = space.membership_of(viewer) == Some(Membership::Join)
+        && space.dissolved.is_none()
+        && space.role_of(viewer).is_admin();
+    if !admin {
+        return Vec::new();
+    }
+    let mut out: Vec<BannedAccount> = space
+        .members
+        .iter()
+        .filter(|(_, m)| m.membership == Membership::Ban)
+        .map(|(user, m)| BannedAccount {
+            user_id: user.clone(),
+            display_name: m.display_name.clone(),
+            since: m.since,
+            reason: m.reason.clone(),
+            by: Some(m.sender.clone()).filter(|by| space.service.as_ref() != Some(by)),
+        })
+        .collect();
+    out.sort_by(|a, b| b.since.cmp(&a.since).then_with(|| a.user_id.cmp(&b.user_id)));
+    out
 }
 
 /// One application waiting for review.
@@ -1667,6 +1724,43 @@ mod tests {
         assert!(!admin_entry.actions.contains(&MemberAction::Mute));
         assert!(admin_entry.actions.contains(&MemberAction::TransferTo));
         let _ = &w.bob;
+    }
+
+    #[test]
+    fn a_nickname_stays_with_who_is_taken_out() {
+        let mut w = world("open", true);
+        let own = |membership: &str| {
+            let content = json!({ "membership": membership });
+            entry("m.room.member", w.alice.as_str(), &w.alice, content)
+        };
+        // Who drops the nickname has none.
+        let (unnamed, left) = (own("join"), own("leave"));
+        let ban = |user: &UserId| {
+            let content = json!({ "membership": "ban", "reason": "骚扰" });
+            entry("m.room.member", user.as_str(), &w.admin, content)
+        };
+        let bans = [ban(&w.alice), ban(&user("stranger"))];
+        let handle = |u: &UserId| u.localpart().unwrap_or_default().to_owned();
+        let name = |w: &World| {
+            let list = members(&space_of(w), &w.owner, SERVER, Timestamp::from_millis(0), handle);
+            let alice = list.into_iter().find(|m| m.handle == "alice").unwrap();
+            alice.display_name
+        };
+        assert_eq!(name(&w).as_deref(), Some("alice"));
+        w.entries.push(unnamed);
+        assert_eq!(name(&w), None);
+
+        // A ban does not name whom it is for: the last nickname counts, of
+        // an account that left before as well.
+        w.entries.push(member(&w.alice, &w.alice, "join"));
+        w.entries.push(left);
+        w.entries.extend(bans);
+        let banned = banned(&space_of(&w), &w.owner);
+        let names: Vec<_> = banned
+            .iter()
+            .map(|b| (b.user_id.localpart(), b.display_name.as_deref()))
+            .collect();
+        assert_eq!(names, [(Some("alice"), Some("alice")), (Some("stranger"), None)]);
     }
 
     #[test]
