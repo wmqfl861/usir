@@ -3,8 +3,9 @@
 
 A server refuses what its own users do with USIR_COMMUNITY_LIMIT_EXCEEDED before it
 happens. No server is asked before a member of another server joins a community of its
-own, nor before one of its users is the first one there to join a community on another
-server: such a join succeeds and is undone at once, and the leave event names the
+own, nor before one of its users joins a community on another server through that
+server, as they do while their own server has nobody in it or does not have its full
+state yet: such a join succeeds and is undone at once, and the leave event names the
 limit in ``org.usir.cause`` (``error``).
 """
 
@@ -129,8 +130,10 @@ def test_an_account_at_its_limit_gets_into_no_community_of_the_other_server(
     wait_for("the leave on the community's server", left, SETTLE_S)
     assert eve.membership(first, eve.user_id) == "join"
 
-    # Now somebody from hs2 is in it, and hs2 refuses the join itself.
+    # Now somebody from hs2 is in it, and hs2 refuses the join itself. This request
+    # answers once hs2 has the full state: until then a join goes through hs1 as well.
     joins(fay, second)
+    fay.ok("GET", f"/_matrix/client/v3/rooms/{q(second)}/joined_members")
     assert refused(eve.join(second, HS1.name)) == limit("joined_communities", 1)
     body = {"v": 1, "name": "第二个", "join_mode": "open"}
     created = eve.call("POST", "/_usir/client/v1/communities", body)
