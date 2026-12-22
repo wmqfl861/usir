@@ -529,7 +529,7 @@ fn members_on_both_servers_join_an_open_community() {
             .join(community.clone())
             .await
             .expect("join across servers");
-        let view = remote.until(&space, "the joins on their own", settled(&remote)).await;
+        remote.until(&space, "the joins on their own", settled(&remote)).await;
 
         // An ordinary member sees the others without account IDs; the
         // owner sees them with.
