@@ -14,7 +14,7 @@ the defaults back at the end; nothing else should run on the environment meanwhi
 from __future__ import annotations
 
 import time
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from typing import Any
 
 import pytest
@@ -28,12 +28,14 @@ from harness import (
     SETTINGS,
     Homeserver,
     User,
+    compose,
     downloadable,
     now_ms,
     post_file,
     q,
     set_tunables,
     sql,
+    start,
     usage,
     wait_for,
 )
@@ -41,6 +43,8 @@ from harness import (
 HS1_DAYS = {"retention.day_ms": 1000, "retention.interval_s": 5, "media.expiry_interval_s": 5}
 HS2_DAYS = {**HS1_DAYS, "community.retention_max_days": 3}
 SETTLE_S = 90
+#: A purge round, the question to the other server and the next purge round.
+ASK_S = 240
 DISSOLVED = "org.usir.community.dissolved"
 
 
@@ -95,6 +99,21 @@ def bodies(user: User, room_id: str) -> list[str]:
         if not page["chunk"] or not token:
             break
     return list(reversed(found))
+
+
+def held(server: Homeserver, room_ids: Iterable[str]) -> int:
+    """How many of the rooms this server has."""
+    in_list = ", ".join(f"'{room_id}'" for room_id in room_ids)
+    return int(sql(server, f"SELECT count(*) FROM rooms WHERE room_id IN ({in_list})"))
+
+
+def account_bytes(user: User) -> int:
+    return int(user.ok("GET", "/_usir/client/v1/media/usage")["account"]["used_bytes"])
+
+
+def dissolve(owner: User, space_id: str) -> None:
+    status, body = owner.put_state(space_id, DISSOLVED, "", {"v": 1, "dissolved_ts": now_ms()})
+    assert status == 200, body
 
 
 def stored(server: Homeserver, room_id: str, marker: str) -> int:
@@ -244,28 +263,52 @@ def test_dissolving_removes_everyone_and_the_other_server_drops_its_copies(stamp
     mxc = post_file(member, space_id, channels["files"], "files", b"d" * 500).mxc
     send(owner, channels["announcements"], f"notice{stamp}")
     rooms = (space_id, *channels.values())
-    in_list = ", ".join(f"'{room_id}'" for room_id in rooms)
-    wait_for(
-        "hs2 to hold its copies",
-        lambda: sql(HS2, f"SELECT count(*) FROM rooms WHERE room_id IN ({in_list})") == "4" or None,
-    )
-    status, body = owner.put_state(space_id, DISSOLVED, "", {"v": 1, "dissolved_ts": now_ms()})
-    assert status == 200, body
+    wait_for("hs2 to hold its copies", lambda: held(HS2, rooms) == 4 or None)
+    dissolve(owner, space_id)
     dissolved = time.monotonic()
-
-    def gone(server: Homeserver) -> bool | None:
-        count = sql(server, f"SELECT count(*) FROM rooms WHERE room_id IN ({in_list})")
-        return count == "0" or None
-
-    wait_for("hs1 to delete the rooms", lambda: gone(HS1), SETTLE_S)
+    wait_for("hs1 to delete the rooms", lambda: held(HS1, rooms) == 0 or None, SETTLE_S)
     took("hs1 deleted the 4 rooms, after the dissolution", dissolved)
-    wait_for("hs2 to delete its copies", lambda: gone(HS2), SETTLE_S)
+    wait_for("hs2 to delete its copies", lambda: held(HS2, rooms) == 0 or None, SETTLE_S)
     took("hs2 deleted its 4 copies, after the dissolution", dissolved)
     assert not (member.joined_rooms() & set(rooms))
     wait_for("hs2 to free the file", lambda: not downloadable(member, mxc) or None, SETTLE_S)
     took("hs2 deleted the group file, after the dissolution", dissolved)
+    wait_for("hs2 to give the quota back", lambda: account_bytes(member) == 0 or None)
 
-    def account_bytes() -> int:
-        return int(member.ok("GET", "/_usir/client/v1/media/usage")["account"]["used_bytes"])
 
-    wait_for("hs2 to give the quota back", lambda: account_bytes() == 0 or None)
+def test_a_server_that_missed_the_dissolution_drops_its_copies_after_asking(stamp: str) -> None:
+    """Two communities on hs1 that hs2 cannot hear the end of: hs2 is down while they
+    are dissolved, and the only user of hs2 in the second one had left it before."""
+    owner, space_id, channels = community(stamp)
+    member = HS2.login(f"away{stamp}")
+    join_everything(member, space_id, channels)
+    second_id = owner.create_community()
+    second = owner.channels(second_id)
+    former = HS2.login(f"former{stamp}")
+    join_everything(former, second_id, second)
+    files = [
+        post_file(member, space_id, channels["files"], "files", b"a" * 500).mxc,
+        post_file(former, second_id, second["files"], "files", b"b" * 500).mxc,
+    ]
+    rooms = (space_id, *channels.values(), second_id, *second.values())
+    spaces = f"'{space_id}', '{second_id}'"
+    noted = f"SELECT count(*) FROM usir_retention_copies WHERE space_id IN ({spaces})"
+    wait_for("hs2 to write its copies down", lambda: sql(HS2, noted) == "8" or None, SETTLE_S)
+    assert former.leave(second_id)[0] == 200
+    wait_for("the user to be out of it", lambda: not (former.joined_rooms() & set(rooms)) or None)
+
+    compose("stop", HS2.service)
+    try:
+        dissolve(owner, space_id)
+        dissolve(owner, second_id)
+        wait_for("hs1 to delete the rooms", lambda: held(HS1, rooms) == 0 or None, SETTLE_S)
+    finally:
+        start(HS2)
+    back = time.monotonic()
+    assert held(HS2, rooms) == 8
+    wait_for("hs2 to delete its copies", lambda: held(HS2, rooms) == 0 or None, ASK_S)
+    took("hs2 deleted its 8 copies, after it was back", back)
+    assert not (member.joined_rooms() & set(rooms))
+    for user, mxc in zip((member, former), files, strict=True):
+        wait_for("hs2 to free the file", lambda u=user, m=mxc: not downloadable(u, m) or None)
+        wait_for("hs2 to give the quota back", lambda u=user: account_bytes(u) == 0 or None)

@@ -10,6 +10,8 @@ retention support only filters what clients get. Never decrypts anything.
   the deletion of this server's copies of communities dissolved on their server.
 - ``copies``: which community each such copy belongs to and which communities were
   dissolved, written down while the rooms' state is there (``store``, ``migrations/``).
+- ``existence``: asks the communities' servers once a day whether they were dissolved,
+  for the dissolutions that did not reach this server.
 - ``guard``: expired events that other servers send again are stored pruned and shown
   to no one (``check_event_for_spam``), and it tells ``copies`` about the events it
   needs.
@@ -25,6 +27,7 @@ from typing import TYPE_CHECKING, Any
 
 from usir_synapse.common.tunables import TunableError
 from usir_synapse.retention.copies import Copies
+from usir_synapse.retention.existence import Existence, federation_join_info
 from usir_synapse.retention.guard import ExpiredEvents
 from usir_synapse.retention.policy import DAY_MS, Days
 from usir_synapse.retention.purger import Purger, RoundStats
@@ -42,6 +45,10 @@ TICK_MS = 5_000
 #: The first round after a start waits this long, or one interval if that is shorter.
 FIRST_ROUND_MS = 300_000
 ROUND_TASK = "retention_round"
+#: How often communities that are due are asked about, or every purge round if that is
+#: more often (only in tests).
+EXISTENCE_MS = 60_000
+EXISTENCE_TASK = "retention_existence"
 #: Used when the community package is not enabled.
 COMMUNITY_DEFAULTS = {"community.retention_default_days": 90, "community.retention_max_days": 365}
 
@@ -102,6 +109,14 @@ class Retention:
             sleep=ctx.api.sleep,
             timeout_s=lambda: int(t.get("retention.purge_timeout_s")),
         )
+        self.existence = Existence(
+            federation_join_info(ctx.api),
+            self.store,
+            communities=lambda: self.purger.communities,
+            server_allowed=ctx.policy.server_allowed,
+            every_ms=lambda: int(t.get("retention.day_ms")),
+            clock_ms=ctx.clock_ms,
+        )
         self._last_round_ms: int | None = None
         self._started_ms = ctx.clock_ms()
         self.last_round: RoundStats | None = None
@@ -137,6 +152,8 @@ class Retention:
         self._started_ms = self.ctx.clock_ms()
         if self.ctx.tasks.runs_periodic_tasks:
             self.ctx.tasks.every(ROUND_TASK, TICK_MS, self.tick)
+            interval_ms = int(self.ctx.tunables.get("retention.interval_s")) * 1000
+            self.ctx.tasks.every(EXISTENCE_TASK, min(EXISTENCE_MS, interval_ms), self._ask)
 
     async def tick(self) -> None:
         interval_ms = int(self.ctx.tunables.get("retention.interval_s")) * 1000
@@ -148,6 +165,9 @@ class Retention:
             due = now - last >= interval_ms
         if due:
             await self.round()
+
+    async def _ask(self) -> None:
+        await self.existence.run()
 
     async def round(self) -> RoundStats:
         self._last_round_ms = self.ctx.clock_ms()

@@ -10,9 +10,10 @@ info:
   x-usir-owner: wp2
   x-usir-status: draft
   description: >
-    Called by other servers on behalf of their users, after finding this server with the
-    Matrix server discovery rules, over TLS. Not authenticated: returns only data that is
-    public anyway, and is rate limited per client address.
+    Called by other servers, on behalf of their users or for the copies they keep of a
+    community's rooms, after finding this server with the Matrix server discovery rules,
+    over TLS. Not authenticated: returns only data that is public anyway, and is rate
+    limited per client address.
 servers:
   - url: /
 paths:
@@ -26,6 +27,11 @@ paths:
         only someone with the link gets it. Other servers fetch it with Synapse's
         federation client, so the request carries an X-Matrix signature; it is not
         checked, as the answer is the same for everyone.
+
+
+        A server that keeps copies of the community's rooms also asks once a day, to learn
+        of a dissolution that did not reach it as an event: because it was offline then,
+        or because none of its users was in the community any more.
       security: []
       parameters:
         - {name: space_id, in: path, required: true, schema: {$ref: 'common.yaml#/components/schemas/RoomId'}}
@@ -37,7 +43,10 @@ paths:
               schema: {$ref: 'client-community.yaml#/components/schemas/Preview'}
         '404': {$ref: 'common.yaml#/components/responses/NotFound'}
         '410':
-          description: The community was dissolved.
+          description: >
+            The community was dissolved. This server answers so for good. Other servers
+            then delete their copies of the community's rooms and the files their users
+            posted there; no other answer makes them do that.
           content:
             application/json:
               schema: {$ref: 'common.yaml#/components/schemas/Error'}
