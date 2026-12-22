@@ -9,6 +9,7 @@ privacy rules of the ingress proxy, the relay and the logs, and where each servi
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import logging
 import logging.config
@@ -21,6 +22,7 @@ from typing import Any
 
 import pytest
 import yaml
+from synapse.config.homeserver import HomeServerConfig
 
 from tests.deploy.scripts import NO_OFFICIAL_SETTINGS
 from usir_synapse.governance.evidence import EvidenceKey
@@ -191,6 +193,24 @@ def test_a_restore_moves_every_stream_of_a_sync_token_ahead() -> None:
     from synapse.types import StreamKeyType
 
     assert len(StreamKeyType) - 1 == len(moved)
+
+
+def test_copies_of_other_servers_files_expire_and_this_servers_files_do_not(
+    tmp_path: Path,
+) -> None:
+    """As Synapse itself reads the baseline (R06-37, R05-04). A copy goes when nobody
+    looked at it for three days; this server's own files are the module's to delete."""
+    settings = load("dev/synapse/baseline.yaml") | {
+        "server_name": "hs1.example.org",
+        "signing_key": "ed25519 1 " + base64.b64encode(bytes(32)).decode().rstrip("="),
+        "macaroon_secret_key": "not-a-secret",
+        "media_store_path": str(tmp_path),
+    }
+    assert "media_retention" not in load("synapse/production.yaml")  # loaded after it
+    config = HomeServerConfig()
+    config.parse_config_dict(settings, "", "")
+    assert config.media.media_retention_remote_media_lifetime_ms == 3 * 24 * 3600 * 1000
+    assert config.media.media_retention_local_media_lifetime_ms is None
 
 
 def test_synapse_logs_no_requests() -> None:

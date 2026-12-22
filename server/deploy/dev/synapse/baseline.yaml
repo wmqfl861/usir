@@ -9,6 +9,7 @@
 # members with a server of one core and 2 GB (verification 14): no process
 # updates the user directory, the event cache keeps 100K events, and another
 # server's requests queue up to 1000 before they are refused.
+# Version 3 (WP1, third phase): copies of other servers' files expire.
 # Production configurations start from this file. Every development homeserver
 # loads it first, then common.yaml, the rate-limit file of the chosen mode and
 # its own hs<N>.yaml.
@@ -128,6 +129,16 @@ event_cache_size: 100K
 max_pending_media_uploads: 20
 # Files through the official servers are at most 100 MB.
 max_upload_size: 100M
+# Off by default: a file of another server that someone here looked at stays in
+# the cache of this one for good, also after its message expired and the other
+# server deleted it, and the module cannot remove it (WP2, issue 395). Once an
+# hour Synapse deletes the copies nobody looked at for this long (quarantined ones
+# aside); the next look fetches the file again. Three days, like the messages of a
+# private chat (retention.dm_days). Never set local_media_lifetime: the module
+# deletes this server's own files with their messages, and the files of a
+# community stay until they are deleted.
+media_retention:
+  remote_media_lifetime: 3d
 
 # ---- Push registrations may ask for no unread counts (MSC4076) -----------------
 experimental_features:
