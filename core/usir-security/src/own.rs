@@ -1,0 +1,204 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! This device's key identity in the platform's secure storage: the seed of
+//! its current key, its account and its rotation chain, in one secret, so
+//! that they never get out of step.
+//!
+//! The secret is a version byte, the 16 bytes of the seed, and then the
+//! account ID and the chain as canonical JSON. The seed is not part of the
+//! JSON: reading it would leave copies in memory that nothing wipes.
+
+use usir_types::crypto::{RecoveryPassphrase, RecoverySecret};
+use usir_types::identity::{IdentityPublicKey, OwnKeyIdentity};
+use usir_types::{Result, SecretBytes, UserId, UsirError};
+
+use crate::account_id::{self, AccountIdError};
+use crate::canonical_json::{self, Object, Value};
+use crate::own_chain::{self, OwnChain};
+use crate::seed::{IdentitySeed, SEED_BYTES};
+use crate::signed::has_fields;
+use crate::{b64, contacts};
+
+/// The name of the secret in the platform's secure storage.
+pub(crate) const SECRET_NAME: &str = "identity.key";
+
+const VERSION: u8 = 1;
+const FIELDS: [&str; 2] = ["chain", "user_id"];
+
+/// The public part of this device's key identity.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Own {
+    pub(crate) user_id: UserId,
+    pub(crate) chain: OwnChain,
+}
+
+impl Own {
+    /// The server name in the account ID, which signatures name.
+    pub(crate) fn server_name(&self) -> &str {
+        self.user_id
+            .server_name()
+            .expect("a key identity's account ID has a server name")
+    }
+
+    /// The key was rotated: the chain is not empty.
+    pub(crate) fn is_rotated(&self) -> bool {
+        !self.chain.statements().is_empty()
+    }
+
+    pub(crate) fn current_key(&self) -> IdentityPublicKey {
+        IdentityPublicKey::new(b64::encode(&self.chain.current_key()))
+    }
+
+    pub(crate) fn identity(&self) -> OwnKeyIdentity {
+        OwnKeyIdentity {
+            user_id: self.user_id.clone(),
+            root_key: IdentityPublicKey::new(b64::encode(&self.chain.root_key())),
+            current_key: self.current_key(),
+            rotations: u32::try_from(self.chain.statements().len()).expect("a chain has at most 64 rotations"),
+        }
+    }
+}
+
+/// This device's key identity with its seed. Read from the secure storage
+/// only to sign or to open secret storage, and dropped right after, which
+/// wipes the seed.
+#[derive(Debug)]
+pub(crate) struct OwnKey {
+    pub(crate) own: Own,
+    pub(crate) seed: IdentitySeed,
+}
+
+impl OwnKey {
+    /// The key identity of `seed` on `server_name`, which never rotated its
+    /// key.
+    pub(crate) fn unrotated(seed: IdentitySeed, server_name: &str) -> std::result::Result<Self, AccountIdError> {
+        let root_key = seed.identity_key().public_key();
+        let user_id = account_id::user_id(&account_id::key_localpart(&root_key), server_name)?;
+        let own = Own {
+            user_id: UserId::new(user_id),
+            chain: OwnChain::unrotated(root_key),
+        };
+        Ok(Self { own, seed })
+    }
+
+    /// What opens the account's secret storage: the passphrase that the
+    /// current seed derives.
+    pub(crate) fn recovery(&self) -> Result<RecoverySecret> {
+        let mut passphrase = self.seed.recovery_passphrase();
+        RecoveryPassphrase::new(std::mem::take(&mut *passphrase)).map(RecoverySecret::Passphrase)
+    }
+
+    /// The secret to store.
+    pub(crate) fn to_secret(&self) -> SecretBytes {
+        let public = Object::from([
+            ("user_id".to_owned(), Value::from(self.own.user_id.as_str())),
+            ("chain".to_owned(), Value::Array(self.own.chain.statements().to_vec())),
+        ]);
+        let public = Value::Object(public)
+            .to_canonical()
+            .expect("a chain that passed its checks is canonical JSON");
+        // At its full size at once, so that growing leaves no copy behind.
+        let mut bytes = Vec::with_capacity(1 + SEED_BYTES + public.len());
+        bytes.push(VERSION);
+        bytes.extend_from_slice(self.seed.expose());
+        bytes.extend_from_slice(public.as_bytes());
+        SecretBytes::new(bytes)
+    }
+
+    /// Reads the secret back, checking that its parts belong together.
+    pub(crate) fn from_secret(secret: &SecretBytes) -> Result<Self> {
+        Self::parse(secret.expose()).ok_or_else(|| UsirError::internal("the stored key identity cannot be read"))
+    }
+
+    fn parse(bytes: &[u8]) -> Option<Self> {
+        let (version, rest) = bytes.split_first()?;
+        let (seed, public) = rest.split_first_chunk::<SEED_BYTES>()?;
+        if *version != VERSION {
+            return None;
+        }
+        let seed = IdentitySeed::from_bytes(*seed);
+        let current_key = seed.identity_key().public_key();
+        let public = canonical_json::parse(std::str::from_utf8(public).ok()?).ok()?;
+        let object = public.as_object().filter(|object| has_fields(object, &FIELDS, &[]))?;
+        let user_id = UserId::new(object.get("user_id")?.as_str()?);
+        let chain = object.get("chain")?;
+        let chain = if chain.as_array()?.is_empty() {
+            let of_this_key = contacts::root_id(&user_id)? == account_id::root_id(&current_key);
+            of_this_key.then(|| OwnChain::unrotated(current_key))?
+        } else {
+            own_chain::verify_own_chain(chain, user_id.as_str(), &current_key).ok()?
+        };
+        Some(Self {
+            own: Own { user_id, chain },
+            seed,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::declaration;
+    use usir_types::Timestamp;
+
+    fn seed(byte: u8) -> IdentitySeed {
+        IdentitySeed::from_bytes([byte; SEED_BYTES])
+    }
+
+    fn rotated() -> OwnKey {
+        let mut key = OwnKey::unrotated(seed(1), "hs1.usir.test").unwrap();
+        let statement = declaration::rotation_statement(
+            &seed(1).identity_key(),
+            &seed(2).identity_key().public_key(),
+            Timestamp::from_millis(1_797_465_600_000),
+        )
+        .unwrap();
+        key.own.chain = own_chain::verify_own_chain(
+            &Value::Array(vec![statement]),
+            key.own.user_id.as_str(),
+            &seed(2).identity_key().public_key(),
+        )
+        .unwrap();
+        key.seed = seed(2);
+        key
+    }
+
+    #[test]
+    fn a_stored_key_identity_reads_back() {
+        for key in [OwnKey::unrotated(seed(1), "hs1.usir.test:8448").unwrap(), rotated()] {
+            let read = OwnKey::from_secret(&key.to_secret()).unwrap();
+            assert_eq!(read.own, key.own);
+            assert_eq!(read.seed.expose(), key.seed.expose());
+        }
+        assert_eq!(rotated().own.identity().rotations, 1);
+    }
+
+    #[test]
+    fn a_stored_key_identity_whose_parts_do_not_belong_together_is_refused() {
+        let good = rotated().to_secret();
+        let with = |change: &dyn Fn(&mut Vec<u8>)| {
+            let mut bytes = good.expose().to_vec();
+            change(&mut bytes);
+            OwnKey::from_secret(&SecretBytes::new(bytes)).map(|_| ())
+        };
+        assert!(with(&|_| {}).is_ok());
+        // Another seed, version or account, a chain cut off, and no JSON.
+        assert!(with(&|bytes| bytes[1] ^= 1).is_err());
+        assert!(with(&|bytes| bytes[0] = 2).is_err());
+        assert!(with(&|bytes| bytes.truncate(1 + SEED_BYTES)).is_err());
+        assert!(with(&|bytes| bytes.truncate(9)).is_err());
+        assert!(with(&|bytes| bytes.clear()).is_err());
+        let other = OwnKey::unrotated(seed(3), "hs1.usir.test").unwrap().to_secret();
+        assert!(with(&|bytes| bytes.splice(17.., other.expose()[17..].iter().copied()).for_each(drop)).is_err());
+        // The error says nothing about the content.
+        let error = OwnKey::from_secret(&SecretBytes::new(vec![1; 40])).unwrap_err();
+        assert_eq!(error.message, "the stored key identity cannot be read");
+    }
+
+    #[test]
+    fn debug_shows_no_seed() {
+        let shown = format!("{:?}", rotated());
+        assert!(!shown.contains(&b64::encode(seed(2).expose())), "{shown}");
+        assert!(!shown.contains("[2, 2"), "{shown}");
+    }
+}

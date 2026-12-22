@@ -14,6 +14,7 @@
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::time::Duration;
 
 use super::*;
 
@@ -130,7 +131,7 @@ impl Server {
                 6 => self.shown = self.dice.pick(&self.master_keys).0,
                 7 if self.chain.len() > 1 => {
                     let retired = self.dice.below(self.chain.len() - 1);
-                    let key = FakeStorageKey::Seed(self.chain[retired].clone());
+                    let key = FakeStorageKey(self.chain[retired].clone());
                     let (name, secret) = match self.dice.below(3) {
                         0 => (
                             FakeSecretName::MasterKey,
@@ -220,8 +221,8 @@ impl WalkPhone {
     }
 }
 
-struct Walk {
-    setup: Setup,
+struct Walk<'a> {
+    setup: Setup<'a, FakeIdentityHarness>,
     user: UserId,
     dice: Dice,
     clears: bool,
@@ -235,10 +236,10 @@ struct Walk {
     did: BTreeMap<String, usize>,
 }
 
-impl Walk {
-    async fn new(seed: u64) -> Self {
+impl<'a> Walk<'a> {
+    async fn new(harness: &'a FakeIdentityHarness, seed: u64) -> Self {
         SERVER.with(|server| *server.borrow_mut() = None);
-        let setup = Setup::new();
+        let setup = Setup::new(harness);
         let stranger = setup.stranger_key(1).await;
         let first = setup.key_account(seed + 2).await;
         let user = first.user_id();
@@ -257,7 +258,7 @@ impl Walk {
             setup,
             dice,
         };
-        let mut phone = walk.phone(&first.matrix, Some(master_key.clone()));
+        let mut phone = walk.phone(&first.client, Some(master_key.clone()));
         phone.trusts = true;
         phone.identity.copy_key_identity_from(&first.identity);
         let own = Server {
@@ -268,7 +269,7 @@ impl Walk {
                 (MasterKey::new("fakemasterkey-server".to_owned()), 0),
             ],
             shown: master_key,
-            declarations: vec![walk.setup.network.declaration(&user).unwrap()],
+            declarations: vec![walk.setup.harness.network.declaration(&user).unwrap()],
             chain: phone.identity.chain(),
             stranger,
             user,
@@ -286,10 +287,10 @@ impl Walk {
             clears: self.clears,
         });
         let identity = FakeIdentity::with_gateways(
-            &self.setup.network,
+            &self.setup.harness.network,
             Arc::new(home.clone()),
             crypto.clone(),
-            self.setup.clock.clone(),
+            self.setup.harness.clock.clone(),
             Arc::new(SeededRng::new(self.dice.below(1 << 40) as u64)),
         );
         WalkPhone {
@@ -351,7 +352,10 @@ impl Walk {
         let phone = &mut self.phones[i];
         let key = seed_key(&phone.identity.chain());
         if let Some(FakeSecret::MasterKey(stored)) =
-            self.setup.network.secret(&self.user, &key, FakeSecretName::MasterKey)
+            self.setup
+                .harness
+                .network
+                .secret(&self.user, &key, FakeSecretName::MasterKey)
             && server(|s| s.shown == stored)
         {
             phone.trusts = false;
@@ -363,7 +367,7 @@ impl Walk {
     async fn restore(&mut self, keys: usize) {
         let home = self.setup.phone(500 + self.dice.below(1 << 30) as u64);
         home.log_in(&self.setup.server, &self.user).await;
-        let mut phone = self.phone(&home.matrix, None);
+        let mut phone = self.phone(&home.client, None);
         // The server gave it a device ID it had before, and it goes on with its old crypto store.
         phone.trusts = self.dice.one_in(2);
         if phone
@@ -403,7 +407,7 @@ impl Walk {
             self.sealed.push((sealed.clone(), keys));
             self.note("sealed", i);
         }
-        let current = self.phones[i].identity.lock().record_key_available;
+        let current = self.phones[i].identity.lock().storage_opens;
         for (old, _) in self.sealed.iter().filter(|(_, made)| *made < keys) {
             let opened = self.phones[i].identity.unseal(CTX, &room, old).await;
             let used = matches!(opened, Ok(Unsealed::Record(_)))
@@ -441,14 +445,14 @@ impl Walk {
                 }
             }
             7..=8 => {
-                if self.phones[i].identity.set_up_record_key().await.is_ok() {
+                if self.phones[i].identity.set_up_record_key(None).await.is_ok() {
                     self.note("has a record key", i);
                 }
             }
             9..=10 => self.use_record_key(i).await,
             11 if current => {
                 let own = self.phones[i].identity.check_own_declaration().await.unwrap();
-                if own == OwnDeclaration::Published && self.phones[i].identity.record_key().is_ok() {
+                if own == OwnDeclaration::Published && self.phones[i].identity.record_key().await.is_ok() {
                     self.phones[i].identity.finish_rotation().unwrap();
                     self.phones[i].rotates = false;
                     self.note("finished", i);
@@ -475,8 +479,9 @@ impl Walk {
                 self.restore(keys).await;
             }
             15 => {
-                self.setup.clock.advance(MINUTE * 60 * self.dice.below(40) as u32);
-                self.phones[i].identity.set_record_key_available(!self.dice.one_in(3));
+                let hours = self.dice.below(40) as u64;
+                self.setup.harness.clock.advance(Duration::from_secs(3600 * hours));
+                self.phones[i].identity.set_storage_opens(!self.dice.one_in(3));
             }
             _ => {}
         }
@@ -486,10 +491,10 @@ impl Walk {
     /// What must hold after every step.
     fn look(&mut self) {
         let lies = server(|s| std::mem::replace(&mut s.lies, false));
-        let written = self.setup.network.written_secrets(&self.user);
+        let written = self.setup.harness.network.written_secrets(&self.user);
         server(|s| {
             let newest = s.chain.len();
-            let key = FakeStorageKey::Seed(s.chain[newest - 1].clone());
+            let key = FakeStorageKey(s.chain[newest - 1].clone());
             for (n, (under, name, secret)) in written.iter().enumerate().skip(self.checked) {
                 if *under != key {
                     continue;
@@ -513,7 +518,7 @@ impl Walk {
                         assert!(newest == 1 || reset, "record key before the reset; {:#?}", self.trace);
                     }
                     FakeSecret::Chain(chain) => assert_eq!(*chain, s.chain, "{name:?}; {:#?}", self.trace),
-                    FakeSecret::Unreadable => unreachable!(),
+                    FakeSecret::Unreadable | FakeSecret::Newer => unreachable!(),
                 }
             }
             for (i, phone) in self.phones.iter_mut().enumerate() {
@@ -542,7 +547,7 @@ impl Walk {
                     phone.last_ts = *ts;
                 }
                 if let Some(kept) = &device.kept_record_key
-                    && kept.current_key == s.chain.last().cloned()
+                    && kept.owner.1 == s.chain.last().cloned()
                 {
                     assert_eq!(
                         self.record_keys.get(&key_id(&kept.key)),
@@ -567,10 +572,13 @@ impl Walk {
                 s.shown = s.master_keys[0].0.clone();
             }
         });
-        let written = self.setup.network.written_secrets(&self.user);
+        let written = self.setup.harness.network.written_secrets(&self.user);
         for (n, (key, name, secret)) in written.into_iter().enumerate() {
             if !server(|s| s.foreign.contains(&n)) {
-                self.setup.network.show_secret(&self.user, &key, name, Some(secret));
+                self.setup
+                    .harness
+                    .network
+                    .show_secret(&self.user, &key, name, Some(secret));
             }
         }
         for i in 0..self.phones.len() {
@@ -614,7 +622,7 @@ impl Walk {
     }
 
     async fn get_through(&mut self, i: usize) {
-        self.phones[i].identity.set_record_key_available(true);
+        self.phones[i].identity.set_storage_opens(true);
         for _ in 0..6 {
             if self.has_to_reset(i).await {
                 self.recover(i).await;
@@ -625,7 +633,7 @@ impl Walk {
             }
             if self.phones[i].identity.check_own_declaration().await.unwrap() != OwnDeclaration::Published {
                 self.phones[i].identity.publish_declaration().await.unwrap();
-            } else if self.phones[i].identity.set_up_record_key().await.is_ok() {
+            } else if self.phones[i].identity.set_up_record_key(None).await.is_ok() {
                 break;
             } else {
                 // Another phone's reset came in between: its master key's private key is under this
@@ -635,7 +643,7 @@ impl Walk {
         }
         let own = self.phones[i].identity.check_own_declaration().await.unwrap();
         assert_eq!(own, OwnDeclaration::Published, "phone {i} is stuck; {:#?}", self.trace);
-        let record_key = self.phones[i].identity.set_up_record_key().await;
+        let record_key = self.phones[i].identity.set_up_record_key(None).await;
         assert!(
             record_key.is_ok(),
             "phone {i} gets no record key: {record_key:?}; {:#?}",
@@ -657,7 +665,8 @@ fn nothing_from_before_a_rotation_is_used_on_a_random_walk() {
                 let mut did = BTreeMap::<String, usize>::new();
                 for seed in (from..from + count).filter(|seed| seed % 4 == thread) {
                     block_on(async {
-                        let mut walk = Walk::new(seed * 1_000_003).await;
+                        let harness = FakeIdentityHarness::new();
+                        let mut walk = Walk::new(&harness, seed * 1_000_003).await;
                         for _ in 0..steps {
                             walk.step().await;
                         }

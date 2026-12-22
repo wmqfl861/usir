@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "org.usir.device.record_key",
-  "description": "Hands the record key from an old device to a new one after the old device verified it, because the SDK does not forward custom secrets. Sent only to cross-signed devices of the sender's own account; the receiver only accepts it from such a device.",
+  "description": "Hands the record key to another device of the account: to a new one after this device verified it, because the SDK does not forward custom secrets, and to the others when this device stored it in secret storage. Both sides hold the account's private cross-signing keys and go by its master key, never by device IDs: it is sent only to devices which that identity signed, and taken only when such a device encrypted it. A key identity's device only reads secret storage again. See formats/sealed-record.md.",
   "x-usir": {
     "owner": "wp4",
     "kind": "to-device",

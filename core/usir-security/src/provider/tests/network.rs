@@ -1,0 +1,731 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! What the servers show the real provider in its tests.
+//!
+//! The fake Matrix server names master keys instead of having them, and has
+//! no controls of what a profile shows. So the gateways of every provider go
+//! through here: [`Profiles`] keeps the declarations in the profiles, and
+//! [`Keys`] shows an Ed25519 key for the name of each master key. Whoever the
+//! test stands for signs with the keys that [`Network`] has seen: those of
+//! the master keys, and the seeds that the providers kept
+//! ([`SeenSecretStore`]).
+
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::task::Poll;
+use std::time::Duration;
+
+use async_trait::async_trait;
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD_NO_PAD;
+use ed25519_dalek::{Signer as _, SigningKey};
+use futures::stream::BoxStream;
+use serde_json::{Value as Json, json};
+use sha2::{Digest as _, Sha256};
+use usir_testkit::archive::MemoryArchive;
+use usir_testkit::identity::FakeDeclaration;
+use usir_testkit::platform::MemorySecretStore;
+use usir_types::archive::{ArchiveChange, ConversationRecord, MessageRecord, Mutation, Window};
+use usir_types::crypto::{OwnCrossSigning, PeerCrossSigning, RecoverySecret, RecoveryState};
+use usir_types::error::codes as client_codes;
+use usir_types::identity::IdentityPublicKey;
+use usir_types::matrix::{
+    CreateRoom, DeviceInfo, DeviceTarget, KeyRule, Member, RoomEvent, Session, StateEvent, SyncItem, ToDeviceEvent,
+    ToDeviceReport,
+};
+use usir_types::{
+    Archive, ConversationId, CryptoGateway, DeviceId, ErrorKind, EventId, MasterKey, MatrixGateway, MessageId, Result,
+    RoomId, SecretBytes, SecretStore, UserId, UsirError,
+};
+
+use super::super::DECLARATION_FIELD;
+use crate::account_id;
+use crate::b64;
+use crate::canonical_json::{MAX_SAFE_INTEGER, Object, Value};
+use crate::declaration::{self, DECLARATION_CTX, MASTER_SIG, ROTATION_CTX};
+use crate::own::{self, OwnKey};
+use crate::seed::{IdentityKey, IdentitySeed};
+use crate::signed::object_with;
+use crate::signing::{PublicKey, SIG};
+
+/// The declarations in the profiles of every server, and the keys to sign
+/// others with.
+#[derive(Default)]
+pub(super) struct Network {
+    inner: Mutex<Inner>,
+}
+
+#[derive(Default)]
+struct Inner {
+    profiles: HashMap<UserId, Json>,
+    /// Every declaration that the test read or made, by what it says: set
+    /// again, it is the same text.
+    known: Vec<(FakeDeclaration, Json)>,
+    /// Accounts whose server drops what is written to their profile.
+    dropping: HashSet<UserId>,
+    /// Servers whose profiles cannot be fetched.
+    unreachable: HashSet<String>,
+    /// The request whose next answer takes many turns.
+    slow: Option<&'static str>,
+    /// The master keys that the next look at an account still shows.
+    outdated: HashMap<UserId, MasterKey>,
+    /// Every device that a to-device message went to.
+    messaged: Vec<DeviceTarget>,
+    /// The seed of every identity key that a provider kept.
+    seeds: HashMap<PublicKey, IdentitySeed>,
+    /// The private key of every master key that was shown.
+    master_keys: HashMap<PublicKey, SigningKey>,
+    /// What the fake server calls each master key that was shown.
+    names: HashMap<MasterKey, MasterKey>,
+}
+
+/// More turns than anything takes in these tests.
+const SLOW_TURNS: usize = 10_000;
+
+/// The Ed25519 key of a master key that the fake server names.
+fn signing_key(name: &MasterKey) -> SigningKey {
+    SigningKey::from_bytes(&Sha256::digest(name.as_str()).into())
+}
+
+fn key_bytes(key: &IdentityPublicKey) -> PublicKey {
+    b64::decode_array(key.as_str()).expect("an identity key")
+}
+
+fn text(key: &PublicKey) -> IdentityPublicKey {
+    IdentityPublicKey::new(b64::encode(key))
+}
+
+fn shown(key: &PublicKey) -> MasterKey {
+    MasterKey::new(STANDARD_NO_PAD.encode(key))
+}
+
+impl Network {
+    fn lock(&self) -> MutexGuard<'_, Inner> {
+        self.inner.lock().expect("the network of the test")
+    }
+
+    /// The master key shown for the one that the fake server names.
+    pub(super) fn master_key(&self, name: &MasterKey) -> MasterKey {
+        let key = signing_key(name);
+        let public = key.verifying_key().to_bytes();
+        let mut inner = self.lock();
+        inner.master_keys.insert(public, key);
+        inner.names.insert(shown(&public), name.clone());
+        shown(&public)
+    }
+
+    /// `item` of the fake server as a provider gets it.
+    pub(super) fn item(&self, item: SyncItem) -> SyncItem {
+        match item {
+            SyncItem::ToDevice(event) => SyncItem::ToDevice(ToDeviceEvent {
+                sender_master_key: event.sender_master_key.map(|name| self.master_key(&name)),
+                ..event
+            }),
+            item => item,
+        }
+    }
+
+    /// What the profile of `user` holds.
+    pub(super) fn profile(&self, user: &UserId) -> Option<Json> {
+        self.lock().profiles.get(user).cloned()
+    }
+
+    /// Writes `json` into the profile of `user`, whatever it is.
+    pub(super) fn set_profile(&self, user: &UserId, json: Json) {
+        self.lock().profiles.insert(user.clone(), json);
+    }
+
+    /// The next answer to `request` arrives long after everything else that
+    /// runs at the same time.
+    pub(super) fn slow_down(&self, request: &'static str) {
+        self.lock().slow = Some(request);
+    }
+
+    /// Waits until the slow request was made.
+    pub(super) async fn slow_request(&self) {
+        for _ in 0..SLOW_TURNS {
+            if self.lock().slow.is_none() {
+                return;
+            }
+            turn().await;
+        }
+        panic!("the slow request was never made");
+    }
+
+    /// The next look at the cross-signing of `user` still shows
+    /// `master_key`.
+    pub(super) fn show_once(&self, user: &UserId, master_key: MasterKey) {
+        self.lock().outdated.insert(user.clone(), master_key);
+    }
+
+    /// The devices that to-device messages went to since the last call.
+    pub(super) fn messaged(&self) -> Vec<DeviceTarget> {
+        std::mem::take(&mut self.lock().messaged)
+    }
+
+    /// Waits until the answer to `request` arrives. Whatever else runs at
+    /// the same time goes on meanwhile.
+    async fn arrives(&self, request: &str) {
+        let slow = self.lock().slow.take_if(|slow| *slow == request).is_some();
+        for _ in 0..if slow { SLOW_TURNS } else { 1 } {
+            turn().await;
+        }
+    }
+
+    /// What the declaration in the profile of `user` says.
+    pub(super) fn declaration(&self, user: &UserId) -> Option<FakeDeclaration> {
+        let mut inner = self.lock();
+        let json = inner.profiles.get(user)?.clone();
+        if let Some((known, _)) = inner.known.iter().find(|(_, of)| *of == json) {
+            return Some(known.clone());
+        }
+        let value = Value::from_json(&json).expect("a provider writes canonical JSON");
+        let says = match declaration::verify_but_master_key(&value, user.as_str()) {
+            Ok(declaration) => FakeDeclaration::Signed {
+                user_id: user.clone(),
+                chain: declaration.keys.iter().map(text).collect(),
+                master_key: shown(&declaration.cross_signing_master_key),
+                master_signed: true,
+                ts: declaration.ts.as_millis(),
+            },
+            Err(error) => panic!("a provider published a declaration that fails: {error}"),
+        };
+        inner.known.push((says.clone(), json));
+        Some(says)
+    }
+
+    /// Puts a declaration that says `says` into the profile of `user`, or
+    /// removes the one there.
+    pub(super) fn set_declaration(&self, user: &UserId, says: Option<FakeDeclaration>) {
+        let mut inner = self.lock();
+        let Some(says) = says else {
+            inner.profiles.remove(user);
+            return;
+        };
+        let known = inner.known.iter().find(|(known, _)| *known == says);
+        let json = match known.map(|(_, json)| json.clone()) {
+            Some(json) => json,
+            None => {
+                let json = inner.sign(user, &says).to_json();
+                inner.known.push((says, json.clone()));
+                json
+            }
+        };
+        inner.profiles.insert(user.clone(), json);
+    }
+
+    pub(super) fn keep_declarations(&self, user: &UserId, keep: bool) {
+        let mut inner = self.lock();
+        match keep {
+            true => inner.dropping.remove(user),
+            false => inner.dropping.insert(user.clone()),
+        };
+    }
+
+    pub(super) fn set_reachable(&self, server_name: &str, reachable: bool) {
+        let mut inner = self.lock();
+        match reachable {
+            true => inner.unreachable.remove(server_name),
+            false => inner.unreachable.insert(server_name.to_owned()),
+        };
+    }
+}
+
+impl Inner {
+    fn identity_key(&self, key: &IdentityPublicKey) -> IdentityKey {
+        self.seeds
+            .get(&key_bytes(key))
+            .expect("the seed of a key that a provider kept")
+            .identity_key()
+    }
+
+    /// The declaration in the profile of `user` that says `says`, signed with
+    /// the keys it names.
+    fn sign(&self, user: &UserId, says: &FakeDeclaration) -> Value {
+        match says {
+            FakeDeclaration::Signed {
+                user_id,
+                chain,
+                master_key,
+                master_signed,
+                ts,
+            } => {
+                let master_key = STANDARD_NO_PAD.decode(master_key.as_str()).expect("a master key");
+                let master = self
+                    .master_keys
+                    .get(master_key.as_slice())
+                    .expect("the private key of a master key that was shown");
+                self.sign_with(user_id, chain, master, *master_signed, *ts)
+            }
+            FakeDeclaration::Invalid { reason } => {
+                assert_eq!(reason, "bad_signature", "the only one the suite uses");
+                // The account's root key and one of the master keys, and a
+                // signature that is the master key's.
+                let is_root = |key: &PublicKey| Some(account_id::key_localpart(key).as_str()) == user.localpart();
+                let root = self.seeds.keys().find(|key| is_root(key)).expect("the root key");
+                let master = self.master_keys.values().next().expect("a master key");
+                let mut object = match self.sign_with(user, &[text(root)], master, true, 0) {
+                    Value::Object(object) => object,
+                    _ => unreachable!("a declaration is an object"),
+                };
+                let other = object[MASTER_SIG].clone();
+                object.insert(SIG.to_owned(), other);
+                Value::Object(object)
+            }
+        }
+    }
+
+    fn sign_with(
+        &self,
+        user: &UserId,
+        chain: &[IdentityPublicKey],
+        master: &SigningKey,
+        master_signed: bool,
+        ts: i64,
+    ) -> Value {
+        let (Some(root), Some(current)) = (chain.first(), chain.last()) else {
+            // Without a key there is nothing to sign with.
+            return Value::Object(object_with(DECLARATION_CTX, vec![("chain", Value::Array(Vec::new()))]));
+        };
+        let statements = chain.windows(2).map(|keys| self.rotation(&keys[0], &keys[1])).collect();
+        // Canonical JSON holds no time out of range, so that nobody signs one.
+        let signed_ts = ts.clamp(0, MAX_SAFE_INTEGER);
+        let mut object = object_with(
+            DECLARATION_CTX,
+            vec![
+                ("root_key", root.as_str().into()),
+                ("current_key", current.as_str().into()),
+                ("chain", Value::Array(statements)),
+                ("user_id", user.as_str().into()),
+                (
+                    "cross_signing_master_key",
+                    b64::encode(&master.verifying_key().to_bytes()).into(),
+                ),
+                ("ts", signed_ts.into()),
+            ],
+        );
+        let mut message = canonical(&object);
+        if !master_signed {
+            // By the master key, but of something else.
+            message.push(b' ');
+        }
+        let master_sig = b64::encode(&master.sign(&message).to_bytes());
+        object.insert(MASTER_SIG.to_owned(), master_sig.into());
+        self.identity_key(current).sign(&mut object).expect("canonical JSON");
+        object.insert("ts".to_owned(), ts.into());
+        Value::Object(object)
+    }
+
+    /// A rotation statement, also from a key to itself.
+    fn rotation(&self, prev: &IdentityPublicKey, new: &IdentityPublicKey) -> Value {
+        let mut object = object_with(
+            ROTATION_CTX,
+            vec![
+                ("prev_key", prev.as_str().into()),
+                ("new_key", new.as_str().into()),
+                ("ts", 0.into()),
+            ],
+        );
+        self.identity_key(prev).sign(&mut object).expect("canonical JSON");
+        Value::Object(object)
+    }
+}
+
+fn canonical(object: &Object) -> Vec<u8> {
+    let text = Value::Object(object.clone()).to_canonical();
+    text.expect("canonical JSON").into_bytes()
+}
+
+/// Lets whatever else runs at the same time go first.
+async fn turn() {
+    let mut waited = false;
+    std::future::poll_fn(|context| {
+        if waited {
+            return Poll::Ready(());
+        }
+        waited = true;
+        context.waker().wake_by_ref();
+        Poll::Pending
+    })
+    .await;
+}
+
+/// The secure storage of a device. The network sees the seeds put there.
+#[derive(Default)]
+pub(super) struct SeenSecretStore {
+    pub(super) store: MemorySecretStore,
+    pub(super) network: Arc<Network>,
+}
+
+#[async_trait]
+impl SecretStore for SeenSecretStore {
+    async fn get(&self, name: &str) -> Result<Option<SecretBytes>> {
+        turn().await;
+        self.store.get(name).await
+    }
+
+    async fn put(&self, name: &str, secret: SecretBytes) -> Result<()> {
+        turn().await;
+        if name == own::SECRET_NAME
+            && let Ok(key) = OwnKey::from_secret(&secret)
+        {
+            let public = key.seed.identity_key().public_key();
+            self.network.lock().seeds.insert(public, key.seed);
+        }
+        self.store.put(name, secret).await
+    }
+
+    async fn delete(&self, name: &str) -> Result<()> {
+        self.store.delete(name).await
+    }
+}
+
+/// The crypto gateway of a device of the fake server, with a master key for
+/// each name of one.
+pub(super) struct Keys {
+    pub(super) device: Arc<dyn CryptoGateway>,
+    pub(super) network: Arc<Network>,
+    /// What opening secret storage fails with.
+    pub(super) fails: Mutex<Option<UsirError>>,
+    /// The server refuses to store a secret.
+    pub(super) refuses_secrets: AtomicBool,
+    /// How often secret storage was opened to read a secret.
+    pub(super) reads: AtomicUsize,
+}
+
+impl Keys {
+    pub(super) fn new(device: Arc<dyn CryptoGateway>, network: Arc<Network>) -> Self {
+        Self {
+            device,
+            network,
+            fails: Mutex::default(),
+            refuses_secrets: AtomicBool::new(false),
+            reads: AtomicUsize::new(0),
+        }
+    }
+
+    /// Opening secret storage fails with `code` from now on, or works.
+    pub(super) fn fail(&self, code: Option<&str>) {
+        let kind = if code == Some(client_codes::NETWORK) {
+            ErrorKind::Network
+        } else {
+            ErrorKind::InvalidInput
+        };
+        let error = code.map(|code| UsirError::new(kind, code, "secret storage does not open"));
+        *self.fails.lock().unwrap() = error;
+    }
+
+    async fn opened(&self, request: &str) -> Result<()> {
+        self.network.arrives(request).await;
+        self.fails.lock().unwrap().clone().map_or(Ok(()), Err)
+    }
+
+    fn peer(&self, peer: PeerCrossSigning) -> PeerCrossSigning {
+        PeerCrossSigning {
+            master_key: peer.master_key.map(|name| self.network.master_key(&name)),
+            ..peer
+        }
+    }
+}
+
+#[async_trait]
+impl CryptoGateway for Keys {
+    async fn bootstrap_cross_signing(&self) -> Result<()> {
+        self.device.bootstrap_cross_signing().await
+    }
+
+    async fn own_cross_signing(&self) -> Result<OwnCrossSigning> {
+        self.network.arrives("own_cross_signing").await;
+        let own = self.device.own_cross_signing().await?;
+        Ok(OwnCrossSigning {
+            master_key: own.master_key.map(|name| self.network.master_key(&name)),
+            ..own
+        })
+    }
+
+    async fn peer_cross_signing(&self, user: &UserId) -> Result<PeerCrossSigning> {
+        Ok(self.peer(self.device.peer_cross_signing(user).await?))
+    }
+
+    async fn fetch_peer_cross_signing(&self, user: &UserId) -> Result<PeerCrossSigning> {
+        let peer = self.peer(self.device.fetch_peer_cross_signing(user).await?);
+        let outdated = self.network.lock().outdated.remove(user);
+        self.network.arrives("fetch_peer_cross_signing").await;
+        Ok(PeerCrossSigning {
+            master_key: outdated.or(peer.master_key),
+            ..peer
+        })
+    }
+
+    async fn recovery_state(&self) -> Result<RecoveryState> {
+        self.device.recovery_state().await
+    }
+
+    async fn enable_recovery(&self, secret: &RecoverySecret) -> Result<()> {
+        self.device.enable_recovery(secret).await
+    }
+
+    async fn secret(&self, recovery: &RecoverySecret, name: &str) -> Result<Option<SecretBytes>> {
+        self.reads.fetch_add(1, Ordering::Relaxed);
+        self.opened("secret").await?;
+        self.device.secret(recovery, name).await
+    }
+
+    async fn set_secret(&self, recovery: &RecoverySecret, name: &str, value: &SecretBytes) -> Result<()> {
+        self.opened("set_secret").await?;
+        if self.refuses_secrets.load(Ordering::Relaxed) {
+            return Err(UsirError::new(
+                ErrorKind::Unavailable,
+                "M_UNKNOWN",
+                "the server stores nothing now",
+            ));
+        }
+        self.device.set_secret(recovery, name, value).await
+    }
+
+    async fn cross_signing_master_secret(&self, recovery: &RecoverySecret) -> Result<Option<SecretBytes>> {
+        self.opened("cross_signing_master_secret").await?;
+        if self.device.cross_signing_master_secret(recovery).await?.is_none() {
+            return Ok(None);
+        }
+        // It is the account's current one, or the call above fails.
+        let name = self.device.own_cross_signing().await?.master_key;
+        let key = signing_key(&name.expect("the account has a master key"));
+        let secret = STANDARD_NO_PAD.encode(key.to_bytes());
+        Ok(Some(SecretBytes::new(secret.into_bytes())))
+    }
+}
+
+/// The Matrix gateway of a device of the fake server, with the profiles of
+/// the [`Network`].
+pub(super) struct Profiles {
+    pub(super) device: Arc<dyn MatrixGateway>,
+    pub(super) network: Arc<Network>,
+}
+
+#[async_trait]
+impl MatrixGateway for Profiles {
+    async fn profile_field(&self, user: &UserId, field: &str) -> Result<Option<Json>> {
+        assert_eq!(field, DECLARATION_FIELD);
+        let answer = {
+            let inner = self.network.lock();
+            let server = user.server_name().expect("a user ID names its server");
+            if inner.unreachable.contains(server) {
+                Err(UsirError::new(
+                    ErrorKind::Network,
+                    client_codes::NETWORK,
+                    "the profile's server could not be reached",
+                ))
+            } else {
+                Ok(inner.profiles.get(user).cloned())
+            }
+        };
+        self.network.arrives("profile_field").await;
+        answer
+    }
+
+    async fn set_profile_field(&self, field: &str, value: Option<Json>) -> Result<()> {
+        assert_eq!(field, DECLARATION_FIELD);
+        self.network.arrives("set_profile_field").await;
+        let user = self.device.session().expect("only a logged-in device writes").user_id;
+        let mut inner = self.network.lock();
+        if !inner.dropping.contains(&user) {
+            match value {
+                Some(value) => inner.profiles.insert(user, value),
+                None => inner.profiles.remove(&user),
+            };
+        }
+        Ok(())
+    }
+
+    fn session(&self) -> Option<Session> {
+        self.device.session()
+    }
+
+    async fn devices(&self, user: &UserId) -> Result<Vec<DeviceInfo>> {
+        self.network.arrives("devices").await;
+        let devices = self.device.devices(user).await?;
+        let shown = |device: DeviceInfo| DeviceInfo {
+            signed_by: device.signed_by.map(|name| self.network.master_key(&name)),
+            ..device
+        };
+        Ok(devices.into_iter().map(shown).collect())
+    }
+
+    async fn send_to_device(
+        &self,
+        event_type: &str,
+        targets: &[DeviceTarget],
+        signed_by: &MasterKey,
+        content: Json,
+    ) -> Result<ToDeviceReport> {
+        let name = {
+            let mut inner = self.network.lock();
+            inner.messaged.extend_from_slice(targets);
+            inner.names.get(signed_by).cloned()
+        };
+        let signed_by = name.as_ref().unwrap_or(signed_by);
+        self.device
+            .send_to_device(event_type, targets, signed_by, content)
+            .await
+    }
+
+    // The provider uses nothing else.
+
+    async fn login_with_token(&self, _: &str, _: &DeviceId) -> Result<Session> {
+        Err(unused())
+    }
+
+    async fn restore_session(&self, _: Session) -> Result<()> {
+        Err(unused())
+    }
+
+    async fn sync_once(&self, _: Duration) -> Result<Vec<SyncItem>> {
+        Err(unused())
+    }
+
+    fn subscribe(&self) -> BoxStream<'static, SyncItem> {
+        self.device.subscribe()
+    }
+
+    async fn create_room(&self, _: CreateRoom) -> Result<RoomId> {
+        Err(unused())
+    }
+
+    async fn invite(&self, _: &RoomId, _: &UserId) -> Result<()> {
+        Err(unused())
+    }
+
+    async fn join(&self, _: &RoomId) -> Result<()> {
+        Err(unused())
+    }
+
+    async fn leave(&self, _: &RoomId) -> Result<()> {
+        Err(unused())
+    }
+
+    async fn join_via(&self, _: &RoomId, _: &[String]) -> Result<()> {
+        Err(unused())
+    }
+
+    async fn knock(&self, _: &RoomId, _: &[String], _: Option<&str>) -> Result<()> {
+        Err(unused())
+    }
+
+    async fn kick(&self, _: &RoomId, _: &UserId, _: Option<&str>) -> Result<()> {
+        Err(unused())
+    }
+
+    async fn ban(&self, _: &RoomId, _: &UserId, _: Option<&str>) -> Result<()> {
+        Err(unused())
+    }
+
+    async fn unban(&self, _: &RoomId, _: &UserId, _: Option<&str>) -> Result<()> {
+        Err(unused())
+    }
+
+    async fn state(&self, _: &RoomId, _: &str, _: &str) -> Result<Option<Json>> {
+        Err(unused())
+    }
+
+    async fn room_state(&self, _: &RoomId) -> Result<Vec<RoomEvent>> {
+        Err(unused())
+    }
+
+    async fn members(&self, _: &RoomId) -> Result<Vec<Member>> {
+        Err(unused())
+    }
+
+    async fn set_key_rule(&self, _: &RoomId, _: KeyRule) -> Result<()> {
+        Err(unused())
+    }
+
+    fn key_rule(&self, _: &RoomId) -> Option<KeyRule> {
+        None
+    }
+
+    async fn send_state(&self, _: &RoomId, _: StateEvent) -> Result<EventId> {
+        Err(unused())
+    }
+
+    async fn send_message(&self, _: &RoomId, _: &str, _: Json) -> Result<EventId> {
+        Err(unused())
+    }
+
+    async fn room_account_data(&self, _: &RoomId, _: &str) -> Result<Option<Json>> {
+        Err(unused())
+    }
+
+    async fn set_room_account_data(&self, _: &RoomId, _: &str, _: Json) -> Result<()> {
+        Err(unused())
+    }
+}
+
+fn unused() -> UsirError {
+    UsirError::unsupported("a provider calls nothing else")
+}
+
+/// The transition secret of a rotation to the end of `chain`, as C2 writes
+/// it for an account without key backups.
+pub(super) fn transition_secret(chain: &[Value]) -> SecretBytes {
+    let chain: Vec<Json> = chain.iter().map(Value::to_json).collect();
+    let secret = json!({ "v": 1, "chain": chain, "backups": [] });
+    let secret = Value::from_json(&secret).and_then(|secret| secret.to_canonical().ok());
+    SecretBytes::new(secret.expect("canonical JSON").into_bytes())
+}
+
+/// An archive that takes a turn for each request, as one on a disk does.
+#[derive(Default)]
+pub(super) struct SlowArchive(MemoryArchive);
+
+#[async_trait]
+impl Archive for SlowArchive {
+    async fn commit(&self, mutations: Vec<Mutation>) -> Result<Vec<ArchiveChange>> {
+        turn().await;
+        self.0.commit(mutations).await
+    }
+
+    async fn record(&self, module: &str, key: &str) -> Result<Option<Vec<u8>>> {
+        turn().await;
+        self.0.record(module, key).await
+    }
+
+    // The provider uses nothing else.
+
+    async fn conversation(&self, _: &ConversationId) -> Result<Option<ConversationRecord>> {
+        Err(unused())
+    }
+
+    async fn conversations(&self) -> Result<Vec<ConversationRecord>> {
+        Err(unused())
+    }
+
+    async fn message(&self, _: &ConversationId, _: &MessageId) -> Result<Option<MessageRecord>> {
+        Err(unused())
+    }
+
+    async fn messages(&self, _: &ConversationId, _: Window) -> Result<Vec<MessageRecord>> {
+        Err(unused())
+    }
+
+    async fn unread(&self, _: &ConversationId) -> Result<u32> {
+        Err(unused())
+    }
+
+    async fn total_unread(&self) -> Result<u64> {
+        Err(unused())
+    }
+
+    async fn setting(&self, _: &str) -> Result<Option<Json>> {
+        Err(unused())
+    }
+
+    async fn records(&self, _: &str, _: &str) -> Result<Vec<(String, Vec<u8>)>> {
+        Err(unused())
+    }
+
+    fn changes(&self) -> BoxStream<'static, Vec<ArchiveChange>> {
+        self.0.changes()
+    }
+}

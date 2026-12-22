@@ -131,6 +131,42 @@ impl Value {
     pub fn is_canonical(&self) -> bool {
         self.to_canonical().is_ok()
     }
+
+    /// The value of JSON that something else parsed, such as the Matrix SDK.
+    /// `None` when it holds a number this type cannot: one with a fraction
+    /// or an exponent, or an integer beyond 64 bits. The other limits are
+    /// for [`Value::is_canonical`]; duplicate keys are gone already.
+    pub fn from_json(json: &serde_json::Value) -> Option<Self> {
+        Some(match json {
+            serde_json::Value::Null => Self::Null,
+            serde_json::Value::Bool(value) => Self::Bool(*value),
+            serde_json::Value::Number(number) => Self::Integer(number.as_i64()?),
+            serde_json::Value::String(text) => Self::String(text.clone()),
+            serde_json::Value::Array(items) => Self::Array(items.iter().map(Self::from_json).collect::<Option<_>>()?),
+            serde_json::Value::Object(fields) => Self::Object(
+                fields
+                    .iter()
+                    .map(|(key, value)| Some((key.clone(), Self::from_json(value)?)))
+                    .collect::<Option<_>>()?,
+            ),
+        })
+    }
+
+    /// The value for something that takes parsed JSON, such as the Matrix
+    /// SDK.
+    pub fn to_json(&self) -> serde_json::Value {
+        match self {
+            Self::Null => serde_json::Value::Null,
+            Self::Bool(value) => (*value).into(),
+            Self::Integer(value) => (*value).into(),
+            Self::String(text) => text.as_str().into(),
+            Self::Array(items) => items.iter().map(Self::to_json).collect(),
+            Self::Object(fields) => fields
+                .iter()
+                .map(|(key, value)| (key.clone(), value.to_json()))
+                .collect(),
+        }
+    }
 }
 
 impl From<&str> for Value {
