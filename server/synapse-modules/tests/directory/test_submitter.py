@@ -47,6 +47,25 @@ def test_a_burst_of_changes_is_one_submission() -> None:
     assert server.directory_service.submitted() == [sid]
 
 
+def test_a_change_while_a_submission_waits_does_not_wait_for_the_minute_tick() -> None:
+    """The waiting flush runs before the second community is due; another one follows it."""
+    server = Server()
+    first, second = (server.community(seed, listed=False) for seed in (1, 2))
+    server.list(first)
+    server.api.advance(DEBOUNCE_MS - 1)
+    server.list(second)
+    server.api.advance(1)
+    assert server.directory_service.submitted() == [first]
+    server.api.advance(DEBOUNCE_MS)
+    assert server.directory_service.submitted() == [first, second]
+    # The flushes stop once nothing changes any more.
+    flushes = server.api.db.interactions.count("usir_directory_due")
+    server.api.advance(2 * DEBOUNCE_MS)
+    assert server.api.db.interactions.count("usir_directory_due") <= flushes + 1
+    server.api.advance(2 * DEBOUNCE_MS)
+    assert server.api.db.interactions.count("usir_directory_due") <= flushes + 1
+
+
 def test_changes_that_do_not_touch_the_card_are_ignored() -> None:
     server = Server()
     sid = server.community(1)
