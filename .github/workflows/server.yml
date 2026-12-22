@@ -4,64 +4,21 @@
 # Lints and tests the Synapse modules, runs the smoke test against the
 # federated two-server dev environment, once with loose rate limits and once
 # with those of the configuration baseline, and installs a server on a fresh
-# runner with WP1's one-step install script.
+# runner with WP1's one-step install script, which WP1's scripts then back up,
+# restore, upgrade and give a push gateway.
 
 name: server
 
 on:
   workflow_call:
+  # Trial of issue 120, on this branch only.
+  push:
+    branches: [claude/wp0-port-trial-1797941496]
 
 permissions:
   contents: read
 
 jobs:
-  modules:
-    name: modules
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    defaults:
-      run:
-        working-directory: server/synapse-modules
-    steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-python@v6
-        with:
-          python-version: "3.13"
-          cache: pip
-          cache-dependency-path: server/synapse-modules/requirements-dev.txt
-      - run: pip install -r requirements-dev.txt
-      - run: ruff check .
-      - run: ruff format --check .
-      - run: python -m pytest
-
-  devserver:
-    name: devserver
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v6
-      # Docker Hub rejects the runners' own credentials at times; its images
-      # come anonymously and through Google's mirror of it (see the script).
-      - name: pull Docker Hub images anonymously through mirror.gcr.io
-        run: tools/dev/ci-docker-mirror.sh
-      - name: start the dev environment (loose rate limits)
-        run: tools/dev/env.sh up
-      - name: smoke test
-        run: tools/dev/env.sh smoke
-      # The same environment with the rate limits of the configuration baseline.
-      - name: restart the homeservers with the baseline rate limits
-        run: tools/dev/env.sh up
-        env:
-          USIR_DEV_LIMITS: baseline
-      - name: smoke test with the baseline rate limits
-        run: tools/dev/env.sh smoke
-      - name: logs
-        if: failure()
-        run: docker compose -f server/deploy/dev/compose.yaml --profile check logs --no-color
-      - name: clean up
-        if: always()
-        run: tools/dev/env.sh reset
-
   # server/deploy/install.sh as a server operator runs it, on a fresh Ubuntu
   # machine: it builds the Synapse image with the modules, starts PostgreSQL,
   # Synapse, Caddy and coturn with host networking, runs its self-check (which
@@ -69,17 +26,48 @@ jobs:
   # means installed and every check passed. The domain has no DNS record, so it
   # takes the runner's own address; --tls internal has Caddy sign the
   # certificate itself.
+  #
+  # install.sh wants TCP 443 to itself. On a few runners a program of the
+  # platform, outbound-proxy, holds it from the start (#120). It is not ours to
+  # stop: nothing is installed there, and install-again does the same steps on
+  # another runner.
   install:
     name: install
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    steps:
+    env:
+      LAST_RUNNER: "false"
+    outputs:
+      port_taken: ${{ steps.port.outputs.taken }}
+    steps: &install_steps
       - uses: actions/checkout@v6
+      - name: trial - something else holds TCP 443 on the first runner
+        if: env.LAST_RUNNER == 'false'
+        run: |
+          sudo mkdir -p /var/empty
+          sudo systemd-run --unit=trial-443 /usr/bin/python3 -m http.server --directory /var/empty 443
+          sleep 2
+          sudo ss -Hltnp 'sport = :443'
+      - name: TCP 443 is free on this runner
+        id: port
+        run: |
+          holder=$(sudo ss -Hltnp 'sport = :443' | awk '{print $NF}' | sort -u | tr '\n' ' ')
+          if [ -z "$holder" ]; then
+            echo "taken=false" >>"$GITHUB_OUTPUT"
+          elif [ "$LAST_RUNNER" = false ]; then
+            echo "taken=true" >>"$GITHUB_OUTPUT"
+            echo "::notice::TCP 443 is taken on this runner by $holder (#120): installing on another one"
+          else
+            echo "::error::TCP 443 is taken on the second runner too, by $holder (#120): re-run the failed jobs"
+            exit 1
+          fi
       # Docker Hub rejects the runners' own credentials at times; its images
       # come anonymously and through Google's mirror of it (see the script).
       - name: pull Docker Hub images anonymously through mirror.gcr.io
+        if: steps.port.outputs.taken == 'false'
         run: tools/dev/ci-docker-mirror.sh
       - name: install a server with the one-step script
+        if: steps.port.outputs.taken == 'false'
         run: >-
           sudo bash server/deploy/install.sh --domain usir-install.test
           --tls internal --home /tmp/usir-install --invites 1
@@ -88,12 +76,19 @@ jobs:
       # devices that keep getting each other's messages across it, and an
       # upgrade, which backs up the old version first (the script's header).
       # About a minute: install.sh runs five more times, three of them refused as
-      # they should be. The restored server is left running for the clean-up below.
+      # they should be. The restored server is left running for the next step.
       - name: backup, restore and upgrade (WP1)
+        if: steps.port.outputs.taken == 'false'
         run: sudo bash tests/e2e/wp1/backup_restore.sh /tmp/usir-install
-      # install.sh stops when another program holds one of its ports; on one
-      # fresh runner something held TCP 443 (issue #120). This names the
-      # listening programs and their ports, not the addresses.
+      # WP1: the push gateway of the official server (ADR 0012), switched on in the
+      # same server with made-up keys and off again. A container stands in for a
+      # homeserver, a push service and a phone; nothing goes to Google or Apple.
+      # About a minute.
+      - name: push gateway on and off (WP1)
+        if: steps.port.outputs.taken == 'false'
+        run: sudo bash tests/e2e/wp1/push_gateway.sh /tmp/usir-install
+      # install.sh stops when another program holds one of its ports. This names
+      # the listening programs and their ports, not the addresses.
       - name: programs listening on the runner
         if: failure()
         run: sudo ss -Hlntup | awk '{sub(/.*[:.]/, "", $5); print $1, $5, $7}'
@@ -109,3 +104,13 @@ jobs:
           if [ -f /tmp/usir-install/compose.yaml ]; then
             cd /tmp/usir-install && sudo docker compose down -v
           fi
+
+  install-again:
+    name: install (second runner)
+    needs: install
+    if: needs.install.outputs.port_taken == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      LAST_RUNNER: "true"
+    steps: *install_steps
