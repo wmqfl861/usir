@@ -23,7 +23,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-MODULES_ROOT = Path(__file__).resolve().parents[2]
+HERE = Path(__file__).resolve().parent
+MODULES_ROOT = HERE.parents[1]
 SERVER_NAME = "hs1.usir.test"
 SERVICE = f"@usir-service:{SERVER_NAME}"
 NS = "org.usir"
@@ -114,6 +115,7 @@ def write_config(
     *,
     tunables: dict[str, Any] | None = None,
     resources: tuple[str, ...] = ("client",),
+    probes: tuple[str, ...] = (),
 ) -> Path:
     from signedjson.key import generate_signing_key, write_signing_keys
 
@@ -170,6 +172,7 @@ def write_config(
                 "module": "usir_synapse.UsirModule",
                 "config": {"admin_api_base_url": base_url, "tunables": tunables or {}},
             },
+            *({"module": probe, "config": {}} for probe in probes),
         ],
     }
     path = directory / "homeserver.yaml"
@@ -183,11 +186,13 @@ def running(
     *,
     tunables: dict[str, Any] | None = None,
     resources: tuple[str, ...] = ("client",),
+    probes: tuple[str, ...] = (),
 ) -> Iterator[Synapse]:
-    """Synapse with this module configuration, until the block ends."""
+    """Synapse with this module configuration, until the block ends. ``probes`` are more
+    modules, of this directory."""
     port = free_port()
-    config = write_config(directory, port, tunables=tunables or {}, resources=resources)
-    env = dict(os.environ, PYTHONPATH=str(MODULES_ROOT))
+    config = write_config(directory, port, tunables=tunables, resources=resources, probes=probes)
+    env = dict(os.environ, PYTHONPATH=os.pathsep.join([str(MODULES_ROOT), str(HERE)]))
     output = open(directory / "stdout.txt", "w")  # noqa: SIM115
     process = subprocess.Popen(  # noqa: S603
         [sys.executable, "-m", "synapse.app.homeserver", "-c", str(config)],

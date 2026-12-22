@@ -29,7 +29,7 @@ from tests.dm.fakes import (
 from usir_synapse.common import registry
 from usir_synapse.common.errors import UsirError
 from usir_synapse.common.rooms import RoomClass, RoomKind
-from usir_synapse.common.testing import resolve
+from usir_synapse.common.testing import FakePolicy, resolve
 from usir_synapse.dm.rules import NUDGE_WINDOW_MS, RECHECK_MS, REQUEST_WINDOW_MS
 from usir_synapse.governance.usage import DAY_MS, HOUR_MS
 from usir_synapse_dev.module import DmRules
@@ -130,18 +130,31 @@ def test_without_the_room_rule_any_room_goes_and_only_dms_count(server: Server) 
 
 
 def test_a_dm_with_a_blocked_server_is_refused_before_the_room_exists(server: Server) -> None:
-    class Blocking:
-        def server_allowed(self, server_name: str) -> bool:
-            return server_name != THERE
-
-        def community_blocked(self, space_id: str) -> bool:
-            return False
-
-    server.module.ctx.policy.install(Blocking(), owner="test")
+    policy = FakePolicy()
+    policy.blocked_servers.add(THERE)
+    server.module.ctx.policy.install(policy, owner="test")
     answer, room_id = server.create(ALICE, dm_body(BOB))
     assert answer == refused("USIR_GOVERNANCE_SERVER_BLOCKED") and room_id is None
     assert checks(server) == []
     dm(server, invitee=CAROL)
+
+
+def test_so_is_one_with_a_server_met_for_the_first_time(server: Server) -> None:
+    # It turns out not to work with this one, which the policy learns by asking it.
+    policy = FakePolicy()
+    policy.strange_servers.add(THERE)
+    server.module.ctx.policy.install(policy, owner="test")
+    # Over the limit nobody is asked, so an account cannot have this server ask others.
+    server.checker.refusing["dm.request"] = 1234  # type: ignore[attr-defined]
+    answer, room_id = server.create(ALICE, dm_body(BOB))
+    assert answer == refused("USIR_DM_REQUEST_LIMIT_EXCEEDED", retry_in_ms=1234)
+    assert room_id is None and policy.strange_servers == {THERE}
+    server.checker.refusing.clear()  # type: ignore[attr-defined]
+    # The first time it is counted, from then on refused from memory and not counted.
+    for _ in range(2):
+        answer, room_id = server.create(ALICE, dm_body(BOB))
+        assert answer == refused("USIR_GOVERNANCE_SERVER_BLOCKED") and room_id is None
+        assert checks(server) == [(ALICE, "dm.request", {})]
 
 
 def test_too_many_dm_requests(server: Server) -> None:

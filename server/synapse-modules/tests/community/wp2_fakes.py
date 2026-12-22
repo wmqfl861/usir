@@ -223,6 +223,38 @@ class FakeStore:
         return {event_id: self._server.stored_events[event_id] for event_id in event_ids}
 
 
+class FakeEventContext:
+    """Synapse's ``EventContext``: the state before an event."""
+
+    def __init__(self, state: dict[tuple[str, str], FakeEvent]) -> None:
+        self._state = state
+
+    async def get_prev_state_ids(self, state_filter: Any = None) -> dict[tuple[str, str], str]:
+        return state_filter.filter_state({k: e.event_id for k, e in self._state.items()})
+
+
+class FakeEventRules:
+    """Synapse's ``ThirdPartyEventRulesModuleApiCallbacks``. ``common.room_state`` puts its
+    own version in front of the two methods; these would hand over the whole state."""
+
+    def __init__(self, server: RoomServer) -> None:
+        self._server = server
+
+    @property
+    def _check_event_allowed_callbacks(self) -> list[Any]:
+        return self._server.module_callbacks.get("check_event_allowed", [])
+
+    @property
+    def _on_new_event_callbacks(self) -> list[Any]:
+        return self._server.module_callbacks.get("on_new_event", [])
+
+    async def check_event_allowed(self, event: Any, context: Any) -> tuple[bool, None]:
+        raise AssertionError("the whole state was read before an event")
+
+    async def on_new_event(self, event_id: str) -> None:
+        raise AssertionError("the whole state was read after an event")
+
+
 class FakeHomeServer:
     def __init__(self, server: RoomServer) -> None:
         self.member_handler = FakeMemberHandler(server)
@@ -230,6 +262,7 @@ class FakeHomeServer:
         self.federation_sender = FakeFederationSender(server)
         self.storage_controllers = SimpleNamespace(state=FakeStateController(server))
         self.datastores = SimpleNamespace(main=FakeStore(server))
+        self.event_rules = FakeEventRules(server)
         # The parts that ``community.restricted_joins`` and ``community.withdrawals`` build
         # on have tests of their own: the fake rooms check joins themselves, and nobody
         # here knocks on rooms of other servers.
@@ -250,6 +283,9 @@ class FakeHomeServer:
 
     def get_datastores(self) -> SimpleNamespace:
         return self.datastores
+
+    def get_module_api_callbacks(self) -> SimpleNamespace:
+        return SimpleNamespace(third_party_event_rules=self.event_rules)
 
     def get_event_auth_handler(self) -> SimpleNamespace:
         return self.event_auth
@@ -326,13 +362,13 @@ class RoomServer(FakeModuleApi):
         Synapse does once it is no longer in a room (the creator stays known)."""
         before = dict(room.state)
         if local:
-            for callback in self.module_callbacks.get("check_event_allowed", []):
-                allowed, replacement = resolve(callback(event, before))
-                if not allowed:
-                    raise SynapseError(
-                        403, "This event is not allowed in this context", Codes.FORBIDDEN
-                    )
-                assert replacement is None
+            context = FakeEventContext(before)
+            allowed, replacement = resolve(self._hs.event_rules.check_event_allowed(event, context))
+            if not allowed:
+                raise SynapseError(
+                    403, "This event is not allowed in this context", Codes.FORBIDDEN
+                )
+            assert replacement is None
         elif event.state_key is not None:
             for spam_check in self.module_callbacks.get("check_event_for_spam", []):
                 resolve(spam_check(event))
@@ -350,9 +386,7 @@ class RoomServer(FakeModuleApi):
             room.state[(event.type, event.state_key)] = event
             if event.type == MEMBER and not any(self.is_mine(u) for u in room.members()):
                 room.state.clear()
-        after = dict(room.state)
-        for callback in self.module_callbacks.get("on_new_event", []):
-            resolve(callback(event, after))
+        resolve(self._hs.event_rules.on_new_event(event.event_id))
         return event
 
     # -- room operations of ModuleApi -----------------------------------------

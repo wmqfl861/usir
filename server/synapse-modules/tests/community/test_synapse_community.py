@@ -18,6 +18,7 @@ from typing import Any
 
 import pytest
 from canonicaljson import encode_canonical_json
+from event_reads import logged
 from unpaddedbase64 import encode_base64
 from wp2_synapse import (
     NS,
@@ -285,6 +286,35 @@ def test_what_a_limit_on_joining_refuses_fails_with_its_code(
         assert module_errors(srv) == []
 
 
+def test_joins_and_messages_read_few_members(tmp_path_factory: pytest.TempPathFactory) -> None:
+    """In a community of thousands, reading every member for each event takes most of the
+    time (``common/room_state.py``, ``community/restricted_joins.py``)."""
+    directory = tmp_path_factory.mktemp("synapse-reads")
+    with running(directory, probes=("event_reads.EventReads",)) as srv:
+        owner = login(srv, "owner")
+        space_id, channels = create(owner)
+
+        def enter(localpart: str) -> User:
+            user = login(srv, localpart)
+            status, body = user.call("POST", f"/_matrix/client/v3/join/{q(space_id)}", {})
+            assert status == 200, body
+            wait_for(
+                f"{localpart} in every channel",
+                lambda: True if set(channels.values()) <= user.joined_rooms() else None,
+            )
+            return user
+
+        members = [enter(f"member{i}") for i in range(10)]
+        text = srv.log.read_text(encoding="utf-8")
+        reader = enter("reader")
+        status, body = reader.send_text(channels["general"], "大家好")
+        assert status == 200, body
+        status, body = members[0].send_text(channels["general"], "欢迎")
+        assert status == 200, body
+        reads = logged(srv.log.read_text(encoding="utf-8").removeprefix(text))
+        assert reads and max(reads) <= 3, reads
+
+
 def test_the_preview_and_join_info_show_what_is_in_effect(synapse: Synapse) -> None:
     owner = login(synapse, "previewer")
     space_id, _ = create(owner, name="预览会", join_mode="approval")
@@ -342,6 +372,12 @@ def test_reachability_comes_from_a_probe_through_the_federation_client(synapse: 
     assert (status, answer["errcode"]) == (400, "M_INVALID_PARAM")
 
 
+#: Synapse 1.167 fails a sync while it deletes a room the user was removed from a moment
+#: before, as after a dissolution: 404 when the event of the removal is gone, 500 when its
+#: state is. An app syncs again, and so does the inbox, this many times in a row.
+FAILED_SYNCS = 10
+
+
 class Inbox:
     """The to-device messages of one device, from incremental syncs."""
 
@@ -349,13 +385,18 @@ class Inbox:
         self.user = user
         self.since: str | None = None
         self.events: list[dict[str, Any]] = []
+        self.failed = 0
 
     def read(self) -> list[dict[str, Any]]:
         path = "/_matrix/client/v3/sync?timeout=0"
         if self.since is not None:
             path += f"&since={q(self.since)}"
         status, body = self.user.call("GET", path)
+        if status in (404, 500) and self.failed < FAILED_SYNCS:
+            self.failed += 1
+            return self.events
         assert status == 200, body
+        self.failed = 0
         self.since = body["next_batch"]
         self.events += body.get("to_device", {}).get("events", [])
         return self.events

@@ -27,10 +27,11 @@ down to a fifth for new key identities.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from typing import Any
 
 from usir_synapse.common.ratelimit import RateLimitedError
+from usir_synapse.common.room_state import RoomState
 from usir_synapse.common.state import StateStore
 from usir_synapse.common.tunables import Tunables
 from usir_synapse.common.usage import Usage
@@ -75,9 +76,7 @@ class MessageLimiter:
             maximum=1000,
         )
 
-    async def check_event_allowed(
-        self, event: Any, state_events: Mapping[tuple[str, str], Any]
-    ) -> tuple[bool, None]:
+    async def check_event_allowed(self, event: Any, state_events: RoomState) -> tuple[bool, None]:
         """Third-party rules callback: count the event, or raise ``RateLimitedError``."""
         if event.is_state():
             return True, None

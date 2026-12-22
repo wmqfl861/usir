@@ -44,8 +44,9 @@ never keeps users' IP addresses. So far:
   accounts.
 - ``announcements``: the operator's announcements, edited through the admin API and
   published in ``server_info.announcements`` (WP1's server_info), from memory.
-- ``GovernancePolicy``: installed into ``ctx.policy``, from memory: whether this server
-  deals with another server (``servers``) and whether a community is blocked.
+- ``GovernancePolicy``: installed into ``ctx.policy``: whether this server deals with
+  another server (``servers``), from memory or finding out first, and whether a
+  community is blocked, from memory.
 
 ``setup`` returns the ``Governance``. Options: ``admin_ui_dir``; ``evidence_key`` or
 ``evidence_key_path`` (base64, at least 32 bytes), the key that seals the content of
@@ -147,8 +148,8 @@ def federation_version_fetcher(api: Any) -> VersionFetcher:
     server name cannot point the probe at internal addresses. The federation client is
     not part of the module API; pinned together with Synapse (requirements-dev.txt).
 
-    A server without the module answers the path with an error such as 404
-    M_UNRECOGNIZED: that is an answer (None, so not the module). Only 429, 5xx and no
+    A server without the module answers the path with an error, Synapse with 404 and a
+    web page: that is an answer (None, so not the module). Only 429, 5xx and no
     response at all count as unreachable; Synapse raises ``RequestSendFailed`` for those.
     """
 
@@ -184,7 +185,7 @@ def federation_waker(api: Any) -> Callable[[str], Awaitable[None]]:
 
 
 class GovernancePolicy:
-    """``ctx.policy`` (common/policy.py) as governance answers it: from memory only."""
+    """``ctx.policy`` (common/policy.py) as governance answers it."""
 
     def __init__(self, servers: ServerPolicy, communities: BlockedCommunities) -> None:
         self._servers = servers
@@ -192,6 +193,9 @@ class GovernancePolicy:
 
     def server_allowed(self, server_name: str) -> bool:
         return self._servers.allowed(server_name)
+
+    async def server_allowed_now(self, server_name: str) -> bool:
+        return await self._servers.allowed_now(server_name)
 
     def community_blocked(self, space_id: str) -> bool:
         return self._communities.is_blocked(space_id)
