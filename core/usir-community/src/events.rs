@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use usir_types::error_codes::USIR_COMMUNITY_LIMIT_EXCEEDED;
 use usir_types::{EventId, RoomId, Timestamp, UserId};
 
 /// `org.usir.community`: the owner's settings.
@@ -468,6 +469,47 @@ pub fn parse_cause(content: &Value) -> Option<EventId> {
     string(cause, "event_id").map(EventId::new)
 }
 
+/// A limit of a server that a join can run into (`limit` of
+/// `USIR_COMMUNITY_LIMIT_EXCEEDED`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum JoinLimit {
+    /// Members of one community: it is full.
+    Members,
+    /// Communities one account is in at the same time.
+    JoinedCommunities,
+}
+
+/// Why a server undid a join: `error` in the `org.usir.cause` of the leave
+/// event.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct JoinUndone {
+    /// The limit that was reached; `None` for one this version does not
+    /// know, and for another error.
+    pub limit: Option<JoinLimit>,
+    /// The most the server allows, if it said so.
+    pub max: Option<u32>,
+}
+
+/// Whether a leave event undoes a join, and why. The caller checks who sent
+/// it.
+pub fn parse_join_undone(content: &Value) -> Option<JoinUndone> {
+    let cause = content.get(CAUSE_FIELD).filter(|c| version_ok(c))?;
+    let error = cause.get("error")?;
+    let errcode = string(error, "errcode").filter(|c| !c.is_empty())?;
+    if errcode != USIR_COMMUNITY_LIMIT_EXCEEDED {
+        return Some(JoinUndone::default());
+    }
+    Some(JoinUndone {
+        limit: enum_value(error, "limit"),
+        max: error
+            .get("max")
+            .and_then(Value::as_u64)
+            .and_then(|max| u32::try_from(max).ok())
+            .filter(|max| *max > 0),
+    })
+}
+
 /// The state key of a mute: the user ID without the leading `@`.
 pub fn mute_state_key(user: &UserId) -> &str {
     user.as_str().strip_prefix('@').unwrap_or(user.as_str())
@@ -591,6 +633,61 @@ mod tests {
         let content = json!({ "membership": "leave", CAUSE_FIELD: { "v": 1, "event_id": "$kick" } });
         assert_eq!(parse_cause(&content), Some(EventId::new("$kick")));
         assert_eq!(parse_cause(&json!({ "membership": "leave" })), None);
+    }
+
+    #[test]
+    fn a_join_undone_reads_the_contract_example() {
+        let schema: Value = serde_json::from_str(include_str!(
+            "../../../contracts/events/community/field.org.usir.cause.schema.json"
+        ))
+        .expect("the schema is JSON");
+        let examples = schema["examples"].as_array().expect("examples");
+        let content = |cause: &Value| json!({ "membership": "leave", CAUSE_FIELD: cause });
+        assert_eq!(parse_join_undone(&content(&examples[0])), None);
+        assert_eq!(
+            parse_join_undone(&content(&examples[1])),
+            Some(JoinUndone {
+                limit: Some(JoinLimit::Members),
+                max: Some(5000),
+            })
+        );
+        // The join it undoes is the cause.
+        assert_eq!(
+            parse_cause(&content(&examples[1])).map(|e| e.to_string()),
+            examples[1]["event_id"].as_str().map(ToOwned::to_owned)
+        );
+    }
+
+    #[test]
+    fn a_join_undone_for_something_new_still_counts() {
+        let read = |error: Value| {
+            parse_join_undone(&json!({
+                "membership": "leave",
+                CAUSE_FIELD: { "v": 1, "event_id": "$join", "error": error },
+            }))
+        };
+        let limit = |limit: Option<JoinLimit>, max: Option<u32>| Some(JoinUndone { limit, max });
+        assert_eq!(
+            read(json!({ "errcode": "USIR_COMMUNITY_LIMIT_EXCEEDED", "limit": "joined_communities", "max": 200 })),
+            limit(Some(JoinLimit::JoinedCommunities), Some(200))
+        );
+        assert_eq!(
+            read(json!({ "errcode": "USIR_COMMUNITY_LIMIT_EXCEEDED", "limit": "something_new", "max": 7 })),
+            limit(None, Some(7))
+        );
+        for max in [json!(0), json!(-1), json!("200"), json!(1_u64 << 32)] {
+            let error = json!({ "errcode": "USIR_COMMUNITY_LIMIT_EXCEEDED", "limit": "members", "max": max });
+            assert_eq!(read(error), limit(Some(JoinLimit::Members), None));
+        }
+        // Another error has its own meaning of `limit`.
+        assert_eq!(
+            read(json!({ "errcode": "USIR_SOMETHING_ELSE", "limit": "members", "max": 7 })),
+            limit(None, None)
+        );
+        // Without a code, or not an object, it says nothing.
+        for error in [json!({ "limit": "members" }), json!({ "errcode": "" }), json!("full")] {
+            assert_eq!(read(error), None);
+        }
     }
 
     #[test]

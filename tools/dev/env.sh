@@ -5,6 +5,8 @@
 # databases, ingress proxies and coturn, and the stand-ins for external services.
 #
 #   tools/dev/env.sh up       start the environment and wait until it is healthy
+#   tools/dev/env.sh up hs3   start the third homeserver beside it, a Matrix server
+#                             without the U社 module; `up` alone never does
 #   tools/dev/env.sh down     stop it, keeping accounts and rooms
 #   tools/dev/env.sh reset    stop it and delete all data, the CA, the TURN secret
 #                             and the keys of the U社 module
@@ -41,6 +43,11 @@ compose() {
   else
     docker compose -f "$COMPOSE_FILE" "$@"
   fi
+}
+
+# With the services that start only when named (their profiles in compose.yaml).
+compose_all() {
+  compose --profile check --profile hs3 "$@"
 }
 
 ensure_docker() {
@@ -296,17 +303,17 @@ back end:    tools/dev/env.sh admin hs1 link --name <you> prints a one-time logi
 EOF
     ;;
   down)
-    compose --profile check down "$@"
+    compose_all down "$@"
     ;;
   reset)
-    compose --profile check down --volumes "$@"
+    compose_all down --volumes "$@"
     rm -rf "$LOCAL_DIR"
     ;;
   ps)
-    compose --profile check ps "$@"
+    compose_all ps "$@"
     ;;
   logs)
-    compose --profile check logs --follow "$@"
+    compose_all logs --follow "$@"
     ;;
   smoke)
     # The echo proxy shows the smoke test what the ingress forwards to Synapse.
@@ -327,7 +334,7 @@ EOF
     admin_cli "$hs" "$@"
     ;;
   help | -h | --help)
-    sed -n '4,23p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+    sed -n '4,26p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
     ;;
   *)
     echo "unknown command: $cmd (try: up, down, reset, ps, logs, smoke, ca, admin)" >&2

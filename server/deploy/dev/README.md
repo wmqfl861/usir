@@ -25,6 +25,7 @@ USIR_DEV_BUILD_CA=<代理的 CA 证书包> tools/dev/env.sh up   # 在重新终�
 | `hs1-turn` | `127.0.0.1:3478`，UDP 和 TCP | hs1 的 coturn 4.19.2 |
 | `hs1-db` | 不发布 | PostgreSQL 18，免密码连接 |
 | `hs2`、`hs2-ingress`、`hs2-turn`、`hs2-db` | `8009`、`8444`、`3479` | 第二台服务器，和第一台一样 |
+| `hs3`、`hs3-ingress` | `http://127.0.0.1:8010`，入口代理不发布 | 不带 U社 模块的 Matrix 服务器，平时不启动，见“不带 U社 模块的服务器” |
 | `mail` | SMTP `127.0.0.1:1025`，收件箱 `http://127.0.0.1:8025` | Mailpit 1.35.1 |
 | `fakes` | `http://127.0.0.1:8090` | 短信、第三方登录和推送的替身，外加解人机验证题的帮手，代码在 `fakes/fakes.py` |
 | `directory` | `http://127.0.0.1:8092` | 社群目录服务（C6，WP10），从 `server/directory/` 的源码构建，见下文 |
@@ -32,7 +33,7 @@ USIR_DEV_BUILD_CA=<代理的 CA 证书包> tools/dev/env.sh up   # 在重新终�
 | `admin-ui` | 不发布 | 后台的网页（WP10 的 `web/admin`），从源码构建，拷进卷 `admin-ui` 就退出，见“后台的网页” |
 | `ingress-echo` | `https://127.0.0.1:8445` | 只在 `env.sh smoke` 时启动：同一份入口代理配置，上游换成原样回显请求头的替身，用来检查代理转发给 Synapse 的内容 |
 
-容器之间的地址：Synapse 是 `hs1:8008`、`hs2:8008`，邮件是 `mail:1025`，替身是 `fakes:8090`，目录服务是 `directory:8090`。开发网络固定为 `10.231.0.0/24`，入口代理是 `10.231.0.10`（hs1）和 `10.231.0.20`（hs2），coturn 是 `10.231.0.11` 和 `10.231.0.21`，其他容器的地址在 `10.231.0.128/25` 里分配。
+容器之间的地址：Synapse 是 `hs1:8008`、`hs2:8008`，邮件是 `mail:1025`，替身是 `fakes:8090`，目录服务是 `directory:8090`。开发网络固定为 `10.231.0.0/24`，入口代理是 `10.231.0.10`（hs1）和 `10.231.0.20`（hs2），coturn 是 `10.231.0.11` 和 `10.231.0.21`，Synapse 是 `10.231.0.12` 和 `10.231.0.22`，其他容器的地址在 `10.231.0.128/25` 里分配。Synapse 的地址也固定，是因为两台一起重启时可能互换地址，而目录服务会把查到的地址记住十分钟，这段时间里就会去问错的那一台。
 
 ## Synapse 的配置
 
@@ -42,6 +43,8 @@ USIR_DEV_BUILD_CA=<代理的 CA 证书包> tools/dev/env.sh up   # 在重新终�
 2. `common.yaml`：开发环境共用的设置：监听端口、经入口代理联邦、信任 Caddy 的本地 CA、放行开发网络的出站请求、联邦的退避（见“已经核实的行为”）、加载两个模块，U社 模块的邮箱登录、后台的登录链接和通话中继（见下文）。模块的配置只有一处每台服务器不同：中继地址里 coturn 的端口。`modules` 是一个顶层键，没法按服务器拆开，所以这里写成 `@TURN_PORT@`，Synapse 容器启动时把它换成这台服务器的 `USIR_TURN_PORT`（`compose.yaml`，hs1 是 3478，hs2 是 3479），加载换好的 `/data/common.yaml`。同样的道理，模块的配置也没法按限速模式拆开：行尾注释是 `@limits=loose@` 或 `@limits=baseline@` 的行，只在 `USIR_DEV_LIMITS` 是这种模式时留在 `/data/common.yaml` 里。
 3. `limits-loose.yaml` 或 `limits-baseline.yaml`：限速。默认是宽松的那份，因为测试会从同一个地址连续登录、建房和发消息。`USIR_DEV_LIMITS=baseline` 时换成空文件，限速完全按基线，WP1 实测限速和检查基线时用它。CI 两种都跑一遍冒烟测试。发消息的频率由模块按账号计数（#84，可调数值 `common.messages_per_minute` 和 `common.message_burst`，默认每分钟 12 条、连发 10 条），这两份文件管不到；宽松模式下 `common.yaml` 里标了 `@limits=loose@` 的一行把它设成 0，模块不计数，基线模式按模块的默认值计数。
 4. `hs1.yaml`、`hs2.yaml`：服务器名、数据库和签名密钥。
+
+这四步是 hs1 和 hs2 的，`hs3.yaml` 是另一台不带模块的服务器的，见“不带 U社 模块的服务器”。
 
 `common.yaml`、两份限速和 `hs1.yaml`、`hs2.yaml` 都不能和 `baseline.yaml` 有同名的顶层键，否则开发环境跑的就不是基线；例外只有 `limits-loose.yaml` 的几个 `rc_*`。`tools/tests/test_dev_config.py` 检查这一条，`baseline.yaml` 新加的键和后面的文件重名时，找集成值守把两边的设置合进后面的文件。
 
@@ -64,6 +67,15 @@ Synapse 只在启动时读这些文件（容器入口在启动时生成 `/data/c
 模块那边，`common.yaml` 里 `UsirModule` 的配置写了 `client_address_header: X-Usir-Client-Address` 和 `trusted_proxies`（两个入口代理的固定地址 `10.231.0.10`、`10.231.0.20`），模块只信任来自这两个地址的连接带的这个头。直接连本机 `8008`、`8009` 端口的请求不经代理，按 Docker 给它们的来源地址（开发网络的网关）计。
 
 证书来自 Caddy 自己的本地 CA，三个代理实例共用一个数据卷，所以只有一个 CA。Synapse 启动时把它的根证书复制到自己的数据卷里，联邦时只信任它。本机的客户端用 `server/deploy/dev/.local/ca.crt`（`env.sh ca`）核对证书：连 `127.0.0.1:8443`，服务器名（SNI）写 `hs1.usir.test`；不带服务器名的连接拿到的也是 `hs1.usir.test` 的证书。`tools/dev/smoke.py` 里的 `ingress_get` 是一个例子。
+
+## 不带 U社 模块的服务器
+
+`hs3` 是一台普通的 Matrix 服务器，服务器名是 `hs3.usir.test`，用来测 hs1 和 hs2 怎么对待不是 U社 的服务器（[ADR 0004](../../../docs/adr/0004-server-blocking.md)，WP10）。`env.sh up` 不会启动它。WP10 的 `tests/e2e/wp10/interop.py` 自己启动它，结束时停掉；手动要用时 `tools/dev/env.sh up hs3`，用完 `docker compose -p usir-dev stop hs3 hs3-ingress`。`env.sh` 的 `down`、`reset`、`ps` 和 `logs` 都包括它。
+
+- 镜像和 hs1 用的一样。`synapse/hs3.yaml` 是它的全部配置：Synapse 的默认值，不加载 `baseline.yaml` 和 `common.yaml`，没有模块，也不挂载模块的源码和密钥；之后只加载 `limits-loose.yaml`，和 `USIR_DEV_LIMITS` 无关。`tools/tests/test_dev_config.py` 检查这几条。数据在 SQLite 里，和签名密钥一起放在卷 `hs3-data`。
+- 它没有开发登录。用标准的 `POST /_matrix/client/v3/register` 注册账号（`auth` 写 `{"type": "m.login.dummy"}`），注册对谁都开放，所以端口只发布在本机。
+- 它的入口代理用 `ingress/Caddyfile.plain`：只终结 TLS 和转发，不问模块，证书也来自同一个本地 CA。
+- hs3 没有启动的时候 hs1 或 hs2 找过它，会把“找不到”记 1 小时（见“已经核实的行为”里联邦的那一条），这段时间里启动它也连不上，要先 `docker compose -p usir-dev restart hs1 hs2`。`interop.py` 开头就这样重启一次。
 
 ## 邮箱和手机号登录
 

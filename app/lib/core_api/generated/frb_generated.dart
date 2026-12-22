@@ -83,7 +83,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => -1185611850;
+  int get rustContentHash => -188566728;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -206,12 +206,12 @@ abstract class RustLibApi extends BaseApi {
     required Community that,
   });
 
-  Future<InviteBatch> crateApiCommunityCommunityApproveApplication({
+  Future<InviteTask> crateApiCommunityCommunityApproveApplication({
     required Community that,
     required String userId,
   });
 
-  Future<List<InviteBatch>> crateApiCommunityCommunityCompleteInvites({
+  Future<InviteTask> crateApiCommunityCommunityCompleteInvites({
     required Community that,
     required List<String> userIds,
   });
@@ -246,6 +246,16 @@ abstract class RustLibApi extends BaseApi {
   Future<DirectoryPage> crateApiDirectoryDirectoryApiSearch({
     required DirectoryApi that,
     required DirectoryQuery query,
+  });
+
+  Future<void> crateApiCommunityInviteTaskCancel({required InviteTask that});
+
+  Stream<TaskProgress> crateApiCommunityInviteTaskProgress({
+    required InviteTask that,
+  });
+
+  Future<List<InviteBatch>> crateApiCommunityInviteTaskWait({
+    required InviteTask that,
   });
 
   Future<void> crateApiTaskTaskHandleCancel({required TaskHandle that});
@@ -365,6 +375,14 @@ abstract class RustLibApi extends BaseApi {
   get rust_arc_decrement_strong_count_DirectoryApi;
 
   CrossPlatformFinalizerArg get rust_arc_decrement_strong_count_DirectoryApiPtr;
+
+  RustArcIncrementStrongCountFnType
+  get rust_arc_increment_strong_count_InviteTask;
+
+  RustArcDecrementStrongCountFnType
+  get rust_arc_decrement_strong_count_InviteTask;
+
+  CrossPlatformFinalizerArg get rust_arc_decrement_strong_count_InviteTaskPtr;
 
   RustArcIncrementStrongCountFnType get rust_arc_increment_strong_count_PushApi;
 
@@ -1285,7 +1303,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<InviteBatch> crateApiCommunityCommunityApproveApplication({
+  Future<InviteTask> crateApiCommunityCommunityApproveApplication({
     required Community that,
     required String userId,
   }) {
@@ -1306,7 +1324,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           );
         },
         codec: SseCodec(
-          decodeSuccessData: sse_decode_invite_batch,
+          decodeSuccessData:
+              sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInviteTask,
           decodeErrorData: sse_decode_usir_error,
         ),
         constMeta: kCrateApiCommunityCommunityApproveApplicationConstMeta,
@@ -1323,7 +1342,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<List<InviteBatch>> crateApiCommunityCommunityCompleteInvites({
+  Future<InviteTask> crateApiCommunityCommunityCompleteInvites({
     required Community that,
     required List<String> userIds,
   }) {
@@ -1344,7 +1363,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           );
         },
         codec: SseCodec(
-          decodeSuccessData: sse_decode_list_invite_batch,
+          decodeSuccessData:
+              sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInviteTask,
           decodeErrorData: sse_decode_usir_error,
         ),
         constMeta: kCrateApiCommunityCommunityCompleteInvitesConstMeta,
@@ -1637,6 +1657,111 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<void> crateApiCommunityInviteTaskCancel({required InviteTask that}) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInviteTask(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 32,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_usir_error,
+        ),
+        constMeta: kCrateApiCommunityInviteTaskCancelConstMeta,
+        argValues: [that],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCommunityInviteTaskCancelConstMeta =>
+      const TaskConstMeta(debugName: "InviteTask_cancel", argNames: ["that"]);
+
+  @override
+  Stream<TaskProgress> crateApiCommunityInviteTaskProgress({
+    required InviteTask that,
+  }) {
+    final sink = RustStreamSink<TaskProgress>();
+    unawaited(
+      handler.executeNormal(
+        NormalTask(
+          callFfi: (port_) {
+            final serializer = SseSerializer(generalizedFrbRustBinding);
+            sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInviteTask(
+              that,
+              serializer,
+            );
+            sse_encode_StreamSink_task_progress_Sse(sink, serializer);
+            pdeCallFfi(
+              generalizedFrbRustBinding,
+              serializer,
+              funcId: 33,
+              port: port_,
+            );
+          },
+          codec: SseCodec(
+            decodeSuccessData: sse_decode_unit,
+            decodeErrorData: sse_decode_usir_error,
+          ),
+          constMeta: kCrateApiCommunityInviteTaskProgressConstMeta,
+          argValues: [that, sink],
+          apiImpl: this,
+        ),
+      ),
+    );
+    return sink.stream;
+  }
+
+  TaskConstMeta get kCrateApiCommunityInviteTaskProgressConstMeta =>
+      const TaskConstMeta(
+        debugName: "InviteTask_progress",
+        argNames: ["that", "sink"],
+      );
+
+  @override
+  Future<List<InviteBatch>> crateApiCommunityInviteTaskWait({
+    required InviteTask that,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInviteTask(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 34,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_invite_batch,
+          decodeErrorData: sse_decode_usir_error,
+        ),
+        constMeta: kCrateApiCommunityInviteTaskWaitConstMeta,
+        argValues: [that],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCommunityInviteTaskWaitConstMeta =>
+      const TaskConstMeta(debugName: "InviteTask_wait", argNames: ["that"]);
+
+  @override
   Future<void> crateApiTaskTaskHandleCancel({required TaskHandle that}) {
     return handler.executeNormal(
       NormalTask(
@@ -1649,7 +1774,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 32,
+            funcId: 35,
             port: port_,
           );
         },
@@ -1685,7 +1810,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             pdeCallFfi(
               generalizedFrbRustBinding,
               serializer,
-              funcId: 33,
+              funcId: 36,
               port: port_,
             );
           },
@@ -1721,7 +1846,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 34,
+            funcId: 37,
             port: port_,
           );
         },
@@ -1749,7 +1874,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             that,
             serializer,
           );
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 35)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 38)!;
         },
         codec: SseCodec(
           decodeSuccessData:
@@ -1776,7 +1901,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             that,
             serializer,
           );
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 36)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 39)!;
         },
         codec: SseCodec(
           decodeSuccessData:
@@ -1803,7 +1928,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             that,
             serializer,
           );
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 37)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 40)!;
         },
         codec: SseCodec(
           decodeSuccessData:
@@ -1830,7 +1955,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             that,
             serializer,
           );
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 38)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 41)!;
         },
         codec: SseCodec(
           decodeSuccessData:
@@ -1857,7 +1982,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             that,
             serializer,
           );
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 39)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 42)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_String,
@@ -1886,7 +2011,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             that,
             serializer,
           );
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 40)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 43)!;
         },
         codec: SseCodec(
           decodeSuccessData:
@@ -1913,7 +2038,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             that,
             serializer,
           );
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 41)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 44)!;
         },
         codec: SseCodec(
           decodeSuccessData:
@@ -1946,7 +2071,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             pdeCallFfi(
               generalizedFrbRustBinding,
               serializer,
-              funcId: 42,
+              funcId: 45,
               port: port_,
             );
           },
@@ -1982,7 +2107,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 43,
+            funcId: 46,
             port: port_,
           );
         },
@@ -2020,7 +2145,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 44,
+            funcId: 47,
             port: port_,
           );
         },
@@ -2050,7 +2175,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             that,
             serializer,
           );
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 45)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 48)!;
         },
         codec: SseCodec(
           decodeSuccessData:
@@ -2077,7 +2202,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             that,
             serializer,
           );
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 46)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 49)!;
         },
         codec: SseCodec(
           decodeSuccessData:
@@ -2110,7 +2235,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             pdeCallFfi(
               generalizedFrbRustBinding,
               serializer,
-              funcId: 47,
+              funcId: 50,
               port: port_,
             );
           },
@@ -2147,7 +2272,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             serializer,
           );
           sse_encode_bool(foreground, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 48)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 51)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -2180,7 +2305,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             serializer,
           );
           sse_encode_network_kind(network, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 49)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 52)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -2209,7 +2334,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             that,
             serializer,
           );
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 50)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 53)!;
         },
         codec: SseCodec(
           decodeSuccessData:
@@ -2236,7 +2361,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 51,
+            funcId: 54,
             port: port_,
           );
         },
@@ -2317,6 +2442,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   RustArcDecrementStrongCountFnType
   get rust_arc_decrement_strong_count_DirectoryApi => wire
       .rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDirectoryApi;
+
+  RustArcIncrementStrongCountFnType
+  get rust_arc_increment_strong_count_InviteTask => wire
+      .rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInviteTask;
+
+  RustArcDecrementStrongCountFnType
+  get rust_arc_decrement_strong_count_InviteTask => wire
+      .rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInviteTask;
 
   RustArcIncrementStrongCountFnType
   get rust_arc_increment_strong_count_PushApi => wire
@@ -2437,6 +2570,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  InviteTask
+  dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInviteTask(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return InviteTaskImpl.frbInternalDcoDecode(raw as List<dynamic>);
+  }
+
+  @protected
   PushApi
   dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerPushApi(
     dynamic raw,
@@ -2515,6 +2657,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return DirectoryApiImpl.frbInternalDcoDecode(raw as List<dynamic>);
+  }
+
+  @protected
+  InviteTask
+  dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInviteTask(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return InviteTaskImpl.frbInternalDcoDecode(raw as List<dynamic>);
   }
 
   @protected
@@ -2605,6 +2756,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return DirectoryApiImpl.frbInternalDcoDecode(raw as List<dynamic>);
+  }
+
+  @protected
+  InviteTask
+  dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInviteTask(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return InviteTaskImpl.frbInternalDcoDecode(raw as List<dynamic>);
   }
 
   @protected
@@ -2878,6 +3038,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   JoinApplication dco_decode_box_autoadd_join_application(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_join_application(raw);
+  }
+
+  @protected
+  JoinLimit dco_decode_box_autoadd_join_limit(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_join_limit(raw);
   }
 
   @protected
@@ -3176,16 +3342,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   CommunityPreview dco_decode_community_preview(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 7)
-      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
+    if (arr.length != 8)
+      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
     return CommunityPreview(
       communityId: dco_decode_String(arr[0]),
       serverName: dco_decode_String(arr[1]),
       name: dco_decode_String(arr[2]),
       avatar: dco_decode_opt_String(arr[3]),
       memberCount: dco_decode_u_32(arr[4]),
-      joinMode: dco_decode_join_mode(arr[5]),
-      joinQuestion: dco_decode_opt_String(arr[6]),
+      maxMembers: dco_decode_opt_box_autoadd_u_32(arr[5]),
+      joinMode: dco_decode_join_mode(arr[6]),
+      joinQuestion: dco_decode_opt_String(arr[7]),
     );
   }
 
@@ -3210,10 +3377,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       case 4:
         return CommunityState_Left();
       case 5:
-        return CommunityState_Removed(byOperator: dco_decode_bool(raw[1]));
+        return CommunityState_JoinUndone(
+          limit: dco_decode_opt_box_autoadd_join_limit(raw[1]),
+          max: dco_decode_opt_box_autoadd_u_32(raw[2]),
+        );
       case 6:
-        return CommunityState_Banned(byOperator: dco_decode_bool(raw[1]));
+        return CommunityState_Removed(byOperator: dco_decode_bool(raw[1]));
       case 7:
+        return CommunityState_Banned(byOperator: dco_decode_bool(raw[1]));
+      case 8:
         return CommunityState_Dissolved(atMs: dco_decode_i_64(raw[1]));
       default:
         throw Exception("unreachable");
@@ -3224,8 +3396,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   CommunityView dco_decode_community_view(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 14)
-      throw Exception('unexpected arr length: expect 14 but see ${arr.length}');
+    if (arr.length != 15)
+      throw Exception('unexpected arr length: expect 15 but see ${arr.length}');
     return CommunityView(
       communityId: dco_decode_String(arr[0]),
       serverName: dco_decode_String(arr[1]),
@@ -3233,14 +3405,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       avatar: dco_decode_opt_String(arr[3]),
       description: dco_decode_opt_String(arr[4]),
       state: dco_decode_community_state(arr[5]),
-      reason: dco_decode_opt_String(arr[6]),
-      role: dco_decode_community_role(arr[7]),
-      joinMode: dco_decode_opt_box_autoadd_join_mode(arr[8]),
-      channels: dco_decode_list_channel_view(arr[9]),
-      unread: dco_decode_u_32(arr[10]),
-      actions: dco_decode_list_community_action(arr[11]),
-      applications: dco_decode_u_32(arr[12]),
-      hints: dco_decode_list_community_hint(arr[13]),
+      sinceMs: dco_decode_opt_box_autoadd_i_64(arr[6]),
+      reason: dco_decode_opt_String(arr[7]),
+      role: dco_decode_community_role(arr[8]),
+      joinMode: dco_decode_opt_box_autoadd_join_mode(arr[9]),
+      channels: dco_decode_list_channel_view(arr[10]),
+      unread: dco_decode_u_32(arr[11]),
+      actions: dco_decode_list_community_action(arr[12]),
+      applications: dco_decode_u_32(arr[13]),
+      hints: dco_decode_list_community_hint(arr[14]),
     );
   }
 
@@ -3389,6 +3562,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       answer: dco_decode_opt_String(arr[2]),
       appliedAtMs: dco_decode_opt_box_autoadd_i_64(arr[3]),
     );
+  }
+
+  @protected
+  JoinLimit dco_decode_join_limit(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return JoinLimit.values[raw as int];
   }
 
   @protected
@@ -3560,17 +3739,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   MemberEntry dco_decode_member_entry(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 8)
-      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
+    if (arr.length != 9)
+      throw Exception('unexpected arr length: expect 9 but see ${arr.length}');
     return MemberEntry(
       handle: dco_decode_String(arr[0]),
       userId: dco_decode_opt_String(arr[1]),
       isMe: dco_decode_bool(arr[2]),
-      displayName: dco_decode_opt_String(arr[3]),
-      avatar: dco_decode_opt_String(arr[4]),
-      role: dco_decode_community_role(arr[5]),
-      mutedUntilMs: dco_decode_opt_box_autoadd_i_64(arr[6]),
-      actions: dco_decode_list_member_action(arr[7]),
+      invited: dco_decode_bool(arr[3]),
+      displayName: dco_decode_opt_String(arr[4]),
+      avatar: dco_decode_opt_String(arr[5]),
+      role: dco_decode_community_role(arr[6]),
+      mutedUntilMs: dco_decode_opt_box_autoadd_i_64(arr[7]),
+      actions: dco_decode_list_member_action(arr[8]),
     );
   }
 
@@ -3692,6 +3872,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   InviteStop? dco_decode_opt_box_autoadd_invite_stop(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_box_autoadd_invite_stop(raw);
+  }
+
+  @protected
+  JoinLimit? dco_decode_opt_box_autoadd_join_limit(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_join_limit(raw);
   }
 
   @protected
@@ -3973,6 +4159,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  InviteTask
+  sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInviteTask(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return InviteTaskImpl.frbInternalSseDecode(
+      sse_decode_usize(deserializer),
+      sse_decode_i_32(deserializer),
+    );
+  }
+
+  @protected
   PushApi
   sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerPushApi(
     SseDeserializer deserializer,
@@ -4075,6 +4273,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return DirectoryApiImpl.frbInternalSseDecode(
+      sse_decode_usize(deserializer),
+      sse_decode_i_32(deserializer),
+    );
+  }
+
+  @protected
+  InviteTask
+  sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInviteTask(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return InviteTaskImpl.frbInternalSseDecode(
       sse_decode_usize(deserializer),
       sse_decode_i_32(deserializer),
     );
@@ -4195,6 +4405,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return DirectoryApiImpl.frbInternalSseDecode(
+      sse_decode_usize(deserializer),
+      sse_decode_i_32(deserializer),
+    );
+  }
+
+  @protected
+  InviteTask
+  sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInviteTask(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return InviteTaskImpl.frbInternalSseDecode(
       sse_decode_usize(deserializer),
       sse_decode_i_32(deserializer),
     );
@@ -4511,6 +4733,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_join_application(deserializer));
+  }
+
+  @protected
+  JoinLimit sse_decode_box_autoadd_join_limit(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_join_limit(deserializer));
   }
 
   @protected
@@ -4856,6 +5084,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_name = sse_decode_String(deserializer);
     var var_avatar = sse_decode_opt_String(deserializer);
     var var_memberCount = sse_decode_u_32(deserializer);
+    var var_maxMembers = sse_decode_opt_box_autoadd_u_32(deserializer);
     var var_joinMode = sse_decode_join_mode(deserializer);
     var var_joinQuestion = sse_decode_opt_String(deserializer);
     return CommunityPreview(
@@ -4864,6 +5093,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       name: var_name,
       avatar: var_avatar,
       memberCount: var_memberCount,
+      maxMembers: var_maxMembers,
       joinMode: var_joinMode,
       joinQuestion: var_joinQuestion,
     );
@@ -4893,12 +5123,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       case 4:
         return CommunityState_Left();
       case 5:
-        var var_byOperator = sse_decode_bool(deserializer);
-        return CommunityState_Removed(byOperator: var_byOperator);
+        var var_limit = sse_decode_opt_box_autoadd_join_limit(deserializer);
+        var var_max = sse_decode_opt_box_autoadd_u_32(deserializer);
+        return CommunityState_JoinUndone(limit: var_limit, max: var_max);
       case 6:
         var var_byOperator = sse_decode_bool(deserializer);
-        return CommunityState_Banned(byOperator: var_byOperator);
+        return CommunityState_Removed(byOperator: var_byOperator);
       case 7:
+        var var_byOperator = sse_decode_bool(deserializer);
+        return CommunityState_Banned(byOperator: var_byOperator);
+      case 8:
         var var_atMs = sse_decode_i_64(deserializer);
         return CommunityState_Dissolved(atMs: var_atMs);
       default:
@@ -4915,6 +5149,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_avatar = sse_decode_opt_String(deserializer);
     var var_description = sse_decode_opt_String(deserializer);
     var var_state = sse_decode_community_state(deserializer);
+    var var_sinceMs = sse_decode_opt_box_autoadd_i_64(deserializer);
     var var_reason = sse_decode_opt_String(deserializer);
     var var_role = sse_decode_community_role(deserializer);
     var var_joinMode = sse_decode_opt_box_autoadd_join_mode(deserializer);
@@ -4930,6 +5165,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       avatar: var_avatar,
       description: var_description,
       state: var_state,
+      sinceMs: var_sinceMs,
       reason: var_reason,
       role: var_role,
       joinMode: var_joinMode,
@@ -5093,6 +5329,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       answer: var_answer,
       appliedAtMs: var_appliedAtMs,
     );
+  }
+
+  @protected
+  JoinLimit sse_decode_join_limit(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return JoinLimit.values[inner];
   }
 
   @protected
@@ -5433,6 +5676,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_handle = sse_decode_String(deserializer);
     var var_userId = sse_decode_opt_String(deserializer);
     var var_isMe = sse_decode_bool(deserializer);
+    var var_invited = sse_decode_bool(deserializer);
     var var_displayName = sse_decode_opt_String(deserializer);
     var var_avatar = sse_decode_opt_String(deserializer);
     var var_role = sse_decode_community_role(deserializer);
@@ -5442,6 +5686,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       handle: var_handle,
       userId: var_userId,
       isMe: var_isMe,
+      invited: var_invited,
       displayName: var_displayName,
       avatar: var_avatar,
       role: var_role,
@@ -5606,6 +5851,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
     if (sse_decode_bool(deserializer)) {
       return (sse_decode_box_autoadd_invite_stop(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  JoinLimit? sse_decode_opt_box_autoadd_join_limit(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_join_limit(deserializer));
     } else {
       return null;
     }
@@ -5928,6 +6186,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void
+  sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInviteTask(
+    InviteTask self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_usize(
+      (self as InviteTaskImpl).frbInternalSseEncode(move: true),
+      serializer,
+    );
+  }
+
+  @protected
+  void
   sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerPushApi(
     PushApi self,
     SseSerializer serializer,
@@ -6039,6 +6310,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_usize(
       (self as DirectoryApiImpl).frbInternalSseEncode(move: false),
+      serializer,
+    );
+  }
+
+  @protected
+  void
+  sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInviteTask(
+    InviteTask self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_usize(
+      (self as InviteTaskImpl).frbInternalSseEncode(move: false),
       serializer,
     );
   }
@@ -6169,6 +6453,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_usize(
       (self as DirectoryApiImpl).frbInternalSseEncode(move: null),
+      serializer,
+    );
+  }
+
+  @protected
+  void
+  sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInviteTask(
+    InviteTask self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_usize(
+      (self as InviteTaskImpl).frbInternalSseEncode(move: null),
       serializer,
     );
   }
@@ -6603,6 +6900,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_box_autoadd_join_limit(
+    JoinLimit self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_join_limit(self, serializer);
+  }
+
+  @protected
   void sse_encode_box_autoadd_join_mode(
     JoinMode self,
     SseSerializer serializer,
@@ -6890,6 +7196,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.name, serializer);
     sse_encode_opt_String(self.avatar, serializer);
     sse_encode_u_32(self.memberCount, serializer);
+    sse_encode_opt_box_autoadd_u_32(self.maxMembers, serializer);
     sse_encode_join_mode(self.joinMode, serializer);
     sse_encode_opt_String(self.joinQuestion, serializer);
   }
@@ -6917,14 +7224,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         sse_encode_i_32(3, serializer);
       case CommunityState_Left():
         sse_encode_i_32(4, serializer);
-      case CommunityState_Removed(byOperator: final byOperator):
+      case CommunityState_JoinUndone(limit: final limit, max: final max):
         sse_encode_i_32(5, serializer);
-        sse_encode_bool(byOperator, serializer);
-      case CommunityState_Banned(byOperator: final byOperator):
+        sse_encode_opt_box_autoadd_join_limit(limit, serializer);
+        sse_encode_opt_box_autoadd_u_32(max, serializer);
+      case CommunityState_Removed(byOperator: final byOperator):
         sse_encode_i_32(6, serializer);
         sse_encode_bool(byOperator, serializer);
-      case CommunityState_Dissolved(atMs: final atMs):
+      case CommunityState_Banned(byOperator: final byOperator):
         sse_encode_i_32(7, serializer);
+        sse_encode_bool(byOperator, serializer);
+      case CommunityState_Dissolved(atMs: final atMs):
+        sse_encode_i_32(8, serializer);
         sse_encode_i_64(atMs, serializer);
     }
   }
@@ -6938,6 +7249,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_opt_String(self.avatar, serializer);
     sse_encode_opt_String(self.description, serializer);
     sse_encode_community_state(self.state, serializer);
+    sse_encode_opt_box_autoadd_i_64(self.sinceMs, serializer);
     sse_encode_opt_String(self.reason, serializer);
     sse_encode_community_role(self.role, serializer);
     sse_encode_opt_box_autoadd_join_mode(self.joinMode, serializer);
@@ -7062,6 +7374,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_opt_String(self.displayName, serializer);
     sse_encode_opt_String(self.answer, serializer);
     sse_encode_opt_box_autoadd_i_64(self.appliedAtMs, serializer);
+  }
+
+  @protected
+  void sse_encode_join_limit(JoinLimit self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
   }
 
   @protected
@@ -7363,6 +7681,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.handle, serializer);
     sse_encode_opt_String(self.userId, serializer);
     sse_encode_bool(self.isMe, serializer);
+    sse_encode_bool(self.invited, serializer);
     sse_encode_opt_String(self.displayName, serializer);
     sse_encode_opt_String(self.avatar, serializer);
     sse_encode_community_role(self.role, serializer);
@@ -7507,6 +7826,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self != null, serializer);
     if (self != null) {
       sse_encode_box_autoadd_invite_stop(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_join_limit(
+    JoinLimit? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_join_limit(self, serializer);
     }
   }
 
@@ -7913,8 +8245,8 @@ class CommunitiesApiImpl extends RustOpaque implements CommunitiesApi {
   /// range of the account's server, which the core checks before it asks
   /// the server, and with `USIR_COMMUNITY_LIMIT_EXCEEDED` when the account
   /// owns as many communities as the server allows (dissolved ones do not
-  /// count), or when the server's range of the retention changed since
-  /// the core last read it.
+  /// count) or is in as many, or when the server's range of the retention
+  /// changed since the core last read it.
   Future<String> createCommunity({required NewCommunity community}) =>
       RustLib.instance.api.crateApiCommunitiesCommunitiesApiCreateCommunity(
         that: this,
@@ -7927,7 +8259,10 @@ class CommunitiesApiImpl extends RustOpaque implements CommunitiesApi {
   /// not. `USIR_COMMUNITY_LIMIT_EXCEEDED` means that the account is in as
   /// many communities as its server allows or that the community is full;
   /// which of the two, the app cannot tell yet (see the module
-  /// documentation).
+  /// documentation). Where the community is on another server the call may
+  /// succeed all the same and the join be undone a moment later: the
+  /// community then shows
+  /// [`crate::api::community::CommunityState::JoinUndone`].
   Future<void> joinCommunity({required String communityId}) =>
       RustLib.instance.api.crateApiCommunitiesCommunitiesApiJoinCommunity(
         that: this,
@@ -7940,6 +8275,10 @@ class CommunitiesApiImpl extends RustOpaque implements CommunitiesApi {
   /// owner cannot leave: the call fails with `M_FORBIDDEN` before it
   /// leaves any channel, and the owner hands the community over or
   /// dissolves it instead. Leaving again does nothing.
+  ///
+  /// A community on another server does not learn yet that an application
+  /// was withdrawn (#421): its reviewers still see it, and approving it
+  /// brings an invitation, for the user to accept or decline.
   Future<void> leaveCommunity({required String communityId}) =>
       RustLib.instance.api.crateApiCommunitiesCommunitiesApiLeaveCommunity(
         that: this,
@@ -7988,22 +8327,23 @@ class CommunityImpl extends RustOpaque implements Community {
       RustLib.instance.api.crateApiCommunityCommunityApplications(that: this);
 
   /// Approves an application: invites the applicant into the community
-  /// and, in an encrypted community, into every channel, announcements
-  /// and group files first, each with the keys of its earlier messages:
-  /// all of them in announcements and group files, those of the
-  /// retention period in chat channels, none in chat channels while the
-  /// owner has turned history off for new members. The applicant's app
-  /// accepts on its own. The batch may wait out rate limits; it stops at
-  /// the first error that waiting does not cure, and this device sends
-  /// the rest later on its own. For the owner and admins; an application
-  /// that is not there (any more) fails with `USIR_CLIENT_NOT_FOUND`.
+  /// and into every channel, announcements and group files first, each
+  /// with the keys of its earlier messages: all of them in announcements
+  /// and group files, those of the retention period in chat channels, none
+  /// in chat channels while the owner has turned history off for new
+  /// members. The applicant's app accepts on its own.
   ///
-  /// The call can take minutes: an invitation into the space and into up
-  /// to 30 channels, each of those with a bundle of keys to upload, and
-  /// each may wait out rate limits. It gives no progress and cannot be
-  /// cancelled yet; whether it becomes a task object (`crate::api::task`)
-  /// is open (WP6), and so for [`Self::complete_invites`].
-  Future<InviteBatch> approveApplication({required String userId}) => RustLib
+  /// Returns at once with the task, which can take minutes: an invitation
+  /// into the community and into up to 30 channels, each of those with a
+  /// bundle of keys to upload, and the server may ask to wait. It stops at
+  /// the first error that waiting does not cure
+  /// ([`InviteBatch::stopped`]), and this device sends the rest later on
+  /// its own. For the owner and admins; for anyone else, and for an
+  /// application that is not there (any more), the task ends with
+  /// `M_FORBIDDEN` and `USIR_CLIENT_NOT_FOUND`. When the community is full
+  /// it ends with `USIR_COMMUNITY_LIMIT_EXCEEDED`, and the application
+  /// still waits.
+  Future<InviteTask> approveApplication({required String userId}) => RustLib
       .instance
       .api
       .crateApiCommunityCommunityApproveApplication(that: this, userId: userId);
@@ -8019,18 +8359,18 @@ class CommunityImpl extends RustOpaque implements Community {
   /// completed it goes on with by itself
   /// ([`WaitingMember::continued_here`]).
   ///
-  /// Members not on the list, the user, and invitations that went out
-  /// meanwhile are left out, so calling it again sends nothing twice.
-  /// Stops after the first member whose batch stopped for a reason that
-  /// would stop every later one too: no network, rate limits not waited
-  /// out, or a spent budget of system files (`M_TOO_LARGE`); after any
-  /// other stop it goes on with the next member. For the owner and
-  /// admins.
-  Future<List<InviteBatch>> completeInvites({required List<String> userIds}) =>
-      RustLib.instance.api.crateApiCommunityCommunityCompleteInvites(
-        that: this,
-        userIds: userIds,
-      );
+  /// Returns at once with the task. Members not on the list, the user, and
+  /// invitations that went out meanwhile are left out, so calling it again
+  /// sends nothing twice. It stops after the first member whose batch
+  /// stopped for a reason that would stop every later one too: no network,
+  /// rate limits not waited out, or a spent budget of system files
+  /// (`M_TOO_LARGE`); after any other stop it goes on with the next
+  /// member. For the owner and admins; for anyone else the task ends with
+  /// `M_FORBIDDEN`.
+  Future<InviteTask> completeInvites({required List<String> userIds}) => RustLib
+      .instance
+      .api
+      .crateApiCommunityCommunityCompleteInvites(that: this, userIds: userIds);
 
   /// The member list as the current user may see it: the whole list
   /// first, then every change. Never fails.
@@ -8140,6 +8480,53 @@ class DirectoryApiImpl extends RustOpaque implements DirectoryApi {
       .instance
       .api
       .crateApiDirectoryDirectoryApiSearch(that: this, query: query);
+}
+
+@sealed
+class InviteTaskImpl extends RustOpaque implements InviteTask {
+  // Not to be used by end users
+  InviteTaskImpl.frbInternalDcoDecode(List<dynamic> wire)
+    : super.frbInternalDcoDecode(wire, _kStaticData);
+
+  // Not to be used by end users
+  InviteTaskImpl.frbInternalSseDecode(BigInt ptr, int externalSizeOnNative)
+    : super.frbInternalSseDecode(ptr, externalSizeOnNative, _kStaticData);
+
+  static final _kStaticData = RustArcStaticData(
+    rustArcIncrementStrongCount:
+        RustLib.instance.api.rust_arc_increment_strong_count_InviteTask,
+    rustArcDecrementStrongCount:
+        RustLib.instance.api.rust_arc_decrement_strong_count_InviteTask,
+    rustArcDecrementStrongCountPtr:
+        RustLib.instance.api.rust_arc_decrement_strong_count_InviteTaskPtr,
+  );
+
+  /// Asks it to stop. The invitation that is on its way finishes, nothing
+  /// more goes out, and the task ends with `ErrorKind::Cancelled`. What
+  /// went out stays, and this device does not send the rest on its own:
+  /// the member it was at waits for an admin to decide
+  /// ([`WaitingMember::continued_here`]). Before the invitation into the
+  /// community went out, nothing has changed, and the application still
+  /// waits.
+  Future<void> cancel() =>
+      RustLib.instance.api.crateApiCommunityInviteTaskCancel(that: this);
+
+  /// How far it is: the latest progress first, then every update until
+  /// the task ends, when the stream closes. Never fails. `done` and
+  /// `total` count invitations, the one into the community included; what
+  /// is not needed (any more) counts as done. `stage` is
+  ///
+  /// - `space`: inviting into the community itself;
+  /// - `channels`: inviting into the channels, which hands over their
+  ///   earlier messages;
+  /// - `rate_limited`: waiting because the server asked to.
+  Stream<TaskProgress> progress() =>
+      RustLib.instance.api.crateApiCommunityInviteTaskProgress(that: this);
+
+  /// Waits until it ends and gives how the invitations of each member
+  /// went; an approval gives one.
+  Future<List<InviteBatch>> wait() =>
+      RustLib.instance.api.crateApiCommunityInviteTaskWait(that: this);
 }
 
 @sealed

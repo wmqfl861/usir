@@ -4,13 +4,16 @@
 // documents: streams give the current value first, ordinary members get
 // handles without account IDs, also in later changes, approving invites
 // into every channel in order, and the waiting list is completed only when
-// an admin asks, never as a side effect of another call.
+// an admin asks, never as a side effect of another call. Approving and
+// completing are tasks: they tell how far they are and can be cancelled,
+// and one runs at a time.
 
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:usir_app/core_api/generated/api/community.dart';
 import 'package:usir_app/core_api/generated/api/error.dart';
+import 'package:usir_app/core_api/generated/api/task.dart';
 import 'package:usir_app/core_api/mock/mock_community.dart';
 import 'package:usir_app/core_api/mock/throwing_core.dart';
 
@@ -76,6 +79,7 @@ MemberEntry _member(
   handle: handle,
   userId: user,
   isMe: false,
+  invited: false,
   displayName: name,
   role: role,
   actions: const [],
@@ -112,6 +116,28 @@ WaitingMember _waits(
   sinceMs: _now - 3600000,
   channels: channels,
   continuedHere: here,
+);
+
+/// Approves [user]'s application and waits until the invitations are out.
+Future<InviteBatch> _approve(MockCommunity community, String user) async {
+  final task = await community.approveApplication(userId: user);
+  return (await task.wait()).single;
+}
+
+/// Completes the invitations of [users] and waits until they are out.
+Future<List<InviteBatch>> _complete(
+  MockCommunity community,
+  List<String> users,
+) async {
+  final task = await community.completeInvites(userIds: users);
+  return task.wait();
+}
+
+/// How far a task is, as a test writes it: `1/4 channels`.
+String _progress(TaskProgress p) => '${p.done}/${p.total} ${p.stage}';
+
+final _isCancelled = throwsA(
+  isA<UsirError>().having((e) => e.kind, 'kind', ErrorKind.cancelled),
 );
 
 /// Applies a batch of the member list to [list] as the app does.
@@ -225,6 +251,7 @@ void main() {
         handle: 'h-zed',
         userId: '@zed:usir.test',
         isMe: false,
+        invited: false,
         displayName: 'Zed',
         role: CommunityRole.member,
         mutedUntilMs: _now + 60000,
@@ -251,6 +278,7 @@ void main() {
         handle: 'h-ann',
         userId: '@ann:usir.test',
         isMe: false,
+        invited: false,
         displayName: 'Zoe',
         role: CommunityRole.member,
         actions: const [],
@@ -287,6 +315,62 @@ void main() {
     await admin.cancel();
   });
 
+  test('those invited come after the members until they join', () async {
+    final asMember = MockCommunity(
+      _view(CommunityRole.member),
+      members: _members,
+    );
+    final local = <MemberEntry>[];
+    final rebuilt = asMember.members().listen((b) => _applyMembers(local, b));
+    final bob = asMember.memberInvited(_bob, name: 'Bob');
+    final carol = asMember.memberInvited(_carol);
+    asMember.memberJoined('@amy:usir.test', name: 'Amy');
+    await pumpEventQueue();
+    // Carol has no nickname, which sorts first.
+    expect(local.map((m) => m.displayName), [
+      'Owner',
+      'Me',
+      'Amy',
+      'Ann',
+      'Zed',
+      null,
+      'Bob',
+    ]);
+    expect(local.map((m) => m.invited), [...List.filled(5, false), true, true]);
+    expect(local.every((m) => m.userId == null && m.actions.isEmpty), isTrue);
+
+    // Bob joins: the same handle and nickname, between Ann and Zed.
+    expect(asMember.memberJoined(_bob), bob);
+    asMember.memberLeft(carol);
+    await pumpEventQueue();
+    expect(local.map((m) => m.handle).toList().sublist(3), [
+      'h-ann',
+      bob,
+      'h-zed',
+    ]);
+    expect(local.map((m) => m.invited), everyElement(isFalse));
+    expect(local[4].displayName, 'Bob');
+    await rebuilt.cancel();
+  });
+
+  test('an approved applicant may take a while to accept', () async {
+    final community = MockCommunity(
+      _view(CommunityRole.owner, applications: 1),
+      members: _members,
+      applications: [_bobApplies],
+    )..approvedAccept = false;
+    await _approve(community, _bob);
+    MemberEntry entry() =>
+        community.memberList.singleWhere((m) => m.userId == _bob);
+    expect(entry().invited, isTrue);
+    expect(entry().displayName, 'Bob');
+    // Take the invitation back, or ban.
+    expect(entry().actions, [MemberAction.remove, MemberAction.ban]);
+    community.memberJoined(_bob);
+    expect(entry().invited, isFalse);
+    expect(entry().actions, contains(MemberAction.makeAdmin));
+  });
+
   test('applications are only for those who review them', () async {
     final asMember = MockCommunity(
       _view(CommunityRole.member, applications: 1),
@@ -295,7 +379,7 @@ void main() {
     final none = (await asMember.applications().first).single;
     expect((none as ApplicationListDiff_Reset).items, isEmpty);
     await expectLater(
-      asMember.approveApplication(userId: _bob),
+      _approve(asMember, _bob),
       _throwsUsir('M_FORBIDDEN', ErrorKind.forbidden),
     );
     await expectLater(
@@ -369,7 +453,7 @@ void main() {
       final members = _Seen(community.members());
       final waiting = _Seen(community.waiting());
 
-      final batch = await community.approveApplication(userId: _bob);
+      final batch = await _approve(community, _bob);
       expect(batch.userId, _bob);
       // The channel without a room gets no invitation.
       expect(batch.invited, ['announcements', 'files', 'general']);
@@ -400,7 +484,7 @@ void main() {
 
       // The application is gone now.
       await expectLater(
-        community.approveApplication(userId: _bob),
+        _approve(community, _bob),
         _throwsUsir('USIR_CLIENT_NOT_FOUND', ErrorKind.notFound),
       );
       await applications.cancel();
@@ -419,7 +503,7 @@ void main() {
     )..stopInvitesAt = ('files', MockCommunityErrors.budgetSpent);
     final waiting = _Seen(community.waiting());
 
-    final batch = await community.approveApplication(userId: _bob);
+    final batch = await _approve(community, _bob);
     expect(batch.invited, ['announcements']);
     expect(batch.stopped?.channel, 'files');
     expect(batch.stopped?.error.code, 'M_TOO_LARGE');
@@ -461,9 +545,7 @@ void main() {
       expect(first.items.map((w) => w.userId), [_bob, _carol]);
       expect(_waitingHint(community.current), 2);
 
-      final done = await community.completeInvites(
-        userIds: [_bob, '@nobody:usir.test'],
-      );
+      final done = await _complete(community, [_bob, '@nobody:usir.test']);
       expect(done.map((b) => b.userId), [_bob]);
       expect(done.single.invited, ['files', 'general']);
       expect(community.waitingList.map((w) => w.userId), [_carol, _me]);
@@ -471,9 +553,9 @@ void main() {
       expect(waiting.events.last, [const WaitingListDiff.remove(index: 0)]);
 
       // Again: Bob is not on the list any more, so nothing goes out twice.
-      expect(await community.completeInvites(userIds: [_bob]), isEmpty);
+      expect(await _complete(community, [_bob]), isEmpty);
       // The user's own entry is not completed by the user.
-      expect(await community.completeInvites(userIds: [_me]), isEmpty);
+      expect(await _complete(community, [_me]), isEmpty);
       expect(community.waitingList.map((w) => w.userId), [_carol, _me]);
       expect(_waitingHint(community.current), 1);
 
@@ -498,7 +580,7 @@ void main() {
     // Counted from the start.
     expect(_waitingHint(community.current), 2);
     community.stopInvitesAt = ('general', MockCommunityErrors.budgetSpent);
-    final done = await community.completeInvites(userIds: [_bob, _carol]);
+    final done = await _complete(community, [_bob, _carol]);
     expect(done, hasLength(1));
     expect(done.single.invited, ['files']);
     expect(done.single.stopped?.channel, 'general');
@@ -523,7 +605,7 @@ void main() {
     final view = _Seen(community.view());
     // Bob is banned from the chat channel, say: that stops Bob only.
     community.stopInvitesAt = ('general', MockCommunityErrors.forbidden);
-    final done = await community.completeInvites(userIds: [_bob, _dan, _carol]);
+    final done = await _complete(community, [_bob, _dan, _carol]);
     // Dan has nothing left to send and is skipped.
     expect(done.map((b) => b.userId), [_bob, _carol]);
     expect(done.every((b) => b.stopped?.channel == 'general'), isTrue);
@@ -536,7 +618,7 @@ void main() {
     // Nothing to do: the view stays as it was.
     await pumpEventQueue();
     final count = view.events.length;
-    expect(await community.completeInvites(userIds: [_dan]), isEmpty);
+    expect(await _complete(community, [_dan]), isEmpty);
     await pumpEventQueue();
     expect(view.events, hasLength(count));
     await view.cancel();
@@ -550,7 +632,7 @@ void main() {
     final first = (await community.waiting().first).single;
     expect((first as WaitingListDiff_Reset).items, isEmpty);
     await expectLater(
-      community.completeInvites(userIds: [_bob]),
+      _complete(community, [_bob]),
       _throwsUsir('M_FORBIDDEN', ErrorKind.forbidden),
     );
     expect(community.waitingList, hasLength(1));
@@ -564,6 +646,203 @@ void main() {
     final none = (await open.waiting().first).single;
     expect((none as WaitingListDiff_Reset).items, isEmpty);
     expect(_waitingHint(open.current), 0);
+  });
+
+  test('an approval tells how far it is', () async {
+    final community = MockCommunity(
+      _view(CommunityRole.admin, applications: 1),
+      applications: [_bobApplies],
+    )..holdInvites = true;
+    final task = await community.approveApplication(userId: _bob);
+    final control = community.inviteTasks.single;
+    expect(control, same(task));
+    final seen = _Seen(task.progress());
+    await pumpEventQueue();
+    // The invitation into the community and into three channels.
+    expect(seen.events.map(_progress), ['0/4 space']);
+    expect(community.applicationList, hasLength(1));
+
+    control.sendNext();
+    await pumpEventQueue();
+    // In the community now, and no application any more.
+    expect(community.applicationList, isEmpty);
+    expect(community.memberList.map((m) => m.userId), [_bob]);
+    control.rateLimit();
+    control.sendNext();
+    await pumpEventQueue();
+    control.sendAll();
+    final batch = (await task.wait()).single;
+    expect(batch.invited, ['announcements', 'files', 'general']);
+    expect(seen.events.map(_progress), [
+      '0/4 space',
+      '1/4 space',
+      '1/4 channels',
+      '1/4 rate_limited',
+      '1/4 channels',
+      '2/4 channels',
+      '3/4 channels',
+      '4/4 channels',
+    ]);
+    // Once it has ended a listener gets the last progress, and waiting and
+    // cancelling again change nothing.
+    expect((await task.progress().toList()).map(_progress), ['4/4 channels']);
+    await task.cancel();
+    expect((await task.wait()).single, batch);
+    expect(community.waitingList, isEmpty);
+    await seen.cancel();
+  });
+
+  test('a cancelled approval changes nothing before the invitation', () async {
+    final community = MockCommunity(
+      _view(CommunityRole.admin, applications: 1),
+      members: _members,
+      applications: [_bobApplies],
+    )..holdInvites = true;
+    final task = await community.approveApplication(userId: _bob);
+    await pumpEventQueue();
+    await task.cancel();
+    await expectLater(task.wait(), _isCancelled);
+    expect(community.applicationList, [_bobApplies]);
+    expect(community.current.applications, 1);
+    expect(community.memberList, hasLength(_members.length));
+    expect(community.waitingList, isEmpty);
+
+    // The application can still be approved.
+    community.holdInvites = false;
+    expect((await _approve(community, _bob)).invited, hasLength(3));
+  });
+
+  test('a cancelled approval leaves the rest to an admin', () async {
+    final community = MockCommunity(
+      _view(CommunityRole.admin, applications: 1),
+      applications: [_bobApplies],
+      clock: () => _now,
+    )..holdInvites = true;
+    final task = await community.approveApplication(userId: _bob);
+    final control = community.inviteTasks.single;
+    await pumpEventQueue();
+    for (var sent = 0; sent < 2; sent++) {
+      control.sendNext();
+      await pumpEventQueue();
+    }
+    await task.cancel();
+    await expectLater(task.wait(), _isCancelled);
+    expect(control.ended, isTrue);
+
+    // In the community, with the announcements; this device does not go on
+    // by itself with what is left.
+    expect(community.applicationList, isEmpty);
+    final entry = community.waitingList.single;
+    expect(entry.userId, _bob);
+    expect(entry.channels, ['files', 'general']);
+    expect(entry.sinceMs, _now);
+    expect(entry.continuedHere, isFalse);
+    expect(_waitingHint(community.current), 1);
+
+    community.holdInvites = false;
+    final done = await _complete(community, [_bob]);
+    expect(done.single.invited, ['files', 'general']);
+    expect(community.waitingList, isEmpty);
+  });
+
+  test('completing several members counts them together', () async {
+    final community = MockCommunity(
+      _view(CommunityRole.admin),
+      waiting: [
+        _waits(_bob, 'Bob', channels: const ['general']),
+        _waits(_carol, 'Carol'),
+        _waits(_dan, 'Dan'),
+      ],
+    )..holdInvites = true;
+    final task = await community.completeInvites(userIds: [_dan, _carol, _bob]);
+    final control = community.inviteTasks.single;
+    final seen = _Seen(task.progress());
+    await pumpEventQueue();
+    for (var sent = 0; sent < 2; sent++) {
+      control.sendNext();
+      await pumpEventQueue();
+    }
+    await task.cancel();
+    await expectLater(task.wait(), _isCancelled);
+    expect(seen.events.map(_progress), [
+      '0/5 channels',
+      '1/5 channels',
+      '2/5 channels',
+    ]);
+    // Bob is complete, Carol was next and waits for an admin again, Dan
+    // stays as he was.
+    final [carol, dan] = community.waitingList;
+    expect((carol.userId, carol.continuedHere), (_carol, false));
+    expect(carol.channels, ['general']);
+    expect((dan.userId, dan.channels), (_dan, _waits(_dan, 'Dan').channels));
+    await seen.cancel();
+  });
+
+  test('one task runs at a time', () async {
+    final community = MockCommunity(
+      _view(CommunityRole.admin, applications: 2),
+      applications: [_bobApplies, _carolApplies],
+    )..holdInvites = true;
+    final first = await community.approveApplication(userId: _bob);
+    final second = await community.approveApplication(userId: _carol);
+    final third = await community.approveApplication(userId: _carol);
+    final waiting = _Seen(second.progress());
+    await pumpEventQueue();
+    expect(waiting.events, isEmpty);
+
+    // Cancelled while it waits for its turn: nothing happens.
+    await second.cancel();
+    await expectLater(second.wait(), _isCancelled);
+    expect(waiting.events, isEmpty);
+    expect(community.applicationList, hasLength(2));
+
+    final [bob, _, carol] = community.inviteTasks;
+    expect(() => carol.sendNext(), throwsStateError);
+    bob.sendAll();
+    expect((await first.wait()).single.userId, _bob);
+    await pumpEventQueue();
+    expect(carol.ended, isFalse);
+    carol.sendAll();
+    expect((await third.wait()).single.userId, _carol);
+    expect(community.applicationList, isEmpty);
+    await waiting.cancel();
+  });
+
+  test('a full community leaves the application waiting', () async {
+    final community = MockCommunity(
+      _view(CommunityRole.admin, applications: 1),
+      applications: [_bobApplies],
+    )..approvalError = MockCommunityErrors.limitExceeded;
+    await expectLater(
+      _approve(community, _bob),
+      throwsA(MockCommunityErrors.limitExceeded),
+    );
+    expect(community.applicationList, [_bobApplies]);
+    expect(community.current.applications, 1);
+    expect(community.waitingList, isEmpty);
+
+    community.approvalError = null;
+    final batch = await _approve(community, _bob);
+    expect(batch.stopped, isNull);
+    expect(community.applicationList, isEmpty);
+  });
+
+  test('an application withdrawn meanwhile is not approved', () async {
+    final community = MockCommunity(
+      _view(CommunityRole.admin, applications: 1),
+      members: _members,
+      applications: [_bobApplies],
+    )..holdInvites = true;
+    final task = await community.approveApplication(userId: _bob);
+    await pumpEventQueue();
+    community.withdrawApplication(_bob);
+    community.inviteTasks.single.sendAll();
+    await expectLater(
+      task.wait(),
+      _throwsUsir('USIR_CLIENT_NOT_FOUND', ErrorKind.notFound),
+    );
+    expect(community.memberList, hasLength(_members.length));
+    expect(community.waitingList, isEmpty);
   });
 
   test('rejecting an application, and again', () async {
@@ -656,6 +935,22 @@ void main() {
       ),
       isEmpty,
     );
+    // An invitation can be taken back by those who could remove a member.
+    for (final (viewer, actions) in [
+      (CommunityRole.owner, [MemberAction.remove, MemberAction.ban]),
+      (CommunityRole.admin, [MemberAction.remove, MemberAction.ban]),
+      (CommunityRole.member, isEmpty),
+    ]) {
+      expect(
+        MockCommunity.memberActions(
+          viewer,
+          CommunityRole.member,
+          sameServer: true,
+          invited: true,
+        ),
+        actions,
+      );
+    }
   });
 
   test('channels open by key once their room exists', () async {

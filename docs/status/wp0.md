@@ -51,7 +51,7 @@ WP0 分三段：骨架（本线程）、0A 接口约定和服务器底座（本�
 - 开发环境的日志（#95，WP1 发现的）：入口代理只留证书管理的日志，失败请求的 `http.log.error` 带客户端地址和请求头，不再记；coturn 加了 `simple-log`，否则它会改写容器里 `/var/tmp` 下的日志文件，会话行带客户端地址；不写日志的三行挪到配置最前面（#98）。
 - 联邦的退避（#161，WP2 发现的）：Synapse 连不上对方时暂停向它发请求，默认 10 分钟起，记在数据库里。各套件重启服务器的那几秒里，另一台的请求得到入口代理的 502，之后的加入房间就失败。开发环境改成 2 秒起、最多 30 秒；`tools/tests/test_dev_config.py` 检查开发环境的配置文件不替换基线的顶层键。
 - 每晚的 5000 人社群模拟（#189，WP1 的 #183 之后）：按开发计划的验证门槛表，验证 14 的 `resources.py` 和 `federation_burst.py` 每晚在 e2e-nightly 的另一个任务里跑，和端到端套件并行，约一个半小时，结果的 JSON 行留作运行的附件。GitHub 的定时任务可能晚几个小时才开始，第一次定时运行就比 18:17 UTC 晚了约 6 小时。
-- 手机编译没排到机器也建 issue（#431）：2026-12-22 主干的一次编译（运行 51047824570），iOS 的任务等了 15 分钟没有等到 macOS 的运行器，GitHub 把它取消了，`report` 却跳过了，没有建 issue：它的条件只认失败和取消，没有把这样的任务算进去。现在 android 和 ios 只要有一个不是通过就建。
+- 手机编译没排到机器也建 issue（#431 和它的后续）：2026-12-22 主干上有 5 次编译，iOS 的任务等了 15 分钟没有等到 macOS 的运行器，被 GitHub 放弃，`report` 却没有建 issue：它的条件只认失败和取消，而这样的任务在 `needs` 里的结果是 `abandoned`（GitHub 的文档没有写，试验的运行 51056809203 打印出来的）。现在 iOS 没等到机器时，`ios-again` 在同一次运行里再排一次，步骤用 YAML 的锚点共用；还是没等到，就为这个平台建一条 issue，开着的时候不再建第二条，以后在主干上编译通过时自动关掉。编译失败照旧每个提交建一条。
 - 每天查一次安全公告（#380）：停工期间 matrix-sdk 0.20.0 新出了六条公告（RUSTSEC-2026-0699 到 0704，修正版本 0.20.1），主干没有改动，所以没有流水线会报，2026-12-22 复工时才因为动到 `core/` 的 PR 都过不了 `core / deps` 发现。新的 `advisories.yml` 每天在主干上对 `core/` 和 `server/directory/` 跑 `cargo deny check advisories`，查出来就建 issue，打上 `wp0` 和负责方（WP3 或 WP10）的标签，同一条还没关就不再建。`tools/tests/test_ci_workflow.py` 检查仓库里每个 `deny.toml` 都查到。Python 和 npm 的依赖还没有这样的检查。
 
 0B 第一步（核心库底座）已合并的部分：
@@ -187,7 +187,7 @@ G0 的六条要等 0A 和 0B 都完成。骨架这一段的交付物都有测试
 
 - Docker Hub 对匿名拉取限流，开发容器和别人共用出口地址，拉新镜像时可能要等。`env.sh up` 会重试，镜像拉过一次就不用再拉。
 - SDK 锁定的 SQLCipher 4.19.0（SQLite 3.53.4）有一条安全公告 RUSTSEC-2026-0502：打开别人伪造的数据库和 `-wal` 文件时可能读到未初始化的内存。修复要 `libsqlite3-sys` 0.40，matrix-sdk 0.20.0 还没跟上，`core/deny.toml` 里暂时列为例外，复查日期 2027-01-31，跟进见 issue #6。在那之前只打开 App 自己在私有目录里建的数据库，备份的导入不直接打开备份里的数据库文件。
-- macOS 运行器偶尔因为 GitHub 的容量不足排不上（“not acquired by Runner”），mobile-build 的任务这时要重新触发。
+- macOS 运行器偶尔因为 GitHub 的容量不足排不上（“not acquired by Runner”）。mobile-build 会自己再排一次，还排不上时建 issue；等不及就在主干上手动触发，平台选 ios。
 - flutter 工具在 iOS 模拟器上偶尔一直等不到 App 的 VM Service 地址（flutter/flutter#181771），`tools/ci/device-test.sh` 等 3 分钟后重来，最多三次；三次都卡住时任务失败，重新触发即可。上游修好以后去掉重试。
 - Android 上的核心库还连不了 HTTPS 的服务器：reqwest 用的 `rustls-platform-verifier` 要在原生层初始化，见 #74，由 WP9 和 WP3 在第一次连真实服务器之前解决。自检不联网，不受影响。
 

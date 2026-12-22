@@ -3,7 +3,8 @@
 // The mock of CommunitiesApi behaves as core/usir-ffi/src/api/communities.rs
 // documents: the list starts with the whole list, members' communities
 // first; creating, previewing, joining, applying and leaving, with the
-// server's codes and repeated calls that do nothing.
+// server's codes and repeated calls that do nothing; and a join that the
+// server undid.
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:usir_app/core_api/generated/api/communities.dart';
@@ -64,6 +65,7 @@ CommunityPreview _preview(String id, String name, JoinMode mode) =>
       serverName: 'hs2.usir.test',
       name: name,
       memberCount: 42,
+      maxMembers: 5000,
       joinMode: mode,
       joinQuestion: mode == JoinMode.approval ? '为什么想加入？' : null,
     );
@@ -171,9 +173,12 @@ void main() {
 
     final community = await api.openCommunity(communityId: id);
     expect(await api.openCommunity(communityId: id), same(community));
+    // One who is only invited does not count as a member.
+    (community as MockCommunity).memberInvited('@bob:usir.test');
     final preview = await api.previewCommunity(communityId: id);
     expect(preview.name, '名' * 64);
     expect(preview.memberCount, 1);
+    expect(preview.maxMembers, api.maxMembers);
     await subscription.cancel();
   });
 
@@ -474,6 +479,63 @@ void main() {
       _throwsUsir('USIR_CLIENT_NOT_FOUND', ErrorKind.notFound),
     );
     await subscription.cancel();
+  });
+
+  test('the view says since when', () async {
+    var now = 1000;
+    final api = MockCommunitiesApi(
+      previews: {
+        'hike': _preview('hike', '登山', JoinMode.approval),
+        'open': _preview('open', '摄影', JoinMode.open),
+      },
+      clock: () => now,
+    );
+    int? since(String id) => api.community(id)!.current.sinceMs;
+    await api.applyToCommunity(communityId: 'hike');
+    expect(since('hike'), 1000);
+    now = 2000;
+    // Applying again changes nothing while the application waits.
+    await api.applyToCommunity(communityId: 'hike');
+    expect(since('hike'), 1000);
+    await api.leaveCommunity(communityId: 'hike');
+    expect(since('hike'), 2000);
+    now = 3000;
+    await api.applyToCommunity(communityId: 'hike');
+    expect(since('hike'), 3000);
+
+    // None for a member.
+    await api.joinCommunity(communityId: 'open');
+    expect(since('open'), isNull);
+    await api.leaveCommunity(communityId: 'open');
+    expect(since('open'), 3000);
+    await api.joinCommunity(communityId: 'open');
+    expect(since('open'), isNull);
+  });
+
+  test('a join between servers may be undone', () async {
+    final api = MockCommunitiesApi(
+      previews: {'open': _preview('open', '摄影', JoinMode.open)},
+      clock: () => 1000,
+    );
+    expect(() => api.undoJoin('open'), throwsStateError);
+    await api.joinCommunity(communityId: 'open');
+    api.undoJoin('open', limit: JoinLimit.members, max: 5000);
+    final view = api.communities.single;
+    expect(
+      view.state,
+      const CommunityState.joinUndone(limit: JoinLimit.members, max: 5000),
+    );
+    expect(view.sinceMs, 1000);
+    expect(view.actions, isEmpty);
+    expect(
+      view.channels.every((c) => c.access is ChannelAccess_NotJoined),
+      isTrue,
+    );
+    // Leaving has nothing to leave; joining may work later.
+    await api.leaveCommunity(communityId: 'open');
+    expect(api.communities.single.state, isA<CommunityState_JoinUndone>());
+    await api.joinCommunity(communityId: 'open');
+    expect(api.communities.single.state, const CommunityState.member());
   });
 
   test('leaving withdraws an application', () async {

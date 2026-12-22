@@ -259,8 +259,10 @@ class Submitter:
         self.schedule()
 
     def schedule(self) -> None:
-        """A flush after ``DEBOUNCE_MS``, unless one is already waiting."""
+        """A flush after ``DEBOUNCE_MS``. If one is already waiting, another follows it:
+        what is marked now is due only after the waiting one has run."""
         if self._scheduled:
+            self._again = True
             return
         self._scheduled = True
         self._tasks.later(FLUSH_TASK, DEBOUNCE_MS, self._scheduled_flush)

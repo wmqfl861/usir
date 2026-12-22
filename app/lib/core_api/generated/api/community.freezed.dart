@@ -1851,7 +1851,7 @@ extension CommunityStatePatterns on CommunityState {
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( CommunityState_Member value)?  member,TResult Function( CommunityState_Invited value)?  invited,TResult Function( CommunityState_Applied value)?  applied,TResult Function( CommunityState_Rejected value)?  rejected,TResult Function( CommunityState_Left value)?  left,TResult Function( CommunityState_Removed value)?  removed,TResult Function( CommunityState_Banned value)?  banned,TResult Function( CommunityState_Dissolved value)?  dissolved,required TResult orElse(),}){
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( CommunityState_Member value)?  member,TResult Function( CommunityState_Invited value)?  invited,TResult Function( CommunityState_Applied value)?  applied,TResult Function( CommunityState_Rejected value)?  rejected,TResult Function( CommunityState_Left value)?  left,TResult Function( CommunityState_JoinUndone value)?  joinUndone,TResult Function( CommunityState_Removed value)?  removed,TResult Function( CommunityState_Banned value)?  banned,TResult Function( CommunityState_Dissolved value)?  dissolved,required TResult orElse(),}){
 final _that = this;
 switch (_that) {
 case CommunityState_Member() when member != null:
@@ -1859,7 +1859,8 @@ return member(_that);case CommunityState_Invited() when invited != null:
 return invited(_that);case CommunityState_Applied() when applied != null:
 return applied(_that);case CommunityState_Rejected() when rejected != null:
 return rejected(_that);case CommunityState_Left() when left != null:
-return left(_that);case CommunityState_Removed() when removed != null:
+return left(_that);case CommunityState_JoinUndone() when joinUndone != null:
+return joinUndone(_that);case CommunityState_Removed() when removed != null:
 return removed(_that);case CommunityState_Banned() when banned != null:
 return banned(_that);case CommunityState_Dissolved() when dissolved != null:
 return dissolved(_that);case _:
@@ -1880,7 +1881,7 @@ return dissolved(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( CommunityState_Member value)  member,required TResult Function( CommunityState_Invited value)  invited,required TResult Function( CommunityState_Applied value)  applied,required TResult Function( CommunityState_Rejected value)  rejected,required TResult Function( CommunityState_Left value)  left,required TResult Function( CommunityState_Removed value)  removed,required TResult Function( CommunityState_Banned value)  banned,required TResult Function( CommunityState_Dissolved value)  dissolved,}){
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( CommunityState_Member value)  member,required TResult Function( CommunityState_Invited value)  invited,required TResult Function( CommunityState_Applied value)  applied,required TResult Function( CommunityState_Rejected value)  rejected,required TResult Function( CommunityState_Left value)  left,required TResult Function( CommunityState_JoinUndone value)  joinUndone,required TResult Function( CommunityState_Removed value)  removed,required TResult Function( CommunityState_Banned value)  banned,required TResult Function( CommunityState_Dissolved value)  dissolved,}){
 final _that = this;
 switch (_that) {
 case CommunityState_Member():
@@ -1888,7 +1889,8 @@ return member(_that);case CommunityState_Invited():
 return invited(_that);case CommunityState_Applied():
 return applied(_that);case CommunityState_Rejected():
 return rejected(_that);case CommunityState_Left():
-return left(_that);case CommunityState_Removed():
+return left(_that);case CommunityState_JoinUndone():
+return joinUndone(_that);case CommunityState_Removed():
 return removed(_that);case CommunityState_Banned():
 return banned(_that);case CommunityState_Dissolved():
 return dissolved(_that);}
@@ -1905,7 +1907,7 @@ return dissolved(_that);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( CommunityState_Member value)?  member,TResult? Function( CommunityState_Invited value)?  invited,TResult? Function( CommunityState_Applied value)?  applied,TResult? Function( CommunityState_Rejected value)?  rejected,TResult? Function( CommunityState_Left value)?  left,TResult? Function( CommunityState_Removed value)?  removed,TResult? Function( CommunityState_Banned value)?  banned,TResult? Function( CommunityState_Dissolved value)?  dissolved,}){
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( CommunityState_Member value)?  member,TResult? Function( CommunityState_Invited value)?  invited,TResult? Function( CommunityState_Applied value)?  applied,TResult? Function( CommunityState_Rejected value)?  rejected,TResult? Function( CommunityState_Left value)?  left,TResult? Function( CommunityState_JoinUndone value)?  joinUndone,TResult? Function( CommunityState_Removed value)?  removed,TResult? Function( CommunityState_Banned value)?  banned,TResult? Function( CommunityState_Dissolved value)?  dissolved,}){
 final _that = this;
 switch (_that) {
 case CommunityState_Member() when member != null:
@@ -1913,7 +1915,8 @@ return member(_that);case CommunityState_Invited() when invited != null:
 return invited(_that);case CommunityState_Applied() when applied != null:
 return applied(_that);case CommunityState_Rejected() when rejected != null:
 return rejected(_that);case CommunityState_Left() when left != null:
-return left(_that);case CommunityState_Removed() when removed != null:
+return left(_that);case CommunityState_JoinUndone() when joinUndone != null:
+return joinUndone(_that);case CommunityState_Removed() when removed != null:
 return removed(_that);case CommunityState_Banned() when banned != null:
 return banned(_that);case CommunityState_Dissolved() when dissolved != null:
 return dissolved(_that);case _:
@@ -1933,14 +1936,15 @@ return dissolved(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function()?  member,TResult Function()?  invited,TResult Function()?  applied,TResult Function()?  rejected,TResult Function()?  left,TResult Function( bool byOperator)?  removed,TResult Function( bool byOperator)?  banned,TResult Function( PlatformInt64 atMs)?  dissolved,required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function()?  member,TResult Function()?  invited,TResult Function()?  applied,TResult Function()?  rejected,TResult Function()?  left,TResult Function( JoinLimit? limit,  int? max)?  joinUndone,TResult Function( bool byOperator)?  removed,TResult Function( bool byOperator)?  banned,TResult Function( PlatformInt64 atMs)?  dissolved,required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case CommunityState_Member() when member != null:
 return member();case CommunityState_Invited() when invited != null:
 return invited();case CommunityState_Applied() when applied != null:
 return applied();case CommunityState_Rejected() when rejected != null:
 return rejected();case CommunityState_Left() when left != null:
-return left();case CommunityState_Removed() when removed != null:
+return left();case CommunityState_JoinUndone() when joinUndone != null:
+return joinUndone(_that.limit,_that.max);case CommunityState_Removed() when removed != null:
 return removed(_that.byOperator);case CommunityState_Banned() when banned != null:
 return banned(_that.byOperator);case CommunityState_Dissolved() when dissolved != null:
 return dissolved(_that.atMs);case _:
@@ -1961,14 +1965,15 @@ return dissolved(_that.atMs);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function()  member,required TResult Function()  invited,required TResult Function()  applied,required TResult Function()  rejected,required TResult Function()  left,required TResult Function( bool byOperator)  removed,required TResult Function( bool byOperator)  banned,required TResult Function( PlatformInt64 atMs)  dissolved,}) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function()  member,required TResult Function()  invited,required TResult Function()  applied,required TResult Function()  rejected,required TResult Function()  left,required TResult Function( JoinLimit? limit,  int? max)  joinUndone,required TResult Function( bool byOperator)  removed,required TResult Function( bool byOperator)  banned,required TResult Function( PlatformInt64 atMs)  dissolved,}) {final _that = this;
 switch (_that) {
 case CommunityState_Member():
 return member();case CommunityState_Invited():
 return invited();case CommunityState_Applied():
 return applied();case CommunityState_Rejected():
 return rejected();case CommunityState_Left():
-return left();case CommunityState_Removed():
+return left();case CommunityState_JoinUndone():
+return joinUndone(_that.limit,_that.max);case CommunityState_Removed():
 return removed(_that.byOperator);case CommunityState_Banned():
 return banned(_that.byOperator);case CommunityState_Dissolved():
 return dissolved(_that.atMs);}
@@ -1985,14 +1990,15 @@ return dissolved(_that.atMs);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function()?  member,TResult? Function()?  invited,TResult? Function()?  applied,TResult? Function()?  rejected,TResult? Function()?  left,TResult? Function( bool byOperator)?  removed,TResult? Function( bool byOperator)?  banned,TResult? Function( PlatformInt64 atMs)?  dissolved,}) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function()?  member,TResult? Function()?  invited,TResult? Function()?  applied,TResult? Function()?  rejected,TResult? Function()?  left,TResult? Function( JoinLimit? limit,  int? max)?  joinUndone,TResult? Function( bool byOperator)?  removed,TResult? Function( bool byOperator)?  banned,TResult? Function( PlatformInt64 atMs)?  dissolved,}) {final _that = this;
 switch (_that) {
 case CommunityState_Member() when member != null:
 return member();case CommunityState_Invited() when invited != null:
 return invited();case CommunityState_Applied() when applied != null:
 return applied();case CommunityState_Rejected() when rejected != null:
 return rejected();case CommunityState_Left() when left != null:
-return left();case CommunityState_Removed() when removed != null:
+return left();case CommunityState_JoinUndone() when joinUndone != null:
+return joinUndone(_that.limit,_that.max);case CommunityState_Removed() when removed != null:
 return removed(_that.byOperator);case CommunityState_Banned() when banned != null:
 return banned(_that.byOperator);case CommunityState_Dissolved() when dissolved != null:
 return dissolved(_that.atMs);case _:
@@ -2162,6 +2168,78 @@ String toString() {
 
 
 
+
+/// @nodoc
+
+
+class CommunityState_JoinUndone extends CommunityState {
+  const CommunityState_JoinUndone({this.limit, this.max}): super._();
+  
+
+/// Which limit; `None` for one this version does not know.
+ final  JoinLimit? limit;
+/// The most the server allows, if it said so.
+ final  int? max;
+
+/// Create a copy of CommunityState
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$CommunityState_JoinUndoneCopyWith<CommunityState_JoinUndone> get copyWith => _$CommunityState_JoinUndoneCopyWithImpl<CommunityState_JoinUndone>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is CommunityState_JoinUndone&&(identical(other.limit, limit) || other.limit == limit)&&(identical(other.max, max) || other.max == max));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,limit,max);
+}
+
+@override
+String toString() {
+    return 'CommunityState.joinUndone(limit: $limit, max: $max)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $CommunityState_JoinUndoneCopyWith<$Res> implements $CommunityStateCopyWith<$Res> {
+  factory $CommunityState_JoinUndoneCopyWith(CommunityState_JoinUndone value, $Res Function(CommunityState_JoinUndone) _then) = _$CommunityState_JoinUndoneCopyWithImpl;
+@useResult
+$Res call({
+ JoinLimit? limit, int? max
+});
+
+
+
+
+}
+/// @nodoc
+class _$CommunityState_JoinUndoneCopyWithImpl<$Res>
+    implements $CommunityState_JoinUndoneCopyWith<$Res> {
+  _$CommunityState_JoinUndoneCopyWithImpl(this._self, this._then);
+
+  final CommunityState_JoinUndone _self;
+  final $Res Function(CommunityState_JoinUndone) _then;
+
+/// Create a copy of CommunityState
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? limit = freezed,Object? max = freezed,}) {
+  return _then(CommunityState_JoinUndone(
+limit: freezed == limit ? _self.limit : limit // ignore: cast_nullable_to_non_nullable
+as JoinLimit?,max: freezed == max ? _self.max : max // ignore: cast_nullable_to_non_nullable
+as int?,
+  ));
+}
+
+
+}
 
 /// @nodoc
 

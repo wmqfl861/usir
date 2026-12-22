@@ -10,10 +10,12 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::task::Poll;
 use std::time::Duration;
 
 use async_trait::async_trait;
 use futures::FutureExt;
+use futures::future::BoxFuture;
 use futures::stream::BoxStream;
 use serde_json::json;
 use usir_testkit::archive::MemoryArchive;
@@ -27,7 +29,7 @@ use usir_types::matrix::{
 use usir_types::{CryptoGateway, DeviceId, EventId, MatrixGateway, RoomId, Timestamp, UserId};
 
 use super::*;
-use crate::events::ChannelKind;
+use crate::events::{ChannelKind, JoinLimit};
 use crate::flows::tests::Recorder;
 use crate::invites::CHAT_FALLBACK_AFTER;
 use crate::roles::Role;
@@ -297,8 +299,8 @@ impl Community {
         member
     }
 
-    /// A member whose joins fail with a network error while `failing` says.
-    async fn flaky_member(&self, localpart: &str) -> (Member, Arc<AtomicU32>) {
+    /// A member whose joins fail as the knobs say.
+    async fn flaky_member(&self, localpart: &str) -> (Member, Knobs) {
         let knobs = Knobs::default();
         let client = Flaky {
             inner: self.server.logged_in_client(localpart).await,
@@ -310,7 +312,7 @@ impl Community {
             self.clock.clone(),
             user(localpart),
         );
-        (member, knobs.joins_to_fail)
+        (member, knobs)
     }
 }
 
@@ -410,6 +412,26 @@ const UNSET: [Option<KeyRule>; 4] = [const { None }; 4];
 struct Knobs {
     /// Joins that fail with a network error, counting down.
     joins_to_fail: Arc<AtomicU32>,
+    /// Joins that the account's server refuses because it is in as many
+    /// communities as it may be, counting down.
+    joins_over_limit: Arc<AtomicU32>,
+    /// The service account that takes the member out of the space when the
+    /// app comes to the first channel, as for a join over a limit.
+    undoes_join: Arc<std::sync::Mutex<Option<(FakeMatrixClient, RoomId)>>>,
+    /// The channel whose server has not heard yet, at the next join, that
+    /// the member is in the space again, while this device's last sync still
+    /// has how they left it before.
+    not_heard_yet: Arc<std::sync::Mutex<Option<RoomId>>>,
+    /// The device's last sync is from before the join.
+    behind: Arc<AtomicBool>,
+    /// Joins by the join rule tried.
+    joins_tried: Arc<AtomicU32>,
+    /// Invitations without history that the server answers with a rate
+    /// limit of [`LIMIT`], counting down.
+    invites_limited: Arc<AtomicU32>,
+    /// Invitations without history that the server refuses because the
+    /// community is full, counting down.
+    invites_over_limit: Arc<AtomicU32>,
     /// History invites the server refuses over the account's daily budget
     /// of system files (413 `M_TOO_LARGE`), counting down.
     bundles_to_fail: Arc<AtomicU32>,
@@ -435,6 +457,13 @@ impl Default for Knobs {
     fn default() -> Self {
         Self {
             joins_to_fail: Arc::new(AtomicU32::new(0)),
+            joins_over_limit: Arc::new(AtomicU32::new(0)),
+            undoes_join: Arc::new(std::sync::Mutex::new(None)),
+            not_heard_yet: Arc::new(std::sync::Mutex::new(None)),
+            behind: Arc::new(AtomicBool::new(false)),
+            joins_tried: Arc::new(AtomicU32::new(0)),
+            invites_limited: Arc::new(AtomicU32::new(0)),
+            invites_over_limit: Arc::new(AtomicU32::new(0)),
             bundles_to_fail: Arc::new(AtomicU32::new(0)),
             limited: Arc::new(AtomicU32::new(0)),
             history_until_offline: Arc::new(AtomicU32::new(u32::MAX)),
@@ -486,6 +515,28 @@ impl Flaky {
         if count_down(&self.knobs.joins_to_fail) {
             return Err(usir_types::UsirError::network("join: connection reset"));
         }
+        Self::over_limit(&self.knobs.joins_over_limit)
+    }
+
+    /// Over the members of a community or the communities of an account.
+    fn over_limit(counter: &AtomicU32) -> usir_types::Result<()> {
+        if count_down(counter) {
+            return Err(usir_types::UsirError::new(
+                usir_types::ErrorKind::Forbidden,
+                "USIR_COMMUNITY_LIMIT_EXCEEDED",
+                "HTTP 403",
+            ));
+        }
+        Ok(())
+    }
+
+    fn limit(counter: &AtomicU32) -> usir_types::Result<()> {
+        if count_down(counter) {
+            return Err(
+                usir_types::UsirError::new(usir_types::ErrorKind::RateLimited, "M_LIMIT_EXCEEDED", "HTTP 429")
+                    .with_retry_after_ms(LIMIT.as_millis() as u64),
+            );
+        }
         Ok(())
     }
 }
@@ -511,6 +562,8 @@ impl MatrixGateway for Flaky {
         self.inner.create_room(request).await
     }
     async fn invite(&self, room: &RoomId, user: &UserId) -> usir_types::Result<()> {
+        Self::limit(&self.knobs.invites_limited)?;
+        Self::over_limit(&self.knobs.invites_over_limit)?;
         self.inner.invite(room, user).await
     }
     async fn invite_with_history(&self, room: &RoomId, user: &UserId, since: Timestamp) -> usir_types::Result<()> {
@@ -520,12 +573,7 @@ impl MatrixGateway for Flaky {
         if offline {
             return Err(usir_types::UsirError::network("upload: connection reset"));
         }
-        if count_down(&self.knobs.limited) {
-            return Err(
-                usir_types::UsirError::new(usir_types::ErrorKind::RateLimited, "M_LIMIT_EXCEEDED", "HTTP 429")
-                    .with_retry_after_ms(LIMIT.as_millis() as u64),
-            );
-        }
+        Self::limit(&self.knobs.limited)?;
         if count_down(&self.knobs.bundles_to_fail) {
             return Err(usir_types::UsirError::new(
                 usir_types::ErrorKind::InvalidInput,
@@ -548,7 +596,24 @@ impl MatrixGateway for Flaky {
         self.inner.leave(room).await
     }
     async fn join_via(&self, room: &RoomId, via: &[String]) -> usir_types::Result<()> {
+        self.knobs.joins_tried.fetch_add(1, Ordering::SeqCst);
         self.fail()?;
+        let undo = {
+            let mut undo = self.knobs.undoes_join.lock().unwrap();
+            undo.take_if(|(_, space)| space != room)
+        };
+        if let Some((service, space)) = undo {
+            let me = self.inner.session().expect("logged in").user_id;
+            service.kick(&space, &me, None).await?;
+        }
+        let refuses = self.knobs.not_heard_yet.lock().unwrap().take_if(|r| r == room);
+        if refuses.is_some() {
+            return Err(usir_types::UsirError::new(
+                usir_types::ErrorKind::Forbidden,
+                RESTRICTED_JOIN_DENIED,
+                "join: HTTP 403",
+            ));
+        }
         self.inner.join_via(room, via).await
     }
     async fn knock(&self, room: &RoomId, via: &[String], reason: Option<&str>) -> usir_types::Result<()> {
@@ -564,6 +629,11 @@ impl MatrixGateway for Flaky {
         self.inner.unban(room, user, reason).await
     }
     async fn state(&self, room: &RoomId, event_type: &str, state_key: &str) -> usir_types::Result<Option<Value>> {
+        let own =
+            event_type == "m.room.member" && Some(state_key) == self.session().as_ref().map(|s| s.user_id.as_str());
+        if own && self.knobs.behind.load(Ordering::SeqCst) {
+            return Ok(Some(json!({ "membership": "leave" })));
+        }
         self.inner.state(room, event_type, state_key).await
     }
     async fn room_state(&self, room: &RoomId) -> usir_types::Result<Vec<RoomEvent>> {
@@ -1313,6 +1383,239 @@ async fn removals_say_who_made_them() {
     assert!(bob.view(&c).actions.is_empty());
 }
 
+/// `sender` changes the membership of `member` in the space, as a sync
+/// brings it. `FakeMatrix` does not tell an applicant how the application
+/// ended.
+fn membership_event(c: &Community, member: &UserId, sender: &UserId, membership: &str) -> SyncItem {
+    SyncItem::Timeline(RoomEvent {
+        room_id: c.space.clone(),
+        event_id: EventId::new(format!("${membership}")),
+        sender: sender.clone(),
+        event_type: "m.room.member".into(),
+        state_key: Some(member.as_str().to_owned()),
+        origin_server_ts: c.clock.now(),
+        content: json!({ "membership": membership }),
+        encryption: EventEncryption::Plain,
+    })
+}
+
+#[tokio::test]
+async fn leaving_and_applying_again_at_once_is_an_application() {
+    let c = Community::new("approval").await;
+    for (name, restart) in [("bob", false), ("carol", true)] {
+        let mut bob = c.insider(name).await;
+        bob.engine.leave(&c.space).await.unwrap();
+        bob.engine.apply(c.here(), Some("还是想加入")).await.unwrap();
+        if restart {
+            bob = bob.restart(&c).await;
+            bob.engine.start().await.unwrap();
+        }
+        // Only now a sync brings the leave.
+        let items = bob.client.sync_once(Duration::ZERO).await.unwrap();
+        let left = |item: &&SyncItem| {
+            matches!(item, SyncItem::Timeline(event) if event.room_id == c.space
+                && event.state_key.as_deref() == Some(bob.id.as_str())
+                && event.content["membership"] == "leave")
+        };
+        let old = items.iter().find(left).expect("the leave comes with the sync");
+        bob.engine.handle(old).await.unwrap();
+        assert_eq!(bob.view(&c).state, CommunityState::Applied, "{name}");
+
+        // Once: the next leave ends this application, for example where the
+        // account is used elsewhere.
+        if restart {
+            bob = bob.restart(&c).await;
+            bob.engine.start().await.unwrap();
+        }
+        assert_eq!(bob.view(&c).state, CommunityState::Applied, "{name}");
+        let left = membership_event(&c, &bob.id, &bob.id, "leave");
+        bob.engine.handle(&left).await.unwrap();
+        assert_eq!(bob.view(&c).state, CommunityState::Left, "{name}");
+    }
+}
+
+#[tokio::test]
+async fn a_refusal_right_after_applying_again_counts() {
+    let c = Community::new("approval").await;
+    let bob = c.insider("bob").await;
+    bob.engine.leave(&c.space).await.unwrap();
+    bob.engine.apply(c.here(), None).await.unwrap();
+    // The sync names only the last leave, which the owner made.
+    let refused = membership_event(&c, &bob.id, &user("owner"), "leave");
+    bob.engine.handle(&refused).await.unwrap();
+    assert_eq!(bob.view(&c).state, CommunityState::Rejected);
+    // No leave of this device is still to come.
+    bob.engine.apply(c.here(), None).await.unwrap();
+    let left = membership_event(&c, &bob.id, &bob.id, "leave");
+    bob.engine.handle(&left).await.unwrap();
+    assert_eq!(bob.view(&c).state, CommunityState::Left);
+}
+
+#[tokio::test]
+async fn an_application_withdrawn_at_once_stays_withdrawn() {
+    let c = Community::new("approval").await;
+    let bob = c.insider("bob").await;
+    bob.engine.leave(&c.space).await.unwrap();
+    // The events of an application and of its withdrawal come with one sync,
+    // when both are done.
+    for membership in ["knock", "leave"] {
+        let old = membership_event(&c, &bob.id, &bob.id, membership);
+        bob.engine.handle(&old).await.unwrap();
+        assert_eq!(bob.view(&c).state, CommunityState::Left, "{membership}");
+    }
+    // An application this device learns of only now is a new one.
+    let applied = membership_event(&c, &bob.id, &bob.id, "knock");
+    bob.engine.handle(&applied).await.unwrap();
+    assert_eq!(bob.view(&c).state, CommunityState::Applied);
+}
+
+/// The leave that undoes `member`'s join, as the community's server or the
+/// member's own writes it (`error` of `org.usir.cause`).
+fn undone(c: &Community, member: &UserId, sender: &UserId, limit: &str, max: u32) -> SyncItem {
+    let error = json!({ "errcode": "USIR_COMMUNITY_LIMIT_EXCEEDED", "limit": limit, "max": max });
+    SyncItem::Timeline(RoomEvent {
+        room_id: c.space.clone(),
+        event_id: EventId::new("$undone"),
+        sender: sender.clone(),
+        event_type: "m.room.member".into(),
+        state_key: Some(member.as_str().to_owned()),
+        origin_server_ts: c.clock.now(),
+        content: json!({
+            "membership": "leave",
+            events::CAUSE_FIELD: { "v": 1, "event_id": "$join", "error": error },
+        }),
+        encryption: EventEncryption::Plain,
+    })
+}
+
+#[tokio::test]
+async fn a_join_that_a_server_undid_shows_why_until_the_member_joins_again() {
+    let c = Community::new("open").await;
+    for (name, sender, limit, max, reached) in [
+        // The community's server, for a member of another one.
+        ("bob", user("usir-service"), "members", 5000, JoinLimit::Members),
+        // The member's own server, in the member's name.
+        (
+            "carol",
+            user("carol"),
+            "joined_communities",
+            200,
+            JoinLimit::JoinedCommunities,
+        ),
+    ] {
+        let member = c.member(name).await;
+        member.engine.join(c.here()).await.unwrap();
+        assert_eq!(member.view(&c).state, CommunityState::Member, "{name}");
+        c.service.kick(&c.space, &member.id, None).await.unwrap();
+        let updates = member.engine.handle(&undone(&c, &member.id, &sender, limit, max)).await;
+        assert!(changed(&updates.unwrap(), &c.space), "{name}");
+        let undone = CommunityState::JoinUndone {
+            limit: Some(reached),
+            max: Some(max),
+        };
+        assert_eq!(member.view(&c).state, undone, "{name}");
+        assert_eq!(member.view(&c).since, Some(c.clock.now()), "{name}");
+        assert!(member.view(&c).actions.is_empty(), "{name}");
+
+        // Still so after a restart, until the member joins again.
+        let member = member.restart(&c).await;
+        member.engine.start().await.unwrap();
+        assert_eq!(member.view(&c).state, undone, "{name}");
+        member.engine.join(c.here()).await.unwrap();
+        assert_eq!(member.view(&c).state, CommunityState::Member, "{name}");
+        assert_eq!(member.view(&c).since, None, "{name}");
+        member.engine.leave(&c.space).await.unwrap();
+        assert_eq!(member.view(&c).state, CommunityState::Left, "{name}");
+    }
+}
+
+#[tokio::test]
+async fn applying_after_an_undone_join_is_an_application() {
+    let c = Community::new("approval").await;
+    let bob = c.insider("bob").await;
+    c.service.kick(&c.space, &bob.id, None).await.unwrap();
+    let full = undone(&c, &bob.id, &user("usir-service"), "members", 5000);
+    bob.engine.handle(&full).await.unwrap();
+    assert!(matches!(bob.view(&c).state, CommunityState::JoinUndone { .. }));
+    bob.engine.apply(c.here(), None).await.unwrap();
+    assert_eq!(bob.view(&c).state, CommunityState::Applied);
+}
+
+#[tokio::test]
+async fn a_member_removed_right_after_joining_asks_no_further_channel() {
+    let c = Community::new("open").await;
+    let (bob, knobs) = c.flaky_member("bob").await;
+    *knobs.undoes_join.lock().unwrap() = Some((c.service.clone(), c.space.clone()));
+    // The first channel refuses him; without a wait he learns that he is
+    // out of the space, and leaves the other channels alone.
+    let mut join = Box::pin(bob.engine.join(c.elsewhere()));
+    let joined = futures::poll!(join.as_mut());
+    assert!(matches!(joined, Poll::Ready(Ok(_))), "{joined:?}");
+    drop(join);
+    assert_eq!(knobs.joins_tried.load(Ordering::SeqCst), 2, "the space and one channel");
+    bob.settle().await;
+    assert!(matches!(bob.view(&c).state, CommunityState::Removed { .. }));
+
+    // He may try again, and joins the channels then.
+    bob.engine.join(c.elsewhere()).await.unwrap();
+    for (key, ..) in CHANNELS {
+        assert_eq!(bob.access(&c, key), full(), "{key}");
+    }
+}
+
+#[tokio::test]
+async fn an_old_leave_does_not_keep_a_member_out_of_the_channels() {
+    let c = Community::new("open").await;
+    let (bob, knobs) = c.flaky_member("bob").await;
+    bob.engine.join(c.elsewhere()).await.unwrap();
+    bob.engine.leave(&c.space).await.unwrap();
+    bob.settle().await;
+
+    // He joins again. The first channel's server has not heard of it, and
+    // neither has this device's last sync: that he is out of the space by
+    // it is how he left before.
+    *knobs.not_heard_yet.lock().unwrap() = Some(c.room("general").clone());
+    knobs.behind.store(true, Ordering::SeqCst);
+    let mut join = Box::pin(bob.engine.join(c.elsewhere()));
+    assert!(matches!(futures::poll!(join.as_mut()), Poll::Ready(Ok(_))));
+    drop(join);
+    assert_eq!(bob.view(&c).state, CommunityState::Member);
+    assert_eq!(bob.access(&c, "general"), ChannelAccess::NotJoined);
+
+    // The sync with the join lets him into every channel.
+    knobs.behind.store(false, Ordering::SeqCst);
+    bob.settle().await;
+    for (key, ..) in CHANNELS {
+        assert_eq!(bob.access(&c, key), full(), "{key}");
+    }
+}
+
+#[tokio::test]
+async fn channels_that_let_nobody_in_are_tried_again_after_joining_anew() {
+    let c = Community::new("open").await;
+    let bob = c.member("bob").await;
+    let general = c.room("general");
+    let rule = c.service.state(general, "m.room.join_rules", "").await.unwrap();
+    let set_rule = |content: Value| {
+        c.service
+            .send_state(general, StateEvent::new("m.room.join_rules", content))
+    };
+    set_rule(json!({ "join_rule": "invite" })).await.unwrap();
+    bob.engine.join(c.elsewhere()).await.unwrap();
+    assert_eq!(bob.access(&c, "general"), ChannelAccess::NotJoined);
+    assert_eq!(bob.access(&c, "talk"), full());
+
+    // Not asked again and again while he stays.
+    set_rule(rule.expect("the channel's join rule")).await.unwrap();
+    c.write_status(&[]).await;
+    bob.settle().await;
+    assert_eq!(bob.access(&c, "general"), ChannelAccess::NotJoined);
+    // Out and in again: everything is tried anew.
+    bob.engine.leave(&c.space).await.unwrap();
+    bob.engine.join(c.elsewhere()).await.unwrap();
+    assert_eq!(bob.access(&c, "general"), full());
+}
+
 #[tokio::test]
 async fn ordinary_members_get_handles_and_no_account_ids() {
     let c = Community::new("open").await;
@@ -1347,6 +1650,34 @@ async fn ordinary_members_get_handles_and_no_account_ids() {
     owner.engine.adopt(c.here()).await.unwrap();
     let list = owner.engine.members(&c.space).unwrap();
     assert!(list.iter().all(|m| m.user_id.is_some()));
+}
+
+#[tokio::test]
+async fn an_approved_applicant_is_listed_as_invited_until_they_join() {
+    let c = Community::new("approval").await;
+    let owner = c.owner_app().await;
+    let carol = c.insider("carol").await;
+    let bob = c.cross_signed_member("bob").await;
+    let listed = |viewer: &Member| {
+        let list = viewer.engine.members(&c.space).unwrap();
+        let entry = list
+            .into_iter()
+            .find(|m| viewer.engine.member(&c.space, &m.handle).as_ref() == Some(&bob.id));
+        entry.map(|m| m.invited)
+    };
+    bob.engine.apply(c.here(), None).await.unwrap();
+    owner.settle().await;
+    assert_eq!(listed(&owner), None);
+    owner.engine.approve(&c.space, &bob.id, &()).await.unwrap();
+    for (joined, invited) in [(false, Some(true)), (true, Some(false))] {
+        if joined {
+            bob.settle().await;
+        }
+        for viewer in [&owner, &carol] {
+            viewer.settle().await;
+            assert_eq!(listed(viewer), invited, "{}, joined: {joined}", viewer.id);
+        }
+    }
 }
 
 #[tokio::test]
@@ -1418,10 +1749,10 @@ async fn kinds_follow_the_channel_list() {
 #[tokio::test]
 async fn an_approval_that_could_not_be_accepted_is_tried_again() {
     let c = Community::new("approval").await;
-    let (carol, failing) = c.flaky_member("carol").await;
+    let (carol, knobs) = c.flaky_member("carol").await;
     carol.engine.apply(c.here(), None).await.unwrap();
     c.owner.invite(&c.space, &carol.id).await.unwrap();
-    failing.store(1, Ordering::SeqCst);
+    knobs.joins_to_fail.store(1, Ordering::SeqCst);
     carol.settle().await;
     assert_eq!(carol.view(&c).state, CommunityState::Applied);
     let retry = c.clock.now().saturating_add(RETRY_AFTER);
@@ -1442,12 +1773,12 @@ async fn an_approval_that_could_not_be_accepted_is_tried_again() {
 #[tokio::test]
 async fn invitations_not_accepted_yet_survive_a_restart() {
     let c = Community::new("approval").await;
-    let (carol, failing) = c.flaky_member("carol").await;
+    let (carol, knobs) = c.flaky_member("carol").await;
     carol.engine.apply(c.here(), None).await.unwrap();
     c.owner.invite(&c.space, &carol.id).await.unwrap();
     carol.settle().await;
     // The channel invitation arrives, and the network drops right then.
-    failing.store(1, Ordering::SeqCst);
+    knobs.joins_to_fail.store(1, Ordering::SeqCst);
     c.owner.invite(c.room("announcements"), &carol.id).await.unwrap();
     carol.settle().await;
     assert!(matches!(
@@ -1465,7 +1796,7 @@ async fn invitations_not_accepted_yet_survive_a_restart() {
 #[tokio::test]
 async fn own_joins_that_failed_are_tried_again() {
     let c = Community::new("open").await;
-    let (bob, failing) = c.flaky_member("bob").await;
+    let (bob, knobs) = c.flaky_member("bob").await;
     bob.engine.join(c.elsewhere()).await.unwrap();
     bob.settle().await;
     // A channel created later; its first join attempt fails.
@@ -1487,7 +1818,7 @@ async fn own_joins_that_failed_are_tried_again() {
         )
         .await
         .unwrap();
-    failing.store(1, Ordering::SeqCst);
+    knobs.joins_to_fail.store(1, Ordering::SeqCst);
     c.write_status(&[]).await;
     bob.settle().await;
     assert_eq!(bob.access(&c, "news"), ChannelAccess::NotJoined);
@@ -2121,6 +2452,87 @@ async fn an_approval_stops_for_a_member_who_is_gone() {
         assert!(!owner.engine.waiting(&c.space).unwrap()[0].continued_here, "{how}");
         assert_eq!(owner.engine.next_deadline(), None, "{how}");
     }
+}
+
+#[tokio::test]
+async fn an_application_gone_while_its_approval_waits_is_not_approved() {
+    let c = Community::new("approval").await;
+    let (owner, knobs) = c.owner_app_flaky().await;
+    for how in ["approved", "invited"] {
+        let member = c.cross_signed_member(how).await;
+        member.engine.apply(c.here(), None).await.unwrap();
+        owner.settle().await;
+        // The invitation into the space has to wait.
+        knobs.invites_limited.store(1, Ordering::SeqCst);
+        let mut approval: BoxFuture<'_, _> = match how {
+            "invited" => Box::pin(owner.engine.invite(&c.space, &member.id, &())),
+            _ => Box::pin(owner.engine.approve(&c.space, &member.id, &())),
+        };
+        assert!(futures::poll!(approval.as_mut()).is_pending(), "{how}");
+        // Turned down by another admin. Withdrawn, which FakeMatrix cannot
+        // do, it is gone from the owner's app the same way.
+        c.owner.kick(&c.space, &member.id, None).await.unwrap();
+        owner.settle().await;
+        assert!(owner.engine.applications(&c.space).unwrap().is_empty(), "{how}");
+
+        c.clock.advance(LIMIT);
+        let ended = approval.await;
+        let now = membership_in(&c.owner, &c.space, &member.id).await;
+        if how == "invited" {
+            // Asked in on purpose, applied or not.
+            assert_eq!(ended.unwrap().stopped, None);
+            assert_eq!(now, Some(Membership::Invite));
+        } else {
+            assert_eq!(ended.unwrap_err().kind, ErrorKind::NotFound, "{how}");
+            assert_eq!(now, Some(Membership::Leave), "{how}");
+            assert_eq!(owner.engine.next_deadline(), None, "{how}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_full_community_leaves_the_application_waiting() {
+    let c = Community::new("approval").await;
+    let (owner, knobs) = c.owner_app_flaky().await;
+    let carol = c.cross_signed_member("carol").await;
+    carol.engine.apply(c.here(), None).await.unwrap();
+    owner.settle().await;
+    knobs.invites_over_limit.store(1, Ordering::SeqCst);
+    let refused = owner.engine.approve(&c.space, &carol.id, &()).await.unwrap_err();
+    assert_eq!(refused.code, "USIR_COMMUNITY_LIMIT_EXCEEDED");
+    assert_eq!(owner.engine.applications(&c.space).unwrap().len(), 1);
+    // This device does not go on with it: nothing went out.
+    assert_eq!(knobs.history_tries(), 0);
+    assert_eq!(owner.engine.next_deadline(), None);
+
+    // Somebody left: the same application is approved.
+    let sent = owner.engine.approve(&c.space, &carol.id, &()).await.unwrap();
+    assert_eq!((sent.invited.len(), sent.stopped), (CHANNELS.len(), None));
+    carol.settle().await;
+    assert_eq!(carol.view(&c).state, CommunityState::Member);
+}
+
+#[tokio::test]
+async fn an_approval_that_cannot_be_accepted_shows_as_an_invitation() {
+    let c = Community::new("approval").await;
+    let (carol, knobs) = c.flaky_member("carol").await;
+    carol.engine.apply(c.here(), None).await.unwrap();
+    // Meanwhile she joined as many communities as her server lets her.
+    knobs.joins_over_limit.store(1, Ordering::SeqCst);
+    c.owner.invite(&c.space, &carol.id).await.unwrap();
+    let updates = carol.settle().await;
+    assert!(changed(&updates, &c.space));
+    assert_eq!(carol.view(&c).state, CommunityState::Invited);
+    // Nothing to try again on its own, also after a restart.
+    assert_eq!(carol.engine.next_deadline(), None);
+    let carol = carol.restart(&c).await;
+    carol.engine.start().await.unwrap();
+    carol.settle().await;
+    assert_eq!(carol.view(&c).state, CommunityState::Invited);
+
+    // Out of another community, she accepts it herself.
+    carol.engine.join(c.here()).await.unwrap();
+    assert_eq!(carol.view(&c).state, CommunityState::Member);
 }
 
 #[tokio::test]
