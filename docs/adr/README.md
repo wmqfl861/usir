@@ -13,7 +13,7 @@
 | --- | --- | --- |
 | [0001](0001-ci-work-package-and-ownership.md) | CI 怎样判断 PR 属于哪个工作包，以及文件归属的规则 | 已采纳 |
 | [0002](0002-community-space-is-the-source-of-truth.md) | 社群的空间是唯一的事实来源：两层校验，被拒的设置改回 | 提议 |
-| [0003](0003-report-evidence-decryption.md) | 举报证据由服务器用举报人提交的密钥解密核对 | 提议 |
+| [0003](0003-report-evidence-decryption.md) | 举报证据由服务器用举报人提交的密钥解密核对，只交被举报的那几条消息各自的密钥 | 提议 |
 | [0004](0004-server-blocking.md) | 屏蔽服务器和互通探测用 Synapse 的模块回调实现，以及它挡不住的范围 | 提议 |
 | [0005](0005-usage-limits.md) | 用量上限由掌握计数的子包执行，低档额度由 governance 统一给出 | 提议 |
 | [0006](0006-three-target-build.md) | 三端编译：aws-lc、一份 SQLCipher、各平台的 libcrypto，以及 App 的打包 | 已采纳 |
