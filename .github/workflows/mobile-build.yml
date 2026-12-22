@@ -324,8 +324,10 @@ jobs:
   report:
     name: report
     needs: [android, ios]
-    # A job that ran into its time limit ends as cancelled, not failed.
-    if: always() && github.event_name == 'push' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))
+    # Whatever became of them: a job that ran into its time limit ends as
+    # cancelled, and for one that never got a machine neither 'failure' nor
+    # 'cancelled' was here to be found (ios in run 51047824570).
+    if: always() && github.event_name == 'push' && (needs.android.result != 'success' || needs.ios.result != 'success')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

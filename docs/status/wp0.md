@@ -38,7 +38,8 @@ WP0 分三段：骨架（本线程）、0A 接口约定和服务器底座（本�
 - 签名的测试向量补上严格核对的三条反例（#276，WP4 托办，#165 的评审）：混合阶的公钥（只有乘余因子的核对能过）、y 写成 p + 1 的单位元当公钥（OpenSSL 会收）和当 R，结果都是 `bad_signature`；`tools/tests/test_testvectors.py` 用自己的曲线运算核对这三条是怎样构造的。参考实现读 JSON 原文时查 128 层，超长的整数和嵌套过深的原文答原因码，不再抛别的异常。向量文件归 WP4，这个 PR 由 WP4 合并。
 - 规范 JSON 的测试向量加上层数和超长整数（#277，WP4 托办，WP10 建议；server 由 WP1 的 #275、#283 跟上）：对象和数组交替嵌套 128 层合法、129 层 `invalid_json`，5000 位的整数 `integer_out_of_range`。参考实现读的时候就数层数、超长的整数留到规范化时报，几处错误同时出现时和核心的解析器报的一样（WP4 审核 #276、#277 时的差分测试），`tools/tests/test_usir_ref.py` 记下这些组合。向量文件归 WP4，这个 PR 由 WP4 用 4 个随机种子共 8 万个输入复跑差分测试、全部一致后合并。
 - CI 拉镜像（#91）：2026-12-16 起 Docker Hub 拒绝 GitHub 运行器自带的登录，起开发环境的任务全部失败。现在这些任务先跑 `tools/dev/ci-docker-mirror.sh`，退出那个登录、匿名经 Google 的镜像站 `mirror.gcr.io` 拉取；以后新加这样的任务也照做（见 `CONTRIBUTING.md`）。
-- 一键安装的检查（WP1 的 #92 之后）：server 流水线的 install 在新的 Ubuntu 运行器上跑 `server/deploy/install.sh`（`--tls internal`、一个邀请码），退出码 0 表示装好且自检全部通过，最后 `docker compose down -v` 清理。偶尔运行器上 TCP 443 已被别的程序占着，安装脚本拒绝开始（#120）；失败时这个任务列出监听端口的程序（#121），查明之前重跑即可。装好以后接着跑 WP1 的 `tests/e2e/wp1/backup_restore.sh`（WP1 的 #385 之后，#387，约 1 分钟）：备份、从备份恢复到同一个目录、两台设备跨过恢复照常收消息，再模拟一次升级，先备份旧版本。这个脚本和它用的 `restore_clients.py` 改动时也触发 server 流水线。
+- 一键安装的检查（WP1 的 #92 之后）：server 流水线的 install 在新的 Ubuntu 运行器上跑 `server/deploy/install.sh`（`--tls internal`、一个邀请码），退出码 0 表示装好且自检全部通过，最后 `docker compose down -v` 清理。装好以后接着在这台服务器上跑 WP1 的两个检查，各约 1 分钟。`tests/e2e/wp1/backup_restore.sh`（WP1 的 #385 之后，#387）：备份、从备份恢复到同一个目录、两台设备跨过恢复照常收消息，再模拟一次升级，先备份旧版本。`tests/e2e/wp1/push_gateway.sh`（WP1 的 #420 之后，#TBD）：打开推送网关、经它发 UnifiedPush 的推送、查日志，再把它去掉。这两个脚本和它们用的 `restore_clients.py`、`push_gateway.py` 改动时也触发 server 流水线。
+- 运行器的 TCP 443 被占着时换一台装（#120，#TBD）：到 2026-12-22 为止跑完的 210 次 install 里有 5 次失败，都是同一个原因：GitHub 平台自己的程序 `outbound-proxy` 从开机起就占着 443，安装脚本要独占它。这个程序不是我们的，运行器往外的连接可能要经过它，所以不去停它。现在 install 开头先查一次（`tools/ci/tcp-443.sh`），被占着就什么也不装，由 `install-again` 在另一台运行器上做同样的步骤；步骤只写一份，用 YAML 的锚点共用。合并前在一个临时分支上故意占住第一台的 443 试过（运行 51054525372）：第一台几秒就让开，第二台从头装好，两个检查都通过。第二台也被占着时，任务失败并写明原因，重跑即可。
 - 在重新终结 TLS 的代理后面构建目录服务（#90，WP10 的 #99 配合）：`USIR_DEV_BUILD_CA=<代理的 CA 证书包> tools/dev/env.sh up`，证书包作为构建密钥交给 cargo，不进镜像。0B 的开发容器就在这样的代理后面。
 - CI 的服务容器（#101）：运行器在任何步骤之前就带着自己的凭据拉服务容器，`directory.yml` 的 PostgreSQL 改从 `mirror.gcr.io` 拉，摘要不变。
 - 管理后台的网页（WP10 的 #109 之后，[ADR 0007](../adr/0007-admin-console.md)）：web 流水线查许可、`npm ci`、tsc 和 Biome、Vitest、构建；开发环境的 `admin-ui` 从源码构建网页，拷进卷后由 hs1、hs2 只读挂上、在 `/admin/` 提供，网页更新时两台 Synapse 自动重启；冒烟测试经入口代理核对 `/admin/` 的安全头和缓存。WP10 在浏览器里的检查（#122）每晚跑，排在批量批准之后，用配置基线的限速。
@@ -50,6 +51,7 @@ WP0 分三段：骨架（本线程）、0A 接口约定和服务器底座（本�
 - 开发环境的日志（#95，WP1 发现的）：入口代理只留证书管理的日志，失败请求的 `http.log.error` 带客户端地址和请求头，不再记；coturn 加了 `simple-log`，否则它会改写容器里 `/var/tmp` 下的日志文件，会话行带客户端地址；不写日志的三行挪到配置最前面（#98）。
 - 联邦的退避（#161，WP2 发现的）：Synapse 连不上对方时暂停向它发请求，默认 10 分钟起，记在数据库里。各套件重启服务器的那几秒里，另一台的请求得到入口代理的 502，之后的加入房间就失败。开发环境改成 2 秒起、最多 30 秒；`tools/tests/test_dev_config.py` 检查开发环境的配置文件不替换基线的顶层键。
 - 每晚的 5000 人社群模拟（#189，WP1 的 #183 之后）：按开发计划的验证门槛表，验证 14 的 `resources.py` 和 `federation_burst.py` 每晚在 e2e-nightly 的另一个任务里跑，和端到端套件并行，约一个半小时，结果的 JSON 行留作运行的附件。GitHub 的定时任务可能晚几个小时才开始，第一次定时运行就比 18:17 UTC 晚了约 6 小时。
+- 手机编译没排到机器也建 issue（#TBD）：2026-12-22 主干的一次编译（运行 51047824570），iOS 的任务等了 15 分钟没有等到 macOS 的运行器，GitHub 把它取消了，`report` 却跳过了，没有建 issue：它的条件只认失败和取消，没有把这样的任务算进去。现在 android 和 ios 只要有一个不是通过就建。
 - 每天查一次安全公告（#380）：停工期间 matrix-sdk 0.20.0 新出了六条公告（RUSTSEC-2026-0699 到 0704，修正版本 0.20.1），主干没有改动，所以没有流水线会报，2026-12-22 复工时才因为动到 `core/` 的 PR 都过不了 `core / deps` 发现。新的 `advisories.yml` 每天在主干上对 `core/` 和 `server/directory/` 跑 `cargo deny check advisories`，查出来就建 issue，打上 `wp0` 和负责方（WP3 或 WP10）的标签，同一条还没关就不再建。`tools/tests/test_ci_workflow.py` 检查仓库里每个 `deny.toml` 都查到。Python 和 npm 的依赖还没有这样的检查。
 
 0B 第一步（核心库底座）已合并的部分：
@@ -117,10 +119,11 @@ WP7 到 WP9 开启之前由 wp0 代管（`OWNERS.yaml` 的 `caretakers`）。指
 
 C1 里已经有签名和 Mock 的部分，WP7 和 WP8 开工时可以直接对着做，用法写在 `core/usir-ffi/src/api/` 各文件的注释里，不另开 issue：私聊列表、请求、拉黑名单和每个私聊的传送设置（`ChatsApi`，WP5 的 #396），社群和目录（`CommunitiesApi`、`Community`、`DirectoryApi`，WP6 的 #377）。真实的核心库现在大多答 `Unsupported`。
 
-另有三条不是约定变更的 issue，同样留给各包：
+另有四条不是约定变更的 issue，同样留给各包：
 
 - #74 Android 上连 HTTPS 服务器之前要初始化证书校验（0B 提的），WP3 和 WP9。
 - #133 测量 App 的结果写成和 `mainland_probe.py` 一样的 JSON 行（验证 03），WP1 和 WP9。
+- #430 登记推送：推送网关（WP1 的 #420，[ADR 0012](../adr/0012-push-gateway.md)）之后，`contracts/events/push/pusher-data.schema.json` 要加 UnifiedPush 的 `endpoint`、`auth` 和 `events_only`，App 的配置要带网关的地址、VAPID 公钥和推送服务的名单，WP9。
 - #399 插件要用 NDK 28.2，每次手机编译都另外从 dl.google.com 下载（0B 提的，#397 缓存 Gradle 依赖时查出来的），WP9。安装包现在没有问题，不急。
 
 WP3 到 WP6 已在 2026-12-16 开启，原来列在这里指向它们的 issue 交给了各包，包括不是约定变更的 #6（RUSTSEC-2026-0502，WP3 和 0B）和 #76（频道加入被拒时的重试，WP6）。
