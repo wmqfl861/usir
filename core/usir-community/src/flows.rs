@@ -3,17 +3,21 @@
 //! The batches of Matrix calls behind joining and approving: one channel
 //! after another, with the waits of [`crate::retry`].
 //!
-//! Each flow takes the single Matrix call as a closure, so that `usir-core`
-//! wires it to the `MatrixGateway` (and to WP3's invitation with or without
-//! the history keys once it exists) and tests drive it without a server.
+//! Each flow takes the single Matrix call as a closure, which the engine
+//! wires to the `MatrixGateway` and tests drive without a server. A batch
+//! of invitations can take minutes: its [`Batch`] tells a [`Reporter`] how
+//! far it has come, and stops when that asks.
 
 use std::future::Future;
 use std::time::Duration;
 
+use async_trait::async_trait;
+use futures::future::select;
+use usir_types::error::codes;
 use usir_types::{Clock, ErrorKind, Result, UsirError};
 
 use crate::invites::{ListedChannel, PlannedInvite};
-use crate::retry::{RetryPolicy, RetryStats, with_retries};
+use crate::retry::{RetryPolicy, RetryStats, wait_after, with_retries};
 
 /// How joining one channel went.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -35,7 +39,7 @@ where
 {
     let mut out = Vec::with_capacity(channels.len());
     for channel in channels {
-        let outcome = with_retries(clock, &RetryPolicy::RESTRICTED_JOIN, || join(channel), |_, _| {})
+        let outcome = with_retries(clock, &RetryPolicy::RESTRICTED_JOIN, || join(channel))
             .await
             .map(|((), stats)| stats);
         out.push(Joined {
@@ -46,19 +50,135 @@ where
     out
 }
 
-/// Where an approval batch is, for the approver's view.
+/// How far a batch of invitations has come.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Progress {
-    /// Invitations sent so far.
-    pub sent: usize,
-    /// Invitations in the batch.
+    /// What the batch is doing.
+    pub step: Step,
+    /// Invitations dealt with: sent, or not needed (any more).
+    pub done: usize,
+    /// Every invitation of the batch, the one into the community included.
     pub total: usize,
-    /// The server asked to wait this long before the next one.
-    pub waiting: Option<Duration>,
 }
 
-/// How an approval batch ended.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// What a batch of invitations is doing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    /// Inviting into the community itself.
+    Space,
+    /// Inviting into the channels, which hands over their earlier messages.
+    Channels,
+    /// Waiting this long, as the server asked, before the next try.
+    RateLimited(Duration),
+}
+
+/// The other side of a batch of invitations: hears how far it has come and
+/// can have it stop. C1's task object is one; `()` hears nothing and never
+/// stops.
+#[async_trait]
+pub trait Reporter: Send + Sync {
+    /// The batch has come this far.
+    fn progress(&self, progress: Progress);
+
+    /// Whether the batch is to stop.
+    fn is_cancelled(&self) -> bool;
+
+    /// Completes once the batch is to stop.
+    async fn cancelled(&self);
+}
+
+#[async_trait]
+impl Reporter for () {
+    fn progress(&self, _: Progress) {}
+
+    fn is_cancelled(&self) -> bool {
+        false
+    }
+
+    async fn cancelled(&self) {
+        std::future::pending().await
+    }
+}
+
+/// What a batch that its [`Reporter`] stopped ends with.
+pub(crate) fn cancelled() -> UsirError {
+    UsirError::new(ErrorKind::Cancelled, codes::CANCELLED, "the invitations were cancelled")
+}
+
+/// A batch of invitations under way, for one member or several.
+///
+/// A cancel ends a wait at once, but lets an invitation that is on its way
+/// finish: what went out is then known, and nothing more goes out.
+pub struct Batch<'a> {
+    clock: &'a dyn Clock,
+    reporter: &'a dyn Reporter,
+    done: usize,
+    total: usize,
+    told: Option<Progress>,
+}
+
+impl<'a> Batch<'a> {
+    /// A batch of `total` invitations.
+    pub fn new(clock: &'a dyn Clock, reporter: &'a dyn Reporter, total: usize) -> Self {
+        Self {
+            clock,
+            reporter,
+            done: 0,
+            total,
+            told: None,
+        }
+    }
+
+    fn tell(&mut self, step: Step) {
+        let progress = Progress {
+            step,
+            done: self.done,
+            total: self.total,
+        };
+        if self.told != Some(progress) {
+            self.told = Some(progress);
+            self.reporter.progress(progress);
+        }
+    }
+
+    /// `n` more invitations are dealt with: sent, or not needed (any more).
+    pub fn advance(&mut self, step: Step, n: usize) {
+        self.done += n;
+        self.tell(step);
+    }
+
+    /// Sends one invitation, waiting out rate limits. Fails with the first
+    /// error that waiting does not cure, or with `ErrorKind::Cancelled` once
+    /// the batch is to stop.
+    pub async fn send<F, Fut>(&mut self, step: Step, mut invite: F) -> Result<RetryStats>
+    where
+        F: FnMut() -> Fut,
+        Fut: Future<Output = Result<()>>,
+    {
+        let mut stats = RetryStats::default();
+        loop {
+            if self.reporter.is_cancelled() {
+                return Err(cancelled());
+            }
+            self.tell(step);
+            let error = match invite().await {
+                Ok(()) => {
+                    self.advance(step, 1);
+                    return Ok(stats);
+                }
+                Err(error) => error,
+            };
+            let Some(wait) = wait_after(&RetryPolicy::INVITATIONS, &mut stats, &error) else {
+                return Err(error);
+            };
+            self.tell(Step::RateLimited(wait));
+            select(self.clock.sleep(wait), self.reporter.cancelled()).await;
+        }
+    }
+}
+
+/// How the channel invitations of one member ended.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Sent {
     /// Keys of the channels invited, in order.
     pub invited: Vec<String>,
@@ -70,69 +190,32 @@ pub struct Sent {
     pub waits: RetryStats,
 }
 
-/// The approver's app sends the planned invitations in order, waiting out
-/// rate limits and telling the view how far it got. It stops at the first
-/// error that waiting does not cure, for example when the server refuses the
-/// key bundle because the account's daily budget of system files is spent
-/// (413): every later invitation would fail the same way.
-pub async fn send_invites<F, Fut>(
-    clock: &dyn Clock,
-    plan: &[PlannedInvite],
-    mut invite: F,
-    mut progress: impl FnMut(Progress),
-) -> Sent
+/// The approver's app sends one member's planned channel invitations in
+/// order, as part of `batch`. It stops at the first error that waiting does
+/// not cure, for example when the server refuses the key bundle because the
+/// account's daily budget of system files is spent (413): every later
+/// invitation would fail the same way.
+pub async fn send_invites<F, Fut>(batch: &mut Batch<'_>, plan: &[PlannedInvite], mut invite: F) -> Sent
 where
     F: FnMut(&PlannedInvite) -> Fut,
     Fut: Future<Output = Result<()>>,
 {
-    let total = plan.len();
-    let mut sent = Sent {
-        invited: Vec::new(),
-        stopped: None,
-        waits: RetryStats::default(),
-    };
-    progress(Progress {
-        sent: 0,
-        total,
-        waiting: None,
-    });
+    let mut sent = Sent::default();
     for planned in plan {
-        let done = sent.invited.len();
-        let result = with_retries(
-            clock,
-            &RetryPolicy::INVITATIONS,
-            || invite(planned),
-            |_, wait| {
-                progress(Progress {
-                    sent: done,
-                    total,
-                    waiting: Some(wait),
-                })
-            },
-        )
-        .await;
-        match result {
-            Ok(((), stats)) => {
+        let key = planned.channel.key.clone();
+        match batch.send(Step::Channels, || invite(planned)).await {
+            Ok(stats) => {
                 sent.waits.rate_limited += stats.rate_limited;
                 sent.waits.waited += stats.waited;
-                sent.invited.push(planned.channel.key.clone());
-                progress(Progress {
-                    sent: sent.invited.len(),
-                    total,
-                    waiting: None,
-                });
+                sent.invited.push(key);
             }
             // Someone else invited the member meanwhile: nothing to do.
             Err(e) if e.kind == ErrorKind::Conflict => {
-                sent.invited.push(planned.channel.key.clone());
-                progress(Progress {
-                    sent: sent.invited.len(),
-                    total,
-                    waiting: None,
-                });
+                batch.advance(Step::Channels, 1);
+                sent.invited.push(key);
             }
             Err(e) => {
-                sent.stopped = Some((planned.channel.key.clone(), e));
+                sent.stopped = Some((key, e));
                 break;
             }
         }
@@ -141,18 +224,75 @@ where
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::cell::RefCell;
     use std::collections::BTreeMap;
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::task::Poll;
 
     use futures::FutureExt;
     use usir_testkit::clock::ManualClock;
     use usir_types::RoomId;
-    use usir_types::error::codes;
     use usir_types::matrix::codes::RESTRICTED_JOIN_DENIED;
 
     use super::*;
     use crate::events::ChannelKind;
+
+    /// A reporter that keeps what it heard, and cancels when a test says so
+    /// or on hearing `cancel_on`.
+    #[derive(Default)]
+    pub(crate) struct Recorder {
+        seen: Mutex<Vec<Progress>>,
+        cancel_on: Option<Progress>,
+        cancelled: AtomicBool,
+    }
+
+    impl Recorder {
+        /// Cancels once the batch is at `step` with `done` of `total`.
+        pub(crate) fn cancelling_on(step: Step, done: usize, total: usize) -> Self {
+            Self {
+                cancel_on: Some(Progress { step, done, total }),
+                ..Self::default()
+            }
+        }
+
+        pub(crate) fn cancel(&self) {
+            self.cancelled.store(true, Ordering::SeqCst);
+        }
+
+        /// What it heard, as (step, done, total).
+        pub(crate) fn seen(&self) -> Vec<(Step, usize, usize)> {
+            let seen = self.seen.lock().unwrap();
+            seen.iter().map(|p| (p.step, p.done, p.total)).collect()
+        }
+    }
+
+    #[async_trait]
+    impl Reporter for Recorder {
+        fn progress(&self, progress: Progress) {
+            self.seen.lock().unwrap().push(progress);
+            if self.cancel_on == Some(progress) {
+                self.cancel();
+            }
+        }
+
+        fn is_cancelled(&self) -> bool {
+            self.cancelled.load(Ordering::SeqCst)
+        }
+
+        /// Wakes nobody: the tests poll again after they cancel.
+        async fn cancelled(&self) {
+            std::future::poll_fn(|_| {
+                if self.is_cancelled() {
+                    Poll::Ready(())
+                } else {
+                    Poll::Pending
+                }
+            })
+            .await
+        }
+    }
 
     fn channel(key: &str, kind: ChannelKind) -> ListedChannel {
         ListedChannel {
@@ -168,6 +308,18 @@ mod tests {
             channel: channel(key, kind),
             share_history: true,
         }
+    }
+
+    fn three() -> [PlannedInvite; 3] {
+        [
+            planned("announcements", ChannelKind::Announcement),
+            planned("files", ChannelKind::Files),
+            planned("general", ChannelKind::Chat),
+        ]
+    }
+
+    fn limited(ms: u64) -> UsirError {
+        UsirError::new(ErrorKind::RateLimited, codes::M_LIMIT_EXCEEDED, "429").with_retry_after_ms(ms)
     }
 
     async fn drive<T>(clock: &ManualClock, future: impl Future<Output = T>) -> T {
@@ -218,94 +370,122 @@ mod tests {
     #[tokio::test]
     async fn invitations_go_out_in_order_and_report_progress() {
         let clock = ManualClock::default();
-        let plan = [
-            planned("announcements", ChannelKind::Announcement),
-            planned("files", ChannelKind::Files),
-            planned("general", ChannelKind::Chat),
-        ];
+        let reporter = Recorder::default();
         let calls = RefCell::new(Vec::new());
-        let mut seen = Vec::new();
-        let sent = drive(
-            &clock,
-            send_invites(
-                &clock,
-                &plan,
-                |p| {
-                    calls.borrow_mut().push(p.channel.key.clone());
-                    let first_files =
-                        p.channel.key == "files" && calls.borrow().iter().filter(|k| *k == "files").count() == 1;
-                    async move {
-                        if first_files {
-                            Err(UsirError::new(ErrorKind::RateLimited, codes::M_LIMIT_EXCEEDED, "429")
-                                .with_retry_after_ms(700))
-                        } else {
-                            Ok(())
-                        }
-                    }
-                },
-                |p| seen.push(p),
-            ),
-        )
+        let sent = drive(&clock, async {
+            let mut batch = Batch::new(&clock, &reporter, 4);
+            batch.send(Step::Space, || async { Ok(()) }).await.unwrap();
+            send_invites(&mut batch, &three(), |p| {
+                calls.borrow_mut().push(p.channel.key.clone());
+                let first_files =
+                    p.channel.key == "files" && calls.borrow().iter().filter(|k| *k == "files").count() == 1;
+                async move { if first_files { Err(limited(700)) } else { Ok(()) } }
+            })
+            .await
+        })
         .await;
         assert_eq!(sent.invited, ["announcements", "files", "general"]);
         assert_eq!(sent.stopped, None);
         assert_eq!(sent.waits.rate_limited, 1);
         assert_eq!(*calls.borrow(), ["announcements", "files", "files", "general"]);
         assert_eq!(
-            seen.first(),
-            Some(&Progress {
-                sent: 0,
-                total: 3,
-                waiting: None
-            })
-        );
-        assert!(seen.contains(&Progress {
-            sent: 1,
-            total: 3,
-            waiting: Some(Duration::from_millis(700))
-        }));
-        assert_eq!(
-            seen.last(),
-            Some(&Progress {
-                sent: 3,
-                total: 3,
-                waiting: None
-            })
+            reporter.seen(),
+            [
+                (Step::Space, 0, 4),
+                (Step::Space, 1, 4),
+                (Step::Channels, 1, 4),
+                (Step::Channels, 2, 4),
+                (Step::RateLimited(Duration::from_millis(700)), 2, 4),
+                (Step::Channels, 2, 4),
+                (Step::Channels, 3, 4),
+                (Step::Channels, 4, 4),
+            ]
         );
     }
 
     #[tokio::test]
     async fn a_refused_key_bundle_stops_the_batch() {
         let clock = ManualClock::default();
-        let plan = [
-            planned("announcements", ChannelKind::Announcement),
-            planned("files", ChannelKind::Files),
-            planned("general", ChannelKind::Chat),
-        ];
-        let sent = drive(
-            &clock,
-            send_invites(
-                &clock,
-                &plan,
-                |p| {
-                    let key = p.channel.key.clone();
-                    async move {
-                        match key.as_str() {
-                            "announcements" => {
-                                Err(UsirError::new(ErrorKind::Conflict, "M_FORBIDDEN", "already invited"))
-                            }
-                            "files" => Err(UsirError::new(ErrorKind::InvalidInput, "M_TOO_LARGE", "HTTP 413")),
-                            _ => Ok(()),
-                        }
+        let reporter = Recorder::default();
+        let sent = drive(&clock, async {
+            let mut batch = Batch::new(&clock, &reporter, 3);
+            send_invites(&mut batch, &three(), |p| {
+                let key = p.channel.key.clone();
+                async move {
+                    match key.as_str() {
+                        "announcements" => Err(UsirError::new(ErrorKind::Conflict, "M_FORBIDDEN", "already invited")),
+                        "files" => Err(UsirError::new(ErrorKind::InvalidInput, "M_TOO_LARGE", "HTTP 413")),
+                        _ => Ok(()),
                     }
-                },
-                |_| {},
-            ),
-        )
+                }
+            })
+            .await
+        })
         .await;
         assert_eq!(sent.invited, ["announcements"]);
         let (key, error) = sent.stopped.expect("stopped");
         assert_eq!(key, "files");
         assert_eq!(error.code, "M_TOO_LARGE");
+        assert_eq!(reporter.seen(), [(Step::Channels, 0, 3), (Step::Channels, 1, 3)]);
+    }
+
+    #[tokio::test]
+    async fn a_cancel_lets_the_invitation_on_its_way_finish() {
+        let clock = ManualClock::default();
+        let reporter = Recorder::default();
+        let calls = RefCell::new(Vec::new());
+        let sent = drive(&clock, async {
+            let mut batch = Batch::new(&clock, &reporter, 3);
+            send_invites(&mut batch, &three(), |p| {
+                calls.borrow_mut().push(p.channel.key.clone());
+                // The app cancels while the server handles the first one.
+                reporter.cancel();
+                async { Ok(()) }
+            })
+            .await
+        })
+        .await;
+        assert_eq!(*calls.borrow(), ["announcements"]);
+        assert_eq!(sent.invited, ["announcements"]);
+        let (key, error) = sent.stopped.expect("stopped");
+        assert_eq!((key.as_str(), error.kind), ("files", ErrorKind::Cancelled));
+        assert_eq!(error.code, codes::CANCELLED);
+        assert_eq!(reporter.seen(), [(Step::Channels, 0, 3), (Step::Channels, 1, 3)]);
+    }
+
+    #[tokio::test]
+    async fn a_cancel_ends_the_wait_for_a_rate_limit() {
+        let clock = ManualClock::default();
+        let start = clock.now();
+        let minute = Duration::from_secs(60);
+        let reporter = Recorder::cancelling_on(Step::RateLimited(minute), 0, 3);
+        let calls = RefCell::new(0);
+        let mut batch = Batch::new(&clock, &reporter, 3);
+        let plan = three();
+        // Not driven: the batch ends without the clock moving.
+        let sent = send_invites(&mut batch, &plan, |_| {
+            *calls.borrow_mut() += 1;
+            async { Err(limited(60_000)) }
+        })
+        .now_or_never()
+        .expect("the wait ended");
+        assert_eq!(*calls.borrow(), 1);
+        assert!(sent.invited.is_empty());
+        assert_eq!(sent.stopped.expect("stopped").1.kind, ErrorKind::Cancelled);
+        assert_eq!(clock.now(), start);
+    }
+
+    #[tokio::test]
+    async fn a_batch_cancelled_before_it_starts_sends_nothing() {
+        let clock = ManualClock::default();
+        let reporter = Recorder::default();
+        reporter.cancel();
+        let mut batch = Batch::new(&clock, &reporter, 1);
+        let error = batch
+            .send(Step::Space, || async { panic!("sent although cancelled") })
+            .await
+            .unwrap_err();
+        assert_eq!(error.kind, ErrorKind::Cancelled);
+        assert!(reporter.seen().is_empty());
     }
 }
