@@ -69,6 +69,7 @@ fn from_room(content: Value, event_id: &str, device: &str) -> IncomingMsg {
         content,
         encryption: EventEncryption::Decrypted {
             sender_device: Some(DeviceId::new(device)),
+            sender_master_key: None,
         },
     };
     IncomingMsg::from_room_event(&event).expect("a valid message")

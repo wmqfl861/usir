@@ -68,7 +68,7 @@ impl IncomingMsg {
     /// [`device`](Self::device), because the server can also add a device to
     /// the peer's account and encrypt with that.
     pub fn from_room_event(event: &RoomEvent) -> Result<Self> {
-        let EventEncryption::Decrypted { sender_device } = &event.encryption else {
+        let EventEncryption::Decrypted { sender_device, .. } = &event.encryption else {
             return Err(UsirError::invalid_input("the room event did not come encrypted"));
         };
         if event.event_type != MSG || event.state_key.is_some() {
@@ -294,6 +294,7 @@ mod tests {
             content,
             encryption: EventEncryption::Decrypted {
                 sender_device: Some(DeviceId::new("ALICEPHONE")),
+                sender_master_key: None,
             },
         }
     }

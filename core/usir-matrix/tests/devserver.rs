@@ -12,14 +12,20 @@
 #![cfg(feature = "devserver")]
 
 use std::collections::HashMap;
+use std::iter;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use matrix_sdk::ruma::api::client::keys::{claim_keys, get_keys};
+use matrix_sdk::ruma::api::client::to_device::send_event_to_device;
+use matrix_sdk::ruma::serde::Raw;
+use matrix_sdk::ruma::{DeviceId as RumaDeviceId, OwnedDeviceId, OwnedRoomId, OwnedUserId, TransactionId};
 use matrix_sdk_base::crypto::vodozemac::{Curve25519PublicKey, Curve25519SecretKey};
-use serde_json::Value;
+use matrix_sdk_base::crypto::{CollectStrategy, EncryptionSettings, OlmMachine};
+use serde_json::{Value, json};
 use usir_matrix::{MatrixClient, MatrixConfig};
 use usir_testkit::devlogin::{DevClock, DevLogin, DevServer, GoogleAccount};
 use usir_testkit::matrix::conformance::{KeyBackupVersion, MatrixHarness, TestAccount, sync_until};
@@ -224,6 +230,22 @@ impl MatrixHarness for SynapseHarness {
             .expect("send an unencrypted to-device message");
     }
 
+    async fn forge_to_device(&self, claimed: &TestAccount, receiver: &TestAccount, event_type: &str, content: Value) {
+        let device = MadeUpDevice::new(&self.server, claimed, receiver).await;
+        device.send_to_device(event_type, &content).await;
+    }
+
+    async fn forge_message(
+        &self,
+        claimed: &TestAccount,
+        receiver: &TestAccount,
+        room: &RoomId,
+        content: Value,
+    ) -> EventId {
+        let device = MadeUpDevice::new(&self.server, claimed, receiver).await;
+        device.send_message(room, &content).await
+    }
+
     fn sync_timeout(&self) -> Duration {
         Duration::from_millis(500)
     }
@@ -285,6 +307,120 @@ impl MatrixHarness for SynapseHarness {
                 event["type"]
             );
         }
+    }
+}
+
+/// A device that a dishonest homeserver makes up under the account and the
+/// device ID of a real one, with keys of its own. The development server is
+/// honest, so the test sends with the access token of the real device; the
+/// server needs none.
+struct MadeUpDevice<'a> {
+    server: &'a DevServer,
+    token: String,
+    machine: OlmMachine,
+    receiver: OwnedUserId,
+    receiving_device: OwnedDeviceId,
+}
+
+impl<'a> MadeUpDevice<'a> {
+    /// The device, with a session to send to the device of `receiver`.
+    async fn new(server: &'a DevServer, claimed: &TestAccount, receiver: &TestAccount) -> Self {
+        let user: OwnedUserId = claimed.user_id.as_str().try_into().expect("a user ID");
+        let device = claimed.device_id();
+        let made_up = Self {
+            server,
+            token: claimed.matrix.session().expect("session").access_token,
+            machine: OlmMachine::new(&user, <&RumaDeviceId>::from(device.as_str())).await,
+            receiver: receiver.user_id.as_str().try_into().expect("a user ID"),
+            receiving_device: receiver.device_id().as_str().into(),
+        };
+
+        let to = made_up.receiver.as_str();
+        let query = json!({ "device_keys": { to: [] } });
+        let shown = made_up.post("/_matrix/client/v3/keys/query", &query).await;
+        let mut response = get_keys::v3::Response::new();
+        response.device_keys = serde_json::from_value(shown["device_keys"].clone()).expect("device keys");
+        let (request, _) = made_up.machine.query_keys_for_users([&*made_up.receiver]);
+        let taken = made_up.machine.mark_request_as_sent(&request, &response).await;
+        taken.expect("take the keys of the receiver");
+
+        let missing = made_up
+            .machine
+            .get_missing_sessions(iter::once(&*made_up.receiver))
+            .await;
+        let (request, claim) = missing.expect("look for a session").expect("no session yet");
+        let claim = json!({ "one_time_keys": claim.one_time_keys });
+        let claimed = made_up.post("/_matrix/client/v3/keys/claim", &claim).await;
+        let keys = serde_json::from_value(claimed["one_time_keys"].clone()).expect("one-time keys");
+        let response = claim_keys::v3::Response::new(keys);
+        let taken = made_up.machine.mark_request_as_sent(&request, &response).await;
+        taken.expect("start a session");
+        made_up
+    }
+
+    async fn post(&self, path: &str, body: &Value) -> Value {
+        self.server
+            .post_json(path, &self.token, body)
+            .await
+            .expect("ask the server")
+    }
+
+    async fn put_to_device(&self, txn: &TransactionId, messages: Value) {
+        let path = format!("/_matrix/client/v3/sendToDevice/m.room.encrypted/{txn}");
+        let sent = self
+            .server
+            .put_json(&path, &self.token, &json!({ "messages": messages }))
+            .await;
+        sent.expect("send an encrypted to-device message");
+    }
+
+    async fn send_to_device(&self, event_type: &str, content: &Value) {
+        let device = self
+            .machine
+            .get_device(&self.receiver, &self.receiving_device, None)
+            .await;
+        let device = device.expect("read the device").expect("the receiving device");
+        let encrypted = device
+            .encrypt_event_raw(event_type, content, CollectStrategy::AllDevices)
+            .await
+            .expect("encrypt");
+        let messages = json!({ self.receiver.as_str(): { self.receiving_device.as_str(): encrypted } });
+        self.put_to_device(&TransactionId::new(), messages).await;
+    }
+
+    async fn send_message(&self, room: &RoomId, content: &Value) -> EventId {
+        let room_id: OwnedRoomId = room.as_str().try_into().expect("a room ID");
+        let settings = EncryptionSettings {
+            sharing_strategy: CollectStrategy::AllDevices,
+            ..Default::default()
+        };
+        let shared = self
+            .machine
+            .share_room_key(&room_id, iter::once(&*self.receiver), settings)
+            .await
+            .expect("share a room key");
+        for request in shared {
+            let messages = serde_json::to_value(&request.messages).expect("messages");
+            self.put_to_device(&request.txn_id, messages).await;
+            let response = send_event_to_device::v3::Response::new();
+            let sent = self.machine.mark_request_as_sent(&request.txn_id, &response).await;
+            sent.expect("the room key is out");
+        }
+        let content = Raw::new(content).expect("content").cast_unchecked();
+        let encrypted = self
+            .machine
+            .encrypt_room_event_raw(&room_id, "m.room.message", &content)
+            .await
+            .expect("encrypt");
+        let path = format!(
+            "/_matrix/client/v3/rooms/{}/send/m.room.encrypted/{}",
+            encode(room.as_str()),
+            TransactionId::new()
+        );
+        let body = serde_json::to_value(&encrypted.content).expect("content");
+        let sent = self.server.put_json(&path, &self.token, &body).await;
+        let sent = sent.expect("send an encrypted message");
+        EventId::new(sent["event_id"].as_str().expect("the event ID"))
     }
 }
 
