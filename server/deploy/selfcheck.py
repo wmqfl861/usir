@@ -16,7 +16,8 @@ the check needs no DNS and leaves this host only through its own addresses. It
 prints one line per check and exits 1 if any failed. It prints no secret.
 
 Services meant for this host alone (Caddy's health check, PostgreSQL, Synapse, the
-relay's statistics and command line) must answer on 127.0.0.1 only. The relay's traffic
+relay's statistics and command line) must answer on 127.0.0.1 only, and PostgreSQL must
+want the password there: every program on the host reaches 127.0.0.1. The relay's traffic
 cap (ADR 0011) is checked with a session of its own: the statistics take the module's
 user, the command line cancels the session, and the relay reports what it relayed.
 
@@ -350,6 +351,28 @@ def _summary(counts: dict[str, Counter[str]]) -> str:
     return "；".join(parts)
 
 
+#: Not the database's password: with it, a login must be refused.
+WRONG_PASSWORD = "selfcheck-wrong-password"  # noqa: S105
+
+
+def password_check(psycopg2: Any) -> None:
+    """Over TCP the database wants the password, even on 127.0.0.1.
+
+    Every container uses the host's network, so without it any program on this
+    machine, the relay and the ingress proxy included, would own the database.
+    Called after a login with the password worked, so a refusal here is the
+    password's doing.
+    """
+    try:
+        psycopg2.connect(
+            connect_timeout=10, **{**DATABASE, "password": WRONG_PASSWORD, "passfile": os.devnull}
+        ).close()
+    except psycopg2.OperationalError:
+        report(True, "数据库在 127.0.0.1 上也要密码：密码不对就登录不了")
+    else:
+        report(False, "数据库在 127.0.0.1 上不用密码也能登录：这台机器上的任何程序都能读写它")
+
+
 def database_checks(own: set[Address]) -> None:
     try:
         import psycopg2  # in Synapse's image
@@ -361,6 +384,7 @@ def database_checks(own: set[Address]) -> None:
     except psycopg2.Error as e:
         report(False, f"连不上数据库：{type(e).__name__}")
         return
+    password_check(psycopg2)
     try:
         with conn.cursor() as cur:
             planted = False
