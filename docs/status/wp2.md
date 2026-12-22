@@ -7,6 +7,16 @@
 
 第一阶段的三项验证都有了结论，都是通过：[验证报告 04（社群级操作的一致性）](../verification/04-community-consistency.md)、[验证报告 06（保留期、文件到期和额度）](../verification/06-retention-and-quota.md)、[验证报告 07（转让群主和解散社群）](../verification/07-transfer-and-dissolve.md)。
 
+第十批（第三阶段）：消息被删掉时，存着文件的服务器删除文件、归还额度（`usir_synapse/media/deletions.py`），验收标准第 11 条做完。
+
+- 做法：确认时记下的那条事件被删除（撤回）后，模块在 `on_new_event` 里看到删除事件，再经 Synapse 的管理接口把原来的消息读回来，Synapse 显示它确实已删除才动手：删文件、删声明、归还额度。一条消息带几份文件（图片和缩略图）的一起删。发的人自己、群主、管理员删都一样，不论他们在哪台服务器；没有权限的人从别的服务器发来的删除事件不算数。私聊的文件和社群头像也照此处理。
+- 漏掉的删除：服务器停着时发生的删除，Synapse 事后补取历史事件时不通知模块；看到删除之后、删文件之前进程停掉也会漏。所以每次到期检查（10 分钟一次）另外核对一天没核对过的文件，每次最多 200 份，每份向管理接口读一次事件。新增的列 `checked_ts` 记下上次核对的时间（升级脚本 `002_deleted_messages.sql`）。私聊的声明不记房间，不核对，反正 3 天到期。
+- `GET /media/list` 每项加 `channel_key`，App 据此找到要删的消息；释放的接口只剩没有消息的文件要用（取消的上传、换掉的头像）。
+- 接口约定：`confirmMedia`、`releaseMedia`、`listCommunityMedia` 写明上面的规则，列表的 `channel_key`。
+- 测试：`tests/media/test_media.py` 新增 7 个，其中 1 个是管理员和群主一样能列出、释放文件；真实 Synapse 上 1 个；`tests/e2e/wp2/test_files.py` 在两台服务器上 2 个（hs1 的群主删 hs2 成员的群文件，hs2 的管理员删 hs1 群主的群文件，普通成员删被拒绝）。
+- 发现：别的服务器的文件在本服务器留下的副本，保留期和删除消息都碰不到，一直留着。要在 Synapse 的配置里设期限，已提 issue #395（WP1）。
+- 看过发给 WP2 的 12 条约定改动 issue，都不用改代码：#107 和 #116 用到的关闭社群、文件被治理后台删除的两个钩子早已接上，有测试；#96、#119 的屏蔽由 WP10 在加入前检查，社群预览和服务器可达性已经先问 `ctx.policy`；#314 的私聊规则认社群的房间，用的是 WP2 登记的房间类别；#141、#155、#164、#210、#216、#255、#330 是举报、目录和公告的接口，WP2 不调用。
+
 第九批（第三阶段）：接入每个社群的成员数和每个账号加入的社群数两项上限（`usir_synapse/community/joins.py`）。R10-02 里归 WP2 的几项都接上了。
 
 - 数值：`community.max_members` 默认 5000（项目方 2026-12-19 定的，频道数 30 早已是默认值）；`community.max_joined` 默认 200（[ADR 0005](../adr/0005-usage-limits.md)），别的服务器上的社群也算。按账号算的两项（拥有和加入的社群数）对密钥身份的新账号用低档；成员在一个社群里的文件占用按 ADR 0005 不分档，原来多乘了一次，改正了。
@@ -81,7 +91,6 @@
 
 1. G1 之后：按冻结的接口约定核对本包的实现；贯通流程（WP6 的 App）接上之后，按它用到的地方补测试和修问题。
 2. issue #137：成员都退出了的社群、解散时连不上的服务器上的副本，定期向社群的服务器确认社群还在不在（第三阶段，和解散、关闭社群一起）。
-3. 第 11 条剩下的部分：文件在另一台服务器上时，消息被有权限的人删除，那台服务器就删除文件、归还额度；管理员和群主一样能释放、列出社群的文件，补上测试。
 
 ## 已经达到的验收标准
 
@@ -97,9 +106,7 @@
 - 第 12 条：新建频道后本服务器的成员直接加入，其他服务器的成员收到邀请。5000 人的社群新建频道，本服务器的 4949 人 13 分钟内全部进入，另一台服务器的 50 人随后 11.4 秒内收到邀请。证据：`test_reconciler.py::test_a_new_channel_takes_in_everyone_at_once`、`tests/e2e/wp2/test_federation.py::test_a_new_channel_invites_the_members_of_the_other_server`、验证报告 04 的“5000 人的社群新建频道”。
 - 第 7 条：改为申请后审核或仅限邀请后全部频道加密，之后新建的频道也加密；加密后改回自由加入被拒绝；对账器不代发已有频道的邀请，没发完的记在对账结果里；仅限邀请的社群，预览照常返回资料、没有入群问题，社群在另一台服务器上时一样。证据：`test_reconciler.py::test_switching_to_approval_encrypts_every_channel_and_keeps_new_members_waiting`、`test_reconciler.py::test_switching_to_invite_only_encrypts_every_channel_and_later_ones_too`、`test_layer1.py::test_an_encrypted_community_cannot_become_open_again`、`tests/community/test_preview.py::test_the_join_question_comes_only_while_the_community_takes_applications`、`tests/e2e/wp2/test_preview.py`。
 - 第 13 条：另一台服务器上的成员加入、被移出、拉黑、解除拉黑和被禁言，各频道一致，耗时和本服务器的成员相同。证据：`tests/e2e/wp2/test_federation.py::test_members_of_the_other_server_follow_the_space`、验证报告 04 的表。
-
-以下几条有了实现和测试，还缺第二或第三阶段的部分，算部分达到：
-- 第 11 条：上传者和群主能释放文件，别人释放不了；群主按声明列出社群的文件和每名成员的占用，普通成员不能列出。管理员的同样权限还没有单独的测试。证据：`tests/media/test_media.py::test_files_are_released_by_their_uploader_or_the_communitys_admins`、`test_the_owner_lists_the_communitys_files`。文件在另一台服务器上时看到消息被删除就释放，在第三阶段。
+- 第 11 条：删除群文件后额度恢复，文件在另一台服务器上时一样；没有管理权限的成员释放不了、也删不掉别人的文件；群主和管理员都能按声明列出社群的文件和每名成员的占用，并删除任何群文件。列出的是本服务器的账号声明的文件，每台服务器只统计自己的（“技术方案”页“文件的额度和到期”）。证据：`tests/media/test_media.py::test_an_admin_lists_and_releases_files_like_the_owner`、`test_a_deleted_message_takes_its_files_with_it`、`test_files_are_released_by_their_uploader_or_the_communitys_admins`，真实 Synapse 上的 `tests/media/test_synapse_media.py::test_a_deleted_message_takes_its_file_with_it`，`tests/e2e/wp2/test_files.py`。
 
 ## 没有解决的问题
 
@@ -111,6 +118,7 @@
 - 另一台服务器的成员刚加入空间就加入频道时可能被受限规则拒绝，App 要稍等重试，见 issue #76（WP6）。
 - 加入之后才撤销的那两种情形，App 会先看到加入成功、随后被移出或退出。核心库现在把带起因的移出都算成群主或管理员做的，读 `org.usir.cause` 的 `error`、改说“社群已满”或“加入的社群太多”要等 WP6。
 - 成员都退出了的社群不删副本，群文件和额度留着，和计划不同（按需求文档 R06-31 做）；这台服务器之后看不到群主删除文件，也看不到解散。解散时连不上的服务器也会留下副本。见 issue #137 和验证报告 07 的发现 4。
+- 别的服务器的文件在本服务器留下的副本不会过期，删掉群文件、消息到期之后都还在，要由 WP1 在配置基线里设期限（issue #395）。
 - 一轮清除对没有新消息的房间也调用一次清除接口，每个房间每路约 41 毫秒；房间多时跳过没有新事件的房间，放在第四阶段。30 个频道都满 5000 人时一轮清除的耗时是按 3 个频道的实测推算的（验证报告 06）。
 - 确认文件时核对得了事件在不在声明的房间里、是不是声明者发的、有没有被删除，但加密的消息里是不是真带着这个文件核对不了，滥用的上限是四项额度。同一个账号的声明在一个进程里排队，Synapse 拆成多个进程时要改用数据库里的检查。
 - Synapse 的任务调度偶尔让新排上的清除等到下一分钟才开始，两路并行之后没有再看到；每轮的日志记下耗时一秒以上的房间。
@@ -118,7 +126,7 @@
 
 ## 正在等什么
 
-在等 G1。第一阶段做完了；第二阶段里不依赖未定接口的部分（建立社群、两种加入方式的跨服务器加入、频道消息的收发、加密社群里没发完的邀请的记录、文件的声明、上传时的核对和确认、社群预览、服务器可达性、申请结束的通知）也都做完了；第三阶段里不用等 G1 的接着做，见“下一步”第 3 条。App 说明一次加入为什么被撤销，要等 WP6 读 `org.usir.cause` 的 `error`。issue #137 等审核线程在 G1 汇总时确认。
+在等 G1。第一阶段做完了；第二阶段里不依赖未定接口的部分（建立社群、两种加入方式的跨服务器加入、频道消息的收发、加密社群里没发完的邀请的记录、文件的声明、上传时的核对和确认、社群预览、服务器可达性、申请结束的通知）也都做完了；第三阶段里不用等 G1 的接着做，见“下一步”第 2 条。App 说明一次加入为什么被撤销，要等 WP6 读 `org.usir.cause` 的 `error`。issue #137 等审核线程在 G1 汇总时确认。
 
 ## 需要的真实凭据
 
