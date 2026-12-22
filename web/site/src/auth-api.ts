@@ -168,15 +168,19 @@ export class AuthApi {
     };
   }
 
-  /** POST /auth/reauth/verify with the code, or the identity token. */
+  /**
+   * POST /auth/reauth/verify with the code, and the login passphrase of an account that
+   * has one, or with the identity token.
+   */
   async verifyReauth(
     reauthId: string,
-    proof: { code: string } | { idToken: string },
+    proof: { code: string; loginGuard?: string } | { idToken: string },
   ): Promise<Verified> {
     const body = await this.post("reauth/verify", {
       v: 1,
       reauth_id: reauthId,
       ...("code" in proof ? { code: proof.code } : { id_token: proof.idToken }),
+      ...("loginGuard" in proof ? { login_guard: proof.loginGuard } : {}),
     });
     return {
       credential: text(body, "credential"),

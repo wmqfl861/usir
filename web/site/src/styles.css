@@ -291,6 +291,17 @@ input {
   font: inherit;
 }
 
+.check {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-weight: 400;
+}
+
+.check input {
+  width: auto;
+}
+
 .button:focus-visible,
 input:focus-visible {
   outline: 2px solid var(--accent);

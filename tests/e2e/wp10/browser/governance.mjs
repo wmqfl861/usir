@@ -8,17 +8,19 @@
 //   node governance.mjs
 //
 // Two new accounts on hs1 for this run (the dev login): one is suspended, restored and
-// then deactivated, the other owns a community that is closed and uploads a file that is
-// quarantined, released and deleted. The operator signs in with a one-time link and
-// works only in the pages; beside them the accounts' own Matrix calls show what each
-// step did: the suspended account's message is refused and the restored one's goes
-// through, the deactivated account's token no longer works, the closed community's
-// owner is removed, the quarantined file is not served, the released one is and the
-// deleted one is gone. A domain made up for this run is blocked and unblocked, and a
-// space made up for it blocked ahead of time and unblocked, so no real server is
-// affected. The appeal period is set to 0 before the deactivation through a second admin
-// session, and put back however the run ends. The page of the governance log then shows
-// what the operator did.
+// then deactivated, the other owns a community that is closed and uploads a file that
+// is quarantined, released and deleted. A third one, registered by email
+// (accounts.mjs), has a login passphrase, which the operator removes as for an owner
+// who forgot it. The operator signs in with a one-time link and works only in the
+// pages; beside them the accounts' own calls show what each step did: the suspended
+// account's message is refused and the restored one's goes through, the deactivated
+// account's token no longer works, the third account has no passphrase any more, the
+// closed community's owner is removed, the quarantined file is not served, the released
+// one is and the deleted one is gone. A domain made up for this run is blocked and
+// unblocked, and a space made up for it blocked ahead of time and unblocked, so no real
+// server is affected. The appeal period is set to 0 before the deactivation through a
+// second admin session, and put back however the run ends. The page of the governance
+// log then shows what the operator did.
 // Checks that the page talks only to hs1's admin API, without tokens, keeps nothing in
 // web storage, never violates its content security policy, and that hs1's log has none
 // of the operator's notes. Never prints tokens, links or cookies. USIR_E2E_CHROMIUM names
@@ -27,12 +29,14 @@
 
 import { randomBytes } from "node:crypto";
 import { chromium } from "playwright";
+import { registrar } from "./accounts.mjs";
 import { devServer, newLink, openLink } from "./server.mjs";
 
 const server = devServer("hs1");
 const HS1 = server.origin;
 const ADMIN = "/_usir/admin/v1";
 const COOKIE = "usir_admin_session";
+const GUARD = "/_usir/client/v1/auth/login_guard";
 const APPEAL = "governance.appeal_period_days";
 const WAIT_MS = 15_000;
 /** A 1x1 PNG, as tests/e2e/wp10/media.py uploads. */
@@ -166,7 +170,12 @@ async function quiet(page) {
 
 const since = new Date().toISOString();
 const run = uniqueWord();
-const notes = { suspend: uniqueWord(), quarantine: uniqueWord(), block: uniqueWord() };
+const notes = {
+  suspend: uniqueWord(),
+  guard: uniqueWord(),
+  quarantine: uniqueWord(),
+  block: uniqueWord(),
+};
 const domain = `*.${uniqueWord()}.example`;
 const aheadSpace = `!${uniqueWord()}${"x".repeat(20)}`;
 
@@ -181,6 +190,16 @@ const setAppeal = async (days) =>
 
 const banned = await account(`gova${run}`);
 const owner = await account(`govb${run}`);
+const forgetful = await registrar().registerByCode("email", `e2e-wp10-${run}@usir.test`);
+/** Whether the account has a login passphrase, or the status of the call. */
+const guarded = async () => {
+  const answer = await call("GET", GUARD, { token: forgetful.token });
+  return answer.status === 200 ? answer.json.enabled : `http ${answer.status}`;
+};
+need(
+  "login passphrase",
+  await call("PUT", GUARD, { body: { v: 1, passphrase: uniqueWord() }, token: forgetful.token }),
+);
 const room = need(
   "create a room",
   await call("POST", "/_matrix/client/v3/createRoom", {
@@ -278,6 +297,25 @@ try {
     answer.status === 401 && (await quiet(page)),
   );
   await setAppeal(appealDays);
+
+  // -- an account whose owner forgot the login passphrase ------------------------------
+  check("the third account has a login passphrase", (await guarded()) === true);
+  await page.locator("main form.add input").fill(forgetful.userId);
+  await page.getByRole("button", { name: "查找", exact: true }).click();
+  await found.getByText(forgetful.userId).waitFor({ timeout: WAIT_MS });
+  const removeGuard = found.getByRole("button", { name: "关掉登录保护口令", exact: true });
+  await removeGuard.click();
+  check(
+    "before removing it, the page says how to make sure who asks",
+    (await found.getByText("当面或者视频确认").isVisible()) && (await guarded()) === true,
+  );
+  await found.locator("textarea").fill(notes.guard);
+  await removeGuard.click();
+  await found.getByText("已经关掉。").waitFor({ timeout: WAIT_MS });
+  check(
+    "removed in the accounts page, the account has none any more",
+    (await guarded()) === false && (await quiet(page)),
+  );
 
   // -- the file: quarantined, released, deleted; the community's files -----------------
   await open(page, "文件");
@@ -413,8 +451,9 @@ try {
     ),
   );
   await page.locator("main .filters select").selectOption("account");
-  await logEntries.first().getByText("停用账号").waitFor({ timeout: WAIT_MS });
-  const onAccount = (await logEntries.allInnerTexts()).filter((s) => s.includes(banned.userId));
+  await logEntries.first().getByText("关掉账号的登录保护口令").waitFor({ timeout: WAIT_MS });
+  const [removed, ...earlier] = await logEntries.allInnerTexts();
+  const onAccount = earlier.filter((s) => s.includes(banned.userId));
   check(
     "filtered by accounts, it has the four steps of the account, the first with its note",
     onAccount.length === 4 &&
@@ -423,6 +462,10 @@ try {
       ) &&
       onAccount[3].includes(notes.suspend) &&
       (await quiet(page)),
+  );
+  check(
+    "and the removed login passphrase, with its account and the operator's note",
+    removed.includes(forgetful.userId) && removed.includes(notes.guard),
   );
 
   // -- what the page did not do ------------------------------------------------------

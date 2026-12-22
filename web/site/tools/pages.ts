@@ -374,6 +374,15 @@ ${words.keyText.map((text) => html`<p>${text}</p>\n`)}</section>
 <p><input id="code-input" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="16"></p>
 <p class="actions"><button type="button" class="button" id="code-verify">${words.verify}</button><button type="button" class="button secondary" id="code-resend">${words.resend}</button></p>
 </section>
+<section id="guard" hidden>
+<p>${words.guardText}</p>
+<p class="note" id="guard-note">${words.guardNote}</p>
+<p><label for="guard-input">${words.guardLabel}</label></p>
+<p><input id="guard-input" type="password" autocomplete="off" maxlength="256" spellcheck="false" autocapitalize="off" aria-describedby="guard-note"></p>
+<p><label class="check"><input id="guard-show" type="checkbox">${words.guardShow}</label></p>
+<p class="actions"><button type="button" class="button" id="guard-verify">${words.verify}</button></p>
+<p class="note">${words.guardForgotten}</p>
+</section>
 <section id="confirm" hidden>
 <h2>${words.confirmTitle}</h2>
 <p>${words.confirmText}</p>
