@@ -352,6 +352,14 @@ components:
           type: integer
           minimum: 0
           description: Joined members of the space, without the service account; at most a minute old.
+        max_members:
+          type: integer
+          minimum: 0
+          description: >
+            The most members the community's server lets in. With member_count at it, the
+            community is full: joining fails with USIR_COMMUNITY_LIMIT_EXCEEDED, or is undone
+            right after for a member of another server (org.usir.cause, error). Absent when
+            the community's server does not say.
         join_mode: {$ref: 'common.yaml#/components/schemas/JoinMode'}
         join_question:
           type: string
@@ -371,13 +379,27 @@ x-usir-server-info:
     description: >
       The keys WP2 puts into ServerInfo.limits. They are named like the `limit` values of
       USIR_COMMUNITY_LIMIT_EXCEEDED and hold the server's current maximum, which the
-      operator can change without a restart.
-    required: [owned_communities, channels]
+      operator can change without a restart. New accounts of the key identity have lower
+      ones of the two that count per account, owned_communities and joined_communities,
+      for their first days; `max` of the error is the one that applies to the account.
+    required: [owned_communities, joined_communities, members, channels]
     properties:
       owned_communities:
         type: integer
         minimum: 0
         description: Communities one account may own on this server; dissolved ones do not count.
+      joined_communities:
+        type: integer
+        minimum: 1
+        description: >
+          Communities one account of this server may be in at the same time, those of other
+          servers and its own included.
+      members:
+        type: integer
+        minimum: 1
+        description: >
+          Members of one community of this server, the owner included. For a community of
+          another server its Preview says max_members.
       channels:
         type: integer
         minimum: 3

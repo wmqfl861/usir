@@ -107,7 +107,7 @@ def test_works_next_to_the_main_module() -> None:
     main = UsirModule(UsirModule.parse_config({}), api, http=FakeAdminApi(api))  # type: ignore[arg-type]
     assert resolve(main.started)
     assert post(api, b'{"localpart": "bob"}')[0] == 200
-    assert len(api.resources) == 3
+    assert len(api.resources) == 4
 
 
 def test_dev_error_codes_are_registered() -> None:

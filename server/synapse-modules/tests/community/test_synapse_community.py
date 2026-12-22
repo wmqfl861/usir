@@ -189,14 +189,49 @@ def test_layer_one_refuses_with_the_contract_codes(synapse: Synapse) -> None:
 def test_server_info_names_the_community_limits(synapse: Synapse) -> None:
     status, info = synapse.request("GET", "/_usir/client/v1/server_info")
     assert status == 200, info
-    assert info["limits"]["owned_communities"] == 10
-    assert info["limits"]["channels"] == 30
+    assert info["limits"] == {
+        "owned_communities": 10,
+        "joined_communities": 200,
+        "members": 5000,
+        "channels": 30,
+    }
     assert info["retention"] == {
         "community_days_default": 90,
         "community_days_min": 7,
         "community_days_max": 365,
         "dm_days": 3,
     }
+
+
+def test_what_a_limit_on_joining_refuses_fails_with_its_code(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> None:
+    def refused(answer: tuple[int, Any]) -> tuple[str, int]:
+        status, body = answer
+        assert (status, body["errcode"]) == (403, "USIR_COMMUNITY_LIMIT_EXCEEDED"), body
+        return body["limit"], body["max"]
+
+    def join(user: User, space_id: str) -> tuple[int, Any]:
+        return user.call("POST", f"/_matrix/client/v3/join/{q(space_id)}", {})
+
+    tunables = {"community.max_members": 2, "community.max_joined": 2}
+    with running(tmp_path_factory.mktemp("synapse-limits"), tunables=tunables) as srv:
+        owner, reader, late = (login(srv, name) for name in ("host", "reader", "late"))
+        first, _ = create(owner)
+        status, body = join(reader, first)
+        assert status == 200, body
+        assert refused(join(late, first)) == ("members", 2)
+        invite = {"user_id": late.user_id}
+        path = f"/_matrix/client/v3/rooms/{q(first)}/invite"
+        assert refused(owner.call("POST", path, invite)) == ("members", 2)
+
+        create(reader)  # the second community the reader is in
+        third, _ = create(late)
+        assert refused(join(reader, third)) == ("joined_communities", 2)
+        body = {"v": 1, "name": "第三个", "join_mode": "open"}
+        created = reader.call("POST", "/_usir/client/v1/communities", body)
+        assert refused(created) == ("joined_communities", 2)
+        assert module_errors(srv) == []
 
 
 def test_the_preview_and_join_info_show_what_is_in_effect(synapse: Synapse) -> None:
@@ -222,6 +257,7 @@ def test_the_preview_and_join_info_show_what_is_in_effect(synapse: Synapse) -> N
         "v": 1,
         "name": "预览会",
         "member_count": 1,
+        "max_members": 5000,
         "join_mode": "approval",
         "join_question": "你是怎么知道这个社群的？",
     }
