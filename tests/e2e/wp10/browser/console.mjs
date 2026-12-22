@@ -15,12 +15,11 @@
 // served. USIR_E2E_CHROMIUM names a Chromium to use instead of Playwright's own.
 // Prints PASS or FAIL per check and ALL PASS at the end; exits 1 on any failure.
 
-import { execFileSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
+import { devServer, newLink, openLink } from "./server.mjs";
 
-const ROOT = fileURLToPath(new URL("../../../../", import.meta.url));
-const HS1 = "http://127.0.0.1:8008";
+const server = devServer("hs1");
+const HS1 = server.origin;
 const CONSOLE = `${HS1}/admin/`;
 const API = "/_usir/admin/v1/";
 const SESSION_COOKIE = "usir_admin_session";
@@ -32,20 +31,6 @@ const results = [];
 function check(name, ok) {
   results.push(ok);
   console.log(`${ok ? "PASS" : "FAIL"} ${name}`);
-}
-
-/** A fresh one-time login link for hs1; kept in memory only. */
-function newLink() {
-  const out = execFileSync(`${ROOT}tools/dev/env.sh`, ["admin", "hs1", "link", "--name", "e2e"], {
-    cwd: ROOT,
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "ignore"],
-  });
-  const found = out.match(/https?:\/\/\S+#link=\S+/);
-  if (!found) {
-    throw new Error("set-up step failed: no admin login link from hs1");
-  }
-  return found[0];
 }
 
 /** Paths of the requests a page makes, never their query or fragment. */
@@ -85,8 +70,8 @@ try {
   const tokens = watchTokens(page);
 
   // Signing in.
-  const link = newLink();
-  const main = await page.goto(link);
+  const link = newLink(server);
+  const main = await openLink(page, link);
   await page.getByText("e2e 已登录").waitFor({ timeout: WAIT_MS });
   check("signs in with the one-time link and shows the operator", true);
   check("the link is gone from the address bar", !page.url().includes("#"));
@@ -157,7 +142,7 @@ try {
 
   // The same link again, in another tab: used already.
   const second = await context.newPage();
-  await second.goto(link);
+  await openLink(second, link);
   await second.getByText("这个登录链接无效").waitFor({ timeout: WAIT_MS });
   check("a link that was used is refused", !second.url().includes("#"));
   await second.close();
