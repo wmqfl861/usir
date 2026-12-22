@@ -125,9 +125,11 @@ pub fn user_id(localpart: &str, server_name: &str) -> Result<String, AccountIdEr
 }
 
 /// A Matrix server name: a DNS name or an IP literal (IPv6 in brackets), with
-/// an optional port, at most 255 characters.
+/// an optional port, at most 255 characters, in lower case (account-id.md),
+/// so that one server has one way to be written. Signatures, nonces, links
+/// and account IDs all use this check.
 pub fn is_server_name(text: &str) -> bool {
-    if text.is_empty() || text.len() > MAX_LENGTH {
+    if text.is_empty() || text.len() > MAX_LENGTH || text.bytes().any(|b| b.is_ascii_uppercase()) {
         return false;
     }
     let (host, port) = match text.rfind(':') {
@@ -214,6 +216,8 @@ mod tests {
             "[]",
             "a b",
             "hs1.usir.test\n",
+            "HS1.usir.test",
+            "[::FFFF:1.2.3.4]",
         ] {
             assert!(!is_server_name(bad), "{bad:?}");
         }
@@ -224,6 +228,9 @@ mod tests {
         let id = format!("@k{}:hs1.usir.test", "a".repeat(32));
         assert_eq!(parse(&id).unwrap().kind, AccountKind::Key);
         assert_eq!(parse(&format!("{id}\n")), Err(AccountIdError::InvalidServerName));
+        let upper = format!("@k{}:HS1.usir.test", "a".repeat(32));
+        assert_eq!(parse(&upper), Err(AccountIdError::InvalidServerName));
+        assert_eq!(user_id("ua", "Hs1.usir.test"), Err(AccountIdError::InvalidServerName));
         assert_eq!(parse("@uaaaaaaaaaaaaaaaa:"), Err(AccountIdError::NotAUsirAccountId));
     }
 }

@@ -18,9 +18,10 @@
       "current_key": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",
       "chain": [],
       "user_id": "@kntpzws6lmootdoeeopwrjolmhcwhysu4:hs1.usir.test",
-      "cross_signing_master_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "cross_signing_master_key": "_FHNjmIYoaONpH7QAjDwWAgW7RO6MwOsXeuRFUiQgCU",
       "ts": 1797465600000,
-      "sig": "AULfoTxT-eUmVV3uVl5W_MSwh0WA9qU3m9vfVESW8UoxgPxvMGyTW9IycsEUHjFoY7UIdXzHjtwcPtSgs12wBw"
+      "master_sig": "RMCGdeurLX310rcUPUjNJojy9cqfm2npARWMd_aEz8VegWoQt9qurd-7K8bKu3HGkts9w2Vh7nIIUme2Yd7WDw",
+      "sig": "ytSombrhBuCaUpnHG7vSRmhttTVM90OSP7_zEMWhzZ6UziaDX0iEgMr2ziCd8I-qMlinjIqz5dc_mgJOmIbEAA"
     }
   ]
 }
