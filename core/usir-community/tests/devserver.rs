@@ -497,13 +497,18 @@ fn rooms(view: &CommunityView) -> Vec<RoomId> {
     view.channels.iter().filter_map(|c| c.room.clone()).collect()
 }
 
-/// Every channel of the view has its key rule on the device: that of a
-/// community, none in an open one, whose channels are not encrypted. Right
-/// after a join the client may not know the room's creation yet; the engine
-/// sets the rule with the room's next event.
+/// Every channel of the view has its key rule on the device: that of an
+/// encrypted community, or of an open one. Right after a join the client may
+/// not know the room's creation yet; the engine sets the rule with the room's
+/// next event.
 fn key_rules_set(device: &Device, view: &CommunityView) -> bool {
-    let rule = (view.join_mode != Some(JoinMode::Open)).then_some(KeyRule::Community);
-    rooms(view).iter().all(|room| device.matrix.key_rule(room) == rule)
+    let rule = match view.join_mode {
+        Some(JoinMode::Open) => KeyRule::Unencrypted,
+        _ => KeyRule::Community,
+    };
+    rooms(view)
+        .iter()
+        .all(|room| device.matrix.key_rule(room).as_ref() == Some(&rule))
 }
 
 /// In every channel, each with its key rule.

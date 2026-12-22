@@ -56,7 +56,8 @@ pub mod codes {
     /// The room must be encrypted by its [`super::KeyRule`], but the
     /// account's server shows no `m.room.encryption` for it: the server
     /// hides it, or the room was never encrypted. The message was not sent,
-    /// because it would have gone out in the clear.
+    /// because it would have gone out in the clear. The next one asks the
+    /// server again.
     pub const ROOM_NOT_ENCRYPTED: &str = "USIR_MATRIX_ROOM_NOT_ENCRYPTED";
     /// The peer of a direct chat does not have the master key registered in
     /// its [`super::KeyRule::Direct`], so it gets no room keys; the caller
@@ -411,9 +412,48 @@ pub struct RoomEvent {
 }
 
 /// The message event types that matrix-sdk sends in the clear even in an
-/// encrypted room. [`MatrixGateway::send_message`] refuses them there, so an
-/// encrypted reaction needs a type of our own.
+/// encrypted room, so [`check_encryptable`] refuses them. An encrypted
+/// reaction needs a type of our own, with the emoji outside `m.relates_to`
+/// and another `rel_type` than `m.annotation`, which Synapse takes only with
+/// the emoji inside.
 pub const NEVER_ENCRYPTED_TYPES: &[&str] = &["m.reaction"];
+
+/// Fails with `InvalidInput` when the server could read something of a
+/// message even in an encrypted room: when it has one of the
+/// [`NEVER_ENCRYPTED_TYPES`], or when its `m.relates_to` says more than which
+/// events it relates to and how. Matrix leaves that whole field outside the
+/// ciphertext.
+///
+/// The field may have `event_id`, `rel_type`, `is_falling_back`, and
+/// `m.in_reply_to` with an `event_id`.
+pub fn check_encryptable(event_type: &str, content: &Value) -> Result<()> {
+    if NEVER_ENCRYPTED_TYPES.contains(&event_type) {
+        return Err(UsirError::invalid_input(format!("{event_type} is never encrypted")));
+    }
+    let Some(relation) = content.get("m.relates_to") else {
+        return Ok(());
+    };
+    let only_references = has_only(relation, |field, value| match field {
+        "event_id" | "rel_type" => value.is_string(),
+        "is_falling_back" => value.is_boolean(),
+        "m.in_reply_to" => has_only(value, |field, value| field == "event_id" && value.is_string()),
+        _ => false,
+    });
+    if only_references {
+        Ok(())
+    } else {
+        Err(UsirError::invalid_input(
+            "m.relates_to is never encrypted and may only refer to events",
+        ))
+    }
+}
+
+/// Whether `value` is an object whose fields are all `allowed`.
+fn has_only(value: &Value, allowed: impl Fn(&str, &Value) -> bool) -> bool {
+    value
+        .as_object()
+        .is_some_and(|fields| fields.iter().all(|(field, value)| allowed(field, value)))
+}
 
 /// The to-device message types that are delivered unencrypted, and only
 /// unencrypted: they come from accounts without device keys. Today only C4
@@ -713,8 +753,8 @@ pub trait MatrixGateway: Send + Sync {
     /// - with [`codes::PEER_KEY_CHANGED`] when the peer of a direct chat
     ///   does not have the registered master key, also when that shows only
     ///   while sending;
-    /// - with `InvalidInput` for the [`NEVER_ENCRYPTED_TYPES`] in an
-    ///   encrypted room.
+    /// - with `InvalidInput` in an encrypted room when the server could read
+    ///   something of the message, see [`check_encryptable`].
     async fn send_message(&self, room: &RoomId, event_type: &str, content: Value) -> Result<EventId>;
 
     /// The devices of `user`, asking the server when this device does not
@@ -757,7 +797,10 @@ pub trait MatrixGateway: Send + Sync {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
+    use crate::ErrorKind;
 
     #[test]
     fn session_debug_hides_tokens() {
@@ -775,6 +818,37 @@ mod tests {
     #[test]
     fn rooms_are_encrypted_by_default() {
         assert!(CreateRoom::default().encrypted);
+    }
+
+    #[test]
+    fn relations_only_refer_to_events_in_encrypted_rooms() {
+        let relating = |relation: Value| json!({ "body": "hello", "m.relates_to": relation });
+        for allowed in [
+            json!({ "msgtype": "m.text", "body": "hello", "key": "👍" }),
+            relating(json!({ "rel_type": "m.replace", "event_id": "$a" })),
+            relating(json!({ "m.in_reply_to": { "event_id": "$a" } })),
+            relating(json!({
+                "rel_type": "m.thread",
+                "event_id": "$a",
+                "is_falling_back": true,
+                "m.in_reply_to": { "event_id": "$b" },
+            })),
+        ] {
+            check_encryptable("m.room.message", &allowed).expect("the server learns no content");
+        }
+        for readable in [
+            json!("👍"),
+            json!(["👍"]),
+            json!({ "rel_type": "m.annotation", "event_id": "$a", "key": "👍" }),
+            json!({ "rel_type": "m.reference", "event_id": { "text": "👍" } }),
+            json!({ "rel_type": "m.thread", "event_id": "$a", "is_falling_back": "👍" }),
+            json!({ "m.in_reply_to": { "event_id": "$a", "body": "👍" } }),
+            json!({ "m.in_reply_to": "👍" }),
+        ] {
+            let err = check_encryptable("m.room.message", &relating(readable.clone())).expect_err("readable content");
+            assert_eq!(err.kind, ErrorKind::InvalidInput, "{readable}");
+        }
+        assert!(check_encryptable("m.reaction", &json!({})).is_err());
     }
 
     #[test]
@@ -818,14 +892,11 @@ mod tests {
             master_key: MasterKey::new("key"),
         };
         let json = serde_json::to_value(&rule).unwrap();
-        assert_eq!(
-            json,
-            serde_json::json!({ "kind": "direct", "peer": "@b:s", "master_key": "key" })
-        );
+        assert_eq!(json, json!({ "kind": "direct", "peer": "@b:s", "master_key": "key" }));
         assert_eq!(serde_json::from_value::<KeyRule>(json).unwrap(), rule);
         assert_eq!(
             serde_json::to_value(KeyRule::Community).unwrap(),
-            serde_json::json!({ "kind": "community" })
+            json!({ "kind": "community" })
         );
     }
 

@@ -92,9 +92,9 @@ use usir_types::crypto::{
 use usir_types::error::codes;
 use usir_types::error_codes::USIR_AUTH_LOGIN_NOT_ALLOWED;
 use usir_types::matrix::{
-    CreateRoom, DeviceInfo, DeviceTarget, EventEncryption, KeyRule, KeyRuleAlert, Member, Membership,
-    NEVER_ENCRYPTED_TYPES, RoomEvent, Session, StateEvent, SyncItem, ToDeviceEvent, ToDeviceReport,
-    codes as matrix_codes, is_plain_to_device_type,
+    CreateRoom, DeviceInfo, DeviceTarget, EventEncryption, KeyRule, KeyRuleAlert, Member, Membership, RoomEvent,
+    Session, StateEvent, SyncItem, ToDeviceEvent, ToDeviceReport, check_encryptable, codes as matrix_codes,
+    is_plain_to_device_type,
 };
 use usir_types::{
     Clock, CryptoGateway, DeviceId, ErrorKind, EventId, MasterKey, MatrixGateway, Result, RoomId, SecretBytes,
@@ -1832,10 +1832,8 @@ impl MatrixGateway for FakeMatrixClient {
                 Box::new(move |user| *user == me || *user == peer)
             }
         };
-        if encrypted && NEVER_ENCRYPTED_TYPES.contains(&event_type) {
-            return Err(UsirError::invalid_input(format!(
-                "{event_type} would go out in the clear in an encrypted room"
-            )));
+        if encrypted {
+            check_encryptable(event_type, &content)?;
         }
         let outgoing = Outgoing {
             event_type,

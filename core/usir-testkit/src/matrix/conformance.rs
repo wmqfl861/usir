@@ -211,7 +211,7 @@ macro_rules! matrix_conformance_tests {
             rooms_that_must_be_encrypted_never_send_in_the_clear,
             unencrypted_rooms_send_nothing_once_encrypted,
             another_key_rule_starts_a_new_room_key,
-            types_that_are_never_encrypted_are_refused,
+            messages_the_server_could_read_are_refused,
             restricted_rooms_let_in_members_of_the_named_rooms,
             knocking_asks_to_join,
             room_creators_are_known_before_joining,
@@ -1156,25 +1156,41 @@ pub async fn another_key_rule_starts_a_new_room_key(harness: &dyn MatrixHarness)
     assert_ne!(session_of(&alice, &room, &third).await, second_session);
 }
 
-/// matrix-sdk sends some types in the clear even in an encrypted room, so
-/// they do not go out there at all.
-pub async fn types_that_are_never_encrypted_are_refused(harness: &dyn MatrixHarness) {
+/// Even in an encrypted room matrix-sdk sends some types in the clear, and
+/// of every message the `m.relates_to`. So a reaction as Matrix has it does
+/// not go out there at all, whatever its type; one of our own type that
+/// keeps the emoji elsewhere does.
+pub async fn messages_the_server_could_read_are_refused(harness: &dyn MatrixHarness) {
     let (alice, bob, room) = shared_encrypted_room(harness).await;
     let message = send_text(&bob, &room, "react to this").await;
     sees(harness, &alice, &message).await;
-    let content = json!({
+    let readable = json!({
         "m.relates_to": { "rel_type": "m.annotation", "event_id": message, "key": "👍" },
     });
-    for event_type in NEVER_ENCRYPTED_TYPES {
+    for event_type in NEVER_ENCRYPTED_TYPES.iter().chain(&["org.usir.test.reaction"]) {
         let err = alice
             .matrix
-            .send_message(&room, event_type, content.clone())
+            .send_message(&room, event_type, readable.clone())
             .await
-            .expect_err("a type that is never encrypted");
+            .expect_err("a reaction that the server could read");
         assert_eq!(err.kind, ErrorKind::InvalidInput, "{event_type}");
     }
-    let event = send_text(&alice, &room, "encrypted").await;
-    sees_first(harness, &bob, &alice, &room, &event).await;
+    let hidden = json!({
+        "m.relates_to": { "rel_type": "m.reference", "event_id": message },
+        "key": "👍",
+    });
+    let event = alice
+        .matrix
+        .send_message(&room, "org.usir.test.reaction", hidden.clone())
+        .await
+        .expect("a reaction that the server cannot read");
+    let got = sees_first(harness, &bob, &alice, &room, &event).await;
+    assert!(
+        matches!(got.encryption, EventEncryption::Decrypted { .. }),
+        "{:?}",
+        got.encryption
+    );
+    assert_eq!(got.content, hidden);
 }
 
 /// A restricted join rule lets in the members of the rooms it names, the

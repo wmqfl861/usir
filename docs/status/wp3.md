@@ -5,12 +5,15 @@
 
 ## 做到哪一步
 
-发消息的保险：该加密的消息，服务器说房间没加密时不发（安全修复，审核线程 2026-12-22 发现）。
+发消息的保险：该加密的消息，服务器说房间没加密时不发（#402，安全修复，审核线程 2026-12-22 发现）。
 
 - 原来的漏洞：服务器在同步里不给房间的 `m.room.encryption`、单独问时答 404，matrix-sdk 就把房间当成不加密，`send_message` 把私聊的原文发给服务器，也不报错。受邀的一方和换了新手机的一方都会这样，设了 `KeyRule::Direct` 也一样。
-- 接口（C2，`core/usir-types/src/matrix.rs`，形状和 WP6 对过）：加不加密由 `KeyRule` 决定，服务器说了不算。没有规则的房间一律不发（`USIR_MATRIX_KEY_RULE_MISSING`）；`Community` 和 `Direct` 的房间不加密时答新的错误码 `USIR_MATRIX_ROOM_NOT_ENCRYPTED`；新的规则 `KeyRule::Unencrypted` 给自由加入的社群的频道用，房间其实加密了就不发（`USIR_MATRIX_KEY_RULE_MISSING`）。加密的房间里拒绝 `m.reaction`（`NEVER_ENCRYPTED_TYPES`，`InvalidInput`），因为 matrix-sdk 总是不加密地发它，表情回应要用我们自己的事件类型。
+- 接口（C2，`core/usir-types/src/matrix.rs`，形状和 WP6 对过）：加不加密由 `KeyRule` 决定，服务器说了不算。没有规则的房间一律不发（`USIR_MATRIX_KEY_RULE_MISSING`）；`Community` 和 `Direct` 的房间不加密时答新的错误码 `USIR_MATRIX_ROOM_NOT_ENCRYPTED`；新的规则 `KeyRule::Unencrypted` 给自由加入的社群的频道用，房间其实加密了就不发（`USIR_MATRIX_KEY_RULE_MISSING`）。加密的房间里，服务器仍然读得到内容的消息也不收（`check_encryptable`，`InvalidInput`）：`m.reaction`，matrix-sdk 总是不加密地发它；`m.relates_to` 里有事件 ID 和关系种类以外的东西，它整个在密文外面。表情回应要用我们自己的事件类型，表情放在 `m.relates_to` 外面。
+- 房间换成另一条规则时，下一条消息用新的房间密钥（WP5 提出：对方换了密钥，旧的房间密钥还在它旧的备份里）。
+- 加不加密由我们自己问服务器，不用 SDK 的询问：SDK 会把晚到的 404 盖在同步给出的加密上面，服务器掐准时间就能让一条消息发成原文（审核线程复核 #402 时重现）。答 404 只拒绝这一条，下一条再问，所以服务器答错一次不会让私聊一直发不出去。SDK 里会自己去问的五个方法写进了 `core/clippy.toml`，一用就报错。
+- WP6 的引擎给自由加入的社群的频道设 `KeyRule::Unencrypted`（`core/usir-community/src/engine.rs` 的 `key_rule`，和 WP6 商定由这里改）。
 - 收的一边不变：不加密的消息事件照样交给调用方，标着 `EventEncryption::Plain`。私聊里丢掉它们由 WP5 做，频道里标出来由 `conversation` 做。
-- 测试：一致性测试新增 3 个，假实现和本地 Synapse 都跑：`rooms_that_must_be_encrypted_never_send_in_the_clear`、`unencrypted_rooms_send_nothing_once_encrypted`、`types_that_are_never_encrypted_are_refused`；`messages_need_a_key_rule` 改成不加密的房间也要有规则。`core/usir-matrix/tests/requests.rs` 用藏起加密设置的小服务器确认一个发送的请求都没有。做法和理由见 [ADR 0008](../adr/0008-key-recipient-rules.md)。
+- 测试：一致性测试新增 4 个，假实现和本地 Synapse 都跑：`rooms_that_must_be_encrypted_never_send_in_the_clear`、`unencrypted_rooms_send_nothing_once_encrypted`、`messages_the_server_could_read_are_refused`，加上 `another_key_rule_starts_a_new_room_key`；`messages_need_a_key_rule` 改成不加密的房间也要有规则。`core/usir-matrix/tests/requests.rs` 用藏起加密设置、故意晚答、先答错一次的小服务器确认没有一条发成原文。做法和理由见 [ADR 0008](../adr/0008-key-recipient-rules.md)。
 
 matrix-sdk 升到 0.20.1（安全修复）。
 

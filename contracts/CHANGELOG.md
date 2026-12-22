@@ -23,6 +23,7 @@
 
 | 日期 | 约定 | 改动 | 使用方 | PR |
 | --- | --- | --- | --- | --- |
+| 2026-12-22 | C2 加不加密由 `KeyRule` 决定 | `core/usir-types/src/matrix.rs`：`KeyRule` 新增 `Unencrypted`，给本来就不加密的房间（自由加入的社群的频道）。`send_message` 不再听服务器的：没有规则的房间一条也不发，不加密的房间也一样（`USIR_MATRIX_KEY_RULE_MISSING`，原来发原文）；`Community` 和 `Direct` 的房间，服务器没有给出 `m.room.encryption` 时答新的 `Conflict` `USIR_MATRIX_ROOM_NOT_ENCRYPTED`（原来发原文），只拒绝这一条，下一条再问服务器；`Unencrypted` 的房间其实加密了时答 `USIR_MATRIX_KEY_RULE_MISSING`，这种规则的房间 `invite_with_history` 也答这个码。加密的房间里，服务器仍然读得到内容的消息答 `InvalidInput`：`NEVER_ENCRYPTED_TYPES`（现在只有 `m.reaction`）；`m.relates_to` 里有 `event_id`、`rel_type`、`is_falling_back`、`m.in_reply_to` 以外的东西，因为它整个在密文外面。两样都由新的 `check_encryptable(event_type, content)` 查。`set_key_rule` 换成另一条规则时，下一条消息用新的房间密钥；设同一条、启动后第一次设，不换。testkit：假实现照做；一致性测试加 `rooms_that_must_be_encrypted_never_send_in_the_clear`、`unencrypted_rooms_send_nothing_once_encrypted`、`messages_the_server_could_read_are_refused`、`another_key_rule_starts_a_new_room_key`，`messages_need_a_key_rule` 改成不加密的房间也要有规则。做法见 ADR 0008 | WP5、WP6 | #402 |
 
 ## WP4
 

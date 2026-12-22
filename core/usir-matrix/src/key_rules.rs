@@ -28,7 +28,8 @@
 //! (`send_message` in [`crate::client`]), because the SDK sends in the clear
 //! wherever the server shows no `m.room.encryption`. Nothing can change
 //! between that check and the SDK's own: once a room counts as encrypted
-//! there, it stays so.
+//! there, it stays so, as long as the SDK never asks the server itself (see
+//! `is_encrypted` there).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
