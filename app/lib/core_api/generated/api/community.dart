@@ -6,8 +6,878 @@
 // ignore_for_file: invalid_use_of_internal_member, unused_import, unnecessary_import
 
 import '../frb_generated.dart';
+import 'conversation.dart';
+import 'error.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
+import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
+part 'community.freezed.dart';
+
+// These functions are ignored because they are not marked as `pub`: `not_yet`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<Community>>
-abstract class Community implements RustOpaqueInterface {}
+abstract class Community implements RustOpaqueInterface {
+  /// The applications the current user may review: the whole list
+  /// first, then every change. Never fails: empty unless the user is the
+  /// owner or an admin of a community that asks for approval.
+  Stream<List<ApplicationListDiff>> applications();
+
+  /// Approves an application: invites the applicant into the community
+  /// and, in an encrypted community, into every channel, announcements
+  /// and group files first, each with the keys of its earlier messages:
+  /// all of them in announcements and group files, those of the
+  /// retention period in chat channels, none in chat channels while the
+  /// owner has turned history off for new members. The applicant's app
+  /// accepts on its own. The batch may wait out rate limits; it stops at
+  /// the first error that waiting does not cure, and this device sends
+  /// the rest later on its own. For the owner and admins; an application
+  /// that is not there (any more) fails with `USIR_CLIENT_NOT_FOUND`.
+  ///
+  /// The call can take minutes: an invitation into the space and into up
+  /// to 30 channels, each of those with a bundle of keys to upload, and
+  /// each may wait out rate limits. It gives no progress and cannot be
+  /// cancelled yet; whether it becomes a task object (`crate::api::task`)
+  /// is open (WP6), and so for [`Self::complete_invites`].
+  Future<InviteBatch> approveApplication({required String userId});
+
+  /// Sends the channel invitations that the members `user_ids` of the
+  /// waiting list still wait for, with the earlier messages as
+  /// [`Self::approve_application`] hands them over. Only when an admin
+  /// asks for it in the app, member by member: the app never calls this
+  /// on its own. The waiting list comes from the server, and an account
+  /// that the operator of the community's server let in, in the owner's
+  /// name or not, would otherwise get the earlier messages of every
+  /// channel from any admin's phone. What this device approved or
+  /// completed it goes on with by itself
+  /// ([`WaitingMember::continued_here`]).
+  ///
+  /// Members not on the list, the user, and invitations that went out
+  /// meanwhile are left out, so calling it again sends nothing twice.
+  /// Stops after the first member whose batch stopped for a reason that
+  /// would stop every later one too: no network, rate limits not waited
+  /// out, or a spent budget of system files (`M_TOO_LARGE`); after any
+  /// other stop it goes on with the next member. For the owner and
+  /// admins.
+  Future<List<InviteBatch>> completeInvites({required List<String> userIds});
+
+  /// The member list as the current user may see it: the whole list
+  /// first, then every change. Never fails.
+  Stream<List<MemberListDiff>> members();
+
+  /// The conversation of a channel, by its key. Fails with
+  /// `USIR_CLIENT_NOT_FOUND` for a channel the reconciler has not
+  /// created. A channel the user is not in, or not yet, opens too: its
+  /// conversation shows what the phone holds, which may be nothing.
+  Future<Conversation> openChannel({required String key});
+
+  /// Turns an application down, with `reason` for the applicant, who
+  /// may apply again. For the owner and admins; an application that is
+  /// not there (any more) fails with `USIR_CLIENT_NOT_FOUND`.
+  Future<void> rejectApplication({required String userId, String? reason});
+
+  /// The view: the current one first, then every change. Never fails.
+  Stream<CommunityView> view();
+
+  /// The reconciler's waiting list as the current user may see it, the
+  /// longest waiting first, without the user: the whole list first, then
+  /// every change. Never fails: empty unless the user is the owner or an
+  /// admin of an encrypted community. At most the first 100 members
+  /// waiting; [`CommunityHint::MembersWaiting`] counts them all.
+  Stream<List<WaitingListDiff>> waiting();
+}
+
+@freezed
+sealed class ApplicationListDiff with _$ApplicationListDiff {
+  const ApplicationListDiff._();
+
+  /// The whole list; the first batch is this alone.
+  const factory ApplicationListDiff.reset({
+    /// Every application, in order.
+    required List<JoinApplication> items,
+  }) = ApplicationListDiff_Reset;
+
+  /// `item` goes in at position `index`.
+  const factory ApplicationListDiff.insert({
+    /// Position in the list as it is after the changes before this one.
+    required int index,
+
+    /// The new application.
+    required JoinApplication item,
+  }) = ApplicationListDiff_Insert;
+
+  /// The item at position `index` becomes `item`.
+  const factory ApplicationListDiff.update({
+    /// Position in the list as it is after the changes before this one.
+    required int index,
+
+    /// The application as it is now.
+    required JoinApplication item,
+  }) = ApplicationListDiff_Update;
+
+  /// The item at position `index` goes away.
+  const factory ApplicationListDiff.remove({
+    /// Position in the list as it is after the changes before this one.
+    required int index,
+  }) = ApplicationListDiff_Remove;
+}
+
+@freezed
+sealed class ChannelAccess with _$ChannelAccess {
+  const ChannelAccess._();
+
+  /// In the channel.
+  const factory ChannelAccess.joined({
+    /// How much of the history it shows.
+    required HistoryAccess history,
+  }) = ChannelAccess_Joined;
+
+  /// Invited; the app accepts invitations to listed channels on its own.
+  const factory ChannelAccess.invited() = ChannelAccess_Invited;
+
+  /// Encrypted community: waiting for an admin's app to invite the member
+  /// and hand over the earlier messages.
+  const factory ChannelAccess.waiting({
+    /// What for.
+    required ChannelWait wait,
+  }) = ChannelAccess_Waiting;
+
+  /// Not in the channel: left it, or the reconciler has not created it.
+  const factory ChannelAccess.notJoined() = ChannelAccess_NotJoined;
+}
+
+/// The kind of a channel.
+enum ChannelKind {
+  /// Announcements: only the owner and admins post.
+  announcement,
+
+  /// Group files: one message per file.
+  files,
+
+  /// An ordinary channel.
+  chat,
+}
+
+/// One channel of a community.
+class ChannelView {
+  /// The channel's stable key in the community.
+  final String key;
+
+  /// Its name.
+  final String name;
+
+  /// Its kind.
+  final ChannelKind kind;
+
+  /// Its position; the view lists the channels by it.
+  final int order;
+
+  /// The channel's room once the reconciler has created it; opaque.
+  final String? roomId;
+
+  /// Where the current user is with it.
+  final ChannelAccess access;
+
+  /// Unread messages.
+  final int unread;
+
+  const ChannelView({
+    required this.key,
+    required this.name,
+    required this.kind,
+    required this.order,
+    this.roomId,
+    required this.access,
+    required this.unread,
+  });
+
+  @override
+  int get hashCode =>
+      key.hashCode ^
+      name.hashCode ^
+      kind.hashCode ^
+      order.hashCode ^
+      roomId.hashCode ^
+      access.hashCode ^
+      unread.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ChannelView &&
+          runtimeType == other.runtimeType &&
+          key == other.key &&
+          name == other.name &&
+          kind == other.kind &&
+          order == other.order &&
+          roomId == other.roomId &&
+          access == other.access &&
+          unread == other.unread;
+}
+
+@freezed
+sealed class ChannelWait with _$ChannelWait {
+  const ChannelWait._();
+
+  /// A chat channel: an admin's app invites the member with the earlier
+  /// messages; at `fallback_at_ms` the member's app joins on its own
+  /// instead, without them.
+  const factory ChannelWait.chat({
+    /// When the member's app joins without the earlier messages,
+    /// milliseconds since the Unix epoch.
+    required PlatformInt64 fallbackAtMs,
+  }) = ChannelWait_Chat;
+
+  /// Announcements or group files: waits for an admin's app, however long
+  /// it takes.
+  const factory ChannelWait.forAdmin() = ChannelWait_ForAdmin;
+}
+
+/// Something the current user may do in a community. The view lists those
+/// the role allows now; most of them are not functions of C1 yet.
+enum CommunityAction {
+  /// Appoint and revoke admins.
+  manageAdmins,
+
+  /// Create, rename, reorder and delete channels.
+  manageChannels,
+
+  /// Change how people join.
+  changeJoinMode,
+
+  /// Change how long chat channel messages are kept.
+  changeRetention,
+
+  /// Turn on or off whether new members see chat channel messages from
+  /// before they joined.
+  changeHistoryVisibility,
+
+  /// Change the community's name, picture and description.
+  editProfile,
+
+  /// Change the directory listing.
+  editListing,
+
+  /// Change the join question.
+  editJoinQuestion,
+
+  /// Hand the community to another member.
+  transfer,
+
+  /// Dissolve the community.
+  dissolve,
+
+  /// Approve or reject applications.
+  reviewApplications,
+
+  /// Invite people.
+  invite,
+
+  /// Send the channel invitations a new member still waits for
+  /// ([`Community::complete_invites`]).
+  completeInvites,
+
+  /// Mute everyone, or lift it.
+  muteAll,
+
+  /// Post in the announcements channel and pin announcements.
+  postAnnouncement,
+
+  /// Delete any group file and see each member's usage.
+  manageFiles,
+
+  /// Upload a group file.
+  uploadFile,
+
+  /// Post in chat channels.
+  postInChat,
+
+  /// Set one's nickname and picture in this community.
+  setCommunityProfile,
+
+  /// Report a member or a message to the owner and admins.
+  report,
+
+  /// Leave the community.
+  leave,
+}
+
+@freezed
+sealed class CommunityHint with _$CommunityHint {
+  const CommunityHint._();
+
+  /// The community's server cannot be reached; members on other servers
+  /// can still talk.
+  const factory CommunityHint.serverUnreachable() =
+      CommunityHint_ServerUnreachable;
+
+  /// The community's server keeps chat channel messages this many days;
+  /// other servers may drop them sooner.
+  const factory CommunityHint.retention({
+    /// Days.
+    required int days,
+  }) = CommunityHint_Retention;
+
+  /// Whether the channels are end-to-end encrypted.
+  const factory CommunityHint.encryption({
+    /// Encrypted.
+    required bool encrypted,
+  }) = CommunityHint_Encryption;
+
+  /// New members do not see chat channel messages from before they joined.
+  const factory CommunityHint.historyOffForNewMembers() =
+      CommunityHint_HistoryOffForNewMembers;
+
+  /// Everyone is muted; the owner and admins still post.
+  const factory CommunityHint.mutedAll() = CommunityHint_MutedAll;
+
+  /// The current user is muted.
+  const factory CommunityHint.muted({
+    /// Until when, milliseconds since the Unix epoch.
+    required PlatformInt64 untilMs,
+  }) = CommunityHint_Muted;
+
+  /// For the owner and admins: members wait for channel invitations from
+  /// an admin's app ([`Community::waiting`]).
+  const factory CommunityHint.membersWaiting({
+    /// How many, also beyond the first 100 that the waiting list names.
+    required int count,
+  }) = CommunityHint_MembersWaiting;
+
+  /// A change of the community's settings did not take effect.
+  const factory CommunityHint.changeRejected({
+    /// The event type that was written.
+    required String eventType,
+
+    /// Why.
+    required RejectReason reason,
+  }) = CommunityHint_ChangeRejected;
+
+  /// The service account, which creates every room of the community and
+  /// never has a device, showed a device with encryption keys: someone
+  /// logged in as it, or the server made the device up. The device gets
+  /// no keys of the channels. The hint stays from the warning until the
+  /// app closes; at every start the app sets the channels' key rules
+  /// anew, and the warning comes again while the device is there.
+  const factory CommunityHint.serviceDevice() = CommunityHint_ServiceDevice;
+}
+
+/// The role of an account in a community.
+enum CommunityRole {
+  /// An ordinary member.
+  member,
+
+  /// An admin.
+  admin,
+
+  /// The owner.
+  owner,
+}
+
+@freezed
+sealed class CommunityState with _$CommunityState {
+  const CommunityState._();
+
+  /// A member.
+  const factory CommunityState.member() = CommunityState_Member;
+
+  /// Invited.
+  const factory CommunityState.invited() = CommunityState_Invited;
+
+  /// Applied, waiting for approval.
+  const factory CommunityState.applied() = CommunityState_Applied;
+
+  /// Applied and turned down by the owner or an admin; may apply again.
+  const factory CommunityState.rejected() = CommunityState_Rejected;
+
+  /// Left on their own.
+  const factory CommunityState.left() = CommunityState_Left;
+
+  /// Removed; what the phone holds stays.
+  const factory CommunityState.removed({
+    /// Done by the server's operator, not by the owner or an admin.
+    required bool byOperator,
+  }) = CommunityState_Removed;
+
+  /// Banned; what the phone holds stays.
+  const factory CommunityState.banned({
+    /// Done by the server's operator, not by the owner or an admin.
+    required bool byOperator,
+  }) = CommunityState_Banned;
+
+  /// Dissolved; what the phone holds stays.
+  const factory CommunityState.dissolved({
+    /// When, milliseconds since the Unix epoch.
+    required PlatformInt64 atMs,
+  }) = CommunityState_Dissolved;
+}
+
+/// What the app shows of one community.
+class CommunityView {
+  /// The community; opaque, stable.
+  final String communityId;
+
+  /// The server it was created on, which it stays on.
+  final String serverName;
+
+  /// Its name.
+  final String name;
+
+  /// Its picture, an `mxc://` URI.
+  final String? avatar;
+
+  /// Its description.
+  final String? description;
+
+  /// Where the current user is with it.
+  final CommunityState state;
+
+  /// The reason given when the application was turned down or the user
+  /// was removed or banned, if any; `None` in every other state.
+  final String? reason;
+
+  /// The current user's role.
+  final CommunityRole role;
+
+  /// How people join; `None` until the settings are known.
+  final JoinMode? joinMode;
+
+  /// The channels, by their order.
+  final List<ChannelView> channels;
+
+  /// Unread messages over the channels the user is in.
+  final int unread;
+
+  /// What the user may do now; empty unless a member.
+  final List<CommunityAction> actions;
+
+  /// For the owner and admins: applications waiting for review.
+  final int applications;
+
+  /// What else the view says.
+  final List<CommunityHint> hints;
+
+  const CommunityView({
+    required this.communityId,
+    required this.serverName,
+    required this.name,
+    this.avatar,
+    this.description,
+    required this.state,
+    this.reason,
+    required this.role,
+    this.joinMode,
+    required this.channels,
+    required this.unread,
+    required this.actions,
+    required this.applications,
+    required this.hints,
+  });
+
+  @override
+  int get hashCode =>
+      communityId.hashCode ^
+      serverName.hashCode ^
+      name.hashCode ^
+      avatar.hashCode ^
+      description.hashCode ^
+      state.hashCode ^
+      reason.hashCode ^
+      role.hashCode ^
+      joinMode.hashCode ^
+      channels.hashCode ^
+      unread.hashCode ^
+      actions.hashCode ^
+      applications.hashCode ^
+      hints.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CommunityView &&
+          runtimeType == other.runtimeType &&
+          communityId == other.communityId &&
+          serverName == other.serverName &&
+          name == other.name &&
+          avatar == other.avatar &&
+          description == other.description &&
+          state == other.state &&
+          reason == other.reason &&
+          role == other.role &&
+          joinMode == other.joinMode &&
+          channels == other.channels &&
+          unread == other.unread &&
+          actions == other.actions &&
+          applications == other.applications &&
+          hints == other.hints;
+}
+
+@freezed
+sealed class HistoryAccess with _$HistoryAccess {
+  const HistoryAccess._();
+
+  /// Everything the server keeps, and what the phone holds.
+  const factory HistoryAccess.full() = HistoryAccess_Full;
+
+  /// Only from joining on: the app does not fetch or show earlier
+  /// messages; what the phone held already stays.
+  const factory HistoryAccess.sinceJoined({
+    /// When the member joined, milliseconds since the Unix epoch.
+    PlatformInt64? joinedAtMs,
+
+    /// Why.
+    required SinceJoinedReason reason,
+  }) = HistoryAccess_SinceJoined;
+}
+
+/// How the channel invitations of one member went.
+class InviteBatch {
+  /// The member's account.
+  final String userId;
+
+  /// Keys of the channels invited, in order; none in an open community,
+  /// whose members join the channels by themselves.
+  final List<String> invited;
+
+  /// Where the batch stopped, if it did not finish. The rest stay on the
+  /// waiting list, and this device sends them on its own later.
+  final InviteStop? stopped;
+
+  const InviteBatch({
+    required this.userId,
+    required this.invited,
+    this.stopped,
+  });
+
+  @override
+  int get hashCode => userId.hashCode ^ invited.hashCode ^ stopped.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is InviteBatch &&
+          runtimeType == other.runtimeType &&
+          userId == other.userId &&
+          invited == other.invited &&
+          stopped == other.stopped;
+}
+
+/// Where a batch of channel invitations stopped.
+class InviteStop {
+  /// The key of the channel whose invitation did not go out.
+  final String channel;
+
+  /// Why, for example the account's daily budget of system files.
+  final UsirError error;
+
+  const InviteStop({required this.channel, required this.error});
+
+  @override
+  int get hashCode => channel.hashCode ^ error.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is InviteStop &&
+          runtimeType == other.runtimeType &&
+          channel == other.channel &&
+          error == other.error;
+}
+
+/// One application waiting for review.
+class JoinApplication {
+  /// The applicant's account: the owner and admins review by it.
+  final String userId;
+
+  /// The nickname the applicant applied with.
+  final String? displayName;
+
+  /// The answer to the join question. It went with the application
+  /// unencrypted: the reviewers and the servers involved see it.
+  final String? answer;
+
+  /// When the applicant applied, milliseconds since the Unix epoch.
+  final PlatformInt64? appliedAtMs;
+
+  const JoinApplication({
+    required this.userId,
+    this.displayName,
+    this.answer,
+    this.appliedAtMs,
+  });
+
+  @override
+  int get hashCode =>
+      userId.hashCode ^
+      displayName.hashCode ^
+      answer.hashCode ^
+      appliedAtMs.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is JoinApplication &&
+          runtimeType == other.runtimeType &&
+          userId == other.userId &&
+          displayName == other.displayName &&
+          answer == other.answer &&
+          appliedAtMs == other.appliedAtMs;
+}
+
+/// How people join a community.
+enum JoinMode {
+  /// Anyone may join. The channels are not end-to-end encrypted, only the
+  /// connections, and whoever joins reads them.
+  open,
+
+  /// Applicants answer the join question and the owner or an admin
+  /// approves; the channels are end-to-end encrypted.
+  approval,
+
+  /// Only people the owner or an admin invites join; the channels are
+  /// end-to-end encrypted.
+  invite,
+}
+
+/// Something the viewer of the member list may do to a member.
+enum MemberAction {
+  /// Remove from the community.
+  remove,
+
+  /// Ban.
+  ban,
+
+  /// Mute for a while.
+  mute,
+
+  /// Lift a mute.
+  unmute,
+
+  /// Make an admin.
+  makeAdmin,
+
+  /// Revoke the admin role.
+  revokeAdmin,
+
+  /// Make the owner: only a member on the community's server.
+  transferTo,
+}
+
+/// One entry of the member list.
+class MemberEntry {
+  /// An opaque handle of the member, for actions on it and for a private
+  /// chat request through the list (`ChatTarget::Member`); stable while
+  /// the app runs.
+  final String handle;
+
+  /// The account: only in the lists of the owner and admins.
+  final String? userId;
+
+  /// Whether this is the current user's own entry, which every viewer's
+  /// list marks.
+  final bool isMe;
+
+  /// The nickname in this community.
+  final String? displayName;
+
+  /// The picture in this community, an `mxc://` URI, for fetching the
+  /// picture only: its server part is the member's server, which the app
+  /// does not show.
+  final String? avatar;
+
+  /// The role.
+  final CommunityRole role;
+
+  /// Muted until, milliseconds since the Unix epoch.
+  final PlatformInt64? mutedUntilMs;
+
+  /// What the viewer may do to this member; nothing on the viewer's own
+  /// entry.
+  final List<MemberAction> actions;
+
+  const MemberEntry({
+    required this.handle,
+    this.userId,
+    required this.isMe,
+    this.displayName,
+    this.avatar,
+    required this.role,
+    this.mutedUntilMs,
+    required this.actions,
+  });
+
+  @override
+  int get hashCode =>
+      handle.hashCode ^
+      userId.hashCode ^
+      isMe.hashCode ^
+      displayName.hashCode ^
+      avatar.hashCode ^
+      role.hashCode ^
+      mutedUntilMs.hashCode ^
+      actions.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MemberEntry &&
+          runtimeType == other.runtimeType &&
+          handle == other.handle &&
+          userId == other.userId &&
+          isMe == other.isMe &&
+          displayName == other.displayName &&
+          avatar == other.avatar &&
+          role == other.role &&
+          mutedUntilMs == other.mutedUntilMs &&
+          actions == other.actions;
+}
+
+@freezed
+sealed class MemberListDiff with _$MemberListDiff {
+  const MemberListDiff._();
+
+  /// The whole list; the first batch is this alone.
+  const factory MemberListDiff.reset({
+    /// Every member, in order.
+    required List<MemberEntry> items,
+  }) = MemberListDiff_Reset;
+
+  /// `item` goes in at position `index`.
+  const factory MemberListDiff.insert({
+    /// Position in the list as it is after the changes before this one.
+    required int index,
+
+    /// The new member.
+    required MemberEntry item,
+  }) = MemberListDiff_Insert;
+
+  /// The item at position `index` becomes `item`.
+  const factory MemberListDiff.update({
+    /// Position in the list as it is after the changes before this one.
+    required int index,
+
+    /// The member as it is now.
+    required MemberEntry item,
+  }) = MemberListDiff_Update;
+
+  /// The item at position `index` goes away.
+  const factory MemberListDiff.remove({
+    /// Position in the list as it is after the changes before this one.
+    required int index,
+  }) = MemberListDiff_Remove;
+}
+
+/// Why a change of the community's settings did not take effect.
+enum RejectReason {
+  /// The change was malformed.
+  invalidFormat,
+
+  /// The writer may not change this.
+  insufficientPower,
+
+  /// A mute of the owner or an admin.
+  invalidMuteTarget,
+
+  /// Over a limit of the server, for example the number of channels.
+  limitExceeded,
+
+  /// A change the server does not take, for example back to open.
+  unsupportedChange,
+
+  /// A reason this version does not know.
+  other,
+}
+
+/// Why a joined channel shows only the messages from joining on.
+enum SinceJoinedReason {
+  /// The owner turned off history for new members (chat channels).
+  historyOff,
+
+  /// The member joined without an invitation, so without the keys of
+  /// the earlier messages: the 24-hour fallback of chat channels.
+  withoutHistoryKeys,
+}
+
+@freezed
+sealed class WaitingListDiff with _$WaitingListDiff {
+  const WaitingListDiff._();
+
+  /// The whole list; the first batch is this alone.
+  const factory WaitingListDiff.reset({
+    /// Every waiting member, in order.
+    required List<WaitingMember> items,
+  }) = WaitingListDiff_Reset;
+
+  /// `item` goes in at position `index`.
+  const factory WaitingListDiff.insert({
+    /// Position in the list as it is after the changes before this one.
+    required int index,
+
+    /// The new entry.
+    required WaitingMember item,
+  }) = WaitingListDiff_Insert;
+
+  /// The item at position `index` becomes `item`.
+  const factory WaitingListDiff.update({
+    /// Position in the list as it is after the changes before this one.
+    required int index,
+
+    /// The entry as it is now.
+    required WaitingMember item,
+  }) = WaitingListDiff_Update;
+
+  /// The item at position `index` goes away.
+  const factory WaitingListDiff.remove({
+    /// Position in the list as it is after the changes before this one.
+    required int index,
+  }) = WaitingListDiff_Remove;
+}
+
+/// A member on the reconciler's waiting list of an encrypted community:
+/// in the space, still without the invitations to some channels.
+class WaitingMember {
+  /// The member's account.
+  final String userId;
+
+  /// The member's nickname in this community.
+  final String? displayName;
+
+  /// When the member joined the space, milliseconds since the Unix epoch.
+  final PlatformInt64 sinceMs;
+
+  /// Keys of the channels without an invitation yet, in the order the
+  /// invitations go out.
+  final List<String> channels;
+
+  /// This device approved or completed the member and sends the rest on
+  /// its own. For the others an admin decides
+  /// ([`Community::complete_invites`]).
+  final bool continuedHere;
+
+  const WaitingMember({
+    required this.userId,
+    this.displayName,
+    required this.sinceMs,
+    required this.channels,
+    required this.continuedHere,
+  });
+
+  @override
+  int get hashCode =>
+      userId.hashCode ^
+      displayName.hashCode ^
+      sinceMs.hashCode ^
+      channels.hashCode ^
+      continuedHere.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is WaitingMember &&
+          runtimeType == other.runtimeType &&
+          userId == other.userId &&
+          displayName == other.displayName &&
+          sinceMs == other.sinceMs &&
+          channels == other.channels &&
+          continuedHere == other.continuedHere;
+}

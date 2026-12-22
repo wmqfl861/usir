@@ -1,7 +1,7 @@
 # WP6 社群内核
 
-- 阶段：第一阶段（到 G1），只差 C1 的签名和 Mock（0B 第二步的 #309 已合并，下一步就做）；第二阶段里不依赖未定接口的部分在做，审批一侧已接上带历史的邀请；第三阶段的“邀请的补齐”做了审核人一侧
-- 更新时间：2026-12-17
+- 阶段：第一阶段（到 G1）的交付都有了，C1 的三个接口对象有了 G2 的签名和 Mock；第二阶段里不依赖未定接口的部分在做，审批一侧已接上带历史的邀请；第三阶段的“邀请的补齐”做了审核人一侧
+- 更新时间：2026-12-19
 
 ## 做到哪一步
 
@@ -10,14 +10,20 @@
 - 举报消息（#203）：C4 的 `org.usir.report` 和 `org.usir.report.ack` 写定，发给群主和管理员的交叉签名设备，不发给被举报的人和服务账号；举报人的 App 按 1 小时、6 小时、之后每天重发 7 天，直到每个收件人确认；收件方的核对和每天 20 个的上限。
 - 社群引擎（第二阶段，`core/usir-community/src/engine.rs`）：对着 C2 的 `MatrixGateway` 跟着账号的每个社群，读空间的全部状态，之后靠同步更新，算出视图和成员列表，也就是 C1 的 `CommunitiesApi` 和 `Community` 背后的真实实现。自己做的事：自由加入时本服务器的成员等对账器加入频道，另一台服务器的成员按受限规则自己加入（含 #76 的稍等）；申请就是带着入群问题答案的 knock，审核人的邀请自动接受；只自动接受已加入的空间列出的频道的邀请，伪造的、空间还没列出的、退出空间之后的都不接受，空间后来列出时再接受；加密社群里聊天频道 24 小时没等到邀请就自己加入并标明看不到加入前的消息，群公告和群文件一直等；每次启动和每次加入后给每个频道设 `KeyRule::Community`，服务账号有设备的告警交给用户；在内核之外加入的空间按建房者（服务账号）认出社群和它的服务器。社群记在存档的模块记录里（`community` 模块，不含普通成员），重启后读回、重读空间、重设密钥规则，没接受完的邀请也在，连不上服务器时视图照旧；网络断开等暂时的失败一分钟后再试。成员列表给普通成员不透明的句柄，不给账号 ID。18 个测试对着 `FakeMatrix` 和内存存档，故意改坏 13 处都能抓到。
 - 审批一侧（第二阶段，引擎的 `applications`、`approve`、`reject`、`invite`、`complete_invites`）：群主和管理员看得到按先后排的申请和入群问题的答案；批准先邀请进空间，再按顺序逐个频道邀请（先群公告和群文件），每个邀请带着这个频道加入前消息的密钥（WP3 的 `invite_with_history`）：群公告和群文件交全部，聊天频道只交保留期内的，群主关掉历史时聊天频道不交。遇到网络、限速或当天的系统文件额度用完（413）就停下，剩下的留在对账器的等待名单上，任何一位管理员的 App 用 `complete_invites` 照名单补交。拒绝是撤回敲门并附上理由，申请人那边显示“被拒绝”（视图的 `CommunityState::Rejected`，以前显示成被移出），可以再申请。只有群主和管理员能审核和邀请；自由加入的社群只邀请进空间。新增 8 个单元测试，`cargo test -p usir-community` 共 65 个。
-- 邀请的补齐（第三阶段，引擎的 `tick`、`waiting`、`complete_invites`）：本机批准、邀请或补交过的成员记在存档里，频道邀请没发完时由这台手机自己接着发，照对账器的等待名单只发还缺的，发之前先查对方在每个频道的成员状态，已经有邀请的不重发（等待名单比邀请晚）。什么时候接着发：重启后马上；断网或限速时一分钟后；当天的系统文件额度用完（413）时到第二天零点（UTC，服务器按这个换额度）之后，各台手机错开 10 分钟以内；别的原因从一分钟起每次加倍，最长一天；同时到期的先发停得少的，免得一个包太大的成员挡住别人。成员退出或被拉黑、或者一个月还没发完就不再管；不再是管理员的也不再发。别的设备批准的成员，其他管理员的 App 不自动补交，等待名单（`waiting`，按先后，写明还缺哪些频道、本机是否在接着发）交给界面，管理员确认后按人调用 `complete_invites`：名单是服务器给的，运营者用服务账号或冒用群主的名义放进来的账号，否则会从任何一位管理员的手机拿到加入前的消息，违背隐私说明二.3“解不开之前的”。这一点在线程里请项目方定（另一个选项是全部自动补交，要改隐私说明）。新增 7 个单元测试，`cargo test -p usir-community` 共 71 个，故意改坏 10 处都能抓到。
+- 邀请的补齐（第三阶段，引擎的 `tick`、`waiting`、`complete_invites`）：本机批准、邀请或补交过的成员记在存档里，频道邀请没发完时由这台手机自己接着发，照对账器的等待名单只发还缺的，发之前先查对方在每个频道的成员状态，已经有邀请的不重发（等待名单比邀请晚）。什么时候接着发：重启后马上；断网或限速时一分钟后；当天的系统文件额度用完（413）时到第二天零点（UTC，服务器按这个换额度）之后，各台手机错开 10 分钟以内；别的原因从一分钟起每次加倍，最长一天；同时到期的先发停得少的，免得一个包太大的成员挡住别人。成员退出或被拉黑、或者一个月还没发完就不再管；不再是管理员的也不再发。别的设备批准的成员，其他管理员的 App 不自动补交，等待名单（`waiting`，按先后，写明还缺哪些频道、本机是否在接着发）交给界面，管理员确认后按人调用 `complete_invites`：名单是服务器给的，运营者用服务账号或冒用群主的名义放进来的账号，否则会从任何一位管理员的手机拿到加入前的消息，违背隐私说明二.3“解不开之前的”。项目方 2026-12-19 定了：管理员确认后才补交，就是现在的做法，隐私说明不用改。新增 7 个单元测试，`cargo test -p usir-community` 共 71 个，故意改坏 10 处都能抓到。
 - 申请结束的通知（第二阶段，#296）：申请被拒绝、被拉黑或社群解散时，社群所在服务器的服务账号给申请人的每台设备发不加密的 `org.usir.community.application_closed`（WP2 的 PR 312），核心库放行这一种（WP3 的 #336）。引擎只认空间的建房者（敲门时的精简状态，`room_creator`）、而且在社群的服务器上的账号发来的，只对申请过的空间、当前这次申请（事件早于申请超过 2 分钟的是上一次的）、同一个事件一次；设备还不知道建房者时等下一次 `tick` 再核对，一天后丢掉。之后视图显示被拒绝、被拉黑或已解散，带上理由（视图新增 `reason`），之后的邀请不再自动接受；拉黑显示为群主或管理员做的，本服务器的申请人从同步里先看到拉黑时也一样。单元测试 9 个（13 处改坏的代码都能被测出来），两台开发服务器上 hs2 的申请人看到 hs1 的拒绝和理由，被拉黑时不标为运营者。
 - 社群引擎对着两台真实的开发服务器（`core/usir-community/tests/devserver.rs`，CI 的 core / devserver 一项跑）：hs1 上建自由加入的社群，本服务器的成员由对账器加入频道，hs2 上的成员经联邦加入空间、再按受限规则自己加入频道；普通成员的成员列表不带账号 ID；重启后读回存档、重设密钥规则；退出时先退频道再退空间，hs1 上看到的先后也是这样。申请后审核的社群：hs2 上的申请人带着入群问题的答案敲门，群主的 App 列出申请和原样的答案，批准后申请人的 App 接受全部邀请，读到每个频道加入前的消息；本服务器和 hs2 上的申请被拒绝后都能再申请，本服务器的申请人看到“被拒绝”；hs2 上后加入的管理员没有翻看过加入前的消息，照对账器的等待名单给 hs1 上只进了空间的新成员补交，新成员读到加入前的消息，他的 App 不会自己补；计划的验收标准“审核人只发了一部分邀请就离线”：hs1 的群主批准 hs2 的申请人，发完群公告就断网，对账器的等待名单列出还缺的群文件和聊天频道，群主的手机重启后马上接着发，新成员读到每个频道加入前的消息。5 条测试在本地开发环境约 22 秒跑完。故意改坏的都会失败：以前的 4 处，加上换成不带历史的邀请（新成员读不到）、去掉“被拒绝”、客户端不配时钟（后加入的管理员交不出历史）、不接着发、接着发时不带历史。
+- C1 的三个接口对象（`core/usir-ffi/src/api/` 的 `communities.rs`、`community.rs`、`directory.rs`）有了 G2 要用的签名和 Mock，真实的核心库现在除了流以外每个函数都答 `Unsupported`，接上引擎以后换成真的。流的函数不出错：社群列表给一个空的列表就结束（本机核心库上的测试是 `app/test/host_core/communities_test.dart`），`Community` 的四个流不给值就结束（现在打不开社群，到不了）。数据类型照 `usir-community` 的 `view` 写成 C1 自己的类型（`usir-ffi` 不依赖 `usir-community`），社群、频道和房间在 C1 里都用不透明的编号。`community_id` 由核心库生成，里面有社群的服务器和空间，C1 里凡是指一个社群的地方都是同一个字符串（列表和视图、预览、目录的卡片、`LinkTarget::Community`、通知的 `subject_id`、经成员列表的私聊请求），App 不拆开它：
+  - `CommunitiesApi`：社群列表的流（先给整个列表，之后按批给改动；成员身份的社群在前，各组按名字），加入前的预览（C3 `previewCommunity`），建立社群（C3 `createCommunity`，名字 1 到 64 个字、简介最多 1000 个字、保留天数在服务器允许的范围内：超出时核心库自己先查，答 `USIR_CLIENT_INVALID_INPUT`，和建立的社群数到了上限区分开），加入（自由加入的社群或者接受邀请，被移出的可以再加入）、申请（带入群问题的答案，答案不加密；被拒、撤回和被移出之后都可以再申请，被拉黑的不行）、退出（群主先被拒绝，一个频道也不退）、打开一个社群。再做一次不变的写在每个函数的说明里。
+  - `Community`：视图的流（`CommunityView`，和引擎算出的一样：状态、角色、加入方式、频道和历史能看到多少、未读、能做的操作、提示），成员列表的流（每人一个不透明的句柄，只有群主和管理员看得到账号 ID，自己那一项标为 `is_me`；私聊请求经成员列表时用句柄，即 WP5 的 `ChatTarget::Member`），申请列表的流和批准、拒绝，等待名单的流（不含用户自己）和 `complete_invites`，按频道的键打开频道的会话（没进的频道也能打开，显示手机上有的）。`complete_invites` 写明只在管理员在界面上确认后、按人调用，App 不会自己调用（项目方 2026-12-19 的决定）；和引擎一样，只有断网、没等完的限速和当天的系统文件额度用完才让后面的人也停下。视图的提示加了一种 `ServiceDevice`：服务账号出现了带加密密钥的设备（引擎交出的密钥规则告警 `CreatorDevice`），从告警起一直到 App 关闭；每次启动重设密钥规则，设备还在就再告警一次。
+  - `DirectoryApi`：兴趣分类（C3 `getDirectoryCategories`，每种语言的名字原样给出）和按分类、标签、语言和关键词搜索（C3 `searchDirectory`，经本服务器的 POST 转发，搜索的字不进地址），按 `next_cursor` 翻页。
+  - 没有放进来的：凭用户链接或二维码邀请（要先按 WP4 的规则核对对方，第三阶段和那一步一起定签名），管理操作、群内昵称、群文件、群公告的置顶和举报（第三阶段）。
+  - Mock 在 `app/lib/core_api/mock/` 的 `mock_communities.dart`、`mock_community.dart`、`mock_directory.dart`，用内存里的数据实现每个函数：普通成员看到的成员列表不带账号 ID，之后的改动也不带；批准按引擎的顺序邀请（先群公告和群文件），测试可以让一批邀请停在某个频道，剩下的进等待名单、由这台手机接着发；别的设备批准的成员只在调用 `completeInvites` 时补交，批准和拒绝别人时都不会顺带补交。测试可以扮演服务器：成员加入、改动和退出，申请到达和撤回，对账器的等待名单多出一人；目录可以答 `M_LIMIT_EXCEEDED`，也可以让本服务器从一页里拿掉卡片（一页变短甚至为空，`next_cursor` 照样有）。测试是 `app/test/mock_core/` 的 `mock_communities_test.dart`（13 个）、`mock_community_test.dart`（14 个）和 `mock_directory_test.dart`（7 个）；故意改坏三个 Mock 的 53 处，加上审核找到的和后来补的 25 处，都能被测出来。
 - 需求追踪表里 WP6 牵头的 28 行首版都写了测试或计划，`trace_table.py report --gate g1` 里 WP6 没有空行；社群引擎的测试补进了 R05-13、R06-03、R06-09、R06-10、R06-11、R06-13、R06-21、R06-25、R09-03，连真实服务器的补进了 R06-03、R06-10、R06-11、R06-25、R09-03，审批和带历史的邀请补进了 R06-03、R06-10、R06-11、R06-13、R06-16、R06-17、R06-26、R09-03、R15-22，只有计划的剩 R04-18（群内昵称）。
 - 接口约定变更的 issue：
   - #23（社群状态事件的等待名单、被拒的禁言、`server_info` 的限额和保留期）：`events.rs` 按新格式解析，`events::tests::status_reads_the_waiting_list` 覆盖，随 #184 关闭。
   - #143（举报的提交和证据）：社群本身和私聊的举报走 `submitReport`，成员和消息的举报走本包的 `org.usir.report`，分界写进了举报消息的说明，随 #203 关闭。证据的导出等 WP3、WP4 的 `export_room_keys`。
-  - #32、#47（目录和举报的接口、目录搜索改 POST）：`DirectoryApi` 还没开始写，写时直接用 `POST /_usir/client/v1/directory/search`，不受影响。
+  - #32、#47（目录和举报的接口、目录搜索改 POST）：`DirectoryApi::search` 写明经本服务器的 `POST /_usir/client/v1/directory/search` 转发，不受影响。
   - #147（私聊的保留天数、每台服务器各自保留社群消息）：`dm_days` 不归本包；另一台服务器上的成员可能更早看不到旧消息，视图的保留期提示按成员自己服务器的 `server_info` 给出。
   - #160（社群预览）：加入前的预览按 `Preview` 显示，入群问题只在申请后审核的社群里有，成员数不含服务账号；`USIR_COMMUNITY_DISSOLVED`、`USIR_GOVERNANCE_COMMUNITY_BLOCKED` 和 `USIR_COMMUNITY_REMOTE_UNREACHABLE` 各有提示，写 `CommunitiesApi` 的预览时照此实现。
   - #176（举报的收件方预览 `previewReportRecipients`）：举报社群本身时，App 先用它列出收件方再提交；成员和消息的举报 7 天没人确认、App 提出改为向运营者举报这个社群时也先预览。举报人切换“转交”时再预览一次。
@@ -27,13 +33,12 @@
 
 ## 下一步
 
-- C1 的 `CommunitiesApi`、`Community`、`DirectoryApi` 写 G2 签名和 Mock：0B 第二步的入口对象和 Mock 机制已合并（#309），`core/usir-ffi/src/api/` 的 `communities.rs`、`community.rs`、`directory.rs` 和它们的 Mock 归本包。数据模型已经在 `usir-community` 的 `view` 里，签名直接用它。
-- 其他管理员的 App 要不要自动补交别的设备批准的成员：等项目方在线程里定。选“全部自动补交”时，引擎照等待名单补交（按时间错开几位管理员），同时改隐私说明二.3 并告诉 WP10；选“管理员确认后补交”就是现在的做法。
+- C1 的三个接口对象接上真实的实现（`usir-core` 组装之后）：视图和列表按引擎的 `Update` 推给界面；`leave_community` 先按视图的 `Leave` 拒绝群主，因为引擎的 `leave` 先退频道再退空间，群主退空间会被服务器拒绝（`USIR_COMMUNITY_UNSUPPORTED_CHANGE`），那时频道已经退了；引擎的密钥规则告警 `CreatorDevice` 变成视图的 `ServiceDevice` 提示，留到 App 关闭；列表里要有别人邀请进的社群，引擎现在不跟随这样的空间（`on_invited` 只记下邀请），接上时按邀请带来的状态摘要列出来，`join_community` 接受邀请；成员列表的 `is_me` 由 C1 一层按当前用户算出（`view::MemberEntry` 没有这一项，也可以加进去）；`create_community` 先按本服务器 `ServerInfo` 的 `retention` 检查保留天数。
 - App 组装时 `usir-matrix` 的客户端要配时钟（`MatrixConfig::with_clock`）：不配时从密钥包导入的会话没有时间，后加入的管理员交不出加入前的历史（开发服务器上的测试实测）。`usir-core` 在 0B 第二步之后组装，到时核对。
 - 申请结束的通知送不到时（尽力送达，见下面），App 显示申请的时间，允许撤回或再申请（WP8 的界面）。
-- 建立社群和社群预览：等 WP3 的 `ServerApi` 有 `createCommunity` 和 `previewCommunity`；建立后用引擎的 `adopt` 跟上新社群。
+- 建立社群、社群预览和目录：C1 的签名已经有了，真实的实现等 WP3 的 `ServerApi` 有 `createCommunity`、`previewCommunity` 和目录的两个接口；建立后用引擎的 `adopt` 跟上新社群。
 - 频道的未读数接 WP3 的频道会话；管理操作、群公告、群文件和群内昵称是第三阶段。
-- 凭用户链接或二维码邀请时（第三阶段），用 WP4 的 `usir_security::links` 和 `IdentityProvider::check_contact` 核对对方（替身是 `usir_testkit::identity::FakeIdentity`）。WP4 的 #294 改了结论的用法，合并后照它做：邀请前看 `IdentityCheck::action(registered)`，Refuse 不邀请（含“没有绑定”：当面核对过对方现在的主公钥之前不能邀请），Ask 先问用户、`confirm_contact` 之后再邀请，Proceed 照常；规则见 `contracts/formats/identity.md` 的“核对的结论”。引擎的 `invite` 在文档里写明由调用方先核对。只有当面核对时的扫码才算已核对。
+- 凭用户链接或二维码邀请时（第三阶段），用 WP4 的 `usir_security::links` 和 `IdentityProvider::check_contact` 核对对方（替身是 `usir_testkit::identity::FakeIdentity`）。WP4 的 #294 改了结论的用法，合并后照它做：邀请前看 `IdentityCheck::action(registered)`，Refuse 不邀请（含“没有绑定”：当面核对过对方现在的主公钥之前不能邀请），Ask 先问用户、`confirm_contact` 之后再邀请，Proceed 照常；规则见 `contracts/formats/identity.md` 的“核对的结论”。引擎的 `invite` 在文档里写明由调用方先核对。只有当面核对时的扫码才算已核对。C1 的 `Community` 里还没有邀请，和这一步一起加。
 - 视图的“服务器连得上”：引擎有 `set_server_reachable`，取值来自 WP2 的 `getServerReachability`，经 WP3 的 `ServerApi`；上架资料的分类用目录给出的分类键（WP2 的 #187）。
 
 ## 已经达到的验收标准
@@ -41,7 +46,7 @@
 - 验证 05 有结论（通过）：[05-encrypted-history-sharing.md](../verification/05-encrypted-history-sharing.md)，原始数据在 `core/spikes/wp6/history-sharing/results/`（`main.json`、`scale.json`、`keyrule.json`）。
 - 社群视图的数据模型：`core/usir-community/src/view.rs` 及其单元测试（#184）。
 - 举报消息的定义：`contracts/events/report/`（#203），`python3 tools/ci/contracts.py validate` 通过。
-- C1 接口对象的 G2 签名和 Mock：还没有，等 0B 第二步。
+- C1 接口对象的 G2 签名和 Mock：`core/usir-ffi/src/api/` 的 `communities.rs`、`community.rs`、`directory.rs`，Mock 在 `app/lib/core_api/mock/`，测试在 `app/test/mock_core/`。
 
 ## 没有解决的问题
 
@@ -49,11 +54,16 @@
 - 新成员要在 30 天内接受邀请：之后密钥包被删除，接受后看不到加入前的内容，群公告和群文件也一样。要由管理员撤回邀请再邀请一次，App 在第二阶段给出这个操作。
 - 对账器的等待名单最多列 100 人（最久的在前）。审核人的手机只照名单接着发，所以等的人超过 100 时，新批准的成员要等前面的补完才轮到。
 - 成员列表里普通成员看不到别人的账号 ID（只有群主和管理员看得到），这是本包的默认，界面需要时由 WP8 提出。
+- C1 流的通用规则归 WP3（`core/usir-ffi/src/api/mod.rs`）：flutter_rust_bridge 2.13 里流的函数返回错误时，Dart 的流直接结束，错误成了谁也接不住的异步错误。本包的五个流已经照“流的函数不出错，能出错的检查放在交出对象的异步函数里或者放进流的内容里”写，请 WP3 把这条写进 `mod.rs`（给 WP3 开议题，打 `wp3` 标签）。
+- `USIR_COMMUNITY_DISSOLVED`（HTTP 410）交给界面时是什么类别还没有定：`usir-types` 的 `ErrorKind::from_http_status` 把 410 归为 `Internal`，Mock 用 `NotFound`，测试只核对错误码，界面按错误码区分。请 WP3 把 410 归为 `NotFound`（给 WP3 开议题）。
+- `UsirError` 不带错误码的参数，`USIR_COMMUNITY_LIMIT_EXCEEDED` 的 `limit` 界面读不到：加入时分不清是账号加入的社群数到了上限还是社群满了（建立时保留天数已经由核心库先查，剩下的基本只是建立的社群数，服务器刚改过保留天数的范围时才会是保留天数）。请 WP3 在 `UsirError` 上加参数（给 WP3 开议题）。C1 也还没有把服务器允许的保留天数交给 App 的函数，来自 `ServerInfo`（WP3 的 `ServerApi`）。
+- 批准和补交可能要几分钟（一个空间加最多 30 个频道的邀请，每个频道要传一个密钥包，每一步都可能等限速），现在是普通的异步函数，没有进度也不能取消。是否照 `core/usir-ffi/src/api/task.rs` 改成任务对象（进度、`cancel`、`wait` 给出 `InviteBatch`），由 WP6 线程定；引擎的 `flows::Progress` 已经有了，`engine.rs` 现在传的是空的回调。
+- `community_id` 里有服务器和空间，WP3（`LinkTarget::Community`）、WP5（`ChatTarget::Member`、`ChatRequest::source_community_id`）和本包都要生成和接受同一个字符串，`communities.rs` 写明了，要告诉 WP3 和 WP5（给 WP3、WP5 开议题）。
+- 要 WP6 线程看一下的几处：退出、被拒和撤回的社群一直留在列表里，没有函数把它们拿掉；成员列表一次给出整个列表（最多 5000 人，项目方 2026-12-19 定的上限），没有分段；Mock 的权限表（`MockCommunity.actionsFor`、`memberActions`）是照 `roles.rs` 手写的，测试对照的是手写的预期，和 Rust 的表之间没有自动核对。
 
 ## 正在等什么
 
 - WP3：`ServerApi` 的社群接口（建立、预览、可达性）。
-- 项目方：其他管理员的 App 要不要自动补交（线程里的选择卡）。
 - 项目方：ADR 0003 第 3 种做法（举报证据每条消息一个密钥）的决定，影响举报证据的导出。
 
 ## 需要的真实凭据

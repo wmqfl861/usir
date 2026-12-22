@@ -10,11 +10,199 @@ import 'community.dart';
 import 'error.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
+import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
+part 'communities.freezed.dart';
 
-// These functions are ignored because they are not marked as `pub`: `new`
+// These functions are ignored because they are not marked as `pub`: `new`, `not_yet`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<CommunitiesApi>>
 abstract class CommunitiesApi implements RustOpaqueInterface {
-  /// One community the account belongs to.
+  /// Applies to a community that asks for approval, with the answer to
+  /// its join question. The answer is not encrypted: the reviewers and
+  /// the servers involved see it, which the app tells the applicant
+  /// first. The approver's invitation is accepted on its own. While the
+  /// application waits, applying again does nothing; after a refusal, a
+  /// withdrawal or a removal it is a new application. A banned account
+  /// may not apply.
+  Future<void> applyToCommunity({required String communityId, String? answer});
+
+  /// The communities: the whole list first, then every change. Never
+  /// fails: without communities, or without an account on this device,
+  /// the list is empty. The stream ends only when the core library
+  /// closes; nothing comes after the end, and the list stays as it is.
+  Stream<List<CommunityListDiff>> communityList();
+
+  /// Creates a community on the account's server, with the account as
+  /// its owner, and gives its `community_id`. The server sets up the
+  /// announcements, the group files and a chat channel, and the
+  /// community joins the list. Fails with `USIR_CLIENT_INVALID_INPUT` for
+  /// a name or description out of bounds or a retention outside the
+  /// range of the account's server, which the core checks before it asks
+  /// the server, and with `USIR_COMMUNITY_LIMIT_EXCEEDED` when the account
+  /// owns as many communities as the server allows (dissolved ones do not
+  /// count), or when the server's range of the retention changed since
+  /// the core last read it.
+  Future<String> createCommunity({required NewCommunity community});
+
+  /// Joins an open community, or accepts an invitation to a community.
+  /// Joining a community the account is a member of does nothing. A
+  /// removed account may join an open community again; a banned one may
+  /// not. `USIR_COMMUNITY_LIMIT_EXCEEDED` means that the account is in as
+  /// many communities as its server allows or that the community is full;
+  /// which of the two, the app cannot tell yet (see the module
+  /// documentation).
+  Future<void> joinCommunity({required String communityId});
+
+  /// Leaves a community, its channels first, then the community itself;
+  /// withdraws an application or declines an invitation the same way.
+  /// What the phone holds stays, and the community shows as left. The
+  /// owner cannot leave: the call fails with `M_FORBIDDEN` before it
+  /// leaves any channel, and the owner hands the community over or
+  /// dissolves it instead. Leaving again does nothing.
+  Future<void> leaveCommunity({required String communityId});
+
+  /// One community of the list.
   Future<Community> openCommunity({required String communityId});
+
+  /// What a community shows before joining, fetched from its server
+  /// through this account's server.
+  Future<CommunityPreview> previewCommunity({required String communityId});
+}
+
+@freezed
+sealed class CommunityListDiff with _$CommunityListDiff {
+  const CommunityListDiff._();
+
+  /// The whole list; the first batch is this alone.
+  const factory CommunityListDiff.reset({
+    /// Every community, in order.
+    required List<CommunityView> items,
+  }) = CommunityListDiff_Reset;
+
+  /// `item` goes in at position `index`.
+  const factory CommunityListDiff.insert({
+    /// Position in the list as it is after the changes before this one.
+    required int index,
+
+    /// The new community.
+    required CommunityView item,
+  }) = CommunityListDiff_Insert;
+
+  /// The item at position `index` becomes `item`.
+  const factory CommunityListDiff.update({
+    /// Position in the list as it is after the changes before this one.
+    required int index,
+
+    /// The community as it is now.
+    required CommunityView item,
+  }) = CommunityListDiff_Update;
+
+  /// The item at position `index` goes away.
+  const factory CommunityListDiff.remove({
+    /// Position in the list as it is after the changes before this one.
+    required int index,
+  }) = CommunityListDiff_Remove;
+}
+
+/// What the app shows of a community before joining it: what is in effect
+/// on the community's server.
+class CommunityPreview {
+  /// The community; opaque.
+  final String communityId;
+
+  /// The server it was created on.
+  final String serverName;
+
+  /// Its name, at most 64 characters.
+  final String name;
+
+  /// Its picture, an `mxc://` URI.
+  final String? avatar;
+
+  /// Joined members, without the service account; at most a minute old.
+  final int memberCount;
+
+  /// How people join. With [`JoinMode::Open`] the app says that anyone
+  /// can join and the content is not end-to-end encrypted.
+  final JoinMode joinMode;
+
+  /// The join question, at most 500 characters: only while the community
+  /// takes applications ([`JoinMode::Approval`]) and has one.
+  final String? joinQuestion;
+
+  const CommunityPreview({
+    required this.communityId,
+    required this.serverName,
+    required this.name,
+    this.avatar,
+    required this.memberCount,
+    required this.joinMode,
+    this.joinQuestion,
+  });
+
+  @override
+  int get hashCode =>
+      communityId.hashCode ^
+      serverName.hashCode ^
+      name.hashCode ^
+      avatar.hashCode ^
+      memberCount.hashCode ^
+      joinMode.hashCode ^
+      joinQuestion.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CommunityPreview &&
+          runtimeType == other.runtimeType &&
+          communityId == other.communityId &&
+          serverName == other.serverName &&
+          name == other.name &&
+          avatar == other.avatar &&
+          memberCount == other.memberCount &&
+          joinMode == other.joinMode &&
+          joinQuestion == other.joinQuestion;
+}
+
+/// What [`CommunitiesApi::create_community`] sends.
+class NewCommunity {
+  /// The name, 1 to 64 characters.
+  final String name;
+
+  /// The description, at most 1000 characters.
+  final String? description;
+
+  /// How people join.
+  final JoinMode joinMode;
+
+  /// How many days the server keeps chat channel messages, within the
+  /// range the account's server allows (`retention` of its `ServerInfo`,
+  /// which C1 does not hand the app yet); `None` takes the server's
+  /// default.
+  final int? retentionDays;
+
+  const NewCommunity({
+    required this.name,
+    this.description,
+    required this.joinMode,
+    this.retentionDays,
+  });
+
+  @override
+  int get hashCode =>
+      name.hashCode ^
+      description.hashCode ^
+      joinMode.hashCode ^
+      retentionDays.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is NewCommunity &&
+          runtimeType == other.runtimeType &&
+          name == other.name &&
+          description == other.description &&
+          joinMode == other.joinMode &&
+          retentionDays == other.retentionDays;
 }
