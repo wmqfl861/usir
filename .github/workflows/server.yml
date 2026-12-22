@@ -83,6 +83,14 @@ jobs:
         run: >-
           sudo bash server/deploy/install.sh --domain usir-install.test
           --tls internal --home /tmp/usir-install --invites 1
+      # WP1: what an operator does with that server later. Backups, a restore
+      # into the same directory once the old install is out of the way, two
+      # devices that keep getting each other's messages across it, and an
+      # upgrade, which backs up the old version first (the script's header).
+      # It runs install.sh five more times, three of them refused as they should
+      # be. The restored server is left running for the clean-up below.
+      - name: backup, restore and upgrade (WP1)
+        run: sudo bash tests/e2e/wp1/backup_restore.sh /tmp/usir-install
       # install.sh stops when another program holds one of its ports; on one
       # fresh runner something held TCP 443 (issue #120). This names the
       # listening programs and their ports, not the addresses.
