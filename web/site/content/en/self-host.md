@@ -45,6 +45,7 @@ The first installation issues 5 invite codes, each good for 1 sign-up within 30 
 | `--invites N` | How many invite codes the first installation issues, 5 by default |
 | `--smtp-host HOST` | The mail server that sends email codes, with `--smtp-port`, `--smtp-security` (`starttls` or `tls`), `--smtp-user`, `--smtp-password-file` and `--mail-from`. Without it there is no sign-up by email, only with a key identity. Keep the password in a file, not on the command line |
 | `--no-smtp` | Removes the mail server set before |
+| `--directory-url URL` | The community directory. Only with it can people search for communities in the app and list their own, see [Not there yet](#not-yet) |
 | `--ref REF` | Which version to install: a branch, tag or commit, `main` by default |
 | `--no-backup` | Upgrade without making a backup first, see [Upgrading](#upgrade) |
 | `--restore FILE` | Restore the server from a backup, see [Restoring from a backup](#restore) |
@@ -52,6 +53,8 @@ The first installation issues 5 invite codes, each good for 1 sign-up within 30 
 | `--check` | Only runs the checks, installs nothing |
 
 Later runs do not need these options again: the script keeps the settings of the last run and changes only the ones given.
+
+The script has a few more options, for signing up with a Google account, an Apple account or a phone number, and for managing the directory in the console. They are meant for the official server and for those who build the app themselves; `bash install.sh --help` lists every option.
 
 ## After installing {#after}
 
@@ -112,7 +115,7 @@ Both are in MiB. Setting `relay.daily_mib` to 0 lets nobody use the relay.
 /opt/usir/bin/selfcheck
 ```
 
-It also runs at the end of every installation. It checks the certificate, the client and federation APIs, the web console, the relay and its traffic limit, makes sure that the services meant only for the server itself cannot be reached on its other addresses, and makes sure that no address of anyone connecting is left in the database or the logs. It connects only to the server itself, so once it is installed, connect with a phone, or open `https://<server name>/_matrix/client/versions` from another machine, to make sure the firewall and DNS are right.
+It also runs at the end of every installation. It checks the certificate, the client and federation APIs, the web console, the relay and its traffic limit, makes sure that the services meant only for the server itself cannot be reached on its other addresses, and makes sure that no address of anyone connecting is left in the database or the logs. If a community directory is set, the check asks it once too, and only says so when it does not answer; that does not count as a failure. Otherwise it connects only to the server itself, so once it is installed, connect with a phone, or open `https://<server name>/_matrix/client/versions` from another machine, to make sure the firewall and DNS are right.
 
 ## Upgrading {#upgrade}
 
@@ -164,4 +167,5 @@ By default the server software writes no address of anyone connecting into recor
 ## Not there yet {#not-yet}
 
 - Notifications: self-hosted servers send them through the push gateway run by the project team, so you do not need your own; that gateway is still being set up.
+- The community directory: the one run by the project team is not online yet. Until it is, people on a self-hosted server can neither search for communities nor list their own; they invite others with links and QR codes.
 - The relay uses port 3478 only; it cannot yet be reached on port 443 or over TLS.
