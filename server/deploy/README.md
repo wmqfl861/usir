@@ -2,7 +2,7 @@
 
 这个目录是 U社 服务器的正式部署：`install.sh` 在一台全新的 Linux 服务器上装好一台 U社 服务器，包括 Synapse 和 U社 的模块、PostgreSQL、入口代理、中继和中继的统计，装完自检，并打印第一批邀请码。同一个脚本再运行一次就是升级。本地开发环境在 `dev/`，归集成值守；Synapse 的配置基线 `dev/synapse/baseline.yaml` 由开发环境和正式部署共用。
 
-这是第一版。备份、升级前的自动备份和从备份恢复见“备份”“升级”“从备份恢复”三节；官方服务器的部署在后面的阶段补上，见文末“还没有的部分”。
+这是第一版。备份、升级前的自动备份和从备份恢复见“备份”“升级”“从备份恢复”三节；官方服务器多出来的设置见“官方服务器”一节；还没有做的见文末“还没有的部分”。
 
 ## 需要准备的
 
@@ -54,6 +54,8 @@ sudo bash install.sh --domain hs1.example.org
 | `--invites N` | 第一次安装时发放的邀请码个数，默认 5 |
 | `--smtp-host HOST` 等 | 发邮箱验证码用的邮件服务器：`--smtp-port`、`--smtp-security`（`starttls` 或 `tls`，不支持不加密的发信）、`--smtp-user`、`--smtp-password-file`、`--mail-from`。不给就不开放邮箱注册，只能用密钥身份注册。密码放在文件里，不要写在命令行上 |
 | `--no-smtp` | 去掉以前设置的邮件服务器 |
+| `--directory-url URL` | 社群目录的地址，比如 `https://directory.example.org`。给了才能在 App 里搜索社群、把社群上架。给空的值（`""`）就去掉 |
+| `--google-client-ids IDS` 等 | 用 Google 账号、Apple 账号和手机号注册，在后台管理目录：官方服务器和自己构建 App 的人用的，见“官方服务器” |
 | `--ref REF` | 不在仓库里运行时下载的版本：分支、标签或提交 |
 | `--no-backup` | 升级时不先备份（见“升级”） |
 | `--restore FILE` | 从备份恢复服务器，在一台新机器上或者一个空的 `--home` 里（见“从备份恢复”） |
@@ -117,8 +119,9 @@ usir-admin config set relay.max_file_mib=200  # 经中继的单个文件的上�
 - 中继的流量上限：不带密码对中继的统计什么都做不了，模块的用户只能订阅流量报告；用一个不属于任何账号的标签分配一次，模块能经中继的命令行切断它，之后刷新答 437，中继报告了这次的流量。
 - 只在本机的服务：入口代理的健康检查、PostgreSQL、Synapse、中继的统计和命令行，在本机的其他地址上都连不上。数据库在 127.0.0.1 上也要密码，密码不对就登录不了。
 - 不保留 IP：先经入口代理发一批请求，每个转发用的头里都写着编造的客户端地址（`203.0.113.7`、`2001:db8::7`，文档专用的地址段）；然后看数据库和各容器的日志：Synapse 记下的客户端地址（`user_ips`、`devices`、`ui_auth_sessions_ips`）只有本机的，Synapse 自己的邮箱和手机号表是空的，登录、中继和私聊的表里没有地址、明文邮箱和手机号，日志里没有本机以外的地址、邮箱和手机号，编造的地址哪里都没有。找到的只报数目和位置，不打印内容。
+- 设置过的外部服务：Google 和 Apple 的签名公钥、社群目录，各问一次。连不上只提示一行“注意”，不算没通过：不是这台服务器的问题，对方恢复以后就好。短信网关不查，因为要真的发一条短信才查得出，请用自己的号码注册一次试试。
 
-自检只连本机的地址，不能代替从外网的检查。装好后用手机连一次，或者在另一台机器上访问 `https://<服务器名>/_matrix/client/versions`，可以确认防火墙和 DNS 都对。
+除了这些外部服务，自检只连本机的地址，不能代替从外网的检查。装好后用手机连一次，或者在另一台机器上访问 `https://<服务器名>/_matrix/client/versions`，可以确认防火墙和 DNS 都对。
 
 ### 目录
 
@@ -127,7 +130,7 @@ usir-admin config set relay.max_file_mib=200  # 经中继的单个文件的上�
 | `/opt/usir/.env` | 安装的设置，下次运行时沿用。没有密钥 |
 | `/opt/usir/compose.yaml` | 五个容器的编排（`db`、`synapse`、`ingress`、`turn`、`turn-stats`），在 `/opt/usir` 里可以直接用 `docker compose ps`、`logs`、`restart` |
 | `/opt/usir/config/` | 配置：配置基线、正式部署的共用配置、这台服务器自己的 `server.yaml`、日志、入口代理和数据库登录规则（`pg_hba.conf`）的配置。每次运行都会重写，要改请改安装选项 |
-| `/opt/usir/secrets/` | 密钥：数据库口令、模块的身份密钥、后台链接密钥和举报内容的密钥、中继的共享密钥、中继的统计和命令行的密码、Synapse 的两个密钥，还有带密钥的中继和统计的配置（`turnserver.conf`、`turn-stats.conf`）。每个文件只有用它的容器读得到。备份的密钥 `backup_key` 和它的公钥 `backup_recipient` 只有 root 读得到（见“备份的密钥”） |
+| `/opt/usir/secrets/` | 密钥：数据库口令、模块的身份密钥、后台链接密钥和举报内容的密钥、中继的共享密钥、中继的统计和命令行的密码、Synapse 的两个密钥，设置过的话还有邮件服务器的密码、短信网关的令牌和给目录签断言的密钥，以及带密钥的中继和统计的配置（`turnserver.conf`、`turn-stats.conf`）。每个文件只有用它的容器读得到。备份的密钥 `backup_key` 和它的公钥 `backup_recipient` 只有 root 读得到（见“备份的密钥”） |
 | `/opt/usir/data/` | 数据：数据库、Synapse 的文件和签名密钥、证书 |
 | `/opt/usir/backups/` | `bin/backup` 默认把备份写在这里；`before-upgrade/` 里是升级前自动做的备份。只有 root 读得到 |
 | `/opt/usir/bin/` | `usir-admin`、`selfcheck`、`backup`。`/usr/local/bin/usir-admin` 指向这里 |
@@ -239,6 +242,51 @@ cd /opt/usir && docker compose down
 
 再删除 `/opt/usir` 和 `/usr/local/bin/usir-admin`。删除前先用 `/opt/usir/bin/backup` 备份，把备份和备份的密钥存到别处；没有备份，删除后账号和社群都无法恢复。
 
+## 官方服务器
+
+官方服务器用同一个 `install.sh` 安装，多给下面几个选项。自己构建 App、有自己的 Google 和 Apple 开发者账号或者短信服务商的人也用得上。
+
+| 选项 | 说明 |
+| --- | --- |
+| `--google-client-ids IDS` | 开放用 Google 账号注册。服务器只收签给这些客户端 ID 的身份令牌，用逗号分开，最多 20 个：Web 客户端 ID（Android App 和官网的令牌签给它），iOS 客户端 ID（iOS App 没有另外设置 `serverClientID` 时签给它） |
+| `--apple-client-ids IDS` | 开放用 Apple 账号注册：App 的 bundle ID（iOS 的系统组件），Services ID（Android 和官网走的网页流程） |
+| `--sms-url URL` | 开放用手机号注册，验证码发给这个短信网关，见下面“短信网关” |
+| `--sms-token-file F` | 存着网关令牌的文件，取第一行。令牌不要写在命令行上 |
+| `--sms-signature NAME` | 短信开头 `【】` 里的签名，2 到 18 个字，默认 `U社`。发往中国大陆的短信要用在服务商那里报备过的签名 |
+| `--directory-admin yes` | 这台服务器的后台也管理 `--directory-url` 的目录，见下面“管理目录” |
+
+除了网关的令牌，这些都不是秘密，和别的选项一样记在 `.env` 里，以后再运行时不用重复。给空的值（`""`）就去掉一种方式，用它注册的账号从此也登录不了；只想停止注册、让已有的账号照常登录，用可调数值，比如 `usir-admin config set auth.registration_google=false`。
+
+官方服务器开放注册，不要邀请码：`usir-admin config set auth.invite_code_required=false`，立即生效，只用设一次。
+
+### 短信网关
+
+模块把每条验证码短信 `POST` 给 `--sms-url`，正文是 JSON，有令牌时带着 `Authorization: Bearer <令牌>`，答 2xx 就算网关收下了：
+
+```json
+{"to": "+8613800138000", "text": "【U社】验证码 123456，10 分钟内有效。请勿告诉他人。"}
+```
+
+- 服务商的接口不是这样的，就在前面放一个转接的小程序。地址要是 https 的，只有放在这台机器上的可以用 `http://127.0.0.1:<端口>/…`。令牌不要写进网址：`.env` 和 `server.yaml` 本机的用户都读得到。
+- 换成另一个网关而没有给新的令牌时，原来的令牌删掉，不会发给新的网关。
+- 号码和验证码只交给这个网关：数据库里只有号码带密钥的散列，日志里没有号码、验证码和令牌。
+- 发送的限额和每天的预算见[模块的说明](../synapse-modules/README.md)里的“手机验证码”，默认每天最多 200 条（`auth.sms_daily_budget`）。向中国大陆发送之前要报备签名和模板，见[报告 13](../../docs/verification/13-sms-mainland.md)。
+
+### 管理目录
+
+目录是另外部署的服务（[server/directory](../directory/README.md)），只认官方服务器签的身份断言。`--directory-admin yes` 让这台服务器的后台多出管理目录的页面，并生成签断言的密钥 `secrets/synapse/directory_assertion_key`，只生成一次，备份里有它。每次运行 `install.sh`，结束时都打印目录的配置里要写的 `[admin]` 一节，里面只有公钥：
+
+```toml
+[admin]
+issuer = "chat.example.org"
+audience = "directory.example.org"
+origins = ["https://chat.example.org"]
+[admin.keys]
+"<密钥的编号>" = "<43 个字符的公钥>"
+```
+
+目录那边还要把这台服务器的公网地址写进 `[limits]` 的 `unlimited_callers`（IPv4 和 IPv6 都要）：用户的搜索都由这台服务器转发，在目录看来是同一个来源，不写的话会一起撞上每分钟的限额。
+
 ## 不保留 IP
 
 默认配置按技术方案“不保留 IP”一节的做法：
@@ -268,6 +316,8 @@ cd /opt/usir && docker compose down
 
 ## 还没有的部分
 
+- 社群目录的默认地址。官方的目录部署好以后，把它设成 `--directory-url` 的默认值；在那之前不给这个选项就没有目录。
+- 官网。官方服务器和官网要是用同一个域名（`contracts/constants.yaml` 里现在是同一个占位的名字），入口代理还要在根路径上提供官网的页面，和官网一起上线时加上。
 - 推送网关。自建服务器的推送发到项目方运营的网关，不用自己装。官方服务器和公网测试环境的推送网关等 Firebase 项目和苹果开发者账号到位后加上。
 - 中继同时监听 443 端口。TCP 443 已经被入口代理占用，要和中继共用就得在前面加一层按协议分流的转发。第一版只用 3478，做法由“中继”和“从中国大陆连接”两项验证的结果决定。经 TLS 的中继同样等这两项验证。
 - 定时备份和把备份复制到别处：`bin/backup` 不自己定时，也不往别处复制，由运营者安排（见“备份”）。
