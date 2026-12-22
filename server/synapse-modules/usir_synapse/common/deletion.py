@@ -22,5 +22,6 @@ async def delete_room(api: ModuleApi, room_id: str) -> None:
     await hs.get_pagination_handler().purge_room(room_id, force=True)
     # What Synapse does itself when someone leaves: the servers of people this one shares
     # no room with any more stop telling it about their new devices, so what it knows of
-    # them must not count once they meet again in another room.
+    # them must not count once they meet again in another room. Missed if Synapse stops
+    # right here: the next run finds nobody in the room.
     await store.handle_potentially_left_users({user for user in members if not api.is_mine(user)})
