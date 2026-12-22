@@ -253,6 +253,20 @@ def test_downloads_are_tried_again_when_the_server_cannot_be_reached() -> None:
     assert [line for line in downloads if "--retry-all-errors" not in line] == []
 
 
+def test_apt_runs_only_for_what_the_runner_image_lacks() -> None:
+    """Ubuntu's mirror can be very slow: `web / site` waited 20 minutes for it in run
+    51091735158, for fonts and upgrades that Playwright's --with-deps asks for. A step that
+    needs a package first asks whether the image has it (`dpkg -s ... || ... apt-get`)."""
+    lines = [
+        line.strip()
+        for file in WORKFLOWS.glob("*.yml")
+        for line in file.read_text(encoding="utf-8").splitlines()
+        if not line.lstrip().startswith("#")
+    ]
+    assert [line for line in lines if "apt-get" in line and "||" not in line] == []
+    assert [line for line in lines if "--with-deps" in line] == []
+
+
 def test_every_tracked_component_file_selects_a_pipeline() -> None:
     config = load_config()
     paths = _tracked("contracts", "server", "core", "app", "web")
