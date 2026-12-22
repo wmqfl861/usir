@@ -11,6 +11,8 @@ import { type Watch, watch } from "./guard.ts";
 
 const USER = "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test";
 const KEY = "yoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY";
+/** A key identity's user link ends with its current key (links.md). */
+const CURRENT = "3OQ1MKwmbXiEN7d9C8Zezapw6KcH-W4g1UZQ_QcdmSc";
 const SPACE = "!t7QH-LvpYdY6kr-pfP1VIL21NUAbREtZSq-WM3eiiFY";
 
 function show(kind: "u" | "c"): void {
@@ -44,12 +46,12 @@ afterEach(() => {
 describe("a user link", () => {
   it("shows whose it is and opens it in the app", () => {
     show("u");
-    const hash = `#${USER}/${KEY}`;
+    const hash = `#${USER}/${KEY}/${CURRENT}`;
     const parsed = renderLanding(document, { search: "", hash }, ["zh-CN", "en"]);
     expect(parsed).toEqual({
       result: "valid",
       kind: "user",
-      fields: { user_id: USER, master_key: KEY },
+      fields: { user_id: USER, master_key: KEY, current_key: CURRENT },
     });
     expect(document.documentElement.lang).toBe("zh-CN");
     expect(byId("title").textContent).toBe("U社 联系人链接");
@@ -65,9 +67,11 @@ describe("a user link", () => {
 
   it("ignores the query, like the app", () => {
     show("u");
-    const parsed = renderLanding(document, { search: "?from=chat", hash: `#${USER}/${KEY}` }, [
-      "zh",
-    ]);
+    const parsed = renderLanding(
+      document,
+      { search: "?from=chat", hash: `#${USER}/${KEY}/${CURRENT}` },
+      ["zh"],
+    );
     expect(parsed.result).toBe("valid");
   });
 });
@@ -87,9 +91,9 @@ describe("a community link", () => {
 
   it("is read on /c only: the page says which kind it expects", () => {
     show("c");
-    expect(renderLanding(document, { search: "", hash: `#${USER}/${KEY}` }, ["zh"]).result).toBe(
-      "malformed",
-    );
+    expect(
+      renderLanding(document, { search: "", hash: `#${USER}/${KEY}/${CURRENT}` }, ["zh"]).result,
+    ).toBe("malformed");
     show("u");
     expect(
       renderLanding(document, { search: "", hash: `#hs1.usir.test/${SPACE}` }, ["zh"]).result,
@@ -101,8 +105,10 @@ describe("a link that does not read", () => {
   it.each([
     ["no fragment", ""],
     ["one segment", `#${USER}`],
-    ["a bad key", `#${USER}/${KEY.slice(1)}`],
-    ["a raw space", `#${USER} /${KEY}`],
+    ["a key identity without its current key", `#${USER}/${KEY}`],
+    ["a bad key", `#${USER}/${KEY.slice(1)}/${CURRENT}`],
+    ["a raw space", `#${USER} /${KEY}/${CURRENT}`],
+    ["an upper-case server name", `#${USER.replace("hs1", "HS1")}/${KEY}/${CURRENT}`],
   ])("%s: offers only the download", (_name, hash) => {
     show("u");
     expect(renderLanding(document, { search: "", hash }, ["zh-CN"]).result).toBe("malformed");
@@ -117,7 +123,9 @@ describe("a link that does not read", () => {
 
   it("hides what an earlier valid link showed", () => {
     show("u");
-    renderLanding(document, { search: "", hash: `#${USER}/${KEY}` }, ["zh"]);
+    expect(
+      renderLanding(document, { search: "", hash: `#${USER}/${KEY}/${CURRENT}` }, ["zh"]).result,
+    ).toBe("valid");
     renderLanding(document, { search: "", hash: "#nothing" }, ["zh"]);
     expect(link("open").hidden).toBe(true);
     expect(byId("subject").hidden).toBe(true);
@@ -154,7 +162,7 @@ describe("every web vector of links.json", () => {
 describe("startLanding", () => {
   it("reads the link again when only the part after # changes", async () => {
     show("u");
-    history.replaceState(null, "", `/u#${USER}/${KEY}`);
+    history.replaceState(null, "", `/u#${USER}/${KEY}/${CURRENT}`);
     startLanding(window);
     expect(document.body.dataset.result).toBe("valid");
     const changed = new Promise((done) =>

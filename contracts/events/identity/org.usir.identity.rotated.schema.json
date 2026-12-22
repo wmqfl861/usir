@@ -45,9 +45,10 @@
           }
         ],
         "user_id": "@kntpzws6lmootdoeeopwrjolmhcwhysu4:hs1.usir.test",
-        "cross_signing_master_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+        "cross_signing_master_key": "_FHNjmIYoaONpH7QAjDwWAgW7RO6MwOsXeuRFUiQgCU",
         "ts": 1797552000000,
-        "sig": "X2YRmCzLrJobNuJ_dQyQf9ZQQqVDqi4ajW0EwsKMQNOqtl7m4mkTSn4iE0nuIZhNW7EqjUs8Q_HDZ-d2Z8wlBA"
+        "master_sig": "BkKhAhJtvqj-RhxLRcdbihGJIX9LxSHhlCJrrTJOhUoz5vVDvg6GnIkuO61vgCyO7-dK9j_TqKOgNngtADMDDw",
+        "sig": "8XFp3ZUhMscOwGAvyUW1g9wfbHOvvX5Py6JEGYAuL-0p8XDYHbhXlL4nuvDjYmx9zfBjWF8qoGsk6QQTgRWTBQ"
       }
     }
   ]

@@ -10,8 +10,10 @@ from pathlib import Path
 
 import pytest
 from cryptography.exceptions import InvalidSignature, InvalidTag
+from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 from cryptography.hazmat.primitives.ciphers.aead import ChaCha20Poly1305
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 CONTRACTS = Path(__file__).resolve().parents[2] / "contracts"
@@ -116,10 +118,20 @@ def test_hchacha20_matches_the_draft_test_vector() -> None:
     assert _hchacha20(key, nonce).hex() == expected
 
 
+def _derive(record_key: bytes, label: bytes, length: int) -> bytes:
+    # sealed-record.md, "派生": HKDF-SHA256 with an empty salt.
+    return HKDF(algorithm=hashes.SHA256(), length=length, salt=None, info=label).derive(record_key)
+
+
 def _open_peer_record(envelope: dict, ctx: str, room_id: str, user_id: str) -> bytes:
+    kid = _derive(RECORD_TEST_KEY, b"usir-sealed-v1:kid", 8)
+    assert envelope["kid"] == base64.urlsafe_b64encode(kid).rstrip(b"=").decode()
     aad = _canonical({"ctx": ctx, "room_id": room_id, "user_id": user_id})
     return _xchacha20poly1305_open(
-        RECORD_TEST_KEY, _unb64url(envelope["nonce"]), _unb64url(envelope["ciphertext"]), aad
+        _derive(RECORD_TEST_KEY, b"usir-sealed-v1:key", 32),
+        _unb64url(envelope["nonce"]),
+        _unb64url(envelope["ciphertext"]),
+        aad,
     )
 
 

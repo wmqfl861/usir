@@ -10,7 +10,7 @@ nonce = base64url( SHA-256( "usir:oidc-nonce:v1" ‖ server_nonce ‖ server_nam
 | --- | --- |
 | `"usir:oidc-nonce:v1"` | 这 18 个 ASCII 字节本身 |
 | `server_nonce` | 服务器在 `POST /_usir/client/v1/auth/oidc/nonce` 里下发的随机数，32 字节。接口里以不带填充的 base64url 传送，计算时用解码后的 32 个原始字节 |
-| `server_name` | 目标服务器的服务器名，就是它签发的账号 ID 里冒号后面的那一段，UTF-8 编码。取 App 自己确定的名字，不取服务器自报的，规则同 [identity.md](identity.md) 的“密钥登录的签名”：`server_info` 报的名字和自己确定的不一致时中止，不计算随机数 |
+| `server_name` | 目标服务器的服务器名，就是它签发的账号 ID 里冒号后面的那一段，UTF-8 编码。取 App 自己确定的名字，不取服务器自报的，规则同 [identity.md](identity.md) 的“密钥登录的签名”：`server_info` 报的名字和自己确定的不一致时中止，不计算随机数。不是 [account-id.md](account-id.md) 的服务器名（比如带大写字母）时也不计算 |
 | 结果 | SHA-256 的 32 字节，编码成 43 个字符的不带填充的 base64url |
 
 三段直接相接，没有分隔符。标签和随机数的长度固定，所以不会有歧义。
@@ -31,4 +31,4 @@ nonce = base64url( SHA-256( "usir:oidc-reauth:v1" ‖ reauth_id ‖ server_name 
 
 ## 测试向量
 
-`oidc-nonce/nonce.json` 对三组随机数和三个服务器名给出登录的中间结果和最终结果，`oidc-nonce/reauth.json` 给出二次验证的。
+`oidc-nonce/nonce.json` 对三组随机数和三个服务器名给出登录的中间结果和最终结果，`oidc-nonce/reauth.json` 给出二次验证的，它的 `refused` 列出不计算随机数的服务器名（原因码 `invalid_server_name`）。

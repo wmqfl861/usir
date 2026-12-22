@@ -170,6 +170,19 @@ pub fn verify_rotation_proof(
     Ok(statement)
 }
 
+/// [`verify_rotation_proof`] of JSON text, as the server reads the request
+/// body: text that does not parse strictly (signing.md), the rotation
+/// statement inside included, is `malformed`.
+pub fn verify_rotation_proof_text(
+    text: &str,
+    server_name: &str,
+    current_key: &PublicKey,
+    now: Timestamp,
+) -> Result<Rotation, RotationProofError> {
+    let value = crate::canonical_json::parse(text).map_err(|_| RotationProofError::Malformed)?;
+    verify_rotation_proof(&value, server_name, current_key, now)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -198,6 +211,25 @@ mod tests {
             verify_rotation_proof(&proof, "hs2.usir.test", &old.public_key(), now),
             Err(RotationProofError::WrongServer)
         );
+    }
+
+    #[test]
+    fn a_duplicate_key_inside_the_rotation_is_malformed() {
+        let (old, new) = (key(1), key(2));
+        let now = Timestamp::from_millis(1_797_555_600_000);
+        let rotation = declaration::rotation_statement(&old, &new.public_key(), now).unwrap();
+        let proof = rotation_proof(&new, "hs1.usir.test", &rotation, now).unwrap();
+        let text = proof.to_canonical().unwrap();
+        let check = |text: &str| verify_rotation_proof_text(text, "hs1.usir.test", &old.public_key(), now);
+        assert!(check(&text).is_ok());
+        let new_key = crate::b64::encode(&new.public_key());
+        let field = format!("\"new_key\":\"{new_key}\"");
+        assert_eq!(text.matches(&field).count(), 1);
+        let doubled = text.replace(
+            &field,
+            &format!("\"new_key\":\"{}\",{field}", crate::b64::encode(&key(3).public_key())),
+        );
+        assert_eq!(check(&doubled), Err(RotationProofError::Malformed));
     }
 
     #[test]
