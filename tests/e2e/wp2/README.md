@@ -30,10 +30,11 @@ docker compose -f server/deploy/dev/compose.yaml restart hs1 hs2
 | `test_retention.py` | 验证报告 06 和 07，验收标准 5、6、8、9、10 里需要第二台服务器的部分。时间压缩（保留期的一天是一秒，清除每 5 秒一轮），hs2 的聊天频道最多保留 3 天，比社群定的 20 天短：hs2 先清除同一个频道，hs2 的成员往前翻页时 hs1 补回来的旧消息被存成没有内容的事件、看不到，群公告不清除，hs1 到 20 天再清除；hs2 的成员在聊天频道里发的文件随消息到期，群文件留着，额度按社群统计；转让群主后原群主改设置、任命管理员、改频道、解散、移出、发群公告和删消息都被拒绝，新群主都能做，新建的频道也跟着新群主；解散后 hs1 删除房间，hs2 删除副本、文件和额度；hs2 停着的时候 hs1 解散两个社群（其中一个里 hs2 的成员事先已经退出），hs2 启动以后问到解散、同样清掉。每一步的耗时打印出来 |
 | `scale.py` | 验证报告 04 的测量，见下文 |
 | `purge_scale.py` | 验证报告 06 的测量：时间压缩后读三轮清除的日志，见下文 |
+| `first_burst.py` | 验证报告 04 发现 11 的测量：hs1 重启后头一批移出有没有送到 hs2，见下文 |
 
 服务器停着的那几秒里，另一台服务器发给它的请求失败（入口代理答 502），Synapse 就对它退避 10 分钟（`destination_min_retry_interval`），这段时间里经联邦的加入立刻失败。所以 `harness.py` 每次重启之后，两台服务器互查一次对方用户的资料：资料查询不管退避，成功就清掉退避。
 
-`test_restart.py` 会杀掉并重启 hs1，`test_federation.py` 的最后一个测试会改 hs2 的可调数值并重启 hs2，`test_limits.py` 的两个测试各改一台服务器的可调数值、重启两次，`test_retention.py` 开始时改两台服务器的可调数值、各重启一次，结束后复原（约两分钟），`purge_scale.py` 也一样。它们都不适合和别人的测试同时跑。
+`test_restart.py` 会杀掉并重启 hs1，`test_federation.py` 的最后一个测试会改 hs2 的可调数值并重启 hs2，`test_limits.py` 的两个测试各改一台服务器的可调数值、重启两次，`test_retention.py` 开始时改两台服务器的可调数值、各重启一次，结束后复原（约两分钟），`purge_scale.py` 也一样，`first_burst.py` 每一轮重启一次 hs1。它们都不适合和别人的测试同时跑。
 
 ## 测量
 
@@ -42,6 +43,7 @@ python3 scale.py ops --out ops.jsonl            # 30 个频道上的各项操作
 python3 scale.py approve --out approve.jsonl    # 有 30 个频道的加密社群里连续批准 10 人
 python3 scale.py newchannel --members 5000 --remote 50 --out big.jsonl   # 5000 人的社群新建频道，其中 50 人在 hs2
 python3 scale.py latency --room <房间> --owner <群主> --member <成员>      # 大房间和小房间里发消息的耗时
+python3 first_burst.py --rounds 10              # 每轮约 1 分钟：hs1 重启后头一批移出有几个没有送到 hs2
 ```
 
 搭建 5000 人的社群要一个小时左右。`newchannel` 停在半路时，用 `--space <空间 ID> --stamp <上次的编号>` 接着跑：已经加入的成员不再登录（每次登录都多一个设备，另一台服务器会来补取设备列表），只补还没加入的；再加 `--key new2` 可以在同一个社群里再新建一个频道。
