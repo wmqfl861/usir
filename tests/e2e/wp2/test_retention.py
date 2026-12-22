@@ -82,6 +82,17 @@ def send(user: User, room_id: str, text: str) -> str:
     return str(body["event_id"])
 
 
+def page_of(user: User, path: str) -> dict[str, Any]:
+    """One page, asked for again after a 500: Synapse answers that when a purge deletes
+    an event after it read the page (docs/verification/06-retention-and-quota.md)."""
+    status, body = user.call("GET", path)
+    if status == 500:
+        time.sleep(1)
+        return dict(user.ok("GET", path))
+    assert status == 200, body
+    return dict(body)
+
+
 def bodies(user: User, room_id: str) -> list[str]:
     """Every message the user can page back to, oldest first."""
     found: list[str] = []
@@ -89,7 +100,7 @@ def bodies(user: User, room_id: str) -> list[str]:
     for _ in range(20):
         suffix = f"&from={q(token)}" if token else ""
         path = f"/_matrix/client/v3/rooms/{q(room_id)}/messages?dir=b&limit=100{suffix}"
-        page = user.ok("GET", path)
+        page = page_of(user, path)
         found += [
             str(e["content"].get("body"))
             for e in page["chunk"]
