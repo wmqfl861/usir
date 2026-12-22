@@ -116,6 +116,10 @@ pub struct SpaceState {
     /// its settings, or by a knock on its space. See [`Self::encrypted`].
     #[serde(default)]
     pub seen_encrypted: bool,
+    /// Rooms the status listed as channels before; it may list some of them
+    /// again now. See [`Self::had_channel`].
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub past_channels: BTreeSet<RoomId>,
 }
 
 fn membership(content: &Value) -> Option<Membership> {
@@ -199,7 +203,11 @@ impl SpaceState {
             }
             events::ROLES => self.admins = events::parse_roles(c).unwrap_or_default(),
             events::CHANNELS => self.channels = events::parse_channels(c).unwrap_or_default(),
-            events::STATUS => self.status = events::parse_status(c),
+            events::STATUS => {
+                let before = std::mem::replace(&mut self.status, events::parse_status(c));
+                self.past_channels
+                    .extend(before.into_iter().flat_map(|s| s.channels.into_values()));
+            }
             events::MUTE => {
                 let target = events::mute_target(&entry.state_key);
                 match events::parse_mute(c) {
@@ -213,6 +221,24 @@ impl SpaceState {
             events::JOIN_QUESTION => self.join_question = events::parse_join_question(c),
             _ => {}
         }
+    }
+
+    /// Takes the state read anew in place of this one. What this device
+    /// saw of the encryption stays, whatever the server shows now: that the
+    /// community is encrypted, and which rooms were its channels.
+    pub fn replace(&mut self, new: Self) {
+        let old = std::mem::replace(self, new);
+        self.seen_encrypted |= old.encrypted();
+        self.past_channels.extend(old.past_channels);
+        self.past_channels
+            .extend(old.status.into_iter().flat_map(|s| s.channels.into_values()));
+    }
+
+    /// Whether the status lists `room` as a channel, or did since this
+    /// device follows the community.
+    pub fn had_channel(&self, room: &RoomId) -> bool {
+        let mut listed = self.status.iter().flat_map(|s| s.channels.values());
+        self.past_channels.contains(room) || listed.any(|r| r == room)
     }
 
     /// The membership of `user` in the space, if it has one.
@@ -1014,6 +1040,37 @@ mod tests {
         space.apply(&settings("open"));
         space.apply(&member(&user("bob"), &user("bob"), "knock"));
         assert_eq!(state(&space), (true, false));
+    }
+
+    #[test]
+    fn a_channel_no_longer_listed_is_not_forgotten() {
+        let service = user("usir-service");
+        let status = |channels: serde_json::Value| {
+            entry(
+                events::STATUS,
+                "",
+                &service,
+                json!({ "v": 1, "processed_event_id": "$p", "channels": channels, "rejected": [],
+                        "pending_invites": [], "pending_total": 0 }),
+            )
+        };
+        let had = |space: &SpaceState| ["!a", "!b", "!c"].map(|room| space.had_channel(&RoomId::new(room)));
+
+        let mut space = SpaceState::default();
+        assert_eq!(had(&space), [false; 3]);
+        space.apply(&status(json!({ "a": "!a" })));
+        assert_eq!(had(&space), [true, false, false]);
+        space.apply(&status(json!({ "b": "!b" })));
+        assert_eq!(had(&space), [true, true, false]);
+
+        // Nor when the space is read anew, or its status cannot be read.
+        space.replace(SpaceState::from_entries([status(json!({ "c": "!c" }))], None));
+        assert_eq!(had(&space), [true; 3]);
+        space.apply(&entry(events::STATUS, "", &service, json!({})));
+        assert_eq!(space.status, None);
+        assert_eq!(had(&space), [true; 3]);
+        space.replace(SpaceState::default());
+        assert_eq!(had(&space), [true; 3]);
     }
 
     #[test]
