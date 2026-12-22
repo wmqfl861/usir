@@ -340,6 +340,12 @@ def test_long_names_are_cut_to_the_contract(world: World) -> None:
     assert body["community"]["name"] == "名" * 64
 
 
+def test_a_name_the_database_cannot_keep_does_not_stop_the_block(world: World) -> None:
+    world.api.put(OTHER_SPACE, "m.room.name", "", {"name": "读书\x00会"})
+    status, body = world.block(OTHER_SPACE)
+    assert (status, body["community"]["name"]) == (200, "读书\ufffd会")
+
+
 @pytest.mark.parametrize("room_id", [LOCAL_SPACE, LOCAL_CHANNEL, LOCAL_DM])
 def test_this_servers_rooms_cannot_be_blocked(world: World, room_id: str) -> None:
     status, body = world.block(room_id)

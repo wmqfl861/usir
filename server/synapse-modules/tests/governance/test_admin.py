@@ -154,6 +154,8 @@ def test_ipv6_literals_can_be_blocked(admin: Admin) -> None:
         ({"v": True}, "M_INVALID_PARAM"),
         ({"v": 1, "note": 5}, "M_INVALID_PARAM"),
         ({"v": 1, "note": "x" * 1001}, "M_INVALID_PARAM"),
+        ({"v": 1, "note": "x\x00"}, "M_INVALID_PARAM"),
+        ({"v": 1, "note": "\ud800"}, "M_INVALID_PARAM"),
     ],
 )
 def test_bad_bodies_are_refused(admin: Admin, body: dict[str, Any], errcode: str) -> None:

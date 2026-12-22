@@ -75,16 +75,16 @@ def parse_query(body: dict[str, Any]) -> dict[str, str]:
         value = body.get(name)
         if value is None:
             continue
-        if not isinstance(value, str):
-            raise _invalid(f"{name} must be a string")
+        if not isinstance(value, str) or any("\ud800" <= c <= "\udfff" for c in value):
+            raise _invalid(f"{name} must be text")
         if value.strip():
             query[name] = value
     if len(query.get("q", "")) > MAX_Q:
         raise _invalid("q is longer than 100 characters")
     if "category" in query and not CATEGORY_KEY_RE.fullmatch(query["category"]):
         raise _invalid("category is not a category key")
-    if len(query.get("tag", "")) > MAX_TAG:
-        raise _invalid("tag is longer than 32 characters")
+    if len(query.get("tag", "")) > MAX_TAG or "\x00" in query.get("tag", ""):
+        raise _invalid("tag is longer than 32 characters or holds U+0000")
     if "lang" in query and (len(query["lang"]) > MAX_LANG or not _LANG_RE.fullmatch(query["lang"])):
         raise _invalid("lang is not a language tag")
     if len(query.get("cursor", "")) > MAX_CURSOR:

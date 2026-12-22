@@ -37,7 +37,6 @@ CREATE = "m.room.create"
 NAME = "m.room.name"
 TOPIC = "m.room.topic"
 AVATAR = "m.room.avatar"
-MEMBER = "m.room.member"
 SETTINGS = f"{NAMESPACE}.community"
 LISTING = f"{NAMESPACE}.community.listing"
 DISSOLVED = f"{NAMESPACE}.community.dissolved"
@@ -64,7 +63,7 @@ SPACE_ID_RE = re.compile(r"![A-Za-z0-9_-]{43}")
 
 #: The directory pulls each community about once a day; this is for retries and abuse.
 LISTING_LIMIT = Limit(per_second=1.0, burst=60)
-#: Counting the members reads every member event: once per space every this often.
+#: The members of a space are counted once every this often.
 MEMBER_COUNT_TTL_MS = 10 * 60 * 1000
 MAX_COUNTED_SPACES = 10_000
 
@@ -86,7 +85,9 @@ class Spaces(Protocol):
     async def create_event(self, room_id: str) -> dict[str, Any] | None:
         """The create event in federation format, as stored; None for unknown rooms."""
 
-    async def joined_count(self, room_id: str) -> int: ...
+    async def joined_count(self, room_id: str) -> int:
+        """The members of a community of this server, without the service account that
+        is in every one of them: what its preview shows, too."""
 
 
 class ModuleSpaces:
@@ -108,8 +109,8 @@ class ModuleSpaces:
         return None if event is None else dict(event.get_pdu_json())
 
     async def joined_count(self, room_id: str) -> int:
-        events = await self._api.get_room_state(room_id, [(MEMBER, None)])
-        return sum(1 for event in events.values() if event.content.get("membership") == "join")
+        store = self._api._hs.get_datastores().main
+        return int(await store.get_number_joined_users_in_room(room_id)) - 1
 
 
 def _text(value: Any, limit: int) -> str | None:

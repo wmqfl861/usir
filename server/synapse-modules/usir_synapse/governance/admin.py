@@ -20,6 +20,7 @@ from usir_synapse.common.error_codes import USIR_ADMIN_SESSION_INVALID
 from usir_synapse.common.errors import UsirError
 from usir_synapse.common.router import Access, Call, Group
 from usir_synapse.governance.servers import BlockedServers, matches, valid_entry
+from usir_synapse.governance.texts import can_store
 
 if TYPE_CHECKING:
     from usir_synapse.common.router import Router
@@ -60,7 +61,7 @@ def note_in(body: dict[str, Any]) -> str | None:
     note = body.get("note")
     if note is None:
         return None
-    if not isinstance(note, str) or len(note) > NOTE_MAX:
+    if not can_store(note, NOTE_MAX):
         raise invalid("note")
     return note
 

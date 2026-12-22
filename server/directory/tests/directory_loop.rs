@@ -327,6 +327,58 @@ async fn daily_recheck_404_and_seven_days_unreachable() {
     dir.finish().await;
 }
 
+/// PostgreSQL has no U+0000. A card with one is refused, like anything that is not a
+/// card: written, it would fail, and the community would be pulled again without end.
+#[tokio::test]
+async fn cards_the_database_cannot_keep_are_refused() {
+    let hs1 = FakeHomeserver::start(HS1).await;
+    let dir = TestDirectory::with_homeservers(&[&hs1], "").await;
+    let of = |s: &Space| card(s, "桌游俱乐部", "每周六", "games", &["桌游"], 3);
+    let odd = [
+        ("name", json!("桌游\0俱乐部")),
+        ("description", json!("每周六\0")),
+        ("tags", json!(["桌\0游"])),
+        ("avatar", json!("mxc://hs1\0.usir.test/abc")),
+    ];
+
+    for (seed, (field, value)) in (1..).zip(&odd) {
+        let s = space(HS1, seed);
+        let mut offered = of(&s);
+        offered[*field] = value.clone();
+        hs1.list(&s, offered);
+        let (status, body) = dir.submit(HS1, &s.id).await;
+        assert_eq!(
+            (status, body["reason"].as_str()),
+            (403, Some("card_invalid")),
+            "{field}"
+        );
+        assert_eq!(dir.status(HS1, &s.id).await, None, "{field}");
+    }
+
+    // A listed community that takes such a name leaves the index.
+    let listed = space(HS1, 9);
+    hs1.list(&listed, of(&listed));
+    assert_eq!(dir.submit(HS1, &listed.id).await.0, 202);
+    assert_eq!(
+        dir.search(&[("tag", "桌游")]).await,
+        vec![listed.id.clone()]
+    );
+    let mut renamed = of(&listed);
+    renamed["name"] = json!("\0");
+    hs1.list(&listed, renamed);
+    dir.advance(DAY_MS).await;
+    assert_eq!(
+        dir.status(HS1, &listed.id).await.as_deref(),
+        Some("delisted")
+    );
+    assert!(dir.search(&[("tag", "桌游")]).await.is_empty());
+
+    let pulls = hs1.requests();
+    dir.advance(DAY_MS).await;
+    assert_eq!(hs1.requests(), pulls, "nothing is pulled again");
+    dir.finish().await;
+}
+
 /// Acceptance 4: listings that match a filter keyword go to manual review and
 /// stay out of the index until an operator approves them.
 #[tokio::test]
@@ -517,12 +569,16 @@ async fn api_details() {
         (json!({"v": 1, "category": "Not A Key"}), "M_INVALID_PARAM"),
         (json!({"v": 1, "q": "长".repeat(101)}), "M_INVALID_PARAM"),
         (json!({"v": 1, "tag": 7}), "M_INVALID_PARAM"),
+        (json!({"v": 1, "tag": "长".repeat(33)}), "M_INVALID_PARAM"),
+        (json!({"v": 1, "tag": "跑\0步"}), "M_INVALID_PARAM"),
         (json!({"q": "跑步"}), "M_MISSING_PARAM"),
         (json!("跑步"), "M_BAD_JSON"),
     ] {
         let (status, got) = dir.post("/v1/search", body).await;
         assert_eq!((status, got["errcode"].as_str()), (400, Some(errcode)));
     }
+    // 32 characters as sent; normalised for the search, these are 128.
+    assert!(dir.search(&[("tag", &"㍿".repeat(32))]).await.is_empty());
     // Bodies are at most 16 KiB.
     let padding = "x".repeat(16 * 1024);
     for path in ["/v1/submit", "/v1/search", "/v1/reports"] {

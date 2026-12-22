@@ -14,7 +14,8 @@ in 甲's space and chat channel and in 乙's space. Once hs1's operator blocks �
 leaves its rooms and cannot join them again, bob cannot invite dave of hs1 into them,
 and a search through hs1 no longer finds 甲. hs2 is not affected: carol of hs2 still
 joins, a search through hs2 still finds it. 乙 is untouched. Lifting the block does
-not bring alice back, but she can join again.
+not bring alice back, but she can join again. At the end 乙 is blocked, too, with a
+U+0000 in its name.
 """
 
 import atexit
@@ -206,6 +207,26 @@ check("alice is not brought back", membership(HS1, alice, space_a, alice_id) == 
 st, res = join(HS1, alice, space_a, "hs2.usir.test")
 check("alice can join 甲 again", st == 200, got(st, res))
 check("a search through hs1 finds 甲 again", found(HS1, alice, word, space_a), word)
+
+# A name that hs1's database cannot keep as it is does not protect a community.
+st, res = put_state(HS2, bob, space_b, "m.room.name", {"name": "屏蔽检查\x00乙"})
+need("rename 乙", st, res)
+for _ in range(20):
+    path = f"/_matrix/client/v3/rooms/{q(space_b)}/state/m.room.name"
+    st, res = req(HS1, "GET", path, token=alice)
+    if "\x00" in res.get("name", ""):
+        break
+    time.sleep(0.5)
+atexit.register(admin, "DELETE", f"/blocked_communities/{q(space_b)}")
+st, res = block(space_b)
+seen = res.get("community", {}).get("name")
+check(
+    "a community with U+0000 in its name can be blocked",
+    (st, seen) == (200, "屏蔽检查\ufffd乙"),
+    (got(st, res), seen),
+)
+seen = membership_becomes(HS1, alice, space_b, alice_id, "leave")
+check("alice leaves 乙's space", seen == "leave", seen)
 
 out = logs("hs1", started)
 check("hs1's log has the block", f"community.block {space_a}" in out)
