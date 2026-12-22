@@ -1,9 +1,9 @@
 # WP1 威胁模型：登录、注册、二次验证和接管
 
 - 负责方：wp1
-- 范围：注册和登录（邮箱验证码、手机验证码、密钥身份、Google 和 Apple 账号）、登录的放行、单设备接管、二次验证和注销、密钥身份更换密钥时服务器做的事、恢复时只登录、按地址限速、后台的登录链接、登录保护口令（第三阶段，只写设计）。密钥身份本身（私钥的保管、身份声明和更换链）、设备验证、恢复、备份文件和迁移见 WP4 的威胁模型，私聊协议见 WP5 的。
+- 范围：注册和登录（邮箱验证码、手机验证码、密钥身份、Google 和 Apple 账号）、登录的放行、单设备接管、二次验证和注销、密钥身份更换密钥时服务器做的事、恢复时只登录、按地址限速、后台的登录链接、登录保护口令（第三阶段，只写设计）、服务器的备份和从备份恢复（一键部署的 `bin/backup` 和 `install.sh --restore`）。密钥身份本身（私钥的保管、身份声明和更换链）、设备验证、恢复、备份文件和迁移见 WP4 的威胁模型，私聊协议见 WP5 的。
 - 依据：C3（`contracts/http/client-auth.yaml`、`contracts/http/admin-auth.yaml`），`server/synapse-modules/README.md`，验证报告 [01 登录架构](../verification/01-login-architecture.md)
-- 日期：2026-12-17
+- 日期：2026-12-22
 
 ## 要保护的资产
 
@@ -14,9 +14,10 @@
 | S3 | 敏感操作：移除设备、重置加密身份、注销账号 | 影响别人对这个账号的信任；注销抹去资料，不能恢复 |
 | S4 | 登录身份：邮箱地址、手机号、Google 和 Apple 的账号标识（身份令牌的 `sub`） | 个人数据，需求要求服务器不存明文 |
 | S5 | 短期凭据：验证码、人机验证题、登录令牌和放行、密钥登录的挑战、二次验证的编号和凭证、后台的链接和会话 | 拿到就能登录、过二次验证或进后台 |
-| S6 | 服务器上的长期秘密：身份哈希密钥 `identity_key`、后台链接密钥 `admin_link_key`、服务账号的访问令牌；一键安装还生成 WP10 的举报内容密钥 `evidence_key` | 身份哈希密钥泄露后能离线试出地址；链接密钥能伪造后台登录；服务账号是 Synapse 的管理员，也是社群房间的创建者；举报内容密钥能解开数据库里封存的举报内容（威胁分析归 WP10），一键安装和前两把一样只放在文件里、只有 Synapse 的账号读得到 |
+| S6 | 服务器上的长期秘密：身份哈希密钥 `identity_key`、后台链接密钥 `admin_link_key`、服务账号的访问令牌；一键安装还生成 WP10 的举报内容密钥 `evidence_key` 和备份的密钥 `backup_key` | 身份哈希密钥泄露后能离线试出地址；链接密钥能伪造后台登录；服务账号是 Synapse 的管理员，也是社群房间的创建者；举报内容密钥能解开数据库里封存的举报内容（威胁分析归 WP10），一键安装和前两把一样只放在文件里、只有 Synapse 的账号读得到；备份的密钥解得开全部备份，只有 root 读得到，运营者另外存一份 |
 | S7 | 客户端的网络地址 | 需求承诺不保留 IP |
 | S8 | 注册和发信的可用性 | 不能被刷爆，也不能被人借去给别人的邮箱发垃圾邮件 |
+| S9 | 服务器的备份（`bin/backup` 做的文件） | 里面是整台服务器：备份那一刻的整个数据库和除备份密钥之外的全部密钥、Synapse 的文件和签名密钥、证书。用它可以把服务器放回那一刻 |
 
 ## 参与方和信任边界
 
@@ -36,6 +37,7 @@
 - 入口代理：可信，终止 TLS。只有它能给出客户端地址：模块只相信 `trusted_proxies` 里的地址发来的 `X-Usir-Client-Address`，入口代理每次都覆盖这个头。Synapse 自己只看到入口代理的地址。
 - Synapse 和模块：同一个进程，互相完全信任。模块只用模块接口和本机监听上的管理接口。
 - 数据库：在线时和 Synapse 同样可信；数据库的备份另算（攻击者 E）。一键安装的数据库只听 127.0.0.1，经 TCP 要密码，本机的其他程序免密连不上（[wp1-relay](wp1-relay.md) 的 T11）。
+- 备份：`bin/backup` 把数据库的导出和密钥、文件打成一个文件，用 age 加密给 `secrets/backup_recipient`，只有 `secrets/backup_key` 解得开；这把密钥不在备份里，由运营者另外保管。备份存在哪里由运营者决定，那里不可信（攻击者 E）。做备份和恢复的是本机的 root，写到的目录只有 root 写得进去（T46）。
 - 邮件服务商和用户的邮箱：看得到验证码。邮箱本身就是凭据。
 - 短信服务商和运营商：看得到号码和验证码，号码本身就是凭据。服务商按条收费，所以发出去的每一条短信都是运营者的钱。
 - 服务器运营者：对这台服务器上账号的控制权完全可信（攻击者 D）。消息内容靠端到端加密，不在本文范围。
@@ -49,10 +51,11 @@
 | B | 网络上的攻击者 | 窃听、篡改应用到服务器、服务器到邮件服务商之间的流量 | 破解 TLS |
 | C | 控制了受害者邮箱或手机号的人，包括邮箱被服务商回收、号码被运营商回收后的新主人，和换卡诈骗（SIM swap）的人 | 收到发往这个地址或号码的所有验证码 | 拿到受害者的设备和私钥 |
 | D | 服务器运营者 | 读写数据库和配置，读密钥文件，改代码，签发令牌 | 没有假设：对账号控制权完全可信 |
-| E | 拿到数据库备份的人，包括很久以前的备份 | 离线读所有表在备份那一刻的内容 | 拿到密钥文件：`identity_key`、`admin_link_key`、`evidence_key` 存在数据库之外 |
+| E | 拿到备份的人，包括很久以前的备份：`bin/backup` 做的加密备份，或者运营者自己导出的数据库 | 离线读、改备份文件；自己导出的数据库直接读得到所有表在备份那一刻的内容 | 拿到备份的密钥 `backup_key`：它不在备份里，由运营者另外保管，服务器上那份只有 root 读得到。自己导出的数据库之外的密钥文件：`identity_key`、`admin_link_key`、`evidence_key` 存在数据库之外 |
 | F | 拿到旧密钥的人 | 持有一个已经被更换掉、或者正要被更换的密钥身份私钥（旧种子）；可能已经登录在另一台设备上，或者正处在接管中 | 持有新密钥的私钥 |
 | G | 同一台服务器上的其他用户，或者拿到受害者已解锁手机的人 | 有自己的账号和设备，或者能在受害者的设备上操作 | — |
 | H | 其他服务器的运营者 | 拿得到用户签给它那台服务器的登录应答 | — |
+| I | 本机上没有特权的用户和程序（包括被攻破的容器的进程） | 在自己的目录和所有人可写的目录里放文件和链接，运行自己能运行的程序，读所有人可读的文件 | root 的权限 |
 
 ## 威胁、应对和测试
 
@@ -102,6 +105,12 @@
 | T40 | 更换之后登出失败（Synapse 正在重启），旧设备一直在线 | F | 第一遍登出失败时应答仍是 200（更换已经生效），标记留着，清理任务每 30 秒重试直到成功，标记不过期；注销账号时标记随密钥一起删掉 | `test_the_sweep_logs_out_when_the_first_round_fails`、`test_deactivation_drops_what_rotation_kept` |
 | T41 | 凭助记词恢复时误注册出一个新账号（比如输入的是钱包的助记词，或者选错了服务器） | 用户自己 | 恢复的请求带 `login_only`：服务器绝不注册，查不到账号就用掉挑战、答 404 `USIR_AUTH_KEY_NOT_REGISTERED` | `test_login_only_never_registers`、`test_login_only_logs_in_as_a_login_does` |
 | T42 | 更换密钥的日志透露是谁换了密钥 | A、E | 日志只写“有一个密钥身份换了密钥”和登出了几台设备，没有账号、公钥和设备 | `test_the_logs_name_no_account_key_or_device` |
+| T43 | 读出备份里的东西：整个数据库（访问令牌、身份散列，二次验证和后台会话的散列）和全部密钥文件 | E | 备份用 age 加密给 `secrets/backup_recipient`（X25519 加 ChaCha20-Poly1305），只有 `backup_key` 解得开；打包时排除 `secrets/backup_key*`，`--verify` 和 `--unpack` 也拒绝带着它的备份（root 自己把它复制或者硬链接到要备份的部分里时，它以别的名字进备份，这个备份也只有它解得开；别的用户做不到，它在只有 root 进得去的 `secrets/` 里）；备份文件只有 root 读得到；数据库的导出只在打包时不加密地放在本机的 `backups/.stage.*`（只有 root 读得到），用了 `--to` 也不写到存放备份的地方，做完就删，中途被打断的下一次备份时删 | `tests/deploy/test_backup.py` 的 `test_the_archive_holds_the_dump_settings_secrets_and_files_but_not_the_backup_key`、`test_a_backup_with_stand_ins_for_docker_and_age`、`test_a_directory_of_the_operators_keeps_its_mode`、`test_what_a_run_cut_off_left_is_removed`、`test_a_failed_dump_leaves_nothing_behind`、`test_a_backup_made_and_opened_with_the_real_age`；端到端 `tests/e2e/wp1/backup_restore.sh`（备份文件里找不到明文，解开后没有备份的密钥和 PostgreSQL 自己的文件） |
+| T44 | 用改过或者伪造的备份恢复，借恢复写到安装目录之外（链接、设备文件、绝对路径和 `..`），在检查和解开之间换掉文件，或者带进 set-uid 的文件、别的用户的文件和目录、所有人可写的目录和 docker compose 会照办的设置（`COMPOSE_PROJECT_NAME` 之类），让本机的用户借此拿到 root 或者改动安装 | E，借带进来的文件时还要 I | age 的认证加密：改过、截短的文件解不开；`backup --unpack` 解开之前查清单，解开之后再查解出来的文件，只许目录和单链接的普通文件、只许备份该有的路径、不许备份的密钥，缺了恢复要用的文件也不行，`MANIFEST` 和设置要是同一台服务器、要有它的签名密钥，不对就清空解开的目录并停下（`--verify` 查同样的几条）；解开的文件不照搬属主和权限：不是 root 和安装用到的用户、组的改掉，set-uid、set-gid、粘滞位和组、所有人可写的权限去掉；只解到空目录里，这个目录要和 T46 的一样只有 root 改得动，解开之前改成只有 root 进得去，所以改掉之前，别的用户碰不到 set-uid 的文件和备份交给他们的目录，手动运行 `--unpack` 时也一样；`install.sh --restore` 只恢复到空的安装目录，备份文件和密钥不能在里面，`.env` 只取 `install.sh` 自己写的几项设置（镜像和版本不取）、写成一个新文件，`secrets/` 和 `data/caddy/` 改回只有 root 进得去，`data/synapse/` 只有 Synapse 进得去，服务器名不能换 | `test_links_special_files_and_other_paths_fail`、`test_what_a_restore_needs_must_be_there`、`test_what_was_unpacked_holds_no_link_or_special_file`、`test_a_backup_that_changed_between_the_two_reads_is_refused`、`test_a_wrong_key_opens_nothing`、`test_verify_and_unpack_refuse_what_the_restore_would`、`test_unpacking_tames_owners_and_modes`、`test_a_restore_keeps_the_owners_and_groups_install_gives`、`test_a_restore_goes_into_an_empty_home`、`test_the_backup_and_its_key_stay_out_of_the_home`、`test_what_a_restore_refuses`、`test_a_restore_takes_only_the_settings_install_writes`、`test_a_restore_keeps_every_setting_but_the_addresses_image_and_version`、`test_nobody_but_root_reaches_what_is_being_unpacked`、`test_backups_are_unpacked_only_where_nobody_but_root_can_write`、`test_a_line_break_in_a_name_neither_splits_an_entry_nor_makes_one_up`；端到端：别的密钥、别的服务器名、在用的安装目录都被拒绝 |
+| T45 | 恢复旧的备份让之后的变化失效：之后登出或移除的设备的访问令牌重新有效；之后的更换密钥不算了，旧密钥又是当前的密钥，拿着旧种子的人又能登录（T11、T35）；之后的注销、暂停和撤销的邀请码都回到备份时的样子 | F、G（运营者恢复旧的备份时）、D（失误） | 只有运营者能恢复（要本机的 root 和备份的密钥）；恢复只写到空的安装目录；恢复结束时的总结和部署说明写明这些后果，要求用最新的备份 | 见剩余风险 R18 |
+| T46 | 借备份让 root 改写别的文件：在 `--to` 给的目录里预先放下链接（备份正在写的文件名、上次留下的临时文件名），或者把这个目录换成链接，root 跟着链接写进 `/etc/passwd`、密钥文件这类文件，再把它改成只有 root 能读 | I | 备份只写到它和它上面的每一层都属于 root、别人写不进去的目录（上面一层有粘滞位的可以），不是这样就在写任何东西之前停下；往上查到和安装目录共有的那一层为止，安装目录和它上面的目录不查：改得动它们的人已经改得动整个安装（root 照着运行的 `compose.yaml`、加密用的公钥），所以装在运营者自己的账号的目录下面时也照常备份，部署说明写明安装目录和它上面的目录要只有 root 和信任的账号改得动；临时文件用 `mktemp` 新建，名字事先猜不到；上次留下的临时文件不管是什么都只删不跟；写完用 `mv -T` 改名；默认的 `<安装目录>/backups` 只有 root 进得去 | `test_backups_go_only_where_nobody_but_root_can_write`、`test_a_directory_like_tmp_above_the_backups_is_fine`、`test_what_a_run_cut_off_left_is_removed`、`test_an_install_below_a_directory_others_can_change_is_backed_up`、`test_a_backups_directory_others_can_change_stops_the_backup` |
+| T47 | 备份报告做成了却恢复不了：要备份的部分里有符号链接（比如把 `data/synapse` 放到别的磁盘再链接回来，服务器照样运行）、硬链接、管道或者设备文件，或者名字里有换行的文件（Synapse 的进程就建得出来），数据所在的磁盘没有挂上，或者在恢复没有做完、数据库还是空的安装目录里做备份，这样的备份里没有数据，恢复时被拒绝，直到要恢复的那天才知道；升级前的备份也一样，失败后回不去 | D（失误）、I | 导出数据库之前按恢复的规则查要备份的部分，有链接、管道、设备文件就停下并列出来，部署说明写明数据放在别的磁盘上时要挂载；硬链接按普通文件各存一份；名字里的换行在打包的清单和解开后的检查里读法一样，一个名字总是一项，这样的备份照常恢复；打包之后再按同样的规则查一遍打进去的清单，也要有服务器的签名密钥，不对就不留下这个备份；安装目录里有恢复没做完的记号时不备份 | `test_what_a_restore_refuses_stops_the_backup_before_the_dump`、`test_what_went_into_the_archive_is_checked_too`、`test_hard_links_go_in_as_copies`、`test_a_socket_is_left_out`、`test_a_name_with_a_line_break_restores_as_backup_and_verify_said`、`test_a_link_with_a_line_break_in_its_name_is_named_on_one_line`、`test_a_backup_without_the_servers_signing_key_is_not_left`、`test_no_backup_while_a_restore_into_the_home_is_unfinished` |
+| T48 | 恢复之后，设备收不到或者解不开别人新发的消息：备份里的一次性密钥又发出去一次，对方早已用掉、没有私钥了；备份之后同步过的设备记着的位置比恢复后的服务器还靠前，Synapse 当它什么都收到了，恢复以后、它连回来之前别人发的消息被跳过，设备间消息（房间密钥就在里面）没有送到就被删掉 | D（失误） | 备份不带一次性密钥的内容，设备连回来自己补上，补上之前服务器给的是备用密钥（在备份里）；恢复数据库之后、Synapse 启动之前，每条同步流从高出一亿的位置接着走（`server/deploy/postgres/after-restore.sql`），比以前给出过的任何位置都靠前 | `test_a_backup_with_stand_ins_for_docker_and_age`（导出的参数）、`test_the_database_comes_back_before_synapse_starts`、`test_a_restore_moves_every_stream_of_a_sync_token_ahead`（名单对照 Synapse 的代码）；端到端 `tests/e2e/wp1/backup_restore.sh` 里的两台设备（`restore_clients.py`）：带着备份之后的位置回来，恢复之后发的消息和设备间消息都收到，取到的是备用密钥 |
 
 ## 接受的剩余风险
 
@@ -110,7 +119,7 @@
 - R3 注销检查和停用之间有很短的空档：检查通过后、Synapse 停用前，同一个人如果正好在手机上新建社群，这个社群就没有群主了。要本人在官网注销的同一刻在手机上建社群，不另加锁。
 - R4 `GET /login` 列出 `org.usir.reauth`、不列 `m.login.token`。只影响别的 Matrix 客户端怎样显示；用凭证登录会让凭证作废，只伤到持有者自己。
 - R5 运营者完全可信：能签发令牌、以任何账号登录，也能用身份哈希密钥逐个试出地址。用户选服务器，就是选择信任它的运营者。
-- R6 数据库备份里有 Synapse 的访问令牌，Synapse 按原样存它们；也有服务账号的令牌。拿到备份的人（攻击者 E）在这些令牌失效之前能冒用会话，服务账号的令牌还能以管理员和社群房间创建者的身份调用接口；令牌默认不过期，单设备规则下一个人常年用同一个令牌。应对：备份要和密钥文件一样保护，第三阶段的备份脚本加密备份。后续工作见下一节。
+- R6 数据库里有 Synapse 的访问令牌，Synapse 按原样存它们；也有服务账号的令牌。读得到备份的人（攻击者 E 同时拿到了备份的密钥，或者拿到运营者自己导出、没有加密的数据库）在这些令牌失效之前能冒用会话，服务账号的令牌还能以管理员和社群房间创建者的身份调用接口；令牌默认不过期，单设备规则下一个人常年用同一个令牌。`bin/backup` 的备份里还有全部密钥文件，有了身份哈希密钥就能逐个试出邮箱和手机号，有了签名密钥和证书就能冒充这台服务器。应对：`bin/backup` 的备份是加密的（T43），备份的密钥要比备份本身保管得更严，部署说明写明分开存放；运营者自己导出的数据库要和密钥文件一样保护。后续工作见下一节。
 - R7 限速的计数在内存里，Synapse 重启就清零，最多存 20 万个计数，满了丢掉最久没有更新的。攻击者没法让服务器重启；现在是单进程部署，以后拆分 worker 要改成共享计数。
 - R8 手里有大量地址的攻击者能绕过按地址的限速。人机验证让每个账号、每封邮件都有成本；紧急时改为要求邀请码，或关掉某种方式。反过来，运营商级 NAT 后面很多正常用户共用一个 IPv4 地址，可能碰到每小时 5 个注册的上限；这个数可调，在公网测试环境实测后再定。
 - R9 放行依赖 Synapse 在每次登录建设备之前调用 `check_login_for_spam`。升级 Synapse 时用集成测试和端到端检查确认。
@@ -121,17 +130,21 @@
 - R14 注销账号时模块删掉它的全部密钥，所以这些公钥以后可以成为本服务器上别的账号更换后的新密钥。要做到这一点得持有私钥，也就是原主人或者偷到私钥的人，换到的账号 ID 也不同，所以不另外记住注销账号的密钥。
 - R15 更换之后 Synapse 的管理接口长时间不可用时，其他设备在补做成功之前仍然在线；这时服务器本身也不能正常使用。
 - R16 本机上的其他程序（比如被攻破的 coturn）直连 127.0.0.1:8008 时，模块把它当作入口代理，它可以在 `X-Usir-Client-Address` 里自称任何地址，绕过按地址的限速。所有容器共用宿主网络，入口代理才看得到 IPv6 客户端的真实地址；拿下本机程序的人能做的远不止绕过限速，这里不另设防。要堵上，可以让入口代理带一个只有它和模块知道的头，见后续工作。
+- R17 age 不证明文件是谁加密的：拿到备份的公钥 `backup_recipient` 的人能做出一个这把密钥解得开的假备份，诱使运营者用它恢复，导出的数据库里可以是他想要的任何账号、密钥和设置。`--unpack` 只保证它写不到安装目录之外、带不进 set-uid 的文件和别的用户的文件、带不进 `install.sh` 不写的设置（T44），挡不住内容本身。应对：公钥和别的密钥一样只放在 `secrets/` 里（也在备份里，备份是加密的），部署说明写明不要公开它；备份放在只有运营者能写的地方，复制之后可以对照做备份时打印的 SHA-256。
+- R18 恢复旧的备份（T45）。让所有设备重新登录的运营者命令还没有做，恢复之后只能请用户自己检查设备；备份之后换过密钥的账号，在服务器上回到换之前的密钥，拿着旧种子的人能登录，用新密钥反而登录不了原来的账号（T11、R13）。用最新的备份能缩短这段时间。
+- R19 数据库的导出在打包时不加密地写在本机（`backups/.stage.*`，只有 root 读得到），机器正好在这时崩溃，它就留到下一次备份时才删掉。停在半路的恢复也一样：解开的备份，不加密的导出和全部密钥，留在安装目录的 `.restore` 里（只有 root 进得去），到用同样的命令再运行一次时才清掉；不再恢复的话，运营者要自己删掉。读得到它们的人已经是本机的 root，读得到在线的数据库和全部密钥。
 
 ## 第二、三阶段补进来的部分
 
 - Google、Apple：二次验证已做（T34）。第三方账号被停用或转移（Apple 的账号删除和撤销授权的通知）暂不处理，见 R12。
 - 登录保护口令：只存慢哈希（C3 已写定），在线猜测按账号和地址限次数，忘记口令时怎样处理按需求确认。
 - 更换密钥：已做（T35 到 T40、R13 到 R15）。旧密钥在提交更换的那个事务里失效；更换链由 App 发布在身份声明里，服务器只记下每把密钥和引入它的声明，和 WP4 的威胁模型对齐。
+- 服务器的备份、升级前的自动备份和从备份恢复（第三阶段，一键部署的 `bin/backup` 和 `install.sh --restore`）：已做（T43 到 T48、R17 到 R19），攻击者 E 改成拿到备份的人，加了本机上没有特权的用户和程序（攻击者 I）。
 
 ## 后续工作
 
 - 暂停期间自己注销的账号，身份散列一直留着（T24）。运营者事后解除暂停（例如申诉成立）时，这些散列不会自动释放；可以由治理部分在解除暂停时通知 WP1 删掉它们，和 WP10 一起在 G1 的安全评审上定。
-- 运营者命令：让服务账号换一个新令牌，并让所有设备下线（怀疑备份泄露、或从备份恢复之后用）。
+- 运营者命令：让服务账号换一个新令牌，并让所有设备下线（怀疑备份泄露、或从备份恢复之后用，T45、R18）。
 - 入口代理转给模块的请求带一个只有入口代理和模块知道的头，模块只信带着它的 `X-Usir-Client-Address`，堵上 R16。
 - 在 G1 的安全评审上讨论要不要让访问令牌过期（Synapse 的可刷新令牌，要 WP3 的核心库支持刷新），以缩小 R6。
 - 一键安装生成的配置里，发信只允许 STARTTLS 或 TLS（`smtp_security: none` 只给开发环境的 Mailpit 用）。已做：`server/deploy/install.sh` 的 `--smtp-security` 只接受 `starttls` 和 `tls`。
