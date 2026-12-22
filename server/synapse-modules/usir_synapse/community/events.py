@@ -13,7 +13,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, TypeGuard
 
 from usir_synapse.common.constants import NAMESPACE
 
@@ -60,8 +60,11 @@ REJECT_REASONS = (
 DAY_MS = 86_400_000
 MAX_SAFE_INTEGER = 9_007_199_254_740_991
 
-_HOST = r"(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(?::[0-9]{1,5})?"
+#: In lower case, like every server name of the contracts: no server with a name in upper
+#: case takes part (``ctx.policy``).
+_HOST = r"(?:[a-z0-9.-]+|\[[0-9a-f:.]+\])(?::[0-9]{1,5})?"
 _LOCALPART = r"[a-z0-9._=/+-]+"
+_SERVER_NAME_RE = re.compile(_HOST)
 _USER_ID_RE = re.compile(rf"@{_LOCALPART}:{_HOST}")
 _ROOM_ID_RE = re.compile(r"![A-Za-z0-9._~+/=:-]+")
 _EVENT_ID_RE = re.compile(r"\$[A-Za-z0-9._~+/=:-]+")
@@ -137,6 +140,10 @@ def _enum(value: Any, name: str, choices: tuple[str, ...]) -> str:
     if not isinstance(value, str) or value not in choices:
         raise InvalidContent(f"{name} must be one of {list(choices)}")
     return value
+
+
+def is_server_name(value: Any) -> TypeGuard[str]:
+    return isinstance(value, str) and len(value) <= 255 and bool(_SERVER_NAME_RE.fullmatch(value))
 
 
 def is_user_id(value: Any) -> bool:

@@ -170,7 +170,7 @@ def test_servers_this_server_does_not_deal_with_are_not_probed() -> None:
     assert probes.calls == []
 
 
-@pytest.mark.parametrize("name", ["a b", "a:b", "[::1", "host:123456", "x" * 256])
+@pytest.mark.parametrize("name", ["a b", "a:b", "[::1", "host:123456", "Host", "x" * 256])
 def test_malformed_server_names_are_refused(name: str) -> None:
     server, probes = probed()
     error = refused(server, name)

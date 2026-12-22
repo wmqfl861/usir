@@ -37,7 +37,7 @@ from usir_synapse.common.errors import UsirError
 from usir_synapse.common.policy import Policy
 from usir_synapse.common.ratelimit import AddressRateLimiter, Limit
 from usir_synapse.common.router import Call
-from usir_synapse.community.preview import is_server_name
+from usir_synapse.community.events import is_server_name
 
 VERSION_PATH = "/_matrix/federation/v1/version"
 PROBE_TIMEOUT_MS = 10_000

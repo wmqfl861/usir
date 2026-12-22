@@ -220,6 +220,7 @@ def test_unknown_rooms_and_dissolved_communities() -> None:
         {"space_id": "!abc"},
         {"server_name": HS1},
         {"server_name": "hs1.usir.test/x", "space_id": "!abc"},
+        {"server_name": "HS1.usir.test", "space_id": "!abc"},
         {"server_name": "a" * 256, "space_id": "!abc"},
         {"server_name": HS1, "space_id": "abc"},
         {"server_name": HS1, "space_id": "!a b"},
