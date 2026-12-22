@@ -2,8 +2,9 @@
 """The community tables (``migrations/``): what the reconciler must not forget.
 
 Only what cannot be read back from the rooms is stored: which communities this
-server runs, the accepted desired state, the rejected events and the channel rooms.
-Each method is one transaction.
+server runs, the accepted desired state, the rejected events and the channel rooms;
+and which communities this server's accounts are in, which the rooms do not answer
+quickly (``joins``). Each method is one transaction.
 """
 
 from __future__ import annotations
@@ -196,6 +197,7 @@ class Store:
                 "usir_community_accepted",
                 "usir_community_rejected",
                 "usir_community_channels",
+                "usir_community_joined",
             ):
                 t.execute(f"DELETE FROM {table} WHERE space_id = ?", (space_id,))  # noqa: S608
 
@@ -213,6 +215,59 @@ class Store:
             return int(row[0]) if row else 0
 
         return await self._db.run_db_interaction("usir_community_owned_count", txn)
+
+    # -- communities of this server's accounts ---------------------------------
+
+    async def joined_spaces(self, user_id: str) -> list[str]:
+        """The communities this account is in, of this server and of others."""
+
+        def txn(t: Any) -> list[str]:
+            t.execute(
+                "SELECT space_id FROM usir_community_joined WHERE user_id = ? ORDER BY space_id",
+                (user_id,),
+            )
+            return [str(row[0]) for row in t.fetchall()]
+
+        return await self._db.run_db_interaction("usir_community_joined_spaces", txn)
+
+    async def add_joined(self, user_id: str, space_id: str) -> bool:
+        """The account is in the community now; False if it was already."""
+
+        def txn(t: Any) -> bool:
+            t.execute(
+                "INSERT INTO usir_community_joined (user_id, space_id) VALUES (?, ?)"
+                " ON CONFLICT (user_id, space_id) DO NOTHING",
+                (user_id, space_id),
+            )
+            return bool(t.rowcount > 0)
+
+        return await self._db.run_db_interaction("usir_community_add_joined", txn)
+
+    async def remove_joined(self, user_id: str, space_id: str) -> None:
+        def txn(t: Any) -> None:
+            t.execute(
+                "DELETE FROM usir_community_joined WHERE user_id = ? AND space_id = ?",
+                (user_id, space_id),
+            )
+
+        await self._db.run_db_interaction("usir_community_remove_joined", txn)
+
+    async def sync_joined(self, space_id: str, members: set[str]) -> list[str]:
+        """Add the rows missing for these members of a community; returns the accounts
+        that have a row but are not among them."""
+
+        def txn(t: Any) -> list[str]:
+            t.execute("SELECT user_id FROM usir_community_joined WHERE space_id = ?", (space_id,))
+            rows = {str(row[0]) for row in t.fetchall()}
+            for user_id in sorted(members - rows):
+                t.execute(
+                    "INSERT INTO usir_community_joined (user_id, space_id) VALUES (?, ?)"
+                    " ON CONFLICT (user_id, space_id) DO NOTHING",
+                    (user_id, space_id),
+                )
+            return sorted(rows - members)
+
+        return await self._db.run_db_interaction("usir_community_sync_joined", txn)
 
     # -- accepted and rejected desired state ----------------------------------
 

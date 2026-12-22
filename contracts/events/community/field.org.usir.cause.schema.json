@@ -1,11 +1,11 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "field.org.usir.cause",
-  "description": "Extra field org.usir.cause on membership and power-level events sent by the reconciler: the event that caused the action. Apps mark membership changes without an admin cause as done by the server operator. An operator acting in the name of an owner or admin produces a cause that this marker cannot tell apart.",
+  "description": "Extra field org.usir.cause on membership and power-level events sent by the reconciler: the event that caused the action. Apps mark membership changes without an admin cause as done by the server operator. An operator acting in the name of an owner or admin produces a cause that this marker cannot tell apart. With error, the action is a leave event that undoes a join, the one in event_id: a server lets its own users' joins fail with an error code, but learns of some joins only once they happened. The community's server removes a member of another server who joined a full community; a member's own server lets the member leave a community of another server when the account is in as many communities as it may be.",
   "x-usir": {
     "owner": "wp2",
     "kind": "field",
-    "on": "m.room.member and m.room.power_levels sent by the service account",
+    "on": "m.room.member and m.room.power_levels sent by the service account; m.room.member sent by a member's own server in the member's name (joins of channels, a leave that undoes a join)",
     "field": "org.usir.cause",
     "status": "draft"
   },
@@ -20,12 +20,47 @@
     },
     "event_id": {
       "$ref": "../defs.schema.json#/$defs/event_id"
+    },
+    "error": {
+      "description": "Only on a leave event that undoes a join: the error the join would have failed with, as contracts/errors describes it. The app shows it to the user whose join was undone instead of a removal by an admin.",
+      "type": "object",
+      "required": [
+        "errcode"
+      ],
+      "properties": {
+        "errcode": {
+          "description": "USIR_COMMUNITY_LIMIT_EXCEEDED is the only one so far.",
+          "type": "string",
+          "pattern": "^USIR_[A-Z0-9]+(_[A-Z0-9]+)*$"
+        },
+        "limit": {
+          "description": "With USIR_COMMUNITY_LIMIT_EXCEEDED: members, the community is full; joined_communities, the account is in as many communities as it may be.",
+          "enum": [
+            "members",
+            "joined_communities"
+          ]
+        },
+        "max": {
+          "description": "With USIR_COMMUNITY_LIMIT_EXCEEDED: the maximum that applies.",
+          "type": "integer",
+          "minimum": 1
+        }
+      }
     }
   },
   "examples": [
     {
       "v": 1,
       "event_id": "$Ab3dEf6hIj9lMn2pQr5tUv8xYz1BcD4fGh7jKl0nOp3"
+    },
+    {
+      "v": 1,
+      "event_id": "$Bb3dEf6hIj9lMn2pQr5tUv8xYz1BcD4fGh7jKl0nOp3",
+      "error": {
+        "errcode": "USIR_COMMUNITY_LIMIT_EXCEEDED",
+        "limit": "members",
+        "max": 5000
+      }
     }
   ]
 }

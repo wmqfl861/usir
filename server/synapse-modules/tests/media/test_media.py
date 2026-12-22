@@ -309,6 +309,23 @@ def test_the_four_limits(community: Community) -> None:
     assert usage(c, BOB) == (4800, 2800)
 
 
+def test_a_new_account_has_less_space_in_all_but_as_much_in_a_community(
+    community: Community,
+) -> None:
+    class LowTier:
+        async def check(self, user_id: str, action: str, params: dict[str, Any]) -> None:
+            return None
+
+        async def scale(self, user_id: str, limit: int) -> int:
+            return limit // 5
+
+    c = community
+    c.server.module.ctx.usage.install(LowTier(), owner="test")
+    c.declare(BOB, c.reserve(BOB), 900)  # more than a fifth of the member's 2000
+    account = c.refused(BOB, c.reserve(BOB), 200)
+    assert account.params == {"scope": "account", "limit_bytes": 1000, "used_bytes": 900}
+
+
 def test_only_who_may_post_there_declares(community: Community) -> None:
     c = community
     c.declare(ANN, c.reserve(ANN), 10, channel_key="announcements")
