@@ -277,11 +277,12 @@ pub enum OwnDeclaration {
     /// verifying in person: it would carry the new current key with a master
     /// key whose private key whoever holds the old seed has too.
     ///
-    /// The device making the rotation also stops, from when the server
-    /// accepted it (step 3) until the new declaration is published, whatever
+    /// The device making the rotation also stops, from before it submits the
+    /// rotation (step 3) until the new declaration is published, whatever
     /// would use its old cross-signing keys or its old key backup: it sends
-    /// no messages, takes no record key from other devices, and
-    /// [`IdentityCheck::verified`] counts no user signature.
+    /// no encrypted messages, takes no record key from other devices and
+    /// gives them no room keys, and [`IdentityCheck::verified`] counts no
+    /// user signature.
     NotReset,
     /// The profile shows a declaration of the root ID that verifies, whatever
     /// master key it names, and forks off this device's chain at a key it
