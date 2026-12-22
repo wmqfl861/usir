@@ -1,13 +1,75 @@
 # 接口约定的改动记录
 
-每次改动接口约定加一行，最新的在最上面。写明日期、改了哪份约定的什么、影响哪些使用方、对应的 PR。CI 按 `OWNERS.yaml` 给每个使用方建一条 issue。
+每次改动接口约定，在提 PR 的工作包那张表里加一行，加在最上面（表头的下一行）。写明日期、改了哪份约定的什么、影响哪些使用方、对应的 PR。CI 按 `OWNERS.yaml` 给每个使用方建一条 issue。
+
+每个工作包一张表，这样几个工作包同时开着的 PR 不会改到同一处，谁先合并，别的都不用为这个文件再并一次主干。2026-12-22 和更早的都在最后一张表里；那天开着的 PR 已经加在那里的，不用搬。
+
+## WP0
+
+| 日期 | 约定 | 改动 | 使用方 | PR |
+| --- | --- | --- | --- | --- |
+
+## WP1
+
+| 日期 | 约定 | 改动 | 使用方 | PR |
+| --- | --- | --- | --- | --- |
+
+## WP2
+
+| 日期 | 约定 | 改动 | 使用方 | PR |
+| --- | --- | --- | --- | --- |
+| 2026-12-22 | C3 解散之后的 `join_info` | `http/public-community.yaml`，版本不变，接口的行为没有变。`getJoinInfo` 写明别的服务器也会为自己留着的副本来问，每个社群每天一次：解散时它连不上，或者它的用户早已全部退出，解散标记到不了它。410 `USIR_COMMUNITY_DISSOLVED` 长期有效；别的服务器只凭这个回答删除副本和它的用户发在那里的文件，404 和没有回答都不删 | 没有登记的使用方（只在服务器之间用） | #0 |
+
+## WP3
+
+| 日期 | 约定 | 改动 | 使用方 | PR |
+| --- | --- | --- | --- | --- |
+
+## WP4
+
+| 日期 | 约定 | 改动 | 使用方 | PR |
+| --- | --- | --- | --- | --- |
+
+## WP5
+
+| 日期 | 约定 | 改动 | 使用方 | PR |
+| --- | --- | --- | --- | --- |
+
+## WP6
+
+| 日期 | 约定 | 改动 | 使用方 | PR |
+| --- | --- | --- | --- | --- |
+
+## WP7
+
+| 日期 | 约定 | 改动 | 使用方 | PR |
+| --- | --- | --- | --- | --- |
+
+## WP8
+
+| 日期 | 约定 | 改动 | 使用方 | PR |
+| --- | --- | --- | --- | --- |
+
+## WP9
+
+| 日期 | 约定 | 改动 | 使用方 | PR |
+| --- | --- | --- | --- | --- |
+
+## WP10
+
+| 日期 | 约定 | 改动 | 使用方 | PR |
+| --- | --- | --- | --- | --- |
+
+## 2026-12-22 和更早
 
 | 日期 | 约定 | 改动 | 影响的使用方 | PR |
 | --- | --- | --- | --- | --- |
-| 2026-12-22 | C3 解散之后的 `join_info` | `http/public-community.yaml`，版本不变，接口的行为没有变。`getJoinInfo` 写明别的服务器也会为自己留着的副本来问，每个社群每天一次：解散时它连不上，或者它的用户早已全部退出，解散标记到不了它。410 `USIR_COMMUNITY_DISSOLVED` 长期有效；别的服务器只凭这个回答删除副本和它的用户发在那里的文件，404 和没有回答都不删 | 没有登记的使用方（只在服务器之间用） | #0 |
+| 2026-12-22 | C1 `ChatsApi` | `core/usir-ffi/src/api/chats.rs`，初版里只有对象，现在补上函数：私聊列表的流 `chat_list`（`ChatListDiff`，先给整个列表）；`start_chat(NewChat)`（`ChatTarget::User` 按账号 ID，`ChatTarget::Member` 从社群的成员列表；附言最多 500 字，和同一个对方已有等待中或进行中的私聊时给它的编号、不再发；开着“永不经服务器”时附言要带 `note_via_server_confirmed`）；`accept_request(chat_id, hide_ip)`、`decline_request`、`delete_chat`（任何状态都能退出，并从这台手机上删掉）；拉黑按账号：`block_peer`、`unblock_peer`、`block_account(ChatTarget)`、`unblock_account(block_id)` 和名单的流 `blocked_accounts`；`chat_settings` 的流、`set_never_server`、`set_hide_ip`（每个私聊自己的选择或跟默认值）。数据类型 `ChatSummary`、`ChatState`、`ChatRequest`、`ChatPreview`（带 `MessagePath`：直连、经中继、经服务器）、`PreviewKind`、`ChatAlert`（`ExtraAccount`、`IdentityChanged`、`IdentityRefused`、`PeerChoiceNeeded`、`PeerUnconfirmed`，后四种什么都不发，直到用户确认、当面核对或选定）、`ChatSettings`、`BlockedAccount`。从成员列表来的请求，对方接受之前不给账号 ID。流的函数不出错。客户端错误码 `USIR_CHAT_NOTE_UNCONFIRMED`、`USIR_CHAT_NO_RELAY`、`USIR_CHAT_WRONG_STATE`、`USIR_CHAT_PEER_BLOCKED`、`USIR_CHAT_PEER_UNAVAILABLE`、`USIR_CHAT_IDENTITY_UNCONFIRMED`、`USIR_CHAT_IDENTITY_REFUSED`（`usir_dm::codes`）；服务器的 `USIR_DM_REQUEST_LIMIT_EXCEEDED` 是 `RateLimited`，带重试时间。真实的核心库现在除了三个流都答 `Unsupported`；Mock 在 `app/lib/core_api/mock/mock_chats.dart` | WP7、WP8 | #396 |
 | 2026-12-22 | C3 文件随消息删除 | `http/client-community.yaml`，版本不变。`confirmMedia` 写明确认之后文件跟着那条事件走：事件被删除（撤回）时，不论是发的人自己、群主还是管理员删的，也不论他们在哪台服务器上，存着文件的服务器随后删除文件、归还额度；一条事件可以确认几份声明，比如图片和缩略图。`releaseMedia` 因此只用在没有消息的文件上（取消的上传、换掉的社群头像和个人头像），写明谁能用；消息已经删掉时再释放可能答 404，当作已经完成。`listCommunityMedia` 写明列的是本服务器的账号声明的文件，别的服务器上的成员的文件和占用在他们自己的服务器上；每项加可有可无的 `channel_key`（文件发在哪个频道，社群头像没有），连同 `event_id` 就能找到要删的消息 | WP3、WP6 | #398 |
 | 2026-12-22 | C3 社群预览和 `server_info` 的社群上限，C4 起因标注 | 接入每个社群的成员数和每个账号加入的社群数两项上限。`http/client-community.yaml`，版本不变：`Preview`（`previewCommunity`、`getJoinInfo`）加可有可无的 `max_members`，社群所在服务器让这个社群最多有多少人，`member_count` 到了它就是满了，对方服务器没说就没有；`server_info.limits` 加必有的 `joined_communities`（每个账号同时加入的社群数，别的服务器上的也算，默认 200）和 `members`（本服务器每个社群的成员数，含群主，默认 5000），按账号算的两项（`owned_communities`、`joined_communities`）对密钥身份的新账号较低，以错误里的 `max` 为准。本服务器的用户加入社群、邀请别人进已满的社群、建立社群，超限时答 403 `USIR_COMMUNITY_LIMIT_EXCEEDED`，`limit` 是 `members` 或 `joined_communities`（码和参数早已登记，`errors/community.yaml` 只改说明）。拦不住的两种加入之后马上撤销：另一台服务器的成员加入已满的社群，由社群的服务账号移出；经对方服务器加入对方社群的账号（自己的服务器还没有人在里面，或者还没拿到完整的状态）超过自己的上限，由他自己的服务器以他的名义退出。`events/community/field.org.usir.cause.schema.json` 为此加可有可无的 `error`（`errcode`、`limit`、`max`），只出现在撤销加入的离开事件上，这时 `event_id` 是被撤销的加入事件；App 照错误码提示用户，不显示成被管理员或运营者移出。做法见 ADR 0002 第 8 条 | WP3、WP6、WP8、WP10 | #389 |
+| 2026-12-22 | C3 屏蔽服务器 | `http/admin-governance.yaml` 0.3.0 → 0.3.1，只改说明：入口代理从现在起真的拒绝被屏蔽服务器的联邦请求（403 `USIR_GOVERNANCE_SERVER_BLOCKED`，#381）。屏蔽期间，那台服务器的用户做的事只经别的服务器传来；没有第三台服务器的房间里，他们离开、被封禁和改名称都听不到，离开的人仍然算作成员，移除条目以后才补上。`unblockServer` 写明移除条目以后的事：本服务器通知对方，对方补发积压的事件，屏蔽期间的消息这时显示出来，加入和离开这时生效，设备之间的消息这时送到；通配的条目不通知，对方下一次重试时才知道。请求和答复的格式都不变 | WP2 | #388 |
 | 2026-12-22 | C2 从密钥备份取回房间密钥、删掉别的备份版本 | `core/usir-types/src/crypto.rs`：`CryptoGateway` 新增 `restore_room_keys_from_backup() -> Result<u64>`（取回本机持有密钥的备份版本里——当前版本，或者当前版本里没有密钥时服务器还留着的更早版本——这台设备同步过的房间的会话，本机没有的或者只从更晚位置知道的才导入，答导入的个数；登录之前就离开的房间、上一次同步之后加入的房间不取回，从没同步过答 `Conflict` `USIR_MATRIX_NOT_SYNCED`；取回的会话算已经备份在那个版本里，不算“见过被用到”，带历史的邀请要等见过才交出）和 `delete_other_key_backups()`（删掉当前版本以外的版本，开始时的当前版本永远不删；先等这台设备把会话都传进当前版本：上传失败答 `Network` `USIR_CLIENT_NETWORK`，本机持有当前版本的密钥却不往里传答 `Conflict` `USIR_MATRIX_BACKUP_UPLOAD_STOPPED`（再 `recover` 或者重开客户端），三轮之后还不全答 `Internal`，都什么也不删；按 Synapse 的版本号逐个读再删，当前版本不是 1 到 1000 的十进制号时等完上传答 `Unsupported`）。没有备份答 `NotFound` `M_NOT_FOUND`，没有需要的密钥答 `Conflict` `USIR_MATRIX_BACKUP_KEY_MISSING`（取回要当前版本的，或者当前版本里没有密钥时服务器还留着的某个更早版本的；删除要当前版本的），什么也不改。`core/usir-types/src/matrix.rs` 新错误码 `USIR_MATRIX_BACKUP_KEY_MISSING`、`USIR_MATRIX_NOT_SYNCED`、`USIR_MATRIX_BACKUP_UPLOAD_STOPPED`。`recover` 恢复了别的备份版本时先让正在进行的一轮上传结束，再把本机的会话都算成没备份。`reset_key_backup` 先让旧版本的上传赶上再新建版本；说明写明上传在后台、从下一次同步开始，重置成功以后第 5 步只接着删除。请求不重试，都能重做，重置的回答丢了以后按原来的顺序重做也走得通。更换密钥第 5 步按 `restore_room_keys_from_backup`、`reset_key_backup`、`delete_other_key_backups` 的顺序调用，三个都返回时这台设备的会话都在新版本里。新方法带默认实现、答 `Unsupported`。testkit：`MatrixHarness` 加必须实现的 `key_backup(account, version) -> Option<KeyBackupVersion>`、`delete_key_backup(account, version)`、`add_key_backup(account) -> String`；新增测试控制 `FakeMatrix::key_backup`、`delete_key_backup`、`add_key_backup`、`fail_next_key_upload`；`DevServer::post_json`、`delete_json`；一致性测试加 `room_keys_come_back_from_the_key_backup`、`room_keys_move_to_a_new_key_backup_version`、`key_backup_restores_need_the_current_key`、`restores_take_an_earlier_version_only_while_the_current_one_is_empty`、`key_backup_deletions_need_this_devices_upload`、`other_key_backups_go_past_gaps`、`restores_take_earlier_message_indexes`、`restored_room_keys_count_as_unseen`。做法见 ADR 0010 的第 13 到 17 条 | WP4 | #371 |
+| 2026-12-17 | C2 `IdentityProvider`、C7 密钥身份、C4 对方记录 | 按审核线程对 #205 的评审、对 #250 的复核和 Ak 对“没有绑定”的决定。`core/usir-types/src/identity.rs`：`sign_key_login(challenge)`、`sign_key_reauth(reauth_id, ReauthPurpose)` 不再收服务器名，由 provider 取密钥身份的账号 ID 里的；`publish_declaration` 只在登录的是密钥身份的账号、本机持有主密钥的私钥并由它签过时签（`USIR_SECURITY_OTHER_ACCOUNT`、`USIR_SECURITY_CROSS_SIGNING_NOT_HELD`，写完读不到是 `USIR_SECURITY_DECLARATION_NOT_KEPT`），新的 `check_own_declaration` 自查出 `OwnDeclaration` 五种结果；`check_contact` 的结果加 `kind`（`AccountKind`）和 `accounts`（`KnownAccounts`，代替 `remembered_from`），`IdentityVerdict::Consistent` 改名 `NoObjection`，新的 `IdentityCheck::action(registered)` 给出 `ContactAction`（继续、先问、拒绝），`shown()` 给出用户看到的 `ShownIdentity`；新的 `last_check`、`confirm_contact(user, shown)`（和最近一次核对不一致答 `USIR_SECURITY_CHECK_CHANGED`，警告答 `USIR_SECURITY_NOT_CONFIRMABLE`）、`verify_in_person(user, master_key)`（`USIR_SECURITY_IN_PERSON_MISMATCH`）；`remember_chain_end` 换成 `remember_peer_record(user, RecordedIdentity)`，整份比较，答 `RecordOutcome`；新的 `set_up_record_key`，`unseal` 答 `Unsealed`（读不到的三种），`USIR_SECURITY_RECORD_KEY_MISSING` 换成 `USIR_SECURITY_RECORD_KEY_PENDING` 和 `USIR_SECURITY_NO_RECORD_KEY`；`ContactConfirmed` 带 `declaration_ts` 和 `in_person`；替身照改。`contracts/formats/identity.md`：新的“发布身份声明”和“核对的结论”两节，“更换链的记忆”重写（记忆只在第一次见到、用户确认显示的内容、当面核对、读到对方记录时变，`extended` 一律要确认，没有确认的延长和争议，主公钥和 `ts` 按账号记）；“没有绑定”的密钥身份不能私聊和邀请，当面核对过现在的主公钥之后才可以；`unsupported_version` 在安全上和无效一样；声明的 `ts` 取到天，上一份只取本机记下的和同一条链核对通过的；更换密钥的做法改顺序（先建新的密钥存储密钥，服务器接受时登出其他设备、取消接管），中断后可以接着做，几台服务器各提交一次；密钥存储口令的参数（`m.pbkdf2`，500000 次，读时接受 1 到 1000000 次）；钱包助记词一定通过校验，恢复永远不注册（C3 加 `login_only` 之前靠不带工作量证明）；二次验证只签 App 自己取到的 `reauth_id`；反向核对整体比较协议、主机和端口；`ext` 只放忽略了也安全的内容。签名对象的格式和测试向量不变。`contracts/events/dm/org.usir.dm.peer.schema.json`（WP5 的，和它商定）：加 `declaration_ts`，和 `chain_end` 同时出现，`chain_end.length` 最多 64、写明是接受的链的末端；样例重新加密，`formats/sealed-record.schema.json` 的样例随之更新 | wp1、wp3、wp5、wp6、wp7、wp8、wp9 | #294 |
 | 2026-12-17 | C2 重置交叉签名和分步更换密钥 | `core/usir-types/src/crypto.rs`：`CryptoGateway` 新增分步更换恢复密钥的三步，每一步都能重做：`add_recovery_key(current, new)`（C7 `identity.md`“更换密钥的做法”的第 2 步，每个秘密在新密钥下面加一份，默认的密钥不变）、`set_default_recovery_key(new)`（第 4 步，默认密钥下面的秘密在新密钥下面缺打得开的一份时答 `USIR_MATRIX_RECOVERY_INCOMPLETE`、什么也不改）、`remove_other_recovery_keys(recovery)`（最后一步，只留默认密钥下面的副本，没人再用的密钥描述写成 `{}`）；`change_recovery_secret` 就是三步连着做，行为不变。`set_secret_under(recovery, name, value)` 只写在 `recovery` 打开的那把密钥下面（第 2 步到第 4 步之间的 `org.usir.identity_chain`），`set_secret` 照旧只写默认的密钥。`cross_signing_master_secret(recovery) -> Result<Option<SecretBytes>>` 读 `m.cross_signing.master`，和服务器上现在的主公钥不一致答 `USIR_MATRIX_CROSS_SIGNING_MISMATCH`。重置交叉签名分两步：`start_cross_signing_reset() -> Result<CrossSigningReset>` 答 `Done`（账号还没有身份，直接上传）或 `NeedsReauth { uia_session }`，`finish_cross_signing_reset(&ReauthCredential)` 带 C3 二次验证（`reauth/start` 的 `purpose: matrix_uia`）的凭据上传；新密钥只在内存里，之后由 `enable_recovery` 存进密钥存储。`discard_outbound_room_keys()`（第 6 步）丢掉每个房间的发送会话。新方法都带默认实现、答 `Unsupported`。新类型 `ReauthCredential`（`Debug` 不显示内容）、`CrossSigningReset`；`core/usir-types/src/matrix.rs` 新错误码 `USIR_MATRIX_REAUTH_REFUSED`（Forbidden，凭据被拒，新密钥接着等）、`USIR_MATRIX_CROSS_SIGNING_RESET_NOT_STARTED`（Conflict）。testkit：`MatrixHarness` 加必须实现的 `new_reauth_account`、`reauth_credential`；新增测试控制 `FakeMatrix::reauth_credential`；`DevServer::google_login`、`google_reauth` 用开发环境假的 Google（`USIR_DEV_FAKES`，默认 `http://127.0.0.1:8090`）；一致性测试加 `recovery_keys_change_in_steps`、`the_master_key_comes_from_secret_storage`、`cross_signing_resets_after_a_second_verification`、`first_cross_signing_keys_need_no_verification`、`outbound_room_keys_can_be_discarded` | WP4 | #352 |
 | 2026-12-17 | C3 中继每天的流量上限 | `http/client-auth.yaml` 0.4.0 → 0.4.1，只改说明：`getRelayCredentials` 写明每个账号每个 UTC 日经中继的流量上限，可调数值 `relay.daily_mib`（MiB，默认 2048，按账号的等级缩放，0 不让用中继），按手机和中继之间线上的字节算、两个方向合计；配了中继的统计（`relay.traffic`，安装脚本装的服务器都有）的服务器才执行。达到上限后凭据答 429 `USIR_RELAY_QUOTA_EXCEEDED`（错误码早已登记），`retry_in_ms` 到下一个 UTC 日；中继同时切断这个账号的会话（coturn 每个方向满 2048 个包报告一次，报告显示达到上限后约 10 秒），之后不再转发、刷新答 437；被暂停和注销的账号的会话也切断。App 按中继断了处理，到 `retry_in_ms` 之前不再要凭据，这段时间只能直连，只用中继的连接（隐藏 IP）连不上。做法见 ADR 0011 | wp3、wp5、wp7 | #351 |
 | 2026-12-17 | C2 不加密的申请结果通知和 room_creator | `core/usir-types/src/matrix.rs`：新增 `PLAIN_TO_DEVICE_TYPES`（现在只有 C4 的 `org.usir.community.application_closed`）和 `is_plain_to_device_type`。`SyncItem::ToDevice` 只放行列在里面的类型的不加密设备间消息，这些类型也只放行不加密的（加密的同类型丢掉），`m.*` 和其他不加密的照旧丢掉；不加密的 `ToDeviceEvent` 的 `sender` 是服务器说的、没有核对过，`sender_device` 是 `None`；新增 `ToDeviceEvent::encrypted()`。发送方由使用方自己核对（WP6 比对社群的 `room_creator` 和社群的服务器）。`MatrixGateway` 加 `room_creator(room) -> Result<Option<UserId>>`，带默认实现、答 `Unsupported`：`m.room.create` 的发送者，按最近一次同步，取自房间状态，或者邀请、敲门时服务器给的状态摘要（没有签名）；离开之后仍然知道；不认识的房间是 `None`，刚建的、刚敲门的房间到下一次同步为止也是；不含 `additional_creators`。testkit：新增 `FakeMatrix::send_plain_to_device`，`MatrixHarness` 加必须实现的 `send_plain_to_device`；一致性测试加 `only_listed_to_device_types_come_unencrypted`、`room_creators_are_known_before_joining`。配合 #296 | WP6 | #336 |

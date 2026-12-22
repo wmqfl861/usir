@@ -71,32 +71,31 @@ pub struct RetryStats {
     pub waited: Duration,
 }
 
-/// What to do after an error.
-fn next_wait(policy: &RetryPolicy, stats: &RetryStats, error: &UsirError) -> Option<Duration> {
-    match error.kind {
+/// What to do after `error`: how long to wait before the next try, which
+/// `stats` then counts, or `None` to give up.
+pub(crate) fn wait_after(policy: &RetryPolicy, stats: &mut RetryStats, error: &UsirError) -> Option<Duration> {
+    let wait = match error.kind {
         ErrorKind::Forbidden if error.code == RESTRICTED_JOIN_DENIED && stats.forbidden < policy.forbidden_retries => {
-            Some(policy.forbidden_wait)
+            stats.forbidden += 1;
+            policy.forbidden_wait
         }
-        ErrorKind::RateLimited if stats.rate_limited < policy.rate_limited_retries => Some(
+        ErrorKind::RateLimited if stats.rate_limited < policy.rate_limited_retries => {
+            stats.rate_limited += 1;
             error
                 .retry_after_ms
                 .map(Duration::from_millis)
                 .unwrap_or(policy.rate_limited_wait)
-                .min(policy.max_wait),
-        ),
-        _ => None,
-    }
+                .min(policy.max_wait)
+        }
+        _ => return None,
+    };
+    stats.waited += wait;
+    Some(wait)
 }
 
 /// Runs `step` until it succeeds, waiting on `clock` as `policy` says.
-/// `on_wait` hears about every wait, so that the view can say the step is
-/// still going on. Gives the last error once the policy runs out.
-pub async fn with_retries<T, F, Fut>(
-    clock: &dyn Clock,
-    policy: &RetryPolicy,
-    mut step: F,
-    mut on_wait: impl FnMut(&UsirError, Duration),
-) -> Result<(T, RetryStats)>
+/// Gives the last error once the policy runs out.
+pub async fn with_retries<T, F, Fut>(clock: &dyn Clock, policy: &RetryPolicy, mut step: F) -> Result<(T, RetryStats)>
 where
     F: FnMut() -> Fut,
     Fut: Future<Output = Result<T>>,
@@ -106,15 +105,9 @@ where
         match step().await {
             Ok(value) => return Ok((value, stats)),
             Err(error) => {
-                let Some(wait) = next_wait(policy, &stats, &error) else {
+                let Some(wait) = wait_after(policy, &mut stats, &error) else {
                     return Err(error);
                 };
-                match error.kind {
-                    ErrorKind::Forbidden => stats.forbidden += 1,
-                    _ => stats.rate_limited += 1,
-                }
-                on_wait(&error, wait);
-                stats.waited += wait;
                 clock.sleep(wait).await;
             }
         }
@@ -178,12 +171,9 @@ mod tests {
                 }
             }
         };
-        let (value, stats) = drive(
-            &clock,
-            with_retries(&clock, &RetryPolicy::RESTRICTED_JOIN, step, |_, _| {}),
-        )
-        .await
-        .unwrap();
+        let (value, stats) = drive(&clock, with_retries(&clock, &RetryPolicy::RESTRICTED_JOIN, step))
+            .await
+            .unwrap();
         assert_eq!(value, "joined");
         assert_eq!(stats.forbidden, 3);
         assert_eq!(
@@ -203,12 +193,9 @@ mod tests {
                 Err::<(), _>(forbidden())
             }
         };
-        let error = drive(
-            &clock,
-            with_retries(&clock, &RetryPolicy::RESTRICTED_JOIN, step, |_, _| {}),
-        )
-        .await
-        .unwrap_err();
+        let error = drive(&clock, with_retries(&clock, &RetryPolicy::RESTRICTED_JOIN, step))
+            .await
+            .unwrap_err();
         assert_eq!(error.kind, ErrorKind::Forbidden);
         assert_eq!(calls.load(Ordering::SeqCst), 21);
     }
@@ -229,34 +216,38 @@ mod tests {
                 }
             }
         };
-        let mut waits = Vec::new();
-        let (_, stats) = drive(
-            &clock,
-            with_retries(&clock, &RetryPolicy::INVITATIONS, step, |_, wait| waits.push(wait)),
-        )
-        .await
-        .unwrap();
+        let (_, stats) = drive(&clock, with_retries(&clock, &RetryPolicy::INVITATIONS, step))
+            .await
+            .unwrap();
         assert_eq!(stats.rate_limited, 3);
         // An hour is capped at a minute: the approver keeps seeing progress.
-        assert_eq!(
-            waits,
-            [
-                Duration::from_millis(2500),
-                Duration::from_secs(1),
-                Duration::from_secs(60)
-            ]
-        );
-        assert_eq!(
-            clock.now().saturating_duration_since(start),
-            Duration::from_millis(63_500)
-        );
+        assert_eq!(stats.waited, Duration::from_millis(2500 + 1000 + 60_000));
+        assert_eq!(clock.now().saturating_duration_since(start), stats.waited);
+    }
+
+    #[test]
+    fn the_waits_run_out() {
+        let policy = RetryPolicy::INVITATIONS;
+        let mut stats = RetryStats::default();
+        let limited = limited(Some(700));
+        for n in 1..=policy.rate_limited_retries {
+            assert_eq!(
+                wait_after(&policy, &mut stats, &limited),
+                Some(Duration::from_millis(700))
+            );
+            assert_eq!(stats.rate_limited, n);
+        }
+        let before = stats;
+        assert_eq!(wait_after(&policy, &mut stats, &limited), None);
+        // Giving up counts nothing.
+        assert_eq!(stats, before);
     }
 
     #[tokio::test]
     async fn a_403_on_an_invitation_is_final() {
         let clock = ManualClock::default();
         let step = || async { Err::<(), _>(banned()) };
-        let error = drive(&clock, with_retries(&clock, &RetryPolicy::INVITATIONS, step, |_, _| {}))
+        let error = drive(&clock, with_retries(&clock, &RetryPolicy::INVITATIONS, step))
             .await
             .unwrap_err();
         assert_eq!(error.kind, ErrorKind::Forbidden);
@@ -273,12 +264,9 @@ mod tests {
                 Err::<(), _>(banned())
             }
         };
-        let error = drive(
-            &clock,
-            with_retries(&clock, &RetryPolicy::RESTRICTED_JOIN, step, |_, _| {}),
-        )
-        .await
-        .unwrap_err();
+        let error = drive(&clock, with_retries(&clock, &RetryPolicy::RESTRICTED_JOIN, step))
+            .await
+            .unwrap_err();
         assert_eq!(error.code, codes::M_FORBIDDEN);
         assert_eq!(calls.load(Ordering::SeqCst), 1);
     }
@@ -294,12 +282,9 @@ mod tests {
                 Err::<(), _>(UsirError::not_found("no such room"))
             }
         };
-        let error = drive(
-            &clock,
-            with_retries(&clock, &RetryPolicy::RESTRICTED_JOIN, step, |_, _| {}),
-        )
-        .await
-        .unwrap_err();
+        let error = drive(&clock, with_retries(&clock, &RetryPolicy::RESTRICTED_JOIN, step))
+            .await
+            .unwrap_err();
         assert_eq!(error.kind, ErrorKind::NotFound);
         assert_eq!(calls.load(Ordering::SeqCst), 1);
     }

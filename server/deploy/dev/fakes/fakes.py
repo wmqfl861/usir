@@ -30,7 +30,10 @@ It follows the algorithm of the contract (schema ``Challenge`` in
 checks one against the other. The app solves its challenges itself.
 
 Port 8091 is an echo upstream for checking the ingress proxy configuration: it
-answers every request with its method, path and headers.
+answers every request with its method, path and headers. The status is 200, except
+on the path that the proxy asks before it passes a federation request on: there it
+is what the request's ``X-Fakes-Check-Status`` says, so that a test sees what the
+proxy asked and what it does with a refusal.
 
 Everything is kept in memory and lost on restart. The log has one line per
 request with the method, the path without the query string and the status, and
@@ -423,6 +426,10 @@ class _Handler(BaseHTTPRequestHandler):
     do_GET = do_POST = do_PUT = do_DELETE = _dispatch
 
 
+#: ``usir_synapse.governance.ingress.PATH``.
+FEDERATION_CHECK = "/_usir/internal/v1/federation_check"
+
+
 class _EchoHandler(BaseHTTPRequestHandler):
     server_version = "usir-fakes-echo"
     sys_version = ""
@@ -440,7 +447,8 @@ class _EchoHandler(BaseHTTPRequestHandler):
             "headers": {name.lower(): value for name, value in self.headers.items()},
         }
         data = json.dumps(payload).encode()
-        self.send_response(200)
+        asked = self.headers.get("X-Fakes-Check-Status") if self.path == FEDERATION_CHECK else None
+        self.send_response(int(asked or 200))
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()

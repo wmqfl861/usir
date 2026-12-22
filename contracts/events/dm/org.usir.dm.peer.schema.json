@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "org.usir.dm.peer",
-  "description": "Peer record: the sealed copy of this device's registration of the DM counterpart, in the DM room's account data. Only the account's own devices receive it; the counterpart never sees it. Written when the DM is created and rewritten after every change of the local registration (identity change confirmed, longer rotation chain seen, registration taken from the members). After a restore from the server only, a record that opens registers the counterpart; one that is missing or does not open falls back to the room members. Whether peer records are made at all is decided by the G1 security review.",
+  "description": "Peer record: the sealed copy of this device's registration of the DM counterpart, in the DM room's account data. Only the account's own devices receive it; the counterpart never sees it. Written when the DM is created and rewritten after every change of the local registration (the user confirmed the counterpart's identity, a new master key or a longer rotation chain included, or verified it in person; the registration was taken from the members). After a restore from the server only, a record that opens registers the counterpart; one that is missing or does not open falls back to the room members. Whether peer records are made at all is decided by the G1 security review.",
   "x-usir": {
     "owner": "wp5",
     "kind": "room-account-data",
@@ -19,6 +19,7 @@
           "length": 0,
           "key": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo"
         },
+        "declaration_ts": 1797379200000,
         "source": "confirmed",
         "updated_ts": 1797465600000
       },
@@ -45,6 +46,14 @@
         "source",
         "updated_ts"
       ],
+      "dependentRequired": {
+        "chain_end": [
+          "declaration_ts"
+        ],
+        "declaration_ts": [
+          "chain_end"
+        ]
+      },
       "properties": {
         "v": {
           "$ref": "../defs.schema.json#/$defs/v"
@@ -63,7 +72,7 @@
           "pattern": "^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$"
         },
         "chain_end": {
-          "description": "Only for a key identity: the end of the longest rotation chain seen. length is the number of rotations (0 = root key only), key the last key of the chain.",
+          "description": "Only for a key identity, together with declaration_ts: the end of the rotation chain accepted for its root ID, at the first sight or when the user confirmed it or verified it in person (identity.md, \"更换链的记忆\"). length is the number of rotations (0 = root key only), key the last key of the chain.",
           "type": "object",
           "required": [
             "length",
@@ -73,13 +82,17 @@
             "length": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 9007199254740991
+              "maximum": 64
             },
             "key": {
               "type": "string",
               "pattern": "^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$"
             }
           }
+        },
+        "declaration_ts": {
+          "$ref": "../defs.schema.json#/$defs/ts_ms",
+          "description": "Only for a key identity, together with chain_end: the ts of the identity declaration accepted with chain_end and peer_master_key. After a restore it tells an old declaration shown again from a newer one."
         },
         "source": {
           "description": "confirmed: registered when the DM was created, or confirmed by the user after a restore. membership: taken from the room members after a restore from the server only, not yet confirmed.",
@@ -99,7 +112,7 @@
       "v": 1,
       "format": "usir-sealed-v1",
       "nonce": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYX",
-      "ciphertext": "5eBsF_G74_FWKkLs8SmKgy4-Cp_f5yyaJltm_UXuhz8IVenTFR5eNZ3ayW6nQiUyEMqLFCsGjFBm-sNex7IWm5AM3d9t9wPxRH0c8SZJK9I8ZW64iSd98jjkTQ3GYkUgA2saOHN_Fa6KfUqlWW4xMVhcuJOfKA5Q8xktHkn8qoBgixYouMNp9qDoUjZ07pDihTAM8lX_SniEiC87yKKMoVfgylDLfoq2xhYUBxWRyl2s67q6O8AKcV2KKOlPVjCVghbx5ZUjP85RcfF9SZTVb5hJ_0ndhx3LQZ8UWDWAqAn6WujxQSlnUzLyT5VjcGr_4mruS6YwvfsuvouzP9Dl8K77Tq9KYWp9UeyM-iCh864uW36NxTy2EKeP9qRGTpQ0pQH8ZhWN-wut9qu1L5OhvwWoQn_c43b9mTfB0iMgTqAqkw_T5Cve"
+      "ciphertext": "5eBsF_G74_FWKkLs8SmKgy4-Cp_f5yyaJltm_UXuhz8IVenTFR5eNZ3ayW6nQiUyEMqLFCsGjFBm-sNex7IWm5AM3d9t9wPxRH0c8SZJK8Y8Y3D7wWRJ8Dn-YgPCM0l9WT1CfyApQvvVPQ3nHyMtOVVN7cHEGxAKvQEkWBS_tYR9yhYppNIutfLvRTlp3ZDrlTMB-XnhGzvOwTxU_JSmkg7F6WHYP-_X5xw9MQvM5Gqgz5qgOOgmFTXxMe9IfhClqyfXyp5SXrMcT9pTFIT4c_shmADggGztQfYmU22Ov0TsbZf9PzIsOXH3a8tQQzulm3-5ec1phJNunPHlArWks9HuWYYGdEEpGZ2d9RX67YRrQFnQiV2lFIDY8oIWXuls9FCpIlDXqR2h4f7qccX4_UTvUH_K8H6h_QLHGWsiSn7oOhnYag9I8DC_uaRY81KqrBspkXrZLHVgc6yXvxXKpwmYxLZ1_w"
     }
   ]
 }

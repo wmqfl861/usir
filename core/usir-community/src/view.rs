@@ -112,6 +112,10 @@ pub struct SpaceState {
     pub members: BTreeMap<UserId, SpaceMember>,
     /// The service account: the creator of the community's rooms.
     pub service: Option<UserId>,
+    /// This device saw the community ask for approval or an invitation: in
+    /// its settings, or by a knock on its space. See [`Self::encrypted`].
+    #[serde(default)]
+    pub seen_encrypted: bool,
 }
 
 fn membership(content: &Value) -> Option<Membership> {
@@ -165,6 +169,9 @@ impl SpaceState {
             "m.room.topic" => self.description = c.get("topic").and_then(Value::as_str).map(ToOwned::to_owned),
             "m.room.member" => {
                 if let Some(m) = membership(c) {
+                    // Only a community that asks for approval can be
+                    // knocked on.
+                    self.seen_encrypted |= m == Membership::Knock;
                     let user = UserId::new(entry.state_key.clone());
                     // The same membership read again keeps what came before.
                     let previous = match self.members.get(&user) {
@@ -186,7 +193,10 @@ impl SpaceState {
                     );
                 }
             }
-            events::SETTINGS => self.settings = events::parse_settings(c),
+            events::SETTINGS => {
+                self.settings = events::parse_settings(c);
+                self.seen_encrypted |= self.settings.as_ref().is_some_and(|s| s.join_mode.encrypted());
+            }
             events::ROLES => self.admins = events::parse_roles(c).unwrap_or_default(),
             events::CHANNELS => self.channels = events::parse_channels(c).unwrap_or_default(),
             events::STATUS => self.status = events::parse_status(c),
@@ -228,9 +238,19 @@ impl SpaceState {
         self.mutes.get(user).map(|m| m.until).filter(|until| *until > now)
     }
 
-    /// Whether the channels are end-to-end encrypted.
+    /// Whether the channels are end-to-end encrypted: the community asks for
+    /// approval or an invitation, or did when this device looked before. It
+    /// cannot go back to open joining (R09-11), so a server that says it did
+    /// is not believed.
     pub fn encrypted(&self) -> bool {
-        self.settings.as_ref().is_some_and(|s| s.join_mode.encrypted())
+        self.seen_encrypted || self.settings.as_ref().is_some_and(|s| s.join_mode.encrypted())
+    }
+
+    /// Whether the channels are known not to be encrypted: anyone may join,
+    /// and this device never saw it otherwise. While the settings cannot be
+    /// read, neither this nor [`Self::encrypted`] holds.
+    pub fn unencrypted(&self) -> bool {
+        self.settings.is_some() && !self.encrypted()
     }
 
     /// The listed channels in approval order.
@@ -609,7 +629,7 @@ pub fn compute(
     }
     if let Some(settings) = &space.settings {
         hints.push(Hint::Encryption {
-            encrypted: settings.join_mode.encrypted(),
+            encrypted: space.encrypted(),
         });
         hints.push(Hint::Retention {
             days: settings.retention_days,
@@ -881,7 +901,7 @@ mod tests {
             user("bob"),
             user("usir-service"),
         );
-        let entries = vec![
+        let mut entries = vec![
             entry("m.room.name", "", &owner, json!({ "name": "读书会" })),
             entry(
                 events::SETTINGS,
@@ -913,8 +933,11 @@ mod tests {
             member(&owner, &owner, "join"),
             member(&admin, &admin, "join"),
             member(&alice, &alice, "join"),
-            member(&bob, &bob, "knock"),
         ];
+        // Only a community that asks for approval can be applied to.
+        if join_mode == "approval" {
+            entries.push(member(&bob, &bob, "knock"));
+        }
         World {
             owner,
             admin,
@@ -950,6 +973,47 @@ mod tests {
             joined_via: via,
             unread,
         }
+    }
+
+    #[test]
+    fn a_community_seen_encrypted_is_never_unencrypted_again() {
+        let owner = user("owner");
+        let settings = |join_mode: &str| {
+            entry(
+                events::SETTINGS,
+                "",
+                &owner,
+                json!({ "v": 1, "owner": owner.as_str(), "join_mode": join_mode, "retention_days": 30,
+                        "history_visible": true, "file_uploaders": "members" }),
+            )
+        };
+        let unreadable = entry(events::SETTINGS, "", &owner, json!({}));
+        let state = |space: &SpaceState| (space.encrypted(), space.unencrypted());
+
+        // Not known until the settings are read.
+        let mut space = SpaceState::default();
+        assert_eq!(state(&space), (false, false));
+        space.apply(&settings("open"));
+        assert_eq!(state(&space), (false, true));
+        space.apply(&unreadable);
+        assert_eq!(state(&space), (false, false));
+
+        for mode in ["approval", "invite"] {
+            let mut space = SpaceState::default();
+            space.apply(&settings("open"));
+            space.apply(&settings(mode));
+            assert_eq!(state(&space), (true, false), "{mode}");
+            space.apply(&settings("open"));
+            assert_eq!(state(&space), (true, false), "{mode}");
+            space.apply(&unreadable);
+            assert_eq!(state(&space), (true, false), "{mode}");
+        }
+
+        // Somebody applied, whatever the settings say.
+        let mut space = SpaceState::default();
+        space.apply(&settings("open"));
+        space.apply(&member(&user("bob"), &user("bob"), "knock"));
+        assert_eq!(state(&space), (true, false));
     }
 
     #[test]

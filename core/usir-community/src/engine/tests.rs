@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use futures::FutureExt;
 use futures::stream::BoxStream;
 use serde_json::json;
 use usir_testkit::archive::MemoryArchive;
@@ -27,6 +28,7 @@ use usir_types::{CryptoGateway, DeviceId, EventId, MatrixGateway, RoomId, Timest
 
 use super::*;
 use crate::events::ChannelKind;
+use crate::flows::tests::Recorder;
 use crate::invites::CHAT_FALLBACK_AFTER;
 use crate::roles::Role;
 use crate::view::{CommunityState, Hint, HistoryAccess, SinceJoinedReason};
@@ -66,11 +68,27 @@ struct Community {
     encrypted: bool,
 }
 
+/// The settings of a community of [`Community::new`] with this join mode.
+fn settings(mode: &str) -> StateEvent {
+    StateEvent::new(
+        events::SETTINGS,
+        json!({
+            "v": 1, "owner": user("owner"), "join_mode": mode, "retention_days": 90,
+            "history_visible": true, "file_uploaders": "members",
+        }),
+    )
+}
+
 impl Community {
     /// `mode`: `open` or `approval`.
     async fn new(mode: &str) -> Self {
         let clock = Arc::new(ManualClock::new(ManualClock::DEFAULT_START));
         let server = FakeMatrix::with_clock(SERVER, clock.clone());
+        Self::on(server, clock, mode).await
+    }
+
+    /// The same on a server there is already.
+    async fn on(server: FakeMatrix, clock: Arc<ManualClock>, mode: &str) -> Self {
         let service = server.logged_in_client("usir-service").await;
         let owner = server.logged_in_client("owner").await;
         let encrypted = mode != "open";
@@ -90,13 +108,7 @@ impl Community {
                             "users_default": 0, "kick": 50, "ban": 50, "invite": 50,
                         }),
                     ),
-                    StateEvent::new(
-                        events::SETTINGS,
-                        json!({
-                            "v": 1, "owner": user("owner"), "join_mode": mode, "retention_days": 90,
-                            "history_visible": true, "file_uploaders": "members",
-                        }),
-                    ),
+                    settings(mode),
                     StateEvent::new(events::ROLES, json!({ "v": 1, "admins": [] })),
                     StateEvent::new(events::CHANNELS, channel_list(&CHANNELS)),
                 ],
@@ -166,6 +178,11 @@ impl Community {
             .unwrap();
     }
 
+    /// The server shows these settings from now on.
+    async fn show_settings(&self, settings: StateEvent) {
+        self.service.send_state(&self.space, settings).await.unwrap();
+    }
+
     /// The community as a link on this server names it.
     fn here(&self) -> CommunityRef {
         CommunityRef {
@@ -201,6 +218,20 @@ impl Community {
             self.clock.clone(),
             user(localpart),
         )
+    }
+
+    /// A member who applied, was let in and is in every channel.
+    async fn insider(&self, localpart: &str) -> Member {
+        let member = self.member(localpart).await;
+        member.engine.apply(self.here(), None).await.unwrap();
+        self.owner.invite(&self.space, &member.id).await.unwrap();
+        member.settle().await;
+        for (key, ..) in CHANNELS {
+            self.owner.invite(self.room(key), &member.id).await.unwrap();
+        }
+        member.settle().await;
+        assert_eq!(member.rules(self), ENCRYPTED);
+        member
     }
 
     /// The owner's app on the owner's device, ready for history invites:
@@ -260,7 +291,7 @@ impl Community {
         let member = self.cross_signed_member(localpart).await;
         member.engine.apply(self.here(), Some("想一起读书")).await.unwrap();
         approver.settle().await;
-        let sent = approver.engine.approve(&self.space, &member.id).await.unwrap();
+        let sent = approver.engine.approve(&self.space, &member.id, &()).await.unwrap();
         assert_eq!(sent.stopped, None);
         member.settle().await;
         member
@@ -353,7 +384,24 @@ impl Member {
     fn rule(&self, community: &Community, key: &str) -> Option<KeyRule> {
         self.client.key_rule(community.room(key))
     }
+
+    /// The key rules of all [`CHANNELS`], in that order.
+    fn rules(&self, community: &Community) -> [Option<KeyRule>; 4] {
+        CHANNELS.map(|(key, ..)| self.rule(community, key))
+    }
+
+    /// Whether the app shows the community as encrypted.
+    fn shown_encrypted(&self, community: &Community) -> bool {
+        let hints = self.view(community).hints;
+        let encrypted = hints.contains(&Hint::Encryption { encrypted: true });
+        assert_ne!(encrypted, hints.contains(&Hint::Encryption { encrypted: false }));
+        encrypted
+    }
 }
+
+/// [`Member::rules`] of an encrypted and of an open community.
+const ENCRYPTED: [Option<KeyRule>; 4] = [const { Some(KeyRule::Community) }; 4];
+const OPEN: [Option<KeyRule>; 4] = [const { None }; 4];
 
 /// What a test turns on a [`Flaky`] device, and what the device counts.
 #[derive(Clone)]
@@ -363,6 +411,9 @@ struct Knobs {
     /// History invites the server refuses over the account's daily budget
     /// of system files (413 `M_TOO_LARGE`), counting down.
     bundles_to_fail: Arc<AtomicU32>,
+    /// History invites that the server answers with a rate limit of
+    /// [`LIMIT`], counting down.
+    limited: Arc<AtomicU32>,
     /// History invites that still go out before the device loses the
     /// network, counting down; `u32::MAX`: it keeps it.
     history_until_offline: Arc<AtomicU32>,
@@ -383,6 +434,7 @@ impl Default for Knobs {
         Self {
             joins_to_fail: Arc::new(AtomicU32::new(0)),
             bundles_to_fail: Arc::new(AtomicU32::new(0)),
+            limited: Arc::new(AtomicU32::new(0)),
             history_until_offline: Arc::new(AtomicU32::new(u32::MAX)),
             history_tries: Arc::new(AtomicU32::new(0)),
             history_invites: Arc::new(AtomicU32::new(0)),
@@ -411,6 +463,9 @@ impl Knobs {
         self.history_invites.load(Ordering::SeqCst)
     }
 }
+
+/// How long the server asks to wait for [`Knobs::limited`].
+const LIMIT: Duration = Duration::from_secs(5);
 
 /// A device of [`FakeMatrix`] that fails as its [`Knobs`] say.
 struct Flaky {
@@ -462,6 +517,12 @@ impl MatrixGateway for Flaky {
             && !count_down(&self.knobs.history_until_offline);
         if offline {
             return Err(usir_types::UsirError::network("upload: connection reset"));
+        }
+        if count_down(&self.knobs.limited) {
+            return Err(
+                usir_types::UsirError::new(usir_types::ErrorKind::RateLimited, "M_LIMIT_EXCEEDED", "HTTP 429")
+                    .with_retry_after_ms(LIMIT.as_millis() as u64),
+            );
         }
         if count_down(&self.knobs.bundles_to_fail) {
             return Err(usir_types::UsirError::new(
@@ -625,8 +686,9 @@ async fn a_local_member_of_an_open_community_is_joined_by_the_reconciler() {
     assert!(changed(&updates, &c.space));
     for (key, ..) in CHANNELS {
         assert_eq!(alice.access(&c, key), full(), "{key}");
-        assert_eq!(alice.rule(&c, key), Some(KeyRule::Community), "{key}");
     }
+    // Not encrypted, so nobody gets room keys.
+    assert_eq!(alice.rules(&c), OPEN);
     let view = alice.view(&c);
     let keys: Vec<_> = view.channels.iter().map(|ch| ch.key.as_str()).collect();
     assert_eq!(keys, ["general", "announcements", "files", "talk"]);
@@ -646,11 +708,11 @@ async fn a_member_on_another_server_joins_the_channels_itself() {
             Some(Membership::Join),
             "{key}"
         );
-        assert_eq!(bob.rule(&c, key), Some(KeyRule::Community), "{key}");
     }
     // The joins come back through the sync and change nothing.
     bob.settle().await;
     assert_eq!(bob.access(&c, "talk"), full());
+    assert_eq!(bob.rules(&c), OPEN);
 
     // A new channel: the reconciler invites founders on other servers, and
     // the invitation may come before the status lists the room.
@@ -679,7 +741,7 @@ async fn a_member_on_another_server_joins_the_channels_itself() {
     bob.settle().await;
     assert_eq!(membership_in(&c.owner, &news, &bob.id).await, Some(Membership::Join));
     assert_eq!(bob.access(&c, "news"), full());
-    assert_eq!(bob.client.key_rule(&news), Some(KeyRule::Community));
+    assert_eq!(bob.client.key_rule(&news), None);
 }
 
 #[tokio::test]
@@ -893,6 +955,151 @@ async fn a_restart_reads_the_archive_and_sets_the_key_rules_again() {
 }
 
 #[tokio::test]
+async fn an_open_community_that_starts_to_ask_for_approval_gets_the_key_rules() {
+    let c = Community::new("open").await;
+    let alice = c.member("alice").await;
+    alice.engine.join(c.here()).await.unwrap();
+    c.reconcile_join(&alice.id);
+    alice.settle().await;
+    assert!(!alice.shown_encrypted(&c));
+    assert_eq!(alice.rules(&c), OPEN);
+
+    // The settings come first; the reconciler turns the encryption on after.
+    c.show_settings(settings("approval")).await;
+    alice.settle().await;
+    assert!(alice.shown_encrypted(&c));
+    assert_eq!(alice.rules(&c), ENCRYPTED);
+}
+
+#[tokio::test]
+async fn an_open_community_has_no_invitations_to_complete() {
+    let c = Community::new("open").await;
+    let owner = c.owner_app().await;
+    let bob = c.cross_signed_member("bob").await;
+    bob.engine.join(c.here()).await.unwrap();
+    // The reconciler has a waiting list only for encrypted communities.
+    c.write_status(&[(&bob.id, c.clock.now(), &["general", "files"])]).await;
+    owner.settle().await;
+    let completed = owner
+        .engine
+        .complete_invites(&c.space, std::slice::from_ref(&bob.id), &());
+    assert_eq!(completed.await.unwrap(), []);
+    assert_eq!(membership_in(&c.owner, c.room("general"), &bob.id).await, None);
+    assert_eq!(owner.rules(&c), OPEN);
+}
+
+#[tokio::test]
+async fn a_community_seen_encrypted_never_counts_as_open_again() {
+    let mut c = Community::new("approval").await;
+    let carol = c.insider("carol").await;
+
+    // The server says anyone may join, which a community that asked for
+    // approval cannot go back to.
+    c.show_settings(settings("open")).await;
+    carol.settle().await;
+    assert_eq!(carol.view(&c).join_mode, Some(events::JoinMode::Open));
+    assert!(carol.shown_encrypted(&c));
+
+    // After a restart the device reads the space again, and still knows. A
+    // channel it is joined to only now gets the rule as well.
+    let carol = carol.restart(&c).await;
+    carol.engine.start().await.unwrap();
+    assert_eq!(carol.view(&c).join_mode, Some(events::JoinMode::Open));
+    assert!(carol.shown_encrypted(&c));
+    assert_eq!(carol.rules(&c), ENCRYPTED);
+    let news = c.create_channel("news").await;
+    c.write_status(&[]).await;
+    c.server.force_join(&news, &carol.id).unwrap();
+    carol.settle().await;
+    assert_eq!(carol.client.key_rule(&news), Some(KeyRule::Community));
+}
+
+#[tokio::test]
+async fn a_community_that_took_an_application_counts_as_encrypted() {
+    let c = Community::new("approval").await;
+    let dave = c.member("dave").await;
+    // The device sees none of the settings before it is let in, but a
+    // community that can be applied to asks for approval.
+    dave.engine.apply(c.here(), None).await.unwrap();
+    c.show_settings(settings("open")).await;
+    c.owner.invite(&c.space, &dave.id).await.unwrap();
+    dave.settle().await;
+    assert_eq!(dave.view(&c).join_mode, Some(events::JoinMode::Open));
+    assert!(dave.shown_encrypted(&c));
+    // The server joins the member to the channels, as in an open community.
+    c.reconcile_join(&dave.id);
+    dave.settle().await;
+    assert_eq!(dave.rules(&c), ENCRYPTED);
+}
+
+#[tokio::test]
+async fn a_channel_moved_into_an_open_community_stays_encrypted() {
+    let mut c = Community::new("approval").await;
+    let carol = c.insider("carol").await;
+    let general = c.room("general").clone();
+
+    // The server takes the member out of the channel, the channel out of the
+    // community, and lets the member join the community anew, ...
+    c.service.kick(&general, &carol.id, None).await.unwrap();
+    carol.settle().await;
+    c.rooms.remove("general");
+    c.write_status(&[]).await;
+    c.service.kick(&c.space, &carol.id, None).await.unwrap();
+    carol.settle().await;
+    c.server.force_join(&c.space, &carol.id).unwrap();
+    carol.settle().await;
+    // ... and shows it in an open one it made up.
+    let mut open = Community::on(c.server.clone(), c.clock.clone(), "open").await;
+    open.rooms = BTreeMap::from([("general".to_owned(), general.clone())]);
+    open.write_status(&[]).await;
+    c.server.force_join(&open.space, &carol.id).unwrap();
+    c.server.force_join(&general, &carol.id).unwrap();
+    carol.settle().await;
+    assert_eq!(carol.access(&open, "general"), full());
+    assert!(!carol.shown_encrypted(&open));
+
+    let carol = carol.restart(&c).await;
+    carol.engine.start().await.unwrap();
+    assert_eq!(carol.client.key_rule(&general), Some(KeyRule::Community));
+}
+
+#[tokio::test]
+async fn channels_count_as_encrypted_while_the_settings_cannot_be_read() {
+    let c = Community::new("open").await;
+    c.show_settings(StateEvent::new(events::SETTINGS, json!({ "v": 99 })))
+        .await;
+    let alice = c.member("alice").await;
+    alice.engine.join(c.here()).await.unwrap();
+    c.reconcile_join(&alice.id);
+    alice.settle().await;
+    assert_eq!(alice.view(&c).join_mode, None);
+    assert_eq!(alice.rules(&c), ENCRYPTED);
+}
+
+#[tokio::test]
+async fn a_restart_sets_the_key_rules_of_a_dissolved_community_too() {
+    let c = Community::new("approval").await;
+    let erin = c.insider("erin").await;
+    c.service
+        .send_state(
+            &c.space,
+            StateEvent::new(
+                events::DISSOLVED,
+                json!({ "v": 1, "dissolved_ts": c.clock.now().as_millis() }),
+            ),
+        )
+        .await
+        .unwrap();
+    erin.settle().await;
+    assert!(matches!(erin.view(&c).state, CommunityState::Dissolved { .. }));
+
+    let erin = erin.restart(&c).await;
+    assert_eq!(erin.rules(&c), OPEN);
+    erin.engine.start().await.unwrap();
+    assert_eq!(erin.rules(&c), ENCRYPTED);
+}
+
+#[tokio::test]
 async fn the_archive_keeps_the_community_while_the_server_is_away() {
     let c = Community::new("open").await;
     let alice = c.member("alice").await;
@@ -922,9 +1129,11 @@ async fn the_archive_keeps_the_community_while_the_server_is_away() {
 
 #[tokio::test]
 async fn key_rule_alerts_reach_the_user() {
-    let c = Community::new("open").await;
+    let c = Community::new("approval").await;
     let alice = c.member("alice").await;
-    alice.engine.join(c.here()).await.unwrap();
+    alice.engine.apply(c.here(), None).await.unwrap();
+    c.owner.invite(&c.space, &alice.id).await.unwrap();
+    alice.settle().await;
     c.reconcile_join(&alice.id);
     let updates = alice.settle().await;
     // The fake service account has a device, which the real one never has.
@@ -1214,7 +1423,7 @@ async fn an_approval_hands_over_the_history_of_every_channel() {
 
     // Approving invites into the space and every channel, announcements
     // and group files first, each with its history.
-    let sent = owner.engine.approve(&c.space, &carol.id).await.unwrap();
+    let sent = owner.engine.approve(&c.space, &carol.id, &()).await.unwrap();
     assert_eq!(sent.invited, ["announcements", "files", "general", "talk"]);
     assert_eq!(sent.stopped, None);
     carol.settle().await;
@@ -1335,23 +1544,23 @@ async fn only_reviewers_approve_and_only_applications() {
     carol.settle().await;
 
     // An applicant is no member, let alone a reviewer.
-    let refused = carol.engine.approve(&c.space, &dave.id).await.unwrap_err();
+    let refused = carol.engine.approve(&c.space, &dave.id, &()).await.unwrap_err();
     assert_eq!(refused.kind, ErrorKind::Forbidden);
     // No application, nothing to approve or reject.
     let erin = user("erin");
-    let missing = owner.engine.approve(&c.space, &erin).await.unwrap_err();
+    let missing = owner.engine.approve(&c.space, &erin, &()).await.unwrap_err();
     assert_eq!(missing.kind, ErrorKind::NotFound);
     let missing = owner.engine.reject(&c.space, &erin, None).await.unwrap_err();
     assert_eq!(missing.kind, ErrorKind::NotFound);
     // An ordinary member reviews nothing either.
-    let carol_in = owner.engine.approve(&c.space, &carol.id).await.unwrap();
+    let carol_in = owner.engine.approve(&c.space, &carol.id, &()).await.unwrap();
     assert_eq!(carol_in.stopped, None);
     carol.settle().await;
     assert_eq!(carol.view(&c).state, CommunityState::Member);
     assert_eq!(carol.engine.applications(&c.space), Some(Vec::new()));
-    let refused = carol.engine.approve(&c.space, &dave.id).await.unwrap_err();
+    let refused = carol.engine.approve(&c.space, &dave.id, &()).await.unwrap_err();
     assert_eq!(refused.kind, ErrorKind::Forbidden);
-    let refused = carol.engine.invite(&c.space, &erin).await.unwrap_err();
+    let refused = carol.engine.invite(&c.space, &erin, &()).await.unwrap_err();
     assert_eq!(refused.kind, ErrorKind::Forbidden);
 }
 
@@ -1359,14 +1568,14 @@ async fn only_reviewers_approve_and_only_applications() {
 async fn an_open_community_invites_into_the_space_only() {
     let c = Community::new("open").await;
     let owner = c.owner_app().await;
-    let refused = owner.engine.approve(&c.space, &user("erin")).await.unwrap_err();
+    let refused = owner.engine.approve(&c.space, &user("erin"), &()).await.unwrap_err();
     assert_eq!(
         refused.kind,
         ErrorKind::Forbidden,
         "no applications in an open community"
     );
     let erin = c.member("erin").await;
-    let sent = owner.engine.invite(&c.space, &erin.id).await.unwrap();
+    let sent = owner.engine.invite(&c.space, &erin.id, &()).await.unwrap();
     assert!(sent.invited.is_empty());
     assert_eq!(
         membership_in(&c.owner, &c.space, &erin.id).await,
@@ -1403,7 +1612,7 @@ async fn an_approval_cut_off_midway_goes_on_after_a_restart() {
 
     // The phone loses the network after announcements.
     knobs.offline_after(1);
-    let sent = owner.engine.approve(&c.space, &carol.id).await.unwrap();
+    let sent = owner.engine.approve(&c.space, &carol.id, &()).await.unwrap();
     assert_eq!(sent.invited, ["announcements"]);
     let (key, error) = sent.stopped.expect("stopped");
     assert_eq!((key.as_str(), error.kind), ("files", ErrorKind::Network));
@@ -1446,7 +1655,7 @@ async fn the_approver_goes_on_once_the_network_is_back() {
     carol.engine.apply(c.here(), None).await.unwrap();
     owner.settle().await;
     knobs.offline_after(2);
-    let sent = owner.engine.approve(&c.space, &carol.id).await.unwrap();
+    let sent = owner.engine.approve(&c.space, &carol.id, &()).await.unwrap();
     assert_eq!(sent.invited, ["announcements", "files"]);
     carol.settle().await;
     let now = c.clock.now();
@@ -1489,7 +1698,7 @@ async fn a_spent_budget_puts_the_invitations_off_until_the_next_day() {
     c.clock.advance(Duration::from_secs(20 * 60 * 60));
     knobs.bundles_to_fail.store(2, Ordering::SeqCst);
     for member in [&carol, &dave] {
-        let sent = owner.engine.approve(&c.space, &member.id).await.unwrap();
+        let sent = owner.engine.approve(&c.space, &member.id, &()).await.unwrap();
         assert!(sent.invited.is_empty());
         let (key, error) = sent.stopped.expect("stopped");
         assert_eq!((key.as_str(), error.code.as_str()), ("announcements", "M_TOO_LARGE"));
@@ -1546,6 +1755,281 @@ async fn a_spent_budget_puts_the_invitations_off_until_the_next_day() {
     reads_every_channel(&c, &carol, &earlier).await;
 }
 
+/// What a batch of `total` invitations tells its reporter from `done` on
+/// while nothing holds it up.
+fn channels_from(done: usize, total: usize) -> Vec<(Step, usize, usize)> {
+    (done..=total).map(|n| (Step::Channels, n, total)).collect()
+}
+
+#[tokio::test]
+async fn approvals_and_completions_report_every_invitation() {
+    let c = Community::new("approval").await;
+    let (owner, knobs) = c.owner_app_flaky().await;
+    let carol = c.cross_signed_member("carol").await;
+    let dave = c.cross_signed_member("dave").await;
+    carol.engine.apply(c.here(), None).await.unwrap();
+    dave.engine.apply(c.here(), None).await.unwrap();
+    owner.settle().await;
+
+    // The space, then the four channels.
+    let reporter = Recorder::default();
+    owner.engine.approve(&c.space, &carol.id, &reporter).await.unwrap();
+    let mut whole = vec![(Step::Space, 0, 5), (Step::Space, 1, 5)];
+    whole.extend(channels_from(1, 5));
+    assert_eq!(reporter.seen(), whole);
+
+    // dave's stops after announcements, and says how far it got.
+    knobs.offline_after(1);
+    let reporter = Recorder::default();
+    owner.engine.approve(&c.space, &dave.id, &reporter).await.unwrap();
+    assert_eq!(reporter.seen().last(), Some(&(Step::Channels, 2, 5)));
+    knobs.online();
+
+    // Both are still on the waiting list, which lags behind: what went out
+    // already counts as dealt with, for both members together.
+    let now = c.clock.now();
+    c.write_status(&[(&carol.id, now, EVERY), (&dave.id, now, EVERY)]).await;
+    carol.settle().await;
+    dave.settle().await;
+    owner.settle().await;
+    let reporter = Recorder::default();
+    let done = owner
+        .engine
+        .complete_invites(&c.space, &[carol.id.clone(), dave.id.clone()], &reporter)
+        .await
+        .unwrap();
+    let invited: Vec<_> = done.iter().map(|(_, sent)| sent.invited.len()).collect();
+    assert_eq!(invited, [0, 3]);
+    assert_eq!(
+        reporter.seen(),
+        [(Step::Channels, 4, 8), (Step::Channels, 5, 8)]
+            .into_iter()
+            .chain(channels_from(6, 8))
+            .collect::<Vec<_>>()
+    );
+}
+
+#[tokio::test]
+async fn a_cancelled_approval_is_left_to_the_admin() {
+    let c = Community::new("approval").await;
+    let (owner, knobs) = c.owner_app_flaky().await;
+    let earlier = one_message_each(&c, &owner, "取消之前").await;
+    let carol = c.cross_signed_member("carol").await;
+    carol.engine.apply(c.here(), None).await.unwrap();
+    owner.settle().await;
+
+    // Cancelled before anything went out: the application still waits.
+    let reporter = Recorder::cancelling_on(Step::Space, 0, 5);
+    reporter.cancel();
+    let cancelled = owner.engine.approve(&c.space, &carol.id, &reporter).await.unwrap_err();
+    assert_eq!(cancelled.kind, ErrorKind::Cancelled);
+    assert!(reporter.seen().is_empty());
+    owner.settle().await;
+    assert_eq!(owner.engine.applications(&c.space).unwrap().len(), 1);
+    carol.settle().await;
+    assert_eq!(carol.view(&c).state, CommunityState::Applied);
+
+    // Approved after all, and cancelled once the space and announcements
+    // went out: carol is a member, and nothing more goes out.
+    let reporter = Recorder::cancelling_on(Step::Channels, 2, 5);
+    let cancelled = owner.engine.approve(&c.space, &carol.id, &reporter).await.unwrap_err();
+    assert_eq!(cancelled.kind, ErrorKind::Cancelled);
+    assert_eq!(knobs.history_invites(), 1);
+    carol.settle().await;
+    assert_eq!(carol.access(&c, "announcements"), full());
+    let now = c.clock.now();
+    c.write_status(&[(&carol.id, now, &["files", "general", "talk"])]).await;
+    owner.settle().await;
+
+    // This device does not go on with it, not after a restart either.
+    let waiting = owner.engine.waiting(&c.space).unwrap();
+    assert_eq!(waiting.len(), 1);
+    assert!(!waiting[0].continued_here);
+    assert_eq!(owner.engine.next_deadline(), None);
+    let restarted = owner.restart(&c).await;
+    restarted.engine.start().await.unwrap();
+    restarted.settle().await;
+    assert_eq!(restarted.engine.next_deadline(), None);
+    restarted.engine.tick().await.unwrap();
+    assert_eq!(knobs.history_invites(), 1);
+
+    // The admin decides again.
+    let done = owner
+        .engine
+        .complete_invites(&c.space, std::slice::from_ref(&carol.id), &())
+        .await
+        .unwrap();
+    assert_eq!(done[0].1.invited, ["files", "general", "talk"]);
+    reads_every_channel(&c, &carol, &earlier).await;
+}
+
+#[tokio::test]
+async fn a_cancelled_completion_stops_at_the_member_it_was_at() {
+    let c = Community::new("approval").await;
+    let (owner, knobs) = c.owner_app_flaky().await;
+    // Three approvals that got no further than the space.
+    knobs.offline_after(0);
+    let mut members = Vec::new();
+    for name in ["bob", "carol", "dave"] {
+        let member = c.cross_signed_member(name).await;
+        member.engine.apply(c.here(), None).await.unwrap();
+        owner.settle().await;
+        owner.engine.approve(&c.space, &member.id, &()).await.unwrap();
+        member.settle().await;
+        members.push(member);
+    }
+    let now = c.clock.now();
+    let listed: Vec<_> = members.iter().map(|m| (&m.id, now, EVERY)).collect();
+    c.write_status(&listed).await;
+    owner.settle().await;
+    knobs.online();
+    let here = |owner: &Member| -> Vec<bool> {
+        let waiting = owner.engine.waiting(&c.space).unwrap();
+        waiting.iter().map(|w| w.continued_here).collect()
+    };
+    assert_eq!(here(&owner), [true, true, true]);
+
+    // Cancelled at carol, after her announcements.
+    let everyone: Vec<UserId> = members.iter().map(|m| m.id.clone()).collect();
+    let reporter = Recorder::cancelling_on(Step::Channels, 5, 12);
+    let cancelled = owner
+        .engine
+        .complete_invites(&c.space, &everyone, &reporter)
+        .await
+        .unwrap_err();
+    assert_eq!(cancelled.kind, ErrorKind::Cancelled);
+    assert_eq!(knobs.history_invites(), 5);
+    // bob is done and carol left to the admin; dave is as he was.
+    assert_eq!(here(&owner), [false, false, true]);
+
+    // Asked again, cancelled with carol's last channel: dave is not touched.
+    let reporter = Recorder::cancelling_on(Step::Channels, 8, 12);
+    let cancelled = owner
+        .engine
+        .complete_invites(&c.space, &everyone, &reporter)
+        .await
+        .unwrap_err();
+    assert_eq!(cancelled.kind, ErrorKind::Cancelled);
+    assert_eq!(here(&owner), [false, false, true]);
+}
+
+#[tokio::test]
+async fn an_approval_can_be_cancelled_while_another_runs() {
+    let c = Community::new("approval").await;
+    let (owner, knobs) = c.owner_app_flaky().await;
+    let carol = c.cross_signed_member("carol").await;
+    let dave = c.cross_signed_member("dave").await;
+    carol.engine.apply(c.here(), None).await.unwrap();
+    dave.engine.apply(c.here(), None).await.unwrap();
+    owner.settle().await;
+
+    // carol's approval waits out a rate limit; dave's waits for it.
+    knobs.limited.store(1, Ordering::SeqCst);
+    let (of_carol, of_dave) = (Recorder::default(), Recorder::default());
+    let mut first = Box::pin(owner.engine.approve(&c.space, &carol.id, &of_carol));
+    assert!(futures::poll!(first.as_mut()).is_pending());
+    assert_eq!(of_carol.seen().last(), Some(&(Step::RateLimited(LIMIT), 1, 5)));
+    let mut second = Box::pin(owner.engine.approve(&c.space, &dave.id, &of_dave));
+    assert!(futures::poll!(second.as_mut()).is_pending());
+    assert!(of_dave.seen().is_empty());
+
+    // Cancelled there, it ends at once, and carol's goes on.
+    of_dave.cancel();
+    let cancelled = second.await.unwrap_err();
+    assert_eq!(cancelled.kind, ErrorKind::Cancelled);
+    c.clock.advance(LIMIT);
+    let sent = first.await.unwrap();
+    assert_eq!(sent.invited, IN_ORDER);
+    assert_eq!(sent.waits.rate_limited, 1);
+    owner.settle().await;
+    let waiting = owner.engine.applications(&c.space).unwrap();
+    assert_eq!(waiting.iter().map(|a| &a.user_id).collect::<Vec<_>>(), [&dave.id]);
+}
+
+#[tokio::test]
+async fn an_approval_holds_up_neither_the_sync_nor_the_user() {
+    let c = Community::new("approval").await;
+    let (owner, knobs) = c.owner_app_flaky().await;
+    let carol = c.cross_signed_member("carol").await;
+    carol.engine.apply(c.here(), None).await.unwrap();
+    owner.settle().await;
+
+    // carol's approval waits out a rate limit at the first channel.
+    knobs.limited.store(1, Ordering::SeqCst);
+    let mut approval = Box::pin(owner.engine.approve(&c.space, &carol.id, &()));
+    assert!(futures::poll!(approval.as_mut()).is_pending());
+
+    // Meanwhile she joins, dave applies and the owner turns him down.
+    carol.settle().await;
+    let dave = c.member("dave").await;
+    dave.engine.apply(c.here(), None).await.unwrap();
+    owner.settle().now_or_never().expect("the sync goes on");
+    let applications = owner.engine.applications(&c.space).unwrap();
+    assert_eq!(applications.iter().map(|a| &a.user_id).collect::<Vec<_>>(), [&dave.id]);
+    let rejected = owner.engine.reject(&c.space, &dave.id, None).now_or_never();
+    rejected.expect("so does the user").unwrap();
+
+    // The reconciler lists carol already: a tick leaves her to the approval
+    // that is under way, and has nothing else to do.
+    let now = c.clock.now();
+    c.write_status(&[(&carol.id, now, EVERY)]).await;
+    owner.settle().await;
+    assert!(owner.engine.waiting(&c.space).unwrap()[0].continued_here);
+    assert_eq!(owner.engine.next_deadline(), None);
+    let tries = knobs.history_tries();
+    owner
+        .engine
+        .tick()
+        .now_or_never()
+        .expect("nothing to wait for")
+        .unwrap();
+    assert_eq!(knobs.history_tries(), tries);
+
+    c.clock.advance(LIMIT);
+    assert_eq!(approval.await.unwrap().invited, IN_ORDER);
+    assert_eq!(knobs.history_invites(), 4);
+}
+
+#[tokio::test]
+async fn an_approval_stops_for_a_member_who_is_gone() {
+    let c = Community::new("approval").await;
+    let (owner, knobs) = c.owner_app_flaky().await;
+    for how in ["left", "banned"] {
+        let member = c.cross_signed_member(how).await;
+        member.engine.apply(c.here(), None).await.unwrap();
+        owner.settle().await;
+        // In the space, and the approval waits at the first channel.
+        knobs.limited.store(1, Ordering::SeqCst);
+        let mut approval = Box::pin(owner.engine.approve(&c.space, &member.id, &()));
+        assert!(futures::poll!(approval.as_mut()).is_pending(), "{how}");
+        member.settle().await;
+        assert_eq!(member.view(&c).state, CommunityState::Member, "{how}");
+        let now = c.clock.now();
+        c.write_status(&[(&member.id, now, EVERY)]).await;
+        match how {
+            "left" => {
+                member.engine.leave(&c.space).await.unwrap();
+            }
+            _ => c.service.ban(&c.space, &member.id, None).await.unwrap(),
+        }
+        owner.settle().await;
+
+        // The wait over, no channel's messages go out to the account.
+        c.clock.advance(LIMIT);
+        let sent = approval.await.unwrap();
+        assert!(sent.invited.is_empty(), "{how}");
+        let (key, error) = sent.stopped.expect("stopped");
+        assert_eq!(
+            (key.as_str(), error.kind),
+            ("announcements", ErrorKind::NotFound),
+            "{how}"
+        );
+        assert_eq!(knobs.history_invites(), 0, "{how}");
+        assert!(!owner.engine.waiting(&c.space).unwrap()[0].continued_here, "{how}");
+        assert_eq!(owner.engine.next_deadline(), None, "{how}");
+    }
+}
+
 #[tokio::test]
 async fn admins_complete_what_another_device_started_only_when_asked() {
     let c = Community::new("approval").await;
@@ -1568,7 +2052,7 @@ async fn admins_complete_what_another_device_started_only_when_asked() {
     owner.settle().await;
     let before = owner_knobs.history_invites();
     owner_knobs.offline_after(0);
-    let sent = owner.engine.approve(&c.space, &carol.id).await.unwrap();
+    let sent = owner.engine.approve(&c.space, &carol.id, &()).await.unwrap();
     assert!(sent.invited.is_empty());
     carol.settle().await;
     let now = c.clock.now();
@@ -1597,7 +2081,7 @@ async fn admins_complete_what_another_device_started_only_when_asked() {
     // bob decides to complete: every channel with the history.
     let done = bob
         .engine
-        .complete_invites(&c.space, std::slice::from_ref(&carol.id))
+        .complete_invites(&c.space, std::slice::from_ref(&carol.id), &())
         .await
         .unwrap();
     assert_eq!(done.len(), 1);
@@ -1618,11 +2102,15 @@ async fn admins_complete_what_another_device_started_only_when_asked() {
 
     // Members not on the list are skipped; only the owner and admins
     // complete invitations.
-    let none = bob.engine.complete_invites(&c.space, &[user("erin")]).await.unwrap();
+    let none = bob
+        .engine
+        .complete_invites(&c.space, &[user("erin")], &())
+        .await
+        .unwrap();
     assert!(none.is_empty());
     let refused = carol
         .engine
-        .complete_invites(&c.space, std::slice::from_ref(&bob.id))
+        .complete_invites(&c.space, std::slice::from_ref(&bob.id), &())
         .await
         .unwrap_err();
     assert_eq!(refused.kind, ErrorKind::Forbidden);
@@ -1640,7 +2128,7 @@ async fn a_member_who_leaves_or_waits_a_month_is_let_go() {
     owner.settle().await;
     knobs.offline_after(0);
     for member in [&carol, &dave] {
-        owner.engine.approve(&c.space, &member.id).await.unwrap();
+        owner.engine.approve(&c.space, &member.id, &()).await.unwrap();
         member.settle().await;
     }
     let now = c.clock.now();
@@ -1681,7 +2169,7 @@ async fn an_admin_who_is_no_longer_one_stops_going_on() {
     let (bob, knobs) = c.flaky_admin(bob_client, "bob").await;
     bob.engine.apply(c.here(), None).await.unwrap();
     owner.settle().await;
-    owner.engine.approve(&c.space, &bob.id).await.unwrap();
+    owner.engine.approve(&c.space, &bob.id, &()).await.unwrap();
     bob.settle().await;
     let roles = |admins: Vec<&UserId>| StateEvent::new(events::ROLES, json!({ "v": 1, "admins": admins }));
     c.owner.send_state(&c.space, roles(vec![&bob.id])).await.unwrap();
@@ -1694,7 +2182,7 @@ async fn an_admin_who_is_no_longer_one_stops_going_on() {
     carol.engine.apply(c.here(), None).await.unwrap();
     bob.settle().await;
     knobs.offline_after(0);
-    bob.engine.approve(&c.space, &carol.id).await.unwrap();
+    bob.engine.approve(&c.space, &carol.id, &()).await.unwrap();
     carol.settle().await;
     let now = c.clock.now();
     c.write_status(&[(&carol.id, now, EVERY)]).await;

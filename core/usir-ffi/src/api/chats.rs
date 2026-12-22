@@ -4,6 +4,46 @@
 //!
 //! Defined and implemented by WP5, which adds the functions with their
 //! mock in `app/lib/core_api/mock/`.
+//!
+//! A private chat has two accounts and starts with a request: the
+//! requester's app creates the chat and sends the request, the peer's app
+//! shows it, and the chat opens once the peer accepts. Until then neither
+//! phone answers the other's probes, connection offers or online notices,
+//! so the two never see each other's network address before the peer
+//! agreed. A `NoticeKind::DmRequest` notice of [`crate::api::app::UsirApp`]
+//! has the chat's [`ChatSummary::chat_id`] as its `subject_id`.
+//!
+//! Error codes of the core library besides those of every module
+//! (`USIR_CLIENT_*`):
+//!
+//! - `USIR_CHAT_NOTE_UNCONFIRMED` (`InvalidInput`): a request with a note
+//!   while "never through the server" is on, without the user's
+//!   confirmation that the note goes through the server
+//!   ([`NewChat::note_via_server_confirmed`]). Nothing was sent.
+//! - `USIR_CHAT_NO_RELAY` (`Forbidden`): "hide IP" needs a relay of the
+//!   account's server, and it has none.
+//! - `USIR_CHAT_WRONG_STATE` (`Conflict`): the chat is not in the
+//!   [`ChatState`] that the call needs, such as declining a chat that is
+//!   not an incoming request.
+//! - `USIR_CHAT_PEER_BLOCKED` (`Conflict`): this account blocked the peer;
+//!   the app offers to unblock it first.
+//! - `USIR_CHAT_PEER_UNAVAILABLE` (`NotFound`): there is no such account,
+//!   or it has not set up encryption yet: the two look the same, and
+//!   nothing could be encrypted to either.
+//! - `USIR_CHAT_IDENTITY_UNCONFIRMED` (`Conflict`): the peer's identity
+//!   changed since this phone last accepted it. The app shows the change,
+//!   and calls again once the user has confirmed it (`SecurityApi`).
+//! - `USIR_CHAT_IDENTITY_REFUSED` (`Forbidden`): the peer's identity fails
+//!   its check, or it is a key identity that declares none. The app warns;
+//!   only verifying the peer in person (`SecurityApi`) lets it through.
+//!
+//! The server's own codes pass through. `USIR_DM_REQUEST_LIMIT_EXCEEDED`
+//! (`RateLimited`) comes when the account sent as many requests today as
+//! its server allows; `retry_after_ms` says when the next one can go. The
+//! core library never sends a request again on its own.
+//!
+//! The functions with a stream never fail; what ends each stream is in its
+//! documentation.
 
 use std::sync::Arc;
 
@@ -12,6 +52,261 @@ use usir_types::UsirError;
 
 use crate::api::conversation::Conversation;
 use crate::core::Core;
+use crate::frb_generated::StreamSink;
+
+/// A change to the list of private chats; see the rules of lists in
+/// `crate::api`. The list is in the order the app shows it, the chat with
+/// the latest activity first.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ChatListDiff {
+    /// The whole list; the first batch is this alone.
+    Reset {
+        /// Every chat, in order.
+        items: Vec<ChatSummary>,
+    },
+    /// `item` goes in at position `index`.
+    Insert {
+        /// Position in the list as it is after the changes before this one.
+        index: u32,
+        /// The new chat.
+        item: ChatSummary,
+    },
+    /// The item at position `index` becomes `item`.
+    Update {
+        /// Position in the list as it is after the changes before this one.
+        index: u32,
+        /// The chat as it is now.
+        item: ChatSummary,
+    },
+    /// The item at position `index` goes away.
+    Remove {
+        /// Position in the list as it is after the changes before this one.
+        index: u32,
+    },
+}
+
+/// One private chat in the list.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChatSummary {
+    /// Opaque, stable identifier.
+    pub chat_id: String,
+    /// The peer's name, if it has one: its display name, or for a request
+    /// through a community's member list the name it has in that community,
+    /// until the chat is active.
+    pub peer_name: Option<String>,
+    /// The peer's account, such as `@name:server`. `None` while a request
+    /// that came through a community's member list waits or was declined:
+    /// the app shows no account IDs of community members, so that the
+    /// member list does not hand out what a request by account ID needs.
+    pub peer_user_id: Option<String>,
+    /// Where the chat stands.
+    pub state: ChatState,
+    /// The request that started the chat, while it waits or after it was
+    /// declined; `None` once the chat is active.
+    pub request: Option<ChatRequest>,
+    /// The latest message, for the preview.
+    pub last_message: Option<ChatPreview>,
+    /// Messages from the peer that this account has not read.
+    pub unread_count: u32,
+    /// Whether notifications of this chat are off.
+    pub muted: bool,
+    /// Whether this account blocked the peer (see
+    /// [`ChatsApi::block_peer`]).
+    pub blocked: bool,
+    /// What the user should know about the safety of the chat, in the order
+    /// of [`ChatAlert`]; empty when nothing is wrong.
+    pub alerts: Vec<ChatAlert>,
+}
+
+/// Where a private chat stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChatState {
+    /// This account sent the request; the peer has not answered.
+    Requested,
+    /// The peer sent a request that this account has not answered.
+    Incoming,
+    /// Both accounts are in the chat.
+    Active,
+    /// The peer declined this account's request, or its app declined it
+    /// because of the peer's settings; the two look the same.
+    Declined,
+    /// The peer left the chat after it was active.
+    PeerLeft,
+}
+
+/// The request that started a private chat.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChatRequest {
+    /// The note, plain text of at most 500 characters. The app shows it as
+    /// it is, without turning addresses into links: a request carries no
+    /// links and no files until the peer accepts.
+    pub note: Option<String>,
+    /// The community through whose member list the requester found the
+    /// peer. On an incoming request only when this phone confirmed that
+    /// both accounts are members of it.
+    pub source_community_id: Option<String>,
+    /// When the request was sent, milliseconds since the Unix epoch.
+    pub sent_at_ms: i64,
+}
+
+/// The latest message of a chat, as the list shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChatPreview {
+    /// What the message is.
+    pub kind: PreviewKind,
+    /// The text of a text message or the name of a file, plain text and
+    /// possibly cut short; `None` for the other kinds.
+    pub text: Option<String>,
+    /// Whether this account sent it.
+    pub outgoing: bool,
+    /// When it was sent, milliseconds since the Unix epoch.
+    pub sent_at_ms: i64,
+    /// How it travelled; `None` while a message of this account waits on
+    /// this phone. This is what the list shows of a chat's delivery: it
+    /// says nothing about whether the peer is online now, which the app
+    /// never shows.
+    pub path: Option<MessagePath>,
+}
+
+/// How a message of a private chat travelled from one phone to the other.
+/// A message that took more than one way has the one that exposes it the
+/// most, which is the last of them in this order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MessagePath {
+    /// Directly from phone to phone.
+    Direct,
+    /// Through the relays of the two accounts' servers, which pass it on
+    /// encrypted and keep nothing.
+    Relayed,
+    /// Through the accounts' servers, which keep it, encrypted, until their
+    /// retention period ends.
+    Server,
+}
+
+/// What kind of message a [`ChatPreview`] shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PreviewKind {
+    /// Text.
+    Text,
+    /// An image.
+    Image,
+    /// A voice message.
+    Voice,
+    /// A video.
+    Video,
+    /// Any other file.
+    File,
+    /// A message that its sender recalled.
+    Recalled,
+    /// A kind this version of the app does not know.
+    Unknown,
+}
+
+/// Something about the safety of a private chat that the user should see.
+/// The conversation shows the details, and the user confirms or chooses
+/// there ([`Conversation`]), not in the list. Where an alert says that
+/// nothing is sent, that includes the chat's delivery settings
+/// ([`ChatsApi::set_never_server`], [`ChatsApi::set_hide_ip`]), and this
+/// phone does not answer the peer either.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChatAlert {
+    /// The room has another account besides the two, which only a server
+    /// can bring in. It gets no room keys, and its events stay out of the
+    /// conversation.
+    ExtraAccount,
+    /// The peer's identity changed. Nothing is sent until the user confirms
+    /// the new one.
+    IdentityChanged,
+    /// The peer's identity fails its check, for example because someone
+    /// shows it with a key the peer has replaced. Nothing is sent, and
+    /// there is nothing to confirm: only verifying the peer in person ends
+    /// it.
+    IdentityRefused,
+    /// Restored from the server only, this phone has more than one account
+    /// besides itself in the room and none on record as the peer. Nothing
+    /// is sent until the user chooses the peer.
+    PeerChoiceNeeded,
+    /// Restored from the server only, this phone took the peer from the
+    /// room's members, and the user has not confirmed it on this phone.
+    /// Nothing is sent until the user confirms the peer.
+    PeerUnconfirmed,
+}
+
+/// The peer of a new private chat, as the app found it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ChatTarget {
+    /// By account ID, from the peer's link or QR code
+    /// (`LinkTarget::User`). The request carries no community.
+    User {
+        /// The account.
+        user_id: String,
+    },
+    /// From a community's member list, whose entries carry no account IDs.
+    /// The request names the community, and the peer's app declines it
+    /// when the peer does not take private chats from members of its
+    /// communities.
+    Member {
+        /// The community.
+        community_id: String,
+        /// The member's opaque identifier in the community's member list:
+        /// the `handle` of its entry in the list that `Community::members`
+        /// (WP6) gives.
+        member_id: String,
+    },
+}
+
+/// What [`ChatsApi::start_chat`] sends.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NewChat {
+    /// The peer.
+    pub target: ChatTarget,
+    /// The note, plain text of at most 500 characters; `None` for none.
+    pub note: Option<String>,
+    /// The user confirmed that the note goes through the server. The note
+    /// has to reach the peer before it accepted, so it cannot wait for a
+    /// direct connection; with "never through the server" on, a note is
+    /// sent only with this set. A request without a note needs nothing.
+    pub note_via_server_confirmed: bool,
+}
+
+/// The delivery settings of one private chat. Each one is either this
+/// chat's own choice or the default of all private chats, which
+/// `SettingsApi` holds.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChatSettings {
+    /// This chat's own choice for "never through the server"; `None`
+    /// follows the default.
+    pub never_server: Option<bool>,
+    /// This chat's own choice for "hide IP"; `None` follows the default.
+    pub hide_ip: Option<bool>,
+    /// Whether "never through the server" is on in this chat, by its own
+    /// choice or by the default.
+    pub never_server_on: bool,
+    /// Whether "hide IP" is on in this chat, by its own choice or by the
+    /// default.
+    pub hide_ip_on: bool,
+    /// Whether the account's server has a relay. Without one "hide IP"
+    /// cannot be turned on, and a direct connection that fails has no
+    /// relay to fall back on. "Hide IP" can still be on without a relay,
+    /// when the default is on or the relay went away; the chat then makes
+    /// no connection to the peer, and its messages go through the server
+    /// or, with "never through the server" on, wait.
+    pub relay_available: bool,
+}
+
+/// An account that this one blocked.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BlockedAccount {
+    /// Opaque, stable identifier, for [`ChatsApi::unblock_account`].
+    pub block_id: String,
+    /// The name this phone last knew the account by, if any.
+    pub name: Option<String>,
+    /// The account. `None` for one that this account knows only through a
+    /// community's member list, as with [`ChatSummary::peer_user_id`]. A
+    /// phone restored from the server only knows no names and no lists, and
+    /// has the account in every entry.
+    pub user_id: Option<String>,
+}
 
 /// See the module documentation. Obtained from [`crate::api::app::UsirApp`].
 #[frb(opaque)]
@@ -24,9 +319,142 @@ impl ChatsApi {
         Self { core }
     }
 
+    fn not_yet(&self) -> UsirError {
+        let _ = &self.core;
+        UsirError::unsupported("private chats are not implemented yet")
+    }
+
+    /// The private chats: the whole list first, then every change. Never
+    /// fails: without private chats, or without an account on this device,
+    /// the list is empty. The stream ends only when the core library
+    /// closes; nothing comes after the end, and the list stays as it is.
+    pub fn chat_list(&self, sink: StreamSink<Vec<ChatListDiff>>) -> Result<(), UsirError> {
+        // Until the private chat engine is wired in there are no chats and
+        // nothing feeds the stream: the empty list, then the stream ends
+        // early, when the sink is dropped.
+        let _ = sink.add(vec![ChatListDiff::Reset { items: Vec::new() }]);
+        Ok(())
+    }
+
+    /// Starts a private chat: creates it and sends the request. Gives the
+    /// new chat's ID, or that of the chat with this peer that is already
+    /// waiting or active, in which case nothing is sent. Fails with
+    /// `USIR_CHAT_NOTE_UNCONFIRMED` for a note that needs the user's
+    /// confirmation, and with `USIR_CLIENT_INVALID_INPUT` for a note longer
+    /// than 500 characters or a request to this account itself. Also fails,
+    /// with nothing sent, with `USIR_CHAT_PEER_BLOCKED`,
+    /// `USIR_CHAT_PEER_UNAVAILABLE`, `USIR_CHAT_IDENTITY_UNCONFIRMED` and
+    /// `USIR_CHAT_IDENTITY_REFUSED`.
+    pub async fn start_chat(&self, chat: NewChat) -> Result<String, UsirError> {
+        let _ = chat;
+        Err(self.not_yet())
+    }
+
+    /// Accepts an incoming request. With `hide_ip` the chat's own "hide
+    /// IP" is turned on first, as the app offers when it tells the user
+    /// that a direct connection shows each phone's address to the other;
+    /// `USIR_CHAT_NO_RELAY` then leaves the request unanswered, and so do
+    /// `USIR_CHAT_PEER_BLOCKED`, `USIR_CHAT_PEER_UNAVAILABLE`,
+    /// `USIR_CHAT_IDENTITY_UNCONFIRMED` and `USIR_CHAT_IDENTITY_REFUSED`.
+    /// Accepting an active chat again does nothing.
+    pub async fn accept_request(&self, chat_id: String, hide_ip: bool) -> Result<(), UsirError> {
+        let _ = (chat_id, hide_ip);
+        Err(self.not_yet())
+    }
+
+    /// Declines an incoming request; the chat leaves the list. The
+    /// requester sees it as declined, the same as when the app declines on
+    /// its own. Declining it again fails with `USIR_CLIENT_NOT_FOUND`, as
+    /// the chat is gone.
+    pub async fn decline_request(&self, chat_id: String) -> Result<(), UsirError> {
+        let _ = chat_id;
+        Err(self.not_yet())
+    }
+
+    /// Leaves a chat, in whatever state it is, and deletes it with its
+    /// messages from this phone; there is no way back, so the app asks
+    /// first. A request that waits is withdrawn and one that came in is
+    /// declined; the peer of an active chat sees that this account left. A
+    /// new chat with the peer takes a new request. Doing it again fails
+    /// with `USIR_CLIENT_NOT_FOUND`, as the chat is gone.
+    pub async fn delete_chat(&self, chat_id: String) -> Result<(), UsirError> {
+        let _ = chat_id;
+        Err(self.not_yet())
+    }
+
+    /// Blocks the peer's account: this phone answers none of its requests,
+    /// connection offers and online notices and does not show its new
+    /// requests, and the server no longer delivers what it sends, in
+    /// communities too. A block is per account: it holds in every chat with
+    /// the peer, and after they all left the list. The peer is not told.
+    /// Doing it again does nothing.
+    pub async fn block_peer(&self, chat_id: String) -> Result<(), UsirError> {
+        let _ = chat_id;
+        Err(self.not_yet())
+    }
+
+    /// Unblocks the peer's account. Doing it again does nothing.
+    pub async fn unblock_peer(&self, chat_id: String) -> Result<(), UsirError> {
+        let _ = chat_id;
+        Err(self.not_yet())
+    }
+
+    /// Blocks an account that there may be no chat with, such as a member
+    /// of a community, as [`ChatsApi::block_peer`] does. Fails with
+    /// `USIR_CLIENT_INVALID_INPUT` for this account itself.
+    pub async fn block_account(&self, target: ChatTarget) -> Result<(), UsirError> {
+        let _ = target;
+        Err(self.not_yet())
+    }
+
+    /// Unblocks an account of [`ChatsApi::blocked_accounts`]. Doing it again
+    /// does nothing.
+    pub async fn unblock_account(&self, block_id: String) -> Result<(), UsirError> {
+        let _ = block_id;
+        Err(self.not_yet())
+    }
+
+    /// The accounts this one blocked, in no set order: the whole list, and
+    /// again on every change. Never fails, and ends as
+    /// [`ChatsApi::chat_list`] does.
+    pub fn blocked_accounts(&self, sink: StreamSink<Vec<BlockedAccount>>) -> Result<(), UsirError> {
+        // As for `chat_list` until the private chat engine is wired in.
+        let _ = sink.add(Vec::new());
+        Ok(())
+    }
+
+    /// The delivery settings of a chat: the current ones first, then every
+    /// change, including those of the defaults. Never fails: for a chat
+    /// that is not in the list the stream ends without a value, and it ends
+    /// when the chat leaves the list.
+    pub fn chat_settings(&self, chat_id: String, sink: StreamSink<ChatSettings>) -> Result<(), UsirError> {
+        // Until the private chat engine is wired in no chat is in the list:
+        // the stream ends when the sink is dropped.
+        let _ = (chat_id, sink);
+        Ok(())
+    }
+
+    /// Sets the chat's own "never through the server", or with `None`
+    /// makes it follow the default. The setting holds on this phone at
+    /// once; the peer's app learns the change over encrypted channels only,
+    /// once no [`ChatAlert`] holds sending.
+    pub async fn set_never_server(&self, chat_id: String, value: Option<bool>) -> Result<(), UsirError> {
+        let _ = (chat_id, value);
+        Err(self.not_yet())
+    }
+
+    /// Sets the chat's own "hide IP", or with `None` makes it follow the
+    /// default. Turning it on fails with `USIR_CHAT_NO_RELAY` when the
+    /// account's server has no relay. The peer's app learns the change as
+    /// with [`ChatsApi::set_never_server`].
+    pub async fn set_hide_ip(&self, chat_id: String, value: Option<bool>) -> Result<(), UsirError> {
+        let _ = (chat_id, value);
+        Err(self.not_yet())
+    }
+
     /// The conversation of a private chat.
     pub async fn open_conversation(&self, chat_id: String) -> Result<Conversation, UsirError> {
-        let _ = (chat_id, &self.core);
-        Err(UsirError::unsupported("private chats are not implemented yet"))
+        let _ = chat_id;
+        Err(self.not_yet())
     }
 }

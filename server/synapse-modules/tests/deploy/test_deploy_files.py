@@ -9,6 +9,7 @@ privacy rules of the ingress proxy, the relay and the logs, and where each servi
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import logging
 import logging.config
@@ -21,9 +22,11 @@ from typing import Any
 
 import pytest
 import yaml
+from synapse.config.homeserver import HomeServerConfig
 
 from tests.deploy.scripts import NO_OFFICIAL_SETTINGS
 from usir_synapse.governance.evidence import EvidenceKey
+from usir_synapse.governance.ingress import PATH as FEDERATION_CHECK
 from usir_synapse.relay.traffic import TRAFFIC_PATTERN, parse_traffic
 
 DEPLOY = Path(__file__).resolve().parents[3] / "deploy"
@@ -193,6 +196,24 @@ def test_a_restore_moves_every_stream_of_a_sync_token_ahead() -> None:
     assert len(StreamKeyType) - 1 == len(moved)
 
 
+def test_copies_of_other_servers_files_expire_and_this_servers_files_do_not(
+    tmp_path: Path,
+) -> None:
+    """As Synapse itself reads the baseline (R06-37, R05-04). A copy goes when nobody
+    looked at it for three days; this server's own files are the module's to delete."""
+    settings = load("dev/synapse/baseline.yaml") | {
+        "server_name": "hs1.example.org",
+        "signing_key": "ed25519 1 " + base64.b64encode(bytes(32)).decode().rstrip("="),
+        "macaroon_secret_key": "not-a-secret",
+        "media_store_path": str(tmp_path),
+    }
+    assert "media_retention" not in load("synapse/production.yaml")  # loaded after it
+    config = HomeServerConfig()
+    config.parse_config_dict(settings, "", "")
+    assert config.media.media_retention_remote_media_lifetime_ms == 3 * 24 * 3600 * 1000
+    assert config.media.media_retention_local_media_lifetime_ms is None
+
+
 def test_synapse_logs_no_requests() -> None:
     config = load("synapse/log.config")
     assert config["loggers"]["synapse.access"]["level"] == "ERROR"
@@ -222,7 +243,8 @@ CADDY_LINES = [line.strip() for line in CADDYFILE.splitlines() if not line.strip
         # logged with the client's address (seen on Caddy 2.11).
         "include tls",
         "protocols h1 h2",
-        "@admin path /_synapse/admin /_synapse/admin/*",
+        "@internal path /_synapse/admin /_synapse/admin/* /_usir/internal /_usir/internal/*",
+        "@federation path /_matrix/federation/*",
         "@client_address path /_usir/client/v1/auth/* /_usir/public/*",
         "header_up X-Usir-Client-Address {remote_host}",
         "header_up -X-Usir-Client-Address",
@@ -238,7 +260,40 @@ def test_the_ingress_proxy_keeps_the_rules(line: str) -> None:
 
 def test_the_client_address_is_sent_on_two_path_groups_only() -> None:
     assert sum("{remote_host}" in line for line in CADDY_LINES) == 1
-    assert CADDY_LINES.count("import no_forwarding_headers") == 2
+    # Every way to Synapse drops the forwarding headers, and all but that one the address.
+    to_synapse = [line for line in CADDY_LINES if line.endswith(" 127.0.0.1:8008 {")]
+    assert len(to_synapse) == 4
+    assert CADDY_LINES.count("import no_forwarding_headers") == 4
+    assert CADDY_LINES.count("header_up -X-Usir-Client-Address") == 3
+
+
+def test_the_module_is_asked_before_a_federation_request_is_passed_on() -> None:
+    # docs/adr/0004-server-blocking.md, item 6; its smoke test in the dev environment
+    # tries the ways to spell a path.
+    start = CADDY_LINES.index("handle @federation {")
+    asks = CADDY_LINES.index("forward_auth 127.0.0.1:8008 {")
+    passes_on = CADDY_LINES.index("reverse_proxy 127.0.0.1:8008 {")
+    assert start < asks < passes_on
+    question = CADDY_LINES[asks + 1 : CADDY_LINES.index("}", asks)]
+    assert question == [
+        f"uri {FEDERATION_CHECK}",
+        "header_up -X-Usir-Client-Address",
+        "header_up -X-Forwarded-Method",
+        "header_up -X-Forwarded-Uri",
+        "import no_forwarding_headers",
+    ]
+    # Before the catch-all handle, which would pass it on without asking.
+    assert passes_on < CADDY_LINES.index("handle {")
+
+
+def test_both_ingress_proxies_have_the_same_rules_for_federation() -> None:
+    dev = (DEPLOY / "dev" / "ingress" / "Caddyfile").read_text(encoding="utf-8")
+    dev = dev.replace("{$USIR_UPSTREAM}", "127.0.0.1:8008")
+
+    def rules(text: str) -> str:
+        return text[text.index("\t@internal path ") : text.index("\t@client_address path ")]
+
+    assert rules(dev) == rules(CADDYFILE)
 
 
 def test_the_proxy_answers_the_server_well_known_itself() -> None:

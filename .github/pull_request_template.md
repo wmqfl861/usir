@@ -18,7 +18,7 @@ CI 按标题的范围判断 PR 属于哪个工作包。规范见 CONTRIBUTING.md
 ## 跨包和约定
 
 - [ ] 只改了本工作包的文件（否则打上 `cross-wp` 标签，并写明对方是谁：wpN）
-- [ ] 改动了接口约定：已打 `contracts` 标签，已在 `contracts/CHANGELOG.md` 加一行，已通知使用方
+- [ ] 改动了接口约定：已打 `contracts` 标签，已在 `contracts/CHANGELOG.md` 自己工作包的表里加一行，已通知使用方
 - [ ] 涉及登录、身份、加密、私聊协议或备份格式：已打 `security-review` 标签
 
 ## 自查
