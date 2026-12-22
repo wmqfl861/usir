@@ -711,26 +711,28 @@ fn what_cannot_be_read_does_not_count_as_nothing() {
     block_on(async {
         let alice = setup.key_account(480).await;
         let alice_id = alice.user_id();
+        let carol_id = setup.regular_account("carol", 483).await.user_id();
         let root = contacts::root_id(&alice_id).unwrap();
-        for (n, key) in [
-            root_record(root),
-            scan_record(root),
-            in_person_record(&alice_id),
-            check_record(&alice_id),
+        for (n, (user, key)) in [
+            (&alice_id, root_record(root)),
+            (&alice_id, scan_record(root)),
+            (&alice_id, in_person_record(&alice_id)),
+            (&alice_id, check_record(&alice_id)),
+            (&carol_id, accepted_record(&carol_id)),
         ]
         .into_iter()
         .enumerate()
         {
             let bob = setup.regular_account(&format!("bob{n}"), 481).await;
-            bob.check(&alice_id).await;
+            bob.check(user).await;
             let unreadable = Some(b"{\"from\":\"a later version\"}".to_vec());
             bob.identity
                 .write_record(key.clone(), unreadable.clone())
                 .await
                 .unwrap();
             for error in [
-                bob.identity.check_contact(&alice_id).await.unwrap_err(),
-                bob.identity.last_check(&alice_id).await.unwrap_err(),
+                bob.identity.check_contact(user).await.unwrap_err(),
+                bob.identity.last_check(user).await.unwrap_err(),
             ] {
                 assert_eq!(error.kind, ErrorKind::Internal, "{key}");
             }
@@ -759,6 +761,63 @@ fn what_cannot_be_read_does_not_count_as_nothing() {
         }
         let stored = phone.secrets.get(own::SECRET_NAME).await.unwrap();
         assert_eq!(stored, Some(unreadable()));
+    });
+}
+
+/// The names and the texts of what the user accepted: backups and later
+/// versions of the app have them.
+#[test]
+fn what_the_user_accepted_is_kept_by_these_names() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let alice = setup.key_account(484).await;
+        let carol = setup.regular_account("carol", 485).await;
+        let bob = setup.regular_account("bob", 486).await;
+        // Alice is unbound when Bob scans her phone, and declares later.
+        let declaration = harness.declaration(&alice.user_id());
+        harness.set_declaration(&alice.user_id(), None);
+        for contact in [&alice, &carol] {
+            let scanned = contact.scan().await;
+            let verified = bob.identity.verify_in_person(&contact.user_id(), &scanned).await;
+            verified.unwrap();
+        }
+        let (alice_id, carol_id) = (alice.user_id(), carol.user_id());
+        let root = contacts::root_id(&alice_id).unwrap();
+        let (key, master_key) = (&alice.chain().await[0], alice.master_key().await);
+        let carols = json!(carol.master_key().await.as_str());
+        let scan = json!({ "key": key.as_str(), "master_key": master_key.as_str() });
+        let kept = async |name: String| {
+            let bytes = bob.identity.archive.record("identity", &name).await.unwrap();
+            bytes.map(|bytes| serde_json::from_slice::<Json>(&bytes).unwrap())
+        };
+        assert_eq!(kept(format!("scan/{root}")).await, Some(scan));
+        assert_eq!(
+            kept(format!("in_person/{alice_id}")).await,
+            Some(json!(master_key.as_str()))
+        );
+        assert_eq!(kept(format!("accepted/{alice_id}")).await, None);
+        assert_eq!(kept(format!("in_person/{carol_id}")).await, Some(carols.clone()));
+        assert_eq!(kept(format!("accepted/{carol_id}")).await, Some(carols));
+        assert_eq!(kept(format!("root/{root}")).await, None);
+
+        harness.set_declaration(&alice_id, declaration);
+        bob.check(&alice_id).await;
+        assert_eq!(kept(format!("scan/{root}")).await, None);
+        let account = json!({
+            "user": alice_id.as_str(),
+            "master_key": master_key.as_str(),
+            "ts": START,
+            "from": { "kind": "in_person" },
+        });
+        let memory = json!({
+            "chain": { "keys": [key.as_str()] },
+            "chain_from": { "kind": "in_person" },
+            "pending": null,
+            "disputed": false,
+            "accounts": [account],
+        });
+        assert_eq!(kept(format!("root/{root}")).await, Some(memory));
     });
 }
 
