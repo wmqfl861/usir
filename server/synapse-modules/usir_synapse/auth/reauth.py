@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Second verification: a short-lived credential for one sensitive action.
 
-Deactivating the account, removing a device and resetting the encryption identity need
-the owner to verify once more with a login method (C3, contracts/http/client-auth.yaml):
+Deactivating the account, removing a device, resetting the encryption identity and
+changing or removing the login passphrase need the owner to verify once more with a login
+method (C3, contracts/http/client-auth.yaml):
 
 - ``POST /auth/reauth/start`` names the purpose and the method, and as they need, the
   account, the Matrix UIA session, the email address or phone number and a solved
@@ -20,7 +21,12 @@ The purposes:
   ``identifier`` and of that UIA session. Synapse lists only the types that can pass
   for an account; with password login switched off (the baseline), that is this one.
 - ``deactivate``: ``POST /auth/deactivate`` (deactivate.py), which needs no device, so
-  the website can call it too.
+  the website can call it too. An account with a login passphrase (login_guard.py) also
+  needs that at verify: a code alone must not delete an account it cannot log in to. The
+  other purposes do not ask for it, because their credentials are of use only to a
+  logged-in device.
+- ``login_guard``: ``PUT`` and ``DELETE /auth/login_guard`` of an account that has a login
+  passphrase, by email or SMS code only: other accounts have none.
 
 Email and phone: the start request carries the address or the number, because the
 server keeps only its keyed hash and could not write to the account otherwise. It needs
@@ -95,11 +101,12 @@ OWNER = "wp1"
 #: The Matrix auth type, and the fields Synapse hands its checker besides the identifier.
 UIA_TYPE = "org.usir.reauth"
 UIA_FIELDS = ("credential", "session")
-PURPOSES = ("matrix_uia", "deactivate")
 #: The methods that can verify again: all the login methods.
 METHODS = ("email", "phone", "key", "google", "apple")
 #: Kind of the code sessions of a second verification (codes.py).
 CODE_KINDS = {"email": "reauth_email", "phone": "reauth_phone"}
+#: The purposes, each with the methods that verify for it.
+PURPOSES = {"matrix_uia": METHODS, "deactivate": METHODS, "login_guard": tuple(CODE_KINDS)}
 ID_BYTES = 32
 CREDENTIAL_BYTES = 32
 KEY_TTL_MS = keys.CHALLENGE_TTL_MS
@@ -220,7 +227,7 @@ class Reauths:
         return bool(
             await self._db.run_db_interaction(
                 "usir_auth_reauth_use",
-                _use_txn,
+                use_credential_txn,
                 credential_hash(credential),
                 purpose,
                 user_id,
@@ -275,10 +282,12 @@ class ReauthFlow:
         if purpose == "matrix_uia":
             if uia_session is None:
                 raise payload.missing("uia_session")
-            if user_id is None:
-                raise payload.missing("user_id")
         elif uia_session is not None:
             raise payload.invalid("uia_session")
+        if user_id is None and purpose != "deactivate":
+            raise payload.missing("user_id")
+        if method not in PURPOSES[purpose]:
+            raise payload.invalid("method")
         if user_id is not None and not self.ctx.api.is_mine(user_id):
             raise payload.invalid("user_id")
         await self.ctx.limiter.check("auth.reauth", call.client_address, START_LIMIT)
@@ -361,17 +370,20 @@ class ReauthFlow:
         elif pending.method in oidc.PROVIDERS:
             user_id = await self._check_oidc(body, reauth_id, pending)  # type: ignore[arg-type]
         else:
-            user_id = await self._check_code(body, reauth_id, pending)  # type: ignore[arg-type]
+            user_id = await self._check_code(call, body, reauth_id, pending)  # type: ignore[arg-type]
         credential, expires_ts = await self.store.issue(
             user_id, pending.purpose, pending.uia_hash, key_position=key_position
         )
         logger.info("second verification by %s for %s", pending.method, pending.purpose)
         return 200, {"v": 1, "credential": credential, "expires_ts": expires_ts, "user_id": user_id}
 
-    async def _check_code(self, body: dict[str, Any], reauth_id: str, pending: Pending) -> str:
+    async def _check_code(
+        self, call: Call, body: dict[str, Any], reauth_id: str, pending: Pending
+    ) -> str:
         code = payload.string(body, "code", required=True, max_length=CODE_DIGITS)
         if _CODE_RE.fullmatch(code) is None:  # type: ignore[arg-type]
             raise payload.invalid("code")
+        passphrase = payload.passphrase(body, "login_guard")
         codes = self.service.code_sessions()
         session = await codes.attempt(reauth_id, CODE_KINDS[pending.method], code)  # type: ignore[arg-type]
         owner = await self.service.identities.owner(pending.method, session.digest)
@@ -384,6 +396,8 @@ class ReauthFlow:
             raise UsirError(USIR_AUTH_REAUTH_WRONG_ACCOUNT)
         if info.is_deactivated:
             raise SynapseError(403, "This account has been deactivated", Codes.USER_DEACTIVATED)
+        if pending.purpose == "deactivate":
+            await self.service.login_guard.check(str(owner), passphrase, call.client_address)
         await codes.consume(session)
         if not await self.store.finish(reauth_id):
             raise UsirError(USIR_AUTH_CODE_EXPIRED)
@@ -536,7 +550,10 @@ def _held_txn(txn: Any, digest: str, purpose: str, now: int) -> Credential | Non
     return Credential(digest, str(user_id), purpose, uia, int(expires_ts))
 
 
-def _use_txn(txn: Any, digest: str, purpose: str, user_id: str, uia: str | None, now: int) -> bool:
+def use_credential_txn(
+    txn: Any, digest: str, purpose: str, user_id: str, uia: str | None, now: int
+) -> bool:
+    """Use up the credential of that hash; see ``Reauths.use``."""
     if uia is None:
         txn.execute(
             "DELETE FROM usir_auth_reauth_credentials WHERE credential_hash = ? AND purpose = ?"

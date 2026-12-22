@@ -12,7 +12,8 @@ another device is logging in. The new device then
 
 A new device that misses its deadline is logged out by the sweep, and the account stays
 on the old device. A later login replaces a pending takeover, and the device of the
-replaced one is logged out: there is never more than one device waiting.
+replaced one is logged out: there is never more than one device waiting. Setting a login
+passphrase on the old device ends a pending takeover (``stop_txn``, login_guard.py).
 
 The table holds one row per account with a pending takeover. Completing and expiring
 change it with conditional statements, so the two can never both win.
@@ -228,6 +229,22 @@ def _expire_txn(txn: Any, user_id: str, device_id: str, now: int) -> int:
         (user_id, device_id, now),
     )
     return int(txn.rowcount)
+
+
+def stop_txn(txn: Any, user_id: str, by_device: str | None, now: int) -> str | None:
+    """End the pending takeover, unless it is ``by_device``'s own: its new device can
+    neither go on nor complete any more. Returns that device, for the caller to log out
+    right away. The sweep does it once more, for a login that was let through just before
+    but whose device Synapse creates only now."""
+    takeover = _get_txn(txn, user_id)
+    if takeover is None or takeover.new_device_id == by_device:
+        return None
+    txn.execute(
+        "UPDATE usir_auth_takeovers SET deadline_ts = ?"
+        " WHERE user_id = ? AND new_device_id = ? AND deadline_ts > ?",
+        (now, user_id, takeover.new_device_id, now),
+    )
+    return takeover.new_device_id
 
 
 def _cancel_txn(txn: Any, user_id: str, device_id: str) -> int:

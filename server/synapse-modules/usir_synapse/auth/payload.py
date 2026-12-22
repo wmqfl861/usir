@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import unicodedata
 from collections.abc import Iterable
 from typing import Any
 
@@ -12,6 +13,7 @@ from usir_synapse.common.signing import b64url_decode
 
 PAYLOAD_VERSION = 1
 MAX_STRING = 4096
+MAX_PASSPHRASE = 256
 
 
 def missing(name: str) -> SynapseError:
@@ -70,6 +72,19 @@ def b64url_field(body: dict[str, Any], name: str, *, length: int) -> bytes:
     if len(raw) != length:
         raise invalid(name)
     return raw
+
+
+def passphrase(body: dict[str, Any], name: str) -> str | None:
+    """A login passphrase (login_guard.py) in the form it is compared in: normalized to
+    NFKC, without white space at either end. Control characters and halves of surrogate
+    pairs, which no keyboard gives, are invalid."""
+    given = string(body, name, max_length=MAX_PASSPHRASE)
+    if given is None:
+        return None
+    text = unicodedata.normalize("NFKC", given).strip()
+    if any(unicodedata.category(char) in ("Cc", "Cs") for char in text):
+        raise invalid(name)
+    return text
 
 
 def user_id(body: dict[str, Any], name: str = "user_id") -> str | None:

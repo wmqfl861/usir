@@ -17,7 +17,10 @@ Routes (C3, contracts/http/client-auth.yaml), all under /_usir/client/v1:
 - ``POST /auth/reauth/start``, ``POST /auth/reauth/verify``: the second verification,
   and the Matrix auth type ``org.usir.reauth`` (reauth.py)
 - ``POST /auth/deactivate``: deactivation with a credential of it (deactivate.py)
-- under /_usir/admin/v1: the back end's session, invite codes and tunables (admin.py)
+- ``GET``, ``PUT``, ``DELETE /auth/login_guard``: the login passphrase of an email or
+  phone account, which a login with a code then needs too (login_guard.py)
+- under /_usir/admin/v1: the back end's session, invite codes and tunables, and the
+  removal of a login passphrase its owner forgot (admin.py)
 
 It also fills ``registration`` of ``server_info`` and offers ``Logins`` to
 ``usir_synapse_dev`` (``registry.LOGIN_ISSUER``).
@@ -52,6 +55,7 @@ from usir_synapse.auth.deactivate import Deactivation
 from usir_synapse.auth.identities import Identities, IdentityKey, SecretKey, normalize_email
 from usir_synapse.auth.ids import key_localpart, regular_localpart
 from usir_synapse.auth.invites import InviteCodes
+from usir_synapse.auth.login_guard import LoginGuard
 from usir_synapse.auth.logins import DEFAULT_TOKEN_LIFETIME_MS, LoginResult, Logins
 from usir_synapse.auth.mail import (
     DeliveryFailedError,
@@ -279,6 +283,7 @@ class AuthService:
             ctx.clock_ms,
             config.login_token_lifetime_ms,
         )
+        self.login_guard = LoginGuard(self)
         self.admin_sessions = AdminSessionStore(api, ctx.clock_ms)
         self.admin_api = AdminApi(
             router=ctx.router,
@@ -291,6 +296,7 @@ class AuthService:
             clock_ms=ctx.clock_ms,
             limit=ctx.limiter.check,
             record=ctx.hooks.admin_action,
+            drop_login_guard=self.login_guard.guards.drop,
         )
         self.reauth = ReauthFlow(self)
         self.deactivation = Deactivation(self, self.reauth.store)
@@ -320,6 +326,7 @@ class AuthService:
             router.add(Group.CLIENT, method, path, handler, access=access, owner=OWNER)
         self.admin_api.setup()
         self.reauth.setup()
+        self.login_guard.setup()
         self.deactivation.setup()
         self.rotations.setup()
         self.logins.register_callbacks()
@@ -660,12 +667,22 @@ class AuthService:
         code = payload.string(body, "code", required=True, max_length=CODE_DIGITS)
         if _CODE_RE.fullmatch(code) is None:  # type: ignore[arg-type]
             raise payload.invalid("code")
+        passphrase = payload.passphrase(body, "login_guard")
         await self.ctx.limiter.check("auth.code_verify", call.client_address, CODE_VERIFY_LIMIT)
         self.require_available(kind)
         codes = self.code_sessions()
         session = await codes.attempt(session_id, kind, code)  # type: ignore[arg-type]
+
+        async def check_owner(owner: str) -> None:
+            await self.login_guard.check(owner, passphrase, call.client_address)
+
         return await self._log_in_identity(
-            call, kind, session.digest, session.invite_code, lambda: codes.consume(session)
+            call,
+            kind,
+            session.digest,
+            session.invite_code,
+            lambda: codes.consume(session),
+            check_owner=check_owner,
         )
 
     # -- identities: email, phone, Google, Apple ------------------------------------------
@@ -678,6 +695,7 @@ class AuthService:
         invite_given: str | None,
         consume: Callable[[], Awaitable[None]],
         *,
+        check_owner: Callable[[str], Awaitable[None]] | None = None,
         needs_challenge: bool = False,
         challenge: Any = None,
     ) -> LoginResult:
@@ -685,6 +703,8 @@ class AuthService:
 
         ``consume`` runs only once every rule allowed the login, so a refusal (method
         switched off, invite code, registration limit) leaves the proof usable.
+        ``check_owner`` refuses a login to an account for reasons of the account's own
+        (the login passphrase).
         ``needs_challenge``: a registration also needs the solved puzzle ``challenge``
         (Google and Apple; email and phone solved theirs before the code was sent).
         """
@@ -697,6 +717,8 @@ class AuthService:
                     raise SynapseError(
                         403, "This account has been deactivated", Codes.USER_DEACTIVATED
                     )
+                if check_owner is not None:
+                    await check_owner(owner)
                 await consume()
                 return await self.logins.issue(owner, kind=kind, new_account=False)
             # Bound, but the account was never created: an interrupted registration,

@@ -8,8 +8,9 @@ key. The key comes from the configuration (``identity_key`` or ``identity_key_pa
 and never goes into the database. A fingerprint of it does: starting with another key
 is refused, because every address would quietly get a second account.
 
-The same key hashes the email and SMS codes (codes.py), so the database cannot be used
-to read a code that is still valid.
+The same key hashes the email and SMS codes (codes.py) and goes into the hashes of login
+passphrases (login_guard.py), so the database alone gives neither a code that is still
+valid nor anything to try passphrases on.
 """
 
 from __future__ import annotations
@@ -27,6 +28,7 @@ from usir_synapse.common.migrations import DatabaseRunner
 
 IDENTITY_LABEL = b"usir:identity:v1"
 CODE_LABEL = b"usir:code:v1"
+PASSPHRASE_LABEL = b"usir:login-passphrase:v1"
 FINGERPRINT_LABEL = b"usir:identity-key-id:v1"
 #: How an identity was verified; ``key`` identities live in keys.py instead.
 KINDS = ("email", "phone", "google", "apple")
@@ -79,6 +81,10 @@ class IdentityKey(SecretKey):
 
     def code_hash(self, session_id: str, code: str) -> str:
         return self._mac(CODE_LABEL, session_id.encode("ascii"), code.encode("ascii"))
+
+    def passphrase_mac(self, passphrase: str) -> bytes:
+        """What the slow hash of a login passphrase is made from; not to be stored itself."""
+        return self._mac(PASSPHRASE_LABEL, passphrase.encode("utf-8")).encode("ascii")
 
     @property
     def fingerprint(self) -> str:
@@ -163,6 +169,12 @@ class Identities:
             await self._db.run_db_interaction("usir_auth_identity_forget", _forget_txn, user_id)
         )
 
+    async def digests_of(self, user_id: str) -> list[tuple[str, str]]:
+        """Every identity of an account: its kind and its hash."""
+        return list(
+            await self._db.run_db_interaction("usir_auth_identity_digests", _digests_txn, user_id)
+        )
+
     async def kinds_of(self, user_id: str) -> list[str]:
         return list(
             await self._db.run_db_interaction("usir_auth_identity_kinds", _kinds_txn, user_id)
@@ -212,6 +224,11 @@ def _release_txn(txn: Any, kind: str, digest: str, user_id: str) -> None:
 def _forget_txn(txn: Any, user_id: str) -> int:
     txn.execute("DELETE FROM usir_auth_identities WHERE user_id = ?", (user_id,))
     return int(txn.rowcount)
+
+
+def _digests_txn(txn: Any, user_id: str) -> list[tuple[str, str]]:
+    txn.execute("SELECT kind, digest FROM usir_auth_identities WHERE user_id = ?", (user_id,))
+    return [(str(kind), str(digest)) for kind, digest in txn.fetchall()]
 
 
 def _kinds_txn(txn: Any, user_id: str) -> list[str]:

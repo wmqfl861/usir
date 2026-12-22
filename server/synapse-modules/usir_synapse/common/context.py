@@ -80,6 +80,12 @@ _HEADER_RE = re.compile(r"[A-Za-z0-9-]{1,64}")
 #: Headers Synapse or the proxies themselves interpret; never a source of the address.
 _RESERVED_HEADERS = frozenset({"x-forwarded-for", "forwarded", "x-real-ip", "host", "cookie"})
 _LOCALPART_RE = re.compile(r"[a-z0-9._=/+\-]{1,64}")
+#: contracts/formats/account-id.md: a DNS name or an IP literal, with an optional port, in
+#: lower case only.
+_SERVER_NAME_RE = re.compile(r"([a-z0-9.-]+|\[[0-9a-f:.]+\])(:[0-9]{1,5})?")
+#: An account ID has at most 255 characters; the longest is a key identity's: ``@k``, 32
+#: characters and ``:`` before the server name.
+_MAX_SERVER_NAME_LENGTH = 255 - 35
 
 
 @dataclass(frozen=True)
@@ -195,6 +201,18 @@ class ModuleContext:
         return self.api.worker_name is None
 
 
+def check_server_name(server_name: str) -> None:
+    """Refuse to start under a server name that account-id.md does not allow, such as one
+    with capital letters. The apps put the name into what they sign at a key login and into
+    the nonce of Google and Apple logins, and never in another spelling, so nobody could log
+    in; and once there are accounts, a server cannot change its name any more."""
+    if len(server_name) > _MAX_SERVER_NAME_LENGTH or _SERVER_NAME_RE.fullmatch(server_name) is None:
+        raise ValueError(
+            "server_name must be a domain name or an IP address, with an optional port,"
+            f" in lower case and at most {_MAX_SERVER_NAME_LENGTH} characters long"
+        )
+
+
 def build_context(
     api: ModuleApi,
     config: UsirConfig,
@@ -202,6 +220,8 @@ def build_context(
     state: StateStore | None = None,
     http: HttpSender | None = None,
 ) -> ModuleContext:
+    check_server_name(api.server_name)
+
     def clock_ms() -> int:
         return int(api.get_current_time_msec())
 

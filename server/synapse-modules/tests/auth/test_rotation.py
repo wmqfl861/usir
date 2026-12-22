@@ -2,9 +2,10 @@
 """Key rotation (``POST /auth/key/rotate``) and the login-only switch of key logins.
 
 The proofs of contracts/testvectors/identity/rotation-proof.json go through the endpoint
-from a logged-in device of an account whose current key is the case's; the 64-statement
-limit uses the chain of identity/chain-limit.json. Keys come from the vectors' seeds the
-way identity.md derives them (HKDF-SHA256, info ``usir:identity:v1``).
+from a logged-in device of an account whose current key is the case's, the ``texts`` as the
+JSON text of the request body; the 64-statement limit uses the chain of
+identity/chain-limit.json. Keys come from the vectors' seeds the way identity.md derives
+them (HKDF-SHA256, info ``usir:identity:v1``).
 """
 
 from __future__ import annotations
@@ -26,6 +27,7 @@ from usir_synapse.common.testing import resolve
 
 VECTORS = load_vectors("identity/rotation-proof.json")
 CASES = VECTORS["cases"]
+TEXTS = VECTORS["texts"]
 CHAIN = {case["id"]: case for case in load_vectors("identity/chain-limit.json")["verify"]}
 INVALID = "USIR_AUTH_KEY_ROTATION_INVALID"
 CONFLICT = "USIR_AUTH_KEY_ROTATION_CONFLICT"
@@ -171,6 +173,31 @@ def test_check_rotation_proof_follows_the_vectors() -> None:
         with pytest.raises(UsirError) as raised:
             check()
         assert str(raised.value.msg) == f"rotation: {case['result']}", case["id"]
+
+
+@pytest.mark.parametrize("case", TEXTS, ids=by_id)
+def test_the_rotation_proof_texts(case: dict[str, Any]) -> None:
+    """The proof as JSON text inside the request body, read as strictly as every body
+    (common.router): one with a duplicate key, at any depth, or that is no JSON at all is
+    answered 400 M_NOT_JSON before any check; the rest reach the check of the proof."""
+    server = make_server(server_name=case["server_name"])
+    server.api.clock.now_ms = case["now_ms"]
+    user_id, _, token = logged_in(server, BY_KEY[case["current_key"]], register=True)
+    before = positions(server, user_id)
+    body = '{"v": 1, "proof": ' + case["text"] + "}"
+    status, answer = server.post_text("/auth/key/rotate", body, token=token)
+    if case["result"] == "valid":
+        assert (status, answer) == (200, {"v": 1})
+        assert len(positions(server, user_id)) == len(before) + 1
+        return
+    try:
+        signing.parse_json(case["text"])
+    except signing.SignatureError:
+        assert (status, answer["errcode"]) == (400, "M_NOT_JSON")
+    else:
+        assert (status, answer["errcode"]) == (400, INVALID)
+        assert answer["msg"] == f"rotation: {case['result']}"
+    assert positions(server, user_id) == before
 
 
 # -- the server's own bookkeeping ------------------------------------------------------

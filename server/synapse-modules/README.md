@@ -32,6 +32,8 @@ modules:
 
 客户端地址只用来按地址限速。入口代理不把客户端地址转给 Synapse（监听配置 `x_forwarded: false`，并去掉 `X-Forwarded-*`），所以 Synapse 的日志和 `user_ips` 表里只有代理的地址。代理只在 `/_usir/client/v1/auth/` 和 `/_usir/public/` 两组路径上把客户端地址写进自己的头 `client_address_header`，其他路径一律去掉这个头。模块只相信来自 `trusted_proxies` 的连接带的这个头，头的值不是一个 IP 地址时按代理的地址计。不配置 `client_address_header` 时（没有代理的开发环境），连接的地址就是客户端的地址。配置了头而没有 `trusted_proxies`、或者头名是 `X-Forwarded-For` 这类 Synapse 和代理自己会读的头时，模块拒绝启动。
 
+服务器名（Synapse 的 `server_name`）要是小写的域名或 IP 地址，可以带端口，最多 220 个字符（[account-id.md](../../contracts/formats/account-id.md)），不合格时模块拒绝启动：App 只按小写的服务器名签名和计算随机数，换一种写法谁也登录不了，而有了账号以后服务器名不能再改。
+
 加载时建立公共部分，依次调用启用的子包的 `setup`。之后的启动在后台进行：主进程上执行升级脚本，所有进程读取可调数值，主进程上建立服务账号并让它不受 Synapse 的限速，再启动各子包（`setup` 返回的对象的 `start()`，或子包自己的 `start(ctx)`）。启动完成之前，`/_usir` 的请求先等待；启动失败时这些请求一律返回 503 `USIR_SERVICE_UNAVAILABLE`，错误写进日志。`UsirModule` 只能配置一次。
 
 ## 公共部分（`usir_synapse/common/`）
@@ -89,11 +91,12 @@ App 登录分五步，接口见 `contracts/http/client-auth.yaml`：
 
 1. `GET /_usir/client/v1/server_info`：开放注册的方式、能登录的方式、是否要邀请码、各方式的人机验证参数。
 2. 注册时先 `POST /auth/challenge` 拿一道 Argon2id 的人机验证题，在手机上算出答案（算法和一个算好的例子在 `Challenge` 的说明里）。邮箱和手机验证码的每次发送也要答题。
-3. 用选定的方式验证身份。现在有三种：
+3. 用选定的方式验证身份：
    - 邮箱验证码：`POST /auth/email/start` 附上地址、题的答案，新账号需要时附上邀请码，模块发出 6 位验证码（10 分钟内有效，最多试 5 次）；`POST /auth/email/verify` 交回会话编号和验证码。
    - 手机验证码：`POST /auth/phone/start` 和 `POST /auth/phone/verify`，和邮箱一样，号码只收 E.164 形式（`+8613800138000`），见下面的“手机验证码”。
    - 密钥身份：`POST /auth/key/challenge` 拿一次性的挑战，用当前密钥签名后 `POST /auth/key/verify`，注册时附上题的答案和邀请码。凭助记词恢复时带上 `login_only: true`：模块绝不注册，没有账号用过这把密钥时用掉挑战、答 404 `USIR_AUTH_KEY_NOT_REGISTERED`。
-4. 模块需要时建账号，记下一条放行（账号、模块选的设备 ID、过期时间），并向 Synapse 要一个一次性的登录令牌，返回 `LoginResult`。
+   - Google 和 Apple 账号（`oidc.py`）：`POST /auth/oidc/nonce` 拿服务器随机数，App 用它和服务器名算出 `nonce`（`contracts/formats/oidc-nonce.md`），带着它向 Google 或 Apple 取身份令牌，交给 `POST /auth/oidc/google` 或 `/auth/oidc/apple`。模块按提供方公布的公钥核对签名，再核对受众、期限和 `nonce`。
+4. 邮箱和手机号的账号开了登录保护口令的，再核对口令（见下面的“登录保护口令”）。模块需要时建账号，记下一条放行（账号、模块选的设备 ID、过期时间），并向 Synapse 要一个一次性的登录令牌，返回 `LoginResult`。
 5. App 用 Matrix 的标准接口登录：`{"type": "m.login.token", "token": …, "device_id": …}`。Synapse 在建设备之前调用 `check_login_for_spam`，模块只放行带着自己签发的令牌、并且有一条没用过的、设备 ID 相符的放行的登录，放行在同一个事务里用掉。其他一切登录（密码、别的登录类型、别处来的令牌、用过的放行、二次验证的凭证）都得到 403 `USIR_AUTH_LOGIN_NOT_ALLOWED`。
 
 账号已有设备时，这次登录开始单设备接管：新设备每次报告进展（`/auth/takeover/progress`）把期限推到 10 分钟以后，完成（`/auth/takeover/complete`）时其他设备全部下线，过期时由每 30 秒一次的清理让新设备下线。后来的登录替换还没完成的接管。
@@ -110,16 +113,34 @@ App 登录分五步，接口见 `contracts/http/client-auth.yaml`：
 
 ### 二次验证和注销（`reauth.py`、`deactivate.py`）
 
-注销账号、移除设备和重置加密身份之前，本人要用登录方式再验证一次，换一个凭证：10 分钟内有效，只能用一次，只对一个账号、一种用途有效。现在有邮箱、手机号和密钥三种方式，第三方账号随它的登录一起做。
+注销账号、移除设备、重置加密身份、更改或关掉登录保护口令之前，本人要用登录方式再验证一次，换一个凭证：10 分钟内有效，只能用一次，只对一个账号、一种用途有效。五种登录方式都能用；登录保护口令只用邮箱或手机号，那是它守着的方式。
 
-1. `POST /auth/reauth/start`：写明用途（`matrix_uia` 或 `deactivate`）和方式。邮箱和手机号要附上地址或号码和人机验证题的答案，发送限额与登录验证码合计；验证码发给任何给出的地址或号码，回答都一样，邮件和短信里写明这个验证码用来确认什么（注销账号，或移除登录设备、重置加密身份）。注销时可以不写账号 ID，按邮箱或手机号找账号，官网的注销入口就这样用。密钥身份要写账号 ID，返回的 `reauth_id` 就是要签的挑战，按密钥登录的格式用当前密钥签名。
-2. `POST /auth/reauth/verify`：交回验证码或签名，得到凭证和它所属的账号。邮箱或手机号不属于指定的账号或者没有账号时答 403 `USIR_AUTH_REAUTH_WRONG_ACCOUNT`。
+1. `POST /auth/reauth/start`：写明用途（`matrix_uia`、`deactivate` 或 `login_guard`）和方式。邮箱和手机号要附上地址或号码和人机验证题的答案，发送限额与登录验证码合计；验证码发给任何给出的地址或号码，回答都一样，邮件和短信里写明这个验证码用来确认什么（注销账号，移除登录设备、重置加密身份，或更改、关闭登录保护口令）。注销时可以不写账号 ID，按邮箱或手机号找账号，官网的注销入口就这样用。密钥身份要写账号 ID，返回的 `reauth_id` 就是要签的挑战，按密钥登录的格式用当前密钥签名。
+2. `POST /auth/reauth/verify`：交回验证码、签名或身份令牌，得到凭证和它所属的账号。邮箱或手机号不属于指定的账号或者没有账号时答 403 `USIR_AUTH_REAUTH_WRONG_ACCOUNT`。
 
 用途 `matrix_uia`：模块向 Synapse 注册了自定义的验证类型 `org.usir.reauth`（字段 `credential` 和 `session`）。Synapse 在 `DELETE /devices/{id}`、`POST /delete_devices`、`POST /keys/device_signing/upload` 之前要求二次验证，401 里只列出这一种流程；App 用那次的 `session` 开始二次验证，再带着 `{"type": "org.usir.reauth", "session": …, "credential": …, "identifier": {"type": "m.id.user", "user": …}}` 重发请求。凭证只对那一次会话有效。拿凭证去 `/login` 会被登录检查拒绝，凭证也作废了。
 
-用途 `deactivate`：`POST /auth/deactivate` 带上凭证，不需要登录出一台设备。先经钩子 `before_deactivate` 问其他子包，名下还有社群时 WP2 拒绝（409 `USIR_AUTH_OWNS_COMMUNITIES`），这时凭证不作废，转让或解散之后可以再调用。然后经管理接口让 Synapse 停用账号并抹去资料（`erase`）：所有设备下线，退出所有房间，资料（昵称、头像）清空，没在房间里的人看到它发过的消息是删去内容的；账号 ID 永远不能再注册。最后模块删掉自己存的这个账号的东西：身份的哈希（这个邮箱可以重新注册一个新账号）、密钥（密钥身份的账号 ID 由密钥算出，所以永远不能再注册）、接管、放行和二次验证。调用 Synapse 之前记下一条标记，做完才删；中途出错或进程退出留下的标记，由清理任务在 Synapse 显示账号已停用后补做，一天后仍未停用就丢掉。
+用途 `deactivate`：`POST /auth/deactivate` 带上凭证，不需要登录出一台设备。先经钩子 `before_deactivate` 问其他子包，名下还有社群时 WP2 拒绝（409 `USIR_AUTH_OWNS_COMMUNITIES`），这时凭证不作废，转让或解散之后可以再调用。然后经管理接口让 Synapse 停用账号并抹去资料（`erase`）：所有设备下线，退出所有房间，资料（昵称、头像）清空，没在房间里的人看到它发过的消息是删去内容的；账号 ID 永远不能再注册。最后模块删掉自己存的这个账号的东西：身份的哈希（这个邮箱可以重新注册一个新账号）、密钥（密钥身份的账号 ID 由密钥算出，所以永远不能再注册）、登录保护口令、接管、放行和二次验证。调用 Synapse 之前记下一条标记，做完才删；中途出错或进程退出留下的标记，由清理任务在 Synapse 显示账号已停用后补做，一天后仍未停用就丢掉。
 
 Synapse 自带的 `POST /account/deactivate` 会跳过注销前的检查，模块用 `check_can_deactivate_user` 只放行管理接口的停用（模块自己和运营者用的就是它），其余答 403 `M_FORBIDDEN`。运营者停用的账号保留身份的哈希，同一个邮箱不能马上注册回来。本人注销时 Synapse 显示账号被暂停（封停的第一步）的，也保留身份的哈希，免得注销后用同一个邮箱注册一个不受暂停的新账号；这个标记在 Synapse 停用之后读（停用不清除它），所以注销过程中才暂停的也算，清理任务补做时同样判断。
+
+### 登录保护口令（`login_guard.py`）
+
+用邮箱或手机号登录的账号可以设一个口令。之后光有验证码不够：在新设备上登录、用验证码注销账号，都还要这个口令，号码被回收、被人补卡或者邮箱被人拿走以后，别人登录不了。密钥身份、Google 和 Apple 账号没有口令。
+
+- `GET /auth/login_guard`：这个账号能不能设、设了没有、上一次输对之后错过几次。错过说明有人收得到验证码、只是不知道口令，App 在设置页告诉本人。
+- `PUT /auth/login_guard`：设置或更改。第一个只要一台已登录的设备，号码已经不在手里的人也来得及；更改要带用途 `login_guard` 的二次验证凭证，验证码发到账号自己的邮箱或号码，在同一个事务里用掉。忘了口令、手边还有已登录的设备的人，也这样换一个。
+- `DELETE /auth/login_guard`：关掉，同样要凭证，写在 JSON 请求体里。
+
+`email/verify`、`phone/verify` 和用途 `deactivate` 的 `reauth/verify` 先核对验证码，再看口令（请求里的 `login_guard`）。没有带答 401 `USIR_AUTH_LOGIN_GUARD_REQUIRED`，不对答 401 `USIR_AUTH_LOGIN_GUARD_INVALID`，两种都不用掉验证码，也不算验证码错了一次；App 问到口令以后，把同一个请求带上它再发一次。用途 `matrix_uia` 和 `login_guard` 不问口令，它们确认的事本来就要一台已登录的设备。
+
+口令按 NFKC 规范化、去掉两头的空白之后再比较，所以全角字母和键盘多打的空格没有影响，大小写有区别。新口令至少 8 个字符，不能只有一两种字符，不能是顺着键盘或数字打的、最常用的密码、账号自己的邮箱或号码（`weakness`），否则答 400 `M_WEAK_PASSWORD`。库里（`usir_auth_login_guards`）只存 Argon2id（19 MiB、2 轮），算在口令的带密钥哈希上，只拿到数据库的人没有东西可以试；以后调高参数时，下一次登录成功就换成新的。
+
+每一次先按错的记下、再去比对，对了才清零，同时发很多次也不会多比。连错 4 次不用等，第 5 次起要等 1 分钟，之后每错一次加倍，最多 24 小时；等的时候对的口令也不看，应答里的 `retry_in_ms` 是还要等多久。拿着号码的人头一天半最多试 16 次，之后一天一次。30 天没有错的从头计。同一个客户端地址另外限 30 次，之后每小时 30 次。
+
+设置和更改口令的那个事务还删掉账号没用过的放行和二次验证，结束进行中的接管，然后让接管的新设备下线（没有成功时由清理任务补做）：之前光凭验证码得到的都不算了。所以旧手机上显示“另一台设备正在登录”而不是本人时，马上设一个口令就能拦下。设口令的就是那台新设备时，接管照常进行。
+
+忘了口令、手边又没有已登录的设备的人，由运营者核实是本人之后关掉：`usir-admin login-guard remove <账号 ID>`（`DELETE /_usir/admin/v1/accounts/{user_id}/login_guard`），记进治理日志。怎样核实见 `server/deploy/README.md` 的“有人忘了登录保护口令”。
 
 ### 邮箱、手机号和第三方账号只存带密钥的哈希
 
@@ -193,7 +214,7 @@ auth:
 2. 后台网页取出令牌、从地址栏去掉，交给 `POST /_usir/admin/v1/session`，得到会话 Cookie `usir_admin_session`：随机 32 字节，HttpOnly、Secure、SameSite=Strict，只在 `/_usir/admin/` 下发送，8 小时，不续期。数据库里只存它的 SHA-256。`GET /session` 告诉网页谁登录着、到什么时候。
 3. 之后的请求都带着 Cookie。写操作必须是 JSON，并且不能来自别的网站（`common/router.py`）；交换链接也一样，别的网站不能把浏览器登录进它挑的会话。只有交换失败才限速，正确的链接从不受限，所以限速挡不住部署者。限速按客户端地址计数，但标准的入口代理只在 `/_usir/client/v1/auth/` 和 `/_usir/public/` 下带客户端地址，所以它后面所有失败的交换共用一个限额。
 
-每次发放、撤销邀请码（记邀请码的第一组，不记整个）和修改可调数值（记键和新值）都连同操作人记进治理日志（经 `hooks.admin_action`，由 `governance` 写）。
+每次发放、撤销邀请码（记邀请码的第一组，不记整个）、修改可调数值（记键和新值）和替人关掉登录保护口令（记账号和备注）都连同操作人记进治理日志（经 `hooks.admin_action`，由 `governance` 写）。
 
 没有配置后台链接密钥时，谁都登录不了后台，所有后台接口都答 401。换掉密钥只让还没用的链接作废，已经登录的会话到期为止。
 
@@ -205,6 +226,7 @@ usir-admin -c /data/homeserver.yaml invite list
 usir-admin -c /data/homeserver.yaml invite revoke K7QM-2XRA-9WEH
 usir-admin -c /data/homeserver.yaml config get auth.invite_code_required
 usir-admin -c /data/homeserver.yaml config set auth.invite_code_required=true auth.pow_difficulty_email=6
+usir-admin -c /data/homeserver.yaml login-guard remove @someone:example.org --note 当面核实   # 替忘了登录保护口令的人关掉它
 usir-admin -c /data/homeserver.yaml call GET /reports            # 任何后台接口，包括别的子包的
 ```
 
