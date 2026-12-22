@@ -59,9 +59,6 @@ JOIN_INFO_LIMIT = Limit(per_second=5.0, burst=100)
 #: Per account.
 PREVIEW_LIMIT = Limit(per_second=1.0, burst=30)
 FETCH_TIMEOUT_MS = 10_000
-#: A member count is this old at most: counting reads every member event of the space.
-MEMBER_COUNT_TTL_MS = 60_000
-MAX_COUNTED = 10_000
 AVATAR = "m.room.avatar"
 SPACE_TYPE = "m.space"
 MAX_NAME = 64
@@ -172,21 +169,10 @@ def _content(state: Mapping[tuple[str, str], StateEvent], event_type: str) -> Ma
 class Previews:
     """Previews of this server's communities."""
 
-    def __init__(
-        self,
-        rooms: Rooms,
-        store: Store,
-        service_user_id: str,
-        clock_ms: Callable[[], int],
-        max_members: Callable[[], int],
-    ) -> None:
+    def __init__(self, rooms: Rooms, store: Store, max_members: Callable[[], int]) -> None:
         self._rooms = rooms
         self._store = store
-        self._service = service_user_id
-        self._clock_ms = clock_ms
         self._max_members = max_members
-        #: space ID -> (joined members, when counted)
-        self._counts: dict[str, tuple[int, int]] = {}
 
     async def local(self, space_id: str) -> dict[str, Any]:
         row = await self._store.space(space_id) if ev.is_room_id(space_id) else None
@@ -207,32 +193,12 @@ class Previews:
         name = _content(state, plan.NAME).get("name")
         return _preview(
             name if isinstance(name, str) else "",
-            await self._member_count(space_id),
+            await self._rooms.member_count(space_id),
             self._max_members(),
             mode,
             _content(state, AVATAR).get("url"),
             question,
         )
-
-    async def _member_count(self, space_id: str) -> int:
-        now = self._clock_ms()
-        cached = self._counts.get(space_id)
-        if cached is not None and now - cached[1] < MEMBER_COUNT_TTL_MS:
-            return cached[0]
-        members = await self._rooms.state(space_id, [(plan.MEMBER, None)])
-        count = sum(
-            1
-            for (_, user), event in members.items()
-            if user != self._service and event.membership == "join"
-        )
-        if space_id not in self._counts and len(self._counts) >= MAX_COUNTED:
-            self._counts = {
-                k: v for k, v in self._counts.items() if now - v[1] < MEMBER_COUNT_TTL_MS
-            }
-            if len(self._counts) >= MAX_COUNTED:
-                self._counts.clear()
-        self._counts[space_id] = (count, now)
-        return count
 
 
 class JoinInfoEndpoint:

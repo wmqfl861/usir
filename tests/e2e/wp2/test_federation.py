@@ -399,6 +399,24 @@ def test_an_applicant_whose_server_has_nobody_in_the_space_hears_the_refusal(
 
 
 @pytest.mark.usefixtures("hs2_without_checks")
+def test_an_applicant_whose_server_has_nobody_in_the_space_takes_the_application_back(
+    hs1: Homeserver, hs2: Homeserver, stamp: str
+) -> None:
+    owner, space_id, _ = community(hs1, stamp, join_mode="approval")
+    rita = hs2.login(f"rita{stamp}")
+
+    def on_hs1(membership: str) -> bool:
+        return owner.membership(space_id, rita.user_id) == membership
+
+    assert rita.knock(space_id, hs1.name, f"朋友介绍的 {stamp}")[0] == 200
+    wait_for("the application on hs1", lambda: on_hs1("knock"), SETTLE_S)
+    # Synapse alone would keep it to hs2; the module tells hs1 before it answers.
+    assert rita.leave(space_id)[0] == 200
+    assert on_hs1("leave")
+    assert rita.knock(space_id, hs1.name, f"还是想加入 {stamp}")[0] == 200
+    wait_for("the second application on hs1", lambda: on_hs1("knock"), SETTLE_S)
+
+
 def test_invalid_writes_of_a_server_without_checks_are_ignored_and_undone(
     hs1: Homeserver, hs2: Homeserver, stamp: str
 ) -> None:
