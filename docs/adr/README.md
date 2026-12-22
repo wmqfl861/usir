@@ -13,7 +13,7 @@
 | --- | --- | --- |
 | [0001](0001-ci-work-package-and-ownership.md) | CI 怎样判断 PR 属于哪个工作包，以及文件归属的规则 | 已采纳 |
 | [0002](0002-community-space-is-the-source-of-truth.md) | 社群的空间是唯一的事实来源：两层校验，被拒的设置改回 | 提议 |
-| [0003](0003-report-evidence-decryption.md) | 举报证据由服务器用举报人提交的密钥解密核对 | 提议 |
+| [0003](0003-report-evidence-decryption.md) | 举报证据由服务器用举报人提交的密钥解密核对，只交被举报的那几条消息各自的密钥 | 提议 |
 | [0004](0004-server-blocking.md) | 屏蔽服务器和互通探测用 Synapse 的模块回调实现，以及它挡不住的范围 | 提议 |
 | [0005](0005-usage-limits.md) | 用量上限由掌握计数的子包执行，低档额度由 governance 统一给出 | 提议 |
 | [0006](0006-three-target-build.md) | 三端编译：aws-lc、一份 SQLCipher、各平台的 libcrypto，以及 App 的打包 | 已采纳 |
@@ -23,5 +23,5 @@
 | [0010](0010-secret-storage-account-data.md) | 密钥存储自己读写账号数据，用 SDK 的密码学；恢复先比对公钥 | 提议 |
 | [0011](0011-relay-traffic-cap.md) | 中继的流量上限：coturn 的流量报告经本机的 Valkey 送到模块，超过上限的会话从 coturn 的本机命令行切断 | 提议 |
 | [0012](0012-push-gateway.md) | 推送网关：一个 Sygnal 负责谷歌、苹果和 UnifiedPush，和官方服务器装在一起，只往名单上的推送服务发 | 提议 |
-| 0013 | 消息是谁发的，按设备的公钥认，不按设备 ID（WP3，在 #477 里） | 占号 |
+| [0013](0013-senders-by-device-key.md) | 消息是谁发的，按设备的公钥认，不按设备 ID | 已采纳 |
 | 0014 | 本地存档：一个账号一个 SQLCipher 文件，消息按时间线的顺序存放，各模块自带升级脚本（WP3） | 占号 |
