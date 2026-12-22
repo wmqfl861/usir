@@ -56,6 +56,14 @@ def diff(base: str, head: str, repo: Path | None = None) -> list[Change]:
     return parse_name_status_z(out)
 
 
+def is_ancestor(commit: str, head: str, repo: Path | None = None) -> bool:
+    """Whether ``head`` contains ``commit``. A commit this clone does not know is not contained."""
+    result = subprocess.run(
+        ["git", "merge-base", "--is-ancestor", commit, head], cwd=repo, capture_output=True
+    )
+    return result.returncode == 0
+
+
 def read_file_at(rev: str, path: str, repo: Path | None = None) -> str | None:
     """Content of ``path`` at ``rev``, or None when it does not exist there."""
     result = subprocess.run(

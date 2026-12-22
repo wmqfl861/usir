@@ -2,8 +2,9 @@
 #
 # Which pipeline runs for which changed paths (see tools/ci/changes.py).
 # Patterns use the same syntax as OWNERS.yaml (tools/ci/pathmatch.py).
-# A change matching `all` runs every pipeline. Pushes to main and manual runs
-# use the same rules; scheduled runs live in their own workflows.
+# A change matching `all` runs every pipeline. A push to main uses the same
+# rules for everything since the last commit whose run passed; a manual run
+# runs every pipeline, and scheduled runs live in their own workflows.
 
 version: 1
 

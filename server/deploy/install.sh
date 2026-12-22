@@ -35,14 +35,23 @@ SYNAPSE_UID=991
 POSTGRES_UID=70
 COTURN_GID=65534
 VALKEY_UID=999
+# Ours: the user compose.yaml runs the push gateway as.
+PUSH_UID=992
 # Ports on the host: the ingress proxy (80, 443), the relay (3478) and, on
 # 127.0.0.1, Caddy's health check, PostgreSQL, Synapse, the relay's statistics
 # (6390) and the relay's command line (5766).
 TCP_PORTS="80 443 3478 2080 5432 8008 6390 5766"
 UDP_PORTS="3478"
+# And the push gateway's, on 127.0.0.1, where there is one.
+PUSH_PORT=5000
 # coturn's traffic reports, the one channel pattern both users of the relay's
 # statistics may use (usir_synapse.relay.traffic.TRAFFIC_PATTERN).
 TRAFFIC_PATTERN='turn/realm/*/user/*/allocation/*/traffic'
+# The app whose pushes the gateway takes (contracts/constants.yaml, app_id).
+DEFAULT_PUSH_APP_ID=org.usir.app
+# The push services it sends to for UnifiedPush: the public ones of the
+# distributors Sunup (Mozilla), gCompat-UP (Google), ntfy and Conversations.
+DEFAULT_PUSH_ENDPOINTS=updates.push.services.mozilla.com,fcm.googleapis.com,ntfy.sh,up.conversations.im
 
 usage() {
   cat <<'EOF'
@@ -79,8 +88,18 @@ usage() {
   --sms-token-file F      存着短信网关令牌的文件。令牌不要写在命令行上
   --sms-signature NAME    短信开头【】里的签名，默认 U社
   --directory-admin yes|no  这台服务器的后台也管理 --directory-url 的目录，默认 no
+  --push-domain NAME      推送网关的域名，比如 push.example.org，也要解析到这台服务器。给了就装推送网关
+  --push-app-id ID        推送网关给哪个 App 推送，默认 org.usir.app
+  --push-fcm-key-file F   谷歌推送的密钥：Firebase 项目的服务账号，下载的 JSON 文件
+  --push-apns-key-file F  苹果推送的密钥：开发者账号里下载的 .p8 文件。下面两个要一起给
+  --push-apns-key-id ID   这个密钥的 Key ID，10 个字符
+  --push-apns-team-id ID  开发者账号的 Team ID，10 个字符
+  --push-endpoints LIST   UnifiedPush 只往这些推送服务发：主机名，用逗号分开，*.example.org 是它的子域名。
+                          默认是几家公开的，给空的值就用默认的
+  --push-contact EMAIL    推送服务找推送网关的运营者用的邮箱，默认 postmaster@<服务器名>
 
---directory-url、--google-client-ids、--apple-client-ids 和 --sms-url 给空的值（""）就去掉以前设置的。
+--directory-url、--google-client-ids、--apple-client-ids、--sms-url、--push-domain 和推送的两个密钥文件，
+给空的值（""）就去掉以前设置的。
 EOF
 }
 
@@ -147,7 +166,9 @@ parse_args() {
     case $1 in
       --domain | --tls | --public-ip | --invites | --smtp-host | --smtp-port | --smtp-security | \
         --smtp-user | --mail-from | --google-client-ids | --apple-client-ids | --sms-url | \
-        --sms-signature | --directory-url | --directory-admin)
+        --sms-signature | --directory-url | --directory-admin | --push-domain | --push-app-id | \
+        --push-fcm-key-file | --push-apns-key-file | --push-apns-key-id | --push-apns-team-id | \
+        --push-endpoints | --push-contact)
         [ $# -ge 2 ] || die "$1 后面要跟一个值" 2
         ARG[$1]=$2
         shift 2
@@ -237,6 +258,12 @@ valid_ipv4() {
   done
 }
 
+# A host name with a dot in it, in lower case.
+domain_name() {
+  [ "${#1}" -le 253 ] &&
+    [[ $1 =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$ ]]
+}
+
 # No quotes, backslashes or line breaks: values are written into .env between
 # single quotes and into YAML between double quotes.
 plain() { [[ $1 != *[\'\"\\]* && $1 != *$'\n'* ]]; }
@@ -251,9 +278,7 @@ load_settings() {
   if [ -n "$stored_domain" ] && [ "$DOMAIN" != "$stored_domain" ]; then
     die "这里装的是 $stored_domain，服务器名装好后不能改。要装另一台，换一个 --home" 2
   fi
-  [ "${#DOMAIN}" -le 253 ] &&
-    [[ $DOMAIN =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$ ]] ||
-    die "服务器名要是一个域名，比如 hs1.example.org：$DOMAIN" 2
+  domain_name "$DOMAIN" || die "服务器名要是一个域名，比如 hs1.example.org：$DOMAIN" 2
 
   TLS=$(pick --tls USIR_TLS acme)
   case $TLS in acme | internal) ;; *) die "--tls 只能是 acme 或 internal" 2 ;; esac
@@ -301,6 +326,7 @@ load_settings() {
     die "读不到 --smtp-password-file：$SMTP_PASSWORD_FILE" 2
   fi
   load_official_settings
+  load_push_settings
 }
 
 # An https URL with a host name, a port and a path at most. No secret belongs in
@@ -362,6 +388,99 @@ load_official_settings() {
   if [ "$DIRECTORY_ADMIN" = yes ] && [ -z "$DIRECTORY_URL" ]; then
     [ -z "${ARG[--directory-admin]:-}" ] || die "--directory-admin yes 要有 --directory-url" 2
     DIRECTORY_ADMIN=no
+  fi
+}
+
+# A string of a small JSON file, named by its key.
+json_string() {
+  sed -n 's/.*"'"$1"'"[[:space:]]*:[[:space:]]*"\([^"\\]*\)".*/\1/p' "$2" | head -n 1
+}
+
+# The Firebase project of a service account's key file, or nothing.
+fcm_project() {
+  local project
+  [ "$(json_string type "$1")" = service_account ] && grep -q '"private_key"' "$1" || return 0
+  project=$(json_string project_id "$1")
+  if [[ $project =~ ^[a-z][a-z0-9.:-]{3,99}$ ]]; then echo "$project"; fi
+}
+
+# Apple's .p8: a private key on P-256. Only its public half is printed and looked at.
+apns_key() { grep -q 'prime256v1' <<<"$(openssl pkey -in "$1" -noout -text_pub 2>/dev/null)"; }
+
+# 1 to 50 push services. The gateway compares each with the host and port of an
+# endpoint, and takes an empty list for "everywhere": a "*" on its own, a host
+# without a dot and an address are not taken, for whoever posts to the gateway
+# names the endpoint, and could have it call this machine and its neighbours.
+push_endpoints() {
+  local entry host port
+  local -a entries
+  [[ $1 != *[[:space:]]* && $1 != *,,* && $1 != ,* && $1 != *, ]] || return 1
+  IFS=, read -r -a entries <<<"$1"
+  [ "${#entries[@]}" -ge 1 ] && [ "${#entries[@]}" -le 50 ] || return 1
+  for entry in "${entries[@]}"; do
+    host=${entry%%:*} port=443
+    [ "$host" = "$entry" ] || port=${entry#*:}
+    domain_name "${host#\*.}" && [[ $port =~ ^[0-9]{1,5}$ ]] &&
+      [ "$((10#$port))" -ge 1 ] && [ "$((10#$port))" -le 65535 ] || return 1
+  done
+}
+
+# The push gateway (docs/adr/0012-push-gateway.md). What is kept is what was
+# given: a later version's defaults then apply. FCM_KEY_FILE and APNS_KEY_FILE
+# are the new key files, "" for the ones in secrets/push; HAS_FCM and HAS_APNS
+# whether the gateway will have such a key.
+load_push_settings() {
+  local option stored_push=$HOME_DIR/secrets/push
+  PUSH_DOMAIN=$(pick --push-domain USIR_PUSH_DOMAIN)
+  PUSH_DOMAIN=${PUSH_DOMAIN,,}
+  PUSH_APP_ID="" PUSH_ENDPOINTS="" PUSH_CONTACT="" PUSH_APNS_KEY_ID="" PUSH_APNS_TEAM_ID=""
+  FCM_KEY_FILE="" APNS_KEY_FILE="" HAS_FCM=0 HAS_APNS=0
+  if [ -z "$PUSH_DOMAIN" ]; then
+    for option in "${!ARG[@]}"; do
+      [[ $option != --push-* || $option = --push-domain || -z ${ARG[$option]} ]] ||
+        die "推送的其他选项要和 --push-domain 一起给" 2
+    done
+    return 0
+  fi
+  domain_name "$PUSH_DOMAIN" && [ "$PUSH_DOMAIN" != "$DOMAIN" ] ||
+    die "--push-domain 要是一个域名，和服务器名不同，比如 push.$DOMAIN：$PUSH_DOMAIN" 2
+  command -v openssl >/dev/null || die "缺少命令 openssl（推送网关的密钥用它）：apt-get install openssl"
+
+  PUSH_APP_ID=$(pick --push-app-id USIR_PUSH_APP_ID)
+  PUSH_ENDPOINTS=$(pick --push-endpoints USIR_PUSH_ENDPOINTS)
+  PUSH_ENDPOINTS=${PUSH_ENDPOINTS,,}
+  PUSH_CONTACT=$(pick --push-contact USIR_PUSH_CONTACT)
+  [[ ${PUSH_APP_ID:-$DEFAULT_PUSH_APP_ID} =~ ^[A-Za-z][A-Za-z0-9_-]*(\.[A-Za-z0-9_-]+)+$ ]] &&
+    [ "${#PUSH_APP_ID}" -le 150 ] ||
+    die "--push-app-id 要是 App 的标识，比如 $DEFAULT_PUSH_APP_ID：$PUSH_APP_ID" 2
+  push_endpoints "${PUSH_ENDPOINTS:-$DEFAULT_PUSH_ENDPOINTS}" ||
+    die "--push-endpoints 要是推送服务的主机名，用逗号分开，可以带端口，*. 只能放在开头，不能是 IP 地址：$PUSH_ENDPOINTS" 2
+  [[ ${PUSH_CONTACT:-postmaster@$DOMAIN} =~ ^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,253}$ ]] ||
+    die "--push-contact 要是一个邮箱地址：$PUSH_CONTACT" 2
+
+  if [ -n "${ARG[--push-fcm-key-file]:-}" ]; then
+    FCM_KEY_FILE=${ARG[--push-fcm-key-file]}
+    [ -r "$FCM_KEY_FILE" ] && [ -n "$(fcm_project "$FCM_KEY_FILE")" ] ||
+      die "--push-fcm-key-file 要是 Firebase 服务账号的密钥，下载的那个 JSON 文件：$FCM_KEY_FILE" 2
+    HAS_FCM=1
+  elif [ -z "${ARG[--push-fcm-key-file]+set}" ] && [ -s "$stored_push/fcm_service_account.json" ]; then
+    HAS_FCM=1
+  fi
+  if [ -n "${ARG[--push-apns-key-file]:-}" ]; then
+    APNS_KEY_FILE=${ARG[--push-apns-key-file]}
+    [ -r "$APNS_KEY_FILE" ] && apns_key "$APNS_KEY_FILE" ||
+      die "--push-apns-key-file 要是苹果推送的密钥，下载的那个 .p8 文件：$APNS_KEY_FILE" 2
+    HAS_APNS=1
+  elif [ -z "${ARG[--push-apns-key-file]+set}" ] && [ -s "$stored_push/apns_key.p8" ]; then
+    HAS_APNS=1
+  fi
+  if [ "$HAS_APNS" = 1 ]; then
+    PUSH_APNS_KEY_ID=$(pick --push-apns-key-id USIR_PUSH_APNS_KEY_ID)
+    PUSH_APNS_TEAM_ID=$(pick --push-apns-team-id USIR_PUSH_APNS_TEAM_ID)
+    [[ $PUSH_APNS_KEY_ID =~ ^[A-Z0-9]{10}$ && $PUSH_APNS_TEAM_ID =~ ^[A-Z0-9]{10}$ ]] ||
+      die "苹果推送的密钥要和 --push-apns-key-id、--push-apns-team-id 一起给，都是 10 个大写字母和数字" 2
+  elif [ -n "${ARG[--push-apns-key-id]:-}${ARG[--push-apns-team-id]:-}" ]; then
+    die "--push-apns-key-id 和 --push-apns-team-id 要和 --push-apns-key-file 一起给" 2
   fi
 }
 
@@ -453,11 +572,27 @@ local_ipv4s() {
 }
 
 dns_ipv4s() {
-  getent ahostsv4 "$DOMAIN" 2>/dev/null | awk '{print $1}' | sort -u || true
+  getent ahostsv4 "$1" 2>/dev/null | awk '{print $1}' | sort -u || true
 }
 
 dns_ipv6s() {
-  getent ahostsv6 "$DOMAIN" 2>/dev/null | awk '$1 !~ /^::ffff:/ {print $1}' | sort -u || true
+  getent ahostsv6 "$1" 2>/dev/null | awk '$1 !~ /^::ffff:/ {print $1}' | sort -u || true
+}
+
+# check_dns NAME IPV4S: warns when what the name resolves to (IPV4S, and its
+# IPv6 addresses) is not this server.
+check_dns() {
+  if [ -n "$2" ] && ! grep -qx "$PUBLIC_IP" <<<"$2"; then
+    warn "域名 $1 的 A 记录是 $(echo "$2" | tr '\n' ' ')，不是 $PUBLIC_IP"
+  fi
+  if [ "$TLS" = acme ]; then
+    local address local_all
+    local_all=$(ip -6 -o addr show scope global 2>/dev/null | awk '{split($4, a, "/"); print a[1]}')
+    for address in $(dns_ipv6s "$1"); do
+      grep -qx "$address" <<<"$local_all" ||
+        warn "域名 $1 的 AAAA 记录 $address 不在这台服务器上。用 IPv6 的设备会连不上，请改正或删掉这条记录"
+    done
+  fi
 }
 
 # PUBLIC_IP: where clients reach the relay. RELAY_IP: the address of this host
@@ -465,7 +600,7 @@ dns_ipv6s() {
 # and then coturn must be told the public one (external-ip).
 find_addresses() {
   local resolved
-  resolved=$(dns_ipv4s)
+  resolved=$(dns_ipv4s "$DOMAIN")
   if [ -z "$PUBLIC_IP" ]; then
     PUBLIC_IP=$(printf '%s\n' "$resolved" | head -n 1)
   fi
@@ -476,16 +611,12 @@ find_addresses() {
     PUBLIC_IP=$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p')
     PUBLIC_IP=${PUBLIC_IP:-127.0.0.1}
   fi
-  if [ -n "$resolved" ] && ! grep -qx "$PUBLIC_IP" <<<"$resolved"; then
-    warn "域名 $DOMAIN 的 A 记录是 $(echo "$resolved" | tr '\n' ' ')，不是 $PUBLIC_IP"
-  fi
-  if [ "$TLS" = acme ]; then
-    local address local_all
-    local_all=$(ip -6 -o addr show scope global 2>/dev/null | awk '{split($4, a, "/"); print a[1]}')
-    for address in $(dns_ipv6s); do
-      grep -qx "$address" <<<"$local_all" ||
-        warn "域名 $DOMAIN 的 AAAA 记录 $address 不在这台服务器上。用 IPv6 的手机会连不上，请改正或删掉这条记录"
-    done
+  check_dns "$DOMAIN" "$resolved"
+  if [ -n "$PUSH_DOMAIN" ]; then
+    resolved=$(dns_ipv4s "$PUSH_DOMAIN")
+    [ -n "$resolved" ] || [ "$TLS" != acme ] ||
+      die "推送网关的域名 $PUSH_DOMAIN 还没有 A 记录。先把它也解析到 $PUBLIC_IP，等几分钟再运行"
+    check_dns "$PUSH_DOMAIN" "$resolved"
   fi
   NAT=0
   if [[ $PUBLIC_IP == 127.* ]] || grep -qx "$PUBLIC_IP" <<<"$(local_ipv4s)"; then
@@ -514,18 +645,23 @@ check_other_install() {
 }
 
 check_ports() {
-  if [ -n "$(docker ps -q --filter label=com.docker.compose.project=usir)" ]; then
-    return 0 # our own containers hold them
+  local ours=(docker ps -q --filter label=com.docker.compose.project=usir)
+  local port taken="" tcp="" udp=""
+  # Our own containers hold them while they run.
+  if [ -z "$("${ours[@]}")" ]; then tcp=$TCP_PORTS udp=$UDP_PORTS; fi
+  if [ -n "$PUSH_DOMAIN" ] &&
+    [ -z "$("${ours[@]}" --filter label=com.docker.compose.service=push)" ]; then
+    tcp+=" $PUSH_PORT"
   fi
+  [ -n "$tcp" ] || return 0
   if ! command -v ss >/dev/null; then
     warn "没有 ss 命令，跳过端口检查"
     return 0
   fi
-  local port taken=""
-  for port in $TCP_PORTS; do
+  for port in $tcp; do
     if port_taken tcp "$port"; then taken+=" TCP $port"; fi
   done
-  for port in $UDP_PORTS; do
+  for port in $udp; do
     if port_taken udp "$port"; then taken+=" UDP $port"; fi
   done
   [ -z "$taken" ] || die "这些端口已经被别的程序占用：$taken。U社 服务器要独占它们"
@@ -538,6 +674,9 @@ prepare_home() {
   install -d -m 0700 "$HOME_DIR/secrets" "$HOME_DIR/data/caddy" "$HOME_DIR/data/caddy-config" "$HOME_DIR/backups"
   install -d -m 0700 -o "$SYNAPSE_UID" -g "$SYNAPSE_UID" "$HOME_DIR/secrets/synapse" "$HOME_DIR/data/synapse"
   install -d -m 0700 -o "$POSTGRES_UID" -g "$POSTGRES_UID" "$HOME_DIR/data/postgres"
+  if [ -n "$PUSH_DOMAIN" ]; then
+    install -d -m 0700 -o "$PUSH_UID" -g "$PUSH_UID" "$HOME_DIR/secrets/push"
+  fi
 }
 
 new_base64_key() { head -c 32 /dev/urandom | base64 -w0 && echo; }
@@ -557,6 +696,14 @@ ensure_secret() {
   fi
   chown "$uid:$gid" "$file"
   chmod 0400 "$file"
+}
+
+# put_secret FILE UID: standard input becomes FILE, which only UID can read.
+put_secret() {
+  (umask 077 && cat >"$1.new")
+  chown "$2:$2" "$1.new"
+  chmod 0400 "$1.new"
+  mv "$1.new" "$1"
 }
 
 ensure_secrets() {
@@ -583,24 +730,16 @@ ensure_secrets() {
   ensure_secret "$synapse/macaroon_secret_key" new_token "$u" "$u"
   ensure_secret "$synapse/form_secret" new_token "$u" "$u"
   # libpq's password file: Synapse's config names it instead of the password.
-  (umask 077 && printf '127.0.0.1:5432:synapse:synapse:%s\n' "$(cat "$s/postgres_password")" >"$synapse/pgpass.new")
-  chown "$u:$u" "$synapse/pgpass.new"
-  chmod 0400 "$synapse/pgpass.new"
-  mv "$synapse/pgpass.new" "$synapse/pgpass"
+  printf '127.0.0.1:5432:synapse:synapse:%s\n' "$(cat "$s/postgres_password")" |
+    put_secret "$synapse/pgpass" "$u"
   if [ -n "$SMTP_PASSWORD_FILE" ]; then
-    (umask 077 && head -n 1 "$SMTP_PASSWORD_FILE" >"$synapse/smtp_password.new")
-    chown "$u:$u" "$synapse/smtp_password.new"
-    chmod 0400 "$synapse/smtp_password.new"
-    mv "$synapse/smtp_password.new" "$synapse/smtp_password"
+    head -n 1 "$SMTP_PASSWORD_FILE" | put_secret "$synapse/smtp_password" "$u"
   fi
   if [ -z "$SMTP_USER" ]; then
     rm -f "$synapse/smtp_password"
   fi
   if [ -n "$SMS_TOKEN_FILE" ]; then
-    (umask 077 && head -n 1 "$SMS_TOKEN_FILE" >"$synapse/sms_token.new")
-    chown "$u:$u" "$synapse/sms_token.new"
-    chmod 0400 "$synapse/sms_token.new"
-    mv "$synapse/sms_token.new" "$synapse/sms_token"
+    head -n 1 "$SMS_TOKEN_FILE" | put_secret "$synapse/sms_token" "$u"
   elif [ "$SMS_URL" != "$(stored USIR_SMS_URL)" ]; then
     # Another gateway, or none any more, never gets the token of the one before.
     rm -f "$synapse/sms_token"
@@ -611,6 +750,40 @@ ensure_secrets() {
   if [ "$DIRECTORY_ADMIN" = yes ]; then
     ensure_secret "$synapse/directory_assertion_key" new_base64_key "$u" "$u"
   fi
+  ensure_push_secrets
+}
+
+new_vapid_key() { openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 2>/dev/null; }
+
+# The push gateway's keys, for its container only. The VAPID key is its own: it
+# signs what goes to the push services of UnifiedPush, and every phone has its
+# subscription tied to the public half, which is in the app. So it is made once
+# (USIR_PUSH_VAPID_KEY in .env), and stays when the gateway goes; the keys of
+# Google and Apple do not.
+PUSH_VAPID_KEY=""
+
+ensure_push_secrets() {
+  local dir=$HOME_DIR/secrets/push u=$PUSH_UID
+  local vapid=$dir/vapid_private_key.pem fcm=$dir/fcm_service_account.json apns=$dir/apns_key.p8
+  PUSH_VAPID_KEY=$(stored USIR_PUSH_VAPID_KEY)
+  if [ -n "$PUSH_DOMAIN" ]; then
+    if [ "$PUSH_VAPID_KEY" = 1 ] && [ ! -s "$vapid" ]; then
+      die "$vapid 不见了。请从备份里恢复它再运行：换一个新的，所有用 UnifiedPush 的手机都收不到推送，要等 App 换上新的公钥。确实找不回来时，从 $HOME_DIR/.env 删掉 USIR_PUSH_VAPID_KEY 这一行再运行，会生成一个新的"
+    fi
+    ensure_secret "$vapid" new_vapid_key "$u" "$u"
+    PUSH_VAPID_KEY=1
+    if [ -n "$FCM_KEY_FILE" ]; then put_secret "$fcm" "$u" <"$FCM_KEY_FILE"; fi
+    if [ -n "$APNS_KEY_FILE" ]; then put_secret "$apns" "$u" <"$APNS_KEY_FILE"; fi
+  fi
+  if [ "$HAS_FCM" = 0 ]; then rm -f "$fcm"; fi
+  if [ "$HAS_APNS" = 0 ]; then rm -f "$apns"; fi
+}
+
+# The public half of the VAPID key as the app wants it (RFC 8292): the point on
+# the curve, uncompressed, in base64url without padding.
+vapid_public_key() {
+  openssl pkey -in "$HOME_DIR/secrets/push/vapid_private_key.pem" -pubout -outform DER |
+    tail -c 65 | base64 -w0 | tr '+/' '-_' | tr -d '='
 }
 
 # The backup key (age). Backups are encrypted to its public half,
@@ -715,7 +888,7 @@ RESTORE_MARK=.restore-unfinished
 # and the image and version (USIR_SYNAPSE_IMAGE, USIR_REVISION), which this run
 # builds and writes anew: until write_env, a docker compose run by hand in the
 # home finds no image to start, rather than one the backup names.
-RESTORED_SETTINGS="DOMAIN TLS SMTP_HOST SMTP_PORT SMTP_SECURITY SMTP_USER MAIL_FROM GOOGLE_CLIENT_IDS APPLE_CLIENT_IDS SMS_URL SMS_SIGNATURE DIRECTORY_URL DIRECTORY_ADMIN EVIDENCE_KEY BACKUP_KEY"
+RESTORED_SETTINGS="DOMAIN TLS SMTP_HOST SMTP_PORT SMTP_SECURITY SMTP_USER MAIL_FROM GOOGLE_CLIENT_IDS APPLE_CLIENT_IDS SMS_URL SMS_SIGNATURE DIRECTORY_URL DIRECTORY_ADMIN PUSH_DOMAIN PUSH_APP_ID PUSH_ENDPOINTS PUSH_CONTACT PUSH_APNS_KEY_ID PUSH_APNS_TEAM_ID PUSH_VAPID_KEY EVIDENCE_KEY BACKUP_KEY"
 
 # --restore goes into an empty --home only (a new disk's lost+found aside), or
 # into one that a restore left half done, which clear_unfinished_restore then
@@ -967,6 +1140,68 @@ EOF
   mv "$file.new" "$file"
 }
 
+# The push gateway's site for the ingress proxy and its own configuration.
+# Without a gateway the site is empty, and compose.yaml does not start one
+# (COMPOSE_PROFILES in .env).
+write_push_config() {
+  local site=$HOME_DIR/config/push.caddy file=$HOME_DIR/config/push.yaml
+  local log=$HOME_DIR/config/usir_push_log.py
+  if [ -z "$PUSH_DOMAIN" ]; then
+    echo "# No push gateway on this server (install.sh --push-domain)." >"$site.new"
+    mv "$site.new" "$site"
+    rm -f "$file" "$log"
+    return
+  fi
+  install -m 0644 "$here/ingress/push.caddy" "$site"
+  install -m 0644 "$here/push/usir_push_log.py" "$log"
+  local app=${PUSH_APP_ID:-$DEFAULT_PUSH_APP_ID} endpoints=${PUSH_ENDPOINTS:-$DEFAULT_PUSH_ENDPOINTS}
+  local platform
+  {
+    cat "$here/push/sygnal.yaml"
+    cat <<EOF
+
+# ---- This server (install.sh) ----
+apps:
+  "$app.unifiedpush":
+    type: webpush
+    vapid_private_key: /run/usir/vapid_private_key.pem
+    vapid_contact_email: "${PUSH_CONTACT:-postmaster@$DOMAIN}"
+    # Never empty: that would mean any host.
+    allowed_endpoints: ["${endpoints//,/\", \"}"]
+    # Three days, as long as a private message waits for its reader by default.
+    ttl: 259200
+EOF
+    if [ "$HAS_FCM" = 1 ]; then
+      cat <<EOF
+  "$app.android":
+    type: gcm
+    api_version: v1
+    project_id: "$(fcm_project "$HOME_DIR/secrets/push/fcm_service_account.json")"
+    service_account_file: /run/usir/fcm_service_account.json
+    send_badge_counts: false
+EOF
+    fi
+    if [ "$HAS_APNS" = 1 ]; then
+      # A build started from Xcode gets tokens of Apple's sandbox.
+      for platform in production sandbox; do
+        cat <<EOF
+  "$app.ios$([ "$platform" = production ] || echo .sandbox)":
+    type: apns
+    platform: $platform
+    keyfile: /run/usir/apns_key.p8
+    key_id: "$PUSH_APNS_KEY_ID"
+    team_id: "$PUSH_APNS_TEAM_ID"
+    topic: "$app"
+    push_type: alert
+    send_badge_counts: false
+EOF
+      done
+    fi
+  } >"$file.new"
+  chmod 0644 "$file.new"
+  mv "$file.new" "$file"
+}
+
 write_turn_config() {
   local file=$HOME_DIR/secrets/turnserver.conf
   {
@@ -1028,6 +1263,15 @@ write_env() {
     printf "USIR_SMS_SIGNATURE='%s'\n" "$SMS_SIGNATURE"
     printf "USIR_DIRECTORY_URL='%s'\n" "$DIRECTORY_URL"
     printf "USIR_DIRECTORY_ADMIN='%s'\n" "$DIRECTORY_ADMIN"
+    printf "USIR_PUSH_DOMAIN='%s'\n" "$PUSH_DOMAIN"
+    printf "USIR_PUSH_APP_ID='%s'\n" "$PUSH_APP_ID"
+    printf "USIR_PUSH_ENDPOINTS='%s'\n" "$PUSH_ENDPOINTS"
+    printf "USIR_PUSH_CONTACT='%s'\n" "$PUSH_CONTACT"
+    printf "USIR_PUSH_APNS_KEY_ID='%s'\n" "$PUSH_APNS_KEY_ID"
+    printf "USIR_PUSH_APNS_TEAM_ID='%s'\n" "$PUSH_APNS_TEAM_ID"
+    printf "USIR_PUSH_VAPID_KEY='%s'\n" "$PUSH_VAPID_KEY"
+    # The services of compose.yaml that not every server has.
+    printf "COMPOSE_PROFILES='%s'\n" "${PUSH_DOMAIN:+push}"
     echo "USIR_EVIDENCE_KEY='1'"
     echo "USIR_BACKUP_KEY='1'"
   } >"$file.new"
@@ -1126,11 +1370,16 @@ compose() {
 }
 
 start() {
-  say "启动服务器（数据库、Synapse、入口代理、中继和它的统计）"
+  say "启动服务器（数据库、Synapse、入口代理、中继和它的统计${PUSH_DOMAIN:+，推送网关}）"
+  if [ -z "$PUSH_DOMAIN" ]; then
+    # `up` leaves a service alone whose profile is off, and its network.
+    compose --profile push rm --stop --force push >/dev/null 2>&1 || true
+    docker network rm usir_push >/dev/null 2>&1 || true
+  fi
   if ! compose up -d --force-recreate --remove-orphans --wait --wait-timeout 300; then
     compose ps || true
     rollback_hint
-    die "有容器没有正常启动。看日志：cd $HOME_DIR && docker compose logs synapse（或者 db、ingress、turn、turn-stats）"
+    die "有容器没有正常启动。看日志：cd $HOME_DIR && docker compose logs synapse（或者 db、ingress、turn、turn-stats${PUSH_DOMAIN:+、push}）"
   fi
 }
 
@@ -1176,6 +1425,25 @@ directory_admin_section() {
     "origins = [\"https://$DOMAIN\"]" "[admin.keys]" "$line"
 }
 
+# What the app's configuration says about the push gateway. No secret.
+push_summary() {
+  local app=${PUSH_APP_ID:-$DEFAULT_PUSH_APP_ID}
+  echo "  推送网关：给 $app 推送。App 的配置里要有："
+  echo "    地址          https://$PUSH_DOMAIN/_matrix/push/v1/notify"
+  echo "    VAPID 公钥    $(vapid_public_key)"
+  echo "    UnifiedPush   $app.unifiedpush"
+  if [ "$HAS_FCM" = 1 ]; then
+    echo "    安卓（谷歌）  $app.android"
+  else
+    echo "    安卓（谷歌）  没有设置谷歌推送的密钥（--push-fcm-key-file）"
+  fi
+  if [ "$HAS_APNS" = 1 ]; then
+    echo "    iOS           $app.ios，从 Xcode 直接装的是 $app.ios.sandbox"
+  else
+    echo "    iOS           没有设置苹果推送的密钥（--push-apns-key-file）"
+  fi
+}
+
 summary() {
   echo
   echo "U社 服务器装好了：https://$DOMAIN"
@@ -1203,6 +1471,7 @@ summary() {
     echo "  这台服务器的后台管理这个目录。目录的配置里要有："
     directory_admin_section
   fi
+  if [ -n "$PUSH_DOMAIN" ]; then push_summary; fi
   echo "  注册要邀请码。关掉：usir-admin config set auth.invite_code_required=false"
   if [ -n "$FIRST_INVITES" ]; then
     echo
@@ -1266,6 +1535,7 @@ main() {
   write_server_yaml
   write_turn_config
   write_stats_config
+  write_push_config
   write_env
   write_admin_command
   if [ -n "$RESTORE_FILE" ]; then
