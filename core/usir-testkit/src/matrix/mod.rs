@@ -93,7 +93,8 @@ use usir_types::error::codes;
 use usir_types::error_codes::USIR_AUTH_LOGIN_NOT_ALLOWED;
 use usir_types::matrix::{
     CreateRoom, DeviceInfo, DeviceTarget, EventEncryption, KeyRule, KeyRuleAlert, Member, Membership, RoomEvent,
-    Session, StateEvent, SyncItem, ToDeviceEvent, ToDeviceReport, codes as matrix_codes, is_plain_to_device_type,
+    Session, StateEvent, SyncItem, ToDeviceEvent, ToDeviceReport, check_encryptable, codes as matrix_codes,
+    is_plain_to_device_type,
 };
 use usir_types::{
     Clock, CryptoGateway, DeviceId, ErrorKind, EventId, MasterKey, MatrixGateway, Result, RoomId, SecretBytes,
@@ -150,6 +151,14 @@ fn key_rule_missing() -> UsirError {
         ErrorKind::Conflict,
         matrix_codes::KEY_RULE_MISSING,
         "the room has no key rule",
+    )
+}
+
+fn room_not_encrypted() -> UsirError {
+    UsirError::new(
+        ErrorKind::Conflict,
+        matrix_codes::ROOM_NOT_ENCRYPTED,
+        "the server shows no encryption for a room that must be encrypted",
     )
 }
 
@@ -697,6 +706,7 @@ impl Server {
                 continue;
             };
             match rule {
+                KeyRule::Unencrypted => {}
                 KeyRule::Community => {
                     for creator in self.creators(room_id) {
                         let Some(account) = self.accounts.get(&creator) else {
@@ -1546,7 +1556,7 @@ impl MatrixGateway for FakeMatrixClient {
         let mut server = self.server.lock();
         let (me, device) = self.me(&server)?;
         match rule {
-            None => return Err(key_rule_missing()),
+            None | Some(KeyRule::Unencrypted) => return Err(key_rule_missing()),
             Some(KeyRule::Direct { .. }) => {
                 return Err(UsirError::invalid_input(
                     "a direct chat never hands over earlier messages",
@@ -1757,8 +1767,8 @@ impl MatrixGateway for FakeMatrixClient {
     }
 
     async fn set_key_rule(&self, room: &RoomId, rule: KeyRule) -> Result<()> {
-        let server = self.server.lock();
-        let (me, _) = self.me(&server)?;
+        let mut server = self.server.lock();
+        let (me, device) = self.me(&server)?;
         if server.membership(room, &me)?.is_none() {
             return Err(not_found(format!("{room} is not known to {me}")));
         }
@@ -1768,7 +1778,10 @@ impl MatrixGateway for FakeMatrixClient {
             ));
         }
         let mut state = self.lock();
-        state.key_rules.insert(room.clone(), rule);
+        let replaced = state.key_rules.insert(room.clone(), rule.clone());
+        if replaced.is_some_and(|earlier| earlier != rule) {
+            server.room_mut(room)?.outbound.remove(&(me, device));
+        }
         state.alerted.retain(|alert| alert_room(alert) != room);
         Ok(())
     }
@@ -1801,26 +1814,28 @@ impl MatrixGateway for FakeMatrixClient {
         let mut server = self.server.lock();
         let (me, device) = self.me(&server)?;
         server.require_joined(room, &me)?;
-        let rule = self.lock().key_rules.get(room).cloned();
-        let keyed: Box<dyn Fn(&UserId) -> bool> = if server.room(room)?.encrypted {
-            match rule {
-                None => return Err(key_rule_missing()),
-                Some(KeyRule::Community) => {
-                    let creators = server.creators(room);
-                    let me = me.clone();
-                    Box::new(move |user| *user == me || !creators.contains(user))
-                }
-                Some(KeyRule::Direct { peer, master_key }) => {
-                    if server.master_key(&peer) != Some(master_key) {
-                        return Err(peer_key_changed());
-                    }
-                    let me = me.clone();
-                    Box::new(move |user| *user == me || *user == peer)
-                }
+        let rule = self.key_rule(room).ok_or_else(key_rule_missing)?;
+        let encrypted = server.room(room)?.encrypted;
+        let keyed: Box<dyn Fn(&UserId) -> bool> = match rule {
+            KeyRule::Unencrypted if encrypted => return Err(key_rule_missing()),
+            KeyRule::Unencrypted => Box::new(|_| true),
+            _ if !encrypted => return Err(room_not_encrypted()),
+            KeyRule::Community => {
+                let creators = server.creators(room);
+                let me = me.clone();
+                Box::new(move |user| *user == me || !creators.contains(user))
             }
-        } else {
-            Box::new(|_| true)
+            KeyRule::Direct { peer, master_key } => {
+                if server.master_key(&peer) != Some(master_key) {
+                    return Err(peer_key_changed());
+                }
+                let me = me.clone();
+                Box::new(move |user| *user == me || *user == peer)
+            }
         };
+        if encrypted {
+            check_encryptable(event_type, &content)?;
+        }
         let outgoing = Outgoing {
             event_type,
             state_key: None,

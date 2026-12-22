@@ -25,7 +25,7 @@
 //! - It sets [`KeyRule::Community`] on every channel the member is in, after
 //!   each start and each join, so that the service account never gets a
 //!   room key, and passes the rule's alerts on for the user. The channels
-//!   of an open community get no rule: they are not encrypted.
+//!   of an open community get [`KeyRule::Unencrypted`].
 //! - When the member joins a room it does not know, it checks whether the
 //!   room is a community's space and follows it if so, for example after an
 //!   invitation was accepted outside the engine.
@@ -1683,14 +1683,19 @@ impl Engine {
         }
     }
 
-    /// The key rule of a channel. None in an open community, whose channels
-    /// are not encrypted. While the settings cannot be read, the channel
-    /// counts as encrypted; so does one that several communities have or
-    /// had, unless all of them are open.
+    /// The key rule of a channel; none for a room that no community has or
+    /// had. The channels of an open community are not encrypted. While the
+    /// settings cannot be read, the channel counts as encrypted; so does one
+    /// that several communities have or had, unless all of them are open.
     fn key_rule(&self, room: &RoomId) -> Option<KeyRule> {
         let inner = self.lock();
-        let mut of = inner.followed.values().filter(|f| f.has_channel(room));
-        (!of.all(|f| f.space.unencrypted())).then_some(KeyRule::Community)
+        let mut of = inner.followed.values().filter(|f| f.has_channel(room)).peekable();
+        of.peek()?;
+        Some(if of.all(|f| f.space.unencrypted()) {
+            KeyRule::Unencrypted
+        } else {
+            KeyRule::Community
+        })
     }
 
     /// Sets the key rule of a channel unless it has the right one. Until the

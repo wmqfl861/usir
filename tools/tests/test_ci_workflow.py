@@ -58,6 +58,59 @@ def test_no_commit_of_main_goes_unchecked() -> None:
     assert "concurrency" not in notify
 
 
+def test_the_install_moves_to_another_runner_when_its_port_is_taken() -> None:
+    """install.sh needs TCP 443, which the platform holds on a few runners (#120). The first
+    job then installs nothing and passes, so the second one has to do all of it, and must not
+    pass without having done it."""
+    jobs = yaml.safe_load((WORKFLOWS / "server.yml").read_text(encoding="utf-8"))["jobs"]
+    first, second = jobs["install"], jobs["install-again"]
+    assert first["outputs"] == {"port_taken": "${{ steps.port.outputs.taken }}"}
+    assert second["needs"] == "install"
+    assert second["if"] == "needs.install.outputs.port_taken == 'true'"
+    assert second["steps"] == first["steps"]
+    assert "env" not in first
+    assert second["env"] == {"LAST_RUNNER": "true"}
+
+    checkout, port, *others = first["steps"]
+    assert checkout["uses"].startswith("actions/checkout@")
+    assert port == {"name": port["name"], "id": "port", "run": "tools/ci/tcp-443.sh"}
+    free = "steps.port.outputs.taken == 'false'"
+    assert {step["if"] for step in others} == {free, "failure()", "always()"}
+
+
+PLATFORM = 'LISTEN 0 4096 *:443 *:* users:(("outbound-proxy",pid=1938,fd=4))\\n'
+
+
+@pytest.mark.parametrize(
+    ("listening", "last_runner", "status", "output"),
+    [
+        ("", {}, 0, "taken=false\n"),
+        ("", {"LAST_RUNNER": "true"}, 0, "taken=false\n"),
+        (PLATFORM, {}, 0, "taken=true\n"),
+        (PLATFORM * 2, {}, 0, "taken=true\n"),
+        (PLATFORM, {"LAST_RUNNER": "true"}, 1, ""),
+    ],
+)
+def test_whether_a_server_can_be_installed_on_a_runner(
+    tmp_path: Path, listening: str, last_runner: dict[str, str], status: int, output: str
+) -> None:
+    sudo = tmp_path / "sudo"
+    sudo.write_text(f"#!/bin/sh\nprintf '{listening}'\n", encoding="utf-8")
+    sudo.chmod(0o755)
+    written = tmp_path / "output"
+    result = subprocess.run(
+        [ROOT / "tools" / "ci" / "tcp-443.sh"],
+        env={"PATH": f"{tmp_path}:/usr/bin:/bin", "GITHUB_OUTPUT": str(written), **last_runner},
+        capture_output=True,
+        text=True,
+    )
+    said = written.read_text(encoding="utf-8") if written.exists() else ""
+    assert (result.returncode, said) == (status, output), result.stderr
+    # Who has the port is on the run's page, in one annotation.
+    assert result.stdout.count("\n") == (1 if listening else 0)
+    assert ("outbound-proxy" in result.stdout) == bool(listening)
+
+
 def _tracked(*pathspecs: str) -> list[str]:
     files = subprocess.run(
         ["git", "ls-files", "-z", "--", *pathspecs], cwd=ROOT, check=True, capture_output=True

@@ -5,11 +5,21 @@
 
 ## 做到哪一步
 
+发消息的保险：该加密的消息，服务器说房间没加密时不发（#402，安全修复，审核线程 2026-12-22 发现）。
+
+- 原来的漏洞：服务器在同步里不给房间的 `m.room.encryption`、单独问时答 404，matrix-sdk 就把房间当成不加密，`send_message` 把私聊的原文发给服务器，也不报错。受邀的一方和换了新手机的一方都会这样，设了 `KeyRule::Direct` 也一样。
+- 接口（C2，`core/usir-types/src/matrix.rs`，形状和 WP6 对过）：加不加密由 `KeyRule` 决定，服务器说了不算。没有规则的房间一律不发（`USIR_MATRIX_KEY_RULE_MISSING`）；`Community` 和 `Direct` 的房间不加密时答新的错误码 `USIR_MATRIX_ROOM_NOT_ENCRYPTED`；新的规则 `KeyRule::Unencrypted` 给自由加入的社群的频道用，房间其实加密了就不发（`USIR_MATRIX_KEY_RULE_MISSING`）。加密的房间里，服务器仍然读得到内容的消息也不收（`check_encryptable`，`InvalidInput`）：`m.reaction`，matrix-sdk 总是不加密地发它；`m.relates_to` 里有事件 ID 和关系种类以外的东西，它整个在密文外面。表情回应要用我们自己的事件类型，表情放在 `m.relates_to` 外面。
+- 房间换成另一条规则时，下一条消息用新的房间密钥（WP5 提出：对方换了密钥，旧的房间密钥还在它旧的备份里）。
+- 加不加密由我们自己问服务器，不用 SDK 的询问：SDK 会把晚到的 404 盖在同步给出的加密上面，服务器掐准时间就能让一条消息发成原文（审核线程复核 #402 时重现）。答 404 只拒绝这一条，下一条再问，所以服务器答错一次不会让私聊一直发不出去。SDK 里会自己去问的五个方法写进了 `core/clippy.toml`，一用就报错。
+- WP6 的引擎给自由加入的社群的频道设 `KeyRule::Unencrypted`（`core/usir-community/src/engine.rs` 的 `key_rule`，和 WP6 商定由这里改）。
+- 收的一边不变：不加密的消息事件照样交给调用方，标着 `EventEncryption::Plain`。私聊里丢掉它们由 WP5 做，频道里标出来由 `conversation` 做。
+- 测试：一致性测试新增 4 个，假实现和本地 Synapse 都跑：`rooms_that_must_be_encrypted_never_send_in_the_clear`、`unencrypted_rooms_send_nothing_once_encrypted`、`messages_the_server_could_read_are_refused`，加上 `another_key_rule_starts_a_new_room_key`；`messages_need_a_key_rule` 改成不加密的房间也要有规则。`core/usir-matrix/tests/requests.rs` 用藏起加密设置、故意晚答、先答错一次的小服务器确认没有一条发成原文。做法和理由见 [ADR 0008](../adr/0008-key-recipient-rules.md)。
+
 matrix-sdk 升到 0.20.1（安全修复）。
 
 - 0.20.0 有六条安全公告（RUSTSEC-2026-0699 到 0704，2026-12-17 公布），`core / deps` 因此拦下所有动到核心库的 PR。0.20.1 只修这六条，源码的改动不到 800 行，存储、备份、房间密钥的分发都没动，ADR 0008、0009、0010 里“升级 SDK 时逐项核对”的各项逐条对过。
 - 和我们有关的两条：建房时要求了加密、服务器却扣下 `m.room.encryption` 时，SDK 会当成没加密的房间、明文发出（0704）；用户身份里多出来的、没核对过的主密钥会被采信（0699）。其余四条在互相验证和高层的恢复接口里，现在没有用到。
-- 测试：新增 `rooms_created_encrypted_never_send_in_the_clear`（`core/usir-matrix/tests/requests.rs`），测试里的小服务器建好房间之后不承认加密，消息不发出；在 0.20.0 上它会失败。
+- 测试：新增 `rooms_created_encrypted_never_send_in_the_clear`（`core/usir-matrix/tests/requests.rs`），测试里的小服务器建好房间之后不承认加密，消息不发出；在 0.20.0 上它会失败。0.20.1 只管这台设备自己建的房间，别人建的见上一项。
 
 第七批：从密钥备份取回房间密钥、删掉别的备份版本（PR 4c：WP4 按 C7 `identity.md` 的“更换密钥的做法”第 5 步换身份要用，恢复以后取回旧消息也用它）。
 
@@ -75,7 +85,7 @@ matrix-sdk 升到 0.20.1（安全修复）。
 
 第一批：密钥接收者的规则。
 
-- 接口（C2，`core/usir-types/src/matrix.rs`）：每个加密房间一条 `KeyRule`，社群的房间是 `Community`（房间的创建者，也就是服务账号，永远收不到房间密钥），私聊是 `Direct { peer, master_key }`（只有登记的对方，而且只在它当前的主密钥是登记的那把时）。没有规则的房间不发任何房间密钥。新增 `set_key_rule`、`key_rule`、`members`（不收窄的成员列表），同步里的 `KeyRuleAlert`（创建者有带密钥的设备、私聊里多出的账号、对方的主密钥变了），错误码 `USIR_MATRIX_KEY_RULE_MISSING` 和 `USIR_MATRIX_PEER_KEY_CHANGED`。私聊里第三个账号的事件不交给调用方。
+- 接口（C2，`core/usir-types/src/matrix.rs`）：每个加密房间一条 `KeyRule`（不加密的房间后来也要有，见最上面一项），社群的房间是 `Community`（房间的创建者，也就是服务账号，永远收不到房间密钥），私聊是 `Direct { peer, master_key }`（只有登记的对方，而且只在它当前的主密钥是登记的那把时）。没有规则的房间不发任何房间密钥。新增 `set_key_rule`、`key_rule`、`members`（不收窄的成员列表），同步里的 `KeyRuleAlert`（创建者有带密钥的设备、私聊里多出的账号、对方的主密钥变了），错误码 `USIR_MATRIX_KEY_RULE_MISSING` 和 `USIR_MATRIX_PEER_KEY_CHANGED`。私聊里第三个账号的事件不交给调用方。
 - 真实实现（`core/usir-matrix`）：包装 matrix-sdk 的状态存储和加密存储，前者让 SDK 挑收件人时只看到规则里的账号，后者在房间密钥发出之前核对每一台收件设备，不对就整个拒绝，什么也不发。不改 SDK。做法、理由和升级 SDK 时要核对的地方见 [ADR 0008](../adr/0008-key-recipient-rules.md)。
 - 假实现（`usir_testkit::matrix::FakeMatrix`）按同样的规则发密钥、报告和过滤。
 - 测试：Matrix 一致性测试新增 4 个，假实现和本地 Synapse 上的真实实现都跑：`messages_need_a_key_rule`、`community_creators_never_get_room_keys`、`direct_chats_keep_third_accounts_out`、`direct_chats_need_the_registered_master_key`。真服务器上的两个对抗测试直接检查创建者和第三个账号没有收到发送方的任何 to-device 消息。`usir-matrix` 的单元测试覆盖加密存储那一道的每种拒绝，其中“服务器替对方换身份”一项用真实的 `OlmMachine` 造出两套交叉签名身份。故意改坏代码复核过这些测试会失败，见 ADR 0008。

@@ -2,23 +2,26 @@
 
 //! What the client makes of a homeserver's answers, against a small server
 //! in the test: no request is retried inside, errors keep the server's code,
-//! with a code of our own only for a refused restricted join, and a room
-//! created encrypted stays encrypted whatever the server says.
+//! with a code of our own only for a refused restricted join, and no message
+//! leaves in the clear because the server hides that a room is encrypted.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
+use std::time::Duration;
 
 use serde_json::json;
-use usir_matrix::{MatrixClient, MatrixConfig};
+use usir_matrix::{KeyRecipients, MatrixClient, MatrixConfig};
 use usir_types::error::codes::{M_FORBIDDEN, M_LIMIT_EXCEEDED};
-use usir_types::matrix::{CreateRoom, Session, codes};
-use usir_types::{DeviceId, ErrorKind, MatrixGateway, RoomId, UserId, UsirError};
+use usir_types::matrix::{CreateRoom, KeyRule, Session, codes};
+use usir_types::{DeviceId, ErrorKind, EventId, MasterKey, MatrixGateway, RoomId, UserId, UsirError};
 
 const VERSIONS: &str =
     r#"{"versions":["v1.1","v1.2","v1.3","v1.4","v1.5","v1.6","v1.7","v1.8","v1.9","v1.10","v1.11","v1.12"]}"#;
+
+const NOT_FOUND: &str = r#"{"errcode":"M_NOT_FOUND","error":"Not found"}"#;
 
 /// The status and the body for a request line.
 type Answers = dyn Fn(&str) -> (u16, &'static str) + Send + Sync;
@@ -106,9 +109,12 @@ fn answer(stream: TcpStream, answers: &Answers, counted: &str, count: &AtomicUsi
 
 /// A client with a restored session on `server`, whose stores live in `dir`.
 async fn client(server: &TestServer, dir: &tempfile::TempDir) -> MatrixClient {
+    client_with(MatrixConfig::new(&server.url, dir.path())).await
+}
+
+async fn client_with(config: MatrixConfig) -> MatrixClient {
     let mut key = [0u8; 32];
     getrandom::fill(&mut key).expect("random store key");
-    let config = MatrixConfig::new(&server.url, dir.path());
     let client = MatrixClient::new(config, &key).await.expect("open the client");
     let session = Session {
         user_id: UserId::new("@alice:example.org"),
@@ -178,37 +184,241 @@ fn restricted_joins_have_their_own_code() {
     });
 }
 
-/// The server creates the room and then claims that it has no
-/// `m.room.encryption`: the room stays encrypted on this device, which asked
-/// for it, and no message leaves in the clear (RUSTSEC-2026-0704). The key
-/// rule check, which only encrypted rooms get, shows that it is.
+/// A server that creates and joins rooms but shows no `m.room.encryption`
+/// for any; it counts the messages sent.
+fn hiding_encryption() -> TestServer {
+    TestServer::new(
+        Arc::new(|request: &str| {
+            if request.contains("/createRoom") || request.contains("/join") {
+                (200, r#"{"room_id":"!room:example.org"}"#)
+            } else {
+                (404, NOT_FOUND)
+            }
+        }),
+        "/send/",
+    )
+}
+
+async fn send_hello(client: &MatrixClient, room: &RoomId) -> Result<EventId, UsirError> {
+    client
+        .send_message(room, "m.room.message", json!({ "msgtype": "m.text", "body": "hello" }))
+        .await
+}
+
+async fn refused(client: &MatrixClient, room: &RoomId) -> UsirError {
+    send_hello(client, room)
+        .await
+        .expect_err("a message that must not go out")
+}
+
+/// A room that this device created encrypted stays encrypted here whatever
+/// the server says (RUSTSEC-2026-0704): even the rule for rooms in the clear
+/// sends nothing.
 #[test]
 fn rooms_created_encrypted_never_send_in_the_clear() {
     usir_testkit::block_on(async {
-        let server = TestServer::new(
-            Arc::new(|request: &str| {
-                if request.contains("/createRoom") {
-                    (200, r#"{"room_id":"!room:example.org"}"#)
-                } else {
-                    (404, r#"{"errcode":"M_NOT_FOUND","error":"Not found"}"#)
-                }
-            }),
-            "/send/",
-        );
+        let server = hiding_encryption();
         let dir = tempfile::tempdir().expect("temporary directory");
         let client = client(&server, &dir).await;
-        let room = client
-            .create_room(CreateRoom {
-                encrypted: true,
-                ..CreateRoom::default()
-            })
+        let request = CreateRoom {
+            encrypted: true,
+            ..CreateRoom::default()
+        };
+        let room = client.create_room(request).await.expect("create the room");
+        client
+            .set_key_rule(&room, KeyRule::Unencrypted)
             .await
-            .expect("create the room");
-        let err = client
-            .send_message(&room, "m.room.message", json!({ "msgtype": "m.text", "body": "hello" }))
-            .await
-            .expect_err("no key rule yet");
-        assert_eq!(err.code, codes::KEY_RULE_MISSING);
+            .expect("set the rule");
+        assert_eq!(refused(&client, &room).await.code, codes::KEY_RULE_MISSING);
         assert_eq!(server.requests(), 0, "nothing was sent");
+    });
+}
+
+/// A room that somebody else created counts as unencrypted when the server
+/// says so, and then nothing goes out in a direct chat.
+#[test]
+fn direct_chats_joined_without_encryption_send_nothing() {
+    usir_testkit::block_on(async {
+        let server = hiding_encryption();
+        let dir = tempfile::tempdir().expect("temporary directory");
+        let client = client(&server, &dir).await;
+        let room = RoomId::new("!room:example.org");
+        client.join(&room).await.expect("join the room");
+        assert_eq!(refused(&client, &room).await.code, codes::KEY_RULE_MISSING);
+        let rule = KeyRule::Direct {
+            peer: UserId::new("@bob:example.org"),
+            master_key: MasterKey::new("bWFzdGVyIGtleSBvZiBib2I"),
+        };
+        client.set_key_rule(&room, rule).await.expect("set the rule");
+        assert_eq!(refused(&client, &room).await.code, codes::ROOM_NOT_ENCRYPTED);
+        assert_eq!(server.requests(), 0, "nothing was sent");
+    });
+}
+
+/// The public cross-signing keys of `@bob:example.org`, made for this test,
+/// as `/keys/query` shows them.
+const BOBS_KEYS: &str = r#"{
+  "device_keys": { "@bob:example.org": {} },
+  "failures": {},
+  "master_keys": { "@bob:example.org": {
+    "user_id": "@bob:example.org",
+    "usage": ["master"],
+    "keys": { "ed25519:iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w" }
+  } },
+  "self_signing_keys": { "@bob:example.org": {
+    "user_id": "@bob:example.org",
+    "usage": ["self_signing"],
+    "keys": { "ed25519:gTl3Dqh9F19Wo1Rmw0x+zMuNipG07jeiXfYPW4/Js5Q": "gTl3Dqh9F19Wo1Rmw0x+zMuNipG07jeiXfYPW4/Js5Q" },
+    "signatures": { "@bob:example.org": {
+      "ed25519:iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w": "NCXk7MsOTXeHrrPCZR6MAQ3L0t9zKTOaGs4Qj+6ZZ1NvSr+5vsMoVfNbpb16JbxoGCDTWQmawxOfH1fqZ0SRDw"
+    } }
+  } }
+}"#;
+const BOBS_MASTER_KEY: &str = "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w";
+
+/// A server with a room for a direct chat with bob. It answers the question
+/// about the room's `m.room.encryption` with `encryption`, shows the event in
+/// every sync, calls `look_up` before it shows bob's keys, and counts the
+/// messages sent in the clear.
+fn direct_chat(
+    encryption: impl Fn() -> (u16, &'static str) + Send + Sync + 'static,
+    look_up: impl Fn() + Send + Sync + 'static,
+) -> TestServer {
+    let answers = move |request: &str| {
+        if request.contains("/state/m.room.encryption") {
+            encryption()
+        } else if request.contains("/sync") {
+            let shown = r#"{"next_batch":"s1","rooms":{"join":{"!room:example.org":{"state":{"events":[
+                {"type":"m.room.encryption","state_key":"","event_id":"$enc","sender":"@bob:example.org",
+                 "origin_server_ts":1,"content":{"algorithm":"m.megolm.v1.aes-sha2"}}
+            ]},"timeline":{"events":[],"limited":false,"prev_batch":"p1"}}}}}"#;
+            (200, shown)
+        } else if request.contains("/keys/query") {
+            look_up();
+            (200, BOBS_KEYS)
+        } else if request.contains("/keys/upload") {
+            (200, r#"{"one_time_key_counts":{"signed_curve25519":50}}"#)
+        } else if request.contains("/members") {
+            (200, r#"{"chunk":[]}"#)
+        } else if request.contains("/join") {
+            (200, r#"{"room_id":"!room:example.org"}"#)
+        } else if request.contains("/send/m.room.encrypted/") {
+            (200, r#"{"event_id":"$encrypted"}"#)
+        } else {
+            (404, NOT_FOUND)
+        }
+    };
+    TestServer::new(Arc::new(answers), "/send/m.room.message/")
+}
+
+/// A client that joined the room of [`direct_chat`] and set its key rule.
+async fn in_direct_chat(server: &TestServer, dir: &tempfile::TempDir) -> (MatrixClient, RoomId) {
+    let config = MatrixConfig {
+        // The account has no cross-signing on this server.
+        key_recipients: KeyRecipients::AllDevices,
+        ..MatrixConfig::new(&server.url, dir.path())
+    };
+    let client = client_with(config).await;
+    let room = RoomId::new("!room:example.org");
+    client.join(&room).await.expect("join the room");
+    let rule = KeyRule::Direct {
+        peer: UserId::new("@bob:example.org"),
+        master_key: MasterKey::new(BOBS_MASTER_KEY),
+    };
+    client.set_key_rule(&room, rule).await.expect("set the rule");
+    (client, room)
+}
+
+/// Something the test and the server's threads wait for.
+#[derive(Default)]
+struct Signal(Mutex<bool>, Condvar);
+
+impl Signal {
+    fn set(&self) {
+        *self.0.lock().expect("signal") = true;
+        self.1.notify_all();
+    }
+
+    fn is_set(&self) -> bool {
+        *self.0.lock().expect("signal")
+    }
+
+    /// Waits for [`Self::set`], but not forever, so that a failure shows.
+    fn wait(&self) {
+        let set = self.0.lock().expect("signal");
+        let limit = Duration::from_secs(5);
+        drop(self.1.wait_timeout_while(set, limit, |set| !*set).expect("signal"));
+    }
+}
+
+/// The server chooses when it answers the question whether a room is
+/// encrypted. Here the first message asks, then a sync shows the encryption,
+/// and while the second message looks up bob, the server answers the first
+/// question: not found. The room stays encrypted all the same, and both
+/// messages go out that way.
+#[test]
+fn a_late_answer_does_not_turn_the_encryption_off() {
+    #[derive(Default)]
+    struct Steps {
+        asked: Signal,
+        second_message: Signal,
+        answered: Signal,
+    }
+    usir_testkit::block_on(async {
+        let steps = Arc::new(Steps::default());
+        let (question, look_up) = (Arc::clone(&steps), Arc::clone(&steps));
+        let server = direct_chat(
+            move || {
+                question.asked.set();
+                question.answered.wait();
+                (404, NOT_FOUND)
+            },
+            move || {
+                if look_up.second_message.is_set() {
+                    look_up.answered.set();
+                    // Time for the client to take the late answer in.
+                    thread::sleep(Duration::from_millis(300));
+                }
+            },
+        );
+        let dir = tempfile::tempdir().expect("temporary directory");
+        let (client, room) = in_direct_chat(&server, &dir).await;
+        let (first, second) = futures::join!(send_hello(&client, &room), async {
+            let question = Arc::clone(&steps);
+            tokio::task::spawn_blocking(move || question.asked.wait())
+                .await
+                .expect("wait for the question");
+            client.sync_once(Duration::ZERO).await.expect("sync");
+            steps.second_message.set();
+            send_hello(&client, &room).await
+        });
+        assert_eq!(server.requests(), 0, "a message went out in the clear");
+        assert_eq!(first, Ok(EventId::new("$encrypted")));
+        assert_eq!(second, Ok(EventId::new("$encrypted")));
+    });
+}
+
+/// One wrong answer does not block a direct chat for good: the next message
+/// asks again, until the answer is yes.
+#[test]
+fn a_wrong_answer_about_the_encryption_is_not_kept() {
+    usir_testkit::block_on(async {
+        let asked = Arc::new(AtomicUsize::new(0));
+        let times = Arc::clone(&asked);
+        let server = direct_chat(
+            move || match times.fetch_add(1, Ordering::SeqCst) {
+                0 => (404, NOT_FOUND),
+                _ => (200, r#"{"algorithm":"m.megolm.v1.aes-sha2"}"#),
+            },
+            || {},
+        );
+        let dir = tempfile::tempdir().expect("temporary directory");
+        let (client, room) = in_direct_chat(&server, &dir).await;
+        assert_eq!(refused(&client, &room).await.code, codes::ROOM_NOT_ENCRYPTED);
+        for _ in 0..2 {
+            assert_eq!(send_hello(&client, &room).await, Ok(EventId::new("$encrypted")));
+        }
+        assert_eq!(asked.load(Ordering::SeqCst), 2);
+        assert_eq!(server.requests(), 0, "a message went out in the clear");
     });
 }

@@ -9,21 +9,23 @@
 //! Synapse.
 //!
 //! Event contents are JSON. Each module parses the events it owns according
-//! to C4; no matrix-sdk or ruma type appears here. Room messages and
-//! to-device messages are always end-to-end encrypted in encrypted rooms and
-//! for every to-device message; only state events go in the clear, as Matrix
+//! to C4; no matrix-sdk or ruma type appears here. Room messages are
+//! end-to-end encrypted except in rooms with [`KeyRule::Unencrypted`], and
+//! to-device messages always are; state events go in the clear, as Matrix
 //! requires.
 //!
 //! # Key recipient rules
 //!
-//! Every encrypted room has a [`KeyRule`], set by the module that owns the
-//! room, which decides who gets its room keys; the server cannot widen it.
-//! In a room of a community the creator, the server's service account,
-//! never gets a room key. In a direct chat only the peer registered by the
-//! caller gets them, and only while the peer's current master key is the
-//! registered one. A room without a rule gets no room keys at all. A sync
-//! reports what the rules guard against as [`SyncItem::KeyRuleAlert`], and
-//! in a direct chat the events of any third account are not passed on. See
+//! Every room that this account sends messages in has a [`KeyRule`], set by
+//! the module that owns the room. It decides whether messages are encrypted
+//! and who gets the room keys; the server can change neither. In a room of
+//! a community the creator, the server's service account, never gets a room
+//! key. In a direct chat only the peer registered by the caller gets them,
+//! and only while the peer's current master key is the registered one. In
+//! both, nothing goes out while the server shows the room without
+//! encryption. Without a rule no message goes out at all. A sync reports
+//! what the rules guard against as [`SyncItem::KeyRuleAlert`], and in a
+//! direct chat the events of any third account are not passed on. See
 //! `docs/adr/0008-key-recipient-rules.md` for how `usir-matrix` enforces
 //! this inside matrix-sdk.
 //!
@@ -47,9 +49,16 @@ use crate::{DeviceId, EventId, MasterKey, Result, RoomId, Timestamp, UserId, Usi
 /// Error codes of [`MatrixGateway`], returned by the real client and the
 /// fake alike. Client codes, never sent by a server.
 pub mod codes {
-    /// An encrypted message cannot go out in a room without a [`super::KeyRule`]:
-    /// nobody would get its room key.
+    /// A message cannot go out in a room without a [`super::KeyRule`],
+    /// encrypted or not. Nor can one in an encrypted room whose rule is
+    /// [`super::KeyRule::Unencrypted`]: nobody would get its room key.
     pub const KEY_RULE_MISSING: &str = "USIR_MATRIX_KEY_RULE_MISSING";
+    /// The room must be encrypted by its [`super::KeyRule`], but the
+    /// account's server shows no `m.room.encryption` for it: the server
+    /// hides it, or the room was never encrypted. The message was not sent,
+    /// because it would have gone out in the clear. The next one asks the
+    /// server again.
+    pub const ROOM_NOT_ENCRYPTED: &str = "USIR_MATRIX_ROOM_NOT_ENCRYPTED";
     /// The peer of a direct chat does not have the master key registered in
     /// its [`super::KeyRule::Direct`], so it gets no room keys; the caller
     /// registers the new key once the user has accepted it.
@@ -126,6 +135,7 @@ pub mod codes {
     /// Every code of this module.
     pub const ALL: &[&str] = &[
         KEY_RULE_MISSING,
+        ROOM_NOT_ENCRYPTED,
         PEER_KEY_CHANGED,
         RESTRICTED_JOIN_DENIED,
         ROOM_KEY_INDEX_UNAVAILABLE,
@@ -145,12 +155,16 @@ pub mod codes {
     ];
 }
 
-/// Who gets the room keys of one encrypted room.
+/// Whether the messages of one room are encrypted, and who gets the room
+/// keys.
 ///
-/// The account's own cross-signed devices always get them. Rules live in
-/// memory: after every start the module that owns a room sets its rule again
-/// (WP5 from the registration of each direct chat, WP6 for the channels of
-/// joined communities), and until then the room gets no room keys.
+/// The rule decides this, never the server: with [`KeyRule::Community`] and
+/// [`KeyRule::Direct`] no message goes out in the clear, whatever the server
+/// says about the room. The account's own cross-signed devices always get
+/// the room keys. Rules live in memory: after every start the module that
+/// owns a room sets its rule again (WP5 from the registration of each direct
+/// chat, WP6 for the channels of joined communities), and until then no
+/// message goes out there.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "kind")]
 pub enum KeyRule {
@@ -169,6 +183,11 @@ pub enum KeyRule {
         /// The peer's master key at registration.
         master_key: MasterKey,
     },
+    /// A room that is meant to be unencrypted: a channel of a community that
+    /// anyone may join. Messages go out in the clear, and there are no room
+    /// keys. If the room is encrypted after all, no message goes out until
+    /// it gets another rule.
+    Unencrypted,
 }
 
 /// Something a sync showed that a [`KeyRule`] guards against. The rule has
@@ -392,6 +411,50 @@ pub struct RoomEvent {
     pub encryption: EventEncryption,
 }
 
+/// The message event types that matrix-sdk sends in the clear even in an
+/// encrypted room, so [`check_encryptable`] refuses them. An encrypted
+/// reaction needs a type of our own, with the emoji outside `m.relates_to`
+/// and another `rel_type` than `m.annotation`, which Synapse takes only with
+/// the emoji inside.
+pub const NEVER_ENCRYPTED_TYPES: &[&str] = &["m.reaction"];
+
+/// Fails with `InvalidInput` when the server could read something of a
+/// message even in an encrypted room: when it has one of the
+/// [`NEVER_ENCRYPTED_TYPES`], or when its `m.relates_to` says more than which
+/// events it relates to and how. Matrix leaves that whole field outside the
+/// ciphertext.
+///
+/// The field may have `event_id`, `rel_type`, `is_falling_back`, and
+/// `m.in_reply_to` with an `event_id`.
+pub fn check_encryptable(event_type: &str, content: &Value) -> Result<()> {
+    if NEVER_ENCRYPTED_TYPES.contains(&event_type) {
+        return Err(UsirError::invalid_input(format!("{event_type} is never encrypted")));
+    }
+    let Some(relation) = content.get("m.relates_to") else {
+        return Ok(());
+    };
+    let only_references = has_only(relation, |field, value| match field {
+        "event_id" | "rel_type" => value.is_string(),
+        "is_falling_back" => value.is_boolean(),
+        "m.in_reply_to" => has_only(value, |field, value| field == "event_id" && value.is_string()),
+        _ => false,
+    });
+    if only_references {
+        Ok(())
+    } else {
+        Err(UsirError::invalid_input(
+            "m.relates_to is never encrypted and may only refer to events",
+        ))
+    }
+}
+
+/// Whether `value` is an object whose fields are all `allowed`.
+fn has_only(value: &Value, allowed: impl Fn(&str, &Value) -> bool) -> bool {
+    value
+        .as_object()
+        .is_some_and(|fields| fields.iter().all(|(field, value)| allowed(field, value)))
+}
+
 /// The to-device message types that are delivered unencrypted, and only
 /// unencrypted: they come from accounts without device keys. Today only C4
 /// `org.usir.community.application_closed`, from the service account of a
@@ -565,8 +628,8 @@ pub trait MatrixGateway: Send + Sync {
     ///
     /// Only in a room whose key rule is [`KeyRule::Community`], and never
     /// to a creator of the room: fails with [`codes::KEY_RULE_MISSING`]
-    /// without a rule and with `InvalidInput` in a direct chat or for a
-    /// creator.
+    /// without a rule or with [`KeyRule::Unencrypted`], and with
+    /// `InvalidInput` in a direct chat or for a creator.
     ///
     /// Hands over nothing, and still invites, while the room's history
     /// visibility is `joined` or `invited` or before this account has set
@@ -660,7 +723,12 @@ pub trait MatrixGateway: Send + Sync {
 
     /// Sets the key rule of `room`, replacing an earlier one. From the next
     /// message on, its room key goes only to the recipients of the new rule;
-    /// an account the new rule leaves out gets no later room key. Fails with
+    /// an account the new rule leaves out gets no later room key. When the
+    /// new rule differs from the one it replaces, that message also starts a
+    /// new room key: after a peer changed its keys, the earlier one may lie
+    /// in a key backup that the peer's old recovery secret still opens. The
+    /// first rule after a start replaces nothing, so call this before you
+    /// store a changed registration, not after. Fails with
     /// `NotFound` while the room, or for [`KeyRule::Community`] its
     /// `m.room.create`, is not known on this device yet: sync first. Fails
     /// with `InvalidInput` when the peer of [`KeyRule::Direct`] is the
@@ -673,13 +741,20 @@ pub trait MatrixGateway: Send + Sync {
     /// Sends a state event.
     async fn send_state(&self, room: &RoomId, event: StateEvent) -> Result<EventId>;
 
-    /// Sends a message event, encrypted if the room is.
+    /// Sends a message event, encrypted unless the room's [`KeyRule`] is
+    /// [`KeyRule::Unencrypted`]. The room key goes only to the recipients of
+    /// the rule.
     ///
-    /// In an encrypted room the room key goes only to the recipients of the
-    /// room's [`KeyRule`]. Fails with [`codes::KEY_RULE_MISSING`] when the
-    /// room has none, and with [`codes::PEER_KEY_CHANGED`] when the peer of
-    /// a direct chat does not have the registered master key, also when that
-    /// shows only while sending; nothing is sent then.
+    /// Sends nothing and fails:
+    /// - with [`codes::KEY_RULE_MISSING`] when the room has no rule, or when
+    ///   its rule is [`KeyRule::Unencrypted`] and the room is encrypted;
+    /// - with [`codes::ROOM_NOT_ENCRYPTED`] when its rule is another one and
+    ///   the server shows the room without encryption;
+    /// - with [`codes::PEER_KEY_CHANGED`] when the peer of a direct chat
+    ///   does not have the registered master key, also when that shows only
+    ///   while sending;
+    /// - with `InvalidInput` in an encrypted room when the server could read
+    ///   something of the message, see [`check_encryptable`].
     async fn send_message(&self, room: &RoomId, event_type: &str, content: Value) -> Result<EventId>;
 
     /// The devices of `user`, asking the server when this device does not
@@ -722,7 +797,10 @@ pub trait MatrixGateway: Send + Sync {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
+    use crate::ErrorKind;
 
     #[test]
     fn session_debug_hides_tokens() {
@@ -740,6 +818,37 @@ mod tests {
     #[test]
     fn rooms_are_encrypted_by_default() {
         assert!(CreateRoom::default().encrypted);
+    }
+
+    #[test]
+    fn relations_only_refer_to_events_in_encrypted_rooms() {
+        let relating = |relation: Value| json!({ "body": "hello", "m.relates_to": relation });
+        for allowed in [
+            json!({ "msgtype": "m.text", "body": "hello", "key": "👍" }),
+            relating(json!({ "rel_type": "m.replace", "event_id": "$a" })),
+            relating(json!({ "m.in_reply_to": { "event_id": "$a" } })),
+            relating(json!({
+                "rel_type": "m.thread",
+                "event_id": "$a",
+                "is_falling_back": true,
+                "m.in_reply_to": { "event_id": "$b" },
+            })),
+        ] {
+            check_encryptable("m.room.message", &allowed).expect("the server learns no content");
+        }
+        for readable in [
+            json!("👍"),
+            json!(["👍"]),
+            json!({ "rel_type": "m.annotation", "event_id": "$a", "key": "👍" }),
+            json!({ "rel_type": "m.reference", "event_id": { "text": "👍" } }),
+            json!({ "rel_type": "m.thread", "event_id": "$a", "is_falling_back": "👍" }),
+            json!({ "m.in_reply_to": { "event_id": "$a", "body": "👍" } }),
+            json!({ "m.in_reply_to": "👍" }),
+        ] {
+            let err = check_encryptable("m.room.message", &relating(readable.clone())).expect_err("readable content");
+            assert_eq!(err.kind, ErrorKind::InvalidInput, "{readable}");
+        }
+        assert!(check_encryptable("m.reaction", &json!({})).is_err());
     }
 
     #[test]
@@ -783,14 +892,11 @@ mod tests {
             master_key: MasterKey::new("key"),
         };
         let json = serde_json::to_value(&rule).unwrap();
-        assert_eq!(
-            json,
-            serde_json::json!({ "kind": "direct", "peer": "@b:s", "master_key": "key" })
-        );
+        assert_eq!(json, json!({ "kind": "direct", "peer": "@b:s", "master_key": "key" }));
         assert_eq!(serde_json::from_value::<KeyRule>(json).unwrap(), rule);
         assert_eq!(
             serde_json::to_value(KeyRule::Community).unwrap(),
-            serde_json::json!({ "kind": "community" })
+            json!({ "kind": "community" })
         );
     }
 

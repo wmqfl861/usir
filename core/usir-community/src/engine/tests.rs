@@ -401,9 +401,11 @@ impl Member {
     }
 }
 
-/// [`Member::rules`] of an encrypted and of an open community.
+/// [`Member::rules`] of an encrypted and of an open community, and before the
+/// engine starts.
 const ENCRYPTED: [Option<KeyRule>; 4] = [const { Some(KeyRule::Community) }; 4];
-const OPEN: [Option<KeyRule>; 4] = [const { None }; 4];
+const OPEN: [Option<KeyRule>; 4] = [const { Some(KeyRule::Unencrypted) }; 4];
+const UNSET: [Option<KeyRule>; 4] = [const { None }; 4];
 
 /// What a test turns on a [`Flaky`] device, and what the device counts.
 #[derive(Clone)]
@@ -811,7 +813,9 @@ async fn a_member_on_another_server_joins_the_channels_itself() {
     bob.settle().await;
     assert_eq!(membership_in(&c.owner, &news, &bob.id).await, Some(Membership::Join));
     assert_eq!(bob.access(&c, "news"), full());
-    assert_eq!(bob.client.key_rule(&news), None);
+    assert_eq!(bob.client.key_rule(&news), Some(KeyRule::Unencrypted));
+    // A room of no community is not the engine's, open or not.
+    assert_eq!(bob.engine.key_rule(&RoomId::new("!elsewhere")), None);
 }
 
 #[tokio::test]
@@ -1253,7 +1257,7 @@ async fn a_restart_sets_the_key_rules_of_a_dissolved_community_too() {
     assert!(matches!(erin.view(&c).state, CommunityState::Dissolved { .. }));
 
     let erin = erin.restart(&c).await;
-    assert_eq!(erin.rules(&c), OPEN);
+    assert_eq!(erin.rules(&c), UNSET);
     erin.engine.start().await.unwrap();
     assert_eq!(erin.rules(&c), ENCRYPTED);
 }
