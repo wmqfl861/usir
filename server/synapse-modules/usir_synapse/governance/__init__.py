@@ -27,7 +27,8 @@ never keeps users' IP addresses. So far:
   server and the directory against one-time pickup tokens, and the reports other
   servers hand over to this one, checked again against this server's copy.
 - ``admin`` and ``actions``: the governance admin API of the block list and the
-  governance log of who changed what.
+  governance log of who changed what, also through the admin endpoints of ``auth``
+  (``hooks.admin_action``).
 - ``accounts``: suspending, restoring and deactivating this server's accounts through
   the admin API; a ban is a suspension and, after the appeal period, a deactivation.
 - ``communities``: closing a community created on this server through the admin API,
@@ -261,6 +262,7 @@ class Governance:
         self.community_guard = CommunityGuard(ctx.api, self.blocked_communities, ctx.tasks)
         self.policy = GovernancePolicy(self.servers, self.blocked_communities)
         self.log = ActionLog(ctx.api, ctx.clock_ms)
+        ctx.hooks.admin_action.register(OWNER, self.log.record_from)
         self.accounts = Accounts(
             ctx.api,
             ctx.admin,

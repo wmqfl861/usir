@@ -15,17 +15,22 @@ from using the cookie (common.router, ``Access.ADMIN``), and from logging a brow
 into a session of their choosing (``Access.ADMIN_LOGIN``).
 
 Without an admin link key no session can start: every admin call answers 401.
+
+Every change goes into the governance log with the session's actor (``hooks.admin_action``):
+``invite.create`` and ``invite.revoke`` with the first group of the code, never the whole
+code, and ``config.set`` with the key of each tunable and its new value.
 """
 
 from __future__ import annotations
 
 import hashlib
 import hmac
+import json
 import logging
 import re
 import secrets
 import struct
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -33,7 +38,7 @@ from synapse.module_api.errors import Codes, SynapseError
 
 from usir_synapse.auth import payload
 from usir_synapse.auth.identities import SecretKey
-from usir_synapse.auth.invites import InviteCodes
+from usir_synapse.auth.invites import InviteCodes, display, normalize
 from usir_synapse.auth.nonces import Nonces
 from usir_synapse.common.error_codes import USIR_ADMIN_SESSION_INVALID
 from usir_synapse.common.errors import UsirError
@@ -186,6 +191,7 @@ class AdminApi:
         server_name: str,
         clock_ms: Callable[[], int],
         limit: Callable[[str, str, Limit], Any],
+        record: Callable[[str, str, str, str | None], Awaitable[None]],
     ) -> None:
         self._router = router
         self._sessions = sessions
@@ -196,6 +202,7 @@ class AdminApi:
         self._server_name = server_name
         self._clock_ms = clock_ms
         self._limit = limit
+        self._record = record
 
     def setup(self) -> None:
         self._router.install_admin_sessions(self._sessions, owner=OWNER)
@@ -289,12 +296,15 @@ class AdminApi:
         expires_ts = _optional_int(body, "expires_ts", self._clock_ms() + 1, 2**53)
         invite = await self._invites.create(max_uses=max_uses, expires_ts=expires_ts)
         logger.info("admin %s issued an invite code", _actor(call))
+        await self._record(_actor(call), "invite.create", _first_group(invite.code), None)
         return 200, invite.body()
 
     async def revoke_invite(self, call: Call) -> tuple[int, dict[str, Any]]:
-        if not await self._invites.revoke(call.params["code"]):
+        code = call.params["code"]
+        if not await self._invites.revoke(code):
             raise SynapseError(404, "no such invite code", Codes.NOT_FOUND)
         logger.info("admin %s revoked an invite code", _actor(call))
+        await self._record(_actor(call), "invite.revoke", _first_group(code), None)
         return 200, {"v": 1}
 
     # -- tunables --------------------------------------------------------------------
@@ -313,6 +323,8 @@ class AdminApi:
         except TunableError as e:
             raise SynapseError(400, str(e), Codes.INVALID_PARAM) from None
         logger.info("admin %s changed %s", _actor(call), ", ".join(sorted(changed)) or "nothing")
+        for key, value in sorted(changed.items()):
+            await self._record(_actor(call), "config.set", key, json.dumps(value))
         return 200, self._config()
 
     def _config(self) -> dict[str, Any]:
@@ -342,6 +354,11 @@ def config_body(tunables: Tunables) -> dict[str, Any]:
 
 def _actor(call: Call) -> str:
     return call.admin.actor if call.admin is not None else "?"
+
+
+def _first_group(code: str) -> str:
+    """Names an invite code in the governance log without giving it away."""
+    return display(normalize(code) or "").split("-")[0]
 
 
 def _query(call: Call, name: str) -> str | None:

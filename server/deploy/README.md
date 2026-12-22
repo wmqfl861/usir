@@ -100,7 +100,14 @@ usir-admin config set relay.max_file_mib=200  # 经中继的单个文件的上�
 
 ### 网页后台
 
-网页后台在 `https://<服务器名>/admin/`。用 `usir-admin link --name <你的名字>` 签发一次性的登录链接，15 分钟内有效，在浏览器里打开它就登录了。名字记进治理日志。
+网页后台在 `https://<服务器名>/admin/`。用 `usir-admin link --name <你的名字>` 签发一次性的登录链接，15 分钟内有效，在浏览器里打开它就登录了。
+
+经后台和 `usir-admin` 做的每一次改动都记进治理日志，写明时间、谁做的（链接上的名字，命令行默认是 `cli`，用 `--name` 改）、做了什么、对什么做的：暂停和停用账号、屏蔽服务器和社群、处理举报、发公告、发放和撤销邀请码、改可调数值等等。网页上还看不到它，先在数据库里看：
+
+```sh
+cd /opt/usir && sudo docker compose exec db psql -U synapse -d synapse -c \
+  "SELECT to_timestamp(ts / 1000), actor, action, target, note FROM usir_governance_actions ORDER BY action_id DESC LIMIT 50"
+```
 
 ### 自检
 

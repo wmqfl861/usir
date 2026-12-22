@@ -3,8 +3,8 @@
 
 Rows go to ``usir_governance_actions``; the Synapse log gets one line per action
 without the note. ``actor`` is the name from the admin session's login link
-(admin-auth.yaml). Targets are server names, room IDs or account IDs, never message
-content or addresses.
+(admin-auth.yaml). Targets are server names, room IDs, account IDs, the first group of
+an invite code or the key of a tunable, never message content or addresses.
 """
 
 from __future__ import annotations
@@ -72,6 +72,10 @@ class ActionLog:
         await self._db.run_db_interaction("usir_governance_action_record", _insert_txn, row)
         logger.info("admin %s: %s %s", actor, action, target)
         return row
+
+    async def record_from(self, actor: str, action: str, target: str, note: str | None) -> None:
+        """The handler of ``hooks.admin_action``: what other sub-packages' endpoints did."""
+        await self.record(actor, action, target, note)
 
     async def recent(self, limit: int = 100) -> list[Action]:
         return await self.page(None, None, limit)
