@@ -3,7 +3,7 @@
 openapi: 3.1.0
 info:
   title: U社 public API - version, listing and report hand-over
-  version: 0.3.0
+  version: 0.4.0
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -112,9 +112,9 @@ paths:
         After the fetch, this server keeps the report only if it concerns this server: a
         community created here (target.community.server_name), or a DM whose user_id is
         an account here, in a room this server has. It checks the evidence again
-        against its own copy, megolm with the handed-over session_key and room as
-        stored, and records itself as verified_by; the session keys are deleted after
-        the check. megolm evidence without a session_key keeps the reporting server's
+        against its own copy, megolm with the handed-over message_key and room as
+        stored, and records itself as verified_by; the message keys are deleted after
+        the check. megolm evidence without a message_key keeps the reporting server's
         result, with verified_by from_server; direct evidence stays unverified. The
         report is listed with origin inbound (admin-governance.yaml).
       security: []
@@ -155,7 +155,7 @@ paths:
         server the report came from. For a DM the recipient can still tell who reported,
         because a DM has two members; the app says so before the report is sent.
         content is there when the reporting server keeps it (its evidence key,
-        admin-governance.yaml decryptReportEvidence). Megolm session keys are in the
+        admin-governance.yaml decryptReportEvidence). Megolm message keys are in the
         copy for the community's server or the other account's server, which hold the
         room and check the evidence against their own copy, then discard the keys;
         never in the copy for the directory. The reporting server keeps the keys only in
@@ -221,10 +221,10 @@ components:
       type: object
       description: >
         One reported event or direct message after checking. megolm: decrypted with the
-        reporter's session key and checked (key matches the event's session_id, Ed25519
-        signature and MAC of the stored ciphertext, room_id inside the plaintext).
-        room: read from the server's own copy of an unencrypted room. direct: a message
-        that went over a direct connection, which no server has, so it is only a lead.
+        message key the reporter handed over and checked (client-governance.yaml,
+        MegolmEvidence). room: read from the server's own copy of an unencrypted room.
+        direct: a message that went over a direct connection, which no server has, so it
+        is only a lead.
       required: [type, status]
       properties:
         type: {enum: [megolm, room, direct]}
@@ -250,10 +250,12 @@ components:
         content:
           type: object
           description: >
-            The event content: decrypted for megolm, as stored for room. For direct, an
-            object with body only. Absent when the status is failed or not_found, and in
-            the reporting server's own report details, where only decryptReportEvidence
-            (admin-governance.yaml) shows it.
+            The event content: decrypted for megolm, as stored for room. The decrypted
+            content of an event that relates to another one, such as an edit, has the
+            m.relates_to of the stored event, which is not encrypted, unless it has its
+            own. For direct, an object with body only. Absent when the status is failed or
+            not_found, and in the reporting server's own report details, where only
+            decryptReportEvidence (admin-governance.yaml) shows it.
           additionalProperties: true
         failure:
           type: string
@@ -261,22 +263,22 @@ components:
           description: >
             failed only: which check failed, a fixed word. redacted: the sender redacted
             the event, so the server holds it without content. encrypted: an encrypted
-            event cited as room evidence. not_encrypted, not_megolm, other_session: the
-            event is not of the key's Megolm session. before_export: the key starts after
-            the event's message index. bad_signature, bad_mac: the ciphertext was not made
-            by the session or does not fit the key. bad_ciphertext, bad_padding,
-            plaintext_not_json, plaintext_not_event, other_room: the decrypted message is
-            broken or names another room. not_base64, index_out_of_range and the words
-            starting with message_: the stored message is not in the Megolm format. New
-            words may be added.
+            event cited as room evidence. not_encrypted, not_megolm: the event is not
+            encrypted with Megolm. bad_session_id: its session_id is no public key.
+            bad_signature: the ciphertext was not made by the session its session_id
+            names. bad_mac: the message_key is not the key of this message.
+            bad_ciphertext, bad_padding, plaintext_not_json, plaintext_not_event,
+            other_room: the decrypted message is broken or names another room. not_base64
+            and the words starting with message_: the stored message is not in the Megolm
+            format. New words may be added.
         from:
           description: direct only. Who wrote the message.
           enum: [reported, reporter]
         ts:
           description: direct only. When the reporter's app received or sent it.
           $ref: 'common.yaml#/components/schemas/TsMs'
-        session_key:
+        message_key:
           description: >
             megolm only, and only in the copy for a homeserver that holds the room: the
-            reporter's exported session key (client-governance.yaml, MegolmEvidence).
-          $ref: 'common.yaml#/components/schemas/B64url'
+            key of this one message, as the reporter handed it over.
+          $ref: 'client-governance.yaml#/components/schemas/MegolmMessageKey'

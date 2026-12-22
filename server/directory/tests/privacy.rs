@@ -3,7 +3,7 @@
 //! Acceptance 5, the privacy half: after a full listing loop, neither the
 //! database nor the log (with the production log filter) contains an account
 //! ID or an address. A report in the queue names the senders of the reported
-//! messages and nobody else: never the reporter, and neither the session keys
+//! messages and nobody else: never the reporter, and neither the message keys
 //! nor the pickup token are kept or logged. The operators' decisions are kept
 //! with their backend session, but the log has neither the assertions nor the
 //! operators' notes. One test per binary, because it installs the global log
@@ -85,7 +85,7 @@ async fn no_accounts_or_addresses_in_database_or_log() {
         &spaces[1],
         "@spammer:hs1.usir.test",
     );
-    copy["report"]["evidence"][0]["session_key"] = serde_json::json!("c2Vzc2lvbi1rZXk");
+    copy["report"]["evidence"][0]["message_key"] = json!(MESSAGE_KEY);
     copy["report"]["reporter"] = serde_json::json!("@reporter-1:hs1.usir.test");
     hs1.offer(&report_id(1), &token(1), Answer::Json(copy));
     assert_eq!(
@@ -178,7 +178,7 @@ async fn no_accounts_or_addresses_in_database_or_log() {
     for (what, text) in [("report queue", &reports), ("log", &log)] {
         for needle in [
             "@reporter-",
-            "c2Vzc2lvbi1rZXk",
+            MESSAGE_KEY,
             secret.as_str(),
             "127.0.0.1",
             "::1",

@@ -25,6 +25,7 @@ from wp10_report_fakes import (
     community,
     direct,
     dm,
+    key_of,
     megolm,
     report_body,
     room,
@@ -83,7 +84,7 @@ def test_a_report_shows_the_check_results_without_content(world: World) -> None:
     for evidence in report["evidence"]:
         assert evidence["status"] == "verified" and evidence["sender"] == CAROL
         assert "content" not in evidence and "event_type" not in evidence
-        assert "session_key" not in evidence
+        assert "message_key" not in evidence
     for absent in ("evidence_viewed_ts", "resolution", "source_report_id"):
         assert absent not in report
 
@@ -129,7 +130,7 @@ def test_decrypting_shows_the_content_and_is_recorded(world: World) -> None:
     assert evidence[0]["event_type"] == "m.room.message"
     assert evidence[0]["content"] == {"msgtype": "m.text", "body": "测试消息 3"}
     assert evidence[1]["content"]["body"] == "测试消息 4"
-    assert all("session_key" not in e for e in evidence)
+    assert all("message_key" not in e for e in evidence)
     assert get(world, report_id)["evidence_viewed_ts"] == world.api.clock.now_ms
     assert world.actions() == [("ak", "report.view_evidence", report_id, None)]
 
@@ -343,4 +344,4 @@ def test_a_report_seen_from_both_sides(world: World) -> None:
         (e.get("event_id"), e["status"]) for e in answer["evidence"]
     ]
     assert report["target"]["community"]["server_name"] == THERE
-    assert A["exports"]["3"] not in str(report)
+    assert key_of(A, 3) not in str(report)

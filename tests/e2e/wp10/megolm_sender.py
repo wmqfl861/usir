@@ -1,14 +1,15 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""The sending side of Megolm, for the report check (reports.py): a new session, its
-messages and exports of it. Runs inside the hs1 container, which has ``cryptography``
-and the module (its ratchet and key derivation, usir_synapse.governance.megolm):
+"""The app's side of a reported Megolm message, for the report checks (reports.py,
+handover.py): a new session, its messages and the key of each. ``megolm_session`` in
+devenv.py runs it in the hs1 container, which has ``cryptography``, with the request on
+stdin: ``{"events": [<plaintext event>...]}``. The answer is ``{"session_id",
+"ciphertexts", "message_keys"}``: message i is encrypted at index i, and its key is
+what the app hands over when that message is reported (MegolmMessageKey in
+contracts/http/client-governance.yaml).
 
-    docker compose ... exec -T hs1 python3 - < megolm_sender.py
-
-Reads a JSON request on stdin, ``{"events": [<plaintext event>...], "export_at":
-[<index>...]}``, and writes ``{"session_id", "ciphertexts", "exports"}``: message i is
-encrypted at index i. Only for testing: the session is random and thrown away. That the
-module's Megolm agrees with another implementation is checked against vodozemac in
+Only for testing: the session is random and thrown away. It has none of the module's
+code, so the two sides of the format do not come from one place. That both agree with
+another implementation is checked against vodozemac in
 server/synapse-modules/tests/governance/test_megolm.py.
 """
 
@@ -18,23 +19,21 @@ import json
 import secrets
 import sys
 
-from cryptography.hazmat.primitives import padding, serialization
+from cryptography.hazmat.primitives import hashes, padding, serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+from cryptography.hazmat.primitives.kdf.hkdf import HKDFExpand
 
-from usir_synapse.governance.megolm import MAC_BYTES, advance, message_keys
+MAC_BYTES = 8
 
 
 def varint(value):
     out = bytearray()
-    while True:
-        byte = value & 0x7F
+    while value > 0x7F:
+        out.append(value & 0x7F | 0x80)
         value >>= 7
-        if value:
-            out.append(byte | 0x80)
-        else:
-            out.append(byte)
-            return bytes(out)
+    out.append(value)
+    return bytes(out)
 
 
 def b64(data):
@@ -46,30 +45,32 @@ def b64url(data):
 
 
 def main():
-    request = json.load(sys.stdin)
-    ratchet = tuple(secrets.token_bytes(32) for _ in range(4))
+    events = json.load(sys.stdin)["events"]
+    if len(events) > 256:
+        raise SystemExit("only the last part of the ratchet moves here: 256 messages at most")
+    ratchet = [secrets.token_bytes(32) for _ in range(4)]
     signing = Ed25519PrivateKey.generate()
     public = signing.public_key().public_bytes(
         serialization.Encoding.Raw, serialization.PublicFormat.Raw
     )
-    ciphertexts = []
-    for index, event in enumerate(request["events"]):
-        keys = message_keys(advance(ratchet, 0, index))
+    ciphertexts, message_keys = [], []
+    for index, event in enumerate(events):
+        # HKDF-SHA-256 in its two halves: what the first extracts is the message's key.
+        key = hmac.digest(bytes(32), b"".join(ratchet), "sha256")
+        keys = HKDFExpand(hashes.SHA256(), 80, b"MEGOLM_KEYS").derive(key)
+        aes_key, mac_key, iv = keys[:32], keys[32:64], keys[64:]
         padder = padding.PKCS7(128).padder()
         padded = padder.update(json.dumps(event).encode()) + padder.finalize()
-        encryptor = Cipher(algorithms.AES(keys.aes_key), modes.CBC(keys.iv)).encryptor()
+        encryptor = Cipher(algorithms.AES(aes_key), modes.CBC(iv)).encryptor()
         ciphertext = encryptor.update(padded) + encryptor.finalize()
         body = bytes([3, 0x08]) + varint(index) + b"\x12" + varint(len(ciphertext)) + ciphertext
-        mac = hmac.digest(keys.mac_key, body, "sha256")[:MAC_BYTES]
-        ciphertexts.append(b64(body + mac + signing.sign(body + mac)))
-    exports = {}
-    for index in request["export_at"]:
-        parts = advance(ratchet, 0, index)
-        exports[str(index)] = b64url(
-            bytes([1]) + index.to_bytes(4, "big") + b"".join(parts) + public
-        )
+        signed = body + hmac.digest(mac_key, body, "sha256")[:MAC_BYTES]
+        ciphertexts.append(b64(signed + signing.sign(signed)))
+        message_keys.append(b64url(key))
+        ratchet[3] = hmac.digest(ratchet[3], b"\x03", "sha256")
     json.dump(
-        {"session_id": b64(public), "ciphertexts": ciphertexts, "exports": exports}, sys.stdout
+        {"session_id": b64(public), "ciphertexts": ciphertexts, "message_keys": message_keys},
+        sys.stdout,
     )
 
 

@@ -281,7 +281,7 @@ function report(overrides: Partial<DirectoryReport> = {}): DirectoryReport {
           sender: "@bob:hs1.usir.test",
           content: { msgtype: "m.text", body: "先转账再入群" },
         },
-        { type: "megolm", status: "failed", failure: "before_export", event_id: "$e2" },
+        { type: "megolm", status: "failed", failure: "bad_mac", event_id: "$e2" },
       ],
     },
     ...overrides,
@@ -307,7 +307,7 @@ describe("the directory's reports", () => {
     expect(root.textContent).toContain(D.comment("骗钱"));
     expect(root.textContent).toContain("先转账再入群");
     expect(root.textContent).toContain(EVIDENCE_LABELS.verified);
-    expect(root.textContent).toContain(`${EVIDENCE_LABELS.failed} (before_export)`);
+    expect(root.textContent).toContain(`${EVIDENCE_LABELS.failed} (bad_mac)`);
     expect(root.textContent).toContain("夜跑团");
     expect(root.textContent).not.toContain("r_xxxxxxxxxxxxxxxxxxxxxx");
 

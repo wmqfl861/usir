@@ -10,7 +10,8 @@ report from a user of this server. Before it answers, the module
   reporter and the other account, outside every community. Otherwise 400
   ``USIR_GOVERNANCE_TARGET_INVALID``;
 - checks that the cited rooms belong to the target, then every cited event against its
-  own copy (``evidence``); the reporter's session keys serve only that check;
+  own copy (``evidence``); the message keys the reporter hands over serve only that
+  check;
 - keeps the report in ``usir_governance_reports``: the check results in the clear, what
   they revealed sealed with the evidence key (``evidence.EvidenceKey``). Without a
   configured key only the results are kept.
@@ -97,7 +98,7 @@ if TYPE_CHECKING:
     from usir_synapse.common.router import Router
     from usir_synapse.common.tunables import Tunables
     from usir_synapse.governance.actions import ActionLog
-    from usir_synapse.governance.megolm import ExportedSession
+    from usir_synapse.governance.megolm import MessageKey
 
 logger = logging.getLogger(__name__)
 
@@ -661,24 +662,22 @@ class ServerPolicy(Protocol):
 class HandoverPlanner(Protocol):
     """``handover.Handovers``: the hand-overs of a new report."""
 
-    def plan(
-        self, report: Report, sessions: Sequence[ExportedSession | None]
-    ) -> list[tuple[Any, ...]]:
-        """The rows to write with the report; ``sessions`` has one entry per result."""
+    def plan(self, report: Report, keys: Sequence[MessageKey | None]) -> list[tuple[Any, ...]]:
+        """The rows to write with the report; ``keys`` has one entry per result."""
 
     def kick(self) -> None:
         """Announce what is due, soon."""
 
 
-def sessions_of(entries: Iterable[Submission]) -> list[ExportedSession | None]:
-    """The session key behind each result of ``check_evidence``, in its order."""
-    sessions: list[ExportedSession | None] = []
+def keys_of(entries: Iterable[Submission]) -> list[MessageKey | None]:
+    """The message key behind each result of ``check_evidence``, in its order."""
+    keys: list[MessageKey | None] = []
     for entry in entries:
         if isinstance(entry, EventsSubmission):
-            sessions.extend(entry.session for _ in entry.event_ids)
+            keys.extend(cited.key for cited in entry.events)
         else:
-            sessions.extend(None for _ in entry.messages)
-    return sessions
+            keys.extend(None for _ in entry.messages)
+    return keys
 
 
 class Reports:
@@ -764,8 +763,8 @@ class Reports:
         )
         rows: list[tuple[Any, ...]] = []
         if recipients and self.handovers is not None:
-            # The session keys go on, in memory only, to the server holding the room.
-            rows = self.handovers.plan(report, sessions_of(entries))
+            # The message keys go on, in memory only, to the server holding the room.
+            rows = self.handovers.plan(report, keys_of(entries))
         await self.store.insert(report, rows)
         if rows and self.handovers is not None:
             self.handovers.kick()

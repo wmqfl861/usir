@@ -12,7 +12,7 @@
 //! that server knows no such token.
 //!
 //! Tokens are held in memory only, until their pickup. The queue keeps the
-//! details field by field as the contract has them: session keys, which the
+//! details field by field as the contract has them: message keys, which the
 //! copy for the directory never has, and anything else are left out. Nothing in
 //! a copy names the reporter. The log has the directory's report IDs, counts
 //! and fixed words only, never a server name, a token or content.
@@ -328,7 +328,7 @@ pub fn check_copy(body: &[u8], a: &Announcement) -> Result<Details, &'static str
     let mut keys_left_out = 0;
     for item in evidence {
         let item = item.as_object().ok_or("copy_evidence")?;
-        if item.contains_key("session_key") {
+        if item.contains_key("message_key") {
             keys_left_out += 1;
         }
         results.push(Value::Object(check_result(item)?));
@@ -348,7 +348,7 @@ pub fn check_copy(body: &[u8], a: &Announcement) -> Result<Details, &'static str
 /// A check of one optional field.
 type Check = fn(&Value) -> bool;
 
-/// One EvidenceResult, with the fields of the contract and never a session key.
+/// One EvidenceResult, with the fields of the contract and never a message key.
 fn check_result(item: &Map<String, Value>) -> Result<Map<String, Value>, &'static str> {
     const INVALID: &str = "copy_evidence";
     let kind = item
@@ -709,7 +709,7 @@ mod tests {
                  "room_id": "!chat:hs2.usir.test", "event_id": "$a1", "sender": "@bob:hs2.usir.test",
                  "origin_server_ts": 1_765_900_000_000_i64, "event_type": "m.room.message",
                  "content": {"msgtype": "m.text", "body": "辱骂"}},
-                {"type": "megolm", "status": "failed", "failure": "before_export",
+                {"type": "megolm", "status": "failed", "failure": "bad_mac",
                  "room_id": "!chat:hs2.usir.test", "event_id": "$a0"},
                 {"type": "room", "status": "not_found", "room_id": "!chat:hs2.usir.test", "event_id": "$gone"},
                 {"type": "direct", "status": "unverified", "from": "reported", "ts": 5, "content": {"body": "等着"}},
@@ -754,7 +754,7 @@ mod tests {
         assert!(!is_pickup_token(&"a".repeat(42)));
         assert!(!is_pickup_token(&format!("{}=", "a".repeat(42))));
         assert!(
-            is_word("before_export")
+            is_word("plaintext_not_json")
                 && !is_word("Bad")
                 && !is_word("")
                 && !is_word(&"a".repeat(33))
@@ -777,8 +777,8 @@ mod tests {
     }
 
     #[test]
-    fn session_keys_the_reporter_and_unknown_fields_are_left_out() {
-        let mut body = adding(copy(), "/report/evidence/0", "session_key", json!("a2V5"));
+    fn message_keys_the_reporter_and_unknown_fields_are_left_out() {
+        let mut body = adding(copy(), "/report/evidence/0", "message_key", json!("a2V5"));
         body = adding(body, "/report", "reporter", json!("@alice:hs1.usir.test"));
         body = adding(body, "/report/evidence/1", "extra", json!(1));
         body = adding(body, "/report", "extra", json!({"x": 1}));

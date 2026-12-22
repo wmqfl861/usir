@@ -3,7 +3,7 @@
 openapi: 3.1.0
 info:
   title: U社 client API - reports and directory
-  version: 0.4.0
+  version: 0.5.0
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -48,8 +48,8 @@ paths:
         space, the rooms its m.space.child events list and the rooms whose org.usir.channel
         or m.space.parent names it), direct evidence only from a DM, and events the
         reporter sent cannot be cited: otherwise USIR_GOVERNANCE_EVIDENCE_INVALID, as for
-        a session key that is not a session export. Megolm session keys are used to
-        decrypt and check the cited events against this server's copy, then kept only
+        a message_key that is not in the format of MegolmMessageKey. The message keys are
+        used to check and decrypt the cited events in this server's copy, then kept only
         until the hand-over is picked up (at most 1 hour) and deleted; never stored or
         logged. A check that fails is not an error: the report is kept with the evidence
         marked failed and why (failure in EvidenceResult). An event its sender redacted
@@ -235,7 +235,12 @@ components:
       pattern: '^[a-z][a-z0-9_]{0,31}$'
       examples: [harassment]
     EvidenceSubmission:
-      description: One evidence entry the reporter picked. Events sent by the reporter cannot be cited.
+      description: >
+        One evidence entry the reporter picked. Events sent by the reporter cannot be
+        cited, and no event twice, in one entry or in two (400 M_INVALID_PARAM). An edit
+        is an event of its own: for a message that was edited, the app cites the original
+        and the latest edit it shows, and both count towards the 20. The operator sees
+        only what is cited.
       oneOf:
         - {$ref: '#/components/schemas/MegolmEvidence'}
         - {$ref: '#/components/schemas/RoomEvidence'}
@@ -243,29 +248,55 @@ components:
     MegolmEvidence:
       type: object
       description: >
-        End-to-end encrypted events of one Megolm session in one room of the target (a
-        channel or the space of the community, or the DM room). session_key is that
-        session exported at the message index of the earliest cited event, so it opens the
-        cited events and later messages of the same session, never earlier ones: 165 bytes
-        in the Megolm session export format (version byte 1, the index as a 4-byte big
-        endian integer, the 128-byte ratchet, the session's 32-byte Ed25519 public key),
-        unpadded base64url. The app says before sending that the operator can read the
-        cited message and what its sender sent later in the same session. The server
-        checks for each event that it is an m.room.encrypted event with algorithm
-        m.megolm.v1.aes-sha2 in room_id, that the key's public key is its session_id, that
-        the Ed25519 signature and the MAC of its ciphertext are valid, and that the room_id
-        inside the plaintext is room_id.
-      required: [type, room_id, event_ids, session_key]
+        End-to-end encrypted events of one room of the target (a channel or the space of
+        the community, or the DM room), each with the key of its own message. A key opens
+        its message and no other, also none of the messages its sender sent before or
+        after it in the same Megolm session. The app says before sending that the operator
+        can then read the cited messages, with the pictures and files in them, and no
+        others.
+
+        The server takes each event from its own copy and checks, in this order: it is an
+        m.room.encrypted event in room_id with algorithm m.megolm.v1.aes-sha2; its
+        session_id is an Ed25519 public key (32 bytes in base64); its ciphertext is a
+        Megolm message, whose signature is valid under that key, so nothing the reporter
+        hands over decides who wrote it; the message's MAC is valid under the message_key;
+        the plaintext has valid padding and is a JSON object with a type, read as the app
+        reads it, a byte that is not UTF-8 as U+FFFD; and the room_id inside it is
+        room_id. The first check that fails is the failure of EvidenceResult.
+        The app and the server are tested with the same samples:
+        contracts/testvectors/report/megolm-evidence.json.
+      required: [type, room_id, events]
       properties:
         type: {const: megolm}
         room_id: {$ref: 'common.yaml#/components/schemas/RoomId'}
-        event_ids:
+        events:
           type: array
           minItems: 1
           maxItems: 20
           uniqueItems: true
-          items: {$ref: 'common.yaml#/components/schemas/EventId'}
-        session_key: {$ref: 'common.yaml#/components/schemas/B64url'}
+          items:
+            type: object
+            required: [event_id, message_key]
+            properties:
+              event_id: {$ref: 'common.yaml#/components/schemas/EventId'}
+              message_key: {$ref: '#/components/schemas/MegolmMessageKey'}
+    MegolmMessageKey:
+      type: string
+      description: >
+        The key of one Megolm message: HMAC-SHA-256 with a key of 32 zero bytes over the
+        128 bytes of the ratchet at the message's index (its four parts in order). It is
+        the pseudorandom key that HKDF-SHA-256 extracts in Megolm (RFC 5869, section
+        2.2): expanding it with the info MEGOLM_KEYS to 80 bytes gives the message's
+        AES-256 key (32 bytes), HMAC-SHA-256 key (32) and IV (16). The ratchet, and with
+        it any other message's key, cannot be computed from it. The app hands over
+        nothing else of the session, and never logs the key.
+
+        Not the 80 bytes: the MAC does not cover the IV, so with those the reporter could
+        change the first 16 bytes of the plaintext unnoticed.
+
+        32 bytes in unpadded base64url: 43 characters, the last one with its two unused
+        bits zero.
+      pattern: '^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$'
     RoomEvidence:
       type: object
       description: Events of an unencrypted room of the target (channels of open communities). The server reads its own copy.
