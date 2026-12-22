@@ -311,8 +311,8 @@ fn direct_chat(
     TestServer::new(Arc::new(answers), "/send/m.room.message/")
 }
 
-/// A client that joined the room of [`direct_chat`] and set its key rule.
-async fn in_direct_chat(server: &TestServer, dir: &tempfile::TempDir) -> (MatrixClient, RoomId) {
+/// A client that joined the room of [`direct_chat`] and set `rule` for it.
+async fn joined_with(rule: KeyRule, server: &TestServer, dir: &tempfile::TempDir) -> (MatrixClient, RoomId) {
     let config = MatrixConfig {
         // The account has no cross-signing on this server.
         key_recipients: KeyRecipients::AllDevices,
@@ -321,12 +321,19 @@ async fn in_direct_chat(server: &TestServer, dir: &tempfile::TempDir) -> (Matrix
     let client = client_with(config).await;
     let room = RoomId::new("!room:example.org");
     client.join(&room).await.expect("join the room");
-    let rule = KeyRule::Direct {
-        peer: UserId::new("@bob:example.org"),
-        master_key: MasterKey::new(BOBS_MASTER_KEY),
-    };
     client.set_key_rule(&room, rule).await.expect("set the rule");
     (client, room)
+}
+
+fn with_bob() -> KeyRule {
+    KeyRule::Direct {
+        peer: UserId::new("@bob:example.org"),
+        master_key: MasterKey::new(BOBS_MASTER_KEY),
+    }
+}
+
+async fn in_direct_chat(server: &TestServer, dir: &tempfile::TempDir) -> (MatrixClient, RoomId) {
+    joined_with(with_bob(), server, dir).await
 }
 
 /// Something the test and the server's threads wait for.
@@ -419,6 +426,73 @@ fn a_wrong_answer_about_the_encryption_is_not_kept() {
             assert_eq!(send_hello(&client, &room).await, Ok(EventId::new("$encrypted")));
         }
         assert_eq!(asked.load(Ordering::SeqCst), 2);
+        assert_eq!(server.requests(), 0, "a message went out in the clear");
+    });
+}
+
+/// A room that went by the rule for rooms in the clear is noted as
+/// unencrypted here. Once its rule demands encryption, the server is asked
+/// again: otherwise nothing could be sent there until a sync happens to show
+/// the encryption, which it does only once.
+#[test]
+fn rooms_noted_as_unencrypted_are_asked_about_again() {
+    usir_testkit::block_on(async {
+        let asked = Arc::new(AtomicUsize::new(0));
+        let times = Arc::clone(&asked);
+        let server = direct_chat(
+            move || match times.fetch_add(1, Ordering::SeqCst) {
+                0 | 1 => (404, NOT_FOUND),
+                _ => (200, r#"{"algorithm":"m.megolm.v1.aes-sha2"}"#),
+            },
+            || {},
+        );
+        let dir = tempfile::tempdir().expect("temporary directory");
+        let (client, room) = joined_with(KeyRule::Unencrypted, &server, &dir).await;
+        // This server takes no message in the clear; what counts is that
+        // the client tried to send it.
+        refused(&client, &room).await;
+        assert_eq!(server.requests(), 1, "in the clear, as the rule says");
+
+        client.set_key_rule(&room, with_bob()).await.expect("set the rule");
+        assert_eq!(refused(&client, &room).await.code, codes::ROOM_NOT_ENCRYPTED);
+        assert_eq!(send_hello(&client, &room).await, Ok(EventId::new("$encrypted")));
+        assert_eq!(asked.load(Ordering::SeqCst), 3);
+        assert_eq!(server.requests(), 1, "a message went out in the clear");
+    });
+}
+
+/// A room whose messages go out in the clear turns on encryption while the
+/// server still holds back its answer about it. The answer from before does
+/// not count any more, and the message stays here.
+#[test]
+fn a_late_answer_does_not_let_a_message_out_in_the_clear() {
+    #[derive(Default)]
+    struct Steps {
+        asked: Signal,
+        synced: Signal,
+    }
+    usir_testkit::block_on(async {
+        let steps = Arc::new(Steps::default());
+        let question = Arc::clone(&steps);
+        let server = direct_chat(
+            move || {
+                question.asked.set();
+                question.synced.wait();
+                (404, NOT_FOUND)
+            },
+            || {},
+        );
+        let dir = tempfile::tempdir().expect("temporary directory");
+        let (client, room) = joined_with(KeyRule::Unencrypted, &server, &dir).await;
+        let (refused, ()) = futures::join!(refused(&client, &room), async {
+            let question = Arc::clone(&steps);
+            tokio::task::spawn_blocking(move || question.asked.wait())
+                .await
+                .expect("wait for the question");
+            client.sync_once(Duration::ZERO).await.expect("sync");
+            steps.synced.set();
+        });
+        assert_eq!(refused.code, codes::KEY_RULE_MISSING);
         assert_eq!(server.requests(), 0, "a message went out in the clear");
     });
 }

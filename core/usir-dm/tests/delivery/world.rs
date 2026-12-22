@@ -598,6 +598,7 @@ impl World {
                 content,
                 encryption: EventEncryption::Decrypted {
                     sender_device: Some(self.phones[i].device.clone()),
+                    sender_master_key: None,
                 },
             };
             self.server.room[other(i)].push_back(Stored {

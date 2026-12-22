@@ -55,7 +55,7 @@ pub use archive::Archive;
 pub use clock::Clock;
 pub use connectivity::{Connectivity, NetworkState};
 pub use conversation::ConversationBackend;
-pub use crypto::{CryptoGateway, MasterKey};
+pub use crypto::{CryptoGateway, DeviceKey, MasterKey};
 pub use error::{ErrorKind, Result, UsirError};
 pub use identity::IdentityProvider;
 pub use ids::{ConversationId, DeviceId, EventId, MessageId, RoomId, UserId};

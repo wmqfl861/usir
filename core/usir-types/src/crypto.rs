@@ -49,6 +49,14 @@ string_id!(
     MasterKey
 );
 
+string_id!(
+    /// The public key a device encrypts with (its Curve25519 identity key),
+    /// in unpadded base64 as Matrix shows it. It stands for the device
+    /// itself: only that device can encrypt with it. A device ID is no more
+    /// than a name, and the homeserver can give it to another device.
+    DeviceKey
+);
+
 /// The cross-signing state of the logged-in account.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OwnCrossSigning {
