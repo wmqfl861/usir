@@ -19,23 +19,27 @@
 //! until WP3's `ServerApi` has the call.
 
 use std::path::PathBuf;
+use std::pin::pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use futures::future::{Either, select};
 use futures::stream::BoxStream;
 use serde_json::{Value, json};
-use usir_community::events::ROLES;
+use usir_community::events::{ROLES, SETTINGS};
 use usir_community::view::Hint;
 use usir_community::{
-    ChannelAccess, ChannelKind, CommunityRef, CommunityState, CommunityView, Engine, HistoryAccess, JoinMode, Role,
-    Waiting,
+    Action, Change, ChannelAccess, ChannelKind, CommunityRef, CommunityState, CommunityView, Effect, Engine,
+    FileUploaders, HistoryAccess, JoinMode, Role, Waiting,
 };
 use usir_matrix::{MatrixClient, MatrixConfig};
 use usir_testkit::archive::MemoryArchive;
 use usir_testkit::devlogin::{DevClock, DevServer};
 use usir_testkit::platform::SeededRng;
+use usir_types::error::codes;
+use usir_types::error_codes::USIR_COMMUNITY_LIMIT_EXCEEDED;
 use usir_types::matrix::{
     CreateRoom, DeviceInfo, DeviceTarget, EventEncryption, KeyRule, Member, RoomEvent, Session, StateEvent, SyncItem,
     ToDeviceReport,
@@ -350,6 +354,29 @@ impl Device {
         }
     }
 
+    /// Makes a change while the syncs go on, which bring the answer of the
+    /// community's server.
+    async fn change(&self, space: &RoomId, change: Change) -> usir_types::Result<Effect> {
+        let mut asked = pin!(self.engine.change(space, change));
+        loop {
+            match select(asked.as_mut(), pin!(self.step())).await {
+                Either::Left((outcome, step)) => {
+                    // Cut short, it could lose what the sync brought.
+                    step.await;
+                    return outcome;
+                }
+                Either::Right(((), _)) => {}
+            }
+        }
+    }
+
+    /// A change that the community's server confirms.
+    async fn changes(&self, space: &RoomId, change: Change) {
+        let named = format!("{change:?}");
+        let effect = self.change(space, change).await;
+        assert_eq!(effect.expect(&named), Effect::Applied, "{named}");
+    }
+
     /// Sets up cross-signing: key bundles go only to cross-signed devices,
     /// and only cross-signed inviters build them.
     async fn cross_sign(&self) {
@@ -617,6 +644,244 @@ fn members_on_both_servers_join_an_open_community() {
                 own.is_ok_and(|own| own.is_some_and(|own| own["membership"] == "leave"))
             })
             .await;
+    });
+}
+
+/// What the owner and the admins change is confirmed by the community's
+/// server and reaches the members on both servers; what they may not do
+/// the servers refuse, also past the app.
+#[test]
+fn the_owner_and_the_admins_manage_a_community() {
+    usir_testkit::block_on(async {
+        let world = World::new();
+        let owner = world.device(&world.first).await;
+        let community = world.create_community(&owner, "起步的名字", "open").await;
+        let space = community.space_id.clone();
+        owner
+            .engine
+            .adopt(community.clone())
+            .await
+            .expect("follow the new community");
+        owner.until(&space, "the default channels", settled(&owner)).await;
+        let near = world.device(&world.first).await;
+        let far = world.device(&world.second).await;
+        for device in [&near, &far] {
+            device.engine.join(community.clone()).await.expect("join the community");
+            device.until(&space, "the channels", settled(device)).await;
+        }
+        owner
+            .until(&space, "both members", |_| {
+                owner.engine.members(&space).is_some_and(|m| m.len() == 3)
+            })
+            .await;
+        // As after a login: nobody writes in an encrypted channel without.
+        for device in [&owner, &near, &far] {
+            device.cross_sign().await;
+        }
+
+        // The profile and the settings.
+        owner.changes(&space, Change::Name("新的名字".into())).await;
+        owner
+            .changes(&space, Change::Description(Some("一起读书".into())))
+            .await;
+        owner.changes(&space, Change::Retention { days: 30 }).await;
+        owner
+            .changes(&space, Change::FileUploaders(FileUploaders::Admins))
+            .await;
+        far.until(&space, "the new profile and settings", |v| {
+            v.name == "新的名字"
+                && v.description.as_deref() == Some("一起读书")
+                && v.hints.contains(&Hint::Retention { days: 30 })
+        })
+        .await;
+        // More than the server keeps.
+        let refused = owner.change(&space, Change::Retention { days: 100_000 }).await;
+        let refused = refused.expect_err("out of the server's limits");
+        assert_eq!(refused.code, USIR_COMMUNITY_LIMIT_EXCEEDED, "{refused:?}");
+
+        // A channel comes and goes.
+        owner.changes(&space, Change::AddChannel { name: "新书".into() }).await;
+        let with_four = |v: &CommunityView| v.channels.len() == 4 && in_every_channel(v);
+        for device in [&owner, &near, &far] {
+            device.until(&space, "the new channel", with_four).await;
+        }
+        let key = owner.view(&space).channels[3].key.clone();
+        owner
+            .changes(
+                &space,
+                Change::RenameChannel {
+                    key: key.clone(),
+                    name: "旧书".into(),
+                },
+            )
+            .await;
+        let to_the_front = Change::MoveChannel {
+            key: key.clone(),
+            position: 0,
+        };
+        owner.changes(&space, to_the_front).await;
+        far.until(&space, "the channel's new name and place", |v| {
+            v.channels[0].name == "旧书"
+        })
+        .await;
+        owner.changes(&space, Change::RemoveChannel { key }).await;
+        far.until(&space, "the end of the channel", |v| v.channels.len() == 3)
+            .await;
+
+        // An admin mutes a member on the other server, whose own server then
+        // takes no message from them.
+        owner.changes(&space, Change::MakeAdmin(near.id.clone())).await;
+        near.until(&space, "the role", |v| v.role == Role::Admin).await;
+        let mute = Change::Mute {
+            user: far.id.clone(),
+            until: near.clock.now().saturating_add(Duration::from_secs(600)),
+        };
+        near.changes(&space, mute).await;
+        let view = far
+            .until(&space, "the mute", |v| {
+                v.hints.iter().any(|h| matches!(h, Hint::Muted { .. }))
+            })
+            .await;
+        let chat = view.channels.iter().find(|c| c.kind == ChannelKind::Chat);
+        let chat = chat.and_then(|c| c.room.clone()).expect("a chat channel");
+        let text = || json!({ "msgtype": "m.text", "body": "有人吗" });
+        far.until_true("its server to refuse a message", async || {
+            let sent = far.matrix.send_message(&chat, "m.room.message", text()).await;
+            sent.is_err_and(|e| e.kind == ErrorKind::Forbidden)
+        })
+        .await;
+        near.changes(&space, Change::Unmute(far.id.clone())).await;
+        far.until_true("its server to take one again", async || {
+            far.matrix.send_message(&chat, "m.room.message", text()).await.is_ok()
+        })
+        .await;
+
+        // The settings are the owner's: the app does not offer them to an
+        // admin, and the server refuses them past the app.
+        assert!(!near.view(&space).actions.contains(&Action::ChangeRetention));
+        let refused = near.change(&space, Change::Retention { days: 90 }).await;
+        assert_eq!(refused.expect_err("not the admin's").code, codes::M_FORBIDDEN);
+        let settings = near
+            .matrix
+            .state(&space, SETTINGS, "")
+            .await
+            .expect("read the settings");
+        let mut settings = settings.expect("the settings");
+        settings["retention_days"] = json!(90);
+        let past_the_app = near
+            .matrix
+            .send_state(&space, StateEvent::new(SETTINGS, settings))
+            .await;
+        assert_eq!(past_the_app.expect_err("not the admin's").kind, ErrorKind::Forbidden);
+
+        // An admin on the other server hears over federation what became of
+        // a change.
+        owner.changes(&space, Change::MakeAdmin(far.id.clone())).await;
+        far.until(&space, "the role", |v| v.role == Role::Admin).await;
+        far.changes(&space, Change::MuteAll(true)).await;
+        owner
+            .until(&space, "everyone muted", |v| v.hints.contains(&Hint::MutedAll))
+            .await;
+        far.changes(&space, Change::MuteAll(false)).await;
+
+        // Approval from now on: every channel is encrypted.
+        owner.changes(&space, Change::JoinMode(JoinMode::Approval)).await;
+        for device in [&owner, &near, &far] {
+            device
+                .until(&space, "the encryption", |v| {
+                    v.join_mode == Some(JoinMode::Approval) && settled(device)(v)
+                })
+                .await;
+        }
+        let secret = owner.say(&chat, "从现在起加密").await;
+        near.until_true("the message, decrypted", async || {
+            let event = near.matrix.event(&chat, &secret).await;
+            event.is_ok_and(|e| matches!(e.encryption, EventEncryption::Decrypted { .. }))
+        })
+        .await;
+
+        // The directory, and the question applicants answer.
+        owner
+            .changes(
+                &space,
+                Change::List {
+                    category: "reading".into(),
+                    tags: vec!["读书".into()],
+                    lang: "zh-Hans".into(),
+                },
+            )
+            .await;
+        owner.changes(&space, Change::Unlist).await;
+        let question = Some("为什么想加入？".to_owned());
+        owner.changes(&space, Change::JoinQuestion(question)).await;
+        owner.changes(&space, Change::JoinQuestion(None)).await;
+
+        // The community goes to an admin and back. Neither has a role left
+        // afterwards: the server takes a new owner off the list of admins.
+        owner.changes(&space, Change::TransferTo(near.id.clone())).await;
+        near.until(&space, "the community", |v| v.role == Role::Owner).await;
+        let ordinary = [
+            Action::PostInChat,
+            Action::SetCommunityProfile,
+            Action::Report,
+            Action::Leave,
+        ];
+        let view = owner.until(&space, "the new owner", |v| v.role != Role::Owner).await;
+        assert_eq!((view.role, view.actions), (Role::Member, ordinary.to_vec()));
+        near.until_true("the list of admins without the owner", async || {
+            let roles = near.matrix.state(&space, ROLES, "").await;
+            roles.is_ok_and(|roles| roles.is_some_and(|roles| roles["admins"] == json!([far.id])))
+        })
+        .await;
+        near.changes(&space, Change::TransferTo(owner.id.clone())).await;
+        owner.until(&space, "the community", |v| v.role == Role::Owner).await;
+        let view = near.until(&space, "the new owner", |v| v.role != Role::Owner).await;
+        assert_eq!((view.role, view.actions), (Role::Member, ordinary.to_vec()));
+
+        // Out goes the other admin, who is none any more; a ban keeps them
+        // out until it is lifted.
+        owner
+            .engine
+            .remove(&space, &far.id, Some("试一试"))
+            .await
+            .expect("remove the admin");
+        let view = far
+            .until(&space, "the removal", |v| {
+                v.state == CommunityState::Removed { by_operator: false }
+            })
+            .await;
+        assert_eq!(view.reason.as_deref(), Some("试一试"));
+        owner.engine.ban(&space, &far.id, None).await.expect("ban");
+        owner
+            .until(&space, "the ban", |_| {
+                let banned = owner.engine.banned(&space).expect("followed");
+                banned
+                    .iter()
+                    .any(|b| b.user_id == far.id && b.by == Some(owner.id.clone()))
+            })
+            .await;
+        owner.engine.unban(&space, &far.id).await.expect("lift the ban");
+        owner
+            .until(&space, "the end of the ban", |_| {
+                owner.engine.banned(&space).is_some_and(|b| b.is_empty())
+            })
+            .await;
+        let roles = owner.matrix.state(&space, ROLES, "").await.expect("read the roles");
+        assert_eq!(roles.expect("the roles")["admins"], json!([]));
+
+        // The end of the community, also for who comes back to the app later.
+        owner.changes(&space, Change::Dissolve).await;
+        let dissolved = |v: &CommunityView| matches!(v.state, CommunityState::Dissolved { .. });
+        near.until(&space, "the end of the community", dissolved).await;
+        let owner = owner.restart().await;
+        owner.engine.start().await.expect("start from the archive");
+        owner
+            .until_true("the server to have taken it out", async || {
+                let own = owner.matrix.state(&chat, "m.room.member", owner.id.as_str()).await;
+                !own.is_ok_and(|own| own.is_some_and(|own| own["membership"] == "join"))
+            })
+            .await;
+        assert!(dissolved(&owner.view(&space)), "{:#?}", owner.view(&space));
     });
 }
 
