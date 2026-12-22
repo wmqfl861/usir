@@ -8,14 +8,13 @@ not the start of a server.
 
 from __future__ import annotations
 
-import subprocess
 from pathlib import Path
 from typing import Any
 
 import pytest
 import yaml
 
-from tests.deploy.scripts import bash, functions
+from tests.deploy.scripts import bash, configure, functions
 from usir_synapse.auth.oidc import parse_provider
 from usir_synapse.auth.sms import MAX_SIGNATURE, SmsConfig, parse_sms_config
 from usir_synapse.directory import parse_settings
@@ -26,46 +25,6 @@ GOOGLE = "1-web.apps.googleusercontent.com,1-ios.apps.googleusercontent.com"
 APPLE = "org.example.app,org.example.app.web"
 SMS = "https://sms.example.org/v1/send"
 DIRECTORY = "https://directory.example.org"
-FUNCTIONS = (
-    "parse_args",
-    "stored",
-    "pick",
-    "plain",
-    "https_url",
-    "sms_url",
-    "client_ids",
-    "sms_signature",
-    "load_official_settings",
-    "new_hex",
-    "new_token",
-    "new_base64_key",
-    "ensure_secret",
-    "ensure_secrets",
-    "write_server_yaml",
-    "write_env",
-)
-#: What load_settings and the steps before leave for the functions above.
-OTHER_SETTINGS = """
-declare -A ARG=()
-CHECK_ONLY=0 NO_SMTP=0 NO_BACKUP=0 RESTORE_FILE="" BACKUP_KEY="" SMS_TOKEN_FILE=""
-DOMAIN=hs1.example.org TLS=acme PUBLIC_IP=203.0.113.7 RELAY_IP=203.0.113.7 IMAGE=i REVISION=r
-SMTP_HOST="" SMTP_PORT="" SMTP_SECURITY="" SMTP_USER="" SMTP_PASSWORD_FILE="" MAIL_FROM=""
-POSTGRES_UID=70
-"""
-
-
-def install(home: Path, *options: str) -> subprocess.CompletedProcess[str]:
-    """One run of install.sh with these options, as far as its settings go."""
-    for part in ("config", "data/postgres", "data/synapse", "secrets/synapse"):
-        (home / part).mkdir(parents=True, exist_ok=True)
-    quoted = " ".join(f"'{option}'" for option in options)
-    return bash(
-        "install.sh",
-        FUNCTIONS,
-        f"{OTHER_SETTINGS}\nparse_args {quoted}\nload_official_settings\n"
-        "ensure_secrets\nwrite_server_yaml\nwrite_env",
-        env={"HOME_DIR": str(home)},
-    )
 
 
 def module(home: Path) -> Any:
@@ -75,7 +34,7 @@ def module(home: Path) -> Any:
 
 
 def test_a_server_without_them_has_none_of_it(tmp_path: Path) -> None:
-    done = install(tmp_path)
+    done = configure(tmp_path)
     assert done.returncode == 0, done.stderr
     config = module(tmp_path)
     assert set(config["auth"]) == {"identity_key_path", "admin_link_key_path"}
@@ -93,7 +52,7 @@ def test_the_module_takes_what_the_options_write(tmp_path: Path) -> None:
         *("--sms-url", SMS, "--sms-token-file", str(token), "--sms-signature", "示例公司"),
         *("--directory-url", f"{DIRECTORY}/", "--directory-admin", "yes"),
     )
-    done = install(home, *options)
+    done = configure(home, *options)
     assert done.returncode == 0, done.stderr
     config = module(home)
     assert parse_provider("google", config["auth"]["google"]).client_ids == tuple(GOOGLE.split(","))
@@ -114,7 +73,7 @@ def test_the_module_takes_what_the_options_write(tmp_path: Path) -> None:
     assert "not-a-real-token" not in readable and key.strip() not in readable
 
     # The next run keeps all of it, with nothing given again.
-    assert install(home).returncode == 0
+    assert configure(home).returncode == 0
     assert module(home)["auth"]["sms"].pop("token_path") == "/run/usir/sms_token"
     again = module(home)
     again["auth"]["sms"].pop("token_path")
@@ -123,7 +82,7 @@ def test_the_module_takes_what_the_options_write(tmp_path: Path) -> None:
 
     # And empty values take it away again: the token too, the assertion key stays.
     off = ("--google-client-ids", "", "--apple-client-ids", "", "--sms-url", "")
-    assert install(home, *off, "--directory-url", "").returncode == 0
+    assert configure(home, *off, "--directory-url", "").returncode == 0
     without = module(home)
     assert set(without["auth"]) == {"identity_key_path", "admin_link_key_path"}
     assert "directory" not in without
@@ -136,10 +95,10 @@ def test_another_sms_gateway_never_gets_the_token_of_the_last(tmp_path: Path) ->
     token = tmp_path / "token"
     token.write_text("not-a-real-token\n", encoding="utf-8")
     home = tmp_path / "home"
-    assert install(home, "--sms-url", SMS, "--sms-token-file", str(token)).returncode == 0
-    assert install(home, "--sms-signature", "示例公司", "--sms-url", SMS).returncode == 0
+    assert configure(home, "--sms-url", SMS, "--sms-token-file", str(token)).returncode == 0
+    assert configure(home, "--sms-signature", "示例公司", "--sms-url", SMS).returncode == 0
     assert (home / "secrets/synapse/sms_token").exists()
-    assert install(home, "--sms-url", "http://127.0.0.1:9000/send").returncode == 0
+    assert configure(home, "--sms-url", "http://127.0.0.1:9000/send").returncode == 0
     assert not (home / "secrets/synapse/sms_token").exists()
     sms = module(home)["auth"]["sms"]
     assert parse_sms_config(sms) == SmsConfig(
@@ -177,7 +136,7 @@ def test_another_sms_gateway_never_gets_the_token_of_the_last(tmp_path: Path) ->
 def test_wrong_values_stop_before_anything_is_written(
     tmp_path: Path, options: tuple[str, ...], says: str
 ) -> None:
-    done = install(tmp_path, *options)
+    done = configure(tmp_path, *options)
     assert done.returncode == 2
     assert says in done.stderr
     assert not list((tmp_path / "config").iterdir())
@@ -185,7 +144,7 @@ def test_wrong_values_stop_before_anything_is_written(
 
 
 def test_the_longest_signature_counts_characters_in_any_locale(tmp_path: Path) -> None:
-    done = install(tmp_path, "--sms-url", SMS, "--sms-signature", "字" * MAX_SIGNATURE)
+    done = configure(tmp_path, "--sms-url", SMS, "--sms-signature", "字" * MAX_SIGNATURE)
     assert done.returncode == 0, done.stderr
     assert parse_sms_config(module(tmp_path)["auth"]["sms"]).signature == "字" * MAX_SIGNATURE
 

@@ -28,6 +28,12 @@ domain=$(setting USIR_DOMAIN)
 tls=$(setting USIR_TLS)
 public_ip=$(setting USIR_PUBLIC_IP)
 relay_ip=$(setting USIR_RELAY_IP)
+push_domain=$(setting USIR_PUSH_DOMAIN)
+push_apps=""
+if [ -n "$push_domain" ]; then
+  # The apps in the push gateway's configuration, one per platform.
+  push_apps=$(sed -n 's/^  "\([A-Za-z0-9._-]*\)":$/\1/p' "$home/config/push.yaml" | tr '\n' ' ')
+fi
 ca=""
 if [ "$tls" = internal ]; then
   ca_file="$home/data/caddy/caddy/pki/authorities/local/root.crt"
@@ -46,6 +52,8 @@ check=(
   -e USIR_CHECK_CA="$ca"
   -e USIR_CHECK_RELAY_IP="$relay_ip"
   -e USIR_CHECK_PUBLIC_IP="$public_ip"
+  -e USIR_CHECK_PUSH_DOMAIN="$push_domain"
+  -e USIR_CHECK_PUSH_APPS="$push_apps"
   -e USIR_CHECK_LOGS=stdin
   synapse python -I -c "$(cat "$here/selfcheck.py")"
 )
