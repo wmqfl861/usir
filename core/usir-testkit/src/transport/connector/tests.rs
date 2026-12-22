@@ -9,7 +9,7 @@ use usir_types::{DeviceId, UserId};
 use super::*;
 use crate::clock::ManualClock;
 use crate::platform::SeededRng;
-use crate::signaling::{FakeSignaling, FakeSignalingNetwork, fake_master_key};
+use crate::signaling::{FakeSignaling, FakeSignalingNetwork, fake_device_key, fake_master_key};
 
 fn target(user: &str, device: &str) -> DeviceTarget {
     DeviceTarget {
@@ -492,19 +492,19 @@ async fn devices_of_another_identity_get_nothing() {
     let another = MasterKey::new("fakemasterkey-another");
     let calling = s.alice.connector.connect(request(&s.bob.device, false)).await.unwrap();
     let offer = s.bob.next_offer().await;
+    let registered = fake_master_key(&offer.sender);
+    // Alice has another identity by the time bob answers.
     s.signaling.set_master_key(&s.alice.device.user_id, another.clone());
-    let refused = s
-        .bob
-        .connector
-        .accept(&offer, &fake_master_key(&offer.sender), false)
-        .await;
+    let refused = s.bob.connector.accept(&offer, &registered, false).await;
     assert_eq!(error_of(refused).code, codes::UNREACHABLE);
+    s.signaling.set_master_key(&s.alice.device.user_id, registered.clone());
 
-    // Bob registered alice's new identity, but alice's phone still knows
-    // bob by the one he had when it called: he answers and gets no
-    // candidates.
-    s.signaling.set_master_key(&s.bob.device.user_id, another.clone());
-    let answering = s.bob.connector.accept(&offer, &another, false).await.unwrap();
+    // Bob has another one while his answer is on its way: it counts, and
+    // he gets no candidates.
+    s.signaling.set_delay(Duration::from_secs(1));
+    let answering = s.bob.connector.accept(&offer, &registered, false).await.unwrap();
+    s.signaling.set_master_key(&s.bob.device.user_id, another);
+    s.clock.advance(Duration::from_secs(1));
     soon(calling.answered()).await.unwrap();
     assert_eq!(error_of(soon(calling.connected()).await).code, codes::UNREACHABLE);
     assert!(still_pending(&mut answering.connected()).await);
@@ -512,6 +512,38 @@ async fn devices_of_another_identity_get_nothing() {
     assert_eq!(error_of(refused).code, codes::UNREACHABLE);
     let sent: Vec<_> = signal_log(&s).into_iter().map(|(kind, _)| kind).collect();
     assert_eq!(sent, [event_types::OFFER, event_types::ANSWER, event_types::CANDIDATES]);
+}
+
+/// A server can make up a phone under the ID of the peer's. It can neither
+/// answer for the peer nor end the attempt, and its offer gets nothing.
+#[tokio::test]
+async fn a_phone_made_up_under_the_peers_id_has_no_say() {
+    let mut s = setup();
+    let calling = s.alice.connector.connect(request(&s.bob.device, false)).await.unwrap();
+    let offer = s.bob.next_offer().await;
+    let SignalBody::Offer(description) = &offer.signal.body else {
+        unreachable!("next_offer gives offers");
+    };
+    let bye = Bye {
+        session_id: calling.session_id(),
+        reason: ByeReason::FAILED,
+    };
+    let room = &offer.signal.room_id;
+    for body in [SignalBody::Answer(description.clone()), SignalBody::Bye(bye)] {
+        s.signaling.forge(&s.bob.device, &s.alice.device, room, body);
+    }
+    assert!(still_pending(&mut calling.answered()).await);
+    s.signaling
+        .forge(&s.alice.device, &s.bob.device, room, offer.signal.body.clone());
+    let forged = s.bob.next_offer().await;
+    let registered = fake_master_key(&offer.sender);
+    let refused = s.bob.connector.accept(&forged, &registered, false).await;
+    assert_eq!(error_of(refused).code, codes::UNREACHABLE);
+    assert_eq!(s.signaling.sent().len(), 1, "nothing but alice's offer");
+
+    let answering = s.bob.connector.accept(&offer, &registered, false).await.unwrap();
+    soon(calling.connected()).await.unwrap();
+    soon(answering.connected()).await.unwrap();
 }
 
 #[tokio::test]
@@ -524,6 +556,8 @@ async fn only_offers_are_accepted_and_only_once() {
     let incoming = IncomingSignal {
         sender: offer.from.user_id.clone(),
         sender_device: offer.from.device_id.clone(),
+        sender_key: fake_device_key(&offer.from),
+        sender_master_key: Some(fake_master_key(&offer.from.user_id)),
         signal: offer.signal,
     };
     let err = error_of(

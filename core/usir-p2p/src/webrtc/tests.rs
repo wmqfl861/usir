@@ -300,6 +300,13 @@ async fn an_offer_nobody_answers_expires_and_a_late_answer_gets_a_bye() {
         common_codes::TIMEOUT
     );
 
+    // A phone made up under the ID of bob's gets no bye for its answer.
+    let SignalBody::Offer(description) = offer.signal.body.clone() else {
+        unreachable!("next_offer gives offers");
+    };
+    let forged = SignalBody::Answer(description);
+    pair.network
+        .forge(&pair.bob.device, &pair.alice.device, &offer.signal.room_id, forged);
     // Bob's app answers it anyway (the offer is still fresh for bob).
     let answering = pair
         .bob
@@ -310,6 +317,8 @@ async fn an_offer_nobody_answers_expires_and_a_late_answer_gets_a_bye() {
     let left = error_of(within(10, answering.connected()).await);
     assert_eq!(left.code, codes::PEER_LEFT);
     assert!(left.message.contains("timeout"), "{}", left.message);
+    let byes = sent_by(&pair.network, &pair.alice.device, &calling.session_id());
+    assert_eq!(byes.len(), 2, "the offer and one bye: {byes:?}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -566,15 +575,19 @@ async fn phones_of_another_identity_get_no_signals() {
         .await
         .unwrap();
     let offer = pair.bob.next_offer().await;
-    pair.network.set_master_key(&pair.alice.device.user_id, another.clone());
     let registered = fake_master_key(&offer.sender);
+    // Alice has another identity by the time bob answers.
+    pair.network.set_master_key(&pair.alice.device.user_id, another.clone());
     let refused = pair.bob.connector.accept(&offer, &registered, false).await;
     assert_eq!(error_of(refused).code, codes::UNREACHABLE);
+    pair.network
+        .set_master_key(&pair.alice.device.user_id, registered.clone());
 
-    // Bob registered alice's new identity, but alice's phone still knows
-    // bob by the one he had when it called.
-    pair.network.set_master_key(&pair.bob.device.user_id, another.clone());
-    let answering = pair.bob.connector.accept(&offer, &another, false).await.unwrap();
+    // Bob has another one while his answer is on its way.
+    pair.network.set_delay(Duration::from_secs(1));
+    let answering = pair.bob.connector.accept(&offer, &registered, false).await.unwrap();
+    pair.network.set_master_key(&pair.bob.device.user_id, another);
+    pair.clock.advance(Duration::from_secs(1));
     let failed = error_of(within(10, calling.connected()).await);
     assert_eq!(failed.code, codes::UNREACHABLE);
     let refused = pair.alice.connector.connect(request(&pair.bob.device, false)).await;
@@ -587,6 +600,48 @@ async fn phones_of_another_identity_get_no_signals() {
         "nothing but the offer left alice's phone: {sent:?}"
     );
     answering.cancel(ByeReason::CANCELLED).await;
+}
+
+/// A server can make up a phone under the ID of the peer's. It can neither
+/// answer for the peer nor end the attempt, and its offer gets nothing, not
+/// even a bye.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_phone_made_up_under_the_peers_id_has_no_say() {
+    let mut pair = pair();
+    let calling = pair
+        .alice
+        .connector
+        .connect(request(&pair.bob.device, false))
+        .await
+        .unwrap();
+    let offer = pair.bob.next_offer().await;
+    let SignalBody::Offer(description) = &offer.signal.body else {
+        unreachable!("next_offer gives offers");
+    };
+    let bye = Bye {
+        session_id: calling.session_id(),
+        reason: ByeReason::FAILED,
+    };
+    for body in [SignalBody::Answer(description.clone()), SignalBody::Bye(bye)] {
+        pair.network
+            .forge(&pair.bob.device, &pair.alice.device, &offer.signal.room_id, body);
+    }
+    pair.network.forge(
+        &pair.alice.device,
+        &pair.bob.device,
+        &offer.signal.room_id,
+        offer.signal.body.clone(),
+    );
+    let forged = pair.bob.next_offer().await;
+    assert_eq!(forged.sender_target(), pair.alice.device);
+    let registered = fake_master_key(&offer.sender);
+    let refused = pair.bob.connector.accept(&forged, &registered, false).await;
+    assert_eq!(error_of(refused).code, codes::UNREACHABLE);
+    assert_eq!(pair.network.sent().len(), 1, "nothing but alice's offer");
+
+    let answering = pair.bob.connector.accept(&offer, &registered, false).await.unwrap();
+    within(10, calling.connected()).await.unwrap();
+    within(10, answering.connected()).await.unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

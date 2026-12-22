@@ -42,7 +42,7 @@ use zeroize::{Zeroize, ZeroizeOnDrop};
 
 use crate::ids::string_id;
 use crate::matrix::{DeviceTarget, ToDeviceReport};
-use crate::{DeviceId, MasterKey, Result, Rng, RoomId, Timestamp, UserId};
+use crate::{DeviceId, DeviceKey, MasterKey, Result, Rng, RoomId, Timestamp, UserId};
 
 /// The to-device event types of signaling (C4, third group).
 pub mod event_types {
@@ -431,13 +431,30 @@ impl Signal {
 }
 
 /// A signal from another device.
+///
+/// A homeserver can make up a device, give it the account and the device ID
+/// of a real one, and encrypt with it. So a signal is the peer's only when
+/// [`Self::is_signed_by`] the master key registered for the peer; do nothing
+/// about another one, since any answer tells that this phone is online, and
+/// a connection where it is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct IncomingSignal {
     /// The account that sent it.
     pub sender: UserId,
-    /// The device that encrypted it. Signals whose device is unknown are
-    /// dropped, since nothing could answer them.
+    /// The ID of the device that encrypted it, for the answer. Signals whose
+    /// device is unknown are dropped, since nothing could answer them.
     pub sender_device: DeviceId,
+    /// The key of the device that encrypted it.
+    pub sender_key: DeviceKey,
+    /// The master key of the sender's identity, when that identity vouched
+    /// for the device with `sender_key` as far as this device knew when the
+    /// signal came. `None` mostly comes from a phone that is new to this
+    /// one: look for the device with this key in
+    /// [`MatrixGateway::devices`], and when it is signed by the registered
+    /// master key, put that one here before passing the signal on.
+    ///
+    /// [`MatrixGateway::devices`]: crate::MatrixGateway::devices
+    pub sender_master_key: Option<MasterKey>,
     /// The signal.
     pub signal: Signal,
 }
@@ -449,6 +466,12 @@ impl IncomingSignal {
             user_id: self.sender.clone(),
             device_id: self.sender_device.clone(),
         }
+    }
+
+    /// Whether the identity with `master_key` vouches for the device that
+    /// sent it.
+    pub fn is_signed_by(&self, master_key: &MasterKey) -> bool {
+        self.sender_master_key.as_ref() == Some(master_key)
     }
 }
 
@@ -482,7 +505,8 @@ pub trait Signaling: Send + Sync {
     ) -> Result<SentSignal>;
 
     /// The signals that arrive from now on: well-formed and fresh when they
-    /// arrive, from any account. Every subscriber gets the same signals.
+    /// arrive, from any account and from any device that claims to be one of
+    /// its ([`IncomingSignal`]). Every subscriber gets the same signals.
     fn subscribe(&self) -> BoxStream<'static, IncomingSignal>;
 }
 

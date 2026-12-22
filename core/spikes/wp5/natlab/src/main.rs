@@ -33,7 +33,7 @@ use usir_testkit::platform::SeededRng;
 use usir_types::matrix::{DeviceTarget, ToDeviceReport};
 use usir_types::signaling::{IncomingSignal, SentSignal, Signal, SignalBody, SignalingConfig};
 use usir_types::transport::{ConnectRequest, Connector};
-use usir_types::{Clock, DeviceId, MasterKey, Result, RoomId, Signaling, Timestamp, UserId};
+use usir_types::{Clock, DeviceId, DeviceKey, MasterKey, Result, RoomId, Signaling, Timestamp, UserId};
 
 /// Longer than an attempt lives (30 s).
 const ATTEMPT_WAIT: Duration = Duration::from_secs(35);
@@ -159,6 +159,8 @@ impl TcpSignaling {
                 let _ = sender.send(IncomingSignal {
                     sender: UserId::new(user),
                     sender_device: DeviceId::new(device),
+                    sender_key: DeviceKey::new("lab"),
+                    sender_master_key: Some(no_key()),
                     signal,
                 });
             }

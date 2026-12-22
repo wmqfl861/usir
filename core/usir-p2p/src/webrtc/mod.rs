@@ -57,7 +57,7 @@ use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use usir_types::matrix::DeviceTarget;
 use usir_types::signaling::{
-    Bye, ByeReason, HandshakeNonce, IncomingSignal, SessionDescription, SessionId, SignalBody, Signaling,
+    Bye, ByeReason, HandshakeNonce, IncomingSignal, SessionDescription, SessionId, Signal, SignalBody, Signaling,
 };
 use usir_types::transport::{ConnectAttempt, ConnectRequest, Connector, codes};
 use usir_types::{Clock, ErrorKind, MasterKey, Result, Rng, RoomId, Timestamp, UsirError};
@@ -296,25 +296,29 @@ async fn drive(inner: Weak<Inner>, mut signals: BoxStream<'static, IncomingSigna
 
 impl Inner {
     /// Answers, candidates and byes for this connector's sessions, from the
-    /// peer of the session. Offers are for the direct-chat engine, which
-    /// decides whether to accept them.
+    /// peer of the session: from its device, vouched for by its registered
+    /// identity. Offers are for the direct-chat engine, which decides
+    /// whether to accept them.
     async fn handle(&self, incoming: IncomingSignal) {
-        let body = incoming.signal.body;
+        let from = incoming.sender_target();
+        let IncomingSignal {
+            sender_master_key: signer,
+            signal: Signal { room_id, body, .. },
+            ..
+        } = incoming;
         let Some(session_id) = body.session_id().cloned() else {
             return;
         };
         if matches!(body, SignalBody::Offer(_)) {
             return;
         }
-        let from = DeviceTarget {
-            user_id: incoming.sender,
-            device_id: incoming.sender_device,
+        let is_from = |peer: &DeviceTarget, master_key: &MasterKey, room: &RoomId| {
+            *peer == from && signer.as_ref() == Some(master_key) && *room == room_id
         };
-        let room_id = incoming.signal.room_id;
         let late = {
             let mut sessions = lock(&self.sessions);
             if let Some(attempt) = sessions.live.get(&session_id) {
-                if attempt.peer == from && attempt.room_id == room_id {
+                if is_from(&attempt.peer, &attempt.master_key, &attempt.room_id) {
                     attempt.deliver(body);
                 }
                 return;
@@ -324,7 +328,7 @@ impl Inner {
                 && sessions
                     .expired
                     .get(&session_id)
-                    .is_some_and(|expired| expired.peer == from && expired.room_id == room_id);
+                    .is_some_and(|expired| is_from(&expired.peer, &expired.master_key, &expired.room_id));
             if late {
                 sessions.expired.remove(&session_id)
             } else {
@@ -517,11 +521,14 @@ impl Connector for WebRtcConnector {
         let SignalBody::Offer(description) = &offer.signal.body else {
             return Err(UsirError::invalid_input("only an offer can be accepted"));
         };
+        let from = offer.sender_target();
+        if !offer.is_signed_by(master_key) {
+            return Err(unreachable(&from));
+        }
         let inner = &self.inner;
         if lock(&inner.sessions).knows(&description.session_id, inner.clock.now()) {
             return Err(UsirError::invalid_input("this offer was accepted already"));
         }
-        let from = offer.sender_target();
         let room_id = offer.signal.room_id.clone();
         let session_id = description.session_id.clone();
         let relay_only = relay_only || description.relay_only;

@@ -293,7 +293,10 @@ impl ConnectorInner {
         let Some(attempt) = lock(&self.attempts).get(session_id).cloned() else {
             return;
         };
-        if incoming.sender_target() != attempt.peer || incoming.signal.room_id != attempt.room_id {
+        if incoming.sender_target() != attempt.peer
+            || !incoming.is_signed_by(&attempt.master_key)
+            || incoming.signal.room_id != attempt.room_id
+        {
             return;
         }
         match (&incoming.signal.body, attempt.role) {
@@ -442,6 +445,9 @@ impl Connector for FakeConnector {
         let SignalBody::Offer(description) = &offer.signal.body else {
             return Err(UsirError::invalid_input("only an offer can be accepted"));
         };
+        if !offer.is_signed_by(master_key) {
+            return Err(unreachable(&offer.sender_target()));
+        }
         let inner = &self.inner;
         if lock(&inner.attempts).contains_key(&description.session_id) {
             return Err(UsirError::invalid_input("this offer was accepted already"));
