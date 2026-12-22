@@ -3,7 +3,7 @@
 两台互相联邦的 Synapse（`hs1.usir.test`、`hs2.usir.test`），各带 PostgreSQL、入口代理和 coturn，外加社群目录服务，以及邮件、短信、第三方登录和推送的替身。用根目录的 `tools/dev/env.sh` 操作，不要直接调用 `docker compose up`：`env.sh` 会先生成 TURN 的共享密钥和两台服务器上 U社 模块的密钥、从源码构建目录服务和后台网页的镜像，启动后再把入口代理的 CA 证书取出来。
 
 ```sh
-tools/dev/env.sh up      # 启动并等到全部健康
+tools/dev/env.sh up      # 启动并等到全部健康；改了代码或拉了主干以后再跑一次
 tools/dev/env.sh smoke   # 冒烟测试（会先启动只供检查用的 ingress-echo）
 tools/dev/env.sh logs hs1
 tools/dev/env.sh ca      # 入口代理的 CA 证书路径
@@ -13,6 +13,16 @@ tools/dev/env.sh admin hs1 link --name 我   # 后台的一次性登录链接，
 USIR_DEV_LIMITS=baseline tools/dev/env.sh up   # 用配置基线的限速，见下文
 USIR_DEV_BUILD_CA=<代理的 CA 证书包> tools/dev/env.sh up   # 在重新终结 TLS 的代理后面构建，见“目录服务”
 ```
+
+## 改了代码以后
+
+再跑一次 `tools/dev/env.sh up`，`git pull` 或者并入主干以后也一样。各个服务只在启动时读仓库里挂进去的文件：Synapse 读自己的配置和 `server/synapse-modules/` 的模块，入口代理读 `Caddyfile`，替身读 `fakes/`。`env.sh up` 找出启动以后文件又变过的服务（`tools/dev/stale.py` 比较修改时间，`tests/` 不算），重启它们并说明是哪几个，别的不动。`env.sh smoke` 开始前也这样查一遍。目录服务和后台的网页是构建出来的，源码变了，`env.sh up` 会重新构建。
+
+不这样做，服务器跑的还是旧的模块，测试的结果和代码对不上：冒烟测试、`tests/e2e/`，以及核心库连开发环境的测试（`cargo test --test devserver`）都会这样。
+
+模块启动失败时 Synapse 照常运行，只是 `/_usir` 一律答 503。`env.sh up` 最后问一下两台服务器的模块，没起来就报错，写出日志里的原因。
+
+几个检出目录（比如 `git worktree`）共用同一份数据，因为数据在 Docker 的卷里；模块的密钥却在各自的 `server/deploy/dev/.local/` 里。所以换一个目录 `env.sh up`，模块可能因为密钥和数据对不上而起不来，报 `IdentityKeyMismatchError`。这时把原来那个目录的 `.local/` 拷过来，或者 `env.sh reset` 删掉数据从头开始。
 
 ## 服务和端口
 
@@ -48,7 +58,7 @@ USIR_DEV_BUILD_CA=<代理的 CA 证书包> tools/dev/env.sh up   # 在重新终�
 
 `common.yaml`、两份限速和 `hs1.yaml`、`hs2.yaml` 都不能和 `baseline.yaml` 有同名的顶层键，否则开发环境跑的就不是基线；例外只有 `limits-loose.yaml` 的几个 `rc_*`。`tools/tests/test_dev_config.py` 检查这一条，`baseline.yaml` 新加的键和后面的文件重名时，找集成值守把两边的设置合进后面的文件。
 
-Synapse 只在启动时读这些文件（容器入口在启动时生成 `/data/common.yaml`）。`env.sh up` 不会因为配置文件变了就重启它们，所以改了以后 `docker compose -p usir-dev restart hs1 hs2`。
+Synapse 只在启动时读这些文件（容器入口在启动时生成 `/data/common.yaml`），改了以后再跑一次 `env.sh up`。
 
 两台服务器的监听都是 `x_forwarded: false`。签名密钥在第一次启动时由 Synapse 生成，存在数据卷里。
 
@@ -62,7 +72,7 @@ Synapse 只在启动时读这些文件（容器入口在启动时生成 `/data/c
 - 不写访问日志，也不写别的带客户端地址或请求头的日志，只留证书管理的错误（`tls` 开头的日志）。上游答不了的请求（例如 Synapse 刚启动的那几秒）本来会各记一条 `http.log.error`，里面有客户端地址和全部请求头。
 - `/.well-known/matrix/server` 由代理自己回答 `{"m.server": "<服务器名>:443"}`，不转给 Synapse，所以 Synapse 重启时也不会失败。原因见“已经核实的行为”里联邦的那一条。
 
-`Caddyfile` 也是启动时才读的，`env.sh up` 同样不会因为它变了就重启代理。改了它，或者 `git pull` 拉到了它的改动以后，`docker compose -p usir-dev restart hs1-ingress hs2-ingress`；跑过冒烟测试的，后面再加上 `ingress-echo`（没跑过就没有这个容器，写上会报 `no such service`，一个也不重启）。拉到的改动里也有模块的，连 `hs1 hs2` 一起重启。代理还是旧的时候，冒烟测试会报 `/_usir/internal` 应当答 404。
+`Caddyfile` 也是启动时才读的，改了以后同样再跑一次 `env.sh up`。代理还是旧的时候，冒烟测试会报 `/_usir/internal` 应当答 404。
 
 模块那边，`common.yaml` 里 `UsirModule` 的配置写了 `client_address_header: X-Usir-Client-Address` 和 `trusted_proxies`（两个入口代理的固定地址 `10.231.0.10`、`10.231.0.20`），模块只信任来自这两个地址的连接带的这个头。直接连本机 `8008`、`8009` 端口的请求不经代理，按 Docker 给它们的来源地址（开发网络的网关）计。
 
@@ -136,7 +146,7 @@ U社 模块的中继子包按 `common.yaml` 的 `relay` 一节签发临时凭据
 - 拉取上架资料时直接连 `hs1:8008`、`hs2:8008`（`static_hosts`，并且允许内网地址，这两项只能在开发和测试里打开），不经入口代理，因为镜像只信任公共的 CA。
 - 以无特权用户运行，文件系统只读；镜像里没有 shell，健康检查是 `usir-directory --health`。
 - 管理接口只认 hs2 签的断言：`issuer` 是 `hs2.usir.test`，`audience` 是 `directory`（模块配置里目录网址的主机名），跨域只对 hs2 的后台页面所在的 `http://127.0.0.1:8009` 开放。`[admin.keys]` 的一行由 hs2 的断言密钥算出：`env.sh up` 在 Synapse 的镜像里运行模块自带的 `python -m usir_synapse.governance.assertions <密钥文件>`，容器不联网，只挂模块的源码和这把密钥。`dev-compose.toml` 自己不能再有 `[admin]` 一节，否则 `env.sh up` 报错。
-- 目录服务只在启动时读配置。`.local/directory.toml` 的内容变了（比如改了 `dev-compose.toml`），`env.sh up` 就重建正在运行的目录服务；没变时不动它。
+- 目录服务只在启动时读配置。`.local/directory.toml` 的内容变了（比如改了 `dev-compose.toml`），`env.sh up` 就重启正在运行的目录服务；没变时不动它。
 
 构建要从 crates.io 下载依赖（缓存里没有的时候，比如新的机器或开发容器）。在会重新终结 TLS 的代理后面（公司网络，或者云端开发容器的代理），cargo 不认代理的证书，构建失败，报 `SSL peer certificate ... self-signed certificate in certificate chain`，`env.sh up` 会提示下面的做法：把代理的 CA 证书包交给它，`USIR_DEV_BUILD_CA=<证书包> tools/dev/env.sh up`。这时 `env.sh` 加载 `compose.build-ca.yaml`：构建走本机网络，连得上监听在 `127.0.0.1` 上的代理，带上当前 shell 的 `HTTPS_PROXY` 和 `NO_PROXY`；证书包作为构建密钥 `build_ca` 交给 cargo（`server/directory/Dockerfile`）和 npm（`web/admin/Dockerfile`），不进镜像。建成以后，源码不变时直接用缓存，不设这个变量也行。
 
