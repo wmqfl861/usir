@@ -186,11 +186,13 @@ fn unsigned_devices_get_no_keys() {
         user_id: bob.user_id.clone(),
         device_id: bob.device_id(),
     };
-    let report = block_on(
-        alice
-            .matrix
-            .send_to_device("org.usir.test.ping", std::slice::from_ref(&target), json!({})),
-    )
+    let key = MasterKey::new("fakemasterkey-of-nobody");
+    let report = block_on(alice.matrix.send_to_device(
+        "org.usir.test.ping",
+        std::slice::from_ref(&target),
+        &key,
+        json!({}),
+    ))
     .unwrap();
     assert_eq!(report.failed, [target]);
 }
@@ -226,7 +228,7 @@ fn replaced_identity_shows_the_impostor() {
     let devices = block_on(alice.matrix.devices(&bob.user_id)).unwrap();
     assert_eq!(devices.len(), 1);
     assert_eq!(devices[0].device_id, impostor.device_id());
-    assert!(devices[0].cross_signed);
+    assert_eq!(devices[0].signed_by, peer.master_key);
 
     // The registered master key keeps the impostor out: nothing is sent,
     // and alice's next sync says why.

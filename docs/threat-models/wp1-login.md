@@ -1,7 +1,7 @@
 # WP1 威胁模型：登录、注册、二次验证和接管
 
 - 负责方：wp1
-- 范围：注册和登录（邮箱验证码、手机验证码、密钥身份、Google 和 Apple 账号）、登录的放行、单设备接管、二次验证和注销、密钥身份更换密钥时服务器做的事、恢复时只登录、按地址限速、后台的登录链接、登录保护口令（第三阶段，只写设计）、服务器的备份和从备份恢复（一键部署的 `bin/backup` 和 `install.sh --restore`）。密钥身份本身（私钥的保管、身份声明和更换链）、设备验证、恢复、备份文件和迁移见 WP4 的威胁模型，私聊协议见 WP5 的。
+- 范围：注册和登录（邮箱验证码、手机验证码、密钥身份、Google 和 Apple 账号）、登录的放行、单设备接管、二次验证和注销、密钥身份更换密钥时服务器做的事、恢复时只登录、按地址限速、后台的登录链接、登录保护口令、服务器的备份和从备份恢复（一键部署的 `bin/backup` 和 `install.sh --restore`）。密钥身份本身（私钥的保管、身份声明和更换链）、设备验证、恢复、备份文件和迁移见 WP4 的威胁模型，私聊协议见 WP5 的。
 - 依据：C3（`contracts/http/client-auth.yaml`、`contracts/http/admin-auth.yaml`），`server/synapse-modules/README.md`，验证报告 [01 登录架构](../verification/01-login-architecture.md)
 - 日期：2026-12-22
 
@@ -14,10 +14,11 @@
 | S3 | 敏感操作：移除设备、重置加密身份、注销账号 | 影响别人对这个账号的信任；注销抹去资料，不能恢复 |
 | S4 | 登录身份：邮箱地址、手机号、Google 和 Apple 的账号标识（身份令牌的 `sub`） | 个人数据，需求要求服务器不存明文 |
 | S5 | 短期凭据：验证码、人机验证题、登录令牌和放行、密钥登录的挑战、二次验证的编号和凭证、后台的链接和会话 | 拿到就能登录、过二次验证或进后台 |
-| S6 | 服务器上的长期秘密：身份哈希密钥 `identity_key`、后台链接密钥 `admin_link_key`、服务账号的访问令牌；一键安装还生成 WP10 的举报内容密钥 `evidence_key` 和备份的密钥 `backup_key` | 身份哈希密钥泄露后能离线试出地址；链接密钥能伪造后台登录；服务账号是 Synapse 的管理员，也是社群房间的创建者；举报内容密钥能解开数据库里封存的举报内容（威胁分析归 WP10），一键安装和前两把一样只放在文件里、只有 Synapse 的账号读得到；备份的密钥解得开全部备份，只有 root 读得到，运营者另外存一份 |
+| S6 | 服务器上的长期秘密：身份哈希密钥 `identity_key`、后台链接密钥 `admin_link_key`、服务器的签名密钥、服务账号的访问令牌；一键安装还生成 WP10 的举报内容密钥 `evidence_key` 和备份的密钥 `backup_key` | 身份哈希密钥泄露后能离线试出地址；链接密钥能伪造后台登录；签名密钥能对别的服务器冒充这台服务器和它的任何账号；服务账号是 Synapse 的管理员，也是社群房间的创建者，它的令牌每次启动都换新的；举报内容密钥能解开数据库里封存的举报内容（威胁分析归 WP10），一键安装和前两把一样只放在文件里、只有 Synapse 的账号读得到；备份的密钥解得开全部备份，只有 root 读得到，运营者另外存一份 |
 | S7 | 客户端的网络地址 | 需求承诺不保留 IP |
 | S8 | 注册和发信的可用性 | 不能被刷爆，也不能被人借去给别人的邮箱发垃圾邮件 |
 | S9 | 服务器的备份（`bin/backup` 做的文件） | 里面是整台服务器：备份那一刻的整个数据库和除备份密钥之外的全部密钥、Synapse 的文件和签名密钥、证书。用它可以把服务器放回那一刻 |
+| S10 | 登录保护口令，和库里它的慢哈希 | 加上收得到验证码，就能登录这个账号；很多人在别的地方用同一个口令，泄露了伤到的不只是这里 |
 
 ## 参与方和信任边界
 
@@ -49,7 +50,7 @@
 | --- | --- | --- | --- |
 | A | 远程的匿名攻击者 | 任意发 HTTP 请求；手里有很多 IPv4 地址和 IPv6 /64（代理、僵尸网络）；全自动 | 读服务器的内存和数据库，读别人的邮箱 |
 | B | 网络上的攻击者 | 窃听、篡改应用到服务器、服务器到邮件服务商之间的流量 | 破解 TLS |
-| C | 控制了受害者邮箱或手机号的人，包括邮箱被服务商回收、号码被运营商回收后的新主人，和换卡诈骗（SIM swap）的人 | 收到发往这个地址或号码的所有验证码 | 拿到受害者的设备和私钥 |
+| C | 控制了受害者邮箱或手机号的人，包括邮箱被服务商回收、号码被运营商回收后的新主人，和换卡诈骗（SIM swap）的人 | 收到发往这个地址或号码的所有验证码 | 拿到受害者的设备和私钥；知道登录保护口令（只能猜，T50） |
 | D | 服务器运营者 | 读写数据库和配置，读密钥文件，改代码，签发令牌 | 没有假设：对账号控制权完全可信 |
 | E | 拿到备份的人，包括很久以前的备份：`bin/backup` 做的加密备份，或者运营者自己导出的数据库 | 离线读、改备份文件；自己导出的数据库直接读得到所有表在备份那一刻的内容 | 拿到备份的密钥 `backup_key`：它不在备份里，由运营者另外保管，服务器上那份只有 root 读得到。自己导出的数据库之外的密钥文件：`identity_key`、`admin_link_key`、`evidence_key` 存在数据库之外 |
 | F | 拿到旧密钥的人 | 持有一个已经被更换掉、或者正要被更换的密钥身份私钥（旧种子）；可能已经登录在另一台设备上，或者正处在接管中 | 持有新密钥的私钥 |
@@ -84,8 +85,8 @@
 | T19 | 保留客户端地址 | D（无意）、E | 地址只在内存里用来限速，计数的键是每次启动都换的带密钥哈希；不写数据库、不进日志；Synapse 只看到入口代理的地址 | `test_email.py::test_the_client_address_is_not_kept`；冒烟的入口一项；一键部署的自检查数据库里 Synapse 记下的地址和各容器的日志，并先发带编造地址的请求（`selfcheck.py`、`tests/deploy/test_selfcheck.py`）；Synapse 警告里别的服务器的地址由日志过滤器换掉（`tests/common/test_logs.py`） |
 | T20 | 冒充运营者进后台 | A、B | 链接由服务器上的命令行离线签发（要有 shell 权限），HMAC-SHA-256 签名、15 分钟、只能用一次、只对本服务器有效，令牌在 `#` 后面不进日志；会话 Cookie 是 HttpOnly、Secure、SameSite=Strict，只在 `/_usir/admin/` 下发送，库里只存散列；别的网站发起的写操作被拒 | `tests/auth/test_admin.py`；集成 `test_admin_session_and_its_checks` |
 | T21 | 用人机验证的核对拖垮服务器 | A | 服务器核对一个答案只算一次 Argon2id（约 4 毫秒）；出题和各个接口按地址限速；题目一次性 | `test_service.py::test_challenges_are_limited_per_address`、`test_keys.py::test_key_challenges_are_limited_per_address` |
-| T22 | 控制了邮箱的人登录并接管账号 | C | 已有设备时的登录就是接管，旧设备看得到“另一台设备正在登录”和新设备 ID（应用要醒目提示，WP4）；第三阶段的登录保护口令 | `test_takeover.py::test_a_login_on_an_account_with_a_device_is_a_takeover`；见剩余风险 R1 |
-| T23 | 控制了邮箱的人注销账号 | C | 注销要二次验证，但邮箱方式只要邮箱 | 见剩余风险 R1 |
+| T22 | 控制了邮箱或手机号的人登录并接管账号 | C | 开了登录保护口令的账号，验证码对了还要口令，没有就什么都拿不到。没开的，已有设备时的登录就是接管，旧设备看得到“另一台设备正在登录”和新设备 ID（应用要醒目提示，WP4）；这时在旧设备上设一个口令，接管随即结束、新设备下线。设第一个口令不用验证码，号码已经不在手里的人也做得到 | `test_login_guard.py` 的 `test_a_login_needs_the_passphrase`、`test_a_phone_account_as_well`、`test_setting_it_ends_a_takeover`，`test_takeover.py::test_a_login_on_an_account_with_a_device_is_a_takeover`；集成 `test_a_login_passphrase`；端到端的邮箱和手机号两步；没开口令的见剩余风险 R1 |
+| T23 | 控制了邮箱或手机号的人注销账号 | C | 注销要二次验证；开了登录保护口令的账号，用验证码做的这次验证还要口令，错的次数和登录合并计 | `test_login_guard.py` 的 `test_deleting_the_account_by_code_needs_the_passphrase`、`test_logins_and_deletions_share_the_count`；端到端的邮箱注销；没开口令的见剩余风险 R1 |
 | T24 | 被暂停的账号（封停的第一步）自己注销，好让邮箱或手机号注册一个不受暂停的新账号 | G | 注销照常进行，但 Synapse 显示账号被暂停时不删身份散列，和运营者停用的账号一样，邮箱和手机号注册不了新账号。这个标记在 Synapse 停用之后读（停用不清除它），所以注销过程中才暂停的也算；中断后由清理任务补做时同样判断。暂停解除之后再注销，邮箱照常释放 | `test_deactivate.py::test_a_suspended_account_keeps_its_address_taken`、`test_a_suspension_during_the_deactivation_counts`、`test_a_lifted_suspension_frees_the_address`、`test_the_sweep_keeps_the_address_of_a_suspended_account` |
 | T25 | 短信费用欺诈（短信泵）：借验证码接口给高价号码、或某个国家的大量号码发短信，从话费分成里获利 | A | 只给手机号码发：`phonenumbers` 认定不是手机号码的（增值、免费、共享费用、网络电话、固定电话、号码规划里没有的）答 400，不发；每条都要先答人机验证题；同一地址每小时 10 条，同一号码每分钟 1 条、每小时 5 条、每天 10 条；同一国家每小时 60 条，到了上限每小时记一条警告，写明国家；全天预算 200 条，计数在数据库里，重启不清零，用完停发并记一条错误日志。国家上限和预算只在前面的检查都通过、确实要发时才扣 | `tests/auth/test_sms.py::test_numbers_that_do_not`、`test_one_number_gets_one_sms_a_minute_and_five_an_hour`、`test_one_number_gets_ten_sms_a_day`、`test_one_client_address_gets_ten_sms_then_ten_an_hour`、`test_each_country_has_an_hourly_limit`、`test_the_daily_budget`、`test_limits_are_checked_after_the_puzzle` |
 | T26 | 从手机号开始登录的应答看出这个号码在服务器上有没有账号 | A | 和邮箱一样，开始请求对有没有账号的号码回答一样，短信的正文也一样，注册规则在核对验证码时才用 | `tests/auth/test_sms.py::test_starting_looks_the_same_with_and_without_an_account` |
@@ -107,20 +108,29 @@
 | T42 | 更换密钥的日志透露是谁换了密钥 | A、E | 日志只写“有一个密钥身份换了密钥”和登出了几台设备，没有账号、公钥和设备 | `test_the_logs_name_no_account_key_or_device` |
 | T43 | 读出备份里的东西：整个数据库（访问令牌、身份散列，二次验证和后台会话的散列）和全部密钥文件 | E | 备份用 age 加密给 `secrets/backup_recipient`（X25519 加 ChaCha20-Poly1305），只有 `backup_key` 解得开；打包时排除 `secrets/backup_key*`，`--verify` 和 `--unpack` 也拒绝带着它的备份（root 自己把它复制或者硬链接到要备份的部分里时，它以别的名字进备份，这个备份也只有它解得开；别的用户做不到，它在只有 root 进得去的 `secrets/` 里）；备份文件只有 root 读得到；数据库的导出只在打包时不加密地放在本机的 `backups/.stage.*`（只有 root 读得到），用了 `--to` 也不写到存放备份的地方，做完就删，中途被打断的下一次备份时删 | `tests/deploy/test_backup.py` 的 `test_the_archive_holds_the_dump_settings_secrets_and_files_but_not_the_backup_key`、`test_a_backup_with_stand_ins_for_docker_and_age`、`test_a_directory_of_the_operators_keeps_its_mode`、`test_what_a_run_cut_off_left_is_removed`、`test_a_failed_dump_leaves_nothing_behind`、`test_a_backup_made_and_opened_with_the_real_age`；端到端 `tests/e2e/wp1/backup_restore.sh`（备份文件里找不到明文，解开后没有备份的密钥和 PostgreSQL 自己的文件） |
 | T44 | 用改过或者伪造的备份恢复，借恢复写到安装目录之外（链接、设备文件、绝对路径和 `..`），在检查和解开之间换掉文件，或者带进 set-uid 的文件、别的用户的文件和目录、所有人可写的目录和 docker compose 会照办的设置（`COMPOSE_PROJECT_NAME` 之类），让本机的用户借此拿到 root 或者改动安装 | E，借带进来的文件时还要 I | age 的认证加密：改过、截短的文件解不开；`backup --unpack` 解开之前查清单，解开之后再查解出来的文件，只许目录和单链接的普通文件、只许备份该有的路径、不许备份的密钥，缺了恢复要用的文件也不行，`MANIFEST` 和设置要是同一台服务器、要有它的签名密钥，不对就清空解开的目录并停下（`--verify` 查同样的几条）；解开的文件不照搬属主和权限：不是 root 和安装用到的用户、组的改掉，set-uid、set-gid、粘滞位和组、所有人可写的权限去掉；只解到空目录里，这个目录要和 T46 的一样只有 root 改得动，解开之前改成只有 root 进得去，所以改掉之前，别的用户碰不到 set-uid 的文件和备份交给他们的目录，手动运行 `--unpack` 时也一样；`install.sh --restore` 只恢复到空的安装目录，备份文件和密钥不能在里面，`.env` 只取 `install.sh` 自己写的几项设置（镜像和版本不取）、写成一个新文件，`secrets/` 和 `data/caddy/` 改回只有 root 进得去，`data/synapse/` 只有 Synapse 进得去，服务器名不能换 | `test_links_special_files_and_other_paths_fail`、`test_what_a_restore_needs_must_be_there`、`test_what_was_unpacked_holds_no_link_or_special_file`、`test_a_backup_that_changed_between_the_two_reads_is_refused`、`test_a_wrong_key_opens_nothing`、`test_verify_and_unpack_refuse_what_the_restore_would`、`test_unpacking_tames_owners_and_modes`、`test_a_restore_keeps_the_owners_and_groups_install_gives`、`test_a_restore_goes_into_an_empty_home`、`test_the_backup_and_its_key_stay_out_of_the_home`、`test_what_a_restore_refuses`、`test_a_restore_takes_only_the_settings_install_writes`、`test_a_restore_keeps_every_setting_but_the_addresses_image_and_version`、`test_nobody_but_root_reaches_what_is_being_unpacked`、`test_backups_are_unpacked_only_where_nobody_but_root_can_write`、`test_a_line_break_in_a_name_neither_splits_an_entry_nor_makes_one_up`；端到端：别的密钥、别的服务器名、在用的安装目录都被拒绝 |
-| T45 | 恢复旧的备份让之后的变化失效：之后登出或移除的设备的访问令牌重新有效；之后的更换密钥不算了，旧密钥又是当前的密钥，拿着旧种子的人又能登录（T11、T35）；之后的注销、暂停和撤销的邀请码都回到备份时的样子 | F、G（运营者恢复旧的备份时）、D（失误） | 只有运营者能恢复（要本机的 root 和备份的密钥）；恢复只写到空的安装目录；恢复结束时的总结和部署说明写明这些后果，要求用最新的备份 | 见剩余风险 R18 |
+| T45 | 恢复旧的备份让之后的变化失效：之后登出或移除的设备的访问令牌重新有效；之后的更换密钥不算了，旧密钥又是当前的密钥，拿着旧种子的人又能登录（T11、T35）；之后的注销、暂停和撤销的邀请码都回到备份时的样子 | F、G（运营者恢复旧的备份时）、D（失误） | 只有运营者能恢复（要本机的 root 和备份的密钥）；恢复只写到空的安装目录；`install.sh --restore --logout-all` 在 Synapse 启动之前让全部令牌失效，恢复完以后 `bin/logout-all` 做同样的事；恢复结束时的总结和部署说明写明这些后果，要求用最新的备份 | `tests/deploy/test_backup.py` 的 `test_a_restore_can_make_every_device_log_in_again`、`test_the_closing_notes_on_the_backup_key_and_a_restore`；其余见剩余风险 R18 |
 | T46 | 借备份让 root 改写别的文件：在 `--to` 给的目录里预先放下链接（备份正在写的文件名、上次留下的临时文件名），或者把这个目录换成链接，root 跟着链接写进 `/etc/passwd`、密钥文件这类文件，再把它改成只有 root 能读 | I | 备份只写到它和它上面的每一层都属于 root、别人写不进去的目录（上面一层有粘滞位的可以），不是这样就在写任何东西之前停下；往上查到和安装目录共有的那一层为止，安装目录和它上面的目录不查：改得动它们的人已经改得动整个安装（root 照着运行的 `compose.yaml`、加密用的公钥），所以装在运营者自己的账号的目录下面时也照常备份，部署说明写明安装目录和它上面的目录要只有 root 和信任的账号改得动；临时文件用 `mktemp` 新建，名字事先猜不到；上次留下的临时文件不管是什么都只删不跟；写完用 `mv -T` 改名；默认的 `<安装目录>/backups` 只有 root 进得去 | `test_backups_go_only_where_nobody_but_root_can_write`、`test_a_directory_like_tmp_above_the_backups_is_fine`、`test_what_a_run_cut_off_left_is_removed`、`test_an_install_below_a_directory_others_can_change_is_backed_up`、`test_a_backups_directory_others_can_change_stops_the_backup` |
 | T47 | 备份报告做成了却恢复不了：要备份的部分里有符号链接（比如把 `data/synapse` 放到别的磁盘再链接回来，服务器照样运行）、硬链接、管道或者设备文件，或者名字里有换行的文件（Synapse 的进程就建得出来），数据所在的磁盘没有挂上，或者在恢复没有做完、数据库还是空的安装目录里做备份，这样的备份里没有数据，恢复时被拒绝，直到要恢复的那天才知道；升级前的备份也一样，失败后回不去 | D（失误）、I | 导出数据库之前按恢复的规则查要备份的部分，有链接、管道、设备文件就停下并列出来，部署说明写明数据放在别的磁盘上时要挂载；硬链接按普通文件各存一份；名字里的换行在打包的清单和解开后的检查里读法一样，一个名字总是一项，这样的备份照常恢复；打包之后再按同样的规则查一遍打进去的清单，也要有服务器的签名密钥，不对就不留下这个备份；安装目录里有恢复没做完的记号时不备份 | `test_what_a_restore_refuses_stops_the_backup_before_the_dump`、`test_what_went_into_the_archive_is_checked_too`、`test_hard_links_go_in_as_copies`、`test_a_socket_is_left_out`、`test_a_name_with_a_line_break_restores_as_backup_and_verify_said`、`test_a_link_with_a_line_break_in_its_name_is_named_on_one_line`、`test_a_backup_without_the_servers_signing_key_is_not_left`、`test_no_backup_while_a_restore_into_the_home_is_unfinished` |
 | T48 | 恢复之后，设备收不到或者解不开别人新发的消息：备份里的一次性密钥又发出去一次，对方早已用掉、没有私钥了；备份之后同步过的设备记着的位置比恢复后的服务器还靠前，Synapse 当它什么都收到了，恢复以后、它连回来之前别人发的消息被跳过，设备间消息（房间密钥就在里面）没有送到就被删掉 | D（失误） | 备份不带一次性密钥的内容，设备连回来自己补上，补上之前服务器给的是备用密钥（在备份里）；恢复数据库之后、Synapse 启动之前，每条同步流从高出一亿的位置接着走（`server/deploy/postgres/after-restore.sql`），比以前给出过的任何位置都靠前 | `test_a_backup_with_stand_ins_for_docker_and_age`（导出的参数）、`test_the_database_comes_back_before_synapse_starts`、`test_a_restore_moves_every_stream_of_a_sync_token_ahead`（名单对照 Synapse 的代码）；端到端 `tests/e2e/wp1/backup_restore.sh` 里的两台设备（`restore_clients.py`）：带着备份之后的位置回来，恢复之后发的消息和设备间消息都收到，取到的是备用密钥 |
 | T49 | 短信网关的令牌或者给社群目录签断言的密钥泄露：写在命令行或者网址里被本机的用户看到，进了 `.env`、`server.yaml` 或者安装时打印的内容，换了网关以后旧的令牌发给新的网关。拿到令牌的人能花运营者的短信费，拿到断言密钥的人能管理整个目录 | I、E | 令牌只从文件读（`--sms-token-file`），`--sms-url` 不收用户名和参数，只收 https（只有本机的网关可以用 http）；两样都只放在 `secrets/synapse/`，只有 Synapse 的用户读得到，备份是加密的；换了网关又没有给新的令牌时删掉旧的；安装结束时打印的目录配置里只有断言密钥的公钥 | `tests/deploy/test_official.py` 的 `test_the_module_takes_what_the_options_write`、`test_another_sms_gateway_never_gets_the_token_of_the_last`、`test_wrong_values_stop_before_anything_is_written` |
+| T50 | 猜登录保护口令：收得到验证码的人一个一个地试，或者同时发很多次 | C | 验证码对了才轮到口令。每一次先按错的记下、再去比对，对了才清零，同时发很多次也不会多比。连错 4 次不用等，第 5 次起要等 1 分钟，之后每错一次加倍，最多 24 小时，等的时候对的口令也不看：头一天半最多试 16 次，之后一天一次。登录和注销合并计数，30 天没有错的才从头计；同一个客户端地址另外限 30 次，之后每小时 30 次。太好猜的设不了：不到 8 个字符、只有一两种字符、顺着键盘或数字打的、最常用的密码、账号自己的邮箱或号码（怎样写都认得）。本人在设置页看得到上次登录之后错过几次 | `test_login_guard.py` 的 `test_the_waits`、`test_wrong_passphrases_make_the_account_wait`、`test_a_try_counts_before_the_passphrase_is_looked_at`、`test_tries_from_one_address_are_limited`、`test_wrong_tries_are_forgotten_after_a_month`、`test_weak_ones_are_refused`、`test_the_own_number_is_recognized_however_written`、`test_the_owner_sees_wrong_tries_and_a_new_passphrase_clears_them` |
+| T51 | 看出某个账号有没有开口令，好挑没开的下手 | A | 口令在验证码之后才问：收不到验证码的人得到的应答，和没开口令的账号一样；开始请求、邮件和短信都不提它 | `test_login_guard.py::test_the_code_comes_first` |
+| T52 | 抢在本人设口令之前：已经验证过、还没用的登录令牌，已经拿到的注销凭证，正在进行的接管 | C | 设置和更改口令的那个事务里，账号没用过的放行和二次验证（开始了的、拿到的凭证）都删掉，进行中的接管结束，除非设口令的就是它的新设备；提交之后让那台新设备下线，没有成功或者设备这时才建出来的，由清理任务（每 30 秒）补做。事务没有成功（比如更改时没有凭证）就什么都不变 | `test_login_guard.py` 的 `test_setting_it_voids_what_a_code_alone_allowed`、`test_setting_it_ends_a_takeover`、`test_changing_it_ends_a_takeover`、`test_the_new_device_of_a_takeover_can_set_it`、`test_the_sweep_logs_out_what_was_not_there_yet`；集成 `test_a_login_passphrase`；端到端的手机号一步 |
+| T53 | 口令留在服务器上，被读出来或者离线试出来 | D（无意）、E | 只存 Argon2id（19 MiB、2 轮，每个账号自己的盐），算在口令的带密钥哈希上，密钥在数据库之外：只拿到数据库的人没有东西可以试。`bin/backup` 的备份里两样都有，所以备份是加密的（T43）。口令不进日志、错误信息和治理日志；以后调高参数时，下一次登录成功就换成新的 | `test_login_guard.py` 的 `test_only_a_slow_salted_hash_is_stored`、`test_a_login_renews_a_hash_made_with_other_parameters`、`test_the_logs_name_nobody`；端到端的 `--database` |
+| T54 | 更改或关掉别人的口令，再用验证码登录 | G、C | 更改和关闭要在已登录的设备上，还要用途 `login_guard` 的二次验证：验证码发到账号自己的邮箱或号码，凭证只对这个账号和这个用途有效，用一次就作废。只有验证码、没有设备的人（C）和只有设备、收不到验证码的人（G）都做不到；两样都有的见 R21 | `test_login_guard.py` 的 `test_changing_it_needs_a_credential`、`test_removing_it_needs_a_credential`、`test_a_credential_is_for_its_account`、`test_the_endpoints_need_a_login` |
+| T55 | 拿口令的计算拖垮服务器：每次约 20 毫秒、19 MiB | A | 验证码对了才算，受账号的等待和客户端地址的次数限制；设置和更改每个账号 10 次，之后每 10 秒一次；在 Synapse 的线程池里算，最多同时 10 次，不占住主线程 | `test_login_guard.py` 的 `test_the_code_comes_first`、`test_tries_from_one_address_are_limited`、`test_changes_are_limited_per_account` |
+| T56 | 骗运营者关掉口令：拿到号码的人自称是账号的主人、忘了口令 | C | 运营者的命令只认账号 ID，不认号码和邮箱（服务器也没有它们的明文）。部署说明写明关掉的后果和怎样核实：要认识本人的人当面或视频确认，从这个号码打来的电话、发来的短信不算证明；号码的新主人来要求时不关。每次都记进治理日志，写明时间、谁关的、哪个账号和备注 | `test_login_guard.py` 的 `test_the_operator_removes_a_forgotten_one`、`test_what_the_operator_sends_is_checked`；`tests/auth/test_admin_cli.py` 的 `test_login_guard_remove`、`test_login_guard_remove_takes_an_account_id_only`；集成 `test_a_login_passphrase`；见剩余风险 R23 |
+| T57 | 用泄露的数据库或备份接着冒充：每台设备的访问令牌、服务账号的令牌（R6）；备份连同它的密钥泄露时，还能用后台链接密钥签发登录链接、用签名密钥对别的服务器冒充这里的账号、用中继的密钥借流量、解开以后的备份 | E，有备份的密钥时 | 发现以后运营者用两条命令收回来。`bin/logout-all` 停下 Synapse（它把令牌缓存在内存里），在一个事务里让全部访问令牌过期，删掉登录令牌、没用过的放行和后台会话，再启动；服务账号每次启动都建一台新设备、换一个新令牌，再登出以前的，令牌只在内存里，模块的表里没有。`install.sh --new-secrets` 换掉只有这台服务器自己用的密钥、签名密钥、证书和备份的密钥；旧的签名公钥连同作废的时间写进 `old_signing_keys`，以前的事件照样核对得了。不能换的和要在别家作废的，部署说明逐个列出。发现之前没有办法，所以备份是加密的（T43） | `tests/deploy/test_logout_all.py`（`test_the_sql_leaves_no_kind_of_session_out` 查 Synapse 和模块的每一张可能存会话的表）、`tests/deploy/test_new_secrets.py`（`test_what_is_replaced_and_what_stays` 逐个列出密钥）、`tests/common/test_service.py`；真实的 Synapse：`tests/integration/test_synapse.py` 的 `test_a_restart_and_the_end_of_every_session`；端到端 `tests/e2e/wp1/backup_restore.sh` 的第 5 部分 |
+| T58 | 误用让所有设备重新登录的命令：收不到验证码的人（R1、R22）从此登录不了；还没有重新登录的人，别人拿着他的号码来登录时，手机上看不到“另一台设备正在登录” | D（失误） | 命令先写明有多少台设备、谁会登录不了，要输入服务器名才做，输错了什么也不改；数据库没有改成时 Synapse 照样启动，所有设备还登录着；停在半路的恢复里不做 | `test_logout_all.py` 的 `test_without_the_servers_name_nothing_changes`、`test_whatever_fails_synapse_runs_again`、`test_it_wants_a_running_database_and_a_finished_install` |
 
 ## 接受的剩余风险
 
-- R1 邮箱和手机号就是凭据。控制了邮箱或号码的人能登录、接管，甚至注销账号，包括邮箱被服务商回收、号码被运营商回收后的新主人和换卡诈骗的人；邮件和短信服务商也看得到验证码。手机号被回收比邮箱常见得多，停用的号码过一段时间会分给别人。现在的缓解：接管对旧设备可见，密钥身份不受影响。第三阶段的登录保护口令是主要的应对；建议那时让开了口令的账号在二次验证时也要口令，到时按需求确认。
+- R1 邮箱和手机号就是凭据。没有开登录保护口令的账号，控制了邮箱或号码的人能登录、接管，甚至注销，包括邮箱被服务商回收、号码被运营商回收后的新主人和换卡诈骗的人；邮件和短信服务商也看得到验证码。手机号被回收比邮箱常见得多，停用的号码过一段时间会分给别人。登录保护口令是主要的应对（T22、T23、T50），但要用户自己打开，App 在注册之后提醒一次为好。没开的只有两点缓解：接管对旧设备可见，这时设一个口令就能拦下；密钥身份不受影响。Google 和 Apple 账号没有口令，靠它们自己的保护（R11）。
 - R2 锁门骚扰：有人每天给受害者的邮箱或号码申请 10 条验证码，本人当天就收不到。每封都要答一道人机验证题，所以有成本。这个限额是在“不让人借服务器轰炸别人”和“不让人把别人锁在门外”之间的折中，实测后再调。
 - R3 注销检查和停用之间有很短的空档：检查通过后、Synapse 停用前，同一个人如果正好在手机上新建社群，这个社群就没有群主了。要本人在官网注销的同一刻在手机上建社群，不另加锁。
 - R4 `GET /login` 列出 `org.usir.reauth`、不列 `m.login.token`。只影响别的 Matrix 客户端怎样显示；用凭证登录会让凭证作废，只伤到持有者自己。
 - R5 运营者完全可信：能签发令牌、以任何账号登录，也能用身份哈希密钥逐个试出地址。用户选服务器，就是选择信任它的运营者。
-- R6 数据库里有 Synapse 的访问令牌，Synapse 按原样存它们；也有服务账号的令牌。读得到备份的人（攻击者 E 同时拿到了备份的密钥，或者拿到运营者自己导出、没有加密的数据库）在这些令牌失效之前能冒用会话，服务账号的令牌还能以管理员和社群房间创建者的身份调用接口；令牌默认不过期，单设备规则下一个人常年用同一个令牌。`bin/backup` 的备份里还有全部密钥文件，有了身份哈希密钥就能逐个试出邮箱和手机号，有了签名密钥和证书就能冒充这台服务器。应对：`bin/backup` 的备份是加密的（T43），备份的密钥要比备份本身保管得更严，部署说明写明分开存放；运营者自己导出的数据库要和密钥文件一样保护。后续工作见下一节。
+- R6 数据库里有 Synapse 的访问令牌，Synapse 按原样存它们；也有服务账号的令牌。读得到备份的人（攻击者 E 同时拿到了备份的密钥，或者拿到运营者自己导出、没有加密的数据库）在这些令牌失效之前能冒用会话，服务账号的令牌还能以管理员和社群房间创建者的身份调用接口，到 Synapse 下一次启动为止；用户的令牌默认不过期，单设备规则下一个人常年用同一个令牌。`bin/backup` 的备份里还有全部密钥文件，有了身份哈希密钥就能逐个试出邮箱和手机号，有了签名密钥和证书就能冒充这台服务器。应对：`bin/backup` 的备份是加密的（T43），备份的密钥要比备份本身保管得更严，部署说明写明分开存放；运营者自己导出的数据库要和密钥文件一样保护；知道泄露了，用 `bin/logout-all` 和 `install.sh --new-secrets` 收回来（T57），剩下的是发现之前的这段时间。
 - R7 限速的计数在内存里，Synapse 重启就清零，最多存 20 万个计数，满了丢掉最久没有更新的。攻击者没法让服务器重启；现在是单进程部署，以后拆分 worker 要改成共享计数。
 - R8 手里有大量地址的攻击者能绕过按地址的限速。人机验证让每个账号、每封邮件都有成本；紧急时改为要求邀请码，或关掉某种方式。反过来，运营商级 NAT 后面很多正常用户共用一个 IPv4 地址，可能碰到每小时 5 个注册的上限；这个数可调，在公网测试环境实测后再定。
 - R9 放行依赖 Synapse 在每次登录建设备之前调用 `check_login_for_spam`。升级 Synapse 时用集成测试和端到端检查确认。
@@ -132,21 +142,28 @@
 - R15 更换之后 Synapse 的管理接口长时间不可用时，其他设备在补做成功之前仍然在线；这时服务器本身也不能正常使用。
 - R16 本机上的其他程序（比如被攻破的 coturn）直连 127.0.0.1:8008 时，模块把它当作入口代理，它可以在 `X-Usir-Client-Address` 里自称任何地址，绕过按地址的限速。所有容器共用宿主网络，入口代理才看得到 IPv6 客户端的真实地址；拿下本机程序的人能做的远不止绕过限速，这里不另设防。要堵上，可以让入口代理带一个只有它和模块知道的头，见后续工作。
 - R17 age 不证明文件是谁加密的：拿到备份的公钥 `backup_recipient` 的人能做出一个这把密钥解得开的假备份，诱使运营者用它恢复，导出的数据库里可以是他想要的任何账号、密钥和设置。`--unpack` 只保证它写不到安装目录之外、带不进 set-uid 的文件和别的用户的文件、带不进 `install.sh` 不写的设置（T44），挡不住内容本身。应对：公钥和别的密钥一样只放在 `secrets/` 里（也在备份里，备份是加密的），部署说明写明不要公开它；备份放在只有运营者能写的地方，复制之后可以对照做备份时打印的 SHA-256。
-- R18 恢复旧的备份（T45）。让所有设备重新登录的运营者命令还没有做，恢复之后只能请用户自己检查设备；备份之后换过密钥的账号，在服务器上回到换之前的密钥，拿着旧种子的人能登录，用新密钥反而登录不了原来的账号（T11、R13）。用最新的备份能缩短这段时间。
+- R18 恢复旧的备份（T45）。要不要让所有设备重新登录（`--logout-all`）由运营者判断：每次都这样做，收不到验证码的人就丢了账号；不做，备份之后移除的设备又登录着，只能请用户自己检查。备份之后换过密钥的账号，在服务器上回到换之前的密钥，拿着旧种子的人能登录，用新密钥反而登录不了原来的账号（T11、R13）。用最新的备份能缩短这段时间。
 - R19 数据库的导出在打包时不加密地写在本机（`backups/.stage.*`，只有 root 读得到），机器正好在这时崩溃，它就留到下一次备份时才删掉。停在半路的恢复也一样：解开的备份，不加密的导出和全部密钥，留在安装目录的 `.restore` 里（只有 root 进得去），到用同样的命令再运行一次时才清掉；不再恢复的话，运营者要自己删掉。读得到它们的人已经是本机的 root，读得到在线的数据库和全部密钥。
+- R20 开了口令以后，拿着号码或邮箱的人可以故意一直输错，让账号停在最长 24 小时的等待里，这段时间本人在新设备上也登录不了。已登录的设备不受影响，设置页看得到错了几次；本人还收得到验证码时，在这台设备上换一个口令，等待随之清零。没有已登录的设备的人只能等，或者找运营者。等待挡的是猜口令，宁可让本人多等，也不放宽。
+- R21 设第一个口令只要一台已登录的设备。抢先完成了接管的人、拿到已解锁手机的人、偷到访问令牌的人都可以替账号设一个，本人就算拿回号码也登录不了，要找运营者。改成先验证一次也挡不住他们：这几种人大多同时收得到验证码；反而会挡住号码已经不在手里的本人。同样，手机在手里、验证码也收在这台手机上的人，能更改和关掉口令。
+- R22 口令开着时，号码或邮箱的新主人登录不了原来的账号，也不能用它注册新账号（一个号码只对一个账号），要换一种方式注册。要放开它，得由收得到验证码又知道口令的人注销旧账号，号码易主以后这两样不在一个人手里；运营者也还没有放开一个号码的命令，见后续工作。
+- R23 运营者判断错了就把账号交给了别人（T56）。小服务器的运营者认识自己的用户；官方服务器的运营者面对的是陌生人，多半核实不了，这时只能不关，账号要等本人找回已登录的设备。事后能从治理日志里查出是谁关的，但已经被读走的东西收不回来。
+- R24 假的 App 或网站可以把验证码和口令一起骗走：口令挡的是拿到号码的陌生人，挡不住直接来骗本人的人。密钥身份的应答里写着服务器名，被骗签了也用不到别的服务器上（T10），但假的 App 同样能骗走助记词。
+- R25 签名密钥泄露过、已经换掉的服务器：Matrix 按事件上写的时间找当时有效的公钥，所以拿着旧密钥的人以后仍然能造出时间写在作废之前的事件，经他自己的服务器送进这里的账号所在的房间，包括以社群管理员的名义。请求别的服务器这样的即时动作不行，最多过一天（对方缓存公钥的时间）旧密钥就用不了。协议里没有办法堵上，只能靠备份的加密和分开存放的密钥不让它泄露。
+- R26 `identity_key` 和 `evidence_key` 泄露了也换不了：换掉前者，用邮箱和手机号注册的账号全都登录不了；换掉后者，以前的举报内容打不开。同时拿到数据库的人能试出手机号和猜得到的邮箱，能离线试登录保护口令（Argon2id 让每次都要花时间和内存，挡不住很简单的口令），能读封存的举报内容。部署说明要运营者告诉用户，并请设了口令的人换一个。
 
 ## 第二、三阶段补进来的部分
 
 - Google、Apple：二次验证已做（T34）。第三方账号被停用或转移（Apple 的账号删除和撤销授权的通知）暂不处理，见 R12。
-- 登录保护口令：只存慢哈希（C3 已写定），在线猜测按账号和地址限次数，忘记口令时怎样处理按需求确认。
+- 登录保护口令：已做（T22、T23、T50 到 T56、R20 到 R24）。忘了口令、手边又没有已登录的设备时，由服务器的运营者核实是本人之后关掉（项目方 2026-12-22 定）。
 - 更换密钥：已做（T35 到 T40、R13 到 R15）。旧密钥在提交更换的那个事务里失效；更换链由 App 发布在身份声明里，服务器只记下每把密钥和引入它的声明，和 WP4 的威胁模型对齐。
-- 服务器的备份、升级前的自动备份和从备份恢复（第三阶段，一键部署的 `bin/backup` 和 `install.sh --restore`）：已做（T43 到 T48、R17 到 R19），攻击者 E 改成拿到备份的人，加了本机上没有特权的用户和程序（攻击者 I）。
+- 服务器的备份、升级前的自动备份和从备份恢复（第三阶段，一键部署的 `bin/backup` 和 `install.sh --restore`）：已做（T43 到 T48、R17 到 R19）；数据库或备份泄露以后让所有设备重新登录、换掉密钥（`bin/logout-all`、`install.sh --new-secrets`）：已做（T57、T58、R25、R26）。攻击者 E 改成拿到备份的人，加了本机上没有特权的用户和程序（攻击者 I）。
 - 官方服务器的设置（第三阶段，`install.sh` 的 `--google-client-ids`、`--apple-client-ids`、`--sms-*` 和 `--directory-*`）：已做（T49）。Google 和 Apple 的客户端 ID 是公开值，核对令牌的威胁见 T28 到 T33。
 
 ## 后续工作
 
 - 暂停期间自己注销的账号，身份散列一直留着（T24）。运营者事后解除暂停（例如申诉成立）时，这些散列不会自动释放；可以由治理部分在解除暂停时通知 WP1 删掉它们，和 WP10 一起在 G1 的安全评审上定。
-- 运营者命令：让服务账号换一个新令牌，并让所有设备下线（怀疑备份泄露、或从备份恢复之后用，T45、R18）。
+- 运营者命令：把一个被运营商重新发放的号码（或邮箱）从旧账号上放开，让新主人能注册新账号（R22）。旧账号从此只有已登录的设备能用，要先想好怎样确认旧主人不再用它。
 - 入口代理转给模块的请求带一个只有入口代理和模块知道的头，模块只信带着它的 `X-Usir-Client-Address`，堵上 R16。
 - 在 G1 的安全评审上讨论要不要让访问令牌过期（Synapse 的可刷新令牌，要 WP3 的核心库支持刷新），以缩小 R6。
 - 一键安装生成的配置里，发信只允许 STARTTLS 或 TLS（`smtp_security: none` 只给开发环境的 Mailpit 用）。已做：`server/deploy/install.sh` 的 `--smtp-security` 只接受 `starttls` 和 `tls`。

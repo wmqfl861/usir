@@ -33,7 +33,7 @@ use usir_testkit::platform::SeededRng;
 use usir_types::matrix::{DeviceTarget, ToDeviceReport};
 use usir_types::signaling::{IncomingSignal, SentSignal, Signal, SignalBody, SignalingConfig};
 use usir_types::transport::{ConnectRequest, Connector};
-use usir_types::{Clock, DeviceId, Result, RoomId, Signaling, Timestamp, UserId};
+use usir_types::{Clock, DeviceId, MasterKey, Result, RoomId, Signaling, Timestamp, UserId};
 
 /// Longer than an attempt lives (30 s).
 const ATTEMPT_WAIT: Duration = Duration::from_secs(35);
@@ -49,7 +49,11 @@ impl log::Log for StderrLog {
 
     fn log(&self, record: &log::Record<'_>) {
         if self.enabled(record.metadata()) {
-            let millis = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() % 100_000;
+            let millis = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis()
+                % 100_000;
             eprintln!("{millis:05} {} {}: {}", record.level(), record.target(), record.args());
         }
     }
@@ -94,6 +98,11 @@ fn device(name: &str) -> DeviceTarget {
 
 fn name_of(target: &DeviceTarget) -> String {
     format!("{}|{}", target.user_id.as_str(), target.device_id.as_str())
+}
+
+/// The lab's phones have no cross-signing: its signaling checks no key.
+fn no_key() -> MasterKey {
+    MasterKey::new("lab")
 }
 
 /// Signals over a TCP connection to the relay, one JSON object per line.
@@ -166,7 +175,13 @@ impl TcpSignaling {
 
 #[async_trait]
 impl Signaling for TcpSignaling {
-    async fn send(&self, targets: &[DeviceTarget], room: &RoomId, body: SignalBody) -> Result<SentSignal> {
+    async fn send(
+        &self,
+        targets: &[DeviceTarget],
+        _signed_by: &MasterKey,
+        room: &RoomId,
+        body: SignalBody,
+    ) -> Result<SentSignal> {
         let signal = Signal::stamp(room.clone(), self.clock.now(), &self.config, body);
         for target in targets {
             let line = json!({
@@ -292,7 +307,7 @@ async fn answer(name: &str, relay: &str, ice: &str) {
         if !matches!(incoming.signal.body, SignalBody::Offer(_)) {
             continue;
         }
-        let attempt = match connector.accept(&incoming, false).await {
+        let attempt = match connector.accept(&incoming, &no_key(), false).await {
             Ok(attempt) => attempt,
             Err(err) => {
                 eprintln!("accept: {}: {}", err.code, err.message);
@@ -315,7 +330,9 @@ async fn answer(name: &str, relay: &str, ice: &str) {
 }
 
 fn millis_since(start: Timestamp, at: Option<Timestamp>) -> Value {
-    at.map_or(Value::Null, |at| json!(at.saturating_duration_since(start).as_millis() as u64))
+    at.map_or(Value::Null, |at| {
+        json!(at.saturating_duration_since(start).as_millis() as u64)
+    })
 }
 
 /// Offers `trials` times, one after the other, and writes one JSON line per
@@ -334,6 +351,7 @@ async fn offer(name: &str, peer: &str, relay: &str, ice: &str, case: &str, trial
         let request = ConnectRequest {
             room_id: RoomId::new("!lab:lab.usir.test"),
             peer: device(peer),
+            master_key: no_key(),
             relay_only: false,
         };
         let attempt = connector.connect(request).await.expect("the offer goes out");
@@ -371,7 +389,11 @@ async fn offer(name: &str, peer: &str, relay: &str, ice: &str, case: &str, trial
 async fn main() {
     init_log();
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let arg = |i: usize| args.get(i).map(String::as_str).expect("missing argument; see the comment at the top");
+    let arg = |i: usize| {
+        args.get(i)
+            .map(String::as_str)
+            .expect("missing argument; see the comment at the top")
+    };
     match arg(0) {
         "relay" => relay(arg(1)).await,
         "answer" => answer(arg(1), arg(2), arg(3)).await,

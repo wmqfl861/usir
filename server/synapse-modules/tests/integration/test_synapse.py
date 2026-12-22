@@ -41,6 +41,7 @@ from probe_module import (
 from tests.auth.sms_sink import SmsSink
 from tests.auth.smtp_sink import SmtpSink
 from tests.relay.fakes import CLI_PASSWORD, STATS_PASSWORD, FakeCli, FakeValkey
+from usir_synapse.common.migrations import split_statements
 
 pytestmark = pytest.mark.integration
 
@@ -182,7 +183,11 @@ def write_config(
             },
             {
                 "module": "probe_module.ProbeModule",
-                "config": {"service_localpart": "usir-service", "admin_api_base_url": base_url},
+                "config": {
+                    "service_localpart": "usir-service",
+                    "admin_api_base_url": base_url,
+                    "codes_at_once": True,
+                },
             },
         ],
     }
@@ -796,14 +801,13 @@ def solved(server: Server, method: str) -> dict[str, str]:
     return {"challenge_id": puzzle["challenge_id"], "solution": signing.b64url(solution)}
 
 
-def email_login(server: Server, smtp: SmtpSink, address: str) -> dict[str, Any]:
-    """Start, take the code from the SMTP sink, verify: a login result."""
-    import re
+def email_code(server: Server, smtp: SmtpSink, address: str, path: str, **fields: Any) -> Any:
+    """Ask for a code at ``path`` and take it from the SMTP sink: the answer and the code."""
     from email import message_from_bytes
 
     before = len(smtp.received)
-    body = {"v": 1, "address": address, "challenge": solved(server, "email")}
-    status, _, started = server.request("POST", "/_usir/client/v1/auth/email/start", body)
+    body = {"v": 1, "address": address, "challenge": solved(server, "email"), **fields}
+    status, _, started = server.request("POST", f"/_usir/client/v1/auth/{path}", body)
     assert status == 200, started
     assert len(smtp.received) == before + 1  # sent before the answer
     envelope = smtp.received[-1]
@@ -811,6 +815,12 @@ def email_login(server: Server, smtp: SmtpSink, address: str) -> dict[str, Any]:
     message = message_from_bytes(envelope.data)
     text = message.get_payload(decode=True).decode(message.get_content_charset())
     (code,) = set(re.findall(r"\b[0-9]{6}\b", text))
+    return started, code
+
+
+def email_login(server: Server, smtp: SmtpSink, address: str) -> dict[str, Any]:
+    """Start, take the code from the SMTP sink, verify: a login result."""
+    started, code = email_code(server, smtp, address, "email/start")
     body = {"v": 1, "session_id": started["session_id"], "code": code}
     status, _, result = server.request("POST", "/_usir/client/v1/auth/email/verify", body)
     assert status == 200, result
@@ -1175,6 +1185,152 @@ def test_admin_command_line(server: Server) -> None:
     assert rows == [(0,)]
 
 
+def test_a_login_passphrase(server: Server, smtp: SmtpSink) -> None:
+    address, passphrase = "integration.guarded@example.org", "三号仓库的 blue kettle"
+    first = email_login(server, smtp, address)
+    status, login = token_login(server, first)
+    assert status == 200, login
+    path, token = "/_usir/client/v1/auth/login_guard", str(login["access_token"])
+    state = {"v": 1, "available": True, "enabled": False}
+    assert server.request("GET", path, token=token)[::2] == (200, state)
+    body = {"v": 1, "passphrase": passphrase}
+    assert server.request("PUT", path, body)[0] == 401
+    # Someone else who gets the codes is logging in: setting one logs that device out.
+    status, login = token_login(server, email_login(server, smtp, address))
+    assert status == 200, login
+    other, takeover = str(login["access_token"]), "/_usir/client/v1/auth/takeover/status"
+    assert server.request("GET", takeover, token=token)[2]["state"] == "pending"
+    assert server.request("PUT", path, body, token=token)[::2] == (200, {"v": 1})
+    assert server.request("GET", takeover, token=token)[2] == {"v": 1, "state": "none"}
+    whoami = "/_matrix/client/v3/account/whoami"
+    status, _, refused = server.request("GET", whoami, token=other)
+    assert (status, refused["errcode"]) == (401, "M_UNKNOWN_TOKEN")
+    assert server.request("GET", whoami, token=token)[0] == 200
+
+    # A code alone no longer logs in; the same code with the passphrase does.
+    started, code = email_code(server, smtp, address, "email/start")
+    verify = {"v": 1, "session_id": started["session_id"], "code": code}
+    url = "/_usir/client/v1/auth/email/verify"
+    status, answer = request_waiting(server, url, verify)
+    assert (status, answer["errcode"]) == (401, "USIR_AUTH_LOGIN_GUARD_REQUIRED")
+    status, answer = request_waiting(server, url, {**verify, "login_guard": passphrase.upper()})
+    assert (status, _refusal(answer)) == (
+        401,
+        {"errcode": "USIR_AUTH_LOGIN_GUARD_INVALID", "retry_in_ms": 0},
+    )
+    status, again = request_waiting(server, url, {**verify, "login_guard": passphrase})
+    assert (status, again.get("user_id")) == (200, first["user_id"]), again
+
+    # Changing it takes a second verification, and voids the login not finished yet.
+    started, code = email_code(
+        server,
+        smtp,
+        address,
+        "reauth/start",
+        purpose="login_guard",
+        method="email",
+        user_id=first["user_id"],
+    )
+    verify = {"v": 1, "reauth_id": started["reauth_id"], "code": code}
+    status, answer = request_waiting(server, "/_usir/client/v1/auth/reauth/verify", verify)
+    assert status == 200, answer
+    changed = {"v": 1, "passphrase": "another passphrase"}
+    status, _, refused = server.request("PUT", path, changed, token=token)
+    assert (status, refused["errcode"]) == (401, "USIR_AUTH_REAUTH_INVALID")
+    changed["credential"] = answer["credential"]
+    assert server.request("PUT", path, changed, token=token)[0] == 200
+    assert token_login(server, again)[0] == 403
+
+    # DELETE has a body; without a valid credential nothing goes.
+    status, _, refused = server.request("DELETE", path, {"v": 1, "credential": "x"}, token=token)
+    assert (status, refused["errcode"]) == (401, "USIR_AUTH_REAUTH_INVALID")
+    assert server.request("GET", path, token=token)[2]["enabled"] is True
+
+    # The operator removes it for someone who forgot it.
+    command = ("login-guard", "remove", str(first["user_id"]), "--note", "当面核实")
+    result = admin_cli(server, *command)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.startswith(f"{first['user_id']} 的登录保护口令已经关掉")
+    assert server.request("GET", path, token=token)[::2] == (200, state)
+    result = admin_cli(server, *command)
+    assert result.returncode == 1 and "404 M_NOT_FOUND" in result.stderr
+    database = sqlite3.connect(server.log.parent / "homeserver.db")
+    try:
+        rows = database.execute(
+            "SELECT actor, target, note FROM usir_governance_actions"
+            " WHERE action = 'account.remove_login_guard'"
+        ).fetchall()
+    finally:
+        database.close()
+    assert rows == [("cli", first["user_id"], "当面核实")]
+
+    log = server.log.read_text(encoding="utf-8", errors="replace")
+    for secret in ("blue kettle", "BLUE KETTLE", "another passphrase", address):
+        assert secret not in log, secret
+
+
+def test_a_restart_and_the_end_of_every_session(tmp_path: Path, smtp: SmtpSink) -> None:
+    """Whoever has a copy of the database has every token in it (threat model wp1-login, R6).
+    A start gives the service account another one and voids the one before; what
+    server/deploy/logout-all.sh runs while Synapse is stopped ends everyone's session."""
+    port = free_port()
+    config = write_config(tmp_path, port, smtp.port)
+    whoami = "/_matrix/client/v3/account/whoami"
+
+    def database(*statements: str) -> list[tuple[Any, ...]]:
+        connection = sqlite3.connect(tmp_path / "homeserver.db")
+        try:
+            rows = [connection.execute(statement).fetchall() for statement in statements]
+            connection.commit()
+            return rows[-1]
+        finally:
+            connection.close()
+
+    of_the_service = (
+        "SELECT token, device_id FROM access_tokens WHERE user_id LIKE '@usir-service:%'"
+    )
+    with run_synapse(tmp_path, port, [config]) as server:
+        first = key_login(server, SEEDS["key1"], register=True)
+        status, login = token_login(server, first)
+        assert status == 200, login
+        token = login["access_token"]
+        cookie = admin_cookie(server)
+        unused = key_login(server, SEEDS["key1"], register=False)  # its login not finished
+        ((service, device),) = database(of_the_service)
+        assert server.request("GET", whoami, token=service)[0] == 200
+
+    script = MODULES_ROOT.parent / "deploy" / "logout-all.sql"
+    database(*split_statements(script.read_text(encoding="utf-8")))
+
+    with run_synapse(tmp_path, port, [config]) as server:
+        # The app is told that its device is still there (soft_logout), by the module too.
+        for path in (whoami, "/_usir/client/v1/auth/takeover/status"):
+            status, _, refused = server.request("GET", path, token=token)
+            assert (status, refused["errcode"]) == (401, "M_UNKNOWN_TOKEN"), path
+            assert refused["soft_logout"] is True, path
+        assert server.request("GET", "/_usir/admin/v1/session", headers=cookie)[0] == 401
+        assert token_login(server, unused)[0] == 403
+        # The service account has another token on another device, the one before is gone.
+        ((replaced, other),) = database(of_the_service)
+        assert replaced != service and other != device
+        status, _, refused = server.request("GET", whoami, token=service)
+        assert (status, refused["errcode"], refused["soft_logout"]) == (
+            401,
+            "M_UNKNOWN_TOKEN",
+            False,
+        )
+
+        # Logging in again: a new device, which takes over from the one before.
+        again = key_login(server, SEEDS["key1"], register=False)
+        assert (again["new_account"], again["takeover_required"]) == (False, True)
+        status, login = token_login(server, again)
+        assert status == 200, login
+        complete = "/_usir/client/v1/auth/takeover/complete"
+        assert server.request("POST", complete, {"v": 1}, token=login["access_token"])[0] == 200
+        devices = {row[0] for row in database("SELECT device_id FROM devices")}
+        assert first["device_id"] not in devices and again["device_id"] in devices
+
+
 def _refusal(body: dict[str, Any]) -> dict[str, Any]:
     return {key: value for key, value in body.items() if key != "error"}
 
@@ -1367,7 +1523,6 @@ def test_a_suspended_account_stays_suspended_after_deactivation(server: Server) 
 
 
 def test_second_verification_codes_by_email(server: Server, smtp: SmtpSink) -> None:
-    import re
     from email import message_from_bytes
     from email.header import decode_header, make_header
 

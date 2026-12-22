@@ -374,12 +374,12 @@ describe("refused servers and keywords", () => {
     type(field(), "not a server!");
     click(button(D.add));
     await shows(D.badServer);
-    type(field(), "bad.example");
+    type(field(), "Bad.Example");
     click(button(D.add));
     await shows(D.duplicate);
     expect(server.callsTo("PUT", LIST)).toHaveLength(0);
 
-    type(field(), " spam.example:8448 ");
+    type(field(), " Spam.Example:8448 ");
     click(button(D.add));
     expect(await called(server, "PUT", LIST)).toEqual({
       v: 1,
@@ -399,7 +399,12 @@ describe("refused servers and keywords", () => {
     const server = new FakeServer();
     const LIST = `${A}/keywords`;
     server.answer("GET", LIST, 200, { v: 1, items: [] });
-    server.answer("PUT", LIST, 200, { v: 1, items: ["博彩"] });
+    server.queue(
+      "PUT",
+      LIST,
+      { status: 200, body: { v: 1, items: ["博彩"] } },
+      { status: 200, body: { v: 1, items: ["博彩", "Casino"] } },
+    );
     show("directory/keywords", server);
     await shows(D.empty);
 
@@ -410,6 +415,11 @@ describe("refused servers and keywords", () => {
     click(button(D.add));
     expect(await called(server, "PUT", LIST)).toEqual({ v: 1, items: ["博彩"] });
     await shows("博彩");
+
+    type(root.querySelector("form.add input"), "Casino");
+    click(button(D.add));
+    expect(await called(server, "PUT", LIST, 2)).toEqual({ v: 1, items: ["博彩", "Casino"] });
+    await shows("Casino");
   });
 });
 

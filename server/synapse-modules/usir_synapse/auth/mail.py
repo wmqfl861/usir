@@ -151,6 +151,10 @@ REAUTH_ACTIONS = {
         "zh": "移除登录设备或重置加密身份",
         "en": "remove a signed-in device or reset your encryption identity",
     },
+    "login_guard": {
+        "zh": "更改或关闭登录保护口令",
+        "en": "change or turn off your login passphrase",
+    },
 }
 
 

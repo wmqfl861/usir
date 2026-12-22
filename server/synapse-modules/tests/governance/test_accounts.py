@@ -299,7 +299,12 @@ def test_unknown_and_malformed_accounts(admin: Admin) -> None:
     unknown = f"@u{'z' * 16}:{HERE}"
     for st, res in (admin.get(unknown), admin.suspend(unknown), admin.deactivate(unknown)):
         assert (st, res["errcode"]) == (404, "M_NOT_FOUND")
-    for bad in ("alice", "@Alice:hs1.usir.test", "@" + "a" * 255 + ":" + HERE):
+    for bad in (
+        "alice",
+        "@Alice:hs1.usir.test",
+        "@alice:HS1.usir.test",
+        "@" + "a" * 255 + ":" + HERE,
+    ):
         st, res = admin.get(bad)
         assert (st, res["errcode"]) == (400, "M_INVALID_PARAM")
     assert admin.actions() == []

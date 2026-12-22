@@ -17,11 +17,11 @@ In order:
    credential is given back.
 4. The module drops what it kept of the account: identities (an address can register a
    new account; not for a suspended account, below), keys (a key identity can never
-   register again: its ID is taken), a pending takeover, login grants, second
-   verifications; ``hooks.account_deactivated`` tells the other sub-packages (the
-   relay ends the account's sessions). The mark goes last. A mark left behind, by a
-   crash or a failed call, is finished by the sweep once Synapse shows the account
-   deactivated, and dropped after a day if it never does.
+   register again: its ID is taken), its login passphrase, a pending takeover, login
+   grants, second verifications; ``hooks.account_deactivated`` tells the other
+   sub-packages (the relay ends the account's sessions). The mark goes last. A mark left
+   behind, by a crash or a failed call, is finished by the sweep once Synapse shows the
+   account deactivated, and dropped after a day if it never does.
 
 Synapse's own ``POST /_matrix/client/v3/account/deactivate`` would skip step 2:
 ``check_can_deactivate_user`` lets only the admin API through (403 M_FORBIDDEN), which
@@ -149,6 +149,7 @@ class Deactivation:
         if not keep_identities:
             await service.identities.forget_user(user_id)
         await service.keys.forget(user_id)
+        await service.login_guard.guards.drop(user_id)
         await service.takeovers.forget(user_id)
         await service.logins.forget(user_id)
         await self.reauths.forget_user(user_id)

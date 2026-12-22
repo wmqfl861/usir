@@ -6,7 +6,7 @@
 
 网页是静态的单页应用，由服务器上的模块在 `<public_baseurl>admin/` 提供（`usir_synapse/governance/console.py`），和后台接口 `/_usir/admin/v1` 同源。接口见 [admin-auth.yaml](../../contracts/http/admin-auth.yaml)（会话、邀请码、可调数值，WP1）和 [admin-governance.yaml](../../contracts/http/admin-governance.yaml)（治理，WP10）。
 
-现在有登录、退出、会话到期、各页的框架，概况、举报、账号、社群、文件、屏蔽的服务器、公告、邀请码、保留期、存储额度和可调数值十一页，以及目录的六页（只在官方服务器的后台出现）。
+现在有登录、退出、会话到期、各页的框架，概况、举报、账号、社群、文件、屏蔽的服务器、公告、邀请码、保留期、存储额度、可调数值和治理日志十二页，以及目录的六页（只在官方服务器的后台出现）。
 
 ## 登录
 
@@ -60,6 +60,10 @@
 - 撤下：先说明再点一次，App 就不再显示它。
 - 最多 10 条，加起来最多 64 KB（按 App 下载的大小算），列表上方写着现在的条数和大小；超过时页面会提示先撤下或缩短别的公告。
 
+## 治理日志
+
+用 [admin-governance.yaml](../../contracts/http/admin-governance.yaml) 的 `/actions`：谁在什么时候对什么做了什么，连同备注，最新的在前面，每页 50 条，可以只看一类（举报、账号、社群、文件、屏蔽的服务器、公告、邀请码、可调数值、目录）。经网页和经 `usir-admin` 做的改动都在里面，还有查看举报的证据内容；操作人是登录链接上的名字。只能看，不能改也不能删。模块以后多出来的动作，网页还不认得时按它的名字显示。做法见 0007 的第 11 条。
+
 ## 目录的几页
 
 项目方在官方服务器的后台管理社群目录，接口是 [directory.yaml](../../contracts/http/directory.yaml) 的管理部分，做法见 0007 的第 6 条：
@@ -96,7 +100,7 @@ npm run format        # Biome 改格式
 | `directory.ts` | 调目录的管理接口：要断言、到期前换新、答 401 时换一次再试，非 2xx 的应答变成 `DirectoryError` |
 | `directory-pages.tsx` | 目录的六页 |
 | `reports.ts`、`report-pages.tsx` | 举报页：接口的类型和页面 |
-| `governance.ts` | 账号、屏蔽的社群和服务器、文件的类型，以及发请求前对账号 ID、空间 ID、屏蔽条目和 `mxc://` 地址的检查 |
+| `governance.ts` | 账号、屏蔽的社群和服务器、文件、治理日志的类型，以及发请求前对账号 ID、空间 ID、屏蔽条目和 `mxc://` 地址的检查 |
 | `account-pages.tsx` | 账号页 |
 | `community-pages.tsx` | 社群页 |
 | `media-pages.tsx` | 文件页 |
@@ -105,6 +109,7 @@ npm run format        # Biome 改格式
 | `config-pages.tsx` | 可调数值、保留期和存储额度三页，以及邀请码页里的那一项 |
 | `invite-pages.tsx` | 邀请码页 |
 | `overview-page.tsx` | 概况页 |
+| `log-page.tsx` | 治理日志页 |
 | `announcements.ts`、`announcement-pages.tsx` | 公告页：公告的类型、排序、按码位的字数、`server_info` 里的大小、要发的内容，以及页面 |
 | `ui.tsx` | 几页共用的部分：失败的提示、备注的表单、要再输入一遍才能点的确认、证据的列表 |
 | `routes.ts` | `/admin/` 下的路径和页面 |

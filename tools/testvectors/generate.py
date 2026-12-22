@@ -103,6 +103,10 @@ def account_id_regular() -> dict[str, Any]:
         ("empty-server", "@uaaaaaaaaaaaaaaaa:"),
         ("bad-server", "@uaaaaaaaaaaaaaaaa:bad_server"),
         ("other-prefix", "@xaaaaaaaaaaaaaaaa:hs1.usir.test"),
+        ("valid-ipv6", "@uaaaaaaaaaaaaaaaa:[2001:db8::1]:8448"),
+        ("uppercase-server", "@uaaaaaaaaaaaaaaaa:HS1.usir.test"),
+        ("uppercase-ipv6", "@uaaaaaaaaaaaaaaaa:[2001:DB8::1]:8448"),
+        ("trailing-newline", "@uaaaaaaaaaaaaaaaa:hs1.usir.test\n"),
     ]
     return vector_file(
         "account-id/regular",
@@ -146,6 +150,8 @@ def account_id_key() -> dict[str, Any]:
         ("short", "@k" + "a" * 31 + ":hs1.usir.test"),
         ("regular-length", "@k" + "a" * 16 + ":hs1.usir.test"),
         ("uppercase", "@K" + "a" * 32 + ":hs1.usir.test"),
+        ("uppercase-server", "@k" + "a" * 32 + ":HS1.usir.test"),
+        ("trailing-newline", "@k" + "a" * 32 + ":hs1.usir.test\n"),
     ]
     return vector_file(
         "account-id/key",
@@ -508,13 +514,30 @@ def oidc_nonce() -> dict[str, Any]:
                     "nonce": ref.oidc_nonce(server_nonce, server),
                 }
             )
+    refused = []
+    for case_id, server in [
+        ("upper-case-server-name", "HS1.usir.test"),
+        ("trailing-newline", "hs1.usir.test\n"),
+        ("empty-server-name", ""),
+        ("server-name-with-path", "hs1.usir.test/x"),
+    ]:
+        try:
+            ref.oidc_nonce(bytes(32), server)
+        except ValueError as e:
+            refused.append(
+                {"id": case_id, "server_nonce": ref.b64url(bytes(32)), "server_name": server, "error": str(e)}
+            )
+        else:
+            raise AssertionError(f"{case_id} is not refused")
     return vector_file(
         "oidc-nonce/nonce",
         "contracts/formats/oidc-nonce.md",
         "Nonce the app gives to Google or Apple: base64url(SHA-256('usir:oidc-nonce:v1' || "
         "server nonce (32 bytes) || server name (UTF-8))). The same server nonce gives a "
-        "different nonce for every server name.",
+        "different nonce for every server name. refused: server names that account-id.md "
+        "does not allow, for which the app computes no nonce.",
         cases=cases,
+        refused=refused,
     )
 
 

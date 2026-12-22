@@ -28,7 +28,7 @@ use usir_types::matrix::{
     StateEvent, ToDeviceReport,
 };
 use usir_types::{
-    ConversationId, CryptoGateway, DeviceId, EventId, MatrixGateway, MessageId, RoomId, Timestamp, UserId,
+    ConversationId, CryptoGateway, DeviceId, EventId, MasterKey, MatrixGateway, MessageId, RoomId, Timestamp, UserId,
 };
 
 use super::*;
@@ -766,9 +766,10 @@ impl MatrixGateway for Flaky {
         &self,
         event_type: &str,
         targets: &[DeviceTarget],
+        signed_by: &MasterKey,
         content: Value,
     ) -> usir_types::Result<ToDeviceReport> {
-        self.inner.send_to_device(event_type, targets, content).await
+        self.inner.send_to_device(event_type, targets, signed_by, content).await
     }
     async fn room_account_data(&self, room: &RoomId, event_type: &str) -> usir_types::Result<Option<Value>> {
         self.inner.room_account_data(room, event_type).await

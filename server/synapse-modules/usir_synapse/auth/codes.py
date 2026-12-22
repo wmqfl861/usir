@@ -7,10 +7,11 @@ of the code (identities.IdentityKey), never the code or the address. Session IDs
 stored as SHA-256, like the other single-use values.
 
 Every attempt first takes one of the session's attempts in a conditional update, then
-compares: parallel guesses cannot get more than five comparisons. A right code does
-not end the session yet; ``consume`` does, once the caller has checked everything else
-(registration switches, invite code, rate limit), so a refusal there leaves the code
-usable until it expires. The transaction functions never raise for a wrong code:
+compares: parallel guesses cannot get more than five comparisons. A right code gets its
+attempt back and does not end the session yet; ``consume`` does, once the caller has
+checked everything else (registration switches, invite code, rate limit, login
+passphrase), so a refusal there leaves the code usable until it expires, however often
+the app has to ask again. The transaction functions never raise for a wrong code:
 Synapse rolls a transaction back when its function raises, which would give the
 attempt back.
 """
@@ -94,7 +95,7 @@ class CodeSessions:
         )
 
     async def attempt(self, session_id: str, kind: str, code: str) -> CodeSession:
-        """Spend one attempt on ``code``.
+        """Try ``code``; a wrong one costs one of the attempts.
 
         Raises ``USIR_AUTH_CODE_INVALID`` with the attempts left for a wrong code, and
         ``USIR_AUTH_CODE_EXPIRED`` for an unknown, expired or used-up session.
@@ -180,6 +181,11 @@ def _attempt_txn(
         return _Outcome.GONE, None
     code_hash, attempts_left, digest, invite_code = row
     if matches(str(code_hash)):
+        txn.execute(
+            "UPDATE usir_auth_code_sessions SET attempts_left = attempts_left + 1"
+            " WHERE session_hash = ?",
+            (session_hash,),
+        )
         return _Outcome.RIGHT, (digest, invite_code)
     if int(attempts_left) <= 0:
         _discard_txn(txn, session_hash)

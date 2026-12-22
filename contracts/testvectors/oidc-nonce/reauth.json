@@ -4,7 +4,7 @@
   "license": "AGPL-3.0-only",
   "name": "oidc-nonce/reauth",
   "spec": "contracts/formats/oidc-nonce.md",
-  "description": "Nonce of a second verification with Google or Apple: base64url(SHA-256('usir:oidc-reauth:v1' || reauth_id (32 bytes) || server name (UTF-8))). login_nonce is what the same 32 bytes give as a login nonce: always different, so a token of one never passes for the other.",
+  "description": "Nonce of a second verification with Google or Apple: base64url(SHA-256('usir:oidc-reauth:v1' || reauth_id (32 bytes) || server name (UTF-8))). login_nonce is what the same 32 bytes give as a login nonce: always different, so a token of one never passes for the other. refused: server names the app never puts in a nonce (not by account-id.md, or not in lower case).",
   "cases": [
     {
       "id": "zeros@hs1.usir.test",
@@ -86,6 +86,33 @@
       "sha256_hex": "f6b51fd1c90f045346c1a35d775b1f381dd23b222d2d9bd98b48ea709340db61",
       "nonce": "9rUf0ckPBFNGwaNdd1sfOB3SOyItLZvZi0jqcJNA22E",
       "login_nonce": "ROWLsqqu0bsewkY90qhx7R_rz-J3371XYx2G3dlmypE"
+    }
+  ],
+  "refused": [
+    {
+      "id": "upper-case-server-name",
+      "note": "Server names are lower case, as in signatures.",
+      "reauth_id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "server_name": "HS1.usir.test",
+      "error": "invalid_server_name"
+    },
+    {
+      "id": "trailing-newline",
+      "reauth_id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "server_name": "hs1.usir.test\n",
+      "error": "invalid_server_name"
+    },
+    {
+      "id": "empty-server-name",
+      "reauth_id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "server_name": "",
+      "error": "invalid_server_name"
+    },
+    {
+      "id": "server-name-with-path",
+      "reauth_id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "server_name": "hs1.usir.test/x",
+      "error": "invalid_server_name"
     }
   ]
 }

@@ -60,9 +60,9 @@ The script has a few more options, for signing up with a Google account, an Appl
 
 ### The web console {#console}
 
-The web console is at `https://<server name>/admin/`. Run `usir-admin link --name <your name>` on the server to get a sign-in link that works once within 15 minutes, and open it in a browser. The name goes into the governance log.
+The web console is at `https://<server name>/admin/`. Run `usir-admin link --name <your name>` on the server to get a sign-in link that works once within 15 minutes, and open it in a browser. Every change made with that link goes into the governance log under this name; when several people run the server, issue each a link under a name of their own.
 
-In the console you can handle reports, suspend and deactivate accounts, close communities, quarantine files, block other servers, publish announcements, issue invite codes, and set retention, storage limits and the other settings. The console is in Chinese for now.
+In the console you can handle reports, suspend and deactivate accounts, close communities, quarantine files, block other servers, publish announcements, issue invite codes, set retention, storage limits and the other settings, and read in the governance log who did what and when. The console is in Chinese for now.
 
 ### Sign-ups and invite codes {#invites}
 
@@ -98,6 +98,8 @@ By default your server only deals with servers that run the U社 server software
 ```sh
 usir-admin config set governance.interoperate_with_all_servers=true
 ```
+
+Servers with capital letters in their server name stay out even then.
 
 ### Relay traffic {#relay}
 

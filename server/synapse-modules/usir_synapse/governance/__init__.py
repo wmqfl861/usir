@@ -27,7 +27,8 @@ never keeps users' IP addresses. So far:
   server and the directory against one-time pickup tokens, and the reports other
   servers hand over to this one, checked again against this server's copy.
 - ``admin`` and ``actions``: the governance admin API of the block list and the
-  governance log of who changed what.
+  governance log of who changed what, also through the admin endpoints of ``auth``
+  (``hooks.admin_action``).
 - ``accounts``: suspending, restoring and deactivating this server's accounts through
   the admin API; a ban is a suspension and, after the appeal period, a deactivation.
 - ``communities``: closing a community created on this server through the admin API,
@@ -72,7 +73,7 @@ from usir_synapse.common.server_info import module_version
 from usir_synapse.common.service import SynapseHttpSender
 from usir_synapse.governance.accounts import Accounts, AccountsAdmin, Sanctions
 from usir_synapse.governance.accounts import define_tunables as define_account_tunables
-from usir_synapse.governance.actions import ActionLog
+from usir_synapse.governance.actions import ActionLog, ActionsAdmin
 from usir_synapse.governance.admin import BlockedServersAdmin
 from usir_synapse.governance.announcements import Announcements, AnnouncementsAdmin
 from usir_synapse.governance.assertions import (
@@ -85,6 +86,7 @@ from usir_synapse.governance.blocked_communities import (
     BlockedCommunitiesAdmin,
     CommunityGuard,
 )
+from usir_synapse.governance.causes import leave
 from usir_synapse.governance.communities import CommunitiesAdmin
 from usir_synapse.governance.console import ConsoleResource, register_console
 from usir_synapse.governance.evidence import EvidenceKey
@@ -260,6 +262,7 @@ class Governance:
         self.community_guard = CommunityGuard(ctx.api, self.blocked_communities, ctx.tasks)
         self.policy = GovernancePolicy(self.servers, self.blocked_communities)
         self.log = ActionLog(ctx.api, ctx.clock_ms)
+        ctx.hooks.admin_action.register(OWNER, self.log.record_from)
         self.accounts = Accounts(
             ctx.api,
             ctx.admin,
@@ -276,6 +279,7 @@ class Governance:
         self.media_admin = MediaAdmin(ctx.admin, ctx.hooks, self.log, ctx.api.server_name)
         self.announcements = Announcements(ctx.api)
         self.announcements_admin = AnnouncementsAdmin(self.announcements, self.log, ctx.clock_ms)
+        self.actions_admin = ActionsAdmin(self.log)
         self.sweep = Sweep(
             ctx.admin,
             self._leave,
@@ -402,8 +406,8 @@ class Governance:
             except Exception as e:  # it may be gone, or not take this server's requests
                 logger.info("an unblocked server gave no answer (%s)", type(e).__name__)
 
-    async def _leave(self, user_id: str, room_id: str) -> None:
-        await self.ctx.api.update_room_membership(user_id, user_id, room_id, "leave")
+    async def _leave(self, user_id: str, room_id: str, errcode: str) -> None:
+        await leave(self.ctx.api, user_id, room_id, errcode)
 
     async def _run_sweep(self) -> None:
         await self.sweep.run()
@@ -427,6 +431,7 @@ class Governance:
         self.communities_admin.register(self.ctx.router)
         self.media_admin.register(self.ctx.router)
         self.announcements_admin.register(self.ctx.router)
+        self.actions_admin.register(self.ctx.router)
         self.ctx.server_info.provide("announcements", self.announcements.published, owner=OWNER)
         self.reports_api.register(self.ctx.router)
         for route, handler in (

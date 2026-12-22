@@ -111,6 +111,9 @@ ed25519-dalek = "3.0.0"
 hkdf = "0.13.0"
 sha2 = "0.11.3"
 unicode-normalization = "0.1.26"
+# usir-sealed-v1 (sealed-record.md): XChaCha20-Poly1305, already in the lock
+# file through vodozemac (hpke) with these features.
+chacha20poly1305 = { version = "0.11.0", default-features = false, features = ["alloc", "zeroize"] }
 
 # Tests only.
 tempfile = "3.27.0"

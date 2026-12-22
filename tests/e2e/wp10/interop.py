@@ -49,6 +49,7 @@ from devenv import (
     req,
     send,
     third_server,
+    undone_because,
     visible,
     wait_healthy,
 )
@@ -135,10 +136,11 @@ for _ in range(20):
 check("default: alice gets no preview of a community on hs3", answer == REFUSED, answer)
 answer = got(join(HS1, alice, there, "hs3.usir.test"))
 left = membership_becomes(HS1, alice, there, alice_id, "leave")
+why = undone_because(HS1, alice, there, alice_id)
 check(
-    "default: joining it anyway, alice leaves it again at once",
-    answer == (200, None) and left == "leave",
-    (answer, left),
+    "default: joining it anyway, alice leaves it again at once, and is told why",
+    answer == (200, None) and left == "leave" and why == REFUSED[1],
+    (answer, left, why),
 )
 answer = got(join(HS1, alice, there, "hs3.usir.test"))
 check("default: joining it again is refused up front", answer == REFUSED, answer)
@@ -200,6 +202,8 @@ check(
 )
 e = send(HS3, dave, chat, "dave in the community")
 check("on: dave's message reaches alice", shown(chat, e, "dave in the community"))
+answer = got(private_chat(HS1, alice, bob_id.replace(":hs2.", ":HS2.")))
+check("on: a server name with capitals still belongs to no server", answer == REFUSED, answer)
 
 # Off again: also at once. What it does not undo is who is a member already.
 answer = got(interoperate_with_all(HS1, cookies[HS1], False))

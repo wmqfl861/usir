@@ -50,6 +50,33 @@ def load(api: FakeModuleApi, raw: dict[str, Any] | None = None) -> UsirModule:
 # -- configuration ---------------------------------------------------------------
 
 
+@pytest.mark.parametrize(
+    "name",
+    ["hs1.usir.test", "hs1.usir.test:8448", "192.0.2.1", "[2001:db8::1]:8448", "a" * 220],
+)
+def test_a_server_name_of_account_id_md(name: str) -> None:
+    assert load(FakeModuleApi(server_name=name)).ctx.api.server_name == name
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "HS1.usir.test",
+        "[2001:DB8::1]",
+        "hs1_usir.test",
+        "hs1.usir.test:",
+        "hs1.usir.test:123456",
+        "hs1.usir.test/x",
+        "hs1.usir.test\n",
+        "a" * 221,
+        "",
+    ],
+)
+def test_the_module_does_not_start_under_another_name(name: str) -> None:
+    with pytest.raises(ValueError, match="in lower case and at most 220 characters"):
+        load(FakeModuleApi(server_name=name))
+
+
 def test_default_config() -> None:
     config = parse_config(None)
     assert config == parse_config({})
@@ -141,11 +168,11 @@ def test_start_up_on_the_main_process() -> None:
     assert resolve(module.started) is True
     ctx = module.ctx
     assert ctx.gate.is_open and ctx.is_main_process
-    assert {"usir_common_tunables", "usir_common_service_account"} <= api.db.tables()
+    assert "usir_common_tunables" in api.db.tables()
     assert api.users[SERVICE].admin
     # Exempt from Synapse's rate limits through the admin API, with a token of its own.
     assert api.ratelimit_overrides == {SERVICE: (0, 0)}
-    assert api.db.query("SELECT user_id FROM usir_common_service_account") == [(SERVICE,)]
+    assert api.users[SERVICE].devices == {ctx.service.device_id}
     assert api.ratelimit_override_callbacks == []
     assert sorted(api.resources) == sorted(
         [

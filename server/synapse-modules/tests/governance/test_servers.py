@@ -20,6 +20,7 @@ from usir_synapse import UsirModule
 from usir_synapse.common.error_codes import USIR_GOVERNANCE_SERVER_BLOCKED
 from usir_synapse.common.testing import FakeAdminApi, FakeModuleApi, resolve
 from usir_synapse.governance import PROBE_TIMEOUT_MS, Governance, federation_version_fetcher
+from usir_synapse.governance.causes import CAUSE_FIELD
 from usir_synapse.governance.guard import NOT_SPAM, ServerGuard
 from usir_synapse.governance.servers import (
     INTEROPERATE_WITH_ALL,
@@ -32,10 +33,12 @@ from usir_synapse.governance.servers import (
     matches,
     shows_module,
     valid_entry,
+    valid_server_name,
 )
 
 HERE = "hs1.usir.test"
 USIR_ANSWER = {"v": 1, "module_version": "0.0.0", "features": ["listing"]}
+JOIN_ID = "$" + "j" * 43
 
 
 @pytest.mark.parametrize(
@@ -181,6 +184,51 @@ def test_blocked_servers_are_refused_whatever_the_tunable() -> None:
         assert fetcher.asked == [] and scheduled == []
 
 
+@pytest.mark.parametrize(
+    "server_name",
+    ["Other.example", "other.example.ORG:8448", "[2001:DB8::1]", "other_name.example", "a b", ""],
+)
+def test_servers_not_named_in_lower_case_are_refused_whatever_the_tunable(
+    server_name: str,
+) -> None:
+    for everyone in (False, True):
+        answers = {server_name: USIR_ANSWER}
+        p, fetcher, _, scheduled = policy(interoperate_with_all=everyone, answers=answers)
+        assert not p.allowed(server_name)
+        assert not resolve(p.allowed_now(server_name))
+        assert fetcher.asked == [] and scheduled == []
+        assert not p.is_blocked(server_name)  # not on the list, so the sweep leaves it alone
+
+
+def test_a_name_in_capitals_does_not_get_around_the_block_list() -> None:
+    p, *_ = policy(["spam.example"], interoperate_with_all=True)
+    assert p.is_blocked("Spam.Example") and not p.allowed("Spam.Example")
+
+
+@pytest.mark.parametrize(
+    ("value", "valid"),
+    [
+        ("hs1.usir.test", True),
+        ("hs1.usir.test:8448", True),
+        ("1.2.3.4:80", True),
+        ("[2001:db8::1]:8448", True),
+        ("a" * 255, True),
+        ("a" * 256, False),
+        ("Hs1.usir.test", False),
+        ("[2001:DB8::1]", False),
+        ("hs1.usir.test\n", False),
+        ("hs1.usir.test:", False),
+        ("hs1.usir.test:123456", False),
+        ("hs1/usir", False),
+        ("", False),
+        (None, False),
+        (7, False),
+    ],
+)
+def test_valid_server_name(value: Any, valid: bool) -> None:
+    assert valid_server_name(value) is valid
+
+
 def test_unprobed_servers_pass_and_are_probed_in_the_background() -> None:
     p, _, _, scheduled = policy(answers={"other.example": {"server": "x"}})
     assert p.allowed("other.example")
@@ -299,6 +347,7 @@ class Event:
     state_key: str | None = None
     content: dict[str, Any] = field(default_factory=dict)
     room_id: str = "!" + "r" * 43
+    event_id: str = JOIN_ID
 
     def is_state(self) -> bool:
         return self.state_key is not None
@@ -308,7 +357,7 @@ class GuardApi:
     def __init__(self, creators: dict[str, str]) -> None:
         self.creators = creators
         self.callbacks: dict[str, Any] = {}
-        self.left: list[tuple[str, str]] = []
+        self.left: list[tuple[str, str, Any]] = []
 
     def register_spam_checker_callbacks(self, **callbacks: Any) -> None:
         self.callbacks.update(callbacks)
@@ -318,14 +367,19 @@ class GuardApi:
 
     async def get_room_state(self, room_id: str, types: Any) -> dict[Any, Any]:
         creator = self.creators.get(room_id)
-        return (
-            {} if creator is None else {("m.room.create", ""): Event(creator, "m.room.create", "")}
-        )
+        if creator is None:
+            return {}
+        ((event_type, state_key),) = types
+        if event_type == "m.room.create":
+            return {(event_type, ""): Event(creator, event_type, "")}
+        joined = Event(state_key, event_type, state_key, {"membership": "join"}, room_id)
+        return {(event_type, state_key): joined}
 
     async def update_room_membership(
-        self, sender: str, target: str, room_id: str, membership: str
+        self, sender: str, target: str, room_id: str, membership: str, content: dict[str, Any]
     ) -> None:
-        self.left.append((target, room_id))
+        assert (sender, membership) == (target, "leave")
+        self.left.append((target, room_id, content.get(CAUSE_FIELD)))
 
 
 class Tasks:
@@ -385,6 +439,15 @@ def refused(answer: Any) -> bool:
             True,
         ),
         (Event("@s:spam.example", "m.room.power_levels", ""), True),
+        (Event("@b:Ok.example"), False),
+        (
+            Event("@b:Ok.example", "m.room.member", "@b:Ok.example", {"membership": "join"}),
+            False,
+        ),
+        (
+            Event("@b:Ok.example", "m.room.member", "@b:Ok.example", {"membership": "leave"}),
+            True,
+        ),
     ],
 )
 def test_events_of_blocked_servers_are_soft_failed_except_state(event: Event, shown: bool) -> None:
@@ -400,6 +463,8 @@ def test_events_of_blocked_servers_are_soft_failed_except_state(event: Event, sh
         ("@a:hs1.usir.test", "@s:spam.example", False),
         ("@s:spam.example", "@a:hs1.usir.test", False),
         ("@o:other.example", "@a:hs1.usir.test", False),
+        ("@a:hs1.usir.test", "@b:Ok.example", False),
+        ("@b:Ok.example", "@a:hs1.usir.test", False),
     ],
 )
 def test_invites_to_and_from_blocked_servers_are_refused(
@@ -426,7 +491,8 @@ def test_joins_are_refused_when_the_room_is_known_and_undone_otherwise() -> None
     resolve(g.on_new_event(join, {}))
     assert api.left == []  # nothing inline: Synapse waits for on_new_event
     tasks.run()
-    assert api.left == [("@a:hs1.usir.test", unknown)]
+    cause = {"v": 1, "event_id": JOIN_ID, "error": {"errcode": USIR_GOVERNANCE_SERVER_BLOCKED}}
+    assert api.left == [("@a:hs1.usir.test", unknown, cause)]
 
 
 def test_other_joins_are_left_alone() -> None:

@@ -301,6 +301,7 @@ mod tests {
                 ("a.example.org", "matrix.example.org:443"),
                 ("b.example.org", "matrix.example.org"),
                 ("c.example.org", "5.6.7.8"),
+                ("d.example.org", "Matrix.Example.ORG:443"),
             ],
         );
         assert_eq!(
@@ -316,6 +317,11 @@ mod tests {
         assert_eq!(
             d.resolve("c.example.org").await.expect("c").base.as_str(),
             "https://5.6.7.8:8448/"
+        );
+        // A host name, not the name of a server: capitals do not matter.
+        assert_eq!(
+            d.resolve("d.example.org").await.expect("d").base.as_str(),
+            "https://matrix.example.org/"
         );
     }
 

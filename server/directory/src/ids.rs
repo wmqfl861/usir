@@ -84,9 +84,13 @@ fn parse_port(p: &str) -> Option<u16> {
     }
 }
 
-/// Whether `s` is a syntactically valid server name.
+/// Whether `s` is the name of a server: lower case only, as the contracts
+/// have it (`server_name` in `contracts/events/defs.schema.json`), so that a
+/// server has one name and names compare byte by byte. The host a
+/// `.well-known` file delegates to is no such name and may have capitals; it
+/// goes through [`ServerName::parse`] alone.
 pub fn is_server_name(s: &str) -> bool {
-    ServerName::parse(s).is_some()
+    !s.bytes().any(|b| b.is_ascii_uppercase()) && ServerName::parse(s).is_some()
 }
 
 /// Whether `s` is a room ID of a room version that derives room IDs from the
@@ -156,6 +160,26 @@ mod tests {
     }
 
     #[test]
+    fn servers_are_named_in_lower_case() {
+        for name in [
+            "hs1.usir.test",
+            "hs1.usir.test:8448",
+            "1.2.3.4",
+            "[2001:db8::1]:443",
+        ] {
+            assert!(is_server_name(name), "{name}");
+        }
+        for name in [
+            "Hs1.usir.test",
+            "HS1.USIR.TEST:8448",
+            "[2001:DB8::1]",
+            "a b",
+        ] {
+            assert!(!is_server_name(name), "{name}");
+        }
+    }
+
+    #[test]
     fn hashed_room_ids() {
         assert!(is_hashed_room_id(
             "!rc6MlFfypvz1vWbKpOUN3v5-zmP2vH7ZoX0uiA-1gCk"
@@ -180,6 +204,7 @@ mod tests {
             Some("hs1.usir.test:8448")
         );
         assert_eq!(user_server_name("@svc:[::1]:8448"), Some("[::1]:8448"));
+        assert_eq!(user_server_name("@svc:Hs1.usir.test"), None);
         assert_eq!(user_server_name("svc:hs1.usir.test"), None);
         assert_eq!(user_server_name("@:hs1.usir.test"), None);
         assert_eq!(user_server_name("@svc"), None);

@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""The back end's session, invite codes and tunables (contracts/http/admin-auth.yaml).
+"""The back end's session, invite codes, tunables and the removal of login passphrases
+(contracts/http/admin-auth.yaml).
 
 Logging in. There are no passwords: the deployer runs on the server ::
 
@@ -15,17 +16,23 @@ from using the cookie (common.router, ``Access.ADMIN``), and from logging a brow
 into a session of their choosing (``Access.ADMIN_LOGIN``).
 
 Without an admin link key no session can start: every admin call answers 401.
+
+Every change goes into the governance log with the session's actor (``hooks.admin_action``):
+``invite.create`` and ``invite.revoke`` with the first group of the code, never the whole
+code, ``config.set`` with the key of each tunable and its new value, and
+``account.remove_login_guard`` with the account ID and the operator's note.
 """
 
 from __future__ import annotations
 
 import hashlib
 import hmac
+import json
 import logging
 import re
 import secrets
 import struct
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -33,7 +40,7 @@ from synapse.module_api.errors import Codes, SynapseError
 
 from usir_synapse.auth import payload
 from usir_synapse.auth.identities import SecretKey
-from usir_synapse.auth.invites import InviteCodes
+from usir_synapse.auth.invites import InviteCodes, display, normalize
 from usir_synapse.auth.nonces import Nonces
 from usir_synapse.common.error_codes import USIR_ADMIN_SESSION_INVALID
 from usir_synapse.common.errors import UsirError
@@ -65,6 +72,7 @@ ACTOR_RE = re.compile(r"[a-z0-9][a-z0-9_.-]{0,31}")
 LINK_LIMIT = Limit(per_second=0.2, burst=10)
 INVITE_PAGE = 100
 MAX_INVITE_USES = 1_000_000
+MAX_NOTE = 1000
 _LINK_HEAD = struct.Struct(">BQ16s")
 _MAC_BYTES = 32
 #: The JSON Schema type of each kind of tunable, for the UI's input fields.
@@ -186,6 +194,8 @@ class AdminApi:
         server_name: str,
         clock_ms: Callable[[], int],
         limit: Callable[[str, str, Limit], Any],
+        record: Callable[[str, str, str, str | None], Awaitable[None]],
+        drop_login_guard: Callable[[str], Awaitable[bool]],
     ) -> None:
         self._router = router
         self._sessions = sessions
@@ -196,6 +206,8 @@ class AdminApi:
         self._server_name = server_name
         self._clock_ms = clock_ms
         self._limit = limit
+        self._record = record
+        self._drop_login_guard = drop_login_guard
 
     def setup(self) -> None:
         self._router.install_admin_sessions(self._sessions, owner=OWNER)
@@ -209,6 +221,7 @@ class AdminApi:
             ("DELETE", "/invite_codes/{code}", self.revoke_invite, admin),
             ("GET", "/config", self.get_config, admin),
             ("PATCH", "/config", self.update_config, admin),
+            ("DELETE", "/accounts/{user_id}/login_guard", self.remove_login_guard, admin),
         ):
             self._router.add(Group.ADMIN, method, path, handler, access=access, owner=OWNER)
 
@@ -289,12 +302,15 @@ class AdminApi:
         expires_ts = _optional_int(body, "expires_ts", self._clock_ms() + 1, 2**53)
         invite = await self._invites.create(max_uses=max_uses, expires_ts=expires_ts)
         logger.info("admin %s issued an invite code", _actor(call))
+        await self._record(_actor(call), "invite.create", _first_group(invite.code), None)
         return 200, invite.body()
 
     async def revoke_invite(self, call: Call) -> tuple[int, dict[str, Any]]:
-        if not await self._invites.revoke(call.params["code"]):
+        code = call.params["code"]
+        if not await self._invites.revoke(code):
             raise SynapseError(404, "no such invite code", Codes.NOT_FOUND)
         logger.info("admin %s revoked an invite code", _actor(call))
+        await self._record(_actor(call), "invite.revoke", _first_group(code), None)
         return 200, {"v": 1}
 
     # -- tunables --------------------------------------------------------------------
@@ -313,10 +329,29 @@ class AdminApi:
         except TunableError as e:
             raise SynapseError(400, str(e), Codes.INVALID_PARAM) from None
         logger.info("admin %s changed %s", _actor(call), ", ".join(sorted(changed)) or "nothing")
+        for key, value in sorted(changed.items()):
+            await self._record(_actor(call), "config.set", key, json.dumps(value))
         return 200, self._config()
 
     def _config(self) -> dict[str, Any]:
         return config_body(self._tunables)
+
+    # -- login passphrases -------------------------------------------------------------
+
+    async def remove_login_guard(self, call: Call) -> tuple[int, dict[str, Any]]:
+        """For an owner who forgot the passphrase and has no logged-in device left."""
+        body = call.json(allow_empty=True)
+        if body:
+            payload.version(body)
+        note = body.get("note")
+        if note is not None and (not isinstance(note, str) or len(note) > MAX_NOTE):
+            raise payload.invalid("note")
+        user_id = call.params["user_id"]
+        if not await self._drop_login_guard(user_id):
+            raise SynapseError(404, "no such account with a login passphrase", Codes.NOT_FOUND)
+        logger.info("admin %s removed a login passphrase", _actor(call))
+        await self._record(_actor(call), "account.remove_login_guard", user_id, note or None)
+        return 200, {"v": 1}
 
 
 def config_body(tunables: Tunables) -> dict[str, Any]:
@@ -342,6 +377,11 @@ def config_body(tunables: Tunables) -> dict[str, Any]:
 
 def _actor(call: Call) -> str:
     return call.admin.actor if call.admin is not None else "?"
+
+
+def _first_group(code: str) -> str:
+    """Names an invite code in the governance log without giving it away."""
+    return display(normalize(code) or "").split("-")[0]
 
 
 def _query(call: Call, name: str) -> str | None:

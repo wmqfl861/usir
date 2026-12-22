@@ -135,4 +135,12 @@ describe("the answer after #", () => {
     });
     expect(parseCallback(`state=${ID}&error`)).toBeNull(); // an empty error
   });
+
+  it("keeps a byte order mark where it is, as the core library and the reference do", () => {
+    // links.md: decoding drops no character, so a marked name is no state
+    // and a marked value is no state or token.
+    expect(parseCallback(`%EF%BB%BFstate=${ID}&id_token=${TOKEN}`)).toBeNull();
+    expect(parseCallback(`state=${ID}&id_token=%EF%BB%BF${TOKEN}`)).toBeNull();
+    expect(parseCallback(`state=%EF%BB%BF${ID}&id_token=${TOKEN}`)).toBeNull();
+  });
 });

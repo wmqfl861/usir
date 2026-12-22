@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # C3: /_usir/admin/v1 endpoints owned by WP10 (reports, accounts, communities, media,
-# blocked servers and communities, announcements, directory assertion).
+# blocked servers and communities, announcements, governance log, directory assertion).
 openapi: 3.1.0
 info:
   title: U社 admin API - governance
-  version: 0.3.2
+  version: 0.4.1
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -597,6 +597,43 @@ paths:
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
         '404': {$ref: 'common.yaml#/components/responses/NotFound'}
       x-usir-errors: [USIR_ADMIN_SESSION_REQUIRED, USIR_ADMIN_SESSION_INVALID]
+  /_usir/admin/v1/actions:
+    get:
+      operationId: listActions
+      summary: The governance log
+      description: >
+        What operators changed through the admin API of this server, and whose evidence
+        they looked at: who, when, what and what it was done to, with the note. Newest
+        first, 50 to a page. The changes made through admin-auth.yaml are in it too. Only
+        the operators of this server see it; the accounts and communities concerned do
+        not, nor does any other server. It is kept for good: nothing in this API changes
+        or deletes an entry, and reading it adds none.
+      parameters:
+        - name: kind
+          in: query
+          required: false
+          description: >
+            Only actions whose name starts with this and a dot, such as account. One this
+            server does not know gives an empty list.
+          schema: {type: string, pattern: '^[a-z]{1,32}$'}
+        - $ref: 'common.yaml#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: One page of the log.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [v, items]
+                properties:
+                  v: {$ref: 'common.yaml#/components/schemas/V'}
+                  items:
+                    type: array
+                    items: {$ref: '#/components/schemas/Action'}
+                  next_cursor: {$ref: 'common.yaml#/components/schemas/Cursor'}
+        '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+      x-usir-errors: [USIR_ADMIN_SESSION_REQUIRED, USIR_ADMIN_SESSION_INVALID]
   /_usir/admin/v1/directory_assertion:
     post:
       operationId: createDirectoryAssertion
@@ -678,7 +715,14 @@ components:
       name: server_name
       in: path
       required: true
-      schema: {$ref: 'common.yaml#/components/schemas/ServerName'}
+      description: >
+        The server name exactly as the mxc:// URI writes it. Unlike a ServerName it may
+        have capitals: anyone can post such a URI, and Synapse keeps the file under the
+        name as written.
+      schema:
+        type: string
+        maxLength: 255
+        pattern: '^([A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(:[0-9]{1,5})?$'
     MediaId:
       name: media_id
       in: path
@@ -862,6 +906,66 @@ components:
         entry: {$ref: '#/components/schemas/BlockedServerEntry'}
         note: {$ref: '#/components/schemas/Note'}
         blocked_ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
+    Action:
+      type: object
+      description: An entry of the governance log.
+      required: [action_id, ts, actor, action, target]
+      properties:
+        action_id:
+          type: string
+          description: Made up by the server.
+          maxLength: 64
+        ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
+        actor:
+          type: string
+          description: >
+            Who did it, the name in the login link of the backend session
+            (admin-auth.yaml).
+        action:
+          type: string
+          description: >
+            What was done: the kind of thing, a dot and the verb. The examples are all
+            there are so far; more may come, so show one you do not know by its name.
+            report.view_evidence is the only one that changes nothing.
+          pattern: '^[a-z]+\.[a-z_]+$'
+          examples:
+            - report.view_evidence
+            - report.resolve
+            - report.reopen
+            - account.suspend
+            - account.note
+            - account.unsuspend
+            - account.deactivate
+            - account.remove_login_guard
+            - community.close
+            - community.block
+            - community.note
+            - community.unblock
+            - media.quarantine
+            - media.unquarantine
+            - media.delete
+            - server.block
+            - server.note
+            - server.unblock
+            - announcement.publish
+            - announcement.update
+            - announcement.delete
+            - directory.session
+            - invite.create
+            - invite.revoke
+            - config.set
+        target:
+          type: string
+          description: >
+            What it was done to: a report ID, an account ID, the ID of a community's
+            space, an mxc:// URI, an entry of the list of blocked servers, an
+            announcement ID, the session_id of directory_assertion, the first group of an
+            invite code or the key of a tunable.
+        note:
+          type: string
+          description: >
+            The operator's note, if there was one; for config.set the new value as JSON.
+            Never message content.
     AnnouncementId:
       type: string
       description: Made up by the server, 16 random bytes as unpadded base64url.

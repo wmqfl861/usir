@@ -43,6 +43,15 @@ def test_summary_waits_for_exactly_the_pipelines() -> None:
     assert set(jobs["plan"]["outputs"]) == set(load_config().pipelines)
 
 
+def test_a_cancelled_run_reports_no_failure() -> None:
+    """A push or a label cancels the run in progress. Its summary must not end as a failure,
+    and it must still run after a pipeline that did not pass: a job without a condition of its
+    own is skipped then, and GitHub counts a skipped check as passed."""
+    ci = _ci()
+    assert ci["concurrency"]["cancel-in-progress"] == "${{ github.event_name == 'pull_request' }}"
+    assert ci["jobs"]["summary"]["if"] == "${{ !cancelled() }}"
+
+
 def test_no_commit_of_main_goes_unchecked() -> None:
     """GitHub drops all but the newest run that waits in a concurrency group. ci.yml makes
     up for it: a run on main covers everything since the last one that passed. The notices

@@ -36,8 +36,11 @@ if TYPE_CHECKING:
     from usir_synapse.common.service import MediaInfo
     from usir_synapse.governance.actions import ActionLog
 
-#: ``ServerName`` and ``MediaId`` of the contracts.
-SERVER_NAME_RE = re.compile(r"([A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(:[0-9]{1,5})?")
+#: ``MediaServerName`` and ``MediaId`` of the contract. Unlike server names elsewhere
+#: (``servers.valid_server_name``) this one may have capitals: a message can point to
+#: ``mxc://Evil.Example/…`` whoever its sender is, Synapse keeps the file under the name
+#: as written there, and the operator must be able to quarantine it.
+MEDIA_SERVER_NAME_RE = re.compile(r"([A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(:[0-9]{1,5})?")
 MEDIA_ID_RE = re.compile(r"[A-Za-z0-9_-]{1,255}")
 
 
@@ -76,7 +79,7 @@ class MediaAdmin:
     def _target(self, call: Call) -> tuple[str, str]:
         server_name = call.params["server_name"]
         media_id = call.params["media_id"]
-        if len(server_name) > 255 or SERVER_NAME_RE.fullmatch(server_name) is None:
+        if len(server_name) > 255 or MEDIA_SERVER_NAME_RE.fullmatch(server_name) is None:
             raise invalid("server_name")
         if MEDIA_ID_RE.fullmatch(media_id) is None:
             raise invalid("media_id")

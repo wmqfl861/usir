@@ -61,7 +61,8 @@ def started(server: Server, case: dict[str, Any], user_id: str) -> str:
 def test_the_vectors_are_for_this_check() -> None:
     assert VECTORS["format"] == "usir-testvectors-v1"
     assert {case["signature"].get("ctx") for case in CASES} >= {keys.REAUTH_CTX, keys.LOGIN_CTX}
-    assert {case["purpose"] for case in CASES} == set(reauth.PURPOSES)
+    signed = {purpose for purpose, methods in reauth.PURPOSES.items() if "key" in methods}
+    assert {case["purpose"] for case in CASES} == signed
     assert sum(case["result"] == "valid" for case in CASES) >= 2
     assert len({case["id"] for case in CASES}) == len(CASES)
 

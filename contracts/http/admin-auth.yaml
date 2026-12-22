@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# C3: /_usir/admin/v1 endpoints owned by WP1 (session, invite codes, tunables).
+# C3: /_usir/admin/v1 endpoints owned by WP1 (session, invite codes, tunables, login passphrases).
 openapi: 3.1.0
 info:
-  title: U社 admin API - session, invite codes and configuration
-  version: 0.2.0
+  title: U社 admin API - session, invite codes, configuration and login passphrases
+  version: 0.3.0
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -29,9 +29,16 @@ info:
     session: every call answers 401.
 
 
+    The governance log records every change made here, with that name: invite.create
+    and invite.revoke with the first group of the code as the target, config.set with
+    each changed key as the target and its new value as the note, and
+    account.remove_login_guard with the account as the target and the operator's note.
+
+
     The same command line can stand in for the UI: `invite create|list|revoke`,
-    `config get|set` and `call <METHOD> <path> [body]` for any /_usir/admin/v1 endpoint
-    log in with a link of their own, make their calls on the local listener and log out.
+    `config get|set`, `login-guard remove` and `call <METHOD> <path> [body]` for any
+    /_usir/admin/v1 endpoint log in with a link of their own, make their calls on the
+    local listener and log out.
 
 
     Requests from other sites are refused (see the adminSession scheme in common.yaml):
@@ -257,6 +264,46 @@ paths:
         '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
         '403': {$ref: 'common.yaml#/components/responses/Forbidden'}
+        '415': {$ref: '#/components/responses/NotJson'}
+      x-usir-errors: [USIR_ADMIN_SESSION_REQUIRED, USIR_ADMIN_SESSION_INVALID]
+  /_usir/admin/v1/accounts/{user_id}/login_guard:
+    delete:
+      operationId: removeLoginGuard
+      summary: Remove the login passphrase of an account
+      description: >
+        For someone who forgot the passphrase (client-auth.yaml, setLoginGuard) and has no
+        logged-in device left. Afterwards a code sent to the account's address or number
+        is enough to log in, so the operator first makes sure that the one asking is the
+        owner of the account and not somebody who has taken over the number. Nobody can
+        look the passphrase up. The note goes into the governance log and must not name
+        the person or their number or address. 404 M_NOT_FOUND when this server has no
+        such account or the account has no passphrase.
+      security: [{adminSession: []}]
+      parameters:
+        - {name: user_id, in: path, required: true, schema: {$ref: 'common.yaml#/components/schemas/UserId'}}
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [v]
+              properties:
+                v: {$ref: 'common.yaml#/components/schemas/V'}
+                note:
+                  type: string
+                  maxLength: 1000
+                  description: For the governance log, for example how the operator made sure.
+      responses:
+        '200':
+          description: Removed.
+          content:
+            application/json:
+              schema: {$ref: 'common.yaml#/components/schemas/Ok'}
+        '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+        '403': {$ref: 'common.yaml#/components/responses/Forbidden'}
+        '404': {$ref: 'common.yaml#/components/responses/NotFound'}
         '415': {$ref: '#/components/responses/NotJson'}
       x-usir-errors: [USIR_ADMIN_SESSION_REQUIRED, USIR_ADMIN_SESSION_INVALID]
 components:

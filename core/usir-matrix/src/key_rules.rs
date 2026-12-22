@@ -36,9 +36,9 @@ use std::fmt;
 use std::sync::{Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use matrix_sdk::ruma::{OwnedDeviceId, OwnedRoomId, OwnedUserId, RoomId, UserId};
-use matrix_sdk_base::crypto::UserIdentityData;
 use matrix_sdk_base::crypto::olm::{OutboundGroupSession, ShareInfo};
 use matrix_sdk_base::crypto::store::{CryptoStoreError, DynCryptoStore};
+use matrix_sdk_base::crypto::{DeviceData, UserIdentityData};
 use usir_types::matrix::KeyRule;
 
 /// Who gets the room keys of one room, in the SDK's terms.
@@ -229,9 +229,16 @@ async fn waiting_devices(session: &OutboundGroupSession) -> BTreeMap<OwnedUserId
     waiting
 }
 
+/// Whether the self-signing key of `identity` signed `device`. The SDK
+/// stores a self-signing key only after checking that the master key signed
+/// it.
+pub(crate) fn vouches_for(identity: &UserIdentityData, device: &DeviceData) -> bool {
+    let key = identity.self_signing_key();
+    key.verify_device_keys(device.as_device_keys()).is_ok()
+}
+
 /// Whether the current identity of `peer` has the master key `master_key`
-/// and its self-signing key signed each of `devices`. The SDK stores a
-/// self-signing key only after checking that the master key signed it.
+/// and vouches for each of `devices`.
 async fn signed_by(
     store: &DynCryptoStore,
     peer: &UserId,
@@ -239,7 +246,7 @@ async fn signed_by(
     devices: &BTreeSet<OwnedDeviceId>,
 ) -> Result<(), Refusal> {
     let identity = store.get_user_identity(peer).await.map_err(|_| Refusal::Unreadable)?;
-    let Some(identity) = identity.as_ref().and_then(UserIdentityData::other) else {
+    let Some(identity @ UserIdentityData::Other(_)) = identity else {
         return Err(Refusal::PeerKey);
     };
     let current = identity.master_key().get_first_key().map(|key| key.to_base64());
@@ -252,10 +259,9 @@ async fn signed_by(
             .await
             .map_err(|_| Refusal::Unreadable)?
             .ok_or(Refusal::PeerKey)?;
-        identity
-            .self_signing_key()
-            .verify_device_keys(data.as_device_keys())
-            .map_err(|_| Refusal::PeerKey)?;
+        if !vouches_for(&identity, &data) {
+            return Err(Refusal::PeerKey);
+        }
     }
     Ok(())
 }

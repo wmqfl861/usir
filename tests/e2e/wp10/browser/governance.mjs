@@ -17,7 +17,8 @@
 // deleted one is gone. A domain made up for this run is blocked and unblocked, and a
 // space made up for it blocked ahead of time and unblocked, so no real server is
 // affected. The appeal period is set to 0 before the deactivation through a second admin
-// session, and put back however the run ends.
+// session, and put back however the run ends. The page of the governance log then shows
+// what the operator did.
 // Checks that the page talks only to hs1's admin API, without tokens, keeps nothing in
 // web storage, never violates its content security policy, and that hs1's log has none
 // of the operator's notes. Never prints tokens, links or cookies. USIR_E2E_CHROMIUM names
@@ -397,6 +398,31 @@ try {
   check(
     "its note changes in the page, and it is off the list once unblocked",
     !servers.items.some((s) => s.entry === domain) && (await quiet(page)),
+  );
+
+  // -- the governance log: what the operator did above -------------------------------
+  await open(page, "治理日志");
+  const logEntries = page.locator("main ul.entries article.entry");
+  await logEntries.first().waitFor({ timeout: WAIT_MS });
+  const newest = (await logEntries.allInnerTexts()).slice(0, 3);
+  check(
+    "the governance log names the last three actions, who did them and the domain, newest first",
+    ["解除屏蔽服务器", "改屏蔽的服务器的备注", "屏蔽服务器"].every(
+      (title, i) =>
+        newest[i]?.startsWith(title) && newest[i].includes("· e2e") && newest[i].includes(domain),
+    ),
+  );
+  await page.locator("main .filters select").selectOption("account");
+  await logEntries.first().getByText("停用账号").waitFor({ timeout: WAIT_MS });
+  const onAccount = (await logEntries.allInnerTexts()).filter((s) => s.includes(banned.userId));
+  check(
+    "filtered by accounts, it has the four steps of the account, the first with its note",
+    onAccount.length === 4 &&
+      ["停用账号", "暂停账号", "恢复账号", "暂停账号"].every((title, i) =>
+        onAccount[i].startsWith(title),
+      ) &&
+      onAccount[3].includes(notes.suspend) &&
+      (await quiet(page)),
   );
 
   // -- what the page did not do ------------------------------------------------------
