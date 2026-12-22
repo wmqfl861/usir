@@ -1,0 +1,217 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Two devices across a restore of their server, for backup_restore.sh.
+
+A device keeps its sync token through a restore, and a token from after the backup is
+ahead of the restored server: Synapse then takes it for the end of its streams, so
+what others sent before the device came back would be skipped, and the room keys among
+it deleted unread. And one-time keys that were in a backup would be handed out twice.
+Three steps, each in the Synapse container (its Python has all of it), with what the
+next one needs passed on as JSON, access tokens included, never in the arguments:
+
+``register CODE``  before the backup: two accounts with key identities, a DM between
+    them, one-time keys and a fallback key of Alice's device;
+``ahead``          after the backup: Bob takes one of her one-time keys and writes to
+    her, and her device syncs, so that its token is ahead of the backup;
+``check``          after the restore: Bob writes again before her device is back. Then
+    it syncs with its old token and must get both the event and the to-device message,
+    every stream must have gone on above that token, and Bob must get her fallback key,
+    none of the one-time keys from before.
+
+Usage: ``python -I -c "$(cat restore_clients.py)" STEP [CODE] <state >next-state``;
+what passed goes to standard error, without tokens or codes.
+"""
+
+from __future__ import annotations
+
+import json
+import secrets
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from typing import Any
+
+SYNAPSE = "http://127.0.0.1:8008"
+AUTH = "/_usir/client/v1/auth"
+MEGOLM = "m.megolm.v1.aes-sha2"
+#: The fields of a sync token that are no stream of the database: typing, groups.
+NO_STREAM = (2, 8)
+ONE_TIME_KEYS = [f"signed_curve25519:OTK{n}" for n in range(3)]
+FALLBACK_KEY = "signed_curve25519:FALLBACK"
+_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+def check(condition: bool, message: str) -> None:
+    if not condition:
+        sys.exit(f"没通过 {message}")
+
+
+def q(value: str) -> str:
+    return urllib.parse.quote(value, safe="")
+
+
+def call(method: str, path: str, body: Any = None, token: str | None = None) -> Any:
+    data = None if body is None else json.dumps(body).encode()
+    request = urllib.request.Request(SYNAPSE + path, data=data, method=method)  # noqa: S310
+    if data is not None:
+        request.add_header("Content-Type", "application/json")
+    if token:
+        request.add_header("Authorization", f"Bearer {token}")
+    while True:
+        try:
+            with _OPENER.open(request, timeout=60) as response:
+                return json.loads(response.read() or b"{}")
+        except urllib.error.HTTPError as e:
+            answer = json.loads(e.read() or b"{}")
+            if e.code != 429:
+                sys.exit(f"没通过 {method} {path.split('?')[0]}：{e.code} {answer.get('errcode')}")
+        # The baseline's rate limits apply here too: wait as a client does.
+        time.sleep(answer["retry_after_ms"] / 1000)
+
+
+def register(code: str) -> dict[str, str]:
+    """A new account with a key identity, logged in on its first device."""
+    from usir_synapse.auth.pow import PowParams, solve
+    from usir_synapse.common import signing
+
+    server_name = call("GET", "/_usir/client/v1/server_info")["server_name"]
+    seed = secrets.token_bytes(32)
+    puzzle = call("POST", f"{AUTH}/challenge", {"v": 1, "method": "key"})
+    params = puzzle["params"]
+    solution = solve(
+        signing.b64url_decode(params["salt"]),
+        PowParams(params["memory_kib"], params["iterations"], params["difficulty"]),
+    )
+    unsigned = {
+        "v": 1,
+        "ctx": "usir:key-login:v1",
+        "server_name": server_name,
+        "challenge": call("POST", f"{AUTH}/key/challenge", {"v": 1})["challenge"],
+        "ts": int(time.time() * 1000),
+    }
+    body = {
+        "v": 1,
+        "public_key": signing.b64url(signing.public_key_of(seed)),
+        "signature": signing.sign(unsigned, seed),
+        "challenge": {
+            "challenge_id": puzzle["challenge_id"],
+            "solution": signing.b64url(solution),
+        },
+        "invite_code": code,
+    }
+    granted = call("POST", f"{AUTH}/key/verify", body)
+    body = {
+        "type": "m.login.token",
+        "token": granted["login_token"],
+        "device_id": granted["device_id"],
+    }
+    login = call("POST", "/_matrix/client/v3/login", body)
+    return {k: login[k] for k in ("user_id", "device_id", "access_token")}
+
+
+def sync(account: dict[str, str]) -> Any:
+    path = "/_matrix/client/v3/sync?timeout=0"
+    if "since" in account:
+        path += f"&since={q(account['since'])}"
+    answer = call("GET", path, token=account["access_token"])
+    account["since"] = answer["next_batch"]
+    return answer
+
+
+def write(state: dict[str, Any], text: str) -> None:
+    """Bob sends Alice an event in their DM and a to-device message, as a room key is."""
+    alice, bob = state["alice"], state["bob"]
+    content = {"algorithm": MEGOLM, "ciphertext": text}
+    path = f"/_matrix/client/v3/rooms/{q(state['room'])}/send/m.room.encrypted/{q(text)}"
+    call("PUT", path, content, bob["access_token"])
+    body = {"messages": {alice["user_id"]: {alice["device_id"]: content}}}
+    path = f"/_matrix/client/v3/sendToDevice/m.room.encrypted/{q(text)}"
+    call("PUT", path, body, bob["access_token"])
+
+
+def received(state: dict[str, Any]) -> tuple[list[str], list[str]]:
+    """The texts of Bob's events and to-device messages in Alice's next sync."""
+    answer = sync(state["alice"])
+    room = answer.get("rooms", {}).get("join", {}).get(state["room"], {})
+    events = room.get("timeline", {}).get("events", [])
+    to_device = answer.get("to_device", {}).get("events", [])
+    return (
+        [e["content"]["ciphertext"] for e in events if e["type"] == "m.room.encrypted"],
+        [e["content"]["ciphertext"] for e in to_device],
+    )
+
+
+def positions(token: str) -> list[int]:
+    """The stream positions of a sync token: ``s29_1_0_…``, ``m29~1.31_1_0_…``."""
+    return [int(part.lstrip("sm").split("~")[0]) for part in token.split("_")]
+
+
+def claim(state: dict[str, Any]) -> list[str]:
+    """The ID of the key that Bob gets to write to Alice's device."""
+    alice = state["alice"]
+    body = {"one_time_keys": {alice["user_id"]: {alice["device_id"]: "signed_curve25519"}}}
+    answer = call("POST", "/_matrix/client/v3/keys/claim", body, state["bob"]["access_token"])
+    return list(answer["one_time_keys"].get(alice["user_id"], {}).get(alice["device_id"], {}))
+
+
+def step_register(state: dict[str, Any], code: str) -> None:
+    alice, bob = register(code), register(code)
+    state.update(alice=alice, bob=bob)
+    body = {
+        "invite": [bob["user_id"]],
+        "is_direct": True,
+        "initial_state": [
+            {"type": "m.room.encryption", "state_key": "", "content": {"algorithm": MEGOLM}},
+            {"type": "org.usir.dm", "state_key": "", "content": {"v": 1}},
+        ],
+    }
+    room = call("POST", "/_matrix/client/v3/createRoom", body, alice["access_token"])
+    state["room"] = room["room_id"]
+    call("POST", f"/_matrix/client/v3/join/{q(state['room'])}", {}, bob["access_token"])
+    # The server passes keys on without looking into them.
+    keys = {
+        "one_time_keys": {name: {"key": name, "signatures": {}} for name in ONE_TIME_KEYS},
+        "fallback_keys": {FALLBACK_KEY: {"key": FALLBACK_KEY, "fallback": True, "signatures": {}}},
+    }
+    call("POST", "/_matrix/client/v3/keys/upload", keys, alice["access_token"])
+    sync(alice)
+
+
+def step_ahead(state: dict[str, Any], _: str) -> None:
+    (claimed,) = claim(state)
+    check(claimed in ONE_TIME_KEYS, "备份之后还有一次性密钥可用，却给了别的")
+    # Two: a new key identity may send that many at once, then one every 25 seconds.
+    texts = [f"after the backup {n}" for n in range(2)]
+    for text in texts:
+        write(state, text)
+    check(received(state) == (texts, texts), "备份之后的消息没有全部送到")
+
+
+def step_check(state: dict[str, Any], _: str) -> None:
+    text = "after the restore"
+    write(state, text)
+    before = positions(state["alice"]["since"])
+    events, to_device = received(state)
+    after = positions(state["alice"]["since"])
+    key = claim(state)
+    lost = []
+    if events != [text]:
+        lost.append(f"恢复之后发的消息收到 {len(events)} 条，应该 1 条")
+    if to_device != [text]:
+        lost.append(f"恢复之后发的设备间消息收到 {len(to_device)} 条，应该 1 条")
+    check(not lost, "设备带着备份之后的同步位置回来：" + "；".join(lost))
+    behind = [n for n in range(len(after)) if after[n] <= before[n] and n not in NO_STREAM]
+    check(not behind, f"同步位置的第 {behind} 项没有越过备份之后的位置（after-restore.sql）")
+    check(key == [FALLBACK_KEY], "恢复之后给出的不是备用密钥，是备份以前的一次性密钥")
+
+
+def main(argv: list[str]) -> None:
+    steps = {"register": step_register, "ahead": step_ahead, "check": step_check}
+    state = json.loads(sys.stdin.read() or "{}")
+    steps[argv[0]](state, argv[1] if len(argv) > 1 else "")
+    print(json.dumps(state))
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])
