@@ -48,6 +48,10 @@ class FakeEvent:
     state_key: str | None = None
     #: ``replaces_state``: the state event it replaced, as Synapse records it.
     unsigned: dict[str, Any] = field(default_factory=dict)
+    #: ``stream_ordering``: the order in which this server stored its events.
+    internal_metadata: SimpleNamespace = field(
+        default_factory=lambda: SimpleNamespace(stream_ordering=None)
+    )
 
     def get_state_key(self) -> str | None:
         return self.state_key
@@ -183,6 +187,7 @@ class RoomServer(FakeModuleApi):
         self._hs = FakeHomeServer(self)
         self.rooms: dict[str, FakeRoom] = {}
         self._events = 0
+        self._stored = 0
         self._room_serial = 0
         self.deleted_rooms: list[str] = []
         #: Exceptions the next membership calls raise, consumed in order, for calls
@@ -251,6 +256,8 @@ class RoomServer(FakeModuleApi):
             authorize()
         if event.state_key is not None and (event.type, event.state_key) in before:
             event.unsigned["replaces_state"] = before[(event.type, event.state_key)].event_id
+        self._stored += 1
+        event.internal_metadata.stream_ordering = self._stored
         room.timeline.append(event)
         # What the admin API's room context answers for it (FakeAdminApi).
         self.events[event.event_id] = client_event(event)
@@ -680,6 +687,7 @@ class Server:
         api.access_tokens = self.api.access_tokens
         api.clock = self.api.clock
         api._events = self.api._events
+        api._stored = self.api._stored
         api.events = self.api.events
         api.profiles = self.api.profiles
         api._room_serial = self.api._room_serial
