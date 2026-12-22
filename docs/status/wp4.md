@@ -76,14 +76,14 @@
   - 官网（WP10 的文件）：`web/site/src/links.ts` 的 `parseWebLink` 按这一版的 links.md 读，先去掉首尾的五种空白（从两头各扫一遍），密钥身份的用户链接三段、别的账号两段，服务器名只认小写，解码不去掉段首的字节序标记；`links.json` 里网页的向量从 46 条变成 65 条（读法共 155 条），`web/site/test/`、`tests/e2e/wp10/browser/site.mjs` 和两份 README 跟着改，第三方登录回调的测试加了字节序标记的断言。WP10 的进度页和需求追踪表 R03-16 一行还写着 46 条，请 WP10 跟上。
   - 改了的样例 `chain-limit.json`、`rotation-proof.json` 是 WP1 的服务器测试读的，`server/synapse-modules` 的全部测试照样通过。
 - 更换密钥的做法（2026-12-22，和审核线程、WP3 一起定）。原来的第 2 步把密钥存储里现有的秘密都复制到新口令的密钥下面，服务器以后能把旧主密钥、旧备份密钥和旧记录密钥摆回来，它们拿着旧种子的人都有；停工期间写的“按秘密里记着的主公钥担保”只挡住了主公钥，还带来新的麻烦。现在：
-  - 总规则（identity.md“更换密钥的做法”）：旧值从头到尾不写到新口令的密钥下面。密文绑定密钥和秘密的名字，从没写过的值服务器摆不出来，设备不用认新旧。新的链和旧的备份密钥放进过渡秘密 `org.usir.key_rotation`，做完就删；第 5 步写成七小步，每一步都能重做；新的备份密钥和记录密钥等重置完成之后才生成；接受到发布之间停下几件事（不发消息、不往旧的备份上传、不生成也不收新的备份密钥和记录密钥、不采信旧的用户签名、不核对设备、不出示二维码）。
+  - 总规则（identity.md“更换密钥的做法”）：旧值从头到尾不写到新口令的密钥下面。密文绑定密钥和秘密的名字，从没写过的值服务器摆不出来，设备不用认新旧。新的链和旧的备份密钥放进过渡秘密 `org.usir.key_rotation`，做完就删；第 5 步写成六小步，每一步都能重做；新的备份密钥和记录密钥等重置完成之后才生成；从提交之前到发布之后停下几件事（不发加密消息、不往旧的备份上传、不给别的设备房间密钥、不生成也不收新的备份密钥和记录密钥、不采信旧的用户签名、不核对设备、不出示二维码）。
   - 发布的第 4 个条件：链不为空时，签新的声明之前从当前种子的口令打得开的密钥下面读出主密钥的私钥，读不到就不发布。秘密 `org.usir.identity_chain` 只剩链，不再记主公钥。签好的声明原文留在本机，还合用就原样再写，服务器藏起什么都逼不动正在用的手机重置。
   - sealed-record.md：本机存着的记录密钥记着它属于哪把当前密钥，更换一被接受就作废。backup.md：更换之前的备份文件里的交叉签名私钥、备份密钥和记录密钥不导入。
   - C2：`OwnDeclaration::Published`、`NotReset`、`publish_declaration`、`set_up_record_key`（更换之后、重置之前答 `CROSS_SIGNING_NOT_RESET`）、`Registration::Lost`、`IdentityCheck::verified` 的说明照改，方法的签名不变。
-  - 替身按“哪把密钥下面、哪个名字”存秘密，服务器留着写过的每一份，能摆回、藏起、弄坏，造不出新的。测试控制：`rotate_key` 做第 1 到第 4 步，`store_cross_signing_keys` 是 5.1 的写入，`finish_rotation` 是 5.7，`restore_rotated_key_identity` 凭新助记词恢复；`FakeIdentityNetwork` 的 `secret`、`written_secrets`、`show_secret`、`write_secret`。
+  - 替身按“哪把密钥下面、哪个名字”存秘密，服务器留着写过的每一份，能摆回、藏起、弄坏，造不出新的。测试控制：`rotate_key` 做第 1 到第 4 步，`store_cross_signing_keys` 是 5.1 的写入，`finish_rotation` 是 5.6 里收尾的那一半，`restore_rotated_key_identity` 凭新助记词恢复；`FakeIdentityNetwork` 的 `secret`、`written_secrets`、`show_secret`、`write_secret`。
   - 按审核线程对 #422 的两轮评审改的：每次重置或者取回交叉签名，C2 都在换私钥之前取消进行中的设备核对、清掉本机对自己其他设备的本机信任，换好之后、新建备份之前清空秘密收件箱（T30：比对过表情的旧手机在重置之后还能要到新的秘密，matrix-sdk 0.20.1 上确认成立）；重做重置时只认本机提交之前记下的那把新主公钥，记录属于这一次更换，一把也不持有的重新重置；往旧的备份上传从提交之前就停；`recover` 的每一种错误怎么办写成一张表（“恢复”），没有更换过密钥的账号重建之前先问用户，请求失败不算读不到；自查先报 `leaked` 和 `foreign`，不管绑定哪把主公钥、本机这时能不能发布，`Foreign` 带 `names_master_key`，发布同时答 `CROSS_SIGNING_NOT_RESET` 时两件都做；R3 写明私聊里登记新规则、丢弃外发会话还要 WP5 和 WP3 做。
   - 替身的测试（`identity::tests`）42 个，没有标成 `ignore` 的。`whatever_the_server_shows_nothing_from_before_a_rotation_is_used` 连着更换两次，每一步之后把写过的每一份任意组合摆回去；`walk` 是审核线程写的随机走法，服务器在每两次回答之间都可以换说法，几台手机互相接手，还留着旧密钥的手机也在里面（`WALKS`、`STEPS`、`WALK_FROM` 可以加长）。故意把规则改坏 15 处，再加随机走法里的 4 处（留着以前的信任、有哪把就写哪把、上一次的记录没有清掉），每一处都有测试不通过。
-  - 要 WP3 在 C2 补的：第 2 步的写法、只读过渡秘密的链、不查齐不齐就换默认密钥、只写三把交叉签名私钥、用过渡秘密里的备份密钥取回旧版本、收尾和放弃，停下和恢复发送，停下往旧的备份上传（`reset_key_backup` 现在会先把旧的版本传完，更换时不能这样）；每次换私钥时清掉以前的信任，提交之前交出新的主公钥；连同一条一致性测试：每一步之后把新密钥下面的密文全部解开，没有一份是旧值。
+  - 要 WP3 在 C2 补的，接口两边已经说定，写进了 identity.md：`prepare_key_rotation`、`key_rotation_chain`、`pause_for_key_rotation`、`resume_after_key_rotation`、`abandon_key_rotation`、`set_default_recovery_key`、`create_default_recovery_key`、重置交叉签名的四个方法、`finish_key_rotation`，和账号现在默认的密钥存储密钥的编号；连同一条一致性测试：每一步之后把新密钥下面的密文全部解开，没有一份是旧值。和原来的写法不同的三处：停下的几件事提前到提交之前一起停；更换期间新建备份和写秘密，不只看主公钥换了没有，还要本机持有这一套的私钥；旧的备份版本只删取回来的那几个。
 - 加密记录的 Rust 实现 `core/usir-security` 的 `sealed`（代替 #374；停工期间由接续的开发代理补上建议 5，原线程和审核线程回来后逐行看过，没有要改的代码，审核线程拿随机输入和参考实现比过 16 万次，结果相同）：
   - 派生的两个标签、附加数据、封装和解封 9 步按 sealed-record.md，原因码和样例一致。XChaCha20-Poly1305 用 RustCrypto 的 `chacha20poly1305` 0.11.0：工作区的根文件加了这一项，锁文件里本来就有（vodozemac、matrix-sdk-store-encryption 和 usir-p2p 用的 snow 都依赖它），`tools/ci/core_deps.py` 的规则照样满足。
   - `seal` 自己从 `usir_types::Rng` 取随机数，调用方给不出重复的；`RecordKey` 不能 `Clone`，`from_bytes` 按引用收密钥，`Debug` 只显示 `RecordKey(..)`；从秘密读记录密钥不经过没清零的缓冲区，加密密钥派生进会清零的内存。HKDF、HMAC、Poly1305 和 XChaCha20 自己留在栈上、清零不了的几样，在 `cipher` 和 `expand` 的说明里照实写明。
@@ -129,7 +129,7 @@
 
 - 审核线程看这一版的差异。
 - WP5：更换之后还没有新的记录密钥时，`unseal` 答 `USIR_SECURITY_NO_RECORD_KEY`，按读不到对方记录处理（交 `Registration::Lost`）；接受到发布之间不发消息；`wp5-dm.md` 确认之后重写记录的那一句加上原来是 `membership` 的（WP5 的 PR）。
-- WP3 更换密钥用的 C2 方法和一致性测试（上面“更换密钥的做法”最后一条），默认的密钥存储密钥的编号（“没有解决的问题”第 2 条）。接口两边已经说定，WP3 在 #477 之后实现；identity.md 里几处写法跟着改（提交之前就停下，5.1 分三次调用，5.6 和 5.7 合成一个方法）。
+- WP3 更换密钥用的 C2 方法和一致性测试（上面“更换密钥的做法”最后一条），默认的密钥存储密钥的编号（“没有解决的问题”第 2 条）。接口两边已经说定（identity.md 按它写好），WP3 正在实现。
 
 ## 需要的真实凭据
 
