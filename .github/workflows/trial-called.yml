@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# A trial on its own branch; it is never merged.
+name: trial-called
+on:
+  workflow_call:
+permissions: {}
+jobs:
+  quick:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: "true"
+  too-long:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 1
+    steps:
+      - run: sleep 150

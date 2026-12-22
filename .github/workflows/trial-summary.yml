@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# A trial on its own branch; it is never merged. What does a last job do when
+# a job ran into its time limit, and when a newer run cancels the whole run?
+name: trial-summary
+on:
+  push:
+    branches: ["claude/wp0-trial-summary-*"]
+permissions: {}
+concurrency:
+  group: trial-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  too-long:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 1
+    steps:
+      - run: sleep 150
+  called:
+    uses: ./.github/workflows/trial-called.yml
+  if-always:
+    needs: [too-long, called]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: echo "$NEEDS"; exit 1
+  if-not-cancelled:
+    needs: [too-long, called]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    steps:
+      - env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: echo "$NEEDS"; exit 1
+  if-cancelled:
+    needs: [too-long, called]
+    if: ${{ cancelled() }}
+    runs-on: ubuntu-24.04
+    steps:
+      - run: exit 1
+  if-failure:
+    needs: [too-long, called]
+    if: ${{ failure() }}
+    runs-on: ubuntu-24.04
+    steps:
+      - run: exit 1
