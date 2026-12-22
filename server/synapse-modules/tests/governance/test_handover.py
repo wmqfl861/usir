@@ -471,6 +471,7 @@ def test_a_forged_announcement_is_dropped(net: Any, caplog: pytest.LogCaptureFix
         {"report_id": "r_short"},
         {"report_id": 7},
         {"from_server": "not a server"},
+        {"from_server": HERE.upper()},
         {"from_server": THERE},
         {"pickup_token": "short"},
         {"pickup_token": None},
@@ -639,6 +640,16 @@ VALID = {
         ({"v": 1, "report": {**copy_of("")["report"], "evidence": [VALID] * 21}}, "evidence"),
         (
             {"v": 1, "report": {**copy_of("")["report"], "evidence": [{**VALID, "type": "x"}]}},
+            "evidence",
+        ),
+        (
+            {
+                "v": 1,
+                "report": {
+                    **copy_of("")["report"],
+                    "evidence": [{**VALID, "sender": "@carol:HS3.usir.test"}],
+                },
+            },
             "evidence",
         ),
         (

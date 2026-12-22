@@ -74,7 +74,6 @@ from usir_synapse.governance.evidence import (
     check_evidence,
 )
 from usir_synapse.governance.guard import MEMBER
-from usir_synapse.governance.media import SERVER_NAME_RE
 from usir_synapse.governance.megolm import ExportedSession, MegolmError
 from usir_synapse.governance.reports import (
     COMMENT_MAX,
@@ -90,6 +89,7 @@ from usir_synapse.governance.reports import (
     new_report_id,
     parse_target,
 )
+from usir_synapse.governance.servers import valid_server_name
 
 if TYPE_CHECKING:
     from usir_synapse.common.migrations import DatabaseRunner
@@ -159,12 +159,6 @@ def pickup_path(report_id: str) -> str:
 
 def token_invalid() -> UsirError:
     return UsirError(USIR_GOVERNANCE_PICKUP_TOKEN_INVALID)
-
-
-def valid_server_name(value: object) -> TypeGuard[str]:
-    return (
-        isinstance(value, str) and len(value) <= 255 and SERVER_NAME_RE.fullmatch(value) is not None
-    )
 
 
 def _ts(value: object) -> TypeGuard[int]:

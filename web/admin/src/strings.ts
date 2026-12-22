@@ -137,7 +137,8 @@ export const ACCOUNT_TEXT = {
   userIdLabel: "账号 ID",
   userIdPlaceholder: "@名字:服务器名",
   find: "查找",
-  badUserId: "这不是账号 ID，格式是 @名字:服务器名，名字只有小写字母、数字和 ._=/+-。",
+  badUserId:
+    "这不是账号 ID，格式是 @名字:服务器名，名字只有小写字母、数字和 ._=/+-，服务器名也不带大写字母。",
   list: "列出",
   suspendedList: "暂停中的账号",
   deactivatedList: "已停用的账号",

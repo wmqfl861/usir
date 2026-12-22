@@ -19,6 +19,7 @@ import {
   type Page,
   type StringList,
 } from "./directory.ts";
+import { asServerName } from "./governance.ts";
 import type { DirectoryPath } from "./routes.ts";
 import {
   DIRECTORY_TEXT as D,
@@ -31,8 +32,6 @@ import { EvidenceList, Failure, NoteForm, useFailure as useNotice } from "./ui.t
 
 const MAX_ITEM = 255;
 const MAX_NAME = 64;
-/** common.yaml ServerName, at most 255 characters. */
-const SERVER_NAME_RE = /^(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(?::[0-9]{1,5})?$/;
 const CATEGORY_KEY_RE = /^[a-z][a-z0-9_]{0,31}$/;
 
 export interface DirectoryPageProps {
@@ -569,15 +568,11 @@ function StringListPage({
 
   const add = async (event: Event) => {
     event.preventDefault();
-    const item = draft.trim();
     if (items === null) {
       return;
     }
-    const valid =
-      kind === "server"
-        ? item.length <= MAX_ITEM && SERVER_NAME_RE.test(item)
-        : item !== "" && [...item].length <= MAX_ITEM;
-    if (!valid) {
+    const item = kind === "server" ? asServerName(draft) : asKeyword(draft);
+    if (item === null) {
       setProblem(kind === "server" ? D.badServer : D.badKeyword);
       return;
     }
@@ -813,6 +808,12 @@ function Cell({
       />
     </td>
   );
+}
+
+/** A typed keyword without the spaces around it, or null when it is none. */
+function asKeyword(value: string): string | null {
+  const word = value.trim();
+  return word !== "" && [...word].length <= MAX_ITEM ? word : null;
 }
 
 function copyCategory(category: Category): Category {
