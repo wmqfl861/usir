@@ -141,8 +141,11 @@ class Reconciler:
         sleep: Callable[[float], Awaitable[None]],
         on_dissolved: Callable[[str], Awaitable[None]] | None = None,
         on_applicant_removed: Callable[[str, str, StateEvent], Awaitable[None]] | None = None,
+        on_members: Callable[[str, Iterable[str]], Awaitable[None]] | None = None,
         debounce_ms: int = 500,
     ) -> None:
+        """``on_members(space_id, user_ids)``: everyone joined to a space, whenever a full
+        pass read them, and nobody once the community is dissolved."""
         self._rooms = rooms
         self._store = store
         self.service = service_user_id
@@ -152,6 +155,7 @@ class Reconciler:
         self._sleep = sleep
         self._on_dissolved = on_dissolved
         self._on_applicant_removed = on_applicant_removed
+        self._on_members = on_members
         self.debounce_ms = debounce_ms
         self._communities: dict[str, _Community] = {}
         #: (room, user) -> (attempts, not before) of actions that failed.
@@ -583,6 +587,9 @@ class Reconciler:
             wanted = sorted(users)
             space_members = await self._rooms.state(space_id, [(plan.MEMBER, u) for u in wanted])
         in_space = {user: event for (_, user), event in space_members.items()}
+        if users is None and not partial and self._on_members is not None:
+            joined = [user for user, event in in_space.items() if event.membership == "join"]
+            await self._on_members(space_id, joined)
         actions: list[_Action] = []
         waiting: dict[str, tuple[int, set[str]]] = {}
         looked_at: set[str] = set(in_space) if users is None else set(users)
@@ -814,6 +821,8 @@ class Reconciler:
         await self._rooms.delete_room(space_id)
         await self._store.update_space(space_id, self._clock_ms(), state=DISSOLVED)
         self.spaces.discard(space_id)
+        if self._on_members is not None:
+            await self._on_members(space_id, ())
         logger.info("dissolved a community")
 
 

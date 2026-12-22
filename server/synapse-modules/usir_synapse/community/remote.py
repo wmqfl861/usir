@@ -53,6 +53,31 @@ def server_of(user_id: str) -> str:
     return user_id.split(":", 1)[1] if ":" in user_id else ""
 
 
+def classify_copy(
+    room_id: str, state: Mapping[tuple[str, str], Any], server_name: str
+) -> RoomClass | None:
+    """What the room of a community on another server is, from the room's state here;
+    None for this server's own rooms and for everything else."""
+    create = state.get((CREATE, ""))
+    if create is None:
+        return None  # not a room this server is (or was) in
+    creator = str(create.sender)
+    if server_of(creator) == server_name:
+        return None  # this server's own rooms are the reconciler's to answer
+    if create.content.get("type") == SPACE_TYPE:
+        if (ev.SETTINGS, "") not in state:
+            return None
+        return RoomClass(RoomKind.SPACE, space_id=room_id)
+    marker = state.get((ev.CHANNEL, ""))
+    if marker is None or marker.sender != creator:
+        return None
+    try:
+        parsed = ev.parse_channel_marker(marker.content)
+    except ev.InvalidContent:
+        return None
+    return RoomClass(_KINDS[parsed.kind], space_id=parsed.space_id, channel_key=parsed.key)
+
+
 class RemoteRooms:
     def __init__(self, api: _Api, server_name: str, clock_ms: Callable[[], int]) -> None:
         self._api = api
@@ -80,21 +105,4 @@ class RemoteRooms:
         state = await self._api.get_room_state(
             room_id, [(CREATE, ""), (ev.SETTINGS, ""), (ev.CHANNEL, "")]
         )
-        create = state.get((CREATE, ""))
-        if create is None:
-            return None  # not a room this server is (or was) in
-        creator = str(create.sender)
-        if server_of(creator) == self._server:
-            return None  # this server's own rooms are the reconciler's to answer
-        if create.content.get("type") == SPACE_TYPE:
-            if (ev.SETTINGS, "") not in state:
-                return None
-            return RoomClass(RoomKind.SPACE, space_id=room_id)
-        marker = state.get((ev.CHANNEL, ""))
-        if marker is None or marker.sender != creator:
-            return None
-        try:
-            parsed = ev.parse_channel_marker(marker.content)
-        except ev.InvalidContent:
-            return None
-        return RoomClass(_KINDS[parsed.kind], space_id=parsed.space_id, channel_key=parsed.key)
+        return classify_copy(room_id, state, self._server)
