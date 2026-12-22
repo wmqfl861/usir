@@ -11,6 +11,7 @@ import {
 } from "../../shared/error_codes.ts";
 import { ApiError } from "./api.ts";
 import { DirectoryError, type ListingStatus } from "./directory.ts";
+import type { Action } from "./governance.ts";
 
 export const TEXT = {
   title: "U社 治理后台",
@@ -65,6 +66,7 @@ export const PAGES = [
   { path: "retention", title: "保留期" },
   { path: "storage", title: "存储额度" },
   { path: "settings", title: "可调数值" },
+  { path: "log", title: "治理日志" },
 ] as const;
 
 /** Texts of the calls to this server's admin API (admin-governance.yaml). */
@@ -439,6 +441,70 @@ export function announcementNotice(error: unknown): string {
     }
   }
   return adminNotice(error);
+}
+
+export const LOG_TEXT = {
+  hint: "经后台和 usir-admin 做的每一次改动，还有查看举报的证据内容，都记在这里，最新的在前面。只有这台服务器的运营者看得到，一直保留，这里不能改也不能删。",
+  kind: "类别",
+  when: (time: string, actor: string) => `${time} · ${actor}`,
+  newValue: (value: string) => `新值：${value}`,
+  invite: (group: string) => `以 ${group} 开头的邀请码`,
+  directorySession: (id: string) => `目录的操作记录里的会话编号 ${id}`,
+  tunable: (label: string, key: string) => `${label}（${key}）`,
+} as const;
+
+/** The kinds of the governance log to choose from: an action's name up to its dot. */
+export const ACTION_KINDS: Readonly<Record<string, string>> = {
+  report: "举报",
+  account: "账号",
+  community: "社群",
+  media: "文件",
+  server: "屏蔽的服务器",
+  announcement: "公告",
+  invite: "邀请码",
+  config: "可调数值",
+  directory: "目录",
+};
+
+/** Every action that admin-governance.yaml names; one it does not is shown by its name. */
+export const ACTION_LABELS: Readonly<Record<string, string>> = {
+  "report.view_evidence": "查看举报的证据内容",
+  "report.resolve": "处理完一条举报",
+  "report.reopen": "重新打开一条举报",
+  "account.suspend": "暂停账号",
+  "account.note": "改暂停的账号的备注",
+  "account.unsuspend": "恢复账号",
+  "account.deactivate": "停用账号",
+  "account.remove_login_guard": "去掉账号的登录保护",
+  "community.close": "关闭社群",
+  "community.block": "屏蔽社群",
+  "community.note": "改屏蔽的社群的备注",
+  "community.unblock": "解除屏蔽社群",
+  "media.quarantine": "隔离文件",
+  "media.unquarantine": "解除隔离文件",
+  "media.delete": "删除文件",
+  "server.block": "屏蔽服务器",
+  "server.note": "改屏蔽的服务器的备注",
+  "server.unblock": "解除屏蔽服务器",
+  "announcement.publish": "发布公告",
+  "announcement.update": "修改公告",
+  "announcement.delete": "撤下公告",
+  "directory.session": "登录后台，可以管理目录",
+  "invite.create": "签发邀请码",
+  "invite.revoke": "撤销邀请码",
+  "config.set": "改可调数值",
+};
+
+/** What an action was done to, in words where the bare target would say little. */
+export function actionTarget({ action, target }: Action): string {
+  if (action.startsWith("invite.")) {
+    return LOG_TEXT.invite(target);
+  }
+  if (action === "directory.session") {
+    return LOG_TEXT.directorySession(target);
+  }
+  const label = action === "config.set" ? TUNABLE_LABELS[target] : undefined;
+  return label === undefined ? target : LOG_TEXT.tunable(label, target);
 }
 
 /** What to tell the operator about a failed call on the invite codes. */
