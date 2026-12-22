@@ -203,6 +203,7 @@ macro_rules! matrix_conformance_tests {
             only_listed_to_device_types_come_unencrypted,
             state_events_and_room_account_data,
             leaving_is_seen_by_members,
+            the_end_of_an_invite_is_seen_by_the_invited,
             messages_need_a_key_rule,
             community_creators_never_get_room_keys,
             direct_chats_keep_third_accounts_out,
@@ -832,6 +833,40 @@ pub async fn leaving_is_seen_by_members(harness: &dyn MatrixHarness) {
         membership_event(item, &room, &bob.user_id, "leave")
     })
     .await;
+}
+
+/// An invited account learns in a sync that its invite is over, whether the
+/// other side took it back or another device of its own declined it: it sees
+/// its own leave event, and the member list has it as gone.
+pub async fn the_end_of_an_invite_is_seen_by_the_invited(harness: &dyn MatrixHarness) {
+    let alice = harness.new_account().await;
+    let bob = harness.new_account().await;
+    let other_device = harness.new_device(&bob).await;
+    for taken_back in [true, false] {
+        let room = plain_room(&alice, Vec::new()).await;
+        alice.matrix.invite(&room, &bob.user_id).await.expect("invite");
+        for device in [&bob, &other_device] {
+            sync_until(harness, device, "the invite", |item| invited(item, &room)).await;
+        }
+        let by = if taken_back {
+            let taken = alice.matrix.kick(&room, &bob.user_id, None).await;
+            taken.expect("take the invite back");
+            &alice
+        } else {
+            other_device.matrix.leave(&room).await.expect("decline");
+            &bob
+        };
+        let end = sync_until(harness, &bob, "the end of the invite", |item| {
+            member_event(item, &room, &bob.user_id, "leave")
+        })
+        .await;
+        assert_eq!(end.sender, by.user_id);
+        let members = bob.matrix.members(&room).await.expect("members");
+        let own = members.iter().find(|member| member.user_id == bob.user_id);
+        assert_eq!(own.map(|member| member.membership), Some(Membership::Leave));
+        let refused = bob.matrix.join(&room).await.expect_err("the invite is over");
+        assert_eq!(refused.code, M_FORBIDDEN);
+    }
 }
 
 /// An encrypted room takes messages only once it has a key rule; a room

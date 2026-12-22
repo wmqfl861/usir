@@ -1079,10 +1079,11 @@ impl Server {
         if let Some(reason) = reason {
             content["reason"] = json!(reason);
         }
-        // A member who is removed sees its own leave or ban as the last
-        // event of the room.
+        // A member who is removed, and an account whose invite is taken back
+        // or declined, sees its own leave or ban as the last event of the
+        // room.
         let removed = matches!(membership, Membership::Leave | Membership::Ban);
-        let also = (was == Some(Membership::Join) && removed).then_some(user);
+        let also = (was.is_some_and(Membership::is_active) && removed).then_some(user);
         let outgoing = Outgoing {
             event_type: "m.room.member",
             state_key: Some(user.as_str()),

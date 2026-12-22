@@ -59,7 +59,10 @@ use wire::{MAX_JSON_INT, check_content, check_reply_to, dm_fields, msg_frame, ro
 /// The module name of the archive records of direct chats.
 pub const RECORD_MODULE: &str = "dm";
 
-/// The key in `org.usir.dm.msg` that carries the delivery fields.
+/// The type of the room events that carry messages through the server (C4).
+pub const MSG: &str = "org.usir.dm.msg";
+
+/// The key in [`MSG`] that carries the delivery fields.
 pub const DM_KEY: &str = "org.usir.dm";
 
 /// The tunable values of the protocol.
