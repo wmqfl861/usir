@@ -359,6 +359,27 @@ def event(base, token, room, event_id, tries=20):
     return None
 
 
+def member_event(base, token, room, user):
+    """The whole member event of ``user``; who left the room still sees the one that says so."""
+    path = f"/_matrix/client/v3/rooms/{q(room)}/state/m.room.member/{q(user)}?format=event"
+    st, ev = req(base, "GET", path, token=token)
+    need("read a member event", st, ev)
+    return ev
+
+
+def undone_because(base, token, room, user):
+    """Why a server undid the user's join, as their app learns it (C4, ``org.usir.cause``):
+    the error code in their leave event, provided that the join it names is theirs."""
+    content = member_event(base, token, room, user)["content"]
+    cause = content.get("org.usir.cause", {})
+    if content["membership"] != "leave" or "error" not in cause:
+        return None
+    joined = event(base, token, room, cause["event_id"], tries=1) or {}
+    if joined.get("state_key") != user or joined["content"].get("membership") != "join":
+        return "not for a join of theirs"
+    return cause["error"]["errcode"]
+
+
 def visible(base, token, room, event_id, body):
     """The status for the event by its ID, and whether the room's messages show the text."""
     st, _ = req(base, "GET", f"/_matrix/client/v3/rooms/{q(room)}/event/{q(event_id)}", token=token)

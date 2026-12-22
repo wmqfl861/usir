@@ -20,6 +20,9 @@ In the communities created here, by the service account, it is the other way rou
 server's members stay and the blocked server's users are removed (``removals``). In
 communities of a third server both stay, neither of them is this server's to remove.
 
+The events say that a block is the reason, and whether of the server or of the community
+(``causes``), so the app can tell the user.
+
 Invites held from before the block are left alone: Synapse does not know who created a
 room it only has an invite to, and accepting one is checked by the guards.
 
@@ -37,6 +40,10 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Protocol
 
+from usir_synapse.common.error_codes import (
+    USIR_GOVERNANCE_COMMUNITY_BLOCKED,
+    USIR_GOVERNANCE_SERVER_BLOCKED,
+)
 from usir_synapse.common.service import RoomPage, RoomSummary
 from usir_synapse.governance.guard import server_of
 from usir_synapse.governance.removals import Removals
@@ -81,7 +88,7 @@ class Sweep:
     def __init__(
         self,
         admin: RoomAdmin,
-        leave: Callable[[str, str], Awaitable[object]],
+        leave: Callable[[str, str, str], Awaitable[object]],
         is_mine: Callable[[str], bool],
         is_blocked: Callable[[str], bool],
         has_entries: Callable[[], bool],
@@ -146,7 +153,9 @@ class Sweep:
                             result.removed += removals.removed
                             result.failed += removals.failed
                     elif communities is not None and await communities.blocks_now(room.room_id):
-                        await self._leave_all(room.room_id, None, result)
+                        members = await self._admin.room_members(room.room_id)
+                        code = USIR_GOVERNANCE_COMMUNITY_BLOCKED
+                        await self._leave_all(room.room_id, members, code, result)
                     elif servers and room.creator:
                         await self._room(room, result)
                 except Exception as e:  # deleted since it was listed, for one
@@ -164,19 +173,17 @@ class Sweep:
                 return
         else:
             return
-        await self._leave_all(room.room_id, members, result)
+        await self._leave_all(room.room_id, members, USIR_GOVERNANCE_SERVER_BLOCKED, result)
 
     async def _leave_all(
-        self, room_id: str, members: list[str] | None, result: SweepResult
+        self, room_id: str, members: list[str], errcode: str, result: SweepResult
     ) -> None:
-        """This server's members leave; ``members`` are asked for when not given."""
-        if members is None:
-            members = await self._admin.room_members(room_id)
+        """This server's members leave; ``errcode`` says why in the event."""
         for user_id in members:
             if not self._is_mine(user_id):
                 continue
             try:
-                await self._leave(user_id, room_id)
+                await self._leave(user_id, room_id, errcode)
             except Exception as e:  # one room that cannot be left must not stop the rest
                 result.failed += 1
                 logger.warning("could not leave a room after a block (%s)", type(e).__name__)

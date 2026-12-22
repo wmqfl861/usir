@@ -36,6 +36,7 @@ from usir_synapse.governance.blocked_communities import (
     SPACE_PARENT,
     BlockedCommunities,
 )
+from usir_synapse.governance.causes import CAUSE_FIELD
 from usir_synapse.governance.guard import NOT_SPAM
 from usir_synapse.governance.servers import BlockedServers
 from usir_synapse.governance.sweep import TASK as SWEEP_TASK
@@ -66,6 +67,14 @@ LOCAL_DM = rid("d")  # a private chat started here
 UNKNOWN = rid("u")  # a room this server has none of
 
 
+#: Why the app says the join was undone.
+UNDONE = {
+    "v": 1,
+    "event_id": "$" + "e" * 43,
+    "error": {"errcode": USIR_GOVERNANCE_COMMUNITY_BLOCKED},
+}
+
+
 class Unsigned:
     """Like the ``unsigned`` of Synapse's events (a Rust type): ``get``, but no Mapping."""
 
@@ -84,6 +93,7 @@ class Event:
     content: Any = field(default_factory=dict)
     room_id: str = ""
     unsigned: Unsigned = field(default_factory=Unsigned)
+    event_id: str = "$" + "e" * 43
 
     def is_state(self) -> bool:
         return self.state_key is not None
@@ -98,6 +108,8 @@ class Api(FakeModuleApi):
         self.reads: list[str] = []
         self.unreadable: set[str] = set()
         self.memberships: list[tuple[str, str, str]] = []
+        #: The reason each leave event gives.
+        self.causes: list[Any] = []
 
     def put(
         self,
@@ -128,10 +140,20 @@ class Api(FakeModuleApi):
             if any(key[0] == t and (k is None or key[1] == k) for t, k in wanted)
         }
 
+    def join(self, room_id: str, user_id: str) -> None:
+        self.put(room_id, "m.room.member", user_id, {"membership": "join"}, user_id)
+
     async def update_room_membership(
-        self, sender: str, target: str, room_id: str, new_membership: str
+        self,
+        sender: str,
+        target: str,
+        room_id: str,
+        new_membership: str,
+        content: dict[str, Any],
     ) -> None:
+        assert sender == target
         self.memberships.append((target, room_id, new_membership))
+        self.causes.append(content.get(CAUSE_FIELD))
 
 
 def marker(space_id: str, key: str = "general", kind: str = "chat") -> dict[str, Any]:
@@ -531,6 +553,7 @@ def test_a_join_that_could_not_be_checked_is_undone(world: World) -> None:
     # The join brings the room's state; Synapse tells the module about the join.
     world.api.create(new, SERVICE_THERE)
     world.api.put(new, CHANNEL_MARKER, "", marker(SPACE, "games"))
+    world.api.join(new, ALICE)
     guard = world.governance.community_guard
     for event in (
         Event(ALICE, "m.room.member", ALICE, {"membership": "join"}, new),
@@ -543,6 +566,7 @@ def test_a_join_that_could_not_be_checked_is_undone(world: World) -> None:
     assert world.api.memberships == []  # nothing inline: Synapse waits for on_new_event
     world.api.advance(0)
     assert world.api.memberships == [(ALICE, new, "leave")]
+    assert world.api.causes == [UNDONE]
 
 
 # ---- The sweep after a block -------------------------------------------------------------
@@ -580,6 +604,8 @@ def test_blocking_has_this_servers_members_leave(
     }
     for room_id, ids in members.items():
         world.http.respond("GET", f"/v1/rooms/{quote(room_id)}/members", 200, {"members": ids})
+        for user_id in ids:
+            world.api.join(room_id, user_id)
     assert world.block(SPACE)[0] == 200
     assert world.api.memberships == []  # in the background, not in the request
     with caplog.at_level(logging.INFO):
@@ -587,6 +613,7 @@ def test_blocking_has_this_servers_members_leave(
     assert sorted(world.api.memberships) == sorted(
         [(ALICE, SPACE, "leave"), (BOB, SPACE, "leave"), (ALICE, CHAT, "leave")]
     )
+    assert world.api.causes == [UNDONE] * 3
     asked = {c.path for c in world.http.calls if c.path.endswith("/members")}
     assert f"/v1/rooms/{quote(FILES)}/members" not in asked  # no members of this server
     logged = "\n".join(r.getMessage() for r in caplog.records)

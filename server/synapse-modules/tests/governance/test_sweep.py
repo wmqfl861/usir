@@ -15,11 +15,16 @@ from synapse.api.errors import SynapseError
 
 from usir_synapse import UsirModule
 from usir_synapse.common import constants
+from usir_synapse.common.error_codes import (
+    USIR_GOVERNANCE_COMMUNITY_BLOCKED,
+    USIR_GOVERNANCE_SERVER_BLOCKED,
+)
 from usir_synapse.common.rooms import RoomClass, RoomKind
 from usir_synapse.common.router import ADMIN_SESSION_COOKIE, AdminSession, Group
 from usir_synapse.common.service import RoomPage, RoomSummary
 from usir_synapse.common.testing import FakeAdminApi, FakeModuleApi, FakeRequest, resolve
 from usir_synapse.governance import Governance
+from usir_synapse.governance.causes import CAUSE_FIELD
 from usir_synapse.governance.removals import RemovalResult
 from usir_synapse.governance.servers import BlockedServers
 from usir_synapse.governance.sweep import PAGE_SIZE, TASK, Sweep, SweepResult
@@ -28,6 +33,12 @@ HERE = "hs1.usir.test"
 SERVICE = f"@usir-service:{HERE}"
 ALICE, BOB = f"@alice:{HERE}", f"@bob:{HERE}"
 SPAMMER, OTHER = "@spammer:spam.example", "@carol:hs2.usir.test"
+#: The reason in the leave event that undoes the join ``$joined``.
+BLOCKED = {
+    "v": 1,
+    "event_id": "$joined",
+    "error": {"errcode": USIR_GOVERNANCE_SERVER_BLOCKED},
+}
 
 
 def room_id(n: int) -> str:
@@ -42,6 +53,8 @@ class Rooms:
         self.pages: list[int] = []
         self.asked: list[str] = []
         self.left: list[tuple[str, str]] = []
+        #: The reason given for leaving each room.
+        self.reasons: dict[str, str] = {}
         self.failing: set[str] = set()
         self.deleted: set[str] = set()
 
@@ -67,11 +80,12 @@ class Rooms:
             raise SynapseError(404, f"no room {room}")
         return sorted(self.members(room))
 
-    async def leave(self, user_id: str, room: str) -> None:
+    async def leave(self, user_id: str, room: str, errcode: str) -> None:
         if room in self.failing:
             raise SynapseError(502, f"cannot reach the servers of {room}")
         self.members(room).discard(user_id)
         self.left.append((user_id, room))
+        self.reasons[room] = errcode
 
 
 class Communities:
@@ -299,9 +313,15 @@ def test_both_lists_are_swept_together() -> None:
     s, rooms, _ = sweep(["spam.example"], Communities({community_room}))
     rooms.add(community_room, "", ALICE)  # Synapse does not know the creator
     of_spammer = rooms.add(room_id(2), SPAMMER, BOB)
+    chat = rooms.add(room_id(3), ALICE, ALICE, SPAMMER)
     result = resolve(s.run())
     assert rooms.members(community_room) == set() and rooms.members(of_spammer) == set()
-    assert result is not None and result.left == 2
+    assert result is not None and result.left == 3
+    assert rooms.reasons == {
+        community_room: USIR_GOVERNANCE_COMMUNITY_BLOCKED,
+        of_spammer: USIR_GOVERNANCE_SERVER_BLOCKED,
+        chat: USIR_GOVERNANCE_SERVER_BLOCKED,
+    }
 
 
 # -- through the module: the admin API starts the sweep ----------------------------------
@@ -311,6 +331,7 @@ class Api(FakeModuleApi):
     def __init__(self) -> None:
         super().__init__()
         self.memberships: list[tuple[str, str, str, str]] = []
+        self.causes: dict[tuple[str, str], Any] = {}
         self.members: dict[str, set[str]] = {}
 
     async def update_room_membership(
@@ -322,6 +343,7 @@ class Api(FakeModuleApi):
         content: dict[str, Any] | None = None,
     ) -> SimpleNamespace:
         self.memberships.append((sender, target, room_id, new_membership))
+        self.causes[(target, room_id)] = (content or {}).get(CAUSE_FIELD)
         self.members.get(room_id, set()).discard(target)
         return SimpleNamespace(event_id="$removed")
 
@@ -334,7 +356,9 @@ class Api(FakeModuleApi):
             return {("m.space.child", room): SimpleNamespace() for room in children}
         users = {user for _, user in wanted}
         return {
-            ("m.room.member", user): SimpleNamespace(content={"membership": "join"})
+            ("m.room.member", user): SimpleNamespace(
+                event_id="$joined", content={"membership": "join"}
+            )
             for user in self.members.get(room_id, ())
             if None in users or user in users
         }
@@ -370,6 +394,7 @@ def admin_put(m: UsirModule, entry: str) -> int:
 def test_blocking_through_the_admin_api_starts_the_sweep() -> None:
     m, api, http = module()
     space, dm = room_id(1), room_id(2)
+    api.members = {space: {ALICE, SPAMMER}, dm: {ALICE, SPAMMER}}
     listing: dict[str, Any] = {
         "offset": 0,
         "total_rooms": 2,
@@ -387,6 +412,7 @@ def test_blocking_through_the_admin_api_starts_the_sweep() -> None:
     assert sorted(api.memberships) == sorted(
         [(ALICE, ALICE, space, "leave"), (ALICE, ALICE, dm, "leave")]
     )
+    assert api.causes == {(ALICE, space): BLOCKED, (ALICE, dm): BLOCKED}
 
 
 def test_blocking_through_the_admin_api_removes_its_users_from_communities_here() -> None:
@@ -420,6 +446,10 @@ def test_blocking_through_the_admin_api_removes_its_users_from_communities_here(
         (service, SPAMMER, space, "kick"),
         (service, SPAMMER, channel, "kick"),
     ]
+    assert api.causes == {
+        (SPAMMER, space): BLOCKED,
+        (SPAMMER, channel): {"v": 1, "event_id": "$removed"},
+    }
 
 
 def test_changing_only_the_note_does_not_sweep_again() -> None:

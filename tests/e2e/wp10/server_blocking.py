@@ -52,6 +52,7 @@ from devenv import (
     knock,
     login,
     logs,
+    member_event,
     membership,
     membership_becomes,
     need,
@@ -62,6 +63,7 @@ from devenv import (
     req,
     send,
     third_server,
+    undone_because,
     visible,
     wait_healthy,
 )
@@ -151,13 +153,6 @@ def on_hs2(event_id):
     return re.search(r"^ *1$", psql("hs2-db", "synapse", "synapse", rows), re.M) is not None
 
 
-def member_event(room, user):
-    path = f"/_matrix/client/v3/rooms/{q(room)}/state/m.room.member/{q(user)}?format=event"
-    st, ev = req(HS1, "GET", path, token=alice)
-    need("read a member event", st, ev)
-    return ev
-
-
 # Before the block.
 space, chat = community(HS1, alice, "屏蔽测试")
 answer = got(join(HS2, bob, space, "hs1.usir.test"))
@@ -242,6 +237,8 @@ seen = membership_becomes(HS1, alice, there, alice_id, "leave")
 check("sweep: alice leaves the room created on hs2", seen == "leave", seen)
 seen = membership_becomes(HS1, alice, dm, alice_id, "leave")
 check("sweep: alice leaves her private chat with bob", seen == "leave", seen)
+seen = [undone_because(HS1, alice, room, alice_id) for room in (there, dm)]
+check("sweep: both events tell her that it is the block", seen == [REFUSED[1]] * 2, seen)
 seen = [membership_becomes(HS1, alice, room, bob_id, "leave") for room in (space, chat)]
 check(
     "sweep: bob is removed from alice's community and its chat channel",
@@ -250,12 +247,11 @@ check(
 )
 seen = [membership_becomes(HS1, alice, closed, user, "leave") for user in (applicant_id, guest_id)]
 check("sweep: so are who applied and who was invited", seen == ["leave", "leave"], seen)
-removal, in_chat = member_event(space, bob_id), member_event(chat, bob_id)
+removal, in_chat = (member_event(HS1, alice, room, bob_id) for room in (space, chat))
 check(
     "sweep: hs1's service account did it, in the channel because of the space",
     removal["sender"] == in_chat["sender"] == SERVICE
-    and "org.usir.cause" not in removal["content"]
-    and in_chat["content"].get("org.usir.cause", {}).get("event_id") == removal["event_id"],
+    and in_chat["content"].get("org.usir.cause") == {"v": 1, "event_id": removal["event_id"]},
     (removal["sender"], in_chat["sender"]),
 )
 seen = [membership(HS1, alice, room, alice_id) for room in (space, chat, closed)]
@@ -264,6 +260,9 @@ seen = [membership(HS1, alice, third, user) for user in (alice_id, bob_id)]
 check("sweep: alice and bob both stay in the room on hs3", seen == ["join", "join"], seen)
 seen = membership_becomes(HS2, bob, chat, bob_id, "leave")
 check("sweep: hs2 hears of bob's removal", seen == "leave", seen)
+membership_becomes(HS2, bob, space, bob_id, "leave")
+seen = undone_because(HS2, bob, space, bob_id)
+check("sweep: and tells him that it is the block", seen == REFUSED[1], seen)
 answer = got(
     req(
         HS2,
@@ -339,10 +338,11 @@ check("blocked: alice cannot invite bob", answer == REFUSED, answer)
 new = create_room(HS2, bob)
 answer = got(join(HS1, alice, new, "hs2.usir.test"))
 left = membership_becomes(HS1, alice, new, alice_id, "leave")
+why = undone_because(HS1, alice, new, alice_id)
 check(
-    "blocked: after joining a room created on hs2 alice leaves it again",
-    answer == (200, None) and left == "leave",
-    (answer, left),
+    "blocked: after joining a room created on hs2 alice leaves it again, and is told why",
+    answer == (200, None) and left == "leave" and why == REFUSED[1],
+    (answer, left, why),
 )
 answer = got(join(HS1, alice, new, "hs2.usir.test"))
 check("blocked: joining it again is refused up front", answer == REFUSED, answer)

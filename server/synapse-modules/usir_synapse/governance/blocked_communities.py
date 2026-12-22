@@ -21,6 +21,8 @@ This server's users
   ``USIR_GOVERNANCE_COMMUNITY_BLOCKED``;
 - leave the ones they are in: the sweep (``sweep``) after a block and once a day.
 
+The leave events say that a block is the reason (``causes``).
+
 Directory search through this server leaves the community out: the forwarder asks
 ``ctx.policy.community_blocked``. A community created on this server cannot be blocked
 (``USIR_GOVERNANCE_IS_LOCAL``): it is closed instead. Copies of the community on other
@@ -53,6 +55,7 @@ from usir_synapse.common.errors import UsirError, callback_rejection
 from usir_synapse.common.rooms import RoomClass, RoomKind
 from usir_synapse.common.router import Access, Call, Group
 from usir_synapse.governance.admin import OWNER, actor, invalid, note_of, query_of
+from usir_synapse.governance.causes import leave
 from usir_synapse.governance.communities import SPACE_TYPE, valid_room_id
 from usir_synapse.governance.guard import CREATE, MEMBER, NOT_SPAM, server_of
 
@@ -399,7 +402,7 @@ class CommunityGuard:
             try:
                 if not await self._blocked.blocks_now(room_id):
                     continue
-                await self._api.update_room_membership(user_id, user_id, room_id, "leave")
+                await leave(self._api, user_id, room_id, USIR_GOVERNANCE_COMMUNITY_BLOCKED)
                 logger.info("left a room of a blocked community")
             except Exception:
                 logger.exception("could not check a join against the blocked communities")

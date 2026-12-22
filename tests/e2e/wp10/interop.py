@@ -49,6 +49,7 @@ from devenv import (
     req,
     send,
     third_server,
+    undone_because,
     visible,
     wait_healthy,
 )
@@ -135,10 +136,11 @@ for _ in range(20):
 check("default: alice gets no preview of a community on hs3", answer == REFUSED, answer)
 answer = got(join(HS1, alice, there, "hs3.usir.test"))
 left = membership_becomes(HS1, alice, there, alice_id, "leave")
+why = undone_because(HS1, alice, there, alice_id)
 check(
-    "default: joining it anyway, alice leaves it again at once",
-    answer == (200, None) and left == "leave",
-    (answer, left),
+    "default: joining it anyway, alice leaves it again at once, and is told why",
+    answer == (200, None) and left == "leave" and why == REFUSED[1],
+    (answer, left, why),
 )
 answer = got(join(HS1, alice, there, "hs3.usir.test"))
 check("default: joining it again is refused up front", answer == REFUSED, answer)
