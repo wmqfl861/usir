@@ -210,6 +210,7 @@ macro_rules! matrix_conformance_tests {
             direct_chats_need_the_registered_master_key,
             rooms_that_must_be_encrypted_never_send_in_the_clear,
             unencrypted_rooms_send_nothing_once_encrypted,
+            another_key_rule_starts_a_new_room_key,
             types_that_are_never_encrypted_are_refused,
             restricted_rooms_let_in_members_of_the_named_rooms,
             knocking_asks_to_join,
@@ -527,6 +528,17 @@ async fn sees_all(harness: &dyn MatrixHarness, reader: &TestAccount, events: &[&
         reader.user_id,
         harness.max_syncs()
     );
+}
+
+/// The ID of the Megolm session that encrypted `event`, which `account` can
+/// read.
+async fn session_of(account: &TestAccount, room: &RoomId, event: &EventId) -> String {
+    let exports = account
+        .crypto
+        .export_room_keys(room, std::slice::from_ref(event))
+        .await
+        .expect("export the session");
+    exports[0].session_id.clone()
 }
 
 /// `reader` sees `event` decrypted, with `body`.
@@ -1118,6 +1130,30 @@ pub async fn unencrypted_rooms_send_nothing_once_encrypted(harness: &dyn MatrixH
         got.encryption
     );
     assert_eq!(got.content["body"], "members only");
+}
+
+/// A rule that differs from the one before it starts a new room key, so
+/// nobody reads on with the earlier one; the same rule again does not. In
+/// between `alice` registers a key that is not `bob`'s, as if `bob` had
+/// changed keys.
+pub async fn another_key_rule_starts_a_new_room_key(harness: &dyn MatrixHarness) {
+    let (alice, bob, room) = shared_encrypted_room(harness).await;
+    let first = send_text(&alice, &room, "first").await;
+    register_peer(harness, &alice, &bob, &room).await;
+    let second = send_text(&alice, &room, "the same rule").await;
+
+    let other = KeyRule::Direct {
+        peer: bob.user_id.clone(),
+        master_key: MasterKey::new("bm90IHRoZSBrZXkgb2YgYm9i"),
+    };
+    set_rule(harness, &alice, &room, other).await;
+    register_peer(harness, &alice, &bob, &room).await;
+    let third = send_text(&alice, &room, "another rule").await;
+    reads(harness, &bob, &third, "another rule").await;
+
+    let second_session = session_of(&alice, &room, &second).await;
+    assert_eq!(session_of(&alice, &room, &first).await, second_session);
+    assert_ne!(session_of(&alice, &room, &third).await, second_session);
 }
 
 /// matrix-sdk sends some types in the clear even in an encrypted room, so
@@ -3021,22 +3057,9 @@ pub async fn outbound_room_keys_can_be_discarded(harness: &dyn MatrixHarness) {
         .expect("discard the room keys");
     let third = send_text(&alice, &room, "third").await;
     reads(harness, &bob, &third, "third").await;
-    let session = |event: &EventId| {
-        let event = event.clone();
-        let alice = &alice;
-        let room = &room;
-        async move {
-            alice
-                .crypto
-                .export_room_keys(room, std::slice::from_ref(&event))
-                .await
-                .expect("export")[0]
-                .session_id
-                .clone()
-        }
-    };
-    assert_eq!(session(&first).await, session(&second).await, "one session before");
-    assert_ne!(session(&second).await, session(&third).await, "a new one after");
+    let before = session_of(&alice, &room, &second).await;
+    assert_eq!(session_of(&alice, &room, &first).await, before, "one session before");
+    assert_ne!(session_of(&alice, &room, &third).await, before, "a new one after");
 }
 
 // -- the key backup ---------------------------------------------------------------

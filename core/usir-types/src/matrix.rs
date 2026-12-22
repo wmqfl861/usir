@@ -683,7 +683,12 @@ pub trait MatrixGateway: Send + Sync {
 
     /// Sets the key rule of `room`, replacing an earlier one. From the next
     /// message on, its room key goes only to the recipients of the new rule;
-    /// an account the new rule leaves out gets no later room key. Fails with
+    /// an account the new rule leaves out gets no later room key. When the
+    /// new rule differs from the one it replaces, that message also starts a
+    /// new room key: after a peer changed its keys, the earlier one may lie
+    /// in a key backup that the peer's old recovery secret still opens. The
+    /// first rule after a start replaces nothing, so call this before you
+    /// store a changed registration, not after. Fails with
     /// `NotFound` while the room, or for [`KeyRule::Community`] its
     /// `m.room.create`, is not known on this device yet: sync first. Fails
     /// with `InvalidInput` when the peer of [`KeyRule::Direct`] is the

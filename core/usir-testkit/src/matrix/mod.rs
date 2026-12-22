@@ -1766,8 +1766,8 @@ impl MatrixGateway for FakeMatrixClient {
     }
 
     async fn set_key_rule(&self, room: &RoomId, rule: KeyRule) -> Result<()> {
-        let server = self.server.lock();
-        let (me, _) = self.me(&server)?;
+        let mut server = self.server.lock();
+        let (me, device) = self.me(&server)?;
         if server.membership(room, &me)?.is_none() {
             return Err(not_found(format!("{room} is not known to {me}")));
         }
@@ -1777,7 +1777,10 @@ impl MatrixGateway for FakeMatrixClient {
             ));
         }
         let mut state = self.lock();
-        state.key_rules.insert(room.clone(), rule);
+        let replaced = state.key_rules.insert(room.clone(), rule.clone());
+        if replaced.is_some_and(|earlier| earlier != rule) {
+            server.room_mut(room)?.outbound.remove(&(me, device));
+        }
         state.alerted.retain(|alert| alert_room(alert) != room);
         Ok(())
     }

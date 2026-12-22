@@ -113,9 +113,14 @@ impl KeyRules {
         read(&self.own_user).clone()
     }
 
-    /// Sets the rule of `room`, replacing an earlier one.
-    pub(crate) fn set(&self, room: OwnedRoomId, rule: KeyRule, recipients: Option<Recipients>) {
-        write(&self.rooms).insert(room, (rule, recipients));
+    /// Sets the rule of `room` and returns the one it replaces.
+    pub(crate) fn set(
+        &self,
+        room: OwnedRoomId,
+        rule: KeyRule,
+        recipients: Option<Recipients>,
+    ) -> Option<(KeyRule, Option<Recipients>)> {
+        write(&self.rooms).insert(room, (rule, recipients))
     }
 
     /// The rule of `room` as the caller set it.

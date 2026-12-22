@@ -969,7 +969,16 @@ impl MatrixGateway for MatrixClient {
                 })
             }
         };
-        self.rules.set(sdk_room.room_id().to_owned(), rule, recipients);
+        let room_id = sdk_room.room_id().to_owned();
+        let replaced = self.rules.set(room_id.clone(), rule.clone(), recipients);
+        if let Some((earlier, recipients)) = replaced
+            && earlier != rule
+            && let Err(e) = sdk_room.discard_room_key().await
+        {
+            // The same call again must find that the rule differs.
+            self.rules.set(room_id, earlier, recipients);
+            return Err(sdk("discard room key", e));
+        }
         self.alerted().retain(|alert| alert_room(alert) != room);
         Ok(())
     }
