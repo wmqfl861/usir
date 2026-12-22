@@ -217,6 +217,18 @@ td {
   vertical-align: top;
 }
 
+/* An option in the first column stays on one line where there is room for it, and
+   otherwise breaks only at its spaces and hyphens. */
+td:first-child code {
+  overflow-wrap: normal;
+}
+
+@media (min-width: 40rem) {
+  td:first-child code {
+    white-space: nowrap;
+  }
+}
+
 .draft {
   padding: 0.6rem 1rem;
   border-radius: 0.5rem;
