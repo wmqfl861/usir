@@ -17,8 +17,9 @@ use usir_types::error::codes as common_codes;
 use usir_types::signaling::{Candidates, SignalingConfig};
 use usir_types::transport::MAX_FRAME_LEN;
 use usir_types::{ConnectionKind, DeviceId, UserId};
+use webrtc::peer_connection::{RTCIceCandidate, RTCIceCandidateType};
 
-use super::peer::{hiding_related_address, remote_candidate_allowed, without_candidates};
+use super::peer::{hiding_related_address, kind_of, remote_candidate_allowed, without_candidates};
 use super::*;
 use crate::session::Fingerprint;
 
@@ -618,6 +619,50 @@ fn relay_candidates_do_not_tell_where_they_were_gathered() {
     );
     let plain = "candidate:3 1 udp 16777215 203.0.113.7 49162 typ relay";
     assert_eq!(hiding_related_address(plain), plain);
+}
+
+fn candidate(typ: RTCIceCandidateType, address: &str, port: u16) -> RTCIceCandidate {
+    RTCIceCandidate {
+        typ,
+        address: address.to_owned(),
+        port,
+        ..Default::default()
+    }
+}
+
+/// The path of the selected pair, as verification 02 found it in a lab with
+/// two symmetric NATs: this device's host socket to the peer's relay.
+#[test]
+fn a_pair_with_a_relay_at_either_end_is_relayed() {
+    use RTCIceCandidateType::{Host, Prflx, Relay, Srflx};
+    let host = candidate(Host, "10.0.1.2", 50000);
+    let srflx = candidate(Srflx, "198.51.100.101", 50000);
+    let own_relay = candidate(Relay, "198.51.100.10", 49180);
+    let their_relay = candidate(Relay, "198.51.100.11", 50180);
+    let their_srflx = candidate(Srflx, "198.51.100.102", 40000);
+    let signaled = [
+        candidate(Host, "10.0.2.2", 40000),
+        their_srflx.clone(),
+        their_relay.clone(),
+    ];
+
+    assert_eq!(kind_of(&host, &their_srflx, &signaled), ConnectionKind::Direct);
+    assert_eq!(kind_of(&srflx, &their_srflx, &signaled), ConnectionKind::Direct);
+    assert_eq!(kind_of(&host, &their_relay, &signaled), ConnectionKind::Relayed);
+    assert_eq!(kind_of(&own_relay, &their_srflx, &signaled), ConnectionKind::Relayed);
+    assert_eq!(kind_of(&own_relay, &their_relay, &signaled), ConnectionKind::Relayed);
+
+    // A check from the peer's relay came before its candidate: ICE knows
+    // that end as peer reflexive, at the relay's address.
+    let learned = candidate(Prflx, "198.51.100.11", 50180);
+    assert_eq!(kind_of(&host, &learned, &signaled), ConnectionKind::Relayed);
+    // At another port of the same server, or before any candidate came,
+    // it is the peer's own address behind a NAT.
+    let other_port = candidate(Prflx, "198.51.100.11", 50181);
+    assert_eq!(kind_of(&host, &other_port, &signaled), ConnectionKind::Direct);
+    let mapped = candidate(Prflx, "198.51.100.102", 41234);
+    assert_eq!(kind_of(&host, &mapped, &signaled), ConnectionKind::Direct);
+    assert_eq!(kind_of(&host, &learned, &[]), ConnectionKind::Direct);
 }
 
 #[test]

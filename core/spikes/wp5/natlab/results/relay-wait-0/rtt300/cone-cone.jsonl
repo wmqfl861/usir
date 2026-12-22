@@ -1,0 +1,10 @@
+{"answered_ms":331,"case":"wait0-rtt300/cone-cone","connected_ms":3357,"echo":true,"error":null,"gathered_ms":937,"kind":"Direct","trial":0}
+{"answered_ms":308,"case":"wait0-rtt300/cone-cone","connected_ms":2834,"echo":true,"error":null,"gathered_ms":764,"kind":"Direct","trial":1}
+{"answered_ms":304,"case":"wait0-rtt300/cone-cone","connected_ms":2830,"echo":true,"error":null,"gathered_ms":759,"kind":"Direct","trial":2}
+{"answered_ms":304,"case":"wait0-rtt300/cone-cone","connected_ms":2782,"echo":true,"error":null,"gathered_ms":758,"kind":"Direct","trial":3}
+{"answered_ms":305,"case":"wait0-rtt300/cone-cone","connected_ms":2986,"echo":true,"error":null,"gathered_ms":760,"kind":"Direct","trial":4}
+{"answered_ms":308,"case":"wait0-rtt300/cone-cone","connected_ms":2782,"echo":true,"error":null,"gathered_ms":763,"kind":"Direct","trial":5}
+{"answered_ms":305,"case":"wait0-rtt300/cone-cone","connected_ms":2987,"echo":true,"error":null,"gathered_ms":760,"kind":"Direct","trial":6}
+{"answered_ms":305,"case":"wait0-rtt300/cone-cone","connected_ms":2832,"echo":true,"error":null,"gathered_ms":763,"kind":"Direct","trial":7}
+{"answered_ms":304,"case":"wait0-rtt300/cone-cone","connected_ms":2827,"echo":true,"error":null,"gathered_ms":759,"kind":"Direct","trial":8}
+{"answered_ms":306,"case":"wait0-rtt300/cone-cone","connected_ms":3185,"echo":true,"error":null,"gathered_ms":761,"kind":"Direct","trial":9}
