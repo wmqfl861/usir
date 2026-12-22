@@ -47,6 +47,7 @@ REPLACEMENTS: list[Any] = [
     "x",
     "x" * 70,
     "@a:hs1.usir.test",
+    "@a:HS1.usir.test",
     "!room:hs1",
     "$event",
     "general",

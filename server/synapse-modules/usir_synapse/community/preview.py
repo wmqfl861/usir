@@ -31,7 +31,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Awaitable, Callable, Mapping
-from typing import Any, TypeGuard
+from typing import Any
 from urllib.parse import quote
 
 from synapse.api.errors import HttpResponseException
@@ -63,7 +63,6 @@ AVATAR = "m.room.avatar"
 SPACE_TYPE = "m.space"
 MAX_NAME = 64
 MAX_QUESTION = 500
-_SERVER_NAME_RE = re.compile(r"(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(?::[0-9]{1,5})?")
 _MXC_RE = re.compile(r"mxc://[^/]+/[A-Za-z0-9_-]+")
 #: The join rule of a Matrix room summary, for a server without the module. Any other
 #: rule (invite, restricted, private) lets no one in who has only the link.
@@ -87,10 +86,6 @@ class RemoteUnreachable(Exception):
 JoinInfoFetcher = Callable[[str, str], Awaitable[Any]]
 #: (user_id, room_id, server_name) -> the Matrix room summary of a room over there.
 RoomSummary = Callable[[str, str, str], Awaitable[Mapping[str, Any]]]
-
-
-def is_server_name(value: Any) -> TypeGuard[str]:
-    return isinstance(value, str) and len(value) <= 255 and bool(_SERVER_NAME_RE.fullmatch(value))
 
 
 def _mxc(value: Any) -> str | None:
@@ -237,7 +232,7 @@ class PreviewEndpoint:
         if user_id is None:  # the router checked the token: Access.USER
             raise SynapseError(401, "not logged in", Codes.MISSING_TOKEN)
         server_name, space_id = call.query("server_name"), call.query("space_id")
-        if not is_server_name(server_name):
+        if not ev.is_server_name(server_name):
             raise SynapseError(400, "server_name must be a Matrix server name", Codes.INVALID_PARAM)
         if not ev.is_room_id(space_id):
             raise SynapseError(400, "space_id must be a room ID", Codes.INVALID_PARAM)

@@ -22,7 +22,7 @@ G1 之前要拿到的结论：由服务账号建房、转让时对调权限，�
 
 ### 实现
 
-**转让**。社群的房间都由社群服务器的服务账号建立（房间版本 12，建房者的权限不能收回，所以由服务账号而不是群主来当），群主和管理员的权限只来自权限事件里的 `users`。群主把社群设置 `org.usir.community.settings` 里的 `owner` 改成另一名成员（C4）。第一层检查（`check_event_allowed`）只接受本服务器上、已经在社群里的成员，其他的回 403 `USIR_COMMUNITY_UNSUPPORTED_CHANGE`。对账器随后在空间和每个频道里把新群主设为 90，把原群主从 `users` 里去掉，原群主回到普通成员的 0；之后新建的频道按新群主建。
+**转让**。社群的房间都由社群服务器的服务账号建立（房间版本 12，建房者的权限不能收回，所以由服务账号而不是群主来当），群主和管理员的权限只来自权限事件里的 `users`。群主把社群设置 `org.usir.community.settings` 里的 `owner` 改成另一名成员（C4）。第一层检查（`check_event_allowed`）只接受本服务器上、已经在社群里的成员，其他的回 403 `USIR_COMMUNITY_UNSUPPORTED_CHANGE`。对账器随后在空间和每个频道里把新群主设为 90，把原群主从 `users` 里去掉，原群主回到普通成员的 0；之后新建的频道按新群主建。新群主原来是管理员的，服务账号同时把他从管理员名单 `org.usir.community.roles` 里去掉，否则他再把社群转让出去以后又变回管理员（2026-12-22 补上，WP6 发现；两台服务器的测试和 `tests/community/test_reconciler.py::test_an_admin_who_became_owner_keeps_no_rights_after_handing_on` 核对）。
 
 **解散**。群主写入解散标记 `org.usir.community.dissolved`（只有群主的 90 能写）。社群服务器上的对账器：
 

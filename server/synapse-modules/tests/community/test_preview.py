@@ -125,6 +125,18 @@ def test_the_join_question_comes_only_while_the_community_takes_applications() -
     }
 
 
+def test_a_removed_join_question_is_no_longer_shown() -> None:
+    server = start_server()
+    space_id = approval_community(server)
+    write(server, OWNER, space_id, ev.JOIN_QUESTION, {})
+    server.settle()
+    shown = preview(server, HS1, space_id)
+    assert shown["join_mode"] == "approval" and "join_question" not in shown
+    write(server, OWNER, space_id, ev.JOIN_QUESTION, {"v": 1, "question": "换一个问题"})
+    server.settle()
+    assert preview(server, HS1, space_id)["join_question"] == "换一个问题"
+
+
 def test_what_is_shown_is_what_took_effect() -> None:
     """The space's state can hold a write the reconciler has not checked yet; one its
     rules refuse it writes back over (layer 2). The preview shows the accepted state."""
@@ -208,6 +220,7 @@ def test_unknown_rooms_and_dissolved_communities() -> None:
         {"space_id": "!abc"},
         {"server_name": HS1},
         {"server_name": "hs1.usir.test/x", "space_id": "!abc"},
+        {"server_name": "HS1.usir.test", "space_id": "!abc"},
         {"server_name": "a" * 256, "space_id": "!abc"},
         {"server_name": HS1, "space_id": "abc"},
         {"server_name": HS1, "space_id": "!a b"},
