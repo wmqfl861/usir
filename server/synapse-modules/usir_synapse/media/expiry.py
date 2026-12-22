@@ -9,6 +9,8 @@
   the same rule as ``retention.policy``). A DM file goes after ``retention.dm_days``.
   Files of group files, announcements, community pictures and profiles do not expire.
 - A system-category file goes ``media.system_days`` after its upload.
+- A file goes when the message it was sent with is deleted, at once or, when that went
+  unnoticed, with one of the next runs (``deletions``).
 - Every claim of a community this server no longer holds is released: one dissolved
   here, or another server's whose copy here was deleted after its dissolution
   (``retention``). A community that this server's users merely left keeps its files,
@@ -68,6 +70,8 @@ class ExpiryStats:
     expired: int = 0
     system: int = 0
     released: int = 0
+    #: Files of messages whose deletion went unnoticed until this run.
+    deleted: int = 0
 
 
 def stated_days(state: Mapping[tuple[str, str], Any]) -> int | None:

@@ -4,9 +4,11 @@ servers of ``wp2_fakes`` with compressed days and small limits."""
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from urllib.parse import quote
 
 import pytest
 from synapse.api.errors import Codes
@@ -18,7 +20,9 @@ from usir_synapse.common import constants
 from usir_synapse.common.rooms import RoomKind
 from usir_synapse.common.router import ADMIN_SESSION_COOKIE, AdminSession, Group
 from usir_synapse.common.testing import FakeRequest, resolve
+from usir_synapse.community import events as ev
 from usir_synapse.media import Media
+from usir_synapse.media.store import Usage
 
 DAY = 1000
 HS1 = "hs1.usir.test"
@@ -117,6 +121,36 @@ class Community:
         return self.post(
             "/media/confirm", user_id, claim_id=claim_id, room_id=room_id, event_id=event_id
         )
+
+    def post_file(self, user_id: str, tmp_path: Path, *, channel_key: str = "files") -> File:
+        """A file of 100 bytes declared, uploaded, sent and confirmed."""
+        media_id, room_id = self.reserve(user_id), self.rooms[channel_key]
+        claim_id = self.declare(user_id, media_id, 100, channel_key=channel_key)["claim_id"]
+        assert upload(self.server, user_id, media_id, 100, tmp_path) is NOT_SPAM
+        event_id = self.send_file(user_id, room_id, media_id)
+        self.confirm(user_id, claim_id, room_id, event_id)
+        return File(media_id, claim_id, room_id, event_id)
+
+    def member(self, name: str, *, admin: bool = False) -> str:
+        """Another account of this server in the community."""
+        user_id = f"@{name}:{HS1}"
+        self.tokens[user_id] = self.server.api.login(name)
+        resolve(self.server.api.update_room_membership(user_id, user_id, self.space, "join"))
+        if admin:
+            roles = {"type": ev.ROLES, "room_id": self.space, "sender": ANN, "state_key": ""}
+            content = {"v": 1, "admins": [user_id]}
+            event = {**roles, "content": content}
+            resolve(self.server.api.create_and_send_event_into_room(event))
+        self.server.settle()
+        return user_id
+
+
+@dataclass(frozen=True)
+class File:
+    media_id: str
+    claim_id: str
+    room_id: str
+    event_id: str
 
 
 def upload(server: Server, user_id: str, media_id: str, size: int, tmp_path: Path) -> Any:
@@ -309,6 +343,23 @@ def test_the_four_limits(community: Community) -> None:
     assert usage(c, BOB) == (4800, 2800)
 
 
+def test_a_new_account_has_less_space_in_all_but_as_much_in_a_community(
+    community: Community,
+) -> None:
+    class LowTier:
+        async def check(self, user_id: str, action: str, params: dict[str, Any]) -> None:
+            return None
+
+        async def scale(self, user_id: str, limit: int) -> int:
+            return limit // 5
+
+    c = community
+    c.server.module.ctx.usage.install(LowTier(), owner="test")
+    c.declare(BOB, c.reserve(BOB), 900)  # more than a fifth of the member's 2000
+    account = c.refused(BOB, c.reserve(BOB), 200)
+    assert account.params == {"scope": "account", "limit_bytes": 1000, "used_bytes": 900}
+
+
 def test_only_who_may_post_there_declares(community: Community) -> None:
     c = community
     c.declare(ANN, c.reserve(ANN), 10, channel_key="announcements")
@@ -415,6 +466,42 @@ def test_the_owner_lists_the_communitys_files(community: Community) -> None:
     assert raised.value.code == 403
 
 
+def test_an_admin_lists_and_releases_files_like_the_owner(
+    community: Community, tmp_path: Path
+) -> None:
+    c = community
+    admin, other = c.member("eve", admin=True), c.member("fay")
+    posted = c.post_file(BOB, tmp_path)
+    c.declare(ANN, c.reserve(ANN), 50, channel_key=None)  # the community's picture
+    answer = c.call("GET", "/media/list", admin, space_id=c.space)
+    assert answer == c.call("GET", "/media/list", ANN, space_id=c.space)
+    files = {f["claim_id"]: f for f in answer["files"]}
+    assert files[posted.claim_id] == {
+        "claim_id": posted.claim_id,
+        "mxc_uri": f"mxc://{HS1}/{posted.media_id}",
+        "size": 100,
+        "user_id": BOB,
+        "ts": claim_of(c.server, posted.media_id).declared_ts,
+        "event_id": posted.event_id,
+        "channel_key": "files",
+    }
+    assert [f["user_id"] for f in answer["files"] if "channel_key" not in f] == [ANN]
+    assert answer["members"] == [
+        {"user_id": ANN, "used_bytes": 50},
+        {"user_id": BOB, "used_bytes": 100},
+    ]
+    # Another member can do neither.
+    with pytest.raises(SynapseError) as raised:
+        c.call("GET", "/media/list", other, space_id=c.space)
+    assert raised.value.code == 403
+    with pytest.raises(SynapseError) as raised:
+        c.post("/media/release", other, claim_id=posted.claim_id)
+    assert raised.value.errcode == "USIR_MEDIA_CLAIM_NOT_FOUND"
+    c.post("/media/release", admin, claim_id=posted.claim_id)
+    assert (HS1, posted.media_id) not in c.server.api.media
+    assert usage(c, BOB) == (0, 50)
+
+
 class Sessions:
     async def verify(self, token: str) -> AdminSession | None:
         return (
@@ -483,11 +570,119 @@ def test_the_operator_lists_the_files_this_server_holds_for_a_community(
     assert raised.value.code == 401
 
 
-# -- expiry -----------------------------------------------------------------------------
+# -- files of deleted messages ------------------------------------------------------------
 
 
 def run(server: Server) -> Any:
     return resolve(media(server).run())
+
+
+@pytest.mark.parametrize("who", ["the sender", "the owner", "an admin"])
+def test_a_deleted_message_takes_its_files_with_it(
+    community: Community, tmp_path: Path, who: str
+) -> None:
+    c = community
+    deleter = {"the sender": BOB, "the owner": ANN}.get(who) or c.member("eve", admin=True)
+    kept = c.post_file(BOB, tmp_path)
+    picture, thumbnail = c.reserve(BOB), c.reserve(BOB)  # one message, two files
+    claims = [c.declare(BOB, m, 100, channel_key="files")["claim_id"] for m in (picture, thumbnail)]
+    for media_id in (picture, thumbnail):
+        upload(c.server, BOB, media_id, 100, tmp_path)
+    content = {"msgtype": "m.image", "body": "a.png", "url": f"mxc://{HS1}/{picture}"}
+    content["info"] = {"thumbnail_url": f"mxc://{HS1}/{thumbnail}"}
+    event = {"type": "m.room.message", "room_id": kept.room_id, "sender": BOB, "content": content}
+    sent = resolve(c.server.api.create_and_send_event_into_room(event)).event_id
+    for claim_id in claims:
+        c.confirm(BOB, claim_id, kept.room_id, sent)
+    text = c.server.api.message(BOB, kept.room_id).event_id
+    assert usage(c, BOB) == (300, 300)
+    c.server.api.redact(deleter, kept.room_id, text)  # a message without a file
+    c.server.api.redact(deleter, kept.room_id, sent)
+    c.server.settle()
+    assert claim_of(c.server, picture) is claim_of(c.server, thumbnail) is None
+    assert {m for _, m in c.server.api.media} == {kept.media_id}
+    assert usage(c, BOB) == (100, 100)
+
+
+def test_only_a_deletion_that_counts_takes_the_file(community: Community, tmp_path: Path) -> None:
+    c = community
+    posted = c.post_file(BOB, tmp_path)
+    api = c.server.api
+    with pytest.raises(SynapseError) as raised:
+        api.redact(c.member("fay"), posted.room_id, posted.event_id)
+    assert raised.value.code == 403
+    # Another server lets its user send one all the same: it is stored, and changes nothing.
+    api.redact(CAT, posted.room_id, posted.event_id)
+    c.server.settle()
+    assert claim_of(c.server, posted.media_id).state == "confirmed"
+    assert (HS1, posted.media_id) in api.media
+
+
+def test_a_deleted_dm_message_and_picture_take_their_file_too(
+    community: Community, tmp_path: Path
+) -> None:
+    c = community
+    api = c.server.api
+    dm, picture = c.reserve(BOB), c.reserve(ANN)
+    claims = {
+        dm: c.declare(BOB, dm, 100, kind="dm")["claim_id"],
+        picture: c.declare(ANN, picture, 100, channel_key=None)["claim_id"],
+    }
+    upload(c.server, BOB, dm, 100, tmp_path)
+    upload(c.server, ANN, picture, 100, tmp_path)
+    room = c.rooms["general"]  # any room: a DM's is not in the claim
+    message = api.message(BOB, room).event_id
+    c.confirm(BOB, claims[dm], room, message)
+    avatar = {"type": "m.room.avatar", "room_id": c.space, "sender": ANN, "state_key": ""}
+    content = {"url": f"mxc://{HS1}/{picture}"}
+    shown = resolve(api.create_and_send_event_into_room({**avatar, "content": content})).event_id
+    c.confirm(ANN, claims[picture], c.space, shown)
+    api.redact(BOB, room, message)
+    api.redact(ANN, c.space, shown)
+    c.server.settle()
+    assert claim_of(c.server, dm) is claim_of(c.server, picture) is None
+    assert not api.media
+
+
+def test_a_deletion_that_went_unnoticed_is_found_within_a_day(
+    community: Community, tmp_path: Path
+) -> None:
+    c = community
+    api = c.server.api
+    deleted, kept, purged = (c.post_file(BOB, tmp_path) for _ in range(3))
+    # Fetched later, with the history of a time in which this server was offline.
+    api.events[deleted.event_id]["unsigned"]["redacted_because"] = {"type": "m.room.redaction"}
+    del api.events[purged.event_id]
+    assert run(c.server).deleted == 0  # just confirmed
+    api.clock.advance(DAY)
+    asked = len(c.server.admin.calls)
+    assert run(c.server).deleted == 1
+    assert claim_of(c.server, deleted.media_id) is None
+    assert {m for _, m in api.media} == {kept.media_id, purged.media_id}
+    assert usage(c, BOB) == (200, 200)
+    looked = [call for call in c.server.admin.calls[asked:] if "/context/" in call.path]
+    assert len(looked) == 3
+    assert run(c.server).deleted == 0
+    assert len([call for call in c.server.admin.calls[asked:] if "/context/" in call.path]) == 3
+
+
+def test_an_event_that_cannot_be_read_keeps_its_file_and_holds_up_no_other(
+    community: Community, tmp_path: Path
+) -> None:
+    c = community
+    api = c.server.api
+    unreadable, deleted = c.post_file(BOB, tmp_path), c.post_file(BOB, tmp_path)
+    api.events[deleted.event_id]["unsigned"]["redacted_because"] = {"type": "m.room.redaction"}
+    path = rf"/v1/rooms/[^/]+/context/{quote(unreadable.event_id, safe='')}\?.*"
+    c.server.admin.respond(
+        "GET", path, 500, {"errcode": "M_UNKNOWN", "error": "Internal server error"}
+    )
+    api.clock.advance(DAY)
+    assert run(c.server).deleted == 1
+    assert {m for _, m in api.media} == {unreadable.media_id}
+
+
+# -- expiry -----------------------------------------------------------------------------
 
 
 def test_unconfirmed_claims_expire_and_give_the_quota_back(
@@ -573,7 +768,19 @@ def test_files_deleted_by_governance_give_the_quota_back(
 # -- files of another server's community ------------------------------------------------
 
 
-def test_files_in_another_servers_community_count_and_go_with_its_copy(tmp_path: Path) -> None:
+@dataclass
+class Copy:
+    """hs2 with cat in ann's community of hs1, and a group file of cat's on it."""
+
+    server: Server
+    space: str
+    room_ids: list[str]
+    channel: str
+    event_id: str
+
+
+@pytest.fixture
+def copy_on_hs2(tmp_path: Path) -> Copy:
     hs1 = start_server(HS1)
     space = hs1.create_community("ann")
     room_ids = [space] + [
@@ -601,14 +808,33 @@ def test_files_in_another_servers_community_count_and_go_with_its_copy(tmp_path:
     sent = hs2.api.message(CAT, claim.channel_room_id).event_id
     confirm = {"v": 1, "claim_id": answer["claim_id"], "room_id": claim.channel_room_id}
     assert hs2.post("/media/confirm", {**confirm, "event_id": sent}, token)[0] == 200
+    return Copy(hs2, space, room_ids, claim.channel_room_id, sent)
+
+
+def test_files_in_another_servers_community_count_and_go_with_its_copy(copy_on_hs2: Copy) -> None:
+    hs2, room_ids = copy_on_hs2.server, copy_on_hs2.room_ids
     kinds = {resolve(hs2.module.ctx.rooms.classify(r, remote=True)).kind for r in room_ids}
     assert RoomKind.FILES in kinds
     assert run(hs2).released == 0
-    service = hs1.module.ctx.service.user_id
+    creator = hs2.api.room(copy_on_hs2.space).creator
     for room_id in room_ids:  # removed from the community: Synapse drops the state here
-        hs2.api.remote(service, CAT, room_id, "kick")
+        hs2.api.remote(creator, CAT, room_id, "kick")
     assert run(hs2).released == 0  # group files stay until the community deletes them
     for room_id in room_ids:  # the copies are deleted after the community's dissolution
         hs2.api.rooms.pop(room_id)
     assert run(hs2).released == 1
     assert (HS2, "c1") not in hs2.api.media
+
+
+def test_a_group_file_goes_when_the_communitys_owner_on_another_server_deletes_its_message(
+    copy_on_hs2: Copy,
+) -> None:
+    hs2, space = copy_on_hs2.server, copy_on_hs2.space
+    hs2.api.redact(BOB, copy_on_hs2.channel, copy_on_hs2.event_id)  # not an admin
+    hs2.settle()
+    assert resolve(media(hs2).store.usage(CAT, space)).community == 100
+    hs2.api.redact(ANN, copy_on_hs2.channel, copy_on_hs2.event_id)
+    hs2.settle()
+    assert claim_of(hs2, "c1") is None
+    assert (HS2, "c1") not in hs2.api.media
+    assert resolve(media(hs2).store.usage(CAT, space)) == Usage(0, 0, 0)

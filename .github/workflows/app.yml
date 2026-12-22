@@ -218,6 +218,15 @@ jobs:
           else
             echo "gradle=false" >> "$GITHUB_OUTPUT"
           fi
+      - uses: actions/cache/restore@v6
+        # Saved by mobile-build on main; what is not in it is downloaded.
+        if: steps.changes.outputs.gradle == 'true'
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper/dists
+          key: gradle-${{ hashFiles('app/.flutter-version') }}-${{ hashFiles('app/pubspec.lock', 'app/**/*.gradle', 'app/**/*.gradle.kts', 'app/android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: gradle-${{ hashFiles('app/.flutter-version') }}-
       - name: Gradle runtime dependencies
         if: steps.changes.outputs.gradle == 'true'
         working-directory: app

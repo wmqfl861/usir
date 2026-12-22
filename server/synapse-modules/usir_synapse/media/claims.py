@@ -10,8 +10,9 @@ together:
 1. the file's size (``media.max_file_bytes``),
 2. the community's file space on this server: the claims of this server's accounts in
    the community (``media.community_bytes``),
-3. the member's usage in the community (``media.member_bytes``, scaled for the account),
-4. the account's total (``media.account_bytes``, scaled for the account).
+3. the member's usage in the community (``media.member_bytes``),
+4. the account's total (``media.account_bytes``, the one with a low tier for new
+   accounts: docs/adr/0005-usage-limits.md).
 
 The address must be one this account reserved here and has not uploaded to yet
 (Synapse's admin API tells the uploader and whether content arrived). A community file
@@ -27,11 +28,12 @@ Synapse's admin API: it must be in the claim's room (its channel, or the space f
 community's picture), sent by the claim's account and not deleted; unless it is
 encrypted, it must also point at the file (``url``, ``file.url`` or a thumbnail), and a
 community picture must be the space's ``m.room.avatar``. A profile picture has no event:
-the account's profile must show it. ``release`` gives a claim up
-and deletes its file: the account that made it, or an admin or the owner of its
-community. ``usage`` and ``list`` show what the claims hold; ``operator_list`` is the
-operator's list of a community's files on this server
-(``GET /_usir/admin/v1/communities/{space_id}/media``, contracts/http/admin-governance.yaml).
+the account's profile must show it. From then on the file goes when that event is deleted
+(``deletions``). ``release`` gives a claim up and deletes its file without that: the
+account that made it, or an admin or the owner of its community. ``usage`` and ``list``
+show what the claims hold; ``operator_list`` is the operator's list of a community's files
+on this server (``GET /_usir/admin/v1/communities/{space_id}/media``,
+contracts/http/admin-governance.yaml).
 
 What the module cannot check: what an encrypted event holds. A member can confirm a
 claim with any encrypted message of theirs in the claim's channel, keeping a file of a
@@ -65,6 +67,7 @@ from usir_synapse.common.rooms import RoomKind, RoomKinds
 from usir_synapse.common.router import Call
 from usir_synapse.common.usage import Usage
 from usir_synapse.media import store as st
+from usir_synapse.media.deletions import is_deleted
 
 MEMBER = "m.room.member"
 POWER_LEVELS = "m.room.power_levels"
@@ -338,10 +341,9 @@ class Claims:
         account = await self._usage.scale(user_id, limits.account)
         checks = [("account", account, used.account)]
         if space_id is not None:
-            member = await self._usage.scale(user_id, limits.member)
             checks += [
                 ("community", limits.community, used.community),
-                ("member", member, used.member),
+                ("member", limits.member, used.member),
             ]
         for scope, limit, held in checks:
             if held + size > limit:
@@ -387,7 +389,7 @@ class Claims:
         else:
             assert room_id is not None and event_id is not None  # noqa: S101 - parsed above
             await self._check_event(claim, user_id, room_id, event_id, mxc)
-        await self._store.confirm(claim.claim_id, event_id, self._clock_ms())
+        await self._store.confirm(claim, event_id, self._clock_ms())
         return 200, {"v": 1}
 
     async def _check_event(
@@ -395,16 +397,14 @@ class Claims:
     ) -> None:
         """The event the file was sent with: in the claim's room, by its account, not
         deleted and, unless encrypted, pointing at the file."""
-        wanted_room = claim.space_id if claim.category == st.AVATAR else claim.channel_room_id
-        if wanted_room is not None and room_id != wanted_room:
+        if claim.event_room is not None and room_id != claim.event_room:
             raise _invalid("the event is not in the claim's room")
         event = await self._admin.event(room_id, event_id)
         if event is None:
             raise _invalid("no such event in that room")
         if event.get("sender") != user_id:
             raise _invalid("the event was sent by another account")
-        unsigned = event.get("unsigned")
-        if isinstance(unsigned, Mapping) and unsigned.get("redacted_because") is not None:
+        if is_deleted(event):
             raise _invalid("the event was deleted")
         content = event.get("content")
         if claim.category == st.AVATAR:
@@ -488,6 +488,8 @@ class Claims:
             }
             if claim.event_id is not None:
                 entry["event_id"] = claim.event_id
+            if claim.channel_key is not None:
+                entry["channel_key"] = claim.channel_key
             files.append(entry)
         members = [
             {"user_id": member, "used_bytes": used}

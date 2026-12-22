@@ -41,7 +41,7 @@ U社首版由多条开发线程并行开发，每条线程负责一个工作包�
 模块之间只通过 `contracts/` 下的接口约定（C3 到 C7）和核心库内部的接口（C1、C2）协作。
 
 1. 初版：0A 写出 C3 到 C7 的文件，审核线程评审一次后合并；0B 写出 C1 的入口对象、数据模型和 C2 的接口。
-2. 试用期：从初版合并到冻结之前，定义方自己合并对约定的改动。每个这样的 PR 打上 `contracts` 标签，在 `contracts/CHANGELOG.md` 里加一行，写明影响哪些使用方。CI 按 `OWNERS.yaml` 给每个使用方建一条 issue，提 PR 的线程再直接给使用方的线程发一条消息。别的工作包想改约定时，提 PR 或 issue 给定义方。
+2. 试用期：从初版合并到冻结之前，定义方自己合并对约定的改动。每个这样的 PR 打上 `contracts` 标签，在 `contracts/CHANGELOG.md` 里自己工作包的那张表最上面加一行，写明影响哪些使用方。CI 按 `OWNERS.yaml` 给每个使用方建一条 issue，提 PR 的线程再直接给使用方的线程发一条消息。别的工作包想改约定时，提 PR 或 issue 给定义方。
 3. 冻结分两步。G1 冻结有长期后果的格式：账号 ID、密钥推导、签名的通用做法、身份声明和更换链、链接和二维码的写法、事件的类型名和命名空间、直连协议的握手。G2 之后冻结 C3 到 C7 的其余部分。冻结之后只允许向后兼容的增补；破坏兼容的改动要先写架构决定记录，经审核线程同意，并由定义方给出使用方的改动清单。
 4. C1 和 C2 不冻结。改动由定义方合并，条件是全部使用方的测试在同一个 PR 里通过。
 
@@ -69,7 +69,7 @@ U社首版由多条开发线程并行开发，每条线程负责一个工作包�
 | --- | --- | --- |
 | contracts | 改动 `contracts/`、生成的文件（常量和错误码、直连帧的 `core/usir-dm/src/frame/v1.rs`）、帧的生成器 `core/usir-dm/protogen/`，或相关的脚本 | `tools/ci/contracts.py validate` 的全部检查；`tools/gen.sh --check`：生成的常量、错误码、测试向量和直连帧的 Rust 类型与来源一致（帧的生成器用 `core/rust-toolchain.toml` 的工具链），常量和错误码在四种语言里能编译；PR 改了约定就要在 `CHANGELOG` 里加一行 |
 | contracts-notify | 合并到主干且改动了 `contracts/` | 按 `OWNERS.yaml` 给每个使用方建一条 issue |
-| server | 改动 `server/` 或 `tools/dev/`（开发环境从源码构建目录服务和后台的网页，所以改动 `server/directory/`、`web/admin/` 和 `web/shared/` 也算），或模块的测试读的接口约定：`contracts/http/`、`contracts/events/`、`contracts/testvectors/` | Synapse 模块的 ruff 和 pytest；拉起开发环境跑冒烟测试；在新的 Ubuntu 机器上跑一键安装脚本 `server/deploy/install.sh`，装好且自检全部通过 |
+| server | 改动 `server/` 或 `tools/dev/`（开发环境从源码构建目录服务和后台的网页，所以改动 `server/directory/`、`web/admin/` 和 `web/shared/` 也算），或模块的测试读的接口约定：`contracts/http/`、`contracts/events/`、`contracts/testvectors/`，或备份和恢复的检查 `tests/e2e/wp1/backup_restore.sh` | Synapse 模块的 ruff 和 pytest；拉起开发环境跑冒烟测试；在新的 Ubuntu 机器上跑一键安装脚本 `server/deploy/install.sh`，装好且自检全部通过，再在这台服务器上跑 WP1 的 `tests/e2e/wp1/backup_restore.sh`：备份、从备份恢复、升级前的备份 |
 | directory | 改动 `server/directory/`，或它编进去的常量和错误码、它读的签名测试向量 | 目录服务的 rustfmt、clippy 和连 PostgreSQL 的 cargo test；按 `server/directory/deny.toml` 跑 cargo-deny |
 | core | 改动 `core/`，或它的测试读的 `contracts/testvectors/` 和 `contracts/formats/bip39/`，或开发环境（`tools/dev/`、`server/deploy/dev/`） | rustfmt 和 clippy（含 `core/clippy.toml` 禁止的方法）；`cargo test`，含两套一致性测试；cargo-deny 和 `tools/ci/core_deps.py` 的依赖规则；Android 两种架构的交叉编译；devserver 连开发环境跑 Matrix 一致性测试和密文检查 |
 | app | 改动 `app/`、`core/`，或它运行的脚本 | 格式和静态检查；重新生成的绑定和文案类与提交的一致，两种语言的文案一致，生成的 Dart 里没有 Mock 拦不住的调用，文案里的字都在截图测试的字体里；组件测试、截图比对和场景测试对着 Mock 核心跑一遍，场景测试再对着本机编出的核心库跑一遍；Dart、CocoaPods 和 Gradle 依赖的许可证；改了 `tools/fonts/` 或 `app/test/fonts/` 时从固定的 Ubuntu 软件包重新做字体并比对 |

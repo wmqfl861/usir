@@ -63,12 +63,24 @@ usage() {
   --smtp-password-file F  存着 SMTP 密码的文件。密码不要写在命令行上
   --mail-from ADDR        发件人，比如 "U社 <codes@example.org>"
   --no-smtp               去掉以前设置的邮件服务器
+  --directory-url URL     社群目录的地址。给了才能在 App 里搜索社群、把社群上架
   --ref REF               不在仓库里运行时下载哪个版本：分支、标签或提交，默认 main
   --no-backup             升级时不先备份。默认版本变了就先备份到 <安装目录>/backups/before-upgrade，留最新的 2 个
   --restore FILE          从 backup 做的备份恢复服务器：在一台新机器上，或者一个空的 --home 里
   --backup-key KEYFILE    --restore 用的密钥，就是原来那台服务器的 secrets/backup_key
   --check                 不安装，只对装好的服务器做一遍自检
   -h, --help              显示这段说明
+
+官方服务器，以及自己构建 App 的人用的（README.md 的“官方服务器”）：
+
+  --google-client-ids IDS App 和官网在 Google 的客户端 ID，用逗号分开。给了就开放用 Google 账号注册
+  --apple-client-ids IDS  App 的 bundle ID 和官网的 Services ID，用逗号分开。给了就开放用 Apple 账号注册
+  --sms-url URL           发短信验证码用的短信网关的地址。给了就开放手机号注册
+  --sms-token-file F      存着短信网关令牌的文件。令牌不要写在命令行上
+  --sms-signature NAME    短信开头【】里的签名，默认 U社
+  --directory-admin yes|no  这台服务器的后台也管理 --directory-url 的目录，默认 no
+
+--directory-url、--google-client-ids、--apple-client-ids 和 --sms-url 给空的值（""）就去掉以前设置的。
 EOF
 }
 
@@ -125,6 +137,7 @@ CHECK_ONLY=0
 NO_SMTP=0
 NO_BACKUP=0
 SMTP_PASSWORD_FILE=""
+SMS_TOKEN_FILE=""
 RESTORE_FILE=""
 BACKUP_KEY=""
 declare -A ARG=()
@@ -133,7 +146,8 @@ parse_args() {
   while [ $# -gt 0 ]; do
     case $1 in
       --domain | --tls | --public-ip | --invites | --smtp-host | --smtp-port | --smtp-security | \
-        --smtp-user | --mail-from)
+        --smtp-user | --mail-from | --google-client-ids | --apple-client-ids | --sms-url | \
+        --sms-signature | --directory-url | --directory-admin)
         [ $# -ge 2 ] || die "$1 后面要跟一个值" 2
         ARG[$1]=$2
         shift 2
@@ -146,6 +160,11 @@ parse_args() {
       --smtp-password-file)
         [ $# -ge 2 ] || die "$1 后面要跟一个值" 2
         SMTP_PASSWORD_FILE=$2
+        shift 2
+        ;;
+      --sms-token-file)
+        [ $# -ge 2 ] || die "$1 后面要跟一个值" 2
+        SMS_TOKEN_FILE=$2
         shift 2
         ;;
       --ref)
@@ -280,6 +299,69 @@ load_settings() {
   fi
   if [ -n "$SMTP_PASSWORD_FILE" ] && [ ! -s "$SMTP_PASSWORD_FILE" ]; then
     die "读不到 --smtp-password-file：$SMTP_PASSWORD_FILE" 2
+  fi
+  load_official_settings
+}
+
+# An https URL with a host name, a port and a path at most. No secret belongs in
+# a URL: everyone on the machine can read .env and server.yaml.
+https_url() {
+  [[ $1 =~ ^https://[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:([0-9]{1,5}))?(/[A-Za-z0-9._~/-]*)?$ ]] &&
+    [ "$((10#${BASH_REMATCH[3]:-443}))" -le 65535 ]
+}
+
+# The same, or http to a gateway on this machine.
+sms_url() { https_url "$1" || { [[ $1 == http://127.0.0.1[:/]* ]] && https_url "https${1#http}"; }; }
+
+# 1 to 20 client IDs, none twice: what usir_synapse.auth.oidc takes.
+client_ids() {
+  local -a ids
+  [[ $1 =~ ^[A-Za-z0-9._-]{1,200}(,[A-Za-z0-9._-]{1,200})*$ ]] || return 1
+  IFS=, read -r -a ids <<<"$1"
+  [ "${#ids[@]}" -le 20 ] && [ -z "$(printf '%s\n' "${ids[@]}" | sort | uniq -d)" ]
+}
+
+# 2 to 18 characters, whatever the caller's locale is.
+sms_signature() {
+  local LC_ALL=C.UTF-8
+  plain "$1" && [[ ! $1 =~ [][【】[:space:]] ]] && [ "${#1}" -ge 2 ] && [ "${#1}" -le 18 ]
+}
+
+# Accounts of Google and Apple, codes by SMS and the community directory. An
+# empty value given now removes what was set before.
+load_official_settings() {
+  GOOGLE_CLIENT_IDS=$(pick --google-client-ids USIR_GOOGLE_CLIENT_IDS)
+  APPLE_CLIENT_IDS=$(pick --apple-client-ids USIR_APPLE_CLIENT_IDS)
+  [ -z "$GOOGLE_CLIENT_IDS" ] || client_ids "$GOOGLE_CLIENT_IDS" ||
+    die "--google-client-ids 要是客户端 ID，用逗号分开，不能重复，最多 20 个：$GOOGLE_CLIENT_IDS" 2
+  [ -z "$APPLE_CLIENT_IDS" ] || client_ids "$APPLE_CLIENT_IDS" ||
+    die "--apple-client-ids 要是 bundle ID 和 Services ID，用逗号分开，不能重复，最多 20 个：$APPLE_CLIENT_IDS" 2
+
+  SMS_URL=$(pick --sms-url USIR_SMS_URL)
+  SMS_SIGNATURE=$(pick --sms-signature USIR_SMS_SIGNATURE U社)
+  if [ -n "$SMS_URL" ]; then
+    sms_url "$SMS_URL" ||
+      die "--sms-url 要是 https 的网址（本机上的网关可以用 http://127.0.0.1），不带参数，令牌用 --sms-token-file 给：$SMS_URL" 2
+    sms_signature "$SMS_SIGNATURE" ||
+      die "--sms-signature 要是 2 到 18 个字，不能有空格、引号和方括号：$SMS_SIGNATURE" 2
+  elif [ -n "${ARG[--sms-signature]:-}$SMS_TOKEN_FILE" ]; then
+    die "短信的其他选项要和 --sms-url 一起给" 2
+  else
+    SMS_SIGNATURE=""
+  fi
+  if [ -n "$SMS_TOKEN_FILE" ] && [ ! -s "$SMS_TOKEN_FILE" ]; then
+    die "读不到 --sms-token-file：$SMS_TOKEN_FILE" 2
+  fi
+
+  DIRECTORY_URL=$(pick --directory-url USIR_DIRECTORY_URL)
+  DIRECTORY_URL=${DIRECTORY_URL%/}
+  DIRECTORY_ADMIN=$(pick --directory-admin USIR_DIRECTORY_ADMIN no)
+  [ -z "$DIRECTORY_URL" ] || https_url "$DIRECTORY_URL" ||
+    die "--directory-url 要是目录的 https 网址，比如 https://directory.example.org：$DIRECTORY_URL" 2
+  case $DIRECTORY_ADMIN in yes | no) ;; *) die "--directory-admin 只能是 yes 或 no" 2 ;; esac
+  if [ "$DIRECTORY_ADMIN" = yes ] && [ -z "$DIRECTORY_URL" ]; then
+    [ -z "${ARG[--directory-admin]:-}" ] || die "--directory-admin yes 要有 --directory-url" 2
+    DIRECTORY_ADMIN=no
   fi
 }
 
@@ -514,6 +596,21 @@ ensure_secrets() {
   if [ -z "$SMTP_USER" ]; then
     rm -f "$synapse/smtp_password"
   fi
+  if [ -n "$SMS_TOKEN_FILE" ]; then
+    (umask 077 && head -n 1 "$SMS_TOKEN_FILE" >"$synapse/sms_token.new")
+    chown "$u:$u" "$synapse/sms_token.new"
+    chmod 0400 "$synapse/sms_token.new"
+    mv "$synapse/sms_token.new" "$synapse/sms_token"
+  elif [ "$SMS_URL" != "$(stored USIR_SMS_URL)" ]; then
+    # Another gateway, or none any more, never gets the token of the one before.
+    rm -f "$synapse/sms_token"
+  fi
+  # Signs what the backend shows the directory's admin API (WP10's governance).
+  # The directory's configuration names its public half: kept when the option
+  # goes away and comes back.
+  if [ "$DIRECTORY_ADMIN" = yes ]; then
+    ensure_secret "$synapse/directory_assertion_key" new_base64_key "$u" "$u"
+  fi
 }
 
 # The backup key (age). Backups are encrypted to its public half,
@@ -618,7 +715,7 @@ RESTORE_MARK=.restore-unfinished
 # and the image and version (USIR_SYNAPSE_IMAGE, USIR_REVISION), which this run
 # builds and writes anew: until write_env, a docker compose run by hand in the
 # home finds no image to start, rather than one the backup names.
-RESTORED_SETTINGS="DOMAIN TLS SMTP_HOST SMTP_PORT SMTP_SECURITY SMTP_USER MAIL_FROM EVIDENCE_KEY BACKUP_KEY"
+RESTORED_SETTINGS="DOMAIN TLS SMTP_HOST SMTP_PORT SMTP_SECURITY SMTP_USER MAIL_FROM GOOGLE_CLIENT_IDS APPLE_CLIENT_IDS SMS_URL SMS_SIGNATURE DIRECTORY_URL DIRECTORY_ADMIN EVIDENCE_KEY BACKUP_KEY"
 
 # --restore goes into an empty --home only (a new disk's lost+found aside), or
 # into one that a restore left half done, which clear_unfinished_restore then
@@ -756,7 +853,8 @@ copy_files() {
 }
 
 write_server_yaml() {
-  local email="" file=$HOME_DIR/config/server.yaml
+  local email="" sms="" google="" apple="" directory="" directory_admin=""
+  local file=$HOME_DIR/config/server.yaml
   if [ -n "$SMTP_HOST" ]; then
     email="
         # Verification codes by email, through $SMTP_HOST.
@@ -770,6 +868,40 @@ write_server_yaml() {
           smtp_user: \"$SMTP_USER\"
           smtp_password_path: /run/usir/smtp_password"
     fi
+  fi
+  if [ -n "$SMS_URL" ]; then
+    sms="
+        # Verification codes by SMS: the text goes to this gateway.
+        sms:
+          provider: webhook
+          url: \"$SMS_URL\"
+          signature: \"$SMS_SIGNATURE\""
+    if [ -s "$HOME_DIR/secrets/synapse/sms_token" ]; then
+      sms+="
+          token_path: /run/usir/sms_token"
+    fi
+  fi
+  if [ -n "$GOOGLE_CLIENT_IDS" ]; then
+    google="
+        # The audiences of the identity tokens accepted, the app's and the website's.
+        google:
+          client_ids: [\"${GOOGLE_CLIENT_IDS//,/\", \"}\"]"
+  fi
+  if [ -n "$APPLE_CLIENT_IDS" ]; then
+    apple="
+        apple:
+          client_ids: [\"${APPLE_CLIENT_IDS//,/\", \"}\"]"
+  fi
+  if [ -n "$DIRECTORY_URL" ]; then
+    directory="
+      # The community directory: searches and listings go through it.
+      directory:
+        url: \"$DIRECTORY_URL\""
+  fi
+  if [ "$DIRECTORY_ADMIN" = yes ]; then
+    directory_admin="
+        # Signs what the backend shows the directory's admin API.
+        directory_assertion_key_path: /run/usir/directory_assertion_key"
   fi
   cat >"$file.new" <<EOF
 # SPDX-License-Identifier: AGPL-3.0-only
@@ -812,7 +944,7 @@ modules:
         auth.invite_code_required: true
       auth:
         identity_key_path: /run/usir/identity_key
-        admin_link_key_path: /run/usir/admin_link_key$email
+        admin_link_key_path: /run/usir/admin_link_key$email$sms$google$apple
       # Temporary credentials for this server's coturn (shared secret), and each
       # account's daily traffic cap: coturn's reports come through its
       # statistics, sessions over the cap end through its command line
@@ -830,7 +962,7 @@ modules:
       governance:
         admin_ui_dir: /usr/local/share/usir/admin
         # Seals the content of checked reports, which the backend opens.
-        evidence_key_path: /run/usir/evidence_key
+        evidence_key_path: /run/usir/evidence_key$directory_admin$directory
 EOF
   mv "$file.new" "$file"
 }
@@ -890,6 +1022,12 @@ write_env() {
     printf "USIR_SMTP_SECURITY='%s'\n" "$SMTP_SECURITY"
     printf "USIR_SMTP_USER='%s'\n" "$SMTP_USER"
     printf "USIR_MAIL_FROM='%s'\n" "$MAIL_FROM"
+    printf "USIR_GOOGLE_CLIENT_IDS='%s'\n" "$GOOGLE_CLIENT_IDS"
+    printf "USIR_APPLE_CLIENT_IDS='%s'\n" "$APPLE_CLIENT_IDS"
+    printf "USIR_SMS_URL='%s'\n" "$SMS_URL"
+    printf "USIR_SMS_SIGNATURE='%s'\n" "$SMS_SIGNATURE"
+    printf "USIR_DIRECTORY_URL='%s'\n" "$DIRECTORY_URL"
+    printf "USIR_DIRECTORY_ADMIN='%s'\n" "$DIRECTORY_ADMIN"
     echo "USIR_EVIDENCE_KEY='1'"
     echo "USIR_BACKUP_KEY='1'"
   } >"$file.new"
@@ -1022,6 +1160,22 @@ issue_first_invites() {
   touch "$marker"
 }
 
+# What the configuration of the directory says about this server, so that the
+# directory takes the assertions of its backend: their key's public half, no secret.
+directory_admin_section() {
+  local host=${DIRECTORY_URL#https://} line
+  host=${host%%[:/]*}
+  # -W: runpy warns that the package has already loaded the module it is to run.
+  if ! line=$(compose exec -T -u "$SYNAPSE_UID:$SYNAPSE_UID" synapse \
+    python -I -W ignore::RuntimeWarning:runpy \
+    -m usir_synapse.governance.assertions /run/usir/directory_assertion_key); then
+    warn "断言的密钥读不出来：$HOME_DIR/secrets/synapse/directory_assertion_key"
+    return 0
+  fi
+  printf '    %s\n' "[admin]" "issuer = \"$DOMAIN\"" "audience = \"${host,,}\"" \
+    "origins = [\"https://$DOMAIN\"]" "[admin.keys]" "$line"
+}
+
 summary() {
   echo
   echo "U社 服务器装好了：https://$DOMAIN"
@@ -1036,6 +1190,18 @@ summary() {
     echo "  邮箱验证码：经 $SMTP_HOST 发送"
   else
     echo "  邮箱验证码：没有设置邮件服务器，不开放邮箱注册（--smtp-host 可以加上）"
+  fi
+  if [ -n "$SMS_URL" ]; then
+    local token=没有令牌
+    if [ -s "$HOME_DIR/secrets/synapse/sms_token" ]; then token=带着令牌; fi
+    echo "  手机验证码：经 $SMS_URL 发送，$token"
+  fi
+  if [ -n "$DIRECTORY_URL" ]; then
+    echo "  社群目录：$DIRECTORY_URL"
+  fi
+  if [ "$DIRECTORY_ADMIN" = yes ]; then
+    echo "  这台服务器的后台管理这个目录。目录的配置里要有："
+    directory_admin_section
   fi
   echo "  注册要邀请码。关掉：usir-admin config set auth.invite_code_required=false"
   if [ -n "$FIRST_INVITES" ]; then

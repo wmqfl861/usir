@@ -48,6 +48,10 @@ class FakeEvent:
     state_key: str | None = None
     #: ``replaces_state``: the state event it replaced, as Synapse records it.
     unsigned: dict[str, Any] = field(default_factory=dict)
+    #: ``stream_ordering``: the order in which this server stored its events.
+    internal_metadata: SimpleNamespace = field(
+        default_factory=lambda: SimpleNamespace(stream_ordering=None)
+    )
 
     def get_state_key(self) -> str | None:
         return self.state_key
@@ -58,6 +62,11 @@ class FakeEvent:
     @property
     def membership(self) -> str | None:
         return self.content.get("membership") if self.type == MEMBER else None
+
+    @property
+    def redacts(self) -> Any:
+        """The event a redaction deletes (in the content since room version 11)."""
+        return self.content.get("redacts")
 
 
 def client_event(event: FakeEvent) -> dict[str, Any]:
@@ -183,6 +192,7 @@ class RoomServer(FakeModuleApi):
         self._hs = FakeHomeServer(self)
         self.rooms: dict[str, FakeRoom] = {}
         self._events = 0
+        self._stored = 0
         self._room_serial = 0
         self.deleted_rooms: list[str] = []
         #: Exceptions the next membership calls raise, consumed in order, for calls
@@ -251,6 +261,8 @@ class RoomServer(FakeModuleApi):
             authorize()
         if event.state_key is not None and (event.type, event.state_key) in before:
             event.unsigned["replaces_state"] = before[(event.type, event.state_key)].event_id
+        self._stored += 1
+        event.internal_metadata.stream_ordering = self._stored
         room.timeline.append(event)
         # What the admin API's room context answers for it (FakeAdminApi).
         self.events[event.event_id] = client_event(event)
@@ -488,6 +500,23 @@ class RoomServer(FakeModuleApi):
             event.origin_server_ts = ts
         return self._persist(room, event, local=self.is_mine(sender))
 
+    def redact(self, sender: str, room_id: str, event_id: str) -> FakeEvent:
+        """A user of any server deletes an event. Like Synapse: a user of this server
+        needs the room's level for it unless the event is their own. A redaction from
+        another server is stored whatever its sender may do, and only counts, so that the
+        event is shown pruned from then on, with that level or from the event's server."""
+        room = self.rooms[room_id]
+        original = self.events[event_id]
+        allowed = room.level(sender) >= room.action_level("redact", 50)
+        local = self.is_mine(sender)
+        if local and not allowed and sender != original["sender"]:
+            raise SynapseError(403, "may not redact", Codes.FORBIDDEN)
+        event = self._event(room, "m.room.redaction", sender, {"redacts": event_id}, None)
+        if allowed or sender.split(":", 1)[1] == original["sender"].split(":", 1)[1]:
+            original["content"] = {}
+            original["unsigned"]["redacted_because"] = client_event(event)
+        return self._persist(room, event, local=local)
+
     def copy_rooms(self, source: RoomServer, room_ids: Iterable[str]) -> None:
         """This server gets a copy of another server's rooms, as federation gives it
         once one of its users joins (``join_copy``)."""
@@ -680,6 +709,7 @@ class Server:
         api.access_tokens = self.api.access_tokens
         api.clock = self.api.clock
         api._events = self.api._events
+        api._stored = self.api._stored
         api.events = self.api.events
         api.profiles = self.api.profiles
         api._room_serial = self.api._room_serial

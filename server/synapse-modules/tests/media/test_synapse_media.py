@@ -6,7 +6,8 @@ without content (the declaration's check), ``is_user_allowed_to_upload_media_of_
 is asked for uploads to a reserved address, a refused file is answered with 400 and
 can be uploaded again, a file deleted through the admin API is gone, and the
 confirmation reads the event (an unknown one, one of another room, a deleted one) and
-the profile the way Synapse shows them.
+the profile the way Synapse shows them. A redaction reaches ``on_new_event`` once Synapse
+shows its message as deleted.
 """
 
 from __future__ import annotations
@@ -156,6 +157,30 @@ def test_a_file_is_confirmed_only_by_the_message_it_was_sent_with(synapse: Synap
     assert [(f["claim_id"], f.get("event_id")) for f in body["files"]] == [
         (claim["claim_id"], sent)
     ]
+
+
+def test_a_deleted_message_takes_its_file_with_it(synapse: Synapse) -> None:
+    owner, poster, onlooker = (login(synapse, n) for n in ("remover", "sharer", "bystander"))
+    space_id, channels = create(owner)
+    files = channels["files"]
+    for member in (poster, onlooker):
+        assert member.call("POST", f"/_matrix/client/v3/join/{q(space_id)}", {})[0] == 200
+        wait("a member in group files", lambda m=member: files in m.joined_rooms() or None)
+    mxc = reserve(poster)
+    status, claim = declare(poster, space_id, mxc, 3, channel_key="files")
+    assert status == 200, claim
+    assert upload(poster, mxc, b"abc") == 200
+    sent = send_file(poster, files, mxc)
+    assert confirm(poster, claim["claim_id"], room_id=files, event_id=sent)[0] == 200
+    path = f"/_matrix/client/v3/rooms/{q(files)}/redact/{q(sent)}"
+    status, body = onlooker.call("PUT", f"{path}/1", {})
+    assert (status, body.get("errcode")) == (403, "M_FORBIDDEN"), body
+    assert download(poster, mxc) == 200
+    assert used(poster, space_id) == (3, 3)
+    status, body = owner.call("PUT", f"{path}/2", {})
+    assert status == 200, body
+    wait("the file to go", lambda: True if download(poster, mxc) == 404 else None)
+    wait("the quota to come back", lambda: True if used(poster, space_id) == (0, 0) else None)
 
 
 def test_pictures_are_confirmed_by_the_spaces_avatar_and_the_profile(synapse: Synapse) -> None:

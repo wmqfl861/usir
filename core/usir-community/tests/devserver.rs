@@ -326,6 +326,17 @@ impl Device {
         }
     }
 
+    /// Syncs until the client knows every one of `rooms`: they come with a
+    /// sync after the join.
+    async fn until_known(&self, rooms: &[RoomId]) {
+        for room in rooms {
+            self.until_true("the rooms it joined", async || {
+                self.matrix.room_creator(room).await.is_ok_and(|c| c.is_some())
+            })
+            .await;
+        }
+    }
+
     /// One sync, every item to the engine, and the engine's timer when due.
     async fn step(&self) {
         let items = self.matrix.sync_once(SYNC_TIMEOUT).await.expect("sync");
@@ -346,15 +357,19 @@ impl Device {
             .expect("set up cross-signing");
     }
 
+    /// One message in `room`.
+    async fn say(&self, room: &RoomId, body: &str) -> EventId {
+        self.matrix
+            .send_message(room, "m.room.message", json!({ "msgtype": "m.text", "body": body }))
+            .await
+            .expect("send a message")
+    }
+
     /// One message in every channel of `view`.
     async fn say_in_each(&self, view: &CommunityView, body: &str) -> Vec<(RoomId, EventId)> {
         let mut sent = Vec::new();
         for room in rooms(view) {
-            let event = self
-                .matrix
-                .send_message(&room, "m.room.message", json!({ "msgtype": "m.text", "body": body }))
-                .await
-                .expect("send a message");
+            let event = self.say(&room, body).await;
             sent.push((room, event));
         }
         sent
@@ -482,16 +497,16 @@ fn rooms(view: &CommunityView) -> Vec<RoomId> {
     view.channels.iter().filter_map(|c| c.room.clone()).collect()
 }
 
-/// Every channel of the view has the community's key rule on the device.
-/// Right after a join the client may not know the room's creation yet; the
-/// engine sets the rule with the room's next event.
+/// Every channel of the view has its key rule on the device: that of a
+/// community, none in an open one, whose channels are not encrypted. Right
+/// after a join the client may not know the room's creation yet; the engine
+/// sets the rule with the room's next event.
 fn key_rules_set(device: &Device, view: &CommunityView) -> bool {
-    rooms(view)
-        .iter()
-        .all(|room| device.matrix.key_rule(room) == Some(KeyRule::Community))
+    let rule = (view.join_mode != Some(JoinMode::Open)).then_some(KeyRule::Community);
+    rooms(view).iter().all(|room| device.matrix.key_rule(room) == rule)
 }
 
-/// In every channel, each with the community's key rule.
+/// In every channel, each with its key rule.
 fn settled(device: &Device) -> impl Fn(&CommunityView) -> bool + '_ {
     move |view| in_every_channel(view) && key_rules_set(device, view)
 }
@@ -530,6 +545,20 @@ fn members_on_both_servers_join_an_open_community() {
             .await
             .expect("join across servers");
         let view = remote.until(&space, "the joins on their own", settled(&remote)).await;
+        remote.until_known(std::slice::from_ref(&space)).await;
+        remote.until_known(&rooms(&view)).await;
+
+        // The channels are not encrypted, and members write in the chats
+        // without a key rule.
+        let chat = view.channels.iter().find(|c| c.kind == ChannelKind::Chat);
+        let chat = chat.and_then(|c| c.room.as_ref()).expect("a chat channel");
+        let hello = remote.say(chat, "大家好").await;
+        owner
+            .until_true("the member's message, readable", async || {
+                let event = owner.matrix.event(chat, &hello).await;
+                event.is_ok_and(|e| matches!(e.encryption, EventEncryption::Plain))
+            })
+            .await;
 
         // An ordinary member sees the others without account IDs; the
         // owner sees them with.
@@ -551,14 +580,12 @@ fn members_on_both_servers_join_an_open_community() {
             .collect();
         assert!(seen.contains(&local.id) && seen.contains(&remote.id), "{seen:?}");
 
-        // After a restart the archive brings the community back and the key
-        // rules are set again on the new client.
+        // After a restart the archive brings the community back, still
+        // without key rules.
         let remote = remote.restart().await;
-        assert!(!key_rules_set(&remote, &view));
         remote.engine.start().await.expect("start from the archive");
         let view = remote.view(&space);
         assert!(in_every_channel(&view), "{view:#?}");
-        // The client knows the rooms from its stores: no sync needed.
         assert!(key_rules_set(&remote, &view));
 
         // Leaving: the channels first, then the space, as the community's
@@ -629,7 +656,11 @@ async fn approve(approver: &Device, applicant: &Device, community: &CommunityRef
                 .is_some_and(|a| a.iter().any(|a| a.user_id == applicant.id))
         })
         .await;
-    let sent = approver.engine.approve(space, &applicant.id).await.expect("approve");
+    let sent = approver
+        .engine
+        .approve(space, &applicant.id, &())
+        .await
+        .expect("approve");
     assert!(sent.stopped.is_none(), "{sent:?}");
     // Announcements and group files first.
     assert_eq!(sent.invited, ["announcements", "files", "general"]);
@@ -686,7 +717,7 @@ fn an_application_from_the_other_server_is_approved() {
         // Approving invites into the space, then into every channel with
         // the keys of its earlier messages; the applicant's app accepts
         // them all and reads what was said before.
-        let sent = owner.engine.approve(&space, &applicant.id).await.expect("approve");
+        let sent = owner.engine.approve(&space, &applicant.id, &()).await.expect("approve");
         assert!(sent.stopped.is_none(), "{sent:?}");
         assert_eq!(sent.invited, ["announcements", "files", "general"]);
         let view = applicant
@@ -884,7 +915,7 @@ fn an_admin_who_joined_later_completes_the_invitations_with_the_history() {
         // took when he joined.
         let done = bob
             .engine
-            .complete_invites(&space, std::slice::from_ref(&carol.id))
+            .complete_invites(&space, std::slice::from_ref(&carol.id), &())
             .await
             .expect("complete the invitations");
         assert_eq!(done.len(), 1, "{done:?}");
@@ -930,7 +961,7 @@ fn an_approval_cut_off_midway_goes_on_after_a_restart() {
 
         // The network goes after announcements.
         owner.cut_off_after(1).await;
-        let sent = owner.engine.approve(&space, &carol.id).await.expect("approve");
+        let sent = owner.engine.approve(&space, &carol.id, &()).await.expect("approve");
         assert_eq!(sent.invited, ["announcements"], "{sent:?}");
         let (key, error) = sent.stopped.expect("stopped");
         assert_eq!((key.as_str(), error.kind), ("files", ErrorKind::Network));
@@ -960,9 +991,13 @@ fn an_approval_cut_off_midway_goes_on_after_a_restart() {
             })
             .await;
 
-        // Back after a restart, the phone goes on at once.
+        // Back after a restart, the new client has the key rules again. It
+        // knows the rooms from its stores: no sync needed.
         let owner = owner.restart().await;
+        assert!(!key_rules_set(&owner, &view));
         owner.engine.start().await.expect("start from the archive");
+        assert!(key_rules_set(&owner, &owner.view(&space)));
+        // And the phone goes on at once.
         let due = owner.engine.next_deadline().expect("invitations to go on with");
         assert!(due <= owner.clock.now());
         owner.engine.tick().await.expect("go on with the invitations");

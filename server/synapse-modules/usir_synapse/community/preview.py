@@ -4,12 +4,13 @@
 (contracts/http/public-community.yaml).
 
 - ``GET /_usir/public/v1/join_info/{space_id}`` answers for a community of this server,
-  for other servers on behalf of their users: name, avatar, member count, join mode,
-  and the join question while the community takes applications (R06-10). Invite-only
-  communities answer too, without a question (R06-17). Not authenticated and rate
-  limited per client address; space IDs cannot be guessed, so only someone with the
-  link asks. The join mode and the question are what the reconciler accepted, not the
-  space's current state, which can briefly hold a write it is about to undo.
+  for other servers on behalf of their users: name, avatar, member count and the most
+  members it takes, join mode, and the join question while the community takes
+  applications (R06-10). Invite-only communities answer too, without a question
+  (R06-17). Not authenticated and rate limited per client address; space IDs cannot be
+  guessed, so only someone with the link asks. The join mode and the question are what
+  the reconciler accepted, not the space's current state, which can briefly hold a
+  write it is about to undo.
 - ``GET /_usir/client/v1/communities/preview?server_name=&space_id=`` is what the app
   calls, rate limited per account. A community of this server is answered here. For one
   on another server, this server first asks ``ctx.policy`` whether it deals with that
@@ -108,7 +109,12 @@ def _count(value: Any) -> int | None:
 
 
 def _preview(
-    name: str, member_count: int, join_mode: str, avatar: Any, question: Any
+    name: str,
+    member_count: int,
+    max_members: int | None,
+    join_mode: str,
+    avatar: Any,
+    question: Any,
 ) -> dict[str, Any]:
     preview: dict[str, Any] = {
         "v": 1,
@@ -116,6 +122,8 @@ def _preview(
         "member_count": member_count,
         "join_mode": join_mode,
     }
+    if max_members is not None:
+        preview["max_members"] = max_members
     if (url := _mxc(avatar)) is not None:
         preview["avatar"] = url
     if join_mode == "approval" and isinstance(question, str) and question:
@@ -135,7 +143,8 @@ def clean_preview(answer: Any) -> dict[str, Any] | None:
         return None
     if not isinstance(name, str) or count is None or mode not in ev.JOIN_MODES:
         return None
-    return _preview(name, count, mode, answer.get("avatar"), answer.get("join_question"))
+    most = _count(answer.get("max_members"))
+    return _preview(name, count, most, mode, answer.get("avatar"), answer.get("join_question"))
 
 
 def summary_preview(summary: Mapping[str, Any]) -> dict[str, Any] | None:
@@ -148,6 +157,7 @@ def summary_preview(summary: Mapping[str, Any]) -> dict[str, Any] | None:
     return _preview(
         name if isinstance(name, str) else "",
         _count(summary.get("num_joined_members")) or 0,
+        None,
         mode,
         summary.get("avatar_url"),
         None,
@@ -163,12 +173,18 @@ class Previews:
     """Previews of this server's communities."""
 
     def __init__(
-        self, rooms: Rooms, store: Store, service_user_id: str, clock_ms: Callable[[], int]
+        self,
+        rooms: Rooms,
+        store: Store,
+        service_user_id: str,
+        clock_ms: Callable[[], int],
+        max_members: Callable[[], int],
     ) -> None:
         self._rooms = rooms
         self._store = store
         self._service = service_user_id
         self._clock_ms = clock_ms
+        self._max_members = max_members
         #: space ID -> (joined members, when counted)
         self._counts: dict[str, tuple[int, int]] = {}
 
@@ -192,6 +208,7 @@ class Previews:
         return _preview(
             name if isinstance(name, str) else "",
             await self._member_count(space_id),
+            self._max_members(),
             mode,
             _content(state, AVATAR).get("url"),
             question,

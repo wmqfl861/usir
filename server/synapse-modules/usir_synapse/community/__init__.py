@@ -15,6 +15,7 @@ message content.
 - ``callbacks``: layer 1 in ``check_event_allowed``, triggers in ``on_new_event``.
 - ``applications``: tells an applicant whose application was refused, or whose
   community was dissolved while it waited, with a to-device message.
+- ``joins``: how many members a community takes and how many communities an account is in.
 - ``http``: ``POST /_usir/client/v1/communities``.
 - ``preview``: the preview for a link or QR code, ``GET /_usir/client/v1/communities/preview``,
   and ``GET /_usir/public/v1/join_info/{space_id}``, which other servers fetch from it.
@@ -40,6 +41,7 @@ from usir_synapse.community import events as ev
 from usir_synapse.community.applications import ApplicationNotices
 from usir_synapse.community.callbacks import Callbacks
 from usir_synapse.community.http import CreateCommunity
+from usir_synapse.community.joins import JoinLimits
 from usir_synapse.community.matrix import ModuleRooms
 from usir_synapse.community.preview import (
     JoinInfoEndpoint,
@@ -48,7 +50,7 @@ from usir_synapse.community.preview import (
     synapse_fetchers,
 )
 from usir_synapse.community.reachability import ReachabilityEndpoint, synapse_probe
-from usir_synapse.community.reconciler import Reconciler
+from usir_synapse.community.reconciler import Reconciler, Scope
 from usir_synapse.community.remote import RemoteRooms
 from usir_synapse.community.rules import Limits
 from usir_synapse.community.store import Store
@@ -74,9 +76,29 @@ class Community:
         t.define(
             "community.max_owned",
             10,
-            doc="Communities an account may own (not counting dissolved ones).",
+            doc=(
+                "Communities an account may own (not counting dissolved ones). New accounts of"
+                " the key identity get the low tier of it."
+            ),
             minimum=0,
             maximum=1000,
+        )
+        t.define(
+            "community.max_joined",
+            200,
+            doc=(
+                "Communities an account may be in, on this server and on others. New accounts"
+                " of the key identity get the low tier of it."
+            ),
+            minimum=1,
+            maximum=10_000,
+        )
+        t.define(
+            "community.max_members",
+            5000,
+            doc="Members of a community of this server; lowering it removes nobody.",
+            minimum=1,
+            maximum=100_000,
         )
         t.define(
             "community.max_channels",
@@ -132,6 +154,19 @@ class Community:
             server_allowed=ctx.policy.server_allowed,
             later=ctx.tasks.later,
         )
+        self.joins = JoinLimits(
+            self.rooms,
+            self.store,
+            ctx.usage,
+            ctx.admin.event,
+            service_user_id=ctx.service.user_id,
+            max_members=self.max_members,
+            max_joined=lambda: int(t.get("community.max_joined")),
+            later=ctx.tasks.later,
+            recheck=lambda space_id, user_id: self.reconciler.schedule(
+                space_id, Scope(members={user_id})
+            ),
+        )
         self.reconciler = Reconciler(
             self.rooms,
             self.store,
@@ -142,22 +177,25 @@ class Community:
             sleep=ctx.api.sleep,
             on_dissolved=ctx.hooks.community_dissolved,
             on_applicant_removed=self.applications.dissolved,
+            on_members=self.joins.sync,
         )
         self.callbacks = Callbacks(
             self.reconciler,
             self.store,
+            self.applications,
+            self.joins,
             service_user_id=ctx.service.user_id,
             server_name=ctx.api.server_name,
             is_mine=self.rooms.is_mine,
             limits=self.limits,
             clock_ms=ctx.clock_ms,
             check_other_servers=lambda: bool(t.get("community.check_other_servers")),
-            applications=self.applications,
         )
         self.create = CreateCommunity(
             rooms=self.rooms,
             store=self.store,
             reconciler=self.reconciler,
+            joins=self.joins,
             usage=ctx.usage,
             service_user_id=ctx.service.user_id,
             clock_ms=ctx.clock_ms,
@@ -165,7 +203,9 @@ class Community:
             limits=self.limits,
             default_retention_days=lambda: self.retention_days()[0],
         )
-        self.previews = Previews(self.rooms, self.store, ctx.service.user_id, ctx.clock_ms)
+        self.previews = Previews(
+            self.rooms, self.store, ctx.service.user_id, ctx.clock_ms, self.max_members
+        )
         self.join_info = JoinInfoEndpoint(self.previews, ctx.limiter)
         self.preview = PreviewEndpoint(
             self.previews, ctx.policy, ctx.limiter, ctx.api.server_name, *synapse_fetchers(ctx.api)
@@ -197,12 +237,17 @@ class Community:
             max_retention_days=longest,
         )
 
+    def max_members(self) -> int:
+        return int(self.ctx.tunables.get("community.max_members"))
+
     # -- server_info: its two parts in client-community.yaml, x-usir-server-info ------
 
     def server_limits(self) -> dict[str, int]:
         t = self.ctx.tunables
         return {
             "owned_communities": int(t.get("community.max_owned")),
+            "joined_communities": int(t.get("community.max_joined")),
+            "members": self.max_members(),
             "channels": int(t.get("community.max_channels")),
         }
 

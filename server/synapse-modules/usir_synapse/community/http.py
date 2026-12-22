@@ -21,6 +21,7 @@ from usir_synapse.common.router import Call
 from usir_synapse.common.usage import Usage
 from usir_synapse.community import events as ev
 from usir_synapse.community import plan
+from usir_synapse.community.joins import JoinLimits
 from usir_synapse.community.matrix import Rooms
 from usir_synapse.community.reconciler import Reconciler
 from usir_synapse.community.rules import Desired, Limits
@@ -123,6 +124,7 @@ class CreateCommunity:
         rooms: Rooms,
         store: Store,
         reconciler: Reconciler,
+        joins: JoinLimits,
         usage: Usage,
         service_user_id: str,
         clock_ms: Callable[[], int],
@@ -133,6 +135,7 @@ class CreateCommunity:
         self._rooms = rooms
         self._store = store
         self._reconciler = reconciler
+        self._joins = joins
         self._usage = usage
         self._service = service_user_id
         self._clock_ms = clock_ms
@@ -165,7 +168,7 @@ class CreateCommunity:
             )
         self._creating.add(owner)
         try:
-            max_owned = self._max_owned()
+            max_owned = await self._usage.scale(owner, self._max_owned())
             if await self._store.owned_count(owner) >= max_owned:
                 raise UsirError(
                     USIR_COMMUNITY_LIMIT_EXCEEDED,
@@ -173,6 +176,7 @@ class CreateCommunity:
                     limit="owned_communities",
                     max=max_owned,
                 )
+            await self._joins.check_create(owner)
             config, settings = space_config(request, owner)
             space_id = await self._rooms.create_room(self._service, config)
             await self._store.add_space(space_id, owner, settings.encrypted, self._clock_ms())

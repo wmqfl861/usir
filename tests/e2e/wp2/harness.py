@@ -166,6 +166,13 @@ class User:
         )
         return self.call("PUT", path, {"msgtype": "m.text", "body": text})
 
+    def redact(self, room_id: str, event_id: str) -> tuple[int, Any]:
+        """Delete a message."""
+        self._txn += 1
+        txn = f"e2e{time.monotonic_ns()}-{self._txn}"
+        path = f"/_matrix/client/v3/rooms/{q(room_id)}/redact/{q(event_id)}/{txn}"
+        return self.call("PUT", path, {})
+
     def joined_rooms(self) -> set[str]:
         return set(self.ok("GET", "/_matrix/client/v3/joined_rooms")["joined_rooms"])
 
@@ -217,6 +224,71 @@ def timed[T](what: str, probe: Callable[[], T | None], timeout_s: float = 600) -
 
 def now_ms() -> int:
     return int(time.time() * 1000)
+
+
+# ---------------------------------------------------------------------------
+# Files
+
+
+@dataclass(frozen=True)
+class SentFile:
+    mxc: str
+    event_id: str
+
+
+def media_call(user: User, method: str, path: str, data: bytes | None = None) -> tuple[int, bytes]:
+    headers = {"Authorization": f"Bearer {user.token}"}
+    if data is not None:
+        headers["Content-Type"] = "application/octet-stream"
+    request = urllib.request.Request(  # noqa: S310 - always http://127.0.0.1
+        user.server.base + path, data=data, method=method, headers=headers
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=60) as response:  # noqa: S310
+            return response.status, response.read()
+    except urllib.error.HTTPError as e:
+        return e.code, e.read()
+
+
+def post_file(user: User, space_id: str, room_id: str, key: str, data: bytes) -> SentFile:
+    """Reserve, declare, upload, send and confirm a file."""
+    mxc = str(user.ok("POST", "/_matrix/media/v1/create", {})["content_uri"])
+    claim = user.ok(
+        "POST",
+        "/_usir/client/v1/media/declare",
+        {
+            "v": 1,
+            "mxc_uri": mxc,
+            "kind": "community",
+            "community": {"space_id": space_id},
+            "channel_key": key,
+            "size": len(data),
+        },
+    )
+    media_id = mxc.rsplit("/", 1)[1]
+    path = f"/_matrix/media/v3/upload/{user.server.name}/{q(media_id)}"
+    status, answer = media_call(user, "PUT", path, data)
+    assert status == 200, answer
+    sent = user.ok(
+        "PUT",
+        f"/_matrix/client/v3/rooms/{q(room_id)}/send/m.room.message/f{time.monotonic_ns()}",
+        {"msgtype": "m.file", "body": "file.bin", "url": mxc},
+    )
+    body = {"v": 1, "claim_id": claim["claim_id"], "room_id": room_id, **sent}
+    user.ok("POST", "/_usir/client/v1/media/confirm", body)
+    return SentFile(mxc, str(sent["event_id"]))
+
+
+def downloadable(user: User, mxc: str) -> bool:
+    server_name, media_id = mxc.removeprefix("mxc://").split("/", 1)
+    path = f"/_matrix/client/v1/media/download/{server_name}/{q(media_id)}"
+    return media_call(user, "GET", path)[0] == 200
+
+
+def usage(user: User, space_id: str) -> tuple[int, int]:
+    """Bytes the account holds on its server, and the community's members there."""
+    answer = user.ok("GET", f"/_usir/client/v1/media/usage?space_id={q(space_id)}")
+    return answer["account"]["used_bytes"], answer["community"]["used_bytes"]
 
 
 # ---------------------------------------------------------------------------
