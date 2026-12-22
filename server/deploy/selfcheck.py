@@ -174,6 +174,8 @@ def http_checks() -> None:
 
     status, _ = request("GET", "/_synapse/admin/v1/server_version")
     report(status == 404, f"Synapse 的管理接口不对外（{status}）")
+    status, _ = request("GET", "/_usir/internal/v1/federation_check")
+    report(status == 404, f"只给入口代理问的接口不对外（{status}）")
 
     status, _ = request("POST", "/_matrix/client/v3/register", {})
     report(status == 403, f"Synapse 自己的注册接口关闭（{status}）")

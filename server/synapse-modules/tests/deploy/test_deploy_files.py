@@ -23,6 +23,7 @@ import pytest
 import yaml
 
 from usir_synapse.governance.evidence import EvidenceKey
+from usir_synapse.governance.ingress import PATH as FEDERATION_CHECK
 from usir_synapse.relay.traffic import TRAFFIC_PATTERN, parse_traffic
 
 DEPLOY = Path(__file__).resolve().parents[3] / "deploy"
@@ -187,7 +188,8 @@ CADDY_LINES = [line.strip() for line in CADDYFILE.splitlines() if not line.strip
         # logged with the client's address (seen on Caddy 2.11).
         "include tls",
         "protocols h1 h2",
-        "@admin path /_synapse/admin /_synapse/admin/*",
+        "@internal path /_synapse/admin /_synapse/admin/* /_usir/internal /_usir/internal/*",
+        "@federation path /_matrix/federation/*",
         "@client_address path /_usir/client/v1/auth/* /_usir/public/*",
         "header_up X-Usir-Client-Address {remote_host}",
         "header_up -X-Usir-Client-Address",
@@ -203,7 +205,40 @@ def test_the_ingress_proxy_keeps_the_rules(line: str) -> None:
 
 def test_the_client_address_is_sent_on_two_path_groups_only() -> None:
     assert sum("{remote_host}" in line for line in CADDY_LINES) == 1
-    assert CADDY_LINES.count("import no_forwarding_headers") == 2
+    # Every way to Synapse drops the forwarding headers, and all but that one the address.
+    to_synapse = [line for line in CADDY_LINES if line.endswith(" 127.0.0.1:8008 {")]
+    assert len(to_synapse) == 4
+    assert CADDY_LINES.count("import no_forwarding_headers") == 4
+    assert CADDY_LINES.count("header_up -X-Usir-Client-Address") == 3
+
+
+def test_the_module_is_asked_before_a_federation_request_is_passed_on() -> None:
+    # docs/adr/0004-server-blocking.md, item 6; its smoke test in the dev environment
+    # tries the ways to spell a path.
+    start = CADDY_LINES.index("handle @federation {")
+    asks = CADDY_LINES.index("forward_auth 127.0.0.1:8008 {")
+    passes_on = CADDY_LINES.index("reverse_proxy 127.0.0.1:8008 {")
+    assert start < asks < passes_on
+    question = CADDY_LINES[asks + 1 : CADDY_LINES.index("}", asks)]
+    assert question == [
+        f"uri {FEDERATION_CHECK}",
+        "header_up -X-Usir-Client-Address",
+        "header_up -X-Forwarded-Method",
+        "header_up -X-Forwarded-Uri",
+        "import no_forwarding_headers",
+    ]
+    # Before the catch-all handle, which would pass it on without asking.
+    assert passes_on < CADDY_LINES.index("handle {")
+
+
+def test_both_ingress_proxies_have_the_same_rules_for_federation() -> None:
+    dev = (DEPLOY / "dev" / "ingress" / "Caddyfile").read_text(encoding="utf-8")
+    dev = dev.replace("{$USIR_UPSTREAM}", "127.0.0.1:8008")
+
+    def rules(text: str) -> str:
+        return text[text.index("\t@internal path ") : text.index("\t@client_address path ")]
+
+    assert rules(dev) == rules(CADDYFILE)
 
 
 def test_the_proxy_answers_the_server_well_known_itself() -> None:

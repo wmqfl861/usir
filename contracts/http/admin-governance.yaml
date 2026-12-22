@@ -4,7 +4,7 @@
 openapi: 3.1.0
 info:
   title: U社 admin API - governance
-  version: 0.3.0
+  version: 0.3.1
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -434,11 +434,15 @@ paths:
       summary: List the blocked servers
       description: >
         Blocking a server: the ingress proxy refuses federation requests whose origin
-        (the X-Matrix authorization header) matches an entry. Events whose sender is on a
-        blocked server are not shown to this server's users, whichever server they come
-        through (Synapse soft-fails them); its users' joins, invites and knocks do not
-        take effect here, while their other state events (leaving, bans, room names,
-        power levels) do, so that the room's state stays the same as on other servers.
+        (the X-Matrix authorization header) matches an entry, with 403
+        USIR_GOVERNANCE_SERVER_BLOCKED, so what its users do arrives only through other
+        servers. Events whose sender is on a blocked server are not shown to this
+        server's users, whichever server they come through (Synapse soft-fails them); its
+        users' joins, invites and knocks do not take effect here, while their other state
+        events (leaving, bans, room names, power levels) do, so that the room's state
+        stays the same as on other servers. In a room with no third server those are not
+        heard of until the entry is removed: a user of the blocked server who leaves
+        still counts as a member here.
         This server's users cannot join rooms created there, communities or private
         chats, nor invite its users, so no new private chats either; invites from there
         are refused (USIR_GOVERNANCE_SERVER_BLOCKED). Where a room was created is only
@@ -498,6 +502,12 @@ paths:
     delete:
       operationId: unblockServer
       summary: Remove an entry; users who left are not brought back
+      description: >
+        Effective at once. This server tells the other one that it takes its requests
+        again (not for an entry with a wildcard, whose servers it does not know: those
+        find out at their next try). The other server then sends what waited: messages
+        from the time of the block are shown now, its users' joining and leaving takes
+        effect, and messages between devices are delivered.
       parameters:
         - $ref: '#/components/parameters/BlockedServerEntry'
       responses:

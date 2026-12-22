@@ -53,7 +53,8 @@ Synapse 只在启动时读这些文件（容器入口在启动时生成 `/data/c
 
 `ingress/Caddyfile`，每台服务器一个实例，按配置基线的要求：
 
-- 不转发 `/_synapse/admin`，换大小写、百分号编码、多余的斜杠或 `..` 也一样，一律返回 404。管理接口只给本机的模块和命令行用。
+- 不转发 `/_synapse/admin`，换大小写、百分号编码、多余的斜杠或 `..` 也一样，一律返回 404。管理接口只给本机的模块和命令行用。`/_usir/internal/` 同样不转发，那是模块只答给代理的。
+- 拒绝被屏蔽的服务器发来的联邦请求：`/_matrix/federation/` 下的每个请求，先把请求头（不带正文）发给模块的 `/_usir/internal/v1/federation_check`，答 200 才转给 Synapse；`X-Matrix` 头里写的服务器在屏蔽名单里就答 403，原样还给对方。模块没起来或出错时对方得到 5xx，过一阵再试。这一步不验签，验签仍由 Synapse 做。`/_matrix/key/` 不问。做法和理由见 [ADR 0004](../../../docs/adr/0004-server-blocking.md) 的第 6 条（WP10）。代理和模块要一起更新：旧的模块没有这个接口，代理会把联邦请求全部拒绝。
 - 只在 `/_usir/client/v1/auth/` 和 `/_usir/public/` 两组路径上，把对端地址写进 `X-Usir-Client-Address`，覆盖客户端自带的值；其他路径一律删掉这个头。`X-Forwarded-For`、`X-Forwarded-Proto`、`X-Forwarded-Host`、`Forwarded`、`X-Real-IP` 在所有路径上都删掉。所以 Synapse 永远看不到客户端的地址，也就不会存进 `user_ips` 和访问日志；只有模块从这个头读到地址，只在内存里用。
 - 不写访问日志，也不写别的带客户端地址或请求头的日志，只留证书管理的错误（`tls` 开头的日志）。上游答不了的请求（例如 Synapse 刚启动的那几秒）本来会各记一条 `http.log.error`，里面有客户端地址和全部请求头。
 - `/.well-known/matrix/server` 由代理自己回答 `{"m.server": "<服务器名>:443"}`，不转给 Synapse，所以 Synapse 重启时也不会失败。原因见“已经核实的行为”里联邦的那一条。

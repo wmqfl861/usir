@@ -246,7 +246,7 @@ export const SERVER_TEXT = {
   editNote: "改备注",
   blockedAt: (time: string) => `${time} 屏蔽`,
   hint: "屏蔽立刻生效：入口代理拒绝它的联邦请求，它的用户发的消息不显示，本服务器的用户不能加入建在它上面的房间、社群和私聊，也不能邀请它的用户，它发来的邀请被拒。有些情形拦不住，见 docs/adr/0004-server-blocking.md。",
-  unblockHint: "解除以后，已经退出的用户不会自动回来。",
+  unblockHint: "解除以后，它会补发屏蔽期间的消息，这些消息这时才显示。已经退出的用户不会自动回来。",
   own: "不能屏蔽本服务器自己，也不能写一个匹配它的条目。",
   notFound: "名单里没有这一条，可能已经被别的运营者解除了。",
 } as const;
