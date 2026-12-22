@@ -8,7 +8,7 @@
   - WP3 的决定记录 `docs/adr/0008-key-recipient-rules.md`
   - 验证报告 10（送达确认和补发）和 11（中继）
   - 开发计划“技术方案”页的“私聊三级传送的实现”一节
-- 日期：2026-12-17
+- 日期：2026-12-19
 
 ## 要保护的资产
 
@@ -74,7 +74,7 @@ Rust 的测试在 `core/usir-p2p`（`src/webrtc/tests.rs`、`src/session/tests.r
 | T10 | 服务器替对方换上新的交叉签名身份和设备，让房间密钥、牵线和设备间消息发给冒充者 | A | 房间密钥只发给登记的主公钥签过的设备，对方的主公钥不是登记的那把时什么都不发（`USIR_MATRIX_PEER_KEY_CHANGED`）；送达层在用户确认新身份之前什么都不发，确认之后开新纪元。计划：私聊引擎只向、只接受登记的主公钥签过的设备发来的牵线和设备间消息（请求、回执、撤回、传送设置），身份变了之后不应答牵线；牵线只按已知的设备编号发，SDK 不会让一个已知设备换密钥，所以中途换身份只会让这次发送失败 | `conformance.rs::direct_chats_need_the_registered_master_key`；`delivery/tests.rs::a_changed_identity_holds_everything_until_confirmed`；计划中的引擎测试和第二组对抗测试 |
 | T11 | 服务器伪造私聊请求，或者伪造对方同意 | A | 每个请求带一条端到端加密的 `org.usir.dm.request`，接收方只显示和房间邀请对得上的请求，登记发来它的账号；对方的身份已经在本机记住或当面核对过时，服务器伪造不了它。首次联系见“必须写明的三点”第一点。计划：私聊引擎和验收标准第 10 条的测试 | 计划 |
 | T12 | 探测出一个还没同意、或者已经拉黑的人是否在线 | D | 同意之前和拉黑之后不回应探测、连接邀请和上线通知；在线状态只用来决定能否直连，不进界面的接口。计划：验收标准第 10 条的测试 | 计划 |
-| T13 | 服务器扣下、重复、重排或重放私聊房间里的事件，让消息丢失、重复，或者让发送方以为送到了 | A | 送达协议自己编号和确认：消息编号去重，每个纪元的序号连续，回执和摘要只认收到的；服务器丢掉的消息在下次通道打开或对方上线时补发；Megolm 的消息序号由 SDK 检查重放 | `delivery/tests.rs::every_copy_is_confirmed_and_stored_once_per_path`、`a_channel_brings_back_what_the_server_dropped`、`a_receipt_that_skips_a_server_copy_brings_it_again_after_a_minute`；性质测试 `tests/delivery/`（三组各 2 万例）；`docs/verification/10-delivery-ack.md` |
+| T13 | 服务器扣下、重复、重排或重放私聊房间里的事件，让消息丢失、重复，或者让发送方以为送到了 | A | 送达协议自己编号和确认：消息编号去重，每个纪元的序号连续，回执和摘要只认收到的；服务器丢掉的消息在下次通道打开或对方上线时补发；Megolm 的消息序号由 SDK 检查重放 | `delivery/tests.rs::every_copy_is_confirmed_and_stored_once_per_path`、`a_channel_brings_back_what_the_server_dropped`、`a_receipt_that_skips_a_server_copy_brings_it_again_after_a_minute`；性质测试 `tests/delivery/`（四组各 2 万例）；`docs/verification/10-delivery-ack.md` |
 | T14 | 修改过的对方客户端用假回执、超前的时钟或旧纪元的副本打乱编号和顺序 | C | 回执超过发出的最大序号时按发出的修正；时钟值超前超过上界的按收到的时间排；旧纪元的副本保存但不计数；格式不对的帧拒收 | `delivery/tests.rs::receipts_beyond_what_was_sent_heal_the_numbering`、`clocks_merge_unless_far_ahead`、`copies_from_an_older_epoch_are_kept_but_not_counted`、`receipts_for_an_older_epoch_or_malformed_ones_change_nothing`；`frames.rs::unknown_fields_are_skipped_and_unreadable_frames_refused` |
 | T15 | 从较早的备份恢复、重装，或者旧设备上的副本迟到，造成误确认或重复 | F | 自己从备份恢复到另一台设备、重装、对方忘了回执时都开新纪元，没确认的用原编号重发；新设备不收给旧安装的回执 | `tests/delivery/main.rs::a_restore_loses_only_what_came_after_the_backup`、`a_reinstall_does_not_take_receipts_meant_for_the_old_install`、`a_late_copy_of_an_older_epoch_confirms_nothing_of_the_new_one` |
 | T16 | 服务器从房间事件或账号数据里读出传送设置 | A | 传送设置只经加密的设备间消息 `org.usir.dm.policy` 和握手之后的 `Hello` 交换，不进任何房间事件和账号数据。计划：验收标准第 14 条的测试 | `frames.rs`（`Hello` 带传送设置）；计划 |
