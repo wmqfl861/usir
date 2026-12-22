@@ -482,16 +482,16 @@ fn rooms(view: &CommunityView) -> Vec<RoomId> {
     view.channels.iter().filter_map(|c| c.room.clone()).collect()
 }
 
-/// Every channel of the view has the community's key rule on the device.
-/// Right after a join the client may not know the room's creation yet; the
-/// engine sets the rule with the room's next event.
+/// Every channel of the view has its key rule on the device: that of a
+/// community, none in an open one, whose channels are not encrypted. Right
+/// after a join the client may not know the room's creation yet; the engine
+/// sets the rule with the room's next event.
 fn key_rules_set(device: &Device, view: &CommunityView) -> bool {
-    rooms(view)
-        .iter()
-        .all(|room| device.matrix.key_rule(room) == Some(KeyRule::Community))
+    let rule = (view.join_mode != Some(JoinMode::Open)).then_some(KeyRule::Community);
+    rooms(view).iter().all(|room| device.matrix.key_rule(room) == rule)
 }
 
-/// In every channel, each with the community's key rule.
+/// In every channel, each with its key rule.
 fn settled(device: &Device) -> impl Fn(&CommunityView) -> bool + '_ {
     move |view| in_every_channel(view) && key_rules_set(device, view)
 }
@@ -551,14 +551,12 @@ fn members_on_both_servers_join_an_open_community() {
             .collect();
         assert!(seen.contains(&local.id) && seen.contains(&remote.id), "{seen:?}");
 
-        // After a restart the archive brings the community back and the key
-        // rules are set again on the new client.
+        // After a restart the archive brings the community back, still
+        // without key rules.
         let remote = remote.restart().await;
-        assert!(!key_rules_set(&remote, &view));
         remote.engine.start().await.expect("start from the archive");
         let view = remote.view(&space);
         assert!(in_every_channel(&view), "{view:#?}");
-        // The client knows the rooms from its stores: no sync needed.
         assert!(key_rules_set(&remote, &view));
 
         // Leaving: the channels first, then the space, as the community's
@@ -964,9 +962,13 @@ fn an_approval_cut_off_midway_goes_on_after_a_restart() {
             })
             .await;
 
-        // Back after a restart, the phone goes on at once.
+        // Back after a restart, the new client has the key rules again. It
+        // knows the rooms from its stores: no sync needed.
         let owner = owner.restart().await;
+        assert!(!key_rules_set(&owner, &view));
         owner.engine.start().await.expect("start from the archive");
+        assert!(key_rules_set(&owner, &owner.view(&space)));
+        // And the phone goes on at once.
         let due = owner.engine.next_deadline().expect("invitations to go on with");
         assert!(due <= owner.clock.now());
         owner.engine.tick().await.expect("go on with the invitations");

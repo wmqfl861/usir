@@ -68,11 +68,27 @@ struct Community {
     encrypted: bool,
 }
 
+/// The settings of a community of [`Community::new`] with this join mode.
+fn settings(mode: &str) -> StateEvent {
+    StateEvent::new(
+        events::SETTINGS,
+        json!({
+            "v": 1, "owner": user("owner"), "join_mode": mode, "retention_days": 90,
+            "history_visible": true, "file_uploaders": "members",
+        }),
+    )
+}
+
 impl Community {
     /// `mode`: `open` or `approval`.
     async fn new(mode: &str) -> Self {
         let clock = Arc::new(ManualClock::new(ManualClock::DEFAULT_START));
         let server = FakeMatrix::with_clock(SERVER, clock.clone());
+        Self::on(server, clock, mode).await
+    }
+
+    /// The same on a server there is already.
+    async fn on(server: FakeMatrix, clock: Arc<ManualClock>, mode: &str) -> Self {
         let service = server.logged_in_client("usir-service").await;
         let owner = server.logged_in_client("owner").await;
         let encrypted = mode != "open";
@@ -92,13 +108,7 @@ impl Community {
                             "users_default": 0, "kick": 50, "ban": 50, "invite": 50,
                         }),
                     ),
-                    StateEvent::new(
-                        events::SETTINGS,
-                        json!({
-                            "v": 1, "owner": user("owner"), "join_mode": mode, "retention_days": 90,
-                            "history_visible": true, "file_uploaders": "members",
-                        }),
-                    ),
+                    settings(mode),
                     StateEvent::new(events::ROLES, json!({ "v": 1, "admins": [] })),
                     StateEvent::new(events::CHANNELS, channel_list(&CHANNELS)),
                 ],
@@ -168,6 +178,11 @@ impl Community {
             .unwrap();
     }
 
+    /// The server shows these settings from now on.
+    async fn show_settings(&self, settings: StateEvent) {
+        self.service.send_state(&self.space, settings).await.unwrap();
+    }
+
     /// The community as a link on this server names it.
     fn here(&self) -> CommunityRef {
         CommunityRef {
@@ -203,6 +218,20 @@ impl Community {
             self.clock.clone(),
             user(localpart),
         )
+    }
+
+    /// A member who applied, was let in and is in every channel.
+    async fn insider(&self, localpart: &str) -> Member {
+        let member = self.member(localpart).await;
+        member.engine.apply(self.here(), None).await.unwrap();
+        self.owner.invite(&self.space, &member.id).await.unwrap();
+        member.settle().await;
+        for (key, ..) in CHANNELS {
+            self.owner.invite(self.room(key), &member.id).await.unwrap();
+        }
+        member.settle().await;
+        assert_eq!(member.rules(self), ENCRYPTED);
+        member
     }
 
     /// The owner's app on the owner's device, ready for history invites:
@@ -355,7 +384,24 @@ impl Member {
     fn rule(&self, community: &Community, key: &str) -> Option<KeyRule> {
         self.client.key_rule(community.room(key))
     }
+
+    /// The key rules of all [`CHANNELS`], in that order.
+    fn rules(&self, community: &Community) -> [Option<KeyRule>; 4] {
+        CHANNELS.map(|(key, ..)| self.rule(community, key))
+    }
+
+    /// Whether the app shows the community as encrypted.
+    fn shown_encrypted(&self, community: &Community) -> bool {
+        let hints = self.view(community).hints;
+        let encrypted = hints.contains(&Hint::Encryption { encrypted: true });
+        assert_ne!(encrypted, hints.contains(&Hint::Encryption { encrypted: false }));
+        encrypted
+    }
 }
+
+/// [`Member::rules`] of an encrypted and of an open community.
+const ENCRYPTED: [Option<KeyRule>; 4] = [const { Some(KeyRule::Community) }; 4];
+const OPEN: [Option<KeyRule>; 4] = [const { None }; 4];
 
 /// What a test turns on a [`Flaky`] device, and what the device counts.
 #[derive(Clone)]
@@ -640,8 +686,9 @@ async fn a_local_member_of_an_open_community_is_joined_by_the_reconciler() {
     assert!(changed(&updates, &c.space));
     for (key, ..) in CHANNELS {
         assert_eq!(alice.access(&c, key), full(), "{key}");
-        assert_eq!(alice.rule(&c, key), Some(KeyRule::Community), "{key}");
     }
+    // Not encrypted, so nobody gets room keys.
+    assert_eq!(alice.rules(&c), OPEN);
     let view = alice.view(&c);
     let keys: Vec<_> = view.channels.iter().map(|ch| ch.key.as_str()).collect();
     assert_eq!(keys, ["general", "announcements", "files", "talk"]);
@@ -661,11 +708,11 @@ async fn a_member_on_another_server_joins_the_channels_itself() {
             Some(Membership::Join),
             "{key}"
         );
-        assert_eq!(bob.rule(&c, key), Some(KeyRule::Community), "{key}");
     }
     // The joins come back through the sync and change nothing.
     bob.settle().await;
     assert_eq!(bob.access(&c, "talk"), full());
+    assert_eq!(bob.rules(&c), OPEN);
 
     // A new channel: the reconciler invites founders on other servers, and
     // the invitation may come before the status lists the room.
@@ -694,7 +741,7 @@ async fn a_member_on_another_server_joins_the_channels_itself() {
     bob.settle().await;
     assert_eq!(membership_in(&c.owner, &news, &bob.id).await, Some(Membership::Join));
     assert_eq!(bob.access(&c, "news"), full());
-    assert_eq!(bob.client.key_rule(&news), Some(KeyRule::Community));
+    assert_eq!(bob.client.key_rule(&news), None);
 }
 
 #[tokio::test]
@@ -908,6 +955,151 @@ async fn a_restart_reads_the_archive_and_sets_the_key_rules_again() {
 }
 
 #[tokio::test]
+async fn an_open_community_that_starts_to_ask_for_approval_gets_the_key_rules() {
+    let c = Community::new("open").await;
+    let alice = c.member("alice").await;
+    alice.engine.join(c.here()).await.unwrap();
+    c.reconcile_join(&alice.id);
+    alice.settle().await;
+    assert!(!alice.shown_encrypted(&c));
+    assert_eq!(alice.rules(&c), OPEN);
+
+    // The settings come first; the reconciler turns the encryption on after.
+    c.show_settings(settings("approval")).await;
+    alice.settle().await;
+    assert!(alice.shown_encrypted(&c));
+    assert_eq!(alice.rules(&c), ENCRYPTED);
+}
+
+#[tokio::test]
+async fn an_open_community_has_no_invitations_to_complete() {
+    let c = Community::new("open").await;
+    let owner = c.owner_app().await;
+    let bob = c.cross_signed_member("bob").await;
+    bob.engine.join(c.here()).await.unwrap();
+    // The reconciler has a waiting list only for encrypted communities.
+    c.write_status(&[(&bob.id, c.clock.now(), &["general", "files"])]).await;
+    owner.settle().await;
+    let completed = owner
+        .engine
+        .complete_invites(&c.space, std::slice::from_ref(&bob.id), &());
+    assert_eq!(completed.await.unwrap(), []);
+    assert_eq!(membership_in(&c.owner, c.room("general"), &bob.id).await, None);
+    assert_eq!(owner.rules(&c), OPEN);
+}
+
+#[tokio::test]
+async fn a_community_seen_encrypted_never_counts_as_open_again() {
+    let mut c = Community::new("approval").await;
+    let carol = c.insider("carol").await;
+
+    // The server says anyone may join, which a community that asked for
+    // approval cannot go back to.
+    c.show_settings(settings("open")).await;
+    carol.settle().await;
+    assert_eq!(carol.view(&c).join_mode, Some(events::JoinMode::Open));
+    assert!(carol.shown_encrypted(&c));
+
+    // After a restart the device reads the space again, and still knows. A
+    // channel it is joined to only now gets the rule as well.
+    let carol = carol.restart(&c).await;
+    carol.engine.start().await.unwrap();
+    assert_eq!(carol.view(&c).join_mode, Some(events::JoinMode::Open));
+    assert!(carol.shown_encrypted(&c));
+    assert_eq!(carol.rules(&c), ENCRYPTED);
+    let news = c.create_channel("news").await;
+    c.write_status(&[]).await;
+    c.server.force_join(&news, &carol.id).unwrap();
+    carol.settle().await;
+    assert_eq!(carol.client.key_rule(&news), Some(KeyRule::Community));
+}
+
+#[tokio::test]
+async fn a_community_that_took_an_application_counts_as_encrypted() {
+    let c = Community::new("approval").await;
+    let dave = c.member("dave").await;
+    // The device sees none of the settings before it is let in, but a
+    // community that can be applied to asks for approval.
+    dave.engine.apply(c.here(), None).await.unwrap();
+    c.show_settings(settings("open")).await;
+    c.owner.invite(&c.space, &dave.id).await.unwrap();
+    dave.settle().await;
+    assert_eq!(dave.view(&c).join_mode, Some(events::JoinMode::Open));
+    assert!(dave.shown_encrypted(&c));
+    // The server joins the member to the channels, as in an open community.
+    c.reconcile_join(&dave.id);
+    dave.settle().await;
+    assert_eq!(dave.rules(&c), ENCRYPTED);
+}
+
+#[tokio::test]
+async fn a_channel_moved_into_an_open_community_stays_encrypted() {
+    let mut c = Community::new("approval").await;
+    let carol = c.insider("carol").await;
+    let general = c.room("general").clone();
+
+    // The server takes the member out of the channel, the channel out of the
+    // community, and lets the member join the community anew, ...
+    c.service.kick(&general, &carol.id, None).await.unwrap();
+    carol.settle().await;
+    c.rooms.remove("general");
+    c.write_status(&[]).await;
+    c.service.kick(&c.space, &carol.id, None).await.unwrap();
+    carol.settle().await;
+    c.server.force_join(&c.space, &carol.id).unwrap();
+    carol.settle().await;
+    // ... and shows it in an open one it made up.
+    let mut open = Community::on(c.server.clone(), c.clock.clone(), "open").await;
+    open.rooms = BTreeMap::from([("general".to_owned(), general.clone())]);
+    open.write_status(&[]).await;
+    c.server.force_join(&open.space, &carol.id).unwrap();
+    c.server.force_join(&general, &carol.id).unwrap();
+    carol.settle().await;
+    assert_eq!(carol.access(&open, "general"), full());
+    assert!(!carol.shown_encrypted(&open));
+
+    let carol = carol.restart(&c).await;
+    carol.engine.start().await.unwrap();
+    assert_eq!(carol.client.key_rule(&general), Some(KeyRule::Community));
+}
+
+#[tokio::test]
+async fn channels_count_as_encrypted_while_the_settings_cannot_be_read() {
+    let c = Community::new("open").await;
+    c.show_settings(StateEvent::new(events::SETTINGS, json!({ "v": 99 })))
+        .await;
+    let alice = c.member("alice").await;
+    alice.engine.join(c.here()).await.unwrap();
+    c.reconcile_join(&alice.id);
+    alice.settle().await;
+    assert_eq!(alice.view(&c).join_mode, None);
+    assert_eq!(alice.rules(&c), ENCRYPTED);
+}
+
+#[tokio::test]
+async fn a_restart_sets_the_key_rules_of_a_dissolved_community_too() {
+    let c = Community::new("approval").await;
+    let erin = c.insider("erin").await;
+    c.service
+        .send_state(
+            &c.space,
+            StateEvent::new(
+                events::DISSOLVED,
+                json!({ "v": 1, "dissolved_ts": c.clock.now().as_millis() }),
+            ),
+        )
+        .await
+        .unwrap();
+    erin.settle().await;
+    assert!(matches!(erin.view(&c).state, CommunityState::Dissolved { .. }));
+
+    let erin = erin.restart(&c).await;
+    assert_eq!(erin.rules(&c), OPEN);
+    erin.engine.start().await.unwrap();
+    assert_eq!(erin.rules(&c), ENCRYPTED);
+}
+
+#[tokio::test]
 async fn the_archive_keeps_the_community_while_the_server_is_away() {
     let c = Community::new("open").await;
     let alice = c.member("alice").await;
@@ -937,9 +1129,11 @@ async fn the_archive_keeps_the_community_while_the_server_is_away() {
 
 #[tokio::test]
 async fn key_rule_alerts_reach_the_user() {
-    let c = Community::new("open").await;
+    let c = Community::new("approval").await;
     let alice = c.member("alice").await;
-    alice.engine.join(c.here()).await.unwrap();
+    alice.engine.apply(c.here(), None).await.unwrap();
+    c.owner.invite(&c.space, &alice.id).await.unwrap();
+    alice.settle().await;
     c.reconcile_join(&alice.id);
     let updates = alice.settle().await;
     // The fake service account has a device, which the real one never has.

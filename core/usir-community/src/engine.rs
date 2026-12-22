@@ -24,7 +24,8 @@
 //!   admin.
 //! - It sets [`KeyRule::Community`] on every channel the member is in, after
 //!   each start and each join, so that the service account never gets a
-//!   room key, and passes the rule's alerts on for the user.
+//!   room key, and passes the rule's alerts on for the user. The channels
+//!   of an open community get no rule: they are not encrypted.
 //! - When the member joins a room it does not know, it checks whether the
 //!   room is a community's space and follows it if so, for example after an
 //!   invitation was accepted outside the engine.
@@ -34,6 +35,14 @@
 //! members, and the member's own state in each channel. After a restart
 //! [`Engine::start`] reads them back, reads each space again and sets the key
 //! rules anew; a space it cannot read keeps what the archive had.
+//!
+//! A community that asked for approval or an invitation once stays encrypted
+//! for good (R09-11). The engine keeps that it saw one do so
+//! ([`SpaceState::encrypted`]) and which channels it had, also over
+//! restarts. From then on it believes no server that says anyone may join,
+//! or that lists a channel in an open community: the server would only have
+//! to withhold the channel's encryption too, and the member's messages would
+//! go out readable for it.
 //!
 //! One operation runs at a time, so that reading a space never overwrites a
 //! change that a sync item brought meanwhile. [`Engine::handle`] may wait
@@ -251,7 +260,22 @@ impl Followed {
     fn remote(&self, me: &UserId) -> bool {
         me.server_name() != Some(self.community.server_name.as_str())
     }
+
+    /// Whether `room` is a channel of the community: its space lists it, or
+    /// did while the member was invited to it or in it.
+    fn has_channel(&self, room: &RoomId) -> bool {
+        let mut listed = self.space.status.iter().flat_map(|s| s.channels.values());
+        self.channels.contains_key(room) || listed.any(|r| r == room)
+    }
 }
+
+/// The member's state in a channel nothing is known of yet.
+const UNKNOWN_CHANNEL: ChannelState = ChannelState {
+    membership: None,
+    joined_at: None,
+    joined_via: JoinedVia::Reconciler,
+    unread: 0,
+};
 
 #[derive(Default)]
 struct Inner {
@@ -367,8 +391,12 @@ struct Inviting {
 }
 
 impl Inviting {
-    /// The invitations the entry `entry` of the waiting list names.
+    /// The invitations the entry `entry` of the waiting list names. Nobody
+    /// waits for any in an open community.
     fn waited_for(&self, entry: &PendingInvite) -> Vec<PlannedInvite> {
+        if !self.encrypted {
+            return Vec::new();
+        }
         invites::invites_for_waiting(&self.order, entry, self.history_visible)
     }
 }
@@ -515,6 +543,11 @@ impl Engine {
                 spaces.push(space);
             }
             inner.reindex();
+        }
+        // Before anything that needs the server: until then the member can
+        // write in no encrypted channel.
+        for space in &spaces {
+            self.ensure_key_rules(space).await;
         }
         let mut updates: Vec<Update> = spaces.iter().cloned().map(Update::Changed).collect();
         for space in &spaces {
@@ -1453,7 +1486,7 @@ impl Engine {
             changed |= self.probe(space, &room).await;
         }
 
-        let (accept, join, server, rules) = {
+        let (accept, join, server) = {
             let inner = self.lock();
             let Some(f) = inner.followed.get(space) else {
                 return Ok(Vec::new());
@@ -1476,12 +1509,7 @@ impl Engine {
             } else {
                 Vec::new()
             };
-            let rules: Vec<RoomId> = listed
-                .iter()
-                .filter(|c| state(&c.room) == Some(Membership::Join))
-                .map(|c| c.room.clone())
-                .collect();
-            (accept, join, f.community.server_name.clone(), rules)
+            (accept, join, f.community.server_name.clone())
         };
 
         let service = self.lock().followed.get(space).and_then(|f| f.space.service.clone());
@@ -1501,9 +1529,7 @@ impl Engine {
             self.join_on_their_own(space, &server, &join).await;
             changed = true;
         }
-        for room in rules {
-            self.ensure_key_rule(&room).await;
-        }
+        self.ensure_key_rules(space).await;
         if changed {
             self.persist(space).await?;
             Ok(vec![Update::Changed(space.clone())])
@@ -1561,12 +1587,41 @@ impl Engine {
         }
     }
 
-    /// Sets the key rule of a channel unless it has one. Until the gateway
-    /// knows the room this fails, and sending there fails closed; the next
-    /// event of the room tries again.
+    /// The key rule of a channel. None in an open community, whose channels
+    /// are not encrypted. While the settings cannot be read, the channel
+    /// counts as encrypted; so does one that several communities have or
+    /// had, unless all of them are open.
+    fn key_rule(&self, room: &RoomId) -> Option<KeyRule> {
+        let inner = self.lock();
+        let mut of = inner.followed.values().filter(|f| f.has_channel(room));
+        (!of.all(|f| f.space.unencrypted())).then_some(KeyRule::Community)
+    }
+
+    /// Sets the key rule of a channel unless it has the right one. Until the
+    /// gateway knows the room this fails, and sending there fails closed;
+    /// the next event of the room tries again.
     async fn ensure_key_rule(&self, room: &RoomId) {
-        if self.matrix.key_rule(room).is_none() {
-            let _ = self.matrix.set_key_rule(room, KeyRule::Community).await;
+        if let Some(rule) = self.key_rule(room)
+            && self.matrix.key_rule(room).as_ref() != Some(&rule)
+        {
+            let _ = self.matrix.set_key_rule(room, rule).await;
+        }
+    }
+
+    /// Sets the key rules of every channel of `space` the member is in.
+    async fn ensure_key_rules(&self, space: &RoomId) {
+        let rooms: Vec<RoomId> = {
+            let inner = self.lock();
+            let channels = inner.followed.get(space).map(|f| &f.channels);
+            channels
+                .into_iter()
+                .flatten()
+                .filter(|(_, state)| state.membership == Some(Membership::Join))
+                .map(|(room, _)| room.clone())
+                .collect()
+        };
+        for room in rooms {
+            self.ensure_key_rule(&room).await;
         }
     }
 
@@ -1860,7 +1915,7 @@ impl Engine {
         let chat_since = self.clock.now().saturating_sub(retention);
         flows::send_invites(batch, planned, |p| {
             let wanted = self.sees_through(space, user);
-            let (matrix, room, user) = (self.matrix.clone(), p.channel.room.clone(), user.clone());
+            let room = p.channel.room.clone();
             let share = p.share_history;
             let since = match p.channel.kind {
                 ChannelKind::Chat => chat_since,
@@ -1871,12 +1926,10 @@ impl Engine {
                     return Err(gone());
                 }
                 if !share {
-                    return matrix.invite(&room, &user).await;
+                    return self.matrix.invite(&room, user).await;
                 }
-                if matrix.key_rule(&room).is_none() {
-                    let _ = matrix.set_key_rule(&room, KeyRule::Community).await;
-                }
-                matrix.invite_with_history(&room, &user, since).await
+                self.ensure_key_rule(&room).await;
+                self.matrix.invite_with_history(&room, user, since).await
             }
         })
         .await
@@ -1892,13 +1945,16 @@ impl Engine {
     }
 
     /// Reads the whole space. The engine's state of the space is replaced,
-    /// the member's own channel states stay.
+    /// except that it was seen encrypted; the member's own channel states
+    /// stay.
     async fn load_space(&self, space: &RoomId) -> Result<()> {
         let state = self.matrix.room_state(space).await?;
         let mut inner = self.lock();
         if let Some(f) = inner.followed.get_mut(space) {
             let service = f.space.service.clone();
+            let seen_encrypted = f.space.seen_encrypted;
             f.space = SpaceState::from_entries(state.iter().filter_map(StateEntry::from_event), service);
+            f.space.seen_encrypted |= seen_encrypted;
             f.loaded = true;
         }
         inner.reindex();
@@ -1918,6 +1974,8 @@ impl Engine {
         if before == Some(membership) {
             return;
         }
+        // Only a community that asks for approval can be applied to.
+        f.space.seen_encrypted |= membership == Membership::Knock;
         let member = f.space.members.entry(me.clone()).or_insert_with(|| SpaceMember {
             membership,
             display_name: None,
@@ -1940,10 +1998,14 @@ impl Engine {
     }
 
     /// The member joined the space again: what happened in the channels
-    /// before no longer counts, as for the reconciler (ADR 0002).
+    /// before no longer counts, as for the reconciler (ADR 0002). That they
+    /// were its channels does ([`Followed::has_channel`]).
     fn new_membership_period(f: &mut Followed) {
-        f.channels
-            .retain(|_, s| !matches!(s.membership, Some(Membership::Leave | Membership::Ban)));
+        for state in f.channels.values_mut() {
+            if matches!(state.membership, Some(Membership::Leave | Membership::Ban)) {
+                *state = UNKNOWN_CHANNEL;
+            }
+        }
         f.loaded = false;
     }
 
@@ -1980,12 +2042,7 @@ impl Engine {
         let Some(f) = inner.followed.get_mut(space) else {
             return;
         };
-        let state = f.channels.entry(room.clone()).or_insert(ChannelState {
-            membership: None,
-            joined_at: None,
-            joined_via: JoinedVia::Reconciler,
-            unread: 0,
-        });
+        let state = f.channels.entry(room.clone()).or_insert(UNKNOWN_CHANNEL);
         if membership == Membership::Join {
             if state.membership != Some(Membership::Join) {
                 state.joined_via = JoinedVia::Reconciler;
