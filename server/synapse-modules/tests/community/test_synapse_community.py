@@ -10,12 +10,15 @@ contracts/errors/. Federation is covered by the two-server tests of the dev envi
 
 from __future__ import annotations
 
+import hashlib
 import time
 import urllib.parse
 from collections.abc import Iterator
 from typing import Any
 
 import pytest
+from canonicaljson import encode_canonical_json
+from unpaddedbase64 import encode_base64
 from wp2_synapse import (
     NS,
     SERVER_NAME,
@@ -70,6 +73,54 @@ def test_a_new_community_has_its_space_and_three_channels(synapse: Synapse) -> N
     general = owner.state(channels["general"])
     assert general[("m.room.retention", "")]["content"] == {"max_lifetime": 90 * 86_400_000}
     assert ("m.room.retention", "") not in owner.state(channels["announcements"])
+
+
+def room_id_from(create: dict[str, Any]) -> str:
+    """The room ID that a creation event of room version 12 stands for, worked out as an
+    app does it: from what the client-server API returns and the fields that never vary."""
+    event = {
+        "type": "m.room.create",
+        "state_key": "",
+        "sender": create["sender"],
+        "content": create["content"],
+        "origin_server_ts": create["origin_server_ts"],
+        "auth_events": [],
+        "prev_events": [],
+        "depth": 1,
+    }
+    event["hashes"] = {
+        "sha256": encode_base64(hashlib.sha256(encode_canonical_json(event)).digest())
+    }
+    return "!" + encode_base64(hashlib.sha256(encode_canonical_json(event)).digest(), urlsafe=True)
+
+
+def test_the_room_ids_prove_which_channels_belong_to_a_community(synapse: Synapse) -> None:
+    owner = login(synapse, "witness")
+    space_id, channels = create(owner, join_mode="approval")
+    space = owner.state(space_id)[("m.room.create", "")]
+    assert room_id_from(space) == space_id
+    assert space["content"][f"{NS}.origin"] == {"v": 1, "encrypted": True}
+    kinds = {"general": "chat", "announcements": "announcement", "files": "files"}
+    for key, room_id in channels.items():
+        created = wait_for(
+            f"the witness in {key}",
+            lambda room_id=room_id: (
+                owner.state(room_id) if room_id in owner.joined_rooms() else None
+            ),
+        )[("m.room.create", "")]
+        assert room_id_from(created) == room_id
+        assert created["sender"] == space["sender"]
+        origin = created["content"][f"{NS}.origin"]
+        assert origin == {
+            "v": 1,
+            "space_id": space_id,
+            "key": key,
+            "kind": kinds[key],
+            "encrypted": True,
+        }
+        # A server cannot pass the room off as another community's channel.
+        origin["space_id"] = "!another"
+        assert room_id_from(created) != room_id
 
 
 def test_members_follow_the_space_and_a_mute_silences_them(synapse: Synapse) -> None:

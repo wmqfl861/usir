@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "field.org.usir.cause",
-  "description": "Extra field org.usir.cause on membership and power-level events sent by the reconciler: the event that caused the action. Apps mark membership changes without an admin cause as done by the server operator. An operator acting in the name of an owner or admin produces a cause that this marker cannot tell apart. With error, the action is a leave event that undoes a join, the one in event_id: a server lets its own users' joins fail with an error code, but learns of some joins only once they happened. The community's server removes a member of another server who joined a full community; a member's own server lets the member leave a community of another server when the account is in as many communities as it may be.",
+  "description": "Extra field org.usir.cause on membership and power-level events sent by the reconciler: the event that caused the action. Apps mark membership changes without an admin cause as done by the server operator. An operator acting in the name of an owner or admin produces a cause that this marker cannot tell apart. With error, the action is a leave event that undoes a join, the one in event_id, right after the join or long after it: a server lets its own users' joins fail with an error code, but learns of some joins only once they happened, and it can block a server or a community that people have already joined. The community's server removes a member of another server who joined a full community, or whose server it blocks. A member's own server lets the member leave a community of another server when the account is in as many communities as it may be, or when it blocks that community or its server.",
   "x-usir": {
     "owner": "wp2",
     "kind": "field",
@@ -22,14 +22,14 @@
       "$ref": "../defs.schema.json#/$defs/event_id"
     },
     "error": {
-      "description": "Only on a leave event that undoes a join: the error the join would have failed with, as contracts/errors describes it. The app shows it to the user whose join was undone instead of a removal by an admin.",
+      "description": "Only on a leave event that undoes a join: the error that the join would have failed with, or fails with now, as contracts/errors describes it. The app shows it to the user whose join was undone instead of a removal by an admin.",
       "type": "object",
       "required": [
         "errcode"
       ],
       "properties": {
         "errcode": {
-          "description": "USIR_COMMUNITY_LIMIT_EXCEEDED is the only one so far.",
+          "description": "So far USIR_COMMUNITY_LIMIT_EXCEEDED, USIR_GOVERNANCE_SERVER_BLOCKED and USIR_GOVERNANCE_COMMUNITY_BLOCKED; with any other code the app says that the join was undone, without a reason. A governance code states a decision by the operator of the server that sent the event. Sent by the community's service account: the community's server blocks the member's server, or does not interoperate with it. Sent in the member's own name: the member's server blocks the community, or its server, or does not interoperate with that server.",
           "type": "string",
           "pattern": "^USIR_[A-Z0-9]+(_[A-Z0-9]+)*$"
         },
@@ -60,6 +60,13 @@
         "errcode": "USIR_COMMUNITY_LIMIT_EXCEEDED",
         "limit": "members",
         "max": 5000
+      }
+    },
+    {
+      "v": 1,
+      "event_id": "$Cb3dEf6hIj9lMn2pQr5tUv8xYz1BcD4fGh7jKl0nOp3",
+      "error": {
+        "errcode": "USIR_GOVERNANCE_SERVER_BLOCKED"
       }
     }
   ]

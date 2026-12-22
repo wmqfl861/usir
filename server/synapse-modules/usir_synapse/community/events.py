@@ -33,6 +33,8 @@ APPLICATION_CLOSED = f"{NAMESPACE}.community.application_closed"
 CAUSE_FIELD = f"{NAMESPACE}.cause"
 #: Extra field on file messages in a files channel.
 FILE_FIELD = f"{NAMESPACE}.file"
+#: Extra field in the creation event of a space or a channel.
+ORIGIN_FIELD = f"{NAMESPACE}.origin"
 RETENTION = "m.room.retention"
 
 #: Desired-state events and the role their writer needs (``x-usir.writer``).
@@ -480,6 +482,12 @@ def parse_channel_marker(content: Any) -> ChannelMarker:
         key=_match(c["key"], "key", _CHANNEL_KEY_RE),
         kind=_enum(c["kind"], "kind", CHANNEL_KINDS),
     )
+
+
+def origin(*, encrypted: bool, channel: ChannelMarker | None = None) -> dict[str, Any]:
+    """``org.usir.origin`` for the creation event of a space, or of the channel that
+    ``channel`` describes. The room ID is that event's hash, so it holds for good."""
+    return {"v": 1, **(channel.content() if channel else {}), "encrypted": encrypted}
 
 
 # ---------------------------------------------------------------------------
