@@ -20,9 +20,11 @@ ingress checks need. Against the running environment it checks:
    ingress proxies, and messages go both ways;
 6. the ingress proxies: TLS with the dev CA, ``/.well-known/matrix/server``
    answered by the proxy itself (also with its upstream not Synapse), no
-   ``/_synapse/admin`` however it is spelt; through the echo proxy, the client
-   address only on ``/_usir/client/v1/auth/`` and ``/_usir/public/``, and never a
-   forwarding header;
+   ``/_synapse/admin`` or ``/_usir/internal`` however it is spelt; through the
+   echo proxy, the client address only on ``/_usir/client/v1/auth/`` and
+   ``/_usir/public/``, and never a forwarding header; every federation request,
+   however its path is spelt, only after the module was asked, and refused as the
+   module says;
 7. coturn of both servers: an allocation with TURN REST credentials, refused
    with a wrong password; then the relay credentials of each server's module,
    with that server's addresses, on its own coturn (so both use one secret), and
@@ -35,7 +37,9 @@ ingress checks need. Against the running environment it checks:
    module chose;
 10. the back end on hs1: a login link from its command line (``env.sh admin``),
    refused from another origin, exchanged once for a session cookie with the
-   contract's attributes, the session's actor, and logging out; then its pages
+   contract's attributes, the session's actor, and logging out; a server put on
+   the block list and taken off again, whose federation requests hs1's ingress
+   refuses in between; then its pages
    (web/admin) at ``/admin/`` through both ingress proxies: the security
    headers, ``index.html`` never cached, the hashed files of ``assets/`` cached
    for good, and ``/admin`` redirected to ``/admin/``;
@@ -470,21 +474,31 @@ def ingress_get(
         return resp.status, raw.decode(errors="replace")
 
 
-ADMIN_SPELLINGS = (
-    "/_synapse/admin/v1/server_version",
-    "/_synapse/%61dmin/v1/server_version",
-    "/_synapse//admin/v1/server_version",
-    "/_SYNAPSE/admin/v1/server_version",
-    "/_synapse/./admin/v1/server_version",
-    "/_synapse/x/../admin/v1/server_version",
-    "/_synapse%2fadmin/v1/server_version",
-    "//_synapse/admin/v1/server_version",
-)
+def spellings(path: str) -> tuple[str, ...]:
+    """Ways to write a path that a proxy might take for another one."""
+    _, first, second, rest = path.split("/", 3)
+    return (
+        path,
+        f"/{first}/%{ord(second[0]):02x}{second[1:]}/{rest}",
+        f"/{first}//{second}/{rest}",
+        f"/{first.upper()}/{second}/{rest}",
+        f"/{first}/./{second}/{rest}",
+        f"/{first}/x/../{second}/{rest}",
+        f"/{first}%2f{second}/{rest}",
+        f"//{first}/{second}/{rest}",
+    )
+
+
+#: What the proxies ask the module before they pass a federation request on.
+FEDERATION_CHECK = "/_usir/internal/v1/federation_check"
+#: What they answer 404 to, though their upstream has it.
+NOT_FORWARDED = ("/_synapse/admin/v1/server_version", FEDERATION_CHECK)
 
 
 def check_ingress(tls: ssl.SSLContext) -> None:
-    status, _ = http_json("GET", f"{HS1}/_synapse/admin/v1/server_version", expect=None)
-    check(status == 200, "the admin API should answer on the direct port, to compare with")
+    for path in NOT_FORWARDED:
+        status, _ = http_json("GET", HS1 + path, expect=None)
+        check(status == 200, f"{path} should answer on the direct port, to compare with: {status}")
     for server_name, port in INGRESS.items():
         status, versions = ingress_get(tls, port, server_name, "/_matrix/client/versions", {})
         check(status == 200 and "versions" in versions, f"{server_name}: {status} {versions}")
@@ -493,10 +507,13 @@ def check_ingress(tls: ssl.SSLContext) -> None:
             wellknown == {"m.server": f"{server_name}:443"},
             f"{server_name}: unexpected /.well-known/matrix/server {wellknown}",
         )
-        for path in ADMIN_SPELLINGS:
+        for path in (spelt for path in NOT_FORWARDED for spelt in spellings(path)):
             status, body = ingress_get(tls, port, server_name, path, {})
             check(status == 404, f"{server_name}{path} must be 404, got {status}: {body}")
-    print("ok   ingress: TLS with the dev CA, well-known, no /_synapse/admin however spelt")
+    print(
+        "ok   ingress: TLS with the dev CA, well-known, no /_synapse/admin and no"
+        " /_usir/internal however spelt"
+    )
 
     spoofed = {
         "X-Usir-Client-Address": "203.0.113.7",
@@ -507,18 +524,23 @@ def check_ingress(tls: ssl.SSLContext) -> None:
         "X-Real-IP": "203.0.113.10",
     }
 
-    def echoed(path: str) -> dict[str, str]:
+    def echo(path: str, headers: dict[str, str]) -> tuple[int, Any]:
         try:
-            status, body = ingress_get(tls, ECHO_PORT, ECHO_NAME, path, spoofed)
+            return ingress_get(tls, ECHO_PORT, ECHO_NAME, path, headers)
         except OSError as err:
             raise SmokeError(
                 f"echo proxy unreachable ({err}); run the smoke test with tools/dev/env.sh smoke"
             ) from err
-        check(status == 200 and body.get("path") == path, f"echo of {path}: {status} {body}")
-        headers = body["headers"]
+
+    def not_leaked(what: str, headers: dict[str, str]) -> None:
         leaked = [name for name in (*FORWARDING_HEADERS, "x-real-ip") if name in headers]
-        check(not leaked, f"{path}: the proxy forwards {leaked}")
-        return headers
+        check(not leaked, f"{what}: the proxy forwards {leaked}")
+
+    def echoed(path: str) -> dict[str, str]:
+        status, body = echo(path, spoofed)
+        check(status == 200 and body.get("path") == path, f"echo of {path}: {status} {body}")
+        not_leaked(path, body["headers"])
+        return body["headers"]
 
     for path in ("/_usir/client/v1/auth/x", "/_usir/public/v1/x"):
         address = echoed(path).get("x-usir-client-address", "")
@@ -539,6 +561,34 @@ def check_ingress(tls: ssl.SSLContext) -> None:
     ):
         check("x-usir-client-address" not in echoed(path), f"{path}: carries the client address")
     print("ok   ingress: client address only on /auth/ and /_usir/public/, no forwarding headers")
+
+    # Before a federation request the proxy asks its upstream, which here refuses on
+    # demand (fakes.py): the refusal comes back as it is and shows what was asked.
+    named = {**spoofed, "Authorization": 'X-Matrix origin="blocked.usir.test"'}
+    federation = "/_matrix/federation/v1/version"
+    for path in spellings(federation):
+        status, asked = echo(path, {**named, "X-Fakes-Check-Status": "403"})
+        check(
+            status == 403 and (asked.get("method"), asked.get("path")) == ("GET", FEDERATION_CHECK),
+            f"{path} reaches Synapse without the module being asked: {status} {asked}",
+        )
+        headers = asked["headers"]
+        check(
+            headers.get("authorization") == named["Authorization"],
+            f"{path}: the module is asked without the Authorization header: {sorted(headers)}",
+        )
+        not_leaked(f"the question before {path}", headers)
+        about = ("x-usir-client-address", "x-forwarded-method", "x-forwarded-uri")
+        extra = [name for name in about if name in headers]
+        check(not extra, f"the question before {path} carries {extra}")
+    status, _ = echo(federation, {**named, "X-Fakes-Check-Status": "503"})
+    check(status == 503, f"the module being out of service must stay a 503, got {status}")
+    status, body = echo("/_matrix/key/v2/server", {**named, "X-Fakes-Check-Status": "403"})
+    check(
+        status == 200 and body.get("path") == "/_matrix/key/v2/server",
+        f"the signing keys must be there for every server: {status} {body}",
+    )
+    print("ok   ingress: federation only after the module was asked, its refusal passed back")
 
     # The proxy answers the well-known itself, so that it does not fail while
     # Synapse restarts: the echo proxy's upstream would answer with the request.
@@ -879,11 +929,15 @@ def check_phone_login() -> None:
 
 
 def admin_request(
-    method: str, body: Any = None, cookie: str | None = None, origin: str | None = None
+    method: str,
+    body: Any = None,
+    cookie: str | None = None,
+    origin: str | None = None,
+    path: str = ADMIN_SESSION,
 ) -> tuple[int, Any, list[str]]:
-    """A call to hs1's admin session endpoint: status, answer and Set-Cookie headers."""
+    """A call to hs1's admin API: status, answer and Set-Cookie headers."""
     data = None if body is None else json.dumps(body).encode()
-    req = urllib.request.Request(HS1 + ADMIN_SESSION, data=data, method=method)
+    req = urllib.request.Request(HS1 + path, data=data, method=method)
     if data is not None:
         req.add_header("Content-Type", "application/json")
     if cookie is not None:
@@ -911,7 +965,41 @@ def admin_link() -> str:
     return lines[0].strip()
 
 
-def check_admin_session() -> None:
+def check_blocked_server(tls: ssl.SSLContext, cookie: str, local: Client, remote: Client) -> None:
+    """hs1's ingress refuses a server for as long as it is on hs1's block list."""
+    # Nobody's name. Blocking hs2 would make hs1's users leave the rooms they share with
+    # it, also those of whoever works with this environment; WP10's
+    # tests/e2e/wp10/server_blocking.py does that.
+    name = "blocked.usir.test"
+    entry = f"/_usir/admin/v1/blocked_servers/{name}"
+
+    def asks() -> tuple[int, Any]:
+        header = f'X-Matrix origin="{name}",key="ed25519:smoke",sig="AAAA"'
+        path = "/_matrix/federation/v1/version"
+        status, body = ingress_get(
+            tls, INGRESS["hs1.usir.test"], "hs1.usir.test", path, {"Authorization": header}
+        )
+        return status, body.get("errcode") if isinstance(body, dict) else body
+
+    unsigned = (401, "M_UNAUTHORIZED")
+    check(asks() == unsigned, f"a request nobody signed should reach Synapse: {asks()}")
+    try:
+        status, answer, _ = admin_request("PUT", {"v": 1}, cookie, path=entry)
+        check(status == 200, f"blocking {name}: {status} {answer}")
+        check(
+            asks() == (403, "USIR_GOVERNANCE_SERVER_BLOCKED"),
+            f"a blocked server is not refused at hs1's ingress: {asks()}",
+        )
+        # A signed request of hs2, through the same ingress.
+        remote.request("GET", f"/_matrix/client/v3/profile/{quote(local.user_id)}")
+    finally:
+        status, answer, _ = admin_request("DELETE", cookie=cookie, path=entry)
+    check(status == 200, f"unblocking {name}: {status} {answer}")
+    check(asks() == unsigned, f"an unblocked server is still refused: {asks()}")
+    print("ok   hs1.usir.test: a server on the block list refused at the ingress, hs2 not")
+
+
+def check_admin_session(tls: ssl.SSLContext, local: Client, remote: Client) -> None:
     link = admin_link()
     base, _, token = link.partition("#link=")
     check(base == f"{HS1}/admin/", f"the login link points at {base}, not {HS1}/admin/")
@@ -946,6 +1034,7 @@ def check_admin_session() -> None:
         status == 200 and who.get("actor") == "smoke",
         f"the session is not the link's: {status} {who}",
     )
+    check_blocked_server(tls, cookie, local, remote)
     status, _, cleared = admin_request("DELETE", cookie=cookie)
     check(status == 200, f"logging out: {status}")
     check(any("max-age=0" in c.lower() for c in cleared), "logging out did not clear the cookie")
@@ -1069,7 +1158,7 @@ def run(local_dir: Path, wait_s: float) -> None:
     check_oidc(suffix)
     check_email_login(suffix)
     check_phone_login()
-    check_admin_session()
+    check_admin_session(tls, alice, carol)
     check_admin_pages(tls)
     check_directory({"hs1.usir.test": alice, "hs2.usir.test": carol}, suffix)
 

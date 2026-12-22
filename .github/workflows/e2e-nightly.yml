@@ -140,6 +140,15 @@ jobs:
       - name: directory administration (WP10)
         if: ${{ !cancelled() && steps.up.outcome == 'success' }}
         run: python tests/e2e/wp10/directory_admin.py
+      # WP10: hs1 blocks hs2 and unblocks it: hs1's ingress refuses hs2's requests
+      # meanwhile and nobody else's, what waited arrives afterwards, and what
+      # blocking cannot stop (tests/e2e/wp10/README.md); 46 checks, about 30 s.
+      # It restarts hs1 first. hs1's users leave the rooms they share with hs2,
+      # those of earlier suites too, and the entry is taken off the list again,
+      # also when it fails. It prints neither the login link nor the cookie.
+      - name: server blocking (WP10)
+        if: ${{ !cancelled() && steps.up.outcome == 'success' }}
+        run: python tests/e2e/wp10/server_blocking.py
       # Suites that measure the configuration baseline come last: the same
       # environment restarts the homeservers with the baseline's rate limits.
       - name: restart the homeservers with the baseline rate limits

@@ -8,8 +8,11 @@ print a response body that can hold a token.
 # A helper for scripts against the local dev servers: fixed URLs, commands and values.
 # ruff: noqa: S310, S603
 
+import http.client
 import json
 import pathlib
+import socket
+import ssl
 import subprocess
 import time
 import urllib.error
@@ -17,6 +20,7 @@ import urllib.parse
 import urllib.request
 
 HS1, HS2 = "http://127.0.0.1:8008", "http://127.0.0.1:8009"
+INGRESS = {"hs1.usir.test": 8443, "hs2.usir.test": 8444}
 ADMIN = "/_usir/admin/v1"
 ADMIN_COOKIE = "usir_admin_session"
 DIRECTORY = "http://127.0.0.1:8092"
@@ -58,6 +62,35 @@ def req(base, method, path, body=None, token=None, raw=False, cookie=None):
             return e.code, json.loads(content or b"{}")
         except ValueError:
             return e.code, {"raw": content[:200].decode(errors="replace")}
+
+
+class _Ingress(http.client.HTTPSConnection):
+    """A server's ingress proxy on 127.0.0.1, with the server's name in the TLS handshake."""
+
+    def __init__(self, server_name):
+        ca = ROOT / "server/deploy/dev/.local/ca.crt"
+        context = ssl.create_default_context(cafile=str(ca))
+        super().__init__(server_name, INGRESS[server_name], context=context, timeout=30)
+        self._tls = context
+
+    def connect(self):
+        sock = socket.create_connection(("127.0.0.1", self.port), self.timeout)
+        self.sock = self._tls.wrap_socket(sock, server_hostname=self.host)
+
+
+def ingress(server_name, method, path, headers):
+    """What another server gets from this one's ingress proxy: status and error code."""
+    conn = _Ingress(server_name)
+    try:
+        conn.request(method, path, headers={"Host": server_name, **headers})
+        resp = conn.getresponse()
+        raw = resp.read()
+    finally:
+        conn.close()
+    try:
+        return resp.status, json.loads(raw).get("errcode")
+    except ValueError:
+        return resp.status, None
 
 
 def need(step, st, res):
