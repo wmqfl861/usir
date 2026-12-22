@@ -488,9 +488,15 @@ write_manifest() {
   } >"$1"
 }
 
+# Without the devices' one-time keys, as Synapse's documentation of backups says:
+# each is handed out once, and a restored server would hand out again those used
+# since the backup, which nobody can decrypt with any more. The devices upload
+# new ones when they see that the server has none; until then it hands out
+# their fallback keys, which are in the backup.
 dump_database() {
   say "导出数据库"
-  compose exec -T db pg_dump -U synapse -d synapse --format=custom >"$1" ||
+  compose exec -T db pg_dump -U synapse -d synapse --format=custom \
+    --exclude-table-data=e2e_one_time_keys_json >"$1" ||
     die "数据库导出失败：cd $HOME_DIR && docker compose logs db"
   [ -s "$1" ] || die "数据库导出是空的"
 }

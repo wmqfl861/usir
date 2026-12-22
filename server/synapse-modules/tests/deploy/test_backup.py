@@ -577,6 +577,12 @@ def test_a_backup_with_stand_ins_for_docker_and_age(tmp_path: Path, fake_age: Pa
     assert f"备份写好了：{new}" in done.stdout
     # The running database was used as it is.
     assert not [call for call in calls if "up -d" in call or "stop db" in call]
+    # The devices' one-time keys stay out: a restored server would hand them out again.
+    (dumped,) = [call for call in calls if "pg_dump" in call]
+    assert dumped == (
+        "exec -T db pg_dump -U synapse -d synapse --format=custom"
+        " --exclude-table-data=e2e_one_time_keys_json"
+    )
 
 
 def test_a_stopped_database_is_started_and_stopped_again(tmp_path: Path, fake_age: Path) -> None:
@@ -1606,11 +1612,10 @@ def test_the_way_back_after_a_failed_upgrade(tmp_path: Path) -> None:
 def restore_target(
     home: Path, tmp_path: Path, *, backup: Path | None = None, key: Path | None = None
 ) -> subprocess.CompletedProcess[str]:
-    calls = tmp_path / "compose-calls"
     return bash(
         "install.sh",
         ("check_restore_target",),
-        f'compose() {{ echo "$*" >>"{calls}"; }}\ncheck_restore_target\necho ok',
+        "check_restore_target\necho ok",
         env={
             "HOME_DIR": str(home),
             "RESTORE_FILE": str(backup or tmp_path / "backup.tar.age"),
@@ -1652,20 +1657,73 @@ def half_done_restore(home: Path) -> None:
         (home / name).write_text("x")
 
 
+def clear_unfinished_restore(home: Path, calls: Path) -> subprocess.CompletedProcess[str]:
+    calls.touch()
+    return bash(
+        "install.sh",
+        ("clear_unfinished_restore",),
+        f'compose() {{ echo "$*" >>"{calls}"; }}\nclear_unfinished_restore\necho ok',
+        env={"HOME_DIR": str(home)},
+    )
+
+
 @pytest.mark.parametrize("linked", [False, True], ids=["home", "home linked to it"])
 def test_a_half_done_restore_is_cleared_and_done_again(tmp_path: Path, linked: bool) -> None:
-    real = tmp_path / "usir"
+    real, calls = tmp_path / "usir", tmp_path / "compose-calls"
     half_done_restore(real)
+    (real / "compose.yaml").write_text("name: usir\n")
     (real / "lost+found").mkdir()
     home = real
     if linked:
         home = tmp_path / "home"
         home.symlink_to(real)
+    # Checking the target takes the half-done one and leaves it as it is.
     done = restore_target(home, tmp_path)
     assert done.returncode == 0, done.stderr
+    assert (real / ".restore" / "db.dump").exists()
+    done = clear_unfinished_restore(home, calls)
+    assert done.returncode == 0, done.stderr
     assert "上次的恢复没有做完" in done.stdout
+    assert calls.read_text() == "down -v\n"
     assert [path.name for path in real.iterdir()] == ["lost+found"]
     assert home.is_symlink() == linked
+    # Nothing half done there: nothing to clear.
+    (real / ".env").write_text(f"USIR_DOMAIN='{DOMAIN}'\n")
+    assert clear_unfinished_restore(home, calls).stdout == "ok\n"
+    assert (real / ".env").exists()
+    assert calls.read_text() == "down -v\n"
+
+
+def test_another_servers_containers_survive_a_half_done_restore(tmp_path: Path) -> None:
+    """The compose project is always "usir": the ``down`` for a half-done restore would
+    take down a server in another directory too, say the old one, started again after the
+    restore had failed. check_other_install stops before that."""
+    home, other = tmp_path / "usir", tmp_path / "usir.before"
+    half_done_restore(home)
+    (home / "compose.yaml").write_text("name: usir\n")
+    calls = tmp_path / "compose-calls"
+    calls.touch()
+    # The steps of main that this is about, in its order.
+    about = {"check_restore_target", "check_other_install", "clear_unfinished_restore"}
+    steps = [
+        s for s in re.findall(r"^ +(\w+)$", functions("install.sh", "main"), re.M) if s in about
+    ]
+    assert len(steps) == 3
+    done = bash(
+        "install.sh",
+        tuple(steps),
+        f'docker() {{ echo "{other}"; }}\ncompose() {{ echo "$*" >>"{calls}"; }}\n'
+        + "\n".join(steps),
+        env={
+            "HOME_DIR": str(home),
+            "RESTORE_FILE": str(tmp_path / "backup.tar.age"),
+            "BACKUP_KEY": str(tmp_path / "backup_key"),
+        },
+    )
+    assert done.returncode == 1
+    assert f"这台机器上已经在 {other} 装了 U社 服务器" in done.stderr
+    assert calls.read_text() == ""
+    assert (home / ".restore" / "db.dump").exists()
 
 
 def test_a_directory_named_restore_is_no_half_done_restore(tmp_path: Path) -> None:
@@ -1880,7 +1938,12 @@ def test_the_same_server_name_in_capitals_is_the_same(tmp_path: Path, fake_age: 
 
 
 def restore_database(
-    tmp_path: Path, *, up: bool = True, restore: bool = True, analyze: bool = True
+    tmp_path: Path,
+    *,
+    up: bool = True,
+    restore: bool = True,
+    prepare: bool = True,
+    analyze: bool = True,
 ) -> tuple[subprocess.CompletedProcess[str], list[str], Path]:
     """restore_database with a stand-in for docker compose that records its calls."""
     home = tmp_path / "usir"
@@ -1898,7 +1961,8 @@ compose() {{
   echo "$*" >>"{calls}"
   case "$*" in
     *"up -d --wait"*) {answer(up)} ;;
-    *pg_restore*) cat >"{calls}.stdin"; {answer(restore)} ;;
+    *pg_restore*) cat >"{calls}.dump"; {answer(restore)} ;;
+    *psql*) cat >"{calls}.sql"; {answer(prepare)} ;;
     *vacuumdb*) {answer(analyze)} ;;
     *) echo "unexpected: compose $*" >&2; return 1 ;;
   esac
@@ -1908,7 +1972,7 @@ compose() {{
         "install.sh",
         ("restore_database",),
         stand_in + 'restore_database\necho "left=$RESTORE_DIR"',
-        env={"HOME_DIR": str(home), "RESTORE_DIR": str(home / ".restore")},
+        env={"HOME_DIR": str(home), "RESTORE_DIR": str(home / ".restore"), "here": str(DEPLOY)},
     )
     return done, calls.read_text().splitlines(), home
 
@@ -1916,31 +1980,39 @@ compose() {{
 def test_the_database_comes_back_before_synapse_starts(tmp_path: Path) -> None:
     done, calls, home = restore_database(tmp_path)
     assert done.returncode == 0, done.stderr
-    # Only the database runs; the dump goes in in one transaction, then ANALYZE.
+    # Only the database runs; the dump goes in in one transaction, then what the
+    # returning devices need (after-restore.sql), then ANALYZE.
     assert calls == [
         "up -d --wait --wait-timeout 300 db",
         "exec -T db pg_restore -U synapse -d synapse --exit-on-error --single-transaction",
+        "exec -T db psql -U synapse -d synapse --quiet --no-psqlrc --set ON_ERROR_STOP=1",
         "exec -T db vacuumdb -U synapse -d synapse --analyze-only --quiet",
     ]
-    assert (tmp_path / "compose-calls.stdin").read_text() == "PGDMP restored"
+    assert (tmp_path / "compose-calls.dump").read_text() == "PGDMP restored"
+    sql = (DEPLOY / "postgres" / "after-restore.sql").read_text(encoding="utf-8")
+    assert (tmp_path / "compose-calls.sql").read_text(encoding="utf-8") == sql
     assert not (home / ".restore").exists()
     assert not (home / ".restore-unfinished").exists()
     assert done.stdout.endswith("left=\n")
 
 
 @pytest.mark.parametrize(
-    ("failing", "message"),
-    [("up", "数据库没有启动"), ("restore", "数据库没有恢复（见上面 pg_restore 的输出）")],
+    ("failing", "message", "made"),
+    [
+        ("up", "数据库没有启动", 1),
+        ("restore", "数据库没有恢复（见上面 pg_restore 的输出）", 2),
+        ("prepare", "恢复的数据库没有准备好（见上面 psql 的输出）", 3),
+    ],
 )
 def test_a_database_not_restored_leaves_the_restore_to_do_again(
-    tmp_path: Path, failing: str, message: str
+    tmp_path: Path, failing: str, message: str, made: int
 ) -> None:
     done, calls, home = restore_database(tmp_path, **{failing: False})
     assert done.returncode == 1
     assert message in done.stderr
     assert (home / ".restore" / "db.dump").exists()
     assert (home / ".restore-unfinished").exists()
-    assert len(calls) == (1 if failing == "up" else 2)
+    assert len(calls) == made
 
 
 def test_an_analyze_that_fails_is_only_a_note(tmp_path: Path) -> None:

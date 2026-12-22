@@ -3,7 +3,7 @@
 - 负责方：wp1
 - 范围：注册和登录（邮箱验证码、手机验证码、密钥身份、Google 和 Apple 账号）、登录的放行、单设备接管、二次验证和注销、密钥身份更换密钥时服务器做的事、恢复时只登录、按地址限速、后台的登录链接、登录保护口令（第三阶段，只写设计）、服务器的备份和从备份恢复（一键部署的 `bin/backup` 和 `install.sh --restore`）。密钥身份本身（私钥的保管、身份声明和更换链）、设备验证、恢复、备份文件和迁移见 WP4 的威胁模型，私聊协议见 WP5 的。
 - 依据：C3（`contracts/http/client-auth.yaml`、`contracts/http/admin-auth.yaml`），`server/synapse-modules/README.md`，验证报告 [01 登录架构](../verification/01-login-architecture.md)
-- 日期：2026-12-19
+- 日期：2026-12-22
 
 ## 要保护的资产
 
@@ -110,6 +110,7 @@
 | T45 | 恢复旧的备份让之后的变化失效：之后登出或移除的设备的访问令牌重新有效；之后的更换密钥不算了，旧密钥又是当前的密钥，拿着旧种子的人又能登录（T11、T35）；之后的注销、暂停和撤销的邀请码都回到备份时的样子 | F、G（运营者恢复旧的备份时）、D（失误） | 只有运营者能恢复（要本机的 root 和备份的密钥）；恢复只写到空的安装目录；恢复结束时的总结和部署说明写明这些后果，要求用最新的备份 | 见剩余风险 R18 |
 | T46 | 借备份让 root 改写别的文件：在 `--to` 给的目录里预先放下链接（备份正在写的文件名、上次留下的临时文件名），或者把这个目录换成链接，root 跟着链接写进 `/etc/passwd`、密钥文件这类文件，再把它改成只有 root 能读 | I | 备份只写到它和它上面的每一层都属于 root、别人写不进去的目录（上面一层有粘滞位的可以），不是这样就在写任何东西之前停下；往上查到和安装目录共有的那一层为止，安装目录和它上面的目录不查：改得动它们的人已经改得动整个安装（root 照着运行的 `compose.yaml`、加密用的公钥），所以装在运营者自己的账号的目录下面时也照常备份，部署说明写明安装目录和它上面的目录要只有 root 和信任的账号改得动；临时文件用 `mktemp` 新建，名字事先猜不到；上次留下的临时文件不管是什么都只删不跟；写完用 `mv -T` 改名；默认的 `<安装目录>/backups` 只有 root 进得去 | `test_backups_go_only_where_nobody_but_root_can_write`、`test_a_directory_like_tmp_above_the_backups_is_fine`、`test_what_a_run_cut_off_left_is_removed`、`test_an_install_below_a_directory_others_can_change_is_backed_up`、`test_a_backups_directory_others_can_change_stops_the_backup` |
 | T47 | 备份报告做成了却恢复不了：要备份的部分里有符号链接（比如把 `data/synapse` 放到别的磁盘再链接回来，服务器照样运行）、硬链接、管道或者设备文件，或者名字里有换行的文件（Synapse 的进程就建得出来），数据所在的磁盘没有挂上，或者在恢复没有做完、数据库还是空的安装目录里做备份，这样的备份里没有数据，恢复时被拒绝，直到要恢复的那天才知道；升级前的备份也一样，失败后回不去 | D（失误）、I | 导出数据库之前按恢复的规则查要备份的部分，有链接、管道、设备文件就停下并列出来，部署说明写明数据放在别的磁盘上时要挂载；硬链接按普通文件各存一份；名字里的换行在打包的清单和解开后的检查里读法一样，一个名字总是一项，这样的备份照常恢复；打包之后再按同样的规则查一遍打进去的清单，也要有服务器的签名密钥，不对就不留下这个备份；安装目录里有恢复没做完的记号时不备份 | `test_what_a_restore_refuses_stops_the_backup_before_the_dump`、`test_what_went_into_the_archive_is_checked_too`、`test_hard_links_go_in_as_copies`、`test_a_socket_is_left_out`、`test_a_name_with_a_line_break_restores_as_backup_and_verify_said`、`test_a_link_with_a_line_break_in_its_name_is_named_on_one_line`、`test_a_backup_without_the_servers_signing_key_is_not_left`、`test_no_backup_while_a_restore_into_the_home_is_unfinished` |
+| T48 | 恢复之后，设备收不到或者解不开别人新发的消息：备份里的一次性密钥又发出去一次，对方早已用掉、没有私钥了；备份之后同步过的设备记着的位置比恢复后的服务器还靠前，Synapse 当它什么都收到了，恢复以后、它连回来之前别人发的消息被跳过，设备间消息（房间密钥就在里面）没有送到就被删掉 | D（失误） | 备份不带一次性密钥的内容，设备连回来自己补上，补上之前服务器给的是备用密钥（在备份里）；恢复数据库之后、Synapse 启动之前，每条同步流从高出一亿的位置接着走（`server/deploy/postgres/after-restore.sql`），比以前给出过的任何位置都靠前 | `test_a_backup_with_stand_ins_for_docker_and_age`（导出的参数）、`test_the_database_comes_back_before_synapse_starts`、`test_a_restore_moves_every_stream_of_a_sync_token_ahead`（名单对照 Synapse 的代码）；端到端 `tests/e2e/wp1/backup_restore.sh` 里的两台设备（`restore_clients.py`）：带着备份之后的位置回来，恢复之后发的消息和设备间消息都收到，取到的是备用密钥 |
 
 ## 接受的剩余风险
 
@@ -138,7 +139,7 @@
 - Google、Apple：二次验证已做（T34）。第三方账号被停用或转移（Apple 的账号删除和撤销授权的通知）暂不处理，见 R12。
 - 登录保护口令：只存慢哈希（C3 已写定），在线猜测按账号和地址限次数，忘记口令时怎样处理按需求确认。
 - 更换密钥：已做（T35 到 T40、R13 到 R15）。旧密钥在提交更换的那个事务里失效；更换链由 App 发布在身份声明里，服务器只记下每把密钥和引入它的声明，和 WP4 的威胁模型对齐。
-- 服务器的备份、升级前的自动备份和从备份恢复（第三阶段，一键部署的 `bin/backup` 和 `install.sh --restore`）：已做（T43 到 T47、R17 到 R19），攻击者 E 改成拿到备份的人，加了本机上没有特权的用户和程序（攻击者 I）。
+- 服务器的备份、升级前的自动备份和从备份恢复（第三阶段，一键部署的 `bin/backup` 和 `install.sh --restore`）：已做（T43 到 T48、R17 到 R19），攻击者 E 改成拿到备份的人，加了本机上没有特权的用户和程序（攻击者 I）。
 
 ## 后续工作
 

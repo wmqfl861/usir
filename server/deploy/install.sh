@@ -620,11 +620,10 @@ RESTORE_MARK=.restore-unfinished
 # home finds no image to start, rather than one the backup names.
 RESTORED_SETTINGS="DOMAIN TLS SMTP_HOST SMTP_PORT SMTP_SECURITY SMTP_USER MAIL_FROM EVIDENCE_KEY BACKUP_KEY"
 
-# --restore goes into an empty --home only (a new disk's lost+found aside). One
-# that a restore left half done (RESTORE_MARK: the database is not back yet,
-# nothing has run on the restored files) is cleared and done again, so the
-# backup and its key must not be inside it. Only the mark clears it, never a
-# directory that happens to be named .restore.
+# --restore goes into an empty --home only (a new disk's lost+found aside), or
+# into one that a restore left half done, which clear_unfinished_restore then
+# clears: the backup and its key must not be inside it. Only the mark counts,
+# never a directory that happens to be named .restore.
 check_restore_target() {
   [[ $HOME_DIR =~ ^/[A-Za-z0-9._/-]+$ ]] || die "--home 要写成绝对路径，只用字母、数字和 ._/-" 2
   local home file
@@ -636,16 +635,24 @@ check_restore_target() {
   done
   [ ! -e "$HOME_DIR" ] || [ -d "$HOME_DIR" ] || die "$HOME_DIR 不是一个目录" 2
   # "$HOME_DIR/": a --home that is a link to a directory is that directory.
-  if [ -e "$HOME_DIR/$RESTORE_MARK" ]; then
-    say "上次的恢复没有做完：先清掉它写下的东西，从头再来"
-    if [ -f "$HOME_DIR/compose.yaml" ] && command -v docker >/dev/null; then
-      compose down -v >/dev/null 2>&1 || true
-    fi
-    find "$HOME_DIR/" -mindepth 1 -maxdepth 1 ! -name lost+found -exec rm -rf {} +
-  elif [ -e "$HOME_DIR" ] &&
+  if [ ! -e "$HOME_DIR/$RESTORE_MARK" ] && [ -e "$HOME_DIR" ] &&
     [ -n "$(find "$HOME_DIR/" -mindepth 1 -maxdepth 1 ! -name lost+found -print -quit)" ]; then
     die "$HOME_DIR 不是空的。恢复只写到空的安装目录里：原来的服务器先停下、移走（cd $HOME_DIR && docker compose down，再把目录改名），或者用 --home 给另一个目录" 2
   fi
+}
+
+# What a restore that stopped half way left (RESTORE_MARK: the database is not
+# back yet, nothing has run on the restored files) goes, to do it again from the
+# start. After check_other_install only: the compose project is always "usir",
+# so this `down` would also take down the containers of a server in another
+# directory, say the old one, started again after the restore had failed.
+clear_unfinished_restore() {
+  [ -e "$HOME_DIR/$RESTORE_MARK" ] || return 0
+  say "上次的恢复没有做完：先清掉它写下的东西，从头再来"
+  if [ -f "$HOME_DIR/compose.yaml" ]; then
+    compose down -v >/dev/null 2>&1 || true
+  fi
+  find "$HOME_DIR/" -mindepth 1 -maxdepth 1 ! -name lost+found -exec rm -rf {} +
 }
 
 # A run without --restore must not go on from a restore that stopped half way.
@@ -713,10 +720,11 @@ unpack_backup() {
 }
 
 # Into the empty database PostgreSQL makes on its first start, before Synapse
-# can make one of its own, in one transaction: a failure leaves it empty. A
-# dump has no planner statistics, so ANALYZE runs once afterwards. The mark
-# goes last: should this stop in between, the rerun starts over, which is
-# safe as long as Synapse has not run.
+# can make one of its own, in one transaction: a failure leaves it empty.
+# after-restore.sql then prepares it for the devices that come back. A dump has
+# no planner statistics, so ANALYZE runs once afterwards. The mark goes last:
+# should this stop in between, the rerun starts over, which is safe as long as
+# Synapse has not run.
 restore_database() {
   say "恢复数据库"
   compose up -d --wait --wait-timeout 300 db >/dev/null ||
@@ -725,6 +733,9 @@ restore_database() {
     <"$RESTORE_DIR/db.dump"; then
     die "数据库没有恢复（见上面 pg_restore 的输出）。用同样的选项再运行一次会从头再来"
   fi
+  compose exec -T db psql -U synapse -d synapse --quiet --no-psqlrc --set ON_ERROR_STOP=1 \
+    <"$here/postgres/after-restore.sql" >/dev/null ||
+    die "恢复的数据库没有准备好（见上面 psql 的输出）。用同样的选项再运行一次会从头再来"
   compose exec -T db vacuumdb -U synapse -d synapse --analyze-only --quiet >/dev/null ||
     warn "恢复后的 ANALYZE 没有做完。不影响使用，PostgreSQL 会自己补上"
   rm -rf "$RESTORE_DIR"
@@ -1074,6 +1085,7 @@ main() {
   ensure_age
   check_other_install
   if [ -n "$RESTORE_FILE" ]; then
+    clear_unfinished_restore
     unpack_backup
     load_settings
   fi

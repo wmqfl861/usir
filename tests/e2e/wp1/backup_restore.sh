@@ -6,19 +6,22 @@
 #
 #   sudo bash tests/e2e/wp1/backup_restore.sh /tmp/usir-install
 #
-# 1. Marks in the database (an invite code and a tunable) and the hashes of the
-#    server's keys, taken while it runs.
+# 1. Marks in the database (an invite code and a tunable), two accounts with a
+#    device each (restore_clients.py) and the hashes of the server's keys, taken
+#    while it runs.
 # 2. Two backups with bin/backup, the second with --keep 1: one file is left,
 #    readable by root only, with no plain text in it and without the backup key;
 #    --verify passes with the server's key, naming the SHA-256 that the backup
-#    printed, and fails with another key.
+#    printed, and fails with another key. The two accounts write on after it.
 # 3. The server stopped and moved aside. install.sh --restore refuses another
 #    key, and another server name (after unpacking: a half-done restore is
 #    left), then restores into the same --home, clearing the half-done one
 #    first. install.sh ends with its self-check, so exit status 0 means every
 #    check passed. The marks and the keys must be back, the backup key with
-#    them, and no first invite codes handed out again; another --restore into
-#    the home now in use is refused.
+#    them, and no first invite codes handed out again. A device that comes back
+#    with its sync token from after the backup gets what the other one sent since
+#    the restore, and none of its one-time keys is handed out again. Another
+#    --restore into the home now in use is refused.
 # 4. install.sh again as a new version (a made-up revision): it must back up
 #    into backups/before-upgrade first, a backup of the version before, and
 #    install as before.
@@ -62,6 +65,16 @@ setting() {
   sed -n "s/^$1='\\(.*\\)'\$/\\1/p" "$home/.env" | tail -n 1
 }
 
+# clients STEP [CODE]: a step of restore_clients.py, in the Synapse container,
+# whose Python has all it needs. What the steps pass on, access tokens included,
+# stays in $work.
+clients() {
+  compose "$home" exec -T -u 991:991 synapse \
+    python -I -c "$(cat "$root/tests/e2e/wp1/restore_clients.py")" "$@" \
+    <"$work/clients.json" >"$work/clients.new" || fail "两台设备的这一步没有通过：$1（见上面）"
+  mv "$work/clients.new" "$work/clients.json"
+}
+
 # install.sh --restore of the backup into $home with these options; its output
 # goes to the file named first, and the exit status is the script's.
 restore() {
@@ -82,7 +95,9 @@ code=$("$home/bin/usir-admin" invite create --count 1 --max-uses 1 --days 1 --na
 [ -n "$code" ] || fail "邀请码没有发出来"
 "$home/bin/usir-admin" config set relay.daily_mib=1234 >/dev/null
 keys=$(key_hashes "$home")
-pass "备份前留下记号：一个邀请码，relay.daily_mib = 1234"
+echo '{}' >"$work/clients.json"
+clients register "$("$home/bin/usir-admin" invite create --count 1 --max-uses 2 --days 1 --name restore-drill)"
+pass "备份前留下记号：一个邀请码，relay.daily_mib = 1234，两个账号各有一台设备和一段私聊"
 
 # ---- 2. backups ---------------------------------------------------------------------
 "$home/bin/backup" --to "$work/backups" >/dev/null
@@ -115,6 +130,8 @@ if "$home/bin/backup" --verify "$file" --key "$work/other_key" >/dev/null 2>&1; 
 fi
 pass "--verify 用这台服务器的密钥通过，用别的密钥不通过"
 install -m 0400 "$home/secrets/backup_key" "$work/backup_key"
+clients ahead
+pass "备份之后两个账号继续发消息，用掉一个一次性密钥，设备记下的同步位置超过了备份"
 
 # ---- 3. restore -----------------------------------------------------------------------
 compose "$home" down >/dev/null 2>&1
@@ -148,6 +165,8 @@ cmp -s "$home/secrets/backup_key" "$work/backup_key" || fail "恢复后的备份
 "$home/bin/usir-admin" config get relay.daily_mib | grep '= 1234 ' >/dev/null ||
   fail "恢复后 relay.daily_mib 不是备份前设的 1234"
 pass "恢复后邀请码和可调数值都在，密钥、签名密钥和备份的密钥和原来一样，没有再发第一批邀请码"
+clients check
+pass "设备带着备份之后的同步位置回来，恢复之后别人发的消息和设备间消息都收到了，一次性密钥没有再发出去"
 status=0
 restore "$work/refused.log" --backup-key "$work/backup_key" || status=$?
 [ "$status" = 2 ] && grep -q '不是空的' "$work/refused.log" ||
