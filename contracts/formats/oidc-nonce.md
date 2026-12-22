@@ -31,4 +31,4 @@ nonce = base64url( SHA-256( "usir:oidc-reauth:v1" ‖ reauth_id ‖ server_name 
 
 ## 测试向量
 
-`oidc-nonce/nonce.json` 对三组随机数和三个服务器名给出登录的中间结果和最终结果，`oidc-nonce/reauth.json` 给出二次验证的，它的 `refused` 列出不计算随机数的服务器名（原因码 `invalid_server_name`）。
+`oidc-nonce/nonce.json` 对三组随机数和三个服务器名给出登录的中间结果和最终结果，`oidc-nonce/reauth.json` 给出二次验证的；两份的 `refused` 都列出不计算随机数的服务器名（原因码 `invalid_server_name`）。

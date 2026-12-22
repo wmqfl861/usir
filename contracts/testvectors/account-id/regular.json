@@ -100,6 +100,30 @@
       "id": "other-prefix",
       "input": "@xaaaaaaaaaaaaaaaa:hs1.usir.test",
       "error": "not_a_usir_account_id"
+    },
+    {
+      "id": "valid-ipv6",
+      "input": "@uaaaaaaaaaaaaaaaa:[2001:db8::1]:8448",
+      "result": {
+        "kind": "regular",
+        "id_part": "aaaaaaaaaaaaaaaa",
+        "server_name": "[2001:db8::1]:8448"
+      }
+    },
+    {
+      "id": "uppercase-server",
+      "input": "@uaaaaaaaaaaaaaaaa:HS1.usir.test",
+      "error": "invalid_server_name"
+    },
+    {
+      "id": "uppercase-ipv6",
+      "input": "@uaaaaaaaaaaaaaaaa:[2001:DB8::1]:8448",
+      "error": "invalid_server_name"
+    },
+    {
+      "id": "trailing-newline",
+      "input": "@uaaaaaaaaaaaaaaaa:hs1.usir.test\n",
+      "error": "invalid_server_name"
     }
   ]
 }

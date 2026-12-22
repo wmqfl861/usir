@@ -4,7 +4,7 @@
   "license": "AGPL-3.0-only",
   "name": "oidc-nonce/nonce",
   "spec": "contracts/formats/oidc-nonce.md",
-  "description": "Nonce the app gives to Google or Apple: base64url(SHA-256('usir:oidc-nonce:v1' || server nonce (32 bytes) || server name (UTF-8))). The same server nonce gives a different nonce for every server name.",
+  "description": "Nonce the app gives to Google or Apple: base64url(SHA-256('usir:oidc-nonce:v1' || server nonce (32 bytes) || server name (UTF-8))). The same server nonce gives a different nonce for every server name. refused: server names that account-id.md does not allow, for which the app computes no nonce.",
   "cases": [
     {
       "id": "zeros@hs1.usir.test",
@@ -77,6 +77,32 @@
       "preimage_hex": "757369723a6f6964632d6e6f6e63653a7631000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f757369722e6578616d706c65",
       "sha256_hex": "44e58bb2aaaed1bb1ec2463dd2a871ed1febcfe277dfbd57631d86ddd966ca91",
       "nonce": "ROWLsqqu0bsewkY90qhx7R_rz-J3371XYx2G3dlmypE"
+    }
+  ],
+  "refused": [
+    {
+      "id": "upper-case-server-name",
+      "server_nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "server_name": "HS1.usir.test",
+      "error": "invalid_server_name"
+    },
+    {
+      "id": "trailing-newline",
+      "server_nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "server_name": "hs1.usir.test\n",
+      "error": "invalid_server_name"
+    },
+    {
+      "id": "empty-server-name",
+      "server_nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "server_name": "",
+      "error": "invalid_server_name"
+    },
+    {
+      "id": "server-name-with-path",
+      "server_nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "server_name": "hs1.usir.test/x",
+      "error": "invalid_server_name"
     }
   ]
 }

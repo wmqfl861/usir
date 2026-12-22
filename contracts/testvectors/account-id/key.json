@@ -85,6 +85,16 @@
       "id": "uppercase",
       "input": "@Kaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:hs1.usir.test",
       "error": "not_a_usir_account_id"
+    },
+    {
+      "id": "uppercase-server",
+      "input": "@kaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:HS1.usir.test",
+      "error": "invalid_server_name"
+    },
+    {
+      "id": "trailing-newline",
+      "input": "@kaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:hs1.usir.test\n",
+      "error": "invalid_server_name"
     }
   ]
 }
