@@ -1,0 +1,70 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Pipeline for what needs both sides: the core library's tests against the
+# development server (tools/dev/env.sh up) with the Synapse modules of the same
+# commit. Called from ci.yml for a change to either side: the tests expect what
+# the modules do, so a change to the modules alone can break them.
+#
+#   core  the devserver tests of core/: the Matrix conformance suite with the
+#         ciphertext checks of G0 item 4, the relays, the direct chats against
+#         the operator of a server, and communities across two servers
+#
+# It builds the same third-party crates with the same features as the test job
+# of core.yml, so it only reads that job's cache.
+
+name: integration
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_NET_RETRY: "10"
+  RUST_BACKTRACE: short
+
+jobs:
+  core:
+    name: core on the dev server
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+      - run: tools/ci/runner-info.sh
+      - name: system libraries
+        run: dpkg -s libssl-dev pkg-config >/dev/null 2>&1 || (sudo apt-get update && sudo apt-get install -y libssl-dev pkg-config)
+      - name: toolchain
+        working-directory: core
+        run: rustup toolchain install && rustc -vV
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            core/target
+          key: core-test-${{ hashFiles('core/rust-toolchain.toml', 'core/Cargo.lock') }}
+          restore-keys: core-test-
+      - name: build
+        working-directory: core
+        run: cargo test --workspace --locked --features usir-matrix/devserver --test devserver --no-run
+      # Docker Hub rejects the runners' own credentials at times; its images
+      # come anonymously and through Google's mirror of it (see the script).
+      - name: pull Docker Hub images anonymously through mirror.gcr.io
+        run: tools/dev/ci-docker-mirror.sh
+      - name: start the dev environment
+        run: tools/dev/env.sh up
+      - name: test against the development server
+        working-directory: core
+        # Each crate's tests, also after another crate's have failed: they
+        # belong to different work packages.
+        run: cargo test --workspace --locked --no-fail-fast --features usir-matrix/devserver --test devserver
+      - name: server logs
+        if: failure()
+        run: docker compose -f server/deploy/dev/compose.yaml --profile check logs --no-color
+      - name: clean up
+        if: always()
+        run: tools/dev/env.sh reset

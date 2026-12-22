@@ -42,6 +42,7 @@ jobs:
       server: ${{ steps.changes.outputs.server }}
       directory: ${{ steps.changes.outputs.directory }}
       core: ${{ steps.changes.outputs.core }}
+      integration: ${{ steps.changes.outputs.integration }}
       app: ${{ steps.changes.outputs.app }}
       web: ${{ steps.changes.outputs.web }}
       tools: ${{ steps.changes.outputs.tools }}
@@ -140,6 +141,11 @@ jobs:
     if: needs.plan.outputs.core == 'true'
     uses: ./.github/workflows/core.yml
 
+  integration:
+    needs: plan
+    if: needs.plan.outputs.integration == 'true'
+    uses: ./.github/workflows/integration.yml
+
   app:
     needs: plan
     if: needs.plan.outputs.app == 'true'
@@ -162,7 +168,7 @@ jobs:
     # a failure that nobody has to look into, and the newer run waits until a
     # machine has done so.
     if: ${{ !cancelled() }}
-    needs: [plan, policy, contracts, server, directory, core, app, web, tools]
+    needs: [plan, policy, contracts, server, directory, core, integration, app, web, tools]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

@@ -87,9 +87,17 @@ pipelines:
     - tools/ci/android-env.sh
     - tools/ci/prune-cargo-target.sh
     - tools/ci/runner-info.sh
-    # The development server the devserver job tests against.
-    - tools/dev/
+  integration:
+    # The core library's tests against the development server. They expect what
+    # the modules do, so either side can break them: #495 changed what becomes
+    # of a withdrawn application, and its pull request did not run them.
+    - core/
+    - server/synapse-modules/usir_synapse/
+    - server/synapse-modules/usir_synapse_dev/
     - server/deploy/dev/
+    - tools/dev/
+    - tools/ci/runner-info.sh
+    - .github/workflows/integration.yml
   app:
     - app/
     - .github/workflows/app.yml
