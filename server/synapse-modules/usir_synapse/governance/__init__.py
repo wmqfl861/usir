@@ -11,6 +11,8 @@ never keeps users' IP addresses. So far:
   run the U社 module, asked through their ``/version``.
 - ``guard``: the Synapse callbacks that keep the others out (their events soft-failed,
   invites and joins refused), see docs/adr/0004-server-blocking.md.
+- ``ingress``: what the ingress proxy asks before it passes a federation request on, so
+  that it refuses those of blocked servers.
 - ``blocked_communities``: blocking communities created on other servers: this
   server's users cannot join or be invited into their rooms, and directory search
   through this server leaves them out (``ctx.policy``).
@@ -58,7 +60,7 @@ Tables start with ``usir_governance_``; upgrade scripts go in ``migrations/`` (s
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
@@ -97,6 +99,8 @@ from usir_synapse.governance.handover import (
     Inbound,
     SynapseFederation,
 )
+from usir_synapse.governance.ingress import PATH as FEDERATION_CHECK_PATH
+from usir_synapse.governance.ingress import FederationCheck
 from usir_synapse.governance.media import MediaAdmin
 from usir_synapse.governance.reports import PURGE_INTERVAL_MS as REPORT_PURGE_INTERVAL_MS
 from usir_synapse.governance.reports import PURGE_TASK as REPORT_PURGE_TASK
@@ -129,6 +133,8 @@ ANNOUNCEMENTS_TASK = "governance_announcements"
 SWEEP_INTERVAL_MS = 24 * 60 * 60 * 1000
 PROBE_TIMEOUT_MS = 10_000
 PROBE_TASK = "governance_probe"
+WAKE_PATH = "/_matrix/federation/v1/version"
+WAKE_TASK = "governance_wake"
 
 
 def federation_version_fetcher(api: Any) -> VersionFetcher:
@@ -154,6 +160,23 @@ def federation_version_fetcher(api: Any) -> VersionFetcher:
             raise
 
     return fetch
+
+
+def federation_waker(api: Any) -> Callable[[str], Awaitable[None]]:
+    """Shows a server that was just unblocked that this one takes its requests again.
+
+    While it was blocked, the ingress proxy refused all it sent. Its Synapse then waits
+    longer and longer before it tries again, up to a week, and until it does its users
+    cannot join anything here either. Any signed request from here ends that at once
+    (Synapse's ``Authenticator``); this is the smallest one. The federation client is
+    not part of the module API, see ``federation_version_fetcher``.
+    """
+
+    async def wake(server_name: str) -> None:
+        client = api._hs.get_federation_http_client()
+        await client.get_json(server_name, WAKE_PATH, timeout=PROBE_TIMEOUT_MS, ignore_backoff=True)
+
+    return wake
 
 
 class GovernancePolicy:
@@ -218,6 +241,8 @@ class Governance:
         self.usage = UsageLimits(ctx.api, ctx.tunables, ctx.state, ctx.clock_ms)
         self.blocked = BlockedServers(ctx.api)
         self._probe_queue: set[str] = set()
+        self._wake_server = federation_waker(ctx.api)
+        self._wake_queue: set[str] = set()
         self.probe = InteropProbe(
             fetch_version or federation_version_fetcher(ctx.api), ctx.clock_ms
         )
@@ -264,6 +289,7 @@ class Governance:
             self.log,
             ctx.clock_ms,
             on_blocked=self._start_sweep,
+            on_unblocked=self._start_wake,
         )
         self.blocked_communities_admin = BlockedCommunitiesAdmin(
             ctx.api,
@@ -358,6 +384,21 @@ class Governance:
     def _start_sweep(self, _entry: str) -> None:
         self.ctx.tasks.later(SWEEP_TASK, 0, self._run_sweep)
 
+    def _start_wake(self, entry: str) -> None:
+        # The names behind a wildcard are not known here, nor the port of a server that
+        # has one in its name. Those come back when they next try, or as soon as this
+        # server sends them something.
+        if not entry.startswith("*.") and not self.servers.is_blocked(entry):
+            self._wake_queue.add(entry)
+            self.ctx.tasks.later(WAKE_TASK, 0, self._run_wake)
+
+    async def _run_wake(self) -> None:
+        while self._wake_queue:
+            try:
+                await self._wake_server(self._wake_queue.pop())
+            except Exception as e:  # it may be gone, or not take this server's requests
+                logger.info("an unblocked server gave no answer (%s)", type(e).__name__)
+
     async def _leave(self, user_id: str, room_id: str) -> None:
         await self.ctx.api.update_room_membership(user_id, user_id, room_id, "leave")
 
@@ -374,6 +415,9 @@ class Governance:
         )
         self.guard.register()
         self.community_guard.register()
+        self.ctx.api.register_web_resource(
+            FEDERATION_CHECK_PATH, FederationCheck(self.ctx.gate, self.servers.is_blocked)
+        )
         self.blocked_admin.register(self.ctx.router)
         self.blocked_communities_admin.register(self.ctx.router)
         self.accounts_admin.register(self.ctx.router)
