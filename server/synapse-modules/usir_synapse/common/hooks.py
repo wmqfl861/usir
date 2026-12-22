@@ -16,6 +16,11 @@ set-up and fire them when the event happens.
 - ``account_deactivated(user_id)``: ``auth`` deactivated an account at its owner's
   request and dropped what it kept of it; the relay ends its sessions. Not for
   deactivations through Synapse's admin API that bypass the module.
+- ``admin_action(actor, action, target, note)``: an operator changed something through
+  an admin endpoint outside ``governance`` (``auth``: invite codes, tunables);
+  ``governance`` writes it into the governance log. ``action`` is ``<what>.<verb>``,
+  ``target`` what it was done to and ``note`` more about it or ``None``: no codes,
+  tokens or addresses. Fired once the change is made; errors reach the caller.
 - ``media_deleted(server_name, media_id)``: ``governance`` deleted a piece of this
   server's media through the admin API; WP2's media releases its claim on the file and
   gives the quota back.
@@ -71,6 +76,7 @@ class Hooks:
     def __init__(self) -> None:
         self.before_deactivate = Hook("before_deactivate")
         self.close_community = Hook("close_community")
+        self.admin_action = Hook("admin_action")
         self.community_dissolved = Notification("community_dissolved")
         self.listing_changed = Notification("listing_changed")
         self.account_suspended = Notification("account_suspended")

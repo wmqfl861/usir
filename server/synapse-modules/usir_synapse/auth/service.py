@@ -290,6 +290,7 @@ class AuthService:
             server_name=api.server_name,
             clock_ms=ctx.clock_ms,
             limit=ctx.limiter.check,
+            record=ctx.hooks.admin_action,
         )
         self.reauth = ReauthFlow(self)
         self.deactivation = Deactivation(self, self.reauth.store)

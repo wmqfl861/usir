@@ -29,6 +29,11 @@ info:
     session: every call answers 401.
 
 
+    The governance log records every change made here, with that name: invite.create
+    and invite.revoke with the first group of the code as the target, config.set with
+    each changed key as the target and its new value as the note.
+
+
     The same command line can stand in for the UI: `invite create|list|revoke`,
     `config get|set` and `call <METHOD> <path> [body]` for any /_usir/admin/v1 endpoint
     log in with a link of their own, make their calls on the local listener and log out.

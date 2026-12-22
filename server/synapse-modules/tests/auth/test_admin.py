@@ -262,6 +262,53 @@ def test_admin_calls_need_the_session(server: Server) -> None:
         assert (status, errcode(answer)) == (401, "USIR_ADMIN_SESSION_INVALID"), path
 
 
+# -- the governance log --------------------------------------------------------------------
+
+
+def governance_log(server: Server) -> list[tuple[Any, ...]]:
+    return server.api.db.query(
+        "SELECT actor, action, target, note FROM usir_governance_actions ORDER BY action_id"
+    )
+
+
+def test_changes_go_into_the_governance_log(server: Server) -> None:
+    cookie = server.admin_login("ak")
+    _, invite, _ = server.admin_request("POST", "/invite_codes", {"v": 1}, cookie=cookie)
+    group = invite["code"].split("-")[0]
+    # The code as someone may type it: the log still has its first group.
+    typed = invite["code"].replace("-", "").lower()
+    status, _, _ = server.admin_request("DELETE", f"/invite_codes/{typed}", cookie=cookie)
+    assert status == 200
+    values = {"auth.registration_key": False, "auth.pow_difficulty_key": 3}
+    server.admin_request("PATCH", "/config", {"v": 1, "values": values}, cookie=cookie)
+    assert governance_log(server) == [
+        ("ak", "invite.create", group, None),
+        ("ak", "invite.revoke", group, None),
+        ("ak", "config.set", "auth.pow_difficulty_key", "3"),
+        ("ak", "config.set", "auth.registration_key", "false"),
+    ]
+
+
+def test_what_changes_nothing_is_not_in_the_governance_log(server: Server) -> None:
+    cookie = server.admin_login()
+    for method, path, body in (
+        ("GET", "/invite_codes", None),
+        ("GET", "/config", None),
+        ("POST", "/invite_codes", {"v": 1, "max_uses": 0}),
+        ("DELETE", "/invite_codes/ZZZZ-ZZZZ-ZZZZ", None),
+        ("PATCH", "/config", {"v": 1, "values": {"auth.pow_difficulty_key": 99}}),
+        ("PATCH", "/config", {"v": 1, "values": {}}),
+    ):
+        server.admin_request(method, path, body, cookie=cookie)
+    assert governance_log(server) == []
+
+
+def test_the_admin_endpoints_work_without_governance() -> None:
+    server = make_server({"subpackages": ["auth"]}, admin=True)
+    cookie = server.admin_login()
+    assert server.admin_request("POST", "/invite_codes", {"v": 1}, cookie=cookie)[0] == 200
+
+
 # -- tunables ---------------------------------------------------------------------------
 
 
