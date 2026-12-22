@@ -326,6 +326,17 @@ impl Device {
         }
     }
 
+    /// Syncs until the client knows every one of `rooms`: they come with a
+    /// sync after the join.
+    async fn until_known(&self, rooms: &[RoomId]) {
+        for room in rooms {
+            self.until_true("the rooms it joined", async || {
+                self.matrix.room_creator(room).await.is_ok_and(|c| c.is_some())
+            })
+            .await;
+        }
+    }
+
     /// One sync, every item to the engine, and the engine's timer when due.
     async fn step(&self) {
         let items = self.matrix.sync_once(SYNC_TIMEOUT).await.expect("sync");
@@ -346,15 +357,19 @@ impl Device {
             .expect("set up cross-signing");
     }
 
+    /// One message in `room`.
+    async fn say(&self, room: &RoomId, body: &str) -> EventId {
+        self.matrix
+            .send_message(room, "m.room.message", json!({ "msgtype": "m.text", "body": body }))
+            .await
+            .expect("send a message")
+    }
+
     /// One message in every channel of `view`.
     async fn say_in_each(&self, view: &CommunityView, body: &str) -> Vec<(RoomId, EventId)> {
         let mut sent = Vec::new();
         for room in rooms(view) {
-            let event = self
-                .matrix
-                .send_message(&room, "m.room.message", json!({ "msgtype": "m.text", "body": body }))
-                .await
-                .expect("send a message");
+            let event = self.say(&room, body).await;
             sent.push((room, event));
         }
         sent
@@ -529,7 +544,21 @@ fn members_on_both_servers_join_an_open_community() {
             .join(community.clone())
             .await
             .expect("join across servers");
-        remote.until(&space, "the joins on their own", settled(&remote)).await;
+        let view = remote.until(&space, "the joins on their own", settled(&remote)).await;
+        remote.until_known(std::slice::from_ref(&space)).await;
+        remote.until_known(&rooms(&view)).await;
+
+        // The channels are not encrypted, and members write in the chats
+        // without a key rule.
+        let chat = view.channels.iter().find(|c| c.kind == ChannelKind::Chat);
+        let chat = chat.and_then(|c| c.room.as_ref()).expect("a chat channel");
+        let hello = remote.say(chat, "大家好").await;
+        owner
+            .until_true("the member's message, readable", async || {
+                let event = owner.matrix.event(chat, &hello).await;
+                event.is_ok_and(|e| matches!(e.encryption, EventEncryption::Plain))
+            })
+            .await;
 
         // An ordinary member sees the others without account IDs; the
         // owner sees them with.
