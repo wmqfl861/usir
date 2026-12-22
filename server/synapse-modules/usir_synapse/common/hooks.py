@@ -9,7 +9,8 @@ set-up and fire them when the event happens.
   still owns communities (``USIR_AUTH_OWNS_COMMUNITIES``).
 - ``close_community(space_id)``: WP10 closes a community; WP2's reconciler marks it
   dissolved, has the directory delist it, stops rebuilding it, takes the members out of
-  the space and deletes the rooms later. Errors reach the caller.
+  the space and deletes the rooms later. Returns once it is marked, because the rest takes
+  minutes in a big community; an error in marking it reaches the caller.
 - ``community_dissolved(space_id)``: a community was dissolved by its owner or closed. For
   one of another server, ``retention`` says so in every purge round while this server's
   copy of the space is there: handlers must not mind hearing it again.

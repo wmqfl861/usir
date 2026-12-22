@@ -383,12 +383,13 @@ class Community:
             raise UsirError(USIR_AUTH_OWNS_COMMUNITIES, "transfer or dissolve first", count=count)
 
     async def close_community(self, space_id: str) -> None:
-        """WP10 closes a community: the service account writes the dissolution marker."""
+        """WP10 closes a community: the service account writes the dissolution marker. The
+        reconciler takes it from there as if the owner had, in a big community for minutes."""
         if space_id not in self.reconciler.spaces:
             return
         content = ev.Dissolved(self.ctx.clock_ms()).content()
         await self.rooms.send_state(self.ctx.service.user_id, space_id, ev.DISSOLVED, "", content)
-        await self.reconciler.run_full(space_id)
+        self.reconciler.schedule(space_id, Scope(settings=True))
 
     async def classify(self, room_id: str) -> RoomClass | None:
         """Rooms of this server's communities, from the reconciler's records. Copies of

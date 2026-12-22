@@ -183,7 +183,12 @@ compose("restart", "hs1")
 wait_healthy(HS1)
 time.sleep(5)
 after = rooms_of_hs1()
-check("and does not build it again when it starts anew", after == before, (before, after))
+# The rooms of communities that other tests dissolved may go in between.
+check(
+    "and does not build it again when it starts anew",
+    after[0] <= before[0] and after[1] == before[1],
+    (before, after),
+)
 st, res = close(HS1, space1)
 check(
     "a closed community cannot be closed again: 404 USIR_COMMUNITY_NOT_FOUND",

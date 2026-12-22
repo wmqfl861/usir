@@ -123,6 +123,8 @@ def test_closing_a_community_dissolves_it() -> None:
     space_id = server.create_community("owner")
     rooms = channels(server, space_id)
     resolve(server.module.ctx.hooks.close_community(space_id))
+    # The operator gets the answer before the members are out: many take many minutes.
+    assert server.api.room(space_id).membership(OWNER) == "join"
     server.settle()
     assert server.api.room(space_id).members() == {server.module.ctx.service.user_id}
     assert not any(can_write(server, OWNER, room_id) for room_id in rooms.values())
