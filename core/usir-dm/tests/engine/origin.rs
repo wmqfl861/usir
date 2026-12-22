@@ -58,16 +58,17 @@ fn made_up_invitation(world: &mut World, phone: &Phone, room: &RoomId, inviter: 
 #[test]
 fn a_channel_of_a_community_is_no_direct_chat() {
     let mut world = World::new();
-    let bob = world.phone("bob");
+    let (bob, carol) = (world.phone("bob"), world.phone("carol"));
     let (service, alice) = (world.device("service"), world.device("alice"));
     let alice_id = alice.session().unwrap().user_id;
     let service_id = service.session().unwrap().user_id;
-    // Bob is in both channels. His community module has not seen the first
-    // one yet.
+    // Bob is in all three channels. His community module has seen only the
+    // second one yet.
     let (new, used) = (
         channel(&mut world, &service, &[&bob]),
         channel(&mut world, &service, &[&bob]),
     );
+    let shared = channel(&mut world, &service, &[&bob, &carol]);
     use_as_channel(&mut world, &bob, &used);
 
     // Alice did not create the channels. The account that did may be the
@@ -76,6 +77,7 @@ fn a_channel_of_a_community_is_no_direct_chat() {
         (&alice, &new, &alice_id),
         (&alice, &used, &alice_id),
         (&service, &used, &service_id),
+        (&service, &shared, &service_id),
     ] {
         world.send_request(from, &bob.user, room, "Hello");
         world.sync(&bob);
@@ -87,6 +89,7 @@ fn a_channel_of_a_community_is_no_direct_chat() {
     }
     assert_eq!(bob.client().key_rule(&used), Some(KeyRule::Community));
     assert_eq!(bob.client().key_rule(&new), None);
+    assert_eq!(bob.client().key_rule(&shared), None);
 }
 
 #[test]

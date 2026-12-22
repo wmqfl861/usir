@@ -2,17 +2,18 @@
 
 //! Starting a chat, and the answer of the other side.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::json;
 use usir_dm::codes;
 use usir_dm::engine::{ChatRequest, ChatState, NEVER_SERVER, StartChat};
 use usir_dm::events::{self, CommunityRef, MARKER, Request};
-use usir_testkit::matrix::TIMELINE_LIMIT;
+use usir_testkit::matrix::{FakeMatrixClient, TIMELINE_LIMIT};
 use usir_types::archive::Mutation;
 use usir_types::error::codes as client_codes;
-use usir_types::matrix::{DeviceTarget, KeyRule, MatrixGateway, Membership, StateEvent};
-use usir_types::{Archive, Clock, ErrorKind, RoomId, UserId};
+use usir_types::matrix::{DeviceTarget, KeyRule, KeyRuleAlert, MatrixGateway, Membership, StateEvent, SyncItem};
+use usir_types::{Archive, Clock, ConversationId, ErrorKind, RoomId, UserId};
 
 use crate::network::Call;
 use crate::world::{Phone, World, room_of, start, start_with};
@@ -415,22 +416,110 @@ fn malformed_requests_are_dropped() {
     assert_eq!(bob.chats().len(), 1);
 }
 
-#[test]
-fn a_newer_request_of_the_same_account_replaces_the_older_one() {
-    let mut world = World::new();
-    let bob = world.phone("bob");
-    let alice = world.device("alice");
-    let first = world.invite(&alice, &bob.user);
-    world.send_request(&alice, &bob.user, &first, "Hello");
-    world.sync(&bob);
-    let second = world.invite(&alice, &bob.user);
-    world.send_request(&alice, &bob.user, &second, "Hello again");
-    world.sync(&bob);
+/// Alice asks Bob twice. The two rooms, and the chat that shows.
+fn ask_twice(world: &mut World, alice: &Arc<FakeMatrixClient>, bob: &Phone) -> (RoomId, ConversationId) {
+    let rooms = ["Hello", "Hello again"].map(|note| {
+        let room = world.invite(alice, &bob.user);
+        world.send_request(alice, &bob.user, &room, note);
+        world.sync(bob);
+        room
+    });
     let chats = bob.chats();
     assert_eq!(chats.len(), 1);
-    assert_eq!(room_of(&chats[0].id), second);
-    let in_first = members(&mut world, &bob, &first);
-    assert!(in_first.contains(&(bob.user.clone(), Membership::Leave)));
+    assert_eq!(room_of(&chats[0].id), rooms[1]);
+    let [first, _] = rooms;
+    (first, chats[0].id.clone())
+}
+
+#[test]
+fn a_newer_request_of_the_same_account_replaces_the_older_one() {
+    for accept in [true, false] {
+        let mut world = World::new();
+        let mut bob = world.phone("bob");
+        let alice = world.device("alice");
+        let (first, chat) = ask_twice(&mut world, &alice, &bob);
+        // Until the user answers, she does not see that the phone is online.
+        world.pass(24 * HOUR);
+        world.restart(&mut bob);
+        world.pass(24 * HOUR);
+        let in_first = members(&mut world, &bob, &first);
+        assert!(in_first.contains(&(bob.user.clone(), Membership::Invite)));
+        if accept {
+            world.accept(&bob, &chat).unwrap();
+        } else {
+            world.decline(&bob, &chat).unwrap();
+        }
+        let in_first = members(&mut world, &bob, &first);
+        assert!(in_first.contains(&(bob.user.clone(), Membership::Leave)));
+        assert_eq!(world.kept(&bob, "leaving/"), Vec::<String>::new());
+    }
+}
+
+#[test]
+fn a_replaced_request_that_is_withdrawn_or_blocked_is_forgotten() {
+    for blocked in [false, true] {
+        let mut world = World::new();
+        let bob = world.phone("bob");
+        let alice = world.device("alice");
+        let (first, chat) = ask_twice(&mut world, &alice, &bob);
+        let user = alice.session().unwrap().user_id;
+        if blocked {
+            world.block(&bob, &user).unwrap();
+        } else {
+            let (client, room, peer) = (alice.clone(), first.clone(), bob.user.clone());
+            world.call(async move { client.kick(&room, &peer, None).await.unwrap() });
+            world.sync(&bob);
+        }
+        assert_eq!(world.kept(&bob, "leaving/"), Vec::<String>::new());
+        bob.network.take_calls();
+        world.decline(&bob, &chat).unwrap();
+        world.pass(24 * HOUR);
+        assert_eq!(
+            bob.network.take_calls(),
+            [Call::Leave],
+            "only the room of the newer one"
+        );
+    }
+}
+
+#[test]
+fn before_the_user_answers_the_phone_does_not_react() {
+    let mut world = World::new();
+    let (alice, mut bob) = (world.phone("alice"), world.phone("bob"));
+    let chat = world.start(&alice, start(&bob.user)).unwrap();
+    world.sync(&bob);
+    assert_eq!(bob.state(&chat), Some(ChatState::Incoming));
+    let calls = bob.network.take_calls();
+    let checks = calls.iter().filter(|call| **call == Call::CheckContact);
+    assert_eq!(checks.count(), 1, "{calls:?}");
+
+    // News of her devices and of her identity, opening the request, and
+    // opening the app.
+    bob.identity.devices_changed(&alice.user);
+    let key = world.master_key(&alice.user);
+    let changed = KeyRuleAlert::PeerKeyChanged {
+        room_id: room_of(&chat),
+        peer: alice.user.clone(),
+        registered: key.clone(),
+        current: key,
+    };
+    bob.network.make_up(&SyncItem::KeyRuleAlert(changed));
+    world.run();
+    world.check_peer(&bob, &chat).unwrap();
+    world.pass(3 * 24 * HOUR);
+    world.check_peer(&bob, &chat).unwrap();
+    assert_eq!(bob.network.take_calls(), []);
+    world.restart(&mut bob);
+    world.pass(3 * 24 * HOUR);
+    assert_eq!(bob.state(&chat), Some(ChatState::Incoming));
+
+    // Nor when she takes it back.
+    world.delete(&alice, &chat).unwrap();
+    world.sync(&bob);
+    world.pass(24 * HOUR);
+    assert_eq!(bob.chats(), []);
+    assert_eq!(bob.network.take_calls(), []);
+    assert_eq!(world.kept(&bob, ""), Vec::<String>::new());
 }
 
 #[test]

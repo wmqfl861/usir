@@ -8,11 +8,11 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 use usir_dm::codes;
-use usir_dm::engine::{ChatAlert, ChatState};
+use usir_dm::engine::{ChatAlert, ChatState, Registered};
 use usir_testkit::identity::FakeDeclaration;
 use usir_types::identity::{IdentityProvider, MnemonicLanguage};
 use usir_types::matrix::{KeyRule, MatrixGateway};
-use usir_types::{ConversationId, ErrorKind, MasterKey, UsirError};
+use usir_types::{ConversationId, ErrorKind, MasterKey, UserId, UsirError};
 
 use crate::network::{Call, Fault};
 use crate::world::{Phone, World, room_of, start, start_with};
@@ -22,9 +22,15 @@ const MINUTE: Duration = Duration::from_secs(60);
 const HOUR: Duration = Duration::from_secs(60 * 60);
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
-/// Whether the engine asked the server about an identity since the last time.
+/// How often the engine asked the server about an identity since the last
+/// time.
+fn checks(phone: &Phone) -> usize {
+    let calls = phone.network.take_calls();
+    calls.into_iter().filter(|call| *call == Call::CheckContact).count()
+}
+
 fn has_checked(phone: &Phone) -> bool {
-    phone.network.take_calls().contains(&Call::CheckContact)
+    checks(phone) > 0
 }
 
 /// Whom the room keys of the chat go to.
@@ -251,6 +257,100 @@ fn deleting_a_chat_does_not_make_the_peer_a_stranger() {
 }
 
 #[test]
+fn an_identity_that_the_user_met_before_there_was_a_chat_counts() {
+    for in_person in [true, false] {
+        let mut world = World::new();
+        let (mut alice, bob) = (world.phone("alice"), world.phone("bob"));
+        if in_person {
+            world.verify(&alice, &bob);
+        } else {
+            world.check_elsewhere(&alice, &bob.user);
+            world.confirm(&alice, &bob.user);
+        }
+        world.restart(&mut alice);
+        let impostor = world.server.replace_identity(&bob.user).unwrap();
+        let impostor = world.phone_on(Arc::new(impostor));
+        let error = world.start(&alice, start(&bob.user)).unwrap_err();
+        assert_eq!(error.code, codes::IDENTITY_UNCONFIRMED);
+        assert!(!alice.network.take_calls().contains(&Call::CreateRoom));
+        let chat = world.request(&impostor, &alice);
+        assert_eq!(alice.view(&chat).unwrap().alerts, [ChatAlert::IdentityChanged]);
+        let error = world.accept(&alice, &chat).unwrap_err();
+        assert_eq!(error.code, codes::IDENTITY_UNCONFIRMED);
+    }
+}
+
+#[test]
+fn what_the_user_confirmed_just_now_counts_at_once() {
+    // The user confirms the new identity and goes on in the same moment.
+    let confirm_then = |phone: &Phone, user: &UserId| {
+        let (identity, user) = (phone.identity.clone(), user.clone());
+        async move {
+            let check = identity.check_contact(&user).await.unwrap();
+            identity.confirm_contact(&user, &check.shown().unwrap()).await.unwrap();
+        }
+    };
+    for accept in [true, false] {
+        let mut world = World::new();
+        let (alice, bob) = (world.phone("alice"), world.phone("bob"));
+        world.verify(&alice, &bob);
+        let new = world.server.replace_identity(&bob.user).unwrap();
+        let new = world.phone_on(Arc::new(new));
+        let (engine, confirmed) = (alice.engine(), confirm_then(&alice, &bob.user));
+        let expected = world.master_key(&bob.user);
+        if accept {
+            let chat = world.request(&new, &alice);
+            assert_eq!(alice.view(&chat).unwrap().alerts, [ChatAlert::IdentityChanged]);
+            world.call(async move {
+                confirmed.await;
+                engine.accept(&chat).await.unwrap();
+            });
+        } else {
+            let user = bob.user.clone();
+            world.call(async move {
+                confirmed.await;
+                assert_eq!(engine.registered(user.clone()).await, Ok(Registered::Key(expected)));
+                engine.start_chat(start(&user)).await.unwrap();
+            });
+        }
+    }
+}
+
+#[test]
+fn other_modules_learn_whom_the_user_goes_by() {
+    let mut world = World::new();
+    let (mut alice, bob) = (world.phone("alice"), world.phone("bob"));
+    let registered = |world: &mut World, alice: &Phone| {
+        let (engine, user) = (alice.engine(), bob.user.clone());
+        world.call(async move { engine.registered(user).await.unwrap() })
+    };
+    let genuine = world.master_key(&bob.user);
+    assert_eq!(registered(&mut world, &alice), Registered::Nothing);
+
+    // He asks: that is what this phone saw first, and no more.
+    let chat = world.request(&bob, &alice);
+    assert_eq!(registered(&mut world, &alice), Registered::Asked(genuine.clone()));
+    world.decline(&alice, &chat).unwrap();
+    world.sync(&bob);
+    assert_eq!(registered(&mut world, &alice), Registered::Nothing);
+
+    // She starts a chat, or accepts his: from then on, whatever the server
+    // shows and also without the chat.
+    let chat = world.chat(&bob, &alice);
+    assert_eq!(registered(&mut world, &alice), Registered::Key(genuine.clone()));
+    world.server.replace_identity(&bob.user).unwrap();
+    world.check_elsewhere(&alice, &bob.user);
+    assert_eq!(registered(&mut world, &alice), Registered::Key(genuine.clone()));
+    world.delete(&alice, &chat).unwrap();
+    world.restart(&mut alice);
+    assert_eq!(registered(&mut world, &alice), Registered::Key(genuine.clone()));
+    world.confirm(&alice, &bob.user);
+    let new = world.master_key(&bob.user);
+    assert_ne!(new, genuine);
+    assert_eq!(registered(&mut world, &alice), Registered::Key(new));
+}
+
+#[test]
 fn an_account_that_only_asked_stays_a_stranger() {
     let mut world = World::new();
     let (alice, bob) = (world.phone("alice"), world.phone("bob"));
@@ -393,10 +493,6 @@ fn a_declaration_behind_a_new_identity_is_a_warning_only_after_a_minute() {
     let (mut alice, bob) = (world.phone("alice"), key_phone(&mut world));
     let chat = world.chat(&alice, &bob);
     alice.network.take_calls();
-    let checks = |phone: &Phone| {
-        let calls = phone.network.take_calls();
-        calls.into_iter().filter(|call| *call == Call::CheckContact).count()
-    };
     let alerts = |phone: &Phone| phone.view(&chat).unwrap().alerts;
 
     // The usual reset: his app declares the new identity a moment later.
@@ -412,13 +508,15 @@ fn a_declaration_behind_a_new_identity_is_a_warning_only_after_a_minute() {
     world.confirm(&alice, &bob.user);
     assert_eq!(alerts(&alice), []);
 
-    // This time it does not, or the server keeps it back.
+    // This time it does not, or the server keeps it back. Opening the app
+    // again gives it no more time.
     reset(&mut world, &bob);
     alice.identity.devices_changed(&bob.user);
+    world.run();
     world.pass(MINUTE / 2);
     world.restart(&mut alice);
     assert_eq!(alerts(&alice), [ChatAlert::IdentityUpdating]);
-    world.pass(MINUTE);
+    world.pass(MINUTE / 2);
     assert_eq!(alerts(&alice), [ChatAlert::IdentityRefused]);
     world.restart(&mut alice);
     assert_eq!(alerts(&alice), [ChatAlert::IdentityRefused]);
@@ -430,6 +528,57 @@ fn a_declaration_behind_a_new_identity_is_a_warning_only_after_a_minute() {
     world.check_peer(&alice, &chat).unwrap();
     assert_eq!(alerts(&alice), [ChatAlert::IdentityChanged]);
     assert_eq!(checks(&alice), 1);
+}
+
+#[test]
+fn an_app_that_was_closed_looks_for_the_declaration_before_it_warns() {
+    let mut world = World::new();
+    let (mut alice, bob) = (world.phone("alice"), key_phone(&mut world));
+    let chat = world.chat(&alice, &bob);
+    let alerts = |phone: &Phone| phone.view(&chat).unwrap().alerts;
+    reset(&mut world, &bob);
+    alice.identity.devices_changed(&bob.user);
+    world.run();
+    assert_eq!(alerts(&alice), [ChatAlert::IdentityUpdating]);
+    world.close(&mut alice);
+    declare(&mut world, &bob);
+    world.pass(DAY);
+    let check = alice.network.hold(Call::CheckContact);
+    world.open(&mut alice);
+    assert_eq!(alerts(&alice), [ChatAlert::IdentityUpdating]);
+    check.open();
+    world.run();
+    assert_eq!(alerts(&alice), [ChatAlert::IdentityChanged]);
+}
+
+#[test]
+fn a_requester_that_changes_its_identity_is_checked_once_more() {
+    let mut world = World::new();
+    let (mut alice, bob) = (world.phone("alice"), key_phone(&mut world));
+    let chat = world.start(&bob, start(&alice.user)).unwrap();
+    reset(&mut world, &bob);
+    world.sync(&alice);
+    let alerts = |phone: &Phone| phone.view(&chat).unwrap().alerts;
+    assert_eq!(alerts(&alice), [ChatAlert::IdentityUpdating]);
+    assert_eq!(checks(&alice), 1);
+    // His server could go on failing the check for as long as this phone
+    // tries, and see when it is online.
+    for _ in 0..100 {
+        alice
+            .network
+            .fault(Call::CheckContact, Fault::Refused(UsirError::network("down")));
+    }
+    world.pass(DAY);
+    assert_eq!(checks(&alice), 1);
+    for _ in 0..3 {
+        world.restart(&mut alice);
+        world.pass(DAY);
+        assert_eq!(checks(&alice), 0);
+        assert_eq!(alerts(&alice), [ChatAlert::IdentityUpdating]);
+    }
+    declare(&mut world, &bob);
+    world.accept(&alice, &chat).unwrap();
+    assert_eq!(alerts(&alice), []);
 }
 
 #[test]

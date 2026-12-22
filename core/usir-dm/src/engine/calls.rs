@@ -52,6 +52,10 @@ impl Core {
                 self.unblock(user);
                 self.answers.push(Answer::Unit(reply, Ok(())));
             }
+            Command::Registered(user, reply) => {
+                // Nobody waits any more when the caller gave up.
+                let _ = reply.send(Ok(self.goes_by(&user)));
+            }
             Command::WatchChats(watcher) => {
                 let chats = self.shown.values().cloned().collect();
                 if watcher.unbounded_send(ChatChange::Reset(chats)).is_ok() {
@@ -134,7 +138,7 @@ impl Core {
         let now = self.now();
         let peer = start.peer;
         let created = match outcome.result {
-            Ok(room) if self.knows(&room) || self.can_be_chat_of(&room, &self.me).await == Some(false) => {
+            Ok(room) if self.knows(&room) || self.can_be_chat(&room, &self.me, &peer).await == Some(false) => {
                 Err(UsirError::internal("the server gave a room that is not new"))
             }
             result => result,
@@ -155,7 +159,9 @@ impl Core {
                         let mut chat = Chat::new(room, peer.clone(), ChatState::Requested, registration, request);
                         chat.name = start.name;
                         chat.record_due = true;
-                        Ok(self.add(chat).await)
+                        let id = self.add(chat).await;
+                        self.started.insert(id.clone());
+                        Ok(id)
                     }
                     None => Err(UsirError::internal("the peer lost its identity after the check")),
                 }
@@ -271,6 +277,10 @@ impl Core {
         for (room, sender) in keys_where(&self.requests, |waiting| waiting.sender == user) {
             self.forget_request(&room, &sender);
         }
+        // Nor do the earlier ones get an answer.
+        for room in self.set_aside_of(&user) {
+            self.forget_set_aside(&room);
+        }
         Ok(())
     }
 
@@ -279,10 +289,12 @@ impl Core {
             return;
         }
         self.unsaved.insert(Kept::Block(user.clone()));
-        // A request of this account waited meanwhile.
+        // A request of this account waited meanwhile, and nothing that the
+        // server said about the peer was looked into.
         for id in self.with_peer(&user) {
             self.resume(&id);
         }
+        self.look_again(&user);
     }
 }
 

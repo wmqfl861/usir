@@ -10,7 +10,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use usir_types::identity::IdentityCheck;
 use usir_types::matrix::ToDeviceEvent;
-use usir_types::{DeviceKey, MasterKey, RoomId, Timestamp, UserId};
+use usir_types::{DeviceKey, MasterKey, RoomId, Timestamp, UserId, UsirError};
 
 use super::state::{Core, Kept, keys_where};
 use super::tasks::Task;
@@ -20,6 +20,19 @@ use crate::events::Request;
 /// How long a request waits for its invitation, which may take its own way
 /// between servers.
 const REQUEST_KEPT: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+/// How long this phone waits after each check of a requester that came to
+/// nothing. A check may show the requester's server that this phone is
+/// online, and the user sees nothing of a request that does not pass, so
+/// there are few of them.
+const CHECK_AFTER: [Duration; 6] = [
+    Duration::from_secs(60),
+    Duration::from_secs(10 * 60),
+    Duration::from_secs(60 * 60),
+    Duration::from_secs(6 * 60 * 60),
+    Duration::from_secs(24 * 60 * 60),
+    LAST_WAIT,
+];
+const LAST_WAIT: Duration = Duration::from_secs(3 * 24 * 60 * 60);
 /// How many requests without an invitation are kept, for each sender and in
 /// all. The server does not limit them as it does invitations.
 const REQUESTS_PER_SENDER: usize = 5;
@@ -51,11 +64,45 @@ pub(super) struct Waiting {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signed_by: Option<MasterKey>,
     pub request: ChatRequest,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failed: Option<FailedChecks>,
+}
+
+/// The checks of an account that came to nothing, since it first sent a
+/// request that still waits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct FailedChecks {
+    pub count: usize,
+    /// When the last one did.
+    pub at: Timestamp,
 }
 
 impl Waiting {
     pub fn key(&self) -> (RoomId, UserId) {
         (self.room_id.clone(), self.sender.clone())
+    }
+
+    /// Until when it waits.
+    fn until(&self) -> Timestamp {
+        self.request.at.saturating_add(REQUEST_KEPT)
+    }
+
+    /// When this phone checks the sender; `None` when it does not any more.
+    fn next_check(&self, now: Timestamp) -> Option<Timestamp> {
+        let Some(FailedChecks { count, at }) = self.failed else {
+            return Some(now);
+        };
+        let wait = count.checked_sub(1).and_then(|last| CHECK_AFTER.get(last));
+        if self.request.at <= at {
+            return wait.map(|wait| at.saturating_add(*wait));
+        }
+        // It came since. However often the account asks, that makes no more
+        // checks.
+        Some(if wait.is_some() {
+            now
+        } else {
+            at.saturating_add(LAST_WAIT)
+        })
     }
 }
 
@@ -106,16 +153,23 @@ impl Core {
                 source: request.source,
                 at: self.now(),
             },
+            failed: self.failed_checks(&sender),
         };
         self.unsaved.insert(Kept::Request(room.clone(), sender.clone()));
         self.requests.insert(waiting.key(), waiting);
-        self.drop_old_requests();
         let same = |waiting: &Waiting| waiting.sender == sender;
         let at = |waiting: &Waiting| waiting.request.at;
         for (room, sender) in surplus(&self.requests, at, same, REQUESTS_PER_SENDER, REQUESTS_KEPT) {
             self.forget_request(&room, &sender);
         }
         self.match_halves(&room).await;
+    }
+
+    fn failed_checks(&self, sender: &UserId) -> Option<FailedChecks> {
+        let of_sender = self.requests.values().filter(|waiting| waiting.sender == *sender);
+        of_sender
+            .filter_map(|waiting| waiting.failed)
+            .max_by_key(|failed| failed.count)
     }
 
     /// Checks the sender of the request for `room` once its invitation is
@@ -125,11 +179,16 @@ impl Core {
             return;
         };
         let (room, sender) = (room.clone(), invite.inviter.clone());
-        if !self.requests.contains_key(&(room.clone(), sender.clone())) {
+        let Some(waiting) = self.requests.get(&(room.clone(), sender.clone())) else {
             return;
-        }
-        match self.can_be_chat_of(&room, &sender).await {
-            Some(true) => self.tasks.schedule(Task::CheckRequest(room, sender), self.now()),
+        };
+        let due = waiting.next_check(self.now());
+        match self.can_be_chat(&room, &sender, &sender).await {
+            Some(true) => {
+                if let Some(due) = due {
+                    self.tasks.schedule(Task::CheckRequest(room, sender), due);
+                }
+            }
             Some(false) => {
                 self.forget_invite(&room);
                 self.forget_request(&room, &sender);
@@ -137,6 +196,26 @@ impl Core {
             // Nobody knows who created the room: that shows nothing.
             None => {}
         }
+    }
+
+    /// The sender of a request could not be checked, or its identity does not
+    /// vouch for the device.
+    pub fn not_checked(&mut self, room: &RoomId, sender: &UserId, error: &UsirError) {
+        let now = self.now();
+        let count = self.failed_checks(sender).map_or(0, |failed| failed.count);
+        let Some(waiting) = self.requests.get_mut(&(room.clone(), sender.clone())) else {
+            return;
+        };
+        waiting.failed = Some(FailedChecks {
+            count: count + 1,
+            at: now,
+        });
+        if let Some(next) = waiting.next_check(now) {
+            let check = Task::CheckRequest(room.clone(), sender.clone());
+            let not_before = now.saturating_add(Duration::from_millis(error.retry_after_ms.unwrap_or(0)));
+            self.tasks.schedule(check, next.max(not_before));
+        }
+        self.unsaved.insert(Kept::Request(room.clone(), sender.clone()));
     }
 
     /// The identity of the sender vouches for the device that sent `checked`:
@@ -147,7 +226,7 @@ impl Core {
         // A request that took the place of the checked one, maybe from
         // another device, has its own check coming.
         let waits = self.requests.get(&checked.key()) == Some(&checked);
-        if !invited || !waits || self.knows(&room) || self.can_be_chat_of(&room, &sender).await != Some(true) {
+        if !invited || !waits || self.knows(&room) || self.can_be_chat(&room, &sender, &sender).await != Some(true) {
             return;
         }
         // The identity the user already knows this account by, if any: when
@@ -163,13 +242,14 @@ impl Core {
             chat.peer == sender && chat.state == ChatState::Incoming && !chat.accepted
         });
         for id in older {
-            self.leave(&id);
+            self.set_aside(&id);
         }
         self.forget_invite(&room);
         self.forget_request(&room, &sender);
         let mut chat = Chat::new(room, sender, ChatState::Incoming, registration, checked.request);
         let overdue = self.is_overdue(&check.user_id);
         chat.standing = Standing::of(check, Some(&chat.registration.master_key), overdue);
+        chat.checked = self.now();
         self.add(chat).await;
     }
 
@@ -187,12 +267,17 @@ impl Core {
         }
     }
 
+    /// Forgets the requests that waited long enough.
     pub fn drop_old_requests(&mut self) {
         let now = self.now();
-        let old = |waiting: &Waiting| waiting.request.at.saturating_add(REQUEST_KEPT) < now;
-        for (room, sender) in keys_where(&self.requests, old) {
+        for (room, sender) in keys_where(&self.requests, |waiting| waiting.until() <= now) {
             self.forget_request(&room, &sender);
         }
+    }
+
+    /// When the next request is forgotten.
+    pub fn requests_until(&self) -> Option<Timestamp> {
+        self.requests.values().map(Waiting::until).min()
     }
 }
 

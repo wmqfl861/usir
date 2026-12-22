@@ -37,6 +37,12 @@ impl ChatState {
     pub fn is_waiting_or_active(self) -> bool {
         matches!(self, Self::Requested | Self::Incoming | Self::Active)
     }
+
+    /// Whether the user wants to hear from the peer: asked it, or accepted
+    /// its request.
+    pub(crate) fn is_wanted(self) -> bool {
+        matches!(self, Self::Requested | Self::Active)
+    }
 }
 
 /// The request that started a direct chat, while it waits or after it was
@@ -160,9 +166,10 @@ pub(crate) enum Change {
     Declined,
     /// The chat is over: the peer left, or the server says this account did.
     Left,
-    /// The peer withdrew its request: this account is not invited any more.
+    /// The request is gone: this account is not invited any more, or the peer
+    /// left.
     Withdrawn,
-    /// The peer left before this account answered its request.
+    /// The peer left, and this account may already be in the room.
     Deserted,
 }
 
@@ -190,6 +197,9 @@ pub(crate) struct Chat {
     pub standing: Standing,
     /// When the peer's identity was last checked.
     pub checked: Timestamp,
+    /// Since when this phone sees that the peer is changing its identity.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updating: Option<Timestamp>,
     #[serde(default)]
     pub extra_account: bool,
     /// The peer's devices that have the request.
@@ -233,6 +243,7 @@ impl Chat {
             name: None,
             display_name: None,
             checked: request.at,
+            updating: None,
             last_activity: request.at,
             request: Some(request),
             registration,
@@ -293,20 +304,16 @@ impl Chat {
         let (mine, peer) = (membership(me), membership(&self.peer));
         match self.state {
             ChatState::Incoming if gone(mine) => Change::Withdrawn,
-            ChatState::Incoming if gone(peer) => Change::Deserted,
+            ChatState::Incoming if gone(peer) && (self.accepted || mine == Some(Membership::Join)) => Change::Deserted,
+            // Turning the invitation down would show the server of the peer
+            // that this phone is online.
+            ChatState::Incoming if gone(peer) => Change::Withdrawn,
             ChatState::Requested if gone(mine) || gone(peer) => Change::Declined,
             ChatState::Requested if peer == Some(Membership::Join) => Change::Joined,
             ChatState::Active if gone(mine) || gone(peer) => Change::Left,
             ChatState::PeerLeft if mine == Some(Membership::Join) && peer == Some(Membership::Join) => Change::Joined,
             _ => Change::None,
         }
-    }
-
-    /// Whether `members` has an account besides `me` and the peer.
-    pub fn has_extra(&self, me: &UserId, members: &[Member]) -> bool {
-        members
-            .iter()
-            .any(|m| m.membership.is_active() && m.user_id != *me && m.user_id != self.peer)
     }
 
     /// The alerts, in their order.
@@ -331,10 +338,86 @@ impl Chat {
     }
 }
 
+/// Whether somebody besides `both` is in a room with these members, or
+/// invited to it.
+pub(crate) fn has_extra(members: &[Member], both: [&UserId; 2]) -> bool {
+    let mut active = members.iter().filter(|member| member.membership.is_active());
+    active.any(|member| !both.contains(&&member.user_id))
+}
+
 fn wrong_state() -> UsirError {
     UsirError::new(
         usir_types::ErrorKind::Conflict,
         crate::codes::WRONG_STATE,
         "the chat is not in the state the call needs",
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_the_members_of_the_room_mean() {
+        use Membership::{Invite, Join, Leave};
+        let (me, peer) = (UserId::new("@me:hs1.usir.test"), UserId::new("@peer:hs1.usir.test"));
+        let request = ChatRequest {
+            note: None,
+            source: None,
+            at: Timestamp::UNIX_EPOCH,
+        };
+        let registration = Registration {
+            master_key: MasterKey::new("key"),
+            declared: None,
+            updated: Timestamp::UNIX_EPOCH,
+        };
+        let change = |state, accepted, mine: Option<Membership>, theirs: Option<Membership>| {
+            let room = RoomId::new("!room:hs1.usir.test");
+            let mut chat = Chat::new(room, peer.clone(), state, registration.clone(), request.clone());
+            chat.accepted = accepted;
+            let listed = [(&me, mine), (&peer, theirs)];
+            let members: Vec<_> = listed
+                .into_iter()
+                .filter_map(|(user, membership)| {
+                    Some(Member {
+                        user_id: user.clone(),
+                        membership: membership?,
+                        display_name: None,
+                    })
+                })
+                .collect();
+            chat.change(&me, &members)
+        };
+        let incoming = |accepted, mine, theirs| change(ChatState::Incoming, accepted, mine, theirs);
+        assert_eq!(incoming(false, Some(Invite), Some(Join)), Change::None);
+        assert_eq!(incoming(false, Some(Invite), None), Change::None);
+        assert_eq!(incoming(false, Some(Leave), Some(Join)), Change::Withdrawn);
+        assert_eq!(
+            incoming(false, Some(Join), Some(Join)),
+            Change::None,
+            "only the user accepts"
+        );
+        // Turning the invitation down would be an answer.
+        assert_eq!(incoming(false, Some(Invite), Some(Leave)), Change::Withdrawn);
+        assert_eq!(incoming(false, None, Some(Leave)), Change::Withdrawn);
+        // The user accepted, and this account may be in the room by now.
+        assert_eq!(incoming(true, Some(Invite), Some(Leave)), Change::Deserted);
+        assert_eq!(incoming(false, Some(Join), Some(Leave)), Change::Deserted);
+
+        let requested = |mine, theirs| change(ChatState::Requested, false, mine, theirs);
+        assert_eq!(requested(Some(Join), Some(Invite)), Change::None);
+        assert_eq!(requested(Some(Join), Some(Join)), Change::Joined);
+        assert_eq!(requested(Some(Join), Some(Leave)), Change::Declined);
+        assert_eq!(requested(Some(Leave), Some(Invite)), Change::Declined);
+
+        let active = |mine, theirs| change(ChatState::Active, false, mine, theirs);
+        assert_eq!(active(Some(Join), Some(Join)), Change::None);
+        assert_eq!(active(Some(Join), Some(Leave)), Change::Left);
+        assert_eq!(active(Some(Leave), Some(Join)), Change::Left);
+
+        let left = |mine, theirs| change(ChatState::PeerLeft, false, mine, theirs);
+        assert_eq!(left(Some(Join), Some(Leave)), Change::None);
+        assert_eq!(left(Some(Join), Some(Join)), Change::Joined);
+        assert_eq!(left(Some(Leave), Some(Join)), Change::None);
+    }
 }

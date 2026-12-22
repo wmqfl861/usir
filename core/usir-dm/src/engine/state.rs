@@ -14,7 +14,9 @@ use serde::{Deserialize, Serialize};
 use usir_types::archive::Mutation;
 use usir_types::identity::IdentityCheck;
 use usir_types::matrix::Session;
-use usir_types::{Clock, ConversationId, DeviceId, NetworkState, Result, RoomId, Timestamp, UserId, UsirError};
+use usir_types::{
+    Clock, ConversationId, DeviceId, ErrorKind, NetworkState, Result, RoomId, Timestamp, UserId, UsirError,
+};
 
 use super::incoming::{Invite, Waiting};
 use super::jobs::{Done, Finding, Outcome, Remote};
@@ -72,7 +74,7 @@ pub(super) struct Core {
     pub requests: BTreeMap<(RoomId, UserId), Waiting>,
     pub leaving: BTreeMap<RoomId, Leaving>,
     pub blocks: BTreeMap<UserId, Block>,
-    /// The peers of chats that are gone.
+    /// The accounts whose identity the user goes by without a chat.
     pub known: BTreeMap<UserId, Known>,
     /// Accounts in the middle of changing their identity, and since when
     /// this phone sees that.
@@ -83,6 +85,8 @@ pub(super) struct Core {
     pub tasks: Tasks,
     /// Calls that wait for a new chat, by peer.
     pub opening: BTreeMap<UserId, Vec<Reply<ConversationId>>>,
+    /// New chats that the user started and the archive does not have yet.
+    pub started: BTreeSet<ConversationId>,
     /// Calls that wait for joining the room of an accepted request.
     pub accepting: BTreeMap<ConversationId, Vec<Reply<()>>>,
     pub unsaved: BTreeSet<Kept>,
@@ -113,6 +117,7 @@ impl Core {
             rules_due: BTreeSet::new(),
             tasks: Tasks::default(),
             opening: BTreeMap::new(),
+            started: BTreeSet::new(),
             accepting: BTreeMap::new(),
             unsaved: BTreeSet::new(),
             answers: Vec::new(),
@@ -155,6 +160,12 @@ impl Core {
         for known in self.read::<Known>(KNOWN_PREFIX).await? {
             self.known.insert(known.user.clone(), known);
         }
+        for chat in self.chats.values() {
+            if let Some(since) = chat.updating {
+                let first = self.updating.entry(chat.peer.clone()).or_insert(since);
+                *first = since.min(*first);
+            }
+        }
 
         for id in self.chats.keys().cloned().collect::<Vec<_>>() {
             self.rules_due.insert(id.clone());
@@ -167,7 +178,6 @@ impl Core {
         for peer in peers {
             self.recall(&peer).await;
         }
-        self.drop_old_requests();
         for room in self.invites.keys().cloned().collect::<Vec<_>>() {
             self.match_halves(&room).await;
         }
@@ -244,6 +254,7 @@ impl Core {
     /// Saves and shows what changed, sets the key rules that follow from it,
     /// then answers the calls: with the failure when it could not be saved.
     pub async fn settle(&mut self) {
+        self.drop_old_requests();
         let saved = self.save_and_show().await;
         match &saved {
             Ok(()) => {
@@ -263,8 +274,17 @@ impl Core {
     }
 
     async fn save_and_show(&mut self) -> Result<()> {
-        let changed = self.unsaved.clone();
+        let mut changed = self.unsaved.clone();
         let saved = self.save().await;
+        let started = std::mem::take(&mut self.started);
+        if saved.is_err() {
+            // The user hears that the chat did not start, so it does not
+            // start later either.
+            for id in started {
+                self.leave(&id);
+            }
+            changed.extend(self.unsaved.iter().cloned());
+        }
         self.show(&changed);
         saved
     }
@@ -336,7 +356,7 @@ impl Core {
     /// When the engine has something to do again without being asked.
     pub fn next_due(&self) -> Option<Timestamp> {
         if self.unsaved.is_empty() {
-            self.tasks.next_due()
+            self.tasks.next_due().into_iter().chain(self.requests_until()).min()
         } else {
             Some(self.now().saturating_add(SAVE_AGAIN))
         }
@@ -392,6 +412,9 @@ impl Core {
             }
             Task::CheckPeer(peer) => {
                 self.with_peer(peer).first()?;
+                if self.blocks.contains_key(peer) {
+                    return None;
+                }
                 remote.check_peer(peer.clone()).boxed()
             }
             Task::WriteRecord(id) => {
@@ -402,7 +425,7 @@ impl Core {
                     .boxed()
             }
             Task::Leave(room) => {
-                let leaving = self.leaving.get(room)?;
+                let leaving = self.leaving.get(room).filter(|leaving| leaving.unanswered.is_none())?;
                 remote.leave(room.clone(), leaving.invited.clone()).boxed()
             }
         })
@@ -475,8 +498,18 @@ impl Core {
 
     fn on_failure(&mut self, run: &Run, error: UsirError) {
         let failed = self.tasks.failed(run, &error, self.now());
+        // Without a network nobody noticed that it was tried.
+        let unnoticed = error.kind == ErrorKind::Network && !self.online;
         match (&run.task, failed) {
             (_, Failed::Cancelled) => {}
+            (Task::CheckRequest(room, sender), _) if !unnoticed => {
+                self.tasks.cancel(&run.task);
+                self.not_checked(room, sender, &error);
+            }
+            // The user did not ask for this account: one try has to do.
+            (Task::CheckPeer(peer), Failed::Again) if !unnoticed && !self.listens_to(peer) => {
+                self.tasks.cancel(&run.task);
+            }
             // The user hears why and decides anew. After a restart nobody
             // waits for the answer, and the engine goes on trying.
             (Task::Accept(id), _) if self.accepting.contains_key(id) || !error.is_retryable() => {
@@ -485,11 +518,9 @@ impl Core {
             }
             // None of the peer's devices took it; maybe tomorrow.
             (Task::SendRequest(id), Failed::GivenUp) => self.looked(id),
-            (Task::WriteRecord(_) | Task::CheckRequest(..), Failed::GivenUp) => {
+            (Task::WriteRecord(_), Failed::GivenUp) => {
                 self.tasks
                     .once_more(run.task.clone(), self.now().saturating_add(ONCE_MORE));
-                // A request that nobody vouches for goes after a week.
-                self.drop_old_requests();
             }
             (_, Failed::Again | Failed::GivenUp) => {}
         }

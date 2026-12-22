@@ -7,9 +7,9 @@ use serde::{Deserialize, Serialize};
 use usir_types::matrix::{KeyRule, KeyRuleAlert, RoomEvent, SyncItem};
 use usir_types::{ConversationId, RoomId, UserId, UsirError};
 
-use super::state::{Core, Kept};
+use super::state::{Core, Kept, keys_where};
 use super::tasks::Task;
-use crate::chat::{Change, Chat, ChatState};
+use crate::chat::{Change, Chat, ChatState, has_extra};
 use crate::events::REQUEST;
 
 /// A room this account still has to leave.
@@ -19,6 +19,11 @@ pub(super) struct Leaving {
     /// The peer whose invitation is taken back first.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub invited: Option<UserId>,
+    /// The account whose request this was, until another one of it took its
+    /// place. The room is left once the user answers the account: before
+    /// that it does not see when this phone is online.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unanswered: Option<UserId>,
 }
 
 impl Core {
@@ -38,8 +43,9 @@ impl Core {
                 self.refresh(&Chat::id_of(&room_id)).await;
             }
             SyncItem::KeyRuleAlert(KeyRuleAlert::PeerKeyChanged { room_id, .. }) => {
-                if let Some(chat) = self.chats.get(&Chat::id_of(&room_id)) {
-                    self.tasks.schedule(Task::CheckPeer(chat.peer.clone()), self.now());
+                let chat = self.chats.get(&Chat::id_of(&room_id));
+                if let Some(peer) = chat.map(|chat| chat.peer.clone()) {
+                    self.look_again(&peer);
                 }
             }
             SyncItem::Invited { inviter: None, .. }
@@ -59,20 +65,29 @@ impl Core {
         } else if event.state_key.as_deref() == Some(self.me.as_str()) && event.content["membership"] != "invite" {
             // The invitation was withdrawn, or answered elsewhere.
             self.forget_invite(&event.room_id);
+            if event.content["membership"] != "join" {
+                self.forget_set_aside(&event.room_id);
+            }
         }
     }
 
-    /// Whether `room` can become a chat that `starter` starts: `starter`
-    /// created it, and no other module of the app uses it. `None` while
-    /// this phone does not know who created it.
+    /// Whether `room` can become a chat with `peer` that `starter` starts:
+    /// `starter` created it, no other module of the app uses it, and there is
+    /// nobody else in it. `None` while this phone does not know who created
+    /// it.
     ///
     /// The server says which rooms this account is invited to or just
     /// created. Without this check it could pass off a channel of a
     /// community as a direct chat: the chat's key rule would take the place
     /// of the channel's, and with the chat the user would leave the channel.
-    pub async fn can_be_chat_of(&self, room: &RoomId, starter: &UserId) -> Option<bool> {
+    pub async fn can_be_chat(&self, room: &RoomId, starter: &UserId, peer: &UserId) -> Option<bool> {
         let rule = self.deps.matrix.key_rule(room);
         if matches!(rule, Some(KeyRule::Community | KeyRule::Unencrypted)) {
+            return Some(false);
+        }
+        // Of a room that it is only invited to this phone knows few members.
+        let members = self.deps.matrix.members(room).await.unwrap_or_default();
+        if has_extra(&members, [&self.me, peer]) {
             return Some(false);
         }
         self.is_room_of(room, starter).await
@@ -109,7 +124,7 @@ impl Core {
             return;
         };
         let change = chat.change(&self.me, &members);
-        let extra = chat.has_extra(&self.me, &members);
+        let extra = has_extra(&members, [&self.me, &chat.peer]);
         let peer = members.into_iter().find(|member| member.user_id == chat.peer);
         let display_name = peer.and_then(|peer| peer.display_name);
 
@@ -145,9 +160,11 @@ impl Core {
         chat.request = None;
         chat.requested.clear();
         chat.last_activity = now;
+        let peer = chat.peer.clone();
         self.tasks.cancel(&Task::SendRequest(id.clone()));
         self.unsaved.insert(Kept::Chat(id.clone()));
         self.rules_due.insert(id.clone());
+        self.answered(&peer);
     }
 
     /// The peer declined or left. The chat stays in the list, and this
@@ -163,6 +180,7 @@ impl Core {
     /// Takes a chat out of the list and leaves its room.
     pub fn leave(&mut self, id: &ConversationId) {
         if let Some(chat) = self.remove(id) {
+            self.answered(&chat.peer);
             let invited = (chat.state == ChatState::Requested).then_some(chat.peer);
             self.leave_room(chat.room_id, invited);
         }
@@ -174,8 +192,49 @@ impl Core {
         let leaving = Leaving {
             room_id: room.clone(),
             invited,
+            unanswered: None,
         };
         self.leaving.insert(room, leaving);
+    }
+
+    /// Takes a request out of the list whose place another one of the same
+    /// account takes.
+    pub fn set_aside(&mut self, id: &ConversationId) {
+        if let Some(chat) = self.remove(id) {
+            let room = chat.room_id;
+            self.unsaved.insert(Kept::Leaving(room.clone()));
+            let leaving = Leaving {
+                room_id: room.clone(),
+                invited: None,
+                unanswered: Some(chat.peer),
+            };
+            self.leaving.insert(room, leaving);
+        }
+    }
+
+    /// The requests of `peer` that were set aside.
+    pub fn set_aside_of(&self, peer: &UserId) -> Vec<RoomId> {
+        keys_where(&self.leaving, |leaving| leaving.unanswered.as_ref() == Some(peer))
+    }
+
+    /// Does not leave the room of a request that was set aside after all.
+    pub fn forget_set_aside(&mut self, room: &RoomId) {
+        if self
+            .leaving
+            .get(room)
+            .is_some_and(|leaving| leaving.unanswered.is_some())
+        {
+            self.leaving.remove(room);
+            self.unsaved.insert(Kept::Leaving(room.clone()));
+        }
+    }
+
+    /// The user answered a request of `peer`, which answers its earlier ones
+    /// as well.
+    fn answered(&mut self, peer: &UserId) {
+        for room in self.set_aside_of(peer) {
+            self.leave_room(room, None);
+        }
     }
 
     /// Takes a chat out of the list.

@@ -70,8 +70,8 @@ use serde::{Deserialize, Serialize};
 use usir_types::identity::IdentityEvent;
 use usir_types::matrix::SyncItem;
 use usir_types::{
-    Archive, Clock, Connectivity, ConversationId, IdentityProvider, MatrixGateway, NetworkState, Result, Rng,
-    Timestamp, UserId, UsirError,
+    Archive, Clock, Connectivity, ConversationId, IdentityProvider, MasterKey, MatrixGateway, NetworkState, Result,
+    Rng, Timestamp, UserId, UsirError,
 };
 
 #[cfg(doc)]
@@ -171,6 +171,25 @@ pub struct Block {
     pub since: Timestamp,
 }
 
+/// What the direct chats go by for an account ([`Engine::registered`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Registered {
+    /// Nothing: the user has had no chat with the account and has not
+    /// confirmed its identity.
+    Nothing,
+    /// The master key that came with a request which waits for the user's
+    /// answer. This phone saw it first with that request; the user has not
+    /// said that it is the account's.
+    Asked(MasterKey),
+    /// The master key of a chat that the user started or accepted, even if
+    /// the chat is gone by now, or the one that the user confirmed or met in
+    /// person.
+    Key(MasterKey),
+    /// The user had a chat with the account, but which master key it went by
+    /// is lost. Comes with restoring the chats from the server alone.
+    Lost,
+}
+
 type Reply<T> = oneshot::Sender<Result<T>>;
 
 enum Command {
@@ -186,6 +205,7 @@ enum Command {
         reply: Reply<()>,
     },
     Unblock(UserId, Reply<()>),
+    Registered(UserId, Reply<Registered>),
     WatchChats(mpsc::UnboundedSender<ChatChange>),
     WatchBlocks(mpsc::UnboundedSender<Vec<Block>>),
 }
@@ -283,6 +303,14 @@ impl Engine {
         self.call(|reply| Command::Unblock(user, reply)).await
     }
 
+    /// The master key that the direct chats go by for `user`, for other
+    /// modules that are about to trust the account with something. Asks no
+    /// server. Whatever the identity provider reported before the call
+    /// counts, such as that the user just confirmed the account.
+    pub async fn registered(&self, user: UserId) -> Result<Registered> {
+        self.call(|reply| Command::Registered(user, reply)).await
+    }
+
     /// The direct chats: all of them first, then every change. In no
     /// particular order.
     pub fn chats(&self) -> BoxStream<'static, ChatChange> {
@@ -358,9 +386,10 @@ impl Runner {
             .fuse()
         );
         select_biased! {
+            // First, so that a call finds what the user confirmed before it.
+            event = self.identity.select_next_some() => Input::Identity(event),
             command = self.commands.next() => command.map_or(Input::Closed, Input::Command),
             done = self.jobs.select_next_some() => Input::Done(done),
-            event = self.identity.select_next_some() => Input::Identity(event),
             item = self.items.select_next_some() => Input::Item(item),
             state = self.network.select_next_some() => Input::Network(state),
             () = due => Input::Due,

@@ -13,10 +13,25 @@ use crate::network::{Call, Fault};
 use crate::world::{Phone, World, room_of, start, start_with};
 
 const SECOND: Duration = Duration::from_secs(1);
+const MINUTE: Duration = Duration::from_secs(60);
 const HOUR: Duration = Duration::from_secs(60 * 60);
+const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
 fn down() -> Fault {
     Fault::Refused(UsirError::network("down"))
+}
+
+/// Makes the next checks of an identity by `phone` fail with `error`.
+fn fail_checks(phone: &Phone, error: &UsirError, times: usize) {
+    for _ in 0..times {
+        phone.network.fault(Call::CheckContact, Fault::Refused(error.clone()));
+    }
+}
+
+/// How often the engine asked about an identity since the last time.
+fn checks(phone: &Phone) -> usize {
+    let calls = phone.network.take_calls();
+    calls.into_iter().filter(|call| *call == Call::CheckContact).count()
 }
 
 /// The membership of `phone`'s account in the room of `chat`.
@@ -95,32 +110,96 @@ fn a_request_whose_answer_got_lost_does_no_harm() {
 #[test]
 fn a_request_waits_while_the_server_of_its_sender_is_down() {
     let mut world = World::new();
-    let (mut alice, bob) = (world.phone("alice"), world.phone("bob"));
-    let unknown = Fault::Refused(UsirError::not_found("no such account"));
+    let (alice, mut bob) = (world.phone("alice"), world.phone("bob"));
     let chat = world.start(&alice, start(&bob.user)).unwrap();
-    for _ in 0..6 {
-        bob.network.fault(Call::CheckContact, unknown.clone());
-    }
+    fail_checks(&bob, &UsirError::network("down"), 3);
     world.sync(&bob);
-    world.pass(2 * HOUR);
+    world.pass(HOUR);
     assert_eq!(bob.chats(), []);
+    assert_eq!(checks(&bob), 3);
+    world.restart(&mut bob);
+    assert_eq!(checks(&bob), 0, "opening the app does not bring the next one forward");
     world.pass(HOUR);
     assert_eq!(bob.state(&chat), Some(ChatState::Incoming));
+}
 
-    // It does not wait forever.
-    world.delete(&alice, &chat).unwrap();
-    world.sync(&bob);
-    world.start(&alice, start(&bob.user)).unwrap();
-    world.close(&mut alice);
-    for _ in 0..200 {
-        bob.network.fault(Call::CheckContact, unknown.clone());
+#[test]
+fn a_requester_whose_check_always_fails_is_checked_seven_times() {
+    // The user sees nothing of the request, and the server of its sender may
+    // learn from each check that the phone is online.
+    for error in [
+        UsirError::not_found("no such account"),
+        UsirError::network("down"),
+        UsirError::internal("made up"),
+    ] {
+        let mut world = World::new();
+        let (alice, mut bob) = (world.phone("alice"), world.phone("bob"));
+        world.start(&alice, start(&bob.user)).unwrap();
+        bob.network.take_calls();
+        fail_checks(&bob, &error, 10);
+        world.sync(&bob);
+        let mut checked = 0;
+        for _ in 0..7 {
+            world.pass(DAY);
+            checked += checks(&bob);
+            world.restart(&mut bob);
+            fail_checks(&bob, &error, 10);
+        }
+        assert_eq!(checked, 7, "{error:?}");
+        assert_eq!(world.kept(&bob, "request/"), Vec::<String>::new());
+        world.pass(30 * DAY);
+        assert_eq!(bob.network.take_calls(), []);
+        assert_eq!(bob.chats(), []);
     }
+}
+
+#[test]
+fn asking_again_and_again_gives_few_more_checks() {
+    let mut world = World::new();
+    let bob = world.phone("bob");
+    let alice = world.device("alice");
+    fail_checks(&bob, &UsirError::not_found("no such account"), 1_000);
+    let mut seen = 0;
+    for _ in 0..90 {
+        let room = world.invite(&alice, &bob.user);
+        world.send_request(&alice, &bob.user, &room, "Hello");
+        world.sync(&bob);
+        world.pass(8 * HOUR);
+        seen += usize::from(checks(&bob) > 0);
+    }
+    assert!((3..=13).contains(&seen), "in {seen} of 90 times of 8 hours each");
+    // An account whose server is back comes through all the same.
+    bob.network.clear_faults();
+    world.pass(3 * DAY);
+    assert_eq!(bob.chats().len(), 1);
+}
+
+#[test]
+fn tries_without_a_network_do_not_count_as_checks() {
+    let mut world = World::new();
+    let (alice, bob) = (world.phone("alice"), world.phone("bob"));
+    let chat = world.start(&alice, start(&bob.user)).unwrap();
+    fail_checks(&bob, &UsirError::network("down"), 1);
     world.sync(&bob);
-    world.pass(8 * 24 * HOUR);
-    assert_eq!(world.kept(&bob, "request/"), Vec::<String>::new());
-    bob.network.take_calls();
-    world.pass(24 * HOUR);
-    assert_eq!(bob.network.take_calls(), []);
+    world.set_online(&bob, false);
+    world.pass(5 * DAY);
+    assert_eq!(bob.chats(), []);
+    world.set_online(&bob, true);
+    assert_eq!(bob.state(&chat), Some(ChatState::Incoming));
+}
+
+#[test]
+fn a_server_that_asks_to_wait_is_asked_later() {
+    let mut world = World::new();
+    let (alice, bob) = (world.phone("alice"), world.phone("bob"));
+    let chat = world.start(&alice, start(&bob.user)).unwrap();
+    let busy = UsirError::new(ErrorKind::RateLimited, "USIR_TEST_BUSY", "in 5 minutes").with_retry_after_ms(300_000);
+    fail_checks(&bob, &busy, 1);
+    world.sync(&bob);
+    world.pass(5 * MINUTE - SECOND);
+    assert_eq!(bob.chats(), []);
+    world.pass(SECOND);
+    assert_eq!(bob.state(&chat), Some(ChatState::Incoming));
 }
 
 #[test]
@@ -263,6 +342,35 @@ fn a_full_disk_fails_the_calls_and_nothing_reaches_the_server() {
     );
     world.accept(&bob, &chat).unwrap();
     assert_eq!(bob.state(&chat), Some(ChatState::Active));
+}
+
+#[test]
+fn a_chat_that_could_not_be_saved_does_not_start_later() {
+    let mut world = World::new();
+    let (alice, bob) = (world.phone("alice"), world.phone("bob"));
+    let answer = alice.network.hold_answer(Call::CreateRoom);
+    let starting = alice.starting(start(&bob.user));
+    let starting = world.begin(starting);
+    alice.disk.set_full(true);
+    answer.open();
+    world.run();
+    let error = starting.answer().unwrap().unwrap_err();
+    assert_eq!(error.code, client_codes::INTERNAL);
+    assert_eq!(alice.chats(), [], "the user was told that it failed");
+    world.pass(HOUR);
+    alice.disk.set_full(false);
+    world.pass(HOUR);
+    world.sync_all(&[&alice, &bob]);
+    assert_eq!(alice.chats(), []);
+    assert_eq!(bob.chats(), []);
+    let calls = alice.network.take_calls();
+    assert_eq!(
+        calls,
+        [Call::CheckContact, Call::CreateRoom, Call::Kick, Call::Leave],
+        "no request went out, and the room is given up"
+    );
+    assert_eq!(world.kept(&alice, "leaving/"), Vec::<String>::new());
+    world.request(&alice, &bob);
 }
 
 #[test]
