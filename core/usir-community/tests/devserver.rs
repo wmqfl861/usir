@@ -41,7 +41,8 @@ use usir_types::matrix::{
     ToDeviceReport,
 };
 use usir_types::{
-    Clock, CryptoGateway, DeviceId, ErrorKind, EventId, MatrixGateway, Rng, RoomId, Timestamp, UserId, UsirError,
+    Clock, CryptoGateway, DeviceId, ErrorKind, EventId, MasterKey, MatrixGateway, Rng, RoomId, Timestamp, UserId,
+    UsirError,
 };
 
 /// How long one step may take: federation, the reconciler and the
@@ -266,9 +267,10 @@ impl MatrixGateway for CutOff {
         &self,
         event_type: &str,
         targets: &[DeviceTarget],
+        signed_by: &MasterKey,
         content: Value,
     ) -> usir_types::Result<ToDeviceReport> {
-        self.inner.send_to_device(event_type, targets, content).await
+        self.inner.send_to_device(event_type, targets, signed_by, content).await
     }
     async fn room_account_data(&self, room: &RoomId, event_type: &str) -> usir_types::Result<Option<Value>> {
         self.inner.room_account_data(room, event_type).await

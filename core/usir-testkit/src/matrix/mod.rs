@@ -94,7 +94,7 @@ use usir_types::error_codes::USIR_AUTH_LOGIN_NOT_ALLOWED;
 use usir_types::matrix::{
     CreateRoom, DeviceInfo, DeviceTarget, EventEncryption, KeyRule, KeyRuleAlert, Member, Membership, RoomEvent,
     Session, StateEvent, SyncItem, ToDeviceEvent, ToDeviceReport, check_encryptable, codes as matrix_codes,
-    is_plain_to_device_type,
+    is_plain_to_device_type, target_account,
 };
 use usir_types::{
     Clock, CryptoGateway, DeviceId, ErrorKind, EventId, MasterKey, MatrixGateway, Result, RoomId, SecretBytes,
@@ -649,9 +649,14 @@ impl Server {
     /// its account has a cross-signing identity that signed it, and the
     /// server still shows it.
     fn cross_signed(&self, user: &UserId, device: &DeviceId) -> bool {
-        self.accounts.get(user).is_some_and(|account| {
-            account.identity.is_some() && account.devices.get(device).is_some_and(|d| d.signed && !d.hidden)
-        })
+        self.signed_by(user, device).is_some()
+    }
+
+    /// The master key of that identity.
+    fn signed_by(&self, user: &UserId, device: &DeviceId) -> Option<&MasterKey> {
+        let account = self.accounts.get(user)?;
+        let signed = account.devices.get(device).is_some_and(|d| d.signed && !d.hidden);
+        account.identity.as_ref().filter(|_| signed).map(|i| &i.master_key)
     }
 
     /// `device` of `user` uploads new cross-signing keys with `master_key`
@@ -1858,7 +1863,7 @@ impl MatrixGateway for FakeMatrixClient {
                 user_id: user.clone(),
                 device_id: device_id.clone(),
                 display_name: None,
-                cross_signed: server.cross_signed(user, device_id),
+                signed_by: server.signed_by(user, device_id).cloned(),
             })
             .collect())
     }
@@ -1867,13 +1872,15 @@ impl MatrixGateway for FakeMatrixClient {
         &self,
         event_type: &str,
         targets: &[DeviceTarget],
+        signed_by: &MasterKey,
         content: Value,
     ) -> Result<ToDeviceReport> {
         let mut server = self.server.lock();
         let (me, device) = self.me(&server)?;
+        target_account(targets)?;
         let mut report = ToDeviceReport::default();
         for target in targets {
-            if server.cross_signed(&target.user_id, &target.device_id) {
+            if server.signed_by(&target.user_id, &target.device_id) == Some(signed_by) {
                 // The receiving client takes these types only unencrypted.
                 if is_plain_to_device_type(event_type) {
                     continue;

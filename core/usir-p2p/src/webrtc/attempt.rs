@@ -18,7 +18,7 @@ use usir_types::signaling::{
     Bye, ByeReason, Candidates, HandshakeNonce, MAX_CANDIDATES, SentSignal, SessionId, SignalBody, Signaling,
 };
 use usir_types::transport::{ConnectAttempt, ConnectTimings, codes};
-use usir_types::{Clock, ConnectionKind, ErrorKind, Result, Rng, RoomId, Timestamp, Transport, UsirError};
+use usir_types::{Clock, ConnectionKind, ErrorKind, MasterKey, Result, Rng, RoomId, Timestamp, Transport, UsirError};
 use webrtc::peer_connection::RTCPeerConnectionState;
 
 use super::channel::{RawChannel, watch};
@@ -44,6 +44,9 @@ pub(super) struct Attempt {
     pub(super) session_id: SessionId,
     pub(super) room_id: RoomId,
     pub(super) peer: DeviceTarget,
+    /// The peer's registered master key: only a device it vouches for gets
+    /// a signal of this attempt.
+    pub(super) master_key: MasterKey,
     clock: Arc<dyn Clock>,
     signaling: Arc<dyn Signaling>,
     sessions: Weak<Mutex<Sessions>>,
@@ -129,6 +132,7 @@ impl Attempt {
         session_id: SessionId,
         room_id: RoomId,
         peer: DeviceTarget,
+        master_key: MasterKey,
         started: Timestamp,
         deadline: Timestamp,
         clock: Arc<dyn Clock>,
@@ -141,6 +145,7 @@ impl Attempt {
             session_id,
             room_id,
             peer,
+            master_key,
             clock,
             signaling,
             sessions,
@@ -287,8 +292,13 @@ impl Attempt {
     }
 
     fn send(&self, body: SignalBody) -> BoxFuture<'static, Result<SentSignal>> {
-        let (signaling, peer, room_id) = (self.signaling.clone(), self.peer.clone(), self.room_id.clone());
-        Box::pin(async move { signaling.send(std::slice::from_ref(&peer), &room_id, body).await })
+        let (signaling, peer) = (self.signaling.clone(), self.peer.clone());
+        let (master_key, room_id) = (self.master_key.clone(), self.room_id.clone());
+        Box::pin(async move {
+            signaling
+                .send(std::slice::from_ref(&peer), &master_key, &room_id, body)
+                .await
+        })
     }
 }
 

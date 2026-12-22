@@ -8,8 +8,8 @@
 第一阶段先交付 `Transport` 和 `Signaling` 的接口和假实现，供 WP3（在 `usir-core` 里组装）、WP4（面对面迁移用同一条通道）和本工作包后面的工作使用：
 
 - C2 的 `Signaling`（`core/usir-types/src/signaling.rs`）：C4 第三组六种牵线消息的读写和校验，每条消息带发出时间和有效期，收到时按本机时钟判断是否还新鲜（双方时钟的容差 30 秒，可以配置）。格式不对和过期的消息一律丢弃。`contracts/events/p2p/` 里的样例都能读进来并原样写回。
-- C2 的 `Transport` 补上了通道的建立（`core/usir-types/src/transport.rs`）：`Connector` 发出或应答连接邀请，`ConnectAttempt` 给出对方是否应答（也就是在线探测）、通道、取消和各段耗时（牵线往返、收集候选、连通和握手），另有控制通道的帧长上限和建立失败时的错误码。
-- 假实现（`core/usir-testkit/`）：`signaling::FakeSignalingNetwork` 是内存里的设备间消息，可以加延迟、丢消息、让设备离线积压、把某台设备的时钟调快调慢；`transport::FakeP2p` 真的走一遍牵线，按测试设定的路由给出直连、中继或不通，在测试时钟上按设定的耗时连上，交出可以注入故障的回环通道。
+- C2 的 `Transport` 补上了通道的建立（`core/usir-types/src/transport.rs`）：`Connector` 发出或应答连接邀请，`ConnectAttempt` 给出对方是否应答（也就是在线探测）、通道、取消和各段耗时（牵线往返、收集候选、连通和握手），另有控制通道的帧长上限和建立失败时的错误码。发出和应答都要带上对方登记的主公钥，每一条牵线消息只发给这个身份签过的设备（T10）。
+- 假实现（`core/usir-testkit/`）：`signaling::FakeSignalingNetwork` 是内存里的设备间消息，可以加延迟、丢消息、让设备离线积压、把某台设备的时钟调快调慢、给账号换一把主公钥；`transport::FakeP2p` 真的走一遍牵线，按测试设定的路由给出直连、中继或不通，在测试时钟上按设定的耗时连上，交出可以注入故障的回环通道。
 - 真实的 `usir_p2p::MatrixSignaling`（`core/usir-p2p/src/signaling.rs`）：经 `MatrixGateway` 收发加密的设备间消息。在假的 Matrix 上测过，包括两边的假连接器经它建立通道。
 - 面对面迁移的入口（给 WP4）：`LocalConnector` 和 `LocalListening`，新手机 `listen` 得到二维码里的 `LocalInvite`（协议版本、新手机的公钥、一次性密钥、最多 4 个地址），旧手机扫码后 `dial`，两边拿到 `LocalChannel`（通道和握手摘要，旧手机签这个摘要证明自己是哪台设备）。一张二维码只接受一次握手。按 #181 的评审和 WP4 一起定的。假实现是 `usir_testkit::transport::FakeLocalNetwork`（可以模拟“不在同一网络”和“网络把手机互相隔开”）。
 - 真实的面对面通道 `usir_p2p::local::LanConnector`：局域网 TCP，上面是 NKpsk0 握手和逐帧加密。新手机只在本机局域网接口的地址上监听（每个网段一个，不含移动数据和 VPN），只接受本机局域网网段来的连接，同时最多 8 个握手，每个限时 10 秒；旧手机只连同一网段的地址，被系统挡住或没有回应时在 20 秒内重试（iOS 第一次连接时弹“本地网络”权限窗口），被拒绝或握手失败就不再试。地址的判断 `local_address_allowed` 放在 `usir-types`，WP4 解析二维码时也用它。规则写在 `docs/protocol/wp5-session.md` 第 8 节，包括两个平台的本地网络权限。
@@ -22,7 +22,7 @@
 - 双方同时发起时由私聊引擎处理（账号 ID 按字典序较小的一方的邀请胜出），不在 `Connector` 里。
 - 文件通道（C5 里每个传输中的文件一条）放到第三阶段，和断点续传一起做。
 
-证据：`core/usir-testkit/src/transport/connector/tests.rs`、`core/usir-testkit/src/transport/local/tests.rs`、`core/usir-p2p/src/local/tests.rs`（26 个测试，多数在真实的 TCP 连接上：握手、每一项不一致都失败并作废二维码、不完整和沉默的连接不算、并发上限、来源过滤、重试和时限、取消、分帧，调试输出不带密钥和地址）、`core/usir-p2p/src/webrtc/tests.rs`（本机回环上真实的 WebRTC，20 个测试：加密通道双向收发、最大的帧和连续 200 帧的顺序、连接描述不带候选、发起方的候选在应答之后、关闭、邀请过期和迟到的应答、取消和对方取消、30 秒时限、只用中继而没有中继、对方要求只用中继时发起方不发直连候选、随机数被改时双方握手失败、证书指纹被改时通道建不起来、只能接受邀请并且只能接受一次、候选和服务器的过滤、中继候选不带收集它的地址、选中的候选对任何一端是中继就算经中继）、`core/usir-p2p/src/webrtc/attempt/tests.rs`（3 个确定性的测试：时钟在等待开始之前走了，期限也不推迟；邀请过期的同时到的应答也回一条 `bye`）、`core/usir-testkit/src/signaling/mod.rs` 和 `core/usir-types/src/signaling.rs` 里的测试，`core/usir-p2p/src/signaling.rs` 里的 `connectors_set_up_channels_over_it`。
+证据：`core/usir-testkit/src/transport/connector/tests.rs`、`core/usir-testkit/src/transport/local/tests.rs`、`core/usir-p2p/src/local/tests.rs`（26 个测试，多数在真实的 TCP 连接上：握手、每一项不一致都失败并作废二维码、不完整和沉默的连接不算、并发上限、来源过滤、重试和时限、取消、分帧，调试输出不带密钥和地址）、`core/usir-p2p/src/webrtc/tests.rs`（本机回环上真实的 WebRTC，21 个测试：加密通道双向收发、最大的帧和连续 200 帧的顺序、连接描述不带候选、发起方的候选在应答之后、关闭、邀请过期和迟到的应答、取消和对方取消、30 秒时限、只用中继而没有中继、对方要求只用中继时发起方不发直连候选、随机数被改时双方握手失败、证书指纹被改时通道建不起来、只能接受邀请并且只能接受一次、换了身份的手机收不到任何一条牵线、候选和服务器的过滤、中继候选不带收集它的地址、选中的候选对任何一端是中继就算经中继）、`core/usir-p2p/src/webrtc/attempt/tests.rs`（3 个确定性的测试：时钟在等待开始之前走了，期限也不推迟；邀请过期的同时到的应答也回一条 `bye`）、`core/usir-testkit/src/signaling/mod.rs` 和 `core/usir-types/src/signaling.rs` 里的测试，`core/usir-p2p/src/signaling.rs` 里的 `connectors_set_up_channels_over_it`。
 
 送达协议（验证 10，结论通过）：
 
@@ -47,7 +47,7 @@
 - 写了 7 类攻击者和 22 个威胁，每个威胁写明应对和对应的测试；还没实现的标为计划。
 - 写明了计划要求的三点：服务器伪造不了私聊请求的前提；只从服务器恢复时对方记录怎样起作用、剩下哪些限制；对照 matrix-sdk 和 matrix-sdk-crypto 0.20.0 的源码核实对方记录依据的行为。核实的结论和“技术方案”页一致，没有要在 G1 之前提出的出入。2026-12-22 对照 0.20.1 又核一遍，结论不变。
 - 2026-12-22 按安全评审的意见加了 T22：服务器不给房间的加密设置，或者自己往私聊里写消息。送达协议现在只从加密过来的房间事件里读消息（`IncomingMsg::from_room_event`）；发的一边由 WP3 的 #402 守。加密消息的设备要由登记的主公钥签过，这一条由私聊引擎核对，计划中。
-- 核实时发现一点要由私聊引擎保证：SDK 发设备间消息只看对方当前的身份，所以引擎只能向登记的主公钥签过的设备发牵线、请求和回执，也只接受这些设备发来的（T10）。
+- 核实时发现 SDK 发设备间消息只看对方当前的身份，而且会忘掉服务器说没有了的设备，下一次收下同一个编号的另一台。2026-12-22 按审核线程的意见，C2 的 `send_to_device` 必须写明登记的主公钥，核对的是马上要加密给的那一份设备密钥（#433，T10）。收的一边由私聊引擎保证：只接受登记的主公钥签过的设备发来的牵线、请求和回执。
 
 与 WP3 合作的第一组对抗测试，G1 的部分（`core/usir-dm/tests/devserver.rs`，在 CI 的 devserver 作业里跑）：
 

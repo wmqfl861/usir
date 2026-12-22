@@ -27,7 +27,7 @@ use serde_json::{Value, json};
 use usir_p2p::webrtc::{IceServer, StaticIceServers, WebRtcConnector};
 use usir_testkit::devlogin::{DevClock, DevServer};
 use usir_testkit::platform::SeededRng;
-use usir_testkit::signaling::FakeSignalingNetwork;
+use usir_testkit::signaling::{FakeSignalingNetwork, fake_master_key};
 use usir_types::matrix::DeviceTarget;
 use usir_types::signaling::{IncomingSignal, SignalBody, SignalingConfig};
 use usir_types::transport::{ConnectAttempt, ConnectRequest, Connector};
@@ -193,6 +193,7 @@ async fn channel(alice_servers: Vec<IceServer>, bob_servers: Vec<IceServer>, rel
     );
     let request = ConnectRequest {
         room_id: RoomId::new("!dm:hs1.usir.test"),
+        master_key: fake_master_key(&bob.user_id),
         peer: bob,
         relay_only,
     };
@@ -203,7 +204,10 @@ async fn channel(alice_servers: Vec<IceServer>, bob_servers: Vec<IceServer>, rel
             break incoming;
         }
     };
-    let answering = answering_side.accept(&offer, false).await.expect("bob answers");
+    let answering = answering_side
+        .accept(&offer, &fake_master_key(&offer.sender), false)
+        .await
+        .expect("bob answers");
     let (alice_side, bob_side) = within(STEP, async { (calling.connected().await, answering.connected().await) }).await;
     let alice_side = alice_side.expect("alice's channel");
     let bob_side = bob_side.expect("bob's channel");

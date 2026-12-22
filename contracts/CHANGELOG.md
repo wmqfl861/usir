@@ -45,6 +45,8 @@
 
 | 日期 | 约定 | 改动 | 使用方 | PR |
 | --- | --- | --- | --- | --- |
+| 2026-12-22 | C2 设备由谁签过 | `core/usir-types/src/matrix.rs`：`DeviceInfo` 的 `cross_signed: bool` 换成 `signed_by: Option<MasterKey>`，账号当前的身份签过这台设备时是那个身份的主公钥，没有签的是 `None`。先核对对方的身份、再取他的设备的模块，要拿它和核对到的主公钥比，只看“签过”不够：服务器可以在两步之间换掉对方的身份，这时列出的是冒充者的设备，它们也“签过”。真实现先读一次身份，再对着它逐台核对；假实现和一致性测试一起改了。`cross_signed` 在这之前只有一致性测试在用 | WP4、WP5、WP6 | #433 |
+| 2026-12-22 | C2 发给设备的消息写明主公钥 | 按审核线程对 #433 的意见。`core/usir-types/src/matrix.rs`：`send_to_device` 加必填的 `signed_by: &MasterKey`，是调用方认得的那个账号的主公钥（对方登记的，发给自己别的设备时是自己的）：账号现在的主公钥就是这一把，这个身份又签过马上要加密给的那一份设备密钥，才发，其余的放进 `ToDeviceReport.failed`。只按设备编号发不够：服务器可以先说这台设备没有了，再用同一个编号摆出自己的。一次只发给一个账号的设备，混进别的账号答 `InvalidInput`（`target_account`）。`signaling.rs` 的 `Signaling::send`、`transport.rs` 的 `ConnectRequest.master_key` 和 `Connector::accept` 都带上对方登记的主公钥，对方的设备收不到时答 `USIR_P2P_UNREACHABLE`。真实现、假实现（`FakeSignalingNetwork::set_master_key`）和一致性测试一起改了，新的一条是 `to_device_messages_need_the_identitys_signature` | WP3（组装牵线）、WP4（交记录密钥时传自己的主公钥）、WP5、WP6（两个测试替身跟着加参数，已经改了） | #433 |
 
 ## WP6
 
