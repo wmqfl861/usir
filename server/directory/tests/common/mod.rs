@@ -628,11 +628,15 @@ pub fn handed_over(report_id: &str, from_server: &str, space: &Space, sender: &s
              "room_id": format!("!chat:{}", space.server_name), "event_id": "$abuse",
              "sender": sender, "origin_server_ts": START_MS - 120_000,
              "event_type": "m.room.message", "content": {"msgtype": "m.text", "body": "滚出去"}},
-            {"type": "megolm", "status": "failed", "failure": "before_export", "verified_by": from_server,
+            {"type": "megolm", "status": "failed", "failure": "bad_mac", "verified_by": from_server,
              "room_id": format!("!chat:{}", space.server_name), "event_id": "$earlier"},
         ],
     }})
 }
+
+/// The key of a reported message (client-governance.yaml, `MegolmMessageKey`),
+/// which a copy for the directory never has.
+pub const MESSAGE_KEY: &str = "bWVzc2FnZSBrZXkgb2YgdGhlIHJlcG9ydGVkIG9uZSE";
 
 /// A report ID of the reporting server, unique per `seed`.
 pub fn report_id(seed: u8) -> String {

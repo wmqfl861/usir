@@ -316,6 +316,50 @@ describe("a report's details", () => {
     expect(buttons()).toContain(R.showContent);
   });
 
+  it("show an edited message as it was before and after", async () => {
+    const server = new FakeServer();
+    server.answer("GET", `${API}/reports?state=open`, 200, page([summary()]));
+    const [message] = report().evidence;
+    const edited = (relation: unknown, content: unknown) => ({
+      msgtype: "m.text",
+      body: "* 改后的话",
+      "m.new_content": content,
+      "m.relates_to": relation,
+    });
+    const replaces = { rel_type: "m.replace", event_id: "$original" };
+    server.answer("POST", `${REPORT}/decrypt`, 200, {
+      v: 1,
+      evidence: [
+        { ...message, event_id: "$original", content: { msgtype: "m.text", body: "原来的话" } },
+        { ...message, event_id: "$edit", content: edited(replaces, { body: "改后的话" }) },
+        // An edit without the new content, and relations that are no edit.
+        { ...message, event_id: "$bare", content: edited(replaces, null) },
+        ...[null, "m.replace", [], { rel_type: "m.replace" }, { rel_type: "m.thread" }].map(
+          (relation, n) => ({
+            ...message,
+            event_id: `$other${n}`,
+            content: edited(relation, { body: "不是编辑" }),
+          }),
+        ),
+      ],
+    });
+    show(server);
+    await details(server);
+    click(button(R.showContent));
+    click(button(R.showNow));
+    await shows("原来的话");
+    const items = [...root.querySelectorAll(".evidence > ol > li")].map((item) => ({
+      text: item.querySelector("blockquote")?.textContent,
+      edit: item.textContent?.includes(C.editOf("$original")),
+    }));
+    expect(items).toEqual([
+      { text: "原来的话", edit: false },
+      { text: "改后的话", edit: true },
+      { text: "* 改后的话", edit: true },
+      ...Array(5).fill({ text: "* 改后的话", edit: false }),
+    ]);
+  });
+
   it("say when there is no content to show", async () => {
     const server = new FakeServer();
     server.answer("GET", `${API}/reports?state=open`, 200, page([summary()]));

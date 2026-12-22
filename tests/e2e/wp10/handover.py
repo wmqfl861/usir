@@ -8,19 +8,20 @@ Needs each server's own evidence key (governance.evidence_key_path), which
 tools/dev/env.sh up makes. Uses only the standard library; the Megolm messages are
 made inside the hs1 container (megolm_sender.py). hs1 and hs2 restart once at the
 start, so that they run the module code of this checkout. The admin sessions come from
-one-time login links; neither is printed, nor is a session key. Every account is new.
+one-time login links; neither is printed, nor is a message key. Every account is new.
 
 bob of hs2 has a community that is not listed; alice of hs1 is in its chat channel and
-reports it, with three encrypted messages of bob's and a plain one: hs2's backend gets
-the report and its evidence, checked again by hs2 against its own copy, and never sees
-alice's account. carol of hs2 harasses alice in a private chat: hs2's backend gets that
-report too. Not forwarded, hs2 gets neither. A forged announcement in hs1's name is
-dropped: hs1 knows no such report. bob's second community is listed: alice's reports of
-it go into the directory's queue too, forwarded or not, fetched back from hs1, and a
-forged announcement to the directory is dropped as well. Before sending, the app's
-preview of the recipients lists the same servers the reports went to. (That a pickup
-token works once is checked by the module's tests, tests/governance/test_handover.py,
-and the directory's, server/directory/tests/reports.rs.)
+reports it, with three encrypted messages of bob's, each with its key, and a plain one:
+hs2's backend gets the report and its evidence, checked again by hs2 against its own
+copy, and never sees alice's account. carol of hs2 harasses alice in a private chat:
+hs2's backend gets that report too. Not forwarded, hs2 gets neither. A forged
+announcement in hs1's name is dropped: hs1 knows no such report. bob's second community
+is listed: alice's reports of it go into the directory's queue too, forwarded or not,
+fetched back from hs1, and a forged announcement to the directory is dropped as well.
+Before sending, the app's preview of the recipients lists the same servers the reports
+went to. (That a pickup token works once is checked by the module's tests,
+tests/governance/test_handover.py, and the directory's,
+server/directory/tests/reports.rs.)
 """
 
 import atexit
@@ -159,7 +160,8 @@ for room in (space, chat):
     need("alice joins bob's community", st, res)
 
 bodies = [f"第一条 {tag}", f"第二条辱骂 {tag}", f"第三条辱骂 {tag}"]
-session = megolm_session(chat, bodies, [0])
+session = megolm_session(chat, bodies)
+keys = session["message_keys"]
 encrypted = [send_encrypted(HS2, bob, chat, session, i) for i in range(3)]
 plain = send(HS2, bob, chat, f"明文辱骂 {tag}")
 need(
@@ -181,8 +183,9 @@ st, res = report(
             {
                 "type": "megolm",
                 "room_id": chat,
-                "event_ids": encrypted,
-                "session_key": session["exports"]["0"],
+                "events": [
+                    {"event_id": e, "message_key": k} for e, k in zip(encrypted, keys, strict=True)
+                ],
             },
             {"type": "room", "room_id": chat, "event_ids": [plain]},
         ],
@@ -213,7 +216,7 @@ evidence = [
     (e.get("event_id"), e.get("status"), e.get("verified_by")) for e in copy.get("evidence", [])
 ]
 check(
-    "hs2 checked the evidence itself, the encrypted messages with the handed-over key",
+    "hs2 checked the evidence itself, the encrypted messages with the handed-over keys",
     evidence == [(e, "verified", TWO) for e in [*encrypted, plain]],
     evidence,
 )
@@ -434,10 +437,8 @@ check("hs2 keeps nothing of it", handed_to_hs2(forged, tries=1) is None, "")
 rows = psql("hs2-db", "synapse", "synapse", "SELECT r::text FROM usir_governance_reports r")
 check("hs2's database has the reports", report_id in rows and dm_report in rows, "rows missing")
 check(
-    "hs2's database has neither alice's account nor the session key nor the content",
-    alice_id not in rows
-    and session["exports"]["0"] not in rows
-    and not any(b in rows for b in [*bodies, f"你给我等着 {tag}"]),
+    "hs2's database has neither alice's account nor the message keys nor the content",
+    not any(s in rows for s in [alice_id, *keys, *bodies, f"你给我等着 {tag}"]),
     "",
 )
 log2 = logs("hs2", started)
@@ -461,12 +462,12 @@ check(
     "",
 )
 check(
-    "no log has the key, the contents or the comments, the directory's no account",
+    "no log has the keys, the contents or the comments, the directory's no account",
     not any(
         s in log
         for log in (log1, log2, log3)
         for s in [
-            session["exports"]["0"],
+            *keys,
             *bodies,
             comment,
             f"你给我等着 {tag}",

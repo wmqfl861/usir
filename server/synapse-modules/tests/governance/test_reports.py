@@ -19,6 +19,7 @@ from wp10_report_fakes import (
     DAVE,
     DM_BOB,
     DM_CAROL,
+    EDITS_A3,
     GROUP,
     HERE,
     LOCAL_CHAT,
@@ -34,11 +35,11 @@ from wp10_report_fakes import (
     UNKNOWN_SPACE,
     UNLINKED,
     A,
-    B,
     World,
     community,
     direct,
     dm,
+    key_of,
     megolm,
     report_body,
     rid,
@@ -81,7 +82,7 @@ def count(world: World) -> int:
 # ---- AC6: the evidence of an encrypted community is checked, the key dropped -----------
 
 
-def test_encrypted_messages_are_checked_with_the_reporters_key(world: World) -> None:
+def test_encrypted_messages_are_checked_with_the_keys_handed_over(world: World) -> None:
     status, answer = world.report(report_body(community(), megolm("$a3", "$a4", "$a255")))
     assert status == 200
     assert answer["v"] == 1
@@ -101,11 +102,11 @@ def test_encrypted_messages_are_checked_with_the_reporters_key(world: World) -> 
     assert first["type"] == "megolm" and first["verified_by"] == HERE
     assert first["room_id"] == CHANNEL and first["sender"] == CAROL
     assert isinstance(first["origin_server_ts"], int)
-    # What the check revealed is sealed: neither it nor the key is stored in the clear.
+    # What the check revealed is sealed: neither it nor a key is stored in the clear.
     dump = world.dump()
-    assert A["exports"]["3"] not in dump
     for index in (3, 4, 255):
         message = next(m for m in A["messages"] if m["index"] == index)
+        assert message["message_key"] not in dump
         assert plain(message)["content"]["body"] not in dump
     assert "content" not in first and "event_type" not in first
     items = world.governance.reports.content_of(report)
@@ -116,27 +117,38 @@ def test_encrypted_messages_are_checked_with_the_reporters_key(world: World) -> 
     }
 
 
-def test_the_key_opens_later_messages_of_the_session_never_earlier_ones(world: World) -> None:
-    _, answer = world.report(report_body(community(), megolm("$a2", "$a3", start=3)))
-    assert [e["status"] for e in answer["evidence"]] == ["failed", "verified"]
+def test_a_key_opens_neither_the_messages_before_nor_after_its_own(world: World) -> None:
+    keys = {f"$a{index}": key_of(A, 3) for index in (2, 3, 4)}
+    _, answer = world.report(report_body(community(), megolm("$a2", "$a3", "$a4", keys=keys)))
+    assert [e["status"] for e in answer["evidence"]] == ["failed", "verified", "failed"]
     report = stored(world, answer["report_id"])
-    assert report.evidence[0]["failure"] == "before_export"
+    assert [e.get("failure") for e in report.evidence] == ["bad_mac", None, "bad_mac"]
+    items = world.governance.reports.content_of(report)
+    assert items is not None
+    assert [item is None for item in items] == [True, False, True]
+
+
+def test_an_edited_message_is_two_events_and_the_edit_names_the_original(world: World) -> None:
+    _, answer = world.report(report_body(community(), megolm("$a3", "$edit")))
+    assert [e["status"] for e in answer["evidence"]] == ["verified", "verified"]
+    items = world.governance.reports.content_of(stored(world, answer["report_id"]))
+    assert items is not None
+    assert "m.relates_to" not in items[0]["content"]
+    assert items[1]["content"] == {**plain(A["messages"][5])["content"], **EDITS_A3}
 
 
 @pytest.mark.parametrize(
     ("evidence", "failure"),
     [
-        (megolm("$b0", start=0, session=B), "other_session"),  # session B's event, A's key
-        (megolm("$a6", start=3), "other_room"),  # its plaintext names another room
-        (megolm("$a7", start=3), "plaintext_not_json"),
-        (megolm("$redacted", start=3), "redacted"),
+        (megolm("$b0", keys={"$b0": key_of(A, 0)}), "bad_mac"),  # another session's message
+        (megolm("$a6"), "other_room"),  # its plaintext names another room
+        (megolm("$a7"), "plaintext_not_json"),
+        (megolm("$redacted"), "redacted"),
     ],
 )
-def test_a_key_that_does_not_fit_marks_the_evidence_failed(
+def test_a_check_that_fails_marks_the_evidence_failed(
     world: World, evidence: dict[str, Any], failure: str
 ) -> None:
-    if failure == "other_session":
-        evidence = {**evidence, "session_key": A["exports"]["0"]}
     status, answer = world.report(report_body(community(), evidence))
     assert status == 200
     assert answer["evidence"][0]["status"] == "failed"
@@ -268,14 +280,33 @@ def test_the_reporters_own_events_cannot_be_cited(world: World) -> None:
 
 
 @pytest.mark.parametrize(
-    "session_key",
-    [None, "", "not base64!", A["exports"]["3"][:-4], "A" * 220, A["exports"]["3"] + "AAAA"],
+    "message_key",
+    [None, "", 7, "not base64!", key_of(A, 3)[:-4], key_of(A, 3) + "=", "A" * 220],
 )
-def test_a_session_key_that_is_not_an_export_is_refused(world: World, session_key: Any) -> None:
-    entry = {**megolm("$a3"), "session_key": session_key}
+def test_a_message_key_in_another_format_is_refused(world: World, message_key: Any) -> None:
+    entry = megolm("$a4", "$a3", keys={"$a3": message_key})
     status, answer = world.report(report_body(community(), entry))
     assert (status, answer["errcode"]) == (400, USIR_GOVERNANCE_EVIDENCE_INVALID)
-    assert answer["error"] == "session_key is not a Megolm session export"  # no echo
+    assert answer["error"] == "message_key is not the key of a Megolm message"  # no echo
+    assert count(world) == 0
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        # The first form of the contract: event IDs and one key for them all.
+        {"type": "megolm", "room_id": CHANNEL, "event_ids": ["$a3"], "session_key": "AQ"},
+        {"type": "megolm", "room_id": CHANNEL, "events": []},
+        {"type": "megolm", "room_id": CHANNEL, "events": {"$a3": key_of(A, 3)}},
+        {"type": "megolm", "room_id": CHANNEL, "events": ["$a3"]},
+        {"type": "megolm", "room_id": CHANNEL, "events": [{"message_key": key_of(A, 3)}]},
+        {**megolm("$a3"), "events": megolm("$a3")["events"] * 21},
+    ],
+)
+def test_megolm_evidence_in_another_shape_is_refused(world: World, entry: dict[str, Any]) -> None:
+    status, answer = world.report(report_body(community(), entry))
+    assert (status, answer["errcode"]) == (400, "M_INVALID_PARAM")
+    assert count(world) == 0
 
 
 @pytest.mark.parametrize(
@@ -336,6 +367,9 @@ def test_the_rooms_of_this_servers_community_are_wp2s_classes(world: World) -> N
         report_body(community(), room(OPEN)),
         report_body(community(), room(OPEN, "not an event")),
         report_body(community(), room(OPEN, "$spam", "$spam")),
+        report_body(community(), megolm("$a3", "$a3")),
+        report_body(community(), megolm("$a3"), room(CHANNEL, "$a3")),
+        report_body(community(), megolm("not an event")),
         report_body(community(), room(OPEN, "$spam"), room(CHANNEL, "$spam")),
         report_body(community(), *[room(OPEN, f"$e{i}") for i in range(21)]),
         report_body(
@@ -685,7 +719,7 @@ def test_the_log_has_counts_only(world: World, caplog: pytest.LogCaptureFixture)
     world.report(report_body(community(), megolm("$a3", "$a4")))
     text = "\n".join(r.getMessage() for r in caplog.records)
     assert "taken: 2 evidence entries, 1 verified" in text
-    for secret in (ALICE, CAROL, DM_CAROL, CHANNEL, "你等着", "对方一直骚扰", A["exports"]["3"]):
+    for secret in (ALICE, CAROL, DM_CAROL, CHANNEL, "你等着", "对方一直骚扰", key_of(A, 3)):
         assert secret not in text
 
 

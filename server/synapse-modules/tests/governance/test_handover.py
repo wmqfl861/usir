@@ -18,6 +18,7 @@ from wp10_report_fakes import (
     HERE,
     LOCAL_SPACE,
     OPEN,
+    SOME_KEY,
     SPACE,
     THERE,
     A,
@@ -25,6 +26,7 @@ from wp10_report_fakes import (
     community,
     direct,
     dm,
+    key_of,
     megolm,
     report_body,
     rid,
@@ -118,13 +120,13 @@ def test_the_communitys_server_gets_the_report_and_checks_it_itself(net: Any) ->
     assert report["comment"] == "群主骂人"
     assert "reporter" not in report
     assert "handed_over" not in report
-    # hs2 checked the events against its own copy, with the handed-over key.
+    # hs2 checked the events against its own copy, with the handed-over keys.
     assert [(e["event_id"], e["status"], e["verified_by"]) for e in report["evidence"]] == [
         ("$a3", "verified", THERE),
         ("$a4", "verified", THERE),
         ("$spam", "verified", THERE),
     ]
-    assert all("session_key" not in e and "content" not in e for e in report["evidence"])
+    assert all("message_key" not in e and "content" not in e for e in report["evidence"])
     status, shown = hs2.admin("POST", f"/reports/{summary['report_id']}/decrypt")
     assert status == 200
     assert [e["content"] for e in shown["evidence"]] == [
@@ -220,7 +222,7 @@ def test_the_directory_is_told_and_its_copy_has_no_keys(net: Any) -> None:
     assert copy["listed"] is True
     assert "reporter" not in copy and ALICE not in json.dumps(copy)
     assert [e["status"] for e in copy["evidence"]] == ["verified", "verified"]
-    assert all("session_key" not in e for e in copy["evidence"])
+    assert all("message_key" not in e for e in copy["evidence"])
     assert copy["evidence"][0]["content"] == plain(3)["content"]
     assert copy["evidence"][0]["event_type"] == "m.room.message"
     assert handed_over(hs1, report_id)[1] == ("directory", DIRECTORY_NAME, "picked_up")
@@ -282,7 +284,7 @@ def test_no_token_is_ever_in_a_path(net: Any) -> None:
     assert not any(token in path for token in tokens for _, _, path, _ in network.sent)
 
 
-# ---- The session keys -------------------------------------------------------------------
+# ---- The message keys -------------------------------------------------------------------
 
 
 def test_keys_go_with_the_pickup_of_the_server_holding_the_room(net: Any) -> None:
@@ -293,7 +295,30 @@ def test_keys_go_with_the_pickup_of_the_server_holding_the_room(net: Any) -> Non
     assert not hs1.governance.handovers.holds_keys(report_id)
     # The directory's copy, after that, has none either.
     _, answer = directory_pickup(hs1, directory)
-    assert "session_key" not in answer["report"]["evidence"][0]
+    assert "message_key" not in answer["report"]["evidence"][0]
+
+
+def test_each_event_is_handed_over_with_its_own_key(net: Any) -> None:
+    hs1, hs2, network, _ = net
+    # $a4 with the key of $a3: hs1's result is hs2's, too.
+    entry = megolm("$a3", "$gone", "$a4", keys={"$a4": key_of(A, 3)})
+    submit(hs1, report_body(community(), entry, room(OPEN, "$spam")))
+    network.settle()
+    [copy] = [answer["report"] for answer in network.answers if "report" in answer]
+    assert [e.get("message_key") for e in copy["evidence"]] == [
+        key_of(A, 3),
+        SOME_KEY,
+        key_of(A, 3),
+        None,
+    ]
+    [summary] = inbound(hs2)
+    evidence = details(hs2, summary["report_id"])["evidence"]
+    assert [(e["status"], e.get("failure"), e["verified_by"]) for e in evidence] == [
+        ("verified", None, THERE),
+        ("not_found", None, THERE),
+        ("failed", "bad_mac", THERE),
+        ("verified", None, THERE),
+    ]
 
 
 def test_keys_go_when_the_hour_is_over(net: Any) -> None:
@@ -313,7 +338,7 @@ def test_keys_never_reach_the_database(net: Any) -> None:
     submit(hs1, report_body(community(), megolm("$a3")))
     network.settle()
     for world in (hs1, hs2):
-        assert A["exports"]["3"] not in world.dump()
+        assert key_of(A, 3) not in world.dump()
 
 
 # ---- Announcing: retries, giving up, restarts --------------------------------------------
@@ -699,7 +724,7 @@ VALID = {
                 "v": 1,
                 "report": {
                     **copy_of("")["report"],
-                    "evidence": [{**VALID, "type": "room", "session_key": A["exports"]["3"]}],
+                    "evidence": [{**VALID, "type": "room", "message_key": key_of(A, 3)}],
                 },
             },
             "evidence",
@@ -707,9 +732,9 @@ VALID = {
         (
             {
                 "v": 1,
-                "report": {**copy_of("")["report"], "evidence": [{**VALID, "session_key": "AAAA"}]},
+                "report": {**copy_of("")["report"], "evidence": [{**VALID, "message_key": "AAAA"}]},
             },
-            "session_key",
+            "message_key",
         ),
         (
             {
@@ -765,7 +790,7 @@ def test_a_valid_copy_is_read() -> None:
         comment="x",
         listed=False,
         evidence=[
-            {**VALID, "session_key": A["exports"]["3"], "verified_by": HERE, "unknown": 1},
+            {**VALID, "message_key": key_of(A, 3), "verified_by": HERE, "unknown": 1},
             {
                 "type": "direct",
                 "status": "unverified",
@@ -778,7 +803,7 @@ def test_a_valid_copy_is_read() -> None:
     copy = parse_copy(answer, report_id="", from_server=HERE)
     assert copy.comment == "x" and copy.listed is False
     assert copy.evidence[0] == VALID
-    assert copy.sessions[0] is not None and copy.sessions[0].to_b64url() == A["exports"]["3"]
+    assert copy.keys[0] is not None and copy.keys[0].to_b64url() == key_of(A, 3)
     assert copy.evidence[1] == {
         "type": "direct",
         "status": "unverified",
@@ -786,7 +811,7 @@ def test_a_valid_copy_is_read() -> None:
         "ts": 5,
         "content": {"body": "b"},
     }
-    assert copy.sessions[1] is None
+    assert copy.keys[1] is None
 
 
 # ---- The log ------------------------------------------------------------------------------
@@ -807,5 +832,5 @@ def test_the_log_has_report_ids_kinds_and_counts_only(
         "handed over by another server: 1 evidence entries, 1 verified here" in m for m in messages
     )
     tokens = [b["pickup_token"] for _, _, _, b in network.sent if "pickup_token" in b]
-    for secret in [HERE, THERE, ALICE, CAROL, "不要记下这句", A["exports"]["3"], *tokens]:
+    for secret in [HERE, THERE, ALICE, CAROL, "不要记下这句", key_of(A, 3), *tokens]:
         assert not any(secret in m for m in messages), secret

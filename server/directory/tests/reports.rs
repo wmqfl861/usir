@@ -169,12 +169,12 @@ async fn the_token_is_never_in_a_url() {
 }
 
 /// The queue keeps the details as the contract has them: a copy that carries
-/// session keys or names the reporter, which it never should, loses them.
+/// message keys or names the reporter, which it never should, loses them.
 #[tokio::test]
-async fn the_queue_keeps_no_session_key_and_no_reporter() {
+async fn the_queue_keeps_no_message_key_and_no_reporter() {
     let (hs1, _hs2, dir, listed) = setup("").await;
     let mut copy = handed_over(&report_id(9), HS1, &listed, BOB);
-    copy["report"]["evidence"][0]["session_key"] = json!("c2Vzc2lvbi1rZXk");
+    copy["report"]["evidence"][0]["message_key"] = json!(MESSAGE_KEY);
     copy["report"]["reporter"] = json!("@alice:hs1.usir.test");
     hs1.offer(&report_id(9), &token(9), Answer::Json(copy));
     dir.announce(HS1, &report_id(9), &token(9)).await;
@@ -185,7 +185,7 @@ async fn the_queue_keeps_no_session_key_and_no_reporter() {
         handed_over(&report_id(9), HS1, &listed, BOB)["report"]
     );
     let stored = row.report.to_string();
-    assert!(!stored.contains("c2Vzc2lvbi1rZXk") && !stored.contains("@alice"));
+    assert!(!stored.contains(MESSAGE_KEY) && !stored.contains("@alice"));
     dir.finish().await;
 }
 

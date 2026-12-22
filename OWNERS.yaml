@@ -155,6 +155,10 @@ paths:
     owner: wp0
     consumers: [wp1, wp2, wp3]
     note: 经 Synapse 回调返回的错误应答，约定在 contracts/errors/README.md
+  - pattern: contracts/testvectors/report/
+    owner: wp10
+    consumers: [wp3]
+    note: 举报证据里每条加密消息的密钥和服务器的核对，约定在 client-governance.yaml
   # The generator (tools/testvectors/generate.py), the reference implementation
   # of the first batch and its independent checks stay with wp0. A work package
   # that defines more formats keeps its reference implementation and case lists
@@ -168,6 +172,10 @@ paths:
     owner: wp5
   - pattern: tools/tests/test_testvectors_wp5.py
     owner: wp5
+  - pattern: tools/testvectors/wp10/
+    owner: wp10
+  - pattern: tools/tests/test_testvectors_wp10.py
+    owner: wp10
 
   # The README files of contracts/ explain the conventions and stay with wp0.
   - pattern: contracts/*/README.md

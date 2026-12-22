@@ -24,7 +24,7 @@ from usir_synapse.common.rooms import RoomClass, RoomKind
 from usir_synapse.common.router import ADMIN_SESSION_COOKIE, AdminSession, Group
 from usir_synapse.common.testing import FakeAdminApi, FakeModuleApi, FakeRequest, resolve
 from usir_synapse.governance import Governance
-from usir_synapse.governance.megolm import ALGORITHM
+from usir_synapse.governance.megolm import ALGORITHM, MessageKey
 
 FIXTURES = json.loads(
     (pathlib.Path(__file__).parent / "fixtures" / "megolm.json").read_text(encoding="utf-8")
@@ -132,6 +132,10 @@ def marker(space_id: str, key: str = "general", kind: str = "chat") -> dict[str,
     return {"v": 1, "space_id": space_id, "key": key, "kind": kind}
 
 
+#: What an edit has besides its ciphertext, for the servers to read.
+EDITS_A3 = {"m.relates_to": {"rel_type": "m.replace", "event_id": "$a3"}}
+
+
 def encrypted(session: dict[str, Any], index: int) -> dict[str, Any]:
     message = next(m for m in session["messages"] if m["index"] == index)
     return {
@@ -191,6 +195,7 @@ def build(api: Api) -> None:
                 f"{prefix}{index}", CHANNEL, CAROL, "m.room.encrypted", encrypted(session, index)
             )
     api.store("$own", CHANNEL, ALICE, "m.room.encrypted", encrypted(A, 4))
+    api.store("$edit", CHANNEL, CAROL, "m.room.encrypted", {**encrypted(A, 5), **EDITS_A3})
     api.store(
         "$redacted",
         CHANNEL,
@@ -354,14 +359,35 @@ def dm(room_id: str = DM_CAROL, user_id: str = CAROL) -> dict[str, Any]:
     return {"kind": "dm", "room_id": room_id, "user_id": user_id}
 
 
+def key_of(session: dict[str, Any], index: int) -> str:
+    """``message_key`` of the message at ``index``, as the reporter's app hands it over."""
+    return str(next(m for m in session["messages"] if m["index"] == index)["message_key"])
+
+
+#: The key of every encrypted event ``build`` stores.
+MESSAGE_KEYS = {
+    **{f"$a{m['index']}": m["message_key"] for m in A["messages"]},
+    **{f"$b{m['index']}": m["message_key"] for m in B["messages"]},
+    "$own": key_of(A, 4),
+    "$edit": key_of(A, 5),
+    "$open_encrypted": key_of(A, 5),
+}
+#: For events this server does not have, or has without their content.
+SOME_KEY = MessageKey(bytes(range(32))).to_b64url()
+
+
 def megolm(
-    *event_ids: str, start: int = 3, session: dict[str, Any] = A, room_id: str = CHANNEL
+    *event_ids: str, room_id: str = CHANNEL, keys: dict[str, Any] | None = None
 ) -> dict[str, Any]:
+    """Each event with the key of its own message, or the one ``keys`` gives it."""
+    known = MESSAGE_KEYS | (keys or {})
     return {
         "type": "megolm",
         "room_id": room_id,
-        "event_ids": list(event_ids),
-        "session_key": session["exports"][str(start)],
+        "events": [
+            {"event_id": event_id, "message_key": known.get(event_id, SOME_KEY)}
+            for event_id in event_ids
+        ],
     }
 
 

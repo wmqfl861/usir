@@ -7,14 +7,14 @@ submit answer (``reports.Reports._recipients``): the community's server or the o
 account's server, and the directory for a listed community. ``plan`` makes a pickup
 token (32 random bytes) for each; the database keeps its SHA-256 in
 ``usir_governance_handovers``, written with the report. The token itself, and the
-reporter's Megolm session keys for the server holding the room, stay in memory only.
+Megolm message keys for the server holding the room, stay in memory only.
 The task ``governance_handover`` announces the report (``receiveReport``: the other
 server's ``/_usir/public/v1/reports/inbound`` through Synapse's federation client, or
 the directory's ``/v1/reports`` at its configured URL), again with backoff while the
 token is valid (1 hour); a recipient that answers another 4xx than 429 is not asked
 again. The recipient fetches the details back with the token (``fetchReport``, the
 token in the body): once only. The copy never names the reporter; it carries the
-content when the evidence key sealed it, and the session keys only for the server
+content when the evidence key sealed it, and the message keys only for the server
 holding the room, while this server has them: they go after that server's pickup or
 when the hour is over, and a restart loses them, so the recipient then keeps this
 server's results. After a restart the announcements that did not get through get new
@@ -26,7 +26,7 @@ federation client, which finds it with the Matrix discovery rules, so a forged
 announcement gets no details and is dropped. So is a report that does not concern
 this server: a community created here, or a private chat with an account here. The
 evidence is checked again against this server's copy (``evidence.check_evidence``,
-without a reporter: the reporting server checked that), the session keys serve only
+without a reporter: the reporting server checked that), the message keys serve only
 that check, and the report is kept with origin ``inbound``, once.
 
 Logs carry report IDs, the kinds of recipient and counts: never server names, tokens,
@@ -68,13 +68,14 @@ from usir_synapse.governance.evidence import (
     MAX_TS,
     UNVERIFIED,
     Checked,
+    CitedEvent,
     EventReader,
     EventsSubmission,
     Sealed,
     check_evidence,
 )
 from usir_synapse.governance.guard import MEMBER
-from usir_synapse.governance.megolm import ExportedSession, MegolmError
+from usir_synapse.governance.megolm import MegolmError, MessageKey
 from usir_synapse.governance.reports import (
     COMMENT_MAX,
     DM_MEMBERSHIPS,
@@ -116,10 +117,10 @@ INBOUND_QUEUE_MAX = 100
 INBOUND_RETRY_MS = 60_000
 ANNOUNCE_TIMEOUT_MS = 10_000
 FETCH_TIMEOUT_MS = 20_000
-#: Reports whose tokens and session keys are in memory; past this the oldest go.
+#: Reports whose tokens and message keys are in memory; past this the oldest go.
 MAX_PENDING = 10_000
 DUE_BATCH = 100
-#: Recipients that hold the reported room: they get the session keys.
+#: Recipients that hold the reported room: they get the message keys.
 HOLDERS = frozenset({"community_server", "peer_server"})
 REQUEST_MAX = 4096
 MAX_RESULTS = 20
@@ -417,8 +418,8 @@ class _Pending:
     expires_ms: int
     #: Pickup tokens by kind of recipient, until it took the announcement.
     tokens: dict[str, str] = field(default_factory=dict)
-    #: The session key behind each result, for the copy of the server holding the room.
-    keys: list[str | None] = field(default_factory=list)
+    #: The message key behind each result, for the copy of the server holding the room.
+    keys: list[MessageKey | None] = field(default_factory=list)
 
 
 class _Once:
@@ -475,11 +476,9 @@ class Handovers:
 
     # -- a new report --------------------------------------------------------------------
 
-    def plan(
-        self, report: Report, sessions: Sequence[ExportedSession | None]
-    ) -> list[tuple[Any, ...]]:
+    def plan(self, report: Report, keys: Sequence[MessageKey | None]) -> list[tuple[Any, ...]]:
         """The rows of ``usir_governance_handovers`` for the report's recipients, due at
-        once; the tokens and session keys go into memory."""
+        once; the tokens and message keys go into memory."""
         now = report.created_ts
         pending = _Pending(now + TTL_MS)
         rows: list[tuple[Any, ...]] = []
@@ -499,8 +498,8 @@ class Handovers:
                 )
             )
         holder = any(r["kind"] in HOLDERS for r in report.recipients)
-        if holder and any(s is not None for s in sessions):
-            pending.keys = [None if s is None else s.to_b64url() for s in sessions]
+        if holder and any(key is not None for key in keys):
+            pending.keys = list(keys)
         self._remember(report.report_id, pending)
         return rows
 
@@ -625,7 +624,7 @@ class Handovers:
                 item.update(revealed)
             key = keys[index] if index < len(keys) else None
             if key is not None and item.get("type") == "megolm":
-                item["session_key"] = key
+                item["message_key"] = key.to_b64url()
             evidence.append(item)
         copy: dict[str, Any] = {
             "report_id": report.report_id,
@@ -662,8 +661,8 @@ class CopyInvalid(Exception):
 
 @dataclass(frozen=True)
 class HandedOver:
-    """A ``HandedOverReport`` as read: results without their session keys, which are
-    in ``sessions``, one per result."""
+    """A ``HandedOverReport`` as read: results without their message keys, which are
+    in ``keys``, one per result."""
 
     created_ts: int
     target: Target
@@ -671,7 +670,7 @@ class HandedOver:
     comment: str | None
     listed: bool | None
     evidence: list[dict[str, Any]]
-    sessions: list[ExportedSession | None]
+    keys: list[MessageKey | None]
 
 
 def parse_copy(answer: Any, *, report_id: str, from_server: str) -> HandedOver:
@@ -701,15 +700,15 @@ def parse_copy(answer: Any, *, report_id: str, from_server: str) -> HandedOver:
     if not isinstance(raw, list) or len(raw) > MAX_RESULTS:
         raise CopyInvalid("evidence")
     evidence: list[dict[str, Any]] = []
-    sessions: list[ExportedSession | None] = []
+    keys: list[MessageKey | None] = []
     for item in raw:
-        result, session = _parse_result(item)
+        result, key = _parse_result(item)
         evidence.append(result)
-        sessions.append(session)
-    return HandedOver(created_ts, target, reason, comment, listed, evidence, sessions)
+        keys.append(key)
+    return HandedOver(created_ts, target, reason, comment, listed, evidence, keys)
 
 
-def _parse_result(item: Any) -> tuple[dict[str, Any], ExportedSession | None]:
+def _parse_result(item: Any) -> tuple[dict[str, Any], MessageKey | None]:
     if not isinstance(item, dict):
         raise CopyInvalid("evidence")
     kind, status = item.get("type"), item.get("status")
@@ -756,15 +755,15 @@ def _parse_result(item: Any) -> tuple[dict[str, Any], ExportedSession | None]:
         if not isinstance(content, dict) or len(json.dumps(content)) > CONTENT_MAX:
             raise CopyInvalid("evidence")
         result["content"] = content
-    session = None
-    if "session_key" in item:
+    key = None
+    if "message_key" in item:
         if kind != "megolm":
             raise CopyInvalid("evidence")
         try:
-            session = ExportedSession.from_b64url(item["session_key"])
+            key = MessageKey.from_b64url(item["message_key"])
         except MegolmError:
-            raise CopyInvalid("session_key") from None
-    return result, session
+            raise CopyInvalid("message_key") from None
+    return result, key
 
 
 def kept(item: Mapping[str, Any], from_server: str) -> Checked:
@@ -927,23 +926,20 @@ class Inbound:
 
     async def _check(self, copy: HandedOver, from_server: str) -> list[Checked]:
         """This server's own check where it can: room evidence, and megolm evidence with
-        a session key. The rest as the reporting server gave it."""
+        a message key. The rest as the reporting server gave it."""
 
-        def own(item: Mapping[str, Any], session: ExportedSession | None) -> bool:
-            return item["type"] == "room" or (item["type"] == "megolm" and session is not None)
+        def own(item: Mapping[str, Any], key: MessageKey | None) -> bool:
+            return item["type"] == "room" or (item["type"] == "megolm" and key is not None)
 
-        pairs = list(zip(copy.evidence, copy.sessions, strict=True))
+        pairs = list(zip(copy.evidence, copy.keys, strict=True))
         entries = [
-            EventsSubmission(item["type"], item["room_id"], (item["event_id"],), session)
-            for item, session in pairs
-            if own(item, session)
+            EventsSubmission(item["type"], item["room_id"], (CitedEvent(item["event_id"], key),))
+            for item, key in pairs
+            if own(item, key)
         ]
         checked = iter(
             await check_evidence(
                 entries, self._events, reporter=None, server_name=self._server_name
             )
         )
-        return [
-            next(checked) if own(item, session) else kept(item, from_server)
-            for item, session in pairs
-        ]
+        return [next(checked) if own(item, key) else kept(item, from_server) for item, key in pairs]

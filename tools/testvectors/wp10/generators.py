@@ -1,0 +1,269 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""WP10's test vector file: contracts/testvectors/report/.
+
+generate.py picks up GENERATORS from here. The keys and messages come from
+megolm_ref.py; the cases and what the server says of them are listed below. Every
+key, account and text is a public test value, never to be used for anything real.
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+from typing import Any
+
+from generate import vector_file
+from wp10 import megolm_ref as ref
+
+SPEC = "contracts/http/client-governance.yaml"
+
+
+def test_bytes(label: str, length: int = 32) -> bytes:
+    """Public test values, as long as needed."""
+    out = b""
+    while len(out) < length:
+        out += hashlib.sha256(f"usir test vector: {label} {len(out)}".encode()).digest()
+    return out[:length]
+
+
+ROOM = "!" + ref.b64url(test_bytes("report room"))
+OTHER_ROOM = "!" + ref.b64url(test_bytes("report other room"))
+SENDER = "@uavoakkg7ukj2yunv:hs2.usir.test"
+SEED = test_bytes("megolm signing key")
+START = test_bytes("megolm ratchet", ref.RATCHET_BYTES)
+SESSION_ID = ref.b64(ref.public_key(SEED))
+OTHER_SESSION_ID = ref.b64(ref.public_key(test_bytes("another megolm signing key")))
+ALGORITHM = "m.megolm.v1.aes-sha2"
+
+#: Both sides of a step of each part of the ratchet, and the last index there is.
+INDICES = [0, 1, 2, 255, 256, 257, 65535, 65536, 16777216, 4294967295]
+#: The message edited at index 2 is the one at index 1.
+EDITED, EDIT = 1, 2
+
+
+def event_id(label: str) -> str:
+    return "$" + ref.b64url(test_bytes(f"report event {label}"))
+
+
+def text_of(index: int) -> dict[str, Any]:
+    if index == EDIT:
+        return {
+            "msgtype": "m.text",
+            "body": "* 改过的消息",
+            "m.new_content": {"msgtype": "m.text", "body": "改过的消息"},
+        }
+    return {"msgtype": "m.text", "body": f"测试消息 {index}"}
+
+
+def plaintext_of(index: int, room_id: str = ROOM) -> bytes:
+    event = {"type": "m.room.message", "content": text_of(index), "room_id": room_id}
+    return json.dumps(event, ensure_ascii=False, separators=(",", ":")).encode()
+
+
+def key_of(index: int) -> bytes:
+    return ref.message_key(ref.ratchet_at(START, index))
+
+
+def message(index: int) -> dict[str, Any]:
+    ratchet = ref.ratchet_at(START, index)
+    key = ref.message_key(ratchet)
+    return {
+        "id": f"index-{index}",
+        "index": index,
+        "ratchet_hex": ratchet.hex(),
+        "message_key": ref.b64url(key),
+        "expanded_hex": ref.expand(key).hex(),
+        "plaintext": plaintext_of(index).decode(),
+        "ciphertext": ref.b64(ref.encrypt(SEED, START, index, plaintext_of(index))),
+    }
+
+
+def stored(label: str, ciphertext: bytes | str, **content: Any) -> dict[str, Any]:
+    """The server's copy of a reported event, as the client-server API shows it."""
+    text = ciphertext if isinstance(ciphertext, str) else ref.b64(ciphertext)
+    return {
+        "type": "m.room.encrypted",
+        "room_id": ROOM,
+        "event_id": event_id(label),
+        "sender": SENDER,
+        "origin_server_ts": 1797465600000,  # 2026-12-17T00:00:00Z
+        "content": {
+            "algorithm": ALGORITHM,
+            "session_id": SESSION_ID,
+            "ciphertext": text,
+            "device_id": "QWERTYUIOP",
+            "sender_key": ref.b64(test_bytes("megolm sender key")),
+            **content,
+        },
+    }
+
+
+def _flip(data: bytes, position: int) -> bytes:
+    changed = bytearray(data)
+    changed[position] ^= 0x01
+    return bytes(changed)
+
+
+def _check(name: str, event: dict[str, Any], key: bytes, **result: Any) -> dict[str, Any]:
+    return {"id": name, "event": event, "message_key": ref.b64url(key), "result": result}
+
+
+def _failed(name: str, event: dict[str, Any], key: bytes, failure: str) -> dict[str, Any]:
+    return _check(name, event, key, status="failed", failure=failure)
+
+
+def checks() -> list[dict[str, Any]]:
+    def encrypted(index: int, plaintext: bytes | None = None) -> bytes:
+        return ref.encrypt(SEED, START, index, plaintext or plaintext_of(index))
+
+    relation = {"rel_type": "m.replace", "event_id": event_id("edited")}
+    keys = ref.expand(key_of(3))
+    padded = ref.pad(plaintext_of(3))
+    whole = encrypted(3)
+    signed = whole[: -ref.SIGNATURE_BYTES]
+    return [
+        _check(
+            "message",
+            stored("message", encrypted(0)),
+            key_of(0),
+            status="verified",
+            event_type="m.room.message",
+            content=text_of(0),
+        ),
+        _check(
+            "edited-original",
+            stored("edited", encrypted(EDITED)),
+            key_of(EDITED),
+            status="verified",
+            event_type="m.room.message",
+            content=text_of(EDITED),
+        ),
+        _check(
+            "edit",
+            stored("edit", encrypted(EDIT), **{"m.relates_to": relation}),
+            key_of(EDIT),
+            status="verified",
+            event_type="m.room.message",
+            content={**text_of(EDIT), "m.relates_to": relation},
+        ),
+        # The key: of another message, or changed.
+        _failed("key-one-bit-changed", stored("a", whole), _flip(key_of(3), 31), "bad_mac"),
+        _failed("key-of-the-message-before", stored("b", whole), key_of(2), "bad_mac"),
+        _failed("key-of-the-next-message", stored("c", whole), key_of(4), "bad_mac"),
+        # The message: not what the session's owner made, or not readable.
+        _failed("ciphertext-changed", stored("d", _flip(whole, 20)), key_of(3), "bad_signature"),
+        _failed(
+            "mac-changed-and-signed-again",
+            stored("e", ref.sign(SEED, signed[: -ref.MAC_BYTES], _flip(signed[-ref.MAC_BYTES :], 0))),
+            key_of(3),
+            "bad_mac",
+        ),
+        _failed(
+            "session-id-of-another-session",
+            stored("f", whole, session_id=OTHER_SESSION_ID),
+            key_of(3),
+            "bad_signature",
+        ),
+        _failed(
+            "session-id-not-a-key",
+            stored("g", whole, session_id=ref.b64(ref.public_key(SEED)[:31])),
+            key_of(3),
+            "bad_session_id",
+        ),
+        _failed(
+            "another-algorithm",
+            stored("h", whole, algorithm="m.olm.v1.curve25519-aes-sha2"),
+            key_of(3),
+            "not_megolm",
+        ),
+        _failed("ciphertext-not-base64", stored("i", "*" * 100), key_of(3), "not_base64"),
+        _failed(
+            "another-message-version",
+            stored("j", b"\x02" + whole[1:]),
+            key_of(3),
+            "message_version",
+        ),
+        # What the sender encrypted: not whole blocks, not padded, not an event of the room.
+        _failed(
+            "ciphertext-not-in-blocks",
+            stored("n", ref.message(SEED, keys, 3, ref.aes_cbc(keys, padded)[:-1])),
+            key_of(3),
+            "bad_ciphertext",
+        ),
+        _failed(
+            "plaintext-not-padded",
+            stored("o", ref.message(SEED, keys, 3, ref.aes_cbc(keys, bytes(16)))),
+            key_of(3),
+            "bad_padding",
+        ),
+        _failed(
+            "message-of-another-room",
+            stored("k", encrypted(3, plaintext_of(3, OTHER_ROOM))),
+            key_of(3),
+            "other_room",
+        ),
+        _failed(
+            "plaintext-not-json",
+            stored("l", encrypted(3, b"not json")),
+            key_of(3),
+            "plaintext_not_json",
+        ),
+        _failed(
+            "plaintext-without-a-type",
+            stored("m", encrypted(3, json.dumps({"room_id": ROOM}).encode())),
+            key_of(3),
+            "plaintext_not_event",
+        ),
+    ]
+
+
+def refused_keys() -> list[dict[str, Any]]:
+    """Not in the format of MegolmMessageKey: 400 USIR_GOVERNANCE_EVIDENCE_INVALID."""
+    key = key_of(0)
+    text = ref.b64url(key)
+    # Its last character carries two unused bits: the same 32 bytes, written otherwise.
+    alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+    spare_bits = text[:-1] + alphabet[alphabet.index(text[-1]) + 1]
+    standard = ref.b64(b"\xfb\xff" + key[2:])
+    return [
+        {"id": "empty", "message_key": ""},
+        {"id": "padded", "message_key": base64.urlsafe_b64encode(key).decode("ascii")},
+        {"id": "standard-base64", "message_key": standard},
+        {"id": "unused-bits-set", "message_key": spare_bits},
+        {"id": "hexadecimal", "message_key": key.hex()},
+        {"id": "31-bytes", "message_key": ref.b64url(key[:31])},
+        {"id": "33-bytes", "message_key": ref.b64url(key + b"\x00")},
+        {"id": "80-bytes", "message_key": ref.b64url(ref.expand(key))},
+        {"id": "session-export", "message_key": ref.b64url(ref.export(SEED, START, 0))},
+        {"id": "line-end", "message_key": text + "\n"},
+    ]
+
+
+def report_megolm_evidence() -> dict[str, Any]:
+    return vector_file(
+        "report/megolm-evidence",
+        SPEC,
+        "The key of one Megolm message as a report hands it over (MegolmMessageKey), and what "
+        "the server says of a reported event with it (MegolmEvidence). session is what a device "
+        "holds of the sender's session: session_export is its export at index 0 in Megolm's "
+        "format, unpadded base64; signing_seed_hex is the sender's, only to make the messages. "
+        "messages has the ratchet, the message key and its 80 expanded bytes (AES key 32, MAC "
+        "key 32, IV 16) at each index. checks has the event as the server stores it, the key "
+        "handed over and the result; event_type and content are what the operator sees. "
+        "refused_keys are answered 400 USIR_GOVERNANCE_EVIDENCE_INVALID.",
+        session={
+            "room_id": ROOM,
+            "session_id": SESSION_ID,
+            "signing_seed_hex": SEED.hex(),
+            "session_export": ref.b64(ref.export(SEED, START, 0)),
+        },
+        messages=[message(index) for index in INDICES],
+        checks=checks(),
+        refused_keys=refused_keys(),
+    )
+
+
+GENERATORS = {
+    "report/megolm-evidence.json": report_megolm_evidence,
+}
