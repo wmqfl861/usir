@@ -83,7 +83,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 1832112874;
+  int get rustContentHash => 1039596793;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -147,9 +147,86 @@ abstract class RustLibApi extends BaseApi {
     required String chatId,
   });
 
+  Future<void> crateApiCommunitiesCommunitiesApiApplyToCommunity({
+    required CommunitiesApi that,
+    required String communityId,
+    String? answer,
+  });
+
+  Stream<List<CommunityListDiff>>
+  crateApiCommunitiesCommunitiesApiCommunityList({
+    required CommunitiesApi that,
+  });
+
+  Future<String> crateApiCommunitiesCommunitiesApiCreateCommunity({
+    required CommunitiesApi that,
+    required NewCommunity community,
+  });
+
+  Future<void> crateApiCommunitiesCommunitiesApiJoinCommunity({
+    required CommunitiesApi that,
+    required String communityId,
+  });
+
+  Future<void> crateApiCommunitiesCommunitiesApiLeaveCommunity({
+    required CommunitiesApi that,
+    required String communityId,
+  });
+
   Future<Community> crateApiCommunitiesCommunitiesApiOpenCommunity({
     required CommunitiesApi that,
     required String communityId,
+  });
+
+  Future<CommunityPreview> crateApiCommunitiesCommunitiesApiPreviewCommunity({
+    required CommunitiesApi that,
+    required String communityId,
+  });
+
+  Stream<List<ApplicationListDiff>> crateApiCommunityCommunityApplications({
+    required Community that,
+  });
+
+  Future<InviteBatch> crateApiCommunityCommunityApproveApplication({
+    required Community that,
+    required String userId,
+  });
+
+  Future<List<InviteBatch>> crateApiCommunityCommunityCompleteInvites({
+    required Community that,
+    required List<String> userIds,
+  });
+
+  Stream<List<MemberListDiff>> crateApiCommunityCommunityMembers({
+    required Community that,
+  });
+
+  Future<Conversation> crateApiCommunityCommunityOpenChannel({
+    required Community that,
+    required String key,
+  });
+
+  Future<void> crateApiCommunityCommunityRejectApplication({
+    required Community that,
+    required String userId,
+    String? reason,
+  });
+
+  Stream<CommunityView> crateApiCommunityCommunityView({
+    required Community that,
+  });
+
+  Stream<List<WaitingListDiff>> crateApiCommunityCommunityWaiting({
+    required Community that,
+  });
+
+  Future<List<DirectoryCategory>> crateApiDirectoryDirectoryApiCategories({
+    required DirectoryApi that,
+  });
+
+  Future<DirectoryPage> crateApiDirectoryDirectoryApiSearch({
+    required DirectoryApi that,
+    required DirectoryQuery query,
   });
 
   Future<void> crateApiTaskTaskHandleCancel({required TaskHandle that});
@@ -711,6 +788,207 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<void> crateApiCommunitiesCommunitiesApiApplyToCommunity({
+    required CommunitiesApi that,
+    required String communityId,
+    String? answer,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCommunitiesApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(communityId, serializer);
+          sse_encode_opt_String(answer, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 11,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_usir_error,
+        ),
+        constMeta: kCrateApiCommunitiesCommunitiesApiApplyToCommunityConstMeta,
+        argValues: [that, communityId, answer],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta
+  get kCrateApiCommunitiesCommunitiesApiApplyToCommunityConstMeta =>
+      const TaskConstMeta(
+        debugName: "CommunitiesApi_apply_to_community",
+        argNames: ["that", "communityId", "answer"],
+      );
+
+  @override
+  Stream<List<CommunityListDiff>>
+  crateApiCommunitiesCommunitiesApiCommunityList({
+    required CommunitiesApi that,
+  }) {
+    final sink = RustStreamSink<List<CommunityListDiff>>();
+    unawaited(
+      handler.executeNormal(
+        NormalTask(
+          callFfi: (port_) {
+            final serializer = SseSerializer(generalizedFrbRustBinding);
+            sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCommunitiesApi(
+              that,
+              serializer,
+            );
+            sse_encode_StreamSink_list_community_list_diff_Sse(
+              sink,
+              serializer,
+            );
+            pdeCallFfi(
+              generalizedFrbRustBinding,
+              serializer,
+              funcId: 12,
+              port: port_,
+            );
+          },
+          codec: SseCodec(
+            decodeSuccessData: sse_decode_unit,
+            decodeErrorData: sse_decode_usir_error,
+          ),
+          constMeta: kCrateApiCommunitiesCommunitiesApiCommunityListConstMeta,
+          argValues: [that, sink],
+          apiImpl: this,
+        ),
+      ),
+    );
+    return sink.stream;
+  }
+
+  TaskConstMeta get kCrateApiCommunitiesCommunitiesApiCommunityListConstMeta =>
+      const TaskConstMeta(
+        debugName: "CommunitiesApi_community_list",
+        argNames: ["that", "sink"],
+      );
+
+  @override
+  Future<String> crateApiCommunitiesCommunitiesApiCreateCommunity({
+    required CommunitiesApi that,
+    required NewCommunity community,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCommunitiesApi(
+            that,
+            serializer,
+          );
+          sse_encode_box_autoadd_new_community(community, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 13,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_String,
+          decodeErrorData: sse_decode_usir_error,
+        ),
+        constMeta: kCrateApiCommunitiesCommunitiesApiCreateCommunityConstMeta,
+        argValues: [that, community],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta
+  get kCrateApiCommunitiesCommunitiesApiCreateCommunityConstMeta =>
+      const TaskConstMeta(
+        debugName: "CommunitiesApi_create_community",
+        argNames: ["that", "community"],
+      );
+
+  @override
+  Future<void> crateApiCommunitiesCommunitiesApiJoinCommunity({
+    required CommunitiesApi that,
+    required String communityId,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCommunitiesApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(communityId, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 14,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_usir_error,
+        ),
+        constMeta: kCrateApiCommunitiesCommunitiesApiJoinCommunityConstMeta,
+        argValues: [that, communityId],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCommunitiesCommunitiesApiJoinCommunityConstMeta =>
+      const TaskConstMeta(
+        debugName: "CommunitiesApi_join_community",
+        argNames: ["that", "communityId"],
+      );
+
+  @override
+  Future<void> crateApiCommunitiesCommunitiesApiLeaveCommunity({
+    required CommunitiesApi that,
+    required String communityId,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCommunitiesApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(communityId, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 15,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_usir_error,
+        ),
+        constMeta: kCrateApiCommunitiesCommunitiesApiLeaveCommunityConstMeta,
+        argValues: [that, communityId],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCommunitiesCommunitiesApiLeaveCommunityConstMeta =>
+      const TaskConstMeta(
+        debugName: "CommunitiesApi_leave_community",
+        argNames: ["that", "communityId"],
+      );
+
+  @override
   Future<Community> crateApiCommunitiesCommunitiesApiOpenCommunity({
     required CommunitiesApi that,
     required String communityId,
@@ -727,7 +1005,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 11,
+            funcId: 16,
             port: port_,
           );
         },
@@ -750,6 +1028,441 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<CommunityPreview> crateApiCommunitiesCommunitiesApiPreviewCommunity({
+    required CommunitiesApi that,
+    required String communityId,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCommunitiesApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(communityId, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 17,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_community_preview,
+          decodeErrorData: sse_decode_usir_error,
+        ),
+        constMeta: kCrateApiCommunitiesCommunitiesApiPreviewCommunityConstMeta,
+        argValues: [that, communityId],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta
+  get kCrateApiCommunitiesCommunitiesApiPreviewCommunityConstMeta =>
+      const TaskConstMeta(
+        debugName: "CommunitiesApi_preview_community",
+        argNames: ["that", "communityId"],
+      );
+
+  @override
+  Stream<List<ApplicationListDiff>> crateApiCommunityCommunityApplications({
+    required Community that,
+  }) {
+    final sink = RustStreamSink<List<ApplicationListDiff>>();
+    unawaited(
+      handler.executeNormal(
+        NormalTask(
+          callFfi: (port_) {
+            final serializer = SseSerializer(generalizedFrbRustBinding);
+            sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCommunity(
+              that,
+              serializer,
+            );
+            sse_encode_StreamSink_list_application_list_diff_Sse(
+              sink,
+              serializer,
+            );
+            pdeCallFfi(
+              generalizedFrbRustBinding,
+              serializer,
+              funcId: 18,
+              port: port_,
+            );
+          },
+          codec: SseCodec(
+            decodeSuccessData: sse_decode_unit,
+            decodeErrorData: sse_decode_usir_error,
+          ),
+          constMeta: kCrateApiCommunityCommunityApplicationsConstMeta,
+          argValues: [that, sink],
+          apiImpl: this,
+        ),
+      ),
+    );
+    return sink.stream;
+  }
+
+  TaskConstMeta get kCrateApiCommunityCommunityApplicationsConstMeta =>
+      const TaskConstMeta(
+        debugName: "Community_applications",
+        argNames: ["that", "sink"],
+      );
+
+  @override
+  Future<InviteBatch> crateApiCommunityCommunityApproveApplication({
+    required Community that,
+    required String userId,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCommunity(
+            that,
+            serializer,
+          );
+          sse_encode_String(userId, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 19,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_invite_batch,
+          decodeErrorData: sse_decode_usir_error,
+        ),
+        constMeta: kCrateApiCommunityCommunityApproveApplicationConstMeta,
+        argValues: [that, userId],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCommunityCommunityApproveApplicationConstMeta =>
+      const TaskConstMeta(
+        debugName: "Community_approve_application",
+        argNames: ["that", "userId"],
+      );
+
+  @override
+  Future<List<InviteBatch>> crateApiCommunityCommunityCompleteInvites({
+    required Community that,
+    required List<String> userIds,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCommunity(
+            that,
+            serializer,
+          );
+          sse_encode_list_String(userIds, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 20,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_invite_batch,
+          decodeErrorData: sse_decode_usir_error,
+        ),
+        constMeta: kCrateApiCommunityCommunityCompleteInvitesConstMeta,
+        argValues: [that, userIds],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCommunityCommunityCompleteInvitesConstMeta =>
+      const TaskConstMeta(
+        debugName: "Community_complete_invites",
+        argNames: ["that", "userIds"],
+      );
+
+  @override
+  Stream<List<MemberListDiff>> crateApiCommunityCommunityMembers({
+    required Community that,
+  }) {
+    final sink = RustStreamSink<List<MemberListDiff>>();
+    unawaited(
+      handler.executeNormal(
+        NormalTask(
+          callFfi: (port_) {
+            final serializer = SseSerializer(generalizedFrbRustBinding);
+            sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCommunity(
+              that,
+              serializer,
+            );
+            sse_encode_StreamSink_list_member_list_diff_Sse(sink, serializer);
+            pdeCallFfi(
+              generalizedFrbRustBinding,
+              serializer,
+              funcId: 21,
+              port: port_,
+            );
+          },
+          codec: SseCodec(
+            decodeSuccessData: sse_decode_unit,
+            decodeErrorData: sse_decode_usir_error,
+          ),
+          constMeta: kCrateApiCommunityCommunityMembersConstMeta,
+          argValues: [that, sink],
+          apiImpl: this,
+        ),
+      ),
+    );
+    return sink.stream;
+  }
+
+  TaskConstMeta get kCrateApiCommunityCommunityMembersConstMeta =>
+      const TaskConstMeta(
+        debugName: "Community_members",
+        argNames: ["that", "sink"],
+      );
+
+  @override
+  Future<Conversation> crateApiCommunityCommunityOpenChannel({
+    required Community that,
+    required String key,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCommunity(
+            that,
+            serializer,
+          );
+          sse_encode_String(key, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 22,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData:
+              sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerConversation,
+          decodeErrorData: sse_decode_usir_error,
+        ),
+        constMeta: kCrateApiCommunityCommunityOpenChannelConstMeta,
+        argValues: [that, key],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCommunityCommunityOpenChannelConstMeta =>
+      const TaskConstMeta(
+        debugName: "Community_open_channel",
+        argNames: ["that", "key"],
+      );
+
+  @override
+  Future<void> crateApiCommunityCommunityRejectApplication({
+    required Community that,
+    required String userId,
+    String? reason,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCommunity(
+            that,
+            serializer,
+          );
+          sse_encode_String(userId, serializer);
+          sse_encode_opt_String(reason, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 23,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_usir_error,
+        ),
+        constMeta: kCrateApiCommunityCommunityRejectApplicationConstMeta,
+        argValues: [that, userId, reason],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCommunityCommunityRejectApplicationConstMeta =>
+      const TaskConstMeta(
+        debugName: "Community_reject_application",
+        argNames: ["that", "userId", "reason"],
+      );
+
+  @override
+  Stream<CommunityView> crateApiCommunityCommunityView({
+    required Community that,
+  }) {
+    final sink = RustStreamSink<CommunityView>();
+    unawaited(
+      handler.executeNormal(
+        NormalTask(
+          callFfi: (port_) {
+            final serializer = SseSerializer(generalizedFrbRustBinding);
+            sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCommunity(
+              that,
+              serializer,
+            );
+            sse_encode_StreamSink_community_view_Sse(sink, serializer);
+            pdeCallFfi(
+              generalizedFrbRustBinding,
+              serializer,
+              funcId: 24,
+              port: port_,
+            );
+          },
+          codec: SseCodec(
+            decodeSuccessData: sse_decode_unit,
+            decodeErrorData: sse_decode_usir_error,
+          ),
+          constMeta: kCrateApiCommunityCommunityViewConstMeta,
+          argValues: [that, sink],
+          apiImpl: this,
+        ),
+      ),
+    );
+    return sink.stream;
+  }
+
+  TaskConstMeta get kCrateApiCommunityCommunityViewConstMeta =>
+      const TaskConstMeta(
+        debugName: "Community_view",
+        argNames: ["that", "sink"],
+      );
+
+  @override
+  Stream<List<WaitingListDiff>> crateApiCommunityCommunityWaiting({
+    required Community that,
+  }) {
+    final sink = RustStreamSink<List<WaitingListDiff>>();
+    unawaited(
+      handler.executeNormal(
+        NormalTask(
+          callFfi: (port_) {
+            final serializer = SseSerializer(generalizedFrbRustBinding);
+            sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCommunity(
+              that,
+              serializer,
+            );
+            sse_encode_StreamSink_list_waiting_list_diff_Sse(sink, serializer);
+            pdeCallFfi(
+              generalizedFrbRustBinding,
+              serializer,
+              funcId: 25,
+              port: port_,
+            );
+          },
+          codec: SseCodec(
+            decodeSuccessData: sse_decode_unit,
+            decodeErrorData: sse_decode_usir_error,
+          ),
+          constMeta: kCrateApiCommunityCommunityWaitingConstMeta,
+          argValues: [that, sink],
+          apiImpl: this,
+        ),
+      ),
+    );
+    return sink.stream;
+  }
+
+  TaskConstMeta get kCrateApiCommunityCommunityWaitingConstMeta =>
+      const TaskConstMeta(
+        debugName: "Community_waiting",
+        argNames: ["that", "sink"],
+      );
+
+  @override
+  Future<List<DirectoryCategory>> crateApiDirectoryDirectoryApiCategories({
+    required DirectoryApi that,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDirectoryApi(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 26,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_directory_category,
+          decodeErrorData: sse_decode_usir_error,
+        ),
+        constMeta: kCrateApiDirectoryDirectoryApiCategoriesConstMeta,
+        argValues: [that],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiDirectoryDirectoryApiCategoriesConstMeta =>
+      const TaskConstMeta(
+        debugName: "DirectoryApi_categories",
+        argNames: ["that"],
+      );
+
+  @override
+  Future<DirectoryPage> crateApiDirectoryDirectoryApiSearch({
+    required DirectoryApi that,
+    required DirectoryQuery query,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDirectoryApi(
+            that,
+            serializer,
+          );
+          sse_encode_box_autoadd_directory_query(query, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 27,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_directory_page,
+          decodeErrorData: sse_decode_usir_error,
+        ),
+        constMeta: kCrateApiDirectoryDirectoryApiSearchConstMeta,
+        argValues: [that, query],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiDirectoryDirectoryApiSearchConstMeta =>
+      const TaskConstMeta(
+        debugName: "DirectoryApi_search",
+        argNames: ["that", "query"],
+      );
+
+  @override
   Future<void> crateApiTaskTaskHandleCancel({required TaskHandle that}) {
     return handler.executeNormal(
       NormalTask(
@@ -762,7 +1475,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 12,
+            funcId: 28,
             port: port_,
           );
         },
@@ -798,7 +1511,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             pdeCallFfi(
               generalizedFrbRustBinding,
               serializer,
-              funcId: 13,
+              funcId: 29,
               port: port_,
             );
           },
@@ -834,7 +1547,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 14,
+            funcId: 30,
             port: port_,
           );
         },
@@ -862,7 +1575,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             that,
             serializer,
           );
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 15)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 31)!;
         },
         codec: SseCodec(
           decodeSuccessData:
@@ -889,7 +1602,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             that,
             serializer,
           );
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 16)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 32)!;
         },
         codec: SseCodec(
           decodeSuccessData:
@@ -916,7 +1629,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             that,
             serializer,
           );
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 17)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 33)!;
         },
         codec: SseCodec(
           decodeSuccessData:
@@ -943,7 +1656,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             that,
             serializer,
           );
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 18)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 34)!;
         },
         codec: SseCodec(
           decodeSuccessData:
@@ -970,7 +1683,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             that,
             serializer,
           );
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 19)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 35)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_String,
@@ -999,7 +1712,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             that,
             serializer,
           );
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 20)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 36)!;
         },
         codec: SseCodec(
           decodeSuccessData:
@@ -1026,7 +1739,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             that,
             serializer,
           );
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 21)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 37)!;
         },
         codec: SseCodec(
           decodeSuccessData:
@@ -1059,7 +1772,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             pdeCallFfi(
               generalizedFrbRustBinding,
               serializer,
-              funcId: 22,
+              funcId: 38,
               port: port_,
             );
           },
@@ -1095,7 +1808,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 23,
+            funcId: 39,
             port: port_,
           );
         },
@@ -1133,7 +1846,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 24,
+            funcId: 40,
             port: port_,
           );
         },
@@ -1163,7 +1876,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             that,
             serializer,
           );
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 25)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 41)!;
         },
         codec: SseCodec(
           decodeSuccessData:
@@ -1190,7 +1903,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             that,
             serializer,
           );
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 26)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 42)!;
         },
         codec: SseCodec(
           decodeSuccessData:
@@ -1223,7 +1936,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             pdeCallFfi(
               generalizedFrbRustBinding,
               serializer,
-              funcId: 27,
+              funcId: 43,
               port: port_,
             );
           },
@@ -1260,7 +1973,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             serializer,
           );
           sse_encode_bool(foreground, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 28)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 44)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -1293,7 +2006,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             serializer,
           );
           sse_encode_network_kind(network, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 29)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 45)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -1322,7 +2035,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             that,
             serializer,
           );
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 30)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 46)!;
         },
         codec: SseCodec(
           decodeSuccessData:
@@ -1349,7 +2062,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 31,
+            funcId: 47,
             port: port_,
           );
         },
@@ -1613,6 +2326,24 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  Community
+  dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCommunity(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return CommunityImpl.frbInternalDcoDecode(raw as List<dynamic>);
+  }
+
+  @protected
+  DirectoryApi
+  dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDirectoryApi(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return DirectoryApiImpl.frbInternalDcoDecode(raw as List<dynamic>);
+  }
+
+  @protected
   TaskHandle
   dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTaskHandle(
     dynamic raw,
@@ -1756,8 +2487,37 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  RustStreamSink<CommunityView> dco_decode_StreamSink_community_view_Sse(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    throw UnimplementedError();
+  }
+
+  @protected
+  RustStreamSink<List<ApplicationListDiff>>
+  dco_decode_StreamSink_list_application_list_diff_Sse(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    throw UnimplementedError();
+  }
+
+  @protected
   RustStreamSink<List<ChatListDiff>>
   dco_decode_StreamSink_list_chat_list_diff_Sse(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    throw UnimplementedError();
+  }
+
+  @protected
+  RustStreamSink<List<CommunityListDiff>>
+  dco_decode_StreamSink_list_community_list_diff_Sse(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    throw UnimplementedError();
+  }
+
+  @protected
+  RustStreamSink<List<MemberListDiff>>
+  dco_decode_StreamSink_list_member_list_diff_Sse(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     throw UnimplementedError();
   }
@@ -1766,6 +2526,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   RustStreamSink<List<Notice>> dco_decode_StreamSink_list_notice_Sse(
     dynamic raw,
   ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    throw UnimplementedError();
+  }
+
+  @protected
+  RustStreamSink<List<WaitingListDiff>>
+  dco_decode_StreamSink_list_waiting_list_diff_Sse(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     throw UnimplementedError();
   }
@@ -1805,6 +2572,31 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  ApplicationListDiff dco_decode_application_list_diff(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    switch (raw[0]) {
+      case 0:
+        return ApplicationListDiff_Reset(
+          items: dco_decode_list_join_application(raw[1]),
+        );
+      case 1:
+        return ApplicationListDiff_Insert(
+          index: dco_decode_u_32(raw[1]),
+          item: dco_decode_box_autoadd_join_application(raw[2]),
+        );
+      case 2:
+        return ApplicationListDiff_Update(
+          index: dco_decode_u_32(raw[1]),
+          item: dco_decode_box_autoadd_join_application(raw[2]),
+        );
+      case 3:
+        return ApplicationListDiff_Remove(index: dco_decode_u_32(raw[1]));
+      default:
+        throw Exception("unreachable");
+    }
+  }
+
+  @protected
   bool dco_decode_bool(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw as bool;
@@ -1820,6 +2612,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   bool dco_decode_box_autoadd_bool(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw as bool;
+  }
+
+  @protected
+  ChannelWait dco_decode_box_autoadd_channel_wait(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_channel_wait(raw);
   }
 
   @protected
@@ -1841,9 +2639,57 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  CommunityView dco_decode_box_autoadd_community_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_community_view(raw);
+  }
+
+  @protected
+  DirectoryQuery dco_decode_box_autoadd_directory_query(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_directory_query(raw);
+  }
+
+  @protected
+  HistoryAccess dco_decode_box_autoadd_history_access(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_history_access(raw);
+  }
+
+  @protected
   HostServices dco_decode_box_autoadd_host_services(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_host_services(raw);
+  }
+
+  @protected
+  PlatformInt64 dco_decode_box_autoadd_i_64(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_i_64(raw);
+  }
+
+  @protected
+  InviteStop dco_decode_box_autoadd_invite_stop(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_invite_stop(raw);
+  }
+
+  @protected
+  JoinApplication dco_decode_box_autoadd_join_application(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_join_application(raw);
+  }
+
+  @protected
+  JoinMode dco_decode_box_autoadd_join_mode(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_join_mode(raw);
+  }
+
+  @protected
+  MemberEntry dco_decode_box_autoadd_member_entry(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_member_entry(raw);
   }
 
   @protected
@@ -1853,9 +2699,96 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  NewCommunity dco_decode_box_autoadd_new_community(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_new_community(raw);
+  }
+
+  @protected
+  int dco_decode_box_autoadd_u_32(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as int;
+  }
+
+  @protected
   BigInt dco_decode_box_autoadd_u_64(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_u_64(raw);
+  }
+
+  @protected
+  WaitingMember dco_decode_box_autoadd_waiting_member(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_waiting_member(raw);
+  }
+
+  @protected
+  CategoryName dco_decode_category_name(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return CategoryName(
+      lang: dco_decode_String(arr[0]),
+      name: dco_decode_String(arr[1]),
+    );
+  }
+
+  @protected
+  ChannelAccess dco_decode_channel_access(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    switch (raw[0]) {
+      case 0:
+        return ChannelAccess_Joined(
+          history: dco_decode_box_autoadd_history_access(raw[1]),
+        );
+      case 1:
+        return ChannelAccess_Invited();
+      case 2:
+        return ChannelAccess_Waiting(
+          wait: dco_decode_box_autoadd_channel_wait(raw[1]),
+        );
+      case 3:
+        return ChannelAccess_NotJoined();
+      default:
+        throw Exception("unreachable");
+    }
+  }
+
+  @protected
+  ChannelKind dco_decode_channel_kind(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return ChannelKind.values[raw as int];
+  }
+
+  @protected
+  ChannelView dco_decode_channel_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 7)
+      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
+    return ChannelView(
+      key: dco_decode_String(arr[0]),
+      name: dco_decode_String(arr[1]),
+      kind: dco_decode_channel_kind(arr[2]),
+      order: dco_decode_u_32(arr[3]),
+      roomId: dco_decode_opt_String(arr[4]),
+      access: dco_decode_channel_access(arr[5]),
+      unread: dco_decode_u_32(arr[6]),
+    );
+  }
+
+  @protected
+  ChannelWait dco_decode_channel_wait(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    switch (raw[0]) {
+      case 0:
+        return ChannelWait_Chat(fallbackAtMs: dco_decode_i_64(raw[1]));
+      case 1:
+        return ChannelWait_ForAdmin();
+      default:
+        throw Exception("unreachable");
+    }
   }
 
   @protected
@@ -1972,9 +2905,218 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  CommunityAction dco_decode_community_action(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return CommunityAction.values[raw as int];
+  }
+
+  @protected
+  CommunityHint dco_decode_community_hint(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    switch (raw[0]) {
+      case 0:
+        return CommunityHint_ServerUnreachable();
+      case 1:
+        return CommunityHint_Retention(days: dco_decode_u_32(raw[1]));
+      case 2:
+        return CommunityHint_Encryption(encrypted: dco_decode_bool(raw[1]));
+      case 3:
+        return CommunityHint_HistoryOffForNewMembers();
+      case 4:
+        return CommunityHint_MutedAll();
+      case 5:
+        return CommunityHint_Muted(untilMs: dco_decode_i_64(raw[1]));
+      case 6:
+        return CommunityHint_MembersWaiting(count: dco_decode_u_32(raw[1]));
+      case 7:
+        return CommunityHint_ChangeRejected(
+          eventType: dco_decode_String(raw[1]),
+          reason: dco_decode_reject_reason(raw[2]),
+        );
+      case 8:
+        return CommunityHint_ServiceDevice();
+      default:
+        throw Exception("unreachable");
+    }
+  }
+
+  @protected
+  CommunityListDiff dco_decode_community_list_diff(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    switch (raw[0]) {
+      case 0:
+        return CommunityListDiff_Reset(
+          items: dco_decode_list_community_view(raw[1]),
+        );
+      case 1:
+        return CommunityListDiff_Insert(
+          index: dco_decode_u_32(raw[1]),
+          item: dco_decode_box_autoadd_community_view(raw[2]),
+        );
+      case 2:
+        return CommunityListDiff_Update(
+          index: dco_decode_u_32(raw[1]),
+          item: dco_decode_box_autoadd_community_view(raw[2]),
+        );
+      case 3:
+        return CommunityListDiff_Remove(index: dco_decode_u_32(raw[1]));
+      default:
+        throw Exception("unreachable");
+    }
+  }
+
+  @protected
+  CommunityPreview dco_decode_community_preview(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 7)
+      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
+    return CommunityPreview(
+      communityId: dco_decode_String(arr[0]),
+      serverName: dco_decode_String(arr[1]),
+      name: dco_decode_String(arr[2]),
+      avatar: dco_decode_opt_String(arr[3]),
+      memberCount: dco_decode_u_32(arr[4]),
+      joinMode: dco_decode_join_mode(arr[5]),
+      joinQuestion: dco_decode_opt_String(arr[6]),
+    );
+  }
+
+  @protected
+  CommunityRole dco_decode_community_role(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return CommunityRole.values[raw as int];
+  }
+
+  @protected
+  CommunityState dco_decode_community_state(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    switch (raw[0]) {
+      case 0:
+        return CommunityState_Member();
+      case 1:
+        return CommunityState_Invited();
+      case 2:
+        return CommunityState_Applied();
+      case 3:
+        return CommunityState_Rejected();
+      case 4:
+        return CommunityState_Left();
+      case 5:
+        return CommunityState_Removed(byOperator: dco_decode_bool(raw[1]));
+      case 6:
+        return CommunityState_Banned(byOperator: dco_decode_bool(raw[1]));
+      case 7:
+        return CommunityState_Dissolved(atMs: dco_decode_i_64(raw[1]));
+      default:
+        throw Exception("unreachable");
+    }
+  }
+
+  @protected
+  CommunityView dco_decode_community_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 14)
+      throw Exception('unexpected arr length: expect 14 but see ${arr.length}');
+    return CommunityView(
+      communityId: dco_decode_String(arr[0]),
+      serverName: dco_decode_String(arr[1]),
+      name: dco_decode_String(arr[2]),
+      avatar: dco_decode_opt_String(arr[3]),
+      description: dco_decode_opt_String(arr[4]),
+      state: dco_decode_community_state(arr[5]),
+      reason: dco_decode_opt_String(arr[6]),
+      role: dco_decode_community_role(arr[7]),
+      joinMode: dco_decode_opt_box_autoadd_join_mode(arr[8]),
+      channels: dco_decode_list_channel_view(arr[9]),
+      unread: dco_decode_u_32(arr[10]),
+      actions: dco_decode_list_community_action(arr[11]),
+      applications: dco_decode_u_32(arr[12]),
+      hints: dco_decode_list_community_hint(arr[13]),
+    );
+  }
+
+  @protected
+  DirectoryCard dco_decode_directory_card(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 11)
+      throw Exception('unexpected arr length: expect 11 but see ${arr.length}');
+    return DirectoryCard(
+      communityId: dco_decode_String(arr[0]),
+      serverName: dco_decode_String(arr[1]),
+      name: dco_decode_String(arr[2]),
+      description: dco_decode_opt_String(arr[3]),
+      avatar: dco_decode_opt_String(arr[4]),
+      category: dco_decode_String(arr[5]),
+      tags: dco_decode_list_String(arr[6]),
+      lang: dco_decode_String(arr[7]),
+      joinMode: dco_decode_join_mode(arr[8]),
+      memberCount: dco_decode_u_32(arr[9]),
+      updatedAtMs: dco_decode_i_64(arr[10]),
+    );
+  }
+
+  @protected
+  DirectoryCategory dco_decode_directory_category(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return DirectoryCategory(
+      key: dco_decode_String(arr[0]),
+      names: dco_decode_list_category_name(arr[1]),
+    );
+  }
+
+  @protected
+  DirectoryPage dco_decode_directory_page(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return DirectoryPage(
+      items: dco_decode_list_directory_card(arr[0]),
+      nextCursor: dco_decode_opt_String(arr[1]),
+    );
+  }
+
+  @protected
+  DirectoryQuery dco_decode_directory_query(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    return DirectoryQuery(
+      text: dco_decode_opt_String(arr[0]),
+      category: dco_decode_opt_String(arr[1]),
+      tag: dco_decode_opt_String(arr[2]),
+      lang: dco_decode_opt_String(arr[3]),
+      cursor: dco_decode_opt_String(arr[4]),
+    );
+  }
+
+  @protected
   ErrorKind dco_decode_error_kind(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return ErrorKind.values[raw as int];
+  }
+
+  @protected
+  HistoryAccess dco_decode_history_access(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    switch (raw[0]) {
+      case 0:
+        return HistoryAccess_Full();
+      case 1:
+        return HistoryAccess_SinceJoined(
+          joinedAtMs: dco_decode_opt_box_autoadd_i_64(raw[1]),
+          reason: dco_decode_since_joined_reason(raw[2]),
+        );
+      default:
+        throw Exception("unreachable");
+    }
   }
 
   @protected
@@ -2004,6 +3146,51 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  InviteBatch dco_decode_invite_batch(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return InviteBatch(
+      userId: dco_decode_String(arr[0]),
+      invited: dco_decode_list_String(arr[1]),
+      stopped: dco_decode_opt_box_autoadd_invite_stop(arr[2]),
+    );
+  }
+
+  @protected
+  InviteStop dco_decode_invite_stop(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return InviteStop(
+      channel: dco_decode_String(arr[0]),
+      error: dco_decode_usir_error(arr[1]),
+    );
+  }
+
+  @protected
+  JoinApplication dco_decode_join_application(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    return JoinApplication(
+      userId: dco_decode_String(arr[0]),
+      displayName: dco_decode_opt_String(arr[1]),
+      answer: dco_decode_opt_String(arr[2]),
+      appliedAtMs: dco_decode_opt_box_autoadd_i_64(arr[3]),
+    );
+  }
+
+  @protected
+  JoinMode dco_decode_join_mode(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return JoinMode.values[raw as int];
+  }
+
+  @protected
   LinkTarget dco_decode_link_target(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     switch (raw[0]) {
@@ -2014,6 +3201,32 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       default:
         throw Exception("unreachable");
     }
+  }
+
+  @protected
+  List<String> dco_decode_list_String(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_String).toList();
+  }
+
+  @protected
+  List<ApplicationListDiff> dco_decode_list_application_list_diff(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>)
+        .map(dco_decode_application_list_diff)
+        .toList();
+  }
+
+  @protected
+  List<CategoryName> dco_decode_list_category_name(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_category_name).toList();
+  }
+
+  @protected
+  List<ChannelView> dco_decode_list_channel_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_channel_view).toList();
   }
 
   @protected
@@ -2035,6 +3248,72 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<CommunityAction> dco_decode_list_community_action(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_community_action).toList();
+  }
+
+  @protected
+  List<CommunityHint> dco_decode_list_community_hint(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_community_hint).toList();
+  }
+
+  @protected
+  List<CommunityListDiff> dco_decode_list_community_list_diff(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_community_list_diff).toList();
+  }
+
+  @protected
+  List<CommunityView> dco_decode_list_community_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_community_view).toList();
+  }
+
+  @protected
+  List<DirectoryCard> dco_decode_list_directory_card(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_directory_card).toList();
+  }
+
+  @protected
+  List<DirectoryCategory> dco_decode_list_directory_category(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_directory_category).toList();
+  }
+
+  @protected
+  List<InviteBatch> dco_decode_list_invite_batch(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_invite_batch).toList();
+  }
+
+  @protected
+  List<JoinApplication> dco_decode_list_join_application(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_join_application).toList();
+  }
+
+  @protected
+  List<MemberAction> dco_decode_list_member_action(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_member_action).toList();
+  }
+
+  @protected
+  List<MemberEntry> dco_decode_list_member_entry(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_member_entry).toList();
+  }
+
+  @protected
+  List<MemberListDiff> dco_decode_list_member_list_diff(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_member_list_diff).toList();
+  }
+
+  @protected
   List<Notice> dco_decode_list_notice(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_notice).toList();
@@ -2044,6 +3323,67 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw as Uint8List;
+  }
+
+  @protected
+  List<WaitingListDiff> dco_decode_list_waiting_list_diff(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_waiting_list_diff).toList();
+  }
+
+  @protected
+  List<WaitingMember> dco_decode_list_waiting_member(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_waiting_member).toList();
+  }
+
+  @protected
+  MemberAction dco_decode_member_action(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return MemberAction.values[raw as int];
+  }
+
+  @protected
+  MemberEntry dco_decode_member_entry(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 8)
+      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
+    return MemberEntry(
+      handle: dco_decode_String(arr[0]),
+      userId: dco_decode_opt_String(arr[1]),
+      isMe: dco_decode_bool(arr[2]),
+      displayName: dco_decode_opt_String(arr[3]),
+      avatar: dco_decode_opt_String(arr[4]),
+      role: dco_decode_community_role(arr[5]),
+      mutedUntilMs: dco_decode_opt_box_autoadd_i_64(arr[6]),
+      actions: dco_decode_list_member_action(arr[7]),
+    );
+  }
+
+  @protected
+  MemberListDiff dco_decode_member_list_diff(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    switch (raw[0]) {
+      case 0:
+        return MemberListDiff_Reset(
+          items: dco_decode_list_member_entry(raw[1]),
+        );
+      case 1:
+        return MemberListDiff_Insert(
+          index: dco_decode_u_32(raw[1]),
+          item: dco_decode_box_autoadd_member_entry(raw[2]),
+        );
+      case 2:
+        return MemberListDiff_Update(
+          index: dco_decode_u_32(raw[1]),
+          item: dco_decode_box_autoadd_member_entry(raw[2]),
+        );
+      case 3:
+        return MemberListDiff_Remove(index: dco_decode_u_32(raw[1]));
+      default:
+        throw Exception("unreachable");
+    }
   }
 
   @protected
@@ -2062,6 +3402,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       target: dco_decode_chat_target(arr[0]),
       note: dco_decode_opt_String(arr[1]),
       noteViaServerConfirmed: dco_decode_bool(arr[2]),
+    );
+  }
+
+  @protected
+  NewCommunity dco_decode_new_community(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    return NewCommunity(
+      name: dco_decode_String(arr[0]),
+      description: dco_decode_opt_String(arr[1]),
+      joinMode: dco_decode_join_mode(arr[2]),
+      retentionDays: dco_decode_opt_box_autoadd_u_32(arr[3]),
     );
   }
 
@@ -2110,6 +3464,30 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  PlatformInt64? dco_decode_opt_box_autoadd_i_64(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_i_64(raw);
+  }
+
+  @protected
+  InviteStop? dco_decode_opt_box_autoadd_invite_stop(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_invite_stop(raw);
+  }
+
+  @protected
+  JoinMode? dco_decode_opt_box_autoadd_join_mode(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_join_mode(raw);
+  }
+
+  @protected
+  int? dco_decode_opt_box_autoadd_u_32(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_u_32(raw);
+  }
+
+  @protected
   BigInt? dco_decode_opt_box_autoadd_u_64(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_box_autoadd_u_64(raw);
@@ -2119,6 +3497,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   PreviewKind dco_decode_preview_kind(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return PreviewKind.values[raw as int];
+  }
+
+  @protected
+  RejectReason dco_decode_reject_reason(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return RejectReason.values[raw as int];
   }
 
   @protected
@@ -2155,6 +3539,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       phase: dco_decode_session_phase(arr[0]),
       userId: dco_decode_opt_String(arr[1]),
     );
+  }
+
+  @protected
+  SinceJoinedReason dco_decode_since_joined_reason(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return SinceJoinedReason.values[raw as int];
   }
 
   @protected
@@ -2212,6 +3602,46 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   BigInt dco_decode_usize(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dcoDecodeU64(raw);
+  }
+
+  @protected
+  WaitingListDiff dco_decode_waiting_list_diff(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    switch (raw[0]) {
+      case 0:
+        return WaitingListDiff_Reset(
+          items: dco_decode_list_waiting_member(raw[1]),
+        );
+      case 1:
+        return WaitingListDiff_Insert(
+          index: dco_decode_u_32(raw[1]),
+          item: dco_decode_box_autoadd_waiting_member(raw[2]),
+        );
+      case 2:
+        return WaitingListDiff_Update(
+          index: dco_decode_u_32(raw[1]),
+          item: dco_decode_box_autoadd_waiting_member(raw[2]),
+        );
+      case 3:
+        return WaitingListDiff_Remove(index: dco_decode_u_32(raw[1]));
+      default:
+        throw Exception("unreachable");
+    }
+  }
+
+  @protected
+  WaitingMember dco_decode_waiting_member(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    return WaitingMember(
+      userId: dco_decode_String(arr[0]),
+      displayName: dco_decode_opt_String(arr[1]),
+      sinceMs: dco_decode_i_64(arr[2]),
+      channels: dco_decode_list_String(arr[3]),
+      continuedHere: dco_decode_bool(arr[4]),
+    );
   }
 
   @protected
@@ -2396,6 +3826,30 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return CommunitiesApiImpl.frbInternalSseDecode(
+      sse_decode_usize(deserializer),
+      sse_decode_i_32(deserializer),
+    );
+  }
+
+  @protected
+  Community
+  sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCommunity(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return CommunityImpl.frbInternalSseDecode(
+      sse_decode_usize(deserializer),
+      sse_decode_i_32(deserializer),
+    );
+  }
+
+  @protected
+  DirectoryApi
+  sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDirectoryApi(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return DirectoryApiImpl.frbInternalSseDecode(
       sse_decode_usize(deserializer),
       sse_decode_i_32(deserializer),
     );
@@ -2590,6 +4044,23 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  RustStreamSink<CommunityView> sse_decode_StreamSink_community_view_Sse(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    throw UnimplementedError('Unreachable ()');
+  }
+
+  @protected
+  RustStreamSink<List<ApplicationListDiff>>
+  sse_decode_StreamSink_list_application_list_diff_Sse(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    throw UnimplementedError('Unreachable ()');
+  }
+
+  @protected
   RustStreamSink<List<ChatListDiff>>
   sse_decode_StreamSink_list_chat_list_diff_Sse(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
@@ -2597,7 +4068,34 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  RustStreamSink<List<CommunityListDiff>>
+  sse_decode_StreamSink_list_community_list_diff_Sse(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    throw UnimplementedError('Unreachable ()');
+  }
+
+  @protected
+  RustStreamSink<List<MemberListDiff>>
+  sse_decode_StreamSink_list_member_list_diff_Sse(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    throw UnimplementedError('Unreachable ()');
+  }
+
+  @protected
   RustStreamSink<List<Notice>> sse_decode_StreamSink_list_notice_Sse(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    throw UnimplementedError('Unreachable ()');
+  }
+
+  @protected
+  RustStreamSink<List<WaitingListDiff>>
+  sse_decode_StreamSink_list_waiting_list_diff_Sse(
     SseDeserializer deserializer,
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
@@ -2636,6 +4134,33 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  ApplicationListDiff sse_decode_application_list_diff(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var tag_ = sse_decode_i_32(deserializer);
+    switch (tag_) {
+      case 0:
+        var var_items = sse_decode_list_join_application(deserializer);
+        return ApplicationListDiff_Reset(items: var_items);
+      case 1:
+        var var_index = sse_decode_u_32(deserializer);
+        var var_item = sse_decode_box_autoadd_join_application(deserializer);
+        return ApplicationListDiff_Insert(index: var_index, item: var_item);
+      case 2:
+        var var_index = sse_decode_u_32(deserializer);
+        var var_item = sse_decode_box_autoadd_join_application(deserializer);
+        return ApplicationListDiff_Update(index: var_index, item: var_item);
+      case 3:
+        var var_index = sse_decode_u_32(deserializer);
+        return ApplicationListDiff_Remove(index: var_index);
+      default:
+        throw UnimplementedError('');
+    }
+  }
+
+  @protected
   bool sse_decode_bool(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return deserializer.buffer.getUint8() != 0;
@@ -2651,6 +4176,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   bool sse_decode_box_autoadd_bool(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_bool(deserializer));
+  }
+
+  @protected
+  ChannelWait sse_decode_box_autoadd_channel_wait(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_channel_wait(deserializer));
   }
 
   @protected
@@ -2678,11 +4211,69 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  CommunityView sse_decode_box_autoadd_community_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_community_view(deserializer));
+  }
+
+  @protected
+  DirectoryQuery sse_decode_box_autoadd_directory_query(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_directory_query(deserializer));
+  }
+
+  @protected
+  HistoryAccess sse_decode_box_autoadd_history_access(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_history_access(deserializer));
+  }
+
+  @protected
   HostServices sse_decode_box_autoadd_host_services(
     SseDeserializer deserializer,
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_host_services(deserializer));
+  }
+
+  @protected
+  PlatformInt64 sse_decode_box_autoadd_i_64(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_i_64(deserializer));
+  }
+
+  @protected
+  InviteStop sse_decode_box_autoadd_invite_stop(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_invite_stop(deserializer));
+  }
+
+  @protected
+  JoinApplication sse_decode_box_autoadd_join_application(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_join_application(deserializer));
+  }
+
+  @protected
+  JoinMode sse_decode_box_autoadd_join_mode(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_join_mode(deserializer));
+  }
+
+  @protected
+  MemberEntry sse_decode_box_autoadd_member_entry(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_member_entry(deserializer));
   }
 
   @protected
@@ -2692,9 +4283,104 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  NewCommunity sse_decode_box_autoadd_new_community(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_new_community(deserializer));
+  }
+
+  @protected
+  int sse_decode_box_autoadd_u_32(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_u_32(deserializer));
+  }
+
+  @protected
   BigInt sse_decode_box_autoadd_u_64(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_u_64(deserializer));
+  }
+
+  @protected
+  WaitingMember sse_decode_box_autoadd_waiting_member(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_waiting_member(deserializer));
+  }
+
+  @protected
+  CategoryName sse_decode_category_name(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_lang = sse_decode_String(deserializer);
+    var var_name = sse_decode_String(deserializer);
+    return CategoryName(lang: var_lang, name: var_name);
+  }
+
+  @protected
+  ChannelAccess sse_decode_channel_access(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var tag_ = sse_decode_i_32(deserializer);
+    switch (tag_) {
+      case 0:
+        var var_history = sse_decode_box_autoadd_history_access(deserializer);
+        return ChannelAccess_Joined(history: var_history);
+      case 1:
+        return ChannelAccess_Invited();
+      case 2:
+        var var_wait = sse_decode_box_autoadd_channel_wait(deserializer);
+        return ChannelAccess_Waiting(wait: var_wait);
+      case 3:
+        return ChannelAccess_NotJoined();
+      default:
+        throw UnimplementedError('');
+    }
+  }
+
+  @protected
+  ChannelKind sse_decode_channel_kind(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return ChannelKind.values[inner];
+  }
+
+  @protected
+  ChannelView sse_decode_channel_view(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_key = sse_decode_String(deserializer);
+    var var_name = sse_decode_String(deserializer);
+    var var_kind = sse_decode_channel_kind(deserializer);
+    var var_order = sse_decode_u_32(deserializer);
+    var var_roomId = sse_decode_opt_String(deserializer);
+    var var_access = sse_decode_channel_access(deserializer);
+    var var_unread = sse_decode_u_32(deserializer);
+    return ChannelView(
+      key: var_key,
+      name: var_name,
+      kind: var_kind,
+      order: var_order,
+      roomId: var_roomId,
+      access: var_access,
+      unread: var_unread,
+    );
+  }
+
+  @protected
+  ChannelWait sse_decode_channel_wait(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var tag_ = sse_decode_i_32(deserializer);
+    switch (tag_) {
+      case 0:
+        var var_fallbackAtMs = sse_decode_i_64(deserializer);
+        return ChannelWait_Chat(fallbackAtMs: var_fallbackAtMs);
+      case 1:
+        return ChannelWait_ForAdmin();
+      default:
+        throw UnimplementedError('');
+    }
   }
 
   @protected
@@ -2830,10 +4516,259 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  CommunityAction sse_decode_community_action(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return CommunityAction.values[inner];
+  }
+
+  @protected
+  CommunityHint sse_decode_community_hint(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var tag_ = sse_decode_i_32(deserializer);
+    switch (tag_) {
+      case 0:
+        return CommunityHint_ServerUnreachable();
+      case 1:
+        var var_days = sse_decode_u_32(deserializer);
+        return CommunityHint_Retention(days: var_days);
+      case 2:
+        var var_encrypted = sse_decode_bool(deserializer);
+        return CommunityHint_Encryption(encrypted: var_encrypted);
+      case 3:
+        return CommunityHint_HistoryOffForNewMembers();
+      case 4:
+        return CommunityHint_MutedAll();
+      case 5:
+        var var_untilMs = sse_decode_i_64(deserializer);
+        return CommunityHint_Muted(untilMs: var_untilMs);
+      case 6:
+        var var_count = sse_decode_u_32(deserializer);
+        return CommunityHint_MembersWaiting(count: var_count);
+      case 7:
+        var var_eventType = sse_decode_String(deserializer);
+        var var_reason = sse_decode_reject_reason(deserializer);
+        return CommunityHint_ChangeRejected(
+          eventType: var_eventType,
+          reason: var_reason,
+        );
+      case 8:
+        return CommunityHint_ServiceDevice();
+      default:
+        throw UnimplementedError('');
+    }
+  }
+
+  @protected
+  CommunityListDiff sse_decode_community_list_diff(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var tag_ = sse_decode_i_32(deserializer);
+    switch (tag_) {
+      case 0:
+        var var_items = sse_decode_list_community_view(deserializer);
+        return CommunityListDiff_Reset(items: var_items);
+      case 1:
+        var var_index = sse_decode_u_32(deserializer);
+        var var_item = sse_decode_box_autoadd_community_view(deserializer);
+        return CommunityListDiff_Insert(index: var_index, item: var_item);
+      case 2:
+        var var_index = sse_decode_u_32(deserializer);
+        var var_item = sse_decode_box_autoadd_community_view(deserializer);
+        return CommunityListDiff_Update(index: var_index, item: var_item);
+      case 3:
+        var var_index = sse_decode_u_32(deserializer);
+        return CommunityListDiff_Remove(index: var_index);
+      default:
+        throw UnimplementedError('');
+    }
+  }
+
+  @protected
+  CommunityPreview sse_decode_community_preview(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_communityId = sse_decode_String(deserializer);
+    var var_serverName = sse_decode_String(deserializer);
+    var var_name = sse_decode_String(deserializer);
+    var var_avatar = sse_decode_opt_String(deserializer);
+    var var_memberCount = sse_decode_u_32(deserializer);
+    var var_joinMode = sse_decode_join_mode(deserializer);
+    var var_joinQuestion = sse_decode_opt_String(deserializer);
+    return CommunityPreview(
+      communityId: var_communityId,
+      serverName: var_serverName,
+      name: var_name,
+      avatar: var_avatar,
+      memberCount: var_memberCount,
+      joinMode: var_joinMode,
+      joinQuestion: var_joinQuestion,
+    );
+  }
+
+  @protected
+  CommunityRole sse_decode_community_role(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return CommunityRole.values[inner];
+  }
+
+  @protected
+  CommunityState sse_decode_community_state(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var tag_ = sse_decode_i_32(deserializer);
+    switch (tag_) {
+      case 0:
+        return CommunityState_Member();
+      case 1:
+        return CommunityState_Invited();
+      case 2:
+        return CommunityState_Applied();
+      case 3:
+        return CommunityState_Rejected();
+      case 4:
+        return CommunityState_Left();
+      case 5:
+        var var_byOperator = sse_decode_bool(deserializer);
+        return CommunityState_Removed(byOperator: var_byOperator);
+      case 6:
+        var var_byOperator = sse_decode_bool(deserializer);
+        return CommunityState_Banned(byOperator: var_byOperator);
+      case 7:
+        var var_atMs = sse_decode_i_64(deserializer);
+        return CommunityState_Dissolved(atMs: var_atMs);
+      default:
+        throw UnimplementedError('');
+    }
+  }
+
+  @protected
+  CommunityView sse_decode_community_view(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_communityId = sse_decode_String(deserializer);
+    var var_serverName = sse_decode_String(deserializer);
+    var var_name = sse_decode_String(deserializer);
+    var var_avatar = sse_decode_opt_String(deserializer);
+    var var_description = sse_decode_opt_String(deserializer);
+    var var_state = sse_decode_community_state(deserializer);
+    var var_reason = sse_decode_opt_String(deserializer);
+    var var_role = sse_decode_community_role(deserializer);
+    var var_joinMode = sse_decode_opt_box_autoadd_join_mode(deserializer);
+    var var_channels = sse_decode_list_channel_view(deserializer);
+    var var_unread = sse_decode_u_32(deserializer);
+    var var_actions = sse_decode_list_community_action(deserializer);
+    var var_applications = sse_decode_u_32(deserializer);
+    var var_hints = sse_decode_list_community_hint(deserializer);
+    return CommunityView(
+      communityId: var_communityId,
+      serverName: var_serverName,
+      name: var_name,
+      avatar: var_avatar,
+      description: var_description,
+      state: var_state,
+      reason: var_reason,
+      role: var_role,
+      joinMode: var_joinMode,
+      channels: var_channels,
+      unread: var_unread,
+      actions: var_actions,
+      applications: var_applications,
+      hints: var_hints,
+    );
+  }
+
+  @protected
+  DirectoryCard sse_decode_directory_card(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_communityId = sse_decode_String(deserializer);
+    var var_serverName = sse_decode_String(deserializer);
+    var var_name = sse_decode_String(deserializer);
+    var var_description = sse_decode_opt_String(deserializer);
+    var var_avatar = sse_decode_opt_String(deserializer);
+    var var_category = sse_decode_String(deserializer);
+    var var_tags = sse_decode_list_String(deserializer);
+    var var_lang = sse_decode_String(deserializer);
+    var var_joinMode = sse_decode_join_mode(deserializer);
+    var var_memberCount = sse_decode_u_32(deserializer);
+    var var_updatedAtMs = sse_decode_i_64(deserializer);
+    return DirectoryCard(
+      communityId: var_communityId,
+      serverName: var_serverName,
+      name: var_name,
+      description: var_description,
+      avatar: var_avatar,
+      category: var_category,
+      tags: var_tags,
+      lang: var_lang,
+      joinMode: var_joinMode,
+      memberCount: var_memberCount,
+      updatedAtMs: var_updatedAtMs,
+    );
+  }
+
+  @protected
+  DirectoryCategory sse_decode_directory_category(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_key = sse_decode_String(deserializer);
+    var var_names = sse_decode_list_category_name(deserializer);
+    return DirectoryCategory(key: var_key, names: var_names);
+  }
+
+  @protected
+  DirectoryPage sse_decode_directory_page(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_items = sse_decode_list_directory_card(deserializer);
+    var var_nextCursor = sse_decode_opt_String(deserializer);
+    return DirectoryPage(items: var_items, nextCursor: var_nextCursor);
+  }
+
+  @protected
+  DirectoryQuery sse_decode_directory_query(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_text = sse_decode_opt_String(deserializer);
+    var var_category = sse_decode_opt_String(deserializer);
+    var var_tag = sse_decode_opt_String(deserializer);
+    var var_lang = sse_decode_opt_String(deserializer);
+    var var_cursor = sse_decode_opt_String(deserializer);
+    return DirectoryQuery(
+      text: var_text,
+      category: var_category,
+      tag: var_tag,
+      lang: var_lang,
+      cursor: var_cursor,
+    );
+  }
+
+  @protected
   ErrorKind sse_decode_error_kind(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var inner = sse_decode_i_32(deserializer);
     return ErrorKind.values[inner];
+  }
+
+  @protected
+  HistoryAccess sse_decode_history_access(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var tag_ = sse_decode_i_32(deserializer);
+    switch (tag_) {
+      case 0:
+        return HistoryAccess_Full();
+      case 1:
+        var var_joinedAtMs = sse_decode_opt_box_autoadd_i_64(deserializer);
+        var var_reason = sse_decode_since_joined_reason(deserializer);
+        return HistoryAccess_SinceJoined(
+          joinedAtMs: var_joinedAtMs,
+          reason: var_reason,
+        );
+      default:
+        throw UnimplementedError('');
+    }
   }
 
   @protected
@@ -2864,6 +4799,49 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  InviteBatch sse_decode_invite_batch(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_userId = sse_decode_String(deserializer);
+    var var_invited = sse_decode_list_String(deserializer);
+    var var_stopped = sse_decode_opt_box_autoadd_invite_stop(deserializer);
+    return InviteBatch(
+      userId: var_userId,
+      invited: var_invited,
+      stopped: var_stopped,
+    );
+  }
+
+  @protected
+  InviteStop sse_decode_invite_stop(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_channel = sse_decode_String(deserializer);
+    var var_error = sse_decode_usir_error(deserializer);
+    return InviteStop(channel: var_channel, error: var_error);
+  }
+
+  @protected
+  JoinApplication sse_decode_join_application(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_userId = sse_decode_String(deserializer);
+    var var_displayName = sse_decode_opt_String(deserializer);
+    var var_answer = sse_decode_opt_String(deserializer);
+    var var_appliedAtMs = sse_decode_opt_box_autoadd_i_64(deserializer);
+    return JoinApplication(
+      userId: var_userId,
+      displayName: var_displayName,
+      answer: var_answer,
+      appliedAtMs: var_appliedAtMs,
+    );
+  }
+
+  @protected
+  JoinMode sse_decode_join_mode(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return JoinMode.values[inner];
+  }
+
+  @protected
   LinkTarget sse_decode_link_target(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
@@ -2878,6 +4856,58 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       default:
         throw UnimplementedError('');
     }
+  }
+
+  @protected
+  List<String> sse_decode_list_String(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <String>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_String(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<ApplicationListDiff> sse_decode_list_application_list_diff(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <ApplicationListDiff>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_application_list_diff(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<CategoryName> sse_decode_list_category_name(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <CategoryName>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_category_name(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<ChannelView> sse_decode_list_channel_view(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <ChannelView>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_channel_view(deserializer));
+    }
+    return ans_;
   }
 
   @protected
@@ -2919,6 +4949,156 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<CommunityAction> sse_decode_list_community_action(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <CommunityAction>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_community_action(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<CommunityHint> sse_decode_list_community_hint(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <CommunityHint>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_community_hint(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<CommunityListDiff> sse_decode_list_community_list_diff(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <CommunityListDiff>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_community_list_diff(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<CommunityView> sse_decode_list_community_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <CommunityView>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_community_view(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<DirectoryCard> sse_decode_list_directory_card(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <DirectoryCard>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_directory_card(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<DirectoryCategory> sse_decode_list_directory_category(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <DirectoryCategory>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_directory_category(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<InviteBatch> sse_decode_list_invite_batch(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <InviteBatch>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_invite_batch(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<JoinApplication> sse_decode_list_join_application(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <JoinApplication>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_join_application(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<MemberAction> sse_decode_list_member_action(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <MemberAction>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_member_action(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<MemberEntry> sse_decode_list_member_entry(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <MemberEntry>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_member_entry(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<MemberListDiff> sse_decode_list_member_list_diff(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <MemberListDiff>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_member_list_diff(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
   List<Notice> sse_decode_list_notice(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
@@ -2938,6 +5118,89 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<WaitingListDiff> sse_decode_list_waiting_list_diff(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <WaitingListDiff>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_waiting_list_diff(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<WaitingMember> sse_decode_list_waiting_member(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <WaitingMember>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_waiting_member(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  MemberAction sse_decode_member_action(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return MemberAction.values[inner];
+  }
+
+  @protected
+  MemberEntry sse_decode_member_entry(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_handle = sse_decode_String(deserializer);
+    var var_userId = sse_decode_opt_String(deserializer);
+    var var_isMe = sse_decode_bool(deserializer);
+    var var_displayName = sse_decode_opt_String(deserializer);
+    var var_avatar = sse_decode_opt_String(deserializer);
+    var var_role = sse_decode_community_role(deserializer);
+    var var_mutedUntilMs = sse_decode_opt_box_autoadd_i_64(deserializer);
+    var var_actions = sse_decode_list_member_action(deserializer);
+    return MemberEntry(
+      handle: var_handle,
+      userId: var_userId,
+      isMe: var_isMe,
+      displayName: var_displayName,
+      avatar: var_avatar,
+      role: var_role,
+      mutedUntilMs: var_mutedUntilMs,
+      actions: var_actions,
+    );
+  }
+
+  @protected
+  MemberListDiff sse_decode_member_list_diff(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var tag_ = sse_decode_i_32(deserializer);
+    switch (tag_) {
+      case 0:
+        var var_items = sse_decode_list_member_entry(deserializer);
+        return MemberListDiff_Reset(items: var_items);
+      case 1:
+        var var_index = sse_decode_u_32(deserializer);
+        var var_item = sse_decode_box_autoadd_member_entry(deserializer);
+        return MemberListDiff_Insert(index: var_index, item: var_item);
+      case 2:
+        var var_index = sse_decode_u_32(deserializer);
+        var var_item = sse_decode_box_autoadd_member_entry(deserializer);
+        return MemberListDiff_Update(index: var_index, item: var_item);
+      case 3:
+        var var_index = sse_decode_u_32(deserializer);
+        return MemberListDiff_Remove(index: var_index);
+      default:
+        throw UnimplementedError('');
+    }
+  }
+
+  @protected
   NetworkKind sse_decode_network_kind(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var inner = sse_decode_i_32(deserializer);
@@ -2954,6 +5217,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       target: var_target,
       note: var_note,
       noteViaServerConfirmed: var_noteViaServerConfirmed,
+    );
+  }
+
+  @protected
+  NewCommunity sse_decode_new_community(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_name = sse_decode_String(deserializer);
+    var var_description = sse_decode_opt_String(deserializer);
+    var var_joinMode = sse_decode_join_mode(deserializer);
+    var var_retentionDays = sse_decode_opt_box_autoadd_u_32(deserializer);
+    return NewCommunity(
+      name: var_name,
+      description: var_description,
+      joinMode: var_joinMode,
+      retentionDays: var_retentionDays,
     );
   }
 
@@ -3028,6 +5306,52 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  PlatformInt64? sse_decode_opt_box_autoadd_i_64(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_i_64(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  InviteStop? sse_decode_opt_box_autoadd_invite_stop(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_invite_stop(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  JoinMode? sse_decode_opt_box_autoadd_join_mode(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_join_mode(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  int? sse_decode_opt_box_autoadd_u_32(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_u_32(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
   BigInt? sse_decode_opt_box_autoadd_u_64(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
@@ -3043,6 +5367,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var inner = sse_decode_i_32(deserializer);
     return PreviewKind.values[inner];
+  }
+
+  @protected
+  RejectReason sse_decode_reject_reason(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return RejectReason.values[inner];
   }
 
   @protected
@@ -3081,6 +5412,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_phase = sse_decode_session_phase(deserializer);
     var var_userId = sse_decode_opt_String(deserializer);
     return SessionState(phase: var_phase, userId: var_userId);
+  }
+
+  @protected
+  SinceJoinedReason sse_decode_since_joined_reason(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return SinceJoinedReason.values[inner];
   }
 
   @protected
@@ -3134,6 +5474,48 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   BigInt sse_decode_usize(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return deserializer.buffer.getBigUint64();
+  }
+
+  @protected
+  WaitingListDiff sse_decode_waiting_list_diff(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var tag_ = sse_decode_i_32(deserializer);
+    switch (tag_) {
+      case 0:
+        var var_items = sse_decode_list_waiting_member(deserializer);
+        return WaitingListDiff_Reset(items: var_items);
+      case 1:
+        var var_index = sse_decode_u_32(deserializer);
+        var var_item = sse_decode_box_autoadd_waiting_member(deserializer);
+        return WaitingListDiff_Insert(index: var_index, item: var_item);
+      case 2:
+        var var_index = sse_decode_u_32(deserializer);
+        var var_item = sse_decode_box_autoadd_waiting_member(deserializer);
+        return WaitingListDiff_Update(index: var_index, item: var_item);
+      case 3:
+        var var_index = sse_decode_u_32(deserializer);
+        return WaitingListDiff_Remove(index: var_index);
+      default:
+        throw UnimplementedError('');
+    }
+  }
+
+  @protected
+  WaitingMember sse_decode_waiting_member(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_userId = sse_decode_String(deserializer);
+    var var_displayName = sse_decode_opt_String(deserializer);
+    var var_sinceMs = sse_decode_i_64(deserializer);
+    var var_channels = sse_decode_list_String(deserializer);
+    var var_continuedHere = sse_decode_bool(deserializer);
+    return WaitingMember(
+      userId: var_userId,
+      displayName: var_displayName,
+      sinceMs: var_sinceMs,
+      channels: var_channels,
+      continuedHere: var_continuedHere,
+    );
   }
 
   @protected
@@ -3336,6 +5718,32 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_usize(
       (self as CommunitiesApiImpl).frbInternalSseEncode(move: false),
+      serializer,
+    );
+  }
+
+  @protected
+  void
+  sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCommunity(
+    Community self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_usize(
+      (self as CommunityImpl).frbInternalSseEncode(move: false),
+      serializer,
+    );
+  }
+
+  @protected
+  void
+  sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDirectoryApi(
+    DirectoryApi self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_usize(
+      (self as DirectoryApiImpl).frbInternalSseEncode(move: false),
       serializer,
     );
   }
@@ -3553,6 +5961,40 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_StreamSink_community_view_Sse(
+    RustStreamSink<CommunityView> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(
+      self.setupAndSerialize(
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_community_view,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+      ),
+      serializer,
+    );
+  }
+
+  @protected
+  void sse_encode_StreamSink_list_application_list_diff_Sse(
+    RustStreamSink<List<ApplicationListDiff>> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(
+      self.setupAndSerialize(
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_application_list_diff,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+      ),
+      serializer,
+    );
+  }
+
+  @protected
   void sse_encode_StreamSink_list_chat_list_diff_Sse(
     RustStreamSink<List<ChatListDiff>> self,
     SseSerializer serializer,
@@ -3570,6 +6012,40 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_StreamSink_list_community_list_diff_Sse(
+    RustStreamSink<List<CommunityListDiff>> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(
+      self.setupAndSerialize(
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_community_list_diff,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+      ),
+      serializer,
+    );
+  }
+
+  @protected
+  void sse_encode_StreamSink_list_member_list_diff_Sse(
+    RustStreamSink<List<MemberListDiff>> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(
+      self.setupAndSerialize(
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_member_list_diff,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+      ),
+      serializer,
+    );
+  }
+
+  @protected
   void sse_encode_StreamSink_list_notice_Sse(
     RustStreamSink<List<Notice>> self,
     SseSerializer serializer,
@@ -3579,6 +6055,23 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       self.setupAndSerialize(
         codec: SseCodec(
           decodeSuccessData: sse_decode_list_notice,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+      ),
+      serializer,
+    );
+  }
+
+  @protected
+  void sse_encode_StreamSink_list_waiting_list_diff_Sse(
+    RustStreamSink<List<WaitingListDiff>> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(
+      self.setupAndSerialize(
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_waiting_list_diff,
           decodeErrorData: sse_decode_AnyhowException,
         ),
       ),
@@ -3634,6 +6127,30 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_application_list_diff(
+    ApplicationListDiff self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    switch (self) {
+      case ApplicationListDiff_Reset(items: final items):
+        sse_encode_i_32(0, serializer);
+        sse_encode_list_join_application(items, serializer);
+      case ApplicationListDiff_Insert(index: final index, item: final item):
+        sse_encode_i_32(1, serializer);
+        sse_encode_u_32(index, serializer);
+        sse_encode_box_autoadd_join_application(item, serializer);
+      case ApplicationListDiff_Update(index: final index, item: final item):
+        sse_encode_i_32(2, serializer);
+        sse_encode_u_32(index, serializer);
+        sse_encode_box_autoadd_join_application(item, serializer);
+      case ApplicationListDiff_Remove(index: final index):
+        sse_encode_i_32(3, serializer);
+        sse_encode_u_32(index, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_bool(bool self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     serializer.buffer.putUint8(self ? 1 : 0);
@@ -3652,6 +6169,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   void sse_encode_box_autoadd_bool(bool self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_bool(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_channel_wait(
+    ChannelWait self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_channel_wait(self, serializer);
   }
 
   @protected
@@ -3682,6 +6208,33 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_box_autoadd_community_view(
+    CommunityView self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_community_view(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_directory_query(
+    DirectoryQuery self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_directory_query(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_history_access(
+    HistoryAccess self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_history_access(self, serializer);
+  }
+
+  @protected
   void sse_encode_box_autoadd_host_services(
     HostServices self,
     SseSerializer serializer,
@@ -3691,15 +6244,138 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_box_autoadd_i_64(
+    PlatformInt64 self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_64(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_invite_stop(
+    InviteStop self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_invite_stop(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_join_application(
+    JoinApplication self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_join_application(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_join_mode(
+    JoinMode self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_join_mode(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_member_entry(
+    MemberEntry self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_member_entry(self, serializer);
+  }
+
+  @protected
   void sse_encode_box_autoadd_new_chat(NewChat self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_new_chat(self, serializer);
   }
 
   @protected
+  void sse_encode_box_autoadd_new_community(
+    NewCommunity self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_new_community(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_u_32(int self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_u_32(self, serializer);
+  }
+
+  @protected
   void sse_encode_box_autoadd_u_64(BigInt self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_u_64(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_waiting_member(
+    WaitingMember self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_waiting_member(self, serializer);
+  }
+
+  @protected
+  void sse_encode_category_name(CategoryName self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.lang, serializer);
+    sse_encode_String(self.name, serializer);
+  }
+
+  @protected
+  void sse_encode_channel_access(ChannelAccess self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    switch (self) {
+      case ChannelAccess_Joined(history: final history):
+        sse_encode_i_32(0, serializer);
+        sse_encode_box_autoadd_history_access(history, serializer);
+      case ChannelAccess_Invited():
+        sse_encode_i_32(1, serializer);
+      case ChannelAccess_Waiting(wait: final wait):
+        sse_encode_i_32(2, serializer);
+        sse_encode_box_autoadd_channel_wait(wait, serializer);
+      case ChannelAccess_NotJoined():
+        sse_encode_i_32(3, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_channel_kind(ChannelKind self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
+  void sse_encode_channel_view(ChannelView self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.key, serializer);
+    sse_encode_String(self.name, serializer);
+    sse_encode_channel_kind(self.kind, serializer);
+    sse_encode_u_32(self.order, serializer);
+    sse_encode_opt_String(self.roomId, serializer);
+    sse_encode_channel_access(self.access, serializer);
+    sse_encode_u_32(self.unread, serializer);
+  }
+
+  @protected
+  void sse_encode_channel_wait(ChannelWait self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    switch (self) {
+      case ChannelWait_Chat(fallbackAtMs: final fallbackAtMs):
+        sse_encode_i_32(0, serializer);
+        sse_encode_i_64(fallbackAtMs, serializer);
+      case ChannelWait_ForAdmin():
+        sse_encode_i_32(1, serializer);
+    }
   }
 
   @protected
@@ -3795,9 +6471,207 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_community_action(
+    CommunityAction self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
+  void sse_encode_community_hint(CommunityHint self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    switch (self) {
+      case CommunityHint_ServerUnreachable():
+        sse_encode_i_32(0, serializer);
+      case CommunityHint_Retention(days: final days):
+        sse_encode_i_32(1, serializer);
+        sse_encode_u_32(days, serializer);
+      case CommunityHint_Encryption(encrypted: final encrypted):
+        sse_encode_i_32(2, serializer);
+        sse_encode_bool(encrypted, serializer);
+      case CommunityHint_HistoryOffForNewMembers():
+        sse_encode_i_32(3, serializer);
+      case CommunityHint_MutedAll():
+        sse_encode_i_32(4, serializer);
+      case CommunityHint_Muted(untilMs: final untilMs):
+        sse_encode_i_32(5, serializer);
+        sse_encode_i_64(untilMs, serializer);
+      case CommunityHint_MembersWaiting(count: final count):
+        sse_encode_i_32(6, serializer);
+        sse_encode_u_32(count, serializer);
+      case CommunityHint_ChangeRejected(
+        eventType: final eventType,
+        reason: final reason,
+      ):
+        sse_encode_i_32(7, serializer);
+        sse_encode_String(eventType, serializer);
+        sse_encode_reject_reason(reason, serializer);
+      case CommunityHint_ServiceDevice():
+        sse_encode_i_32(8, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_community_list_diff(
+    CommunityListDiff self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    switch (self) {
+      case CommunityListDiff_Reset(items: final items):
+        sse_encode_i_32(0, serializer);
+        sse_encode_list_community_view(items, serializer);
+      case CommunityListDiff_Insert(index: final index, item: final item):
+        sse_encode_i_32(1, serializer);
+        sse_encode_u_32(index, serializer);
+        sse_encode_box_autoadd_community_view(item, serializer);
+      case CommunityListDiff_Update(index: final index, item: final item):
+        sse_encode_i_32(2, serializer);
+        sse_encode_u_32(index, serializer);
+        sse_encode_box_autoadd_community_view(item, serializer);
+      case CommunityListDiff_Remove(index: final index):
+        sse_encode_i_32(3, serializer);
+        sse_encode_u_32(index, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_community_preview(
+    CommunityPreview self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.communityId, serializer);
+    sse_encode_String(self.serverName, serializer);
+    sse_encode_String(self.name, serializer);
+    sse_encode_opt_String(self.avatar, serializer);
+    sse_encode_u_32(self.memberCount, serializer);
+    sse_encode_join_mode(self.joinMode, serializer);
+    sse_encode_opt_String(self.joinQuestion, serializer);
+  }
+
+  @protected
+  void sse_encode_community_role(CommunityRole self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
+  void sse_encode_community_state(
+    CommunityState self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    switch (self) {
+      case CommunityState_Member():
+        sse_encode_i_32(0, serializer);
+      case CommunityState_Invited():
+        sse_encode_i_32(1, serializer);
+      case CommunityState_Applied():
+        sse_encode_i_32(2, serializer);
+      case CommunityState_Rejected():
+        sse_encode_i_32(3, serializer);
+      case CommunityState_Left():
+        sse_encode_i_32(4, serializer);
+      case CommunityState_Removed(byOperator: final byOperator):
+        sse_encode_i_32(5, serializer);
+        sse_encode_bool(byOperator, serializer);
+      case CommunityState_Banned(byOperator: final byOperator):
+        sse_encode_i_32(6, serializer);
+        sse_encode_bool(byOperator, serializer);
+      case CommunityState_Dissolved(atMs: final atMs):
+        sse_encode_i_32(7, serializer);
+        sse_encode_i_64(atMs, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_community_view(CommunityView self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.communityId, serializer);
+    sse_encode_String(self.serverName, serializer);
+    sse_encode_String(self.name, serializer);
+    sse_encode_opt_String(self.avatar, serializer);
+    sse_encode_opt_String(self.description, serializer);
+    sse_encode_community_state(self.state, serializer);
+    sse_encode_opt_String(self.reason, serializer);
+    sse_encode_community_role(self.role, serializer);
+    sse_encode_opt_box_autoadd_join_mode(self.joinMode, serializer);
+    sse_encode_list_channel_view(self.channels, serializer);
+    sse_encode_u_32(self.unread, serializer);
+    sse_encode_list_community_action(self.actions, serializer);
+    sse_encode_u_32(self.applications, serializer);
+    sse_encode_list_community_hint(self.hints, serializer);
+  }
+
+  @protected
+  void sse_encode_directory_card(DirectoryCard self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.communityId, serializer);
+    sse_encode_String(self.serverName, serializer);
+    sse_encode_String(self.name, serializer);
+    sse_encode_opt_String(self.description, serializer);
+    sse_encode_opt_String(self.avatar, serializer);
+    sse_encode_String(self.category, serializer);
+    sse_encode_list_String(self.tags, serializer);
+    sse_encode_String(self.lang, serializer);
+    sse_encode_join_mode(self.joinMode, serializer);
+    sse_encode_u_32(self.memberCount, serializer);
+    sse_encode_i_64(self.updatedAtMs, serializer);
+  }
+
+  @protected
+  void sse_encode_directory_category(
+    DirectoryCategory self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.key, serializer);
+    sse_encode_list_category_name(self.names, serializer);
+  }
+
+  @protected
+  void sse_encode_directory_page(DirectoryPage self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_list_directory_card(self.items, serializer);
+    sse_encode_opt_String(self.nextCursor, serializer);
+  }
+
+  @protected
+  void sse_encode_directory_query(
+    DirectoryQuery self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_opt_String(self.text, serializer);
+    sse_encode_opt_String(self.category, serializer);
+    sse_encode_opt_String(self.tag, serializer);
+    sse_encode_opt_String(self.lang, serializer);
+    sse_encode_opt_String(self.cursor, serializer);
+  }
+
+  @protected
   void sse_encode_error_kind(ErrorKind self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
+  void sse_encode_history_access(HistoryAccess self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    switch (self) {
+      case HistoryAccess_Full():
+        sse_encode_i_32(0, serializer);
+      case HistoryAccess_SinceJoined(
+        joinedAtMs: final joinedAtMs,
+        reason: final reason,
+      ):
+        sse_encode_i_32(1, serializer);
+        sse_encode_opt_box_autoadd_i_64(joinedAtMs, serializer);
+        sse_encode_since_joined_reason(reason, serializer);
+    }
   }
 
   @protected
@@ -3822,6 +6696,39 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_invite_batch(InviteBatch self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.userId, serializer);
+    sse_encode_list_String(self.invited, serializer);
+    sse_encode_opt_box_autoadd_invite_stop(self.stopped, serializer);
+  }
+
+  @protected
+  void sse_encode_invite_stop(InviteStop self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.channel, serializer);
+    sse_encode_usir_error(self.error, serializer);
+  }
+
+  @protected
+  void sse_encode_join_application(
+    JoinApplication self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.userId, serializer);
+    sse_encode_opt_String(self.displayName, serializer);
+    sse_encode_opt_String(self.answer, serializer);
+    sse_encode_opt_box_autoadd_i_64(self.appliedAtMs, serializer);
+  }
+
+  @protected
+  void sse_encode_join_mode(JoinMode self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
   void sse_encode_link_target(LinkTarget self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     switch (self) {
@@ -3831,6 +6738,51 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       case LinkTarget_Community(communityId: final communityId):
         sse_encode_i_32(1, serializer);
         sse_encode_String(communityId, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_String(List<String> self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_String(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_application_list_diff(
+    List<ApplicationListDiff> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_application_list_diff(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_category_name(
+    List<CategoryName> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_category_name(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_channel_view(
+    List<ChannelView> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_channel_view(item, serializer);
     }
   }
 
@@ -3871,6 +6823,138 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_list_community_action(
+    List<CommunityAction> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_community_action(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_community_hint(
+    List<CommunityHint> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_community_hint(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_community_list_diff(
+    List<CommunityListDiff> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_community_list_diff(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_community_view(
+    List<CommunityView> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_community_view(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_directory_card(
+    List<DirectoryCard> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_directory_card(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_directory_category(
+    List<DirectoryCategory> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_directory_category(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_invite_batch(
+    List<InviteBatch> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_invite_batch(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_join_application(
+    List<JoinApplication> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_join_application(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_member_action(
+    List<MemberAction> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_member_action(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_member_entry(
+    List<MemberEntry> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_member_entry(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_member_list_diff(
+    List<MemberListDiff> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_member_list_diff(item, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_list_notice(List<Notice> self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_32(self.length, serializer);
@@ -3890,6 +6974,73 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_list_waiting_list_diff(
+    List<WaitingListDiff> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_waiting_list_diff(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_waiting_member(
+    List<WaitingMember> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_waiting_member(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_member_action(MemberAction self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
+  void sse_encode_member_entry(MemberEntry self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.handle, serializer);
+    sse_encode_opt_String(self.userId, serializer);
+    sse_encode_bool(self.isMe, serializer);
+    sse_encode_opt_String(self.displayName, serializer);
+    sse_encode_opt_String(self.avatar, serializer);
+    sse_encode_community_role(self.role, serializer);
+    sse_encode_opt_box_autoadd_i_64(self.mutedUntilMs, serializer);
+    sse_encode_list_member_action(self.actions, serializer);
+  }
+
+  @protected
+  void sse_encode_member_list_diff(
+    MemberListDiff self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    switch (self) {
+      case MemberListDiff_Reset(items: final items):
+        sse_encode_i_32(0, serializer);
+        sse_encode_list_member_entry(items, serializer);
+      case MemberListDiff_Insert(index: final index, item: final item):
+        sse_encode_i_32(1, serializer);
+        sse_encode_u_32(index, serializer);
+        sse_encode_box_autoadd_member_entry(item, serializer);
+      case MemberListDiff_Update(index: final index, item: final item):
+        sse_encode_i_32(2, serializer);
+        sse_encode_u_32(index, serializer);
+        sse_encode_box_autoadd_member_entry(item, serializer);
+      case MemberListDiff_Remove(index: final index):
+        sse_encode_i_32(3, serializer);
+        sse_encode_u_32(index, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_network_kind(NetworkKind self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_32(self.index, serializer);
@@ -3901,6 +7052,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_chat_target(self.target, serializer);
     sse_encode_opt_String(self.note, serializer);
     sse_encode_bool(self.noteViaServerConfirmed, serializer);
+  }
+
+  @protected
+  void sse_encode_new_community(NewCommunity self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.name, serializer);
+    sse_encode_opt_String(self.description, serializer);
+    sse_encode_join_mode(self.joinMode, serializer);
+    sse_encode_opt_box_autoadd_u_32(self.retentionDays, serializer);
   }
 
   @protected
@@ -3965,6 +7125,55 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_opt_box_autoadd_i_64(
+    PlatformInt64? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_i_64(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_invite_stop(
+    InviteStop? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_invite_stop(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_join_mode(
+    JoinMode? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_join_mode(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_u_32(int? self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_u_32(self, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_opt_box_autoadd_u_64(BigInt? self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
@@ -3976,6 +7185,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_preview_kind(PreviewKind self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
+  void sse_encode_reject_reason(RejectReason self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_32(self.index, serializer);
   }
@@ -4007,6 +7222,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_session_phase(self.phase, serializer);
     sse_encode_opt_String(self.userId, serializer);
+  }
+
+  @protected
+  void sse_encode_since_joined_reason(
+    SinceJoinedReason self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
   }
 
   @protected
@@ -4053,6 +7277,40 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   void sse_encode_usize(BigInt self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     serializer.buffer.putBigUint64(self);
+  }
+
+  @protected
+  void sse_encode_waiting_list_diff(
+    WaitingListDiff self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    switch (self) {
+      case WaitingListDiff_Reset(items: final items):
+        sse_encode_i_32(0, serializer);
+        sse_encode_list_waiting_member(items, serializer);
+      case WaitingListDiff_Insert(index: final index, item: final item):
+        sse_encode_i_32(1, serializer);
+        sse_encode_u_32(index, serializer);
+        sse_encode_box_autoadd_waiting_member(item, serializer);
+      case WaitingListDiff_Update(index: final index, item: final item):
+        sse_encode_i_32(2, serializer);
+        sse_encode_u_32(index, serializer);
+        sse_encode_box_autoadd_waiting_member(item, serializer);
+      case WaitingListDiff_Remove(index: final index):
+        sse_encode_i_32(3, serializer);
+        sse_encode_u_32(index, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_waiting_member(WaitingMember self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.userId, serializer);
+    sse_encode_opt_String(self.displayName, serializer);
+    sse_encode_i_64(self.sinceMs, serializer);
+    sse_encode_list_String(self.channels, serializer);
+    sse_encode_bool(self.continuedHere, serializer);
   }
 }
 
@@ -4219,9 +7477,81 @@ class CommunitiesApiImpl extends RustOpaque implements CommunitiesApi {
         RustLib.instance.api.rust_arc_decrement_strong_count_CommunitiesApiPtr,
   );
 
-  /// One community the account belongs to.
+  /// Applies to a community that asks for approval, with the answer to
+  /// its join question. The answer is not encrypted: the reviewers and
+  /// the servers involved see it, which the app tells the applicant
+  /// first. The approver's invitation is accepted on its own. While the
+  /// application waits, applying again does nothing; after a refusal, a
+  /// withdrawal or a removal it is a new application. A banned account
+  /// may not apply.
+  Future<void> applyToCommunity({
+    required String communityId,
+    String? answer,
+  }) => RustLib.instance.api.crateApiCommunitiesCommunitiesApiApplyToCommunity(
+    that: this,
+    communityId: communityId,
+    answer: answer,
+  );
+
+  /// The communities: the whole list first, then every change. Never
+  /// fails: without communities, or without an account on this device,
+  /// the list is empty. The stream ends only when the core library
+  /// closes; nothing comes after the end, and the list stays as it is.
+  Stream<List<CommunityListDiff>> communityList() => RustLib.instance.api
+      .crateApiCommunitiesCommunitiesApiCommunityList(that: this);
+
+  /// Creates a community on the account's server, with the account as
+  /// its owner, and gives its `community_id`. The server sets up the
+  /// announcements, the group files and a chat channel, and the
+  /// community joins the list. Fails with `USIR_CLIENT_INVALID_INPUT` for
+  /// a name or description out of bounds or a retention outside the
+  /// range of the account's server, which the core checks before it asks
+  /// the server, and with `USIR_COMMUNITY_LIMIT_EXCEEDED` when the account
+  /// owns as many communities as the server allows (dissolved ones do not
+  /// count), or when the server's range of the retention changed since
+  /// the core last read it.
+  Future<String> createCommunity({required NewCommunity community}) =>
+      RustLib.instance.api.crateApiCommunitiesCommunitiesApiCreateCommunity(
+        that: this,
+        community: community,
+      );
+
+  /// Joins an open community, or accepts an invitation to a community.
+  /// Joining a community the account is a member of does nothing. A
+  /// removed account may join an open community again; a banned one may
+  /// not. `USIR_COMMUNITY_LIMIT_EXCEEDED` means that the account is in as
+  /// many communities as its server allows or that the community is full;
+  /// which of the two, the app cannot tell yet (see the module
+  /// documentation).
+  Future<void> joinCommunity({required String communityId}) =>
+      RustLib.instance.api.crateApiCommunitiesCommunitiesApiJoinCommunity(
+        that: this,
+        communityId: communityId,
+      );
+
+  /// Leaves a community, its channels first, then the community itself;
+  /// withdraws an application or declines an invitation the same way.
+  /// What the phone holds stays, and the community shows as left. The
+  /// owner cannot leave: the call fails with `M_FORBIDDEN` before it
+  /// leaves any channel, and the owner hands the community over or
+  /// dissolves it instead. Leaving again does nothing.
+  Future<void> leaveCommunity({required String communityId}) =>
+      RustLib.instance.api.crateApiCommunitiesCommunitiesApiLeaveCommunity(
+        that: this,
+        communityId: communityId,
+      );
+
+  /// One community of the list.
   Future<Community> openCommunity({required String communityId}) =>
       RustLib.instance.api.crateApiCommunitiesCommunitiesApiOpenCommunity(
+        that: this,
+        communityId: communityId,
+      );
+
+  /// What a community shows before joining, fetched from its server
+  /// through this account's server.
+  Future<CommunityPreview> previewCommunity({required String communityId}) =>
+      RustLib.instance.api.crateApiCommunitiesCommunitiesApiPreviewCommunity(
         that: this,
         communityId: communityId,
       );
@@ -4245,6 +7575,93 @@ class CommunityImpl extends RustOpaque implements Community {
     rustArcDecrementStrongCountPtr:
         RustLib.instance.api.rust_arc_decrement_strong_count_CommunityPtr,
   );
+
+  /// The applications the current user may review: the whole list
+  /// first, then every change. Never fails: empty unless the user is the
+  /// owner or an admin of a community that asks for approval.
+  Stream<List<ApplicationListDiff>> applications() =>
+      RustLib.instance.api.crateApiCommunityCommunityApplications(that: this);
+
+  /// Approves an application: invites the applicant into the community
+  /// and, in an encrypted community, into every channel, announcements
+  /// and group files first, each with the keys of its earlier messages:
+  /// all of them in announcements and group files, those of the
+  /// retention period in chat channels, none in chat channels while the
+  /// owner has turned history off for new members. The applicant's app
+  /// accepts on its own. The batch may wait out rate limits; it stops at
+  /// the first error that waiting does not cure, and this device sends
+  /// the rest later on its own. For the owner and admins; an application
+  /// that is not there (any more) fails with `USIR_CLIENT_NOT_FOUND`.
+  ///
+  /// The call can take minutes: an invitation into the space and into up
+  /// to 30 channels, each of those with a bundle of keys to upload, and
+  /// each may wait out rate limits. It gives no progress and cannot be
+  /// cancelled yet; whether it becomes a task object (`crate::api::task`)
+  /// is open (WP6), and so for [`Self::complete_invites`].
+  Future<InviteBatch> approveApplication({required String userId}) => RustLib
+      .instance
+      .api
+      .crateApiCommunityCommunityApproveApplication(that: this, userId: userId);
+
+  /// Sends the channel invitations that the members `user_ids` of the
+  /// waiting list still wait for, with the earlier messages as
+  /// [`Self::approve_application`] hands them over. Only when an admin
+  /// asks for it in the app, member by member: the app never calls this
+  /// on its own. The waiting list comes from the server, and an account
+  /// that the operator of the community's server let in, in the owner's
+  /// name or not, would otherwise get the earlier messages of every
+  /// channel from any admin's phone. What this device approved or
+  /// completed it goes on with by itself
+  /// ([`WaitingMember::continued_here`]).
+  ///
+  /// Members not on the list, the user, and invitations that went out
+  /// meanwhile are left out, so calling it again sends nothing twice.
+  /// Stops after the first member whose batch stopped for a reason that
+  /// would stop every later one too: no network, rate limits not waited
+  /// out, or a spent budget of system files (`M_TOO_LARGE`); after any
+  /// other stop it goes on with the next member. For the owner and
+  /// admins.
+  Future<List<InviteBatch>> completeInvites({required List<String> userIds}) =>
+      RustLib.instance.api.crateApiCommunityCommunityCompleteInvites(
+        that: this,
+        userIds: userIds,
+      );
+
+  /// The member list as the current user may see it: the whole list
+  /// first, then every change. Never fails.
+  Stream<List<MemberListDiff>> members() =>
+      RustLib.instance.api.crateApiCommunityCommunityMembers(that: this);
+
+  /// The conversation of a channel, by its key. Fails with
+  /// `USIR_CLIENT_NOT_FOUND` for a channel the reconciler has not
+  /// created. A channel the user is not in, or not yet, opens too: its
+  /// conversation shows what the phone holds, which may be nothing.
+  Future<Conversation> openChannel({required String key}) => RustLib
+      .instance
+      .api
+      .crateApiCommunityCommunityOpenChannel(that: this, key: key);
+
+  /// Turns an application down, with `reason` for the applicant, who
+  /// may apply again. For the owner and admins; an application that is
+  /// not there (any more) fails with `USIR_CLIENT_NOT_FOUND`.
+  Future<void> rejectApplication({required String userId, String? reason}) =>
+      RustLib.instance.api.crateApiCommunityCommunityRejectApplication(
+        that: this,
+        userId: userId,
+        reason: reason,
+      );
+
+  /// The view: the current one first, then every change. Never fails.
+  Stream<CommunityView> view() =>
+      RustLib.instance.api.crateApiCommunityCommunityView(that: this);
+
+  /// The reconciler's waiting list as the current user may see it, the
+  /// longest waiting first, without the user: the whole list first, then
+  /// every change. Never fails: empty unless the user is the owner or an
+  /// admin of an encrypted community. At most the first 100 members
+  /// waiting; [`CommunityHint::MembersWaiting`] counts them all.
+  Stream<List<WaitingListDiff>> waiting() =>
+      RustLib.instance.api.crateApiCommunityCommunityWaiting(that: this);
 }
 
 @sealed
@@ -4305,6 +7722,19 @@ class DirectoryApiImpl extends RustOpaque implements DirectoryApi {
     rustArcDecrementStrongCountPtr:
         RustLib.instance.api.rust_arc_decrement_strong_count_DirectoryApiPtr,
   );
+
+  /// The interest categories. The account's server keeps a copy that is
+  /// at most an hour old and still answers with it while the directory
+  /// cannot be reached.
+  Future<List<DirectoryCategory>> categories() =>
+      RustLib.instance.api.crateApiDirectoryDirectoryApiCategories(that: this);
+
+  /// One page of the communities that match `query`. Keep asking with
+  /// `next_cursor` while it is set.
+  Future<DirectoryPage> search({required DirectoryQuery query}) => RustLib
+      .instance
+      .api
+      .crateApiDirectoryDirectoryApiSearch(that: this, query: query);
 }
 
 @sealed

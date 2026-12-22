@@ -1,9 +1,16 @@
 # WP3 客户端核心底座
 
 - 阶段：第一阶段（到 G1）
-- 更新时间：2026-12-17
+- 更新时间：2026-12-22
 
 ## 做到哪一步
+
+第七批：从密钥备份取回房间密钥、删掉别的备份版本（PR 4c：WP4 按 C7 `identity.md` 的“更换密钥的做法”第 5 步换身份要用，恢复以后取回旧消息也用它）。
+
+- 接口（C2，`core/usir-types/src/crypto.rs`）：`restore_room_keys_from_backup()` 把本机持有密钥的那个备份版本（通常是服务器的当前版本；更早的版本只在当前版本里没有密钥时才认）里、这台设备同步过的房间（加入的、被邀请的、看到离开的）的会话取回本机，答导入了几个，再做一次是 0；登录之前就离开的房间、上一次同步之后加入的房间不在里面，所以取回之前要同步，从没同步过答新的错误码 `USIR_MATRIX_NOT_SYNCED`。取回的会话不算“见过被用到”，带历史的邀请要等这台设备见过才交出（ADR 0009）。`delete_other_key_backups()` 删掉当前版本以外的版本，开始时的当前版本永远不删；删之前等这台设备把会话都传进当前版本（`reset_key_backup` 开始的上传），所以第 5 步按 `restore_room_keys_from_backup`、`reset_key_backup`、`delete_other_key_backups` 做完时，这台设备的会话都在新版本里了。取回要本机持有服务器还留着的某个版本的密钥，删除要持有当前版本的密钥：没有备份答 `M_NOT_FOUND`，没有这样的密钥答新的错误码 `USIR_MATRIX_BACKUP_KEY_MISSING`，什么也不取、不删；本机只有更早版本的密钥、当前版本里却有密钥（别的设备重置以后往里传过）时取回也答这个码，先 `recover` 再取回，不然漏读的当前版本第 5 步就删掉了。删之前上传失败答 `USIR_CLIENT_NETWORK`；本机持有当前版本的密钥、SDK 却不往里传时答新的错误码 `USIR_MATRIX_BACKUP_UPLOAD_STOPPED`，再 `recover` 一次或者重开客户端就接着传。新的错误码都在 `core/usir-types/src/matrix.rs`。请求不重试，都能重做；重置的回答丢了以后，第 5 步按原来的顺序重做也走得通。默认实现答 `Unsupported`，别的替身不用改。
+- 真实实现（`core/usir-matrix/src/recovery.rs`）：按房间用 SDK 的 `download_room_keys_for_room`，个数从 SDK 的导入通知数，每个房间的下载拿着带历史的邀请也用的锁（SDK 在带历史的邀请里也下载房间的备份，通知发在同一个通道上）；没有 SDK 存的同步令牌时拒绝。Matrix 的接口不列出备份版本，Synapse 给每个账号的版本按 1、2、3 编号、号不重用，所以从当前版本往下逐个按号读、读得到就删，空号跳过；当前版本不是这样的号或者超过 1000 时等完上传答 `Unsupported`。删之前数本机的会话是不是都在当前版本里，不全就让 SDK 传一轮再数，最多三轮。SDK 记“已备份”不带版本，所以 `recover` 恢复了别的版本时先让正在进行的一轮上传结束、再把本机的会话全记成没备份；`reset_key_backup` 先等 SDK 的启动任务，再让旧版本的上传赶上（正在进行的一轮结束，没有在进行的就把还没传进旧版本的传完），旧版本的上传请求才不会在新版本建好之后到服务器、让 SDK 停传。加密存储（`stores.rs`）不给从备份导入的会话记“见过”的时间：SDK 把从密钥包导入过的会话和备份里更早位置的那份合并、本机那份更可信时留着包的标记，不加这一道就会被记成现在用过。做法、理由和升级 SDK 时要核对的地方见 [ADR 0010](../adr/0010-secret-storage-account-data.md) 的第 13 到 17 条。
+- 假实现：密钥备份有了版本和房间密钥，版本按账号编号、号不重用；设备记着往哪个版本传、哪些会话算已备份，同步时上传，服务器只收当前版本，别的版本停传；删别的版本时先上传；取回只给这台设备同步过的房间的会话，同步之前拒绝，不记“见过”。新的测试控制 `FakeMatrix::key_backup`、`delete_key_backup`、`add_key_backup`、`fail_next_key_upload`。
+- 测试：一致性测试新增 8 个，假实现和本地 Synapse 都跑：`room_keys_come_back_from_the_key_backup`（恢复后同步之前取回答 `USIR_MATRIX_NOT_SYNCED`；同步之后取回之前读不出、之后读得出；看到账号离开的房间也取回，登录之前就离开的不取回）、`room_keys_move_to_a_new_key_backup_version`（先模拟一次丢了回答的重置，按原来的顺序重做；第 5 步的三个调用中间不同步，删完新版本里就有全部会话，旧版本没了；取回和删除各重做一次；第三台设备只靠新版本读出旧消息）、`key_backup_restores_need_the_current_key`（没有备份、没有密钥；取回认服务器还留着的更早版本，删除只认当前版本；只有一个版本时不删它；有密钥也要先同步）、`restores_take_an_earlier_version_only_while_the_current_one_is_empty`（复核之后：当前版本里有别的设备传的密钥时，持有更早版本密钥的取回答缺密钥，`recover` 以后从当前版本取回；当前版本是丢了回答的空版本时从前一个版本取回全部会话）、`key_backup_deletions_need_this_devices_upload`（往旧版本传的设备恢复了新版本的密钥，删除先答停传、什么也不删）、`other_key_backups_go_past_gaps`（版本号中间有空号）、`restores_take_earlier_message_indexes`（只从更晚位置知道的会话也取回）、`restored_room_keys_count_as_unseen`（取回的会话，带历史的邀请不交出）。`MatrixHarness` 加了必须实现的 `key_backup`、`delete_key_backup`、`add_key_backup`，真实这边直接问 `/room_keys/version`（`DevServer` 加了 `post_json`、`delete_json`）。假实现单独的测试 `key_backup_deletions_stop_above_a_thousand_versions`、`failed_key_backup_uploads_delete_nothing`、`restored_room_keys_count_as_backed_up`，单元测试 `sessions_from_the_key_backup_are_not_seen_used`、`key_backup_versions_are_counted_from_one`。故意改坏代码复核过：连当前版本一起删，`key_backup_restores_need_the_current_key` 和 `room_keys_move_to_a_new_key_backup_version` 在 Synapse 上失败；删之前不核对密钥，`key_backup_restores_need_the_current_key` 失败；删之前不等上传，`room_keys_move_to_a_new_key_backup_version` 失败；从备份导入的会话记成用过，`restored_room_keys_count_as_unseen` 和单元测试失败。审阅之后又在 Synapse 上改坏六处：没同步就取回、取回跳过离开了的房间、删除碰到空号就停、只删一个版本、`recover` 换了版本不清标记、取回只认当前版本，对应的测试都失败；假实现上改坏的也都有测试失败（只删紧挨着的版本、不换更早位置的会话、上限差一、不清标记、旧版本也收上传等）。复核之后：取回认更早的版本时不看当前版本里有没有密钥，`restores_take_an_earlier_version_only_while_the_current_one_is_empty` 在 Synapse 和假实现上都失败；假实现上取回不记已备份、从更早的版本取回时读的是当前版本，对应的新测试失败。
 
 第六批：重置交叉签名和分步更换密钥（WP4 按 C7 `identity.md` 的“更换密钥的做法”换身份要用）。
 
@@ -35,7 +42,7 @@
 - 真实实现（`core/usir-matrix/src/recovery.rs`）直接读写账号数据，用 SDK 的密码学，不经 SDK 的 `SecretStore`：它会自己再取一次密钥描述（检查和推导之间服务器可以换掉），写秘密时留着旧密钥下面的那份，也不能拿调用方已有的恢复密钥建新的密钥。恢复用 SDK 导入秘密包的方法（扫码登录用的那个），它不核对，所以先比对公钥。调试构建里 PBKDF2 推导一次要 8 秒，`core/Cargo.toml` 让 sha2、hmac、pbkdf2 在调试构建里也优化，降到 2 秒。做法、理由和升级 SDK 时要核对的地方见 [ADR 0010](../adr/0010-secret-storage-account-data.md)。
 - 假实现有了全局账号数据、密钥存储和密钥备份：账号数据的样子和真实的一样，一致性测试两边都直接读改；密码学是假的；恢复密钥的写法和 SDK 一样（两边的单元测试互相核对）。每台设备记着自己持有哪一套交叉签名私钥；密钥备份只有版本和密钥，不存房间密钥。新的测试控制 `FakeMatrix::account_data` 和 `set_account_data`。
 - 测试：一致性测试新增 10 个，假实现和本地 Synapse 都跑，Synapse 上一共 14 秒：`recovery_restores_cross_signing_on_a_new_device`、`recovery_keys_open_secret_storage`、`secret_storage_needs_the_app_parameters`（服务器改了参数：40 亿次、0 次、1000001 次、带小数、128 位、别的算法、太长的盐、没有校验值）、`enabling_recovery_needs_the_private_keys`、`enabling_recovery_again_starts_over`、`changing_the_recovery_secret_moves_every_secret`、`interrupted_changes_can_be_run_again`（两种中断的状态，其中一种在另一台没有私钥的设备上重做）、`key_backups_are_recovered`、`app_secrets_in_secret_storage`、`recovery_refuses_keys_of_another_identity`（把另一个账号的密钥存储抄过来）；`peers_see_the_master_key` 加上 `fetch_peer_cross_signing`。`MatrixHarness` 加了 `new_device`、`account_data`、`put_account_data`，`DevServer` 加了 `put_json`。
-- 还没有：恢复以后从密钥备份取回房间密钥。重置交叉签名和分步更换密钥见第六批。
+- 重置交叉签名和分步更换密钥见第六批，恢复以后从密钥备份取回房间密钥见第七批。
 
 第四批：带历史的邀请（WP6 的社群批准新成员要用，处理 #214）、按 ID 取事件、举报用的会话导出。
 
@@ -69,12 +76,12 @@
 
 ## 下一步
 
-1. PR 4c：换身份时把房间密钥移进新的密钥备份、删掉旧的备份（C7“更换密钥的做法”的第 5 步），恢复以后从密钥备份取回房间密钥。形状已经和 WP4 对过：`restore_room_keys_from_backup`、`delete_other_key_backups`。
-2. C2 的其余部分：验证状态和身份变化；发送去重的事务 ID，登出，显示名和头像，忽略名单，推送，媒体。
-3. 本地存档：SQLCipher 的表结构、迁移器、Linux 的 SecretStore；然后是验证报告 08（一百万条消息的冷启动、打开会话和翻页）。
-4. `ServerApi` 和 `AuthApi`（按 C3 client-auth 0.4.0，WP1 的 #328），第三方登录的随机数对照 C7 的测试向量；处理 WP3 的接口约定变更 issue（#13、#22、#31、#35、#46、#56、#66、#125、#142、#146、#159）。
+1. 本地存档（G1 要用，分几个 PR）：SQLCipher 的真实实现、按模块的升级脚本和迁移器；验证报告 08（一百万条消息的冷启动、打开会话和翻页，在 Linux 上测，标“待真机复核”）；附件和草稿、只读打开、导出和导入（WP4 的备份文件要用）、占用空间的统计；Linux 的 SecretStore。
+2. C2 里房间密钥的导入导出（WP4 的备份文件和换手机的验证要用）。
+3. C2 的其余部分：设备和身份的验证状态、身份和设备变化的事件（WP4、WP5 要用）；发送去重的事务 ID，登出，显示名和头像，忽略名单，推送，媒体。
+4. `ServerApi` 和 `AuthApi`（按 C3 client-auth 0.4.1，WP1 的 #328 和 #351），第三方登录的随机数对照 C7 的测试向量；WP6 要的社群接口（建立、预览、服务器可达性、目录）、`ServerInfo` 里的保留期范围、410 换成 `NotFound`、错误带参数；WP5 要的 `USIR_DM_REQUEST_LIMIT_EXCEEDED` 的种类和 `retry_in_ms`。带 `wp3` 标签的“接口约定变更” issue 在这一步逐条核对。
 5. `DiagnosticsApi` 和 `usir-core` 的组装（`MatrixConfig` 一定要配上时钟：WP6 实测不配时后加入的管理员交不出历史）。
-6. C1：0B 的 #309 已经把 `core/usir-ffi/`、`core/rust-toolchain.toml`、`app/flutter_rust_bridge.yaml` 和 Mock 核心的共用部分交给 WP3（见 `docs/status/wp0.md` 的“给 WP3 到 WP9 的交接说明（0B 第二步）”）。WP3 的接口对象是 `auth`、`settings`、`diagnostics`、`conversation`（私聊的部分由 WP5 提供），接上真实的核心库时把宿主服务的前后台和网络转成 C2 的 `AppLifecycle` 和 `Connectivity`。
+6. C1：WP3 的接口对象是 `auth`、`settings`、`diagnostics`、`conversation`（私聊的部分由 WP5 提供），`Conversation` 的通用部分先做，WP5 在等。Mock 核心的共用部分和 `core/usir-ffi/` 的公共部分也归 WP3（见 `docs/status/wp0.md` 的“给 WP3 到 WP9 的交接说明（0B 第二步）”）；数据流不返回错误的写法写进 `core/usir-ffi/src/api/mod.rs`（WP5、WP6 提的）。接上真实的核心库时把宿主服务的前后台和网络转成 C2 的 `AppLifecycle` 和 `Connectivity`。
 
 ## 已经达到的验收标准
 
@@ -82,6 +89,10 @@
 
 ## 没有解决的问题
 
+- 更换密钥第 5 步移得过去的只是这台设备同步过的房间的会话，它登录之前就离开的房间的会话随旧版本删掉（WP4 在更换密钥的说明里写了这一点）。先下载一次整个备份拿到房间 ID、再逐个房间取回，能把它们也移过去，代价是多下载一遍整个备份；计划和 WP4 都接受了现在的做法，所以不做（ADR 0010 的“考虑过而没有选的做法”）。从 `reset_key_backup` 到 `delete_other_key_backups` 返回之间丢了这台设备，还没传进新版本的会话别的设备取不回（WP4 的威胁模型草稿记作 R15）。
+- `reset_key_backup` 只把“旧版本的上传请求在新版本建好之后才到服务器、SDK 连新版本一起停传”缩小到正好那时结束的一次同步，没有完全排除；碰上了删除答 `USIR_MATRIX_BACKUP_UPLOAD_STOPPED`，什么也不丢，再 `recover` 一次或者重开客户端。
+- `reset_key_backup` 新建了版本、存密钥时失败又没有重做的话，密钥存储里没有当前版本的密钥：别的设备 `recover` 只答 `WithoutKeyBackup`，读不了当前版本；当前版本里有密钥时，持有更早版本密钥的设备取回也被拒。第 5 步里建它的设备已经登出时，接着做会删掉这两个版本里这台设备没有的会话（ADR 0010 第 17 条和“影响”）。
+- 删别的备份版本靠 Synapse 的版本号：别家服务器的版本，或者当前版本超过 1000（一个账号先建了一千个版本）时答 `Unsupported`，旧版本留在服务器上。
 - 带历史的邀请：一次最多往回翻 10 万条加密消息，保留期很长又离线很久的繁忙频道，第一次邀请可能交不全（ADR 0009 的“已知的缺口”）。
 - 社群规则里的创建者以账号自己的服务器报告的 `m.room.create` 为准。客户端和服务器之间的接口不给事件的哈希，客户端没法按房间版本 12 的规则用房间 ID 核对它（ADR 0008 的“影响”）。
 - RUSTSEC-2026-0502（#6）：0B 定在 2027-01-31 复查。
@@ -89,7 +100,6 @@
 
 ## 正在等什么
 
-- #295 的重测：合并后 WP6 用 `cutoff` 重测离线过的管理员 B 那一行。
 - 私聊规则的使用：WP5 每次启动后给登记的私聊设 `KeyRule::Direct`，这不挡 WP3 的其余工作。
 
 ## 需要的真实凭据
