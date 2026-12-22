@@ -33,7 +33,7 @@ WP0 分三段：骨架（本线程）、0A 接口约定和服务器底座（本�
 - C1 接口对象的测试跟 Mock 归同一个工作包（#517）：Mock 早就归定义方，它的测试却随 `app/` 归 WP7，所以 #377、#396、#432 和 #516 只因为改了自己 Mock 的测试就成了跨包的 PR，要等人来看。现在两边一致，`tools/tests/test_owners.py` 对 `core/usir-ffi/src/api/` 的每个文件核对；WP7 开启以后也不用替别人审这些测试。
 - 目录服务的流水线（#11，WP10 提的）：`directory.yml` 跑 rustfmt、clippy 和连 PostgreSQL 的测试，工具链和 `core/` 一样是 1.97.0。服务器流水线不再因目录服务的改动触发。`tools/tests/test_ci_workflow.py` 检查 `pipelines.yaml` 的每条流水线都接进了 `ci.yml`，组件目录下的每个文件都会触发某条流水线。
 - 官网的流水线（#223，WP10 的 #222 配合）：web 流水线加 `site` 任务，和 `admin` 一样查许可、`npm ci`、tsc 和 Biome、Vitest、构建，再在 Chromium 里跑 WP10 的 `tests/e2e/wp10/browser/site.mjs`；`contracts/testvectors/links/` 和 `tests/e2e/wp10/browser/` 的改动也触发 web 流水线。#222 合并之前检出之后的步骤用 `hashFiles` 跳过，在 #222 的 CI 上第一次完整地跑通（约 45 秒）后去掉了这个条件（#246）；同一个 PR 里，原来什么都不做的 `tools/check.sh web` 照 web 流水线在本机检查管理后台和官网（Node 要是 `.nvmrc` 的主版本且不更旧，否则跳过并注明），浏览器里的检查要下载 Chromium，留给 CI。
-- 入口代理拒绝被屏蔽的服务器（WP10 的 #381 和 #388，[ADR 0004](../adr/0004-server-blocking.md)）：开发环境和正式部署的两份 Caddyfile 用同样的规则，`/_matrix/federation/` 下的请求先问模块的 `/_usir/internal/v1/federation_check`，答 200 才转给 Synapse，`/_usir/internal/` 从外面一律 404。冒烟测试核对路径的各种写法都先问、模块答 403 和 503 都原样还给对方、名单外的服务器照常。改了开发环境的 Caddyfile 要自己重启入口代理，见 [server/deploy/dev/README.md](../../server/deploy/dev/README.md) 的“入口代理”。
+- 入口代理拒绝被屏蔽的服务器（WP10 的 #381 和 #388，[ADR 0004](../adr/0004-server-blocking.md)）：开发环境和正式部署的两份 Caddyfile 用同样的规则，`/_matrix/federation/` 下的请求先问模块的 `/_usir/internal/v1/federation_check`，答 200 才转给 Synapse，`/_usir/internal/` 从外面一律 404。冒烟测试核对路径的各种写法都先问、模块答 403 和 503 都原样还给对方、名单外的服务器照常。改了开发环境的 Caddyfile，再跑一次 `env.sh up` 就会重启入口代理（#524）。
 - 需求追踪表的初版（#21）：`docs/trace/` 按需求文档“需求”页第 268 版逐条列出 374 行，每行填了范围（首版 233、后续 35、说明 88、待确认 18）和负责的工作包，第一个是牵头方，测试一栏留给各工作包。格式和检查脚本 `tools/ci/trace_table.py` 的用法见 [docs/trace/README.md](../trace/README.md)。2026-12-22 同步到第 273 版（#520）：逐行和原文对过，改了两条，举报证据（R10-05：只交被举报的那几条消息各自的密钥）和治理后台（R10-06：被屏蔽的服务器的用户同时被移出本服务器上的社群），没有新增和删除。版本以后只写在 `docs/trace/README.md` 里，各节的文件不再各写一份。
 - 本地检查和生成代码的脚本（#34）：`tools/check.sh` 按改动挑出 CI 会跑的流水线，在本机跑它们的检查；`tools/gen.sh` 重新生成或检查全部生成的代码。
 - 直连帧的生成器接进 `tools/gen.sh`（#243，WP5 的 #238 之后）：`core/usir-dm/protogen` 在自己的目录里运行，rustup 因此选用 `core/rust-toolchain.toml` 的工具链。contracts 流水线的 generated code 任务先装这个工具链、读缓存（和 core 一样只在主干上写），再跑 `tools/gen.sh --check`；手改 `core/usir-dm/src/frame/v1.rs` 或改了生成器都会触发这个检查。本机没有 cargo 时，`tools/check.sh` 跳过生成文件的检查并注明。
@@ -48,7 +48,7 @@ WP0 分三段：骨架（本线程）、0A 接口约定和服务器底座（本�
 - 在重新终结 TLS 的代理后面构建目录服务（#90，WP10 的 #99 配合）：`USIR_DEV_BUILD_CA=<代理的 CA 证书包> tools/dev/env.sh up`，证书包作为构建密钥交给 cargo，不进镜像。0B 的开发容器就在这样的代理后面。
 - CI 的服务容器（#101）：运行器在任何步骤之前就带着自己的凭据拉服务容器，`directory.yml` 的 PostgreSQL 改从 `mirror.gcr.io` 拉，摘要不变。
 - 管理后台的网页（WP10 的 #109 之后，[ADR 0007](../adr/0007-admin-console.md)）：web 流水线查许可、`npm ci`、tsc 和 Biome、Vitest、构建；开发环境的 `admin-ui` 从源码构建网页，拷进卷后由 hs1、hs2 只读挂上、在 `/admin/` 提供，网页更新时两台 Synapse 自动重启；冒烟测试经入口代理核对 `/admin/` 的安全头和缓存。WP10 在浏览器里的检查（#122）每晚跑，排在批量批准之后，用配置基线的限速。
-- 目录管理接口的身份断言（#220，WP10 的 #211 之后）：两台服务器各一把断言密钥（`governance.directory_assertion_key_path`），目录服务只信 hs2 的，开发环境里由 hs2 扮演官方服务器，hs1 签的被拒绝。`env.sh up` 在 Synapse 的镜像里（不联网、不挂数据卷）用模块自己的代码算出 hs2 的那一行 `[admin.keys]`，和 WP10 的 `dev-compose.toml` 一起写成 `.local/directory.toml` 给目录服务，内容变了就重建目录服务。`tools/tests/test_dev_config.py` 检查每把模块密钥都挂进两台服务器、装到 `/data/usir/`、在 `common.yaml` 里用上。后台的浏览器经 `governance.directory_console_url` 访问目录（`http://127.0.0.1:8092`，主机上映射出的端口，WP10 的 #249 之后，#257），冒烟测试检查两台服务器 `/admin/` 的 `connect-src` 只多放行这一个来源。
+- 目录管理接口的身份断言（#220，WP10 的 #211 之后）：两台服务器各一把断言密钥（`governance.directory_assertion_key_path`），目录服务只信 hs2 的，开发环境里由 hs2 扮演官方服务器，hs1 签的被拒绝。`env.sh up` 在 Synapse 的镜像里（不联网、不挂数据卷）用模块自己的代码算出 hs2 的那一行 `[admin.keys]`，和 WP10 的 `dev-compose.toml` 一起写成 `.local/directory.toml` 给目录服务，内容变了就重启目录服务。`tools/tests/test_dev_config.py` 检查每把模块密钥都挂进两台服务器、装到 `/data/usir/`、在 `common.yaml` 里用上。后台的浏览器经 `governance.directory_console_url` 访问目录（`http://127.0.0.1:8092`，主机上映射出的端口，WP10 的 #249 之后，#257），冒烟测试检查两台服务器 `/admin/` 的 `connect-src` 只多放行这一个来源。
 - 短信验证码（WP1 的 #123 之后）：开发环境两台服务器的 `auth.sms` 把验证码短信发到替身，冒烟测试经 hs1 的模块走一遍手机号登录；每晚的端到端测试跑验证 13 的到达率脚本，号码每次随机生成，要求 6 个请求全部收下、60 秒内到达。
 - Google 和 Apple 登录（#237，WP1 的 #217 之后）：开发环境两台服务器的 `auth.google`、`auth.apple` 指向替身，客户端 ID 是编的，系统组件和网页流程各一个；冒烟测试检查 `server_info` 列出这两种方式。替身的网页流程另收 Apple 用的 `response_type=code id_token`，身份令牌带 `c_hash`。完整的登录由 WP1 的端到端测试走：`tests/e2e/wp1/oidc_login.py --database`（WP1 的 #256 之后，#251）每晚在短信验证码之后跑，约 30 秒。
 - 私聊的服务器端规则（WP1 的 #304 之后，#320）：`tests/e2e/wp1/dm_rules.py` 每晚在 Google 和 Apple 登录之后、宽松限速下跑，约 1 分钟：只建私聊模板的房间、私聊里没有第三个账号、两类都不是的房间被拒或者被请出、提醒和私聊请求的上限。它经开发包的开关在两台服务器上打开两条规则，结束时放回原值。开发环境的 `common.yaml` 仍是 `config: {}`（`rooms` 关、`two_person` 开），等各包的测试都只建私聊模板的房间，WP1 再通知改成 `dm_rules: {rooms: true}`。约定检查的一条用例原来假定 `dev.yaml` 不声明 `matrixAccessToken`，先改用 `adminSession`（#308）。`tests/e2e/README.md` 的表同时补上已经接进每晚的 Google 和 Apple 登录、目录的管理和后台的三组浏览器检查。
@@ -60,6 +60,7 @@ WP0 分三段：骨架（本线程）、0A 接口约定和服务器底座（本�
 - 每晚的 5000 人社群模拟（#189，WP1 的 #183 之后）：按开发计划的验证门槛表，验证 14 的 `resources.py` 和 `federation_burst.py` 每晚在 e2e-nightly 的另一个任务里跑，和端到端套件并行，约一个半小时，结果的 JSON 行留作运行的附件。GitHub 的定时任务可能晚几个小时才开始，第一次定时运行就比 18:17 UTC 晚了约 6 小时。
 - 手机编译没排到机器也建 issue（#431 和它的后续）：2026-12-22 主干上有 5 次编译，iOS 的任务等了 15 分钟没有等到 macOS 的运行器，被 GitHub 放弃，`report` 却没有建 issue：它的条件只认失败和取消，而这样的任务在 `needs` 里的结果是 `abandoned`（GitHub 的文档没有写，试验的运行 51056809203 打印出来的）。现在 iOS 没等到机器时，`ios-again` 在同一次运行里再排一次，步骤用 YAML 的锚点共用；还是没等到，就为这个平台建一条 issue，开着的时候不再建第二条，以后在主干上编译通过时自动关掉。编译失败照旧每个提交建一条。
 - CI 下载工具时连不上服务器也重试（#486）：2026-12-22 主干的一次 Android 编译（运行 51066689571）卡在下载 Flutter，`storage.googleapis.com` 有几秒连不上。`curl --retry` 只管超时和 503 这类应答，连不上就直接放弃，要加 `--retry-all-errors`。Flutter 和约定流水线里的 Dart SDK 两处都改了，最多再试 5 次、共约半分钟；下载的文件照旧核对 SHA-256。`tools/tests/test_ci_workflow.py` 查 CI 的脚本里每一处 `curl` 都带这个参数。
+- 装测试用的浏览器不再等 Ubuntu 的软件源（#528）：2026-12-22 主干的一次运行（51091735158）里，`web / site` 等 `playwright install --with-deps` 下载 22.7 MB 的包，软件源只有每秒十几 KB，到 20 分钟的时限就被取消。运行器的镜像自带 Chrome，Chromium 要的库本来就齐，`--with-deps` 多装的只有字体，检查用不到。现在 web 流水线和每晚的两个任务都只装 Chromium 本身；`tools/tests/test_ci_workflow.py` 查流水线里没有不先看镜像里有没有就去装系统包的步骤。
 - 每天查一次安全公告（#380）：停工期间 matrix-sdk 0.20.0 新出了六条公告（RUSTSEC-2026-0699 到 0704，修正版本 0.20.1），主干没有改动，所以没有流水线会报，2026-12-22 复工时才因为动到 `core/` 的 PR 都过不了 `core / deps` 发现。新的 `advisories.yml` 每天在主干上对 `core/` 和 `server/directory/` 跑 `cargo deny check advisories`，查出来就建 issue，打上 `wp0` 和负责方（WP3 或 WP10）的标签，同一条还没关就不再建。`tools/tests/test_ci_workflow.py` 检查仓库里每个 `deny.toml` 都查到。Python 和 npm 的依赖还没有这样的检查。
 
 0B 第一步（核心库底座）已合并的部分：
@@ -127,6 +128,11 @@ WP7 到 WP9 开启之前由 wp0 代管（`OWNERS.yaml` 的 `caretakers`）。指
 加密记录的格式（#422、#455）给这三个包建的 #451、#460、#461 看过了：它们不读加密记录，对方记录里面的内容也没变，不受影响，已经关掉。更换密钥用的两个秘密（#474）给 WP9 建的 #501 同样不受影响，也关掉了。
 
 C1 里已经有签名和 Mock 的部分，WP7 和 WP8 开工时可以直接对着做，用法写在 `core/usir-ffi/src/api/` 各文件的注释里，不另开 issue：私聊列表、请求、拉黑名单和每个私聊的传送设置（`ChatsApi`，WP5 的 #396），社群和目录（`CommunitiesApi`、`Community`、`DirectoryApi`，WP6 的 #377、#432 和 #516；批准和补交返回任务对象，能报进度、能停下；管理社群的改动等服务器确认，最长 20 秒，等不到时 App 提示还没确认）。真实的核心库现在大多答 `Unsupported`。
+
+C2 的改动同样不开 issue。和这三个包有关的是 WP3 的本地存档（#522，[ADR 0014](../adr/0014-local-archive.md)）：
+
+- WP7 和 WP8：手机没有空间了（`USIR_ARCHIVE_STORAGE_FULL`）时，这一次什么也没写下，要告诉用户；密钥没了（`USIR_ARCHIVE_KEY_MISSING`）、文件坏了（`USIR_ARCHIVE_UNREADABLE`）和存档是更新的 App 写的（`USIR_ARCHIVE_TOO_NEW`）也要说清楚，不能显示成没有消息。会话列表每一行的最新一条按屏取，不要一次取完全部会话。
+- WP9：`SecretStore` 要存得下 48 字节，手机第一次解锁之后就读得到，因为通知扩展也用它；存档的文件不参加系统的自动备份；测量 App 照 `core/usir-store/examples/archive_bench.rs` 的步骤做一页存档的测试，参考机型上的数值最晚在 G2 的真机走查里补上（[验证 08](../verification/08-local-archive.md)）。
 
 另有四条不是约定变更的 issue，同样留给各包：
 
