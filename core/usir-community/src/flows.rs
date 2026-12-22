@@ -209,11 +209,6 @@ where
                 sent.waits.waited += stats.waited;
                 sent.invited.push(key);
             }
-            // Someone else invited the member meanwhile: nothing to do.
-            Err(e) if e.kind == ErrorKind::Conflict => {
-                batch.advance(Step::Channels, 1);
-                sent.invited.push(key);
-            }
             Err(e) => {
                 sent.stopped = Some((key, e));
                 break;
@@ -234,7 +229,7 @@ pub(crate) mod tests {
     use futures::FutureExt;
     use usir_testkit::clock::ManualClock;
     use usir_types::RoomId;
-    use usir_types::matrix::codes::RESTRICTED_JOIN_DENIED;
+    use usir_types::matrix::codes::{KEY_RULE_MISSING, PEER_KEY_CHANGED, RESTRICTED_JOIN_DENIED};
 
     use super::*;
     use crate::events::ChannelKind;
@@ -413,7 +408,6 @@ pub(crate) mod tests {
                 let key = p.channel.key.clone();
                 async move {
                     match key.as_str() {
-                        "announcements" => Err(UsirError::new(ErrorKind::Conflict, "M_FORBIDDEN", "already invited")),
                         "files" => Err(UsirError::new(ErrorKind::InvalidInput, "M_TOO_LARGE", "HTTP 413")),
                         _ => Ok(()),
                     }
@@ -427,6 +421,22 @@ pub(crate) mod tests {
         assert_eq!(key, "files");
         assert_eq!(error.code, "M_TOO_LARGE");
         assert_eq!(reporter.seen(), [(Step::Channels, 0, 3), (Step::Channels, 1, 3)]);
+    }
+
+    /// Without a key rule, or with another master key than the one checked,
+    /// the gateway hands over nothing and invites nobody: neither counts as
+    /// an invitation somebody else sent.
+    #[tokio::test]
+    async fn an_invitation_that_did_not_go_out_does_not_count() {
+        for code in [KEY_RULE_MISSING, PEER_KEY_CHANGED] {
+            let clock = ManualClock::default();
+            let mut batch = Batch::new(&clock, &(), 3);
+            let refused = |_: &PlannedInvite| async { Err(UsirError::new(ErrorKind::Conflict, code, "refused")) };
+            let sent = send_invites(&mut batch, &three(), refused).await;
+            assert!(sent.invited.is_empty(), "{code}");
+            let (key, error) = sent.stopped.expect("stopped");
+            assert_eq!((key.as_str(), error.code.as_str()), ("announcements", code));
+        }
     }
 
     #[tokio::test]

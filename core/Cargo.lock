@@ -4877,13 +4877,16 @@ name = "usir-community"
 version = "0.0.0"
 dependencies = [
  "async-trait",
+ "base64 0.23.1",
  "futures",
+ "getrandom 0.4.4",
  "reqwest",
  "serde",
  "serde_json",
  "tempfile",
  "tokio",
  "usir-matrix",
+ "usir-security",
  "usir-testkit",
  "usir-types",
 ]
