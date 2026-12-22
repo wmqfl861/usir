@@ -412,12 +412,7 @@ async fn the_community_goes_only_to_a_member_on_its_server() {
         codes::NOT_FOUND
     );
     // The same community on another server than its member.
-    let owner = Member::new(
-        Arc::new(c.owner.clone()),
-        Arc::new(MemoryArchive::new()),
-        c.clock.clone(),
-        user("owner"),
-    );
+    let owner = Member::new(&c, c.owner.clone(), Arc::new(MemoryArchive::new()), user("owner"));
     owner.engine.adopt(c.elsewhere()).await.unwrap();
     assert_eq!(
         refused(&c, &owner, Change::TransferTo(dave.id.clone())).await,
@@ -997,7 +992,7 @@ async fn an_admin_whom_the_owner_takes_out_is_none_when_they_come_back() {
 async fn an_invitation_is_taken_back() {
     let c = Community::new("approval").await;
     let owner = c.owner_app().await;
-    let dave = c.member("dave").await.id;
+    let dave = c.cross_signed_member("dave").await.id;
     owner.engine.invite(&c.space, &dave, &()).await.unwrap();
     owner.settle().await;
     owner.engine.remove(&c.space, &dave, None).await.unwrap();

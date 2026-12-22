@@ -2,7 +2,7 @@
   "format": "usir-testvectors-v1",
   "generated_by": "tools/testvectors/generate.py",
   "license": "AGPL-3.0-only",
-  "name": "sealed/sealed.json",
+  "name": "sealed/sealed",
   "spec": "contracts/formats/sealed-record.md",
   "description": "usir-sealed-v1: the encryption key and key ID derived from each record key (derive), sealing records with the nonce given (seal), and opening them (open, with the reason code of the first check that fails). texts holds envelopes as JSON text, opened after a strict parse: a parse that fails, or a value outside the limits of canonical JSON, is malformed. keys holds the record keys by name; every case names the key, ctx, user_id and room_id of the reader. Public test values only.",
   "keys": {

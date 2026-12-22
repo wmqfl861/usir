@@ -54,7 +54,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -107286496;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 956880585;
 
 // Section: executor
 
@@ -1337,6 +1337,99 @@ fn wire__crate__api__community__Community_complete_invites_impl(
                         let api_that_guard = api_that_guard.unwrap();
                         let output_ok =
                             crate::api::community::Community::complete_invites(&*api_that_guard, api_user_ids).await?;
+                        std::result::Result::Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
+}
+fn wire__crate__api__community__Community_confirm_identity_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "Community_confirm_identity",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(ptr_, rust_vec_len_, data_len_)
+            };
+            let mut deserializer = flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that =
+                <RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<Community>>>::sse_decode(
+                    &mut deserializer,
+                );
+            let api_user_id = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, crate::api::error::UsirError>(
+                    (move || async move {
+                        let mut api_that_guard = None;
+                        let decode_indices_ = flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(&api_that, 0, false),
+                        ]);
+                        for i in decode_indices_ {
+                            match i {
+                                0 => api_that_guard = Some(api_that.lockable_decode_async_ref().await),
+                                _ => unreachable!(),
+                            }
+                        }
+                        let api_that_guard = api_that_guard.unwrap();
+                        let output_ok =
+                            crate::api::community::Community::confirm_identity(&*api_that_guard, api_user_id).await?;
+                        std::result::Result::Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
+}
+fn wire__crate__api__community__Community_invite_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "Community_invite",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(ptr_, rust_vec_len_, data_len_)
+            };
+            let mut deserializer = flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that =
+                <RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<Community>>>::sse_decode(
+                    &mut deserializer,
+                );
+            let api_user_id = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, crate::api::error::UsirError>(
+                    (move || async move {
+                        let mut api_that_guard = None;
+                        let decode_indices_ = flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(&api_that, 0, false),
+                        ]);
+                        for i in decode_indices_ {
+                            match i {
+                                0 => api_that_guard = Some(api_that.lockable_decode_async_ref().await),
+                                _ => unreachable!(),
+                            }
+                        }
+                        let api_that_guard = api_that_guard.unwrap();
+                        let output_ok = crate::api::community::Community::invite(&*api_that_guard, api_user_id).await?;
                         std::result::Result::Ok(output_ok)
                     })()
                     .await,
@@ -5020,12 +5113,14 @@ impl SseDecode for crate::api::community::WaitingMember {
         let mut var_sinceMs = <i64>::sse_decode(deserializer);
         let mut var_channels = <Vec<String>>::sse_decode(deserializer);
         let mut var_continuedHere = <bool>::sse_decode(deserializer);
+        let mut var_identityChanged = <bool>::sse_decode(deserializer);
         return crate::api::community::WaitingMember {
             user_id: var_userId,
             display_name: var_displayName,
             since_ms: var_sinceMs,
             channels: var_channels,
             continued_here: var_continuedHere,
+            identity_changed: var_identityChanged,
         };
     }
 }
@@ -5066,26 +5161,28 @@ fn pde_ffi_dispatcher_primary_impl(
         25 => wire__crate__api__community__Community_banned_impl(port, ptr, rust_vec_len, data_len),
         26 => wire__crate__api__community__Community_change_impl(port, ptr, rust_vec_len, data_len),
         27 => wire__crate__api__community__Community_complete_invites_impl(port, ptr, rust_vec_len, data_len),
-        28 => wire__crate__api__community__Community_members_impl(port, ptr, rust_vec_len, data_len),
-        29 => wire__crate__api__community__Community_open_channel_impl(port, ptr, rust_vec_len, data_len),
-        30 => wire__crate__api__community__Community_reject_application_impl(port, ptr, rust_vec_len, data_len),
-        31 => wire__crate__api__community__Community_remove_member_impl(port, ptr, rust_vec_len, data_len),
-        32 => wire__crate__api__community__Community_unban_impl(port, ptr, rust_vec_len, data_len),
-        33 => wire__crate__api__community__Community_view_impl(port, ptr, rust_vec_len, data_len),
-        34 => wire__crate__api__community__Community_waiting_impl(port, ptr, rust_vec_len, data_len),
-        35 => wire__crate__api__directory__DirectoryApi_categories_impl(port, ptr, rust_vec_len, data_len),
-        36 => wire__crate__api__directory__DirectoryApi_search_impl(port, ptr, rust_vec_len, data_len),
-        37 => wire__crate__api__community__InviteTask_cancel_impl(port, ptr, rust_vec_len, data_len),
-        38 => wire__crate__api__community__InviteTask_progress_impl(port, ptr, rust_vec_len, data_len),
-        39 => wire__crate__api__community__InviteTask_wait_impl(port, ptr, rust_vec_len, data_len),
-        40 => wire__crate__api__task__TaskHandle_cancel_impl(port, ptr, rust_vec_len, data_len),
-        41 => wire__crate__api__task__TaskHandle_progress_impl(port, ptr, rust_vec_len, data_len),
-        42 => wire__crate__api__task__TaskHandle_wait_impl(port, ptr, rust_vec_len, data_len),
-        50 => wire__crate__api__app__UsirApp_notices_impl(port, ptr, rust_vec_len, data_len),
-        51 => wire__crate__api__app__UsirApp_open_impl(port, ptr, rust_vec_len, data_len),
-        52 => wire__crate__api__app__UsirApp_open_link_impl(port, ptr, rust_vec_len, data_len),
-        55 => wire__crate__api__app__UsirApp_session_state_impl(port, ptr, rust_vec_len, data_len),
-        59 => wire__crate__api__selfcheck__run_selfcheck_impl(port, ptr, rust_vec_len, data_len),
+        28 => wire__crate__api__community__Community_confirm_identity_impl(port, ptr, rust_vec_len, data_len),
+        29 => wire__crate__api__community__Community_invite_impl(port, ptr, rust_vec_len, data_len),
+        30 => wire__crate__api__community__Community_members_impl(port, ptr, rust_vec_len, data_len),
+        31 => wire__crate__api__community__Community_open_channel_impl(port, ptr, rust_vec_len, data_len),
+        32 => wire__crate__api__community__Community_reject_application_impl(port, ptr, rust_vec_len, data_len),
+        33 => wire__crate__api__community__Community_remove_member_impl(port, ptr, rust_vec_len, data_len),
+        34 => wire__crate__api__community__Community_unban_impl(port, ptr, rust_vec_len, data_len),
+        35 => wire__crate__api__community__Community_view_impl(port, ptr, rust_vec_len, data_len),
+        36 => wire__crate__api__community__Community_waiting_impl(port, ptr, rust_vec_len, data_len),
+        37 => wire__crate__api__directory__DirectoryApi_categories_impl(port, ptr, rust_vec_len, data_len),
+        38 => wire__crate__api__directory__DirectoryApi_search_impl(port, ptr, rust_vec_len, data_len),
+        39 => wire__crate__api__community__InviteTask_cancel_impl(port, ptr, rust_vec_len, data_len),
+        40 => wire__crate__api__community__InviteTask_progress_impl(port, ptr, rust_vec_len, data_len),
+        41 => wire__crate__api__community__InviteTask_wait_impl(port, ptr, rust_vec_len, data_len),
+        42 => wire__crate__api__task__TaskHandle_cancel_impl(port, ptr, rust_vec_len, data_len),
+        43 => wire__crate__api__task__TaskHandle_progress_impl(port, ptr, rust_vec_len, data_len),
+        44 => wire__crate__api__task__TaskHandle_wait_impl(port, ptr, rust_vec_len, data_len),
+        52 => wire__crate__api__app__UsirApp_notices_impl(port, ptr, rust_vec_len, data_len),
+        53 => wire__crate__api__app__UsirApp_open_impl(port, ptr, rust_vec_len, data_len),
+        54 => wire__crate__api__app__UsirApp_open_link_impl(port, ptr, rust_vec_len, data_len),
+        57 => wire__crate__api__app__UsirApp_session_state_impl(port, ptr, rust_vec_len, data_len),
+        61 => wire__crate__api__selfcheck__run_selfcheck_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -5098,18 +5195,18 @@ fn pde_ffi_dispatcher_sync_impl(
 ) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
     // Codec=Pde (Serialization + dispatch), see doc to use other codecs
     match func_id {
-        43 => wire__crate__api__app__UsirApp_auth_impl(ptr, rust_vec_len, data_len),
-        44 => wire__crate__api__app__UsirApp_backup_impl(ptr, rust_vec_len, data_len),
-        45 => wire__crate__api__app__UsirApp_chats_impl(ptr, rust_vec_len, data_len),
-        46 => wire__crate__api__app__UsirApp_communities_impl(ptr, rust_vec_len, data_len),
-        47 => wire__crate__api__app__UsirApp_core_version_impl(ptr, rust_vec_len, data_len),
-        48 => wire__crate__api__app__UsirApp_diagnostics_impl(ptr, rust_vec_len, data_len),
-        49 => wire__crate__api__app__UsirApp_directory_impl(ptr, rust_vec_len, data_len),
-        53 => wire__crate__api__app__UsirApp_push_impl(ptr, rust_vec_len, data_len),
-        54 => wire__crate__api__app__UsirApp_security_impl(ptr, rust_vec_len, data_len),
-        56 => wire__crate__api__app__UsirApp_set_foreground_impl(ptr, rust_vec_len, data_len),
-        57 => wire__crate__api__app__UsirApp_set_network_impl(ptr, rust_vec_len, data_len),
-        58 => wire__crate__api__app__UsirApp_settings_impl(ptr, rust_vec_len, data_len),
+        45 => wire__crate__api__app__UsirApp_auth_impl(ptr, rust_vec_len, data_len),
+        46 => wire__crate__api__app__UsirApp_backup_impl(ptr, rust_vec_len, data_len),
+        47 => wire__crate__api__app__UsirApp_chats_impl(ptr, rust_vec_len, data_len),
+        48 => wire__crate__api__app__UsirApp_communities_impl(ptr, rust_vec_len, data_len),
+        49 => wire__crate__api__app__UsirApp_core_version_impl(ptr, rust_vec_len, data_len),
+        50 => wire__crate__api__app__UsirApp_diagnostics_impl(ptr, rust_vec_len, data_len),
+        51 => wire__crate__api__app__UsirApp_directory_impl(ptr, rust_vec_len, data_len),
+        55 => wire__crate__api__app__UsirApp_push_impl(ptr, rust_vec_len, data_len),
+        56 => wire__crate__api__app__UsirApp_security_impl(ptr, rust_vec_len, data_len),
+        58 => wire__crate__api__app__UsirApp_set_foreground_impl(ptr, rust_vec_len, data_len),
+        59 => wire__crate__api__app__UsirApp_set_network_impl(ptr, rust_vec_len, data_len),
+        60 => wire__crate__api__app__UsirApp_settings_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -6757,6 +6854,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::community::WaitingMember {
             self.since_ms.into_into_dart().into_dart(),
             self.channels.into_into_dart().into_dart(),
             self.continued_here.into_into_dart().into_dart(),
+            self.identity_changed.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -8733,6 +8831,7 @@ impl SseEncode for crate::api::community::WaitingMember {
         <i64>::sse_encode(self.since_ms, serializer);
         <Vec<String>>::sse_encode(self.channels, serializer);
         <bool>::sse_encode(self.continued_here, serializer);
+        <bool>::sse_encode(self.identity_changed, serializer);
     }
 }
 

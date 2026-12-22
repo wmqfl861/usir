@@ -18,8 +18,9 @@
 # everything under --home (default /opt/usir), installs Docker from Docker's own
 # apt repository when Docker is missing, age (which encrypts the backups) from
 # the system's, and links /usr/local/bin/usir-admin. Secrets are generated
-# here, kept in files under <home>/secrets and never printed; the only things
-# printed once are the first invite codes.
+# here, kept in files under <home>/secrets and never printed. Printed once, at
+# the end of the first install: a login link for the backend and the first invite
+# codes.
 
 set -euo pipefail
 umask 022
@@ -29,6 +30,9 @@ DEFAULT_REF=main
 DEFAULT_HOME=/opt/usir
 DEFAULT_INVITES=5
 INVITE_DAYS=30
+LINK_MINUTES=15
+# How long to wait for another program that is installing packages.
+APT_WAIT_S=900
 # Fixed by the images: Synapse's user, postgres in postgres:*-alpine, nogroup
 # in the coturn image, valkey in the valkey image.
 SYNAPSE_UID=991
@@ -138,11 +142,11 @@ bootstrap() {
   say "下载 U社 服务器的源码（$ref）"
   sha=$(curl -fsSL -H 'Accept: application/vnd.github.sha' \
     "https://api.github.com/repos/$REPOSITORY/commits/$ref") ||
-    die "在 GitHub 上找不到版本 $ref"
+    die "从 GitHub 取不到版本 $ref，原因见上面：422 是没有这个版本，别的多半是连不上"
   [[ $sha =~ ^[0-9a-f]{40}$ ]] || die "GitHub 返回的提交编号不对"
   tmp=$(mktemp -d)
   curl -fsSL "https://codeload.github.com/$REPOSITORY/tar.gz/$sha" |
-    tar -xz --strip-components=1 -C "$tmp" || die "源码下载失败"
+    tar -xz --strip-components=1 -C "$tmp" || die "源码没有下载下来，原因见上面"
   USIR_SOURCE_REVISION=$sha USIR_SOURCE_TMP=$tmp exec bash "$tmp/server/deploy/install.sh" "$@"
 }
 
@@ -539,6 +543,31 @@ check_machine() {
   fi
 }
 
+# apt_get ARGUMENTS...: apt-get, once whatever else is installing packages is done. A
+# server that has just started for the first time often updates itself for some minutes;
+# apt-get would fail at once.
+apt_get() {
+  local output status waiting=0 deadline=$((SECONDS + APT_WAIT_S))
+  while true; do
+    status=0
+    output=$(DEBIAN_FRONTEND=noninteractive LC_ALL=C apt-get -qq "$@" 2>&1 >/dev/null) || status=$?
+    if [ "$status" = 0 ]; then
+      # Such as a package source that could not be read.
+      grep '^W: ' <<<"$output" >&2 || true
+      return 0
+    fi
+    if ! grep -q '^E: Could not get lock' <<<"$output" || [ "$SECONDS" -ge "$deadline" ]; then
+      printf '%s\n' "$output" >&2
+      return "$status"
+    fi
+    if [ "$waiting" = 0 ]; then
+      waiting=1
+      say "这台机器上有别的程序正在安装软件（刚开机的服务器常常在更新自己），等它做完"
+    fi
+    sleep 5
+  done
+}
+
 ensure_docker() {
   if ! command -v docker >/dev/null; then
     case $OS_ID in
@@ -547,11 +576,12 @@ ensure_docker() {
     esac
     [ -n "$OS_CODENAME" ] || die "看不出系统的版本代号，不能自动安装 Docker"
     say "从 Docker 的软件源安装 Docker"
-    export DEBIAN_FRONTEND=noninteractive
-    apt-get update -qq
-    apt-get install -y -qq ca-certificates curl >/dev/null
+    local failed="Docker 没有装上，原因见上面。改好后再运行一次，或者自己装好 Docker 和它的 compose 插件再运行"
+    apt_get update || die "$failed"
+    apt_get install -y ca-certificates curl || die "$failed"
     install -m 0755 -d /etc/apt/keyrings
-    curl -fsSL "https://download.docker.com/linux/$OS_ID/gpg" -o /etc/apt/keyrings/docker.asc
+    curl -fsSL "https://download.docker.com/linux/$OS_ID/gpg" -o /etc/apt/keyrings/docker.asc ||
+      die "$failed"
     chmod a+r /etc/apt/keyrings/docker.asc
     cat >/etc/apt/sources.list.d/docker.sources <<EOF
 Types: deb
@@ -561,9 +591,9 @@ Components: stable
 Architectures: $(dpkg --print-architecture)
 Signed-By: /etc/apt/keyrings/docker.asc
 EOF
-    apt-get update -qq
-    apt-get install -y -qq docker-ce docker-ce-cli containerd.io docker-buildx-plugin \
-      docker-compose-plugin >/dev/null
+    apt_get update || die "$failed"
+    apt_get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin \
+      docker-compose-plugin || die "$failed"
     if [ -d /run/systemd/system ]; then
       systemctl enable --now docker >/dev/null
     fi
@@ -582,9 +612,7 @@ ensure_age() {
     *) die "缺少 age（加密备份用）。先装好它，再运行本脚本" ;;
   esac
   say "安装 age（加密备份用）"
-  export DEBIAN_FRONTEND=noninteractive
-  apt-get update -qq
-  apt-get install -y -qq age >/dev/null || die "age 装不上：apt-get install age"
+  { apt_get update && apt_get install -y age; } || die "age 没有装上，原因见上面。改好后再运行一次"
 }
 
 local_ipv4s() {
@@ -645,13 +673,17 @@ find_addresses() {
     RELAY_IP=$(ip -4 route get "$PUBLIC_IP" 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p')
     [ -n "$RELAY_IP" ] || die "找不到这台服务器对外的网卡地址"
     NAT=1
-    say "公网地址 $PUBLIC_IP 不在本机的网卡上（1:1 NAT），中继按 $PUBLIC_IP 对外，在 $RELAY_IP 上接收"
+    say "公网地址按 $PUBLIC_IP，它不在本机的网卡上，很多云服务器是这样（1:1 NAT）。它不是这台服务器的地址的话，按 Ctrl+C 停下，先改正域名的 A 记录"
   fi
 }
 
+# port_taken PROTOCOL PORT: whether a program listens there. Prints "、TCP 80（nginx）".
 port_taken() {
-  local protocol=$1 port=$2
-  grep -Eq "[:.]$port\$" <<<"$(ss -Hln "--$protocol" 2>/dev/null | awk '{print $4}')"
+  local protocol=$1 port=$2 found program
+  found=$(ss -Hlnp "--$protocol" 2>/dev/null | awk -v end="[:.]$port\$" '$4 ~ end') || true
+  [ -n "$found" ] || return 1
+  program=$(sed -n 's/.*users:(("\([^"]*\)".*/\1/p' <<<"$found" | sort -u | head -n 3 | paste -sd ' ')
+  printf '、%s %s%s' "${protocol^^}" "$port" "${program:+（$program）}"
 }
 
 # The compose project is always "usir": one server per machine.
@@ -678,13 +710,10 @@ check_ports() {
     warn "没有 ss 命令，跳过端口检查"
     return 0
   fi
-  for port in $tcp; do
-    if port_taken tcp "$port"; then taken+=" TCP $port"; fi
-  done
-  for port in $udp; do
-    if port_taken udp "$port"; then taken+=" UDP $port"; fi
-  done
-  [ -z "$taken" ] || die "这些端口已经被别的程序占用：$taken。U社 服务器要独占它们"
+  for port in $tcp; do taken+=$(port_taken tcp "$port") || true; done
+  for port in $udp; do taken+=$(port_taken udp "$port") || true; done
+  [ -z "$taken" ] ||
+    die "这些端口已经被别的程序占用：${taken#、}。U社 服务器要独占它们：停掉占用的程序（systemctl disable --now <名字>）再运行，或者换一台机器"
 }
 
 # ---- Files under HOME_DIR ---------------------------------------------------------
@@ -1420,6 +1449,9 @@ source_revision() {
   echo unknown
 }
 
+# What most often keeps an image from being pulled or built.
+NO_DOWNLOAD="说的是下载不了（比如 timeout、Too Many Requests）的话，看 README.md 的“装不上时怎么办”，再运行一次"
+
 # The pages of the backend: web/admin/Dockerfile builds them with Node from the
 # npm lockfile into /dist of a small image, whose files are copied to $1. The
 # image is removed again; Docker's build cache keeps the next build short.
@@ -1440,7 +1472,7 @@ build_admin_ui() {
     done
   fi
   say "构建后台的网页"
-  docker build "${options[@]}" "$root/web" >/dev/null || die "后台网页的构建失败"
+  docker build "${options[@]}" "$root/web" >/dev/null || die "后台网页的构建失败，原因见上面。$NO_DOWNLOAD"
   container=$(docker create "$image") || die "后台网页的镜像打不开"
   if ! docker cp "$container:/dist" "$dest" >/dev/null; then
     docker rm "$container" >/dev/null || true
@@ -1466,7 +1498,7 @@ build_image() {
   build_admin_ui "$context/admin-ui"
   if ! docker build --quiet --build-arg "USIR_REVISION=$REVISION" -t "$IMAGE" "$context" >/dev/null; then
     rm -rf "$context"
-    die "Synapse 镜像构建失败"
+    die "Synapse 镜像构建失败，原因见上面。$NO_DOWNLOAD"
   fi
   rm -rf "$context"
 }
@@ -1475,7 +1507,28 @@ compose() {
   docker compose --project-directory "$HOME_DIR" -f "$HOME_DIR/compose.yaml" "$@"
 }
 
+# The images of this server's containers, one a line, as compose.yaml names them.
+container_images() {
+  local -a ids
+  mapfile -t ids < <(docker ps -aq --filter label=com.docker.compose.project=usir)
+  [ "${#ids[@]}" = 0 ] || docker inspect --format '{{.Config.Image}}' "${ids[@]}" | sort -u
+}
+
+OLD_IMAGES=""
+
+# The images that are not built here, before anything stops: when one cannot be had, the
+# server installed so far keeps running.
+pull_images() {
+  local image
+  say "下载镜像"
+  while read -r image; do
+    if [ "$image" = "$IMAGE" ] || docker image inspect "$image" >/dev/null 2>&1; then continue; fi
+    docker pull --quiet "$image" >/dev/null || die "镜像 $image 没有下载下来，原因见上面。$NO_DOWNLOAD"
+  done <<<"$(compose config --images)"
+}
+
 start() {
+  OLD_IMAGES=$(container_images)
   say "启动服务器（数据库、Synapse、入口代理、中继和它的统计${PUSH_DOMAIN:+，推送网关}）"
   if [ -z "$PUSH_DOMAIN" ]; then
     # `up` leaves a service alone whose profile is off, and its network.
@@ -1489,13 +1542,22 @@ start() {
   fi
 }
 
+# After an upgrade the images that only the version before used: a gigabyte each time
+# that all of them change. Docker keeps one that another container still uses. And what
+# older versions left in the build cache, which Docker itself clears only when the disk
+# is nearly full.
 remove_old_images() {
-  local image
-  docker image ls --format '{{.Repository}}:{{.Tag}}' usir-synapse | while read -r image; do
-    if [ "$image" != "$IMAGE" ]; then
+  local image now
+  now=$(container_images)
+  {
+    docker image ls --format '{{.Repository}}:{{.Tag}}' usir-synapse
+    echo "$OLD_IMAGES"
+  } | while read -r image; do
+    if [ -n "$image" ] && ! grep -Fqx -- "$image" <<<"$now"; then
       docker image rm "$image" >/dev/null 2>&1 || true
     fi
   done
+  docker builder prune --force --filter until=168h >/dev/null 2>&1 || true
 }
 
 selfcheck() {
@@ -1503,9 +1565,10 @@ selfcheck() {
   "$HOME_DIR/bin/selfcheck"
 }
 
-FIRST_INVITES=""
+FIRST_INVITES="" FIRST_LINK=""
 
-issue_first_invites() {
+# On the first install only: the invite codes, and a login link for the backend.
+issue_first_access() {
   local marker=$HOME_DIR/.first-invites-issued
   [ ! -e "$marker" ] || return 0
   if [ "$INVITES" -gt 0 ]; then
@@ -1513,6 +1576,10 @@ issue_first_invites() {
       --days "$INVITE_DAYS" --name install) || die "邀请码没有发出来：usir-admin invite create --help"
   fi
   touch "$marker"
+  # Made last, as it is not good for long. What it says about itself on standard
+  # error is left out: nobody could tell there which link is meant.
+  FIRST_LINK=$("$HOME_DIR/bin/usir-admin" link --name install --minutes "$LINK_MINUTES" 2>/dev/null) ||
+    warn "后台的登录链接没有签发出来，看原因：usir-admin link --name install"
 }
 
 # What the configuration of the directory says about this server, so that the
@@ -1586,6 +1653,11 @@ summary() {
     while read -r code; do
       printf '  %s\n' "$code"
     done <<<"$FIRST_INVITES"
+  fi
+  if [ -n "$FIRST_LINK" ]; then
+    echo
+    echo "后台的登录链接，在浏览器里打开。$LINK_MINUTES 分钟内有效，只能用一次，只显示这一次："
+    printf '  %s\n' "$FIRST_LINK"
   fi
   echo
   echo "后台：https://$DOMAIN/admin/。登录链接用 usir-admin link --name <你的名字> 签发，一次有效"
@@ -1676,6 +1748,7 @@ main() {
     restore_database
   fi
   renew_identity
+  pull_images
   start
   remove_old_images
   local status=0
@@ -1685,7 +1758,7 @@ main() {
     # shellcheck disable=SC1111 # Chinese quotation marks in the text
     die "自检没有全部通过，见上面的“没通过”。改好后再运行一次 install.sh，或者只运行 $HOME_DIR/bin/selfcheck"
   fi
-  issue_first_invites
+  issue_first_access
   summary
 }
 

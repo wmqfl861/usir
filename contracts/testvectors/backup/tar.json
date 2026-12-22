@@ -1,0 +1,2412 @@
+{
+  "format": "usir-testvectors-v1",
+  "generated_by": "tools/testvectors/generate.py",
+  "license": "AGPL-3.0-only",
+  "name": "backup/tar",
+  "spec": "contracts/formats/backup.md",
+  "description": "The tar file inside a backup file, and of a face-to-face migration. write: the items and the one way to write them; reading gives the same items. refuse: what a reader must not take for one. Every case but the ones about the checksum has the right checksum. Bytes are lists of pieces: text (UTF-8, with \\u0000 for zero bytes), or hex repeated `times` times.",
+  "write": [
+    {
+      "id": "nothing",
+      "note": "Only the two empty blocks at the end.",
+      "items": [],
+      "tar": [
+        {
+          "hex": "00",
+          "times": 1024
+        }
+      ],
+      "size": 1024,
+      "sha256": "5f70bf18a086007016e948b04aed3b82103a36bea41755b6cddfaf10ace3c6ef"
+    },
+    {
+      "id": "one",
+      "items": [
+        {
+          "name": "one.json",
+          "content": [
+            {
+              "text": "{\"v\":1}\n"
+            }
+          ]
+        }
+      ],
+      "tar": [
+        {
+          "text": "one.json"
+        },
+        {
+          "hex": "00",
+          "times": 92
+        },
+        {
+          "text": "0000600\u00000000000\u00000000000\u000000000000010\u000000000000000\u0000007400\u0000 0"
+        },
+        {
+          "hex": "00",
+          "times": 100
+        },
+        {
+          "text": "ustar\u000000"
+        },
+        {
+          "hex": "00",
+          "times": 247
+        },
+        {
+          "text": "{\"v\":1}\n"
+        },
+        {
+          "hex": "00",
+          "times": 1528
+        }
+      ],
+      "size": 2048,
+      "sha256": "41fcfc246f7954c0e3904598b5d189efda00e77ab74e7e03e8ee61683704e0d2"
+    },
+    {
+      "id": "two",
+      "items": [
+        {
+          "name": "one.json",
+          "content": [
+            {
+              "text": "{\"v\":1}\n"
+            }
+          ]
+        },
+        {
+          "name": "some-dir/000001.jsonl",
+          "content": [
+            {
+              "hex": "78",
+              "times": 700
+            }
+          ]
+        }
+      ],
+      "tar": [
+        {
+          "text": "one.json"
+        },
+        {
+          "hex": "00",
+          "times": 92
+        },
+        {
+          "text": "0000600\u00000000000\u00000000000\u000000000000010\u000000000000000\u0000007400\u0000 0"
+        },
+        {
+          "hex": "00",
+          "times": 100
+        },
+        {
+          "text": "ustar\u000000"
+        },
+        {
+          "hex": "00",
+          "times": 247
+        },
+        {
+          "text": "{\"v\":1}\n"
+        },
+        {
+          "hex": "00",
+          "times": 504
+        },
+        {
+          "text": "some-dir/000001.jsonl"
+        },
+        {
+          "hex": "00",
+          "times": 79
+        },
+        {
+          "text": "0000600\u00000000000\u00000000000\u000000000001274\u000000000000000\u0000011247\u0000 0"
+        },
+        {
+          "hex": "00",
+          "times": 100
+        },
+        {
+          "text": "ustar\u000000"
+        },
+        {
+          "hex": "00",
+          "times": 247
+        },
+        {
+          "hex": "78",
+          "times": 700
+        },
+        {
+          "hex": "00",
+          "times": 1348
+        }
+      ],
+      "size": 3584,
+      "sha256": "bc50f36cb9f397045b659b94b753e611e1e3acccc2ef3662e1d016b563bb299b"
+    },
+    {
+      "id": "empty-item",
+      "items": [
+        {
+          "name": "empty",
+          "content": []
+        }
+      ],
+      "tar": [
+        {
+          "text": "empty"
+        },
+        {
+          "hex": "00",
+          "times": 95
+        },
+        {
+          "text": "0000600\u00000000000\u00000000000\u000000000000000\u000000000000000\u0000007004\u0000 0"
+        },
+        {
+          "hex": "00",
+          "times": 100
+        },
+        {
+          "text": "ustar\u000000"
+        },
+        {
+          "hex": "00",
+          "times": 1271
+        }
+      ],
+      "size": 1536,
+      "sha256": "ba06e961b23c491a8f06b0815602a51d1a2cd900416a413d3b1230a86a0ac8d1"
+    },
+    {
+      "id": "whole-block",
+      "note": "A multiple of 512 needs no padding.",
+      "items": [
+        {
+          "name": "block",
+          "content": [
+            {
+              "hex": "79",
+              "times": 512
+            }
+          ]
+        }
+      ],
+      "tar": [
+        {
+          "text": "block"
+        },
+        {
+          "hex": "00",
+          "times": 95
+        },
+        {
+          "text": "0000600\u00000000000\u00000000000\u000000000001000\u000000000000000\u0000006741\u0000 0"
+        },
+        {
+          "hex": "00",
+          "times": 100
+        },
+        {
+          "text": "ustar\u000000"
+        },
+        {
+          "hex": "00",
+          "times": 247
+        },
+        {
+          "hex": "79",
+          "times": 512
+        },
+        {
+          "hex": "00",
+          "times": 1024
+        }
+      ],
+      "size": 2048,
+      "sha256": "a3bb10ec581761cb09fe5c397ff076d00aad8703da7048ea8c750c11e5af43d8"
+    },
+    {
+      "id": "longest-name",
+      "note": "100 bytes, no zero byte after the name.",
+      "items": [
+        {
+          "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "content": [
+            {
+              "text": "{\"v\":1}\n"
+            }
+          ]
+        }
+      ],
+      "tar": [
+        {
+          "hex": "61",
+          "times": 60
+        },
+        {
+          "text": "/"
+        },
+        {
+          "hex": "62",
+          "times": 39
+        },
+        {
+          "text": "0000600\u00000000000\u00000000000\u000000000000010\u000000000000000\u0000030657\u0000 0"
+        },
+        {
+          "hex": "00",
+          "times": 100
+        },
+        {
+          "text": "ustar\u000000"
+        },
+        {
+          "hex": "00",
+          "times": 247
+        },
+        {
+          "text": "{\"v\":1}\n"
+        },
+        {
+          "hex": "00",
+          "times": 1528
+        }
+      ],
+      "size": 2048,
+      "sha256": "94841ab373f5768327f053514cebc9f870950f2c8374504b3a0a6b82bbc407f6"
+    },
+    {
+      "id": "name-characters",
+      "items": [
+        {
+          "name": "0a.b_c-d/9/x..y",
+          "content": [
+            {
+              "text": "{\"v\":1}\n"
+            }
+          ]
+        }
+      ],
+      "tar": [
+        {
+          "text": "0a.b_c-d/9/x..y"
+        },
+        {
+          "hex": "00",
+          "times": 85
+        },
+        {
+          "text": "0000600\u00000000000\u00000000000\u000000000000010\u000000000000000\u0000010056\u0000 0"
+        },
+        {
+          "hex": "00",
+          "times": 100
+        },
+        {
+          "text": "ustar\u000000"
+        },
+        {
+          "hex": "00",
+          "times": 247
+        },
+        {
+          "text": "{\"v\":1}\n"
+        },
+        {
+          "hex": "00",
+          "times": 1528
+        }
+      ],
+      "size": 2048,
+      "sha256": "14195162ac5527d2d1906a0256e05e57724416643c1cc01d1e55651133497216"
+    },
+    {
+      "id": "same-name-twice",
+      "note": "Not this layer's concern.",
+      "items": [
+        {
+          "name": "one.json",
+          "content": [
+            {
+              "text": "{\"v\":1}\n"
+            }
+          ]
+        },
+        {
+          "name": "one.json",
+          "content": [
+            {
+              "text": "{\"v\":1}\n"
+            }
+          ]
+        }
+      ],
+      "tar": [
+        {
+          "text": "one.json"
+        },
+        {
+          "hex": "00",
+          "times": 92
+        },
+        {
+          "text": "0000600\u00000000000\u00000000000\u000000000000010\u000000000000000\u0000007400\u0000 0"
+        },
+        {
+          "hex": "00",
+          "times": 100
+        },
+        {
+          "text": "ustar\u000000"
+        },
+        {
+          "hex": "00",
+          "times": 247
+        },
+        {
+          "text": "{\"v\":1}\n"
+        },
+        {
+          "hex": "00",
+          "times": 504
+        },
+        {
+          "text": "one.json"
+        },
+        {
+          "hex": "00",
+          "times": 92
+        },
+        {
+          "text": "0000600\u00000000000\u00000000000\u000000000000010\u000000000000000\u0000007400\u0000 0"
+        },
+        {
+          "hex": "00",
+          "times": 100
+        },
+        {
+          "text": "ustar\u000000"
+        },
+        {
+          "hex": "00",
+          "times": 247
+        },
+        {
+          "text": "{\"v\":1}\n"
+        },
+        {
+          "hex": "00",
+          "times": 1528
+        }
+      ],
+      "size": 3072,
+      "sha256": "7286fd5c47f5f510a7cd04a3d7ab623d5e6de34bb93798856b547d3d0a21a037"
+    }
+  ],
+  "refuse": [
+    {
+      "id": "empty-file",
+      "tar": [],
+      "error": "malformed"
+    },
+    {
+      "id": "no-end",
+      "tar": [
+        {
+          "text": "one.json"
+        },
+        {
+          "hex": "00",
+          "times": 92
+        },
+        {
+          "text": "0000600\u00000000000\u00000000000\u000000000000010\u000000000000000\u0000007400\u0000 0"
+        },
+        {
+          "hex": "00",
+          "times": 100
+        },
+        {
+          "text": "ustar\u000000"
+        },
+        {
+          "hex": "00",
+          "times": 247
+        },
+        {
+          "text": "{\"v\":1}\n"
+        },
+        {
+          "hex": "00",
+          "times": 504
+        }
+      ],
+      "error": "malformed"
+    },
+    {
+      "id": "one-end-block",
+      "tar": [
+        {
+          "text": "one.json"
+        },
+        {
+          "hex": "00",
+          "times": 92
+        },
+        {
+          "text": "0000600\u00000000000\u00000000000\u000000000000010\u000000000000000\u0000007400\u0000 0"
+        },
+        {
+          "hex": "00",
+          "times": 100
+        },
+        {
+          "text": "ustar\u000000"
+        },
+        {
+          "hex": "00",
+          "times": 247
+        },
+        {
+          "text": "{\"v\":1}\n"
+        },
+        {
+          "hex": "00",
+          "times": 1016
+        }
+      ],
+      "error": "malformed"
+    },
+    {
+      "id": "one-end-block-then-an-item",
+      "tar": [
+        {
+          "text": "one.json"
+        },
+        {
+          "hex": "00",
+          "times": 92
+        },
+        {
+          "text": "0000600\u00000000000\u00000000000\u000000000000010\u000000000000000\u0000007400\u0000 0"
+        },
+        {
+          "hex": "00",
+          "times": 100
+        },
+        {
+          "text": "ustar\u000000"
+        },
+        {
+          "hex": "00",
+          "times": 247
+        },
+        {
+          "text": "{\"v\":1}\n"
+        },
+        {
+          "hex": "00",
+          "times": 1016
+        },
+        {
+          "text": "one.json"
+        },
+        {
+          "hex": "00",
+          "times": 92
+        },
+        {
+          "text": "0000600\u00000000000\u00000000000\u000000000000010\u000000000000000\u0000007400\u0000 0"
+        },
+        {
+          "hex": "00",
+          "times": 100
+        },
+        {
+          "text": "ustar\u000000"
+        },
+        {
+          "hex": "00",
+          "times": 247
+        },
+        {
+          "text": "{\"v\":1}\n"
+        },
+        {
+          "hex": "00",
+          "times": 1528
+        }
+      ],
+      "error": "malformed"
+    },
+    {
+      "id": "end-cut-short",
+      "tar": [
+        {
+          "text": "one.json"
+        },
+        {
+          "hex": "00",
+          "times": 92
+        },
+        {
+          "text": "0000600\u00000000000\u00000000000\u000000000000010\u000000000000000\u0000007400\u0000 0"
+        },
+        {
+          "hex": "00",
+          "times": 100
+        },
+        {
+          "text": "ustar\u000000"
+        },
+        {
+          "hex": "00",
+          "times": 247
+        },
+        {
+          "text": "{\"v\":1}\n"
+        },
+        {
+          "hex": "00",
+          "times": 1527
+        }
+      ],
+      "error": "malformed"
+    },
+    {
+      "id": "byte-after-the-end",
+      "tar": [
+        {
+          "text": "one.json"
+        },
+        {
+          "hex": "00",
+          "times": 92
+        },
+        {
+          "text": "0000600\u00000000000\u00000000000\u000000000000010\u000000000000000\u0000007400\u0000 0"
+        },
+        {
+          "hex": "00",
+          "times": 100
+        },
+        {
+          "text": "ustar\u000000"
+        },
+        {
+          "hex": "00",
+          "times": 247
+        },
+        {
+          "text": "{\"v\":1}\n"
+        },
+        {
+          "hex": "00",
+          "times": 1529
+        }
+      ],
+      "error": "malformed"
+    },
+    {
+      "id": "block-after-the-end",
+      "tar": [
+        {
+          "text": "one.json"
+        },
+        {
+          "hex": "00",
+          "times": 92
+        },
+        {
+          "text": "0000600\u00000000000\u00000000000\u000000000000010\u000000000000000\u0000007400\u0000 0"
+        },
+        {
+          "hex": "00",
+          "times": 100
+        },
+        {
+          "text": "ustar\u000000"
+        },
+        {
+          "hex": "00",
+          "times": 247
+        },
+        {
+          "text": "{\"v\":1}\n"
+        },
+        {
+          "hex": "00",
+          "times": 2040
+        }
+      ],
+      "error": "malformed"
+    },
+    {
+      "id": "padded-to-10240",
+      "note": "As GNU tar and Python write it by default.",
+      "tar": [
+        {
+          "text": "one.json"
+        },
+        {
+          "hex": "00",
+          "times": 92
+        },
+        {
+          "text": "0000600\u00000000000\u00000000000\u000000000000010\u000000000000000\u0000007400\u0000 0"
+        },
+        {
+          "hex": "00",
+          "times": 100
+        },
+        {
+          "text": "ustar\u000000"
+        },
+        {
+          "hex": "00",
+          "times": 247
+        },
+        {
+          "text": "{\"v\":1}\n"
+        },
+        {
+          "hex": "00",
+          "times": 9720
+        }
+      ],
+      "error": "malformed"
+    },
+    {
+      "id": "item-after-the-end",
+      "tar": [
+        {
+          "text": "one.json"
+        },
+        {
+          "hex": "00",
+          "times": 92
+        },
+        {
+          "text": "0000600\u00000000000\u00000000000\u000000000000010\u000000000000000\u0000007400\u0000 0"
+        },
+        {
+          "hex": "00",
+          "times": 100
+        },
+        {
+          "text": "ustar\u000000"
+        },
+        {
+          "hex": "00",
+          "times": 247
+        },
+        {
+          "text": "{\"v\":1}\n"
+        },
+        {
+          "hex": "00",
+          "times": 1528
+        },
+        {
+          "text": "one.json"
+        },
+        {
+          "hex": "00",
+          "times": 92
+        },
+        {
+          "text": "0000600\u00000000000\u00000000000\u000000000000010\u000000000000000\u0000007400\u0000 0"
+        },
+        {
+          "hex": "00",
+          "times": 100
+        },
+        {
+          "text": "ustar\u000000"
+        },
+        {
+          "hex": "00",
+          "times": 247
+        },
+        {
+          "text": "{\"v\":1}\n"
+        },
+        {
+          "hex": "00",
+          "times": 504
+        }
+      ],
+      "error": "malformed"
+    },
+    {
+      "id": "header-cut-short",
+      "tar": [
+        {
+          "text": "one.json"
+        },
+        {
+          "hex": "00",
+          "times": 92
+        },
+        {
+          "text": "0000600\u00000000000\u00000000000\u000000000000010\u000000000000000\u0000007400\u0000 0"
+        },
+        {
+          "hex": "00",
+          "times": 100
+        },
+        {
+          "text": "ustar\u000000"
+        },
+        {
+          "hex": "00",
+          "times": 246
+        }
+      ],
+      "error": "malformed"
+    },
+    {
+      "id": "content-missing",
+      "tar": [
+        {
+          "text": "one.json"
+        },
+        {
+          "hex": "00",
+          "times": 92
+        },
+        {
+          "text": "0000600\u00000000000\u00000000000\u000000000000010\u000000000000000\u0000007400\u0000 0"
+        },
+        {
+          "hex": "00",
+          "times": 100
+        },
+        {
+          "text": "ustar\u000000"
+        },
+        {
+          "hex": "00",
+          "times": 247
+        }
+      ],
+      "error": "malformed"
+    },
+    {
+      "id": "content-cut-short",
+      "tar": [
+        {
+          "text": "one.json"
+        },
+        {
+          "hex": "00",
+          "times": 92
+        },
+        {
+          "text": "0000600\u00000000000\u00000000000\u000000000000010\u000000000000000\u0000007400\u0000 0"
+        },
+        {
+          "hex": "00",
+          "times": 100
+        },
+        {
+          "text": "ustar\u000000"
+        },
+        {
+          "hex": "00",
+          "times": 247
+        },
+        {
+          "text": "{\"v\":"
+        }
+      ],
+      "error": "malformed"
+    },
+    {
+      "id": "padding-cut-short",
+      "tar": [
+        {
+          "text": "one.json"
+        },
+        {
+          "hex": "00",
+          "times": 92
+        },
+        {
+          "text": "0000600\u00000000000\u00000000000\u000000000000010\u000000000000000\u0000007400\u0000 0"
+        },
+        {
+          "hex": "00",
+          "times": 100
+        },
+        {
+          "text": "ustar\u000000"
+        },
+        {
+          "hex": "00",
+          "times": 247
+        },
+        {
+          "text": "{\"v\":1}\n"
+        },
+        {
+          "hex": "00",
+          "times": 503
+        }
+      ],
+      "error": "malformed"
+    },
+    {
+      "id": "padding-not-zero",
+      "tar": [
+        {
+          "text": "one.json"
+        },
+        {
+          "hex": "00",
+          "times": 92
+        },
+        {
+          "text": "0000600\u00000000000\u00000000000\u000000000000010\u000000000000000\u0000007400\u0000 0"
+        },
+        {
+          "hex": "00",
+          "times": 100
+        },
+        {
+          "text": "ustar\u000000"
+        },
+        {
+          "hex": "00",
+          "times": 247
+        },
+        {
+          "text": "{\"v\":1}\n"
+        },
+        {
+          "hex": "00",
+          "times": 503
+        },
+        {
+          "hex": "01"
+        },
+        {
+          "hex": "00",
+          "times": 1024
+        }
+      ],
+      "error": "malformed"
+    },
+    {
+      "id": "size-too-large",
+      "note": "The content ends before its size says.",
+      "tar": [
+        {
+          "text": "one.json"
+        },
+        {
+          "hex": "00",
+          "times": 92
+        },
+        {
+          "text": "0000600\u00000000000\u00000000000\u000077777777777\u000000000000000\u0000007514\u0000 0"
+        },
+        {
+          "hex": "00",
+          "times": 100
+        },
+        {
+          "text": "ustar\u000000"
+        },
+        {
+          "hex": "00",
+          "times": 247
+        },
+        {
+          "text": "{\"v\":1}\n"
+        },
+        {
+          "hex": "00",
+          "times": 1528
+        }
+      ],
+      "error": "malformed"
+    },
+    {
+      "id": "old-type",
+      "note": "The type of a file before POSIX.",
+      "tar": [
+        {
+          "text": "one.json"
+        },
+        {
+          "hex": "00",
+          "times": 92
+        },
+        {
+          "text": "0000600\u00000000000\u00000000000\u000000000000010\u000000000000000\u0000007320\u0000 "
+        },
+        {
+          "hex": "00",
+          "times": 101
+        },
+        {
+          "text": "ustar\u000000"
+        },
+        {
+          "hex": "00",
+          "times": 247
+        },
+        {
+          "text": "{\"v\":1}\n"
+        },
+        {
+          "hex": "00",
+          "times": 1528
+        }
+      ],
+      "error": "malformed"
+    },
+    {
+      "id": "directory",
+      "tar": [
+        {
+          "text": "dir"
+        },
+        {
+          "hex": "00",
+          "times": 97
+        },
+        {
+          "text": "0000600\u00000000000\u00000000000\u000000000000000\u000000000000000\u0000006431\u0000 5"
+        },
+        {
+          "hex": "00",
+          "times": 100
+        },
+        {
+          "text": "ustar\u000000"
+        },
+        {
+          "hex": "00",
+          "times": 247
+        },
+        {
+          "text": "{\"v\":1}\n"
+        },
+        {
+          "hex": "00",
+          "times": 1528
+        }
+      ],
+      "error": "malformed"
+    },
+    {
+      "id": "symbolic-link",
+      "tar": [
+        {
+          "text": "link"
+        },
+        {
+          "hex": "00",
+          "times": 96
+        },
+        {
+          "text": "0000600\u00000000000\u00000000000\u000000000000000\u000000000000000\u0000010661\u0000 2/etc/passwd"
+        },
+        {
+          "hex": "00",
+          "times": 89
+        },
+        {
+          "text": "ustar\u000000"
+        },
+        {
+          "hex": "00",
+          "times": 247
+        },
+        {
+          "text": "{\"v\":1}\n"
+        },
+        {
+          "hex": "00",
+          "times": 1528
+        }
+      ],
+      "error": "malformed"
+    },
+    {
+      "id": "hard-link",
+      "tar": [
+        {
+          "text": "link"
+        },
+        {
+          "hex": "00",
+          "times": 96
+        },
+        {
+          "text": "0000600\u00000000000\u00000000000\u000000000000000\u000000000000000\u0000010256\u0000 1one.json"
+        },
+        {
+          "hex": "00",
+          "times": 92
+        },
+        {
+          "text": "ustar\u000000"
+        },
+        {
+          "hex": "00",
+          "times": 247
+        },
+        {
+          "text": "{\"v\":1}\n"
+        },
+        {
+          "hex": "00",
+          "times": 1528
+        }
+      ],
+      "error": "malformed"
+    },
+    {
+      "id": "pax-header",
+      "tar": [
+        {
+          "text": "pax"
+        },
+        {
+          "hex": "00",
+          "times": 97
+        },
+        {
+          "text": "0000600\u00000000000\u00000000000\u000000000000010\u000000000000000\u0000006547\u0000 x"
+        },
+        {
+          "hex": "00",
+          "times": 100
+        },
+        {
+          "text": "ustar\u000000"
+        },
+        {
+          "hex": "00",
+          "times": 247
+        },
+        {
+          "text": "{\"v\":1}\n"
+        },
+        {
+          "hex": "00",
+          "times": 1528
+        }
+      ],
+      "error": "malformed"
+    },
+    {
+      "id": "gnu-long-name",
+      "tar": [
+        {
+          "text": "././@LongLink"
+        },
+        {
+          "hex": "00",
+          "times": 87
+        },
+        {
+          "text": "0000600\u00000000000\u00000000000\u000000000000010\u000000000000000\u0000010012\u0000 L"
+        },
+        {
+          "hex": "00",
+          "times": 100
+        },
+        {
+          "text": "ustar\u000000"
+        },
+        {
+          "hex": "00",
+          "times": 247
+        },
+        {
+          "text": "{\"v\":1}\n"
+        },
+        {
+          "hex": "00",
+          "times": 1528
+        }
+      ],
+      "error": "malformed"
+    },
+    {
+      "id": "link-name",
+      "tar": [
+        {
+          "text": "one.json"
+        },
+        {
+          "hex": "00",
+          "times": 92
+        },
+        {
+          "text": "0000600\u00000000000\u00000000000\u000000000000010\u000000000000000\u0000007570\u0000 0x"
+        },
+        {
+          "hex": "00",
+          "times": 99
+        },
+        {
+          "text": "ustar\u000000"
+        },
+        {
+          "hex": "00",
+          "times": 247
+        },
+        {
+          "text": "{\"v\":1}\n"
+        },
+        {
+          "hex": "00",
+          "times": 1528
+        }
+      ],
+      "error": "malformed"
+    },
+    {
+      "id": "mode",
+      "tar": [
+        {
+          "text": "one.json"
+        },
+        {
+          "hex": "00",
+          "times": 92
+        },
+        {
+          "text": "0000644\u00000000000\u00000000000\u000000000000010\u000000000000000\u0000007410\u0000 0"
+        },
+        {
+          "hex": "00",
+          "times": 100
+        },
+        {
+          "text": "ustar\u000000"
+        },
+        {
+          "hex": "00",
+          "times": 247
+        },
+        {
+          "text": "{\"v\":1}\n"
+        },
+        {
+          "hex": "00",
+          "times": 1528
+        }
+      ],
+      "error": "malformed"
+    },
+    {
+      "id": "user-number",
+      "tar": [
+        {
+          "text": "one.json"
+        },
+        {
+          "hex": "00",
+          "times": 92
+        },
+        {
+          "text": "0000600\u00000001750\u00000000000\u000000000000010\u000000000000000\u0000007415\u0000 0"
+        },
+        {
+          "hex": "00",
+          "times": 100
+        },
+        {
+          "text": "ustar\u000000"
+        },
+        {
+          "hex": "00",
+          "times": 247
+        },
+        {
+          "text": "{\"v\":1}\n"
+        },
+        {
+          "hex": "00",
+          "times": 1528
+        }
+      ],
+      "error": "malformed"
+    },
+    {
+      "id": "group-number",
+      "tar": [
+        {
+          "text": "one.json"
+        },
+        {
+          "hex": "00",
+          "times": 92
+        },
+        {
+          "text": "0000600\u00000000000\u00000001750\u000000000000010\u000000000000000\u0000007415\u0000 0"
+        },
+        {
+          "hex": "00",
+          "times": 100
+        },
+        {
+          "text": "ustar\u000000"
+        },
+        {
+          "hex": "00",
+          "times": 247
+        },
+        {
+          "text": "{\"v\":1}\n"
+        },
+        {
+          "hex": "00",
+          "times": 1528
+        }
+      ],
+      "error": "malformed"
+    },
+    {
+      "id": "time",
+      "tar": [
+        {
+          "text": "one.json"
+        },
+        {
+          "hex": "00",
+          "times": 92
+        },
+        {
+          "text": "0000600\u00000000000\u00000000000\u000000000000010\u000014543250200\u0000007432\u0000 0"
+        },
+        {
+          "hex": "00",
+          "times": 100
+        },
+        {
+          "text": "ustar\u000000"
+        },
+        {
+          "hex": "00",
+          "times": 247
+        },
+        {
+          "text": "{\"v\":1}\n"
+        },
+        {
+          "hex": "00",
+          "times": 1528
+        }
+      ],
+      "error": "malformed"
+    },
+    {
+      "id": "user-name",
+      "tar": [
+        {
+          "text": "one.json"
+        },
+        {
+          "hex": "00",
+          "times": 92
+        },
+        {
+          "text": "0000600\u00000000000\u00000000000\u000000000000010\u000000000000000\u0000010304\u0000 0"
+        },
+        {
+          "hex": "00",
+          "times": 100
+        },
+        {
+          "text": "ustar\u000000root"
+        },
+        {
+          "hex": "00",
+          "times": 243
+        },
+        {
+          "text": "{\"v\":1}\n"
+        },
+        {
+          "hex": "00",
+          "times": 1528
+        }
+      ],
+      "error": "malformed"
+    },
+    {
+      "id": "group-name",
+      "tar": [
+        {
+          "text": "one.json"
+        },
+        {
+          "hex": "00",
+          "times": 92
+        },
+        {
+          "text": "0000600\u00000000000\u00000000000\u000000000000010\u000000000000000\u0000010304\u0000 0"
+        },
+        {
+          "hex": "00",
+          "times": 100
+        },
+        {
+          "text": "ustar\u000000"
+        },
+        {
+          "hex": "00",
+          "times": 32
+        },
+        {
+          "text": "root"
+        },
+        {
+          "hex": "00",
+          "times": 211
+        },
+        {
+          "text": "{\"v\":1}\n"
+        },
+        {
+          "hex": "00",
+          "times": 1528
+        }
+      ],
+      "error": "malformed"
+    },
+    {
+      "id": "device-numbers",
+      "note": "As some programs write them.",
+      "tar": [
+        {
+          "text": "one.json"
+        },
+        {
+          "hex": "00",
+          "times": 92
+        },
+        {
+          "text": "0000600\u00000000000\u00000000000\u000000000000010\u000000000000000\u0000010640\u0000 0"
+        },
+        {
+          "hex": "00",
+          "times": 100
+        },
+        {
+          "text": "ustar\u000000"
+        },
+        {
+          "hex": "00",
+          "times": 64
+        },
+        {
+          "text": "0000000\u00000000000"
+        },
+        {
+          "hex": "00",
+          "times": 168
+        },
+        {
+          "text": "{\"v\":1}\n"
+        },
+        {
+          "hex": "00",
+          "times": 1528
+        }
+      ],
+      "error": "malformed"
+    },
+    {
+      "id": "prefix",
+      "tar": [
+        {
+          "text": "one.json"
+        },
+        {
+          "hex": "00",
+          "times": 92
+        },
+        {
+          "text": "0000600\u00000000000\u00000000000\u000000000000010\u000000000000000\u0000010077\u0000 0"
+        },
+        {
+          "hex": "00",
+          "times": 100
+        },
+        {
+          "text": "ustar\u000000"
+        },
+        {
+          "hex": "00",
+          "times": 80
+        },
+        {
+          "text": "dir"
+        },
+        {
+          "hex": "00",
+          "times": 164
+        },
+        {
+          "text": "{\"v\":1}\n"
+        },
+        {
+          "hex": "00",
+          "times": 1528
+        }
+      ],
+      "error": "malformed"
+    },
+    {
+      "id": "last-bytes",
+      "tar": [
+        {
+          "text": "one.json"
+        },
+        {
+          "hex": "00",
+          "times": 92
+        },
+        {
+          "text": "0000600\u00000000000\u00000000000\u000000000000010\u000000000000000\u0000007401\u0000 0"
+        },
+        {
+          "hex": "00",
+          "times": 100
+        },
+        {
+          "text": "ustar\u000000"
+        },
+        {
+          "hex": "00",
+          "times": 246
+        },
+        {
+          "hex": "017b2276223a317d0a"
+        },
+        {
+          "hex": "00",
+          "times": 1528
+        }
+      ],
+      "error": "malformed"
+    },
+    {
+      "id": "gnu-magic",
+      "tar": [
+        {
+          "text": "one.json"
+        },
+        {
+          "hex": "00",
+          "times": 92
+        },
+        {
+          "text": "0000600\u00000000000\u00000000000\u000000000000010\u000000000000000\u0000007340\u0000 0"
+        },
+        {
+          "hex": "00",
+          "times": 100
+        },
+        {
+          "text": "ustar  "
+        },
+        {
+          "hex": "00",
+          "times": 248
+        },
+        {
+          "text": "{\"v\":1}\n"
+        },
+        {
+          "hex": "00",
+          "times": 1528
+        }
+      ],
+      "error": "malformed"
+    },
+    {
+      "id": "no-magic",
+      "tar": [
+        {
+          "text": "one.json"
+        },
+        {
+          "hex": "00",
+          "times": 92
+        },
+        {
+          "text": "0000600\u00000000000\u00000000000\u000000000000010\u000000000000000\u0000006161\u0000 0"
+        },
+        {
+          "hex": "00",
+          "times": 355
+        },
+        {
+          "text": "{\"v\":1}\n"
+        },
+        {
+          "hex": "00",
+          "times": 1528
+        }
+      ],
+      "error": "malformed"
+    },
+    {
+      "id": "size-ends-with-a-space",
+      "tar": [
+        {
+          "text": "one.json"
+        },
+        {
+          "hex": "00",
+          "times": 92
+        },
+        {
+          "text": "0000600\u00000000000\u00000000000\u000000000000010 00000000000\u0000007440\u0000 0"
+        },
+        {
+          "hex": "00",
+          "times": 100
+        },
+        {
+          "text": "ustar\u000000"
+        },
+        {
+          "hex": "00",
+          "times": 247
+        },
+        {
+          "text": "{\"v\":1}\n"
+        },
+        {
+          "hex": "00",
+          "times": 1528
+        }
+      ],
+      "error": "malformed"
+    },
+    {
+      "id": "size-with-spaces",
+      "tar": [
+        {
+          "text": "one.json"
+        },
+        {
+          "hex": "00",
+          "times": 92
+        },
+        {
+          "text": "0000600\u00000000000\u00000000000\u0000         10\u000000000000000\u0000007160\u0000 0"
+        },
+        {
+          "hex": "00",
+          "times": 100
+        },
+        {
+          "text": "ustar\u000000"
+        },
+        {
+          "hex": "00",
+          "times": 247
+        },
+        {
+          "text": "{\"v\":1}\n"
+        },
+        {
+          "hex": "00",
+          "times": 1528
+        }
+      ],
+      "error": "malformed"
+    },
+    {
+      "id": "size-with-a-sign",
+      "tar": [
+        {
+          "text": "one.json"
+        },
+        {
+          "hex": "00",
+          "times": 92
+        },
+        {
+          "text": "0000600\u00000000000\u00000000000\u0000+0000000010\u000000000000000\u0000007373\u0000 0"
+        },
+        {
+          "hex": "00",
+          "times": 100
+        },
+        {
+          "text": "ustar\u000000"
+        },
+        {
+          "hex": "00",
+          "times": 247
+        },
+        {
+          "text": "{\"v\":1}\n"
+        },
+        {
+          "hex": "00",
+          "times": 1528
+        }
+      ],
+      "error": "malformed"
+    },
+    {
+      "id": "size-of-twelve-digits",
+      "tar": [
+        {
+          "text": "one.json"
+        },
+        {
+          "hex": "00",
+          "times": 92
+        },
+        {
+          "text": "0000600\u00000000000\u00000000000\u000000000000001000000000000\u0000007460\u0000 0"
+        },
+        {
+          "hex": "00",
+          "times": 100
+        },
+        {
+          "text": "ustar\u000000"
+        },
+        {
+          "hex": "00",
+          "times": 247
+        },
+        {
+          "text": "{\"v\":1}\n"
+        },
+        {
+          "hex": "00",
+          "times": 1528
+        }
+      ],
+      "error": "malformed"
+    },
+    {
+      "id": "size-not-octal",
+      "tar": [
+        {
+          "text": "one.json"
+        },
+        {
+          "hex": "00",
+          "times": 92
+        },
+        {
+          "text": "0000600\u00000000000\u00000000000\u000000000000008\u000000000000000\u0000007407\u0000 0"
+        },
+        {
+          "hex": "00",
+          "times": 100
+        },
+        {
+          "text": "ustar\u000000"
+        },
+        {
+          "hex": "00",
+          "times": 247
+        },
+        {
+          "text": "{\"v\":1}\n"
+        },
+        {
+          "hex": "00",
+          "times": 1528
+        }
+      ],
+      "error": "malformed"
+    },
+    {
+      "id": "size-in-binary",
+      "note": "GNU's way to write a large size.",
+      "tar": [
+        {
+          "text": "one.json"
+        },
+        {
+          "hex": "00",
+          "times": 92
+        },
+        {
+          "hex": "303030303630300030303030303030003030303030303000800000000000000000000008303030303030303030303000303036353637002030"
+        },
+        {
+          "hex": "00",
+          "times": 100
+        },
+        {
+          "text": "ustar\u000000"
+        },
+        {
+          "hex": "00",
+          "times": 247
+        },
+        {
+          "text": "{\"v\":1}\n"
+        },
+        {
+          "hex": "00",
+          "times": 1528
+        }
+      ],
+      "error": "malformed"
+    },
+    {
+      "id": "wrong-checksum",
+      "tar": [
+        {
+          "text": "one.json"
+        },
+        {
+          "hex": "00",
+          "times": 92
+        },
+        {
+          "text": "0000600\u00000000000\u00000000000\u000000000000010\u000000000000000\u0000007777\u0000 0"
+        },
+        {
+          "hex": "00",
+          "times": 100
+        },
+        {
+          "text": "ustar\u000000"
+        },
+        {
+          "hex": "00",
+          "times": 247
+        },
+        {
+          "text": "{\"v\":1}\n"
+        },
+        {
+          "hex": "00",
+          "times": 1528
+        }
+      ],
+      "error": "malformed"
+    },
+    {
+      "id": "checksum-zero",
+      "tar": [
+        {
+          "text": "one.json"
+        },
+        {
+          "hex": "00",
+          "times": 92
+        },
+        {
+          "text": "0000600\u00000000000\u00000000000\u000000000000010\u000000000000000\u0000000000000"
+        },
+        {
+          "hex": "00",
+          "times": 100
+        },
+        {
+          "text": "ustar\u000000"
+        },
+        {
+          "hex": "00",
+          "times": 247
+        },
+        {
+          "text": "{\"v\":1}\n"
+        },
+        {
+          "hex": "00",
+          "times": 1528
+        }
+      ],
+      "error": "malformed"
+    },
+    {
+      "id": "checksum-other-ending",
+      "note": "The right sum in seven digits.",
+      "tar": [
+        {
+          "text": "one.json"
+        },
+        {
+          "hex": "00",
+          "times": 92
+        },
+        {
+          "text": "0000600\u00000000000\u00000000000\u000000000000010\u000000000000000\u00000007400\u00000"
+        },
+        {
+          "hex": "00",
+          "times": 100
+        },
+        {
+          "text": "ustar\u000000"
+        },
+        {
+          "hex": "00",
+          "times": 247
+        },
+        {
+          "text": "{\"v\":1}\n"
+        },
+        {
+          "hex": "00",
+          "times": 1528
+        }
+      ],
+      "error": "malformed"
+    },
+    {
+      "id": "name-empty",
+      "tar": [
+        {
+          "hex": "00",
+          "times": 100
+        },
+        {
+          "text": "0000600\u00000000000\u00000000000\u000000000000010\u000000000000000\u0000005726\u0000 0"
+        },
+        {
+          "hex": "00",
+          "times": 100
+        },
+        {
+          "text": "ustar\u000000"
+        },
+        {
+          "hex": "00",
+          "times": 247
+        },
+        {
+          "text": "{\"v\":1}\n"
+        },
+        {
+          "hex": "00",
+          "times": 1528
+        }
+      ],
+      "error": "malformed"
+    },
+    {
+      "id": "name-upper-case",
+      "tar": [
+        {
+          "text": "One.json"
+        },
+        {
+          "hex": "00",
+          "times": 92
+        },
+        {
+          "text": "0000600\u00000000000\u00000000000\u000000000000010\u000000000000000\u0000007340\u0000 0"
+        },
+        {
+          "hex": "00",
+          "times": 100
+        },
+        {
+          "text": "ustar\u000000"
+        },
+        {
+          "hex": "00",
+          "times": 247
+        },
+        {
+          "text": "{\"v\":1}\n"
+        },
+        {
+          "hex": "00",
+          "times": 1528
+        }
+      ],
+      "error": "malformed"
+    },
+    {
+      "id": "name-absolute",
+      "tar": [
+        {
+          "text": "/one.json"
+        },
+        {
+          "hex": "00",
+          "times": 91
+        },
+        {
+          "text": "0000600\u00000000000\u00000000000\u000000000000010\u000000000000000\u0000007457\u0000 0"
+        },
+        {
+          "hex": "00",
+          "times": 100
+        },
+        {
+          "text": "ustar\u000000"
+        },
+        {
+          "hex": "00",
+          "times": 247
+        },
+        {
+          "text": "{\"v\":1}\n"
+        },
+        {
+          "hex": "00",
+          "times": 1528
+        }
+      ],
+      "error": "malformed"
+    },
+    {
+      "id": "name-parent",
+      "tar": [
+        {
+          "text": "a/../one.json"
+        },
+        {
+          "hex": "00",
+          "times": 87
+        },
+        {
+          "text": "0000600\u00000000000\u00000000000\u000000000000010\u000000000000000\u0000010033\u0000 0"
+        },
+        {
+          "hex": "00",
+          "times": 100
+        },
+        {
+          "text": "ustar\u000000"
+        },
+        {
+          "hex": "00",
+          "times": 247
+        },
+        {
+          "text": "{\"v\":1}\n"
+        },
+        {
+          "hex": "00",
+          "times": 1528
+        }
+      ],
+      "error": "malformed"
+    },
+    {
+      "id": "name-dot",
+      "tar": [
+        {
+          "text": "./one.json"
+        },
+        {
+          "hex": "00",
+          "times": 90
+        },
+        {
+          "text": "0000600\u00000000000\u00000000000\u000000000000010\u000000000000000\u0000007535\u0000 0"
+        },
+        {
+          "hex": "00",
+          "times": 100
+        },
+        {
+          "text": "ustar\u000000"
+        },
+        {
+          "hex": "00",
+          "times": 247
+        },
+        {
+          "text": "{\"v\":1}\n"
+        },
+        {
+          "hex": "00",
+          "times": 1528
+        }
+      ],
+      "error": "malformed"
+    },
+    {
+      "id": "name-hidden",
+      "tar": [
+        {
+          "text": "a/.one"
+        },
+        {
+          "hex": "00",
+          "times": 94
+        },
+        {
+          "text": "0000600\u00000000000\u00000000000\u000000000000010\u000000000000000\u0000006726\u0000 0"
+        },
+        {
+          "hex": "00",
+          "times": 100
+        },
+        {
+          "text": "ustar\u000000"
+        },
+        {
+          "hex": "00",
+          "times": 247
+        },
+        {
+          "text": "{\"v\":1}\n"
+        },
+        {
+          "hex": "00",
+          "times": 1528
+        }
+      ],
+      "error": "malformed"
+    },
+    {
+      "id": "name-option",
+      "tar": [
+        {
+          "text": "-one"
+        },
+        {
+          "hex": "00",
+          "times": 96
+        },
+        {
+          "text": "0000600\u00000000000\u00000000000\u000000000000010\u000000000000000\u0000006505\u0000 0"
+        },
+        {
+          "hex": "00",
+          "times": 100
+        },
+        {
+          "text": "ustar\u000000"
+        },
+        {
+          "hex": "00",
+          "times": 247
+        },
+        {
+          "text": "{\"v\":1}\n"
+        },
+        {
+          "hex": "00",
+          "times": 1528
+        }
+      ],
+      "error": "malformed"
+    },
+    {
+      "id": "name-empty-part",
+      "tar": [
+        {
+          "text": "a//one.json"
+        },
+        {
+          "hex": "00",
+          "times": 89
+        },
+        {
+          "text": "0000600\u00000000000\u00000000000\u000000000000010\u000000000000000\u0000007677\u0000 0"
+        },
+        {
+          "hex": "00",
+          "times": 100
+        },
+        {
+          "text": "ustar\u000000"
+        },
+        {
+          "hex": "00",
+          "times": 247
+        },
+        {
+          "text": "{\"v\":1}\n"
+        },
+        {
+          "hex": "00",
+          "times": 1528
+        }
+      ],
+      "error": "malformed"
+    },
+    {
+      "id": "name-ends-with-a-slash",
+      "tar": [
+        {
+          "text": "one/"
+        },
+        {
+          "hex": "00",
+          "times": 96
+        },
+        {
+          "text": "0000600\u00000000000\u00000000000\u000000000000010\u000000000000000\u0000006507\u0000 0"
+        },
+        {
+          "hex": "00",
+          "times": 100
+        },
+        {
+          "text": "ustar\u000000"
+        },
+        {
+          "hex": "00",
+          "times": 247
+        },
+        {
+          "text": "{\"v\":1}\n"
+        },
+        {
+          "hex": "00",
+          "times": 1528
+        }
+      ],
+      "error": "malformed"
+    },
+    {
+      "id": "name-backslash",
+      "tar": [
+        {
+          "text": "a\\one.json"
+        },
+        {
+          "hex": "00",
+          "times": 90
+        },
+        {
+          "text": "0000600\u00000000000\u00000000000\u000000000000010\u000000000000000\u0000007675\u0000 0"
+        },
+        {
+          "hex": "00",
+          "times": 100
+        },
+        {
+          "text": "ustar\u000000"
+        },
+        {
+          "hex": "00",
+          "times": 247
+        },
+        {
+          "text": "{\"v\":1}\n"
+        },
+        {
+          "hex": "00",
+          "times": 1528
+        }
+      ],
+      "error": "malformed"
+    },
+    {
+      "id": "name-space",
+      "tar": [
+        {
+          "text": "one json"
+        },
+        {
+          "hex": "00",
+          "times": 92
+        },
+        {
+          "text": "0000600\u00000000000\u00000000000\u000000000000010\u000000000000000\u0000007362\u0000 0"
+        },
+        {
+          "hex": "00",
+          "times": 100
+        },
+        {
+          "text": "ustar\u000000"
+        },
+        {
+          "hex": "00",
+          "times": 247
+        },
+        {
+          "text": "{\"v\":1}\n"
+        },
+        {
+          "hex": "00",
+          "times": 1528
+        }
+      ],
+      "error": "malformed"
+    },
+    {
+      "id": "name-newline",
+      "tar": [
+        {
+          "text": "one.json\n"
+        },
+        {
+          "hex": "00",
+          "times": 91
+        },
+        {
+          "text": "0000600\u00000000000\u00000000000\u000000000000010\u000000000000000\u0000007412\u0000 0"
+        },
+        {
+          "hex": "00",
+          "times": 100
+        },
+        {
+          "text": "ustar\u000000"
+        },
+        {
+          "hex": "00",
+          "times": 247
+        },
+        {
+          "text": "{\"v\":1}\n"
+        },
+        {
+          "hex": "00",
+          "times": 1528
+        }
+      ],
+      "error": "malformed"
+    },
+    {
+      "id": "name-not-ascii",
+      "tar": [
+        {
+          "text": "数据.json"
+        },
+        {
+          "hex": "00",
+          "times": 89
+        },
+        {
+          "text": "0000600\u00000000000\u00000000000\u000000000000010\u000000000000000\u0000011012\u0000 0"
+        },
+        {
+          "hex": "00",
+          "times": 100
+        },
+        {
+          "text": "ustar\u000000"
+        },
+        {
+          "hex": "00",
+          "times": 247
+        },
+        {
+          "text": "{\"v\":1}\n"
+        },
+        {
+          "hex": "00",
+          "times": 1528
+        }
+      ],
+      "error": "malformed"
+    },
+    {
+      "id": "name-bytes-after-the-end",
+      "tar": [
+        {
+          "text": "one.json\u0000two"
+        },
+        {
+          "hex": "00",
+          "times": 88
+        },
+        {
+          "text": "0000600\u00000000000\u00000000000\u000000000000010\u000000000000000\u0000010132\u0000 0"
+        },
+        {
+          "hex": "00",
+          "times": 100
+        },
+        {
+          "text": "ustar\u000000"
+        },
+        {
+          "hex": "00",
+          "times": 247
+        },
+        {
+          "text": "{\"v\":1}\n"
+        },
+        {
+          "hex": "00",
+          "times": 1528
+        }
+      ],
+      "error": "malformed"
+    },
+    {
+      "id": "second-item",
+      "note": "The first one is fine.",
+      "tar": [
+        {
+          "text": "one.json"
+        },
+        {
+          "hex": "00",
+          "times": 92
+        },
+        {
+          "text": "0000600\u00000000000\u00000000000\u000000000000010\u000000000000000\u0000007400\u0000 0"
+        },
+        {
+          "hex": "00",
+          "times": 100
+        },
+        {
+          "text": "ustar\u000000"
+        },
+        {
+          "hex": "00",
+          "times": 247
+        },
+        {
+          "text": "{\"v\":1}\n"
+        },
+        {
+          "hex": "00",
+          "times": 504
+        },
+        {
+          "text": "one.json"
+        },
+        {
+          "hex": "00",
+          "times": 92
+        },
+        {
+          "text": "0000600\u00000000000\u00000000000\u000000000000010\u000000000000000\u0000007405\u0000 5"
+        },
+        {
+          "hex": "00",
+          "times": 100
+        },
+        {
+          "text": "ustar\u000000"
+        },
+        {
+          "hex": "00",
+          "times": 247
+        },
+        {
+          "text": "{\"v\":1}\n"
+        },
+        {
+          "hex": "00",
+          "times": 1528
+        }
+      ],
+      "error": "malformed"
+    }
+  ]
+}

@@ -1,15 +1,22 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""The purge round: every room this server holds, through the local admin API.
+"""The purge round: every room this server holds.
 
 For each room listed by ``GET /_synapse/admin/v1/rooms``:
 
 - A room of another server's community (the space or a channel) whose community was
-  dissolved: the whole copy is deleted (``DELETE /_synapse/admin/v2/rooms``, with
-  purge), announcements and group files included; ``media`` releases the files once
-  the space is gone. A copy names its community by its state while a user of this
-  server is in it, and afterwards by what ``copies`` wrote down; the dissolution is
-  known from the space's state, or from ``copies`` once that is gone, or because the
-  community's server said so when asked (``existence``).
+  dissolved: the whole copy is deleted, announcements and group files included, and
+  ``media`` is told to release the files. A copy names its community by its state while a
+  user of this server is in it, and afterwards by what ``copies`` wrote down; the
+  dissolution is known from the space's state, or from ``copies`` once that is gone, or
+  because the community's server said so when asked (``existence``). It goes as on that
+  server (``community.reconciler``): the channels soon, with whoever is still in them,
+  and the space, which holds no messages, only days later, because a phone that was off
+  finds the marker and the removal there. Users who are still in the space an hour later,
+  because this server missed that they were removed, are taken out of it (``DELETE
+  /_synapse/admin/v2/rooms`` without purge).
+- A space, of a dissolved community or of another server's that its last user here has
+  left or was removed from: nothing. It has no messages, and a purge would take the
+  removal from under a phone that has not seen it yet.
 - Otherwise, when the room's messages are purged by time (``policy``): history before
   ``now - keep`` is purged (``POST /_synapse/admin/v1/purge_history``) together with the
   messages of this server's own users (``delete_local_events``).
@@ -42,6 +49,7 @@ from synapse.http import RequestTimedOutError
 from synapse.module_api import make_deferred_yieldable, run_in_background
 from twisted.internet import defer
 
+from usir_synapse.common.rooms import RoomClass, RoomKind
 from usir_synapse.common.service import AdminApiError, RoomSummary
 from usir_synapse.retention.policy import COMMUNITY_KINDS
 from usir_synapse.retention.rooms import RoomPolicies
@@ -50,6 +58,8 @@ from usir_synapse.retention.store import Store
 logger = logging.getLogger(__name__)
 
 PAGE = 500
+CREATE = "m.room.create"
+SPACE_TYPE = "m.space"
 DISSOLVED = "org.usir.community.dissolved"
 #: A room whose purge or deletion takes this long counts as heavy in the round's log.
 HEAVY_MS = 1000
@@ -114,8 +124,9 @@ class _Round:
     #: Room ID -> space ID of the copies written down (as the round started, and those
     #: the round wrote).
     copies: dict[str, str]
-    #: Dissolved communities of other servers (as the round started, and those found).
-    dissolved: set[str]
+    #: Dissolved communities of other servers and since when this server knows (as the
+    #: round started, and those found).
+    dissolved: dict[str, int]
     #: Spaces whose state the round already looked at for the marker.
     looked: set[str] = field(default_factory=set)
     #: Copies the round deleted.
@@ -126,8 +137,20 @@ class _Round:
     failures: set[str] = field(default_factory=set)
 
 
+@dataclass(frozen=True)
+class Dissolved:
+    """What happens how long after a community was dissolved."""
+
+    #: The channels are deleted.
+    channels_ms: int
+    #: Whoever is still in the space is taken out.
+    members_ms: int
+    #: The space is deleted.
+    space_ms: int
+
+
 class TaskFailed(Exception):
-    """A purge or a deletion that Synapse took on but did not finish."""
+    """Something that Synapse took on but did not finish."""
 
 
 def unreachable(e: Exception) -> bool:
@@ -158,6 +181,9 @@ class Purger:
         policies: RoomPolicies,
         store: Store,
         *,
+        delete_room: Callable[[str], Awaitable[None]],
+        dissolved: Callable[[], Dissolved],
+        on_dissolved: Callable[[str], Awaitable[None]],
         clock_ms: Callable[[], int],
         sleep: Callable[[float], Awaitable[None]],
         timeout_s: Callable[[], int],
@@ -166,6 +192,9 @@ class Purger:
         self._admin = admin
         self._policies = policies
         self._store = store
+        self._delete_room = delete_room
+        self._dissolved = dissolved
+        self._on_dissolved = on_dissolved
         self._clock_ms = clock_ms
         self._sleep = sleep
         self._timeout_s = timeout_s
@@ -180,7 +209,7 @@ class Purger:
         listed = await self._all_rooms()
         copies = await self._store.copies()
         dissolved = await self._store.dissolved()
-        state = _Round(dict(copies), set(dissolved))
+        state = _Round(dict(copies), dict(dissolved))
         rooms = iter(listed)
 
         async def lane() -> None:
@@ -217,7 +246,7 @@ class Purger:
         self,
         listed: list[RoomSummary],
         copies: dict[str, str],
-        dissolved: set[str],
+        dissolved: dict[str, int],
         state: _Round,
     ) -> None:
         """Forget copies that are gone, and dissolutions with no copy left. Only rows
@@ -254,12 +283,13 @@ class Purger:
             else:  # no user of this server is in it any more: Synapse dropped its state
                 space_id = state.copies.get(room_id)
         if space_id is not None:
-            if await self._is_dissolved(space_id, state):
-                await self._delete_copy(room_id, stats)
-                state.deleted.add(room_id)
+            since = await self._dissolved_since(space_id, state)
+            if since is not None:
+                age_ms = self._clock_ms() - since
+                await self._dissolved_copy(summary, space_id, age_ms, stats, state)
                 return
             state.communities[space_id] = server_of(summary.creator)
-        if keep is None:
+        if keep is None or space_id == room_id or await self._is_space(room, room_id):
             stats.kept += 1
             return
         before = self._clock_ms() - keep
@@ -277,22 +307,48 @@ class Purger:
             raise TaskFailed(f"a purge ended as {status}")
         stats.purged += 1
 
-    async def _is_dissolved(self, space_id: str, state: _Round) -> bool:
+    async def _is_space(self, room: RoomClass, room_id: str) -> bool:
+        """Whether a room of no kind is a space: that of a community dissolved here."""
+        if room.kind is not RoomKind.NONE:
+            return False
+        create = (await self._api.get_room_state(room_id, [(CREATE, "")])).get((CREATE, ""))
+        return create is not None and create.content.get("type") == SPACE_TYPE
+
+    async def _dissolved_since(self, space_id: str, state: _Round) -> int | None:
+        """When this server learned that the community was dissolved; None: it was not."""
         if space_id not in state.dissolved and space_id not in state.looked:
             state.looked.add(space_id)
             if (DISSOLVED, "") in await self._api.get_room_state(space_id, [(DISSOLVED, "")]):
-                await self._store.add_dissolved(space_id, self._clock_ms())
-                state.dissolved.add(space_id)
-        return space_id in state.dissolved
+                now = self._clock_ms()
+                await self._store.add_dissolved(space_id, now)
+                state.dissolved[space_id] = now
+        return state.dissolved.get(space_id)
 
-    async def _delete_copy(self, room_id: str, stats: RoundStats) -> None:
-        delete_id = await self._admin.delete_room(room_id, block=False, purge=True)
-        status = await self._wait(self._admin.delete_status, delete_id)
-        if status != "complete":
-            raise TaskFailed(f"deleting a copy ended as {status}")
+    async def _dissolved_copy(
+        self, summary: RoomSummary, space_id: str, age_ms: int, stats: RoundStats, state: _Round
+    ) -> None:
+        """A room of another server's community that was dissolved ``age_ms`` ago."""
+        room_id = summary.room_id
+        after = self._dissolved()
+        if room_id == space_id:
+            await self._on_dissolved(space_id)
+            if age_ms >= after.members_ms and summary.joined_local_members > 0:
+                await self._take_out(room_id)
+        if age_ms < (after.space_ms if room_id == space_id else after.channels_ms):
+            stats.kept += 1
+            return
+        await self._delete_room(room_id)
         stats.deleted += 1
+        state.deleted.add(room_id)
         self._policies.forget(room_id)
         await self._store.forget_copies([room_id])
+
+    async def _take_out(self, room_id: str) -> None:
+        """This server's users leave the room, which stays."""
+        delete_id = await self._admin.delete_room(room_id, block=False, purge=False)
+        status = await self._wait(self._admin.delete_status, delete_id)
+        if status != "complete":
+            raise TaskFailed(f"taking users out of a room ended as {status}")
 
     async def _wait(self, status_of: Callable[[str], Awaitable[str]], task_id: str) -> str:
         """Poll until the task is done or the timeout passed ("timeout")."""

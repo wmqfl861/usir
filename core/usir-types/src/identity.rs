@@ -32,9 +32,9 @@
 //! random bytes, kept in the local archive and, as `org.usir.record_key`, in
 //! Matrix secret storage.
 //!
-//! Still to add by WP4: key files (`usir-identity-v1`), rotating the key and
-//! the `org.usir.identity.rotated` notice. Restoring a key that was rotated
-//! needs the account ID as well (see [`IdentityProvider::restore_key_identity`]).
+//! Still to add by WP4: rotating the key and the `org.usir.identity.rotated`
+//! notice. Restoring a key that was rotated needs the account ID as well (see
+//! [`IdentityProvider::restore_key_identity`]).
 
 use std::fmt;
 

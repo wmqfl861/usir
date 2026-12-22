@@ -1,7 +1,7 @@
 # WP4 威胁模型：密钥身份、身份声明和更换链
 
 - 负责方：wp4
-- 范围：密钥身份的种子、助记词和推导，身份声明和它的发布，更换链，联系人一侧的记忆和核对的结论，密钥登录和二次验证的签名，更换密钥和它的持有证明，凭助记词恢复。设备验证、备份文件、密钥文件、面对面迁移在第一阶段之内补进来（见文末）；链接、二维码和它们的入口见 [wp4-links.md](wp4-links.md)。登录、接管和服务器一侧的检查见 [WP1 的威胁模型](wp1-login.md)，私聊协议见 WP5 的。
+- 范围：密钥身份的种子、助记词和推导，身份声明和它的发布，更换链，联系人一侧的记忆和核对的结论，密钥登录和二次验证的签名，更换密钥和它的持有证明，凭助记词恢复。备份文件和密钥文件见 [wp4-backup.md](wp4-backup.md)；设备验证、面对面迁移在第一阶段之内补进来（见文末）；链接、二维码和它们的入口见 [wp4-links.md](wp4-links.md)。登录、接管和服务器一侧的检查见 [WP1 的威胁模型](wp1-login.md)，私聊协议见 WP5 的。
 - 依据：C7 的 [identity.md](../../contracts/formats/identity.md)、[signing.md](../../contracts/formats/signing.md)、[account-id.md](../../contracts/formats/account-id.md)、[oidc-nonce.md](../../contracts/formats/oidc-nonce.md)、[sealed-record.md](../../contracts/formats/sealed-record.md)；C2 的 `IdentityProvider`（`core/usir-types/src/identity.rs`）；C3 的密钥接口（`contracts/http/client-auth.yaml`）；C4 的对方记录（`org.usir.dm.peer`）；审核线程对 #165、#205 的设计级评审，对 #250、#294 的复核，对后续三组修改（加密记录、链接、#294 复核的修改）的复核，和 2026-12-22 与 WP3、WP4 一起定下的更换密钥的做法；停工期间接续的审核代理的复核（2026-12-19）；Ak 对“没有绑定”的决定（2026-12-17）和“只认当面扫码，比对表情不算”的决定（2026-12-19）
 - 日期：2026-12-22
 
@@ -112,4 +112,5 @@ Rust 的测试在 `core/usir-security`（`tests/vectors.rs` 和各模块的单�
 - 链接和二维码（#181 的评审）已经写成 [wp4-links.md](wp4-links.md)：按入口区分能做什么，迁移二维码的地址限制、连接前确认和新手机的公钥，第三方登录回调的保护范围，服务器名只认小写（#250 复核的建议 7），密钥身份的用户二维码带当前密钥（T17）。
 - 持有证明和单独的更换声明的按原文核对样例，Rust 的 `verify_rotation_proof_text`（#250 复核的建议 6）。
 - 真实的 `IdentityProvider` 和替身共用的一致性测试：上表里替身的测试随之也对真实实现跑。
-- 设备验证、备份文件、密钥文件、面对面迁移和从服务器恢复：随各自的格式和验证报告 09 一起写。
+- 备份文件和密钥文件已经写成 [wp4-backup.md](wp4-backup.md)：先认出是谁写的，再定导入什么。
+- 设备验证、面对面迁移和从服务器恢复：随各自的格式和验证报告 09 一起写。

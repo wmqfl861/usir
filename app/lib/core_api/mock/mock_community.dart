@@ -12,7 +12,8 @@ import 'mock_support.dart';
 import 'mock_task.dart';
 
 /// The errors of communities that the mocks throw besides those of every
-/// module ([MockErrors]): Matrix's and the server's codes.
+/// module ([MockErrors]): Matrix's and the server's codes, and those of the
+/// core's community engine (`core/usir-community/src/codes.rs`).
 abstract final class MockCommunityErrors {
   /// The account may not do this in the community.
   static const forbidden = UsirError(
@@ -65,6 +66,56 @@ abstract final class MockCommunityErrors {
     kind: ErrorKind.invalidInput,
     code: 'M_TOO_LARGE',
     message: 'the daily budget of system files is spent (mock core)',
+  );
+
+  /// The account to invite is a member already.
+  static const alreadyMember = UsirError(
+    kind: ErrorKind.conflict,
+    code: 'USIR_COMMUNITY_ALREADY_MEMBER',
+    message: 'already a member (mock core)',
+  );
+
+  /// The account to invite is banned from the community.
+  static const banned = UsirError(
+    kind: ErrorKind.conflict,
+    code: 'USIR_COMMUNITY_BANNED',
+    message: 'banned from the community (mock core)',
+  );
+
+  /// The account's encryption identity is another one than before; the
+  /// user can confirm it ([Community.confirmIdentity]).
+  static const identityChanged = UsirError(
+    kind: ErrorKind.conflict,
+    code: 'USIR_COMMUNITY_IDENTITY_CHANGED',
+    message: "the account's encryption identity changed (mock core)",
+  );
+
+  /// The account has no encryption identity yet.
+  static const identityNotSetUp = UsirError(
+    kind: ErrorKind.conflict,
+    code: 'USIR_COMMUNITY_IDENTITY_NOT_SET_UP',
+    message: 'the account has no encryption identity (mock core)',
+  );
+
+  /// A key identity that seems to be renewing its encryption identity.
+  static const identityUpdating = UsirError(
+    kind: ErrorKind.unavailable,
+    code: 'USIR_COMMUNITY_IDENTITY_UPDATING',
+    message: 'the account renews its encryption identity (mock core)',
+  );
+
+  /// A key identity that has not declared its encryption identity.
+  static const identityUnproven = UsirError(
+    kind: ErrorKind.conflict,
+    code: 'USIR_COMMUNITY_IDENTITY_UNPROVEN',
+    message: 'nothing proves the encryption identity (mock core)',
+  );
+
+  /// A key identity whose encryption identity fails its check.
+  static const identityWarning = UsirError(
+    kind: ErrorKind.conflict,
+    code: 'USIR_COMMUNITY_IDENTITY_WARNING',
+    message: 'the encryption identity fails its check (mock core)',
   );
 }
 
@@ -276,13 +327,14 @@ class MockInviteTask with MockOpaque implements InviteTask {
 /// Tests set the view with [current] and seed the member list, the
 /// applications and the waiting list, with the account IDs of every
 /// member; [stopInvitesAt] makes batches of channel invitations stop at a
-/// channel, [approvalError] fails approvals before that, and [holdInvites]
-/// lets the test send the invitations one by one through [inviteTasks].
-/// Tests play the server with [memberInvited], [memberJoined],
-/// [updateMember], [memberLeft], [receiveApplication],
+/// channel, [approvalError] fails approvals and invitations before that,
+/// [identityProblems] says for whom the check of who they are does not
+/// pass, and [holdInvites] lets the test send the invitations one by one
+/// through [inviteTasks]. Tests play the server with [memberInvited],
+/// [memberJoined], [updateMember], [memberLeft], [receiveApplication],
 /// [withdrawApplication] and [addWaiting]. Approved applicants accept at
-/// once unless [approvedAccept] is off. Nothing here completes invitations
-/// on its own.
+/// once unless [approvedAccept] is off; other invited accounts join when the
+/// test says so. Nothing here completes invitations on its own.
 ///
 /// Changes of the community take effect at once, by the bounds that C1
 /// gives. [changeError] makes the server refuse them; while
@@ -370,10 +422,22 @@ class MockCommunity with MockOpaque implements Community {
   /// this error; `null` lets them finish.
   (String, UsirError)? stopInvitesAt;
 
-  /// Approving an application fails with this at the invitation into the
-  /// community, which leaves the application waiting: for example
-  /// [MockCommunityErrors.limitExceeded] once the community is full.
+  /// Approving an application, or inviting an account, fails with this at
+  /// the invitation into the community, which leaves an application waiting:
+  /// for example [MockCommunityErrors.limitExceeded] once the community is
+  /// full.
   UsirError? approvalError;
+
+  /// What the check of who an account is ends with in an encrypted
+  /// community, by account; for those not in here it passes.
+  /// [MockCommunityErrors.identityChanged] goes once the app confirms it,
+  /// any other one when the test takes it out.
+  final Map<String, UsirError> identityProblems = {};
+
+  /// What confirming a changed identity fails with, for example
+  /// [MockCommunityErrors.identityChanged] when it changed once more since;
+  /// `null` confirms it.
+  UsirError? confirmError;
 
   /// Whether approved applicants accept at once. Otherwise they stay
   /// invited until the test calls [memberJoined].
@@ -400,6 +464,15 @@ class MockCommunity with MockOpaque implements Community {
 
   /// Ends once the tasks started so far have.
   Future<void> _lastTask = Future.value();
+
+  /// The accounts whose changed identity the app was asked to confirm, and
+  /// those it confirmed.
+  final Set<String> _asked = {};
+  final Set<String> _confirmed = {};
+
+  /// What an account that was invited and has not joined yet still waits
+  /// for: the reconciler lists it once it joins.
+  final Map<String, WaitingMember> _unsent = {};
 
   /// The conversations of the channels opened so far, by key.
   final Map<String, MockConversation> channels = {};
@@ -506,36 +579,132 @@ class MockCommunity with MockOpaque implements Community {
     if (!_may(CommunityAction.reviewApplications)) {
       throw MockCommunityErrors.forbidden;
     }
-    int find() => _applications.indexWhere((a) => a.userId == user);
-    if (find() < 0) throw MockErrors.notFound;
+    if (!_applied(user)) throw MockErrors.notFound;
+    _checkIdentity(user);
     final order = _approvalOrder();
     task._total = 1 + order.length;
     await task._ready('space');
     // Withdrawn while the test held the invitation back.
-    final index = find();
-    if (index < 0) throw MockErrors.notFound;
+    if (!_applied(user)) throw MockErrors.notFound;
+    return _letIn(task, user, order);
+  }
+
+  @override
+  Future<InviteTask> invite({required String userId}) async =>
+      _start((task) => _invite(task, userId));
+
+  Future<List<InviteBatch>> _invite(MockInviteTask task, String user) async {
+    if (!_may(CommunityAction.invite)) throw MockCommunityErrors.forbidden;
+    final entry = _entry(user);
+    if (entry != null && !entry.invited) {
+      throw MockCommunityErrors.alreadyMember;
+    }
+    if (_banned.items.any((b) => b.userId == user)) {
+      throw MockCommunityErrors.banned;
+    }
+    _checkIdentity(user);
+    final order = _encrypted ? _approvalOrder() : const <String>[];
+    task._total = 1 + order.length;
+    if (entry != null) {
+      // Invited already: only what is missing goes out.
+      final missing = _unsent[user]?.channels ?? const <String>[];
+      task._done = order.length - missing.length;
+      task._sent('space');
+      return _sendRest(task, user, missing);
+    }
+    await task._ready('space');
+    return _letIn(task, user, order);
+  }
+
+  /// Whether an application of [user] waits.
+  bool _applied(String user) =>
+      _applications.items.any((a) => a.userId == user);
+
+  /// Invites [user] into the community, then into the channels [order]. An
+  /// applicant accepts at once unless [approvedAccept] is off.
+  Future<List<InviteBatch>> _letIn(
+    MockInviteTask task,
+    String user,
+    List<String> order,
+  ) async {
     if (approvalError case final error?) throw error;
-    final application = _applications.items[index];
-    _applications.removeAt(index);
-    _enter(user, application.displayName, invited: !approvedAccept);
-    _countChanged(applications: current.applications - 1);
+    final index = _applications.indexWhere((a) => a.userId == user);
+    final applied = index >= 0;
+    final name = applied ? _applications.items[index].displayName : null;
+    if (applied) _applications.removeAt(index);
+    _enter(user, name, invited: !applied || !approvedAccept);
+    if (applied) _countChanged(applications: current.applications - 1);
     task._sent('space');
-    final (batch, rest) = await _sendInvites(task, user, order);
-    if (rest.isNotEmpty) {
-      // They wait on the reconciler's list; this device goes on with them
-      // on its own, unless the app cancelled the task.
-      addWaiting(
-        WaitingMember(
-          userId: user,
-          displayName: application.displayName,
-          sinceMs: _clock(),
-          channels: rest,
-          continuedHere: !_cancelledIn(batch),
-        ),
-      );
+    return _sendRest(task, user, order);
+  }
+
+  /// Invites [user] into the channels [keys]. What does not go out waits on
+  /// the reconciler's list once the account has joined; this device goes on
+  /// with it on its own, unless the app cancelled the task or the account's
+  /// identity changed.
+  Future<List<InviteBatch>> _sendRest(
+    MockInviteTask task,
+    String user,
+    List<String> keys,
+  ) async {
+    final (batch, rest) = await _sendInvites(task, user, keys);
+    _unsent.remove(user);
+    final entry = _entry(user);
+    if (rest.isNotEmpty && entry != null) {
+      final left = _left(batch, rest, entry.displayName, _clock());
+      if (entry.invited) {
+        _unsent[user] = left;
+      } else {
+        addWaiting(left);
+      }
     }
     if (_cancelledIn(batch)) throw MockErrors.cancelled;
     return [batch];
+  }
+
+  /// The entry on the waiting list for the channels [rest] that [batch]
+  /// left open.
+  static WaitingMember _left(
+    InviteBatch batch,
+    List<String> rest,
+    String? name,
+    int sinceMs,
+  ) => WaitingMember(
+    userId: batch.userId,
+    displayName: name,
+    sinceMs: sinceMs,
+    channels: rest,
+    continuedHere: !_cancelledIn(batch) && !_identityChangedIn(batch),
+    identityChanged: _identityChangedIn(batch),
+  );
+
+  /// Fails as the core does when the check of who [user] is does not pass.
+  void _checkIdentity(String user) {
+    if (!_encrypted) return;
+    final stopped = [..._waitingAll, ..._unsent.values].any(
+      (w) =>
+          w.userId == user && w.identityChanged && !_confirmed.contains(user),
+    );
+    final problem =
+        identityProblems[user] ??
+        (stopped ? MockCommunityErrors.identityChanged : null);
+    if (problem == null) return;
+    if (problem == MockCommunityErrors.identityChanged) _asked.add(user);
+    throw problem;
+  }
+
+  @override
+  Future<void> confirmIdentity({required String userId}) async {
+    if (!_asked.contains(userId)) throw MockErrors.notFound;
+    final error = confirmError;
+    // Another identity again has to be asked about first; after any other
+    // error the user can confirm once more.
+    if (error == null || error == MockCommunityErrors.identityChanged) {
+      _asked.remove(userId);
+    }
+    if (error != null) throw error;
+    identityProblems.remove(userId);
+    _confirmed.add(userId);
   }
 
   @override
@@ -575,25 +744,30 @@ class MockCommunity with MockOpaque implements Community {
     final out = <InviteBatch>[];
     for (final entry in chosen) {
       task._throwIfCancelled();
+      try {
+        _checkIdentity(entry.userId);
+      } on UsirError catch (error) {
+        // Nothing for this one, and on to the next.
+        final at = InviteStop(channel: entry.channels.first, error: error);
+        out.add(
+          InviteBatch(userId: entry.userId, invited: const [], stopped: at),
+        );
+        task._done += entry.channels.length;
+        task._tell('channels');
+        continue;
+      }
       final (batch, rest) = await _sendInvites(
         task,
         entry.userId,
         entry.channels,
       );
       out.add(batch);
+      // This device goes on with the rest on its own from now on.
       _replaceWaiting(
         entry.userId,
         rest.isEmpty
             ? null
-            : WaitingMember(
-                userId: entry.userId,
-                displayName: entry.displayName,
-                sinceMs: entry.sinceMs,
-                channels: rest,
-                // This device goes on with the rest on its own from now on,
-                // unless the app cancelled the task.
-                continuedHere: !_cancelledIn(batch),
-              ),
+            : _left(batch, rest, entry.displayName, entry.sinceMs),
       );
       _countChanged();
       if (_cancelledIn(batch)) throw MockErrors.cancelled;
@@ -606,6 +780,10 @@ class MockCommunity with MockOpaque implements Community {
   /// Whether the app cancelled the task in the middle of [batch].
   static bool _cancelledIn(InviteBatch batch) =>
       batch.stopped?.error.kind == ErrorKind.cancelled;
+
+  /// Whether [batch] stopped because the account's identity changed.
+  static bool _identityChangedIn(InviteBatch batch) =>
+      batch.stopped?.error == MockCommunityErrors.identityChanged;
 
   @override
   Future<ChangeEffect> change({required CommunityChange change}) async {
@@ -1127,6 +1305,7 @@ class MockCommunity with MockOpaque implements Community {
     final member = _members.indexWhere((m) => m.userId == user);
     if (member >= 0) _members.removeAt(member);
     if (_waitingAll.any((w) => w.userId == user)) _replaceWaiting(user, null);
+    _unsent.remove(user);
     final application = _applications.indexWhere((a) => a.userId == user);
     if (application >= 0) _applications.removeAt(application);
     _countChanged(
@@ -1146,12 +1325,18 @@ class MockCommunity with MockOpaque implements Community {
 
   /// An account joins: its entry goes into the member list by role and
   /// nickname, with what the user may do to it. One who was invited keeps
-  /// the handle, and without [name] the nickname. Gives the entry's handle.
+  /// the handle, and without [name] the nickname; the channel invitations it
+  /// did not get wait on the reconciler's list from now on. Gives the
+  /// entry's handle.
   String memberJoined(
     String user, {
     String? name,
     CommunityRole role = CommunityRole.member,
-  }) => _enter(user, name, role: role, invited: false);
+  }) {
+    final handle = _enter(user, name, role: role, invited: false);
+    if (_unsent.remove(user) case final rest?) addWaiting(rest);
+    return handle;
+  }
 
   /// An account is invited, by another admin or by the server's operator:
   /// its entry goes after those of the members. Gives the entry's handle.
@@ -1285,6 +1470,10 @@ class MockCommunity with MockOpaque implements Community {
       }
       if (stopInvitesAt case (final at, final error) when at == key) {
         stopped = InviteStop(channel: key, error: error);
+        // Another one than what the user may have confirmed before.
+        if (error == MockCommunityErrors.identityChanged) {
+          _confirmed.remove(user);
+        }
         break;
       }
       invited.add(key);

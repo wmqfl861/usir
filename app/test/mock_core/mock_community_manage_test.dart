@@ -149,6 +149,7 @@ const _annWaits = WaitingMember(
   sinceMs: _now - 3600000,
   channels: ['files'],
   continuedHere: false,
+  identityChanged: false,
 );
 
 void main() {

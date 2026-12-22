@@ -10,11 +10,10 @@
 //! (`core/usir-community/src/view.rs`), which the community engine
 //! computes from the community's space, the reconciler's results and the
 //! account's own memberships. The functions are what the engine does now:
-//! the view, the member list, reviewing applications, completing the
-//! channel invitations of the reconciler's waiting list and managing the
-//! community; and each channel's conversation. Inviting by a user's link or
-//! QR code, the community's picture, nicknames, files, pinned announcements
-//! and reports come later.
+//! the view, the member list, reviewing applications, inviting accounts,
+//! completing the channel invitations of the reconciler's waiting list and
+//! managing the community; and each channel's conversation. The community's
+//! picture, nicknames, files, pinned announcements and reports come later.
 //!
 //! The member list gives every member an opaque handle and shows account
 //! IDs only to the owner and admins, so that the list does not hand out
@@ -60,9 +59,44 @@
 //! core library closes; nothing comes after the end, and what the app shows
 //! stays as it is.
 //!
-//! Approving an application and completing invitations can take minutes.
-//! They return an [`InviteTask`] at once, a task of `crate::api::task` with
-//! a result.
+//! Approving an application, inviting an account and completing invitations
+//! can take minutes. They return an [`InviteTask`] at once, a task of
+//! `crate::api::task` with a result.
+//!
+//! # Who gets the earlier messages
+//!
+//! In an encrypted community those three hand over the keys of earlier
+//! messages. So that no server can put itself in the place of an account
+//! and get them, the core library first checks the account's encryption
+//! identity, as for a private chat, and sends the account nothing unless it
+//! passes. An approval or an invitation then ends with one of these codes;
+//! the application still waits. Completing gives the code with the member
+//! ([`InviteBatch::stopped`]) and goes on with the next one.
+//!
+//! - `USIR_COMMUNITY_IDENTITY_CHANGED` (`Conflict`): the identity is another
+//!   one than this device knows from a private chat or an earlier
+//!   invitation. Most often the person reset it; it could be somebody else.
+//!   The app says so, advises to ask them in person or by phone, and once the
+//!   user goes ahead calls [`Community::confirm_identity`] and then the same
+//!   function again.
+//! - `USIR_COMMUNITY_IDENTITY_NOT_SET_UP` (`Conflict`): the account has none
+//!   yet. Its app sets one up when the person logs in.
+//! - `USIR_COMMUNITY_IDENTITY_UPDATING` (`Unavailable`): a key identity that
+//!   seems to be renewing it. Try again a minute later.
+//! - `USIR_COMMUNITY_IDENTITY_UNPROVEN` (`Conflict`): a key identity whose
+//!   app has not published yet that the encryption identity is its own. It
+//!   does so on its own when it is online; or the user meets the person and
+//!   scans their QR code.
+//! - `USIR_COMMUNITY_IDENTITY_WARNING` (`Conflict`): a key identity whose
+//!   encryption identity fails the check. Somebody may be posing as it, and
+//!   there is nothing to confirm: only meeting them and scanning their QR
+//!   code ends it.
+//!
+//! When the check needs a server that does not answer, they end with
+//! `USIR_CLIENT_NETWORK` or another retryable error. A regular account that
+//! this device does not know passes: the servers alone say who it is, which
+//! the privacy notes say. In an open community nothing is checked, because
+//! nothing is handed over.
 
 use std::sync::{Arc, Mutex};
 
@@ -617,11 +651,17 @@ pub struct WaitingMember {
     /// Keys of the channels without an invitation yet, in the order the
     /// invitations go out.
     pub channels: Vec<String>,
-    /// This device approved or completed the member and sends the rest on
-    /// its own. For the others an admin decides
-    /// ([`Community::complete_invites`]): another device started them, or
-    /// the task was cancelled.
+    /// This device approved, invited or completed the member and sends the
+    /// rest on its own. For the others an admin decides
+    /// ([`Community::complete_invites`]): another device started them, the
+    /// task was cancelled, or their encryption identity changed.
     pub continued_here: bool,
+    /// This device stopped because the member's encryption identity is
+    /// another one by now, and sends nothing more on its own. The app warns
+    /// the admin; completing the member then ends with
+    /// `USIR_COMMUNITY_IDENTITY_CHANGED` until the admin confirms
+    /// ([`Community::confirm_identity`]).
+    pub identity_changed: bool,
 }
 
 /// A change to the waiting list; see the rules of lists in `crate::api`.
@@ -854,12 +894,15 @@ pub struct InviteBatch {
     pub invited: Vec<String>,
     /// Where the batch stopped, if it did not finish. The rest stay on the
     /// waiting list, and this device sends them on its own later, unless the
-    /// member is no longer in the community (`USIR_CLIENT_NOT_FOUND`).
+    /// member is no longer in the community (`USIR_CLIENT_NOT_FOUND`) or the
+    /// check of who they are kept it from sending them (see "Who gets the
+    /// earlier messages" above): then an admin decides again.
     pub stopped: Option<InviteStop>,
 }
 
-/// Invitations going out, started by [`Community::approve_application`] or
-/// [`Community::complete_invites`]. They go out also without this object:
+/// Invitations going out, started by [`Community::approve_application`],
+/// [`Community::invite`] or [`Community::complete_invites`]. They go out also
+/// without this object:
 /// the app keeps it to show how far they are and to stop them. One such task
 /// runs at a time; the next one starts when it ends, and gives no progress
 /// before.
@@ -895,7 +938,7 @@ impl InviteTask {
     }
 
     /// Waits until it ends and gives how the invitations of each member
-    /// went; an approval gives one.
+    /// went; an approval or an invitation gives one.
     pub async fn wait(&self) -> Result<Vec<InviteBatch>, UsirError> {
         self.task.wait().await?;
         Ok(self
@@ -955,9 +998,43 @@ impl Community {
     /// its own. For the owner and admins; for anyone else, and for an
     /// application that is not there (any more), the task ends with
     /// `M_FORBIDDEN` and `USIR_CLIENT_NOT_FOUND`. When the community is full
-    /// it ends with `USIR_COMMUNITY_LIMIT_EXCEEDED`, and the application
-    /// still waits.
+    /// it ends with `USIR_COMMUNITY_LIMIT_EXCEEDED`, and when the check of
+    /// who the applicant is does not pass, with one of the codes under "Who
+    /// gets the earlier messages" above; the application then still waits.
     pub async fn approve_application(&self, user_id: String) -> Result<InviteTask, UsirError> {
+        let _ = user_id;
+        Err(self.not_yet())
+    }
+
+    /// Invites an account, from the user's link or QR code
+    /// (`LinkTarget::User`), into the community; an encrypted one also into
+    /// every channel, with the earlier messages as
+    /// [`Self::approve_application`] hands them over. The person decides:
+    /// their app shows the invitation ([`CommunityState::Invited`]), and once
+    /// they accept it goes into the channels on its own. An application of
+    /// the account that waits counts as approved with it.
+    ///
+    /// Returns at once with the task. For the owner and admins
+    /// ([`CommunityAction::Invite`]); for anyone else it ends with
+    /// `M_FORBIDDEN`. It ends with `USIR_COMMUNITY_ALREADY_MEMBER` for a
+    /// member, with `USIR_COMMUNITY_BANNED` for a banned account, which can
+    /// be invited after [`Self::unban`] (both `Conflict`), with
+    /// `USIR_COMMUNITY_LIMIT_EXCEEDED` when the community is full, and with
+    /// the codes under "Who gets the earlier messages" above. Inviting again
+    /// who has not accepted yet sends only what is missing.
+    pub async fn invite(&self, user_id: String) -> Result<InviteTask, UsirError> {
+        let _ = user_id;
+        Err(self.not_yet())
+    }
+
+    /// The user confirms that the changed encryption identity of `user_id`
+    /// is the person's own, after an approval, an invitation or a
+    /// completion ended with `USIR_COMMUNITY_IDENTITY_CHANGED`. Calling the
+    /// same function again then goes on. Fails with that code when it
+    /// changed once more since: call the function again and ask again. Fails
+    /// with `USIR_CLIENT_NOT_FOUND` when nothing asked about this account
+    /// since the app started, or it was answered already.
+    pub async fn confirm_identity(&self, user_id: String) -> Result<(), UsirError> {
         let _ = user_id;
         Err(self.not_yet())
     }
@@ -987,7 +1064,7 @@ impl Community {
     /// on its own. The waiting list comes from the server, and an account
     /// that the operator of the community's server let in, in the owner's
     /// name or not, would otherwise get the earlier messages of every
-    /// channel from any admin's phone. What this device approved or
+    /// channel from any admin's phone. What this device approved, invited or
     /// completed it goes on with by itself
     /// ([`WaitingMember::continued_here`]).
     ///
@@ -996,9 +1073,10 @@ impl Community {
     /// sends nothing twice. It stops after the first member whose batch
     /// stopped for a reason that would stop every later one too: no network,
     /// rate limits not waited out, or a spent budget of system files
-    /// (`M_TOO_LARGE`); after any other stop it goes on with the next
-    /// member. For the owner and admins; for anyone else the task ends with
-    /// `M_FORBIDDEN`.
+    /// (`M_TOO_LARGE`); after any other stop, and after a member whom the
+    /// check of who they are kept from getting anything, it goes on with the
+    /// next one. For the owner and admins; for anyone else the task ends
+    /// with `M_FORBIDDEN`.
     pub async fn complete_invites(&self, user_ids: Vec<String>) -> Result<InviteTask, UsirError> {
         let _ = user_ids;
         Err(self.not_yet())

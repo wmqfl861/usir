@@ -9,7 +9,7 @@
 //! the recovery key and recovery password; backup files (`usir-backup-v1`)
 //! and face-to-face migration.
 //!
-//! So far it has the C7 formats of `contracts/formats/` that freeze at G1:
+//! So far it has these C7 formats of `contracts/formats/`:
 //!
 //! - [`canonical_json`] and [`signing`]: canonical JSON and signatures with a
 //!   purpose (`signing.md`);
@@ -29,19 +29,26 @@
 //! - [`links`]: user links, community links, the migration code and the
 //!   hand-back of a third-party login (`links.md`);
 //! - [`sealed`]: the record key and encrypted records, `usir-sealed-v1`
-//!   (`sealed-record.md`).
+//!   (`sealed-record.md`);
+//! - [`backup`] and [`password`]: backup files, `usir-backup-v1`, and who
+//!   wrote one (`backup.md`).
+//!
+//! On them stands [`provider`], the [`usir_types::IdentityProvider`] of a
+//! signed-in device.
 //!
 //! Every signed object is checked in the order its format gives, starting
 //! with the same three steps: an object within the limits of canonical JSON,
 //! its `ctx`, and `unsupported_version` for a later version. Where the JSON
 //! text is at hand, the `*_text` functions read it strictly first.
 //!
-//! `tests/vectors.rs` checks all of them against `contracts/testvectors/`.
+//! `tests/vectors.rs` and `tests/backup.rs` check all of them against
+//! `contracts/testvectors/`.
 //!
 //! Like every module it depends only on `usir-types`; `usir-core` assembles it.
 
 pub mod account_id;
 pub mod b64;
+pub mod backup;
 pub mod canonical_json;
 mod contacts;
 pub mod declaration;
@@ -52,6 +59,7 @@ pub mod mnemonic;
 pub mod oidc_nonce;
 mod own;
 pub mod own_chain;
+pub mod password;
 pub mod provider;
 pub mod rotation_proof;
 pub mod sealed;

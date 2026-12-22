@@ -826,6 +826,16 @@ def test_files_in_another_servers_community_count_and_go_with_its_copy(copy_on_h
     assert (HS2, "c1") not in hs2.api.media
 
 
+def test_files_in_another_servers_community_go_once_it_is_known_to_be_dissolved(
+    copy_on_hs2: Copy,
+) -> None:
+    hs2 = copy_on_hs2.server
+    resolve(hs2.module.ctx.hooks.community_dissolved(copy_on_hs2.space))  # by retention
+    assert claim_of(hs2, "c1") is None
+    assert (HS2, "c1") not in hs2.api.media
+    assert copy_on_hs2.space in hs2.api.rooms  # the copy of the space stays for months
+
+
 def test_a_group_file_goes_when_the_communitys_owner_on_another_server_deletes_its_message(
     copy_on_hs2: Copy,
 ) -> None:

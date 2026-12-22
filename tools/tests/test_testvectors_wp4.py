@@ -1,23 +1,27 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Independent checks of WP4's C7 test vectors (contracts/testvectors/identity/, links/,
-sealed/ and oidc-nonce/reauth.json).
+sealed/, backup/ and oidc-nonce/reauth.json).
 
-tools/testvectors/wp4/identity_ref.py, links_ref.py and sealed_ref.py produce these
-vectors with PyNaCl and the standard library. The tests here work them out another
-way: HKDF, Ed25519 and ChaCha20-Poly1305 from `cryptography` (OpenSSL) with HChaCha20
-written out here, BIP-39 from the bit string, the known answers of the BIP-39 reference
-implementation, a strict JSON reader built on the hooks of the json module, a second
-verifier written from contracts/formats/identity.md, a second link reader built on
-urllib.parse and regular expressions from contracts/formats/links.md, and a second
-reader of sealed records written from contracts/formats/sealed-record.md.
+tools/testvectors/wp4/identity_ref.py, links_ref.py, sealed_ref.py and backup_ref.py
+produce these vectors with PyNaCl and the standard library. The tests here work them out
+another way: HKDF, Argon2id, Ed25519 and ChaCha20-Poly1305 from `cryptography` (OpenSSL)
+with HChaCha20 written out here, BIP-39 from the bit string, the known answers of the
+BIP-39 reference implementation, a strict JSON reader built on the hooks of the json
+module, a second verifier written from contracts/formats/identity.md, a second link reader
+built on urllib.parse and regular expressions from contracts/formats/links.md, a second
+reader of sealed records written from contracts/formats/sealed-record.md, and a second
+reader of backup files written from contracts/formats/backup.md, with Python's tarfile as
+a third for the tar files.
 """
 
 import base64
 import hashlib
 import hmac
+import io
 import ipaddress
 import json
 import re
+import tarfile
 import unicodedata
 import urllib.parse
 from pathlib import Path
@@ -28,6 +32,7 @@ from cryptography.exceptions import InvalidSignature, InvalidTag
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 from cryptography.hazmat.primitives.ciphers.aead import ChaCha20Poly1305
+from cryptography.hazmat.primitives.kdf.argon2 import Argon2id
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
@@ -35,6 +40,10 @@ ROOT = Path(__file__).resolve().parents[2]
 VECTORS = ROOT / "contracts" / "testvectors"
 
 CHECKED_FILES = [
+    "backup/body.json",
+    "backup/file.json",
+    "backup/password.json",
+    "backup/tar.json",
     "identity/mnemonic.json",
     "identity/derive.json",
     "identity/declarations.json",
@@ -48,6 +57,7 @@ CHECKED_FILES = [
     "sealed/sealed.json",
 ]
 SPECS = {
+    "backup": "contracts/formats/backup.md",
     "identity": "contracts/formats/identity.md",
     "links": "contracts/formats/links.md",
     "oidc-nonce": "contracts/formats/oidc-nonce.md",
@@ -1494,3 +1504,305 @@ def test_the_sealed_examples_are_the_first_vector() -> None:
     assert peer["examples"][0] == case["sealed"]
     assert peer["x-usir"]["plaintext_examples"][0] == case["record"]
     assert peer["x-usir"]["sealed_ctx"] == case["ctx"]
+
+
+# ---------------------------------------------------------------------------
+# Backup files (contracts/formats/backup.md), read a second way. A result is the reason
+# code, or what the reader got.
+
+BACKUP_MARK = b"usir-backup-v"
+BACKUP_SPACE = re.compile("^[\t-\r \x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+|"
+                          "[\t-\r \x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+$")
+BACKUP_SECRETS = {
+    "m.cross_signing.master",
+    "m.cross_signing.self_signing",
+    "m.cross_signing.user_signing",
+    "m.megolm_backup.v1",
+    "org.usir.record_key",
+}
+ACCOUNT = re.compile(r"@(?:u[a-z2-7]{16}|k[a-z2-7]{32}):(?:[a-z0-9.-]+|\[[0-9a-f:.]+\])(?::[0-9]{1,5})?")
+
+
+def _bytes_of(pieces: list[dict], base: bytes = b"") -> bytes:
+    out = io.BytesIO()
+    for piece in pieces:
+        match piece:
+            case {"text": text}:
+                out.write(text.encode("utf-8"))
+            case {"base": [start, end]}:
+                out.write(base[start:end])
+            case {"hex": digits}:
+                out.write(bytes.fromhex(digits) * piece.get("times", 1))
+            case _:
+                raise AssertionError(piece)
+    return out.getvalue()
+
+
+def _backup_password(text: str) -> bytes:
+    return BACKUP_SPACE.sub("", unicodedata.normalize("NFKC", text)).encode("utf-8")
+
+
+def _backup_keys(password: str, start: bytes) -> tuple[bytes, bytes, bytes]:
+    """Argon2id's output, the key of the body and the check value, for the first 39 bytes."""
+    memory, passes, salt = int.from_bytes(start[15:19], "big"), int.from_bytes(start[19:23], "big"), start[23:39]
+    stretched = Argon2id(salt=salt, length=32, iterations=passes, lanes=1, memory_cost=memory).derive(_backup_password(password))
+    body, check = (
+        HKDF(algorithm=hashes.SHA256(), length=32, salt=b"", info=info).derive(stretched)
+        for info in (b"usir-backup-v1:body", b"usir-backup-v1:check" + start)
+    )
+    return stretched, body, check
+
+
+def _open_backup(password: str, data: bytes) -> bytes | str:
+    if data[:13] != BACKUP_MARK:
+        return "not_a_backup"
+    if data[13:15] != b"1\n":
+        return "newer_format"
+    if len(data) < 71:
+        return "damaged"
+    memory, passes = int.from_bytes(data[15:19], "big"), int.from_bytes(data[19:23], "big")
+    if not 19456 <= memory <= 524288 or passes < 2 or memory * passes > 2097152:
+        return "bad_params"
+    _, key, check = _backup_keys(password, data[:39])
+    if check != data[39:71]:
+        return "wrong_password"
+    opened, stream, number = [], io.BytesIO(data[71:]), 0
+    while True:
+        chunk = stream.read(65552)
+        more = stream.read(1)
+        stream.seek(-len(more), io.SEEK_CUR)
+        if len(chunk) <= 16:
+            return "damaged"
+        nonce = number.to_bytes(11, "big") + (b"\0" if more else b"\1")
+        try:
+            opened.append(ChaCha20Poly1305(key).decrypt(nonce, chunk, None))
+        except InvalidTag:
+            return "damaged"
+        if not more:
+            return b"".join(opened)
+        number += 1
+
+
+def _name_ok(name: bytes) -> bool:
+    parts = name.split(b"/")
+    allowed = b"abcdefghijklmnopqrstuvwxyz0123456789._-"
+    return len(name) <= 100 and all(part and part[0] in allowed[:36] and all(c in allowed for c in part) for part in parts)
+
+
+def _untar(data: bytes) -> list[tuple[str, bytes]] | str:
+    """By the table of the header in backup.md, field by field."""
+    items = []
+    while data[:512] != bytes(512):
+        header, rest = data[:512], data[512:]
+        if len(header) < 512 or not re.fullmatch(rb"[0-7]{11}\0", header[124:136]):
+            return "malformed"
+        name, size = header[:100].split(b"\0")[0], int(header[124:135], 8)
+        fields = {
+            0: name,
+            100: b"0000600\0",
+            108: b"0000000\0",
+            116: b"0000000\0",
+            124: header[124:136],
+            136: b"00000000000\0",
+            148: f"{sum(header) - sum(header[148:156]) + 8 * 32:06o}\0 ".encode(),
+            156: b"0",
+            257: b"ustar\x0000",
+        }
+        covered = set()
+        for offset, value in fields.items():
+            if header[offset : offset + len(value)] != value:
+                return "malformed"
+            covered.update(range(offset, offset + len(value)))
+        if any(header[i] for i in range(512) if i not in covered) or not _name_ok(name):
+            return "malformed"
+        padded = (size + 511) // 512 * 512
+        if len(rest) < padded or any(rest[size:padded]):
+            return "malformed"
+        items.append((name.decode("ascii"), rest[:size]))
+        data = rest[padded:]
+    return items if data == bytes(1024) else "malformed"
+
+
+def _backup_object(content: bytes) -> dict | None:
+    try:
+        value = _strict_json(content.decode("utf-8"))
+    except UnicodeDecodeError:
+        return None
+    return value if isinstance(value, dict) and _within_limits(value) else None
+
+
+def _backup_lines(content: bytes) -> list[dict | None]:
+    objects: list[dict | None] = []
+    for line in io.BytesIO(content):
+        try:
+            value = json.loads(line.removesuffix(b"\n").decode("utf-8"), parse_constant=_refuse)
+        except (ValueError, RecursionError):
+            value = None
+        objects.append(value if isinstance(value, dict) and _depth(value) < 128 else None)
+    return objects
+
+
+def _backup_identity(item: dict | None, user_id: str) -> str:
+    seed = _unb64url(item.get("seed")) if item else None
+    if item is None or seed is None or len(seed) != 16 or not isinstance(item.get("chain"), list):
+        return "malformed"
+    current = _public_key(_hkdf(seed, "usir:identity:v1"))
+    root_id = user_id[2:].split(":")[0]
+    if not item["chain"]:
+        return "valid" if root_id == _key_id(current) else "root_key_mismatch"
+    if _KEY_USER.fullmatch(user_id) is None:
+        return _check_chain_shape(item["chain"]) or "root_key_mismatch"
+    keys = _check_own_chain(item["chain"], user_id, _b64url(current))
+    return keys if isinstance(keys, str) else "valid"
+
+
+def _read_backup_items(items: list[tuple[str, bytes]]) -> dict | str:
+    stages = ["manifest.json", "identity.json", "secrets.json", "room-keys", "archive"]
+    got: dict[str, Any] = {"identity": None, "secrets": [], "room_keys": 0, "archive": {}}
+    unknown: dict[str, list[str]] = {"items": [], "secrets": [], "archive": []}
+    lost = {"room_keys": 0, "archive": 0}
+    seen: list[str] = []
+    talk = None
+    if not items or items[0][0] != "manifest.json":
+        return "malformed"
+    for name, content in items:
+        stage = re.sub(r"/[0-9]{6}\.jsonl$", "", name) if name.startswith(("room-keys/", "archive/")) else name
+        if stage not in stages or (stage == name) != name.endswith(".json"):
+            unknown["items"].append(name)
+            continue
+        earlier = seen.count(stage)
+        if any(stages.index(other) > stages.index(stage) for other in seen):
+            return "malformed"
+        if name != (stage if stage == name else f"{stage}/{earlier + 1:06}.jsonl") or (stage == name and earlier):
+            return "malformed"
+        if len(content) > 8 * 1024 * 1024:
+            return "malformed"
+        seen.append(stage)
+        if stage == "manifest.json":
+            manifest = _backup_object(content)
+            version = manifest.get("v") if manifest else None
+            if type(version) is int and version > 1:
+                return "unsupported_version"
+            if manifest is None or type(version) is not int or version != 1 or not _is_ts(manifest.get("created_ts")):
+                return "malformed"
+            if not isinstance(manifest.get("user_id"), str) or not ACCOUNT.fullmatch(manifest["user_id"]):
+                return "malformed"
+            got |= {"user_id": manifest["user_id"], "created_ts": manifest["created_ts"]}
+        elif stage == "identity.json":
+            got["identity"] = _backup_identity(_backup_object(content), got["user_id"])
+        elif stage == "secrets.json":
+            item = _backup_object(content) or {}
+            secrets = item.get("secrets")
+            typed = isinstance(secrets, dict) and all(isinstance(value, str) for value in secrets.values())
+            backup_version = item.get("key_backup_version", "?")
+            if typed and isinstance(backup_version, str) and backup_version != "":
+                got["secrets"] = sorted(BACKUP_SECRETS.intersection(secrets))
+                unknown["secrets"] = sorted(set(secrets) - BACKUP_SECRETS)
+            else:
+                got["secrets"] = None
+        elif stage == "room-keys":
+            lines = _backup_lines(content)
+            lost["room_keys"] += lines.count(None)
+            got["room_keys"] += len(lines) - lines.count(None)
+        else:
+            for line in _backup_lines(content):
+                kind, value = next(iter(line.items())) if line is not None and len(line) == 1 else ("", None)
+                if kind not in ("", "setting", "record", "conversation", "unread", "message"):
+                    unknown["archive"] = sorted({*unknown["archive"], kind})
+                    continue
+                usable = isinstance(value, dict)
+                if usable and kind == "conversation":
+                    usable = isinstance(value.get("id"), str)
+                    talk = value["id"] if usable else talk
+                elif usable and kind in ("unread", "message"):
+                    usable = talk is not None and value.get("conversation") == talk
+                if usable:
+                    got["archive"][kind] = got["archive"].get(kind, 0) + 1
+                else:
+                    lost["archive"] += 1
+    regular_without_identity = got["user_id"].startswith("@u") and got["identity"] is None
+    if "secrets.json" in seen and got["identity"] != "valid" and not regular_without_identity:
+        got["secrets"], unknown["secrets"] = None, []
+    return {**got, "unknown": unknown, "unreadable": lost}
+
+
+def _expected_outcome(case: dict) -> dict | str:
+    if case["result"] != "valid":
+        return case["result"]
+    fields = ("user_id", "created_ts", "identity", "secrets", "room_keys", "archive", "unknown", "unreadable")
+    return {name: case[name] for name in fields}
+
+
+def test_backup_passwords_normalize_and_derive_with_openssl() -> None:
+    data = _load("backup/password.json")
+    for case in data["normalize"]:
+        got = _backup_password(case["password"])
+        assert (got.hex(), got.decode("utf-8")) == (case["utf8_hex"], case["normalized"]), case["id"]
+        assert case["chars"] == len(case["normalized"]), case["id"]
+        assert case["enough_for_export"] == (case["chars"] >= 12), case["id"]
+    for case in data["derive"]:
+        start = b"usir-backup-v1\n" + case["m_kib"].to_bytes(4, "big") + case["t"].to_bytes(4, "big")
+        start += bytes.fromhex(case["salt_hex"])
+        assert start.hex() == case["header_start_hex"] and len(start) == 39, case["id"]
+        keys = [key.hex() for key in _backup_keys(case["password"], start)]
+        assert keys == [case["argon2id_hex"], case["body_key_hex"], case["check_hex"]], case["id"]
+    # What an export uses is among them.
+    assert any((case["m_kib"], case["t"]) == (131072, 3) for case in data["derive"])
+
+
+def test_argon2id_gives_the_answer_of_the_reference_implementation() -> None:
+    # phc-winner-argon2, src/test.c: v=19, t=2, m=16, p=1.
+    derived = Argon2id(salt=b"somesalt", length=32, iterations=2, lanes=1, memory_cost=65536).derive(b"password")
+    assert derived.hex() == "09316115d5cf24ed5a15a31a3ba326e5cf32edc24702987c02b6566f61913cf7"
+
+
+def test_the_tar_files_of_backups_agree_with_a_second_reader_and_tarfile() -> None:
+    data = _load("backup/tar.json")
+    for case in data["write"]:
+        tar = _bytes_of(case["tar"])
+        items = [(item["name"], _bytes_of(item["content"])) for item in case["items"]]
+        assert (len(tar), hashlib.sha256(tar).hexdigest()) == (case["size"], case["sha256"]), case["id"]
+        assert _untar(tar) == items, case["id"]
+        with tarfile.open(fileobj=io.BytesIO(tar), mode="r:") as archive:
+            members = archive.getmembers()
+            assert all(member.isreg() and member.mode == 0o600 and member.mtime == 0 for member in members), case["id"]
+            contents = [archive.extractfile(member) for member in members]
+            assert [(m.name, c.read() if c else b"") for m, c in zip(members, contents)] == items, case["id"]
+    for case in data["refuse"]:
+        assert _untar(_bytes_of(case["tar"])) == case["error"], case["id"]
+
+
+def test_the_items_of_backups_agree_with_a_second_reader() -> None:
+    for case in _load("backup/body.json")["cases"]:
+        items = [(item["name"], _bytes_of(item["content"])) for item in case["items"]]
+        assert _read_backup_items(items) == _expected_outcome(case), case["id"]
+
+
+def test_backup_files_agree_with_a_second_implementation() -> None:
+    data = _load("backup/file.json")
+    files = {}
+    for case in data["seal"]:
+        body = _bytes_of(case["body"])
+        start = b"usir-backup-v1\n" + case["m_kib"].to_bytes(4, "big") + case["t"].to_bytes(4, "big")
+        start += bytes.fromhex(case["salt_hex"])
+        _, key, check = _backup_keys(case["password"], start)
+        chunks = []
+        for number, at in enumerate(range(0, len(body), 65536)):
+            last = at + 65536 >= len(body)
+            chunks.append(ChaCha20Poly1305(key).encrypt(number.to_bytes(11, "big") + bytes([last]), body[at : at + 65536], None))
+        file = files[case["id"]] = start + check + b"".join(chunks)
+        assert (len(body), len(file)) == (case["body_size"], case["file_size"]), case["id"]
+        assert file[:71].hex() == case["header_hex"], case["id"]
+        assert [chunk[-16:].hex() for chunk in chunks] == case["tags_hex"], case["id"]
+        assert hashlib.sha256(file).hexdigest() == case["file_sha256"], case["id"]
+        assert _open_backup(case["password"], file) == body, case["id"]
+    # Every file has its own salt.
+    assert len({case["salt_hex"] for case in data["seal"]}) == len(files)
+    for case in data["open"]:
+        assert _open_backup(case["password"], _bytes_of(case["file"], files[case["base"]])) == case["error"], case["id"]
+    for case in data["samples"]:
+        body = _open_backup(case["password"], base64.b64decode(case["file_base64"], validate=True))
+        assert isinstance(body, bytes) and hashlib.sha256(body).hexdigest() == case["body_sha256"], case["id"]
+        items = _untar(body)
+        assert isinstance(items, list), case["id"]
+        assert _read_backup_items(items) == _expected_outcome(case), case["id"]

@@ -3,7 +3,7 @@
 - 负责方：wp2（配合：wp6）
 - 状态：已有结论
 - 结论：通过
-- 日期：2026-12-16
+- 日期：2026-12-16；解散的做法 2026-12-22 改过，这一部分重新验证
 
 ## 要回答的问题和通过标准
 
@@ -27,15 +27,20 @@ G1 之前要拿到的结论：由服务账号建房、转让时对调权限，�
 **解散**。群主写入解散标记 `org.usir.community.dissolved`（只有群主的 90 能写）。社群服务器上的对账器：
 
 1. 把社群记为“解散中”，不再重建，并调用公共部分的钩子 `community_dissolved`：目录部分（WP10）撤下上架，媒体部分释放这个社群在本服务器上的全部声明、删除文件。
-2. 把全体成员移出每个频道并删除频道，再移出空间里的全体成员、删除空间。删除经 Synapse 的管理接口 `DELETE /_synapse/admin/v2/rooms/{room}`，连同历史一起清除。有成员没移出去时不删，重试的那一轮再来。
-3. 治理后台的关闭社群（WP10 的 `closeCommunity`）经公共部分的钩子走同一条路。
+2. 把每个频道的权限全部收回，只留服务账号的：谁也不能再发言，在别的服务器上也一样。
+3. 把全体成员移出空间。有人没移出去时，重试的那一轮再来。
+4. 10 分钟后删除各频道，连同消息和还在里面的成员。空间再留 7 天（`community.dissolved_days`，服务器可以改）：里面没有聊天内容，留着是为了当时没有同步的手机，以后再连上时能看到解散标记和自己被移出（发现 6）。
 
-**其他服务器上的副本**（`usir_synapse/retention/copies.py`、`purger.py`）。另一台 U社 服务器（下面以 hs2 为例）要在解散后删掉自己保存的副本，难点是到那时它往往已经认不出这些房间：社群服务器删房间之前先移出全体成员，而 hs2 上一旦没有本服务器的用户留在房间里，Synapse 就丢掉这个房间的当前状态（发现 1）。所以 hs2 事先记下它需要的两件事，存在 `usir_retention_copies` 和 `usir_retention_dissolved` 两张表（升级脚本 `retention/migrations/001_copies.sql`）：
+不把成员移出各频道，是因为大社群里要几个小时（发现 7）。删除也因此不走 Synapse 的管理接口：它先把本服务器的成员一个个移出，再删房间。模块直接调用 Synapse 内部的清除，另外补上清除不做的一步（`usir_synapse/common/deletion.py`，发现 8）。
+
+社群还在、只去掉一个频道时，同样先收回这个频道的权限，再把成员移出去，都移出以后过 10 分钟删除。治理后台的关闭社群（WP10 的 `closeCommunity`）经公共部分的钩子走和解散同一条路。
+
+**其他服务器上的副本**（`usir_synapse/retention/copies.py`、`purger.py`）。另一台 U社 服务器（下面以 hs2 为例）要在解散后删掉自己保存的副本，难点是到那时它可能已经认不出这些房间：hs2 上一旦没有本服务器的用户留在房间里，Synapse 就丢掉这个房间的当前状态（发现 1）。空间里的人都被社群服务器移出了，频道里的人也可能早就退出了。所以 hs2 事先记下它需要的两件事，存在 `usir_retention_copies` 和 `usir_retention_dissolved` 两张表（升级脚本 `retention/migrations/001_copies.sql`）：
 
 - 每个副本属于哪个社群：每轮清除时记，本服务器的用户被别的服务器移出房间时也记。
 - 社群已经解散：解散标记从社群的服务器传来时记。
 
-两件事都在 `check_event_for_spam` 里记。Synapse 对经联邦收到的每个事件在存下之前调用它，这时房间的状态还是移出之前的。它也在 Synapse 按房间规则检查事件之前，所以模块自己核对：解散标记的发送者要在空间里，并且按空间的权限等级能写这个事件。之后的一轮清除（每小时一轮）删除这个社群的全部副本，群公告和群文件也在内；媒体部分在下一次到期检查（每 10 分钟）时，释放本服务器的用户在这个社群里的全部声明、删除文件，额度归还。
+两件事都在 `check_event_for_spam` 里记。Synapse 对经联邦收到的每个事件在存下之前调用它，这时房间的状态还是移出之前的。它也在 Synapse 按房间规则检查事件之前，所以模块自己核对：解散标记的发送者要在空间里，并且按空间的权限等级能写这个事件。之后由每小时一轮的清除来删，步骤和社群的服务器一样：第一轮就让媒体部分释放本服务器的用户在这个社群里的全部声明、删除文件、归还额度；知道解散满 10 分钟以后的一轮删除各频道的副本，连同群公告、群文件和还在里面的成员；空间的副本留 7 天。满 1 小时空间里还有本服务器的用户，就是移出的事件没有到，hs2 自己让他们退出空间。
 
 解散标记到不了的两种情形（发现 4）另有办法：对留着副本的每个社群，hs2 每天向社群的服务器取一次 `join_info`，对方答已经解散（410 `USIR_COMMUNITY_DISSOLVED`）就照收到标记处理（`usir_synapse/retention/existence.py`）。
 
@@ -43,18 +48,21 @@ G1 之前要拿到的结论：由服务账号建房、转让时对调权限，�
 
 ### 检查
 
-1. 两台服务器上的测试 `tests/e2e/wp2/test_retention.py` 的后两个，环境同验证 06（压缩时间：清除每 5 秒一轮，文件的到期检查每 5 秒一次），在提交 cab1d68 上跑。社群建在 hs1。
+1. 两台服务器上的测试 `tests/e2e/wp2/test_retention.py` 的后三个，环境同验证 06（压缩时间：一天是一秒，清除每 5 秒一轮，文件的到期检查每 5 秒一次；解散后的空间留 30 天，也就是 30 秒）。社群建在 hs1。转让的数据是 2026-12-16 在提交 cab1d68 上的，解散的是 2026-12-22 的。
    - 转让：hs1 上的群主把社群转给 hs1 上的另一名成员，hs2 上有一名成员。等两台服务器上看到的 4 个房间的权限都换好，原群主再做 7 件事：改社群设置、任命管理员、改频道清单、写入解散标记、移出成员、在群公告里发言、删除别人的消息。新群主做同样的事，外加新建一个频道、把原群主移出，最后解散。
-   - 解散：hs2 上的成员往群文件里发一个文件，群主在群公告里发言，然后解散。看 hs1 删除 4 个房间、hs2 删除 4 个副本、hs2 上的成员不再在这些房间里、文件不能再下载、账号的占用回到 0。
-2. 单元测试，模拟的 Synapse：
+   - 解散：hs2 上的成员往群文件里发一个文件，群主在群公告里发言，两人的手机各同步一次后关机，然后解散。看 hs1 和 hs2 删除 3 个频道、hs2 上的成员不再在这些房间里、文件不能再下载、账号的占用回到 0；两人的手机再同步，都看到解散标记和自己被服务账号移出；空间到期后也删掉。然后两人各登录一台新设备，开始私聊，看各自查到的是不是对方现在的全部设备。
+   - 错过解散：hs2 停着的时候 hs1 解散两个社群，再重启一次。重启丢掉了排着队要发给 hs2 的事件，和断线一小时以上一样。其中一个社群里 hs2 的成员事先已经退出。hs2 启动以后，看副本、文件和额度都清掉，成员不再在空间里。
+2. 大社群：hs1 上 5000 人、30 个频道（约 15.5 万条成员事件，验证 04 的那个社群）的社群解散，看各步要多久、内存用多少。
+3. 单元测试，模拟的 Synapse：
    - 转让：`tests/community/test_reconciler.py::test_transferring_ownership_swaps_the_two_levels_everywhere`，`tests/community/test_layer1.py::test_ownership_goes_only_to_members_of_this_server`。
-   - 社群服务器上的解散：`test_reconciler.py::test_dissolving_removes_everyone_and_deletes_the_rooms`（钩子被调用、全体成员移出、房间删除），`test_reconciler.py::test_a_kick_refused_because_the_member_just_left_counts_as_done`，`tests/community/test_http_hooks.py::test_closing_a_community_dissolves_it`，WP10 的 `tests/directory/test_submitter.py::test_dissolving_and_closing_are_submitted`（目录撤下上架）。
-   - 其他服务器上的副本：`tests/retention/test_retention.py::test_after_a_dissolution_every_copy_goes_even_once_its_state_is_gone`、`test_copies_go_when_the_community_was_dissolved`、`test_a_marker_from_someone_who_may_not_write_it_dissolves_nothing`、`test_copies_that_this_servers_users_left_stay_and_lose_their_messages_by_time`、`test_this_servers_own_communities_are_never_deleted_as_copies`。
-   - 文件：`tests/media/test_media.py::test_a_dissolved_community_releases_its_files`、`test_files_in_another_servers_community_count_and_go_with_its_copy`。
+   - 社群服务器上的解散：`test_reconciler.py::test_dissolving_removes_everyone_and_keeps_the_empty_space_for_days`（钩子被调用、频道里谁也不能再发言、全体成员移出空间、频道和空间各在什么时候删除），`test_a_dissolution_goes_on_until_everyone_is_out_of_the_space`，`test_a_removed_channel_is_emptied_and_its_room_deleted_minutes_later`，`test_a_kick_refused_because_the_member_just_left_counts_as_done`，`tests/community/test_http_hooks.py::test_closing_a_community_dissolves_it`，WP10 的 `tests/directory/test_submitter.py::test_dissolving_and_closing_are_submitted`（目录撤下上架）。
+   - 其他服务器上的副本：`tests/retention/test_retention.py::test_after_a_dissolution_the_copies_go_even_once_their_state_is_gone`、`test_users_still_in_the_space_of_a_dissolved_community_are_taken_out_of_it`、`test_the_space_of_a_community_dissolved_here_is_not_purged`、`test_a_marker_from_someone_who_may_not_write_it_dissolves_nothing`、`test_copies_that_this_servers_users_left_stay_and_lose_their_messages_by_time`、`test_this_servers_own_communities_are_never_deleted_as_copies`。
+   - 文件：`tests/media/test_media.py::test_a_dissolved_community_releases_its_files`、`test_files_in_another_servers_community_count_and_go_with_its_copy`、`test_files_in_another_servers_community_go_once_it_is_known_to_be_dissolved`。
+4. 单台真实的 Synapse 1.167.0：`tests/community/test_synapse_community.py::test_a_phone_that_was_off_learns_that_the_community_is_over`，`tests/retention/test_synapse_retention.py::test_the_rooms_of_a_dissolved_community_go_with_the_members_in_them`。
 
 ## 数据
 
-原始数据在 `tests/e2e/wp2/results/2026-12-16/e2e-retention-loose.txt`。计时从写入设置或解散标记的请求返回开始。
+原始数据：转让在 `tests/e2e/wp2/results/2026-12-16/e2e-retention-loose.txt`，解散在 `tests/e2e/wp2/results/2026-12-22/` 的 `e2e-dissolve.txt` 和 `dissolve-5000.jsonl`。计时从写入设置或解散标记的请求返回开始。
 
 ### 转让（验收标准 5）
 
@@ -66,31 +74,58 @@ G1 之前要拿到的结论：由服务账号建房、转让时对调权限，�
 
 ### 解散（验收标准 6）
 
+两台服务器，压缩时间：
+
 | 检查 | 解散后多久 |
 | --- | --- |
-| hs1 删除 4 个房间 | 2.3 秒 |
-| hs2 删除 4 个副本（包括群公告和群文件），hs2 的成员不再在其中 | 3.3 秒 |
-| hs2 删除 hs2 的成员发在群文件里的文件 | 10.9 秒 |
-| hs2 上这个账号的占用回到 0 | 随后 |
+| hs1 删除 3 个频道 | 2.2 秒 |
+| hs2 删除 3 个频道的副本（包括群公告和群文件），hs2 的成员不再在其中 | 3.2 秒 |
+| hs2 删除 hs2 的成员发在群文件里的文件，账号的占用回到 0 | 3.2 秒 |
+| 两人的手机再同步，都看到解散标记和自己被服务账号移出 | 是 |
+| hs1、hs2 删除空间 | 32.3 秒、32.8 秒 |
+| 两人各登录新设备以后开始私聊，查到的是对方现在的全部设备 | 是 |
 
-这是压缩时间下的数。正式的设置下，hs2 在解散后的下一轮清除删除副本（最多 1 小时），再在下一次到期检查释放文件（最多再 10 分钟）。
+| 错过解散 | hs2 恢复后多久 |
+| --- | --- |
+| hs2 删除两个社群的 6 个频道的副本 | 15.6 秒 |
+| hs2 的成员不再在空间里（在手机看来是自己退出的），文件删除，占用回到 0 | 随后 |
+| hs2 删除两个空间的副本 | 45.1 秒 |
+
+正式的设置下，hs1 在解散 10 分钟后的下一次检查（每 10 分钟一次）删除频道；hs2 在下一轮清除（每小时一轮）删除文件，在知道解散满 10 分钟以后的一轮删除频道的副本，所以最多 1 小时 10 分钟；空间都是 7 天。
+
+大社群：5000 人、30 个频道、15.5 万条成员事件，其中 1 人在 hs2；hs1 上共 213 个社群。hs2 的清除改成每 10 分钟一轮，免得等一小时；空间留 7 天，没有等它删除。
+
+| 步骤 | 解散后多久 |
+| --- | --- |
+| 30 个频道都不能再发言 | 9.8 秒 |
+| 全体成员移出空间，在 hs2 上也看得到 | 14 分 20 秒，每人 0.17 秒 |
+| hs2 上 30 个频道的副本全部删除 | 16 分 17 秒。删除本身 74 秒，每个频道 3.1 到 5.8 秒，两个同时进行（同一台机器上在跑模块的测试） |
+| hs1 上 30 个频道全部删除 | 21 分 14 秒。删除本身 84 秒，每个频道 2.3 到 3.3 秒，一个接一个 |
+| Synapse 的内存最高，hs1 / hs2 | 373 / 431 MiB |
+
+hs1 删除频道的时候，在别的房间里发一条消息 40 到 89 毫秒，中位数 47 毫秒。原来的做法在同一个社群上只跑了一分钟，移出 496 次，按这个速度做完 15.5 万次要 5.4 小时。
 
 ## 发现和处理
 
-1. **没有本服务器用户的房间，Synapse 会丢掉它的当前状态。** 最后一个本服务器的用户离开房间后，Synapse 删除这个房间的当前状态，只留房间的建立者。社群服务器解散时先移出全体成员，所以 hs2 收到解散标记、要删副本时，已经认不出哪些房间属于这个社群。早先的实现在端到端测试里能通过，靠的是副本类别 10 分钟的缓存；缓存没有命中的一次，hs2 没有删除副本，测试超时失败。现在改为在状态还在时把需要的东西记进库里（见“做法”），模拟的 Synapse 也照这个行为丢状态，回归测试 `test_after_a_dissolution_every_copy_goes_even_once_its_state_is_gone`。
+1. **没有本服务器用户的房间，Synapse 会丢掉它的当前状态。** 最后一个本服务器的用户离开房间后，Synapse 删除这个房间的当前状态，只留房间的建立者。社群服务器解散时移出全体成员，所以 hs2 收到解散标记、要删副本时，已经认不出哪些房间属于这个社群。早先的实现在端到端测试里能通过，靠的是副本类别 10 分钟的缓存；缓存没有命中的一次，hs2 没有删除副本，测试超时失败。现在改为在状态还在时把需要的东西记进库里（见“做法”），模拟的 Synapse 也照这个行为丢状态，回归测试 `test_after_a_dissolution_the_copies_go_even_once_their_state_is_gone`。
 2. **另一台服务器可能先删了副本。** hs2 看到解散标记就可能删副本，它的成员随之退出；hs1 的对账器再移出这名成员时得到 403，以前记成警告并重试。现在对方已经不在房间里时算作完成，回归测试 `test_a_kick_refused_because_the_member_just_left_counts_as_done`。
 3. **解散标记要自己核对写入者。** `check_event_for_spam` 在 Synapse 按房间规则检查事件之前调用，所以模块只认空间里有权限写解散标记的人写的标记；不在空间里的人、权限不够的成员写的都不算，回归测试 `test_a_marker_from_someone_who_may_not_write_it_dissolves_nothing`。
-4. **解散时连不上的服务器留下副本。** 社群服务器移出全体成员后马上删除房间。解散时连不上的那台服务器恢复以后，已经收不到这些房间的事件，副本和它的用户上传的文件都留着，在那台服务器上的成员看来社群还在，只是收不到别人的消息。成员在解散前就都退出了的服务器也一样，看不到解散。第三阶段已改（issue #137 里提的做法）：留着副本的服务器每天经公开接口 `join_info` 问一次社群的服务器，启动后也很快问一次，答已经解散就在下一轮清除删掉副本，文件随后释放。社群的服务器长期保留解散的记录，什么时候问都答得出。只认“已经解散”这一种回答：对方连不上，或者答不认识这个社群（比如那台服务器重装过），都不删，因为别的服务器上的成员可能还在里面聊天。不打交道的服务器不问。一次最多问 20 个社群，一分钟一次，等得最久的先问；同一台服务器这次没有回答，它的其他社群下次再问。两台服务器上的测试 `tests/e2e/wp2/test_retention.py::test_a_server_that_missed_the_dissolution_drops_its_copies_after_asking` 把两种情形都走一遍：hs2 停着的时候 hs1 解散两个社群，其中一个社群里 hs2 的成员事先已经退出，hs2 启动以后副本、文件和额度都清掉。
+4. **解散时连不上的服务器留下副本。** 断线不久的服务器恢复以后，社群的服务器把排着队的事件补发给它，解散标记和移出都能到。断线一小时以上，或者社群的服务器在这期间重启过，队列就没有了：Synapse 只补发每个房间的最后一个事件，之前的要那台服务器自己来问，而它的用户都已经被移出，社群的服务器拒绝回答（403）。解散标记和移出从此到不了，副本和它的用户上传的文件都留着，在那台服务器上的成员看来社群还在，只是收不到别人的消息。成员在解散前就都退出了的服务器也一样，看不到解散。第三阶段已改（issue #137 里提的做法）：留着副本的服务器每天经公开接口 `join_info` 问一次社群的服务器，启动后也很快问一次，答已经解散就在下一轮清除删掉副本，文件随后释放。社群的服务器长期保留解散的记录，什么时候问都答得出。只认“已经解散”这一种回答：对方连不上，或者答不认识这个社群（比如那台服务器重装过），都不删，因为别的服务器上的成员可能还在里面聊天。不打交道的服务器不问。一次最多问 20 个社群，一分钟一次，等得最久的先问；同一台服务器这次没有回答，它的其他社群下次再问。两台服务器上的测试 `tests/e2e/wp2/test_retention.py::test_a_server_that_missed_the_dissolution_drops_its_copies_after_asking` 把两种情形都走一遍：hs2 停着的时候 hs1 解散两个社群，其中一个社群里 hs2 的成员事先已经退出，hs2 启动以后副本、文件和额度都清掉。
 5. **原群主留在社群里。** 转让后原群主是普通成员，可以自己退出；转让本身只改权限，不改成员。
+6. **没有在同步的手机，永远不知道社群解散了。** 原来的做法是移出全体成员后马上删除全部房间。Synapse 1.167.0 只在房间还在的时候，才在同步里说“你被移出了”；房间删掉以后，同步里什么都没有，既没有解散标记，也没有移出。所以解散那一刻手机锁着屏、关着机或者没有网络的人，以后再打开，社群看起来还在，只是发不出消息（WP6 从 CI 的失败里也查到了，#526）。现在空间留 7 天。空间的副本也不再按时间清除：它里面没有消息，清除只会把“你被移出了”从还没有上线的手机眼前拿走，社群没有解散、只是把人移出时也一样。超过 7 天没有同步的手机看不到标记，由 App 问自己的服务器还在哪些房间，再用社群预览问社群的服务器，答 410 就是解散了。
+7. **把每个人从每个频道移出要几个小时。** 移出一个人在大房间里要 0.13 秒左右，同一个房间里的只能一个接一个。原来的做法要移出成员数乘频道数那么多次，在 5000 人、30 个频道的社群里是 15.5 万次，按量到的速度（头一分钟 496 次）要 5.4 小时，这期间后面的频道还能照常发言。现在每个频道只发一个权限事件，10 秒以后全部频道都不能发言；成员只从空间移出一遍，14 分钟；频道连同成员一起删，全部做完 21 分钟。代价是手机收不到移出各频道的事件，要凭空间里的解散标记把频道都当作没有了，WP6 的核心库本来就是这样做的。
+8. **清除房间时，Synapse 不丢掉它记着的设备名单。** 服务器替自己的用户记着别的服务器上的人有哪些设备，靠对方的服务器告诉它变化；两台服务器不再有共同的房间，对方就不再告诉，所以 Synapse 在有人退出房间时检查一遍，把没有共同房间的人的名单作废。直接清除房间跳过了这一步：两个人只在这一个社群里认识，社群解散后其中一人换了手机，再开始私聊，对方按旧名单加密，新手机解不开。模块在清除之后自己补上这一步。两台服务器的测试把这一步去掉就失败：hs1 查到的是 hs2 上那个人原来的设备。
+9. **错过解散的手机看到的是“自己退出了”。** 自己的服务器错过了解散（发现 4）时，是那台服务器让自己的用户退出空间的，它没有解散标记可以给手机看。App 看到自己不知道为什么不在社群里了，同样用社群预览问。
 
 ## 结论
 
 通过，不需要改用备选方案（转让时换一批新房间）。
 
 - 房间由服务账号建立，转让就是对调两人的权限：两台服务器上看到的空间和全部频道 1.2 秒内都换好，原群主的 7 种管理操作都被拒绝，新群主都能做，之后新建的频道也跟着新群主。转让给其他服务器的成员在写入时就被拒绝。
-- 解散后社群服务器移出全体成员、删除全部房间、调用目录下架的钩子；另一台有成员参与的 U社 服务器删除全部副本，群公告和群文件也在内，并删除它的用户上传的文件、归还额度。被修改过的服务器无法强制，需求文档已经写明。
+- 解散后马上谁也不能再发言，社群从目录下架，全体成员移出空间；频道连同消息、文件和成员 10 分钟后删除，空间 7 天后删除，5000 人、30 个频道的社群也一样。另一台有成员参与的 U社 服务器照同样的步骤删除全部副本，群公告和群文件也在内，并删除它的用户上传的文件、归还额度，错过了解散的也会自己问到。被修改过的服务器无法强制，需求文档已经写明。
+- 7 天里同步过的手机都能从空间里知道社群解散了。
 
-对其他工作包的影响：WP6 的 App 转让时只列出账号在同一台服务器上的成员（写入时也会被拒），解散写入解散标记；解散后房间从服务器上消失，手机上已有的内容由 App 的存档保留（R06-22）。WP10 的目录经 `community_dissolved` 撤下上架，已经接好。
+对其他工作包的影响：WP6 的 App 转让时只列出账号在同一台服务器上的成员（写入时也会被拒），解散写入解散标记；在空间里看到标记，就当频道都没有了；没有标记又不在社群里了，用社群预览问；手机上已有的内容由 App 的存档保留（R06-22）。WP10 的目录经 `community_dissolved` 撤下上架，已经接好。
 
 ## 复现命令
 

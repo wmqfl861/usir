@@ -344,10 +344,7 @@ def test_an_admin_of_the_other_server_takes_an_application_from_there(
 
 def to_device(user: User, since: str | None) -> tuple[list[dict[str, Any]], dict[str, Any], str]:
     """One incremental sync: the to-device messages, the rooms and the next token."""
-    path = "/_matrix/client/v3/sync?timeout=0"
-    if since is not None:
-        path += f"&since={q(since)}"
-    body = user.ok("GET", path)
+    body = user.sync(since)
     return body.get("to_device", {}).get("events", []), body.get("rooms", {}), body["next_batch"]
 
 

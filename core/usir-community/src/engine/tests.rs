@@ -20,6 +20,7 @@ use futures::stream::BoxStream;
 use serde_json::json;
 use usir_testkit::archive::MemoryArchive;
 use usir_testkit::clock::ManualClock;
+use usir_testkit::identity::{FakeIdentity, FakeIdentityNetwork};
 use usir_testkit::matrix::{FakeMatrix, FakeMatrixClient};
 use usir_testkit::platform::SeededRng;
 use usir_types::archive::{ArchiveChange, ConversationRecord, MessageRecord, Window};
@@ -38,6 +39,7 @@ use crate::invites::CHAT_FALLBACK_AFTER;
 use crate::roles::Role;
 use crate::view::{CommunityState, Hint, HistoryAccess, SinceJoinedReason};
 
+mod identity;
 mod manage;
 
 const SERVER: &str = "hs1.usir.test";
@@ -66,6 +68,8 @@ fn channel_list(channels: &[(&str, &str, &str, u32)]) -> serde_json::Value {
 /// One community on the fake server, with its service account and owner.
 struct Community {
     server: FakeMatrix,
+    /// The profiles and secret storages of its accounts.
+    identities: FakeIdentityNetwork,
     clock: Arc<ManualClock>,
     service: FakeMatrixClient,
     owner: FakeMatrixClient,
@@ -150,6 +154,7 @@ impl Community {
         server.force_join(&space, &user("owner")).unwrap();
         let mut community = Self {
             server,
+            identities: FakeIdentityNetwork::new(),
             clock,
             service,
             owner,
@@ -243,12 +248,7 @@ impl Community {
 
     async fn member(&self, localpart: &str) -> Member {
         let client = self.server.logged_in_client(localpart).await;
-        Member::new(
-            Arc::new(client),
-            Arc::new(MemoryArchive::new()),
-            self.clock.clone(),
-            user(localpart),
-        )
+        Member::new(self, client, Arc::new(MemoryArchive::new()), user(localpart))
     }
 
     /// The server shows `room` as the channel `key`, whoever made it.
@@ -310,12 +310,7 @@ impl Community {
     /// cross-signing set up and the community followed.
     async fn owner_app(&self) -> Member {
         self.owner.bootstrap_cross_signing().await.unwrap();
-        let owner = Member::new(
-            Arc::new(self.owner.clone()),
-            Arc::new(MemoryArchive::new()),
-            self.clock.clone(),
-            user("owner"),
-        );
+        let owner = Member::new(self, self.owner.clone(), Arc::new(MemoryArchive::new()), user("owner"));
         owner.engine.adopt(self.here()).await.unwrap();
         owner
     }
@@ -337,12 +332,7 @@ impl Community {
             inner: client,
             knobs: knobs.clone(),
         };
-        let member = Member::new(
-            Arc::new(client),
-            Arc::new(MemoryArchive::new()),
-            self.clock.clone(),
-            user(localpart),
-        );
+        let member = Member::new(self, client, Arc::new(MemoryArchive::new()), user(localpart));
         (member, knobs)
     }
 
@@ -350,12 +340,7 @@ impl Community {
     async fn cross_signed_member(&self, localpart: &str) -> Member {
         let client = self.server.logged_in_client(localpart).await;
         client.bootstrap_cross_signing().await.unwrap();
-        Member::new(
-            Arc::new(client),
-            Arc::new(MemoryArchive::new()),
-            self.clock.clone(),
-            user(localpart),
-        )
+        Member::new(self, client, Arc::new(MemoryArchive::new()), user(localpart))
     }
 
     /// A new member who applied and whom `approver`'s app approved.
@@ -376,12 +361,7 @@ impl Community {
             inner: self.server.logged_in_client(localpart).await,
             knobs: knobs.clone(),
         };
-        let member = Member::new(
-            Arc::new(client),
-            Arc::new(MemoryArchive::new()),
-            self.clock.clone(),
-            user(localpart),
-        );
+        let member = Member::new(self, client, Arc::new(MemoryArchive::new()), user(localpart));
         (member, knobs)
     }
 }
@@ -389,22 +369,61 @@ impl Community {
 /// One member's device with its engine.
 struct Member {
     client: Arc<dyn MatrixGateway>,
+    identity: Arc<FakeIdentity>,
     archive: Arc<MemoryArchive>,
     engine: Engine,
     id: UserId,
 }
 
+/// A device of the fake server, with what it checks identities with: the
+/// client itself, also where a [`Flaky`] one stands in front of it.
+trait Device: MatrixGateway + 'static {
+    fn client(&self) -> FakeMatrixClient;
+}
+
+impl Device for FakeMatrixClient {
+    fn client(&self) -> FakeMatrixClient {
+        self.clone()
+    }
+}
+
+impl Device for Flaky {
+    fn client(&self) -> FakeMatrixClient {
+        self.inner.clone()
+    }
+}
+
 impl Member {
-    fn new(client: Arc<dyn MatrixGateway>, archive: Arc<MemoryArchive>, clock: Arc<ManualClock>, id: UserId) -> Self {
+    fn new(community: &Community, device: impl Device, archive: Arc<MemoryArchive>, id: UserId) -> Self {
+        let identity = FakeIdentity::new(
+            &community.identities,
+            Arc::new(device.client()),
+            community.clock.clone(),
+            Arc::new(SeededRng::new(8)),
+        );
+        Self::knowing(community, device, Arc::new(identity), archive, id)
+    }
+
+    /// The same with what the device knows of others' identities.
+    fn knowing(
+        community: &Community,
+        device: impl Device,
+        identity: Arc<FakeIdentity>,
+        archive: Arc<MemoryArchive>,
+        id: UserId,
+    ) -> Self {
+        let client: Arc<dyn MatrixGateway> = Arc::new(device);
         let engine = Engine::new(
             client.clone(),
+            identity.clone(),
             archive.clone(),
-            clock,
+            community.clock.clone(),
             Arc::new(SeededRng::new(7)),
             id.clone(),
         );
         Self {
             client,
+            identity,
             archive,
             engine,
             id,
@@ -441,10 +460,11 @@ impl Member {
             inner: client,
             knobs: knobs.clone(),
         };
-        Member::new(
-            Arc::new(client),
+        Member::knowing(
+            community,
+            client,
+            self.identity.clone(),
             self.archive.clone(),
-            community.clock.clone(),
             self.id.clone(),
         )
     }
@@ -524,8 +544,9 @@ struct Knobs {
     history_tries: Arc<AtomicU32>,
     /// History invites that went out.
     history_invites: Arc<AtomicU32>,
-    /// The server does not answer when asked for the state of a room, and
-    /// leaves it out of its syncs, also for a room just joined.
+    /// The server does not answer when asked for the state or the members of
+    /// a room, and leaves state out of its syncs, also for a room just
+    /// joined.
     state_unreadable: Arc<AtomicBool>,
     /// The state of the space that the device has from its last sync, by
     /// event type, where the server has a newer one ([`Knobs::hold`]).
@@ -780,6 +801,9 @@ impl MatrixGateway for Flaky {
         self.inner.room_creator(room).await
     }
     async fn members(&self, room: &RoomId) -> usir_types::Result<Vec<RoomMember>> {
+        if self.knobs.state_unreadable.load(Ordering::SeqCst) {
+            return Err(usir_types::UsirError::network("read members: timed out"));
+        }
         self.inner.members(room).await
     }
     async fn set_key_rule(&self, room: &RoomId, rule: KeyRule) -> usir_types::Result<()> {
@@ -963,12 +987,7 @@ async fn an_approved_applicant_accepts_the_invitations_in_order() {
     carol.engine.apply(c.here(), Some("想一起读书")).await.unwrap();
     assert_eq!(carol.view(&c).state, CommunityState::Applied);
     // The owner sees the application with its answer, and approves it.
-    let owner = Member::new(
-        Arc::new(c.owner.clone()),
-        Arc::new(MemoryArchive::new()),
-        c.clock.clone(),
-        user("owner"),
-    );
+    let owner = Member::new(&c, c.owner.clone(), Arc::new(MemoryArchive::new()), user("owner"));
     owner.engine.adopt(c.here()).await.unwrap();
     assert_eq!(owner.view(&c).applications, 1);
     // The answer goes out as it is, as the reason of the knock.
@@ -1163,6 +1182,35 @@ async fn a_restart_reads_the_archive_and_sets_the_key_rules_again() {
     // Not in this channel, so no rule for it.
     assert_eq!(erin.rule(&c, "talk"), None);
     assert!(matches!(erin.access(&c, "talk"), ChannelAccess::Waiting { .. }));
+}
+
+/// After going back to an earlier version of the app: what a later one kept
+/// stays for it.
+#[tokio::test]
+async fn a_record_of_a_later_version_is_left_alone() {
+    let c = Community::new("approval").await;
+    let erin = c.member("erin").await;
+    erin.engine.apply(c.here(), None).await.unwrap();
+    let (key, bytes) = erin
+        .archive
+        .records(ARCHIVE_MODULE, RECORD_PREFIX)
+        .await
+        .unwrap()
+        .remove(0);
+    let mut record: Value = serde_json::from_slice(&bytes).unwrap();
+    record["v"] = json!(RECORD_VERSION + 1);
+    let later = serde_json::to_vec(&record).unwrap();
+    let set = Mutation::SetRecord {
+        module: ARCHIVE_MODULE.to_owned(),
+        key: key.clone(),
+        value: Some(later.clone()),
+    };
+    erin.archive.commit(vec![set]).await.unwrap();
+
+    let erin = erin.restart(&c).await;
+    assert_eq!(erin.engine.start().await.unwrap(), []);
+    assert_eq!(erin.engine.communities(), []);
+    assert_eq!(erin.archive.record(ARCHIVE_MODULE, &key).await.unwrap(), Some(later));
 }
 
 #[tokio::test]
@@ -1457,10 +1505,13 @@ async fn a_direct_chat_new_in_the_archive_is_no_channel_either() {
     }
 }
 
-/// [`MemoryArchive`] whose conversations cannot be read while `broken`.
+/// [`MemoryArchive`] whose conversations cannot be read while `broken`, and
+/// do not come while `stuck`.
+#[derive(Default)]
 struct Unreadable {
     inner: Arc<MemoryArchive>,
     broken: Arc<AtomicBool>,
+    stuck: Arc<AtomicBool>,
 }
 
 #[async_trait]
@@ -1474,6 +1525,9 @@ impl Archive for Unreadable {
     async fn conversations(&self) -> usir_types::Result<Vec<ConversationRecord>> {
         if self.broken.load(Ordering::SeqCst) {
             return Err(UsirError::internal("the archive cannot be read"));
+        }
+        if self.stuck.load(Ordering::SeqCst) {
+            futures::future::pending::<()>().await;
         }
         self.inner.conversations().await
     }
@@ -1528,9 +1582,17 @@ async fn no_key_rule_is_set_while_the_archive_cannot_be_read() {
         let archive = Unreadable {
             inner: bob.archive.clone(),
             broken: broken.clone(),
+            ..Unreadable::default()
         };
         let rng = Arc::new(SeededRng::new(7));
-        let engine = Engine::new(bob.client.clone(), Arc::new(archive), c.clock.clone(), rng, bob.id);
+        let engine = Engine::new(
+            bob.client.clone(),
+            bob.identity.clone(),
+            Arc::new(archive),
+            c.clock.clone(),
+            rng,
+            bob.id,
+        );
         assert_eq!(engine.start().await.unwrap_err().kind, ErrorKind::Internal);
         for room in c.rooms.values() {
             assert_eq!(bob.client.key_rule(room), None, "{mode}");
@@ -1992,12 +2054,7 @@ async fn the_archive_keeps_the_community_while_the_server_is_away() {
     let before = alice.view(&c);
 
     // A client with no session cannot read the space: as if offline.
-    let offline = Member::new(
-        Arc::new(c.server.client()),
-        alice.archive.clone(),
-        c.clock.clone(),
-        alice.id.clone(),
-    );
+    let offline = Member::new(&c, c.server.client(), alice.archive.clone(), alice.id.clone());
     offline.engine.start().await.unwrap();
     assert_eq!(offline.view(&c), before);
     // The record keeps the member and the owner, not the other ordinary
@@ -2358,12 +2415,7 @@ async fn ordinary_members_get_handles_and_no_account_ids() {
     assert_eq!(alice.engine.members(&c.space).unwrap()[0].handle, handles[0]);
     assert_eq!(alice.engine.member(&RoomId::new("!other"), &handles[0]), None);
 
-    let owner = Member::new(
-        Arc::new(c.owner.clone()),
-        Arc::new(MemoryArchive::new()),
-        c.clock.clone(),
-        user("owner"),
-    );
+    let owner = Member::new(&c, c.owner.clone(), Arc::new(MemoryArchive::new()), user("owner"));
     owner.engine.adopt(c.here()).await.unwrap();
     let list = owner.engine.members(&c.space).unwrap();
     assert!(list.iter().all(|m| m.user_id.is_some()));
@@ -2826,6 +2878,28 @@ async fn only_reviewers_approve_and_only_applications() {
     assert_eq!(refused.kind, ErrorKind::Forbidden);
     let refused = carol.engine.invite(&c.space, &erin, &()).await.unwrap_err();
     assert_eq!(refused.kind, ErrorKind::Forbidden);
+}
+
+#[tokio::test]
+async fn neither_a_member_nor_somebody_banned_is_invited() {
+    for mode in ["approval", "open"] {
+        let c = Community::new(mode).await;
+        let owner = c.owner_app().await;
+        let erin = c.cross_signed_member("erin").await;
+        c.server.force_join(&c.space, &erin.id).unwrap();
+        let dave = c.cross_signed_member("dave").await;
+        c.owner.ban(&c.space, &dave.id, None).await.unwrap();
+        owner.settle().await;
+        let refused = [
+            (&erin.id, "USIR_COMMUNITY_ALREADY_MEMBER"),
+            (&owner.id, "USIR_COMMUNITY_ALREADY_MEMBER"),
+            (&dave.id, "USIR_COMMUNITY_BANNED"),
+        ];
+        for (id, code) in refused {
+            let e = owner.engine.invite(&c.space, id, &()).await.unwrap_err();
+            assert_eq!((e.kind, e.code.as_str()), (ErrorKind::Conflict, code), "{mode}");
+        }
+    }
 }
 
 #[tokio::test]

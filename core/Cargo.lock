@@ -120,6 +120,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "33ca55ee147b1926dbea904f50fe4902494e97bc742205abbbf10c709e43815f"
 
 [[package]]
+name = "argon2"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "134c52ddac6d63c576bef8168db10c83c49c26444ecbc68060fef078925a901c"
+dependencies = [
+ "base64ct",
+ "blake2",
+ "cpufeatures 0.3.2",
+ "zeroize",
+]
+
+[[package]]
 name = "arrayvec"
 version = "0.7.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4877,13 +4889,16 @@ name = "usir-community"
 version = "0.0.0"
 dependencies = [
  "async-trait",
+ "base64 0.23.1",
  "futures",
+ "getrandom 0.4.4",
  "reqwest",
  "serde",
  "serde_json",
  "tempfile",
  "tokio",
  "usir-matrix",
+ "usir-security",
  "usir-testkit",
  "usir-types",
 ]
@@ -4981,6 +4996,7 @@ dependencies = [
 name = "usir-security"
 version = "0.0.0"
 dependencies = [
+ "argon2",
  "async-trait",
  "base64 0.23.1",
  "chacha20poly1305",

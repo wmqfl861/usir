@@ -372,10 +372,42 @@ def test_reachability_comes_from_a_probe_through_the_federation_client(synapse: 
     assert (status, answer["errcode"]) == (400, "M_INVALID_PARAM")
 
 
-#: Synapse 1.167 fails a sync while it deletes a room the user was removed from a moment
-#: before, as after a dissolution: 404 when the event of the removal is gone, 500 when its
-#: state is. An app syncs again, and so does the inbox, this many times in a row.
-FAILED_SYNCS = 10
+def sync(user: User, since: str | None) -> dict[str, Any]:
+    path = "/_matrix/client/v3/sync?timeout=0"
+    if since is not None:
+        path += f"&since={q(since)}"
+    status, body = user.call("GET", path)
+    assert status == 200, body
+    return dict(body)
+
+
+def test_a_phone_that_was_off_learns_that_the_community_is_over(synapse: Synapse) -> None:
+    owner, member = login(synapse, "founder"), login(synapse, "sleeper")
+    space_id, channels = create(owner)
+    rooms = {space_id, *channels.values()}
+    assert member.call("POST", f"/_matrix/client/v3/join/{q(space_id)}", {})[0] == 200
+    wait_for("the member in every channel", lambda: rooms <= member.joined_rooms() or None)
+    since = sync(member, None)["next_batch"]
+
+    dissolved = {"v": 1, "dissolved_ts": int(time.time() * 1000)}
+    assert owner.put_state(space_id, f"{NS}.community.dissolved", "", dissolved)[0] == 200
+    wait_for(
+        "everyone out of the space",
+        lambda: space_id not in owner.joined_rooms() | member.joined_rooms() or None,
+    )
+    for user in (owner, member):
+        assert user.send_text(channels["general"], "还有人吗")[0] == 403
+    # Synapse 1.167 tells of a removal only as long as it has the room.
+    left = sync(member, since)["rooms"]["leave"]
+    assert set(left) == {space_id}
+    events = left[space_id]["state"]["events"] + left[space_id]["timeline"]["events"]
+    now = {(e["type"], e["state_key"]): e for e in events}
+    assert now[(f"{NS}.community.dissolved", "")]["content"] == dissolved
+    removal = now[("m.room.member", member.user_id)]
+    assert (removal["content"]["membership"], removal["sender"]) == ("leave", SERVICE)
+    # The space was open to everyone; nobody comes back into it.
+    status, body = member.call("POST", f"/_matrix/client/v3/join/{q(space_id)}", {})
+    assert status == 403, body
 
 
 class Inbox:
@@ -385,18 +417,9 @@ class Inbox:
         self.user = user
         self.since: str | None = None
         self.events: list[dict[str, Any]] = []
-        self.failed = 0
 
     def read(self) -> list[dict[str, Any]]:
-        path = "/_matrix/client/v3/sync?timeout=0"
-        if self.since is not None:
-            path += f"&since={q(self.since)}"
-        status, body = self.user.call("GET", path)
-        if status in (404, 500) and self.failed < FAILED_SYNCS:
-            self.failed += 1
-            return self.events
-        assert status == 200, body
-        self.failed = 0
+        body = sync(self.user, self.since)
         self.since = body["next_batch"]
         self.events += body.get("to_device", {}).get("events", [])
         return self.events
@@ -458,7 +481,7 @@ def test_refused_banned_and_dissolved_applications_are_told_to_the_applicant(
     ]
     # Nothing for the withdrawal (the two above are all) nor for the one let in.
     assert [e for e in other_inbox.read() if e["type"].startswith(f"{NS}.community.")] == []
-    # Dissolved while waiting: the reconciler removes the applicant, then the rooms.
+    # Dissolved while waiting: the reconciler takes the applicant out like the members.
     later, _ = create(owner, name="解散会", join_mode="approval")
     waiting = login(synapse, "waiting")
     assert waiting.call("POST", f"/_matrix/client/v3/knock/{q(later)}", {})[0] == 200
