@@ -18,6 +18,10 @@ hs2's backend gets that report too. Not forwarded, hs2 gets neither. A forged
 announcement in hs1's name is dropped: hs1 knows no such report. bob's second community
 is listed: alice's reports of it go into the directory's queue too, forwarded or not,
 fetched back from hs1, and a forged announcement to the directory is dropped as well.
+One of them cites messages that bob sent with a changed client, so that a server could
+fail on them although every app shows them: written another way than Megolm does, with
+a byte that is not UTF-8 and a U+0000; nearly as long as an event can be; nested very
+deep. hs1, hs2 and the directory all keep the report, and what the messages say.
 Before sending, the app's preview of the recipients lists the same servers the reports
 went to. (That a pickup token works once is checked by the module's tests,
 tests/governance/test_handover.py, and the directory's,
@@ -25,6 +29,7 @@ server/directory/tests/reports.rs.)
 """
 
 import atexit
+import base64
 import datetime
 import json
 import secrets
@@ -144,6 +149,23 @@ def handed_over(report_id, want, tries=30):
             break
         time.sleep(0.5)
     return seen
+
+
+def written_oddly(ciphertext):
+    """The same message as a changed client can send it: the index of another message
+    first, its own fields in the other order, and between them a field that nobody
+    knows. The MAC and the signature cover the usual way to write it, so apps open it."""
+    data = base64.b64decode(ciphertext + "=" * (-len(ciphertext) % 4))
+    version, index, encrypted, end = data[:1], data[1:3], data[3:-72], data[-72:]
+    data = version + b"\x08\x7f" + encrypted + b"\x1a\x03abc" + index + end
+    return base64.b64encode(data).decode("ascii").rstrip("=")
+
+
+def nested(levels):
+    value = "x"
+    for _ in range(levels):
+        value = {"deeper": value}
+    return value
 
 
 tag = str(time.time_ns())
@@ -278,7 +300,29 @@ for room in (listed, listed_chat):
     need("alice joins bob's second community", st, res)
 need("the directory lists it", 200 if directory_lists(listed) else 0, {})
 spam = send(HS2, bob, listed_chat, f"目录里的广告 {tag}")
-need("bob's message reaches hs1", 200 if arrives(HS1, alice, listed_chat, spam) else 0, {})
+crafted = megolm_session(
+    listed_chat,
+    [
+        f"坏字节\udcff和空字符\x00 {tag}",
+        f"{tag} " + "长" * 15_700,
+        {"msgtype": "m.text", "body": f"很深 {tag}", "org.example.deep": nested(100)},
+    ],
+)
+crafted["ciphertexts"][0] = written_oddly(crafted["ciphertexts"][0])
+keys += crafted["message_keys"]
+crafted_events = [send_encrypted(HS2, bob, listed_chat, crafted, i) for i in range(3)]
+need(
+    "bob's messages reach hs1",
+    200 if all(arrives(HS1, alice, listed_chat, e) for e in [spam, *crafted_events]) else 0,
+    {},
+)
+#: What every app shows of them, and the reports with them.
+said = [
+    f"目录里的广告 {tag}",
+    f"坏字节\ufffd和空字符\x00 {tag}",
+    f"{tag} " + "长" * 15_700,
+    f"很深 {tag}",
+]
 listed_target = {"kind": "community", "community": {"server_name": TWO, "space_id": listed}}
 listed_comment = f"上架的社群发广告 {tag}"
 st, res = report(
@@ -287,11 +331,27 @@ st, res = report(
         "target": listed_target,
         "reason": "spam",
         "comment": listed_comment,
-        "evidence": [{"type": "room", "room_id": listed_chat, "event_ids": [spam]}],
+        "evidence": [
+            {"type": "room", "room_id": listed_chat, "event_ids": [spam]},
+            {
+                "type": "megolm",
+                "room_id": listed_chat,
+                "events": [
+                    {"event_id": e, "message_key": k}
+                    for e, k in zip(crafted_events, crafted["message_keys"], strict=True)
+                ],
+            },
+        ],
     },
     alice,
 )
 listed_report = res.get("report_id", "")
+statuses = [(e.get("event_id"), e.get("status")) for e in res.get("evidence", [])]
+check(
+    "hs1 opens what bob sent with a changed client",
+    statuses == [(e, "verified") for e in [spam, *crafted_events]],
+    statuses or got(st, res),
+)
 st2, res2 = report({"v": 1, "target": listed_target, "reason": "scam", "forward": False}, alice)
 listed_kept = res2.get("report_id", "")
 check(
@@ -329,7 +389,11 @@ check(
         (e.get("event_id"), e.get("status"), e.get("verified_by"), e.get("content", {}).get("body"))
         for e in queued_report.get("evidence", [])
     ]
-    == [(spam, "verified", ONE, f"目录里的广告 {tag}")]
+    # PostgreSQL keeps no U+0000 in JSON.
+    == [
+        (e, "verified", ONE, body.replace("\x00", "\ufffd"))
+        for e, body in zip([spam, *crafted_events], said, strict=True)
+    ]
     and alice_id not in json.dumps(queued),
     "",
 )
@@ -348,10 +412,23 @@ check(
     ],
     "",
 )
+listed_copy = handed_to_hs2(listed_report)
 check(
     "hs2 has the forwarded one only",
-    handed_to_hs2(listed_report) is not None and handed_to_hs2(listed_kept, tries=1) is None,
+    listed_copy is not None and handed_to_hs2(listed_kept, tries=1) is None,
     "",
+)
+listed_copy = listed_copy or {}
+evidence = [
+    (e.get("event_id"), e.get("status"), e.get("verified_by"))
+    for e in listed_copy.get("evidence", [])
+]
+st, res = admin(HS2, "POST", f"/reports/{listed_copy.get('report_id', 'r_x')}/decrypt")
+shown = [e.get("content", {}).get("body") for e in res.get("evidence", [])] if st == 200 else []
+check(
+    "hs2 opens bob's messages, too, and its operator sees what they say",
+    evidence == [(e, "verified", TWO) for e in [spam, *crafted_events]] and shown == said,
+    (evidence, got(st, res)),
 )
 forged_listed = "r_" + secrets.token_urlsafe(16)[:22]
 st, res = req(
@@ -438,7 +515,7 @@ rows = psql("hs2-db", "synapse", "synapse", "SELECT r::text FROM usir_governance
 check("hs2's database has the reports", report_id in rows and dm_report in rows, "rows missing")
 check(
     "hs2's database has neither alice's account nor the message keys nor the content",
-    not any(s in rows for s in [alice_id, *keys, *bodies, f"你给我等着 {tag}"]),
+    not any(s in rows for s in [alice_id, *keys, *bodies, *said, f"你给我等着 {tag}"]),
     "",
 )
 log2 = logs("hs2", started)
@@ -471,7 +548,7 @@ check(
             *bodies,
             comment,
             f"你给我等着 {tag}",
-            f"目录里的广告 {tag}",
+            *said,
             listed_comment,
         ]
     )

@@ -41,12 +41,13 @@ pub const MAX_EVIDENCE: usize = 20;
 pub const MAX_COMMENT_CHARS: usize = 1000;
 /// Characters of the body of a direct message.
 pub const MAX_DIRECT_BODY_CHARS: usize = 4000;
-/// Bytes of the content of one event, as compact JSON. The reporting server
-/// caps it at as many characters of its own, longer encoding.
-pub const MAX_CONTENT_BYTES: usize = 65_536;
+/// Bytes of the content of one event, as compact JSON. An event has at most
+/// 64 KiB; decoded and written again, its content can take up to four times
+/// that, such as `1000000000000000.0` for `1e15`.
+pub const MAX_CONTENT_BYTES: usize = 4 * 65_536;
 /// Largest timestamp: the largest integer JSON numbers carry exactly.
 const MAX_TS: i64 = (1 << 53) - 1;
-/// Longest Matrix identifier.
+/// Longest Matrix identifier and event type, in characters.
 const MAX_ID_LEN: usize = 255;
 
 const STATUSES: [&str; 4] = ["verified", "failed", "not_found", "unverified"];
@@ -96,8 +97,10 @@ fn is_matrix_id(s: &str, sigil: char) -> bool {
         })
 }
 
+/// Any Matrix account: those of servers without the module may have other
+/// characters than ours.
 fn is_user_id(s: &str) -> bool {
-    s.len() <= MAX_ID_LEN && ids::user_server_name(s).is_some()
+    s.chars().count() <= MAX_ID_LEN && ids::user_server_name(s).is_some()
 }
 
 fn is_ts(v: &Value) -> bool {
@@ -335,14 +338,37 @@ pub fn check_copy(body: &[u8], a: &Announcement) -> Result<Details, &'static str
     }
     let count = results.len();
     kept.insert("evidence".into(), Value::Array(results));
+    let mut kept = Value::Object(kept);
+    replace_nul(&mut kept);
     Ok(Details {
         server_name: server_name.to_owned(),
         space_id: space_id.to_owned(),
-        report: Value::Object(kept),
+        report: kept,
         evidence: count,
         keys_left_out,
         reporter_left_out: report.contains_key("reporter"),
     })
+}
+
+/// U+FFFD for every U+0000: PostgreSQL keeps none in JSON, and the sender of a
+/// message chose what is in it. `serde_json` read `value`, so it is at most 128
+/// levels deep.
+fn replace_nul(value: &mut Value) {
+    const REPLACEMENT: &str = "\u{fffd}";
+    match value {
+        Value::String(s) if s.contains('\0') => *s = s.replace('\0', REPLACEMENT),
+        Value::Array(items) => items.iter_mut().for_each(replace_nul),
+        Value::Object(map) => {
+            if map.keys().any(|key| key.contains('\0')) {
+                *map = std::mem::take(map)
+                    .into_iter()
+                    .map(|(key, value)| (key.replace('\0', REPLACEMENT), value))
+                    .collect();
+            }
+            map.values_mut().for_each(replace_nul);
+        }
+        _ => {}
+    }
 }
 
 /// A check of one optional field.
@@ -403,7 +429,7 @@ fn check_result(item: &Map<String, Value>) -> Result<Map<String, Value>, &'stati
         .ok_or(INVALID)?;
     out.insert("room_id".into(), json!(room_id));
     out.insert("event_id".into(), json!(event_id));
-    let optional: [(&str, Check); 6] = [
+    let optional: [(&str, Check); 5] = [
         ("verified_by", |v| {
             v.as_str().is_some_and(ids::is_server_name)
         }),
@@ -412,10 +438,7 @@ fn check_result(item: &Map<String, Value>) -> Result<Map<String, Value>, &'stati
         ("failure", |v| v.as_str().is_some_and(is_word)),
         ("event_type", |v| {
             v.as_str()
-                .is_some_and(|t| !t.is_empty() && t.len() <= MAX_ID_LEN)
-        }),
-        ("content", |v| {
-            v.is_object() && v.to_string().len() <= MAX_CONTENT_BYTES
+                .is_some_and(|t| (1..=MAX_ID_LEN).contains(&t.chars().count()))
         }),
     ];
     for (name, valid) in optional {
@@ -424,6 +447,15 @@ fn check_result(item: &Map<String, Value>) -> Result<Map<String, Value>, &'stati
                 return Err(INVALID);
             }
             out.insert(name.into(), value.clone());
+        }
+    }
+    if let Some(content) = item.get("content") {
+        if !content.is_object() {
+            return Err(INVALID);
+        }
+        // A longer one is left out, not the report.
+        if content.to_string().len() <= MAX_CONTENT_BYTES {
+            out.insert("content".into(), content.clone());
         }
     }
     Ok(out)
@@ -759,6 +791,9 @@ mod tests {
                 && !is_word("")
                 && !is_word(&"a".repeat(33))
         );
+        let long = |n: usize| format!("@{}:hs2.usir.test", "é".repeat(n));
+        assert!(is_user_id("@Bob!:matrix.example:8448") && is_user_id(&long(240)));
+        assert!(!is_user_id(&long(241)) && !is_user_id("@:hs2.usir.test"));
         let id = new_report_id();
         assert!(id.starts_with("dr_") && id.len() == 25 && id != new_report_id());
     }
@@ -893,14 +928,6 @@ mod tests {
                 "copy_evidence",
             ),
             (
-                with(
-                    copy(),
-                    "/report/evidence/0/content",
-                    json!({"body": "x".repeat(MAX_CONTENT_BYTES)}),
-                ),
-                "copy_evidence",
-            ),
-            (
                 with(copy(), "/report/evidence/0/event_type", json!("")),
                 "copy_evidence",
             ),
@@ -933,6 +960,35 @@ mod tests {
             check_copy(b"not json", &announcement()),
             Err("copy_not_json")
         );
+    }
+
+    #[test]
+    fn a_content_that_is_too_long_is_left_out_not_the_report() {
+        // {"body":""} takes 11 bytes.
+        for (length, kept) in [
+            (MAX_CONTENT_BYTES - 11, true),
+            (MAX_CONTENT_BYTES - 10, false),
+        ] {
+            let long = json!({"body": "x".repeat(length)});
+            let body = with(copy(), "/report/evidence/0/content", long.clone());
+            let details = check(&body).expect("valid");
+            assert_eq!(details.evidence, 4);
+            let content = details.report["evidence"][0].get("content");
+            assert_eq!(content, kept.then_some(&long), "{length}");
+        }
+    }
+
+    #[test]
+    fn postgresql_gets_no_nul() {
+        let odd = json!({"body": "a\0b", "\0": [{"k\0": ["\0"]}], "n": 1});
+        let body = with(copy(), "/report/evidence/0/content", odd);
+        let body = with(body, "/report/comment", json!("\0"));
+        let details = check(&body).expect("valid");
+        assert_eq!(
+            details.report["evidence"][0]["content"],
+            json!({"body": "a\u{fffd}b", "\u{fffd}": [{"k\u{fffd}": ["\u{fffd}"]}], "n": 1})
+        );
+        assert_eq!(details.report["comment"], json!("\u{fffd}"));
     }
 
     #[test]

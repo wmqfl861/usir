@@ -40,6 +40,7 @@ from usir_synapse.common.error_codes import (
 )
 from usir_synapse.common.router import Group
 from usir_synapse.common.testing import FakeRequest, resolve
+from usir_synapse.governance.evidence import CONTENT_MAX
 from usir_synapse.governance.handover import (
     INBOUND_QUEUE_MAX,
     TTL_MS,
@@ -661,6 +662,8 @@ VALID = {
         ({"v": 1, "report": {**copy_of("")["report"], "target": {"kind": "x"}}}, "target"),
         ({"v": 1, "report": {**copy_of("")["report"], "reason": "Bad"}}, "reason"),
         ({"v": 1, "report": {**copy_of("")["report"], "comment": "x" * 1001}}, "comment"),
+        ({"v": 1, "report": {**copy_of("")["report"], "comment": "\x00"}}, "comment"),
+        ({"v": 1, "report": {**copy_of("")["report"], "comment": "\udfff"}}, "comment"),
         ({"v": 1, "report": {**copy_of("")["report"], "listed": "yes"}}, "listed"),
         ({"v": 1, "report": {**copy_of("")["report"], "evidence": [VALID] * 21}}, "evidence"),
         (
@@ -714,8 +717,35 @@ VALID = {
                 "v": 1,
                 "report": {
                     **copy_of("")["report"],
-                    "evidence": [{**VALID, "content": {"b": "x" * 70000}}],
+                    "evidence": [{**VALID, "content": {"b": "\ud800"}}],
                 },
+            },
+            "evidence",
+        ),
+        (
+            {
+                "v": 1,
+                "report": {
+                    **copy_of("")["report"],
+                    "evidence": [{**VALID, "content": {"b": float("inf")}}],
+                },
+            },
+            "evidence",
+        ),
+        (
+            {
+                "v": 1,
+                "report": {
+                    **copy_of("")["report"],
+                    "evidence": [{**VALID, "event_type": "x" * 256}],
+                },
+            },
+            "evidence",
+        ),
+        (
+            {
+                "v": 1,
+                "report": {**copy_of("")["report"], "evidence": [{**VALID, "event_type": ""}]},
             },
             "evidence",
         ),
@@ -812,6 +842,66 @@ def test_a_valid_copy_is_read() -> None:
         "content": {"body": "b"},
     }
     assert copy.keys[1] is None
+
+
+@pytest.mark.parametrize(
+    "sender",
+    [
+        "@Carol Smith:hs3.usir.test",
+        "@卡罗:hs3.usir.test:8448",
+        "@c!:[::1]",
+        "@" + "c" * 243 + ":hs3.usir",
+    ],
+)
+def test_the_sender_may_be_any_matrix_account(sender: str) -> None:
+    answer = copy_of("", evidence=[{**VALID, "sender": sender}])
+    [evidence] = parse_copy(answer, report_id="", from_server=HERE).evidence
+    assert evidence["sender"] == sender
+
+
+@pytest.mark.parametrize(
+    ("content", "read"),
+    [
+        ({"body": "长" * 21000}, True),  # 63 KB, and twice that written with \\u escapes
+        ({"body": "\ufffd" * 48000}, True),
+        ({"body": "x" * (CONTENT_MAX - 11)}, True),
+        ({"body": "x" * (CONTENT_MAX - 10)}, False),
+        ({"body": "长" * (CONTENT_MAX // 3)}, False),
+    ],
+    ids=["long text", "bad bytes", "at the limit", "past it", "past it in Chinese"],
+)
+def test_a_content_that_is_too_long_is_left_out_not_the_report(
+    content: dict[str, Any], read: bool
+) -> None:
+    answer = copy_of("", evidence=[{**VALID, "content": content}, VALID])
+    first, second = parse_copy(answer, report_id="", from_server=HERE).evidence
+    assert first == ({**VALID, "content": content} if read else _without_content(VALID))
+    assert second == VALID
+
+
+def _without_content(item: dict[str, Any]) -> dict[str, Any]:
+    return {key: value for key, value in item.items() if key != "content"}
+
+
+def test_twenty_of_the_longest_messages_are_handed_over(net: Any) -> None:
+    hs1, hs2, network, directory = net
+    names = [f"$long{i}" for i in range(20)]
+    text = "长" * 21000
+    for world in (hs1, hs2):
+        for name in names:
+            world.api.store(
+                name, OPEN, CAROL, "m.room.message", {"msgtype": "m.text", "body": text}
+            )
+    submit(hs1, report_body(community(), room(OPEN, *names)))
+    network.settle()
+    [summary] = inbound(hs2)
+    evidence = details(hs2, summary["report_id"])["evidence"]
+    assert [(e["event_id"], e["status"], e["verified_by"]) for e in evidence] == [
+        (name, "verified", THERE) for name in names
+    ]
+    status, copy = directory_pickup(hs1, directory)
+    assert status == 200
+    assert [e["content"]["body"] for e in copy["report"]["evidence"]] == [text] * 20
 
 
 # ---- The log ------------------------------------------------------------------------------

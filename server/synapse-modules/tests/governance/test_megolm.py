@@ -175,6 +175,7 @@ def test_a_changed_byte_anywhere_fails_the_signature() -> None:
         assert caught.value.reason in {
             "bad_signature",
             "message_version",
+            "message_truncated",
             "message_malformed",
         }, pos
 
@@ -187,8 +188,11 @@ def test_a_message_of_another_session_fails_the_signature() -> None:
 # ---- Parsing -------------------------------------------------------------------------
 
 
-def frame(fields: bytes, ciphertext_blocks: int = 1) -> bytes:
-    return bytes((3,)) + fields + bytes(16 * ciphertext_blocks) + bytes(8) + bytes(64)
+BLOCK = bytes(16)
+
+
+def frame(fields: bytes) -> bytes:
+    return bytes((3,)) + fields + bytes(8) + bytes(64)
 
 
 @pytest.mark.parametrize(
@@ -196,17 +200,25 @@ def frame(fields: bytes, ciphertext_blocks: int = 1) -> bytes:
     [
         (b"", "message_size"),
         (bytes(73), "message_size"),
-        (frame(b"\x08\x00\x12\x10")[:-80], "message_size"),
-        (b"\x02" + frame(b"\x08\x00\x12\x10")[1:], "message_version"),
-        (frame(b"\x12\x10\x08\x00"), "message_malformed"),  # fields out of order
-        (frame(b"\x08\x80\x00\x12\x10"), "message_malformed"),  # redundant varint byte
-        (frame(b"\x08\xff\xff\xff\xff\x7f\x12\x10"), "message_malformed"),  # over 32 bits
-        (frame(b"\x08\xff\xff\xff\xff\xff\x01\x12\x10"), "message_malformed"),  # six bytes
-        (frame(b"\x08\x00\x12\x11"), "message_malformed"),  # length past the end
-        (frame(b"\x08\x00\x12\x0f"), "message_malformed"),  # length short of the end
-        (frame(b"\x08\x00\x1a\x10"), "message_malformed"),  # unknown field
+        (frame(b"\x08\x00\x12\x10" + BLOCK)[:-80], "message_size"),
         (bytes(1) * 65537, "message_size"),
+        (b"\x02" + frame(b"\x08\x00\x12\x10" + BLOCK)[1:], "message_version"),
+        (b"\x04" + frame(b"\x08\x00\x12\x10" + BLOCK)[1:], "message_version"),
+        (frame(b"\x08\x05"), "message_malformed"),  # no ciphertext
+        (frame(b"\x08\x05\x12\x00"), "message_malformed"),  # an empty one
+        (frame(b"\x08" + b"\xff" * 9 + b"\x02\x12\x10" + BLOCK), "message_malformed"),  # 65 bits
+        (frame(b"\x08" + b"\x80" * 10 + b"\x00\x12\x10" + BLOCK), "message_malformed"),  # 11 bytes
+        (frame(b"\x08\x00\x12\x11" + BLOCK), "message_truncated"),  # length past the end
+        (frame(b"\x12\x10" + BLOCK + b"\x08"), "message_truncated"),  # no index after its tag
+        (frame(b"\x12\x10" + BLOCK + b"\x08\x80"), "message_truncated"),  # nor all of it
+        (frame(b"\x12\x10" + BLOCK + b"\x19\x00"), "message_truncated"),  # 64 bits cut short
+        (frame(b"\x12\x10" + BLOCK + b"\x1d\x00"), "message_truncated"),  # 32 bits cut short
+        (frame(b"\x12\x10" + BLOCK + b"\x1b"), "message_truncated"),  # a group without its end
+        (frame(b"\x12\x10" + BLOCK + b"\x1b\x24"), "message_malformed"),  # the end of another
+        (frame(b"\x12\x10" + BLOCK + b"\x1c"), "message_malformed"),  # an end without its group
+        (frame(b"\x12\x10" + BLOCK + b"\x1e"), "message_malformed"),  # there is no type 6
     ],
+    ids=lambda value: value if isinstance(value, str) else value[:24].hex(),
 )
 def test_malformed_messages(data: bytes, reason: str) -> None:
     with pytest.raises(MegolmError) as caught:
@@ -215,9 +227,57 @@ def test_malformed_messages(data: bytes, reason: str) -> None:
 
 
 def test_largest_index_parses() -> None:
-    message = parse_message(frame(b"\x08\xff\xff\xff\xff\x0f\x12\x10"))
+    message = parse_message(frame(b"\x08\xff\xff\xff\xff\x0f\x12\x10" + BLOCK))
     assert message.index == megolm.MAX_INDEX
     assert len(message.ciphertext) == 16
+
+
+#: Ways to write the two fields of a message, index 2 here, that vodozemac 0.10.0 opens
+#: (tried with its Python bindings): it reads them as protobuf and checks the MAC and
+#: the signature over the usual way. The third argument is the ciphertext alone.
+WRITTEN = {
+    "as usual": lambda index, field, _: index + field,
+    "in reverse order": lambda index, field, _: field + index,
+    "with another field after": lambda index, field, _: index + field + b"\x1a\x03abc",
+    "with another field before": lambda index, field, _: b"\x1a\x03abc" + index + field,
+    "with 64 bits": lambda index, field, _: b"\x19" + bytes(8) + index + field,
+    "with 32 bits": lambda index, field, _: b"\x1d" + bytes(4) + index + field,
+    "with a varint": lambda index, field, _: b"\x18\xff\x01" + index + field,
+    "with groups": lambda index, field, _: b"\x1b\x23\x08\x07\x24\x1c" + index + field,
+    "with another index before": lambda index, field, _: b"\x08\x07" + index + field,
+    "with another ciphertext before": lambda index, field, _: b"\x12\x10" + BLOCK + index + field,
+    "index in more bytes": lambda index, field, _: b"\x08\x82\x80\x00" + field,
+    "index in ten bytes": lambda index, field, _: b"\x08\x82" + b"\x80" * 8 + b"\x00" + field,
+    "index past 32 bits": lambda index, field, _: b"\x08\x82\x80\x80\x80\x10" + field,
+    "length in more bytes": lambda index, field, c: (
+        index + b"\x12" + bytes((len(c) & 0x7F | 0x80, len(c) >> 7 | 0x80, 0)) + c
+    ),
+}
+
+
+@pytest.mark.parametrize("name", WRITTEN)
+def test_a_message_opens_however_its_fields_are_written(name: str) -> None:
+    data = raw(A, 2)
+    usual = data[:-72]
+    ciphertext = parse_message(data).ciphertext
+    index, field = usual[1:3], usual[3:]
+    assert index == b"\x08\x02" and field.endswith(ciphertext)
+    written = data[:1] + WRITTEN[name](index, field, ciphertext) + data[-72:]
+    assert (written == data) == (name == "as usual")
+    message = parse_message(written)
+    assert (message.index, message.ciphertext) == (2, ciphertext)
+    assert message.authenticated == usual
+    assert opened(A, 2, written) == cited(A, 2)["plaintext"].encode()
+    checked = check_event(
+        key(A, 2), event(A, 2, ciphertext=unpadded(written)), room_id=ROOM, reporter=REPORTER
+    )
+    assert checked.status is Status.VERIFIED
+
+
+def test_what_a_message_without_an_index_has() -> None:
+    # Index 0, which vodozemac writes and does not need to read it.
+    message = parse_message(frame(b"\x12\x10" + BLOCK))
+    assert (message.index, message.authenticated) == (0, b"\x03\x08\x00\x12\x10" + BLOCK)
 
 
 @pytest.mark.parametrize(

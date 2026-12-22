@@ -121,6 +121,11 @@ def aes_cbc(keys: bytes, padded: bytes) -> bytes:
     return encryptor.update(padded) + encryptor.finalize()
 
 
+def mac_of(keys: bytes, authenticated: bytes) -> bytes:
+    """The start of HMAC-SHA-256 with the MAC key of the message's 80 bytes."""
+    return hmac.new(keys[32:64], authenticated, hashlib.sha256).digest()[:MAC_BYTES]
+
+
 def sign(seed: bytes, authenticated: bytes, mac: bytes) -> bytes:
     """The whole message: version and fields, MAC, and the signature over both."""
     signed = authenticated + mac
@@ -136,8 +141,7 @@ def message(seed: bytes, keys: bytes, index: int, ciphertext: bytes) -> bytes:
         + _varint(len(ciphertext))
         + ciphertext
     )
-    mac = hmac.new(keys[32:64], authenticated, hashlib.sha256).digest()[:MAC_BYTES]
-    return sign(seed, authenticated, mac)
+    return sign(seed, authenticated, mac_of(keys, authenticated))
 
 
 def encrypt(seed: bytes, start: bytes, index: int, plaintext: bytes) -> bytes:

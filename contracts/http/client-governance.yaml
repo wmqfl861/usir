@@ -3,7 +3,7 @@
 openapi: 3.1.0
 info:
   title: U社 client API - reports and directory
-  version: 0.5.0
+  version: 0.5.1
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -52,8 +52,8 @@ paths:
         used to check and decrypt the cited events in this server's copy, then kept only
         until the hand-over is picked up (at most 1 hour) and deleted; never stored or
         logged. A check that fails is not an error: the report is kept with the evidence
-        marked failed and why (failure in EvidenceResult). An event its sender redacted
-        is failed with failure redacted: this server holds it without its content. What
+        marked failed and why (failure in EvidenceResult). A redacted event is failed
+        with failure redacted: this server holds it without its content. What
         the checks reveal is kept encrypted with a key of the module (admin-governance.yaml,
         decryptReportEvidence). Each account may send governance.reports_per_day reports a
         day (a tunable, 20 by default; 429 M_LIMIT_EXCEEDED); suspended accounts get 403
@@ -72,7 +72,8 @@ paths:
                 comment:
                   type: string
                   maxLength: 1000
-                  description: Free text; it is handed over as written, so the app advises against personal details.
+                  pattern: '^[^\x00]*$'
+                  description: Free text without U+0000; it is handed over as written, so the app advises against personal details.
                 evidence:
                   type: array
                   description: At most 20 events and direct messages in total.
@@ -257,12 +258,24 @@ components:
 
         The server takes each event from its own copy and checks, in this order: it is an
         m.room.encrypted event in room_id with algorithm m.megolm.v1.aes-sha2; its
-        session_id is an Ed25519 public key (32 bytes in base64); its ciphertext is a
-        Megolm message, whose signature is valid under that key, so nothing the reporter
-        hands over decides who wrote it; the message's MAC is valid under the message_key;
-        the plaintext has valid padding and is a JSON object with a type, read as the app
-        reads it, a byte that is not UTF-8 as U+FFFD; and the room_id inside it is
-        room_id. The first check that fails is the failure of EvidenceResult.
+        session_id is an Ed25519 public key (32 bytes in unpadded base64); its ciphertext
+        is a Megolm message in base64, whose signature is valid under that key, so nothing
+        the reporter hands over decides who wrote it; the message's MAC is valid under the
+        message_key; the plaintext has valid padding and is a JSON object with a type; and
+        the room_id inside it is room_id. The first check that fails is the failure of
+        EvidenceResult.
+
+        The server reads a message exactly as the app does (vodozemac and
+        matrix-sdk-crypto): otherwise a sender could write messages that everybody sees
+        and nobody can report. The ciphertext may have base64 padding. The index and the
+        encrypted text are protobuf fields, read in any order; of one that comes twice the
+        last counts, a missing index is 0, of an index longer than 32 bits the lower 32
+        count, and other fields are skipped. The MAC and the signature are checked over
+        the version and these two fields as Megolm writes them (index first, numbers in as
+        few bytes as they need), not over the bytes that arrived; the signature as
+        contracts/formats/signing.md says, so none with a key or R of small order. In the
+        plaintext, a byte that is not UTF-8 is read as U+FFFD.
+
         The app and the server are tested with the same samples:
         contracts/testvectors/report/megolm-evidence.json.
       required: [type, room_id, events]

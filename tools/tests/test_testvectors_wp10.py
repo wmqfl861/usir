@@ -4,9 +4,10 @@
 tools/testvectors/wp10/megolm_ref.py produces these vectors with `cryptography`. The
 tests here work them out another way: the ratchet step by step as the Megolm
 specification defines it, and against values of vodozemac, the implementation in the
-app; HKDF (RFC 5869) from the standard library, signatures with libsodium (PyNaCl) and
-CBC by hand. `check` is a second reading of what MegolmEvidence in
-contracts/http/client-governance.yaml says the server checks.
+app; HKDF (RFC 5869) from the standard library, the fields of a message with Google's
+protobuf library, signatures with libsodium (PyNaCl) and CBC by hand. `check` is a
+second reading of what MegolmEvidence in contracts/http/client-governance.yaml says the
+server checks.
 """
 
 import base64
@@ -23,6 +24,9 @@ from pathlib import Path
 import pytest
 import yaml
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+from google.protobuf import descriptor_pb2, descriptor_pool, message_factory
+from google.protobuf.message import DecodeError
+from google.protobuf.unknown_fields import UnknownFieldSet
 from nacl.exceptions import BadSignatureError
 from nacl.signing import SigningKey, VerifyKey
 
@@ -70,8 +74,15 @@ VODOZEMAC = {
 }
 
 
+def _b64(data: bytes) -> str:
+    return base64.b64encode(data).decode("ascii").rstrip("=")
+
+
 def _unb64(text: str) -> bytes:
-    return base64.b64decode(text + "=" * (-len(text) % 4), validate=True)
+    data = base64.b64decode(text + "=" * (-len(text) % 4), validate=True)
+    if _b64(data) != text.rstrip("="):
+        raise ValueError("unused bits are set")
+    return data
 
 
 def _unb64url(text: str) -> bytes:
@@ -150,33 +161,48 @@ class Refused(Exception):
     """A check that fails; its text is the failure of EvidenceResult."""
 
 
-def _varint(data: bytes) -> tuple[int, bytes]:
-    value = 0
-    for count, byte in enumerate(data):
-        value |= (byte & 0x7F) << (7 * count)
-        if byte < 0x80:
-            return value, data[count + 1 :]
-    raise Refused("message_truncated")
+def _fields_class() -> type:
+    """The fields of a Megolm message. In proto2, so that an index of 0 is written."""
+    field = descriptor_pb2.FieldDescriptorProto
+    file = descriptor_pb2.FileDescriptorProto(name="megolm.proto", syntax="proto2")
+    message = file.message_type.add(name="Fields")
+    for number, name, kind in ((1, "index", field.TYPE_UINT32), (2, "ciphertext", field.TYPE_BYTES)):
+        message.field.add(name=name, number=number, type=kind, label=field.LABEL_OPTIONAL)
+    pool = descriptor_pool.DescriptorPool()
+    pool.Add(file)
+    return message_factory.GetMessageClass(pool.FindMessageTypeByName("Fields"))
+
+
+Fields = _fields_class()
+
+
+def _read_message(message: bytes) -> tuple[int, bytes, bytes]:
+    """The index, the ciphertext, and what the MAC covers: the version and both fields as
+    Megolm writes them, whichever way they arrived."""
+    if message[0] != 3:
+        raise Refused("message_version")
+    try:
+        fields = Fields.FromString(message[1:-72])
+    except DecodeError:
+        raise Refused("message_malformed") from None
+    if any(unknown.field_number in (1, 2) for unknown in UnknownFieldSet(fields)):
+        raise Refused("message_malformed")  # one of the two, but of another type
+    usual = Fields(index=fields.index, ciphertext=fields.ciphertext)
+    return fields.index, fields.ciphertext, message[:1] + usual.SerializeToString()
 
 
 def _open(key: bytes, public_key: bytes, message: bytes) -> tuple[int, bytes]:
     """The index and plaintext of a Megolm message, once its signature and MAC hold."""
-    if message[0] != 3:
-        raise Refused("message_version")
+    index, ciphertext, body = _read_message(message)
+    mac, signature = message[-72:-64], message[-64:]
     try:
-        VerifyKey(public_key).verify(message[:-64], message[-64:])
+        VerifyKey(public_key).verify(body + mac, signature)
     except BadSignatureError:
         raise Refused("bad_signature") from None
-    body, mac = message[:-72], message[-72:-64]
     keys = _expand(key)
     if _hmac(keys[32:64], body)[:8] != mac:
         raise Refused("bad_mac")
-    assert body[1] == 0x08
-    index, rest = _varint(body[2:])
-    assert rest[0] == 0x12
-    length, ciphertext = _varint(rest[1:])
-    assert length == len(ciphertext)
-    if length % 16 != 0:
+    if len(ciphertext) % 16 != 0:
         raise Refused("bad_ciphertext")
     # CBC by hand: each block of the ciphertext covers the next one of the plaintext.
     ecb = Cipher(algorithms.AES(keys[:32]), modes.ECB()).decryptor()  # noqa: S305
@@ -242,7 +268,7 @@ def check(event: dict, key: bytes, room_id: str) -> dict:
     if content["algorithm"] != "m.megolm.v1.aes-sha2":
         raise Refused("not_megolm")
     public_key = _unb64(content["session_id"])
-    if len(public_key) != 32:
+    if len(public_key) != 32 or content["session_id"] != _b64(public_key):
         raise Refused("bad_session_id")
     try:
         message = _unb64(content["ciphertext"])
@@ -267,6 +293,23 @@ def test_what_the_server_says_of_each_event(c: dict) -> None:
     except Refused as e:
         result = {"status": "failed", "failure": str(e)}
     assert result == c["result"]
+
+
+def test_messages_the_app_opens_however_they_are_written() -> None:
+    written = []
+    for c in DATA["checks"]:
+        if c["result"]["status"] == "verified":
+            message = _unb64(c["event"]["content"]["ciphertext"])
+            if _read_message(message)[2] != message[:-72]:
+                written.append(c["id"])
+    assert written == [
+        "fields-in-another-order",
+        "fields-twice-the-last-counts",
+        "fields-of-other-numbers",
+        "numbers-in-more-bytes",
+        "index-past-32-bits",
+        "index-0-left-out",
+    ]
 
 
 def test_every_failure_is_described_in_the_contract() -> None:

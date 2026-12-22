@@ -187,7 +187,8 @@ pub struct ReportsConfig {
     /// Pickups running at the same time.
     pub concurrency: usize,
     /// Largest answer of a pickup. A report has up to 20 evidence entries, each
-    /// with the content of a message.
+    /// with the content of a message of up to 64 KiB, and Synapse writes
+    /// characters other than ASCII as `\u` escapes: up to six bytes for one.
     pub max_copy_bytes: usize,
     /// Resolved reports leave the queue this many days after they were
     /// resolved (tentative: the project decides before launch).
@@ -200,7 +201,7 @@ impl Default for ReportsConfig {
             per_server_per_hour: 100,
             waiting_max: 100,
             concurrency: 4,
-            max_copy_bytes: 2 * 1024 * 1024,
+            max_copy_bytes: 6 * 1024 * 1024,
             resolved_keep_days: 90,
         }
     }

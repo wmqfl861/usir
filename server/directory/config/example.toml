@@ -49,7 +49,7 @@ unlimited_callers = []
 per_server_per_hour = 100
 waiting_max = 100        # announcements waiting for their pickup, then 429
 concurrency = 4
-max_copy_bytes = 2097152
+max_copy_bytes = 6291456
 # Resolved reports leave the queue after this many days.
 resolved_keep_days = 90
 

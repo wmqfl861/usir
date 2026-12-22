@@ -189,6 +189,40 @@ async fn the_queue_keeps_no_message_key_and_no_reporter() {
     dir.finish().await;
 }
 
+/// What a sender puts into a message keeps no report out of the queue: twenty
+/// of the longest messages, text whose every byte Synapse writes as six, and
+/// U+0000, which PostgreSQL keeps none of in JSON.
+#[tokio::test]
+async fn long_and_odd_messages_reach_the_queue() {
+    let (hs1, _hs2, dir, listed) = setup("").await;
+    let texts = [
+        ("长".repeat(21_000), "长".repeat(21_000)),
+        ("\u{fffd}".repeat(48_000), "\u{fffd}".repeat(48_000)),
+        ("a\0b".to_owned(), "a\u{fffd}b".to_owned()),
+    ];
+    for (seed, (text, kept_text)) in (30..).zip(texts) {
+        let mut copy = handed_over(&report_id(seed), HS1, &listed, BOB);
+        let mut item = copy["report"]["evidence"][0].clone();
+        item["content"]["body"] = json!(text);
+        copy["report"]["evidence"] = json!(vec![item; 20]);
+        hs1.offer(&report_id(seed), &token(seed), Answer::Escaped(copy));
+        dir.announce(HS1, &report_id(seed), &token(seed)).await;
+        let taken = dir.pick_up().await;
+        assert_eq!(kept(&taken), 1, "{seed}: {taken:?}");
+        let rows = queue(&dir).await;
+        let row = rows
+            .iter()
+            .find(|r| r.source_report_id == report_id(seed))
+            .expect("in the queue");
+        let evidence = row.report["evidence"].as_array().expect("evidence");
+        assert_eq!(evidence.len(), 20);
+        for item in evidence {
+            assert_eq!(item["content"]["body"], json!(kept_text), "{seed}");
+        }
+    }
+    dir.finish().await;
+}
+
 /// Only reports of communities the directory knows are kept; reports of
 /// private chats never come to the directory.
 #[tokio::test]

@@ -5,7 +5,8 @@ devenv.py runs it in the hs1 container, which has ``cryptography``, with the req
 stdin: ``{"events": [<plaintext event>...]}``. The answer is ``{"session_id",
 "ciphertexts", "message_keys"}``: message i is encrypted at index i, and its key is
 what the app hands over when that message is reported (MegolmMessageKey in
-contracts/http/client-governance.yaml).
+contracts/http/client-governance.yaml). In a text, U+DC80 to U+DCFF stand for the
+bytes 80 to FF, which are no UTF-8 (Python's ``surrogateescape``).
 
 Only for testing: the session is random and thrown away. It has none of the module's
 code, so the two sides of the format do not come from one place. That both agree with
@@ -59,8 +60,9 @@ def main():
         key = hmac.digest(bytes(32), b"".join(ratchet), "sha256")
         keys = HKDFExpand(hashes.SHA256(), 80, b"MEGOLM_KEYS").derive(key)
         aes_key, mac_key, iv = keys[:32], keys[32:64], keys[64:]
+        plaintext = json.dumps(event, ensure_ascii=False, separators=(",", ":"))
         padder = padding.PKCS7(128).padder()
-        padded = padder.update(json.dumps(event).encode()) + padder.finalize()
+        padded = padder.update(plaintext.encode("utf-8", "surrogateescape")) + padder.finalize()
         encryptor = Cipher(algorithms.AES(aes_key), modes.CBC(iv)).encryptor()
         ciphertext = encryptor.update(padded) + encryptor.finalize()
         body = bytes([3, 0x08]) + varint(index) + b"\x12" + varint(len(ciphertext)) + ciphertext

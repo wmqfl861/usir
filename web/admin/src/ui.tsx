@@ -6,7 +6,7 @@
 import type { ComponentChildren } from "preact";
 import { useState } from "preact/hooks";
 import { ApiError } from "./api.ts";
-import { COMMON_TEXT as C, EVIDENCE_LABELS, formatTime } from "./strings.ts";
+import { COMMON_TEXT as C, EVIDENCE_LABELS, failureLabel, formatTime } from "./strings.ts";
 
 /** Notes of operators, common.yaml and admin-governance.yaml alike. */
 export const MAX_NOTE = 1000;
@@ -229,7 +229,7 @@ function Evidence({ item }: { item: EvidenceItem }) {
     <>
       <p class="meta">
         <strong>{EVIDENCE_LABELS[item.status]}</strong>
-        {item.failure !== undefined && ` (${item.failure})`}
+        {item.failure !== undefined && `：${failureLabel(item.failure)}`}
         {item.verified_by !== undefined && ` · ${C.evidenceBy(item.verified_by)}`}
         {item.from !== undefined &&
           ` · ${item.from === "reported" ? C.fromReported : C.fromReporter}`}
