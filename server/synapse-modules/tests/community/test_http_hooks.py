@@ -10,7 +10,7 @@ import pytest
 import yaml
 from jsonschema import Draft202012Validator
 from synapse.module_api.errors import SynapseError
-from test_reconciler import OWNER, channels, write
+from test_reconciler import OWNER, can_write, channels, write
 from wp2_fakes import SERVICE, start_server
 
 from usir_synapse.common.errors import UsirError
@@ -123,9 +123,14 @@ def test_closing_a_community_dissolves_it() -> None:
     space_id = server.create_community("owner")
     rooms = channels(server, space_id)
     resolve(server.module.ctx.hooks.close_community(space_id))
+    # The operator gets the answer before the members are out: many take many minutes.
+    assert server.api.room(space_id).membership(OWNER) == "join"
     server.settle()
-    assert set(server.api.deleted_rooms) == {space_id, *rooms.values()}
+    assert server.api.room(space_id).members() == {server.module.ctx.service.user_id}
+    assert not any(can_write(server, OWNER, room_id) for room_id in rooms.values())
     assert resolve(server.module.ctx.hooks.before_deactivate(OWNER)) is None
+    # It cannot be closed again: this server no longer has such a community.
+    assert resolve(server.module.ctx.rooms.classify(space_id)).kind is RoomKind.NONE
 
 
 def test_the_classifier_knows_this_servers_community_rooms() -> None:

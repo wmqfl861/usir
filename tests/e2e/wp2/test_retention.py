@@ -6,6 +6,7 @@ round runs every five seconds. Verification reports 06 and 07.
 hs2 keeps chat channel messages for at most 3 days (``community.retention_max_days``),
 shorter than the 20 days the community on hs1 states, so the same channel is purged
 on hs2 first, and paging back on hs2 must not bring the purged messages back from hs1.
+Both keep the space of a dissolved community for 30 days (``community.dissolved_days``).
 
 The module fixture compresses the days on both servers (one restart each) and puts
 the defaults back at the end; nothing else should run on the environment meanwhile.
@@ -23,6 +24,7 @@ from harness import (
     CHANNELS,
     HS1,
     HS2,
+    MEMBER,
     PL,
     ROLES,
     SETTINGS,
@@ -38,14 +40,21 @@ from harness import (
     start,
     usage,
     wait_for,
+    wait_healthy,
 )
 
-HS1_DAYS = {"retention.day_ms": 1000, "retention.interval_s": 5, "media.expiry_interval_s": 5}
+HS1_DAYS = {
+    "retention.day_ms": 1000,
+    "retention.interval_s": 5,
+    "media.expiry_interval_s": 5,
+    "community.dissolved_days": 30,
+}
 HS2_DAYS = {**HS1_DAYS, "community.retention_max_days": 3}
 SETTLE_S = 90
 #: A purge round, the question to the other server and the next purge round.
 ASK_S = 240
 DISSOLVED = "org.usir.community.dissolved"
+MEGOLM = "m.megolm.v1.aes-sha2"
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -125,6 +134,50 @@ def account_bytes(user: User) -> int:
 def dissolve(owner: User, space_id: str) -> None:
     status, body = owner.put_state(space_id, DISSOLVED, "", {"v": 1, "dissolved_ts": now_ms()})
     assert status == 200, body
+
+
+def seen_in_the_space(user: User, space_id: str, since: str) -> tuple[bool, str]:
+    """What a phone that was off since ``since`` finds out from the space its user is no
+    longer in: whether it was dissolved, and who took the user out."""
+    room = user.sync(since)["rooms"]["leave"][space_id]
+    events = room["state"]["events"] + room["timeline"]["events"]
+    now = {(e["type"], e["state_key"]): e for e in events if "state_key" in e}
+    removal = now[(MEMBER, user.user_id)]
+    assert removal["content"]["membership"] == "leave"
+    return (DISSOLVED, "") in now, str(removal["sender"])
+
+
+def new_device(user: User) -> str:
+    """The keys of the device the user just signed in on, for others to encrypt for it; the
+    servers pass them on without looking into them. Returns the device's ID."""
+    device_id = str(user.ok("GET", "/_matrix/client/v3/account/whoami")["device_id"])
+    keys = {f"{kind}:{device_id}": "A" * 43 for kind in ("curve25519", "ed25519")}
+    device = {"user_id": user.user_id, "device_id": device_id, "algorithms": [MEGOLM]}
+    body = {"device_keys": {**device, "keys": keys, "signatures": {}}}
+    user.ok("POST", "/_matrix/client/v3/keys/upload", body)
+    return device_id
+
+
+def devices(viewer: User, of: User) -> set[str]:
+    """The devices that the viewer's app would encrypt for."""
+    body = {"device_keys": {of.user_id: []}}
+    answer = viewer.ok("POST", "/_matrix/client/v3/keys/query", body)
+    return set(answer["device_keys"].get(of.user_id, {}))
+
+
+def private_chat(user: User, invited: User) -> str:
+    """A private chat as the app creates it (usir_synapse/dm/template.py)."""
+    encryption = {"type": "m.room.encryption", "state_key": "", "content": {"algorithm": MEGOLM}}
+    marker = {"type": "org.usir.dm", "state_key": "", "content": {"v": 1}}
+    body = {
+        "invite": [invited.user_id],
+        "is_direct": True,
+        "initial_state": [encryption, marker],
+    }
+    room_id = str(user.ok("POST", "/_matrix/client/v3/createRoom", body)["room_id"])
+    status, answer = invited.join(room_id, user.server.name)
+    assert status == 200, answer
+    return room_id
 
 
 def stored(server: Homeserver, room_id: str, marker: str) -> int:
@@ -276,28 +329,49 @@ def test_after_a_transfer_the_old_owner_has_no_rights_left(stamp: str) -> None:
 
 
 def test_dissolving_removes_everyone_and_the_other_server_drops_its_copies(stamp: str) -> None:
+    """The channels and the files go at once, the space much later: a phone that was off
+    meanwhile learns from it that the community is over."""
     owner, space_id, channels = community(stamp)
     member = HS2.login(f"leaver{stamp}")
     join_everything(member, space_id, channels)
+    known = [{new_device(user)} for user in (owner, member)]
+    assert [devices(member, owner), devices(owner, member)] == known
     mxc = post_file(member, space_id, channels["files"], "files", b"d" * 500).mxc
     send(owner, channels["announcements"], f"notice{stamp}")
-    rooms = (space_id, *channels.values())
-    wait_for("hs2 to hold its copies", lambda: held(HS2, rooms) == 4 or None)
+    rooms = list(channels.values())
+    wait_for("hs2 to hold its copies", lambda: held(HS2, [space_id, *rooms]) == 4 or None)
+    phones = [(user, str(user.sync()["next_batch"])) for user in (owner, member)]
     dissolve(owner, space_id)
     dissolved = time.monotonic()
-    wait_for("hs1 to delete the rooms", lambda: held(HS1, rooms) == 0 or None, SETTLE_S)
-    took("hs1 deleted the 4 rooms, after the dissolution", dissolved)
+    wait_for("hs1 to delete the channels", lambda: held(HS1, rooms) == 0 or None, SETTLE_S)
+    took("hs1 deleted the 3 channels, after the dissolution", dissolved)
     wait_for("hs2 to delete its copies", lambda: held(HS2, rooms) == 0 or None, SETTLE_S)
-    took("hs2 deleted its 4 copies, after the dissolution", dissolved)
-    assert not (member.joined_rooms() & set(rooms))
+    took("hs2 deleted its copies of the 3 channels, after the dissolution", dissolved)
+    assert not (member.joined_rooms() & {space_id, *rooms})
     wait_for("hs2 to free the file", lambda: not downloadable(member, mxc) or None, SETTLE_S)
     took("hs2 deleted the group file, after the dissolution", dissolved)
     wait_for("hs2 to give the quota back", lambda: account_bytes(member) == 0 or None)
+    for user, since in phones:
+        assert seen_in_the_space(user, space_id, since) == (True, f"@usir-service:{HS1.name}")
+    status, body = member.join(space_id, HS1.name)  # it was open to everyone
+    assert status == 403, body
+    for server in (HS1, HS2):
+        gone = f"{server.service} to delete the space"
+        wait_for(gone, lambda s=server: held(s, [space_id]) == 0 or None, SETTLE_S)
+        took(f"{server.service} deleted the space, after the dissolution", dissolved)
+
+    # From now on neither server hears of new devices of the other's users. When two of
+    # them meet again, it must not go by the devices it knew.
+    for user, names in ((owner, known[0]), (member, known[1])):
+        names.add(new_device(user.server.login(user.user_id[1:].partition(":")[0])))
+    private_chat(member, owner)
+    assert [devices(member, owner), devices(owner, member)] == known
 
 
 def test_a_server_that_missed_the_dissolution_drops_its_copies_after_asking(stamp: str) -> None:
     """Two communities on hs1 that hs2 cannot hear the end of: hs2 is down while they
-    are dissolved, and the only user of hs2 in the second one had left it before."""
+    are dissolved, and the only user of hs2 in the second one had left it before. hs1 is
+    restarted meanwhile and no longer has what it was going to send, as after an hour."""
     owner, space_id, channels = community(stamp)
     member = HS2.login(f"away{stamp}")
     join_everything(member, space_id, channels)
@@ -309,25 +383,34 @@ def test_a_server_that_missed_the_dissolution_drops_its_copies_after_asking(stam
         post_file(member, space_id, channels["files"], "files", b"a" * 500).mxc,
         post_file(former, second_id, second["files"], "files", b"b" * 500).mxc,
     ]
-    rooms = (space_id, *channels.values(), second_id, *second.values())
+    rooms = [*channels.values(), *second.values()]
+    everything = [space_id, second_id, *rooms]
     spaces = f"'{space_id}', '{second_id}'"
     noted = f"SELECT count(*) FROM usir_retention_copies WHERE space_id IN ({spaces})"
     wait_for("hs2 to write its copies down", lambda: sql(HS2, noted) == "8" or None, SETTLE_S)
     assert former.leave(second_id)[0] == 200
     wait_for("the user to be out of it", lambda: not (former.joined_rooms() & set(rooms)) or None)
+    since = str(member.sync()["next_batch"])
 
     compose("stop", HS2.service)
     try:
         dissolve(owner, space_id)
         dissolve(owner, second_id)
-        wait_for("hs1 to delete the rooms", lambda: held(HS1, rooms) == 0 or None, SETTLE_S)
+        wait_for("hs1 to delete the channels", lambda: held(HS1, rooms) == 0 or None, SETTLE_S)
+        compose("restart", HS1.service)
+        wait_healthy(HS1)
     finally:
         start(HS2)
     back = time.monotonic()
-    assert held(HS2, rooms) == 8
+    assert held(HS2, everything) == 8
     wait_for("hs2 to delete its copies", lambda: held(HS2, rooms) == 0 or None, ASK_S)
-    took("hs2 deleted its 8 copies, after it was back", back)
-    assert not (member.joined_rooms() & set(rooms))
+    took("hs2 deleted its copies of the 6 channels, after it was back", back)
+    assert not (member.joined_rooms() & set(everything))
     for user, mxc in zip((member, former), files, strict=True):
         wait_for("hs2 to free the file", lambda u=user, m=mxc: not downloadable(u, m) or None)
         wait_for("hs2 to give the quota back", lambda u=user: account_bytes(u) == 0 or None)
+    # hs2 has no marker to show, but its user is out of the community.
+    wait_for("the user to be out of the space", lambda: not member.joined_rooms() or None)
+    assert seen_in_the_space(member, space_id, since) == (False, member.user_id)
+    wait_for("hs2 to delete the spaces", lambda: held(HS2, everything) == 0 or None, SETTLE_S)
+    took("hs2 deleted its copies of the 2 spaces, after it was back", back)

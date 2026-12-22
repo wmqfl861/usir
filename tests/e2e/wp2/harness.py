@@ -174,6 +174,11 @@ class User:
         path = f"/_matrix/client/v3/rooms/{q(room_id)}/redact/{q(event_id)}/{txn}"
         return self.call("PUT", path, {})
 
+    def sync(self, since: str | None = None) -> dict[str, Any]:
+        """One sync that does not wait; ``since``: the ``next_batch`` of an earlier one."""
+        suffix = f"&since={q(since)}" if since is not None else ""
+        return dict(self.ok("GET", f"/_matrix/client/v3/sync?timeout=0{suffix}"))
+
     def joined_rooms(self) -> set[str]:
         return set(self.ok("GET", "/_matrix/client/v3/joined_rooms")["joined_rooms"])
 

@@ -8,9 +8,12 @@ set-up and fire them when the event happens.
   (``auth``); a handler refuses by raising ``UsirError``, e.g. WP2 while the account
   still owns communities (``USIR_AUTH_OWNS_COMMUNITIES``).
 - ``close_community(space_id)``: WP10 closes a community; WP2's reconciler marks it
-  dissolved, has the directory delist it, stops rebuilding it, removes the members and
-  deletes the rooms. Errors reach the caller.
-- ``community_dissolved(space_id)``: a community was dissolved by its owner or closed.
+  dissolved, has the directory delist it, stops rebuilding it, takes the members out of
+  the space and deletes the rooms later. Returns once it is marked, because the rest takes
+  minutes in a big community; an error in marking it reaches the caller.
+- ``community_dissolved(space_id)``: a community was dissolved by its owner or closed. For
+  one of another server, ``retention`` says so in every purge round while this server's
+  copy of the space is there: handlers must not mind hearing it again.
 - ``listing_changed(space_id)``: the listing data of a community changed.
 - ``account_suspended(user_id)``: an account was suspended (``governance``).
 - ``account_deactivated(user_id)``: ``auth`` deactivated an account at its owner's

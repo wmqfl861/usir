@@ -44,10 +44,12 @@ class Store:
 
         await self._db.run_db_interaction("usir_retention_forget_copies", txn)
 
-    async def dissolved(self) -> set[str]:
-        def txn(t: Any) -> set[str]:
-            t.execute("SELECT space_id FROM usir_retention_dissolved")
-            return {str(space_id) for (space_id,) in t.fetchall()}
+    async def dissolved(self) -> dict[str, int]:
+        """Space ID -> when this server learned that the community was dissolved."""
+
+        def txn(t: Any) -> dict[str, int]:
+            t.execute("SELECT space_id, dissolved_ts FROM usir_retention_dissolved")
+            return {str(space_id): int(ts) for space_id, ts in t.fetchall()}
 
         return await self._db.run_db_interaction("usir_retention_dissolved", txn)
 

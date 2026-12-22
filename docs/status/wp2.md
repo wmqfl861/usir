@@ -7,6 +7,13 @@
 
 第一阶段的三项验证都有了结论，都是通过：[验证报告 04（社群级操作的一致性）](../verification/04-community-consistency.md)、[验证报告 06（保留期、文件到期和额度）](../verification/06-retention-and-quota.md)、[验证报告 07（转让群主和解散社群）](../verification/07-transfer-and-dissolve.md)。
 
+第十六批（第四阶段）：解散社群时没有在同步的手机，以后也能知道社群解散了（#526 第 1 条）；5000 人、30 个频道的社群，解散从 5.4 小时降到 21 分钟，10 秒后就谁也不能再发言。
+
+- 问题一：原来移出全体成员后马上删除全部房间，Synapse 对已经删掉的房间什么都不说，所以当时锁着屏、关着机的手机永远不知道社群解散了。现在频道 10 分钟后删，没有聊天内容的空间留 7 天（`community.dissolved_days`），里面有解散标记和自己被移出。
+- 问题二：原来把每个人从每个频道移出，5000 人、30 个频道的社群要 5.4 小时。现在先把各频道的权限全部收回，成员只从空间移出一遍，频道连同成员一起删（ADR 0002 第 10 条，[验证报告 07](../verification/07-transfer-and-dissolve.md) 的发现 6 到 9）。其他服务器上的副本照同样的步骤删。
+- 直接清除房间时，Synapse 不会把没有共同房间的人的设备名单作废，以后开始的私聊会漏掉对方的新设备；模块自己补上（`usir_synapse/common/deletion.py`，在 WP1 的公共部分）。
+- 测试：`tests/common/test_deletion.py`；`tests/community/test_reconciler.py`、`tests/retention/test_retention.py` 里解散的几个；真实 Synapse 上 `test_a_phone_that_was_off_learns_that_the_community_is_over` 和 `test_the_rooms_of_a_dissolved_community_go_with_the_members_in_them`；`tests/e2e/wp2/test_retention.py` 的后两个测试加上关着的手机、解散以后开始的私聊、错过解散的服务器。
+
 第十五批（第四阶段）：大社群里少读成员事件的第二步，成员数和频道数都到上限的社群量过了（验收标准 14）。
 
 - 做法：Synapse 1.167 只要有模块注册事件回调，就在每个事件前后各读一遍整个房间的状态，5000 人的频道里每条消息要读一万个事件。现在回调按需读自己要的几条，大多数事件一条也不读（`usir_synapse/common/room_state.py`，在 WP1 的公共部分，由 WP1 审）。
@@ -127,7 +134,7 @@
 ## 下一步
 
 1. G1 之后：按冻结的接口约定核对本包的实现；贯通流程（WP6 的 App）接上之后，按它用到的地方补测试和修问题。
-2. 第四阶段里不用等 G1 的：大社群的耗时。第二步是两个回调按需读状态，写好了，改到公共部分（WP1），单独开 PR；再跳过没有新事件的房间的清除。
+2. 第四阶段里不用等 G1 的：报告 04 和 06 补上大社群的数据；到期清除跳过没有到期消息的房间；另一台服务器的成员也由社群的服务器发频道邀请，在自己的服务器上加入（WP1 量过，大社群里快得多）。
 
 ## 已经达到的验收标准
 
@@ -136,7 +143,7 @@
 - 第 3 条：越权和格式不对的写入被拒绝；另一台服务器关掉检查后写入的对群主和管理员的禁言、格式不对的禁言，对账器不执行、写明原因并改回；群主不能直接改频道的权限和名称。证据：`tests/community/test_layer1.py`、`tests/e2e/wp2/test_federation.py::test_invalid_writes_of_a_server_without_checks_are_ignored_and_undone`、`test_synapse_community.py::test_layer_one_refuses_with_the_contract_codes`。
 - 第 4 条：禁言在全部频道生效、到期恢复，对象在另一台服务器上时一样；对群主和管理员的禁言无效，另一台服务器的管理员写入的也一样；全员禁言时群主和管理员仍可发言。证据：`test_reconciler.py` 里的四个禁言测试、`tests/e2e/wp2/test_federation.py` 的禁言测试。
 - 第 5 条：转让后原群主在空间和全部频道都没有管理权限，7 种管理操作都被拒绝，新群主都能做，之后新建的频道也跟着新群主；两台服务器上看到的权限 1.2 秒内换好。证据：[验证报告 07](../verification/07-transfer-and-dissolve.md)、`tests/e2e/wp2/test_retention.py::test_after_a_transfer_the_old_owner_has_no_rights_left`、`test_reconciler.py::test_transferring_ownership_swaps_the_two_levels_everywhere`、`test_layer1.py::test_ownership_goes_only_to_members_of_this_server`。
-- 第 6 条：解散后全体成员移出、房间删除、目录下架的钩子被调用；另一台服务器删除全部副本（包括群公告和群文件）、删除文件、归还额度。证据：验证报告 07、`tests/e2e/wp2/test_retention.py::test_dissolving_removes_everyone_and_the_other_server_drops_its_copies`、`test_reconciler.py::test_dissolving_removes_everyone_and_deletes_the_rooms`、`tests/retention/test_retention.py::test_after_a_dissolution_every_copy_goes_even_once_its_state_is_gone`、`tests/media/test_media.py::test_files_in_another_servers_community_count_and_go_with_its_copy`、`test_http_hooks.py::test_closing_a_community_dissolves_it`。解散时停着的服务器、成员早已退出的服务器也一样：`tests/e2e/wp2/test_retention.py::test_a_server_that_missed_the_dissolution_drops_its_copies_after_asking`。
+- 第 6 条：解散后全体成员移出社群、频道 10 分钟后删除、目录下架的钩子被调用；另一台服务器照样删除副本（包括群公告和群文件）、删除文件、归还额度。没有聊天内容的空间两边都留 7 天，让没有在同步的手机以后也能知道（#526）。证据：验证报告 07、`tests/e2e/wp2/test_retention.py::test_dissolving_removes_everyone_and_the_other_server_drops_its_copies`、`test_reconciler.py::test_dissolving_removes_everyone_and_keeps_the_empty_space_for_days`、`tests/retention/test_retention.py::test_after_a_dissolution_the_copies_go_even_once_their_state_is_gone`、`tests/media/test_media.py::test_files_in_another_servers_community_count_and_go_with_its_copy`、`test_http_hooks.py::test_closing_a_community_dissolves_it`。解散时停着的服务器、成员早已退出的服务器也一样：`tests/e2e/wp2/test_retention.py::test_a_server_that_missed_the_dissolution_drops_its_copies_after_asking`。
 - 第 8 条：聊天频道、群公告、群文件、私聊和其他房间按各自的规则清除，本服务器用户的消息一起清除；聊天频道的文件随消息到期，群文件留着。私聊由 WP1 的 dm 子包认出（#304）、按 `retention.dm_days` 清除。证据：[验证报告 06](../verification/06-retention-and-quota.md)、`tests/e2e/wp2/test_retention.py` 的前两个测试、`tests/retention/test_retention.py`、`tests/media/test_media.py::test_chat_and_dm_files_expire_with_their_messages`、真实 Synapse 上的 `tests/retention/test_synapse_retention.py::test_chat_channels_are_purged_by_the_communitys_days` 和 `test_dms_are_purged_by_the_dm_days`。
 - 第 9 条：hs2 保留 3 天、hs1 保留 20 天，hs2 先清除；hs2 的成员向前翻页拿不到过期的消息，hs1 补回来的事件在 hs2 上存成没有内容的事件，下一轮删掉。证据：验证报告 06、`tests/e2e/wp2/test_retention.py::test_each_server_purges_by_its_range_and_paging_back_brings_nothing_back`、`tests/retention/test_retention.py::test_expired_events_from_other_servers_are_refused`。
 - 第 10 条：四项上限、24 小时没有确认的删除并归还额度、系统类别的三条限制。证据：验证报告 06、`tests/media/test_media.py::test_the_four_limits`、`test_unconfirmed_claims_expire_and_give_the_quota_back`、`test_uploads_without_a_declaration_are_the_system_category`、`test_system_files_go_after_their_days`，真实 Synapse 上的 `tests/media/test_synapse_media.py`。确认只认发这个文件的事件：`test_the_confirming_event_must_be_the_one_the_file_was_sent_with`、真实 Synapse 上的 `test_a_file_is_confirmed_only_by_the_message_it_was_sent_with`。

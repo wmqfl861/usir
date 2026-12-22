@@ -8,7 +8,7 @@ messages. A pass
    pass (``rules.check``, against the state accepted before). A rejected event takes
    no effect; its reason goes into the status and the accepted content is written back
    over it, so the space's state always shows what is in effect;
-2. creates the rooms of new channels and removes those no longer listed;
+2. creates the rooms of new channels and empties those no longer listed;
 3. brings the space's and every channel's settings to the target of ``plan``;
 4. brings every member's membership in every channel to the target of ``plan``;
 5. writes ``org.usir.community.status`` when it changed.
@@ -19,6 +19,15 @@ looks at depends on what triggered it: a membership change looks at that member,
 desired-state event at the settings; the first pass after start-up and the periodic
 full pass look at everything. Passes of one community never overlap; triggers that
 arrive meanwhile are merged into the next pass.
+
+Rooms that are over are deleted later (``delete_ended``). Channels go after a few minutes,
+with their messages: a sync that meets the deletion of a room it tells about fails. The
+space of a dissolved community, which holds no messages, stays for days: Synapse tells a
+phone nothing of a room that is gone, so its marker and the member's removal are all that
+tells a phone that was off meanwhile. The channels of a dissolved community go with their
+members still in them. Taking 5000 members out of 30 channels one by one takes Synapse
+hours; the space tells them all there is to know, and until the channels are gone nobody
+can write in them.
 """
 
 from __future__ import annotations
@@ -63,6 +72,10 @@ RETRY_MIN_MS = 2_000
 RETRY_MAX_MS = 3_600_000
 #: How long Synapse gets to check what another server missed (``_wake_servers``).
 WAKE_S = 0.5
+#: The join rules of a room that everyone is taken out of: nobody may come back.
+CLOSED = {"join_rule": "invite"}
+#: Memberships of someone still to be taken out.
+PRESENT = frozenset({"join", "invite", "knock"})
 
 _SPACE_FILTER = [
     *((t, None) for t in sorted(ev.DESIRED_TYPES)),
@@ -84,6 +97,10 @@ _CHANNEL_FILTER = [
     (plan.SPACE_PARENT, None),
     ("m.room.create", ""),
 ]
+
+
+#: Member events by user.
+_Members = dict[str, StateEvent]
 
 
 @dataclass
@@ -443,7 +460,7 @@ class Reconciler:
     def _needs_rooms(self, desired: Desired, rows: list[ChannelRow]) -> bool:
         have = {r.key for r in rows if r.listed and r.room_id is not None}
         return any(spec.key not in have for spec in desired.channels.channels) or any(
-            not r.listed and r.deleted_ts is None for r in rows
+            not r.listed and not r.over for r in rows
         )
 
     @staticmethod
@@ -482,8 +499,6 @@ class Reconciler:
                     room_id=None,
                     created_by=created_by,
                     created_ts=now,
-                    removed_ts=None,
-                    deleted_ts=None,
                 )
                 await self._store.add_channel(channel_row)
             elif channel_row.room_id is not None:
@@ -501,7 +516,7 @@ class Reconciler:
             )
         rows = await self._store.channels(space_id)
         for channel_row in rows:
-            if not channel_row.listed and channel_row.deleted_ts is None:
+            if not channel_row.listed and not channel_row.over:
                 await self._remove_channel(space_id, channel_row, created_by)
         return await self._store.channels(space_id), new_rooms
 
@@ -536,19 +551,64 @@ class Reconciler:
         return room_id
 
     async def _remove_channel(self, space_id: str, row: ChannelRow, cause: str) -> None:
-        """Kick everyone from an unlisted channel, then delete its room here."""
-        if row.room_id is not None and await self._room_exists(row.room_id):
-            members = await self._rooms.state(row.room_id, [(plan.MEMBER, None)])
-            actions = [
-                _Action(row.room_id, user, plan.Op.KICK, cause or event.event_id, _profile(event))
-                for (_, user), event in members.items()
-                if user != self.service and event.membership in ("join", "invite", "knock")
-            ]
-            await self._execute(space_id, actions)
-            await self._rooms.delete_room(row.room_id)
-        if row.room_id is not None:
-            self.channel_spaces.pop(row.room_id, None)
-        await self._store.mark_channel(row.channel_id, deleted_ts=self._clock_ms())
+        """Take everyone out of an unlisted channel; ``delete_ended`` deletes its room."""
+        if row.room_id is None or not await self._room_exists(row.room_id):
+            if row.room_id is not None:
+                self.channel_spaces.pop(row.room_id, None)
+            await self._store.mark_channel(row.channel_id, deleted_ts=self._clock_ms())
+            return
+        await self._silence(row.room_id, cause)
+        _, left = await self._empty(space_id, row.room_id, cause)
+        if not left:
+            await self._store.mark_channel(row.channel_id, ended_ts=self._clock_ms())
+
+    async def _silence(self, room_id: str, cause: str) -> None:
+        current = await self._rooms.state(room_id, [(plan.PL, "")])
+        await self._apply_target(room_id, {(plan.PL, ""): plan.SILENCE}, current, cause or None)
+
+    async def _empty(self, space_id: str, room_id: str, cause: str) -> tuple[_Members, _Members]:
+        """Take everyone out of a room for good. Returns who was in it and who still is,
+        because the kick failed: the pass that ``_execute`` then schedules comes back."""
+        rule = (await self._rooms.state(room_id, [(plan.JOIN_RULES, "")])).get(
+            (plan.JOIN_RULES, "")
+        )
+        if rule is None or plain(rule.content) != CLOSED:
+            await self._rooms.send_state(self.service, room_id, plan.JOIN_RULES, "", CLOSED)
+        before = await self._present(room_id)
+        await self._execute(
+            space_id,
+            [
+                _Action(room_id, user, plan.Op.KICK, cause or event.event_id, _profile(event))
+                for user, event in before.items()
+            ],
+        )
+        return before, await self._present(room_id)
+
+    async def _present(self, room_id: str) -> _Members:
+        members = await self._rooms.state(room_id, [(plan.MEMBER, None)])
+        return {
+            user: event
+            for user, event in _by_user(members).items()
+            if user != self.service and event.membership in PRESENT
+        }
+
+    async def delete_ended(self, channels_ms: int, spaces_ms: int) -> int:
+        """Delete the channels that ended ``channels_ms`` ago and the spaces of communities
+        that did ``spaces_ms`` ago; returns how many rooms."""
+        now = self._clock_ms()
+        deleted = 0
+        for room_id in await self._store.ended_rooms(now - channels_ms, now - spaces_ms):
+            try:
+                await self._rooms.delete_room(room_id)
+            except ActionFailed as e:  # the next run tries again
+                logger.warning("could not delete a room that is over: %s", e)
+                continue
+            self.channel_spaces.pop(room_id, None)
+            await self._store.room_deleted(room_id, now)
+            deleted += 1
+        if deleted:
+            logger.info("deleted %d rooms that were over", deleted)
+        return deleted
 
     # -- 3. settings ----------------------------------------------------------
 
@@ -832,7 +892,8 @@ class Reconciler:
         desired: Desired,
         space_state: Mapping[tuple[str, str], StateEvent],
     ) -> None:
-        """Tell the directory, remove every member from every room, delete the rooms."""
+        """Tell the directory, stop everyone writing in the channels and take them out of
+        the space. ``delete_ended`` deletes the rooms."""
         now = self._clock_ms()
         if row.state != DISSOLVING:
             await self._store.update_space(space_id, now, state=DISSOLVING)
@@ -840,40 +901,28 @@ class Reconciler:
                 await self._on_dissolved(space_id)
         marker = space_state.get((ev.DISSOLVED, ""))
         cause = marker.event_id if marker else ""
-        for channel_row in await self._store.channels(space_id):
-            if channel_row.deleted_ts is None:
-                if channel_row.removed_ts is None:
-                    await self._store.mark_channel(channel_row.channel_id, removed_ts=now)
-                await self._remove_channel(space_id, channel_row, cause)
-        members = await self._rooms.state(space_id, [(plan.MEMBER, None)])
-        actions = [
-            _Action(space_id, user, plan.Op.KICK, cause or event.event_id, _profile(event))
-            for (_, user), event in members.items()
-            if user != self.service and event.membership in ("join", "invite", "knock")
-        ]
-        await self._execute(space_id, actions)
-        left = await self._rooms.state(space_id, [(plan.MEMBER, None)])
-        if self._on_applicant_removed is not None:
+
+        async def end(channel: ChannelRow) -> None:
+            if channel.room_id is not None and await self._room_exists(channel.room_id):
+                await self._silence(channel.room_id, cause)
+            await self._store.mark_channel(channel.channel_id, removed_ts=now, ended_ts=now)
+
+        channels = [row for row in await self._store.channels(space_id) if not row.over]
+        await concurrently_execute(end, channels, ROOM_CONCURRENCY)
+        before, left = await self._empty(space_id, space_id, cause)
+        applicants = [user for user, event in before.items() if event.membership == "knock"]
+        if self._on_applicant_removed is not None and applicants:
             # Their servers may have nobody in the space to see the removal.
-            for (_, user), event in members.items():
-                removal = left.get((plan.MEMBER, user))
-                if (
-                    event.membership == "knock"
-                    and removal is not None
-                    and removal.membership == "leave"
-                    and removal.sender == self.service
-                ):
+            state = await self._rooms.state(space_id, [(plan.MEMBER, user) for user in applicants])
+            for user, removal in _by_user(state).items():
+                if removal.membership == "leave" and removal.sender == self.service:
                     try:
                         await self._on_applicant_removed(space_id, user, removal)
                     except Exception:
                         logger.exception("telling a waiting applicant of the dissolution failed")
-        if any(
-            user != self.service and e.membership in ("join", "invite", "knock")
-            for (_, user), e in left.items()
-        ):
+        if left:
             return  # some kicks failed; the retry pass comes back here
-        await self._rooms.delete_room(space_id)
-        await self._store.update_space(space_id, self._clock_ms(), state=DISSOLVED)
+        await self._store.space_ended(space_id, self._clock_ms())
         self.spaces.discard(space_id)
         if self._on_members is not None:
             await self._on_members(space_id, ())
