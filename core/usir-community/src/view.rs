@@ -143,6 +143,11 @@ pub struct SpaceState {
     /// again now. See [`Self::had_channel`].
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub past_channels: BTreeSet<RoomId>,
+    /// Channels that this device once knew the service account to have
+    /// created. Who created a room never changes: that a server says
+    /// otherwise later is no reason to [`Self::disown`] one of them.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub confirmed: BTreeSet<RoomId>,
     /// Rooms that are not the community's although its status lists them;
     /// see [`Self::disown`]. Not kept: this device finds out again.
     #[serde(skip)]
@@ -255,13 +260,14 @@ impl SpaceState {
     /// Takes the state read anew in place of this one. What this device
     /// saw of the encryption stays, whatever the server shows now: that the
     /// community is encrypted, and which rooms were its channels. So does
-    /// which rooms are not.
+    /// which rooms are certainly its own, and which are not.
     pub fn replace(&mut self, new: Self) {
         let old = std::mem::replace(self, new);
         self.seen_encrypted |= old.encrypted();
         self.past_channels.extend(old.past_channels);
         self.past_channels
             .extend(old.status.into_iter().flat_map(|s| s.channels.into_values()));
+        self.confirmed.extend(old.confirmed);
         self.foreign.extend(old.foreign);
         self.strike_foreign();
     }

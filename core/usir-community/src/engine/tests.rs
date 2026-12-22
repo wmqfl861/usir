@@ -22,12 +22,14 @@ use usir_testkit::archive::MemoryArchive;
 use usir_testkit::clock::ManualClock;
 use usir_testkit::matrix::{FakeMatrix, FakeMatrixClient};
 use usir_testkit::platform::SeededRng;
-use usir_types::archive::ConversationRecord;
+use usir_types::archive::{ArchiveChange, ConversationRecord, MessageRecord, Window};
 use usir_types::matrix::{
     CreateRoom, DeviceInfo, DeviceTarget, EventEncryption, KeyRule, KeyRuleAlert, Member as RoomMember, Session,
     StateEvent, ToDeviceReport,
 };
-use usir_types::{ConversationId, CryptoGateway, DeviceId, EventId, MatrixGateway, RoomId, Timestamp, UserId};
+use usir_types::{
+    ConversationId, CryptoGateway, DeviceId, EventId, MatrixGateway, MessageId, RoomId, Timestamp, UserId,
+};
 
 use super::*;
 use crate::events::{ChannelKind, JoinLimit};
@@ -277,6 +279,17 @@ impl Community {
         (room, rule)
     }
 
+    /// What puts a conversation into the archive, as WP5 does.
+    fn record(&self, id: &str, kind: ConversationKind, room: &RoomId) -> Mutation {
+        Mutation::PutConversation(ConversationRecord {
+            id: ConversationId::new(id),
+            kind,
+            room_id: Some(room.clone()),
+            last_activity: self.clock.now(),
+            data: json!(null),
+        })
+    }
+
     /// A member who applied, was let in and is in every channel.
     async fn insider(&self, localpart: &str) -> Member {
         let member = self.member(localpart).await;
@@ -415,8 +428,17 @@ impl Member {
     /// The same device after a restart: a new client on the same session
     /// (no key rules yet) and a new engine on the same archive.
     async fn restart(&self, community: &Community) -> Member {
+        self.restart_flaky(community, &Knobs::default()).await
+    }
+
+    /// The same for a [`Flaky`] device.
+    async fn restart_flaky(&self, community: &Community, knobs: &Knobs) -> Member {
         let client = community.server.client();
         client.restore_session(self.client.session().unwrap()).await.unwrap();
+        let client = Flaky {
+            inner: client,
+            knobs: knobs.clone(),
+        };
         Member::new(
             Arc::new(client),
             self.archive.clone(),
@@ -508,6 +530,8 @@ struct Knobs {
     /// Who the device thinks created every room, as stripped state from a
     /// dishonest server could say.
     creator: Arc<std::sync::Mutex<Option<UserId>>>,
+    /// The same for single rooms.
+    creator_of: Arc<std::sync::Mutex<BTreeMap<RoomId, UserId>>>,
 }
 
 impl Default for Knobs {
@@ -529,6 +553,7 @@ impl Default for Knobs {
             state_unreadable: Arc::new(AtomicBool::new(false)),
             creator_unknown: Arc::new(AtomicBool::new(false)),
             creator: Arc::new(std::sync::Mutex::new(None)),
+            creator_of: Arc::default(),
         }
     }
 }
@@ -542,6 +567,13 @@ impl Knobs {
     /// The network is back.
     fn online(&self) {
         self.history_until_offline.store(u32::MAX, Ordering::SeqCst);
+    }
+
+    /// From now on the server says that the account `localpart` created
+    /// `room`.
+    fn lie(&self, room: &RoomId, localpart: &str) {
+        let mut creators = self.creator_of.lock().unwrap();
+        creators.insert(room.clone(), user(localpart));
     }
 
     fn history_tries(&self) -> u32 {
@@ -707,6 +739,9 @@ impl MatrixGateway for Flaky {
         if let Some(creator) = self.knobs.creator.lock().unwrap().clone() {
             return Ok(Some(creator));
         }
+        if let Some(creator) = self.knobs.creator_of.lock().unwrap().get(room).cloned() {
+            return Ok(Some(creator));
+        }
         self.inner.room_creator(room).await
     }
     async fn members(&self, room: &RoomId) -> usir_types::Result<Vec<RoomMember>> {
@@ -760,7 +795,7 @@ fn changed(updates: &[Update], space: &RoomId) -> bool {
 }
 
 /// The member's membership in a room as the room's members see it.
-async fn membership_in(observer: &FakeMatrixClient, room: &RoomId, member: &UserId) -> Option<Membership> {
+async fn membership_in(observer: &dyn MatrixGateway, room: &RoomId, member: &UserId) -> Option<Membership> {
     observer
         .members(room)
         .await
@@ -1203,6 +1238,60 @@ async fn a_channel_moved_into_an_open_community_stays_encrypted() {
     assert_eq!(carol.client.key_rule(&general), Some(KeyRule::Community));
 }
 
+/// The server hides the encryption of a community's channel, lists it in an
+/// open community as well and says from then on that this one made it. What
+/// the member writes there still does not go out unencrypted, nor does the
+/// app leave it.
+#[tokio::test]
+async fn a_server_that_changes_its_word_takes_no_channel_from_its_community() {
+    for (n, dropped) in (0..4).flat_map(|n| [(n, false), (n, true)]) {
+        let (restart, by_reconciler) = (n & 1 == 1, n & 2 == 2);
+        let case = format!("restart {restart}, dropped {dropped}, by the reconciler {by_reconciler}");
+        let mut c = Community::hiding_its_encryption().await;
+        let (mut carol, knobs) = c.flaky_member("carol").await;
+        carol.engine.apply(c.here(), None).await.unwrap();
+        c.owner.invite(&c.space, &carol.id).await.unwrap();
+        carol.settle().await;
+        if by_reconciler {
+            c.reconcile_join(&carol.id);
+        } else {
+            for (key, ..) in CHANNELS {
+                c.owner.invite(c.room(key), &carol.id).await.unwrap();
+            }
+        }
+        carol.settle().await;
+        assert_eq!(carol.rules(&c), ENCRYPTED, "{case}");
+
+        let mut open = Community::by("other-service", c.server.clone(), c.clock.clone(), "open").await;
+        c.server.force_join(&open.space, &carol.id).unwrap();
+        open.reconcile_join(&carol.id);
+        carol.settle().await;
+        let general = c.room("general").clone();
+        knobs.lie(&general, "other-service");
+        open.show_as_channel("general", &general).await;
+        carol.settle().await;
+        if dropped {
+            c.rooms.remove("general");
+            c.write_status(&[]).await;
+            carol.settle().await;
+        }
+        if restart {
+            carol = carol.restart_flaky(&c, &knobs).await;
+            carol.engine.start().await.unwrap();
+            carol.settle().await;
+        }
+        assert_eq!(carol.client.key_rule(&general), Some(KeyRule::Community), "{case}");
+        let text = json!({ "msgtype": "m.text", "body": "只给社群看" });
+        let refused = carol.client.send_message(&general, "m.room.message", text).await;
+        assert!(refused.is_err(), "{case}");
+        assert_eq!(
+            membership_in(&c.owner, &general, &carol.id).await,
+            Some(Membership::Join),
+            "{case}"
+        );
+    }
+}
+
 /// A server lists a direct chat of the member as a channel. With the rule of
 /// a community's channel, an account that the server adds to the chat would
 /// read what comes next.
@@ -1269,19 +1358,10 @@ async fn a_direct_chat_is_no_channel_whoever_is_said_to_have_created_it() {
     bob.settle().await;
     assert_eq!(bob.access(&c, "files"), full());
 
-    let record = |id: &str, kind, room: &RoomId| {
-        Mutation::PutConversation(ConversationRecord {
-            id: ConversationId::new(id),
-            kind,
-            room_id: Some(room.clone()),
-            last_activity: c.clock.now(),
-            data: json!(null),
-        })
-    };
     let records = vec![
-        record("amy", ConversationKind::Direct, &with_amy),
-        record("zoe", ConversationKind::Direct, &with_zoe),
-        record("talk", ConversationKind::Channel, c.room("talk")),
+        c.record("amy", ConversationKind::Direct, &with_amy),
+        c.record("zoe", ConversationKind::Direct, &with_zoe),
+        c.record("talk", ConversationKind::Channel, c.room("talk")),
     ];
     bob.archive.commit(records).await.unwrap();
     c.write_status(&[]).await;
@@ -1294,6 +1374,135 @@ async fn a_direct_chat_is_no_channel_whoever_is_said_to_have_created_it() {
         for user in [&bob.id, peer] {
             let member = members.iter().find(|m| &m.user_id == user).unwrap();
             assert_eq!(member.membership.as_str(), "join", "{user}");
+        }
+    }
+}
+
+/// The archive has the chat only after a server listed it, and nothing else
+/// happened since. An approval lets nobody into it, and leaving the
+/// community does not leave it.
+#[tokio::test]
+async fn a_direct_chat_new_in_the_archive_is_no_channel_either() {
+    for history_visible in [true, false] {
+        let mut c = Community::new("approval").await;
+        let (owner, knobs) = c.owner_app_flaky().await;
+        let mut settings = settings("approval");
+        settings.content["history_visible"] = json!(history_visible);
+        c.show_settings(settings).await;
+        owner.settle().await;
+        for (key, peer) in [("general", "amy"), ("talk", "zoe")] {
+            let (chat, _) = c.direct_chat(&owner, peer).await;
+            knobs.lie(&chat, "usir-service");
+            c.show_as_channel(key, &chat).await;
+        }
+        owner.settle().await;
+        assert!(matches!(owner.access(&c, "general"), ChannelAccess::Joined { .. }));
+
+        let (with_amy, with_zoe) = (c.room("general").clone(), c.room("talk").clone());
+        let record = c.record("amy", ConversationKind::Direct, &with_amy);
+        owner.archive.commit(vec![record]).await.unwrap();
+        let eve = c.cross_signed_member("eve").await;
+        eve.engine.apply(c.here(), None).await.unwrap();
+        owner.settle().await;
+        let sent = owner.engine.approve(&c.space, &eve.id, &()).await.unwrap();
+        assert_eq!(sent.invited, ["announcements", "files"], "{history_visible}");
+        assert_eq!(membership_in(owner.client.as_ref(), &with_amy, &eve.id).await, None);
+
+        let record = c.record("zoe", ConversationKind::Direct, &with_zoe);
+        owner.archive.commit(vec![record]).await.unwrap();
+        owner.engine.leave(&c.space).await.unwrap();
+        for chat in [&with_amy, &with_zoe] {
+            assert_eq!(
+                membership_in(owner.client.as_ref(), chat, &owner.id).await,
+                Some(Membership::Join),
+                "{history_visible}"
+            );
+        }
+    }
+}
+
+/// [`MemoryArchive`] whose conversations cannot be read while `broken`.
+struct Unreadable {
+    inner: Arc<MemoryArchive>,
+    broken: Arc<AtomicBool>,
+}
+
+#[async_trait]
+impl Archive for Unreadable {
+    async fn commit(&self, mutations: Vec<Mutation>) -> usir_types::Result<Vec<ArchiveChange>> {
+        self.inner.commit(mutations).await
+    }
+    async fn conversation(&self, id: &ConversationId) -> usir_types::Result<Option<ConversationRecord>> {
+        self.inner.conversation(id).await
+    }
+    async fn conversations(&self) -> usir_types::Result<Vec<ConversationRecord>> {
+        if self.broken.load(Ordering::SeqCst) {
+            return Err(UsirError::internal("the archive cannot be read"));
+        }
+        self.inner.conversations().await
+    }
+    async fn message(
+        &self,
+        conversation: &ConversationId,
+        id: &MessageId,
+    ) -> usir_types::Result<Option<MessageRecord>> {
+        self.inner.message(conversation, id).await
+    }
+    async fn messages(&self, conversation: &ConversationId, window: Window) -> usir_types::Result<Vec<MessageRecord>> {
+        self.inner.messages(conversation, window).await
+    }
+    async fn unread(&self, conversation: &ConversationId) -> usir_types::Result<u32> {
+        self.inner.unread(conversation).await
+    }
+    async fn total_unread(&self) -> usir_types::Result<u64> {
+        self.inner.total_unread().await
+    }
+    async fn setting(&self, key: &str) -> usir_types::Result<Option<Value>> {
+        self.inner.setting(key).await
+    }
+    async fn record(&self, module: &str, key: &str) -> usir_types::Result<Option<Vec<u8>>> {
+        self.inner.record(module, key).await
+    }
+    async fn records(&self, module: &str, prefix: &str) -> usir_types::Result<Vec<(String, Vec<u8>)>> {
+        self.inner.records(module, prefix).await
+    }
+    fn changes(&self) -> BoxStream<'static, Vec<ArchiveChange>> {
+        self.inner.changes()
+    }
+}
+
+/// While the archive cannot be read, nothing tells the direct chats: no room
+/// gets a rule, whatever the status lists.
+#[tokio::test]
+async fn no_key_rule_is_set_while_the_archive_cannot_be_read() {
+    for mode in ["approval", "open"] {
+        let mut c = Community::new(mode).await;
+        let (bob, knobs) = c.flaky_member("bob").await;
+        c.server.force_join(&c.space, &bob.id).unwrap();
+        c.reconcile_join(&bob.id);
+        let (chat, _) = c.direct_chat(&bob, "amy").await;
+        knobs.lie(&chat, "usir-service");
+        c.show_as_channel("general", &chat).await;
+        bob.settle().await;
+        let record = c.record("amy", ConversationKind::Direct, &chat);
+        bob.archive.commit(vec![record]).await.unwrap();
+
+        let bob = bob.restart_flaky(&c, &knobs).await;
+        let broken = Arc::new(AtomicBool::new(true));
+        let archive = Unreadable {
+            inner: bob.archive.clone(),
+            broken: broken.clone(),
+        };
+        let rng = Arc::new(SeededRng::new(7));
+        let engine = Engine::new(bob.client.clone(), Arc::new(archive), c.clock.clone(), rng, bob.id);
+        assert_eq!(engine.start().await.unwrap_err().kind, ErrorKind::Internal);
+        for room in c.rooms.values() {
+            assert_eq!(bob.client.key_rule(room), None, "{mode}");
+        }
+        broken.store(false, Ordering::SeqCst);
+        engine.start().await.unwrap();
+        for (key, room) in &c.rooms {
+            assert_eq!(bob.client.key_rule(room).is_some(), key != "general", "{mode} {key}");
         }
     }
 }
@@ -1506,6 +1715,34 @@ async fn an_invitation_to_a_channel_waits_until_its_creator_is_known() {
     c.write_status(&[]).await;
     dora.settle().await;
     assert_eq!(dora.access(&c, "general"), full());
+}
+
+/// The device learns only later who created the channels, while nothing else
+/// about the community changes. It keeps that all the same.
+#[tokio::test]
+async fn who_created_a_channel_is_kept_whenever_it_becomes_known() {
+    for known in [true, false] {
+        let c = Community::new("approval").await;
+        let (bob, knobs) = c.flaky_member("bob").await;
+        knobs.creator_unknown.store(true, Ordering::SeqCst);
+        c.server.force_join(&c.space, &bob.id).unwrap();
+        c.reconcile_join(&bob.id);
+        bob.settle().await;
+        knobs.creator_unknown.store(!known, Ordering::SeqCst);
+        c.write_status(&[]).await;
+        bob.settle().await;
+
+        knobs.creator_unknown.store(false, Ordering::SeqCst);
+        knobs.lie(c.room("talk"), "stranger");
+        let bob = bob.restart_flaky(&c, &knobs).await;
+        bob.engine.start().await.unwrap();
+        let rule = known.then_some(KeyRule::Community);
+        assert_eq!(bob.rule(&c, "talk"), rule);
+        assert_eq!(
+            bob.view(&c).channels.iter().filter(|v| v.room.is_some()).count(),
+            if known { 4 } else { 3 }
+        );
+    }
 }
 
 /// The space cannot be read yet when its status and an invitation come: the
@@ -2376,6 +2613,45 @@ async fn an_approval_gives_nothing_of_another_communitys_channel() {
         for (key, event) in earlier.iter().filter(|(key, _)| key == "general") {
             assert!(!readable(&eve, c.room(key), event).await, "{service}");
         }
+    }
+}
+
+/// The same, and the server of both changes its word on who created the
+/// channel: it stays that of the community the device first knew it for.
+#[tokio::test]
+async fn an_approval_gives_nothing_of_a_channel_whose_creator_changes() {
+    for (restart, dropped) in [(false, false), (true, false), (false, true), (true, true)] {
+        let mut c = Community::new("approval").await;
+        let (mut owner, knobs) = c.owner_app_flaky().await;
+        let earlier = one_message_each(&c, &owner, "以前的").await;
+        let mut other = Community::by("other-service", c.server.clone(), c.clock.clone(), "approval").await;
+        owner.engine.adopt(other.here()).await.unwrap();
+        let general = c.room("general").clone();
+        knobs.lie(&general, "other-service");
+        if restart {
+            owner = owner.restart_flaky(&c, &knobs).await;
+            owner.engine.start().await.unwrap();
+        }
+        other.show_as_channel("general", &general).await;
+        owner.settle().await;
+        if dropped {
+            c.rooms.remove("general");
+            c.write_status(&[]).await;
+            owner.settle().await;
+        } else {
+            assert_eq!(owner.access(&c, "general"), full());
+        }
+
+        let eve = other.cross_signed_member("eve").await;
+        eve.engine.apply(other.here(), None).await.unwrap();
+        owner.settle().await;
+        let sent = owner.engine.approve(&other.space, &eve.id, &()).await.unwrap();
+        assert_eq!(sent.invited, ["announcements", "files", "talk"], "{restart} {dropped}");
+        assert_eq!(membership_in(&c.owner, &general, &eve.id).await, None);
+        c.server.force_join(&general, &eve.id).unwrap();
+        eve.settle().await;
+        let (_, event) = earlier.iter().find(|(key, _)| key == "general").unwrap();
+        assert!(!readable(&eve, &general, event).await, "{restart} {dropped}");
     }
 }
 

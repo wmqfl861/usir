@@ -42,7 +42,10 @@
 //! room, the engine accepts no invitation to it and hands over nothing in
 //! it, and the member can write nothing there. Two communities of one
 //! server have the same creator: into a room that both of them have had,
-//! this device invites nobody.
+//! this device invites nobody. Who created a room the member's own server
+//! says, and the device cannot check it yet. It keeps what it heard first
+//! ([`SpaceState::confirmed`]): a server that changes its word later takes
+//! no channel from its community. One that never told the truth does.
 //!
 //! The engine keeps its communities in the archive's module records
 //! ([`ARCHIVE_MODULE`]): the community, its space without the ordinary
@@ -324,9 +327,9 @@ struct Inner {
     gave_up: BTreeSet<RoomId>,
     /// Rooms the member joined that are no community's space.
     not_spaces: BTreeSet<RoomId>,
-    /// The communities that a room was struck off
-    /// ([`Engine::disown_foreign`]), for [`Engine::finish`].
-    lost_a_room: BTreeSet<RoomId>,
+    /// The communities that a room was struck off, or confirmed as a channel
+    /// of ([`Engine::disown_foreign`]), for [`Engine::finish`].
+    sorted_out: BTreeSet<RoomId>,
     /// Servers that did not answer lately (C3 reachability).
     unreachable: BTreeSet<String>,
     /// When to try again what failed for a passing reason.
@@ -1559,7 +1562,7 @@ impl Engine {
             let status = inner.followed.get(space).and_then(|f| f.space.status.as_ref());
             status.iter().flat_map(|s| s.rooms()).cloned().collect()
         };
-        self.disown_foreign(&listed).await;
+        self.disown_foreign(&listed).await?;
         let mut changed = false;
         let probe: Vec<RoomId> = {
             let inner = self.lock();
@@ -1730,11 +1733,16 @@ impl Engine {
     /// Fails unless `room` is a channel of this community and of no other,
     /// for all this device knows: where it does something about a room for
     /// the community, on the status's word alone another's could be meant.
+    /// Looks once more at whether it is a direct chat: nothing tells the
+    /// engine of one that is new in the archive.
     async fn own_channel(&self, space: &RoomId, room: &RoomId) -> Result<()> {
+        self.disown_foreign(std::slice::from_ref(room)).await?;
         if self.made_by_service(space, room).await != Some(true) {
             return Err(UsirError::not_found("who created the channel is not known"));
         }
-        if self.lock().disputed(space, room) {
+        let inner = self.lock();
+        let listed = inner.followed.get(space).is_some_and(|f| f.has_channel(room));
+        if !listed || inner.disputed(space, room) {
             return Err(UsirError::not_found("the channel may be another community's"));
         }
         Ok(())
@@ -1744,9 +1752,18 @@ impl Engine {
     /// that list them: what another account created than their spaces, and
     /// the direct chats in the archive, whoever the server says created
     /// them. Leaves again those that the app had joined as channels.
-    async fn disown_foreign(&self, rooms: &[RoomId]) {
+    ///
+    /// The word of the member's own server on who created a room counts only
+    /// the first time ([`SpaceState::confirmed`]). It could otherwise take a
+    /// channel from an encrypted community, for messages to go out
+    /// unencrypted by another one's rule or its history to another one's
+    /// applicants.
+    ///
+    /// Fails, and strikes off nothing, when the archive cannot be read: a
+    /// direct chat would pass for a channel.
+    async fn disown_foreign(&self, rooms: &[RoomId]) -> Result<()> {
         let chats: BTreeSet<RoomId> = {
-            let all = self.archive.conversations().await.unwrap_or_default();
+            let all = self.archive.conversations().await?;
             let direct = all.into_iter().filter(|c| c.kind == ConversationKind::Direct);
             direct.filter_map(|c| c.room_id).collect()
         };
@@ -1758,24 +1775,27 @@ impl Engine {
             let inner = &mut *inner;
             for (space, f) in inner.followed.iter_mut().filter(|(_, f)| f.has_channel(room)) {
                 let service = f.space.service.as_ref();
-                let someone_elses = creator.as_ref().is_some_and(|c| service.is_some_and(|s| s != c));
-                if chat || someone_elses {
-                    inner.lost_a_room.insert(space.clone());
+                let own = creator.as_ref().zip(service).map(|(by, s)| by == s);
+                if chat || (own == Some(false) && !f.space.confirmed.contains(room)) {
+                    inner.sorted_out.insert(space.clone());
                     if f.disown(room) && !chat {
                         joined.insert(room);
                     }
+                } else if own == Some(true) && f.space.confirmed.insert(room.clone()) {
+                    inner.sorted_out.insert(space.clone());
                 }
             }
         }
         {
             let mut inner = self.lock();
-            if !inner.lost_a_room.is_empty() {
+            if !inner.sorted_out.is_empty() {
                 inner.reindex();
             }
         }
         for room in joined {
             let _ = self.matrix.leave(room).await;
         }
+        Ok(())
     }
 
     /// The key rule of a channel; none for a room that no community has or
@@ -1807,9 +1827,12 @@ impl Engine {
     /// have the right ones. Until the gateway knows a room this fails, and
     /// sending there fails closed; the next event of the room tries again.
     /// The rule of a direct chat stays: whoever set it knows the room better
-    /// than the status of a space.
+    /// than the status of a space. While the archive cannot be read, no rule
+    /// is set, as it cannot tell the direct chats.
     async fn ensure_key_rules(&self, rooms: &[RoomId]) {
-        self.disown_foreign(rooms).await;
+        if self.disown_foreign(rooms).await.is_err() {
+            return;
+        }
         for room in rooms {
             let Some(rule) = self.key_rule(room).await else {
                 continue;
@@ -2295,11 +2318,11 @@ impl Engine {
     }
 
     /// The updates of an operation, each once, with those of the
-    /// communities that a room was struck off in it.
+    /// communities that it struck a room off or confirmed one of.
     async fn finish(&self, updates: Vec<Update>) -> Result<Vec<Update>> {
-        let lost = std::mem::take(&mut self.lock().lost_a_room);
-        let mut out: Vec<Update> = Vec::with_capacity(updates.len() + lost.len());
-        for space in lost {
+        let sorted_out = std::mem::take(&mut self.lock().sorted_out);
+        let mut out: Vec<Update> = Vec::with_capacity(updates.len() + sorted_out.len());
+        for space in sorted_out {
             self.persist(&space).await?;
             out.push(Update::Changed(space));
         }
