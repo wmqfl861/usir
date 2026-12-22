@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // The page of blocked servers against a stand-in admin API: the list, blocking a server or
-// a domain, the note, and lifting a block after a confirmation.
+// a domain and lifting a block, each after a confirmation, and the note.
 import { render } from "preact";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AdminApi } from "../src/api.ts";
@@ -41,6 +41,13 @@ function form(): HTMLFormElement {
   return found;
 }
 
+/** Submits the form and confirms the warning about the entry it now shows. */
+function block(entry: string) {
+  page.submit(form());
+  expect(root.querySelector("section .confirm")?.textContent).toBe(S.confirmBlock(entry));
+  page.click(page.button(S.confirm));
+}
+
 function names(): string[] {
   return page.entries().map((entry) => entry.querySelector("h3")?.textContent ?? "");
 }
@@ -71,7 +78,7 @@ describe("the blocked servers", () => {
 
     page.type(form().querySelector("input"), " Spam.Example ");
     page.type(form().querySelector("textarea"), " 群发广告 ");
-    page.submit(form());
+    block("spam.example");
     expect(await called(server, "PUT", `${LIST}/spam.example`)).toEqual({
       v: 1,
       note: "群发广告",
@@ -79,13 +86,55 @@ describe("the blocked servers", () => {
     await vi.waitFor(() => expect(names()).toEqual(["spam.example", "zzz.example"]));
     expect((form().querySelector("input") as HTMLInputElement).value).toBe("");
     expect((form().querySelector("textarea") as HTMLTextAreaElement).value).toBe("");
+    expect(root.querySelector("section .confirm")).toBeNull();
 
     page.type(form().querySelector("input"), "*.bad.example");
-    page.submit(form());
+    block("*.bad.example");
     expect(await called(server, "PUT", `${LIST}/*.bad.example`)).toEqual({ v: 1 });
     await vi.waitFor(() =>
       expect(names()).toEqual(["*.bad.example", "spam.example", "zzz.example"]),
     );
+  });
+
+  it("take nothing before the confirmation, and ask again about another entry", async () => {
+    const server = new FakeServer();
+    server.answer("PUT", `${LIST}/spam.example`, 200, { v: 1, server: SPAM });
+    show(server, []);
+    await page.shows(C.empty);
+
+    page.type(form().querySelector("input"), "spam.exampel");
+    page.submit(form());
+    await page.shows(S.confirmBlock("spam.exampel"));
+    page.click(page.button(C.cancel));
+    await vi.waitFor(() => expect(root.querySelector(".confirm")).toBeNull());
+    expect((form().querySelector("input") as HTMLInputElement).value).toBe("spam.exampel");
+
+    page.submit(form());
+    await page.shows(S.confirmBlock("spam.exampel"));
+    page.type(form().querySelector("input"), "spam.example");
+    await vi.waitFor(() => expect(root.querySelector(".confirm")).toBeNull());
+    expect(server.calls).toHaveLength(1); // the list
+    block("spam.example");
+    await vi.waitFor(() => expect(names()).toEqual(["spam.example"]));
+  });
+
+  it("change only their note without a confirmation when entered again", async () => {
+    const server = new FakeServer();
+    server.answer("PUT", `${LIST}/spam.example`, 200, {
+      v: 1,
+      server: { ...SPAM, note: "还在群发" },
+    });
+    show(server, [SPAM]);
+    await vi.waitFor(() => expect(names()).toEqual(["spam.example"]));
+    page.type(form().querySelector("input"), "SPAM.example");
+    page.type(form().querySelector("textarea"), "还在群发");
+    page.submit(form());
+    expect(await called(server, "PUT", `${LIST}/spam.example`)).toEqual({
+      v: 1,
+      note: "还在群发",
+    });
+    await page.shows(C.note("还在群发"));
+    expect(names()).toEqual(["spam.example"]);
   });
 
   it("refuse what is no entry without asking", async () => {
@@ -96,6 +145,7 @@ describe("the blocked servers", () => {
       page.type(form().querySelector("input"), bad);
       page.submit(form());
       await page.shows(S.badEntry);
+      expect(root.querySelector(".confirm")).toBeNull();
     }
     expect(server.calls).toHaveLength(1);
   });
@@ -106,7 +156,7 @@ describe("the blocked servers", () => {
     show(server, []);
     await page.shows(C.empty);
     page.type(form().querySelector("input"), "hs1.usir.test");
-    page.submit(form());
+    block("hs1.usir.test");
     await page.shows(S.own);
     expect((form().querySelector("input") as HTMLInputElement).value).toBe("hs1.usir.test");
   });

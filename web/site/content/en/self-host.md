@@ -82,14 +82,15 @@ The last line opens sign-up without invite codes, at once. `usir-admin --help` l
 Enter a server name on the console's page of blocked servers, or `*.` followed by a domain (every server below it). It takes effect at once:
 
 - The ingress proxy refuses the federation requests it sends. Your users do not see what its users write and get no invites from them.
-- Your users cannot join communities created there or start private chats with its users; those who are in such a community or chat leave it.
-- Once you unblock it, it sends the messages from the time in between. Users who left are not brought back.
+- Its users are removed from the communities created on your server. They get no new messages from there and cannot join again.
+- Your users leave the communities created there and their private chats with its users. They cannot join those communities or start new private chats with its users.
+- Once you unblock it, nobody who left or was removed is brought back; they can join again themselves. It then sends the messages from the time in between that have not arrived.
 
 Some things cannot be stopped:
 
-- Communities created on your server keep its users. What your users write in a community those users are still in reaches that server; ask the owner or an administrator of the community to remove them if needed.
+- A community created on a third server is not yours to manage: its users and yours both stay in it. What your users write there still reaches the blocked server, what its users write is hidden from yours, and servers can disagree about who is a member.
+- When your community also has users of a third server, the blocked server's users may get back into an open community through that one. Your server does not count them as members, and they get into none of the channels unless an administrator of the community is on the third server.
 - Your users can still download files from it and look up its users' profiles.
-- In a community with users of a third server, what its users do there, such as leaving, changing names or removing members, arrives through the third server, and servers can disagree about who is a member.
 - A server set up again under another domain has to be blocked again.
 
 By default your server only deals with servers that run the U社 server software: your users cannot join communities on other Matrix servers or chat privately with users there, because other Matrix software does not follow U社's message requests and community rules. This is a matter of compatibility, not a security boundary: it only looks at whether the other server offers U社's API, and that answer can be forged. Against a malicious server, use blocking as described above. To deal with every Matrix server:

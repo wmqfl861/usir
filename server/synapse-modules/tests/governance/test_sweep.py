@@ -1,9 +1,12 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""After a block, this server's users leave what they share with the blocked server (AC8)."""
+"""After a block, this server's users leave what they share with the blocked server (AC8);
+its users are removed from this server's communities (``test_removals``)."""
 
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterable
+from types import SimpleNamespace
 from typing import Any
 from urllib.parse import quote
 
@@ -12,12 +15,14 @@ from synapse.api.errors import SynapseError
 
 from usir_synapse import UsirModule
 from usir_synapse.common import constants
+from usir_synapse.common.rooms import RoomClass, RoomKind
 from usir_synapse.common.router import ADMIN_SESSION_COOKIE, AdminSession, Group
 from usir_synapse.common.service import RoomPage, RoomSummary
 from usir_synapse.common.testing import FakeAdminApi, FakeModuleApi, FakeRequest, resolve
 from usir_synapse.governance import Governance
+from usir_synapse.governance.removals import RemovalResult
 from usir_synapse.governance.servers import BlockedServers
-from usir_synapse.governance.sweep import PAGE_SIZE, TASK, Sweep
+from usir_synapse.governance.sweep import PAGE_SIZE, TASK, Sweep, SweepResult
 
 HERE = "hs1.usir.test"
 SERVICE = f"@usir-service:{HERE}"
@@ -38,6 +43,7 @@ class Rooms:
         self.asked: list[str] = []
         self.left: list[tuple[str, str]] = []
         self.failing: set[str] = set()
+        self.deleted: set[str] = set()
 
     def add(self, room: str, creator: str, *members: str) -> str:
         self.rooms[room] = (creator, set(members))
@@ -57,6 +63,8 @@ class Rooms:
 
     async def room_members(self, room: str) -> list[str]:
         self.asked.append(room)
+        if room in self.deleted:
+            raise SynapseError(404, f"no room {room}")
         return sorted(self.members(room))
 
     async def leave(self, user_id: str, room: str) -> None:
@@ -81,8 +89,25 @@ class Communities:
         return room_id in self.rooms
 
 
+class Removals:
+    """The removals as the sweep sees them: what it hands over."""
+
+    def __init__(self, result: RemovalResult | None = None) -> None:
+        self.result = result or RemovalResult()
+        self.rooms: list[str] = []
+        self.failing: set[str] = set()
+
+    async def run(self, room_id: str) -> RemovalResult:
+        self.rooms.append(room_id)
+        if room_id in self.failing:
+            raise SynapseError(500, f"cannot read {room_id}")
+        return self.result
+
+
 def sweep(
-    entries: list[str], communities: Communities | None = None
+    entries: list[str],
+    communities: Communities | None = None,
+    removals: Removals | None = None,
 ) -> tuple[Sweep, Rooms, BlockedServers]:
     rooms, blocked = Rooms(), BlockedServers(None)
     blocked.replace(entries)
@@ -94,6 +119,7 @@ def sweep(
         blocked.has_entries,
         SERVICE,
         communities=communities,
+        removals=removals,  # type: ignore[arg-type]
     )
     return s, rooms, blocked
 
@@ -117,12 +143,51 @@ def test_private_chats_started_here_with_a_blocked_user_are_left() -> None:
     assert rooms.members(with_friend) == {ALICE, OTHER}
 
 
-def test_communities_created_here_keep_their_members() -> None:
-    s, rooms, _ = sweep(["spam.example"])
+def test_nobody_leaves_a_community_created_here() -> None:
+    """The blocked server's users are removed instead."""
+    removals = Removals()
+    s, rooms, _ = sweep(["spam.example"], removals=removals)
+    ours = rooms.add(room_id(1), SERVICE, SERVICE, ALICE, SPAMMER)
+    channel = rooms.add(room_id(3), SERVICE, SERVICE, ALICE, SPAMMER)
+    rooms.add(room_id(2), "@usir-service:hs2.usir.test", ALICE, OTHER, SPAMMER)
+    resolve(s.run())
+    assert rooms.left == [] and rooms.asked == []
+    assert removals.rooms == [ours, channel]
+
+
+def test_nobody_is_removed_when_only_a_community_is_blocked() -> None:
+    removals, communities = Removals(), Communities({room_id(9)})
+    s, rooms, _ = sweep([], communities, removals)
     ours = rooms.add(room_id(1), SERVICE, SERVICE, ALICE, SPAMMER)
     resolve(s.run())
-    assert rooms.members(ours) == {SERVICE, ALICE, SPAMMER}
-    assert rooms.asked == []
+    assert removals.rooms == []
+    # A community of this server cannot be blocked, so its rooms are not asked about.
+    assert ours not in communities.asked
+
+
+def test_removals_are_counted_and_logged(caplog: pytest.LogCaptureFixture) -> None:
+    removals = Removals(RemovalResult(removed=3, failed=1))
+    s, rooms, _ = sweep(["spam.example"], removals=removals)
+    unreadable = rooms.add(room_id(1), SERVICE, SERVICE)
+    removals.failing.add(unreadable)
+    for n in (2, 3):
+        rooms.add(room_id(n), SERVICE, SERVICE, ALICE, SPAMMER)
+    rooms.add(room_id(4), SPAMMER, BOB)
+    with caplog.at_level(logging.INFO):
+        result = resolve(s.run())
+    assert result == SweepResult(rooms=4, left=1, removed=6, failed=3)
+    assert "left 1 rooms, removed 6 members of communities here, 3 failures" in caplog.text
+    for text in (unreadable, SPAMMER, BOB, "spam.example"):
+        assert text not in caplog.text
+
+
+def test_a_room_deleted_meanwhile_does_not_stop_the_rest() -> None:
+    s, rooms, _ = sweep(["spam.example"])
+    rooms.deleted.add(rooms.add(room_id(1), SPAMMER, ALICE))
+    other = rooms.add(room_id(2), SPAMMER, BOB)
+    result = resolve(s.run())
+    assert result is not None and (result.left, result.failed) == (1, 1)
+    assert rooms.members(other) == set()
 
 
 def test_rooms_of_other_servers_are_left_alone() -> None:
@@ -246,11 +311,33 @@ class Api(FakeModuleApi):
     def __init__(self) -> None:
         super().__init__()
         self.memberships: list[tuple[str, str, str, str]] = []
+        self.members: dict[str, set[str]] = {}
 
     async def update_room_membership(
-        self, sender: str, target: str, room_id: str, new_membership: str
-    ) -> None:
+        self,
+        sender: str,
+        target: str,
+        room_id: str,
+        new_membership: str,
+        content: dict[str, Any] | None = None,
+    ) -> SimpleNamespace:
         self.memberships.append((sender, target, room_id, new_membership))
+        self.members.get(room_id, set()).discard(target)
+        return SimpleNamespace(event_id="$removed")
+
+    async def get_room_state(
+        self, room_id: str, event_filter: Iterable[tuple[str, str | None]]
+    ) -> dict[tuple[str, str], SimpleNamespace]:
+        wanted = list(event_filter)
+        if wanted == [("m.space.child", None)]:
+            children = [room for room in self.members if room != room_id]
+            return {("m.space.child", room): SimpleNamespace() for room in children}
+        users = {user for _, user in wanted}
+        return {
+            ("m.room.member", user): SimpleNamespace(content={"membership": "join"})
+            for user in self.members.get(room_id, ())
+            if None in users or user in users
+        }
 
 
 class Sessions:
@@ -300,6 +387,39 @@ def test_blocking_through_the_admin_api_starts_the_sweep() -> None:
     assert sorted(api.memberships) == sorted(
         [(ALICE, ALICE, space, "leave"), (ALICE, ALICE, dm, "leave")]
     )
+
+
+def test_blocking_through_the_admin_api_removes_its_users_from_communities_here() -> None:
+    m, api, http = module()
+    space, channel = room_id(1), room_id(2)
+    classes = {
+        space: RoomClass(RoomKind.SPACE, space),
+        channel: RoomClass(RoomKind.CHAT, space, "general"),
+    }
+
+    async def classify(room: str) -> RoomClass | None:
+        return classes.get(room)
+
+    m.ctx.rooms.register("test", classify)
+    service = m.ctx.service.user_id
+    for room in (space, channel):
+        api.members[room] = {service, ALICE, SPAMMER, OTHER}
+    listing = {
+        "offset": 0,
+        "total_rooms": 2,
+        "rooms": [
+            {"room_id": room, "creator": service, "joined_local_members": 2}
+            for room in (channel, space)
+        ],
+    }
+    http.respond("GET", r"/v1/rooms\?from=0&limit=100", 200, listing)
+    assert admin_put(m, "spam.example") == 200
+    assert api.memberships == []  # in the background, not in the request
+    api.advance(0)
+    assert api.memberships == [
+        (service, SPAMMER, space, "kick"),
+        (service, SPAMMER, channel, "kick"),
+    ]
 
 
 def test_changing_only_the_note_does_not_sweep_again() -> None:

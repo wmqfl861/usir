@@ -1,23 +1,29 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Server blocking in the dev environment: what hs1 keeps out once it blocks hs2 (AC8).
+"""Server blocking in the dev environment: what hs1 keeps out once it blocks hs2, and what
+becomes of what the two already share (AC8).
 
     tools/dev/env.sh up
     python3 tests/e2e/wp10/server_blocking.py
 
-Uses only the standard library and talks to the Matrix client APIs of the two dev
-servers directly, until usir-cli can drive these steps; the two servers reach each
-other through their ingress proxies. hs1 restarts once at the start, so that it probes
-hs2 afresh (answers are kept a day) and runs the module code of this checkout. The
-block and the unblock go through hs1's admin API, with a session from a one-time login
-link, and take effect without a restart. Every account it makes is new (a timestamp in
-the name); the entry is removed again however the run ends. The findings are in
+Uses only the standard library and talks to the Matrix client APIs of the dev servers
+directly, until usir-cli can drive these steps; the servers reach each other through their
+ingress proxies. hs1 and hs2 restart once at the start, so that they meet the others afresh
+(answers are kept a day) and run the module code of this checkout. hs3, a Matrix server
+without the U社 module, is the third server here: the script starts it and stops it again at
+the end, unless it ran before, and hs1 and hs2 deal with all servers meanwhile. The block,
+the unblock and that setting go through the admin APIs, with sessions from one-time login
+links, and take effect without a restart. Every account it makes is new (a timestamp in the
+name); the entry and the setting are put back however the run ends. The findings are in
 docs/adr/0004-server-blocking.md.
 
-alice is on hs1 and bob on hs2. Before the block: alice's community on hs1 (created
-through the module, so its rooms belong to hs1's service account) with bob in its
-chat channel, and another one without anybody of hs2; a room bob created on hs2 with
-alice in it, standing in for a community there; and a private chat alice started with
-bob.
+alice is on hs1, bob and his friends on hs2, carol on hs3. Before the block there are
+
+- alice's community on hs1, made through the module, with bob and carol in its chat channel,
+  and another one where one of hs2's users waits for an answer and one is invited;
+- a room bob made on hs2 with alice in it, standing in for a community there;
+- a private chat alice started with bob;
+- a room carol made on hs3 with alice and bob in it, standing in for a community on a third
+  server.
 """
 
 import atexit
@@ -31,24 +37,31 @@ from devenv import (
     ADMIN,
     HS1,
     HS2,
+    HS3,
     Results,
     admin_session,
+    arrives,
     community,
     compose,
     create_room,
     event,
     ingress,
+    interoperate_with_all,
     invite,
     join,
+    knock,
     login,
     logs,
     membership,
     membership_becomes,
     need,
     profile,
+    psql,
     q,
+    register,
     req,
     send,
+    third_server,
     visible,
     wait_healthy,
 )
@@ -56,6 +69,14 @@ from devenv import (
 results = Results()
 check = results.check
 started = datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+REFUSED = (403, "USIR_GOVERNANCE_SERVER_BLOCKED")
+SERVICE = "@usir-service:hs1.usir.test"
+
+
+def got(answer):
+    """Status and error code of an answer."""
+    st, res = answer
+    return st, res.get("errcode")
 
 
 def named(server_name):
@@ -76,12 +97,14 @@ def keep_asking():
         time.sleep(0.1)
 
 
+atexit.register(third_server())
 asking = threading.Thread(target=keep_asking)
 asking.start()
-compose("restart", "hs1")
+compose("restart", "hs1", "hs2")
 wait_healthy(HS1)
 restarted.set()
 asking.join()
+wait_healthy(HS2)
 check(
     "restart: meanwhile hs1's ingress answers federation with 5xx, never with a refusal",
     max(answers) >= 500 and all(st == 401 or st >= 500 for st in answers),
@@ -104,36 +127,86 @@ def unblock(entry):
 # Left over from an earlier run that could not clean up.
 for entry in blocked_entries():
     unblock(entry)
+for server, session in ((HS1, cookie), (HS2, admin_session("hs2", HS2))):
+    need("deal with all servers", *interoperate_with_all(server, session, True))
+    atexit.register(interoperate_with_all, server, session, False)
 
 tag = str(int(time.time()))
 alice, alice_id = login(HS1, f"alice{tag}")
 bob, bob_id = login(HS2, f"bob{tag}")
+applicant, applicant_id = login(HS2, f"applicant{tag}")
+guest, guest_id = login(HS2, f"guest{tag}")
+carol, carol_id = register(HS3, f"carol{tag}")
+
+
+def shown(room, event_id, body):
+    """Whether alice sees the message with its text."""
+    ev = event(HS1, alice, room, event_id)
+    return ev is not None and ev.get("content", {}).get("body") == body
+
+
+def on_hs2(event_id):
+    """Whether hs2 has the event, whoever may see it there."""
+    rows = f"SELECT count(*) FROM events WHERE event_id = '{event_id}'"  # noqa: S608
+    return re.search(r"^ *1$", psql("hs2-db", "synapse", "synapse", rows), re.M) is not None
+
+
+def member_event(room, user):
+    path = f"/_matrix/client/v3/rooms/{q(room)}/state/m.room.member/{q(user)}?format=event"
+    st, ev = req(HS1, "GET", path, token=alice)
+    need("read a member event", st, ev)
+    return ev
+
 
 # Before the block.
-space, r1 = community(HS1, alice, "屏蔽测试")
-elsewhere, _ = community(HS1, alice, "没有 hs2 的人")
-st, res = join(HS2, bob, space, "hs1.usir.test")
-st2, res2 = join(HS2, bob, r1, "hs1.usir.test")
+space, chat = community(HS1, alice, "屏蔽测试")
+answer = got(join(HS2, bob, space, "hs1.usir.test"))
+answer2 = got(join(HS2, bob, chat, "hs1.usir.test"))
 check(
     "before: bob joins alice's community on hs1",
-    st == 200 and st2 == 200,
-    (st, res.get("errcode"), st2, res2.get("errcode")),
+    answer == answer2 == (200, None),
+    (answer, answer2),
 )
-r2 = create_room(HS2, bob)
-st, res = join(HS1, alice, r2, "hs2.usir.test")
-check("before: alice joins a room on hs2", st == 200, (st, res.get("errcode")))
+answer = got(join(HS3, carol, space, "hs1.usir.test"))
+answer2 = got(join(HS3, carol, chat, "hs1.usir.test"))
+check(
+    "before: so does carol of hs3",
+    answer == answer2 == (200, None),
+    (answer, answer2),
+)
+closed, _ = community(HS1, alice, "要审核的社群", join_mode="approval")
+answer = got(knock(HS2, applicant, closed, "hs1.usir.test"))
+answer2 = got(invite(HS1, alice, closed, guest_id))
+seen = [membership_becomes(HS1, alice, closed, applicant_id, "knock")]
+seen.append(membership(HS1, alice, closed, guest_id))
+check(
+    "before: one of hs2's users waits for an answer from another community, one is invited",
+    seen == ["knock", "invite"],
+    (answer, answer2, seen),
+)
+there = create_room(HS2, bob)
+answer = got(join(HS1, alice, there, "hs2.usir.test"))
+check("before: alice joins a room on hs2", answer == (200, None), answer)
 dm = create_room(HS1, alice, preset="private_chat", invite=[bob_id])
-st, res = join(HS2, bob, dm, "hs1.usir.test")
-check("before: bob accepts alice's private chat", st == 200, (st, res.get("errcode")))
-e0 = send(HS2, bob, r1, "before the block")
-ev = event(HS1, alice, r1, e0)
+answer = got(join(HS2, bob, dm, "hs1.usir.test"))
+check("before: bob accepts alice's private chat", answer == (200, None), answer)
+third = create_room(HS3, carol)
+answer = got(join(HS1, alice, third, "hs3.usir.test"))
+answer2 = got(join(HS2, bob, third, "hs3.usir.test"))
+check(
+    "before: alice and bob join a room on hs3",
+    answer == answer2 == (200, None),
+    (answer, answer2),
+)
+e = send(HS2, bob, chat, "before the block")
 check(
     "before: bob's message reaches alice with its content",
-    ev and ev.get("content", {}).get("body") == "before the block",
-    ev,
+    shown(chat, e, "before the block"),
 )
-got = profile(HS2, bob, alice_id)
-check("before: hs2 can look up alice's profile", got == (200, None), got)
+e = send(HS1, alice, chat, "alice before the block")
+check("before: alice's message reaches hs2", arrives(HS2, bob, chat, e) and on_hs2(e))
+answer = profile(HS2, bob, alice_id)
+check("before: hs2 can look up alice's profile", answer == (200, None), answer)
 
 # Block hs2 on hs1 through the admin API: effective at once, no restart.
 st, res = req(HS1, "PUT", f"{BLOCKED}/hs2.usir.test", {"v": 1, "note": "e2e"}, cookie=cookie)
@@ -145,44 +218,66 @@ check(
     (st, res.get("errcode")),
 )
 check("admin: the block list shows hs2", blocked_entries() == ["hs2.usir.test"], "")
-st, res = req(HS1, "PUT", f"{BLOCKED}/hs1.usir.test", {"v": 1}, cookie=cookie)
-check(
-    "admin: hs1 cannot block itself",
-    st == 400 and res.get("errcode") == "M_INVALID_PARAM",
-    (st, res.get("errcode")),
-)
-st, res = req(HS1, "PUT", f"{BLOCKED}/other.usir.test", {"v": 1})
+answer = got(req(HS1, "PUT", f"{BLOCKED}/hs1.usir.test", {"v": 1}, cookie=cookie))
+check("admin: hs1 cannot block itself", answer == (400, "M_INVALID_PARAM"), answer)
+answer = got(req(HS1, "PUT", f"{BLOCKED}/other.usir.test", {"v": 1}))
 check(
     "admin: the block list cannot be changed without a session",
-    st == 401 and res.get("errcode") == "USIR_ADMIN_SESSION_REQUIRED",
-    (st, res.get("errcode")),
+    answer == (401, "USIR_ADMIN_SESSION_REQUIRED"),
+    answer,
 )
 
 # The ingress: hs1 refuses what hs2 sends, and nobody else.
-REFUSED = (403, "USIR_GOVERNANCE_SERVER_BLOCKED")
-got = profile(HS2, bob, alice_id)
-check("ingress: hs2's signed request is refused", got == REFUSED, got)
-got = named("hs2.usir.test")
-check("ingress: so is one that only names hs2", got == REFUSED, got)
-got = named("other.usir.test")
-check("ingress: a server that is not blocked reaches Synapse", got[0] == 401, got)
-got = ingress("hs1.usir.test", "GET", "/_matrix/key/v2/server", {})
-check("ingress: hs1's signing keys stay available", got[0] == 200, got)
+answer = profile(HS2, bob, alice_id)
+check("ingress: hs2's signed request is refused", answer == REFUSED, answer)
+answer = named("hs2.usir.test")
+check("ingress: so is one that only names hs2", answer == REFUSED, answer)
+answer = named("other.usir.test")
+check("ingress: a server that is not blocked reaches Synapse", answer[0] == 401, answer)
+answer = ingress("hs1.usir.test", "GET", "/_matrix/key/v2/server", {})
+check("ingress: hs1's signing keys stay available", answer[0] == 200, answer)
 
-# The sweep: alice leaves what she shares with hs2, except her own community.
-seen = membership_becomes(HS1, alice, r2, alice_id, "leave")
+# The sweep: alice leaves what is not hers, hs2's users are removed from what is.
+seen = membership_becomes(HS1, alice, there, alice_id, "leave")
 check("sweep: alice leaves the room created on hs2", seen == "leave", seen)
 seen = membership_becomes(HS1, alice, dm, alice_id, "leave")
 check("sweep: alice leaves her private chat with bob", seen == "leave", seen)
+seen = [membership_becomes(HS1, alice, room, bob_id, "leave") for room in (space, chat)]
 check(
-    "sweep: alice stays in her community on hs1",
-    membership(HS1, alice, space, alice_id) == "join"
-    and membership(HS1, alice, r1, alice_id) == "join",
-    (membership(HS1, alice, space, alice_id), membership(HS1, alice, r1, alice_id)),
+    "sweep: bob is removed from alice's community and its chat channel",
+    seen == ["leave", "leave"],
+    seen,
 )
+seen = [membership_becomes(HS1, alice, closed, user, "leave") for user in (applicant_id, guest_id)]
+check("sweep: so are who applied and who was invited", seen == ["leave", "leave"], seen)
+removal, in_chat = member_event(space, bob_id), member_event(chat, bob_id)
+check(
+    "sweep: hs1's service account did it, in the channel because of the space",
+    removal["sender"] == in_chat["sender"] == SERVICE
+    and "org.usir.cause" not in removal["content"]
+    and in_chat["content"].get("org.usir.cause", {}).get("event_id") == removal["event_id"],
+    (removal["sender"], in_chat["sender"]),
+)
+seen = [membership(HS1, alice, room, alice_id) for room in (space, chat, closed)]
+check("sweep: alice stays in her communities", seen == ["join"] * 3, seen)
+seen = [membership(HS1, alice, third, user) for user in (alice_id, bob_id)]
+check("sweep: alice and bob both stay in the room on hs3", seen == ["join", "join"], seen)
+seen = membership_becomes(HS2, bob, chat, bob_id, "leave")
+check("sweep: hs2 hears of bob's removal", seen == "leave", seen)
+answer = got(
+    req(
+        HS2,
+        "PUT",
+        f"/_matrix/client/v3/rooms/{q(chat)}/send/m.room.message/b{tag}",
+        {"msgtype": "m.text", "body": "bob after his removal"},
+        bob,
+    )
+)
+check("sweep: bob cannot send there any more", answer == (403, "M_FORBIDDEN"), answer)
 
 
-# a. Messages from hs2 do not arrive, nor what one device sends to another.
+# a. What alice writes in her community stays away from hs2; in the room on hs3 it cannot.
+# What hs2's users write there is hidden from her, whichever server it comes through.
 class Inbox:
     """What other devices send to one device, as its client collects it. Each sync goes on
     from the last one: Synapse answers the same sync again from its cache for minutes."""
@@ -205,8 +300,6 @@ class Inbox:
         return False
 
 
-wake = send(HS1, alice, r1, "wake hs2's queue for hs1")
-e1 = send(HS2, bob, r1, "after the block, room on hs1")
 st, res = req(
     HS2,
     "PUT",
@@ -215,141 +308,118 @@ st, res = req(
     bob,
 )
 need("send to device", st, res)
-time.sleep(8)
-st, shown = visible(HS1, alice, r1, e1, "after the block, room on hs1")
+in_community = send(HS1, alice, chat, "alice in her community after the block")
+on_hs3 = send(HS1, alice, third, "alice on hs3 after the block")
 check(
-    "blocked: bob's message in alice's community is not shown to alice",
-    st == 404 and not shown,
-    (st, shown),
+    "cannot stop: alice's message in the room on hs3 still reaches bob on hs2",
+    event(HS2, bob, third, on_hs3) is not None,
 )
+hidden = send(HS2, bob, third, "bob on hs3 after the block")
+check("blocked: hs3 has bob's message", arrives(HS3, carol, third, hidden))
+e = send(HS3, carol, third, "carol after bob")
+check("blocked: carol's next message reaches alice", shown(third, e, "carol after bob"))
+time.sleep(5)
+answer = visible(HS1, alice, third, hidden, "bob on hs3 after the block")
+check("blocked: bob's is not shown to her", answer == (404, False), answer)
+check("blocked: alice's message in her community does not go to hs2", not on_hs2(in_community))
 inbox = Inbox(HS1, alice)
 check("blocked: what bob's device sends to alice's does not arrive", not inbox.has(tag))
 
 # b. Invites from hs2 are refused.
-r3 = create_room(HS2, bob, preset="private_chat")
-st, res = invite(HS2, bob, r3, alice_id)
-got = (st, res.get("errcode"))
-check("blocked: an invite from hs2 to alice is refused", got == REFUSED, got)
+room = create_room(HS2, bob, preset="private_chat")
+answer = got(invite(HS2, bob, room, alice_id))
+check("blocked: an invite from hs2 to alice is refused", answer == REFUSED, answer)
 
 # c. Invites to hs2 are refused, so no new private chats either.
-r4 = create_room(HS1, alice, preset="private_chat")
-st, res = invite(HS1, alice, r4, bob_id)
-check(
-    "blocked: alice cannot invite bob",
-    st == 403 and res.get("errcode") == "USIR_GOVERNANCE_SERVER_BLOCKED",
-    (st, res.get("errcode")),
-)
+new_dm = create_room(HS1, alice, preset="private_chat")
+answer = got(invite(HS1, alice, new_dm, bob_id))
+check("blocked: alice cannot invite bob", answer == REFUSED, answer)
 
 # d. Joining a new room created on hs2: allowed at first, then alice leaves again.
-r5 = create_room(HS2, bob)
-st, res = join(HS1, alice, r5, "hs2.usir.test")
-print("   join of a room on hs2 answered", st, res.get("errcode"), flush=True)
-left = membership_becomes(HS1, alice, r5, alice_id, "leave")
+new = create_room(HS2, bob)
+answer = got(join(HS1, alice, new, "hs2.usir.test"))
+left = membership_becomes(HS1, alice, new, alice_id, "leave")
 check(
     "blocked: after joining a room created on hs2 alice leaves it again",
-    st == 200 and left == "leave",
-    (st, res.get("errcode"), left),
+    answer == (200, None) and left == "leave",
+    (answer, left),
 )
-st, res = join(HS1, alice, r5, "hs2.usir.test")
-check(
-    "blocked: joining it again is refused up front",
-    st == 403 and res.get("errcode") == "USIR_GOVERNANCE_SERVER_BLOCKED",
-    (st, res.get("errcode")),
-)
+answer = got(join(HS1, alice, new, "hs2.usir.test"))
+check("blocked: joining it again is refused up front", answer == REFUSED, answer)
 
-# e. What it cannot stop: alice's messages in her community still reach bob on hs2.
-e3 = send(HS1, alice, r1, "alice after the block")
-ev = event(HS2, bob, r1, e3)
+# e. Nor can hs2's users join a community here: hs1 refuses it, or hs2 does not even ask
+# while it waits after earlier refusals (502). Through hs3 they get into the space of an
+# open one, as hs2 and hs3 see it, but not into its channels, where the messages are: that
+# would take an admin of the community on hs3.
+answer = got(join(HS2, bob, space, "hs1.usir.test"))
 check(
-    "cannot stop: alice's message in her community still reaches bob on hs2",
-    ev is not None and ev.get("content", {}).get("body") == "alice after the block",
-    ev,
+    "blocked: bob cannot join alice's community again",
+    answer == REFUSED or answer[0] == 502,
+    answer,
 )
+answer = got(join(HS2, applicant, space, "hs3.usir.test"))
+seen = membership(HS3, carol, space, applicant_id)
+check(
+    "cannot stop: through hs3 one of hs2's users gets into its space",
+    answer == (200, None) and seen == "join",
+    (answer, seen),
+)
+answer = got(join(HS2, applicant, chat, "hs3.usir.test"))
+check("blocked: but not into its chat channel", answer[0] >= 400, answer)
+e = send(HS3, carol, chat, "carol in alice's community")
+check("blocked: carol's message there reaches alice", shown(chat, e, "carol in alice's community"))
+time.sleep(3)
+check("blocked: it does not go to hs2", not on_hs2(e))
+seen = membership(HS1, alice, space, applicant_id)
+check("blocked: hs1 does not count who came through hs3 as a member", seen != "join", seen)
 
-# g. What it cannot stop: media on hs2.
+# f. What it cannot stop: media on hs2 and profiles of hs2's users.
 st, up = req(HS2, "POST", "/_matrix/media/v3/upload?filename=x.txt", {"x": 1}, bob)
-media = up.get("content_uri", "")
-st, _ = req(
-    HS1,
-    "GET",
-    "/_matrix/client/v1/media/download/" + media.removeprefix("mxc://"),
-    token=alice,
-    raw=True,
-)
+media = up.get("content_uri", "").removeprefix("mxc://")
+st, _ = req(HS1, "GET", "/_matrix/client/v1/media/download/" + media, token=alice, raw=True)
 check("cannot stop: alice can still download media from hs2", st == 200, st)
-
-# h. A new user of hs2 cannot join a community there that hs2 is not in: hs1 refuses
-# it, or hs2 does not even ask while it waits after earlier refusals (502). In one
-# that hs2 is in, hs2 needs nobody's consent, but hs1 does not hear of it.
-bob2, bob2_id = login(HS2, f"bobtwo{tag}")
-st, res = join(HS2, bob2, elsewhere, "hs1.usir.test")
-got = (st, res.get("errcode"))
-check(
-    "blocked: hs2's new user cannot join a community hs2 is not in",
-    got == REFUSED or st == 502,
-    got,
-)
-st, res = join(HS2, bob2, space, "hs1.usir.test")
-print("   join of hs2's new user into the community answered", st, res.get("errcode"), flush=True)
-
-# i. Nor does hs1 hear that bob leaves, so he still counts as a member there.
-st, res = req(HS2, "POST", f"/_matrix/client/v3/rooms/{q(r1)}/leave", {}, bob)
-need("bob leaves", st, res)
-time.sleep(5)
-m = membership(HS1, alice, space, bob2_id)
-check("blocked: hs1 does not count hs2's new user as a member", m != "join", m)
-m = membership(HS1, alice, r1, bob_id)
-check("blocked: hs1 does not hear that bob left the chat channel", m == "join", m)
-
-# f. What it cannot stop: profiles of hs2's users.
-got = profile(HS1, alice, bob_id)
-check("cannot stop: alice can still look up bob's profile", got == (200, None), got)
+answer = profile(HS1, alice, bob_id)
+check("cannot stop: alice can still look up bob's profile", answer == (200, None), answer)
 
 # Unblocking: effective at once. hs1 tells hs2, which then sends all that waited; what
-# was refused, or left by hs1's users, stays so.
+# was refused, left by hs1's users or taken from hs2's, stays so.
+late = send(HS2, bob, third, "bob's last message before the unblock")
+check("blocked: hs3 has bob's last message, too", arrives(HS3, carol, third, late))
 unblocked = datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-st, res = unblock("hs2.usir.test")
-check("admin: hs1's operator unblocks hs2", st == 200, (st, res.get("errcode")))
+answer = got(unblock("hs2.usir.test"))
+check("admin: hs1's operator unblocks hs2", answer == (200, None), answer)
 check("admin: the block list is empty again", blocked_entries() == [], "")
+answer = profile(HS2, bob, alice_id)
+check("unblocked: hs2 can look up alice's profile again", answer == (200, None), answer)
 check(
-    "unblocked: alice is not brought back into the rooms she left",
-    membership(HS1, alice, r2, alice_id) == "leave"
-    and membership(HS1, alice, dm, alice_id) == "leave",
-    (membership(HS1, alice, r2, alice_id), membership(HS1, alice, dm, alice_id)),
+    "unblocked: a message hs1 had not heard of arrives late",
+    shown(third, late, "bob's last message before the unblock"),
 )
-got = profile(HS2, bob, alice_id)
-check("unblocked: hs2 can look up alice's profile again", got == (200, None), got)
-seen = membership_becomes(HS1, alice, r1, bob_id, "leave")
-check("unblocked: hs1 hears that bob left the chat channel", seen == "leave", seen)
-ev = event(HS1, alice, r1, e1)
+answer = visible(HS1, alice, third, hidden, "bob on hs3 after the block")
+check("unblocked: one it had hidden stays hidden", answer == (404, False), answer)
+check("unblocked: what bob's device sent to alice's arrives late", inbox.has(tag, tries=20))
+seen = [membership(HS1, alice, room, alice_id) for room in (there, dm)]
+seen += [membership(HS1, alice, room, bob_id) for room in (space, chat)]
+check("unblocked: nobody is brought back", seen == ["leave"] * 4, seen)
+answer = got(join(HS2, bob, space, "hs1.usir.test"))
+# hs2 is in the space already, through hs3: it joins him itself and then tells hs1.
+seen = membership_becomes(HS1, alice, space, bob_id, "join")
+answer2 = got(join(HS2, bob, chat, "hs1.usir.test"))
 check(
-    "unblocked: bob's message from the blocked time arrives late",
-    ev is not None and ev.get("content", {}).get("body") == "after the block, room on hs1",
-    ev,
+    "unblocked: bob can join alice's community and its chat channel again",
+    answer == answer2 == (200, None) and seen == "join",
+    (answer, seen, answer2),
 )
-check("unblocked: so does what his device sent to alice's", inbox.has(tag, tries=20))
-seen = membership_becomes(HS1, alice, space, bob2_id, "join")
-check("unblocked: hs2's new user now counts as a member", seen == "join", seen)
-st, res = join(HS2, bob, r1, "hs1.usir.test")
-check("unblocked: bob joins the chat channel again", st == 200, (st, res.get("errcode")))
-e6 = send(HS2, bob, r1, "after the unblock")
-ev = event(HS1, alice, r1, e6)
-check(
-    "unblocked: bob's new message reaches alice again",
-    ev is not None and ev.get("content", {}).get("body") == "after the unblock",
-    ev,
-)
-st, res = invite(HS1, alice, r4, bob_id)
-check("unblocked: alice can invite bob again", st == 200, (st, res.get("errcode")))
+e = send(HS2, bob, chat, "bob after the unblock")
+check("unblocked: bob's new message reaches alice", shown(chat, e, "bob after the unblock"))
+e = send(HS1, alice, chat, "alice after the unblock")
+check("unblocked: alice's new message reaches bob", event(HS2, bob, chat, e) is not None)
+answer = got(invite(HS1, alice, new_dm, bob_id))
+check("unblocked: alice can invite bob again", answer == (200, None), answer)
 
 log = logs("hs1", started)
-# Among what hs1 fetched for alice's join of the room on hs2: bob's own join.
+# What hs3 passed on of bob's, and what hs1 fetched for alice's join of the room on hs2.
 check("hs1 logs the soft-failed events", "Event contains spam, soft-failing" in log, "")
-check(
-    "hs1 asked hs2's /version through federation",
-    "matrix-federation://hs2.usir.test/_usir/public/v1/version" in log,
-    "",
-)
 check(
     "hs1 logs the block and the unblock",
     "server.block hs2.usir.test" in log and "server.unblock hs2.usir.test" in log,
@@ -362,11 +432,18 @@ check(
         logs("hs2", unblocked),
     ),
 )
-# Earlier runs leave rooms behind, so the count is at least this run's two.
-sweeps = re.findall(r"block sweep: left (\d+) rooms.*", log)
+# Earlier runs leave rooms behind, so the counts are at least this run's.
+sweeps = re.findall(
+    r"block sweep: left (\d+) rooms, removed (\d+) members of communities here, (\d+) failures",
+    log,
+)
 check(
     "hs1 logs the sweep with counts only",
-    sweeps and int(sweeps[-1]) >= 2 and not re.search(r"block sweep:.*[!@]", log),
+    sweeps
+    and int(sweeps[0][0]) >= 2
+    and int(sweeps[0][1]) >= 3
+    and int(sweeps[0][2]) == 0
+    and not re.search(r"block sweep:.*[!@]", log),
     sweeps,
 )
 check(
