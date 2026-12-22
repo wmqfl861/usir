@@ -58,9 +58,14 @@ pipelines:
     - contracts/http/
     - contracts/events/
     - contracts/testvectors/
-    # The install job runs WP1's backup, restore and upgrade of its server.
+    # The install job runs WP1's backup, restore and upgrade of its server, and
+    # switches the push gateway on and off there.
     - tests/e2e/wp1/backup_restore.sh
     - tests/e2e/wp1/restore_clients.py
+    - tests/e2e/wp1/push_gateway.sh
+    - tests/e2e/wp1/push_gateway.py
+    # Whether that job can install on its runner at all.
+    - tools/ci/tcp-443.sh
     - .github/workflows/server.yml
   directory:
     - server/directory/

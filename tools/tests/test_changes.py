@@ -122,12 +122,19 @@ def test_the_server_runs_when_a_contract_its_tests_read_changes() -> None:
     assert "server" not in select(config, ["contracts/proto/usir/p2p/v1/frame.proto"])
 
 
-def test_the_server_runs_when_the_backup_drill_of_its_install_job_changes() -> None:
-    # server.yml's install job runs WP1's script against the server it installed.
+def test_the_server_runs_when_a_check_of_its_install_job_changes() -> None:
+    # server.yml's install job runs WP1's scripts against the server it installed.
     config = load_config()
-    for path in ["tests/e2e/wp1/backup_restore.sh", "tests/e2e/wp1/restore_clients.py"]:
+    for path in [
+        "tests/e2e/wp1/backup_restore.sh",
+        "tests/e2e/wp1/restore_clients.py",
+        "tests/e2e/wp1/push_gateway.sh",
+        "tests/e2e/wp1/push_gateway.py",
+    ]:
         assert select(config, [path]) == ["server"], path
     assert select(config, ["tests/e2e/wp1/resources.py"]) == []
+    # Where that job can install at all.
+    assert select(config, ["tools/ci/tcp-443.sh"]) == ["server", "tools"]
 
 
 def test_the_trace_table_is_checked_by_the_tools_pipeline() -> None:
