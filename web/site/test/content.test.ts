@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // The text pages and the home page (content/): each is there in Chinese and in English
 // with the same sections, its links stay on the website and in its language, and the
-// self-hosting guide says only what the installer and usir-admin can do.
+// self-hosting guide says only what the installer, the backup script and usir-admin can
+// do.
 
 import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
@@ -85,12 +86,13 @@ describe.each(NAMES.map((name) => [name]))("%s", (name) => {
 });
 
 describe("the self-hosting guide", () => {
-  const install = read("server/deploy/install.sh");
-  const options = new Set(
-    [...(/parse_args\(\) \{([\s\S]*?)\n\}/.exec(install)?.[1] ?? "").matchAll(/(--[a-z-]+)/g)].map(
-      (m) => m[1],
-    ),
-  );
+  /** The options that a script of server/deploy/ takes. */
+  const optionsOf = (script: string) => {
+    const parser = /parse_args\(\) \{([\s\S]*?)\n\}/.exec(read(`server/deploy/${script}`));
+    return new Set([...(parser?.[1] ?? "").matchAll(/(--[a-z-]+)/g)].map((m) => m[1]));
+  };
+  const options = optionsOf("install.sh");
+  const backupOptions = optionsOf("backup.sh");
   const modules = "server/synapse-modules/usir_synapse/";
   const cli = read(`${modules}auth/admin_cli.py`);
   const commands = new Set([...cli.matchAll(/add_parser\(\s*"([a-z-]+)"/g)].map((m) => m[1]));
@@ -110,22 +112,43 @@ describe("the self-hosting guide", () => {
       .filter((line) => line !== "");
   const pages = LANGUAGES.map((language) => TEXTS[language]["self-host"]);
 
-  it("reads the installer's options and usir-admin's commands", () => {
+  it("reads the scripts' options and usir-admin's commands", () => {
     expect(options.size).toBeGreaterThan(10);
     expect(options).toContain("--domain");
+    expect(backupOptions).toContain("--keep");
+    expect(backupOptions).not.toContain("--domain");
     expect(commands).toContain("invite");
     expect(flags).toContain("--max-uses");
   });
 
-  it("names only options that install.sh has", () => {
+  it("names only options that the script has", () => {
+    const either = new Set([...options, ...backupOptions]);
     for (const page of pages) {
       const named = code(page)
         .filter((line) => !line.includes("usir-admin"))
-        .flatMap((line) => [...line.matchAll(/(?<![\w-])--[a-z][a-z-]*/g)].map((m) => m[0]));
-      expect(new Set(named).size).toBeGreaterThan(10);
-      for (const option of named) {
-        expect(options, option).toContain(option);
+        .flatMap((line) =>
+          [...line.matchAll(/(?<![\w-])--[a-z][a-z-]*/g)].map((m) => ({ line, option: m[0] })),
+        );
+      expect(new Set(named.map(({ option }) => option)).size).toBeGreaterThan(10);
+      for (const { line, option } of named) {
+        const script = line.includes("install.sh")
+          ? options
+          : line.includes("/bin/backup")
+            ? backupOptions
+            : either;
+        expect(script, line).toContain(option);
       }
+    }
+  });
+
+  it("backs up every day the way the deployment's README does", () => {
+    const daily = (lines: readonly string[]) => lines.filter((line) => /^\d+ \d+ \* /.test(line));
+    const readme = daily(
+      codeOf(read("server/deploy/README.md")).flatMap((block) => block.split("\n")),
+    );
+    expect(readme).toHaveLength(1);
+    for (const page of pages) {
+      expect(daily(code(page))).toEqual(readme);
     }
   });
 

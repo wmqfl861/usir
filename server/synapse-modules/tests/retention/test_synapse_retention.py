@@ -36,12 +36,39 @@ def synapse(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Synapse]:
         yield srv
 
 
-def texts(user: User, room_id: str) -> list[str]:
+def page(user: User, room_id: str) -> tuple[int, dict[str, Any]]:
     path = f"/_matrix/client/v3/rooms/{q(room_id)}/messages?dir=b&limit=100"
-    status, body = user.call("GET", path)
-    assert status == 200, body
-    chunk: list[dict[str, Any]] = body["chunk"]
+    return user.call("GET", path)
+
+
+def bodies(answer: dict[str, Any]) -> list[str]:
+    chunk: list[dict[str, Any]] = answer["chunk"]
     return [e["content"]["body"] for e in reversed(chunk) if e["type"] == "m.room.message"]
+
+
+def texts(user: User, room_id: str) -> list[str]:
+    status, body = page(user, room_id)
+    assert status == 200, body
+    return bodies(body)
+
+
+def after_the_purge(user: User, room_id: str) -> list[str]:
+    """The messages left once the purge took "one".
+
+    Synapse answers 500 when the purge deletes an event after it read the page and before
+    it looked up who may see it (``get_messages`` takes no lock against purges). A client
+    asks again, and so does this.
+    """
+
+    def purged() -> list[str] | None:
+        status, body = page(user, room_id)
+        if status == 500:
+            return None
+        assert status == 200, body
+        now = bodies(body)
+        return now if "one" not in now else None
+
+    return wait_for("the purge", purged, timeout_s=30)
 
 
 def test_chat_channels_are_purged_by_the_communitys_days(synapse: Synapse) -> None:
@@ -54,13 +81,8 @@ def test_chat_channels_are_purged_by_the_communitys_days(synapse: Synapse) -> No
             assert status == 200, body
     time.sleep(3.5)
     assert owner.send_text(general, "three")[0] == 200
-
-    def purged() -> list[str] | None:
-        now = texts(owner, general)
-        return now if "one" not in now else None
-
     # The last message before the cut stays until a later message lies before it.
-    assert wait_for("the purge round", purged, timeout_s=30) in (["two", "three"], ["three"])
+    assert after_the_purge(owner, general) in (["two", "three"], ["three"])
     assert texts(owner, announcements) == ["one", "two"]
 
 
@@ -84,12 +106,7 @@ def test_dms_are_purged_by_the_dm_days(synapse: Synapse) -> None:
         assert status == 200, body
     time.sleep(3.5)  # past the 3 DM days
     assert alice.send_text(dm, "three")[0] == 200
-
-    def purged() -> list[str] | None:
-        now = texts(alice, dm)
-        return now if "one" not in now else None
-
-    assert wait_for("the DM purge", purged, timeout_s=30) in (["two", "three"], ["three"])
+    assert after_the_purge(alice, dm) in (["two", "three"], ["three"])
 
 
 def test_the_round_logs_numbers_and_no_errors(synapse: Synapse) -> None:

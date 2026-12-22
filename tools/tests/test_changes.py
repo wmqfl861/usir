@@ -1,4 +1,10 @@
 # SPDX-License-Identifier: AGPL-3.0-only
+import subprocess
+from pathlib import Path
+
+import pytest
+
+import changes
 from changes import load_config, select
 
 
@@ -116,12 +122,19 @@ def test_the_server_runs_when_a_contract_its_tests_read_changes() -> None:
     assert "server" not in select(config, ["contracts/proto/usir/p2p/v1/frame.proto"])
 
 
-def test_the_server_runs_when_the_backup_drill_of_its_install_job_changes() -> None:
-    # server.yml's install job runs WP1's script against the server it installed.
+def test_the_server_runs_when_a_check_of_its_install_job_changes() -> None:
+    # server.yml's install job runs WP1's scripts against the server it installed.
     config = load_config()
-    for path in ["tests/e2e/wp1/backup_restore.sh", "tests/e2e/wp1/restore_clients.py"]:
+    for path in [
+        "tests/e2e/wp1/backup_restore.sh",
+        "tests/e2e/wp1/restore_clients.py",
+        "tests/e2e/wp1/push_gateway.sh",
+        "tests/e2e/wp1/push_gateway.py",
+    ]:
         assert select(config, [path]) == ["server"], path
     assert select(config, ["tests/e2e/wp1/resources.py"]) == []
+    # Where that job can install at all.
+    assert select(config, ["tools/ci/tcp-443.sh"]) == ["server", "tools"]
 
 
 def test_the_trace_table_is_checked_by_the_tools_pipeline() -> None:
@@ -174,3 +187,70 @@ def test_the_app_pipeline_covers_the_core_library_and_its_scripts() -> None:
     ):
         assert set(select(config, [script])) == {"app", "tools"}, script
     assert select(config, ["app/lib/main.dart"]) == ["app"]
+
+
+# ---------------------------------------------------------------------------
+# --green, on a throwaway git repository
+
+
+def _git(repo: Path, *argv: str) -> str:
+    return subprocess.run(
+        ["git", *argv], cwd=repo, check=True, capture_output=True, text=True
+    ).stdout.strip()
+
+
+def _commit(repo: Path, path: str) -> str:
+    file = repo / path
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_text(path, encoding="utf-8")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", path)
+    return _git(repo, "rev-parse", "HEAD")
+
+
+@pytest.fixture
+def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q", "-b", "main")
+    _git(repo, "config", "user.name", "ci")
+    _git(repo, "config", "user.email", "ci@example.invalid")
+    _git(repo, "config", "commit.gpgsign", "false")
+    monkeypatch.chdir(repo)
+    monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
+    return repo
+
+
+def _since_green(tmp_path: Path, green: list[str], head: str, capsys) -> list[str]:
+    listed = tmp_path / "green.txt"
+    listed.write_text("".join(f"{sha}\n" for sha in green), encoding="utf-8")
+    assert changes.main(["--green", str(listed), "--head", head, "--list"]) == 0
+    return capsys.readouterr().out.split()
+
+
+def test_a_run_on_main_covers_the_commits_whose_run_was_dropped(
+    repo: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    first = _commit(repo, "README.md")
+    green = _commit(repo, "web/site/index.html")
+    _commit(repo, "core/usir-dm/src/lib.rs")  # merged, and its run dropped
+    head = _commit(repo, "docs/status/wp0.md")
+    # On its own the last push needs no pipeline.
+    assert changes.main(["--base", f"{head}^", "--head", head, "--list"]) == 0
+    assert capsys.readouterr().out.split() == []
+    assert _since_green(tmp_path, [green, first], head, capsys) == ["core", "app"]
+    # The head itself does not count: a second run of it looks at the same changes.
+    assert _since_green(tmp_path, [head, green, first], head, capsys) == ["core", "app"]
+
+
+def test_only_a_green_commit_in_the_history_counts(
+    repo: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    green = _commit(repo, "README.md")
+    head = _commit(repo, "web/site/index.html")
+    later = _commit(repo, "core/usir-dm/src/lib.rs")
+    # A second run of an older commit, after newer ones passed; and one this clone lacks.
+    assert _since_green(tmp_path, ["0" * 40, later, green], head, capsys) == ["web"]
+    # GitHub did not say: everything runs.
+    assert _since_green(tmp_path, [], head, capsys) == list(load_config().pipelines)
+    assert _since_green(tmp_path, [later], head, capsys) == list(load_config().pipelines)

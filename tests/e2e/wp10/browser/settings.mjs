@@ -1,42 +1,47 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// The self-hosted server's pages of the backend in a real browser, against hs1 of the dev
-// environment (AC16: the backend of the one-click install sets the retention periods,
-// the storage limits and the invite codes), with the overview and the tunables.
+// The self-hosted server's pages of the backend in a real browser (AC16: the backend of
+// the one-click install sets the retention periods, the storage limits and the invite
+// codes), with the overview and the tunables, against hs1 of the dev environment:
 //
 //   tools/dev/env.sh up
 //   cd tests/e2e/wp10/browser && npm ci && npx playwright install chromium
 //   node settings.mjs
 //
+// or against a server that the one-click install set up on this machine, through its
+// ingress proxy over HTTPS (server.mjs says how).
+//
 // The operator signs in with a one-time link and works only in the pages; a second admin
 // session reads beside them what each step did. The overview's counts and registration
-// line match hs1's lists and tunables. On the retention and storage pages a value out of
-// range is refused before anything is sent, a change is saved and read back, and put
-// back to its default in the page; a size is typed in GB and arrives in bytes. The
+// line match the server's lists and tunables. On the retention and storage pages a value
+// out of range is refused before anything is sent, a change is saved and read back, and
+// put back to its default in the page; a size is typed in GB and arrives in bytes. The
 // settings page lists every tunable, and dropped edits send nothing. On the invite codes
-// page the invite requirement is switched on (the overview says so) and off again, a code
-// with two uses and an expiry is issued, listed and revoked. On the announcements page
-// (R01-09) one without a body is refused before anything is sent; one is published with a
-// title and a language, is in hs1's server_info at once as typed, is changed (it comes
-// back with a later ts and without its title) and taken down after a confirmation; hs1's
-// log has neither its title nor its body. Every change sent names only the tunable that
-// changed. Whatever happens, the tunables touched are put back to the values read at the
-// start, the code issued is revoked, the announcement is taken down and the second
-// session ends. hs1 keeps revoked codes, so each run leaves one behind. Not to be run
-// beside checks that register accounts on hs1: for a moment registering needs a code.
-// Checks that the page talks only to hs1's admin API, without tokens, keeps nothing in web
-// storage, never violates its content security policy and logs no errors. Never prints
-// tokens, links, cookies or invite codes. USIR_E2E_CHROMIUM names a Chromium to use
-// instead of Playwright's own. Prints PASS or FAIL per check and ALL PASS at the end;
-// exits 1 on any failure.
+// page the invite requirement is switched (the overview says so) and switched back, a
+// code with two uses and an expiry is issued, listed and revoked. On the announcements
+// page (R01-09) one without a body is refused before anything is sent; one is published
+// with a title and a language, is in server_info at once as typed, is changed (it comes
+// back with a later ts and without its title) and taken down after a confirmation; the
+// server's log has neither its title nor its body. Every change sent names only the
+// tunable that changed. Whatever happens, the tunables touched are put back to the values
+// read at the start, the code issued is revoked, the announcement is taken down and the
+// second session ends. The server keeps revoked codes, so each run leaves one behind. Not
+// to be run beside checks that register accounts there: for a moment the invite
+// requirement is the other way round.
+// Checks that the page talks only to its own server's admin API, without tokens, that its
+// session cookie is out of the page's reach, that it keeps nothing in web storage, never
+// violates its content security policy and logs no errors. Never prints tokens, links,
+// cookies or invite codes. USIR_E2E_CHROMIUM names a Chromium to use instead of
+// Playwright's own. Prints PASS or FAIL per check and ALL PASS at the end; exits 1 on any
+// failure.
 
-import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
+import { chosenServer, newLink, openLink } from "./server.mjs";
 
-const ROOT = fileURLToPath(new URL("../../../../", import.meta.url));
-const HS1 = "http://127.0.0.1:8008";
+const server = chosenServer();
 const ADMIN = "/_usir/admin/v1";
+/** Signs in to the directory where the server manages one; elsewhere it is 404. */
+const MANAGES = `${ADMIN}/directory_assertion`;
 const COOKIE = "usir_admin_session";
 const WAIT_MS = 15_000;
 const GB = 1024 ** 3;
@@ -79,25 +84,11 @@ function check(name, ok) {
   console.log(`${ok ? "PASS" : "FAIL"} ${name}`);
 }
 
-/** A fresh one-time login link for hs1; kept in memory only. */
-function newLink() {
-  const out = execFileSync(`${ROOT}tools/dev/env.sh`, ["admin", "hs1", "link", "--name", "e2e"], {
-    cwd: ROOT,
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "ignore"],
-  });
-  const found = out.match(/https?:\/\/\S+#link=\S+/);
-  if (!found) {
-    throw new Error("set-up step failed: no admin login link from hs1");
-  }
-  return found[0];
-}
-
-/** A call to hs1's admin API with the second session; the body is never printed. */
+/** A call to the server's admin API with the second session; its body is never printed. */
 async function call(method, path, cookie, body) {
   const headers = { Accept: "application/json", Cookie: `${COOKIE}=${cookie}` };
   if (body !== undefined) headers["Content-Type"] = "application/json";
-  const answer = await fetch(HS1 + ADMIN + path, {
+  const answer = await fetch(server.api + ADMIN + path, {
     method,
     headers,
     body: body === undefined ? undefined : JSON.stringify(body),
@@ -123,8 +114,8 @@ function need(step, answer) {
 
 /** The second admin session, which reads what the pages did. */
 async function adminCookie() {
-  const token = newLink().split("#link=")[1];
-  const answer = await fetch(`${HS1}${ADMIN}/session`, {
+  const token = newLink(server).split("#link=")[1];
+  const answer = await fetch(`${server.api}${ADMIN}/session`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Accept: "application/json" },
     body: JSON.stringify({ v: 1, link_token: token }),
@@ -161,29 +152,12 @@ function uniqueWord() {
   return `zq${[...randomBytes(10)].map((b) => String.fromCharCode(97 + (b % 26))).join("")}`;
 }
 
-/** hs1's announcements as every app reads them, before login. */
+/** The server's announcements as every app reads them, before login. */
 async function announcements() {
-  const answer = await fetch(`${HS1}/_usir/client/v1/server_info`, {
+  const answer = await fetch(`${server.api}/_usir/client/v1/server_info`, {
     headers: { Accept: "application/json" },
   });
   return need("server_info", { status: answer.status, json: await answer.json() }).announcements;
-}
-
-function logsSince(since) {
-  return execFileSync(
-    "docker",
-    [
-      "compose",
-      "-f",
-      `${ROOT}server/deploy/dev/compose.yaml`,
-      "logs",
-      "--no-color",
-      "--since",
-      since,
-      "hs1",
-    ],
-    { cwd: ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], maxBuffer: 1 << 28 },
-  );
 }
 
 async function open(page, name) {
@@ -205,9 +179,10 @@ let issuedCode = null;
 let announcementId = null;
 const since = new Date().toISOString();
 
-const browser = await chromium.launch(
-  process.env.USIR_E2E_CHROMIUM ? { executablePath: process.env.USIR_E2E_CHROMIUM } : {},
-);
+const browser = await chromium.launch({
+  args: server.browserArgs,
+  ...(process.env.USIR_E2E_CHROMIUM ? { executablePath: process.env.USIR_E2E_CHROMIUM } : {}),
+});
 try {
   const context = await browser.newContext({ timezoneId: TIME_ZONE });
   await context.addInitScript(() => {
@@ -218,8 +193,14 @@ try {
   });
   const page = await context.newPage();
   const errors = [];
+  const answers = new Map();
+  page.on("response", (r) => answers.set(new URL(r.url()).pathname, r.status()));
   page.on("console", (m) => {
-    if (m.type() === "error") errors.push(m.text());
+    // The browser reports every answer of 400 and up as an error. Asked once whether it
+    // manages the directory, a server that does not answers 404 (looked at below).
+    const expected =
+      m.text().includes("a status of 404") && m.location().url === server.origin + MANAGES;
+    if (m.type() === "error" && !expected) errors.push(m.text());
   });
   page.on("pageerror", (e) => errors.push(`pageerror ${e.message}`));
   const requests = [];
@@ -231,7 +212,7 @@ try {
     entry.authorization = (await r.allHeaders()).authorization ?? null;
   });
   const patches = () => requests.filter((r) => r.method === "PATCH");
-  await page.goto(newLink());
+  await openLink(page, newLink(server));
   await page.getByText("e2e 已登录").waitFor({ timeout: WAIT_MS });
 
   // -- the overview, the first page ---------------------------------------------------
@@ -246,7 +227,7 @@ try {
   const servers = need("blocked servers", await call("GET", "/blocked_servers", cookie));
   const openReports = need("open reports", await call("GET", "/reports?state=open", cookie));
   check(
-    "the overview counts the open reports and the blocked servers as hs1 lists them",
+    "the overview counts the open reports and the blocked servers as the server lists them",
     counts.servers === String(servers.items.length) &&
       counts.reports === `${openReports.items.length}${openReports.next_cursor ? " 以上" : ""}`,
   );
@@ -260,11 +241,18 @@ try {
   const methodsLine = on.length === 0 ? "所有注册方式都关着" : `开着的注册方式：${on.join("、")}`;
   await page.locator("main .registration .methods").waitFor({ timeout: WAIT_MS });
   check(
-    "the overview names the registration methods hs1 has on, and whether a code is needed",
+    "the overview names the registration methods that are on, and whether a code is needed",
     (await page.locator("main .registration .methods").textContent()).startsWith(methodsLine) &&
       (await page.locator("main .registration .invite").textContent()) ===
         (before[REQUIRED].value ? "注册要邀请码。" : "注册不要邀请码。") &&
       (await quiet(page)),
+  );
+
+  const directoryPages = page.locator("nav section h2", { hasText: "目录" });
+  check(
+    "the directory's pages are there only where the server manages the directory",
+    [200, 404].includes(answers.get(MANAGES)) &&
+      (await directoryPages.count()) === (answers.get(MANAGES) === 200 ? 1 : 0),
   );
 
   // -- retention ----------------------------------------------------------------------
@@ -289,7 +277,7 @@ try {
   await save.click();
   await page.getByText("已经保存，立即生效，不用重启。").waitFor({ timeout: WAIT_MS });
   check(
-    `the DM retention saved in the page is hs1's (${days} days)`,
+    `the DM retention saved in the page is the server's (${days} days)`,
     (await valueOf(DM_DAYS)) === days && (await quiet(page)),
   );
   await row(DM_DAYS).getByRole("button", { name: "改回默认", exact: true }).click();
@@ -297,7 +285,7 @@ try {
   await page.getByText("已经保存，立即生效，不用重启。").waitFor({ timeout: WAIT_MS });
   await row(DM_DAYS).getByRole("button", { name: "改回默认" }).waitFor({ state: "detached" });
   check(
-    "put back to its default in the page, it is the default on hs1",
+    "put back to its default in the page, it is the default on the server",
     (await valueOf(DM_DAYS)) === before[DM_DAYS].default,
   );
 
@@ -324,14 +312,14 @@ try {
   await save.click();
   await page.getByText("已经保存，立即生效，不用重启。").waitFor({ timeout: WAIT_MS });
   check(
-    `${gigabytes} GB typed in the page are ${gigabytes * GB} bytes on hs1`,
+    `${gigabytes} GB typed in the page are ${gigabytes * GB} bytes on the server`,
     (await valueOf(ACCOUNT_BYTES)) === Math.round(gigabytes * GB) && (await quiet(page)),
   );
   await row(ACCOUNT_BYTES).getByRole("button", { name: "改回默认", exact: true }).click();
   await save.click();
   await page.getByText("已经保存，立即生效，不用重启。").waitFor({ timeout: WAIT_MS });
   check(
-    "the account's file space is back to its default on hs1",
+    "the account's file space is back to its default on the server",
     (await valueOf(ACCOUNT_BYTES)) === before[ACCOUNT_BYTES].default,
   );
 
@@ -340,7 +328,7 @@ try {
   await rows.first().waitFor({ timeout: WAIT_MS });
   const keys = await rows.evaluateAll((li) => li.map((r) => r.dataset.key));
   check(
-    `the settings page lists every tunable of hs1 (${keys.length}), in key order`,
+    `the settings page lists every tunable of the server (${keys.length}), in key order`,
     JSON.stringify(keys) === JSON.stringify(Object.keys(before).sort()),
   );
   const groups = await page.locator("main section.tunables h3").allTextContents();
@@ -355,7 +343,7 @@ try {
   await page.getByRole("button", { name: "撤销改动", exact: true }).click();
   await page.waitForLoadState("networkidle");
   check(
-    "dropped edits send nothing and leave the fields as hs1 has them",
+    "dropped edits send nothing and leave the fields as the server has them",
     patches().length === sent &&
       (await row("auth.pow_difficulty_key").locator("input").inputValue()) ===
         String(before["auth.pow_difficulty_key"].value) &&
@@ -379,7 +367,7 @@ try {
   await save.click();
   await page.getByText("已经保存，立即生效，不用重启。").waitFor({ timeout: WAIT_MS });
   check(
-    "the invite requirement switched in the page is hs1's, and the overview says so",
+    "the invite requirement switched in the page is the server's, and the overview says so",
     required === !before[REQUIRED].value &&
       said === (required ? "注册要邀请码。" : "注册不要邀请码。") &&
       (await valueOf(REQUIRED)) === before[REQUIRED].value,
@@ -404,7 +392,7 @@ try {
     (item) => item.code === issuedCode,
   );
   check(
-    "the code issued in the page is on hs1 with two uses and the expiry typed",
+    "the code issued in the page is on the server with two uses and the expiry typed",
     CODE.test(issuedCode ?? "") &&
       listed?.max_uses === 2 &&
       listed?.expires_ts === expiry &&
@@ -429,7 +417,7 @@ try {
     (item) => item.code === issuedCode,
   );
   check(
-    "revoked in the page after a confirmation, it is revoked on hs1",
+    "revoked in the page after a confirmation, it is revoked on the server",
     revoked?.revoked === true && (await entry.getByRole("button").count()) === 0,
   );
 
@@ -456,7 +444,7 @@ try {
   announcementId = await published.getAttribute("data-id");
   const first = (await announcements()).find((a) => a.id === announcementId);
   check(
-    "the announcement published in the page is in hs1's server_info at once, as typed",
+    "the announcement published in the page is in server_info at once, as typed",
     first?.title === title &&
       first?.body === body &&
       first?.lang === "zh" &&
@@ -491,9 +479,9 @@ try {
     !left.some((a) => a.id === announcementId) && (await quiet(page)),
   );
   if (!left.some((a) => a.id === announcementId)) announcementId = null;
-  const log = logsSince(since);
+  const log = server.logsSince(since);
   check(
-    "hs1's log has neither the announcement's title nor its body",
+    "the server's log has neither the announcement's title nor its body",
     log.includes("announcement.publish") && Object.values(words).every((w) => !log.includes(w)),
   );
 
@@ -504,15 +492,26 @@ try {
       patches().every((r) => r.body?.v === 1 && Object.keys(r.body?.values ?? {}).length === 1),
   );
   const elsewhere = requests.filter(
-    (r) => r.origin !== HS1 || !(r.path.startsWith("/admin/") || r.path.startsWith(`${ADMIN}/`)),
+    (r) =>
+      r.origin !== server.origin ||
+      !(r.path.startsWith("/admin/") || r.path.startsWith(`${ADMIN}/`)),
   );
   check(
-    `the page talks only to hs1's admin API (${requests.length} requests)`,
+    `the page talks only to ${server.name}'s admin API (${requests.length} requests)`,
     elsewhere.length === 0,
   );
   check(
     "no request carries a bearer token",
     requests.every((r) => r.authorization === null),
+  );
+  const [session, ...others] = await context.cookies();
+  check(
+    "the page's one cookie is out of its reach and of other sites', and never sent in clear",
+    others.length === 0 &&
+      session?.name === COOKIE &&
+      session.httpOnly &&
+      session.sameSite === "Strict" &&
+      session.secure,
   );
   check(
     "nothing is kept in web storage",

@@ -17,9 +17,8 @@ permissions:
   contents: read
   issues: write
 
-concurrency:
-  group: contracts-notify
-  cancel-in-progress: false
+# No concurrency group: GitHub drops all but the newest run that waits in one,
+# and each run opens the issues of its own push only.
 
 jobs:
   notify:

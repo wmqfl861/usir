@@ -1,21 +1,22 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 #
 # An installed U社 server: Synapse with the U社 module, PostgreSQL, the ingress
-# proxy (Caddy), the relay (coturn) and the relay's statistics (Valkey).
-# install.sh copies this file to
+# proxy (Caddy), the relay (coturn) and the relay's statistics (Valkey); on the
+# official server also the push gateway (Sygnal). install.sh copies this file to
 # USIR_HOME (default /opt/usir) next to the .env file and the config/,
 # secrets/ and data/ directories it writes, and starts it there; after that
 # `docker compose` works in that directory (ps, logs, restart). README.md next
 # to this file describes the layout.
 #
-# Every container uses the host's network. The ingress proxy then sees the real
-# address of IPv4 and IPv6 clients (Docker's port publishing hides IPv6 clients
-# behind an address of its own), and the relay needs a large port range.
-# Synapse, PostgreSQL, the relay's statistics and the relay's command line
-# listen on 127.0.0.1 only; from outside, only the ingress proxy (TCP 80 and
-# 443) and the relay (UDP and TCP 3478, UDP 49152-49999) can be reached. Every
-# program on the machine reaches 127.0.0.1, so PostgreSQL, the statistics and
-# the command line want a password there.
+# Every container but the push gateway uses the host's network. The ingress
+# proxy then sees the real address of IPv4 and IPv6 clients (Docker's port
+# publishing hides IPv6 clients behind an address of its own), and the relay
+# needs a large port range. Synapse, PostgreSQL, the relay's statistics, the
+# relay's command line and the push gateway listen on 127.0.0.1 only; from
+# outside, only the ingress proxy (TCP 80 and 443) and the relay (UDP and TCP
+# 3478, UDP 49152-49999) can be reached. Every program on the machine reaches
+# 127.0.0.1, so PostgreSQL, the statistics and the command line want a password
+# there.
 #
 # No secret is in this file, in .env or under config/: they are files under
 # secrets/, made by install.sh and readable only by the container that needs
@@ -106,8 +107,10 @@ services:
     environment:
       USIR_DOMAIN: ${USIR_DOMAIN:?run install.sh}
       USIR_TLS: ${USIR_TLS:-acme}
+      USIR_PUSH_DOMAIN: ${USIR_PUSH_DOMAIN:-}
     volumes:
       - ./config/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./config/push.caddy:/etc/caddy/push.caddy:ro
       # Certificates and the ACME account.
       - ./data/caddy:/data
       - ./data/caddy-config:/config
@@ -160,3 +163,43 @@ services:
       interval: 5s
       timeout: 3s
       retries: 30
+
+  # The push gateway for the app's notifications (docs/adr/0012-push-gateway.md),
+  # where install.sh was given --push-domain: it then turns on the profile
+  # (COMPOSE_PROFILES in .env). Every U社 server posts to it through the ingress
+  # proxy; it sends on to Apple, Google and the push services of UnifiedPush.
+  # Whoever posts to it names the push service. It sends only to those on its list
+  # (config/push.yaml), and in a network of its own it does not reach what listens
+  # on this machine's 127.0.0.1 either.
+  push:
+    image: matrixdotorg/sygnal:v0.17.0@sha256:141f5e72fdf99a28e29ca87f3a46c19ed1cf21d5074aa3ef9df7c067e0c1c46a
+    profiles: [push]
+    networks: [push]
+    ports: ["127.0.0.1:5000:5000"]
+    # The image's user is root; install.sh gives secrets/push to this one.
+    user: "992:992"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      SYGNAL_CONF: /config/push.yaml
+      PYTHONPATH: /config
+    volumes:
+      - ./config/push.yaml:/config/push.yaml:ro
+      - ./config/usir_push_log.py:/config/usir_push_log.py:ro
+      - ./secrets/push:/run/usir:ro
+    restart: unless-stopped
+    logging: *logging
+    # Not the image's: it calls curl, which the image does not have.
+    healthcheck:
+      test:
+        - CMD
+        - bash
+        - -c
+        - exec 3<>/dev/tcp/127.0.0.1/5000 && printf 'GET /health HTTP/1.0\r\n\r\n' >&3 && grep -q ' 200 ' <&3
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+networks:
+  push: {}

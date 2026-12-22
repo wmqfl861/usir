@@ -23,6 +23,9 @@
 #   ERROR. A failed request would otherwise be logged with the client address.
 # - /.well-known/matrix/server is answered by the proxy itself, so that other
 #   servers can always find port 443, even while Synapse restarts.
+#
+# push.caddy, imported at the end, is the site of the push gateway where there is
+# one (USIR_PUSH_DOMAIN).
 {
 	admin off
 	skip_install_trust
@@ -119,3 +122,5 @@ http://127.0.0.1:2080 {
 		}
 	}
 }
+
+import push.caddy

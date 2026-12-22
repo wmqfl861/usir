@@ -121,10 +121,11 @@ def test_the_evidence_key_is_one_governance_reads() -> None:
 
 def test_every_service_uses_the_hosts_network_and_pinned_images() -> None:
     services = load("compose.yaml")["services"]
-    assert set(services) == {"db", "synapse", "ingress", "turn", "turn-stats"}
+    assert set(services) == {"db", "synapse", "ingress", "turn", "turn-stats", "push"}
     for name, service in services.items():
-        assert service["network_mode"] == "host", name
-        assert "ports" not in service, name
+        # The push gateway has a network of its own: test_push.py.
+        assert name == "push" or service["network_mode"] == "host", name
+        assert name == "push" or "ports" not in service, name
         assert service["restart"] == "unless-stopped", name
         assert service["logging"]["driver"] == "local", name
         image = service["image"]
@@ -220,15 +221,26 @@ def test_synapse_logs_no_requests() -> None:
     assert config["root"]["level"] == "WARNING"
 
 
-def test_synapse_logs_no_addresses() -> None:
+def test_synapse_logs_no_addresses_and_no_push_keys() -> None:
     config = load("synapse/log.config")
-    assert config["handlers"]["console"]["filters"] == ["redact_addresses"]
-    # What dictConfig makes of the filter, without changing the logging of the tests.
-    made = logging.config.DictConfigurator({}).configure_filter(
-        config["filters"]["redact_addresses"]
+    names = config["handlers"]["console"]["filters"]
+    # The pushers first: the other filter writes the arguments into the message.
+    assert names == ["redact_pushers", "redact_addresses"]
+    # What dictConfig makes of the filters, without changing the logging of the tests.
+    configurator = logging.config.DictConfigurator({})
+    filters = [configurator.configure_filter(config["filters"][name]) for name in names]
+
+    def logged(logger: str, message: str, *args: object) -> str:
+        record = logging.LogRecord(logger, logging.WARNING, "x", 1, message, args, None)
+        assert all(f.filter(record) for f in filters)
+        return record.getMessage()
+
+    assert logged("synapse.x", "to %s", "192.0.2.1") == "to <address>"
+    pusher = "@alice:hs1.example.org/org.usir.app.android/a-push-key"
+    failed = logged(
+        "synapse.push.httppusher", "Failed to push data to %s: %s", pusher, OSError("192.0.2.1")
     )
-    record = logging.LogRecord("synapse.x", logging.WARNING, "x", 1, "to %s", ("192.0.2.1",), None)
-    assert made.filter(record) and record.getMessage() == "to <address>"
+    assert failed == "Failed to push data to <pusher>: <address>"
 
 
 CADDYFILE = (DEPLOY / "ingress" / "Caddyfile").read_text(encoding="utf-8")

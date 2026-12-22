@@ -497,13 +497,18 @@ fn rooms(view: &CommunityView) -> Vec<RoomId> {
     view.channels.iter().filter_map(|c| c.room.clone()).collect()
 }
 
-/// Every channel of the view has its key rule on the device: that of a
-/// community, none in an open one, whose channels are not encrypted. Right
-/// after a join the client may not know the room's creation yet; the engine
-/// sets the rule with the room's next event.
+/// Every channel of the view has its key rule on the device: that of an
+/// encrypted community, or of an open one. Right after a join the client may
+/// not know the room's creation yet; the engine sets the rule with the room's
+/// next event.
 fn key_rules_set(device: &Device, view: &CommunityView) -> bool {
-    let rule = (view.join_mode != Some(JoinMode::Open)).then_some(KeyRule::Community);
-    rooms(view).iter().all(|room| device.matrix.key_rule(room) == rule)
+    let rule = match view.join_mode {
+        Some(JoinMode::Open) => KeyRule::Unencrypted,
+        _ => KeyRule::Community,
+    };
+    rooms(view)
+        .iter()
+        .all(|room| device.matrix.key_rule(room).as_ref() == Some(&rule))
 }
 
 /// In every channel, each with its key rule.
@@ -602,6 +607,14 @@ fn members_on_both_servers_join_an_open_community() {
             let channel_left = left_at(&owner, &room, &remote.id).await;
             assert!(channel_left <= space_left, "{room}: left the channel after the space");
         }
+        // The next sync tells the app so too: by that the engine knows that
+        // it is out of a space whose channels refuse it.
+        remote
+            .until_true("its own leave", async || {
+                let own = remote.matrix.state(&space, "m.room.member", remote.id.as_str()).await;
+                own.is_ok_and(|own| own.is_some_and(|own| own["membership"] == "leave"))
+            })
+            .await;
     });
 }
 
@@ -739,9 +752,10 @@ fn an_application_from_the_other_server_is_approved() {
 /// out, so the community's server tells the applicant itself: its service
 /// account sends `org.usir.community.application_closed` to every device
 /// of the applicant, on any server (#296). Both applicants' apps show the
-/// refusal with its reason, and applying again works from both. A ban
-/// reaches the applicant on the other server the same way, and shows as
-/// the owner's, not the operator's.
+/// refusal with its reason, and applying again works from both, as does
+/// withdrawing the application. A ban reaches the applicant on the other
+/// server the same way as a refusal, and shows as the owner's, not the
+/// operator's.
 #[test]
 fn applications_are_turned_down_and_may_be_made_again() {
     usir_testkit::block_on(async {
@@ -803,6 +817,31 @@ fn applications_are_turned_down_and_may_be_made_again() {
             applications.iter().all(|a| a.answer.as_deref() == Some("再申请一次")),
             "{applications:?}"
         );
+
+        // Both withdraw. Synapse keeps to itself that an applicant of its own
+        // withdrew from a community on another server (#421), so the owner
+        // hears only of the one on the community's server.
+        for applicant in [&local, &remote] {
+            applicant.engine.leave(&space).await.expect("withdraw the application");
+            assert_eq!(applicant.view(&space).state, CommunityState::Left);
+        }
+        owner
+            .until(&space, "the application withdrawn", |v| v.applications == 1)
+            .await;
+        // Applying once more takes the place of the application before.
+        remote
+            .engine
+            .apply(community.clone(), Some("还是想加入"))
+            .await
+            .expect("apply after withdrawing");
+        let applied_again = |_: &CommunityView| {
+            let applications = owner.engine.applications(&space).expect("followed");
+            let [only] = applications.as_slice() else {
+                return false;
+            };
+            only.user_id == remote.id && only.answer.as_deref() == Some("还是想加入")
+        };
+        owner.until(&space, "the last application", applied_again).await;
 
         // The owner bans the applicant on the other server.
         owner

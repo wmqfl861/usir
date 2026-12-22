@@ -20,7 +20,8 @@ use usir_types::matrix::RoomEvent;
 use usir_types::{EventId, RoomId, Timestamp, UserId};
 
 use crate::events::{
-    self, ChannelKind, ChannelSpec, FileUploaders, JoinMode, Listing, Mute, RejectReason, Settings, Status,
+    self, ChannelKind, ChannelSpec, FileUploaders, JoinLimit, JoinMode, JoinUndone, Listing, Mute, RejectReason,
+    Settings, Status,
 };
 use crate::invites::{self, Membership, Waiting};
 use crate::roles::{self, Action, MemberAction, Role, Situation};
@@ -33,6 +34,25 @@ pub struct CommunityRef {
     pub server_name: String,
     /// Its space.
     pub space_id: RoomId,
+}
+
+impl CommunityRef {
+    /// The community as the one string by which C1 names it (its
+    /// `community_id`): `<server name>/<space ID>`.
+    pub fn id(&self) -> String {
+        format!("{}/{}", self.server_name, self.space_id)
+    }
+
+    /// The community that [`Self::id`] gave `id` for; `None` if it cannot
+    /// be one. A server name has no slash, a room ID may have one.
+    pub fn from_id(id: &str) -> Option<Self> {
+        let (server_name, space_id) = id.split_once('/')?;
+        let valid = !server_name.is_empty() && space_id.starts_with('!') && space_id.len() > 1;
+        valid.then(|| Self {
+            server_name: server_name.to_owned(),
+            space_id: RoomId::new(space_id),
+        })
+    }
 }
 
 /// One state event of a room, as the app reads it.
@@ -79,6 +99,9 @@ pub struct SpaceMember {
     /// leave right after a knock is a turned-down application.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub previous: Option<Membership>,
+    /// The leave says that a server undid the join, and why.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub undone: Option<JoinUndone>,
 }
 
 /// The space of a community as the app reads it.
@@ -116,6 +139,10 @@ pub struct SpaceState {
     /// its settings, or by a knock on its space. See [`Self::encrypted`].
     #[serde(default)]
     pub seen_encrypted: bool,
+    /// Rooms the status listed as channels before; it may list some of them
+    /// again now. See [`Self::had_channel`].
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub past_channels: BTreeSet<RoomId>,
 }
 
 fn membership(content: &Value) -> Option<Membership> {
@@ -189,6 +216,7 @@ impl SpaceState {
                             since: entry.ts,
                             reason: c.get("reason").and_then(Value::as_str).map(ToOwned::to_owned),
                             previous,
+                            undone: events::parse_join_undone(c).filter(|_| m == Membership::Leave),
                         },
                     );
                 }
@@ -199,7 +227,11 @@ impl SpaceState {
             }
             events::ROLES => self.admins = events::parse_roles(c).unwrap_or_default(),
             events::CHANNELS => self.channels = events::parse_channels(c).unwrap_or_default(),
-            events::STATUS => self.status = events::parse_status(c),
+            events::STATUS => {
+                let before = std::mem::replace(&mut self.status, events::parse_status(c));
+                self.past_channels
+                    .extend(before.into_iter().flat_map(|s| s.channels.into_values()));
+            }
             events::MUTE => {
                 let target = events::mute_target(&entry.state_key);
                 match events::parse_mute(c) {
@@ -213,6 +245,24 @@ impl SpaceState {
             events::JOIN_QUESTION => self.join_question = events::parse_join_question(c),
             _ => {}
         }
+    }
+
+    /// Takes the state read anew in place of this one. What this device
+    /// saw of the encryption stays, whatever the server shows now: that the
+    /// community is encrypted, and which rooms were its channels.
+    pub fn replace(&mut self, new: Self) {
+        let old = std::mem::replace(self, new);
+        self.seen_encrypted |= old.encrypted();
+        self.past_channels.extend(old.past_channels);
+        self.past_channels
+            .extend(old.status.into_iter().flat_map(|s| s.channels.into_values()));
+    }
+
+    /// Whether the status lists `room` as a channel, or did since this
+    /// device follows the community.
+    pub fn had_channel(&self, room: &RoomId) -> bool {
+        let mut listed = self.status.iter().flat_map(|s| s.channels.values());
+        self.past_channels.contains(room) || listed.any(|r| r == room)
     }
 
     /// The membership of `user` in the space, if it has one.
@@ -272,6 +322,16 @@ impl SpaceState {
             return false;
         }
         self.role_of(&member.sender) == Role::Member
+    }
+
+    /// Why a server undid the last join of `user`, if one did: the
+    /// community's, which removes them, or their own, which leaves in their
+    /// name. Not on the word of the owner or an admin, who removed the
+    /// member themselves.
+    pub fn join_undone(&self, user: &UserId) -> Option<JoinUndone> {
+        let member = self.members.get(user)?;
+        let by_a_server = &member.sender == user || self.role_of(&member.sender) == Role::Member;
+        member.undone.filter(|_| by_a_server)
     }
 }
 
@@ -382,6 +442,14 @@ pub enum CommunityState {
     Rejected,
     /// Left on their own.
     Left,
+    /// Joined, and right after that a server undid it, for a limit that
+    /// neither the owner nor an admin has a hand in; may join again later.
+    JoinUndone {
+        /// Which limit; `None` for one this version does not know.
+        limit: Option<JoinLimit>,
+        /// The most the server allows, if it said so.
+        max: Option<u32>,
+    },
     /// Removed; content on the phone stays.
     Removed {
         /// Done by the server's operator, not by an admin.
@@ -453,6 +521,8 @@ pub struct CommunityView {
     pub description: Option<String>,
     /// Where the current user is with it.
     pub state: CommunityState,
+    /// Since when; `None` for a member, and when this device does not know.
+    pub since: Option<Timestamp>,
     /// The reason given when the application was turned down or the user
     /// was removed or banned, if any; `None` in every other state.
     pub reason: Option<String>,
@@ -488,6 +558,9 @@ fn community_state(space: &SpaceState, me: &UserId) -> CommunityState {
     let Some(member) = space.members.get(me) else {
         return CommunityState::Left;
     };
+    if let Some(JoinUndone { limit, max }) = space.join_undone(me) {
+        return CommunityState::JoinUndone { limit, max };
+    }
     match member.membership {
         Membership::Join => CommunityState::Member,
         Membership::Invite => CommunityState::Invited,
@@ -672,6 +745,11 @@ pub fn compute(
         avatar: space.avatar.clone(),
         description: space.description.clone(),
         state,
+        since: match state {
+            CommunityState::Member => None,
+            CommunityState::Dissolved { at } => Some(at),
+            _ => space.members.get(me).and_then(|m| m.since),
+        },
         reason: match state {
             CommunityState::Rejected | CommunityState::Removed { .. } | CommunityState::Banned { .. } => {
                 space.members.get(me).and_then(|m| m.reason.clone())
@@ -695,6 +773,10 @@ pub struct MemberEntry {
     pub handle: String,
     /// The account ID: only in the lists of the owner and admins.
     pub user_id: Option<UserId>,
+    /// Invited and not joined yet. In an encrypted community the keys of
+    /// new messages go to such an account as well once a channel has
+    /// invited it, so every member sees it in the list.
+    pub invited: bool,
     /// The nickname in this community.
     pub display_name: Option<String>,
     /// The picture in this community.
@@ -703,12 +785,14 @@ pub struct MemberEntry {
     pub role: Role,
     /// Muted until.
     pub muted_until: Option<Timestamp>,
-    /// What the viewer may do to this member.
+    /// What the viewer may do to this member; to one who is invited, only
+    /// take the invitation back ([`MemberAction::Remove`]) or ban.
     pub actions: Vec<MemberAction>,
 }
 
-/// The joined members of the community as `viewer` may see them, the owner
-/// first, then admins, then members, each by nickname. `handle` gives the
+/// The members of the community as `viewer` may see them, the owner first,
+/// then admins, then members, each by nickname; after them those who are
+/// invited and have not joined yet, in the same order. `handle` gives the
 /// opaque handle of an account; `server_name` is the community's server.
 pub fn members(
     space: &SpaceState,
@@ -722,10 +806,11 @@ pub fn members(
     let mut entries: Vec<MemberEntry> = space
         .members
         .iter()
-        .filter(|(user, m)| m.membership == Membership::Join && space.service.as_ref() != Some(*user))
+        .filter(|(user, m)| listed(m) && space.service.as_ref() != Some(*user))
         .map(|(user, m)| {
             let role = space.role_of(user);
             let same_server = user.server_name() == Some(server_name);
+            let invited = m.membership == Membership::Invite;
             let actions = if user == viewer {
                 Vec::new()
             } else {
@@ -739,12 +824,14 @@ pub fn members(
                     MemberAction::TransferTo,
                 ]
                 .into_iter()
+                .filter(|a| !invited || matches!(a, MemberAction::Remove | MemberAction::Ban))
                 .filter(|a| roles::allowed_on(viewer_role, role, *a, same_server, dissolved))
                 .collect()
             };
             MemberEntry {
                 handle: handle(user),
                 user_id: viewer_role.is_admin().then(|| user.clone()),
+                invited,
                 display_name: m.display_name.clone(),
                 avatar: m.avatar.clone(),
                 role,
@@ -754,12 +841,18 @@ pub fn members(
         })
         .collect();
     entries.sort_by(|a, b| {
-        b.role
-            .cmp(&a.role)
+        a.invited
+            .cmp(&b.invited)
+            .then_with(|| b.role.cmp(&a.role))
             .then_with(|| a.display_name.cmp(&b.display_name))
             .then_with(|| a.handle.cmp(&b.handle))
     });
     entries
+}
+
+/// Whether the member list shows this member: joined or invited.
+pub(crate) fn listed(member: &SpaceMember) -> bool {
+    matches!(member.membership, Membership::Join | Membership::Invite)
 }
 
 /// One application waiting for review.
@@ -1017,6 +1110,37 @@ mod tests {
     }
 
     #[test]
+    fn a_channel_no_longer_listed_is_not_forgotten() {
+        let service = user("usir-service");
+        let status = |channels: serde_json::Value| {
+            entry(
+                events::STATUS,
+                "",
+                &service,
+                json!({ "v": 1, "processed_event_id": "$p", "channels": channels, "rejected": [],
+                        "pending_invites": [], "pending_total": 0 }),
+            )
+        };
+        let had = |space: &SpaceState| ["!a", "!b", "!c"].map(|room| space.had_channel(&RoomId::new(room)));
+
+        let mut space = SpaceState::default();
+        assert_eq!(had(&space), [false; 3]);
+        space.apply(&status(json!({ "a": "!a" })));
+        assert_eq!(had(&space), [true, false, false]);
+        space.apply(&status(json!({ "b": "!b" })));
+        assert_eq!(had(&space), [true, true, false]);
+
+        // Nor when the space is read anew, or its status cannot be read.
+        space.replace(SpaceState::from_entries([status(json!({ "c": "!c" }))], None));
+        assert_eq!(had(&space), [true; 3]);
+        space.apply(&entry(events::STATUS, "", &service, json!({})));
+        assert_eq!(space.status, None);
+        assert_eq!(had(&space), [true; 3]);
+        space.replace(SpaceState::default());
+        assert_eq!(had(&space), [true; 3]);
+    }
+
+    #[test]
     fn a_member_sees_channels_unread_and_member_actions() {
         let w = world("open", true);
         let space = space_of(&w);
@@ -1217,6 +1341,139 @@ mod tests {
     }
 
     #[test]
+    fn a_join_that_a_server_undid_says_why() {
+        let mut w = world("open", true);
+        let (alice, admin, owner, service) = (w.alice.clone(), w.admin.clone(), w.owner.clone(), w.service.clone());
+        let undone = |sender: &UserId, membership: &str, limit: &str, max: u32| {
+            let error = json!({ "errcode": "USIR_COMMUNITY_LIMIT_EXCEEDED", "limit": limit, "max": max });
+            let cause = json!({ "v": 1, "event_id": "$join", "error": error });
+            entry(
+                "m.room.member",
+                alice.as_str(),
+                sender,
+                json!({ "membership": membership, "reason": "满了", events::CAUSE_FIELD: cause }),
+            )
+        };
+        let state = |w: &World| community_state(&space_of(w), &alice);
+
+        // The community's server: it is full.
+        w.entries.push(undone(&service, "leave", "members", 5000));
+        let full = CommunityState::JoinUndone {
+            limit: Some(JoinLimit::Members),
+            max: Some(5000),
+        };
+        assert_eq!(state(&w), full);
+        let view = compute(&reference(), &space_of(&w), &alice, &BTreeMap::new(), &context());
+        assert_eq!((view.state, view.reason), (full, None));
+        assert!(view.actions.is_empty());
+        // Joined after all.
+        w.entries.push(member(&alice, &alice, "join"));
+        assert_eq!(state(&w), CommunityState::Member);
+        // Her own server, in her name: she did not leave herself.
+        w.entries.push(undone(&alice, "leave", "joined_communities", 200));
+        assert_eq!(
+            state(&w),
+            CommunityState::JoinUndone {
+                limit: Some(JoinLimit::JoinedCommunities),
+                max: Some(200),
+            }
+        );
+        // The owner and admins remove members themselves, whatever they
+        // write; and only a leave undoes a join.
+        for who in [&admin, &owner] {
+            w.entries.push(undone(who, "leave", "members", 5000));
+            assert_eq!(state(&w), CommunityState::Removed { by_operator: false }, "{who}");
+        }
+        w.entries.push(undone(&service, "ban", "members", 5000));
+        assert_eq!(state(&w), CommunityState::Banned { by_operator: false });
+        // An admin's own server, in the admin's name.
+        w.entries.push(StateEntry {
+            state_key: admin.to_string(),
+            ..undone(&admin, "leave", "joined_communities", 200)
+        });
+        assert!(matches!(
+            community_state(&space_of(&w), &admin),
+            CommunityState::JoinUndone { max: Some(200), .. }
+        ));
+        // The end of the community comes before how it was left.
+        w.entries.push(undone(&service, "leave", "members", 5000));
+        w.entries.push(entry(
+            events::DISSOLVED,
+            "",
+            &owner,
+            json!({ "v": 1, "dissolved_ts": 9_000 }),
+        ));
+        assert!(matches!(state(&w), CommunityState::Dissolved { .. }));
+    }
+
+    #[test]
+    fn the_view_says_since_when() {
+        let mut w = world("approval", true);
+        let (alice, admin, owner) = (w.alice.clone(), w.admin.clone(), w.owner.clone());
+        let since = |w: &World| {
+            compute(&reference(), &space_of(w), &alice, &BTreeMap::new(), &context())
+                .since
+                .map(Timestamp::as_millis)
+        };
+        assert_eq!(since(&w), None, "a member");
+        let steps = [
+            (&admin, "leave"),
+            (&alice, "knock"),
+            (&admin, "leave"),
+            (&admin, "invite"),
+            (&alice, "leave"),
+            (&admin, "ban"),
+        ];
+        for (at, (sender, membership)) in (2_000..).zip(steps) {
+            w.entries.push(StateEntry {
+                ts: Some(Timestamp::from_millis(at)),
+                ..member(&alice, sender, membership)
+            });
+            assert_eq!(since(&w), Some(at), "{membership}");
+        }
+        w.entries.push(entry(
+            events::DISSOLVED,
+            "",
+            &owner,
+            json!({ "v": 1, "dissolved_ts": 9_000 }),
+        ));
+        let dissolved = space_of(&w).dissolved.expect("dissolved");
+        assert_eq!(since(&w), Some(dissolved.as_millis()), "dissolved");
+        // Nothing known of the account, and a community without her.
+        w.entries.retain(|e| e.event_type != events::DISSOLVED);
+        w.entries.retain(|e| e.state_key != alice.as_str());
+        assert_eq!(since(&w), None, "never seen");
+    }
+
+    #[test]
+    fn a_community_id_names_the_server_and_the_space() {
+        for (server, space) in [
+            ("hs1.usir.test", "!abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG"),
+            ("hs1.usir.test:8448", "!old/style:hs2.usir.test"),
+            ("[2001:db8::1]:8448", "!s"),
+        ] {
+            let community = CommunityRef {
+                server_name: server.into(),
+                space_id: RoomId::new(space),
+            };
+            assert_eq!(community.id(), format!("{server}/{space}"));
+            assert_eq!(CommunityRef::from_id(&community.id()), Some(community));
+        }
+        for id in [
+            "",
+            "/",
+            "!space",
+            "/!space",
+            "hs1.usir.test",
+            "hs1.usir.test/",
+            "hs1.usir.test/!",
+            "hs1.usir.test/#a",
+        ] {
+            assert_eq!(CommunityRef::from_id(id), None, "{id:?}");
+        }
+    }
+
+    #[test]
     fn the_reason_comes_with_a_refusal_a_removal_or_a_ban() {
         let mut w = world("approval", true);
         let (alice, admin) = (w.alice.clone(), w.admin.clone());
@@ -1351,6 +1608,39 @@ mod tests {
         assert!(!admin_entry.actions.contains(&MemberAction::Mute));
         assert!(admin_entry.actions.contains(&MemberAction::TransferTo));
         let _ = &w.bob;
+    }
+
+    #[test]
+    fn those_invited_are_listed_after_the_members() {
+        let mut w = world("approval", true);
+        let (dave, erin) = (user("dave"), user("erin"));
+        w.entries.extend([
+            member(&w.bob, &w.admin, "invite"),
+            // By the server's operator: members see that one too.
+            member(&dave, &w.service, "invite"),
+            member(&erin, &w.admin, "invite"),
+            member(&erin, &erin, "leave"),
+        ]);
+        let space = space_of(&w);
+        let handle = |u: &UserId| u.localpart().unwrap_or_default().to_owned();
+        let list = |viewer: &UserId| members(&space, viewer, SERVER, Timestamp::from_millis(0), handle);
+        for viewer in [&w.owner, &w.admin, &w.alice] {
+            let shown: Vec<_> = list(viewer).into_iter().map(|m| (m.handle, m.invited)).collect();
+            let expected = [
+                ("owner", false),
+                ("admin", false),
+                ("alice", false),
+                ("bob", true),
+                ("dave", true),
+            ];
+            assert_eq!(shown, expected.map(|(handle, invited)| (handle.to_owned(), invited)));
+        }
+        let actions = |viewer: &UserId| list(viewer)[3].actions.clone();
+        let take_back = [MemberAction::Remove, MemberAction::Ban];
+        assert_eq!(actions(&w.owner), take_back);
+        assert_eq!(actions(&w.admin), take_back);
+        assert_eq!(actions(&w.alice), []);
+        assert_eq!(list(&w.alice)[3].user_id, None);
     }
 
     #[test]

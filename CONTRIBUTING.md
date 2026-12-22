@@ -65,18 +65,20 @@ U社首版由多条开发线程并行开发，每条线程负责一个工作包�
 
 `.github/workflows/ci.yml` 是 PR 和主干的入口。`plan` 按 [tools/ci/pipelines.yaml](tools/ci/pipelines.yaml) 决定本次要跑哪几条流水线，`policy` 检查 PR 标题、文件归属和 SPDX 许可标识，各流水线是同目录下的可复用工作流，`summary` 等它们全部结束后给出唯一的结论。没有被触发的流水线算通过，所以 PR 不会停在等待状态。同一个 PR 有新的提交时，还在跑的旧任务自动取消。
 
+主干上一次跑一个、等一个，PR 接连合并时，GitHub 会丢掉中间那几次运行。所以主干上的运行不只看自己那次合并，而是看从上一次通过的提交以来的全部改动：最新一次通过，就说明到这里的主干都查过；没有通过时，后面的运行会把同样的检查再跑一遍，直到修好。
+
 | 流水线 | 触发 | 内容 |
 | --- | --- | --- |
 | contracts | 改动 `contracts/`、生成的文件（常量和错误码、直连帧的 `core/usir-dm/src/frame/v1.rs`）、帧的生成器 `core/usir-dm/protogen/`，或相关的脚本 | `tools/ci/contracts.py validate` 的全部检查；`tools/gen.sh --check`：生成的常量、错误码、测试向量和直连帧的 Rust 类型与来源一致（帧的生成器用 `core/rust-toolchain.toml` 的工具链），常量和错误码在四种语言里能编译；PR 改了约定就要在 `CHANGELOG` 里加一行 |
 | contracts-notify | 合并到主干且改动了 `contracts/` | 按 `OWNERS.yaml` 给每个使用方建一条 issue |
-| server | 改动 `server/` 或 `tools/dev/`（开发环境从源码构建目录服务和后台的网页，所以改动 `server/directory/`、`web/admin/` 和 `web/shared/` 也算），或模块的测试读的接口约定：`contracts/http/`、`contracts/events/`、`contracts/testvectors/`，或备份和恢复的检查 `tests/e2e/wp1/backup_restore.sh` | Synapse 模块的 ruff 和 pytest；拉起开发环境跑冒烟测试；在新的 Ubuntu 机器上跑一键安装脚本 `server/deploy/install.sh`，装好且自检全部通过，再在这台服务器上跑 WP1 的 `tests/e2e/wp1/backup_restore.sh`：备份、从备份恢复、升级前的备份 |
+| server | 改动 `server/` 或 `tools/dev/`（开发环境从源码构建目录服务和后台的网页，所以改动 `server/directory/`、`web/admin/` 和 `web/shared/` 也算），或模块的测试读的接口约定：`contracts/http/`、`contracts/events/`、`contracts/testvectors/`，或在装好的服务器上跑的两个检查（`tests/e2e/wp1/` 的 `backup_restore.sh` 和 `push_gateway.sh`） | Synapse 模块的 ruff 和 pytest；拉起开发环境跑冒烟测试；在新的 Ubuntu 机器上跑一键安装脚本 `server/deploy/install.sh`，装好且自检全部通过，再在这台服务器上跑 WP1 的两个检查：备份、从备份恢复和升级（`backup_restore.sh`），打开推送网关、经它发推送再去掉（`push_gateway.sh`） |
 | directory | 改动 `server/directory/`，或它编进去的常量和错误码、它读的签名测试向量 | 目录服务的 rustfmt、clippy 和连 PostgreSQL 的 cargo test；按 `server/directory/deny.toml` 跑 cargo-deny |
 | core | 改动 `core/`，或它的测试读的 `contracts/testvectors/` 和 `contracts/formats/bip39/`，或开发环境（`tools/dev/`、`server/deploy/dev/`） | rustfmt 和 clippy（含 `core/clippy.toml` 禁止的方法）；`cargo test`，含两套一致性测试；cargo-deny 和 `tools/ci/core_deps.py` 的依赖规则；Android 两种架构的交叉编译；devserver 连开发环境跑 Matrix 一致性测试和密文检查 |
 | app | 改动 `app/`、`core/`，或它运行的脚本 | 格式和静态检查；重新生成的绑定和文案类与提交的一致，两种语言的文案一致，生成的 Dart 里没有 Mock 拦不住的调用，文案里的字都在截图测试的字体里；组件测试、截图比对和场景测试对着 Mock 核心跑一遍，场景测试再对着本机编出的核心库跑一遍；Dart、CocoaPods 和 Gradle 依赖的许可证；改了 `tools/fonts/` 或 `app/test/fonts/` 时从固定的 Ubuntu 软件包重新做字体并比对 |
 | web | 改动 `web/`、`contracts/testvectors/links/` 或 `tests/e2e/wp10/browser/` | 管理后台的网页（`web/admin/`）和官网（`web/site/`）各一个任务：先查 lockfile 里所有包的许可，再 `npm ci`（不运行安装脚本）、tsc 和 Biome、Vitest、构建。Node 的版本取各自的 `.nvmrc`。官网建好以后，在真的浏览器里跑 WP10 的 `tests/e2e/wp10/browser/site.mjs`（页面发出的请求、`/oidc` 的交还、`links/` 里网页的测试向量），不需要开发环境 |
 | tools | 改动 `tools/`、`OWNERS.yaml`、`.github/` 或需求追踪表 `docs/trace/` | CI 脚本和生成器的测试，需求追踪表的格式检查，actionlint |
 | mobile-build | 合并到主干且改动了 `core/` 或 `app/`，或手动触发 | Android 和 iOS 的安装包（iOS 是模拟器的包和不签名的真机构建）；先在 Android 模拟器和 iOS 模拟器上跑核心库的自检和接 Mock 核心的冒烟测试；主干上失败时建一条 issue |
-| e2e-nightly | 每晚 | 开发环境的冒烟测试，然后在同一个环境里跑 `tests/e2e/` 下各工作包的套件（目前有 WP1 的登录架构、短信验证码、Google 和 Apple 登录以及私聊的服务器端规则，WP2 的社群服务、WP10 的举报、举报的转交和目录的管理；换成配置基线的限速后，WP1 的批量批准和 WP10 在浏览器里的管理后台、目录页、治理页、设置页和官网注销页检查）；另一个任务并行跑 WP1 的 5000 人社群模拟（验证 14），约一个半小时。失败时自动建一条 issue，由集成值守分诊 |
+| e2e-nightly | 每晚 | 开发环境的冒烟测试，然后在同一个环境里跑 `tests/e2e/` 下各工作包的套件（目前有 WP1 的登录架构、短信验证码、Google 和 Apple 登录以及私聊的服务器端规则，WP2 的社群服务、WP10 的举报、举报的转交、目录的管理和服务器的屏蔽；换成配置基线的限速后，WP1 的批量批准和 WP10 在浏览器里的管理后台、目录页、治理页、设置页和官网注销页检查）；另一个任务并行跑 WP1 的 5000 人社群模拟（验证 14），约一个半小时。失败时自动建一条 issue，由集成值守分诊 |
 | advisories | 每天，或手动触发 | 按 `core/deny.toml` 和 `server/directory/deny.toml` 查主干上锁定的 Rust 依赖有没有新的安全公告；查出来就建一条 issue 给集成值守和依赖的负责方，同一条还没关就不再建 |
 
 `.github/workflows/` 归集成值守。其他线程要改流水线时提给集成值守，不直接改。第三方的 Action 一律按提交的 SHA 固定版本。
@@ -85,7 +87,7 @@ U社首版由多条开发线程并行开发，每条线程负责一个工作包�
 
 服务容器（`services:`）在任何步骤之前就由运行器带着它自己的凭据拉取，上面的脚本管不到，所以直接写镜像站的地址：`mirror.gcr.io/library/<镜像>:<标签>@sha256:<摘要>`，摘要和 Docker Hub 上的一样（例如 `directory.yml` 的 PostgreSQL）。
 
-`server / install` 报“这些端口已经被别的程序占用： TCP 443”是运行器的偶发问题（#120），和 PR 的改动无关，重跑失败的任务即可。失败时的 `programs listening on the runner` 一步列出占着端口的程序；遇到了请把那一步的输出贴到 #120 里，或者告诉集成值守。
+少数运行器的 TCP 443 从开机起就被平台自己的程序 `outbound-proxy` 占着（#120），安装脚本要独占这个端口，在上面装不了。`server / install` 开头先查一次，被占着就什么也不装、直接通过，由 `server / install (second runner)` 在另一台运行器上从头做同样的步骤；平时这一项显示为跳过。第二台也被占着才算失败，重跑失败的任务即可。别的端口被占时照旧失败，`programs listening on the runner` 一步列出占着端口的程序，请告诉集成值守。
 
 ## 跨包协作
 

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""What the WP10 checks share: the two dev servers, accounts, HTTP, compose and results.
+"""What the WP10 checks share: the dev servers, accounts, HTTP, compose and results.
 
 Only the standard library. The checks print one PASS or FAIL line each and never
 print a response body that can hold a token.
@@ -11,6 +11,7 @@ print a response body that can hold a token.
 import http.client
 import json
 import pathlib
+import secrets
 import socket
 import ssl
 import subprocess
@@ -20,6 +21,8 @@ import urllib.parse
 import urllib.request
 
 HS1, HS2 = "http://127.0.0.1:8008", "http://127.0.0.1:8009"
+# The Matrix server without the U社 module. It runs only when named (see third_server).
+HS3 = "http://127.0.0.1:8010"
 INGRESS = {"hs1.usir.test": 8443, "hs2.usir.test": 8444}
 ADMIN = "/_usir/admin/v1"
 ADMIN_COOKIE = "usir_admin_session"
@@ -116,6 +119,18 @@ def login(base, localpart):
     return session["access_token"], session["user_id"]
 
 
+def register(base, localpart):
+    """A new account on hs3, which has no development login; its password is thrown away."""
+    body = {
+        "username": localpart,
+        "password": secrets.token_urlsafe(24),
+        "auth": {"type": "m.login.dummy"},
+    }
+    st, session = req(base, "POST", "/_matrix/client/v3/register", body)
+    need("register", st, session)
+    return session["access_token"], session["user_id"]
+
+
 def q(value):
     return urllib.parse.quote(value, safe="")
 
@@ -130,6 +145,25 @@ def send(base, token, room, body):
     )
     need("send", st, res)
     return res["event_id"]
+
+
+def create_room(base, token, **extra):
+    st, res = req(
+        base, "POST", "/_matrix/client/v3/createRoom", {"preset": "public_chat", **extra}, token
+    )
+    need("create room", st, res)
+    return res["room_id"]
+
+
+def invite(base, token, room, user):
+    path = f"/_matrix/client/v3/rooms/{q(room)}/invite"
+    return req(base, "POST", path, {"user_id": user}, token)
+
+
+def profile(base, token, user):
+    """Status and error code. Another server's user is asked for there; Synapse keeps no copy."""
+    st, res = req(base, "GET", f"/_matrix/client/v3/profile/{q(user)}", token=token)
+    return st, res.get("errcode")
 
 
 def join(base, token, room, via):
@@ -194,6 +228,16 @@ def wait_healthy(base):
 
 def compose(*args, check=True):
     return subprocess.run([*COMPOSE, *args], check=check, capture_output=True, text=True).stdout
+
+
+def third_server():
+    """Starts hs3 and its proxy unless hs3 runs. Returns what stops them again, or what does
+    nothing when it ran already. Stopped, they keep their logs until env.sh down."""
+    if "hs3" in compose("--profile", "hs3", "ps", "--services", "--status", "running").split():
+        return lambda: None
+    up = ("up", "-d", "--wait", "--pull", "never", "--no-deps")
+    compose("--profile", "hs3", *up, "hs3-ingress", "hs3")
+    return lambda: compose("--profile", "hs3", "stop", "hs3", "hs3-ingress")
 
 
 def psql(db_service, user, database, statement):
@@ -288,6 +332,28 @@ def send_encrypted(base, token, room, session, index):
     st, res = req(base, "PUT", path, content, token)
     need("send an encrypted message", st, res)
     return res["event_id"]
+
+
+def event(base, token, room, event_id, tries=20):
+    """The event as the server of ``base`` shows it to this account; None if it does not."""
+    for _ in range(tries):
+        st, ev = req(
+            base, "GET", f"/_matrix/client/v3/rooms/{q(room)}/event/{q(event_id)}", token=token
+        )
+        if st == 200:
+            return ev
+        time.sleep(0.5)
+    return None
+
+
+def visible(base, token, room, event_id, body):
+    """The status for the event by its ID, and whether the room's messages show the text."""
+    st, _ = req(base, "GET", f"/_matrix/client/v3/rooms/{q(room)}/event/{q(event_id)}", token=token)
+    _st2, msgs = req(
+        base, "GET", f"/_matrix/client/v3/rooms/{q(room)}/messages?dir=b&limit=20", token=token
+    )
+    bodies = [e.get("content", {}).get("body") for e in msgs.get("chunk", [])]
+    return st, body in bodies
 
 
 def arrives(base, token, room, event_id, tries=60):

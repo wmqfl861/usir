@@ -18,11 +18,13 @@
 
 | 日期 | 约定 | 改动 | 使用方 | PR |
 | --- | --- | --- | --- | --- |
+| 2026-12-22 | C3 解散之后的 `join_info` | `http/public-community.yaml`，版本不变，接口的行为没有变。`getJoinInfo` 写明别的服务器也会为自己留着的副本来问，每个社群每天一次：解散时它连不上，或者它的用户早已全部退出，解散标记到不了它。410 `USIR_COMMUNITY_DISSOLVED` 长期有效；别的服务器只凭这个回答删除副本和它的用户发在那里的文件，404 和没有回答都不删 | 没有登记的使用方（只在服务器之间用） | #425 |
 
 ## WP3
 
 | 日期 | 约定 | 改动 | 使用方 | PR |
 | --- | --- | --- | --- | --- |
+| 2026-12-22 | C2 加不加密由 `KeyRule` 决定 | `core/usir-types/src/matrix.rs`：`KeyRule` 新增 `Unencrypted`，给本来就不加密的房间（自由加入的社群的频道）。`send_message` 不再听服务器的：没有规则的房间一条也不发，不加密的房间也一样（`USIR_MATRIX_KEY_RULE_MISSING`，原来发原文）；`Community` 和 `Direct` 的房间，服务器没有给出 `m.room.encryption` 时答新的 `Conflict` `USIR_MATRIX_ROOM_NOT_ENCRYPTED`（原来发原文），只拒绝这一条，下一条再问服务器；`Unencrypted` 的房间其实加密了时答 `USIR_MATRIX_KEY_RULE_MISSING`，这种规则的房间 `invite_with_history` 也答这个码。加密的房间里，服务器仍然读得到内容的消息答 `InvalidInput`：`NEVER_ENCRYPTED_TYPES`（现在只有 `m.reaction`）；`m.relates_to` 里有 `event_id`、`rel_type`、`is_falling_back`、`m.in_reply_to` 以外的东西，因为它整个在密文外面。两样都由新的 `check_encryptable(event_type, content)` 查。`set_key_rule` 换成另一条规则时，下一条消息用新的房间密钥；设同一条、启动后第一次设，不换。testkit：假实现照做；一致性测试加 `rooms_that_must_be_encrypted_never_send_in_the_clear`、`unencrypted_rooms_send_nothing_once_encrypted`、`messages_the_server_could_read_are_refused`、`another_key_rule_starts_a_new_room_key`，`messages_need_a_key_rule` 改成不加密的房间也要有规则。做法见 ADR 0008 | WP5、WP6 | #402 |
 
 ## WP4
 
@@ -42,6 +44,8 @@
 
 | 日期 | 约定 | 改动 | 使用方 | PR |
 | --- | --- | --- | --- | --- |
+| 2026-12-22 | C1 的社群：批准和补交有进度、能停下，被撤销的加入，被邀请的人 | `core/usir-ffi/src/api/community.rs`：`approve_application` 和 `complete_invites` 不再等到发完才返回，马上给出任务对象 `InviteTask`：`progress` 报已经处理的邀请数和总数，阶段是 `space`、`channels` 或 `rate_limited`；`cancel` 停下，已经发出的留着，剩下的等管理员再决定；`wait` 给出每个成员的 `InviteBatch`，取消后是 `ErrorKind::Cancelled`。权限不够和申请已经不在了，都由 `wait` 说。`CommunityView` 加 `since_ms`：什么时候申请、被邀请、退出、被拒绝或移出，申请还在等时界面显示它。`CommunityState` 加 `JoinUndone { limit, max }`：加入后马上被服务器撤销，因为社群满了（`JoinLimit::Members`）或者账号加入的社群太多（`JoinLimit::JoinedCommunities`），来自 #389 的 `org.usir.cause` 的 `error`；`Invited` 也用于批准了但这台手机没能自动加入。`MemberEntry` 加 `invited`：成员列表在成员之后列出被邀请、还没加入的人（加密的社群里，邀请他们进的频道之后的消息他们已经能解开，所以给每个成员看），对他们只能收回邀请（`Remove`）或拉黑。`communities.rs`：`CommunityPreview` 加 `max_members`。`community_id` 的格式定为 `<服务器名>/<空间的房间 ID>`（#406），App 照旧不拆开 | WP7、WP8 | #432 |
+| 2026-12-22 | C1 的 CommunitiesApi、Community、DirectoryApi | `core/usir-ffi/src/api/`：`CommunitiesApi` 加社群列表的流 `community_list`（先给整个列表，成员身份的社群在前、各组按名字）、`preview_community`（C3 `previewCommunity`）、`create_community`（C3 `createCommunity`，保留天数由核心库先按服务器的范围查）、`join_community`、`apply_to_community`（带入群问题的答案，不加密）、`leave_community`（群主先被拒绝）、`open_community`。`Community` 加视图的流 `view`（状态、角色、加入方式、频道和历史、未读、能做的操作、提示）、成员列表 `members`（不透明的句柄，账号 ID 只给群主和管理员，自己那一项标 `is_me`）、申请列表 `applications` 和 `approve_application`、`reject_application`、等待名单 `waiting` 和 `complete_invites`（只在管理员确认后按人调用，App 不自己调用）、`open_channel`。`DirectoryApi` 加 `categories`（C3 `getDirectoryCategories`）和 `search`（C3 `searchDirectory`，按 `next_cursor` 翻页）。社群、频道和房间都用不透明的编号，流的函数不出错。真实的核心库现在除了流都答 `Unsupported`，Mock 在 `app/lib/core_api/mock/` | WP7、WP8 | #377 |
 
 ## WP7
 

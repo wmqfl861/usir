@@ -34,6 +34,7 @@ from synapse.util.async_helpers import concurrently_execute
 from usir_synapse.community import events as ev
 from usir_synapse.community import plan, rules
 from usir_synapse.community.matrix import ActionFailed, Rooms, StateEvent, plain
+from usir_synapse.community.remote import server_of
 from usir_synapse.community.rules import Desired, Limits, Rejection, Writer
 from usir_synapse.community.store import (
     ACTIVE,
@@ -60,6 +61,8 @@ RATE_LIMIT_RETRIES = 30
 #: Retry delays of actions that failed for other reasons.
 RETRY_MIN_MS = 2_000
 RETRY_MAX_MS = 3_600_000
+#: How long Synapse gets to check what another server missed (``_wake_servers``).
+WAKE_S = 0.5
 
 _SPACE_FILTER = [
     *((t, None) for t in sorted(ev.DESIRED_TYPES)),
@@ -160,6 +163,8 @@ class Reconciler:
         self._communities: dict[str, _Community] = {}
         #: (room, user) -> (attempts, not before) of actions that failed.
         self._backoff: dict[tuple[str, str], tuple[int, int]] = {}
+        #: Other servers that were woken since this server started.
+        self._awake: set[str] = set()
         #: Room IDs of channels -> space ID, for routing triggers.
         self.channel_spaces: dict[str, str] = {}
         self.spaces: set[str] = set()
@@ -267,6 +272,10 @@ class Reconciler:
                 await self._store.forget_space(space_id)
                 self.spaces.discard(space_id)
             return
+        servers = {server_of(user) for user in scope.members}
+        if scope.everything:
+            servers |= await self._rooms.servers_in(space_id)
+        await self._wake(servers)
         desired, changed = await self._accept(space_id, row, space_state)
         if desired is None:
             return
@@ -293,6 +302,26 @@ class Reconciler:
                 await self._sync_members(space_id, desired, new_rooms, None, state, partial=True)
         await self._write_status(space_id, desired, listed, space_state, state)
         self._schedule_mute_expiry(space_id, desired, now)
+
+    async def _wake(self, servers: set[str]) -> None:
+        """Before the first changes since this server started go out to other servers,
+        let Synapse check whether those missed any events.
+
+        Synapse does so before it sends a server the first event anyway, and that can
+        lose events: a pass changes all channels at once, Synapse 1.167 queues the events
+        of different rooms at the same time, and if a later one is queued first, the
+        check finds that one alone, sends it, and takes the earlier ones for sent. The
+        other server then never hears of them, and its user stays in those channels, for
+        good if nobody else of that server is there (docs/verification/
+        04-community-consistency.md, finding 11). Once the check is out of the way,
+        events are queued and sent one after another.
+        """
+        asleep = servers - self._awake - {self._rooms.server_name, ""}
+        if asleep:
+            self._awake |= asleep
+            for server_name in sorted(asleep):
+                self._rooms.wake(server_name)
+            await self._sleep(WAKE_S)
 
     # -- 1. desired state -----------------------------------------------------
 
@@ -656,6 +685,7 @@ class Reconciler:
         """Carry out membership actions, one room after another within a room."""
         if not actions:
             return
+        await self._wake({server_of(action.user_id) for action in actions})
         now = self._clock_ms()
         by_room: dict[str, list[_Action]] = {}
         waiting: set[str] = set()

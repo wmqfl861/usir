@@ -4,10 +4,11 @@
 //! `org.usir.dm.msg` and the to-device receipt `org.usir.dm.ack` (C4, C5).
 
 use serde_json::{Map, Value, json};
+use usir_types::matrix::{EventEncryption, RoomEvent};
 use usir_types::{DeviceId, EventId, MessageId, Result, RoomId, UsirError};
 
 use super::seqs::ack_is_valid;
-use super::{DM_KEY, Outgoing};
+use super::{DM_KEY, MSG, Outgoing};
 use crate::frame::{Ack, Gap, Msg, MsgKind};
 
 /// Integers in JSON stay below 2^53.
@@ -59,10 +60,21 @@ impl IncomingMsg {
         )
     }
 
-    /// Reads the decrypted content of an `org.usir.dm.msg` room event that
-    /// `sender_device` encrypted (C2 `EventEncryption::Decrypted`).
-    pub fn from_room_event(content: &Value, event_id: EventId, sender_device: Option<DeviceId>) -> Result<Self> {
-        let Value::Object(mut content) = content.clone() else {
+    /// Reads a [`MSG`] event from the timeline of the direct-chat room.
+    ///
+    /// Refuses one that did not come encrypted: the server may have written
+    /// it itself. For the caller to check: that the event is the peer's, and
+    /// that the registered identity of the peer vouches for
+    /// [`device`](Self::device), because the server can also add a device to
+    /// the peer's account and encrypt with that.
+    pub fn from_room_event(event: &RoomEvent) -> Result<Self> {
+        let EventEncryption::Decrypted { sender_device } = &event.encryption else {
+            return Err(UsirError::invalid_input("the room event did not come encrypted"));
+        };
+        if event.event_type != MSG || event.state_key.is_some() {
+            return Err(UsirError::invalid_input("not a direct-chat message"));
+        }
+        let Value::Object(mut content) = event.content.clone() else {
             return Err(UsirError::invalid_input("room event content is not an object"));
         };
         let Some(Value::Object(fields)) = content.remove(DM_KEY) else {
@@ -94,8 +106,8 @@ impl IncomingMsg {
             clock,
             content,
             reply_to,
-            Some(event_id),
-            sender_device,
+            Some(event.event_id.clone()),
+            sender_device.clone(),
         )
     }
 
@@ -266,7 +278,25 @@ pub fn ack_from_content(room_id: &RoomId, content: &Value) -> Result<Ack> {
 mod tests {
     use super::*;
 
+    use usir_types::{Timestamp, UserId};
+
     const ID: &str = "019b2a4e-7c1d-7a3b-9f2e-5d4c3b2a1f0e";
+
+    /// A message of Alice as her phone encrypted it.
+    fn room_event(content: Value) -> RoomEvent {
+        RoomEvent {
+            room_id: RoomId::new("!dm:example.org"),
+            event_id: EventId::new("$event"),
+            sender: UserId::new("@alice:example.org"),
+            event_type: MSG.to_owned(),
+            state_key: None,
+            origin_server_ts: Timestamp::from_millis(1_797_465_600_000),
+            content,
+            encryption: EventEncryption::Decrypted {
+                sender_device: Some(DeviceId::new("ALICEPHONE")),
+            },
+        }
+    }
 
     #[test]
     fn message_ids_are_uuid_v7() {
@@ -277,16 +307,18 @@ mod tests {
         assert!(!is_uuid_v7("019b2a4e7c1d7a3b9f2e5d4c3b2a1f0e"), "no hyphens");
     }
 
-    #[test]
-    fn the_contract_example_reads() {
-        let example = json!({
+    fn contract_example() -> RoomEvent {
+        room_event(json!({
             "msgtype": "m.text",
             "body": "你好",
             "org.usir.dm": { "v": 1, "id": ID, "seq": 1, "epoch": 0, "clock": 1_797_465_600_000_u64 }
-        });
-        let device = Some(DeviceId::new("ALICEPHONE"));
-        let msg = IncomingMsg::from_room_event(&example, EventId::new("$event"), device.clone()).unwrap();
-        assert_eq!(msg.device, device);
+        }))
+    }
+
+    #[test]
+    fn the_contract_example_reads() {
+        let msg = IncomingMsg::from_room_event(&contract_example()).unwrap();
+        assert_eq!(msg.device, Some(DeviceId::new("ALICEPHONE")));
         assert_eq!(msg.id.as_str(), ID);
         assert_eq!((msg.epoch, msg.seq, msg.clock), (0, 1, 1_797_465_600_000));
         assert_eq!(msg.content.get("body"), Some(&json!("你好")));
@@ -295,9 +327,39 @@ mod tests {
     }
 
     #[test]
+    fn what_the_server_can_write_itself_is_no_message() {
+        let example = contract_example();
+        let with = |change: fn(&mut RoomEvent)| {
+            let mut event = example.clone();
+            change(&mut event);
+            event
+        };
+        for (event, why) in [
+            (with(|event| event.encryption = EventEncryption::Plain), "not encrypted"),
+            (
+                with(|event| {
+                    event.encryption = EventEncryption::Plain;
+                    event.state_key = Some(String::new());
+                }),
+                "a state event",
+            ),
+            (with(|event| event.state_key = Some(String::new())), "never encrypted"),
+            (
+                with(|event| event.encryption = EventEncryption::UnableToDecrypt),
+                "nobody could read it",
+            ),
+            (
+                with(|event| event.event_type = "m.room.message".to_owned()),
+                "another type",
+            ),
+        ] {
+            assert!(IncomingMsg::from_room_event(&event).is_err(), "{why}");
+        }
+    }
+
+    #[test]
     fn malformed_room_events_are_refused() {
         let with = |fields: Value| json!({ "msgtype": "m.text", "body": "x", "org.usir.dm": fields });
-        let event = EventId::new("$event");
         for (content, why) in [
             (json!({ "msgtype": "m.text", "body": "x" }), "no delivery fields"),
             (
@@ -326,10 +388,7 @@ mod tests {
                 "msgtype",
             ),
         ] {
-            assert!(
-                IncomingMsg::from_room_event(&content, event.clone(), None).is_err(),
-                "{why}"
-            );
+            assert!(IncomingMsg::from_room_event(&room_event(content)).is_err(), "{why}");
         }
     }
 

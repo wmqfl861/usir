@@ -43,6 +43,164 @@ def test_summary_waits_for_exactly_the_pipelines() -> None:
     assert set(jobs["plan"]["outputs"]) == set(load_config().pipelines)
 
 
+def test_no_commit_of_main_goes_unchecked() -> None:
+    """GitHub drops all but the newest run that waits in a concurrency group. ci.yml makes
+    up for it: a run on main covers everything since the last one that passed. The notices
+    of a contract change are only about their own push, so those runs never share a group."""
+    plan = _ci()["jobs"]["plan"]
+    assert plan["permissions"] == {"contents": "read", "actions": "read"}
+    script = next(step["run"] for step in plan["steps"] if step.get("id") == "changes")
+    push = script.split("push)", 1)[1].split(";;", 1)[0]
+    assert "branch=main&event=push&status=success" in push
+    assert 'changes.py --green "$green" --head "$GITHUB_SHA"' in push
+
+    notify = yaml.safe_load((WORKFLOWS / "contracts-notify.yml").read_text(encoding="utf-8"))
+    assert "concurrency" not in notify
+
+
+def test_the_install_moves_to_another_runner_when_its_port_is_taken() -> None:
+    """install.sh needs TCP 443, which the platform holds on a few runners (#120). The first
+    job then installs nothing and passes, so the second one has to do all of it, and must not
+    pass without having done it."""
+    jobs = yaml.safe_load((WORKFLOWS / "server.yml").read_text(encoding="utf-8"))["jobs"]
+    first, second = jobs["install"], jobs["install-again"]
+    assert first["outputs"] == {"port_taken": "${{ steps.port.outputs.taken }}"}
+    assert second["needs"] == "install"
+    assert second["if"] == "needs.install.outputs.port_taken == 'true'"
+    assert second["steps"] == first["steps"]
+    assert "env" not in first
+    assert second["env"] == {"LAST_RUNNER": "true"}
+
+    checkout, port, *others = first["steps"]
+    assert checkout["uses"].startswith("actions/checkout@")
+    assert port == {"name": port["name"], "id": "port", "run": "tools/ci/tcp-443.sh"}
+    free = "steps.port.outputs.taken == 'false'"
+    assert {step["if"] for step in others} == {free, "failure()", "always()"}
+
+
+PLATFORM = 'LISTEN 0 4096 *:443 *:* users:(("outbound-proxy",pid=1938,fd=4))\\n'
+
+
+@pytest.mark.parametrize(
+    ("listening", "last_runner", "status", "output"),
+    [
+        ("", {}, 0, "taken=false\n"),
+        ("", {"LAST_RUNNER": "true"}, 0, "taken=false\n"),
+        (PLATFORM, {}, 0, "taken=true\n"),
+        (PLATFORM * 2, {}, 0, "taken=true\n"),
+        (PLATFORM, {"LAST_RUNNER": "true"}, 1, ""),
+    ],
+)
+def test_whether_a_server_can_be_installed_on_a_runner(
+    tmp_path: Path, listening: str, last_runner: dict[str, str], status: int, output: str
+) -> None:
+    sudo = tmp_path / "sudo"
+    sudo.write_text(f"#!/bin/sh\nprintf '{listening}'\n", encoding="utf-8")
+    sudo.chmod(0o755)
+    written = tmp_path / "output"
+    result = subprocess.run(
+        [ROOT / "tools" / "ci" / "tcp-443.sh"],
+        env={"PATH": f"{tmp_path}:/usr/bin:/bin", "GITHUB_OUTPUT": str(written), **last_runner},
+        capture_output=True,
+        text=True,
+    )
+    said = written.read_text(encoding="utf-8") if written.exists() else ""
+    assert (result.returncode, said) == (status, output), result.stderr
+    # Who has the port is on the run's page, in one annotation.
+    assert result.stdout.count("\n") == (1 if listening else 0)
+    assert ("outbound-proxy" in result.stdout) == bool(listening)
+
+
+def _mobile_build() -> dict:
+    return yaml.safe_load((WORKFLOWS / "mobile-build.yml").read_text(encoding="utf-8"))["jobs"]
+
+
+def test_the_ios_build_asks_twice_for_a_machine() -> None:
+    """GitHub gives a job up that has waited 15 minutes for a macOS machine. The second job
+    has to do all of the first one's work, and the report has to hear of both."""
+    jobs = _mobile_build()
+    first, second = jobs["ios"], jobs["ios-again"]
+    assert second["needs"] == "ios"
+    assert second["if"] == "always() && needs.ios.result == 'abandoned'"
+    for key in ("runs-on", "timeout-minutes", "steps"):
+        assert second[key] == first[key]
+    assert set(jobs["report"]["needs"]) == set(jobs) - {"report"}
+
+
+def _told(args: list[str]) -> str:
+    """A call of gh in short: open <title>, comment <number> or close <number>."""
+    (path,) = (a.split("/") for a in args if a.startswith("repos/o/r/issues"))
+    fields = dict(a.split("=", 1) for a in args if "=" in a)
+    if "title" in fields:
+        assert fields["labels[]"] == "wp0"
+        return f"open {fields['title']}"
+    return f"close {path[-1]}" if fields.get("state") == "closed" else f"comment {path[-2]}"
+
+
+NO_MACHINE = "手机编译没有等到机器："
+FAILED = "open 手机编译失败：0123456"
+
+
+@pytest.mark.parametrize(
+    ("android", "ios", "open_issues", "calls"),
+    [
+        ("success", "success", ["12 手机编译失败：92be4a6"], []),
+        ("success", "abandoned", [], [f"open {NO_MACHINE}iOS"]),
+        # One is enough, however many commits follow, until the platform builds.
+        ("success", "abandoned", [f"34 {NO_MACHINE}iOS"], []),
+        ("success", "success", [f"34 {NO_MACHINE}iOS"], ["comment 34", "close 34"]),
+        (
+            "abandoned",
+            "success",
+            [f"34 {NO_MACHINE}iOS"],
+            [f"open {NO_MACHINE}Android", "comment 34", "close 34"],
+        ),
+        # A manual run of one platform says nothing about the other.
+        ("skipped", "success", [f"33 {NO_MACHINE}Android"], []),
+        # A failure is reported for every commit, a job over its time limit too.
+        ("failure", "success", ["12 手机编译失败：92be4a6"], [FAILED]),
+        ("success", "cancelled", [f"34 {NO_MACHINE}iOS"], [FAILED]),
+        ("failure", "abandoned", [], [f"open {NO_MACHINE}iOS", FAILED]),
+        # A result nobody has seen yet is not passed over in silence.
+        ("success", "", [], [FAILED]),
+        # Nor does a report go missing when GitHub cannot list the open issues.
+        ("success", "abandoned", None, [f"open {NO_MACHINE}iOS"]),
+        ("success", "success", None, []),
+    ],
+)
+def test_what_a_phone_build_on_main_reports(
+    tmp_path: Path, android: str, ios: str, open_issues: list[str] | None, calls: list[str]
+) -> None:
+    (step,) = _mobile_build()["report"]["steps"]
+    # Lists the open issues; writes every other call down, one argument a line.
+    gh = tmp_path / "gh"
+    gh.write_text(
+        """#!/bin/sh
+case "$*" in *state=open*) printf '%s\\n' "${OPEN_ISSUES?}"; exit ;; esac
+printf '%s\\n' "$@" --- >>"$CALLS"
+""",
+        encoding="utf-8",
+    )
+    gh.chmod(0o755)
+    written = tmp_path / "calls"
+    subprocess.run(
+        ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", step["run"]],
+        env={
+            "PATH": f"{tmp_path}:/usr/bin:/bin",
+            "CALLS": str(written),
+            **({} if open_issues is None else {"OPEN_ISSUES": "\n".join(open_issues)}),
+            "GITHUB_REPOSITORY": "o/r",
+            "RUN_URL": "https://run",
+            "SHA": "0123456789abcdef",
+            "ANDROID": android,
+            "IOS": ios,
+        },
+        check=True,
+    )
+    made = written.read_text(encoding="utf-8") if written.exists() else ""
+    assert [_told(call.splitlines()) for call in made.split("---\n")[:-1]] == calls
+
+
 def _tracked(*pathspecs: str) -> list[str]:
     files = subprocess.run(
         ["git", "ls-files", "-z", "--", *pathspecs], cwd=ROOT, check=True, capture_output=True

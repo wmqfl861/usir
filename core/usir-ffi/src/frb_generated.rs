@@ -54,7 +54,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1185611850;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -188566728;
 
 // Section: executor
 
@@ -1534,6 +1534,142 @@ fn wire__crate__api__directory__DirectoryApi_search_impl(
         },
     )
 }
+fn wire__crate__api__community__InviteTask_cancel_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "InviteTask_cancel",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(ptr_, rust_vec_len_, data_len_)
+            };
+            let mut deserializer = flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that =
+                <RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<InviteTask>>>::sse_decode(
+                    &mut deserializer,
+                );
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, crate::api::error::UsirError>(
+                    (move || async move {
+                        let mut api_that_guard = None;
+                        let decode_indices_ = flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(&api_that, 0, false),
+                        ]);
+                        for i in decode_indices_ {
+                            match i {
+                                0 => api_that_guard = Some(api_that.lockable_decode_async_ref().await),
+                                _ => unreachable!(),
+                            }
+                        }
+                        let api_that_guard = api_that_guard.unwrap();
+                        let output_ok = crate::api::community::InviteTask::cancel(&*api_that_guard).await?;
+                        std::result::Result::Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
+}
+fn wire__crate__api__community__InviteTask_progress_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "InviteTask_progress",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(ptr_, rust_vec_len_, data_len_)
+            };
+            let mut deserializer = flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that =
+                <RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<InviteTask>>>::sse_decode(
+                    &mut deserializer,
+                );
+            let api_sink =
+                <StreamSink<crate::api::task::TaskProgress, flutter_rust_bridge::for_generated::SseCodec>>::sse_decode(
+                    &mut deserializer,
+                );
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::api::error::UsirError>((move || {
+                    let mut api_that_guard = None;
+                    let decode_indices_ = flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                        flutter_rust_bridge::for_generated::LockableOrderInfo::new(&api_that, 0, false),
+                    ]);
+                    for i in decode_indices_ {
+                        match i {
+                            0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                            _ => unreachable!(),
+                        }
+                    }
+                    let api_that_guard = api_that_guard.unwrap();
+                    let output_ok = crate::api::community::InviteTask::progress(&*api_that_guard, api_sink)?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__community__InviteTask_wait_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "InviteTask_wait",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(ptr_, rust_vec_len_, data_len_)
+            };
+            let mut deserializer = flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that =
+                <RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<InviteTask>>>::sse_decode(
+                    &mut deserializer,
+                );
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, crate::api::error::UsirError>(
+                    (move || async move {
+                        let mut api_that_guard = None;
+                        let decode_indices_ = flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(&api_that, 0, false),
+                        ]);
+                        for i in decode_indices_ {
+                            match i {
+                                0 => api_that_guard = Some(api_that.lockable_decode_async_ref().await),
+                                _ => unreachable!(),
+                            }
+                        }
+                        let api_that_guard = api_that_guard.unwrap();
+                        let output_ok = crate::api::community::InviteTask::wait(&*api_that_guard).await?;
+                        std::result::Result::Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
+}
 fn wire__crate__api__task__TaskHandle_cancel_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -2381,6 +2517,9 @@ flutter_rust_bridge::frb_generated_moi_arc_impl_value!(
     flutter_rust_bridge::for_generated::RustAutoOpaqueInner<DirectoryApi>
 );
 flutter_rust_bridge::frb_generated_moi_arc_impl_value!(
+    flutter_rust_bridge::for_generated::RustAutoOpaqueInner<InviteTask>
+);
+flutter_rust_bridge::frb_generated_moi_arc_impl_value!(
     flutter_rust_bridge::for_generated::RustAutoOpaqueInner<PushApi>
 );
 flutter_rust_bridge::frb_generated_moi_arc_impl_value!(
@@ -2483,6 +2622,17 @@ impl SseDecode for DirectoryApi {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut inner =
             <RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<DirectoryApi>>>::sse_decode(
+                deserializer,
+            );
+        return flutter_rust_bridge::for_generated::rust_auto_opaque_decode_owned(inner);
+    }
+}
+
+impl SseDecode for InviteTask {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner =
+            <RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<InviteTask>>>::sse_decode(
                 deserializer,
             );
         return flutter_rust_bridge::for_generated::rust_auto_opaque_decode_owned(inner);
@@ -2597,6 +2747,14 @@ impl SseDecode for RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpa
 }
 
 impl SseDecode for RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<DirectoryApi>> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <usize>::sse_decode(deserializer);
+        return decode_rust_opaque_moi(inner);
+    }
+}
+
+impl SseDecode for RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<InviteTask>> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut inner = <usize>::sse_decode(deserializer);
@@ -3204,6 +3362,7 @@ impl SseDecode for crate::api::communities::CommunityPreview {
         let mut var_name = <String>::sse_decode(deserializer);
         let mut var_avatar = <Option<String>>::sse_decode(deserializer);
         let mut var_memberCount = <u32>::sse_decode(deserializer);
+        let mut var_maxMembers = <Option<u32>>::sse_decode(deserializer);
         let mut var_joinMode = <crate::api::community::JoinMode>::sse_decode(deserializer);
         let mut var_joinQuestion = <Option<String>>::sse_decode(deserializer);
         return crate::api::communities::CommunityPreview {
@@ -3212,6 +3371,7 @@ impl SseDecode for crate::api::communities::CommunityPreview {
             name: var_name,
             avatar: var_avatar,
             member_count: var_memberCount,
+            max_members: var_maxMembers,
             join_mode: var_joinMode,
             join_question: var_joinQuestion,
         };
@@ -3252,18 +3412,26 @@ impl SseDecode for crate::api::community::CommunityState {
                 return crate::api::community::CommunityState::Left;
             }
             5 => {
+                let mut var_limit = <Option<crate::api::community::JoinLimit>>::sse_decode(deserializer);
+                let mut var_max = <Option<u32>>::sse_decode(deserializer);
+                return crate::api::community::CommunityState::JoinUndone {
+                    limit: var_limit,
+                    max: var_max,
+                };
+            }
+            6 => {
                 let mut var_byOperator = <bool>::sse_decode(deserializer);
                 return crate::api::community::CommunityState::Removed {
                     by_operator: var_byOperator,
                 };
             }
-            6 => {
+            7 => {
                 let mut var_byOperator = <bool>::sse_decode(deserializer);
                 return crate::api::community::CommunityState::Banned {
                     by_operator: var_byOperator,
                 };
             }
-            7 => {
+            8 => {
                 let mut var_atMs = <i64>::sse_decode(deserializer);
                 return crate::api::community::CommunityState::Dissolved { at_ms: var_atMs };
             }
@@ -3283,6 +3451,7 @@ impl SseDecode for crate::api::community::CommunityView {
         let mut var_avatar = <Option<String>>::sse_decode(deserializer);
         let mut var_description = <Option<String>>::sse_decode(deserializer);
         let mut var_state = <crate::api::community::CommunityState>::sse_decode(deserializer);
+        let mut var_sinceMs = <Option<i64>>::sse_decode(deserializer);
         let mut var_reason = <Option<String>>::sse_decode(deserializer);
         let mut var_role = <crate::api::community::CommunityRole>::sse_decode(deserializer);
         let mut var_joinMode = <Option<crate::api::community::JoinMode>>::sse_decode(deserializer);
@@ -3298,6 +3467,7 @@ impl SseDecode for crate::api::community::CommunityView {
             avatar: var_avatar,
             description: var_description,
             state: var_state,
+            since_ms: var_sinceMs,
             reason: var_reason,
             role: var_role,
             join_mode: var_joinMode,
@@ -3494,6 +3664,18 @@ impl SseDecode for crate::api::community::JoinApplication {
             display_name: var_displayName,
             answer: var_answer,
             applied_at_ms: var_appliedAtMs,
+        };
+    }
+}
+
+impl SseDecode for crate::api::community::JoinLimit {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <i32>::sse_decode(deserializer);
+        return match inner {
+            0 => crate::api::community::JoinLimit::Members,
+            1 => crate::api::community::JoinLimit::JoinedCommunities,
+            _ => unreachable!("Invalid variant for JoinLimit: {}", inner),
         };
     }
 }
@@ -3832,6 +4014,7 @@ impl SseDecode for crate::api::community::MemberEntry {
         let mut var_handle = <String>::sse_decode(deserializer);
         let mut var_userId = <Option<String>>::sse_decode(deserializer);
         let mut var_isMe = <bool>::sse_decode(deserializer);
+        let mut var_invited = <bool>::sse_decode(deserializer);
         let mut var_displayName = <Option<String>>::sse_decode(deserializer);
         let mut var_avatar = <Option<String>>::sse_decode(deserializer);
         let mut var_role = <crate::api::community::CommunityRole>::sse_decode(deserializer);
@@ -3841,6 +4024,7 @@ impl SseDecode for crate::api::community::MemberEntry {
             handle: var_handle,
             user_id: var_userId,
             is_me: var_isMe,
+            invited: var_invited,
             display_name: var_displayName,
             avatar: var_avatar,
             role: var_role,
@@ -4034,6 +4218,17 @@ impl SseDecode for Option<crate::api::community::InviteStop> {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         if (<bool>::sse_decode(deserializer)) {
             return Some(<crate::api::community::InviteStop>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
+    }
+}
+
+impl SseDecode for Option<crate::api::community::JoinLimit> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<crate::api::community::JoinLimit>::sse_decode(deserializer));
         } else {
             return None;
         }
@@ -4336,14 +4531,17 @@ fn pde_ffi_dispatcher_primary_impl(
         29 => wire__crate__api__community__Community_waiting_impl(port, ptr, rust_vec_len, data_len),
         30 => wire__crate__api__directory__DirectoryApi_categories_impl(port, ptr, rust_vec_len, data_len),
         31 => wire__crate__api__directory__DirectoryApi_search_impl(port, ptr, rust_vec_len, data_len),
-        32 => wire__crate__api__task__TaskHandle_cancel_impl(port, ptr, rust_vec_len, data_len),
-        33 => wire__crate__api__task__TaskHandle_progress_impl(port, ptr, rust_vec_len, data_len),
-        34 => wire__crate__api__task__TaskHandle_wait_impl(port, ptr, rust_vec_len, data_len),
-        42 => wire__crate__api__app__UsirApp_notices_impl(port, ptr, rust_vec_len, data_len),
-        43 => wire__crate__api__app__UsirApp_open_impl(port, ptr, rust_vec_len, data_len),
-        44 => wire__crate__api__app__UsirApp_open_link_impl(port, ptr, rust_vec_len, data_len),
-        47 => wire__crate__api__app__UsirApp_session_state_impl(port, ptr, rust_vec_len, data_len),
-        51 => wire__crate__api__selfcheck__run_selfcheck_impl(port, ptr, rust_vec_len, data_len),
+        32 => wire__crate__api__community__InviteTask_cancel_impl(port, ptr, rust_vec_len, data_len),
+        33 => wire__crate__api__community__InviteTask_progress_impl(port, ptr, rust_vec_len, data_len),
+        34 => wire__crate__api__community__InviteTask_wait_impl(port, ptr, rust_vec_len, data_len),
+        35 => wire__crate__api__task__TaskHandle_cancel_impl(port, ptr, rust_vec_len, data_len),
+        36 => wire__crate__api__task__TaskHandle_progress_impl(port, ptr, rust_vec_len, data_len),
+        37 => wire__crate__api__task__TaskHandle_wait_impl(port, ptr, rust_vec_len, data_len),
+        45 => wire__crate__api__app__UsirApp_notices_impl(port, ptr, rust_vec_len, data_len),
+        46 => wire__crate__api__app__UsirApp_open_impl(port, ptr, rust_vec_len, data_len),
+        47 => wire__crate__api__app__UsirApp_open_link_impl(port, ptr, rust_vec_len, data_len),
+        50 => wire__crate__api__app__UsirApp_session_state_impl(port, ptr, rust_vec_len, data_len),
+        54 => wire__crate__api__selfcheck__run_selfcheck_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -4356,18 +4554,18 @@ fn pde_ffi_dispatcher_sync_impl(
 ) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
     // Codec=Pde (Serialization + dispatch), see doc to use other codecs
     match func_id {
-        35 => wire__crate__api__app__UsirApp_auth_impl(ptr, rust_vec_len, data_len),
-        36 => wire__crate__api__app__UsirApp_backup_impl(ptr, rust_vec_len, data_len),
-        37 => wire__crate__api__app__UsirApp_chats_impl(ptr, rust_vec_len, data_len),
-        38 => wire__crate__api__app__UsirApp_communities_impl(ptr, rust_vec_len, data_len),
-        39 => wire__crate__api__app__UsirApp_core_version_impl(ptr, rust_vec_len, data_len),
-        40 => wire__crate__api__app__UsirApp_diagnostics_impl(ptr, rust_vec_len, data_len),
-        41 => wire__crate__api__app__UsirApp_directory_impl(ptr, rust_vec_len, data_len),
-        45 => wire__crate__api__app__UsirApp_push_impl(ptr, rust_vec_len, data_len),
-        46 => wire__crate__api__app__UsirApp_security_impl(ptr, rust_vec_len, data_len),
-        48 => wire__crate__api__app__UsirApp_set_foreground_impl(ptr, rust_vec_len, data_len),
-        49 => wire__crate__api__app__UsirApp_set_network_impl(ptr, rust_vec_len, data_len),
-        50 => wire__crate__api__app__UsirApp_settings_impl(ptr, rust_vec_len, data_len),
+        38 => wire__crate__api__app__UsirApp_auth_impl(ptr, rust_vec_len, data_len),
+        39 => wire__crate__api__app__UsirApp_backup_impl(ptr, rust_vec_len, data_len),
+        40 => wire__crate__api__app__UsirApp_chats_impl(ptr, rust_vec_len, data_len),
+        41 => wire__crate__api__app__UsirApp_communities_impl(ptr, rust_vec_len, data_len),
+        42 => wire__crate__api__app__UsirApp_core_version_impl(ptr, rust_vec_len, data_len),
+        43 => wire__crate__api__app__UsirApp_diagnostics_impl(ptr, rust_vec_len, data_len),
+        44 => wire__crate__api__app__UsirApp_directory_impl(ptr, rust_vec_len, data_len),
+        48 => wire__crate__api__app__UsirApp_push_impl(ptr, rust_vec_len, data_len),
+        49 => wire__crate__api__app__UsirApp_security_impl(ptr, rust_vec_len, data_len),
+        51 => wire__crate__api__app__UsirApp_set_foreground_impl(ptr, rust_vec_len, data_len),
+        52 => wire__crate__api__app__UsirApp_set_network_impl(ptr, rust_vec_len, data_len),
+        53 => wire__crate__api__app__UsirApp_settings_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -4482,6 +4680,20 @@ impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for FrbWrapper<
 
 impl flutter_rust_bridge::IntoIntoDart<FrbWrapper<DirectoryApi>> for DirectoryApi {
     fn into_into_dart(self) -> FrbWrapper<DirectoryApi> {
+        self.into()
+    }
+}
+
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for FrbWrapper<InviteTask> {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        flutter_rust_bridge::for_generated::rust_auto_opaque_encode::<_, MoiArc<_>>(self.0).into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for FrbWrapper<InviteTask> {}
+
+impl flutter_rust_bridge::IntoIntoDart<FrbWrapper<InviteTask>> for InviteTask {
+    fn into_into_dart(self) -> FrbWrapper<InviteTask> {
         self.into()
     }
 }
@@ -5022,6 +5234,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::communities::CommunityPreview
             self.name.into_into_dart().into_dart(),
             self.avatar.into_into_dart().into_dart(),
             self.member_count.into_into_dart().into_dart(),
+            self.max_members.into_into_dart().into_dart(),
             self.join_mode.into_into_dart().into_dart(),
             self.join_question.into_into_dart().into_dart(),
         ]
@@ -5062,14 +5275,20 @@ impl flutter_rust_bridge::IntoDart for crate::api::community::CommunityState {
             crate::api::community::CommunityState::Applied => [2.into_dart()].into_dart(),
             crate::api::community::CommunityState::Rejected => [3.into_dart()].into_dart(),
             crate::api::community::CommunityState::Left => [4.into_dart()].into_dart(),
+            crate::api::community::CommunityState::JoinUndone { limit, max } => [
+                5.into_dart(),
+                limit.into_into_dart().into_dart(),
+                max.into_into_dart().into_dart(),
+            ]
+            .into_dart(),
             crate::api::community::CommunityState::Removed { by_operator } => {
-                [5.into_dart(), by_operator.into_into_dart().into_dart()].into_dart()
-            }
-            crate::api::community::CommunityState::Banned { by_operator } => {
                 [6.into_dart(), by_operator.into_into_dart().into_dart()].into_dart()
             }
+            crate::api::community::CommunityState::Banned { by_operator } => {
+                [7.into_dart(), by_operator.into_into_dart().into_dart()].into_dart()
+            }
             crate::api::community::CommunityState::Dissolved { at_ms } => {
-                [7.into_dart(), at_ms.into_into_dart().into_dart()].into_dart()
+                [8.into_dart(), at_ms.into_into_dart().into_dart()].into_dart()
             }
             _ => {
                 unimplemented!("");
@@ -5095,6 +5314,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::community::CommunityView {
             self.avatar.into_into_dart().into_dart(),
             self.description.into_into_dart().into_dart(),
             self.state.into_into_dart().into_dart(),
+            self.since_ms.into_into_dart().into_dart(),
             self.reason.into_into_dart().into_dart(),
             self.role.into_into_dart().into_dart(),
             self.join_mode.into_into_dart().into_dart(),
@@ -5313,6 +5533,22 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::community::JoinApplication>
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::community::JoinLimit {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self {
+            Self::Members => 0.into_dart(),
+            Self::JoinedCommunities => 1.into_dart(),
+            _ => unreachable!(),
+        }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::community::JoinLimit {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::community::JoinLimit> for crate::api::community::JoinLimit {
+    fn into_into_dart(self) -> crate::api::community::JoinLimit {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::community::JoinMode {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         match self {
@@ -5379,6 +5615,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::community::MemberEntry {
             self.handle.into_into_dart().into_dart(),
             self.user_id.into_into_dart().into_dart(),
             self.is_me.into_into_dart().into_dart(),
+            self.invited.into_into_dart().into_dart(),
             self.display_name.into_into_dart().into_dart(),
             self.avatar.into_into_dart().into_dart(),
             self.role.into_into_dart().into_dart(),
@@ -5834,6 +6071,16 @@ impl SseEncode for DirectoryApi {
     }
 }
 
+impl SseEncode for InviteTask {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<InviteTask>>>::sse_encode(
+            flutter_rust_bridge::for_generated::rust_auto_opaque_encode::<_, MoiArc<_>>(self),
+            serializer,
+        );
+    }
+}
+
 impl SseEncode for PushApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -5948,6 +6195,15 @@ impl SseEncode for RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpa
 }
 
 impl SseEncode for RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<DirectoryApi>> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        let (ptr, size) = self.sse_encode_raw();
+        <usize>::sse_encode(ptr, serializer);
+        <i32>::sse_encode(size, serializer);
+    }
+}
+
+impl SseEncode for RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<InviteTask>> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         let (ptr, size) = self.sse_encode_raw();
@@ -6480,6 +6736,7 @@ impl SseEncode for crate::api::communities::CommunityPreview {
         <String>::sse_encode(self.name, serializer);
         <Option<String>>::sse_encode(self.avatar, serializer);
         <u32>::sse_encode(self.member_count, serializer);
+        <Option<u32>>::sse_encode(self.max_members, serializer);
         <crate::api::community::JoinMode>::sse_encode(self.join_mode, serializer);
         <Option<String>>::sse_encode(self.join_question, serializer);
     }
@@ -6521,16 +6778,21 @@ impl SseEncode for crate::api::community::CommunityState {
             crate::api::community::CommunityState::Left => {
                 <i32>::sse_encode(4, serializer);
             }
-            crate::api::community::CommunityState::Removed { by_operator } => {
+            crate::api::community::CommunityState::JoinUndone { limit, max } => {
                 <i32>::sse_encode(5, serializer);
-                <bool>::sse_encode(by_operator, serializer);
+                <Option<crate::api::community::JoinLimit>>::sse_encode(limit, serializer);
+                <Option<u32>>::sse_encode(max, serializer);
             }
-            crate::api::community::CommunityState::Banned { by_operator } => {
+            crate::api::community::CommunityState::Removed { by_operator } => {
                 <i32>::sse_encode(6, serializer);
                 <bool>::sse_encode(by_operator, serializer);
             }
-            crate::api::community::CommunityState::Dissolved { at_ms } => {
+            crate::api::community::CommunityState::Banned { by_operator } => {
                 <i32>::sse_encode(7, serializer);
+                <bool>::sse_encode(by_operator, serializer);
+            }
+            crate::api::community::CommunityState::Dissolved { at_ms } => {
+                <i32>::sse_encode(8, serializer);
                 <i64>::sse_encode(at_ms, serializer);
             }
             _ => {
@@ -6549,6 +6811,7 @@ impl SseEncode for crate::api::community::CommunityView {
         <Option<String>>::sse_encode(self.avatar, serializer);
         <Option<String>>::sse_encode(self.description, serializer);
         <crate::api::community::CommunityState>::sse_encode(self.state, serializer);
+        <Option<i64>>::sse_encode(self.since_ms, serializer);
         <Option<String>>::sse_encode(self.reason, serializer);
         <crate::api::community::CommunityRole>::sse_encode(self.role, serializer);
         <Option<crate::api::community::JoinMode>>::sse_encode(self.join_mode, serializer);
@@ -6696,6 +6959,22 @@ impl SseEncode for crate::api::community::JoinApplication {
         <Option<String>>::sse_encode(self.display_name, serializer);
         <Option<String>>::sse_encode(self.answer, serializer);
         <Option<i64>>::sse_encode(self.applied_at_ms, serializer);
+    }
+}
+
+impl SseEncode for crate::api::community::JoinLimit {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(
+            match self {
+                crate::api::community::JoinLimit::Members => 0,
+                crate::api::community::JoinLimit::JoinedCommunities => 1,
+                _ => {
+                    unimplemented!("");
+                }
+            },
+            serializer,
+        );
     }
 }
 
@@ -6992,6 +7271,7 @@ impl SseEncode for crate::api::community::MemberEntry {
         <String>::sse_encode(self.handle, serializer);
         <Option<String>>::sse_encode(self.user_id, serializer);
         <bool>::sse_encode(self.is_me, serializer);
+        <bool>::sse_encode(self.invited, serializer);
         <Option<String>>::sse_encode(self.display_name, serializer);
         <Option<String>>::sse_encode(self.avatar, serializer);
         <crate::api::community::CommunityRole>::sse_encode(self.role, serializer);
@@ -7168,6 +7448,16 @@ impl SseEncode for Option<crate::api::community::InviteStop> {
         <bool>::sse_encode(self.is_some(), serializer);
         if let Some(value) = self {
             <crate::api::community::InviteStop>::sse_encode(value, serializer);
+        }
+    }
+}
+
+impl SseEncode for Option<crate::api::community::JoinLimit> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <crate::api::community::JoinLimit>::sse_encode(value, serializer);
         }
     }
 }
@@ -7556,6 +7846,20 @@ mod io {
         MoiArc::<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<DirectoryApi>>::decrement_strong_count(
             ptr as _,
         );
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "C" fn frbgen_usir_app_rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInviteTask(
+        ptr: *const std::ffi::c_void,
+    ) {
+        MoiArc::<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<InviteTask>>::increment_strong_count(ptr as _);
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "C" fn frbgen_usir_app_rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInviteTask(
+        ptr: *const std::ffi::c_void,
+    ) {
+        MoiArc::<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<InviteTask>>::decrement_strong_count(ptr as _);
     }
 
     #[unsafe(no_mangle)]

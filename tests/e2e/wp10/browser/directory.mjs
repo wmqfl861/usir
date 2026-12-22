@@ -24,6 +24,7 @@ import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
+import { devServer, newLink, openLink } from "./server.mjs";
 
 const ROOT = fileURLToPath(new URL("../../../../", import.meta.url));
 const SERVERS = { hs1: "http://127.0.0.1:8008", hs2: "http://127.0.0.1:8009" };
@@ -37,20 +38,6 @@ const results = [];
 function check(name, ok) {
   results.push(Boolean(ok));
   console.log(`${ok ? "PASS" : "FAIL"} ${name}`);
-}
-
-/** A fresh one-time login link; kept in memory only. */
-function newLink(server) {
-  const out = execFileSync(`${ROOT}tools/dev/env.sh`, ["admin", server, "link", "--name", "e2e"], {
-    cwd: ROOT,
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "ignore"],
-  });
-  const found = out.match(/https?:\/\/\S+#link=\S+/);
-  if (!found) {
-    throw new Error(`set-up step failed: no admin login link from ${server}`);
-  }
-  return found[0];
 }
 
 /** Letters only, so the directory takes it as one word that no community has. */
@@ -110,7 +97,7 @@ async function signIn(context, server) {
   });
   page.on("pageerror", (e) => errors.push(`pageerror ${e.message}`));
   const requests = recordRequests(page);
-  const answer = await page.goto(newLink(server));
+  const answer = await openLink(page, newLink(devServer(server)));
   await page.getByText("e2e 已登录").waitFor({ timeout: WAIT_MS });
   return { page, errors, requests, answer };
 }

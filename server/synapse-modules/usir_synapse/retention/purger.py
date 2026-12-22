@@ -8,7 +8,8 @@ For each room listed by ``GET /_synapse/admin/v1/rooms``:
   purge), announcements and group files included; ``media`` releases the files once
   the space is gone. A copy names its community by its state while a user of this
   server is in it, and afterwards by what ``copies`` wrote down; the dissolution is
-  known from the space's state, or from ``copies`` once that is gone.
+  known from the space's state, or from ``copies`` once that is gone, or because the
+  community's server said so when asked (``existence``).
 - Otherwise, when the room's messages are purged by time (``policy``): history before
   ``now - keep`` is purged (``POST /_synapse/admin/v1/purge_history``) together with the
   messages of this server's own users (``delete_local_events``).
@@ -119,6 +120,8 @@ class _Round:
     looked: set[str] = field(default_factory=set)
     #: Copies the round deleted.
     deleted: set[str] = field(default_factory=set)
+    #: Space ID -> server of the communities whose copies stay.
+    communities: dict[str, str] = field(default_factory=dict)
     #: Kinds of failure already logged.
     failures: set[str] = field(default_factory=set)
 
@@ -167,6 +170,9 @@ class Purger:
         self._sleep = sleep
         self._timeout_s = timeout_s
         self._server = api.server_name
+        #: Space ID -> server of every community on another server that the last round
+        #: found copies of, without the dissolved ones (``existence`` asks about them).
+        self.communities: dict[str, str] = {}
 
     async def round(self) -> RoundStats:
         stats = RoundStats()
@@ -203,6 +209,7 @@ class Purger:
         lanes = [run_in_background(lane) for _ in range(PARALLEL)]
         await make_deferred_yieldable(defer.gatherResults(lanes, consumeErrors=True))
         await self._tidy(listed, copies, dissolved, state)
+        self.communities = state.communities
         stats.took_ms = self._clock_ms() - started
         return stats
 
@@ -246,10 +253,12 @@ class Purger:
                     state.copies[room_id] = space_id
             else:  # no user of this server is in it any more: Synapse dropped its state
                 space_id = state.copies.get(room_id)
-        if space_id is not None and await self._is_dissolved(space_id, state):
-            await self._delete_copy(room_id, stats)
-            state.deleted.add(room_id)
-            return
+        if space_id is not None:
+            if await self._is_dissolved(space_id, state):
+                await self._delete_copy(room_id, stats)
+                state.deleted.add(room_id)
+                return
+            state.communities[space_id] = server_of(summary.creator)
         if keep is None:
             stats.kept += 1
             return

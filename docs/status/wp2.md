@@ -7,6 +7,15 @@
 
 第一阶段的三项验证都有了结论，都是通过：[验证报告 04（社群级操作的一致性）](../verification/04-community-consistency.md)、[验证报告 06（保留期、文件到期和额度）](../verification/06-retention-and-quota.md)、[验证报告 07（转让群主和解散社群）](../verification/07-transfer-and-dissolve.md)。
 
+第十一批（第三阶段）：解散时连不上的服务器，恢复以后也会发现社群已经解散（`usir_synapse/retention/existence.py`）。
+
+- 问题（验证报告 07 的发现 4）：社群的服务器移出全体成员后马上删除房间，解散标记到不了当时停着的服务器，也到不了成员早已全部退出的服务器，那里的副本和文件一直留着；停着的那台恢复以后，它的成员看来社群还在。
+- 做法：留着副本的服务器每天经公开接口 `join_info` 问一次社群的服务器，启动后也很快问一次，答已经解散（410）就在下一轮清除删掉副本，文件随后释放、额度归还。只认“已经解散”：连不上、答不认识这个社群的都不删，因为别的服务器上的成员可能还在里面聊天。不打交道的服务器不问。
+- 接口约定：`getJoinInfo` 写明别的服务器每天来问一次，410 长期有效，也只有它会让别的服务器删副本。
+- 测试：`tests/retention/test_retention.py` 新增 11 个；`tests/e2e/wp2/test_retention.py::test_a_server_that_missed_the_dissolution_drops_its_copies_after_asking` 在两台服务器上把两种情形走一遍（hs2 停着时 hs1 解散两个社群，其中一个里 hs2 的成员事先已经退出）。
+- 另外修了一个偶尔漏发的问题（验证报告 04 的发现 11，写上面那个测试时碰到）：hs1 刚重启又正忙时，头一次把另一台服务器的成员同时移出几个频道，15 次里有 2 次没有送到，那名成员在自己的服务器上一直还在频道里。原因在 Synapse 启动后补发漏掉的事件的做法。对账器现在先唤醒发往那台服务器的队列，再改频道；改后同样的情形 30 次全部送到。测试：`test_another_server_is_woken_before_the_first_changes_reach_it`；测量脚本 `tests/e2e/wp2/first_burst.py`。
+- issue #137 里还剩一点等 G1 确认：成员都退出了、社群还在的，副本和群文件留着（按 R06-31），和计划不同。
+
 第十批（第三阶段）：消息被删掉时，存着文件的服务器删除文件、归还额度（`usir_synapse/media/deletions.py`），验收标准第 11 条做完。
 
 - 做法：确认时记下的那条事件被删除（撤回）后，模块在 `on_new_event` 里看到删除事件，再经 Synapse 的管理接口把原来的消息读回来，Synapse 显示它确实已删除才动手：删文件、删声明、归还额度。一条消息带几份文件（图片和缩略图）的一起删。发的人自己、群主、管理员删都一样，不论他们在哪台服务器；没有权限的人从别的服务器发来的删除事件不算数。私聊的文件和社群头像也照此处理。
@@ -14,7 +23,7 @@
 - `GET /media/list` 每项加 `channel_key`，App 据此找到要删的消息；释放的接口只剩没有消息的文件要用（取消的上传、换掉的头像）。
 - 接口约定：`confirmMedia`、`releaseMedia`、`listCommunityMedia` 写明上面的规则，列表的 `channel_key`。
 - 测试：`tests/media/test_media.py` 新增 7 个，其中 1 个是管理员和群主一样能列出、释放文件；真实 Synapse 上 1 个；`tests/e2e/wp2/test_files.py` 在两台服务器上 2 个（hs1 的群主删 hs2 成员的群文件，hs2 的管理员删 hs1 群主的群文件，普通成员删被拒绝）。
-- 发现：别的服务器的文件在本服务器留下的副本，保留期和删除消息都碰不到，一直留着。要在 Synapse 的配置里设期限，已提 issue #395（WP1）。
+- 发现：别的服务器的文件在本服务器留下的副本，保留期和删除消息都碰不到，一直留着。要在 Synapse 的配置里设期限，已提 issue #395；WP1 在配置基线里设了三天没人看就删（#400）。
 - 看过发给 WP2 的 12 条约定改动 issue，都不用改代码：#107 和 #116 用到的关闭社群、文件被治理后台删除的两个钩子早已接上，有测试；#96、#119 的屏蔽由 WP10 在加入前检查，社群预览和服务器可达性已经先问 `ctx.policy`；#314 的私聊规则认社群的房间，用的是 WP2 登记的房间类别；#141、#155、#164、#210、#216、#255、#330 是举报、目录和公告的接口，WP2 不调用。
 
 第九批（第三阶段）：接入每个社群的成员数和每个账号加入的社群数两项上限（`usir_synapse/community/joins.py`）。R10-02 里归 WP2 的几项都接上了。
@@ -90,7 +99,7 @@
 ## 下一步
 
 1. G1 之后：按冻结的接口约定核对本包的实现；贯通流程（WP6 的 App）接上之后，按它用到的地方补测试和修问题。
-2. issue #137：成员都退出了的社群、解散时连不上的服务器上的副本，定期向社群的服务器确认社群还在不在（第三阶段，和解散、关闭社群一起）。
+2. 第四阶段里不用等 G1 的：大社群的耗时。先减少每个事件读取整个房间状态的次数，再跳过没有新事件的房间的清除。
 
 ## 已经达到的验收标准
 
@@ -99,7 +108,7 @@
 - 第 3 条：越权和格式不对的写入被拒绝；另一台服务器关掉检查后写入的对群主和管理员的禁言、格式不对的禁言，对账器不执行、写明原因并改回；群主不能直接改频道的权限和名称。证据：`tests/community/test_layer1.py`、`tests/e2e/wp2/test_federation.py::test_invalid_writes_of_a_server_without_checks_are_ignored_and_undone`、`test_synapse_community.py::test_layer_one_refuses_with_the_contract_codes`。
 - 第 4 条：禁言在全部频道生效、到期恢复，对象在另一台服务器上时一样；对群主和管理员的禁言无效，另一台服务器的管理员写入的也一样；全员禁言时群主和管理员仍可发言。证据：`test_reconciler.py` 里的四个禁言测试、`tests/e2e/wp2/test_federation.py` 的禁言测试。
 - 第 5 条：转让后原群主在空间和全部频道都没有管理权限，7 种管理操作都被拒绝，新群主都能做，之后新建的频道也跟着新群主；两台服务器上看到的权限 1.2 秒内换好。证据：[验证报告 07](../verification/07-transfer-and-dissolve.md)、`tests/e2e/wp2/test_retention.py::test_after_a_transfer_the_old_owner_has_no_rights_left`、`test_reconciler.py::test_transferring_ownership_swaps_the_two_levels_everywhere`、`test_layer1.py::test_ownership_goes_only_to_members_of_this_server`。
-- 第 6 条：解散后全体成员移出、房间删除、目录下架的钩子被调用；另一台服务器删除全部副本（包括群公告和群文件）、删除文件、归还额度。证据：验证报告 07、`tests/e2e/wp2/test_retention.py::test_dissolving_removes_everyone_and_the_other_server_drops_its_copies`、`test_reconciler.py::test_dissolving_removes_everyone_and_deletes_the_rooms`、`tests/retention/test_retention.py::test_after_a_dissolution_every_copy_goes_even_once_its_state_is_gone`、`tests/media/test_media.py::test_files_in_another_servers_community_count_and_go_with_its_copy`、`test_http_hooks.py::test_closing_a_community_dissolves_it`。
+- 第 6 条：解散后全体成员移出、房间删除、目录下架的钩子被调用；另一台服务器删除全部副本（包括群公告和群文件）、删除文件、归还额度。证据：验证报告 07、`tests/e2e/wp2/test_retention.py::test_dissolving_removes_everyone_and_the_other_server_drops_its_copies`、`test_reconciler.py::test_dissolving_removes_everyone_and_deletes_the_rooms`、`tests/retention/test_retention.py::test_after_a_dissolution_every_copy_goes_even_once_its_state_is_gone`、`tests/media/test_media.py::test_files_in_another_servers_community_count_and_go_with_its_copy`、`test_http_hooks.py::test_closing_a_community_dissolves_it`。解散时停着的服务器、成员早已退出的服务器也一样：`tests/e2e/wp2/test_retention.py::test_a_server_that_missed_the_dissolution_drops_its_copies_after_asking`。
 - 第 8 条：聊天频道、群公告、群文件、私聊和其他房间按各自的规则清除，本服务器用户的消息一起清除；聊天频道的文件随消息到期，群文件留着。私聊由 WP1 的 dm 子包认出（#304）、按 `retention.dm_days` 清除。证据：[验证报告 06](../verification/06-retention-and-quota.md)、`tests/e2e/wp2/test_retention.py` 的前两个测试、`tests/retention/test_retention.py`、`tests/media/test_media.py::test_chat_and_dm_files_expire_with_their_messages`、真实 Synapse 上的 `tests/retention/test_synapse_retention.py::test_chat_channels_are_purged_by_the_communitys_days` 和 `test_dms_are_purged_by_the_dm_days`。
 - 第 9 条：hs2 保留 3 天、hs1 保留 20 天，hs2 先清除；hs2 的成员向前翻页拿不到过期的消息，hs1 补回来的事件在 hs2 上存成没有内容的事件，下一轮删掉。证据：验证报告 06、`tests/e2e/wp2/test_retention.py::test_each_server_purges_by_its_range_and_paging_back_brings_nothing_back`、`tests/retention/test_retention.py::test_expired_events_from_other_servers_are_refused`。
 - 第 10 条：四项上限、24 小时没有确认的删除并归还额度、系统类别的三条限制。证据：验证报告 06、`tests/media/test_media.py::test_the_four_limits`、`test_unconfirmed_claims_expire_and_give_the_quota_back`、`test_uploads_without_a_declaration_are_the_system_category`、`test_system_files_go_after_their_days`，真实 Synapse 上的 `tests/media/test_synapse_media.py`。确认只认发这个文件的事件：`test_the_confirming_event_must_be_the_one_the_file_was_sent_with`、真实 Synapse 上的 `test_a_file_is_confirmed_only_by_the_message_it_was_sent_with`。
@@ -114,11 +123,11 @@
 - 另一台服务器的成员在大社群里每加入一个频道都要经社群的服务器远程加入，4500 人时每次 10 到 24 秒；大量设备变化引起的补取请求曾被 `rc_federation` 限速、连带加入失败，WP1 的配置基线第 2 版（#183）把排队上限提到 1000 之后不再发生。见验证报告 04 的发现 9 和 10、验证报告 14 的发现 5。
 - Synapse 1.167.0 只要有模块注册了 `on_new_event`，每条新事件都会在 `synapse.logging.context` 里打出几条“Re-starting finished log context”警告。用一个什么都不做的 `on_new_event` 模块就能复现，是上游的问题，不影响功能，但日志量大（批量加人时每分钟 4000 多行）。社群包的 `on_new_event` 不等待任何操作，不再额外增加。可以在部署的日志配置里把这个日志器调到 ERROR。
 - 对账器的成员操作用到 Synapse 的内部对象（成员处理器），升级 Synapse 时要由 `test_synapse_community.py::test_the_reconcilers_joins_and_invites_are_not_rate_limited` 把关。
+- 对方服务器断线后刚恢复、Synapse 正在给它补发漏掉的事件时，对账器恰好又同时改几个频道，其中几条仍可能送不到（验证报告 04 的发现 11）。本服务器启动后的头一批已经避开；这一种很少见，根子在 Synapse 的补发逻辑。
 - 服务器重启的那几秒里，另一台服务器发给它的请求失败，Synapse 就对它退避 10 分钟（`destination_min_retry_interval` 的默认值），这段时间里那台服务器的用户加入重启的服务器上的社群立刻失败（502）。重启的服务器恢复向它发送时退避就解除，所以正式环境里通常很快恢复；两台服务器的测试里用资料查询清掉。配置基线里要不要调短，由 WP1 定。
 - 另一台服务器的成员刚加入空间就加入频道时可能被受限规则拒绝，App 要稍等重试，见 issue #76（WP6）。
 - 加入之后才撤销的那两种情形，App 会先看到加入成功、随后被移出或退出。核心库现在把带起因的移出都算成群主或管理员做的，读 `org.usir.cause` 的 `error`、改说“社群已满”或“加入的社群太多”要等 WP6。
-- 成员都退出了的社群不删副本，群文件和额度留着，和计划不同（按需求文档 R06-31 做）；这台服务器之后看不到群主删除文件，也看不到解散。解散时连不上的服务器也会留下副本。见 issue #137 和验证报告 07 的发现 4。
-- 别的服务器的文件在本服务器留下的副本不会过期，删掉群文件、消息到期之后都还在，要由 WP1 在配置基线里设期限（issue #395）。
+- 成员都退出了的社群不删副本，群文件和额度留着，和计划不同（按需求文档 R06-31 做）；这台服务器之后看不到群主删除文件（社群解散问得到）。是不是照计划删除，见 issue #137，等 G1 确认。
 - 一轮清除对没有新消息的房间也调用一次清除接口，每个房间每路约 41 毫秒；房间多时跳过没有新事件的房间，放在第四阶段。30 个频道都满 5000 人时一轮清除的耗时是按 3 个频道的实测推算的（验证报告 06）。
 - 确认文件时核对得了事件在不在声明的房间里、是不是声明者发的、有没有被删除，但加密的消息里是不是真带着这个文件核对不了，滥用的上限是四项额度。同一个账号的声明在一个进程里排队，Synapse 拆成多个进程时要改用数据库里的检查。
 - Synapse 的任务调度偶尔让新排上的清除等到下一分钟才开始，两路并行之后没有再看到；每轮的日志记下耗时一秒以上的房间。
@@ -126,7 +135,7 @@
 
 ## 正在等什么
 
-在等 G1。第一阶段做完了；第二阶段里不依赖未定接口的部分（建立社群、两种加入方式的跨服务器加入、频道消息的收发、加密社群里没发完的邀请的记录、文件的声明、上传时的核对和确认、社群预览、服务器可达性、申请结束的通知）也都做完了；第三阶段里不用等 G1 的接着做，见“下一步”第 2 条。App 说明一次加入为什么被撤销，要等 WP6 读 `org.usir.cause` 的 `error`。issue #137 等审核线程在 G1 汇总时确认。
+在等 G1。第一阶段做完了；第二阶段里不依赖未定接口的部分（建立社群、两种加入方式的跨服务器加入、频道消息的收发、加密社群里没发完的邀请的记录、文件的声明、上传时的核对和确认、社群预览、服务器可达性、申请结束的通知）也都做完了；第三阶段里不用等 G1 的也做完了，接着做第四阶段里不用等的，见“下一步”第 2 条。App 说明一次加入为什么被撤销，要等 WP6 读 `org.usir.cause` 的 `error`。issue #137 等审核线程在 G1 汇总时确认。
 
 ## 需要的真实凭据
 

@@ -1,0 +1,108 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# The push gateway of the official server (docs/adr/0012-push-gateway.md) on an
+# installed test server, such as the one of the CI job "server / install":
+#
+#   sudo bash tests/e2e/wp1/push_gateway.sh [HOME_DIR]
+#
+# 1. install.sh --push-domain turns it on in the installed server, with made-up
+#    keys of Google and Apple. The gateway takes the configuration and knows the
+#    app on every platform (the installer's self-check). Nothing is sent to
+#    Google or Apple: their part needs real keys and a real phone.
+# 2. push_gateway.py, in a container on the gateway's network, is a homeserver
+#    somewhere else and the push service of a UnifiedPush distributor, and
+#    checks what arrives and what does not.
+# 3. The logs of the gateway and the ingress proxy say that a push service
+#    failed, and hold none of the IDs, push keys and addresses used in 2.
+# 4. install.sh --push-domain "" turns it off again: no container, no network,
+#    no port, no site, and of its keys only the VAPID key is kept.
+#
+# HOME_DIR (default /tmp/usir-install) must be a test server.
+
+set -euo pipefail
+
+home=${1:-/tmp/usir-install}
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
+install=$root/server/deploy/install.sh
+service=push-service.test
+work=$(mktemp -d /tmp/usir-push.XXXXXX)
+trap 'rm -rf "$work"' EXIT
+
+pass() { printf '通过  %s\n' "$*"; }
+fail() {
+  printf '没通过 %s\n' "$*" >&2
+  exit 1
+}
+
+compose() {
+  docker compose --project-directory "$home" -f "$home/compose.yaml" "$@"
+}
+
+setting() {
+  sed -n "s/^$1='\\(.*\\)'\$/\\1/p" "$home/.env" | tail -n 1
+}
+
+[ "$(id -u)" = 0 ] || fail "要用 root 运行"
+[ -x "$home/bin/selfcheck" ] || fail "$home 里没有装好的服务器"
+domain=$(setting USIR_DOMAIN)
+[ "$(setting USIR_TLS)" = internal ] && [[ $domain == *.test ]] ||
+  fail "$home 不像是测试用的服务器（--tls internal，服务器名在 .test 下）：这个脚本会改它的设置，不能对着真的服务器跑"
+push=push.$domain
+
+# ---- 1. on ------------------------------------------------------------------------
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$work/rsa.pem" 2>/dev/null
+openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$work/apns.p8" 2>/dev/null
+cat >"$work/fcm.json" <<EOF
+{
+  "type": "service_account",
+  "project_id": "usir-test",
+  "private_key_id": "0000000000000000000000000000000000000000",
+  "private_key": "$(awk '{printf "%s\\n", $0}' "$work/rsa.pem")",
+  "client_email": "push@usir-test.iam.gserviceaccount.com",
+  "client_id": "0",
+  "token_uri": "https://oauth2.googleapis.com/token"
+}
+EOF
+bash "$install" --home "$home" --no-backup --push-domain "$push" --push-endpoints "$service:8080" \
+  --push-fcm-key-file "$work/fcm.json" --push-apns-key-file "$work/apns.p8" \
+  --push-apns-key-id AAAAAAAAAA --push-apns-team-id BBBBBBBBBB >"$work/on.log" 2>&1 ||
+  { tail -n 40 "$work/on.log" >&2 && fail "推送网关没有装上（见上面）"; }
+apps=org.usir.app.unifiedpush、org.usir.app.android、org.usir.app.ios、org.usir.app.ios.sandbox
+grep -qx "通过  推送网关只收这几个 App 的推送：$apps" "$work/on.log" ||
+  fail "自检里没有看到推送网关认得四个平台的 App"
+key=$(sed -n 's/^    VAPID 公钥 *//p' "$work/on.log")
+[[ $key =~ ^[A-Za-z0-9_-]{87}$ ]] || fail "安装脚本没有打印 VAPID 公钥"
+pass "在装好的服务器上打开了推送网关，它认得四个平台的 App，自检全部通过"
+
+# ---- 2. pushes ----------------------------------------------------------------------
+docker run --rm --network usir_push --network-alias "$service" --add-host "$push:host-gateway" \
+  --entrypoint python -e PUSH_DOMAIN="$push" -e PUSH_VAPID_KEY="$key" -e PUSH_SERVICE="$service" \
+  -e PUSH_CA="$(cat "$home/data/caddy/caddy/pki/authorities/local/root.crt")" \
+  "$(setting USIR_SYNAPSE_IMAGE)" -I -c "$(cat "$root/tests/e2e/wp1/push_gateway.py")" \
+  >"$work/names" || fail "推送的这一段没有通过（见上面）"
+[ "$(wc -l <"$work/names")" -gt 50 ] || fail "没有拿到用过的编号和推送标识"
+
+# ---- 3. logs ------------------------------------------------------------------------
+compose logs --no-color push ingress >"$work/logs"
+for line in "push service $service:8080 answered 503" "unknown app ID org.example.other"; do
+  grep -qF "$line" "$work/logs" || fail "推送网关的日志里没有“$line”"
+done
+found=$(grep -cF -f "$work/names" "$work/logs" || true)
+[ "$found" = 0 ] || fail "推送网关或入口代理的日志里有 $found 行带着用过的编号、推送标识或者地址"
+pass "日志里看得到推送服务出错，没有消息和房间的编号、手机的推送标识和地址（查了 $(wc -l <"$work/names") 个）"
+
+# ---- 4. off -------------------------------------------------------------------------
+bash "$install" --home "$home" --no-backup --push-domain "" >"$work/off.log" 2>&1 ||
+  { tail -n 40 "$work/off.log" >&2 && fail "推送网关没有去掉（见上面）"; }
+[ -z "$(docker ps -aq --filter label=com.docker.compose.project=usir \
+  --filter label=com.docker.compose.service=push)" ] || fail "推送网关的容器还在"
+if docker network inspect usir_push >/dev/null 2>&1; then fail "推送网关的网络还在"; fi
+if (exec 3<>/dev/tcp/127.0.0.1/5000) 2>/dev/null; then fail "5000 端口还连得上"; fi
+if curl -sk -o /dev/null --max-time 10 --noproxy '*' --resolve "$push:443:127.0.0.1" "https://$push/"; then
+  fail "推送网关的域名还有应答"
+fi
+[ "$(ls "$home/secrets/push")" = vapid_private_key.pem ] ||
+  fail "去掉以后只应该留下 VAPID 的密钥：$(ls "$home/secrets/push" | tr '\n' ' ')"
+pass "去掉以后容器、网络、端口和网站都没有了，谷歌和苹果的密钥删掉了，自检全部通过"
+echo "全部通过。"

@@ -1,0 +1,54 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# The push gateway of the official server (Sygnal, docs/adr/0012-push-gateway.md).
+# install.sh writes this file and the apps of the server as config/push.yaml on
+# every run: change its options, not the copy. The keys are not in it; they are
+# files under /run/usir, which is <home>/secrets/push.
+#
+# Every U社 server sends the gateway the IDs of new messages and rooms and the
+# push keys of the devices they are for. None of them may be in the log. At INFO
+# Sygnal logs all of it. Above that, usir_push_log.py next to this file leaves
+# what the operator has to know.
+log:
+  setup:
+    version: 1
+    disable_existing_loggers: false
+    formatters:
+      brief:
+        (): usir_push_log.Brief
+        fmt: "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
+    filters:
+      push_services:
+        (): usir_push_log.PushServices
+    handlers:
+      console:
+        class: logging.StreamHandler
+        formatter: brief
+        stream: ext://sys.stderr
+    loggers:
+      sygnal.http:
+        level: WARNING
+      sygnal.webpushpushkin:
+        level: WARNING
+        filters: [push_services]
+      sygnal.access:
+        level: CRITICAL
+    root:
+      handlers: [console]
+      level: ERROR
+  access:
+    x_forwarded_for: false
+
+# In the container's own network; compose.yaml publishes the port on 127.0.0.1 only.
+http:
+  bind_addresses: ["0.0.0.0"]
+  port: 5000
+
+# No numbers for anyone and no reports to a third party.
+metrics:
+  prometheus:
+    enabled: false
+  opentracing:
+    enabled: false
+  sentry:
+    enabled: false

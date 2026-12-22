@@ -34,7 +34,7 @@ U社 的官网，归 WP10。全部是静态页面，构建到 `dist/`，不需�
 - 小节的 `id` 是对外的地址，App 和别的页面可以链接到某一节，改名时只改标题、不改 `id`。中英文两份的小节和 `id` 要一一对应，链接也要对应，测试会检查。
 - 文件开头写了 `draft: true`（夹在两行 `---` 之间）的是草稿：页面上方注明“草稿”，并且不让搜索引擎收录。使用规则、隐私说明、封号的理由和申诉三页现在是草稿，只有每一节要写什么，正文由项目方提供；项目方写好、删掉这一行再构建就是正式的。隐私说明必须如实写明的要点见 [docs/privacy/points.md](../../docs/privacy/points.md)。
 - 公告页：新的公告加在“目前没有公告”的位置，写成 `## 标题 {#年-月-日-简称}`，下面一段写日期和内容，新的在上面，中英文都加，再构建、上线。App 里的公告由服务器的运营者在网页后台发布（`web/admin` 的公告页），两处要各发一次。
-- 自建服务器的部署文档照 WP1 的 [server/deploy/README.md](../../server/deploy/README.md) 写给部署的人看。测试检查页面里写到的安装选项都是 `server/deploy/install.sh` 有的，`usir-admin` 的命令、选项和可调数值都是模块里有的，下载安装脚本的那一行和 WP1 的说明一字不差；WP1 改了这些，测试就会提醒这里跟着改。
+- 自建服务器的部署文档照 WP1 的 [server/deploy/README.md](../../server/deploy/README.md) 写给部署的人看。测试检查页面里写到的安装选项都是 `server/deploy/install.sh` 有的，备份的选项都是 `backup.sh` 有的，`usir-admin` 的命令、选项和可调数值都是模块里有的，下载安装脚本的那一行和每天备份的那一行和 WP1 的说明一字不差；WP1 改了这些，测试就会提醒这里跟着改。
 - 首页的文字照需求文档的介绍和目标写：建群、私密（哪些加密、哪些不加密、服务器仍然看得到什么）、没有后顾之忧的三项首版承诺、自建服务器。项目方要改说法时直接改 `home.md`，中英文的小节要一一对应。
 - 加一个文字页：在 `tools/pages.ts` 的 `TEXT_PAGES` 里加上名字，再写 `content/zh/<名字>.md` 和 `content/en/<名字>.md`。
 
@@ -150,6 +150,6 @@ npm run format        # Biome 改格式
 - `test/reauth.test.ts`：二次验证的随机数对照 `contracts/testvectors/oidc-nonce/reauth.json` 的全部样例；Google 和 Apple 的登录页地址；回来时的读法对照 `contracts/testvectors/links/links.json` 里全部 19 条回调的样例，和核心库一致。
 - `test/config.test.ts`：构建的环境变量，默认值、开发环境的值和让构建失败的值。
 - `test/markdown.test.ts`：Markdown 的每一种写法转成什么，以外的写法都构建失败（包括指向别的网站、`javascript:` 和 `mailto:` 的链接），以及不论写什么，结果里只有那几种标签和 `href`、`id`、`class` 三种属性，没有脚本、样式和图片。
-- `test/content.test.ts`：五个文字页和首页中英文都有，同为草稿或同不为草稿，小节和 `id` 一一对应，链接各指向自己语言的同一处，带 `#` 的链接指向存在的小节，英文页里除了 U社 这个名字没有汉字；部署文档里的安装选项、`usir-admin` 的命令和可调数值都存在，下载安装脚本的一行和 WP1 的说明一致。
+- `test/content.test.ts`：五个文字页和首页中英文都有，同为草稿或同不为草稿，小节和 `id` 一一对应，链接各指向自己语言的同一处，带 `#` 的链接指向存在的小节，英文页里除了 U社 这个名字没有汉字；部署文档里的安装选项、备份的选项、`usir-admin` 的命令和可调数值都存在，下载安装脚本的一行和每天备份的一行和 WP1 的说明一致。
 - `test/rules.test.ts`、`test/well-known.test.ts`：地址和文件的对应、响应头、不跳转、`HEAD` 和 405；应用关联文件的内容和值的检查。
 - 真的浏览器：`tests/e2e/wp10/browser/site.mjs`（每个页面，不需要开发环境）和 `tests/e2e/wp10/browser/delete-account.mjs`（在开发环境里用四种方式各注销一个账号），见 [tests/e2e/wp10/README.md](../../tests/e2e/wp10/README.md#浏览器里的检查)。

@@ -3,8 +3,14 @@
 """Decide which pipelines a change triggers, from tools/ci/pipelines.yaml.
 
     changes.py --base SHA --head SHA   pipelines for the files changed since the merge base
+    changes.py --green FILE --head SHA pipelines for the files changed since the last green commit
     changes.py --paths FILE            pipelines for the paths listed in FILE ('-': stdin)
     changes.py --all                   every pipeline
+
+``--green`` is for pushes to main: FILE lists the commits of main whose run passed, newest
+first. GitHub lets one run wait for the one in progress and drops the others, so when PRs
+are merged in quick succession some commits never get a run of their own; the next one has
+to cover them. Without a green commit in the history of SHA every pipeline runs.
 
 ``--list`` prints the selected pipelines one per line instead (tools/check.sh).
 
@@ -18,6 +24,7 @@ import argparse
 import json
 import os
 import sys
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -58,20 +65,30 @@ def select(config: PipelineConfig, paths: list[str]) -> list[str]:
     ]
 
 
+def last_green(commits: Iterable[str], head: str, repo: Path | None = None) -> str | None:
+    """The first of ``commits`` that is in the history of ``head``, ``head`` itself left out."""
+    return next((c for c in commits if c != head and gitdiff.is_ancestor(c, head, repo)), None)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--base")
     parser.add_argument("--head")
+    parser.add_argument("--green", metavar="FILE", help="commits whose run passed, newest first")
     parser.add_argument("--all", action="store_true")
     parser.add_argument("--paths", metavar="FILE", help="changed paths, one per line ('-': stdin)")
     parser.add_argument("--list", action="store_true", help="print one pipeline per line")
     args = parser.parse_args(argv)
 
     config = load_config()
-    if args.all:
+    base = args.base
+    if args.green and args.head:
+        base = last_green(Path(args.green).read_text(encoding="utf-8").split(), args.head)
+        print(f"last green commit: {base or 'none, so every pipeline runs'}", file=sys.stderr)
+    if args.all or (args.green and args.head and base is None):
         selected = list(config.pipelines)
-    elif args.base and args.head:
-        paths = [p for change in gitdiff.diff(args.base, args.head) for p in change.paths]
+    elif base and args.head:
+        paths = [p for change in gitdiff.diff(base, args.head) for p in change.paths]
         selected = select(config, paths)
     elif args.paths:
         source = sys.stdin if args.paths == "-" else open(args.paths, encoding="utf-8")
@@ -79,7 +96,7 @@ def main(argv: list[str] | None = None) -> int:
             paths = [line.strip() for line in source if line.strip()]
         selected = select(config, paths)
     else:
-        parser.error("give --base and --head, --paths, or --all")
+        parser.error("give --base and --head, --green and --head, --paths, or --all")
 
     lines = [f"{name}={'true' if name in selected else 'false'}" for name in config.pipelines]
     lines.append(f"pipelines={json.dumps(selected)}")

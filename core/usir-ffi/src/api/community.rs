@@ -34,13 +34,18 @@
 //! The functions with a stream never fail. Their streams end only when the
 //! core library closes; nothing comes after the end, and what the app shows
 //! stays as it is.
+//!
+//! Approving an application and completing invitations can take minutes.
+//! They return an [`InviteTask`] at once, a task of `crate::api::task` with
+//! a result.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use flutter_rust_bridge::frb;
 use usir_types::UsirError;
 
 use crate::api::conversation::Conversation;
+use crate::api::task::{TaskHandle, TaskProgress};
 use crate::core::Core;
 use crate::frb_generated::StreamSink;
 
@@ -149,12 +154,25 @@ pub enum MemberAction {
     TransferTo,
 }
 
+/// A limit of a server that a join can run into.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum JoinLimit {
+    /// Members of one community: it is full.
+    Members,
+    /// Communities one account is in at the same time.
+    JoinedCommunities,
+}
+
 /// Where the current user is with a community.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CommunityState {
     /// A member.
     Member,
-    /// Invited.
+    /// Invited. Also once an application was approved that this device could
+    /// not accept on its own, for example because the account is in as many
+    /// communities as its server allows:
+    /// [`crate::api::communities::CommunitiesApi::join_community`] accepts
+    /// the invitation, or says what is in the way.
     Invited,
     /// Applied, waiting for approval.
     Applied,
@@ -162,6 +180,18 @@ pub enum CommunityState {
     Rejected,
     /// Left on their own.
     Left,
+    /// Joined, and right after that a server undid it, for a limit that
+    /// neither the owner nor an admin has a hand in. The server of the
+    /// community and that of the account each know their own limits, so
+    /// between two servers a join can succeed first
+    /// ([`crate::api::communities::CommunitiesApi::join_community`]). The
+    /// user may try again later.
+    JoinUndone {
+        /// Which limit; `None` for one this version does not know.
+        limit: Option<JoinLimit>,
+        /// The most the server allows, if it said so.
+        max: Option<u32>,
+    },
     /// Removed; what the phone holds stays.
     Removed {
         /// Done by the server's operator, not by the owner or an admin.
@@ -340,6 +370,13 @@ pub struct CommunityView {
     pub description: Option<String>,
     /// Where the current user is with it.
     pub state: CommunityState,
+    /// Since when, milliseconds since the Unix epoch: when the user
+    /// applied, was invited, left, was turned down, removed or banned, when
+    /// the join was undone, or when the community was dissolved. `None` for
+    /// a member, and when the device does not know. While an application
+    /// waits the app shows it and offers to withdraw or to apply again: that
+    /// it was turned down reaches the applicant on a best-effort basis only.
+    pub since_ms: Option<i64>,
     /// The reason given when the application was turned down or the user
     /// was removed or banned, if any; `None` in every other state.
     pub reason: Option<String>,
@@ -371,6 +408,11 @@ pub struct MemberEntry {
     /// Whether this is the current user's own entry, which every viewer's
     /// list marks.
     pub is_me: bool,
+    /// Invited and not joined yet: not a member, so the app offers no
+    /// private chat with it. In an encrypted community it already gets the
+    /// keys of the new messages of the channels it is invited to, which is
+    /// why the list shows it to every member.
+    pub invited: bool,
     /// The nickname in this community.
     pub display_name: Option<String>,
     /// The picture in this community, an `mxc://` URI, for fetching the
@@ -382,13 +424,15 @@ pub struct MemberEntry {
     /// Muted until, milliseconds since the Unix epoch.
     pub muted_until_ms: Option<i64>,
     /// What the viewer may do to this member; nothing on the viewer's own
-    /// entry.
+    /// entry. To one who is invited, at most [`MemberAction::Remove`],
+    /// which takes the invitation back, and [`MemberAction::Ban`].
     pub actions: Vec<MemberAction>,
 }
 
 /// A change to the member list; see the rules of lists in `crate::api`.
-/// The list has the joined members without the service account: the owner
-/// first, then the admins, then the members, each by nickname.
+/// The list has the members without the service account: the owner first,
+/// then the admins, then the members, each by nickname. After them come
+/// those who are invited and have not joined yet, in the same order.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MemberListDiff {
     /// The whole list; the first batch is this alone.
@@ -476,7 +520,8 @@ pub struct WaitingMember {
     pub channels: Vec<String>,
     /// This device approved or completed the member and sends the rest on
     /// its own. For the others an admin decides
-    /// ([`Community::complete_invites`]).
+    /// ([`Community::complete_invites`]): another device started them, or
+    /// the task was cancelled.
     pub continued_here: bool,
 }
 
@@ -528,8 +573,57 @@ pub struct InviteBatch {
     /// whose members join the channels by themselves.
     pub invited: Vec<String>,
     /// Where the batch stopped, if it did not finish. The rest stay on the
-    /// waiting list, and this device sends them on its own later.
+    /// waiting list, and this device sends them on its own later, unless the
+    /// member is no longer in the community (`USIR_CLIENT_NOT_FOUND`).
     pub stopped: Option<InviteStop>,
+}
+
+/// Invitations going out, started by [`Community::approve_application`] or
+/// [`Community::complete_invites`]. They go out also without this object:
+/// the app keeps it to show how far they are and to stop them. One such task
+/// runs at a time; the next one starts when it ends, and gives no progress
+/// before.
+#[frb(opaque)]
+pub struct InviteTask {
+    task: TaskHandle,
+    batches: Arc<Mutex<Vec<InviteBatch>>>,
+}
+
+impl InviteTask {
+    /// How far it is: the latest progress first, then every update until
+    /// the task ends, when the stream closes. Never fails. `done` and
+    /// `total` count invitations, the one into the community included; what
+    /// is not needed (any more) counts as done. `stage` is
+    ///
+    /// - `space`: inviting into the community itself;
+    /// - `channels`: inviting into the channels, which hands over their
+    ///   earlier messages;
+    /// - `rate_limited`: waiting because the server asked to.
+    pub fn progress(&self, sink: StreamSink<TaskProgress>) -> Result<(), UsirError> {
+        self.task.progress(sink)
+    }
+
+    /// Asks it to stop. The invitation that is on its way finishes, nothing
+    /// more goes out, and the task ends with `ErrorKind::Cancelled`. What
+    /// went out stays, and this device does not send the rest on its own:
+    /// the member it was at waits for an admin to decide
+    /// ([`WaitingMember::continued_here`]). Before the invitation into the
+    /// community went out, nothing has changed, and the application still
+    /// waits.
+    pub async fn cancel(&self) -> Result<(), UsirError> {
+        self.task.cancel().await
+    }
+
+    /// Waits until it ends and gives how the invitations of each member
+    /// went; an approval gives one.
+    pub async fn wait(&self) -> Result<Vec<InviteBatch>, UsirError> {
+        self.task.wait().await?;
+        Ok(self
+            .batches
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone())
+    }
 }
 
 /// See the module documentation.
@@ -567,22 +661,23 @@ impl Community {
     }
 
     /// Approves an application: invites the applicant into the community
-    /// and, in an encrypted community, into every channel, announcements
-    /// and group files first, each with the keys of its earlier messages:
-    /// all of them in announcements and group files, those of the
-    /// retention period in chat channels, none in chat channels while the
-    /// owner has turned history off for new members. The applicant's app
-    /// accepts on its own. The batch may wait out rate limits; it stops at
-    /// the first error that waiting does not cure, and this device sends
-    /// the rest later on its own. For the owner and admins; an application
-    /// that is not there (any more) fails with `USIR_CLIENT_NOT_FOUND`.
+    /// and into every channel, announcements and group files first, each
+    /// with the keys of its earlier messages: all of them in announcements
+    /// and group files, those of the retention period in chat channels, none
+    /// in chat channels while the owner has turned history off for new
+    /// members. The applicant's app accepts on its own.
     ///
-    /// The call can take minutes: an invitation into the space and into up
-    /// to 30 channels, each of those with a bundle of keys to upload, and
-    /// each may wait out rate limits. It gives no progress and cannot be
-    /// cancelled yet; whether it becomes a task object (`crate::api::task`)
-    /// is open (WP6), and so for [`Self::complete_invites`].
-    pub async fn approve_application(&self, user_id: String) -> Result<InviteBatch, UsirError> {
+    /// Returns at once with the task, which can take minutes: an invitation
+    /// into the community and into up to 30 channels, each of those with a
+    /// bundle of keys to upload, and the server may ask to wait. It stops at
+    /// the first error that waiting does not cure
+    /// ([`InviteBatch::stopped`]), and this device sends the rest later on
+    /// its own. For the owner and admins; for anyone else, and for an
+    /// application that is not there (any more), the task ends with
+    /// `M_FORBIDDEN` and `USIR_CLIENT_NOT_FOUND`. When the community is full
+    /// it ends with `USIR_COMMUNITY_LIMIT_EXCEEDED`, and the application
+    /// still waits.
+    pub async fn approve_application(&self, user_id: String) -> Result<InviteTask, UsirError> {
         let _ = user_id;
         Err(self.not_yet())
     }
@@ -616,14 +711,15 @@ impl Community {
     /// completed it goes on with by itself
     /// ([`WaitingMember::continued_here`]).
     ///
-    /// Members not on the list, the user, and invitations that went out
-    /// meanwhile are left out, so calling it again sends nothing twice.
-    /// Stops after the first member whose batch stopped for a reason that
-    /// would stop every later one too: no network, rate limits not waited
-    /// out, or a spent budget of system files (`M_TOO_LARGE`); after any
-    /// other stop it goes on with the next member. For the owner and
-    /// admins.
-    pub async fn complete_invites(&self, user_ids: Vec<String>) -> Result<Vec<InviteBatch>, UsirError> {
+    /// Returns at once with the task. Members not on the list, the user, and
+    /// invitations that went out meanwhile are left out, so calling it again
+    /// sends nothing twice. It stops after the first member whose batch
+    /// stopped for a reason that would stop every later one too: no network,
+    /// rate limits not waited out, or a spent budget of system files
+    /// (`M_TOO_LARGE`); after any other stop it goes on with the next
+    /// member. For the owner and admins; for anyone else the task ends with
+    /// `M_FORBIDDEN`.
+    pub async fn complete_invites(&self, user_ids: Vec<String>) -> Result<InviteTask, UsirError> {
         let _ = user_ids;
         Err(self.not_yet())
     }
@@ -635,5 +731,44 @@ impl Community {
     pub async fn open_channel(&self, key: String) -> Result<Conversation, UsirError> {
         let _ = key;
         Err(self.not_yet())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use futures::executor::block_on;
+    use usir_types::ErrorKind;
+
+    use super::*;
+    use crate::task::cancelled_error;
+
+    #[test]
+    fn an_invite_task_gives_the_batches_or_why_it_ended() {
+        let batch = InviteBatch {
+            user_id: "@bob:hs2.usir.test".into(),
+            invited: vec!["announcements".into()],
+            stopped: None,
+        };
+        let (task, reporter) = TaskHandle::start();
+        let invites = InviteTask {
+            task,
+            batches: Arc::default(),
+        };
+        invites.batches.lock().unwrap().push(batch.clone());
+        reporter.finish(Ok(()));
+        // Waiting again gives the same.
+        for _ in 0..2 {
+            assert_eq!(block_on(invites.wait()).unwrap(), vec![batch.clone()]);
+        }
+
+        let (task, reporter) = TaskHandle::start();
+        let invites = InviteTask {
+            task,
+            batches: Arc::default(),
+        };
+        block_on(invites.cancel()).unwrap();
+        assert!(reporter.is_cancelled());
+        reporter.finish(Err(cancelled_error()));
+        assert_eq!(block_on(invites.wait()).unwrap_err().kind, ErrorKind::Cancelled);
     }
 }
