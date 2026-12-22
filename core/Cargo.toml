@@ -35,14 +35,14 @@ usir-notify = { path = "usir-notify" }
 usir-testkit = { path = "usir-testkit" }
 
 # Matrix. Only usir-matrix may depend on these (tools/ci/core_deps.py).
-matrix-sdk = { version = "=0.20.0", default-features = false, features = [
+matrix-sdk = { version = "=0.20.1", default-features = false, features = [
     "e2e-encryption",
     "automatic-room-key-forwarding",
     "sqlite",
     "experimental-send-custom-to-device",
     "rustls-aws-lc-rs",
 ] }
-matrix-sdk-base = { version = "=0.20.0", default-features = false, features = ["e2e-encryption"] }
+matrix-sdk-base = { version = "=0.20.1", default-features = false, features = ["e2e-encryption"] }
 
 # SQLCipher. The same rusqlite as matrix-sdk-sqlite, so there is exactly one
 # libsqlite3-sys (links = "sqlite3"). Android adds the vendored OpenSSL feature
