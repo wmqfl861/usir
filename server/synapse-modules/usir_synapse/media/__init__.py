@@ -7,6 +7,7 @@ app declares it before uploading and the module counts the declarations.
 - ``claims``: ``/_usir/client/v1/media/{declare,confirm,release,usage,list}``, and the
   operator's list of a community's files, ``/_usir/admin/v1/communities/{id}/media``.
 - ``uploads``: Synapse's upload callbacks: declared sizes, the system category.
+- ``deletions``: a file goes when the message it was sent with is deleted.
 - ``expiry``: unconfirmed claims, files that go with their messages, system files, and
   the claims of communities this server no longer holds.
 - ``store``: the tables (``migrations/``, prefix ``usir_media_``).
@@ -23,6 +24,7 @@ from typing import TYPE_CHECKING, Any
 from usir_synapse.common.router import Access, Group
 from usir_synapse.common.tunables import TunableError
 from usir_synapse.media.claims import Claims, Limits
+from usir_synapse.media.deletions import Deletions
 from usir_synapse.media.expiry import DAY_MS, Expiry, ExpiryStats, Periods
 from usir_synapse.media.store import Store
 from usir_synapse.media.uploads import Uploads
@@ -128,6 +130,13 @@ class Media:
             clock_ms=ctx.clock_ms,
             delete_file=self.expiry.delete_file,
         )
+        self.deletions = Deletions(
+            ctx.admin,
+            self.store,
+            delete_file=self.expiry.delete_file,
+            later=ctx.tasks.later,
+            clock_ms=ctx.clock_ms,
+        )
         self.uploads = Uploads(
             self.store,
             system_max_file=lambda: int(t.get("media.system_max_file_bytes")),
@@ -193,6 +202,7 @@ class Media:
         ctx.api.register_spam_checker_callbacks(
             check_media_file_for_spam=self.uploads.check_media_file_for_spam
         )
+        ctx.api.register_third_party_rules_callbacks(on_new_event=self.deletions.on_new_event)
         ctx.hooks.community_dissolved.register(OWNER, self.community_dissolved)
         ctx.hooks.media_deleted.register(OWNER, self.media_deleted)
 
@@ -209,15 +219,18 @@ class Media:
     async def run(self) -> ExpiryStats:
         self._last_run_ms = self.ctx.clock_ms()
         stats = await self.expiry.run()
+        stats.deleted = await self.deletions.sweep(self.ctx.clock_ms() - self.periods().day_ms)
         self.last_run = stats
-        if stats.unconfirmed or stats.expired or stats.system or stats.released:
+        if stats != ExpiryStats():
             logger.info(
                 "media expiry: %d unconfirmed claims, %d files with their messages, %d system"
-                " files, %d claims of communities no longer here",
+                " files, %d claims of communities no longer here, %d files of messages deleted"
+                " before",
                 stats.unconfirmed,
                 stats.expired,
                 stats.system,
                 stats.released,
+                stats.deleted,
             )
         return stats
 

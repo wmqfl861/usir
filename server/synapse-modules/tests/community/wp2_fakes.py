@@ -63,6 +63,11 @@ class FakeEvent:
     def membership(self) -> str | None:
         return self.content.get("membership") if self.type == MEMBER else None
 
+    @property
+    def redacts(self) -> Any:
+        """The event a redaction deletes (in the content since room version 11)."""
+        return self.content.get("redacts")
+
 
 def client_event(event: FakeEvent) -> dict[str, Any]:
     """The event in the client format, as Synapse's APIs answer with it."""
@@ -494,6 +499,23 @@ class RoomServer(FakeModuleApi):
         if ts is not None:
             event.origin_server_ts = ts
         return self._persist(room, event, local=self.is_mine(sender))
+
+    def redact(self, sender: str, room_id: str, event_id: str) -> FakeEvent:
+        """A user of any server deletes an event. Like Synapse: a user of this server
+        needs the room's level for it unless the event is their own. A redaction from
+        another server is stored whatever its sender may do, and only counts, so that the
+        event is shown pruned from then on, with that level or from the event's server."""
+        room = self.rooms[room_id]
+        original = self.events[event_id]
+        allowed = room.level(sender) >= room.action_level("redact", 50)
+        local = self.is_mine(sender)
+        if local and not allowed and sender != original["sender"]:
+            raise SynapseError(403, "may not redact", Codes.FORBIDDEN)
+        event = self._event(room, "m.room.redaction", sender, {"redacts": event_id}, None)
+        if allowed or sender.split(":", 1)[1] == original["sender"].split(":", 1)[1]:
+            original["content"] = {}
+            original["unsigned"]["redacted_because"] = client_event(event)
+        return self._persist(room, event, local=local)
 
     def copy_rooms(self, source: RoomServer, room_ids: Iterable[str]) -> None:
         """This server gets a copy of another server's rooms, as federation gives it
