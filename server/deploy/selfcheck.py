@@ -15,6 +15,11 @@ name for SNI and the certificate check) or to the relay on USIR_CHECK_RELAY_IP, 
 the check needs no DNS and leaves this host only through its own addresses. It
 prints one line per check and exits 1 if any failed. It prints no secret.
 
+What the server was set up to use elsewhere (Google, Apple, a community directory:
+install.sh) is asked once, the way the module does it. No answer is a note, not a
+failure: this server is not at fault, and what needs the other one works again when it
+is back.
+
 Services meant for this host alone (Caddy's health check, PostgreSQL, Synapse, the
 relay's statistics and command line) must answer on 127.0.0.1 only, and PostgreSQL must
 want the password there: every program on the host reaches 127.0.0.1. The relay's traffic
@@ -44,6 +49,8 @@ import ssl
 import struct
 import sys
 import time
+import urllib.error
+import urllib.request
 from collections import Counter
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
@@ -64,6 +71,10 @@ STATS_PASSWORD_PATH = "/run/usir/turn_stats_password"  # noqa: S105 - a path
 CLI_PASSWORD_PATH = "/run/usir/turn_cli_password"  # noqa: S105 - a path
 #: Let's Encrypt usually answers within a minute of the first start.
 CERTIFICATE_WAIT_S = 180
+#: What install.sh wrote for this server; the module's settings are in it.
+CONFIG_PATH = "/config/server.yaml"
+OUTSIDE_TIMEOUT_S = 15
+OUTSIDE_MAX_BYTES = 1 << 20
 
 failures: list[str] = []
 
@@ -185,6 +196,54 @@ def http_checks() -> None:
         status == 200 and "m.login.password" not in types,
         f"没有密码登录（登录方式：{'、'.join(t for t in types if t) or '无'}）",
     )
+
+
+def module_settings() -> dict[str, Any]:
+    import yaml  # Synapse's own dependency
+
+    with open(CONFIG_PATH, encoding="utf-8") as file:
+        modules = yaml.safe_load(file)["modules"]
+    settings: dict[str, Any] = modules[0]["config"]
+    return settings
+
+
+def outside(url: str, member: str) -> str | None:
+    """Why ``url`` did not answer a JSON object with ``member``, or None. Without a proxy
+    and with the system's CAs, like the module's own requests."""
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(url, timeout=OUTSIDE_TIMEOUT_S) as response:
+            raw = response.read(OUTSIDE_MAX_BYTES)
+    except urllib.error.HTTPError as e:
+        return str(e.code)
+    except (OSError, http.client.HTTPException) as e:
+        reason = getattr(e, "reason", None)
+        return type(reason if isinstance(reason, Exception) else e).__name__
+    try:
+        answer = json.loads(raw)
+    except ValueError:
+        answer = None
+    return None if isinstance(answer, dict) and answer.get(member) else "应答不对"
+
+
+def outside_checks(settings: dict[str, Any]) -> None:
+    from usir_synapse.auth.oidc import DEFAULTS
+
+    asked = [
+        (f" {label} 的签名公钥", "核对不了它的身份令牌，用它的账号登录不了", url, "keys")
+        for name, label in (("google", "Google"), ("apple", "Apple"))
+        if name in settings["auth"]
+        for url in (DEFAULTS[name].jwks_uri,)
+    ]
+    if "directory" in settings:
+        url = settings["directory"]["url"] + "/v1/categories"
+        asked.append(("社群目录", "搜索不了社群，也上架不了", url, "categories"))
+    for what, effect, url, member in asked:
+        problem = outside(url, member)
+        if problem is None:
+            report(True, f"连得上{what}")
+        else:
+            print(f"注意  现在连不上{what}（{problem}）：{effect}", flush=True)
 
 
 def image_checks() -> None:
@@ -814,6 +873,7 @@ def main(argv: list[str]) -> int:
             http_checks()
         except (OSError, http.client.HTTPException) as e:
             report(False, f"经入口代理的请求出错：{type(e).__name__}: {e}")
+    outside_checks(module_settings())
     stun_check()
     turn_check("UDP", lambda: Udp((RELAY_IP, TURN_PORT)), check_peers=True)
     turn_check("TCP", lambda: Tcp((RELAY_IP, TURN_PORT)), check_peers=False)

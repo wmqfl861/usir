@@ -2,14 +2,16 @@
 """The Synapse callbacks of communities.
 
 - ``check_event_allowed`` is layer 1: it refuses the invalid desired-state events and
-  membership changes this server's users send, with the USIR_ codes of
-  contracts/errors/community.yaml. Synapse calls it for local events only (and remote
-  knocks), before its own authorization. It also records the room of a channel or
-  space while the service account creates it, so that a restart in the middle of a
-  creation finds the room again.
-- ``on_new_event`` wakes the reconciler when a room of a local community changed, and
-  passes the member events of local spaces to ``applications``, which tells refused
-  applicants. Synapse calls it for every event once stored, local or not.
+  membership changes this server's users send, joins beyond a limit among them
+  (``joins``), with the USIR_ codes of contracts/errors/community.yaml. Synapse calls it
+  for local events only (and remote knocks), before its own authorization. It also
+  records the room of a channel or space while the service account creates it, so that a
+  restart in the middle of a creation finds the room again.
+- ``on_new_event`` wakes the reconciler when a room of a local community changed, passes
+  the member events of local spaces to ``applications``, which tells refused applicants,
+  and those of spaces here and elsewhere to ``joins``, which undoes joins beyond a limit
+  that layer 1 did not get to see. Synapse calls it for every event once stored, local
+  or not.
 """
 
 from __future__ import annotations
@@ -22,6 +24,7 @@ from typing import Any
 from usir_synapse.community import events as ev
 from usir_synapse.community import plan, rules
 from usir_synapse.community.applications import ApplicationNotices
+from usir_synapse.community.joins import JoinLimits
 from usir_synapse.community.matrix import plain
 from usir_synapse.community.reconciler import Reconciler, Scope
 from usir_synapse.community.rules import Limits, Rejection, Writer
@@ -58,6 +61,8 @@ class Callbacks:
         self,
         reconciler: Reconciler,
         store: Store,
+        applications: ApplicationNotices,
+        joins: JoinLimits,
         *,
         service_user_id: str,
         server_name: str,
@@ -65,10 +70,10 @@ class Callbacks:
         limits: Callable[[], Limits],
         clock_ms: Callable[[], int],
         check_other_servers: Callable[[], bool] = lambda: True,
-        applications: ApplicationNotices | None = None,
     ) -> None:
         self._reconciler = reconciler
         self._applications = applications
+        self._joins = joins
         self._store = store
         self._service = service_user_id
         self._server_name = server_name
@@ -148,9 +153,16 @@ class Callbacks:
                     raise Rejection(
                         rules.Reason.UNSUPPORTED_CHANGE, "the owner cannot leave"
                     ).error(plan.MEMBER)
+            elif membership == "join":
+                await self._joins.check_join(target, room_id, state, here=True)
+            elif membership == "invite":
+                self._joins.check_room(state)
             return True
         space_id = self._reconciler.channel_spaces.get(room_id)
-        if space_id is not None and membership == "invite":
+        if space_id is None:
+            if membership == "join" and self._joins.is_remote_space(room_id, state):
+                await self._joins.check_join(target, room_id, state, here=False)
+        elif membership == "invite":
             # Channel invitations go only to people the space invited or has.
             found = await self._reconciler.space_membership(space_id, target)
             if found not in ("invite", "join"):
@@ -190,9 +202,11 @@ class Callbacks:
         if event.type not in _WATCHED or not event.is_state():
             return
         space_id = self._reconciler.space_of(event.room_id)
+        if event.type == plan.MEMBER and space_id in (None, event.room_id):
+            self._joins.member_event(event, state_events, here=space_id is not None)
         if space_id is None:
             return
-        if event.type == plan.MEMBER and event.room_id == space_id and self._applications:
+        if event.type == plan.MEMBER and event.room_id == space_id:
             self._applications.member_event(event)
         if event.sender == self._service and event.type not in ev.DESIRED_TYPES:
             return  # the reconciler's own work

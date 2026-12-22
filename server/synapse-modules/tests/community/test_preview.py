@@ -102,6 +102,7 @@ def test_a_community_here_shows_name_avatar_members_and_join_mode() -> None:
         "name": "读书会",
         "avatar": AVATAR,
         "member_count": 1,  # the owner; not the service account
+        "max_members": 5000,
         "join_mode": "open",
     }
 
@@ -119,6 +120,7 @@ def test_the_join_question_comes_only_while_the_community_takes_applications() -
         "name": "读书会",
         "avatar": AVATAR,
         "member_count": 1,
+        "max_members": 5000,
         "join_mode": "invite",
     }
 
@@ -317,6 +319,10 @@ def test_another_servers_answer_is_checked_and_cut_to_the_contract() -> None:
     }
     federation.answer = {**federation.answer, "join_mode": "invite"}
     assert "join_question" not in preview(hs2, HS1, "!far")
+    # How many members it takes is passed on when it says so.
+    for said, shown in ((12, 12), (0, 0), ("many", None), (-1, None), (True, None)):
+        federation.answer = {**federation.answer, "max_members": said}
+        assert preview(hs2, HS1, "!far").get("max_members") == shown
 
 
 @pytest.mark.parametrize(

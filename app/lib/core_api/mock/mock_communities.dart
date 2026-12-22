@@ -2,16 +2,391 @@
 
 import '../generated/api/communities.dart';
 import '../generated/api/community.dart';
+import '../generated/api/error.dart';
 import 'mock_community.dart';
 import 'mock_support.dart';
 
 /// The mock of [CommunitiesApi], on fake data in memory. WP6 adds a fake
 /// here for every function it gives the Rust object.
+///
+/// The account's communities are [MockCommunity]s; the communities it can
+/// find, by a link or in the directory, are [previews]. [previewErrors]
+/// make the server answer with an error for a community, for example
+/// [MockCommunityErrors.remoteUnreachable].
 class MockCommunitiesApi with MockOpaque implements CommunitiesApi {
-  /// The communities opened so far.
-  final Map<String, MockCommunity> communities = {};
+  MockCommunitiesApi({
+    this.userId = '@me:usir.test',
+    this.serverName = 'usir.test',
+    List<MockCommunity> communities = const [],
+    Map<String, CommunityPreview>? previews,
+    Map<String, UsirError>? previewErrors,
+    this.ownedLimit = 10,
+    int Function()? clock,
+  }) : previews = previews ?? {},
+       previewErrors = previewErrors ?? {},
+       _clock = clock ?? _wallClock,
+       _list = MockDiffList(
+         const [],
+         reset: (items) => CommunityListDiff.reset(items: items),
+         insert: (index, item) =>
+             CommunityListDiff.insert(index: index, item: item),
+         update: (index, item) =>
+             CommunityListDiff.update(index: index, item: item),
+         remove: (index) => CommunityListDiff.remove(index: index),
+       ) {
+    for (final community in communities) {
+      _follow(community);
+    }
+  }
+
+  /// The longest name of a community, in characters.
+  static const maxNameLength = 64;
+
+  /// The longest description of a community, in characters.
+  static const maxDescriptionLength = 1000;
+
+  /// The retention the server allows, in days, and its default: the
+  /// `retention` of the account server's `ServerInfo`, which C1 does not
+  /// hand the app yet.
+  static const retentionDays = (min: 7, max: 365, byDefault: 90);
+
+  /// The account.
+  final String userId;
+
+  /// The account's server, where it creates communities.
+  final String serverName;
+
+  /// The communities the account can find and their previews, by ID.
+  final Map<String, CommunityPreview> previews;
+
+  /// Errors the server answers with instead of a preview or a join, by ID.
+  final Map<String, UsirError> previewErrors;
+
+  /// How many communities the account may own.
+  int ownedLimit;
+
+  /// The answers sent with applications, by community.
+  final Map<String, String?> answers = {};
+
+  final int Function() _clock;
+  final MockDiffList<CommunityView, CommunityListDiff> _list;
+  final Map<String, MockCommunity> _communities = {};
+  int _lastId = 0;
+
+  static int _wallClock() => DateTime.now().millisecondsSinceEpoch;
+
+  /// The list as the app sees it now, in order.
+  List<CommunityView> get communities => _list.items;
+
+  @override
+  Stream<List<CommunityListDiff>> communityList() => _list.stream();
+
+  @override
+  Future<CommunityPreview> previewCommunity({
+    required String communityId,
+  }) async {
+    final error = previewErrors[communityId];
+    if (error != null) throw error;
+    final preview = previews[communityId];
+    if (preview != null) return preview;
+    final community = _communities[communityId];
+    if (community == null) throw MockCommunityErrors.notFound;
+    final view = community.current;
+    if (view.state is CommunityState_Dissolved) {
+      throw MockCommunityErrors.dissolved;
+    }
+    return CommunityPreview(
+      communityId: view.communityId,
+      serverName: view.serverName,
+      name: view.name,
+      avatar: view.avatar,
+      memberCount: community.memberList.length,
+      joinMode: view.joinMode ?? JoinMode.open,
+    );
+  }
+
+  @override
+  Future<String> createCommunity({required NewCommunity community}) async {
+    final name = community.name.runes.length;
+    final description = community.description?.runes.length ?? 0;
+    if (name < 1 ||
+        name > maxNameLength ||
+        description > maxDescriptionLength) {
+      throw MockErrors.invalidInput;
+    }
+    // The core checks the retention against the server's range itself.
+    final days = community.retentionDays ?? retentionDays.byDefault;
+    if (days < retentionDays.min || days > retentionDays.max) {
+      throw MockErrors.invalidInput;
+    }
+    final owned = _list.items.where(
+      (v) =>
+          v.role == CommunityRole.owner && v.state is! CommunityState_Dissolved,
+    );
+    if (owned.length >= ownedLimit) throw MockCommunityErrors.limitExceeded;
+
+    final id = 'mock-community-${++_lastId}';
+    final view = CommunityView(
+      communityId: id,
+      serverName: serverName,
+      name: community.name,
+      description: community.description,
+      state: const CommunityState.member(),
+      role: CommunityRole.owner,
+      joinMode: community.joinMode,
+      channels: _defaultChannels(id, joined: true),
+      unread: 0,
+      actions: MockCommunity.actionsFor(
+        CommunityRole.owner,
+        community.joinMode,
+      ),
+      applications: 0,
+      hints: _hints(community.joinMode, days),
+    );
+    _follow(
+      MockCommunity(
+        view,
+        userId: userId,
+        members: [
+          MemberEntry(
+            handle: 'mock-owner-$id',
+            userId: userId,
+            isMe: true,
+            role: CommunityRole.owner,
+            actions: const [],
+          ),
+        ],
+        clock: _clock,
+      ),
+    );
+    return id;
+  }
+
+  @override
+  Future<void> joinCommunity({required String communityId}) async {
+    final error = previewErrors[communityId];
+    if (error != null) throw error;
+    final community = _communities[communityId];
+    if (community == null) {
+      final preview = previews[communityId];
+      if (preview == null) throw MockCommunityErrors.notFound;
+      if (preview.joinMode != JoinMode.open) {
+        throw MockCommunityErrors.forbidden;
+      }
+      _follow(_found(preview, const CommunityState.member()));
+      return;
+    }
+    final view = community.current;
+    switch (view.state) {
+      case CommunityState_Member():
+        return;
+      case CommunityState_Dissolved():
+        throw MockCommunityErrors.dissolved;
+      case CommunityState_Invited():
+        break;
+      case CommunityState_Left() ||
+          CommunityState_Rejected() ||
+          CommunityState_Removed():
+        if (view.joinMode != JoinMode.open) {
+          throw MockCommunityErrors.forbidden;
+        }
+      case CommunityState_Applied() || CommunityState_Banned():
+        throw MockCommunityErrors.forbidden;
+    }
+    community.current = MockCommunity.copyView(
+      view,
+      state: const CommunityState.member(),
+      reason: () => null,
+      channels: [
+        for (final c in view.channels)
+          _channel(
+            c,
+            const ChannelAccess.joined(history: HistoryAccess.full()),
+          ),
+      ],
+      actions: MockCommunity.actionsFor(
+        view.role,
+        view.joinMode ?? JoinMode.open,
+      ),
+    );
+  }
+
+  @override
+  Future<void> applyToCommunity({
+    required String communityId,
+    String? answer,
+  }) async {
+    final error = previewErrors[communityId];
+    if (error != null) throw error;
+    final community = _communities[communityId];
+    if (community == null) {
+      final preview = previews[communityId];
+      if (preview == null) throw MockCommunityErrors.notFound;
+      if (preview.joinMode != JoinMode.approval) {
+        throw MockCommunityErrors.forbidden;
+      }
+      answers[communityId] = answer;
+      _follow(_found(preview, const CommunityState.applied()));
+      return;
+    }
+    final view = community.current;
+    switch (view.state) {
+      case CommunityState_Applied():
+        return;
+      case CommunityState_Dissolved():
+        throw MockCommunityErrors.dissolved;
+      // A removed account may knock again; only a ban stops it.
+      case CommunityState_Left() ||
+          CommunityState_Rejected() ||
+          CommunityState_Removed():
+        if (view.joinMode != JoinMode.approval) {
+          throw MockCommunityErrors.forbidden;
+        }
+      case CommunityState_Member() ||
+          CommunityState_Invited() ||
+          CommunityState_Banned():
+        throw MockCommunityErrors.forbidden;
+    }
+    answers[communityId] = answer;
+    community.current = MockCommunity.copyView(
+      view,
+      state: const CommunityState.applied(),
+      reason: () => null,
+    );
+  }
+
+  @override
+  Future<void> leaveCommunity({required String communityId}) async {
+    final community = _communities[communityId];
+    if (community == null) throw MockErrors.notFound;
+    final view = community.current;
+    switch (view.state) {
+      case CommunityState_Member():
+        // Refused before any channel is left.
+        if (!view.actions.contains(CommunityAction.leave)) {
+          throw MockCommunityErrors.forbidden;
+        }
+      case CommunityState_Applied() || CommunityState_Invited():
+        break;
+      case CommunityState_Left() ||
+          CommunityState_Rejected() ||
+          CommunityState_Removed() ||
+          CommunityState_Banned() ||
+          CommunityState_Dissolved():
+        return;
+    }
+    community.current = MockCommunity.copyView(
+      view,
+      state: const CommunityState.left(),
+      channels: [
+        for (final c in view.channels)
+          _channel(c, const ChannelAccess.notJoined()),
+      ],
+      unread: 0,
+      actions: const [],
+      applications: 0,
+    );
+  }
 
   @override
   Future<Community> openCommunity({required String communityId}) async =>
-      communities.putIfAbsent(communityId, () => MockCommunity(communityId));
+      _communities[communityId] ?? (throw MockErrors.notFound);
+
+  /// The community [id] as the account has it, for changing it in a test.
+  MockCommunity? community(String id) => _communities[id];
+
+  /// Follows [community] in the list from now on.
+  void _follow(MockCommunity community) {
+    _communities[community.id] = community;
+    community.onViewChanged = _changed;
+    _list.place(community.current, before: _before);
+  }
+
+  void _changed(MockCommunity community) {
+    final from = _list.indexWhere((v) => v.communityId == community.id);
+    _list.place(
+      community.current,
+      from: from < 0 ? null : from,
+      before: _before,
+    );
+  }
+
+  /// Members' communities first, then the others, each group by name.
+  static bool _before(CommunityView a, CommunityView b) {
+    final member = (a.state is CommunityState_Member ? 0 : 1).compareTo(
+      b.state is CommunityState_Member ? 0 : 1,
+    );
+    if (member != 0) return member < 0;
+    final name = a.name.compareTo(b.name);
+    return name != 0 ? name < 0 : a.communityId.compareTo(b.communityId) < 0;
+  }
+
+  /// A community from its preview, after joining or applying. Joining
+  /// shows the server's three channels at once, joined with their history;
+  /// an applicant knows no channels, as the preview has none. A test that
+  /// wants the waiting states of an encrypted community sets the view.
+  MockCommunity _found(CommunityPreview preview, CommunityState state) {
+    final member = state is CommunityState_Member;
+    return MockCommunity(
+      CommunityView(
+        communityId: preview.communityId,
+        serverName: preview.serverName,
+        name: preview.name,
+        avatar: preview.avatar,
+        state: state,
+        role: CommunityRole.member,
+        joinMode: preview.joinMode,
+        channels: member
+            ? _defaultChannels(preview.communityId, joined: true)
+            : const [],
+        unread: 0,
+        actions: member
+            ? MockCommunity.actionsFor(CommunityRole.member, preview.joinMode)
+            : const [],
+        applications: 0,
+        hints: _hints(preview.joinMode, retentionDays.byDefault),
+      ),
+      userId: userId,
+      clock: _clock,
+    );
+  }
+
+  /// The three channels the server sets up for a new community.
+  static List<ChannelView> _defaultChannels(String id, {required bool joined}) {
+    final access = joined
+        ? const ChannelAccess.joined(history: HistoryAccess.full())
+        : const ChannelAccess.notJoined();
+    return [
+      for (final (key, name, kind, order) in const [
+        ('general', '综合聊天', ChannelKind.chat, 0),
+        ('announcements', '群公告', ChannelKind.announcement, 1),
+        ('files', '群文件', ChannelKind.files, 2),
+      ])
+        ChannelView(
+          key: key,
+          name: name,
+          kind: kind,
+          order: order,
+          roomId: '!$key-$id',
+          access: access,
+          unread: 0,
+        ),
+    ];
+  }
+
+  static List<CommunityHint> _hints(JoinMode mode, int days) => [
+    CommunityHint.encryption(encrypted: mode != JoinMode.open),
+    CommunityHint.retention(days: days),
+  ];
+
+  static ChannelView _channel(ChannelView c, ChannelAccess access) =>
+      ChannelView(
+        key: c.key,
+        name: c.name,
+        kind: c.kind,
+        order: c.order,
+        roomId: c.roomId,
+        access: access,
+        unread: access is ChannelAccess_Joined ? c.unread : 0,
+      );
 }

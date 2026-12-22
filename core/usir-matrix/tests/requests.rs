@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! What the client makes of a homeserver's error answers, against a small
-//! server in the test that answers every request the same way: no request
-//! is retried inside, and errors keep the server's code, with a code of our
-//! own only for a refused restricted join.
+//! What the client makes of a homeserver's answers, against a small server
+//! in the test: no request is retried inside, errors keep the server's code,
+//! with a code of our own only for a refused restricted join, and a room
+//! created encrypted stays encrypted whatever the server says.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -11,24 +11,32 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
+use serde_json::json;
 use usir_matrix::{MatrixClient, MatrixConfig};
 use usir_types::error::codes::{M_FORBIDDEN, M_LIMIT_EXCEEDED};
-use usir_types::matrix::{Session, codes};
+use usir_types::matrix::{CreateRoom, Session, codes};
 use usir_types::{DeviceId, ErrorKind, MatrixGateway, RoomId, UserId, UsirError};
 
 const VERSIONS: &str =
     r#"{"versions":["v1.1","v1.2","v1.3","v1.4","v1.5","v1.6","v1.7","v1.8","v1.9","v1.10","v1.11","v1.12"]}"#;
 
-/// A homeserver that answers `/versions` and every other request with
-/// `status` and `body`, and counts the requests whose path has `counted`
-/// in it.
+/// The status and the body for a request line.
+type Answers = dyn Fn(&str) -> (u16, &'static str) + Send + Sync;
+
+/// A homeserver that answers `/versions`, and every other request as it was
+/// told to, and counts the requests whose path has `counted` in it.
 struct TestServer {
     url: String,
     requests: Arc<AtomicUsize>,
 }
 
 impl TestServer {
+    /// Answers every request with `status` and `body`.
     fn answering(status: u16, body: &'static str, counted: &'static str) -> Self {
+        Self::new(Arc::new(move |_: &str| (status, body)), counted)
+    }
+
+    fn new(answers: Arc<Answers>, counted: &'static str) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").expect("listen");
         let url = format!("http://{}", listener.local_addr().expect("address"));
         let requests = Arc::new(AtomicUsize::new(0));
@@ -38,8 +46,8 @@ impl TestServer {
                 let Ok(stream) = stream else {
                     return;
                 };
-                let count = Arc::clone(&count);
-                thread::spawn(move || answer(stream, status, body, counted, &count));
+                let (answers, count) = (Arc::clone(&answers), Arc::clone(&count));
+                thread::spawn(move || answer(stream, &*answers, counted, &count));
             }
         });
         Self { url, requests }
@@ -51,7 +59,7 @@ impl TestServer {
 }
 
 /// Answers the requests of one connection until the client closes it.
-fn answer(stream: TcpStream, status: u16, body: &str, counted: &str, count: &AtomicUsize) {
+fn answer(stream: TcpStream, answers: &Answers, counted: &str, count: &AtomicUsize) {
     let Ok(mut writer) = stream.try_clone() else {
         return;
     };
@@ -84,7 +92,7 @@ fn answer(stream: TcpStream, status: u16, body: &str, counted: &str, count: &Ato
             if request_line.contains(counted) {
                 count.fetch_add(1, Ordering::SeqCst);
             }
-            (status, body)
+            answers(&request_line)
         };
         let response = format!(
             "HTTP/1.1 {status} Answer\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
@@ -167,5 +175,40 @@ fn restricted_joins_have_their_own_code() {
         .await;
         assert_eq!(err.kind, ErrorKind::Forbidden);
         assert_eq!(err.code, M_FORBIDDEN);
+    });
+}
+
+/// The server creates the room and then claims that it has no
+/// `m.room.encryption`: the room stays encrypted on this device, which asked
+/// for it, and no message leaves in the clear (RUSTSEC-2026-0704). The key
+/// rule check, which only encrypted rooms get, shows that it is.
+#[test]
+fn rooms_created_encrypted_never_send_in_the_clear() {
+    usir_testkit::block_on(async {
+        let server = TestServer::new(
+            Arc::new(|request: &str| {
+                if request.contains("/createRoom") {
+                    (200, r#"{"room_id":"!room:example.org"}"#)
+                } else {
+                    (404, r#"{"errcode":"M_NOT_FOUND","error":"Not found"}"#)
+                }
+            }),
+            "/send/",
+        );
+        let dir = tempfile::tempdir().expect("temporary directory");
+        let client = client(&server, &dir).await;
+        let room = client
+            .create_room(CreateRoom {
+                encrypted: true,
+                ..CreateRoom::default()
+            })
+            .await
+            .expect("create the room");
+        let err = client
+            .send_message(&room, "m.room.message", json!({ "msgtype": "m.text", "body": "hello" }))
+            .await
+            .expect_err("no key rule yet");
+        assert_eq!(err.code, codes::KEY_RULE_MISSING);
+        assert_eq!(server.requests(), 0, "nothing was sent");
     });
 }
