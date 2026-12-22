@@ -22,7 +22,7 @@
 | R15-16 | iOS 版的许可：AGPL 这类许可证与 App Store 的条款是否相容一直有争议，VLC 的 iOS 版曾在部分开发者向苹果提出[版权投诉](https://www.osnews.com/story/23977/copyright-infringement-claim-filed-to-apple-over-vlc/)后被下架（[OSnews 的报道](https://www.osnews.com/story/24225/no-gpl-apps-for-apples-app-store/)）。所以 iOS 版不派生 Element X 的代码，在保持 Apache-2.0 许可的开发库上自行开发界面。项目自己的代码要上架，项目方需要持有全部版权，或在许可证里加入允许上架的附加条款，外部贡献者要签署贡献协议。这一点需要法律意见。 | 首版 | wp0, wp9 |  |
 | R15-17 | 技术验证：正式开发前先做技术验证，共十六项，见下表。 | 说明 | - |  |
 | R15-18 | 验证项：登录架构：邮箱、手机号和密钥身份怎样接入 Matrix 的登录；通过标准：选定一条路线，各种登录方式在两个平台上都能跑通；不通过时：主方案是服务器的传统登录接口加自研模块。走不通时，改为自建登录服务接在 Matrix 认证服务的上游 | 首版 | wp1, wp3, wp4 | `docs/verification/01-login-architecture.md`；`tests/e2e/wp1/login_architecture.py`；`docs/threat-models/wp1-login.md` |
-| R15-19 | 验证项：直连的成功率和建立时间，包括中国大陆的手机网络；通过标准：双方同时在线、都没有开启“隐藏 IP”时，最终走直连的比例不低于 60%，直连或中继在 3 秒内连上的比例不低于 90%，这两个门槛已经由项目方确认。建立时间测出分布。两端都在中国大陆网络时的数据单独列出，单独对照门槛；不通过时：打不通的连接改经中继 | 首版 | wp5, wp9, wp1 | 计划：验证 2 的报告（G1 之前）：容器网络里几种 NAT 组合下最终走直连的比例和 3 秒内连上的比例，加上 WP9 测量 App 收回的第一批真实网络数据，两端都在中国大陆的单独列出；样本更大的测量在第四阶段 |
+| R15-19 | 验证项：直连的成功率和建立时间，包括中国大陆的手机网络；通过标准：双方同时在线、都没有开启“隐藏 IP”时，最终走直连的比例不低于 60%，直连或中继在 3 秒内连上的比例不低于 90%，这两个门槛已经由项目方确认。建立时间测出分布。两端都在中国大陆网络时的数据单独列出，单独对照门槛；不通过时：打不通的连接改经中继 | 首版 | wp5, wp9, wp1 | 计划：验证 2 的报告在 G1 之前补上 WP9 测量 App 收回的第一批真实网络数据，两端都在中国大陆的单独列出，对照两个门槛；样本更大的测量在第四阶段；已有：容器网络的部分 `docs/verification/02-p2p-success-rate.md`（十种 NAT 组合各 20 次全部在 3 秒内连上，能打洞的六种直连，打不通的四种自动改经中继；往返 300 毫秒时经中继超过 3 秒），测量程序 `core/spikes/wp5/natlab/` |
 | R15-20 | 验证项：从中国大陆连接官方服务器；通过标准：测出注册、收发消息和直连在大陆主要网络下的可用情况；不通过时：如实告知大陆用户，不作可用性保证 | 首版 | wp1, wp9 | `docs/verification/03-mainland-connectivity.md`；`tests/e2e/wp1/mainland_probe.py`；计划：公网测试环境装好后，由大陆的测试者用测量脚本测出第一批数据（能否连上、注册、收发消息、延迟、中继是否可达），G3 之前补齐不同运营商和地区的完整数据，要不要补 443 端口上的 TLS 中继，由这份数据和“中继”的验证一起决定 |
 | R15-21 | 验证项：社群级操作的一致性；通过标准：移出、拉黑、禁言和更改加入方式在全部频道上一致生效，中途失败后能自动补齐；不通过时：主方案已经是服务器端的模块和服务账号。规模上不达标时，降低每个社群的成员数和频道数上限 | 首版 | wp2, wp6 | `docs/verification/04-community-consistency.md` |
 | R15-22 | 验证项：加密历史共享；通过标准：经审核或邀请加入的新成员，在每个频道都能看到约定范围内的历史，包括之后新建的频道；不通过时：缩小承诺：加密社群的新成员只能看到加入之后的内容，包括群公告和群文件 | 首版 | wp6, wp2, wp3 | `docs/verification/05-encrypted-history-sharing.md`；`core/spikes/wp6/history-sharing/`；#266 和 #329 之后的重测（包只放保留期内的会话；离线过的管理员和同步漏掉了消息的管理员也交齐）：`core/spikes/wp6/history-sharing/src/cutoff.rs`；核心库对着两台开发服务器：审核人的手机发了一部分就断网，重启后照等待名单接着发，另一台服务器上的新成员读到每个频道加入前的消息：`core/usir-community/tests/devserver.rs::an_approval_cut_off_midway_goes_on_after_a_restart` |
@@ -41,7 +41,7 @@
 | R15-35 | 指标：单个社群的成员上限；目标值：待定 | 待确认 | wp2 |  |
 | R15-36 | 指标：单个社群的频道上限；目标值：待定 | 待确认 | wp2 |  |
 | R15-37 | 指标：消息从发出到送达的时间；目标值：待定 | 待确认 | wp5, wp3 |  |
-| R15-38 | 指标：直连的建立时间；目标值：3 秒以内，暂定 | 首版 | wp5 | 计划：验证 2 测出直连建立时间的分布，和 3 秒的目标对照；已有：各段耗时由 `ConnectAttempt::timings` 给出 `core/usir-p2p/src/webrtc/tests.rs::two_phones_get_an_encrypted_channel_and_frames_go_both_ways`，开发环境里经中继约 0.4 秒建好 `docs/verification/11-relay.md` |
+| R15-38 | 指标：直连的建立时间；目标值：3 秒以内，暂定 | 首版 | wp5 | 计划：测量 App 测出真实手机网络下的分布，和 3 秒的目标对照；牵线消息经 Matrix 的耗时在私聊引擎的贯通测试里测；已有：容器网络里往返 100 毫秒时直连 0.9 到 1.9 秒、经中继约 2 秒，往返 200 毫秒时都在 3 秒内，300 毫秒时经中继超过 3 秒 `docs/verification/02-p2p-success-rate.md`；各段耗时由 `ConnectAttempt::timings` 给出 `core/usir-p2p/src/webrtc/tests.rs::two_phones_get_an_encrypted_channel_and_frames_go_both_ways`，开发环境里经中继约 0.4 秒建好 `docs/verification/11-relay.md` |
 | R15-39 | 指标：首次登录的同步时间；目标值：待定 | 待确认 | wp3 |  |
 | R15-40 | 指标：自建服务器的最低配置和能支撑的规模；目标值：待定 | 待确认 | wp1 |  |
 | R15-41 | 开发的人力和排期由项目方交给 agent 处理，不在本文范围内。 | 说明 | - |  |

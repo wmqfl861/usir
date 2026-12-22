@@ -166,6 +166,9 @@ pub struct Events {
     pub failed_posts: u64,
     pub new_epochs: u64,
     pub identity_holds: u64,
+    /// Confirmations of the peer's new identity with a channel up and
+    /// messages the server dropped, which then go on the channel.
+    pub dropped_at_confirmations: u64,
 }
 
 impl Events {
@@ -183,6 +186,7 @@ impl Events {
         self.failed_posts += other.failed_posts;
         self.new_epochs += other.new_epochs;
         self.identity_holds += other.identity_holds;
+        self.dropped_at_confirmations += other.dropped_at_confirmations;
     }
 }
 
@@ -350,6 +354,22 @@ impl World {
             self.traffic.events.identity_holds += 1;
         }
         let held = held_before && delivery.is_held();
+        // Right after a confirmation with a channel up, nothing may still be
+        // "not received": the channel shows that the peer is there. Here a
+        // channel always ends at the peer's current device, and a change of
+        // identity keeps the device.
+        if held_before && !delivery.is_held() && delivery.channel().is_some() {
+            if before.values().any(|state| *state == OutgoingState::NotReceived) {
+                self.traffic.events.dropped_at_confirmations += 1;
+            }
+            for (id, status) in delivery.unconfirmed() {
+                if status.state == OutgoingState::NotReceived {
+                    self.violations.push(format!(
+                        "phone {i}: {id} not received right after a confirmation with a channel up"
+                    ));
+                }
+            }
+        }
         let after: BTreeSet<MessageId> = delivery.unconfirmed().into_iter().map(|(id, _)| id).collect();
         for action in &step.actions {
             let resent = match action {
