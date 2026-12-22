@@ -4,9 +4,9 @@
 Here the block list, ``GET /blocked_servers``, ``PUT`` and ``DELETE
 /blocked_servers/{entry}``, and what every route shares (the ``Note`` body, the
 session's actor); the accounts are in ``accounts``. A change takes effect at once and
-is written to the governance log with the session's actor; a new entry of the block
-list also starts the sweep (``sweep``). Error messages never repeat what the caller
-sent.
+is written to the governance log with the session's actor. A new entry of the block
+list also starts the sweep (``sweep``), and removing one tells that server that this
+one takes its requests again. Error messages never repeat what the caller sent.
 """
 
 from __future__ import annotations
@@ -82,12 +82,14 @@ class BlockedServersAdmin:
         log: ActionLog,
         clock_ms: Callable[[], int],
         on_blocked: Callable[[str], None] | None = None,
+        on_unblocked: Callable[[str], None] | None = None,
     ) -> None:
         self._server_name = server_name
         self._blocked = blocked
         self._log = log
         self._clock_ms = clock_ms
         self._on_blocked = on_blocked
+        self._on_unblocked = on_unblocked
 
     def register(self, router: Router) -> None:
         for method, path, handler in (
@@ -125,4 +127,6 @@ class BlockedServersAdmin:
         if not await self._blocked.delete(entry):
             raise SynapseError(404, "not on the block list", Codes.NOT_FOUND)
         await self._log.record(who, "server.unblock", entry, None)
+        if self._on_unblocked is not None:
+            self._on_unblocked(entry)
         return 200, {"v": 1}
