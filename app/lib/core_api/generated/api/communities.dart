@@ -41,8 +41,8 @@ abstract class CommunitiesApi implements RustOpaqueInterface {
   /// range of the account's server, which the core checks before it asks
   /// the server, and with `USIR_COMMUNITY_LIMIT_EXCEEDED` when the account
   /// owns as many communities as the server allows (dissolved ones do not
-  /// count), or when the server's range of the retention changed since
-  /// the core last read it.
+  /// count) or is in as many, or when the server's range of the retention
+  /// changed since the core last read it.
   Future<String> createCommunity({required NewCommunity community});
 
   /// Joins an open community, or accepts an invitation to a community.
@@ -51,7 +51,10 @@ abstract class CommunitiesApi implements RustOpaqueInterface {
   /// not. `USIR_COMMUNITY_LIMIT_EXCEEDED` means that the account is in as
   /// many communities as its server allows or that the community is full;
   /// which of the two, the app cannot tell yet (see the module
-  /// documentation).
+  /// documentation). Where the community is on another server the call may
+  /// succeed all the same and the join be undone a moment later: the
+  /// community then shows
+  /// [`crate::api::community::CommunityState::JoinUndone`].
   Future<void> joinCommunity({required String communityId});
 
   /// Leaves a community, its channels first, then the community itself;
@@ -60,6 +63,10 @@ abstract class CommunitiesApi implements RustOpaqueInterface {
   /// owner cannot leave: the call fails with `M_FORBIDDEN` before it
   /// leaves any channel, and the owner hands the community over or
   /// dissolves it instead. Leaving again does nothing.
+  ///
+  /// A community on another server does not learn yet that an application
+  /// was withdrawn (#421): its reviewers still see it, and approving it
+  /// brings an invitation, for the user to accept or decline.
   Future<void> leaveCommunity({required String communityId});
 
   /// One community of the list.
@@ -123,6 +130,11 @@ class CommunityPreview {
   /// Joined members, without the service account; at most a minute old.
   final int memberCount;
 
+  /// The most members its server lets in: with `member_count` at it the
+  /// community is full, and joining fails. `None` when that server does
+  /// not say.
+  final int? maxMembers;
+
   /// How people join. With [`JoinMode::Open`] the app says that anyone
   /// can join and the content is not end-to-end encrypted.
   final JoinMode joinMode;
@@ -137,6 +149,7 @@ class CommunityPreview {
     required this.name,
     this.avatar,
     required this.memberCount,
+    this.maxMembers,
     required this.joinMode,
     this.joinQuestion,
   });
@@ -148,6 +161,7 @@ class CommunityPreview {
       name.hashCode ^
       avatar.hashCode ^
       memberCount.hashCode ^
+      maxMembers.hashCode ^
       joinMode.hashCode ^
       joinQuestion.hashCode;
 
@@ -161,6 +175,7 @@ class CommunityPreview {
           name == other.name &&
           avatar == other.avatar &&
           memberCount == other.memberCount &&
+          maxMembers == other.maxMembers &&
           joinMode == other.joinMode &&
           joinQuestion == other.joinQuestion;
 }

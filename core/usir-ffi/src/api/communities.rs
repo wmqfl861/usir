@@ -34,10 +34,10 @@
 //! mode or the account's state in the community does not allow the call.
 //! The app goes by the code. Two things are open with WP3, who maps the
 //! server's errors: the kind of `USIR_COMMUNITY_DISSOLVED`, which the
-//! server answers with HTTP 410 and which reads as `Internal` today; and
-//! the `limit` parameter of `USIR_COMMUNITY_LIMIT_EXCEEDED`, which
+//! server answers with HTTP 410 and which reads as `Internal` today (#403);
+//! and the `limit` parameter of `USIR_COMMUNITY_LIMIT_EXCEEDED`, which
 //! [`UsirError`] does not carry yet, so that the app cannot tell which
-//! limit it was.
+//! limit it was (#404).
 //!
 //! The functions with a stream never fail; what ends each stream is in its
 //! documentation.
@@ -99,6 +99,10 @@ pub struct CommunityPreview {
     pub avatar: Option<String>,
     /// Joined members, without the service account; at most a minute old.
     pub member_count: u32,
+    /// The most members its server lets in: with `member_count` at it the
+    /// community is full, and joining fails. `None` when that server does
+    /// not say.
+    pub max_members: Option<u32>,
     /// How people join. With [`JoinMode::Open`] the app says that anyone
     /// can join and the content is not end-to-end encrypted.
     pub join_mode: JoinMode,
@@ -166,8 +170,8 @@ impl CommunitiesApi {
     /// range of the account's server, which the core checks before it asks
     /// the server, and with `USIR_COMMUNITY_LIMIT_EXCEEDED` when the account
     /// owns as many communities as the server allows (dissolved ones do not
-    /// count), or when the server's range of the retention changed since
-    /// the core last read it.
+    /// count) or is in as many, or when the server's range of the retention
+    /// changed since the core last read it.
     pub async fn create_community(&self, community: NewCommunity) -> Result<String, UsirError> {
         let _ = community;
         Err(self.not_yet())
@@ -179,7 +183,10 @@ impl CommunitiesApi {
     /// not. `USIR_COMMUNITY_LIMIT_EXCEEDED` means that the account is in as
     /// many communities as its server allows or that the community is full;
     /// which of the two, the app cannot tell yet (see the module
-    /// documentation).
+    /// documentation). Where the community is on another server the call may
+    /// succeed all the same and the join be undone a moment later: the
+    /// community then shows
+    /// [`crate::api::community::CommunityState::JoinUndone`].
     pub async fn join_community(&self, community_id: String) -> Result<(), UsirError> {
         let _ = community_id;
         Err(self.not_yet())
@@ -203,6 +210,10 @@ impl CommunitiesApi {
     /// owner cannot leave: the call fails with `M_FORBIDDEN` before it
     /// leaves any channel, and the owner hands the community over or
     /// dissolves it instead. Leaving again does nothing.
+    ///
+    /// A community on another server does not learn yet that an application
+    /// was withdrawn (#421): its reviewers still see it, and approving it
+    /// brings an invitation, for the user to accept or decline.
     pub async fn leave_community(&self, community_id: String) -> Result<(), UsirError> {
         let _ = community_id;
         Err(self.not_yet())

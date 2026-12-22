@@ -70,6 +70,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
       ._rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDirectoryApiPtr;
 
   CrossPlatformFinalizerArg
+  get rust_arc_decrement_strong_count_InviteTaskPtr => wire
+      ._rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInviteTaskPtr;
+
+  CrossPlatformFinalizerArg
   get rust_arc_decrement_strong_count_PushApiPtr => wire
       ._rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerPushApiPtr;
 
@@ -141,6 +145,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  InviteTask
+  dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInviteTask(
+    dynamic raw,
+  );
+
+  @protected
   PushApi
   dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerPushApi(
     dynamic raw,
@@ -191,6 +201,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   DirectoryApi
   dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDirectoryApi(
+    dynamic raw,
+  );
+
+  @protected
+  InviteTask
+  dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInviteTask(
     dynamic raw,
   );
 
@@ -251,6 +267,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   DirectoryApi
   dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDirectoryApi(
+    dynamic raw,
+  );
+
+  @protected
+  InviteTask
+  dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInviteTask(
     dynamic raw,
   );
 
@@ -391,6 +413,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   JoinApplication dco_decode_box_autoadd_join_application(dynamic raw);
 
   @protected
+  JoinLimit dco_decode_box_autoadd_join_limit(dynamic raw);
+
+  @protected
   JoinMode dco_decode_box_autoadd_join_mode(dynamic raw);
 
   @protected
@@ -509,6 +534,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   JoinApplication dco_decode_join_application(dynamic raw);
+
+  @protected
+  JoinLimit dco_decode_join_limit(dynamic raw);
 
   @protected
   JoinMode dco_decode_join_mode(dynamic raw);
@@ -631,6 +659,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   InviteStop? dco_decode_opt_box_autoadd_invite_stop(dynamic raw);
 
   @protected
+  JoinLimit? dco_decode_opt_box_autoadd_join_limit(dynamic raw);
+
+  @protected
   JoinMode? dco_decode_opt_box_autoadd_join_mode(dynamic raw);
 
   @protected
@@ -739,6 +770,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  InviteTask
+  sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInviteTask(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   PushApi
   sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerPushApi(
     SseDeserializer deserializer,
@@ -789,6 +826,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   DirectoryApi
   sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDirectoryApi(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  InviteTask
+  sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInviteTask(
     SseDeserializer deserializer,
   );
 
@@ -849,6 +892,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   DirectoryApi
   sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDirectoryApi(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  InviteTask
+  sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInviteTask(
     SseDeserializer deserializer,
   );
 
@@ -1007,6 +1056,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  JoinLimit sse_decode_box_autoadd_join_limit(SseDeserializer deserializer);
+
+  @protected
   JoinMode sse_decode_box_autoadd_join_mode(SseDeserializer deserializer);
 
   @protected
@@ -1131,6 +1183,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   JoinApplication sse_decode_join_application(SseDeserializer deserializer);
+
+  @protected
+  JoinLimit sse_decode_join_limit(SseDeserializer deserializer);
 
   @protected
   JoinMode sse_decode_join_mode(SseDeserializer deserializer);
@@ -1289,6 +1344,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  JoinLimit? sse_decode_opt_box_autoadd_join_limit(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   JoinMode? sse_decode_opt_box_autoadd_join_mode(SseDeserializer deserializer);
 
   @protected
@@ -1413,6 +1473,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void
+  sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInviteTask(
+    InviteTask self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void
   sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerPushApi(
     PushApi self,
     SseSerializer serializer,
@@ -1471,6 +1538,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void
   sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDirectoryApi(
     DirectoryApi self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void
+  sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInviteTask(
+    InviteTask self,
     SseSerializer serializer,
   );
 
@@ -1541,6 +1615,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void
   sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDirectoryApi(
     DirectoryApi self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void
+  sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInviteTask(
+    InviteTask self,
     SseSerializer serializer,
   );
 
@@ -1748,6 +1829,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_join_limit(
+    JoinLimit self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_join_mode(
     JoinMode self,
     SseSerializer serializer,
@@ -1902,6 +1989,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     JoinApplication self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_join_limit(JoinLimit self, SseSerializer serializer);
 
   @protected
   void sse_encode_join_mode(JoinMode self, SseSerializer serializer);
@@ -2098,6 +2188,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_invite_stop(
     InviteStop? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_join_limit(
+    JoinLimit? self,
     SseSerializer serializer,
   );
 
@@ -2458,6 +2554,40 @@ class RustLibWire implements BaseWire {
       );
   late final _rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDirectoryApi =
       _rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDirectoryApiPtr
+          .asFunction<void Function(ffi.Pointer<ffi.Void>)>();
+
+  void
+  rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInviteTask(
+    ffi.Pointer<ffi.Void> ptr,
+  ) {
+    return _rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInviteTask(
+      ptr,
+    );
+  }
+
+  late final _rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInviteTaskPtr =
+      _lookup<ffi.NativeFunction<ffi.Void Function(ffi.Pointer<ffi.Void>)>>(
+        'frbgen_usir_app_rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInviteTask',
+      );
+  late final _rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInviteTask =
+      _rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInviteTaskPtr
+          .asFunction<void Function(ffi.Pointer<ffi.Void>)>();
+
+  void
+  rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInviteTask(
+    ffi.Pointer<ffi.Void> ptr,
+  ) {
+    return _rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInviteTask(
+      ptr,
+    );
+  }
+
+  late final _rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInviteTaskPtr =
+      _lookup<ffi.NativeFunction<ffi.Void Function(ffi.Pointer<ffi.Void>)>>(
+        'frbgen_usir_app_rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInviteTask',
+      );
+  late final _rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInviteTask =
+      _rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInviteTaskPtr
           .asFunction<void Function(ffi.Pointer<ffi.Void>)>();
 
   void

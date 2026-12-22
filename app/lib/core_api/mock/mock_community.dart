@@ -6,8 +6,10 @@ import '../../generated/usir_error_codes.g.dart';
 import '../generated/api/community.dart';
 import '../generated/api/conversation.dart';
 import '../generated/api/error.dart';
+import '../generated/api/task.dart';
 import 'mock_conversation.dart';
 import 'mock_support.dart';
+import 'mock_task.dart';
 
 /// The errors of communities that the mocks throw besides those of every
 /// module ([MockErrors]): Matrix's and the server's codes.
@@ -140,16 +142,124 @@ class MockDiffList<T, D> {
   }
 }
 
+/// The mock of [InviteTask], which [MockCommunity] starts. The invitations
+/// go out on their own, or one by one as the test says while
+/// [MockCommunity.holdInvites] is set.
+class MockInviteTask with MockOpaque implements InviteTask {
+  MockInviteTask._({required this._held});
+
+  final _task = MockTaskHandle();
+  final _cancelled = Completer<void>();
+  List<InviteBatch> _batches = const [];
+  bool _held;
+  Completer<void>? _next;
+  TaskProgress? _told;
+  int _done = 0;
+  int _total = 0;
+
+  /// Whether the app asked the task to stop.
+  bool get cancelRequested => _cancelled.isCompleted;
+
+  /// Whether the task has ended.
+  bool get ended => _task.ended;
+
+  /// Lets the next invitation go out.
+  void sendNext() {
+    final next = _next;
+    if (next == null || next.isCompleted) {
+      throw StateError('no invitation waits to go out');
+    }
+    next.complete();
+  }
+
+  /// Lets every other invitation go out without waiting.
+  void sendAll() {
+    _held = false;
+    final next = _next;
+    if (next != null && !next.isCompleted) next.complete();
+  }
+
+  /// The server asks to wait before the invitation that waits to go out.
+  void rateLimit() => _tell('rate_limited');
+
+  @override
+  Stream<TaskProgress> progress() => _task.progress();
+
+  @override
+  Future<void> cancel() async {
+    if (!ended && !cancelRequested) _cancelled.complete();
+  }
+
+  @override
+  Future<List<InviteBatch>> wait() async {
+    await _task.wait();
+    return _batches;
+  }
+
+  /// Runs [invitations] once [turn] comes, unless the task is cancelled
+  /// before.
+  Future<void> _run(
+    Future<void> turn,
+    Future<List<InviteBatch>> Function() invitations,
+  ) async {
+    try {
+      await Future.any([turn, _cancelled.future]);
+      _throwIfCancelled();
+      _batches = await invitations();
+      _task.finish();
+    } on UsirError catch (error) {
+      _task.finish(error);
+    }
+  }
+
+  void _throwIfCancelled() {
+    if (cancelRequested) throw MockErrors.cancelled;
+  }
+
+  /// Tells the listeners how far the task is, when that changed.
+  void _tell(String stage) {
+    final progress = TaskProgress(
+      done: BigInt.from(_done),
+      total: BigInt.from(_total),
+      stage: stage,
+    );
+    if (progress == _told) return;
+    _told = progress;
+    _task.report(progress);
+  }
+
+  /// Waits until the next invitation may go out.
+  Future<void> _ready(String stage) async {
+    _throwIfCancelled();
+    _tell(stage);
+    if (!_held) return;
+    final next = _next = Completer<void>();
+    await Future.any([next.future, _cancelled.future]);
+    _throwIfCancelled();
+    // After a rate limit it goes on.
+    _tell(stage);
+  }
+
+  /// The invitation went out.
+  void _sent(String stage) {
+    _done++;
+    _tell(stage);
+  }
+}
+
 /// The mock of [Community], on fake data in memory. WP6 adds a fake here
 /// for every function it gives the Rust object.
 ///
 /// Tests set the view with [current] and seed the member list, the
 /// applications and the waiting list, with the account IDs of every
 /// member; [stopInvitesAt] makes batches of channel invitations stop at a
-/// channel. Tests play the server with [memberJoined], [updateMember],
-/// [memberLeft], [receiveApplication], [withdrawApplication] and
-/// [addWaiting]. Approved applicants accept at once in the mock. Nothing
-/// here completes invitations on its own.
+/// channel, [approvalError] fails approvals before that, and [holdInvites]
+/// lets the test send the invitations one by one through [inviteTasks].
+/// Tests play the server with [memberInvited], [memberJoined],
+/// [updateMember], [memberLeft], [receiveApplication],
+/// [withdrawApplication] and [addWaiting]. Approved applicants accept at
+/// once unless [approvedAccept] is off. Nothing here completes invitations
+/// on its own.
 class MockCommunity with MockOpaque implements Community {
   MockCommunity(
     CommunityView view, {
@@ -202,6 +312,25 @@ class MockCommunity with MockOpaque implements Community {
   /// this error; `null` lets them finish.
   (String, UsirError)? stopInvitesAt;
 
+  /// Approving an application fails with this at the invitation into the
+  /// community, which leaves the application waiting: for example
+  /// [MockCommunityErrors.limitExceeded] once the community is full.
+  UsirError? approvalError;
+
+  /// Whether approved applicants accept at once. Otherwise they stay
+  /// invited until the test calls [memberJoined].
+  bool approvedAccept = true;
+
+  /// The invitations of the tasks started from now on wait for the test,
+  /// which sends them with [MockInviteTask.sendNext].
+  bool holdInvites = false;
+
+  /// The tasks started so far, the latest last.
+  final List<MockInviteTask> inviteTasks = [];
+
+  /// Ends once the tasks started so far have.
+  Future<void> _lastTask = Future.value();
+
   /// The conversations of the channels opened so far, by key.
   final Map<String, MockConversation> channels = {};
 
@@ -252,6 +381,7 @@ class MockCommunity with MockOpaque implements Community {
     handle: entry.handle,
     userId: current.role != CommunityRole.member ? entry.userId : null,
     isMe: entry.userId == null ? entry.isMe : entry.userId == userId,
+    invited: entry.invited,
     displayName: entry.displayName,
     avatar: entry.avatar,
     role: entry.role,
@@ -280,33 +410,55 @@ class MockCommunity with MockOpaque implements Community {
       ? _waiting.stream()
       : _nothing(WaitingListDiff.reset(items: const []));
 
+  /// Starts a task; one runs at a time, in the order they started.
+  MockInviteTask _start(
+    Future<List<InviteBatch>> Function(MockInviteTask task) invitations,
+  ) {
+    final task = MockInviteTask._(held: holdInvites);
+    inviteTasks.add(task);
+    final turn = _lastTask;
+    _lastTask = Future.wait([turn, task._run(turn, () => invitations(task))]);
+    return task;
+  }
+
   @override
-  Future<InviteBatch> approveApplication({required String userId}) async {
+  Future<InviteTask> approveApplication({required String userId}) async =>
+      _start((task) => _approve(task, userId));
+
+  Future<List<InviteBatch>> _approve(MockInviteTask task, String user) async {
     if (!_may(CommunityAction.reviewApplications)) {
       throw MockCommunityErrors.forbidden;
     }
-    final index = _applications.indexWhere((a) => a.userId == userId);
+    int find() => _applications.indexWhere((a) => a.userId == user);
+    if (find() < 0) throw MockErrors.notFound;
+    final order = _approvalOrder();
+    task._total = 1 + order.length;
+    await task._ready('space');
+    // Withdrawn while the test held the invitation back.
+    final index = find();
     if (index < 0) throw MockErrors.notFound;
+    if (approvalError case final error?) throw error;
     final application = _applications.items[index];
     _applications.removeAt(index);
-    _admit(userId, application.displayName);
-    final order = _approvalOrder();
-    final batch = _sendInvites(userId, order);
-    if (batch.stopped case InviteStop(:final channel)) {
-      // The rest wait on the reconciler's list; this device goes on with
-      // them on its own.
-      _addWaiting(
+    _enter(user, application.displayName, invited: !approvedAccept);
+    _countChanged(applications: current.applications - 1);
+    task._sent('space');
+    final (batch, rest) = await _sendInvites(task, user, order);
+    if (rest.isNotEmpty) {
+      // They wait on the reconciler's list; this device goes on with them
+      // on its own, unless the app cancelled the task.
+      addWaiting(
         WaitingMember(
-          userId: userId,
+          userId: user,
           displayName: application.displayName,
           sinceMs: _clock(),
-          channels: order.sublist(order.indexOf(channel)),
-          continuedHere: true,
+          channels: rest,
+          continuedHere: !_cancelledIn(batch),
         ),
       );
     }
-    _countChanged(applications: current.applications - 1);
-    return batch;
+    if (_cancelledIn(batch)) throw MockErrors.cancelled;
+    return [batch];
   }
 
   @override
@@ -324,44 +476,59 @@ class MockCommunity with MockOpaque implements Community {
   }
 
   @override
-  Future<List<InviteBatch>> completeInvites({
-    required List<String> userIds,
-  }) async {
+  Future<InviteTask> completeInvites({required List<String> userIds}) async =>
+      _start((task) => _complete(task, userIds));
+
+  Future<List<InviteBatch>> _complete(
+    MockInviteTask task,
+    List<String> users,
+  ) async {
     if (!_may(CommunityAction.completeInvites)) {
       throw MockCommunityErrors.forbidden;
     }
+    final chosen = [
+      if (_encrypted)
+        for (final entry in _waitingAll)
+          if (entry.userId != userId &&
+              users.contains(entry.userId) &&
+              entry.channels.isNotEmpty)
+            entry,
+    ];
+    task._total = chosen.fold(0, (sum, entry) => sum + entry.channels.length);
     final out = <InviteBatch>[];
-    for (final entry in [..._waitingAll]) {
-      if (entry.userId == userId ||
-          !userIds.contains(entry.userId) ||
-          entry.channels.isEmpty) {
-        continue;
-      }
-      final batch = _sendInvites(entry.userId, entry.channels);
+    for (final entry in chosen) {
+      task._throwIfCancelled();
+      final (batch, rest) = await _sendInvites(
+        task,
+        entry.userId,
+        entry.channels,
+      );
       out.add(batch);
-      final stopped = batch.stopped;
-      if (stopped == null) {
-        _replaceWaiting(entry.userId, null);
-        continue;
-      }
-      // This device goes on with the rest on its own from now on.
       _replaceWaiting(
         entry.userId,
-        WaitingMember(
-          userId: entry.userId,
-          displayName: entry.displayName,
-          sinceMs: entry.sinceMs,
-          channels: entry.channels.sublist(
-            entry.channels.indexOf(stopped.channel),
-          ),
-          continuedHere: true,
-        ),
+        rest.isEmpty
+            ? null
+            : WaitingMember(
+                userId: entry.userId,
+                displayName: entry.displayName,
+                sinceMs: entry.sinceMs,
+                channels: rest,
+                // This device goes on with the rest on its own from now on,
+                // unless the app cancelled the task.
+                continuedHere: !_cancelledIn(batch),
+              ),
       );
-      if (_stopsEveryone(stopped.error)) break;
+      _countChanged();
+      if (_cancelledIn(batch)) throw MockErrors.cancelled;
+      final stopped = batch.stopped;
+      if (stopped != null && _stopsEveryone(stopped.error)) break;
     }
-    _countChanged();
     return out;
   }
+
+  /// Whether the app cancelled the task in the middle of [batch].
+  static bool _cancelledIn(InviteBatch batch) =>
+      batch.stopped?.error.kind == ErrorKind.cancelled;
 
   @override
   Future<Conversation> openChannel({required String key}) async {
@@ -374,17 +541,33 @@ class MockCommunity with MockOpaque implements Community {
   }
 
   /// An account joins: its entry goes into the member list by role and
-  /// nickname, with what the user may do to it. Gives the entry's handle.
+  /// nickname, with what the user may do to it. One who was invited keeps
+  /// the handle, and without [name] the nickname. Gives the entry's handle.
   String memberJoined(
     String user, {
     String? name,
     CommunityRole role = CommunityRole.member,
+  }) => _enter(user, name, role: role, invited: false);
+
+  /// An account is invited, by another admin or by the server's operator:
+  /// its entry goes after those of the members. Gives the entry's handle.
+  String memberInvited(String user, {String? name}) =>
+      _enter(user, name, invited: true);
+
+  String _enter(
+    String user,
+    String? name, {
+    CommunityRole role = CommunityRole.member,
+    required bool invited,
   }) {
+    final index = _members.indexWhere((m) => m.userId == user);
+    final known = index < 0 ? null : _members.items[index];
     final entry = MemberEntry(
-      handle: 'mock-member-${++_lastHandle}',
+      handle: known?.handle ?? 'mock-member-${++_lastHandle}',
       userId: user,
       isMe: user == userId,
-      displayName: name,
+      invited: invited,
+      displayName: name ?? known?.displayName,
       role: role,
       actions: user == userId
           ? const []
@@ -392,9 +575,14 @@ class MockCommunity with MockOpaque implements Community {
               current.role,
               role,
               sameServer: user.endsWith(':${current.serverName}'),
+              invited: invited,
             ),
     );
-    _members.place(entry, before: _memberBefore);
+    _members.place(
+      entry,
+      from: known == null ? null : index,
+      before: _memberBefore,
+    );
     return entry.handle;
   }
 
@@ -482,44 +670,38 @@ class MockCommunity with MockOpaque implements Community {
     return [for (final c in listed) c.key];
   }
 
-  /// Invites [user] into [keys] in order, up to [stopInvitesAt]; none in an
-  /// open community, whose members join the channels by themselves.
-  InviteBatch _sendInvites(String user, List<String> keys) {
-    if (!_encrypted) {
-      return InviteBatch(userId: user, invited: const []);
+  /// Invites [user] into [keys] in order, up to [stopInvitesAt] or until
+  /// the app cancels [task]. Gives how it went and the channels left.
+  Future<(InviteBatch, List<String>)> _sendInvites(
+    MockInviteTask task,
+    String user,
+    List<String> keys,
+  ) async {
+    final invited = <String>[];
+    InviteStop? stopped;
+    for (final key in keys) {
+      try {
+        await task._ready('channels');
+      } on UsirError catch (error) {
+        stopped = InviteStop(channel: key, error: error);
+        break;
+      }
+      if (stopInvitesAt case (final at, final error) when at == key) {
+        stopped = InviteStop(channel: key, error: error);
+        break;
+      }
+      invited.add(key);
+      task._sent('channels');
     }
-    final stop = stopInvitesAt;
-    final at = stop == null ? -1 : keys.indexOf(stop.$1);
-    if (stop == null || at < 0) {
-      return InviteBatch(userId: user, invited: keys);
-    }
-    return InviteBatch(
-      userId: user,
-      invited: keys.sublist(0, at),
-      stopped: InviteStop(channel: stop.$1, error: stop.$2),
+    return (
+      InviteBatch(userId: user, invited: invited, stopped: stopped),
+      keys.sublist(invited.length),
     );
   }
 
-  /// The approved applicant in the member list, after the others of the
-  /// same role with a nickname not after theirs.
-  void _admit(String user, String? name) {
-    final viewer = current.role;
-    final entry = MemberEntry(
-      handle: 'mock-member-${++_lastHandle}',
-      userId: user,
-      isMe: false,
-      displayName: name,
-      role: CommunityRole.member,
-      actions: memberActions(
-        viewer,
-        CommunityRole.member,
-        sameServer: user.endsWith(':${current.serverName}'),
-      ),
-    );
-    _members.place(entry, before: _memberBefore);
-  }
-
+  /// The members before those invited, each by role, then by nickname.
   static bool _memberBefore(MemberEntry a, MemberEntry b) {
+    if (a.invited != b.invited) return b.invited;
     final role = b.role.index.compareTo(a.role.index);
     if (role != 0) return role < 0;
     return (a.displayName ?? '').compareTo(b.displayName ?? '') < 0;
@@ -595,15 +777,19 @@ class MockCommunity with MockOpaque implements Community {
   }
 
   /// What a [viewer] may do to a member of [target] role, by the same
-  /// table.
+  /// table. To one who is [invited], only take the invitation back or ban.
   static List<MemberAction> memberActions(
     CommunityRole viewer,
     CommunityRole target, {
     required bool sameServer,
+    bool invited = false,
   }) {
     final owner = viewer == CommunityRole.owner;
+    final actions = invited
+        ? const [MemberAction.remove, MemberAction.ban]
+        : MemberAction.values;
     return [
-      for (final action in MemberAction.values)
+      for (final action in actions)
         if (switch (action) {
           MemberAction.remove || MemberAction.ban =>
             owner
@@ -625,6 +811,7 @@ class MockCommunity with MockOpaque implements Community {
   static CommunityView copyView(
     CommunityView view, {
     CommunityState? state,
+    int? Function()? sinceMs,
     String? Function()? reason,
     CommunityRole? role,
     List<ChannelView>? channels,
@@ -639,6 +826,7 @@ class MockCommunity with MockOpaque implements Community {
     avatar: view.avatar,
     description: view.description,
     state: state ?? view.state,
+    sinceMs: sinceMs == null ? view.sinceMs : sinceMs(),
     reason: reason == null ? view.reason : reason(),
     role: role ?? view.role,
     joinMode: view.joinMode,
