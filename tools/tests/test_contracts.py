@@ -19,9 +19,21 @@ FRAME_PROTO = "contracts/proto/usir/p2p/v1/frame.proto"
 # validate
 
 
+@pytest.fixture(scope="module")
+def made_vectors() -> dict[str, dict]:
+    """The test vectors, made once: a backup file's take seconds (Argon2id)."""
+    import generate  # tools/testvectors is on sys.path once contracts is imported
+
+    return {rel: make() for rel, make in generate.all_generators().items()}
+
+
 @pytest.fixture
-def tree(tmp_path: Path) -> Path:
+def tree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, made_vectors: dict[str, dict]) -> Path:
     """A copy of contracts/ and OWNERS.yaml to break on purpose."""
+    import generate
+
+    makers = {rel: lambda data=data: data for rel, data in made_vectors.items()}
+    monkeypatch.setattr(generate, "all_generators", lambda: makers)
     shutil.copytree(ROOT / "contracts", tmp_path / "contracts")
     shutil.copy(ROOT / "OWNERS.yaml", tmp_path / "OWNERS.yaml")
     return tmp_path
