@@ -4,7 +4,8 @@
 Pins what the unit tests assume about Synapse's purge: ``purge_up_to_ts`` with
 ``delete_local_events`` takes this server's own messages, the last event before the
 cut stays, announcements are left alone, DMs go by ``retention.dm_days`` once WP1's
-``dm`` package knows them as DMs, and the round's log line holds numbers only.
+``dm`` package knows them as DMs, and the round's log line holds numbers only. And of its
+deletion: the rooms of a dissolved community go with the members still in them.
 """
 
 from __future__ import annotations
@@ -24,6 +25,7 @@ TUNABLES = {
     "retention.day_ms": 1000,
     "retention.interval_s": 5,
     "community.retention_min_days": 1,
+    "community.dissolved_days": 8,
     "common.messages_per_minute": 0,
     # Far from the DM days (3 by default): a DM taken for another room would stay.
     "retention.other_days": 60,
@@ -107,6 +109,33 @@ def test_dms_are_purged_by_the_dm_days(synapse: Synapse) -> None:
     time.sleep(3.5)  # past the 3 DM days
     assert alice.send_text(dm, "three")[0] == 200
     assert after_the_purge(alice, dm) in (["two", "three"], ["three"])
+
+
+def test_the_rooms_of_a_dissolved_community_go_with_the_members_in_them(
+    synapse: Synapse,
+) -> None:
+    owner, member = login(synapse, "closer"), login(synapse, "remains")
+    space_id, channels = create(owner)
+    rooms = {space_id, *channels.values()}
+    assert member.call("POST", f"/_matrix/client/v3/join/{q(space_id)}", {})[0] == 200
+    wait_for("the member in every channel", lambda: rooms <= member.joined_rooms() or None)
+
+    def sync(since: str = "") -> dict[str, Any]:
+        status, body = member.call("GET", f"/_matrix/client/v3/sync?timeout=0{since}")
+        assert status == 200, body
+        answer: dict[str, Any] = body
+        return answer
+
+    since = f"&since={sync()['next_batch']}"
+    dissolved = {"v": 1, "dissolved_ts": int(time.time() * 1000)}
+    assert owner.put_state(space_id, "org.usir.community.dissolved", "", dissolved)[0] == 200
+    wait_for("the channels gone", lambda: not rooms & member.joined_rooms() or None)
+    assert member.call("GET", f"/_matrix/client/v3/rooms/{q(channels['general'])}/state")[0] == 403
+    assert set(sync(since)["rooms"]["leave"]) == {space_id}
+    # The space goes last: until then, those who were in it can read how it ended.
+    state = f"/_matrix/client/v3/rooms/{q(space_id)}/state"
+    assert member.call("GET", state)[0] == 200
+    wait_for("the space gone", lambda: member.call("GET", state)[0] == 403 or None)
 
 
 def test_the_round_logs_numbers_and_no_errors(synapse: Synapse) -> None:

@@ -19,8 +19,12 @@ from usir_synapse.common.rooms import RoomClass, RoomKind
 from usir_synapse.common.router import Group
 from usir_synapse.common.testing import FakeRequest, resolve
 from usir_synapse.retention import FIRST_ROUND_MS, Retention, existence
+from usir_synapse.retention.policy import DAY_MS
 
 DAY = 1000  # retention.day_ms: one day of the tests is a second
+MINUTE = 60_000
+#: For the tests about how a dissolution goes on over minutes and months.
+REAL_DAYS = {"retention.day_ms": DAY_MS}
 HS1 = "hs1.usir.test"
 HS2 = "hs2.usir.test"
 ANN = f"@ann:{HS1}"
@@ -277,37 +281,71 @@ def removed_by_the_community(hs1: Server, hs2: Server, room_ids: Iterable[str]) 
 
 def test_copies_that_this_servers_users_left_stay_and_lose_their_messages_by_time() -> None:
     hs1, hs2, rooms = copied_community()
+    space = rooms[RoomKind.SPACE]
     left = [rooms[RoomKind.CHAT], rooms[RoomKind.ANNOUNCEMENT]]
-    fill(hs2, left, ANN, [100, 10])
-    removed_by_the_community(hs1, hs2, left)
+    fill(hs2, [*left, space], ANN, [100, 10])
+    removed_by_the_community(hs1, hs2, [*left, space])
     hs2 = hs2.restart()  # nothing of it is left in memory
     now = hs2.api.clock.now_ms
     stats = resolve(retention(hs2).round())
-    assert (stats.deleted, hs2.admin.deleted) == (0, [])
-    # They can no longer be classified: their messages go like those of other rooms.
+    assert (stats.deleted, hs2.api.deleted_rooms) == (0, [])
+    # They can no longer be classified: their messages go like those of other rooms. The
+    # space has none, and a phone that is off has yet to find the removal in it.
     assert sorted(hs2.admin.purges) == sorted((room_id, now - 3 * DAY) for room_id in left)
     copies = resolve(retention(hs2).store.copies())
-    assert {room_id: copies[room_id] for room_id in left} == dict.fromkeys(
-        left, rooms[RoomKind.SPACE]
-    )
+    assert {room_id: copies[room_id] for room_id in left} == dict.fromkeys(left, space)
     # A copy that is gone (deleted some other way) is no longer written down.
     hs2.api.rooms.pop(left[0])
     resolve(retention(hs2).round())
     assert left[0] not in resolve(retention(hs2).store.copies())
 
 
-def test_after_a_dissolution_every_copy_goes_even_once_its_state_is_gone() -> None:
-    hs1, hs2, rooms = copied_community()
-    space = rooms[RoomKind.SPACE]
-    # As the community's server dissolves it: the owner's marker, then everyone removed.
+def later(server: Server, ms: int) -> list[str]:
+    """The round that runs so many milliseconds from now; returns the rooms it deleted."""
+    server.api.clock.advance(ms)
+    before = len(server.api.deleted_rooms)
+    stats = resolve(retention(server).round())
+    deleted = server.api.deleted_rooms[before:]
+    assert (stats.deleted, stats.failed) == (len(deleted), 0)
+    return deleted
+
+
+def test_after_a_dissolution_the_copies_go_even_once_their_state_is_gone() -> None:
+    hs1, hs2, rooms = copied_community(**REAL_DAYS)
+    space = rooms.pop(RoomKind.SPACE)
+    # As the community's server dissolves it: the owner's marker, then everyone is taken
+    # out of the space. This server's user had been out of one of the channels before.
     arrive(hs2, space, ANN, DISSOLVED, {"v": 1, "dissolved_ts": hs2.api.clock.now_ms})
-    removed_by_the_community(hs1, hs2, rooms.values())
+    removed_by_the_community(hs1, hs2, [rooms[RoomKind.FILES], space])
     hs2 = hs2.restart()
-    stats = resolve(retention(hs2).round())
-    assert stats.deleted == 4
-    assert sorted(hs2.admin.deleted) == sorted(rooms.values())
+    told: list[str] = []
+
+    async def dissolved(space_id: str) -> None:
+        told.append(space_id)
+
+    hs2.module.ctx.hooks.community_dissolved.register("test", dissolved)
+    assert later(hs2, 9 * MINUTE) == []  # a sync that meets the deletion of a room fails
+    assert told == [space]  # for the files: at once
+    assert sorted(later(hs2, MINUTE)) == sorted(rooms.values())
+    # The space tells the phones that are off.
+    assert later(hs2, 7 * DAY_MS - 11 * MINUTE) == []
+    assert (hs2.admin.shut_down, hs2.admin.purges) == ([], [])
+    assert later(hs2, MINUTE) == [space]
     store = retention(hs2).store
-    assert (resolve(store.copies()), resolve(store.dissolved())) == ({}, set())
+    assert (resolve(store.copies()), resolve(store.dissolved())) == ({}, {})
+    assert set(told) == {space}
+
+
+def test_the_space_of_a_community_dissolved_here_is_not_purged() -> None:
+    server = start()
+    space = server.create_community("ann")
+    rooms = community_rooms(server, space)
+    dissolve(server, space)
+    server = server.restart()  # the reconciler no longer knows the rooms
+    fill(server, rooms, ANN, [100, 10])
+    now = server.api.clock.now_ms
+    assert later(server, 0) == []
+    assert sorted(server.admin.purges) == sorted((r, now - 3 * DAY) for r in rooms if r != space)
 
 
 def test_a_marker_from_someone_who_may_not_write_it_dissolves_nothing() -> None:
@@ -319,19 +357,38 @@ def test_a_marker_from_someone_who_may_not_write_it_dissolves_nothing() -> None:
     arrive(hs2, space, member, DISSOLVED, {"v": 1, "dissolved_ts": now})  # no owner
     arrive(hs2, space, f"@eve:{HS1}", DISSOLVED, {"v": 1, "dissolved_ts": now})  # not in it
     removed_by_the_community(hs1, hs2, rooms.values())
-    stats = resolve(retention(hs2).round())
-    assert (stats.deleted, hs2.admin.deleted) == (0, [])
-    assert resolve(retention(hs2).store.dissolved()) == set()
+    assert later(hs2, 0) == []
+    assert later(hs2, 100 * DAY) == []
+    assert resolve(retention(hs2).store.dissolved()) == {}
 
 
-def test_copies_go_when_the_community_was_dissolved() -> None:
-    hs1, hs2, rooms = copied_community()
-    space = rooms[RoomKind.SPACE]
-    arrive(hs2, space, hs1.module.ctx.service.user_id, DISSOLVED, {})  # its users still in
-    stats = resolve(retention(hs2).round())
-    assert stats.deleted == 4
-    assert sorted(hs2.admin.deleted) == sorted(rooms.values())
+def test_users_still_in_the_space_of_a_dissolved_community_are_taken_out_of_it() -> None:
+    hs1, hs2, rooms = copied_community(**REAL_DAYS)
+    space = rooms.pop(RoomKind.SPACE)
+    arrive(hs2, space, hs1.module.ctx.service.user_id, DISSOLVED, {})  # and nothing after it
+    # The channels go with their members.
+    assert sorted(later(hs2, 10 * MINUTE)) == sorted(rooms.values())
+    assert later(hs2, 49 * MINUTE) == []
+    assert hs2.admin.shut_down == []  # the community's server may still be at it
+    assert later(hs2, MINUTE) == []
+    assert (hs2.admin.shut_down, hs2.api.joined_local(space)) == ([space], 0)
+    assert later(hs2, 7 * DAY_MS - 61 * MINUTE) == []
+    assert later(hs2, MINUTE) == [space]
+    assert hs2.admin.shut_down == [space]
     assert not hs2.api.rooms
+
+
+def test_a_copy_that_could_not_be_deleted_is_tried_again() -> None:
+    hs1, hs2, rooms = copied_community(**REAL_DAYS)
+    space = rooms.pop(RoomKind.SPACE)
+    arrive(hs2, space, ANN, DISSOLVED, {"v": 1, "dissolved_ts": hs2.api.clock.now_ms})
+    removed_by_the_community(hs1, hs2, [space])
+    hs2.api._hs.pagination.failures.append(RuntimeError("database gone"))
+    hs2.api.clock.advance(10 * MINUTE)
+    stats = resolve(retention(hs2).round())
+    assert (stats.deleted, stats.failed) == (2, 1)
+    assert len(later(hs2, 0)) == 1
+    assert set(hs2.api.rooms) == {space}
 
 
 def test_this_servers_own_communities_are_never_deleted_as_copies() -> None:
@@ -346,7 +403,7 @@ def test_this_servers_own_communities_are_never_deleted_as_copies() -> None:
     server.admin.respond("GET", r"/v1/rooms\?.*", 200, {"rooms": listing})
     stats = resolve(retention(server).round())
     assert (stats.rooms, stats.deleted, stats.kept) == (4, 0, 3)
-    assert server.admin.deleted == []
+    assert server.api.deleted_rooms == []
 
 
 # -- dissolutions that did not reach this server ----------------------------------------
@@ -376,7 +433,8 @@ def dissolve(hs1: Server, space_id: str) -> None:
     event = {"type": DISSOLVED, "room_id": space_id, "sender": ANN, "state_key": ""}
     resolve(hs1.api.create_and_send_event_into_room({**event, "content": content}))
     hs1.settle()
-    assert not hs1.api.rooms
+    row = resolve(hs1.community.store.space(space_id))
+    assert row is not None and row.state == "dissolved"
 
 
 def ask(server: Server) -> int:
@@ -394,14 +452,15 @@ def test_a_dissolution_while_this_server_was_offline_is_found_by_asking() -> Non
     hs2.api.clock.advance(DAY - 1)
     assert (ask(hs2), len(asked)) == (0, 1)
     hs2.api.clock.advance(1)
-    assert resolve(retention(hs2).round()).deleted == 0
+    assert later(hs2, 0) == []
     assert (ask(hs2), len(asked)) == (1, 2)
-    assert resolve(retention(hs2).round()).deleted == 4
-    assert sorted(hs2.admin.deleted) == sorted(rooms.values())
-    store = retention(hs2).store
-    assert (resolve(store.copies()), resolve(store.dissolved())) == ({}, set())
+    assert sorted([*later(hs2, DAY), space]) == sorted(rooms.values())
+    assert hs2.admin.shut_down == [space]  # its user was still in it
     hs2.api.clock.advance(DAY)
-    assert (ask(hs2), len(asked)) == (0, 2)  # no copies, no questions
+    assert (ask(hs2), len(asked)) == (0, 2)  # what is known is not asked again
+    assert later(hs2, 7 * DAY) == [space]
+    store = retention(hs2).store
+    assert (resolve(store.copies()), resolve(store.dissolved())) == ({}, {})
 
 
 def test_a_community_that_everyone_here_had_left_is_asked_about_after_a_start() -> None:
@@ -412,11 +471,11 @@ def test_a_community_that_everyone_here_had_left_is_asked_about_after_a_start() 
     asked = ask_hs1(hs1, hs2)
     hs2.api.clock.advance(FIRST_ROUND_MS)
     hs2.api.run_looping_call("usir_retention_round")
-    assert hs2.admin.deleted == []
+    assert hs2.api.deleted_rooms == []
     hs2.api.run_looping_call("usir_retention_existence")
     assert asked == [(HS1, rooms[RoomKind.SPACE])]
-    assert resolve(retention(hs2).round()).deleted == 4
-    assert not hs2.api.rooms
+    assert len(later(hs2, DAY)) == 3
+    assert set(hs2.api.rooms) == {rooms[RoomKind.SPACE]}
 
 
 @pytest.mark.parametrize(
@@ -435,7 +494,7 @@ def test_no_other_answer_deletes_a_copy(answer: str | Exception | None) -> None:
         resolve(retention(hs2).round())
         assert ask(hs2) == 0
         hs2.api.clock.advance(DAY)
-    assert hs2.admin.deleted == []
+    assert hs2.api.deleted_rooms == []
     assert set(rooms.values()) <= set(hs2.api.rooms)
 
 

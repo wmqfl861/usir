@@ -193,7 +193,7 @@ def test_waiting_applicants_hear_of_the_dissolution() -> None:
         )
     )
     server.settle()
-    assert space_id in server.api.deleted_rooms
+    assert server.api.room(space_id).members() == {SERVICE}
     removal = next(
         e
         for e in server.api.events.values()

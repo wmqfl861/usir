@@ -5,9 +5,10 @@ A dissolution usually reaches this server as the community's marker (``copies``)
 are two times when it does not, and this server would keep the copies, and the files its
 users posted there, for good:
 
-- This server was offline. The community's server deletes the rooms right after it
-  removed the members, so it has nothing left to send once this server is back. The
-  users of this server even stay members of rooms that no longer exist over there.
+- This server was offline for an hour, or the community's server restarted while it was.
+  That server then sends only the last event of each room, and refuses to tell a server
+  whose users are all out of the room what came before. The marker and the removals never
+  arrive: the users of this server stay members of its copies.
 - Every user of this server had left the community before. Synapse sends the events of a
   room only to servers with someone in it.
 

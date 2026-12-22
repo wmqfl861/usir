@@ -15,9 +15,8 @@ of this server get it too, so that the app has one signal for every applicant.
   someone else's membership to leave or ban, from an owner or admin of any server.
   Whether the event it replaced (``unsigned.replaces_state``) was a knock is looked up
   afterwards, outside Synapse's event notification, and so is the sending.
-- Dissolved: the reconciler removes waiting applicants before it deletes the rooms and
-  calls ``dissolved`` for each one it removed; the event the look-up above needs would
-  go with the room.
+- Dissolved: the service account takes waiting applicants out like everyone else, and the
+  reconciler calls ``dissolved`` for each of them.
 
 Best effort: Synapse keeps a message for another server until that server takes it,
 but a restart between the event and the send loses it, and a device the applicant

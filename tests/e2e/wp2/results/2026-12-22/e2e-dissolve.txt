@@ -1,0 +1,10 @@
+2026-12-22 15:57 UTC, loose limits, test_retention.py -k "transfer or dissolving or missed"
+the power levels of the 4 rooms followed the new owner on both servers: 1.2 s
+hs1 deleted the 3 channels, after the dissolution: 2.2 s
+hs2 deleted its copies of the 3 channels, after the dissolution: 3.2 s
+hs2 deleted the group file, after the dissolution: 3.2 s
+hs1 deleted the space, after the dissolution: 32.3 s
+hs2 deleted the space, after the dissolution: 32.8 s
+hs2 deleted its copies of the 6 channels, after it was back: 15.6 s
+hs2 deleted its copies of the 2 spaces, after it was back: 45.1 s
+3 passed, 2 deselected in 137.78s (0:02:17)

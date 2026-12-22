@@ -26,6 +26,11 @@ def channels(server: Server, space_id: str) -> dict[str, str]:
     return dict(status["channels"])
 
 
+def can_write(server: Server, user_id: str, room_id: str) -> bool:
+    room = server.api.room(room_id)
+    return room.level(user_id) >= room.needed("m.room.message", False)
+
+
 def test_creating_a_community_sets_up_the_space_and_three_channels() -> None:
     server = start_server()
     space_id = server.create_community("owner", join_mode="open")
@@ -449,21 +454,89 @@ def test_a_new_channel_takes_in_everyone_at_once() -> None:
     assert all("books" not in entry["channels"] for entry in status.get("pending_invites", []))
 
 
-def test_removing_a_channel_empties_and_deletes_its_room() -> None:
+MINUTE = 60_000
+DAY = 1440 * MINUTE
+
+
+def delete_ended(server: Server, wait_ms: int) -> list[str]:
+    """The periodic deletion ``wait_ms`` from now; returns the rooms it deleted."""
+    server.api.clock.advance(wait_ms)
+    before = len(server.api.deleted_rooms)
+    server.api.run_looping_call("usir_community_ended_rooms")
+    return server.api.deleted_rooms[before:]
+
+
+def refuse_kick(server: Server, user_id: str, room_id: str) -> dict[str, bool]:
+    """Synapse fails to take this member out of this room while the answer's ``on``."""
+    fails = {"on": True}
+
+    def refused(_sender: str, target: str, room: str, membership: str) -> bool:
+        return fails["on"] and (target, room, membership) == (user_id, room_id, "kick")
+
+    server.api.membership_failures.append((refused, SynapseError(500, "down", "M_UNKNOWN")))
+    return fails
+
+
+def add_channel(server: Server, space_id: str, key: str) -> tuple[str, dict[str, Any]]:
+    """One more chat channel; returns its room and the channel list without it."""
+    before = server.api.room(space_id).content(ev.CHANNELS)
+    added = {"key": key, "name": "游戏", "kind": "chat", "order": 3}
+    write(server, OWNER, space_id, ev.CHANNELS, {"v": 1, "channels": [*before["channels"], added]})
+    server.settle()
+    return channels(server, space_id)[key], before
+
+
+def test_a_removed_channel_is_emptied_and_its_room_deleted_minutes_later() -> None:
     server = start_server()
     space_id = server.create_community("owner")
     alice = member_join(server, space_id, "alice")
-    current = server.api.room(space_id).content(ev.CHANNELS)
-    added = {"key": "games", "name": "游戏", "kind": "chat", "order": 3}
-    write(server, OWNER, space_id, ev.CHANNELS, {"v": 1, "channels": [*current["channels"], added]})
-    server.settle()
-    games = channels(server, space_id)["games"]
+    games, without = add_channel(server, space_id, "games")
     assert server.api.room(games).membership(alice) == "join"
-    write(server, OWNER, space_id, ev.CHANNELS, current)
+    write(server, OWNER, space_id, ev.CHANNELS, without)
     server.settle()
-    assert games in server.api.deleted_rooms
     assert "games" not in channels(server, space_id)
     assert server.api.room(space_id).content(plan.SPACE_CHILD, games) == {}
+    # Everyone is out and cannot come back; phones that are syncing still learn of it.
+    assert server.api.room(games).members() == {SERVICE}
+    with pytest.raises(SynapseError):
+        resolve(server.api.update_room_membership(alice, alice, games, "join"))
+    assert delete_ended(server, 9 * MINUTE) == []
+    server = server.restart()
+    server.settle()
+    assert delete_ended(server, MINUTE) == [games]
+    assert games not in {r.room_id for r in resolve(server.community.store.all_channels())}
+    assert server.community.reconciler.space_of(games) is None
+    assert set(channels(server, space_id).values()) <= set(server.api.rooms)
+    assert delete_ended(server, 10 * MINUTE) == []
+
+
+def test_a_removed_channel_with_someone_still_in_it_is_not_deleted_yet() -> None:
+    server = start_server()
+    space_id = server.create_community("owner")
+    alice = member_join(server, space_id, "alice")
+    games, without = add_channel(server, space_id, "games")
+    fails = refuse_kick(server, alice, games)
+    write(server, OWNER, space_id, ev.CHANNELS, without)
+    server.api.advance(MINUTE)
+    assert server.api.room(games).members() == {SERVICE, alice}
+    assert not can_write(server, alice, games)
+    assert delete_ended(server, 10 * MINUTE) == []
+    fails["on"] = False
+    server.settle(horizon_ms=60 * MINUTE)  # a retry waits an hour at most
+    assert server.api.room(games).members() == {SERVICE}
+    assert delete_ended(server, 9 * MINUTE) == []
+    assert delete_ended(server, MINUTE) == [games]
+
+
+def test_a_room_that_could_not_be_deleted_is_tried_again() -> None:
+    server = start_server()
+    space_id = server.create_community("owner")
+    games, without = add_channel(server, space_id, "games")
+    write(server, OWNER, space_id, ev.CHANNELS, without)
+    server.settle()
+    server.api._hs.pagination.failures.append(RuntimeError("database gone"))
+    assert delete_ended(server, 10 * MINUTE) == []
+    assert delete_ended(server, 10 * MINUTE) == [games]
 
 
 def test_a_pass_stopped_half_way_is_completed_after_a_restart() -> None:
@@ -603,7 +676,8 @@ def test_a_kick_refused_because_the_member_just_left_counts_as_done(
     )
     write(server, OWNER, space_id, ev.DISSOLVED, {"v": 1, "dissolved_ts": server.api.clock.now_ms})
     server.settle()
-    assert space_id in server.api.deleted_rooms
+    row = resolve(server.community.store.space(space_id))
+    assert row is not None and row.state == "dissolved"
     assert not [r for r in caplog.records if r.levelname == "WARNING"]
 
 
@@ -677,7 +751,11 @@ def channels_from_db(server: Server, space_id: str) -> dict[str, str]:
     return {r.key: r.room_id for r in rows if r.listed and r.room_id is not None}
 
 
-def test_dissolving_removes_everyone_and_deletes_the_rooms() -> None:
+def dissolve(server: Server, space_id: str) -> None:
+    write(server, OWNER, space_id, ev.DISSOLVED, {"v": 1, "dissolved_ts": server.api.clock.now_ms})
+
+
+def test_dissolving_removes_everyone_and_keeps_the_empty_space_for_days() -> None:
     server = start_server()
     space_id = server.create_community("owner")
     rooms = channels(server, space_id)
@@ -692,11 +770,66 @@ def test_dissolving_removes_everyone_and_deletes_the_rooms() -> None:
         dissolved.append(space)
 
     server.module.ctx.hooks.community_dissolved.register("test", record)
-    write(server, OWNER, space_id, ev.DISSOLVED, {"v": 1, "dissolved_ts": server.api.clock.now_ms})
+    actions = len(server.api.membership_calls)
+    dissolve(server, space_id)
     server.settle()
     assert dissolved == [space_id]
-    assert set(server.api.deleted_rooms) == {space_id, *rooms.values()}
     row = resolve(server.community.store.space(space_id))
     assert row is not None and row.state == "dissolved"
     assert resolve(server.community.store.owned_count(OWNER)) == 0
-    assert alice  # removed with everyone else before the rooms went
+    # Nobody can write in the channels. Only from the space is everyone taken out: from
+    # every channel too, that would take hours in a big community.
+    assert not any(can_write(server, user, r) for user in (OWNER, alice) for r in rooms.values())
+    space = server.api.room(space_id)
+    assert space.members() == {SERVICE}
+    kicks = [(SERVICE, user, space_id, "kick") for user in (alice, carol, OWNER)]
+    assert sorted(server.api.membership_calls[actions:]) == kicks
+    with pytest.raises(SynapseError):
+        resolve(server.api.update_room_membership(alice, alice, space_id, "join"))
+
+    # The channels go once the phones that are syncing have heard; the space, with the
+    # marker and the removals, waits for those that are off.
+    server = server.restart()
+    server.settle()
+    assert delete_ended(server, 9 * MINUTE) == []
+    assert set(delete_ended(server, MINUTE)) == set(rooms.values())
+    assert ev.DISSOLVED in {event_type for event_type, _ in server.api.room(space_id).state}
+    assert delete_ended(server, 6 * DAY) == []
+    assert delete_ended(server, DAY) == [space_id]
+    assert delete_ended(server, 10 * MINUTE) == []
+    assert resolve(server.community.store.ended_rooms(2**60, 2**60)) == []
+    # Whoever asks is still told.
+    row = resolve(server.community.store.space(space_id))
+    assert row is not None and row.state == "dissolved"
+
+
+def test_a_server_may_keep_the_space_of_a_dissolved_community_no_longer_than_its_channels() -> None:
+    server = start_server(**{"community.dissolved_days": 0})
+    space_id = server.create_community("owner")
+    rooms = channels(server, space_id)
+    dissolve(server, space_id)
+    server.settle()
+    assert delete_ended(server, 9 * MINUTE) == []
+    assert set(delete_ended(server, MINUTE)) == {space_id, *rooms.values()}
+
+
+def test_a_dissolution_goes_on_until_everyone_is_out_of_the_space() -> None:
+    server = start_server(**{"community.dissolved_days": 0})
+    space_id = server.create_community("owner")
+    rooms = channels(server, space_id)
+    alice = member_join(server, space_id, "alice")
+    server.settle()
+    fails = refuse_kick(server, alice, space_id)
+    dissolve(server, space_id)
+    server.api.advance(MINUTE)
+    row = resolve(server.community.store.space(space_id))
+    assert row is not None and row.state == "dissolving"
+    assert server.api.room(space_id).members() == {SERVICE, alice}
+    # The channels do not wait for that.
+    assert set(delete_ended(server, 10 * MINUTE)) == set(rooms.values())
+    fails["on"] = False
+    server.settle(horizon_ms=60 * MINUTE)  # a retry waits an hour at most
+    row = resolve(server.community.store.space(space_id))
+    assert row is not None and row.state == "dissolved"
+    assert server.api.room(space_id).members() == {SERVICE}
+    assert delete_ended(server, 10 * MINUTE) == [space_id]

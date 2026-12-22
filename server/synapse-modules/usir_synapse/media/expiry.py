@@ -11,11 +11,12 @@
 - A system-category file goes ``media.system_days`` after its upload.
 - A file goes when the message it was sent with is deleted, at once or, when that went
   unnoticed, with one of the next runs (``deletions``).
-- Every claim of a community this server no longer holds is released: one dissolved
-  here, or another server's whose copy here was deleted after its dissolution
-  (``retention``). A community that this server's users merely left keeps its files,
-  as group files stay until the community deletes them; Synapse then keeps the copy of
-  the space without its state.
+- Every claim of a community that was dissolved is released as soon as this server knows
+  (the ``community_dissolved`` hook: ``community`` for one of this server, ``retention``
+  for another server's), and so is every claim of one that this server no longer holds:
+  what that missed. A community that this server's users merely left keeps its files, as
+  group files stay until the community deletes them; Synapse then keeps the copy of the
+  space without its state.
 
 Days are days of ``retention.day_ms``, which only tests shorten. Files are deleted
 through the local admin API; one this server no longer has counts as deleted.

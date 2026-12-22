@@ -209,12 +209,19 @@ class FakeStore:
 
     def __init__(self, server: RoomServer) -> None:
         self._server = server
+        #: People of other servers whose devices this server stopped following.
+        self.unsubscribed: set[str] = set()
 
     async def get_number_joined_users_in_room(self, room_id: str) -> int:
         return len(self._server.rooms[room_id].members())
 
     async def get_users_in_room(self, room_id: str) -> list[str]:
-        return sorted(self._server.rooms[room_id].members())
+        room = self._server.rooms.get(room_id)
+        return sorted(room.members()) if room is not None else []
+
+    async def handle_potentially_left_users(self, user_ids: set[str]) -> None:
+        shared = {user for room in self._server.rooms.values() for user in room.members()}
+        self.unsubscribed |= user_ids - shared
 
     async def get_event(self, event_id: str) -> FakeEvent:
         return self._server.stored_events[event_id]
@@ -255,11 +262,27 @@ class FakeEventRules:
         raise AssertionError("the whole state was read after an event")
 
 
+class FakePaginationHandler:
+    """Deletes rooms with whoever is in them; ``failures`` runs out first."""
+
+    def __init__(self, server: RoomServer) -> None:
+        self.server = server
+        self.failures: list[Exception] = []
+
+    async def purge_room(self, room_id: str, force: bool) -> None:
+        assert force
+        if self.failures:
+            raise self.failures.pop(0)
+        self.server.rooms.pop(room_id, None)
+        self.server.deleted_rooms.append(room_id)
+
+
 class FakeHomeServer:
     def __init__(self, server: RoomServer) -> None:
         self.member_handler = FakeMemberHandler(server)
         self.device_messages = FakeDeviceMessageHandler()
         self.federation_sender = FakeFederationSender(server)
+        self.pagination = FakePaginationHandler(server)
         self.storage_controllers = SimpleNamespace(state=FakeStateController(server))
         self.datastores = SimpleNamespace(main=FakeStore(server))
         self.event_rules = FakeEventRules(server)
@@ -277,6 +300,9 @@ class FakeHomeServer:
 
     def get_federation_sender(self) -> FakeFederationSender:
         return self.federation_sender
+
+    def get_pagination_handler(self) -> FakePaginationHandler:
+        return self.pagination
 
     def get_storage_controllers(self) -> SimpleNamespace:
         return self.storage_controllers
@@ -516,10 +542,6 @@ class RoomServer(FakeModuleApi):
             if any(key[0] == t and (sk is None or key[1] == sk) for t, sk in wanted)
         }
 
-    async def delete_room(self, room_id: str) -> None:
-        self.rooms.pop(room_id, None)
-        self.deleted_rooms.append(room_id)
-
     # -- Matrix rules, as far as the tests need them --------------------------
 
     def _authorize_state(
@@ -692,7 +714,7 @@ class RoomAdminApi(FakeAdminApi):
       before the time is the cut and stays, every message before it goes (this
       server's only with ``delete_local_events``), state stays; 404 ``M_NOT_FOUND``
       when nothing lies before the time.
-    - ``DELETE /v2/rooms``: the room is gone.
+    - ``DELETE /v2/rooms`` without ``purge``: this server's users leave the room.
     - ``GET /v1/rooms/<room>/members``: the joined members; 404 for a room that is gone,
       but not for one that this server is no longer in.
 
@@ -705,8 +727,8 @@ class RoomAdminApi(FakeAdminApi):
         #: (room ID, purge_up_to_ts) of every purge started.
         self.purges: list[tuple[str, int]] = []
         self.purge_status = "complete"
-        #: Rooms deleted through the admin API, in order.
-        self.deleted: list[str] = []
+        #: Rooms that this server's users were taken out of through the admin API, in order.
+        self.shut_down: list[str] = []
         self.delete_status = "complete"
 
     def _builtin(self, method: str, path: str, body: Any, admin: str) -> HttpResponse:
@@ -751,9 +773,12 @@ class RoomAdminApi(FakeAdminApi):
         match = re.fullmatch(r"/v2/rooms/([^/?]+)", path)
         if match and method == "DELETE":
             room_id = unquote(match.group(1))
-            api.rooms.pop(room_id, None)
-            self.deleted.append(room_id)
-            return _answer(200, {"delete_id": f"delete{len(self.deleted)}"})
+            room = api.rooms[room_id]
+            for user in [u for u in room.members() if api.is_mine(u)]:
+                api._membership(room, user, user, "leave", {}, local=True)
+            assert not body["purge"]
+            self.shut_down.append(room_id)
+            return _answer(200, {"delete_id": f"delete{len(self.shut_down)}"})
         if re.fullmatch(r"/v2/rooms/delete_status/[^/]+", path) and method == "GET":
             return _answer(200, {"status": self.delete_status})
         match = re.fullmatch(r"/v1/rooms/([^/?]+)/members", path)

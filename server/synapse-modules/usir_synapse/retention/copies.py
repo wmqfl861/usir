@@ -2,10 +2,10 @@
 """Copies of other servers' communities, written down while their state is there.
 
 When a community is dissolved on its server, this server deletes its copy of every
-room of the community (``purger``). By then the copies can usually not be told from
-any other room any more: the community's server removes every member before it
-deletes its rooms, and Synapse drops the current state of a room as soon as no user of
-this server is in it. So what the deletion needs is written down beforehand (``store``):
+room of the community (``purger``). By then some copies cannot be told from any other
+room any more: Synapse drops the current state of a room as soon as no user of this
+server is in it, as in the space, which the community's server takes everyone out of. So
+what the deletion needs is written down beforehand (``store``):
 
 - which community a copy belongs to: by every purge round, and when a user of this
   server is removed from the room by another server;

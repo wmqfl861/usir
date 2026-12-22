@@ -56,18 +56,25 @@ class ChannelRow:
     room_id: str | None
     created_by: str
     created_ts: int
-    removed_ts: int | None
-    deleted_ts: int | None
+    #: When the channel left the list, when nothing was left to do but to delete its room,
+    #: and when that was done.
+    removed_ts: int | None = None
+    ended_ts: int | None = None
+    deleted_ts: int | None = None
 
     @property
     def listed(self) -> bool:
         return self.removed_ts is None
 
+    @property
+    def over(self) -> bool:
+        return self.ended_ts is not None or self.deleted_ts is not None
+
 
 _SPACE_COLUMNS = "space_id, owner, state, encrypted, created_ts"
 _CHANNEL_COLUMNS = (
     "channel_id, space_id, channel_key, kind, room_id, created_by, created_ts, removed_ts,"
-    " deleted_ts"
+    " ended_ts, deleted_ts"
 )
 
 
@@ -85,7 +92,8 @@ def _channel(row: tuple[Any, ...]) -> ChannelRow:
         created_by=str(row[5]),
         created_ts=int(row[6]),
         removed_ts=None if row[7] is None else int(row[7]),
-        deleted_ts=None if row[8] is None else int(row[8]),
+        ended_ts=None if row[8] is None else int(row[8]),
+        deleted_ts=None if row[9] is None else int(row[9]),
     )
 
 
@@ -385,7 +393,7 @@ class Store:
         def txn(t: Any) -> None:
             t.execute(
                 f"INSERT INTO usir_community_channels ({_CHANNEL_COLUMNS})"  # noqa: S608
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     row.channel_id,
                     row.space_id,
@@ -395,6 +403,7 @@ class Store:
                     row.created_by,
                     row.created_ts,
                     row.removed_ts,
+                    row.ended_ts,
                     row.deleted_ts,
                 ),
             )
@@ -438,20 +447,74 @@ class Store:
         await self._db.run_db_interaction("usir_community_set_room", txn)
 
     async def mark_channel(
-        self, channel_id: str, *, removed_ts: int | None = None, deleted_ts: int | None = None
+        self,
+        channel_id: str,
+        *,
+        removed_ts: int | None = None,
+        ended_ts: int | None = None,
+        deleted_ts: int | None = None,
     ) -> None:
+        """Write down when each of these happened; the first time counts."""
+        times = (("removed_ts", removed_ts), ("ended_ts", ended_ts), ("deleted_ts", deleted_ts))
+
         def txn(t: Any) -> None:
-            if removed_ts is not None:
-                t.execute(
-                    "UPDATE usir_community_channels SET removed_ts = ?"
-                    " WHERE channel_id = ? AND removed_ts IS NULL",
-                    (removed_ts, channel_id),
-                )
-            if deleted_ts is not None:
-                t.execute(
-                    "UPDATE usir_community_channels SET deleted_ts = ?"
-                    " WHERE channel_id = ? AND deleted_ts IS NULL",
-                    (deleted_ts, channel_id),
-                )
+            for column, ts in times:
+                if ts is not None:
+                    t.execute(
+                        f"UPDATE usir_community_channels SET {column} = ?"  # noqa: S608
+                        f" WHERE channel_id = ? AND {column} IS NULL",
+                        (ts, channel_id),
+                    )
 
         await self._db.run_db_interaction("usir_community_mark_channel", txn)
+
+    # -- rooms that are over ---------------------------------------------------
+
+    async def space_ended(self, space_id: str, now: int) -> None:
+        """Everyone is out of a dissolved community."""
+
+        def txn(t: Any) -> None:
+            t.execute(
+                "UPDATE usir_community_spaces SET state = ?, ended_ts = ?, updated_ts = ?"
+                " WHERE space_id = ?",
+                (DISSOLVED, now, now, space_id),
+            )
+
+        await self._db.run_db_interaction("usir_community_space_ended", txn)
+
+    async def ended_rooms(self, channels_before: int, spaces_before: int) -> list[str]:
+        """The rooms still to delete: channels that ended until the first time, spaces
+        until the second."""
+
+        def txn(t: Any) -> list[str]:
+            t.execute(
+                "SELECT room_id FROM usir_community_channels WHERE ended_ts <= ?"
+                " AND deleted_ts IS NULL AND room_id IS NOT NULL ORDER BY ended_ts, room_id",
+                (channels_before,),
+            )
+            rooms = [str(row[0]) for row in t.fetchall()]
+            t.execute(
+                "SELECT space_id FROM usir_community_spaces WHERE ended_ts <= ?"
+                " AND deleted_ts IS NULL ORDER BY ended_ts, space_id",
+                (spaces_before,),
+            )
+            return rooms + [str(row[0]) for row in t.fetchall()]
+
+        return await self._db.run_db_interaction("usir_community_ended_rooms", txn)
+
+    async def room_deleted(self, room_id: str, now: int) -> None:
+        """A room of ``ended_rooms`` is gone."""
+
+        def txn(t: Any) -> None:
+            t.execute(
+                "UPDATE usir_community_channels SET deleted_ts = ?"
+                " WHERE room_id = ? AND deleted_ts IS NULL",
+                (now, room_id),
+            )
+            t.execute(
+                "UPDATE usir_community_spaces SET deleted_ts = ?"
+                " WHERE space_id = ? AND deleted_ts IS NULL",
+                (now, room_id),
+            )
+
+        await self._db.run_db_interaction("usir_community_room_deleted", txn)

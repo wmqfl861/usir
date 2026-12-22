@@ -39,6 +39,7 @@ from usir_synapse.common.error_codes import USIR_AUTH_OWNS_COMMUNITIES
 from usir_synapse.common.errors import UsirError
 from usir_synapse.common.rooms import RoomClass, RoomKind
 from usir_synapse.common.router import Access, Group
+from usir_synapse.common.tunables import TunableError
 from usir_synapse.community import events as ev
 from usir_synapse.community import restricted_joins, withdrawals
 from usir_synapse.community.applications import ApplicationNotices
@@ -66,6 +67,9 @@ logger = logging.getLogger(__name__)
 OWNER = "wp2"
 #: The periodic full pass checks every this often whether one is due.
 FULL_PASS_TICK_MS = 60_000
+#: How long the rooms of channels stay once they are over, for the phones that are
+#: syncing, and how often rooms to delete are looked for.
+ENDED_CHANNEL_MS = 600_000
 
 _KINDS = {"chat": RoomKind.CHAT, "announcement": RoomKind.ANNOUNCEMENT, "files": RoomKind.FILES}
 
@@ -129,6 +133,19 @@ class Community:
             365,
             doc="Longest retention an owner may set for chat channel messages, in days.",
             minimum=1,
+            maximum=3650,
+        )
+        t.define(
+            "community.dissolved_days",
+            7,
+            doc=(
+                "How long the space of a dissolved community stays on this server, in days,"
+                " as does this server's copy of another server's. By then everyone is out of"
+                " it and the channels with their messages and files are gone, but a phone that"
+                " was off meanwhile only learns of the dissolution from a space that is still"
+                " here when it syncs again. 0: no longer than the channels."
+            ),
+            minimum=0,
             maximum=3650,
         )
         t.define(
@@ -241,6 +258,13 @@ class Community:
     def max_members(self) -> int:
         return int(self.ctx.tunables.get("community.max_members"))
 
+    def _day_ms(self) -> int:
+        """Length of a day, which only tests shorten."""
+        try:
+            return int(self.ctx.tunables.get("retention.day_ms"))
+        except TunableError:  # the retention package is off
+            return ev.DAY_MS
+
     # -- server_info: its two parts in client-community.yaml, x-usir-server-info ------
 
     def server_limits(self) -> dict[str, int]:
@@ -306,6 +330,11 @@ class Community:
         await self.reconciler.load()
         if self.ctx.tasks.runs_periodic_tasks:
             self.ctx.tasks.every("community_full_pass", FULL_PASS_TICK_MS, self.full_pass_tick)
+            self.ctx.tasks.every(
+                "community_ended_rooms",
+                min(ENDED_CHANNEL_MS, self._day_ms()),
+                self.delete_ended,
+            )
             # Right after start-up, outside it: the gate opens without waiting for it.
             self.ctx.tasks.later("community_start", 0, self.full_passes)
 
@@ -338,6 +367,13 @@ class Community:
         last = self._last_full_pass_ms
         if last is None or self.ctx.clock_ms() - last >= interval_ms:
             await self.full_passes()
+
+    async def delete_ended(self) -> None:
+        """Delete the rooms that have been over for long enough."""
+        day_ms = self._day_ms()
+        channels_ms = min(ENDED_CHANNEL_MS, day_ms)
+        days = int(self.ctx.tunables.get("community.dissolved_days"))
+        await self.reconciler.delete_ended(channels_ms, max(channels_ms, days * day_ms))
 
     # -- hooks ----------------------------------------------------------------
 
