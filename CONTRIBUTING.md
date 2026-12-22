@@ -73,7 +73,8 @@ U社首版由多条开发线程并行开发，每条线程负责一个工作包�
 | contracts-notify | 合并到主干且改动了 `contracts/` | 按 `OWNERS.yaml` 给每个使用方建一条 issue |
 | server | 改动 `server/` 或 `tools/dev/`（开发环境从源码构建目录服务和后台的网页，所以改动 `server/directory/`、`web/admin/` 和 `web/shared/` 也算），或模块的测试读的接口约定：`contracts/http/`、`contracts/events/`、`contracts/testvectors/`，或在装好的服务器上跑的两个检查（`tests/e2e/wp1/` 的 `backup_restore.sh` 和 `push_gateway.sh`） | Synapse 模块的 ruff 和 pytest；拉起开发环境跑冒烟测试；在新的 Ubuntu 机器上跑一键安装脚本 `server/deploy/install.sh`，装好且自检全部通过，再在这台服务器上跑 WP1 的两个检查：备份、从备份恢复和升级（`backup_restore.sh`），打开推送网关、经它发推送再去掉（`push_gateway.sh`） |
 | directory | 改动 `server/directory/`，或它编进去的常量和错误码、它读的签名测试向量 | 目录服务的 rustfmt、clippy 和连 PostgreSQL 的 cargo test；按 `server/directory/deny.toml` 跑 cargo-deny |
-| core | 改动 `core/`，或它的测试读的 `contracts/testvectors/` 和 `contracts/formats/bip39/`，或开发环境（`tools/dev/`、`server/deploy/dev/`） | rustfmt 和 clippy（含 `core/clippy.toml` 禁止的方法）；`cargo test`，含两套一致性测试；cargo-deny 和 `tools/ci/core_deps.py` 的依赖规则；Android 两种架构的交叉编译；devserver 连开发环境跑 Matrix 一致性测试和密文检查 |
+| core | 改动 `core/`，或它的测试读的 `contracts/testvectors/` 和 `contracts/formats/bip39/` | rustfmt 和 clippy（含 `core/clippy.toml` 禁止的方法）；`cargo test`，含两套一致性测试；cargo-deny 和 `tools/ci/core_deps.py` 的依赖规则；Android 两种架构的交叉编译 |
+| integration | 改动 `core/`、Synapse 模块的代码（`server/synapse-modules/` 下的 `usir_synapse/` 和 `usir_synapse_dev/`）或开发环境（`tools/dev/`、`server/deploy/dev/`） | 核心库连开发环境的测试（`core/*/tests/devserver.rs`）：Matrix 一致性测试和密文检查、中继、对着服务器运营者的私聊测试、跨两台服务器的社群。它们认的是模块的行为，所以只改模块也要跑 |
 | app | 改动 `app/`、`core/`，或它运行的脚本 | 格式和静态检查；重新生成的绑定和文案类与提交的一致，两种语言的文案一致，生成的 Dart 里没有 Mock 拦不住的调用，文案里的字都在截图测试的字体里；组件测试、截图比对和场景测试对着 Mock 核心跑一遍，场景测试再对着本机编出的核心库跑一遍；Dart、CocoaPods 和 Gradle 依赖的许可证；改了 `tools/fonts/` 或 `app/test/fonts/` 时从固定的 Ubuntu 软件包重新做字体并比对 |
 | web | 改动 `web/`、`contracts/testvectors/links/` 或 `tests/e2e/wp10/browser/` | 管理后台的网页（`web/admin/`）和官网（`web/site/`）各一个任务：先查 lockfile 里所有包的许可，再 `npm ci`（不运行安装脚本）、tsc 和 Biome、Vitest、构建。Node 的版本取各自的 `.nvmrc`。官网建好以后，在真的浏览器里跑 WP10 的 `tests/e2e/wp10/browser/site.mjs`（页面发出的请求、`/oidc` 的交还、`links/` 里网页的测试向量），不需要开发环境 |
 | tools | 改动 `tools/`、`OWNERS.yaml`、`.github/` 或需求追踪表 `docs/trace/` | CI 脚本和生成器的测试，需求追踪表的格式检查，actionlint |
@@ -83,7 +84,7 @@ U社首版由多条开发线程并行开发，每条线程负责一个工作包�
 
 `.github/workflows/` 归集成值守。其他线程要改流水线时提给集成值守，不直接改。第三方的 Action 一律按提交的 SHA 固定版本。
 
-在 CI 里起开发环境或装服务器的任务（server 的 devserver 和 install、e2e-nightly），拉镜像之前先跑 `tools/dev/ci-docker-mirror.sh`。GitHub 的运行器自带 Docker Hub 的凭据，Docker Hub 拒绝它们时所有拉取都失败（`incorrect username or password`，接着是 `toomanyrequests: too many failed login attempts`）。这个脚本让运行器的 Docker 退出 Docker Hub 的登录（运行器的用户和 root 都退出，因为安装脚本经 sudo 用 Docker）、匿名拉取，并先经 Google 的 Docker Hub 镜像站 `mirror.gcr.io` 拉。镜像都按摘要固定，内容一样；镜像站没有的照旧从 Docker Hub 拉。新加这样的任务也照做。
+在 CI 里起开发环境或装服务器的任务（server 的 devserver 和 install、integration、e2e-nightly），拉镜像之前先跑 `tools/dev/ci-docker-mirror.sh`。GitHub 的运行器自带 Docker Hub 的凭据，Docker Hub 拒绝它们时所有拉取都失败（`incorrect username or password`，接着是 `toomanyrequests: too many failed login attempts`）。这个脚本让运行器的 Docker 退出 Docker Hub 的登录（运行器的用户和 root 都退出，因为安装脚本经 sudo 用 Docker）、匿名拉取，并先经 Google 的 Docker Hub 镜像站 `mirror.gcr.io` 拉。镜像都按摘要固定，内容一样；镜像站没有的照旧从 Docker Hub 拉。新加这样的任务也照做。
 
 服务容器（`services:`）在任何步骤之前就由运行器带着它自己的凭据拉取，上面的脚本管不到，所以直接写镜像站的地址：`mirror.gcr.io/library/<镜像>:<标签>@sha256:<摘要>`，摘要和 Docker Hub 上的一样（例如 `directory.yml` 的 PostgreSQL）。
 

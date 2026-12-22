@@ -14,8 +14,9 @@
 # not installed is skipped with a note, and the summary lists what did not run;
 # CI runs everything. Left to CI because they download tools or take minutes:
 # the Redocly and json-schema-ref-parser review and the TypeScript and Dart
-# compile of the contracts pipeline, the website's check in a browser (web), and
-# the dev environment's smoke test (tools/dev/env.sh up && tools/dev/env.sh smoke).
+# compile of the contracts pipeline, the website's check in a browser (web), the
+# dev environment's smoke test (tools/dev/env.sh up && tools/dev/env.sh smoke) and
+# the core library's tests against it (integration).
 #
 # Each check_<pipeline> function mirrors .github/workflows/<pipeline>.yml. Keep
 # them in step when a workflow changes; tools/tests/test_check_scripts.py checks
@@ -173,6 +174,10 @@ check_core() {
   step "core clippy" bash -c \
     "cd core && cargo clippy --workspace --all-targets --all-features --locked -- -D warnings"
   step "core tests" bash -c "cd core && cargo test --workspace --locked"
+}
+
+check_integration() {
+  skip integration "needs the dev environment: tools/dev/env.sh up, then in core/: cargo test --workspace --locked --features usir-matrix/devserver --test devserver"
 }
 
 check_app() {

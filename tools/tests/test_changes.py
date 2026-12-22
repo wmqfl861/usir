@@ -11,8 +11,11 @@ from changes import load_config, select
 def test_paths_select_their_pipelines() -> None:
     config = load_config()
     # The app runs too: its bindings, mock core and scenarios depend on core/.
-    assert select(config, ["core/usir-dm/src/lib.rs"]) == ["core", "app"]
-    assert select(config, ["server/synapse-modules/usir_synapse_dev/module.py"]) == ["server"]
+    assert select(config, ["core/usir-dm/src/lib.rs"]) == ["core", "integration", "app"]
+    assert select(config, ["server/synapse-modules/usir_synapse_dev/module.py"]) == [
+        "server",
+        "integration",
+    ]
     assert select(config, ["docs/status/wp3.md"]) == []
     assert set(select(config, ["contracts/constants.yaml", "web/site/index.html"])) == {
         "contracts",
@@ -31,18 +34,19 @@ def test_the_frame_generator_and_its_output_trigger_the_contracts_pipeline() -> 
     # generated frames, or a change of the generator, must reach that check.
     # The app runs for every change of core/ as well.
     config = load_config()
-    assert select(config, ["core/usir-dm/src/frame/v1.rs"]) == ["contracts", "core", "app"]
-    assert select(config, ["core/usir-dm/protogen/Cargo.lock"]) == ["contracts", "core", "app"]
-    assert select(config, ["core/usir-dm/src/delivery/mod.rs"]) == ["core", "app"]
+    core = select(config, ["core/usir-dm/src/delivery/mod.rs"])
+    assert core == ["core", "integration", "app"]
+    assert select(config, ["core/usir-dm/src/frame/v1.rs"]) == ["contracts", *core]
+    assert select(config, ["core/usir-dm/protogen/Cargo.lock"]) == ["contracts", *core]
 
 
 def test_the_directory_has_its_own_pipeline() -> None:
     config = load_config()
     # And the dev environment's smoke test, which builds the directory's image.
     assert select(config, ["server/directory/src/api.rs"]) == ["server", "directory"]
-    # core runs too: its devserver job tests the Matrix client against the dev environment;
+    # integration runs too: it tests the core library against the dev environment;
     # and tools, whose tests check that the dev servers keep the configuration baseline.
-    assert select(config, ["server/deploy/dev/compose.yaml"]) == ["server", "core", "tools"]
+    assert select(config, ["server/deploy/dev/compose.yaml"]) == ["server", "integration", "tools"]
     assert select(config, ["server/README.md"]) == ["server"]
     assert set(select(config, ["core/usir-types/src/error_codes.rs"])) >= {"contracts", "directory"}
     assert select(config, ["contracts/testvectors/signing/canonical-json.json"]) == [
@@ -90,7 +94,7 @@ def test_the_website_runs_when_what_its_self_hosting_guide_quotes_changes() -> N
         "server/synapse-modules/usir_synapse/relay/service.py",
         "server/synapse-modules/usir_synapse/relay/traffic.py",
     ]:
-        assert select(config, [path]) == ["server", "web"], path
+        assert {"server", "web"} <= set(select(config, [path])), path
     assert "web" not in select(config, ["server/synapse-modules/usir_synapse/dm/rules.py"])
     assert "web" not in select(config, ["server/deploy/selfcheck.py"])
     assert "web" not in select(config, ["server/deploy/dev/compose.yaml"])
@@ -158,12 +162,20 @@ def test_core_scripts_run_the_core_pipeline() -> None:
     assert set(select(config, ["tools/ci/android-env.sh"])) == {"core", "tools"}
 
 
-def test_dev_environment_changes_run_the_core_pipeline() -> None:
-    # core's devserver job tests the Matrix client against the dev server.
+def test_both_sides_run_the_core_library_against_the_dev_server() -> None:
+    # The core library's devserver tests expect what the modules do.
     config = load_config()
-    assert "core" in set(select(config, ["tools/dev/env.sh"]))
-    assert "core" in set(select(config, ["server/deploy/dev/compose.yaml"]))
-    assert "core" not in set(select(config, ["server/synapse-modules/usir_synapse/module.py"]))
+    for path in (
+        "core/usir-community/tests/devserver.rs",
+        "server/synapse-modules/usir_synapse/community/joins.py",
+        "tools/dev/env.sh",
+        "server/deploy/dev/compose.yaml",
+    ):
+        assert "integration" in select(config, [path]), path
+    assert "integration" not in select(config, ["server/synapse-modules/tests/community/test_joins.py"])
+    # The rest of the core pipeline has nothing to do with the server.
+    assert "core" not in select(config, ["server/synapse-modules/usir_synapse/module.py"])
+    assert "core" not in select(config, ["server/deploy/dev/compose.yaml"])
 
 
 def test_the_dev_configs_are_checked_against_the_baseline() -> None:
@@ -238,9 +250,10 @@ def test_a_run_on_main_covers_the_commits_whose_run_was_dropped(
     # On its own the last push needs no pipeline.
     assert changes.main(["--base", f"{head}^", "--head", head, "--list"]) == 0
     assert capsys.readouterr().out.split() == []
-    assert _since_green(tmp_path, [green, first], head, capsys) == ["core", "app"]
+    dropped = select(load_config(), ["core/usir-dm/src/lib.rs"])
+    assert _since_green(tmp_path, [green, first], head, capsys) == dropped
     # The head itself does not count: a second run of it looks at the same changes.
-    assert _since_green(tmp_path, [head, green, first], head, capsys) == ["core", "app"]
+    assert _since_green(tmp_path, [head, green, first], head, capsys) == dropped
 
 
 def test_only_a_green_commit_in_the_history_counts(
