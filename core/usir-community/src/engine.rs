@@ -38,7 +38,10 @@
 //! One operation runs at a time, so that reading a space never overwrites a
 //! change that a sync item brought meanwhile. [`Engine::handle`] may wait
 //! out rate limits, so it should run on the engine's own subscription to the
-//! gateway, where it holds up no other module.
+//! gateway, where it holds up no other module. Batches of channel
+//! invitations, which can take minutes, run one at a time among themselves
+//! and beside the operations: they hold up neither the sync nor what the
+//! user does meanwhile.
 //!
 //! For the owner and admins it lists the applications, approves and
 //! rejects them, invites people and completes the channel invitations the
@@ -59,6 +62,12 @@
 //! notes' promise (`docs/privacy/points.md`, 二.3) that such an account reads
 //! only what comes after it.
 //!
+//! Approving, inviting and completing can take minutes: a channel's
+//! earlier messages mean a bundle of keys to upload, and the server may ask
+//! to wait. They tell a [`Reporter`] how far they have come, and stop when
+//! that asks, with `ErrorKind::Cancelled`. What went out stays; this device
+//! then no longer goes on with the member, so that an admin decides again.
+//!
 //! An applicant learns how an application ended from the community's
 //! server: Matrix tells only the servers in the space, so the server's
 //! service account sends `org.usir.community.application_closed` (C4) to
@@ -78,7 +87,8 @@ use std::fmt::Write as _;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
-use futures::lock::Mutex as OpLock;
+use futures::future::{Either, select};
+use futures::lock::{Mutex as OpLock, MutexGuard as OpGuard};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use usir_types::archive::Mutation;
@@ -89,9 +99,9 @@ use usir_types::{
 };
 
 use crate::events::{self, ApplicationClosed, ApplicationOutcome, ChannelKind, PendingInvite};
-use crate::flows::{self, Sent};
+use crate::flows::{self, Batch, Reporter, Sent, Step};
 use crate::invites::{self, InviteDecision, ListedChannel, Membership, PlannedInvite, Waiting};
-use crate::retry::{RetryPolicy, RetryStats, with_retries};
+use crate::retry::{RetryPolicy, with_retries};
 use crate::roles::Action;
 use crate::view::{
     self, Application, ChannelAccess, ChannelState, CommunityRef, CommunityView, Context, JoinedVia, MemberEntry,
@@ -356,6 +366,13 @@ struct Inviting {
     waiting: Vec<PendingInvite>,
 }
 
+impl Inviting {
+    /// The invitations the entry `entry` of the waiting list names.
+    fn waited_for(&self, entry: &PendingInvite) -> Vec<PlannedInvite> {
+        invites::invites_for_waiting(&self.order, entry, self.history_visible)
+    }
+}
+
 /// A member whose channel invitations this device goes on with.
 struct GoOn {
     /// When.
@@ -366,6 +383,21 @@ struct GoOn {
     since: Timestamp,
     space: RoomId,
     user: UserId,
+}
+
+/// Why the channel invitations of a member stop who left the community, or
+/// was removed or banned, while they went out.
+fn gone() -> UsirError {
+    UsirError::not_found("the member is no longer in the community")
+}
+
+/// The outcome of a batch: what was sent, or `ErrorKind::Cancelled` if its
+/// [`Reporter`] stopped it.
+fn unless_cancelled(sent: Sent) -> Result<Sent> {
+    match sent.stopped {
+        Some((_, error)) if error.kind == ErrorKind::Cancelled => Err(error),
+        _ => Ok(sent),
+    }
 }
 
 /// Whether an invitation that failed this way would fail for every later
@@ -411,6 +443,10 @@ pub struct Engine {
     inner: Mutex<Inner>,
     /// One operation at a time.
     ops: OpLock<()>,
+    /// One batch of invitations at a time, so that two of them never send
+    /// the same invitation. A batch takes [`Self::ops`] only to note
+    /// something, never the other way round.
+    batches: OpLock<()>,
 }
 
 impl Engine {
@@ -431,11 +467,21 @@ impl Engine {
             me,
             inner: Mutex::new(Inner::default()),
             ops: OpLock::new(()),
+            batches: OpLock::new(()),
         }
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
         self.inner.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// The turn of a batch of invitations: once the batches before it are
+    /// done, unless it is cancelled while it waits for them.
+    async fn turn(&self, reporter: &dyn Reporter) -> Result<OpGuard<'_, ()>> {
+        match select(self.batches.lock(), reporter.cancelled()).await {
+            Either::Left((turn, _)) => Ok(turn),
+            Either::Right(_) => Err(flows::cancelled()),
+        }
     }
 
     // -- operations -----------------------------------------------------------
@@ -496,12 +542,9 @@ impl Engine {
         let _op = self.ops.lock().await;
         let space = community.space_id.clone();
         let via = [community.server_name.clone()];
-        with_retries(
-            self.clock.as_ref(),
-            &RetryPolicy::INVITATIONS,
-            || self.matrix.join_via(&space, &via),
-            |_, _| {},
-        )
+        with_retries(self.clock.as_ref(), &RetryPolicy::INVITATIONS, || {
+            self.matrix.join_via(&space, &via)
+        })
         .await?;
         self.follow(community);
         self.set_own_space_membership(&space, Membership::Join);
@@ -519,12 +562,9 @@ impl Engine {
         let _op = self.ops.lock().await;
         let space = community.space_id.clone();
         let via = [community.server_name.clone()];
-        with_retries(
-            self.clock.as_ref(),
-            &RetryPolicy::INVITATIONS,
-            || self.matrix.knock(&space, &via, answer),
-            |_, _| {},
-        )
+        with_retries(self.clock.as_ref(), &RetryPolicy::INVITATIONS, || {
+            self.matrix.knock(&space, &via, answer)
+        })
         .await?;
         self.follow(community);
         self.set_own_space_membership(&space, Membership::Knock);
@@ -564,14 +604,16 @@ impl Engine {
     /// Approves `user`'s application: invites them into the space, then into
     /// every channel in approval order, announcements and group files
     /// first, each with the keys of its earlier messages ([`Self::invite`]).
-    /// For the owner and admins of a community that asks for approval.
-    pub async fn approve(&self, space: &RoomId, user: &UserId) -> Result<Sent> {
-        let _op = self.ops.lock().await;
+    /// Cancelled before the invitation into the space went out, it leaves
+    /// the application waiting. For the owner and admins of a community that
+    /// asks for approval.
+    pub async fn approve(&self, space: &RoomId, user: &UserId, reporter: &dyn Reporter) -> Result<Sent> {
+        let _turn = self.turn(reporter).await?;
         let plan = self.inviting(space, Action::ReviewApplications, Some(user))?;
         if plan.target != Some(Membership::Knock) {
             return Err(UsirError::not_found("no application from this account"));
         }
-        self.invite_everywhere(space, user, &plan).await
+        self.invite_everywhere(space, user, &plan, reporter).await
     }
 
     /// Rejects `user`'s application: the knock is withdrawn, with `reason`
@@ -583,12 +625,9 @@ impl Engine {
         if plan.target != Some(Membership::Knock) {
             return Err(UsirError::not_found("no application from this account"));
         }
-        with_retries(
-            self.clock.as_ref(),
-            &RetryPolicy::INVITATIONS,
-            || self.matrix.kick(space, user, reason),
-            |_, _| {},
-        )
+        with_retries(self.clock.as_ref(), &RetryPolicy::INVITATIONS, || {
+            self.matrix.kick(space, user, reason)
+        })
         .await?;
         Ok(())
     }
@@ -605,19 +644,28 @@ impl Engine {
     /// list for [`Self::complete_invites`]. In an open community the
     /// reconciler or the member's own app takes care of the channels.
     ///
+    /// The batch also stops once the account is out of the space again: it
+    /// withdrew, left or was banned meanwhile.
+    ///
+    /// `reporter` hears of every invitation, the one into the space
+    /// included; those not needed, into channels the account is in already,
+    /// count as dealt with. When it cancels the batch, the call fails with
+    /// `ErrorKind::Cancelled` and this device does not go on with the rest
+    /// on its own.
+    ///
     /// The caller checks the account first by WP4's identity rules
     /// (`contracts/formats/identity.md`), as for a direct chat: no
     /// invitation where the check refuses, and only after the user
     /// confirmed where it asks.
-    pub async fn invite(&self, space: &RoomId, user: &UserId) -> Result<Sent> {
-        let _op = self.ops.lock().await;
+    pub async fn invite(&self, space: &RoomId, user: &UserId, reporter: &dyn Reporter) -> Result<Sent> {
+        let _turn = self.turn(reporter).await?;
         let plan = self.inviting(space, Action::Invite, Some(user))?;
         match plan.target {
             Some(Membership::Join) => return Err(UsirError::invalid_input("already a member")),
             Some(Membership::Ban) => return Err(UsirError::invalid_input("banned from the community")),
             _ => {}
         }
-        self.invite_everywhere(space, user, &plan).await
+        self.invite_everywhere(space, user, &plan, reporter).await
     }
 
     /// Sends the channel invitations that `users` still wait for in an
@@ -630,26 +678,45 @@ impl Engine {
     /// network, rate limits, a spent budget of system files. What did not
     /// go out this device goes on with on its own, as for its approvals.
     ///
+    /// `reporter` hears of the invitations of all of them together; those
+    /// that went out meanwhile count as dealt with. When it cancels the
+    /// batch, the call fails with `ErrorKind::Cancelled`: the members before
+    /// are complete, this device does not go on with the one it was at, and
+    /// those after stay as they were.
+    ///
     /// The app does not do this unasked for members another device
     /// approved: the server says who waits, and the operator of the
     /// community's server can put on the list an account it let in itself,
     /// in the owner's name if it likes. The admin who completes knows the
     /// member or asked whoever approved them.
-    pub async fn complete_invites(&self, space: &RoomId, users: &[UserId]) -> Result<Vec<(UserId, Sent)>> {
-        let _op = self.ops.lock().await;
+    pub async fn complete_invites(
+        &self,
+        space: &RoomId,
+        users: &[UserId],
+        reporter: &dyn Reporter,
+    ) -> Result<Vec<(UserId, Sent)>> {
+        let _turn = self.turn(reporter).await?;
         let plan = self.inviting(space, Action::CompleteInvites, None)?;
+        let chosen: Vec<(&UserId, Vec<PlannedInvite>)> = plan
+            .waiting
+            .iter()
+            .filter(|e| e.user_id != self.me && users.contains(&e.user_id))
+            .map(|e| (&e.user_id, plan.waited_for(e)))
+            .filter(|(_, named)| !named.is_empty())
+            .collect();
+        let total = chosen.iter().map(|(_, named)| named.len()).sum();
+        let mut batch = Batch::new(self.clock.as_ref(), reporter, total);
         let mut out = Vec::new();
-        for entry in plan.waiting.iter().filter(|e| users.contains(&e.user_id)) {
-            if entry.user_id == self.me
-                || invites::invites_for_waiting(&plan.order, entry, plan.history_visible).is_empty()
-            {
-                continue;
+        for (user, named) in chosen {
+            if reporter.is_cancelled() {
+                return Err(flows::cancelled());
             }
-            self.start_inviting(space, &entry.user_id).await?;
-            let sent = self.complete_member(&entry.user_id, &plan, entry).await;
-            self.end_batch(space, &entry.user_id, &sent).await?;
+            self.start_inviting(space, user).await?;
+            let sent = self.complete_member(space, user, named, &plan, &mut batch).await;
+            self.end_batch(space, user, &sent).await?;
+            let sent = unless_cancelled(sent)?;
             let stop = sent.stopped.as_ref().is_some_and(|(_, e)| stops_every_invitation(e));
-            out.push((entry.user_id.clone(), sent));
+            out.push((user.clone(), sent));
             if stop {
                 break;
             }
@@ -679,11 +746,20 @@ impl Engine {
     /// started for members the waiting list still names: after a restart
     /// straight away, a minute after the network or the rate limits stopped
     /// them, after midnight UTC when the budget of system files was spent,
-    /// and after a wait that doubles up to a day for other reasons. Run it
-    /// at [`Engine::next_deadline`].
+    /// and after a wait that doubles up to a day for other reasons. While
+    /// another batch of invitations runs it leaves those to a later call.
+    /// Run it at [`Engine::next_deadline`]; the invitations can take
+    /// minutes, during which [`Engine::handle`] may run beside it.
     pub async fn tick(&self) -> Result<Vec<Update>> {
-        let _op = self.ops.lock().await;
         let now = self.clock.now();
+        let mut updates = self.catch_up_all(now).await?;
+        updates.extend(self.go_on_inviting(now).await?);
+        Ok(dedup(updates))
+    }
+
+    /// The part of [`Self::tick`] about the member's own channels.
+    async fn catch_up_all(&self, now: Timestamp) -> Result<Vec<Update>> {
+        let _op = self.ops.lock().await;
         let mut updates = Vec::new();
         let retry = {
             let mut inner = self.lock();
@@ -723,17 +799,23 @@ impl Engine {
             self.persist(&space).await?;
             updates.push(Update::Changed(space));
         }
-        updates.extend(self.go_on_inviting(now).await?);
         updates.extend(self.retry_closings(now).await?);
-        Ok(dedup(updates))
+        Ok(updates)
     }
 
     /// When [`Engine::tick`] has something to do next: the earliest 24-hour
-    /// fallback, retry or invitation to go on with, still ahead or due.
+    /// fallback, retry or invitation to go on with, still ahead or due. It
+    /// changes with every call of the engine and once a batch of invitations
+    /// ends, during which the invitations to go on with do not count.
     pub fn next_deadline(&self) -> Option<Timestamp> {
         let now = self.clock.now();
+        let idle = self.batches.try_lock().is_some();
         let inner = self.lock();
-        let inviting = Self::inviting_deadlines(&inner, &self.me);
+        let inviting = if idle {
+            Self::inviting_deadlines(&inner, &self.me)
+        } else {
+            Vec::new()
+        };
         inner
             .followed
             .iter()
@@ -965,12 +1047,9 @@ impl Engine {
 
     /// Accepts an invitation; false if it did not work.
     async fn accept(&self, room: &RoomId) -> bool {
-        let joined = with_retries(
-            self.clock.as_ref(),
-            &RetryPolicy::INVITATIONS,
-            || self.matrix.join(room),
-            |_, _| {},
-        )
+        let joined = with_retries(self.clock.as_ref(), &RetryPolicy::INVITATIONS, || {
+            self.matrix.join(room)
+        })
         .await;
         let now = self.clock.now();
         let mut inner = self.lock();
@@ -1528,33 +1607,36 @@ impl Engine {
 
     /// Invites `user` into the space unless already invited, then, in an
     /// encrypted community, into the channels.
-    async fn invite_everywhere(&self, space: &RoomId, user: &UserId, plan: &Inviting) -> Result<Sent> {
-        if plan.target != Some(Membership::Invite) {
-            with_retries(
-                self.clock.as_ref(),
-                &RetryPolicy::INVITATIONS,
-                || self.matrix.invite(space, user),
-                |_, _| {},
-            )
-            .await?;
+    async fn invite_everywhere(
+        &self,
+        space: &RoomId,
+        user: &UserId,
+        plan: &Inviting,
+        reporter: &dyn Reporter,
+    ) -> Result<Sent> {
+        let channels: &[ListedChannel] = if plan.encrypted { &plan.order } else { &[] };
+        let mut batch = Batch::new(self.clock.as_ref(), reporter, 1 + channels.len());
+        if plan.target == Some(Membership::Invite) {
+            batch.advance(Step::Space, 1);
+        } else {
+            batch.send(Step::Space, || self.matrix.invite(space, user)).await?;
         }
         if !plan.encrypted {
-            return Ok(Sent {
-                invited: Vec::new(),
-                stopped: None,
-                waits: RetryStats::default(),
-            });
+            return Ok(Sent::default());
         }
         // From here on this device sees the channel invitations through,
         // also if the app stops halfway.
         self.start_inviting(space, user).await?;
         // From an earlier membership the account may still be in a channel,
         // invited or banned there; a channel it left before counts as none.
-        let memberships = self.channel_memberships(user, &plan.order).await;
-        let planned = invites::invites_to_send(&plan.order, &memberships, plan.history_visible);
-        let sent = self.send_planned(user, &planned, plan.retention_days).await;
+        let memberships = self.channel_memberships(user, channels).await;
+        let planned = invites::invites_to_send(channels, &memberships, plan.history_visible);
+        batch.advance(Step::Channels, channels.len() - planned.len());
+        let sent = self
+            .send_planned(space, user, &planned, plan.retention_days, &mut batch)
+            .await;
         self.end_batch(space, user, &sent).await?;
-        Ok(sent)
+        unless_cancelled(sent)
     }
 
     /// The memberships of `user` in `channels` that rule out a new
@@ -1578,23 +1660,42 @@ impl Engine {
         memberships
     }
 
-    /// Sends the invitations the waiting-list entry `entry` names, leaving
-    /// out those that went out meanwhile: the list lags behind the
-    /// invitations.
-    async fn complete_member(&self, user: &UserId, plan: &Inviting, entry: &PendingInvite) -> Sent {
-        let named = invites::invites_for_waiting(&plan.order, entry, plan.history_visible);
+    /// Sends the invitations `named` that the waiting list names for `user`
+    /// ([`Inviting::waited_for`]), leaving out those that went out
+    /// meanwhile: the list lags behind the invitations.
+    async fn complete_member(
+        &self,
+        space: &RoomId,
+        user: &UserId,
+        named: Vec<PlannedInvite>,
+        plan: &Inviting,
+        batch: &mut Batch<'_>,
+    ) -> Sent {
         let channels: Vec<ListedChannel> = named.iter().map(|p| p.channel.clone()).collect();
         let out = self.channel_memberships(user, &channels).await;
         let planned: Vec<PlannedInvite> = named
             .into_iter()
             .filter(|p| !out.contains_key(&p.channel.room))
             .collect();
-        self.send_planned(user, &planned, plan.retention_days).await
+        batch.advance(Step::Channels, channels.len() - planned.len());
+        self.send_planned(space, user, &planned, plan.retention_days, batch)
+            .await
+    }
+
+    /// Whether this device sees `user`'s channel invitations in `space`
+    /// through: from [`Self::start_inviting`] until they are all out, or
+    /// the member is out of the space.
+    fn sees_through(&self, space: &RoomId, user: &UserId) -> bool {
+        self.lock()
+            .followed
+            .get(space)
+            .is_some_and(|f| f.inviting.contains_key(user))
     }
 
     /// Notes that this device sees `user`'s channel invitations in `space`
     /// through, from now on unless it already did.
     async fn start_inviting(&self, space: &RoomId, user: &UserId) -> Result<()> {
+        let _op = self.ops.lock().await;
         let now = self.clock.now();
         let added = {
             let mut inner = self.lock();
@@ -1610,48 +1711,48 @@ impl Engine {
         Ok(())
     }
 
-    /// Notes how a batch of `user`'s channel invitations ended: all out, or
-    /// when this device goes on. A stop that would stop every member puts
-    /// off all of them: a minute for the network and the rate limits, until
-    /// the next day's budget for a refused key bundle. Other stops, and
+    /// Notes how a batch of `user`'s channel invitations ended. All out,
+    /// cancelled, or the member out of the space: this device is done with
+    /// them. Otherwise it goes on later. A stop that would stop every member
+    /// puts off all of them: a minute for the network and the rate limits,
+    /// until the next day's budget for a refused key bundle. Other stops, and
     /// refused bundles, count against the member: each one in a row doubles
     /// its wait, and it goes after the others when they are due together.
     async fn end_batch(&self, space: &RoomId, user: &UserId, sent: &Sent) -> Result<()> {
+        let _op = self.ops.lock().await;
         let now = self.clock.now();
-        let done = {
-            let mut inner = self.lock();
-            let key = (space.clone(), user.clone());
-            match &sent.stopped {
-                None => {
-                    inner.backoff.remove(&key);
-                    inner
-                        .followed
-                        .get_mut(space)
-                        .is_some_and(|f| f.inviting.remove(user).is_some())
-                }
-                Some((_, error)) if passes_soon(error) => {
-                    let at = now.saturating_add(RETRY_AFTER);
-                    inner.continue_after = Some(inner.continue_after.map_or(at, |t| t.max(at)));
-                    false
-                }
-                Some((_, error)) => {
-                    let stops = inner.backoff.get(&key).map_or(0, |(n, _)| *n).saturating_add(1);
-                    let mut at = now.saturating_add(backoff(stops));
-                    if over_budget(error) {
-                        let spread_ms = u64::try_from(NEXT_DAY_SPREAD.as_millis()).unwrap_or(u64::MAX).max(1);
-                        let spread = Duration::from_millis(self.rng.next_u64() % spread_ms);
-                        let day = next_budget_day(now).saturating_add(spread);
-                        inner.continue_after = Some(inner.continue_after.map_or(day, |t| t.max(day)));
-                        at = at.max(day);
-                    }
-                    inner.backoff.insert(key, (stops, at));
-                    false
-                }
+        let key = (space.clone(), user.clone());
+        let goes_on = |error: &UsirError| error.kind != ErrorKind::Cancelled && self.sees_through(space, user);
+        let Some((_, error)) = sent.stopped.as_ref().filter(|(_, error)| goes_on(error)) else {
+            let noted = {
+                let mut inner = self.lock();
+                inner.backoff.remove(&key);
+                inner
+                    .followed
+                    .get_mut(space)
+                    .is_some_and(|f| f.inviting.remove(user).is_some())
+            };
+            if noted {
+                self.persist(space).await?;
             }
+            return Ok(());
         };
-        if done {
-            self.persist(space).await?;
+        let mut inner = self.lock();
+        if passes_soon(error) {
+            let at = now.saturating_add(RETRY_AFTER);
+            inner.continue_after = Some(inner.continue_after.map_or(at, |t| t.max(at)));
+            return Ok(());
         }
+        let stops = inner.backoff.get(&key).map_or(0, |(n, _)| *n).saturating_add(1);
+        let mut at = now.saturating_add(backoff(stops));
+        if over_budget(error) {
+            let spread_ms = u64::try_from(NEXT_DAY_SPREAD.as_millis()).unwrap_or(u64::MAX).max(1);
+            let spread = Duration::from_millis(self.rng.next_u64() % spread_ms);
+            let day = next_budget_day(now).saturating_add(spread);
+            inner.continue_after = Some(inner.continue_after.map_or(day, |t| t.max(day)));
+            at = at.max(day);
+        }
+        inner.backoff.insert(key, (stops, at));
         Ok(())
     }
 
@@ -1689,29 +1790,39 @@ impl Engine {
         out
     }
 
-    /// Goes on with the channel invitations due now ([`Self::tick`]), the
-    /// members that stopped least often first, and forgets the members it
-    /// started on more than [`CONTINUE_FOR`] ago.
-    async fn go_on_inviting(&self, now: Timestamp) -> Result<Vec<Update>> {
-        let (mut due, expired) = {
+    /// Forgets the members this device started on more than [`CONTINUE_FOR`]
+    /// ago.
+    async fn let_go(&self, now: Timestamp) -> Result<()> {
+        let _op = self.ops.lock().await;
+        let expired: Vec<RoomId> = {
             let mut inner = self.lock();
-            let mut expired = Vec::new();
-            for (space, f) in &mut inner.followed {
-                let before = f.inviting.len();
-                f.inviting.retain(|_, since| since.saturating_add(CONTINUE_FOR) > now);
-                if f.inviting.len() < before {
-                    expired.push(space.clone());
-                }
-            }
-            let due: Vec<GoOn> = Self::inviting_deadlines(&inner, &self.me)
-                .into_iter()
-                .filter(|d| d.at <= now)
-                .collect();
-            (due, expired)
+            inner
+                .followed
+                .iter_mut()
+                .filter_map(|(space, f)| {
+                    let before = f.inviting.len();
+                    f.inviting.retain(|_, since| since.saturating_add(CONTINUE_FOR) > now);
+                    (f.inviting.len() < before).then(|| space.clone())
+                })
+                .collect()
         };
         for space in &expired {
             self.persist(space).await?;
         }
+        Ok(())
+    }
+
+    /// Goes on with the channel invitations due now ([`Self::tick`]), the
+    /// members that stopped least often first, unless another batch runs.
+    async fn go_on_inviting(&self, now: Timestamp) -> Result<Vec<Update>> {
+        self.let_go(now).await?;
+        let Some(_turn) = self.batches.try_lock() else {
+            return Ok(Vec::new());
+        };
+        let mut due: Vec<GoOn> = Self::inviting_deadlines(&self.lock(), &self.me)
+            .into_iter()
+            .filter(|d| d.at <= now)
+            .collect();
         due.sort_by(|a, b| (a.stops, a.since, &a.user).cmp(&(b.stops, b.since, &b.user)));
         let mut updates = Vec::new();
         for d in due {
@@ -1721,7 +1832,9 @@ impl Engine {
             let Some(entry) = plan.waiting.iter().find(|e| e.user_id == d.user) else {
                 continue;
             };
-            let sent = self.complete_member(&d.user, &plan, entry).await;
+            let named = plan.waited_for(entry);
+            let mut batch = Batch::new(self.clock.as_ref(), &(), named.len());
+            let sent = self.complete_member(&d.space, &d.user, named, &plan, &mut batch).await;
             self.end_batch(&d.space, &d.user, &sent).await?;
             updates.push(Update::Changed(d.space.clone()));
             if sent.stopped.as_ref().is_some_and(|(_, e)| stops_every_invitation(e)) {
@@ -1734,31 +1847,38 @@ impl Engine {
     /// Sends planned channel invitations to `user`: with the keys of every
     /// earlier message in announcements and group files, of the retention
     /// period in chat channels, or plain where the plan hands over nothing.
-    async fn send_planned(&self, user: &UserId, planned: &[PlannedInvite], retention_days: u32) -> Sent {
+    /// Stops once `user` is out of the space ([`gone`]).
+    async fn send_planned(
+        &self,
+        space: &RoomId,
+        user: &UserId,
+        planned: &[PlannedInvite],
+        retention_days: u32,
+        batch: &mut Batch<'_>,
+    ) -> Sent {
         let retention = Duration::from_secs(u64::from(retention_days) * 24 * 60 * 60);
         let chat_since = self.clock.now().saturating_sub(retention);
-        flows::send_invites(
-            self.clock.as_ref(),
-            planned,
-            |p| {
-                let (matrix, room, user) = (self.matrix.clone(), p.channel.room.clone(), user.clone());
-                let share = p.share_history;
-                let since = match p.channel.kind {
-                    ChannelKind::Chat => chat_since,
-                    ChannelKind::Announcement | ChannelKind::Files => Timestamp::from_millis(0),
-                };
-                async move {
-                    if !share {
-                        return matrix.invite(&room, &user).await;
-                    }
-                    if matrix.key_rule(&room).is_none() {
-                        let _ = matrix.set_key_rule(&room, KeyRule::Community).await;
-                    }
-                    matrix.invite_with_history(&room, &user, since).await
+        flows::send_invites(batch, planned, |p| {
+            let wanted = self.sees_through(space, user);
+            let (matrix, room, user) = (self.matrix.clone(), p.channel.room.clone(), user.clone());
+            let share = p.share_history;
+            let since = match p.channel.kind {
+                ChannelKind::Chat => chat_since,
+                ChannelKind::Announcement | ChannelKind::Files => Timestamp::from_millis(0),
+            };
+            async move {
+                if !wanted {
+                    return Err(gone());
                 }
-            },
-            |_| {},
-        )
+                if !share {
+                    return matrix.invite(&room, &user).await;
+                }
+                if matrix.key_rule(&room).is_none() {
+                    let _ = matrix.set_key_rule(&room, KeyRule::Community).await;
+                }
+                matrix.invite_with_history(&room, &user, since).await
+            }
+        })
         .await
     }
 

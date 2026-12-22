@@ -629,7 +629,11 @@ async fn approve(approver: &Device, applicant: &Device, community: &CommunityRef
                 .is_some_and(|a| a.iter().any(|a| a.user_id == applicant.id))
         })
         .await;
-    let sent = approver.engine.approve(space, &applicant.id).await.expect("approve");
+    let sent = approver
+        .engine
+        .approve(space, &applicant.id, &())
+        .await
+        .expect("approve");
     assert!(sent.stopped.is_none(), "{sent:?}");
     // Announcements and group files first.
     assert_eq!(sent.invited, ["announcements", "files", "general"]);
@@ -686,7 +690,7 @@ fn an_application_from_the_other_server_is_approved() {
         // Approving invites into the space, then into every channel with
         // the keys of its earlier messages; the applicant's app accepts
         // them all and reads what was said before.
-        let sent = owner.engine.approve(&space, &applicant.id).await.expect("approve");
+        let sent = owner.engine.approve(&space, &applicant.id, &()).await.expect("approve");
         assert!(sent.stopped.is_none(), "{sent:?}");
         assert_eq!(sent.invited, ["announcements", "files", "general"]);
         let view = applicant
@@ -884,7 +888,7 @@ fn an_admin_who_joined_later_completes_the_invitations_with_the_history() {
         // took when he joined.
         let done = bob
             .engine
-            .complete_invites(&space, std::slice::from_ref(&carol.id))
+            .complete_invites(&space, std::slice::from_ref(&carol.id), &())
             .await
             .expect("complete the invitations");
         assert_eq!(done.len(), 1, "{done:?}");
@@ -930,7 +934,7 @@ fn an_approval_cut_off_midway_goes_on_after_a_restart() {
 
         // The network goes after announcements.
         owner.cut_off_after(1).await;
-        let sent = owner.engine.approve(&space, &carol.id).await.expect("approve");
+        let sent = owner.engine.approve(&space, &carol.id, &()).await.expect("approve");
         assert_eq!(sent.invited, ["announcements"], "{sent:?}");
         let (key, error) = sent.stopped.expect("stopped");
         assert_eq!((key.as_str(), error.kind), ("files", ErrorKind::Network));
