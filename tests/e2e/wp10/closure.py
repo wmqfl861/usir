@@ -92,7 +92,7 @@ def found(space, want, tries=60):
 def rooms_of_hs1():
     """How many rooms hs1 has, and how many of them are of erin's community."""
     ids = ", ".join(f"'{room}'" for room in (space1, general1))
-    counts = f"SELECT count(*), count(*) FILTER (WHERE room_id IN ({ids})) FROM rooms"
+    counts = f"SELECT count(*), count(*) FILTER (WHERE room_id IN ({ids})) FROM rooms"  # noqa: S608
     found = re.search(r"(\d+) *\| *(\d+)", psql("hs1-db", "synapse", "synapse", counts))
     return int(found[1]), int(found[2])
 
