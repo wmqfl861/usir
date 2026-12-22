@@ -145,10 +145,6 @@ class JoinLimits:
         room = classify_copy(room_id, state, self._rooms.server_name)
         return room is not None and room.kind is RoomKind.SPACE
 
-    async def _members(self, space_id: str) -> int:
-        """The joined members of a community of this server, without the service account."""
-        return await self._rooms.joined(space_id) - 1
-
     # -- layer 1 --------------------------------------------------------------
 
     async def check_join(
@@ -171,7 +167,8 @@ class JoinLimits:
 
     async def check_room(self, space_id: str) -> None:
         """Someone is to join, or be invited to, a community of this server."""
-        if await self._members(space_id) >= (most := self._max_members()):
+        most = self._max_members()
+        if await self._rooms.member_count(space_id) >= most:
             raise Exceeded("members", most).error()
 
     async def check_create(self, owner: str) -> None:
@@ -231,7 +228,7 @@ class JoinLimits:
         in which this server stored the joins: another server can make up times and
         depths. Reads every member only when there are too many."""
         most = self._max_members()
-        if await self._members(change.room_id) <= most:
+        if await self._rooms.member_count(change.room_id) <= most:
             return False
         members = await self._rooms.state(change.room_id, [(MEMBER, None)])
         before = sum(

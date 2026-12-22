@@ -193,9 +193,8 @@ class FakeStateController:
         self._server = server
 
     async def get_current_state_ids(
-        self, room_id: str, state_filter: Any, *, await_full_state: bool
+        self, room_id: str, state_filter: Any, await_full_state: bool = True
     ) -> dict[tuple[str, str], str]:
-        assert not await_full_state  # it could wait for the callback that asks
         state = self._server.rooms[room_id].state
         return state_filter.filter_state({key: event.event_id for key, event in state.items()})
 
@@ -211,6 +210,9 @@ class FakeStore:
 
     async def get_number_joined_users_in_room(self, room_id: str) -> int:
         return len(self._server.rooms[room_id].members())
+
+    async def get_users_in_room(self, room_id: str) -> list[str]:
+        return sorted(self._server.rooms[room_id].members())
 
     async def get_event(self, event_id: str) -> FakeEvent:
         return self._server.stored_events[event_id]

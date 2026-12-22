@@ -204,9 +204,7 @@ class Community:
             limits=self.limits,
             default_retention_days=lambda: self.retention_days()[0],
         )
-        self.previews = Previews(
-            self.rooms, self.store, ctx.service.user_id, ctx.clock_ms, self.max_members
-        )
+        self.previews = Previews(self.rooms, self.store, self.max_members)
         self.join_info = JoinInfoEndpoint(self.previews, ctx.limiter)
         self.preview = PreviewEndpoint(
             self.previews, ctx.policy, ctx.limiter, ctx.api.server_name, *synapse_fetchers(ctx.api)
