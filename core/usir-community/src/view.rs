@@ -143,6 +143,10 @@ pub struct SpaceState {
     /// again now. See [`Self::had_channel`].
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub past_channels: BTreeSet<RoomId>,
+    /// Rooms that are not the community's although its status lists them;
+    /// see [`Self::disown`]. Not kept: this device finds out again.
+    #[serde(skip)]
+    pub foreign: BTreeSet<RoomId>,
 }
 
 fn membership(content: &Value) -> Option<Membership> {
@@ -231,6 +235,7 @@ impl SpaceState {
                 let before = std::mem::replace(&mut self.status, events::parse_status(c));
                 self.past_channels
                     .extend(before.into_iter().flat_map(|s| s.channels.into_values()));
+                self.strike_foreign();
             }
             events::MUTE => {
                 let target = events::mute_target(&entry.state_key);
@@ -249,13 +254,31 @@ impl SpaceState {
 
     /// Takes the state read anew in place of this one. What this device
     /// saw of the encryption stays, whatever the server shows now: that the
-    /// community is encrypted, and which rooms were its channels.
+    /// community is encrypted, and which rooms were its channels. So does
+    /// which rooms are not.
     pub fn replace(&mut self, new: Self) {
         let old = std::mem::replace(self, new);
         self.seen_encrypted |= old.encrypted();
         self.past_channels.extend(old.past_channels);
         self.past_channels
             .extend(old.status.into_iter().flat_map(|s| s.channels.into_values()));
+        self.foreign.extend(old.foreign);
+        self.strike_foreign();
+    }
+
+    /// `room` is not the community's, whatever its status says now or
+    /// later: another account created it than the space. It no longer
+    /// counts as a channel, nor as one the community had.
+    pub fn disown(&mut self, room: &RoomId) {
+        self.foreign.insert(room.clone());
+        self.strike_foreign();
+    }
+
+    fn strike_foreign(&mut self) {
+        if let Some(status) = &mut self.status {
+            status.channels.retain(|_, room| !self.foreign.contains(room));
+        }
+        self.past_channels.retain(|room| !self.foreign.contains(room));
     }
 
     /// Whether the status lists `room` as a channel, or did since this
@@ -1138,6 +1161,36 @@ mod tests {
         assert_eq!(had(&space), [true; 3]);
         space.replace(SpaceState::default());
         assert_eq!(had(&space), [true; 3]);
+    }
+
+    /// Whatever the status says afterwards, and when the space is read anew.
+    #[test]
+    fn a_disowned_room_is_no_channel_again() {
+        let service = user("usir-service");
+        let status = |channels: serde_json::Value| {
+            entry(
+                events::STATUS,
+                "",
+                &service,
+                json!({ "v": 1, "processed_event_id": "$p", "channels": channels, "rejected": [],
+                        "pending_invites": [], "pending_total": 0 }),
+            )
+        };
+        let (own, other) = (RoomId::new("!own"), RoomId::new("!other"));
+        let both = || status(json!({ "a": own, "b": other }));
+        let mut space = SpaceState::from_entries([both(), both()], None);
+        assert!(space.had_channel(&own) && space.had_channel(&other));
+        space.disown(&other);
+        for _ in 0..2 {
+            assert!(space.had_channel(&own) && !space.had_channel(&other));
+            assert_eq!(space.status.as_ref().unwrap().rooms(), BTreeSet::from([&own]));
+            space.apply(&both());
+        }
+        space.replace(SpaceState::from_entries([both()], None));
+        assert!(space.had_channel(&own) && !space.had_channel(&other));
+        // The archive does not keep it: after a restart the device asks again.
+        let kept: SpaceState = serde_json::from_value(serde_json::to_value(&space).unwrap()).unwrap();
+        assert!(kept.foreign.is_empty() && !kept.had_channel(&other));
     }
 
     #[test]
