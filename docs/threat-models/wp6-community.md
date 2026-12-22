@@ -1,0 +1,103 @@
+# WP6 威胁模型：社群的加密、成员和历史
+
+- 负责方：wp6（配合：wp2、wp3、wp4）
+- 范围：申请后审核和仅限邀请的社群里，频道的消息和加入前的历史发给谁；社群加不加密由谁说了算；哪些房间算这个社群的频道；成员列表、角色、申请和通知哪些可信；App 自己接受哪些邀请。自由加入的社群不加密（R09-02），服务器看得到内容，这里只写怎样不让加密的社群被当成它。私聊见 [WP5 的威胁模型](wp5-dm.md)，账号的身份、设备验证和恢复见 [WP4 的威胁模型](wp4-identity.md)，服务器一侧的权限和对账器由 WP2 负责。
+- 依据：
+  - `docs/adr/0002-community-space-is-the-source-of-truth.md`（社群的空间是唯一依据）、`docs/adr/0008-key-recipient-rules.md`（密钥的收件人）、`docs/adr/0009-history-key-bundles.md`（历史密钥包）
+  - `docs/verification/05-encrypted-history-sharing.md`（加密社群的历史共享），隐私说明的要点 `docs/privacy/points.md` 第二节和第六节
+  - C2 的 `KeyRule`（`core/usir-types/src/matrix.rs`）、C4 的 `org.usir.origin`（建房事件里的出处）、社群引擎 `core/usir-community/src/engine.rs`
+- 日期：2026-12-22。标着“计划”的还没有实现，做完一条改一条。
+
+## 要保护的资产
+
+| 编号 | 资产 | 为什么要紧 |
+| --- | --- | --- |
+| S1 | 加密社群里各频道的消息和文件 | 只有社群成员能看到，服务器运营者看不到（R09-03） |
+| S2 | 加入前的消息的密钥（历史密钥包） | 批准一个人，就把保留期内的聊天和全部群公告、群文件交给他（R06-13） |
+| S3 | “谁能读”看得见：成员列表 | 运营者可以拉进新账号，成员只能靠列表发现（R06-21） |
+| S4 | 社群的状态：加入方式、频道列表、角色、保留期 | 加入方式决定加不加密；频道列表决定 App 自动进哪些房间、把历史交到哪里；角色决定谁能批准 |
+| S5 | 消息和它的作者对得上 | 成员以为是群主说的话，就会照着做 |
+| S6 | 成员的账号 ID | App 不给普通成员看（R07-30） |
+
+## 参与方和信任边界
+
+```text
+成员的 App（usir-community 引擎、usir-matrix 和 matrix-sdk）
+   │  房间密钥、历史密钥包：Olm 加密，设备到设备
+   │  空间和频道的状态、成员、角色、通知：不加密，服务器说了算
+   ▼
+成员自己的服务器 ── 联邦 ── 社群所在的服务器（服务账号 @usir-service、对账器）
+```
+
+- App 和核心库：可信。别人的 App 可能被修改。
+- 服务器，不管是社群所在的还是成员自己的：转交和保存数据可信，内容不可信。空间的状态、成员事件和同步的先后都由它们给；Matrix 事件的签名不给客户端，App 核对不了。例外是房间版本 12 的建房事件，它的哈希就是房间 ID（T4）。
+- 群主和管理员：可以批准、邀请、移出和拉黑；他们的手机持有历史的密钥。
+- 别的社群：成员可以同时在攻击者开的社群里，那个社群的状态由攻击者的服务器写。
+
+## 攻击者和他们的能力
+
+| 编号 | 攻击者 | 能做什么 | 假设做不到的 |
+| --- | --- | --- | --- |
+| A | 服务器运营者：社群所在的、成员或申请人自己的、联邦路上的 | 改写和藏起空间与频道的状态，包括 `m.room.encryption`、加入方式和角色；用服务账号或冒用群主的名义加人、发邀请；给服务账号或自己的用户换上身份、加设备；以自己用户的名义发事件；扣下、延迟事件 | 破解 Olm 和 Megolm，伪造别人设备的加密消息，让两份不同的建房事件得到同一个房间 ID |
+| B | 攻击者开的社群，成员也加入了 | 在自己社群的状态里列出任何房间，包括别的社群的频道和成员的私聊 | 改别的社群的状态 |
+| C | 普通成员，用修改过的 App | 把他本来就能读的转发出去；发伪造的邀请和设备间消息 | 批准别人，改社群的设置 |
+| D | 申请人、陌生人 | 反复申请，建一个像频道一样的房间并发出邀请 | 不经批准拿到密钥 |
+| E | 被移出的人 | 留着移出前的密钥和消息 | 拿到之后的密钥 |
+
+## 威胁、应对和测试
+
+测试在 `core/usir-community/src/engine/tests.rs`（对着 `FakeMatrix`，下面只写名字）、同目录的 `view.rs`、`core/usir-community/tests/devserver.rs`（两台真实的开发服务器）和 `core/usir-testkit/src/matrix/conformance.rs`（“一致性测试”，假实现和真实的服务器都跑）。
+
+| 编号 | 威胁 | 攻击者 | 应对 | 测试 |
+| --- | --- | --- | --- | --- |
+| T1 | 服务器藏起频道的 `m.room.encryption`，让手机把消息的原文发给它 | A | 加不加密由引擎给的 `KeyRule` 决定，不看服务器：加密社群的频道是 `Community`，房间显示不加密时拒绝发送；没有规则的房间什么都不发（WP3 的 #402） | 一致性测试 `rooms_that_must_be_encrypted_never_send_in_the_clear`；引擎设规则：`a_restart_reads_the_archive_and_sets_the_key_rules_again` |
+| T2 | 服务器说这个加密的社群现在是自由加入的，让引擎改成不加密地发 | A | 引擎见过审核、邀请或申请就记进存档，以后服务器怎么说都按加密算（R09-11 本来就不允许改回来）；设置读不出来时也按加密算。自由加入的社群的频道，服务器给出过 `m.room.encryption` 的按加密算 | `a_community_seen_encrypted_never_counts_as_open_again`、`a_community_that_took_an_application_counts_as_encrypted`、`channels_count_as_encrypted_while_the_settings_cannot_be_read`、`an_old_record_does_not_let_the_encryption_be_forgotten`、`an_open_communitys_channel_is_not_always_unencrypted` |
+| T3 | 把加密社群的频道列进一个自由加入的社群，让手机按不加密的发 | A、B | 每个社群列过的频道都记进存档；有过它的社群里只要有一个不能确定是自由加入的，就按加密算，和谁先列出、现在还列不列无关 | `a_channel_moved_into_an_open_community_stays_encrypted`、`a_channel_an_open_community_lists_as_well_stays_encrypted` |
+| T4 | 把不属于这个社群的房间列成频道：列的是私聊，它的规则换成社群的，服务器再加进来的账号读得到之后的消息；列的是别的社群的频道，批准一个人时把那里的历史和成员资格也交给他，退出时把它一起退掉 | A、B | 只有空间的建房者（服务账号）建的房间才算频道，存档里登记过的私聊一律不算。别的划掉：不设规则、不接受邀请、不邀请别人，照着名单加入的马上退出。不知道是谁建的时候，不接受邀请、不交历史、不设规则；存档读不到时分不出私聊，也什么规则都不设。是谁建的以第一次听到的为准：确认过是本社群的频道，服务器以后改口也划不掉（#445 的评审发现）。同一台服务器上两个社群都列过的频道，谁也不能从这台手机邀请人。已经是 `Direct` 的规则引擎永远不改。计划：App 自己核对建房者和归属（见“三件必须写明的事”第一件） | `a_direct_chat_listed_as_a_channel_keeps_its_rule`、`a_direct_chat_is_no_channel_whoever_is_said_to_have_created_it`、`a_direct_chat_new_in_the_archive_is_no_channel_either`、`no_key_rule_is_set_while_the_archive_cannot_be_read`、`a_server_that_changes_its_word_takes_no_channel_from_its_community`、`an_approval_gives_nothing_of_a_channel_whose_creator_changes`、`an_approval_gives_nothing_of_another_communitys_channel`、`an_approval_stops_at_a_channel_of_unknown_origin`、`leaving_a_community_leaves_no_other_ones_channel`、`a_room_is_left_again_once_it_turns_out_to_be_someone_elses`、`an_invitation_to_someone_elses_room_is_not_accepted_though_listed` |
+| T5 | 给服务账号造一台带密钥的设备，让它收到房间密钥或历史 | A | `KeyRule::Community` 不把密钥给建房者，历史密钥包也不给；它有设备时告警，界面提示 | 一致性测试 `community_creators_never_get_room_keys`、`history_invites_need_a_community_rule`；`key_rule_alerts_reach_the_user` |
+| T6 | 用服务账号或冒用群主的名义，把一个账号拉进社群 | A | 拦不住：它能解开此后的消息（R2）。成员列表里看得见；只被邀请、还没加入的也列出来，因为从邀请起就给它密钥。现在只有用户自己被移出或拉黑时，会标明“由服务器运营者执行”；别人的成员变动也标明，放在第三阶段 | `ordinary_members_get_handles_and_no_account_ids`、`an_approved_applicant_is_listed_as_invited_until_they_join`；`view.rs` 的 `those_invited_are_listed_after_the_members`、`removals_without_an_admin_cause_are_the_operators` |
+| T7 | 拉进来的账号再骗到加入前的历史 | A | 历史只在批准、邀请和补交时交出。App 只自动接着发本机批准或邀请过的人；对账器的等待名单是服务器给的，别的设备批准的人要管理员在界面上确认后才补交（项目方 2026-12-19 的决定） | `admins_complete_what_another_device_started_only_when_asked`、`an_admin_who_is_no_longer_one_stops_going_on` |
+| T8 | 批准的那一刻，申请人自己的服务器换上它的身份和设备，拿走交给申请人的历史。不用拉人，成员列表里看到的就是那个真的申请人 | A | 现在挡不住（R4）。计划：密钥身份的账号 ID 就是公钥，批准和邀请之前按 WP4 的规则核对（`check_contact`、`action`），历史只发给核对过的主公钥签过的设备（WP3 给 `invite_with_history` 加期望的主公钥）；常规账号没有东西可以核对 | 计划 |
+| T9 | 只把账号放进某个频道，不放进空间：能解开之后的消息，却不在成员列表里 | A | 现在挡不住（R3）。计划（和 WP3 定了做法）：密钥只给在空间里已加入或被邀请的频道成员，名单和界面显示的是同一份数据，多出来的账号告警 | 计划 |
+| T10 | 伪造频道或空间的邀请，让 App 自动进去 | C、D | 只自动接受两种：已加入的空间列出、而且是它的建房者建的频道，申请过的那个空间。别的都由用户决定 | `invitations_to_rooms_the_space_does_not_list_are_left_to_the_user`、`channel_invitations_need_the_space`、`an_invitation_to_a_channel_waits_until_its_creator_is_known` |
+| T11 | 伪造“申请被拒绝”“社群已解散”的通知，让用户放弃申请 | C、D | 通知只认空间的建房者，而且它在社群的服务器上；只对当前这次申请，每个事件一次 | `notices_that_cannot_be_checked_change_nothing`、`a_notice_about_an_earlier_application_is_ignored`、`the_space_creator_counts_only_on_the_community_server` |
+| T12 | 不是管理员的人批准申请或交出历史 | A、C | 引擎只让群主和管理员批准、邀请和补交，申请不在了就不批准；服务器和对账器各自再查一遍权限（WP2）。服务器把一个普通成员说成管理员时拦不住：他的 App 会列出申请，但要他自己点批准，手里的历史才会交出去（R5） | `only_reviewers_approve_and_only_applications`、`an_application_gone_while_its_approval_waits_is_not_approved` |
+| T13 | 交出保留期之外的历史，或者群主已经关掉历史还在交 | A、C | 聊天频道只交保留期内用过的会话，关掉历史时不交；群公告和群文件始终交（R06-13）。保留期和开关在空间的状态里，服务器可以改大、改成打开，多交的仍然只给批准了的那个人（R5） | `chat_channels_hand_over_only_the_retention_period`、`with_history_off_chat_channels_hand_over_nothing`；一致性测试 `history_invites_leave_out_older_messages` |
+| T14 | 被移出的人继续解开之后的消息 | E | 对账器把他移出每个频道；有人离开后，SDK 的下一条消息换新的房间密钥。发到一半的批准遇到对方已经不在时停下，历史不再交 | `an_approval_stops_for_a_member_who_is_gone`；WP2 的 `test_bans_follow_the_space_and_so_does_the_unban`；计划：移出之后的消息解不开，对着真实的服务器测（R06-14） |
+| T15 | 服务器以成员的名义发言：在加密的频道里写一条不加密的消息，或者用塞进他账号的一台设备加密了写 | A | C2 把不加密的消息标成 `EventEncryption::Plain` 交上来。计划：和私聊的 T22 一样，加密社群的频道里，没有加密过来的不当成员的话显示，没有签名的设备加密的也标出来（WP3 的 `conversation`）。换掉整个身份的归 R4 | 计划 |
+| T16 | 交历史的人和服务器合起来，编出加入之前的消息，写成别人说的 | A、C | 历史密钥包里的会话只查得到是谁转交的，查不到原来是谁的设备（R6）。计划：界面统一标明加入之前的消息是由谁交来的 | 计划 |
+| T17 | 普通成员从 App 里拿到别人的账号 ID | C | 成员列表给不透明的句柄，账号 ID 只给群主和管理员。只约束官方 App，协议里看得到（R7） | `view.rs` 的 `ordinary_members_get_no_account_ids` |
+| T18 | 账号 ID、社群和频道的名称、入群问题的答案进了日志 | A、E | 引擎不写日志，它自己的错误说明是固定的文字，不带这些内容 | `errors_name_no_account_and_no_room` |
+
+## 三件必须写明的事
+
+### 一、频道归谁，将来由 App 自己核对
+
+现在“是谁建的”听成员自己的服务器说。App 以第一次听到的为准，服务器中途改口没有用；从第一次起就谎报的还挡不住（R10）。同一台服务器上所有社群的建房者又都是同一个服务账号，分不出频道是哪个社群的。房间版本 12 的房间 ID 是建房事件的哈希，App 用服务器给的内容、发送者和时间就能重算一遍。WP2 已经在建房事件里写明频道属于哪个空间、建的时候加不加密（C4 的 `org.usir.origin`，#436），WP3 的网关核对哈希，引擎再改用它。规则没有退路：房间版本不是 12、哈希对不上、没有这个字段、写的不是这个空间，一律不当频道。
+
+要在第一台真的服务器建社群之前做完，建房事件以后改不了。
+
+核对证明的是“这个房间 ID 就是这份建房事件”，不证明服务账号真的签过它：成员自己的服务器可以编一份，写着服务账号和“不加密”，算出一个新的房间 ID。已经存在的私聊和频道它冒充不了，这正是要堵的洞；但是“不加密”三个字证明不了什么。所以空间或任何一个频道的建房事件写着加密、SDK 见过 `m.room.encryption`、手机记得、现在的设置要审核或邀请，有一条成立就按加密算。
+
+### 二、运营者拉人和换人，效果不一样
+
+拉进一个新账号（T6），成员列表里看得见，历史不会自己交给它。换掉一个真的申请人的身份（T8），列表里看不出来，而且批准时历史就交出去了。隐私说明的要点第二节第 3 点写的是第一种，第 4 点写的是第二种；密钥身份的核对（T8 的计划）做好之后，第 4 点里标着“待定”的那一句由 WP10 改成定稿。
+
+### 三、只从服务器恢复的手机，仍然要信任服务器
+
+它不记得加入过哪些加密的社群，空间 ID 也是服务器给的。服务器可以拿一个编出来的同名社群顶替，写着不加密（R1）。
+
+## 接受的剩余风险
+
+| 编号 | 风险 | 为什么接受 |
+| --- | --- | --- |
+| R1 | 没有记忆的手机：第一次加入的人、只从服务器恢复的手机。服务器从一开始就说这个社群是自由加入的，App 会照着显示“不加密”，用户发的消息就是原文 | App 如实显示“不加密”，用户看得到；以前加入过的人，手机上的记忆挡得住。上面第一件事做完以后，空间 ID 来自链接、二维码或手机记忆的都挡得住，凭链接加入时再核对建房者在链接写的那台服务器上。只从服务器恢复的手机、搜索的结果和收到的邀请仍然挡不住，恢复的手机属于 R09-20 的第三个限制；以后可以把加入过的加密社群的空间 ID 放进 WP4 的加密记录里一起恢复 |
+| R2 | 运营者拉进来的账号能解开此后的消息 | 产品决定，写进隐私说明（要点二.3）；成员列表看得见 |
+| R3 | 运营者只把账号放进频道时，成员列表里看不到 | 暂时的，等 WP3 的规则改好（T9） |
+| R4 | 成员或申请人自己的服务器替他换一套身份和设备：之后的消息会加密给它，批准时保留期内的历史也会交给它。服务器还可以藏起“某人被移出”，让一部分手机继续给他密钥 | 社群里成员互相不核对身份（最多 5000 人），SDK 先用先信，审核人也没有办法核对从未见过的常规账号（R09-20 的第一个限制）。密钥身份的申请人核对得了，做完 T8 的计划就挡得住。当面核对过的人身份变了，WP4 的提示照样有。常规账号的这一条写在隐私说明里（要点二.4） |
+| R5 | 服务器把普通成员说成管理员，或者把保留期改大、把关掉的历史改成打开，让批准的人多拿到一些历史 | 这些设置只有服务器知道，App 无从核对；历史仍然只在有人点了批准之后，只交给被批准的那个人 |
+| R6 | 收到的历史可以是编的，或者少了几条 | 加入之前的消息是谁写的，由交历史的管理员作保，这是历史密钥包的做法决定的（ADR 0009） |
+| R7 | 成员名单、角色、频道名称、申请和入群问题的答案、收发时间，服务器都看得到；改过的 App 能看到同群成员的账号 ID | Matrix 的房间状态不加密（R09-12），隐私说明如实写 |
+| R8 | 同一台服务器上的加密社群把另一个社群的频道列成自己的，或者成员自己的服务器说那个频道是两边的服务账号建的，那个频道在同时加入两边的手机上就发不出消息，也不能从这台手机邀请人 | 能这样做的只有这两台服务器自己，它们本来就能让频道停下来。上面第一件事做完以后就没有了 |
+| R9 | 被移出的人留着移出前收到的消息和密钥 | 收不回来（R06-14） |
+| R10 | 成员自己的服务器从第一次起就谎报一个频道是谁建的：新装的手机，或者这台手机第一次见到的频道。加密社群的频道可以被说成另一个社群的：消息按那个社群的规则不加密地发出去，批准那个社群的申请人时也会把历史交给他。空间和频道也可以都说成是别的账号建的：真的服务账号就像普通成员一样收到密钥，不过它会出现在成员列表里（ADR 0008），和 R2 一样 | 暂时的，上面第一件事做完以后就没有了；要在第一台真的服务器建社群之前做完 |
