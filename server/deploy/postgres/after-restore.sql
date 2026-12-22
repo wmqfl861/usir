@@ -1,0 +1,37 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+--
+-- install.sh --restore runs this on the restored database, before Synapse
+-- starts on it.
+--
+-- A device keeps the token of its last sync. A token from after the backup is
+-- ahead of the restored streams, and Synapse takes such a token for their end
+-- (EventSources.bound_future_token): what others sent since the restore would
+-- be skipped, and to-device messages, the room keys among them, deleted without
+-- having been delivered. So every stream that a token has a position in goes on
+-- above any position handed out before: Synapse takes a stream's position from
+-- its sequence when it starts (MultiWriterIdGenerator._load_current_ids).
+--
+-- 100 million is more than a server uses up between a backup and its restore,
+-- and the narrowest of the columns (32 bits, thread_subscriptions.stream_id)
+-- has room for twenty restores. A stream that the backup's version of Synapse
+-- did not have yet is in no token either. tests/deploy/test_deploy_files.py
+-- compares the list with Synapse's code.
+SELECT setval(name, nextval(name) + 100000000)
+FROM (
+  SELECT to_regclass(stream) AS name
+  FROM unnest(ARRAY[
+    'events_stream_seq',
+    'presence_stream_sequence',
+    'receipts_sequence',
+    'account_data_sequence',
+    'push_rules_stream_sequence',
+    'device_inbox_sequence',
+    'device_lists_sequence',
+    'un_partial_stated_room_stream_sequence',
+    'thread_subscriptions_sequence',
+    'sticky_events_sequence',
+    'quarantined_media_id_seq',
+    'profile_updates_sequence'
+  ]) AS stream
+) AS streams
+WHERE name IS NOT NULL;

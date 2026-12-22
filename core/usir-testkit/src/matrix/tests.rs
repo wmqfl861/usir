@@ -530,3 +530,100 @@ fn account_data_controls() {
     let nobody = UserId::new("@nobody:fake.usir.test");
     assert!(server.set_account_data(&nobody, "org.usir.test", None).is_err());
 }
+
+/// The fake deletes other key backup versions under the real client's
+/// limit: every one below a current version of at most 1000, none above
+/// (`Unsupported`), as `usir-matrix/src/recovery.rs` does.
+#[test]
+fn key_backup_deletions_stop_above_a_thousand_versions() {
+    let server = FakeMatrix::new("fake.usir.test");
+    let alice = TestAccount::new(Arc::new(block_on(server.logged_in_client("alice"))));
+    block_on(async {
+        alice.crypto.bootstrap_cross_signing().await.unwrap();
+        let key = RecoverySecret::Key(alice.crypto.generate_recovery_key().unwrap());
+        alice.crypto.enable_recovery(&key).await.unwrap();
+        for _ in 0..1000 {
+            alice.crypto.reset_key_backup(&key).await.unwrap();
+        }
+        let current = server.key_backup(&alice.user_id, None).unwrap();
+        assert_eq!(current.version, "1000");
+        alice.crypto.delete_other_key_backups().await.unwrap();
+        for gone in ["1", "500", "999"] {
+            assert_eq!(server.key_backup(&alice.user_id, Some(gone)), None, "{gone}");
+        }
+        assert_eq!(server.key_backup(&alice.user_id, None), Some(current.clone()));
+
+        alice.crypto.reset_key_backup(&key).await.unwrap();
+        let refused = alice.crypto.delete_other_key_backups().await.unwrap_err();
+        assert_eq!(refused.kind, ErrorKind::Unsupported);
+        assert_eq!(
+            server.key_backup(&alice.user_id, Some("1000")),
+            Some(current),
+            "nothing deleted"
+        );
+        assert_eq!(server.key_backup(&alice.user_id, None).unwrap().version, "1001");
+    });
+}
+
+/// An upload that fails leaves the deletion of the other key backup
+/// versions undone, with `Network`, and run again it uploads and deletes:
+/// the fake's control for what the real client answers when an upload
+/// fails (`FakeMatrix::fail_next_key_upload`).
+#[test]
+fn failed_key_backup_uploads_delete_nothing() {
+    let (harness, alice, _bob, room) = room_with_two();
+    let server = harness.server();
+    let key = RecoverySecret::Key(alice.crypto.generate_recovery_key().unwrap());
+    block_on(alice.crypto.enable_recovery(&key)).unwrap();
+    block_on(alice.crypto.reset_key_backup(&key)).unwrap();
+    let first = server.key_backup(&alice.user_id, None).unwrap();
+    send(&alice, &room, "in the first version");
+    block_on(alice.crypto.reset_key_backup(&key)).unwrap();
+    let current = server.key_backup(&alice.user_id, None).unwrap();
+    assert_ne!(current.version, first.version);
+    assert_eq!(
+        server.key_backup(&alice.user_id, Some(&first.version)).unwrap().count,
+        1,
+        "the reset let the upload to the earlier version run first"
+    );
+
+    server.fail_next_key_upload(&alice.user_id, &alice.device_id()).unwrap();
+    let failed = block_on(alice.crypto.delete_other_key_backups()).unwrap_err();
+    assert_eq!(failed.kind, ErrorKind::Network);
+    assert!(
+        server.key_backup(&alice.user_id, Some(&first.version)).is_some(),
+        "nothing deleted"
+    );
+    assert_eq!(server.key_backup(&alice.user_id, None), Some(current));
+    block_on(alice.crypto.delete_other_key_backups()).unwrap();
+    assert_eq!(server.key_backup(&alice.user_id, Some(&first.version)), None);
+    assert_eq!(server.key_backup(&alice.user_id, None).unwrap().count, 1);
+}
+
+/// The room keys a restore imports count as backed up in the version they
+/// came from: the deletion of the other versions that follows has none of
+/// them to upload, so an upload that would fail is not even tried.
+#[test]
+fn restored_room_keys_count_as_backed_up() {
+    let (harness, alice, bob, room) = room_with_two();
+    let server = harness.server();
+    let key = RecoverySecret::Key(alice.crypto.generate_recovery_key().unwrap());
+    block_on(alice.crypto.enable_recovery(&key)).unwrap();
+    block_on(alice.crypto.reset_key_backup(&key)).unwrap();
+    send(&alice, &room, "from alice");
+    send(&bob, &room, "from bob");
+    sync(&alice);
+    assert_eq!(server.key_backup(&alice.user_id, None).unwrap().count, 2);
+
+    let second = block_on(harness.new_device(&alice));
+    sync(&second);
+    assert_eq!(
+        block_on(second.crypto.recover(&key)).unwrap(),
+        RecoveryOutcome::Complete
+    );
+    assert_eq!(block_on(second.crypto.restore_room_keys_from_backup()).unwrap(), 2);
+    server
+        .fail_next_key_upload(&alice.user_id, &second.device_id())
+        .unwrap();
+    block_on(second.crypto.delete_other_key_backups()).unwrap();
+}
