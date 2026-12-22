@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import logging
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -13,7 +13,14 @@ import pytest
 from synapse.module_api.errors import SynapseError
 
 from tests.auth.harness import errcode
-from tests.relay.fakes import CLI_PASSWORD, PATTERN, STATS_PASSWORD, FakeCli, FakeValkey
+from tests.relay.fakes import (
+    CLI_PASSWORD,
+    PATTERN,
+    STATS_PASSWORD,
+    FakeCli,
+    FakeValkey,
+    wait_until,
+)
 from usir_synapse import UsirModule
 from usir_synapse.common import constants
 from usir_synapse.common.router import Group
@@ -131,14 +138,6 @@ class Server:
     @property
     def day(self) -> int:
         return self.api.clock.now_ms // DAY_MS
-
-
-def wait_until(what: str, check: Callable[[], bool], timeout_s: float = 5.0) -> None:
-    deadline = time.monotonic() + timeout_s
-    while not check():
-        if time.monotonic() > deadline:
-            raise AssertionError(f"timed out waiting for {what}")
-        time.sleep(0.01)
 
 
 def session(server: Server, cli: FakeCli, session_id: str, label: str) -> None:
@@ -339,6 +338,7 @@ def test_sessions_over_the_cap_are_cancelled(cli: FakeCli) -> None:
         "003000000000000001",
     ]
     assert list(cli.sessions) == ["004000000000000001"]
+    wait_until("the quit", lambda: cli.commands[-1:] == ["quit"])
     assert cli.commands == [
         f"psp :{yesterday}",
         f"psp :{today}",

@@ -472,6 +472,7 @@ copy_files() {
   install -m 0644 "$here/synapse/production.yaml" "$HOME_DIR/config/production.yaml"
   install -m 0644 "$here/synapse/log.config" "$HOME_DIR/config/log.config"
   install -m 0644 "$here/ingress/Caddyfile" "$HOME_DIR/config/Caddyfile"
+  install -m 0644 "$here/postgres/pg_hba.conf" "$HOME_DIR/config/pg_hba.conf"
   install -m 0755 "$here/selfcheck.sh" "$HOME_DIR/bin/selfcheck"
   install -m 0644 "$here/selfcheck.py" "$HOME_DIR/bin/selfcheck.py"
 }
