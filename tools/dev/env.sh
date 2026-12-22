@@ -4,7 +4,9 @@
 # Local development environment of U社: two federated homeservers with their
 # databases, ingress proxies and coturn, and the stand-ins for external services.
 #
-#   tools/dev/env.sh up       start the environment and wait until it is healthy
+#   tools/dev/env.sh up       start the environment and wait until it is healthy.
+#                             Run it again after a change or a pull: it restarts
+#                             the services that started before their files changed
 #   tools/dev/env.sh up hs3   start the third homeserver beside it, a Matrix server
 #                             without the U社 module; `up` alone never does
 #   tools/dev/env.sh down     stop it, keeping accounts and rooms
@@ -196,10 +198,8 @@ ensure_module_keys() {
 # trusts the assertions of hs2, which plays the official server as in WP10's
 # end-to-end tests; the directory refuses hs1's. The line of [admin.keys] is the
 # one the module prints for hs2's key, computed in the Synapse image with neither
-# network nor data volume. The file is rewritten in place only when it changes;
-# the directory reads it only when it starts, so `up` then recreates a running
-# directory (DIRECTORY_CONFIG_CHANGED).
-DIRECTORY_CONFIG_CHANGED=0
+# network nor data volume. The file is rewritten only when it changes, because
+# `up` restarts a directory that started before (restart_stale).
 write_directory_config() {
   local base="$ROOT/server/directory/config/dev-compose.toml" out="$LOCAL_DIR/directory.toml"
   local image line config
@@ -230,10 +230,47 @@ origins = [\"http://127.0.0.1:8009\"]
 $line"
   if [ ! -f "$out" ] || [ "$(cat "$out")" != "$config" ]; then
     printf '%s\n' "$config" >"$out"
-    DIRECTORY_CONFIG_CHANGED=1
   fi
   # The directory runs as an unprivileged user; the file holds public keys only.
   chmod 644 "$out"
+}
+
+# The services read what is mounted from the working tree only when they start:
+# Synapse its configuration and the modules, Caddy its Caddyfile. Restarts those
+# that started before one of their files changed (stale.py), so that nothing is
+# tested against old code.
+restart_stale() {
+  local names stale
+  # shellcheck disable=SC2046 # one argument per container
+  names=$(docker inspect $(compose_all ps -q) | python3 "$ROOT/tools/dev/stale.py")
+  read -ra stale <<<"$names"
+  if [ "${#stale[@]}" -eq 0 ]; then
+    return
+  fi
+  echo "restarting what started before one of its files changed: ${stale[*]}"
+  compose_all restart --no-deps "${stale[@]}"
+  compose_all up -d --wait --pull never --no-deps --no-recreate "${stale[@]}"
+}
+
+# When the U社 module fails to start, Synapse runs on, healthy, and /_usir answers
+# 503. Fails with the reason from the log, before any test runs into that.
+check_modules() {
+  local hs failed=0
+  for hs in hs1 hs2; do
+    # Answered once the module has started, or failed to.
+    if compose exec -T "$hs" curl -fsS -o /dev/null --max-time 60 \
+      http://localhost:8008/_usir/public/v1/version 2>/dev/null; then
+      continue
+    fi
+    failed=1
+    echo "error: the U社 module of $hs did not start; its log (tools/dev/env.sh logs $hs) says:" >&2
+    { compose logs --no-color --no-log-prefix --tail 1000 "$hs" |
+      grep -E '^[A-Za-z_][A-Za-z0-9_.]*(: |$)' | tail -n 1 >&2; } || true
+  done
+  if [ "$failed" = 1 ]; then
+    echo "What to do about IdentityKeyMismatchError: server/deploy/dev/README.md" >&2
+    exit 1
+  fi
 }
 
 # admin_cli <hs1|hs2> <command...>: usir_synapse.auth.admin_cli inside that Synapse
@@ -279,15 +316,10 @@ case "$cmd" in
       exit 1
     fi
     write_directory_config
-    recreate_directory=0
-    if [ "$DIRECTORY_CONFIG_CHANGED" = 1 ] && [ -n "$(compose ps -q directory)" ]; then
-      recreate_directory=1
-    fi
     compose up -d --wait --pull never "$@"
-    if [ "$recreate_directory" = 1 ]; then
-      compose up -d --wait --pull never --no-deps --force-recreate directory
-    fi
+    restart_stale
     export_ca
+    check_modules
     cat <<EOF
 dev environment is up (rate limits: ${USIR_DEV_LIMITS:-loose})
   hs1.usir.test  client API http://127.0.0.1:8008  ingress https://127.0.0.1:8443  TURN 127.0.0.1:3478
@@ -318,6 +350,7 @@ EOF
   smoke)
     # The echo proxy shows the smoke test what the ingress forwards to Synapse.
     compose --profile check up -d --wait --pull never ingress-echo
+    restart_stale
     python3 "$ROOT/tools/dev/smoke.py" --local-dir "$LOCAL_DIR" "$@"
     ;;
   ca)
@@ -334,7 +367,7 @@ EOF
     admin_cli "$hs" "$@"
     ;;
   help | -h | --help)
-    sed -n '4,26p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+    sed -n '4,28p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
     ;;
   *)
     echo "unknown command: $cmd (try: up, down, reset, ps, logs, smoke, ca, admin)" >&2

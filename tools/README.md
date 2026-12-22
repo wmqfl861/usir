@@ -20,6 +20,7 @@
 | `ci/install-flutter.sh` | CI 装 `app/.flutter-version` 的 Flutter，按写死的 SHA-256 核对下载的包 |
 | `ci/android-emulator.sh` | CI 在 Linux 运行器上开 KVM，启动和关闭无界面的 Android 模拟器 |
 | `dev/env.sh` | 本地开发环境：`up`、`down`、`reset`、`ps`、`logs`、`smoke`、`ca` |
+| `dev/stale.py` | `env.sh up` 用它找出启动以后文件又变过的服务，重启它们 |
 | `dev/smoke.py` | 开发环境的冒烟测试，只用标准库 |
 | `dev/stun.py` | 冒烟测试用的最小 TURN 客户端：用 TURN REST 凭据分配并释放中继 |
 | `dev/probe.sh` | 实测开发容器里 Docker 和容器网络能做什么，结论写在根目录的 README |

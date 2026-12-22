@@ -177,7 +177,7 @@ check_core() {
 }
 
 check_integration() {
-  skip integration "needs the dev environment: tools/dev/env.sh up, then in core/: cargo test --workspace --locked --features usir-matrix/devserver --test devserver"
+  skip integration "needs the dev environment: tools/dev/env.sh up (again after a change), then in core/: cargo test --workspace --locked --features usir-matrix/devserver --test devserver"
 }
 
 check_app() {
