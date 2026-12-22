@@ -14,7 +14,8 @@ from owners import (
     wp_of_pull_request,
 )
 
-REPO_OWNERS = Path(__file__).resolve().parents[2] / "OWNERS.yaml"
+REPO = Path(__file__).resolve().parents[2]
+REPO_OWNERS = REPO / "OWNERS.yaml"
 
 SAMPLE = """
 version: 1
@@ -121,6 +122,26 @@ def test_the_repository_owners_file_is_valid() -> None:
     assert owners.owner_of("docs/verification/16-p2p-matrix.md") == "wp5"
     assert owners.owner_of(".github/workflows/ci.yml") == "wp0"
     assert owners.owner_of("contracts/CHANGELOG.md") == "shared"
+
+
+def test_an_interface_object_its_mock_and_their_tests_have_one_owner() -> None:
+    owners = load_owners(REPO_OWNERS)
+    objects = sorted(path.stem for path in (REPO / "core/usir-ffi/src/api").glob("*.rs"))
+    assert {"chats", "community", "security"} <= set(objects)
+    for name in objects:
+        found = {
+            path: owners.owner_of(path)
+            for path in (
+                f"core/usir-ffi/src/api/{name}.rs",
+                f"app/lib/core_api/mock/mock_{name}.dart",
+                f"app/test/mock_core/mock_{name}_test.dart",
+                f"app/test/mock_core/mock_{name}_more_test.dart",
+                f"app/test/host_core/{name}_test.dart",
+            )
+        }
+        assert len(set(found.values())) == 1, found
+    for path in ("mock_core/shell_test.dart", "mock_core/goldens/x.png", "host_core/shell_test.dart"):
+        assert owners.owner_of(f"app/test/{path}") == "wp7"
 
 
 @pytest.mark.parametrize(

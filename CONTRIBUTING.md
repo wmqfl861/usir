@@ -146,6 +146,7 @@ flutter test --exclude-tags host-core      # 对着 Mock 核心
 flutter test --tags host-core              # 对着本机版的核心库
 ```
 
+- 接口对象自己的测试跟它的 Mock 归同一个工作包：对着 Mock 的叫 `app/test/mock_core/mock_<对象>_test.dart`（多写几个时在 `<对象>` 后面加词），对着真实核心库的叫 `app/test/host_core/<对象>_test.dart`。照这样起名，改 C1 的 PR 就不用打 `cross-wp`。界面的测试、场景、截图和 `support/` 归 App 的工作包。
 - 对着 Mock 核心的测试在 `setUpAll` 里调用 `installThrowingCore()`。它给核心库装一个对任何调用都抛错的桩，绕过 Mock 的调用会在测试里报出函数名。
 - 对着真实核心库的测试打上 `@Tags(['host-core'])`，在 `setUpAll` 里调用 `loadHostCore()`。它显式打开 `core/target/debug/` 下的动态库，因为生成的代码默认去 `rust/target/release/` 找；环境变量 `USIR_FFI_LIBRARY` 可以指定别的文件。
 - `testWidgets` 跑在假的时钟里，真实核心库返回的 Future 和 Stream 不会自己完成。打开核心库放在 `tester.runAsync` 里，等界面变化用 `pumpUntilFound`，它在两帧之间让真实的时间走一会儿。辅助函数都在 `app/test/support/core_harness.dart`。
