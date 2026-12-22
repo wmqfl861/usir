@@ -1,0 +1,543 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// The mock of CommunitiesApi behaves as core/usir-ffi/src/api/communities.rs
+// documents: the list starts with the whole list, members' communities
+// first; creating, previewing, joining, applying and leaving, with the
+// server's codes and repeated calls that do nothing.
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:usir_app/core_api/generated/api/communities.dart';
+import 'package:usir_app/core_api/generated/api/community.dart';
+import 'package:usir_app/core_api/generated/api/error.dart';
+import 'package:usir_app/core_api/mock/mock_communities.dart';
+import 'package:usir_app/core_api/mock/mock_community.dart';
+import 'package:usir_app/core_api/mock/throwing_core.dart';
+
+Matcher _throwsUsir(String code, ErrorKind kind) => throwsA(
+  isA<UsirError>()
+      .having((e) => e.code, 'code', code)
+      .having((e) => e.kind, 'kind', kind),
+);
+
+/// Fails with a [UsirError] of [code], whatever its kind: for codes whose
+/// kind is open.
+Matcher _throwsCode(String code) =>
+    throwsA(isA<UsirError>().having((e) => e.code, 'code', code));
+
+CommunityView _view(
+  String id,
+  String name,
+  CommunityState state, {
+  CommunityRole role = CommunityRole.member,
+  JoinMode mode = JoinMode.open,
+}) => CommunityView(
+  communityId: id,
+  serverName: 'usir.test',
+  name: name,
+  state: state,
+  role: role,
+  joinMode: mode,
+  channels: [
+    ChannelView(
+      key: 'general',
+      name: '综合聊天',
+      kind: ChannelKind.chat,
+      order: 0,
+      roomId: '!general-$id',
+      access: state is CommunityState_Member
+          ? const ChannelAccess.joined(history: HistoryAccess.full())
+          : const ChannelAccess.notJoined(),
+      unread: 0,
+    ),
+  ],
+  unread: 0,
+  actions: state is CommunityState_Member
+      ? MockCommunity.actionsFor(role, mode)
+      : const [],
+  applications: 0,
+  hints: const [],
+);
+
+CommunityPreview _preview(String id, String name, JoinMode mode) =>
+    CommunityPreview(
+      communityId: id,
+      serverName: 'hs2.usir.test',
+      name: name,
+      memberCount: 42,
+      joinMode: mode,
+      joinQuestion: mode == JoinMode.approval ? '为什么想加入？' : null,
+    );
+
+/// Applies [batch] to [list] as the app does.
+void _apply(List<CommunityView> list, List<CommunityListDiff> batch) {
+  for (final diff in batch) {
+    switch (diff) {
+      case CommunityListDiff_Reset(:final items):
+        list
+          ..clear()
+          ..addAll(items);
+      case CommunityListDiff_Insert(:final index, :final item):
+        list.insert(index, item);
+      case CommunityListDiff_Update(:final index, :final item):
+        list[index] = item;
+      case CommunityListDiff_Remove(:final index):
+        list.removeAt(index);
+    }
+  }
+}
+
+List<String> _ids(List<CommunityView> list) => [
+  for (final v in list) v.communityId,
+];
+
+void main() {
+  setUpAll(installThrowingCore);
+
+  test('the list starts with the whole list, members first, by name', () async {
+    final api = MockCommunitiesApi(
+      communities: [
+        MockCommunity(_view('c', 'C 摄影', const CommunityState.member())),
+        MockCommunity(_view('a', 'A 登山', const CommunityState.applied())),
+        MockCommunity(_view('b', 'B 读书', const CommunityState.member())),
+      ],
+    );
+    final batches = <List<CommunityListDiff>>[];
+    final subscription = api.communityList().listen(batches.add);
+    await pumpEventQueue();
+    final reset = batches.single.single as CommunityListDiff_Reset;
+    expect(_ids(reset.items), ['b', 'c', 'a']);
+    await subscription.cancel();
+  });
+
+  test('creating a community, within the limits', () async {
+    final api = MockCommunitiesApi(ownedLimit: 1);
+    final batches = <List<CommunityListDiff>>[];
+    final subscription = api.communityList().listen(batches.add);
+
+    for (final name in ['', '名' * 65]) {
+      await expectLater(
+        api.createCommunity(
+          community: NewCommunity(name: name, joinMode: JoinMode.open),
+        ),
+        _throwsUsir('USIR_CLIENT_INVALID_INPUT', ErrorKind.invalidInput),
+      );
+    }
+    await expectLater(
+      api.createCommunity(
+        community: NewCommunity(
+          name: '读书会',
+          description: '字' * 1001,
+          joinMode: JoinMode.open,
+        ),
+      ),
+      _throwsUsir('USIR_CLIENT_INVALID_INPUT', ErrorKind.invalidInput),
+    );
+    expect(api.communities, isEmpty);
+
+    final id = await api.createCommunity(
+      community: NewCommunity(
+        name: '名' * 64,
+        description: '每周读一本书',
+        joinMode: JoinMode.approval,
+        retentionDays: 30,
+      ),
+    );
+    await pumpEventQueue();
+    final view = (batches.last.single as CommunityListDiff_Insert).item;
+    expect(view.communityId, id);
+    expect(view.role, CommunityRole.owner);
+    expect(view.state, const CommunityState.member());
+    expect(view.joinMode, JoinMode.approval);
+    expect(view.description, '每周读一本书');
+    expect(view.channels.map((c) => c.key), [
+      'general',
+      'announcements',
+      'files',
+    ]);
+    expect(view.actions, contains(CommunityAction.dissolve));
+    expect(view.actions, isNot(contains(CommunityAction.leave)));
+    expect(view.hints, [
+      const CommunityHint.encryption(encrypted: true),
+      const CommunityHint.retention(days: 30),
+    ]);
+
+    // The account owns as many as the server allows.
+    await expectLater(
+      api.createCommunity(
+        community: const NewCommunity(name: '第二个', joinMode: JoinMode.open),
+      ),
+      _throwsUsir('USIR_COMMUNITY_LIMIT_EXCEEDED', ErrorKind.forbidden),
+    );
+
+    final community = await api.openCommunity(communityId: id);
+    expect(await api.openCommunity(communityId: id), same(community));
+    final preview = await api.previewCommunity(communityId: id);
+    expect(preview.name, '名' * 64);
+    expect(preview.memberCount, 1);
+    await subscription.cancel();
+  });
+
+  test("the retention must be within the server's range", () async {
+    final api = MockCommunitiesApi();
+    // The core checks it itself, so it is the input that is wrong.
+    for (final days in [6, 366]) {
+      await expectLater(
+        api.createCommunity(
+          community: NewCommunity(
+            name: '读书会',
+            joinMode: JoinMode.approval,
+            retentionDays: days,
+          ),
+        ),
+        _throwsUsir('USIR_CLIENT_INVALID_INPUT', ErrorKind.invalidInput),
+      );
+    }
+    expect(api.communities, isEmpty);
+    for (final days in [7, 365]) {
+      final id = await api.createCommunity(
+        community: NewCommunity(
+          name: '保留$days天',
+          joinMode: JoinMode.approval,
+          retentionDays: days,
+        ),
+      );
+      expect(
+        api.communities.firstWhere((v) => v.communityId == id).hints,
+        contains(CommunityHint.retention(days: days)),
+      );
+    }
+  });
+
+  test('dissolved communities do not count as owned', () async {
+    final api = MockCommunitiesApi(
+      ownedLimit: 1,
+      communities: [
+        MockCommunity(
+          _view(
+            'old',
+            '旧社群',
+            const CommunityState.dissolved(atMs: 1000),
+            role: CommunityRole.owner,
+          ),
+        ),
+      ],
+    );
+    final id = await api.createCommunity(
+      community: const NewCommunity(name: '新社群', joinMode: JoinMode.open),
+    );
+    expect(api.communities.map((v) => v.communityId), [id, 'old']);
+    await expectLater(
+      api.createCommunity(
+        community: const NewCommunity(name: '第三个', joinMode: JoinMode.open),
+      ),
+      _throwsUsir('USIR_COMMUNITY_LIMIT_EXCEEDED', ErrorKind.forbidden),
+    );
+  });
+
+  test('previews come from the server, errors too', () async {
+    final api = MockCommunitiesApi(
+      previews: {'hike': _preview('hike', '登山', JoinMode.approval)},
+      previewErrors: {
+        'far': MockCommunityErrors.remoteUnreachable,
+        'gone': MockCommunityErrors.dissolved,
+      },
+    );
+    final preview = await api.previewCommunity(communityId: 'hike');
+    expect(preview.joinQuestion, '为什么想加入？');
+    expect(preview.memberCount, 42);
+    await expectLater(
+      api.previewCommunity(communityId: 'far'),
+      _throwsUsir('USIR_COMMUNITY_REMOTE_UNREACHABLE', ErrorKind.unavailable),
+    );
+    // The code only: its kind is open (communities.rs).
+    await expectLater(
+      api.previewCommunity(communityId: 'gone'),
+      _throwsCode('USIR_COMMUNITY_DISSOLVED'),
+    );
+    await expectLater(
+      api.previewCommunity(communityId: 'nope'),
+      _throwsUsir('USIR_COMMUNITY_NOT_FOUND', ErrorKind.notFound),
+    );
+    await expectLater(
+      api.openCommunity(communityId: 'hike'),
+      _throwsUsir('USIR_CLIENT_NOT_FOUND', ErrorKind.notFound),
+    );
+  });
+
+  test('joining an open community, and again', () async {
+    final api = MockCommunitiesApi(
+      previews: {
+        'open': _preview('open', '摄影', JoinMode.open),
+        'apply': _preview('apply', '登山', JoinMode.approval),
+        'invite': _preview('invite', '小组', JoinMode.invite),
+      },
+      previewErrors: {'far': MockCommunityErrors.remoteUnreachable},
+    );
+    final batches = <List<CommunityListDiff>>[];
+    final subscription = api.communityList().listen(batches.add);
+    await api.joinCommunity(communityId: 'open');
+    await pumpEventQueue();
+    final view = (batches.last.single as CommunityListDiff_Insert).item;
+    expect(view.state, const CommunityState.member());
+    expect(view.role, CommunityRole.member);
+    expect(view.serverName, 'hs2.usir.test');
+    expect(
+      view.channels.every((c) => c.access is ChannelAccess_Joined),
+      isTrue,
+    );
+
+    final count = batches.length;
+    await api.joinCommunity(communityId: 'open');
+    await pumpEventQueue();
+    expect(batches, hasLength(count));
+
+    for (final id in ['apply', 'invite']) {
+      await expectLater(
+        api.joinCommunity(communityId: id),
+        _throwsUsir('M_FORBIDDEN', ErrorKind.forbidden),
+      );
+    }
+    await expectLater(
+      api.joinCommunity(communityId: 'far'),
+      _throwsUsir('USIR_COMMUNITY_REMOTE_UNREACHABLE', ErrorKind.unavailable),
+    );
+    await expectLater(
+      api.joinCommunity(communityId: 'nope'),
+      _throwsUsir('USIR_COMMUNITY_NOT_FOUND', ErrorKind.notFound),
+    );
+    expect(_ids(api.communities), ['open']);
+    await subscription.cancel();
+  });
+
+  test('joining accepts an invitation', () async {
+    final invited = MockCommunity(
+      _view(
+        'group',
+        '小组',
+        const CommunityState.invited(),
+        mode: JoinMode.invite,
+      ),
+    );
+    final api = MockCommunitiesApi(communities: [invited]);
+    await api.joinCommunity(communityId: 'group');
+    expect(invited.current.state, const CommunityState.member());
+    expect(invited.current.actions, contains(CommunityAction.postInChat));
+    expect(invited.current.channels.single.access, isA<ChannelAccess_Joined>());
+
+    // Banned, or waiting for approval: the server says no.
+    final banned = MockCommunity(
+      _view('x', 'X', const CommunityState.banned(byOperator: false)),
+    );
+    final applied = MockCommunity(
+      _view('y', 'Y', const CommunityState.applied(), mode: JoinMode.approval),
+    );
+    final more = MockCommunitiesApi(communities: [banned, applied]);
+    for (final id in ['x', 'y']) {
+      await expectLater(
+        more.joinCommunity(communityId: id),
+        _throwsUsir('M_FORBIDDEN', ErrorKind.forbidden),
+      );
+    }
+  });
+
+  test('a removed account may join or apply again, a banned one not', () async {
+    final open = MockCommunity(
+      _view('o', 'O', const CommunityState.removed(byOperator: false)),
+    );
+    final approval = MockCommunity(
+      _view(
+        'a',
+        'A',
+        const CommunityState.removed(byOperator: false),
+        mode: JoinMode.approval,
+      ),
+    );
+    final banned = MockCommunity(
+      _view(
+        'b',
+        'B',
+        const CommunityState.banned(byOperator: false),
+        mode: JoinMode.approval,
+      ),
+    );
+    final api = MockCommunitiesApi(communities: [open, approval, banned]);
+    await api.joinCommunity(communityId: 'o');
+    expect(open.current.state, const CommunityState.member());
+    await api.applyToCommunity(communityId: 'a', answer: '再试一次');
+    expect(approval.current.state, const CommunityState.applied());
+    expect(api.answers['a'], '再试一次');
+    await expectLater(
+      api.applyToCommunity(communityId: 'b'),
+      _throwsUsir('M_FORBIDDEN', ErrorKind.forbidden),
+    );
+    expect(
+      banned.current.state,
+      const CommunityState.banned(byOperator: false),
+    );
+  });
+
+  test('applying with the answer, and again', () async {
+    final api = MockCommunitiesApi(
+      previews: {
+        'hike': _preview('hike', '登山', JoinMode.approval),
+        'open': _preview('open', '摄影', JoinMode.open),
+      },
+    );
+    final batches = <List<CommunityListDiff>>[];
+    final subscription = api.communityList().listen(batches.add);
+    await api.applyToCommunity(communityId: 'hike', answer: '爬过黄山');
+    await pumpEventQueue();
+    final view = (batches.last.single as CommunityListDiff_Insert).item;
+    expect(view.state, const CommunityState.applied());
+    expect(view.actions, isEmpty);
+    // The preview has no channels, so an applicant knows none.
+    expect(view.channels, isEmpty);
+    expect(api.answers['hike'], '爬过黄山');
+
+    final count = batches.length;
+    await api.applyToCommunity(communityId: 'hike', answer: '再说一遍');
+    await pumpEventQueue();
+    expect(batches, hasLength(count));
+    expect(api.answers['hike'], '爬过黄山');
+
+    await expectLater(
+      api.applyToCommunity(communityId: 'open'),
+      _throwsUsir('M_FORBIDDEN', ErrorKind.forbidden),
+    );
+
+    // Turned down: the application can be made again.
+    final community = api.community('hike')!;
+    community.current = MockCommunity.copyView(
+      community.current,
+      state: const CommunityState.rejected(),
+      reason: () => '名额满了',
+    );
+    await api.applyToCommunity(communityId: 'hike', answer: '还想来');
+    expect(community.current.state, const CommunityState.applied());
+    expect(community.current.reason, isNull);
+    expect(api.answers['hike'], '还想来');
+    await subscription.cancel();
+  });
+
+  test('leaving moves the community out of the members, once', () async {
+    final api = MockCommunitiesApi(
+      communities: [
+        MockCommunity(_view('a', 'A 登山', const CommunityState.member())),
+        MockCommunity(_view('b', 'B 读书', const CommunityState.member())),
+        MockCommunity(
+          _view(
+            'own',
+            'O 自己的',
+            const CommunityState.member(),
+            role: CommunityRole.owner,
+          ),
+        ),
+      ],
+    );
+    final batches = <List<CommunityListDiff>>[];
+    final subscription = api.communityList().listen(batches.add);
+    await pumpEventQueue();
+    expect(_ids(api.communities), ['a', 'b', 'own']);
+
+    await api.leaveCommunity(communityId: 'a');
+    await pumpEventQueue();
+    expect(batches.last.first, const CommunityListDiff.remove(index: 0));
+    expect(_ids(api.communities), ['b', 'own', 'a']);
+    final left = api.communities.last;
+    expect(left.state, const CommunityState.left());
+    expect(left.actions, isEmpty);
+    expect(left.channels.single.access, const ChannelAccess.notJoined());
+
+    final count = batches.length;
+    await api.leaveCommunity(communityId: 'a');
+    await pumpEventQueue();
+    expect(batches, hasLength(count));
+
+    // The owner cannot leave, and nothing changes: no channel is left.
+    final owned = api.community('own')!.current;
+    final before = batches.length;
+    await expectLater(
+      api.leaveCommunity(communityId: 'own'),
+      _throwsUsir('M_FORBIDDEN', ErrorKind.forbidden),
+    );
+    await pumpEventQueue();
+    expect(batches, hasLength(before));
+    final after = api.community('own')!.current;
+    expect(after.state, const CommunityState.member());
+    expect(
+      [for (final c in after.channels) c.access],
+      [for (final c in owned.channels) c.access],
+    );
+    expect(after.actions, owned.actions);
+    await expectLater(
+      api.leaveCommunity(communityId: 'nope'),
+      _throwsUsir('USIR_CLIENT_NOT_FOUND', ErrorKind.notFound),
+    );
+    await subscription.cancel();
+  });
+
+  test('leaving withdraws an application', () async {
+    final api = MockCommunitiesApi(
+      previews: {'hike': _preview('hike', '登山', JoinMode.approval)},
+    );
+    await api.applyToCommunity(communityId: 'hike');
+    await api.leaveCommunity(communityId: 'hike');
+    expect(api.communities.single.state, const CommunityState.left());
+    // And may apply again.
+    await api.applyToCommunity(communityId: 'hike');
+    expect(api.communities.single.state, const CommunityState.applied());
+  });
+
+  test('a dissolved community stays in the list as it was', () async {
+    final dissolved = MockCommunity(
+      _view('old', '旧社群', const CommunityState.dissolved(atMs: 1000)),
+    );
+    final api = MockCommunitiesApi(communities: [dissolved]);
+    await expectLater(
+      api.joinCommunity(communityId: 'old'),
+      _throwsCode('USIR_COMMUNITY_DISSOLVED'),
+    );
+    await expectLater(
+      api.previewCommunity(communityId: 'old'),
+      _throwsCode('USIR_COMMUNITY_DISSOLVED'),
+    );
+    await api.leaveCommunity(communityId: 'old');
+    expect(
+      api.communities.single.state,
+      const CommunityState.dissolved(atMs: 1000),
+    );
+  });
+
+  test('the batches rebuild the list in order', () async {
+    final api = MockCommunitiesApi(
+      communities: [
+        MockCommunity(_view('b', 'B 读书', const CommunityState.member())),
+        MockCommunity(_view('d', 'D 跑步', const CommunityState.left())),
+      ],
+      previews: {
+        'a': _preview('a', 'A 登山', JoinMode.open),
+        'c': _preview('c', 'C 摄影', JoinMode.approval),
+      },
+    );
+    final local = <CommunityView>[];
+    final subscription = api.communityList().listen((b) => _apply(local, b));
+    await api.joinCommunity(communityId: 'a');
+    await api.applyToCommunity(communityId: 'c');
+    await api.createCommunity(
+      community: const NewCommunity(name: 'E 新建', joinMode: JoinMode.invite),
+    );
+    await api.leaveCommunity(communityId: 'b');
+    final removed = api.community('a')!;
+    removed.current = MockCommunity.copyView(
+      removed.current,
+      state: const CommunityState.removed(byOperator: true),
+    );
+    await pumpEventQueue();
+
+    expect(_ids(local), _ids(api.communities));
+    expect(_ids(local).first, startsWith('mock-community-'));
+    expect(_ids(local).skip(1), ['a', 'b', 'c', 'd']);
+    expect(local[1].state, const CommunityState.removed(byOperator: true));
+    await subscription.cancel();
+  });
+}
