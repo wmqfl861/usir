@@ -26,6 +26,8 @@ HS3 = "http://127.0.0.1:8010"
 INGRESS = {"hs1.usir.test": 8443, "hs2.usir.test": 8444}
 ADMIN = "/_usir/admin/v1"
 ADMIN_COOKIE = "usir_admin_session"
+# The setting behind interoperate_with_all, off by default.
+INTEROPERATE_WITH_ALL = "governance.interoperate_with_all_servers"
 DIRECTORY = "http://127.0.0.1:8092"
 ROOT = pathlib.Path(__file__).resolve().parents[3]
 COMPOSE = ["docker", "compose", "-f", str(ROOT / "server/deploy/dev/compose.yaml")]
@@ -170,6 +172,11 @@ def join(base, token, room, via):
     return req(base, "POST", f"/_matrix/client/v3/join/{q(room)}?server_name={via}", {}, token)
 
 
+def knock(base, token, space, via):
+    """An application to a community that takes new members after one."""
+    return req(base, "POST", f"/_matrix/client/v3/knock/{q(space)}?via={via}", {}, token)
+
+
 def membership(base, token, room, user):
     st, ev = req(
         base,
@@ -190,9 +197,9 @@ def membership_becomes(base, token, room, user, want, tries=20):
     return seen
 
 
-def community(base, token, name, description=None):
-    """An open community through the module; its space and its chat channel."""
-    body = {"v": 1, "name": name, "join_mode": "open"}
+def community(base, token, name, description=None, join_mode="open"):
+    """A community through the module, by default an open one; its space and its chat channel."""
+    body = {"v": 1, "name": name, "join_mode": join_mode}
     if description is not None:
         body["description"] = description
     st, res = req(base, "POST", "/_usir/client/v1/communities", body, token)
@@ -253,6 +260,12 @@ def unique_word():
     """Letters only, so the directory indexes it as one word: a search finds this run's
     community and nothing older."""
     return "zq" + "".join(chr(ord("a") + int(d)) for d in str(time.time_ns())[-10:])
+
+
+def interoperate_with_all(base, cookie, value):
+    """Whether hs1 or hs2 deals with every Matrix server, or only with U社 servers."""
+    body = {"v": 1, "values": {INTEROPERATE_WITH_ALL: value}}
+    return req(base, "PATCH", ADMIN + "/config", body, cookie=cookie)
 
 
 def admin_session(server, base):

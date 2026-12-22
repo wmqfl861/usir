@@ -16,8 +16,9 @@ never keeps users' IP addresses. So far:
 - ``blocked_communities``: blocking communities created on other servers: this
   server's users cannot join or be invited into their rooms, and directory search
   through this server leaves them out (``ctx.policy``).
-- ``sweep``: after a block, this server's users leave the rooms created on blocked
-  servers, their private chats with users there, and the rooms of blocked communities.
+- ``sweep`` and ``removals``: after a block, this server's users leave the rooms created
+  on blocked servers, their private chats with users there, and the rooms of blocked
+  communities; a blocked server's users are removed from this server's communities.
 - ``megolm``: checking report evidence with the key the reporter hands over.
 - ``reports`` and ``evidence``: reports of a community or of harassment in a private
   chat, their evidence checked against this server's copy and kept sealed with the
@@ -102,6 +103,7 @@ from usir_synapse.governance.handover import (
 from usir_synapse.governance.ingress import PATH as FEDERATION_CHECK_PATH
 from usir_synapse.governance.ingress import FederationCheck
 from usir_synapse.governance.media import MediaAdmin
+from usir_synapse.governance.removals import Removals
 from usir_synapse.governance.reports import PURGE_INTERVAL_MS as REPORT_PURGE_INTERVAL_MS
 from usir_synapse.governance.reports import PURGE_TASK as REPORT_PURGE_TASK
 from usir_synapse.governance.reports import Reports, ReportsApi, ReportStore, Targets
@@ -282,6 +284,7 @@ class Governance:
             self.blocked.has_entries,
             ctx.service.user_id,
             communities=self.blocked_communities,
+            removals=Removals(ctx.api, ctx.rooms, ctx.service.user_id, self.servers.is_blocked),
         )
         self.blocked_admin = BlockedServersAdmin(
             ctx.api.server_name,

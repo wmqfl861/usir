@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // The page of blocked servers: block a server or every server below a domain, change
-// the note of an entry and lift it (admin-governance.yaml). A block takes effect at once;
+// the note of an entry and lift it (admin-governance.yaml). A block takes effect at once,
+// after a confirmation, because lifting it does not bring back who left or was removed;
 // what it cannot stop is in docs/adr/0004-server-blocking.md.
 
 import { useEffect, useState } from "preact/hooks";
@@ -65,7 +66,12 @@ export function ServersPage({ api, onSessionEnded }: ServersPageProps) {
   return (
     <>
       <p class="hint">{S.hint}</p>
-      <AddServer api={api} onSessionEnded={onSessionEnded} onBlocked={put} />
+      <AddServer
+        api={api}
+        onSessionEnded={onSessionEnded}
+        isBlocked={(entry) => (items ?? []).some((item) => item.entry === entry)}
+        onBlocked={put}
+      />
       <section>
         <h3>{S.list}</h3>
         <p class="filters">
@@ -99,22 +105,31 @@ export function ServersPage({ api, onSessionEnded }: ServersPageProps) {
 function AddServer({
   api,
   onSessionEnded,
+  isBlocked,
   onBlocked,
-}: ServersPageProps & { onBlocked: (server: BlockedServer) => void }) {
+}: ServersPageProps & {
+  isBlocked: (entry: string) => boolean;
+  onBlocked: (server: BlockedServer) => void;
+}) {
   const [draft, setDraft] = useState("");
   const [note, setNote] = useState("");
+  const [asking, setAsking] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const { failure, fail, clear } = useFailure(onSessionEnded, serverNotice);
 
-  const add = async () => {
+  const submit = async () => {
     clear();
     const entry = blockedServerEntry(draft);
-    if (entry === null) {
-      setProblem(S.badEntry);
-      return;
+    setProblem(entry === null ? S.badEntry : null);
+    if (entry !== null && isBlocked(entry)) {
+      await add(entry); // only its note changes
+    } else {
+      setAsking(entry);
     }
-    setProblem(null);
+  };
+  const add = async (entry: string) => {
+    clear();
     setBusy(true);
     try {
       const answer = await api.call<Answer>(
@@ -123,6 +138,7 @@ function AddServer({
         withNote(note.trim()),
       );
       onBlocked(answer.server);
+      setAsking(null);
       setDraft("");
       setNote("");
     } catch (error) {
@@ -139,7 +155,7 @@ function AddServer({
         class="note-form"
         onSubmit={(event) => {
           event.preventDefault();
-          void add();
+          void submit();
         }}
       >
         <label>
@@ -149,7 +165,10 @@ function AddServer({
             placeholder={S.entryPlaceholder}
             autocomplete="off"
             spellcheck={false}
-            onInput={(event) => setDraft((event.currentTarget as HTMLInputElement).value)}
+            onInput={(event) => {
+              setDraft((event.currentTarget as HTMLInputElement).value);
+              setAsking(null);
+            }}
           />
         </label>
         <label>
@@ -160,12 +179,22 @@ function AddServer({
             onInput={(event) => setNote((event.currentTarget as HTMLTextAreaElement).value)}
           />
         </label>
-        <p class="actions">
-          <button type="submit" disabled={busy}>
-            {S.block}
-          </button>
-        </p>
+        {asking === null && (
+          <p class="actions">
+            <button type="submit" disabled={busy}>
+              {S.block}
+            </button>
+          </p>
+        )}
       </form>
+      {asking !== null && (
+        <Confirm
+          warning={S.confirmBlock(asking)}
+          label={S.confirm}
+          onConfirm={() => add(asking)}
+          onCancel={() => setAsking(null)}
+        />
+      )}
       {problem !== null && (
         <p class="notice" role="alert">
           {problem}

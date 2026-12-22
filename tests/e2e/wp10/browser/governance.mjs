@@ -370,9 +370,16 @@ try {
   await addForm.locator("input").fill(domain.toUpperCase());
   await addForm.locator("textarea").fill(notes.block);
   await addForm.getByRole("button", { name: "屏蔽", exact: true }).click();
+  await page.locator("main section .confirm", { hasText: domain }).waitFor({ timeout: WAIT_MS });
+  let servers = need("blocked servers", await call("GET", `${ADMIN}/blocked_servers`, { cookie }));
+  check(
+    "a domain is not blocked before the page's warning about its users is confirmed",
+    !servers.items.some((s) => s.entry === domain),
+  );
+  await page.getByRole("button", { name: "确认屏蔽", exact: true }).click();
   const serverEntry = page.locator("main ul.entries article.entry", { hasText: domain });
   await serverEntry.waitFor({ timeout: WAIT_MS });
-  let servers = need("blocked servers", await call("GET", `${ADMIN}/blocked_servers`, { cookie }));
+  servers = need("blocked servers", await call("GET", `${ADMIN}/blocked_servers`, { cookie }));
   check(
     "a domain blocked in the page, in lower case, is on hs1's list with its note",
     servers.items.some((s) => s.entry === domain && s.note === notes.block),
