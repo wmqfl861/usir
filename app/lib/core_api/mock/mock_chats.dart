@@ -56,6 +56,14 @@ abstract final class MockChatErrors {
     message: "the peer's identity needs the confirmation (mock core)",
   );
 
+  /// The peer is changing its identity key.
+  static final identityUpdating = UsirError(
+    kind: ErrorKind.unavailable,
+    code: 'USIR_CHAT_IDENTITY_UPDATING',
+    message: 'the peer is updating its identity (mock core)',
+    retryAfterMs: BigInt.from(Duration.millisecondsPerMinute),
+  );
+
   /// The peer's identity fails its check.
   static const identityRefused = UsirError(
     kind: ErrorKind.forbidden,
@@ -136,7 +144,8 @@ class MockChatsApi with MockOpaque implements ChatsApi {
 
   /// What starting a chat with an account, or accepting its request, fails
   /// with, by account: [MockChatErrors.peerUnavailable],
-  /// [MockChatErrors.identityUnconfirmed] or
+  /// [MockChatErrors.identityUnconfirmed],
+  /// [MockChatErrors.identityUpdating] or
   /// [MockChatErrors.identityRefused]. A test takes the entry out once the
   /// user confirmed or verified the peer.
   final Map<String, UsirError> peerErrors;

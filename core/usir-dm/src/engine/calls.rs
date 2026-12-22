@@ -1,0 +1,314 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! What the user asks for: starting, accepting, declining and deleting chats,
+//! and blocking accounts.
+
+use futures::FutureExt;
+use usir_types::{ConversationId, ErrorKind, MessageId, Result, RoomId, UserId, UsirError};
+
+use super::jobs::{Done, Outcome};
+use super::state::{Answer, Core, Kept, keys_where};
+use super::tasks::Task;
+use super::{Block, ChatChange, Command, NEVER_SERVER, Reply, StartChat};
+use crate::chat::{Chat, ChatRequest, ChatState, Registration};
+use crate::{codes, events};
+
+impl Core {
+    pub async fn on_command(&mut self, command: Command) {
+        match command {
+            Command::Start(start, reply) => self.start(start, reply).await,
+            Command::Accept(id, reply) => self.accept(id, reply).await,
+            Command::Decline(id, reply) => {
+                let result = self.chat(&id).and_then(|chat| chat.require(ChatState::Incoming));
+                if result.is_ok() {
+                    self.leave(&id);
+                }
+                self.answers.push(Answer::Unit(reply, result));
+            }
+            Command::Delete(id, reply) => {
+                let result = self.chat(&id).map(|_| ());
+                if result.is_ok() {
+                    self.leave(&id);
+                }
+                self.answers.push(Answer::Unit(reply, result));
+            }
+            Command::CheckPeer(id, reply) => {
+                let peer = self.chat(&id).map(|chat| chat.peer.clone());
+                let result = peer.map(|peer| self.check_again(&peer));
+                // Nothing says when an account that is too many has left.
+                self.refresh(&id).await;
+                self.answers.push(Answer::Unit(reply, result));
+            }
+            Command::Block {
+                user,
+                name,
+                shown,
+                reply,
+            } => {
+                let result = self.block(user, name, shown);
+                self.answers.push(Answer::Unit(reply, result));
+            }
+            Command::Unblock(user, reply) => {
+                self.unblock(user);
+                self.answers.push(Answer::Unit(reply, Ok(())));
+            }
+            Command::Registered(user, reply) => {
+                // Nobody waits any more when the caller gave up.
+                let _ = reply.send(Ok(self.goes_by(&user)));
+            }
+            Command::WatchChats(watcher) => {
+                let chats = self.shown.values().cloned().collect();
+                if watcher.unbounded_send(ChatChange::Reset(chats)).is_ok() {
+                    self.chat_watchers.push(watcher);
+                }
+            }
+            Command::WatchBlocks(watcher) => {
+                if watcher.unbounded_send(self.blocks.values().cloned().collect()).is_ok() {
+                    self.block_watchers.push(watcher);
+                }
+            }
+        }
+    }
+
+    fn chat(&self, id: &ConversationId) -> Result<&Chat> {
+        self.chats
+            .get(id)
+            .ok_or_else(|| UsirError::not_found("no such direct chat"))
+    }
+
+    // --- Starting a chat ---------------------------------------------------
+
+    async fn start(&mut self, start: StartChat, reply: Reply<ConversationId>) {
+        match self.may_start(&start).await {
+            Ok(None) => {
+                let peer = start.peer.clone();
+                let waiting = self.opening.entry(peer.clone()).or_default();
+                waiting.push(reply);
+                if waiting.len() == 1 {
+                    let registered = self.registered(&peer).map(|r| r.master_key.clone());
+                    let overdue = self.is_overdue(&peer);
+                    let open = self.remote().open(peer, registered, overdue);
+                    self.jobs.push(open.map(|outcome| Done::Opened(start, outcome)).boxed());
+                }
+            }
+            Ok(Some(id)) => self.answers.push(Answer::Chat(reply, Ok(id))),
+            Err(error) => self.answers.push(Answer::Chat(reply, Err(error))),
+        }
+    }
+
+    /// Checks a new chat before anything asks the network. Gives the chat
+    /// with the peer that is there already.
+    async fn may_start(&self, start: &StartChat) -> Result<Option<ConversationId>> {
+        let peer = &start.peer;
+        if *peer == self.me {
+            return Err(UsirError::invalid_input("a direct chat needs another account"));
+        }
+        if peer.localpart().is_none_or(str::is_empty) || peer.server_name().is_none_or(str::is_empty) {
+            return Err(UsirError::invalid_input("not an account ID"));
+        }
+        let note = start.note.as_deref().filter(|note| !note.trim().is_empty());
+        if note.is_some_and(|note| !events::note_fits(note)) {
+            return Err(UsirError::invalid_input("the note is too long"));
+        }
+        let existing = self
+            .with_peer(peer)
+            .into_iter()
+            .find(|id| self.chats[id].state.is_waiting_or_active());
+        if existing.is_some() {
+            return Ok(existing);
+        }
+        if self.blocks.contains_key(peer) {
+            return Err(peer_blocked());
+        }
+        if note.is_some() && !start.note_via_server_confirmed {
+            let never_server = self.deps.archive.setting(NEVER_SERVER).await?;
+            if never_server.is_some_and(|value| value == true) {
+                return Err(UsirError::new(
+                    ErrorKind::InvalidInput,
+                    codes::NOTE_UNCONFIRMED,
+                    "the note goes through the server, which the user has not confirmed",
+                ));
+            }
+        }
+        Ok(None)
+    }
+
+    /// The room of a new chat is there, or it is not.
+    pub async fn opened(&mut self, start: StartChat, outcome: Outcome<RoomId>) {
+        let now = self.now();
+        let peer = start.peer;
+        let created = match outcome.result {
+            Ok(room) if self.knows(&room) || self.can_be_chat(&room, &self.me, &peer).await == Some(false) => {
+                Err(UsirError::internal("the server gave a room that is not new"))
+            }
+            result => result,
+        };
+        let result = match (created, &outcome.check) {
+            (Ok(room), Some(check)) if !self.blocks.contains_key(&peer) => {
+                let registration = self
+                    .registered(&peer)
+                    .cloned()
+                    .or_else(|| Registration::from_check(check, now));
+                match registration {
+                    Some(registration) => {
+                        let request = ChatRequest {
+                            note: start.note.filter(|note| !note.trim().is_empty()),
+                            source: start.source,
+                            at: now,
+                        };
+                        let mut chat = Chat::new(room, peer.clone(), ChatState::Requested, registration, request);
+                        chat.name = start.name;
+                        chat.record_due = true;
+                        let id = self.add(chat).await;
+                        self.started.insert(id.clone());
+                        Ok(id)
+                    }
+                    None => Err(UsirError::internal("the peer lost its identity after the check")),
+                }
+            }
+            // Blocked while the room was being created.
+            (Ok(room), _) => {
+                self.leave_room(room, Some(peer.clone()));
+                Err(peer_blocked())
+            }
+            (Err(error), _) => Err(error),
+        };
+        for reply in self.opening.remove(&peer).unwrap_or_default() {
+            self.answers.push(Answer::Chat(reply, result.clone()));
+        }
+    }
+
+    // --- Accepting a request -----------------------------------------------
+
+    async fn accept(&mut self, id: ConversationId, reply: Reply<()>) {
+        let result = self.chat(&id).and_then(|chat| match chat.state {
+            ChatState::Active => Ok(false),
+            _ if self.blocks.contains_key(&chat.peer) => Err(peer_blocked()),
+            _ => chat.require(ChatState::Incoming).map(|()| true),
+        });
+        match result {
+            Ok(true) => {
+                self.accepting.entry(id.clone()).or_default().push(reply);
+                if let Some(chat) = self.chats.get_mut(&id) {
+                    // In the archive before the network hears of it: the user
+                    // decided, even if the app ends while joining.
+                    chat.accepted = true;
+                }
+                self.unsaved.insert(Kept::Chat(id.clone()));
+                self.tasks.schedule(Task::Accept(id), self.now());
+            }
+            Ok(false) => self.answers.push(Answer::Unit(reply, Ok(()))),
+            Err(error) => self.answers.push(Answer::Unit(reply, Err(error))),
+        }
+    }
+
+    /// This account is in the room of an accepted request.
+    pub fn joined(&mut self, id: &ConversationId) {
+        if let Some(chat) = self.chats.get_mut(id) {
+            chat.accepted = false;
+            self.activate(id);
+            self.answer_accepts(id, Ok(()));
+        }
+    }
+
+    /// Joining the room of an accepted request failed, and the engine does
+    /// not try again on its own.
+    pub fn not_joined(&mut self, id: &ConversationId, error: UsirError) {
+        if is_not_invited(&error) {
+            // The peer withdrew the request, or the server let the invitation
+            // go: there is nothing to accept any more.
+            self.leave(id);
+        } else {
+            self.not_accepted(id);
+            self.answer_accepts(id, Err(error));
+        }
+    }
+
+    /// Nothing could be saved, so no request is accepted, except those whose
+    /// rooms are being joined already.
+    pub fn stop_accepting(&mut self, error: &UsirError) {
+        for id in self.accepting.keys().cloned().collect::<Vec<_>>() {
+            let task = Task::Accept(id.clone());
+            if !self.tasks.is_running(&task) {
+                self.tasks.cancel(&task);
+                self.not_accepted(&id);
+                self.answer_accepts(&id, Err(error.clone()));
+            }
+        }
+    }
+
+    fn not_accepted(&mut self, id: &ConversationId) {
+        if let Some(chat) = self.chats.get_mut(id) {
+            chat.accepted = false;
+            self.unsaved.insert(Kept::Chat(id.clone()));
+        }
+    }
+
+    /// Answers the calls that wait for joining the room.
+    pub fn answer_accepts(&mut self, id: &ConversationId, result: Result<()>) {
+        for reply in self.accepting.remove(id).unwrap_or_default() {
+            self.answers.push(Answer::Unit(reply, result.clone()));
+        }
+    }
+
+    // --- Blocking ----------------------------------------------------------
+
+    fn block(&mut self, user: UserId, name: Option<String>, shown: bool) -> Result<()> {
+        if user == self.me {
+            return Err(UsirError::invalid_input("an account cannot block itself"));
+        }
+        if self.blocks.contains_key(&user) {
+            return Ok(());
+        }
+        let now = self.now();
+        let block = Block {
+            id: MessageId::generate(now, self.deps.rng.as_ref()).into_string(),
+            user: user.clone(),
+            name,
+            shown,
+            since: now,
+        };
+        self.blocks.insert(user.clone(), block);
+        self.unsaved.insert(Kept::Block(user.clone()));
+        // Its requests that do not show yet never will.
+        for room in keys_where(&self.invites, |invite| invite.inviter == user) {
+            self.forget_invite(&room);
+        }
+        for (room, sender) in keys_where(&self.requests, |waiting| waiting.sender == user) {
+            self.forget_request(&room, &sender);
+        }
+        // Nor do the earlier ones get an answer.
+        for room in self.set_aside_of(&user) {
+            self.forget_set_aside(&room);
+        }
+        Ok(())
+    }
+
+    fn unblock(&mut self, user: UserId) {
+        if self.blocks.remove(&user).is_none() {
+            return;
+        }
+        self.unsaved.insert(Kept::Block(user.clone()));
+        // A request of this account waited meanwhile, and nothing that the
+        // server said about the peer was looked into.
+        for id in self.with_peer(&user) {
+            self.resume(&id);
+        }
+        self.look_again(&user);
+    }
+}
+
+fn peer_blocked() -> UsirError {
+    UsirError::new(
+        ErrorKind::Conflict,
+        codes::PEER_BLOCKED,
+        "the user blocked this account",
+    )
+}
+
+/// The server's answer to joining a room without an invitation. Its own
+/// rules for direct chats have codes of their own.
+fn is_not_invited(error: &UsirError) -> bool {
+    use usir_types::error::codes::{M_FORBIDDEN, M_NOT_FOUND};
+    matches!(error.code.as_str(), M_FORBIDDEN | M_NOT_FOUND)
+}

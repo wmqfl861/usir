@@ -3480,9 +3480,10 @@ impl SseDecode for crate::api::chats::ChatAlert {
         return match inner {
             0 => crate::api::chats::ChatAlert::ExtraAccount,
             1 => crate::api::chats::ChatAlert::IdentityChanged,
-            2 => crate::api::chats::ChatAlert::IdentityRefused,
-            3 => crate::api::chats::ChatAlert::PeerChoiceNeeded,
-            4 => crate::api::chats::ChatAlert::PeerUnconfirmed,
+            2 => crate::api::chats::ChatAlert::IdentityUpdating,
+            3 => crate::api::chats::ChatAlert::IdentityRefused,
+            4 => crate::api::chats::ChatAlert::PeerChoiceNeeded,
+            5 => crate::api::chats::ChatAlert::PeerUnconfirmed,
             _ => unreachable!("Invalid variant for ChatAlert: {}", inner),
         };
     }
@@ -5653,9 +5654,10 @@ impl flutter_rust_bridge::IntoDart for crate::api::chats::ChatAlert {
         match self {
             Self::ExtraAccount => 0.into_dart(),
             Self::IdentityChanged => 1.into_dart(),
-            Self::IdentityRefused => 2.into_dart(),
-            Self::PeerChoiceNeeded => 3.into_dart(),
-            Self::PeerUnconfirmed => 4.into_dart(),
+            Self::IdentityUpdating => 2.into_dart(),
+            Self::IdentityRefused => 3.into_dart(),
+            Self::PeerChoiceNeeded => 4.into_dart(),
+            Self::PeerUnconfirmed => 5.into_dart(),
             _ => unreachable!(),
         }
     }
@@ -7437,9 +7439,10 @@ impl SseEncode for crate::api::chats::ChatAlert {
             match self {
                 crate::api::chats::ChatAlert::ExtraAccount => 0,
                 crate::api::chats::ChatAlert::IdentityChanged => 1,
-                crate::api::chats::ChatAlert::IdentityRefused => 2,
-                crate::api::chats::ChatAlert::PeerChoiceNeeded => 3,
-                crate::api::chats::ChatAlert::PeerUnconfirmed => 4,
+                crate::api::chats::ChatAlert::IdentityUpdating => 2,
+                crate::api::chats::ChatAlert::IdentityRefused => 3,
+                crate::api::chats::ChatAlert::PeerChoiceNeeded => 4,
+                crate::api::chats::ChatAlert::PeerUnconfirmed => 5,
                 _ => {
                     unimplemented!("");
                 }

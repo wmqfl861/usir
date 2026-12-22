@@ -23,8 +23,9 @@ abstract class ChatsApi implements RustOpaqueInterface {
   /// that a direct connection shows each phone's address to the other;
   /// `USIR_CHAT_NO_RELAY` then leaves the request unanswered, and so do
   /// `USIR_CHAT_PEER_BLOCKED`, `USIR_CHAT_PEER_UNAVAILABLE`,
-  /// `USIR_CHAT_IDENTITY_UNCONFIRMED` and `USIR_CHAT_IDENTITY_REFUSED`.
-  /// Accepting an active chat again does nothing.
+  /// `USIR_CHAT_IDENTITY_UNCONFIRMED`, `USIR_CHAT_IDENTITY_UPDATING` and
+  /// `USIR_CHAT_IDENTITY_REFUSED`. Accepting an active chat again does
+  /// nothing.
   Future<void> acceptRequest({required String chatId, required bool hideIp});
 
   /// Blocks an account that there may be no chat with, such as a member
@@ -69,6 +70,11 @@ abstract class ChatsApi implements RustOpaqueInterface {
   /// declined; the peer of an active chat sees that this account left. A
   /// new chat with the peer takes a new request. Doing it again fails
   /// with `USIR_CLIENT_NOT_FOUND`, as the chat is gone.
+  ///
+  /// When the app asks, it also says what stays: this phone, and backups
+  /// of it, keep the account ID of the peer and its identity key, so that
+  /// the user notices when somebody else comes back as this account. It
+  /// keeps neither for a request that was declined.
   Future<void> deleteChat({required String chatId});
 
   /// The conversation of a private chat.
@@ -93,8 +99,8 @@ abstract class ChatsApi implements RustOpaqueInterface {
   /// confirmation, and with `USIR_CLIENT_INVALID_INPUT` for a note longer
   /// than 500 characters or a request to this account itself. Also fails,
   /// with nothing sent, with `USIR_CHAT_PEER_BLOCKED`,
-  /// `USIR_CHAT_PEER_UNAVAILABLE`, `USIR_CHAT_IDENTITY_UNCONFIRMED` and
-  /// `USIR_CHAT_IDENTITY_REFUSED`.
+  /// `USIR_CHAT_PEER_UNAVAILABLE`, `USIR_CHAT_IDENTITY_UNCONFIRMED`,
+  /// `USIR_CHAT_IDENTITY_UPDATING` and `USIR_CHAT_IDENTITY_REFUSED`.
   Future<String> startChat({required NewChat chat});
 
   /// Unblocks an account of [`ChatsApi::blocked_accounts`]. Doing it again
@@ -149,6 +155,13 @@ enum ChatAlert {
   /// The peer's identity changed. Nothing is sent until the user confirms
   /// the new one.
   identityChanged,
+
+  /// The peer is changing its identity key, and what its server shows does
+  /// not fit together yet, which usually takes seconds. The app says that
+  /// the peer is updating. Nothing is sent, and there is nothing to
+  /// confirm: this phone checks again after a minute, and only what still
+  /// does not fit then is [`Self::IdentityRefused`].
+  identityUpdating,
 
   /// The peer's identity fails its check, for example because someone
   /// shows it with a key the peer has replaced. Nothing is sent, and
