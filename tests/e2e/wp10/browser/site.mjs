@@ -11,7 +11,8 @@
 // Serves web/site/dist with web/site/tools/serve.ts (the rules a production server must
 // follow too) on a free local port; needs no dev environment. Opens every page and
 // checks that the only request a page makes is the page itself (and, on /oidc, the
-// hand-back to usir://oidc), that every text page is there in both languages with the
+// hand-back to the app: usir://oidc, or on Android a link that names the app's package),
+// that every text page is there in both languages with the
 // same sections, linked from every page with the account deletion page, that the
 // deletion page takes Google's or Apple's answer out of the address bar and sends the
 // identity token only to the server's API, in the body (the API answered by a stand-in
@@ -25,7 +26,8 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { chromium } from "playwright";
+import { chromium, devices } from "playwright";
+import { APP_ID } from "../../../../web/shared/constants.ts";
 import { TEXT_PAGES } from "../../../../web/site/tools/pages.ts";
 import { createSiteServer } from "../../../../web/site/tools/serve.ts";
 
@@ -255,7 +257,15 @@ try {
   await english.close();
 
   // /oidc.
-  const { made } = await visit(`/oidc#${ANSWER}`, { handsBack: true });
+  const { response: callback, made } = await visit(`/oidc#${ANSWER}`, { handsBack: true });
+  const sent = callback.headers();
+  check(
+    "/oidc: its headers keep no copy of it, and let it connect to nothing, send no form and not be framed",
+    sent["cache-control"] === "no-store" &&
+      ["default-src 'none'", "form-action 'none'", "frame-ancestors 'none'"].every((d) =>
+        (sent["content-security-policy"] ?? "").split("; ").includes(d),
+      ),
+  );
   check("/oidc: the answer is gone from the address bar", page.url() === `${BASE}/oidc`);
   check(
     "/oidc: the only requests are the page and the hand-back to the app",
@@ -272,6 +282,29 @@ try {
   check("/oidc: nothing breaks its content security policy", await quiet("/oidc"));
   await visit("/oidc");
   check("/oidc without an answer: says there is none", (await page.title()) === "没有登录结果");
+
+  const phone = await browser.newContext({ ...devices["Pixel 7"], locale: "zh-CN" });
+  const onPhone = await phone.newPage();
+  const fromPhone = [];
+  onPhone.on("request", (r) => {
+    fromPhone.push(r.url());
+    everything.push({ url: r.url(), body: r.postData() ?? "" });
+  });
+  await onPhone.goto(`${BASE}/oidc#${ANSWER}`, { waitUntil: "commit" });
+  await onPhone.waitForFunction(() => document.readyState === "complete");
+  check(
+    "/oidc on Android: hands all of the answer to the app by its package name, and to no other",
+    (await onPhone.getAttribute("#open", "href")) ===
+      `intent://oidc#Intent;scheme=usir;package=${APP_ID};S.fragment=${encodeURIComponent(ANSWER)};end` &&
+      fromPhone.length === 2 &&
+      fromPhone[0] === `${BASE}/oidc` &&
+      fromPhone[1] === "intent://oidc",
+  );
+  check(
+    "/oidc on Android: the answer is gone from the address bar",
+    onPhone.url() === `${BASE}/oidc`,
+  );
+  await phone.close();
 
   // The deletion page, with the server's API answered here: Google's or Apple's answer
   // leaves the address bar, and the token goes to the API alone, in the body.

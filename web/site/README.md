@@ -43,7 +43,7 @@ U社 的官网，归 WP10。全部是静态页面，构建到 `dist/`，不需�
 做法照 [contracts/formats/links.md](../../contracts/formats/links.md)。三个页面都只在浏览器本地读井号后面的内容，不发请求、不存东西、不打印；井号后面的内容本来也不会随请求发给官网。
 
 - `/u` 和 `/c`：手机上装了 App 时，系统按这两个路径直接把链接交给 App，看到页面的是没装 App 或者在浏览器里打开的人。页面按 links.md 的解析顺序读链接（`src/links.ts`：先去掉首尾的五种空白；密钥身份的用户链接有三段，最后一段是当前密钥，别的账号两段；服务器名只认小写；段首的字节序标记不丢），和核心库对 `contracts/testvectors/links/links.json` 里 65 条网页链接的结果逐条一致；读得出的显示账号 ID 或服务器名，给出“在 U社 里打开”（同样的井号后面的内容，换成 `usir://u#`、`usir://c#`）和下载；读不出的只给下载。页面按自己的种类（`<body data-kind>`）读，不看部署在哪个主机和路径上；井号后面单独变了也重新读。
-- `/oidc`：先用 `history.replaceState` 把井号后面的内容从地址栏和历史里去掉，再原样打开 `usir://oidc#<井号后面的全部内容>`；系统没有自动打开 App 时，页面上的按钮做同样的事。页面不解析这些内容，`state` 由 App 核对。
+- `/oidc`：先用 `history.replaceState` 把井号后面的内容从地址栏和历史里去掉，再把它原样交还 App；系统没有自动打开 App 时，页面上的按钮做同样的事。安卓上用写明包名的链接 `intent://oidc#Intent;scheme=usir;package=<app_id>;S.fragment=<再编码一次的全部内容>;end`，系统只交给这个包名的 App，别的登记了 `usir://` 的应用拿不到登录结果；别的系统没有这种链接，用 `usir://oidc#<井号后面的全部内容>`。网址里问号后面的内容一律不转交。页面不解析这些内容，`state` 由 App 核对。是不是安卓看三样（`src/oidc.ts` 的 `onAndroid`）：Chromium 报的平台，浏览器标识里的 Android，或者带触摸屏的 Linux，因为要求桌面版页面的平板只说自己是 Linux。
 
 ## 注销账号的网页入口
 
@@ -93,7 +93,8 @@ base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'; trusted
 任何静态文件服务器都行，但要照 `tools/rules.ts` 的规则，`npm run serve` 和测试用的就是它：
 
 - 地址和文件一一对应，见上表。`/u`、`/c`、`/oidc`、`/download` 这些地址直接给出对应的 `.html`，不跳转到带斜杠或带 `.html` 的地址（App 登记的是 `/u`、`/c`、`/oidc` 这三个整段路径）；`/u/`、`/u.html`、`/index` 都是 404。`/en` 和 `/en/` 都给 `en/index.html`。
-- 每个响应都带：`Content-Security-Policy: frame-ancestors 'none'`、`Referrer-Policy: no-referrer`、`X-Content-Type-Options: nosniff`、`Cross-Origin-Opener-Policy: same-origin`。不要再加带 `script-src` 或 `style-src` 的策略，两份策略同时生效时页面的脚本和样式会被挡住。
+- 每个响应都带：`Content-Security-Policy: frame-ancestors 'none'`、`Referrer-Policy: no-referrer`、`X-Content-Type-Options: nosniff`、`Cross-Origin-Opener-Policy: same-origin`。不要再加带 `script-src` 或 `style-src` 的策略，两份策略同时生效时页面的脚本和样式会被挡住；例外只有下一条的 `/oidc`。
+- `/oidc`、`/delete-account` 和 `/en/delete-account` 的响应另外带 `Cache-Control: no-store`：打开着的页面里有登录结果、邮箱地址或验证码，哪里都不留副本。`/oidc` 的 `Content-Security-Policy` 换成写全的一份（`tools/rules.ts` 的 `PAGE_HEADERS`，links.md 要求写在响应头里）：不许任何连接、表单和嵌入，只放行写在页面里的脚本和样式；页面自带的策略同时生效，再收窄到这次构建的那一份，所以这个响应头不用随构建改。
 - `/.well-known/` 下的两个文件按 `application/json` 给出，不跳转。
 - 不设 Cookie。HTTPS 和 HSTS 由前面的 TLS 入口负责。
 
