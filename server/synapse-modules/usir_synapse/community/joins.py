@@ -17,8 +17,9 @@ module, so it is undone right after it happened (``member_event``):
 
 - someone from another server joined a full community of this server: the service
   account removes them from the space;
-- an account joined a community on another server as the first one from here. This
-  server gets to see the space only with that join; the account leaves it again;
+- an account joined a community on another server through that server, as Synapse does
+  while this one has nobody in the space, or not its full state yet. The account leaves
+  it again;
 - joins at the same moment that only together pass a limit: the later ones.
 
 The leave event that undoes a join names the limit in ``org.usir.cause`` (``error``), so
