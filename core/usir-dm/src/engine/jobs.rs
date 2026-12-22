@@ -44,7 +44,7 @@ pub(super) enum Finding {
     Request(BTreeSet<DeviceKey>),
     /// `Task::CheckRequest`: the identity of the sender vouches for the
     /// device that sent this request.
-    Requester(Waiting),
+    Requester(Box<Waiting>),
     /// `Task::Accept`: this account is in the room.
     Joined(RoomId),
     /// `Task::CheckPeer`.
@@ -162,7 +162,7 @@ impl Remote {
                     "the identity of the sender does not vouch for the device",
                 ));
             }
-            Ok(Finding::Requester(waiting.clone()))
+            Ok(Finding::Requester(Box::new(waiting.clone())))
         })
         .await
     }

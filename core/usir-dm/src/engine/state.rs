@@ -460,7 +460,7 @@ impl Core {
             }
             (Task::CheckRequest(..), Finding::Requester(waiting)) => {
                 if let Some(check) = check {
-                    self.requested(waiting, &check).await;
+                    self.requested(*waiting, &check).await;
                 }
             }
             (Task::Accept(id), Finding::Joined(_)) => self.joined(id),
