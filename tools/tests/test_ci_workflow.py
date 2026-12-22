@@ -43,6 +43,21 @@ def test_summary_waits_for_exactly_the_pipelines() -> None:
     assert set(jobs["plan"]["outputs"]) == set(load_config().pipelines)
 
 
+def test_no_commit_of_main_goes_unchecked() -> None:
+    """GitHub drops all but the newest run that waits in a concurrency group. ci.yml makes
+    up for it: a run on main covers everything since the last one that passed. The notices
+    of a contract change are only about their own push, so those runs never share a group."""
+    plan = _ci()["jobs"]["plan"]
+    assert plan["permissions"] == {"contents": "read", "actions": "read"}
+    script = next(step["run"] for step in plan["steps"] if step.get("id") == "changes")
+    push = script.split("push)", 1)[1].split(";;", 1)[0]
+    assert "branch=main&event=push&status=success" in push
+    assert 'changes.py --green "$green" --head "$GITHUB_SHA"' in push
+
+    notify = yaml.safe_load((WORKFLOWS / "contracts-notify.yml").read_text(encoding="utf-8"))
+    assert "concurrency" not in notify
+
+
 def _tracked(*pathspecs: str) -> list[str]:
     files = subprocess.run(
         ["git", "ls-files", "-z", "--", *pathspecs], cwd=ROOT, check=True, capture_output=True
