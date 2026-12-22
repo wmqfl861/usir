@@ -138,6 +138,54 @@ def test_secrets_come_from_files_only() -> None:
     assert "POSTGRES_PASSWORD_FILE" in compose and "POSTGRES_PASSWORD:" not in compose
 
 
+def test_the_database_wants_the_password_over_tcp() -> None:
+    """initdb's own pg_hba.conf lets anyone on 127.0.0.1 in without a password; on the
+    host's network that is every program on the machine, the relay's included."""
+    db = load("compose.yaml")["services"]["db"]
+    assert "hba_file=/etc/usir/pg_hba.conf" in db["command"]
+    assert "./config/pg_hba.conf:/etc/usir/pg_hba.conf:ro" in db["volumes"]
+    rules = [
+        line.split()
+        for line in (DEPLOY / "postgres" / "pg_hba.conf").read_text(encoding="utf-8").splitlines()
+        if line.strip() and not line.startswith("#")
+    ]
+    # Without the password only the socket inside the container, that is docker exec.
+    assert rules == [
+        ["local", "all", "all", "trust"],
+        ["host", "all", "all", "127.0.0.1/32", "scram-sha-256"],
+    ]
+    install = (DEPLOY / "install.sh").read_text(encoding="utf-8")
+    assert 'install -m 0644 "$here/postgres/pg_hba.conf" "$HOME_DIR/config/pg_hba.conf"' in install
+
+
+def test_a_restore_moves_every_stream_of_a_sync_token_ahead() -> None:
+    """The streams of after-restore.sql against Synapse's code: one that a new version adds
+    is moved too, or belongs with those below, which no device has a position in."""
+    import synapse
+
+    in_no_token = {
+        "cache_invalidation_stream_seq",
+        "e2e_cross_signing_keys_sequence",
+        "events_backfill_stream_seq",  # runs backwards
+        "pushers_sequence",
+        "un_partial_stated_event_stream_sequence",
+    }
+    stores = Path(synapse.__file__).parent / "storage" / "databases" / "main"
+    streams = {
+        name
+        for path in stores.glob("*.py")
+        for name in re.findall(r'sequence_name="(\w+)"', path.read_text(encoding="utf-8"))
+    }
+    sql = (DEPLOY / "postgres" / "after-restore.sql").read_text(encoding="utf-8")
+    moved = re.findall(r"^    '(\w+)',?$", sql, re.M)
+    assert len(moved) == len(set(moved)) == 12
+    assert set(moved) == streams - in_no_token
+    # Which streams a token has a position in; typing starts again, groups are no more.
+    from synapse.types import StreamKeyType
+
+    assert len(StreamKeyType) - 1 == len(moved)
+
+
 def test_synapse_logs_no_requests() -> None:
     config = load("synapse/log.config")
     assert config["loggers"]["synapse.access"]["level"] == "ERROR"

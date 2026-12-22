@@ -183,6 +183,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  Community
+  dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCommunity(
+    dynamic raw,
+  );
+
+  @protected
+  DirectoryApi
+  dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDirectoryApi(
+    dynamic raw,
+  );
+
+  @protected
   TaskHandle
   dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTaskHandle(
     dynamic raw,
@@ -273,9 +285,30 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  RustStreamSink<CommunityView> dco_decode_StreamSink_community_view_Sse(
+    dynamic raw,
+  );
+
+  @protected
+  RustStreamSink<List<ApplicationListDiff>>
+  dco_decode_StreamSink_list_application_list_diff_Sse(dynamic raw);
+
+  @protected
+  RustStreamSink<List<CommunityListDiff>>
+  dco_decode_StreamSink_list_community_list_diff_Sse(dynamic raw);
+
+  @protected
+  RustStreamSink<List<MemberListDiff>>
+  dco_decode_StreamSink_list_member_list_diff_Sse(dynamic raw);
+
+  @protected
   RustStreamSink<List<Notice>> dco_decode_StreamSink_list_notice_Sse(
     dynamic raw,
   );
+
+  @protected
+  RustStreamSink<List<WaitingListDiff>>
+  dco_decode_StreamSink_list_waiting_list_diff_Sse(dynamic raw);
 
   @protected
   RustStreamSink<SessionState> dco_decode_StreamSink_session_state_Sse(
@@ -294,19 +327,109 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AppConfig dco_decode_app_config(dynamic raw);
 
   @protected
+  ApplicationListDiff dco_decode_application_list_diff(dynamic raw);
+
+  @protected
   bool dco_decode_bool(dynamic raw);
 
   @protected
   AppConfig dco_decode_box_autoadd_app_config(dynamic raw);
 
   @protected
+  ChannelWait dco_decode_box_autoadd_channel_wait(dynamic raw);
+
+  @protected
+  CommunityView dco_decode_box_autoadd_community_view(dynamic raw);
+
+  @protected
+  DirectoryQuery dco_decode_box_autoadd_directory_query(dynamic raw);
+
+  @protected
+  HistoryAccess dco_decode_box_autoadd_history_access(dynamic raw);
+
+  @protected
   HostServices dco_decode_box_autoadd_host_services(dynamic raw);
+
+  @protected
+  PlatformInt64 dco_decode_box_autoadd_i_64(dynamic raw);
+
+  @protected
+  InviteStop dco_decode_box_autoadd_invite_stop(dynamic raw);
+
+  @protected
+  JoinApplication dco_decode_box_autoadd_join_application(dynamic raw);
+
+  @protected
+  JoinMode dco_decode_box_autoadd_join_mode(dynamic raw);
+
+  @protected
+  MemberEntry dco_decode_box_autoadd_member_entry(dynamic raw);
+
+  @protected
+  NewCommunity dco_decode_box_autoadd_new_community(dynamic raw);
+
+  @protected
+  int dco_decode_box_autoadd_u_32(dynamic raw);
 
   @protected
   BigInt dco_decode_box_autoadd_u_64(dynamic raw);
 
   @protected
+  WaitingMember dco_decode_box_autoadd_waiting_member(dynamic raw);
+
+  @protected
+  CategoryName dco_decode_category_name(dynamic raw);
+
+  @protected
+  ChannelAccess dco_decode_channel_access(dynamic raw);
+
+  @protected
+  ChannelKind dco_decode_channel_kind(dynamic raw);
+
+  @protected
+  ChannelView dco_decode_channel_view(dynamic raw);
+
+  @protected
+  ChannelWait dco_decode_channel_wait(dynamic raw);
+
+  @protected
+  CommunityAction dco_decode_community_action(dynamic raw);
+
+  @protected
+  CommunityHint dco_decode_community_hint(dynamic raw);
+
+  @protected
+  CommunityListDiff dco_decode_community_list_diff(dynamic raw);
+
+  @protected
+  CommunityPreview dco_decode_community_preview(dynamic raw);
+
+  @protected
+  CommunityRole dco_decode_community_role(dynamic raw);
+
+  @protected
+  CommunityState dco_decode_community_state(dynamic raw);
+
+  @protected
+  CommunityView dco_decode_community_view(dynamic raw);
+
+  @protected
+  DirectoryCard dco_decode_directory_card(dynamic raw);
+
+  @protected
+  DirectoryCategory dco_decode_directory_category(dynamic raw);
+
+  @protected
+  DirectoryPage dco_decode_directory_page(dynamic raw);
+
+  @protected
+  DirectoryQuery dco_decode_directory_query(dynamic raw);
+
+  @protected
   ErrorKind dco_decode_error_kind(dynamic raw);
+
+  @protected
+  HistoryAccess dco_decode_history_access(dynamic raw);
 
   @protected
   HostServices dco_decode_host_services(dynamic raw);
@@ -318,7 +441,64 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlatformInt64 dco_decode_i_64(dynamic raw);
 
   @protected
+  InviteBatch dco_decode_invite_batch(dynamic raw);
+
+  @protected
+  InviteStop dco_decode_invite_stop(dynamic raw);
+
+  @protected
+  JoinApplication dco_decode_join_application(dynamic raw);
+
+  @protected
+  JoinMode dco_decode_join_mode(dynamic raw);
+
+  @protected
   LinkTarget dco_decode_link_target(dynamic raw);
+
+  @protected
+  List<String> dco_decode_list_String(dynamic raw);
+
+  @protected
+  List<ApplicationListDiff> dco_decode_list_application_list_diff(dynamic raw);
+
+  @protected
+  List<CategoryName> dco_decode_list_category_name(dynamic raw);
+
+  @protected
+  List<ChannelView> dco_decode_list_channel_view(dynamic raw);
+
+  @protected
+  List<CommunityAction> dco_decode_list_community_action(dynamic raw);
+
+  @protected
+  List<CommunityHint> dco_decode_list_community_hint(dynamic raw);
+
+  @protected
+  List<CommunityListDiff> dco_decode_list_community_list_diff(dynamic raw);
+
+  @protected
+  List<CommunityView> dco_decode_list_community_view(dynamic raw);
+
+  @protected
+  List<DirectoryCard> dco_decode_list_directory_card(dynamic raw);
+
+  @protected
+  List<DirectoryCategory> dco_decode_list_directory_category(dynamic raw);
+
+  @protected
+  List<InviteBatch> dco_decode_list_invite_batch(dynamic raw);
+
+  @protected
+  List<JoinApplication> dco_decode_list_join_application(dynamic raw);
+
+  @protected
+  List<MemberAction> dco_decode_list_member_action(dynamic raw);
+
+  @protected
+  List<MemberEntry> dco_decode_list_member_entry(dynamic raw);
+
+  @protected
+  List<MemberListDiff> dco_decode_list_member_list_diff(dynamic raw);
 
   @protected
   List<Notice> dco_decode_list_notice(dynamic raw);
@@ -327,7 +507,25 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
 
   @protected
+  List<WaitingListDiff> dco_decode_list_waiting_list_diff(dynamic raw);
+
+  @protected
+  List<WaitingMember> dco_decode_list_waiting_member(dynamic raw);
+
+  @protected
+  MemberAction dco_decode_member_action(dynamic raw);
+
+  @protected
+  MemberEntry dco_decode_member_entry(dynamic raw);
+
+  @protected
+  MemberListDiff dco_decode_member_list_diff(dynamic raw);
+
+  @protected
   NetworkKind dco_decode_network_kind(dynamic raw);
+
+  @protected
+  NewCommunity dco_decode_new_community(dynamic raw);
 
   @protected
   Notice dco_decode_notice(dynamic raw);
@@ -339,7 +537,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String? dco_decode_opt_String(dynamic raw);
 
   @protected
+  PlatformInt64? dco_decode_opt_box_autoadd_i_64(dynamic raw);
+
+  @protected
+  InviteStop? dco_decode_opt_box_autoadd_invite_stop(dynamic raw);
+
+  @protected
+  JoinMode? dco_decode_opt_box_autoadd_join_mode(dynamic raw);
+
+  @protected
+  int? dco_decode_opt_box_autoadd_u_32(dynamic raw);
+
+  @protected
   BigInt? dco_decode_opt_box_autoadd_u_64(dynamic raw);
+
+  @protected
+  RejectReason dco_decode_reject_reason(dynamic raw);
 
   @protected
   SelfcheckReport dco_decode_selfcheck_report(dynamic raw);
@@ -351,7 +564,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SessionState dco_decode_session_state(dynamic raw);
 
   @protected
+  SinceJoinedReason dco_decode_since_joined_reason(dynamic raw);
+
+  @protected
   TaskProgress dco_decode_task_progress(dynamic raw);
+
+  @protected
+  int dco_decode_u_32(dynamic raw);
 
   @protected
   BigInt dco_decode_u_64(dynamic raw);
@@ -367,6 +586,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   BigInt dco_decode_usize(dynamic raw);
+
+  @protected
+  WaitingListDiff dco_decode_waiting_list_diff(dynamic raw);
+
+  @protected
+  WaitingMember dco_decode_waiting_member(dynamic raw);
 
   @protected
   AnyhowException sse_decode_AnyhowException(SseDeserializer deserializer);
@@ -462,6 +687,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  Community
+  sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCommunity(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  DirectoryApi
+  sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDirectoryApi(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   TaskHandle
   sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTaskHandle(
     SseDeserializer deserializer,
@@ -552,7 +789,34 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  RustStreamSink<CommunityView> sse_decode_StreamSink_community_view_Sse(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  RustStreamSink<List<ApplicationListDiff>>
+  sse_decode_StreamSink_list_application_list_diff_Sse(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  RustStreamSink<List<CommunityListDiff>>
+  sse_decode_StreamSink_list_community_list_diff_Sse(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  RustStreamSink<List<MemberListDiff>>
+  sse_decode_StreamSink_list_member_list_diff_Sse(SseDeserializer deserializer);
+
+  @protected
   RustStreamSink<List<Notice>> sse_decode_StreamSink_list_notice_Sse(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  RustStreamSink<List<WaitingListDiff>>
+  sse_decode_StreamSink_list_waiting_list_diff_Sse(
     SseDeserializer deserializer,
   );
 
@@ -573,10 +837,33 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AppConfig sse_decode_app_config(SseDeserializer deserializer);
 
   @protected
+  ApplicationListDiff sse_decode_application_list_diff(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   bool sse_decode_bool(SseDeserializer deserializer);
 
   @protected
   AppConfig sse_decode_box_autoadd_app_config(SseDeserializer deserializer);
+
+  @protected
+  ChannelWait sse_decode_box_autoadd_channel_wait(SseDeserializer deserializer);
+
+  @protected
+  CommunityView sse_decode_box_autoadd_community_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  DirectoryQuery sse_decode_box_autoadd_directory_query(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  HistoryAccess sse_decode_box_autoadd_history_access(
+    SseDeserializer deserializer,
+  );
 
   @protected
   HostServices sse_decode_box_autoadd_host_services(
@@ -584,10 +871,93 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  PlatformInt64 sse_decode_box_autoadd_i_64(SseDeserializer deserializer);
+
+  @protected
+  InviteStop sse_decode_box_autoadd_invite_stop(SseDeserializer deserializer);
+
+  @protected
+  JoinApplication sse_decode_box_autoadd_join_application(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  JoinMode sse_decode_box_autoadd_join_mode(SseDeserializer deserializer);
+
+  @protected
+  MemberEntry sse_decode_box_autoadd_member_entry(SseDeserializer deserializer);
+
+  @protected
+  NewCommunity sse_decode_box_autoadd_new_community(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  int sse_decode_box_autoadd_u_32(SseDeserializer deserializer);
+
+  @protected
   BigInt sse_decode_box_autoadd_u_64(SseDeserializer deserializer);
 
   @protected
+  WaitingMember sse_decode_box_autoadd_waiting_member(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  CategoryName sse_decode_category_name(SseDeserializer deserializer);
+
+  @protected
+  ChannelAccess sse_decode_channel_access(SseDeserializer deserializer);
+
+  @protected
+  ChannelKind sse_decode_channel_kind(SseDeserializer deserializer);
+
+  @protected
+  ChannelView sse_decode_channel_view(SseDeserializer deserializer);
+
+  @protected
+  ChannelWait sse_decode_channel_wait(SseDeserializer deserializer);
+
+  @protected
+  CommunityAction sse_decode_community_action(SseDeserializer deserializer);
+
+  @protected
+  CommunityHint sse_decode_community_hint(SseDeserializer deserializer);
+
+  @protected
+  CommunityListDiff sse_decode_community_list_diff(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  CommunityPreview sse_decode_community_preview(SseDeserializer deserializer);
+
+  @protected
+  CommunityRole sse_decode_community_role(SseDeserializer deserializer);
+
+  @protected
+  CommunityState sse_decode_community_state(SseDeserializer deserializer);
+
+  @protected
+  CommunityView sse_decode_community_view(SseDeserializer deserializer);
+
+  @protected
+  DirectoryCard sse_decode_directory_card(SseDeserializer deserializer);
+
+  @protected
+  DirectoryCategory sse_decode_directory_category(SseDeserializer deserializer);
+
+  @protected
+  DirectoryPage sse_decode_directory_page(SseDeserializer deserializer);
+
+  @protected
+  DirectoryQuery sse_decode_directory_query(SseDeserializer deserializer);
+
+  @protected
   ErrorKind sse_decode_error_kind(SseDeserializer deserializer);
+
+  @protected
+  HistoryAccess sse_decode_history_access(SseDeserializer deserializer);
 
   @protected
   HostServices sse_decode_host_services(SseDeserializer deserializer);
@@ -599,7 +969,86 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlatformInt64 sse_decode_i_64(SseDeserializer deserializer);
 
   @protected
+  InviteBatch sse_decode_invite_batch(SseDeserializer deserializer);
+
+  @protected
+  InviteStop sse_decode_invite_stop(SseDeserializer deserializer);
+
+  @protected
+  JoinApplication sse_decode_join_application(SseDeserializer deserializer);
+
+  @protected
+  JoinMode sse_decode_join_mode(SseDeserializer deserializer);
+
+  @protected
   LinkTarget sse_decode_link_target(SseDeserializer deserializer);
+
+  @protected
+  List<String> sse_decode_list_String(SseDeserializer deserializer);
+
+  @protected
+  List<ApplicationListDiff> sse_decode_list_application_list_diff(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<CategoryName> sse_decode_list_category_name(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<ChannelView> sse_decode_list_channel_view(SseDeserializer deserializer);
+
+  @protected
+  List<CommunityAction> sse_decode_list_community_action(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<CommunityHint> sse_decode_list_community_hint(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<CommunityListDiff> sse_decode_list_community_list_diff(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<CommunityView> sse_decode_list_community_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<DirectoryCard> sse_decode_list_directory_card(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<DirectoryCategory> sse_decode_list_directory_category(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<InviteBatch> sse_decode_list_invite_batch(SseDeserializer deserializer);
+
+  @protected
+  List<JoinApplication> sse_decode_list_join_application(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<MemberAction> sse_decode_list_member_action(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<MemberEntry> sse_decode_list_member_entry(SseDeserializer deserializer);
+
+  @protected
+  List<MemberListDiff> sse_decode_list_member_list_diff(
+    SseDeserializer deserializer,
+  );
 
   @protected
   List<Notice> sse_decode_list_notice(SseDeserializer deserializer);
@@ -608,7 +1057,29 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
 
   @protected
+  List<WaitingListDiff> sse_decode_list_waiting_list_diff(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<WaitingMember> sse_decode_list_waiting_member(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  MemberAction sse_decode_member_action(SseDeserializer deserializer);
+
+  @protected
+  MemberEntry sse_decode_member_entry(SseDeserializer deserializer);
+
+  @protected
+  MemberListDiff sse_decode_member_list_diff(SseDeserializer deserializer);
+
+  @protected
   NetworkKind sse_decode_network_kind(SseDeserializer deserializer);
+
+  @protected
+  NewCommunity sse_decode_new_community(SseDeserializer deserializer);
 
   @protected
   Notice sse_decode_notice(SseDeserializer deserializer);
@@ -620,7 +1091,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String? sse_decode_opt_String(SseDeserializer deserializer);
 
   @protected
+  PlatformInt64? sse_decode_opt_box_autoadd_i_64(SseDeserializer deserializer);
+
+  @protected
+  InviteStop? sse_decode_opt_box_autoadd_invite_stop(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  JoinMode? sse_decode_opt_box_autoadd_join_mode(SseDeserializer deserializer);
+
+  @protected
+  int? sse_decode_opt_box_autoadd_u_32(SseDeserializer deserializer);
+
+  @protected
   BigInt? sse_decode_opt_box_autoadd_u_64(SseDeserializer deserializer);
+
+  @protected
+  RejectReason sse_decode_reject_reason(SseDeserializer deserializer);
 
   @protected
   SelfcheckReport sse_decode_selfcheck_report(SseDeserializer deserializer);
@@ -632,7 +1120,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SessionState sse_decode_session_state(SseDeserializer deserializer);
 
   @protected
+  SinceJoinedReason sse_decode_since_joined_reason(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   TaskProgress sse_decode_task_progress(SseDeserializer deserializer);
+
+  @protected
+  int sse_decode_u_32(SseDeserializer deserializer);
 
   @protected
   BigInt sse_decode_u_64(SseDeserializer deserializer);
@@ -648,6 +1144,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   BigInt sse_decode_usize(SseDeserializer deserializer);
+
+  @protected
+  WaitingListDiff sse_decode_waiting_list_diff(SseDeserializer deserializer);
+
+  @protected
+  WaitingMember sse_decode_waiting_member(SseDeserializer deserializer);
 
   @protected
   void sse_encode_AnyhowException(
@@ -762,6 +1264,20 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void
+  sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCommunity(
+    Community self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void
+  sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDirectoryApi(
+    DirectoryApi self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void
   sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTaskHandle(
     TaskHandle self,
     SseSerializer serializer,
@@ -866,8 +1382,38 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_StreamSink_community_view_Sse(
+    RustStreamSink<CommunityView> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_StreamSink_list_application_list_diff_Sse(
+    RustStreamSink<List<ApplicationListDiff>> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_StreamSink_list_community_list_diff_Sse(
+    RustStreamSink<List<CommunityListDiff>> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_StreamSink_list_member_list_diff_Sse(
+    RustStreamSink<List<MemberListDiff>> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_StreamSink_list_notice_Sse(
     RustStreamSink<List<Notice>> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_StreamSink_list_waiting_list_diff_Sse(
+    RustStreamSink<List<WaitingListDiff>> self,
     SseSerializer serializer,
   );
 
@@ -890,11 +1436,41 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_app_config(AppConfig self, SseSerializer serializer);
 
   @protected
+  void sse_encode_application_list_diff(
+    ApplicationListDiff self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_bool(bool self, SseSerializer serializer);
 
   @protected
   void sse_encode_box_autoadd_app_config(
     AppConfig self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_channel_wait(
+    ChannelWait self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_community_view(
+    CommunityView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_directory_query(
+    DirectoryQuery self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_history_access(
+    HistoryAccess self,
     SseSerializer serializer,
   );
 
@@ -905,10 +1481,124 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_i_64(
+    PlatformInt64 self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_invite_stop(
+    InviteStop self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_join_application(
+    JoinApplication self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_join_mode(
+    JoinMode self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_member_entry(
+    MemberEntry self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_new_community(
+    NewCommunity self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_u_32(int self, SseSerializer serializer);
+
+  @protected
   void sse_encode_box_autoadd_u_64(BigInt self, SseSerializer serializer);
 
   @protected
+  void sse_encode_box_autoadd_waiting_member(
+    WaitingMember self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_category_name(CategoryName self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_channel_access(ChannelAccess self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_channel_kind(ChannelKind self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_channel_view(ChannelView self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_channel_wait(ChannelWait self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_community_action(
+    CommunityAction self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_community_hint(CommunityHint self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_community_list_diff(
+    CommunityListDiff self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_community_preview(
+    CommunityPreview self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_community_role(CommunityRole self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_community_state(
+    CommunityState self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_community_view(CommunityView self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_directory_card(DirectoryCard self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_directory_category(
+    DirectoryCategory self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_directory_page(DirectoryPage self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_directory_query(
+    DirectoryQuery self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_error_kind(ErrorKind self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_history_access(HistoryAccess self, SseSerializer serializer);
 
   @protected
   void sse_encode_host_services(HostServices self, SseSerializer serializer);
@@ -920,7 +1610,109 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_i_64(PlatformInt64 self, SseSerializer serializer);
 
   @protected
+  void sse_encode_invite_batch(InviteBatch self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_invite_stop(InviteStop self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_join_application(
+    JoinApplication self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_join_mode(JoinMode self, SseSerializer serializer);
+
+  @protected
   void sse_encode_link_target(LinkTarget self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_String(List<String> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_application_list_diff(
+    List<ApplicationListDiff> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_category_name(
+    List<CategoryName> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_channel_view(
+    List<ChannelView> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_community_action(
+    List<CommunityAction> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_community_hint(
+    List<CommunityHint> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_community_list_diff(
+    List<CommunityListDiff> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_community_view(
+    List<CommunityView> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_directory_card(
+    List<DirectoryCard> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_directory_category(
+    List<DirectoryCategory> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_invite_batch(
+    List<InviteBatch> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_join_application(
+    List<JoinApplication> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_member_action(
+    List<MemberAction> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_member_entry(
+    List<MemberEntry> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_member_list_diff(
+    List<MemberListDiff> self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_list_notice(List<Notice> self, SseSerializer serializer);
@@ -932,7 +1724,34 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_waiting_list_diff(
+    List<WaitingListDiff> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_waiting_member(
+    List<WaitingMember> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_member_action(MemberAction self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_member_entry(MemberEntry self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_member_list_diff(
+    MemberListDiff self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_network_kind(NetworkKind self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_new_community(NewCommunity self, SseSerializer serializer);
 
   @protected
   void sse_encode_notice(Notice self, SseSerializer serializer);
@@ -944,7 +1763,31 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_opt_String(String? self, SseSerializer serializer);
 
   @protected
+  void sse_encode_opt_box_autoadd_i_64(
+    PlatformInt64? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_invite_stop(
+    InviteStop? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_join_mode(
+    JoinMode? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_u_32(int? self, SseSerializer serializer);
+
+  @protected
   void sse_encode_opt_box_autoadd_u_64(BigInt? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_reject_reason(RejectReason self, SseSerializer serializer);
 
   @protected
   void sse_encode_selfcheck_report(
@@ -959,7 +1802,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_session_state(SessionState self, SseSerializer serializer);
 
   @protected
+  void sse_encode_since_joined_reason(
+    SinceJoinedReason self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_task_progress(TaskProgress self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_u_32(int self, SseSerializer serializer);
 
   @protected
   void sse_encode_u_64(BigInt self, SseSerializer serializer);
@@ -975,6 +1827,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_usize(BigInt self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_waiting_list_diff(
+    WaitingListDiff self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_waiting_member(WaitingMember self, SseSerializer serializer);
 }
 
 // Section: wire_class

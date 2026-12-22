@@ -676,6 +676,79 @@ fn a_changed_identity_holds_everything_until_confirmed() {
 }
 
 #[test]
+fn what_the_server_dropped_goes_on_the_open_channel_once_the_identity_is_confirmed() {
+    let rng = SeededRng::new(32);
+    let mut alice = alice();
+    alice.set_server_allowed(true);
+    let (id, step) = send(&mut alice, "x", at(1), &rng);
+    alice.server_sent(&id, posts(&step)[0].1, at(2));
+    alice.check_retention(at(4 * DAY));
+    // The peer shows up while the user has not confirmed its new identity.
+    alice.peer_identity_changed();
+    assert!(msgs(&alice.channel_opened(Path::Direct)).is_empty(), "held");
+    let step = alice.on_summary(&Summary::default(), at(4 * DAY + 1));
+    assert!(msgs(&step).is_empty(), "held");
+    // Confirmed with the channel still open: the peer is there.
+    let step = alice.peer_identity_confirmed(at(4 * DAY + 2));
+    let [msg] = msgs(&step).try_into().expect("it goes on the channel");
+    assert_eq!(msg.message_id, id.to_string());
+    assert_eq!((msg.epoch, msg.seq), ((T0 + 4 * DAY + 2) as u64, 1), "in the new epoch");
+    assert!(posts(&step).is_empty());
+    assert_eq!(
+        status(&alice, &id).unwrap(),
+        OutgoingStatus {
+            state: OutgoingState::Sent,
+            paths: paths(&[Path::Direct, Path::Server]),
+        }
+    );
+
+    // Confirmed after the channel closed: the peer may be gone, so it waits
+    // for the peer to show up again before it goes through the server.
+    let step = alice.channel_closed();
+    alice.server_sent(&id, posts(&step)[0].1, at(4 * DAY + 3));
+    alice.check_retention(at(8 * DAY));
+    alice.peer_identity_changed();
+    alice.channel_opened(Path::Relayed);
+    alice.on_summary(&Summary::default(), at(8 * DAY + 1));
+    alice.channel_closed();
+    // Nor does a sign of the peer through the server during the hold count.
+    let step = alice.on_ack(&ack_for(alice.epoch(), &[]), Path::Server, at(8 * DAY + 1));
+    assert!(step.actions.is_empty(), "held");
+    let step = alice.peer_identity_confirmed(at(8 * DAY + 2));
+    assert!(msgs(&step).is_empty() && posts(&step).is_empty());
+    assert_eq!(status(&alice, &id).unwrap().state, OutgoingState::NotReceived);
+    let [(posted, _, _)] = posts(&alice.peer_online()).try_into().expect("once the peer shows up");
+    assert_eq!(posted, id);
+}
+
+#[test]
+fn a_new_device_under_the_new_identity_is_reported_before_the_confirmation() {
+    let rng = SeededRng::new(33);
+    let mut alice = alice();
+    alice.set_server_allowed(true);
+    alice.set_peer_device(DeviceId::new("BOBPHONE"), at(0));
+    let (dropped, step) = send(&mut alice, "dropped", at(1), &rng);
+    let attempt = posts(&step)[0].1;
+    alice.channel_opened(Path::Direct);
+    alice.on_summary(&Summary::default(), at(2));
+    alice.peer_identity_changed();
+    alice.server_sent(&dropped, attempt, at(3));
+    alice.check_retention(at(4 * DAY));
+    let (held, step) = send(&mut alice, "held", at(4 * DAY + 1), &rng);
+    assert!(step.actions.is_empty());
+    // The new identity comes with a new device: the channel to the old
+    // one counts as closed before the confirmation resumes sending.
+    let step = alice.set_peer_device(DeviceId::new("BOBNEW"), at(4 * DAY + 2));
+    assert!(step.actions.is_empty(), "still held");
+    assert_eq!(alice.channel(), None);
+    let step = alice.peer_identity_confirmed(at(4 * DAY + 3));
+    assert!(frames(&step).is_empty(), "nothing on the channel to the old device");
+    let [(posted, _, _)] = posts(&step).try_into().expect("only what waited");
+    assert_eq!(posted, held);
+    assert_eq!(status(&alice, &dropped).unwrap().state, OutgoingState::NotReceived);
+}
+
+#[test]
 fn a_restore_on_another_device_starts_an_epoch() {
     let rng = SeededRng::new(19);
     let mut alice = alice();

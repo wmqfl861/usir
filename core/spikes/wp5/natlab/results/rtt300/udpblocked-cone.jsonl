@@ -1,0 +1,10 @@
+{"answered_ms":335,"case":"rtt300/udpblocked-cone","connected_ms":3420,"echo":true,"error":null,"gathered_ms":null,"kind":"Relayed","trial":0}
+{"answered_ms":304,"case":"rtt300/udpblocked-cone","connected_ms":3242,"echo":true,"error":null,"gathered_ms":null,"kind":"Relayed","trial":1}
+{"answered_ms":303,"case":"rtt300/udpblocked-cone","connected_ms":3235,"echo":true,"error":null,"gathered_ms":null,"kind":"Relayed","trial":2}
+{"answered_ms":304,"case":"rtt300/udpblocked-cone","connected_ms":3237,"echo":true,"error":null,"gathered_ms":null,"kind":"Relayed","trial":3}
+{"answered_ms":305,"case":"rtt300/udpblocked-cone","connected_ms":3238,"echo":true,"error":null,"gathered_ms":null,"kind":"Relayed","trial":4}
+{"answered_ms":307,"case":"rtt300/udpblocked-cone","connected_ms":3235,"echo":true,"error":null,"gathered_ms":null,"kind":"Relayed","trial":5}
+{"answered_ms":303,"case":"rtt300/udpblocked-cone","connected_ms":3232,"echo":true,"error":null,"gathered_ms":null,"kind":"Relayed","trial":6}
+{"answered_ms":304,"case":"rtt300/udpblocked-cone","connected_ms":3238,"echo":true,"error":null,"gathered_ms":null,"kind":"Relayed","trial":7}
+{"answered_ms":303,"case":"rtt300/udpblocked-cone","connected_ms":3231,"echo":true,"error":null,"gathered_ms":null,"kind":"Relayed","trial":8}
+{"answered_ms":304,"case":"rtt300/udpblocked-cone","connected_ms":3237,"echo":true,"error":null,"gathered_ms":null,"kind":"Relayed","trial":9}

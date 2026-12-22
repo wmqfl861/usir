@@ -13,7 +13,9 @@
 # behind an address of its own), and the relay needs a large port range.
 # Synapse, PostgreSQL, the relay's statistics and the relay's command line
 # listen on 127.0.0.1 only; from outside, only the ingress proxy (TCP 80 and
-# 443) and the relay (UDP and TCP 3478, UDP 49152-49999) can be reached.
+# 443) and the relay (UDP and TCP 3478, UDP 49152-49999) can be reached. Every
+# program on the machine reaches 127.0.0.1, so PostgreSQL, the statistics and
+# the command line want a password there.
 #
 # No secret is in this file, in .env or under config/: they are files under
 # secrets/, made by install.sh and readable only by the container that needs
@@ -35,7 +37,16 @@ services:
   db:
     image: postgres:18-alpine@sha256:5a7b763f3942d5a6fb42d1d966db8b86de69dfb6ebe7a95670231bc110622a9d
     network_mode: host
-    command: ["postgres", "-c", "listen_addresses=127.0.0.1", "-c", "port=5432"]
+    # Over TCP only with the password (config/pg_hba.conf): on the host's
+    # network every program on the machine reaches 127.0.0.1.
+    command:
+      - postgres
+      - -c
+      - listen_addresses=127.0.0.1
+      - -c
+      - port=5432
+      - -c
+      - hba_file=/etc/usir/pg_hba.conf
     environment:
       POSTGRES_USER: synapse
       POSTGRES_DB: synapse
@@ -45,6 +56,7 @@ services:
     volumes:
       - ./data/postgres:/var/lib/postgresql
       - ./secrets/postgres_password:/run/usir/postgres_password:ro
+      - ./config/pg_hba.conf:/etc/usir/pg_hba.conf:ro
     restart: unless-stopped
     stop_grace_period: 1m
     logging: *logging
