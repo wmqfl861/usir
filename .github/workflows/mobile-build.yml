@@ -96,6 +96,20 @@ jobs:
       - name: dependencies
         working-directory: app
         run: flutter pub get
+      - id: gradle
+        # Gradle itself, its plugins and the Android libraries. A released
+        # version never changes, so a run that finds them here does not ask
+        # the repositories, and a wrong answer cannot fail it (#367: a 404
+        # for a file the plugin portal has). The NDK and CMake the plugins
+        # want are not in here: the Android Gradle plugin installs them. The
+        # app pipeline's license check reads the same cache.
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper/dists
+          key: gradle-${{ hashFiles('app/.flutter-version') }}-${{ hashFiles('app/pubspec.lock', 'app/**/*.gradle', 'app/**/*.gradle.kts', 'app/android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: gradle-${{ hashFiles('app/.flutter-version') }}-
       - name: start the emulator
         timeout-minutes: 20
         run: tools/ci/android-emulator.sh start
@@ -165,6 +179,23 @@ jobs:
             ~/.cargo/registry/cache
             core/target
           key: ${{ steps.cache.outputs.cache-primary-key }}
+      - name: release the Gradle cache
+        if: github.ref == 'refs/heads/main' && steps.gradle.outputs.cache-hit != 'true'
+        # The daemon holds it open; its lock and clean-up files are not to be
+        # copied (Gradle user guide, "Dependency Caching"), and the unpacked
+        # Gradle does not need its archive.
+        run: |
+          app/android/gradlew --stop
+          rm -f ~/.gradle/caches/modules-2/*.lock ~/.gradle/caches/modules-2/gc.properties \
+            ~/.gradle/wrapper/dists/*/*/*.zip
+          du -sh ~/.gradle/caches/modules-2 ~/.gradle/wrapper/dists
+      - uses: actions/cache/save@v6
+        if: github.ref == 'refs/heads/main' && steps.gradle.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper/dists
+          key: ${{ steps.gradle.outputs.cache-primary-key }}
 
   ios:
     name: ios
