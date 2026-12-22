@@ -28,12 +28,14 @@ from devenv import (
     HS1,
     HS2,
     HS3,
+    INTEROPERATE_WITH_ALL,
     Results,
     admin_session,
     community,
     compose,
     create_room,
     event,
+    interoperate_with_all,
     invite,
     join,
     login,
@@ -55,7 +57,6 @@ results = Results()
 check = results.check
 started = datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 REFUSED = (403, "USIR_GOVERNANCE_SERVER_BLOCKED")
-SETTING = "governance.interoperate_with_all_servers"
 
 atexit.register(third_server())
 compose("restart", "hs1", "hs2")
@@ -68,11 +69,6 @@ def got(answer):
     """Status and error code of an answer."""
     st, res = answer
     return st, res.get("errcode")
-
-
-def interoperate_with_all(base, value):
-    body = {"v": 1, "values": {SETTING: value}}
-    return req(base, "PATCH", ADMIN + "/config", body, cookie=cookies[base])
 
 
 def shown(room, event_id, body):
@@ -109,8 +105,8 @@ def community_on_hs3(name):
 
 # Left over from an earlier run that could not clean up.
 for server in (HS1, HS2):
-    interoperate_with_all(server, False)
-    atexit.register(interoperate_with_all, server, False)
+    interoperate_with_all(server, cookies[server], False)
+    atexit.register(interoperate_with_all, server, cookies[server], False)
 
 tag = str(int(time.time()))
 alice, alice_id = login(HS1, f"alice{tag}")
@@ -123,7 +119,7 @@ space, chat = community(HS1, alice, "互通测试")
 # The default. The servers can reach each other: what follows is hs1's decision.
 st, res = req(HS1, "GET", ADMIN + "/config", cookie=cookies[HS1])
 need("read the settings", st, res)
-default = res["values"][SETTING]["default"]
+default = res["values"][INTEROPERATE_WITH_ALL]["default"]
 check("default: interoperating with all servers is off", default is False, default)
 st, _ = req(HS3, "GET", "/_usir/public/v1/version")
 check("default: hs3 has no U社 module", st == 404, st)
@@ -169,7 +165,7 @@ seen = membership(HS1, alice, space, carol_id)
 check("default: hs1 does not count carol as a member", seen != "join", seen)
 
 # With the setting on, all of it works at once.
-answer = got(interoperate_with_all(HS1, True))
+answer = got(interoperate_with_all(HS1, cookies[HS1], True))
 check("on: hs1's operator turns the setting on", answer == (200, None), answer)
 st, res = preview(there)
 check(
@@ -206,7 +202,7 @@ e = send(HS3, dave, chat, "dave in the community")
 check("on: dave's message reaches alice", shown(chat, e, "dave in the community"))
 
 # Off again: also at once. What it does not undo is who is a member already.
-answer = got(interoperate_with_all(HS1, False))
+answer = got(interoperate_with_all(HS1, cookies[HS1], False))
 check("off again: hs1's operator turns the setting off", answer == (200, None), answer)
 e = send(HS3, dave, chat, "dave after the change")
 e2 = send(HS1, alice, chat, "alice after the change")
@@ -223,7 +219,7 @@ check("off again: who is a member already stays one", seen == ("join", "join"), 
 
 # All three servers in one room, made on hs2, whose operator deals with all servers while
 # hs1's does not: the two see different members and messages.
-answer = got(interoperate_with_all(HS2, True))
+answer = got(interoperate_with_all(HS2, cookies[HS2], True))
 check("three servers: hs2's operator turns the setting on", answer == (200, None), answer)
 room = create_room(HS2, bob)
 answer = got(join(HS1, alice, room, "hs2.usir.test"))

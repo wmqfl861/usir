@@ -30,6 +30,7 @@ def test_creating_a_community_sets_up_the_space_and_three_channels() -> None:
     space = server.api.room(space_id)
     assert space.creator == SERVICE
     assert space.content("m.room.create")["type"] == "m.space"
+    assert space.content("m.room.create")[ev.ORIGIN_FIELD] == {"v": 1, "encrypted": False}
     assert space.membership(OWNER) == "join"
     assert space.content(plan.JOIN_RULES) == {"join_rule": "public"}
     assert space.content(plan.PL)["users"] == {OWNER: 90}
@@ -45,6 +46,9 @@ def test_creating_a_community_sets_up_the_space_and_three_channels() -> None:
             "key": key,
             "kind": {"general": "chat", "announcements": "announcement", "files": "files"}[key],
         }
+        # The creation event says the same, where nobody can change it.
+        origin = room.content("m.room.create")[ev.ORIGIN_FIELD]
+        assert origin == {**room.content(ev.CHANNEL), "encrypted": False}
         assert room.content(plan.JOIN_RULES) == plan.channel_join_rules(space_id)
         assert space.content(plan.SPACE_CHILD, room_id)["via"] == ["hs1.usir.test"]
         assert room.content(plan.SPACE_PARENT, space_id)["canonical"] is True
@@ -314,6 +318,11 @@ def test_switching_to_invite_only_encrypts_every_channel_and_later_ones_too() ->
     assert all(
         server.api.room(r).content(plan.ENCRYPTION_TYPE) == plan.ENCRYPTION for r in rooms.values()
     )
+    # Only the channel that was created encrypted has it in its creation event.
+    created = {k: server.api.room(r).content("m.room.create") for k, r in rooms.items()}
+    assert {k for k, content in created.items() if content[ev.ORIGIN_FIELD]["encrypted"]} == {
+        "books"
+    }
 
 
 def test_a_new_channel_takes_in_everyone_at_once() -> None:

@@ -12,6 +12,7 @@ import { RetentionPage, SettingsPage, StoragePage } from "./config-pages.tsx";
 import type { DirectoryApi } from "./directory.ts";
 import { DirectoryPage } from "./directory-pages.tsx";
 import { InvitesPage } from "./invite-pages.tsx";
+import { LogPage } from "./log-page.tsx";
 import { MediaPage } from "./media-pages.tsx";
 import { OverviewPage } from "./overview-page.tsx";
 import { ReportsPage } from "./report-pages.tsx";
@@ -236,6 +237,7 @@ function Page({
       {page === "retention" && <RetentionPage {...props} />}
       {page === "storage" && <StoragePage {...props} />}
       {page === "settings" && <SettingsPage {...props} />}
+      {page === "log" && <LogPage {...props} />}
     </section>
   );
 }

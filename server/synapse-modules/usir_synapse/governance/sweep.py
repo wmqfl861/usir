@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""After a block: this server's users leave what they share with blocked servers (AC8)
-and the rooms of blocked communities (R10-07).
+"""After a block: what this server and a blocked one still share is taken apart (AC8), and
+this server's users leave the rooms of blocked communities (R10-07).
 
 Blocking keeps new joins, invites and events out (``guard``, ``blocked_communities``),
 but memberships from before the block stay (docs/adr/0004-server-blocking.md). The
@@ -16,16 +16,18 @@ admin API, and has this server's members leave
   类别"), so a room created by such an account that has a member of a blocked server
   is one of these.
 
-Communities created here keep their members; what members from a blocked server send
-is not shown here anyway. Invites held from before the block are left alone: Synapse
-does not know who created a room it only has an invite to, and accepting one is checked
-by the guards.
+In the communities created here, by the service account, it is the other way round: this
+server's members stay and the blocked server's users are removed (``removals``). In
+communities of a third server both stay, neither of them is this server's to remove.
+
+Invites held from before the block are left alone: Synapse does not know who created a
+room it only has an invite to, and accepting one is checked by the guards.
 
 The sweep runs in the background after an entry is added to either list and once a
 day. It is safe to run again: the pages are offsets, so a room created meanwhile can be
 seen twice, or missed until the next run. A request while it runs makes it go round once
-more. It logs counts only, never rooms or accounts. Users who left are not brought back
-when the entry is removed.
+more. It logs counts only, never rooms or accounts. Users who left or were removed are
+not brought back when the entry is removed.
 """
 
 from __future__ import annotations
@@ -35,8 +37,9 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Protocol
 
-from usir_synapse.common.service import RoomPage
+from usir_synapse.common.service import RoomPage, RoomSummary
 from usir_synapse.governance.guard import server_of
+from usir_synapse.governance.removals import Removals
 
 logger = logging.getLogger(__name__)
 
@@ -61,8 +64,17 @@ class CommunityRooms(Protocol):
 @dataclass
 class SweepResult:
     rooms: int = 0
+    #: How often one of this server's users left a room.
     left: int = 0
+    #: How often a blocked server's user was removed from a community of this server.
+    removed: int = 0
     failed: int = 0
+
+    def add(self, other: SweepResult) -> None:
+        self.rooms += other.rooms
+        self.left += other.left
+        self.removed += other.removed
+        self.failed += other.failed
 
 
 class Sweep:
@@ -75,6 +87,7 @@ class Sweep:
         has_entries: Callable[[], bool],
         service_user_id: str,
         communities: CommunityRooms | None = None,
+        removals: Removals | None = None,
     ) -> None:
         self._admin = admin
         self._leave = leave
@@ -83,6 +96,7 @@ class Sweep:
         self._has_entries = has_entries
         self._service_user_id = service_user_id
         self._communities = communities
+        self._removals = removals
         self._running = False
         self._again = False
 
@@ -96,17 +110,17 @@ class Sweep:
         try:
             while True:
                 self._again = False
-                result = await self._sweep()
-                total.rooms += result.rooms
-                total.left += result.left
-                total.failed += result.failed
+                total.add(await self._sweep())
                 if not self._again:
                     break
         finally:
             self._running = False
-        if total.left or total.failed:
+        if total.left or total.removed or total.failed:
             logger.info(
-                "block sweep: left %d rooms, %d could not be left", total.left, total.failed
+                "block sweep: left %d rooms, removed %d members of communities here, %d failures",
+                total.left,
+                total.removed,
+                total.failed,
             )
         return total
 
@@ -125,23 +139,32 @@ class Sweep:
                 result.rooms += 1
                 if room.joined_local_members <= 0:
                     continue
-                if communities is not None and await communities.blocks_now(room.room_id):
-                    await self._leave_all(room.room_id, None, result)
-                elif servers and room.creator:
-                    await self._room(room.room_id, room.creator, result)
+                try:
+                    if room.creator == self._service_user_id:
+                        if servers and self._removals is not None:
+                            removals = await self._removals.run(room.room_id)
+                            result.removed += removals.removed
+                            result.failed += removals.failed
+                    elif communities is not None and await communities.blocks_now(room.room_id):
+                        await self._leave_all(room.room_id, None, result)
+                    elif servers and room.creator:
+                        await self._room(room, result)
+                except Exception as e:  # deleted since it was listed, for one
+                    result.failed += 1
+                    logger.warning("could not look at a room after a block (%s)", type(e).__name__)
             start = page.next_start
         return result
 
-    async def _room(self, room_id: str, creator: str, result: SweepResult) -> None:
-        if self._is_blocked(server_of(creator)):
-            members = await self._admin.room_members(room_id)
-        elif self._is_mine(creator) and creator != self._service_user_id:
-            members = await self._admin.room_members(room_id)
+    async def _room(self, room: RoomSummary, result: SweepResult) -> None:
+        if self._is_blocked(server_of(room.creator)):
+            members = await self._admin.room_members(room.room_id)
+        elif self._is_mine(room.creator):
+            members = await self._admin.room_members(room.room_id)
             if not any(self._is_blocked(server_of(m)) for m in members):
                 return
         else:
             return
-        await self._leave_all(room_id, members, result)
+        await self._leave_all(room.room_id, members, result)
 
     async def _leave_all(
         self, room_id: str, members: list[str] | None, result: SweepResult

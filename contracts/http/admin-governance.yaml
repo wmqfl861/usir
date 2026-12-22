@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # C3: /_usir/admin/v1 endpoints owned by WP10 (reports, accounts, communities, media,
-# blocked servers and communities, announcements, directory assertion).
+# blocked servers and communities, announcements, governance log, directory assertion).
 openapi: 3.1.0
 info:
   title: U社 admin API - governance
-  version: 0.3.1
+  version: 0.4.0
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -440,26 +440,30 @@ paths:
         server's users, whichever server they come through (Synapse soft-fails them); its
         users' joins, invites and knocks do not take effect here, while their other state
         events (leaving, bans, room names, power levels) do, so that the room's state
-        stays the same as on other servers. In a room with no third server those are not
-        heard of until the entry is removed: a user of the blocked server who leaves
-        still counts as a member here.
+        stays the same as on other servers.
         This server's users cannot join rooms created there, communities or private
         chats, nor invite its users, so no new private chats either; invites from there
         are refused (USIR_GOVERNANCE_SERVER_BLOCKED). Where a room was created is only
         known from its create event, so joins are checked again after they happen. Right
         after an entry is added, and once a day, this server's users leave the rooms
-        created there and their private chats with its users; communities created on
-        this server keep their members. What it cannot stop
-        (docs/adr/0004-server-blocking.md): messages that this server's users send in
-        rooms that members of the blocked server are still in, such as communities of
-        this server or of a third server, still reach them; files on the blocked server
-        can still be downloaded; profile, device and key queries are still sent there;
-        its users can still change names and power levels, or remove members, where
-        they have the power; and in rooms with a third server, servers can disagree
-        about who is a member. Servers that do not run the U社 module are treated the
-        same way by default (tunable governance.interoperate_with_all_servers), except
-        that nobody is made to leave; that is a compatibility choice, not a security
-        boundary, because the probe can be answered falsely.
+        created there and their private chats with its users, and the service account
+        removes its users from the communities created on this server: members, who is
+        invited and who waits for an answer to an application. That is no ban: once the
+        entry is removed they can join again, but nobody is brought back.
+        What it cannot stop (docs/adr/0004-server-blocking.md): messages that this
+        server's users send in communities of a third server that members of the blocked
+        server are in still reach them; where a community of this server has members on a
+        third server, the blocked server's users can get into its space through that one
+        if anyone may join (this server does not count them as members, and they get into
+        its channels only if an admin of the community is on the third server); files on
+        the blocked server can still be downloaded; profile, device and key queries are
+        still sent there; in rooms with a third server its users can still change names
+        and power levels, or remove members, where they have the power, and servers can
+        disagree about who is a member. Servers that do not run the U社 module are
+        treated the same way by default (tunable
+        governance.interoperate_with_all_servers), except that nobody is made to leave or
+        removed; that is a compatibility choice, not a security boundary, because the
+        probe can be answered falsely.
       responses:
         '200':
           description: The list, sorted by entry.
@@ -501,13 +505,14 @@ paths:
       x-usir-errors: [USIR_ADMIN_SESSION_REQUIRED, USIR_ADMIN_SESSION_INVALID]
     delete:
       operationId: unblockServer
-      summary: Remove an entry; users who left are not brought back
+      summary: Remove an entry; users who left or were removed are not brought back
       description: >
         Effective at once. This server tells the other one that it takes its requests
         again (not for an entry with a wildcard, whose servers it does not know: those
         find out at their next try). The other server then sends what waited: messages
-        from the time of the block are shown now, its users' joining and leaving takes
-        effect, and messages between devices are delivered.
+        from the time of the block that had not come through a third server are shown now
+        (those that had stay hidden), its users' joining and leaving takes effect, and
+        messages between devices are delivered.
       parameters:
         - $ref: '#/components/parameters/BlockedServerEntry'
       responses:
@@ -591,6 +596,43 @@ paths:
         '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
         '404': {$ref: 'common.yaml#/components/responses/NotFound'}
+      x-usir-errors: [USIR_ADMIN_SESSION_REQUIRED, USIR_ADMIN_SESSION_INVALID]
+  /_usir/admin/v1/actions:
+    get:
+      operationId: listActions
+      summary: The governance log
+      description: >
+        What operators changed through the admin API of this server, and whose evidence
+        they looked at: who, when, what and what it was done to, with the note. Newest
+        first, 50 to a page. The changes made through admin-auth.yaml are in it too. Only
+        the operators of this server see it; the accounts and communities concerned do
+        not, nor does any other server. It is kept for good: nothing in this API changes
+        or deletes an entry, and reading it adds none.
+      parameters:
+        - name: kind
+          in: query
+          required: false
+          description: >
+            Only actions whose name starts with this and a dot, such as account. One this
+            server does not know gives an empty list.
+          schema: {type: string, pattern: '^[a-z]{1,32}$'}
+        - $ref: 'common.yaml#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: One page of the log.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [v, items]
+                properties:
+                  v: {$ref: 'common.yaml#/components/schemas/V'}
+                  items:
+                    type: array
+                    items: {$ref: '#/components/schemas/Action'}
+                  next_cursor: {$ref: 'common.yaml#/components/schemas/Cursor'}
+        '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
       x-usir-errors: [USIR_ADMIN_SESSION_REQUIRED, USIR_ADMIN_SESSION_INVALID]
   /_usir/admin/v1/directory_assertion:
     post:
@@ -857,6 +899,66 @@ components:
         entry: {$ref: '#/components/schemas/BlockedServerEntry'}
         note: {$ref: '#/components/schemas/Note'}
         blocked_ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
+    Action:
+      type: object
+      description: An entry of the governance log.
+      required: [action_id, ts, actor, action, target]
+      properties:
+        action_id:
+          type: string
+          description: Made up by the server.
+          maxLength: 64
+        ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
+        actor:
+          type: string
+          description: >
+            Who did it, the name in the login link of the backend session
+            (admin-auth.yaml).
+        action:
+          type: string
+          description: >
+            What was done: the kind of thing, a dot and the verb. The examples are all
+            there are so far; more may come, so show one you do not know by its name.
+            report.view_evidence is the only one that changes nothing.
+          pattern: '^[a-z]+\.[a-z_]+$'
+          examples:
+            - report.view_evidence
+            - report.resolve
+            - report.reopen
+            - account.suspend
+            - account.note
+            - account.unsuspend
+            - account.deactivate
+            - account.remove_login_guard
+            - community.close
+            - community.block
+            - community.note
+            - community.unblock
+            - media.quarantine
+            - media.unquarantine
+            - media.delete
+            - server.block
+            - server.note
+            - server.unblock
+            - announcement.publish
+            - announcement.update
+            - announcement.delete
+            - directory.session
+            - invite.create
+            - invite.revoke
+            - config.set
+        target:
+          type: string
+          description: >
+            What it was done to: a report ID, an account ID, the ID of a community's
+            space, an mxc:// URI, an entry of the list of blocked servers, an
+            announcement ID, the session_id of directory_assertion, the first group of an
+            invite code or the key of a tunable.
+        note:
+          type: string
+          description: >
+            The operator's note, if there was one; for config.set the new value as JSON.
+            Never message content.
     AnnouncementId:
       type: string
       description: Made up by the server, 16 random bytes as unpadded base64url.

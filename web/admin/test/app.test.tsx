@@ -192,6 +192,7 @@ describe("signed in", () => {
     ["retention", "保留期", [[CONFIG, NO_VALUES]]],
     ["storage", "存储额度", [[CONFIG, NO_VALUES]]],
     ["settings", "可调数值", [[CONFIG, NO_VALUES]]],
+    ["log", "治理日志", [["/_usir/admin/v1/actions", EMPTY]]],
   ] as const)("reads what the page /admin/%s shows", async (path, title, reads) => {
     const server = new FakeServer();
     signedIn(server);

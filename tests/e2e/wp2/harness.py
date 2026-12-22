@@ -32,6 +32,7 @@ MUTE_ALL = f"{NS}.community.mute_all"
 STATUS = f"{NS}.community.status"
 PL = "m.room.power_levels"
 MEMBER = "m.room.member"
+CREATE = "m.room.create"
 DAY_MS = 86_400_000
 
 

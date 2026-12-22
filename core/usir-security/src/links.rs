@@ -13,6 +13,7 @@ use std::fmt;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
 use usir_types::constants::{LINK_SCHEME, WEBSITE_DOMAIN};
+use usir_types::transport::local_address_allowed;
 use zeroize::Zeroizing;
 
 use crate::account_id;
@@ -28,6 +29,11 @@ pub const MAX_ADDRESSES: usize = 4;
 pub const MIGRATION_VERSION: u32 = 1;
 /// Bytes of the one-time key of a migration code.
 pub const MIGRATION_KEY_BYTES: usize = 32;
+/// Bytes of the new phone's X25519 public key in a migration code.
+pub const MIGRATION_PUBLIC_KEY_BYTES: usize = 32;
+/// White space trimmed from both ends of a link before it is read: tab, line
+/// feed, form feed, carriage return and space.
+pub const LINK_WHITESPACE: [char; 5] = ['\t', '\n', '\x0c', '\r', ' '];
 /// Bytes of the `state` of a third-party login.
 pub const STATE_BYTES: usize = 32;
 /// The longest `error` of a third-party login.
@@ -42,6 +48,10 @@ pub enum Link {
         user_id: String,
         /// The account's cross-signing master key.
         master_key: [u8; 32],
+        /// A key identity's current key, the one its server accepted last
+        /// (`current_key` of its declaration once published); `None` for every
+        /// other account.
+        current_key: Option<[u8; 32]>,
     },
     /// A community to preview.
     Community {
@@ -56,34 +66,40 @@ pub enum Link {
     OidcCallback(OidcCallback),
 }
 
-/// The code of a face-to-face migration: who the new phone is and where it
-/// waits for the old one.
+/// The code of a face-to-face migration: who the new phone is, the public
+/// key it made for this code, and where it waits for the old one.
 #[derive(Clone, PartialEq, Eq)]
 pub struct MigrationCode {
     user_id: String,
     device_id: String,
+    public_key: [u8; MIGRATION_PUBLIC_KEY_BYTES],
     key: Zeroizing<[u8; MIGRATION_KEY_BYTES]>,
     addresses: Vec<SocketAddr>,
 }
 
 impl MigrationCode {
     /// Checks every part as links.md requires: a user ID, a device ID of 16
-    /// characters `A`–`Z` and `2`–`7`, 1 to 4 addresses with a port other
-    /// than 0, none all zeros, no IPv4-mapped IPv6, none twice, no IPv6 zone.
+    /// characters `A`–`Z` and `2`–`7`, a public key that is not all zeros,
+    /// 1 to 4 addresses that [`local_address_allowed`] allows, none twice.
     pub fn new(
         user_id: &str,
         device_id: &str,
-        key: [u8; MIGRATION_KEY_BYTES],
+        public_key: &[u8; MIGRATION_PUBLIC_KEY_BYTES],
+        key: &[u8; MIGRATION_KEY_BYTES],
         addresses: Vec<SocketAddr>,
     ) -> Result<Self, LinkError> {
-        let key = Zeroizing::new(key);
-        if !is_user_id(user_id) || !is_device_id(device_id) || !addresses_ok(&addresses) {
+        if !is_user_id(user_id)
+            || !is_device_id(device_id)
+            || public_key.iter().all(|b| *b == 0)
+            || !addresses_ok(&addresses)
+        {
             return Err(LinkError::Malformed);
         }
         Ok(Self {
             user_id: user_id.to_owned(),
             device_id: device_id.to_owned(),
-            key,
+            public_key: *public_key,
+            key: Zeroizing::new(*key),
             addresses,
         })
     }
@@ -103,6 +119,12 @@ impl MigrationCode {
         &self.device_id
     }
 
+    /// The X25519 public key the new phone made for this code: the
+    /// responder's static key of the NKpsk0 handshake (C5).
+    pub fn public_key(&self) -> &[u8; MIGRATION_PUBLIC_KEY_BYTES] {
+        &self.public_key
+    }
+
     /// The one-time key, the pre-shared key of the handshake. Secret.
     pub fn key(&self) -> &[u8; MIGRATION_KEY_BYTES] {
         &self.key
@@ -119,6 +141,7 @@ impl fmt::Debug for MigrationCode {
         f.debug_struct("MigrationCode")
             .field("user_id", &self.user_id)
             .field("device_id", &self.device_id)
+            .field("public_key", &b64::encode(&self.public_key))
             .field("key", &"<hidden>")
             .field("addresses", &self.addresses.len())
             .finish()
@@ -217,36 +240,58 @@ enum Kind {
 }
 
 impl Site<'_> {
-    /// `https://<domain>/u#<user ID>/<master key>`.
-    pub fn user_link(&self, user_id: &str, master_key: &[u8; 32]) -> String {
-        format!(
+    /// `https://<domain>/u#<user ID>/<master key>`, and `/<current key>` for a
+    /// key identity. Only links that read back: `Malformed` for a user ID
+    /// links.md does not allow, and for a current key given for an account
+    /// that is not a key identity or missing for one that is.
+    pub fn user_link(
+        &self,
+        user_id: &str,
+        master_key: &[u8; 32],
+        current_key: Option<&[u8; 32]>,
+    ) -> Result<String, LinkError> {
+        Ok(format!(
             "https://{}/u#{}",
             self.website_domain,
-            user_fragment(user_id, master_key)
-        )
+            user_fragment(user_id, master_key, current_key)?
+        ))
     }
 
-    /// `usir://u#<user ID>/<master key>`.
-    pub fn user_app_link(&self, user_id: &str, master_key: &[u8; 32]) -> String {
-        format!("{}://u#{}", self.link_scheme, user_fragment(user_id, master_key))
+    /// `usir://u#…`, written and checked like [`Site::user_link`].
+    pub fn user_app_link(
+        &self,
+        user_id: &str,
+        master_key: &[u8; 32],
+        current_key: Option<&[u8; 32]>,
+    ) -> Result<String, LinkError> {
+        Ok(format!(
+            "{}://u#{}",
+            self.link_scheme,
+            user_fragment(user_id, master_key, current_key)?
+        ))
     }
 
-    /// `https://<domain>/c#<server name>/<space ID>`.
-    pub fn community_link(&self, server_name: &str, space_id: &str) -> String {
-        format!(
+    /// `https://<domain>/c#<server name>/<space ID>`. `Malformed` for a server
+    /// name or space ID links.md does not allow.
+    pub fn community_link(&self, server_name: &str, space_id: &str) -> Result<String, LinkError> {
+        Ok(format!(
             "https://{}/c#{}",
             self.website_domain,
-            community_fragment(server_name, space_id)
-        )
+            community_fragment(server_name, space_id)?
+        ))
     }
 
-    /// `usir://c#<server name>/<space ID>`.
-    pub fn community_app_link(&self, server_name: &str, space_id: &str) -> String {
-        format!("{}://c#{}", self.link_scheme, community_fragment(server_name, space_id))
+    /// `usir://c#<server name>/<space ID>`, checked like [`Site::community_link`].
+    pub fn community_app_link(&self, server_name: &str, space_id: &str) -> Result<String, LinkError> {
+        Ok(format!(
+            "{}://c#{}",
+            self.link_scheme,
+            community_fragment(server_name, space_id)?
+        ))
     }
 
-    /// `usir://m#<version>/<user ID>/<device ID>/<key>/<addresses>`, the
-    /// content of the QR code a new phone shows.
+    /// `usir://m#<version>/<user ID>/<device ID>/<public key>/<key>/<addresses>`,
+    /// the content of the QR code a new phone shows.
     pub fn migration_link(&self, code: &MigrationCode) -> Zeroizing<String> {
         let mut packed = Vec::with_capacity(code.addresses.len() * 19);
         for address in &code.addresses {
@@ -263,11 +308,12 @@ impl Site<'_> {
             packed.extend_from_slice(&address.port().to_be_bytes());
         }
         Zeroizing::new(format!(
-            "{}://m#{}/{}/{}/{}/{}",
+            "{}://m#{}/{}/{}/{}/{}/{}",
             self.link_scheme,
             MIGRATION_VERSION,
             encode_segment(&code.user_id),
             code.device_id,
+            b64::encode(&code.public_key),
             b64::encode(code.key.as_slice()),
             b64::encode(&packed),
         ))
@@ -278,8 +324,10 @@ impl Site<'_> {
         format!("https://{}/oidc", self.website_domain)
     }
 
-    /// Reads a link in the order of links.md.
+    /// Reads a link in the order of links.md, after trimming
+    /// [`LINK_WHITESPACE`] from both ends.
     pub fn parse(&self, link: &str) -> Result<Link, LinkError> {
+        let link = link.trim_matches(LINK_WHITESPACE);
         if link.len() > MAX_LINK_BYTES {
             return Err(LinkError::TooLong);
         }
@@ -304,10 +352,18 @@ impl Site<'_> {
             .collect::<Option<Vec<String>>>()
             .ok_or(LinkError::Malformed)?;
         match (kind, segments.as_slice()) {
-            (Kind::User, [user_id, key]) if is_user_id(user_id) => Ok(Link::User {
+            (Kind::User, [user_id, key]) if is_user_id(user_id) && !is_key_identity(user_id) => Ok(Link::User {
                 user_id: user_id.clone(),
                 master_key: b64::decode_array(key).ok_or(LinkError::Malformed)?,
+                current_key: None,
             }),
+            (Kind::User, [user_id, key, current]) if is_user_id(user_id) && is_key_identity(user_id) => {
+                Ok(Link::User {
+                    user_id: user_id.clone(),
+                    master_key: b64::decode_array(key).ok_or(LinkError::Malformed)?,
+                    current_key: Some(b64::decode_array(current).ok_or(LinkError::Malformed)?),
+                })
+            }
             (Kind::Community, [server_name, space_id])
                 if account_id::is_server_name(server_name) && is_space_id(space_id) =>
             {
@@ -316,10 +372,11 @@ impl Site<'_> {
                     space_id: space_id.clone(),
                 })
             }
-            (Kind::Migration, [_, user_id, device_id, key, addresses]) => {
+            (Kind::Migration, [_, user_id, device_id, public_key, key, addresses]) => {
+                let public_key = b64::decode_array(public_key).ok_or(LinkError::Malformed)?;
                 let key = Zeroizing::new(b64::decode_array(key).ok_or(LinkError::Malformed)?);
                 let addresses = decode_addresses(addresses).ok_or(LinkError::Malformed)?;
-                MigrationCode::new(user_id, device_id, *key, addresses).map(Link::Migration)
+                MigrationCode::new(user_id, device_id, &public_key, &key, addresses).map(Link::Migration)
             }
             _ => Err(LinkError::Malformed),
         }
@@ -358,12 +415,23 @@ impl Site<'_> {
     }
 }
 
-fn user_fragment(user_id: &str, master_key: &[u8; 32]) -> String {
-    format!("{}/{}", encode_segment(user_id), b64::encode(master_key))
+fn user_fragment(user_id: &str, master_key: &[u8; 32], current_key: Option<&[u8; 32]>) -> Result<String, LinkError> {
+    if !is_user_id(user_id) || is_key_identity(user_id) != current_key.is_some() {
+        return Err(LinkError::Malformed);
+    }
+    let mut fragment = format!("{}/{}", encode_segment(user_id), b64::encode(master_key));
+    if let Some(current_key) = current_key {
+        fragment.push('/');
+        fragment.push_str(&b64::encode(current_key));
+    }
+    Ok(fragment)
 }
 
-fn community_fragment(server_name: &str, space_id: &str) -> String {
-    format!("{}/{}", encode_segment(server_name), encode_segment(space_id))
+fn community_fragment(server_name: &str, space_id: &str) -> Result<String, LinkError> {
+    if !account_id::is_server_name(server_name) || !is_space_id(space_id) {
+        return Err(LinkError::Malformed);
+    }
+    Ok(format!("{}/{}", encode_segment(server_name), encode_segment(space_id)))
 }
 
 /// Kept as they are when writing a link: the unreserved characters and `@ : !`.
@@ -430,7 +498,7 @@ fn percent_decode(text: &str, plus_is_space: bool) -> Option<String> {
 }
 
 /// A Matrix user ID: `@`, a localpart of `[a-z0-9._=/+-]`, `:`, a server
-/// name (account-id.md), at most 255 characters.
+/// name (account-id.md, so in lower case), at most 255 characters.
 pub fn is_user_id(text: &str) -> bool {
     if text.len() > MAX_USER_ID {
         return false;
@@ -443,6 +511,18 @@ pub fn is_user_id(text: &str) -> bool {
             .bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"._=/+-".contains(&b))
         && account_id::is_server_name(server_name)
+}
+
+/// A user ID in the form of a key identity (account-id.md), whose user link
+/// carries the current key.
+pub fn is_key_identity(user_id: &str) -> bool {
+    matches!(
+        account_id::parse(user_id),
+        Ok(account_id::AccountId {
+            kind: account_id::AccountKind::Key,
+            ..
+        })
+    )
 }
 
 fn is_device_id(text: &str) -> bool {
@@ -465,19 +545,17 @@ fn is_version(text: &str) -> bool {
     (1..=9).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_digit()) && (text == "0" || !text.starts_with('0'))
 }
 
+/// 1 to 4 addresses, each one [`local_address_allowed`] allows (C2, the rule
+/// both the new and the old phone use), none twice. An IPv6 flow label is
+/// refused too: the code cannot carry it, so it would not read back.
 fn addresses_ok(addresses: &[SocketAddr]) -> bool {
     (1..=MAX_ADDRESSES).contains(&addresses.len())
         && addresses.iter().enumerate().all(|(i, address)| {
-            let ip_ok = match address {
-                SocketAddr::V4(v4) => *v4.ip() != Ipv4Addr::UNSPECIFIED,
-                SocketAddr::V6(v6) => {
-                    *v6.ip() != Ipv6Addr::UNSPECIFIED
-                        && v6.ip().to_ipv4_mapped().is_none()
-                        && v6.scope_id() == 0
-                        && v6.flowinfo() == 0
-                }
+            let no_flow = match address {
+                SocketAddr::V4(_) => true,
+                SocketAddr::V6(v6) => v6.flowinfo() == 0,
             };
-            ip_ok && address.port() != 0 && !addresses[..i].contains(address)
+            local_address_allowed(address) && no_flow && !addresses[..i].contains(address)
         })
 }
 
@@ -564,36 +642,124 @@ mod tests {
         link_scheme: "usir",
     };
     const USER: &str = "@alice:hs1.usir.test";
+    const KEY_USER: &str = "@kaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:hs1.usir.test";
 
     fn code() -> MigrationCode {
         let addresses = vec![
             "192.168.1.20:40123".parse().unwrap(),
             "[fd00::20]:40123".parse().unwrap(),
         ];
-        MigrationCode::new(USER, "ABCDEFGHIJKLMNOP", [7; 32], addresses).unwrap()
+        MigrationCode::new(USER, "ABCDEFGHIJKLMNOP", &[5; 32], &[7; 32], addresses).unwrap()
     }
 
     #[test]
     fn links_read_back() {
         let key = [9; 32];
-        for link in [SITE.user_link(USER, &key), SITE.user_app_link(USER, &key)] {
+        for (user_id, current_key) in [(USER, None), (KEY_USER, Some([3; 32]))] {
+            for link in [
+                SITE.user_link(user_id, &key, current_key.as_ref()).unwrap(),
+                SITE.user_app_link(user_id, &key, current_key.as_ref()).unwrap(),
+            ] {
+                assert_eq!(
+                    SITE.parse(&link),
+                    Ok(Link::User {
+                        user_id: user_id.to_owned(),
+                        master_key: key,
+                        current_key
+                    })
+                );
+            }
+        }
+        let space = format!("!{}", "A".repeat(43));
+        for link in [
+            SITE.community_link("[::1]:8448", &space).unwrap(),
+            SITE.community_app_link("[::1]:8448", &space).unwrap(),
+        ] {
             assert_eq!(
                 SITE.parse(&link),
-                Ok(Link::User {
-                    user_id: USER.to_owned(),
-                    master_key: key
+                Ok(Link::Community {
+                    server_name: "[::1]:8448".to_owned(),
+                    space_id: space.clone()
                 })
             );
         }
+        let link = SITE.migration_link(&code());
+        assert_eq!(link.split('/').count(), 8, "{}", link.as_str());
+        assert_eq!(SITE.parse(&link), Ok(Link::Migration(code())));
+        assert_eq!(code().public_key(), &[5; 32]);
+    }
+
+    #[test]
+    fn links_are_written_only_when_they_read_back() {
+        let key = [9; 32];
         let space = format!("!{}", "A".repeat(43));
+        assert!(is_key_identity(KEY_USER) && !is_key_identity(USER));
         assert_eq!(
-            SITE.parse(&SITE.community_link("[::1]:8448", &space)),
-            Ok(Link::Community {
-                server_name: "[::1]:8448".to_owned(),
-                space_id: space.clone()
-            })
+            SITE.user_link(KEY_USER, &key, None),
+            Err(LinkError::Malformed),
+            "no current key"
         );
-        assert_eq!(SITE.parse(&SITE.migration_link(&code())), Ok(Link::Migration(code())));
+        assert_eq!(
+            SITE.user_link(USER, &key, Some(&key)),
+            Err(LinkError::Malformed),
+            "not a key identity"
+        );
+        for user_id in ["@Alice:hs1.usir.test", "@alice:HS1.usir.test", "alice", "@alice:"] {
+            assert_eq!(
+                SITE.user_link(user_id, &key, None),
+                Err(LinkError::Malformed),
+                "{user_id}"
+            );
+            assert_eq!(
+                SITE.user_app_link(user_id, &key, None),
+                Err(LinkError::Malformed),
+                "{user_id}"
+            );
+        }
+        for server_name in ["HS1.usir.test", "", "hs1.usir.test/x", "[::FFFF:1.2.3.4]"] {
+            assert_eq!(
+                SITE.community_link(server_name, &space),
+                Err(LinkError::Malformed),
+                "{server_name}"
+            );
+        }
+        for space_id in [
+            "!short",
+            &format!("${}", "A".repeat(43)),
+            &format!("!{}", "+".repeat(43)),
+        ] {
+            assert_eq!(
+                SITE.community_app_link("hs1.usir.test", space_id),
+                Err(LinkError::Malformed),
+                "{space_id}"
+            );
+        }
+    }
+
+    #[test]
+    fn white_space_around_a_link_is_trimmed_and_nothing_else() {
+        let link = SITE.user_link(USER, &[9; 32], None).unwrap();
+        let read = SITE.parse(&link);
+        for padded in [
+            format!(" {link}"),
+            format!("{link}\n"),
+            format!("\t{link}\r\n"),
+            format!("\x0c{link} "),
+        ] {
+            assert_eq!(SITE.parse(&padded), read, "{padded:?}");
+        }
+        for padded in [
+            format!("\u{a0}{link}"),
+            format!("{link}\u{200b}"),
+            format!("{link}\u{3000}"),
+        ] {
+            assert_ne!(SITE.parse(&padded), read, "{padded:?}");
+        }
+        assert_eq!(SITE.parse(" \t\r\n"), Err(LinkError::NotAUsirLink));
+        let longest = format!("https://usir.example/u#{}", "a".repeat(MAX_LINK_BYTES - 23));
+        assert_eq!(longest.len(), MAX_LINK_BYTES);
+        assert_eq!(SITE.parse(&format!("  {longest}\n")), Err(LinkError::Malformed));
+        assert_eq!(SITE.parse(&format!("{longest}a")), Err(LinkError::TooLong));
     }
 
     #[test]
@@ -610,30 +776,67 @@ mod tests {
         let ok: SocketAddr = "10.0.0.7:40000".parse().unwrap();
         let user = USER;
         let device = "ABCDEFGHIJKLMNOP";
-        let new = |addresses: Vec<SocketAddr>| MigrationCode::new(user, device, [1; 32], addresses);
+        let new = |addresses: Vec<SocketAddr>| MigrationCode::new(user, device, &[2; 32], &[1; 32], addresses);
         assert!(new(vec![ok]).is_ok());
+        for allowed in [
+            "169.254.3.4:9",
+            "100.64.0.1:9",
+            "8.8.8.8:9",
+            "[fd00::1]:9",
+            "[2001:db8::1]:9",
+        ] {
+            assert!(new(vec![allowed.parse().unwrap()]).is_ok(), "{allowed}");
+        }
         assert_eq!(new(vec![]), Err(LinkError::Malformed));
         assert_eq!(new(vec![ok; 2]), Err(LinkError::Malformed), "twice");
-        assert_eq!(new(vec!["10.0.0.7:0".parse().unwrap()]), Err(LinkError::Malformed));
-        assert_eq!(new(vec!["0.0.0.0:1".parse().unwrap()]), Err(LinkError::Malformed));
-        assert_eq!(
-            new(vec!["[::ffff:10.0.0.7]:1".parse().unwrap()]),
-            Err(LinkError::Malformed)
-        );
-        assert_eq!(
-            new(vec!["[fe80::1%2]:1".parse().unwrap()]),
-            Err(LinkError::Malformed),
-            "zone"
-        );
+        for refused in [
+            "10.0.0.7:0",
+            "0.0.0.0:1",
+            "127.0.0.1:1",
+            "127.1.2.3:1",
+            "224.0.0.251:1",
+            "239.255.255.250:1",
+            "255.255.255.255:1",
+            "[::]:1",
+            "[::1]:1",
+            "[ff02::fb]:1",
+            "[fe80::1]:1",
+            "[febf::1]:1",
+            "[::ffff:10.0.0.7]:1",
+            "[fe80::1%2]:1",
+            "[fd00::1%2]:1",
+        ] {
+            assert_eq!(
+                new(vec![refused.parse().unwrap()]),
+                Err(LinkError::Malformed),
+                "{refused}"
+            );
+            assert_eq!(
+                new(vec![ok, refused.parse().unwrap()]),
+                Err(LinkError::Malformed),
+                "{refused} after a good one"
+            );
+        }
+        let flow = SocketAddr::V6(std::net::SocketAddrV6::new("fd00::1".parse().unwrap(), 9, 7, 0));
+        assert_eq!(new(vec![flow]), Err(LinkError::Malformed), "flow label");
         let five = (1..=5).map(|i| SocketAddr::new([10, 0, 0, i].into(), 1)).collect();
         assert_eq!(new(five), Err(LinkError::Malformed));
         assert_eq!(
-            MigrationCode::new(user, "abcdefghijklmnop", [1; 32], vec![ok]),
+            MigrationCode::new(user, "abcdefghijklmnop", &[2; 32], &[1; 32], vec![ok]),
             Err(LinkError::Malformed)
         );
         assert_eq!(
-            MigrationCode::new("alice", device, [1; 32], vec![ok]),
+            MigrationCode::new("alice", device, &[2; 32], &[1; 32], vec![ok]),
             Err(LinkError::Malformed)
+        );
+        assert_eq!(
+            MigrationCode::new("@alice:HS1.usir.test", device, &[2; 32], &[1; 32], vec![ok]),
+            Err(LinkError::Malformed)
+        );
+        assert_eq!(
+            MigrationCode::new(user, device, &[0; 32], &[1; 32], vec![ok]),
+            Err(LinkError::Malformed),
+            "public key all zeros"
         );
     }
 

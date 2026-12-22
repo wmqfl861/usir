@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Accounts, communities, files and blocked servers, as contracts/http/admin-governance.yaml
-// gives them, and the checks the pages make before they send anything.
+// Accounts, communities, files, blocked servers and the governance log, as
+// contracts/http/admin-governance.yaml gives them, and the checks the pages make before
+// they send anything.
 
 export type AccountState = "active" | "suspended" | "deactivated";
 
@@ -46,6 +47,18 @@ export interface MediaFile {
   event_id?: string;
   channel_key?: string;
   quarantined: boolean;
+}
+
+/** An entry of the governance log. */
+export interface Action {
+  action_id: string;
+  ts: number;
+  actor: string;
+  /** A kind of thing, a dot and a verb, like server.block. */
+  action: string;
+  target: string;
+  /** The operator's note; for config.set the new value as JSON. */
+  note?: string;
 }
 
 export interface Listed<T> {

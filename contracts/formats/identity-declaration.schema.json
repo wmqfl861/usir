@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Identity declaration",
-  "description": "Signed by current_key with ctx usir:identity-declaration:v1. Exactly these fields, no others; ext may be left out. See identity.md for the order of checks.",
+  "description": "Signed twice: master_sig by cross_signing_master_key over the object without sig and master_sig, then sig by current_key with ctx usir:identity-declaration:v1 over the object without sig, so sig covers master_sig. Exactly these fields, no others; ext may be left out. See identity.md for the order of checks.",
   "x-usir": {
     "owner": "wp4",
     "status": "draft"
@@ -16,6 +16,7 @@
     "user_id",
     "cross_signing_master_key",
     "ts",
+    "master_sig",
     "sig"
   ],
   "properties": {
@@ -46,8 +47,9 @@
     },
     "user_id": {
       "type": "string",
-      "pattern": "^@k[a-z2-7]{32}:.+$",
-      "description": "The key-identity account ID (account-id.md) whose 32 characters follow from root_key."
+      "maxLength": 255,
+      "pattern": "^@k[a-z2-7]{32}:([a-z0-9.-]+|\\[[0-9a-f:.]+\\])(:[0-9]{1,5})?$",
+      "description": "The key-identity account ID (account-id.md) whose 32 characters follow from root_key; the server name in lower case."
     },
     "cross_signing_master_key": {
       "description": "Ed25519 public key, 32 bytes, base64url without padding.",
@@ -62,8 +64,13 @@
       "description": "Optional extensions, signed like every other field. Version 1 defines no keys: writers leave ext out, readers ignore keys they do not know.",
       "type": "object"
     },
+    "master_sig": {
+      "description": "Ed25519 signature by cross_signing_master_key, 64 bytes, base64url without padding, of the canonical JSON of the declaration without sig and master_sig. It shows that whoever holds the account's cross-signing master key made the declaration.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{85}[AQgw]$"
+    },
     "sig": {
-      "description": "Ed25519 signature, 64 bytes, base64url without padding.",
+      "description": "Ed25519 signature by current_key, 64 bytes, base64url without padding, of the canonical JSON of the declaration without sig (master_sig included).",
       "type": "string",
       "pattern": "^[A-Za-z0-9_-]{85}[AQgw]$"
     }
@@ -77,9 +84,10 @@
       "current_key": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",
       "chain": [],
       "user_id": "@kntpzws6lmootdoeeopwrjolmhcwhysu4:hs1.usir.test",
-      "cross_signing_master_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "cross_signing_master_key": "_FHNjmIYoaONpH7QAjDwWAgW7RO6MwOsXeuRFUiQgCU",
       "ts": 1797465600000,
-      "sig": "AULfoTxT-eUmVV3uVl5W_MSwh0WA9qU3m9vfVESW8UoxgPxvMGyTW9IycsEUHjFoY7UIdXzHjtwcPtSgs12wBw"
+      "master_sig": "RMCGdeurLX310rcUPUjNJojy9cqfm2npARWMd_aEz8VegWoQt9qurd-7K8bKu3HGkts9w2Vh7nIIUme2Yd7WDw",
+      "sig": "ytSombrhBuCaUpnHG7vSRmhttTVM90OSP7_zEMWhzZ6UziaDX0iEgMr2ziCd8I-qMlinjIqz5dc_mgJOmIbEAA"
     },
     {
       "v": 1,
@@ -97,9 +105,10 @@
         }
       ],
       "user_id": "@kntpzws6lmootdoeeopwrjolmhcwhysu4:hs1.usir.test",
-      "cross_signing_master_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "cross_signing_master_key": "_FHNjmIYoaONpH7QAjDwWAgW7RO6MwOsXeuRFUiQgCU",
       "ts": 1797552000000,
-      "sig": "X2YRmCzLrJobNuJ_dQyQf9ZQQqVDqi4ajW0EwsKMQNOqtl7m4mkTSn4iE0nuIZhNW7EqjUs8Q_HDZ-d2Z8wlBA"
+      "master_sig": "BkKhAhJtvqj-RhxLRcdbihGJIX9LxSHhlCJrrTJOhUoz5vVDvg6GnIkuO61vgCyO7-dK9j_TqKOgNngtADMDDw",
+      "sig": "8XFp3ZUhMscOwGAvyUW1g9wfbHOvvX5Py6JEGYAuL-0p8XDYHbhXlL4nuvDjYmx9zfBjWF8qoGsk6QQTgRWTBQ"
     }
   ]
 }

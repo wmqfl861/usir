@@ -499,10 +499,14 @@ class Reconciler:
             for (t, sk), content in target.items()
             if t != plan.PL
         ]
+        marker = ev.ChannelMarker(space_id, spec.key, spec.kind)
         config = {
             "room_version": "12",
             "preset": "private_chat",
             "visibility": "private",
+            "creation_content": {
+                ev.ORIGIN_FIELD: ev.origin(encrypted=desired.encrypted, channel=marker)
+            },
             "initial_state": [
                 {"type": plan.PL, "state_key": "", "content": target[(plan.PL, "")]},
                 *initial_state,

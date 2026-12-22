@@ -458,6 +458,8 @@ paths:
     owner: wp4
   - pattern: docs/threat-models/wp5-*
     owner: wp5
+  - pattern: docs/threat-models/wp6-*
+    owner: wp6
 
   # Verification reports, named by the item number of the verification table.
   - pattern: docs/verification/01-*

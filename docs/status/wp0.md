@@ -48,6 +48,8 @@ WP0 分三段：骨架（本线程）、0A 接口约定和服务器底座（本�
 - Google 和 Apple 登录（#237，WP1 的 #217 之后）：开发环境两台服务器的 `auth.google`、`auth.apple` 指向替身，客户端 ID 是编的，系统组件和网页流程各一个；冒烟测试检查 `server_info` 列出这两种方式。替身的网页流程另收 Apple 用的 `response_type=code id_token`，身份令牌带 `c_hash`。完整的登录由 WP1 的端到端测试走：`tests/e2e/wp1/oidc_login.py --database`（WP1 的 #256 之后，#251）每晚在短信验证码之后跑，约 30 秒。
 - 私聊的服务器端规则（WP1 的 #304 之后，#320）：`tests/e2e/wp1/dm_rules.py` 每晚在 Google 和 Apple 登录之后、宽松限速下跑，约 1 分钟：只建私聊模板的房间、私聊里没有第三个账号、两类都不是的房间被拒或者被请出、提醒和私聊请求的上限。它经开发包的开关在两台服务器上打开两条规则，结束时放回原值。开发环境的 `common.yaml` 仍是 `config: {}`（`rooms` 关、`two_person` 开），等各包的测试都只建私聊模板的房间，WP1 再通知改成 `dm_rules: {rooms: true}`。约定检查的一条用例原来假定 `dev.yaml` 不声明 `matrixAccessToken`，先改用 `adminSession`（#308）。`tests/e2e/README.md` 的表同时补上已经接进每晚的 Google 和 Apple 登录、目录的管理和后台的三组浏览器检查。
 - 每晚的端到端测试加上 WP2 的社群服务（`tests/e2e/wp2/`，环境没起来时报错而不是跳过）和 WP10 的举报（`reports.py`，WP10 的 #136 之后）；开发环境给两台服务器各配一把举报内容的证据密钥（`governance.evidence_key_path`）。举报之后接着跑 WP10 举报的转交（`handover.py`，WP10 的 #152 之后，#156），再跑目录的管理（`directory_admin.py`，WP10 的 #244 之后，#251）：hs2 扮演官方服务器，用 #220 配的断言走一遍下架和恢复、审核、拒收、分类和举报队列。再接着跑服务器的屏蔽（`server_blocking.py`，WP10 的 #388，46 项，约 30 秒）。换成配置基线的限速以后，浏览器里的管理后台检查之后再跑后台的目录页（`directory.mjs`，WP10 的 #265 之后，#271）、治理的四页（`governance.mjs`，WP10 的 #288 之后，#290）、设置的五页（`settings.mjs`，WP10 的 #299 之后，#302）和官网的注销页（`delete-account.mjs`，WP10 的 #345 之后，#353，先在 `web/site/` 里装好构建官网要的包），共用装好的 Chromium。注销页从本机地址发 4 封验证码邮件和 2 条短信，排在换成基线限速的重启之后，计数从零开始。
+- 不带 U社 模块的第三台服务器（WP10 的 #428，[ADR 0004](../adr/0004-server-blocking.md)）：`hs3` 是一台普通的 Matrix 服务器，平时不启动，`tools/dev/env.sh up hs3` 才起来，用来测互通的默认设置。同一个 PR 把 hs1 和 hs2 的 Synapse 改成固定地址：两台一起重启时可能互换分配来的地址，目录服务记着旧的，就会向另一台取上架资料。`tools/tests/test_dev_config.py` 检查这两处。
+- 每晚的流水线加上 WP10 其余的检查（WP10 的 #428）：`devserver` 多了互通的默认设置（`interop.py`，自己启动和停掉 hs3）和原来手动运行的六组；新的任务 `installed` 用一键安装脚本装一台服务器，在浏览器里打开它的后台，约两分钟。`devserver` 多跑约三分钟，时限从 30 分钟放宽到 45 分钟；`installed` 遇到 443 被平台占着的运行器（#120）就跳过这一晚（#435）。全部套件的说明在 [tests/e2e/README.md](../../tests/e2e/README.md)。
 - 开发环境的日志（#95，WP1 发现的）：入口代理只留证书管理的日志，失败请求的 `http.log.error` 带客户端地址和请求头，不再记；coturn 加了 `simple-log`，否则它会改写容器里 `/var/tmp` 下的日志文件，会话行带客户端地址；不写日志的三行挪到配置最前面（#98）。
 - 联邦的退避（#161，WP2 发现的）：Synapse 连不上对方时暂停向它发请求，默认 10 分钟起，记在数据库里。各套件重启服务器的那几秒里，另一台的请求得到入口代理的 502，之后的加入房间就失败。开发环境改成 2 秒起、最多 30 秒；`tools/tests/test_dev_config.py` 检查开发环境的配置文件不替换基线的顶层键。
 - 每晚的 5000 人社群模拟（#189，WP1 的 #183 之后）：按开发计划的验证门槛表，验证 14 的 `resources.py` 和 `federation_burst.py` 每晚在 e2e-nightly 的另一个任务里跑，和端到端套件并行，约一个半小时，结果的 JSON 行留作运行的附件。GitHub 的定时任务可能晚几个小时才开始，第一次定时运行就比 18:17 UTC 晚了约 6 小时。
@@ -80,7 +82,6 @@ WP0 分三段：骨架（本线程）、0A 接口约定和服务器底座（本�
 - 新的工作包开启时去掉它在 `OWNERS.yaml` 里的代管，把“代管的工作包”一节里指向它的 issue 交给它。
 - 主干的 CI 和每晚的端到端测试失败时分诊，偶发的失败建 issue 给负责的包。
 - 需求文档改了以后同步需求追踪表（`docs/trace/README.md` 的最后一节）；G1 和 G3 时用 `tools/ci/trace_table.py report --gate` 核对。
-- 开发环境再加一台不带 U社 模块的 Synapse（[ADR 0004](../adr/0004-server-blocking.md) 的“影响”），平时不启动，用来测互通的默认设置：WP10 写，本线程审核后合并，再接进每晚的流水线。
 
 0B 已完成，`usir-ffi` 和工具链等已移交 WP3 和 WP7，见“给 WP3 到 WP9 的交接说明（0B 第二步）”。`app/lib/features/messages/` 和 `communities/` 归 WP8，开启之前和 WP8 的其他文件一样由集成值守代管。
 

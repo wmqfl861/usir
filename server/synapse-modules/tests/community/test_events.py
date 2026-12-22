@@ -170,16 +170,13 @@ def test_what_the_module_writes_matches_the_schemas() -> None:
     for days in (7, 90, 365):
         assert validator("m.room.retention").is_valid(ev.retention_content(days))
     assert validator("org.usir.community.status").is_valid(ev.Status("$e", {}).content())
-    cause = json.loads((EVENTS / "community" / "field.org.usir.cause.schema.json").read_text())
-    causes = Draft202012Validator(
-        {**cause, "$id": f"{BASE}community/field.org.usir.cause.schema.json"},
-        registry=Registry().with_resource(
-            BASE + "defs.schema.json",
-            Resource.from_contents(
-                json.loads((EVENTS / "defs.schema.json").read_text()),
-                default_specification=DRAFT202012,
-            ),
-        ),
-    )
+    origins = validator("field.org.usir.origin")
+    assert origins.is_valid(ev.origin(encrypted=True))
+    channel = ev.origin(encrypted=False, channel=ev.ChannelMarker("!s", "general", "chat"))
+    assert origins.is_valid(channel)
+    # A channel names its space, its key and its kind, or it is a space with none of them.
+    for name in ("space_id", "key", "kind"):
+        assert not origins.is_valid({k: v for k, v in channel.items() if k != name})
+    causes = validator("field.org.usir.cause")
     assert causes.is_valid(ev.cause("$e"))
     assert causes.is_valid(ev.cause("$e", Exceeded("members", 5000).fields()))

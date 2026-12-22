@@ -1,0 +1,185 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// The governance log against a stand-in admin API: who did what and when, in words, by
+// kind and page by page, and that every action the contract names has its words.
+
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { render } from "preact";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { AdminApi } from "../src/api.ts";
+import type { Action } from "../src/governance.ts";
+import { LogPage } from "../src/log-page.tsx";
+import {
+  ACTION_KINDS,
+  ACTION_LABELS,
+  COMMON_TEXT as C,
+  formatTime,
+  LOG_TEXT as L,
+  NOTICES,
+} from "../src/strings.ts";
+import { dom } from "./dom.ts";
+import { FakeServer } from "./fake.ts";
+
+const LOG = "/_usir/admin/v1/actions";
+const TS = 1_765_000_000_000;
+
+let root: HTMLElement;
+let page: ReturnType<typeof dom>;
+
+beforeEach(() => {
+  root = document.createElement("div");
+  document.body.append(root);
+  page = dom(root);
+});
+
+afterEach(() => {
+  render(null, root);
+  root.remove();
+});
+
+let made = 0;
+function entry(action: string, target: string, fields: Partial<Action> = {}): Action {
+  made += 1;
+  return { action_id: `a${made}`, ts: TS, actor: "ak", action, target, ...fields };
+}
+
+function show(server: FakeServer, items: Action[], next?: string, onSessionEnded = () => {}) {
+  server.answer("GET", LOG, 200, { v: 1, items, ...(next ? { next_cursor: next } : {}) });
+  render(<LogPage api={new AdminApi(server.fetch)} onSessionEnded={onSessionEnded} />, root);
+}
+
+const texts = () => page.entries().map((item) => [...item.children].map((c) => c.textContent));
+
+const choose = (kind: string) => page.choose(root.querySelector("select"), kind);
+const notice = () => root.querySelector(".notice")?.textContent ?? null;
+
+describe("the governance log page", () => {
+  it("says who did what, when, to what and with which note", async () => {
+    show(new FakeServer(), [
+      entry("server.block", "spam.example", { note: "发广告" }),
+      entry("account.unsuspend", "@li:hs1.usir.test", { actor: "night-shift" }),
+    ]);
+    await vi.waitFor(() => expect(page.entries()).toHaveLength(2));
+    expect(texts()).toEqual([
+      ["屏蔽服务器", L.when(formatTime(TS), "ak"), "spam.example", C.note("发广告")],
+      ["恢复账号", L.when(formatTime(TS), "night-shift"), "@li:hs1.usir.test"],
+    ]);
+  });
+
+  it("explains targets that say little by themselves, and new values", async () => {
+    show(new FakeServer(), [
+      entry("config.set", "retention.dm_days", { note: "14" }),
+      entry("config.set", "auth.something_new", { note: "true" }),
+      entry("invite.revoke", "7K3M"),
+      entry("directory.session", "c2Vzc2lvbg"),
+    ]);
+    await vi.waitFor(() => expect(page.entries()).toHaveLength(4));
+    expect(texts().map((parts) => parts.slice(2))).toEqual([
+      ["私聊消息在这台服务器上保存多少天（retention.dm_days）", L.newValue("14")],
+      ["auth.something_new", L.newValue("true")],
+      [L.invite("7K3M")],
+      [L.directorySession("c2Vzc2lvbg")],
+    ]);
+  });
+
+  it("shows an action it does not know by its name, and notes as text only", async () => {
+    show(new FakeServer(), [entry("thing.done", "<b>x</b>", { note: "<img src=x>" })]);
+    await vi.waitFor(() => expect(page.entries()).toHaveLength(1));
+    expect(texts()[0]?.[0]).toBe("thing.done");
+    expect(root.querySelector("b, img")).toBeNull();
+    expect(root.textContent).toContain("<img src=x>");
+  });
+
+  it("reads one kind of action, and the next pages of that kind", async () => {
+    const server = new FakeServer();
+    show(server, [entry("server.block", "spam.example")]);
+    await vi.waitFor(() => expect(page.entries()).toHaveLength(1));
+    const first = entry("account.suspend", "@a:hs1.usir.test");
+    server.answer("GET", `${LOG}?kind=account`, 200, { v: 1, items: [first], next_cursor: "c 1" });
+    const second = entry("account.note", "@a:hs1.usir.test");
+    server.answer("GET", `${LOG}?kind=account&cursor=c+1`, 200, { v: 1, items: [second] });
+    choose("account");
+    await vi.waitFor(() => expect(texts()[0]?.[0]).toBe("暂停账号"));
+    page.click(page.button(C.more));
+    await vi.waitFor(() => expect(page.entries()).toHaveLength(2));
+    expect(texts()[1]?.[0]).toBe("改暂停的账号的备注");
+    expect(page.buttons()).not.toContain(C.more);
+  });
+
+  it("leaves out a page that arrives after the filter has changed", async () => {
+    const server = new FakeServer();
+    let arrive: () => void = () => {};
+    const late = new Promise<void>((done) => {
+      arrive = done;
+    });
+    const api = new AdminApi(async (url, init) => {
+      if (url === `${LOG}?cursor=c1`) {
+        await late;
+      }
+      return server.fetch(url, init);
+    });
+    const block = entry("server.block", "spam.example");
+    server.answer("GET", LOG, 200, { v: 1, items: [block], next_cursor: "c1" });
+    server.answer("GET", `${LOG}?cursor=c1`, 200, {
+      v: 1,
+      items: [entry("server.unblock", "spam.example")],
+      next_cursor: "c2",
+    });
+    server.answer("GET", `${LOG}?kind=media`, 200, {
+      v: 1,
+      items: [entry("media.delete", "mxc://hs1.usir.test/x")],
+    });
+    render(<LogPage api={api} onSessionEnded={() => {}} />, root);
+    await vi.waitFor(() => expect(page.entries()).toHaveLength(1));
+    page.click(page.button(C.more));
+    choose("media");
+    await vi.waitFor(() => expect(texts()[0]?.[0]).toBe("删除文件"));
+    arrive();
+    await vi.waitFor(() => expect(server.callsTo("GET", `${LOG}?cursor=c1`)).toHaveLength(1));
+    await new Promise((done) => setTimeout(done, 0));
+    expect(texts().map((parts) => parts[0])).toEqual(["删除文件"]);
+    expect(page.buttons()).not.toContain(C.more);
+  });
+
+  it("keeps what it has when the next page cannot be read, and can try again", async () => {
+    const server = new FakeServer();
+    show(server, [entry("server.block", "spam.example")], "c1");
+    await vi.waitFor(() => expect(page.entries()).toHaveLength(1));
+    server.failNetwork("GET", `${LOG}?cursor=c1`);
+    page.click(page.button(C.more));
+    await vi.waitFor(() => expect(notice()).toBe(NOTICES.network));
+    expect(page.entries()).toHaveLength(1);
+    server.answer("GET", `${LOG}?cursor=c1`, 200, {
+      v: 1,
+      items: [entry("server.unblock", "spam.example")],
+    });
+    page.click(page.button(C.more));
+    await vi.waitFor(() => expect(page.entries()).toHaveLength(2));
+    expect(notice()).toBeNull();
+  });
+
+  it("says that the log is empty, and leaves when the session has ended", async () => {
+    show(new FakeServer(), []);
+    await vi.waitFor(() => expect(root.textContent).toContain(C.empty));
+    render(null, root);
+    const server = new FakeServer();
+    const ended = vi.fn();
+    show(server, [], undefined, ended);
+    server.answer("GET", LOG, 401, { errcode: "USIR_ADMIN_SESSION_INVALID" });
+    await vi.waitFor(() => expect(root.textContent).toContain(C.empty));
+    page.click(page.button(C.reload));
+    await vi.waitFor(() => expect(ended).toHaveBeenCalledOnce());
+  });
+
+  it("has words for every action the contract names, and a filter for its kind", () => {
+    const contract = readFileSync(
+      resolve(import.meta.dirname, "../../../contracts/http/admin-governance.yaml"),
+      "utf8",
+    );
+    const named = [...contract.matchAll(/^ {12}- ([a-z]+\.[a-z_]+)$/gm)].map((m) => m[1] ?? "");
+    expect(named.length).toBeGreaterThanOrEqual(25);
+    expect(Object.keys(ACTION_LABELS).sort()).toEqual([...named].sort());
+    const kinds = new Set(named.map((name) => name.split(".")[0]));
+    expect(new Set(Object.keys(ACTION_KINDS))).toEqual(kinds);
+  });
+});

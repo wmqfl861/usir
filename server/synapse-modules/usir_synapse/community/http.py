@@ -111,7 +111,10 @@ def space_config(request: dict[str, Any], owner: str) -> tuple[dict[str, Any], e
         "room_version": "12",
         "preset": "private_chat",
         "visibility": "private",
-        "creation_content": {"type": "m.space"},
+        "creation_content": {
+            "type": "m.space",
+            ev.ORIGIN_FIELD: ev.origin(encrypted=settings.encrypted),
+        },
         "initial_state": initial,
     }
     return config, settings

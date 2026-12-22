@@ -11,6 +11,7 @@ import {
 } from "../../shared/error_codes.ts";
 import { ApiError } from "./api.ts";
 import { DirectoryError, type ListingStatus } from "./directory.ts";
+import type { Action } from "./governance.ts";
 
 export const TEXT = {
   title: "U社 治理后台",
@@ -65,6 +66,7 @@ export const PAGES = [
   { path: "retention", title: "保留期" },
   { path: "storage", title: "存储额度" },
   { path: "settings", title: "可调数值" },
+  { path: "log", title: "治理日志" },
 ] as const;
 
 /** Texts of the calls to this server's admin API (admin-governance.yaml). */
@@ -245,8 +247,12 @@ export const SERVER_TEXT = {
   unblock: "解除屏蔽",
   editNote: "改备注",
   blockedAt: (time: string) => `${time} 屏蔽`,
-  hint: "屏蔽立刻生效：入口代理拒绝它的联邦请求，它的用户发的消息不显示，本服务器的用户不能加入建在它上面的房间、社群和私聊，也不能邀请它的用户，它发来的邀请被拒。有些情形拦不住，见 docs/adr/0004-server-blocking.md。",
-  unblockHint: "解除以后，它会补发屏蔽期间的消息，这些消息这时才显示。已经退出的用户不会自动回来。",
+  hint: "屏蔽立刻生效：入口代理拒绝它的联邦请求；它的用户被移出建在本服务器上的社群，他们在别处发的消息不显示；本服务器的用户退出建在它上面的社群和与它的用户的私聊，不能再加入，也不能邀请它的用户，它发来的邀请被拒。有些情形拦不住，见 docs/adr/0004-server-blocking.md。",
+  confirmBlock: (entry: string) =>
+    `屏蔽 ${entry}：它的用户会被移出建在本服务器上的社群，本服务器的用户会退出建在它上面的社群和与它的用户的私聊。以后解除屏蔽，他们不会自动回来，要自己重新加入。`,
+  confirm: "确认屏蔽",
+  unblockHint:
+    "解除以后，它的用户可以重新加入本服务器上的社群，已经移出和退出的不会自动回来。它会补发积压的消息，屏蔽期间在别的服务器上的社群里发的，有些这时才显示。",
   own: "不能屏蔽本服务器自己，也不能写一个匹配它的条目。",
   notFound: "名单里没有这一条，可能已经被别的运营者解除了。",
 } as const;
@@ -435,6 +441,70 @@ export function announcementNotice(error: unknown): string {
     }
   }
   return adminNotice(error);
+}
+
+export const LOG_TEXT = {
+  hint: "经后台和 usir-admin 做的每一次改动，还有查看举报的证据内容，都记在这里，最新的在前面。只有这台服务器的运营者看得到，一直保留，这里不能改也不能删。",
+  kind: "类别",
+  when: (time: string, actor: string) => `${time} · ${actor}`,
+  newValue: (value: string) => `新值：${value}`,
+  invite: (group: string) => `以 ${group} 开头的邀请码`,
+  directorySession: (id: string) => `目录的操作记录里的会话编号 ${id}`,
+  tunable: (label: string, key: string) => `${label}（${key}）`,
+} as const;
+
+/** The kinds of the governance log to choose from: an action's name up to its dot. */
+export const ACTION_KINDS: Readonly<Record<string, string>> = {
+  report: "举报",
+  account: "账号",
+  community: "社群",
+  media: "文件",
+  server: "屏蔽的服务器",
+  announcement: "公告",
+  invite: "邀请码",
+  config: "可调数值",
+  directory: "目录",
+};
+
+/** Every action that admin-governance.yaml names; one it does not is shown by its name. */
+export const ACTION_LABELS: Readonly<Record<string, string>> = {
+  "report.view_evidence": "查看举报的证据内容",
+  "report.resolve": "处理完一条举报",
+  "report.reopen": "重新打开一条举报",
+  "account.suspend": "暂停账号",
+  "account.note": "改暂停的账号的备注",
+  "account.unsuspend": "恢复账号",
+  "account.deactivate": "停用账号",
+  "account.remove_login_guard": "去掉账号的登录保护",
+  "community.close": "关闭社群",
+  "community.block": "屏蔽社群",
+  "community.note": "改屏蔽的社群的备注",
+  "community.unblock": "解除屏蔽社群",
+  "media.quarantine": "隔离文件",
+  "media.unquarantine": "解除隔离文件",
+  "media.delete": "删除文件",
+  "server.block": "屏蔽服务器",
+  "server.note": "改屏蔽的服务器的备注",
+  "server.unblock": "解除屏蔽服务器",
+  "announcement.publish": "发布公告",
+  "announcement.update": "修改公告",
+  "announcement.delete": "撤下公告",
+  "directory.session": "登录后台，可以管理目录",
+  "invite.create": "签发邀请码",
+  "invite.revoke": "撤销邀请码",
+  "config.set": "改可调数值",
+};
+
+/** What an action was done to, in words where the bare target would say little. */
+export function actionTarget({ action, target }: Action): string {
+  if (action.startsWith("invite.")) {
+    return LOG_TEXT.invite(target);
+  }
+  if (action === "directory.session") {
+    return LOG_TEXT.directorySession(target);
+  }
+  const label = action === "config.set" ? TUNABLE_LABELS[target] : undefined;
+  return label === undefined ? target : LOG_TEXT.tunable(label, target);
 }
 
 /** What to tell the operator about a failed call on the invite codes. */

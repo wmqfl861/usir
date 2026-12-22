@@ -78,7 +78,7 @@ U社首版由多条开发线程并行开发，每条线程负责一个工作包�
 | web | 改动 `web/`、`contracts/testvectors/links/` 或 `tests/e2e/wp10/browser/` | 管理后台的网页（`web/admin/`）和官网（`web/site/`）各一个任务：先查 lockfile 里所有包的许可，再 `npm ci`（不运行安装脚本）、tsc 和 Biome、Vitest、构建。Node 的版本取各自的 `.nvmrc`。官网建好以后，在真的浏览器里跑 WP10 的 `tests/e2e/wp10/browser/site.mjs`（页面发出的请求、`/oidc` 的交还、`links/` 里网页的测试向量），不需要开发环境 |
 | tools | 改动 `tools/`、`OWNERS.yaml`、`.github/` 或需求追踪表 `docs/trace/` | CI 脚本和生成器的测试，需求追踪表的格式检查，actionlint |
 | mobile-build | 合并到主干且改动了 `core/` 或 `app/`，或手动触发 | Android 和 iOS 的安装包（iOS 是模拟器的包和不签名的真机构建）；先在 Android 模拟器和 iOS 模拟器上跑核心库的自检和接 Mock 核心的冒烟测试；主干上失败时建一条 issue |
-| e2e-nightly | 每晚 | 开发环境的冒烟测试，然后在同一个环境里跑 `tests/e2e/` 下各工作包的套件（目前有 WP1 的登录架构、短信验证码、Google 和 Apple 登录以及私聊的服务器端规则，WP2 的社群服务、WP10 的举报、举报的转交、目录的管理和服务器的屏蔽；换成配置基线的限速后，WP1 的批量批准和 WP10 在浏览器里的管理后台、目录页、治理页、设置页和官网注销页检查）；另一个任务并行跑 WP1 的 5000 人社群模拟（验证 14），约一个半小时。失败时自动建一条 issue，由集成值守分诊 |
+| e2e-nightly | 每晚 | 开发环境的冒烟测试，然后在同一个环境里跑 `tests/e2e/` 下各工作包的套件（目前有 WP1 的登录架构、短信验证码、Google 和 Apple 登录以及私聊的服务器端规则，WP2 的社群服务、WP10 的举报、举报的转交、目录、治理、服务器的屏蔽和与别的 Matrix 服务器的互通；换成配置基线的限速后，WP1 的批量批准和 WP10 在浏览器里的管理后台、目录页、治理页、设置页和官网注销页检查）；另外两个任务并行，一个跑 WP1 的 5000 人社群模拟（验证 14），约一个半小时，一个用一键安装脚本装一台服务器、在浏览器里打开它的后台。全部的套件见 [tests/e2e/README.md](tests/e2e/README.md)。失败时自动建一条 issue，由集成值守分诊 |
 | advisories | 每天，或手动触发 | 按 `core/deny.toml` 和 `server/directory/deny.toml` 查主干上锁定的 Rust 依赖有没有新的安全公告；查出来就建一条 issue 给集成值守和依赖的负责方，同一条还没关就不再建 |
 
 `.github/workflows/` 归集成值守。其他线程要改流水线时提给集成值守，不直接改。第三方的 Action 一律按提交的 SHA 固定版本。
@@ -107,7 +107,7 @@ U社首版由多条开发线程并行开发，每条线程负责一个工作包�
 - 每项技术验证写一份报告放在 `docs/verification/`，文件名以验证项的两位编号开头，例如 `08-local-archive.md`。报告写明做法、数据、结论和复现命令。结论只有两种：通过，或者改用需求文档写明的备选方案。
 - 第一阶段的验证原型可以放在 `core/spikes/wp<编号>/` 下直接调用 SDK，G1 时删除或并入正式模块。
 - 自研协议在实现的同时写公开文档，放在 `docs/protocol/`，文件名以 `wp<编号>-` 开头。
-- WP1、WP4、WP5 在第一阶段各写一份威胁模型，放在 `docs/threat-models/`，文件名以 `wp<编号>-` 开头。
+- WP1、WP4、WP5 在第一阶段各写一份威胁模型，WP6 随后补一份社群的，放在 `docs/threat-models/`，文件名以 `wp<编号>-` 开头。
 - `docs/trace/` 的需求追踪表把需求文档的每一条对应到工作包和测试。各工作包在第一阶段填自己牵头的行的测试一栏，G1 和 G3 各核对一次。格式、范围的取值和检查脚本 `tools/ci/trace_table.py` 的用法见 [docs/trace/README.md](docs/trace/README.md)。
 
 ## 安全、隐私和凭据

@@ -16,8 +16,9 @@ never keeps users' IP addresses. So far:
 - ``blocked_communities``: blocking communities created on other servers: this
   server's users cannot join or be invited into their rooms, and directory search
   through this server leaves them out (``ctx.policy``).
-- ``sweep``: after a block, this server's users leave the rooms created on blocked
-  servers, their private chats with users there, and the rooms of blocked communities.
+- ``sweep`` and ``removals``: after a block, this server's users leave the rooms created
+  on blocked servers, their private chats with users there, and the rooms of blocked
+  communities; a blocked server's users are removed from this server's communities.
 - ``megolm``: checking report evidence with the key the reporter hands over.
 - ``reports`` and ``evidence``: reports of a community or of harassment in a private
   chat, their evidence checked against this server's copy and kept sealed with the
@@ -71,7 +72,7 @@ from usir_synapse.common.server_info import module_version
 from usir_synapse.common.service import SynapseHttpSender
 from usir_synapse.governance.accounts import Accounts, AccountsAdmin, Sanctions
 from usir_synapse.governance.accounts import define_tunables as define_account_tunables
-from usir_synapse.governance.actions import ActionLog
+from usir_synapse.governance.actions import ActionLog, ActionsAdmin
 from usir_synapse.governance.admin import BlockedServersAdmin
 from usir_synapse.governance.announcements import Announcements, AnnouncementsAdmin
 from usir_synapse.governance.assertions import (
@@ -102,6 +103,7 @@ from usir_synapse.governance.handover import (
 from usir_synapse.governance.ingress import PATH as FEDERATION_CHECK_PATH
 from usir_synapse.governance.ingress import FederationCheck
 from usir_synapse.governance.media import MediaAdmin
+from usir_synapse.governance.removals import Removals
 from usir_synapse.governance.reports import PURGE_INTERVAL_MS as REPORT_PURGE_INTERVAL_MS
 from usir_synapse.governance.reports import PURGE_TASK as REPORT_PURGE_TASK
 from usir_synapse.governance.reports import Reports, ReportsApi, ReportStore, Targets
@@ -274,6 +276,7 @@ class Governance:
         self.media_admin = MediaAdmin(ctx.admin, ctx.hooks, self.log, ctx.api.server_name)
         self.announcements = Announcements(ctx.api)
         self.announcements_admin = AnnouncementsAdmin(self.announcements, self.log, ctx.clock_ms)
+        self.actions_admin = ActionsAdmin(self.log)
         self.sweep = Sweep(
             ctx.admin,
             self._leave,
@@ -282,6 +285,7 @@ class Governance:
             self.blocked.has_entries,
             ctx.service.user_id,
             communities=self.blocked_communities,
+            removals=Removals(ctx.api, ctx.rooms, ctx.service.user_id, self.servers.is_blocked),
         )
         self.blocked_admin = BlockedServersAdmin(
             ctx.api.server_name,
@@ -424,6 +428,7 @@ class Governance:
         self.communities_admin.register(self.ctx.router)
         self.media_admin.register(self.ctx.router)
         self.announcements_admin.register(self.ctx.router)
+        self.actions_admin.register(self.ctx.router)
         self.ctx.server_info.provide("announcements", self.announcements.published, owner=OWNER)
         self.reports_api.register(self.ctx.router)
         for route, handler in (
