@@ -6,16 +6,19 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Iterable
+from types import SimpleNamespace
 from typing import Any
+from urllib.parse import quote
 
 import pytest
-from synapse.api.errors import Codes
+from synapse.api.errors import Codes, HttpResponseException, RequestSendFailed, SynapseError
 from synapse.module_api import NOT_SPAM
 from wp2_fakes import FakeEvent, Server, start_server
 
 from usir_synapse.common.rooms import RoomClass, RoomKind
-from usir_synapse.common.testing import resolve
-from usir_synapse.retention import FIRST_ROUND_MS, Retention
+from usir_synapse.common.router import Group
+from usir_synapse.common.testing import FakeRequest, resolve
+from usir_synapse.retention import FIRST_ROUND_MS, Retention, existence
 
 DAY = 1000  # retention.day_ms: one day of the tests is a second
 HS1 = "hs1.usir.test"
@@ -344,6 +347,177 @@ def test_this_servers_own_communities_are_never_deleted_as_copies() -> None:
     stats = resolve(retention(server).round())
     assert (stats.rooms, stats.deleted, stats.kept) == (4, 0, 3)
     assert server.admin.deleted == []
+
+
+# -- dissolutions that did not reach this server ----------------------------------------
+
+
+def ask_hs1(hs1: Server, hs2: Server) -> list[tuple[str, str]]:
+    """hs2's questions are answered by hs1's router; returns what hs2 asked."""
+    asked: list[tuple[str, str]] = []
+
+    async def join_info_error(server_name: str, space_id: str) -> str | None:
+        asked.append((server_name, space_id))
+        path = existence.JOIN_INFO_PATH + quote(space_id, safe="")
+        request = FakeRequest("GET", path, client_address="198.51.100.2")
+        try:
+            await hs1.module.ctx.router.dispatch(Group.PUBLIC, request)
+        except SynapseError as e:
+            return e.errcode
+        return None
+
+    retention(hs2).existence.join_info_error = join_info_error
+    return asked
+
+
+def dissolve(hs1: Server, space_id: str) -> None:
+    """The owner dissolves the community, and hs2 hears nothing of it."""
+    content = {"v": 1, "dissolved_ts": hs1.api.clock.now_ms}
+    event = {"type": DISSOLVED, "room_id": space_id, "sender": ANN, "state_key": ""}
+    resolve(hs1.api.create_and_send_event_into_room({**event, "content": content}))
+    hs1.settle()
+    assert not hs1.api.rooms
+
+
+def ask(server: Server) -> int:
+    return resolve(retention(server).existence.run())
+
+
+def test_a_dissolution_while_this_server_was_offline_is_found_by_asking() -> None:
+    hs1, hs2, rooms = copied_community()
+    space = rooms[RoomKind.SPACE]
+    asked = ask_hs1(hs1, hs2)
+    assert (ask(hs2), asked) == (0, [])  # no round looked at the rooms yet
+    resolve(retention(hs2).round())
+    assert (ask(hs2), asked) == (0, [(HS1, space)])
+    dissolve(hs1, space)
+    hs2.api.clock.advance(DAY - 1)
+    assert (ask(hs2), len(asked)) == (0, 1)
+    hs2.api.clock.advance(1)
+    assert resolve(retention(hs2).round()).deleted == 0
+    assert (ask(hs2), len(asked)) == (1, 2)
+    assert resolve(retention(hs2).round()).deleted == 4
+    assert sorted(hs2.admin.deleted) == sorted(rooms.values())
+    store = retention(hs2).store
+    assert (resolve(store.copies()), resolve(store.dissolved())) == ({}, set())
+    hs2.api.clock.advance(DAY)
+    assert (ask(hs2), len(asked)) == (0, 2)  # no copies, no questions
+
+
+def test_a_community_that_everyone_here_had_left_is_asked_about_after_a_start() -> None:
+    hs1, hs2, rooms = copied_community()
+    removed_by_the_community(hs1, hs2, rooms.values())  # their state is gone here
+    dissolve(hs1, rooms[RoomKind.SPACE])
+    hs2 = hs2.restart()
+    asked = ask_hs1(hs1, hs2)
+    hs2.api.clock.advance(FIRST_ROUND_MS)
+    hs2.api.run_looping_call("usir_retention_round")
+    assert hs2.admin.deleted == []
+    hs2.api.run_looping_call("usir_retention_existence")
+    assert asked == [(HS1, rooms[RoomKind.SPACE])]
+    assert resolve(retention(hs2).round()).deleted == 4
+    assert not hs2.api.rooms
+
+
+@pytest.mark.parametrize(
+    "answer", [None, "USIR_COMMUNITY_NOT_FOUND", "M_UNRECOGNIZED", TimeoutError()], ids=str
+)
+def test_no_other_answer_deletes_a_copy(answer: str | Exception | None) -> None:
+    _, hs2, rooms = copied_community()
+
+    async def join_info_error(server_name: str, space_id: str) -> str | None:
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    retention(hs2).existence.join_info_error = join_info_error
+    for _ in range(3):
+        resolve(retention(hs2).round())
+        assert ask(hs2) == 0
+        hs2.api.clock.advance(DAY)
+    assert hs2.admin.deleted == []
+    assert set(rooms.values()) <= set(hs2.api.rooms)
+
+
+def test_this_servers_own_communities_are_not_asked_about() -> None:
+    server = start()
+    server.create_community("ann")
+    resolve(retention(server).round())
+    assert retention(server).purger.communities == {}
+
+
+def test_questions_come_a_few_at_a_time_and_a_silent_server_gets_one() -> None:
+    server = start()
+    clock = server.api.clock
+    communities = {f"!a{n}": "up.test" for n in range(existence.BATCH - 5)}
+    communities |= {f"!b{n}": "down.test" for n in range(3)}
+    communities |= {f"!c{n}": "blocked.test" for n in range(2)}
+    communities |= {f"!d{n}": "up.test" for n in range(4)}
+    asked: list[str] = []
+
+    async def join_info_error(server_name: str, space_id: str) -> str | None:
+        asked.append(space_id)
+        if server_name == "down.test":
+            raise RequestSendFailed(ConnectionError(), can_retry=True)
+        return None
+
+    part = existence.Existence(
+        join_info_error,
+        retention(server).store,
+        communities=lambda: communities,
+        server_allowed=lambda name: name != "blocked.test",
+        every_ms=lambda: DAY,
+        clock_ms=lambda: clock.now_ms,
+    )
+    first, later = list(communities)[: existence.BATCH], list(communities)[existence.BATCH :]
+    resolve(part.run())
+    assert asked == [s for s in first if s not in ("!b1", "!b2", "!c0", "!c1")]
+    asked.clear()
+    clock.advance(DAY)  # the first ones are due again, but the others wait longer
+    resolve(part.run())
+    assert asked == later + first[: existence.BATCH - len(later)]
+    asked.clear()
+    clock.advance(DAY - 1)  # of the first ones, what the last run left out
+    resolve(part.run())
+    assert asked == ["!b1"]
+    asked.clear()
+    clock.advance(1)
+    del communities["!a0"]  # its copies are gone
+    resolve(part.run())
+    assert asked[0] == "!a1"
+
+
+@pytest.mark.parametrize(
+    ("outcome", "expected"),
+    [
+        ({"v": 1}, None),
+        (
+            HttpResponseException(410, "Gone", b'{"errcode": "USIR_COMMUNITY_DISSOLVED"}'),
+            "USIR_COMMUNITY_DISSOLVED",
+        ),
+        (HttpResponseException(410, "Gone", b"<html>"), "M_UNKNOWN"),
+        (RequestSendFailed(ConnectionError(), can_retry=True), RequestSendFailed),
+    ],
+)
+def test_the_question_goes_through_the_federation_client(outcome: Any, expected: Any) -> None:
+    calls: list[Any] = []
+
+    async def get_json(server_name: str, path: str, **options: Any) -> Any:
+        calls.append((server_name, path, options))
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    client = SimpleNamespace(get_json=get_json)
+    hs = SimpleNamespace(get_federation_http_client=lambda: client)
+    fetch = existence.federation_join_info(SimpleNamespace(_hs=hs))
+    if isinstance(expected, type):
+        with pytest.raises(expected):
+            resolve(fetch(HS1, "!a/b+c"))
+    else:
+        assert resolve(fetch(HS1, "!a/b+c")) == expected
+    options = {"timeout": existence.FETCH_TIMEOUT_MS, "ignore_backoff": True}
+    assert calls == [(HS1, "/_usir/public/v1/join_info/%21a%2Fb%2Bc", options)]
 
 
 # -- the guard ------------------------------------------------------------------------
