@@ -83,7 +83,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => -188566728;
+  int get rustContentHash => -107286496;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -211,6 +211,21 @@ abstract class RustLibApi extends BaseApi {
     required String userId,
   });
 
+  Future<void> crateApiCommunityCommunityBan({
+    required Community that,
+    required String userId,
+    String? reason,
+  });
+
+  Stream<List<BannedListDiff>> crateApiCommunityCommunityBanned({
+    required Community that,
+  });
+
+  Future<ChangeEffect> crateApiCommunityCommunityChange({
+    required Community that,
+    required CommunityChange change,
+  });
+
   Future<InviteTask> crateApiCommunityCommunityCompleteInvites({
     required Community that,
     required List<String> userIds,
@@ -229,6 +244,17 @@ abstract class RustLibApi extends BaseApi {
     required Community that,
     required String userId,
     String? reason,
+  });
+
+  Future<void> crateApiCommunityCommunityRemoveMember({
+    required Community that,
+    required String userId,
+    String? reason,
+  });
+
+  Future<void> crateApiCommunityCommunityUnban({
+    required Community that,
+    required String userId,
   });
 
   Stream<CommunityView> crateApiCommunityCommunityView({
@@ -1342,6 +1368,125 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<void> crateApiCommunityCommunityBan({
+    required Community that,
+    required String userId,
+    String? reason,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCommunity(
+            that,
+            serializer,
+          );
+          sse_encode_String(userId, serializer);
+          sse_encode_opt_String(reason, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 24,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_usir_error,
+        ),
+        constMeta: kCrateApiCommunityCommunityBanConstMeta,
+        argValues: [that, userId, reason],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCommunityCommunityBanConstMeta =>
+      const TaskConstMeta(
+        debugName: "Community_ban",
+        argNames: ["that", "userId", "reason"],
+      );
+
+  @override
+  Stream<List<BannedListDiff>> crateApiCommunityCommunityBanned({
+    required Community that,
+  }) {
+    final sink = RustStreamSink<List<BannedListDiff>>();
+    unawaited(
+      handler.executeNormal(
+        NormalTask(
+          callFfi: (port_) {
+            final serializer = SseSerializer(generalizedFrbRustBinding);
+            sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCommunity(
+              that,
+              serializer,
+            );
+            sse_encode_StreamSink_list_banned_list_diff_Sse(sink, serializer);
+            pdeCallFfi(
+              generalizedFrbRustBinding,
+              serializer,
+              funcId: 25,
+              port: port_,
+            );
+          },
+          codec: SseCodec(
+            decodeSuccessData: sse_decode_unit,
+            decodeErrorData: sse_decode_usir_error,
+          ),
+          constMeta: kCrateApiCommunityCommunityBannedConstMeta,
+          argValues: [that, sink],
+          apiImpl: this,
+        ),
+      ),
+    );
+    return sink.stream;
+  }
+
+  TaskConstMeta get kCrateApiCommunityCommunityBannedConstMeta =>
+      const TaskConstMeta(
+        debugName: "Community_banned",
+        argNames: ["that", "sink"],
+      );
+
+  @override
+  Future<ChangeEffect> crateApiCommunityCommunityChange({
+    required Community that,
+    required CommunityChange change,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCommunity(
+            that,
+            serializer,
+          );
+          sse_encode_box_autoadd_community_change(change, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 26,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_change_effect,
+          decodeErrorData: sse_decode_usir_error,
+        ),
+        constMeta: kCrateApiCommunityCommunityChangeConstMeta,
+        argValues: [that, change],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCommunityCommunityChangeConstMeta =>
+      const TaskConstMeta(
+        debugName: "Community_change",
+        argNames: ["that", "change"],
+      );
+
+  @override
   Future<InviteTask> crateApiCommunityCommunityCompleteInvites({
     required Community that,
     required List<String> userIds,
@@ -1358,7 +1503,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 24,
+            funcId: 27,
             port: port_,
           );
         },
@@ -1398,7 +1543,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             pdeCallFfi(
               generalizedFrbRustBinding,
               serializer,
-              funcId: 25,
+              funcId: 28,
               port: port_,
             );
           },
@@ -1438,7 +1583,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 26,
+            funcId: 29,
             port: port_,
           );
         },
@@ -1479,7 +1624,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 27,
+            funcId: 30,
             port: port_,
           );
         },
@@ -1501,6 +1646,84 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<void> crateApiCommunityCommunityRemoveMember({
+    required Community that,
+    required String userId,
+    String? reason,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCommunity(
+            that,
+            serializer,
+          );
+          sse_encode_String(userId, serializer);
+          sse_encode_opt_String(reason, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 31,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_usir_error,
+        ),
+        constMeta: kCrateApiCommunityCommunityRemoveMemberConstMeta,
+        argValues: [that, userId, reason],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCommunityCommunityRemoveMemberConstMeta =>
+      const TaskConstMeta(
+        debugName: "Community_remove_member",
+        argNames: ["that", "userId", "reason"],
+      );
+
+  @override
+  Future<void> crateApiCommunityCommunityUnban({
+    required Community that,
+    required String userId,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCommunity(
+            that,
+            serializer,
+          );
+          sse_encode_String(userId, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 32,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_usir_error,
+        ),
+        constMeta: kCrateApiCommunityCommunityUnbanConstMeta,
+        argValues: [that, userId],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCommunityCommunityUnbanConstMeta =>
+      const TaskConstMeta(
+        debugName: "Community_unban",
+        argNames: ["that", "userId"],
+      );
+
+  @override
   Stream<CommunityView> crateApiCommunityCommunityView({
     required Community that,
   }) {
@@ -1518,7 +1741,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             pdeCallFfi(
               generalizedFrbRustBinding,
               serializer,
-              funcId: 28,
+              funcId: 33,
               port: port_,
             );
           },
@@ -1559,7 +1782,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             pdeCallFfi(
               generalizedFrbRustBinding,
               serializer,
-              funcId: 29,
+              funcId: 34,
               port: port_,
             );
           },
@@ -1597,7 +1820,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 30,
+            funcId: 35,
             port: port_,
           );
         },
@@ -1635,7 +1858,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 31,
+            funcId: 36,
             port: port_,
           );
         },
@@ -1669,7 +1892,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 32,
+            funcId: 37,
             port: port_,
           );
         },
@@ -1705,7 +1928,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             pdeCallFfi(
               generalizedFrbRustBinding,
               serializer,
-              funcId: 33,
+              funcId: 38,
               port: port_,
             );
           },
@@ -1743,7 +1966,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 34,
+            funcId: 39,
             port: port_,
           );
         },
@@ -1774,7 +1997,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 35,
+            funcId: 40,
             port: port_,
           );
         },
@@ -1810,7 +2033,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             pdeCallFfi(
               generalizedFrbRustBinding,
               serializer,
-              funcId: 36,
+              funcId: 41,
               port: port_,
             );
           },
@@ -1846,7 +2069,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 37,
+            funcId: 42,
             port: port_,
           );
         },
@@ -1874,7 +2097,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             that,
             serializer,
           );
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 38)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 43)!;
         },
         codec: SseCodec(
           decodeSuccessData:
@@ -1901,7 +2124,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             that,
             serializer,
           );
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 39)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 44)!;
         },
         codec: SseCodec(
           decodeSuccessData:
@@ -1928,7 +2151,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             that,
             serializer,
           );
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 40)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 45)!;
         },
         codec: SseCodec(
           decodeSuccessData:
@@ -1955,7 +2178,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             that,
             serializer,
           );
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 41)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 46)!;
         },
         codec: SseCodec(
           decodeSuccessData:
@@ -1982,7 +2205,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             that,
             serializer,
           );
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 42)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 47)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_String,
@@ -2011,7 +2234,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             that,
             serializer,
           );
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 43)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 48)!;
         },
         codec: SseCodec(
           decodeSuccessData:
@@ -2038,7 +2261,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             that,
             serializer,
           );
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 44)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 49)!;
         },
         codec: SseCodec(
           decodeSuccessData:
@@ -2071,7 +2294,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             pdeCallFfi(
               generalizedFrbRustBinding,
               serializer,
-              funcId: 45,
+              funcId: 50,
               port: port_,
             );
           },
@@ -2107,7 +2330,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 46,
+            funcId: 51,
             port: port_,
           );
         },
@@ -2145,7 +2368,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 47,
+            funcId: 52,
             port: port_,
           );
         },
@@ -2175,7 +2398,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             that,
             serializer,
           );
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 48)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 53)!;
         },
         codec: SseCodec(
           decodeSuccessData:
@@ -2202,7 +2425,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             that,
             serializer,
           );
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 49)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 54)!;
         },
         codec: SseCodec(
           decodeSuccessData:
@@ -2235,7 +2458,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             pdeCallFfi(
               generalizedFrbRustBinding,
               serializer,
-              funcId: 50,
+              funcId: 55,
               port: port_,
             );
           },
@@ -2272,7 +2495,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             serializer,
           );
           sse_encode_bool(foreground, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 51)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 56)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -2305,7 +2528,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             serializer,
           );
           sse_encode_network_kind(network, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 52)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 57)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -2334,7 +2557,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             that,
             serializer,
           );
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 53)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 58)!;
         },
         codec: SseCodec(
           decodeSuccessData:
@@ -2361,7 +2584,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 54,
+            funcId: 59,
             port: port_,
           );
         },
@@ -2836,6 +3059,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  RustStreamSink<List<BannedListDiff>>
+  dco_decode_StreamSink_list_banned_list_diff_Sse(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    throw UnimplementedError();
+  }
+
+  @protected
   RustStreamSink<List<BlockedAccount>>
   dco_decode_StreamSink_list_blocked_account_Sse(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
@@ -2938,6 +3168,46 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  BannedAccount dco_decode_banned_account(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    return BannedAccount(
+      userId: dco_decode_String(arr[0]),
+      displayName: dco_decode_opt_String(arr[1]),
+      bannedAtMs: dco_decode_opt_box_autoadd_i_64(arr[2]),
+      reason: dco_decode_opt_String(arr[3]),
+      bannedBy: dco_decode_opt_String(arr[4]),
+    );
+  }
+
+  @protected
+  BannedListDiff dco_decode_banned_list_diff(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    switch (raw[0]) {
+      case 0:
+        return BannedListDiff_Reset(
+          items: dco_decode_list_banned_account(raw[1]),
+        );
+      case 1:
+        return BannedListDiff_Insert(
+          index: dco_decode_u_32(raw[1]),
+          item: dco_decode_box_autoadd_banned_account(raw[2]),
+        );
+      case 2:
+        return BannedListDiff_Update(
+          index: dco_decode_u_32(raw[1]),
+          item: dco_decode_box_autoadd_banned_account(raw[2]),
+        );
+      case 3:
+        return BannedListDiff_Remove(index: dco_decode_u_32(raw[1]));
+      default:
+        throw Exception("unreachable");
+    }
+  }
+
+  @protected
   BlockedAccount dco_decode_blocked_account(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
@@ -2960,6 +3230,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   AppConfig dco_decode_box_autoadd_app_config(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_app_config(raw);
+  }
+
+  @protected
+  BannedAccount dco_decode_box_autoadd_banned_account(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_banned_account(raw);
   }
 
   @protected
@@ -2999,9 +3275,27 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  CommunityChange dco_decode_box_autoadd_community_change(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_community_change(raw);
+  }
+
+  @protected
+  CommunitySettings dco_decode_box_autoadd_community_settings(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_community_settings(raw);
+  }
+
+  @protected
   CommunityView dco_decode_box_autoadd_community_view(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_community_view(raw);
+  }
+
+  @protected
+  DirectoryListing dco_decode_box_autoadd_directory_listing(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_directory_listing(raw);
   }
 
   @protected
@@ -3104,6 +3398,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       lang: dco_decode_String(arr[0]),
       name: dco_decode_String(arr[1]),
     );
+  }
+
+  @protected
+  ChangeEffect dco_decode_change_effect(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return ChangeEffect.values[raw as int];
   }
 
   @protected
@@ -3284,6 +3584,74 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  CommunityChange dco_decode_community_change(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    switch (raw[0]) {
+      case 0:
+        return CommunityChange_Name(name: dco_decode_String(raw[1]));
+      case 1:
+        return CommunityChange_Description(
+          description: dco_decode_opt_String(raw[1]),
+        );
+      case 2:
+        return CommunityChange_JoinMode(joinMode: dco_decode_join_mode(raw[1]));
+      case 3:
+        return CommunityChange_Retention(days: dco_decode_u_32(raw[1]));
+      case 4:
+        return CommunityChange_HistoryVisible(visible: dco_decode_bool(raw[1]));
+      case 5:
+        return CommunityChange_FileUploaders(
+          uploaders: dco_decode_file_uploaders(raw[1]),
+        );
+      case 6:
+        return CommunityChange_AddChannel(name: dco_decode_String(raw[1]));
+      case 7:
+        return CommunityChange_RenameChannel(
+          key: dco_decode_String(raw[1]),
+          name: dco_decode_String(raw[2]),
+        );
+      case 8:
+        return CommunityChange_MoveChannel(
+          key: dco_decode_String(raw[1]),
+          position: dco_decode_u_32(raw[2]),
+        );
+      case 9:
+        return CommunityChange_RemoveChannel(key: dco_decode_String(raw[1]));
+      case 10:
+        return CommunityChange_MakeAdmin(userId: dco_decode_String(raw[1]));
+      case 11:
+        return CommunityChange_RevokeAdmin(userId: dco_decode_String(raw[1]));
+      case 12:
+        return CommunityChange_TransferTo(userId: dco_decode_String(raw[1]));
+      case 13:
+        return CommunityChange_Mute(
+          userId: dco_decode_String(raw[1]),
+          untilMs: dco_decode_i_64(raw[2]),
+        );
+      case 14:
+        return CommunityChange_Unmute(userId: dco_decode_String(raw[1]));
+      case 15:
+        return CommunityChange_MuteAll(muted: dco_decode_bool(raw[1]));
+      case 16:
+        return CommunityChange_List(
+          category: dco_decode_String(raw[1]),
+          tags: dco_decode_list_String(raw[2]),
+          lang: dco_decode_String(raw[3]),
+        );
+      case 17:
+        return CommunityChange_Unlist();
+      case 18:
+        return CommunityChange_JoinQuestion(
+          question: dco_decode_opt_String(raw[1]),
+        );
+      case 19:
+        return CommunityChange_Dissolve();
+      default:
+        throw Exception("unreachable");
+    }
+  }
+
+  @protected
   CommunityHint dco_decode_community_hint(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     switch (raw[0]) {
@@ -3303,7 +3671,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         return CommunityHint_MembersWaiting(count: dco_decode_u_32(raw[1]));
       case 7:
         return CommunityHint_ChangeRejected(
-          eventType: dco_decode_String(raw[1]),
+          about: dco_decode_community_part(raw[1]),
           reason: dco_decode_reject_reason(raw[2]),
         );
       case 8:
@@ -3339,6 +3707,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  CommunityPart dco_decode_community_part(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return CommunityPart.values[raw as int];
+  }
+
+  @protected
   CommunityPreview dco_decode_community_preview(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
@@ -3360,6 +3734,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   CommunityRole dco_decode_community_role(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return CommunityRole.values[raw as int];
+  }
+
+  @protected
+  CommunitySettings dco_decode_community_settings(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    return CommunitySettings(
+      retentionDays: dco_decode_u_32(arr[0]),
+      historyVisible: dco_decode_bool(arr[1]),
+      fileUploaders: dco_decode_file_uploaders(arr[2]),
+      joinQuestion: dco_decode_opt_String(arr[3]),
+      listing: dco_decode_opt_box_autoadd_directory_listing(arr[4]),
+    );
   }
 
   @protected
@@ -3396,8 +3785,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   CommunityView dco_decode_community_view(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 15)
-      throw Exception('unexpected arr length: expect 15 but see ${arr.length}');
+    if (arr.length != 16)
+      throw Exception('unexpected arr length: expect 16 but see ${arr.length}');
     return CommunityView(
       communityId: dco_decode_String(arr[0]),
       serverName: dco_decode_String(arr[1]),
@@ -3409,11 +3798,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       reason: dco_decode_opt_String(arr[7]),
       role: dco_decode_community_role(arr[8]),
       joinMode: dco_decode_opt_box_autoadd_join_mode(arr[9]),
-      channels: dco_decode_list_channel_view(arr[10]),
-      unread: dco_decode_u_32(arr[11]),
-      actions: dco_decode_list_community_action(arr[12]),
-      applications: dco_decode_u_32(arr[13]),
-      hints: dco_decode_list_community_hint(arr[14]),
+      settings: dco_decode_opt_box_autoadd_community_settings(arr[10]),
+      channels: dco_decode_list_channel_view(arr[11]),
+      unread: dco_decode_u_32(arr[12]),
+      actions: dco_decode_list_community_action(arr[13]),
+      applications: dco_decode_u_32(arr[14]),
+      hints: dco_decode_list_community_hint(arr[15]),
     );
   }
 
@@ -3451,6 +3841,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  DirectoryListing dco_decode_directory_listing(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    return DirectoryListing(
+      listed: dco_decode_bool(arr[0]),
+      category: dco_decode_opt_String(arr[1]),
+      tags: dco_decode_list_String(arr[2]),
+      lang: dco_decode_opt_String(arr[3]),
+    );
+  }
+
+  @protected
   DirectoryPage dco_decode_directory_page(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
@@ -3481,6 +3885,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ErrorKind dco_decode_error_kind(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return ErrorKind.values[raw as int];
+  }
+
+  @protected
+  FileUploaders dco_decode_file_uploaders(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return FileUploaders.values[raw as int];
   }
 
   @protected
@@ -3601,6 +4011,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     return (raw as List<dynamic>)
         .map(dco_decode_application_list_diff)
         .toList();
+  }
+
+  @protected
+  List<BannedAccount> dco_decode_list_banned_account(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_banned_account).toList();
+  }
+
+  @protected
+  List<BannedListDiff> dco_decode_list_banned_list_diff(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_banned_list_diff).toList();
   }
 
   @protected
@@ -3860,6 +4282,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ChatRequest? dco_decode_opt_box_autoadd_chat_request(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_box_autoadd_chat_request(raw);
+  }
+
+  @protected
+  CommunitySettings? dco_decode_opt_box_autoadd_community_settings(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_community_settings(raw);
+  }
+
+  @protected
+  DirectoryListing? dco_decode_opt_box_autoadd_directory_listing(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_directory_listing(raw);
   }
 
   @protected
@@ -4508,6 +4944,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  RustStreamSink<List<BannedListDiff>>
+  sse_decode_StreamSink_list_banned_list_diff_Sse(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    throw UnimplementedError('Unreachable ()');
+  }
+
+  @protected
   RustStreamSink<List<BlockedAccount>>
   sse_decode_StreamSink_list_blocked_account_Sse(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
@@ -4615,6 +5060,48 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  BannedAccount sse_decode_banned_account(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_userId = sse_decode_String(deserializer);
+    var var_displayName = sse_decode_opt_String(deserializer);
+    var var_bannedAtMs = sse_decode_opt_box_autoadd_i_64(deserializer);
+    var var_reason = sse_decode_opt_String(deserializer);
+    var var_bannedBy = sse_decode_opt_String(deserializer);
+    return BannedAccount(
+      userId: var_userId,
+      displayName: var_displayName,
+      bannedAtMs: var_bannedAtMs,
+      reason: var_reason,
+      bannedBy: var_bannedBy,
+    );
+  }
+
+  @protected
+  BannedListDiff sse_decode_banned_list_diff(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var tag_ = sse_decode_i_32(deserializer);
+    switch (tag_) {
+      case 0:
+        var var_items = sse_decode_list_banned_account(deserializer);
+        return BannedListDiff_Reset(items: var_items);
+      case 1:
+        var var_index = sse_decode_u_32(deserializer);
+        var var_item = sse_decode_box_autoadd_banned_account(deserializer);
+        return BannedListDiff_Insert(index: var_index, item: var_item);
+      case 2:
+        var var_index = sse_decode_u_32(deserializer);
+        var var_item = sse_decode_box_autoadd_banned_account(deserializer);
+        return BannedListDiff_Update(index: var_index, item: var_item);
+      case 3:
+        var var_index = sse_decode_u_32(deserializer);
+        return BannedListDiff_Remove(index: var_index);
+      default:
+        throw UnimplementedError('');
+    }
+  }
+
+  @protected
   BlockedAccount sse_decode_blocked_account(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_blockId = sse_decode_String(deserializer);
@@ -4637,6 +5124,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   AppConfig sse_decode_box_autoadd_app_config(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_app_config(deserializer));
+  }
+
+  @protected
+  BannedAccount sse_decode_box_autoadd_banned_account(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_banned_account(deserializer));
   }
 
   @protected
@@ -4684,11 +5179,35 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  CommunityChange sse_decode_box_autoadd_community_change(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_community_change(deserializer));
+  }
+
+  @protected
+  CommunitySettings sse_decode_box_autoadd_community_settings(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_community_settings(deserializer));
+  }
+
+  @protected
   CommunityView sse_decode_box_autoadd_community_view(
     SseDeserializer deserializer,
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_community_view(deserializer));
+  }
+
+  @protected
+  DirectoryListing sse_decode_box_autoadd_directory_listing(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_directory_listing(deserializer));
   }
 
   @protected
@@ -4803,6 +5322,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_lang = sse_decode_String(deserializer);
     var var_name = sse_decode_String(deserializer);
     return CategoryName(lang: var_lang, name: var_name);
+  }
+
+  @protected
+  ChangeEffect sse_decode_change_effect(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return ChangeEffect.values[inner];
   }
 
   @protected
@@ -5012,6 +5538,87 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  CommunityChange sse_decode_community_change(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var tag_ = sse_decode_i_32(deserializer);
+    switch (tag_) {
+      case 0:
+        var var_name = sse_decode_String(deserializer);
+        return CommunityChange_Name(name: var_name);
+      case 1:
+        var var_description = sse_decode_opt_String(deserializer);
+        return CommunityChange_Description(description: var_description);
+      case 2:
+        var var_joinMode = sse_decode_join_mode(deserializer);
+        return CommunityChange_JoinMode(joinMode: var_joinMode);
+      case 3:
+        var var_days = sse_decode_u_32(deserializer);
+        return CommunityChange_Retention(days: var_days);
+      case 4:
+        var var_visible = sse_decode_bool(deserializer);
+        return CommunityChange_HistoryVisible(visible: var_visible);
+      case 5:
+        var var_uploaders = sse_decode_file_uploaders(deserializer);
+        return CommunityChange_FileUploaders(uploaders: var_uploaders);
+      case 6:
+        var var_name = sse_decode_String(deserializer);
+        return CommunityChange_AddChannel(name: var_name);
+      case 7:
+        var var_key = sse_decode_String(deserializer);
+        var var_name = sse_decode_String(deserializer);
+        return CommunityChange_RenameChannel(key: var_key, name: var_name);
+      case 8:
+        var var_key = sse_decode_String(deserializer);
+        var var_position = sse_decode_u_32(deserializer);
+        return CommunityChange_MoveChannel(
+          key: var_key,
+          position: var_position,
+        );
+      case 9:
+        var var_key = sse_decode_String(deserializer);
+        return CommunityChange_RemoveChannel(key: var_key);
+      case 10:
+        var var_userId = sse_decode_String(deserializer);
+        return CommunityChange_MakeAdmin(userId: var_userId);
+      case 11:
+        var var_userId = sse_decode_String(deserializer);
+        return CommunityChange_RevokeAdmin(userId: var_userId);
+      case 12:
+        var var_userId = sse_decode_String(deserializer);
+        return CommunityChange_TransferTo(userId: var_userId);
+      case 13:
+        var var_userId = sse_decode_String(deserializer);
+        var var_untilMs = sse_decode_i_64(deserializer);
+        return CommunityChange_Mute(userId: var_userId, untilMs: var_untilMs);
+      case 14:
+        var var_userId = sse_decode_String(deserializer);
+        return CommunityChange_Unmute(userId: var_userId);
+      case 15:
+        var var_muted = sse_decode_bool(deserializer);
+        return CommunityChange_MuteAll(muted: var_muted);
+      case 16:
+        var var_category = sse_decode_String(deserializer);
+        var var_tags = sse_decode_list_String(deserializer);
+        var var_lang = sse_decode_String(deserializer);
+        return CommunityChange_List(
+          category: var_category,
+          tags: var_tags,
+          lang: var_lang,
+        );
+      case 17:
+        return CommunityChange_Unlist();
+      case 18:
+        var var_question = sse_decode_opt_String(deserializer);
+        return CommunityChange_JoinQuestion(question: var_question);
+      case 19:
+        return CommunityChange_Dissolve();
+      default:
+        throw UnimplementedError('');
+    }
+  }
+
+  @protected
   CommunityHint sse_decode_community_hint(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
@@ -5036,10 +5643,10 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         var var_count = sse_decode_u_32(deserializer);
         return CommunityHint_MembersWaiting(count: var_count);
       case 7:
-        var var_eventType = sse_decode_String(deserializer);
+        var var_about = sse_decode_community_part(deserializer);
         var var_reason = sse_decode_reject_reason(deserializer);
         return CommunityHint_ChangeRejected(
-          eventType: var_eventType,
+          about: var_about,
           reason: var_reason,
         );
       case 8:
@@ -5077,6 +5684,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  CommunityPart sse_decode_community_part(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return CommunityPart.values[inner];
+  }
+
+  @protected
   CommunityPreview sse_decode_community_preview(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_communityId = sse_decode_String(deserializer);
@@ -5104,6 +5718,27 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var inner = sse_decode_i_32(deserializer);
     return CommunityRole.values[inner];
+  }
+
+  @protected
+  CommunitySettings sse_decode_community_settings(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_retentionDays = sse_decode_u_32(deserializer);
+    var var_historyVisible = sse_decode_bool(deserializer);
+    var var_fileUploaders = sse_decode_file_uploaders(deserializer);
+    var var_joinQuestion = sse_decode_opt_String(deserializer);
+    var var_listing = sse_decode_opt_box_autoadd_directory_listing(
+      deserializer,
+    );
+    return CommunitySettings(
+      retentionDays: var_retentionDays,
+      historyVisible: var_historyVisible,
+      fileUploaders: var_fileUploaders,
+      joinQuestion: var_joinQuestion,
+      listing: var_listing,
+    );
   }
 
   @protected
@@ -5153,6 +5788,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_reason = sse_decode_opt_String(deserializer);
     var var_role = sse_decode_community_role(deserializer);
     var var_joinMode = sse_decode_opt_box_autoadd_join_mode(deserializer);
+    var var_settings = sse_decode_opt_box_autoadd_community_settings(
+      deserializer,
+    );
     var var_channels = sse_decode_list_channel_view(deserializer);
     var var_unread = sse_decode_u_32(deserializer);
     var var_actions = sse_decode_list_community_action(deserializer);
@@ -5169,6 +5807,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       reason: var_reason,
       role: var_role,
       joinMode: var_joinMode,
+      settings: var_settings,
       channels: var_channels,
       unread: var_unread,
       actions: var_actions,
@@ -5217,6 +5856,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  DirectoryListing sse_decode_directory_listing(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_listed = sse_decode_bool(deserializer);
+    var var_category = sse_decode_opt_String(deserializer);
+    var var_tags = sse_decode_list_String(deserializer);
+    var var_lang = sse_decode_opt_String(deserializer);
+    return DirectoryListing(
+      listed: var_listed,
+      category: var_category,
+      tags: var_tags,
+      lang: var_lang,
+    );
+  }
+
+  @protected
   DirectoryPage sse_decode_directory_page(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_items = sse_decode_list_directory_card(deserializer);
@@ -5246,6 +5900,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var inner = sse_decode_i_32(deserializer);
     return ErrorKind.values[inner];
+  }
+
+  @protected
+  FileUploaders sse_decode_file_uploaders(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return FileUploaders.values[inner];
   }
 
   @protected
@@ -5384,6 +6045,34 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var ans_ = <ApplicationListDiff>[];
     for (var idx_ = 0; idx_ < len_; ++idx_) {
       ans_.add(sse_decode_application_list_diff(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<BannedAccount> sse_decode_list_banned_account(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <BannedAccount>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_banned_account(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<BannedListDiff> sse_decode_list_banned_list_diff(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <BannedListDiff>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_banned_list_diff(deserializer));
     }
     return ans_;
   }
@@ -5827,6 +6516,32 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
     if (sse_decode_bool(deserializer)) {
       return (sse_decode_box_autoadd_chat_request(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  CommunitySettings? sse_decode_opt_box_autoadd_community_settings(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_community_settings(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  DirectoryListing? sse_decode_opt_box_autoadd_directory_listing(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_directory_listing(deserializer));
     } else {
       return null;
     }
@@ -6587,6 +7302,23 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_StreamSink_list_banned_list_diff_Sse(
+    RustStreamSink<List<BannedListDiff>> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(
+      self.setupAndSerialize(
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_banned_list_diff,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+      ),
+      serializer,
+    );
+  }
+
+  @protected
   void sse_encode_StreamSink_list_blocked_account_Sse(
     RustStreamSink<List<BlockedAccount>> self,
     SseSerializer serializer,
@@ -6760,6 +7492,40 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_banned_account(BannedAccount self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.userId, serializer);
+    sse_encode_opt_String(self.displayName, serializer);
+    sse_encode_opt_box_autoadd_i_64(self.bannedAtMs, serializer);
+    sse_encode_opt_String(self.reason, serializer);
+    sse_encode_opt_String(self.bannedBy, serializer);
+  }
+
+  @protected
+  void sse_encode_banned_list_diff(
+    BannedListDiff self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    switch (self) {
+      case BannedListDiff_Reset(items: final items):
+        sse_encode_i_32(0, serializer);
+        sse_encode_list_banned_account(items, serializer);
+      case BannedListDiff_Insert(index: final index, item: final item):
+        sse_encode_i_32(1, serializer);
+        sse_encode_u_32(index, serializer);
+        sse_encode_box_autoadd_banned_account(item, serializer);
+      case BannedListDiff_Update(index: final index, item: final item):
+        sse_encode_i_32(2, serializer);
+        sse_encode_u_32(index, serializer);
+        sse_encode_box_autoadd_banned_account(item, serializer);
+      case BannedListDiff_Remove(index: final index):
+        sse_encode_i_32(3, serializer);
+        sse_encode_u_32(index, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_blocked_account(
     BlockedAccount self,
     SseSerializer serializer,
@@ -6783,6 +7549,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_app_config(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_banned_account(
+    BannedAccount self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_banned_account(self, serializer);
   }
 
   @protected
@@ -6837,12 +7612,39 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_box_autoadd_community_change(
+    CommunityChange self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_community_change(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_community_settings(
+    CommunitySettings self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_community_settings(self, serializer);
+  }
+
+  @protected
   void sse_encode_box_autoadd_community_view(
     CommunityView self,
     SseSerializer serializer,
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_community_view(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_directory_listing(
+    DirectoryListing self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_directory_listing(self, serializer);
   }
 
   @protected
@@ -6976,6 +7778,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.lang, serializer);
     sse_encode_String(self.name, serializer);
+  }
+
+  @protected
+  void sse_encode_change_effect(ChangeEffect self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
   }
 
   @protected
@@ -7128,6 +7936,86 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_community_change(
+    CommunityChange self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    switch (self) {
+      case CommunityChange_Name(name: final name):
+        sse_encode_i_32(0, serializer);
+        sse_encode_String(name, serializer);
+      case CommunityChange_Description(description: final description):
+        sse_encode_i_32(1, serializer);
+        sse_encode_opt_String(description, serializer);
+      case CommunityChange_JoinMode(joinMode: final joinMode):
+        sse_encode_i_32(2, serializer);
+        sse_encode_join_mode(joinMode, serializer);
+      case CommunityChange_Retention(days: final days):
+        sse_encode_i_32(3, serializer);
+        sse_encode_u_32(days, serializer);
+      case CommunityChange_HistoryVisible(visible: final visible):
+        sse_encode_i_32(4, serializer);
+        sse_encode_bool(visible, serializer);
+      case CommunityChange_FileUploaders(uploaders: final uploaders):
+        sse_encode_i_32(5, serializer);
+        sse_encode_file_uploaders(uploaders, serializer);
+      case CommunityChange_AddChannel(name: final name):
+        sse_encode_i_32(6, serializer);
+        sse_encode_String(name, serializer);
+      case CommunityChange_RenameChannel(key: final key, name: final name):
+        sse_encode_i_32(7, serializer);
+        sse_encode_String(key, serializer);
+        sse_encode_String(name, serializer);
+      case CommunityChange_MoveChannel(
+        key: final key,
+        position: final position,
+      ):
+        sse_encode_i_32(8, serializer);
+        sse_encode_String(key, serializer);
+        sse_encode_u_32(position, serializer);
+      case CommunityChange_RemoveChannel(key: final key):
+        sse_encode_i_32(9, serializer);
+        sse_encode_String(key, serializer);
+      case CommunityChange_MakeAdmin(userId: final userId):
+        sse_encode_i_32(10, serializer);
+        sse_encode_String(userId, serializer);
+      case CommunityChange_RevokeAdmin(userId: final userId):
+        sse_encode_i_32(11, serializer);
+        sse_encode_String(userId, serializer);
+      case CommunityChange_TransferTo(userId: final userId):
+        sse_encode_i_32(12, serializer);
+        sse_encode_String(userId, serializer);
+      case CommunityChange_Mute(userId: final userId, untilMs: final untilMs):
+        sse_encode_i_32(13, serializer);
+        sse_encode_String(userId, serializer);
+        sse_encode_i_64(untilMs, serializer);
+      case CommunityChange_Unmute(userId: final userId):
+        sse_encode_i_32(14, serializer);
+        sse_encode_String(userId, serializer);
+      case CommunityChange_MuteAll(muted: final muted):
+        sse_encode_i_32(15, serializer);
+        sse_encode_bool(muted, serializer);
+      case CommunityChange_List(
+        category: final category,
+        tags: final tags,
+        lang: final lang,
+      ):
+        sse_encode_i_32(16, serializer);
+        sse_encode_String(category, serializer);
+        sse_encode_list_String(tags, serializer);
+        sse_encode_String(lang, serializer);
+      case CommunityChange_Unlist():
+        sse_encode_i_32(17, serializer);
+      case CommunityChange_JoinQuestion(question: final question):
+        sse_encode_i_32(18, serializer);
+        sse_encode_opt_String(question, serializer);
+      case CommunityChange_Dissolve():
+        sse_encode_i_32(19, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_community_hint(CommunityHint self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     switch (self) {
@@ -7150,11 +8038,11 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         sse_encode_i_32(6, serializer);
         sse_encode_u_32(count, serializer);
       case CommunityHint_ChangeRejected(
-        eventType: final eventType,
+        about: final about,
         reason: final reason,
       ):
         sse_encode_i_32(7, serializer);
-        sse_encode_String(eventType, serializer);
+        sse_encode_community_part(about, serializer);
         sse_encode_reject_reason(reason, serializer);
       case CommunityHint_ServiceDevice():
         sse_encode_i_32(8, serializer);
@@ -7186,6 +8074,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_community_part(CommunityPart self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
   void sse_encode_community_preview(
     CommunityPreview self,
     SseSerializer serializer,
@@ -7205,6 +8099,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   void sse_encode_community_role(CommunityRole self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
+  void sse_encode_community_settings(
+    CommunitySettings self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_u_32(self.retentionDays, serializer);
+    sse_encode_bool(self.historyVisible, serializer);
+    sse_encode_file_uploaders(self.fileUploaders, serializer);
+    sse_encode_opt_String(self.joinQuestion, serializer);
+    sse_encode_opt_box_autoadd_directory_listing(self.listing, serializer);
   }
 
   @protected
@@ -7253,6 +8160,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_opt_String(self.reason, serializer);
     sse_encode_community_role(self.role, serializer);
     sse_encode_opt_box_autoadd_join_mode(self.joinMode, serializer);
+    sse_encode_opt_box_autoadd_community_settings(self.settings, serializer);
     sse_encode_list_channel_view(self.channels, serializer);
     sse_encode_u_32(self.unread, serializer);
     sse_encode_list_community_action(self.actions, serializer);
@@ -7287,6 +8195,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_directory_listing(
+    DirectoryListing self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_bool(self.listed, serializer);
+    sse_encode_opt_String(self.category, serializer);
+    sse_encode_list_String(self.tags, serializer);
+    sse_encode_opt_String(self.lang, serializer);
+  }
+
+  @protected
   void sse_encode_directory_page(DirectoryPage self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_list_directory_card(self.items, serializer);
@@ -7308,6 +8228,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_error_kind(ErrorKind self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
+  void sse_encode_file_uploaders(FileUploaders self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_32(self.index, serializer);
   }
@@ -7419,6 +8345,30 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_i_32(self.length, serializer);
     for (final item in self) {
       sse_encode_application_list_diff(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_banned_account(
+    List<BannedAccount> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_banned_account(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_banned_list_diff(
+    List<BannedListDiff> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_banned_list_diff(item, serializer);
     }
   }
 
@@ -7800,6 +8750,32 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self != null, serializer);
     if (self != null) {
       sse_encode_box_autoadd_chat_request(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_community_settings(
+    CommunitySettings? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_community_settings(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_directory_listing(
+    DirectoryListing? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_directory_listing(self, serializer);
     }
   }
 
@@ -8276,9 +9252,10 @@ class CommunitiesApiImpl extends RustOpaque implements CommunitiesApi {
   /// leaves any channel, and the owner hands the community over or
   /// dissolves it instead. Leaving again does nothing.
   ///
-  /// A community on another server does not learn yet that an application
-  /// was withdrawn (#421): its reviewers still see it, and approving it
-  /// brings an invitation, for the user to accept or decline.
+  /// The reviewers no longer see an application that was withdrawn, unless
+  /// the community is on another server that could not be reached at that
+  /// moment: then approving it brings an invitation, for the user to
+  /// accept or decline.
   Future<void> leaveCommunity({required String communityId}) =>
       RustLib.instance.api.crateApiCommunitiesCommunitiesApiLeaveCommunity(
         that: this,
@@ -8348,6 +9325,36 @@ class CommunityImpl extends RustOpaque implements Community {
       .api
       .crateApiCommunityCommunityApproveApplication(that: this, userId: userId);
 
+  /// Bans an account from the community, with `reason` for it, at most 500
+  /// characters. For the owner and admins: a member for whom
+  /// [`MemberAction::Ban`] is offered, an applicant, or any account that
+  /// is not in the community. It may not come back before
+  /// [`Self::unban`], and then as an ordinary member.
+  Future<void> ban({required String userId, String? reason}) =>
+      RustLib.instance.api.crateApiCommunityCommunityBan(
+        that: this,
+        userId: userId,
+        reason: reason,
+      );
+
+  /// The banned accounts, the latest ban first: the whole list first,
+  /// then every change. Never fails: empty unless the user is the owner
+  /// or an admin.
+  Stream<List<BannedListDiff>> banned() =>
+      RustLib.instance.api.crateApiCommunityCommunityBanned(that: this);
+
+  /// Changes the community and waits for its server to apply the change,
+  /// up to 20 seconds; see "Managing a community" above for how it fails.
+  /// What the user may change now is in [`CommunityView::actions`] and,
+  /// for a change to a member, in [`MemberEntry::actions`].
+  ///
+  /// Changes nothing twice: for what is so already, it gives
+  /// [`ChangeEffect::Applied`] at once.
+  Future<ChangeEffect> change({required CommunityChange change}) => RustLib
+      .instance
+      .api
+      .crateApiCommunityCommunityChange(that: this, change: change);
+
   /// Sends the channel invitations that the members `user_ids` of the
   /// waiting list still wait for, with the earlier messages as
   /// [`Self::approve_application`] hands them over. Only when an admin
@@ -8395,6 +9402,25 @@ class CommunityImpl extends RustOpaque implements Community {
         userId: userId,
         reason: reason,
       );
+
+  /// Removes a member from the community, with `reason` for them, at most
+  /// 500 characters; or takes the invitation back of one who has not
+  /// joined yet. They may come back as the join mode allows, an admin as
+  /// an ordinary member. In effect once the call returns; the server
+  /// follows in every channel. For whom [`MemberAction::Remove`] is
+  /// offered.
+  Future<void> removeMember({required String userId, String? reason}) =>
+      RustLib.instance.api.crateApiCommunityCommunityRemoveMember(
+        that: this,
+        userId: userId,
+        reason: reason,
+      );
+
+  /// Lifts a ban: the account may join, apply or be invited again. For
+  /// the owner and admins ([`CommunityAction::ManageBans`]); fails with
+  /// `USIR_CLIENT_NOT_FOUND` for an account that is not banned.
+  Future<void> unban({required String userId}) => RustLib.instance.api
+      .crateApiCommunityCommunityUnban(that: this, userId: userId);
 
   /// The view: the current one first, then every change. Never fails.
   Stream<CommunityView> view() =>

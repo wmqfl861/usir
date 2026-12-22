@@ -16,7 +16,7 @@ import 'task.dart';
 part 'community.freezed.dart';
 
 // These functions are ignored because they are not marked as `pub`: `not_yet`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<Community>>
 abstract class Community implements RustOpaqueInterface {
@@ -43,6 +43,27 @@ abstract class Community implements RustOpaqueInterface {
   /// it ends with `USIR_COMMUNITY_LIMIT_EXCEEDED`, and the application
   /// still waits.
   Future<InviteTask> approveApplication({required String userId});
+
+  /// Bans an account from the community, with `reason` for it, at most 500
+  /// characters. For the owner and admins: a member for whom
+  /// [`MemberAction::Ban`] is offered, an applicant, or any account that
+  /// is not in the community. It may not come back before
+  /// [`Self::unban`], and then as an ordinary member.
+  Future<void> ban({required String userId, String? reason});
+
+  /// The banned accounts, the latest ban first: the whole list first,
+  /// then every change. Never fails: empty unless the user is the owner
+  /// or an admin.
+  Stream<List<BannedListDiff>> banned();
+
+  /// Changes the community and waits for its server to apply the change,
+  /// up to 20 seconds; see "Managing a community" above for how it fails.
+  /// What the user may change now is in [`CommunityView::actions`] and,
+  /// for a change to a member, in [`MemberEntry::actions`].
+  ///
+  /// Changes nothing twice: for what is so already, it gives
+  /// [`ChangeEffect::Applied`] at once.
+  Future<ChangeEffect> change({required CommunityChange change});
 
   /// Sends the channel invitations that the members `user_ids` of the
   /// waiting list still wait for, with the earlier messages as
@@ -79,6 +100,19 @@ abstract class Community implements RustOpaqueInterface {
   /// may apply again. For the owner and admins; an application that is
   /// not there (any more) fails with `USIR_CLIENT_NOT_FOUND`.
   Future<void> rejectApplication({required String userId, String? reason});
+
+  /// Removes a member from the community, with `reason` for them, at most
+  /// 500 characters; or takes the invitation back of one who has not
+  /// joined yet. They may come back as the join mode allows, an admin as
+  /// an ordinary member. In effect once the call returns; the server
+  /// follows in every channel. For whom [`MemberAction::Remove`] is
+  /// offered.
+  Future<void> removeMember({required String userId, String? reason});
+
+  /// Lifts a ban: the account may join, apply or be invited again. For
+  /// the owner and admins ([`CommunityAction::ManageBans`]); fails with
+  /// `USIR_CLIENT_NOT_FOUND` for an account that is not banned.
+  Future<void> unban({required String userId});
 
   /// The view: the current one first, then every change. Never fails.
   Stream<CommunityView> view();
@@ -151,6 +185,100 @@ sealed class ApplicationListDiff with _$ApplicationListDiff {
     /// Position in the list as it is after the changes before this one.
     required int index,
   }) = ApplicationListDiff_Remove;
+}
+
+/// One account that is banned from a community.
+class BannedAccount {
+  /// The account.
+  final String userId;
+
+  /// Its last nickname in this community, if this device knows it.
+  final String? displayName;
+
+  /// When it was banned, milliseconds since the Unix epoch.
+  final PlatformInt64? bannedAtMs;
+
+  /// The reason given.
+  final String? reason;
+
+  /// The account of the owner or admin who did it; `None`: the operator
+  /// of the community's server.
+  final String? bannedBy;
+
+  const BannedAccount({
+    required this.userId,
+    this.displayName,
+    this.bannedAtMs,
+    this.reason,
+    this.bannedBy,
+  });
+
+  @override
+  int get hashCode =>
+      userId.hashCode ^
+      displayName.hashCode ^
+      bannedAtMs.hashCode ^
+      reason.hashCode ^
+      bannedBy.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is BannedAccount &&
+          runtimeType == other.runtimeType &&
+          userId == other.userId &&
+          displayName == other.displayName &&
+          bannedAtMs == other.bannedAtMs &&
+          reason == other.reason &&
+          bannedBy == other.bannedBy;
+}
+
+@freezed
+sealed class BannedListDiff with _$BannedListDiff {
+  const BannedListDiff._();
+
+  /// The whole list; the first batch is this alone.
+  const factory BannedListDiff.reset({
+    /// Every banned account, in order.
+    required List<BannedAccount> items,
+  }) = BannedListDiff_Reset;
+
+  /// `item` goes in at position `index`.
+  const factory BannedListDiff.insert({
+    /// Position in the list as it is after the changes before this one.
+    required int index,
+
+    /// The account now banned.
+    required BannedAccount item,
+  }) = BannedListDiff_Insert;
+
+  /// The item at position `index` becomes `item`.
+  const factory BannedListDiff.update({
+    /// Position in the list as it is after the changes before this one.
+    required int index,
+
+    /// The entry as it is now.
+    required BannedAccount item,
+  }) = BannedListDiff_Update;
+
+  /// The item at position `index` goes away.
+  const factory BannedListDiff.remove({
+    /// Position in the list as it is after the changes before this one.
+    required int index,
+  }) = BannedListDiff_Remove;
+}
+
+/// Whether a change took effect.
+enum ChangeEffect {
+  /// The community's server applied it, or the community was that way
+  /// already.
+  applied,
+
+  /// Sent, and not confirmed yet: the community's server is slow or cannot
+  /// be reached. The app says so. The view brings the change once it is in
+  /// effect, or [`CommunityHint::ChangeRejected`]. The same call again
+  /// waits for the same change.
+  unconfirmed,
 }
 
 @freezed
@@ -265,7 +393,7 @@ sealed class ChannelWait with _$ChannelWait {
 }
 
 /// Something the current user may do in a community. The view lists those
-/// the role allows now; most of them are not functions of C1 yet.
+/// the role allows now; some of them are not functions of C1 yet.
 enum CommunityAction {
   /// Appoint and revoke admins.
   manageAdmins,
@@ -282,6 +410,9 @@ enum CommunityAction {
   /// Turn on or off whether new members see chat channel messages from
   /// before they joined.
   changeHistoryVisibility,
+
+  /// Change who may upload group files.
+  changeFileUploaders,
 
   /// Change the community's name, picture and description.
   editProfile,
@@ -308,6 +439,9 @@ enum CommunityAction {
   /// ([`Community::complete_invites`]).
   completeInvites,
 
+  /// See who is banned, and lift bans ([`Community::banned`]).
+  manageBans,
+
   /// Mute everyone, or lift it.
   muteAll,
 
@@ -331,6 +465,151 @@ enum CommunityAction {
 
   /// Leave the community.
   leave,
+}
+
+@freezed
+sealed class CommunityChange with _$CommunityChange {
+  const CommunityChange._();
+
+  /// The name.
+  const factory CommunityChange.name({
+    /// 1 to 64 characters.
+    required String name,
+  }) = CommunityChange_Name;
+
+  /// The description.
+  const factory CommunityChange.description({
+    /// At most 1000 characters; `None` takes it away.
+    String? description,
+  }) = CommunityChange_Description;
+
+  /// How people join. From [`JoinMode::Open`] to another every channel
+  /// becomes end-to-end encrypted, and there is no way back to open, which
+  /// the app says before it asks for this. For invited people only: also
+  /// takes the community out of the directory.
+  const factory CommunityChange.joinMode({
+    /// How people join from then on.
+    required JoinMode joinMode,
+  }) = CommunityChange_JoinMode;
+
+  /// How long the community's server keeps chat channel messages.
+  const factory CommunityChange.retention({
+    /// Days, within the range that server allows.
+    required int days,
+  }) = CommunityChange_Retention;
+
+  /// Whether new members see chat channel messages from before they
+  /// joined. They see announcements and group files either way.
+  const factory CommunityChange.historyVisible({
+    /// Whether they do.
+    required bool visible,
+  }) = CommunityChange_HistoryVisible;
+
+  /// Who may upload group files.
+  const factory CommunityChange.fileUploaders({
+    /// Who may from then on.
+    required FileUploaders uploaders,
+  }) = CommunityChange_FileUploaders;
+
+  /// A new chat channel after the others. Every member's app joins it.
+  const factory CommunityChange.addChannel({
+    /// Its name, 1 to 64 characters.
+    required String name,
+  }) = CommunityChange_AddChannel;
+
+  /// Another name for a channel of any kind.
+  const factory CommunityChange.renameChannel({
+    /// The channel's key.
+    required String key,
+
+    /// The new name, 1 to 64 characters.
+    required String name,
+  }) = CommunityChange_RenameChannel;
+
+  /// Another place for a channel in the list.
+  const factory CommunityChange.moveChannel({
+    /// The channel's key.
+    required String key,
+
+    /// Its position in [`CommunityView::channels`] afterwards; beyond
+    /// the end: the last.
+    required int position,
+  }) = CommunityChange_MoveChannel;
+
+  /// Deletes a chat channel with its messages on the community's server,
+  /// for good. The announcements and the group files stay.
+  const factory CommunityChange.removeChannel({
+    /// The channel's key.
+    required String key,
+  }) = CommunityChange_RemoveChannel;
+
+  /// Makes a member an admin ([`MemberAction::MakeAdmin`]).
+  const factory CommunityChange.makeAdmin({
+    /// The member's account.
+    required String userId,
+  }) = CommunityChange_MakeAdmin;
+
+  /// Makes an admin an ordinary member again
+  /// ([`MemberAction::RevokeAdmin`]).
+  const factory CommunityChange.revokeAdmin({
+    /// The admin's account.
+    required String userId,
+  }) = CommunityChange_RevokeAdmin;
+
+  /// Hands the community to a member ([`MemberAction::TransferTo`]). The
+  /// user is an ordinary member from then on.
+  const factory CommunityChange.transferTo({
+    /// The new owner's account.
+    required String userId,
+  }) = CommunityChange_TransferTo;
+
+  /// Mutes a member in every channel ([`MemberAction::Mute`]).
+  const factory CommunityChange.mute({
+    /// The member's account.
+    required String userId,
+
+    /// When the mute ends, milliseconds since the Unix epoch.
+    required PlatformInt64 untilMs,
+  }) = CommunityChange_Mute;
+
+  /// Lifts a mute ([`MemberAction::Unmute`]).
+  const factory CommunityChange.unmute({
+    /// The member's account.
+    required String userId,
+  }) = CommunityChange_Unmute;
+
+  /// Mutes everyone but the owner and admins, or lifts that.
+  const factory CommunityChange.muteAll({
+    /// Whether everyone is muted from then on.
+    required bool muted,
+  }) = CommunityChange_MuteAll;
+
+  /// Puts the community into the directory, or changes what it says
+  /// there. Not for a community that only invited people join.
+  const factory CommunityChange.list({
+    /// The key of an interest category
+    /// ([`crate::api::directory::DirectoryApi::categories`]).
+    required String category,
+
+    /// 1 to 5 different tags of 1 to 32 characters each.
+    required List<String> tags,
+
+    /// The language, a BCP 47 tag such as `zh-Hans`.
+    required String lang,
+  }) = CommunityChange_List;
+
+  /// Takes the community out of the directory.
+  const factory CommunityChange.unlist() = CommunityChange_Unlist;
+
+  /// The question applicants answer.
+  const factory CommunityChange.joinQuestion({
+    /// 1 to 500 characters; `None`: no question.
+    String? question,
+  }) = CommunityChange_JoinQuestion;
+
+  /// Dissolves the community, for good: the server takes everyone out and
+  /// deletes the channels. What the members' phones hold stays.
+  const factory CommunityChange.dissolve() = CommunityChange_Dissolve;
 }
 
 @freezed
@@ -375,10 +654,13 @@ sealed class CommunityHint with _$CommunityHint {
     required int count,
   }) = CommunityHint_MembersWaiting;
 
-  /// A change of the community's settings did not take effect.
+  /// A change of this device did not take effect, and
+  /// [`Community::change`] had given up waiting for it before
+  /// ([`ChangeEffect::Unconfirmed`]). It goes with the next change of the
+  /// same part.
   const factory CommunityHint.changeRejected({
-    /// The event type that was written.
-    required String eventType,
+    /// What the change was about.
+    required CommunityPart about,
 
     /// Why.
     required RejectReason reason,
@@ -393,6 +675,35 @@ sealed class CommunityHint with _$CommunityHint {
   const factory CommunityHint.serviceDevice() = CommunityHint_ServiceDevice;
 }
 
+/// A part of a community that the owner or an admin changes.
+enum CommunityPart {
+  /// The settings: how people join, how long messages are kept, whether
+  /// new members see earlier ones, who uploads files, and who the owner
+  /// is.
+  settings,
+
+  /// The list of admins.
+  admins,
+
+  /// The list of channels.
+  channels,
+
+  /// The mute of a member.
+  mute,
+
+  /// The mute of everyone.
+  muteAll,
+
+  /// What it says in the directory.
+  listing,
+
+  /// The join question.
+  joinQuestion,
+
+  /// Its dissolution.
+  dissolution,
+}
+
 /// The role of an account in a community.
 enum CommunityRole {
   /// An ordinary member.
@@ -403,6 +714,54 @@ enum CommunityRole {
 
   /// The owner.
   owner,
+}
+
+/// The settings of a community as they are in effect, for the page on which
+/// the owner changes them ([`Community::change`]).
+class CommunitySettings {
+  /// How many days the community's server keeps chat channel messages.
+  final int retentionDays;
+
+  /// Whether new members see chat channel messages from before they
+  /// joined.
+  final bool historyVisible;
+
+  /// Who may upload group files.
+  final FileUploaders fileUploaders;
+
+  /// The question applicants answer; `None` without one. It stays while
+  /// people join in another way.
+  final String? joinQuestion;
+
+  /// The directory; `None` for a community that never was in it.
+  final DirectoryListing? listing;
+
+  const CommunitySettings({
+    required this.retentionDays,
+    required this.historyVisible,
+    required this.fileUploaders,
+    this.joinQuestion,
+    this.listing,
+  });
+
+  @override
+  int get hashCode =>
+      retentionDays.hashCode ^
+      historyVisible.hashCode ^
+      fileUploaders.hashCode ^
+      joinQuestion.hashCode ^
+      listing.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CommunitySettings &&
+          runtimeType == other.runtimeType &&
+          retentionDays == other.retentionDays &&
+          historyVisible == other.historyVisible &&
+          fileUploaders == other.fileUploaders &&
+          joinQuestion == other.joinQuestion &&
+          listing == other.listing;
 }
 
 @freezed
@@ -499,6 +858,9 @@ class CommunityView {
   /// How people join; `None` until the settings are known.
   final JoinMode? joinMode;
 
+  /// The other settings; `None` until they are known.
+  final CommunitySettings? settings;
+
   /// The channels, by their order.
   final List<ChannelView> channels;
 
@@ -525,6 +887,7 @@ class CommunityView {
     this.reason,
     required this.role,
     this.joinMode,
+    this.settings,
     required this.channels,
     required this.unread,
     required this.actions,
@@ -544,6 +907,7 @@ class CommunityView {
       reason.hashCode ^
       role.hashCode ^
       joinMode.hashCode ^
+      settings.hashCode ^
       channels.hashCode ^
       unread.hashCode ^
       actions.hashCode ^
@@ -565,11 +929,59 @@ class CommunityView {
           reason == other.reason &&
           role == other.role &&
           joinMode == other.joinMode &&
+          settings == other.settings &&
           channels == other.channels &&
           unread == other.unread &&
           actions == other.actions &&
           applications == other.applications &&
           hints == other.hints;
+}
+
+/// What a community says of itself in the directory.
+class DirectoryListing {
+  /// Whether it is in the directory. Once it is taken out, the rest stays
+  /// for the next time.
+  final bool listed;
+
+  /// The key of its interest category
+  /// ([`crate::api::directory::DirectoryCategory::key`]).
+  final String? category;
+
+  /// Its tags.
+  final List<String> tags;
+
+  /// Its language, a BCP 47 tag.
+  final String? lang;
+
+  const DirectoryListing({
+    required this.listed,
+    this.category,
+    required this.tags,
+    this.lang,
+  });
+
+  @override
+  int get hashCode =>
+      listed.hashCode ^ category.hashCode ^ tags.hashCode ^ lang.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DirectoryListing &&
+          runtimeType == other.runtimeType &&
+          listed == other.listed &&
+          category == other.category &&
+          tags == other.tags &&
+          lang == other.lang;
+}
+
+/// Who may upload group files.
+enum FileUploaders {
+  /// The owner and admins.
+  admins,
+
+  /// Every member.
+  members,
 }
 
 @freezed
