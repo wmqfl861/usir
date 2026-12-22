@@ -37,6 +37,13 @@ class Claim:
     confirmed_ts: int | None
     event_id: str | None
 
+    @property
+    def event_room(self) -> str | None:
+        """The room of the event the claim is confirmed with: its channel, or the space
+        for the community's picture. None for a DM file, whose event may be in any room,
+        and for a profile picture, which has no event."""
+        return self.space_id if self.category == AVATAR else self.channel_room_id
+
     def same_content(self, other: Claim) -> bool:
         """Whether a second declaration of the address says the same as this one."""
         return (
@@ -190,15 +197,52 @@ class Store:
 
         await self._db.run_db_interaction("usir_media_mark_uploaded", txn)
 
-    async def confirm(self, claim_id: str, event_id: str | None, now: int) -> None:
+    async def confirm(self, claim: Claim, event_id: str | None, now: int) -> None:
+        checked = now if event_id is not None and claim.event_room is not None else None
+
         def txn(t: Any) -> None:
             t.execute(
-                "UPDATE usir_media_claims SET state = ?, confirmed_ts = ?, event_id = ?"
-                " WHERE claim_id = ?",
-                (CONFIRMED, now, event_id, claim_id),
+                "UPDATE usir_media_claims SET state = ?, confirmed_ts = ?, event_id = ?,"
+                " checked_ts = ? WHERE claim_id = ?",
+                (CONFIRMED, now, event_id, checked, claim.claim_id),
             )
 
         await self._db.run_db_interaction("usir_media_confirm", txn)
+
+    async def claims_of_event(self, event_id: str) -> list[Claim]:
+        """The files confirmed with an event, usually a file and its thumbnail."""
+
+        def txn(t: Any) -> list[Claim]:
+            t.execute(
+                f"SELECT {_COLUMNS} FROM usir_media_claims"  # noqa: S608
+                " WHERE event_id = ? ORDER BY claim_id",
+                (event_id,),
+            )
+            return [_claim(row) for row in t.fetchall()]
+
+        return await self._db.run_db_interaction("usir_media_claims_of_event", txn)
+
+    async def checked_before(self, before: int, limit: int) -> list[Claim]:
+        """Claims whose event was last looked at by then (``deletions``), the longest ago
+        first."""
+
+        def txn(t: Any) -> list[Claim]:
+            t.execute(
+                f"SELECT {_COLUMNS} FROM usir_media_claims"  # noqa: S608
+                " WHERE checked_ts <= ? ORDER BY checked_ts, claim_id LIMIT ?",
+                (before, limit),
+            )
+            return [_claim(row) for row in t.fetchall()]
+
+        return await self._db.run_db_interaction("usir_media_checked_before", txn)
+
+    async def mark_checked(self, claim_id: str, now: int) -> None:
+        def txn(t: Any) -> None:
+            t.execute(
+                "UPDATE usir_media_claims SET checked_ts = ? WHERE claim_id = ?", (now, claim_id)
+            )
+
+        await self._db.run_db_interaction("usir_media_mark_checked", txn)
 
     async def delete_claim(self, claim_id: str) -> None:
         def txn(t: Any) -> None:
