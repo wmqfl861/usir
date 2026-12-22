@@ -522,7 +522,8 @@ struct Knobs {
     history_tries: Arc<AtomicU32>,
     /// History invites that went out.
     history_invites: Arc<AtomicU32>,
-    /// The server does not answer when asked for the state of a room.
+    /// The server does not answer when asked for the state of a room, and
+    /// leaves it out of its syncs, also for a room just joined.
     state_unreadable: Arc<AtomicBool>,
     /// The device does not know yet who created a room, as before the
     /// sync after a knock.
@@ -643,7 +644,11 @@ impl MatrixGateway for Flaky {
         self.inner.session()
     }
     async fn sync_once(&self, timeout: Duration) -> usir_types::Result<Vec<SyncItem>> {
-        self.inner.sync_once(timeout).await
+        let mut items = self.inner.sync_once(timeout).await?;
+        if self.knobs.state_unreadable.load(Ordering::SeqCst) {
+            items.retain(|item| !matches!(item, SyncItem::State(_)));
+        }
+        Ok(items)
     }
     fn subscribe(&self) -> BoxStream<'static, SyncItem> {
         self.inner.subscribe()
