@@ -53,7 +53,7 @@
 | `not_create_event`、`create_event_has_room_id`、`unsupported_room_version`、`not_a_space`、`create_event_not_canonical` | 拿到的不是房间版本 12 的空间的建房事件 |
 | `card_for_other_community` | 名片上的服务器名或空间编号和提交的不一致 |
 | `invite_only` | 仅限邀请的社群不能上架 |
-| `card_invalid`、`listing_invalid`、`listing_invalid_json` | 名片或应答的格式不对 |
+| `card_invalid`、`listing_invalid`、`listing_invalid_json` | 名片或应答的格式不对；名片的文字里有 U+0000 也算，PostgreSQL 存不了 |
 
 ## 管理接口
 

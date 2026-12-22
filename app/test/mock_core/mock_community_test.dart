@@ -116,6 +116,7 @@ WaitingMember _waits(
   sinceMs: _now - 3600000,
   channels: channels,
   continuedHere: here,
+  identityChanged: false,
 );
 
 /// Approves [user]'s application and waits until the invitations are out.

@@ -4,7 +4,7 @@
 openapi: 3.1.0
 info:
   title: U社 admin API - governance
-  version: 0.4.1
+  version: 0.4.2
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -743,7 +743,8 @@ components:
     Note:
       type: string
       maxLength: 1000
-      description: The operator's note, kept with the action. Never shown to the account or community concerned.
+      pattern: '^[^\x00]*$'
+      description: The operator's note without U+0000, kept with the action. Never shown to the account or community concerned.
     ReportOutcome:
       description: >
         no_action: nothing wrong was found. action_taken: something was done, for
@@ -888,7 +889,7 @@ components:
         name:
           type: string
           maxLength: 64
-          description: The community's name as this server last saw it, if it ever did.
+          description: The community's name as this server last saw it, if it ever did; U+FFFD stands for U+0000.
         note: {$ref: '#/components/schemas/Note'}
         blocked_ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
     BlockedServerEntry:
@@ -973,16 +974,19 @@ components:
       pattern: '^[A-Za-z0-9_-]{22}$'
     AnnouncementTitle:
       type: string
-      description: Plain text, not only white space; kept as sent.
+      description: Plain text without U+0000, not only white space; kept as sent.
       minLength: 1
       maxLength: 200
+      pattern: '^[^\x00]*$'
     AnnouncementBody:
       type: string
       description: >
-        Plain text, not only white space; kept as sent, line breaks included. Lengths
-        count characters (Unicode code points), as everywhere in JSON Schema.
+        Plain text without U+0000, not only white space; kept as sent, line breaks
+        included. Lengths count characters (Unicode code points), as everywhere in JSON
+        Schema.
       minLength: 1
       maxLength: 10000
+      pattern: '^[^\x00]*$'
     Announcement:
       type: object
       description: The same object as an entry of server_info.announcements (client-auth.yaml).

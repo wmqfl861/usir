@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "org.usir.community.dissolved",
-  "description": "Dissolution marker. The reconciler asks the directory to delist, removes every member from every room, then deletes the rooms on its server. Other servers clear their copies when they see it.",
+  "description": "Dissolution marker. The reconciler asks the directory to delist, leaves nobody but the service account with any rights in the channels, and removes every member from the space. The channels, with their messages and files, are deleted at least ten minutes later, on this server and on the others that see the marker, with whoever is still in them: no event takes the members out of a channel, so a phone that finds this marker in the space takes all of the community's channels as gone. The space stays for 7 days with nobody in it (a server may be set up differently), so that a phone that was off meanwhile finds the marker in its next sync, next to the removal of its user; Synapse tells nothing of a room it has deleted. Some phones never see the marker: those that were off for longer (joined_rooms no longer lists the space), and those whose server was cut off at the time, which takes its users out of the space by itself later (they left, as far as the event tells). The preview tells them: it answers 410 USIR_COMMUNITY_DISSOLVED.",
   "x-usir": {
     "owner": "wp2",
     "kind": "state",

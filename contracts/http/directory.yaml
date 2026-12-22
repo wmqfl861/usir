@@ -3,7 +3,7 @@
 openapi: 3.1.0
 info:
   title: U社 community directory
-  version: 0.4.0
+  version: 0.4.1
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -32,8 +32,9 @@ info:
     Authorization header and without cookies. Its pages of listings and reports hold
     50 items, and the directory records every change made through it with the
     session_id of the assertion, what was done and to what, never the note. Request
-    bodies are at most 16 KiB on /v1 and 1 MiB on /admin/v1 (413). The implementation
-    is server/directory/.
+    bodies are at most 16 KiB on /v1 and 1 MiB on /admin/v1 (413). The directory cannot
+    keep U+0000, so no text of a request or a card holds one: 400 for a request, and a
+    card is refused (card_invalid). The implementation is server/directory/.
 servers:
   - url: https://directory.usir.example
 paths:
@@ -239,7 +240,7 @@ paths:
               properties:
                 v: {$ref: 'common.yaml#/components/schemas/V'}
                 listed: {type: boolean}
-                note: {type: string, maxLength: 1000}
+                note: {type: string, maxLength: 1000, pattern: '^[^\x00]*$'}
       responses:
         '200':
           description: Updated.
@@ -309,7 +310,7 @@ paths:
               properties:
                 v: {$ref: 'common.yaml#/components/schemas/V'}
                 state: {enum: [open, resolved]}
-                note: {type: string, maxLength: 1000}
+                note: {type: string, maxLength: 1000, pattern: '^[^\x00]*$'}
       responses:
         '200':
           description: Updated.
@@ -430,9 +431,9 @@ components:
                 description: Display names keyed by language tag; at least zh-Hans and en.
                 required: [zh-Hans, en]
                 properties:
-                  zh-Hans: {type: string, maxLength: 64}
-                  en: {type: string, maxLength: 64}
-                additionalProperties: {type: string, maxLength: 64}
+                  zh-Hans: {type: string, maxLength: 64, pattern: '^[^\x00]*$'}
+                  en: {type: string, maxLength: 64, pattern: '^[^\x00]*$'}
+                additionalProperties: {type: string, maxLength: 64, pattern: '^[^\x00]*$'}
     StringList:
       type: object
       required: [v, items]
@@ -440,7 +441,7 @@ components:
         v: {$ref: 'common.yaml#/components/schemas/V'}
         items:
           type: array
-          items: {type: string, maxLength: 255}
+          items: {type: string, maxLength: 255, pattern: '^[^\x00]*$'}
     SearchQuery:
       type: object
       required: [v]
@@ -448,7 +449,7 @@ components:
         v: {$ref: 'common.yaml#/components/schemas/V'}
         q: {type: string, maxLength: 100}
         category: {type: string, pattern: '^[a-z][a-z0-9_]{0,31}$'}
-        tag: {type: string, maxLength: 32}
+        tag: {type: string, maxLength: 32, pattern: '^[^\x00]*$'}
         lang: {$ref: 'common.yaml#/components/schemas/Lang'}
         cursor: {$ref: 'common.yaml#/components/schemas/Cursor'}
     SearchResult:

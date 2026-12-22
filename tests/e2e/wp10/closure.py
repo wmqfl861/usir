@@ -11,9 +11,11 @@ the name). hs1's appeal period is set to 0 near the end and put back however the
 
 erin is on hs1 and fred on hs2. erin's community on hs1 has fred in its chat channel and
 is listed in the directory; fred's community on hs2 has erin in its space. hs1 cannot
-close fred's community, only hs2 can. Once hs1 closes erin's, fred is removed from it,
-the directory no longer lists it, hs1 does not build it again, also not when it starts
-anew, it cannot be closed twice, and erin, who owned it, can be deactivated.
+close fred's community, only hs2 can. Once hs1 closes erin's, fred is removed from its
+space and can no longer write in its channel, the directory no longer lists it, hs1 does
+not build it again, also not when it starts anew, it cannot be closed twice, and erin, who
+owned it, can be deactivated. That hs1 deletes the channels ten minutes later, and the
+space after days, is checked in compressed time (tests/e2e/wp2/test_retention.py).
 """
 
 import atexit
@@ -89,10 +91,25 @@ def found(space, want, tries=60):
     return seen
 
 
+def refused_to_write(base, token, room, tries=20):
+    """What the server answers to a message, once it takes none (403) or after ten seconds."""
+    path = f"/_matrix/client/v3/rooms/{q(room)}/send/m.room.message/"
+    for _ in range(tries):
+        message = {"msgtype": "m.text", "body": "还有人吗"}
+        st, res = req(base, "PUT", f"{path}t{time.time_ns()}", message, token)
+        if st == 403:
+            break
+        time.sleep(0.5)
+    return st, res
+
+
 def rooms_of_hs1():
-    """How many rooms hs1 has, and how many of them are of erin's community."""
-    ids = ", ".join(f"'{room}'" for room in (space1, general1))
-    counts = f"SELECT count(*), count(*) FILTER (WHERE room_id IN ({ids})) FROM rooms"  # noqa: S608
+    """How many rooms hs1 has, and how many are in the space of erin's community."""
+    joined = "type = 'm.room.member' AND membership = 'join'"
+    counts = (
+        "SELECT (SELECT count(*) FROM rooms), (SELECT count(*) FROM current_state_events"  # noqa: S608
+        f" WHERE room_id = '{space1}' AND {joined})"
+    )
     found = re.search(r"(\d+) *\| *(\d+)", psql("hs1-db", "synapse", "synapse", counts))
     return int(found[1]), int(found[2])
 
@@ -144,10 +161,10 @@ check(
 
 st, res = close(HS1, space1, note)
 check("hs1's operator closes erin's community", st == 200, got(st, res))
-seen = membership_becomes(HS2, fred, general1, fred_id, "leave")
-check("fred is removed from its chat channel", seen == "leave", seen)
 seen = membership_becomes(HS2, fred, space1, fred_id, "leave")
 check("fred is removed from its space", seen == "leave", seen)
+st, res = refused_to_write(HS2, fred, general1)
+check("fred can no longer write in its chat channel", st == 403, got(st, res))
 check("the directory no longer lists it", found(space1, False) is False, "")
 st, res = req(HS1, "GET", f"/_usir/public/v1/listing/{q(space1)}")
 check(
@@ -157,16 +174,21 @@ check(
 )
 for _ in range(40):
     before = rooms_of_hs1()
-    if before[1] == 0:
+    if before[1] == 1:
         break
     time.sleep(0.5)
-check("hs1 deletes its rooms", before[1] == 0, before)
+check("nobody but the service account is left in its space", before[1] == 1, before)
 # As it starts, hs1 goes through its communities and puts right what is missing.
 compose("restart", "hs1")
 wait_healthy(HS1)
 time.sleep(5)
 after = rooms_of_hs1()
-check("and does not build it again when it starts anew", after == before, (before, after))
+# The rooms of communities that other tests dissolved may go in between.
+check(
+    "and does not build it again when it starts anew",
+    after[0] <= before[0] and after[1] == before[1],
+    (before, after),
+)
 st, res = close(HS1, space1)
 check(
     "a closed community cannot be closed again: 404 USIR_COMMUNITY_NOT_FOUND",

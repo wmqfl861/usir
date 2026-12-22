@@ -6,8 +6,9 @@
 
 alice on hs1 creates a community and lists it; hs1's module tells the directory, which
 pulls the listing from hs1. The community is then found through both servers' search
-forwarding, follows a rename, is not taken under another server's name, and leaves
-the index once alice delists it. Afterwards the logs of both servers hold no search
+forwarding, follows a rename, leaves the index while its name is one the directory
+cannot keep, is not taken under another server's name, and leaves the index once alice
+delists it. Afterwards the logs of both servers hold no search
 text, and the directory's log and database hold no account IDs and no addresses.
 """
 
@@ -91,10 +92,11 @@ if card:
         "description": f"一起玩桌游 {word}",
         "join_mode": "open",
         "category": "games",
+        "member_count": 1,  # alice; the service account does not count
     }
     check(
         "the card shows what alice set",
-        all(card.get(k) == v for k, v in expected.items()) and card.get("member_count", 0) >= 1,
+        all(card.get(k) == v for k, v in expected.items()),
         card,
     )
 card2 = card_of(HS2, bob, space)
@@ -128,6 +130,14 @@ check(
     renamed and renamed.get("name") == "周末桌游俱乐部（新）",
     renamed,
 )
+
+# PostgreSQL keeps no U+0000: the directory refuses such a card, and takes the next one.
+st, res = put_state(HS1, alice, space, "m.room.name", {"name": "周末\x00桌游"})
+check("alice puts a U+0000 in the name", st == 200, (st, res))
+check("the search no longer finds it", card_of(HS1, alice, space, present=False) is None, word)
+st, res = put_state(HS1, alice, space, "m.room.name", {"name": "周末桌游"})
+fixed = card_of(HS1, alice, space)
+check("a proper name brings it back", fixed and fixed.get("name") == "周末桌游", fixed)
 
 # AC2: anyone may submit, but the directory only uses what it pulls from the named
 # server, and hs2 serves no listing for a space that is not its own.

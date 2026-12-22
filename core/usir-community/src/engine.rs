@@ -49,7 +49,8 @@
 //!
 //! The engine keeps its communities in the archive's module records
 //! ([`ARCHIVE_MODULE`]): the community, its space without the ordinary
-//! members, and the member's own state in each channel. After a restart
+//! members, and the member's own state in each channel; and apart from
+//! that, for this device alone, what it has at hand there. After a restart
 //! [`Engine::start`] reads them back, reads each space again and sets the key
 //! rules anew; a space it cannot read keeps what the archive had.
 //!
@@ -74,7 +75,11 @@
 //! reconciler's waiting list names, handing over each channel's earlier
 //! messages with the invitation (WP3's `invite_with_history`): all of them
 //! in announcements and group files, those of the retention period in chat
-//! channels.
+//! channels. In an encrypted community it first checks who each of these
+//! people is, by WP4's identity rules, so that no server gets the messages
+//! by putting devices of its own in their place: it refuses with one of
+//! [`crate::codes`], or asks the user to confirm
+//! ([`Engine::confirm_identity`]).
 //!
 //! The invitations a device started, by approving, inviting or completing,
 //! it sees through on its own: the archive keeps the members, and
@@ -118,22 +123,26 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
+use std::pin::pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use futures::future::{Either, select};
 use futures::lock::{Mutex as OpLock, MutexGuard as OpGuard};
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use usir_types::archive::{ConversationKind, Mutation};
 use usir_types::error::codes;
-use usir_types::matrix::codes::RESTRICTED_JOIN_DENIED;
+use usir_types::identity::{IdentityProvider, ShownIdentity};
+use usir_types::matrix::codes::{PEER_KEY_CHANGED, RESTRICTED_JOIN_DENIED};
 use usir_types::matrix::{KeyRule, KeyRuleAlert, RoomEvent, SyncItem, ToDeviceEvent};
 use usir_types::{
-    Archive, Clock, ErrorKind, EventId, MatrixGateway, Result, Rng, RoomId, Timestamp, UserId, UsirError,
+    Archive, Clock, ErrorKind, EventId, MasterKey, MatrixGateway, Result, Rng, RoomId, Timestamp, UserId, UsirError,
 };
 
+use crate::codes::{ALREADY_MEMBER, BANNED, IDENTITY_CHANGED};
 use crate::events::{self, ApplicationClosed, ApplicationOutcome, ChannelKind, PendingInvite, RejectReason};
 use crate::flows::{self, Batch, Reporter, Sent, Step};
 use crate::invites::{self, InviteDecision, ListedChannel, Membership, PlannedInvite, Waiting};
@@ -145,15 +154,21 @@ use crate::view::{
     JoinedVia, MemberEntry, SpaceMember, SpaceState, StateEntry, WaitingMember,
 };
 
+mod identity;
 mod manage;
 
+use identity::identity_changed;
 pub use manage::{CONFIRM_WITHIN, Change, Effect};
 
-/// The archive module of the engine's records: one per community, keyed
-/// `space/` followed by the room ID of its space.
+/// The archive module of the engine's records. Each community has one keyed
+/// `space/` and the room ID of its space, with what the account knows of the
+/// community, and, while there is something in it, one keyed `device/` and
+/// the same ID, with what this device has at hand. A backup or a new phone
+/// takes only the first along.
 pub const ARCHIVE_MODULE: &str = "community";
 
 const RECORD_PREFIX: &str = "space/";
+const DEVICE_RECORD_PREFIX: &str = "device/";
 const RECORD_VERSION: u32 = 1;
 
 /// How long the engine waits before it tries again an invitation or a join
@@ -210,20 +225,71 @@ struct Record {
     /// brings back.
     space: SpaceState,
     channels: BTreeMap<RoomId, ChannelState>,
-    /// Invitations to the space and its channels not accepted yet: room to
-    /// inviter. The server does not send them again after a restart.
-    #[serde(default)]
-    invitations: BTreeMap<RoomId, Option<UserId>>,
-    /// Members whose channel invitations this device goes on with.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    inviting: BTreeMap<UserId, Timestamp>,
     /// How the member's last application ended, as the community's server
     /// said.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     closed: Option<Closed>,
+}
+
+/// What the archive keeps of what this device has at hand in a community.
+/// It stays on the device: the phone that has it goes on with it, and a new
+/// one with an older backup would invite people whose approval was taken
+/// back since.
+#[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
+struct DeviceRecord {
+    v: u32,
+    /// Invitations to the space and its channels not accepted yet: room to
+    /// inviter. The server does not send them again after a restart.
+    #[serde(default)]
+    invitations: BTreeMap<RoomId, Option<UserId>>,
+    /// See [`Followed::inviting`].
+    #[serde(default)]
+    inviting: BTreeMap<UserId, Invitee>,
     /// See [`Followed::left`].
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default)]
     left: bool,
+}
+
+impl DeviceRecord {
+    /// The record as the archive keeps it: none when nothing is at hand.
+    fn bytes(&self) -> Result<Option<Vec<u8>>> {
+        let nothing = self.invitations.is_empty() && self.inviting.is_empty() && !self.left;
+        (!nothing).then(|| to_record(self)).transpose()
+    }
+}
+
+/// A member this device approved, invited or completed, until all of their
+/// channel invitations went out.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Invitee {
+    /// When this device started on them: the last time an admin approved,
+    /// invited or completed them here.
+    since: Timestamp,
+    /// The master key of the member when this device checked who they are
+    /// ([`Engine::checked_key`]): only devices it vouches for get the keys
+    /// of earlier messages.
+    master_key: MasterKey,
+    /// The member uses another master key by now: this device stopped, and
+    /// goes on only when an admin decides again.
+    #[serde(default)]
+    changed: bool,
+}
+
+fn to_record(record: &impl Serialize) -> Result<Vec<u8>> {
+    serde_json::to_vec(record).map_err(|e| UsirError::internal(format!("community record: {e}")))
+}
+
+/// The record in `bytes`; `None` for one of another version, which is left
+/// for that version.
+fn from_record<T: DeserializeOwned>(bytes: &[u8]) -> Option<T> {
+    #[derive(Deserialize)]
+    struct Version {
+        v: u32,
+    }
+    let version = serde_json::from_slice::<Version>(bytes).ok()?;
+    serde_json::from_slice(bytes)
+        .ok()
+        .filter(|_| version.v == RECORD_VERSION)
 }
 
 /// How an application ended, from `org.usir.community.application_closed`.
@@ -271,9 +337,9 @@ struct Followed {
     /// joined it.
     loaded: bool,
     /// Members this device approved, invited or completed whose channel
-    /// invitations have not all gone out: account to when it started. It
-    /// goes on with them on its own ([`Engine::tick`]).
-    inviting: BTreeMap<UserId, Timestamp>,
+    /// invitations have not all gone out. It goes on with them on its own
+    /// ([`Engine::tick`]).
+    inviting: BTreeMap<UserId, Invitee>,
     /// How the member's last application ended, as the community's server
     /// said.
     closed: Option<Closed>,
@@ -367,6 +433,14 @@ struct Inner {
     /// Members whose invitations stopped for a reason of their own, by
     /// (space, account): stops in a row and when to go on.
     backoff: BTreeMap<(RoomId, UserId), (u32, Timestamp)>,
+    /// Accounts whose encryption identity the user was asked to confirm,
+    /// and the one they were shown ([`Engine::confirm_identity`]).
+    asked: BTreeMap<UserId, ShownIdentity>,
+    /// The master keys the user confirmed so.
+    confirmed: BTreeMap<UserId, MasterKey>,
+    /// Key identities that seem to be renewing their encryption identity,
+    /// and since when this device sees it ([`Engine::updating`]).
+    updating: BTreeMap<UserId, Timestamp>,
     /// Notices that an application ended whose sender cannot be checked
     /// yet, by space ([`CLOSING_KEPT`]).
     closings: BTreeMap<RoomId, PendingClosing>,
@@ -510,6 +584,11 @@ fn not_applied() -> UsirError {
     UsirError::not_found("no application from this account")
 }
 
+/// Why an account cannot be invited.
+fn not_invitable(code: &'static str, why: &str) -> UsirError {
+    UsirError::new(ErrorKind::Conflict, code, why)
+}
+
 /// Why the channel invitations of a member stop who left the community, or
 /// was removed or banned, while they went out.
 fn gone() -> UsirError {
@@ -561,6 +640,7 @@ fn backoff(stops: u32) -> Duration {
 /// The communities of one logged-in account. See the module documentation.
 pub struct Engine {
     matrix: Arc<dyn MatrixGateway>,
+    identity: Arc<dyn IdentityProvider>,
     archive: Arc<dyn Archive>,
     clock: Arc<dyn Clock>,
     rng: Arc<dyn Rng>,
@@ -576,9 +656,11 @@ pub struct Engine {
 
 impl Engine {
     /// An engine for the account `me`, logged in on `matrix`, keeping its
-    /// records in `archive`.
+    /// records in `archive`. `identity` tells who the people are it hands
+    /// keys to.
     pub fn new(
         matrix: Arc<dyn MatrixGateway>,
+        identity: Arc<dyn IdentityProvider>,
         archive: Arc<dyn Archive>,
         clock: Arc<dyn Clock>,
         rng: Arc<dyn Rng>,
@@ -586,6 +668,7 @@ impl Engine {
     ) -> Self {
         Self {
             matrix,
+            identity,
             archive,
             clock,
             rng,
@@ -618,27 +701,32 @@ impl Engine {
     pub async fn start(&self) -> Result<Vec<Update>> {
         let _op = self.ops.lock().await;
         let records = self.archive.records(ARCHIVE_MODULE, RECORD_PREFIX).await?;
+        let at_hand = self.archive.records(ARCHIVE_MODULE, DEVICE_RECORD_PREFIX).await?;
         let mut spaces = Vec::new();
         {
             let mut inner = self.lock();
             for (_, bytes) in records {
-                // A record of another version is left for that version.
-                let Ok(record) = serde_json::from_slice::<Record>(&bytes) else {
+                let Some(record) = from_record::<Record>(&bytes) else {
                     continue;
                 };
-                if record.v != RECORD_VERSION {
-                    continue;
-                }
                 let space = record.community.space_id.clone();
                 let mut followed = Followed::new(record.community);
                 followed.space = record.space;
                 followed.channels = record.channels;
-                followed.inviting = record.inviting;
                 followed.closed = record.closed;
-                followed.left = record.left;
                 inner.followed.insert(space.clone(), followed);
-                inner.invitations.extend(record.invitations);
                 spaces.push(space);
+            }
+            for (key, bytes) in at_hand {
+                let space = key.strip_prefix(DEVICE_RECORD_PREFIX).map(RoomId::new);
+                let Some(record) = from_record::<DeviceRecord>(&bytes) else {
+                    continue;
+                };
+                if let Some(followed) = space.and_then(|space| inner.followed.get_mut(&space)) {
+                    followed.inviting = record.inviting;
+                    followed.left = record.left;
+                    inner.invitations.extend(record.invitations);
+                }
             }
             inner.reindex();
         }
@@ -737,7 +825,9 @@ impl Engine {
     /// every channel in approval order, announcements and group files
     /// first, each with the keys of its earlier messages ([`Self::invite`]).
     /// Cancelled before the invitation into the space went out, it leaves
-    /// the application waiting; so does a server that lets nobody in any
+    /// the application waiting; so does an applicant whose identity does not
+    /// pass or has to be confirmed first ([`crate::codes`],
+    /// [`Self::confirm_identity`]), and a server that lets nobody in any
     /// more because the community is full. For the owner and admins of a
     /// community that asks for approval.
     pub async fn approve(&self, space: &RoomId, user: &UserId, reporter: &dyn Reporter) -> Result<Sent> {
@@ -786,16 +876,18 @@ impl Engine {
     /// `ErrorKind::Cancelled` and this device does not go on with the rest
     /// on its own.
     ///
-    /// The caller checks the account first by WP4's identity rules
-    /// (`contracts/formats/identity.md`), as for a direct chat: no
-    /// invitation where the check refuses, and only after the user
-    /// confirmed where it asks.
+    /// Before it invites anyone into an encrypted community, it checks who
+    /// the account is by WP4's identity rules
+    /// (`contracts/formats/identity.md`), and fails with one of
+    /// [`crate::codes`] when the check refuses, or asks and the user has
+    /// not confirmed yet ([`Self::confirm_identity`]). There are codes as
+    /// well for a member and for somebody banned.
     pub async fn invite(&self, space: &RoomId, user: &UserId, reporter: &dyn Reporter) -> Result<Sent> {
         let _turn = self.turn(reporter).await?;
         let plan = self.inviting(space, Action::Invite, Some(user))?;
         match plan.target {
-            Some(Membership::Join) => return Err(UsirError::invalid_input("already a member")),
-            Some(Membership::Ban) => return Err(UsirError::invalid_input("banned from the community")),
+            Some(Membership::Join) => return Err(not_invitable(ALREADY_MEMBER, "already a member")),
+            Some(Membership::Ban) => return Err(not_invitable(BANNED, "banned from the community")),
             _ => {}
         }
         self.invite_everywhere(space, user, &plan, reporter).await
@@ -806,10 +898,13 @@ impl Engine {
     /// ([`Self::waiting`]), with the history as [`Self::invite`] hands it
     /// over: what an approver could not finish, for any admin who decides
     /// to. Invitations that went out meanwhile are left out. Members not on
-    /// the list are skipped. Stops after the first member whose batch
-    /// stopped for a reason that would stop every later one too: no
-    /// network, rate limits, a spent budget of system files. What did not
-    /// go out this device goes on with on its own, as for its approvals.
+    /// the list are skipped. A member whose identity does not pass, has to
+    /// be confirmed first ([`crate::codes`]) or cannot be checked now gets
+    /// none, and this device does not start on them; the next ones do.
+    /// Stops after the first member whose invitations stopped for a reason
+    /// that would stop every later one too: no network, rate limits, a
+    /// spent budget of system files. What did not go out this device goes
+    /// on with on its own, as for its approvals.
     ///
     /// `reporter` hears of the invitations of all of them together; those
     /// that went out meanwhile count as dealt with. When it cancels the
@@ -844,7 +939,24 @@ impl Engine {
             if reporter.is_cancelled() {
                 return Err(flows::cancelled());
             }
-            self.start_inviting(space, user).await?;
+            let master_key = match self.checked_invitee(space, user, reporter).await {
+                Ok(master_key) => master_key,
+                Err(error) if error.kind == ErrorKind::Cancelled => return Err(error),
+                // The next one may be on another server.
+                Err(error) => {
+                    batch.advance(Step::Channels, named.len());
+                    out.extend(named.first().map(|p| {
+                        let stopped = Some((p.channel.key.clone(), error));
+                        let sent = Sent {
+                            stopped,
+                            ..Sent::default()
+                        };
+                        (user.clone(), sent)
+                    }));
+                    continue;
+                }
+            };
+            self.start_inviting(space, user, master_key).await?;
             let sent = self.complete_member(space, user, named, &plan, &mut batch).await;
             self.end_batch(space, user, &sent).await?;
             let sent = unless_cancelled(sent)?;
@@ -1081,7 +1193,9 @@ impl Engine {
     pub fn waiting(&self, space: &RoomId) -> Option<Vec<WaitingMember>> {
         let inner = self.lock();
         let f = inner.followed.get(space)?;
-        Some(view::waiting(&f.space, &self.me, |user| f.inviting.contains_key(user)))
+        Some(view::waiting(&f.space, &self.me, |user| {
+            f.inviting.get(user).map(|invitee| invitee.changed)
+        }))
     }
 
     fn new_handle(&self) -> String {
@@ -1936,8 +2050,19 @@ impl Engine {
         })
     }
 
+    /// [`Self::checked_key`] for a batch of invitations, which `reporter`
+    /// can cancel meanwhile.
+    async fn checked_invitee(&self, space: &RoomId, user: &UserId, reporter: &dyn Reporter) -> Result<MasterKey> {
+        let check = pin!(self.checked_key(space, user));
+        match select(check, reporter.cancelled()).await {
+            Either::Left((master_key, _)) => master_key,
+            Either::Right(_) => Err(flows::cancelled()),
+        }
+    }
+
     /// Invites `user` into the space unless already invited, then, in an
-    /// encrypted community, into the channels.
+    /// encrypted community, into the channels. There it checks first who
+    /// `user` is.
     async fn invite_everywhere(
         &self,
         space: &RoomId,
@@ -1945,6 +2070,11 @@ impl Engine {
         plan: &Inviting,
         reporter: &dyn Reporter,
     ) -> Result<Sent> {
+        let master_key = if plan.encrypted {
+            Some(self.checked_invitee(space, user, reporter).await?)
+        } else {
+            None
+        };
         let channels: &[ListedChannel] = if plan.encrypted { &plan.order } else { &[] };
         let mut batch = Batch::new(self.clock.as_ref(), reporter, 1 + channels.len());
         if plan.target == Some(Membership::Invite) {
@@ -1961,12 +2091,12 @@ impl Engine {
             };
             batch.send(Step::Space, invite).await?;
         }
-        if !plan.encrypted {
+        let Some(master_key) = master_key else {
             return Ok(Sent::default());
-        }
+        };
         // From here on this device sees the channel invitations through,
         // also if the app stops halfway.
-        self.start_inviting(space, user).await?;
+        self.start_inviting(space, user, master_key).await?;
         // From an earlier membership the account may still be in a channel,
         // invited or banned there; a channel it left before counts as none.
         let memberships = self.channel_memberships(user, channels).await;
@@ -2030,33 +2160,29 @@ impl Engine {
             .await
     }
 
-    /// Whether this device sees `user`'s channel invitations in `space`
-    /// through: from [`Self::start_inviting`] until they are all out, or
-    /// the member is out of the space.
-    fn sees_through(&self, space: &RoomId, user: &UserId) -> bool {
-        self.lock()
-            .followed
-            .get(space)
-            .is_some_and(|f| f.inviting.contains_key(user))
+    /// The master key for `user`'s channel invitations in `space` while this
+    /// device sees them through: from [`Self::start_inviting`] until they
+    /// are all out or the member is out of the space.
+    fn sees_through(&self, space: &RoomId, user: &UserId) -> Option<MasterKey> {
+        let inner = self.lock();
+        let invitee = inner.followed.get(space)?.inviting.get(user)?;
+        Some(invitee.master_key.clone())
     }
 
     /// Notes that this device sees `user`'s channel invitations in `space`
-    /// through, from now on unless it already did.
-    async fn start_inviting(&self, space: &RoomId, user: &UserId) -> Result<()> {
+    /// through from now on, for devices that `master_key` vouches for: an
+    /// admin just decided it, for the first time or again.
+    async fn start_inviting(&self, space: &RoomId, user: &UserId, master_key: MasterKey) -> Result<()> {
         let _op = self.ops.lock().await;
-        let now = self.clock.now();
-        let added = {
-            let mut inner = self.lock();
-            inner.followed.get_mut(space).is_some_and(|f| {
-                let before = f.inviting.len();
-                f.inviting.entry(user.clone()).or_insert(now);
-                f.inviting.len() > before
-            })
+        let invitee = Invitee {
+            since: self.clock.now(),
+            master_key,
+            changed: false,
         };
-        if added {
-            self.persist(space).await?;
+        if let Some(f) = self.lock().followed.get_mut(space) {
+            f.inviting.insert(user.clone(), invitee);
         }
-        Ok(())
+        self.persist(space).await
     }
 
     /// Notes how a batch of `user`'s channel invitations ended. All out,
@@ -2066,19 +2192,28 @@ impl Engine {
     /// until the next day's budget for a refused key bundle. Other stops, and
     /// refused bundles, count against the member: each one in a row doubles
     /// its wait, and it goes after the others when they are due together.
+    ///
+    /// A member who uses another master key by now it keeps in mind, for the
+    /// admin who completes them to be asked, but does not go on with.
     async fn end_batch(&self, space: &RoomId, user: &UserId, sent: &Sent) -> Result<()> {
         let _op = self.ops.lock().await;
         let now = self.clock.now();
         let key = (space.clone(), user.clone());
-        let goes_on = |error: &UsirError| error.kind != ErrorKind::Cancelled && self.sees_through(space, user);
-        let Some((_, error)) = sent.stopped.as_ref().filter(|(_, error)| goes_on(error)) else {
+        let stopped = sent.stopped.as_ref().map(|(_, error)| error);
+        let changed = stopped.is_some_and(|e| e.code == IDENTITY_CHANGED);
+        let goes_on =
+            |e: &&UsirError| e.kind != ErrorKind::Cancelled && !changed && self.sees_through(space, user).is_some();
+        let Some(error) = stopped.filter(goes_on) else {
             let noted = {
                 let mut inner = self.lock();
                 inner.backoff.remove(&key);
                 inner
                     .followed
                     .get_mut(space)
-                    .is_some_and(|f| f.inviting.remove(user).is_some())
+                    .is_some_and(|f| match f.inviting.get_mut(user) {
+                        Some(invitee) if changed => !std::mem::replace(&mut invitee.changed, true),
+                        _ => f.inviting.remove(user).is_some(),
+                    })
             };
             if noted {
                 self.persist(space).await?;
@@ -2117,8 +2252,8 @@ impl Engine {
             let Some(status) = f.space.status.as_ref().filter(|_| admin) else {
                 continue;
             };
-            for (user, since) in &f.inviting {
-                if user == me || status.pending_for(user).is_none() {
+            for (user, invitee) in &f.inviting {
+                if user == me || invitee.changed || status.pending_for(user).is_none() {
                     continue;
                 }
                 let (stops, put_off) = inner
@@ -2129,7 +2264,7 @@ impl Engine {
                 out.push(GoOn {
                     at: inner.continue_after.map_or(put_off, |t| t.max(put_off)),
                     stops,
-                    since: *since,
+                    since: invitee.since,
                     space: space.clone(),
                     user: user.clone(),
                 });
@@ -2139,7 +2274,8 @@ impl Engine {
     }
 
     /// Forgets the members this device started on more than [`CONTINUE_FOR`]
-    /// ago.
+    /// ago. One who uses another master key since then it keeps in mind for
+    /// as long as they wait: an admin who completes them is asked.
     async fn let_go(&self, now: Timestamp) -> Result<()> {
         let _op = self.ops.lock().await;
         let expired: Vec<RoomId> = {
@@ -2149,7 +2285,11 @@ impl Engine {
                 .iter_mut()
                 .filter_map(|(space, f)| {
                     let before = f.inviting.len();
-                    f.inviting.retain(|_, since| since.saturating_add(CONTINUE_FOR) > now);
+                    let status = f.space.status.as_ref();
+                    f.inviting.retain(|user, invitee| {
+                        let waits = || status.is_some_and(|s| s.pending_for(user).is_some());
+                        invitee.since.saturating_add(CONTINUE_FOR) > now || (invitee.changed && waits())
+                    });
                     (f.inviting.len() < before).then(|| space.clone())
                 })
                 .collect()
@@ -2195,9 +2335,10 @@ impl Engine {
     /// Sends planned channel invitations to `user`: with the keys of every
     /// earlier message in announcements and group files, of the retention
     /// period in chat channels, or plain where the plan hands over nothing.
-    /// Stops once `user` is out of the space ([`gone`]), and at a channel
-    /// this device does not know to be the community's
-    /// ([`Self::own_channel`]): it would let the member in there.
+    /// Stops once `user` is out of the space ([`gone`]) or uses another
+    /// master key than the one checked, and at a channel this device does
+    /// not know to be the community's ([`Self::own_channel`]): it would let
+    /// the member in there.
     async fn send_planned(
         &self,
         space: &RoomId,
@@ -2209,7 +2350,7 @@ impl Engine {
         let retention = Duration::from_secs(u64::from(retention_days) * 24 * 60 * 60);
         let chat_since = self.clock.now().saturating_sub(retention);
         flows::send_invites(batch, planned, |p| {
-            let wanted = self.sees_through(space, user);
+            let signed_by = self.sees_through(space, user);
             let room = p.channel.room.clone();
             let share = p.share_history;
             let since = match p.channel.kind {
@@ -2217,15 +2358,23 @@ impl Engine {
                 ChannelKind::Announcement | ChannelKind::Files => Timestamp::from_millis(0),
             };
             async move {
-                if !wanted {
-                    return Err(gone());
-                }
+                let signed_by = signed_by.ok_or_else(gone)?;
                 self.own_channel(space, &room).await?;
                 if !share {
                     return self.matrix.invite(&room, user).await;
                 }
                 self.ensure_key_rule(&room).await;
-                self.matrix.invite_with_history(&room, user, since, None).await
+                let invited = self
+                    .matrix
+                    .invite_with_history(&room, user, since, Some(&signed_by))
+                    .await;
+                invited.map_err(|e| {
+                    if e.code == PEER_KEY_CHANGED {
+                        identity_changed()
+                    } else {
+                        e
+                    }
+                })
             }
         })
         .await
@@ -2371,7 +2520,7 @@ impl Engine {
     }
 
     async fn persist(&self, space: &RoomId) -> Result<()> {
-        let value = {
+        let (record, at_hand) = {
             let inner = self.lock();
             let Some(f) = inner.followed.get(space) else {
                 return Ok(());
@@ -2387,19 +2536,26 @@ impl Engine {
                 community: f.community.clone(),
                 space: kept(&f.space, &self.me),
                 channels: f.channels.clone(),
+                closed: f.closed.clone(),
+            };
+            let at_hand = DeviceRecord {
+                v: RECORD_VERSION,
                 invitations,
                 inviting: f.inviting.clone(),
-                closed: f.closed.clone(),
                 left: f.left,
             };
-            serde_json::to_vec(&record).map_err(|e| UsirError::internal(format!("community record: {e}")))?
+            (to_record(&record)?, at_hand.bytes()?)
+        };
+        let set = |prefix: &str, value| Mutation::SetRecord {
+            module: ARCHIVE_MODULE.to_owned(),
+            key: format!("{prefix}{space}"),
+            value,
         };
         self.archive
-            .commit(vec![Mutation::SetRecord {
-                module: ARCHIVE_MODULE.to_owned(),
-                key: format!("{RECORD_PREFIX}{space}"),
-                value: Some(value),
-            }])
+            .commit(vec![
+                set(RECORD_PREFIX, Some(record)),
+                set(DEVICE_RECORD_PREFIX, at_hand),
+            ])
             .await?;
         Ok(())
     }

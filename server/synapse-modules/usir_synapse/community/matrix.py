@@ -18,6 +18,8 @@ from synapse.module_api.errors import SynapseError
 from synapse.types import create_requester
 from synapse.types.state import StateFilter as SynapseStateFilter
 
+from usir_synapse.common.deletion import delete_room
+
 logger = logging.getLogger(__name__)
 
 StateFilter = Iterable[tuple[str, str | None]]
@@ -115,7 +117,9 @@ class Rooms(Protocol):
 
     async def create_room(self, creator: str, config: Mapping[str, Any]) -> str: ...
 
-    async def delete_room(self, room_id: str) -> None: ...
+    async def delete_room(self, room_id: str) -> None:
+        """Delete the room with everything in it, members included: this server then tells
+        nobody anything about it any more."""
 
     async def send_to_device(
         self, sender: str, user_id: str, event_type: str, content: Mapping[str, Any]
@@ -228,7 +232,10 @@ class ModuleRooms:
         return room_id
 
     async def delete_room(self, room_id: str) -> None:
-        await self._api.delete_room(room_id)
+        try:
+            await delete_room(self._api, room_id)
+        except Exception as e:
+            raise _failed("delete room", e) from e
 
     async def send_to_device(
         self, sender: str, user_id: str, event_type: str, content: Mapping[str, Any]

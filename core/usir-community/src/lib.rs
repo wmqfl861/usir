@@ -13,15 +13,17 @@
 //! invitations ([`flows`]); and whether a management change took effect
 //! ([`ops`]). [`engine`] puts these together on the Matrix gateway (C2): it
 //! follows the account's communities, joins and applies, accepts the
-//! invitations the rules allow, approves and invites with the history of
-//! each channel and goes on with the invitations it started, and keeps the
-//! views current.
+//! invitations the rules allow, checks who somebody is before it approves
+//! or invites them with the history of each channel, goes on with the
+//! invitations it started, and keeps the views current. [`codes`] are the
+//! errors that only this crate gives.
 //!
 //! Verification 05 (`docs/verification/05-encrypted-history-sharing.md`)
 //! measured the history sharing these rules rely on.
 //!
 //! Like every module it depends only on `usir-types`; `usir-core` assembles it.
 
+pub mod codes;
 pub mod engine;
 pub mod events;
 pub mod flows;

@@ -240,7 +240,8 @@ class Media:
             logger.info("released the claim of a file deleted by governance")
 
     async def community_dissolved(self, space_id: str) -> None:
-        """A community of this server was dissolved: its files go and the quota is free."""
+        """A community was dissolved, here or on its own server: its files on this server
+        go and the quota is free. Told of the same one again, it finds nothing left."""
         released = await self.expiry.release_community(space_id)
         if released:
             logger.info("released %d claims of a dissolved community", released)

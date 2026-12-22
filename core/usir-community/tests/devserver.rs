@@ -9,14 +9,18 @@
 //! restricted joins of a member on another server, and the earlier
 //! messages of each channel handed over with the invitations (WP3's key
 //! bundles, MSC4268), also by an admin who joined later and by an approver
-//! whose phone lost the network halfway and went on after a restart.
+//! whose phone lost the network halfway and went on after a restart; the
+//! check of who an applicant is with a key identity on the other server
+//! (WP4's provider); and the sync of a member who was away while much
+//! happened.
 //!
 //! Needs the development environment: `tools/dev/env.sh up`, then in
 //! `core/` `cargo test --workspace --features usir-matrix/devserver --test devserver`.
-//! `USIR_DEV_HOMESERVER` and `USIR_DEV_SECOND_HOMESERVER` point the tests at
-//! other servers. Every test uses new accounts with random names, because
-//! the servers keep their data. Communities are created over C3 directly
-//! until WP3's `ServerApi` has the call.
+//! `USIR_DEV_HOMESERVER`, `USIR_DEV_SECOND_HOMESERVER` and `USIR_DEV_FAKES`
+//! point the tests at other servers. Every test uses new accounts with random
+//! names or keys, because the servers keep their data. Communities are
+//! created and key identities registered over C3 directly until WP3's
+//! `ServerApi` has the calls.
 
 use std::path::PathBuf;
 use std::pin::pin;
@@ -25,9 +29,12 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use futures::future::{Either, select};
 use futures::stream::BoxStream;
 use serde_json::{Value, json};
+use usir_community::codes::{IDENTITY_UNPROVEN, IDENTITY_WARNING};
 use usir_community::events::{ROLES, SETTINGS};
 use usir_community::view::Hint;
 use usir_community::{
@@ -35,11 +42,13 @@ use usir_community::{
     FileUploaders, HistoryAccess, JoinMode, Role, Waiting,
 };
 use usir_matrix::{MatrixClient, MatrixConfig};
+use usir_security::provider::DeviceIdentity;
 use usir_testkit::archive::MemoryArchive;
-use usir_testkit::devlogin::{DevClock, DevServer};
-use usir_testkit::platform::SeededRng;
+use usir_testkit::devlogin::{DEFAULT_FAKES, DevClock, DevServer, FAKES_ENV};
+use usir_testkit::platform::{MemorySecretStore, SeededRng};
 use usir_types::error::codes;
 use usir_types::error_codes::USIR_COMMUNITY_LIMIT_EXCEEDED;
+use usir_types::identity::{IdentityProvider, MnemonicLanguage};
 use usir_types::matrix::{
     CreateRoom, DeviceInfo, DeviceTarget, EventEncryption, KeyRule, Member, RoomEvent, Session, StateEvent, SyncItem,
     ToDeviceReport,
@@ -56,10 +65,16 @@ const STEP: Duration = Duration::from_secs(90);
 /// How long one sync waits for news.
 const SYNC_TIMEOUT: Duration = Duration::from_millis(500);
 
+/// The profile field of a key identity's declaration.
+const DECLARATION: &str = "org.usir.identity";
+
 /// The two servers, the stores of the devices and an HTTP client for C3.
 struct World {
     first: DevServer,
     second: DevServer,
+    /// The stand-ins, whose helper solves the proof of work that registering
+    /// a key identity needs.
+    fakes: DevServer,
     dir: tempfile::TempDir,
     next: AtomicU64,
     clock: Arc<DevClock>,
@@ -74,10 +89,29 @@ impl World {
         Self {
             first,
             second,
+            fakes: DevServer::new(std::env::var(FAKES_ENV).unwrap_or_else(|_| DEFAULT_FAKES.to_owned())),
             dir: tempfile::tempdir().expect("temporary directory"),
             next: AtomicU64::new(1),
             clock: Arc::new(DevClock),
             http: reqwest::Client::new(),
+        }
+    }
+
+    /// The stores of a new device.
+    fn stores(&self) -> Stores {
+        let n = self.next.fetch_add(1, Ordering::SeqCst);
+        // From the system: the servers keep every key identity registered.
+        let mut seed = [0u8; 8];
+        getrandom::fill(&mut seed).expect("random bytes");
+        let seed = u64::from_le_bytes(seed);
+        let mut key = [0u8; 32];
+        SeededRng::new(seed).fill_bytes(&mut key);
+        Stores {
+            dir: self.dir.path().join(format!("device{n}")),
+            key,
+            archive: Arc::new(MemoryArchive::new()),
+            secrets: Arc::new(MemorySecretStore::new()),
+            seed,
         }
     }
 
@@ -87,28 +121,94 @@ impl World {
             .login()
             .await
             .expect("development login; is the development environment up (tools/dev/env.sh up)?");
-        let n = self.next.fetch_add(1, Ordering::SeqCst);
-        let mut store_key = [0u8; 32];
-        SeededRng::new(n).fill_bytes(&mut store_key);
-        let store_dir = self.dir.path().join(format!("device{n}"));
-        let matrix = open(server, &store_dir, &store_key).await;
-        let session = matrix
-            .login_with_token(&login.login_token, &login.device_id)
-            .await
-            .expect("log in");
-        assert_eq!(session.user_id, login.user_id);
-        let archive = Arc::new(MemoryArchive::new());
-        Device {
-            engine: engine(&matrix, &archive, &self.clock, n, &login.user_id),
-            server: server.clone(),
+        let stores = self.stores();
+        let matrix = open(server, &stores).await;
+        self.log_in(
+            server,
             matrix,
-            archive,
-            clock: self.clock.clone(),
-            http: self.http.clone(),
-            id: login.user_id,
-            store_dir,
-            store_key,
-            seed: n,
+            stores,
+            &login.login_token,
+            &login.device_id,
+            &login.user_id,
+        )
+        .await
+    }
+
+    /// A new key identity on `server`, registered and logged in on a new
+    /// device with its engine. It has not declared its encryption identity
+    /// yet.
+    async fn key_identity(&self, server: &DevServer) -> Device {
+        let stores = self.stores();
+        let matrix = open(server, &stores).await;
+        let identity = provider(&matrix, &stores, &self.clock);
+        let info = server.get_json("/_usir/client/v1/server_info", "").await;
+        let info = info.expect("server_info");
+        let name = info["server_name"].as_str().expect("server_name");
+        let made = identity.create_key_identity(name, MnemonicLanguage::English).await;
+        let made = made.expect("create a key identity").identity;
+
+        // C3 `key/challenge` and `key/verify`, with the proof of work that a
+        // registration needs.
+        let asked = self.auth(server, "/key/challenge", &json!({ "v": 1 })).await;
+        let challenge = URL_SAFE_NO_PAD.decode(asked["challenge"].as_str().expect("challenge"));
+        let challenge = challenge.expect("base64url").try_into().expect("32 bytes");
+        let signature = identity.sign_key_login(&challenge).await.expect("sign");
+        let puzzle = self
+            .auth(server, "/challenge", &json!({ "v": 1, "method": "key" }))
+            .await;
+        let solved = self.fakes.post_json("/_fake/pow", "", &puzzle["params"]).await;
+        let registration = json!({
+            "v": 1,
+            "public_key": made.current_key.as_str(),
+            "signature": signature,
+            "challenge": {
+                "challenge_id": puzzle["challenge_id"],
+                "solution": solved.expect("solve the proof of work")["solution"],
+            },
+        });
+        let login = self.auth(server, "/key/verify", &registration).await;
+        let field = |name: &str| login[name].as_str().expect("a login result").to_owned();
+        let device_id = DeviceId::new(field("device_id"));
+        drop(identity);
+        self.log_in(server, matrix, stores, &field("login_token"), &device_id, &made.user_id)
+            .await
+    }
+
+    async fn log_in(
+        &self,
+        server: &DevServer,
+        matrix: Arc<MatrixClient>,
+        stores: Stores,
+        token: &str,
+        device_id: &DeviceId,
+        id: &UserId,
+    ) -> Device {
+        let session = matrix.login_with_token(token, device_id).await.expect("log in");
+        assert_eq!(session.user_id, *id);
+        Device::new(
+            server.clone(),
+            matrix,
+            stores,
+            self.clock.clone(),
+            self.http.clone(),
+            id.clone(),
+        )
+    }
+
+    /// Posts to a C3 login endpoint, which takes no access token, and again
+    /// after the wait that a refusal names: every test asks from one address,
+    /// which the server gives a budget.
+    async fn auth(&self, server: &DevServer, path: &str, body: &Value) -> Value {
+        let path = format!("/_usir/client/v1/auth{path}");
+        let deadline = self.clock.now().saturating_add(STEP);
+        loop {
+            match server.post_json(&path, "", body).await {
+                Err(error) if error.is_retryable() && self.clock.now() < deadline => {
+                    let wait = error.retry_after_ms.map_or(SYNC_TIMEOUT, Duration::from_millis);
+                    self.clock.sleep(wait).await;
+                }
+                answer => return answer.unwrap_or_else(|error| panic!("{path}: {error}")),
+            }
         }
     }
 
@@ -141,39 +241,34 @@ impl World {
     }
 }
 
+/// What a device keeps: the client's stores, the archive and the platform's
+/// secure storage.
+struct Stores {
+    dir: PathBuf,
+    key: [u8; 32],
+    archive: Arc<MemoryArchive>,
+    secrets: Arc<MemorySecretStore>,
+    seed: u64,
+}
+
 /// The client on the real clock, like the servers: it notes when it took
 /// the sessions of a key bundle, so that its own history invites hand them
 /// on.
-async fn open(server: &DevServer, store_dir: &std::path::Path, store_key: &[u8; 32]) -> Arc<MatrixClient> {
-    let config = MatrixConfig::new(server.homeserver_url(), store_dir).with_clock(Arc::new(DevClock));
-    Arc::new(MatrixClient::new(config, store_key).await.expect("open the client"))
+async fn open(server: &DevServer, stores: &Stores) -> Arc<MatrixClient> {
+    let config = MatrixConfig::new(server.homeserver_url(), &stores.dir).with_clock(Arc::new(DevClock));
+    Arc::new(MatrixClient::new(config, &stores.key).await.expect("open the client"))
 }
 
-fn engine(
-    matrix: &Arc<MatrixClient>,
-    archive: &Arc<MemoryArchive>,
-    clock: &Arc<DevClock>,
-    seed: u64,
-    me: &UserId,
-) -> Engine {
-    let matrix: Arc<dyn MatrixGateway> = matrix.clone();
-    engine_on(matrix, archive, clock, seed, me)
-}
-
-fn engine_on(
-    matrix: Arc<dyn MatrixGateway>,
-    archive: &Arc<MemoryArchive>,
-    clock: &Arc<DevClock>,
-    seed: u64,
-    me: &UserId,
-) -> Engine {
-    Engine::new(
-        matrix,
-        archive.clone(),
+/// WP4's provider on `matrix`, which tells the engine who somebody is.
+fn provider(matrix: &Arc<MatrixClient>, stores: &Stores, clock: &Arc<DevClock>) -> Arc<DeviceIdentity> {
+    Arc::new(DeviceIdentity::new(
+        matrix.clone(),
+        matrix.clone(),
+        stores.secrets.clone(),
+        stores.archive.clone(),
         clock.clone(),
-        Arc::new(SeededRng::new(seed)),
-        me.clone(),
-    )
+        Arc::new(SeededRng::new(stores.seed)),
+    ))
 }
 
 /// A phone that loses the network halfway through an approval: the real
@@ -296,21 +391,60 @@ impl MatrixGateway for CutOff {
     }
 }
 
-/// One account's device: the real client and the engine on it.
+/// One account's device: the real client, WP4's provider and the engine on
+/// it.
 struct Device {
     server: DevServer,
     matrix: Arc<MatrixClient>,
-    archive: Arc<MemoryArchive>,
+    identity: Arc<DeviceIdentity>,
     engine: Engine,
+    stores: Stores,
     clock: Arc<DevClock>,
     http: reqwest::Client,
     id: UserId,
-    store_dir: PathBuf,
-    store_key: [u8; 32],
-    seed: u64,
 }
 
 impl Device {
+    fn new(
+        server: DevServer,
+        matrix: Arc<MatrixClient>,
+        stores: Stores,
+        clock: Arc<DevClock>,
+        http: reqwest::Client,
+        id: UserId,
+    ) -> Self {
+        let identity = provider(&matrix, &stores, &clock);
+        Self {
+            engine: Self::engine_on(matrix.clone(), &identity, &stores, &clock, &id),
+            server,
+            matrix,
+            identity,
+            stores,
+            clock,
+            http,
+            id,
+        }
+    }
+
+    /// An engine for `me` on `matrix`, which is the device's client or stands
+    /// in front of it.
+    fn engine_on(
+        matrix: Arc<dyn MatrixGateway>,
+        identity: &Arc<DeviceIdentity>,
+        stores: &Stores,
+        clock: &Arc<DevClock>,
+        me: &UserId,
+    ) -> Engine {
+        Engine::new(
+            matrix,
+            identity.clone(),
+            stores.archive.clone(),
+            clock.clone(),
+            Arc::new(SeededRng::new(stores.seed)),
+            me.clone(),
+        )
+    }
+
     /// Syncs and hands every item to the engine, running its timer when due,
     /// until the view of `space` satisfies `done`.
     async fn until(&self, space: &RoomId, what: &str, done: impl Fn(&CommunityView) -> bool) -> CommunityView {
@@ -349,10 +483,15 @@ impl Device {
         }
     }
 
-    /// One sync, every item to the engine, and the engine's timer when due.
+    /// One sync, every item to the provider and the engine, and the engine's
+    /// timer when due.
     async fn step(&self) {
         let items = self.matrix.sync_once(SYNC_TIMEOUT).await.expect("sync");
         for item in &items {
+            self.identity
+                .handle(item)
+                .await
+                .expect("the provider takes the sync item");
             self.engine.handle(item).await.expect("the engine takes the sync item");
         }
         if self.engine.next_deadline().is_some_and(|at| at <= self.clock.now()) {
@@ -457,7 +596,7 @@ impl Device {
             inner: self.matrix.clone(),
             history_invites: AtomicU32::new(history_invites),
         });
-        self.engine = engine_on(matrix, &self.archive, &self.clock, self.seed, &self.id);
+        self.engine = Self::engine_on(matrix, &self.identity, &self.stores, &self.clock, &self.id);
         self.engine.start().await.expect("start from the archive");
     }
 
@@ -469,32 +608,18 @@ impl Device {
         let Device {
             server,
             matrix,
-            archive,
-            engine: old_engine,
+            identity,
+            engine,
+            stores,
             clock,
             http,
             id,
-            store_dir,
-            store_key,
-            seed,
         } = self;
         // Close the stores before they are opened again.
-        drop(old_engine);
-        drop(matrix);
-        let matrix = open(&server, &store_dir, &store_key).await;
+        drop((engine, identity, matrix));
+        let matrix = open(&server, &stores).await;
         matrix.restore_session(session).await.expect("restore the session");
-        Device {
-            engine: engine(&matrix, &archive, &clock, seed, &id),
-            server,
-            matrix,
-            archive,
-            clock,
-            http,
-            id,
-            store_dir,
-            store_key,
-            seed,
-        }
+        Device::new(server, matrix, stores, clock, http, id)
     }
 }
 
@@ -656,6 +781,38 @@ fn members_on_both_servers_join_an_open_community() {
 /// What the owner and the admins change is confirmed by the community's
 /// server and reaches the members on both servers; what they may not do
 /// the servers refuse, also past the app.
+/// A sync gives only the latest few events of a room. What changed before
+/// them reaches a phone that was away all the same (#423).
+#[test]
+fn a_member_who_was_away_catches_up_with_the_space() {
+    usir_testkit::block_on(async {
+        let world = World::new();
+        let owner = world.device(&world.first).await;
+        let community = world.create_community(&owner, "经常改名的社群", "open").await;
+        let space = community.space_id.clone();
+        owner.engine.adopt(community.clone()).await.expect("follow");
+        owner.until(&space, "the default channels", settled(&owner)).await;
+        let member = world.device(&world.first).await;
+        member.engine.join(community).await.expect("join");
+        member.until(&space, "the channels", settled(&member)).await;
+
+        let topic = StateEvent::new("m.room.topic", json!({ "topic": "新的简介" }));
+        owner
+            .matrix
+            .send_state(&space, topic)
+            .await
+            .expect("set the description");
+        for n in 1..=15 {
+            let name = StateEvent::new("m.room.name", json!({ "name": format!("第 {n} 个名字") }));
+            owner.matrix.send_state(&space, name).await.expect("rename");
+        }
+        let view = member
+            .until(&space, "the last name", |v| v.name == "第 15 个名字")
+            .await;
+        assert_eq!(view.description.as_deref(), Some("新的简介"));
+    });
+}
+
 #[test]
 fn the_owner_and_the_admins_manage_a_community() {
     usir_testkit::block_on(async {
@@ -876,18 +1033,81 @@ fn the_owner_and_the_admins_manage_a_community() {
         assert_eq!(roles.expect("the roles")["admins"], json!([]));
 
         // The end of the community, also for who comes back to the app later.
-        owner.changes(&space, Change::Dissolve).await;
+        // Once the server has deleted the rooms, a phone that did not sync
+        // meanwhile hears of nothing: so both watch while it happens, and
+        // afterwards the server is asked, not the phone.
         let dissolved = |v: &CommunityView| matches!(v.state, CommunityState::Dissolved { .. });
-        near.until(&space, "the end of the community", dissolved).await;
+        futures::join!(
+            owner.changes(&space, Change::Dissolve),
+            near.until(&space, "the end of the community", dissolved),
+        );
         let owner = owner.restart().await;
         owner.engine.start().await.expect("start from the archive");
         owner
             .until_true("the server to have taken it out", async || {
-                let own = owner.matrix.state(&chat, "m.room.member", owner.id.as_str()).await;
-                !own.is_ok_and(|own| own.is_some_and(|own| own["membership"] == "join"))
+                match owner.matrix.room_state(&space).await {
+                    Ok(state) => !state.iter().any(|e| {
+                        e.event_type == "m.room.member"
+                            && e.state_key.as_deref() == Some(owner.id.as_str())
+                            && e.content["membership"] == "join"
+                    }),
+                    Err(error) => error.kind == ErrorKind::Forbidden,
+                }
             })
             .await;
         assert!(dissolved(&owner.view(&space)), "{:#?}", owner.view(&space));
+    });
+}
+
+/// The account ID of a key identity is its key, so no server can put devices
+/// of its own in its place: before anyone hands it the earlier messages, its
+/// declaration has to name the master key that the servers show for it.
+#[test]
+fn a_key_identity_gets_the_history_only_with_its_own_declaration() {
+    usir_testkit::block_on(async {
+        let world = World::new();
+        let owner = world.device(&world.first).await;
+        owner.cross_sign().await;
+        let (community, view) = approval_community(&world, &owner, "只给本人").await;
+        let space = community.space_id.clone();
+        let earlier = owner.say_in_each(&view, "申请之前的消息").await;
+
+        let kim = world.key_identity(&world.second).await;
+        kim.cross_sign().await;
+        kim.engine
+            .apply(community.clone(), None)
+            .await
+            .expect("apply across servers");
+        owner.until(&space, "the application", |v| v.applications == 1).await;
+
+        // Kim's app has not declared anything yet.
+        let refused = owner.engine.approve(&space, &kim.id, &()).await;
+        assert_eq!(refused.expect_err("nothing proves who it is").code, IDENTITY_UNPROVEN);
+
+        // Then the server shows what another key identity declared.
+        let lee = world.key_identity(&world.second).await;
+        lee.cross_sign().await;
+        lee.identity.publish_declaration().await.expect("publish");
+        let declared = lee.matrix.profile_field(&lee.id, DECLARATION).await.expect("read it");
+        assert!(declared.is_some(), "lee declared");
+        kim.matrix
+            .set_profile_field(DECLARATION, declared)
+            .await
+            .expect("show it for kim");
+        let refused = owner.engine.approve(&space, &kim.id, &()).await;
+        assert_eq!(refused.expect_err("not kim's").code, IDENTITY_WARNING);
+        let confirmed = owner.engine.confirm_identity(&kim.id).await;
+        assert_eq!(confirmed.expect_err("nothing to confirm").kind, ErrorKind::NotFound);
+        assert_eq!(owner.view(&space).applications, 1);
+        assert_eq!(kim.view(&space).state, CommunityState::Applied);
+
+        // With kim's own one, the approval goes through.
+        kim.identity.publish_declaration().await.expect("publish");
+        let sent = owner.engine.approve(&space, &kim.id, &()).await.expect("approve");
+        assert!(sent.stopped.is_none(), "{sent:?}");
+        let view = kim.until(&space, "the channel invitations", settled(&kim)).await;
+        assert!(full_history(&view), "{view:#?}");
+        kim.reads(&earlier).await;
     });
 }
 

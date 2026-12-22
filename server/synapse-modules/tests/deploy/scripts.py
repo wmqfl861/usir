@@ -60,6 +60,8 @@ CONSTANTS = {
     "install.sh": (
         "RESTORE_MARK",
         "RESTORED_SETTINGS",
+        "INVITE_DAYS",
+        "LINK_MINUTES",
         "SYNAPSE_UID",
         "PUSH_UID",
         "DEFAULT_PUSH_APP_ID",

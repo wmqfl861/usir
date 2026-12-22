@@ -54,6 +54,20 @@ _SERVICE_ONLY_TYPES = (
     "m.room.canonical_alias",
 )
 
+#: The power levels of a channel that is over: only the service account, which created the
+#: room, can still do anything in it, on every server.
+SILENCE = {
+    "users": {},
+    "users_default": 0,
+    "events": {},
+    "events_default": SERVICE_ONLY,
+    "state_default": SERVICE_ONLY,
+    "invite": SERVICE_ONLY,
+    "kick": SERVICE_ONLY,
+    "ban": SERVICE_ONLY,
+    "redact": SERVICE_ONLY,
+}
+
 StateKey = tuple[str, str]
 
 

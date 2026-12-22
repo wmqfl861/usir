@@ -415,6 +415,7 @@ async fn operators_remove_restore_and_approve_communities() {
         json!({"v": 1}),
         json!({"v": 1, "listed": "no"}),
         json!({"v": 1, "listed": false, "note": "长".repeat(1001)}),
+        json!({"v": 1, "listed": false, "note": "冒用\0"}),
     ] {
         let (status, _) = dir.admin("PATCH", &path, Some(bad.clone())).await;
         assert_eq!(status, 400, "{bad}");
@@ -490,6 +491,7 @@ async fn refused_servers_keywords_and_categories() {
     for bad in [
         json!({"v": 1, "items": [""]}),
         json!({"v": 1, "items": ["长".repeat(256)]}),
+        json!({"v": 1, "items": ["扫\0街"]}),
     ] {
         let (status, _) = dir
             .admin("PUT", "/admin/v1/keywords", Some(bad.clone()))
@@ -568,14 +570,19 @@ async fn refused_servers_keywords_and_categories() {
         dir.admin("GET", "/admin/v1/categories", None).await,
         (200, set.clone())
     );
-    let (status, _) = dir
-        .admin(
-            "PUT",
-            "/admin/v1/categories",
-            Some(json!({"v": 1, "version": 1, "categories": [{"key": "x"}]})),
-        )
-        .await;
-    assert_eq!(status, 400);
+    for bad in [
+        json!([{"key": "x"}]),
+        json!([{"key": "x", "names": {"zh-Hans": "游\0戏", "en": "Games"}}]),
+    ] {
+        let (status, _) = dir
+            .admin(
+                "PUT",
+                "/admin/v1/categories",
+                Some(json!({"v": 1, "version": 1, "categories": bad})),
+            )
+            .await;
+        assert_eq!(status, 400, "{bad}");
+    }
 
     assert_eq!(
         actions(&dir).await,

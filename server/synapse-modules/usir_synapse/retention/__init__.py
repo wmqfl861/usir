@@ -7,7 +7,8 @@ retention support only filters what clients get. Never decrypts anything.
 - ``policy``: how long a room's messages stay here, by its kind.
 - ``rooms``: that answer for one room, with what its channel states.
 - ``purger``: the round over every room, each ``retention.interval_s`` (an hour), and
-  the deletion of this server's copies of communities dissolved on their server.
+  the deletion of this server's copies of communities dissolved on their server: the
+  channels minutes later, the space after ``community.dissolved_days``.
 - ``copies``: which community each such copy belongs to and which communities were
   dissolved, written down while the rooms' state is there (``store``, ``migrations/``).
 - ``existence``: asks the communities' servers once a day whether they were dissolved,
@@ -23,14 +24,16 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Mapping
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
+from usir_synapse.common.deletion import delete_room
 from usir_synapse.common.tunables import TunableError
 from usir_synapse.retention.copies import Copies
 from usir_synapse.retention.existence import Existence, federation_join_info
 from usir_synapse.retention.guard import ExpiredEvents
 from usir_synapse.retention.policy import DAY_MS, Days
-from usir_synapse.retention.purger import Purger, RoundStats
+from usir_synapse.retention.purger import Dissolved, Purger, RoundStats
 from usir_synapse.retention.rooms import RoomPolicies
 from usir_synapse.retention.store import Store
 
@@ -49,8 +52,17 @@ ROUND_TASK = "retention_round"
 #: more often (only in tests).
 EXISTENCE_MS = 60_000
 EXISTENCE_TASK = "retention_existence"
+#: How long this server's copies of a dissolved community's channels stay, for the phones
+#: that are syncing, and how long the community's server gets to take everyone out of the
+#: space, which is thousands of removals in a big community.
+DISSOLVED_CHANNELS_MS = 600_000
+DISSOLVED_MEMBERS_MS = 3_600_000
 #: Used when the community package is not enabled.
-COMMUNITY_DEFAULTS = {"community.retention_default_days": 90, "community.retention_max_days": 365}
+COMMUNITY_DEFAULTS = {
+    "community.retention_default_days": 90,
+    "community.retention_max_days": 365,
+    "community.dissolved_days": 7,
+}
 
 
 class Retention:
@@ -105,6 +117,9 @@ class Retention:
             ctx.admin,
             self.policies,
             self.store,
+            delete_room=partial(delete_room, ctx.api),
+            dissolved=self.dissolved,
+            on_dissolved=ctx.hooks.community_dissolved,
             clock_ms=ctx.clock_ms,
             sleep=ctx.api.sleep,
             timeout_s=lambda: int(t.get("retention.purge_timeout_s")),
@@ -123,21 +138,26 @@ class Retention:
 
     def days(self) -> Days:
         t = self.ctx.tunables
-
-        def community(key: str) -> int:
-            try:
-                return int(t.get(key))
-            except TunableError:
-                return COMMUNITY_DEFAULTS[key]
-
-        longest = community("community.retention_max_days")
+        longest = self._community("community.retention_max_days")
         return Days(
             dm=int(t.get("retention.dm_days")),
             other=int(t.get("retention.other_days")),
-            community_default=min(community("community.retention_default_days"), longest),
+            community_default=min(self._community("community.retention_default_days"), longest),
             community_max=longest,
             day_ms=int(t.get("retention.day_ms")),
         )
+
+    def dissolved(self) -> Dissolved:
+        day_ms = int(self.ctx.tunables.get("retention.day_ms"))
+        members_ms = min(DISSOLVED_MEMBERS_MS, day_ms)
+        space_ms = self._community("community.dissolved_days") * day_ms
+        return Dissolved(min(DISSOLVED_CHANNELS_MS, day_ms), members_ms, max(members_ms, space_ms))
+
+    def _community(self, key: str) -> int:
+        try:
+            return int(self.ctx.tunables.get(key))
+        except TunableError:
+            return COMMUNITY_DEFAULTS[key]
 
     def server_retention(self) -> dict[str, int]:
         return {"dm_days": int(self.ctx.tunables.get("retention.dm_days"))}

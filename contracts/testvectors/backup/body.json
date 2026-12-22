@@ -1,0 +1,3165 @@
+{
+  "format": "usir-testvectors-v1",
+  "generated_by": "tools/testvectors/generate.py",
+  "license": "AGPL-3.0-only",
+  "name": "backup/body",
+  "spec": "contracts/formats/backup.md",
+  "description": "The items of a backup file and what a reader takes from them. result: valid, or the reason code that stops it. identity: the result of checking the seed and the chain, null without the item. secrets: the known secrets by name, null when the item is not used. room_keys and archive: the lines that can be used, the archive's by kind. unknown: what a later version wrote, to tell the user about. unreadable: the lines that are lost. Contents are lists of pieces, see tar.json.",
+  "cases": [
+    {
+      "id": "complete",
+      "items": [
+        {
+          "name": "manifest.json",
+          "content": [
+            {
+              "text": "{\"created_ts\":1797465600000,\"user_id\":\"@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test\",\"v\":1}"
+            }
+          ]
+        },
+        {
+          "name": "identity.json",
+          "content": [
+            {
+              "text": "{\"chain\":[],\"seed\":\"1g29SuWEyLi7tbv9tmRAMw\"}"
+            }
+          ]
+        },
+        {
+          "name": "secrets.json",
+          "content": [
+            {
+              "text": "{\"key_backup_version\":\"3\",\"secrets\":{\"m.cross_signing.master\":\"KzMOcmHlBv/T+ep5EE7h95HGSgA4T+QYZQbJsKxF9Bo\",\"m.cross_signing.self_signing\":\"v22P53qmG4yjI4pfLKPkeY/GCS6sXjkS9OAHkECJj80\",\"m.cross_signing.user_signing\":\"M3AswHTRG7Iam8qHOG+9bLytf2TUUe70vDkFIAMNwuE\",\"m.megolm_backup.v1\":\"bqVnesKGK3OWB7a40wPc4v2RDFVoDQhOXA+VVlEWoNs\",\"org.usir.record_key\":\"9FVeDrWsQ9qns-zL4OD2rrBMSHHKOKumrADaHx9KLgY\"}}"
+            }
+          ]
+        },
+        {
+          "name": "room-keys/000001.jsonl",
+          "content": [
+            {
+              "text": "{\"algorithm\":\"m.megolm.v1.aes-sha2\",\"forwarding_curve25519_key_chain\":[],\"room_id\":\"!pR7tY1uI3oP5aS7dF9gH1jK3lZ5xC7vB9nM1qW3eR5t\",\"sender_claimed_keys\":{\"ed25519\":\"KKpT8rFiuZbEqL28D0dla71ijCsu8nzxOpr3DDxSHgg\"},\"sender_key\":\"dORwF8rUsvuSYTOZwqEZMk-wx9M17BsldHDlsk0P4eo\",\"session_id\":\"4reLVkgc0vXsb4WTXSTEAW_CkuA1uVa5iYt1DBtxjfE\",\"session_key\":\"AaqnMv75rst_xdMlRuCiN7QHiHvGzPFxyiQCX7s0W841no7Zpfhykj_xz3MiZO_EJWIQ-BgDmUMXGPBU1JW3Yt_bo_lPw6WUyTeNu-wLMeyZpt7QaEUPpMXSIqr5UT8atJY8XGNw-k4o0UdBgb8Sx7r-qBHbdZp3Nf6LHB1BcDX-1lCCdIAwO-18ddwhEsS5nXCZtifRWv34uqFh_-Jalf4Lwy_V\"}\n"
+            }
+          ]
+        },
+        {
+          "name": "archive/000001.jsonl",
+          "content": [
+            {
+              "text": "{\"setting\":{\"key\":\"privacy.never_use_server\",\"value\":true}}\n{\"record\":{\"key\":\"peer/dm-1\",\"module\":\"dm\",\"value\":\"e30\"}}\n{\"conversation\":{\"data\":{},\"id\":\"dm-1\",\"kind\":\"direct\",\"last_activity\":1797465600000,\"room_id\":\"!pR7tY1uI3oP5aS7dF9gH1jK3lZ5xC7vB9nM1qW3eR5t\"}}\n{\"unread\":{\"conversation\":\"dm-1\",\"count\":2}}\n{\"message\":{\"content\":{\"body\":\"你好 👋\",\"msgtype\":\"m.text\"},\"conversation\":\"dm-1\",\"event_id\":null,\"id\":\"m1\",\"sender\":\"@kdulr2yuqpbk5oapsgfmdcuocuqpc74au:hs1.usir.test\",\"timestamp\":1797465600001}}\n{\"message\":{\"content\":{\"body\":\"hello\",\"msgtype\":\"m.text\"},\"conversation\":\"dm-1\",\"event_id\":null,\"id\":\"m2\",\"sender\":\"@kdulr2yuqpbk5oapsgfmdcuocuqpc74au:hs1.usir.test\",\"timestamp\":1797465600002}}\n"
+            }
+          ]
+        }
+      ],
+      "result": "valid",
+      "user_id": "@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test",
+      "created_ts": 1797465600000,
+      "identity": "valid",
+      "secrets": [
+        "m.cross_signing.master",
+        "m.cross_signing.self_signing",
+        "m.cross_signing.user_signing",
+        "m.megolm_backup.v1",
+        "org.usir.record_key"
+      ],
+      "room_keys": 1,
+      "archive": {
+        "setting": 1,
+        "record": 1,
+        "conversation": 1,
+        "unread": 1,
+        "message": 2
+      },
+      "unknown": {
+        "items": [],
+        "secrets": [],
+        "archive": []
+      },
+      "unreadable": {
+        "room_keys": 0,
+        "archive": 0
+      }
+    },
+    {
+      "id": "manifest-only",
+      "note": "An account with nothing on the phone yet.",
+      "items": [
+        {
+          "name": "manifest.json",
+          "content": [
+            {
+              "text": "{\"created_ts\":1797465600000,\"user_id\":\"@u"
+            },
+            {
+              "hex": "61",
+              "times": 16
+            },
+            {
+              "text": ":hs1.usir.test\",\"v\":1}"
+            }
+          ]
+        }
+      ],
+      "result": "valid",
+      "user_id": "@uaaaaaaaaaaaaaaaa:hs1.usir.test",
+      "created_ts": 1797465600000,
+      "identity": null,
+      "secrets": [],
+      "room_keys": 0,
+      "archive": {},
+      "unknown": {
+        "items": [],
+        "secrets": [],
+        "archive": []
+      },
+      "unreadable": {
+        "room_keys": 0,
+        "archive": 0
+      }
+    },
+    {
+      "id": "regular-account",
+      "note": "It has no identity.json.",
+      "items": [
+        {
+          "name": "manifest.json",
+          "content": [
+            {
+              "text": "{\"created_ts\":1797465600000,\"user_id\":\"@u"
+            },
+            {
+              "hex": "61",
+              "times": 16
+            },
+            {
+              "text": ":hs1.usir.test\",\"v\":1}"
+            }
+          ]
+        },
+        {
+          "name": "secrets.json",
+          "content": [
+            {
+              "text": "{\"key_backup_version\":\"3\",\"secrets\":{\"m.cross_signing.master\":\"KzMOcmHlBv/T+ep5EE7h95HGSgA4T+QYZQbJsKxF9Bo\",\"m.cross_signing.self_signing\":\"v22P53qmG4yjI4pfLKPkeY/GCS6sXjkS9OAHkECJj80\",\"m.cross_signing.user_signing\":\"M3AswHTRG7Iam8qHOG+9bLytf2TUUe70vDkFIAMNwuE\",\"m.megolm_backup.v1\":\"bqVnesKGK3OWB7a40wPc4v2RDFVoDQhOXA+VVlEWoNs\",\"org.usir.record_key\":\"9FVeDrWsQ9qns-zL4OD2rrBMSHHKOKumrADaHx9KLgY\"}}"
+            }
+          ]
+        },
+        {
+          "name": "room-keys/000001.jsonl",
+          "content": [
+            {
+              "text": "{\"algorithm\":\"m.megolm.v1.aes-sha2\",\"forwarding_curve25519_key_chain\":[],\"room_id\":\"!pR7tY1uI3oP5aS7dF9gH1jK3lZ5xC7vB9nM1qW3eR5t\",\"sender_claimed_keys\":{\"ed25519\":\"KKpT8rFiuZbEqL28D0dla71ijCsu8nzxOpr3DDxSHgg\"},\"sender_key\":\"dORwF8rUsvuSYTOZwqEZMk-wx9M17BsldHDlsk0P4eo\",\"session_id\":\"4reLVkgc0vXsb4WTXSTEAW_CkuA1uVa5iYt1DBtxjfE\",\"session_key\":\"AaqnMv75rst_xdMlRuCiN7QHiHvGzPFxyiQCX7s0W841no7Zpfhykj_xz3MiZO_EJWIQ-BgDmUMXGPBU1JW3Yt_bo_lPw6WUyTeNu-wLMeyZpt7QaEUPpMXSIqr5UT8atJY8XGNw-k4o0UdBgb8Sx7r-qBHbdZp3Nf6LHB1BcDX-1lCCdIAwO-18ddwhEsS5nXCZtifRWv34uqFh_-Jalf4Lwy_V\"}\n"
+            }
+          ]
+        },
+        {
+          "name": "archive/000001.jsonl",
+          "content": [
+            {
+              "text": "{\"setting\":{\"key\":\"privacy.never_use_server\",\"value\":true}}\n{\"record\":{\"key\":\"peer/dm-1\",\"module\":\"dm\",\"value\":\"e30\"}}\n{\"conversation\":{\"data\":{},\"id\":\"dm-1\",\"kind\":\"direct\",\"last_activity\":1797465600000,\"room_id\":\"!pR7tY1uI3oP5aS7dF9gH1jK3lZ5xC7vB9nM1qW3eR5t\"}}\n{\"unread\":{\"conversation\":\"dm-1\",\"count\":2}}\n{\"message\":{\"content\":{\"body\":\"你好 👋\",\"msgtype\":\"m.text\"},\"conversation\":\"dm-1\",\"event_id\":null,\"id\":\"m1\",\"sender\":\"@kdulr2yuqpbk5oapsgfmdcuocuqpc74au:hs1.usir.test\",\"timestamp\":1797465600001}}\n{\"message\":{\"content\":{\"body\":\"hello\",\"msgtype\":\"m.text\"},\"conversation\":\"dm-1\",\"event_id\":null,\"id\":\"m2\",\"sender\":\"@kdulr2yuqpbk5oapsgfmdcuocuqpc74au:hs1.usir.test\",\"timestamp\":1797465600002}}\n"
+            }
+          ]
+        }
+      ],
+      "result": "valid",
+      "user_id": "@uaaaaaaaaaaaaaaaa:hs1.usir.test",
+      "created_ts": 1797465600000,
+      "identity": null,
+      "secrets": [
+        "m.cross_signing.master",
+        "m.cross_signing.self_signing",
+        "m.cross_signing.user_signing",
+        "m.megolm_backup.v1",
+        "org.usir.record_key"
+      ],
+      "room_keys": 1,
+      "archive": {
+        "setting": 1,
+        "record": 1,
+        "conversation": 1,
+        "unread": 1,
+        "message": 2
+      },
+      "unknown": {
+        "items": [],
+        "secrets": [],
+        "archive": []
+      },
+      "unreadable": {
+        "room_keys": 0,
+        "archive": 0
+      }
+    },
+    {
+      "id": "nothing",
+      "items": [],
+      "result": "malformed"
+    },
+    {
+      "id": "no-manifest",
+      "items": [
+        {
+          "name": "identity.json",
+          "content": [
+            {
+              "text": "{\"chain\":[],\"seed\":\"1g29SuWEyLi7tbv9tmRAMw\"}"
+            }
+          ]
+        },
+        {
+          "name": "secrets.json",
+          "content": [
+            {
+              "text": "{\"key_backup_version\":\"3\",\"secrets\":{\"m.cross_signing.master\":\"KzMOcmHlBv/T+ep5EE7h95HGSgA4T+QYZQbJsKxF9Bo\",\"m.cross_signing.self_signing\":\"v22P53qmG4yjI4pfLKPkeY/GCS6sXjkS9OAHkECJj80\",\"m.cross_signing.user_signing\":\"M3AswHTRG7Iam8qHOG+9bLytf2TUUe70vDkFIAMNwuE\",\"m.megolm_backup.v1\":\"bqVnesKGK3OWB7a40wPc4v2RDFVoDQhOXA+VVlEWoNs\",\"org.usir.record_key\":\"9FVeDrWsQ9qns-zL4OD2rrBMSHHKOKumrADaHx9KLgY\"}}"
+            }
+          ]
+        }
+      ],
+      "result": "malformed"
+    },
+    {
+      "id": "manifest-second",
+      "items": [
+        {
+          "name": "identity.json",
+          "content": [
+            {
+              "text": "{\"chain\":[],\"seed\":\"1g29SuWEyLi7tbv9tmRAMw\"}"
+            }
+          ]
+        },
+        {
+          "name": "manifest.json",
+          "content": [
+            {
+              "text": "{\"created_ts\":1797465600000,\"user_id\":\"@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test\",\"v\":1}"
+            }
+          ]
+        }
+      ],
+      "result": "malformed"
+    },
+    {
+      "id": "unknown-item-first",
+      "items": [
+        {
+          "name": "a-later-item",
+          "content": []
+        },
+        {
+          "name": "manifest.json",
+          "content": [
+            {
+              "text": "{\"created_ts\":1797465600000,\"user_id\":\"@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test\",\"v\":1}"
+            }
+          ]
+        }
+      ],
+      "result": "malformed"
+    },
+    {
+      "id": "manifest-twice",
+      "items": [
+        {
+          "name": "manifest.json",
+          "content": [
+            {
+              "text": "{\"created_ts\":1797465600000,\"user_id\":\"@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test\",\"v\":1}"
+            }
+          ]
+        },
+        {
+          "name": "manifest.json",
+          "content": [
+            {
+              "text": "{\"created_ts\":1797465600000,\"user_id\":\"@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test\",\"v\":1}"
+            }
+          ]
+        }
+      ],
+      "result": "malformed"
+    },
+    {
+      "id": "identity-twice",
+      "items": [
+        {
+          "name": "manifest.json",
+          "content": [
+            {
+              "text": "{\"created_ts\":1797465600000,\"user_id\":\"@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test\",\"v\":1}"
+            }
+          ]
+        },
+        {
+          "name": "identity.json",
+          "content": [
+            {
+              "text": "{\"chain\":[],\"seed\":\"1g29SuWEyLi7tbv9tmRAMw\"}"
+            }
+          ]
+        },
+        {
+          "name": "identity.json",
+          "content": [
+            {
+              "text": "{\"chain\":[],\"seed\":\"1g29SuWEyLi7tbv9tmRAMw\"}"
+            }
+          ]
+        }
+      ],
+      "result": "malformed"
+    },
+    {
+      "id": "secrets-before-identity",
+      "items": [
+        {
+          "name": "manifest.json",
+          "content": [
+            {
+              "text": "{\"created_ts\":1797465600000,\"user_id\":\"@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test\",\"v\":1}"
+            }
+          ]
+        },
+        {
+          "name": "secrets.json",
+          "content": [
+            {
+              "text": "{\"key_backup_version\":\"3\",\"secrets\":{\"m.cross_signing.master\":\"KzMOcmHlBv/T+ep5EE7h95HGSgA4T+QYZQbJsKxF9Bo\",\"m.cross_signing.self_signing\":\"v22P53qmG4yjI4pfLKPkeY/GCS6sXjkS9OAHkECJj80\",\"m.cross_signing.user_signing\":\"M3AswHTRG7Iam8qHOG+9bLytf2TUUe70vDkFIAMNwuE\",\"m.megolm_backup.v1\":\"bqVnesKGK3OWB7a40wPc4v2RDFVoDQhOXA+VVlEWoNs\",\"org.usir.record_key\":\"9FVeDrWsQ9qns-zL4OD2rrBMSHHKOKumrADaHx9KLgY\"}}"
+            }
+          ]
+        },
+        {
+          "name": "identity.json",
+          "content": [
+            {
+              "text": "{\"chain\":[],\"seed\":\"1g29SuWEyLi7tbv9tmRAMw\"}"
+            }
+          ]
+        }
+      ],
+      "result": "malformed"
+    },
+    {
+      "id": "archive-before-room-keys",
+      "items": [
+        {
+          "name": "manifest.json",
+          "content": [
+            {
+              "text": "{\"created_ts\":1797465600000,\"user_id\":\"@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test\",\"v\":1}"
+            }
+          ]
+        },
+        {
+          "name": "archive/000001.jsonl",
+          "content": [
+            {
+              "text": "{\"setting\":{\"key\":\"privacy.never_use_server\",\"value\":true}}\n{\"record\":{\"key\":\"peer/dm-1\",\"module\":\"dm\",\"value\":\"e30\"}}\n{\"conversation\":{\"data\":{},\"id\":\"dm-1\",\"kind\":\"direct\",\"last_activity\":1797465600000,\"room_id\":\"!pR7tY1uI3oP5aS7dF9gH1jK3lZ5xC7vB9nM1qW3eR5t\"}}\n{\"unread\":{\"conversation\":\"dm-1\",\"count\":2}}\n{\"message\":{\"content\":{\"body\":\"你好 👋\",\"msgtype\":\"m.text\"},\"conversation\":\"dm-1\",\"event_id\":null,\"id\":\"m1\",\"sender\":\"@kdulr2yuqpbk5oapsgfmdcuocuqpc74au:hs1.usir.test\",\"timestamp\":1797465600001}}\n{\"message\":{\"content\":{\"body\":\"hello\",\"msgtype\":\"m.text\"},\"conversation\":\"dm-1\",\"event_id\":null,\"id\":\"m2\",\"sender\":\"@kdulr2yuqpbk5oapsgfmdcuocuqpc74au:hs1.usir.test\",\"timestamp\":1797465600002}}\n"
+            }
+          ]
+        },
+        {
+          "name": "room-keys/000001.jsonl",
+          "content": [
+            {
+              "text": "{\"algorithm\":\"m.megolm.v1.aes-sha2\",\"forwarding_curve25519_key_chain\":[],\"room_id\":\"!pR7tY1uI3oP5aS7dF9gH1jK3lZ5xC7vB9nM1qW3eR5t\",\"sender_claimed_keys\":{\"ed25519\":\"KKpT8rFiuZbEqL28D0dla71ijCsu8nzxOpr3DDxSHgg\"},\"sender_key\":\"dORwF8rUsvuSYTOZwqEZMk-wx9M17BsldHDlsk0P4eo\",\"session_id\":\"4reLVkgc0vXsb4WTXSTEAW_CkuA1uVa5iYt1DBtxjfE\",\"session_key\":\"AaqnMv75rst_xdMlRuCiN7QHiHvGzPFxyiQCX7s0W841no7Zpfhykj_xz3MiZO_EJWIQ-BgDmUMXGPBU1JW3Yt_bo_lPw6WUyTeNu-wLMeyZpt7QaEUPpMXSIqr5UT8atJY8XGNw-k4o0UdBgb8Sx7r-qBHbdZp3Nf6LHB1BcDX-1lCCdIAwO-18ddwhEsS5nXCZtifRWv34uqFh_-Jalf4Lwy_V\"}\n"
+            }
+          ]
+        }
+      ],
+      "result": "malformed"
+    },
+    {
+      "id": "two-archive-items",
+      "note": "The conversation of the first item goes on in the second.",
+      "items": [
+        {
+          "name": "manifest.json",
+          "content": [
+            {
+              "text": "{\"created_ts\":1797465600000,\"user_id\":\"@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test\",\"v\":1}"
+            }
+          ]
+        },
+        {
+          "name": "archive/000001.jsonl",
+          "content": [
+            {
+              "text": "{\"setting\":{\"key\":\"privacy.never_use_server\",\"value\":true}}\n{\"record\":{\"key\":\"peer/dm-1\",\"module\":\"dm\",\"value\":\"e30\"}}\n{\"conversation\":{\"data\":{},\"id\":\"dm-1\",\"kind\":\"direct\",\"last_activity\":1797465600000,\"room_id\":\"!pR7tY1uI3oP5aS7dF9gH1jK3lZ5xC7vB9nM1qW3eR5t\"}}\n{\"unread\":{\"conversation\":\"dm-1\",\"count\":2}}\n{\"message\":{\"content\":{\"body\":\"你好 👋\",\"msgtype\":\"m.text\"},\"conversation\":\"dm-1\",\"event_id\":null,\"id\":\"m1\",\"sender\":\"@kdulr2yuqpbk5oapsgfmdcuocuqpc74au:hs1.usir.test\",\"timestamp\":1797465600001}}\n{\"message\":{\"content\":{\"body\":\"hello\",\"msgtype\":\"m.text\"},\"conversation\":\"dm-1\",\"event_id\":null,\"id\":\"m2\",\"sender\":\"@kdulr2yuqpbk5oapsgfmdcuocuqpc74au:hs1.usir.test\",\"timestamp\":1797465600002}}\n"
+            }
+          ]
+        },
+        {
+          "name": "archive/000002.jsonl",
+          "content": [
+            {
+              "text": "{\"message\":{\"content\":{\"body\":\"3\",\"msgtype\":\"m.text\"},\"conversation\":\"dm-1\",\"event_id\":null,\"id\":\"m3\",\"sender\":\"@kdulr2yuqpbk5oapsgfmdcuocuqpc74au:hs1.usir.test\",\"timestamp\":1797465600003}}\n"
+            }
+          ]
+        }
+      ],
+      "result": "valid",
+      "user_id": "@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test",
+      "created_ts": 1797465600000,
+      "identity": null,
+      "secrets": [],
+      "room_keys": 0,
+      "archive": {
+        "setting": 1,
+        "record": 1,
+        "conversation": 1,
+        "unread": 1,
+        "message": 3
+      },
+      "unknown": {
+        "items": [],
+        "secrets": [],
+        "archive": []
+      },
+      "unreadable": {
+        "room_keys": 0,
+        "archive": 0
+      }
+    },
+    {
+      "id": "archive-starts-at-0",
+      "items": [
+        {
+          "name": "manifest.json",
+          "content": [
+            {
+              "text": "{\"created_ts\":1797465600000,\"user_id\":\"@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test\",\"v\":1}"
+            }
+          ]
+        },
+        {
+          "name": "archive/000000.jsonl",
+          "content": [
+            {
+              "text": "{\"setting\":{\"key\":\"privacy.never_use_server\",\"value\":true}}\n{\"record\":{\"key\":\"peer/dm-1\",\"module\":\"dm\",\"value\":\"e30\"}}\n{\"conversation\":{\"data\":{},\"id\":\"dm-1\",\"kind\":\"direct\",\"last_activity\":1797465600000,\"room_id\":\"!pR7tY1uI3oP5aS7dF9gH1jK3lZ5xC7vB9nM1qW3eR5t\"}}\n{\"unread\":{\"conversation\":\"dm-1\",\"count\":2}}\n{\"message\":{\"content\":{\"body\":\"你好 👋\",\"msgtype\":\"m.text\"},\"conversation\":\"dm-1\",\"event_id\":null,\"id\":\"m1\",\"sender\":\"@kdulr2yuqpbk5oapsgfmdcuocuqpc74au:hs1.usir.test\",\"timestamp\":1797465600001}}\n{\"message\":{\"content\":{\"body\":\"hello\",\"msgtype\":\"m.text\"},\"conversation\":\"dm-1\",\"event_id\":null,\"id\":\"m2\",\"sender\":\"@kdulr2yuqpbk5oapsgfmdcuocuqpc74au:hs1.usir.test\",\"timestamp\":1797465600002}}\n"
+            }
+          ]
+        }
+      ],
+      "result": "malformed"
+    },
+    {
+      "id": "archive-starts-at-2",
+      "items": [
+        {
+          "name": "manifest.json",
+          "content": [
+            {
+              "text": "{\"created_ts\":1797465600000,\"user_id\":\"@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test\",\"v\":1}"
+            }
+          ]
+        },
+        {
+          "name": "archive/000002.jsonl",
+          "content": [
+            {
+              "text": "{\"setting\":{\"key\":\"privacy.never_use_server\",\"value\":true}}\n{\"record\":{\"key\":\"peer/dm-1\",\"module\":\"dm\",\"value\":\"e30\"}}\n{\"conversation\":{\"data\":{},\"id\":\"dm-1\",\"kind\":\"direct\",\"last_activity\":1797465600000,\"room_id\":\"!pR7tY1uI3oP5aS7dF9gH1jK3lZ5xC7vB9nM1qW3eR5t\"}}\n{\"unread\":{\"conversation\":\"dm-1\",\"count\":2}}\n{\"message\":{\"content\":{\"body\":\"你好 👋\",\"msgtype\":\"m.text\"},\"conversation\":\"dm-1\",\"event_id\":null,\"id\":\"m1\",\"sender\":\"@kdulr2yuqpbk5oapsgfmdcuocuqpc74au:hs1.usir.test\",\"timestamp\":1797465600001}}\n{\"message\":{\"content\":{\"body\":\"hello\",\"msgtype\":\"m.text\"},\"conversation\":\"dm-1\",\"event_id\":null,\"id\":\"m2\",\"sender\":\"@kdulr2yuqpbk5oapsgfmdcuocuqpc74au:hs1.usir.test\",\"timestamp\":1797465600002}}\n"
+            }
+          ]
+        }
+      ],
+      "result": "malformed"
+    },
+    {
+      "id": "archive-number-missing",
+      "items": [
+        {
+          "name": "manifest.json",
+          "content": [
+            {
+              "text": "{\"created_ts\":1797465600000,\"user_id\":\"@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test\",\"v\":1}"
+            }
+          ]
+        },
+        {
+          "name": "archive/000001.jsonl",
+          "content": [
+            {
+              "text": "{\"setting\":{\"key\":\"privacy.never_use_server\",\"value\":true}}\n{\"record\":{\"key\":\"peer/dm-1\",\"module\":\"dm\",\"value\":\"e30\"}}\n{\"conversation\":{\"data\":{},\"id\":\"dm-1\",\"kind\":\"direct\",\"last_activity\":1797465600000,\"room_id\":\"!pR7tY1uI3oP5aS7dF9gH1jK3lZ5xC7vB9nM1qW3eR5t\"}}\n{\"unread\":{\"conversation\":\"dm-1\",\"count\":2}}\n{\"message\":{\"content\":{\"body\":\"你好 👋\",\"msgtype\":\"m.text\"},\"conversation\":\"dm-1\",\"event_id\":null,\"id\":\"m1\",\"sender\":\"@kdulr2yuqpbk5oapsgfmdcuocuqpc74au:hs1.usir.test\",\"timestamp\":1797465600001}}\n{\"message\":{\"content\":{\"body\":\"hello\",\"msgtype\":\"m.text\"},\"conversation\":\"dm-1\",\"event_id\":null,\"id\":\"m2\",\"sender\":\"@kdulr2yuqpbk5oapsgfmdcuocuqpc74au:hs1.usir.test\",\"timestamp\":1797465600002}}\n"
+            }
+          ]
+        },
+        {
+          "name": "archive/000003.jsonl",
+          "content": [
+            {
+              "text": "{\"setting\":{\"key\":\"privacy.never_use_server\",\"value\":true}}\n"
+            }
+          ]
+        }
+      ],
+      "result": "malformed"
+    },
+    {
+      "id": "archive-number-twice",
+      "items": [
+        {
+          "name": "manifest.json",
+          "content": [
+            {
+              "text": "{\"created_ts\":1797465600000,\"user_id\":\"@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test\",\"v\":1}"
+            }
+          ]
+        },
+        {
+          "name": "archive/000001.jsonl",
+          "content": [
+            {
+              "text": "{\"setting\":{\"key\":\"privacy.never_use_server\",\"value\":true}}\n{\"record\":{\"key\":\"peer/dm-1\",\"module\":\"dm\",\"value\":\"e30\"}}\n{\"conversation\":{\"data\":{},\"id\":\"dm-1\",\"kind\":\"direct\",\"last_activity\":1797465600000,\"room_id\":\"!pR7tY1uI3oP5aS7dF9gH1jK3lZ5xC7vB9nM1qW3eR5t\"}}\n{\"unread\":{\"conversation\":\"dm-1\",\"count\":2}}\n{\"message\":{\"content\":{\"body\":\"你好 👋\",\"msgtype\":\"m.text\"},\"conversation\":\"dm-1\",\"event_id\":null,\"id\":\"m1\",\"sender\":\"@kdulr2yuqpbk5oapsgfmdcuocuqpc74au:hs1.usir.test\",\"timestamp\":1797465600001}}\n{\"message\":{\"content\":{\"body\":\"hello\",\"msgtype\":\"m.text\"},\"conversation\":\"dm-1\",\"event_id\":null,\"id\":\"m2\",\"sender\":\"@kdulr2yuqpbk5oapsgfmdcuocuqpc74au:hs1.usir.test\",\"timestamp\":1797465600002}}\n"
+            }
+          ]
+        },
+        {
+          "name": "archive/000001.jsonl",
+          "content": [
+            {
+              "text": "{\"setting\":{\"key\":\"privacy.never_use_server\",\"value\":true}}\n{\"record\":{\"key\":\"peer/dm-1\",\"module\":\"dm\",\"value\":\"e30\"}}\n{\"conversation\":{\"data\":{},\"id\":\"dm-1\",\"kind\":\"direct\",\"last_activity\":1797465600000,\"room_id\":\"!pR7tY1uI3oP5aS7dF9gH1jK3lZ5xC7vB9nM1qW3eR5t\"}}\n{\"unread\":{\"conversation\":\"dm-1\",\"count\":2}}\n{\"message\":{\"content\":{\"body\":\"你好 👋\",\"msgtype\":\"m.text\"},\"conversation\":\"dm-1\",\"event_id\":null,\"id\":\"m1\",\"sender\":\"@kdulr2yuqpbk5oapsgfmdcuocuqpc74au:hs1.usir.test\",\"timestamp\":1797465600001}}\n{\"message\":{\"content\":{\"body\":\"hello\",\"msgtype\":\"m.text\"},\"conversation\":\"dm-1\",\"event_id\":null,\"id\":\"m2\",\"sender\":\"@kdulr2yuqpbk5oapsgfmdcuocuqpc74au:hs1.usir.test\",\"timestamp\":1797465600002}}\n"
+            }
+          ]
+        }
+      ],
+      "result": "malformed"
+    },
+    {
+      "id": "unknown-items",
+      "note": "Skipped, whatever they hold, and named to the user.",
+      "items": [
+        {
+          "name": "manifest.json",
+          "content": [
+            {
+              "text": "{\"created_ts\":1797465600000,\"user_id\":\"@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test\",\"v\":1}"
+            }
+          ]
+        },
+        {
+          "name": "communities.json",
+          "content": [
+            {
+              "hex": "ff"
+            }
+          ]
+        },
+        {
+          "name": "archive/000001.jsonl",
+          "content": [
+            {
+              "text": "{\"setting\":{\"key\":\"privacy.never_use_server\",\"value\":true}}\n{\"record\":{\"key\":\"peer/dm-1\",\"module\":\"dm\",\"value\":\"e30\"}}\n{\"conversation\":{\"data\":{},\"id\":\"dm-1\",\"kind\":\"direct\",\"last_activity\":1797465600000,\"room_id\":\"!pR7tY1uI3oP5aS7dF9gH1jK3lZ5xC7vB9nM1qW3eR5t\"}}\n{\"unread\":{\"conversation\":\"dm-1\",\"count\":2}}\n{\"message\":{\"content\":{\"body\":\"你好 👋\",\"msgtype\":\"m.text\"},\"conversation\":\"dm-1\",\"event_id\":null,\"id\":\"m1\",\"sender\":\"@kdulr2yuqpbk5oapsgfmdcuocuqpc74au:hs1.usir.test\",\"timestamp\":1797465600001}}\n{\"message\":{\"content\":{\"body\":\"hello\",\"msgtype\":\"m.text\"},\"conversation\":\"dm-1\",\"event_id\":null,\"id\":\"m2\",\"sender\":\"@kdulr2yuqpbk5oapsgfmdcuocuqpc74au:hs1.usir.test\",\"timestamp\":1797465600002}}\n"
+            }
+          ]
+        },
+        {
+          "name": "attachments/1",
+          "content": [
+            {
+              "hex": "0001"
+            }
+          ]
+        },
+        {
+          "name": "archive/1.jsonl",
+          "content": [
+            {
+              "text": "x"
+            }
+          ]
+        }
+      ],
+      "result": "valid",
+      "user_id": "@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test",
+      "created_ts": 1797465600000,
+      "identity": null,
+      "secrets": [],
+      "room_keys": 0,
+      "archive": {
+        "setting": 1,
+        "record": 1,
+        "conversation": 1,
+        "unread": 1,
+        "message": 2
+      },
+      "unknown": {
+        "items": [
+          "communities.json",
+          "attachments/1",
+          "archive/1.jsonl"
+        ],
+        "secrets": [],
+        "archive": []
+      },
+      "unreadable": {
+        "room_keys": 0,
+        "archive": 0
+      }
+    },
+    {
+      "id": "version-2",
+      "note": "A later version, whatever it holds.",
+      "items": [
+        {
+          "name": "manifest.json",
+          "content": [
+            {
+              "text": "{\"accounts\":[],\"v\":2}"
+            }
+          ]
+        },
+        {
+          "name": "identity.json",
+          "content": [
+            {
+              "text": "?"
+            }
+          ]
+        }
+      ],
+      "result": "unsupported_version"
+    },
+    {
+      "id": "version-0",
+      "items": [
+        {
+          "name": "manifest.json",
+          "content": [
+            {
+              "text": "{\"created_ts\":1797465600000,\"user_id\":\"@u"
+            },
+            {
+              "hex": "61",
+              "times": 16
+            },
+            {
+              "text": ":hs1.usir.test\",\"v\":0}"
+            }
+          ]
+        }
+      ],
+      "result": "malformed"
+    },
+    {
+      "id": "version-true",
+      "items": [
+        {
+          "name": "manifest.json",
+          "content": [
+            {
+              "text": "{\"created_ts\":1797465600000,\"user_id\":\"@u"
+            },
+            {
+              "hex": "61",
+              "times": 16
+            },
+            {
+              "text": ":hs1.usir.test\",\"v\":true}"
+            }
+          ]
+        }
+      ],
+      "result": "malformed"
+    },
+    {
+      "id": "version-text",
+      "items": [
+        {
+          "name": "manifest.json",
+          "content": [
+            {
+              "text": "{\"created_ts\":1797465600000,\"user_id\":\"@u"
+            },
+            {
+              "hex": "61",
+              "times": 16
+            },
+            {
+              "text": ":hs1.usir.test\",\"v\":\"1\"}"
+            }
+          ]
+        }
+      ],
+      "result": "malformed"
+    },
+    {
+      "id": "version-missing",
+      "items": [
+        {
+          "name": "manifest.json",
+          "content": [
+            {
+              "text": "{\"created_ts\":1797465600000,\"user_id\":\"@u"
+            },
+            {
+              "hex": "61",
+              "times": 16
+            },
+            {
+              "text": ":hs1.usir.test\"}"
+            }
+          ]
+        }
+      ],
+      "result": "malformed"
+    },
+    {
+      "id": "version-out-of-range",
+      "note": "Outside the limits of canonical JSON: no later version.",
+      "items": [
+        {
+          "name": "manifest.json",
+          "content": [
+            {
+              "text": "{\"v\":9007199254740992}"
+            }
+          ]
+        }
+      ],
+      "result": "malformed"
+    },
+    {
+      "id": "manifest-more-fields",
+      "items": [
+        {
+          "name": "manifest.json",
+          "content": [
+            {
+              "text": "{\"app\":\"1.2.3\",\"created_ts\":1797465600000,\"user_id\":\"@u"
+            },
+            {
+              "hex": "61",
+              "times": 16
+            },
+            {
+              "text": ":hs1.usir.test\",\"v\":1}"
+            }
+          ]
+        }
+      ],
+      "result": "valid",
+      "user_id": "@uaaaaaaaaaaaaaaaa:hs1.usir.test",
+      "created_ts": 1797465600000,
+      "identity": null,
+      "secrets": [],
+      "room_keys": 0,
+      "archive": {},
+      "unknown": {
+        "items": [],
+        "secrets": [],
+        "archive": []
+      },
+      "unreadable": {
+        "room_keys": 0,
+        "archive": 0
+      }
+    },
+    {
+      "id": "manifest-not-canonical",
+      "items": [
+        {
+          "name": "manifest.json",
+          "content": [
+            {
+              "text": "{ \"v\": 1, \"user_id\": \"@u"
+            },
+            {
+              "hex": "61",
+              "times": 16
+            },
+            {
+              "text": ":hs1.usir.test\",\n \"created_ts\": 0 }"
+            }
+          ]
+        }
+      ],
+      "result": "valid",
+      "user_id": "@uaaaaaaaaaaaaaaaa:hs1.usir.test",
+      "created_ts": 0,
+      "identity": null,
+      "secrets": [],
+      "room_keys": 0,
+      "archive": {},
+      "unknown": {
+        "items": [],
+        "secrets": [],
+        "archive": []
+      },
+      "unreadable": {
+        "room_keys": 0,
+        "archive": 0
+      }
+    },
+    {
+      "id": "manifest-duplicate-key",
+      "items": [
+        {
+          "name": "manifest.json",
+          "content": [
+            {
+              "text": "{\"user_id\":\"@u"
+            },
+            {
+              "hex": "61",
+              "times": 16
+            },
+            {
+              "text": ":hs1.usir.test\",\"created_ts\":1797465600000,\"user_id\":\"@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test\",\"v\":1}"
+            }
+          ]
+        }
+      ],
+      "result": "malformed"
+    },
+    {
+      "id": "manifest-empty",
+      "items": [
+        {
+          "name": "manifest.json",
+          "content": []
+        }
+      ],
+      "result": "malformed"
+    },
+    {
+      "id": "manifest-array",
+      "items": [
+        {
+          "name": "manifest.json",
+          "content": [
+            {
+              "text": "[1]"
+            }
+          ]
+        }
+      ],
+      "result": "malformed"
+    },
+    {
+      "id": "manifest-not-utf-8",
+      "items": [
+        {
+          "name": "manifest.json",
+          "content": [
+            {
+              "hex": "7b2276223a312c2278223a22ff227d"
+            }
+          ]
+        }
+      ],
+      "result": "malformed"
+    },
+    {
+      "id": "user-id-missing",
+      "items": [
+        {
+          "name": "manifest.json",
+          "content": [
+            {
+              "text": "{\"created_ts\":1797465600000,\"v\":1}"
+            }
+          ]
+        }
+      ],
+      "result": "malformed"
+    },
+    {
+      "id": "user-id-number",
+      "items": [
+        {
+          "name": "manifest.json",
+          "content": [
+            {
+              "text": "{\"created_ts\":1797465600000,\"user_id\":5,\"v\":1}"
+            }
+          ]
+        }
+      ],
+      "result": "malformed"
+    },
+    {
+      "id": "user-id-of-no-account",
+      "items": [
+        {
+          "name": "manifest.json",
+          "content": [
+            {
+              "text": "{\"created_ts\":1797465600000,\"user_id\":\"@alice:hs1.usir.test\",\"v\":1}"
+            }
+          ]
+        }
+      ],
+      "result": "malformed"
+    },
+    {
+      "id": "user-id-without-server",
+      "items": [
+        {
+          "name": "manifest.json",
+          "content": [
+            {
+              "text": "{\"created_ts\":1797465600000,\"user_id\":\"@u"
+            },
+            {
+              "hex": "61",
+              "times": 16
+            },
+            {
+              "text": "\",\"v\":1}"
+            }
+          ]
+        }
+      ],
+      "result": "malformed"
+    },
+    {
+      "id": "created-negative",
+      "items": [
+        {
+          "name": "manifest.json",
+          "content": [
+            {
+              "text": "{\"created_ts\":-1,\"user_id\":\"@u"
+            },
+            {
+              "hex": "61",
+              "times": 16
+            },
+            {
+              "text": ":hs1.usir.test\",\"v\":1}"
+            }
+          ]
+        }
+      ],
+      "result": "malformed"
+    },
+    {
+      "id": "created-text",
+      "items": [
+        {
+          "name": "manifest.json",
+          "content": [
+            {
+              "text": "{\"created_ts\":\"1797465600000\",\"user_id\":\"@u"
+            },
+            {
+              "hex": "61",
+              "times": 16
+            },
+            {
+              "text": ":hs1.usir.test\",\"v\":1}"
+            }
+          ]
+        }
+      ],
+      "result": "malformed"
+    },
+    {
+      "id": "created-float",
+      "items": [
+        {
+          "name": "manifest.json",
+          "content": [
+            {
+              "text": "{\"created_ts\":1.5,\"user_id\":\"@u"
+            },
+            {
+              "hex": "61",
+              "times": 16
+            },
+            {
+              "text": ":hs1.usir.test\",\"v\":1}"
+            }
+          ]
+        }
+      ],
+      "result": "malformed"
+    },
+    {
+      "id": "rotated-identity",
+      "items": [
+        {
+          "name": "manifest.json",
+          "content": [
+            {
+              "text": "{\"created_ts\":1797465600000,\"user_id\":\"@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test\",\"v\":1}"
+            }
+          ]
+        },
+        {
+          "name": "identity.json",
+          "content": [
+            {
+              "text": "{\"chain\":[{\"ctx\":\"usir:key-rotation:v1\",\"new_key\":\"QYwUKV1zS2KbPQlch7AWEORTgP6UQJyJMl27fu6vT1A\",\"prev_key\":\"irH94j-2Z8XTBc5ya_Hig6RSX5Xnr9BDPyNCBttz3_c\",\"sig\":\"dtjENHaKwG6VZlGDOaW8yX9SxTtlQULeTWQTgreEi1eaP5-yC-fj5NuRCb9sbWfF2nBbxdRlLYXOObzeJD98Cw\",\"ts\":1797465600000,\"v\":1}],\"declaration\":{\"note\":\"any object\",\"v\":2},\"seed\":\"2DjYWFZJnyX8ko-wvB12KQ\"}"
+            }
+          ]
+        },
+        {
+          "name": "secrets.json",
+          "content": [
+            {
+              "text": "{\"key_backup_version\":\"3\",\"secrets\":{\"m.cross_signing.master\":\"KzMOcmHlBv/T+ep5EE7h95HGSgA4T+QYZQbJsKxF9Bo\",\"m.cross_signing.self_signing\":\"v22P53qmG4yjI4pfLKPkeY/GCS6sXjkS9OAHkECJj80\",\"m.cross_signing.user_signing\":\"M3AswHTRG7Iam8qHOG+9bLytf2TUUe70vDkFIAMNwuE\",\"m.megolm_backup.v1\":\"bqVnesKGK3OWB7a40wPc4v2RDFVoDQhOXA+VVlEWoNs\",\"org.usir.record_key\":\"9FVeDrWsQ9qns-zL4OD2rrBMSHHKOKumrADaHx9KLgY\"}}"
+            }
+          ]
+        }
+      ],
+      "result": "valid",
+      "user_id": "@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test",
+      "created_ts": 1797465600000,
+      "identity": "valid",
+      "secrets": [
+        "m.cross_signing.master",
+        "m.cross_signing.self_signing",
+        "m.cross_signing.user_signing",
+        "m.megolm_backup.v1",
+        "org.usir.record_key"
+      ],
+      "room_keys": 0,
+      "archive": {},
+      "unknown": {
+        "items": [],
+        "secrets": [],
+        "archive": []
+      },
+      "unreadable": {
+        "room_keys": 0,
+        "archive": 0
+      }
+    },
+    {
+      "id": "chain-missing-a-step",
+      "note": "The seed is not the root key's: the secrets are not used either.",
+      "items": [
+        {
+          "name": "manifest.json",
+          "content": [
+            {
+              "text": "{\"created_ts\":1797465600000,\"user_id\":\"@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test\",\"v\":1}"
+            }
+          ]
+        },
+        {
+          "name": "identity.json",
+          "content": [
+            {
+              "text": "{\"chain\":[],\"seed\":\"2DjYWFZJnyX8ko-wvB12KQ\"}"
+            }
+          ]
+        },
+        {
+          "name": "secrets.json",
+          "content": [
+            {
+              "text": "{\"key_backup_version\":\"3\",\"secrets\":{\"m.cross_signing.master\":\"KzMOcmHlBv/T+ep5EE7h95HGSgA4T+QYZQbJsKxF9Bo\",\"m.cross_signing.self_signing\":\"v22P53qmG4yjI4pfLKPkeY/GCS6sXjkS9OAHkECJj80\",\"m.cross_signing.user_signing\":\"M3AswHTRG7Iam8qHOG+9bLytf2TUUe70vDkFIAMNwuE\",\"m.megolm_backup.v1\":\"bqVnesKGK3OWB7a40wPc4v2RDFVoDQhOXA+VVlEWoNs\",\"org.usir.record_key\":\"9FVeDrWsQ9qns-zL4OD2rrBMSHHKOKumrADaHx9KLgY\"}}"
+            }
+          ]
+        }
+      ],
+      "result": "valid",
+      "user_id": "@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test",
+      "created_ts": 1797465600000,
+      "identity": "root_key_mismatch",
+      "secrets": null,
+      "room_keys": 0,
+      "archive": {},
+      "unknown": {
+        "items": [],
+        "secrets": [],
+        "archive": []
+      },
+      "unreadable": {
+        "room_keys": 0,
+        "archive": 0
+      }
+    },
+    {
+      "id": "chain-ends-elsewhere",
+      "items": [
+        {
+          "name": "manifest.json",
+          "content": [
+            {
+              "text": "{\"created_ts\":1797465600000,\"user_id\":\"@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test\",\"v\":1}"
+            }
+          ]
+        },
+        {
+          "name": "identity.json",
+          "content": [
+            {
+              "text": "{\"chain\":[{\"ctx\":\"usir:key-rotation:v1\",\"new_key\":\"QYwUKV1zS2KbPQlch7AWEORTgP6UQJyJMl27fu6vT1A\",\"prev_key\":\"irH94j-2Z8XTBc5ya_Hig6RSX5Xnr9BDPyNCBttz3_c\",\"sig\":\"dtjENHaKwG6VZlGDOaW8yX9SxTtlQULeTWQTgreEi1eaP5-yC-fj5NuRCb9sbWfF2nBbxdRlLYXOObzeJD98Cw\",\"ts\":1797465600000,\"v\":1}],\"seed\":\"95FqGO3dibGtKFZbj36HCQ\"}"
+            }
+          ]
+        },
+        {
+          "name": "secrets.json",
+          "content": [
+            {
+              "text": "{\"key_backup_version\":\"3\",\"secrets\":{\"m.cross_signing.master\":\"KzMOcmHlBv/T+ep5EE7h95HGSgA4T+QYZQbJsKxF9Bo\",\"m.cross_signing.self_signing\":\"v22P53qmG4yjI4pfLKPkeY/GCS6sXjkS9OAHkECJj80\",\"m.cross_signing.user_signing\":\"M3AswHTRG7Iam8qHOG+9bLytf2TUUe70vDkFIAMNwuE\",\"m.megolm_backup.v1\":\"bqVnesKGK3OWB7a40wPc4v2RDFVoDQhOXA+VVlEWoNs\",\"org.usir.record_key\":\"9FVeDrWsQ9qns-zL4OD2rrBMSHHKOKumrADaHx9KLgY\"}}"
+            }
+          ]
+        }
+      ],
+      "result": "valid",
+      "user_id": "@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test",
+      "created_ts": 1797465600000,
+      "identity": "chain_broken",
+      "secrets": null,
+      "room_keys": 0,
+      "archive": {},
+      "unknown": {
+        "items": [],
+        "secrets": [],
+        "archive": []
+      },
+      "unreadable": {
+        "room_keys": 0,
+        "archive": 0
+      }
+    },
+    {
+      "id": "chain-with-the-root-seed",
+      "note": "The seed from before the rotation.",
+      "items": [
+        {
+          "name": "manifest.json",
+          "content": [
+            {
+              "text": "{\"created_ts\":1797465600000,\"user_id\":\"@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test\",\"v\":1}"
+            }
+          ]
+        },
+        {
+          "name": "identity.json",
+          "content": [
+            {
+              "text": "{\"chain\":[{\"ctx\":\"usir:key-rotation:v1\",\"new_key\":\"QYwUKV1zS2KbPQlch7AWEORTgP6UQJyJMl27fu6vT1A\",\"prev_key\":\"irH94j-2Z8XTBc5ya_Hig6RSX5Xnr9BDPyNCBttz3_c\",\"sig\":\"dtjENHaKwG6VZlGDOaW8yX9SxTtlQULeTWQTgreEi1eaP5-yC-fj5NuRCb9sbWfF2nBbxdRlLYXOObzeJD98Cw\",\"ts\":1797465600000,\"v\":1}],\"seed\":\"1g29SuWEyLi7tbv9tmRAMw\"}"
+            }
+          ]
+        },
+        {
+          "name": "secrets.json",
+          "content": [
+            {
+              "text": "{\"key_backup_version\":\"3\",\"secrets\":{\"m.cross_signing.master\":\"KzMOcmHlBv/T+ep5EE7h95HGSgA4T+QYZQbJsKxF9Bo\",\"m.cross_signing.self_signing\":\"v22P53qmG4yjI4pfLKPkeY/GCS6sXjkS9OAHkECJj80\",\"m.cross_signing.user_signing\":\"M3AswHTRG7Iam8qHOG+9bLytf2TUUe70vDkFIAMNwuE\",\"m.megolm_backup.v1\":\"bqVnesKGK3OWB7a40wPc4v2RDFVoDQhOXA+VVlEWoNs\",\"org.usir.record_key\":\"9FVeDrWsQ9qns-zL4OD2rrBMSHHKOKumrADaHx9KLgY\"}}"
+            }
+          ]
+        }
+      ],
+      "result": "valid",
+      "user_id": "@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test",
+      "created_ts": 1797465600000,
+      "identity": "chain_broken",
+      "secrets": null,
+      "room_keys": 0,
+      "archive": {},
+      "unknown": {
+        "items": [],
+        "secrets": [],
+        "archive": []
+      },
+      "unreadable": {
+        "room_keys": 0,
+        "archive": 0
+      }
+    },
+    {
+      "id": "chain-changed-signature",
+      "items": [
+        {
+          "name": "manifest.json",
+          "content": [
+            {
+              "text": "{\"created_ts\":1797465600000,\"user_id\":\"@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test\",\"v\":1}"
+            }
+          ]
+        },
+        {
+          "name": "identity.json",
+          "content": [
+            {
+              "text": "{\"chain\":[{\"ctx\":\"usir:key-rotation:v1\",\"new_key\":\"QYwUKV1zS2KbPQlch7AWEORTgP6UQJyJMl27fu6vT1A\",\"prev_key\":\"irH94j-2Z8XTBc5ya_Hig6RSX5Xnr9BDPyNCBttz3_c\",\"sig\":\"AtjENHaKwG6VZlGDOaW8yX9SxTtlQULeTWQTgreEi1eaP5-yC-fj5NuRCb9sbWfF2nBbxdRlLYXOObzeJD98Cw\",\"ts\":1797465600000,\"v\":1}],\"seed\":\"2DjYWFZJnyX8ko-wvB12KQ\"}"
+            }
+          ]
+        },
+        {
+          "name": "secrets.json",
+          "content": [
+            {
+              "text": "{\"key_backup_version\":\"3\",\"secrets\":{\"m.cross_signing.master\":\"KzMOcmHlBv/T+ep5EE7h95HGSgA4T+QYZQbJsKxF9Bo\",\"m.cross_signing.self_signing\":\"v22P53qmG4yjI4pfLKPkeY/GCS6sXjkS9OAHkECJj80\",\"m.cross_signing.user_signing\":\"M3AswHTRG7Iam8qHOG+9bLytf2TUUe70vDkFIAMNwuE\",\"m.megolm_backup.v1\":\"bqVnesKGK3OWB7a40wPc4v2RDFVoDQhOXA+VVlEWoNs\",\"org.usir.record_key\":\"9FVeDrWsQ9qns-zL4OD2rrBMSHHKOKumrADaHx9KLgY\"}}"
+            }
+          ]
+        }
+      ],
+      "result": "valid",
+      "user_id": "@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test",
+      "created_ts": 1797465600000,
+      "identity": "chain_bad_signature",
+      "secrets": null,
+      "room_keys": 0,
+      "archive": {},
+      "unknown": {
+        "items": [],
+        "secrets": [],
+        "archive": []
+      },
+      "unreadable": {
+        "room_keys": 0,
+        "archive": 0
+      }
+    },
+    {
+      "id": "chain-of-another-identity",
+      "items": [
+        {
+          "name": "manifest.json",
+          "content": [
+            {
+              "text": "{\"created_ts\":1797465600000,\"user_id\":\"@kdulr2yuqpbk5oapsgfmdcuocuqpc74au:hs1.usir.test\",\"v\":1}"
+            }
+          ]
+        },
+        {
+          "name": "identity.json",
+          "content": [
+            {
+              "text": "{\"chain\":[{\"ctx\":\"usir:key-rotation:v1\",\"new_key\":\"QYwUKV1zS2KbPQlch7AWEORTgP6UQJyJMl27fu6vT1A\",\"prev_key\":\"irH94j-2Z8XTBc5ya_Hig6RSX5Xnr9BDPyNCBttz3_c\",\"sig\":\"dtjENHaKwG6VZlGDOaW8yX9SxTtlQULeTWQTgreEi1eaP5-yC-fj5NuRCb9sbWfF2nBbxdRlLYXOObzeJD98Cw\",\"ts\":1797465600000,\"v\":1}],\"seed\":\"2DjYWFZJnyX8ko-wvB12KQ\"}"
+            }
+          ]
+        }
+      ],
+      "result": "valid",
+      "user_id": "@kdulr2yuqpbk5oapsgfmdcuocuqpc74au:hs1.usir.test",
+      "created_ts": 1797465600000,
+      "identity": "root_key_mismatch",
+      "secrets": [],
+      "room_keys": 0,
+      "archive": {},
+      "unknown": {
+        "items": [],
+        "secrets": [],
+        "archive": []
+      },
+      "unreadable": {
+        "room_keys": 0,
+        "archive": 0
+      }
+    },
+    {
+      "id": "chain-65",
+      "items": [
+        {
+          "name": "manifest.json",
+          "content": [
+            {
+              "text": "{\"created_ts\":1797465600000,\"user_id\":\"@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test\",\"v\":1}"
+            }
+          ]
+        },
+        {
+          "name": "identity.json",
+          "content": [
+            {
+              "text": "{\"chain\":[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],\"seed\":\"2DjYWFZJnyX8ko-wvB12KQ\"}"
+            }
+          ]
+        },
+        {
+          "name": "secrets.json",
+          "content": [
+            {
+              "text": "{\"key_backup_version\":\"3\",\"secrets\":{\"m.cross_signing.master\":\"KzMOcmHlBv/T+ep5EE7h95HGSgA4T+QYZQbJsKxF9Bo\",\"m.cross_signing.self_signing\":\"v22P53qmG4yjI4pfLKPkeY/GCS6sXjkS9OAHkECJj80\",\"m.cross_signing.user_signing\":\"M3AswHTRG7Iam8qHOG+9bLytf2TUUe70vDkFIAMNwuE\",\"m.megolm_backup.v1\":\"bqVnesKGK3OWB7a40wPc4v2RDFVoDQhOXA+VVlEWoNs\",\"org.usir.record_key\":\"9FVeDrWsQ9qns-zL4OD2rrBMSHHKOKumrADaHx9KLgY\"}}"
+            }
+          ]
+        }
+      ],
+      "result": "valid",
+      "user_id": "@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test",
+      "created_ts": 1797465600000,
+      "identity": "chain_too_long",
+      "secrets": null,
+      "room_keys": 0,
+      "archive": {},
+      "unknown": {
+        "items": [],
+        "secrets": [],
+        "archive": []
+      },
+      "unreadable": {
+        "room_keys": 0,
+        "archive": 0
+      }
+    },
+    {
+      "id": "identity-of-a-regular-account",
+      "items": [
+        {
+          "name": "manifest.json",
+          "content": [
+            {
+              "text": "{\"created_ts\":1797465600000,\"user_id\":\"@u"
+            },
+            {
+              "hex": "61",
+              "times": 16
+            },
+            {
+              "text": ":hs1.usir.test\",\"v\":1}"
+            }
+          ]
+        },
+        {
+          "name": "identity.json",
+          "content": [
+            {
+              "text": "{\"chain\":[],\"seed\":\"1g29SuWEyLi7tbv9tmRAMw\"}"
+            }
+          ]
+        }
+      ],
+      "result": "valid",
+      "user_id": "@uaaaaaaaaaaaaaaaa:hs1.usir.test",
+      "created_ts": 1797465600000,
+      "identity": "root_key_mismatch",
+      "secrets": [],
+      "room_keys": 0,
+      "archive": {},
+      "unknown": {
+        "items": [],
+        "secrets": [],
+        "archive": []
+      },
+      "unreadable": {
+        "room_keys": 0,
+        "archive": 0
+      }
+    },
+    {
+      "id": "chain-not-an-array",
+      "note": "Only this item is lost.",
+      "items": [
+        {
+          "name": "manifest.json",
+          "content": [
+            {
+              "text": "{\"created_ts\":1797465600000,\"user_id\":\"@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test\",\"v\":1}"
+            }
+          ]
+        },
+        {
+          "name": "identity.json",
+          "content": [
+            {
+              "text": "{\"chain\":{},\"seed\":\"1g29SuWEyLi7tbv9tmRAMw\"}"
+            }
+          ]
+        },
+        {
+          "name": "secrets.json",
+          "content": [
+            {
+              "text": "{\"key_backup_version\":\"3\",\"secrets\":{\"m.cross_signing.master\":\"KzMOcmHlBv/T+ep5EE7h95HGSgA4T+QYZQbJsKxF9Bo\",\"m.cross_signing.self_signing\":\"v22P53qmG4yjI4pfLKPkeY/GCS6sXjkS9OAHkECJj80\",\"m.cross_signing.user_signing\":\"M3AswHTRG7Iam8qHOG+9bLytf2TUUe70vDkFIAMNwuE\",\"m.megolm_backup.v1\":\"bqVnesKGK3OWB7a40wPc4v2RDFVoDQhOXA+VVlEWoNs\",\"org.usir.record_key\":\"9FVeDrWsQ9qns-zL4OD2rrBMSHHKOKumrADaHx9KLgY\"}}"
+            }
+          ]
+        }
+      ],
+      "result": "valid",
+      "user_id": "@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test",
+      "created_ts": 1797465600000,
+      "identity": "malformed",
+      "secrets": null,
+      "room_keys": 0,
+      "archive": {},
+      "unknown": {
+        "items": [],
+        "secrets": [],
+        "archive": []
+      },
+      "unreadable": {
+        "room_keys": 0,
+        "archive": 0
+      }
+    },
+    {
+      "id": "chain-missing",
+      "items": [
+        {
+          "name": "manifest.json",
+          "content": [
+            {
+              "text": "{\"created_ts\":1797465600000,\"user_id\":\"@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test\",\"v\":1}"
+            }
+          ]
+        },
+        {
+          "name": "identity.json",
+          "content": [
+            {
+              "text": "{\"seed\":\"1g29SuWEyLi7tbv9tmRAMw\"}"
+            }
+          ]
+        },
+        {
+          "name": "secrets.json",
+          "content": [
+            {
+              "text": "{\"key_backup_version\":\"3\",\"secrets\":{\"m.cross_signing.master\":\"KzMOcmHlBv/T+ep5EE7h95HGSgA4T+QYZQbJsKxF9Bo\",\"m.cross_signing.self_signing\":\"v22P53qmG4yjI4pfLKPkeY/GCS6sXjkS9OAHkECJj80\",\"m.cross_signing.user_signing\":\"M3AswHTRG7Iam8qHOG+9bLytf2TUUe70vDkFIAMNwuE\",\"m.megolm_backup.v1\":\"bqVnesKGK3OWB7a40wPc4v2RDFVoDQhOXA+VVlEWoNs\",\"org.usir.record_key\":\"9FVeDrWsQ9qns-zL4OD2rrBMSHHKOKumrADaHx9KLgY\"}}"
+            }
+          ]
+        }
+      ],
+      "result": "valid",
+      "user_id": "@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test",
+      "created_ts": 1797465600000,
+      "identity": "malformed",
+      "secrets": null,
+      "room_keys": 0,
+      "archive": {},
+      "unknown": {
+        "items": [],
+        "secrets": [],
+        "archive": []
+      },
+      "unreadable": {
+        "room_keys": 0,
+        "archive": 0
+      }
+    },
+    {
+      "id": "seed-short",
+      "items": [
+        {
+          "name": "manifest.json",
+          "content": [
+            {
+              "text": "{\"created_ts\":1797465600000,\"user_id\":\"@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test\",\"v\":1}"
+            }
+          ]
+        },
+        {
+          "name": "identity.json",
+          "content": [
+            {
+              "text": "{\"chain\":[],\"seed\":\"1g29SuWEyLi7tbv9tmRA\"}"
+            }
+          ]
+        },
+        {
+          "name": "secrets.json",
+          "content": [
+            {
+              "text": "{\"key_backup_version\":\"3\",\"secrets\":{\"m.cross_signing.master\":\"KzMOcmHlBv/T+ep5EE7h95HGSgA4T+QYZQbJsKxF9Bo\",\"m.cross_signing.self_signing\":\"v22P53qmG4yjI4pfLKPkeY/GCS6sXjkS9OAHkECJj80\",\"m.cross_signing.user_signing\":\"M3AswHTRG7Iam8qHOG+9bLytf2TUUe70vDkFIAMNwuE\",\"m.megolm_backup.v1\":\"bqVnesKGK3OWB7a40wPc4v2RDFVoDQhOXA+VVlEWoNs\",\"org.usir.record_key\":\"9FVeDrWsQ9qns-zL4OD2rrBMSHHKOKumrADaHx9KLgY\"}}"
+            }
+          ]
+        }
+      ],
+      "result": "valid",
+      "user_id": "@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test",
+      "created_ts": 1797465600000,
+      "identity": "malformed",
+      "secrets": null,
+      "room_keys": 0,
+      "archive": {},
+      "unknown": {
+        "items": [],
+        "secrets": [],
+        "archive": []
+      },
+      "unreadable": {
+        "room_keys": 0,
+        "archive": 0
+      }
+    },
+    {
+      "id": "seed-padded",
+      "items": [
+        {
+          "name": "manifest.json",
+          "content": [
+            {
+              "text": "{\"created_ts\":1797465600000,\"user_id\":\"@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test\",\"v\":1}"
+            }
+          ]
+        },
+        {
+          "name": "identity.json",
+          "content": [
+            {
+              "text": "{\"chain\":[],\"seed\":\"1g29SuWEyLi7tbv9tmRAMw==\"}"
+            }
+          ]
+        },
+        {
+          "name": "secrets.json",
+          "content": [
+            {
+              "text": "{\"key_backup_version\":\"3\",\"secrets\":{\"m.cross_signing.master\":\"KzMOcmHlBv/T+ep5EE7h95HGSgA4T+QYZQbJsKxF9Bo\",\"m.cross_signing.self_signing\":\"v22P53qmG4yjI4pfLKPkeY/GCS6sXjkS9OAHkECJj80\",\"m.cross_signing.user_signing\":\"M3AswHTRG7Iam8qHOG+9bLytf2TUUe70vDkFIAMNwuE\",\"m.megolm_backup.v1\":\"bqVnesKGK3OWB7a40wPc4v2RDFVoDQhOXA+VVlEWoNs\",\"org.usir.record_key\":\"9FVeDrWsQ9qns-zL4OD2rrBMSHHKOKumrADaHx9KLgY\"}}"
+            }
+          ]
+        }
+      ],
+      "result": "valid",
+      "user_id": "@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test",
+      "created_ts": 1797465600000,
+      "identity": "malformed",
+      "secrets": null,
+      "room_keys": 0,
+      "archive": {},
+      "unknown": {
+        "items": [],
+        "secrets": [],
+        "archive": []
+      },
+      "unreadable": {
+        "room_keys": 0,
+        "archive": 0
+      }
+    },
+    {
+      "id": "seed-missing",
+      "items": [
+        {
+          "name": "manifest.json",
+          "content": [
+            {
+              "text": "{\"created_ts\":1797465600000,\"user_id\":\"@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test\",\"v\":1}"
+            }
+          ]
+        },
+        {
+          "name": "identity.json",
+          "content": [
+            {
+              "text": "{\"chain\":[]}"
+            }
+          ]
+        },
+        {
+          "name": "secrets.json",
+          "content": [
+            {
+              "text": "{\"key_backup_version\":\"3\",\"secrets\":{\"m.cross_signing.master\":\"KzMOcmHlBv/T+ep5EE7h95HGSgA4T+QYZQbJsKxF9Bo\",\"m.cross_signing.self_signing\":\"v22P53qmG4yjI4pfLKPkeY/GCS6sXjkS9OAHkECJj80\",\"m.cross_signing.user_signing\":\"M3AswHTRG7Iam8qHOG+9bLytf2TUUe70vDkFIAMNwuE\",\"m.megolm_backup.v1\":\"bqVnesKGK3OWB7a40wPc4v2RDFVoDQhOXA+VVlEWoNs\",\"org.usir.record_key\":\"9FVeDrWsQ9qns-zL4OD2rrBMSHHKOKumrADaHx9KLgY\"}}"
+            }
+          ]
+        }
+      ],
+      "result": "valid",
+      "user_id": "@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test",
+      "created_ts": 1797465600000,
+      "identity": "malformed",
+      "secrets": null,
+      "room_keys": 0,
+      "archive": {},
+      "unknown": {
+        "items": [],
+        "secrets": [],
+        "archive": []
+      },
+      "unreadable": {
+        "room_keys": 0,
+        "archive": 0
+      }
+    },
+    {
+      "id": "seed-number",
+      "items": [
+        {
+          "name": "manifest.json",
+          "content": [
+            {
+              "text": "{\"created_ts\":1797465600000,\"user_id\":\"@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test\",\"v\":1}"
+            }
+          ]
+        },
+        {
+          "name": "identity.json",
+          "content": [
+            {
+              "text": "{\"chain\":[],\"seed\":1}"
+            }
+          ]
+        },
+        {
+          "name": "secrets.json",
+          "content": [
+            {
+              "text": "{\"key_backup_version\":\"3\",\"secrets\":{\"m.cross_signing.master\":\"KzMOcmHlBv/T+ep5EE7h95HGSgA4T+QYZQbJsKxF9Bo\",\"m.cross_signing.self_signing\":\"v22P53qmG4yjI4pfLKPkeY/GCS6sXjkS9OAHkECJj80\",\"m.cross_signing.user_signing\":\"M3AswHTRG7Iam8qHOG+9bLytf2TUUe70vDkFIAMNwuE\",\"m.megolm_backup.v1\":\"bqVnesKGK3OWB7a40wPc4v2RDFVoDQhOXA+VVlEWoNs\",\"org.usir.record_key\":\"9FVeDrWsQ9qns-zL4OD2rrBMSHHKOKumrADaHx9KLgY\"}}"
+            }
+          ]
+        }
+      ],
+      "result": "valid",
+      "user_id": "@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test",
+      "created_ts": 1797465600000,
+      "identity": "malformed",
+      "secrets": null,
+      "room_keys": 0,
+      "archive": {},
+      "unknown": {
+        "items": [],
+        "secrets": [],
+        "archive": []
+      },
+      "unreadable": {
+        "room_keys": 0,
+        "archive": 0
+      }
+    },
+    {
+      "id": "identity-not-json",
+      "items": [
+        {
+          "name": "manifest.json",
+          "content": [
+            {
+              "text": "{\"created_ts\":1797465600000,\"user_id\":\"@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test\",\"v\":1}"
+            }
+          ]
+        },
+        {
+          "name": "identity.json",
+          "content": [
+            {
+              "text": "seed"
+            }
+          ]
+        },
+        {
+          "name": "secrets.json",
+          "content": [
+            {
+              "text": "{\"key_backup_version\":\"3\",\"secrets\":{\"m.cross_signing.master\":\"KzMOcmHlBv/T+ep5EE7h95HGSgA4T+QYZQbJsKxF9Bo\",\"m.cross_signing.self_signing\":\"v22P53qmG4yjI4pfLKPkeY/GCS6sXjkS9OAHkECJj80\",\"m.cross_signing.user_signing\":\"M3AswHTRG7Iam8qHOG+9bLytf2TUUe70vDkFIAMNwuE\",\"m.megolm_backup.v1\":\"bqVnesKGK3OWB7a40wPc4v2RDFVoDQhOXA+VVlEWoNs\",\"org.usir.record_key\":\"9FVeDrWsQ9qns-zL4OD2rrBMSHHKOKumrADaHx9KLgY\"}}"
+            }
+          ]
+        }
+      ],
+      "result": "valid",
+      "user_id": "@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test",
+      "created_ts": 1797465600000,
+      "identity": "malformed",
+      "secrets": null,
+      "room_keys": 0,
+      "archive": {},
+      "unknown": {
+        "items": [],
+        "secrets": [],
+        "archive": []
+      },
+      "unreadable": {
+        "room_keys": 0,
+        "archive": 0
+      }
+    },
+    {
+      "id": "declaration-not-an-object",
+      "note": "Not used, and nothing else is lost.",
+      "items": [
+        {
+          "name": "manifest.json",
+          "content": [
+            {
+              "text": "{\"created_ts\":1797465600000,\"user_id\":\"@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test\",\"v\":1}"
+            }
+          ]
+        },
+        {
+          "name": "identity.json",
+          "content": [
+            {
+              "text": "{\"chain\":[],\"declaration\":\"x\",\"seed\":\"1g29SuWEyLi7tbv9tmRAMw\"}"
+            }
+          ]
+        },
+        {
+          "name": "secrets.json",
+          "content": [
+            {
+              "text": "{\"key_backup_version\":\"3\",\"secrets\":{\"m.cross_signing.master\":\"KzMOcmHlBv/T+ep5EE7h95HGSgA4T+QYZQbJsKxF9Bo\",\"m.cross_signing.self_signing\":\"v22P53qmG4yjI4pfLKPkeY/GCS6sXjkS9OAHkECJj80\",\"m.cross_signing.user_signing\":\"M3AswHTRG7Iam8qHOG+9bLytf2TUUe70vDkFIAMNwuE\",\"m.megolm_backup.v1\":\"bqVnesKGK3OWB7a40wPc4v2RDFVoDQhOXA+VVlEWoNs\",\"org.usir.record_key\":\"9FVeDrWsQ9qns-zL4OD2rrBMSHHKOKumrADaHx9KLgY\"}}"
+            }
+          ]
+        }
+      ],
+      "result": "valid",
+      "user_id": "@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test",
+      "created_ts": 1797465600000,
+      "identity": "valid",
+      "secrets": [
+        "m.cross_signing.master",
+        "m.cross_signing.self_signing",
+        "m.cross_signing.user_signing",
+        "m.megolm_backup.v1",
+        "org.usir.record_key"
+      ],
+      "room_keys": 0,
+      "archive": {},
+      "unknown": {
+        "items": [],
+        "secrets": [],
+        "archive": []
+      },
+      "unreadable": {
+        "room_keys": 0,
+        "archive": 0
+      }
+    },
+    {
+      "id": "identity-more-fields",
+      "items": [
+        {
+          "name": "manifest.json",
+          "content": [
+            {
+              "text": "{\"created_ts\":1797465600000,\"user_id\":\"@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test\",\"v\":1}"
+            }
+          ]
+        },
+        {
+          "name": "identity.json",
+          "content": [
+            {
+              "text": "{\"chain\":[],\"ext\":1,\"seed\":\"1g29SuWEyLi7tbv9tmRAMw\"}"
+            }
+          ]
+        },
+        {
+          "name": "secrets.json",
+          "content": [
+            {
+              "text": "{\"key_backup_version\":\"3\",\"secrets\":{\"m.cross_signing.master\":\"KzMOcmHlBv/T+ep5EE7h95HGSgA4T+QYZQbJsKxF9Bo\",\"m.cross_signing.self_signing\":\"v22P53qmG4yjI4pfLKPkeY/GCS6sXjkS9OAHkECJj80\",\"m.cross_signing.user_signing\":\"M3AswHTRG7Iam8qHOG+9bLytf2TUUe70vDkFIAMNwuE\",\"m.megolm_backup.v1\":\"bqVnesKGK3OWB7a40wPc4v2RDFVoDQhOXA+VVlEWoNs\",\"org.usir.record_key\":\"9FVeDrWsQ9qns-zL4OD2rrBMSHHKOKumrADaHx9KLgY\"}}"
+            }
+          ]
+        }
+      ],
+      "result": "valid",
+      "user_id": "@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test",
+      "created_ts": 1797465600000,
+      "identity": "valid",
+      "secrets": [
+        "m.cross_signing.master",
+        "m.cross_signing.self_signing",
+        "m.cross_signing.user_signing",
+        "m.megolm_backup.v1",
+        "org.usir.record_key"
+      ],
+      "room_keys": 0,
+      "archive": {},
+      "unknown": {
+        "items": [],
+        "secrets": [],
+        "archive": []
+      },
+      "unreadable": {
+        "room_keys": 0,
+        "archive": 0
+      }
+    },
+    {
+      "id": "secrets-without-a-seed",
+      "note": "A key identity: nobody can tell who wrote them.",
+      "items": [
+        {
+          "name": "manifest.json",
+          "content": [
+            {
+              "text": "{\"created_ts\":1797465600000,\"user_id\":\"@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test\",\"v\":1}"
+            }
+          ]
+        },
+        {
+          "name": "secrets.json",
+          "content": [
+            {
+              "text": "{\"key_backup_version\":\"3\",\"secrets\":{\"m.cross_signing.master\":\"KzMOcmHlBv/T+ep5EE7h95HGSgA4T+QYZQbJsKxF9Bo\",\"m.cross_signing.self_signing\":\"v22P53qmG4yjI4pfLKPkeY/GCS6sXjkS9OAHkECJj80\",\"m.cross_signing.user_signing\":\"M3AswHTRG7Iam8qHOG+9bLytf2TUUe70vDkFIAMNwuE\",\"m.megolm_backup.v1\":\"bqVnesKGK3OWB7a40wPc4v2RDFVoDQhOXA+VVlEWoNs\",\"org.usir.record_key\":\"9FVeDrWsQ9qns-zL4OD2rrBMSHHKOKumrADaHx9KLgY\"}}"
+            }
+          ]
+        }
+      ],
+      "result": "valid",
+      "user_id": "@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test",
+      "created_ts": 1797465600000,
+      "identity": null,
+      "secrets": null,
+      "room_keys": 0,
+      "archive": {},
+      "unknown": {
+        "items": [],
+        "secrets": [],
+        "archive": []
+      },
+      "unreadable": {
+        "room_keys": 0,
+        "archive": 0
+      }
+    },
+    {
+      "id": "empty-secrets-with-a-bad-seed",
+      "items": [
+        {
+          "name": "manifest.json",
+          "content": [
+            {
+              "text": "{\"created_ts\":1797465600000,\"user_id\":\"@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test\",\"v\":1}"
+            }
+          ]
+        },
+        {
+          "name": "identity.json",
+          "content": [
+            {
+              "text": "seed"
+            }
+          ]
+        },
+        {
+          "name": "secrets.json",
+          "content": [
+            {
+              "text": "{\"secrets\":{}}"
+            }
+          ]
+        }
+      ],
+      "result": "valid",
+      "user_id": "@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test",
+      "created_ts": 1797465600000,
+      "identity": "malformed",
+      "secrets": null,
+      "room_keys": 0,
+      "archive": {},
+      "unknown": {
+        "items": [],
+        "secrets": [],
+        "archive": []
+      },
+      "unreadable": {
+        "room_keys": 0,
+        "archive": 0
+      }
+    },
+    {
+      "id": "some-secrets",
+      "items": [
+        {
+          "name": "manifest.json",
+          "content": [
+            {
+              "text": "{\"created_ts\":1797465600000,\"user_id\":\"@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test\",\"v\":1}"
+            }
+          ]
+        },
+        {
+          "name": "identity.json",
+          "content": [
+            {
+              "text": "{\"chain\":[],\"seed\":\"1g29SuWEyLi7tbv9tmRAMw\"}"
+            }
+          ]
+        },
+        {
+          "name": "secrets.json",
+          "content": [
+            {
+              "text": "{\"secrets\":{\"org.usir.record_key\":\"9FVeDrWsQ9qns-zL4OD2rrBMSHHKOKumrADaHx9KLgY\"}}"
+            }
+          ]
+        },
+        {
+          "name": "archive/000001.jsonl",
+          "content": [
+            {
+              "text": "{\"setting\":{\"key\":\"privacy.never_use_server\",\"value\":true}}\n{\"record\":{\"key\":\"peer/dm-1\",\"module\":\"dm\",\"value\":\"e30\"}}\n{\"conversation\":{\"data\":{},\"id\":\"dm-1\",\"kind\":\"direct\",\"last_activity\":1797465600000,\"room_id\":\"!pR7tY1uI3oP5aS7dF9gH1jK3lZ5xC7vB9nM1qW3eR5t\"}}\n{\"unread\":{\"conversation\":\"dm-1\",\"count\":2}}\n{\"message\":{\"content\":{\"body\":\"你好 👋\",\"msgtype\":\"m.text\"},\"conversation\":\"dm-1\",\"event_id\":null,\"id\":\"m1\",\"sender\":\"@kdulr2yuqpbk5oapsgfmdcuocuqpc74au:hs1.usir.test\",\"timestamp\":1797465600001}}\n{\"message\":{\"content\":{\"body\":\"hello\",\"msgtype\":\"m.text\"},\"conversation\":\"dm-1\",\"event_id\":null,\"id\":\"m2\",\"sender\":\"@kdulr2yuqpbk5oapsgfmdcuocuqpc74au:hs1.usir.test\",\"timestamp\":1797465600002}}\n"
+            }
+          ]
+        }
+      ],
+      "result": "valid",
+      "user_id": "@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test",
+      "created_ts": 1797465600000,
+      "identity": "valid",
+      "secrets": [
+        "org.usir.record_key"
+      ],
+      "room_keys": 0,
+      "archive": {
+        "setting": 1,
+        "record": 1,
+        "conversation": 1,
+        "unread": 1,
+        "message": 2
+      },
+      "unknown": {
+        "items": [],
+        "secrets": [],
+        "archive": []
+      },
+      "unreadable": {
+        "room_keys": 0,
+        "archive": 0
+      }
+    },
+    {
+      "id": "no-secrets",
+      "items": [
+        {
+          "name": "manifest.json",
+          "content": [
+            {
+              "text": "{\"created_ts\":1797465600000,\"user_id\":\"@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test\",\"v\":1}"
+            }
+          ]
+        },
+        {
+          "name": "identity.json",
+          "content": [
+            {
+              "text": "{\"chain\":[],\"seed\":\"1g29SuWEyLi7tbv9tmRAMw\"}"
+            }
+          ]
+        },
+        {
+          "name": "secrets.json",
+          "content": [
+            {
+              "text": "{\"secrets\":{}}"
+            }
+          ]
+        },
+        {
+          "name": "archive/000001.jsonl",
+          "content": [
+            {
+              "text": "{\"setting\":{\"key\":\"privacy.never_use_server\",\"value\":true}}\n{\"record\":{\"key\":\"peer/dm-1\",\"module\":\"dm\",\"value\":\"e30\"}}\n{\"conversation\":{\"data\":{},\"id\":\"dm-1\",\"kind\":\"direct\",\"last_activity\":1797465600000,\"room_id\":\"!pR7tY1uI3oP5aS7dF9gH1jK3lZ5xC7vB9nM1qW3eR5t\"}}\n{\"unread\":{\"conversation\":\"dm-1\",\"count\":2}}\n{\"message\":{\"content\":{\"body\":\"你好 👋\",\"msgtype\":\"m.text\"},\"conversation\":\"dm-1\",\"event_id\":null,\"id\":\"m1\",\"sender\":\"@kdulr2yuqpbk5oapsgfmdcuocuqpc74au:hs1.usir.test\",\"timestamp\":1797465600001}}\n{\"message\":{\"content\":{\"body\":\"hello\",\"msgtype\":\"m.text\"},\"conversation\":\"dm-1\",\"event_id\":null,\"id\":\"m2\",\"sender\":\"@kdulr2yuqpbk5oapsgfmdcuocuqpc74au:hs1.usir.test\",\"timestamp\":1797465600002}}\n"
+            }
+          ]
+        }
+      ],
+      "result": "valid",
+      "user_id": "@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test",
+      "created_ts": 1797465600000,
+      "identity": "valid",
+      "secrets": [],
+      "room_keys": 0,
+      "archive": {
+        "setting": 1,
+        "record": 1,
+        "conversation": 1,
+        "unread": 1,
+        "message": 2
+      },
+      "unknown": {
+        "items": [],
+        "secrets": [],
+        "archive": []
+      },
+      "unreadable": {
+        "room_keys": 0,
+        "archive": 0
+      }
+    },
+    {
+      "id": "unknown-secret",
+      "items": [
+        {
+          "name": "manifest.json",
+          "content": [
+            {
+              "text": "{\"created_ts\":1797465600000,\"user_id\":\"@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test\",\"v\":1}"
+            }
+          ]
+        },
+        {
+          "name": "identity.json",
+          "content": [
+            {
+              "text": "{\"chain\":[],\"seed\":\"1g29SuWEyLi7tbv9tmRAMw\"}"
+            }
+          ]
+        },
+        {
+          "name": "secrets.json",
+          "content": [
+            {
+              "text": "{\"key_backup_version\":\"3\",\"secrets\":{\"m.cross_signing.master\":\"KzMOcmHlBv/T+ep5EE7h95HGSgA4T+QYZQbJsKxF9Bo\",\"m.cross_signing.self_signing\":\"v22P53qmG4yjI4pfLKPkeY/GCS6sXjkS9OAHkECJj80\",\"m.cross_signing.user_signing\":\"M3AswHTRG7Iam8qHOG+9bLytf2TUUe70vDkFIAMNwuE\",\"m.megolm_backup.v1\":\"bqVnesKGK3OWB7a40wPc4v2RDFVoDQhOXA+VVlEWoNs\",\"org.usir.later\":\"x\",\"org.usir.record_key\":\"9FVeDrWsQ9qns-zL4OD2rrBMSHHKOKumrADaHx9KLgY\"}}"
+            }
+          ]
+        },
+        {
+          "name": "archive/000001.jsonl",
+          "content": [
+            {
+              "text": "{\"setting\":{\"key\":\"privacy.never_use_server\",\"value\":true}}\n{\"record\":{\"key\":\"peer/dm-1\",\"module\":\"dm\",\"value\":\"e30\"}}\n{\"conversation\":{\"data\":{},\"id\":\"dm-1\",\"kind\":\"direct\",\"last_activity\":1797465600000,\"room_id\":\"!pR7tY1uI3oP5aS7dF9gH1jK3lZ5xC7vB9nM1qW3eR5t\"}}\n{\"unread\":{\"conversation\":\"dm-1\",\"count\":2}}\n{\"message\":{\"content\":{\"body\":\"你好 👋\",\"msgtype\":\"m.text\"},\"conversation\":\"dm-1\",\"event_id\":null,\"id\":\"m1\",\"sender\":\"@kdulr2yuqpbk5oapsgfmdcuocuqpc74au:hs1.usir.test\",\"timestamp\":1797465600001}}\n{\"message\":{\"content\":{\"body\":\"hello\",\"msgtype\":\"m.text\"},\"conversation\":\"dm-1\",\"event_id\":null,\"id\":\"m2\",\"sender\":\"@kdulr2yuqpbk5oapsgfmdcuocuqpc74au:hs1.usir.test\",\"timestamp\":1797465600002}}\n"
+            }
+          ]
+        }
+      ],
+      "result": "valid",
+      "user_id": "@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test",
+      "created_ts": 1797465600000,
+      "identity": "valid",
+      "secrets": [
+        "m.cross_signing.master",
+        "m.cross_signing.self_signing",
+        "m.cross_signing.user_signing",
+        "m.megolm_backup.v1",
+        "org.usir.record_key"
+      ],
+      "room_keys": 0,
+      "archive": {
+        "setting": 1,
+        "record": 1,
+        "conversation": 1,
+        "unread": 1,
+        "message": 2
+      },
+      "unknown": {
+        "items": [],
+        "secrets": [
+          "org.usir.later"
+        ],
+        "archive": []
+      },
+      "unreadable": {
+        "room_keys": 0,
+        "archive": 0
+      }
+    },
+    {
+      "id": "secret-not-a-string",
+      "note": "Only this item is lost.",
+      "items": [
+        {
+          "name": "manifest.json",
+          "content": [
+            {
+              "text": "{\"created_ts\":1797465600000,\"user_id\":\"@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test\",\"v\":1}"
+            }
+          ]
+        },
+        {
+          "name": "identity.json",
+          "content": [
+            {
+              "text": "{\"chain\":[],\"seed\":\"1g29SuWEyLi7tbv9tmRAMw\"}"
+            }
+          ]
+        },
+        {
+          "name": "secrets.json",
+          "content": [
+            {
+              "text": "{\"key_backup_version\":\"3\",\"secrets\":{\"m.cross_signing.master\":\"KzMOcmHlBv/T+ep5EE7h95HGSgA4T+QYZQbJsKxF9Bo\",\"m.cross_signing.self_signing\":\"v22P53qmG4yjI4pfLKPkeY/GCS6sXjkS9OAHkECJj80\",\"m.cross_signing.user_signing\":\"M3AswHTRG7Iam8qHOG+9bLytf2TUUe70vDkFIAMNwuE\",\"m.megolm_backup.v1\":1,\"org.usir.record_key\":\"9FVeDrWsQ9qns-zL4OD2rrBMSHHKOKumrADaHx9KLgY\"}}"
+            }
+          ]
+        },
+        {
+          "name": "archive/000001.jsonl",
+          "content": [
+            {
+              "text": "{\"setting\":{\"key\":\"privacy.never_use_server\",\"value\":true}}\n{\"record\":{\"key\":\"peer/dm-1\",\"module\":\"dm\",\"value\":\"e30\"}}\n{\"conversation\":{\"data\":{},\"id\":\"dm-1\",\"kind\":\"direct\",\"last_activity\":1797465600000,\"room_id\":\"!pR7tY1uI3oP5aS7dF9gH1jK3lZ5xC7vB9nM1qW3eR5t\"}}\n{\"unread\":{\"conversation\":\"dm-1\",\"count\":2}}\n{\"message\":{\"content\":{\"body\":\"你好 👋\",\"msgtype\":\"m.text\"},\"conversation\":\"dm-1\",\"event_id\":null,\"id\":\"m1\",\"sender\":\"@kdulr2yuqpbk5oapsgfmdcuocuqpc74au:hs1.usir.test\",\"timestamp\":1797465600001}}\n{\"message\":{\"content\":{\"body\":\"hello\",\"msgtype\":\"m.text\"},\"conversation\":\"dm-1\",\"event_id\":null,\"id\":\"m2\",\"sender\":\"@kdulr2yuqpbk5oapsgfmdcuocuqpc74au:hs1.usir.test\",\"timestamp\":1797465600002}}\n"
+            }
+          ]
+        }
+      ],
+      "result": "valid",
+      "user_id": "@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test",
+      "created_ts": 1797465600000,
+      "identity": "valid",
+      "secrets": null,
+      "room_keys": 0,
+      "archive": {
+        "setting": 1,
+        "record": 1,
+        "conversation": 1,
+        "unread": 1,
+        "message": 2
+      },
+      "unknown": {
+        "items": [],
+        "secrets": [],
+        "archive": []
+      },
+      "unreadable": {
+        "room_keys": 0,
+        "archive": 0
+      }
+    },
+    {
+      "id": "secrets-missing",
+      "items": [
+        {
+          "name": "manifest.json",
+          "content": [
+            {
+              "text": "{\"created_ts\":1797465600000,\"user_id\":\"@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test\",\"v\":1}"
+            }
+          ]
+        },
+        {
+          "name": "identity.json",
+          "content": [
+            {
+              "text": "{\"chain\":[],\"seed\":\"1g29SuWEyLi7tbv9tmRAMw\"}"
+            }
+          ]
+        },
+        {
+          "name": "secrets.json",
+          "content": [
+            {
+              "text": "{\"key_backup_version\":\"3\"}"
+            }
+          ]
+        },
+        {
+          "name": "archive/000001.jsonl",
+          "content": [
+            {
+              "text": "{\"setting\":{\"key\":\"privacy.never_use_server\",\"value\":true}}\n{\"record\":{\"key\":\"peer/dm-1\",\"module\":\"dm\",\"value\":\"e30\"}}\n{\"conversation\":{\"data\":{},\"id\":\"dm-1\",\"kind\":\"direct\",\"last_activity\":1797465600000,\"room_id\":\"!pR7tY1uI3oP5aS7dF9gH1jK3lZ5xC7vB9nM1qW3eR5t\"}}\n{\"unread\":{\"conversation\":\"dm-1\",\"count\":2}}\n{\"message\":{\"content\":{\"body\":\"你好 👋\",\"msgtype\":\"m.text\"},\"conversation\":\"dm-1\",\"event_id\":null,\"id\":\"m1\",\"sender\":\"@kdulr2yuqpbk5oapsgfmdcuocuqpc74au:hs1.usir.test\",\"timestamp\":1797465600001}}\n{\"message\":{\"content\":{\"body\":\"hello\",\"msgtype\":\"m.text\"},\"conversation\":\"dm-1\",\"event_id\":null,\"id\":\"m2\",\"sender\":\"@kdulr2yuqpbk5oapsgfmdcuocuqpc74au:hs1.usir.test\",\"timestamp\":1797465600002}}\n"
+            }
+          ]
+        }
+      ],
+      "result": "valid",
+      "user_id": "@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test",
+      "created_ts": 1797465600000,
+      "identity": "valid",
+      "secrets": null,
+      "room_keys": 0,
+      "archive": {
+        "setting": 1,
+        "record": 1,
+        "conversation": 1,
+        "unread": 1,
+        "message": 2
+      },
+      "unknown": {
+        "items": [],
+        "secrets": [],
+        "archive": []
+      },
+      "unreadable": {
+        "room_keys": 0,
+        "archive": 0
+      }
+    },
+    {
+      "id": "secrets-array",
+      "items": [
+        {
+          "name": "manifest.json",
+          "content": [
+            {
+              "text": "{\"created_ts\":1797465600000,\"user_id\":\"@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test\",\"v\":1}"
+            }
+          ]
+        },
+        {
+          "name": "identity.json",
+          "content": [
+            {
+              "text": "{\"chain\":[],\"seed\":\"1g29SuWEyLi7tbv9tmRAMw\"}"
+            }
+          ]
+        },
+        {
+          "name": "secrets.json",
+          "content": [
+            {
+              "text": "{\"secrets\":[]}"
+            }
+          ]
+        },
+        {
+          "name": "archive/000001.jsonl",
+          "content": [
+            {
+              "text": "{\"setting\":{\"key\":\"privacy.never_use_server\",\"value\":true}}\n{\"record\":{\"key\":\"peer/dm-1\",\"module\":\"dm\",\"value\":\"e30\"}}\n{\"conversation\":{\"data\":{},\"id\":\"dm-1\",\"kind\":\"direct\",\"last_activity\":1797465600000,\"room_id\":\"!pR7tY1uI3oP5aS7dF9gH1jK3lZ5xC7vB9nM1qW3eR5t\"}}\n{\"unread\":{\"conversation\":\"dm-1\",\"count\":2}}\n{\"message\":{\"content\":{\"body\":\"你好 👋\",\"msgtype\":\"m.text\"},\"conversation\":\"dm-1\",\"event_id\":null,\"id\":\"m1\",\"sender\":\"@kdulr2yuqpbk5oapsgfmdcuocuqpc74au:hs1.usir.test\",\"timestamp\":1797465600001}}\n{\"message\":{\"content\":{\"body\":\"hello\",\"msgtype\":\"m.text\"},\"conversation\":\"dm-1\",\"event_id\":null,\"id\":\"m2\",\"sender\":\"@kdulr2yuqpbk5oapsgfmdcuocuqpc74au:hs1.usir.test\",\"timestamp\":1797465600002}}\n"
+            }
+          ]
+        }
+      ],
+      "result": "valid",
+      "user_id": "@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test",
+      "created_ts": 1797465600000,
+      "identity": "valid",
+      "secrets": null,
+      "room_keys": 0,
+      "archive": {
+        "setting": 1,
+        "record": 1,
+        "conversation": 1,
+        "unread": 1,
+        "message": 2
+      },
+      "unknown": {
+        "items": [],
+        "secrets": [],
+        "archive": []
+      },
+      "unreadable": {
+        "room_keys": 0,
+        "archive": 0
+      }
+    },
+    {
+      "id": "key-backup-version-number",
+      "items": [
+        {
+          "name": "manifest.json",
+          "content": [
+            {
+              "text": "{\"created_ts\":1797465600000,\"user_id\":\"@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test\",\"v\":1}"
+            }
+          ]
+        },
+        {
+          "name": "identity.json",
+          "content": [
+            {
+              "text": "{\"chain\":[],\"seed\":\"1g29SuWEyLi7tbv9tmRAMw\"}"
+            }
+          ]
+        },
+        {
+          "name": "secrets.json",
+          "content": [
+            {
+              "text": "{\"key_backup_version\":3,\"secrets\":{\"m.cross_signing.master\":\"KzMOcmHlBv/T+ep5EE7h95HGSgA4T+QYZQbJsKxF9Bo\",\"m.cross_signing.self_signing\":\"v22P53qmG4yjI4pfLKPkeY/GCS6sXjkS9OAHkECJj80\",\"m.cross_signing.user_signing\":\"M3AswHTRG7Iam8qHOG+9bLytf2TUUe70vDkFIAMNwuE\",\"m.megolm_backup.v1\":\"bqVnesKGK3OWB7a40wPc4v2RDFVoDQhOXA+VVlEWoNs\",\"org.usir.record_key\":\"9FVeDrWsQ9qns-zL4OD2rrBMSHHKOKumrADaHx9KLgY\"}}"
+            }
+          ]
+        },
+        {
+          "name": "archive/000001.jsonl",
+          "content": [
+            {
+              "text": "{\"setting\":{\"key\":\"privacy.never_use_server\",\"value\":true}}\n{\"record\":{\"key\":\"peer/dm-1\",\"module\":\"dm\",\"value\":\"e30\"}}\n{\"conversation\":{\"data\":{},\"id\":\"dm-1\",\"kind\":\"direct\",\"last_activity\":1797465600000,\"room_id\":\"!pR7tY1uI3oP5aS7dF9gH1jK3lZ5xC7vB9nM1qW3eR5t\"}}\n{\"unread\":{\"conversation\":\"dm-1\",\"count\":2}}\n{\"message\":{\"content\":{\"body\":\"你好 👋\",\"msgtype\":\"m.text\"},\"conversation\":\"dm-1\",\"event_id\":null,\"id\":\"m1\",\"sender\":\"@kdulr2yuqpbk5oapsgfmdcuocuqpc74au:hs1.usir.test\",\"timestamp\":1797465600001}}\n{\"message\":{\"content\":{\"body\":\"hello\",\"msgtype\":\"m.text\"},\"conversation\":\"dm-1\",\"event_id\":null,\"id\":\"m2\",\"sender\":\"@kdulr2yuqpbk5oapsgfmdcuocuqpc74au:hs1.usir.test\",\"timestamp\":1797465600002}}\n"
+            }
+          ]
+        }
+      ],
+      "result": "valid",
+      "user_id": "@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test",
+      "created_ts": 1797465600000,
+      "identity": "valid",
+      "secrets": null,
+      "room_keys": 0,
+      "archive": {
+        "setting": 1,
+        "record": 1,
+        "conversation": 1,
+        "unread": 1,
+        "message": 2
+      },
+      "unknown": {
+        "items": [],
+        "secrets": [],
+        "archive": []
+      },
+      "unreadable": {
+        "room_keys": 0,
+        "archive": 0
+      }
+    },
+    {
+      "id": "key-backup-version-empty",
+      "items": [
+        {
+          "name": "manifest.json",
+          "content": [
+            {
+              "text": "{\"created_ts\":1797465600000,\"user_id\":\"@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test\",\"v\":1}"
+            }
+          ]
+        },
+        {
+          "name": "identity.json",
+          "content": [
+            {
+              "text": "{\"chain\":[],\"seed\":\"1g29SuWEyLi7tbv9tmRAMw\"}"
+            }
+          ]
+        },
+        {
+          "name": "secrets.json",
+          "content": [
+            {
+              "text": "{\"key_backup_version\":\"\",\"secrets\":{\"m.cross_signing.master\":\"KzMOcmHlBv/T+ep5EE7h95HGSgA4T+QYZQbJsKxF9Bo\",\"m.cross_signing.self_signing\":\"v22P53qmG4yjI4pfLKPkeY/GCS6sXjkS9OAHkECJj80\",\"m.cross_signing.user_signing\":\"M3AswHTRG7Iam8qHOG+9bLytf2TUUe70vDkFIAMNwuE\",\"m.megolm_backup.v1\":\"bqVnesKGK3OWB7a40wPc4v2RDFVoDQhOXA+VVlEWoNs\",\"org.usir.record_key\":\"9FVeDrWsQ9qns-zL4OD2rrBMSHHKOKumrADaHx9KLgY\"}}"
+            }
+          ]
+        },
+        {
+          "name": "archive/000001.jsonl",
+          "content": [
+            {
+              "text": "{\"setting\":{\"key\":\"privacy.never_use_server\",\"value\":true}}\n{\"record\":{\"key\":\"peer/dm-1\",\"module\":\"dm\",\"value\":\"e30\"}}\n{\"conversation\":{\"data\":{},\"id\":\"dm-1\",\"kind\":\"direct\",\"last_activity\":1797465600000,\"room_id\":\"!pR7tY1uI3oP5aS7dF9gH1jK3lZ5xC7vB9nM1qW3eR5t\"}}\n{\"unread\":{\"conversation\":\"dm-1\",\"count\":2}}\n{\"message\":{\"content\":{\"body\":\"你好 👋\",\"msgtype\":\"m.text\"},\"conversation\":\"dm-1\",\"event_id\":null,\"id\":\"m1\",\"sender\":\"@kdulr2yuqpbk5oapsgfmdcuocuqpc74au:hs1.usir.test\",\"timestamp\":1797465600001}}\n{\"message\":{\"content\":{\"body\":\"hello\",\"msgtype\":\"m.text\"},\"conversation\":\"dm-1\",\"event_id\":null,\"id\":\"m2\",\"sender\":\"@kdulr2yuqpbk5oapsgfmdcuocuqpc74au:hs1.usir.test\",\"timestamp\":1797465600002}}\n"
+            }
+          ]
+        }
+      ],
+      "result": "valid",
+      "user_id": "@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test",
+      "created_ts": 1797465600000,
+      "identity": "valid",
+      "secrets": null,
+      "room_keys": 0,
+      "archive": {
+        "setting": 1,
+        "record": 1,
+        "conversation": 1,
+        "unread": 1,
+        "message": 2
+      },
+      "unknown": {
+        "items": [],
+        "secrets": [],
+        "archive": []
+      },
+      "unreadable": {
+        "room_keys": 0,
+        "archive": 0
+      }
+    },
+    {
+      "id": "secrets-not-json",
+      "items": [
+        {
+          "name": "manifest.json",
+          "content": [
+            {
+              "text": "{\"created_ts\":1797465600000,\"user_id\":\"@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test\",\"v\":1}"
+            }
+          ]
+        },
+        {
+          "name": "identity.json",
+          "content": [
+            {
+              "text": "{\"chain\":[],\"seed\":\"1g29SuWEyLi7tbv9tmRAMw\"}"
+            }
+          ]
+        },
+        {
+          "name": "secrets.json",
+          "content": [
+            {
+              "text": "{"
+            }
+          ]
+        },
+        {
+          "name": "archive/000001.jsonl",
+          "content": [
+            {
+              "text": "{\"setting\":{\"key\":\"privacy.never_use_server\",\"value\":true}}\n{\"record\":{\"key\":\"peer/dm-1\",\"module\":\"dm\",\"value\":\"e30\"}}\n{\"conversation\":{\"data\":{},\"id\":\"dm-1\",\"kind\":\"direct\",\"last_activity\":1797465600000,\"room_id\":\"!pR7tY1uI3oP5aS7dF9gH1jK3lZ5xC7vB9nM1qW3eR5t\"}}\n{\"unread\":{\"conversation\":\"dm-1\",\"count\":2}}\n{\"message\":{\"content\":{\"body\":\"你好 👋\",\"msgtype\":\"m.text\"},\"conversation\":\"dm-1\",\"event_id\":null,\"id\":\"m1\",\"sender\":\"@kdulr2yuqpbk5oapsgfmdcuocuqpc74au:hs1.usir.test\",\"timestamp\":1797465600001}}\n{\"message\":{\"content\":{\"body\":\"hello\",\"msgtype\":\"m.text\"},\"conversation\":\"dm-1\",\"event_id\":null,\"id\":\"m2\",\"sender\":\"@kdulr2yuqpbk5oapsgfmdcuocuqpc74au:hs1.usir.test\",\"timestamp\":1797465600002}}\n"
+            }
+          ]
+        }
+      ],
+      "result": "valid",
+      "user_id": "@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test",
+      "created_ts": 1797465600000,
+      "identity": "valid",
+      "secrets": null,
+      "room_keys": 0,
+      "archive": {
+        "setting": 1,
+        "record": 1,
+        "conversation": 1,
+        "unread": 1,
+        "message": 2
+      },
+      "unknown": {
+        "items": [],
+        "secrets": [],
+        "archive": []
+      },
+      "unreadable": {
+        "room_keys": 0,
+        "archive": 0
+      }
+    },
+    {
+      "id": "item-of-8-mib",
+      "note": "The most a known item holds.",
+      "items": [
+        {
+          "name": "manifest.json",
+          "content": [
+            {
+              "text": "{\"created_ts\":1797465600000,\"user_id\":\"@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test\",\"v\":1}"
+            }
+          ]
+        },
+        {
+          "name": "archive/000001.jsonl",
+          "content": [
+            {
+              "text": "{\"setting\":{\"key\":\""
+            },
+            {
+              "hex": "6b",
+              "times": 8388575
+            },
+            {
+              "text": "\",\"value\":1}}\n"
+            }
+          ]
+        }
+      ],
+      "result": "valid",
+      "user_id": "@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test",
+      "created_ts": 1797465600000,
+      "identity": null,
+      "secrets": [],
+      "room_keys": 0,
+      "archive": {
+        "setting": 1
+      },
+      "unknown": {
+        "items": [],
+        "secrets": [],
+        "archive": []
+      },
+      "unreadable": {
+        "room_keys": 0,
+        "archive": 0
+      }
+    },
+    {
+      "id": "item-over-8-mib",
+      "items": [
+        {
+          "name": "manifest.json",
+          "content": [
+            {
+              "text": "{\"created_ts\":1797465600000,\"user_id\":\"@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test\",\"v\":1}"
+            }
+          ]
+        },
+        {
+          "name": "archive/000001.jsonl",
+          "content": [
+            {
+              "text": "{\"setting\":{\"key\":\""
+            },
+            {
+              "hex": "6b",
+              "times": 8388576
+            },
+            {
+              "text": "\",\"value\":1}}\n"
+            }
+          ]
+        }
+      ],
+      "result": "malformed"
+    },
+    {
+      "id": "unknown-item-over-8-mib",
+      "note": "Skipped like any other.",
+      "items": [
+        {
+          "name": "manifest.json",
+          "content": [
+            {
+              "text": "{\"created_ts\":1797465600000,\"user_id\":\"@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test\",\"v\":1}"
+            }
+          ]
+        },
+        {
+          "name": "attachments/1",
+          "content": [
+            {
+              "hex": "00",
+              "times": 8388609
+            }
+          ]
+        }
+      ],
+      "result": "valid",
+      "user_id": "@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test",
+      "created_ts": 1797465600000,
+      "identity": null,
+      "secrets": [],
+      "room_keys": 0,
+      "archive": {},
+      "unknown": {
+        "items": [
+          "attachments/1"
+        ],
+        "secrets": [],
+        "archive": []
+      },
+      "unreadable": {
+        "room_keys": 0,
+        "archive": 0
+      }
+    },
+    {
+      "id": "room-key-lines",
+      "note": "Three lines are lost.",
+      "items": [
+        {
+          "name": "manifest.json",
+          "content": [
+            {
+              "text": "{\"created_ts\":1797465600000,\"user_id\":\"@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test\",\"v\":1}"
+            }
+          ]
+        },
+        {
+          "name": "room-keys/000001.jsonl",
+          "content": [
+            {
+              "text": "{\"algorithm\":\"m.megolm.v1.aes-sha2\",\"forwarding_curve25519_key_chain\":[],\"room_id\":\"!pR7tY1uI3oP5aS7dF9gH1jK3lZ5xC7vB9nM1qW3eR5t\",\"sender_claimed_keys\":{\"ed25519\":\"KKpT8rFiuZbEqL28D0dla71ijCsu8nzxOpr3DDxSHgg\"},\"sender_key\":\"dORwF8rUsvuSYTOZwqEZMk-wx9M17BsldHDlsk0P4eo\",\"session_id\":\"4reLVkgc0vXsb4WTXSTEAW_CkuA1uVa5iYt1DBtxjfE\",\"session_key\":\"AaqnMv75rst_xdMlRuCiN7QHiHvGzPFxyiQCX7s0W841no7Zpfhykj_xz3MiZO_EJWIQ-BgDmUMXGPBU1JW3Yt_bo_lPw6WUyTeNu-wLMeyZpt7QaEUPpMXSIqr5UT8atJY8XGNw-k4o0UdBgb8Sx7r-qBHbdZp3Nf6LHB1BcDX-1lCCdIAwO-18ddwhEsS5nXCZtifRWv34uqFh_-Jalf4Lwy_V\"}\n[]\n{\n\n{\"algorithm\":\"m.megolm.v1.aes-sha2\",\"forwarding_curve25519_key_chain\":[],\"room_id\":\"!pR7tY1uI3oP5aS7dF9gH1jK3lZ5xC7vB9nM1qW3eR5t\",\"sender_claimed_keys\":{\"ed25519\":\"KKpT8rFiuZbEqL28D0dla71ijCsu8nzxOpr3DDxSHgg\"},\"sender_key\":\"dORwF8rUsvuSYTOZwqEZMk-wx9M17BsldHDlsk0P4eo\",\"session_id\":\"4reLVkgc0vXsb4WTXSTEAW_CkuA1uVa5iYt1DBtxjfE\",\"session_key\":\"AaqnMv75rst_xdMlRuCiN7QHiHvGzPFxyiQCX7s0W841no7Zpfhykj_xz3MiZO_EJWIQ-BgDmUMXGPBU1JW3Yt_bo_lPw6WUyTeNu-wLMeyZpt7QaEUPpMXSIqr5UT8atJY8XGNw-k4o0UdBgb8Sx7r-qBHbdZp3Nf6LHB1BcDX-1lCCdIAwO-18ddwhEsS5nXCZtifRWv34uqFh_-Jalf4Lwy_V\"}\n"
+            }
+          ]
+        }
+      ],
+      "result": "valid",
+      "user_id": "@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test",
+      "created_ts": 1797465600000,
+      "identity": null,
+      "secrets": [],
+      "room_keys": 2,
+      "archive": {},
+      "unknown": {
+        "items": [],
+        "secrets": [],
+        "archive": []
+      },
+      "unreadable": {
+        "room_keys": 3,
+        "archive": 0
+      }
+    },
+    {
+      "id": "no-lines",
+      "items": [
+        {
+          "name": "manifest.json",
+          "content": [
+            {
+              "text": "{\"created_ts\":1797465600000,\"user_id\":\"@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test\",\"v\":1}"
+            }
+          ]
+        },
+        {
+          "name": "room-keys/000001.jsonl",
+          "content": []
+        },
+        {
+          "name": "archive/000001.jsonl",
+          "content": []
+        }
+      ],
+      "result": "valid",
+      "user_id": "@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test",
+      "created_ts": 1797465600000,
+      "identity": null,
+      "secrets": [],
+      "room_keys": 0,
+      "archive": {},
+      "unknown": {
+        "items": [],
+        "secrets": [],
+        "archive": []
+      },
+      "unreadable": {
+        "room_keys": 0,
+        "archive": 0
+      }
+    },
+    {
+      "id": "last-line-without-a-newline",
+      "note": "Read all the same.",
+      "items": [
+        {
+          "name": "manifest.json",
+          "content": [
+            {
+              "text": "{\"created_ts\":1797465600000,\"user_id\":\"@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test\",\"v\":1}"
+            }
+          ]
+        },
+        {
+          "name": "archive/000001.jsonl",
+          "content": [
+            {
+              "text": "{\"setting\":{\"key\":\"privacy.never_use_server\",\"value\":true}}\n{\"record\":{\"key\":\"peer/dm-1\",\"module\":\"dm\",\"value\":\"e30\"}}"
+            }
+          ]
+        }
+      ],
+      "result": "valid",
+      "user_id": "@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test",
+      "created_ts": 1797465600000,
+      "identity": null,
+      "secrets": [],
+      "room_keys": 0,
+      "archive": {
+        "setting": 1,
+        "record": 1
+      },
+      "unknown": {
+        "items": [],
+        "secrets": [],
+        "archive": []
+      },
+      "unreadable": {
+        "room_keys": 0,
+        "archive": 0
+      }
+    },
+    {
+      "id": "line-not-utf-8",
+      "items": [
+        {
+          "name": "manifest.json",
+          "content": [
+            {
+              "text": "{\"created_ts\":1797465600000,\"user_id\":\"@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test\",\"v\":1}"
+            }
+          ]
+        },
+        {
+          "name": "archive/000001.jsonl",
+          "content": [
+            {
+              "hex": "7b2273657474696e67223a7b226b6579223a22707269766163792e6e657665725f7573655f736572766572222c2276616c7565223a747275657d7d0a7b2273657474696e67223a7b226b6579223a22ff222c2276616c7565223a317d7d0a7b227265636f7264223a7b226b6579223a22706565722f646d2d31222c226d6f64756c65223a22646d222c2276616c7565223a22653330227d7d0a"
+            }
+          ]
+        }
+      ],
+      "result": "valid",
+      "user_id": "@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test",
+      "created_ts": 1797465600000,
+      "identity": null,
+      "secrets": [],
+      "room_keys": 0,
+      "archive": {
+        "setting": 1,
+        "record": 1
+      },
+      "unknown": {
+        "items": [],
+        "secrets": [],
+        "archive": []
+      },
+      "unreadable": {
+        "room_keys": 0,
+        "archive": 1
+      }
+    },
+    {
+      "id": "line-127-deep",
+      "note": "The deepest line that is read.",
+      "items": [
+        {
+          "name": "manifest.json",
+          "content": [
+            {
+              "text": "{\"created_ts\":1797465600000,\"user_id\":\"@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test\",\"v\":1}"
+            }
+          ]
+        },
+        {
+          "name": "archive/000001.jsonl",
+          "content": [
+            {
+              "text": "{\"conversation\":{\"data\":{},\"id\":\"dm-1\",\"kind\":\"direct\",\"last_activity\":1797465600000,\"room_id\":\"!pR7tY1uI3oP5aS7dF9gH1jK3lZ5xC7vB9nM1qW3eR5t\"}}\n{\"message\":{\"content\":{\"body\":\"deep\",\"msgtype\":\"m.text\",\"x\":"
+            },
+            {
+              "hex": "5b",
+              "times": 124
+            },
+            {
+              "text": "0"
+            },
+            {
+              "hex": "5d",
+              "times": 124
+            },
+            {
+              "text": "},\"conversation\":\"dm-1\",\"event_id\":null,\"id\":\"m1\",\"sender\":\"@kdulr2yuqpbk5oapsgfmdcuocuqpc74au:hs1.usir.test\",\"timestamp\":1797465600001}}\n"
+            }
+          ]
+        }
+      ],
+      "result": "valid",
+      "user_id": "@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test",
+      "created_ts": 1797465600000,
+      "identity": null,
+      "secrets": [],
+      "room_keys": 0,
+      "archive": {
+        "conversation": 1,
+        "message": 1
+      },
+      "unknown": {
+        "items": [],
+        "secrets": [],
+        "archive": []
+      },
+      "unreadable": {
+        "room_keys": 0,
+        "archive": 0
+      }
+    },
+    {
+      "id": "line-128-deep",
+      "note": "The sender of a message decides how deep it is. Only this line is lost.",
+      "items": [
+        {
+          "name": "manifest.json",
+          "content": [
+            {
+              "text": "{\"created_ts\":1797465600000,\"user_id\":\"@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test\",\"v\":1}"
+            }
+          ]
+        },
+        {
+          "name": "archive/000001.jsonl",
+          "content": [
+            {
+              "text": "{\"conversation\":{\"data\":{},\"id\":\"dm-1\",\"kind\":\"direct\",\"last_activity\":1797465600000,\"room_id\":\"!pR7tY1uI3oP5aS7dF9gH1jK3lZ5xC7vB9nM1qW3eR5t\"}}\n{\"message\":{\"content\":{\"body\":\"deep\",\"msgtype\":\"m.text\",\"x\":"
+            },
+            {
+              "hex": "5b",
+              "times": 125
+            },
+            {
+              "text": "0"
+            },
+            {
+              "hex": "5d",
+              "times": 125
+            },
+            {
+              "text": "},\"conversation\":\"dm-1\",\"event_id\":null,\"id\":\"m1\",\"sender\":\"@kdulr2yuqpbk5oapsgfmdcuocuqpc74au:hs1.usir.test\",\"timestamp\":1797465600001}}\n{\"unread\":{\"conversation\":\"dm-1\",\"count\":2}}\n"
+            }
+          ]
+        }
+      ],
+      "result": "valid",
+      "user_id": "@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test",
+      "created_ts": 1797465600000,
+      "identity": null,
+      "secrets": [],
+      "room_keys": 0,
+      "archive": {
+        "conversation": 1,
+        "unread": 1
+      },
+      "unknown": {
+        "items": [],
+        "secrets": [],
+        "archive": []
+      },
+      "unreadable": {
+        "room_keys": 0,
+        "archive": 1
+      }
+    },
+    {
+      "id": "line-with-two-keys",
+      "items": [
+        {
+          "name": "manifest.json",
+          "content": [
+            {
+              "text": "{\"created_ts\":1797465600000,\"user_id\":\"@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test\",\"v\":1}"
+            }
+          ]
+        },
+        {
+          "name": "archive/000001.jsonl",
+          "content": [
+            {
+              "text": "{\"record\":{\"key\":\"peer/dm-1\",\"module\":\"dm\",\"value\":\"e30\"},\"setting\":{\"key\":\"privacy.never_use_server\",\"value\":true}}\n{\"record\":{\"key\":\"peer/dm-1\",\"module\":\"dm\",\"value\":\"e30\"}}\n"
+            }
+          ]
+        }
+      ],
+      "result": "valid",
+      "user_id": "@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test",
+      "created_ts": 1797465600000,
+      "identity": null,
+      "secrets": [],
+      "room_keys": 0,
+      "archive": {
+        "record": 1
+      },
+      "unknown": {
+        "items": [],
+        "secrets": [],
+        "archive": []
+      },
+      "unreadable": {
+        "room_keys": 0,
+        "archive": 1
+      }
+    },
+    {
+      "id": "line-without-a-key",
+      "items": [
+        {
+          "name": "manifest.json",
+          "content": [
+            {
+              "text": "{\"created_ts\":1797465600000,\"user_id\":\"@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test\",\"v\":1}"
+            }
+          ]
+        },
+        {
+          "name": "archive/000001.jsonl",
+          "content": [
+            {
+              "text": "{}\n{\"record\":{\"key\":\"peer/dm-1\",\"module\":\"dm\",\"value\":\"e30\"}}\n"
+            }
+          ]
+        }
+      ],
+      "result": "valid",
+      "user_id": "@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test",
+      "created_ts": 1797465600000,
+      "identity": null,
+      "secrets": [],
+      "room_keys": 0,
+      "archive": {
+        "record": 1
+      },
+      "unknown": {
+        "items": [],
+        "secrets": [],
+        "archive": []
+      },
+      "unreadable": {
+        "room_keys": 0,
+        "archive": 1
+      }
+    },
+    {
+      "id": "unknown-kinds",
+      "note": "Skipped, and named to the user.",
+      "items": [
+        {
+          "name": "manifest.json",
+          "content": [
+            {
+              "text": "{\"created_ts\":1797465600000,\"user_id\":\"@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test\",\"v\":1}"
+            }
+          ]
+        },
+        {
+          "name": "archive/000001.jsonl",
+          "content": [
+            {
+              "text": "{\"poll\":{\"id\":\"p1\"}}\n{\"setting\":{\"key\":\"privacy.never_use_server\",\"value\":true}}\n{\"sticker\":5}\n{\"poll\":{}}\n"
+            }
+          ]
+        }
+      ],
+      "result": "valid",
+      "user_id": "@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test",
+      "created_ts": 1797465600000,
+      "identity": null,
+      "secrets": [],
+      "room_keys": 0,
+      "archive": {
+        "setting": 1
+      },
+      "unknown": {
+        "items": [],
+        "secrets": [],
+        "archive": [
+          "poll",
+          "sticker"
+        ]
+      },
+      "unreadable": {
+        "room_keys": 0,
+        "archive": 0
+      }
+    },
+    {
+      "id": "value-not-an-object",
+      "items": [
+        {
+          "name": "manifest.json",
+          "content": [
+            {
+              "text": "{\"created_ts\":1797465600000,\"user_id\":\"@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test\",\"v\":1}"
+            }
+          ]
+        },
+        {
+          "name": "archive/000001.jsonl",
+          "content": [
+            {
+              "text": "{\"setting\":1}\n{\"record\":[]}\n{\"conversation\":\"dm-1\"}\n{\"setting\":{\"key\":\"privacy.never_use_server\",\"value\":true}}\n"
+            }
+          ]
+        }
+      ],
+      "result": "valid",
+      "user_id": "@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test",
+      "created_ts": 1797465600000,
+      "identity": null,
+      "secrets": [],
+      "room_keys": 0,
+      "archive": {
+        "setting": 1
+      },
+      "unknown": {
+        "items": [],
+        "secrets": [],
+        "archive": []
+      },
+      "unreadable": {
+        "room_keys": 0,
+        "archive": 3
+      }
+    },
+    {
+      "id": "two-conversations",
+      "items": [
+        {
+          "name": "manifest.json",
+          "content": [
+            {
+              "text": "{\"created_ts\":1797465600000,\"user_id\":\"@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test\",\"v\":1}"
+            }
+          ]
+        },
+        {
+          "name": "archive/000001.jsonl",
+          "content": [
+            {
+              "text": "{\"conversation\":{\"data\":{},\"id\":\"dm-1\",\"kind\":\"direct\",\"last_activity\":1797465600000,\"room_id\":\"!pR7tY1uI3oP5aS7dF9gH1jK3lZ5xC7vB9nM1qW3eR5t\"}}\n{\"message\":{\"content\":{\"body\":\"a\",\"msgtype\":\"m.text\"},\"conversation\":\"dm-1\",\"event_id\":null,\"id\":\"m1\",\"sender\":\"@kdulr2yuqpbk5oapsgfmdcuocuqpc74au:hs1.usir.test\",\"timestamp\":1797465600001}}\n{\"conversation\":{\"data\":{},\"id\":\"channel-1\",\"kind\":\"channel\",\"last_activity\":1797379200000,\"room_id\":null}}\n{\"message\":{\"content\":{\"body\":\"b\",\"msgtype\":\"m.text\"},\"conversation\":\"channel-1\",\"event_id\":null,\"id\":\"m2\",\"sender\":\"@kdulr2yuqpbk5oapsgfmdcuocuqpc74au:hs1.usir.test\",\"timestamp\":1797465600002}}\n"
+            }
+          ]
+        }
+      ],
+      "result": "valid",
+      "user_id": "@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test",
+      "created_ts": 1797465600000,
+      "identity": null,
+      "secrets": [],
+      "room_keys": 0,
+      "archive": {
+        "conversation": 2,
+        "message": 2
+      },
+      "unknown": {
+        "items": [],
+        "secrets": [],
+        "archive": []
+      },
+      "unreadable": {
+        "room_keys": 0,
+        "archive": 0
+      }
+    },
+    {
+      "id": "message-before-its-conversation",
+      "items": [
+        {
+          "name": "manifest.json",
+          "content": [
+            {
+              "text": "{\"created_ts\":1797465600000,\"user_id\":\"@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test\",\"v\":1}"
+            }
+          ]
+        },
+        {
+          "name": "archive/000001.jsonl",
+          "content": [
+            {
+              "text": "{\"message\":{\"content\":{\"body\":\"a\",\"msgtype\":\"m.text\"},\"conversation\":\"dm-1\",\"event_id\":null,\"id\":\"m1\",\"sender\":\"@kdulr2yuqpbk5oapsgfmdcuocuqpc74au:hs1.usir.test\",\"timestamp\":1797465600001}}\n{\"conversation\":{\"data\":{},\"id\":\"dm-1\",\"kind\":\"direct\",\"last_activity\":1797465600000,\"room_id\":\"!pR7tY1uI3oP5aS7dF9gH1jK3lZ5xC7vB9nM1qW3eR5t\"}}\n{\"message\":{\"content\":{\"body\":\"b\",\"msgtype\":\"m.text\"},\"conversation\":\"dm-1\",\"event_id\":null,\"id\":\"m2\",\"sender\":\"@kdulr2yuqpbk5oapsgfmdcuocuqpc74au:hs1.usir.test\",\"timestamp\":1797465600002}}\n"
+            }
+          ]
+        }
+      ],
+      "result": "valid",
+      "user_id": "@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test",
+      "created_ts": 1797465600000,
+      "identity": null,
+      "secrets": [],
+      "room_keys": 0,
+      "archive": {
+        "conversation": 1,
+        "message": 1
+      },
+      "unknown": {
+        "items": [],
+        "secrets": [],
+        "archive": []
+      },
+      "unreadable": {
+        "room_keys": 0,
+        "archive": 1
+      }
+    },
+    {
+      "id": "message-of-an-earlier-conversation",
+      "items": [
+        {
+          "name": "manifest.json",
+          "content": [
+            {
+              "text": "{\"created_ts\":1797465600000,\"user_id\":\"@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test\",\"v\":1}"
+            }
+          ]
+        },
+        {
+          "name": "archive/000001.jsonl",
+          "content": [
+            {
+              "text": "{\"conversation\":{\"data\":{},\"id\":\"dm-1\",\"kind\":\"direct\",\"last_activity\":1797465600000,\"room_id\":\"!pR7tY1uI3oP5aS7dF9gH1jK3lZ5xC7vB9nM1qW3eR5t\"}}\n{\"conversation\":{\"data\":{},\"id\":\"channel-1\",\"kind\":\"channel\",\"last_activity\":1797379200000,\"room_id\":null}}\n{\"message\":{\"content\":{\"body\":\"a\",\"msgtype\":\"m.text\"},\"conversation\":\"dm-1\",\"event_id\":null,\"id\":\"m1\",\"sender\":\"@kdulr2yuqpbk5oapsgfmdcuocuqpc74au:hs1.usir.test\",\"timestamp\":1797465600001}}\n{\"unread\":{\"conversation\":\"dm-1\",\"count\":2}}\n"
+            }
+          ]
+        }
+      ],
+      "result": "valid",
+      "user_id": "@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test",
+      "created_ts": 1797465600000,
+      "identity": null,
+      "secrets": [],
+      "room_keys": 0,
+      "archive": {
+        "conversation": 2
+      },
+      "unknown": {
+        "items": [],
+        "secrets": [],
+        "archive": []
+      },
+      "unreadable": {
+        "room_keys": 0,
+        "archive": 2
+      }
+    },
+    {
+      "id": "message-without-a-conversation",
+      "items": [
+        {
+          "name": "manifest.json",
+          "content": [
+            {
+              "text": "{\"created_ts\":1797465600000,\"user_id\":\"@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test\",\"v\":1}"
+            }
+          ]
+        },
+        {
+          "name": "archive/000001.jsonl",
+          "content": [
+            {
+              "text": "{\"conversation\":{\"data\":{},\"id\":\"dm-1\",\"kind\":\"direct\",\"last_activity\":1797465600000,\"room_id\":\"!pR7tY1uI3oP5aS7dF9gH1jK3lZ5xC7vB9nM1qW3eR5t\"}}\n{\"message\":{\"id\":\"m1\"}}\n{\"unread\":{\"count\":1}}\n"
+            }
+          ]
+        }
+      ],
+      "result": "valid",
+      "user_id": "@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test",
+      "created_ts": 1797465600000,
+      "identity": null,
+      "secrets": [],
+      "room_keys": 0,
+      "archive": {
+        "conversation": 1
+      },
+      "unknown": {
+        "items": [],
+        "secrets": [],
+        "archive": []
+      },
+      "unreadable": {
+        "room_keys": 0,
+        "archive": 2
+      }
+    },
+    {
+      "id": "conversation-without-an-id",
+      "items": [
+        {
+          "name": "manifest.json",
+          "content": [
+            {
+              "text": "{\"created_ts\":1797465600000,\"user_id\":\"@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test\",\"v\":1}"
+            }
+          ]
+        },
+        {
+          "name": "archive/000001.jsonl",
+          "content": [
+            {
+              "text": "{\"conversation\":{\"kind\":\"direct\"}}\n{\"message\":{\"content\":{\"body\":\"a\",\"msgtype\":\"m.text\"},\"conversation\":\"dm-1\",\"event_id\":null,\"id\":\"m1\",\"sender\":\"@kdulr2yuqpbk5oapsgfmdcuocuqpc74au:hs1.usir.test\",\"timestamp\":1797465600001}}\n{\"setting\":{\"key\":\"privacy.never_use_server\",\"value\":true}}\n"
+            }
+          ]
+        }
+      ],
+      "result": "valid",
+      "user_id": "@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test",
+      "created_ts": 1797465600000,
+      "identity": null,
+      "secrets": [],
+      "room_keys": 0,
+      "archive": {
+        "setting": 1
+      },
+      "unknown": {
+        "items": [],
+        "secrets": [],
+        "archive": []
+      },
+      "unreadable": {
+        "room_keys": 0,
+        "archive": 2
+      }
+    },
+    {
+      "id": "settings-anywhere",
+      "note": "Only messages and unread counts depend on their place.",
+      "items": [
+        {
+          "name": "manifest.json",
+          "content": [
+            {
+              "text": "{\"created_ts\":1797465600000,\"user_id\":\"@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test\",\"v\":1}"
+            }
+          ]
+        },
+        {
+          "name": "archive/000001.jsonl",
+          "content": [
+            {
+              "text": "{\"conversation\":{\"data\":{},\"id\":\"dm-1\",\"kind\":\"direct\",\"last_activity\":1797465600000,\"room_id\":\"!pR7tY1uI3oP5aS7dF9gH1jK3lZ5xC7vB9nM1qW3eR5t\"}}\n{\"setting\":{\"key\":\"privacy.never_use_server\",\"value\":true}}\n{\"message\":{\"content\":{\"body\":\"a\",\"msgtype\":\"m.text\"},\"conversation\":\"dm-1\",\"event_id\":null,\"id\":\"m1\",\"sender\":\"@kdulr2yuqpbk5oapsgfmdcuocuqpc74au:hs1.usir.test\",\"timestamp\":1797465600001}}\n{\"record\":{\"key\":\"peer/dm-1\",\"module\":\"dm\",\"value\":\"e30\"}}\n"
+            }
+          ]
+        }
+      ],
+      "result": "valid",
+      "user_id": "@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test",
+      "created_ts": 1797465600000,
+      "identity": null,
+      "secrets": [],
+      "room_keys": 0,
+      "archive": {
+        "conversation": 1,
+        "setting": 1,
+        "message": 1,
+        "record": 1
+      },
+      "unknown": {
+        "items": [],
+        "secrets": [],
+        "archive": []
+      },
+      "unreadable": {
+        "room_keys": 0,
+        "archive": 0
+      }
+    }
+  ]
+}

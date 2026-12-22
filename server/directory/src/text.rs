@@ -26,6 +26,12 @@ pub const MAX_PREFIX_CHARS: usize = 20;
 /// Longer query strings are cut to this many tokens.
 pub const MAX_QUERY_TOKENS: usize = 32;
 
+/// Whether the database can keep a string: PostgreSQL has no U+0000, neither in
+/// text nor in JSONB.
+pub fn is_storable(s: &str) -> bool {
+    !s.contains('\0')
+}
+
 /// NFKC and lowercase.
 pub fn normalize(s: &str) -> String {
     s.nfkc().flat_map(char::to_lowercase).collect()

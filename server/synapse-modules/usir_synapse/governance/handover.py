@@ -74,7 +74,6 @@ from usir_synapse.governance.evidence import (
     Sealed,
     check_evidence,
     compact,
-    is_text,
 )
 from usir_synapse.governance.guard import MEMBER
 from usir_synapse.governance.megolm import MegolmError, MessageKey
@@ -93,6 +92,7 @@ from usir_synapse.governance.reports import (
     parse_target,
 )
 from usir_synapse.governance.servers import valid_server_name
+from usir_synapse.governance.texts import is_text
 
 if TYPE_CHECKING:
     from usir_synapse.common.migrations import DatabaseRunner

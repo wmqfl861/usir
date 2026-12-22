@@ -114,6 +114,9 @@ unicode-normalization = "0.1.26"
 # usir-sealed-v1 (sealed-record.md): XChaCha20-Poly1305, already in the lock
 # file through vodozemac (hpke) with these features.
 chacha20poly1305 = { version = "0.11.0", default-features = false, features = ["alloc", "zeroize"] }
+# The passwords of backup files and key files (backup.md, key-file.md): Argon2id.
+# The same RustCrypto versions as the rest of the lock file; one lane, no threads.
+argon2 = { version = "0.6.0", default-features = false, features = ["zeroize"] }
 
 # Tests only.
 tempfile = "3.27.0"
@@ -150,6 +153,11 @@ opt-level = 3
 opt-level = 3
 
 [profile.dev.package.pbkdf2]
+opt-level = 3
+
+# A backup file derives its key with Argon2id over 128 MiB
+# (usir-security/src/password.rs): 4.4 s unoptimized, 0.4 s with this.
+[profile.dev.package.argon2]
 opt-level = 3
 
 [profile.release]
