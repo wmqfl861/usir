@@ -2,8 +2,8 @@
 
 //! What the client makes of a homeserver's answers, against a small server
 //! in the test: no request is retried inside, errors keep the server's code,
-//! with a code of our own only for a refused restricted join, and a room
-//! created encrypted stays encrypted whatever the server says.
+//! with a code of our own only for a refused restricted join, and no message
+//! leaves in the clear because the server hides that a room is encrypted.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -14,8 +14,8 @@ use std::thread;
 use serde_json::json;
 use usir_matrix::{MatrixClient, MatrixConfig};
 use usir_types::error::codes::{M_FORBIDDEN, M_LIMIT_EXCEEDED};
-use usir_types::matrix::{CreateRoom, Session, codes};
-use usir_types::{DeviceId, ErrorKind, MatrixGateway, RoomId, UserId, UsirError};
+use usir_types::matrix::{CreateRoom, KeyRule, Session, codes};
+use usir_types::{DeviceId, ErrorKind, MasterKey, MatrixGateway, RoomId, UserId, UsirError};
 
 const VERSIONS: &str =
     r#"{"versions":["v1.1","v1.2","v1.3","v1.4","v1.5","v1.6","v1.7","v1.8","v1.9","v1.10","v1.11","v1.12"]}"#;
@@ -178,37 +178,68 @@ fn restricted_joins_have_their_own_code() {
     });
 }
 
-/// The server creates the room and then claims that it has no
-/// `m.room.encryption`: the room stays encrypted on this device, which asked
-/// for it, and no message leaves in the clear (RUSTSEC-2026-0704). The key
-/// rule check, which only encrypted rooms get, shows that it is.
+/// A server that creates and joins rooms but shows no `m.room.encryption`
+/// for any; it counts the messages sent.
+fn hiding_encryption() -> TestServer {
+    TestServer::new(
+        Arc::new(|request: &str| {
+            if request.contains("/createRoom") || request.contains("/join") {
+                (200, r#"{"room_id":"!room:example.org"}"#)
+            } else {
+                (404, r#"{"errcode":"M_NOT_FOUND","error":"Not found"}"#)
+            }
+        }),
+        "/send/",
+    )
+}
+
+async fn refused(client: &MatrixClient, room: &RoomId) -> UsirError {
+    client
+        .send_message(room, "m.room.message", json!({ "msgtype": "m.text", "body": "hello" }))
+        .await
+        .expect_err("a message that must not go out")
+}
+
+/// A room that this device created encrypted stays encrypted here whatever
+/// the server says (RUSTSEC-2026-0704): even the rule for rooms in the clear
+/// sends nothing.
 #[test]
 fn rooms_created_encrypted_never_send_in_the_clear() {
     usir_testkit::block_on(async {
-        let server = TestServer::new(
-            Arc::new(|request: &str| {
-                if request.contains("/createRoom") {
-                    (200, r#"{"room_id":"!room:example.org"}"#)
-                } else {
-                    (404, r#"{"errcode":"M_NOT_FOUND","error":"Not found"}"#)
-                }
-            }),
-            "/send/",
-        );
+        let server = hiding_encryption();
         let dir = tempfile::tempdir().expect("temporary directory");
         let client = client(&server, &dir).await;
-        let room = client
-            .create_room(CreateRoom {
-                encrypted: true,
-                ..CreateRoom::default()
-            })
+        let request = CreateRoom {
+            encrypted: true,
+            ..CreateRoom::default()
+        };
+        let room = client.create_room(request).await.expect("create the room");
+        client
+            .set_key_rule(&room, KeyRule::Unencrypted)
             .await
-            .expect("create the room");
-        let err = client
-            .send_message(&room, "m.room.message", json!({ "msgtype": "m.text", "body": "hello" }))
-            .await
-            .expect_err("no key rule yet");
-        assert_eq!(err.code, codes::KEY_RULE_MISSING);
+            .expect("set the rule");
+        assert_eq!(refused(&client, &room).await.code, codes::KEY_RULE_MISSING);
+        assert_eq!(server.requests(), 0, "nothing was sent");
+    });
+}
+
+/// A room that somebody else created counts as unencrypted when the server
+/// says so, and then nothing goes out in a direct chat.
+#[test]
+fn direct_chats_joined_without_encryption_send_nothing() {
+    usir_testkit::block_on(async {
+        let server = hiding_encryption();
+        let dir = tempfile::tempdir().expect("temporary directory");
+        let client = client(&server, &dir).await;
+        let room = RoomId::new("!room:example.org");
+        client.join(&room).await.expect("join the room");
+        assert_eq!(refused(&client, &room).await.code, codes::KEY_RULE_MISSING);
+        let rule = KeyRule::Direct {
+            peer: UserId::new("@bob:example.org"),
+            master_key: MasterKey::new("bWFzdGVyIGtleSBvZiBib2I"),
+        };
+        client.set_key_rule(&room, rule).await.expect("set the rule");
+        assert_eq!(refused(&client, &room).await.code, codes::ROOM_NOT_ENCRYPTED);
         assert_eq!(server.requests(), 0, "nothing was sent");
     });
 }

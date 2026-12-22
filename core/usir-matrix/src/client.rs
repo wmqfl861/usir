@@ -51,8 +51,8 @@ use usir_types::crypto::{
 };
 use usir_types::error::codes;
 use usir_types::matrix::{
-    CreateRoom, DeviceInfo, DeviceTarget, KeyRule, KeyRuleAlert, Member, Membership, RoomEvent, Session, StateEvent,
-    SyncItem, ToDeviceReport, codes as matrix_codes,
+    CreateRoom, DeviceInfo, DeviceTarget, KeyRule, KeyRuleAlert, Member, Membership, NEVER_ENCRYPTED_TYPES, RoomEvent,
+    Session, StateEvent, SyncItem, ToDeviceReport, codes as matrix_codes,
 };
 use usir_types::{
     Clock, CryptoGateway, DeviceId, ErrorKind, EventId, MatrixGateway, Result, RoomId, SecretBytes, Timestamp, UserId,
@@ -455,8 +455,8 @@ impl MatrixClient {
     }
 
     /// Fails unless a message in the encrypted `room` can go out under its
-    /// key rule: the room has one and, in a direct chat, the peer has the
-    /// registered master key. [`KeyRules::check_outbound`] checks again
+    /// key rule: the rule has recipients and, in a direct chat, the peer has
+    /// the registered master key. [`KeyRules::check_outbound`] checks again
     /// while the room key is being shared.
     async fn check_key_rule(&self, room: &Room) -> Result<()> {
         match self.rules.recipients(room.room_id()) {
@@ -940,6 +940,7 @@ impl MatrixGateway for MatrixClient {
         let own_user = self.own_user()?;
         let sdk_room = self.room(room)?;
         let recipients = match &rule {
+            KeyRule::Unencrypted => None,
             KeyRule::Community => {
                 let create = sdk_room.create_content().ok_or_else(|| {
                     UsirError::new(
@@ -953,7 +954,7 @@ impl MatrixGateway for MatrixClient {
                 let creators = std::iter::once(create.creator)
                     .chain(create.additional_creators)
                     .collect();
-                Recipients::AllBut(creators)
+                Some(Recipients::AllBut(creators))
             }
             KeyRule::Direct { peer, master_key } => {
                 let peer = parse_user(peer)?;
@@ -962,10 +963,10 @@ impl MatrixGateway for MatrixClient {
                         "the peer of a direct chat is the account itself",
                     ));
                 }
-                Recipients::Peer {
+                Some(Recipients::Peer {
                     peer,
                     master_key: master_key.as_str().to_owned(),
-                }
+                })
             }
         };
         self.rules.set(sdk_room.room_id().to_owned(), rule, recipients);
@@ -988,6 +989,9 @@ impl MatrixGateway for MatrixClient {
 
     async fn send_message(&self, room: &RoomId, event_type: &str, content: Value) -> Result<EventId> {
         let room = self.room(room)?;
+        let Some(rule) = self.rules.rule(room.room_id()) else {
+            return Err(refusal_error(Refusal::NoRule));
+        };
         let encrypted = room
             .latest_encryption_state()
             .await
@@ -995,6 +999,17 @@ impl MatrixGateway for MatrixClient {
             .is_encrypted();
         if encrypted {
             self.check_key_rule(&room).await?;
+            if NEVER_ENCRYPTED_TYPES.contains(&event_type) {
+                return Err(UsirError::invalid_input(format!(
+                    "{event_type} would go out in the clear in an encrypted room"
+                )));
+            }
+        } else if rule != KeyRule::Unencrypted {
+            return Err(UsirError::new(
+                ErrorKind::Conflict,
+                matrix_codes::ROOM_NOT_ENCRYPTED,
+                "the server shows no encryption for a room that must be encrypted",
+            ));
         }
         // A refusal left over from an earlier send says nothing about this one.
         self.rules.take_refusal(room.room_id());

@@ -10,8 +10,8 @@
 //! 1. It lists the accounts of the room with the state store's
 //!    `get_user_ids`. [`KeyRules::narrow`] keeps only the recipients of the
 //!    rule: in a community room every member but its creators, in a direct
-//!    chat the account itself and the peer, without a rule the account
-//!    itself.
+//!    chat the account itself and the peer, without a rule or with
+//!    [`KeyRule::Unencrypted`] the account itself.
 //! 2. It picks the devices of those accounts, encrypts the room key for each
 //!    of them and stores the outbound room key together with the to-device
 //!    messages waiting to carry it; only then does it hand those messages
@@ -23,6 +23,12 @@
 //! The second check reads the peer's identity after the SDK picked the
 //! devices, so a master key that the server swaps in while a message is
 //! being sent cannot slip through between the two steps.
+//!
+//! Whether a message is encrypted at all is checked before the SDK gets it
+//! (`send_message` in [`crate::client`]), because the SDK sends in the clear
+//! wherever the server shows no `m.room.encryption`. Nothing can change
+//! between that check and the SDK's own: once a room counts as encrypted
+//! there, it stays so.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
@@ -91,7 +97,8 @@ impl std::error::Error for Refusal {}
 #[derive(Debug, Default)]
 pub(crate) struct KeyRules {
     own_user: RwLock<Option<OwnedUserId>>,
-    rooms: RwLock<HashMap<OwnedRoomId, (KeyRule, Recipients)>>,
+    /// A rule without recipients is [`KeyRule::Unencrypted`].
+    rooms: RwLock<HashMap<OwnedRoomId, (KeyRule, Option<Recipients>)>>,
     /// The last refusal of each room, until the sender takes it.
     refusals: Mutex<HashMap<OwnedRoomId, Refusal>>,
 }
@@ -107,7 +114,7 @@ impl KeyRules {
     }
 
     /// Sets the rule of `room`, replacing an earlier one.
-    pub(crate) fn set(&self, room: OwnedRoomId, rule: KeyRule, recipients: Recipients) {
+    pub(crate) fn set(&self, room: OwnedRoomId, rule: KeyRule, recipients: Option<Recipients>) {
         write(&self.rooms).insert(room, (rule, recipients));
     }
 
@@ -116,16 +123,19 @@ impl KeyRules {
         read(&self.rooms).get(room).map(|(rule, _)| rule.clone())
     }
 
-    /// The recipients of `room`'s rule.
+    /// The recipients of `room`'s rule; `None` without a rule and with
+    /// [`KeyRule::Unencrypted`].
     pub(crate) fn recipients(&self, room: &RoomId) -> Option<Recipients> {
-        read(&self.rooms).get(room).map(|(_, recipients)| recipients.clone())
+        read(&self.rooms)
+            .get(room)
+            .and_then(|(_, recipients)| recipients.clone())
     }
 
-    /// Every room with a rule, with its recipients.
+    /// Every room whose rule has recipients, with them.
     pub(crate) fn all(&self) -> Vec<(OwnedRoomId, Recipients)> {
         read(&self.rooms)
             .iter()
-            .map(|(room, (_, recipients))| (room.clone(), recipients.clone()))
+            .filter_map(|(room, (_, recipients))| Some((room.clone(), recipients.clone()?)))
             .collect()
     }
 
@@ -298,7 +308,7 @@ mod tests {
     }
 
     fn community(rules: &KeyRules) {
-        rules.set(room(), KeyRule::Community, Recipients::AllBut([service()].into()));
+        rules.set(room(), KeyRule::Community, Some(Recipients::AllBut([service()].into())));
     }
 
     fn direct(rules: &KeyRules) {
@@ -310,7 +320,7 @@ mod tests {
             peer: bob(),
             master_key: "registered".to_owned(),
         };
-        rules.set(room(), rule, recipients);
+        rules.set(room(), rule, Some(recipients));
     }
 
     /// An outbound room key of `room()` with one to-device message waiting
@@ -426,7 +436,7 @@ mod tests {
             peer: bob(),
             master_key: master_key.to_owned(),
         };
-        rules.set(room(), rule, recipients);
+        rules.set(room(), rule, Some(recipients));
     }
 
     async fn refused(rules: &KeyRules, store: &DynCryptoStore, device: &str) -> Option<Refusal> {
@@ -485,6 +495,21 @@ mod tests {
         assert!(rules.check_outbound(&[session], store().as_ref()).await.is_err());
         assert_eq!(rules.take_refusal(&room()), Some(Refusal::NoRule));
         assert_eq!(rules.take_refusal(&room()), None, "taken once");
+    }
+
+    /// A room that is meant to be unencrypted has no room key to share.
+    #[tokio::test]
+    async fn unencrypted_rooms_share_no_room_keys() {
+        let rules = rules();
+        rules.set(room(), KeyRule::Unencrypted, None);
+        assert_eq!(rules.rule(&room()), Some(KeyRule::Unencrypted));
+        assert_eq!(rules.recipients(&room()), None);
+        assert_eq!(rules.all(), []);
+        assert_eq!(rules.narrow(&room(), vec![alice(), bob()]), vec![alice()]);
+        assert_eq!(
+            refused(&rules, store().as_ref(), "BOBDEVICE").await,
+            Some(Refusal::NoRule)
+        );
     }
 
     #[tokio::test]
