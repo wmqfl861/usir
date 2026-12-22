@@ -240,6 +240,23 @@ def test_a_remote_admins_mute_of_the_owner_is_rejected_and_undone() -> None:
     assert server.api.room(rooms["general"]).content(plan.PL)["users"][grace] == -1
 
 
+def test_a_mute_of_nobody_is_emptied_once() -> None:
+    server = start_server()
+    space_id = server.create_community("owner")
+    channels(server, space_id)
+    frank = "@frank:hs2.usir.test"
+    server.api.remote(frank, frank, space_id, "join")
+    write(server, OWNER, space_id, ev.ROLES, {"v": 1, "admins": [frank]})
+    server.settle()
+    until = server.api.clock.now_ms + 3_600_000
+    server.api.remote_state(frank, space_id, ev.MUTE, "nobody", {"v": 1, "until_ts": until})
+    server.settle()
+    assert server.api.room(space_id).content(ev.MUTE, "nobody") == {}
+    member_join(server, space_id, "grace")  # another pass
+    server.settle()
+    assert server.api.state_calls.count((space_id, ev.MUTE, "nobody")) == 1
+
+
 def test_a_mute_ends_when_its_target_becomes_admin() -> None:
     server = start_server()
     space_id = server.create_community("owner")

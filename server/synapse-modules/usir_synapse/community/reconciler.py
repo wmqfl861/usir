@@ -434,13 +434,8 @@ class Reconciler:
             if key[0] not in ev.DESIRED_TYPES:
                 continue
             row = accepted.get(key)
-            if row is None:
-                content = rules.neutral_content(key[0])
-            elif row.event_id == event.event_id and row.content == plain(event.content):
-                continue
-            else:
-                content = row.content
-            if content is not None:
+            content = row.content if row else rules.neutral_content(key[0])
+            if content is not None and content != plain(event.content):
                 await self._send_state(space_id, *key, content)
 
     # -- 2. channels ----------------------------------------------------------
