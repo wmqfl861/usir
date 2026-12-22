@@ -184,10 +184,18 @@ class DmRules:
             if not self.rules().rooms or await self._api.is_user_admin(user_id):
                 return NOT_SPAM  # admins reach this only by upgrading a room
             return callback_rejection(USIR_DM_TEMPLATE_REQUIRED)
-        if not self._ctx.policy.server_allowed(server_of(config["invite"][0])):
-            # Before the room exists: refused at the invite, it would stay behind.
+        # Before the room exists: refused at the invite, it would stay behind.
+        other = server_of(config["invite"][0])
+        if not self._ctx.policy.server_allowed(other):
             return callback_rejection(USIR_GOVERNANCE_SERVER_BLOCKED)
-        return await self._request_refusal(user_id) or NOT_SPAM
+        if refusal := await self._request_refusal(user_id):
+            return refusal
+        # A server met for the first time is asked what it is. The invite would ask it
+        # anyway. How often an account can make this server ask others is bounded by
+        # Synapse's own limit on creating rooms (rc_room_creation), which comes first.
+        if not await self._ctx.policy.server_allowed_now(other):
+            return callback_rejection(USIR_GOVERNANCE_SERVER_BLOCKED)
+        return NOT_SPAM
 
     async def user_may_invite(self, inviter: str, invitee: str, room_id: str) -> Any:
         if self._exempt(inviter) or await self.classify(room_id) is None:
