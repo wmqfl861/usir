@@ -800,7 +800,8 @@ fn halves_that_wait_are_limited_in_number_and_time() {
     }
     let kept = |n: i32| format!("request/{}/{}", room(n), "@alice:hs1.usir.test");
     assert_eq!(world.kept(&bob, "request/"), [2, 3, 4, 5, 6].map(kept));
-    world.pass(8 * 24 * HOUR);
+    world.pass(7 * 24 * HOUR);
+    assert_eq!(world.kept(&bob, "request/"), Vec::<String>::new());
     world.send_request(&alice, &bob.user, &room(7), "Hello");
     world.sync(&bob);
     assert_eq!(world.kept(&bob, "request/"), [kept(7)]);

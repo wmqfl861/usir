@@ -552,6 +552,30 @@ fn an_app_that_was_closed_looks_for_the_declaration_before_it_warns() {
 }
 
 #[test]
+fn a_blocked_peer_is_not_looked_at_until_it_is_unblocked() {
+    let mut world = World::new();
+    let (alice, bob) = (world.phone("alice"), key_phone(&mut world));
+    let chat = world.chat(&alice, &bob);
+    let alerts = |phone: &Phone| phone.view(&chat).unwrap().alerts;
+    // She blocks him while he changes his identity.
+    reset(&mut world, &bob);
+    alice.identity.devices_changed(&bob.user);
+    world.run();
+    assert_eq!(alerts(&alice), [ChatAlert::IdentityUpdating]);
+    world.block(&alice, &bob.user).unwrap();
+    declare(&mut world, &bob);
+    alice.network.take_calls();
+    world.pass(DAY);
+    alice.identity.devices_changed(&bob.user);
+    world.run();
+    world.check_peer(&alice, &chat).unwrap();
+    assert_eq!(alice.network.take_calls(), [], "his server could notice");
+    world.unblock(&alice, &bob.user).unwrap();
+    assert_eq!(checks(&alice), 1);
+    assert_eq!(alerts(&alice), [ChatAlert::IdentityChanged]);
+}
+
+#[test]
 fn a_requester_that_changes_its_identity_is_checked_once_more() {
     let mut world = World::new();
     let (mut alice, bob) = (world.phone("alice"), key_phone(&mut world));

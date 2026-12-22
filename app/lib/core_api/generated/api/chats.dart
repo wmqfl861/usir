@@ -70,6 +70,11 @@ abstract class ChatsApi implements RustOpaqueInterface {
   /// declined; the peer of an active chat sees that this account left. A
   /// new chat with the peer takes a new request. Doing it again fails
   /// with `USIR_CLIENT_NOT_FOUND`, as the chat is gone.
+  ///
+  /// When the app asks, it also says what stays: this phone, and backups
+  /// of it, keep the account ID of the peer and its identity key, so that
+  /// the user notices when somebody else comes back as this account. It
+  /// keeps neither for a request that was declined.
   Future<void> deleteChat({required String chatId});
 
   /// The conversation of a private chat.

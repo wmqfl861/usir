@@ -33,9 +33,8 @@ const SAVE_AGAIN: Duration = Duration::from_secs(5);
 /// How often a waiting request looks for a new phone of the peer. This phone
 /// shares no room with the peer yet, so nothing tells it.
 const LOOK_AGAIN: Duration = Duration::from_secs(24 * 60 * 60);
-/// How often a task that was given up is tried once more: writing a peer
-/// record, for which the account's record key may not have come to this phone
-/// yet, and checking who sent a request, whose server may be down.
+/// How often writing a peer record is tried once more after it was given up:
+/// the account's record key may not have come to this phone yet.
 const ONCE_MORE: Duration = Duration::from_secs(60 * 60);
 
 const INVITE_PREFIX: &str = "invite/";

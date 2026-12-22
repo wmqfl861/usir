@@ -26,18 +26,24 @@
 //!   up under the ID of a real one. They come in any order and the server
 //!   sends each only once, so the archive keeps a half that waits. A newer
 //!   request of an account replaces its older one.
-//! - A room that another account created, or that a community uses, never
-//!   becomes a chat, whatever the server says, and is not left either. A
-//!   chat that is registered stays one, whatever the server says about its
-//!   room later.
+//! - A room that another account created, that a community uses, or that
+//!   somebody else is in never becomes a chat, whatever the server says, and
+//!   is not left either. A chat that is registered stays one, whatever the
+//!   server says about its room later.
 //! - Only the user accepts, on this phone. A server that says this account
 //!   joined a room changes nothing.
+//! - Before the user answers, an account that asks does not learn when this
+//!   phone is online. Whatever it or its server does, the phone looks nothing
+//!   up and leaves no room; that of a request which a newer one replaced is
+//!   left with the answer. Only the check of who sent a request may show,
+//!   and one that fails is not repeated for long.
 //! - The peer is registered with its master key when this phone sends or gets
 //!   the request, and the key rule of the room follows the registration, so
 //!   that room keys go to the registered peer alone. A peer record, sealed,
 //!   keeps a copy on the server. When the peer's identity changes, the
 //!   registration stays until the user confirms the new one. It outlives the
-//!   chats: an account that comes back with another identity shows as such.
+//!   chats: an account that comes back with another identity shows as such,
+//!   and so does one that the user met or confirmed before the first chat.
 //! - A peer that changes its identity key has a declaration that does not fit
 //!   its new master key for some seconds. The chat says that the peer is
 //!   updating and sends nothing; only what still does not fit a minute later
@@ -249,10 +255,12 @@ impl Engine {
     /// Fails, with nothing sent, with `USIR_CLIENT_INVALID_INPUT` for this
     /// account itself, something that is no account, or a note that is too
     /// long, and with [`codes::PEER_BLOCKED`], [`codes::NOTE_UNCONFIRMED`],
-    /// [`codes::PEER_UNAVAILABLE`], [`codes::IDENTITY_UNCONFIRMED`] or
-    /// [`codes::IDENTITY_REFUSED`]. The server's refusals, such as
-    /// `USIR_DM_REQUEST_LIMIT_EXCEEDED`, are passed on; the user decides
-    /// whether to try again.
+    /// [`codes::PEER_UNAVAILABLE`], [`codes::IDENTITY_UNCONFIRMED`],
+    /// [`codes::IDENTITY_UPDATING`] or [`codes::IDENTITY_REFUSED`]. The
+    /// server's refusals, such as `USIR_DM_REQUEST_LIMIT_EXCEEDED`, are
+    /// passed on; the user decides whether to try again. When the archive
+    /// cannot keep the new chat, its failure is passed on too: the peer gets
+    /// no request then, and the room is given up.
     pub async fn start_chat(&self, start: StartChat) -> Result<ConversationId> {
         self.call(|reply| Command::Start(start, reply)).await
     }
@@ -280,7 +288,9 @@ impl Engine {
 
     /// Brings [`ChatView::alerts`] up to date; for when the user opens the
     /// chat. Checks the peer's identity again when the last check is more
-    /// than a day old, but does not wait for what that finds.
+    /// than a day old, but does not wait for what that finds. Asks no server
+    /// about an account that is blocked or whose request the user has not
+    /// answered, which could show it that this phone is online.
     pub async fn check_peer(&self, chat: &ConversationId) -> Result<()> {
         self.call(|reply| Command::CheckPeer(chat.clone(), reply)).await
     }
