@@ -608,6 +608,11 @@ void main() {
     await pumpEventQueue();
     expect(seen.events.last.last.userId, isNull);
     await api.unblockPeer(chatId: request);
+    await pumpEventQueue();
+    final changes = seen.events.length;
+    await api.unblockPeer(chatId: request);
+    await pumpEventQueue();
+    expect(seen.events, hasLength(changes));
     await api.acceptRequest(chatId: request, hideIp: false);
     await api.blockPeer(chatId: request);
     await pumpEventQueue();
