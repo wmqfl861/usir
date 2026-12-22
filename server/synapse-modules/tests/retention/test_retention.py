@@ -18,8 +18,10 @@ from wp2_fakes import FakeEvent, Server, start_server
 from usir_synapse.common.error_codes import USIR_COMMUNITY_DISSOLVED
 from usir_synapse.common.rooms import RoomClass, RoomKind
 from usir_synapse.common.router import Group
+from usir_synapse.common.service import AdminApiError
 from usir_synapse.common.testing import FakeRequest, resolve
-from usir_synapse.retention import FIRST_ROUND_MS, Retention, existence
+from usir_synapse.retention import FIRST_ROUND_MS, FULL_ROUND_MS, Retention, existence
+from usir_synapse.retention.hours import HOUR_MS
 from usir_synapse.retention.policy import DAY_MS
 
 DAY = 1000  # retention.day_ms: one day of the tests is a second
@@ -69,7 +71,9 @@ def fill(server: Server, room_ids: list[str], sender: str, ages_days: list[int])
     now = server.api.clock.now_ms
     for room_id in room_ids:
         for age in ages_days:
-            server.api.message(sender, room_id, ts=now - age * DAY)
+            ts = now - age * DAY
+            server.api.message(sender, room_id, ts=ts)
+            resolve(retention(server).store.add_hour(room_id, ts // HOUR_MS))
 
 
 def test_a_round_purges_chat_channels_and_keeps_announcements_files_and_the_space() -> None:
@@ -315,6 +319,32 @@ def test_copies_that_this_servers_users_left_stay_and_lose_their_messages_by_tim
     hs2.api.rooms.pop(left[0])
     resolve(retention(hs2).round())
     assert left[0] not in resolve(retention(hs2).store.copies())
+
+
+def test_a_burst_of_removals_writes_a_copy_down_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    hs1, hs2, rooms = copied_community()
+    chat, space = rooms[RoomKind.CHAT], rooms[RoomKind.SPACE]
+    others = [f"@dog{n}:{HS2}" for n in range(4)]
+    for user in others:
+        hs2.api.join_copy(user, chat)
+    run, writes = hs2.api.run_db_interaction, []
+
+    async def counted(desc: str, func: Any, *args: Any, **kwargs: Any) -> Any:
+        if desc == "usir_retention_add_copy":
+            writes.append(desc)
+            if len(writes) == 1:
+                raise RuntimeError("the database went away")
+        return await run(desc, func, *args, **kwargs)
+
+    monkeypatch.setattr(hs2.api, "run_db_interaction", counted)
+    service, store = hs1.module.ctx.service.user_id, retention(hs2).store
+    for user in others:
+        hs2.api.remote(service, user, chat, "kick")
+    assert len(writes) == 2  # the first one failed
+    assert resolve(store.copies()) == {chat: space}
+    resolve(store.forget_copies([chat]))
+    hs2.api.remote(service, CAT, chat, "kick")
+    assert resolve(store.copies()) == {chat: space}
 
 
 def later(server: Server, ms: int) -> list[str]:
@@ -664,3 +694,143 @@ def test_expired_events_of_other_rooms_are_refused_too() -> None:
     now = server.api.clock.now_ms
     assert resolve(check(event(room_id, now - 4 * DAY))) is Codes.FORBIDDEN
     assert resolve(check(event(room_id, now - 2 * DAY))) is NOT_SPAM
+
+
+# -- rooms where nothing came due --------------------------------------------------------
+
+BOB = f"@bob:{HS1}"
+
+
+def with_rooms(count: int) -> tuple[Server, list[str]]:
+    """A server with days of the usual length and rooms that keep messages for 3 of them."""
+    server = start(**REAL_DAYS, **{"retention.other_days": 3})
+    server.api.login("bob")
+    create = {"room_version": "12"}
+    return server, [resolve(server.api.create_room(BOB, create))[0] for _ in range(count)]
+
+
+def say(server: Server, room_id: str) -> int:
+    """A message sent now; Synapse shows it to the module first."""
+    now = server.api.clock.now_ms
+    assert resolve(guard(server)(event(room_id, now))) is NOT_SPAM
+    server.api.message(BOB, room_id)
+    return now
+
+
+def test_a_round_asks_only_about_the_rooms_where_something_came_due() -> None:
+    server, [busy, quiet] = with_rooms(2)
+    part = retention(server)
+
+    def round_() -> tuple[int, int]:
+        """Rooms asked about, and left alone."""
+        stats = resolve(part.purger.round(full=False))
+        assert (stats.rooms, stats.failed) == (2, 0)
+        return stats.purged + stats.empty, stats.quiet
+
+    first = say(server, busy)
+    say(server, busy)
+    assert round_() == (0, 2)
+    server.api.clock.advance(3 * DAY_MS - 1)
+    late = say(server, busy)
+    assert messages(server, busy)[0] == first
+    server.api.clock.advance(1 + HOUR_MS)
+    assert round_() == (1, 1)
+    assert server.admin.purges == [(busy, server.api.clock.now_ms - 3 * DAY_MS)]
+    assert messages(server, busy)[-1] == late and len(messages(server, busy)) == 2
+    # Synapse stores an event a little after the module saw it: that hour stays for a while.
+    server.api.clock.advance(2 * HOUR_MS)
+    assert round_() == (1, 1)
+    server.api.clock.advance(HOUR_MS)
+    assert round_() == (0, 2)
+    assert resolve(part.store.oldest_hours()) == {busy: late // HOUR_MS}
+    assert quiet not in [room_id for room_id, _ in server.admin.purges]
+
+
+def test_the_first_round_and_one_a_day_ask_about_every_room() -> None:
+    server, _ = with_rooms(2)
+    part = retention(server)
+    assert resolve(part.round()).empty == 2
+    server.api.clock.advance(HOUR_MS)
+    assert resolve(part.round()).quiet == 2
+    server.api.clock.advance(FULL_ROUND_MS - HOUR_MS)
+    assert resolve(part.round()).empty == 2
+    server.api.clock.advance(HOUR_MS)
+    assert resolve(part.round()).quiet == 2
+
+
+def test_failed_rooms_and_rooms_that_got_an_expired_event_are_asked_about_again() -> None:
+    server, [failing, returned, _] = with_rooms(3)
+    part = retention(server)
+    say(server, failing)
+    server.api.clock.advance(3 * DAY_MS + HOUR_MS)
+    server.admin.purge_status = "failed"
+    stats = resolve(part.purger.round(full=False))
+    assert (stats.failed, stats.quiet) == (1, 2)
+    resolve(part.store.forget_hours([failing], server.api.clock.now_ms))  # only the failure left
+    old = server.api.clock.now_ms - 4 * DAY_MS
+    assert resolve(guard(server)(event(returned, old))) is Codes.FORBIDDEN
+    # A round that breaks off before it gets to the rooms forgets neither.
+    server.admin.respond("GET", r"/v1/rooms.*", 500, {"errcode": "M_UNKNOWN"})
+    with pytest.raises(AdminApiError):
+        resolve(part.purger.round(full=False))
+    server.admin.responses.clear()
+    server.admin.purge_status = "complete"
+    server.admin.purges.clear()
+    stats = resolve(part.purger.round(full=False))
+    assert {room_id for room_id, _ in server.admin.purges} == {failing, returned}
+    assert (stats.failed, stats.quiet) == (0, 1)
+    assert resolve(part.purger.round(full=False)).quiet == 3
+
+
+def test_only_the_first_event_of_an_hour_goes_to_the_database(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    server, [one, other] = with_rooms(2)
+    store = retention(server).store
+    add_hour, written = store.add_hour, []
+
+    async def counted(room_id: str, hour: int) -> None:
+        written.append((room_id, hour))
+        await add_hour(room_id, hour)
+
+    monkeypatch.setattr(store, "add_hour", counted)
+    hour = server.api.clock.now_ms // HOUR_MS
+    for room_id in (one, one, other, one):
+        say(server, room_id)
+    assert written == [(one, hour), (other, hour)]
+    server.api.clock.advance(HOUR_MS)
+    for room_id in (one, one):
+        say(server, room_id)
+    assert written[2:] == [(one, hour + 1)]
+
+
+def test_a_message_goes_through_when_its_hour_cannot_be_written_down(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    server, [room_id] = with_rooms(1)
+
+    async def broken(room_id: str, hour: int) -> None:
+        raise RuntimeError("the database went away")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(retention(server).store, "add_hour", broken)
+        say(server, room_id)
+    assert "could not write down the hour of an event (RuntimeError)" in caplog.text
+    assert room_id not in caplog.text
+    say(server, room_id)  # the next one is written down
+    assert set(resolve(retention(server).store.oldest_hours())) == {room_id}
+
+
+def test_the_hours_of_rooms_that_need_none_are_forgotten_after_a_day() -> None:
+    server, [here, gone] = with_rooms(2)
+    space = server.create_community("ann")
+    announcements = rooms_by_kind(server, community_rooms(server, space))[RoomKind.ANNOUNCEMENT]
+    part = retention(server)
+    for room_id in (here, gone, announcements):
+        say(server, room_id)
+    server.api.rooms.pop(gone)
+    resolve(part.round())
+    assert set(resolve(part.store.oldest_hours())) == {here, gone, announcements}
+    server.api.clock.advance(DAY_MS)
+    resolve(part.round())
+    assert set(resolve(part.store.oldest_hours())) == {here}

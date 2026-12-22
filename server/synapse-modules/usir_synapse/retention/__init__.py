@@ -13,9 +13,11 @@ retention support only filters what clients get. Never decrypts anything.
   dissolved, written down while the rooms' state is there (``store``, ``migrations/``).
 - ``existence``: asks the communities' servers once a day whether they were dissolved,
   for the dissolutions that did not reach this server.
+- ``hours``: when each room got events, so that a round asks Synapse only about the
+  rooms where some came due.
 - ``guard``: expired events that other servers send again are stored pruned and shown
-  to no one (``check_event_for_spam``), and it tells ``copies`` about the events it
-  needs.
+  to no one (``check_event_for_spam``), and it tells ``copies`` and ``hours`` about the
+  events they need.
 
 ``setup`` returns the ``Retention``; ``UsirModule`` calls its ``start``.
 """
@@ -32,6 +34,7 @@ from usir_synapse.common.tunables import TunableError
 from usir_synapse.retention.copies import Copies
 from usir_synapse.retention.existence import Existence, federation_join_info
 from usir_synapse.retention.guard import ExpiredEvents
+from usir_synapse.retention.hours import Hours
 from usir_synapse.retention.policy import DAY_MS, Days
 from usir_synapse.retention.purger import Dissolved, Purger, RoundStats, creator_of
 from usir_synapse.retention.rooms import RoomPolicies
@@ -48,6 +51,9 @@ TICK_MS = 5_000
 #: The first round after a start waits this long, or one interval if that is shorter.
 FIRST_ROUND_MS = 300_000
 ROUND_TASK = "retention_round"
+#: One round in this long asks Synapse about every room (``hours``), not only about those
+#: where something came due.
+FULL_ROUND_MS = 86_400_000
 #: How often communities that are due are asked about, or every purge round if that is
 #: more often (only in tests).
 EXISTENCE_MS = 60_000
@@ -111,12 +117,14 @@ class Retention:
         self.policies = RoomPolicies(ctx.api, ctx.rooms, self.days, ctx.clock_ms)
         self.store = Store(ctx.api)
         self.copies = Copies(ctx.api, ctx.rooms, self.store, ctx.api.server_name, ctx.clock_ms)
-        self.guard = ExpiredEvents(self.policies, self.copies, ctx.clock_ms)
+        self.hours = Hours(self.store, ctx.clock_ms)
+        self.guard = ExpiredEvents(self.policies, self.copies, self.hours, ctx.clock_ms)
         self.purger = Purger(
             ctx.api,
             ctx.admin,
             self.policies,
             self.store,
+            self.hours,
             creator_of=partial(creator_of, ctx.api),
             delete_room=partial(delete_room, ctx.api),
             dissolved=self.dissolved,
@@ -134,6 +142,7 @@ class Retention:
             clock_ms=ctx.clock_ms,
         )
         self._last_round_ms: int | None = None
+        self._last_full_ms: int | None = None
         self._started_ms = ctx.clock_ms()
         self.last_round: RoundStats | None = None
 
@@ -191,14 +200,17 @@ class Retention:
         await self.existence.run()
 
     async def round(self) -> RoundStats:
-        self._last_round_ms = self.ctx.clock_ms()
-        stats = await self.purger.round()
+        now = self._last_round_ms = self.ctx.clock_ms()
+        full = self._last_full_ms is None or now - self._last_full_ms >= FULL_ROUND_MS
+        stats = await self.purger.round(full=full)
+        if full:
+            self._last_full_ms = now
         self.last_round = stats
         logger.info(
             "purge round over %d rooms took %d ms, the slowest %d ms, %d rooms of a second"
-            " or more %d ms together: %d purged, %d with nothing to purge, %d kept, %d"
-            " copies deleted, %d failed; %d expired events from other servers refused"
-            " since the last round",
+            " or more %d ms together: %d purged, %d with nothing to purge, %d with nothing"
+            " due, %d kept, %d copies deleted, %d failed; %d expired events from other"
+            " servers refused since the last round",
             stats.rooms,
             stats.took_ms,
             stats.slowest_ms,
@@ -206,6 +218,7 @@ class Retention:
             stats.heavy_ms,
             stats.purged,
             stats.empty,
+            stats.quiet,
             stats.kept,
             stats.deleted,
             stats.failed,

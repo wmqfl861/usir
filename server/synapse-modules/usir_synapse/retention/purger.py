@@ -26,6 +26,9 @@ retention jobs, and keeps the last event before the cut and all room state (a
 limitation the requirements state). Events backfilled from other servers lie before
 the cut by their place in the room, so they go as well.
 
+A round asks Synapse only about the rooms where something came due (``hours``), unless it
+is a ``full`` one: the first after a start and one a day (``Retention.round``).
+
 Purges are tasks in Synapse. The round runs ``PARALLEL`` rooms at a time and waits for
 each task, so a round never loads Synapse with more than that many purges. Two, not
 one: Synapse sometimes misses a task scheduled while it is launching another and then
@@ -51,6 +54,7 @@ from twisted.internet import defer
 
 from usir_synapse.common.rooms import RoomClass, RoomKind
 from usir_synapse.common.service import AdminApiError, RoomSummary
+from usir_synapse.retention.hours import Hours
 from usir_synapse.retention.policy import COMMUNITY_KINDS
 from usir_synapse.retention.rooms import RoomPolicies
 from usir_synapse.retention.store import Store
@@ -98,8 +102,10 @@ class RoundStats:
     rooms: int = 0
     #: Purged up to the cut.
     purged: int = 0
-    #: Nothing older than the cut.
+    #: Nothing older than the cut, by Synapse's answer.
     empty: int = 0
+    #: Synapse not asked: nothing came due there.
+    quiet: int = 0
     #: Not purged by time (announcements, group files, spaces).
     kept: int = 0
     #: Copies of other servers' communities deleted.
@@ -144,10 +150,14 @@ class _Round:
     #: Dissolved communities of other servers and since when this server knows (as the
     #: round started, and those found).
     dissolved: dict[str, int]
+    #: Ask Synapse about every room, not only where something came due.
+    full: bool
     #: Spaces whose state the round already looked at for the marker.
     looked: set[str] = field(default_factory=set)
     #: Copies the round deleted.
     deleted: set[str] = field(default_factory=set)
+    #: Rooms that are not purged by time.
+    kept: set[str] = field(default_factory=set)
     #: Space ID -> server of the communities whose copies stay.
     communities: dict[str, str] = field(default_factory=dict)
     #: Kinds of failure already logged.
@@ -197,6 +207,7 @@ class Purger:
         admin: _Admin,
         policies: RoomPolicies,
         store: Store,
+        hours: Hours,
         *,
         creator_of: Callable[[str], Awaitable[str]],
         delete_room: Callable[[str], Awaitable[None]],
@@ -210,6 +221,7 @@ class Purger:
         self._admin = admin
         self._policies = policies
         self._store = store
+        self._hours = hours
         self._creator_of = creator_of
         self._delete_room = delete_room
         self._dissolved = dissolved
@@ -222,13 +234,14 @@ class Purger:
         #: found copies of, without the dissolved ones (``existence`` asks about them).
         self.communities: dict[str, str] = {}
 
-    async def round(self) -> RoundStats:
+    async def round(self, *, full: bool = True) -> RoundStats:
         stats = RoundStats()
         started = self._clock_ms()
         listed = await self._all_rooms()
         copies = await self._store.copies()
         dissolved = await self._store.dissolved()
-        state = _Round(dict(copies), dict(dissolved))
+        await self._hours.load()
+        state = _Round(dict(copies), dict(dissolved), full)
         rooms = iter(listed)
 
         async def lane() -> None:
@@ -239,6 +252,7 @@ class Purger:
                     await self._room(summary, stats, state)
                 except Exception as e:
                     stats.failed += 1
+                    self._hours.again(summary.room_id)
                     failure, fault = failure_of(e)
                     if failure not in state.failures:
                         state.failures.add(failure)
@@ -268,14 +282,16 @@ class Purger:
         dissolved: dict[str, int],
         state: _Round,
     ) -> None:
-        """Forget copies that are gone, and dissolutions with no copy left. Only rows
-        that were there when the round started: ``copies`` may write new ones meanwhile."""
+        """Forget copies that are gone, dissolutions with no copy left, and the hours of
+        rooms that need none. Only rows that were there when the round started: ``copies``
+        may write new ones meanwhile."""
         here = {summary.room_id for summary in listed} - state.deleted
         await self._store.forget_copies(room for room in copies if room not in here)
         left = {state.copies[room] for room in here if room in state.copies}
         await self._store.forget_dissolved(
             space for space in dissolved if space not in left and space not in here
         )
+        await self._hours.forget_others(here - state.kept)
 
     async def _all_rooms(self) -> list[RoomSummary]:
         """Every room, listed before any is handled: the pages are offsets, which a
@@ -316,21 +332,26 @@ class Purger:
                 state.communities[space_id] = server_of(creator)
         if keep is None or space_id == room_id or await self._is_space(room, room_id):
             stats.kept += 1
+            state.kept.add(room_id)
             return
         before = self._clock_ms() - keep
+        if not state.full and not self._hours.due(room_id, before):
+            stats.quiet += 1
+            return
         try:
             purge_id = await self._admin.purge_history(
                 summary.room_id, before, delete_local_events=True
             )
         except AdminApiError as e:
-            if e.code == 404:  # "there is no event to be purged"
-                stats.empty += 1
-                return
-            raise
-        status = await self._wait(self._admin.purge_status, purge_id)
-        if status != "complete":
-            raise TaskFailed(f"a purge ended as {status}")
-        stats.purged += 1
+            if e.code != 404:  # "there is no event to be purged"
+                raise
+            stats.empty += 1
+        else:
+            status = await self._wait(self._admin.purge_status, purge_id)
+            if status != "complete":
+                raise TaskFailed(f"a purge ended as {status}")
+            stats.purged += 1
+        await self._hours.purged(room_id, before)
 
     async def _is_space(self, room: RoomClass, room_id: str) -> bool:
         """Whether a room of no kind is a space: that of a community dissolved here."""
