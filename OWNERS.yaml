@@ -326,6 +326,42 @@ paths:
     owner: wp4
   - pattern: app/lib/core_api/mock/mock_push.dart
     owner: wp9
+  # The tests of an interface object, on its mock (mock_core/mock_<object>*)
+  # and on the real library (host_core/<object>_test.dart), have its owner
+  # too. The tests of the app stay with the app.
+  - pattern: app/test/mock_core/mock_*
+    owner: wp3
+    note: 接口对象的测试跟它的 Mock 归同一个工作包；界面、场景、截图和共用的辅助函数归 app/
+  - pattern: app/test/mock_core/mock_chats*
+    owner: wp5
+  - pattern: app/test/mock_core/mock_communit*
+    owner: wp6
+  - pattern: app/test/mock_core/mock_directory*
+    owner: wp6
+  - pattern: app/test/mock_core/mock_security*
+    owner: wp4
+  - pattern: app/test/mock_core/mock_backup*
+    owner: wp4
+  - pattern: app/test/mock_core/mock_push*
+    owner: wp9
+  - pattern: app/test/host_core/
+    owner: wp3
+  - pattern: app/test/host_core/shell_test.dart
+    owner: wp7
+  - pattern: app/test/host_core/chats_test.dart
+    owner: wp5
+  - pattern: app/test/host_core/communities_test.dart
+    owner: wp6
+  - pattern: app/test/host_core/community_test.dart
+    owner: wp6
+  - pattern: app/test/host_core/directory_test.dart
+    owner: wp6
+  - pattern: app/test/host_core/security_test.dart
+    owner: wp4
+  - pattern: app/test/host_core/backup_test.dart
+    owner: wp4
+  - pattern: app/test/host_core/push_test.dart
+    owner: wp9
   - pattern: app/pubspec.lock
     owner: shared
     note: 冲突时在最新的主干上重新生成，不手工合并
