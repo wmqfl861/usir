@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "field.org.usir.origin",
+  "description": "Extra field org.usir.origin in the content of m.room.create, written by the service account when it creates a space or a channel: which community the room belongs to, and whether it was encrypted from the start. In room version 12 the room ID is the hash of the creation event, so nobody can change these values afterwards or claim others for the room, the server included, and an app can check them. It takes content, sender and origin_server_ts as the client-server API returns them; type m.room.create, an empty state_key, empty auth_events and prev_events and depth 1 never vary, and the event has no room_id. hashes.sha256 is the unpadded Base64 of the SHA-256 of this event as canonical JSON; the room ID is an exclamation mark and the unpadded URL-safe Base64 of the SHA-256 of the event with that hashes field. A room is a channel of a community only if its creation event matches its room ID, space_id names the space, and its sender is the sender of the space's creation event, which matches the space's room ID too: any account can write this field into a room of its own. Rooms created before this field existed lack it.",
+  "x-usir": {
+    "owner": "wp2",
+    "kind": "field",
+    "on": "m.room.create sent by the service account, in spaces and channels",
+    "field": "org.usir.origin",
+    "status": "draft"
+  },
+  "type": "object",
+  "required": [
+    "v",
+    "encrypted"
+  ],
+  "dependentRequired": {
+    "space_id": [
+      "key",
+      "kind"
+    ],
+    "key": [
+      "space_id"
+    ],
+    "kind": [
+      "space_id"
+    ]
+  },
+  "properties": {
+    "v": {
+      "$ref": "../defs.schema.json#/$defs/v"
+    },
+    "encrypted": {
+      "description": "Whether the community was end-to-end encrypted when the room was created, that is, whether its join mode was approval or invite. Such a community never goes back to open, so true, in the space or in any channel, holds for the whole community from then on, whatever the server says later. false says nothing about later: an open community can change to approval or invite.",
+      "type": "boolean"
+    },
+    "space_id": {
+      "$ref": "../defs.schema.json#/$defs/room_id",
+      "description": "Only in a channel: the space of its community."
+    },
+    "key": {
+      "$ref": "../defs.schema.json#/$defs/channel_key",
+      "description": "Only in a channel: its key, as in org.usir.channel."
+    },
+    "kind": {
+      "$ref": "../defs.schema.json#/$defs/channel_kind",
+      "description": "Only in a channel: its kind, which never changes."
+    }
+  },
+  "examples": [
+    {
+      "v": 1,
+      "encrypted": true
+    },
+    {
+      "v": 1,
+      "space_id": "!Hq3G0XlWb2N8pT1vYcR5kE7aJ9sD4fZ6mL0nB2xC8wQ",
+      "key": "general",
+      "kind": "chat",
+      "encrypted": true
+    }
+  ]
+}

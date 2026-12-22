@@ -18,6 +18,7 @@ import pytest
 
 from harness import (
     CHANNELS,
+    CREATE,
     MEMBER,
     MUTE,
     MUTE_ALL,
@@ -82,6 +83,18 @@ def test_members_of_the_other_server_follow_the_space(
     rita = hs2.login(f"rita{stamp}")
     join_everything(rita, space_id, channels, hs1.name)
     assert memberships(owner, channels, rita.user_id) == {"join"}
+    # Her server shows the creation events as they are: the app checks them against the
+    # room IDs to know which rooms are channels of this community.
+    for room_id in (space_id, *channels.values()):
+        here, there = (
+            {
+                k: user.state(room_id)[(CREATE, "")][k]
+                for k in ("content", "sender", "origin_server_ts")
+            }
+            for user in (owner, rita)
+        )
+        assert there == here
+        assert there["content"]["org.usir.origin"].get("space_id", space_id) == space_id
 
     # Removed from the space: removed from every channel by the service account.
     assert owner.act(space_id, "kick", rita.user_id)[0] == 200
