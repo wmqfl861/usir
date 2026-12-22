@@ -17,6 +17,8 @@ use crate::clock::ManualClock;
 use crate::matrix::{FakeMatrix, FakeMatrixClient};
 use crate::platform::SeededRng;
 
+pub(super) mod walk;
+
 const SERVER: &str = "hs1.usir.test";
 const OTHER_SERVER: &str = "hs2.usir.test";
 const START: i64 = 1_797_465_600_000;
@@ -151,14 +153,15 @@ impl Setup {
 
     /// The phone resets its account's cross-signing itself, after a second
     /// verification: it holds the new keys, and the account's other phones
-    /// are no longer signed.
-    async fn reset_cross_signing(&self, phone: &Phone) {
+    /// are no longer signed. Returns the master key it made.
+    async fn reset_cross_signing(&self, phone: &Phone) -> MasterKey {
         let CrossSigningReset::NeedsReauth { uia_session } = phone.matrix.start_cross_signing_reset().await.unwrap()
         else {
             panic!("the account has cross-signing");
         };
         let credential = self.server.reauth_credential(&phone.user_id(), &uia_session).unwrap();
         phone.matrix.finish_cross_signing_reset(&credential).await.unwrap();
+        phone.master_key().await
     }
 
     /// Step 5 of a rotation up to the declaration, as the app does it on the
@@ -166,8 +169,8 @@ impl Setup {
     /// cross-signing, puts the new keys under the current seed's key and
     /// declares its chain with the new master key.
     async fn go_on_with_rotation(&self, phone: &Phone) {
-        self.reset_cross_signing(phone).await;
-        phone.identity.store_cross_signing_keys().await.unwrap();
+        let made = self.reset_cross_signing(phone).await;
+        phone.identity.store_cross_signing_keys(&made).await.unwrap();
         phone.identity.publish_declaration().await.unwrap();
     }
 
@@ -878,8 +881,8 @@ fn a_declaration_the_server_does_not_keep_is_an_error() {
         // A rotation then leaves the declaration outdated, and the phone
         // that reset cross-signing for it says so.
         alice.identity.rotate_key(MnemonicLanguage::English).await.unwrap();
-        setup.reset_cross_signing(&alice).await;
-        alice.identity.store_cross_signing_keys().await.unwrap();
+        let made = setup.reset_cross_signing(&alice).await;
+        alice.identity.store_cross_signing_keys(&made).await.unwrap();
         let dropped = alice.identity.publish_declaration().await.unwrap_err();
         assert_eq!(
             code(dropped),
@@ -960,8 +963,9 @@ fn the_own_declaration_is_checked_against_the_chain_and_cross_signing() {
         );
 
         // After a rotation, the master key declared with the shorter chain is
-        // not declared again, nor put under the new seed's key: cross-signing
-        // is reset first, and the new keys go there.
+        // not declared again, nor put under the new seed's key, also when the
+        // server refused the reset: cross-signing is reset first, and the new
+        // keys go there.
         alice.identity.rotate_key(MnemonicLanguage::English).await.unwrap();
         for _ in 0..2 {
             assert_eq!(
@@ -970,7 +974,7 @@ fn the_own_declaration_is_checked_against_the_chain_and_cross_signing() {
             );
             for refused in [
                 alice.identity.publish_declaration().await.unwrap_err(),
-                alice.identity.store_cross_signing_keys().await.unwrap_err(),
+                alice.identity.store_cross_signing_keys(&other_key).await.unwrap_err(),
             ] {
                 assert_eq!(
                     code(refused),
@@ -989,7 +993,7 @@ fn the_own_declaration_is_checked_against_the_chain_and_cross_signing() {
             alice.identity.check_own_declaration().await.unwrap(),
             OwnDeclaration::Foreign { names_master_key: true }
         );
-        setup.reset_cross_signing(&alice).await;
+        let made = setup.reset_cross_signing(&alice).await;
         assert_eq!(
             alice.identity.check_own_declaration().await.unwrap(),
             OwnDeclaration::Foreign {
@@ -1001,7 +1005,7 @@ fn the_own_declaration_is_checked_against_the_chain_and_cross_signing() {
             alice.identity.check_own_declaration().await.unwrap(),
             OwnDeclaration::NotReset
         );
-        alice.identity.store_cross_signing_keys().await.unwrap();
+        alice.identity.store_cross_signing_keys(&made).await.unwrap();
         assert_eq!(
             alice.identity.check_own_declaration().await.unwrap(),
             OwnDeclaration::Outdated
@@ -2566,8 +2570,8 @@ fn no_user_signature_counts_halfway_through_a_rotation() {
         }
         assert!(identity.check_contact(&carol_id).await.unwrap().verified);
 
-        setup.reset_cross_signing(&alice).await;
-        identity.store_cross_signing_keys().await.unwrap();
+        let made = setup.reset_cross_signing(&alice).await;
+        identity.store_cross_signing_keys(&made).await.unwrap();
         assert!(identity.check_contact(&bob_id).await.unwrap().verified);
     });
 }
@@ -2637,11 +2641,13 @@ impl Replay {
         self.mnemonic = new.mnemonic.expose().to_owned();
     }
 
-    /// The phone resets the account's cross-signing.
-    fn reset_cross_signing(&mut self) {
+    /// The phone resets the account's cross-signing, and has written down
+    /// the master key it made.
+    fn reset_cross_signing(&mut self) -> MasterKey {
         let new = MasterKey::new(format!("fakemasterkey-reset{}", self.master_keys.len()));
         self.crypto.turn(&new, Some(&new));
-        self.master_keys.push((new, self.identity.chain().len()));
+        self.master_keys.push((new.clone(), self.identity.chain().len()));
+        new
     }
 
     async fn publish(&mut self) {
@@ -2859,9 +2865,9 @@ fn whatever_the_server_shows_nothing_from_before_a_rotation_is_used() {
             replay.look_at_every_replay("rotated").await;
             // The second time after the answer of the first got lost.
             for time in ["first", "second"] {
-                replay.reset_cross_signing();
+                let made = replay.reset_cross_signing();
                 replay.look_at_every_replay(&format!("{time} reset")).await;
-                replay.identity.store_cross_signing_keys().await.unwrap();
+                replay.identity.store_cross_signing_keys(&made).await.unwrap();
                 replay.look_at_every_replay(&format!("{time} reset, keys stored")).await;
             }
             replay.publish().await;

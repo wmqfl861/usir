@@ -254,7 +254,11 @@ impl FakeIdentityNetwork {
     }
 
     fn lock(&self) -> MutexGuard<'_, Network> {
-        self.inner.lock().expect("fake identity network lock")
+        #[cfg_attr(not(test), expect(unused_mut))]
+        let mut network = self.inner.lock().expect("fake identity network lock");
+        #[cfg(test)]
+        tests::walk::server_turn(&mut network);
+        network
     }
 
     /// The declaration in the profile of `user`.
@@ -394,17 +398,6 @@ impl FakeIdentityNetwork {
         if !network.dropping.contains(user) {
             network.declarations.insert(user.clone(), declaration);
         }
-    }
-
-    /// Whether `master_key`'s private key was ever written in the secret
-    /// storage of `user` under another key than `key`.
-    fn was_under_another_key(&self, user: &UserId, key: &FakeStorageKey, master_key: &MasterKey) -> bool {
-        self.lock().storage.get(user).is_some_and(|storage| {
-            storage
-                .written
-                .iter()
-                .any(|(other, _, secret)| other != key && *secret == FakeSecret::MasterKey(master_key.clone()))
-        })
     }
 
     /// Makes `key` the default key of the secret storage of `user`.
@@ -1015,24 +1008,26 @@ impl FakeIdentity {
         })
     }
 
-    /// The first part of step 5 of a rotation, right after this device reset
-    /// cross-signing: its new private keys go into secret storage under the
-    /// key that the current seed's passphrase opens, and nothing else does.
-    /// In the app C2 does both in one call.
+    /// The first part of step 5 of a rotation, after this device reset
+    /// cross-signing, and again when it was interrupted since: its new
+    /// private keys go into secret storage under the key that the current
+    /// seed's passphrase opens, and nothing else does. `made` is the master
+    /// key that the reset made, which the app wrote down before anything
+    /// was sent to the server. In the app C2 does both in one call.
     ///
     /// Fails like [`IdentityProvider::publish_declaration`] without a key
     /// identity, when logged in to another account, without cross-signing
     /// and when this device does not hold the account's master key; and with
-    /// [`codes::CROSS_SIGNING_NOT_RESET`] for a master key that was under
-    /// another key before: it is from before the rotation, and the app never
-    /// writes one there.
-    pub async fn store_cross_signing_keys(&self) -> Result<()> {
+    /// [`codes::CROSS_SIGNING_NOT_RESET`] when that is another one than
+    /// `made`. This device may have got it from one left on the old key, so
+    /// the app resets cross-signing again.
+    pub async fn store_cross_signing_keys(&self, made: &MasterKey) -> Result<()> {
         let OwnSession { user_id, chain, .. } = self.own_session()?;
         let master_key = self.held_master_key().await?;
-        let storage_key = seed_key(&chain);
-        if self.network.was_under_another_key(&user_id, &storage_key, &master_key) {
-            return Err(not_reset("this master key is from before the rotation"));
+        if master_key != *made {
+            return Err(not_reset("this device's reset made another master key"));
         }
+        let storage_key = seed_key(&chain);
         self.network.write_secret(
             &user_id,
             &storage_key,
