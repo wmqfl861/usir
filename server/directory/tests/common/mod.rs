@@ -104,6 +104,8 @@ impl TestDb {
 #[derive(Clone)]
 pub enum Answer {
     Json(Value),
+    /// As Synapse writes JSON: characters other than ASCII as `\u` escapes.
+    Escaped(Value),
     Status(u16),
     Slow(Duration, Value),
     Bytes(usize),
@@ -205,6 +207,10 @@ async fn pickup(
 async fn respond(answer: Answer) -> Response {
     match answer {
         Answer::Json(v) => axum::Json(v).into_response(),
+        Answer::Escaped(v) => {
+            let json = [("content-type", "application/json")];
+            (json, escaped(&v)).into_response()
+        }
         Answer::Status(code) => StatusCode::from_u16(code).expect("status").into_response(),
         Answer::Slow(delay, v) => {
             tokio::time::sleep(delay).await;
@@ -632,6 +638,20 @@ pub fn handed_over(report_id: &str, from_server: &str, space: &Space, sender: &s
              "room_id": format!("!chat:{}", space.server_name), "event_id": "$earlier"},
         ],
     }})
+}
+
+fn escaped(value: &Value) -> String {
+    let mut out = String::new();
+    for c in value.to_string().chars() {
+        if c.is_ascii() {
+            out.push(c);
+        } else {
+            for unit in c.encode_utf16(&mut [0; 2]) {
+                out.push_str(&format!("\\u{unit:04x}"));
+            }
+        }
+    }
+    out
 }
 
 /// The key of a reported message (client-governance.yaml, `MegolmMessageKey`),

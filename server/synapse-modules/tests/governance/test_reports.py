@@ -53,7 +53,8 @@ from usir_synapse.common.error_codes import (
 )
 from usir_synapse.common.router import Group
 from usir_synapse.common.testing import FakeRequest, resolve
-from usir_synapse.governance.evidence import EvidenceKey, parse_evidence
+from usir_synapse.governance.evidence import CONTENT_MAX, EvidenceKey, compact, parse_evidence
+from usir_synapse.governance.megolm import MessageKey
 from usir_synapse.governance.reports import REPORTS_PER_DAY
 from usir_synapse.governance.servers import InteropProbe
 
@@ -126,6 +127,46 @@ def test_a_key_opens_neither_the_messages_before_nor_after_its_own(world: World)
     items = world.governance.reports.content_of(report)
     assert items is not None
     assert [item is None for item in items] == [True, False, True]
+
+
+def nested(levels: int, inmost: Any = 0) -> Any:
+    """Lists in lists, ``levels`` of them, around a value."""
+    for _ in range(levels):
+        inmost = [inmost]
+    return inmost
+
+
+@pytest.mark.parametrize(
+    ("field", "shown"),
+    [
+        (b'"\\u0000"', "\x00"),
+        (b'"' + b"\xff" * 48000 + b'"', "\ufffd" * 48000),
+        (b"[" + b",".join([b"1e15"] * 9600) + b"]", [1e15] * 9600),
+        ('"' + "长" * 16000 + '"', "长" * 16000),
+        (json.dumps(nested(31, "in")), nested(31, "in")),
+        (json.dumps(nested(32, "in")), nested(31, None)),
+        (json.dumps(nested(900)), nested(31, None)),
+        ("[" * 3000 + "]" * 3000, nested(31, None)),
+    ],
+    ids=["nul", "bad bytes", "numbers", "long", "31 levels", "32", "900", "3000"],
+)
+def test_a_message_can_be_reported_whatever_its_sender_put_in(
+    world: World, monkeypatch: pytest.MonkeyPatch, field: str | bytes, shown: Any
+) -> None:
+    field = field if isinstance(field, bytes) else field.encode()
+    text = json.dumps({"msgtype": "m.text", "body": "骂人的话"}, ensure_ascii=False).encode()
+    event = b'{"type": "m.room.message", "room_id": "%s", "content": %s}' % (
+        CHANNEL.encode(),
+        text[:-1] + b', "x": ' + field + b"}",
+    )
+    monkeypatch.setattr(MessageKey, "decrypt", lambda self, message, signer: event)
+    status, answer = world.report(report_body(community(), megolm("$a3")))
+    assert (status, answer["evidence"]) == (200, [{"event_id": "$a3", "status": "verified"}])
+    status, answer = world.admin("POST", f"/reports/{answer['report_id']}/decrypt")
+    assert status == 200
+    [item] = answer["evidence"]
+    assert item["content"] == {"msgtype": "m.text", "body": "骂人的话", "x": shown}
+    assert len(compact(item["content"])) <= CONTENT_MAX
 
 
 def test_an_edited_message_is_two_events_and_the_edit_names_the_original(world: World) -> None:
@@ -361,6 +402,8 @@ def test_the_rooms_of_this_servers_community_are_wp2s_classes(world: World) -> N
         report_body(community(), reason="a" * 33),
         report_body(community(), reason=3),
         report_body(community(), comment="x" * 1001),
+        report_body(community(), comment="\ud800"),  # half of a surrogate pair
+        report_body(community(), comment="a\x00"),  # PostgreSQL has no text with it
         report_body(community(), forward="no"),
         report_body(community(), evidence={"type": "room"}),
         report_body(community(), {"type": "file", "room_id": OPEN}),
@@ -381,6 +424,7 @@ def test_the_rooms_of_this_servers_community_are_wp2s_classes(world: World) -> N
         report_body(dm(), direct(("reported", -1, "x"))),
         report_body(dm(), direct(("reported", True, "x"))),
         report_body(dm(), direct(("reported", 1, "x" * 4001))),
+        report_body(dm(), direct(("reported", 1, "\udc00"))),
         report_body(dm(), {"type": "direct", "messages": []}),
     ],
 )

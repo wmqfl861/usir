@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // The reports page against a stand-in admin API: what it shows, what it sends, and that
 // the content of evidence comes only on the operator's explicit request.
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { render } from "preact";
 import { act } from "preact/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -11,6 +13,8 @@ import {
   ADMIN_TEXT,
   COMMON_TEXT as C,
   EVIDENCE_LABELS,
+  FAILURE_LABELS,
+  failureLabel,
   formatTime,
   HANDED_OVER_KINDS,
   HANDED_OVER_STATES,
@@ -358,6 +362,41 @@ describe("a report's details", () => {
       { text: "* 改后的话", edit: true },
       ...Array(5).fill({ text: "* 改后的话", edit: false }),
     ]);
+  });
+
+  it("say in words why a check failed", async () => {
+    const server = new FakeServer();
+    server.answer("GET", `${API}/reports?state=open`, 200, page([summary()]));
+    show(server);
+    const evidence = ["bad_mac", "message_size", "a_new_word"].map((failure) => ({
+      type: "megolm" as const,
+      status: "failed" as const,
+      failure,
+    }));
+    await details(server, report({ evidence }));
+    const items = [...root.querySelectorAll(".evidence > ol > li")].map((li) => li.textContent);
+    expect(items).toEqual([
+      `核对失败：${FAILURE_LABELS.bad_mac}`,
+      `核对失败：${FAILURE_LABELS.message_}`,
+      "核对失败：a_new_word",
+    ]);
+  });
+
+  it("have words for every failure the contract names", () => {
+    const read = (file: string) =>
+      readFileSync(resolve(import.meta.dirname, "../../../contracts", file), "utf8");
+    const { checks } = JSON.parse(read("testvectors/report/megolm-evidence.json")) as {
+      checks: { result: { failure?: string } }[];
+    };
+    const failures = new Set(checks.flatMap(({ result }) => result.failure ?? []));
+    expect(failures.size).toBeGreaterThan(10);
+    for (const word of ["redacted", "encrypted", "not_encrypted", ...failures]) {
+      expect(failureLabel(word), word).not.toBe(word);
+    }
+    const contract = read("http/public-governance.yaml");
+    for (const word of Object.keys(FAILURE_LABELS)) {
+      expect(contract).toMatch(new RegExp(`[ ]${word}[:,\\s]`));
+    }
   });
 
   it("say when there is no content to show", async () => {

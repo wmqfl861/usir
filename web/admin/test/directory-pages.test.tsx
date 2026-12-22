@@ -10,6 +10,7 @@ import type { DirectoryPath } from "../src/routes.ts";
 import {
   DIRECTORY_TEXT as D,
   EVIDENCE_LABELS,
+  failureLabel,
   reasonLabel,
   STATUS_LABELS,
 } from "../src/strings.ts";
@@ -307,7 +308,7 @@ describe("the directory's reports", () => {
     expect(root.textContent).toContain(D.comment("骗钱"));
     expect(root.textContent).toContain("先转账再入群");
     expect(root.textContent).toContain(EVIDENCE_LABELS.verified);
-    expect(root.textContent).toContain(`${EVIDENCE_LABELS.failed} (bad_mac)`);
+    expect(root.textContent).toContain(`${EVIDENCE_LABELS.failed}：${failureLabel("bad_mac")}`);
     expect(root.textContent).toContain("夜跑团");
     expect(root.textContent).not.toContain("r_xxxxxxxxxxxxxxxxxxxxxx");
 

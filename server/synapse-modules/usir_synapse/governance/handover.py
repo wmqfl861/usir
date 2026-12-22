@@ -58,10 +58,10 @@ from usir_synapse.common.ratelimit import Limit, RateLimitedError
 from usir_synapse.common.rooms import RoomKind
 from usir_synapse.common.service import HttpSender
 from usir_synapse.common.signing import b64url
-from usir_synapse.governance.accounts import USER_ID_RE
 from usir_synapse.governance.admin import check_version, invalid
 from usir_synapse.governance.communities import valid_room_id
 from usir_synapse.governance.evidence import (
+    CONTENT_MAX,
     DIRECT_SENDERS,
     EVENT_ID_RE,
     MAX_BODY,
@@ -73,11 +73,12 @@ from usir_synapse.governance.evidence import (
     EventsSubmission,
     Sealed,
     check_evidence,
+    compact,
+    is_text,
 )
 from usir_synapse.governance.guard import MEMBER
 from usir_synapse.governance.megolm import MegolmError, MessageKey
 from usir_synapse.governance.reports import (
-    COMMENT_MAX,
     DM_MEMBERSHIPS,
     REASON_RE,
     REPORT_ID_RE,
@@ -87,6 +88,7 @@ from usir_synapse.governance.reports import (
     RoomClassifier,
     StateReader,
     Target,
+    is_comment,
     new_report_id,
     parse_target,
 )
@@ -124,8 +126,6 @@ DUE_BATCH = 100
 HOLDERS = frozenset({"community_server", "peer_server"})
 REQUEST_MAX = 4096
 MAX_RESULTS = 20
-#: Synapse's largest event is 64 KiB, so its content is no larger.
-CONTENT_MAX = 65536
 STATUSES = frozenset({"verified", "failed", "not_found", "unverified"})
 FAILURE_RE = re.compile(r"[a-z][a-z0-9_]{0,31}")
 #: The fields of an ``EvidenceResult`` kept as the reporting server gave them.
@@ -164,6 +164,15 @@ def token_invalid() -> UsirError:
 
 def _ts(value: object) -> TypeGuard[int]:
     return isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= MAX_TS
+
+
+def _account(value: object) -> bool:
+    """Who sent an event: any Matrix account, as servers without the module have others
+    than ``UserId`` of the contract allows."""
+    if not is_text(value, 255):
+        return False
+    localpart, _, server = value.partition(":")
+    return localpart.startswith("@") and localpart != "@" and valid_server_name(server)
 
 
 # ---- Talking to the others ----------------------------------------------------------------
@@ -691,7 +700,7 @@ def parse_copy(answer: Any, *, report_id: str, from_server: str) -> HandedOver:
     if not isinstance(reason, str) or REASON_RE.fullmatch(reason) is None:
         raise CopyInvalid("reason")
     comment = report.get("comment")
-    if comment is not None and (not isinstance(comment, str) or len(comment) > COMMENT_MAX):
+    if comment is not None and not is_comment(comment):
         raise CopyInvalid("comment")
     listed = report.get("listed")
     if listed is not None and not isinstance(listed, bool):
@@ -723,7 +732,7 @@ def _parse_result(item: Any) -> tuple[dict[str, Any], MessageKey | None]:
         result.update({"from": sender, "ts": ts})
         if content is not None:
             body = content.get("body") if isinstance(content, dict) else None
-            if not isinstance(body, str) or len(body) > MAX_BODY:
+            if not is_text(body, MAX_BODY):
                 raise CopyInvalid("evidence")
             result["content"] = {"body": body}
         return result, None
@@ -735,7 +744,7 @@ def _parse_result(item: Any) -> tuple[dict[str, Any], MessageKey | None]:
     result.update({"room_id": room_id, "event_id": event_id})
     sender, ts, failure = item.get("sender"), item.get("origin_server_ts"), item.get("failure")
     if sender is not None:
-        if not isinstance(sender, str) or len(sender) > 255 or not USER_ID_RE.fullmatch(sender):
+        if not _account(sender):
             raise CopyInvalid("evidence")
         result["sender"] = sender
     if ts is not None:
@@ -748,13 +757,18 @@ def _parse_result(item: Any) -> tuple[dict[str, Any], MessageKey | None]:
         result["failure"] = failure
     event_type = item.get("event_type")
     if event_type is not None:
-        if not isinstance(event_type, str) or len(event_type) > 255:
+        if not event_type or not is_text(event_type, 255):
             raise CopyInvalid("evidence")
         result["event_type"] = event_type
     if content is not None:
-        if not isinstance(content, dict) or len(json.dumps(content)) > CONTENT_MAX:
+        if not isinstance(content, dict):
             raise CopyInvalid("evidence")
-        result["content"] = content
+        try:
+            size = len(compact(content))
+        except (ValueError, RecursionError):
+            raise CopyInvalid("evidence") from None
+        if size <= CONTENT_MAX:  # a longer one is left out, not the report
+            result["content"] = content
     key = None
     if "message_key" in item:
         if kind != "megolm":

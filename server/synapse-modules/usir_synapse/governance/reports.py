@@ -48,7 +48,7 @@ import re
 import secrets
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol, TypeGuard
 
 from synapse.module_api.errors import Codes, SynapseError
 
@@ -88,6 +88,7 @@ from usir_synapse.governance.evidence import (
     Submission,
     check_evidence,
     evidence_invalid,
+    is_text,
     parse_evidence,
 )
 from usir_synapse.governance.guard import CREATE, MEMBER, server_of
@@ -162,6 +163,11 @@ def forward_of(body: Mapping[str, Any]) -> bool:
     if not isinstance(forward, bool):
         raise invalid("forward")
     return forward
+
+
+def is_comment(value: Any) -> TypeGuard[str]:
+    """What the database can keep, too: PostgreSQL has no text with U+0000."""
+    return is_text(value, COMMENT_MAX) and "\x00" not in value
 
 
 def new_report_id() -> str:
@@ -730,7 +736,7 @@ class Reports:
         if not isinstance(reason, str) or REASON_RE.fullmatch(reason) is None:
             raise invalid("reason")
         comment = body.get("comment")
-        if comment is not None and (not isinstance(comment, str) or len(comment) > COMMENT_MAX):
+        if comment is not None and not is_comment(comment):
             raise invalid("comment")
         forward = forward_of(body)
         entries = parse_evidence(body.get("evidence"))

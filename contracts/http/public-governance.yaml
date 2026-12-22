@@ -3,7 +3,7 @@
 openapi: 3.1.0
 info:
   title: U社 public API - version, listing and report hand-over
-  version: 0.4.0
+  version: 0.5.0
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -209,7 +209,7 @@ components:
         created_ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
         target: {$ref: 'client-governance.yaml#/components/schemas/ReportTarget'}
         reason: {$ref: 'client-governance.yaml#/components/schemas/ReportReason'}
-        comment: {type: string, maxLength: 1000}
+        comment: {type: string, maxLength: 1000, pattern: '^[^\x00]*$'}
         listed:
           type: boolean
           description: The community was listed in the directory when the report was made.
@@ -240,11 +240,17 @@ components:
         room_id: {$ref: 'common.yaml#/components/schemas/RoomId'}
         event_id: {$ref: 'common.yaml#/components/schemas/EventId'}
         sender:
-          description: Sender of the event. Never the reporter; reports cannot cite the reporter's own events.
-          $ref: 'common.yaml#/components/schemas/UserId'
+          type: string
+          maxLength: 255
+          pattern: '^@[^:]+:([a-z0-9.-]+|\[[0-9a-f:.]+\])(:[0-9]{1,5})?$'
+          description: >
+            Sender of the event: any Matrix account, so accounts of servers without the
+            module may have characters that UserId does not allow. Never the reporter;
+            reports cannot cite the reporter's own events.
         origin_server_ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
         event_type:
           type: string
+          minLength: 1
           maxLength: 255
           description: The event's type, decrypted for megolm; given with content.
         content:
@@ -256,13 +262,19 @@ components:
             own. For direct, an object with body only. Absent when the status is failed or
             not_found, and in the reporting server's own report details, where only
             decryptReportEvidence (admin-governance.yaml) shows it.
+
+            At most 262144 bytes as compact JSON in UTF-8, which no event of 64 KiB
+            exceeds, and at most 32 levels of objects and lists, the content itself being
+            the first; null stands for those deeper. The sender of a message chose what is
+            in it, so a recipient that cannot keep a content leaves it out and keeps the
+            report.
           additionalProperties: true
         failure:
           type: string
           pattern: '^[a-z][a-z0-9_]{0,31}$'
           description: >
-            failed only: which check failed, a fixed word. redacted: the sender redacted
-            the event, so the server holds it without content. encrypted: an encrypted
+            failed only: which check failed, a fixed word. redacted: the event was
+            redacted before, so the server holds it without content. encrypted: an encrypted
             event cited as room evidence. not_encrypted, not_megolm: the event is not
             encrypted with Megolm. bad_session_id: its session_id is no public key.
             bad_signature: the ciphertext was not made by the session its session_id

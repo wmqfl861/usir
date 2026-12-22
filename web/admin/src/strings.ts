@@ -765,6 +765,29 @@ export const EVIDENCE_LABELS = {
   unverified: "未经核实（直连消息）",
 } as const;
 
+/** Why a check failed: ``failure`` of EvidenceResult, public-governance.yaml. */
+export const FAILURE_LABELS: Readonly<Record<string, string>> = {
+  redacted: "这条消息在举报之前已经删除",
+  encrypted: "这条消息是加密的，举报里没有它的密钥",
+  not_encrypted: "举报里当成加密的消息，其实没有加密",
+  not_megolm: "用的是别的加密办法，核对不了",
+  bad_session_id: "消息里写的会话编号不对",
+  bad_signature: "消息的签名不对，不是它写的那个会话发出的",
+  bad_mac: "举报里附的密钥不是这条消息的",
+  bad_ciphertext: "密文不完整，解不开",
+  bad_padding: "密文不完整，解不开",
+  plaintext_not_json: "解开以后不是一条正常的消息",
+  plaintext_not_event: "解开以后不是一条正常的消息",
+  other_room: "解开以后写着的是别的房间",
+  not_base64: "密文的格式不对",
+  message_: "密文的格式不对",
+};
+
+/** The contract may add words: they show as they are. */
+export function failureLabel(word: string): string {
+  return FAILURE_LABELS[word.startsWith("message_") ? "message_" : word] ?? word;
+}
+
 /** What to tell the operator about a failed call to the directory. */
 export function directoryNotice(error: unknown): string {
   if (error instanceof DirectoryError) {

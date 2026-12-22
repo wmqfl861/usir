@@ -36,7 +36,7 @@ import secrets
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Protocol, TypeGuard
 
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives import hashes
@@ -61,6 +61,12 @@ MAX_ENTRIES = 20
 MAX_CITED = 20
 MAX_BODY = 4000
 MAX_TS = 2**53 - 1
+#: What a content is at most (``content`` of EvidenceResult): bytes as compact JSON, and
+#: levels of objects and lists. An event has at most 64 KiB, but written out again its
+#: content can take more room, up to four times that: ``1e15`` becomes
+#: ``1000000000000000.0``, and a byte that is not UTF-8 the three of U+FFFD.
+CONTENT_MAX = 4 * 65536
+CONTENT_LEVELS = 32
 EVENT_ID_RE = re.compile(r"\$[A-Za-z0-9._~+/=:-]+")
 DIRECT_SENDERS = ("reported", "reporter")
 UNVERIFIED = "unverified"
@@ -83,6 +89,20 @@ def invalid(name: str) -> SynapseError:
 
 def evidence_invalid(why: str) -> UsirError:
     return UsirError(USIR_GOVERNANCE_EVIDENCE_INVALID, why)
+
+
+def compact(value: Any) -> bytes:
+    """Compact JSON in UTF-8. ValueError for what cannot be: NaN, Infinity, and half of a
+    surrogate pair, which JSON's ``\\u`` escapes allow."""
+    text = json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+    return text.encode("utf-8")
+
+
+def is_text(value: Any, length: int) -> TypeGuard[str]:
+    """Up to ``length`` characters, none of them half of a surrogate pair."""
+    if not isinstance(value, str) or len(value) > length:
+        return False
+    return not any("\ud800" <= c <= "\udfff" for c in value)
 
 
 def valid_event_id(value: Any) -> bool:
@@ -173,8 +193,7 @@ def _direct_messages(raw: Any) -> tuple[DirectMessage, ...]:
             or not isinstance(ts, int)
             or isinstance(ts, bool)
             or not 0 <= ts <= MAX_TS
-            or not isinstance(body, str)
-            or len(body) > MAX_BODY
+            or not is_text(body, MAX_BODY)
         ):
             raise invalid("messages")
         messages.append(DirectMessage(sender, ts, body))
@@ -255,12 +274,15 @@ class Checked:
         return str(self.result["status"])
 
 
-def _plain(value: Any) -> Any:
-    """Synapse's frozen event content (immutable mappings, tuples) as plain JSON values."""
+def _plain(value: Any, levels: int = CONTENT_LEVELS) -> Any:
+    """Synapse's frozen event content (immutable mappings, tuples) as plain JSON values.
+
+    Null stands for the objects and lists deeper than ``levels``: no message needs them,
+    and other readers of JSON give up on what goes very deep."""
     if isinstance(value, Mapping):
-        return {str(k): _plain(v) for k, v in value.items()}
+        return {str(k): _plain(v, levels - 1) for k, v in value.items()} if levels else None
     if isinstance(value, list | tuple):
-        return [_plain(v) for v in value]
+        return [_plain(v, levels - 1) for v in value] if levels else None
     return value
 
 
@@ -310,7 +332,7 @@ def _check_event(
     if event_type == ENCRYPTED:
         return Checked({**base, "status": Status.FAILED.value, "failure": ENCRYPTED_EVENT}, None)
     sealed = Sealed(
-        str(event_type) if isinstance(event_type, str) else None,
+        event_type if isinstance(event_type, str) and event_type else None,
         content if isinstance(content, Mapping) else {},
     )
     return Checked({**base, "status": Status.VERIFIED.value}, sealed)
@@ -424,11 +446,7 @@ class EvidenceKey:
 
     def seal(self, report_id: str, items: list[Sealed | None]) -> str:
         """The content of a report's evidence, one item (or None) per result."""
-        plain = json.dumps(
-            [None if item is None else item.body() for item in items],
-            ensure_ascii=False,
-            separators=(",", ":"),
-        ).encode("utf-8")
+        plain = compact([None if item is None else item.body() for item in items])
         nonce = secrets.token_bytes(NONCE_BYTES)
         sealed = nonce + self._aead.encrypt(nonce, plain, self._aad(report_id))
         return SEALED_PREFIX + base64.urlsafe_b64encode(sealed).decode("ascii").rstrip("=")

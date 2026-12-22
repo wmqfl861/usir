@@ -13,7 +13,7 @@ import hashlib
 import json
 from typing import Any
 
-from generate import vector_file
+from generate import IDENTITY_POINT, small_order_r_signature, vector_file
 from wp10 import megolm_ref as ref
 
 SPEC = "contracts/http/client-governance.yaml"
@@ -109,6 +109,17 @@ def stored(label: str, ciphertext: bytes | str, **content: Any) -> dict[str, Any
     }
 
 
+def long_varint(value: int, length: int) -> bytes:
+    """A protobuf number in more bytes than it needs."""
+    return bytes(value >> 7 * i & 0x7F | (0x80 if i < length - 1 else 0) for i in range(length))
+
+
+def written(whole: bytes, *fields: bytes) -> bytes:
+    """The same message with its fields written another way. The MAC and the signature
+    stay: they cover the fields as Megolm writes them, and the app checks them so."""
+    return whole[:1] + b"".join(fields) + whole[-ref.MAC_BYTES - ref.SIGNATURE_BYTES :]
+
+
 def _flip(data: bytes, position: int) -> bytes:
     changed = bytearray(data)
     changed[position] ^= 0x01
@@ -132,6 +143,21 @@ def checks() -> list[dict[str, Any]]:
     padded = ref.pad(plaintext_of(3))
     whole = encrypted(3)
     signed = whole[: -ref.SIGNATURE_BYTES]
+    # Its two fields, each with its number and type before it.
+    index, field = whole[1:3], signed[3 : -ref.MAC_BYTES]
+    reversed_fields = whole[:1] + field + index
+    ciphertext = ref.aes_cbc(keys, padded)
+    first = encrypted(0)
+    unknown = (
+        b"\x18\xff\x01",  # field 3, a number
+        b"\x21" + bytes(8),  # field 4, 64 bits
+        b"\x2a\x03abc",  # field 5, bytes
+        b"\x33\x08\x07\x34",  # field 6, a group with a field 1 inside
+        b"\x3d" + bytes(4),  # field 7, 32 bits
+    )
+    # One block more, for a length that base64 pads and that leaves bits unused.
+    longer = encrypted(3, odd_plaintext(b'"0123456789"'))
+    base64_padded = base64.b64encode(longer).decode("ascii")
     return [
         _check(
             "message",
@@ -175,6 +201,47 @@ def checks() -> list[dict[str, Any]]:
             event_type="m.room.message",
             content={**text_of(3), "org.example.more": "\ufffd"},
         ),
+        # Written as only a changed client does. The app opens them all the same, so
+        # everybody sees them, and they can be reported as well.
+        *(
+            _check(
+                name,
+                stored(name, data),
+                key_of(3),
+                status="verified",
+                event_type="m.room.message",
+                content=text_of(3),
+            )
+            for name, data in {
+                "fields-in-another-order": written(whole, field, index),
+                "fields-twice-the-last-counts": written(
+                    whole, b"\x08\x07\x12\x10" + bytes(16), index, field
+                ),
+                "fields-of-other-numbers": written(whole, *unknown, index, field),
+                "numbers-in-more-bytes": written(
+                    whole,
+                    b"\x08" + long_varint(3, 10),
+                    b"\x12" + long_varint(len(ciphertext), 5) + ciphertext,
+                ),
+                "index-past-32-bits": written(whole, b"\x08" + long_varint(2**32 + 3, 5), field),
+            }.items()
+        ),
+        _check(
+            "index-0-left-out",
+            stored("u", written(first, first[3 : -ref.MAC_BYTES - ref.SIGNATURE_BYTES])),
+            key_of(0),
+            status="verified",
+            event_type="m.room.message",
+            content=text_of(0),
+        ),
+        _check(
+            "ciphertext-with-base64-padding",
+            stored("v", base64_padded),
+            key_of(3),
+            status="verified",
+            event_type="m.room.message",
+            content={**text_of(3), "org.example.more": "0123456789"},
+        ),
         # The key: of another message, or changed.
         _failed("key-one-bit-changed", stored("a", whole), _flip(key_of(3), 31), "bad_mac"),
         _failed("key-of-the-message-before", stored("b", whole), key_of(2), "bad_mac"),
@@ -206,6 +273,45 @@ def checks() -> list[dict[str, Any]]:
             "not_megolm",
         ),
         _failed("ciphertext-not-base64", stored("i", "*" * 100), key_of(3), "not_base64"),
+        # What the app does not open either: another spelling of base64, a field of
+        # another type, a signature over the bytes as they were sent, or one that only
+        # verifiers less strict than contracts/formats/signing.md accept.
+        _failed(
+            "ciphertext-with-unused-bits-set",
+            stored("w", spare_bits_set(base64_padded.rstrip("="))),
+            key_of(3),
+            "not_base64",
+        ),
+        _failed(
+            "session-id-with-base64-padding",
+            stored("x", whole, session_id=SESSION_ID + "="),
+            key_of(3),
+            "bad_session_id",
+        ),
+        _failed(
+            "index-of-another-type",
+            stored("y", written(whole, b"\x0a\x01\x03", field)),
+            key_of(3),
+            "message_malformed",
+        ),
+        _failed(
+            "fields-in-another-order-and-signed-so",
+            stored("z", ref.sign(SEED, reversed_fields, ref.mac_of(keys, reversed_fields))),
+            key_of(3),
+            "bad_signature",
+        ),
+        _failed(
+            "signature-with-r-of-small-order",
+            stored("a2", signed + small_order_r_signature(SEED, signed)),
+            key_of(3),
+            "bad_signature",
+        ),
+        _failed(
+            "session-id-of-small-order",
+            stored("b2", signed + IDENTITY_POINT + bytes(32), session_id=ref.b64(IDENTITY_POINT)),
+            key_of(3),
+            "bad_signature",
+        ),
         _failed(
             "another-message-version",
             stored("j", b"\x02" + whole[1:]),
@@ -265,13 +371,19 @@ def checks() -> list[dict[str, Any]]:
     ]
 
 
+def spare_bits_set(text: str) -> str:
+    """The same bytes written otherwise: base64 or base64url whose last character
+    carries unused bits, one of them now set."""
+    alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+    alphabet += "-_" if "-" in text or "_" in text else "+/"
+    return text[:-1] + alphabet[alphabet.index(text[-1]) + 1]
+
+
 def refused_keys() -> list[dict[str, Any]]:
     """Not in the format of MegolmMessageKey: 400 USIR_GOVERNANCE_EVIDENCE_INVALID."""
     key = key_of(0)
     text = ref.b64url(key)
-    # Its last character carries two unused bits: the same 32 bytes, written otherwise.
-    alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
-    spare_bits = text[:-1] + alphabet[alphabet.index(text[-1]) + 1]
+    spare_bits = spare_bits_set(text)
     standard = ref.b64(b"\xfb\xff" + key[2:])
     return [
         {"id": "empty", "message_key": ""},
