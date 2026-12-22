@@ -15,13 +15,22 @@ import re
 import secrets
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from usir_synapse.common.migrations import DatabaseRunner
+from usir_synapse.common.router import Access, Call, Group
+from usir_synapse.governance.admin import OWNER, invalid, query_of
+
+if TYPE_CHECKING:
+    from usir_synapse.common.router import Router
 
 logger = logging.getLogger(__name__)
 
 ACTION_RE = re.compile(r"[a-z]+\.[a-z_]+")
+#: The part of an action's name before the dot: what it was done to.
+KIND_RE = re.compile(r"[a-z]{1,32}")
+ACTION_ID_RE = re.compile(r"[0-9]{15}\.[0-9]{6}\.[0-9a-f]{12}")
+PAGE_SIZE = 50
 
 
 @dataclass(frozen=True)
@@ -32,6 +41,19 @@ class Action:
     action: str
     target: str
     note: str | None
+
+    def body(self) -> dict[str, Any]:
+        """The ``Action`` of admin-governance.yaml."""
+        body: dict[str, Any] = {
+            "action_id": self.action_id,
+            "ts": self.ts,
+            "actor": self.actor,
+            "action": self.action,
+            "target": self.target,
+        }
+        if self.note:
+            body["note"] = self.note
+        return body
 
 
 class ActionLog:
@@ -52,7 +74,14 @@ class ActionLog:
         return row
 
     async def recent(self, limit: int = 100) -> list[Action]:
-        return await self._db.run_db_interaction("usir_governance_action_list", _recent_txn, limit)
+        return await self.page(None, None, limit)
+
+    async def page(self, kind: str | None, before: str | None, limit: int) -> list[Action]:
+        """Newest first: the actions on ``kind``, or all, that are older than the action
+        with the ID ``before``."""
+        return await self._db.run_db_interaction(
+            "usir_governance_action_page", _page_txn, kind, before, limit
+        )
 
 
 def _insert_txn(txn: Any, row: Action) -> None:
@@ -63,13 +92,45 @@ def _insert_txn(txn: Any, row: Action) -> None:
     )
 
 
-def _recent_txn(txn: Any, limit: int) -> list[Action]:
-    txn.execute(
-        "SELECT action_id, ts, actor, action, target, note FROM usir_governance_actions"
-        " ORDER BY ts DESC, action_id DESC LIMIT ?",
-        (limit,),
-    )
+def _page_txn(txn: Any, kind: str | None, before: str | None, limit: int) -> list[Action]:
+    sql = "SELECT action_id, ts, actor, action, target, note FROM usir_governance_actions"
+    conditions: list[str] = []
+    values: list[Any] = []
+    if kind is not None:
+        conditions.append("action LIKE ?")
+        values.append(f"{kind}.%")  # KIND_RE: no wildcards in it
+    if before is not None:
+        conditions.append("action_id < ?")
+        values.append(before)
+    if conditions:
+        sql += " WHERE " + " AND ".join(conditions)
+    txn.execute(sql + " ORDER BY action_id DESC LIMIT ?", (*values, limit))
     return [
-        Action(a, int(ts), actor, action, target, note)
-        for a, ts, actor, action, target, note in txn.fetchall()
+        Action(str(action_id), int(ts), actor, action, target, note)
+        for action_id, ts, actor, action, target, note in txn.fetchall()
     ]
+
+
+class ActionsAdmin:
+    """``GET /_usir/admin/v1/actions``: the log, for the operators of this server. Reading
+    it is not an action, and nothing here changes or deletes a row; they are kept for
+    good."""
+
+    def __init__(self, log: ActionLog) -> None:
+        self._log = log
+
+    def register(self, router: Router) -> None:
+        router.add(Group.ADMIN, "GET", "/actions", self.list, access=Access.ADMIN, owner=OWNER)
+
+    async def list(self, call: Call) -> tuple[int, dict[str, Any]]:
+        kind = query_of(call, "kind")
+        if kind is not None and KIND_RE.fullmatch(kind) is None:
+            raise invalid("kind")
+        before = query_of(call, "cursor")
+        if before is not None and ACTION_ID_RE.fullmatch(before) is None:
+            raise invalid("cursor")
+        rows = await self._log.page(kind, before, PAGE_SIZE + 1)
+        answer: dict[str, Any] = {"v": 1, "items": [row.body() for row in rows[:PAGE_SIZE]]}
+        if len(rows) > PAGE_SIZE:
+            answer["next_cursor"] = rows[PAGE_SIZE - 1].action_id
+        return 200, answer

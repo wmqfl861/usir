@@ -72,7 +72,7 @@ from usir_synapse.common.server_info import module_version
 from usir_synapse.common.service import SynapseHttpSender
 from usir_synapse.governance.accounts import Accounts, AccountsAdmin, Sanctions
 from usir_synapse.governance.accounts import define_tunables as define_account_tunables
-from usir_synapse.governance.actions import ActionLog
+from usir_synapse.governance.actions import ActionLog, ActionsAdmin
 from usir_synapse.governance.admin import BlockedServersAdmin
 from usir_synapse.governance.announcements import Announcements, AnnouncementsAdmin
 from usir_synapse.governance.assertions import (
@@ -276,6 +276,7 @@ class Governance:
         self.media_admin = MediaAdmin(ctx.admin, ctx.hooks, self.log, ctx.api.server_name)
         self.announcements = Announcements(ctx.api)
         self.announcements_admin = AnnouncementsAdmin(self.announcements, self.log, ctx.clock_ms)
+        self.actions_admin = ActionsAdmin(self.log)
         self.sweep = Sweep(
             ctx.admin,
             self._leave,
@@ -427,6 +428,7 @@ class Governance:
         self.communities_admin.register(self.ctx.router)
         self.media_admin.register(self.ctx.router)
         self.announcements_admin.register(self.ctx.router)
+        self.actions_admin.register(self.ctx.router)
         self.ctx.server_info.provide("announcements", self.announcements.published, owner=OWNER)
         self.reports_api.register(self.ctx.router)
         for route, handler in (
