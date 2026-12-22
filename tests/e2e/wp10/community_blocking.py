@@ -40,6 +40,7 @@ from devenv import (
     put_state,
     q,
     req,
+    undone_because,
     unique_word,
     wait_healthy,
 )
@@ -139,6 +140,8 @@ seen = membership_becomes(HS1, alice, space_a, alice_id, "leave")
 check("alice leaves 甲's space", seen == "leave", seen)
 seen = membership_becomes(HS1, alice, general_a, alice_id, "leave")
 check("alice leaves 甲's chat channel", seen == "leave", seen)
+seen = [undone_because(HS1, alice, room, alice_id) for room in (space_a, general_a)]
+check(f"both events tell her why: {BLOCKED}", seen == [BLOCKED] * 2, seen)
 check("alice stays in 乙", membership(HS1, alice, space_b, alice_id) == "join")
 check(
     "hs2 sees alice leave 甲",

@@ -85,6 +85,7 @@ from usir_synapse.governance.blocked_communities import (
     BlockedCommunitiesAdmin,
     CommunityGuard,
 )
+from usir_synapse.governance.causes import leave
 from usir_synapse.governance.communities import CommunitiesAdmin
 from usir_synapse.governance.console import ConsoleResource, register_console
 from usir_synapse.governance.evidence import EvidenceKey
@@ -403,8 +404,8 @@ class Governance:
             except Exception as e:  # it may be gone, or not take this server's requests
                 logger.info("an unblocked server gave no answer (%s)", type(e).__name__)
 
-    async def _leave(self, user_id: str, room_id: str) -> None:
-        await self.ctx.api.update_room_membership(user_id, user_id, room_id, "leave")
+    async def _leave(self, user_id: str, room_id: str, errcode: str) -> None:
+        await leave(self.ctx.api, user_id, room_id, errcode)
 
     async def _run_sweep(self) -> None:
         await self.sweep.run()

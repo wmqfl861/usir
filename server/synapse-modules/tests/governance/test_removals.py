@@ -11,14 +11,11 @@ from typing import Any
 import pytest
 from synapse.api.errors import AuthError, SynapseError
 
+from usir_synapse.common.error_codes import USIR_GOVERNANCE_SERVER_BLOCKED
 from usir_synapse.common.rooms import RoomClass, RoomKind, RoomKinds
 from usir_synapse.common.testing import resolve
-from usir_synapse.governance.removals import (
-    CAUSE_FIELD,
-    SPACE_CHILD,
-    RemovalResult,
-    Removals,
-)
+from usir_synapse.governance.causes import CAUSE_FIELD
+from usir_synapse.governance.removals import SPACE_CHILD, RemovalResult, Removals
 from usir_synapse.governance.servers import BlockedServers
 
 HERE = "hs1.usir.test"
@@ -128,12 +125,17 @@ def test_they_are_removed_from_the_space_and_its_channels() -> None:
     ]
 
 
-def test_the_channels_name_the_removal_from_the_space_as_their_cause() -> None:
+def test_the_space_names_the_join_and_the_block_and_the_channels_the_space() -> None:
     r, api, _ = removals(["spam.example"])
     community(api, GENERAL)
+    joined = api.rooms[SPACE][SPAMMER].event_id
     resolve(r.run(SPACE))
     (_, _, _, in_space), (_, _, _, in_channel) = api.kicks
-    assert CAUSE_FIELD not in in_space  # done by the operator, not by an admin
+    assert in_space[CAUSE_FIELD] == {
+        "v": 1,
+        "event_id": joined,
+        "error": {"errcode": USIR_GOVERNANCE_SERVER_BLOCKED},
+    }
     assert in_channel[CAUSE_FIELD] == {
         "v": 1,
         "event_id": api.rooms[SPACE][SPAMMER].event_id,
@@ -146,9 +148,12 @@ def test_the_events_keep_the_name_and_ask_nobody_for_the_profile() -> None:
     api.put(SPACE, SPAMMER, displayname="卖茶叶的", avatar_url="mxc://spam.example/a")
     api.put(SPACE, SPAMMER2)
     resolve(r.run(SPACE))
-    contents = {target: content for _, target, _, content in api.kicks}
-    assert contents[SPAMMER] == {"displayname": "卖茶叶的", "avatar_url": "mxc://spam.example/a"}
-    assert contents[SPAMMER2] == {"displayname": None, "avatar_url": None}
+    profiles = {
+        target: {key: content[key] for key in ("displayname", "avatar_url")}
+        for _, target, _, content in api.kicks
+    }
+    assert profiles[SPAMMER] == {"displayname": "卖茶叶的", "avatar_url": "mxc://spam.example/a"}
+    assert profiles[SPAMMER2] == {"displayname": None, "avatar_url": None}
 
 
 def test_invited_users_and_applicants_are_removed_too() -> None:
@@ -161,6 +166,8 @@ def test_invited_users_and_applicants_are_removed_too() -> None:
     assert api.membership(SPACE, SPAMMER) == "leave"
     assert api.membership(SPACE, SPAMMER2) == "leave"
     assert api.membership(GENERAL, SPAMMER) == "leave"
+    # No join is undone, so none is named: apps show it as done by the operator.
+    assert all(CAUSE_FIELD not in content for _, _, room, content in api.kicks if room == SPACE)
 
 
 def test_a_ban_stays_and_who_left_is_not_touched() -> None:

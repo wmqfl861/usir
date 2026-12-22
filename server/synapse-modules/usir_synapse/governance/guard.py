@@ -11,7 +11,8 @@
   there: ``user_may_invite`` and ``federated_user_may_invite``.
 - This server's users cannot join rooms created there (the creator is known from
   the create event): ``user_may_join_room`` when this server already has the room,
-  otherwise right after the join, by leaving again.
+  otherwise right after the join, by leaving again, with the reason in the event
+  (``causes``).
 
 Refusals carry ``USIR_GOVERNANCE_SERVER_BLOCKED``. What this cannot stop is
 written up in docs/adr/0004-server-blocking.md.
@@ -26,6 +27,7 @@ from synapse.api.errors import Codes
 
 from usir_synapse.common.error_codes import USIR_GOVERNANCE_SERVER_BLOCKED
 from usir_synapse.common.errors import callback_rejection
+from usir_synapse.governance.causes import leave
 
 if TYPE_CHECKING:
     from synapse.module_api import ModuleApi
@@ -116,7 +118,7 @@ class ServerGuard:
                 creator = await self._creator_server(room_id)
                 if creator is None or await self._policy.allowed_now(creator):
                     continue
-                await self._api.update_room_membership(user_id, user_id, room_id, "leave")
+                await leave(self._api, user_id, room_id, USIR_GOVERNANCE_SERVER_BLOCKED)
                 logger.info("left a room created on a blocked or non-interoperating server")
             except Exception:
                 logger.exception("could not check a join against the server policy")

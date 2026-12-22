@@ -20,6 +20,7 @@ from usir_synapse import UsirModule
 from usir_synapse.common.error_codes import USIR_GOVERNANCE_SERVER_BLOCKED
 from usir_synapse.common.testing import FakeAdminApi, FakeModuleApi, resolve
 from usir_synapse.governance import PROBE_TIMEOUT_MS, Governance, federation_version_fetcher
+from usir_synapse.governance.causes import CAUSE_FIELD
 from usir_synapse.governance.guard import NOT_SPAM, ServerGuard
 from usir_synapse.governance.servers import (
     INTEROPERATE_WITH_ALL,
@@ -36,6 +37,7 @@ from usir_synapse.governance.servers import (
 
 HERE = "hs1.usir.test"
 USIR_ANSWER = {"v": 1, "module_version": "0.0.0", "features": ["listing"]}
+JOIN_ID = "$" + "j" * 43
 
 
 @pytest.mark.parametrize(
@@ -299,6 +301,7 @@ class Event:
     state_key: str | None = None
     content: dict[str, Any] = field(default_factory=dict)
     room_id: str = "!" + "r" * 43
+    event_id: str = JOIN_ID
 
     def is_state(self) -> bool:
         return self.state_key is not None
@@ -308,7 +311,7 @@ class GuardApi:
     def __init__(self, creators: dict[str, str]) -> None:
         self.creators = creators
         self.callbacks: dict[str, Any] = {}
-        self.left: list[tuple[str, str]] = []
+        self.left: list[tuple[str, str, Any]] = []
 
     def register_spam_checker_callbacks(self, **callbacks: Any) -> None:
         self.callbacks.update(callbacks)
@@ -318,14 +321,19 @@ class GuardApi:
 
     async def get_room_state(self, room_id: str, types: Any) -> dict[Any, Any]:
         creator = self.creators.get(room_id)
-        return (
-            {} if creator is None else {("m.room.create", ""): Event(creator, "m.room.create", "")}
-        )
+        if creator is None:
+            return {}
+        ((event_type, state_key),) = types
+        if event_type == "m.room.create":
+            return {(event_type, ""): Event(creator, event_type, "")}
+        joined = Event(state_key, event_type, state_key, {"membership": "join"}, room_id)
+        return {(event_type, state_key): joined}
 
     async def update_room_membership(
-        self, sender: str, target: str, room_id: str, membership: str
+        self, sender: str, target: str, room_id: str, membership: str, content: dict[str, Any]
     ) -> None:
-        self.left.append((target, room_id))
+        assert (sender, membership) == (target, "leave")
+        self.left.append((target, room_id, content.get(CAUSE_FIELD)))
 
 
 class Tasks:
@@ -426,7 +434,8 @@ def test_joins_are_refused_when_the_room_is_known_and_undone_otherwise() -> None
     resolve(g.on_new_event(join, {}))
     assert api.left == []  # nothing inline: Synapse waits for on_new_event
     tasks.run()
-    assert api.left == [("@a:hs1.usir.test", unknown)]
+    cause = {"v": 1, "event_id": JOIN_ID, "error": {"errcode": USIR_GOVERNANCE_SERVER_BLOCKED}}
+    assert api.left == [("@a:hs1.usir.test", unknown, cause)]
 
 
 def test_other_joins_are_left_alone() -> None:
