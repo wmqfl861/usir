@@ -1,0 +1,10 @@
+{"answered_ms":334,"case":"rtt300/symmetric-symmetric","connected_ms":3319,"echo":true,"error":null,"gathered_ms":940,"kind":"Relayed","trial":0}
+{"answered_ms":305,"case":"rtt300/symmetric-symmetric","connected_ms":3237,"echo":true,"error":null,"gathered_ms":761,"kind":"Relayed","trial":1}
+{"answered_ms":306,"case":"rtt300/symmetric-symmetric","connected_ms":3390,"echo":true,"error":null,"gathered_ms":761,"kind":"Relayed","trial":2}
+{"answered_ms":306,"case":"rtt300/symmetric-symmetric","connected_ms":3239,"echo":true,"error":null,"gathered_ms":762,"kind":"Relayed","trial":3}
+{"answered_ms":304,"case":"rtt300/symmetric-symmetric","connected_ms":3391,"echo":true,"error":null,"gathered_ms":759,"kind":"Relayed","trial":4}
+{"answered_ms":304,"case":"rtt300/symmetric-symmetric","connected_ms":3418,"echo":true,"error":null,"gathered_ms":787,"kind":"Relayed","trial":5}
+{"answered_ms":305,"case":"rtt300/symmetric-symmetric","connected_ms":3462,"echo":true,"error":null,"gathered_ms":766,"kind":"Relayed","trial":6}
+{"answered_ms":306,"case":"rtt300/symmetric-symmetric","connected_ms":3394,"echo":true,"error":null,"gathered_ms":761,"kind":"Relayed","trial":7}
+{"answered_ms":304,"case":"rtt300/symmetric-symmetric","connected_ms":3394,"echo":true,"error":null,"gathered_ms":760,"kind":"Relayed","trial":8}
+{"answered_ms":306,"case":"rtt300/symmetric-symmetric","connected_ms":3244,"echo":true,"error":null,"gathered_ms":761,"kind":"Relayed","trial":9}
