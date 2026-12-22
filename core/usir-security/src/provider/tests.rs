@@ -5,7 +5,7 @@
 //! device, and what the archive or secret storage holds that this version
 //! does not read.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use futures::future::join;
@@ -24,10 +24,8 @@ use crate::{own_chain, signing};
 
 mod network;
 
-use network::{Keys, Network, Profiles, SeenSecretStore, SlowArchive, transition_secret};
+use network::{Keys, Network, Profiles, SeenSecretStore, SlowArchive};
 
-/// The account data that names the default key of secret storage.
-const DEFAULT_KEY: &str = "m.secret_storage.default_key";
 /// A chain secret in a version of its format that does not exist yet.
 const NEWER_CHAIN: &str = r#"{"links":[],"v":2}"#;
 
@@ -39,8 +37,6 @@ struct RealIdentityHarness {
     clock: Arc<ManualClock>,
     /// The crypto gateway of every provider made.
     devices: Mutex<Vec<Arc<Keys>>>,
-    /// The accounts whose secret storage was copied so far.
-    spares: AtomicUsize,
 }
 
 impl RealIdentityHarness {
@@ -49,7 +45,6 @@ impl RealIdentityHarness {
             network: Arc::default(),
             clock: Arc::new(ManualClock::new(Timestamp::from_millis(START))),
             devices: Mutex::default(),
-            spares: AtomicUsize::new(0),
         }
     }
 
@@ -62,28 +57,16 @@ impl RealIdentityHarness {
         keys.expect("a provider of this harness").clone()
     }
 
-    /// Steps 2 to 4 of a rotation to `key` for the logged-in `provider`: a
-    /// new default key, with only the transition secret under it. C2 has no
-    /// step for that yet, so the key is made on a spare account, and its
-    /// description moved.
-    async fn change_default_key(&self, server: &FakeMatrix, provider: &DeviceIdentity, key: &OwnKey) {
-        let recovery = key.recovery().unwrap();
-        let name = format!("spare{}", self.spares.fetch_add(1, Ordering::Relaxed));
-        let spare = server.logged_in_client(&name).await;
-        spare.bootstrap_cross_signing().await.unwrap();
-        spare.enable_recovery(&recovery).await.unwrap();
-        let spare = spare.session().unwrap().user_id;
-        let default = server.account_data(&spare, DEFAULT_KEY).unwrap();
-        let description = format!("m.secret_storage.key.{}", default["key"].as_str().unwrap());
-        for event_type in [description.as_str(), DEFAULT_KEY] {
-            let content = server.account_data(&spare, event_type);
-            server.set_account_data(&key.own.user_id, event_type, content).unwrap();
-        }
-        let transition = transition_secret(key.own.chain.statements());
-        let written = provider
-            .crypto
-            .set_secret(&recovery, "org.usir.key_rotation", &transition);
-        written.await.unwrap();
+    /// Steps 2 and 4 of a rotation from `old` to `key` for the logged-in
+    /// `provider`: a new default key, with only the transition secret under
+    /// it.
+    async fn change_default_key(&self, provider: &DeviceIdentity, old: &OwnKey, key: &OwnKey) {
+        let (current, new) = (old.recovery().unwrap(), key.recovery().unwrap());
+        let chain = Value::Array(key.own.chain.statements().to_vec());
+        let device = &self.keys(provider).device;
+        let prepared = device.prepare_key_rotation(&current, &new, &chain);
+        prepared.await.unwrap();
+        device.set_default_recovery_key(&new).await.unwrap();
     }
 }
 
@@ -135,7 +118,7 @@ impl IdentityHarness for RealIdentityHarness {
         self.network.set_reachable(server_name, reachable);
     }
 
-    async fn rotate_key(&self, server: &FakeMatrix, provider: &DeviceIdentity) -> OwnKeyIdentity {
+    async fn rotate_key(&self, _: &FakeMatrix, provider: &DeviceIdentity) -> OwnKeyIdentity {
         let old = provider.own_key().await.unwrap();
         let seed = IdentitySeed::generate(&*provider.rng);
         let new_key = seed.identity_key().public_key();
@@ -151,14 +134,16 @@ impl IdentityHarness for RealIdentityHarness {
         provider.keep_own_key(&mut known, &key).await.unwrap();
         drop(known);
         if provider.own_session().await.is_ok() {
-            self.change_default_key(server, provider, &key).await;
+            self.change_default_key(provider, &old, &key).await;
         }
         key.own.identity()
     }
 
     async fn store_cross_signing_keys(&self, provider: &DeviceIdentity, _: &MasterKey) {
         let recovery = provider.recovery_secret().await.unwrap();
-        provider.crypto.enable_recovery(&recovery).await.unwrap();
+        let device = &self.keys(provider).device;
+        let made = device.held_master_key().await.unwrap().expect("the keys of the reset");
+        device.store_cross_signing_keys(&recovery, &made).await.unwrap();
     }
 
     async fn copy_key_identity(&self, from: &DeviceIdentity, to: &DeviceIdentity) {

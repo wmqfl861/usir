@@ -317,13 +317,14 @@ impl<'a, H: IdentityHarness> Setup<'a, H> {
     /// verification: it holds the new keys, and the account's other phones
     /// are no longer signed. Returns the master key it made.
     pub async fn reset_cross_signing(&self, phone: &Phone<'_, H>) -> MasterKey {
-        let CrossSigningReset::NeedsReauth { uia_session } = phone.client.start_cross_signing_reset().await.unwrap()
+        let made = phone.client.start_cross_signing_reset().await.unwrap();
+        let CrossSigningReset::NeedsReauth { uia_session } = phone.client.submit_cross_signing_reset().await.unwrap()
         else {
             panic!("the account has cross-signing");
         };
         let credential = self.server.reauth_credential(&phone.user_id(), &uia_session).unwrap();
         phone.client.finish_cross_signing_reset(&credential).await.unwrap();
-        phone.master_key().await
+        self.harness.master_key(&made)
     }
 
     /// Step 5 of a rotation up to the declaration, as the app does it on the

@@ -21,30 +21,32 @@
 //! Restoring keys goes through the SDK's import of a secrets bundle (the one
 //! of logging in with a QR code), which trusts what it is given, so the keys
 //! are first compared with the account's current public keys on the server.
+//! Whenever this device takes private cross-signing keys, it forgets which of
+//! the account's devices it trusted by itself, and takes no backup key from
+//! them meanwhile ([`Recovery::take_keys`]).
 //!
 //! Every multi-step change can be repeated after a failure at any step: a
 //! secret first gets its copy under the new key next to the old ones, then
 //! the new key becomes the default, and only then are the descriptions of
 //! the keys that nothing else uses emptied and the old copies removed. A key
-//! rotation (C7 `identity.md`) takes these as separate steps
-//! ([`Recovery::add_key`], [`Recovery::set_default`],
-//! [`Recovery::remove_others`]), with others between them.
+//! rotation (C7 `identity.md`) works the other way round, as no old value may
+//! be under the new key; its steps are in [`crate::rotation`].
 //!
 //! The room keys of the key backup come back through the SDK's download of
 //! one room's keys, which imports them as backed up in the version they
-//! came from ([`Recovery::restore_room_keys`]). Other versions are deleted
-//! once this device has uploaded its room keys to the current one, by
-//! asking for each lower version number, because the Matrix API lists none
-//! ([`Recovery::delete_other_backups`]).
+//! came from ([`Recovery::restore_room_keys`]).
 
 use std::collections::BTreeSet;
+use std::time::Duration;
 
 use futures::lock::Mutex as AsyncMutex;
 use futures::{FutureExt, StreamExt};
 use matrix_sdk::Client;
 use matrix_sdk::HttpError;
+use matrix_sdk::encryption::BundleImportError;
 use matrix_sdk::encryption::backups::futures::SteadyStateError;
-use matrix_sdk::ruma::api::client::backup::{delete_backup_version, get_backup_info, get_latest_backup_info};
+use matrix_sdk::encryption::identities::ManualVerifyError;
+use matrix_sdk::ruma::api::client::backup::{get_backup_info, get_latest_backup_info};
 use matrix_sdk::ruma::api::error::ErrorKind as RumaErrorKind;
 use matrix_sdk::ruma::events::secret::request::SecretName;
 use matrix_sdk::ruma::events::secret_storage::key::{
@@ -53,7 +55,6 @@ use matrix_sdk::ruma::events::secret_storage::key::{
 use matrix_sdk::ruma::events::{EventContentFromType, GlobalAccountDataEventType};
 use matrix_sdk::ruma::serde::{Base64, Raw};
 use matrix_sdk::ruma::{OwnedRoomId, OwnedUserId};
-use matrix_sdk_base::EncryptionState;
 use matrix_sdk_base::crypto::olm::PrivateCrossSigningIdentity;
 use matrix_sdk_base::crypto::secret_storage::{AesHmacSha2EncryptedData, DecodeError, SecretStorageKey};
 use matrix_sdk_base::crypto::store::DynCryptoStore;
@@ -61,15 +62,22 @@ use matrix_sdk_base::crypto::store::types::BackupDecryptionKey;
 use matrix_sdk_base::crypto::types::{
     BackupSecrets, CrossSigningSecrets, MegolmBackupV1Curve25519AesSha2Secrets, RoomKeyBackupInfo, SecretsBundle,
 };
-use matrix_sdk_base::crypto::{OwnUserIdentityData, UserIdentityData};
+use matrix_sdk_base::crypto::{LocalTrust, OwnUserIdentityData, UserIdentityData};
+use matrix_sdk_base::{BaseClient, EncryptionState};
 use serde_json::{Map, Value, json};
-use usir_types::crypto::{RecoveryOutcome, RecoverySecret, RecoveryState, SECRET_NAMES_EVENT_TYPE, is_secret_name};
+use usir_types::clock::timeout;
+use usir_types::crypto::{
+    OwnCrossSigning, RecoveryOutcome, RecoverySecret, RecoveryState, SECRET_NAMES_EVENT_TYPE, is_secret_name,
+};
 use usir_types::error::codes as client_codes;
+use usir_types::key_rotation::KEY_ROTATION_SECRET;
 use usir_types::matrix::codes;
-use usir_types::{ErrorKind, Result, SecretBytes, UsirError};
+use usir_types::{Clock, ErrorKind, MasterKey, Result, SecretBytes, UsirError};
 use zeroize::Zeroizing;
 
 use crate::error::{http_error, sdk};
+use crate::key_rules::{master_key_of, vouches_for};
+use crate::pause::{self, RotationPause};
 
 /// The only encryption algorithm of secret storage keys.
 const ALGORITHM: &str = "m.secret_storage.v1.aes-hmac-sha2";
@@ -83,12 +91,12 @@ const PBKDF2_BITS: u64 = 256;
 const MAX_SALT_BYTES: usize = 256;
 
 const DEFAULT_KEY: &str = "m.secret_storage.default_key";
-const KEY_PREFIX: &str = "m.secret_storage.key.";
+pub(crate) const KEY_PREFIX: &str = "m.secret_storage.key.";
 const MASTER: &str = "m.cross_signing.master";
 const SELF_SIGNING: &str = "m.cross_signing.self_signing";
 const USER_SIGNING: &str = "m.cross_signing.user_signing";
 const CROSS_SIGNING: [&str; 3] = [MASTER, SELF_SIGNING, USER_SIGNING];
-const BACKUP: &str = "m.megolm_backup.v1";
+pub(crate) const BACKUP: &str = "m.megolm_backup.v1";
 /// The largest value of one of the app's own secrets.
 const MAX_SECRET_BYTES: usize = 64 * 1024;
 
@@ -96,9 +104,9 @@ const MAX_SECRET_BYTES: usize = 64 * 1024;
 type Values = Vec<(String, Zeroizing<Vec<u8>>)>;
 
 /// The server's current key backup version (`GET /room_keys/version`).
-struct CurrentBackup {
-    version: String,
-    info: RoomKeyBackupInfo,
+pub(crate) struct CurrentBackup {
+    pub(crate) version: String,
+    pub(crate) info: RoomKeyBackupInfo,
     /// How many room keys it holds.
     count: u64,
 }
@@ -135,7 +143,7 @@ fn disabled() -> UsirError {
     )
 }
 
-fn incomplete(what: &str) -> UsirError {
+pub(crate) fn incomplete(what: &str) -> UsirError {
     UsirError::new(
         ErrorKind::Conflict,
         codes::RECOVERY_INCOMPLETE,
@@ -143,7 +151,7 @@ fn incomplete(what: &str) -> UsirError {
     )
 }
 
-fn keys_missing() -> UsirError {
+pub(crate) fn keys_missing() -> UsirError {
     UsirError::new(
         ErrorKind::Conflict,
         codes::CROSS_SIGNING_KEYS_MISSING,
@@ -167,7 +175,7 @@ fn no_backup() -> UsirError {
     )
 }
 
-fn backup_key_missing() -> UsirError {
+pub(crate) fn backup_key_missing() -> UsirError {
     UsirError::new(
         ErrorKind::Conflict,
         codes::BACKUP_KEY_MISSING,
@@ -195,7 +203,7 @@ fn current_backup_unread() -> UsirError {
     )
 }
 
-fn not_synced() -> UsirError {
+pub(crate) fn not_synced() -> UsirError {
     UsirError::new(
         ErrorKind::Conflict,
         codes::NOT_SYNCED,
@@ -211,29 +219,19 @@ fn upload_stopped() -> UsirError {
     )
 }
 
-/// The highest current key backup version below which
-/// [`Recovery::delete_other_backups`] asks for every version: a request
-/// each.
-const MAX_BACKUP_VERSION: u64 = 1000;
-
-/// How many upload rounds [`Recovery::delete_other_backups`] waits for: room
-/// keys that arrive during one need the next.
+/// How many upload rounds [`Recovery::wait_for_upload`] waits for: room keys
+/// that arrive during one need the next.
 const UPLOAD_ROUNDS: usize = 3;
 
-/// The number of key backup version `version` as Synapse writes it, a
-/// decimal number from 1 without a sign or leading zeros, when it is at
-/// most [`MAX_BACKUP_VERSION`].
-fn backup_number(version: &str) -> Option<u64> {
-    let number: u64 = version.parse().ok()?;
-    (number.to_string() == version && (1..=MAX_BACKUP_VERSION).contains(&number)).then_some(number)
-}
+/// How long a pause waits for the upload that is under way when it begins.
+const UPLOAD_WAIT: Duration = Duration::from_secs(10);
 
 /// The server answered 404 `M_NOT_FOUND`: there is no such version.
-fn not_found(err: &HttpError) -> bool {
+pub(crate) fn not_found(err: &HttpError) -> bool {
     err.client_api_error_kind() == Some(&RumaErrorKind::NotFound)
 }
 
-fn store_error(step: &str, err: impl std::fmt::Display) -> UsirError {
+pub(crate) fn store_error(step: &str, err: impl std::fmt::Display) -> UsirError {
     UsirError::internal(format!("{step}: {err}"))
 }
 
@@ -246,7 +244,7 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> 
 
 // -- account data -------------------------------------------------------------
 
-async fn get(client: &Client, event_type: &str) -> Result<Option<Value>> {
+pub(crate) async fn get(client: &Client, event_type: &str) -> Result<Option<Value>> {
     let raw = client
         .account()
         .fetch_account_data(GlobalAccountDataEventType::from(event_type))
@@ -259,7 +257,7 @@ async fn get(client: &Client, event_type: &str) -> Result<Option<Value>> {
     .transpose()
 }
 
-async fn put(client: &Client, event_type: &str, content: &Value) -> Result<()> {
+pub(crate) async fn put(client: &Client, event_type: &str, content: &Value) -> Result<()> {
     let raw = serde_json::value::to_raw_value(content).map_err(|e| store_error("write account data", e))?;
     client
         .account()
@@ -269,7 +267,7 @@ async fn put(client: &Client, event_type: &str, content: &Value) -> Result<()> {
     Ok(())
 }
 
-async fn default_key_id(client: &Client) -> Result<Option<String>> {
+pub(crate) async fn default_key_id(client: &Client) -> Result<Option<String>> {
     Ok(get(client, DEFAULT_KEY)
         .await?
         .and_then(|content| content.get("key").and_then(Value::as_str).map(str::to_owned)))
@@ -335,14 +333,14 @@ fn check_description(content: &Value) -> Result<()> {
 
 /// The copies of secret `name`, by the ID of the key each is encrypted
 /// with; empty when there is none.
-async fn copies(client: &Client, name: &str) -> Result<Map<String, Value>> {
+pub(crate) async fn copies(client: &Client, name: &str) -> Result<Map<String, Value>> {
     Ok(get(client, name)
         .await?
         .and_then(|content| content.get("encrypted").and_then(Value::as_object).cloned())
         .unwrap_or_default())
 }
 
-async fn put_copies(client: &Client, name: &str, copies: Map<String, Value>) -> Result<()> {
+pub(crate) async fn put_copies(client: &Client, name: &str, copies: Map<String, Value>) -> Result<()> {
     put(client, name, &json!({ "encrypted": copies })).await
 }
 
@@ -363,7 +361,7 @@ async fn app_secret_names(client: &Client) -> Result<Vec<String>> {
 }
 
 /// Every secret a change of the default key re-encrypts.
-async fn all_secret_names(client: &Client) -> Result<Vec<String>> {
+pub(crate) async fn all_secret_names(client: &Client) -> Result<Vec<String>> {
     let mut names: Vec<String> = CROSS_SIGNING.iter().map(|name| (*name).to_owned()).collect();
     names.push(BACKUP.to_owned());
     names.extend(app_secret_names(client).await?);
@@ -382,6 +380,22 @@ async fn candidates(client: &Client, names: &[&str]) -> Result<Vec<String>> {
         }
     }
     Ok(ids)
+}
+
+/// The copies of secret `name`, with the keys to try on them: those that they
+/// are under, the default key first, and the default key last when none is
+/// under it. So a secret that opens the default key as well as another one
+/// reads what is under the other.
+pub(crate) async fn readers(client: &Client, name: &str) -> Result<(Vec<String>, Map<String, Value>)> {
+    let copies = copies(client, name).await?;
+    let mut keys: Vec<String> = copies.keys().cloned().collect();
+    if let Some(default) = default_key_id(client).await? {
+        match keys.iter().position(|key_id| *key_id == default) {
+            Some(position) => keys[..=position].rotate_right(1),
+            None => keys.push(default),
+        }
+    }
+    Ok((keys, copies))
 }
 
 /// Whether to try the next key after `error`: the secret does not open the
@@ -424,18 +438,23 @@ pub(crate) struct Vault {
 }
 
 impl Vault {
-    fn id(&self) -> &str {
+    pub(crate) fn id(&self) -> &str {
         self.key.key_id()
     }
 
-    fn encrypt(&self, name: &str, value: &[u8]) -> Result<Value> {
+    /// The description of the key, as it is stored.
+    pub(crate) fn description(&self) -> Result<Value> {
+        serde_json::to_value(self.key.event_content()).map_err(|e| store_error("describe the key", e))
+    }
+
+    pub(crate) fn encrypt(&self, name: &str, value: &[u8]) -> Result<Value> {
         let data = self.key.encrypt(value.to_vec(), &SecretName::from(name));
         serde_json::to_value(&data).map_err(|e| store_error("encrypt a secret", e))
     }
 
     /// The value of secret `name` from its copy under this key in `copies`;
     /// `None` when there is no copy under it.
-    fn decrypt(&self, name: &str, copies: &Map<String, Value>) -> Result<Option<Zeroizing<Vec<u8>>>> {
+    pub(crate) fn decrypt(&self, name: &str, copies: &Map<String, Value>) -> Result<Option<Zeroizing<Vec<u8>>>> {
         let Some(copy) = copies.get(self.id()) else {
             return Ok(None);
         };
@@ -494,7 +513,7 @@ async fn open_key(content: SecretStorageKeyEventContent, secret: &RecoverySecret
 /// The first of the keys `candidates` that `secret` opens. Otherwise the
 /// error of the first key with a description, or `disabled` when none has
 /// one; other errors than [`try_next`] ones end the search.
-async fn open_first(client: &Client, candidates: &[String], secret: &RecoverySecret) -> Result<Vault> {
+pub(crate) async fn open_first(client: &Client, candidates: &[String], secret: &RecoverySecret) -> Result<Vault> {
     let mut first_error = None;
     for key_id in candidates {
         let opened = match description(client, key_id).await {
@@ -514,7 +533,11 @@ async fn open_first(client: &Client, candidates: &[String], secret: &RecoverySec
 }
 
 /// Like [`open_first`], with `None` when no key opens.
-async fn opened_by(client: &Client, candidates: &[String], secret: &RecoverySecret) -> Result<Option<Vault>> {
+pub(crate) async fn opened_by(
+    client: &Client,
+    candidates: &[String],
+    secret: &RecoverySecret,
+) -> Result<Option<Vault>> {
     match open_first(client, candidates, secret).await {
         Ok(vault) => Ok(Some(vault)),
         Err(e) if try_next(&e) || e.code == codes::RECOVERY_DISABLED => Ok(None),
@@ -524,7 +547,7 @@ async fn opened_by(client: &Client, candidates: &[String], secret: &RecoverySecr
 
 /// A new key made from `secret`, with its description uploaded; not yet the
 /// default.
-async fn create_key(client: &Client, secret: &RecoverySecret) -> Result<Vault> {
+pub(crate) async fn create_key(client: &Client, secret: &RecoverySecret) -> Result<Vault> {
     let key = match secret {
         RecoverySecret::Passphrase(passphrase) => {
             let input = Zeroizing::new(passphrase.expose().to_owned());
@@ -533,8 +556,7 @@ async fn create_key(client: &Client, secret: &RecoverySecret) -> Result<Vault> {
         RecoverySecret::Key(key) => key_from_recovery_key(key.expose())?,
     };
     let vault = Vault { key };
-    let content = serde_json::to_value(vault.key.event_content()).map_err(|e| store_error("describe the key", e))?;
-    put(client, &format!("{KEY_PREFIX}{}", vault.id()), &content).await?;
+    put(client, &format!("{KEY_PREFIX}{}", vault.id()), &vault.description()?).await?;
     Ok(vault)
 }
 
@@ -568,16 +590,96 @@ pub(crate) fn generate_recovery_key() -> Zeroizing<String> {
 
 // -- the operations -------------------------------------------------------------
 
+/// Has matrix-sdk store the keys of `bundle` without a check, and back up to
+/// the version of its backup key, if there is one and the server has it.
+async fn import(client: &Client, bundle: &SecretsBundle) -> Result<()> {
+    client
+        .encryption()
+        .import_secrets_bundle(bundle)
+        .await
+        .map_err(|e| match e {
+            BundleImportError::DeviceKeys(e) => sdk("publish the imported keys", e),
+            e @ BundleImportError::SecretImport(_) => store_error("import the keys", e),
+        })
+}
+
+/// Whether `private` holds the three private keys of `public`.
+async fn belongs_to(private: &PrivateCrossSigningIdentity, public: &OwnUserIdentityData) -> bool {
+    private.master_public_key().await.as_ref() == Some(public.master_key())
+        && private.self_signing_public_key().await.as_ref() == Some(public.self_signing_key())
+        && private.user_signing_public_key().await.as_ref() == Some(public.user_signing_key())
+}
+
+/// The three private cross-signing keys that this device holds, those of the
+/// account's current identity on the server.
+pub(crate) struct HeldKeys {
+    /// The identity they were compared with. The account's can be another one
+    /// at any moment, so whatever else must fit the keys is compared with
+    /// this one.
+    public: OwnUserIdentityData,
+    /// Master, self-signing, user-signing.
+    private: Vec<Zeroizing<String>>,
+}
+
+impl HeldKeys {
+    /// Whether `master_key` is theirs.
+    fn have_master_key(&self, master_key: &MasterKey) -> bool {
+        let key = self.public.master_key().get_first_key();
+        key.is_some_and(|key| key.to_base64() == master_key.as_str())
+    }
+}
+
 /// Secret storage of the logged-in account.
 pub(crate) struct Recovery<'a> {
     pub(crate) client: &'a Client,
+    /// The way to matrix-sdk's crypto machine, for what the client has no
+    /// method for.
+    pub(crate) base: &'a BaseClient,
     pub(crate) store: &'a DynCryptoStore,
+    pub(crate) pause: &'a RotationPause,
     pub(crate) user: OwnedUserId,
 }
 
 impl Recovery<'_> {
+    /// Fails while a key rotation pauses this device.
+    fn check_not_paused(&self) -> Result<()> {
+        if self.pause.is_paused() {
+            return Err(pause::under_way());
+        }
+        Ok(())
+    }
+
+    /// While a key rotation pauses this device, fails until a reset of
+    /// cross-signing that this device started since the pause began is done:
+    /// until then matrix-sdk trusts, and hands a new backup key to, the
+    /// devices that the old self-signing key signed. Done means that the
+    /// account's master key is the one made for the reset and that this
+    /// device holds its private keys. Any less a server can feign: it can
+    /// show a master key of its own or of someone else, and have an old
+    /// phone that is still trusted here hand over the private keys.
+    async fn check_reset_since_pause(&self) -> Result<()> {
+        if !self.pause.is_paused() {
+            return Ok(());
+        }
+        let held = self.held_cross_signing_keys().await?;
+        let of_the_reset = self.pause.reset_master_key();
+        if of_the_reset.is_some_and(|made| held.is_some_and(|held| held.have_master_key(&made))) {
+            return Ok(());
+        }
+        Err(pause::under_way())
+    }
+
+    /// The default key, then every key that a secret has a copy under, the
+    /// transition secret of a key rotation among them.
+    pub(crate) async fn all_keys(&self) -> Result<Vec<String>> {
+        let mut names = all_secret_names(self.client).await?;
+        names.push(KEY_ROTATION_SECRET.to_owned());
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        candidates(self.client, &names).await
+    }
+
     /// The default key, opened with `secret`.
-    async fn open_default(&self, secret: &RecoverySecret) -> Result<Vault> {
+    pub(crate) async fn open_default(&self, secret: &RecoverySecret) -> Result<Vault> {
         let key_id = default_key_id(self.client).await?.ok_or_else(disabled)?;
         let content = description(self.client, &key_id).await?.ok_or_else(disabled)?;
         open_key(content, secret).await
@@ -597,15 +699,52 @@ impl Recovery<'_> {
         })
     }
 
-    /// Whether the public keys of `private` are the account's current ones,
-    /// as this device last fetched them.
-    pub(crate) async fn is_current(&self, private: &PrivateCrossSigningIdentity) -> Result<bool> {
-        let Some(public) = self.own_public_keys().await? else {
-            return Ok(false);
+    /// The account's master key, as this device last fetched it.
+    pub(crate) async fn master_key(&self) -> Result<Option<MasterKey>> {
+        Ok(self
+            .own_public_keys()
+            .await?
+            .and_then(|public| public.master_key().get_first_key())
+            .map(|key| MasterKey::new(key.to_base64())))
+    }
+
+    /// The private cross-signing keys in this device's store, whoever they
+    /// belong to and however many there are.
+    async fn own_private_keys(&self) -> Result<Option<PrivateCrossSigningIdentity>> {
+        self.store
+            .load_identity()
+            .await
+            .map_err(|e| store_error("read the private cross-signing keys", e))
+    }
+
+    /// The account's cross-signing on the server, which has the truth as
+    /// another device may have set it up. All of the answer is about one
+    /// reading of the account's identity: a sync can bring another one
+    /// between two.
+    pub(crate) async fn own_cross_signing(&self) -> Result<OwnCrossSigning> {
+        self.fetch_own_identity().await?;
+        let public = self.own_public_keys().await?;
+        let private = self.own_private_keys().await?;
+        let device = match self.client.device_id() {
+            Some(device) => self
+                .store
+                .get_device(&self.user, device)
+                .await
+                .map_err(|e| store_error("read own device", e))?,
+            None => None,
         };
-        Ok(private.master_public_key().await.as_ref() == Some(public.master_key())
-            && private.self_signing_public_key().await.as_ref() == Some(public.self_signing_key())
-            && private.user_signing_public_key().await.as_ref() == Some(public.user_signing_key()))
+        let has_private_keys = match (&private, &public) {
+            (Some(private), Some(public)) => belongs_to(private, public).await,
+            _ => false,
+        };
+        let identity = public.map(UserIdentityData::Own);
+        Ok(OwnCrossSigning {
+            master_key: identity.as_ref().and_then(master_key_of),
+            has_private_keys,
+            device_signed: device
+                .zip(identity)
+                .is_some_and(|(device, identity)| vouches_for(&identity, device.as_device_keys())),
+        })
     }
 
     /// Whether the public master key of `private` is the account's current
@@ -617,7 +756,7 @@ impl Recovery<'_> {
         Ok(private.master_public_key().await.as_ref() == Some(public.master_key()))
     }
 
-    async fn fetch_own_identity(&self) -> Result<()> {
+    pub(crate) async fn fetch_own_identity(&self) -> Result<()> {
         self.client
             .encryption()
             .request_user_identity(&self.user)
@@ -626,39 +765,86 @@ impl Recovery<'_> {
         Ok(())
     }
 
-    /// The private cross-signing keys this device holds (master,
-    /// self-signing, user-signing), if they are the account's current ones
-    /// on the server.
-    async fn held_cross_signing_keys(&self) -> Result<Option<Vec<Zeroizing<String>>>> {
-        self.fetch_own_identity().await?;
-        let private = self
-            .store
-            .load_identity()
-            .await
-            .map_err(|e| store_error("read the private cross-signing keys", e))?;
-        let Some(private) = private else {
+    /// The account's identity, as this device last fetched it, with its
+    /// private keys, if this device holds all three.
+    async fn held_identity(&self) -> Result<Option<(OwnUserIdentityData, PrivateCrossSigningIdentity)>> {
+        let (Some(public), Some(private)) = (self.own_public_keys().await?, self.own_private_keys().await?) else {
             return Ok(None);
         };
-        if !self.is_current(&private).await? {
+        Ok(belongs_to(&private, &public).await.then_some((public, private)))
+    }
+
+    pub(crate) async fn held_master_key(&self) -> Result<Option<MasterKey>> {
+        let held = self.held_identity().await?;
+        Ok(held.and_then(|(public, _)| master_key_of(&UserIdentityData::Own(public))))
+    }
+
+    /// The private cross-signing keys this device holds, if it has all three
+    /// and they are the account's current ones on the server.
+    pub(crate) async fn held_cross_signing_keys(&self) -> Result<Option<HeldKeys>> {
+        self.fetch_own_identity().await?;
+        let Some((public, stored)) = self.held_identity().await? else {
             return Ok(None);
-        }
-        let mut keys = Vec::with_capacity(3);
+        };
+        let mut private = Vec::with_capacity(3);
         for name in [
             SecretName::CrossSigningMasterKey,
             SecretName::CrossSigningSelfSigningKey,
             SecretName::CrossSigningUserSigningKey,
         ] {
-            match private.export_secret(&name).await {
-                Some(key) => keys.push(Zeroizing::new(key)),
+            match stored.export_secret(&name).await {
+                Some(key) => private.push(Zeroizing::new(key)),
                 None => return Ok(None),
             }
         }
-        Ok(Some(keys))
+        Ok(Some(HeldKeys { public, private }))
+    }
+
+    /// The three private cross-signing keys under `vault` (master,
+    /// self-signing, user-signing), whoever they belong to.
+    pub(crate) async fn stored_cross_signing_keys(&self, vault: &Vault) -> Result<Vec<Zeroizing<String>>> {
+        let mut keys = Vec::with_capacity(3);
+        for name in CROSS_SIGNING {
+            let value = vault
+                .decrypt(name, &copies(self.client, name).await?)?
+                .ok_or_else(|| incomplete(name))?;
+            let text = std::str::from_utf8(&value).map_err(|_| incomplete(name))?;
+            keys.push(Zeroizing::new(text.to_owned()));
+        }
+        Ok(keys)
+    }
+
+    /// Whether `keys` (master, self-signing, user-signing) are the account's
+    /// current ones, as this device last fetched them.
+    async fn are_current(&self, keys: &[Zeroizing<String>]) -> Result<bool> {
+        Ok(match self.own_public_keys().await? {
+            Some(public) => self.belong_to(keys, &public).await,
+            None => false,
+        })
+    }
+
+    /// Whether `keys` (master, self-signing, user-signing) are the same as
+    /// `held`, however they are written.
+    pub(crate) async fn are_held(&self, keys: &[Zeroizing<String>], held: &HeldKeys) -> bool {
+        self.belong_to(keys, &held.public).await
+    }
+
+    /// Whether `keys` (master, self-signing, user-signing) are the private
+    /// keys of `public`.
+    async fn belong_to(&self, keys: &[Zeroizing<String>], public: &OwnUserIdentityData) -> bool {
+        let [master, self_signing, user_signing] = keys else {
+            return false;
+        };
+        let private = PrivateCrossSigningIdentity::empty(&self.user);
+        let read = private
+            .import_secrets_unchecked(Some(master), Some(self_signing), Some(user_signing))
+            .await;
+        read.is_ok() && belongs_to(&private, public).await
     }
 
     /// The server's current key backup version; `None` without a key
     /// backup.
-    async fn current_backup(&self) -> Result<Option<CurrentBackup>> {
+    pub(crate) async fn current_backup(&self) -> Result<Option<CurrentBackup>> {
         match self.client.send(get_latest_backup_info::v3::Request::new()).await {
             Ok(response) => {
                 let info = response
@@ -677,7 +863,7 @@ impl Recovery<'_> {
     }
 
     /// The backup key this device holds, if it is the key of `current`.
-    async fn held_backup_key(&self, current: Option<&CurrentBackup>) -> Result<Option<Zeroizing<String>>> {
+    pub(crate) async fn held_backup_key(&self, current: Option<&CurrentBackup>) -> Result<Option<Zeroizing<String>>> {
         let Some(current) = current else {
             return Ok(None);
         };
@@ -717,10 +903,11 @@ impl Recovery<'_> {
     }
 
     pub(crate) async fn enable(&self, secret: &RecoverySecret) -> Result<()> {
+        self.check_not_paused()?;
         let held = self.held_cross_signing_keys().await?.ok_or_else(keys_missing)?;
         let mut values: Vec<(String, Zeroizing<Vec<u8>>)> = CROSS_SIGNING
             .iter()
-            .zip(held)
+            .zip(&held.private)
             .map(|(name, key)| ((*name).to_owned(), Zeroizing::new(key.as_bytes().to_vec())))
             .collect();
         let current = self.current_backup().await?;
@@ -771,9 +958,9 @@ impl Recovery<'_> {
         let mut values = Vec::new();
         for (name, copies) in &stored {
             let held = match name.as_str() {
-                MASTER => held_cross_signing.as_ref().map(|keys| keys[0].clone()),
-                SELF_SIGNING => held_cross_signing.as_ref().map(|keys| keys[1].clone()),
-                USER_SIGNING => held_cross_signing.as_ref().map(|keys| keys[2].clone()),
+                MASTER => held_cross_signing.as_ref().map(|held| held.private[0].clone()),
+                SELF_SIGNING => held_cross_signing.as_ref().map(|held| held.private[1].clone()),
+                USER_SIGNING => held_cross_signing.as_ref().map(|held| held.private[2].clone()),
                 BACKUP => held_backup.clone(),
                 _ => None,
             };
@@ -798,55 +985,55 @@ impl Recovery<'_> {
         Ok((target, values))
     }
 
-    /// Step 2 of a key rotation: a copy of every secret under the key that
-    /// `new` opens or makes, next to the copies they have.
-    pub(crate) async fn add_key(&self, current: &RecoverySecret, new: &RecoverySecret) -> Result<()> {
+    pub(crate) async fn change(&self, current: &RecoverySecret, new: &RecoverySecret) -> Result<()> {
+        self.check_not_paused()?;
         let (target, values) = self.gather(current, new).await?;
         let target = match target {
             Some(vault) => vault,
             None => create_key(self.client, new).await?,
         };
-        self.add_copies(&target, &values).await
-    }
-
-    /// Step 4: the key that `new` opens becomes the default, if it holds a
-    /// copy, which it decrypts, of every secret the default holds.
-    pub(crate) async fn set_default(&self, new: &RecoverySecret) -> Result<()> {
-        let names = all_secret_names(self.client).await?;
-        let refs: Vec<&str> = names.iter().map(String::as_str).collect();
-        let candidates = candidates(self.client, &refs).await?;
-        let target = open_first(self.client, &candidates, new).await?;
-        if let Some(default) = default_key_id(self.client).await?
-            && default != target.id()
-        {
-            for name in &names {
-                let copies = copies(self.client, name).await?;
-                if copies.contains_key(&default) && !matches!(target.decrypt(name, &copies), Ok(Some(_))) {
-                    return Err(incomplete(name));
-                }
-            }
-        }
-        set_default_key(self.client, target.id()).await
-    }
-
-    /// The last change of a key rotation: the secrets that the default key,
-    /// opened with `recovery`, holds a readable copy of lose their copies
-    /// under other keys.
-    pub(crate) async fn remove_others(&self, recovery: &RecoverySecret) -> Result<()> {
-        let vault = self.open_default(recovery).await?;
+        self.add_copies(&target, &values).await?;
+        self.check_complete(&target).await?;
+        set_default_key(self.client, target.id()).await?;
         let mut readable = BTreeSet::new();
         for name in all_secret_names(self.client).await? {
-            if matches!(vault.decrypt(&name, &copies(self.client, &name).await?), Ok(Some(_))) {
+            if matches!(target.decrypt(&name, &copies(self.client, &name).await?), Ok(Some(_))) {
                 readable.insert(name);
             }
         }
-        self.trim(&vault, &readable, BTreeSet::new()).await
+        self.trim(&target, &readable, BTreeSet::new()).await
     }
 
-    pub(crate) async fn change(&self, current: &RecoverySecret, new: &RecoverySecret) -> Result<()> {
-        self.add_key(current, new).await?;
-        self.set_default(new).await?;
-        self.remove_others(new).await
+    /// Fails unless `target` holds a copy, which it decrypts, of every
+    /// secret that the default key holds.
+    async fn check_complete(&self, target: &Vault) -> Result<()> {
+        let Some(default) = default_key_id(self.client).await?.filter(|id| id != target.id()) else {
+            return Ok(());
+        };
+        for name in all_secret_names(self.client).await? {
+            let copies = copies(self.client, &name).await?;
+            if copies.contains_key(&default) && !matches!(target.decrypt(&name, &copies), Ok(Some(_))) {
+                return Err(incomplete(&name));
+            }
+        }
+        Ok(())
+    }
+
+    /// Step 4 of a key rotation: the key that `new` opens becomes the
+    /// default, whatever is under it.
+    pub(crate) async fn set_default(&self, new: &RecoverySecret) -> Result<()> {
+        let target = open_first(self.client, &self.all_keys().await?, new).await?;
+        set_default_key(self.client, target.id()).await
+    }
+
+    /// Makes the key that `secret` opens the default, or a new one made from
+    /// it when it opens none.
+    pub(crate) async fn create_default(&self, secret: &RecoverySecret) -> Result<()> {
+        let target = match opened_by(self.client, &self.all_keys().await?, secret).await? {
+            Some(vault) => vault,
+            None => create_key(self.client, secret).await?,
+        };
+        set_default_key(self.client, target.id()).await
     }
 
     /// Adds a copy of each of `values` under `target`, next to the copies
@@ -881,7 +1068,12 @@ impl Recovery<'_> {
     /// repeated.
     async fn trim(&self, vault: &Vault, names: &BTreeSet<String>, mut stale: BTreeSet<String>) -> Result<()> {
         let mut trimmed = Vec::new();
-        let mut kept = BTreeSet::new();
+        // What a key rotation has not finished with keeps its key.
+        let mut kept: BTreeSet<String> = copies(self.client, KEY_ROTATION_SECRET)
+            .await?
+            .keys()
+            .cloned()
+            .collect();
         for name in all_secret_names(self.client).await? {
             let copies = copies(self.client, &name).await?;
             if names.contains(&name) {
@@ -908,28 +1100,18 @@ impl Recovery<'_> {
     }
 
     pub(crate) async fn recover(&self, secret: &RecoverySecret) -> Result<RecoveryOutcome> {
-        // Not only the default key: a change in steps (C7 `identity.md`)
-        // that stopped before its new key became the default left copies
-        // under the new key, which the new secret opens.
-        let candidates = candidates(self.client, &CROSS_SIGNING).await?;
+        // Not only the default key: a change of the secret that stopped
+        // before its new key became the default left copies under the new
+        // key, and a key rotation the transition secret (C7 `identity.md`).
+        let mut names = CROSS_SIGNING.to_vec();
+        names.push(KEY_ROTATION_SECRET);
+        let candidates = candidates(self.client, &names).await?;
         let vault = open_first(self.client, &candidates, secret).await?;
-        let mut keys = Vec::with_capacity(3);
-        for name in CROSS_SIGNING {
-            let value = vault
-                .decrypt(name, &copies(self.client, name).await?)?
-                .ok_or_else(|| incomplete(name))?;
-            let text = String::from_utf8(value.to_vec()).map_err(|_| incomplete(name))?;
-            keys.push(Zeroizing::new(text));
-        }
+        let keys = self.stored_cross_signing_keys(&vault).await?;
         // The import below trusts the keys: they must be the account's
         // current ones on the server.
         self.fetch_own_identity().await?;
-        let candidate = PrivateCrossSigningIdentity::empty(&self.user);
-        candidate
-            .import_secrets_unchecked(Some(&keys[0]), Some(&keys[1]), Some(&keys[2]))
-            .await
-            .map_err(|_| mismatch())?;
-        if !self.is_current(&candidate).await? {
+        if !self.are_current(&keys).await? {
             return Err(mismatch());
         }
 
@@ -995,24 +1177,157 @@ impl Recovery<'_> {
             },
             backup,
         };
-        let encryption = self.client.encryption();
-        encryption
-            .import_secrets_bundle(&bundle)
-            .await
-            .map_err(|e| store_error("import the keys", e))?;
-        drop(bundle);
-        // Signs this device with the restored self-signing key.
-        let device = encryption
-            .get_own_device()
-            .await
-            .map_err(|e| store_error("read own device", e))?
-            .ok_or_else(|| UsirError::internal("this device is not in its own store"))?;
-        device.verify().await.map_err(|e| store_error("sign this device", e))?;
+        self.take_keys(&bundle).await?;
         self.fetch_own_identity().await?;
         Ok(outcome)
     }
 
+    /// Takes the private cross-signing keys of `bundle`, the account's
+    /// current ones on the server, instead of those this device had, with
+    /// the backup key when there is one, and signs this device.
+    ///
+    /// matrix-sdk hands these keys to every device of the account that it
+    /// trusts and that asks for them, and takes a backup key from it. So the
+    /// trust that this device alone noted, by verifying another one under
+    /// earlier keys, goes right before the new keys come, and what was noted
+    /// meanwhile right after. Until the new keys are in place a device that
+    /// the earlier ones signed still counts, so no backup key that another
+    /// device sends is taken until then (C7 `identity.md`,
+    /// "换私钥时清掉以前的信任").
+    ///
+    /// The keys this device holds already are taken in the same way, which
+    /// makes up for a stop halfway: a device that the user verified under
+    /// them has their signature and does not need the other trust.
+    pub(crate) async fn take_keys(&self, bundle: &SecretsBundle) -> Result<()> {
+        self.distrust_other_devices().await?;
+        let inbox = self.pause.close_inbox();
+        import(self.client, bundle).await?;
+        self.forget_earlier_trust().await?;
+        drop(inbox);
+        self.sign_this_device().await
+    }
+
+    /// Forgets what this device took from the account's other devices, or
+    /// noted about them, under earlier cross-signing keys.
+    async fn forget_earlier_trust(&self) -> Result<()> {
+        self.distrust_other_devices().await?;
+        self.empty_inbox().await
+    }
+
+    /// Forgets which other devices of the account this device trusts by
+    /// itself, apart from cross-signing.
+    async fn distrust_other_devices(&self) -> Result<()> {
+        let devices = self
+            .client
+            .encryption()
+            .get_user_devices(&self.user)
+            .await
+            .map_err(|e| store_error("read the account's devices", e))?;
+        for device in devices.devices() {
+            let own = Some(device.device_id()) == self.client.device_id();
+            if !own && device.local_trust_state() == LocalTrust::Verified {
+                device
+                    .set_local_trust(LocalTrust::Unset)
+                    .await
+                    .map_err(|e| store_error("forget the trust in a device", e))?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Drops the backup keys that other devices of the account sent.
+    /// matrix-sdk would switch to one of them as soon as the server shows the
+    /// version it belongs to as the current one.
+    async fn empty_inbox(&self) -> Result<()> {
+        self.store
+            .delete_secrets_from_inbox(&SecretName::RecoveryKey)
+            .await
+            .map_err(|e| store_error("drop the backup keys of other devices", e))
+    }
+
+    /// Signs this device with the self-signing key it holds.
+    async fn sign_this_device(&self) -> Result<()> {
+        let device = self
+            .client
+            .encryption()
+            .get_own_device()
+            .await
+            .map_err(|e| store_error("read own device", e))?
+            .ok_or_else(|| UsirError::internal("this device is not in its own store"))?;
+        device.verify().await.map_err(|e| match e {
+            ManualVerifyError::Http(http) => http_error("sign this device", &http),
+            // No self-signing key, although it was imported just now.
+            ManualVerifyError::Signature(e) => UsirError::internal(format!("sign this device: {e}")),
+        })
+    }
+
+    /// Stores the three private cross-signing keys that this device holds,
+    /// those of `master_key`, under the default key opened with `recovery`,
+    /// next to the copies under other keys. Nothing else is stored.
+    pub(crate) async fn store_cross_signing_keys(
+        &self,
+        recovery: &RecoverySecret,
+        master_key: &MasterKey,
+    ) -> Result<()> {
+        let vault = self.open_default(recovery).await?;
+        let held = self.held_cross_signing_keys().await?;
+        let Some(held) = held.filter(|held| held.have_master_key(master_key)) else {
+            return Err(match self.master_key().await? {
+                Some(current) if current == *master_key => keys_missing(),
+                _ => mismatch(),
+            });
+        };
+        // Left undone when the app stopped right after the upload.
+        self.forget_earlier_trust().await?;
+        let device = self
+            .client
+            .encryption()
+            .get_own_device()
+            .await
+            .map_err(|e| store_error("read own device", e))?;
+        if !device.is_some_and(|device| device.is_cross_signed_by_owner()) {
+            self.sign_this_device().await?;
+        }
+        let values: Values = CROSS_SIGNING
+            .iter()
+            .zip(&held.private)
+            .map(|(name, key)| ((*name).to_owned(), Zeroizing::new(key.as_bytes().to_vec())))
+            .collect();
+        self.add_copies(&vault, &values).await
+    }
+
+    /// Waits until the upload to the key backup that is under way when a key
+    /// rotation pauses this device ends, whether or not it succeeds, and at
+    /// most [`UPLOAD_WAIT`] on `clock`. What is left then goes on by itself:
+    /// its room keys are from before the pause, and a server that never
+    /// answers must not hold up the rotation.
+    ///
+    /// No other upload begins during the pause: matrix-sdk asks the crypto
+    /// store for the room keys to upload, and [`crate::stores`] has none for
+    /// it. So there is nothing to wait for while the start-up task of
+    /// matrix-sdk has not resumed the upload yet. The rounds of matrix-sdk
+    /// run one after another, and this waits for one that begins now; it
+    /// first sends again a request that failed before, which the crypto
+    /// store is not asked about.
+    pub(crate) async fn let_upload_end(&self, clock: Option<&dyn Clock>) {
+        let backups = self.client.encryption().backups();
+        let upload = async {
+            for _ in 0..UPLOAD_ROUNDS {
+                if !matches!(backups.wait_for_steady_state().await, Err(SteadyStateError::Lagged)) {
+                    return;
+                }
+            }
+        };
+        match clock {
+            Some(clock) => {
+                let _ = timeout(clock, UPLOAD_WAIT, upload).await;
+            }
+            None => upload.await,
+        }
+    }
+
     pub(crate) async fn reset_backup(&self, recovery: &RecoverySecret) -> Result<()> {
+        self.check_reset_since_pause().await?;
         let vault = self.open_default(recovery).await?;
         let encryption = self.client.encryption();
         // Right after the session is restored the SDK's start-up task may
@@ -1030,6 +1345,8 @@ impl Recovery<'_> {
         if backups.are_enabled().await {
             let _ = backups.wait_for_steady_state().await;
         }
+        // One that another device sent would replace the new key.
+        self.empty_inbox().await?;
         backups
             .create()
             .await
@@ -1039,9 +1356,11 @@ impl Recovery<'_> {
             .load_backup_keys()
             .await
             .map_err(|e| store_error("read the backup key", e))?;
-        let key = keys
-            .decryption_key
-            .ok_or_else(|| UsirError::internal("the new backup key is missing"))?;
+        let (Some(key), Some(version)) = (keys.decryption_key, keys.backup_version) else {
+            return Err(UsirError::internal("the new backup key is missing"));
+        };
+        // A stop before this leaves a version that nothing is uploaded to.
+        self.pause.allow_backup(self.store, &version).await?;
         let text = Zeroizing::new(key.to_base64());
         vault.store(self.client, BACKUP, text.as_bytes()).await
     }
@@ -1053,8 +1372,7 @@ impl Recovery<'_> {
     /// keys, and the current version would give none then. Once it holds
     /// room keys, as after another device started it and uploaded to it,
     /// only its key will do: a restore from the earlier version would leave
-    /// them unread, the caller could not tell, and the rest of step 5 of a
-    /// key rotation would delete them.
+    /// them unread, and the caller could not tell.
     async fn restorable_backup(&self) -> Result<String> {
         let current = self.current_backup().await?.ok_or_else(no_backup)?;
         let keys = self
@@ -1088,12 +1406,26 @@ impl Recovery<'_> {
 
     /// The server's current key backup version, which this device must
     /// hold the key of.
-    async fn held_backup(&self) -> Result<CurrentBackup> {
+    pub(crate) async fn held_backup(&self) -> Result<CurrentBackup> {
         let current = self.current_backup().await?.ok_or_else(no_backup)?;
         if self.held_backup_key(Some(&current)).await?.is_none() {
             return Err(backup_key_missing());
         }
         Ok(current)
+    }
+
+    /// Every room that this device knows from its syncs, except those it
+    /// knows to be unencrypted.
+    pub(crate) fn rooms_with_room_keys(&self) -> Vec<OwnedRoomId> {
+        let mut rooms: Vec<OwnedRoomId> = self
+            .client
+            .rooms()
+            .iter()
+            .filter(|room| !matches!(room.encryption_state(), EncryptionState::NotEncrypted))
+            .map(|room| room.room_id().to_owned())
+            .collect();
+        rooms.sort();
+        rooms
     }
 
     /// Imports the room keys of the key backup version whose key this device
@@ -1116,17 +1448,9 @@ impl Recovery<'_> {
         if !synced {
             return Err(not_synced());
         }
-        let mut rooms: Vec<OwnedRoomId> = self
-            .client
-            .rooms()
-            .iter()
-            .filter(|room| !matches!(room.encryption_state(), EncryptionState::NotEncrypted))
-            .map(|room| room.room_id().to_owned())
-            .collect();
-        rooms.sort();
         let backups = self.client.encryption().backups();
         let mut restored: usize = 0;
-        for room in rooms {
+        for room in self.rooms_with_room_keys() {
             let _one_at_a_time = downloads.lock().await;
             let imported = backups.room_keys_for_room_stream(&room);
             let mut imported = std::pin::pin!(imported);
@@ -1152,7 +1476,7 @@ impl Recovery<'_> {
     /// otherwise starts after each sync, uploads all room keys not yet
     /// there, also those that arrive meanwhile; a round that starts just as
     /// another ends can answer at once, so this counts again after each.
-    async fn wait_for_upload(&self, version: &str) -> Result<()> {
+    pub(crate) async fn wait_for_upload(&self, version: &str) -> Result<()> {
         let encryption = self.client.encryption();
         // Right after the session is restored the SDK's start-up task may
         // not have resumed the upload yet.
@@ -1193,44 +1517,12 @@ impl Recovery<'_> {
         Err(UsirError::internal("the room keys did not all reach the key backup"))
     }
 
-    /// Deletes the key backup versions below the current one that the
-    /// server still has, newest first, once this device's room keys are all
-    /// in the current one. Synapse numbers an account's versions 1, 2, 3
-    /// and so on, and never gives a number twice: a version below the
-    /// current one is either deleted already or deleted here.
-    pub(crate) async fn delete_other_backups(&self) -> Result<()> {
-        let version = self.held_backup().await?.version;
-        // Also when nothing can be deleted: returning tells the caller that
-        // the upload is done.
-        self.wait_for_upload(&version).await?;
-        let current = backup_number(&version).ok_or_else(|| {
-            UsirError::unsupported(
-                "the key backup versions cannot be listed: the current one is not a number from 1 to 1000",
-            )
-        })?;
-        for number in (1..current).rev() {
-            let older = number.to_string();
-            match self.client.send(get_backup_info::v3::Request::new(older.clone())).await {
-                Ok(_) => {}
-                Err(e) if not_found(&e) => continue,
-                Err(e) => return Err(http_error("read an earlier key backup version", &e)),
-            }
-            match self.client.send(delete_backup_version::v3::Request::new(older)).await {
-                // Gone meanwhile counts as deleted.
-                Ok(_) => {}
-                Err(e) if not_found(&e) => {}
-                Err(e) => return Err(http_error("delete an earlier key backup version", &e)),
-            }
-        }
-        Ok(())
-    }
-
     pub(crate) async fn app_secret(&self, recovery: &RecoverySecret, name: &str) -> Result<Option<SecretBytes>> {
         check_secret_name(name)?;
         // As in a recovery, not only the default key.
-        let candidates = candidates(self.client, &[name]).await?;
-        let vault = open_first(self.client, &candidates, recovery).await?;
-        let value = vault.decrypt(name, &copies(self.client, name).await?)?;
+        let (keys, copies) = readers(self.client, name).await?;
+        let vault = open_first(self.client, &keys, recovery).await?;
+        let value = vault.decrypt(name, &copies)?;
         Ok(value.map(|value| SecretBytes::new(value.to_vec())))
     }
 
@@ -1241,29 +1533,8 @@ impl Recovery<'_> {
         value: &SecretBytes,
     ) -> Result<()> {
         check_app_secret(name, value)?;
+        self.check_reset_since_pause().await?;
         let vault = self.open_default(recovery).await?;
-        self.store_app_secret(&vault, name, value).await
-    }
-
-    /// Like [`Self::set_app_secret`], under the first key that `recovery`
-    /// opens of the default and the keys that any secret has copies under.
-    pub(crate) async fn set_app_secret_under(
-        &self,
-        recovery: &RecoverySecret,
-        name: &str,
-        value: &SecretBytes,
-    ) -> Result<()> {
-        check_app_secret(name, value)?;
-        let names = all_secret_names(self.client).await?;
-        let refs: Vec<&str> = names.iter().map(String::as_str).collect();
-        let candidates = candidates(self.client, &refs).await?;
-        let vault = open_first(self.client, &candidates, recovery).await?;
-        self.store_app_secret(&vault, name, value).await
-    }
-
-    /// Lists `name` in `org.usir.secret_names`, then writes `value` as its
-    /// only copy, under `vault`.
-    async fn store_app_secret(&self, vault: &Vault, name: &str, value: &SecretBytes) -> Result<()> {
         let mut names = app_secret_names(self.client).await?;
         if !names.iter().any(|listed| listed == name) {
             names.push(name.to_owned());
@@ -1276,9 +1547,9 @@ impl Recovery<'_> {
     /// The private master key in secret storage, if it is the account's
     /// current one.
     pub(crate) async fn master_secret(&self, recovery: &RecoverySecret) -> Result<Option<SecretBytes>> {
-        let candidates = candidates(self.client, &[MASTER]).await?;
-        let vault = open_first(self.client, &candidates, recovery).await?;
-        let Some(value) = vault.decrypt(MASTER, &copies(self.client, MASTER).await?)? else {
+        let (keys, copies) = readers(self.client, MASTER).await?;
+        let vault = open_first(self.client, &keys, recovery).await?;
+        let Some(value) = vault.decrypt(MASTER, &copies)? else {
             return Ok(None);
         };
         let text = std::str::from_utf8(&value).map_err(|_| incomplete(MASTER))?;
@@ -1372,29 +1643,6 @@ mod tests {
         assert!(passphrase.get("bits").is_none_or(|bits| *bits == PBKDF2_BITS));
         assert_eq!(passphrase["salt"].as_str().map(str::len), Some(32));
         check_description(&content).unwrap();
-    }
-
-    /// Only Synapse's version numbers, and only those below which a
-    /// deletion asks for at most 999 versions.
-    #[test]
-    fn key_backup_versions_are_counted_from_one() {
-        assert_eq!(backup_number("1"), Some(1));
-        assert_eq!(backup_number("17"), Some(17));
-        assert_eq!(backup_number("1000"), Some(MAX_BACKUP_VERSION));
-        for version in [
-            "0",
-            "1001",
-            "05",
-            "+5",
-            "-1",
-            "5.0",
-            " 5",
-            "",
-            "abc",
-            "18446744073709551616",
-        ] {
-            assert_eq!(backup_number(version), None, "{version:?}");
-        }
     }
 
     #[test]

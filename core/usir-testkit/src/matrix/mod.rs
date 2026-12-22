@@ -52,7 +52,7 @@
 //! stands in for the second verification of C3
 //! ([`FakeMatrix::reauth_credential`]): as on a U社 server, a reset of
 //! cross-signing waits for its credential unless the account had no
-//! cross-signing yet.
+//! cross-signing yet or has these very keys already.
 //!
 //! [`PLAIN_TO_DEVICE_TYPES`]: usir_types::matrix::PLAIN_TO_DEVICE_TYPES
 //!
@@ -72,6 +72,13 @@
 //! and those it created or joined), refusing before its first sync;
 //! [`FakeMatrix::key_backup`] shows a version as the server would.
 //!
+//! The pause of a key rotation stays with the device, so a client that
+//! restores its session is paused as well. It holds back encrypted messages
+//! and the upload of room keys, and refuses what the interface says. Not
+//! simulated, since the fake has nothing like them: verified identities,
+//! the backup keys and the requests for room keys that other devices of the
+//! account send, and the trust that one device alone notes in another.
+//!
 //! Events fetched by ID follow the history visibility as Synapse applies
 //! it. Not simulated: federation (test that with the local development
 //! environment), media, earlier messages in the sync of a member who just
@@ -90,9 +97,10 @@ use std::time::Duration;
 use async_trait::async_trait;
 use futures::stream::BoxStream;
 use serde_json::{Value, json};
+use usir_types::canonical_json;
 use usir_types::crypto::{
-    CrossSigningReset, OwnCrossSigning, PeerCrossSigning, ReauthCredential, RecoveryKey, RecoveryOutcome,
-    RecoverySecret, RecoveryState, RoomKeyExport,
+    CrossSigningReset, KeyRotationChain, KeyRotationPrepared, OldKeyBackups, OwnCrossSigning, PeerCrossSigning,
+    ReauthCredential, RecoveryKey, RecoveryOutcome, RecoverySecret, RecoveryState, RoomKeyExport,
 };
 use usir_types::error::codes;
 use usir_types::error_codes::USIR_AUTH_LOGIN_NOT_ALLOWED;
@@ -223,6 +231,12 @@ struct Account {
     room_account_data: BTreeMap<(RoomId, String), Value>,
     /// Global account data by type: secret storage (`secrets.rs`).
     account_data: BTreeMap<String, Value>,
+    /// Test control: how many of the next writes of each type of global
+    /// account data the server loses.
+    lost_writes: BTreeMap<String, usize>,
+    /// Test control: the answer to the next upload of cross-signing keys
+    /// that the server takes is lost.
+    lose_next_identity_answer: bool,
     /// The versions of the key backup.
     key_backups: secrets::KeyBackups,
     /// The profile fields written with `set_profile_field`.
@@ -259,6 +273,9 @@ struct Device {
     backed_up: BTreeMap<(RoomId, usize), u32>,
     /// Test control: the next upload of room keys fails.
     fail_next_upload: bool,
+    /// The pause of a key rotation, which outlives the client as the real
+    /// client's store does.
+    pause: Option<secrets::RotationPause>,
     /// The rooms the device knows, as the real client keeps them from its
     /// syncs: those its account was in, invited to or knocking on when it
     /// synced, and those it created, joined or knocked on itself. They stay
@@ -743,22 +760,29 @@ impl Server {
         account.identity.as_ref().filter(|_| signed).map(|i| &i.master_key)
     }
 
-    /// `device` of `user` uploads new cross-signing keys with `master_key`
-    /// and signs itself with them; the account's other devices are signed
-    /// no longer, and the private keys they hold are no longer the
-    /// account's.
-    fn reset_identity(&mut self, user: &UserId, device: &DeviceId, master_key: MasterKey) {
-        let Some(account) = self.accounts.get_mut(user) else {
-            return;
-        };
-        for (device_id, held) in &mut account.devices {
-            let own = device_id == device;
-            held.signed = own;
-            if own {
-                held.private_keys = Some(master_key.clone());
+    /// `device` of `user` uploads cross-signing keys with `master_key`, which
+    /// the server takes: no device is signed any longer, and the private keys
+    /// that the devices hold are no longer the account's. Then `device` takes
+    /// the private keys and signs itself, unless a test loses the answer
+    /// ([`FakeMatrix::lose_next_identity_answer`]). The same keys again
+    /// change nothing on the server.
+    fn upload_identity(&mut self, user: &UserId, device: &DeviceId, master_key: &MasterKey) -> Result<()> {
+        let account = self.accounts.get_mut(user).ok_or_else(unknown_token)?;
+        if account.identity.as_ref().map(|identity| &identity.master_key) != Some(master_key) {
+            account.identity = Some(Identity {
+                master_key: master_key.clone(),
+            });
+            for held in account.devices.values_mut() {
+                held.signed = false;
             }
         }
-        account.identity = Some(Identity { master_key });
+        if std::mem::take(&mut account.lose_next_identity_answer) {
+            return Err(UsirError::network("upload the new cross-signing keys: no answer"));
+        }
+        let uploader = account.devices.get_mut(device).ok_or_else(unknown_token)?;
+        uploader.signed = true;
+        uploader.private_keys = Some(master_key.clone());
+        Ok(())
     }
 
     /// The current master key of `user`, if it has cross-signing.
@@ -1566,6 +1590,25 @@ impl FakeMatrix {
         Ok(())
     }
 
+    /// Test control: the server answers the next `writes` writes of global
+    /// account data `event_type` of `user`, but goes on showing what it had.
+    pub fn lose_account_data_writes(&self, user: &UserId, event_type: &str, writes: usize) -> Result<()> {
+        let mut server = self.lock();
+        let account = server.accounts.get_mut(user).ok_or_else(unknown_token)?;
+        account.lost_writes.insert(event_type.to_owned(), writes);
+        Ok(())
+    }
+
+    /// Test control: the next upload of cross-signing keys that the server
+    /// takes from a device of `user` in a reset gets no answer: the call fails
+    /// with `Network`, while the account has the new identity.
+    pub fn lose_next_identity_answer(&self, user: &UserId) -> Result<()> {
+        let mut server = self.lock();
+        let account = server.accounts.get_mut(user).ok_or_else(unknown_token)?;
+        account.lose_next_identity_answer = true;
+        Ok(())
+    }
+
     /// Key backup version `version` of `user`, or the current one with
     /// `None`, as the server shows it (`GET /room_keys/version`); `None`
     /// when there is no such version.
@@ -1587,10 +1630,32 @@ impl FakeMatrix {
         self.lock().add_key_backup(user)
     }
 
+    /// Test control: the server shows key backup version `version` of `user`
+    /// with another public key, as a dishonest one could; `M_NOT_FOUND` when
+    /// it has no such version.
+    pub fn swap_backup_key(&self, user: &UserId, version: &str) -> Result<()> {
+        self.lock().swap_backup_key(user, version)
+    }
+
+    /// Test control: another app of `user` writes `text` as secret `name`
+    /// under the secret storage key `key_id`, next to its copies under other
+    /// keys. Fails as [`CryptoGateway::recover`] does when `recovery` does
+    /// not open that key.
+    pub fn write_secret(
+        &self,
+        user: &UserId,
+        key_id: &str,
+        recovery: &RecoverySecret,
+        name: &str,
+        text: &str,
+    ) -> Result<()> {
+        self.lock().write_secret(user, key_id, recovery, name, text)
+    }
+
     /// Test control: the next upload of room keys from `device` of `user`
     /// to the key backup fails, as on a network error. A sync still
-    /// succeeds; [`CryptoGateway::delete_other_key_backups`] answers
-    /// `Network` and deletes nothing.
+    /// succeeds; [`CryptoGateway::finish_key_rotation`] answers `Network`
+    /// without deleting anything.
     pub fn fail_next_key_upload(&self, user: &UserId, device: &DeviceId) -> Result<()> {
         let mut server = self.lock();
         let device = server
@@ -1716,9 +1781,26 @@ struct ClientState {
     key_rules: HashMap<RoomId, KeyRule>,
     /// The key rule alerts reported so far, each reported once.
     alerted: HashSet<KeyRuleAlert>,
-    /// The new master key of a reset of cross-signing and its UIA session,
-    /// waiting for the second verification.
-    pending_reset: Option<(String, MasterKey)>,
+    /// The new cross-signing keys that the server has not taken yet.
+    pending_reset: Option<PendingReset>,
+}
+
+/// New cross-signing keys of a reset, as the real client keeps them in
+/// memory.
+#[derive(Clone)]
+struct PendingReset {
+    master_key: MasterKey,
+    /// The UIA session of the last upload that the server asked a second
+    /// verification for.
+    uia_session: Option<String>,
+}
+
+fn reset_not_started() -> UsirError {
+    UsirError::new(
+        ErrorKind::Conflict,
+        matrix_codes::CROSS_SIGNING_RESET_NOT_STARTED,
+        "no new cross-signing keys wait for this step",
+    )
 }
 
 impl FakeMatrixClient {
@@ -2167,6 +2249,9 @@ impl MatrixGateway for FakeMatrixClient {
         server.require_joined(room, &me)?;
         let rule = self.key_rule(room).ok_or_else(key_rule_missing)?;
         let encrypted = server.room(room)?.encrypted;
+        if encrypted && server.is_paused(&me, &device) {
+            return Err(secrets::under_way());
+        }
         let keyed: Box<dyn Fn(&UserId) -> bool> = match rule {
             KeyRule::Unencrypted if encrypted => return Err(key_rule_missing()),
             KeyRule::Unencrypted => Box::new(|_| true),
@@ -2360,6 +2445,13 @@ impl CryptoGateway for FakeMatrixClient {
         })
     }
 
+    /// This device sees another identity of the account at once, the real
+    /// client with its next sync or question.
+    async fn held_master_key(&self) -> Result<Option<MasterKey>> {
+        let own = self.own_cross_signing().await?;
+        Ok(own.master_key.filter(|_| own.has_private_keys))
+    }
+
     async fn export_room_keys(&self, room: &RoomId, events: &[EventId]) -> Result<Vec<RoomKeyExport>> {
         let server = self.server.lock();
         let (me, device) = self.me(&server)?;
@@ -2436,6 +2528,12 @@ impl CryptoGateway for FakeMatrixClient {
         Ok(server.recovery_state(&me))
     }
 
+    async fn default_recovery_key_id(&self) -> Result<Option<String>> {
+        let server = self.server.lock();
+        let (me, _) = self.me(&server)?;
+        Ok(server.default_key_id(&me))
+    }
+
     async fn enable_recovery(&self, secret: &RecoverySecret) -> Result<()> {
         let mut server = self.server.lock();
         let (me, device) = self.me(&server)?;
@@ -2466,12 +2564,6 @@ impl CryptoGateway for FakeMatrixClient {
         server.reset_key_backup(&me, &device, recovery)
     }
 
-    async fn delete_other_key_backups(&self) -> Result<()> {
-        let mut server = self.server.lock();
-        let (me, device) = self.me(&server)?;
-        server.delete_other_key_backups(&me, &device)
-    }
-
     async fn secret(&self, recovery: &RecoverySecret, name: &str) -> Result<Option<SecretBytes>> {
         let server = self.server.lock();
         let (me, _) = self.me(&server)?;
@@ -2480,14 +2572,8 @@ impl CryptoGateway for FakeMatrixClient {
 
     async fn set_secret(&self, recovery: &RecoverySecret, name: &str, value: &SecretBytes) -> Result<()> {
         let mut server = self.server.lock();
-        let (me, _) = self.me(&server)?;
-        server.set_app_secret(&me, recovery, name, value)
-    }
-
-    async fn set_secret_under(&self, recovery: &RecoverySecret, name: &str, value: &SecretBytes) -> Result<()> {
-        let mut server = self.server.lock();
-        let (me, _) = self.me(&server)?;
-        server.set_app_secret_under(&me, recovery, name, value)
+        let (me, device) = self.me(&server)?;
+        server.set_app_secret(&me, &device, recovery, name, value)
     }
 
     async fn cross_signing_master_secret(&self, recovery: &RecoverySecret) -> Result<Option<SecretBytes>> {
@@ -2496,10 +2582,45 @@ impl CryptoGateway for FakeMatrixClient {
         server.master_secret(&me, recovery)
     }
 
-    async fn add_recovery_key(&self, current: &RecoverySecret, new: &RecoverySecret) -> Result<()> {
+    async fn prepare_key_rotation(
+        &self,
+        current: &RecoverySecret,
+        new: &RecoverySecret,
+        chain: &canonical_json::Value,
+    ) -> Result<KeyRotationPrepared> {
         let mut server = self.server.lock();
         let (me, device) = self.me(&server)?;
-        server.add_recovery_key(&me, &device, current, new)
+        server.prepare_key_rotation(&me, &device, current, new, chain)
+    }
+
+    async fn key_rotation_chain(&self, recovery: &RecoverySecret) -> Result<KeyRotationChain> {
+        let server = self.server.lock();
+        let (me, _) = self.me(&server)?;
+        server.key_rotation_chain(&me, recovery)
+    }
+
+    async fn pause_for_key_rotation(&self) -> Result<()> {
+        let mut server = self.server.lock();
+        let (me, device) = self.me(&server)?;
+        server.pause_for_key_rotation(&me, &device)
+    }
+
+    async fn resume_after_key_rotation(&self) -> Result<()> {
+        let mut server = self.server.lock();
+        let (me, device) = self.me(&server)?;
+        server.resume_after_key_rotation(&me, &device)
+    }
+
+    fn paused_for_key_rotation(&self) -> Result<bool> {
+        let server = self.server.lock();
+        let (me, device) = self.me(&server)?;
+        Ok(server.is_paused(&me, &device))
+    }
+
+    async fn abandon_key_rotation(&self, new: &RecoverySecret) -> Result<()> {
+        let mut server = self.server.lock();
+        let (me, device) = self.me(&server)?;
+        server.abandon_key_rotation(&me, &device, new)
     }
 
     async fn set_default_recovery_key(&self, new: &RecoverySecret) -> Result<()> {
@@ -2508,51 +2629,75 @@ impl CryptoGateway for FakeMatrixClient {
         server.set_default_recovery_key(&me, new)
     }
 
-    async fn remove_other_recovery_keys(&self, recovery: &RecoverySecret) -> Result<()> {
+    async fn create_default_recovery_key(&self, secret: &RecoverySecret) -> Result<()> {
         let mut server = self.server.lock();
         let (me, _) = self.me(&server)?;
-        server.remove_other_recovery_keys(&me, recovery)
+        server.create_default_recovery_key(&me, secret)
     }
 
-    async fn start_cross_signing_reset(&self) -> Result<CrossSigningReset> {
+    async fn start_cross_signing_reset(&self) -> Result<MasterKey> {
         let mut server = self.server.lock();
         let (me, device) = self.me(&server)?;
-        let n = server.next();
-        let master_key = MasterKey::new(format!("fakemasterkey{n}"));
-        // A server takes the first keys of an account without a second
-        // verification, as Synapse does.
-        if server.account(&me)?.identity.is_none() {
-            server.reset_identity(&me, &device, master_key);
+        let master_key = MasterKey::new(format!("fakemasterkey{}", server.next()));
+        server.note_reset(&me, &device, &master_key)?;
+        self.lock().pending_reset = Some(PendingReset {
+            master_key: master_key.clone(),
+            uia_session: None,
+        });
+        Ok(master_key)
+    }
+
+    async fn submit_cross_signing_reset(&self) -> Result<CrossSigningReset> {
+        let mut server = self.server.lock();
+        let (me, device) = self.me(&server)?;
+        let pending = self.lock().pending_reset.clone().ok_or_else(reset_not_started)?;
+        // A server takes the first keys of an account, and the very keys it
+        // has already, without a second verification, as Synapse does.
+        let current = server.master_key(&me);
+        if current.is_none() || current.as_ref() == Some(&pending.master_key) {
+            server.upload_identity(&me, &device, &pending.master_key)?;
             self.lock().pending_reset = None;
             return Ok(CrossSigningReset::Done);
         }
-        let uia_session = format!("fakeuiasession{n}");
+        let uia_session = format!("fakeuiasession{}", server.next());
         server.uia_sessions.insert(uia_session.clone(), me);
-        self.lock().pending_reset = Some((uia_session.clone(), master_key));
+        self.lock().pending_reset = Some(PendingReset {
+            uia_session: Some(uia_session.clone()),
+            ..pending
+        });
         Ok(CrossSigningReset::NeedsReauth { uia_session })
     }
 
     async fn finish_cross_signing_reset(&self, credential: &ReauthCredential) -> Result<()> {
         let mut server = self.server.lock();
         let (me, device) = self.me(&server)?;
-        let (uia_session, master_key) = self.lock().pending_reset.clone().ok_or_else(|| {
-            UsirError::new(
-                ErrorKind::Conflict,
-                matrix_codes::CROSS_SIGNING_RESET_NOT_STARTED,
-                "no reset of cross-signing waits for a second verification",
-            )
-        })?;
-        if server.reauth_credentials.get(credential.expose()) != Some(&(me.clone(), uia_session)) {
-            return Err(UsirError::new(
-                ErrorKind::Forbidden,
-                matrix_codes::REAUTH_REFUSED,
-                "the server refused the credential of the second verification",
-            ));
+        let Some(PendingReset {
+            master_key,
+            uia_session: Some(uia_session),
+        }) = self.lock().pending_reset.clone()
+        else {
+            return Err(reset_not_started());
+        };
+        // The very keys that the account has need no verification.
+        if server.master_key(&me).as_ref() != Some(&master_key) {
+            if server.reauth_credentials.get(credential.expose()) != Some(&(me.clone(), uia_session)) {
+                return Err(UsirError::new(
+                    ErrorKind::Forbidden,
+                    matrix_codes::REAUTH_REFUSED,
+                    "the server refused the credential of the second verification",
+                ));
+            }
+            server.reauth_credentials.remove(credential.expose());
         }
-        server.reauth_credentials.remove(credential.expose());
-        server.reset_identity(&me, &device, master_key);
+        server.upload_identity(&me, &device, &master_key)?;
         self.lock().pending_reset = None;
         Ok(())
+    }
+
+    async fn store_cross_signing_keys(&self, recovery: &RecoverySecret, master_key: &MasterKey) -> Result<()> {
+        let mut server = self.server.lock();
+        let (me, device) = self.me(&server)?;
+        server.store_cross_signing_keys(&me, &device, recovery, master_key)
     }
 
     async fn discard_outbound_room_keys(&self) -> Result<()> {
@@ -2562,6 +2707,12 @@ impl CryptoGateway for FakeMatrixClient {
             room.outbound.remove(&me);
         }
         Ok(())
+    }
+
+    async fn finish_key_rotation(&self, recovery: &RecoverySecret) -> Result<OldKeyBackups> {
+        let mut server = self.server.lock();
+        let (me, device) = self.me(&server)?;
+        server.finish_key_rotation(&me, &device, recovery)
     }
 }
 
@@ -2646,6 +2797,13 @@ impl conformance::MatrixHarness for FakeMatrixHarness {
         conformance::TestAccount::new(Arc::new(client))
     }
 
+    async fn restart(&self, account: conformance::TestAccount) -> conformance::TestAccount {
+        let session = account.matrix.session().expect("the test account is logged in");
+        let client = self.server.client();
+        client.restore_session(session).await.expect("restore the session");
+        conformance::TestAccount::new(Arc::new(client))
+    }
+
     async fn account_data(&self, account: &conformance::TestAccount, event_type: &str) -> Option<Value> {
         self.server.account_data(&account.user_id, event_type)
     }
@@ -2654,6 +2812,19 @@ impl conformance::MatrixHarness for FakeMatrixHarness {
         self.server
             .set_account_data(&account.user_id, event_type, Some(content))
             .expect("the account exists");
+    }
+
+    async fn write_secret(
+        &self,
+        account: &conformance::TestAccount,
+        key_id: &str,
+        recovery: &RecoverySecret,
+        name: &str,
+        text: &str,
+    ) {
+        self.server
+            .write_secret(&account.user_id, key_id, recovery, name, text)
+            .expect("the secret opens the key");
     }
 
     async fn key_backup(
@@ -2674,6 +2845,12 @@ impl conformance::MatrixHarness for FakeMatrixHarness {
         self.server
             .add_key_backup(&account.user_id)
             .expect("the account exists")
+    }
+
+    async fn swap_backup_key(&self, account: &conformance::TestAccount, version: &str) {
+        self.server
+            .swap_backup_key(&account.user_id, version)
+            .expect("the version exists");
     }
 
     async fn send_plain_to_device(

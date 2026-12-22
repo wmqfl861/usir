@@ -21,7 +21,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD_NO_PAD;
 use ed25519_dalek::{Signer as _, SigningKey};
 use futures::stream::BoxStream;
-use serde_json::{Value as Json, json};
+use serde_json::Value as Json;
 use sha2::{Digest as _, Sha256};
 use usir_testkit::archive::MemoryArchive;
 use usir_testkit::identity::FakeDeclaration;
@@ -664,15 +664,6 @@ impl MatrixGateway for Profiles {
 
 fn unused() -> UsirError {
     UsirError::unsupported("a provider calls nothing else")
-}
-
-/// The transition secret of a rotation to the end of `chain`, as C2 writes
-/// it for an account without key backups.
-pub(super) fn transition_secret(chain: &[Value]) -> SecretBytes {
-    let chain: Vec<Json> = chain.iter().map(Value::to_json).collect();
-    let secret = json!({ "v": 1, "chain": chain, "backups": [] });
-    let secret = Value::from_json(&secret).and_then(|secret| secret.to_canonical().ok());
-    SecretBytes::new(secret.expect("canonical JSON").into_bytes())
 }
 
 /// An archive that takes a turn for each request, as one on a disk does.
