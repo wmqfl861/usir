@@ -1,7 +1,7 @@
 # WP3 客户端核心底座
 
 - 阶段：第一阶段（到 G1）
-- 更新时间：2026-12-19
+- 更新时间：2026-12-22
 
 ## 做到哪一步
 
@@ -42,7 +42,7 @@
 - 真实实现（`core/usir-matrix/src/recovery.rs`）直接读写账号数据，用 SDK 的密码学，不经 SDK 的 `SecretStore`：它会自己再取一次密钥描述（检查和推导之间服务器可以换掉），写秘密时留着旧密钥下面的那份，也不能拿调用方已有的恢复密钥建新的密钥。恢复用 SDK 导入秘密包的方法（扫码登录用的那个），它不核对，所以先比对公钥。调试构建里 PBKDF2 推导一次要 8 秒，`core/Cargo.toml` 让 sha2、hmac、pbkdf2 在调试构建里也优化，降到 2 秒。做法、理由和升级 SDK 时要核对的地方见 [ADR 0010](../adr/0010-secret-storage-account-data.md)。
 - 假实现有了全局账号数据、密钥存储和密钥备份：账号数据的样子和真实的一样，一致性测试两边都直接读改；密码学是假的；恢复密钥的写法和 SDK 一样（两边的单元测试互相核对）。每台设备记着自己持有哪一套交叉签名私钥；密钥备份只有版本和密钥，不存房间密钥。新的测试控制 `FakeMatrix::account_data` 和 `set_account_data`。
 - 测试：一致性测试新增 10 个，假实现和本地 Synapse 都跑，Synapse 上一共 14 秒：`recovery_restores_cross_signing_on_a_new_device`、`recovery_keys_open_secret_storage`、`secret_storage_needs_the_app_parameters`（服务器改了参数：40 亿次、0 次、1000001 次、带小数、128 位、别的算法、太长的盐、没有校验值）、`enabling_recovery_needs_the_private_keys`、`enabling_recovery_again_starts_over`、`changing_the_recovery_secret_moves_every_secret`、`interrupted_changes_can_be_run_again`（两种中断的状态，其中一种在另一台没有私钥的设备上重做）、`key_backups_are_recovered`、`app_secrets_in_secret_storage`、`recovery_refuses_keys_of_another_identity`（把另一个账号的密钥存储抄过来）；`peers_see_the_master_key` 加上 `fetch_peer_cross_signing`。`MatrixHarness` 加了 `new_device`、`account_data`、`put_account_data`，`DevServer` 加了 `put_json`。
-- 还没有：恢复以后从密钥备份取回房间密钥。重置交叉签名和分步更换密钥见第六批。
+- 重置交叉签名和分步更换密钥见第六批，恢复以后从密钥备份取回房间密钥见第七批。
 
 第四批：带历史的邀请（WP6 的社群批准新成员要用，处理 #214）、按 ID 取事件、举报用的会话导出。
 
@@ -76,11 +76,12 @@
 
 ## 下一步
 
-1. C2 的其余部分：验证状态和身份变化；发送去重的事务 ID，登出，显示名和头像，忽略名单，推送，媒体。
-2. 本地存档：SQLCipher 的表结构、迁移器、Linux 的 SecretStore；然后是验证报告 08（一百万条消息的冷启动、打开会话和翻页）。
-3. `ServerApi` 和 `AuthApi`（按 C3 client-auth 0.4.0，WP1 的 #328），第三方登录的随机数对照 C7 的测试向量；处理 WP3 的接口约定变更 issue（#13、#22、#31、#35、#46、#56、#66、#125、#142、#146、#159）。
-4. `DiagnosticsApi` 和 `usir-core` 的组装（`MatrixConfig` 一定要配上时钟：WP6 实测不配时后加入的管理员交不出历史）。
-5. C1：0B 的 #309 已经把 `core/usir-ffi/`、`core/rust-toolchain.toml`、`app/flutter_rust_bridge.yaml` 和 Mock 核心的共用部分交给 WP3（见 `docs/status/wp0.md` 的“给 WP3 到 WP9 的交接说明（0B 第二步）”）。WP3 的接口对象是 `auth`、`settings`、`diagnostics`、`conversation`（私聊的部分由 WP5 提供），接上真实的核心库时把宿主服务的前后台和网络转成 C2 的 `AppLifecycle` 和 `Connectivity`。
+1. 本地存档（G1 要用，分几个 PR）：SQLCipher 的真实实现、按模块的升级脚本和迁移器；验证报告 08（一百万条消息的冷启动、打开会话和翻页，在 Linux 上测，标“待真机复核”）；附件和草稿、只读打开、导出和导入（WP4 的备份文件要用）、占用空间的统计；Linux 的 SecretStore。
+2. C2 里房间密钥的导入导出（WP4 的备份文件和换手机的验证要用）。
+3. C2 的其余部分：设备和身份的验证状态、身份和设备变化的事件（WP4、WP5 要用）；发送去重的事务 ID，登出，显示名和头像，忽略名单，推送，媒体。
+4. `ServerApi` 和 `AuthApi`（按 C3 client-auth 0.4.1，WP1 的 #328 和 #351），第三方登录的随机数对照 C7 的测试向量；WP6 要的社群接口（建立、预览、服务器可达性、目录）、`ServerInfo` 里的保留期范围、410 换成 `NotFound`、错误带参数；WP5 要的 `USIR_DM_REQUEST_LIMIT_EXCEEDED` 的种类和 `retry_in_ms`。带 `wp3` 标签的“接口约定变更” issue 在这一步逐条核对。
+5. `DiagnosticsApi` 和 `usir-core` 的组装（`MatrixConfig` 一定要配上时钟：WP6 实测不配时后加入的管理员交不出历史）。
+6. C1：WP3 的接口对象是 `auth`、`settings`、`diagnostics`、`conversation`（私聊的部分由 WP5 提供），`Conversation` 的通用部分先做，WP5 在等。Mock 核心的共用部分和 `core/usir-ffi/` 的公共部分也归 WP3（见 `docs/status/wp0.md` 的“给 WP3 到 WP9 的交接说明（0B 第二步）”）；数据流不返回错误的写法写进 `core/usir-ffi/src/api/mod.rs`（WP5、WP6 提的）。接上真实的核心库时把宿主服务的前后台和网络转成 C2 的 `AppLifecycle` 和 `Connectivity`。
 
 ## 已经达到的验收标准
 
@@ -88,7 +89,7 @@
 
 ## 没有解决的问题
 
-- 更换密钥第 5 步移得过去的只是这台设备同步过的房间的会话，它登录之前就离开的房间的会话随旧版本删掉（WP4 在更换密钥的说明里写了这一点）。审阅提出可以先下载一次整个备份拿到房间 ID、再逐个房间取回，把这些会话也移过去，代价是多下载一遍整个备份；要不要这样做，留给 WP3 线程和 WP4 定（ADR 0010 的“考虑过而没有选的做法”）。从 `reset_key_backup` 到 `delete_other_key_backups` 返回之间丢了这台设备，还没传进新版本的会话别的设备取不回（WP4 的威胁模型草稿记作 R15）。
+- 更换密钥第 5 步移得过去的只是这台设备同步过的房间的会话，它登录之前就离开的房间的会话随旧版本删掉（WP4 在更换密钥的说明里写了这一点）。先下载一次整个备份拿到房间 ID、再逐个房间取回，能把它们也移过去，代价是多下载一遍整个备份；计划和 WP4 都接受了现在的做法，所以不做（ADR 0010 的“考虑过而没有选的做法”）。从 `reset_key_backup` 到 `delete_other_key_backups` 返回之间丢了这台设备，还没传进新版本的会话别的设备取不回（WP4 的威胁模型草稿记作 R15）。
 - `reset_key_backup` 只把“旧版本的上传请求在新版本建好之后才到服务器、SDK 连新版本一起停传”缩小到正好那时结束的一次同步，没有完全排除；碰上了删除答 `USIR_MATRIX_BACKUP_UPLOAD_STOPPED`，什么也不丢，再 `recover` 一次或者重开客户端。
 - `reset_key_backup` 新建了版本、存密钥时失败又没有重做的话，密钥存储里没有当前版本的密钥：别的设备 `recover` 只答 `WithoutKeyBackup`，读不了当前版本；当前版本里有密钥时，持有更早版本密钥的设备取回也被拒。第 5 步里建它的设备已经登出时，接着做会删掉这两个版本里这台设备没有的会话（ADR 0010 第 17 条和“影响”）。
 - 删别的备份版本靠 Synapse 的版本号：别家服务器的版本，或者当前版本超过 1000（一个账号先建了一千个版本）时答 `Unsupported`，旧版本留在服务器上。
@@ -99,9 +100,7 @@
 
 ## 正在等什么
 
-- #295 的重测：合并后 WP6 用 `cutoff` 重测离线过的管理员 B 那一行。
 - 私聊规则的使用：WP5 每次启动后给登记的私聊设 `KeyRule::Direct`，这不挡 WP3 的其余工作。
-- 第七批的接口约定：合并后另开文档 PR 在 `contracts/CHANGELOG.md` 补上 C2 这一行（草稿在 PR 的说明里），通知 WP4。
 
 ## 需要的真实凭据
 
