@@ -1,0 +1,371 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! What the engine owes: steps that need the network, each tried until it
+//! goes through. Every task follows from what the archive keeps, so a restart
+//! finds the same ones again.
+
+use std::collections::BTreeMap;
+use std::time::Duration;
+
+use usir_types::{ConversationId, ErrorKind, RoomId, Timestamp, UserId, UsirError};
+
+/// The wait after the first failure; it doubles with every further one.
+const FIRST_WAIT: Duration = Duration::from_secs(5);
+/// The longest wait between two tries.
+const LONGEST_WAIT: Duration = Duration::from_secs(10 * 60);
+/// How often a task is tried when it fails for a reason that waiting does
+/// not seem to mend.
+const MAX_REFUSALS: u32 = 5;
+/// How many tasks run at the same time.
+const MAX_RUNNING: usize = 4;
+
+/// A step the engine owes.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Task {
+    /// Send the request of a chat to the peer's devices that lack it.
+    SendRequest(ConversationId),
+    /// Check who sent the request for a room this account is invited to.
+    CheckRequest(RoomId, UserId),
+    /// Join the room of a request the user accepted.
+    Accept(ConversationId),
+    /// Check the identity of a peer again.
+    CheckPeer(UserId),
+    /// Write the peer record of a chat to the server.
+    WriteRecord(ConversationId),
+    /// Leave a room.
+    Leave(RoomId),
+}
+
+/// One run of a task.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Run {
+    pub task: Task,
+    number: u64,
+}
+
+/// What follows from a run that failed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Failed {
+    /// The task is tried again.
+    Again,
+    /// Trying again soon does not help. The task is gone; see
+    /// [`Tasks::once_more`].
+    GivenUp,
+    /// The task was cancelled while it ran.
+    Cancelled,
+}
+
+/// The tasks and when each is due.
+#[derive(Debug, Default)]
+pub(super) struct Tasks {
+    entries: BTreeMap<Task, Entry>,
+    runs: u64,
+}
+
+#[derive(Debug)]
+struct Entry {
+    due: Timestamp,
+    /// The server asked not to try before.
+    not_before: Timestamp,
+    failures: u32,
+    /// The last failure was the network's.
+    offline: bool,
+    /// The number of the run under way.
+    running: Option<u64>,
+    /// Asked for again while it ran, and for when.
+    again: Option<Timestamp>,
+}
+
+impl Entry {
+    fn new(due: Timestamp) -> Self {
+        Self {
+            due,
+            not_before: Timestamp::UNIX_EPOCH,
+            failures: 0,
+            offline: false,
+            running: None,
+            again: None,
+        }
+    }
+}
+
+impl Tasks {
+    /// The task is due at `due`, or earlier when it already was, but not
+    /// before the time the server asked to wait for. One that runs now runs
+    /// once more, at `due`.
+    pub fn schedule(&mut self, task: Task, due: Timestamp) {
+        match self.entries.get_mut(&task) {
+            Some(entry) if entry.running.is_some() => {
+                entry.again = Some(entry.again.map_or(due, |again| again.min(due)));
+            }
+            Some(entry) => {
+                entry.due = entry.due.min(due).max(entry.not_before);
+                entry.failures = 0;
+            }
+            None => {
+                self.entries.insert(task, Entry::new(due));
+            }
+        }
+    }
+
+    /// Tries a task that was given up once more at `due`; when that fails
+    /// as well, it is given up again.
+    pub fn once_more(&mut self, task: Task, due: Timestamp) {
+        let failures = MAX_REFUSALS - 1;
+        let entry = Entry {
+            failures,
+            ..Entry::new(due)
+        };
+        self.entries.insert(task, entry);
+    }
+
+    /// Forgets the task. When it runs now, that run is told apart from a
+    /// later one of the same task.
+    pub fn cancel(&mut self, task: &Task) {
+        self.entries.remove(task);
+    }
+
+    /// Whether the task runs now.
+    pub fn is_running(&self, task: &Task) -> bool {
+        self.entries.get(task).is_some_and(|entry| entry.running.is_some())
+    }
+
+    fn is_full(&self) -> bool {
+        self.entries.values().filter(|e| e.running.is_some()).count() >= MAX_RUNNING
+    }
+
+    /// Begins a run of the task due longest; `None` when none is due or
+    /// enough are running.
+    pub fn start_next(&mut self, now: Timestamp) -> Option<Run> {
+        if self.is_full() {
+            return None;
+        }
+        let waiting = self.entries.iter_mut().filter(|(_, e)| e.running.is_none());
+        let (task, entry) = waiting.filter(|(_, e)| e.due <= now).min_by_key(|(_, e)| e.due)?;
+        self.runs += 1;
+        entry.running = Some(self.runs);
+        entry.again = None;
+        Some(Run {
+            task: task.clone(),
+            number: self.runs,
+        })
+    }
+
+    /// The entry of the task that `run` is the current run of.
+    fn current(&mut self, run: &Run) -> Option<&mut Entry> {
+        self.entries
+            .get_mut(&run.task)
+            .filter(|entry| entry.running == Some(run.number))
+    }
+
+    /// The run did what the task was for. `false` when the task was
+    /// cancelled meanwhile.
+    pub fn done(&mut self, run: &Run) -> bool {
+        let Some(entry) = self.current(run) else {
+            return false;
+        };
+        match entry.again {
+            Some(due) => *entry = Entry::new(due),
+            None => drop(self.entries.remove(&run.task)),
+        }
+        true
+    }
+
+    /// The run failed.
+    pub fn failed(&mut self, run: &Run, error: &UsirError, now: Timestamp) -> Failed {
+        let Some(entry) = self.current(run) else {
+            return Failed::Cancelled;
+        };
+        entry.running = None;
+        entry.failures += 1;
+        if !error.is_retryable() && entry.failures >= MAX_REFUSALS {
+            self.entries.remove(&run.task);
+            return Failed::GivenUp;
+        }
+        entry.offline = error.kind == ErrorKind::Network;
+        if let Some(wait) = error.retry_after_ms {
+            entry.not_before = now.saturating_add(Duration::from_millis(wait));
+        }
+        let due = now.saturating_add(wait_after(entry.failures));
+        entry.due = entry.again.map_or(due, |again| again.min(due)).max(entry.not_before);
+        Failed::Again
+    }
+
+    /// When the next task is due; `None` when none waits or enough are
+    /// running.
+    pub fn next_due(&self) -> Option<Timestamp> {
+        if self.is_full() {
+            return None;
+        }
+        let waiting = self.entries.values().filter(|e| e.running.is_none());
+        waiting.map(|e| e.due).min()
+    }
+
+    /// The network is back: what failed for want of it is due now.
+    pub fn back_online(&mut self, now: Timestamp) {
+        for entry in self.entries.values_mut() {
+            if entry.offline && entry.running.is_none() {
+                entry.due = entry.due.min(now);
+                entry.failures = 0;
+            }
+        }
+    }
+}
+
+/// The wait after this many failures in a row.
+fn wait_after(failures: u32) -> Duration {
+    FIRST_WAIT
+        .saturating_mul(2u32.saturating_pow(failures.saturating_sub(1)))
+        .min(LONGEST_WAIT)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(secs: i64) -> Timestamp {
+        Timestamp::from_millis(secs * 1_000)
+    }
+
+    fn leave(n: u32) -> Task {
+        Task::Leave(RoomId::new(format!("!{n}:s")))
+    }
+
+    /// Begins the run that has to be due now.
+    fn start(tasks: &mut Tasks, now: Timestamp) -> Run {
+        tasks.start_next(now).expect("a task is due")
+    }
+
+    fn down() -> UsirError {
+        UsirError::network("down")
+    }
+
+    #[test]
+    fn the_task_due_longest_goes_first_and_only_four_run() {
+        let mut tasks = Tasks::default();
+        for n in 0..6 {
+            tasks.schedule(leave(n), at(10 - i64::from(n)));
+        }
+        assert_eq!(tasks.next_due(), Some(at(5)));
+        assert_eq!(tasks.start_next(at(4)), None, "none is due");
+        let runs: Vec<_> = std::iter::from_fn(|| tasks.start_next(at(10))).collect();
+        let started: Vec<_> = runs.iter().map(|run| run.task.clone()).collect();
+        assert_eq!(started, [leave(5), leave(4), leave(3), leave(2)]);
+        assert_eq!(tasks.next_due(), None, "enough run");
+        assert!(tasks.done(&runs[1]));
+        assert_eq!(start(&mut tasks, at(10)).task, leave(1));
+    }
+
+    #[test]
+    fn failures_wait_longer_each_time() {
+        let mut tasks = Tasks::default();
+        tasks.schedule(leave(0), at(0));
+        let mut now = at(0);
+        let mut waits = Vec::new();
+        for _ in 0..9 {
+            let run = start(&mut tasks, now);
+            assert_eq!(tasks.failed(&run, &down(), now), Failed::Again);
+            let next = tasks.next_due().unwrap();
+            waits.push(next.saturating_duration_since(now).as_secs());
+            now = next;
+        }
+        assert_eq!(waits, [5, 10, 20, 40, 80, 160, 320, 600, 600]);
+    }
+
+    #[test]
+    fn the_server_says_how_long_to_wait() {
+        let mut tasks = Tasks::default();
+        tasks.schedule(leave(0), at(0));
+        let run = start(&mut tasks, at(0));
+        let limited = UsirError::new(ErrorKind::RateLimited, "M_LIMIT_EXCEEDED", "429").with_retry_after_ms(3_600_000);
+        assert_eq!(tasks.failed(&run, &limited, at(0)), Failed::Again);
+        assert_eq!(tasks.next_due(), Some(at(3_600)));
+        tasks.schedule(leave(0), at(1));
+        assert_eq!(tasks.next_due(), Some(at(3_600)), "whoever asks for it meanwhile");
+        tasks.schedule(leave(1), at(1));
+        assert_eq!(tasks.next_due(), Some(at(1)));
+    }
+
+    #[test]
+    fn refusals_end_after_five_tries() {
+        let mut tasks = Tasks::default();
+        let refused = UsirError::new(ErrorKind::Forbidden, "M_FORBIDDEN", "no");
+        tasks.schedule(leave(0), at(0));
+        let mut outcomes = Vec::new();
+        while let Some(now) = tasks.next_due() {
+            let run = start(&mut tasks, now);
+            outcomes.push(tasks.failed(&run, &refused, now));
+        }
+        assert_eq!(outcomes, [[Failed::Again; 4].as_slice(), &[Failed::GivenUp]].concat());
+
+        tasks.once_more(leave(0), at(9_000));
+        assert_eq!(tasks.next_due(), Some(at(9_000)));
+        let run = start(&mut tasks, at(9_000));
+        assert_eq!(tasks.failed(&run, &refused, at(9_000)), Failed::GivenUp);
+    }
+
+    #[test]
+    fn asked_for_while_it_runs_it_runs_once_more() {
+        let mut tasks = Tasks::default();
+        tasks.schedule(leave(0), at(0));
+        let first = start(&mut tasks, at(0));
+        assert!(tasks.is_running(&leave(0)));
+        tasks.schedule(leave(0), at(2));
+        tasks.schedule(leave(0), at(90));
+        assert_eq!(tasks.next_due(), None, "it still runs");
+        assert!(tasks.done(&first));
+        let second = start(&mut tasks, at(3));
+        tasks.schedule(leave(0), at(90));
+        assert!(tasks.done(&second));
+        assert_eq!(tasks.next_due(), Some(at(90)), "not before it was asked for");
+        let third = start(&mut tasks, at(90));
+        assert!(tasks.done(&third));
+        assert_eq!(tasks.next_due(), None);
+
+        for (asked, due) in [(at(100), at(101)), (at(103), at(103)), (at(150), at(106))] {
+            tasks.schedule(leave(0), at(100));
+            let run = start(&mut tasks, at(100));
+            tasks.schedule(leave(0), asked);
+            assert_eq!(tasks.failed(&run, &down(), at(101)), Failed::Again);
+            assert_eq!(
+                tasks.next_due().map(|due| due.max(at(101))),
+                Some(due),
+                "without a longer wait"
+            );
+            tasks.cancel(&leave(0));
+        }
+    }
+
+    #[test]
+    fn the_network_coming_back_ends_the_wait_for_it() {
+        let mut tasks = Tasks::default();
+        let limited = UsirError::new(ErrorKind::RateLimited, "M_LIMIT_EXCEEDED", "429").with_retry_after_ms(60_000);
+        for (n, error) in [(0, down()), (1, limited)] {
+            tasks.schedule(leave(n), at(0));
+            let run = start(&mut tasks, at(0));
+            tasks.failed(&run, &error, at(0));
+        }
+        tasks.back_online(at(1));
+        assert_eq!(start(&mut tasks, at(1)).task, leave(0));
+        assert_eq!(tasks.start_next(at(1)), None, "the server's wait still holds");
+    }
+
+    #[test]
+    fn the_end_of_a_cancelled_run_changes_nothing() {
+        let mut tasks = Tasks::default();
+        tasks.schedule(leave(0), at(0));
+        let cancelled = start(&mut tasks, at(0));
+        tasks.cancel(&leave(0));
+        assert!(!tasks.is_running(&leave(0)));
+        assert_eq!(tasks.failed(&cancelled, &down(), at(1)), Failed::Cancelled);
+        assert_eq!(tasks.next_due(), None);
+
+        // Nor for a later run of the same task.
+        tasks.schedule(leave(0), at(2));
+        let later = start(&mut tasks, at(2));
+        assert!(!tasks.done(&cancelled));
+        assert_eq!(tasks.failed(&cancelled, &down(), at(3)), Failed::Cancelled);
+        assert!(tasks.is_running(&leave(0)));
+        assert!(tasks.done(&later));
+    }
+}

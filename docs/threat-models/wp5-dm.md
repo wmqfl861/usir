@@ -1,7 +1,7 @@
 # WP5 威胁模型：私聊的三级传送、直连和中继、私聊只有两个人
 
 - 负责方：wp5（配合：wp3、wp4、wp1）
-- 范围：牵线（C4 第三组的设备间消息）、直连和中继的通道（webrtc-rs 的数据通道和局域网 TCP）、会话层的握手和帧（C5）、送达协议（确认、补发、纪元）、传送设置（“绝不使用服务器”和“隐藏 IP”）、私聊只有两个人的密钥规则和对方记录。私聊请求、拉黑、叫对方上线和文件的威胁也写在这里；它们还没有实现，应对按计划写，标为“计划”。登录和服务器一侧的检查见 [WP1 的威胁模型](wp1-login.md)，身份声明、更换链和对方记录的封装见 [WP4 的威胁模型](wp4-identity.md)。
+- 范围：牵线（C4 第三组的设备间消息）、直连和中继的通道（webrtc-rs 的数据通道和局域网 TCP）、会话层的握手和帧（C5）、送达协议（确认、补发、纪元）、传送设置（“绝不使用服务器”和“隐藏 IP”）、私聊只有两个人的密钥规则和对方记录。私聊请求和拉黑的威胁也写在这里，请求、同意和登记对方已经实现（`core/usir-dm/src/engine/`）。叫对方上线和文件还没有实现，应对按计划写，标为“计划”。登录和服务器一侧的检查见 [WP1 的威胁模型](wp1-login.md)，身份声明、更换链和对方记录的封装见 [WP4 的威胁模型](wp4-identity.md)。
 - 依据：
   - 协议：`docs/protocol/wp5-session.md`、`docs/protocol/wp5-delivery.md`
   - C2：`core/usir-types/src/signaling.rs`、`core/usir-types/src/transport.rs`、`core/usir-types/src/matrix.rs` 的 `KeyRule`
@@ -58,7 +58,7 @@
 
 ## 威胁、应对和测试
 
-Rust 的测试在 `core/usir-p2p`（`src/webrtc/tests.rs`、`src/session/tests.rs`、`src/local/tests.rs`、`src/signaling.rs`、`tests/vectors.rs`、`tests/devserver.rs`）、`core/usir-dm`（`src/delivery/tests.rs`、`tests/delivery/`、`tests/frames.rs`）、`core/usir-types/src/signaling.rs` 和 `core/usir-testkit/src/transport/`。样例在 `contracts/testvectors/p2p/`。WP3 的密钥规则在 `core/usir-testkit/src/matrix/conformance.rs` 里，同一套测试对着假实现和真实的开发服务器跑。
+Rust 的测试在 `core/usir-p2p`（`src/webrtc/tests.rs`、`src/session/tests.rs`、`src/local/tests.rs`、`src/signaling.rs`、`tests/vectors.rs`、`tests/devserver.rs`）、`core/usir-dm`（`src/delivery/tests.rs`、`tests/delivery/`、`tests/engine/`、`tests/frames.rs`）、`core/usir-types/src/signaling.rs` 和 `core/usir-testkit/src/transport/`。样例在 `contracts/testvectors/p2p/`。WP3 的密钥规则在 `core/usir-testkit/src/matrix/conformance.rs` 里，同一套测试对着假实现和真实的开发服务器跑。
 
 | 编号 | 威胁 | 攻击者 | 应对 | 测试 |
 | --- | --- | --- | --- | --- |
@@ -71,9 +71,9 @@ Rust 的测试在 `core/usir-p2p`（`src/webrtc/tests.rs`、`src/session/tests.r
 | T7 | 用对方的或社群服务器的中继，让那台服务器看到我的地址 | A | 每个账号只用自己服务器发的凭据和地址，连接器的 `IceServerSource` 只接自己服务器的 `getRelayCredentials`，牵线消息里不带服务器的地址 | `devserver.rs::accounts_of_two_servers_meet_through_their_own_relays`；计划：组装 `usir-core` 的一方（WP3）只接本账号的服务器 |
 | T8 | 塞进候选地址，让手机去探测本机、内网或任意地址 | C | 只收 UDP 的 IP 地址候选，不收环回、链路本地、主机名和 TCP 候选，每次最多 64 个；连通检查只在对方同意之后发生（T5）。内网地址仍然收，同一局域网里的直连要用它（R8） | `webrtc/tests.rs::only_udp_candidates_with_plain_addresses_are_used` |
 | T9 | 服务器往私聊房间里加进第三个账号，让它收到房间密钥或往会话里插话 | A | 房间密钥只给登记的对方：WP3 收窄 SDK 挑收件人时看到的成员，并在 SDK 存入出站会话时逐台核对设备（ADR 0008）；第三个账号的事件不交给会话，同步时报 `ExtraMember`；服务器端的“私聊只有两个账号”（WP1 #304）是另一层，不依赖它 | `conformance.rs::direct_chats_keep_third_accounts_out`（真实的开发服务器上，第三个账号收不到任何设备间消息，解不开任何一条，它的事件不出现）；第一组对抗测试 `core/usir-dm/tests/devserver.rs`：按私聊模板建的房间，开发环境的开关关掉服务器端的规则，以一方的名义邀请第三个账号并让它加入；同一台服务器和对方在另一台服务器两种 |
-| T10 | 服务器替对方换上新的交叉签名身份和设备，让房间密钥、牵线和设备间消息发给冒充者 | A | 房间密钥只发给登记的主公钥签过的设备，对方的主公钥不是登记的那把时什么都不发（`USIR_MATRIX_PEER_KEY_CHANGED`）；送达层在用户确认新身份之前什么都不发，确认之后开新纪元。每一条设备间消息（请求、牵线、回执、撤回、传送设置）发的时候都写明登记的主公钥（C2 `send_to_device` 的 `signed_by`，牵线的 `Signaling::send`、`ConnectRequest` 和 `Connector::accept` 都带着它）：账号现在的主公钥就是这一把，这个身份又签过马上要加密给的那一份设备密钥，才发，其余的放进 `failed`。所以核对之后、发送之前换了身份，或者同一个设备编号下面换了一台手机（SDK 会忘掉服务器说没有了的设备，附录三），都只会让这一次发送失败。收到的牵线同样只认登记的主公钥签过的设备（`IncomingSignal` 带着设备的公钥和签它的主公钥）：服务器用对方设备的编号另造一台，替对方应答不了，也结束不了正在建的连接；它发来的邀请不应答，也不回 `bye`，不然服务器就能知道手机在线、拿到它的地址。计划：私聊引擎只接受登记的主公钥签过的设备发来的请求、回执和在线通知，身份变了之后不应答牵线 | `conformance.rs::direct_chats_need_the_registered_master_key`、`to_device_messages_need_the_identitys_signature`；`usir-matrix` 的 `tests/swapped_device.rs::a_phone_swapped_under_the_same_id_gets_nothing`（真的客户端，服务器先说对方没有手机、再用同一个编号摆出自己的）；`signaling.rs::tests::an_impostor_gets_no_signals`；`webrtc/tests.rs::phones_of_another_identity_get_no_signals`、`a_phone_made_up_under_the_peers_id_has_no_say`；`signaling.rs::tests::a_made_up_phone_is_told_from_the_real_one`；`delivery/tests.rs::a_changed_identity_holds_everything_until_confirmed`；计划中的引擎测试和第二组对抗测试 |
-| T11 | 服务器伪造私聊请求，或者伪造对方同意 | A | 每个请求带一条端到端加密的 `org.usir.dm.request`，接收方只显示和房间邀请对得上的请求，登记发来它的账号；对方的身份已经在本机记住或当面核对过时，服务器伪造不了它。首次联系见“必须写明的三点”第一点。计划：私聊引擎和验收标准第 10 条的测试 | 计划 |
-| T12 | 探测出一个还没同意、或者已经拉黑的人是否在线 | D | 同意之前和拉黑之后不回应探测、连接邀请和上线通知；在线状态只用来决定能否直连，不进界面的接口。计划：验收标准第 10 条的测试 | 计划 |
+| T10 | 服务器替对方换上新的交叉签名身份和设备，让房间密钥、牵线和设备间消息发给冒充者 | A | 房间密钥只发给登记的主公钥签过的设备，对方的主公钥不是登记的那把时什么都不发（`USIR_MATRIX_PEER_KEY_CHANGED`）；送达层在用户确认新身份之前什么都不发，确认之后开新纪元。每一条设备间消息（请求、牵线、回执、撤回、传送设置）发的时候都写明登记的主公钥（C2 `send_to_device` 的 `signed_by`，牵线的 `Signaling::send`、`ConnectRequest` 和 `Connector::accept` 都带着它）：账号现在的主公钥就是这一把，这个身份又签过马上要加密给的那一份设备密钥，才发，其余的放进 `failed`。所以核对之后、发送之前换了身份，或者同一个设备编号下面换了一台手机（SDK 会忘掉服务器说没有了的设备，附录三），都只会让这一次发送失败。收到的牵线同样只认登记的主公钥签过的设备（`IncomingSignal` 带着设备的公钥和签它的主公钥）：服务器用对方设备的编号另造一台，替对方应答不了，也结束不了正在建的连接；它发来的邀请不应答，也不回 `bye`，不然服务器就能知道手机在线、拿到它的地址。收到的请求也只认核对到的主公钥签过的设备。对方更换身份密钥的几秒里，声明和它的主公钥对不上：私聊显示“对方正在更新”，这期间同样什么都不发，一分钟后再核对，还对不上才警告；服务器一直这样摆，也只能让私聊停下来。私聊删掉以后，手机仍记着对方的登记：不然服务器只要让对方看上去退出了，等用户删掉私聊、重新发起，就能换上自己的身份。计划：回执、撤回和传送设置也只收自登记的主公钥签过的设备，身份变了之后不应答牵线 | `conformance.rs::direct_chats_need_the_registered_master_key`、`to_device_messages_need_the_identitys_signature`；`usir-matrix` 的 `tests/swapped_device.rs::a_phone_swapped_under_the_same_id_gets_nothing`（真的客户端，服务器先说对方没有手机、再用同一个编号摆出自己的）；`signaling.rs::tests::an_impostor_gets_no_signals`；`webrtc/tests.rs::phones_of_another_identity_get_no_signals`、`a_phone_made_up_under_the_peers_id_has_no_say`；`signaling.rs::tests::a_made_up_phone_is_told_from_the_real_one`；`delivery/tests.rs::a_changed_identity_holds_everything_until_confirmed`；`tests/engine/peers.rs::a_request_does_not_go_to_an_identity_that_took_the_place_of_the_peers`、`an_identity_swapped_right_after_the_check_does_not_get_the_request`、`a_swapped_identity_stops_the_chat_until_the_user_confirms_it`、`deleting_a_chat_does_not_make_the_peer_a_stranger`；随机测试 `tests/engine/random.rs::nothing_goes_to_an_identity_that_the_user_did_not_confirm`；计划中的第二组对抗测试 |
+| T11 | 服务器伪造私聊请求，或者伪造对方同意 | A | 每个请求带一条端到端加密的 `org.usir.dm.request`，接收方只显示和房间邀请对得上的请求：同一个账号、同一个房间，加密它的设备由这个账号当前的主公钥签过。设备按公钥认，不按编号：服务器可以用真设备的编号另造一台，发来的消息 SDK 照样解密。登记发来它的账号。对方的身份已经在本机记住或当面核对过时，服务器伪造不了它，换了身份的请求带着告警显示。首次联系见“必须写明的三点”第一点。自己的同意只由用户在这台手机上做：服务器说这个账号已经加入，请求仍然是请求。对方的同意是他加入房间，这个加入服务器伪造得了，但伪造了也拿不到什么：消息和密钥仍然只给登记的对方，还没有同意的对方，他的 App 不应答（T5、T12） | `tests/engine/requests.rs::a_request_from_another_account_than_the_invitation_does_not_show`、`a_request_from_a_device_that_the_identity_does_not_vouch_for_does_not_show`、`a_request_from_a_device_made_up_under_the_id_of_a_real_one_does_not_show`、`the_identity_that_was_checked_has_to_vouch_for_the_device`、`a_request_that_replaces_the_checked_one_has_to_pass_its_own_check`；`tests/engine/faults.rs::accepting_without_a_network_fails_and_can_be_tried_again`（服务器说已经加入）；随机测试 `tests/engine/random.rs::the_phones_agree_once_everything_works_again`（没有用户同意过的私聊从不变成进行中） |
+| T12 | 探测出一个还没同意、或者已经拉黑的人是否在线 | D | 同意之前和拉黑之后不回应探测、连接邀请和上线通知；在线状态只用来决定能否直连，不进界面的接口。拉黑的账号发来的请求不显示，也不给任何回应。计划：验收标准第 10 条其余的测试 | `tests/engine/requests.rs::a_blocked_account_gets_no_answer`、`a_block_outlives_the_app_and_its_chats`；计划 |
 | T13 | 服务器扣下、重复、重排或重放私聊房间里的事件，让消息丢失、重复，或者让发送方以为送到了 | A | 送达协议自己编号和确认：消息编号去重，每个纪元的序号连续，回执和摘要只认收到的；服务器丢掉的消息在下次通道打开或对方上线时补发；Megolm 的消息序号由 SDK 检查重放 | `delivery/tests.rs::every_copy_is_confirmed_and_stored_once_per_path`、`a_channel_brings_back_what_the_server_dropped`、`a_receipt_that_skips_a_server_copy_brings_it_again_after_a_minute`；性质测试 `tests/delivery/`（四组各 2 万例）；`docs/verification/10-delivery-ack.md` |
 | T14 | 修改过的对方客户端用假回执、超前的时钟或旧纪元的副本打乱编号和顺序 | C | 回执超过发出的最大序号时按发出的修正；时钟值超前超过上界的按收到的时间排；旧纪元的副本保存但不计数；格式不对的帧拒收 | `delivery/tests.rs::receipts_beyond_what_was_sent_heal_the_numbering`、`clocks_merge_unless_far_ahead`、`copies_from_an_older_epoch_are_kept_but_not_counted`、`receipts_for_an_older_epoch_or_malformed_ones_change_nothing`；`frames.rs::unknown_fields_are_skipped_and_unreadable_frames_refused` |
 | T15 | 从较早的备份恢复、重装，或者旧设备上的副本迟到，造成误确认或重复 | F | 自己从备份恢复到另一台设备、重装、对方忘了回执时都开新纪元，没确认的用原编号重发；新设备不收给旧安装的回执 | `tests/delivery/main.rs::a_restore_loses_only_what_came_after_the_backup`、`a_reinstall_does_not_take_receipts_meant_for_the_old_install`、`a_late_copy_of_an_older_epoch_confirms_nothing_of_the_new_one` |
@@ -84,6 +84,7 @@ Rust 的测试在 `core/usir-p2p`（`src/webrtc/tests.rs`、`src/session/tests.r
 | T20 | 地址、候选、随机数、中继凭据或帧的内容进了日志 | A、F | 格式不对的牵线消息丢弃时不记内容（里面可能有地址）；随机数、一次性密钥和公钥的 `Debug` 不显示内容，中继凭据的 `Debug` 只显示地址；webrtc-rs 和 ICE 的日志目标由组装方关掉（已告诉 WP3） | `usir-types` 的 `nonce_is_32_bytes_and_hidden`；`webrtc/tests.rs::relay_servers_need_a_turn_address_webrtc_can_parse`（最后几行核对 `Debug`）；`local/tests.rs::invites_do_not_show_their_keys_or_addresses` |
 | T21 | 降级：让双方用旧的、弱的协议版本或握手模式 | A、B | 没有协商：握手模式由通道的种类决定，协议版本写在前言里，版本不同握手就失败；牵线消息读得懂更高的版本号但不会因此换协议 | `session/tests.rs::the_two_kinds_of_channel_use_their_own_pattern`；`vectors.rs::the_protocols_are_the_ones_of_the_vectors`；`usir-types` 的 `higher_versions_and_unknown_fields_are_read` |
 | T22 | 服务器绕开加密：不给房间的加密设置（同步里藏起 `m.room.encryption`，单独问时答没有），让手机把消息的原文发给它；或者冒充对方往私聊里写消息，不加密地写，或者用塞进对方账号的设备加密了写 | A | 发：加不加密由登记对方时设的密钥规则决定，服务器说房间没加密时什么都不发（C2，WP3 的 #402）。SDK 自己只记得这台手机建的房间是加密的，受邀的一方和换了手机的一方要听服务器的。收：没有加密过来的、解不开的事件和状态事件都不算私聊消息。计划：SDK 对没有签名的设备发来的消息也照样解密（见下面第三点），所以私聊引擎逐条核对加密它的设备，只收登记的主公钥签过的 | `delivery/wire.rs::what_the_server_can_write_itself_is_no_message`；发的一边在 WP3 的 #402；计划中的引擎测试 |
+| T23 | 服务器把别的房间当成新的私聊塞进来：拿我已经在的社群频道冒充一个私聊请求，或者发起私聊时答一个旧房间的编号。这样这个房间的密钥规则会被私聊的换掉，删掉私聊时还会退出那个频道；对方是社群的服务账号时，它就成了密钥的接收者 | A | 私聊的房间必须是发起的那一方建的（C2 的 `room_creator`），并且没有被社群那边登记过密钥规则。对不上的邀请和请求都不要，不显示，也不退出那个房间；发起时答来旧房间的，发起失败。建房者还不知道时不显示。已经登记过的私聊反过来：服务器后来说它的房间是社群的频道、或者说是别人建的，私聊都不会不见，房间仍然用私聊的那条密钥规则，C2 也不让别的规则换掉它（不然服务器一句话就能让私聊连同记录从列表里消失，再借频道的规则把密钥给别人）。建房者现在是服务器说了算，WP3 打算让它由房间编号证明（版本 12 的房间编号就是建房事件的哈希） | `tests/engine/origin.rs::a_channel_of_a_community_is_no_direct_chat`、`a_room_that_somebody_else_created_is_no_direct_chat`、`a_new_chat_takes_no_room_that_was_there_before`、`a_new_chat_goes_when_its_room_turns_out_to_be_another_ones`、`a_chat_stays_when_the_server_says_its_room_is_a_channel`、`a_chat_stays_when_the_server_shows_another_creator_of_its_room`、`the_archive_has_a_chat_before_its_room_has_a_key_rule` |
 
 ## 必须写明的三点
 
@@ -91,7 +92,7 @@ Rust 的测试在 `core/usir-p2p`（`src/webrtc/tests.rs`、`src/session/tests.r
 
 ### 一、服务器伪造不了私聊请求，前提是对方的身份已经在本机记住或当面核对过
 
-私聊请求和同意都是端到端加密的设备间消息，牵线、回执和传送设置也是。服务器要伪造它们，就得冒充对方的设备，也就是在新手机查询对方的设备时，换上自己的交叉签名身份和设备（T10）。
+私聊请求是端到端加密的设备间消息，牵线、回执和传送设置也是。服务器要伪造它们，就得冒充对方的设备，也就是在新手机查询对方的设备时，换上自己的交叉签名身份和设备（T10）。
 
 - 对方的身份已经在本机记住时，换上的身份和登记的主公钥对不上，房间密钥不发、牵线不应答，会话提示身份变化，用户确认之前什么都不发。
 - 当面核对过时，SDK 还记着“曾经核对过”，变化是阻断性的提示。
@@ -153,9 +154,10 @@ Rust 的测试在 `core/usir-p2p`（`src/webrtc/tests.rs`、`src/session/tests.r
 - R10 局域网里的人可以让面对面迁移的二维码作废，只能捣乱；新手机重新生成二维码即可。
 - R11 服务器可以从流量的样子猜出传送设置：选了“绝不使用服务器”的私聊房间里没有消息事件，开启“隐藏 IP”的用户总在用自己的中继。
 - R12 网络断开后，通道要约 16 秒才判定断开（验证 11）。这期间发出的消息靠送达协议的确认和补发兜底，不会丢。
+- R13 私聊删掉以后，手机的加密存档和之后做的备份文件里仍留着对方的账号 ID 和主公钥，不留聊天内容。这是为了认出换了身份再来的同一个账号（T10）。能打开存档的人看得到用户和谁私聊过，这样的人本来也看得到还在的私聊。
 
 ## 第一阶段之内补进来的部分
 
-- 私聊引擎：请求和同意、登记和对方记录、传送设置的交换、在线探测和牵线的对象检查。上面标“计划”的应对随引擎的测试补上测试一栏。
+- 私聊引擎：请求和同意、登记和写对方记录已经有了，测试写在上面的表里。传送设置的交换、在线探测和按对方记录恢复登记还没有，标“计划”的应对随它们的测试补上测试一栏。
 - 与 WP3 的第一组对抗测试里，要等私聊引擎的部分：告警变成会话的状态，用备份文件恢复后登记不变，只从服务器恢复时按对方记录登记。G1 的部分在 `core/usir-dm/tests/devserver.rs`：邀请由这一方自己的客户端发出，和服务器以它的名义编出的事件相同。开发环境不给测试管理员账号，管理接口也只能再加一个账号进来，所以不用它。
 - 第二组对抗测试（只从服务器恢复，G3 之前；其中一条：自己已经加入的私聊房间里一条消息都没有，又读不到对方记录，核对的结论是“没有异议”，发送之前仍然先问用户）、文件、拉黑、叫对方上线的威胁，随第三阶段的实现补进来。
