@@ -133,6 +133,10 @@ class FakeMemberHandler:
         self._server = server
         #: The ``ratelimit`` argument of every call.
         self.ratelimits: list[bool] = []
+        # ``community.restricted_joins`` and ``community.withdrawals`` replace them, see
+        # ``FakeHomeServer``.
+        self._should_perform_remote_join: Any = None
+        self.remote_rescind_knock: Any = None
 
     async def update_membership(
         self,
@@ -190,8 +194,33 @@ class FakeStateController:
     def __init__(self, server: RoomServer) -> None:
         self._server = server
 
+    async def get_current_state_ids(
+        self, room_id: str, state_filter: Any, await_full_state: bool = True
+    ) -> dict[tuple[str, str], str]:
+        state = self._server.rooms[room_id].state
+        return state_filter.filter_state({key: event.event_id for key, event in state.items()})
+
     async def get_current_hosts_in_room(self, room_id: str) -> set[str]:
         return {user.split(":", 1)[1] for user in self._server.rooms[room_id].members()}
+
+
+class FakeStore:
+    """What the module reads through Synapse's main store."""
+
+    def __init__(self, server: RoomServer) -> None:
+        self._server = server
+
+    async def get_number_joined_users_in_room(self, room_id: str) -> int:
+        return len(self._server.rooms[room_id].members())
+
+    async def get_users_in_room(self, room_id: str) -> list[str]:
+        return sorted(self._server.rooms[room_id].members())
+
+    async def get_event(self, event_id: str) -> FakeEvent:
+        return self._server.stored_events[event_id]
+
+    async def get_events(self, event_ids: Iterable[str]) -> dict[str, FakeEvent]:
+        return {event_id: self._server.stored_events[event_id] for event_id in event_ids}
 
 
 class FakeHomeServer:
@@ -200,6 +229,12 @@ class FakeHomeServer:
         self.device_messages = FakeDeviceMessageHandler()
         self.federation_sender = FakeFederationSender(server)
         self.storage_controllers = SimpleNamespace(state=FakeStateController(server))
+        self.datastores = SimpleNamespace(main=FakeStore(server))
+        # The parts that ``community.restricted_joins`` and ``community.withdrawals`` build
+        # on have tests of their own: the fake rooms check joins themselves, and nobody
+        # here knocks on rooms of other servers.
+        self.event_auth = SimpleNamespace(get_user_which_could_invite=None)
+        self.federation = SimpleNamespace()
 
     def get_room_member_handler(self) -> FakeMemberHandler:
         return self.member_handler
@@ -213,6 +248,18 @@ class FakeHomeServer:
     def get_storage_controllers(self) -> SimpleNamespace:
         return self.storage_controllers
 
+    def get_datastores(self) -> SimpleNamespace:
+        return self.datastores
+
+    def get_event_auth_handler(self) -> SimpleNamespace:
+        return self.event_auth
+
+    def get_federation_handler(self) -> SimpleNamespace:
+        return self.federation
+
+    def get_federation_client(self) -> SimpleNamespace:
+        return self.federation
+
 
 class RoomServer(FakeModuleApi):
     """``FakeModuleApi`` with rooms."""
@@ -223,6 +270,8 @@ class RoomServer(FakeModuleApi):
         self.rooms: dict[str, FakeRoom] = {}
         self._events = 0
         self._stored = 0
+        #: Every event of the rooms, by its ID.
+        self.stored_events: dict[str, FakeEvent] = {}
         self._room_serial = 0
         self.deleted_rooms: list[str] = []
         #: Exceptions the next membership calls raise, consumed in order, for calls
@@ -296,6 +345,7 @@ class RoomServer(FakeModuleApi):
         room.timeline.append(event)
         # What the admin API's room context answers for it (FakeAdminApi).
         self.events[event.event_id] = client_event(event)
+        self.stored_events[event.event_id] = event
         if event.state_key is not None:
             room.state[(event.type, event.state_key)] = event
             if event.type == MEMBER and not any(self.is_mine(u) for u in room.members()):
@@ -551,7 +601,9 @@ class RoomServer(FakeModuleApi):
         """This server gets a copy of another server's rooms, as federation gives it
         once one of its users joins (``join_copy``)."""
         for room_id in room_ids:
-            self.rooms[room_id] = copy.deepcopy(source.rooms[room_id])
+            room = copy.deepcopy(source.rooms[room_id])
+            self.rooms[room_id] = room
+            self.stored_events |= {event.event_id: event for event in room.timeline}
 
     def join_copy(self, user_id: str, room_id: str) -> FakeEvent:
         """One of this server's users joins a copied room (the Matrix rules are the
@@ -741,6 +793,7 @@ class Server:
         api._events = self.api._events
         api._stored = self.api._stored
         api.events = self.api.events
+        api.stored_events = self.api.stored_events
         api.profiles = self.api.profiles
         api._room_serial = self.api._room_serial
         api.media = self.api.media

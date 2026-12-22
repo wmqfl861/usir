@@ -13,6 +13,8 @@ from wp2_fakes import SERVICE, Server, start_server
 from usir_synapse.common.testing import resolve
 from usir_synapse.community import events as ev
 from usir_synapse.community import plan
+from usir_synapse.community.joins import KIND_STATE
+from usir_synapse.community.matrix import StateEvent
 from usir_synapse.community.reconciler import RETRY_MIN_MS, Reconciler
 
 OWNER = "@owner:hs1.usir.test"
@@ -422,6 +424,38 @@ def test_another_server_is_woken_before_the_first_changes_reach_it() -> None:
     assert len(server.api._hs.federation_sender.woken) == 1
 
 
+def test_a_full_pass_reads_no_member_who_is_in_place(monkeypatch: pytest.MonkeyPatch) -> None:
+    server = start_server()
+    space_id = server.create_community("owner")
+    alice, bob, carol = (member_join(server, space_id, name) for name in ("alice", "bob", "carol"))
+    server.settle()
+    rooms = channels(server, space_id)
+    # Bob left the community, Carol only a channel, and something went wrong for Alice.
+    resolve(server.api.update_room_membership(bob, bob, space_id, "leave"))
+    resolve(server.api.update_room_membership(carol, carol, rooms["files"], "leave"))
+    server.settle()
+    resolve(server.api.update_room_membership(SERVICE, alice, rooms["general"], "kick"))
+    server.settle()
+    read: dict[str, set[str]] = {}
+    real_members = server.community.rooms.members
+
+    async def members(room_id: str, *, without: frozenset[str]) -> dict[str, StateEvent]:
+        found = await real_members(room_id, without=without)
+        read[room_id] = set(found)
+        return found
+
+    monkeypatch.setattr(server.community.rooms, "members", members)
+    resolve(server.community.reconciler.run_full(space_id))
+    assert read == {
+        space_id: {alice, bob, carol},
+        rooms["general"]: {alice, bob},
+        rooms["announcements"]: {bob},
+        rooms["files"]: {bob, carol},
+    }
+    assert server.api.room(rooms["general"]).membership(alice) == "join"
+    assert server.api.room(rooms["files"]).membership(carol) == "leave"
+
+
 def test_a_failed_action_is_tried_again_once_its_delay_is_over() -> None:
     server = start_server()
     space_id = server.create_community("owner")
@@ -478,7 +512,8 @@ def test_a_failing_pass_is_tried_again_later_and_later(monkeypatch: pytest.Monke
     tries: list[int] = []
 
     async def flaky_state(room_id: str, event_filter: Any = None) -> Any:
-        if room_id == space_id and failures["left"]:
+        # The limits on joins (``joins``) read the space as well.
+        if room_id == space_id and event_filter is not KIND_STATE and failures["left"]:
             failures["left"] -= 1
             tries.append(server.api.clock.now_ms)
             raise RuntimeError("the database went away")

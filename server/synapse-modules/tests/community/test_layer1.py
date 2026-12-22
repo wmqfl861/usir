@@ -3,8 +3,6 @@
 
 from __future__ import annotations
 
-import copy
-
 import pytest
 from synapse.module_api.errors import SynapseError
 from test_reconciler import OWNER, channels, member_join, settings, write
@@ -174,7 +172,7 @@ def test_communities_of_other_servers_are_checked_unless_switched_off(checked: b
     hs1.settle()
     # hs2 holds a copy of the space, as federation gives it one.
     hs2 = start_server("hs2.usir.test", **{"community.check_other_servers": checked})
-    hs2.api.rooms[space_id] = copy.deepcopy(hs1.api.rooms[space_id])
+    hs2.api.copy_rooms(hs1.api, [space_id])
     hs2.api.login("rita")
     mute = {"v": 1, "until_ts": hs2.api.clock.now_ms + 60_000}
     if checked:

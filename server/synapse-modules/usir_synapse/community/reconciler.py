@@ -610,29 +610,29 @@ class Reconciler:
         """
         if not channels:
             return
+        #: Room -> who is in the space and in that channel: nothing to do about them.
+        settled: dict[str, frozenset[str]] = {}
         if users is None:
-            space_members = await self._rooms.state(space_id, [(plan.MEMBER, None)])
+            joined = await self._rooms.joined_users(space_id)
+            if not partial and self._on_members is not None:
+                await self._on_members(space_id, joined)
+            for room in channels:
+                settled[room.room_id] = joined & await self._rooms.joined_users(room.room_id)
+            everywhere = frozenset.intersection(*settled.values())
+            in_space = await self._rooms.members(space_id, without=everywhere)
         else:
-            wanted = sorted(users)
-            space_members = await self._rooms.state(space_id, [(plan.MEMBER, u) for u in wanted])
-        in_space = {user: event for (_, user), event in space_members.items()}
-        if users is None and not partial and self._on_members is not None:
-            joined = [user for user, event in in_space.items() if event.membership == "join"]
-            await self._on_members(space_id, joined)
+            wanted = [(plan.MEMBER, user) for user in sorted(users)]
+            in_space = _by_user(await self._rooms.state(space_id, wanted))
         actions: list[_Action] = []
         waiting: dict[str, tuple[int, set[str]]] = {}
-        looked_at: set[str] = set(in_space) if users is None else set(users)
         for room in channels:
             if users is None:
-                channel_members = await self._rooms.state(room.room_id, [(plan.MEMBER, None)])
+                there = settled[room.room_id]
+                in_channel = await self._rooms.members(room.room_id, without=there)
+                people = (set(in_space) | set(in_channel)) - there
             else:
-                channel_members = await self._rooms.state(
-                    room.room_id, [(plan.MEMBER, u) for u in sorted(users)]
-                )
-            in_channel = {user: event for (_, user), event in channel_members.items()}
-            people = set(in_space) | set(in_channel) if users is None else set(users)
-            if users is None:
-                looked_at |= set(in_channel)
+                in_channel = _by_user(await self._rooms.state(room.room_id, wanted))
+                people = users
             for user in sorted(people):
                 if user == self.service:
                     continue
@@ -654,6 +654,7 @@ class Reconciler:
                     actions.append(
                         _Action(room.room_id, user, decision.op, decision.cause, _profile(source))
                     )
+        looked_at = users if users is not None else {*state.pending, *waiting}
         self._update_pending(state, waiting, looked_at, {r.key for r in channels}, partial)
         await self._execute(space_id, actions)
 
@@ -873,6 +874,10 @@ def _member(event: StateEvent | None) -> plan.Member | None:
         ts=event.origin_server_ts,
         event_id=event.event_id,
     )
+
+
+def _by_user(members: Mapping[tuple[str, str], StateEvent]) -> dict[str, StateEvent]:
+    return {user: event for (_, user), event in members.items()}
 
 
 def _profile(event: StateEvent | None) -> dict[str, Any]:
