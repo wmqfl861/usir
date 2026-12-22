@@ -22,8 +22,10 @@ use matrix_sdk::ruma::api::client::membership::invite_user::{self, v3::Invitatio
 use matrix_sdk::ruma::api::client::message::get_message_events;
 use matrix_sdk::ruma::api::client::profile::get_profile_field;
 use matrix_sdk::ruma::api::client::room::{create_room, get_room_event};
-use matrix_sdk::ruma::api::client::state::get_state_events;
-use matrix_sdk::ruma::events::room::encryption::RoomEncryptionEventContent;
+use matrix_sdk::ruma::api::client::state::{get_state_event_for_key, get_state_events};
+use matrix_sdk::ruma::events::room::encryption::{
+    PossiblyRedactedRoomEncryptionEventContent, RoomEncryptionEventContent,
+};
 use matrix_sdk::ruma::events::{
     AnyInitialStateEvent, AnyTimelineEvent, AnyToDeviceEventContent, InitialStateEvent, RoomAccountDataEventType,
     StateEventType,
@@ -39,6 +41,7 @@ use matrix_sdk::{
     Client, HttpError, Room, SessionMeta, SessionTokens, SqliteCryptoStore, SqliteEventCacheStore, SqliteMediaStore,
     SqliteStateStore, SqliteStoreConfig,
 };
+use matrix_sdk_base::RoomInfoNotableUpdateReasons;
 use matrix_sdk_base::cross_process_lock::CrossProcessLockConfig;
 use matrix_sdk_base::crypto::CollectStrategy;
 use matrix_sdk_base::crypto::store::{CryptoStoreError, DynCryptoStore, IntoCryptoStore};
@@ -52,7 +55,7 @@ use usir_types::crypto::{
 use usir_types::error::codes;
 use usir_types::matrix::{
     CreateRoom, DeviceInfo, DeviceTarget, KeyRule, KeyRuleAlert, Member, Membership, RoomEvent, Session, StateEvent,
-    SyncItem, ToDeviceReport, codes as matrix_codes,
+    SyncItem, ToDeviceReport, check_encryptable, codes as matrix_codes,
 };
 use usir_types::{
     Clock, CryptoGateway, DeviceId, ErrorKind, EventId, MatrixGateway, Result, RoomId, SecretBytes, Timestamp, UserId,
@@ -454,9 +457,47 @@ impl MatrixClient {
         Ok(members)
     }
 
+    /// Whether `room` is encrypted, as far as this device knows. While it
+    /// knows nothing, it asks the server, and records only a yes: after a no
+    /// the next message asks again, so one wrong answer blocks no room for
+    /// good.
+    ///
+    /// The SDK must never ask itself ([`Room::latest_encryption_state`]): it
+    /// records a late "not found" over what a sync has shown meanwhile, and
+    /// the server chooses when it answers. An encrypted room could turn back
+    /// between our check and the SDK's, and the message would go out in the
+    /// clear. So clippy.toml bans the methods that ask, and
+    /// [`Room::send_raw`], which asks while nothing is recorded, comes after
+    /// a yes here or [`record_encryption`].
+    async fn is_encrypted(&self, room: &Room) -> Result<bool> {
+        if room.encryption_state().is_unknown() {
+            let request = get_state_event_for_key::v3::Request::new(
+                room.room_id().to_owned(),
+                StateEventType::RoomEncryption,
+                String::new(),
+            );
+            match self.client.send(request).await {
+                Ok(response) => {
+                    let content = response
+                        .into_content()
+                        .deserialize_as_unchecked()
+                        .map_err(|e| UsirError::internal(format!("read encryption: {e}")))?;
+                    record_encryption(room, Some(content)).await?;
+                }
+                Err(e) => {
+                    let e = http_error("read encryption", &e);
+                    if e.code != codes::M_NOT_FOUND {
+                        return Err(e);
+                    }
+                }
+            }
+        }
+        Ok(room.encryption_state().is_encrypted())
+    }
+
     /// Fails unless a message in the encrypted `room` can go out under its
-    /// key rule: the room has one and, in a direct chat, the peer has the
-    /// registered master key. [`KeyRules::check_outbound`] checks again
+    /// key rule: the rule has recipients and, in a direct chat, the peer has
+    /// the registered master key. [`KeyRules::check_outbound`] checks again
     /// while the room key is being shared.
     async fn check_key_rule(&self, room: &Room) -> Result<()> {
         match self.rules.recipients(room.room_id()) {
@@ -579,6 +620,24 @@ impl MatrixClient {
         }
         Ok(new.into_iter().map(SyncItem::KeyRuleAlert).collect())
     }
+}
+
+/// Records the encryption of `room`, or without `content` that it has none,
+/// unless this device knows by now: what a sync has shown stays.
+async fn record_encryption(room: &Room, content: Option<PossiblyRedactedRoomEncryptionEventContent>) -> Result<()> {
+    if !room.encryption_state().is_unknown() {
+        return Ok(());
+    }
+    // The SDK holds its store lock around the closure, and around each sync.
+    room.update_and_save_room_info(|mut info| {
+        if info.encryption_state().is_unknown() {
+            info.set_encryption_event(content);
+            info.mark_encryption_state_synced();
+        }
+        (info, RoomInfoNotableUpdateReasons::empty())
+    })
+    .await
+    .map_err(|e| UsirError::internal(format!("record encryption: {e}")))
 }
 
 /// The SDK's four SQLite stores in `dir`, encrypted with `key`; the state
@@ -940,6 +999,7 @@ impl MatrixGateway for MatrixClient {
         let own_user = self.own_user()?;
         let sdk_room = self.room(room)?;
         let recipients = match &rule {
+            KeyRule::Unencrypted => None,
             KeyRule::Community => {
                 let create = sdk_room.create_content().ok_or_else(|| {
                     UsirError::new(
@@ -953,7 +1013,7 @@ impl MatrixGateway for MatrixClient {
                 let creators = std::iter::once(create.creator)
                     .chain(create.additional_creators)
                     .collect();
-                Recipients::AllBut(creators)
+                Some(Recipients::AllBut(creators))
             }
             KeyRule::Direct { peer, master_key } => {
                 let peer = parse_user(peer)?;
@@ -962,13 +1022,22 @@ impl MatrixGateway for MatrixClient {
                         "the peer of a direct chat is the account itself",
                     ));
                 }
-                Recipients::Peer {
+                Some(Recipients::Peer {
                     peer,
                     master_key: master_key.as_str().to_owned(),
-                }
+                })
             }
         };
-        self.rules.set(sdk_room.room_id().to_owned(), rule, recipients);
+        let room_id = sdk_room.room_id().to_owned();
+        let replaced = self.rules.set(room_id.clone(), rule.clone(), recipients);
+        if let Some((earlier, recipients)) = replaced
+            && earlier != rule
+            && let Err(e) = sdk_room.discard_room_key().await
+        {
+            // The same call again must find that the rule differs.
+            self.rules.set(room_id, earlier, recipients);
+            return Err(sdk("discard room key", e));
+        }
         self.alerted().retain(|alert| alert_room(alert) != room);
         Ok(())
     }
@@ -988,18 +1057,32 @@ impl MatrixGateway for MatrixClient {
 
     async fn send_message(&self, room: &RoomId, event_type: &str, content: Value) -> Result<EventId> {
         let room = self.room(room)?;
-        let encrypted = room
-            .latest_encryption_state()
-            .await
-            .map_err(|e| sdk("read encryption", e))?
-            .is_encrypted();
-        if encrypted {
-            self.check_key_rule(&room).await?;
+        let encrypted = self.is_encrypted(&room).await?;
+        // The rule as it is now, not as it was before the server answered.
+        match self.rules.rule(room.room_id()) {
+            None => return Err(refusal_error(Refusal::NoRule)),
+            Some(_) if encrypted => {
+                check_encryptable(event_type, &content)?;
+                self.check_key_rule(&room).await?;
+            }
+            Some(KeyRule::Unencrypted) => record_encryption(&room, None).await?,
+            Some(_) => {
+                return Err(UsirError::new(
+                    ErrorKind::Conflict,
+                    matrix_codes::ROOM_NOT_ENCRYPTED,
+                    "the server shows no encryption for a room that must be encrypted",
+                ));
+            }
         }
         // A refusal left over from an earlier send says nothing about this one.
         self.rules.take_refusal(room.room_id());
-        match room.send_raw(event_type, content).await {
-            Ok(response) => Ok(EventId::new(response.response.event_id.as_str())),
+        #[allow(clippy::disallowed_methods, reason = "after the checks above")]
+        let sent = room.send_raw(event_type, content).await;
+        match sent {
+            Ok(sent) => {
+                debug_assert_eq!(sent.encryption_info.is_some(), encrypted, "{event_type} in the clear");
+                Ok(EventId::new(sent.response.event_id.as_str()))
+            }
             Err(e) => Err(match self.rules.take_refusal(room.room_id()) {
                 Some(refusal) => refusal_error(refusal),
                 None => sdk("send message", e),
