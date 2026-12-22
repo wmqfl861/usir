@@ -372,6 +372,12 @@ def test_reachability_comes_from_a_probe_through_the_federation_client(synapse: 
     assert (status, answer["errcode"]) == (400, "M_INVALID_PARAM")
 
 
+#: Synapse 1.167 fails a sync while it deletes a room the user was removed from a moment
+#: before, as after a dissolution: 404 when the event of the removal is gone, 500 when its
+#: state is. An app syncs again, and so does the inbox, this many times in a row.
+FAILED_SYNCS = 10
+
+
 class Inbox:
     """The to-device messages of one device, from incremental syncs."""
 
@@ -379,17 +385,18 @@ class Inbox:
         self.user = user
         self.since: str | None = None
         self.events: list[dict[str, Any]] = []
+        self.failed = 0
 
     def read(self) -> list[dict[str, Any]]:
         path = "/_matrix/client/v3/sync?timeout=0"
         if self.since is not None:
             path += f"&since={q(self.since)}"
         status, body = self.user.call("GET", path)
-        if status == 404 and "No row found (events)" in body["error"]:
-            # Synapse 1.167 looks for the leave of a room whose events the reconciler has
-            # just deleted, after a dissolution. An app syncs again, and so does this one.
+        if status in (404, 500) and self.failed < FAILED_SYNCS:
+            self.failed += 1
             return self.events
         assert status == 200, body
+        self.failed = 0
         self.since = body["next_batch"]
         self.events += body.get("to_device", {}).get("events", [])
         return self.events

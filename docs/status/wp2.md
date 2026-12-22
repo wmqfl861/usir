@@ -23,7 +23,7 @@
 
 第十三批（第四阶段）：大社群里少读成员事件的第一步；另一台服务器上的申请人撤回申请，群主那边也撤掉（#421）。
 
-- 大社群的耗时：5000 人、30 个频道的社群有 15.5 万条成员事件，事件缓存（10 万条）装不下，每个频道里每来一个事件，Synapse 就要从数据库读几千条，禁言、任命这类操作超过 30 秒。第一步只改社群包自己的文件：全量对账只读还没到位的成员，重启后这个社群的全量对账从 19.5 秒降到 1.1 秒；受限加入只在有权限的几个人里找能发邀请的人（`usir_synapse/community/restricted_joins.py`）；人数直接问 Synapse 记着的，不再数成员事件。其余操作要等第二步，两个回调按需读状态，改到公共部分，单独开 PR，全部数字也写在那里。
+- 大社群的耗时：5000 人、30 个频道的社群有 15.5 万条成员事件，事件缓存（配置成 `100K`，Synapse 还要乘上默认的系数 0.5，实际 5.1 万条）装不下，每个频道里每来一个事件，Synapse 就要从数据库读几千条，禁言、任命这类操作超过 30 秒。第一步只改社群包自己的文件：全量对账只读还没到位的成员，重启后这个社群的全量对账从 19.5 秒降到 1.1 秒；受限加入只在有权限的几个人里找能发邀请的人（`usir_synapse/community/restricted_joins.py`）；人数直接问 Synapse 记着的，不再数成员事件。其余操作要等第二步，两个回调按需读状态，改到公共部分，单独开 PR，全部数字也写在那里。
 - 测量的工具：`tests/e2e/wp2/fill_rooms.py` 一次把许多账号放进许多房间，`scale.py ops --members 5000` 在这样的社群里量 30 个频道上的操作。
 - 撤回申请（WP6 发现）：申请人的服务器上没有人在社群里时，Synapse 只在自己这边撤回，因为它不知道该告诉哪台服务器，群主那边一直看得到这个申请。社群的空间由社群所在服务器的服务账号创建，敲门的应答里有建房者，所以知道该告诉谁：模块先用 Synapse 拒绝邀请的那两个请求告诉它（`usir_synapse/community/withdrawals.py`），再照原样在本地撤回；10 秒内联系不上的就只在本地撤回。App 照常退出空间，不用改。
 - 测试：`tests/community/test_restricted_joins.py` 和 `test_withdrawals.py`；`test_reconciler.py::test_a_full_pass_reads_no_member_who_is_in_place`；`tests/e2e/wp2/test_federation.py::test_an_applicant_whose_server_has_nobody_in_the_space_takes_the_application_back`。
