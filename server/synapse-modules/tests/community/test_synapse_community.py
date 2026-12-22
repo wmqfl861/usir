@@ -385,6 +385,10 @@ class Inbox:
         if self.since is not None:
             path += f"&since={q(self.since)}"
         status, body = self.user.call("GET", path)
+        if status == 404 and "No row found (events)" in body["error"]:
+            # Synapse 1.167 looks for the leave of a room whose events the reconciler has
+            # just deleted, after a dissolution. An app syncs again, and so does this one.
+            return self.events
         assert status == 200, body
         self.since = body["next_batch"]
         self.events += body.get("to_device", {}).get("events", [])
