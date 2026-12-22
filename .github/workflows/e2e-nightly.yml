@@ -4,9 +4,10 @@
 # on-call to triage. The devserver job runs the dev environment smoke test, then
 # the end-to-end suites of the work packages in tests/e2e/, one step each, in the
 # same environment: first with the loose rate limits, then with those of the
-# configuration baseline. Beside it, on a runner of its own, the resources job
-# runs WP1's simulation of a community of 5000 members. The work packages add
-# the rest: the Android emulator integration tests.
+# configuration baseline. Beside it, each on a runner of its own, the resources
+# job runs WP1's simulation of a community of 5000 members, and the installed job
+# opens the back end of a server that the one-step script set up. The work
+# packages add the rest: the Android emulator integration tests.
 
 name: e2e-nightly
 
@@ -140,6 +141,28 @@ jobs:
       - name: directory administration (WP10)
         if: ${{ !cancelled() && steps.up.outcome == 'success' }}
         run: python tests/e2e/wp10/directory_admin.py
+      # WP10: its other suites between hs1, hs2 and the directory, 138 checks in
+      # about two minutes (tests/e2e/wp10/README.md). They put back the settings
+      # they change, also when they fail, and print neither links nor cookies. All
+      # but the first restart hs1, most of them hs2 with it.
+      - name: directory loop (WP10)
+        if: ${{ !cancelled() && steps.up.outcome == 'success' }}
+        run: python tests/e2e/wp10/directory_loop.py
+      - name: suspended and deactivated accounts (WP10)
+        if: ${{ !cancelled() && steps.up.outcome == 'success' }}
+        run: python tests/e2e/wp10/accounts.py
+      - name: announcements (WP10)
+        if: ${{ !cancelled() && steps.up.outcome == 'success' }}
+        run: python tests/e2e/wp10/announcements.py
+      - name: closed communities (WP10)
+        if: ${{ !cancelled() && steps.up.outcome == 'success' }}
+        run: python tests/e2e/wp10/closure.py
+      - name: quarantined and deleted files (WP10)
+        if: ${{ !cancelled() && steps.up.outcome == 'success' }}
+        run: python tests/e2e/wp10/media.py
+      - name: blocked communities (WP10)
+        if: ${{ !cancelled() && steps.up.outcome == 'success' }}
+        run: python tests/e2e/wp10/community_blocking.py
       # WP10: hs1 blocks hs2 and unblocks it: hs1's ingress refuses hs2's requests
       # meanwhile and nobody else's, what waited arrives afterwards, and what
       # blocking cannot stop (tests/e2e/wp10/README.md); 46 checks, about 30 s.
@@ -324,9 +347,57 @@ jobs:
         if: always()
         run: tools/dev/env.sh reset
 
+  # WP10: the back end of a server as WP1's one-step script leaves it, opened in
+  # Chromium by its name, over HTTPS and through its ingress proxy: 32 checks,
+  # among them setting the retention periods, the storage limits and the invite
+  # codes in the pages (tests/e2e/wp10/browser/settings.mjs). The install takes
+  # the ports of the dev environment, so it has a runner of its own; about five
+  # minutes, nearly all of them for the images and the browser. server.yml tests
+  # the script itself on every PR that changes it.
+  installed:
+    name: installed server
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - name: pull Docker Hub images anonymously through mirror.gcr.io
+        run: tools/dev/ci-docker-mirror.sh
+      - name: install a server with the one-step script
+        run: >-
+          sudo bash server/deploy/install.sh --domain usir-install.test
+          --tls internal --home /tmp/usir-install --invites 1
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: tests/e2e/wp10/browser/.nvmrc
+      - name: install the browser check
+        working-directory: tests/e2e/wp10/browser
+        run: |
+          npm run licenses
+          npm ci --ignore-scripts --no-audit --no-fund
+          npx playwright install --with-deps chromium
+      # Only root reads the certificate that the browser is to accept. It prints
+      # neither the login links nor the cookie nor the invite code it issues.
+      - name: the installed server's back end in a browser
+        working-directory: tests/e2e/wp10/browser
+        run: >-
+          sudo env "PATH=$PATH" "PLAYWRIGHT_BROWSERS_PATH=$HOME/.cache/ms-playwright"
+          USIR_E2E_INSTALL=/tmp/usir-install node settings.mjs
+      - name: logs
+        if: failure()
+        run: |
+          if [ -f /tmp/usir-install/compose.yaml ]; then
+            cd /tmp/usir-install && sudo docker compose logs --no-color
+          fi
+      - name: clean up
+        if: always()
+        run: |
+          if [ -f /tmp/usir-install/compose.yaml ]; then
+            cd /tmp/usir-install && sudo docker compose down -v
+          fi
+
   report:
     name: report
-    needs: [devserver, resources]
+    needs: [devserver, resources, installed]
     if: failure() && github.event_name == 'schedule'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -337,7 +408,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          RESULTS: 端到端套件 ${{ needs.devserver.result }}，5000 人的模拟 ${{ needs.resources.result }}
+          RESULTS: 端到端套件 ${{ needs.devserver.result }}，5000 人的模拟 ${{ needs.resources.result }}，一键安装的后台 ${{ needs.installed.result }}
         run: |
           gh api "repos/$GITHUB_REPOSITORY/issues" \
             -f title="每晚端到端测试失败：$(date -u +%Y-%m-%d)" \

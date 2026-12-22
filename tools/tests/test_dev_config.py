@@ -14,6 +14,7 @@ hs3 is the exception (WP10): a Matrix server without the U社 module, with a who
 configuration of its own, which starts only when named.
 """
 
+import ipaddress
 import re
 from pathlib import Path
 from typing import Any
@@ -31,8 +32,12 @@ def _keys(name: str) -> set[str]:
     return set(yaml.safe_load((DEV / "synapse" / name).read_text(encoding="utf-8")) or {})
 
 
+def _compose() -> dict[str, Any]:
+    return yaml.safe_load((DEV / "compose.yaml").read_text(encoding="utf-8"))
+
+
 def _services() -> dict[str, Any]:
-    return yaml.safe_load((DEV / "compose.yaml").read_text(encoding="utf-8"))["services"]
+    return _compose()["services"]
 
 
 def _loaded(service: str) -> list[str]:
@@ -77,6 +82,15 @@ def test_every_module_key_reaches_both_servers() -> None:
             mount = f"./.local/{key}_{hs}:/run/usir/{key}:ro"
             assert mount in compose, f"compose.yaml does not mount {key} into {hs}: {mount}"
         assert f": /data/usir/{key}\n" in common, f"common.yaml does not use /data/usir/{key}"
+
+
+def test_the_two_servers_never_swap_addresses() -> None:
+    # The end-to-end tests restart both at once. With addresses from the pool, each can
+    # come back with the other's, and the directory asks the wrong server for a while.
+    pool = _compose()["networks"]["usir-dev"]["ipam"]["config"][0]["ip_range"]
+    fixed = [_services()[s]["networks"]["usir-dev"]["ipv4_address"] for s in ("hs1", "hs2")]
+    assert len(set(fixed)) == 2
+    assert not any(ipaddress.ip_address(a) in ipaddress.ip_network(pool) for a in fixed)
 
 
 def test_hs3_has_neither_the_module_nor_its_keys() -> None:
