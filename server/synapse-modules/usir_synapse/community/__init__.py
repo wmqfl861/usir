@@ -38,6 +38,7 @@ from usir_synapse.common.errors import UsirError
 from usir_synapse.common.rooms import RoomClass, RoomKind
 from usir_synapse.common.router import Access, Group
 from usir_synapse.community import events as ev
+from usir_synapse.community import restricted_joins
 from usir_synapse.community.applications import ApplicationNotices
 from usir_synapse.community.callbacks import Callbacks
 from usir_synapse.community.http import CreateCommunity
@@ -288,6 +289,7 @@ class Community:
             access=Access.USER,
             owner=OWNER,
         )
+        restricted_joins.install(ctx.api)
         ctx.api.register_third_party_rules_callbacks(
             check_event_allowed=self.callbacks.check_event_allowed,
             on_new_event=self.callbacks.on_new_event,

@@ -31,6 +31,8 @@ class StateEvent:
     content: Mapping[str, Any]
     origin_server_ts: int
     depth: int
+    #: Where this server stored the event, in the order of all its events.
+    stored: int = 0
 
     @property
     def membership(self) -> str | None:
@@ -48,6 +50,7 @@ def state_event(event: Any) -> StateEvent:
         content=event.content,
         origin_server_ts=int(event.origin_server_ts),
         depth=int(event.depth),
+        stored=int(event.internal_metadata.stream_ordering or 0),
     )
 
 
@@ -82,6 +85,9 @@ class Rooms(Protocol):
         self, room_id: str, event_filter: StateFilter | None = None
     ) -> dict[tuple[str, str], StateEvent]:
         """Current state; with a filter only those ``(type, state_key or None)``."""
+
+    async def joined(self, room_id: str) -> int:
+        """How many are joined to the room, the service account included."""
 
     async def send_state(
         self, sender: str, room_id: str, event_type: str, state_key: str, content: Mapping[str, Any]
@@ -146,7 +152,8 @@ class ModuleRooms:
         # a message for another server in the federation outbox, which Synapse keeps
         # retrying until that server takes it.
         self._devices = hs.get_device_message_handler() if hs is not None else None
-        # Nor does it tell which servers are in a room or reach the federation sender.
+        # Nor does it count a room's members, tell which servers are in it, or reach the
+        # federation sender.
         self._hs = hs
 
     def is_mine(self, user_id: str) -> bool:
@@ -225,6 +232,13 @@ class ModuleRooms:
             )
         except Exception as e:
             raise _failed(f"send {event_type}", e) from e
+
+    async def joined(self, room_id: str) -> int:
+        if self._hs is None:
+            members = await self.state(room_id, [("m.room.member", None)])
+            return sum(member.membership == "join" for member in members.values())
+        store = self._hs.get_datastores().main
+        return int(await store.get_number_joined_users_in_room(room_id))
 
     async def servers_in(self, room_id: str) -> set[str]:
         if self._hs is None:

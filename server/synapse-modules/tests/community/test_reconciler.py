@@ -13,6 +13,7 @@ from wp2_fakes import SERVICE, Server, start_server
 from usir_synapse.common.testing import resolve
 from usir_synapse.community import events as ev
 from usir_synapse.community import plan
+from usir_synapse.community.joins import KIND_STATE
 from usir_synapse.community.reconciler import RETRY_MIN_MS, Reconciler
 
 OWNER = "@owner:hs1.usir.test"
@@ -478,7 +479,8 @@ def test_a_failing_pass_is_tried_again_later_and_later(monkeypatch: pytest.Monke
     tries: list[int] = []
 
     async def flaky_state(room_id: str, event_filter: Any = None) -> Any:
-        if room_id == space_id and failures["left"]:
+        # The limits on joins (``joins``) read the space as well.
+        if room_id == space_id and event_filter is not KIND_STATE and failures["left"]:
             failures["left"] -= 1
             tries.append(server.api.clock.now_ms)
             raise RuntimeError("the database went away")

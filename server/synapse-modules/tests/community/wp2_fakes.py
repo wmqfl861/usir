@@ -133,6 +133,8 @@ class FakeMemberHandler:
         self._server = server
         #: The ``ratelimit`` argument of every call.
         self.ratelimits: list[bool] = []
+        # ``community.restricted_joins`` replaces it, see ``FakeHomeServer``.
+        self._should_perform_remote_join: Any = None
 
     async def update_membership(
         self,
@@ -190,8 +192,63 @@ class FakeStateController:
     def __init__(self, server: RoomServer) -> None:
         self._server = server
 
+    async def get_current_state_ids(
+        self, room_id: str, state_filter: Any, *, await_full_state: bool
+    ) -> dict[tuple[str, str], str]:
+        assert not await_full_state  # it could wait for the callback that asks
+        state = self._server.rooms[room_id].state
+        return state_filter.filter_state({key: event.event_id for key, event in state.items()})
+
     async def get_current_hosts_in_room(self, room_id: str) -> set[str]:
         return {user.split(":", 1)[1] for user in self._server.rooms[room_id].members()}
+
+
+class FakeStore:
+    """What the module reads through Synapse's main store."""
+
+    def __init__(self, server: RoomServer) -> None:
+        self._server = server
+
+    async def get_number_joined_users_in_room(self, room_id: str) -> int:
+        return len(self._server.rooms[room_id].members())
+
+    async def get_event(self, event_id: str) -> FakeEvent:
+        return self._server.stored_events[event_id]
+
+    async def get_events(self, event_ids: Iterable[str]) -> dict[str, FakeEvent]:
+        return {event_id: self._server.stored_events[event_id] for event_id in event_ids}
+
+
+class FakeEventContext:
+    """Synapse's ``EventContext``: the state before an event."""
+
+    def __init__(self, state: dict[tuple[str, str], FakeEvent]) -> None:
+        self._state = state
+
+    async def get_prev_state_ids(self, state_filter: Any = None) -> dict[tuple[str, str], str]:
+        return state_filter.filter_state({k: e.event_id for k, e in self._state.items()})
+
+
+class FakeEventRules:
+    """Synapse's ``ThirdPartyEventRulesModuleApiCallbacks``. ``common.room_state`` puts its
+    own version in front of the two methods; these would hand over the whole state."""
+
+    def __init__(self, server: RoomServer) -> None:
+        self._server = server
+
+    @property
+    def _check_event_allowed_callbacks(self) -> list[Any]:
+        return self._server.module_callbacks.get("check_event_allowed", [])
+
+    @property
+    def _on_new_event_callbacks(self) -> list[Any]:
+        return self._server.module_callbacks.get("on_new_event", [])
+
+    async def check_event_allowed(self, event: Any, context: Any) -> tuple[bool, None]:
+        raise AssertionError("the whole state was read before an event")
+
+    async def on_new_event(self, event_id: str) -> None:
+        raise AssertionError("the whole state was read after an event")
 
 
 class FakeHomeServer:
@@ -200,6 +257,10 @@ class FakeHomeServer:
         self.device_messages = FakeDeviceMessageHandler()
         self.federation_sender = FakeFederationSender(server)
         self.storage_controllers = SimpleNamespace(state=FakeStateController(server))
+        self.datastores = SimpleNamespace(main=FakeStore(server))
+        self.event_rules = FakeEventRules(server)
+        # ``community.restricted_joins`` replaces it; the fake rooms check joins themselves.
+        self.event_auth = SimpleNamespace(get_user_which_could_invite=None)
 
     def get_room_member_handler(self) -> FakeMemberHandler:
         return self.member_handler
@@ -213,6 +274,15 @@ class FakeHomeServer:
     def get_storage_controllers(self) -> SimpleNamespace:
         return self.storage_controllers
 
+    def get_datastores(self) -> SimpleNamespace:
+        return self.datastores
+
+    def get_module_api_callbacks(self) -> SimpleNamespace:
+        return SimpleNamespace(third_party_event_rules=self.event_rules)
+
+    def get_event_auth_handler(self) -> SimpleNamespace:
+        return self.event_auth
+
 
 class RoomServer(FakeModuleApi):
     """``FakeModuleApi`` with rooms."""
@@ -223,6 +293,8 @@ class RoomServer(FakeModuleApi):
         self.rooms: dict[str, FakeRoom] = {}
         self._events = 0
         self._stored = 0
+        #: Every event of the rooms, by its ID.
+        self.stored_events: dict[str, FakeEvent] = {}
         self._room_serial = 0
         self.deleted_rooms: list[str] = []
         #: Exceptions the next membership calls raise, consumed in order, for calls
@@ -277,13 +349,13 @@ class RoomServer(FakeModuleApi):
         Synapse does once it is no longer in a room (the creator stays known)."""
         before = dict(room.state)
         if local:
-            for callback in self.module_callbacks.get("check_event_allowed", []):
-                allowed, replacement = resolve(callback(event, before))
-                if not allowed:
-                    raise SynapseError(
-                        403, "This event is not allowed in this context", Codes.FORBIDDEN
-                    )
-                assert replacement is None
+            context = FakeEventContext(before)
+            allowed, replacement = resolve(self._hs.event_rules.check_event_allowed(event, context))
+            if not allowed:
+                raise SynapseError(
+                    403, "This event is not allowed in this context", Codes.FORBIDDEN
+                )
+            assert replacement is None
         elif event.state_key is not None:
             for spam_check in self.module_callbacks.get("check_event_for_spam", []):
                 resolve(spam_check(event))
@@ -296,13 +368,12 @@ class RoomServer(FakeModuleApi):
         room.timeline.append(event)
         # What the admin API's room context answers for it (FakeAdminApi).
         self.events[event.event_id] = client_event(event)
+        self.stored_events[event.event_id] = event
         if event.state_key is not None:
             room.state[(event.type, event.state_key)] = event
             if event.type == MEMBER and not any(self.is_mine(u) for u in room.members()):
                 room.state.clear()
-        after = dict(room.state)
-        for callback in self.module_callbacks.get("on_new_event", []):
-            resolve(callback(event, after))
+        resolve(self._hs.event_rules.on_new_event(event.event_id))
         return event
 
     # -- room operations of ModuleApi -----------------------------------------
@@ -551,7 +622,9 @@ class RoomServer(FakeModuleApi):
         """This server gets a copy of another server's rooms, as federation gives it
         once one of its users joins (``join_copy``)."""
         for room_id in room_ids:
-            self.rooms[room_id] = copy.deepcopy(source.rooms[room_id])
+            room = copy.deepcopy(source.rooms[room_id])
+            self.rooms[room_id] = room
+            self.stored_events |= {event.event_id: event for event in room.timeline}
 
     def join_copy(self, user_id: str, room_id: str) -> FakeEvent:
         """One of this server's users joins a copied room (the Matrix rules are the
@@ -741,6 +814,7 @@ class Server:
         api._events = self.api._events
         api._stored = self.api._stored
         api.events = self.api.events
+        api.stored_events = self.api.stored_events
         api.profiles = self.api.profiles
         api._room_serial = self.api._room_serial
         api.media = self.api.media

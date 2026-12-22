@@ -17,10 +17,11 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import replace
 from typing import Any
 
+from usir_synapse.common.room_state import RoomState, state_of
 from usir_synapse.community import events as ev
 from usir_synapse.community import plan, rules
 from usir_synapse.community.applications import ApplicationNotices
@@ -32,6 +33,7 @@ from usir_synapse.community.store import Store
 
 logger = logging.getLogger(__name__)
 
+CREATE = "m.room.create"
 #: Event types the callbacks look at; everything else (messages) passes at once.
 _WATCHED = frozenset(
     {
@@ -53,7 +55,10 @@ _WATCHED = frozenset(
 #: Limits layer 1 applies to communities of other servers, which have their own.
 _NO_LIMITS = Limits(max_channels=10**6, min_retention_days=1, max_retention_days=10**6)
 
-State = Mapping[tuple[str, str], Any]
+#: What a community's space says about it, and who made the room.
+_DESIRED_STATE = [*((t, None) for t in sorted(ev.DESIRED_TYPES)), (CREATE, "")]
+#: Whether the service account is creating a space or a channel.
+_CREATION_STATE = [(CREATE, ""), (ev.CHANNEL, ""), (ev.SETTINGS, "")]
 
 
 class Callbacks:
@@ -85,7 +90,7 @@ class Callbacks:
     # -- layer 1 --------------------------------------------------------------
 
     async def check_event_allowed(
-        self, event: Any, state_events: State
+        self, event: Any, state_events: RoomState
     ) -> tuple[bool, dict[str, Any] | None]:
         if event.type not in _WATCHED or not event.is_state():
             return True, None
@@ -100,11 +105,12 @@ class Callbacks:
             return await self._check_membership(event, state_events), None
         return True, None
 
-    async def _check_desired(self, event: Any, state: State) -> None:
+    async def _check_desired(self, event: Any, state_events: RoomState) -> None:
         """Check against the space's current state, which may include desired-state
         events the reconciler has not processed yet: this server's users wrote them,
         so they passed this check (an owner's next step need not wait for the pass)."""
         space_id = event.room_id
+        state = await state_of(state_events, _DESIRED_STATE)
         desired = rules.desired_from_state(state)
         if desired is None:
             return  # not a community: the event means nothing to anyone
@@ -116,13 +122,14 @@ class Callbacks:
         else:
             if not self._check_other_servers():
                 return
-            create = state.get(("m.room.create", ""))
+            create = state.get((CREATE, ""))
             if create is None or not _created_by_a_service(create, self._service):
                 return
             server_name, limits = ev.user_server(create.sender), _NO_LIMITS
 
         async def membership(user_id: str) -> str | None:
-            member = state.get((plan.MEMBER, user_id))
+            key = (plan.MEMBER, user_id)
+            member = (await state_of(state_events, [key])).get(key)
             return member.content.get("membership") if member is not None else None
 
         try:
@@ -141,27 +148,27 @@ class Callbacks:
             logger.info("refused %s from a local user: %s", event.type, rejection.reason)
             raise rejection.error(event.type) from None
 
-    async def _check_membership(self, event: Any, state: State) -> bool:
+    async def _check_membership(self, event: Any, state_events: RoomState) -> bool:
         room_id = event.room_id
         target = event.get_state_key() or ""
         membership = event.content.get("membership")
         if room_id in self._reconciler.spaces:
             if membership in ("leave", "ban") and target == event.sender:
-                desired = rules.desired_from_state(state)
+                desired = rules.desired_from_state(await state_of(state_events, _DESIRED_STATE))
                 if desired is not None and desired.owner == target and desired.dissolved is None:
                     # The owner transfers or dissolves the community instead.
                     raise Rejection(
                         rules.Reason.UNSUPPORTED_CHANGE, "the owner cannot leave"
                     ).error(plan.MEMBER)
             elif membership == "join":
-                await self._joins.check_join(target, room_id, state, here=True)
+                await self._joins.check_join(target, room_id, state_events, here=True)
             elif membership == "invite":
-                self._joins.check_room(state)
+                await self._joins.check_room(room_id)
             return True
         space_id = self._reconciler.channel_spaces.get(room_id)
         if space_id is None:
-            if membership == "join" and self._joins.is_remote_space(room_id, state):
-                await self._joins.check_join(target, room_id, state, here=False)
+            if membership == "join":
+                await self._joins.check_join(target, room_id, state_events, here=False)
         elif membership == "invite":
             # Channel invitations go only to people the space invited or has.
             found = await self._reconciler.space_membership(space_id, target)
@@ -170,9 +177,12 @@ class Callbacks:
                 return False
         return True
 
-    async def _record_creation(self, event: Any, state: State) -> None:
+    async def _record_creation(self, event: Any, state_events: RoomState) -> None:
         """Remember the room of a space or channel the service account is creating."""
-        create = state.get(("m.room.create", ""))
+        if event.type not in (ev.CHANNEL, ev.SETTINGS):
+            return
+        state = await state_of(state_events, _CREATION_STATE)
+        create = state.get((CREATE, ""))
         if create is None or create.sender != self._service:
             return
         room_id = event.room_id
@@ -198,12 +208,12 @@ class Callbacks:
 
     # -- triggers -------------------------------------------------------------
 
-    async def on_new_event(self, event: Any, state_events: State) -> None:
+    async def on_new_event(self, event: Any, state_events: RoomState) -> None:
         if event.type not in _WATCHED or not event.is_state():
             return
         space_id = self._reconciler.space_of(event.room_id)
         if event.type == plan.MEMBER and space_id in (None, event.room_id):
-            self._joins.member_event(event, state_events, here=space_id is not None)
+            self._joins.member_event(event, here=space_id is not None)
         if space_id is None:
             return
         if event.type == plan.MEMBER and event.room_id == space_id:
