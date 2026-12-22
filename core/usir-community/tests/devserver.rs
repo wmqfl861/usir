@@ -876,15 +876,26 @@ fn the_owner_and_the_admins_manage_a_community() {
         assert_eq!(roles.expect("the roles")["admins"], json!([]));
 
         // The end of the community, also for who comes back to the app later.
-        owner.changes(&space, Change::Dissolve).await;
+        // Once the server has deleted the rooms, a phone that did not sync
+        // meanwhile hears of nothing: so both watch while it happens, and
+        // afterwards the server is asked, not the phone.
         let dissolved = |v: &CommunityView| matches!(v.state, CommunityState::Dissolved { .. });
-        near.until(&space, "the end of the community", dissolved).await;
+        futures::join!(
+            owner.changes(&space, Change::Dissolve),
+            near.until(&space, "the end of the community", dissolved),
+        );
         let owner = owner.restart().await;
         owner.engine.start().await.expect("start from the archive");
         owner
             .until_true("the server to have taken it out", async || {
-                let own = owner.matrix.state(&chat, "m.room.member", owner.id.as_str()).await;
-                !own.is_ok_and(|own| own.is_some_and(|own| own["membership"] == "join"))
+                match owner.matrix.room_state(&space).await {
+                    Ok(state) => !state.iter().any(|e| {
+                        e.event_type == "m.room.member"
+                            && e.state_key.as_deref() == Some(owner.id.as_str())
+                            && e.content["membership"] == "join"
+                    }),
+                    Err(error) => error.kind == ErrorKind::Forbidden,
+                }
             })
             .await;
         assert!(dissolved(&owner.view(&space)), "{:#?}", owner.view(&space));
