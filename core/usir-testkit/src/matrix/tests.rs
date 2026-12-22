@@ -226,7 +226,7 @@ fn replaced_identity_shows_the_impostor() {
     let devices = block_on(alice.matrix.devices(&bob.user_id)).unwrap();
     assert_eq!(devices.len(), 1);
     assert_eq!(devices[0].device_id, impostor.device_id());
-    assert!(devices[0].cross_signed);
+    assert_eq!(devices[0].signed_by, peer.master_key);
 
     // The registered master key keeps the impostor out: nothing is sent,
     // and alice's next sync says why.

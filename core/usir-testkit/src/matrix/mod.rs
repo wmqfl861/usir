@@ -649,9 +649,14 @@ impl Server {
     /// its account has a cross-signing identity that signed it, and the
     /// server still shows it.
     fn cross_signed(&self, user: &UserId, device: &DeviceId) -> bool {
-        self.accounts.get(user).is_some_and(|account| {
-            account.identity.is_some() && account.devices.get(device).is_some_and(|d| d.signed && !d.hidden)
-        })
+        self.signed_by(user, device).is_some()
+    }
+
+    /// The master key of that identity.
+    fn signed_by(&self, user: &UserId, device: &DeviceId) -> Option<&MasterKey> {
+        let account = self.accounts.get(user)?;
+        let signed = account.devices.get(device).is_some_and(|d| d.signed && !d.hidden);
+        account.identity.as_ref().filter(|_| signed).map(|i| &i.master_key)
     }
 
     /// `device` of `user` uploads new cross-signing keys with `master_key`
@@ -1858,7 +1863,7 @@ impl MatrixGateway for FakeMatrixClient {
                 user_id: user.clone(),
                 device_id: device_id.clone(),
                 display_name: None,
-                cross_signed: server.cross_signed(user, device_id),
+                signed_by: server.signed_by(user, device_id).cloned(),
             })
             .collect())
     }

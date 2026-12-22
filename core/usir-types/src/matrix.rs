@@ -549,8 +549,13 @@ pub struct DeviceInfo {
     pub device_id: DeviceId,
     /// The name the device gave itself, if any.
     pub display_name: Option<String>,
-    /// The owner's self-signing key has signed the device.
-    pub cross_signed: bool,
+    /// The master key of the owner's identity, when that identity vouches
+    /// for the device: its self-signing key signed it. `None` otherwise.
+    ///
+    /// Whoever checked the owner's identity before compares this with what
+    /// that check found: the server may have replaced the identity since,
+    /// and then the devices are those of the new one.
+    pub signed_by: Option<MasterKey>,
 }
 
 /// The outcome of sending a to-device message.

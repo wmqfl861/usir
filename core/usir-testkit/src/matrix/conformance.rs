@@ -711,7 +711,11 @@ pub async fn encrypted_to_device_messages_both_ways(harness: &dyn MatrixHarness)
             .iter()
             .find(|d| d.device_id == to.device_id())
             .expect("the peer's device is listed");
-        assert!(device.cross_signed, "the peer's device is cross-signed");
+        assert_eq!(
+            device.signed_by,
+            Some(master_key_of(from, to).await),
+            "the peer's identity vouches for its device"
+        );
 
         let target = DeviceTarget {
             user_id: to.user_id.clone(),
@@ -3016,6 +3020,11 @@ pub async fn cross_signing_resets_after_a_second_verification(harness: &dyn Matr
         .await
         .expect("alice's identity");
     assert_eq!(seen.master_key.as_ref(), Some(&new));
+    let devices = bob.matrix.devices(&alice.user_id).await.expect("alice's devices");
+    for (device, signed_by) in [(alice.device_id(), Some(&new)), (other.device_id(), None)] {
+        let listed = devices.iter().find(|d| d.device_id == device).expect("both are listed");
+        assert_eq!(listed.signed_by.as_ref(), signed_by);
+    }
     let theirs = other.crypto.own_cross_signing().await.expect("the other device");
     assert_eq!(theirs.master_key.as_ref(), Some(&new));
     assert!(!theirs.has_private_keys, "the other device holds the old keys");
@@ -3658,7 +3667,10 @@ pub async fn restores_take_earlier_message_indexes(harness: &dyn MatrixHarness) 
     for _ in 0..harness.max_syncs() {
         alice.matrix.sync_once(harness.sync_timeout()).await.expect("sync");
         let devices = alice.matrix.devices(&alice.user_id).await.expect("devices");
-        if devices.iter().any(|d| d.device_id == second_device && d.cross_signed) {
+        if devices
+            .iter()
+            .any(|d| d.device_id == second_device && d.signed_by.is_some())
+        {
             signed = true;
             break;
         }

@@ -43,9 +43,9 @@ use matrix_sdk::{
 };
 use matrix_sdk_base::RoomInfoNotableUpdateReasons;
 use matrix_sdk_base::cross_process_lock::CrossProcessLockConfig;
-use matrix_sdk_base::crypto::CollectStrategy;
 use matrix_sdk_base::crypto::store::{CryptoStoreError, DynCryptoStore, IntoCryptoStore};
 use matrix_sdk_base::crypto::vodozemac::megolm::MegolmMessage;
+use matrix_sdk_base::crypto::{CollectStrategy, DeviceData};
 use matrix_sdk_base::store::{IntoStateStore, StateStoreDataKey, StateStoreDataValue};
 use serde_json::{Value, json};
 use usir_types::crypto::{
@@ -65,7 +65,7 @@ use usir_types::{
 use crate::convert;
 use crate::error::{http_error, join_error, sdk};
 use crate::history::{self, AfterPage, History};
-use crate::key_rules::{KeyRules, Recipients, Refusal};
+use crate::key_rules::{KeyRules, Recipients, Refusal, vouches_for};
 use crate::recovery::{self, Recovery};
 use crate::reset::{self, PendingReset};
 use crate::stores::{KeyRuleCryptoStore, KeyRuleStateStore};
@@ -1097,6 +1097,19 @@ impl MatrixGateway for MatrixClient {
             // device does not follow yet.
             self.identity(&user_id).await?;
         }
+        // One identity, read once, and every device checked against it: the
+        // server may replace the identity at any moment, also between this
+        // and the next call.
+        let identity = self
+            .crypto_store
+            .get_user_identity(&user_id)
+            .await
+            .map_err(|e| UsirError::internal(format!("read identity: {e}")))?;
+        let signed_by = |device: &DeviceData| {
+            let identity = identity.as_ref().filter(|i| vouches_for(i, device))?;
+            let key = identity.master_key().get_first_key()?;
+            Some(MasterKey::new(key.to_base64()))
+        };
         let devices = self
             .client
             .encryption()
@@ -1109,7 +1122,7 @@ impl MatrixGateway for MatrixClient {
                 user_id: user.clone(),
                 device_id: DeviceId::new(device.device_id().as_str()),
                 display_name: device.display_name().map(ToOwned::to_owned),
-                cross_signed: device.is_cross_signed_by_owner(),
+                signed_by: signed_by(&device),
             })
             .collect())
     }
