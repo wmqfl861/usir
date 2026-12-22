@@ -4996,9 +4996,16 @@ dependencies = [
 name = "usir-store"
 version = "0.0.0"
 dependencies = [
+ "async-trait",
+ "futures",
+ "proptest",
  "rusqlite",
+ "serde_json",
  "tempfile",
+ "tokio",
+ "usir-testkit",
  "usir-types",
+ "zeroize",
 ]
 
 [[package]]

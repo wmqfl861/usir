@@ -2,18 +2,25 @@
 
 //! The local archive in one SQLCipher database (WP3).
 //!
-//! WP3 implements [`usir_types::Archive`] here: tables prefixed per module,
-//! each module with its own upgrade scripts run by the migrator,
-//! transactions, change subscriptions, windows of a timeline, unread counts,
-//! drafts, settings, encrypted attachments, export and import for backups and
-//! opening an archive read-only. The database key comes only through
-//! [`usir_types::SecretStore`].
+//! [`SqlArchive`] implements [`usir_types::Archive`]: conversations,
+//! messages, windows of a timeline, unread counts, settings, the records of
+//! the modules, and the changes of every commit. Its tables have the names
+//! of their module in front, and each module brings its own upgrade scripts.
+//! The key comes only through [`usir_types::SecretStore`]. See
+//! `docs/adr/0014-local-archive.md` for the choices behind it.
 //!
 //! The archive and the SDK's stores link the same SQLite: there is exactly
 //! one `libsqlite3-sys` in the build (`tools/ci/core_deps.py`), compiled as
 //! SQLCipher. The SDK's own databases are plain SQLite files whose contents
 //! the SDK encrypts itself.
 //!
-//! Until then this crate only has the [`selfcheck`] run by the app builds.
+//! Still to add: encrypted attachments, drafts, export and import for
+//! backups, opening an archive read-only, and the size statistics.
 
+mod archive;
+mod connection;
+mod migrate;
 pub mod selfcheck;
+mod worker;
+
+pub use archive::{ArchiveConfig, SqlArchive};

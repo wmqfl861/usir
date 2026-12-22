@@ -24,6 +24,28 @@ use serde_json::Value;
 
 use crate::{ConversationId, EventId, MessageId, Result, RoomId, Timestamp, UserId};
 
+/// Error codes of the SQLCipher archive. Client codes, never sent by a
+/// server.
+pub mod codes {
+    /// There is an archive, but the [`crate::SecretStore`] has no key for it,
+    /// for example because the files moved to another phone without the
+    /// platform's key storage. The archive stays as it is.
+    pub const KEY_MISSING: &str = "USIR_ARCHIVE_KEY_MISSING";
+    /// The archive cannot be read: its key is not the one the file was
+    /// written with, or the file is damaged.
+    pub const UNREADABLE: &str = "USIR_ARCHIVE_UNREADABLE";
+    /// A newer version of the app wrote the archive. It stays as it is.
+    pub const TOO_NEW: &str = "USIR_ARCHIVE_TOO_NEW";
+    /// The device has no space left for a write; nothing was written.
+    pub const STORAGE_FULL: &str = "USIR_ARCHIVE_STORAGE_FULL";
+    /// Another process kept the archive locked for too long; nothing was
+    /// written. Trying again can succeed.
+    pub const BUSY: &str = "USIR_ARCHIVE_BUSY";
+
+    /// Every code of this module.
+    pub const ALL: &[&str] = &[KEY_MISSING, UNREADABLE, TOO_NEW, STORAGE_FULL, BUSY];
+}
+
 /// The kind of a conversation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
