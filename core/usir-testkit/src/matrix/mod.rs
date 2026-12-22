@@ -94,7 +94,7 @@ use usir_types::error_codes::USIR_AUTH_LOGIN_NOT_ALLOWED;
 use usir_types::matrix::{
     CreateRoom, DeviceInfo, DeviceTarget, EventEncryption, KeyRule, KeyRuleAlert, Member, Membership, RoomEvent,
     Session, StateEvent, SyncItem, ToDeviceEvent, ToDeviceReport, check_encryptable, codes as matrix_codes,
-    is_plain_to_device_type,
+    is_plain_to_device_type, target_account,
 };
 use usir_types::{
     Clock, CryptoGateway, DeviceId, ErrorKind, EventId, MasterKey, MatrixGateway, Result, RoomId, SecretBytes,
@@ -1872,13 +1872,15 @@ impl MatrixGateway for FakeMatrixClient {
         &self,
         event_type: &str,
         targets: &[DeviceTarget],
+        signed_by: &MasterKey,
         content: Value,
     ) -> Result<ToDeviceReport> {
         let mut server = self.server.lock();
         let (me, device) = self.me(&server)?;
+        target_account(targets)?;
         let mut report = ToDeviceReport::default();
         for target in targets {
-            if server.cross_signed(&target.user_id, &target.device_id) {
+            if server.signed_by(&target.user_id, &target.device_id) == Some(signed_by) {
                 // The receiving client takes these types only unencrypted.
                 if is_plain_to_device_type(event_type) {
                     continue;

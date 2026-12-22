@@ -45,7 +45,7 @@ use matrix_sdk_base::RoomInfoNotableUpdateReasons;
 use matrix_sdk_base::cross_process_lock::CrossProcessLockConfig;
 use matrix_sdk_base::crypto::store::{CryptoStoreError, DynCryptoStore, IntoCryptoStore};
 use matrix_sdk_base::crypto::vodozemac::megolm::MegolmMessage;
-use matrix_sdk_base::crypto::{CollectStrategy, DeviceData};
+use matrix_sdk_base::crypto::{CollectStrategy, DeviceData, UserIdentityData};
 use matrix_sdk_base::store::{IntoStateStore, StateStoreDataKey, StateStoreDataValue};
 use serde_json::{Value, json};
 use usir_types::crypto::{
@@ -55,7 +55,7 @@ use usir_types::crypto::{
 use usir_types::error::codes;
 use usir_types::matrix::{
     CreateRoom, DeviceInfo, DeviceTarget, KeyRule, KeyRuleAlert, Member, Membership, RoomEvent, Session, StateEvent,
-    SyncItem, ToDeviceReport, check_encryptable, codes as matrix_codes,
+    SyncItem, ToDeviceReport, check_encryptable, codes as matrix_codes, target_account,
 };
 use usir_types::{
     Clock, CryptoGateway, DeviceId, ErrorKind, EventId, MatrixGateway, Result, RoomId, SecretBytes, Timestamp, UserId,
@@ -70,8 +70,9 @@ use crate::recovery::{self, Recovery};
 use crate::reset::{self, PendingReset};
 use crate::stores::{KeyRuleCryptoStore, KeyRuleStateStore};
 
-/// Which devices get the keys of encrypted messages: the room keys of room
-/// messages, and every to-device message.
+/// Which devices get the room keys of encrypted messages. A to-device
+/// message goes only to devices that the expected identity signed, with
+/// either setting ([`MatrixGateway::send_to_device`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum KeyRecipients {
     /// Only devices their owner has cross-signed; an account without
@@ -268,6 +269,15 @@ impl MatrixClient {
             .request_user_identity(user)
             .await
             .map_err(|e| sdk("query identity", e))
+    }
+
+    /// The identity of `user` as the crypto store has it now, for
+    /// [`signer`].
+    async fn stored_identity(&self, user: &OwnedUserId) -> Result<Option<UserIdentityData>> {
+        self.crypto_store
+            .get_user_identity(user)
+            .await
+            .map_err(|e| UsirError::internal(format!("read identity: {e}")))
     }
 
     /// The Megolm session and message index of `event`, read from the
@@ -1100,16 +1110,7 @@ impl MatrixGateway for MatrixClient {
         // One identity, read once, and every device checked against it: the
         // server may replace the identity at any moment, also between this
         // and the next call.
-        let identity = self
-            .crypto_store
-            .get_user_identity(&user_id)
-            .await
-            .map_err(|e| UsirError::internal(format!("read identity: {e}")))?;
-        let signed_by = |device: &DeviceData| {
-            let identity = identity.as_ref().filter(|i| vouches_for(i, device))?;
-            let key = identity.master_key().get_first_key()?;
-            Some(MasterKey::new(key.to_base64()))
-        };
+        let identity = self.stored_identity(&user_id).await?;
         let devices = self
             .client
             .encryption()
@@ -1122,7 +1123,7 @@ impl MatrixGateway for MatrixClient {
                 user_id: user.clone(),
                 device_id: DeviceId::new(device.device_id().as_str()),
                 display_name: device.display_name().map(ToOwned::to_owned),
-                signed_by: signed_by(&device),
+                signed_by: signer(identity.as_ref(), &device),
             })
             .collect())
     }
@@ -1131,36 +1132,52 @@ impl MatrixGateway for MatrixClient {
         &self,
         event_type: &str,
         targets: &[DeviceTarget],
+        signed_by: &MasterKey,
         content: Value,
     ) -> Result<ToDeviceReport> {
         self.own_user()?;
-        let encryption = self.client.encryption();
         let mut report = ToDeviceReport::default();
-        let mut devices = Vec::new();
-        let mut queried: Vec<OwnedUserId> = Vec::new();
+        let Some(user) = target_account(targets)? else {
+            return Ok(report);
+        };
+        let user_id = parse_user(user)?;
+        let encryption = self.client.encryption();
+        let mut found = Vec::new();
+        let mut asked = false;
         for target in targets {
-            let user_id = parse_user(&target.user_id)?;
             let device_id: OwnedDeviceId = target.device_id.as_str().into();
             let mut device = encryption
                 .get_device(&user_id, &device_id)
                 .await
                 .map_err(|e| UsirError::internal(format!("read device: {e}")))?;
-            if device.is_none() && !queried.contains(&user_id) {
-                // A device this device has not seen yet: ask the server once
-                // per account.
+            if device.is_none() && !asked {
+                // A device this device has not seen yet: ask the server
+                // once.
                 encryption
                     .request_user_identity(&user_id)
                     .await
                     .map_err(|e| sdk("query devices", e))?;
-                queried.push(user_id.clone());
+                asked = true;
                 device = encryption
                     .get_device(&user_id, &device_id)
                     .await
                     .map_err(|e| UsirError::internal(format!("read device: {e}")))?;
             }
+            found.push((target.clone(), device));
+        }
+        // The check is on the very keys that the message is encrypted for,
+        // not on whatever has the same device ID at another moment: the SDK
+        // never lets a known device change its keys, but it forgets one that
+        // the server leaves out of an answer, and then takes the same ID with
+        // other keys as a new device.
+        let identity = self.stored_identity(&user_id).await?;
+        let mut devices = Vec::new();
+        for (target, device) in found {
             match device {
-                Some(device) => devices.push((target.clone(), device)),
-                None => report.failed.push(target.clone()),
+                Some(device) if signer(identity.as_ref(), &device).as_ref() == Some(signed_by) => {
+                    devices.push((target, device));
+                }
+                _ => report.failed.push(target),
             }
         }
         if devices.is_empty() {
@@ -1497,6 +1514,13 @@ fn alert_room(alert: &KeyRuleAlert) -> &RoomId {
         | KeyRuleAlert::ExtraMember { room_id, .. }
         | KeyRuleAlert::PeerKeyChanged { room_id, .. } => room_id,
     }
+}
+
+/// The master key of `identity` if that identity signed `device`.
+fn signer(identity: Option<&UserIdentityData>, device: &DeviceData) -> Option<MasterKey> {
+    let identity = identity.filter(|identity| vouches_for(identity, device))?;
+    let key = identity.master_key().get_first_key()?;
+    Some(MasterKey::new(key.to_base64()))
 }
 
 fn master_key(identity: &UserIdentity) -> Option<MasterKey> {

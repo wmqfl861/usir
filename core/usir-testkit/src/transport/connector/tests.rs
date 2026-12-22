@@ -3,13 +3,13 @@
 use std::future::Future;
 
 use futures::FutureExt;
-use usir_types::signaling::SignalingConfig;
+use usir_types::signaling::{SignalingConfig, event_types};
 use usir_types::{DeviceId, UserId};
 
 use super::*;
 use crate::clock::ManualClock;
 use crate::platform::SeededRng;
-use crate::signaling::{FakeSignaling, FakeSignalingNetwork};
+use crate::signaling::{FakeSignaling, FakeSignalingNetwork, fake_master_key};
 
 fn target(user: &str, device: &str) -> DeviceTarget {
     DeviceTarget {
@@ -26,6 +26,7 @@ fn request(peer: &DeviceTarget, relay_only: bool) -> ConnectRequest {
     ConnectRequest {
         room_id: room(),
         peer: peer.clone(),
+        master_key: fake_master_key(&peer.user_id),
         relay_only,
     }
 }
@@ -102,7 +103,7 @@ async fn connect(
     let answering = s
         .bob
         .connector
-        .accept(&offer, bob_relay_only)
+        .accept(&offer, &fake_master_key(&offer.sender), bob_relay_only)
         .await
         .expect("the answer goes out");
     (offering, answering)
@@ -236,7 +237,12 @@ async fn a_late_answer_is_refused_with_a_bye() {
     let offering = s.alice.connector.connect(request(&s.bob.device, false)).await.unwrap();
     s.clock.advance(Duration::from_secs(6));
     let offer = s.bob.next_offer().await;
-    let answering = s.bob.connector.accept(&offer, false).await.unwrap();
+    let answering = s
+        .bob
+        .connector
+        .accept(&offer, &fake_master_key(&offer.sender), false)
+        .await
+        .unwrap();
     // The answer arrives 12 s after the offer, which expired after 10 s.
     s.clock.advance(Duration::from_secs(6));
     assert_eq!(error_of(soon(offering.answered()).await).code, common_codes::TIMEOUT);
@@ -396,7 +402,12 @@ async fn cancelling_an_offer_tells_the_peer() {
     // Bob's phone had the offer already and answers it anyway: Alice's side
     // ends his attempt as well.
     let offer = s.bob.next_offer().await;
-    let answering = s.bob.connector.accept(&offer, false).await.unwrap();
+    let answering = s
+        .bob
+        .connector
+        .accept(&offer, &fake_master_key(&offer.sender), false)
+        .await
+        .unwrap();
     let err = error_of(soon(answering.connected()).await);
     assert_eq!(err.code, codes::PEER_LEFT);
 }
@@ -417,21 +428,27 @@ async fn answers_from_other_devices_and_rooms_are_ignored() {
     });
     // Another device of Bob's answers the offer meant for B1.
     let other = s.signaling.device(target("bob", "B2"));
+    let key = fake_master_key(&s.alice.device.user_id);
     other
-        .send(&[s.alice.device.clone()], &room(), answer.clone())
+        .send(&[s.alice.device.clone()], &key, &room(), answer.clone())
         .await
         .unwrap();
     // B1 answers for another room.
     let elsewhere = RoomId::new("!other:hs1.usir.test");
     s.bob
         .signaling
-        .send(&[s.alice.device.clone()], &elsewhere, answer)
+        .send(&[s.alice.device.clone()], &key, &elsewhere, answer)
         .await
         .unwrap();
     let mut answered = offering.answered();
     assert!(still_pending(&mut answered).await);
 
-    let answering = s.bob.connector.accept(&offer, false).await.unwrap();
+    let answering = s
+        .bob
+        .connector
+        .accept(&offer, &fake_master_key(&offer.sender), false)
+        .await
+        .unwrap();
     soon(answered).await.unwrap();
     soon(offering.connected()).await.unwrap();
     soon(answering.connected()).await.unwrap();
@@ -467,6 +484,36 @@ async fn unreachable_devices_fail_at_once() {
     assert!(s.p2p.sessions().is_empty());
 }
 
+/// Every signal of an attempt names the peer's registered master key, so a
+/// server that shows another identity under the same device ID gets none.
+#[tokio::test]
+async fn devices_of_another_identity_get_nothing() {
+    let mut s = setup();
+    let another = MasterKey::new("fakemasterkey-another");
+    let calling = s.alice.connector.connect(request(&s.bob.device, false)).await.unwrap();
+    let offer = s.bob.next_offer().await;
+    s.signaling.set_master_key(&s.alice.device.user_id, another.clone());
+    let refused = s
+        .bob
+        .connector
+        .accept(&offer, &fake_master_key(&offer.sender), false)
+        .await;
+    assert_eq!(error_of(refused).code, codes::UNREACHABLE);
+
+    // Bob registered alice's new identity, but alice's phone still knows
+    // bob by the one he had when it called: he answers and gets no
+    // candidates.
+    s.signaling.set_master_key(&s.bob.device.user_id, another.clone());
+    let answering = s.bob.connector.accept(&offer, &another, false).await.unwrap();
+    soon(calling.answered()).await.unwrap();
+    assert_eq!(error_of(soon(calling.connected()).await).code, codes::UNREACHABLE);
+    assert!(still_pending(&mut answering.connected()).await);
+    let refused = s.alice.connector.connect(request(&s.bob.device, false)).await;
+    assert_eq!(error_of(refused).code, codes::UNREACHABLE);
+    let sent: Vec<_> = signal_log(&s).into_iter().map(|(kind, _)| kind).collect();
+    assert_eq!(sent, [event_types::OFFER, event_types::ANSWER, event_types::CANDIDATES]);
+}
+
 #[tokio::test]
 async fn only_offers_are_accepted_and_only_once() {
     let mut s = setup();
@@ -479,12 +526,22 @@ async fn only_offers_are_accepted_and_only_once() {
         sender_device: offer.from.device_id.clone(),
         signal: offer.signal,
     };
-    let err = error_of(s.bob.connector.accept(&incoming, false).await);
+    let err = error_of(
+        s.bob
+            .connector
+            .accept(&incoming, &fake_master_key(&incoming.sender), false)
+            .await,
+    );
     assert_eq!(err.kind, ErrorKind::InvalidInput);
 
     let mut watch = incoming.clone();
     watch.signal.body = SignalBody::Watch;
-    let err = error_of(s.bob.connector.accept(&watch, false).await);
+    let err = error_of(
+        s.bob
+            .connector
+            .accept(&watch, &fake_master_key(&watch.sender), false)
+            .await,
+    );
     assert_eq!(err.kind, ErrorKind::InvalidInput);
 }
 

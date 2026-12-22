@@ -60,7 +60,7 @@ use usir_types::signaling::{
     Bye, ByeReason, HandshakeNonce, IncomingSignal, SessionDescription, SessionId, SignalBody, Signaling,
 };
 use usir_types::transport::{ConnectAttempt, ConnectRequest, Connector, codes};
-use usir_types::{Clock, ErrorKind, Result, Rng, RoomId, Timestamp, UsirError};
+use usir_types::{Clock, ErrorKind, MasterKey, Result, Rng, RoomId, Timestamp, UsirError};
 
 use self::attempt::{Attempt, Offered, Role, Running};
 use self::peer::{Peer, fingerprint};
@@ -191,6 +191,7 @@ struct Sessions {
 
 struct Expired {
     peer: DeviceTarget,
+    master_key: MasterKey,
     room_id: RoomId,
     until: Timestamp,
 }
@@ -219,6 +220,7 @@ impl Sessions {
                     attempt.session_id.clone(),
                     Expired {
                         peer: attempt.peer.clone(),
+                        master_key: attempt.master_key.clone(),
                         room_id: attempt.room_id.clone(),
                         until,
                     },
@@ -324,23 +326,35 @@ impl Inner {
                     .get(&session_id)
                     .is_some_and(|expired| expired.peer == from && expired.room_id == room_id);
             if late {
-                sessions.expired.remove(&session_id);
+                sessions.expired.remove(&session_id)
+            } else {
+                None
             }
-            late
         };
-        if late {
-            self.bye(&from, &room_id, &session_id, ByeReason::TIMEOUT).await;
+        if let Some(Expired { peer, master_key, .. }) = late {
+            self.bye(&peer, &master_key, &room_id, &session_id, ByeReason::TIMEOUT)
+                .await;
         }
     }
 
     /// Ends a session that is not up with a bye. Best effort: the peer's
     /// attempt times out anyway.
-    async fn bye(&self, peer: &DeviceTarget, room_id: &RoomId, session_id: &SessionId, reason: ByeReason) {
+    async fn bye(
+        &self,
+        peer: &DeviceTarget,
+        master_key: &MasterKey,
+        room_id: &RoomId,
+        session_id: &SessionId,
+        reason: ByeReason,
+    ) {
         let body = SignalBody::Bye(Bye {
             session_id: session_id.clone(),
             reason,
         });
-        let _ = self.signaling.send(std::slice::from_ref(peer), room_id, body).await;
+        let _ = self
+            .signaling
+            .send(std::slice::from_ref(peer), master_key, room_id, body)
+            .await;
     }
 
     /// The STUN and TURN servers for an attempt. Without a TURN server an
@@ -377,6 +391,7 @@ impl Inner {
         session_id: SessionId,
         room_id: RoomId,
         peer: DeviceTarget,
+        master_key: MasterKey,
     ) -> (Attempt, mpsc::UnboundedReceiver<SignalBody>) {
         let started = self.clock.now();
         Attempt::new(
@@ -384,6 +399,7 @@ impl Inner {
             session_id,
             room_id,
             peer,
+            master_key,
             started,
             started.saturating_add(self.settings.attempt_lifetime),
             self.clock.clone(),
@@ -429,6 +445,7 @@ impl Connector for WebRtcConnector {
             session_id.clone(),
             request.room_id.clone(),
             request.peer.clone(),
+            request.master_key.clone(),
         );
         let attempt = Arc::new(attempt);
         // Session IDs are random; a clash would be a broken generator.
@@ -444,7 +461,12 @@ impl Connector for WebRtcConnector {
         });
         let sent = inner
             .signaling
-            .send(std::slice::from_ref(&request.peer), &request.room_id, body)
+            .send(
+                std::slice::from_ref(&request.peer),
+                &request.master_key,
+                &request.room_id,
+                body,
+            )
             .await;
         let sent = match sent {
             Ok(sent) if !sent.report.failed.contains(&request.peer) => sent,
@@ -486,7 +508,12 @@ impl Connector for WebRtcConnector {
         Ok(attempt)
     }
 
-    async fn accept(&self, offer: &IncomingSignal, relay_only: bool) -> Result<Arc<dyn ConnectAttempt>> {
+    async fn accept(
+        &self,
+        offer: &IncomingSignal,
+        master_key: &MasterKey,
+        relay_only: bool,
+    ) -> Result<Arc<dyn ConnectAttempt>> {
         let SignalBody::Offer(description) = &offer.signal.body else {
             return Err(UsirError::invalid_input("only an offer can be accepted"));
         };
@@ -499,7 +526,9 @@ impl Connector for WebRtcConnector {
         let session_id = description.session_id.clone();
         let relay_only = relay_only || description.relay_only;
         let Some(their_fingerprint) = fingerprint(&description.sdp) else {
-            inner.bye(&from, &room_id, &session_id, ByeReason::UNSUPPORTED).await;
+            inner
+                .bye(&from, master_key, &room_id, &session_id, ByeReason::UNSUPPORTED)
+                .await;
             return Err(UsirError::invalid_input(
                 "the offer has no usable certificate fingerprint",
             ));
@@ -507,14 +536,18 @@ impl Connector for WebRtcConnector {
         let servers = match inner.servers(relay_only).await {
             Ok(servers) => servers,
             Err(err) => {
-                inner.bye(&from, &room_id, &session_id, ByeReason::FAILED).await;
+                inner
+                    .bye(&from, master_key, &room_id, &session_id, ByeReason::FAILED)
+                    .await;
                 return Err(err);
             }
         };
         let (peer, events) = match Peer::new(&inner.settings, servers, relay_only).await {
             Ok(created) => created,
             Err(err) => {
-                inner.bye(&from, &room_id, &session_id, ByeReason::FAILED).await;
+                inner
+                    .bye(&from, master_key, &room_id, &session_id, ByeReason::FAILED)
+                    .await;
                 return Err(err);
             }
         };
@@ -522,16 +555,26 @@ impl Connector for WebRtcConnector {
             Ok(sdp) => sdp,
             Err(err) => {
                 peer.close().await;
-                inner.bye(&from, &room_id, &session_id, ByeReason::UNSUPPORTED).await;
+                inner
+                    .bye(&from, master_key, &room_id, &session_id, ByeReason::UNSUPPORTED)
+                    .await;
                 return Err(err);
             }
         };
         let Some(own_fingerprint) = fingerprint(&answer_sdp) else {
             peer.close().await;
-            inner.bye(&from, &room_id, &session_id, ByeReason::FAILED).await;
+            inner
+                .bye(&from, master_key, &room_id, &session_id, ByeReason::FAILED)
+                .await;
             return Err(connect_failed("the answer has no certificate fingerprint"));
         };
-        let (attempt, inputs) = inner.new_attempt(Role::Answerer, session_id.clone(), room_id.clone(), from.clone());
+        let (attempt, inputs) = inner.new_attempt(
+            Role::Answerer,
+            session_id.clone(),
+            room_id.clone(),
+            from.clone(),
+            master_key.clone(),
+        );
         let attempt = Arc::new(attempt);
         if !inner.register(&attempt) {
             peer.close().await;
@@ -544,7 +587,10 @@ impl Connector for WebRtcConnector {
             nonce: nonce.clone(),
             relay_only,
         });
-        let sent = inner.signaling.send(std::slice::from_ref(&from), &room_id, body).await;
+        let sent = inner
+            .signaling
+            .send(std::slice::from_ref(&from), master_key, &room_id, body)
+            .await;
         let err = match sent {
             Ok(sent) if !sent.report.failed.contains(&from) => None,
             Ok(_) => Some(unreachable(&from)),

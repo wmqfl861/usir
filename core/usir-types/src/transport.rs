@@ -35,7 +35,7 @@ use zeroize::{Zeroize, ZeroizeOnDrop};
 
 use crate::matrix::DeviceTarget;
 use crate::signaling::{ByeReason, IncomingSignal, SessionId};
-use crate::{Result, Rng, RoomId, Timestamp};
+use crate::{MasterKey, Result, Rng, RoomId, Timestamp};
 
 /// The largest frame of the control channel, in bytes: a Noise transport
 /// message is at most 65535 bytes, 16 of them the authentication tag.
@@ -56,10 +56,11 @@ pub mod codes {
     /// The peer ended the session with a bye before the channel was up. Kind
     /// `Unavailable`; the message names the reason.
     pub const PEER_LEFT: &str = "USIR_P2P_PEER_LEFT";
-    /// Signaling could not reach the peer's device: the server refused it,
-    /// for example because the device is not cross-signed. Kind
-    /// `Unavailable`. On face-to-face channels: the two phones are not on
-    /// one local network ([`super::LocalConnector`]). Kind `Network`.
+    /// Signaling could not reach the peer's device: the server does not know
+    /// it, or the identity with the peer's registered master key did not
+    /// sign it. Kind `Unavailable`. On face-to-face channels: the two phones
+    /// are not on one local network ([`super::LocalConnector`]). Kind
+    /// `Network`.
     pub const UNREACHABLE: &str = "USIR_P2P_UNREACHABLE";
 }
 
@@ -109,6 +110,9 @@ pub struct ConnectRequest {
     pub room_id: RoomId,
     /// One of the peer's cross-signed devices.
     pub peer: DeviceTarget,
+    /// The peer's registered master key. Every signal of the attempt goes
+    /// only to a device that the identity with this key signed.
+    pub master_key: MasterKey,
     /// Use relay candidates only ("hide IP" on either side). The peer may
     /// still ask for it in its answer; then both sides use relays only.
     pub relay_only: bool,
@@ -171,16 +175,27 @@ pub trait ConnectAttempt: Send + Sync {
 #[async_trait]
 pub trait Connector: Send + Sync {
     /// Sends an offer to `request.peer` and starts connecting. Fails at once
-    /// if the offer cannot be sent; otherwise the attempt says how it goes.
+    /// if the offer cannot be sent, with [`codes::UNREACHABLE`] when the
+    /// peer's device is not known or not signed by `request.master_key`;
+    /// otherwise the attempt says how it goes.
     async fn connect(&self, request: ConnectRequest) -> Result<Arc<dyn ConnectAttempt>>;
 
     /// Answers `offer` (an [`crate::signaling::SignalBody::Offer`] that
-    /// arrived through signaling) and starts connecting. `relay_only` is
-    /// this side's own wish; the channel uses relays only if either side
-    /// asks. Fails with `USIR_CLIENT_INVALID_INPUT` for anything but an
-    /// offer, for an offer accepted before, and for one whose connection
-    /// description cannot be used (the peer gets a bye `unsupported`).
-    async fn accept(&self, offer: &IncomingSignal, relay_only: bool) -> Result<Arc<dyn ConnectAttempt>>;
+    /// arrived through signaling) and starts connecting. `master_key` is the
+    /// registered one of the peer that sent it: the answer and what follows
+    /// go only to a device that the identity with this key signed, and the
+    /// call fails with [`codes::UNREACHABLE`] when the offering device is
+    /// not one. `relay_only` is this side's own wish; the channel uses
+    /// relays only if either side asks. Fails with
+    /// `USIR_CLIENT_INVALID_INPUT` for anything but an offer, for an offer
+    /// accepted before, and for one whose connection description cannot be
+    /// used (the peer gets a bye `unsupported`).
+    async fn accept(
+        &self,
+        offer: &IncomingSignal,
+        master_key: &MasterKey,
+        relay_only: bool,
+    ) -> Result<Arc<dyn ConnectAttempt>>;
 }
 
 /// The version of the face-to-face channel protocol in a [`LocalInvite`].

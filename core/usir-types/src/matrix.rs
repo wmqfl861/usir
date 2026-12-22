@@ -540,6 +540,21 @@ pub struct DeviceTarget {
     pub device_id: DeviceId,
 }
 
+/// The account whose devices `targets` are; `None` when there are none.
+/// Fails with `InvalidInput` when they are devices of several accounts: one
+/// to-device message goes to one account ([`MatrixGateway::send_to_device`]).
+pub fn target_account(targets: &[DeviceTarget]) -> Result<Option<&UserId>> {
+    let Some(DeviceTarget { user_id, .. }) = targets.first() else {
+        return Ok(None);
+    };
+    if targets.iter().any(|target| target.user_id != *user_id) {
+        return Err(UsirError::invalid_input(
+            "the targets of a to-device message are devices of several accounts",
+        ));
+    }
+    Ok(Some(user_id))
+}
+
 /// A device as known to this device.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeviceInfo {
@@ -554,15 +569,18 @@ pub struct DeviceInfo {
     ///
     /// Whoever checked the owner's identity before compares this with what
     /// that check found: the server may have replaced the identity since,
-    /// and then the devices are those of the new one.
+    /// and then the devices are those of the new one. It may do so after
+    /// this answer as well: whatever goes to the device by its ID names the
+    /// master key again, see [`MatrixGateway::send_to_device`].
     pub signed_by: Option<MasterKey>,
 }
 
 /// The outcome of sending a to-device message.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ToDeviceReport {
-    /// The targets the message could not be encrypted for, for example
-    /// unknown devices. The message went to all other targets.
+    /// The targets that got nothing: unknown devices, for example, and
+    /// those the expected identity did not sign. The message went to all
+    /// other targets.
     pub failed: Vec<DeviceTarget>,
 }
 
@@ -766,12 +784,24 @@ pub trait MatrixGateway: Send + Sync {
     /// know them yet.
     async fn devices(&self, user: &UserId) -> Result<Vec<DeviceInfo>>;
 
-    /// Sends an encrypted to-device message to each target. Never sends it
-    /// in the clear.
+    /// Sends an encrypted to-device message to each of `targets`, devices of
+    /// one account. Never sends it in the clear.
+    ///
+    /// `signed_by` is the master key the caller knows that account by: of a
+    /// peer the registered one, of the account itself its own. A device gets
+    /// the message only when the account has this master key now and its
+    /// identity signed the very keys the message is encrypted for; the
+    /// others go to [`ToDeviceReport::failed`]. Finding the device with
+    /// [`Self::devices`] before is not enough: the server can take a device
+    /// away and show its own one under the same ID.
+    ///
+    /// Fails with `InvalidInput` and sends nothing when the targets are
+    /// devices of several accounts.
     async fn send_to_device(
         &self,
         event_type: &str,
         targets: &[DeviceTarget],
+        signed_by: &MasterKey,
         content: Value,
     ) -> Result<ToDeviceReport>;
 

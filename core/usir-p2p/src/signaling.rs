@@ -9,7 +9,7 @@ use futures::future;
 use futures::stream::{BoxStream, StreamExt};
 use usir_types::matrix::{DeviceTarget, SyncItem, ToDeviceEvent};
 use usir_types::signaling::{IncomingSignal, SentSignal, Signal, SignalBody, Signaling, SignalingConfig};
-use usir_types::{Clock, MatrixGateway, Result, RoomId, Timestamp};
+use usir_types::{Clock, MasterKey, MatrixGateway, Result, RoomId, Timestamp};
 
 /// Signaling through the logged-in device's [`MatrixGateway`].
 ///
@@ -38,11 +38,17 @@ impl MatrixSignaling {
 
 #[async_trait]
 impl Signaling for MatrixSignaling {
-    async fn send(&self, targets: &[DeviceTarget], room: &RoomId, body: SignalBody) -> Result<SentSignal> {
+    async fn send(
+        &self,
+        targets: &[DeviceTarget],
+        signed_by: &MasterKey,
+        room: &RoomId,
+        body: SignalBody,
+    ) -> Result<SentSignal> {
         let signal = Signal::stamp(room.clone(), self.clock.now(), &self.config, body);
         let report = self
             .matrix
-            .send_to_device(signal.event_type(), targets, signal.to_content())
+            .send_to_device(signal.event_type(), targets, signed_by, signal.to_content())
             .await?;
         Ok(SentSignal { signal, report })
     }
@@ -99,6 +105,12 @@ mod tests {
         }
     }
 
+    /// The master key by which the other side registered `phone`'s account.
+    async fn key_of(phone: &Phone) -> MasterKey {
+        let own = phone.account.crypto.own_cross_signing().await.expect("own keys");
+        own.master_key.expect("the account has cross-signing")
+    }
+
     struct Phone {
         account: TestAccount,
         signaling: MatrixSignaling,
@@ -146,7 +158,12 @@ mod tests {
 
         let sent = alice
             .signaling
-            .send(&[target(&bob.account)], &room(), offer(&clock, &rng))
+            .send(
+                &[target(&bob.account)],
+                &key_of(&bob).await,
+                &room(),
+                offer(&clock, &rng),
+            )
             .await
             .unwrap();
         assert!(sent.report.failed.is_empty());
@@ -165,7 +182,11 @@ mod tests {
             session_id: description.session_id.clone(),
             reason: ByeReason::CANCELLED,
         });
-        let sent = bob.signaling.send(&[got.sender_target()], &room(), bye).await.unwrap();
+        let sent = bob
+            .signaling
+            .send(&[got.sender_target()], &key_of(&alice).await, &room(), bye)
+            .await
+            .unwrap();
         sync(&alice).await;
         let got = alice_inbox.next().now_or_never().flatten().expect("the bye arrived");
         assert_eq!(got.signal, sent.signal);
@@ -180,20 +201,26 @@ mod tests {
         let bob = phone(&harness, &clock, true).await;
         let mut inbox = bob.signaling.subscribe();
         let bob_device = [target(&bob.account)];
+        let bob_key = key_of(&bob).await;
         let matrix = &alice.account.matrix;
 
         // Not a signal, a malformed offer and a well-formed one.
         matrix
-            .send_to_device("org.usir.test.ping", &bob_device, json!({}))
+            .send_to_device("org.usir.test.ping", &bob_device, &bob_key, json!({}))
             .await
             .unwrap();
         matrix
-            .send_to_device(event_types::OFFER, &bob_device, json!({ "v": 1, "session_id": "x" }))
+            .send_to_device(
+                event_types::OFFER,
+                &bob_device,
+                &bob_key,
+                json!({ "v": 1, "session_id": "x" }),
+            )
             .await
             .unwrap();
         let fresh = alice
             .signaling
-            .send(&bob_device, &room(), SignalBody::Watch)
+            .send(&bob_device, &bob_key, &room(), SignalBody::Watch)
             .await
             .unwrap();
         sync(&bob).await;
@@ -207,12 +234,12 @@ mod tests {
         // tolerance is dropped; a watch is valid for a day.
         alice
             .signaling
-            .send(&bob_device, &room(), offer(&clock, &rng))
+            .send(&bob_device, &bob_key, &room(), offer(&clock, &rng))
             .await
             .unwrap();
         let watch = alice
             .signaling
-            .send(&bob_device, &room(), SignalBody::Watch)
+            .send(&bob_device, &bob_key, &room(), SignalBody::Watch)
             .await
             .unwrap();
         clock.advance(Duration::from_secs(41));
@@ -232,10 +259,44 @@ mod tests {
         let bob = phone(&harness, &clock, false).await;
         let sent = alice
             .signaling
-            .send(&[target(&bob.account)], &room(), SignalBody::Online)
+            .send(
+                &[target(&bob.account)],
+                &key_of(&alice).await,
+                &room(),
+                SignalBody::Online,
+            )
             .await
             .unwrap();
         assert_eq!(sent.report.failed, [target(&bob.account)]);
+    }
+
+    /// The server shows an impostor's identity and phone for bob after alice
+    /// registered him: no signal tells the impostor that alice is online.
+    #[tokio::test]
+    async fn an_impostor_gets_no_signals() {
+        let harness = FakeMatrixHarness::new();
+        let clock = ManualClock::default();
+        let alice = phone(&harness, &clock, true).await;
+        let bob = phone(&harness, &clock, true).await;
+        let registered = key_of(&bob).await;
+        let client = Arc::new(harness.server().replace_identity(&bob.account.user_id).unwrap());
+        let impostor = target(&TestAccount::new(client.clone()));
+        let mut inbox =
+            MatrixSignaling::new(client.clone(), Arc::new(clock.clone()), SignalingConfig::default()).subscribe();
+
+        let shown = alice.account.matrix.devices(&bob.account.user_id).await.unwrap();
+        assert_eq!(
+            shown[0].device_id, impostor.device_id,
+            "alice sees the impostor's phone"
+        );
+        let sent = alice
+            .signaling
+            .send(std::slice::from_ref(&impostor), &registered, &room(), SignalBody::Watch)
+            .await
+            .unwrap();
+        assert_eq!(sent.report.failed, [impostor]);
+        client.sync_once(Duration::ZERO).await.unwrap();
+        assert!(inbox.next().now_or_never().is_none());
     }
 
     /// Syncs both phones and lets the connectors' tasks run, until
@@ -280,13 +341,17 @@ mod tests {
             .connect(ConnectRequest {
                 room_id: room(),
                 peer: target(&bob.account),
+                master_key: key_of(&bob).await,
                 relay_only: false,
             })
             .await
             .unwrap();
         sync(&bob).await;
         let offer = bob_inbox.next().now_or_never().flatten().expect("the offer arrived");
-        let answering = bob_connector.accept(&offer, false).await.unwrap();
+        let answering = bob_connector
+            .accept(&offer, &key_of(&alice).await, false)
+            .await
+            .unwrap();
         sync_until([&alice, &bob], || p2p.link(&offering.session_id()).is_some()).await;
 
         let a = offering.connected().now_or_never().expect("up").unwrap();

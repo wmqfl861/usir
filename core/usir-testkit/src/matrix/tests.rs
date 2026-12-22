@@ -186,11 +186,13 @@ fn unsigned_devices_get_no_keys() {
         user_id: bob.user_id.clone(),
         device_id: bob.device_id(),
     };
-    let report = block_on(
-        alice
-            .matrix
-            .send_to_device("org.usir.test.ping", std::slice::from_ref(&target), json!({})),
-    )
+    let key = MasterKey::new("fakemasterkey-of-nobody");
+    let report = block_on(alice.matrix.send_to_device(
+        "org.usir.test.ping",
+        std::slice::from_ref(&target),
+        &key,
+        json!({}),
+    ))
     .unwrap();
     assert_eq!(report.failed, [target]);
 }

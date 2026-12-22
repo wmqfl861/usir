@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use futures::FutureExt;
 use usir_testkit::clock::ManualClock;
 use usir_testkit::platform::SeededRng;
-use usir_testkit::signaling::FakeSignalingNetwork;
+use usir_testkit::signaling::{FakeSignalingNetwork, fake_master_key};
 use usir_types::signaling::{SessionDescription, SignalingConfig};
 use usir_types::{DeviceId, UserId};
 
@@ -106,6 +106,7 @@ async fn an_answer_that_comes_in_as_the_offer_expires_gets_one_bye() {
         session_id.clone(),
         room_id,
         bob.clone(),
+        fake_master_key(&bob.user_id),
         now,
         now.saturating_add(Duration::from_secs(30)),
         clock.clone(),

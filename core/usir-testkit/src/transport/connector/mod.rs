@@ -30,10 +30,11 @@ use tokio::task::JoinHandle;
 use usir_types::error::codes as common_codes;
 use usir_types::matrix::DeviceTarget;
 use usir_types::signaling::{
-    Bye, ByeReason, Candidates, HandshakeNonce, IncomingSignal, SessionDescription, SessionId, SignalBody, Signaling,
+    Bye, ByeReason, Candidates, HandshakeNonce, IncomingSignal, SessionDescription, SessionId, Signal, SignalBody,
+    Signaling,
 };
 use usir_types::transport::{ConnectAttempt, ConnectRequest, ConnectTimings, Connector, codes};
-use usir_types::{Clock, ConnectionKind, ErrorKind, Result, Rng, RoomId, Timestamp, Transport, UsirError};
+use usir_types::{Clock, ConnectionKind, ErrorKind, MasterKey, Result, Rng, RoomId, Timestamp, Transport, UsirError};
 
 use super::{LoopbackLink, loopback_pair};
 
@@ -304,11 +305,7 @@ impl ConnectorInner {
                         candidates: fake_candidates(attempt.relay_only()),
                         end: true,
                     });
-                    if let Err(err) = self
-                        .signaling
-                        .send(std::slice::from_ref(&attempt.peer), &attempt.room_id, body)
-                        .await
-                    {
+                    if let Err(err) = attempt.send(body).await {
                         attempt.fail(err);
                     }
                 }
@@ -318,10 +315,7 @@ impl ConnectorInner {
                         reason: ByeReason::TIMEOUT,
                     });
                     // Best effort: the peer's attempt times out anyway.
-                    let _ = self
-                        .signaling
-                        .send(std::slice::from_ref(&attempt.peer), &attempt.room_id, body)
-                        .await;
+                    let _ = attempt.send(body).await;
                 }
                 AnswerOutcome::Ignored => {}
             },
@@ -345,6 +339,7 @@ impl ConnectorInner {
         session_id: SessionId,
         room_id: RoomId,
         peer: DeviceTarget,
+        master_key: MasterKey,
         relay_only: bool,
     ) -> Arc<AttemptShared> {
         let shared = &self.network.shared;
@@ -357,6 +352,7 @@ impl ConnectorInner {
             room_id,
             me: self.me.clone(),
             peer,
+            master_key,
             clock: shared.clock.clone(),
             signaling: self.signaling.clone(),
             state: Mutex::new(AttemptState {
@@ -416,6 +412,7 @@ impl Connector for FakeConnector {
             session_id.clone(),
             request.room_id.clone(),
             request.peer.clone(),
+            request.master_key.clone(),
             request.relay_only,
         );
         let body = SignalBody::Offer(SessionDescription {
@@ -424,28 +421,24 @@ impl Connector for FakeConnector {
             nonce,
             relay_only: request.relay_only,
         });
-        let sent = match inner
-            .signaling
-            .send(std::slice::from_ref(&request.peer), &request.room_id, body)
-            .await
-        {
-            Ok(sent) if !sent.report.failed.contains(&request.peer) => sent,
-            Ok(_) => {
-                inner.forget(&session_id);
-                attempt.fail(unreachable(&request.peer));
-                return Err(unreachable(&request.peer));
-            }
+        let sent = match attempt.send(body).await {
+            Ok(sent) => sent,
             Err(err) => {
                 inner.forget(&session_id);
                 attempt.fail(err.clone());
                 return Err(err);
             }
         };
-        attempt.lock().answer_deadline = sent.signal.expires;
+        attempt.lock().answer_deadline = sent.expires;
         Ok(attempt)
     }
 
-    async fn accept(&self, offer: &IncomingSignal, relay_only: bool) -> Result<Arc<dyn ConnectAttempt>> {
+    async fn accept(
+        &self,
+        offer: &IncomingSignal,
+        master_key: &MasterKey,
+        relay_only: bool,
+    ) -> Result<Arc<dyn ConnectAttempt>> {
         let SignalBody::Offer(description) = &offer.signal.body else {
             return Err(UsirError::invalid_input("only an offer can be accepted"));
         };
@@ -454,13 +447,12 @@ impl Connector for FakeConnector {
             return Err(UsirError::invalid_input("this offer was accepted already"));
         }
         let relay_only = relay_only || description.relay_only;
-        let peer = offer.sender_target();
-        let room_id = offer.signal.room_id.clone();
         let attempt = inner.new_attempt(
             Role::Answerer,
             description.session_id.clone(),
-            room_id.clone(),
-            peer.clone(),
+            offer.signal.room_id.clone(),
+            offer.sender_target(),
+            master_key.clone(),
             relay_only,
         );
         let shared = &inner.network.shared;
@@ -476,15 +468,11 @@ impl Connector for FakeConnector {
             end: true,
         });
         for body in [answer, candidates] {
-            let result = inner.signaling.send(std::slice::from_ref(&peer), &room_id, body).await;
-            let err = match result {
-                Ok(sent) if !sent.report.failed.contains(&peer) => continue,
-                Ok(_) => unreachable(&peer),
-                Err(err) => err,
-            };
-            inner.forget(&description.session_id);
-            attempt.fail(err.clone());
-            return Err(err);
+            if let Err(err) = attempt.send(body).await {
+                inner.forget(&description.session_id);
+                attempt.fail(err.clone());
+                return Err(err);
+            }
         }
         Ok(attempt)
     }
@@ -523,6 +511,9 @@ struct AttemptShared {
     room_id: RoomId,
     me: DeviceTarget,
     peer: DeviceTarget,
+    /// The peer's registered master key: only a device it vouches for gets
+    /// a signal of this attempt.
+    master_key: MasterKey,
     clock: Arc<dyn Clock>,
     signaling: Arc<dyn Signaling>,
     state: Mutex<AttemptState>,
@@ -602,6 +593,17 @@ impl AttemptShared {
 
     fn relay_only(&self) -> bool {
         self.lock().relay_only
+    }
+
+    /// Sends `body` to the peer; fails when the peer's device does not get
+    /// it.
+    async fn send(&self, body: SignalBody) -> Result<Signal> {
+        let peer = std::slice::from_ref(&self.peer);
+        let sent = self.signaling.send(peer, &self.master_key, &self.room_id, body).await?;
+        if sent.report.failed.contains(&self.peer) {
+            return Err(unreachable(&self.peer));
+        }
+        Ok(sent.signal)
     }
 
     fn on_answer(&self, relay_only: bool) -> AnswerOutcome {
@@ -719,10 +721,7 @@ impl ConnectAttempt for AttemptShared {
                 reason,
             });
             // Best effort: the peer's attempt times out anyway.
-            let _ = self
-                .signaling
-                .send(std::slice::from_ref(&self.peer), &self.room_id, body)
-                .await;
+            let _ = self.send(body).await;
         }
     }
 

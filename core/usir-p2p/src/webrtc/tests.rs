@@ -12,7 +12,7 @@ use std::pin::pin;
 use futures::future::{Either, select};
 use usir_testkit::clock::ManualClock;
 use usir_testkit::platform::SeededRng;
-use usir_testkit::signaling::{FakeSignaling, FakeSignalingNetwork, SentRecord};
+use usir_testkit::signaling::{FakeSignaling, FakeSignalingNetwork, SentRecord, fake_master_key};
 use usir_types::error::codes as common_codes;
 use usir_types::signaling::{Candidates, SignalingConfig};
 use usir_types::transport::MAX_FRAME_LEN;
@@ -56,6 +56,7 @@ fn request(peer: &DeviceTarget, relay_only: bool) -> ConnectRequest {
     ConnectRequest {
         room_id: room(),
         peer: peer.clone(),
+        master_key: fake_master_key(&peer.user_id),
         relay_only,
     }
 }
@@ -183,7 +184,12 @@ async fn connected(pair: &mut Pair) -> (Arc<dyn ConnectAttempt>, Arc<dyn Connect
         .await
         .expect("the offer goes out");
     let offer = pair.bob.next_offer().await;
-    let answering = pair.bob.connector.accept(&offer, false).await.expect("bob answers");
+    let answering = pair
+        .bob
+        .connector
+        .accept(&offer, &fake_master_key(&offer.sender), false)
+        .await
+        .expect("bob answers");
     (calling, answering)
 }
 
@@ -295,7 +301,12 @@ async fn an_offer_nobody_answers_expires_and_a_late_answer_gets_a_bye() {
     );
 
     // Bob's app answers it anyway (the offer is still fresh for bob).
-    let answering = pair.bob.connector.accept(&offer, false).await.unwrap();
+    let answering = pair
+        .bob
+        .connector
+        .accept(&offer, &fake_master_key(&offer.sender), false)
+        .await
+        .unwrap();
     let left = error_of(within(10, answering.connected()).await);
     assert_eq!(left.code, codes::PEER_LEFT);
     assert!(left.message.contains("timeout"), "{}", left.message);
@@ -371,7 +382,12 @@ async fn relays_only_without_a_relay_fail_at_once() {
         .await
         .unwrap();
     let offer = pair.bob.next_offer().await;
-    let refused = error_of(pair.bob.connector.accept(&offer, true).await);
+    let refused = error_of(
+        pair.bob
+            .connector
+            .accept(&offer, &fake_master_key(&offer.sender), true)
+            .await,
+    );
     assert_eq!(refused.code, codes::CONNECT_FAILED);
     let left = error_of(within(10, calling.connected()).await);
     assert_eq!(left.code, codes::PEER_LEFT);
@@ -385,7 +401,11 @@ async fn when_the_peer_asks_for_relays_only_the_caller_sends_no_direct_candidate
     let mut bob = Phone::with_servers(&network, &clock, target("bob", "PHONE"), 2, vec![silent_relay()]);
     let calling = alice.connector.connect(request(&bob.device, false)).await.unwrap();
     let offer = bob.next_offer().await;
-    let answering = bob.connector.accept(&offer, true).await.unwrap();
+    let answering = bob
+        .connector
+        .accept(&offer, &fake_master_key(&offer.sender), true)
+        .await
+        .unwrap();
     within(10, calling.answered()).await.unwrap();
     // Host candidates would have been gathered within milliseconds.
     pause(Duration::from_millis(1500)).await;
@@ -406,7 +426,11 @@ async fn a_caller_without_a_relay_gives_up_when_the_peer_asks_for_relays_only() 
     let mut bob = Phone::with_servers(&network, &clock, target("bob", "PHONE"), 2, vec![silent_relay()]);
     let calling = alice.connector.connect(request(&bob.device, false)).await.unwrap();
     let offer = bob.next_offer().await;
-    let answering = bob.connector.accept(&offer, true).await.unwrap();
+    let answering = bob
+        .connector
+        .accept(&offer, &fake_master_key(&offer.sender), true)
+        .await
+        .unwrap();
     let failed = error_of(within(10, calling.connected()).await);
     assert_eq!(failed.code, codes::CONNECT_FAILED, "{failed:?}");
     let left = error_of(within(10, answering.connected()).await);
@@ -447,7 +471,11 @@ async fn a_changed_nonce_fails_the_handshake_on_both_sides() {
     );
     let calling = alice.connect(request(&bob.device, false)).await.unwrap();
     let offer = bob.next_offer().await;
-    let answering = bob.connector.accept(&offer, false).await.unwrap();
+    let answering = bob
+        .connector
+        .accept(&offer, &fake_master_key(&offer.sender), false)
+        .await
+        .unwrap();
     for attempt in [&calling, &answering] {
         let err = error_of(within(15, attempt.connected()).await);
         assert_eq!(err.code, codes::CONNECT_FAILED, "{err:?}");
@@ -486,7 +514,11 @@ async fn a_changed_certificate_fingerprint_keeps_the_channel_from_coming_up() {
     );
     let calling = alice.connect(request(&bob.device, false)).await.unwrap();
     let offer = bob.next_offer().await;
-    let answering = bob.connector.accept(&offer, false).await.unwrap();
+    let answering = bob
+        .connector
+        .accept(&offer, &fake_master_key(&offer.sender), false)
+        .await
+        .unwrap();
     // On loopback a channel is up well within a second; this one never
     // comes up. (webrtc-rs reports the refused certificate only after its
     // handshake retransmissions, about 24 seconds; the lifetime of the
@@ -507,16 +539,54 @@ impl Signaling for Tampering {
     async fn send(
         &self,
         targets: &[DeviceTarget],
+        signed_by: &MasterKey,
         room: &RoomId,
         mut body: SignalBody,
     ) -> Result<usir_types::signaling::SentSignal> {
         (self.1)(&mut body);
-        self.0.send(targets, room, body).await
+        self.0.send(targets, signed_by, room, body).await
     }
 
     fn subscribe(&self) -> BoxStream<'static, IncomingSignal> {
         self.0.subscribe()
     }
+}
+
+/// Every signal of an attempt names the peer's registered master key: a
+/// server that shows its own phone under the ID of the peer's gets no offer,
+/// no answer and no candidates to read.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn phones_of_another_identity_get_no_signals() {
+    let mut pair = pair();
+    let another = MasterKey::new("fakemasterkey-another");
+    let calling = pair
+        .alice
+        .connector
+        .connect(request(&pair.bob.device, false))
+        .await
+        .unwrap();
+    let offer = pair.bob.next_offer().await;
+    pair.network.set_master_key(&pair.alice.device.user_id, another.clone());
+    let registered = fake_master_key(&offer.sender);
+    let refused = pair.bob.connector.accept(&offer, &registered, false).await;
+    assert_eq!(error_of(refused).code, codes::UNREACHABLE);
+
+    // Bob registered alice's new identity, but alice's phone still knows
+    // bob by the one he had when it called.
+    pair.network.set_master_key(&pair.bob.device.user_id, another.clone());
+    let answering = pair.bob.connector.accept(&offer, &another, false).await.unwrap();
+    let failed = error_of(within(10, calling.connected()).await);
+    assert_eq!(failed.code, codes::UNREACHABLE);
+    let refused = pair.alice.connector.connect(request(&pair.bob.device, false)).await;
+    assert_eq!(error_of(refused).code, codes::UNREACHABLE);
+    let sent = pair.network.sent();
+    assert!(
+        sent.iter()
+            .filter(|record| record.from == pair.alice.device)
+            .all(|record| record.signal == offer.signal),
+        "nothing but the offer left alice's phone: {sent:?}"
+    );
+    answering.cancel(ByeReason::CANCELLED).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -536,18 +606,41 @@ async fn only_offers_can_be_accepted_and_only_once() {
         end: true,
     });
     assert_eq!(
-        error_of(pair.bob.connector.accept(&not_an_offer, false).await).code,
+        error_of(
+            pair.bob
+                .connector
+                .accept(&not_an_offer, &fake_master_key(&offer.sender), false)
+                .await
+        )
+        .code,
         common_codes::INVALID_INPUT
     );
-    let answering = pair.bob.connector.accept(&offer, false).await.unwrap();
+    let answering = pair
+        .bob
+        .connector
+        .accept(&offer, &fake_master_key(&offer.sender), false)
+        .await
+        .unwrap();
     assert_eq!(
-        error_of(pair.bob.connector.accept(&offer, false).await).code,
+        error_of(
+            pair.bob
+                .connector
+                .accept(&offer, &fake_master_key(&offer.sender), false)
+                .await
+        )
+        .code,
         common_codes::INVALID_INPUT
     );
     within(10, answering.connected()).await.unwrap();
     // Also once the attempt is over, say for an offer delivered twice.
     assert_eq!(
-        error_of(pair.bob.connector.accept(&offer, false).await).code,
+        error_of(
+            pair.bob
+                .connector
+                .accept(&offer, &fake_master_key(&offer.sender), false)
+                .await
+        )
+        .code,
         common_codes::INVALID_INPUT
     );
 }

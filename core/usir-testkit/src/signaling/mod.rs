@@ -5,14 +5,15 @@
 //! [`FakeSignalingNetwork`] stands for the homeservers' to-device inboxes:
 //! every device gets a [`FakeSignaling`] with [`FakeSignalingNetwork::device`],
 //! and what one sends reaches the others' subscriptions. Like the real
-//! implementation it stamps what it sends and drops what is malformed or not
-//! fresh when it arrives; unlike it, it does not encrypt and knows nothing
-//! about cross-signing.
+//! implementation it stamps what it sends, drops what is malformed or not
+//! fresh when it arrives, and gives nothing to a device when the sender
+//! expects another master key than its account's ([`fake_master_key`]);
+//! unlike it, it does not encrypt.
 //!
 //! The test controls are what the network and the phones can do to
 //! signaling: delay it, lose some of it, keep a device offline so its
 //! messages pile up as on a real server (and arrive, mostly stale, once it is
-//! back), and set a device's clock off.
+//! back), set a device's clock off, and give an account another identity.
 
 use std::collections::{HashMap, VecDeque};
 use std::pin::pin;
@@ -23,9 +24,15 @@ use async_trait::async_trait;
 use futures::future::{Either, select};
 use futures::stream::{self, BoxStream, StreamExt};
 use tokio::sync::Notify;
-use usir_types::matrix::{DeviceTarget, ToDeviceReport};
+use usir_types::matrix::{DeviceTarget, ToDeviceReport, target_account};
 use usir_types::signaling::{IncomingSignal, SentSignal, Signal, SignalBody, Signaling, SignalingConfig};
-use usir_types::{Clock, Result, RoomId, Timestamp};
+use usir_types::{Clock, MasterKey, Result, RoomId, Timestamp, UserId};
+
+/// The master key that `user` has on every [`FakeSignalingNetwork`] until
+/// [`FakeSignalingNetwork::set_master_key`] gives it another one.
+pub fn fake_master_key(user: &UserId) -> MasterKey {
+    MasterKey::new(format!("fakemasterkey-{user}"))
+}
 
 /// One message sent through a [`FakeSignalingNetwork`], for assertions.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -59,6 +66,8 @@ struct Shared {
 
 struct State {
     devices: HashMap<DeviceTarget, Device>,
+    /// The accounts whose master key is not [`fake_master_key`]'s.
+    master_keys: HashMap<UserId, MasterKey>,
     delay: Duration,
     filter: Option<Filter>,
     log: Vec<SentRecord>,
@@ -103,6 +112,7 @@ impl FakeSignalingNetwork {
             shared: Arc::new(Shared {
                 state: Mutex::new(State {
                     devices: HashMap::new(),
+                    master_keys: HashMap::new(),
                     delay: Duration::ZERO,
                     filter: None,
                     log: Vec::new(),
@@ -143,6 +153,13 @@ impl FakeSignalingNetwork {
         self.shared.changed.notify_waiters();
     }
 
+    /// The identity of `user` is another one from now on, with the master
+    /// key `master_key`, and vouches for all of the account's devices: the
+    /// account set up new keys, or its server shows an impostor's.
+    pub fn set_master_key(&self, user: &UserId, master_key: MasterKey) {
+        self.shared.lock().master_keys.insert(user.clone(), master_key);
+    }
+
     /// How long messages sent from now on take to arrive.
     pub fn set_delay(&self, delay: Duration) {
         self.shared.lock().delay = delay;
@@ -175,6 +192,18 @@ impl FakeSignalingNetwork {
     /// The configuration of the network.
     pub fn config(&self) -> SignalingConfig {
         self.shared.config
+    }
+}
+
+impl State {
+    /// Whether `target` is a device here whose account has the master key
+    /// `signed_by`.
+    fn knows(&self, target: &DeviceTarget, signed_by: &MasterKey) -> bool {
+        let current = match self.master_keys.get(&target.user_id) {
+            Some(master_key) => master_key == signed_by,
+            None => fake_master_key(&target.user_id) == *signed_by,
+        };
+        current && self.devices.contains_key(target)
     }
 }
 
@@ -238,7 +267,14 @@ impl FakeSignaling {
 
 #[async_trait]
 impl Signaling for FakeSignaling {
-    async fn send(&self, targets: &[DeviceTarget], room: &RoomId, body: SignalBody) -> Result<SentSignal> {
+    async fn send(
+        &self,
+        targets: &[DeviceTarget],
+        signed_by: &MasterKey,
+        room: &RoomId,
+        body: SignalBody,
+    ) -> Result<SentSignal> {
+        target_account(targets)?;
         let shared = &self.network.shared;
         let signal = {
             let mut state = shared.lock();
@@ -248,7 +284,7 @@ impl Signaling for FakeSignaling {
             let mut report = ToDeviceReport::default();
             let due = now.saturating_add(state.delay);
             for target in targets {
-                if !state.devices.contains_key(target) {
+                if !state.knows(target, signed_by) {
                     report.failed.push(target.clone());
                     continue;
                 }
@@ -325,7 +361,7 @@ impl Signaling for FakeSignaling {
 mod tests {
     use futures::FutureExt;
     use usir_types::signaling::{HandshakeNonce, SessionDescription, SessionId};
-    use usir_types::{DeviceId, UserId};
+    use usir_types::{DeviceId, ErrorKind};
 
     use super::*;
     use crate::clock::ManualClock;
@@ -340,6 +376,10 @@ mod tests {
 
     fn room() -> RoomId {
         RoomId::new("!dm:hs1.usir.test")
+    }
+
+    fn key_of(phone: &FakeSignaling) -> MasterKey {
+        fake_master_key(&phone.device().user_id)
     }
 
     fn offer(clock: &ManualClock) -> SignalBody {
@@ -379,7 +419,7 @@ mod tests {
         let mut second = s.bob.subscribe();
         let sent = s
             .alice
-            .send(&[s.bob.device().clone()], &room(), offer(&s.clock))
+            .send(&[s.bob.device().clone()], &key_of(&s.bob), &room(), offer(&s.clock))
             .await
             .unwrap();
         assert!(sent.report.failed.is_empty());
@@ -397,13 +437,13 @@ mod tests {
     async fn a_subscription_only_gets_what_arrives_after_it() {
         let s = setup();
         s.alice
-            .send(&[s.bob.device().clone()], &room(), SignalBody::Watch)
+            .send(&[s.bob.device().clone()], &key_of(&s.bob), &room(), SignalBody::Watch)
             .await
             .unwrap();
         let mut late = s.bob.subscribe();
         assert!(late.next().now_or_never().is_none());
         s.alice
-            .send(&[s.bob.device().clone()], &room(), SignalBody::Online)
+            .send(&[s.bob.device().clone()], &key_of(&s.bob), &room(), SignalBody::Online)
             .await
             .unwrap();
         assert_eq!(late.next().await.unwrap().signal.body, SignalBody::Online);
@@ -412,13 +452,41 @@ mod tests {
     #[tokio::test]
     async fn unknown_devices_fail() {
         let s = setup();
-        let stranger = target("carol", "C1");
+        let mut bob = s.bob.subscribe();
+        let unknown = target("bob", "B2");
+        let targets = [unknown.clone(), s.bob.device().clone()];
         let sent = s
             .alice
-            .send(&[stranger.clone(), s.bob.device().clone()], &room(), SignalBody::Watch)
+            .send(&targets, &key_of(&s.bob), &room(), SignalBody::Watch)
             .await
             .unwrap();
-        assert_eq!(sent.report.failed, vec![stranger]);
+        assert_eq!(sent.report.failed, vec![unknown]);
+        assert_eq!(bob.next().await.unwrap().signal, sent.signal);
+        let two_accounts = [s.bob.device().clone(), s.alice.device().clone()];
+        let err = s
+            .alice
+            .send(&two_accounts, &key_of(&s.bob), &room(), SignalBody::Watch)
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind, ErrorKind::InvalidInput);
+    }
+
+    #[tokio::test]
+    async fn accounts_with_another_master_key_get_nothing() {
+        let s = setup();
+        let mut bob = s.bob.subscribe();
+        let new_key = MasterKey::new("fakemasterkey-another");
+        s.network.set_master_key(&s.bob.device().user_id, new_key.clone());
+        for (signed_by, failed) in [(key_of(&s.bob), true), (new_key, false)] {
+            let sent = s
+                .alice
+                .send(&[s.bob.device().clone()], &signed_by, &room(), SignalBody::Watch)
+                .await
+                .unwrap();
+            assert_eq!(sent.report.failed.contains(s.bob.device()), failed);
+            assert_eq!(bob.next().now_or_never().is_none(), failed);
+        }
+        assert_eq!(s.network.sent().len(), 1, "what nobody gets is not in the log");
     }
 
     #[tokio::test]
@@ -427,7 +495,7 @@ mod tests {
         s.network.set_delay(Duration::from_millis(400));
         let mut bob = s.bob.subscribe();
         s.alice
-            .send(&[s.bob.device().clone()], &room(), SignalBody::Watch)
+            .send(&[s.bob.device().clone()], &key_of(&s.bob), &room(), SignalBody::Watch)
             .await
             .unwrap();
         let mut next = bob.next();
@@ -444,11 +512,11 @@ mod tests {
         let mut bob = s.bob.subscribe();
         s.network.set_online(s.bob.device(), false);
         s.alice
-            .send(&[s.bob.device().clone()], &room(), offer(&s.clock))
+            .send(&[s.bob.device().clone()], &key_of(&s.bob), &room(), offer(&s.clock))
             .await
             .unwrap();
         s.alice
-            .send(&[s.bob.device().clone()], &room(), SignalBody::Watch)
+            .send(&[s.bob.device().clone()], &key_of(&s.bob), &room(), SignalBody::Watch)
             .await
             .unwrap();
         s.clock.advance(Duration::from_secs(60));
@@ -468,7 +536,7 @@ mod tests {
         // it arrives, by more than the 30 s tolerance.
         s.network.set_clock_offset(s.alice.device(), -41_000);
         s.alice
-            .send(&[s.bob.device().clone()], &room(), offer(&s.clock))
+            .send(&[s.bob.device().clone()], &key_of(&s.bob), &room(), offer(&s.clock))
             .await
             .unwrap();
         assert!(bob.next().now_or_never().is_none());
@@ -476,7 +544,7 @@ mod tests {
         s.network.set_clock_offset(s.alice.device(), -20_000);
         let sent = s
             .alice
-            .send(&[s.bob.device().clone()], &room(), offer(&s.clock))
+            .send(&[s.bob.device().clone()], &key_of(&s.bob), &room(), offer(&s.clock))
             .await
             .unwrap();
         assert_eq!(sent.signal.sent, s.clock.now() - Duration::from_secs(20));
@@ -490,11 +558,11 @@ mod tests {
         s.network
             .set_filter(|record| !matches!(record.signal.body, SignalBody::Watch));
         s.alice
-            .send(&[s.bob.device().clone()], &room(), SignalBody::Watch)
+            .send(&[s.bob.device().clone()], &key_of(&s.bob), &room(), SignalBody::Watch)
             .await
             .unwrap();
         s.alice
-            .send(&[s.bob.device().clone()], &room(), SignalBody::Online)
+            .send(&[s.bob.device().clone()], &key_of(&s.bob), &room(), SignalBody::Online)
             .await
             .unwrap();
         assert_eq!(bob.next().await.unwrap().signal.body, SignalBody::Online);
@@ -502,7 +570,7 @@ mod tests {
         assert_eq!(passed, [false, true]);
         s.network.clear_filter();
         s.alice
-            .send(&[s.bob.device().clone()], &room(), SignalBody::Watch)
+            .send(&[s.bob.device().clone()], &key_of(&s.bob), &room(), SignalBody::Watch)
             .await
             .unwrap();
         assert_eq!(bob.next().await.unwrap().signal.body, SignalBody::Watch);
@@ -514,12 +582,12 @@ mod tests {
         let mut bob = s.bob.subscribe();
         s.network.set_delay(Duration::from_secs(1));
         s.alice
-            .send(&[s.bob.device().clone()], &room(), SignalBody::Watch)
+            .send(&[s.bob.device().clone()], &key_of(&s.bob), &room(), SignalBody::Watch)
             .await
             .unwrap();
         s.network.set_delay(Duration::ZERO);
         s.alice
-            .send(&[s.bob.device().clone()], &room(), SignalBody::Online)
+            .send(&[s.bob.device().clone()], &key_of(&s.bob), &room(), SignalBody::Online)
             .await
             .unwrap();
         assert!(bob.next().now_or_never().is_none(), "the second waits for the first");

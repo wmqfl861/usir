@@ -42,7 +42,7 @@ use zeroize::{Zeroize, ZeroizeOnDrop};
 
 use crate::ids::string_id;
 use crate::matrix::{DeviceTarget, ToDeviceReport};
-use crate::{DeviceId, Result, Rng, RoomId, Timestamp, UserId};
+use crate::{DeviceId, MasterKey, Result, Rng, RoomId, Timestamp, UserId};
 
 /// The to-device event types of signaling (C4, third group).
 pub mod event_types {
@@ -457,7 +457,7 @@ impl IncomingSignal {
 pub struct SentSignal {
     /// The signal as sent, with its times.
     pub signal: Signal,
-    /// The targets it could not be encrypted for.
+    /// The targets that did not get it.
     pub report: ToDeviceReport,
 }
 
@@ -465,9 +465,21 @@ pub struct SentSignal {
 #[async_trait]
 pub trait Signaling: Send + Sync {
     /// Sends `body` about the direct chat `room` to each of `targets`,
-    /// stamped with the current time and valid for as long as the
-    /// configuration says for its type. Always end-to-end encrypted.
-    async fn send(&self, targets: &[DeviceTarget], room: &RoomId, body: SignalBody) -> Result<SentSignal>;
+    /// devices of the peer, stamped with the current time and valid for as
+    /// long as the configuration says for its type. Always end-to-end
+    /// encrypted, and only for devices that the identity with the master key
+    /// `signed_by`, the peer's registered one, signed; the others are in the
+    /// report ([`MatrixGateway::send_to_device`]). A signal tells who is
+    /// online, and an offer or its candidates the phone's addresses.
+    ///
+    /// [`MatrixGateway::send_to_device`]: crate::MatrixGateway::send_to_device
+    async fn send(
+        &self,
+        targets: &[DeviceTarget],
+        signed_by: &MasterKey,
+        room: &RoomId,
+        body: SignalBody,
+    ) -> Result<SentSignal>;
 
     /// The signals that arrive from now on: well-formed and fresh when they
     /// arrive, from any account. Every subscriber gets the same signals.

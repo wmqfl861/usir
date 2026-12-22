@@ -201,6 +201,7 @@ macro_rules! matrix_conformance_tests {
             encrypted_room_messages_both_ways,
             encrypted_to_device_messages_both_ways,
             to_device_to_unknown_devices_fails,
+            to_device_messages_need_the_identitys_signature,
             only_listed_to_device_types_come_unencrypted,
             state_events_and_room_account_data,
             leaving_is_seen_by_members,
@@ -711,9 +712,10 @@ pub async fn encrypted_to_device_messages_both_ways(harness: &dyn MatrixHarness)
             .iter()
             .find(|d| d.device_id == to.device_id())
             .expect("the peer's device is listed");
+        let key = master_key_of(from, to).await;
         assert_eq!(
-            device.signed_by,
-            Some(master_key_of(from, to).await),
+            device.signed_by.as_ref(),
+            Some(&key),
             "the peer's identity vouches for its device"
         );
 
@@ -724,7 +726,7 @@ pub async fn encrypted_to_device_messages_both_ways(harness: &dyn MatrixHarness)
         let text = format!("to-device ping number {n}");
         let report = from
             .matrix
-            .send_to_device("org.usir.test.ping", &[target], json!({ "n": n, "text": text }))
+            .send_to_device("org.usir.test.ping", &[target], &key, json!({ "n": n, "text": text }))
             .await
             .expect("send to-device");
         assert!(report.failed.is_empty(), "{:?}", report.failed);
@@ -744,19 +746,87 @@ pub async fn encrypted_to_device_messages_both_ways(harness: &dyn MatrixHarness)
 /// A to-device message to a device that does not exist is reported, not
 /// sent.
 pub async fn to_device_to_unknown_devices_fails(harness: &dyn MatrixHarness) {
-    let alice = harness.new_account().await;
-    let bob = harness.new_account().await;
-    alice.crypto.bootstrap_cross_signing().await.expect("set up");
+    let alice = cross_signed_account(harness).await;
+    let bob = cross_signed_account(harness).await;
+    let key = master_key_of(&alice, &bob).await;
     let target = DeviceTarget {
         user_id: bob.user_id.clone(),
         device_id: DeviceId::new("NOSUCHDEVICE"),
     };
     let report = alice
         .matrix
-        .send_to_device("org.usir.test.ping", std::slice::from_ref(&target), json!({}))
+        .send_to_device("org.usir.test.ping", std::slice::from_ref(&target), &key, json!({}))
         .await
         .expect("send to-device");
     assert_eq!(report.failed, [target]);
+}
+
+/// A to-device message goes only to devices that the identity with the
+/// named master key signed: to nobody when the account has another one, not
+/// to a device the identity did not sign, and to the account's own other
+/// device with its own key. Devices of two accounts are never one target.
+pub async fn to_device_messages_need_the_identitys_signature(harness: &dyn MatrixHarness) {
+    let ping = "org.usir.test.ping";
+    let alice = cross_signed_account(harness).await;
+    let secret = new_recovery_key(&alice);
+    alice.crypto.enable_recovery(&secret).await.expect("enable recovery");
+    let tablet = harness.new_device(&alice).await;
+    tablet.crypto.recover(&secret).await.expect("the tablet is signed");
+    let bob = cross_signed_account(harness).await;
+    let unsigned = harness.new_device(&bob).await;
+    let own_key = master_key_of(&bob, &alice).await;
+    let bobs_key = master_key_of(&alice, &bob).await;
+    let of = |account: &TestAccount| DeviceTarget {
+        user_id: account.user_id.clone(),
+        device_id: account.device_id(),
+    };
+    // What reaches nobody comes first, so that each device's first ping is
+    // the one it may get.
+    let refused = [
+        ("another key", vec![of(&bob)], &own_key, vec![of(&bob)]),
+        ("another key", vec![of(&tablet)], &bobs_key, vec![of(&tablet)]),
+        ("not signed", vec![of(&unsigned)], &bobs_key, vec![of(&unsigned)]),
+    ];
+    for (why, targets, signed_by, failed) in refused {
+        let report = alice
+            .matrix
+            .send_to_device(ping, &targets, signed_by, json!({ "why": why }))
+            .await
+            .expect("send to-device");
+        assert_eq!(report.failed, failed, "{why}");
+    }
+    let mixed = [of(&bob), of(&tablet)];
+    let err = alice
+        .matrix
+        .send_to_device(ping, &mixed, &bobs_key, json!({ "why": "two accounts" }))
+        .await
+        .expect_err("devices of two accounts");
+    assert_eq!(err.kind, ErrorKind::InvalidInput);
+    let report = alice
+        .matrix
+        .send_to_device(ping, &[], &bobs_key, json!({}))
+        .await
+        .expect("nobody to send to");
+    assert_eq!(report.failed, []);
+
+    let both = [of(&unsigned), of(&bob)];
+    let report = alice
+        .matrix
+        .send_to_device(ping, &both, &bobs_key, json!({ "why": "bob's phone" }))
+        .await
+        .expect("send to bob's devices");
+    assert_eq!(report.failed, [of(&unsigned)]);
+    let report = alice
+        .matrix
+        .send_to_device(ping, &[of(&tablet)], &own_key, json!({ "why": "the own tablet" }))
+        .await
+        .expect("send to the own device");
+    assert_eq!(report.failed, []);
+    for (reader, why) in [(&bob, "bob's phone"), (&tablet, "the own tablet")] {
+        let got = sync_until(harness, reader, why, |item| to_device(item, ping)).await;
+        assert_eq!(got.content["why"], why);
+        assert_eq!(got.sender_device, Some(alice.device_id()));
+    }
 }
 
 /// Unencrypted to-device messages reach callers only for the types in
@@ -777,10 +847,16 @@ pub async fn only_listed_to_device_types_come_unencrypted(harness: &dyn MatrixHa
         user_id: alice.user_id.clone(),
         device_id: alice.device_id(),
     };
+    let key = master_key_of(&bob, &alice).await;
     for (event_type, n) in [(closed, 3), ("org.usir.test.ping", 4)] {
         let report = bob
             .matrix
-            .send_to_device(event_type, std::slice::from_ref(&target), json!({ "v": 1, "n": n }))
+            .send_to_device(
+                event_type,
+                std::slice::from_ref(&target),
+                &key,
+                json!({ "v": 1, "n": n }),
+            )
             .await
             .expect("send encrypted");
         assert!(report.failed.is_empty(), "{:?}", report.failed);
