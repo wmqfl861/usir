@@ -14,8 +14,6 @@ the defaults back at the end; nothing else should run on the environment meanwhi
 from __future__ import annotations
 
 import time
-import urllib.error
-import urllib.request
 from collections.abc import Iterator
 from typing import Any
 
@@ -30,10 +28,13 @@ from harness import (
     SETTINGS,
     Homeserver,
     User,
+    downloadable,
     now_ms,
+    post_file,
     q,
     set_tunables,
     sql,
+    usage,
     wait_for,
 )
 
@@ -162,67 +163,12 @@ def test_each_server_purges_by_its_range_and_paging_back_brings_nothing_back(
 # -- verification 06: files ---------------------------------------------------------------
 
 
-def media_call(user: User, method: str, path: str, data: bytes | None = None) -> tuple[int, bytes]:
-    headers = {"Authorization": f"Bearer {user.token}"}
-    if data is not None:
-        headers["Content-Type"] = "application/octet-stream"
-    request = urllib.request.Request(  # noqa: S310 - always http://127.0.0.1
-        user.server.base + path, data=data, method=method, headers=headers
-    )
-    try:
-        with urllib.request.urlopen(request, timeout=60) as response:  # noqa: S310
-            return response.status, response.read()
-    except urllib.error.HTTPError as e:
-        return e.code, e.read()
-
-
-def post_file(user: User, space_id: str, room_id: str, key: str, data: bytes) -> str:
-    """Reserve, declare, upload, send and confirm a file; returns its address."""
-    mxc = str(user.ok("POST", "/_matrix/media/v1/create", {})["content_uri"])
-    claim = user.ok(
-        "POST",
-        "/_usir/client/v1/media/declare",
-        {
-            "v": 1,
-            "mxc_uri": mxc,
-            "kind": "community",
-            "community": {"space_id": space_id},
-            "channel_key": key,
-            "size": len(data),
-        },
-    )
-    media_id = mxc.rsplit("/", 1)[1]
-    path = f"/_matrix/media/v3/upload/{user.server.name}/{q(media_id)}"
-    status, answer = media_call(user, "PUT", path, data)
-    assert status == 200, answer
-    user._txn += 1
-    sent = user.ok(
-        "PUT",
-        f"/_matrix/client/v3/rooms/{q(room_id)}/send/m.room.message/f{time.monotonic_ns()}",
-        {"msgtype": "m.file", "body": "file.bin", "url": mxc},
-    )
-    body = {"v": 1, "claim_id": claim["claim_id"], "room_id": room_id, **sent}
-    user.ok("POST", "/_usir/client/v1/media/confirm", body)
-    return mxc
-
-
-def downloadable(user: User, mxc: str) -> bool:
-    server_name, media_id = mxc.removeprefix("mxc://").split("/", 1)
-    path = f"/_matrix/client/v1/media/download/{server_name}/{q(media_id)}"
-    return media_call(user, "GET", path)[0] == 200
-
-
-def usage(user: User, space_id: str) -> tuple[int, int]:
-    answer = user.ok("GET", f"/_usir/client/v1/media/usage?space_id={q(space_id)}")
-    return answer["account"]["used_bytes"], answer["community"]["used_bytes"]
-
-
 def test_files_of_chat_channels_expire_with_them_on_the_uploaders_server(stamp: str) -> None:
     _, space_id, channels = community(stamp, retention_days=20)
     member = HS2.login(f"poster{stamp}")
     join_everything(member, space_id, channels)
-    chat = post_file(member, space_id, channels["general"], "general", b"c" * 1000)
-    kept = post_file(member, space_id, channels["files"], "files", b"f" * 2000)
+    chat = post_file(member, space_id, channels["general"], "general", b"c" * 1000).mxc
+    kept = post_file(member, space_id, channels["files"], "files", b"f" * 2000).mxc
     assert usage(member, space_id) == (3000, 3000)  # counted per community on hs2
     posted = time.monotonic()
     # hs2 keeps the channel's messages for 3 days, so the file goes with them.
@@ -270,11 +216,7 @@ def test_after_a_transfer_the_old_owner_has_no_rights_left(stamp: str) -> None:
         "dissolve": owner.put_state(space_id, DISSOLVED, "", {"v": 1, "dissolved_ts": now_ms()}),
         "kick": owner.act(space_id, "kick", member.user_id),
         "announce": owner.send_text(channels["announcements"], "still the boss?"),
-        "redact": owner.call(
-            "PUT",
-            f"/_matrix/client/v3/rooms/{q(channels['general'])}/redact/{q(message)}/r{stamp}",
-            {},
-        ),
+        "redact": owner.redact(channels["general"], message),
     }
     assert {name: status for name, (status, _) in refused.items()} == dict.fromkeys(refused, 403)
     # The new owner can do all of it, and a new channel follows the new owner too.
@@ -289,8 +231,7 @@ def test_after_a_transfer_the_old_owner_has_no_rights_left(stamp: str) -> None:
     assert levels(heir, events).get(heir.user_id) == 90
     assert owner.user_id not in levels(heir, events)
     assert heir.send_text(channels["announcements"], "new management")[0] == 200
-    path = f"/_matrix/client/v3/rooms/{q(channels['general'])}/redact/{q(message)}/r{stamp}"
-    assert heir.call("PUT", path, {})[0] == 200
+    assert heir.redact(channels["general"], message)[0] == 200
     assert heir.act(space_id, "kick", owner.user_id)[0] == 200
     status, body = heir.put_state(space_id, DISSOLVED, "", {"v": 1, "dissolved_ts": now_ms()})
     assert status == 200, body
@@ -300,7 +241,7 @@ def test_dissolving_removes_everyone_and_the_other_server_drops_its_copies(stamp
     owner, space_id, channels = community(stamp)
     member = HS2.login(f"leaver{stamp}")
     join_everything(member, space_id, channels)
-    mxc = post_file(member, space_id, channels["files"], "files", b"d" * 500)
+    mxc = post_file(member, space_id, channels["files"], "files", b"d" * 500).mxc
     send(owner, channels["announcements"], f"notice{stamp}")
     rooms = (space_id, *channels.values())
     in_list = ", ".join(f"'{room_id}'" for room_id in rooms)
