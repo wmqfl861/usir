@@ -108,6 +108,13 @@ class Rooms(Protocol):
         """An unencrypted to-device message to every device of ``user_id``, who may be
         on another server and need not share a room with ``sender``."""
 
+    async def servers_in(self, room_id: str) -> set[str]:
+        """The servers with someone joined to the room."""
+
+    def wake(self, server_name: str) -> None:
+        """Have Synapse check in the background whether another server missed events of
+        this one, and send it those (``Reconciler._wake`` says what for)."""
+
 
 def _failed(what: str, e: Exception) -> ActionFailed:
     if isinstance(e, SynapseError):
@@ -139,6 +146,8 @@ class ModuleRooms:
         # a message for another server in the federation outbox, which Synapse keeps
         # retrying until that server takes it.
         self._devices = hs.get_device_message_handler() if hs is not None else None
+        # Nor does it tell which servers are in a room or reach the federation sender.
+        self._hs = hs
 
     def is_mine(self, user_id: str) -> bool:
         return bool(self._api.is_mine(user_id))
@@ -216,3 +225,13 @@ class ModuleRooms:
             )
         except Exception as e:
             raise _failed(f"send {event_type}", e) from e
+
+    async def servers_in(self, room_id: str) -> set[str]:
+        if self._hs is None:
+            return set()
+        state = self._hs.get_storage_controllers().state
+        return set(await state.get_current_hosts_in_room(room_id))
+
+    def wake(self, server_name: str) -> None:
+        if self._hs is not None:
+            self._hs.get_federation_sender().wake_destination(server_name)

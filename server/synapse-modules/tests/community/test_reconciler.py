@@ -391,6 +391,37 @@ def test_a_pass_stopped_half_way_is_completed_after_a_restart() -> None:
     assert channels(restarted, space_id)["late"] == late
 
 
+def test_another_server_is_woken_before_the_first_changes_reach_it() -> None:
+    server = start_server()
+    space_id = server.create_community("owner")
+    rooms = [space_id, *channels(server, space_id).values()]
+    carol, dave, erin = (f"@{name}:hs2.usir.test" for name in ("carol", "dave", "erin"))
+    woken = server.api._hs.federation_sender.woken
+    assert woken == []
+    for user in (carol, dave):  # once is enough
+        for room_id in rooms:
+            server.api.remote(user, user, room_id, "join")
+            server.settle()
+    assert [name for name, _ in woken] == ["hs2.usir.test"]
+
+    # Removals that a restart cut off: the server is woken before the first of them.
+    server.api.remote(carol, carol, space_id, "leave")
+    stored, server = server.api._stored, server.restart()
+    server.settle()
+    assert [server.api.room(r).membership(carol) for r in rooms] == ["leave"] * 4
+    assert server.api._hs.federation_sender.woken == [("hs2.usir.test", stored)]
+
+    # The same when nobody else of that server is left in the space.
+    server.api.remote(dave, dave, space_id, "leave")
+    stored, server = server.api._stored, server.restart()
+    server.settle()
+    assert [server.api.room(r).membership(dave) for r in rooms] == ["leave"] * 4
+    assert server.api._hs.federation_sender.woken == [("hs2.usir.test", stored)]
+    server.api.remote(erin, erin, space_id, "join")
+    server.settle()
+    assert len(server.api._hs.federation_sender.woken) == 1
+
+
 def test_a_failed_action_is_tried_again_once_its_delay_is_over() -> None:
     server = start_server()
     space_id = server.create_community("owner")

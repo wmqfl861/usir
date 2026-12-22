@@ -172,16 +172,46 @@ class FakeDeviceMessageHandler:
                 self.sent.append((sender, message_type, user_id, device_id, content))
 
 
+class FakeFederationSender:
+    """Synapse's ``FederationSender.wake_destination``."""
+
+    def __init__(self, server: RoomServer) -> None:
+        self._server = server
+        #: Every server woken, in order, with how many events were stored by then.
+        self.woken: list[tuple[str, int]] = []
+
+    def wake_destination(self, destination: str) -> None:
+        self.woken.append((destination, self._server._stored))
+
+
+class FakeStateController:
+    """Synapse's ``StateStorageController.get_current_hosts_in_room``."""
+
+    def __init__(self, server: RoomServer) -> None:
+        self._server = server
+
+    async def get_current_hosts_in_room(self, room_id: str) -> set[str]:
+        return {user.split(":", 1)[1] for user in self._server.rooms[room_id].members()}
+
+
 class FakeHomeServer:
     def __init__(self, server: RoomServer) -> None:
         self.member_handler = FakeMemberHandler(server)
         self.device_messages = FakeDeviceMessageHandler()
+        self.federation_sender = FakeFederationSender(server)
+        self.storage_controllers = SimpleNamespace(state=FakeStateController(server))
 
     def get_room_member_handler(self) -> FakeMemberHandler:
         return self.member_handler
 
     def get_device_message_handler(self) -> FakeDeviceMessageHandler:
         return self.device_messages
+
+    def get_federation_sender(self) -> FakeFederationSender:
+        return self.federation_sender
+
+    def get_storage_controllers(self) -> SimpleNamespace:
+        return self.storage_controllers
 
 
 class RoomServer(FakeModuleApi):
