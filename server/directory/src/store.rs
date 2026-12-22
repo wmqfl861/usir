@@ -939,7 +939,7 @@ pub struct NewReport<'a> {
     /// The reported community.
     pub server_name: &'a str,
     pub space_id: &'a str,
-    /// The details as kept: the reporting server's copy without session keys.
+    /// The details as kept: the reporting server's copy without message keys.
     pub report: &'a Value,
 }
 

@@ -3,10 +3,10 @@
 
 The three kinds of ``EvidenceSubmission`` (contracts/http/client-governance.yaml):
 
-- ``megolm``: end-to-end encrypted events and the reporter's export of their Megolm
-  session. Each cited event is read from this server's own copy and checked as
-  docs/adr/0003-report-evidence-decryption.md says (``megolm.check_event``). The
-  session key serves only that check and is never stored or logged.
+- ``megolm``: end-to-end encrypted events, each with the key of its own message. Each
+  cited event is read from this server's own copy and checked as
+  docs/adr/0003-report-evidence-decryption.md says (``megolm.check_event``). The keys
+  serve only that check and are never stored or logged.
 - ``room``: events of an unencrypted room, read from this server's own copy.
 - ``direct``: messages that went over a direct connection. No server has them, so
   they stay ``unverified``, a lead only.
@@ -16,9 +16,9 @@ cited event or message, in request order. A check that fails is no error: the re
 says ``failed`` and why, in a fixed word (``failure``). Events the reported person
 redacted are ``failed`` with ``redacted``: Synapse serves them without their content,
 so there is nothing to check. What the reporter got wrong is an error, 400
-``USIR_GOVERNANCE_EVIDENCE_INVALID``: a session key that is not an export, an event of
-the reporter's own (checked here), a room outside what is reported (checked by the
-caller, ``reports``).
+``USIR_GOVERNANCE_EVIDENCE_INVALID``: a message key that is not in the contract's
+format, an event of the reporter's own (checked here), a room outside what is reported
+(checked by the caller, ``reports``).
 
 What a check reveals of an event, its type and content, is kept apart from the results
 (``Sealed``): ``EvidenceKey`` encrypts it for the database, and only the admin API's
@@ -50,8 +50,8 @@ from usir_synapse.common.service import AdminApiError
 from usir_synapse.governance.communities import valid_room_id
 from usir_synapse.governance.megolm import (
     ENCRYPTED,
-    ExportedSession,
     MegolmError,
+    MessageKey,
     Status,
     check_event,
 )
@@ -93,13 +93,20 @@ def valid_event_id(value: Any) -> bool:
 
 
 @dataclass(frozen=True)
+class CitedEvent:
+    """A cited event; ``key`` opens its message, for ``megolm`` evidence only."""
+
+    event_id: str
+    key: MessageKey | None = None
+
+
+@dataclass(frozen=True)
 class EventsSubmission:
-    """``megolm`` (with ``session``) or ``room`` (without) evidence: events of one room."""
+    """``megolm`` (every event with its key) or ``room`` evidence: events of one room."""
 
     kind: str
     room_id: str
-    event_ids: tuple[str, ...]
-    session: ExportedSession | None = None
+    events: tuple[CitedEvent, ...]
 
 
 @dataclass(frozen=True)
@@ -120,16 +127,37 @@ class DirectSubmission:
 Submission = EventsSubmission | DirectSubmission
 
 
-def _event_ids(raw: Any, seen: set[str]) -> tuple[str, ...]:
+def _cited(event_id: Any, name: str, seen: set[str]) -> str:
+    if not valid_event_id(event_id):
+        raise invalid(name)
+    if event_id in seen:
+        raise SynapseError(400, "an event is cited twice", Codes.INVALID_PARAM)
+    seen.add(event_id)
+    return str(event_id)
+
+
+def _room_events(raw: Any, seen: set[str]) -> tuple[CitedEvent, ...]:
+    """``event_ids`` of ``RoomEvidence``."""
     if not isinstance(raw, list) or not 1 <= len(raw) <= MAX_CITED:
         raise invalid("event_ids")
-    for event_id in raw:
-        if not valid_event_id(event_id):
-            raise invalid("event_ids")
-        if event_id in seen:
-            raise SynapseError(400, "an event is cited twice", Codes.INVALID_PARAM)
-        seen.add(event_id)
-    return tuple(raw)
+    return tuple(CitedEvent(_cited(event_id, "event_ids", seen)) for event_id in raw)
+
+
+def _megolm_events(raw: Any, seen: set[str]) -> tuple[CitedEvent, ...]:
+    """``events`` of ``MegolmEvidence``."""
+    if not isinstance(raw, list) or not 1 <= len(raw) <= MAX_CITED:
+        raise invalid("events")
+    events = []
+    for item in raw:
+        if not isinstance(item, dict):
+            raise invalid("events")
+        event_id = _cited(item.get("event_id"), "events", seen)
+        try:
+            key = MessageKey.from_b64url(item.get("message_key"))
+        except MegolmError:
+            raise evidence_invalid("message_key is not the key of a Megolm message") from None
+        events.append(CitedEvent(event_id, key))
+    return tuple(events)
 
 
 def _direct_messages(raw: Any) -> tuple[DirectMessage, ...]:
@@ -156,7 +184,7 @@ def _direct_messages(raw: Any) -> tuple[DirectMessage, ...]:
 def parse_evidence(raw: Any) -> list[Submission]:
     """The ``evidence`` of a report request; 400 for anything the contract does not allow.
 
-    A session key that is not a Megolm session export is
+    A message key that is not in the contract's format is
     ``USIR_GOVERNANCE_EVIDENCE_INVALID``; the message never names the key.
     """
     if raw is None:
@@ -174,15 +202,12 @@ def parse_evidence(raw: Any) -> list[Submission]:
             room_id = item.get("room_id")
             if not isinstance(room_id, str) or not valid_room_id(room_id):
                 raise invalid("room_id")
-            event_ids = _event_ids(item.get("event_ids"), seen)
-            session = None
             if kind == "megolm":
-                try:
-                    session = ExportedSession.from_b64url(item.get("session_key"))
-                except MegolmError:
-                    raise evidence_invalid("session_key is not a Megolm session export") from None
-            entries.append(EventsSubmission(kind, room_id, event_ids, session))
-            cited += len(event_ids)
+                events = _megolm_events(item.get("events"), seen)
+            else:
+                events = _room_events(item.get("event_ids"), seen)
+            entries.append(EventsSubmission(kind, room_id, events))
+            cited += len(events)
         elif kind == "direct":
             messages = _direct_messages(item.get("messages"))
             entries.append(DirectSubmission(messages))
@@ -255,7 +280,7 @@ def _found(base: dict[str, Any], event: Mapping[str, Any]) -> dict[str, Any]:
 
 def _check_event(
     entry: EventsSubmission,
-    event_id: str,
+    cited: CitedEvent,
     event: Mapping[str, Any] | None,
     reporter: str | None,
     server_name: str,
@@ -265,15 +290,15 @@ def _check_event(
         "status": Status.NOT_FOUND.value,
         "verified_by": server_name,
         "room_id": entry.room_id,
-        "event_id": event_id,
+        "event_id": cited.event_id,
     }
     if event is None or event.get("room_id") != entry.room_id:
         return Checked(base, None)
     base = _found(base, event)
     if redacted(event):
         return Checked({**base, "status": Status.FAILED.value, "failure": REDACTED}, None)
-    if entry.session is not None:
-        checked = check_event(entry.session, event, room_id=entry.room_id, reporter=reporter or "")
+    if cited.key is not None:
+        checked = check_event(cited.key, event, room_id=entry.room_id, reporter=reporter or "")
         if checked.status is not Status.VERIFIED or checked.event is None:
             return Checked(
                 {**base, "status": checked.status.value, "failure": checked.reason}, None
@@ -306,9 +331,9 @@ async def check_evidence(
     stored: dict[tuple[str, str], Mapping[str, Any] | None] = {}
     for entry in entries:
         if isinstance(entry, EventsSubmission):
-            for event_id in entry.event_ids:
+            for cited in entry.events:
                 try:
-                    event = await events.event(entry.room_id, event_id)
+                    event = await events.event(entry.room_id, cited.event_id)
                 except AdminApiError as e:
                     # Synapse cannot serve some events, such as another server's invite
                     # of an account here: they count as not found.
@@ -318,13 +343,13 @@ async def check_evidence(
                     event = None
                 if reporter is not None and event is not None and event.get("sender") == reporter:
                     raise evidence_invalid("reports cannot cite the reporter's own events")
-                stored[(entry.room_id, event_id)] = event
+                stored[(entry.room_id, cited.event_id)] = event
     results: list[Checked] = []
     for entry in entries:
         if isinstance(entry, EventsSubmission):
-            for event_id in entry.event_ids:
-                event = stored[(entry.room_id, event_id)]
-                results.append(_check_event(entry, event_id, event, reporter, server_name))
+            for cited in entry.events:
+                event = stored[(entry.room_id, cited.event_id)]
+                results.append(_check_event(entry, cited, event, reporter, server_name))
         else:
             for message in entry.messages:
                 result = {

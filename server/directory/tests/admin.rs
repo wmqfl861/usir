@@ -619,7 +619,7 @@ async fn operators_work_through_the_report_queue() {
     assert_eq!(first["report"]["comment"], json!("群主在频道里骂人"));
     assert_eq!(first["listing"]["space_id"], json!(listed.id));
     assert_eq!(first["listing"]["status"], json!("listed"));
-    assert!(first["report"].get("session_key").is_none());
+    assert!(!first["report"].to_string().contains("message_key"));
     let id = first["id"].as_str().expect("id").to_owned();
 
     // Resolved with a note, reopened, resolved again.

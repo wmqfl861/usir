@@ -9,17 +9,19 @@ which hs1 keeps the check results but not the content. Uses only the standard li
 the Megolm messages are made inside the hs1 container (megolm_sender.py), which has
 ``cryptography``. hs1 and hs2 restart once at the start, so that they run the module
 code of this checkout. The admin session comes from a one-time login link; neither is
-printed, nor is a session key. Every account is new (a timestamp in the name).
+printed, nor is a message key. Every account is new (a timestamp in the name).
 
-bob of hs2 has a listed community; alice of hs1 is in its chat channel. bob sends four
-end-to-end encrypted messages there, the first three of one Megolm session, and a plain
-one. alice reports the community with the session exported at the second message: the
-second and third are verified, the first is before the export and the fourth of another
-session, both failed; the plain message is read from hs1's copy. carol of hs2 harasses
-alice in a private chat; alice reports her with a message of the chat and two direct
-messages, which stay unverified. hs1's operator sees the reports, the content only
-through decrypt, and resolves one; hs1's database and log hold neither the session key
-nor the content.
+bob of hs2 has a listed community; alice of hs1 is in its chat channel. bob sends five
+end-to-end encrypted messages there, four of one Megolm session, the last of them an
+edit of the third, and a plain one. alice reports the community with the keys of the
+second and the third message and of the edit: hs1 opens those three, and shows what the
+third said before and after the edit. The messages around them do not open with these
+keys: she cites the first with the second's key and the one of the other session with
+the third's, and both fail. The plain message is read from hs1's copy. carol of hs2
+harasses alice in a private chat; alice reports her with a message of the chat and two
+direct messages, which stay unverified. hs1's operator sees the reports, the content
+only through decrypt, and resolves one; hs1's database and log hold neither the message
+keys nor the content.
 """
 
 import atexit
@@ -90,9 +92,15 @@ for room in (space, chat):
     need("alice joins bob's community", st, res)
 
 bodies = [f"第一条 {tag}", f"第二条辱骂 {tag}", f"第三条辱骂 {tag}"]
-first = megolm_session(chat, bodies, [1])
-other = megolm_session(chat, [f"另一批 {tag}"], [0])
+edited, elsewhere = f"第三条改过了 {tag}", f"另一批 {tag}"
+new_content = {"msgtype": "m.text", "body": edited}
+first = megolm_session(
+    chat, [*bodies, {"msgtype": "m.text", "body": f"* {edited}", "m.new_content": new_content}]
+)
+other = megolm_session(chat, [elsewhere])
 encrypted = [send_encrypted(HS2, bob, chat, first, i) for i in range(3)]
+edit = {"rel_type": "m.replace", "event_id": encrypted[2]}
+encrypted.append(send_encrypted(HS2, bob, chat, first, 3, relates_to=edit))
 encrypted.append(send_encrypted(HS2, bob, chat, other, 0))
 plain = send(HS2, bob, chat, f"明文广告 {tag}")
 own = send(HS1, alice, chat, f"alice 自己的 {tag}")
@@ -101,7 +109,10 @@ need(
     200 if all(arrives(HS1, alice, chat, e) for e in [*encrypted, plain]) else 0,
     {},
 )
-key = first["exports"]["1"]
+# The key alice hands over for each. For the first and the last, which she does not mean
+# to open, those of messages next to them.
+second_key, third_key, edit_key = first["message_keys"][1:]
+keys = [second_key, second_key, third_key, edit_key, third_key]
 comment = f"群主在群里骂人 {tag}"
 
 # The reporter's own event cannot be cited.
@@ -124,7 +135,7 @@ check(
     got(st, res),
 )
 
-# AC6: the community report with the session key.
+# AC6: the community report with a key for each message.
 target = {"kind": "community", "community": {"server_name": "hs2.usir.test", "space_id": space}}
 body = {
     "v": 1,
@@ -132,7 +143,13 @@ body = {
     "reason": "harassment",
     "comment": comment,
     "evidence": [
-        {"type": "megolm", "room_id": chat, "event_ids": encrypted, "session_key": key},
+        {
+            "type": "megolm",
+            "room_id": chat,
+            "events": [
+                {"event_id": e, "message_key": k} for e, k in zip(encrypted, keys, strict=True)
+            ],
+        },
         {"type": "room", "room_id": chat, "event_ids": [plain]},
     ],
 }
@@ -141,16 +158,16 @@ check("alice's report of the community is taken", st == 200, got(st, res))
 report_id = res.get("report_id", "")
 statuses = [(e.get("event_id"), e.get("status")) for e in res.get("evidence", [])]
 check(
-    "the two messages from the export on are verified with her key",
-    statuses[1:3] == [(encrypted[1], "verified"), (encrypted[2], "verified")],
+    "the messages whose keys she handed over are verified, the edit too",
+    statuses[1:4] == [(e, "verified") for e in encrypted[1:4]],
     statuses,
 )
 check(
-    "the message before the export and the one of another session are failed",
-    statuses[0] == (encrypted[0], "failed") and statuses[3] == (encrypted[3], "failed"),
+    "their keys open neither the message before them nor one of another session",
+    statuses[0] == (encrypted[0], "failed") and statuses[4] == (encrypted[4], "failed"),
     statuses,
 )
-check("the plain message is read from hs1's copy", statuses[4:] == [(plain, "verified")], statuses)
+check("the plain message is read from hs1's copy", statuses[5:] == [(plain, "verified")], statuses)
 check(
     "recipients: hs1, bob's server and the directory",
     res.get("recipients")
@@ -169,26 +186,35 @@ check(
     "the operator sees the report, the reporter and the results",
     details.get("reporter") == alice_id
     and details.get("comment") == comment
-    and details.get("verified_count") == 3
+    and details.get("verified_count") == 4
     and details.get("listed") is True,
     got(st, res),
 )
 failures = [e.get("failure") for e in details.get("evidence", [])]
 check(
-    "why they failed: before_export, other_session",
-    failures[0] == "before_export" and failures[3] == "other_session",
+    "why they failed: bad_mac",
+    failures == ["bad_mac", None, None, None, "bad_mac", None],
     failures,
 )
 check(
     "the details hold no content and no key",
-    all("content" not in e for e in details.get("evidence", [])) and key not in json.dumps(details),
+    all("content" not in e for e in details.get("evidence", []))
+    and not any(k in json.dumps(details) for k in keys),
     "content or key in the details",
 )
 st, res = admin("POST", f"/reports/{report_id}/decrypt")
-shown = [e.get("content", {}).get("body") for e in res.get("evidence", [])] if st == 200 else []
+contents = [e.get("content", {}) for e in res.get("evidence", [])] if st == 200 else []
+shown = [c.get("body") for c in contents]
 check(
-    "decrypt shows what bob sent",
-    shown[1:3] == bodies[1:3] and shown[4] == f"明文广告 {tag}" and shown[0] is None,
+    "decrypt shows what bob sent, and nothing of the two that failed",
+    shown == [None, bodies[1], bodies[2], f"* {edited}", None, f"明文广告 {tag}"],
+    got(st, res),
+)
+check(
+    "of the edited message, what it said before and after, and that one replaces the other",
+    len(contents) == 6
+    and contents[3].get("m.new_content") == new_content
+    and contents[3].get("m.relates_to") == edit,
     got(st, res),
 )
 st, res = admin("GET", f"/reports/{report_id}")
@@ -300,20 +326,21 @@ check(
 )
 
 # What hs1 keeps and logs.
-# Every report of the dev env, this run's among them: the key and the bodies carry this
-# run's tag, so no older row can hold them.
+# Every report of the dev env, this run's among them: the bodies carry this run's tag,
+# and the keys are new, so no older row can hold them.
+said = [*bodies, edited, elsewhere, f"明文广告 {tag}", f"直连威胁 {tag}"]
 rows = psql("hs1-db", "synapse", "synapse", "SELECT r::text FROM usir_governance_reports r")
 check("hs1's database has the reports", report_id in rows and dm_report in rows, "rows missing")
 check(
-    "hs1's database holds neither the session key nor the content",
-    key not in rows and not any(b in rows for b in [*bodies, f"明文广告 {tag}", f"直连威胁 {tag}"]),
+    "hs1's database holds neither the message keys nor the content",
+    not any(s in rows for s in [*keys, *said]),
     "key or content stored in the clear",
 )
 log = logs("hs1", started)
-check("hs1's log records the reports", f"report {report_id} taken: 5 evidence entries" in log, "")
+check("hs1's log records the reports", f"report {report_id} taken: 6 evidence entries" in log, "")
 check(
     "hs1's log has no key, content, comment or note",
-    not any(s in log for s in [key, *bodies, comment, f"直连威胁 {tag}", f"已转交 {tag}"]),
+    not any(s in log for s in [*keys, *said, comment, f"已转交 {tag}"]),
     "found in the log",
 )
 check(

@@ -298,20 +298,19 @@ def admin_session(server, base):
     raise SystemExit("set-up step failed: admin session: no cookie")
 
 
-def megolm_session(room_id, bodies, export_at):
-    """A new Megolm session with one message per body, made in the hs1 container
-    (megolm_sender.py; the container has ``cryptography``). Its exports are session
-    keys: never print them."""
+def megolm_session(room_id, contents):
+    """A new Megolm session with one message per content, a plain text for a string,
+    made in the hs1 container (megolm_sender.py; the container has ``cryptography``).
+    Never print its ``message_keys``: each opens one message."""
     request = {
         "events": [
             {
                 "type": "m.room.message",
-                "content": {"msgtype": "m.text", "body": b},
+                "content": {"msgtype": "m.text", "body": c} if isinstance(c, str) else c,
                 "room_id": room_id,
             }
-            for b in bodies
+            for c in contents
         ],
-        "export_at": export_at,
     }
     out = subprocess.run(
         [
@@ -333,7 +332,9 @@ def megolm_session(room_id, bodies, export_at):
     return json.loads(out.stdout)
 
 
-def send_encrypted(base, token, room, session, index):
+def send_encrypted(base, token, room, session, index, relates_to=None):
+    """Sends message ``index`` of the session. What it relates to stays in the clear,
+    outside the ciphertext, as the Matrix specification says."""
     content = {
         "algorithm": "m.megolm.v1.aes-sha2",
         "ciphertext": session["ciphertexts"][index],
@@ -341,6 +342,8 @@ def send_encrypted(base, token, room, session, index):
         "device_id": "BOBPHONE",
         "sender_key": "Ym9iJ3MgY3VydmUga2V5IGZvciB0ZXN0aW5n",
     }
+    if relates_to is not None:
+        content["m.relates_to"] = relates_to
     path = f"/_matrix/client/v3/rooms/{q(room)}/send/m.room.encrypted/t{time.time_ns()}"
     st, res = req(base, "PUT", path, content, token)
     need("send an encrypted message", st, res)

@@ -1,15 +1,15 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Megolm for report evidence, checked against sessions and messages made by vodozemac.
+"""Megolm for report evidence, against messages of vodozemac and the shared samples.
 
-fixtures/megolm.json comes from fixtures/make_megolm_fixtures.py. The ratchet is
-also checked step by step against the definition in the Megolm specification.
+fixtures/megolm.json comes from fixtures/make_megolm_fixtures.py: messages vodozemac
+made and the key of each. contracts/testvectors/report/megolm-evidence.json is what the
+app's core library is tested with as well: the keys the app hands over, and what the
+server says of an event with them.
 """
 
 from __future__ import annotations
 
 import base64
-import hmac
-import itertools
 import json
 import pathlib
 from typing import Any
@@ -18,52 +18,50 @@ import pytest
 
 from usir_synapse.governance import megolm
 from usir_synapse.governance.megolm import (
-    ExportedSession,
     MegolmError,
+    MessageKey,
     Status,
-    advance,
     check_event,
     parse_message,
+    parse_plaintext,
+    session_public_key,
 )
 
 FIXTURES = json.loads(
     (pathlib.Path(__file__).parent / "fixtures" / "megolm.json").read_text(encoding="utf-8")
 )
-RATCHET = FIXTURES["ratchet"]
 A = FIXTURES["sessions"]["a"]
 B = FIXTURES["sessions"]["b"]
 ROOM = A["room_id"]
 REPORTED = "@reported:hs1.usir.test"
 REPORTER = "@reporter:hs1.usir.test"
 
-REASONS = {
-    "not_base64",
-    "index_out_of_range",
-    "message_truncated",
-    "message_malformed",
-    "message_size",
-    "message_version",
-    "key_size",
-    "key_version",
-    "key_invalid",
-    "before_export",
-    "bad_signature",
-    "bad_mac",
-    "bad_ciphertext",
-    "bad_padding",
-}
-
-
-def key(session: dict, start: int) -> ExportedSession:
-    return ExportedSession.from_b64url(session["exports"][str(start)])
+SAMPLES = json.loads(
+    (
+        pathlib.Path(__file__).resolve().parents[4]
+        / "contracts/testvectors/report/megolm-evidence.json"
+    ).read_text(encoding="utf-8")
+)
+assert SAMPLES["format"] == "usir-testvectors-v1"
 
 
 def cited(session: dict, index: int) -> dict:
     return next(m for m in session["messages"] if m["index"] == index)
 
 
+def key(session: dict, index: int) -> MessageKey:
+    return MessageKey.from_b64url(cited(session, index)["message_key"])
+
+
 def raw(session: dict, index: int) -> bytes:
     return base64.b64decode(cited(session, index)["ciphertext"] + "==")
+
+
+def opened(session: dict, index: int, message: bytes | None = None) -> bytes:
+    """The message decrypted with its own key."""
+    data = raw(session, index) if message is None else message
+    signer = session_public_key(session["session_id"])
+    return key(session, index).decrypt(parse_message(data), signer)
 
 
 def event(session: dict, index: int, **content: Any) -> dict:
@@ -86,116 +84,94 @@ def unpadded(data: bytes) -> str:
     return base64.b64encode(data).decode().rstrip("=")
 
 
-# ---- The ratchet ---------------------------------------------------------------------
+# ---- The shared samples ----------------------------------------------------------------
 
 
-def _h(part: bytes, which: int) -> bytes:
-    return hmac.digest(part, bytes((which,)), "sha256")
+@pytest.mark.parametrize("m", SAMPLES["messages"], ids=lambda m: m["id"])
+def test_the_samples_keys_open_their_message(m: dict) -> None:
+    signer = session_public_key(SAMPLES["session"]["session_id"])
+    message = parse_message(base64.b64decode(m["ciphertext"] + "=" * (-len(m["ciphertext"]) % 4)))
+    assert message.index == m["index"]
+    sample = MessageKey.from_b64url(m["message_key"])
+    assert sample.to_b64url() == m["message_key"]
+    assert sample.decrypt(message, signer) == m["plaintext"].encode()
 
 
-def step(r: megolm.Ratchet, i: int) -> megolm.Ratchet:
-    """R_i from R_(i-1), exactly as the specification defines it."""
-    r0, r1, r2, r3 = r
-    if i % 2**24 == 0:
-        return _h(r0, 0), _h(r0, 1), _h(r0, 2), _h(r0, 3)
-    if i % 2**16 == 0:
-        return r0, _h(r1, 1), _h(r1, 2), _h(r1, 3)
-    if i % 2**8 == 0:
-        return r0, r1, _h(r2, 2), _h(r2, 3)
-    return r0, r1, r2, _h(r3, 3)
+@pytest.mark.parametrize("c", SAMPLES["checks"], ids=lambda c: c["id"])
+def test_what_the_samples_say_of_each_event(c: dict) -> None:
+    checked = check_event(
+        MessageKey.from_b64url(c["message_key"]),
+        c["event"],
+        room_id=SAMPLES["session"]["room_id"],
+        reporter=REPORTER,
+    )
+    result = c["result"]
+    assert (checked.status.value, checked.reason) == (result["status"], result.get("failure"))
+    if checked.status is Status.VERIFIED:
+        assert checked.event == {"type": result["event_type"], "content": result["content"]}
+    else:
+        assert checked.event is None
 
 
-def test_ratchet_matches_vodozemac_on_both_sides_of_every_boundary() -> None:
-    exports = {int(i): ExportedSession.from_b64url(k) for i, k in RATCHET["exports"].items()}
-    start = exports[0]
-    assert start.session_id == RATCHET["session_id"]
-    for index, exported in exports.items():
-        assert exported.index == index
-        assert exported.public_key == start.public_key
-        assert advance(start.ratchet, 0, index) == exported.ratchet, index
-    for low, high in itertools.pairwise(sorted(exports)):
-        assert advance(exports[low].ratchet, low, high) == exports[high].ratchet, (low, high)
+@pytest.mark.parametrize("refused", SAMPLES["refused_keys"], ids=lambda r: r["id"])
+def test_the_samples_that_are_no_keys(refused: dict) -> None:
+    with pytest.raises(MegolmError, match="key_format"):
+        MessageKey.from_b64url(refused["message_key"])
 
 
-def test_ratchet_jumps_equal_single_steps() -> None:
-    r = ExportedSession.from_b64url(RATCHET["exports"]["0"]).ratchet
-    start = r
-    checkpoints = {1, 2, 255, 256, 257, 511, 512, 4660, 65535, 65536, 65537, 65792, 70000}
-    at_250 = start
-    for i in range(1, 70001):
-        r = step(r, i)
-        if i == 250:
-            at_250 = r
-        if i in checkpoints:
-            assert advance(start, 0, i) == r, i
-            if i >= 250:
-                assert advance(at_250, 250, i) == r, i
-    assert advance(r, 70000, 70000) == r
+# ---- The key ---------------------------------------------------------------------------
 
 
-def test_ratchet_needs_at_most_1026_hashes(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The longest move, from 0 to 2^32 - 1: 255 steps of each part, and the
-    re-seeding of the parts below each of the top three (3 + 2 + 1)."""
-    calls = 0
-    real = megolm._hash
-
-    def counted(part: bytes, which: int) -> bytes:
-        nonlocal calls
-        calls += 1
-        return real(part, which)
-
-    monkeypatch.setattr(megolm, "_hash", counted)
-    start = ExportedSession.from_b64url(RATCHET["exports"]["0"])
-    assert advance(start.ratchet, 0, megolm.MAX_INDEX) == key(RATCHET, megolm.MAX_INDEX).ratchet
-    assert calls == 4 * 255 + 3 + 2 + 1
+@pytest.mark.parametrize("value", [None, 5, b"A" * 43, ["A" * 43], "ä" * 43])
+def test_a_key_is_text(value: object) -> None:
+    with pytest.raises(MegolmError, match="key_format"):
+        MessageKey.from_b64url(value)
 
 
-@pytest.mark.parametrize(("index", "target"), [(5, 4), (-1, 3), (0, 2**32)])
-def test_ratchet_only_moves_forward_within_32_bits(index: int, target: int) -> None:
-    start = key(RATCHET, 0)
-    with pytest.raises(MegolmError, match="index_out_of_range"):
-        advance(start.ratchet, index, target)
+@pytest.mark.parametrize("length", [0, 31, 33, 80])
+def test_a_key_has_32_bytes(length: int) -> None:
+    with pytest.raises(MegolmError, match="key_size"):
+        MessageKey(bytes(length))
+
+
+def test_a_key_is_never_shown() -> None:
+    secret = key(A, 1)
+    shown = repr(secret) + str(secret) + f"{[secret]}"
+    assert shown.count("MessageKey()") == 3
+    assert secret.to_b64url() not in shown
 
 
 # ---- Decrypting ----------------------------------------------------------------------
 
 
-def test_every_export_opens_its_message_and_all_later_ones() -> None:
-    opened = 0
-    for start in (0, 3, 250, 256):
-        exported = key(A, start)
-        assert exported.session_id == A["session_id"]
-        for m in A["messages"]:
-            message = parse_message(raw(A, m["index"]))
-            assert message.index == m["index"]
-            if m["index"] >= start:
-                assert exported.decrypt(message) == m["plaintext"].encode()
-                opened += 1
-            else:
-                with pytest.raises(MegolmError, match="before_export"):
-                    exported.decrypt(message)
-    assert opened == 12 + 9 + 4 + 3
+def test_every_message_opens_with_its_own_key() -> None:
+    for session in (A, B):
+        for m in session["messages"]:
+            assert parse_message(raw(session, m["index"])).index == m["index"]
+            assert opened(session, m["index"]) == m["plaintext"].encode()
 
 
-def test_a_wrong_ratchet_fails_the_mac() -> None:
-    exported = key(A, 0)
-    parts = list(exported.ratchet)
-    parts[3] = bytes(32)
-    wrong = ExportedSession(
-        exported.index, (parts[0], parts[1], parts[2], parts[3]), exported.public_key
-    )
-    with pytest.raises(MegolmError, match="bad_mac"):
-        wrong.decrypt(parse_message(raw(A, 1)))
+def test_a_key_opens_neither_earlier_nor_later_messages_of_its_session() -> None:
+    signer = session_public_key(A["session_id"])
+    indices = [m["index"] for m in A["messages"]]
+    refused = 0
+    for own in indices:
+        for other in indices:
+            if own == other:
+                continue
+            with pytest.raises(MegolmError, match="bad_mac"):
+                key(A, own).decrypt(parse_message(raw(A, other)), signer)
+            refused += 1
+    assert refused == len(indices) * (len(indices) - 1) == 132
 
 
 def test_a_changed_byte_anywhere_fails_the_signature() -> None:
     data = raw(A, 2)
-    exported = key(A, 0)
     for pos in (0, 1, 2, 5, len(data) // 2, len(data) - 72, len(data) - 65, len(data) - 1):
         changed = bytearray(data)
         changed[pos] ^= 0x01
         with pytest.raises(MegolmError) as caught:
-            exported.decrypt(parse_message(bytes(changed)))
+            opened(A, 2, bytes(changed))
         assert caught.value.reason in {
             "bad_signature",
             "message_version",
@@ -205,7 +181,7 @@ def test_a_changed_byte_anywhere_fails_the_signature() -> None:
 
 def test_a_message_of_another_session_fails_the_signature() -> None:
     with pytest.raises(MegolmError, match="bad_signature"):
-        key(A, 0).decrypt(parse_message(raw(B, 0)))
+        key(B, 0).decrypt(parse_message(raw(B, 0)), session_public_key(A["session_id"]))
 
 
 # ---- Parsing -------------------------------------------------------------------------
@@ -245,53 +221,34 @@ def test_largest_index_parses() -> None:
 
 
 @pytest.mark.parametrize(
-    ("text", "reason"),
+    "session_id",
     [
-        ("", "key_size"),
-        (base64.urlsafe_b64encode(bytes(164)).decode(), "key_size"),
-        (base64.urlsafe_b64encode(b"\x02" + bytes(164)).decode(), "key_version"),
-        (base64.urlsafe_b64encode(b"\x02" + bytes(228)).decode(), "key_size"),  # sharing format
-        ("not base64!", "not_base64"),
-        (None, "not_base64"),
-        ("ä" * 220, "not_base64"),
+        None,
+        7,
+        "",
+        "not base64!",
+        "ä" * 43,
+        unpadded(bytes(31)),
+        unpadded(bytes(33)),
+        unpadded(b"\xfb" * 32).replace("+", "-"),  # base64url, not base64
     ],
 )
-def test_malformed_exports(text: object, reason: str) -> None:
-    with pytest.raises(MegolmError) as caught:
-        ExportedSession.from_b64url(text)
-    assert caught.value.reason == reason
-
-
-def test_exports_must_be_base64url_not_base64() -> None:
-    text = A["exports"]["0"]
-    data = base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
-    standard = base64.b64encode(data).decode()
-    assert ExportedSession.from_b64url(text) == ExportedSession.from_bytes(data)
-    if "+" in standard or "/" in standard:
-        with pytest.raises(MegolmError, match="not_base64"):
-            ExportedSession.from_b64url(standard)
-    # Padding is tolerated.
-    assert ExportedSession.from_b64url(base64.urlsafe_b64encode(data).decode()).index == 0
+def test_session_ids_that_are_no_key(session_id: object) -> None:
+    with pytest.raises(MegolmError, match="bad_session_id"):
+        session_public_key(session_id)
 
 
 # ---- The checks of the contract --------------------------------------------------------
 
 
 def test_a_cited_event_is_verified_and_decrypted() -> None:
-    checked = check_event(key(A, 0), event(A, 1), room_id=ROOM, reporter=REPORTER)
+    checked = check_event(key(A, 1), event(A, 1), room_id=ROOM, reporter=REPORTER)
     assert checked.status is Status.VERIFIED
     assert checked.reason is None
     assert checked.event == {
         "type": "m.room.message",
         "content": {"msgtype": "m.text", "body": "测试消息 1"},
     }
-
-
-def test_later_events_of_the_session_open_far_beyond_the_export() -> None:
-    checked = check_event(key(A, 3), event(A, 65539), room_id=ROOM, reporter=REPORTER)
-    assert checked.status is Status.VERIFIED
-    assert checked.event is not None
-    assert checked.event["content"]["body"] == "测试消息 65539"
 
 
 def _without(e: dict, field: str) -> dict:
@@ -327,13 +284,13 @@ def _without(e: dict, field: str) -> dict:
             "other session",
             lambda: event(A, 1, session_id=B["session_id"]),
             Status.FAILED,
-            "other_session",
+            "bad_signature",
         ),
         (
             "no session",
             lambda: _without(event(A, 1), "content") | {"content": {"algorithm": megolm.ALGORITHM}},
             Status.FAILED,
-            "other_session",
+            "bad_session_id",
         ),
         (
             "copied ciphertext",
@@ -343,38 +300,130 @@ def _without(e: dict, field: str) -> dict:
         ),
         ("bad base64", lambda: event(A, 1, ciphertext="***"), Status.FAILED, "not_base64"),
         ("ciphertext not text", lambda: event(A, 1, ciphertext=5), Status.FAILED, "not_base64"),
-        ("before the export", lambda: event(A, 0), Status.FAILED, "before_export"),
-        ("plaintext of another room", lambda: event(A, 6), Status.FAILED, "other_room"),
-        ("plaintext not json", lambda: event(A, 7), Status.FAILED, "plaintext_not_json"),
+        ("another message", lambda: event(A, 0), Status.FAILED, "bad_mac"),
     ],
 )
 def test_checks_that_fail(name: str, make: Any, status: Status, reason: str) -> None:
-    exported = key(A, 3) if name == "before the export" else key(A, 0)
-    checked = check_event(exported, make(), room_id=ROOM, reporter=REPORTER)
+    checked = check_event(key(A, 1), make(), room_id=ROOM, reporter=REPORTER)
     assert (checked.status, checked.reason) == (status, reason), name
     assert checked.event is None
+
+
+@pytest.mark.parametrize(
+    ("index", "reason"),
+    [(6, "other_room"), (7, "plaintext_not_json")],
+)
+def test_plaintexts_that_are_no_event_of_the_room(index: int, reason: str) -> None:
+    checked = check_event(key(A, index), event(A, index), room_id=ROOM, reporter=REPORTER)
+    assert (checked.status, checked.reason) == (Status.FAILED, reason)
+    assert checked.event is None
+
+
+def _reveal(monkeypatch: pytest.MonkeyPatch, plaintext: bytes, **content: Any) -> megolm.Checked:
+    """The checks of an event with this plaintext and outer content."""
+    monkeypatch.setattr(MessageKey, "decrypt", lambda self, message, signer: plaintext)
+    return check_event(key(A, 1), event(A, 1, **content), room_id=ROOM, reporter=REPORTER)
 
 
 def test_a_plaintext_nested_too_deeply_is_no_json(monkeypatch: pytest.MonkeyPatch) -> None:
     # Python's json gives up on deep nesting with RecursionError, not ValueError; the
     # sender of a message chooses its plaintext, so this must not fail the report.
-    deep = b"[" * 100_000 + b"]" * 100_000
-    monkeypatch.setattr(ExportedSession, "decrypt", lambda self, message: deep)
-    checked = check_event(key(A, 0), event(A, 1), room_id=ROOM, reporter=REPORTER)
+    checked = _reveal(monkeypatch, b"[" * 100_000 + b"]" * 100_000)
     assert (checked.status, checked.reason) == (Status.FAILED, "plaintext_not_json")
     assert checked.event is None
 
 
-def test_a_key_of_another_session_does_not_open_the_event() -> None:
-    checked = check_event(key(B, 0), event(A, 1), room_id=ROOM, reporter=REPORTER)
-    assert (checked.status, checked.reason) == (Status.FAILED, "other_session")
+@pytest.mark.parametrize(
+    ("plaintext", "value"),
+    [
+        (b'{"body": "a\xffb"}', {"body": "a\ufffdb"}),
+        (b'{"body": "a\xc3(b"}', {"body": "a\ufffd(b"}),
+        (b'{"body": "a\xe6\xb6"}', {"body": "a\ufffd"}),  # one for a sequence cut short
+        (b'{"body": "a\xed\xa0\x80"}', {"body": "a" + "\ufffd" * 3}),  # half of a pair as bytes
+        (b'{"bo\xffdy": "a"}', {"bo\ufffddy": "a"}),
+        (b'{"u": "\\ud83d\\ude00"}', {"u": "\U0001f600"}),
+        (b'{"u": 9999999999999999999}', {"u": 9999999999999999999}),
+        (b'{"u": ' + b"1" * 308 + b"}", {"u": float("1" * 308)}),
+        (b'{"u": 1, "u": 2}', {"u": 2}),
+    ],
+)
+def test_plaintexts_read_as_the_app_reads_them(plaintext: bytes, value: object) -> None:
+    # The values serde_json 1.0.157 gives after String::from_utf8_lossy.
+    assert parse_plaintext(plaintext) == value
+
+
+@pytest.mark.parametrize(
+    "plaintext",
+    [
+        b"",
+        b'{"body": \xff"a"}',
+        b'{"u": NaN}',
+        b'{"u": -Infinity}',
+        b'{"u": 1e999}',
+        b'{"u": -1e999}',
+        b'{"u": ' + b"1" * 310 + b"}",
+        b'{"u": ' + b"1" * 5000 + b"}",
+        b'{"u": "\\ud800"}',
+        b'{"\\udc00": 1}',
+        b'{"u": "\x01"}',
+        b'\xef\xbb\xbf{"u": 1}',
+        b'{"u": 1}x',
+    ],
+)
+def test_plaintexts_the_app_cannot_read_either(plaintext: bytes) -> None:
+    with pytest.raises(MegolmError, match="plaintext_not_json"):
+        parse_plaintext(plaintext)
+
+
+RELATION = {"rel_type": "m.replace", "event_id": "$event0"}
+
+
+@pytest.mark.parametrize(
+    ("inner", "outer", "shown"),
+    [
+        ({"body": "* b"}, RELATION, {"body": "* b", "m.relates_to": RELATION}),
+        ({"body": "b"}, None, {"body": "b"}),
+        # What is encrypted counts, as in the clients.
+        ({"m.relates_to": {"x": 1}}, RELATION, {"m.relates_to": {"x": 1}}),
+        ("no object", RELATION, "no object"),
+    ],
+)
+def test_the_relation_of_the_stored_event_is_shown(
+    monkeypatch: pytest.MonkeyPatch, inner: Any, outer: Any, shown: Any
+) -> None:
+    plaintext = json.dumps({"type": "m.room.message", "content": inner, "room_id": ROOM}).encode()
+    outer_content = {} if outer is None else {"m.relates_to": outer}
+    checked = _reveal(monkeypatch, plaintext, **outer_content)
+    assert checked.status is Status.VERIFIED
+    assert checked.event == {"type": "m.room.message", "content": shown}
+
+
+REASONS = {
+    "not_base64",
+    "message_truncated",
+    "message_malformed",
+    "message_size",
+    "message_version",
+    "key_format",
+    "key_size",
+    "bad_session_id",
+    "bad_signature",
+    "bad_mac",
+    "bad_ciphertext",
+    "bad_padding",
+    "plaintext_not_json",
+}
 
 
 def test_errors_carry_fixed_words_only() -> None:
-    secret = A["exports"]["0"]
+    secret = cited(A, 0)["message_key"]
     for attempt in (
-        lambda: ExportedSession.from_b64url(secret[:-4]),
+        lambda: MessageKey.from_b64url(secret[:-4]),
+        lambda: MessageKey(b"\x01" * 31),
+        lambda: session_public_key(A["session_id"][:-4]),
         lambda: parse_message(raw(A, 1)[:80]),
+        lambda: opened(A, 0, raw(A, 1)),
+        lambda: parse_plaintext(b"no JSON"),
     ):
         with pytest.raises(MegolmError) as caught:
             attempt()

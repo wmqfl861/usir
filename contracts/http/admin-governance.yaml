@@ -73,7 +73,8 @@ paths:
       description: >
         The module keeps the content of checked evidence encrypted with a key of its own
         (the option evidence_key_path of the governance sub-package), never the
-        reporter's session keys, which are deleted once the hand-over is picked up.
+        message keys the reporter handed over, which are deleted once the hand-over is
+        picked up.
         Without the option only the check results are kept. This call decrypts the
         content for display, with the event's type, and records the time in
         evidence_viewed_ts and the operator in the governance log (report.view_evidence);
@@ -98,7 +99,7 @@ paths:
                     maxItems: 20
                     items:
                       $ref: 'public-governance.yaml#/components/schemas/EvidenceResult'
-                      description: Never with session_key.
+                      description: Never with message_key.
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
         '404': {$ref: 'common.yaml#/components/responses/NotFound'}
       x-usir-errors: [USIR_ADMIN_SESSION_REQUIRED, USIR_ADMIN_SESSION_INVALID, USIR_GOVERNANCE_REPORT_NOT_FOUND]
@@ -798,9 +799,9 @@ components:
               maxItems: 20
               description: >
                 The check results (public-governance.yaml), never with content, event_type
-                or session_key here: POST .../decrypt shows the content. For inbound
+                or message_key here: POST .../decrypt shows the content. For inbound
                 reports, megolm evidence is checked again against this server's own copy
-                with the handed-over session key, which is then deleted; verified_by
+                with the handed-over message key, which is then deleted; verified_by
                 tells whose check the status is.
               items: {$ref: 'public-governance.yaml#/components/schemas/EvidenceResult'}
             evidence_viewed_ts:

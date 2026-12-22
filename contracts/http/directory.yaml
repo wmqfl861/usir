@@ -148,7 +148,7 @@ paths:
         The directory knows a community when it has an entry for it, in whatever status.
         It checks the copy field by field: the report ID and from_server must be those of
         the announcement and the target a community; it keeps the fields of
-        HandedOverReport only, never a session_key, and drops the report otherwise, as it
+        HandedOverReport only, never a message_key, and drops the report otherwise, as it
         does when from_server answers the fetch with a 4xx or not at all. An
         announcement of a report the queue has is answered 202 and not fetched again; a
         new one of a report still waiting replaces its token. The token stays in memory

@@ -1,6 +1,6 @@
 # 测试向量
 
-跨语言的约定用同一批样例对齐：Rust、Python 和网页端的测试读这里的文件，不各写各的预期值。定义方是 WP4，直连协议的样例（`p2p/`）归 WP5，错误应答的样例（`errors/`）归 WP0。
+跨语言的约定用同一批样例对齐：Rust、Python 和网页端的测试读这里的文件，不各写各的预期值。定义方是 WP4，直连协议的样例（`p2p/`）归 WP5，举报证据的样例（`report/`）归 WP10，错误应答的样例（`errors/`）归 WP0。
 
 | 文件 | 内容 | 格式说明 |
 | --- | --- | --- |
@@ -15,6 +15,7 @@
 | `sealed/sealed.json` | 加密记录：记录密钥派生出的加密密钥和密钥编号、给定随机数时的封装、解封的结果和原因码，包括每一步的反例（WP4） | [sealed-record.md](../formats/sealed-record.md) |
 | `p2p/frames.json` | 直连协议控制通道的帧：proto3 JSON 的写法和字节互相对应，以及收的一方应当跳过的帧（WP5，#238） | [wp5-session.md](../../docs/protocol/wp5-session.md) |
 | `p2p/handshake.json` | 直连协议的握手和之后每一帧的加密，包括两边绑定的内容不一致、被改过和重放的消息（WP5，#238） | [wp5-session.md](../../docs/protocol/wp5-session.md) |
+| `report/megolm-evidence.json` | 举报端到端加密的消息：从会话的导出得出每条消息自己的密钥，以及服务器拿它核对自己那份密文的结果和原因词，包括应当拒绝的密钥（WP10） | [client-governance.yaml](../http/client-governance.yaml) 的 `MegolmEvidence` |
 | `errors/callback.json` | 模块经 Synapse 回调拒绝请求时客户端收到的应答，服务器和核心库各有一个测试钉住它 | [errors/README.md](../errors/README.md) |
 
 ## 文件的写法

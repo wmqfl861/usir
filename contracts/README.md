@@ -10,7 +10,7 @@
 | [`proto/`](proto/) | C5：直连协议的 Protobuf | WP5 |
 | [`formats/`](formats/) | C7：账号 ID、签名、身份声明、链接和二维码、密钥文件、备份文件、加密记录的封装等数据格式 | WP4，安卓版本清单归 WP9 |
 | [`errors/`](errors/) | 统一的错误码，`USIR_` 开头，按领域分文件 | 定义那组接口的工作包 |
-| [`testvectors/`](testvectors/) | 跨语言的测试向量，Rust、Python 和网页端的测试读同一批样例 | WP4，直连协议的样例归 WP5 |
+| [`testvectors/`](testvectors/) | 跨语言的测试向量，Rust、Python 和网页端的测试读同一批样例 | WP4，直连协议的样例归 WP5，举报证据的样例归 WP10 |
 
 C1（界面与核心库）和 C2（核心库内部接口）在 `core/usir-ffi`、`core/usir-types` 和 `core/usir-testkit` 里，不在本目录。
 
