@@ -1,6 +1,6 @@
 # 接口约定
 
-工作包之间只通过这里的接口约定协作。每个文件只有一个定义方，按定义方拆开存放，归属和使用方登记在根目录的 [OWNERS.yaml](../OWNERS.yaml)。改动的流程见 [CONTRIBUTING.md](../CONTRIBUTING.md) 的“接口约定”一节：试用期内由定义方合并，PR 打上 `contracts` 标签，并在 [CHANGELOG.md](CHANGELOG.md) 里加一行；合并后 CI 给每个使用方建一条 issue。
+工作包之间只通过这里的接口约定协作。每个文件只有一个定义方，按定义方拆开存放，归属和使用方登记在根目录的 [OWNERS.yaml](../OWNERS.yaml)。改动的流程见 [CONTRIBUTING.md](../CONTRIBUTING.md) 的“接口约定”一节：试用期内由定义方合并，PR 打上 `contracts` 标签，并在 [CHANGELOG.md](CHANGELOG.md) 里自己工作包的那张表最上面加一行；合并后 CI 给每个使用方建一条 issue。
 
 | 位置 | 内容 | 定义方 |
 | --- | --- | --- |

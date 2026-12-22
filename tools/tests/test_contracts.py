@@ -447,6 +447,28 @@ def test_changelog_ignores_readmes_and_a_new_table_header(
     assert contracts.main(["--root", str(repo), "changelog", "--base", base, "--head", head]) == 1
 
 
+def test_rows_of_different_work_packages_do_not_collide(repo: Path) -> None:
+    """The real file has one table per work package, so that PRs open at the same
+    time merge in any order: a row at the top of each table, every one on a branch of
+    its own, and all of them merge without a conflict."""
+    text = (ROOT / contracts.CHANGELOG).read_text(encoding="utf-8")
+    base = _commit(repo, "the real file", {contracts.CHANGELOG: text})
+    separator = "| --- | --- | --- | --- | --- |\n"
+    rows, heads = [], []
+    for n in range(11):
+        section = text.index(f"\n## WP{n}\n") + 1
+        top = text.index(separator, section) + len(separator)
+        assert "\n## " not in text[section:top], f"WP{n} has no table"
+        rows.append(f"| 2026-12-23 | C3 | wp{n} | WP7 | #{n} |")
+        _git(repo, "checkout", "-q", "--detach", base)
+        changed = f"{text[:top]}{rows[-1]}\n{text[top:]}"
+        heads.append(_commit(repo, f"wp{n}", {contracts.CHANGELOG: changed}))
+    _git(repo, "checkout", "-q", "--detach", base)
+    for head in heads:
+        _git(repo, "merge", "-q", "--no-edit", head)
+    assert contracts.changelog_rows_added(base, "HEAD", repo) == rows
+
+
 def test_notices_go_to_consumers_but_not_the_owner() -> None:
     own = owners_mod.load_owners(ROOT / "OWNERS.yaml")
     notices = contracts.plan_notices(
