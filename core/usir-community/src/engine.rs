@@ -261,11 +261,10 @@ impl Followed {
         me.server_name() != Some(self.community.server_name.as_str())
     }
 
-    /// Whether `room` is a channel of the community: its space lists it, or
-    /// did while the member was invited to it or in it.
+    /// Whether `room` is a channel of the community, or was one since this
+    /// device follows it.
     fn has_channel(&self, room: &RoomId) -> bool {
-        let mut listed = self.space.status.iter().flat_map(|s| s.channels.values());
-        self.channels.contains_key(room) || listed.any(|r| r == room)
+        self.channels.contains_key(room) || self.space.had_channel(room)
     }
 }
 
@@ -1949,17 +1948,15 @@ impl Engine {
         inner.followed.entry(space).or_insert_with(|| Followed::new(community));
     }
 
-    /// Reads the whole space. The engine's state of the space is replaced,
-    /// except that it was seen encrypted; the member's own channel states
-    /// stay.
+    /// Reads the whole space. The engine's state of the space is replaced
+    /// ([`SpaceState::replace`]); the member's own channel states stay.
     async fn load_space(&self, space: &RoomId) -> Result<()> {
         let state = self.matrix.room_state(space).await?;
         let mut inner = self.lock();
         if let Some(f) = inner.followed.get_mut(space) {
             let service = f.space.service.clone();
-            let seen_encrypted = f.space.seen_encrypted;
-            f.space = SpaceState::from_entries(state.iter().filter_map(StateEntry::from_event), service);
-            f.space.seen_encrypted |= seen_encrypted;
+            let entries = state.iter().filter_map(StateEntry::from_event);
+            f.space.replace(SpaceState::from_entries(entries, service));
             f.loaded = true;
         }
         inner.reindex();

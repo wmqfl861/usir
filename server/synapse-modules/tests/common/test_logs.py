@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Log records lose their network addresses (usir_synapse.common.logs).
+"""Log records lose their network addresses and push keys (usir_synapse.common.logs).
 
 The addresses are documentation addresses (RFC 5737, RFC 3849), never real ones.
 """
@@ -9,10 +9,20 @@ from __future__ import annotations
 import io
 import logging
 import logging.config
+import re
+from pathlib import Path
 
 import pytest
+import synapse.push
 
-from usir_synapse.common.logs import REDACTED, RedactAddresses, redact_addresses
+from usir_synapse.common.logs import (
+    PUSHER,
+    PUSHER_LOGGERS,
+    REDACTED,
+    RedactAddresses,
+    RedactPushers,
+    redact_addresses,
+)
 
 A = REDACTED
 
@@ -88,3 +98,54 @@ def test_log_config_finds_the_filter() -> None:
     configurator = logging.config.DictConfigurator({})
     made = configurator.configure_filter({"()": "usir_synapse.common.logs.RedactAddresses"})
     assert isinstance(made, RedactAddresses)
+
+
+USER, KEY = "@kabc:hs1.usir.test", "a-push-key-of-a-phone"
+
+
+@pytest.mark.parametrize(
+    ("message", "args", "expected"),
+    [
+        (
+            "Failed to push data to %s: %s %s",
+            (f"{USER}/org.usir.app.android/{KEY}", OSError, OSError("refused")),
+            f"Failed to push data to {PUSHER}: <class 'OSError'> refused",
+        ),
+        (
+            "Giving up on a notification to user %s, pushkey %s",
+            (USER, KEY),
+            f"Giving up on a notification to user {PUSHER}, pushkey {PUSHER}",
+        ),
+        (
+            "Pusher incorrectly configured id=%i, user=%s, appid=%s, pushkey=%s: %s",
+            (7, USER, "org.usir.app.ios", KEY, ValueError("no url")),
+            f"Pusher incorrectly configured id=7, user={PUSHER}, appid={PUSHER},"
+            f" pushkey={PUSHER}: no url",
+        ),
+        ("Exception processing notifs", (), "Exception processing notifs"),
+    ],
+)
+def test_warnings_about_pushes_name_no_user_and_no_push_key(
+    message: str, args: tuple[object, ...], expected: str
+) -> None:
+    for name in PUSHER_LOGGERS:
+        record = logging.LogRecord(name, logging.WARNING, __file__, 1, message, args, None)
+        assert RedactPushers().filter(record) is True
+        assert record.getMessage() == expected
+    # Another logger's records stay as they are.
+    record = logging.LogRecord("synapse.push", logging.WARNING, __file__, 1, message, args, None)
+    assert RedactPushers().filter(record) is True
+    assert record.getMessage() == (message % args if args else message)
+
+
+def test_synapse_logs_pushers_in_those_loggers_only() -> None:
+    """Where this version of Synapse writes a push key into a warning or an error."""
+    found = set()
+    for path in Path(synapse.push.__file__).parent.rglob("*.py"):
+        text = path.read_text(encoding="utf-8")
+        for call in re.findall(
+            r"logger\.(?:warning|error|exception|critical)\((.*?)\n?\s*\)\n", text, re.S
+        ):
+            if re.search(r"pushkey|self\.name|\bpk\b", call):
+                found.add(f"synapse.push.{path.stem}")
+    assert found == set(PUSHER_LOGGERS)

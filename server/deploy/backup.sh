@@ -56,10 +56,10 @@ MARGIN_KB=102400
 # How long a backup waits for another one to finish, in seconds.
 LOCK_WAIT=3600
 # The owners and groups a restore keeps: root and those that install.sh gives
-# files to (its POSTGRES_UID, SYNAPSE_UID and VALKEY_UID, and COTURN_GID as a
-# group only).
-KNOWN_OWNERS="0 70 991 999"
-KNOWN_GROUPS="0 70 991 999 65534"
+# files to (its POSTGRES_UID, SYNAPSE_UID, PUSH_UID and VALKEY_UID, and
+# COTURN_GID as a group only).
+KNOWN_OWNERS="0 70 991 992 999"
+KNOWN_GROUPS="0 70 991 992 999 65534"
 # install.sh's mark of a restore not finished (its RESTORE_MARK): the files of a
 # backup are in place, the database is not back yet.
 RESTORE_MARK=.restore-unfinished

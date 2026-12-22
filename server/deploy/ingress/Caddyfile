@@ -10,7 +10,11 @@
 # The rules are those of the dev environment (server/deploy/dev/ingress/), which
 # its smoke test checks header by header:
 # - /_synapse/admin is never forwarded. Synapse's admin API is only for the
-#   module and the command line on the server itself.
+#   module and the command line on the server itself. Nor is /_usir/internal/,
+#   what the module answers to this proxy only.
+# - Federation requests of a server on the block list are refused. The module
+#   keeps the list and is asked before each request is passed on
+#   (docs/adr/0004-server-blocking.md, item 6).
 # - The client address is passed only on /_usir/client/v1/auth/ and
 #   /_usir/public/, in X-Usir-Client-Address, which overwrites whatever the
 #   client sent. Every other request reaches Synapse with no client address.
@@ -19,6 +23,9 @@
 #   ERROR. A failed request would otherwise be logged with the client address.
 # - /.well-known/matrix/server is answered by the proxy itself, so that other
 #   servers can always find port 443, even while Synapse restarts.
+#
+# push.caddy, imported at the end, is the site of the push gateway where there is
+# one (USIR_PUSH_DOMAIN).
 {
 	admin off
 	skip_install_trust
@@ -72,10 +79,32 @@ http://127.0.0.1:2080 {
 		respond `{"m.server":"{$USIR_DOMAIN}:443"}` 200
 	}
 
-	@admin path /_synapse/admin /_synapse/admin/*
-	handle @admin {
+	@internal path /_synapse/admin /_synapse/admin/* /_usir/internal /_usir/internal/*
+	handle @internal {
 		header Content-Type application/json
 		respond `{"errcode":"M_UNRECOGNIZED","error":"Unrecognized request"}` 404
+	}
+
+	# The module gets the headers of a federation request first, not its body, and
+	# answers 200, or 403 for one that names a server on the block list. Anything
+	# but a 2xx goes back to the other server as it is: while Synapse starts, or if
+	# the check fails, a 5xx, after which it tries again. The name is not proven at
+	# this point, so this is not authentication; Synapse checks the signature next.
+	# /_matrix/key/ is not asked about: its requests name nobody, and other servers
+	# get the key there with which they check this server's signatures.
+	@federation path /_matrix/federation/*
+	handle @federation {
+		forward_auth 127.0.0.1:8008 {
+			uri /_usir/internal/v1/federation_check
+			header_up -X-Usir-Client-Address
+			header_up -X-Forwarded-Method
+			header_up -X-Forwarded-Uri
+			import no_forwarding_headers
+		}
+		reverse_proxy 127.0.0.1:8008 {
+			header_up -X-Usir-Client-Address
+			import no_forwarding_headers
+		}
 	}
 
 	@client_address path /_usir/client/v1/auth/* /_usir/public/*
@@ -93,3 +122,5 @@ http://127.0.0.1:2080 {
 		}
 	}
 }
+
+import push.caddy

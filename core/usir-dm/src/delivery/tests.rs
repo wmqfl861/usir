@@ -7,6 +7,7 @@
 use serde_json::json;
 use usir_testkit::platform::SeededRng;
 use usir_types::EventId;
+use usir_types::matrix::{EventEncryption, RoomEvent};
 
 use super::*;
 use crate::frame::{Gap, Msg, MsgKind};
@@ -53,6 +54,24 @@ fn text(body: &str) -> Map<String, Value> {
 
 fn send(delivery: &mut Delivery, body: &str, now: Timestamp, rng: &SeededRng) -> (MessageId, Step) {
     delivery.send(text(body), None, now, rng).expect("valid content")
+}
+
+/// The message in `content` as it comes from the room, where `device` sent
+/// it.
+fn from_room(content: Value, event_id: &str, device: &str) -> IncomingMsg {
+    let event = RoomEvent {
+        room_id: RoomId::new("!dm:example.org"),
+        event_id: EventId::new(event_id),
+        sender: UserId::new("@peer:example.org"),
+        event_type: MSG.to_owned(),
+        state_key: None,
+        origin_server_ts: at(0),
+        content,
+        encryption: EventEncryption::Decrypted {
+            sender_device: Some(DeviceId::new(device)),
+        },
+    };
+    IncomingMsg::from_room_event(&event).expect("a valid message")
 }
 
 fn frames(step: &Step) -> Vec<Body> {
@@ -395,8 +414,7 @@ fn every_copy_is_confirmed_and_stored_once_per_path() {
     bob.set_server_allowed(true);
     let (id, step) = send(&mut alice, "twice", at(1), &rng);
     let (_, _, content) = posts(&step).remove(0);
-    let from_server =
-        IncomingMsg::from_room_event(&content, EventId::new("$e1"), Some(DeviceId::new("ALICEPHONE"))).unwrap();
+    let from_server = from_room(content, "$e1", "ALICEPHONE");
     let step = bob.on_msg(from_server.clone(), Path::Server, at(2));
     assert_eq!(inserted(&step)[0].event_id, Some(EventId::new("$e1")));
     let [ack] = to_device_acks(&step)
@@ -561,7 +579,7 @@ fn the_server_drops_messages_after_its_retention() {
     let mut bob = bob();
     bob.set_server_allowed(true);
     let (_, step) = send(&mut bob, "back", at(7 * DAY), &rng);
-    let back = IncomingMsg::from_room_event(&posts(&step)[0].2, EventId::new("$back"), None).unwrap();
+    let back = from_room(posts(&step)[0].2.clone(), "$back", "BOBPHONE");
     let step = alice.on_msg(back, Path::Server, at(7 * DAY + 1));
     assert_eq!(posts(&step)[0].0, id);
 }
@@ -653,8 +671,7 @@ fn a_changed_identity_holds_everything_until_confirmed() {
     alice.set_server_allowed(true);
     bob.set_server_allowed(true);
     let (_, step) = send(&mut bob, "before", at(1), &rng);
-    let incoming =
-        IncomingMsg::from_room_event(&posts(&step)[0].2, EventId::new("$b1"), Some(DeviceId::new("BOBPHONE"))).unwrap();
+    let incoming = from_room(posts(&step)[0].2.clone(), "$b1", "BOBPHONE");
     let _ = alice.peer_identity_changed();
     assert!(alice.is_held());
     let (id, step) = send(&mut alice, "held", at(2), &rng);
@@ -973,12 +990,7 @@ fn copies_from_a_device_the_peer_left_are_kept_but_not_confirmed() {
     alice.set_server_allowed(true);
     bob.set_server_allowed(true);
     let (_, step) = send(&mut bob, "first from the old phone", at(1), &rng);
-    let first = IncomingMsg::from_room_event(
-        &posts(&step)[0].2,
-        EventId::new("$first"),
-        Some(DeviceId::new("BOBPHONE")),
-    )
-    .unwrap();
+    let first = from_room(posts(&step)[0].2.clone(), "$first", "BOBPHONE");
     alice.on_msg(first, Path::Server, at(1));
     assert_eq!(alice.peer_epoch(), Some(T0 as u64));
     let (_, step) = send(&mut bob, "from the old phone", at(1), &rng);
@@ -986,7 +998,7 @@ fn copies_from_a_device_the_peer_left_are_kept_but_not_confirmed() {
     // Bob moves to a tablet that happens to start the same epoch.
     let _ = alice.set_peer_device(DeviceId::new("BOBTABLET"), at(2));
     assert_eq!(alice.peer_epoch(), None, "the tablet numbers afresh");
-    let old = IncomingMsg::from_room_event(&old_copy, EventId::new("$old"), Some(DeviceId::new("BOBPHONE"))).unwrap();
+    let old = from_room(old_copy, "$old", "BOBPHONE");
     let step = alice.on_msg(old, Path::Server, at(3));
     assert_eq!(inserted(&step).len(), 1, "kept");
     assert!(
@@ -999,12 +1011,7 @@ fn copies_from_a_device_the_peer_left_are_kept_but_not_confirmed() {
     let mut bob = Delivery::new(tablet, DeliveryConfig::default(), at(0));
     bob.set_server_allowed(true);
     let (_, step) = send(&mut bob, "from the tablet", at(4), &rng);
-    let new = IncomingMsg::from_room_event(
-        &posts(&step)[0].2,
-        EventId::new("$new"),
-        Some(DeviceId::new("BOBTABLET")),
-    )
-    .unwrap();
+    let new = from_room(posts(&step)[0].2.clone(), "$new", "BOBTABLET");
     let step = alice.on_msg(new, Path::Server, at(5));
     let [ack] = to_device_acks(&step).try_into().expect("confirmed");
     assert_eq!(

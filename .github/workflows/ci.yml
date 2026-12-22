@@ -33,6 +33,10 @@ jobs:
     name: plan
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    permissions:
+      contents: read
+      # The earlier runs on main, to find the last one that passed.
+      actions: read
     outputs:
       contracts: ${{ steps.changes.outputs.contracts }}
       server: ${{ steps.changes.outputs.server }}
@@ -51,22 +55,24 @@ jobs:
       - run: pip install -r tools/requirements.txt
       - id: changes
         env:
+          GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
           PR_BASE: ${{ github.event.pull_request.base.sha }}
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
-          PUSH_BEFORE: ${{ github.event.before }}
         run: |
-          zero=0000000000000000000000000000000000000000
           case "$EVENT" in
             pull_request)
               python3 tools/ci/changes.py --base "$PR_BASE" --head "$PR_HEAD" ;;
             push)
-              if [ -n "$PUSH_BEFORE" ] && [ "$PUSH_BEFORE" != "$zero" ] \
-                && git cat-file -e "$PUSH_BEFORE^{commit}" 2>/dev/null; then
-                python3 tools/ci/changes.py --base "$PUSH_BEFORE" --head "$GITHUB_SHA"
-              else
-                python3 tools/ci/changes.py --all
-              fi ;;
+              # One run waits for the one in progress, and GitHub drops the ones
+              # in between. So a run covers everything since the last commit whose
+              # run passed, not only its own push. When GitHub does not say which
+              # that is, every pipeline runs.
+              green="$RUNNER_TEMP/green.txt"
+              runs="repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs"
+              gh api "$runs?branch=main&event=push&status=success&per_page=100" \
+                --jq '.workflow_runs[].head_sha' > "$green" || : > "$green"
+              python3 tools/ci/changes.py --green "$green" --head "$GITHUB_SHA" ;;
             *)
               python3 tools/ci/changes.py --all ;;
           esac

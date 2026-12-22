@@ -26,8 +26,10 @@ WP0 分三段：骨架（本线程）、0A 接口约定和服务器底座（本�
 - 本地开发环境（#7）：两台互相联邦的 Synapse（`hs1.usir.test`、`hs2.usir.test`），各带 PostgreSQL、入口代理（Caddy）和 coturn，外加社群目录服务（WP10 的镜像，从源码构建），以及邮件（Mailpit）、短信、第三方登录和推送的替身。Synapse 的配置基线初版在 `server/deploy/dev/synapse/baseline.yaml`。用法见 [server/deploy/dev/README.md](../../server/deploy/dev/README.md)。
 - 入口代理自己回答 `/.well-known/matrix/server`（#221，本地验证 #220 时发现的）：原先转给 Synapse，对方的 Synapse 正在启动时答 502；刚启动的 Synapse 把这个失败记 1 小时，其间改连没有人监听的 8448 端口，所以两台服务器先后重启时，一台可能一小时连不上另一台。冒烟测试经回显的代理核对这个应答不经上游。正式部署的入口代理（WP1 的 `server/deploy/ingress/Caddyfile`）同样转给 Synapse，已告诉 WP1。
 - 约定的改动记录按工作包分表（#408）：`contracts/CHANGELOG.md` 原来只有一张表，新的一行都加在最上面，几个工作包的 PR 同时开着时，合并一个，别的就都冲突，要再并一次主干、重跑一轮 CI。现在每个工作包一张表，只往自己那张里加；`tools/tests/test_contracts.py` 检查各加一行能合并到一起。CI 照旧只看有没有新增一行。
+- 主干上的运行从上一次通过的提交算起（#419）：主干上一次跑一个、等一个，PR 接连合并时 GitHub 会丢掉中间那几次运行，而每次运行原来只看自己那次合并的改动，所以丢掉的那些改动在主干上就没有查过。到 2026-12-22 为止的 229 次里丢了 51 次，包括当天 #371 和 #401 改 `core/` 的两次。现在 plan 先问 GitHub 上一次通过的是哪个提交，从那里算到现在；问不到就全部跑。`contracts-notify` 每次只通知自己那次合并，去掉了并发分组，免得同样被丢掉（目前 68 次都没有丢）。
 - 目录服务的流水线（#11，WP10 提的）：`directory.yml` 跑 rustfmt、clippy 和连 PostgreSQL 的测试，工具链和 `core/` 一样是 1.97.0。服务器流水线不再因目录服务的改动触发。`tools/tests/test_ci_workflow.py` 检查 `pipelines.yaml` 的每条流水线都接进了 `ci.yml`，组件目录下的每个文件都会触发某条流水线。
 - 官网的流水线（#223，WP10 的 #222 配合）：web 流水线加 `site` 任务，和 `admin` 一样查许可、`npm ci`、tsc 和 Biome、Vitest、构建，再在 Chromium 里跑 WP10 的 `tests/e2e/wp10/browser/site.mjs`；`contracts/testvectors/links/` 和 `tests/e2e/wp10/browser/` 的改动也触发 web 流水线。#222 合并之前检出之后的步骤用 `hashFiles` 跳过，在 #222 的 CI 上第一次完整地跑通（约 45 秒）后去掉了这个条件（#246）；同一个 PR 里，原来什么都不做的 `tools/check.sh web` 照 web 流水线在本机检查管理后台和官网（Node 要是 `.nvmrc` 的主版本且不更旧，否则跳过并注明），浏览器里的检查要下载 Chromium，留给 CI。
+- 入口代理拒绝被屏蔽的服务器（WP10 的 #381 和 #388，[ADR 0004](../adr/0004-server-blocking.md)）：开发环境和正式部署的两份 Caddyfile 用同样的规则，`/_matrix/federation/` 下的请求先问模块的 `/_usir/internal/v1/federation_check`，答 200 才转给 Synapse，`/_usir/internal/` 从外面一律 404。冒烟测试核对路径的各种写法都先问、模块答 403 和 503 都原样还给对方、名单外的服务器照常。改了开发环境的 Caddyfile 要自己重启入口代理，见 [server/deploy/dev/README.md](../../server/deploy/dev/README.md) 的“入口代理”。
 - 需求追踪表的初版（#21）：`docs/trace/` 按需求文档“需求”页第 268 版逐条列出 374 行，每行填了范围（首版 233、后续 35、说明 88、待确认 18）和负责的工作包，第一个是牵头方，测试一栏留给各工作包。格式和检查脚本 `tools/ci/trace_table.py` 的用法见 [docs/trace/README.md](../trace/README.md)。
 - 本地检查和生成代码的脚本（#34）：`tools/check.sh` 按改动挑出 CI 会跑的流水线，在本机跑它们的检查；`tools/gen.sh` 重新生成或检查全部生成的代码。
 - 直连帧的生成器接进 `tools/gen.sh`（#243，WP5 的 #238 之后）：`core/usir-dm/protogen` 在自己的目录里运行，rustup 因此选用 `core/rust-toolchain.toml` 的工具链。contracts 流水线的 generated code 任务先装这个工具链、读缓存（和 core 一样只在主干上写），再跑 `tools/gen.sh --check`；手改 `core/usir-dm/src/frame/v1.rs` 或改了生成器都会触发这个检查。本机没有 cargo 时，`tools/check.sh` 跳过生成文件的检查并注明。
@@ -44,7 +46,7 @@ WP0 分三段：骨架（本线程）、0A 接口约定和服务器底座（本�
 - 短信验证码（WP1 的 #123 之后）：开发环境两台服务器的 `auth.sms` 把验证码短信发到替身，冒烟测试经 hs1 的模块走一遍手机号登录；每晚的端到端测试跑验证 13 的到达率脚本，号码每次随机生成，要求 6 个请求全部收下、60 秒内到达。
 - Google 和 Apple 登录（#237，WP1 的 #217 之后）：开发环境两台服务器的 `auth.google`、`auth.apple` 指向替身，客户端 ID 是编的，系统组件和网页流程各一个；冒烟测试检查 `server_info` 列出这两种方式。替身的网页流程另收 Apple 用的 `response_type=code id_token`，身份令牌带 `c_hash`。完整的登录由 WP1 的端到端测试走：`tests/e2e/wp1/oidc_login.py --database`（WP1 的 #256 之后，#251）每晚在短信验证码之后跑，约 30 秒。
 - 私聊的服务器端规则（WP1 的 #304 之后，#320）：`tests/e2e/wp1/dm_rules.py` 每晚在 Google 和 Apple 登录之后、宽松限速下跑，约 1 分钟：只建私聊模板的房间、私聊里没有第三个账号、两类都不是的房间被拒或者被请出、提醒和私聊请求的上限。它经开发包的开关在两台服务器上打开两条规则，结束时放回原值。开发环境的 `common.yaml` 仍是 `config: {}`（`rooms` 关、`two_person` 开），等各包的测试都只建私聊模板的房间，WP1 再通知改成 `dm_rules: {rooms: true}`。约定检查的一条用例原来假定 `dev.yaml` 不声明 `matrixAccessToken`，先改用 `adminSession`（#308）。`tests/e2e/README.md` 的表同时补上已经接进每晚的 Google 和 Apple 登录、目录的管理和后台的三组浏览器检查。
-- 每晚的端到端测试加上 WP2 的社群服务（`tests/e2e/wp2/`，环境没起来时报错而不是跳过）和 WP10 的举报（`reports.py`，WP10 的 #136 之后）；开发环境给两台服务器各配一把举报内容的证据密钥（`governance.evidence_key_path`）。举报之后接着跑 WP10 举报的转交（`handover.py`，WP10 的 #152 之后，#156），再跑目录的管理（`directory_admin.py`，WP10 的 #244 之后，#251）：hs2 扮演官方服务器，用 #220 配的断言走一遍下架和恢复、审核、拒收、分类和举报队列。换成配置基线的限速以后，浏览器里的管理后台检查之后再跑后台的目录页（`directory.mjs`，WP10 的 #265 之后，#271）、治理的四页（`governance.mjs`，WP10 的 #288 之后，#290）、设置的五页（`settings.mjs`，WP10 的 #299 之后，#302）和官网的注销页（`delete-account.mjs`，WP10 的 #345 之后，#353，先在 `web/site/` 里装好构建官网要的包），共用装好的 Chromium。注销页从本机地址发 4 封验证码邮件和 2 条短信，排在换成基线限速的重启之后，计数从零开始。
+- 每晚的端到端测试加上 WP2 的社群服务（`tests/e2e/wp2/`，环境没起来时报错而不是跳过）和 WP10 的举报（`reports.py`，WP10 的 #136 之后）；开发环境给两台服务器各配一把举报内容的证据密钥（`governance.evidence_key_path`）。举报之后接着跑 WP10 举报的转交（`handover.py`，WP10 的 #152 之后，#156），再跑目录的管理（`directory_admin.py`，WP10 的 #244 之后，#251）：hs2 扮演官方服务器，用 #220 配的断言走一遍下架和恢复、审核、拒收、分类和举报队列。再接着跑服务器的屏蔽（`server_blocking.py`，WP10 的 #388，46 项，约 30 秒）。换成配置基线的限速以后，浏览器里的管理后台检查之后再跑后台的目录页（`directory.mjs`，WP10 的 #265 之后，#271）、治理的四页（`governance.mjs`，WP10 的 #288 之后，#290）、设置的五页（`settings.mjs`，WP10 的 #299 之后，#302）和官网的注销页（`delete-account.mjs`，WP10 的 #345 之后，#353，先在 `web/site/` 里装好构建官网要的包），共用装好的 Chromium。注销页从本机地址发 4 封验证码邮件和 2 条短信，排在换成基线限速的重启之后，计数从零开始。
 - 开发环境的日志（#95，WP1 发现的）：入口代理只留证书管理的日志，失败请求的 `http.log.error` 带客户端地址和请求头，不再记；coturn 加了 `simple-log`，否则它会改写容器里 `/var/tmp` 下的日志文件，会话行带客户端地址；不写日志的三行挪到配置最前面（#98）。
 - 联邦的退避（#161，WP2 发现的）：Synapse 连不上对方时暂停向它发请求，默认 10 分钟起，记在数据库里。各套件重启服务器的那几秒里，另一台的请求得到入口代理的 502，之后的加入房间就失败。开发环境改成 2 秒起、最多 30 秒；`tools/tests/test_dev_config.py` 检查开发环境的配置文件不替换基线的顶层键。
 - 每晚的 5000 人社群模拟（#189，WP1 的 #183 之后）：按开发计划的验证门槛表，验证 14 的 `resources.py` 和 `federation_burst.py` 每晚在 e2e-nightly 的另一个任务里跑，和端到端套件并行，约一个半小时，结果的 JSON 行留作运行的附件。GitHub 的定时任务可能晚几个小时才开始，第一次定时运行就比 18:17 UTC 晚了约 6 小时。
@@ -76,7 +78,7 @@ WP0 分三段：骨架（本线程）、0A 接口约定和服务器底座（本�
 - 新的工作包开启时去掉它在 `OWNERS.yaml` 里的代管，把“代管的工作包”一节里指向它的 issue 交给它。
 - 主干的 CI 和每晚的端到端测试失败时分诊，偶发的失败建 issue 给负责的包。
 - 需求文档改了以后同步需求追踪表（`docs/trace/README.md` 的最后一节）；G1 和 G3 时用 `tools/ci/trace_table.py report --gate` 核对。
-- 第二阶段和 WP10 一起定（[ADR 0004](../adr/0004-server-blocking.md) 的“影响”）：入口代理按联邦请求 `X-Matrix` 头的 origin 拒绝被屏蔽的服务器，WP10 建议 Caddy 用 `forward_auth` 问模块一个只在内网监听的接口；开发环境再加一台不带 U社 模块的 Synapse，测互通的默认设置。
+- 开发环境再加一台不带 U社 模块的 Synapse（[ADR 0004](../adr/0004-server-blocking.md) 的“影响”），平时不启动，用来测互通的默认设置：WP10 写，本线程审核后合并，再接进每晚的流水线。
 
 0B 已完成，`usir-ffi` 和工具链等已移交 WP3 和 WP7，见“给 WP3 到 WP9 的交接说明（0B 第二步）”。`app/lib/features/messages/` 和 `communities/` 归 WP8，开启之前和 WP8 的其他文件一样由集成值守代管。
 
@@ -105,18 +107,21 @@ WP0 分三段：骨架（本线程）、0A 接口约定和服务器底座（本�
 
 ## 代管的工作包
 
-WP7 到 WP9 开启之前由 wp0 代管（`OWNERS.yaml` 的 `caretakers`）。指向它们的约定变更 issue 都带 `contracts` 和包的标签，留给各包开工时先处理，在 GitHub 上用 `is:issue is:open label:contracts label:wp7` 这样的条件就能列出。截至 2026-12-17：
+WP7 到 WP9 开启之前由 wp0 代管（`OWNERS.yaml` 的 `caretakers`）。指向它们的约定变更 issue 都带 `contracts` 和包的标签，留给各包开工时先处理，在 GitHub 上用 `is:issue is:open label:contracts label:wp7` 这样的条件就能列出。截至 2026-12-22：
 
 | 工作包 | issue |
 | --- | --- |
-| WP7 | #16（#10 登录放行和人机验证）、#38（#27 邮箱验证码）、#59（#54 中继凭据）、#69（#64 二次验证和注销账号）、#128（#123 短信验证码）、#172（#165 密钥身份的冻结项）、#193（#181 链接和二维码的冻结项）、#227（#217 Google 和 Apple 登录）、#233（#229 密钥登录先按公钥找账号）、#262（#250 密钥身份格式按安全评审的修订：二次验证的签名、持有证明、版本码）、#281（#275 二次验证：密钥身份按 C7 的新格式签名，也可以用 Google 和 Apple）、#317（#304 私聊的服务器端规则：开发包能切换 `rooms` 和 `two_person` 两条规则，私聊规则的错误码）、#349（#328 恢复时带 `login_only` 只登录，查不到账号答 404、不去注册；更换密钥改交持有证明，接受后其他设备登出、进行中的接管取消）、#357（#351 中继每天的流量上限：凭据答 429 `USIR_RELAY_QUOTA_EXCEEDED`，App 按中继断了处理，到 `retry_in_ms` 之前不再要凭据、只能直连） |
-| WP8 | #24（#20 社群事件）、#33（#28 目录、举报和治理）、#201（#187 上架资料的分类键）、#206（#203 发给群主和管理员的举报）、#242（#238 私聊事件：`org.usir.dm.ack` 加了必填的 `max_seq`，`gaps` 最多 64 个）、#318（#304 私聊的服务器端规则，同上）、#323（#312 申请结束的通知 `org.usir.community.application_closed`，也就是 #296 的做法：只认社群所在服务器的服务账号发来、自己申请过的空间的，早于当前这次申请的忽略；尽力送达，App 照旧显示申请的时间，允许撤回或者再申请） |
-| WP9 | #173（#165 密钥身份的冻结项）、#194（#181 链接和二维码的冻结项）、#263（#250 同上；WP4 托转：`signing.md` 新加的嵌套最多 128 层也适用于安卓版本清单等 `android-release` 的签名对象） |
+| WP7 | #16（#10 登录放行和人机验证）、#38（#27 邮箱验证码）、#59（#54 中继凭据）、#69（#64 二次验证和注销账号）、#128（#123 短信验证码）、#172（#165 密钥身份的冻结项）、#193（#181 链接和二维码的冻结项）、#227（#217 Google 和 Apple 登录）、#233（#229 密钥登录先按公钥找账号）、#262（#250 密钥身份格式按安全评审的修订：二次验证的签名、持有证明、版本码）、#281（#275 二次验证：密钥身份按 C7 的新格式签名，也可以用 Google 和 Apple）、#317（#304 私聊的服务器端规则：开发包能切换 `rooms` 和 `two_person` 两条规则，私聊规则的错误码）、#349（#328 恢复时带 `login_only` 只登录，查不到账号答 404、不去注册；更换密钥改交持有证明，接受后其他设备登出、进行中的接管取消）、#357（#351 中继每天的流量上限：凭据答 429 `USIR_RELAY_QUOTA_EXCEEDED`，App 按中继断了处理，到 `retry_in_ms` 之前不再要凭据、只能直连）、#415（#294 身份核对的做法，写在 `contracts/formats/identity.md`。界面上要做五件：“没有绑定”的密钥身份和已绑定的看得出区别，当面核对之前不能私聊和邀请，核对之后显示“没有绑定，已当面核对”；原因码 `unsupported_version` 时，App 不是最新版就提示“对方可能用了更新版本的 App，请更新；也可能有人动了手脚”，已经是最新版时按无效显示；提醒用户不要拿加密货币钱包的助记词当 U社 的身份；恢复时找不到账号，就请用户核对助记词和服务器，绝不跳去注册；更换密钥时，先请用户备份新的助记词并核对一遍，再往下做） |
+| WP8 | #24（#20 社群事件）、#33（#28 目录、举报和治理）、#201（#187 上架资料的分类键）、#206（#203 发给群主和管理员的举报）、#242（#238 私聊事件：`org.usir.dm.ack` 加了必填的 `max_seq`，`gaps` 最多 64 个）、#318（#304 私聊的服务器端规则，同上）、#323（#312 申请结束的通知 `org.usir.community.application_closed`，也就是 #296 的做法：只认社群所在服务器的服务账号发来、自己申请过的空间的，早于当前这次申请的忽略；尽力送达，App 照旧显示申请的时间，允许撤回或者再申请）、#393（#389 社群的成员数和加入的社群数两项上限：预览多了 `max_members`，`member_count` 到了它就是满了；超限答 403 `USIR_COMMUNITY_LIMIT_EXCEEDED`；离开事件的 `org.usir.cause` 带 `error` 时是撤销加入，照错误码提示用户，不显示成被管理员或运营者移出）、#416（#294 私聊的对方记录加 `declaration_ts`，和 `chain_end` 同时出现；“没有绑定”的密钥身份不能私聊和邀请，界面见 WP7 的 #415） |
+| WP9 | #173（#165 密钥身份的冻结项）、#194（#181 链接和二维码的冻结项）、#263（#250 同上；WP4 托转：`signing.md` 新加的嵌套最多 128 层也适用于安卓版本清单等 `android-release` 的签名对象）、#417（#294 身份核对的做法；签名对象的格式和测试向量不变） |
 
-另有两条不是约定变更的 issue，同样留给各包：
+C1 里已经有签名和 Mock 的部分，WP7 和 WP8 开工时可以直接对着做，用法写在 `core/usir-ffi/src/api/` 各文件的注释里，不另开 issue：私聊列表、请求、拉黑名单和每个私聊的传送设置（`ChatsApi`，WP5 的 #396），社群和目录（`CommunitiesApi`、`Community`、`DirectoryApi`，WP6 的 #377）。真实的核心库现在大多答 `Unsupported`。
+
+另有三条不是约定变更的 issue，同样留给各包：
 
 - #74 Android 上连 HTTPS 服务器之前要初始化证书校验（0B 提的），WP3 和 WP9。
 - #133 测量 App 的结果写成和 `mainland_probe.py` 一样的 JSON 行（验证 03），WP1 和 WP9。
+- #399 插件要用 NDK 28.2，每次手机编译都另外从 dl.google.com 下载（0B 提的，#397 缓存 Gradle 依赖时查出来的），WP9。安装包现在没有问题，不急。
 
 WP3 到 WP6 已在 2026-12-16 开启，原来列在这里指向它们的 issue 交给了各包，包括不是约定变更的 #6（RUSTSEC-2026-0502，WP3 和 0B）和 #76（频道加入被拒时的重试，WP6）。
 

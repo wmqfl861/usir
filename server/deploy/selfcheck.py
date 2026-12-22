@@ -9,6 +9,9 @@
     USIR_CHECK_CA         internal only: Caddy's root certificate (PEM)
     USIR_CHECK_RELAY_IP   the address of this host that relay clients reach
     USIR_CHECK_PUBLIC_IP  the public address the relay must hand out
+    USIR_CHECK_PUSH_DOMAIN, USIR_CHECK_PUSH_APPS
+                          where there is a push gateway: its name, and the apps in its
+                          configuration, separated by spaces
 
 Every request goes to the ingress proxy on this host (127.0.0.1:443, with the server
 name for SNI and the certificate check) or to the relay on USIR_CHECK_RELAY_IP, so
@@ -20,11 +23,15 @@ install.sh) is asked once, the way the module does it. No answer is a note, not 
 failure: this server is not at fault, and what needs the other one works again when it
 is back.
 
+The push gateway of the official server (ADR 0012) is asked with notifications that make
+it send nothing. Whether Apple and Google take its keys shows only on a real phone.
+
 Services meant for this host alone (Caddy's health check, PostgreSQL, Synapse, the
-relay's statistics and command line) must answer on 127.0.0.1 only, and PostgreSQL must
-want the password there: every program on the host reaches 127.0.0.1. The relay's traffic
-cap (ADR 0011) is checked with a session of its own: the statistics take the module's
-user, the command line cancels the session, and the relay reports what it relayed.
+relay's statistics and command line, the push gateway) must answer on 127.0.0.1 only,
+and PostgreSQL must want the password there: every program on the host reaches
+127.0.0.1. The relay's traffic cap (ADR 0011) is checked with a session of its own: the
+statistics take the module's user, the command line cancels the session, and the relay
+reports what it relayed.
 
 It runs twice. ``plant`` first sends requests with made-up client addresses in every
 forwarding header through the ingress proxy. The checks follow, with the logs of every
@@ -75,6 +82,10 @@ CERTIFICATE_WAIT_S = 180
 CONFIG_PATH = "/config/server.yaml"
 OUTSIDE_TIMEOUT_S = 15
 OUTSIDE_MAX_BYTES = 1 << 20
+PUSH_DOMAIN = os.environ.get("USIR_CHECK_PUSH_DOMAIN", "")
+PUSH_APPS = os.environ.get("USIR_CHECK_PUSH_APPS", "").split()
+PUSH_PORT = 5000
+PUSH_PATH = "/_matrix/push/v1/notify"
 
 failures: list[str] = []
 
@@ -95,19 +106,24 @@ def tls_context() -> ssl.SSLContext:
 
 
 class LocalHTTPS(http.client.HTTPSConnection):
-    """To the ingress proxy on this host, checked against the server name."""
+    """To the ingress proxy on this host, checked against the name it is made for."""
 
     def connect(self) -> None:
         sock = socket.create_connection(("127.0.0.1", 443), self.timeout)
-        self.sock = self._context.wrap_socket(sock, server_hostname=DOMAIN)
+        self.sock = self._context.wrap_socket(sock, server_hostname=self.host)
 
 
 def fetch(
-    method: str, path: str, data: str | None = None, extra: dict[str, str] | None = None
+    method: str,
+    path: str,
+    data: str | None = None,
+    extra: dict[str, str] | None = None,
+    domain: str = "",
 ) -> tuple[int, dict[str, str], bytes]:
-    """Status, headers (lower-case names) and body of one request through the ingress."""
-    conn = LocalHTTPS(DOMAIN, 443, timeout=15, context=tls_context())
-    headers = {"Host": DOMAIN, **(extra or {})}
+    """Status, headers (lower-case names) and body of one request through the ingress, to
+    the server's name or to ``domain``."""
+    conn = LocalHTTPS(domain or DOMAIN, 443, timeout=15, context=tls_context())
+    headers = {"Host": domain or DOMAIN, **(extra or {})}
     if data is not None:
         headers["Content-Type"] = "application/json"
     try:
@@ -119,8 +135,9 @@ def fetch(
     return response.status, {k.lower(): v for k, v in response.getheaders()}, raw
 
 
-def request(method: str, path: str, body: Any = None) -> tuple[int, Any]:
-    status, _, raw = fetch(method, path, None if body is None else json.dumps(body))
+def request(method: str, path: str, body: Any = None, domain: str = "") -> tuple[int, Any]:
+    data = None if body is None else json.dumps(body)
+    status, _, raw = fetch(method, path, data, domain=domain)
     try:
         answer = json.loads(raw) if raw else None
     except ValueError:
@@ -128,20 +145,29 @@ def request(method: str, path: str, body: Any = None) -> tuple[int, Any]:
     return status, answer
 
 
-def wait_for_certificate() -> bool:
+def first_answer(path: str, domain: str) -> tuple[int, Any] | None:
+    """The answer to a GET once the ingress proxy has the certificate of ``domain``. None,
+    and a failed check, when that takes too long."""
     deadline = time.monotonic() + CERTIFICATE_WAIT_S
     while True:
         try:
-            status, answer = request("GET", "/_matrix/client/versions")
+            return request("GET", path, domain=domain)
         except (OSError, http.client.HTTPException) as e:
             if time.monotonic() > deadline:
-                report(False, f"经入口代理连不上，或者证书不对：{type(e).__name__}: {e}")
-                return False
+                problem = f"{type(e).__name__}: {e}"
+                report(False, f"经入口代理连不上 {domain}，或者证书不对：{problem}")
+                return None
             time.sleep(5)
-            continue
-        ok = status == 200 and isinstance(answer, dict) and "versions" in answer
-        report(ok, f"客户端接口经入口代理可以访问，证书有效（{status}）")
-        return ok
+
+
+def wait_for_certificate() -> bool:
+    first = first_answer("/_matrix/client/versions", DOMAIN)
+    if first is None:
+        return False
+    status, answer = first
+    ok = status == 200 and isinstance(answer, dict) and "versions" in answer
+    report(ok, f"客户端接口经入口代理可以访问，证书有效（{status}）")
+    return ok
 
 
 def http_checks() -> None:
@@ -185,6 +211,8 @@ def http_checks() -> None:
 
     status, _ = request("GET", "/_synapse/admin/v1/server_version")
     report(status == 404, f"Synapse 的管理接口不对外（{status}）")
+    status, _ = request("GET", "/_usir/internal/v1/federation_check")
+    report(status == 404, f"只给入口代理问的接口不对外（{status}）")
 
     status, _ = request("POST", "/_matrix/client/v3/register", {})
     report(status == 403, f"Synapse 自己的注册接口关闭（{status}）")
@@ -244,6 +272,62 @@ def outside_checks(settings: dict[str, Any]) -> None:
             report(True, f"连得上{what}")
         else:
             print(f"注意  现在连不上{what}（{problem}）：{effect}", flush=True)
+
+
+# ---- the push gateway -----------------------------------------------------------------
+
+
+def push_rejected(app: str) -> Any:
+    """The push keys the gateway rejects of a notification for a device of ``app`` whose
+    push key is "selfcheck".
+
+    The notification has no event, like the ones Synapse sends with an unread count. The
+    gateway drops it for every app it knows, so nothing goes to Apple, Google or a push
+    service; an app it does not know is rejected.
+    """
+    device = {"app_id": app, "pushkey": "selfcheck", "data": {"events_only": True}}
+    counts = {"id": "", "type": None, "sender": "", "counts": {"unread": 1}}
+    body = {"notification": {**counts, "devices": [device]}}
+    status, answer = request("POST", PUSH_PATH, body, domain=PUSH_DOMAIN)
+    return answer.get("rejected") if status == 200 and isinstance(answer, dict) else status
+
+
+def push_checks() -> None:
+    first = first_answer("/", PUSH_DOMAIN)
+    if first is None:
+        return
+    paths = ("/health", "/_matrix/client/versions", "/_synapse/admin/v1/server_version")
+    answers = {"/": first[0], **{p: request("GET", p, domain=PUSH_DOMAIN)[0] for p in paths}}
+    closed = all(status == 404 for status in answers.values())
+    seen = "、".join(f"{path} {status}" for path, status in answers.items())
+    report(closed, f"推送网关的证书有效，它的域名上没有别的接口（{seen}）")
+    unknown = [app for app in PUSH_APPS if push_rejected(app) != []]
+    other = push_rejected("selfcheck")
+    report(
+        bool(PUSH_APPS) and not unknown and other == ["selfcheck"],
+        f"推送网关只收这几个 App 的推送：{'、'.join(PUSH_APPS) or '没有'}"
+        + (f"，它不认得 {'、'.join(unknown)}" if unknown else "")
+        + ("" if other == ["selfcheck"] else "，别的 App 的没有退回"),
+    )
+    problem = push_unreachable()
+    if problem is not None:
+        print(f"注意  这台服务器自己推不到推送网关（{problem}）：它上面的人收不到推送", flush=True)
+
+
+def push_unreachable() -> str | None:
+    """Why the people of this server get no pushes, or None: its Synapse posts to the
+    gateway's public name like every other server's, and to no private address."""
+    try:
+        found = socket.getaddrinfo(PUSH_DOMAIN, 443, type=socket.SOCK_STREAM)
+    except OSError:
+        return f"{PUSH_DOMAIN} 解析不到"
+    addresses = sorted({str(info[4][0]) for info in found})
+    private = [a for a in addresses if not ipaddress.ip_address(a).is_global]
+    if private:
+        return f"{PUSH_DOMAIN} 解析到 {'、'.join(private)}，不是公网地址"
+    problem = outside(f"https://{PUSH_DOMAIN}/", "errcode")
+    # Nothing is at /: the 404 is the ingress proxy's.
+    return None if problem == "404" else problem
 
 
 def image_checks() -> None:
@@ -393,6 +477,12 @@ def plant() -> int:
             data = None if body is None else json.dumps(body)
             try:
                 fetch(method, path, data, headers)
+                sent += 1
+            except (OSError, http.client.HTTPException):
+                pass
+        if PUSH_DOMAIN:
+            try:
+                fetch("POST", PUSH_PATH, "{}", headers, PUSH_DOMAIN)
                 sent += 1
             except (OSError, http.client.HTTPException):
                 pass
@@ -751,7 +841,8 @@ def local_only_check(addresses: list[Address]) -> None:
     if not addresses:
         print("      本机没有别的地址，不用核对只在本机的服务")
         return
-    for port, name in LOCAL_ONLY:
+    push = ((PUSH_PORT, "推送网关"),) if PUSH_DOMAIN else ()
+    for port, name in (*LOCAL_ONLY, *push):
         reached = [str(a) for a in addresses if reaches(a, port)]
         where = f"，从 {'、'.join(reached)} 也连得上" if reached else ""
         report(not reached, f"{name}（TCP {port}）只在 127.0.0.1 上{where}")
@@ -873,6 +964,11 @@ def main(argv: list[str]) -> int:
             http_checks()
         except (OSError, http.client.HTTPException) as e:
             report(False, f"经入口代理的请求出错：{type(e).__name__}: {e}")
+    if PUSH_DOMAIN:
+        try:
+            push_checks()
+        except (OSError, http.client.HTTPException) as e:
+            report(False, f"对推送网关的请求出错：{type(e).__name__}: {e}")
     outside_checks(module_settings())
     stun_check()
     turn_check("UDP", lambda: Udp((RELAY_IP, TURN_PORT)), check_peers=True)

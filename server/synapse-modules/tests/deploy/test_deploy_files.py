@@ -26,6 +26,7 @@ from synapse.config.homeserver import HomeServerConfig
 
 from tests.deploy.scripts import NO_OFFICIAL_SETTINGS
 from usir_synapse.governance.evidence import EvidenceKey
+from usir_synapse.governance.ingress import PATH as FEDERATION_CHECK
 from usir_synapse.relay.traffic import TRAFFIC_PATTERN, parse_traffic
 
 DEPLOY = Path(__file__).resolve().parents[3] / "deploy"
@@ -120,10 +121,11 @@ def test_the_evidence_key_is_one_governance_reads() -> None:
 
 def test_every_service_uses_the_hosts_network_and_pinned_images() -> None:
     services = load("compose.yaml")["services"]
-    assert set(services) == {"db", "synapse", "ingress", "turn", "turn-stats"}
+    assert set(services) == {"db", "synapse", "ingress", "turn", "turn-stats", "push"}
     for name, service in services.items():
-        assert service["network_mode"] == "host", name
-        assert "ports" not in service, name
+        # The push gateway has a network of its own: test_push.py.
+        assert name == "push" or service["network_mode"] == "host", name
+        assert name == "push" or "ports" not in service, name
         assert service["restart"] == "unless-stopped", name
         assert service["logging"]["driver"] == "local", name
         image = service["image"]
@@ -219,15 +221,26 @@ def test_synapse_logs_no_requests() -> None:
     assert config["root"]["level"] == "WARNING"
 
 
-def test_synapse_logs_no_addresses() -> None:
+def test_synapse_logs_no_addresses_and_no_push_keys() -> None:
     config = load("synapse/log.config")
-    assert config["handlers"]["console"]["filters"] == ["redact_addresses"]
-    # What dictConfig makes of the filter, without changing the logging of the tests.
-    made = logging.config.DictConfigurator({}).configure_filter(
-        config["filters"]["redact_addresses"]
+    names = config["handlers"]["console"]["filters"]
+    # The pushers first: the other filter writes the arguments into the message.
+    assert names == ["redact_pushers", "redact_addresses"]
+    # What dictConfig makes of the filters, without changing the logging of the tests.
+    configurator = logging.config.DictConfigurator({})
+    filters = [configurator.configure_filter(config["filters"][name]) for name in names]
+
+    def logged(logger: str, message: str, *args: object) -> str:
+        record = logging.LogRecord(logger, logging.WARNING, "x", 1, message, args, None)
+        assert all(f.filter(record) for f in filters)
+        return record.getMessage()
+
+    assert logged("synapse.x", "to %s", "192.0.2.1") == "to <address>"
+    pusher = "@alice:hs1.example.org/org.usir.app.android/a-push-key"
+    failed = logged(
+        "synapse.push.httppusher", "Failed to push data to %s: %s", pusher, OSError("192.0.2.1")
     )
-    record = logging.LogRecord("synapse.x", logging.WARNING, "x", 1, "to %s", ("192.0.2.1",), None)
-    assert made.filter(record) and record.getMessage() == "to <address>"
+    assert failed == "Failed to push data to <pusher>: <address>"
 
 
 CADDYFILE = (DEPLOY / "ingress" / "Caddyfile").read_text(encoding="utf-8")
@@ -242,7 +255,8 @@ CADDY_LINES = [line.strip() for line in CADDYFILE.splitlines() if not line.strip
         # logged with the client's address (seen on Caddy 2.11).
         "include tls",
         "protocols h1 h2",
-        "@admin path /_synapse/admin /_synapse/admin/*",
+        "@internal path /_synapse/admin /_synapse/admin/* /_usir/internal /_usir/internal/*",
+        "@federation path /_matrix/federation/*",
         "@client_address path /_usir/client/v1/auth/* /_usir/public/*",
         "header_up X-Usir-Client-Address {remote_host}",
         "header_up -X-Usir-Client-Address",
@@ -258,7 +272,40 @@ def test_the_ingress_proxy_keeps_the_rules(line: str) -> None:
 
 def test_the_client_address_is_sent_on_two_path_groups_only() -> None:
     assert sum("{remote_host}" in line for line in CADDY_LINES) == 1
-    assert CADDY_LINES.count("import no_forwarding_headers") == 2
+    # Every way to Synapse drops the forwarding headers, and all but that one the address.
+    to_synapse = [line for line in CADDY_LINES if line.endswith(" 127.0.0.1:8008 {")]
+    assert len(to_synapse) == 4
+    assert CADDY_LINES.count("import no_forwarding_headers") == 4
+    assert CADDY_LINES.count("header_up -X-Usir-Client-Address") == 3
+
+
+def test_the_module_is_asked_before_a_federation_request_is_passed_on() -> None:
+    # docs/adr/0004-server-blocking.md, item 6; its smoke test in the dev environment
+    # tries the ways to spell a path.
+    start = CADDY_LINES.index("handle @federation {")
+    asks = CADDY_LINES.index("forward_auth 127.0.0.1:8008 {")
+    passes_on = CADDY_LINES.index("reverse_proxy 127.0.0.1:8008 {")
+    assert start < asks < passes_on
+    question = CADDY_LINES[asks + 1 : CADDY_LINES.index("}", asks)]
+    assert question == [
+        f"uri {FEDERATION_CHECK}",
+        "header_up -X-Usir-Client-Address",
+        "header_up -X-Forwarded-Method",
+        "header_up -X-Forwarded-Uri",
+        "import no_forwarding_headers",
+    ]
+    # Before the catch-all handle, which would pass it on without asking.
+    assert passes_on < CADDY_LINES.index("handle {")
+
+
+def test_both_ingress_proxies_have_the_same_rules_for_federation() -> None:
+    dev = (DEPLOY / "dev" / "ingress" / "Caddyfile").read_text(encoding="utf-8")
+    dev = dev.replace("{$USIR_UPSTREAM}", "127.0.0.1:8008")
+
+    def rules(text: str) -> str:
+        return text[text.index("\t@internal path ") : text.index("\t@client_address path ")]
+
+    assert rules(dev) == rules(CADDYFILE)
 
 
 def test_the_proxy_answers_the_server_well_known_itself() -> None:

@@ -11,6 +11,7 @@ import hashlib
 import hmac
 import importlib.util
 import ipaddress
+import json
 import os
 import re
 import socket
@@ -175,6 +176,73 @@ def failures(sc: ModuleType, monkeypatch: pytest.MonkeyPatch) -> list[str]:
     found: list[str] = []
     monkeypatch.setattr(sc, "failures", found)
     return found
+
+
+#: What an installed server answers through its ingress proxy to the HTTP checks.
+SOUND: dict[str, tuple[int, dict[str, str], Any]] = {
+    "/.well-known/matrix/server": (200, {}, {"m.server": "chat.example.org:443"}),
+    "/_matrix/key/v2/server": (200, {}, {"server_name": "chat.example.org"}),
+    "/_matrix/federation/v1/version": (200, {}, {"server": {"name": "Synapse"}}),
+    "/_usir/client/v1/server_info": (
+        200,
+        {},
+        {
+            "registration": {"methods": ["key"], "invite_code_required": True},
+            "relay": {"available": True},
+        },
+    ),
+    "/admin/": (
+        200,
+        {
+            "content-type": "text/html; charset=utf-8",
+            "content-security-policy": "default-src 'none'; frame-ancestors 'none'",
+        },
+        "<!doctype html><html></html>",
+    ),
+    "/_usir/client/v1/auth/dev/login": (404, {}, {}),
+    "/_usir/client/v1/auth/dev/dm_rules": (404, {}, {}),
+    "/_synapse/admin/v1/server_version": (404, {}, {}),
+    "/_usir/internal/v1/federation_check": (404, {}, {}),
+    "/_matrix/client/v3/register": (403, {}, {}),
+    "/_matrix/client/v3/login": (200, {}, {"flows": [{"type": "m.login.token"}]}),
+}
+
+
+@pytest.mark.parametrize(
+    ("path", "status", "failed"),
+    [
+        ("", 0, []),
+        ("/_synapse/admin/v1/server_version", 200, ["Synapse 的管理接口不对外（200）"]),
+        ("/_usir/internal/v1/federation_check", 200, ["只给入口代理问的接口不对外（200）"]),
+        ("/_usir/internal/v1/federation_check", 403, ["只给入口代理问的接口不对外（403）"]),
+        # Refused or out of service: the module and the proxy do not fit together.
+        ("/_matrix/federation/v1/version", 404, ["联邦接口可以访问（404）"]),
+    ],
+)
+def test_the_http_checks_find_what_should_not_be_there(
+    sc: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    failures: list[str],
+    path: str,
+    status: int,
+    failed: list[str],
+) -> None:
+    def fetch(
+        _method: str,
+        asked: str,
+        _data: str | None = None,
+        _extra: dict[str, str] | None = None,
+        domain: str = "",
+    ) -> tuple[int, dict[str, str], bytes]:
+        assert domain in ("", "chat.example.org")
+        sound, headers, body = SOUND[asked]
+        raw = body if isinstance(body, str) else json.dumps(body)
+        return status if asked == path else sound, headers, raw.encode()
+
+    monkeypatch.setattr(sc, "DOMAIN", "chat.example.org")
+    monkeypatch.setattr(sc, "fetch", fetch)
+    sc.http_checks()
+    assert failures == failed
 
 
 def test_clean_logs_pass(
@@ -661,3 +729,97 @@ def test_a_server_that_uses_no_other_service_asks_nobody(
     monkeypatch.setattr(sc, "outside", lambda *_: pytest.fail("asked"))
     sc.outside_checks({"auth": {"sms": {"provider": "webhook"}}})
     assert capsys.readouterr().out == ""
+
+
+# -- the push gateway -------------------------------------------------------------------
+
+PUSH = "push.example.org"
+APPS = ["org.usir.app.unifiedpush", "org.usir.app.ios"]
+
+
+@pytest.mark.parametrize(
+    ("apps", "known", "opened", "problem"),
+    [
+        (APPS, APPS, "", ""),
+        (APPS, APPS[:1], "", "它不认得 org.usir.app.ios"),
+        (APPS, [*APPS, "selfcheck"], "", "别的 App 的没有退回"),
+        (APPS, APPS, "/_matrix/client/versions", "/_matrix/client/versions 200"),
+        ([], [], "", "没有"),
+    ],
+)
+def test_the_push_gateway_is_asked_without_sending_anything(
+    sc: ModuleType,
+    failures: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+    apps: list[str],
+    known: list[str],
+    opened: str,
+    problem: str,
+) -> None:
+    def request(method: str, path: str, body: Any = None, domain: str = "") -> tuple[int, Any]:
+        assert domain == PUSH
+        if method == "GET":
+            return (200 if path == opened else 404), {}
+        assert (method, path) == ("POST", "/_matrix/push/v1/notify")
+        notification = body["notification"]
+        # Without an event the gateway passes nothing on.
+        assert "event_id" not in notification and "room_id" not in notification
+        (device,) = notification["devices"]
+        return 200, {"rejected": [] if device["app_id"] in known else [device["pushkey"]]}
+
+    monkeypatch.setattr(sc, "request", request)
+    monkeypatch.setattr(sc, "PUSH_DOMAIN", PUSH)
+    monkeypatch.setattr(sc, "PUSH_APPS", apps)
+    monkeypatch.setattr(sc, "push_unreachable", lambda: None)
+    sc.push_checks()
+    assert len(failures) == (1 if problem else 0)
+    assert problem in "".join(failures)
+
+
+@pytest.mark.parametrize(
+    ("addresses", "answer", "problem"),
+    [
+        (["8.8.8.8", "2001:4860:4860::8888"], "404", None),
+        (["8.8.8.8"], "ConnectionRefusedError", "ConnectionRefusedError"),
+        (["8.8.8.8"], None, None),
+        (["10.0.0.5"], "404", "10.0.0.5，不是公网地址"),
+        (["127.0.0.1", "8.8.8.8"], "404", "127.0.0.1，不是公网地址"),
+        ([], "404", "解析不到"),
+    ],
+)
+def test_whether_this_server_reaches_its_own_push_gateway(
+    sc: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    addresses: list[str],
+    answer: str | None,
+    problem: str | None,
+) -> None:
+    def getaddrinfo(name: str, port: int, **_: Any) -> list[Any]:
+        assert (name, port) == (PUSH, 443)
+        if not addresses:
+            raise socket.gaierror
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (a, port)) for a in addresses]
+
+    monkeypatch.setattr(sc.socket, "getaddrinfo", getaddrinfo)
+    monkeypatch.setattr(sc, "PUSH_DOMAIN", PUSH)
+    monkeypatch.setattr(sc, "outside", lambda url, member: answer)
+    found = sc.push_unreachable()
+    assert (found is None) if problem is None else (problem in found)
+
+
+def test_the_push_gateway_answers_on_127_0_0_1_only(
+    sc: ModuleType,
+    failures: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(sc, "LOCAL_ONLY", ())
+    with socket.create_server(("0.0.0.0", 0)) as service:  # noqa: S104
+        monkeypatch.setattr(sc, "PUSH_PORT", service.getsockname()[1])
+        other = [ipaddress.ip_address("127.0.0.2")]
+        # A server without a gateway has nothing to check there.
+        sc.local_only_check(other)
+        assert capsys.readouterr().out == ""
+        monkeypatch.setattr(sc, "PUSH_DOMAIN", PUSH)
+        sc.local_only_check(other)
+    assert len(failures) == 1 and "推送网关" in failures[0]

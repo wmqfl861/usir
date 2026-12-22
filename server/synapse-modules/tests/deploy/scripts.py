@@ -11,7 +11,8 @@ from pathlib import Path
 
 DEPLOY = Path(__file__).resolve().parents[3] / "deploy"
 BASH = shutil.which("bash")
-#: What load_official_settings of install.sh leaves when none of its options is given.
+#: What load_official_settings and load_push_settings of install.sh leave when none of
+#: their options is given.
 NO_OFFICIAL_SETTINGS = {
     "GOOGLE_CLIENT_IDS": "",
     "APPLE_CLIENT_IDS": "",
@@ -19,6 +20,7 @@ NO_OFFICIAL_SETTINGS = {
     "SMS_SIGNATURE": "",
     "DIRECTORY_URL": "",
     "DIRECTORY_ADMIN": "no",
+    "PUSH_DOMAIN": "",
 }
 
 
@@ -54,7 +56,14 @@ CONSTANTS = {
         "KNOWN_GROUPS",
         "RESTORE_MARK",
     ),
-    "install.sh": ("RESTORE_MARK", "RESTORED_SETTINGS", "SYNAPSE_UID"),
+    "install.sh": (
+        "RESTORE_MARK",
+        "RESTORED_SETTINGS",
+        "SYNAPSE_UID",
+        "PUSH_UID",
+        "DEFAULT_PUSH_APP_ID",
+        "DEFAULT_PUSH_ENDPOINTS",
+    ),
 }
 
 
@@ -107,4 +116,61 @@ def bash(
         env={"PATH": path, **(env or {})},
         cwd=cwd,
         check=False,
+    )
+
+
+#: The options of the official server, and what install.sh writes for them.
+SETTINGS = (
+    "parse_args",
+    "stored",
+    "pick",
+    "domain_name",
+    "plain",
+    "https_url",
+    "sms_url",
+    "client_ids",
+    "sms_signature",
+    "load_official_settings",
+    "json_string",
+    "fcm_project",
+    "apns_key",
+    "push_endpoints",
+    "load_push_settings",
+    "new_hex",
+    "new_token",
+    "new_base64_key",
+    "new_vapid_key",
+    "put_secret",
+    "ensure_secret",
+    "ensure_secrets",
+    "ensure_push_secrets",
+    "write_server_yaml",
+    "write_push_config",
+    "write_env",
+    "vapid_public_key",
+    "push_summary",
+)
+#: What load_settings and the steps before leave for the functions above.
+_OTHER_SETTINGS = f"""
+declare -A ARG=()
+CHECK_ONLY=0 NO_SMTP=0 NO_BACKUP=0 RESTORE_FILE="" BACKUP_KEY="" SMS_TOKEN_FILE=""
+DOMAIN=hs1.example.org TLS=acme PUBLIC_IP=203.0.113.7 RELAY_IP=203.0.113.7 IMAGE=i REVISION=r
+SMTP_HOST="" SMTP_PORT="" SMTP_SECURITY="" SMTP_USER="" SMTP_PASSWORD_FILE="" MAIL_FROM=""
+POSTGRES_UID=70 here={DEPLOY}
+"""
+
+
+def configure(home: Path, *options: str) -> subprocess.CompletedProcess[str]:
+    """One run of install.sh with these options, as far as its settings go."""
+    parts = ("config", "data/postgres", "data/synapse", "secrets/synapse", "secrets/push")
+    for part in parts:  # prepare_home, which only root can run
+        (home / part).mkdir(parents=True, exist_ok=True)
+    quoted = " ".join(f"'{option}'" for option in options)
+    return bash(
+        "install.sh",
+        SETTINGS,
+        f"{_OTHER_SETTINGS}\nparse_args {quoted}\nload_official_settings\nload_push_settings\n"
+        "ensure_secrets\nwrite_server_yaml\nwrite_push_config\nwrite_env\n"
+        'if [ -n "$PUSH_DOMAIN" ]; then push_summary; fi',
+        env={"HOME_DIR": str(home)},
     )

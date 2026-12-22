@@ -1067,6 +1067,95 @@ async fn a_channel_moved_into_an_open_community_stays_encrypted() {
     assert_eq!(carol.client.key_rule(&general), Some(KeyRule::Community));
 }
 
+/// Whichever community lists the channel first, and whichever of the two
+/// spaces sorts last (`Inner::channel_of` goes by that).
+#[tokio::test]
+async fn a_channel_an_open_community_lists_as_well_stays_encrypted() {
+    for (open_last, open_first) in [(false, true), (true, true), (false, false), (true, false)] {
+        let mut c = Community::new("approval").await;
+        let carol = c.insider("carol").await;
+        let mut open = Community::on(c.server.clone(), c.clock.clone(), "open").await;
+        while (open.space > c.space) != open_last {
+            open = Community::on(c.server.clone(), c.clock.clone(), "open").await;
+        }
+        let news = c.create_channel("news").await;
+        open.rooms = BTreeMap::from([("news".to_owned(), news.clone())]);
+        for listed_by_open in [open_first, !open_first] {
+            if listed_by_open {
+                open.write_status(&[]).await;
+                c.server.force_join(&open.space, &carol.id).unwrap();
+            } else {
+                c.write_status(&[]).await;
+                carol.settle().await;
+                c.server.force_join(&news, &carol.id).unwrap();
+            }
+            carol.settle().await;
+        }
+        assert_eq!(carol.client.key_rule(&news), Some(KeyRule::Community));
+
+        // The server takes it out of the community it belongs to.
+        c.rooms.remove("news");
+        c.write_status(&[]).await;
+        carol.settle().await;
+        for restart in 1..=2 {
+            let carol = carol.restart(&c).await;
+            carol.engine.start().await.unwrap();
+            assert_eq!(
+                carol.client.key_rule(&news),
+                Some(KeyRule::Community),
+                "restart {restart}; the open community sorts last: {open_last}, lists it first: {open_first}"
+            );
+        }
+    }
+}
+
+/// The records written before this was kept do not say that the community
+/// was seen encrypted, nor name the channels it no longer lists.
+#[tokio::test]
+async fn an_old_record_does_not_let_the_encryption_be_forgotten() {
+    let mut c = Community::new("approval").await;
+    let carol = c.insider("carol").await;
+    let [files, talk] = ["files", "talk"].map(|key| c.room(key).clone());
+    c.rooms.remove("files");
+    c.write_status(&[]).await;
+    carol.settle().await;
+    let key = format!("{RECORD_PREFIX}{}", c.space);
+    let record = carol.archive.record(ARCHIVE_MODULE, &key).await.unwrap().unwrap();
+    let mut record: serde_json::Value = serde_json::from_slice(&record).unwrap();
+    let space = record["space"].as_object_mut().unwrap();
+    assert_eq!(space.remove("seen_encrypted"), Some(json!(true)));
+    let past = space.remove("past_channels").unwrap();
+    assert!(past.as_array().unwrap().contains(&json!(files)));
+    // The member's own state of a channel can be missing (`channel_of`).
+    let channels = record["channels"].as_object_mut().unwrap();
+    assert!(channels.contains_key(files.as_str()));
+    assert!(channels.remove(talk.as_str()).is_some());
+    let value = Some(serde_json::to_vec(&record).unwrap());
+    let module = ARCHIVE_MODULE.to_owned();
+    let mutation = Mutation::SetRecord { module, key, value };
+    carol.archive.commit(vec![mutation]).await.unwrap();
+
+    // At the first start after the update the server shows the community as
+    // open, and one more of its channels is gone, ...
+    c.show_settings(settings("open")).await;
+    c.rooms.remove("talk");
+    c.write_status(&[]).await;
+    let carol = carol.restart(&c).await;
+    carol.engine.start().await.unwrap();
+    assert_eq!(carol.view(&c).join_mode, Some(events::JoinMode::Open));
+    assert!(carol.shown_encrypted(&c));
+    // ... both to be found in an open community.
+    let mut open = Community::on(c.server.clone(), c.clock.clone(), "open").await;
+    open.rooms = BTreeMap::from([("files".to_owned(), files.clone()), ("talk".to_owned(), talk.clone())]);
+    open.write_status(&[]).await;
+    c.server.force_join(&open.space, &carol.id).unwrap();
+    carol.settle().await;
+    for (key, room) in [("files", &files), ("talk", &talk)] {
+        assert_eq!(carol.access(&open, key), full(), "{key}");
+        assert_eq!(carol.client.key_rule(room), Some(KeyRule::Community), "{key}");
+    }
+}
+
 #[tokio::test]
 async fn channels_count_as_encrypted_while_the_settings_cannot_be_read() {
     let c = Community::new("open").await;
