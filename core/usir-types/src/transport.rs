@@ -177,15 +177,19 @@ pub trait Connector: Send + Sync {
     /// Sends an offer to `request.peer` and starts connecting. Fails at once
     /// if the offer cannot be sent, with [`codes::UNREACHABLE`] when the
     /// peer's device is not known or not signed by `request.master_key`;
-    /// otherwise the attempt says how it goes.
+    /// otherwise the attempt says how it goes. What comes back counts only
+    /// when it is from that device and
+    /// [signed by](IncomingSignal::is_signed_by) that key.
     async fn connect(&self, request: ConnectRequest) -> Result<Arc<dyn ConnectAttempt>>;
 
     /// Answers `offer` (an [`crate::signaling::SignalBody::Offer`] that
     /// arrived through signaling) and starts connecting. `master_key` is the
-    /// registered one of the peer that sent it: the answer and what follows
-    /// go only to a device that the identity with this key signed, and the
-    /// call fails with [`codes::UNREACHABLE`] when the offering device is
-    /// not one. `relay_only` is this side's own wish; the channel uses
+    /// registered one of the peer that sent it: the offer has to be
+    /// [signed by](IncomingSignal::is_signed_by) it, the answer and what
+    /// follows go only to a device that the identity with this key signed,
+    /// and only what comes from there counts. The call fails with
+    /// [`codes::UNREACHABLE`] when the offering device is not one, and then
+    /// sends nothing. `relay_only` is this side's own wish; the channel uses
     /// relays only if either side asks. Fails with
     /// `USIR_CLIENT_INVALID_INPUT` for anything but an offer, for an offer
     /// accepted before, and for one whose connection description cannot be

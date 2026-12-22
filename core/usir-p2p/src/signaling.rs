@@ -75,9 +75,12 @@ fn incoming(event: ToDeviceEvent, now: Timestamp, config: &SignalingConfig) -> O
     // addresses, which never go into logs.
     let signal = Signal::from_content(&event.event_type, &event.content).ok()??;
     let sender_device = event.sender_device?;
+    let sender_key = event.sender_key?;
     signal.is_fresh(now, config).then_some(IncomingSignal {
         sender: event.sender,
         sender_device,
+        sender_key,
+        sender_master_key: event.sender_master_key,
         signal,
     })
 }
@@ -174,6 +177,11 @@ mod tests {
         assert_eq!(got.sender, alice.account.user_id);
         assert_eq!(got.sender_device, alice.account.device_id());
         assert_eq!(got.signal, sent.signal);
+        // Bob's phone does not know alice's identity yet. The key tells her
+        // phone from one made up under its ID.
+        let devices = bob.account.matrix.devices(&alice.account.user_id).await.unwrap();
+        assert_eq!(devices[0].key.as_ref(), Some(&got.sender_key));
+        assert_eq!(devices[0].signed_by, Some(key_of(&alice).await));
 
         let SignalBody::Offer(description) = &got.signal.body else {
             unreachable!("sent an offer");
@@ -190,6 +198,47 @@ mod tests {
         sync(&alice).await;
         let got = alice_inbox.next().now_or_never().flatten().expect("the bye arrived");
         assert_eq!(got.signal, sent.signal);
+        assert!(
+            got.is_signed_by(&key_of(&bob).await),
+            "who got a signal from alice is known to her"
+        );
+    }
+
+    /// The server makes up a phone under the ID of alice's: its signals say
+    /// that no identity vouches for it, and they name another key.
+    #[tokio::test]
+    async fn a_made_up_phone_is_told_from_the_real_one() {
+        let harness = FakeMatrixHarness::new();
+        let clock = ManualClock::default();
+        let alice = phone(&harness, &clock, true).await;
+        let bob = phone(&harness, &clock, true).await;
+        let registered = key_of(&alice).await;
+        let known = bob.account.matrix.devices(&alice.account.user_id).await.unwrap();
+        let mut inbox = bob.signaling.subscribe();
+        let config = SignalingConfig::default();
+        let watch = Signal::stamp(room(), clock.now(), &config, SignalBody::Watch);
+        harness
+            .server()
+            .forge_to_device(
+                &target(&alice.account),
+                &target(&bob.account),
+                watch.event_type(),
+                watch.to_content(),
+            )
+            .unwrap();
+        alice
+            .signaling
+            .send(&[target(&bob.account)], &key_of(&bob).await, &room(), SignalBody::Watch)
+            .await
+            .unwrap();
+        sync(&bob).await;
+        let forged = inbox.next().now_or_never().flatten().expect("the forged one");
+        let real = inbox.next().now_or_never().flatten().expect("the real one");
+        assert_eq!(forged.sender_target(), real.sender_target());
+        assert_eq!(forged.sender_master_key, None);
+        assert_ne!(Some(&forged.sender_key), known[0].key.as_ref());
+        assert!(real.is_signed_by(&registered));
+        assert_eq!(Some(&real.sender_key), known[0].key.as_ref());
     }
 
     #[tokio::test]
@@ -346,6 +395,9 @@ mod tests {
             })
             .await
             .unwrap();
+        // An engine asks for the identity of its peers before they call.
+        let known = bob.account.matrix.devices(&alice.account.user_id).await.unwrap();
+        assert_eq!(known[0].signed_by, Some(key_of(&alice).await));
         sync(&bob).await;
         let offer = bob_inbox.next().now_or_never().flatten().expect("the offer arrived");
         let answering = bob_connector
@@ -369,7 +421,7 @@ mod tests {
         let mut event = ToDeviceEvent {
             sender: usir_types::UserId::new("@alice:hs1.usir.test"),
             sender_device: Some(usir_types::DeviceId::new("A1")),
-            sender_key: None,
+            sender_key: Some(usir_types::DeviceKey::new("curve")),
             sender_master_key: None,
             event_type: signal.event_type().to_owned(),
             content: signal.to_content(),

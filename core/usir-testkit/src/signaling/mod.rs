@@ -6,14 +6,16 @@
 //! every device gets a [`FakeSignaling`] with [`FakeSignalingNetwork::device`],
 //! and what one sends reaches the others' subscriptions. Like the real
 //! implementation it stamps what it sends, drops what is malformed or not
-//! fresh when it arrives, and gives nothing to a device when the sender
-//! expects another master key than its account's ([`fake_master_key`]);
-//! unlike it, it does not encrypt.
+//! fresh when it arrives, gives nothing to a device when the sender expects
+//! another master key than its account's ([`fake_master_key`]), and says
+//! which key and which identity a signal is from; unlike it, it does not
+//! encrypt.
 //!
-//! The test controls are what the network and the phones can do to
-//! signaling: delay it, lose some of it, keep a device offline so its
+//! The test controls are what the network, the servers and the phones can do
+//! to signaling: delay it, lose some of it, keep a device offline so its
 //! messages pile up as on a real server (and arrive, mostly stale, once it is
-//! back), set a device's clock off, and give an account another identity.
+//! back), set a device's clock off, give an account another identity, and
+//! make up a device under the ID of a real one.
 
 use std::collections::{HashMap, VecDeque};
 use std::pin::pin;
@@ -26,12 +28,17 @@ use futures::stream::{self, BoxStream, StreamExt};
 use tokio::sync::Notify;
 use usir_types::matrix::{DeviceTarget, ToDeviceReport, target_account};
 use usir_types::signaling::{IncomingSignal, SentSignal, Signal, SignalBody, Signaling, SignalingConfig};
-use usir_types::{Clock, MasterKey, Result, RoomId, Timestamp, UserId};
+use usir_types::{Clock, DeviceKey, MasterKey, Result, RoomId, Timestamp, UserId};
 
 /// The master key that `user` has on every [`FakeSignalingNetwork`] until
 /// [`FakeSignalingNetwork::set_master_key`] gives it another one.
 pub fn fake_master_key(user: &UserId) -> MasterKey {
     MasterKey::new(format!("fakemasterkey-{user}"))
+}
+
+/// The key that `device` encrypts with on every [`FakeSignalingNetwork`].
+pub fn fake_device_key(device: &DeviceTarget) -> DeviceKey {
+    DeviceKey::new(format!("fakedevicekey-{}-{}", device.user_id, device.device_id))
 }
 
 /// One message sent through a [`FakeSignalingNetwork`], for assertions.
@@ -160,6 +167,30 @@ impl FakeSignalingNetwork {
         self.shared.lock().master_keys.insert(user.clone(), master_key);
     }
 
+    /// Sends `body` to `to` from a device that the server of `claimed` made
+    /// up under the account and the ID of `claimed`: with another key, and
+    /// no identity vouches for it. Not in [`Self::sent`], as no phone sent
+    /// it, and no filter applies.
+    pub fn forge(&self, claimed: &DeviceTarget, to: &DeviceTarget, room: &RoomId, body: SignalBody) {
+        let shared = &self.shared;
+        {
+            let mut state = shared.lock();
+            let now = shared.clock.now();
+            let incoming = IncomingSignal {
+                sender: claimed.user_id.clone(),
+                sender_device: claimed.device_id.clone(),
+                sender_key: DeviceKey::new(format!("made up as {}", fake_device_key(claimed))),
+                sender_master_key: None,
+                signal: Signal::stamp(room.clone(), now, &shared.config, body),
+            };
+            if let Some(device) = state.devices.get_mut(to) {
+                device.pending.push_back((now, incoming));
+            }
+            shared.deliver(&mut state);
+        }
+        shared.changed.notify_waiters();
+    }
+
     /// How long messages sent from now on take to arrive.
     pub fn set_delay(&self, delay: Duration) {
         self.shared.lock().delay = delay;
@@ -196,14 +227,16 @@ impl FakeSignalingNetwork {
 }
 
 impl State {
+    /// The master key of `user`.
+    fn master_key(&self, user: &UserId) -> MasterKey {
+        let changed = self.master_keys.get(user);
+        changed.cloned().unwrap_or_else(|| fake_master_key(user))
+    }
+
     /// Whether `target` is a device here whose account has the master key
     /// `signed_by`.
     fn knows(&self, target: &DeviceTarget, signed_by: &MasterKey) -> bool {
-        let current = match self.master_keys.get(&target.user_id) {
-            Some(master_key) => master_key == signed_by,
-            None => fake_master_key(&target.user_id) == *signed_by,
-        };
-        current && self.devices.contains_key(target)
+        self.master_key(&target.user_id) == *signed_by && self.devices.contains_key(target)
     }
 }
 
@@ -299,6 +332,8 @@ impl Signaling for FakeSignaling {
                     let incoming = IncomingSignal {
                         sender: self.me.user_id.clone(),
                         sender_device: self.me.device_id.clone(),
+                        sender_key: fake_device_key(&self.me),
+                        sender_master_key: Some(state.master_key(&self.me.user_id)),
                         signal: signal.clone(),
                     };
                     if let Some(device) = state.devices.get_mut(target) {
@@ -410,6 +445,29 @@ mod tests {
             alice,
             bob,
         }
+    }
+
+    /// A phone that a server makes up under the ID of another one has its
+    /// own key, and no identity vouches for it.
+    #[tokio::test]
+    async fn a_made_up_phone_shows() {
+        let s = setup();
+        let mut inbox = s.bob.subscribe();
+        let bob = s.bob.device().clone();
+        s.network.forge(s.alice.device(), &bob, &room(), SignalBody::Watch);
+        s.alice
+            .send(&[bob], &key_of(&s.bob), &room(), SignalBody::Watch)
+            .await
+            .unwrap();
+        let forged = inbox.next().now_or_never().flatten().expect("the forged one");
+        let real = inbox.next().now_or_never().flatten().expect("the real one");
+        assert_eq!(forged.sender_target(), real.sender_target());
+        assert_eq!(forged.signal, real.signal);
+        assert_ne!(forged.sender_key, real.sender_key);
+        assert_eq!(real.sender_key, fake_device_key(s.alice.device()));
+        assert!(real.is_signed_by(&key_of(&s.alice)));
+        assert!(!forged.is_signed_by(&key_of(&s.alice)));
+        assert_eq!(s.network.sent().len(), 1, "no phone sent the forged one");
     }
 
     #[tokio::test]
