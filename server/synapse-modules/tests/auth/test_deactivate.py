@@ -134,7 +134,8 @@ def test_credentials_that_do_not_deactivate(server: Server) -> None:
     user_id = key_account(server)
     uia = server.reauth_key(seed_of("key1"), user_id, "matrix_uia", uia_session="s")
     credential = server.reauth_key(seed_of("key1"), user_id)["credential"]
-    for wrong in (uia["credential"], credential[:-2] + "AA", "x"):
+    changed = ("B" if credential[0] == "A" else "A") + credential[1:]
+    for wrong in (uia["credential"], changed, "x"):
         assert refused(server, {"v": 1, "credential": wrong})[:2] == (
             401,
             "USIR_AUTH_REAUTH_INVALID",

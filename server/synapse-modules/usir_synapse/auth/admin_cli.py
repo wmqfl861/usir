@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""The back end on the command line: login links, invite codes, tunables, any admin call.
+"""The back end on the command line: login links, invite codes, tunables, login
+passphrases, any admin call.
 
 Run it on the server, where Synapse runs, with Synapse's own config (``-c`` as often as
 Synapse gets it, or ``SYNAPSE_CONFIG_PATH``)::
@@ -10,6 +11,7 @@ Synapse gets it, or ``SYNAPSE_CONFIG_PATH``)::
     usir-admin -c /data/homeserver.yaml invite revoke K7QM-2XRA-9WEH
     usir-admin -c /data/homeserver.yaml config get auth.invite_code_required
     usir-admin -c /data/homeserver.yaml config set auth.invite_code_required=true
+    usir-admin -c /data/homeserver.yaml login-guard remove @someone:example.org
     usir-admin -c /data/homeserver.yaml call GET /reports
 
 (``usir-admin`` is ``python -m usir_synapse.auth.admin_cli``.)
@@ -368,6 +370,22 @@ def run_config_set(client: AdminClient, args: argparse.Namespace, out: TextIO, n
     _print_config(answer["values"], list(args.values), args.json, out)
 
 
+def prepare_login_guard_remove(args: argparse.Namespace) -> None:
+    if not args.user_id.startswith("@") or ":" not in args.user_id:
+        raise CliError("账号要写完整的 ID，比如 @someone:example.org；不能写手机号或邮箱", 2)
+
+
+def run_login_guard_remove(
+    client: AdminClient, args: argparse.Namespace, out: TextIO, now: int
+) -> None:
+    body: dict[str, Any] = {"v": 1}
+    if args.note is not None:
+        body["note"] = args.note
+    path = f"/accounts/{urllib.parse.quote(args.user_id, safe='')}/login_guard"
+    client.call("DELETE", path, body)
+    print(f"{args.user_id} 的登录保护口令已经关掉，现在凭验证码就能登录", file=out)
+
+
 def prepare_call(args: argparse.Namespace) -> None:
     if not args.path.startswith("/"):
         raise CliError("路径从 /_usir/admin/v1 之后写起，以 / 开头，比如 /reports", 2)
@@ -417,7 +435,8 @@ def _days(value: str) -> float:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="usir-admin",
-        description="U社 服务器后台的命令行：登录链接、邀请码、可调数值，以及任意后台接口。",
+        description="U社 服务器后台的命令行：登录链接、邀请码、可调数值、登录保护口令，"
+        "以及任意后台接口。",
     )
     parser.add_argument(
         "-c",
@@ -466,6 +485,18 @@ def build_parser() -> argparse.ArgumentParser:
     put = config.add_parser("set", parents=[acting], help="修改，立即生效")
     put.add_argument("assignments", nargs="+", metavar="KEY=VALUE")
     put.set_defaults(run=run_config_set, prepare=prepare_config_set)
+
+    guard = commands.add_parser("login-guard", help="登录保护口令").add_subparsers(
+        dest="login_guard_command", required=True, metavar="操作"
+    )
+    remove = guard.add_parser(
+        "remove", parents=[acting], help="关掉一个账号的登录保护口令，给忘了口令的人用"
+    )
+    remove.add_argument("user_id", metavar="USER_ID", help="账号 ID，比如 @someone:example.org")
+    remove.add_argument(
+        "--note", help="记进治理日志的备注，比如怎样核实的；不要写姓名、手机号和邮箱"
+    )
+    remove.set_defaults(run=run_login_guard_remove, prepare=prepare_login_guard_remove)
 
     call = commands.add_parser("call", parents=[acting], help="调用任意后台接口")
     call.add_argument("method", choices=["GET", "POST", "PUT", "PATCH", "DELETE"], type=str.upper)

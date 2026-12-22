@@ -15,6 +15,9 @@ shows what Synapse made of the baseline's settings for large communities.
 will, with ``callback_rejection`` and ``UsirError`` and the codes of
 contracts/testvectors/errors/callback.json, plus the two callbacks that cannot carry
 a USIR_ code (contracts/errors/README.md).
+
+With ``codes_at_once: true`` it also lifts the one-code-a-minute limit per address and
+number, which has its own tests, so that a test can log in twice without the wait.
 """
 
 from __future__ import annotations
@@ -28,6 +31,7 @@ from typing import Any
 from synapse.module_api import NOT_SPAM, ModuleApi
 from synapse.module_api.errors import Codes
 
+from usir_synapse.auth import service as auth_service
 from usir_synapse.common.errors import UsirError, callback_rejection
 from usir_synapse.common.ratelimit import AddressRateLimiter, Limit
 from usir_synapse.common.router import Access, Call, Group, router_for
@@ -134,6 +138,8 @@ class CallbackProbe:
 class ProbeModule:
     def __init__(self, config: dict[str, Any], api: ModuleApi) -> None:
         self._api = api
+        if config.get("codes_at_once"):
+            auth_service.SEND_SPACING = Limit(per_second=1000, burst=1000)
         self._callbacks = CallbackProbe(api)
         clock = api.get_current_time_msec
         self._limiter = AddressRateLimiter(MemoryStateStore(), clock)

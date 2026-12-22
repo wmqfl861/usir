@@ -3,7 +3,7 @@
 openapi: 3.1.0
 info:
   title: U社 client API - auth and relay
-  version: 0.4.1
+  version: 0.5.0
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -104,6 +104,18 @@ paths:
         code usable until it expires. A wrong code gives USIR_AUTH_CODE_INVALID with the
         attempts left; after 5 wrong codes, after 10 minutes, or once used, the session
         gives USIR_AUTH_CODE_EXPIRED. A deactivated account gives 403 M_USER_DEACTIVATED.
+        An account with a login passphrase (login_guard below) also needs login_guard: a
+        right code without it gives USIR_AUTH_LOGIN_GUARD_REQUIRED, and a wrong
+        passphrase USIR_AUTH_LOGIN_GUARD_INVALID. Neither uses the code up nor counts as
+        a wrong code: the app asks for the passphrase and sends the same request again
+        with it, until the code expires. retry_in_ms in USIR_AUTH_LOGIN_GUARD_INVALID is
+        how long the account takes no passphrase, not even the right one; 0 means the
+        user can try again at once. The first four wrong passphrases in a row have no
+        wait, the fifth starts one of a minute, and each one after it doubles the wait,
+        up to 24 hours. The count starts again after a right one, when the passphrase is
+        set again, and after 30 days without a wrong one. Tries with a passphrase are
+        also limited per client address: 30, then 30 an hour (429 M_LIMIT_EXCEEDED).
+        login_guard is ignored for an account without a passphrase and at a registration.
       security: []
       requestBody: {$ref: '#/components/requestBodies/VerifyCode'}
       responses:
@@ -228,7 +240,7 @@ paths:
         '403': {$ref: 'common.yaml#/components/responses/Forbidden'}
         '429': {$ref: 'common.yaml#/components/responses/TooManyRequests'}
         '502': {$ref: 'common.yaml#/components/responses/Unavailable'}
-      x-usir-errors: [USIR_AUTH_METHOD_DISABLED, USIR_AUTH_INVITE_CODE_REQUIRED, USIR_AUTH_INVITE_CODE_INVALID, USIR_AUTH_CHALLENGE_REQUIRED, USIR_AUTH_CHALLENGE_INVALID, USIR_AUTH_OIDC_TOKEN_INVALID, USIR_AUTH_OIDC_NONCE_MISMATCH, USIR_AUTH_LOGIN_GUARD_REQUIRED, USIR_AUTH_LOGIN_GUARD_INVALID]
+      x-usir-errors: [USIR_AUTH_METHOD_DISABLED, USIR_AUTH_INVITE_CODE_REQUIRED, USIR_AUTH_INVITE_CODE_INVALID, USIR_AUTH_CHALLENGE_REQUIRED, USIR_AUTH_CHALLENGE_INVALID, USIR_AUTH_OIDC_TOKEN_INVALID, USIR_AUTH_OIDC_NONCE_MISMATCH]
   /_usir/client/v1/auth/oidc/apple:
     post:
       operationId: loginApple
@@ -249,7 +261,7 @@ paths:
         '403': {$ref: 'common.yaml#/components/responses/Forbidden'}
         '429': {$ref: 'common.yaml#/components/responses/TooManyRequests'}
         '502': {$ref: 'common.yaml#/components/responses/Unavailable'}
-      x-usir-errors: [USIR_AUTH_METHOD_DISABLED, USIR_AUTH_INVITE_CODE_REQUIRED, USIR_AUTH_INVITE_CODE_INVALID, USIR_AUTH_CHALLENGE_REQUIRED, USIR_AUTH_CHALLENGE_INVALID, USIR_AUTH_OIDC_TOKEN_INVALID, USIR_AUTH_OIDC_NONCE_MISMATCH, USIR_AUTH_LOGIN_GUARD_REQUIRED, USIR_AUTH_LOGIN_GUARD_INVALID]
+      x-usir-errors: [USIR_AUTH_METHOD_DISABLED, USIR_AUTH_INVITE_CODE_REQUIRED, USIR_AUTH_INVITE_CODE_INVALID, USIR_AUTH_CHALLENGE_REQUIRED, USIR_AUTH_CHALLENGE_INVALID, USIR_AUTH_OIDC_TOKEN_INVALID, USIR_AUTH_OIDC_NONCE_MISMATCH]
   /_usir/client/v1/auth/key/challenge:
     post:
       operationId: createKeyChallenge
@@ -324,7 +336,6 @@ paths:
                 signature: {$ref: '../formats/key-login.schema.json'}
                 challenge: {$ref: 'common.yaml#/components/schemas/ChallengeAnswer'}
                 invite_code: {type: string}
-                login_guard: {type: string}
                 login_only:
                   type: boolean
                   description: Never register; false when left out.
@@ -335,17 +346,18 @@ paths:
         '403': {$ref: 'common.yaml#/components/responses/Forbidden'}
         '404': {$ref: 'common.yaml#/components/responses/NotFound'}
         '429': {$ref: 'common.yaml#/components/responses/TooManyRequests'}
-      x-usir-errors: [USIR_AUTH_METHOD_DISABLED, USIR_AUTH_INVITE_CODE_REQUIRED, USIR_AUTH_INVITE_CODE_INVALID, USIR_AUTH_CHALLENGE_REQUIRED, USIR_AUTH_CHALLENGE_INVALID, USIR_AUTH_KEY_SIGNATURE_INVALID, USIR_AUTH_KEY_SUPERSEDED, USIR_AUTH_KEY_NOT_REGISTERED, USIR_AUTH_LOGIN_GUARD_REQUIRED, USIR_AUTH_LOGIN_GUARD_INVALID]
+      x-usir-errors: [USIR_AUTH_METHOD_DISABLED, USIR_AUTH_INVITE_CODE_REQUIRED, USIR_AUTH_INVITE_CODE_INVALID, USIR_AUTH_CHALLENGE_REQUIRED, USIR_AUTH_CHALLENGE_INVALID, USIR_AUTH_KEY_SIGNATURE_INVALID, USIR_AUTH_KEY_SUPERSEDED, USIR_AUTH_KEY_NOT_REGISTERED]
   /_usir/client/v1/auth/reauth/start:
     post:
       operationId: startReauth
       summary: Start a second verification for a sensitive action
       description: >
-        Deactivating the account, removing a device and resetting the encryption
-        identity need a second verification: the owner verifies once more with a login
-        method and gets a credential for one account and one purpose, valid for 10
-        minutes and usable once. Methods: email, phone, key, google and apple, each
-        only where it is available on this server (USIR_AUTH_METHOD_DISABLED otherwise).
+        Deactivating the account, removing a device, resetting the encryption identity
+        and changing or removing the login passphrase need a second verification: the
+        owner verifies once more with a login method and gets a credential for one
+        account and one purpose, valid for 10 minutes and usable once. Methods: email,
+        phone, key, google and apple, each only where it is available on this server
+        (USIR_AUTH_METHOD_DISABLED otherwise).
         Purposes. matrix_uia: Matrix user-interactive auth, which Synapse asks for before
         DELETE /_matrix/client/v3/devices/{deviceId}, POST /_matrix/client/v3/delete_devices
         and POST /_matrix/client/v3/keys/device_signing/upload; the 401 answer lists the
@@ -354,7 +366,9 @@ paths:
         with auth = {type: org.usir.reauth, session, credential, identifier: {type:
         m.id.user, user: <user_id>}}. The credential passes the stage of that UIA session
         only. deactivate: POST /_usir/client/v1/auth/deactivate, from the app or the
-        website.
+        website. login_guard: PUT and DELETE /_usir/client/v1/auth/login_guard on an
+        account that has a login passphrase; user_id is required and the method is email
+        or phone, whichever the account logs in with (M_INVALID_PARAM otherwise).
         Email and phone: address is required (for phone the number in E.164 form), and a
         solved challenge for that method; the sending limits of email/start or
         phone/start apply, counted together with login codes to the same address or
@@ -392,13 +406,14 @@ paths:
               required: [v, purpose, method]
               properties:
                 v: {$ref: 'common.yaml#/components/schemas/V'}
-                purpose: {enum: [matrix_uia, deactivate]}
+                purpose: {enum: [matrix_uia, deactivate, login_guard]}
                 method: {$ref: '#/components/schemas/Method'}
                 user_id:
                   $ref: 'common.yaml#/components/schemas/UserId'
                   description: >
-                    The account, on this server. Required for matrix_uia and for the
-                    method key; optional for deactivate by email, phone, google or apple.
+                    The account, on this server. Required for matrix_uia, for login_guard
+                    and for the method key; optional for deactivate by email, phone,
+                    google or apple.
                 uia_session:
                   type: string
                   maxLength: 255
@@ -449,7 +464,12 @@ paths:
         minutes, once used, or for a reauth_id that is unknown, the answer is
         USIR_AUTH_CODE_EXPIRED. A right code for an address or number that does not
         belong to user_id, or that has no account here, gives
-        USIR_AUTH_REAUTH_WRONG_ACCOUNT and ends the verification. Key: signature,
+        USIR_AUTH_REAUTH_WRONG_ACCOUNT and ends the verification. For the purpose
+        deactivate, an account with a login passphrase also needs login_guard, with the
+        rules and errors of email/verify, so that whoever gets hold of the number or the
+        address cannot delete the account; the verification stays open for another try
+        with it. The other purposes do not ask for it: what they are for needs a
+        logged-in device. Key: signature,
         checked in the 7 steps of identity.md "二次验证的签名": any that fails (not
         signed by the account's current key, a login signature, another server,
         reauth_id or purpose, a ts more than 10 minutes off, or an unknown, used or
@@ -477,6 +497,13 @@ paths:
                 v: {$ref: 'common.yaml#/components/schemas/V'}
                 reauth_id: {type: string, maxLength: 64}
                 code: {type: string, pattern: '^[0-9]{6}$', description: Methods email and phone.}
+                login_guard:
+                  type: string
+                  minLength: 1
+                  maxLength: 256
+                  description: >
+                    Methods email and phone, purpose deactivate: the account's login
+                    passphrase, if it has one.
                 id_token:
                   type: string
                   maxLength: 16384
@@ -503,7 +530,7 @@ paths:
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
         '403': {$ref: 'common.yaml#/components/responses/Forbidden'}
         '429': {$ref: 'common.yaml#/components/responses/TooManyRequests'}
-      x-usir-errors: [USIR_AUTH_METHOD_DISABLED, USIR_AUTH_CODE_INVALID, USIR_AUTH_CODE_EXPIRED, USIR_AUTH_REAUTH_WRONG_ACCOUNT, USIR_AUTH_OIDC_TOKEN_INVALID, USIR_AUTH_OIDC_NONCE_MISMATCH, USIR_AUTH_KEY_SIGNATURE_INVALID, USIR_AUTH_KEY_SUPERSEDED]
+      x-usir-errors: [USIR_AUTH_METHOD_DISABLED, USIR_AUTH_CODE_INVALID, USIR_AUTH_CODE_EXPIRED, USIR_AUTH_REAUTH_WRONG_ACCOUNT, USIR_AUTH_LOGIN_GUARD_REQUIRED, USIR_AUTH_LOGIN_GUARD_INVALID, USIR_AUTH_OIDC_TOKEN_INVALID, USIR_AUTH_OIDC_NONCE_MISMATCH, USIR_AUTH_KEY_SIGNATURE_INVALID, USIR_AUTH_KEY_SUPERSEDED]
   /_usir/client/v1/auth/takeover/progress:
     post:
       operationId: reportTakeoverProgress
@@ -515,7 +542,8 @@ paths:
         call it: any other device, or a takeover past its deadline, gets
         USIR_AUTH_TAKEOVER_NOT_FOUND. When the deadline passes, the new device is logged
         out and the account stays on the old one. A later login replaces a pending
-        takeover; the device of the replaced one is logged out.
+        takeover, and setting a login passphrase on another device ends it
+        (setLoginGuard); its new device is logged out either way.
       security: [{matrixAccessToken: []}]
       requestBody: {$ref: '#/components/requestBodies/Empty'}
       responses:
@@ -546,7 +574,8 @@ paths:
       summary: Takeover state, for both devices
       description: >
         The old device shows "another device is logging in" from it. Any device of the
-        account can ask; state is none when nothing is pending or the deadline passed.
+        account can ask; state is none when nothing is pending, the deadline passed or
+        the takeover was ended.
       security: [{matrixAccessToken: []}]
       responses:
         '200': {$ref: '#/components/responses/Takeover'}
@@ -595,10 +624,45 @@ paths:
         '429': {$ref: 'common.yaml#/components/responses/TooManyRequests'}
       x-usir-errors: [USIR_AUTH_REAUTH_INVALID, USIR_AUTH_OWNS_COMMUNITIES]
   /_usir/client/v1/auth/login_guard:
+    get:
+      operationId: getLoginGuard
+      summary: Whether the account has a login passphrase
+      description: >
+        For the settings page. wrong_attempts above 0 means that someone who gets the
+        codes sent to the account's address or number did not know the passphrase. The
+        app tells the user, who would otherwise not learn of it.
+      security: [{matrixAccessToken: []}]
+      responses:
+        '200':
+          description: The state.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/LoginGuard'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
     put:
       operationId: setLoginGuard
-      summary: Set the login protection passphrase
-      description: Only a slow hash of the passphrase is stored.
+      summary: Set or change the login passphrase
+      description: >
+        Email and phone accounts only (403 M_FORBIDDEN otherwise). From then on a login
+        with a code, and deleting the account with one, also needs the passphrase
+        (verifyEmail, verifyReauth). The device that sets it stays logged in. Setting or
+        changing it ends a takeover in progress and logs its new device out, unless that
+        is the device that sets it: so the old phone can stop a login that is not its
+        owner's. The first passphrase needs nothing more than a logged-in device: someone
+        who has already lost the number can still protect the account. Changing one needs
+        a credential of purpose login_guard (USIR_AUTH_REAUTH_INVALID without a valid
+        one), which this uses up. It is also the way back for a user who forgot the
+        passphrase and still has a logged-in device; someone without one asks the
+        server's operator, who can remove it (admin-auth.yaml). A repeat of a first PUT
+        that went through gets USIR_AUTH_REAUTH_INVALID too: GET says whether it is set.
+        The server compares passphrases after Unicode NFKC normalization and without
+        white space at either end, so full-width letters and the space a phone keyboard
+        adds make no difference; upper and lower case do. What is left must have at
+        least 8 characters (code points), three of them different, and must not be one of
+        the most used passwords, a run of keys such as 12345678 or qwertyui, or the
+        account's own address or number: M_WEAK_PASSWORD otherwise. Control characters
+        are M_INVALID_PARAM. The server keeps only a slow hash. Changes are limited per
+        account: 10, then one every 10 seconds (429 M_LIMIT_EXCEEDED).
       security: [{matrixAccessToken: []}]
       requestBody:
         required: true
@@ -609,7 +673,13 @@ paths:
               required: [v, passphrase]
               properties:
                 v: {$ref: 'common.yaml#/components/schemas/V'}
-                passphrase: {type: string, minLength: 1, maxLength: 256}
+                passphrase: {type: string, minLength: 8, maxLength: 256}
+                credential:
+                  type: string
+                  maxLength: 64
+                  description: >
+                    From reauth/verify with purpose login_guard. Required when the
+                    account has a passphrase, ignored when it has none.
       responses:
         '200':
           description: Set.
@@ -618,17 +688,40 @@ paths:
               schema: {$ref: 'common.yaml#/components/schemas/Ok'}
         '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+        '403': {$ref: 'common.yaml#/components/responses/Forbidden'}
+        '429': {$ref: 'common.yaml#/components/responses/TooManyRequests'}
+      x-usir-errors: [USIR_AUTH_REAUTH_INVALID]
     delete:
       operationId: deleteLoginGuard
-      summary: Remove the login protection passphrase
+      summary: Remove the login passphrase
+      description: >
+        With a credential of purpose login_guard, as for changing it. The credential is
+        in a JSON body, as in Matrix's own DELETE /devices/{deviceId}. Also answers 200
+        when the account has no passphrase, whatever the credential, so a repeat is safe.
       security: [{matrixAccessToken: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [v, credential]
+              properties:
+                v: {$ref: 'common.yaml#/components/schemas/V'}
+                credential:
+                  type: string
+                  maxLength: 64
+                  description: From reauth/verify with purpose login_guard.
       responses:
         '200':
           description: Removed.
           content:
             application/json:
               schema: {$ref: 'common.yaml#/components/schemas/Ok'}
+        '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+        '429': {$ref: 'common.yaml#/components/responses/TooManyRequests'}
+      x-usir-errors: [USIR_AUTH_REAUTH_INVALID]
   /_usir/client/v1/auth/key/rotate:
     post:
       operationId: rotateKey
@@ -737,6 +830,27 @@ components:
   schemas:
     Method:
       enum: [email, phone, google, apple, key]
+    LoginGuard:
+      type: object
+      required: [v, available, enabled]
+      properties:
+        v: {$ref: 'common.yaml#/components/schemas/V'}
+        available:
+          type: boolean
+          description: Whether the account can have a passphrase, which is so for one that logs in with an email address or a phone number.
+        enabled: {type: boolean}
+        set_ts:
+          $ref: 'common.yaml#/components/schemas/TsMs'
+          description: When the passphrase was set or last changed; only when enabled.
+        wrong_attempts:
+          type: integer
+          minimum: 0
+          description: >
+            Wrong passphrases given with a right code since the last right one, counted as
+            in verifyEmail; only when enabled.
+        last_wrong_ts:
+          $ref: 'common.yaml#/components/schemas/TsMs'
+          description: When the last of them was given; only when wrong_attempts is above 0.
     Challenge:
       type: object
       description: >
@@ -901,7 +1015,11 @@ components:
               v: {$ref: 'common.yaml#/components/schemas/V'}
               session_id: {type: string, maxLength: 64}
               code: {type: string, pattern: '^[0-9]{6}$'}
-              login_guard: {type: string}
+              login_guard:
+                type: string
+                minLength: 1
+                maxLength: 256
+                description: The account's login passphrase, as the user typed it; see verifyEmail.
     Oidc:
       required: true
       content:
@@ -915,7 +1033,6 @@ components:
               server_nonce: {$ref: 'common.yaml#/components/schemas/B64url'}
               challenge: {$ref: 'common.yaml#/components/schemas/ChallengeAnswer'}
               invite_code: {type: string}
-              login_guard: {type: string}
   responses:
     CodeSent:
       description: >

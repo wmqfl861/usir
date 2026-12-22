@@ -266,11 +266,17 @@ class Server:
             self.request(method, path, body, **kwargs)
         return raised.value
 
-    def post_text(self, path: str, text: str) -> tuple[int, dict[str, Any]]:
+    def post_text(
+        self, path: str, text: str, *, token: str | None = None
+    ) -> tuple[int, dict[str, Any]]:
         """POST a body exactly as written, as the router reads it from the wire. A refusal
         comes back as its status, ``errcode`` and message (``msg``)."""
         request = FakeRequest(
-            "POST", CLIENT + path, body=text.encode("utf-8"), client_address=ADDRESS
+            "POST",
+            CLIENT + path,
+            body=text.encode("utf-8"),
+            access_token=token,
+            client_address=ADDRESS,
         )
         try:
             return resolve(self.module.ctx.router.dispatch(Group.CLIENT, request))  # type: ignore[no-any-return]
@@ -395,8 +401,10 @@ class Server:
         body.update(extra)
         return self.post("/auth/email/start", body, address=address)
 
-    def email_verify(self, session_id: str, code: str, *, address: str = ADDRESS) -> dict[str, Any]:
-        body = {"v": 1, "session_id": session_id, "code": code}
+    def email_verify(
+        self, session_id: str, code: str, *, address: str = ADDRESS, **extra: Any
+    ) -> dict[str, Any]:
+        body = {"v": 1, "session_id": session_id, "code": code, **extra}
         return self.post("/auth/email/verify", body, address=address)
 
     def email_login(self, email: str, *, address: str = ADDRESS, **extra: Any) -> dict[str, Any]:
@@ -411,8 +419,10 @@ class Server:
         body.update(extra)
         return self.post("/auth/phone/start", body, address=address)
 
-    def phone_verify(self, session_id: str, code: str, *, address: str = ADDRESS) -> dict[str, Any]:
-        body = {"v": 1, "session_id": session_id, "code": code}
+    def phone_verify(
+        self, session_id: str, code: str, *, address: str = ADDRESS, **extra: Any
+    ) -> dict[str, Any]:
+        body = {"v": 1, "session_id": session_id, "code": code, **extra}
         return self.post("/auth/phone/verify", body, address=address)
 
     def phone_login(self, number: str, *, address: str = ADDRESS, **extra: Any) -> dict[str, Any]:

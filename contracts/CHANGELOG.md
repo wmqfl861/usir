@@ -14,6 +14,7 @@
 
 | 日期 | 约定 | 改动 | 使用方 | PR |
 | --- | --- | --- | --- | --- |
+| 2026-12-22 | C3 客户端、C3 后台 | `http/client-auth.yaml` 0.5.0：登录保护口令。账号开了口令时，`email/verify`、`phone/verify` 和用途 `deactivate` 的 `reauth/verify` 要带 `login_guard`；没有带答 401 `USIR_AUTH_LOGIN_GUARD_REQUIRED`，不对答 401 `USIR_AUTH_LOGIN_GUARD_INVALID`（`retry_in_ms` 是多久以后才能再试），两种都不用掉验证码，问到口令后把同一个请求再发一次。新增 `GET /_usir/client/v1/auth/login_guard`；`PUT` 写清了规则，口令至少 8 个字符，更改时要带 `credential`，设置和更改会结束进行中的接管；`DELETE` 要带 JSON 请求体，里面是 `credential`。`credential` 由 `reauth/start` 的新用途 `login_guard` 换来。密钥、Google 和 Apple 的登录去掉没有用过的 `login_guard` 字段和这两个错误。`http/admin-auth.yaml` 0.3.0：新增 `DELETE /_usir/admin/v1/accounts/{user_id}/login_guard`，运营者替忘了口令的人关掉它，记进治理日志（`account.remove_login_guard`）。`errors/auth.yaml` 只改说明 | WP3、WP7、WP10 | #476 |
 | 2026-12-22 | C3 后台 | `http/admin-auth.yaml`，版本不变，只改说明：发放和撤销邀请码、修改可调数值都记进治理日志（`invite.create`、`invite.revoke`，对象是邀请码的第一组；`config.set`，对象是键，备注是新值）。请求和应答不变 | WP10 | #426 |
 
 ## WP2

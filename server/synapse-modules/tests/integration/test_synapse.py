@@ -182,7 +182,11 @@ def write_config(
             },
             {
                 "module": "probe_module.ProbeModule",
-                "config": {"service_localpart": "usir-service", "admin_api_base_url": base_url},
+                "config": {
+                    "service_localpart": "usir-service",
+                    "admin_api_base_url": base_url,
+                    "codes_at_once": True,
+                },
             },
         ],
     }
@@ -796,14 +800,13 @@ def solved(server: Server, method: str) -> dict[str, str]:
     return {"challenge_id": puzzle["challenge_id"], "solution": signing.b64url(solution)}
 
 
-def email_login(server: Server, smtp: SmtpSink, address: str) -> dict[str, Any]:
-    """Start, take the code from the SMTP sink, verify: a login result."""
-    import re
+def email_code(server: Server, smtp: SmtpSink, address: str, path: str, **fields: Any) -> Any:
+    """Ask for a code at ``path`` and take it from the SMTP sink: the answer and the code."""
     from email import message_from_bytes
 
     before = len(smtp.received)
-    body = {"v": 1, "address": address, "challenge": solved(server, "email")}
-    status, _, started = server.request("POST", "/_usir/client/v1/auth/email/start", body)
+    body = {"v": 1, "address": address, "challenge": solved(server, "email"), **fields}
+    status, _, started = server.request("POST", f"/_usir/client/v1/auth/{path}", body)
     assert status == 200, started
     assert len(smtp.received) == before + 1  # sent before the answer
     envelope = smtp.received[-1]
@@ -811,6 +814,12 @@ def email_login(server: Server, smtp: SmtpSink, address: str) -> dict[str, Any]:
     message = message_from_bytes(envelope.data)
     text = message.get_payload(decode=True).decode(message.get_content_charset())
     (code,) = set(re.findall(r"\b[0-9]{6}\b", text))
+    return started, code
+
+
+def email_login(server: Server, smtp: SmtpSink, address: str) -> dict[str, Any]:
+    """Start, take the code from the SMTP sink, verify: a login result."""
+    started, code = email_code(server, smtp, address, "email/start")
     body = {"v": 1, "session_id": started["session_id"], "code": code}
     status, _, result = server.request("POST", "/_usir/client/v1/auth/email/verify", body)
     assert status == 200, result
@@ -1175,6 +1184,90 @@ def test_admin_command_line(server: Server) -> None:
     assert rows == [(0,)]
 
 
+def test_a_login_passphrase(server: Server, smtp: SmtpSink) -> None:
+    address, passphrase = "integration.guarded@example.org", "三号仓库的 blue kettle"
+    first = email_login(server, smtp, address)
+    status, login = token_login(server, first)
+    assert status == 200, login
+    path, token = "/_usir/client/v1/auth/login_guard", str(login["access_token"])
+    state = {"v": 1, "available": True, "enabled": False}
+    assert server.request("GET", path, token=token)[::2] == (200, state)
+    body = {"v": 1, "passphrase": passphrase}
+    assert server.request("PUT", path, body)[0] == 401
+    # Someone else who gets the codes is logging in: setting one logs that device out.
+    status, login = token_login(server, email_login(server, smtp, address))
+    assert status == 200, login
+    other, takeover = str(login["access_token"]), "/_usir/client/v1/auth/takeover/status"
+    assert server.request("GET", takeover, token=token)[2]["state"] == "pending"
+    assert server.request("PUT", path, body, token=token)[::2] == (200, {"v": 1})
+    assert server.request("GET", takeover, token=token)[2] == {"v": 1, "state": "none"}
+    whoami = "/_matrix/client/v3/account/whoami"
+    status, _, refused = server.request("GET", whoami, token=other)
+    assert (status, refused["errcode"]) == (401, "M_UNKNOWN_TOKEN")
+    assert server.request("GET", whoami, token=token)[0] == 200
+
+    # A code alone no longer logs in; the same code with the passphrase does.
+    started, code = email_code(server, smtp, address, "email/start")
+    verify = {"v": 1, "session_id": started["session_id"], "code": code}
+    url = "/_usir/client/v1/auth/email/verify"
+    status, answer = request_waiting(server, url, verify)
+    assert (status, answer["errcode"]) == (401, "USIR_AUTH_LOGIN_GUARD_REQUIRED")
+    status, answer = request_waiting(server, url, {**verify, "login_guard": passphrase.upper()})
+    assert (status, _refusal(answer)) == (
+        401,
+        {"errcode": "USIR_AUTH_LOGIN_GUARD_INVALID", "retry_in_ms": 0},
+    )
+    status, again = request_waiting(server, url, {**verify, "login_guard": passphrase})
+    assert (status, again.get("user_id")) == (200, first["user_id"]), again
+
+    # Changing it takes a second verification, and voids the login not finished yet.
+    started, code = email_code(
+        server,
+        smtp,
+        address,
+        "reauth/start",
+        purpose="login_guard",
+        method="email",
+        user_id=first["user_id"],
+    )
+    verify = {"v": 1, "reauth_id": started["reauth_id"], "code": code}
+    status, answer = request_waiting(server, "/_usir/client/v1/auth/reauth/verify", verify)
+    assert status == 200, answer
+    changed = {"v": 1, "passphrase": "another passphrase"}
+    status, _, refused = server.request("PUT", path, changed, token=token)
+    assert (status, refused["errcode"]) == (401, "USIR_AUTH_REAUTH_INVALID")
+    changed["credential"] = answer["credential"]
+    assert server.request("PUT", path, changed, token=token)[0] == 200
+    assert token_login(server, again)[0] == 403
+
+    # DELETE has a body; without a valid credential nothing goes.
+    status, _, refused = server.request("DELETE", path, {"v": 1, "credential": "x"}, token=token)
+    assert (status, refused["errcode"]) == (401, "USIR_AUTH_REAUTH_INVALID")
+    assert server.request("GET", path, token=token)[2]["enabled"] is True
+
+    # The operator removes it for someone who forgot it.
+    command = ("login-guard", "remove", str(first["user_id"]), "--note", "当面核实")
+    result = admin_cli(server, *command)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.startswith(f"{first['user_id']} 的登录保护口令已经关掉")
+    assert server.request("GET", path, token=token)[::2] == (200, state)
+    result = admin_cli(server, *command)
+    assert result.returncode == 1 and "404 M_NOT_FOUND" in result.stderr
+    database = sqlite3.connect(server.log.parent / "homeserver.db")
+    try:
+        rows = database.execute(
+            "SELECT actor, target, note FROM usir_governance_actions"
+            " WHERE action = 'account.remove_login_guard'"
+        ).fetchall()
+    finally:
+        database.close()
+    assert rows == [("cli", first["user_id"], "当面核实")]
+
+    log = server.log.read_text(encoding="utf-8", errors="replace")
+    for secret in ("blue kettle", "BLUE KETTLE", "another passphrase", address):
+        assert secret not in log, secret
+
+
 def _refusal(body: dict[str, Any]) -> dict[str, Any]:
     return {key: value for key, value in body.items() if key != "error"}
 
@@ -1367,7 +1460,6 @@ def test_a_suspended_account_stays_suspended_after_deactivation(server: Server) 
 
 
 def test_second_verification_codes_by_email(server: Server, smtp: SmtpSink) -> None:
-    import re
     from email import message_from_bytes
     from email.header import decode_header, make_header
 

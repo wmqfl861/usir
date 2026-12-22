@@ -82,6 +82,16 @@ def test_the_reauth_nonce_matches_the_vectors(case: dict[str, Any]) -> None:
     assert oidc.oidc_nonce(reauth_id, case["server_name"]) == case["login_nonce"] != case["nonce"]
 
 
+@pytest.mark.parametrize(
+    "case", [*NONCES["refused"], *REAUTH_NONCES["refused"]], ids=lambda c: c["id"]
+)
+def test_no_server_under_a_name_the_app_refuses(case: dict[str, Any]) -> None:
+    """The app computes no nonce for these names, so nobody could log in there."""
+    assert case["error"] == "invalid_server_name"
+    with pytest.raises(ValueError, match="server_name must be"):
+        make_server(server_name=case["server_name"])
+
+
 # -- registration and login ----------------------------------------------------------------
 
 
@@ -270,7 +280,9 @@ def test_nothing_of_the_token_is_logged(server: Server, caplog: pytest.LogCaptur
     caplog.set_level(logging.DEBUG)
     body = server.oidc_body("google", sub=ALICE, email="alice@example.org")
     server.post("/auth/oidc/google", body)
-    bad = dict(body, id_token=body["id_token"][:-4] + "AAAA")
+    signed, dot, signature = body["id_token"].rpartition(".")
+    changed = ("B" if signature[0] == "A" else "A") + signature[1:]
+    bad = dict(body, id_token=signed + dot + changed)
     assert refused(server, "/auth/oidc/google", bad) == TOKEN_INVALID
     for secret in (ALICE, "alice@example.org", body["id_token"], body["server_nonce"]):
         assert secret not in caplog.text

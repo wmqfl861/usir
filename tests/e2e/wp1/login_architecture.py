@@ -4,11 +4,12 @@
 
 Verification 01 ("登录架构", docs/verification/01-login-architecture.md): the login
 methods of phase 1, token login, the login check, single-device takeover, the second
-verification and deactivation, on hs1 of ``tools/dev/env.sh up`` (Synapse 1.167.0 on
-PostgreSQL behind the module). Each run uses fresh addresses and keys:
+verification, deactivation and the login passphrase, on hs1 of ``tools/dev/env.sh up``
+(Synapse 1.167.0 on PostgreSQL behind the module). Each run uses fresh addresses and keys:
 
 1. email: a code from Mailpit registers an account, ``m.login.token`` with the granted
-   device ID logs it in; a second login starts a takeover, which the new device renews
+   device ID logs it in; the account sets a login passphrase, without which the code of
+   the second login is refused; that login starts a takeover, which the new device renews
    and completes, and the first device is logged out;
 2. key identity: registration with a solved puzzle and a signed challenge, the account
    ID derived from the key, a login; an answer signed for another server is refused;
@@ -21,20 +22,25 @@ PostgreSQL behind the module). Each run uses fresh addresses and keys:
    the credential gets no device from ``/login``; a fresh one removes the device;
    Synapse's own deactivation is refused even after a passed UIA stage;
 5. deactivation: by email without the account ID (as the website does), the email says
-   what the code confirms, the account is deactivated, the address registers a new
-   account; by key (``usir:key-reauth:v1``; a login signature over the reauth ID and a
-   signature for another purpose are refused first), after which the key identity can
-   never register again;
-6. with ``--database``: neither the addresses nor the codes are in hs1's database dump
-   or its log.
+   what the code confirms, the code alone is refused while the account has a login
+   passphrase, the account is deactivated, the address registers a new account; by key
+   (``usir:key-reauth:v1``; a login signature over the reauth ID and a signature for
+   another purpose are refused first), after which the key identity can never register
+   again;
+6. the login passphrase is changed with a code sent to the address, not without one;
+7. phone, with codes from the SMS stand-in: a second login with the code alone is under
+   way when the first device sets a passphrase, which logs the second one out;
+8. with ``--database``: the operator's command removes the passphrase, and neither the
+   addresses, the number, the codes nor the passphrases are in hs1's database dump or
+   its log.
 
 It speaks HTTP itself until ``usir-cli`` (WP3) can log in; then the login steps move to
 the command-line client, as tests/e2e/README.md describes.
 
 The email steps wait for the resend interval (one code a minute per address), so a
-run takes about two minutes. Each run sends five codes from the host's address, which
-hs1 allows ten times, then ten an hour (``docker compose -p usir-dev restart hs1``
-resets the count).
+run takes about two minutes. Each run sends six codes by email and two by SMS from the
+host's address, which hs1 allows ten times each, then ten an hour (``docker compose -p
+usir-dev restart hs1`` resets the count).
 
 Usage, in the Python environment of the modules (the signatures come from
 ``usir_synapse.common.signing``, and importing ``usir_synapse`` loads Synapse)::
@@ -64,7 +70,10 @@ HS1 = "http://127.0.0.1:8008"
 SERVER_NAME = "hs1.usir.test"
 MAILPIT, FAKES = "http://127.0.0.1:8025", "http://127.0.0.1:8090"
 AUTH = "/_usir/client/v1/auth"
+WHOAMI = "/_matrix/client/v3/account/whoami"
 COMPOSE = Path(__file__).resolve().parents[3] / "server/deploy/dev/compose.yaml"
+#: North American numbers with 555-01 after one of these are set aside for fiction.
+AREA_CODES = (202, 206, 212, 213, 303, 305, 312, 404, 415, 503, 512, 602, 617, 702, 713, 801)
 _OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
@@ -149,9 +158,17 @@ def mail(address: str) -> str:
     return text
 
 
+def sms(number: str) -> str:
+    """The last SMS to the number; the module answers only once it is sent."""
+    query = urllib.parse.quote(number)
+    messages = call("GET", f"{FAKES}/_fake/sms?to={query}")["messages"]
+    check(bool(messages), "no SMS arrived at the stand-in")
+    return str(messages[-1]["text"])
+
+
 def code_of(text: str) -> str:
     codes = set(re.findall(r"\b[0-9]{6}\b", text))
-    check(len(codes) == 1, f"the email carries {len(codes)} different 6-digit codes, not one")
+    check(len(codes) == 1, f"the message carries {len(codes)} different 6-digit codes, not one")
     return codes.pop()
 
 
@@ -175,20 +192,27 @@ class Resend:
 RESEND = Resend()
 
 
-def email_login(address: str) -> dict[str, Any]:
+def code_login(address: str, passphrase: str | None = None) -> dict[str, Any]:
+    """With a code to an email address or a phone number. ``passphrase`` is that of the
+    account: the code alone and one with another passphrase are refused first, and the
+    same code still logs in."""
+    method, message = ("phone", sms) if address.startswith("+") else ("email", mail)
     RESEND.wait(address)
     started = call(
-        "POST", f"{AUTH}/email/start", {"v": 1, "address": address, "challenge": solved("email")}
+        "POST", f"{AUTH}/{method}/start", {"v": 1, "address": address, "challenge": solved(method)}
     )
     RESEND.sent(address, started)
-    code = code_of(mail(address))
-    return dict(
-        call(
-            "POST",
-            f"{AUTH}/email/verify",
-            {"v": 1, "session_id": started["session_id"], "code": code},
-        )
-    )
+    body = {"v": 1, "session_id": started["session_id"], "code": code_of(message(address))}
+    return with_passphrase(f"{AUTH}/{method}/verify", body, passphrase)
+
+
+def with_passphrase(path: str, body: dict[str, Any], passphrase: str | None) -> dict[str, Any]:
+    if passphrase is not None:
+        refused("POST", path, body, 401, "USIR_AUTH_LOGIN_GUARD_REQUIRED")
+        other = {**body, "login_guard": f"not {passphrase}"}
+        refused("POST", path, other, 401, "USIR_AUTH_LOGIN_GUARD_INVALID")
+        body = {**body, "login_guard": passphrase}
+    return dict(call("POST", path, body))
 
 
 def token_login(result: dict[str, Any], **override: Any) -> tuple[int, Any]:
@@ -286,14 +310,23 @@ def uia_auth(user_id: str, session: str, credential: str) -> dict[str, Any]:
 # -- the steps ------------------------------------------------------------------------
 
 
-def email_account(address: str) -> tuple[dict[str, Any], str]:
-    result = email_login(address)
+def new_account(address: str) -> tuple[dict[str, Any], str]:
+    result = code_login(address)
     check(result["new_account"] is True and result["takeover_required"] is False, f"{result}")
     return result, logged_in(result)
 
 
-def takeover(address: str, first: dict[str, Any], old_token: str) -> None:
-    second = email_login(address)
+def set_passphrase(token: str, passphrase: str) -> None:
+    path = f"{AUTH}/login_guard"
+    state = {"v": 1, "available": True, "enabled": False}
+    check(call("GET", path, token=token) == state, "a new account has a login passphrase")
+    call("PUT", path, {"v": 1, "passphrase": passphrase}, token=token)
+    check(call("GET", path, token=token)["enabled"] is True, "the passphrase was not set")
+
+
+def takeover(address: str, first: dict[str, Any], old_token: str, passphrase: str) -> str:
+    """Returns the access token of the device that took over."""
+    second = code_login(address, passphrase)
     check(second["user_id"] == first["user_id"], "the address logged in to another account")
     check(second["new_account"] is False and second["takeover_required"] is True, f"{second}")
     new_token = logged_in(second)
@@ -304,11 +337,26 @@ def takeover(address: str, first: dict[str, Any], old_token: str) -> None:
     )
     call("POST", f"{AUTH}/takeover/progress", {"v": 1}, token=new_token)
     call("POST", f"{AUTH}/takeover/complete", {"v": 1}, token=new_token)
-    refused(
-        "GET", "/_matrix/client/v3/account/whoami", None, 401, "M_UNKNOWN_TOKEN", token=old_token
+    refused("GET", WHOAMI, None, 401, "M_UNKNOWN_TOKEN", token=old_token)
+    call("GET", WHOAMI, token=new_token)
+    ok(
+        "email: registered, set a passphrase, second login needed it, took over, renewed,"
+        " completed, first device logged out"
     )
-    call("GET", "/_matrix/client/v3/account/whoami", token=new_token)
-    ok("email: registered, second login took over, renewed, completed, first device logged out")
+    return new_token
+
+
+def ended_takeover(number: str, first_token: str, passphrase: str) -> None:
+    """Someone else gets the codes and is logging in: a passphrase set on the first device
+    keeps that login from going through, although the code was enough when it began."""
+    second = code_login(number)
+    check(second["new_account"] is False and second["takeover_required"] is True, f"{second}")
+    other_token = logged_in(second)
+    set_passphrase(first_token, passphrase)
+    refused("GET", WHOAMI, None, 401, "M_UNKNOWN_TOKEN", token=other_token)
+    status = call("GET", f"{AUTH}/takeover/status", token=first_token)
+    check(status == {"v": 1, "state": "none"}, f"the takeover goes on: {status}")
+    ok("phone: registered; setting a passphrase logged out a second device that was logging in")
 
 
 def key_identity(seed: bytes) -> tuple[str, str]:
@@ -418,7 +466,7 @@ def other_routes(user_id: str, token: str) -> None:
 
 
 def second_verification(seed: bytes, user_id: str, token: str) -> str:
-    whoami = call("GET", "/_matrix/client/v3/account/whoami", token=token)
+    whoami = call("GET", WHOAMI, token=token)
     path = f"/_matrix/client/v3/devices/{whoami['device_id']}"
     status, flows = http("DELETE", path, {}, token)
     check(status == 401, f"removing a device without auth gave {status}: {flows}")
@@ -434,7 +482,7 @@ def second_verification(seed: bytes, user_id: str, token: str) -> str:
     credential = key_reauth(seed, user_id, "matrix_uia", uia_session=session)
     status, body = http("DELETE", path, {"auth": uia_auth(user_id, session, credential)}, token)
     check(status == 200, f"removing the device with the credential gave {status}: {body}")
-    refused("GET", "/_matrix/client/v3/account/whoami", None, 401, "M_UNKNOWN_TOKEN", token=token)
+    refused("GET", WHOAMI, None, 401, "M_UNKNOWN_TOKEN", token=token)
     ok("second verification: only org.usir.reauth, no device from /login, removed a device")
 
     token = logged_in(call("POST", f"{AUTH}/key/verify", key_body(seed, register=False)))
@@ -453,40 +501,76 @@ def second_verification(seed: bytes, user_id: str, token: str) -> str:
     return token
 
 
-def deactivation_by_email(address: str, user_id: str, token: str) -> str:
-    """Returns the code of the second verification, for the database check."""
+def start_reauth(address: str, purpose: str, **fields: Any) -> tuple[str, str]:
+    """A second verification by email: its ID and the text of the email."""
     RESEND.wait(address)
     body = {
         "v": 1,
-        "purpose": "deactivate",
+        "purpose": purpose,
         "method": "email",
         "address": address,
         "challenge": solved("email"),
+        **fields,
     }
     started = call("POST", f"{AUTH}/reauth/start", body)
     RESEND.sent(address, started)
-    text = mail(address)
+    return str(started["reauth_id"]), mail(address)
+
+
+def deactivation_by_email(address: str, user_id: str, token: str, passphrase: str) -> str:
+    """Returns the code of the second verification, for the database check."""
+    reauth_id, text = start_reauth(address, "deactivate")
     check("注销账号" in text and "delete your account" in text, "the email does not say what for")
     code = code_of(text)
-    body = {"v": 1, "session_id": started["reauth_id"], "code": code}
+    body = {"v": 1, "session_id": reauth_id, "code": code}
     refused("POST", f"{AUTH}/email/verify", body, 400, "USIR_AUTH_CODE_EXPIRED")
-    body = {"v": 1, "reauth_id": started["reauth_id"], "code": code}
-    answer = call("POST", f"{AUTH}/reauth/verify", body)
+    body = {"v": 1, "reauth_id": reauth_id, "code": code}
+    answer = with_passphrase(f"{AUTH}/reauth/verify", body, passphrase)
     check(answer["user_id"] == user_id, f"found {answer['user_id']} by the address, not {user_id}")
     body = {"v": 1, "credential": answer["credential"]}
     check(call("POST", f"{AUTH}/deactivate", body) == {"v": 1}, "deactivate")
-    refused("GET", "/_matrix/client/v3/account/whoami", None, 401, "M_UNKNOWN_TOKEN", token=token)
-    again = email_login(address)
+    refused("GET", WHOAMI, None, 401, "M_UNKNOWN_TOKEN", token=token)
+    again = code_login(address)
     check(again["new_account"] is True and again["user_id"] != user_id, f"{again}")
-    ok("deactivation by email, without the account ID: deactivated, the address registers anew")
+    ok(
+        "deactivation by email, without the account ID: needed the passphrase, deactivated,"
+        " the address registers anew"
+    )
     return code
+
+
+def changed_passphrase(address: str, user_id: str, token: str, passphrase: str) -> str:
+    """Returns the code, for the database check."""
+    path, body = f"{AUTH}/login_guard", {"v": 1, "passphrase": passphrase}
+    refused("PUT", path, body, 401, "USIR_AUTH_REAUTH_INVALID", token=token)
+    reauth_id, text = start_reauth(address, "login_guard", user_id=user_id)
+    check("更改或关闭登录保护口令" in text, "the email does not say what for")
+    code = code_of(text)
+    answer = call("POST", f"{AUTH}/reauth/verify", {"v": 1, "reauth_id": reauth_id, "code": code})
+    body["credential"] = answer["credential"]
+    call("PUT", path, body, token=token)
+    refused("PUT", path, body, 401, "USIR_AUTH_REAUTH_INVALID", token=token)
+    ok("login passphrase: changed with a code sent to the address, not without one")
+    return code
+
+
+def operator_removes_passphrase(user_id: str, token: str) -> None:
+    env = Path(__file__).resolve().parents[3] / "tools/dev/env.sh"
+    subprocess.run(  # noqa: S603
+        [str(env), "admin", "hs1", "login-guard", "remove", user_id],
+        check=True,
+        capture_output=True,
+    )
+    state = call("GET", f"{AUTH}/login_guard", token=token)
+    check(state["enabled"] is False, "the operator's command left the passphrase in place")
+    ok("login passphrase: removed by the operator")
 
 
 def deactivation_by_key(seed: bytes, user_id: str, token: str) -> None:
     credential = key_reauth(seed, user_id, "deactivate", refusals=True)
     body = {"v": 1, "credential": credential}
     check(call("POST", f"{AUTH}/deactivate", body) == {"v": 1}, "deactivate")
-    refused("GET", "/_matrix/client/v3/account/whoami", None, 401, "M_UNKNOWN_TOKEN", token=token)
+    refused("GET", WHOAMI, None, 401, "M_UNKNOWN_TOKEN", token=token)
     refused("POST", f"{AUTH}/deactivate", body, 401, "USIR_AUTH_REAUTH_INVALID")
     refused("POST", f"{AUTH}/key/verify", key_body(seed, register=True), 403, "M_USER_DEACTIVATED")
     ok(
@@ -495,7 +579,7 @@ def deactivation_by_key(seed: bytes, user_id: str, token: str) -> None:
     )
 
 
-def nothing_personal_kept(addresses: list[str], codes: list[str]) -> None:
+def nothing_personal_kept(texts: list[str], codes: list[str]) -> None:
     compose = ["docker", "compose", "-f", str(COMPOSE)]
     dump = subprocess.run(  # noqa: S603
         [*compose, "exec", "-T", "hs1-db", "pg_dump", "-U", "synapse", "synapse"],
@@ -507,11 +591,14 @@ def nothing_personal_kept(addresses: list[str], codes: list[str]) -> None:
     ).stdout
     for found in (dump, logs):
         where = "database" if found is dump else "log"
-        for address in addresses:
-            check(address.encode() not in found, f"a test address is in hs1's {where}")
+        for text in texts:
+            check(
+                text.encode() not in found,
+                f"an address, a number or a passphrase is in hs1's {where}",
+            )
         for code in codes:
             check(not code_in(code, found), f"a test code is in hs1's {where}")
-    ok("hs1's database and log hold none of the addresses and codes of this run")
+    ok("hs1's database and log hold none of this run's addresses, number, codes, passphrases")
 
 
 ALNUM = frozenset(b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz")
@@ -555,24 +642,35 @@ def decimals_at(data: bytes, start: int) -> bool:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument(
-        "--database", action="store_true", help="also check hs1's database and log (needs docker)"
+        "--database",
+        action="store_true",
+        help="also run the operator's command and check hs1's database and log (needs docker)",
     )
     args = parser.parse_args()
     run = secrets.token_hex(4)
-    # One address for the takeover, one for deactivation: their minutes between codes overlap.
+    # One address for the takeover, one for deactivation and a number for the takeover that
+    # is ended: their minutes between codes overlap.
     taken_over, deactivated = f"e2e-wp1-{run}-a@usir.test", f"e2e-wp1-{run}-b@usir.test"
+    number = f"+1{secrets.choice(AREA_CODES)}55501{secrets.randbelow(100):02}"
     seed = secrets.token_bytes(32)
+    passphrase, changed = f"passphrase of {run}", f"changed phrase {run}"
     try:
-        first, first_token = email_account(taken_over)
-        leaving, leaving_token = email_account(deactivated)
+        first, first_token = new_account(taken_over)
+        set_passphrase(first_token, passphrase)
+        leaving, leaving_token = new_account(deactivated)
+        set_passphrase(leaving_token, passphrase)
+        _, phone_token = new_account(number)
         key_user, key_token = key_identity(seed)
         other_routes(key_user, key_token)
         key_token = second_verification(seed, key_user, key_token)
-        takeover(taken_over, first, first_token)
-        code = deactivation_by_email(deactivated, leaving["user_id"], leaving_token)
+        token = takeover(taken_over, first, first_token, passphrase)
+        ended_takeover(number, phone_token, passphrase)
+        codes = [deactivation_by_email(deactivated, leaving["user_id"], leaving_token, passphrase)]
         deactivation_by_key(seed, key_user, key_token)
+        codes.append(changed_passphrase(taken_over, first["user_id"], token, changed))
         if args.database:
-            nothing_personal_kept([taken_over, deactivated, f"e2e-wp1-{run}"], [code])
+            operator_removes_passphrase(first["user_id"], token)
+            nothing_personal_kept([f"e2e-wp1-{run}", number[1:], passphrase, changed], codes)
     except (E2EError, OSError, KeyError, subprocess.CalledProcessError) as e:
         print(f"FAIL {e}", file=sys.stderr)
         return 1

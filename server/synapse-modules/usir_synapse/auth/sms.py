@@ -175,7 +175,7 @@ def _token(raw: Mapping[str, Any]) -> str | None:
 
 
 #: The texts, by the name a template-based sender maps to the provider's template ID.
-TEMPLATES = ("code", "reauth_deactivate", "reauth_matrix_uia")
+TEMPLATES = ("code", "reauth_deactivate", "reauth_matrix_uia", "reauth_login_guard")
 
 
 @dataclass(frozen=True)
@@ -207,6 +207,7 @@ _TEMPLATES = {name: _template(name) for name in ("code_sms", "reauth_sms")}
 REAUTH_ACTIONS = {
     "deactivate": ("注销账号", "deleting your account"),
     "matrix_uia": ("移除设备或重置加密身份", "removing a device or resetting encryption"),
+    "login_guard": ("更改或关闭登录保护口令", "changing or removing your login passphrase"),
 }
 
 

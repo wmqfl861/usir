@@ -469,6 +469,30 @@ def test_config_set_reads_values_as_json(config: Path) -> None:
     assert status == 2 and "键=值" in err
 
 
+def test_login_guard_remove(config: Path) -> None:
+    path = ADMIN + "/accounts/%40someone%3Ahs1.usir.test/login_guard"
+    with Stub(backend({("DELETE", path): (200, {"v": 1}, {})})) as stub:
+        account = "@someone:hs1.usir.test"
+        command = ("-c", str(config), "login-guard", "remove", account)
+        status, out, err = run(*command, "--name", "ak", "--note", "当面核实", stub=stub)
+        assert (status, err) == (0, "")
+        assert out.startswith(f"{account} 的登录保护口令已经关掉")
+        assert run(*command, stub=stub)[0] == 0
+    asked = [seen for seen in stub.seen if seen.path == path]
+    assert [seen.body for seen in asked] == [{"v": 1, "note": "当面核实"}, {"v": 1}]
+    assert all(seen.headers["content-type"] == "application/json" for seen in asked)
+    assert read_link_token(KEY, SERVER, stub.seen[0].body["link_token"], NOW).actor == "ak"
+
+
+@pytest.mark.parametrize("given", ["+8613800138000", "alice@example.org", "@someone"])
+def test_login_guard_remove_takes_an_account_id_only(config: Path, given: str) -> None:
+    """A number or an address would stay in the shell's history."""
+    with Stub(backend({})) as stub:
+        status, out, err = run("-c", str(config), "login-guard", "remove", given, stub=stub)
+    assert (status, out) == (2, "") and "@someone:example.org" in err
+    assert stub.seen == []
+
+
 def test_call_reaches_any_admin_endpoint(config: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     routes = {
         ("GET", ADMIN + "/reports?state=open"): (200, {"v": 1, "items": []}, {}),

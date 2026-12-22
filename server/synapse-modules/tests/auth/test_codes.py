@@ -57,6 +57,19 @@ def test_a_right_code_stays_usable_until_consumed(codes: CodeSessions) -> None:
     resolve(codes.consume(session))
 
 
+def test_only_wrong_codes_count(codes: CodeSessions) -> None:
+    """A right one may come again, with what the login still lacked."""
+    session_id, code, _ = resolve(codes.create("email", DIGEST, None))
+    for left in range(MAX_ATTEMPTS - 1, 0, -1):
+        for _ in range(MAX_ATTEMPTS):
+            resolve(codes.attempt(session_id, "email", code))
+        assert refusal(codes.attempt(session_id, "email", wrong(code))) == (
+            "USIR_AUTH_CODE_INVALID",
+            {"attempts_left": left},
+        )
+    resolve(codes.consume(resolve(codes.attempt(session_id, "email", code))))
+
+
 def test_wrong_codes_count_down_then_void_the_session(codes: CodeSessions) -> None:
     session_id, code, _ = resolve(codes.create("email", DIGEST, None))
     for left in range(MAX_ATTEMPTS - 1, -1, -1):

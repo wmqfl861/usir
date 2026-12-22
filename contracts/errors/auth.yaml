@@ -63,14 +63,14 @@ errors:
     doc: 账号的更换链已经有 64 份更换声明，不能再更换密钥，只能新建一个密钥身份
   - code: USIR_AUTH_LOGIN_GUARD_REQUIRED
     http: 401
-    doc: 账号开启了登录保护口令，请求里没有
+    doc: 验证码对了，但账号开启了登录保护口令，请求里没有。验证码没有用掉，带上口令把同一个请求再发一次
   - code: USIR_AUTH_LOGIN_GUARD_INVALID
     http: 401
-    doc: 登录保护口令不对
+    doc: 登录保护口令不对，或者错得太多、还没到能再试的时候。验证码没有用掉。retry_in_ms 是多久以后才能再试，0 表示马上就可以
     params: [retry_in_ms]
   - code: USIR_AUTH_REAUTH_INVALID
     http: 401
-    doc: 二次验证的凭证不对、已用过、已过期，或者用途不符
+    doc: 二次验证的凭证不对、已用过、已过期，或者用途不符；更改登录保护口令时没有带凭证，也答这个
   - code: USIR_AUTH_REAUTH_WRONG_ACCOUNT
     http: 403
     doc: 二次验证的验证码或身份令牌对了，但这个邮箱、手机号或 Google、Apple 账号不属于要验证的账号，或者在这台服务器上没有账号；这次二次验证随之作废

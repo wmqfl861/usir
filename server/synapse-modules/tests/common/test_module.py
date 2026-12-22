@@ -50,6 +50,33 @@ def load(api: FakeModuleApi, raw: dict[str, Any] | None = None) -> UsirModule:
 # -- configuration ---------------------------------------------------------------
 
 
+@pytest.mark.parametrize(
+    "name",
+    ["hs1.usir.test", "hs1.usir.test:8448", "192.0.2.1", "[2001:db8::1]:8448", "a" * 220],
+)
+def test_a_server_name_of_account_id_md(name: str) -> None:
+    assert load(FakeModuleApi(server_name=name)).ctx.api.server_name == name
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "HS1.usir.test",
+        "[2001:DB8::1]",
+        "hs1_usir.test",
+        "hs1.usir.test:",
+        "hs1.usir.test:123456",
+        "hs1.usir.test/x",
+        "hs1.usir.test\n",
+        "a" * 221,
+        "",
+    ],
+)
+def test_the_module_does_not_start_under_another_name(name: str) -> None:
+    with pytest.raises(ValueError, match="in lower case and at most 220 characters"):
+        load(FakeModuleApi(server_name=name))
+
+
 def test_default_config() -> None:
     config = parse_config(None)
     assert config == parse_config({})
