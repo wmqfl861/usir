@@ -789,3 +789,32 @@ async fn lists_come_in_pages() {
     }
     dir.finish().await;
 }
+
+#[tokio::test]
+async fn paths_and_queries_that_cannot_be_read_get_a_matrix_error() {
+    let (_hs1, _hs2, dir, listed) = setup().await;
+    let open = json!({"v": 1, "state": "open"});
+    let down = json!({"v": 1, "listed": false});
+    for (method, path, body) in [
+        ("GET", "/admin/v1/listings?cursor=a&cursor=b".into(), None),
+        (
+            "GET",
+            "/admin/v1/reports?state=open&state=open".into(),
+            None,
+        ),
+        ("GET", "/admin/v1/review_queue?cursor=%FF".into(), None),
+        ("PUT", "/admin/v1/reports/%FF".into(), Some(open)),
+        (
+            "PATCH",
+            format!("/admin/v1/listings/%ED%A0%BC/{}", listed.id),
+            Some(down),
+        ),
+    ] {
+        let path: String = path;
+        let (status, answer) = dir.admin(method, &path, body).await;
+        assert_eq!(status, 400, "{path}");
+        assert_eq!(answer["errcode"], "M_INVALID_PARAM", "{path}");
+        assert!(answer["error"].is_string(), "{path}");
+    }
+    dir.finish().await;
+}

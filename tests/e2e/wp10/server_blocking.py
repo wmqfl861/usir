@@ -28,6 +28,7 @@ alice is on hs1, bob and his friends on hs2, carol on hs3. Before the block ther
 
 import atexit
 import datetime
+import functools
 import re
 import sys
 import threading
@@ -41,6 +42,7 @@ from devenv import (
     Results,
     admin_session,
     arrives,
+    at_once,
     community,
     compose,
     create_room,
@@ -120,6 +122,10 @@ def blocked_entries():
     st, res = req(HS1, "GET", BLOCKED, cookie=cookie)
     need("list the blocked servers", st, res)
     return [item["entry"] for item in res["items"]]
+
+
+def block(entry):
+    return req(HS1, "PUT", f"{BLOCKED}/{q(entry)}", {"v": 1, "note": "e2e"}, cookie=cookie)
 
 
 def unblock(entry):
@@ -204,7 +210,7 @@ answer = profile(HS2, bob, alice_id)
 check("before: hs2 can look up alice's profile", answer == (200, None), answer)
 
 # Block hs2 on hs1 through the admin API: effective at once, no restart.
-st, res = req(HS1, "PUT", f"{BLOCKED}/hs2.usir.test", {"v": 1, "note": "e2e"}, cookie=cookie)
+st, res = block("hs2.usir.test")
 # Removed again however the run ends.
 atexit.register(unblock, "hs2.usir.test")
 check(
@@ -416,6 +422,17 @@ e = send(HS1, alice, chat, "alice after the unblock")
 check("unblocked: alice's new message reaches bob", event(HS2, bob, chat, e) is not None)
 answer = got(invite(HS1, alice, new_dm, bob_id))
 check("unblocked: alice can invite bob again", answer == (200, None), answer)
+
+# Two operators, or one who presses the button twice.
+seen = []
+for made_up in (f"twice{n}-{tag}.example" for n in range(3)):
+    atexit.register(unblock, made_up)
+    seen += [got(answer) for answer in at_once(*[functools.partial(block, made_up)] * 2)]
+check(
+    "admin: two at the same moment block the same server: both are told that it is blocked",
+    seen == [(200, None)] * 6,
+    seen,
+)
 
 log = logs("hs1", started)
 # What hs3 passed on of bob's, and what hs1 fetched for alice's join of the room on hs2.
