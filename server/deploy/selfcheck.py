@@ -12,6 +12,8 @@
     USIR_CHECK_PUSH_DOMAIN, USIR_CHECK_PUSH_APPS
                           where there is a push gateway: its name, and the apps in its
                           configuration, separated by spaces
+    USIR_CHECK_REFUSALS   what the ingress proxy last logged about certificates it did not
+                          get, one JSON object a line
 
 Every request goes to the ingress proxy on this host (127.0.0.1:443, with the server
 name for SNI and the certificate check) or to the relay on USIR_CHECK_RELAY_IP, so
@@ -33,11 +35,12 @@ and PostgreSQL must want the password there: every program on the host reaches
 statistics take the module's user, the command line cancels the session, and the relay
 reports what it relayed.
 
-It runs twice. ``plant`` first sends requests with made-up client addresses in every
-forwarding header through the ingress proxy. The checks follow, with the logs of every
-container on standard input (``USIR_CHECK_LOGS=stdin``): the database and the logs
-must hold no address other than this host's and no email address or phone number in
-plain text (技术方案“不保留 IP”). Findings are counted, never printed.
+It runs twice. ``plant`` first waits for the certificates, then sends requests with
+made-up client addresses in every forwarding header through the ingress proxy. The checks
+follow, with the logs of every container on standard input (``USIR_CHECK_LOGS=stdin``):
+the database and the logs must hold no address other than this host's and no email
+address or phone number in plain text (技术方案“不保留 IP”). Findings are counted, never
+printed.
 """
 
 from __future__ import annotations
@@ -76,8 +79,10 @@ TURN_SECRET_PATH = "/run/usir/turn_secret"  # noqa: S105 - a path
 STATS_PORT, CLI_PORT = 6390, 5766
 STATS_PASSWORD_PATH = "/run/usir/turn_stats_password"  # noqa: S105 - a path
 CLI_PASSWORD_PATH = "/run/usir/turn_cli_password"  # noqa: S105 - a path
-#: Let's Encrypt usually answers within a minute of the first start.
-CERTIFICATE_WAIT_S = 180
+#: A certificate is usually there within a minute of the first start. When the CA refuses
+#: it, Caddy tries again a minute later, and after that less and less often.
+CERTIFICATE_WAIT_S = 100
+REFUSALS = os.environ.get("USIR_CHECK_REFUSALS", "")
 #: What install.sh wrote for this server; the module's settings are in it.
 CONFIG_PATH = "/config/server.yaml"
 OUTSIDE_TIMEOUT_S = 15
@@ -94,6 +99,10 @@ def report(ok: bool, text: str) -> None:
     print(("通过  " if ok else "没通过 ") + text, flush=True)
     if not ok:
         failures.append(text)
+
+
+def note(text: str) -> None:
+    print("      " + text, flush=True)
 
 
 # ---- HTTPS through the ingress proxy ------------------------------------------------
@@ -145,22 +154,84 @@ def request(method: str, path: str, body: Any = None, domain: str = "") -> tuple
     return status, answer
 
 
-def first_answer(path: str, domain: str) -> tuple[int, Any] | None:
-    """The answer to a GET once the ingress proxy has the certificate of ``domain``. None,
-    and a failed check, when that takes too long."""
-    deadline = time.monotonic() + CERTIFICATE_WAIT_S
-    while True:
+#: By the kind of the CA's answer (RFC 8555, section 6.7): what to look at.
+ADVICE = {
+    "connection": "它连不上这台服务器。域名的 A 记录要是这台服务器的公网地址，"
+    "有 AAAA 记录的话也一样；防火墙和云服务商的安全组要放行 TCP 80 和 443",
+    "unauthorized": "它在域名指向的地址上找到的不是这台服务器。A 记录要直接指向这台服务器，"
+    "中间不能有 CDN 或者代理；AAAA 记录指向别处的，改正或者删掉",
+    "dns": "域名解析不出来。看 A 记录加了没有、有没有写错；刚加的要等几分钟",
+    "caa": "域名的 CAA 记录不让它签发证书。在记录里加上 letsencrypt.org，或者把记录删掉",
+    "rateLimited": "申请的次数太多了，过了上面写的时间再运行",
+}
+NO_ANSWER = "这台服务器问不到它。看能不能访问 https://acme-v02.api.letsencrypt.org/directory"
+
+
+def refusal(domain: str) -> tuple[str, str] | None:
+    """Why the CA has not issued the certificate of ``domain``, in its own words, and what
+    to look at. None when the ingress proxy has logged no refusal."""
+    last = None
+    for line in REFUSALS.splitlines():
         try:
-            return request("GET", path, domain=domain)
-        except (OSError, http.client.HTTPException) as e:
-            if time.monotonic() > deadline:
-                problem = f"{type(e).__name__}: {e}"
-                report(False, f"经入口代理连不上 {domain}，或者证书不对：{problem}")
-                return None
-            time.sleep(5)
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(entry, dict) and entry.get("identifier") == domain and "error" in entry:
+            last = str(entry["error"])
+    if last is None:
+        return None
+    answer = re.search(r"urn:ietf:params:acme:error:(\w+) - (.+)", last, re.DOTALL)
+    if answer is None:
+        return last.rpartition("performing request: ")[2], NO_ANSWER
+    return answer.group(2), ADVICE.get(answer.group(1), "看它的回答")
 
 
-def wait_for_certificate() -> bool:
+def wait_for_certificates() -> bool:
+    """Whether the ingress proxy has its certificates, after CERTIFICATE_WAIT_S at most.
+    Whoever watches the install sees what is waited for, and at once what the CA refused."""
+    deadline = time.monotonic() + CERTIFICATE_WAIT_S
+    for domain in filter(None, (DOMAIN, PUSH_DOMAIN)):
+        told = False
+        while True:
+            try:
+                request("GET", "/", domain=domain)
+                break
+            except (OSError, http.client.HTTPException):
+                if time.monotonic() > deadline:
+                    return False  # the checks that follow report it
+            if not told:
+                told = True
+                refused = refusal(domain)
+                if refused is None:
+                    note(f"等 {domain} 的证书，通常不到一分钟")
+                else:
+                    note(f"Let's Encrypt 没有签发 {domain} 的证书：{refused[0]}")
+                    note(refused[1])
+                    note("过一分钟会自动再申请一次，等它的结果")
+            time.sleep(3)
+    return True
+
+
+def first_answer(path: str, domain: str) -> tuple[int, Any] | None:
+    """The answer to a GET, which needs the certificate of ``domain``. None, and a failed
+    check that says why there is none, when it did not get that far."""
+    try:
+        return request("GET", path, domain=domain)
+    except (OSError, http.client.HTTPException) as e:
+        refused = refusal(domain) if isinstance(e, ssl.SSLError) else None
+        if refused is None:
+            report(False, f"经入口代理连不上 {domain}，或者证书不对：{type(e).__name__}: {e}")
+        else:
+            report(
+                False,
+                f"没有 {domain} 的证书，Let's Encrypt 没有签发：{refused[0]}\n"
+                f"      {refused[1]}。\n"
+                "      改好后再运行一次 install.sh，它会马上重新申请",
+            )
+        return None
+
+
+def certificate_check() -> bool:
     first = first_answer("/_matrix/client/versions", DOMAIN)
     if first is None:
         return False
@@ -190,7 +261,7 @@ def http_checks() -> None:
     methods = registration.get("methods") or []
     report(bool(methods), f"开放的注册方式：{'、'.join(methods) if methods else '没有'}")
     required = registration.get("invite_code_required")
-    print(f"      注册{'要' if required else '不要'}邀请码（可调数值 auth.invite_code_required）")
+    note(f"注册{'要' if required else '不要'}邀请码（可调数值 auth.invite_code_required）")
     relay = info.get("relay") or {}
     report(relay.get("available") is True, "服务器信息里有中继")
 
@@ -459,15 +530,8 @@ def _planted(text: str) -> bool:
 
 def plant() -> int:
     """Requests whose every forwarding header names a made-up client."""
-    deadline = time.monotonic() + CERTIFICATE_WAIT_S
-    while True:
-        try:
-            request("GET", "/_matrix/client/versions")
-            break
-        except (OSError, http.client.HTTPException):
-            if time.monotonic() > deadline:
-                return 0  # the checks that follow report it
-            time.sleep(5)
+    if not wait_for_certificates():
+        return 0
     sent = 0
     for address in PLANTED:
         name = f'"[{address}]"' if ":" in address else address
@@ -486,7 +550,7 @@ def plant() -> int:
                 sent += 1
             except (OSError, http.client.HTTPException):
                 pass
-    print(f"      发出 {sent} 个带编造的客户端地址的请求（{'、'.join(PLANTED)}）", flush=True)
+    note(f"发出 {sent} 个带编造的客户端地址的请求（{'、'.join(PLANTED)}）")
     return 0
 
 
@@ -588,6 +652,19 @@ def database_checks(own: set[Address]) -> None:
         conn.close()
 
 
+def _about_certificates(text: str) -> bool:
+    """A line of the ingress proxy's certificate manager. It may name addresses, but those
+    of the CA and of what the domain points to, never a client's."""
+    if not text.startswith("{"):
+        return False
+    try:
+        entry = json.loads(text)
+    except ValueError:
+        return False
+    logger = str(entry.get("logger", "")) if isinstance(entry, dict) else ""
+    return logger.startswith(("tls.obtain", "tls.renew", "tls.issuance"))
+
+
 def log_checks(lines: Iterable[str], own: set[Address]) -> None:
     counts: dict[str, Counter[str]] = {}
     planted: set[str] = set()
@@ -596,7 +673,9 @@ def log_checks(lines: Iterable[str], own: set[Address]) -> None:
         total += 1
         match = _LOG_LINE.fullmatch(raw.rstrip("\n"))
         service, text = (match.group(1), match.group(2)) if match else ("?", raw)
-        counts.setdefault(service, Counter()).update(identifying(text, own))
+        found_here = counts.setdefault(service, Counter())
+        if not (service == "ingress" and _about_certificates(text)):
+            found_here.update(identifying(text, own))
         if _planted(text):
             planted.add(service)
     services = "、".join(sorted(counts)) or "没有"
@@ -959,7 +1038,7 @@ def main(argv: list[str]) -> int:
         return plant()
     print(f"自检 {DOMAIN}", flush=True)
     image_checks()
-    if wait_for_certificate():
+    if certificate_check():
         try:
             http_checks()
         except (OSError, http.client.HTTPException) as e:
@@ -983,7 +1062,10 @@ def main(argv: list[str]) -> int:
     else:
         report(False, "没有拿到各容器的日志：请用 selfcheck.sh 运行")
     if failures:
-        print(f"{len(failures)} 项没通过。", flush=True)
+        # Again at the end: the list is long.
+        print(f"{len(failures)} 项没通过：", flush=True)
+        for text in failures:
+            print(f"- {text}", flush=True)
         return 1
     print("全部通过。", flush=True)
     return 0

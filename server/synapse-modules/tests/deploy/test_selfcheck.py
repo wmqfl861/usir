@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""The STUN and TURN messages of the installed server's self-check (server/deploy/selfcheck.py).
+"""The installed server's self-check (server/deploy/selfcheck.py).
 
-The self-check runs against coturn at the end of every install; these tests keep its
-encoding right in CI, against the samples of RFC 5769 where they apply.
+It runs at the end of every install. These tests keep right what a sound server does not
+show: what it says when something is wrong, and the encoding of the STUN and TURN messages,
+against the samples of RFC 5769 where they apply.
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ import json
 import os
 import re
 import socket
+import ssl
 import struct
 import sys
 import threading
@@ -278,9 +280,194 @@ def test_logs_with_an_address_an_email_a_phone_or_a_planted_address_fail(
         assert value not in out
 
 
+def test_the_addresses_of_the_certificate_authority_are_no_clients(
+    sc: ModuleType, failures: list[str]
+) -> None:
+    entry = {
+        "logger": "tls.obtain",
+        "msg": "will retry",
+        "error": 'Get "https://acme-v02.api.letsencrypt.org/directory": dial tcp 198.51.100.7:443:'
+        " connect: connection refused",
+    }
+    sc.log_checks([f"ingress-1  | {json.dumps(entry)}\n"], own(sc))
+    assert failures == []
+    # The same from another part of the proxy, or from another container.
+    other = json.dumps({**entry, "logger": "http.log.error"})
+    sc.log_checks([f"ingress-1  | {other}\n", f"turn-1  | {json.dumps(entry)}\n"], own(sc))
+    assert len(failures) == 1 and "本机以外的地址 2 处（ingress、turn）" in failures[0]
+
+
 def test_no_logs_fail(sc: ModuleType, failures: list[str]) -> None:
     sc.log_checks([], own(sc))
     assert len(failures) == 1
+
+
+# -- why there is no certificate -----------------------------------------------------------
+# What Caddy 2.11.9 logs when the CA refuses, or when it does not reach the CA; the CA's
+# words are those of Let's Encrypt.
+
+HERE = "chat.example.org"
+ACME = "urn:ietf:params:acme:error:"
+FETCHING = f"Fetching http://{HERE}/.well-known/acme-challenge/a-token"
+DIRECTORY = "https://acme-v02.api.letsencrypt.org/directory"
+
+
+def refused(error: str, domain: str = HERE) -> str:
+    return json.dumps(
+        {
+            "level": "error",
+            "ts": 1797953861.17,
+            "logger": "tls.obtain",
+            "msg": "could not get certificate from issuer",
+            "identifier": domain,
+            "issuer": "acme-v02.api.letsencrypt.org-directory",
+            "error": error,
+        }
+    )
+
+
+@pytest.mark.parametrize(
+    ("error", "words", "advice"),
+    [
+        (
+            f"HTTP 400 {ACME}connection - 192.0.2.99: {FETCHING}: Timeout during connect"
+            " (likely firewall problem)",
+            f"192.0.2.99: {FETCHING}: Timeout during connect (likely firewall problem)",
+            "放行 TCP 80 和 443",
+        ),
+        (
+            f"HTTP 400 {ACME}connection - 192.0.2.99: Connection refused",
+            "192.0.2.99: Connection refused",
+            "A 记录要是这台服务器的公网地址",
+        ),
+        (
+            f"HTTP 403 {ACME}unauthorized - 192.0.2.99: Invalid response from {FETCHING}: 404",
+            f"192.0.2.99: Invalid response from {FETCHING}: 404",
+            "不能有 CDN",
+        ),
+        (
+            f"HTTP 400 {ACME}dns - DNS problem: NXDOMAIN looking up A for {HERE} - check that a"
+            " DNS record exists for this domain",
+            f"DNS problem: NXDOMAIN looking up A for {HERE} - check that a DNS record exists for"
+            " this domain",
+            "刚加的要等几分钟",
+        ),
+        (
+            f"HTTP 403 {ACME}caa - CAA record for {HERE} prevents issuance",
+            f"CAA record for {HERE} prevents issuance",
+            "letsencrypt.org",
+        ),
+        (
+            f"HTTP 429 {ACME}rateLimited - too many certificates (5) already issued for this exact"
+            " set of identifiers in the last 168h0m0s, retry after 2026-12-24 08:01:02 UTC",
+            "too many certificates (5) already issued for this exact set of identifiers in the"
+            " last 168h0m0s, retry after 2026-12-24 08:01:02 UTC",
+            "过了上面写的时间",
+        ),
+        (
+            f"HTTP 500 {ACME}serverInternal - The service is down for maintenance",
+            "The service is down for maintenance",
+            "看它的回答",
+        ),
+        (
+            "registering account [] with server: provisioning client: performing request: Get"
+            f' "{DIRECTORY}": dial tcp 198.51.100.7:443: connect: no route to host',
+            f'Get "{DIRECTORY}": dial tcp 198.51.100.7:443: connect: no route to host',
+            f"看能不能访问 {DIRECTORY}",
+        ),
+        ("context deadline exceeded", "context deadline exceeded", "这台服务器问不到它"),
+    ],
+)
+def test_why_the_certificate_authority_refused(
+    sc: ModuleType, monkeypatch: pytest.MonkeyPatch, error: str, words: str, advice: str
+) -> None:
+    lines = [
+        refused(f"HTTP 400 {ACME}connection - 192.0.2.1: Connection refused"),
+        refused(error),
+        refused(f"HTTP 400 {ACME}dns - another domain", "push.example.org"),
+        '{"cut',
+    ]
+    monkeypatch.setattr(sc, "REFUSALS", "\n".join(lines))
+    found = sc.refusal(HERE)
+    assert found is not None
+    assert found[0] == words
+    assert advice in found[1]
+    assert sc.refusal("other.example.org") is None
+
+
+class Proxy:
+    """The ingress proxy, which has the certificates of its domains after some seconds, on a
+    clock that only sleeping moves."""
+
+    def __init__(self, sc: ModuleType, monkeypatch: pytest.MonkeyPatch, **ready: float) -> None:
+        self.now = 0.0
+        self.ready = {f"{name}.example.org": after for name, after in ready.items()}
+        self.problem: Exception = ssl.SSLError(1, "tlsv1 alert internal error")
+        monkeypatch.setattr(sc, "DOMAIN", HERE)
+        monkeypatch.setattr(sc, "PUSH_DOMAIN", "push.example.org" if "push" in ready else "")
+        monkeypatch.setattr(sc, "request", self.request)
+        monkeypatch.setattr(sc.time, "monotonic", lambda: self.now)
+        monkeypatch.setattr(sc.time, "sleep", self.sleep)
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
+
+    def request(self, _method: str, _path: str, domain: str = "") -> tuple[int, Any]:
+        if self.now < self.ready[domain]:
+            raise self.problem
+        return 404, {}
+
+
+def test_the_certificates_are_waited_for(
+    sc: ModuleType, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Usually it is there before anybody asks.
+    Proxy(sc, monkeypatch, chat=0)
+    assert sc.wait_for_certificates() and capsys.readouterr().out == ""
+
+    proxy = Proxy(sc, monkeypatch, chat=20, push=40)
+    assert sc.wait_for_certificates()
+    assert 40 <= proxy.now < 45
+    assert capsys.readouterr().out.splitlines() == [
+        "      等 chat.example.org 的证书，通常不到一分钟",
+        "      等 push.example.org 的证书，通常不到一分钟",
+    ]
+
+
+def test_a_refused_certificate_is_explained_and_waited_for_once_more(
+    sc: ModuleType,
+    failures: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    why = f"HTTP 400 {ACME}connection - 192.0.2.99: Connection refused"
+    monkeypatch.setattr(sc, "REFUSALS", refused(why))
+    # The operator opens the firewall in the meantime: the second try succeeds.
+    proxy = Proxy(sc, monkeypatch, chat=65)
+    assert sc.wait_for_certificates()
+    first = capsys.readouterr().out.splitlines()
+    assert first[0].endswith("没有签发 chat.example.org 的证书：192.0.2.99: Connection refused")
+    assert "过一分钟会自动再申请一次" in first[-1]
+
+    # Nobody does: it gives up after the second try, and the check says why again.
+    proxy = Proxy(sc, monkeypatch, chat=10_000)
+    assert not sc.wait_for_certificates()
+    assert 60 < proxy.now < 120
+    assert not sc.certificate_check()
+    assert len(failures) == 1
+    assert "192.0.2.99: Connection refused" in failures[0]
+    assert "再运行一次 install.sh" in failures[0]
+
+
+def test_an_old_refusal_does_not_explain_a_proxy_that_is_down(
+    sc: ModuleType, failures: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sc, "REFUSALS", refused(f"HTTP 400 {ACME}dns - no such name"))
+    proxy = Proxy(sc, monkeypatch, chat=10_000)
+    proxy.problem = ConnectionRefusedError(111, "Connection refused")
+    assert not sc.certificate_check()
+    assert len(failures) == 1
+    assert "ConnectionRefusedError" in failures[0] and "no such name" not in failures[0]
 
 
 class FakeCursor:

@@ -5,9 +5,10 @@
 # the end-to-end suites of the work packages in tests/e2e/, one step each, in the
 # same environment: first with the loose rate limits, then with those of the
 # configuration baseline. Beside it, each on a runner of its own, the resources
-# job runs WP1's simulation of a community of 5000 members, and the installed job
-# opens the back end of a server that the one-step script set up. The work
-# packages add the rest: the Android emulator integration tests.
+# job runs WP1's simulation of a community of 5000 members, the installed job
+# opens the back end of a server that the one-step script set up, and the
+# two-servers jobs run that script on fresh machines. The work packages add the
+# rest: the Android emulator integration tests.
 
 name: e2e-nightly
 
@@ -405,9 +406,30 @@ jobs:
             cd /tmp/usir-install && sudo docker compose down -v
           fi
 
+  # WP1: the acceptance of the one-step script. Two fresh machines (containers with
+  # systemd and nothing else installed) each run the documented command, federate, and
+  # are closed to the outside but for the documented ports; then one of them moves to a
+  # third machine from its backup, about 7 minutes. The second and the third machine have
+  # one core and 2 GB, the least server/deploy/README.md gives. All four systems that the
+  # script supports. On a failure the script prints the machines' logs itself.
+  two-servers:
+    name: two servers (${{ matrix.systems }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        systems: ["ubuntu:24.04 ubuntu:22.04", "debian:13 debian:12"]
+    steps:
+      - uses: actions/checkout@v6
+      - name: pull Docker Hub images anonymously through mirror.gcr.io
+        run: tools/dev/ci-docker-mirror.sh
+      - name: the one-step script on fresh machines (WP1)
+        run: tests/e2e/wp1/two_servers.sh --systems "${{ matrix.systems }}"
+
   report:
     name: report
-    needs: [devserver, resources, installed]
+    needs: [devserver, resources, installed, two-servers]
     if: failure() && github.event_name == 'schedule'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -418,7 +440,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          RESULTS: 端到端套件 ${{ needs.devserver.result }}，5000 人的模拟 ${{ needs.resources.result }}，一键安装的后台 ${{ needs.installed.result }}
+          RESULTS: 端到端套件 ${{ needs.devserver.result }}，5000 人的模拟 ${{ needs.resources.result }}，一键安装的后台 ${{ needs.installed.result }}，两台全新的机器 ${{ needs.two-servers.result }}
         run: |
           gh api "repos/$GITHUB_REPOSITORY/issues" \
             -f title="每晚端到端测试失败：$(date -u +%Y-%m-%d)" \
