@@ -5,6 +5,14 @@
 
 ## 做到哪一步
 
+本地存档（PR #522，验证 08）。
+
+- `core/usir-store` 的 `SqlArchive` 实现 C2 的 `Archive`：一个账号一个 SQLCipher 文件，密钥是随机的 48 字节（32 字节密钥加 16 字节盐），只经 `SecretStore` 存取。消息按时间线的顺序存放，一个线程写、两个线程读，读不等写。做法和理由见 [ADR 0014](../adr/0014-local-archive.md)。
+- 迁移器（`core/usir-store/src/migrate.rs`）：每个模块自己的升级脚本和版本号，要加表的工作包在 `core/usir-store/src/schema/` 里放脚本、在 `MODULES` 里登记。文件比 App 新时不动它。
+- 错误码（C2，`usir_types::archive::codes`）：`USIR_ARCHIVE_KEY_MISSING`、`USIR_ARCHIVE_UNREADABLE`、`USIR_ARCHIVE_TOO_NEW`、`USIR_ARCHIVE_STORAGE_FULL`、`USIR_ARCHIVE_BUSY`。前三种都不动原来的文件。
+- 验证 08（[报告](../verification/08-local-archive.md)）：100 万条消息时三项门槛在 Linux 上都有几十倍的余量，待真机复核。测速程序是 `core/usir-store/examples/archive_bench.rs`，WP9 的测量 App 照它的步骤做测试页。
+- 测试：`tests/like_memory.rs` 让内存版和 SQLCipher 版跑同一串随机的写入，每一步的变更和读出的内容都要一样；`tests/archive.rs` 查重新打开、文件里没有明文、丢了密钥不动文件、读不等写；`tests/damage.rs` 改坏一页（只丢那一页上的内容），再把正在写的子进程杀掉五次（确认过的提交一条不少）；`migrate.rs`、`connection.rs` 和 `archive.rs` 的单元测试查升级、每个连接的参数和查询计划。
+
 消息由谁担保，同步补上漏掉的状态变化和申请（#423，PR #477）。
 
 - 设备 ID 服务器编得出来：它可以用对方真设备的 ID 造一台假设备，用对方的名义发房间消息和设备间消息，matrix-sdk 解得开，报出来的设备 ID 一样。所以认人改用公钥：`DeviceInfo` 带 `key`，解开的消息带 `sender_master_key`（签过发送设备的主公钥，没有就是 `None`），设备间消息另带 `sender_key`。对方更换密钥以后，那台手机的消息归新的身份，离线的一方回来时也是：matrix-sdk 随房间密钥记下的是旧身份、之后不再看，所以交出时再看一次现在的身份（审核线程看 #477 时用真的客户端重现）。做法和理由见 [ADR 0013](../adr/0013-senders-by-device-key.md)。
@@ -102,7 +110,7 @@ matrix-sdk 升到 0.20.1（安全修复）。
 
 ## 下一步
 
-1. 本地存档（G1 要用，分几个 PR）：SQLCipher 的真实实现、按模块的升级脚本和迁移器；验证报告 08（一百万条消息的冷启动、打开会话和翻页，在 Linux 上测，标“待真机复核”）；附件和草稿、只读打开、导出和导入（WP4 的备份文件要用）、占用空间的统计；Linux 的 SecretStore。
+1. 本地存档的其余部分：附件和草稿、只读打开（通知扩展和备份文件要用）、导出和导入（WP4 的备份文件要用）、占用空间的统计和归还；Linux 的 SecretStore。
 2. C2 里房间密钥的导入导出（WP4 的备份文件和换手机的验证要用）。
 3. C2 的其余部分：设备和身份的验证状态、身份和设备变化的事件（WP4、WP5 要用）；发送去重的事务 ID，登出，显示名和头像，忽略名单，推送，媒体。
 4. `ServerApi` 和 `AuthApi`（按 C3 client-auth 0.4.1，WP1 的 #328 和 #351），第三方登录的随机数对照 C7 的测试向量；WP6 要的社群接口（建立、预览、服务器可达性、目录）、`ServerInfo` 里的保留期范围、410 换成 `NotFound`、错误带参数；WP5 要的 `USIR_DM_REQUEST_LIMIT_EXCEEDED` 的种类和 `retry_in_ms`。带 `wp3` 标签的“接口约定变更” issue 在这一步逐条核对。

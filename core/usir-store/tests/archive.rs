@@ -1,0 +1,190 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! The SQLCipher archive: the conformance suite, the same answers as the
+//! archive in memory to any sequence of commits, and what only a file on
+//! disk can get wrong.
+
+mod common;
+
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use common::{TestArchive, conversation, message};
+use futures::StreamExt;
+use usir_testkit::archive::conformance::ArchiveHarness;
+use usir_testkit::block_on;
+use usir_types::archive::{ArchiveChange, Mutation, Window, codes};
+use usir_types::{Archive, ConversationId, ErrorKind, SecretBytes, SecretStore};
+
+/// Opens each archive in a new directory, which stays until the harness
+/// goes.
+#[derive(Default)]
+struct SqlHarness {
+    dirs: std::sync::Mutex<Vec<TestArchive>>,
+}
+
+#[async_trait]
+impl ArchiveHarness for SqlHarness {
+    async fn open(&self) -> Arc<dyn Archive> {
+        let place = TestArchive::new();
+        let archive = place.open().await.expect("open a new archive");
+        self.dirs.lock().unwrap().push(place);
+        Arc::new(archive)
+    }
+}
+
+usir_testkit::archive_conformance_tests!(SqlHarness::default());
+
+/// Everything is there again after the archive was closed.
+#[test]
+fn reopening_shows_everything_again() {
+    block_on(async {
+        let place = TestArchive::new();
+        let archive = place.open().await.unwrap();
+        archive
+            .commit(vec![
+                Mutation::PutConversation(conversation("c", 5)),
+                Mutation::InsertMessage(message("c", "m1", 1, "first")),
+                Mutation::InsertMessage(message("c", "m2", 2, "second")),
+                Mutation::SetUnread {
+                    conversation: ConversationId::new("c"),
+                    count: 2,
+                },
+                Mutation::SetSetting {
+                    key: "theme".into(),
+                    value: Some("dark".into()),
+                },
+                Mutation::SetRecord {
+                    module: "dm".into(),
+                    key: "peer".into(),
+                    value: Some(vec![0, 255]),
+                },
+            ])
+            .await
+            .unwrap();
+        drop(archive);
+
+        let archive = place.open().await.unwrap();
+        let c = ConversationId::new("c");
+        assert_eq!(archive.conversations().await.unwrap(), [conversation("c", 5)]);
+        assert_eq!(
+            archive.messages(&c, Window::Latest { limit: 10 }).await.unwrap(),
+            [message("c", "m1", 1, "first"), message("c", "m2", 2, "second")]
+        );
+        assert_eq!(archive.unread(&c).await.unwrap(), 2);
+        assert_eq!(archive.setting("theme").await.unwrap(), Some("dark".into()));
+        assert_eq!(archive.record("dm", "peer").await.unwrap(), Some(vec![0, 255]));
+    });
+}
+
+/// The files show nothing of what is in them, and only the key opens them.
+#[test]
+fn the_files_are_encrypted() {
+    block_on(async {
+        let place = TestArchive::new();
+        let archive = place.open().await.unwrap();
+        archive
+            .commit(vec![
+                Mutation::PutConversation(conversation("geheim-conversation", 1)),
+                Mutation::InsertMessage(message("geheim-conversation", "geheim-id", 1, "geheim-body")),
+                Mutation::SetRecord {
+                    module: "geheim-module".into(),
+                    key: "geheim-key".into(),
+                    value: Some(b"geheim-value".to_vec()),
+                },
+            ])
+            .await
+            .unwrap();
+        // Before and after the WAL has moved into the file.
+        place.assert_unreadable("geheim");
+        drop(archive);
+        place.assert_unreadable("geheim");
+        place.assert_unreadable("archive_message");
+
+        for wrong in [vec![7; 48], vec![7; 47]] {
+            place.keys.put(TestArchive::KEY, SecretBytes::new(wrong)).await.unwrap();
+            let err = place.open().await.err().expect("the wrong key");
+            assert_eq!((err.kind, err.code.as_str()), (ErrorKind::Internal, codes::UNREADABLE));
+        }
+    });
+}
+
+/// Without its key an archive cannot be read, but a new key must not take
+/// its place: the user may still bring the old one back.
+#[test]
+fn a_lost_key_leaves_the_archive_alone() {
+    block_on(async {
+        let place = TestArchive::new();
+        let archive = place.open().await.unwrap();
+        archive
+            .commit(vec![Mutation::PutConversation(conversation("c", 5))])
+            .await
+            .unwrap();
+        drop(archive);
+        let key = place.keys.get(TestArchive::KEY).await.unwrap().expect("the key");
+        let files = place.files();
+
+        place.keys.delete(TestArchive::KEY).await.unwrap();
+        let err = place.open().await.err().expect("no key");
+        assert_eq!((err.kind, err.code.as_str()), (ErrorKind::NotFound, codes::KEY_MISSING));
+        assert_eq!(place.keys.get(TestArchive::KEY).await.unwrap(), None);
+        assert_eq!(place.files(), files);
+
+        place.keys.put(TestArchive::KEY, key).await.unwrap();
+        let archive = place.open().await.unwrap();
+        assert_eq!(archive.conversations().await.unwrap(), [conversation("c", 5)]);
+    });
+}
+
+/// A caller that gives up on a commit does not stop it half way.
+#[test]
+fn a_commit_nobody_waits_for_still_happens() {
+    block_on(async {
+        let place = TestArchive::new();
+        let archive = place.open().await.unwrap();
+        let mut changes = archive.changes();
+        let commit = archive.commit(vec![Mutation::PutConversation(conversation("c", 5))]);
+        // Polled once, then dropped.
+        assert!(futures::poll!(commit).is_pending());
+        let seen = changes.next().await.expect("the commit");
+        assert_eq!(
+            seen,
+            [ArchiveChange::ConversationPut {
+                id: ConversationId::new("c")
+            }]
+        );
+        assert_eq!(archive.conversations().await.unwrap(), [conversation("c", 5)]);
+    });
+}
+
+/// The user scrolls while a long history comes in: reads show the last
+/// commit and do not wait for the one that is running.
+#[test]
+fn reads_do_not_wait_for_a_long_write() {
+    block_on(async {
+        let place = TestArchive::new();
+        let archive = Arc::new(place.open().await.unwrap());
+        archive
+            .commit(vec![Mutation::PutConversation(conversation("c", 5))])
+            .await
+            .unwrap();
+        let mut history: Vec<_> = (0..50_000)
+            .map(|n| Mutation::InsertMessage(message("c", &format!("m{n}"), n, "from the past")))
+            .collect();
+        history.push(Mutation::PutConversation(conversation("c", 6)));
+        let writing = tokio::spawn({
+            let archive = Arc::clone(&archive);
+            async move { archive.commit(history).await }
+        });
+        let mut reads = 0;
+        while !writing.is_finished() {
+            let shown = archive.conversations().await.unwrap();
+            if shown == [conversation("c", 5)] {
+                reads += 1;
+            }
+        }
+        writing.await.unwrap().unwrap();
+        assert!(reads > 10, "{reads} reads during the write");
+        assert_eq!(archive.conversations().await.unwrap(), [conversation("c", 6)]);
+    });
+}
