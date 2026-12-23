@@ -3,16 +3,15 @@
 //! The HTTP API (contracts/http/directory.yaml).
 //!
 //! Callers are the modules of servers, never apps. Caller addresses are used
-//! for rate limiting in memory only (see [`crate::ratelimit`]); nothing here
-//! logs a request.
+//! for rate limiting in memory only (see [`crate::ratelimit`]), and the handlers do not
+//! see them; nothing here logs a request.
 
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use axum::body::Bytes;
-use axum::extract::rejection::BytesRejection;
-use axum::extract::{ConnectInfo, DefaultBodyLimit, Request, State};
+use axum::extract::{ConnectInfo, DefaultBodyLimit, Extension, FromRequest, Request, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
@@ -24,11 +23,11 @@ use serde_json::{Map, Value, json};
 
 use crate::admin::{self, AdminKeys};
 use crate::card;
-use crate::clock::Clock;
+use crate::clock::{Clock, HOUR_MS};
 use crate::config::{Config, LimitsConfig, ServerConfig};
 use crate::error::ApiError;
 use crate::ids;
-use crate::ratelimit::RateLimiter;
+use crate::ratelimit::{Caller, Callers, Places, RateLimiter};
 use crate::reports::{self, Announced, Announcement, Inbox};
 use crate::store::{Store, SubmitResult};
 use crate::text;
@@ -38,10 +37,10 @@ use crate::worker::{Processed, Worker};
 const MAX_BODY_BYTES: usize = 16 * 1024;
 /// Longest search string, in characters.
 const MAX_QUERY_CHARS: usize = 100;
-const HOUR_MS: i64 = 60 * 60 * 1000;
 const MINUTE_MS: i64 = 60 * 1000;
-/// Retry-After of a report announcement while too many are waiting.
-const REPORTS_FULL_RETRY_MS: u64 = 60 * 1000;
+/// `/health` has no limit, so that a container's own check never meets one; its question
+/// to the database is asked again only after this, however many ask.
+const HEALTH_FRESH: Duration = Duration::from_secs(1);
 
 /// Refusal reasons of `POST /v1/submit` that come from the directory's own
 /// lists rather than from the pull.
@@ -59,10 +58,20 @@ pub struct AppState {
     server: Arc<ServerConfig>,
     limits: Arc<LimitsConfig>,
     pending_retry_ms: i64,
-    callers: Arc<RateLimiter>,
-    submissions: Arc<RateLimiter>,
-    report_servers: Arc<RateLimiter>,
+    callers: Arc<Callers>,
+    requests: Arc<RateLimiter>,
+    submissions_by_caller: Arc<RateLimiter>,
+    submissions_by_server: Arc<RateLimiter>,
+    /// The submissions that are pulled right away.
+    pulls: Arc<Places>,
+    /// When the database was last asked for `/health`, and whether it answered.
+    health: Arc<tokio::sync::Mutex<Option<(Instant, bool)>>>,
 }
+
+/// The caller of a request as the limits know it, added by [`limit_callers`]; None for
+/// one without limits of its own.
+#[derive(Debug, Clone, Copy)]
+struct CalledBy(Option<Caller>);
 
 impl AppState {
     pub fn new(
@@ -72,21 +81,18 @@ impl AppState {
         inbox: Inbox,
         clock: Arc<dyn Clock>,
     ) -> Self {
-        let callers = RateLimiter::new(
-            config.limits.requests_per_caller_per_minute,
-            MINUTE_MS,
-            Arc::clone(&clock),
-        );
-        let submissions = RateLimiter::new(
-            config.limits.submit_per_server_per_hour,
-            HOUR_MS,
-            Arc::clone(&clock),
-        );
-        let report_servers = RateLimiter::new(
-            config.reports.per_server_per_hour,
-            HOUR_MS,
-            Arc::clone(&clock),
-        );
+        let limits = &config.limits;
+        let limiter = |amount: u32, period_ms: i64| {
+            Arc::new(RateLimiter::new(
+                amount.into(),
+                period_ms,
+                Arc::clone(&clock),
+            ))
+        };
+        let requests = limiter(limits.requests_per_caller_per_minute, MINUTE_MS);
+        let submissions_by_caller = limiter(limits.submit_per_caller_per_hour, HOUR_MS);
+        let submissions_by_server = limiter(limits.submit_per_server_per_hour, HOUR_MS);
+        let pulls = Places::new(limits.immediate_pulls, limits.immediate_pulls_per_caller);
         // Config::validate checked the keys.
         let admin = config
             .admin
@@ -102,9 +108,12 @@ impl AppState {
             server: Arc::new(config.server.clone()),
             limits: Arc::new(config.limits.clone()),
             pending_retry_ms: config.recheck.pending_retry_ms,
-            callers: Arc::new(callers),
-            submissions: Arc::new(submissions),
-            report_servers: Arc::new(report_servers),
+            callers: Arc::new(Callers::default()),
+            requests,
+            submissions_by_caller,
+            submissions_by_server,
+            pulls,
+            health: Arc::default(),
         }
     }
 }
@@ -188,19 +197,41 @@ fn caller_ip(request: &Request, hops: usize) -> Option<IpAddr> {
     }
 }
 
-async fn limit_callers(State(state): State<AppState>, request: Request, next: Next) -> Response {
-    if let Some(ip) = caller_ip(&request, state.server.trusted_proxy_hops)
-        && !state.limits.unlimited_callers.contains(&ip)
-        && let Err(retry_after_ms) = state.callers.check_ip(ip)
+async fn limit_callers(
+    State(state): State<AppState>,
+    mut request: Request,
+    next: Next,
+) -> Response {
+    let caller = caller_ip(&request, state.server.trusted_proxy_hops)
+        .filter(|ip| !state.limits.unlimited_callers.contains(ip))
+        .map(|ip| state.callers.of(ip));
+    if let Some(caller) = caller
+        && let Err(retry_after_ms) = state.requests.check(caller)
     {
         return ApiError::limit_exceeded(retry_after_ms).into_response();
     }
+    request.extensions_mut().insert(CalledBy(caller));
     next.run(request).await
 }
 
 async fn health(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
-    sqlx::query("SELECT 1").execute(state.store.pool()).await?;
-    Ok(Json(json!({"v": 1})))
+    let mut last = state.health.lock().await;
+    let healthy = match *last {
+        Some((asked, healthy)) if asked.elapsed() < HEALTH_FRESH => healthy,
+        _ => {
+            let answer = sqlx::query("SELECT 1").execute(state.store.pool()).await;
+            if let Err(e) = &answer {
+                tracing::warn!(error = %e, "the health check does not reach the database");
+            }
+            *last = Some((Instant::now(), answer.is_ok()));
+            answer.is_ok()
+        }
+    };
+    if healthy {
+        Ok(Json(json!({"v": 1})))
+    } else {
+        Err(ApiError::unavailable())
+    }
 }
 
 async fn categories(State(state): State<AppState>) -> Result<Response, ApiError> {
@@ -229,9 +260,8 @@ pub(crate) fn decode_cursor(cursor: &str) -> Option<i64> {
 /// a URL, which proxies and servers log.
 async fn search(
     State(state): State<AppState>,
-    body: Result<Bytes, BytesRejection>,
+    JsonObject(body): JsonObject,
 ) -> Result<Json<Value>, ApiError> {
-    let body = json_object(body)?;
     check_v(&body)?;
     let mut required = Vec::new();
     if let Some(q) = filter_field(&body, "q")? {
@@ -283,21 +313,28 @@ async fn search(
     Ok(Json(body))
 }
 
-/// A JSON object body, with the Matrix error codes for what is wrong with it.
-pub(crate) fn json_object(
-    body: Result<Bytes, BytesRejection>,
-) -> Result<Map<String, Value>, ApiError> {
-    let body = body.map_err(|e| {
-        if e.status() == StatusCode::PAYLOAD_TOO_LARGE {
-            ApiError::too_large()
-        } else {
-            ApiError::bad_json("unreadable body")
+/// A JSON object body that arrived in time, with the Matrix error codes for what is wrong
+/// with it.
+pub struct JsonObject(pub Map<String, Value>);
+
+impl FromRequest<AppState> for JsonObject {
+    type Rejection = ApiError;
+
+    async fn from_request(request: Request, state: &AppState) -> Result<Self, ApiError> {
+        let limit = Duration::from_millis(state.server.body_timeout_ms);
+        let read = Bytes::from_request(request, state);
+        let body = match tokio::time::timeout(limit, read).await {
+            Ok(Ok(body)) => body,
+            Ok(Err(e)) if e.status() == StatusCode::PAYLOAD_TOO_LARGE => {
+                return Err(ApiError::too_large());
+            }
+            Ok(Err(_)) | Err(_) => return Err(ApiError::bad_json("unreadable body")),
+        };
+        match serde_json::from_slice::<Value>(&body) {
+            Ok(Value::Object(map)) => Ok(JsonObject(map)),
+            Ok(_) => Err(ApiError::bad_json("the body must be a JSON object")),
+            Err(_) => Err(ApiError::not_json()),
         }
-    })?;
-    match serde_json::from_slice::<Value>(&body) {
-        Ok(Value::Object(map)) => Ok(map),
-        Ok(_) => Err(ApiError::bad_json("the body must be a JSON object")),
-        Err(_) => Err(ApiError::not_json()),
     }
 }
 
@@ -330,9 +367,9 @@ fn filter_field<'a>(body: &'a Map<String, Value>, name: &str) -> Result<Option<&
 
 async fn submit(
     State(state): State<AppState>,
-    body: Result<Bytes, BytesRejection>,
+    Extension(CalledBy(caller)): Extension<CalledBy>,
+    JsonObject(body): JsonObject,
 ) -> Result<Response, ApiError> {
-    let body = json_object(body)?;
     check_v(&body)?;
     let server_name = string_field(&body, "server_name")?;
     let space_id = string_field(&body, "space_id")?;
@@ -344,8 +381,15 @@ async fn submit(
             "space_id is not the ID of a room version 12 space",
         ));
     }
+    // The caller's own share first: what is over it must not count for the server.
+    if let Some(caller) = caller {
+        state
+            .submissions_by_caller
+            .check(caller)
+            .map_err(ApiError::limit_exceeded)?;
+    }
     state
-        .submissions
+        .submissions_by_server
         .check_name(server_name)
         .map_err(ApiError::limit_exceeded)?;
     let now = state.clock.now_ms();
@@ -363,18 +407,25 @@ async fn submit(
             ));
         }
     }
+    let accepted = || (StatusCode::ACCEPTED, Json(json!({"v": 1}))).into_response();
     // Pull right away so that a refusal reaches the caller; a slow pull
-    // finishes in the background.
+    // finishes in the background. Without a free place the worker does it.
+    let Some(place) = state.pulls.take(caller) else {
+        return Ok(accepted());
+    };
     let worker = state.worker.clone();
     let (s, r) = (server_name.to_owned(), space_id.to_owned());
-    let pull = tokio::spawn(async move { worker.process_now(&s, &r).await });
+    let pull = tokio::spawn(async move {
+        let _place = place;
+        worker.process_now(&s, &r).await
+    });
     let wait = Duration::from_millis(state.server.submit_wait_ms);
     match tokio::time::timeout(wait, pull).await {
         Ok(Ok(Ok(Some(Processed::Rejected(reason))))) => return Err(ApiError::rejected(reason)),
         Ok(Ok(Err(e))) => tracing::warn!(error = %e, "pulling a submission failed"),
         _ => {}
     }
-    Ok((StatusCode::ACCEPTED, Json(json!({"v": 1}))).into_response())
+    Ok(accepted())
 }
 
 /// A server announces a report of a community. The answer comes before the
@@ -382,9 +433,9 @@ async fn submit(
 /// the request.
 async fn report(
     State(state): State<AppState>,
-    body: Result<Bytes, BytesRejection>,
+    Extension(CalledBy(caller)): Extension<CalledBy>,
+    JsonObject(body): JsonObject,
 ) -> Result<Response, ApiError> {
-    let body = json_object(body)?;
     check_v(&body)?;
     let from_server = string_field(&body, "from_server")?;
     let report_id = string_field(&body, "report_id")?;
@@ -400,22 +451,18 @@ async fn report(
             "pickup_token is not a pickup token",
         ));
     }
-    state
-        .report_servers
-        .check_name(from_server)
-        .map_err(ApiError::limit_exceeded)?;
-    let announced = state
-        .inbox
-        .announce(Announcement {
-            from_server: from_server.to_owned(),
-            report_id: report_id.to_owned(),
-            pickup_token: pickup_token.to_owned(),
-        })
-        .await?;
-    if announced == Announced::Full {
-        return Err(ApiError::limit_exceeded(REPORTS_FULL_RETRY_MS));
+    let announcement = Announcement {
+        from_server: from_server.to_owned(),
+        report_id: report_id.to_owned(),
+        pickup_token: pickup_token.to_owned(),
+    };
+    match state.inbox.announce(announcement, caller).await? {
+        Announced::Queued | Announced::Known => {
+            Ok((StatusCode::ACCEPTED, Json(json!({"v": 1}))).into_response())
+        }
+        Announced::ServerRejected => Err(ApiError::rejected(REASON_SERVER_REJECTED)),
+        Announced::Later(retry_after_ms) => Err(ApiError::limit_exceeded(retry_after_ms)),
     }
-    Ok((StatusCode::ACCEPTED, Json(json!({"v": 1}))).into_response())
 }
 
 #[cfg(test)]

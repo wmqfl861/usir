@@ -9,7 +9,7 @@
 //! of the `[admin]` configuration; anything else is 401
 //! `USIR_DIRECTORY_ASSERTION_INVALID`, and without that section every request
 //! is. The assertion names no account: what operators do goes into
-//! `admin_actions` with its opaque session ID.
+//! `admin_actions` with its opaque session ID, in the transaction of the change.
 //!
 //! The backend runs in a browser on the official server's origin, so the admin
 //! API answers CORS requests from the configured origins, with the
@@ -19,17 +19,17 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use axum::Json;
-use axum::body::Bytes;
-use axum::extract::rejection::{BytesRejection, PathRejection, QueryRejection};
+use axum::extract::rejection::{PathRejection, QueryRejection};
 use axum::extract::{Extension, Path, Query, Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use ed25519_dalek::VerifyingKey;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
+use serde_json::value::RawValue;
 use serde_json::{Map, Value, json};
 
-use crate::api::{AppState, check_v, decode_cursor, encode_cursor, json_object};
+use crate::api::{AppState, JsonObject, check_v, decode_cursor, encode_cursor};
 use crate::canonical;
 use crate::card;
 use crate::config::AdminConfig;
@@ -37,7 +37,7 @@ use crate::error::ApiError;
 use crate::error_codes;
 use crate::ids;
 use crate::signing::{self, SignatureError};
-use crate::store::{Entry, ReportRow, Status};
+use crate::store::{Entry, Operator, ReportRow, Status};
 use crate::text;
 
 /// `ctx` of directory assertions (contracts/formats/signing.md).
@@ -62,6 +62,10 @@ const FIELDS: [&str; 9] = [
 ];
 /// Entries and reports per page.
 const PAGE_SIZE: i64 = 50;
+/// A page of reports ends before their details get longer than this, unless the first
+/// one alone does: each can have megabytes, and anyone can make a server that hands
+/// such reports over.
+const MAX_REPORTS_PAGE_BYTES: i64 = 2 * 1024 * 1024;
 /// Pages beyond this offset are not served.
 const MAX_OFFSET: i64 = 100_000;
 /// Longest operator note, in characters.
@@ -276,18 +280,12 @@ pub async fn cors(State(state): State<AppState>, request: Request, next: Next) -
 
 type Session = Extension<Arc<Assertion>>;
 
-async fn record(
-    state: &AppState,
-    session: &Assertion,
-    action: &str,
-    target: &str,
-) -> Result<(), ApiError> {
-    state
-        .store
-        .record_admin_action(&session.session_id, action, target, state.clock.now_ms())
-        .await?;
-    tracing::info!(action, "admin action");
-    Ok(())
+/// Who makes a change: the session goes into the directory's log with it.
+fn operator<'a>(state: &AppState, session: &'a Assertion) -> Operator<'a> {
+    Operator {
+        session_id: &session.session_id,
+        now: state.clock.now_ms(),
+    }
 }
 
 /// `ListingEntry` of the contract.
@@ -323,21 +321,39 @@ pub fn entry_json(entry: &Entry) -> Value {
 }
 
 /// `DirectoryReport` of the contract, with the community's entry as it is now.
-fn report_json(report: &ReportRow, entry: Option<&Entry>) -> Value {
-    let mut out = json!({
-        "id": report.id,
-        "from_server": report.from_server,
-        "report": report.report,
-        "received_ts": report.received_ts,
-        "state": report.state,
-    });
-    if let Some(entry) = entry {
-        out["listing"] = entry_json(entry);
-    }
-    if let Some(note) = &report.note {
-        out["note"] = json!(note);
-    }
-    out
+#[derive(Serialize)]
+pub struct DirectoryReport {
+    id: String,
+    from_server: String,
+    report: Box<RawValue>,
+    received_ts: i64,
+    state: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    listing: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    note: Option<String>,
+}
+
+/// A page of [`DirectoryReport`]s.
+#[derive(Serialize)]
+pub struct ReportPage {
+    v: i32,
+    items: Vec<DirectoryReport>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    next_cursor: Option<String>,
+}
+
+async fn with_listing(state: &AppState, row: ReportRow) -> Result<DirectoryReport, ApiError> {
+    let entry = state.store.entry(&row.server_name, &row.space_id).await?;
+    Ok(DirectoryReport {
+        id: row.id,
+        from_server: row.from_server,
+        report: row.report,
+        received_ts: row.received_ts,
+        state: row.state,
+        listing: entry.as_ref().map(entry_json),
+        note: row.note,
+    })
 }
 
 #[derive(Debug, Deserialize)]
@@ -356,12 +372,17 @@ fn offset_of(query: &PageQuery) -> Result<i64, ApiError> {
     }
 }
 
+/// The cursor behind the `shown` rows from `offset` on, if there are more.
+fn next_cursor(offset: i64, shown: usize, more: bool) -> Option<String> {
+    let next = offset + i64::try_from(shown).unwrap_or(i64::MAX - offset);
+    (more && next <= MAX_OFFSET).then(|| encode_cursor(next))
+}
+
 /// A page of `limit + 1` rows: the first `limit`, and the cursor if there are more.
 fn page<T>(mut rows: Vec<T>, offset: i64) -> (Vec<T>, Option<String>) {
     let more = rows.len() as i64 > PAGE_SIZE;
     rows.truncate(usize::try_from(PAGE_SIZE).unwrap_or(0));
-    let next =
-        (more && offset + PAGE_SIZE <= MAX_OFFSET).then(|| encode_cursor(offset + PAGE_SIZE));
+    let next = next_cursor(offset, rows.len(), more);
     (rows, next)
 }
 
@@ -455,7 +476,7 @@ pub async fn update_listing(
     State(state): State<AppState>,
     Extension(session): Session,
     path: Result<Path<(String, String)>, PathRejection>,
-    body: Result<Bytes, BytesRejection>,
+    JsonObject(body): JsonObject,
 ) -> Result<Json<Value>, ApiError> {
     let Path((server_name, space_id)) = path?;
     if !ids::is_server_name(&server_name) || !ids::is_hashed_room_id(&space_id) {
@@ -464,7 +485,6 @@ pub async fn update_listing(
             "the directory knows no such community",
         ));
     }
-    let body = json_object(body)?;
     check_v(&body)?;
     let listed = match body.get("listed") {
         Some(Value::Bool(listed)) => *listed,
@@ -472,40 +492,18 @@ pub async fn update_listing(
         None => return Err(ApiError::missing_param("listed is missing")),
     };
     let note = note_of(&body)?;
-    let not_known = || {
-        ApiError::usir(
-            error_codes::USIR_DIRECTORY_NOT_LISTED,
-            "the directory knows no such community",
-        )
-    };
-    let before = state
+    let by = operator(&state, &session);
+    let entry = state
         .store
-        .entry(&server_name, &space_id)
+        .set_listed(&server_name, &space_id, listed, note, by)
         .await?
-        .ok_or_else(not_known)?;
-    state
-        .store
-        .set_listed(&server_name, &space_id, listed, note, state.clock.now_ms())
-        .await?;
-    let after = state
-        .store
-        .entry(&server_name, &space_id)
-        .await?
-        .ok_or_else(not_known)?;
-    let action = match (listed, before.status, after.status) {
-        (false, _, _) => "listing.remove",
-        (true, Status::Review, Status::Listed) => "listing.approve",
-        (true, Status::Removed, _) => "listing.restore",
-        (true, _, _) => "listing.note",
-    };
-    record(
-        &state,
-        &session,
-        action,
-        &format!("{server_name} {space_id}"),
-    )
-    .await?;
-    Ok(Json(entry_json(&after)))
+        .ok_or_else(|| {
+            ApiError::usir(
+                error_codes::USIR_DIRECTORY_NOT_LISTED,
+                "the directory knows no such community",
+            )
+        })?;
+    Ok(Json(entry_json(&entry)))
 }
 
 /// The items of a `StringList` body, trimmed, without duplicates, in order.
@@ -548,26 +546,20 @@ pub async fn rejected_servers(State(state): State<AppState>) -> Result<Json<Valu
 pub async fn set_rejected_servers(
     State(state): State<AppState>,
     Extension(session): Session,
-    body: Result<Bytes, BytesRejection>,
+    JsonObject(body): JsonObject,
 ) -> Result<Json<Value>, ApiError> {
-    let body = json_object(body)?;
     check_v(&body)?;
-    let servers = string_items(&body)?;
-    if !servers.iter().all(|s| ids::is_server_name(s)) {
-        return Err(ApiError::invalid_param("items must be server names"));
-    }
-    let before: BTreeSet<String> = state.store.rejected_servers().await?.into_iter().collect();
+    let entries: Option<Vec<String>> = string_items(&body)?
+        .iter()
+        .map(|item| ids::server_entry(item))
+        .collect();
+    let entries = entries.ok_or_else(|| {
+        ApiError::invalid_param("items must be server names without a port, or *. and a domain")
+    })?;
     state
         .store
-        .set_rejected_servers(&servers, state.clock.now_ms())
+        .set_rejected_servers(&entries, operator(&state, &session))
         .await?;
-    let after: BTreeSet<String> = servers.iter().cloned().collect();
-    for added in after.difference(&before) {
-        record(&state, &session, "rejected_server.add", added).await?;
-    }
-    for removed in before.difference(&after) {
-        record(&state, &session, "rejected_server.remove", removed).await?;
-    }
     Ok(list_body(&state.store.rejected_servers().await?))
 }
 
@@ -580,22 +572,14 @@ pub async fn keywords(State(state): State<AppState>) -> Result<Json<Value>, ApiE
 pub async fn set_keywords(
     State(state): State<AppState>,
     Extension(session): Session,
-    body: Result<Bytes, BytesRejection>,
+    JsonObject(body): JsonObject,
 ) -> Result<Json<Value>, ApiError> {
-    let body = json_object(body)?;
     check_v(&body)?;
     let keywords = string_items(&body)?;
     state
         .store
-        .set_keywords(&keywords, state.clock.now_ms())
+        .set_keywords(&keywords, operator(&state, &session))
         .await?;
-    record(
-        &state,
-        &session,
-        "keywords.set",
-        &keywords.len().to_string(),
-    )
-    .await?;
     Ok(list_body(&state.store.keywords().await?))
 }
 
@@ -652,13 +636,14 @@ pub async fn categories(State(state): State<AppState>) -> Result<Json<Value>, Ap
 pub async fn set_categories(
     State(state): State<AppState>,
     Extension(session): Session,
-    body: Result<Bytes, BytesRejection>,
+    JsonObject(body): JsonObject,
 ) -> Result<Json<Value>, ApiError> {
-    let body = json_object(body)?;
     check_v(&body)?;
     let list = categories_of(&body)?;
-    let version = state.store.set_categories(&list).await?;
-    record(&state, &session, "categories.set", &version.to_string()).await?;
+    let version = state
+        .store
+        .set_categories(&list, operator(&state, &session))
+        .await?;
     Ok(Json(
         json!({"v": 1, "version": version, "categories": list}),
     ))
@@ -668,7 +653,7 @@ pub async fn set_categories(
 pub async fn reports(
     State(state): State<AppState>,
     query: Result<Query<PageQuery>, QueryRejection>,
-) -> Result<Json<Value>, ApiError> {
+) -> Result<Json<ReportPage>, ApiError> {
     let Query(query) = query?;
     let wanted = match query.state.as_deref() {
         None | Some("") => None,
@@ -676,17 +661,20 @@ pub async fn reports(
         Some(_) => return Err(ApiError::invalid_param("state must be open or resolved")),
     };
     let offset = offset_of(&query)?;
-    let rows = state
+    let (rows, more) = state
         .store
-        .list_reports(wanted, PAGE_SIZE + 1, offset)
+        .list_reports(wanted, PAGE_SIZE, MAX_REPORTS_PAGE_BYTES, offset)
         .await?;
-    let (rows, next) = page(rows, offset);
+    let next_cursor = next_cursor(offset, rows.len(), more);
     let mut items = Vec::with_capacity(rows.len());
-    for row in &rows {
-        let entry = state.store.entry(&row.server_name, &row.space_id).await?;
-        items.push(report_json(row, entry.as_ref()));
+    for row in rows {
+        items.push(with_listing(&state, row).await?);
     }
-    Ok(page_body(items, next))
+    Ok(Json(ReportPage {
+        v: 1,
+        items,
+        next_cursor,
+    }))
 }
 
 /// `PUT /admin/v1/reports/{id}`
@@ -694,10 +682,9 @@ pub async fn resolve_report(
     State(state): State<AppState>,
     Extension(session): Session,
     path: Result<Path<String>, PathRejection>,
-    body: Result<Bytes, BytesRejection>,
-) -> Result<Json<Value>, ApiError> {
+    JsonObject(body): JsonObject,
+) -> Result<Json<DirectoryReport>, ApiError> {
     let Path(id) = path?;
-    let body = json_object(body)?;
     check_v(&body)?;
     let wanted = match body.get("state") {
         Some(Value::String(s)) if s == "open" || s == "resolved" => s.as_str(),
@@ -708,24 +695,12 @@ pub async fn resolve_report(
     if !crate::reports::is_directory_report_id(&id) {
         return Err(ApiError::not_found());
     }
-    let before = state
-        .store
-        .report(&id)
-        .await?
-        .ok_or_else(ApiError::not_found)?;
     let row = state
         .store
-        .set_report_state(&id, wanted, note, state.clock.now_ms())
+        .set_report_state(&id, wanted, note, operator(&state, &session))
         .await?
         .ok_or_else(ApiError::not_found)?;
-    let action = match (before.state.as_str(), wanted) {
-        ("open", "resolved") => "report.resolve",
-        ("resolved", "open") => "report.reopen",
-        _ => "report.note",
-    };
-    record(&state, &session, action, &id).await?;
-    let entry = state.store.entry(&row.server_name, &row.space_id).await?;
-    Ok(Json(report_json(&row, entry.as_ref())))
+    Ok(Json(with_listing(&state, row).await?))
 }
 
 #[cfg(test)]

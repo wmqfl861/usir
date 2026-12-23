@@ -74,7 +74,7 @@ async fn no_accounts_or_addresses_in_database_or_log() {
     hs1.set_down(false);
     dir.advance(HOUR_MS).await;
     dir.store
-        .set_keywords(&["读一本".to_owned()], START_MS)
+        .set_keywords(&["读一本".to_owned()], by_operator())
         .await
         .expect("keywords");
     assert_eq!(dir.search(&[("q", "读书")]).await.len(), 0);

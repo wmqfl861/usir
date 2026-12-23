@@ -75,8 +75,6 @@ const ROOM_ID_RE = /^![A-Za-z0-9._~+/=:-]+$/;
 const ENTRY_RE = /^(?:\*\.)?[a-z0-9.-]+$|^\[[0-9a-f:.]+\]$/;
 /** The media ID of the media paths of admin-governance.yaml. */
 const MEDIA_ID_RE = /^[A-Za-z0-9_-]{1,255}$/;
-/** common.yaml ServerName, at most 255 characters. */
-const SERVER_NAME_RE = /^(?:[a-z0-9.-]+|\[[0-9a-f:.]+\])(?::[0-9]{1,5})?$/;
 /**
  * admin-governance.yaml MediaServerName. Capitals too: anyone can post mxc://Evil.Example/…,
  * and Synapse keeps that file under the name as it is written there.
@@ -91,13 +89,7 @@ export function validRoomId(value: string): boolean {
   return value.length <= 255 && ROOM_ID_RE.test(value);
 }
 
-/** A typed server name in lower case, the only way one is written, or null when it is none. */
-export function asServerName(value: string): string | null {
-  const name = value.trim().toLowerCase();
-  return name.length <= 255 && SERVER_NAME_RE.test(name) ? name : null;
-}
-
-/** The entry as the module keeps it (lower case), or null when it is none. */
+/** The entry as the module and the directory keep it (lower case), or null when it is none. */
 export function blockedServerEntry(value: string): string | null {
   const entry = value.trim().toLowerCase();
   return entry.length <= 255 && ENTRY_RE.test(entry) ? entry : null;
