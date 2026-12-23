@@ -25,17 +25,17 @@ use crate::backup::import::{Check, Import, Imported};
 use crate::backup::origin::Origin;
 use crate::password::{KdfParams, Password};
 
-type Old<'a> = Phone<'a, RealIdentityHarness>;
+pub(super) type Old<'a> = Phone<'a, RealIdentityHarness>;
 
 /// Records of one module, by their keys.
 type Records = Vec<(String, Vec<u8>)>;
 
-fn lock<T>(of: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(super) fn lock<T>(of: &Mutex<T>) -> MutexGuard<'_, T> {
     of.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// The module of the direct chats: it keeps what it is given, and notes it.
-struct Chats {
+pub(super) struct Chats {
     archive: Arc<dyn Archive>,
     given: Mutex<Vec<ArchiveRow>>,
     from: Mutex<Option<ImportSource>>,
@@ -44,7 +44,7 @@ struct Chats {
 }
 
 impl Chats {
-    fn new(archive: &Arc<dyn Archive>) -> Arc<Self> {
+    pub(super) fn new(archive: &Arc<dyn Archive>) -> Arc<Self> {
         Arc::new(Self {
             archive: archive.clone(),
             given: Mutex::default(),
@@ -85,7 +85,7 @@ fn conversation(id: &str, kind: ConversationKind, data: Json) -> Mutation {
     })
 }
 
-fn message(conversation: &str, n: i64) -> Mutation {
+pub(super) fn message(conversation: &str, n: i64) -> Mutation {
     Mutation::PutMessage(MessageRecord {
         conversation: ConversationId::new(conversation),
         id: MessageId::new(format!("{n:06}")),
@@ -106,7 +106,7 @@ fn record(module: &str, key: &str) -> Mutation {
 
 /// What the modules on the old phone keep: 700 messages in two
 /// conversations, and one conversation without.
-async fn fill(archive: &dyn Archive) {
+pub(super) async fn fill(archive: &dyn Archive) {
     let mut mutations = vec![
         Mutation::SetSetting {
             key: "privacy.never_use_server".to_owned(),
@@ -137,17 +137,17 @@ async fn fill(archive: &dyn Archive) {
 }
 
 /// Everything in `archive` that a backup takes along.
-async fn rows(archive: &dyn Archive) -> Vec<ArchiveRow> {
+pub(super) async fn rows(archive: &dyn Archive) -> Vec<ArchiveRow> {
     archive.export(None, usize::MAX).await.unwrap()
 }
 
-fn is_of_contacts(row: &ArchiveRow) -> bool {
+pub(super) fn is_of_contacts(row: &ArchiveRow) -> bool {
     matches!(row, ArchiveRow::Record { module, .. } if module == MODULE)
 }
 
 /// A room of the account with a message in it, so that the phone has a room
 /// key.
-async fn send(phone: &Old<'_>) {
+pub(super) async fn send(phone: &Old<'_>) {
     let room = phone.client.create_room(CreateRoom::default()).await.unwrap();
     phone.client.sync_once(Duration::ZERO).await.unwrap();
     let rule = KeyRule::Community { space: room.clone() };
@@ -156,7 +156,7 @@ async fn send(phone: &Old<'_>) {
     phone.client.send_message(&room, "m.room.message", text).await.unwrap();
 }
 
-async fn room_keys(identity: &DeviceIdentity) -> Vec<Json> {
+pub(super) async fn room_keys(identity: &DeviceIdentity) -> Vec<Json> {
     identity.crypto.export_room_keys().await.unwrap().collect().await
 }
 
@@ -174,13 +174,13 @@ async fn written(identity: &DeviceIdentity, writer: BackupWriter) -> (Vec<u8>, E
 
 /// The backup of the account on `phone`, as the old phone sends it face to
 /// face.
-async fn backup_of(phone: &Old<'_>) -> Vec<u8> {
+pub(super) async fn backup_of(phone: &Old<'_>) -> Vec<u8> {
     let front = phone.identity.backup_front(&phone.user_id()).await.unwrap();
     written(&phone.identity, BackupWriter::to_body(&front)).await.0
 }
 
 /// What a backup begins with.
-fn front_of(body: &[u8]) -> Front {
+pub(super) fn front_of(body: &[u8]) -> Front {
     let mut reader = BackupReader::from_body();
     reader.push(body);
     reader.end();
@@ -191,7 +191,11 @@ fn front_of(body: &[u8]) -> Front {
 }
 
 /// `user` on another phone, logged in, with nothing else on it.
-async fn next_phone(setup: &Setup<'_, RealIdentityHarness>, user: &UserId, seed: u64) -> Arc<DeviceIdentity> {
+pub(super) async fn next_phone(
+    setup: &Setup<'_, RealIdentityHarness>,
+    user: &UserId,
+    seed: u64,
+) -> Arc<DeviceIdentity> {
     let phone = setup.phone(seed);
     phone.log_in(&setup.server, user).await;
     Arc::new(restarted(&phone.identity))
@@ -199,7 +203,7 @@ async fn next_phone(setup: &Setup<'_, RealIdentityHarness>, user: &UserId, seed:
 
 /// The same, with the key identity from the backup `body`, as somebody logs
 /// in who has nothing else.
-async fn restored(setup: &Setup<'_, RealIdentityHarness>, body: &[u8], seed: u64) -> Arc<DeviceIdentity> {
+pub(super) async fn restored(setup: &Setup<'_, RealIdentityHarness>, body: &[u8], seed: u64) -> Arc<DeviceIdentity> {
     let phone = setup.phone(seed);
     let front = front_of(body);
     let own = phone.identity.restore_from_backup(&front).await.unwrap();
@@ -229,14 +233,14 @@ async fn take(identity: &Arc<DeviceIdentity>, body: &[u8], origin: Origin) -> Re
     import.end().await
 }
 
-async fn private_keys(identity: &DeviceIdentity) -> PrivateKeys {
+pub(super) async fn private_keys(identity: &DeviceIdentity) -> PrivateKeys {
     identity.crypto.export_private_keys().await.unwrap()
 }
 
 /// The old phone of a key identity, with everything that a backup can have:
 /// a key backup, a record key, contacts, rows of every module and a room
 /// key.
-async fn old_phone<'a>(setup: &Setup<'a, RealIdentityHarness>, seed: u64) -> (Old<'a>, Vec<UserId>) {
+pub(super) async fn old_phone<'a>(setup: &Setup<'a, RealIdentityHarness>, seed: u64) -> (Old<'a>, Vec<UserId>) {
     let alice = setup.key_account(seed).await;
     let recovery = alice.identity.recovery_secret().await.unwrap();
     alice.client.reset_key_backup(&recovery).await.unwrap();
@@ -255,7 +259,7 @@ async fn old_phone<'a>(setup: &Setup<'a, RealIdentityHarness>, seed: u64) -> (Ol
     (alice, contacts.to_vec())
 }
 
-const ALL: Imported = Imported {
+pub(super) const ALL: Imported = Imported {
     conversations: 2,
     messages: 700,
     room_keys: 1,

@@ -559,6 +559,16 @@ impl CryptoGateway for Keys {
         self.network.arrives("import_room_keys").await;
         self.device.import_room_keys(room_keys).await
     }
+
+    async fn sign_with_device_key(&self, message: &str) -> Result<[u8; 64]> {
+        self.network.arrives("sign_with_device_key").await;
+        self.device.sign_with_device_key(message).await
+    }
+
+    async fn own_device_signing_key(&self, device: &DeviceId) -> Result<Option<[u8; 32]>> {
+        self.network.arrives("own_device_signing_key").await;
+        self.device.own_device_signing_key(device).await
+    }
 }
 
 /// The Matrix gateway of a device of the fake server, with the profiles of

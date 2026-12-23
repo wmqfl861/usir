@@ -110,6 +110,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use ed25519_dalek::{Signer as _, SigningKey};
 use futures::StreamExt;
 use futures::stream::{self, BoxStream};
 use serde_json::{Value, json};
@@ -672,6 +673,12 @@ impl Account {
 impl Device {
     fn key(&self) -> DeviceKey {
         DeviceKey::new(base64_unpadded(&self.public_key))
+    }
+
+    /// What the device signs with, a real key. Made of what everybody can
+    /// see: no more of a secret than the other keys here.
+    fn signing_key(&self) -> SigningKey {
+        SigningKey::from_bytes(&self.public_key)
     }
 
     /// The device takes the private keys of the account's identity
@@ -2960,6 +2967,22 @@ impl CryptoGateway for FakeMatrixClient {
         let (me, device) = self.me(&server)?;
         let device = server.account(&me)?.devices.get(&device);
         Ok(device.and_then(|device| device.held_identities.last().cloned()))
+    }
+
+    async fn sign_with_device_key(&self, message: &str) -> Result<[u8; 64]> {
+        let mut server = self.server.lock();
+        let me = self.me(&server)?;
+        let device = server.device_mut(&me).ok_or_else(UsirError::no_session)?;
+        Ok(device.signing_key().sign(message.as_bytes()).to_bytes())
+    }
+
+    async fn own_device_signing_key(&self, device: &DeviceId) -> Result<Option<[u8; 32]>> {
+        let server = self.server.lock();
+        let (me, _) = self.me(&server)?;
+        let device = server.account(&me)?.devices.get(device);
+        Ok(device
+            .filter(|device| !device.hidden)
+            .map(|device| device.signing_key().verifying_key().to_bytes()))
     }
 
     async fn message_keys(

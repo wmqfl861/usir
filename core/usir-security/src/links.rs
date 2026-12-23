@@ -16,8 +16,9 @@ use std::fmt;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
 use usir_types::constants::{LINK_SCHEME, WEBSITE_DOMAIN};
-use usir_types::transport::local_address_allowed;
-use usir_types::{ErrorKind, UsirError};
+use usir_types::matrix::DeviceTarget;
+use usir_types::transport::{LocalInvite, LocalKey, LocalPublicKey, local_address_allowed};
+use usir_types::{DeviceId, ErrorKind, UserId, UsirError};
 use zeroize::Zeroizing;
 
 use crate::account_id;
@@ -116,6 +117,35 @@ impl MigrationCode {
             key: Zeroizing::new(*key),
             addresses,
         })
+    }
+
+    /// The code of the phone `me` that waits with `invite`.
+    pub(crate) fn of_invite(me: &DeviceTarget, invite: &LocalInvite) -> Result<Self, LinkError> {
+        if invite.version != MIGRATION_VERSION {
+            return Err(LinkError::UnsupportedVersion);
+        }
+        Self::new(
+            me.user_id.as_str(),
+            me.device_id.as_str(),
+            invite.public_key.as_bytes(),
+            invite.key.as_bytes(),
+            invite.addresses.clone(),
+        )
+    }
+
+    /// The phone that shows the code, and how to connect to it.
+    pub(crate) fn to_invite(&self) -> (DeviceTarget, LocalInvite) {
+        let phone = DeviceTarget {
+            user_id: UserId::new(self.user_id.clone()),
+            device_id: DeviceId::new(self.device_id.clone()),
+        };
+        let invite = LocalInvite {
+            version: self.version(),
+            public_key: LocalPublicKey::from_bytes(self.public_key),
+            key: LocalKey::from_bytes(*self.key),
+            addresses: self.addresses.clone(),
+        };
+        (phone, invite)
     }
 
     /// The version of the code; only [`MIGRATION_VERSION`] exists.
