@@ -215,7 +215,7 @@ def sent_when_it_comes_back(told: Told, server: str, *meant_for_it: str) -> list
     return [[event.event_id for event in call.args[1]] for call in calls]
 
 
-def test_a_server_that_was_down_is_sent_the_removal_and_not_what_happened_since() -> None:
+def test_a_server_that_was_down_is_sent_the_removal() -> None:
     told = Told()
     synapse = told.synapse
     assert sent_when_it_comes_back(told, HS2, told.removal) == [[told.removal]]

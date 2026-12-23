@@ -3,11 +3,11 @@
 
 A removal reaches the member's server like any other event, as long as that server is there.
 One that was down for more than an hour, or was down while this server was restarted, is sent
-one event of each room by Synapse 1.167, which is not the removal if something else happened
-in the room since. And it can take an event only with everything that came before, but gets no
-answer when it asks for that: nobody of it is in the room any more. So it drops what it was
-sent. The user stays in the community on their own server, sees it as it was and writes into
-it, and nobody gets that (docs/verification/04-community-consistency.md, finding 19).
+one event of each room by Synapse 1.167, and that need not be the removal. And it can take an
+event only with everything that came before, but gets no answer when it asks for that: nobody
+of it is in the room any more. So it drops what it was sent. The user stays in the community
+on their own server, sees it as it was and writes into it, and nobody gets that
+(docs/verification/04-community-consistency.md, finding 19).
 
 Here a server that is not in a room any more is sent the last event that was meant for it,
 which is the removal. And in the rooms of communities, of this server and of others, a server
