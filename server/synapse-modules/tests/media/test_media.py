@@ -27,6 +27,7 @@ from usir_synapse.common import constants
 from usir_synapse.common.rooms import RoomKind
 from usir_synapse.common.router import ADMIN_SESSION_COOKIE, AdminSession, Group
 from usir_synapse.common.testing import FakeRequest, resolve, started
+from usir_synapse.common.usage import refuse
 from usir_synapse.community import events as ev
 from usir_synapse.media import Media
 from usir_synapse.media.claims import _UserLocks
@@ -330,6 +331,50 @@ def test_the_address_must_be_this_accounts_reservation_without_a_file(
     c.declare(BOB, mine, 10)
     assert c.refused(BOB, mine, 11).errcode == "USIR_MEDIA_ADDRESS_INVALID"
     assert c.refused(BOB, mine, 10, channel_key="files").errcode == "USIR_MEDIA_ADDRESS_INVALID"
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"v": 0},
+        {"mxc_uri": None},
+        {"mxc_uri": f"mxc://{HS1}/m1\n"},
+        {"size": 0},
+        {"size": True},
+        {"media_type": "x" * 256},
+        {"kind": "system"},
+        {"kind": "dm", "community": {"space_id": "!s"}},
+        {"community": None},
+        {"community": {"space_id": "!s\n"}},
+        {"channel_key": "General"},
+        {"channel_key": "general\n"},
+    ],
+)
+def test_malformed_declarations_get_400(community: Community, fields: dict[str, Any]) -> None:
+    body = {
+        "v": 1,
+        "mxc_uri": f"mxc://{HS1}/{community.reserve(ANN)}",
+        "kind": "community",
+        "community": {"space_id": community.space},
+        "channel_key": "general",
+        "size": 100,
+    }
+    post = community.server.post
+    assert post("/media/declare", body, community.tokens[ANN])[0] == 200
+    with pytest.raises(SynapseError) as raised:
+        post("/media/declare", {**body, **fields}, community.tokens[ANN])
+    assert (raised.value.code, raised.value.errcode) == (400, Codes.INVALID_PARAM)
+
+
+def test_the_usage_check_is_asked_before_a_file_is_declared(community: Community) -> None:
+    class Refuses:
+        async def check(self, user_id: str, action: str, params: dict[str, Any]) -> None:
+            assert (user_id, action, params) == (BOB, "media.upload", {"bytes": 100})
+            refuse(action)
+
+    community.server.module.ctx.usage.install(Refuses(), owner="test")  # type: ignore[arg-type]
+    error = community.refused(BOB, community.reserve(BOB), 100)
+    assert (error.code, error.errcode) == (403, "USIR_USAGE_LIMIT_EXCEEDED")
 
 
 def test_the_four_limits(community: Community) -> None:

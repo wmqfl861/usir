@@ -34,8 +34,9 @@ from synapse.util.clock import Clock
 from twisted.internet import task
 from twisted.web.iweb import UNKNOWN_LENGTH
 
+from tests import contracts
 from usir_synapse import UsirModule
-from usir_synapse.common.router import Group
+from usir_synapse.common.router import Group, Router
 from usir_synapse.common.service import HttpResponse
 from usir_synapse.common.testing import FakeAdminApi, FakeModuleApi, FakeRequest, resolve
 from usir_synapse.community import Community
@@ -741,6 +742,13 @@ class RoomServer(FakeModuleApi):
             raise
         return room.room_id, None
 
+    def leave_unfinished(self, room_id: str) -> None:
+        """What is there of a room when Synapse stops while it creates it: it stores the first
+        two events one by one, and all others together."""
+        room = self.rooms[room_id]
+        del room.timeline[2:]
+        room.state = {(event.type, event.state_key or ""): event for event in room.timeline}
+
     async def create_and_send_event_into_room(self, event_dict: dict[str, Any]) -> FakeEvent:
         room = self.rooms[event_dict["room_id"]]
         sender = event_dict["sender"]
@@ -1164,6 +1172,24 @@ def start_server(
     return _start(RoomServer(server_name), tunables, tuple(subpackages))
 
 
+def _hold_to_the_contracts(router: Router) -> None:
+    """Whatever a test makes the module answer, the contract has to say too."""
+    dispatch = router.dispatch
+
+    async def checked(group: Group, request: Any) -> tuple[int, dict[str, Any]] | None:
+        method, path = request.method.decode(), request.path.decode()
+        try:
+            answer = await dispatch(group, request)
+        except SynapseError as e:
+            contracts.check(method, path, e.code, e.error_dict(None))
+            raise
+        if answer is not None:
+            contracts.check(method, path, *answer)
+        return answer
+
+    router.dispatch = checked  # type: ignore[method-assign]
+
+
 def _start(api: RoomServer, tunables: dict[str, Any], subpackages: tuple[str, ...]) -> Server:
     admin = RoomAdminApi(api)
     config = {"subpackages": list(subpackages), "tunables": tunables}
@@ -1173,6 +1199,7 @@ def _start(api: RoomServer, tunables: dict[str, Any], subpackages: tuple[str, ..
         http=admin,
     )
     assert resolve(module.started)
+    _hold_to_the_contracts(module.ctx.router)
     server = Server(api, module, admin, subpackages, dict(tunables))
     server.settle()  # the start-up full pass
     return server

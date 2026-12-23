@@ -96,9 +96,9 @@
   "keysFileAnother": "Save another key file",
   "keysBackupGood": "It opens this account. Keep it where nobody else sees it.",
   "keysBackupNext": "It’s the backup of your new key. Replacing the key isn’t finished yet, so keep the old backup, too.",
-  "keysBackupEarlier": "This backup is void. It’s from before you replaced the key, and it opens nothing any more: destroy it. Use the one that you made when you replaced the key, or save another key file on this phone.",
-  "keysBackupOtherWords": "These 12 words belong to another key identity and don’t open this account. Check them once more. If you can’t find the right ones, save another key file on this phone.",
-  "keysBackupOtherFile": "This file holds the key of another key identity and doesn’t open this account. Choose another file. If you can’t find the right one, save another one on this phone.",
+  "keysBackupEarlier": "This backup is void. It’s from before you replaced the key, and it opens nothing any more: destroy it. Use the one that you made when you replaced the key.",
+  "keysBackupOtherWords": "These 12 words belong to another key identity and don’t open this account. Check them once more.",
+  "keysBackupOtherFile": "This file holds the key of another key identity and doesn’t open this account. Choose another file.",
   "keysCheckWallet": "Only enter words that this app gave you. Those of a cryptocurrency wallet look the same: never enter them here.",
   "keysErrorOtherAccount": "This backup is of another account. The phone still has the messages of the one before, so log in with the backup of that one.",
   "keysReplace": "Replace the key",
@@ -158,5 +158,6 @@
   "keysErrorChainFull": "The key of this account has been replaced 64 times and cannot be replaced again. If you are still worried, only a new account helps.",
   "keysReplaceRowText": "If somebody may have seen a backup",
   "keysReplaceRowWaiting": "Not in place yet",
-  "keysReplaceRowHalf": "Half done"
+  "keysReplaceRowHalf": "Half done",
+  "keysBackupSaveAnother": "If you can’t find the right one, save another key file on this phone."
 }

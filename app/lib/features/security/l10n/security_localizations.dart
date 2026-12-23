@@ -866,6 +866,246 @@ abstract class SecurityLocalizations {
   /// In zh, this message translates to:
   /// **'{kind, select, email{还没有换邮箱密码的，现在就换：有人看得到里面的验证码。} phone{问问运营商，号码是不是被人补办了：有人收得到你的短信。} google{还没有换 Google 账号密码的，现在就换：有人进得去。} apple{还没有换 Apple 账号密码的，现在就换：有人进得去。} key{更换密钥：那个人手里有你的 12 个词或者密钥文件，随时能再登录。} other{看看“登录设备”里还有没有不认识的。}}'**
   String securityNewPhoneAfterText(String kind);
+
+  /// Below securityDeviceRemoved, on the page that comes after a device was removed
+  ///
+  /// In zh, this message translates to:
+  /// **'它上面的聊天记录和密钥还留在它那里。'**
+  String get securityRemovedText;
+
+  /// Above securityRemovedLostText
+  ///
+  /// In zh, this message translates to:
+  /// **'它丢了，或者被人拿走了？'**
+  String get securityRemovedLost;
+
+  /// What to do after a phone that is lost or was taken away was removed from the account
+  ///
+  /// In zh, this message translates to:
+  /// **'{kind, select, key{拿着它的人能用里面的密钥再登录。更换密钥，他就登录不了了。} other{拿着它的人可能拿到了账号的加密密钥，用它冒充你，或者看以后的消息。重新设置加密，他手里的就没有用了。}}'**
+  String securityRemovedLostText(String kind);
+
+  /// Above securityRemovedStrangerText
+  ///
+  /// In zh, this message translates to:
+  /// **'你不认识它？'**
+  String get securityRemovedStranger;
+
+  /// After a device that nobody has verified was removed from the account of a key identity
+  ///
+  /// In zh, this message translates to:
+  /// **'那就有人拿到了你的 12 个词或者密钥文件，随时能再登录。更换密钥，他就登录不了了。'**
+  String get securityRemovedStrangerText;
+
+  /// Button: nothing more has to be done about the device that was removed
+  ///
+  /// In zh, this message translates to:
+  /// **'不用，设备在我手里'**
+  String get securityRemovedFine;
+
+  /// Heading above the notices about the security of the account
+  ///
+  /// In zh, this message translates to:
+  /// **'安全提醒'**
+  String get securityAlerts;
+
+  /// Notice: somebody else holds the key of the account and has replaced it
+  ///
+  /// In zh, this message translates to:
+  /// **'有人换过这个账号的密钥'**
+  String get securityAlertKeyLeaked;
+
+  /// Below securityAlertKeyLeaked
+  ///
+  /// In zh, this message translates to:
+  /// **'你的 12 个词或者密钥文件在别人手里了。现在就更换密钥：换好以后，他手里的那一份就登录不了。'**
+  String get securityAlertKeyLeakedText;
+
+  /// Above securityAlertKeyLeakedYouText
+  ///
+  /// In zh, this message translates to:
+  /// **'是你自己在别的手机上换的？'**
+  String get securityAlertKeyLeakedYou;
+
+  /// Below securityAlertKeyLeakedYou
+  ///
+  /// In zh, this message translates to:
+  /// **'那就在这台手机上退出登录，再用新的备份登录。'**
+  String get securityAlertKeyLeakedYouText;
+
+  /// Notice: the account has other encryption keys than this phone
+  ///
+  /// In zh, this message translates to:
+  /// **'账号的加密在别处重新设置过'**
+  String get securityAlertReplaced;
+
+  /// Below securityAlertReplaced
+  ///
+  /// In zh, this message translates to:
+  /// **'可能是你自己在别的手机上设置的，也可能是有人进了你的账号。弄清楚以前，不要用别的手机来验证这一台。'**
+  String get securityAlertReplacedText;
+
+  /// Button: it was somebody else
+  ///
+  /// In zh, this message translates to:
+  /// **'不是我'**
+  String get securityAlertReplacedNotMe;
+
+  /// Button: the user did it
+  ///
+  /// In zh, this message translates to:
+  /// **'是我自己设置的'**
+  String get securityAlertReplacedMe;
+
+  /// After securityAlertReplacedMe
+  ///
+  /// In zh, this message translates to:
+  /// **'把新的加密密钥带过来'**
+  String get securityAlertReplacedMeTitle;
+
+  /// Below securityAlertReplacedMeTitle. A key identity has no recovery key
+  ///
+  /// In zh, this message translates to:
+  /// **'{kind, select, key{从设置它的那台手机上传过来，这台手机就能接着收发加密的消息。} other{从设置它的那台手机上传过来，或者输入那一次设的恢复密钥，这台手机就能接着收发加密的消息。}}'**
+  String securityAlertReplacedMeText(String kind);
+
+  /// Notice: this phone has set up the encryption of the account anew on its own
+  ///
+  /// In zh, this message translates to:
+  /// **'App 重新设置过加密'**
+  String get securityAlertRebuilt;
+
+  /// Below securityAlertRebuilt; the key of the account was replaced earlier, and the server did not give back what belongs to it
+  ///
+  /// In zh, this message translates to:
+  /// **'这个账号换过密钥，服务器却没有交回新密钥的加密资料，App 就重新做了一份。联系人要重新确认是你，当面核对过的要再核对一次。只留在服务器上的旧消息，可能打不开了。'**
+  String get securityAlertRebuiltText;
+
+  /// Notice: somebody used a key that the user has replaced
+  ///
+  /// In zh, this message translates to:
+  /// **'有人用了你换掉的旧密钥'**
+  String get securityAlertOldKey;
+
+  /// Below securityAlertOldKey
+  ///
+  /// In zh, this message translates to:
+  /// **'他拿旧密钥冒充你，服务器还让别人看到了。看到的联系人会收到警告，要和你当面核对一次才会消失。App 已经改了回来，再换一次密钥也没有用。'**
+  String get securityAlertOldKeyText;
+
+  /// Notice: a new phone cannot get some earlier messages from the server
+  ///
+  /// In zh, this message translates to:
+  /// **'有些以前的消息，新手机上找不回来'**
+  String get securityAlertMessagesLost;
+
+  /// Below securityAlertMessagesLost
+  ///
+  /// In zh, this message translates to:
+  /// **'更换密钥的时候，服务器没有把它们的密钥全部交回来。这台手机上的照常能看。换新手机时，要从这台手机上传过去，或者用备份文件。'**
+  String get securityAlertMessagesLostText;
+
+  /// Notice: this phone does not know how the key of the account was replaced earlier
+  ///
+  /// In zh, this message translates to:
+  /// **'联系人核对不了你的身份'**
+  String get securityAlertHistory;
+
+  /// Below securityAlertHistory
+  ///
+  /// In zh, this message translates to:
+  /// **'这个账号换过密钥，这台手机却查不到是怎样换的，拿不出证明。请导入最后一次换密钥以后存的密钥文件或者备份文件。'**
+  String get securityAlertHistoryText;
+
+  /// Notice: the key of the account cannot be read from the storage of this phone
+  ///
+  /// In zh, this message translates to:
+  /// **'这台手机读不出账号的密钥'**
+  String get securityAlertUnreadable;
+
+  /// Below securityAlertUnreadable
+  ///
+  /// In zh, this message translates to:
+  /// **'用备份重新登录一次就好。先核对手里的备份，确认它是对的，再退出登录。'**
+  String get securityAlertUnreadableText;
+
+  /// The backup turned out to be good
+  ///
+  /// In zh, this message translates to:
+  /// **'备份是对的。现在退出登录，再用它登录。'**
+  String get securityAlertUnreadableGood;
+
+  /// Above securityAlertUnreadableNoneText
+  ///
+  /// In zh, this message translates to:
+  /// **'没有备份，就不要退出登录'**
+  String get securityAlertUnreadableNone;
+
+  /// Below securityAlertUnreadableNone
+  ///
+  /// In zh, this message translates to:
+  /// **'退出以后，谁也进不去这个账号，包括你自己。留着登录，还能看这台手机上的聊天记录。'**
+  String get securityAlertUnreadableNoneText;
+
+  /// Notice: a newer version of the app has written something that this one cannot read
+  ///
+  /// In zh, this message translates to:
+  /// **'请更新 App'**
+  String get securityAlertUpdate;
+
+  /// Below securityAlertUpdate
+  ///
+  /// In zh, this message translates to:
+  /// **'这个账号用过更新版本的 App，有些内容这个版本读不了。更新以后就好。'**
+  String get securityAlertUpdateText;
+
+  /// Heading of the page on what to do when somebody has got into the account
+  ///
+  /// In zh, this message translates to:
+  /// **'有人进了你的账号'**
+  String get securityIntruder;
+
+  /// Below securityIntruder
+  ///
+  /// In zh, this message translates to:
+  /// **'按顺序做完这几件事。别的手机请你验证的话，一律拒绝。'**
+  String get securityIntruderText;
+
+  /// First thing to do; opens the list of devices
+  ///
+  /// In zh, this message translates to:
+  /// **'移除不认识的设备'**
+  String get securityIntruderDevices;
+
+  /// Below securityIntruderDevices
+  ///
+  /// In zh, this message translates to:
+  /// **'看看“登录设备”里有没有。'**
+  String get securityIntruderDevicesText;
+
+  /// Second thing to do: keep them from logging in again. method is how the account logs in; guard says that it has a login passphrase
+  ///
+  /// In zh, this message translates to:
+  /// **'{method, select, google{换掉 Google 账号的密码} apple{换掉 Apple 账号的密码} guard{换一个登录保护口令} other{设一个登录保护口令}}'**
+  String securityIntruderLogin(String method);
+
+  /// Below securityIntruderLogin
+  ///
+  /// In zh, this message translates to:
+  /// **'{method, select, google{他能用你的 Google 账号登录进来。} apple{他能用你的 Apple 账号登录进来。} email{他看得到你邮箱里的验证码。邮箱的密码也要换。} phone{他收得到你的短信。再问问运营商，号码是不是被人补办了。} other{免得他再登录进来。}}'**
+  String securityIntruderLoginText(String method);
+
+  /// Below securityIntruderReset
+  ///
+  /// In zh, this message translates to:
+  /// **'他换上去的加密密钥就作废了。'**
+  String get securityIntruderResetText;
+
+  /// Below securityIntruderKey
+  ///
+  /// In zh, this message translates to:
+  /// **'他手里有你的 12 个词或者密钥文件，换了才挡得住他。'**
+  String get securityIntruderKeyText;
 }
 
 class _SecurityLocalizationsDelegate

@@ -242,6 +242,132 @@ abstract class RecoveryLocalizations {
   /// In zh, this message translates to:
   /// **'改用恢复密钥'**
   String get recoveryToKey;
+
+  /// Title of the page on which the encryption of the account is set up anew, with new keys, and of the buttons that lead there
+  ///
+  /// In zh, this message translates to:
+  /// **'重新设置加密'**
+  String get recoveryReset;
+
+  /// Below recoveryReset: when to do it
+  ///
+  /// In zh, this message translates to:
+  /// **'账号的加密密钥全部换成新的。只有两种情况要这样做：原来的带不过来了，或者可能在别人手里。做了就不能撤回。'**
+  String get recoveryResetText;
+
+  /// Heading above what recoveryReset does
+  ///
+  /// In zh, this message translates to:
+  /// **'设置好以后'**
+  String get recoveryResetAfter;
+
+  /// Under recoveryResetAfter
+  ///
+  /// In zh, this message translates to:
+  /// **'服务器上的旧消息打不开了'**
+  String get recoveryResetMessages;
+
+  /// Below recoveryResetMessages
+  ///
+  /// In zh, this message translates to:
+  /// **'已经在这台手机上的照常能看。'**
+  String get recoveryResetMessagesText;
+
+  /// Under recoveryResetAfter
+  ///
+  /// In zh, this message translates to:
+  /// **'联系人要重新确认是你'**
+  String get recoveryResetContacts;
+
+  /// Below recoveryResetContacts
+  ///
+  /// In zh, this message translates to:
+  /// **'App 会提醒他们。当面核对过的，要再见面核对一次。'**
+  String get recoveryResetContactsText;
+
+  /// Under recoveryResetAfter: the recovery key or password that the account has
+  ///
+  /// In zh, this message translates to:
+  /// **'原来的恢复密钥作废'**
+  String get recoveryResetSecret;
+
+  /// Below recoveryResetSecret
+  ///
+  /// In zh, this message translates to:
+  /// **'恢复密码也一样。下一步先设一个新的，再开始。'**
+  String get recoveryResetSecretText;
+
+  /// For a key identity, above recoveryResetKeyText
+  ///
+  /// In zh, this message translates to:
+  /// **'密钥可能在别人手里？'**
+  String get recoveryResetKeyTitle;
+
+  /// For a key identity: setting up encryption anew does not keep out whoever has its key
+  ///
+  /// In zh, this message translates to:
+  /// **'那就更换密钥，这里挡不住他：新的加密，他用你的密钥照样打得开。'**
+  String get recoveryResetKeyText;
+
+  /// Button that does it, at once and for good
+  ///
+  /// In zh, this message translates to:
+  /// **'重新设置'**
+  String get recoveryResetGo;
+
+  /// Question before recoveryResetGo
+  ///
+  /// In zh, this message translates to:
+  /// **'真的要重新设置吗？'**
+  String get recoveryResetSure;
+
+  /// Below recoveryResetSure
+  ///
+  /// In zh, this message translates to:
+  /// **'服务器上的旧消息以后都打不开了，不能撤回。'**
+  String get recoveryResetSureText;
+
+  /// Before the user confirms once more that the account is theirs
+  ///
+  /// In zh, this message translates to:
+  /// **'验证通过，加密密钥就马上换成新的，不能撤回。'**
+  String get recoveryResetVerify;
+
+  /// Heading: the encryption was set up anew
+  ///
+  /// In zh, this message translates to:
+  /// **'加密重新设置好了'**
+  String get recoveryResetDone;
+
+  /// Below recoveryResetDone, for an account with a recovery key or password
+  ///
+  /// In zh, this message translates to:
+  /// **'新的恢复密钥或者恢复密码收好：从现在起的消息靠它找回。原来的可以扔了。'**
+  String get recoveryResetDoneText;
+
+  /// Below recoveryResetDone, for a key identity
+  ///
+  /// In zh, this message translates to:
+  /// **'12 个词和密钥文件还是原来的，照常用。'**
+  String get recoveryResetDoneKeyText;
+
+  /// Above recoveryResetTellText
+  ///
+  /// In zh, this message translates to:
+  /// **'告诉重要的联系人'**
+  String get recoveryResetTell;
+
+  /// After encryption was set up anew: contacts see that and cannot tell why
+  ///
+  /// In zh, this message translates to:
+  /// **'他们会看到你的身份变了，分不清是你换的还是别人冒充。当面说一声，顺便互相扫一扫二维码。'**
+  String get recoveryResetTellText;
+
+  /// Below recoveryReset, in the list of what the account has
+  ///
+  /// In zh, this message translates to:
+  /// **'加密密钥可能在别人手里，就换成新的'**
+  String get recoveryResetRowText;
 }
 
 class _RecoveryLocalizationsDelegate

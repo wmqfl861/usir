@@ -3,7 +3,7 @@
 openapi: 3.1.0
 info:
   title: U社 client API - communities and media
-  version: 0.1.0
+  version: 0.2.0
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -13,7 +13,8 @@ info:
     Creating a community needs the service account to create the space, so it is an
     HTTP endpoint; everything else about communities goes through Matrix (C4 events in
     the space). Every reference to a community carries the server name, because room
-    IDs of room version 12 contain none.
+    IDs of room version 12 contain none. A text with U+0000 or half a surrogate pair
+    (JSON's \u escapes allow both) is refused with 400 M_INVALID_PARAM.
 servers:
   - url: /
 security:
@@ -23,6 +24,16 @@ paths:
     post:
       operationId: createCommunity
       summary: Create a community; returns the room ID of its space
+      description: |
+        An app that gets no answer cannot tell whether there is a community now. It sends the
+        request again with the same request_id. If a community came of it, the answer is that
+        of the first time, also when the community has been dissolved since: nothing is created
+        or counted once more, whatever the limits are by then. The other fields are not
+        compared: with another name it is still the same community. If none came of it, one is
+        created now, as after a request that was refused.
+
+        One at a time: while a community of the account is being created, 429
+        M_LIMIT_EXCEEDED. After retry_after_ms the same request gets its answer.
       requestBody:
         required: true
         content:
@@ -37,6 +48,13 @@ paths:
                 avatar: {$ref: 'common.yaml#/components/schemas/MxcUri'}
                 join_mode: {$ref: 'common.yaml#/components/schemas/JoinMode'}
                 retention_days: {type: integer, minimum: 1}
+                request_id:
+                  type: string
+                  pattern: '^[!-~]{1,64}$'
+                  description: >
+                    Random, chosen by the app when the user sets out to create a community,
+                    and the same however often it sends that request. The server knows it for
+                    at least 24 hours after it created the community, for this account only.
       responses:
         '200':
           description: Created. The reconciler sets up the default channels.
@@ -50,7 +68,10 @@ paths:
                   space_id: {$ref: 'common.yaml#/components/schemas/RoomId'}
                   server_name: {$ref: 'common.yaml#/components/schemas/ServerName'}
         '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
         '403': {$ref: 'common.yaml#/components/responses/Forbidden'}
+        '413': {$ref: 'common.yaml#/components/responses/TooLarge'}
+        '429': {$ref: 'common.yaml#/components/responses/TooManyRequests'}
       x-usir-errors: [USIR_COMMUNITY_LIMIT_EXCEEDED, USIR_USAGE_LIMIT_EXCEEDED]
   /_usir/client/v1/communities/preview:
     get:
@@ -154,7 +175,7 @@ paths:
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
         '403': {$ref: 'common.yaml#/components/responses/Forbidden'}
         '413': {$ref: 'common.yaml#/components/responses/TooLarge'}
-      x-usir-errors: [USIR_MEDIA_ADDRESS_INVALID, USIR_MEDIA_QUOTA_EXCEEDED, USIR_MEDIA_TOO_LARGE, USIR_MEDIA_NOT_ALLOWED]
+      x-usir-errors: [USIR_MEDIA_ADDRESS_INVALID, USIR_MEDIA_QUOTA_EXCEEDED, USIR_MEDIA_TOO_LARGE, USIR_MEDIA_NOT_ALLOWED, USIR_USAGE_LIMIT_EXCEEDED]
   /_usir/client/v1/media/confirm:
     post:
       operationId: confirmMedia
@@ -209,6 +230,7 @@ paths:
           content:
             application/json:
               schema: {$ref: 'common.yaml#/components/schemas/Error'}
+        '413': {$ref: 'common.yaml#/components/responses/TooLarge'}
       x-usir-errors: [USIR_MEDIA_CLAIM_NOT_FOUND, USIR_MEDIA_CLAIM_EXPIRED]
   /_usir/client/v1/media/release:
     post:
@@ -240,7 +262,10 @@ paths:
           content:
             application/json:
               schema: {$ref: 'common.yaml#/components/schemas/Ok'}
+        '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
         '404': {$ref: 'common.yaml#/components/responses/NotFound'}
+        '413': {$ref: 'common.yaml#/components/responses/TooLarge'}
       x-usir-errors: [USIR_MEDIA_CLAIM_NOT_FOUND]
   /_usir/client/v1/media/usage:
     get:
@@ -261,6 +286,7 @@ paths:
                   v: {$ref: 'common.yaml#/components/schemas/V'}
                   account: {$ref: '#/components/schemas/Usage'}
                   community: {$ref: '#/components/schemas/Usage'}
+        '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
   /_usir/client/v1/media/list:
     get:
@@ -310,6 +336,8 @@ paths:
                         user_id: {$ref: 'common.yaml#/components/schemas/UserId'}
                         used_bytes: {type: integer, minimum: 0}
                   next_cursor: {$ref: 'common.yaml#/components/schemas/Cursor'}
+        '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
         '403': {$ref: 'common.yaml#/components/responses/Forbidden'}
   /_usir/client/v1/servers/{server_name}/reachability:
     get:

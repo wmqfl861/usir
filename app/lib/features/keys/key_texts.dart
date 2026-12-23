@@ -38,6 +38,24 @@ bool isGoodBackup(KeyBackupCheck check) => switch (check) {
   KeyBackupCheck.earlier || KeyBackupCheck.other => false,
 };
 
+/// What is wrong with a backup that turned out to be [check], and what helps:
+/// null while it is good or nobody knows. [other] says it for the backup of
+/// another account, and [canSave] that this phone can make a new one.
+String? badBackupText(
+  KeysLocalizations texts,
+  KeyBackupCheck? check, {
+  required String other,
+  required bool canSave,
+}) {
+  final problem = switch (check) {
+    KeyBackupCheck.earlier => texts.keysBackupEarlier,
+    KeyBackupCheck.other => other,
+    KeyBackupCheck.current || KeyBackupCheck.next || null => null,
+  };
+  if (problem == null || !canSave) return problem;
+  return [problem, texts.keysBackupSaveAnother].join('\n');
+}
+
 /// What to tell the user when something about a key identity on [server]
 /// failed. [registers] says that it was about a new account.
 String keyErrorText(
