@@ -53,14 +53,8 @@ fn run(scratch: &Path, server: Option<&str>) -> Result<SelfcheckReport> {
         ((matrix, matrix_ms), (p2p, millis_since(&clock, start)))
     });
     let (matrix, p2p) = (matrix?, p2p?);
-    let mut left = false;
     let secrets_ms = match secret_store() {
         Some(store) => {
-            left = runtime.block_on(async {
-                let left = store.get("left-behind").await?.is_some();
-                store.put("left-behind", SecretBytes::new(vec![1; 48])).await?;
-                Ok::<_, UsirError>(left)
-            })?;
             let start = clock.now();
             runtime.block_on(check_secrets(&*store))?;
             Some(millis_since(&clock, start))
@@ -77,7 +71,7 @@ fn run(scratch: &Path, server: Option<&str>) -> Result<SelfcheckReport> {
     };
 
     Ok(SelfcheckReport {
-        core_version: format!("{}, a secret of an earlier installation: {left}", env!("CARGO_PKG_VERSION")),
+        core_version: env!("CARGO_PKG_VERSION").to_owned(),
         sqlcipher_version: store.cipher_version,
         sqlcipher_provider: store.cipher_provider,
         matrix_device_key: matrix.device_ed25519,
