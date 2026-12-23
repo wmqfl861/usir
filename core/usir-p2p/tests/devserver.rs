@@ -18,13 +18,15 @@
 use std::future::Future;
 use std::pin::pin;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
+use async_trait::async_trait;
 use futures::StreamExt;
 use futures::future::{Either, select};
 use futures::stream::BoxStream;
 use serde_json::{Value, json};
-use usir_p2p::webrtc::{IceServer, StaticIceServers, WebRtcConnector};
+use usir_p2p::webrtc::{IceServer, IceServerSource, WebRtcConnector};
 use usir_testkit::devlogin::{DevClock, DevServer};
 use usir_testkit::platform::SeededRng;
 use usir_testkit::signaling::{FakeSignalingNetwork, fake_master_key};
@@ -67,6 +69,24 @@ impl Relay {
             username: self.username.clone(),
             credential: self.password.clone(),
         }]
+    }
+}
+
+/// The servers of one phone.
+struct Servers {
+    servers: Vec<IceServer>,
+    /// How often a relay of either phone did not work.
+    complaints: Arc<AtomicUsize>,
+}
+
+#[async_trait]
+impl IceServerSource for Servers {
+    async fn ice_servers(&self) -> usir_types::Result<Vec<IceServer>> {
+        Ok(self.servers.clone())
+    }
+
+    fn did_not_work(&self) {
+        self.complaints.fetch_add(1, Ordering::SeqCst);
     }
 }
 
@@ -164,6 +184,8 @@ struct Channel {
     candidates: Vec<String>,
     /// From the offer until alice's channel was up, handshake included.
     took: Duration,
+    /// How often a relay of either phone did not work.
+    complaints: Arc<AtomicUsize>,
     /// They read their signaling in the background.
     _connectors: [WebRtcConnector; 2],
 }
@@ -174,20 +196,25 @@ async fn channel(alice_servers: Vec<IceServer>, bob_servers: Vec<IceServer>, rel
     let clock: Arc<dyn Clock> = Arc::new(DevClock);
     let network = FakeSignalingNetwork::new(clock.clone(), SignalingConfig::default());
     let (alice, bob) = (phone("alice"), phone("bob"));
+    let complaints = Arc::new(AtomicUsize::new(0));
+    let source = |servers| Servers {
+        servers,
+        complaints: complaints.clone(),
+    };
     let alice_signaling = network.device(alice.clone());
     let bob_signaling = network.device(bob.clone());
     let mut inbox: BoxStream<'static, IncomingSignal> = bob_signaling.subscribe();
     let calling_side = WebRtcConnector::new(
         alice,
         Arc::new(alice_signaling),
-        Arc::new(StaticIceServers(alice_servers)),
+        Arc::new(source(alice_servers)),
         clock.clone(),
         Arc::new(SeededRng::new(1)),
     );
     let answering_side = WebRtcConnector::new(
         bob.clone(),
         Arc::new(bob_signaling),
-        Arc::new(StaticIceServers(bob_servers)),
+        Arc::new(source(bob_servers)),
         clock.clone(),
         Arc::new(SeededRng::new(2)),
     );
@@ -232,6 +259,7 @@ async fn channel(alice_servers: Vec<IceServer>, bob_servers: Vec<IceServer>, rel
         bob: bob_side,
         candidates,
         took,
+        complaints,
         _connectors: [calling_side, answering_side],
     }
 }
@@ -289,6 +317,7 @@ async fn exchange(channel: &Channel, case: &str, megabytes: usize) {
     #[allow(clippy::cast_precision_loss, reason = "a printed figure")]
     let mbit = bytes as f64 * 8.0 / 1e6 / took.as_secs_f64();
     println!("  {case}: {bytes} bytes in {took:?}, {mbit:.1} Mbit/s");
+    assert_eq!(channel.complaints.load(Ordering::SeqCst), 0, "the relays work");
 }
 
 /// Every candidate is a relay one and does not tell the address it was
