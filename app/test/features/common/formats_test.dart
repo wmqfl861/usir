@@ -74,6 +74,21 @@ void main() {
     expect(await listTimes(tester, [times.first.toUtc()]), ['09:05']);
   });
 
+  testWidgets('the time of day follows the phone', (tester) async {
+    addTearDown(tester.platformDispatcher.clearAllTestValues);
+    for (final (hours24, expected) in [(true, '14:05'), (false, '2:05 PM')]) {
+      tester.platformDispatcher.alwaysUse24HourFormatTestValue = hours24;
+      // Setting it does not tell the widgets that are there already.
+      tester.binding.handleMetricsChanged();
+      final time = await withAppContext(
+        tester,
+        locale: const Locale('en'),
+        (context) => timeOfDay(context, DateTime(2026, 7, 1, 14, 5).toUtc()),
+      );
+      expect(time.replaceAll('\u202f', ' '), expected);
+    }
+  });
+
   testWidgets('the full time has the date and the time', (tester) async {
     tester.platformDispatcher.alwaysUse24HourFormatTestValue = true;
     addTearDown(tester.platformDispatcher.clearAllTestValues);

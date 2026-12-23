@@ -6,6 +6,7 @@ import '../core_api/generated/api/app.dart';
 import '../design/design.dart';
 import '../features/common/common.dart';
 import '../features/communities/l10n/communities_localizations.dart';
+import '../features/conversation/l10n/conversation_localizations.dart';
 import '../features/me/l10n/me_localizations.dart';
 import '../features/messages/l10n/messages_localizations.dart';
 import 'core_scope.dart';
@@ -95,6 +96,7 @@ class UsirFrame extends StatelessWidget {
     CommonLocalizations.delegate,
     MessagesLocalizations.delegate,
     CommunitiesLocalizations.delegate,
+    ConversationLocalizations.delegate,
     MeLocalizations.delegate,
   ];
 

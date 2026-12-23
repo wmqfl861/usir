@@ -1,0 +1,422 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// ignore: unused_import
+import 'package:intl/intl.dart' as intl;
+
+import 'conversation_localizations.dart';
+
+// ignore_for_file: type=lint
+
+/// The translations for English (`en`).
+class ConversationLocalizationsEn extends ConversationLocalizations {
+  ConversationLocalizationsEn([String locale = 'en']) : super(locale);
+
+  @override
+  String get conversationToday => 'Today';
+
+  @override
+  String get conversationNewMessages => 'New messages';
+
+  @override
+  String get conversationHandedOver =>
+      'The messages above are from before this phone was here. The app cannot check who wrote them.';
+
+  @override
+  String get conversationBeginning => 'The conversation begins here';
+
+  @override
+  String get conversationHistoryDeleted =>
+      'Older messages are past the retention period and gone from the server';
+
+  @override
+  String get conversationHistoryOff =>
+      'The owner does not show messages from before you joined';
+
+  @override
+  String get conversationHistoryWithoutKeys =>
+      'You joined without the keys of older messages, so you see only what came after';
+
+  @override
+  String get conversationArchiveStart => 'The backup file has nothing older';
+
+  @override
+  String get conversationOlderFailed =>
+      'Older messages did not load. Tap to try again';
+
+  @override
+  String get conversationNewerFailed =>
+      'Newer messages did not load. Tap to try again';
+
+  @override
+  String get conversationGap => 'Some messages are missing here';
+
+  @override
+  String get conversationGapFailed =>
+      'Some messages are missing here. Tap to try again';
+
+  @override
+  String get conversationChatStarted =>
+      'The chat is open. You can write to each other now';
+
+  @override
+  String get conversationPeerLeft => 'They left the chat';
+
+  @override
+  String get conversationPeerConfirmed =>
+      'You confirmed their new identity. From here on messages go to it';
+
+  @override
+  String conversationMemberJoined(String name) {
+    return '$name joined the community';
+  }
+
+  @override
+  String conversationMemberLeft(String name) {
+    return '$name left the community';
+  }
+
+  @override
+  String conversationMemberRemoved(String name) {
+    return '$name was removed from the community';
+  }
+
+  @override
+  String conversationMemberBanned(String name) {
+    return '$name was banned from the community';
+  }
+
+  @override
+  String conversationByOperator(String what) {
+    return '$what, by the operator of the server';
+  }
+
+  @override
+  String get conversationSomebody => 'A member';
+
+  @override
+  String conversationChannelRenamed(String name) {
+    return 'The channel is now called “$name”';
+  }
+
+  @override
+  String get conversationEncrypted =>
+      'From here on messages are end-to-end encrypted';
+
+  @override
+  String get conversationRecalledOwn => 'You recalled a message';
+
+  @override
+  String get conversationRecalledPeer => 'They recalled a message';
+
+  @override
+  String conversationRecalledBy(String name) {
+    return '$name recalled a message';
+  }
+
+  @override
+  String get conversationDeletedByAdmin => 'An admin deleted a message';
+
+  @override
+  String get conversationDeletedOwn => 'An admin deleted a message of yours';
+
+  @override
+  String get conversationDeletedByOperator =>
+      'The operator of a server deleted a message';
+
+  @override
+  String get conversationKeyMissing =>
+      'The key of this message has not arrived yet. The message opens by itself when it does';
+
+  @override
+  String get conversationDamaged =>
+      'This message is damaged and cannot be read';
+
+  @override
+  String get conversationUnknown =>
+      'Update the app to see this kind of message';
+
+  @override
+  String get conversationNotEncrypted =>
+      'Somebody sent a message without encryption. Nobody can say who wrote it';
+
+  @override
+  String get conversationUnknownDevice =>
+      'A message came from a device that nobody vouches for. Nobody can say who wrote it';
+
+  @override
+  String get conversationShowAnyway => 'Show it';
+
+  @override
+  String get conversationMaybeMadeUp =>
+      'This could be made up. Do not rely on it';
+
+  @override
+  String get conversationOldBackup =>
+      'From a backup made before a change of keys. Nobody can check who wrote it';
+
+  @override
+  String get conversationNameless => 'Member without a name';
+
+  @override
+  String get conversationOwner => 'Owner';
+
+  @override
+  String get conversationAdmin => 'Admin';
+
+  @override
+  String get conversationWholeText => 'Show all';
+
+  @override
+  String get conversationWholeTextTitle => 'Message';
+
+  @override
+  String get conversationImage => '[Image]';
+
+  @override
+  String get conversationVoice => '[Voice message]';
+
+  @override
+  String get conversationVideo => '[Video]';
+
+  @override
+  String conversationFile(String name) {
+    return '[File] $name';
+  }
+
+  @override
+  String get conversationUnknownKind => '[Update the app to see this]';
+
+  @override
+  String get conversationRecalled => '[Recalled]';
+
+  @override
+  String get conversationQuoteMissing => 'The original message is not here';
+
+  @override
+  String get conversationDirect => 'Direct';
+
+  @override
+  String get conversationRelayed => 'Relayed';
+
+  @override
+  String get conversationViaServer => 'Via server';
+
+  @override
+  String get conversationWaiting => 'Waiting';
+
+  @override
+  String get conversationSending => 'Sending';
+
+  @override
+  String get conversationSent => 'Sent';
+
+  @override
+  String get conversationDelivered => 'Delivered';
+
+  @override
+  String get conversationAsks => 'Your call';
+
+  @override
+  String get conversationNotReceived => 'Not received';
+
+  @override
+  String get conversationFailed => 'Failed';
+
+  @override
+  String get conversationWaitsForNetwork =>
+      'The server cannot be reached. The message goes by itself once it can.';
+
+  @override
+  String get conversationWaitsByMyChoice =>
+      'They cannot be reached now, and this one waits on your phone. It goes by itself once they open the app.';
+
+  @override
+  String get conversationWaitsByPeerChoice =>
+      'They cannot be reached now and chose “never through the server”. The message waits on your phone and goes by itself once they open the app.';
+
+  @override
+  String get conversationWaitsByBothChoices =>
+      'They cannot be reached now, and both of you chose “never through the server”. The message waits on your phone and goes by itself once they open the app.';
+
+  @override
+  String get conversationWaitsForPeerChoice =>
+      'They cannot be reached now, and the app does not know yet whether they chose “never through the server”. The message waits on your phone and goes by itself once they open the app.';
+
+  @override
+  String get conversationWaitsForIdentity =>
+      'Their identity is not confirmed yet. The message goes by itself once it is.';
+
+  @override
+  String get conversationWaitsFromBackup =>
+      'This message came with a backup, still unsent.';
+
+  @override
+  String get conversationAsksText =>
+      'They cannot be reached now. May this one go through the server? The server keeps it encrypted and cannot read it.';
+
+  @override
+  String get conversationAllow => 'Allow this one';
+
+  @override
+  String get conversationKeepWaiting => 'Keep waiting';
+
+  @override
+  String get conversationSendNow => 'Send';
+
+  @override
+  String get conversationNotReceivedText =>
+      'They did not fetch it before the server’s retention period ended, and the server deleted it. It goes again by itself once they open the app.';
+
+  @override
+  String get conversationImageLabel => 'Image';
+
+  @override
+  String get conversationImageFailed =>
+      'The image did not load. Tap to try again';
+
+  @override
+  String get conversationImageGone => 'The image is gone';
+
+  @override
+  String conversationVoiceLabel(String length) {
+    return 'Voice message, $length';
+  }
+
+  @override
+  String get conversationFileNameless => 'File without a name';
+
+  @override
+  String get conversationDownload => 'Download';
+
+  @override
+  String get conversationStopDownload => 'Stop the download';
+
+  @override
+  String get conversationPreparing => 'Preparing';
+
+  @override
+  String conversationProgress(String done, String total) {
+    return '$done of $total';
+  }
+
+  @override
+  String get conversationPaused =>
+      'Paused. It goes on by itself once they open the app';
+
+  @override
+  String get conversationDownloadFailed => 'The download failed';
+
+  @override
+  String get conversationFileGone => 'The file is gone';
+
+  @override
+  String get conversationField => 'Message';
+
+  @override
+  String get conversationSend => 'Send';
+
+  @override
+  String get conversationEmoji => 'Emoji';
+
+  @override
+  String get conversationKeyboard => 'Keyboard';
+
+  @override
+  String get conversationBackspace => 'Delete';
+
+  @override
+  String conversationTooLong(int max, int over) {
+    return 'At most $max characters. This is $over too many.';
+  }
+
+  @override
+  String conversationReplyTo(String name) {
+    return 'Reply to $name';
+  }
+
+  @override
+  String get conversationReplyToPeer => 'Reply';
+
+  @override
+  String get conversationReplyToSelf => 'Reply to yourself';
+
+  @override
+  String get conversationReplyCancel => 'Remove the quote';
+
+  @override
+  String get conversationMe => 'You';
+
+  @override
+  String get conversationPeer => 'They';
+
+  @override
+  String get conversationCopy => 'Copy';
+
+  @override
+  String get conversationQuote => 'Quote';
+
+  @override
+  String get conversationRecall => 'Recall';
+
+  @override
+  String get conversationRecallTitle => 'Recall this message?';
+
+  @override
+  String get conversationRecallText =>
+      'The official app removes it from everybody’s phone. Whoever has seen it may remember it or have kept it.';
+
+  @override
+  String get conversationDelete => 'Delete';
+
+  @override
+  String get conversationDeleteTitle => 'Delete this message for everyone?';
+
+  @override
+  String get conversationMenu => 'Actions for the message';
+
+  @override
+  String get conversationToEnd => 'Go to the latest message';
+
+  @override
+  String conversationToEndUnread(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count unread messages',
+      one: '1 unread message',
+    );
+    return '$_temp0. Go to the latest';
+  }
+
+  @override
+  String get conversationToMention => 'Go to where you are mentioned';
+
+  @override
+  String get conversationMessageGone => 'The message cannot be found';
+
+  @override
+  String get conversationAdminsOnly =>
+      'Only the owner and the admins write in this channel';
+
+  @override
+  String get conversationMutedAll =>
+      'Everyone is muted except the owner and the admins';
+
+  @override
+  String conversationMuted(String time) {
+    return 'You are muted until $time';
+  }
+
+  @override
+  String get conversationNotInChannel => 'You are not in this channel';
+
+  @override
+  String get conversationReadOnly => 'This phone can only read now, not send.';
+
+  @override
+  String get conversationArchive =>
+      'This conversation is from a backup file. You can only read it.';
+
+  @override
+  String get conversationClosed => 'You cannot write here now.';
+}
