@@ -80,7 +80,7 @@ def test_a_server_is_installed_in_a_network_of_its_own() -> None:
         jobs = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]
         for name, job in jobs.items():
             runs = [step["run"] for step in job.get("steps", []) if "run" in step]
-            if not any("server/deploy/install.sh" in run for run in runs):
+            if not any("/install.sh" in run for run in runs):
                 continue
             found.append((path.name, name))
             assert runs[:2] == ["tools/ci/own-network.sh", "tools/dev/ci-docker-mirror.sh"], name
