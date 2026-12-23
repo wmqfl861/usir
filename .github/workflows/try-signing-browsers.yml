@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# An experiment, not for main: the signing page in the browsers that its owner may have.
+name: try-signing-browsers
+on:
+  push:
+    branches: ["claude/wp0-try-signing-browsers-*"]
+permissions:
+  contents: read
+jobs:
+  page:
+    name: ${{ matrix.browser }} on ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-24.04, browser: chromium}
+          - {os: ubuntu-24.04, browser: firefox, install: firefox}
+          - {os: ubuntu-24.04, browser: webkit, install: --with-deps webkit}
+          - {os: macos-15, browser: webkit, install: webkit}
+          - {os: macos-15, browser: firefox, install: firefox}
+          - {os: windows-2025, browser: msedge}
+          - {os: windows-2025, browser: chromium}
+          - {os: windows-2025, browser: firefox, install: firefox}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      USIR_BROWSERS: ${{ matrix.browser }}
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - run: pip install -r tools/release/requirements.txt
+      - if: matrix.install
+        run: python -m playwright install ${{ matrix.install }}
+      - run: python -m pytest -q -s -p no:cacheprovider tools/release

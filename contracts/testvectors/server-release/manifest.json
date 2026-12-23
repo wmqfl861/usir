@@ -1,0 +1,503 @@
+{
+  "format": "usir-testvectors-v1",
+  "generated_by": "tools/testvectors/generate.py",
+  "license": "AGPL-3.0-only",
+  "name": "server-release/manifest",
+  "spec": "contracts/formats/server-release.md",
+  "description": "The signed manifest of a server release: what signing gives (sign), and what a reader who trusts two public keys makes of a file (read): the manifest without its signature, or a reason why it is refused. The keys are made up for these tests.",
+  "keys": [
+    {
+      "id": "a1",
+      "seed": "K7Bj5YrA_Fc30DT8vcNFcN_gcDS7v60eXNa_nJC0_ko",
+      "public_key": "VXwPFyUFpp2sBvYTpxiiF4Hqv94RqdY1i2nEfLU5ad8"
+    },
+    {
+      "id": "a2",
+      "seed": "IYI2wgw_-cadpl85c0iD7n08Rgvh4NDaj8m4XIp-360",
+      "public_key": "9lT4IEGtXh_9RlWpWdbSJjrlLqlE3LRIXxhfkdm0aoI"
+    },
+    {
+      "id": "b1",
+      "seed": "9SoVZfl96wYp7xI_vjRUcHwTce2QV0RzZ-NL0B7OCyY",
+      "public_key": "zuvNjtL86XCD64TIegbjVfvTQj_orUFuAombVvvB2yg"
+    },
+    {
+      "id": "b2",
+      "seed": "i767ZcHgDcgYAazPeN1RWuPUwjRy87lg-QcvMPmK9DM",
+      "public_key": "OZ4PZVcm_D-5VnYRor1taHPT1D9irgYQSlwBLkTILw8"
+    },
+    {
+      "id": "c1",
+      "seed": "72C2gqjGD88gJCGQ4LrEwvx-BW5abqgUixifBj2UH_k",
+      "public_key": "J1XOwvQms8zQjXV2xQ-fySXdyi2qA7kUdTr1-3x0Aso"
+    },
+    {
+      "id": "c2",
+      "seed": "UYsP8s6wilCwaHB4ogZbtJkm_0g3Ic2ZsjXQDAIjII0",
+      "public_key": "JHLZRgSltER30ekO5FeI6aIljVLNImB8UMPBdqLaD4o"
+    },
+    {
+      "id": "x1",
+      "seed": "rnMIDKZusDZKGRRulGaUYsvGJIiI7QjKFty-NQU7-4k",
+      "public_key": "l3dFoGhLu3n-ugYGBegvx-yNJ6iB9HUFpVBwfDTsJh4"
+    },
+    {
+      "id": "x2",
+      "seed": "rFDY6ueASNdV3r19Ejf3bxskmlC8rNB0rukZaD3750M",
+      "public_key": "zW2rm4qtOsdoIIvjPCrVEvE2qAeeBh_L6lRDNhdk8zQ"
+    }
+  ],
+  "sign": [
+    {
+      "id": "manifest",
+      "key": "a1",
+      "object": {
+        "archive_sha256": "84fc22f737a86d89af9d0f2646e772f6126a65b7fa0e43466b195f5604fba6f5",
+        "archive_size": 2912345,
+        "commit": "d0d43ba9782603b72281edf20a9e2364097d1ef3",
+        "ctx": "usir:server-release:v1",
+        "date": "2027-01-10",
+        "install_sha256": "c5edae3e69654411d121d16350a8fbe17ff931cba2319f89ca87866765da08cb",
+        "release": 7,
+        "security": 5
+      },
+      "text": "{\"archive_sha256\":\"84fc22f737a86d89af9d0f2646e772f6126a65b7fa0e43466b195f5604fba6f5\",\"archive_size\":2912345,\"commit\":\"d0d43ba9782603b72281edf20a9e2364097d1ef3\",\"ctx\":\"usir:server-release:v1\",\"date\":\"2027-01-10\",\"install_sha256\":\"c5edae3e69654411d121d16350a8fbe17ff931cba2319f89ca87866765da08cb\",\"release\":7,\"security\":5,\"sig\":\"K12lA4uWY-NIBp6ZV8Vq9MUmdWoZBLU9Dq-47Gt8HFhuIOo-ysyP0FPHuWH3f76XU9HH-6hEi8LW_VhfV4FNBQ\"}\n"
+    },
+    {
+      "id": "manifest-after-a-change-of-keys",
+      "key": "b1",
+      "object": {
+        "archive_sha256": "84fc22f737a86d89af9d0f2646e772f6126a65b7fa0e43466b195f5604fba6f5",
+        "archive_size": 2912345,
+        "commit": "d0d43ba9782603b72281edf20a9e2364097d1ef3",
+        "ctx": "usir:server-release:v1",
+        "date": "2027-01-10",
+        "install_sha256": "c5edae3e69654411d121d16350a8fbe17ff931cba2319f89ca87866765da08cb",
+        "release": 7,
+        "security": 5,
+        "next_keys": [
+          {
+            "ctx": "usir:server-release-keys:v1",
+            "keys": [
+              "zuvNjtL86XCD64TIegbjVfvTQj_orUFuAombVvvB2yg",
+              "OZ4PZVcm_D-5VnYRor1taHPT1D9irgYQSlwBLkTILw8"
+            ],
+            "sig": "FKj-WTvwUUDjtue-I92NTpw905H2T-gr5XIXqWlr-KbRdjAQobzqjAZFLyPwaCjUr89S-9o4LN5Oa4PFZWejDw"
+          }
+        ]
+      },
+      "text": "{\"archive_sha256\":\"84fc22f737a86d89af9d0f2646e772f6126a65b7fa0e43466b195f5604fba6f5\",\"archive_size\":2912345,\"commit\":\"d0d43ba9782603b72281edf20a9e2364097d1ef3\",\"ctx\":\"usir:server-release:v1\",\"date\":\"2027-01-10\",\"install_sha256\":\"c5edae3e69654411d121d16350a8fbe17ff931cba2319f89ca87866765da08cb\",\"next_keys\":[{\"ctx\":\"usir:server-release-keys:v1\",\"keys\":[\"zuvNjtL86XCD64TIegbjVfvTQj_orUFuAombVvvB2yg\",\"OZ4PZVcm_D-5VnYRor1taHPT1D9irgYQSlwBLkTILw8\"],\"sig\":\"FKj-WTvwUUDjtue-I92NTpw905H2T-gr5XIXqWlr-KbRdjAQobzqjAZFLyPwaCjUr89S-9o4LN5Oa4PFZWejDw\"}],\"release\":7,\"security\":5,\"sig\":\"kl_tE8QJninorgZXs2lT04meAoF1mSlKNhfIKRRfvxFYLDnmp7yQQgRVvWIIJfAdPofoxG_1IMzm0lfFZQfBBA\"}\n"
+    },
+    {
+      "id": "change-of-keys",
+      "key": "a2",
+      "object": {
+        "ctx": "usir:server-release-keys:v1",
+        "keys": [
+          "zuvNjtL86XCD64TIegbjVfvTQj_orUFuAombVvvB2yg",
+          "OZ4PZVcm_D-5VnYRor1taHPT1D9irgYQSlwBLkTILw8"
+        ]
+      },
+      "signed": {
+        "ctx": "usir:server-release-keys:v1",
+        "keys": [
+          "zuvNjtL86XCD64TIegbjVfvTQj_orUFuAombVvvB2yg",
+          "OZ4PZVcm_D-5VnYRor1taHPT1D9irgYQSlwBLkTILw8"
+        ],
+        "sig": "FKj-WTvwUUDjtue-I92NTpw905H2T-gr5XIXqWlr-KbRdjAQobzqjAZFLyPwaCjUr89S-9o4LN5Oa4PFZWejDw"
+      }
+    }
+  ],
+  "read": [
+    {
+      "id": "signed",
+      "trusted": [
+        "VXwPFyUFpp2sBvYTpxiiF4Hqv94RqdY1i2nEfLU5ad8",
+        "9lT4IEGtXh_9RlWpWdbSJjrlLqlE3LRIXxhfkdm0aoI"
+      ],
+      "text": "{\"archive_sha256\":\"84fc22f737a86d89af9d0f2646e772f6126a65b7fa0e43466b195f5604fba6f5\",\"archive_size\":2912345,\"commit\":\"d0d43ba9782603b72281edf20a9e2364097d1ef3\",\"ctx\":\"usir:server-release:v1\",\"date\":\"2027-01-10\",\"install_sha256\":\"c5edae3e69654411d121d16350a8fbe17ff931cba2319f89ca87866765da08cb\",\"release\":7,\"security\":5,\"sig\":\"K12lA4uWY-NIBp6ZV8Vq9MUmdWoZBLU9Dq-47Gt8HFhuIOo-ysyP0FPHuWH3f76XU9HH-6hEi8LW_VhfV4FNBQ\"}\n",
+      "manifest": {
+        "archive_sha256": "84fc22f737a86d89af9d0f2646e772f6126a65b7fa0e43466b195f5604fba6f5",
+        "archive_size": 2912345,
+        "commit": "d0d43ba9782603b72281edf20a9e2364097d1ef3",
+        "ctx": "usir:server-release:v1",
+        "date": "2027-01-10",
+        "install_sha256": "c5edae3e69654411d121d16350a8fbe17ff931cba2319f89ca87866765da08cb",
+        "release": 7,
+        "security": 5
+      }
+    },
+    {
+      "id": "signed-by-the-spare-key",
+      "trusted": [
+        "VXwPFyUFpp2sBvYTpxiiF4Hqv94RqdY1i2nEfLU5ad8",
+        "9lT4IEGtXh_9RlWpWdbSJjrlLqlE3LRIXxhfkdm0aoI"
+      ],
+      "text": "{\"archive_sha256\":\"84fc22f737a86d89af9d0f2646e772f6126a65b7fa0e43466b195f5604fba6f5\",\"archive_size\":2912345,\"commit\":\"d0d43ba9782603b72281edf20a9e2364097d1ef3\",\"ctx\":\"usir:server-release:v1\",\"date\":\"2027-01-10\",\"install_sha256\":\"c5edae3e69654411d121d16350a8fbe17ff931cba2319f89ca87866765da08cb\",\"release\":7,\"security\":5,\"sig\":\"FUOzZY2iftI9W2un6ZpK23nMWOmNI0h_35hQuPa3XDbn-i6kqfCHoCrvs1eQVBN3K84LCnbhNo5U17UC_JaYBA\"}\n",
+      "manifest": {
+        "archive_sha256": "84fc22f737a86d89af9d0f2646e772f6126a65b7fa0e43466b195f5604fba6f5",
+        "archive_size": 2912345,
+        "commit": "d0d43ba9782603b72281edf20a9e2364097d1ef3",
+        "ctx": "usir:server-release:v1",
+        "date": "2027-01-10",
+        "install_sha256": "c5edae3e69654411d121d16350a8fbe17ff931cba2319f89ca87866765da08cb",
+        "release": 7,
+        "security": 5
+      }
+    },
+    {
+      "id": "first-release",
+      "trusted": [
+        "VXwPFyUFpp2sBvYTpxiiF4Hqv94RqdY1i2nEfLU5ad8",
+        "9lT4IEGtXh_9RlWpWdbSJjrlLqlE3LRIXxhfkdm0aoI"
+      ],
+      "text": "{\"archive_sha256\":\"84fc22f737a86d89af9d0f2646e772f6126a65b7fa0e43466b195f5604fba6f5\",\"archive_size\":2912345,\"commit\":\"d0d43ba9782603b72281edf20a9e2364097d1ef3\",\"ctx\":\"usir:server-release:v1\",\"date\":\"2027-01-10\",\"install_sha256\":\"c5edae3e69654411d121d16350a8fbe17ff931cba2319f89ca87866765da08cb\",\"release\":1,\"security\":0,\"sig\":\"xc7Trqm4QaeSgM9c5S36yid-fgmgkerAppZ2NNNldPM54at7kIpwI12f8Ila8Y52ve-fL_6cbWsn4nwPsT6TCw\"}\n",
+      "manifest": {
+        "archive_sha256": "84fc22f737a86d89af9d0f2646e772f6126a65b7fa0e43466b195f5604fba6f5",
+        "archive_size": 2912345,
+        "commit": "d0d43ba9782603b72281edf20a9e2364097d1ef3",
+        "ctx": "usir:server-release:v1",
+        "date": "2027-01-10",
+        "install_sha256": "c5edae3e69654411d121d16350a8fbe17ff931cba2319f89ca87866765da08cb",
+        "release": 1,
+        "security": 0
+      }
+    },
+    {
+      "id": "field-from-later",
+      "trusted": [
+        "VXwPFyUFpp2sBvYTpxiiF4Hqv94RqdY1i2nEfLU5ad8",
+        "9lT4IEGtXh_9RlWpWdbSJjrlLqlE3LRIXxhfkdm0aoI"
+      ],
+      "text": "{\"archive_sha256\":\"84fc22f737a86d89af9d0f2646e772f6126a65b7fa0e43466b195f5604fba6f5\",\"archive_size\":2912345,\"commit\":\"d0d43ba9782603b72281edf20a9e2364097d1ef3\",\"ctx\":\"usir:server-release:v1\",\"date\":\"2027-01-10\",\"install_sha256\":\"c5edae3e69654411d121d16350a8fbe17ff931cba2319f89ca87866765da08cb\",\"note\":\"第八版，\\\"release\\\":8,\\\"security\\\":8}\",\"release\":7,\"security\":5,\"sig\":\"24j9HboPIGZVj0-rVcQD9JCJXKpfHOvAS1jZjaUol2eFgcYAwBuSL00vS4YILkEAh4uvNrMIbl42szFXRg9pBQ\"}\n",
+      "manifest": {
+        "archive_sha256": "84fc22f737a86d89af9d0f2646e772f6126a65b7fa0e43466b195f5604fba6f5",
+        "archive_size": 2912345,
+        "commit": "d0d43ba9782603b72281edf20a9e2364097d1ef3",
+        "ctx": "usir:server-release:v1",
+        "date": "2027-01-10",
+        "install_sha256": "c5edae3e69654411d121d16350a8fbe17ff931cba2319f89ca87866765da08cb",
+        "note": "第八版，\"release\":8,\"security\":8}",
+        "release": 7,
+        "security": 5
+      }
+    },
+    {
+      "id": "keys-changed-once",
+      "trusted": [
+        "VXwPFyUFpp2sBvYTpxiiF4Hqv94RqdY1i2nEfLU5ad8",
+        "9lT4IEGtXh_9RlWpWdbSJjrlLqlE3LRIXxhfkdm0aoI"
+      ],
+      "text": "{\"archive_sha256\":\"84fc22f737a86d89af9d0f2646e772f6126a65b7fa0e43466b195f5604fba6f5\",\"archive_size\":2912345,\"commit\":\"d0d43ba9782603b72281edf20a9e2364097d1ef3\",\"ctx\":\"usir:server-release:v1\",\"date\":\"2027-01-10\",\"install_sha256\":\"c5edae3e69654411d121d16350a8fbe17ff931cba2319f89ca87866765da08cb\",\"next_keys\":[{\"ctx\":\"usir:server-release-keys:v1\",\"keys\":[\"zuvNjtL86XCD64TIegbjVfvTQj_orUFuAombVvvB2yg\",\"OZ4PZVcm_D-5VnYRor1taHPT1D9irgYQSlwBLkTILw8\"],\"sig\":\"FKj-WTvwUUDjtue-I92NTpw905H2T-gr5XIXqWlr-KbRdjAQobzqjAZFLyPwaCjUr89S-9o4LN5Oa4PFZWejDw\"}],\"release\":7,\"security\":5,\"sig\":\"kl_tE8QJninorgZXs2lT04meAoF1mSlKNhfIKRRfvxFYLDnmp7yQQgRVvWIIJfAdPofoxG_1IMzm0lfFZQfBBA\"}\n",
+      "manifest": {
+        "archive_sha256": "84fc22f737a86d89af9d0f2646e772f6126a65b7fa0e43466b195f5604fba6f5",
+        "archive_size": 2912345,
+        "commit": "d0d43ba9782603b72281edf20a9e2364097d1ef3",
+        "ctx": "usir:server-release:v1",
+        "date": "2027-01-10",
+        "install_sha256": "c5edae3e69654411d121d16350a8fbe17ff931cba2319f89ca87866765da08cb",
+        "next_keys": [
+          {
+            "ctx": "usir:server-release-keys:v1",
+            "keys": [
+              "zuvNjtL86XCD64TIegbjVfvTQj_orUFuAombVvvB2yg",
+              "OZ4PZVcm_D-5VnYRor1taHPT1D9irgYQSlwBLkTILw8"
+            ],
+            "sig": "FKj-WTvwUUDjtue-I92NTpw905H2T-gr5XIXqWlr-KbRdjAQobzqjAZFLyPwaCjUr89S-9o4LN5Oa4PFZWejDw"
+          }
+        ],
+        "release": 7,
+        "security": 5
+      }
+    },
+    {
+      "id": "keys-changed-once/installed-since",
+      "trusted": [
+        "zuvNjtL86XCD64TIegbjVfvTQj_orUFuAombVvvB2yg",
+        "OZ4PZVcm_D-5VnYRor1taHPT1D9irgYQSlwBLkTILw8"
+      ],
+      "text": "{\"archive_sha256\":\"84fc22f737a86d89af9d0f2646e772f6126a65b7fa0e43466b195f5604fba6f5\",\"archive_size\":2912345,\"commit\":\"d0d43ba9782603b72281edf20a9e2364097d1ef3\",\"ctx\":\"usir:server-release:v1\",\"date\":\"2027-01-10\",\"install_sha256\":\"c5edae3e69654411d121d16350a8fbe17ff931cba2319f89ca87866765da08cb\",\"next_keys\":[{\"ctx\":\"usir:server-release-keys:v1\",\"keys\":[\"zuvNjtL86XCD64TIegbjVfvTQj_orUFuAombVvvB2yg\",\"OZ4PZVcm_D-5VnYRor1taHPT1D9irgYQSlwBLkTILw8\"],\"sig\":\"FKj-WTvwUUDjtue-I92NTpw905H2T-gr5XIXqWlr-KbRdjAQobzqjAZFLyPwaCjUr89S-9o4LN5Oa4PFZWejDw\"}],\"release\":7,\"security\":5,\"sig\":\"kl_tE8QJninorgZXs2lT04meAoF1mSlKNhfIKRRfvxFYLDnmp7yQQgRVvWIIJfAdPofoxG_1IMzm0lfFZQfBBA\"}\n",
+      "manifest": {
+        "archive_sha256": "84fc22f737a86d89af9d0f2646e772f6126a65b7fa0e43466b195f5604fba6f5",
+        "archive_size": 2912345,
+        "commit": "d0d43ba9782603b72281edf20a9e2364097d1ef3",
+        "ctx": "usir:server-release:v1",
+        "date": "2027-01-10",
+        "install_sha256": "c5edae3e69654411d121d16350a8fbe17ff931cba2319f89ca87866765da08cb",
+        "next_keys": [
+          {
+            "ctx": "usir:server-release-keys:v1",
+            "keys": [
+              "zuvNjtL86XCD64TIegbjVfvTQj_orUFuAombVvvB2yg",
+              "OZ4PZVcm_D-5VnYRor1taHPT1D9irgYQSlwBLkTILw8"
+            ],
+            "sig": "FKj-WTvwUUDjtue-I92NTpw905H2T-gr5XIXqWlr-KbRdjAQobzqjAZFLyPwaCjUr89S-9o4LN5Oa4PFZWejDw"
+          }
+        ],
+        "release": 7,
+        "security": 5
+      }
+    },
+    {
+      "id": "keys-changed-twice",
+      "trusted": [
+        "VXwPFyUFpp2sBvYTpxiiF4Hqv94RqdY1i2nEfLU5ad8",
+        "9lT4IEGtXh_9RlWpWdbSJjrlLqlE3LRIXxhfkdm0aoI"
+      ],
+      "text": "{\"archive_sha256\":\"84fc22f737a86d89af9d0f2646e772f6126a65b7fa0e43466b195f5604fba6f5\",\"archive_size\":2912345,\"commit\":\"d0d43ba9782603b72281edf20a9e2364097d1ef3\",\"ctx\":\"usir:server-release:v1\",\"date\":\"2027-01-10\",\"install_sha256\":\"c5edae3e69654411d121d16350a8fbe17ff931cba2319f89ca87866765da08cb\",\"next_keys\":[{\"ctx\":\"usir:server-release-keys:v1\",\"keys\":[\"zuvNjtL86XCD64TIegbjVfvTQj_orUFuAombVvvB2yg\",\"OZ4PZVcm_D-5VnYRor1taHPT1D9irgYQSlwBLkTILw8\"],\"sig\":\"FKj-WTvwUUDjtue-I92NTpw905H2T-gr5XIXqWlr-KbRdjAQobzqjAZFLyPwaCjUr89S-9o4LN5Oa4PFZWejDw\"},{\"ctx\":\"usir:server-release-keys:v1\",\"keys\":[\"J1XOwvQms8zQjXV2xQ-fySXdyi2qA7kUdTr1-3x0Aso\",\"JHLZRgSltER30ekO5FeI6aIljVLNImB8UMPBdqLaD4o\"],\"sig\":\"fs7oyogEInIGqniWqWNR4BUjAfoXSSGYvYxotQOkiAje04scg_Ory9m4pAFRQKFwwXZi9_HzrsdQN0MoO3cKAg\"}],\"release\":7,\"security\":5,\"sig\":\"GuYAV1R4bH7fDV5CDTxShGKTOOC9zXGYnTkQfvVXVDOv_uFhm0053fkmXiwKsDKK9yj8KY151019Ayr1MOw6BA\"}\n",
+      "manifest": {
+        "archive_sha256": "84fc22f737a86d89af9d0f2646e772f6126a65b7fa0e43466b195f5604fba6f5",
+        "archive_size": 2912345,
+        "commit": "d0d43ba9782603b72281edf20a9e2364097d1ef3",
+        "ctx": "usir:server-release:v1",
+        "date": "2027-01-10",
+        "install_sha256": "c5edae3e69654411d121d16350a8fbe17ff931cba2319f89ca87866765da08cb",
+        "next_keys": [
+          {
+            "ctx": "usir:server-release-keys:v1",
+            "keys": [
+              "zuvNjtL86XCD64TIegbjVfvTQj_orUFuAombVvvB2yg",
+              "OZ4PZVcm_D-5VnYRor1taHPT1D9irgYQSlwBLkTILw8"
+            ],
+            "sig": "FKj-WTvwUUDjtue-I92NTpw905H2T-gr5XIXqWlr-KbRdjAQobzqjAZFLyPwaCjUr89S-9o4LN5Oa4PFZWejDw"
+          },
+          {
+            "ctx": "usir:server-release-keys:v1",
+            "keys": [
+              "J1XOwvQms8zQjXV2xQ-fySXdyi2qA7kUdTr1-3x0Aso",
+              "JHLZRgSltER30ekO5FeI6aIljVLNImB8UMPBdqLaD4o"
+            ],
+            "sig": "fs7oyogEInIGqniWqWNR4BUjAfoXSSGYvYxotQOkiAje04scg_Ory9m4pAFRQKFwwXZi9_HzrsdQN0MoO3cKAg"
+          }
+        ],
+        "release": 7,
+        "security": 5
+      }
+    },
+    {
+      "id": "keys-changed-twice/installed-between",
+      "trusted": [
+        "zuvNjtL86XCD64TIegbjVfvTQj_orUFuAombVvvB2yg",
+        "OZ4PZVcm_D-5VnYRor1taHPT1D9irgYQSlwBLkTILw8"
+      ],
+      "text": "{\"archive_sha256\":\"84fc22f737a86d89af9d0f2646e772f6126a65b7fa0e43466b195f5604fba6f5\",\"archive_size\":2912345,\"commit\":\"d0d43ba9782603b72281edf20a9e2364097d1ef3\",\"ctx\":\"usir:server-release:v1\",\"date\":\"2027-01-10\",\"install_sha256\":\"c5edae3e69654411d121d16350a8fbe17ff931cba2319f89ca87866765da08cb\",\"next_keys\":[{\"ctx\":\"usir:server-release-keys:v1\",\"keys\":[\"zuvNjtL86XCD64TIegbjVfvTQj_orUFuAombVvvB2yg\",\"OZ4PZVcm_D-5VnYRor1taHPT1D9irgYQSlwBLkTILw8\"],\"sig\":\"FKj-WTvwUUDjtue-I92NTpw905H2T-gr5XIXqWlr-KbRdjAQobzqjAZFLyPwaCjUr89S-9o4LN5Oa4PFZWejDw\"},{\"ctx\":\"usir:server-release-keys:v1\",\"keys\":[\"J1XOwvQms8zQjXV2xQ-fySXdyi2qA7kUdTr1-3x0Aso\",\"JHLZRgSltER30ekO5FeI6aIljVLNImB8UMPBdqLaD4o\"],\"sig\":\"fs7oyogEInIGqniWqWNR4BUjAfoXSSGYvYxotQOkiAje04scg_Ory9m4pAFRQKFwwXZi9_HzrsdQN0MoO3cKAg\"}],\"release\":7,\"security\":5,\"sig\":\"GuYAV1R4bH7fDV5CDTxShGKTOOC9zXGYnTkQfvVXVDOv_uFhm0053fkmXiwKsDKK9yj8KY151019Ayr1MOw6BA\"}\n",
+      "manifest": {
+        "archive_sha256": "84fc22f737a86d89af9d0f2646e772f6126a65b7fa0e43466b195f5604fba6f5",
+        "archive_size": 2912345,
+        "commit": "d0d43ba9782603b72281edf20a9e2364097d1ef3",
+        "ctx": "usir:server-release:v1",
+        "date": "2027-01-10",
+        "install_sha256": "c5edae3e69654411d121d16350a8fbe17ff931cba2319f89ca87866765da08cb",
+        "next_keys": [
+          {
+            "ctx": "usir:server-release-keys:v1",
+            "keys": [
+              "zuvNjtL86XCD64TIegbjVfvTQj_orUFuAombVvvB2yg",
+              "OZ4PZVcm_D-5VnYRor1taHPT1D9irgYQSlwBLkTILw8"
+            ],
+            "sig": "FKj-WTvwUUDjtue-I92NTpw905H2T-gr5XIXqWlr-KbRdjAQobzqjAZFLyPwaCjUr89S-9o4LN5Oa4PFZWejDw"
+          },
+          {
+            "ctx": "usir:server-release-keys:v1",
+            "keys": [
+              "J1XOwvQms8zQjXV2xQ-fySXdyi2qA7kUdTr1-3x0Aso",
+              "JHLZRgSltER30ekO5FeI6aIljVLNImB8UMPBdqLaD4o"
+            ],
+            "sig": "fs7oyogEInIGqniWqWNR4BUjAfoXSSGYvYxotQOkiAje04scg_Ory9m4pAFRQKFwwXZi9_HzrsdQN0MoO3cKAg"
+          }
+        ],
+        "release": 7,
+        "security": 5
+      }
+    },
+    {
+      "id": "keys-changed-twice/installed-since",
+      "trusted": [
+        "J1XOwvQms8zQjXV2xQ-fySXdyi2qA7kUdTr1-3x0Aso",
+        "JHLZRgSltER30ekO5FeI6aIljVLNImB8UMPBdqLaD4o"
+      ],
+      "text": "{\"archive_sha256\":\"84fc22f737a86d89af9d0f2646e772f6126a65b7fa0e43466b195f5604fba6f5\",\"archive_size\":2912345,\"commit\":\"d0d43ba9782603b72281edf20a9e2364097d1ef3\",\"ctx\":\"usir:server-release:v1\",\"date\":\"2027-01-10\",\"install_sha256\":\"c5edae3e69654411d121d16350a8fbe17ff931cba2319f89ca87866765da08cb\",\"next_keys\":[{\"ctx\":\"usir:server-release-keys:v1\",\"keys\":[\"zuvNjtL86XCD64TIegbjVfvTQj_orUFuAombVvvB2yg\",\"OZ4PZVcm_D-5VnYRor1taHPT1D9irgYQSlwBLkTILw8\"],\"sig\":\"FKj-WTvwUUDjtue-I92NTpw905H2T-gr5XIXqWlr-KbRdjAQobzqjAZFLyPwaCjUr89S-9o4LN5Oa4PFZWejDw\"},{\"ctx\":\"usir:server-release-keys:v1\",\"keys\":[\"J1XOwvQms8zQjXV2xQ-fySXdyi2qA7kUdTr1-3x0Aso\",\"JHLZRgSltER30ekO5FeI6aIljVLNImB8UMPBdqLaD4o\"],\"sig\":\"fs7oyogEInIGqniWqWNR4BUjAfoXSSGYvYxotQOkiAje04scg_Ory9m4pAFRQKFwwXZi9_HzrsdQN0MoO3cKAg\"}],\"release\":7,\"security\":5,\"sig\":\"GuYAV1R4bH7fDV5CDTxShGKTOOC9zXGYnTkQfvVXVDOv_uFhm0053fkmXiwKsDKK9yj8KY151019Ayr1MOw6BA\"}\n",
+      "manifest": {
+        "archive_sha256": "84fc22f737a86d89af9d0f2646e772f6126a65b7fa0e43466b195f5604fba6f5",
+        "archive_size": 2912345,
+        "commit": "d0d43ba9782603b72281edf20a9e2364097d1ef3",
+        "ctx": "usir:server-release:v1",
+        "date": "2027-01-10",
+        "install_sha256": "c5edae3e69654411d121d16350a8fbe17ff931cba2319f89ca87866765da08cb",
+        "next_keys": [
+          {
+            "ctx": "usir:server-release-keys:v1",
+            "keys": [
+              "zuvNjtL86XCD64TIegbjVfvTQj_orUFuAombVvvB2yg",
+              "OZ4PZVcm_D-5VnYRor1taHPT1D9irgYQSlwBLkTILw8"
+            ],
+            "sig": "FKj-WTvwUUDjtue-I92NTpw905H2T-gr5XIXqWlr-KbRdjAQobzqjAZFLyPwaCjUr89S-9o4LN5Oa4PFZWejDw"
+          },
+          {
+            "ctx": "usir:server-release-keys:v1",
+            "keys": [
+              "J1XOwvQms8zQjXV2xQ-fySXdyi2qA7kUdTr1-3x0Aso",
+              "JHLZRgSltER30ekO5FeI6aIljVLNImB8UMPBdqLaD4o"
+            ],
+            "sig": "fs7oyogEInIGqniWqWNR4BUjAfoXSSGYvYxotQOkiAje04scg_Ory9m4pAFRQKFwwXZi9_HzrsdQN0MoO3cKAg"
+          }
+        ],
+        "release": 7,
+        "security": 5
+      }
+    },
+    {
+      "id": "other-key",
+      "trusted": [
+        "VXwPFyUFpp2sBvYTpxiiF4Hqv94RqdY1i2nEfLU5ad8",
+        "9lT4IEGtXh_9RlWpWdbSJjrlLqlE3LRIXxhfkdm0aoI"
+      ],
+      "text": "{\"archive_sha256\":\"84fc22f737a86d89af9d0f2646e772f6126a65b7fa0e43466b195f5604fba6f5\",\"archive_size\":2912345,\"commit\":\"d0d43ba9782603b72281edf20a9e2364097d1ef3\",\"ctx\":\"usir:server-release:v1\",\"date\":\"2027-01-10\",\"install_sha256\":\"c5edae3e69654411d121d16350a8fbe17ff931cba2319f89ca87866765da08cb\",\"release\":7,\"security\":5,\"sig\":\"Xxfi3xOT8k-bB5a_o3GHVz7-4kPj37M6AXOg2lDuERYFGbN3GpSvRSwDisogN6xuP7Yt1ts0hwSCHBwaPOzyCQ\"}\n",
+      "error": "bad_signature"
+    },
+    {
+      "id": "changed-release",
+      "trusted": [
+        "VXwPFyUFpp2sBvYTpxiiF4Hqv94RqdY1i2nEfLU5ad8",
+        "9lT4IEGtXh_9RlWpWdbSJjrlLqlE3LRIXxhfkdm0aoI"
+      ],
+      "text": "{\"archive_sha256\":\"84fc22f737a86d89af9d0f2646e772f6126a65b7fa0e43466b195f5604fba6f5\",\"archive_size\":2912345,\"commit\":\"d0d43ba9782603b72281edf20a9e2364097d1ef3\",\"ctx\":\"usir:server-release:v1\",\"date\":\"2027-01-10\",\"install_sha256\":\"c5edae3e69654411d121d16350a8fbe17ff931cba2319f89ca87866765da08cb\",\"release\":8,\"security\":5,\"sig\":\"K12lA4uWY-NIBp6ZV8Vq9MUmdWoZBLU9Dq-47Gt8HFhuIOo-ysyP0FPHuWH3f76XU9HH-6hEi8LW_VhfV4FNBQ\"}\n",
+      "error": "bad_signature"
+    },
+    {
+      "id": "changed-archive",
+      "trusted": [
+        "VXwPFyUFpp2sBvYTpxiiF4Hqv94RqdY1i2nEfLU5ad8",
+        "9lT4IEGtXh_9RlWpWdbSJjrlLqlE3LRIXxhfkdm0aoI"
+      ],
+      "text": "{\"archive_sha256\":\"e2abb4bec348bdd772c1c7b6c6c2ce1eb1d9ec799f30cbe6404e08fd1dbf2d14\",\"archive_size\":2912345,\"commit\":\"d0d43ba9782603b72281edf20a9e2364097d1ef3\",\"ctx\":\"usir:server-release:v1\",\"date\":\"2027-01-10\",\"install_sha256\":\"c5edae3e69654411d121d16350a8fbe17ff931cba2319f89ca87866765da08cb\",\"release\":7,\"security\":5,\"sig\":\"K12lA4uWY-NIBp6ZV8Vq9MUmdWoZBLU9Dq-47Gt8HFhuIOo-ysyP0FPHuWH3f76XU9HH-6hEi8LW_VhfV4FNBQ\"}\n",
+      "error": "bad_signature"
+    },
+    {
+      "id": "other-purpose",
+      "trusted": [
+        "VXwPFyUFpp2sBvYTpxiiF4Hqv94RqdY1i2nEfLU5ad8",
+        "9lT4IEGtXh_9RlWpWdbSJjrlLqlE3LRIXxhfkdm0aoI"
+      ],
+      "text": "{\"archive_sha256\":\"84fc22f737a86d89af9d0f2646e772f6126a65b7fa0e43466b195f5604fba6f5\",\"archive_size\":2912345,\"commit\":\"d0d43ba9782603b72281edf20a9e2364097d1ef3\",\"ctx\":\"usir:android-release:v1\",\"date\":\"2027-01-10\",\"install_sha256\":\"c5edae3e69654411d121d16350a8fbe17ff931cba2319f89ca87866765da08cb\",\"release\":7,\"security\":5,\"sig\":\"VSCzRAk_w9ne4_oPtKyd6tOZsNyUJj1q5KP6JjppCdVG0S6Ps6tAghxT9IsUEjrmi5D-9yreElA5eIUhw_LRCg\"}\n",
+      "error": "wrong_ctx"
+    },
+    {
+      "id": "no-signature",
+      "trusted": [
+        "VXwPFyUFpp2sBvYTpxiiF4Hqv94RqdY1i2nEfLU5ad8",
+        "9lT4IEGtXh_9RlWpWdbSJjrlLqlE3LRIXxhfkdm0aoI"
+      ],
+      "text": "{\"archive_sha256\":\"84fc22f737a86d89af9d0f2646e772f6126a65b7fa0e43466b195f5604fba6f5\",\"archive_size\":2912345,\"commit\":\"d0d43ba9782603b72281edf20a9e2364097d1ef3\",\"ctx\":\"usir:server-release:v1\",\"date\":\"2027-01-10\",\"install_sha256\":\"c5edae3e69654411d121d16350a8fbe17ff931cba2319f89ca87866765da08cb\",\"release\":7,\"security\":5}\n",
+      "error": "not_a_manifest"
+    },
+    {
+      "id": "key-from-before-the-change",
+      "trusted": [
+        "VXwPFyUFpp2sBvYTpxiiF4Hqv94RqdY1i2nEfLU5ad8",
+        "9lT4IEGtXh_9RlWpWdbSJjrlLqlE3LRIXxhfkdm0aoI"
+      ],
+      "text": "{\"archive_sha256\":\"84fc22f737a86d89af9d0f2646e772f6126a65b7fa0e43466b195f5604fba6f5\",\"archive_size\":2912345,\"commit\":\"d0d43ba9782603b72281edf20a9e2364097d1ef3\",\"ctx\":\"usir:server-release:v1\",\"date\":\"2027-01-10\",\"install_sha256\":\"c5edae3e69654411d121d16350a8fbe17ff931cba2319f89ca87866765da08cb\",\"next_keys\":[{\"ctx\":\"usir:server-release-keys:v1\",\"keys\":[\"zuvNjtL86XCD64TIegbjVfvTQj_orUFuAombVvvB2yg\",\"OZ4PZVcm_D-5VnYRor1taHPT1D9irgYQSlwBLkTILw8\"],\"sig\":\"FKj-WTvwUUDjtue-I92NTpw905H2T-gr5XIXqWlr-KbRdjAQobzqjAZFLyPwaCjUr89S-9o4LN5Oa4PFZWejDw\"}],\"release\":7,\"security\":5,\"sig\":\"YLjAR5SWbC8n9YA0kvEmaoRO16YXfjOlCLQP7gVtc5DBiY5UZRGn2I-XWztDX2uKOpA9ZTTFIUZSvX-Q_G4qDg\"}\n",
+      "error": "bad_signature"
+    },
+    {
+      "id": "key-from-before-the-change/installed-since",
+      "trusted": [
+        "zuvNjtL86XCD64TIegbjVfvTQj_orUFuAombVvvB2yg",
+        "OZ4PZVcm_D-5VnYRor1taHPT1D9irgYQSlwBLkTILw8"
+      ],
+      "text": "{\"archive_sha256\":\"84fc22f737a86d89af9d0f2646e772f6126a65b7fa0e43466b195f5604fba6f5\",\"archive_size\":2912345,\"commit\":\"d0d43ba9782603b72281edf20a9e2364097d1ef3\",\"ctx\":\"usir:server-release:v1\",\"date\":\"2027-01-10\",\"install_sha256\":\"c5edae3e69654411d121d16350a8fbe17ff931cba2319f89ca87866765da08cb\",\"next_keys\":[{\"ctx\":\"usir:server-release-keys:v1\",\"keys\":[\"zuvNjtL86XCD64TIegbjVfvTQj_orUFuAombVvvB2yg\",\"OZ4PZVcm_D-5VnYRor1taHPT1D9irgYQSlwBLkTILw8\"],\"sig\":\"FKj-WTvwUUDjtue-I92NTpw905H2T-gr5XIXqWlr-KbRdjAQobzqjAZFLyPwaCjUr89S-9o4LN5Oa4PFZWejDw\"}],\"release\":7,\"security\":5,\"sig\":\"YLjAR5SWbC8n9YA0kvEmaoRO16YXfjOlCLQP7gVtc5DBiY5UZRGn2I-XWztDX2uKOpA9ZTTFIUZSvX-Q_G4qDg\"}\n",
+      "error": "bad_signature"
+    },
+    {
+      "id": "later-change-left-out",
+      "trusted": [
+        "J1XOwvQms8zQjXV2xQ-fySXdyi2qA7kUdTr1-3x0Aso",
+        "JHLZRgSltER30ekO5FeI6aIljVLNImB8UMPBdqLaD4o"
+      ],
+      "text": "{\"archive_sha256\":\"84fc22f737a86d89af9d0f2646e772f6126a65b7fa0e43466b195f5604fba6f5\",\"archive_size\":2912345,\"commit\":\"d0d43ba9782603b72281edf20a9e2364097d1ef3\",\"ctx\":\"usir:server-release:v1\",\"date\":\"2027-01-10\",\"install_sha256\":\"c5edae3e69654411d121d16350a8fbe17ff931cba2319f89ca87866765da08cb\",\"next_keys\":[{\"ctx\":\"usir:server-release-keys:v1\",\"keys\":[\"zuvNjtL86XCD64TIegbjVfvTQj_orUFuAombVvvB2yg\",\"OZ4PZVcm_D-5VnYRor1taHPT1D9irgYQSlwBLkTILw8\"],\"sig\":\"FKj-WTvwUUDjtue-I92NTpw905H2T-gr5XIXqWlr-KbRdjAQobzqjAZFLyPwaCjUr89S-9o4LN5Oa4PFZWejDw\"}],\"release\":7,\"security\":5,\"sig\":\"kl_tE8QJninorgZXs2lT04meAoF1mSlKNhfIKRRfvxFYLDnmp7yQQgRVvWIIJfAdPofoxG_1IMzm0lfFZQfBBA\"}\n",
+      "error": "bad_signature"
+    },
+    {
+      "id": "change-by-a-stranger",
+      "trusted": [
+        "VXwPFyUFpp2sBvYTpxiiF4Hqv94RqdY1i2nEfLU5ad8",
+        "9lT4IEGtXh_9RlWpWdbSJjrlLqlE3LRIXxhfkdm0aoI"
+      ],
+      "text": "{\"archive_sha256\":\"84fc22f737a86d89af9d0f2646e772f6126a65b7fa0e43466b195f5604fba6f5\",\"archive_size\":2912345,\"commit\":\"d0d43ba9782603b72281edf20a9e2364097d1ef3\",\"ctx\":\"usir:server-release:v1\",\"date\":\"2027-01-10\",\"install_sha256\":\"c5edae3e69654411d121d16350a8fbe17ff931cba2319f89ca87866765da08cb\",\"next_keys\":[{\"ctx\":\"usir:server-release-keys:v1\",\"keys\":[\"l3dFoGhLu3n-ugYGBegvx-yNJ6iB9HUFpVBwfDTsJh4\",\"zW2rm4qtOsdoIIvjPCrVEvE2qAeeBh_L6lRDNhdk8zQ\"],\"sig\":\"WItMdJ65K2w018r_57pz9h9hmLhfkAs2aj6hZN5KZwOpPjvyGIBBygrGpmroo5ep5DhJF7c3N2neW6tepTZNBw\"}],\"release\":7,\"security\":5,\"sig\":\"ScKt3N7RA1lbq5sjOAyywX2Jqy6xqDmBwj3cD0hqs1w0oVyX9ajjVVSq-N3DNXID541M3vf33w0Qw4CzJfXdDw\"}\n",
+      "error": "bad_signature"
+    },
+    {
+      "id": "changes-in-the-wrong-order",
+      "trusted": [
+        "VXwPFyUFpp2sBvYTpxiiF4Hqv94RqdY1i2nEfLU5ad8",
+        "9lT4IEGtXh_9RlWpWdbSJjrlLqlE3LRIXxhfkdm0aoI"
+      ],
+      "text": "{\"archive_sha256\":\"84fc22f737a86d89af9d0f2646e772f6126a65b7fa0e43466b195f5604fba6f5\",\"archive_size\":2912345,\"commit\":\"d0d43ba9782603b72281edf20a9e2364097d1ef3\",\"ctx\":\"usir:server-release:v1\",\"date\":\"2027-01-10\",\"install_sha256\":\"c5edae3e69654411d121d16350a8fbe17ff931cba2319f89ca87866765da08cb\",\"next_keys\":[{\"ctx\":\"usir:server-release-keys:v1\",\"keys\":[\"J1XOwvQms8zQjXV2xQ-fySXdyi2qA7kUdTr1-3x0Aso\",\"JHLZRgSltER30ekO5FeI6aIljVLNImB8UMPBdqLaD4o\"],\"sig\":\"fs7oyogEInIGqniWqWNR4BUjAfoXSSGYvYxotQOkiAje04scg_Ory9m4pAFRQKFwwXZi9_HzrsdQN0MoO3cKAg\"},{\"ctx\":\"usir:server-release-keys:v1\",\"keys\":[\"zuvNjtL86XCD64TIegbjVfvTQj_orUFuAombVvvB2yg\",\"OZ4PZVcm_D-5VnYRor1taHPT1D9irgYQSlwBLkTILw8\"],\"sig\":\"FKj-WTvwUUDjtue-I92NTpw905H2T-gr5XIXqWlr-KbRdjAQobzqjAZFLyPwaCjUr89S-9o4LN5Oa4PFZWejDw\"}],\"release\":7,\"security\":5,\"sig\":\"LEGiKT8ka5N5TfwljHiIMZqQNZYyb2jbqGxsK5qGUylzFkoiEfUs5nAr7rEsD75u9F7RuLmb4X4ai5kE-h-BCg\"}\n",
+      "error": "bad_signature"
+    },
+    {
+      "id": "change-for-another-purpose",
+      "trusted": [
+        "VXwPFyUFpp2sBvYTpxiiF4Hqv94RqdY1i2nEfLU5ad8",
+        "9lT4IEGtXh_9RlWpWdbSJjrlLqlE3LRIXxhfkdm0aoI"
+      ],
+      "text": "{\"archive_sha256\":\"84fc22f737a86d89af9d0f2646e772f6126a65b7fa0e43466b195f5604fba6f5\",\"archive_size\":2912345,\"commit\":\"d0d43ba9782603b72281edf20a9e2364097d1ef3\",\"ctx\":\"usir:server-release:v1\",\"date\":\"2027-01-10\",\"install_sha256\":\"c5edae3e69654411d121d16350a8fbe17ff931cba2319f89ca87866765da08cb\",\"next_keys\":[{\"ctx\":\"usir:release-key-rotation:v1\",\"keys\":[\"zuvNjtL86XCD64TIegbjVfvTQj_orUFuAombVvvB2yg\",\"OZ4PZVcm_D-5VnYRor1taHPT1D9irgYQSlwBLkTILw8\"],\"sig\":\"S23ptbOZ8OHvbIRyN4V0sRylHVJZVVyW5NQG3uSBvCzm8lX16hPHsjVrJU91zOoRiFuG15vfmf5270tTEUcNDg\"}],\"release\":7,\"security\":5,\"sig\":\"r61w_QkG9yD_GUShAejt_FQWz8xOTruWGXkUd4j6zo5IeKuvE5Oh3JuhWW4tGPC5_3tbkfpQo5H790ZzVTtyCg\"}\n",
+      "error": "bad_signature"
+    },
+    {
+      "id": "spaces",
+      "trusted": [
+        "VXwPFyUFpp2sBvYTpxiiF4Hqv94RqdY1i2nEfLU5ad8",
+        "9lT4IEGtXh_9RlWpWdbSJjrlLqlE3LRIXxhfkdm0aoI"
+      ],
+      "text": "{\"archive_sha256\": \"84fc22f737a86d89af9d0f2646e772f6126a65b7fa0e43466b195f5604fba6f5\", \"archive_size\": 2912345, \"commit\": \"d0d43ba9782603b72281edf20a9e2364097d1ef3\", \"ctx\": \"usir:server-release:v1\", \"date\": \"2027-01-10\", \"install_sha256\": \"c5edae3e69654411d121d16350a8fbe17ff931cba2319f89ca87866765da08cb\", \"release\": 7, \"security\": 5, \"sig\": \"K12lA4uWY-NIBp6ZV8Vq9MUmdWoZBLU9Dq-47Gt8HFhuIOo-ysyP0FPHuWH3f76XU9HH-6hEi8LW_VhfV4FNBQ\"}\n",
+      "error": "not_a_manifest"
+    },
+    {
+      "id": "signature-not-last",
+      "trusted": [
+        "VXwPFyUFpp2sBvYTpxiiF4Hqv94RqdY1i2nEfLU5ad8",
+        "9lT4IEGtXh_9RlWpWdbSJjrlLqlE3LRIXxhfkdm0aoI"
+      ],
+      "text": "{\"sig\":\"K12lA4uWY-NIBp6ZV8Vq9MUmdWoZBLU9Dq-47Gt8HFhuIOo-ysyP0FPHuWH3f76XU9HH-6hEi8LW_VhfV4FNBQ\",\"archive_sha256\":\"84fc22f737a86d89af9d0f2646e772f6126a65b7fa0e43466b195f5604fba6f5\",\"archive_size\":2912345,\"commit\":\"d0d43ba9782603b72281edf20a9e2364097d1ef3\",\"ctx\":\"usir:server-release:v1\",\"date\":\"2027-01-10\",\"install_sha256\":\"c5edae3e69654411d121d16350a8fbe17ff931cba2319f89ca87866765da08cb\",\"release\":7,\"security\":5}\n",
+      "error": "not_a_manifest"
+    },
+    {
+      "id": "field-behind-the-signature",
+      "trusted": [
+        "VXwPFyUFpp2sBvYTpxiiF4Hqv94RqdY1i2nEfLU5ad8",
+        "9lT4IEGtXh_9RlWpWdbSJjrlLqlE3LRIXxhfkdm0aoI"
+      ],
+      "text": "{\"archive_sha256\":\"84fc22f737a86d89af9d0f2646e772f6126a65b7fa0e43466b195f5604fba6f5\",\"archive_size\":2912345,\"commit\":\"d0d43ba9782603b72281edf20a9e2364097d1ef3\",\"ctx\":\"usir:server-release:v1\",\"date\":\"2027-01-10\",\"install_sha256\":\"c5edae3e69654411d121d16350a8fbe17ff931cba2319f89ca87866765da08cb\",\"release\":7,\"security\":5,\"sig\":\"Krp12RvTUwbeogdZ1pf4KOCXh8f9GxIzaz2PZbjcag33DiFXRCnVAIZCklatZIqY7lxU1b36P4co4kPuGsNhAQ\",\"v\":1}\n",
+      "error": "not_a_manifest"
+    },
+    {
+      "id": "second-line",
+      "trusted": [
+        "VXwPFyUFpp2sBvYTpxiiF4Hqv94RqdY1i2nEfLU5ad8",
+        "9lT4IEGtXh_9RlWpWdbSJjrlLqlE3LRIXxhfkdm0aoI"
+      ],
+      "text": "{\"archive_sha256\":\"84fc22f737a86d89af9d0f2646e772f6126a65b7fa0e43466b195f5604fba6f5\",\"archive_size\":2912345,\"commit\":\"d0d43ba9782603b72281edf20a9e2364097d1ef3\",\"ctx\":\"usir:server-release:v1\",\"date\":\"2027-01-10\",\"install_sha256\":\"c5edae3e69654411d121d16350a8fbe17ff931cba2319f89ca87866765da08cb\",\"release\":7,\"security\":5,\"sig\":\"K12lA4uWY-NIBp6ZV8Vq9MUmdWoZBLU9Dq-47Gt8HFhuIOo-ysyP0FPHuWH3f76XU9HH-6hEi8LW_VhfV4FNBQ\"}\n{\"archive_sha256\":\"84fc22f737a86d89af9d0f2646e772f6126a65b7fa0e43466b195f5604fba6f5\",\"archive_size\":2912345,\"commit\":\"d0d43ba9782603b72281edf20a9e2364097d1ef3\",\"ctx\":\"usir:server-release:v1\",\"date\":\"2027-01-10\",\"install_sha256\":\"c5edae3e69654411d121d16350a8fbe17ff931cba2319f89ca87866765da08cb\",\"release\":7,\"security\":5,\"sig\":\"K12lA4uWY-NIBp6ZV8Vq9MUmdWoZBLU9Dq-47Gt8HFhuIOo-ysyP0FPHuWH3f76XU9HH-6hEi8LW_VhfV4FNBQ\"}\n",
+      "error": "not_a_manifest"
+    },
+    {
+      "id": "missing-field",
+      "trusted": [
+        "VXwPFyUFpp2sBvYTpxiiF4Hqv94RqdY1i2nEfLU5ad8",
+        "9lT4IEGtXh_9RlWpWdbSJjrlLqlE3LRIXxhfkdm0aoI"
+      ],
+      "text": "{\"archive_sha256\":\"84fc22f737a86d89af9d0f2646e772f6126a65b7fa0e43466b195f5604fba6f5\",\"commit\":\"d0d43ba9782603b72281edf20a9e2364097d1ef3\",\"ctx\":\"usir:server-release:v1\",\"date\":\"2027-01-10\",\"install_sha256\":\"c5edae3e69654411d121d16350a8fbe17ff931cba2319f89ca87866765da08cb\",\"release\":7,\"security\":5,\"sig\":\"QRzIkpd3Br4sQUU6QW2xvM-GRKHjr88OR0bC5Lr0ZBpCeYF2XNFq26j7Ez0gujOLVfBykc7H_mum4UXCPxgJDA\"}\n",
+      "error": "bad_field"
+    },
+    {
+      "id": "number-as-text",
+      "trusted": [
+        "VXwPFyUFpp2sBvYTpxiiF4Hqv94RqdY1i2nEfLU5ad8",
+        "9lT4IEGtXh_9RlWpWdbSJjrlLqlE3LRIXxhfkdm0aoI"
+      ],
+      "text": "{\"archive_sha256\":\"84fc22f737a86d89af9d0f2646e772f6126a65b7fa0e43466b195f5604fba6f5\",\"archive_size\":2912345,\"commit\":\"d0d43ba9782603b72281edf20a9e2364097d1ef3\",\"ctx\":\"usir:server-release:v1\",\"date\":\"2027-01-10\",\"install_sha256\":\"c5edae3e69654411d121d16350a8fbe17ff931cba2319f89ca87866765da08cb\",\"release\":\"7\",\"security\":5,\"sig\":\"mWFLUJ5fVE33gLtSb0f3Rp-IwdoCKVkcIksqWGTqAOKqmhugcn_ykM-8mns1l-DilULxZwpbqmBGD3Q0Qk3uCg\"}\n",
+      "error": "bad_field"
+    }
+  ]
+}
