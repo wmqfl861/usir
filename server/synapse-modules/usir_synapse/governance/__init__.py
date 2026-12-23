@@ -92,6 +92,7 @@ from usir_synapse.governance.blocked_communities import (
     BlockedCommunitiesAdmin,
     CommunityGuard,
 )
+from usir_synapse.governance.callers import Callers
 from usir_synapse.governance.causes import leave
 from usir_synapse.governance.communities import CommunitiesAdmin
 from usir_synapse.governance.console import ConsoleResource, register_console
@@ -127,6 +128,7 @@ from usir_synapse.governance.servers import (
     VERSION_PATH,
     BlockedServers,
     InteropProbe,
+    ProbeQueue,
     ServerPolicy,
     VersionFetcher,
 )
@@ -148,7 +150,6 @@ BLOCKED_COMMUNITIES_TASK = "governance_blocked_communities"
 ANNOUNCEMENTS_TASK = "governance_announcements"
 SWEEP_INTERVAL_MS = 24 * 60 * 60 * 1000
 PROBE_TIMEOUT_MS = 10_000
-PROBE_TASK = "governance_probe"
 WAKE_PATH = "/_matrix/federation/v1/version"
 WAKE_TASK = "governance_wake"
 
@@ -268,18 +269,18 @@ class Governance:
         define_kept_tunables(ctx.tunables)
         self.usage = UsageLimits(ctx.api, ctx.tunables, ctx.state, ctx.clock_ms)
         self.blocked = BlockedServers(ctx.api)
-        self._probe_queue: set[str] = set()
         self._wake_server = federation_waker(ctx.api)
         self._wake_queue: set[str] = set()
         self.probe = InteropProbe(
             fetch_version or federation_version_fetcher(ctx.api), ctx.clock_ms
         )
+        self.probes = ProbeQueue(self.probe, ctx.tasks)
         self.servers = ServerPolicy(
             ctx.api.server_name,
             self.blocked,
             self.probe,
             lambda: bool(ctx.tunables.get(INTEROPERATE_WITH_ALL)),
-            self._schedule_probe,
+            self.probes.add,
         )
         self.guard = ServerGuard(ctx.api, self.servers, ctx.tasks)
         self.blocked_communities = BlockedCommunities(ctx.api, ctx.api, ctx.rooms)
@@ -385,6 +386,7 @@ class Governance:
             ctx.admin,
             is_mine=ctx.api.is_mine,
             limiter=ctx.limiter,
+            callers=Callers(ctx.state, ctx.clock_ms),
             tasks=ctx.tasks,
             clock_ms=ctx.clock_ms,
         )
@@ -423,10 +425,6 @@ class Governance:
                 console_url=console_url,
             )
 
-    def _schedule_probe(self, server_name: str) -> None:
-        self._probe_queue.add(server_name)
-        self.ctx.tasks.later(PROBE_TASK, 0, self._run_probes)
-
     def _start_sweep(self, _entry: str) -> None:
         self.ctx.tasks.later(SWEEP_TASK, 0, self._run_sweep)
 
@@ -450,10 +448,6 @@ class Governance:
 
     async def _run_sweep(self) -> None:
         await self.sweep.run()
-
-    async def _run_probes(self) -> None:
-        while self._probe_queue:
-            await self.probe.probe(self._probe_queue.pop())
 
     def register(self) -> None:
         self.ctx.router.add(
