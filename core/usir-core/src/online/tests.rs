@@ -1,0 +1,330 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use futures::stream::BoxStream;
+use futures::{FutureExt, StreamExt};
+use serde_json::json;
+use usir_testkit::platform::SeededRng;
+use usir_types::matrix::SyncItem;
+use usir_types::{Clock, DeviceId, LifecycleState, NetworkState, UserId};
+
+use super::*;
+use crate::account::{Login, Phase, Reason};
+use crate::test_phone::{ALICE, Phone, World, eventually, stands};
+
+/// The app on a phone while it is open.
+struct App {
+    phone: Phone,
+    account: Account,
+    host: Host,
+    online: Online,
+}
+
+impl App {
+    async fn open(world: &World, phone: Phone) -> Self {
+        let account = phone.open().await;
+        let host = Host::new(LifecycleState::Foreground, NetworkState::Wifi);
+        let clock = Arc::new(world.clock.clone());
+        let online = Online::start(&account, &host, clock, Arc::new(SeededRng::new(1)));
+        Self {
+            phone,
+            account,
+            host,
+            online,
+        }
+    }
+
+    /// The app on a phone of Alice, connected.
+    async fn of_alice(world: &World) -> Self {
+        let app = Self::open(world, Phone::new(world)).await;
+        world.log_in(&app.account, ALICE).await.unwrap();
+        app.shows(Connection::Connected).await;
+        app
+    }
+
+    async fn close(self) -> Phone {
+        drop(self.online);
+        self.phone.close(self.account).await;
+        self.phone
+    }
+
+    #[track_caller]
+    fn shows(&self, connection: Connection) -> impl Future<Output = ()> {
+        let shown = self.online.connection();
+        eventually(move || *shown.borrow() == connection)
+    }
+
+    fn login(&self) -> Login {
+        self.account.state().login.unwrap()
+    }
+}
+
+/// What this device gets from its syncs, of which the test starts none.
+struct Inbox {
+    items: Mutex<BoxStream<'static, SyncItem>>,
+    login: Login,
+}
+
+impl Inbox {
+    fn of(app: &App) -> Self {
+        let login = app.login();
+        Self {
+            items: Mutex::new(login.device.matrix.subscribe()),
+            login,
+        }
+    }
+
+    /// Something for this device arrives at the server.
+    fn send(&self, world: &World, body: &str) {
+        let (service, user) = (UserId::new("@service:fake.usir.test"), self.user());
+        let kind = usir_types::matrix::PLAIN_TO_DEVICE_TYPES[0];
+        let sent = world.server.matrix().send_plain_to_device(
+            &service,
+            &user,
+            Some(&self.login.device_id),
+            kind,
+            json!({ "body": body }),
+        );
+        sent.unwrap();
+    }
+
+    fn user(&self) -> UserId {
+        self.login.device.matrix.session().unwrap().user_id
+    }
+
+    /// What has come since the last look.
+    fn take(&self) -> Vec<String> {
+        let mut items = self.items.lock().unwrap();
+        let mut bodies = Vec::new();
+        while let Some(Some(item)) = items.next().now_or_never() {
+            if let SyncItem::ToDevice(event) = item {
+                bodies.push(event.content["body"].as_str().unwrap().to_owned());
+            }
+        }
+        bodies
+    }
+
+    #[track_caller]
+    fn gets<'a>(&'a self, body: &'a str) -> impl Future<Output = ()> + 'a {
+        eventually(move || self.take() == [body])
+    }
+}
+
+/// Until everything that has something to do has done it.
+async fn all_rest() {
+    for _ in 0..1000 {
+        tokio::task::yield_now().await;
+    }
+}
+
+#[tokio::test]
+async fn whoever_is_logged_in_is_kept_in_touch() {
+    let world = World::new();
+    let app = App::open(&world, Phone::new(&world)).await;
+    all_rest().await;
+    app.shows(Connection::Idle).await;
+
+    for _ in 0..2 {
+        world.log_in(&app.account, ALICE).await.unwrap();
+        app.shows(Connection::Connected).await;
+        let inbox = Inbox::of(&app);
+        for body in ["one", "two"] {
+            inbox.send(&world, body);
+            inbox.gets(body).await;
+        }
+        // Nothing comes for longer than the server waits, and somebody else
+        // ends a sync.
+        let mut shown = app.online.connection();
+        shown.mark_unchanged();
+        for _ in 0..3 {
+            eventually(|| world.clock.pending_sleeps() == 1).await;
+            world.clock.advance(Duration::from_secs(30));
+        }
+        eventually(|| world.clock.pending_sleeps() == 1).await;
+        inbox.login.device.matrix.interrupt_sync();
+        all_rest().await;
+        inbox.send(&world, "three");
+        inbox.gets("three").await;
+        assert_eq!(*shown.borrow(), Connection::Connected);
+        assert!(!shown.has_changed().unwrap());
+
+        app.account.log_out(true).await.unwrap();
+        app.shows(Connection::Idle).await;
+        eventually(|| world.clock.pending_sleeps() == 0).await;
+    }
+
+    // An app that opens with a login goes on with that.
+    world.log_in(&app.account, ALICE).await.unwrap();
+    app.shows(Connection::Connected).await;
+    let phone = app.close().await;
+    let app = App::open(&world, phone).await;
+    assert_eq!(*app.online.connection().borrow(), Connection::Connecting);
+    app.shows(Connection::Connected).await;
+    let inbox = Inbox::of(&app);
+    inbox.send(&world, "four");
+    inbox.gets("four").await;
+}
+
+#[tokio::test]
+async fn nothing_is_asked_in_the_background_or_without_a_network() {
+    let world = World::new();
+    let app = App::of_alice(&world).await;
+    let inbox = Inbox::of(&app);
+    let away = || app.host.set_lifecycle(LifecycleState::Background);
+    let back = || app.host.set_lifecycle(LifecycleState::Foreground);
+    let offline = || app.host.set_network(NetworkState::Offline);
+    let online = || app.host.set_network(NetworkState::Cellular);
+    let steps: [(&dyn Fn(), Connection, &dyn Fn()); 2] = [
+        (&away, Connection::Connecting, &back),
+        (&offline, Connection::NoNetwork, &online),
+    ];
+    for (goes, shown, comes) in steps {
+        eventually(|| world.clock.pending_sleeps() == 1).await;
+        goes();
+        app.shows(shown).await;
+        eventually(|| world.clock.pending_sleeps() == 0).await;
+        inbox.send(&world, "meanwhile");
+        world.clock.advance(Duration::from_secs(3600));
+        all_rest().await;
+        assert_eq!(inbox.take(), [""; 0]);
+        assert_eq!(*app.online.connection().borrow(), shown);
+        comes();
+        inbox.gets("meanwhile").await;
+        app.shows(Connection::Connected).await;
+    }
+
+    // Both at once: it is not enough when one of them is back.
+    away();
+    offline();
+    app.shows(Connection::NoNetwork).await;
+    back();
+    all_rest().await;
+    app.shows(Connection::NoNetwork).await;
+    online();
+    app.shows(Connection::Connected).await;
+}
+
+#[tokio::test]
+async fn a_server_that_does_not_answer_is_asked_again() {
+    let world = World::new();
+    let app = App::of_alice(&world).await;
+    let inbox = Inbox::of(&app);
+    let clock = &world.clock;
+    let wait = || clock.next_deadline().unwrap().saturating_duration_since(clock.now());
+    let goes_by = |seconds| clock.advance(Duration::from_secs(seconds));
+
+    eventually(|| clock.pending_sleeps() == 1).await;
+    world.server.set_reachable(false);
+    goes_by(30);
+    // At once, and then less and less often.
+    app.shows(Connection::ServerUnreachable).await;
+    for longest in [2, 4, 8, 16, 30, 30, 30] {
+        eventually(|| clock.pending_sleeps() == 1).await;
+        let longest = Duration::from_secs(longest);
+        assert!(
+            wait() >= longest / 2 && wait() <= longest,
+            "{:?} of {longest:?}",
+            wait()
+        );
+        clock.advance_to_next();
+        all_rest().await;
+        app.shows(Connection::ServerUnreachable).await;
+    }
+
+    // Another network may be better.
+    app.host.set_network(NetworkState::Cellular);
+    eventually(|| clock.pending_sleeps() == 1 && wait() <= Duration::from_secs(1)).await;
+    app.shows(Connection::ServerUnreachable).await;
+    inbox.send(&world, "at last");
+    world.server.set_reachable(true);
+    clock.advance_to_next();
+    inbox.gets("at last").await;
+    app.shows(Connection::Connected).await;
+
+    // A connection that breaks is made again at once, unless that happens
+    // time and again.
+    eventually(|| clock.pending_sleeps() == 1).await;
+    goes_by(30);
+    eventually(|| clock.pending_sleeps() == 1).await;
+    world.server.lose_next_answer();
+    goes_by(29);
+    inbox.send(&world, "one");
+    inbox.gets("one").await;
+    app.shows(Connection::Connected).await;
+    eventually(|| clock.pending_sleeps() == 1 && wait() == Duration::from_secs(30)).await;
+    world.server.lose_next_answer();
+    inbox.send(&world, "two");
+    app.shows(Connection::Connecting).await;
+    eventually(|| clock.pending_sleeps() == 1).await;
+    assert!(wait() >= Duration::from_secs(1) && wait() <= Duration::from_secs(2));
+    assert_eq!(inbox.take(), [""; 0]);
+    clock.advance_to_next();
+    inbox.gets("two").await;
+    app.shows(Connection::Connected).await;
+}
+
+#[tokio::test]
+async fn a_phone_that_takes_the_account_over_is_noticed() {
+    let world = World::new();
+    let old = App::of_alice(&world).await;
+    let sees = |phone: Option<DeviceId>| {
+        let account = old.account.clone();
+        eventually(move || account.state().new_phone.map(|phone| phone.device_id) == phone)
+    };
+    sees(None).await;
+
+    let new = App::open(&world, Phone::new(&world)).await;
+    world.log_in(&new.account, ALICE).await.unwrap();
+    new.shows(Connection::Connected).await;
+    assert_eq!(stands(&new.account).0, Phase::TakeoverPending);
+    sees(Some(new.login().device_id)).await;
+    // The new one is not told of itself.
+    assert_eq!(new.account.state().new_phone, None);
+
+    // The user gives it up there.
+    new.account.log_out(false).await.unwrap();
+    sees(None).await;
+
+    // Another one, which is closed for too long.
+    world.log_in(&new.account, ALICE).await.unwrap();
+    sees(Some(new.login().device_id)).await;
+    let phone = new.close().await;
+    for _ in 0..25 {
+        eventually(|| world.clock.pending_sleeps() == 1).await;
+        world.clock.advance(Duration::from_secs(30));
+    }
+    sees(None).await;
+
+    // And one that gets the account.
+    let new = App::open(&world, phone).await;
+    eventually(|| stands(&new.account).0 == Phase::SignedOut).await;
+    world.log_in(&new.account, ALICE).await.unwrap();
+    sees(Some(new.login().device_id)).await;
+    new.account.complete_takeover().await.unwrap();
+    old.shows(Connection::Idle).await;
+    assert_eq!(stands(&old.account), (Phase::ReadOnly, Some(Reason::DeviceGone)));
+    sees(None).await;
+    new.shows(Connection::Connected).await;
+    assert_eq!(new.account.state().new_phone, None);
+}
+
+#[tokio::test]
+async fn closing_the_app_ends_everything() {
+    let world = World::new();
+    let app = App::of_alice(&world).await;
+    eventually(|| world.clock.pending_sleeps() == 1).await;
+    let phone = app.close().await;
+    assert_eq!(world.clock.pending_sleeps(), 0);
+
+    // While the server does not answer, too, and in the background.
+    world.server.set_reachable(false);
+    let app = App::open(&world, phone).await;
+    app.shows(Connection::ServerUnreachable).await;
+    let phone = app.close().await;
+    let app = App::open(&world, phone).await;
+    app.host.set_lifecycle(LifecycleState::Background);
+    all_rest().await;
+    app.close().await;
+}

@@ -44,8 +44,9 @@ impl Network {
         }
     }
 
-    /// The server's answer comes back.
+    /// The server's answer comes back, if the way is still there.
     pub(super) fn bring_answer(&mut self) -> Result<()> {
+        self.reach()?;
         match std::mem::take(&mut self.lose_next_answer) {
             true => Err(UsirError::network("the answer was lost")),
             false => Ok(()),

@@ -9,9 +9,10 @@ use std::time::Duration;
 use tokio::sync::watch;
 use usir_core::account::{LoginIdentity, Phase, Reason, State};
 use usir_core::login::{CodeSent, HumanCheck, LoginOutcome};
+use usir_core::online;
 use usir_types::{Clock, server_api};
 
-use crate::api::app::{SessionPhase, SessionReason, SessionState};
+use crate::api::app::{Connection, NewPhone, SessionPhase, SessionReason, SessionState};
 use crate::api::auth;
 use crate::api::task::TaskProgress;
 use crate::task::TaskReporter;
@@ -65,8 +66,22 @@ pub(crate) fn session_state(state: &State) -> SessionState {
             Reason::ArchiveDamaged => SessionReason::ArchiveDamaged,
             Reason::ArchiveTooNew => SessionReason::ArchiveTooNew,
         }),
-        // The sync loop finds it.
-        new_phone: None,
+        new_phone: state.new_phone.as_ref().map(|phone| NewPhone {
+            device_id: phone.device_id.as_str().to_owned(),
+            name: phone.name.clone(),
+        }),
+    }
+}
+
+impl From<online::Connection> for Connection {
+    fn from(connection: online::Connection) -> Self {
+        match connection {
+            online::Connection::Idle => Self::Idle,
+            online::Connection::Connecting => Self::Connecting,
+            online::Connection::Connected => Self::Connected,
+            online::Connection::NoNetwork => Self::NoNetwork,
+            online::Connection::ServerUnreachable => Self::ServerUnreachable,
+        }
     }
 }
 
@@ -354,13 +369,18 @@ mod tests {
         assert_eq!(logged_in, (auth::LoginOutcome::ExistingAccount, user.clone()));
         new.hears(state(SessionPhase::TakeoverPending, user.as_deref(), None))
             .await;
+        // The old phone notices it by itself, and also when it is over.
+        let taking_over = NewPhone {
+            device_id: new.core.account.state().login.unwrap().device_id.into_string(),
+            name: None,
+        };
+        old.hears(SessionState {
+            new_phone: Some(taking_over),
+            ..state(SessionPhase::SignedIn, user.as_deref(), None)
+        })
+        .await;
         new.auth.complete_takeover().await.unwrap();
         new.hears(state(SessionPhase::SignedIn, user.as_deref(), None)).await;
-
-        // The old phone hears of it with its next request.
-        let login = old.core.account.state().login.unwrap();
-        let refusal = login.server.takeover().await.unwrap_err();
-        old.core.account.refused(&login.device_id, &refusal).await;
         let gone = Some(SessionReason::DeviceGone);
         old.hears(state(SessionPhase::ReadOnly, user.as_deref(), gone)).await;
         old.auth.log_out(false).await.unwrap();
