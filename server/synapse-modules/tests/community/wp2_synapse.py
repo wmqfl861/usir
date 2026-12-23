@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""A real Synapse 1.167.0 in a subprocess, on SQLite, for WP2's single-server tests.
+"""A real Synapse 1.167 in a subprocess, on SQLite, for WP2's single-server tests.
 
 ``running(directory, tunables=..., resources=...)`` starts a homeserver with
 ``UsirModule`` (every sub-package) and the development login module, and stops it

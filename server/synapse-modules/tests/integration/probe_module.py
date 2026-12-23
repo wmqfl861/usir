@@ -18,6 +18,10 @@ a USIR_ code (contracts/errors/README.md).
 
 With ``codes_at_once: true`` it also lifts the one-code-a-minute limit per address and
 number, which has its own tests, so that a test can log in twice without the wait.
+
+A Matrix login whose device is to be called ``SLOW_LOGIN`` stops between the login check of
+``usir_synapse.auth``, which is loaded before the probe, and Synapse creating the device,
+until the test lets it go on.
 """
 
 from __future__ import annotations
@@ -60,6 +64,8 @@ TRIGGERS = {
 STATE_SPAM_TYPE = "org.usir.probe.state"
 #: check_media_file_for_spam rejects uploads with exactly this content.
 REJECTED_UPLOAD = b"probe: rejected upload"
+#: The device display name of a login that waits for ``/probe/slow_logins``.
+SLOW_LOGIN = "probe: slow login"
 #: More than the bursts of rc_invites (per room, per issuer) and rc_message: 10 each.
 SERVICE_INVITES = 12
 #: Channels of a community made by ``/probe/community`` unless the request says otherwise.
@@ -154,8 +160,18 @@ class ProbeModule:
         self._admin = SynapseAdminClient(
             service, config["admin_api_base_url"], SynapseHttpSender(api)
         )
+        self._slow_logins = 0
+        api.register_spam_checker_callbacks(check_login_for_spam=self._hold_login)
         # Admin sessions are the real ones of usir_synapse.auth, loaded before the probe.
         router = router_for(api)
+        router.add(
+            Group.CLIENT,
+            "POST",
+            "/probe/slow_logins",
+            self._held_logins,
+            access=Access.NONE,
+            owner="probe",
+        )
         router.add(
             Group.CLIENT, "GET", "/probe/whoami", self._whoami, access=Access.USER, owner="probe"
         )
@@ -221,6 +237,27 @@ class ProbeModule:
     @staticmethod
     def parse_config(config: dict[str, Any]) -> dict[str, Any]:
         return config
+
+    async def _hold_login(
+        self,
+        user_id: str,
+        device_id: str | None,
+        initial_display_name: str | None,
+        request_info: Any,
+        auth_provider_id: str | None = None,
+    ) -> Any:
+        if initial_display_name == SLOW_LOGIN:
+            self._slow_logins += 1
+            while self._slow_logins:
+                await self._api.sleep(0.05)
+        return NOT_SPAM
+
+    async def _held_logins(self, call: Call) -> tuple[int, dict[str, Any]]:
+        """How many logins wait; ``go_on`` lets them go on."""
+        held = self._slow_logins
+        if call.json()["go_on"]:
+            self._slow_logins = 0
+        return 200, {"held": held}
 
     async def _whoami(self, call: Call) -> tuple[int, dict[str, Any]]:
         return 200, {"user_id": call.user_id, "device_id": call.device_id}

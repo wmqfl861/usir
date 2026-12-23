@@ -13,7 +13,7 @@ another device is logging in. The new device then
 A new device that misses its deadline is logged out by the sweep, and the account stays
 on the old device. A later login replaces a pending takeover, and the device of the
 replaced one is logged out: there is never more than one device waiting. Setting a login
-passphrase on the old device ends a pending takeover (``stop_txn``, login_guard.py).
+passphrase on the old device ends a pending takeover (``stop_others_txn``, login_guard.py).
 
 The table holds one row per account with a pending takeover. The login check writes it in
 the transaction that uses the login's grant up (``begin_txn``, logins.py), so whatever
@@ -26,7 +26,7 @@ So a takeover ends once, one way, and no device it logs out comes back.
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -232,16 +232,23 @@ def _expire_txn(txn: Any, now: int) -> list[Takeover]:
     return expired
 
 
-def stop_txn(txn: Any, user_id: str, by_device: str | None, now: int) -> str | None:
-    """End the pending takeover, unless it is ``by_device``'s own: its new device can
-    neither go on nor complete any more. Returns that device for the caller to log out
-    (``Logouts.log_out``)."""
+def stop_others_txn(
+    txn: Any, user_id: str, by_device: str | None, others: Iterable[str], now: int
+) -> tuple[str, ...]:
+    """Leave the account to ``by_device``: the ``others`` it has are over, and so is a
+    pending takeover, whose new device can neither go on nor complete any more. But not
+    in a takeover of ``by_device``'s own: it still gets its keys and history from the old
+    device, and completing it ends all others. Returns the devices for the caller to log
+    out (``Logouts.log_out``)."""
+    ended = set(others)
     takeover = _get_txn(txn, user_id)
-    if takeover is None or takeover.new_device_id == by_device:
-        return None
-    _cancel_txn(txn, user_id, takeover.new_device_id)
-    end_txn(txn, user_id, [takeover.new_device_id], now)
-    return takeover.new_device_id
+    if takeover is not None:
+        if takeover.new_device_id == by_device:
+            return ()
+        _cancel_txn(txn, user_id, takeover.new_device_id)
+        ended.add(takeover.new_device_id)
+    end_txn(txn, user_id, sorted(ended), now)
+    return tuple(sorted(ended))
 
 
 def _cancel_txn(txn: Any, user_id: str, device_id: str) -> int:

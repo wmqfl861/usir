@@ -3,7 +3,7 @@
 openapi: 3.1.0
 info:
   title: U社 client API - auth and relay
-  version: 0.5.2
+  version: 0.5.3
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -681,9 +681,11 @@ paths:
         Email and phone accounts only (403 M_FORBIDDEN otherwise). From then on a login
         with a code, and deleting the account with one, also needs the passphrase
         (verifyEmail, verifyReauth). The device that sets it stays logged in. Setting or
-        changing it ends a takeover in progress and logs its new device out, unless that
-        is the device that sets it: so the old phone can stop a login that is not its
-        owner's. The first passphrase needs nothing more than a logged-in device: someone
+        changing it ends a takeover in progress and logs every other device out, the new
+        one of the takeover included: so the old phone can stop a login that is not its
+        owner's. When the device that sets it is itself the new one of a takeover, the
+        takeover goes on and the old device stays until it is completed. The first
+        passphrase needs nothing more than a logged-in device: someone
         who has already lost the number can still protect the account. Changing one needs
         a credential of purpose login_guard (USIR_AUTH_REAUTH_INVALID without a valid
         one), which this uses up. It is also the way back for a user who forgot the
