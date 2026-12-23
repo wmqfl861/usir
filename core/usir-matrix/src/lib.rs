@@ -40,7 +40,9 @@
 //!   stage `org.usir.reauth` of C3), and dropping the outbound room keys;
 //! - the steps of a key rotation (C7), with the pause that holds back what
 //!   the holder of the old seed could use, and the old key backups taken
-//!   over at its end (`docs/adr/0015-key-rotation.md`).
+//!   over at its end (`docs/adr/0015-key-rotation.md`);
+//! - the account's private keys and the room keys, out for a backup file and
+//!   in from one (C7 `backup.md`).
 //!
 //! Secret storage is read and written in its account data directly, with
 //! the SDK's cryptography, rather than through the SDK's `SecretStore`
@@ -96,11 +98,13 @@
 mod client;
 mod convert;
 mod error;
+mod held;
 mod history;
 mod key_rules;
 mod pause;
 mod recovery;
 mod reset;
+mod room_keys;
 mod rotation;
 pub mod selfcheck;
 mod stores;

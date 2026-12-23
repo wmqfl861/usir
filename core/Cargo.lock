@@ -4954,11 +4954,14 @@ name = "usir-matrix"
 version = "0.0.0"
 dependencies = [
  "async-trait",
+ "base64 0.23.1",
  "futures",
  "getrandom 0.4.4",
+ "hkdf",
  "matrix-sdk",
  "matrix-sdk-base",
  "serde_json",
+ "sha2 0.11.3",
  "tempfile",
  "tokio",
  "usir-testkit",

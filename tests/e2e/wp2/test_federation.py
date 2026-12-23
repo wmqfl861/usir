@@ -12,6 +12,8 @@ them, which the community's own server must ignore, record and undo.
 
 from __future__ import annotations
 
+import time
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 import pytest
@@ -27,8 +29,11 @@ from harness import (
     SETTINGS,
     Homeserver,
     User,
+    invitations,
     now_ms,
     q,
+    timed,
+    unanswering,
     wait_for,
 )
 
@@ -118,6 +123,59 @@ def test_members_of_the_other_server_follow_the_space(
         SETTLE_S,
     )
     join_everything(rita, space_id, channels, hs1.name)
+
+
+def test_an_invited_member_of_the_other_server_joins_without_the_first_servers_help(
+    hs1: Homeserver, hs2: Homeserver, stamp: str
+) -> None:
+    owner, space_id, channels = community(hs1, stamp)
+    rita, ruth = (hs2.login(f"{name}{stamp}") for name in ("rita", "ruth"))
+    join_everything(rita, space_id, channels, hs1.name)
+    assert ruth.join(space_id, hs1.name)[0] == 200
+    wait_for(
+        "ruth's invitations on her own server",
+        lambda: memberships(rita, channels, ruth.user_id) == {"invite"},
+        SETTLE_S,
+    )
+    for room_id in channels.values():
+        status, body = ruth.join(room_id)
+        assert status == 200, body
+        # Set in a join that the community's server had to let through and sign.
+        joined = rita.content(room_id, MEMBER, ruth.user_id)
+        assert joined["membership"] == "join"
+        assert "join_authorised_via_users_server" not in joined
+    wait_for(
+        "ruth in every channel on hs1",
+        lambda: memberships(owner, channels, ruth.user_id) == {"join"},
+        SETTLE_S,
+    )
+
+
+def test_a_removal_right_after_joining_everything_at_once_reaches_the_other_server(
+    hs1: Homeserver, hs2: Homeserver, stamp: str
+) -> None:
+    """The invitations to the channels and rita's own joins of them are on their way at the
+    same time. If they crossed, hs2 would miss a part of the history, refuse the removal
+    because of it, and keep her in the channel for good."""
+    owner, space_id, _ = community(hs1, stamp)
+    listing = owner.content(space_id, CHANNELS)
+    listing["channels"] += [
+        {"key": f"c{n}", "name": f"频道{n}", "kind": "chat", "order": 3 + n} for n in range(5)
+    ]
+    status, body = owner.put_state(space_id, CHANNELS, "", listing)
+    assert status == 200, body
+    channels = owner.channels(space_id, count=8, timeout_s=SETTLE_S)
+    rita = hs2.login(f"rita{stamp}")
+    assert rita.join(space_id, hs1.name)[0] == 200
+    wait_for("her first invitation", lambda: invitations(rita) or None, SETTLE_S)
+    with ThreadPoolExecutor(len(channels)) as pool:
+        joins = [pool.submit(rita.join, room_id, hs1.name) for room_id in channels.values()]
+        for join in joins:
+            status, body = join.result()
+            assert status == 200, body
+    assert owner.act(space_id, "kick", rita.user_id)[0] == 200
+    wait_for("rita out of everything on hs2", lambda: not rita.joined_rooms(), SETTLE_S)
+    assert memberships(owner, channels, rita.user_id) == {"leave"}
 
 
 def test_an_admin_mutes_a_member_of_the_other_server_until_the_mute_ends(
@@ -214,6 +272,43 @@ def test_a_new_channel_invites_the_members_of_the_other_server(
     # Members here are joined; members of the other server get an invitation.
     wait_for("alice in the new channel", lambda: events in alice.joined_rooms(), SETTLE_S)
     wait_for("rita invited", lambda: owner.membership(events, rita.user_id) == "invite", SETTLE_S)
+    assert rita.join(events, hs1.name)[0] == 200
+
+
+def test_a_server_that_answers_no_invitation_does_not_delay_a_removal(
+    hs1: Homeserver, hs2: Homeserver, stamp: str
+) -> None:
+    owner, space_id, channels = community(hs1, stamp)
+    rita = hs2.login(f"rita{stamp}")
+    join_everything(rita, space_id, channels, hs1.name)
+    bob = hs1.login(f"bob{stamp}")
+    assert bob.join(space_id)[0] == 200
+    wait_for(
+        "bob in the channels",
+        lambda: memberships(owner, channels, bob.user_id) == {"join"},
+        SETTLE_S,
+    )
+    listing = owner.content(space_id, CHANNELS)
+    listing["channels"].append({"key": "events", "name": "活动", "kind": "chat", "order": 3})
+    with unanswering(hs2):
+        status, body = owner.put_state(space_id, CHANNELS, "", listing)
+        assert status == 200, body
+        rooms = owner.channels(space_id, count=4, timeout_s=SETTLE_S)
+        events = rooms["events"]
+        wait_for(
+            "bob in the new channel",
+            lambda: owner.membership(events, bob.user_id) == "join",
+            SETTLE_S,
+        )
+        time.sleep(1)  # rita is next: her server is asked to sign the invitation
+        assert owner.act(space_id, "ban", bob.user_id)[0] == 200
+        took = timed(
+            "bob banned from all channels",
+            lambda: memberships(owner, rooms, bob.user_id) == {"ban"},
+        )
+        # Synapse alone would wait for the other server for up to four times a minute.
+        assert took < 20
+    wait_for("rita invited", lambda: events in invitations(rita), SETTLE_S)
     assert rita.join(events, hs1.name)[0] == 200
 
 

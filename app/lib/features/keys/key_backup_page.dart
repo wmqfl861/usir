@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../design/design.dart';
 import '../../shell/navigation.dart';
 import '../common/common.dart';
+import 'key_file_page.dart';
 import 'key_setup.dart';
 import 'key_words_page.dart';
 import 'l10n/keys_localizations.dart';
@@ -28,6 +29,13 @@ class KeyBackupPage extends StatelessWidget {
           key: const Key('keys.words'),
           label: texts.keysBackupWords,
           onPressed: () => openPage<void>(context, KeyWordsPage(setup: setup)),
+        ),
+        UsirButton(
+          key: const Key('keys.file'),
+          label: texts.keysBackupFile,
+          rank: ButtonRank.secondary,
+          onPressed: () =>
+              openPage<void>(context, KeyFilePage(job: setup.file)),
         ),
       ],
       children: [

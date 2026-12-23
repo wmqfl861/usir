@@ -16,6 +16,7 @@ message content.
 - ``applications``: tells an applicant whose application was refused, or whose
   community was dissolved while it waited, with a to-device message.
 - ``joins``: how many members a community takes and how many communities an account is in.
+- ``crossings``: an invitation and the invited user's own join do not cross.
 - ``restricted_joins``: joining a channel takes no longer the more members it has.
 - ``withdrawals``: tells a community's server that someone here took back an application.
 - ``http``: ``POST /_usir/client/v1/communities``.
@@ -40,8 +41,8 @@ from usir_synapse.common.errors import UsirError
 from usir_synapse.common.rooms import RoomClass, RoomKind
 from usir_synapse.common.router import Access, Group
 from usir_synapse.common.tunables import TunableError
+from usir_synapse.community import crossings, restricted_joins, withdrawals
 from usir_synapse.community import events as ev
-from usir_synapse.community import restricted_joins, withdrawals
 from usir_synapse.community.applications import ApplicationNotices
 from usir_synapse.community.callbacks import Callbacks
 from usir_synapse.community.http import CreateCommunity
@@ -187,6 +188,7 @@ class Community:
                 space_id, Scope(members={user_id})
             ),
         )
+        self.under_way = crossings.JoinsUnderWay(ctx.clock_ms)
         self.reconciler = Reconciler(
             self.rooms,
             self.store,
@@ -198,6 +200,7 @@ class Community:
             on_dissolved=ctx.hooks.community_dissolved,
             on_applicant_removed=self.applications.dissolved,
             on_members=self.joins.sync,
+            joining=self.under_way.wait_ms,
         )
         self.callbacks = Callbacks(
             self.reconciler,
@@ -210,6 +213,7 @@ class Community:
             limits=self.limits,
             clock_ms=ctx.clock_ms,
             check_other_servers=lambda: bool(t.get("community.check_other_servers")),
+            joined=self.under_way.end,
         )
         self.create = CreateCommunity(
             rooms=self.rooms,
@@ -314,6 +318,9 @@ class Community:
             owner=OWNER,
         )
         restricted_joins.install(ctx.api)
+        crossings.install(
+            ctx.api, self.under_way, lambda room_id: self.reconciler.space_of(room_id) is not None
+        )
         withdrawals.install(ctx.api, ctx.service.user_id, ctx.policy.server_allowed)
         ctx.api.register_third_party_rules_callbacks(
             check_event_allowed=self.callbacks.check_event_allowed,
@@ -349,7 +356,9 @@ class Community:
         for space_id in [*pending, *rest]:
             begin = self.ctx.clock_ms()
             try:
-                await self.reconciler.run_full(space_id)
+                # Whoever is to be let in somewhere follows in the background: the next
+                # community need not wait for the servers of this one's members.
+                await self.reconciler.run_full(space_id, arrivals=False)
             except Exception:
                 logger.exception("full reconciler pass failed for a community")
             slowest = max(slowest, self.ctx.clock_ms() - begin)
